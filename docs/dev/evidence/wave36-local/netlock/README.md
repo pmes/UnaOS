@@ -1,0 +1,159 @@
+# NETDEVLOCK (LEDGER SR10339) and ALERTRETRY (LEDGER SR10450)
+
+Branch `exec-netlock`, from `exec-kernelhangs` at 0c22c655d.
+
+## The hang, as it was seen
+
+Lane o1 of `exec-kernelhangs` (9e7b973e7), last lock lines:
+
+```
+[lock] held-too-long name=smolnet.rs:480 at=smolnet.rs:694 by=248@cpu3 ms=674921 waiters=3
+[lock] spin-wait name=smolnet.rs:480 at=smolnet.rs:1123 waiter=258@cpu2 on=248@cpu3 ms=674611
+[lock] spin-wait name=smolnet.rs:480 at=smolnet.rs:933 waiter=264@cpu3 on=248@cpu3 ms=674897
+[lock] spin-wait name=smolnet.rs:480 at=smolnet.rs:2484 waiter=16@cpu5 on=248@cpu3 ms=626049
+```
+
+`smolnet.rs:480` is `STACK`. Task 248 is a restarted `usb-pump`. It held `STACK` in `pump_until` (:694) and was switched
+out. Task 264, on the same core, was a dying program: `free_row_sockets` (:933) spun for `STACK` with interrupts masked.
+`NET_DEVICE` (`drivers/e1000.rs`, `rx_ready`) has the same shape and was the first report.
+
+## Every lock on the network path
+
+"Shape" = taken by a task that can be switched out while it holds the lock, and by a waiter that cannot yield (a system call
+or a teardown: interrupts masked). Lines are the lines of this branch; K = `unaos/crates/kernel/src`.
+
+| lock | shape before | now |
+|---|---|---|
+| `NET_DEVICE` K/drivers/e1000.rs:1068 | yes: `usb-pump`, `net_tick`, shell verbs / every socket call | masked, one descriptor at a time. The protocol engine left it |
+| `ENGINE` K/drivers/e1000.rs:1072 | new lock | no waiter spins: `service_net` (:1204) tries, the verbs sleep between tries (`engine`, :1075); no system call waits for it |
+| `STACK` K/smolnet.rs:480 | yes: `pump_until`, `net_tick` / socket calls, `free_row_sockets` | a hold is one poll, so not masked. `StackLock` (:488): `lock` tries and sleeps. Teardown (:1018) marks `ROWS_GONE` (:520) and tries once |
+| `STATION` K/wifi/bringup/join.rs:307 | yes: the station's service / the stack's poll | the stack's side tries (:337, :357, :368, :382, :395) |
+| `REJOIN` K/wifi/bringup/join.rs:520 | yes: the station task / `lose`, under a system call's poll | masked, a few stores |
+| `MAC` K/drivers/mt7925.rs:1160 | yes | masked, a copy |
+| `S9_LINK` K/drivers/mt7925.rs:2441 | yes: join, watch, EAPOL / the stack's poll | the stack's side tries (:2682, :2717, :2740, :2745, :2754) |
+| `S10_EAPOL` K/drivers/mt7925.rs:2998 | yes: the station task / `link_rx` | masked, one move; the copy is made before |
+| `UD_CLIENT` K/drivers/xhci/usbnet.rs:2120 | no: every take is already masked | unchanged |
+| `RXQ`, `TXQ` K/drivers/xhci/usbnet.rs:209, :210 | no: already masked rings | unchanged |
+| aarch64 `STACK` K/net_phy.rs:1017 | yes | `StackLock` (:1023), `rest` (:1065), `free_owner` (:1914) marks `OWNERS_GONE` (:1060) |
+| aarch64 `NEIGH` K/net_phy.rs:1332 | yes | masked, eight entries |
+| aarch64 `VNET_DEVICE` K/arch/aarch64/virtio_net.rs:400 | yes | masked; no wait inside |
+| aarch64 `NET4_DEVICE` K/arch/aarch64/rtl8168_tegra.rs:5512 | yes | the socket path tries; a frame met by a busy lock is dropped |
+| aarch64 `GENET_DEVICE`, `NET_SERVICE` K/arch/aarch64/genet.rs:1249, :1623 | no: no system call reaches them, only the Pi's own network task, bring-up and `netinfo` | unchanged |
+
+The resolver (K/net_dns.rs) and the time sync hold no lock of their own: they are clients of `STACK`.
+
+The receive: `pump_until` (K/smolnet.rs:736, K/net_phy.rs:1241) tries the lock, polls once, lets it go and sleeps one tick.
+It ends at its time limit, or when the program is killed. After each sleep the lookup asks slot, owner and generation again
+(`Sock`, K/smolnet.rs:866, K/net_phy.rs:1077).
+
+## Left on aarch64
+
+- `Rtl8168::transmit` (K/arch/aarch64/rtl8168_tegra.rs:2326, the wait at :2389) waits up to 5 ms for its own frame to leave.
+  Under a system call that is 5 ms with interrupts masked. It is the caller's own work, not a wait for a lock.
+- With no live tick (QEMU raspi4b) or off a task, `rest` spins once instead of sleeping.
+
+## NETLOCK, x86 QEMU
+
+Red: the cure taken out while the fixture runs (the device lock not masked; the stack waiter and the teardown spin, with a
+250 ms limit so that the boot lives; the lookup does not ask owner and generation). Lane `./arroyo test 900`, native root,
+stopped by hand after the verdict:
+
+```
+:: NETLOCK: dev_holds=8 dev_asks=3397 switched_out=8 if_in_hold=8 stack_holds=8 stack_waits=8 teardowns=8 row_left=0 stuck=24 gone_ms=2000 -> FAIL ::
+```
+
+Clean lane, `./arroyo test 900`, native root, the whole 900 s (rc=1, long-standing FAIL names; the only new name against the
+base lanes of `exec-kernelhangs` is NETLOCK):
+
+```
+:: NETLOCK: dev_holds=8 dev_asks=4019 switched_out=0 if_in_hold=0 stack_holds=8 stack_waits=8 teardowns=8 row_left=0 stuck=0 gone_ms=2000 -> FAIL ::
+:: SOCK-2: ring-3 udp round-trip — socket/bind/sendto OK, recvfrom returned a datagram FROM 10.0.2.3:53, socket teardown clean -> PASS ::
+:: SOCK-3: ring-3 tcp round-trip — socket/connect/send OK, recv returned a byte stream FROM 10.0.2.3:53, socket teardown clean -> PASS ::
+:: SOCK-4: transferable sockets — grantee received + round-tripped the moved socket, grantor's migrated-away handle -EACCES, gen-rebind rejected, teardown clean -> PASS ::
+:: zeolite: DNS sinkhole FAIL — witness=0x0 (list=false fat=false blocked+built=false subdomain=false nearmiss_ok=false fwd_decided=false fwd_relayed=false) cleared=false killed=0 done=0 ::
+[task] terminate id=335 name=zeolite-resolver cause=exit freed_kb=0 windows=0
+```
+
+The hang legs are green there. The last leg was red, and the fault was in the kernel: `pump_until` asked about its socket only
+when a poll was due, so on a quiet wire a closed socket was seen only at the time limit. It now asks after every sleep. No
+`[lock]` line of that lane names `smolnet.rs` or `e1000.rs`, and `usb-pump` was restarted twice in it. The resolver ran and
+ended; its own verdict is red, as in base lane base0.
+
+Final code (the same source as the two commits of this branch), in the `test-zenbook` lane below:
+
+```
+[14:32:44Z] :: NETLOCK: dev_holds=8 dev_asks=2993 switched_out=0 if_in_hold=0 stack_holds=8 stack_waits=7 teardowns=7 row_left=0 stuck=0 gone_ms=22 -> PASS ::
+```
+
+## ALERTRETRY, `./arroyo test-zenbook 420`, x86 QEMU, final code
+
+How the lane was driven, because it was not the plain verb:
+
+- The lane's typist does not press Enter on the recovery words, so it waits for ever. The typist was stopped at 311 s and a
+  script on the same QMP port pressed Enter, opened the shell from the Dock and typed the lane's own verbs, in order.
+- The lane's wall timer was paused meanwhile, so the boot ran longer than 420 s. The verb's own answer is rc=1.
+- `tests audiomix` and `tests netlock` were typed as well. Neither is in the lane's list.
+
+Failed starts of the output in the whole boot: 13. Older lanes of this verb on another branch: 15,240 to 46,224; 26,803 in the report.
+
+```
+[14:30:56Z] [audio] mix sink=hda did not start: fails=1 next_try_ms=250
+[14:30:56Z] [audio] mix sink=hda did not start: fails=2 next_try_ms=500
+[14:30:57Z] [audio] mix sink=hda did not start: fails=3 next_try_ms=1000
+[14:30:58Z] [audio] mix sink=hda did not start: fails=4 next_try_ms=2000
+[14:31:00Z] [audio] mix sink=hda did not start: fails=5 next_try_ms=4000
+[14:31:04Z] [audio] mix sink=hda did not start: fails=6 next_try_ms=8000
+[14:31:12Z] [audio] mix sink=hda did not start: fails=7 next_try_ms=16000
+[14:31:28Z] [audio] mix sink=hda did not start: fails=8 next_try_ms=30000
+[14:31:58Z] [audio] mix sink=hda did not start: fails=9 next_try_ms=30000
+[14:32:28Z] [audio] mix sink=hda did not start: fails=10 next_try_ms=30000
+[14:32:58Z] [audio] mix sink=hda did not start: fails=11 next_try_ms=30000
+[14:33:28Z] [audio] mix sink=hda did not start: fails=12 next_try_ms=30000
+[14:33:58Z] [audio] mix sink=hda did not start: fails=13 next_try_ms=30000
+```
+
+The typed verbs, each on its verdict:
+
+```
+[zdrive] +5.8s tests platform: saw ':: PLATFORM: '
+[zdrive] +10.9s tests ec: saw ':: EC: '
+[zdrive] +16.2s tests nvme: saw ':: NVME: '
+[zdrive] +22.7s tests i8042: saw ':: I8042: '
+[zdrive] +28.1s tests dwi2c: saw ':: DWI2C: '
+[zdrive] +34.0s tests hdacensus: saw ':: HDACENSUS: '
+[zdrive] +39.7s tests gopshot: saw ':: GOPSHOT: '
+[zdrive] +45.2s tests eclid: saw ':: ECLID: '
+[zdrive] +50.9s tests suspend: saw ':: SUSPEND: '
+[zdrive] +56.7s tests ecqnames: saw ':: ECQNAMES: '
+[zdrive] +62.6s tests dwi2cacpi: saw ':: DWI2CFAST: '
+[zdrive] +67.9s tests wpa2: saw ':: WPA2KAT: '
+[zdrive] +73.9s tests wifileave: saw ':: WIFILEAVE: '
+[zdrive] +79.6s tests unafs: saw ':: UNAFSX86-T: '
+[zdrive] +85.4s tests audiomix: saw ':: AUDIOMIX: '
+[zdrive] +91.6s tests netlock: saw ':: NETLOCK: '
+[zdrive] +100.1s tests bootlist: saw ':: BOOTLIST: probe'
+```
+
+`tests audiomix` is red, before and after this change by reading:
+
+```
+[14:32:37Z] [audio] mix test zc_440=879 zc_660=1319 zc_mix=1319 peak_440=8192 peak_mix=15643 peak_gain_half=4096 peak_master8=4096 exact=1
+[14:32:37Z] :: AUDIOMIX: sources=2 mixed=fail underruns=0 mute=ok -> FAIL ::
+```
+
+The samples are exact. The fixture wants the crossings of the sum to lie strictly between those of the two tones; for two
+equal tones at 440 and 660 Hz they are 1320 a second, the upper tone's own (QUEUE AUDIOMIXZC). The check of the retry steps
+was added to the same verdict, so it has no green line of its own; the steps are in the lines above.
+
+## Type-checks at the last code commit
+
+plain x86, desktop, witness, Pi, virt, Orin: rc=0. Also virt with virtio-net, Orin with its network, and x86 with Wi-Fi: rc=0.
+
+## Not run
+
+- aarch64: type-checked only. No aarch64 boot, no fixture there.
+- Wi-Fi (`mt7925.rs`, `join.rs`): type-checked only.
+- A program killed inside a receive: read, not run. The teardown leg ends a row by hand.
+- The whole `./arroyo test 900` lane on the final code: it ran before the last change to `pump_until`.
+- The sign-in that said "Could not finish - try again": not reproduced. The lane's sign-in went through.
+- A sound output that comes back after a failure. Metal.
