@@ -152,13 +152,9 @@ pub fn query(prefix: &str, limit: usize) -> Option<Vec<Hit>> {
         if !mt.volume_name("/").map(|n| n == "native").unwrap_or(false) {
             return None;
         }
-        let f = crate::fs::unafs::with_unafs_read(|fs| fs.find_names(prefix, limit + 16)).ok()?.ok()?;
-        if !f.indexed {
-            return None;
-        }
         let hidden = |p: &str| ["/volumes", "/system/types", "/proc", "/dev"].iter().any(|s| p == *s || (p.starts_with(s) && p.as_bytes().get(s.len()) == Some(&b'/')));
-        let who = crate::fs::pathauth::session_principal().unwrap_or_else(|| alloc::string::String::from("anon")); // PATHAUTH3 R2.7 (SR10269): hits the session may read
-        let _quiet = crate::fs::pathauth::QuietDoubts::hold(); return Some(f.hits.into_iter().filter(|h| !hidden(&h.path) && mt.open_read(&h.path, &who).is_ok()).take(limit).map(|h| Hit { path: h.path, dir: h.dir }).collect());
+        let f = find_visible(prefix, limit, &asker(), &hidden)?; // PATHAUTH3 R2.7 (SR10269): hits the session may read
+        return Some(f.hits.into_iter().map(|h| Hit { path: h.path, dir: h.dir }).collect());
     }
     #[allow(unreachable_code)]
     {
@@ -166,6 +162,36 @@ pub fn query(prefix: &str, limit: usize) -> Option<Vec<Hit>> {
         None
     }
 }
+
+/// The index's names for `prefix` that `who` may read and `hidden` does not name, best first, at most `limit`. Asked
+/// BEFORE the cut (HELDHOME SR10305: a cut to 64 first let names a person may not see push out their own), a few names
+/// to a hold, for at most [`FIND_MS`]. `None`: no ready index.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn find_visible(prefix: &str, limit: usize, who: &str, hidden: &dyn Fn(&str) -> bool) -> Option<::unafs::NameFind> {
+    use crate::fs::unafs::{read_authz_at, with_unafs_read, ReadAuthz};
+    let _quiet = crate::fs::pathauth::QuietDoubts::hold();
+    let t0 = crate::arch::ms();
+    let (ids, scanned) = with_unafs_read(|fs| fs.name_ids(prefix)).ok()?.ok()??;
+    let mut out = ::unafs::NameFind { indexed: true, scanned, ..Default::default() };
+    for part in ids.chunks(16) {
+        let enough = with_unafs_read(|fs| {
+            fs.name_hits(part, prefix, limit, &mut out, &mut |fs, id, p| !hidden(p) && matches!(read_authz_at(fs, id, who, Some(p)), ReadAuthz::Permit))
+        });
+        if !matches!(enough, Ok(Ok(false))) {
+            break;
+        }
+        if crate::arch::ms().saturating_sub(t0) >= FIND_MS {
+            serial_println!("[search] index stopped at {} ms: found {} so far, of {} names", FIND_MS, out.hits.len(), ids.len());
+            break;
+        }
+    }
+    out.cut(limit);
+    Some(out)
+}
+
+/// The longest one keystroke looks through the index's names.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+const FIND_MS: u64 = 250;
 
 /// Is the index the source right now (`/` native, index ready)?
 pub fn indexed() -> bool {

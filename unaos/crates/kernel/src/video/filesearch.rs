@@ -261,6 +261,19 @@ fn attr_expr(p: &Parsed) -> Option<String> {
 /// index (the caller walks).
 #[cfg(feature = "unafs")]
 pub fn answer<D: ::unafs::BlockDevice>(fs: &mut ::unafs::UnaFS<D>, p: &Parsed, recent: &[String]) -> Result<Option<Answer>, ::unafs::fs::FileSystemError> {
+    let f = if p.words.is_empty() { None } else { Some(fs.find_names(p.words[0], ASK)?) };
+    answer_seen(fs, p, recent, f, &mut |_, _, _| true)
+}
+
+/// [`answer`] from names already found (`found`: the first word's), for a person: `see` is asked before anything is cut.
+#[cfg(feature = "unafs")]
+pub fn answer_seen<D: ::unafs::BlockDevice>(
+    fs: &mut ::unafs::UnaFS<D>,
+    p: &Parsed,
+    recent: &[String],
+    found: Option<::unafs::NameFind>,
+    see: &mut dyn FnMut(&mut ::unafs::UnaFS<D>, u64, &str) -> bool,
+) -> Result<Option<Answer>, ::unafs::fs::FileSystemError> {
     use ::unafs::AttributeValue as V;
     let facts = |fs: &mut ::unafs::UnaFS<D>, id: u64, want_taken: bool| -> Result<(String, Option<i64>), ::unafs::fs::FileSystemError> {
         ENGINE_READS.fetch_add(1 + want_taken as u32, Ordering::Relaxed);
@@ -298,7 +311,7 @@ pub fn answer<D: ::unafs::BlockDevice>(fs: &mut ::unafs::UnaFS<D>, p: &Parsed, r
             if h.path.is_empty() {
                 continue;
             }
-            if keep.len() < ROWS_MAX || recent.iter().any(|r| *r == h.path) {
+            if (keep.len() < ROWS_MAX || recent.iter().any(|r| *r == h.path)) && see(fs, h.inode_id, &h.path) {
                 keep.push((i, h));
             }
         }
@@ -310,16 +323,13 @@ pub fn answer<D: ::unafs::BlockDevice>(fs: &mut ::unafs::UnaFS<D>, p: &Parsed, r
         cache_shown(&rows); // FSEARCHICONS (B760): the shown rows' stored types, for their icons
         return Ok(Some(Answer { rows, cand, src: "attr-query" }));
     }
-    let f = fs.find_names(p.words[0], ASK)?;
-    if !f.indexed {
-        return Ok(None);
-    }
+    let Some(f) = found.filter(|f| f.indexed) else { return Ok(None) };
     let cand = f.hits.len();
     for (i, h) in f.hits.into_iter().enumerate() {
         let Some(t) = tier(search::leaf(&h.path), &p.words) else { continue };
         let mut row = Row { path: h.path, dir: h.dir, mime: String::new(), tier: t };
         if p.filtered() {
-            let id = fs.resolve_path(&row.path)?;
+            let Ok(id) = fs.resolve_path(&row.path) else { continue }; // gone since it was found
             let (mime, taken) = facts(fs, id, p.year.is_some())?;
             row.mime = mime;
             if let Some(k) = p.kind {
@@ -504,8 +514,16 @@ pub fn section(q: &str, walk: &[search::Hit]) -> Vec<Row> {
     let mut got: Option<Answer> = None;
     #[cfg(feature = "unafs")]
     if native_root() {
-        if let Ok(Ok(Some(a))) = crate::fs::unafs::with_unafs_read(|fs| answer(fs, &p, &recent)) {
-            got = Some(a);
+        // HELDHOME (SR10305): only what this person may read is a candidate; the cut comes after
+        use crate::fs::unafs::{read_authz_at, with_unafs_read, ReadAuthz};
+        let who = search::asker();
+        let _quiet = crate::fs::pathauth::QuietDoubts::hold();
+        let mut found = p.words.first().and_then(|w| search::find_visible(w, ASK, &who, &|_| false));
+        if p.words.is_empty() || found.is_some() {
+            let mut see = |fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, path: &str| matches!(read_authz_at(fs, id, &who, Some(path)), ReadAuthz::Permit);
+            if let Ok(Ok(Some(a))) = with_unafs_read(|fs| answer_seen(fs, &p, &recent, found.take(), &mut see)) {
+                got = Some(a);
+            }
         }
     }
     let mut a = got.unwrap_or_else(|| answer_walk(walk, &p, &recent));
