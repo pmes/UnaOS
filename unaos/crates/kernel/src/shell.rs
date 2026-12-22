@@ -4577,7 +4577,7 @@ pub fn vfs_aclsym_witness() {
     let to_ok = vfs_join(OK, N2);
     // SKIP 3 — the control leg runs `b.rename` to completion. If these names were real files on the
     // medium it would MOVE one. Refuse rather than mutate what this leg did not stage.
-    if mt.stat(&from).is_ok() || mt.stat(&to_deny).is_ok() {
+    if crate::fs::fixture::taken(&mt, &from) || crate::fs::fixture::taken(&mt, &to_deny) {
         return serial_println!(
             ":: aclsym: {} or {} already exists on this volume — vfs.aclsym skipped ::", N1, N2);
     }

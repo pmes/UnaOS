@@ -14,25 +14,28 @@
 # folder (an `fx`/`Fx` token, `fx_prefix`, `fixture_file`/`fixture_drop`), or the (file, function, sink)
 # is in `scripts/fixture-unlink.allow` with a reason.
 #   FIXTURE FUNCTION: a fn whose name ends `selftest`/`_witness`/`witness_once`, or contains `fixture`,
-#   or is the last path segment of a `register("…", path)` / `defer…("…", path)` in the tree; plus any
+#   or is the last path segment of a `register("…", path)`, `register_root`, `defer`, `defer_fast` or `defer_polled` in the tree; plus any
 #   fn in the SAME FILE that such a fn names bare, called or handed on as a value, at any depth (`tx_clear`, `leg_disk`).
 #   SINKS: `.unlink(`, `.remove_dir(`, `.put_file(`, `delete_tree(`, `op_delete(`, `trash::empty(`,
-#   `empty_counted(`, `empty_trash_now(`, `snapshot_drop(`, `delete_located(`, `unstage(`.
+#   `empty_counted(`, `empty_trash_now(`, `snapshot_drop(`, `delete_located(`, `unstage(`, and the three that destroy
+#   without unlinking: `.rename(` (over a name), `.truncate(` with a path and a size, `write_whole(`.
 #   `fs/fixture.rs` itself is the helper and is not scanned.
 # THE ALLOW-LIST IS RE-CHECKED EVERY RUN. A row is `file<TAB>function<TAB>sink<TAB>count<TAB>reason`. An empty
 # reason is a finding, and so is any count that differs from the calls found: a new call in an allowed
 # function is not covered by the old row, and a row whose call is gone does not linger.
 #
-# WHAT IT DOES NOT SEE. Token level only: a helper in ANOTHER file, a closure handed to `register`, a rename
-# over a name, a truncate, a raw `.write(`, and the witness-only ring-3 boot batteries (`*_launcher`, `*_run`,
+# WHAT IT DOES NOT SEE. Token level only: a helper in ANOTHER file, a closure handed to `register`, a helper called
+# as a method, a raw `.write(` / `.write_all_at(`, and the ring-3 boot batteries (`*_launcher`, `*_run`,
 # `*_cleanup` in both syscall.rs) are outside it, and any mention of `fx` in the call's own
 # statement counts as the helper's folder. The census (docs/dev/evidence/wave36-local/fixturesafe/CENSUS.md)
 # is the hand reading behind the rows.
 #
-# THE CONTROLS. A scan that matched nothing would read as a clean tree. Seven controls run over an
-# in-memory synthetic file before any verdict: three MUST fire (a bare unlink in a `_selftest`, a
-# `delete_tree` in a `_witness`, `trash::empty()` two same-file calls below a fixture) and four MUST
-# NOT (the sink in a comment, in a string, through `fx.`, in a fn no fixture reaches). A control that
+# THE CONTROLS. A scan that matched nothing would read as a clean tree. Controls run over an in-memory synthetic
+# file before any verdict, through the same functions the tree goes through: ten MUST fire (a bare unlink, a
+# `delete_tree`, `trash::empty()` two same-file calls below a fixture, a sink in a fn with `;` in its signature's array
+# types, each of rename / truncate / write_whole, and a fn known only by `register`, `register_root` and
+# `defer_polled`), five MUST NOT (the sink in a comment, in a string, through `fx.`, a Vec's `truncate(n)`, in a fn no fixture reaches), and
+# four drive the count path (a right row, a second call, a gone call, no row). A control that
 # misbehaves exits 2: a gate that gave no verdict is not a pass.
 #
 # Exit: 0 clean, 1 finding(s), 2 no verdict (a control failed or the tree was not found).
@@ -47,7 +50,8 @@ python3 - "$ROOT" "$ALLOW" <<'PY'
 import os, re, sys
 root, allow_path = sys.argv[1], sys.argv[2]
 SINKS = [r'\.unlink\(', r'\.remove_dir\(', r'\.put_file\(', r'\bdelete_tree\(', r'\bop_delete\(',
-         r'\btrash::empty\(', r'\bempty_counted\(', r'\bempty_trash_now\(', r'\bsnapshot_drop\(', r'\bdelete_located\(', r'\bunstage\(']
+         r'\btrash::empty\(', r'\bempty_counted\(', r'\bempty_trash_now\(', r'\bsnapshot_drop\(', r'\bdelete_located\(', r'\bunstage\(',
+         r'\.rename\(', r'\.truncate\(', r'\bwrite_whole\(']
 SINK_RE = re.compile('|'.join(SINKS))
 HELPER = re.compile(r'\bfx\b|\bFx\b|\bfx_prefix\b|\bfixture_file\b|\bfixture_drop\b|\bfx\.|\bfxt\b|\bfxd\b')
 NAME_FIX = re.compile(r'(selftest$|_witness$|witness_once$|fixture)')
@@ -90,7 +94,10 @@ def functions(text):
     for m in FN_RE.finditer(text):
         j = m.end(); depth = 0
         # find the body's opening brace before a `;` at depth 0 (a trait decl has none)
-        while j < len(text) and text[j] not in '{;':
+        # (`;` and `{` inside `(…)` / `[…]` are the signature's: an array type `[u8; 4]`, a const default)
+        while j < len(text) and (depth or text[j] not in '{;'):
+            if text[j] in '([': depth += 1
+            elif text[j] in ')]': depth -= 1
             j += 1
         if j >= len(text) or text[j] == ';':
             continue
@@ -103,6 +110,14 @@ def functions(text):
             k += 1
         fns.append((m.group(1), j, k, text.count('\n', 0, m.start()) + 1))
     return fns
+
+def top_comma(args):
+    d = 0
+    for c in args:
+        if c in '([{': d += 1
+        elif c in ')]}': d -= 1
+        elif c == ',' and d == 0: return True
+    return False
 
 def innermost(fns, pos):
     best = None
@@ -144,11 +159,32 @@ def scan(files, registered):
                 elif text[e] == ')': d -= 1
                 e += 1
             stmt = text[s:e]
+            # a volume's truncate takes a path and a size; `v.truncate(n)` on a Vec or String has one argument
+            if m.group(0) == '.truncate(' and not top_comma(text[m.end():e - 1]):
+                continue
             if HELPER.search(stmt):
                 continue
             sink = m.group(0).lstrip('.').rstrip('(').split('::')[-1]
             found.append((rel, f[0], sink, text.count('\n', 0, m.start()) + 1))
     return found
+
+REG = re.compile(r'\b(?:register|register_root|defer|defer_fast|defer_polled)\s*\(\s*"[^"]*"\s*,\s*([A-Za-z_][A-Za-z0-9_:]*)')
+def registered_in(files):
+    return {m.group(1).split('::')[-1] for src in files.values() for m in REG.finditer(src)}
+
+def judge(found, allow):
+    """allow: {(rel, fn, sink): [row line, hits, want, [lines]]}. The findings: an unlisted sink, or a row whose count is wrong."""
+    out = []
+    for rel, fn, sink, line in found:
+        k = (rel, fn, sink)
+        if k in allow:
+            allow[k][1] += 1; allow[k][3].append(line)
+            continue
+        out.append('%s:%d: fixture fn `%s` calls `%s` on a path not made by fs::fixture::Fx (allow-list it with a reason, or use Fx)' % (rel, line, fn, sink))
+    for k, (n, hits, want, lines) in allow.items():
+        if hits != want:
+            out.append('%s:%d: fixture fn `%s` calls `%s` %d time(s) (lines %s), %s:%d allows %d' % (k[0], lines[-1] if lines else 0, k[1], k[2], hits, ','.join(map(str, lines)) or '-', os.path.basename(allow_path), n, want))
+    return out
 
 # ---- controls --------------------------------------------------------------------------------------------
 CTRL = '''
@@ -162,14 +198,36 @@ fn comment_selftest() { // mt.unlink("/B", K);
 fn string_selftest() { serial_println!("mt.unlink(x)"); }
 fn helper_selftest() { let _ = mt.unlink(&fx.at("C"), K); }
 fn product_path() { let _ = mt.unlink("/D", K); }
+fn array_leg(b: &[[u8; 4]; 2], n: (u8, [u8; 3])) -> [u8; 2] { let _ = mt.unlink("/E", K); [0; 2] }
+fn array_selftest() { array_leg(&x, y); }
+fn rename_selftest() { let _ = mt.rename("/F", "/G", K); }
+fn truncate_selftest() { let _ = mt.truncate("/H", 0, K); }
+fn vec_selftest() { v.truncate(f(a, b)); }
+fn whole_selftest() { let _ = trash::write_whole(&mt, "/I", b""); }
+fn by_register() { let _ = mt.unlink("/J", K); }
+fn by_root() { let _ = mt.unlink("/K", K); }
+fn by_polled() { let _ = mt.unlink("/L", K); }
+fn wire() { register("j", by_register); register_root("k", m::by_root); defer_polled("l", by_polled); }
 '''
-got = {(fn, sink) for (_, fn, sink, _) in scan({'ctrl.rs': CTRL}, set())}
-want_fire = {('bare_selftest', 'unlink'), ('tree_witness', 'delete_tree'), ('helper_clear', 'empty')}
+CTRL_FILES = {'ctrl.rs': CTRL}
+ctrl = scan(CTRL_FILES, registered_in(CTRL_FILES))
+got = {(fn, sink) for (_, fn, sink, _) in ctrl}
+want_fire = {('bare_selftest', 'unlink'), ('tree_witness', 'delete_tree'), ('helper_clear', 'empty'), ('array_leg', 'unlink'),
+             ('rename_selftest', 'rename'), ('truncate_selftest', 'truncate'), ('whole_selftest', 'write_whole'),
+             ('by_register', 'unlink'), ('by_root', 'unlink'), ('by_polled', 'unlink')}
 bad = []
 for w in sorted(want_fire):
     if w not in got: bad.append('MUST FIRE did not: %s %s' % w)
-for fn in ('comment_selftest', 'string_selftest', 'helper_selftest', 'product_path'):
+must_not = ('comment_selftest', 'string_selftest', 'helper_selftest', 'vec_selftest', 'product_path')
+for fn in must_not:
     if any(g[0] == fn for g in got): bad.append('MUST NOT fired: %s' % fn)
+# the count path: the same calls against rows that are all right (clean), one short, and one whose call is gone
+one = [f for f in ctrl if f[1] == 'bare_selftest']
+counts = [('right', {('ctrl.rs', 'bare_selftest', 'unlink'): 1}, one, 0), ('a second call', {('ctrl.rs', 'bare_selftest', 'unlink'): 1}, one + one, 1),
+          ('a gone call', {('ctrl.rs', 'bare_selftest', 'unlink'): 1}, [], 1), ('no row', {}, one, 1)]
+for name, rows, calls, want in counts:
+    if len(judge(calls, {k: [1, 0, v, []] for k, v in rows.items()})) != want: bad.append('COUNT CONTROL wrong: %s' % name)
+n_ctrl = len(want_fire) + len(must_not) + len(counts)
 if bad:
     for b in bad: print('fixture-unlink: CONTROL FAILED — ' + b)
     print('fixture-unlink: NO VERDICT (rc=2)')
@@ -184,12 +242,7 @@ for d, _, fs in os.walk(root):
         if f.endswith('.rs'):
             p = os.path.join(d, f)
             files[os.path.relpath(p, root)] = open(p, encoding='utf-8', errors='replace').read()
-registered = set()
-REG = re.compile(r'\b(?:register|defer|defer_fast)\s*\(\s*"[^"]*"\s*,\s*([A-Za-z_][A-Za-z0-9_:]*)')
-for src in files.values():
-    for m in REG.finditer(src):
-        registered.add(m.group(1).split('::')[-1])
-found = scan(files, registered)
+found = scan(files, registered_in(files))
 
 allow, findings = {}, []
 try:
@@ -203,16 +256,8 @@ try:
         allow[(cols[0], cols[1], cols[2])] = [n, 0, int(cols[3]), []]
 except FileNotFoundError:
     print('fixture-unlink: allow-list %s missing — NO VERDICT (rc=2)' % allow_path); sys.exit(2)
-for rel, fn, sink, line in found:
-    k = (rel, fn, sink)
-    if k in allow:
-        allow[k][1] += 1; allow[k][3].append(line)
-        continue
-    findings.append('%s:%d: fixture fn `%s` calls `%s` on a path not made by fs::fixture::Fx (allow-list it with a reason, or use Fx)' % (rel, line, fn, sink))
-for k, (n, hits, want, lines) in allow.items():
-    if hits != want:
-        findings.append('%s:%d: fixture fn `%s` calls `%s` %d time(s) (lines %s), %s:%d allows %d' % (k[0], lines[-1] if lines else 0, k[1], k[2], hits, ','.join(map(str, lines)) or '-', os.path.basename(allow_path), n, want))
-print('fixture-unlink: controls 7/7; %d fixture sink calls, %d allow-listed, %d finding(s)' % (len(found), sum(v[1] for v in allow.values()), len(findings)))
+findings += judge(found, allow)
+print('fixture-unlink: controls %d/%d; %d fixture sink calls, %d allow-listed, %d finding(s)' % (n_ctrl, n_ctrl, len(found), sum(v[1] for v in allow.values()), len(findings)))
 for f in findings:
     print('fixture-unlink: FINDING ' + f)
 sys.exit(1 if findings else 0)

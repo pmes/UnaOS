@@ -128,3 +128,20 @@ video/quarry/ops.rs	delete_tree	delete_tree	1	product code a fixture reaches: Qu
 video/quarry/ops.rs	delete_tree	remove_dir	1	product code a fixture reaches: Quarry's delete; fixtures hand it Fx paths
 prefs.rs	machine_unset_leg	unlink	1	LEFT witness-only: restores the person's domain files from saved bytes, or removes one it created
 prefs.rs	unset_roads_leg	unlink	1	LEFT witness-only: deletes the domain file to test the delete watch; machine_unset_leg restores the saved bytes
+shell.rs	fs_mv	rename	1	product code the mv fixtures drive; their sources and targets are names checked free first
+shell.rs	shell_relics_native_witness	rename	2	shell.relics.mv.xvol: the seam's cross-volume refusal, between the leg's own two XVOL.TXT names (taken on either side SKIPs)
+shell.rs	vfs_aclsym_witness	rename	2	vfs.aclsym: the source name is checked absent (a taken one SKIPs), so no rename can move a file
+arch/x86_64/syscall.rs	path_write_as	truncate	1	product code a fixture drives; its fixtures pass names they made
+fs/nameindex.rs	selftest	rename	1	NAMEINDEX KAT: between its two /var names, both checked free first
+fs/nameindex.rs	tx_selftest	rename	1	NAMEINDEX tx: inside the folders the run made (tx_dir)
+fs/vfs.rs	vfs1_routing_witness	truncate	1	VFS-1: an in-memory MockBackend, no volume
+fs/rootacl.rs	machine_store_leg	truncate	1	MACHINESTORE: the scratch file the leg just made, put back to its size when the wall wrongly let anon write
+fs/rootacl.rs	machine_store_fat_leg	rename	1	MACHINESTORE: the wall must refuse it; the source name is checked absent first, so a broken wall has nothing to move over prefs.toml
+fs/trash.rs	selftest	rename	1	TRASH: its own item inside the Trash of its own fresh folder TRASHFX
+fs/unafs.rs	f2_mutations_selftest	rename	3	F2: its own names in the root, checked free first; the third is of a source name that is absent
+fs/fat/replace.rs	run	write_whole	2	FATREPLACE: FRPLTR.IDX, one of OWN_ROOT_NAMES, after the name-exists SKIP
+install/abimage.rs	put	truncate	1	product code ABIMAGE / KELFSTAGE drive: the A/B slot's own files, and both SKIP when any slot file is there
+install/abimage.rs	stage_core	truncate	1	as `put`
+video/quarry/ops.rs	op_rename	rename	1	product code the Quarry fixtures drive on names inside their own folders
+video/player.rs	size_leg	put_file	1	LEFT GUARDED FILE (player.rs), `tests nle`: writes <reel>.MP4 and <stem>.EDL (NLEFXE/NLEFXG; NLESZ*, NLEPX*) into /home or / with no check of its own: it writes over a file of that name
+video/player.rs	size_leg	unlink	1	LEFT GUARDED FILE (player.rs), `tests nle`: unlinks <stem>.MP4 (NLESZA) before it makes it, with no check of its own
