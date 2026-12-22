@@ -272,6 +272,11 @@ REQUIRE \[wc-d\] verify win=[0-9]+ .*bad_cache=0 bad_ram=0 .*-> PASS
 # other comment in this file is written against. Boot 7 replays PASS; boot 8 replays FAIL, and
 # FAIL is the correct answer for boot 8.
 FORBID \[wc-d\] verify .*-> FAIL
+# WCD-RACED (LEDGER SR10304): a read-back that lost its race (`-> RACED`) is taken again once. `reread=no` on a window that
+# is still open means it was closed with no verdict, which no other line says. `cause=row-gone` is a window that closed
+# under the read: nothing is left to read, and it stays free.
+#   [wc-d] verify win=3 surf=920x560 band=none scale=1x at (9,21) panel=1920x1200 checked=515200 bad_cache=0 bad_ram=1600 moved=0 occ=1/1 first=none desk=3->4 cause=row-changed reread=no -> RACED
+FORBID \[wc-d\] verify .*cause=(source|table-busy|row-changed) reread=no -> RACED
 
 # --- WC-D PAYGO: THE SAME PAIR, ON THE SECOND INSTRUMENT --------------------------------------
 # Peer commit `0f1d3dfc` (video/wm.rs) gave the wc-d scan-out verify the treatment wcg.rs gave

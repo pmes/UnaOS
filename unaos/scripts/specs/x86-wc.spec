@@ -825,6 +825,11 @@ FORBID \[vfs\] root-pass NONE
 # `printed=16 rolled=0 … -> FAIL` on both ids; both REQUIREs miss and the default `-> FAIL` FORBID trips.
 REQUIRE \[wc-d\] latch-check forced=16 printed=1 rolled=16 win=30 reroll=0 -> PASS
 REQUIRE \[wc-d\] latch-check forced=16 printed=1 rolled=16 win=31 reroll=0 -> PASS
+# WCD-RACED (LEDGER SR10304): a read-back that lost its race (`-> RACED`) is taken again once. `reread=no` on a window that
+# is still open means it was closed with no verdict, which no other line says. `cause=row-gone` is a window that closed
+# under the read: nothing is left to read, and it stays free.
+#   [wc-d] verify win=3 surf=920x560 band=none scale=1x at (9,21) panel=1920x1200 checked=515200 bad_cache=0 bad_ram=1600 moved=0 occ=1/1 first=none desk=3->4 cause=row-changed reread=no -> RACED
+FORBID \[wc-d\] verify .*cause=(source|table-busy|row-changed) reread=no -> RACED
 # ── CLOSESCOPE (rmbp-ledger B212, 2026-09-24) — THE CLOSE-BOX PATH NAMES THE WINDOW IT CLOSED ──────
 # `[wm] close-scope` (CLOSEMIN) read `win=0` on every close-box press on both arches: `wc_close_click`
 # was owner-scoped and passed `WIN_NONE`, although the click router that calls it had the hit's
