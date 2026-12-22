@@ -624,6 +624,9 @@ pub fn foreign_fat_read(vol_path: &str, principal: &str, session: Option<&str>) 
     if principal == "kernel" {
         return Some(Verdict::Permit("kernel"));
     }
+    if vol_path.split('/').any(|c| c == "." || c == "..") {
+        return Some(Verdict::Deny("doubt")); // HELDHOME (SR10305): as [`boot_fat_read`]; `/HOME/./<parked>` is not looked through
+    }
     if kernel_only(vol_path) {
         return Some(Verdict::Deny("kernel-only"));
     }
@@ -1531,6 +1534,9 @@ mod tests {
     /// HELDHOME (SR10305) fault 1: a set-aside home is closed to every principal, whatever rows it has or lacks.
     #[test]
     fn a_set_aside_home_is_sealed() {
+        for p in ["/APPS/../HOME/00AB12CD.000/x", "/HOME/./00AB12CD.000/x", "/..", "."] {
+            assert!(!foreign_fat_read(p, "user:una#1002", Some("user:una#1002")).unwrap().permitted(), "{p}");
+        }
         for p in ["/HOME/000003EA.000", "/HOME/000003EA.000/notes.txt", "/home/000003ea.017/a/b"] {
             for row in [Row::None, Row::Admits, Row::Refuses, Row::Unknown] {
                 assert!(!boot_fat_read(p, false, "user:una#1002", row).permitted(), "{p} {row:?}");
