@@ -6916,7 +6916,8 @@ pub mod writeheal {
                 return Ok(());
             }
             let root = ROOT_LBA.load(Ordering::Relaxed);
-            if !(if write { armed() } else { lba < root + 8 && root < lba + n }) {
+            // The write fails at its very last step, the root record: everything before it has already moved in RAM.
+            if !(lba < root + 8 && root < lba + n && (!write || armed())) {
                 return Ok(());
             }
             if AS_BUSY.load(Ordering::Relaxed) {
