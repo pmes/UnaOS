@@ -325,7 +325,7 @@ fn judge(f: &Found, was: DiskId, now: DiskId, commit: Option<u64>) -> Option<boo
 
 /// The words for a root disk that is refused. The kernel's text console shows the printed line wherever there is one; a
 /// desktop with a login service also raises them as an alert, once per verdict ([`refused_untold`]).
-pub const REFUSED_TITLE: &str = "This is not the system disk";
+pub const REFUSED_TITLE: &str = "Wrong system disk";
 pub const REFUSED_TEXT: [&str; 2] = ["UnaOS started from a different disk.", "Put that disk back, or restart."];
 static REFUSED_UNTOLD: AtomicBool = AtomicBool::new(false);
 
@@ -649,6 +649,17 @@ fn remount_leg(mt: &MountTable) -> Option<bool> {
     None
 }
 
+/// A staged commit is refused by another disk than its mount's (`unafs::splitwrite::foreign_leg`). `None` on a FAT root.
+#[cfg(feature = "witness")]
+fn stage_leg(mt: &MountTable) -> Option<bool> {
+    #[cfg(all(target_arch = "x86_64", feature = "wc", feature = "unafs"))]
+    if mt.volume_name("/").is_ok_and(|n| n == "native") {
+        return crate::fs::unafs::splitwrite::foreign_leg();
+    }
+    let _ = mt;
+    None
+}
+
 /// `tests mountcache`: 64 reads by path, each asking for the table as a syscall does, counted by what THIS task's asks
 /// were given. RED when no ask is answered from a held table, when an ask builds without a change of generation, when a
 /// change does not build, when the held table names other volumes than a new one, or when a leg fails:
@@ -656,7 +667,7 @@ fn remount_leg(mt: &MountTable) -> Option<bool> {
 /// * `fact` — a [`Fact`] is stored first and declared after (the unlock of a keyed root, the root grants);
 /// * `clone` — an edit to a caller's table is not seen by the next caller;
 /// * `list` — a write to a [`Tracked`] list is a change, a read is not;
-/// * `usb`, `swap`, `remount` — see [`usb_leg`], [`swap_leg`], [`remount_leg`].
+/// * `usb`, `swap`, `remount`, `stage` — see [`usb_leg`], [`swap_leg`], [`remount_leg`], [`stage_leg`].
 /// `before` is the same ask with the held table refused each time: the cost every call had.
 #[cfg(feature = "witness")]
 pub fn selftest() {
@@ -758,7 +769,7 @@ pub fn selftest() {
         let l = crate::sync::Tracked::new(0u32, changed);
         moves(|| *l.lock() += 1) && (0..3).any(|_| !moves(|| assert!(*l.lock() == 1)))
     };
-    let legs = [("mid", Some(mid)), ("fact", Some(fact)), ("clone", Some(clone)), ("list", Some(list)), ("usb", usb_leg()), ("swap", swap_leg(root)), ("remount", remount_leg(&mt))];
+    let legs = [("mid", Some(mid)), ("fact", Some(fact)), ("clone", Some(clone)), ("list", Some(list)), ("usb", usb_leg()), ("swap", swap_leg(root)), ("remount", remount_leg(&mt)), ("stage", stage_leg(&mt))];
     let mut said = String::new();
     for (n, v) in legs {
         said.push_str(&alloc::format!(" {}={}", n, match v { Some(true) => "ok", Some(false) => "BAD", None => "skip" }));

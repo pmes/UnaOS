@@ -944,7 +944,7 @@ pub fn fixture2() -> (u32, u32, u32) {
         open_pending();
         match kind {
             Kind::Error => {
-                let up = matches!(current(), Some((t, n, _, _)) if &t[..n] == &title[..title.len().min(TL)]);
+                let up = matches!(current(), Some((t, n, _, _)) if &t[..n] == *title);
                 if up && TO_DIALOG.load(Ordering::Relaxed) == d0 + 1 {
                     errs += 1;
                 }

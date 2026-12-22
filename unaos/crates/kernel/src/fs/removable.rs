@@ -275,7 +275,7 @@ fn reconcile() {
                     None => { let dep: Vec<String> = DEPARTED.lock().iter().map(|(n, _)| n.clone()).filter(|n| !used.contains(n)).collect(); used.extend(dep.iter().cloned()); let u = crate::fs::bootdisk::next_volume_point(&mut used, &name).0; used.retain(|n| !dep.contains(n)); u } // crawl B 22: another stick never takes a DEPARTED name (BP-storage-20: only the same stick, by fingerprint, takes it back); the departed names are free again for the next stick's own `prior` (LINE-NEUTRAL fold, code first)
                 };
                 undepart(&uniq);
-                let fat1 = fat1_locate(*ix, &fs);
+                let fat1 = fat1_locate(*d, &fs);
                 let came_dirty = fat1.map(|f| fat1_clean(*ix, &f) == Some(false)).unwrap_or(false);
                 let st = Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), came_dirty });
                 let kind = match fs.kind() {
@@ -450,12 +450,15 @@ struct Fat1 {
     off: usize,
     mask: u32,
     wide: bool,
+    /// The bit is written on this disk only.
+    disk: DiskId,
 }
 
 /// Read the volume's boot sector off its own registry entry and place FAT[1]. Cross-checked against the mount's
 /// own geometry (`num_fats`); anything that does not read back sane is `None` and the volume is simply never
 /// dirty-marked (its writes are still counted).
-fn fat1_locate(ix: usize, fs: &fat::FatFs) -> Option<Fat1> {
+fn fat1_locate(disk: DiskId, fs: &fat::FatFs) -> Option<Fat1> {
+    let ix = disk.ix;
     let part_lba = fs.extent().0;
     let mut bs = [0u8; 512];
     crate::drivers::block::read_block_usb_ix(ix, part_lba, &mut bs).ok()?;
@@ -478,6 +481,7 @@ fn fat1_locate(ix: usize, fs: &fat::FatFs) -> Option<Fat1> {
         off: if wide { 4 } else { 2 },
         mask: if wide { 0x0800_0000 } else { 0x8000 },
         wide,
+        disk,
     })
 }
 
@@ -517,6 +521,9 @@ fn fat1_set(ix: usize, f: &Fat1, clean: bool) -> Result<u32, ()> {
             crate::drivers::block::read_block_usb_ix(ix, lba, &mut sec).map_err(|_| ())?;
             read.push((lba, sec));
         }
+        if !f.disk.here() {
+            return Err(()); // the sectors read may be another disk's, and none of it is written
+        }
         for (lba, mut sec) in read.into_iter() {
             let w = fat1_word(&sec, f);
             let nw = if clean { w | f.mask } else { w & !f.mask };
@@ -530,8 +537,11 @@ fn fat1_set(ix: usize, f: &Fat1, clean: bool) -> Result<u32, ()> {
                 sec[f.off..f.off + 2].copy_from_slice(&(nw as u16).to_le_bytes());
             }
             done.push((lba, orig));
+            if !f.disk.here() {
+                return Err(()); // nor is anything put back on another disk
+            }
             if crate::drivers::block::write_block_usb_ix(ix, lba, &sec).is_err() {
-                for (l, o) in done.iter() {
+                for (l, o) in done.iter().filter(|_| f.disk.here()) {
                     let _ = crate::drivers::block::write_block_usb_ix(ix, *l, o);
                 }
                 return Err(());

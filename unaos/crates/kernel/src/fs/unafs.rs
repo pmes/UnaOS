@@ -4160,7 +4160,7 @@ pub mod splitwrite {
     enum Stage {
         Done,
         Whole(Result<(), FileSystemError>),
-        Split(StagedCommit, block::BlockHandle, PartitionSpan),
+        Split(StagedCommit, block::BlockHandle, PartitionSpan, Option<crate::fs::mountcache::DiskId>),
     }
 
     enum Flip {
@@ -4216,7 +4216,7 @@ pub mod splitwrite {
                     match super::splitread::bound_now() {
                         None => Stage::Whole(fs.commit()),
                         Some((handle, span)) => match fs.stage() {
-                            Ok(Some(s)) => Stage::Split(s, handle, span),
+                            Ok(Some(s)) => Stage::Split(s, handle, span, fs.device.sector_device().disk), // SR10302: the mount's own disk goes with its stage
                             Ok(None) => Stage::Whole(Ok(())), // the v6 -> v7 migration committed whole
                             Err(e) => Stage::Whole(Err(e)),
                         },
@@ -4224,7 +4224,7 @@ pub mod splitwrite {
                 };
                 (r, stage, now_us().saturating_sub(h0), next)
             })?;
-            let (s, handle, span) = match stage {
+            let (s, handle, span, disk) = match stage {
                 Stage::Done => return if next.is_some() { Err(MountError::Busy) } else { Ok(r) }, // UNAFSWRITE3 (B872): never a short Ok
                 Stage::Whole(Ok(())) => {
                     WHOLE.fetch_add(1, Ordering::Relaxed);
@@ -4238,12 +4238,12 @@ pub mod splitwrite {
                     }
                 }
                 Stage::Whole(Err(e)) => return Err(MountError::Fs(e)),
-                Stage::Split(s, handle, span) => (s, handle, span),
+                Stage::Split(s, handle, span, disk) => (s, handle, span, disk),
             };
 
             // WRITE: MOUNT released; the ticket keeps every other writer out.
             let t1 = now_us();
-            let wrote = write_phase(&s, handle, &span);
+            let wrote = write_phase(&s, handle, &span, disk);
             RA_GEN.fetch_add(1, Ordering::Release);
             let write_ms = now_us().saturating_sub(t1) / 1000;
 
@@ -4340,12 +4340,50 @@ pub mod splitwrite {
     }
 
     /// The staged blocks through a device of their own on the bound mount's medium — the constructors `mount_on`
-    /// uses (`SdSectorDevice::open_on`, `BlockAdapter::for_partition`). `false` on any refusal.
-    fn write_phase(s: &StagedCommit, handle: block::BlockHandle, span: &PartitionSpan) -> bool {
+    /// uses (`SdSectorDevice::open_on`, `BlockAdapter::for_partition`). `false` on any refusal, also when it opened another disk than the mount's.
+    fn write_phase(s: &StagedCommit, handle: block::BlockHandle, span: &PartitionSpan, disk: Option<crate::fs::mountcache::DiskId>) -> bool {
         match SdSectorDevice::open_on(handle) {
-            Ok(dev) => super::rawrote::write_noted(s, dev, span, RA_GEN.load(Ordering::Acquire) + 1), // F39UNAFSLOCK (B1098): the phase's sector spans noted for ra_sync (file tail)
+            Ok(dev) if dev.disk != disk => false, Ok(dev) => super::rawrote::write_noted(s, dev, span, RA_GEN.load(Ordering::Acquire) + 1), // F39UNAFSLOCK (B1098): the phase's sector spans noted for ra_sync (file tail)
             Err(_) => false,
         }
+    }
+
+    /// `tests mountcache`, `stage`: a commit staged by the mount of one disk is not written through another. The stage is
+    /// offered under the mount's own disk one publish later, must be refused, and then lands whole through the mount.
+    /// `None` when the root is no USB disk, or the ticket is not to be had.
+    #[cfg(feature = "witness")]
+    pub fn foreign_leg() -> Option<bool> {
+        const LEAF: &str = "stage-fx.tmp";
+        let me = crate::arch::sched::current_id()?;
+        with_unafs(|fs| fs.device.sector_device().disk).ok()??;
+        let id = with_unafs_write(|fs| fs.resolve_path("/").and_then(|dir| fs.create_file(dir, String::from(LEAF)))).ok()?.ok()?;
+        if !ticket_take(me) {
+            return None;
+        }
+        let ok = {
+            let _np = crate::drivers::block::NoPark::hold(); // as `with_unafs_write`
+            let staged = with_unafs(|fs| {
+                let set = FreshHold::on(fs).0.set_attribute(id, String::from("stage"), AttributeValue::Int(1)).is_ok();
+                let disk = fs.device.sector_device().disk;
+                match (set, fs.stage()) {
+                    (true, Ok(Some(s))) => super::splitread::bound_now().map(|(h, span)| (s, h, span, disk)),
+                    _ => None,
+                }
+            });
+            match staged {
+                Ok(Some((s, h, span, Some(d)))) => {
+                    let other = crate::fs::mountcache::DiskId { attach: d.attach + 1, ..d };
+                    let refused = !write_phase(&s, h, &span, Some(other));
+                    let landed = matches!(with_unafs(|fs| fs.commit()), Ok(Ok(())));
+                    serial_println!("[mountcache] stage of {} blocks under another disk: refused={} then landed={}", s.blocks(), refused, landed);
+                    refused && landed
+                }
+                _ => false,
+            }
+        };
+        TICKET.store(0, Ordering::Release);
+        let _ = with_unafs_write(|fs| fs.resolve_path("/").and_then(|dir| fs.unlink(dir, LEAF)));
+        Some(ok)
     }
 
     /// `(split, whole, restaged, lost, held_max_us, write_ms_max)` this boot.
