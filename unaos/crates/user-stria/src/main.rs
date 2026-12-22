@@ -366,6 +366,8 @@ pub struct Session {
     seen_ms: u64,
     gap_max: u64,
     under: i64,
+    /// The live stream's underruns at the last answer: the mixer drops a stream once it has played out, and then has none.
+    live_under: i64,
     busy_ms: u64,
     decoded: u64,
     by_audio: u64,
@@ -445,6 +447,7 @@ impl Session {
             seen_ms: 0,
             gap_max: 0,
             under: 0,
+            live_under: 0,
             busy_ms: 0,
             decoded: 0,
             by_audio: 0,
@@ -566,6 +569,7 @@ impl Session {
         self.base_ms = at_ms;
         self.stream_ms = now_ms();
         self.fed = 0;
+        self.live_under = 0;
         self.pcm.clear();
         self.pcm_at = 0;
         self.finished = None;
@@ -580,6 +584,7 @@ impl Session {
     /// Close the stream now (what is queued does not play).
     fn audio_stop(&mut self) {
         self.under += self.underruns();
+        self.live_under = 0;
         if self.handle > 0 {
             sys(SYS_AUDIO_CLOSE, self.handle as u64, 0, 0, 0);
         }
@@ -593,9 +598,15 @@ impl Session {
         self.audio_dead = true;
     }
 
-    /// The sound's underruns so far (the stream's own count).
-    fn underruns(&self) -> i64 {
-        if self.handle > 0 { sys(SYS_AUDIO_POS, self.handle as u64, AUDIO_POS_UNDERRUNS, 0, 0).max(0) } else { 0 }
+    /// The live stream's underruns: its own count, or the last one it gave (a stream played out answers -EBADF).
+    fn underruns(&mut self) -> i64 {
+        if self.handle > 0 {
+            let u = sys(SYS_AUDIO_POS, self.handle as u64, AUDIO_POS_UNDERRUNS, 0, 0);
+            if u >= 0 {
+                self.live_under = u;
+            }
+        }
+        self.live_under
     }
 
     /// Advance the clock to `now`.
@@ -606,6 +617,7 @@ impl Session {
             return;
         }
         if self.handle > 0 {
+            self.underruns(); // kept while the stream lives
             let p = sys(SYS_AUDIO_POS, self.handle as u64, AUDIO_POS_PLAYED, 0, 0);
             let rate = self.sound.as_ref().map_or(48_000, |s| s.out_rate).max(1) as u64;
             if p < 0 {
