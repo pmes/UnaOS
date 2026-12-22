@@ -1,0 +1,46 @@
+
+running 7 tests
+test a_keyway_across_the_seam ... FAILED
+test a_cut_face_another_cut_does_not_touch ... ok
+test every_uncut_cylinder_face_is_its_box ... ok
+test a_run_out_keyway ... FAILED
+test a_keyway_away_from_the_seam ... FAILED
+test a_second_keyway_into_the_cut_face ... FAILED
+test the_refusals_say_what_to_do ... ok
+
+failures:
+
+---- a_keyway_across_the_seam stdout ----
+
+thread 'a_keyway_across_the_seam' (6527) panicked at unaos/libs/cad/brep_core/tests/keyway.rs:112:41:
+tessellate: Triangulation { face: Id(20) }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- a_run_out_keyway stdout ----
+
+thread 'a_run_out_keyway' (6529) panicked at unaos/libs/cad/brep_core/tests/keyway.rs:112:41:
+tessellate: Triangulation { face: Id(20) }
+
+---- a_keyway_away_from_the_seam stdout ----
+
+thread 'a_keyway_away_from_the_seam' (6528) panicked at unaos/libs/cad/brep_core/tests/keyway.rs:112:41:
+tessellate: Triangulation { face: Id(15) }
+
+---- a_second_keyway_into_the_cut_face stdout ----
+
+thread 'a_second_keyway_into_the_cut_face' (6530) panicked at unaos/libs/cad/brep_core/tests/keyway.rs:112:41:
+tessellate: Triangulation { face: Id(28) }
+
+
+failures:
+    a_keyway_across_the_seam
+    a_keyway_away_from_the_seam
+    a_run_out_keyway
+    a_second_keyway_into_the_cut_face
+
+test result: FAILED. 3 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+
+417 |     let mut extra: Vec<Vec<f64>> = vec![Vec::new(); b.edges.len()];
+
+error: test failed, to rerun pass `-p brep_core --test keyway`

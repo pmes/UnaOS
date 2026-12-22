@@ -1,0 +1,44 @@
+
+running 7 tests
+test a_run_out_keyway ... FAILED
+test a_keyway_across_the_seam ... FAILED
+test every_uncut_cylinder_face_is_its_box ... ok
+test a_cut_face_another_cut_does_not_touch ... FAILED
+test the_refusals_say_what_to_do ... ok
+test a_second_keyway_into_the_cut_face ... FAILED
+test a_keyway_away_from_the_seam ... ok
+
+failures:
+
+---- a_run_out_keyway stdout ----
+
+thread 'a_run_out_keyway' (6596) panicked at unaos/libs/cad/brep_core/tests/keyway.rs:105:5:
+volume 19763.789825590073 vs 19359.117094899466
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- a_keyway_across_the_seam stdout ----
+
+thread 'a_keyway_across_the_seam' (6594) panicked at unaos/libs/cad/brep_core/tests/keyway.rs:105:5:
+volume 19517.668598469896 vs 19408.001307599632
+
+---- a_cut_face_another_cut_does_not_touch stdout ----
+
+thread 'a_cut_face_another_cut_does_not_touch' (6593) panicked at unaos/libs/cad/brep_core/tests/keyway.rs:164:5:
+19416.625820442187 vs 19406.043072471715
+
+---- a_second_keyway_into_the_cut_face stdout ----
+
+thread 'a_second_keyway_into_the_cut_face' (6597) panicked at unaos/libs/cad/brep_core/tests/keyway.rs:146:58:
+second: CoEdgeCount { edge: Id(7), uses: 3 }
+
+
+failures:
+    a_cut_face_another_cut_does_not_touch
+    a_keyway_across_the_seam
+    a_run_out_keyway
+    a_second_keyway_into_the_cut_face
+
+test result: FAILED. 3 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+
+error: test failed, to rerun pass `-p brep_core --test keyway`

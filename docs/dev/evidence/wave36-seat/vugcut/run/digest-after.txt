@@ -1,0 +1,35 @@
+bracket-full.vug failures 0
+  br mass 81f7eaaf679ccc7d tess 5f3097b310f6d655
+bracket.vug failures 0
+  br mass db9af2028d0aad00 tess 0ae1ef03c3064f4d
+encl-floor-arc.vug failures 1
+encl-floor-chain.vug failures 0
+  box mass 11193b556bdcfb4b tess 61e78d7498a58a07
+encl-floor-line.vug failures 1
+encl-lip.vug failures 0
+  box mass 7abfb23245ee209f tess 3ce0b0b7e61daac9
+encl-rim-outer.vug failures 1
+encl-study.vug failures 0
+  box mass 7abfb23245ee209f tess 3ce0b0b7e61daac9
+shaft-cf.vug failures 0
+  sh mass 8b5fa70cbeca26d9 tess 3bc84df9dd4a9af6
+shaft-crosshole.vug failures 1
+shaft-flat.vug failures 0
+  sh mass 916dfa495eca59f2 tess a33a098716effbef
+shaft-keyway-closed.vug failures 0
+  sh mass b439ff0fd24c3e5d tess a35319b2559a8c64
+shaft-keyway-round.vug failures 1
+shaft-keyway-runout.vug failures 0
+  sh mass 4d0932f029f7258e tess 431808a129c5d4ee
+shaft-study.vug failures 0
+  sh mass 8b5fa70cbeca26d9 tess 3bc84df9dd4a9af6
+shaft.vug failures 0
+  sh mass d2c71a2fa54c7dbd tess eedbbd731bfc5ea5
+shaft-study-q4.vug failures 0
+  sh mass 8b5fa70cbeca26d9 tess 3bc84df9dd4a9af6
+encl-chain-study.vug failures 0
+  box mass 11193b556bdcfb4b tess 61e78d7498a58a07
+encl-floor-chain.vug failures 0
+  box mass 11193b556bdcfb4b tess 61e78d7498a58a07
+shaft-study-q2.vug failures 0
+  sh mass 8b5fa70cbeca26d9 tess 3bc84df9dd4a9af6

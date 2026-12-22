@@ -1,0 +1,1 @@
+radial-slot-study.vug -> docs/dev/evidence/wave36-seat/vugcut/frames/radial-slot-study.png

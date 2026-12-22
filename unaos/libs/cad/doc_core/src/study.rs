@@ -514,12 +514,29 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
             s.id, s.line, word_of(s, *edge, "edge")
         ),
         MeshRefusal::SharpEdge { edge, degrees } => alloc::format!(
-            "study {} (line {}) did not mesh: SharpEdge: the faces at {} meet at {degrees:.2} degrees, under {}",
-            s.id, s.line, word_of(s, *edge, "edge"), volmesh_core::MIN_EDGE_DIHEDRAL_DEG
+            "study {} (line {}) did not mesh: SharpEdge: the faces at {} meet at {degrees:.2} degrees, under {}{}",
+            s.id, s.line, word_of(s, *edge, "edge"), volmesh_core::MIN_EDGE_DIHEDRAL_DEG,
+            // CUT-CURVED (SR1559): owed VOLMESH-SHARP-KEYWAY.
+            if cut_at(&s.body, *edge) {
+                alloc::format!(
+                    "; a keyway's wall meets the shaft at {degrees:.2} degrees; the mesher takes convex edges of {} degrees or more: this part can be modelled and exported but not yet studied",
+                    volmesh_core::MIN_EDGE_DIHEDRAL_DEG
+                )
+            } else {
+                String::new()
+            }
         ),
         MeshRefusal::SharpFaceCorner { face, vertex, degrees } => alloc::format!(
-            "study {} (line {}) did not mesh: SharpFaceCorner: {} has a {degrees:.2} degree corner at {}, under {}",
-            s.id, s.line, word_of(s, *face, "face"), word_of(s, *vertex, "vertex"), volmesh_core::MIN_CORNER_DEG
+            "study {} (line {}) did not mesh: SharpFaceCorner: {} has a {degrees:.2} degree corner at {}, under {}{}",
+            s.id, s.line, word_of(s, *face, "face"), word_of(s, *vertex, "vertex"), volmesh_core::MIN_CORNER_DEG,
+            if cut_at(&s.body, *vertex) {
+                alloc::format!(
+                    "; the cut into the shaft leaves a {degrees:.2} degree corner; the mesher takes face corners of {} degrees or more: this part can be modelled and exported but not yet studied",
+                    volmesh_core::MIN_CORNER_DEG
+                )
+            } else {
+                String::new()
+            }
         ),
         MeshRefusal::NotSwept { id, op } => alloc::format!(
             "study {} (line {}) did not mesh: NotSwept: the body holds {}, which the {op:?} did not make",
@@ -890,4 +907,17 @@ pub fn forecast_study(s: &StudyOut, tol: Tol) -> Option<Result<volmesh_core::For
     let params = MeshParams { h: s.h, max_elements: u64::MAX };
     let field = SizeField { per_quarter_turn: s.quarter, faces: Vec::new(), grade: STUDY_GENERAL_GRADE };
     Some(volmesh_core::general_forecast(&s.body, &params, &field, tol))
+}
+
+/// CUT-CURVED (LEDGER SR1559): whether an edge, or a vertex, of the body bounds a cut cylinder face (a keyway's, a
+/// slot's, a part-way flat's), so a mesher refusal there is said as what it means for the part today.
+fn cut_at(b: &brep_core::Brep, id: brep_core::Id) -> bool {
+    let edges: Vec<usize> = match b.edges.iter().position(|e| e.id == id) {
+        Some(k) => alloc::vec![k],
+        None => match b.vertices.iter().position(|v| v.id == id) {
+            Some(v) => (0..b.edges.len()).filter(|&k| b.edges[k].v.contains(&(v as u32))).collect(),
+            None => return false,
+        },
+    };
+    b.coedges.iter().any(|c| edges.contains(&(c.edge as usize)) && brep_core::trim::is_cut(b, b.loops[c.loop_ as usize].face))
 }
