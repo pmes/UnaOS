@@ -17,9 +17,9 @@
 //! | `linux` | refused from the desktop: the Linux ABI runs a foreground session; the line names `linux <path>` |
 //! | `/a/PROGRAM.BIN` | launch that program, then hand it the file (below); film and sound open `/apps/STRIA.ELF` this way (STRIACUT SR10301) — reached only for a REGISTRANT of the file's type (OPENERTRUST B447: `assoc::opener_for_in` refuses any other path a file's `una:preferred` names) |
 //!
-//! On x86 the file path is delivered as one `BUS_VERB_NOTICE` frame in the spawned program's mailbox
-//! (`arch::syscall::bus_notice_to`, the same queue its `SYS_MRECV` drains), and the wire says so. aarch64 has no
-//! such notice: there the launch carries the path as the program's argument (STRIACUT SR10301), and the wire says that.
+//! The launch carries the file's path as the program's argument (STRIACUT SR10301), and the wire says so. An x86 build without
+//! `wc` spawns with no arguments: there the path follows as one `BUS_VERB_NOTICE` frame in the program's mailbox
+//! (`arch::syscall::bus_notice_to`, the same queue its `SYS_MRECV` drains), and the wire says that.
 use alloc::string::String;
 
 use super::{Act, JOBS, MAX_JOBS};
@@ -124,22 +124,20 @@ pub fn open(id: &str, path: &str, mime: &str) -> String {
             alloc::format!("Linux programs run at the shell: linux {}", path)
         }
         prog if prog.starts_with('/') => { #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware", feature = "aarch64_el0")))] if let Some(s) = program_running(prog, path, mime) { return s; } // ONEINSTANCE2 (rmbp-ledger B751): a RUNNING program is raised and handed the file as OPEN_ARG, nothing launched (file tail); LINE-NEUTRAL fold, code before this line's first `//`.
-            #[cfg(target_arch = "x86_64")]
-            let r = open("launch", prog, crate::fs::filetype::UNAOS_ELF);
-            #[cfg(not(target_arch = "x86_64"))]
+            // STRIACUT (SR10301, review F5): the file is the program's argument on both arches, so its first open is this one
             let r = launch_with(prog, path);
             let slot = JOBS.lock().iter().rev().find(|j| j.name == prog).map(|j| j.asid);
             match slot {
                 Some(_s) => {
-                    #[cfg(target_arch = "x86_64")]
+                    #[cfg(all(target_arch = "x86_64", not(feature = "wc")))] // this build's spawn takes no argument
                     {
                         let rc = crate::arch::syscall::bus_notice_to(_s as usize, path.as_bytes());
                         serial_println!(
-                            "[quarry] open PROGRAM prog={} file={} type={} -> launched; file delivered as BUS_VERB_NOTICE to slot {} rc={} (no SYS_EXEC argv yet, quarry.md 7 item 8)",
+                            "[quarry] open PROGRAM prog={} file={} type={} -> launched; file delivered as BUS_VERB_NOTICE to slot {} rc={} (no argument in this build)",
                             prog, path, mime, _s, rc
                         );
                     }
-                    #[cfg(not(target_arch = "x86_64"))]
+                    #[cfg(not(all(target_arch = "x86_64", not(feature = "wc"))))]
                     serial_println!(
                         "[quarry] open PROGRAM prog={} file={} type={} -> launched with the file as its argument",
                         prog, path, mime
@@ -156,9 +154,8 @@ pub fn open(id: &str, path: &str, mime: &str) -> String {
     }
 }
 
-/// STRIACUT (SR10301): aarch64's `launch` arm with the file as the program's argument (`argv = [prog, file]`), behind the
+/// STRIACUT (SR10301): the `launch` arm with the file as the program's argument (`argv = [prog, file]`), behind the
 /// same trust question, reap and job ceiling the `launch` id has.
-#[cfg(not(target_arch = "x86_64"))]
 fn launch_with(prog: &str, file: &str) -> String {
     if !crate::fs::apptrust::launch_gate(&crate::shell::vfs_mount_table(), prog) {
         return alloc::format!("{} is not on the system volume: answer the question first", super::leaf(prog));
@@ -176,7 +173,7 @@ fn launch_with(prog: &str, file: &str) -> String {
 // ONEINSTANCE2 (rmbp-ledger B751; BP-ring3-18) — TAIL-APPENDED, so no line above moves. The program arm asks the arch's
 // one-instance check FIRST, as the glass (`origin::with(Glass, …)`: a Quarry open is the user's verb): a running `prog`
 // is raised and handed `path` as one `BUS_VERB_OPEN_ARG` frame — the frame a launch with that argument sends — and
-// nothing is launched. Not running: `None`, and the arm launches it and hands the file over as before (NOTICE on x86).
+// nothing is launched. Not running: `None`, and the arm launches it and hands the file over as before (its argument; NOTICE on x86 without `wc`).
 // Wire: `[quarry] open PROGRAM prog=<p> file=<f> type=<t> -> running; file delivered as BUS_VERB_OPEN_ARG rc=<n>`.
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware", feature = "aarch64_el0")))] // SR9707: `arch::syscall` on aarch64 is `aarch64_el0`-gated
 pub fn program_running(prog: &str, path: &str, mime: &str) -> Option<String> {

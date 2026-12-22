@@ -8,8 +8,8 @@
 // playing video? throw getting it up to speed natively into the mix."
 //
 // WHAT IT IS. A resizable window (SYS_WIN_CREATE2, 960x540 logical) over one media file read off the volume: `stria <path>` (argv[1]; a Quarry double-click
-// delivers the path as a BUS_VERB_NOTICE frame in this program's mailbox, video/quarry/openers.rs, polled every
-// pass). The container is demuxed by demux_core (MP4, Matroska, WebM; a bare WAV/FLAC/Ogg/MP3/AAC/AIFF file goes
+// passes the path the same way, video/quarry/openers.rs; one while it runs comes as a frame in this program's mailbox, polled
+// every pass). The container is demuxed by demux_core (MP4, Matroska, WebM; a bare WAV/FLAC/Ogg/MP3/AAC/AIFF file goes
 // straight to audio_core), the pictures decoded by vp8_core / vp9_core / av1_core / h264_core and the sound by
 // audio_core — the SAME no_std cores the host Stria (handlers/stria, gneiss_pal's dsp arm) plays through (seam
 // `shared-core`). STRIACUT (LEDGER SR10301): the kernel's Player and editor are gone; this program is the one editor and
@@ -134,7 +134,7 @@ const SLOW_MIN: u64 = 60;
 const SLOW_SETTLE_MS: u64 = 2_000;
 /// A written end of stream that has not played out by then is taken as played.
 const DRAIN_MS: u64 = 4_000;
-/// The default file when none is named (the staged sample, its card twin under a UnaFS root).
+/// The self-test's film (the staged sample, its card twin under a UnaFS root).
 const TESTF: [&str; 2] = ["/system/test-f/TEST.WEBM", "/boot/system/test-f/TEST.WEBM"];
 
 pub const BG: u32 = 0x10_1014;
@@ -1263,14 +1263,9 @@ fn open_film(win: &mut Win, path: &str) -> Option<Session> {
     }
 }
 
-/// A file named on the command line, else the staged sample.
+/// The file named on the command line.
 fn first_path() -> Option<String> {
-    if let Some(a) = una_abi::args() {
-        if let Some(p) = a.get(1).and_then(|b| core::str::from_utf8(b).ok()) {
-            return Some(String::from(p));
-        }
-    }
-    TESTF.iter().find(|p| sys::stat_size(p.as_bytes()).is_ok()).map(|p| String::from(*p))
+    una_abi::args()?.get(1).and_then(|b| core::str::from_utf8(b).ok()).map(String::from)
 }
 
 /// `stria export <edl> [<folder>] [<words>]`: the edit, and the export's line.
