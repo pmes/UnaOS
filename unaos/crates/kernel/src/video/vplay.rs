@@ -5396,6 +5396,19 @@ pub fn register() {
 
 fn nleplan_fixture() {
     use timeline_core::{view, Clip, GainEnv, Kind, Timebase, Timeline};
+    // `tests nle` ran first when the root was there early: its last job was ended (never finished, no frame shown), which holds
+    // every `l` below, and can leave its EDL open after its window closed. With no Player open both are nobody's.
+    if !super::player::is_open() {
+        stop();
+        let t0 = now();
+        while LIVE.load(Ordering::Acquire) && now().saturating_sub(t0) < 3_000 {
+            crate::arch::sched::sleep_ticks(10);
+        }
+        if !LIVE.load(Ordering::Acquire) {
+            *JOB.lock() = None;
+            edit_close();
+        }
+    }
     if EDIT.lock().is_some() {
         serial_println!(":: NLEPLAN: reason=busy (an EDL is open in the Player) -> SKIP ::");
         return;
