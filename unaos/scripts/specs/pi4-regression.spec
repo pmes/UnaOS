@@ -2568,5 +2568,5 @@ COUNT 16 \[serline\] fill \d+
 FORBID \[serial\] dropped \d+ lines
 
 # --- ROWKEEP (LEDGER SR10299): an owner row is found on the volume, moves with its file, and `~BW` leftovers are finished or removed.
-REQUIRE :: ROWKEEP: bits=0x7ff want=0x7ff rows=[0-9]+ -> PASS ::
+REQUIRE :: ROWKEEP: bits=0x1fff want=0x1fff rows=[0-9]+ -> PASS ::
 FORBID :: ROWKEEP: .* -> FAIL ::

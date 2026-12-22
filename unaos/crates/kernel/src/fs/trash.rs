@@ -99,7 +99,7 @@ impl TrashFs for Mt {
         if crate::fs::fat::is_long_name(leaf(dst)) {
             serial_println!("[fs] mv {} -> {} lfn=1 ok={} sectors_written={}", src, dst, r.is_ok(), crate::fs::fat::sector_write_count().wrapping_sub(before));
         }
-        r.map_err(err_s)
+        r.map_err(|e| crate::fs::vfs::in_use_words(&e, src).unwrap_or_else(|| err_s(e)))
     }
     fn set_attr(&mut self, path: &str, key: &str, v: Attr) -> Result<(), String> {
         let v = match v {

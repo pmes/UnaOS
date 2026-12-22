@@ -1074,7 +1074,10 @@ fn fs_mv(console: &mut Console, src: &str, dst: &str, force: bool) {
         Ok(()) => vfs_say(console, &alloc::format!("moved {} -> {}", spath, dpath)),
         Err(VfsError::Backend("exists")) =>
             console.println(&alloc::format!("mv: {}: file exists (-EEXIST)", dpath)),
-        Err(e) => vfs_fail(console, "mv", &dpath, e),
+        Err(e) => match crate::fs::vfs::in_use_words(&e, &spath) {
+            Some(w) => vfs_say(console, &alloc::format!("mv: {} (-EBUSY)", w)),
+            None => vfs_fail(console, "mv", &dpath, e),
+        },
     }
 }
 
@@ -5458,7 +5461,7 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
                 Err(msg) => console.println(&msg),
             },
             #[cfg(not(feature = "aarch64_el0"))]
-            1 | 2 => console.println("owner: not needed on this machine: the volume keeps each file's owner with the file"),
+            1 | 2 => console.println("owner: not on this machine: the boot volume has no owners here, and the main disk keeps each file's owner with the file"),
             _ => console.println("usage: owner <file> | owner <file> <user> | owner <file> none"),
         },
         "rm" | "del" => {
@@ -7499,6 +7502,7 @@ fn vfs_err(e: crate::fs::vfs::VfsError) -> String {
         Denied => String::from("permission denied (-EACCES)"),
         Unsupported => String::from("operation not supported on this volume (-ENOTSUP)"),
         Backend(crate::fs::vfs::BUSY) => alloc::format!("{} (-EAGAIN)", crate::fs::vfs::BUSY_WORDS),
+        Backend(crate::fs::vfs::IN_USE) => String::from("open in a program. Close it and try again. (-EBUSY)"),
         Backend(s) => alloc::format!("backend error: {}", s),
     }
 }

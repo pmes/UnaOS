@@ -250,7 +250,7 @@ fn poll() {
     #[cfg(target_arch = "x86_64")]
     if let Some(cpu) = crate::arch::smp::worker_cpu(0) {
         if !PROBING.swap(true, Ordering::AcqRel) {
-            crate::arch::sched::spawn_stack("wall-probe", probe_task, cpu, cpu, crate::arch::sched::PRIO_NORMAL, crate::arch::sched::RENDER_PATH_STACK_SIZE); // the render task's stack: the decode ran there
+            crate::arch::sched::spawn_stack("wall-probe", probe_task, cpu, cpu, crate::arch::sched::PRIO_NORMAL, crate::arch::sched::STORE_STACK_SIZE); // X86STACKPAPER (SR10335): 27,480 B. the render task's stack: the decode ran there
         }
         return;
     }

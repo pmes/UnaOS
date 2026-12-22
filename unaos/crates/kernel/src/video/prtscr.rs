@@ -2770,10 +2770,10 @@ fn capture_post() -> bool {
     if PENDING.load(Ordering::Relaxed) || SLICING.load(Ordering::Relaxed) {
         serial_println!(
             "[prtscr] capture owed on=pump cpu={} -> to=prtscr-capture cpu={} stack={} (PRTSCROFFPUMP: the encode + save leave the hid pump)",
-            pump, cpu, crate::arch::sched::PUMP_PATH_STACK_SIZE
+            pump, cpu, crate::arch::sched::STORE_STACK_SIZE
         );
     }
-    crate::arch::sched::spawn_stack("prtscr-capture", capture_worker, cpu, cpu, crate::arch::sched::PRIO_NORMAL, crate::arch::sched::PUMP_PATH_STACK_SIZE);
+    crate::arch::sched::spawn_stack("prtscr-capture", capture_worker, cpu, cpu, crate::arch::sched::PRIO_NORMAL, crate::arch::sched::STORE_STACK_SIZE); // X86STACKPAPER (SR10335): 32,104 B by direct calls
     true
 }
 

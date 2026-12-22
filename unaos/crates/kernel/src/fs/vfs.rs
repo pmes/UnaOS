@@ -1232,7 +1232,11 @@ fn fat_err(e: crate::fs::fat::FatError) -> VfsError {
 /// SR10299: the owner row of a FAT file could not be read or written: the errno the row store answered.
 #[cfg(feature = "aarch64_el0")]
 fn row_err(rc: i64) -> VfsError {
-    if rc == una_abi::EAGAIN { VfsError::Backend(BUSY) } else { VfsError::Backend("owner-row") }
+    match rc {
+        una_abi::EAGAIN => VfsError::Backend(BUSY),
+        una_abi::EBUSY => VfsError::Backend(IN_USE),
+        _ => VfsError::Backend("owner-row"),
+    }
 }
 
 /// VFS-2: map a FAT *create*-path error. `Unsupported` here means the name is
@@ -4145,6 +4149,14 @@ impl MountTable {
 pub const BUSY: &str = "busy";
 /// What a person is told.
 pub const BUSY_WORDS: &str = "The disk is busy. Try again.";
+/// The backend word for a file that cannot be renamed or moved while a program has it open (`-EBUSY`, SR10299).
+pub const IN_USE: &str = "in-use";
+
+/// The sentence for a person whose rename or move of `path` was refused with [`IN_USE`]; `None` for any other error.
+pub fn in_use_words(e: &VfsError, path: &str) -> Option<String> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    (*e == VfsError::Backend(IN_USE)).then(|| alloc::format!("{} is open in a program. Close it and try again.", name))
+}
 
 impl MountTable {
     /// This table has no `/` because the root's volume could not be bound for now: a path no mount claims answers [`BUSY`].

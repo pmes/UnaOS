@@ -28236,8 +28236,8 @@ fn row_owed(dir_lba: u64, dir_off: u32) -> bool {
 }
 
 /// The owner opens a file whose row is owed: store it, with the grants it has now. Refused: it stays owed, and the open
-/// goes on. Called with no namespace hold.
-fn settle_owed_row(fs: &crate::fs::fat::FatFs, name: &str, fc: u32, dir_lba: u64, dir_off: usize, ppid: PrincipalRecord) {
+/// goes on. Called with no namespace hold. `true`: stored, or no volume could hold it.
+fn settle_owed_row(fs: &crate::fs::fat::FatFs, name: &str, fc: u32, dir_lba: u64, dir_off: usize, ppid: PrincipalRecord) -> bool {
     let mut rc = persist_owner(fs, name, fc, dir_lba, dir_off, ppid);
     if rc == 0 {
         rc = acl_rc(&native_persist_grants_r(dir_lba, dir_off as u32));
@@ -28246,6 +28246,7 @@ fn settle_owed_row(fs: &crate::fs::fat::FatFs, name: &str, fc: u32, dir_lba: u64
         owed_done(dir_lba, dir_off as u32);
     }
     serial_println!("[acl] open file={} rc={}: its missing owner row {}", name, rc, if rc == 0 { "is stored" } else { "is still owed" });
+    rc == 0
 }
 
 /// Store the owner row of a new root file: `0` or an errno. A machine with no volume for rows loses the mark again, so that
@@ -28424,6 +28425,28 @@ fn openfile_is_open(dir_lba: u64, dir_off: u32) -> bool {
     OPEN_FILES.lock().iter().any(|r| r.refcount != 0 && r.dir_lba == dir_lba && r.dir_off == dir_off)
 }
 
+/// How a stored owner is named to a person: `user:ann#1001` is "ann". Never the key itself.
+fn owner_word(key: &[u8]) -> alloc::string::String {
+    let text = |b: &[u8]| alloc::string::String::from_utf8_lossy(b).into_owned();
+    if let Some(u) = key.strip_prefix(b"user:") {
+        return text(u.split(|&c| c == b'#').next().unwrap_or(u));
+    }
+    match key.strip_prefix(b"prog:") {
+        Some(p) => alloc::format!("the program {}", text(p)),
+        None => "a program".into(),
+    }
+}
+
+/// What the person reads when a new owner took the place of an old one with permissions given to others. `None`: not known.
+fn dropped_words(grants: Option<usize>) -> alloc::string::String {
+    match grants {
+        Some(0) => alloc::string::String::new(),
+        Some(1) => ". 1 permission given to someone else was dropped".into(),
+        Some(n) => alloc::format!(". {} permissions given to others were dropped", n),
+        None => ". Any permissions given to others were dropped".into(),
+    }
+}
+
 /// The shell's `owner <file> [<user>|none]`: who owns a file of the boot volume, and the administrator's way to give a file whose
 /// owner record is lost an owner again, or to open it to everyone. `path` is absolute. Returns the line for the person.
 pub fn owner_verb(path: &str, to: Option<&str>) -> alloc::string::String {
@@ -28464,11 +28487,16 @@ pub fn owner_verb(path: &str, to: Option<&str>) -> alloc::string::String {
             },
             None => match stored_row(lba, off as u32) {
                 Err(_) => return format!("owner: {}: {}", path, LATER),
-                Ok(Some(r)) if r.first_cluster == 0 || de.first_cluster() == 0 || r.first_cluster == de.first_cluster() => r.owner,
+                Ok(Some(r)) if r.first_cluster == 0 || de.first_cluster() == 0 || r.first_cluster == de.first_cluster() => {
+                    if principal_from_native(&r.owner).is_none() {
+                        return format!("{}: closed, its owner is not known to this system. `owner {} <user>` gives it an owner, `owner {} none` opens it to every account", path, path, path);
+                    }
+                    r.owner
+                }
                 Ok(_) => return format!("{}: closed, its owner record is lost. `owner {} <user>` gives it an owner, `owner {} none` opens it to every account", path, path, path),
             },
         };
-        return format!("{}: owned by {}", path, core::str::from_utf8(&name).unwrap_or("?"));
+        return format!("{}: owned by {}", path, owner_word(&name));
     };
     if to == "none" {
         drop(ns);
@@ -28489,6 +28517,15 @@ pub fn owner_verb(path: &str, to: Option<&str>) -> alloc::string::String {
     #[cfg(not(feature = "login"))]
     let who: Option<PrincipalRecord> = None;
     let Some(who) = who else { return format!("owner: {}: no such user", to) };
+    let grants = match owned_snapshot_row(lba, off as u32) {
+        Some((_, g)) => Some(g.iter().filter(|g| g.1 != 0).count()),
+        None if !marked => Some(0),
+        None => match stored_row(lba, off as u32) {
+            Ok(Some(r)) if r.first_cluster == 0 || de.first_cluster() == 0 || r.first_cluster == de.first_cluster() => Some(r.grants.len()),
+            Ok(_) => Some(0),
+            Err(_) => None,
+        },
+    };
     if fs.mark_owned(lba, off, true).is_err() {
         return format!("owner: {}: the boot volume could not be written; nothing changed", path);
     }
@@ -28497,11 +28534,15 @@ pub fn owner_verb(path: &str, to: Option<&str>) -> alloc::string::String {
     }
     owe_row(lba, off as u32); // until it is stored: the row stays in RAM and the owner's next open stores it
     drop(ns);
-    settle_owed_row(&fs, &vol, de.first_cluster(), lba, off, who);
-    if row_owed(lba, off as u32) {
-        return format!("{}: owned by {} until this machine restarts; the disk is busy. Run the command again to keep it", path, to);
+    let gone = dropped_words(grants);
+    if !settle_owed_row(&fs, &vol, de.first_cluster(), lba, off, who) {
+        let then = if marked { "it closes again" } else { "it closes to every ordinary account" };
+        return format!("{}: owned by {} for now, but that could not be saved{}. After a restart {}. Run the command again when the disk is free.", path, to, gone, then);
     }
-    format!("{}: owned by {}", path, to)
+    if no_row_volume(&crate::fs::unafs::with_unafs_read(|_| true)) {
+        return format!("{}: this disk cannot keep who owns a file. It is {}'s until this machine restarts; after that every account can open it{}", path, to, gone);
+    }
+    format!("{}: owned by {}{}", path, to, gone)
 }
 
 // ── SR10299: the owner row goes where its file goes. Kernel-side FAT roads (the path table: shell, file browser, Trash). ──
@@ -28526,7 +28567,7 @@ pub fn owned_rename<T>(
         return Ok(go());
     }
     if openfile_is_open(from.0, from.1 as u32) {
-        return Err(EAGAIN);
+        return Err(una_abi::EBUSY);
     }
     let done = go();
     let Ok((_, lba, off)) = &done else { return Ok(done) };
@@ -28621,7 +28662,8 @@ fn sweep_beside(fs: &crate::fs::fat::FatFs) {
                 continue;
             }
         };
-        let to = row.map(|r| r.name);
+        // A row that names another first cluster is a former file's of this slot: the file never got its own.
+        let to = row.filter(|r| r.first_cluster == 0 || de.first_cluster() == 0 || r.first_cluster == de.first_cluster()).map(|r| r.name);
         // `Some(old)` = finish the swap (over the old file, if there is one); `None` = remove the new file.
         let finish = match &to {
             None => None,
@@ -28630,6 +28672,10 @@ fn sweep_beside(fs: &crate::fs::fat::FatFs) {
                 Err(FatError::NotFound) => Some(None),
                 Ok((o, l, f)) if !o.is_dir => match (fs.owned_mark(l, f), stored_row(l, f as u32)) {
                     (Ok(true), Ok(None)) => Some(Some((l, f, o.first_cluster()))),
+                    (Ok(true), Ok(Some(r))) if r.first_cluster != 0 && o.first_cluster() != 0 && r.first_cluster != o.first_cluster() => {
+                        serial_println!("[bus] sweep file={} for={}: the owner row at that file's place is another file's -> both kept", tmp, n);
+                        continue;
+                    }
                     (Ok(_), Ok(_)) => None,
                     _ => continue,
                 },
@@ -28665,7 +28711,7 @@ fn sweep_beside(fs: &crate::fs::fat::FatFs) {
 #[inline(never)]
 fn rowkeep_witness() {
     use crate::fs::vfs::{FatBackend, VfsBackend, KERNEL_PRINCIPAL};
-    const WANT: u32 = 0x7FF;
+    const WANT: u32 = 0x1FFF;
     const A: &str = "ROWKEEP.BIN";
     const B: &str = "Row keep, a longer name.bin";
     const C: &str = "ROWKEEP2.BIN";
@@ -28727,6 +28773,25 @@ fn rowkeep_witness() {
     if moved && ask(B, &p) == 0 && ask(B, &q) == EACCES {
         bits |= 1 << 4;
     }
+    // To another directory and back: the mark and the row are at the file's slot there, and it comes home owned.
+    const D: &str = "ROWKEEP.DIR";
+    let there = "ROWKEEP.DIR/ROWKEEP.BIN";
+    if vol.create(D, crate::fs::vfs::NodeKind::Dir, KERNEL_PRINCIPAL).is_ok() {
+        let out = vol.rename(B, there, KERNEL_PRINCIPAL).is_ok();
+        let held = match fs.find_located(D) {
+            Ok((d, _, _)) => match fs.locate_in_dir(d.first_cluster(), A) {
+                Ok((f, l, o)) => f.size == 3 && matches!(fs.owned_mark(l, o), Ok(true)) && matches!(stored_row(l, o as u32), Ok(Some(_))),
+                Err(_) => false,
+            },
+            Err(_) => false,
+        };
+        let back = vol.rename(there, B, KERNEL_PRINCIPAL).is_ok();
+        forget(B);
+        if out && held && back && ask(B, &p) == 0 && ask(B, &q) == EACCES {
+            bits |= 1 << 11;
+        }
+        let _ = vol.remove_dir(D, KERNEL_PRINCIPAL);
+    }
     let cut = vol.truncate(B, 0, KERNEL_PRINCIPAL).is_ok() && vol.write(B, 0, b"two!", KERNEL_PRINCIPAL).is_ok();
     forget(B);
     if cut && matches!(fs.find_located(B), Ok((d, _, _)) if d.size == 4) && ask(B, &p) == 0 && ask(B, &q) == EACCES {
@@ -28765,6 +28830,19 @@ fn rowkeep_witness() {
         sweep_beside(&fs);
         if fs.find_located("~BW00F2.TMP").is_err() && matches!(fs.find_located(C), Ok((d, _, _)) if d.size == 5) && ask(C, &p) == 0 {
             bits |= 1 << 9; // the old file lost its row to the write: finished over it
+        }
+    }
+    if bus_lay(&fs, "~BW00F1.TMP", C, b"stale", ASID, 0, p, None).is_ok() {
+        if let Ok((d, l, o)) = fs.find_located("~BW00F1.TMP") {
+            // The row left by a former file of this slot, which was for A.
+            let stale = crate::fs::unafs::with_unafs(|u| {
+                crate::fs::unafs::native_acl_write_on(u, l, o as u32, A, d.first_cluster() + 1, b"prog:NOBODY.BIN", &[])
+            });
+            owned_clear(l, o as u32);
+            sweep_beside(&fs);
+            if matches!(stale, Ok(true)) && fs.find_located("~BW00F1.TMP").is_err() && fs.find_located(A).is_err() && ask(C, &p) == 0 {
+                bits |= 1 << 12; // not finished under a name that is not its own: removed
+            }
         }
     }
     if fs.create_in_root(BIT, 0x20).is_ok() {
