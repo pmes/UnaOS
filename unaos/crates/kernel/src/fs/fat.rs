@@ -7107,29 +7107,50 @@ pub fn preemptoff_span_probe() -> ((bool, bool), (bool, bool)) {
 /// and 4 are the lowercase flags other systems use; this one no system assigns. A rename and a size publish keep it.
 #[cfg(target_arch = "aarch64")]
 const OWNED_MARK: u8 = 0x40;
+/// The same byte: a file laid beside the one it replaces (`bus write`), not in its place yet. The boot looks for it.
+#[cfg(target_arch = "aarch64")]
+const BESIDE_MARK: u8 = 0x20;
 
 #[cfg(target_arch = "aarch64")]
 impl FatFs {
     /// Does the entry at (`dir_lba`, `dir_off`) carry the owned mark?
     pub fn owned_mark(&self, dir_lba: u64, dir_off: usize) -> Result<bool, FatError> {
+        self.entry_mark(dir_lba, dir_off, OWNED_MARK)
+    }
+
+    /// Is this a file laid beside another and not in its place yet?
+    pub fn beside_mark(&self, dir_lba: u64, dir_off: usize) -> Result<bool, FatError> {
+        self.entry_mark(dir_lba, dir_off, BESIDE_MARK)
+    }
+
+    /// Mark this entry as laid beside, or take that mark off.
+    pub fn mark_beside(&self, dir_lba: u64, dir_off: usize, on: bool) -> Result<(), FatError> {
+        self.set_entry_mark(dir_lba, dir_off, BESIDE_MARK, on)
+    }
+
+    fn entry_mark(&self, dir_lba: u64, dir_off: usize, bit: u8) -> Result<bool, FatError> {
         if dir_off + 32 > SECTOR_SIZE {
             return Err(FatError::Io);
         }
         let mut buf = [0u8; SECTOR_SIZE];
         self.rd_sector(dir_lba, &mut buf)?;
-        Ok(buf[dir_off + 12] & OWNED_MARK != 0)
+        Ok(buf[dir_off + 12] & bit != 0)
     }
 
     /// Set or clear the owned mark, a sector RMW under the directory lock. No write when it already reads so.
     pub fn mark_owned(&self, dir_lba: u64, dir_off: usize, on: bool) -> Result<(), FatError> {
+        self.set_entry_mark(dir_lba, dir_off, OWNED_MARK, on)
+    }
+
+    fn set_entry_mark(&self, dir_lba: u64, dir_off: usize, bit: u8, on: bool) -> Result<(), FatError> {
         if dir_off + 32 > SECTOR_SIZE {
             return Err(FatError::Io);
         }
-        with_dir_lock_src(self.source, "mark_owned", || {
+        with_dir_lock_src(self.source, "set_entry_mark", || {
             let mut buf = [0u8; SECTOR_SIZE];
             self.rd_sector(dir_lba, &mut buf)?;
             let was = buf[dir_off + 12];
-            let now = if on { was | OWNED_MARK } else { was & !OWNED_MARK };
+            let now = if on { was | bit } else { was & !bit };
             if now == was {
                 return Ok(());
             }

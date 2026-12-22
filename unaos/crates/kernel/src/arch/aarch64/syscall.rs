@@ -18150,6 +18150,7 @@ fn atr_maybe_boot_rebuild() {
         return;
     }
     if let Ok(fs) = crate::fs::fat::mount() {
+        sweep_beside(&fs); // SR10299: before the rows are read, so that they meet the files' final names
         let _ = native_migrate_from_sidecar(&fs); // K6: move committed IMAGE_SHA256 rows to native first
         let _ = native_rebuild_into_owned(&fs); // K7: enforce SOLELY from the native store (no legacy fallback)
     }
@@ -23004,12 +23005,15 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
     owned_clear(dir_lba, dir_off as u32);
     let deferred = openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cluster);
     let renamed = (0..4).any(|_| fs.rename_entry(0, &tmp, name).is_ok());
+    if renamed {
+        let _ = fs.mark_beside(n_lba, n_off, false); // left on, it says nothing under this name
+    }
     drop(ns);
     if !deferred && cluster != 0 {
         free_orphan_chain(cluster);
     }
     if !renamed {
-        serial_println!("[bus] write file={}: the old file is gone and the new one could not take its name: it is {}", name, tmp);
+        serial_println!("[bus] write file={}: the old file is gone and the new one could not take its name: it is {} until the next boot", name, tmp);
         return EIO;
     }
     0
@@ -23041,6 +23045,11 @@ fn bus_lay(
         Err(crate::fs::fat::FatError::Busy) => return Err(EAGAIN),
         Err(_) => return Err(EIO),
     };
+    // SR10299: marked before its first byte, so that what a power cut leaves can be told from a person's file ([`sweep_beside`]).
+    if slot != row_name && fs.mark_beside(lba, off, true).is_err() {
+        let _ = fs.mark_dir_deleted(lba, off);
+        return Err(EIO);
+    }
     let mut fc = de.first_cluster();
     if !content.is_empty() {
         match fs.write_grow(fc, 0, lba, off, 0, content) {
@@ -28577,5 +28586,74 @@ fn owed_done(dir_lba: u64, dir_off: u32) {
     let _irq = IrqGuard::mask_save();
     if let Some(e) = OWED_ROWS.lock().iter_mut().find(|e| **e == (dir_lba, dir_off)) {
         *e = (0, 0);
+    }
+}
+
+/// Is this a name `bus_write` gives the file it lays beside the old one, `~BWxxxx.TMP`?
+fn beside_name(n: &str) -> bool {
+    let b = n.as_bytes();
+    b.len() == 11 && b[..3].eq_ignore_ascii_case(b"~BW") && b[3..7].iter().all(u8::is_ascii_hexdigit) && b[7..].eq_ignore_ascii_case(b".TMP")
+}
+
+/// At boot, what a power cut in a `bus write` left: a root file with such a name AND the beside mark AND the owned mark.
+/// Its owner row, stored after its last byte, carries the name it was for. The old file is gone, or its row is (the write clears
+/// that just before the swap): the swap is finished. The old file stands with its row, or the new one never got a row: the
+/// new one is removed, the old was not touched. A row that cannot be read, or a file no account owns: left alone and said.
+fn sweep_beside(fs: &crate::fs::fat::FatFs) {
+    use crate::fs::fat::FatError;
+    let Ok(entries) = fs.read_root() else { return };
+    for e in entries.iter().filter(|e| !e.is_dir && beside_name(e.name())) {
+        let tmp = e.name();
+        let ns = ns_lock();
+        let Ok((de, lba, off)) = fs.find_located(tmp) else { continue };
+        if de.is_dir || !matches!(fs.beside_mark(lba, off), Ok(true)) {
+            continue; // a person's file, whatever it is called
+        }
+        if !matches!(fs.owned_mark(lba, off), Ok(true)) {
+            serial_println!("[bus] sweep file={}: left by a cut write, no owner says whose -> kept", tmp);
+            continue;
+        }
+        let row = match stored_row(lba, off as u32) {
+            Ok(r) => r,
+            Err(rc) => {
+                serial_println!("[bus] sweep file={} rc={}: its owner row cannot be read now -> kept", tmp, rc);
+                continue;
+            }
+        };
+        let to = row.map(|r| r.name);
+        // `Some(old)` = finish the swap (over the old file, if there is one); `None` = remove the new file.
+        let finish = match &to {
+            None => None,
+            Some(n) if n.eq_ignore_ascii_case(tmp) => continue, // renamed to this by a person
+            Some(n) => match fs.find_located(n) {
+                Err(FatError::NotFound) => Some(None),
+                Ok((o, l, f)) if !o.is_dir => match (fs.owned_mark(l, f), stored_row(l, f as u32)) {
+                    (Ok(true), Ok(None)) => Some(Some((l, f, o.first_cluster()))),
+                    (Ok(_), Ok(_)) => None,
+                    _ => continue,
+                },
+                _ => continue,
+            },
+        };
+        let (what, ok, free) = match (finish, &to) {
+            (Some(old), Some(n)) => {
+                let gone = old.map_or(true, |(l, f, _)| fs.mark_dir_deleted(l, f).is_ok());
+                let ok = gone && fs.rename_entry(0, tmp, n).is_ok();
+                if ok {
+                    let _ = fs.mark_beside(lba, off, false);
+                }
+                ("finished", ok, old.map_or(0, |o| if gone { o.2 } else { 0 }))
+            }
+            _ => {
+                // The row first (K1-F2): a refused clear leaves the file for the next boot.
+                let ok = acl_rc(&crate::fs::unafs::native_acl_clear_r(lba, off as u32)) == 0 && fs.mark_dir_deleted(lba, off).is_ok();
+                ("removed", ok, if ok { de.first_cluster() } else { 0 })
+            }
+        };
+        drop(ns);
+        if free != 0 {
+            free_orphan_chain(free);
+        }
+        serial_println!("[bus] sweep file={} for={}: {} ok={}", tmp, to.as_deref().unwrap_or("-"), what, ok as u8);
     }
 }
