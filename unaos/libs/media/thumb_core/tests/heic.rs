@@ -69,6 +69,11 @@ fn thumbheic_the_stored_picture_is_the_final_one() {
         assert_eq!(p.rgba, pixel_core::orient_rgba(s.w, s.h, &s.rgba, orientation).2, "turned {angle}");
         assert_eq!(decodes, 1, "the photo itself is left alone");
     }
+    // A mirrored photo's small picture is mirrored with it (HEIF-IMIR SR1698).
+    let f = photo(4, 4, 250, 190, vec![build::imir(1)], vec![small()], &[(18, 1)]);
+    let Thumb::Stored(p) = shown(&f, &SMALL_BOX).0 else { panic!() };
+    let s = scale::into_size(alone.width, alone.height, &alone.rgba, p.w, p.h).unwrap();
+    assert_eq!(p.rgba, pixel_core::orient_rgba(s.w, s.h, &s.rgba, 2).2);
 }
 
 #[test]
@@ -76,7 +81,6 @@ fn thumbheic_only_a_stored_picture_that_will_do() {
     let square = build::clap((190, 1), (190, 1), (0, 1), (0, 1));
     let mut broken = small();
     broken.data.truncate(40);
-    let mirrored = photo(4, 4, 250, 190, vec![build::imir(0)], vec![small()], &[(18, 1)]);
     for (why, f, caps) in [
         ("there is none", photo(4, 4, 250, 190, vec![], vec![], &[]), SMALL_BOX),
         ("it is another picture's", photo(4, 4, 250, 190, vec![], vec![small()], &[(18, 2)]), SMALL_BOX),
@@ -86,7 +90,6 @@ fn thumbheic_only_a_stored_picture_that_will_do() {
     ] {
         assert!(still(shown(&f, &caps).0) == whole(&f, &caps), "{why}");
     }
-    assert_eq!(shown(&mirrored, &SMALL_BOX), (Thumb::Nothing(Why::NoPicture), 0));
 }
 
 #[test]
@@ -96,6 +99,10 @@ fn thumbheic_tile_by_tile_is_the_whole_made_small() {
         (8, 6, 500, 280, vec![build::irot(3)]),
         (8, 6, 500, 280, vec![build::clap((301, 1), (201, 1), (-7, 1), (3, 1)), build::irot(1)]),
         (1, 9, 64, 432, vec![]),
+        // HEIF-IMIR (SR1698): mirrored either way, before and after a turn and a cut.
+        (4, 4, 250, 190, vec![build::imir(0)]),
+        (4, 4, 250, 190, vec![build::irot(1), build::imir(1)]),
+        (8, 6, 500, 280, vec![build::imir(1), build::clap((301, 1), (201, 1), (-7, 1), (3, 1)), build::irot(3)]),
     ] {
         let f = photo(cols, rows, w, h, props, vec![], &[]);
         for caps in [Caps::HOST, SMALL_BOX] {

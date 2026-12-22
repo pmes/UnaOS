@@ -11,13 +11,13 @@
 //! 2. Else **the photo**, a tile at a time: each is decoded ([`Host::still`]), added into the small canvas and dropped, so
 //!    one tile and the canvas are held, never the picture; the bytes are those of the whole made small. What its `clap` leaves out is not decoded.
 //!
-//! A photo turned by `clap` and `irot` is shown as they say; one mirrored by `imir` shows no picture, as Facet refuses it.
+//! A photo cut, turned or mirrored by `clap`, `irot` and `imir` (HEIF-IMIR SR1698) is shown as they say, as Facet shows it.
 
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use demux_core::heif::{self, Heif, Item, ItemKind, Nclx, Transform};
+use demux_core::heif::{self, Heif, Item, ItemKind, Nclx, Transform, View};
 
 use crate::picture::{BESIDE, boxed, same_shape};
 use crate::read::Counted;
@@ -37,68 +37,32 @@ fn why(e: demux_core::Error) -> Why {
     if matches!(e, demux_core::Error::TooBig { .. }) { Why::TooLarge } else { Why::Unreadable }
 }
 
-/// What of the stored picture is shown, and how many quarter turns anticlockwise.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct View {
-    x: u32,
-    y: u32,
-    w: u32,
-    h: u32,
-    turn: u8,
+/// What of the stored picture is shown ([`heif::View`], the ONE reading Facet's decode uses too).
+fn view(w: u32, h: u32, t: &[Transform]) -> Result<View, Why> {
+    View::of(w, h, t).ok_or(Why::Unreadable)
 }
 
-impl View {
-    /// The `w x h` picture after `t`, each applied in its turn to what the ones before it show (HEIF 6.5.1).
-    fn of(w: u32, h: u32, t: &[Transform]) -> Result<View, Why> {
-        let mut v = View { x: 0, y: 0, w, h, turn: 0 };
-        for t in t {
-            match t {
-                Transform::Irot(a) => v.turn = (v.turn + a) & 3,
-                Transform::Clap(c) => {
-                    let (sw, sh) = v.shown();
-                    let (x, y, w, h) = c.rect(sw, sh).ok_or(Why::Unreadable)?;
-                    let (dx, dy) = match v.turn {
-                        0 => (x, y),
-                        1 => (v.w - y - h, x),
-                        2 => (v.w - x - w, v.h - y - h),
-                        _ => (y, v.h - x - w),
-                    };
-                    let (w, h) = if v.turn & 1 == 1 { (h, w) } else { (w, h) };
-                    v = View { x: v.x + dx, y: v.y + dy, w, h, turn: v.turn };
-                }
-                Transform::Imir(_) => return Err(Why::NoPicture),
-            }
-        }
-        if v.w == 0 || v.h == 0 { Err(Why::Unreadable) } else { Ok(v) }
-    }
-    /// `(a, b)` of the stored picture as it is shown, and back.
-    fn turned(&self, (a, b): (u32, u32)) -> (u32, u32) {
-        if self.turn & 1 == 1 { (b, a) } else { (a, b) }
-    }
-    fn shown(&self) -> (u32, u32) {
-        self.turned((self.w, self.h))
-    }
-    /// The size it has in the box, as stored.
-    fn fit(&self, caps: &Caps) -> (u32, u32) {
-        let (w, h) = self.shown();
-        self.turned(scale::fitted(w, h, caps.box_w, caps.box_h))
-    }
-    /// `p`, the whole view at any size and as stored, made into the box upright.
-    fn boxed(&self, p: Rgba, caps: &Caps) -> Result<Rgba, Why> {
-        let img = pixel_core::Image {
-            width: p.w,
-            height: p.h,
-            rgba: p.rgba,
-            frames: None,
-            loop_count: None,
-            orientation: [1, 8, 3, 6][self.turn as usize & 3],
-            icc: None,
-            text: Vec::new(),
-        };
-        match boxed(&img, (self.w, self.h), caps)? {
-            Thumb::Still { pic, .. } => Ok(pic),
-            _ => Err(Why::Unreadable),
-        }
+/// The size `v` has in the box, as stored.
+fn fit(v: &View, caps: &Caps) -> (u32, u32) {
+    let (w, h) = v.shown();
+    v.turned(scale::fitted(w, h, caps.box_w, caps.box_h))
+}
+
+/// `p`, the whole of `v` at any size and as stored, made into the box upright.
+fn upright(v: &View, p: Rgba, caps: &Caps) -> Result<Rgba, Why> {
+    let img = pixel_core::Image {
+        width: p.w,
+        height: p.h,
+        rgba: p.rgba,
+        frames: None,
+        loop_count: None,
+        orientation: v.orientation(),
+        icc: None,
+        text: Vec::new(),
+    };
+    match boxed(&img, (v.w, v.h), caps)? {
+        Thumb::Still { pic, .. } => Ok(pic),
+        _ => Err(Why::Unreadable),
     }
 }
 
@@ -137,7 +101,7 @@ impl Canvas {
         if v.w > 65536 || v.h > 65536 {
             return Err(Why::TooLarge); // `box_rows`' own bound: 255 x w x h stays far below 2^64
         }
-        let (dw, dh) = v.fit(caps);
+        let (dw, dh) = fit(&v, caps);
         if dw == 0 || dh == 0 {
             return Err(Why::Unreadable);
         }
@@ -199,7 +163,7 @@ pub(crate) fn make(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Resu
         _ => return Err(Why::NoPicture),
     };
     if let Some((w, ht)) = grid.map(|g| (g.width, g.height)).or(of.ispe) {
-        let v = View::of(w, ht, &of.transforms)?;
+        let v = view(w, ht, &of.transforms)?;
         if let Some(pic) = stored(src, &h, v, caps, host) {
             return Ok(Thumb::Stored(pic));
         }
@@ -213,10 +177,10 @@ pub(crate) fn make(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Resu
             let (w, ht) = of.ispe.ok_or(Why::Unreadable)?;
             room(caps, 0, w, ht, bytes_of(of), host)?;
             let p = decode(src, &h, of, None, caps, host)?;
-            let v = View::of(p.w, p.h, &of.transforms)?;
+            let v = view(p.w, p.h, &of.transforms)?;
             let mut c = Canvas::new(v, caps)?;
             c.add(&p, 0, 0);
-            v.boxed(c.done(), caps)?
+            upright(&v, c.done(), caps)?
         }
     };
     Ok(Thumb::Still { pic, length_ns: None })
@@ -224,7 +188,7 @@ pub(crate) fn make(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Resu
 
 /// The photo's own small picture, if one will do for `v`: the least of them.
 fn stored(src: &Arc<Counted>, h: &Heif, v: View, caps: &Caps, host: &mut dyn Host) -> Option<Rgba> {
-    let fit = v.fit(caps);
+    let fit = fit(&v, caps);
     let does = |s: (u32, u32)| s.0 >= fit.0 && s.1 >= fit.1 && same_shape(s, (v.w, v.h));
     let small = h.refs.iter().filter(|r| &r.kind == b"thmb" && r.to.contains(&h.primary)).filter_map(|r| h.item(r.from));
     let small = small.filter(|i| i.id != h.primary && matches!(i.kind, ItemKind::Hvc1 | ItemKind::Av01) && i.ispe.is_some_and(does));
@@ -232,12 +196,12 @@ fn stored(src: &Arc<Counted>, h: &Heif, v: View, caps: &Caps, host: &mut dyn Hos
     let (w, ht) = small.ispe?;
     room(caps, 0, w, ht, bytes_of(small), host).ok()?;
     let p = decode(src, h, small, None, caps, host).ok()?;
-    if does((p.w, p.h)) { v.boxed(p, caps).ok() } else { None }
+    if does((p.w, p.h)) { upright(&v, p, caps).ok() } else { None }
 }
 
 /// The grid `g` of `of`, tile by tile.
 fn tiles(src: &Arc<Counted>, h: &Heif, of: &Item, g: heif::Grid, caps: &Caps, host: &mut dyn Host) -> Result<Rgba, Why> {
-    let v = View::of(g.width, g.height, &of.transforms)?;
+    let v = view(g.width, g.height, &of.transforms)?;
     if of.dimg.len() as u64 != g.rows as u64 * g.columns as u64 {
         return Err(Why::Unreadable);
     }
@@ -260,7 +224,7 @@ fn tiles(src: &Arc<Counted>, h: &Heif, of: &Item, g: heif::Grid, caps: &Caps, ho
         }
         c.add(&p, x, y);
     }
-    v.boxed(c.done(), caps)
+    upright(&v, c.done(), caps)
 }
 
 fn bytes_of(i: &Item) -> u64 {
@@ -303,7 +267,13 @@ mod tests {
         let px: Vec<u8> = (0..w * h).flat_map(|i| [(i % w) as u8, (i / w) as u8, 0, 255]).collect();
         let clap = |cw, ch, ho| Transform::Clap(Clap { width: (cw, 1), height: (ch, 1), horiz_off: (ho, 1), vert_off: (1, 1) });
         for a in 0..4u8 {
-            for t in [vec![Transform::Irot(a), clap(8, 6, 2)], vec![clap(20, 10, -1), Transform::Irot(a), clap(6, 4, 1), Transform::Irot(1)]] {
+            for t in [
+                vec![Transform::Irot(a), clap(8, 6, 2)],
+                vec![clap(20, 10, -1), Transform::Irot(a), clap(6, 4, 1), Transform::Irot(1)],
+                vec![Transform::Imir(a & 1), Transform::Irot(a), clap(8, 6, 2)],
+                vec![Transform::Irot(a), Transform::Imir(0), clap(8, 6, 1), Transform::Irot(3)],
+                vec![Transform::Irot(a), Transform::Imir(1), clap(8, 6, 1), Transform::Imir(0), clap(4, 4, 0)],
+            ] {
                 let mut want = (w, h, px.clone());
                 for s in &t {
                     match s {
@@ -313,21 +283,25 @@ mod tests {
                             let row = |r: u32| ((r * want.0 + x) * 4) as usize..((r * want.0 + x + cw) * 4) as usize;
                             want = (cw, ch, (y..y + ch).flat_map(|r| want.2[row(r)].to_vec()).collect());
                         }
-                        Transform::Imir(_) => unreachable!(),
+                        // The words of the standard on the pixels: 0 top for bottom, 1 left for right.
+                        Transform::Imir(m) => {
+                            let (w, h) = (want.0 as usize, want.1 as usize);
+                            let at = |x: usize, y: usize| if *m == 0 { (x, h - 1 - y) } else { (w - 1 - x, y) };
+                            want.2 = (0..w * h).flat_map(|i| { let (x, y) = at(i % w, i / w); want.2[(y * w + x) * 4..][..4].to_vec() }).collect();
+                        }
                     }
                 }
-                let v = View::of(w, h, &t).unwrap();
+                let v = view(w, h, &t).unwrap();
                 let mut c = Canvas::new(v, &Caps::HOST).unwrap();
                 // In four pieces, the last first.
                 for (x, y) in [(12, 8), (0, 8), (12, 0), (0, 0)] {
                     let rgba = (y..y + 8).flat_map(|r| px[((r * w + x) * 4) as usize..((r * w + x + 12) * 4) as usize].to_vec()).collect();
                     c.add(&Rgba { w: 12, h: 8, rgba }, x as u64, y as u64);
                 }
-                let got = v.boxed(c.done(), &Caps::HOST).unwrap();
+                let got = upright(&v, c.done(), &Caps::HOST).unwrap();
                 assert_eq!((got.w, got.h, got.rgba), want, "{t:?}");
             }
         }
-        assert_eq!(View::of(w, h, &[Transform::Imir(0)]), Err(Why::NoPicture));
     }
 
     /// Whatever the pieces and the ratio, the bytes are those of THE box scaler over the whole picture.
@@ -337,11 +311,11 @@ mod tests {
         let px: Vec<u8> = (0..w * h).flat_map(|i| [(i % 251) as u8, (i / w % 256) as u8, (i * 7 % 253) as u8, 255]).collect();
         let cut = |x: u32, y: u32, cw: u32, ch: u32| -> Vec<u8> { (y..y + ch).flat_map(|r| px[((r * w + x) * 4) as usize..((r * w + x + cw) * 4) as usize].to_vec()).collect() };
         for (v, tw, th) in [
-            (View { x: 0, y: 0, w, h, turn: 0 }, 173, 130),
-            (View { x: 3, y: 2, w: 640, h: 490, turn: 0 }, 173, 130),
-            (View { x: 101, y: 57, w: 331, h: 333, turn: 0 }, 346, 104),
-            (View { x: 5, y: 9, w: 77, h: 500, turn: 0 }, 4, 5),
-            (View { x: 200, y: 200, w: 30, h: 20, turn: 0 }, 692, 520),
+            (View { x: 0, y: 0, w, h, mirror: false, turn: 0 }, 173, 130),
+            (View { x: 3, y: 2, w: 640, h: 490, mirror: false, turn: 0 }, 173, 130),
+            (View { x: 101, y: 57, w: 331, h: 333, mirror: false, turn: 0 }, 346, 104),
+            (View { x: 5, y: 9, w: 77, h: 500, mirror: false, turn: 0 }, 4, 5),
+            (View { x: 200, y: 200, w: 30, h: 20, mirror: false, turn: 0 }, 692, 520),
         ] {
             let mut c = Canvas::new(v, &Caps::HOST).unwrap();
             for ty in 0..h / th {

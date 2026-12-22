@@ -1,0 +1,8 @@
+HEIF-IMIR (SR1698): a mirrored photo. It kept its icon, and Facet refused it by name.
+demux_core's `heif::View` is now THE reading of clap, irot and imir, in any order and number, as one rectangle of the stored picture and one
+EXIF orientation. gneiss_pal's decode_heif (Facet's and Aether's) and thumb_core's thumbnail both use it; thumb_core's own copy is gone.
+Which way: the note in demux_core said axis 0 is left for right. It is top for bottom. One 64 x 48 AVIF with either value added:
+                        corner that was top left is now
+  axis 0                bottom left    Chromium 158, and ImageMagick (libheif)
+  axis 1                top right      Chromium 158
+No mirrored photo from a real phone has been read.

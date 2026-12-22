@@ -110,8 +110,66 @@ pub enum Transform {
     Clap(Clap),
     /// `irot`: angle x 90 degrees anticlockwise (0..=3).
     Irot(u8),
-    /// `imir`: axis 0 = vertical (left-right flip), 1 = horizontal (top-bottom flip).
+    /// `imir`: 0 exchanges the top and the bottom, 1 the left and the right (ISO/IEC 23008-12:2022 6.5.12, whose first
+    /// edition's words read the other way; Chromium 158 and libheif do this).
     Imir(u8),
+}
+
+/// HEIF-IMIR (SR1698): what a picture's transforms come to: a rectangle of the picture as it is stored, turned upright.
+/// THE one reading of `clap`, `irot` and `imir`, in whatever order and number, for a whole decode and a thumbnail alike.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct View {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+    /// Left and right exchanged, before the turn.
+    pub mirror: bool,
+    /// Quarter turns anticlockwise.
+    pub turn: u8,
+}
+
+impl View {
+    /// The `w x h` picture after `t`, each applied in its turn to what the ones before it show (HEIF 6.5.1); `None` when
+    /// a `clap` leaves the picture or shows nothing of it.
+    pub fn of(w: u32, h: u32, t: &[Transform]) -> Option<View> {
+        let mut v = View { x: 0, y: 0, w, h, mirror: false, turn: 0 };
+        for t in t {
+            match t {
+                Transform::Irot(a) => v.turn = (v.turn + a) & 3,
+                // A mirror after a turn is the same mirror before the opposite one; top for bottom is a half turn more.
+                Transform::Imir(axis) => {
+                    v.mirror = !v.mirror;
+                    v.turn = if *axis == 1 { 4 - v.turn } else { 6 - v.turn } & 3;
+                }
+                Transform::Clap(c) => {
+                    let (sw, sh) = v.shown();
+                    let (x, y, w, h) = c.rect(sw, sh)?;
+                    let (dx, dy) = match v.turn {
+                        0 => (x, y),
+                        1 => (v.w - y - h, x),
+                        2 => (v.w - x - w, v.h - y - h),
+                        _ => (y, v.h - x - w),
+                    };
+                    let (w, h) = v.turned((w, h));
+                    let dx = if v.mirror { v.w - dx - w } else { dx };
+                    v = View { x: v.x + dx, y: v.y + dy, w, h, ..v };
+                }
+            }
+        }
+        (v.w != 0 && v.h != 0).then_some(v)
+    }
+    /// `(a, b)` of the stored picture as it is shown, and back.
+    pub fn turned(&self, (a, b): (u32, u32)) -> (u32, u32) {
+        if self.turn & 1 == 1 { (b, a) } else { (a, b) }
+    }
+    pub fn shown(&self) -> (u32, u32) {
+        self.turned((self.w, self.h))
+    }
+    /// The turn and the mirror as an EXIF orientation (tag 0x0112).
+    pub fn orientation(&self) -> u8 {
+        (if self.mirror { [2, 5, 4, 7] } else { [1, 8, 3, 6] })[self.turn as usize & 3]
+    }
 }
 
 /// One item and everything the file says about it.
