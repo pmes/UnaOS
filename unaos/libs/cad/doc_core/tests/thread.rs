@@ -126,9 +126,14 @@ fn every_way_it_says_no() {
         assert!(no(&NUT.replace("d=6.75", &format!("d={d}")), &on(BORE, "std=M8")).contains("is tapped in a hole 6.647 to 6.75 mm wide"), "{d}");
     }
     // The pitch, the class, the length.
-    for p in ["1.5", "0", "-1"] {
-        assert_eq!(no(BOLT, &on(SHANK, &format!("std=M8 pitch={p}"))), format!("M8 has no pitch of {p} mm; it is more than 0 and at most the coarse 1.25 mm"));
+    // Old -> new (THREADS-FINE, SR1692): "it is more than 0 and at most the coarse 1.25 mm", and any pitch up to it was taken: 1.1 was.
+    for p in ["1.5", "1.1", "0.5", "0", "-1"] {
+        assert_eq!(
+            no(BOLT, &on(SHANK, &format!("std=M8 pitch={p}"))),
+            format!("M8 has no pitch of {p} mm; it has 1.25 mm (coarse) and 1, 0.75 mm (fine, recalled from ISO 261, not checked against the standard)")
+        );
     }
+    assert!(no(BOLT, &on(SHANK, "std=M8 pitch=0.8")).contains("it has 1.25 mm (coarse) and 1, 0.75 mm"));
     assert_eq!(no(BOLT, &on(SHANK, "std=M8 class=6H")), "class 6H is a hole's; a shaft's are small, such as 6g");
     assert_eq!(no(NUT, &on(BORE, "std=M8 class=6g")), "class 6g is a shaft's; a hole's are capital, such as 6H");
     for l in ["35", "0"] {
@@ -182,4 +187,23 @@ fn a_study_knows_its_body_is_threaded() {
         }
     }
     assert!(doc_core::thread::study_words(&["M8 x 1.25".into(), "M6 x 1".into()]).unwrap().starts_with("the M8 x 1.25 and M6 x 1 threads are not modelled"));
+}
+
+/// THREADS-FINE (SR1692): the table as data: every size has its fine pitches, each finer than its coarse one, coarser first; a shaft of
+/// each size takes each of them, the pitch written out or the coarse one by default, and says which standard it is recalled from.
+#[test]
+fn every_fine_pitch_of_every_size_is_taken() {
+    for t in &doc_core::METRIC {
+        let fine = t.fine();
+        assert!(!fine.is_empty() && fine[0] < t.pitch_mm && fine.windows(2).all(|w| w[1] < w[0]), "{}", t.name);
+        for p in core::iter::once(None).chain(fine.iter().map(|p| Some(*p))) {
+            let pitch = p.map(|p| format!(" pitch={p}")).unwrap_or_default();
+            let d = read(&with(&BOLT.replace("r=4", &format!("r={}", t.nominal_mm / 2.0)), &format!("thread th1 on=bolt face={SHANK} std={}{pitch}", t.name))).unwrap();
+            let r = replay(&d, d.tol);
+            assert!(r.failures.is_empty(), "{}", r.failures[0]);
+            assert_eq!(r.threads[0].pitch, p.unwrap_or(t.pitch_mm));
+            let doc_core::Stmt::Thread { thread, .. } = d.stmts.last().unwrap().plain() else { panic!() };
+            assert!(thread.words().contains(if p.is_none() { "(ISO 262; recalled, not checked" } else { "(ISO 261; recalled, not checked" }), "{}", thread.words());
+        }
+    }
 }

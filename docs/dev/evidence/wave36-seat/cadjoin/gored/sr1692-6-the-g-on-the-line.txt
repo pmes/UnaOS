@@ -1,0 +1,9 @@
+unaos/libs/cad/vugface_core/src/raster.rs
+- 1, 6], 2.0)
++ 1, 6], 0.0)
+
+red: a_class_is_drawn_as_written_and_a_wrong_pitch_refused
+thread 'a_class_is_drawn_as_written_and_a_wrong_pitch_refused' panicked at unaos/libs/cad/vugface_core/tests/thread.rs:208:5:
+assertion `left == right` failed
+  left: 85
+ right: 89

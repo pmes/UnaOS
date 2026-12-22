@@ -72,7 +72,10 @@ fn m_notes_the_thread_a_shaft_takes() {
     assert_eq!(f.text(), format!("{before}thread th1 on=bolt face={SHANK} std=M8 pitch=1 length=20 at=[0 0 40]\n"));
     let mut classed = f.v.design.journal.threads[0].clone();
     classed.text = "M8 x 1 - 6g".into();
-    assert_eq!(vugface_core::thread::drawn(&classed), "M8 x 1", "capitals would make a hole's class of it");
+    // Old -> new (THREADS-FINE, SR1692): the class was left out, for the screen had capitals only; it is drawn as written.
+    assert_eq!(vugface_core::thread::drawn(&classed), ("M8 X 1".to_string(), Some("6g")));
+    classed.text = "M8 x 1 - 6q".into();
+    assert_eq!(vugface_core::thread::drawn(&classed), ("M8 X 1".to_string(), None), "no glyph: left out, never drawn wrong");
     // Written, read and opened again, it draws again.
     assert_eq!(open(&f.text()).v.design.journal.threads, f.v.design.journal.threads);
 }
@@ -189,4 +192,33 @@ fn a_study_says_the_thread_is_not_modelled() {
     assert!(sf < at && with[sf + 1..at].iter().all(|l| l.starts_with("no figure is given at the places") || l.starts_with("left out: ")), "after the safety's sentences: {with:?}");
     assert_eq!(with.iter().filter(|l| *l != says).cloned().collect::<Vec<_>>(), plain);
     assert!(says.to_uppercase().chars().all(vugface_core::raster::has_glyph), "every character of it has a glyph");
+}
+
+/// THREADS-FINE (SR1692): a class is drawn small beside the size, a shaft's 6g not a hole's 6G; without one the frame is as it was; and a
+/// pitch the size does not have is refused in the tool with the ones it has.
+#[test]
+fn a_class_is_drawn_as_written_and_a_wrong_pitch_refused() {
+    let shaft = |c: &str| open(&format!("{}thread th1 on=bolt face={SHANK} std=M8{c}\n", bolt(4.0))).frame();
+    let (plain, small) = (shaft(""), shaft(" class=6g"));
+    let (all, ink) = new_ink(&plain, &small);
+    // " - 6g" adds its own dots and nothing else: 3 for the dash, 12 for the 6, 9 for the g, each 2 by 2.
+    assert_eq!((all, ink), (4 * (3 + 12 + 9), 4 * (3 + 12 + 9)));
+    // The g hangs two dots below the line; on the line it is a 9 in three dots by five.
+    let low = |b: &Frame| plain.rgba.chunks(4).zip(b.rgba.chunks(4)).rposition(|(p, q)| p != q).expect("ink") / plain.width as usize;
+    assert_eq!(low(&small), low(&shaft(" class=6h")) + 4);
+    let hole = |c: &str| open(&format!("{}thread th1 on=nut face={BORE} std=M8{c}\n", nut(6.75))).frame();
+    assert_eq!(new_ink(&hole(""), &hole(" class=6H")), (4 * (3 + 12 + 11), 4 * (3 + 12 + 11)));
+    for c in ["6g", "6h", "6e", "7H", "5g6g"] {
+        assert!(vugface_core::raster::class_drawn(c), "{c}");
+    }
+    // The shared font has no more small letters than it had: other words keep their dots.
+    assert!("gheabcr".chars().all(|c| !vugface_core::raster::has_glyph(c)) && "dfo".chars().all(vugface_core::raster::has_glyph));
+    let mut f = open(&bolt(4.0));
+    on(&mut f, SHANK);
+    f.key("m");
+    f.typed("M8x1.1");
+    f.key("Return");
+    let says = "M8 has no pitch of 1.1 mm; it has 1.25 mm (coarse) and 1, 0.75 mm (fine, recalled from ISO 261, not checked against the standard)";
+    assert_eq!(f.v.thread.as_ref().expect("still open").note.as_deref(), Some(says));
+    assert!(says.to_uppercase().chars().all(vugface_core::raster::has_glyph));
 }

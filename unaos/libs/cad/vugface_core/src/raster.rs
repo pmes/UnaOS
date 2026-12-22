@@ -518,7 +518,33 @@ pub fn has_glyph(ch: char) -> bool {
 /// One character of the bitmap font at (x, y) (its top-left), each bit a 2x2 block; an unknown character (and the
 /// space) draws nothing. Returns the advance (8 px).
 pub fn glyph(fr: &mut Frame, ch: char, x: f32, y: f32, col: [u8; 4]) -> f32 {
-    if let Some((_, rows)) = FONT.iter().find(|(c, _)| *c == ch) {
+    dots(fr, FONT.iter().find(|(c, _)| *c == ch).map(|(_, rows)| rows), x, y, col)
+}
+
+/// THREADS-FINE (LEDGER SR1692): the small letters a shaft's tolerance class needs beside [`FONT`]'s `d` and `f` (6g, 6h, 6e): capitals are
+/// a hole's. A table of its own, read by [`class_text`] alone: words drawn elsewhere in small letters keep the dots they have. The last
+/// figure is the rows a letter hangs below the line: a `g` on the line is a 9 in three dots by five.
+const CLASS: &[(char, [u8; 5], f32)] = &[('g', [3, 5, 3, 1, 6], 2.0), ('h', [4, 4, 6, 5, 5], 0.0), ('e', [2, 5, 7, 4, 3], 0.0)];
+
+/// Whether every character of a tolerance class has a glyph.
+pub fn class_drawn(s: &str) -> bool {
+    s.chars().all(|ch| has_glyph(ch) || CLASS.iter().any(|x| x.0 == ch))
+}
+
+/// A tolerance class as it is written, its small letters small.
+pub fn class_text(fr: &mut Frame, s: &str, x: f32, y: f32, col: [u8; 4]) {
+    for (k, ch) in s.chars().enumerate() {
+        let at = x + 8.0 * k as f32;
+        match CLASS.iter().find(|l| l.0 == ch) {
+            Some((_, rows, low)) => dots(fr, Some(rows), at, y + 2.0 * low, col),
+            None => glyph(fr, ch, at, y, col),
+        };
+    }
+}
+
+/// One glyph's dots, each 2x2; the advance.
+fn dots(fr: &mut Frame, rows: Option<&[u8; 5]>, x: f32, y: f32, col: [u8; 4]) -> f32 {
+    if let Some(rows) = rows {
         let (x0, y0) = (libm::roundf(x) as i32, libm::roundf(y) as i32);
         for (r, bits) in rows.iter().enumerate() {
             for c in 0..3 {

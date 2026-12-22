@@ -65,3 +65,20 @@ fn frames_the_rim_after_the_hole() {
     }
     println!("{}", shot(&f, "handle-butt-last", "parts/handle-butt-last.vug, turned and moved with the middle button"));
 }
+
+/// THREADS-FINE (SR1692): a pitch the size does not have, refused in the tool (the bolt's own frame, its class drawn, is
+/// tests/vugcut_frames.rs').
+#[test]
+#[ignore = "writes frames"]
+fn frames_a_pitch_refused() {
+    let bolt = std::fs::read_to_string(evidence().join("../vugthread/parts/04-hex-bolt.vug")).expect("the part");
+    let bare: String = bolt.lines().filter(|l| !l.starts_with("thread ")).map(|l| format!("{l}\n")).collect();
+    let mut f = open_at(&bare, (960, 640));
+    let (x, y) = f.v.project_f64([5.0, 0.0, 30.0]).expect("in view");
+    f.hover(x, y);
+    f.key("m");
+    f.typed("M10x1.1");
+    f.key("Return");
+    assert!(f.v.thread.as_ref().and_then(|t| t.note.as_deref()).is_some_and(|n| n.starts_with("M10 has no pitch of 1.1 mm")));
+    shot(&f, "pitch-refused", "m on the shank, M10x1.1, Enter");
+}

@@ -191,10 +191,11 @@ pub fn overlay<X: Face>(view: &View<X>, fr: &mut Raster) {
     crate::shell::sentence(fr, tool.note.as_deref());
 }
 
-/// What is drawn beside a thread: its size and pitch. Not its class: the screen's letters are capitals only, and a bolt's `6g` would
-/// read `6G`, which is a hole's. The document has it.
-pub fn drawn(t: &ThreadOut) -> &str {
-    t.text.split(" - ").next().unwrap_or_default()
+/// What is drawn beside a thread: its size and pitch, in capitals, and its class as it is written (THREADS-FINE, SR1692), for a bolt's `6g`
+/// in capitals is a hole's. A class with a letter the screen cannot draw is left out; the document has it.
+pub fn drawn(t: &ThreadOut) -> (String, Option<&str>) {
+    let (size, class) = t.text.split_once(" - ").map_or((t.text.as_str(), None), |(s, c)| (s, Some(c)));
+    (size.to_uppercase(), class.filter(|c| raster::class_drawn(c)))
 }
 
 /// One thread's lines and its words.
@@ -255,6 +256,11 @@ fn lines<X: Face>(view: &View<X>, fr: &mut Raster, t: &ThreadOut) {
         raster::line(fr, a, b, col);
     }
     if let Some((x, y)) = label {
-        raster::text(fr, &drawn(t).to_uppercase(), x + 8.0, y - 4.0, col);
+        let (size, class) = drawn(t);
+        raster::text(fr, &size, x + 8.0, y - 4.0, col);
+        if let Some(c) = class {
+            raster::text(fr, " - ", x + 8.0 * (1 + size.len()) as f32, y - 4.0, col);
+            raster::class_text(fr, c, x + 8.0 * (4 + size.len()) as f32, y - 4.0, col);
+        }
     }
 }
