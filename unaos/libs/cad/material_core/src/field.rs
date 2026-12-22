@@ -38,6 +38,8 @@ impl Basis {
 pub enum Provenance {
     /// Entered from memory of the named document, not yet read against it. Usable; every result built from it says so.
     Recalled,
+    /// FEA-FATIGUE (SR1730): worked out by `rule` from another figure of the entry, itself not checked: "half the recalled ultimate".
+    Derived { rule: Cow<'static, str> },
     /// Read against the named document by `by` on `date`.
     Checked { by: Cow<'static, str>, date: Cow<'static, str> },
 }
@@ -77,6 +79,9 @@ impl Sourced {
         if source.trim().is_empty() {
             return Err(MaterialError::EmptySource { what: "source" });
         }
+        if matches!(&provenance, Provenance::Derived { rule } if rule.trim().is_empty()) {
+            return Err(MaterialError::EmptySource { what: "rule" });
+        }
         if let Provenance::Checked { by, date } = &provenance {
             if by.trim().is_empty() {
                 return Err(MaterialError::EmptySource { what: "checked by" });
@@ -108,15 +113,25 @@ impl Sourced {
     pub fn provenance(&self) -> &Provenance {
         &self.provenance
     }
-    /// True until the figure is checked against its document.
+    /// True until the figure is checked against its document (one derived from an unchecked figure is not checked).
     pub fn is_recalled(&self) -> bool {
-        matches!(self.provenance, Provenance::Recalled)
+        !matches!(self.provenance, Provenance::Checked { .. })
+    }
+
+    /// Where the figure comes from, in the words a face puts beside it; None once it is checked.
+    pub fn origin(&self) -> Option<String> {
+        match &self.provenance {
+            Provenance::Recalled => Some(String::from("recalled")),
+            Provenance::Derived { rule } => Some(format!("derived: {rule}")),
+            Provenance::Checked { .. } => None,
+        }
     }
 
     /// The face's source line: `<published> <unit> <basis> — <source> (<provenance>)`.
     pub fn line(&self) -> String {
         let prov = match &self.provenance {
             Provenance::Recalled => String::from("recalled, not yet checked against the document"),
+            Provenance::Derived { rule } => format!("derived: {rule}"),
             Provenance::Checked { by, date } => format!("checked against the document by {} on {}", by, date),
         };
         format!("{} {} {} — {} ({})", self.published, self.unit.symbol(), self.basis.word(), self.source, prov)
@@ -134,6 +149,8 @@ pub enum Field {
     Yield,
     Ultimate,
     Expansion,
+    /// FEA-FATIGUE (SR1730): the fully reversed stress borne for the cycles its [`crate::Endurance`] names.
+    Endurance,
     YoungXy,
     YoungZ,
     PoissonXy,
@@ -147,8 +164,8 @@ pub enum Field {
 
 impl Field {
     /// The isotropic model's fields, in display order.
-    pub const ISOTROPIC: [Field; 6] =
-        [Field::Density, Field::Young, Field::Poisson, Field::Yield, Field::Ultimate, Field::Expansion];
+    pub const ISOTROPIC: [Field; 7] =
+        [Field::Density, Field::Young, Field::Poisson, Field::Yield, Field::Ultimate, Field::Expansion, Field::Endurance];
     /// The transversely isotropic model's fields, in display order.
     pub const TRANSVERSE: [Field; 10] = [
         Field::Density,
@@ -172,6 +189,7 @@ impl Field {
             Field::Yield => "yield",
             Field::Ultimate => "ultimate",
             Field::Expansion => "expansion",
+            Field::Endurance => "endurance",
             Field::YoungXy => "young_xy",
             Field::YoungZ => "young_z",
             Field::PoissonXy => "poisson_xy",

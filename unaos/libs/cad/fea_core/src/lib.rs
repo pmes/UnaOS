@@ -66,6 +66,7 @@ pub mod peak;
 pub mod kinds;
 pub mod reaction; // FEA-REACTIONS (SR1517)
 pub mod thermal; // FEA-THERMAL (SR1518)
+pub mod fatigue; // FEA-FATIGUE (SR1731)
 
 mod result;
 mod solve;
@@ -86,6 +87,7 @@ pub use study::{
 };
 pub use study::{Progress, Stage, run_watched}; // FEAROUNDHOLE (SR1407)
 pub use kinds::{Buckle, Buckling, Kind, MODES_MAX, Modal, Mode, run_buckling_watched, run_modal_watched}; // FEA-KINDS (SR1492, SR1493)
+pub use fatigue::{Cycle, Fatigue, Life, fatigue}; // FEA-FATIGUE (SR1731)
 pub use solve::{CONTACT_FLOPS, ENVELOPE_FLOPS, IC0_SHIFTS}; // FEAROUNDHOLE (SR1407)
 pub use result::{
     Balance, Cost, Criterion, FloorStop, floor_words, parts, ErrorEstimate, Exceeds, OutsideLinear, Peak, PinReaction, Reaction, Safety, StudyResult, Tripped,
@@ -197,6 +199,8 @@ pub enum FeaError {
     EigenNotSettled { iterations: usize, worst: f64 },
     /// FEA-THERMAL (SR1518): a temperature load in a frequency or buckling study (`kind` names it): not modelled there.
     TemperatureInKind { kind: &'static str },
+    /// FEA-FATIGUE (SR1731): a swinging load on a material whose strength has a direction (a printed part, `id`).
+    CyclePrinted { id: String },
     /// FEA-BONDED-KINDS (SR1704): a frequency or buckling study whose bodies touch without being glued.
     ContactInKind { kind: &'static str },
     /// FEA-MULTIMATERIAL (SR1586): support or load `index` (`item`) is on a face glued to body `to` of a bonded study: it
@@ -279,6 +283,10 @@ impl fmt::Display for FeaError {
             FeaError::ContactInKind { kind } => write!(
                 f,
                 "ContactInKind: {kind} takes bodies that are glued, not a contact: how much of a contact is pressed changes with the load, so there is no one stiffness"
+            ),
+            FeaError::CyclePrinted { id } => write!(
+                f,
+                "CyclePrinted: {id} is weaker across its layers than along them, and this library holds no figure for how such a part lasts under a swinging load"
             ),
             FeaError::TemperatureInKind { kind } => write!(
                 f,

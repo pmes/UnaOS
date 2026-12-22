@@ -1,0 +1,14 @@
+RED
+unaos/libs/cad/fea_core/src/fatigue.rs
+- amplitude / se + mean / su;
++ amplitude / se;
+cargo test -p fea_core --test fatigue
+
+test what_has_no_figure_is_refused_by_name ... ok
+test a_life_on_basquins_line_and_its_two_ends ... ok
+test a_bar_pulled_on_and_off_yields_before_goodman ... FAILED
+test a_round_bar_in_rotating_bending ... ok
+thread 'a_bar_pulled_on_and_off_yields_before_goodman' (2199) panicked at unaos/libs/cad/fea_core/tests/fatigue.rs:58:5:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.42s
+
+restored byte for byte

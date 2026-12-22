@@ -11,7 +11,7 @@
 //!
 //! * Data, never invented numbers: every field is a [`Sourced`] value — the PUBLISHED figure, its [`Unit`], its
 //!   [`Basis`] (typical / minimum / measured), the named source, and its [`Provenance`] (`Recalled` until a person
-//!   checks it against the document, then `Checked { by, date }`). A field without a source is ABSENT and reading it
+//!   checks it against the document, then `Checked { by, date }`; `Derived { rule }` from such a figure). A field without a source is ABSENT and reading it
 //!   refuses [`MaterialError::MaterialField`] by name. Every result built from a recalled figure says so
 //!   ([`Derived::recalled`], [`Strength::recalled`]).
 //! * Units: the consistent mm-N-s-tonne system inside (stress MPa = N/mm², density t/mm³, expansion 1/K); conversion
@@ -43,7 +43,7 @@ use core::fmt;
 pub use field::{Basis, Field, Provenance, Sourced};
 pub use geom_core::Mat3;
 pub use library::{Library, builtin_materials};
-pub use material::{Isotropic, Material, Model, PrintBasis, Transverse};
+pub use material::{Endurance, Isotropic, Material, Model, PrintBasis, Transverse};
 pub use matrix::{Derived, Voigt6, rotate_stiffness};
 pub use strength::{Process, Strength, StrengthNote};
 pub use unit::{Kind, Unit};
@@ -99,6 +99,10 @@ impl fmt::Display for MaterialError {
                     id,
                     field.name(),
                     value
+                ),
+                _ if *field == Field::Endurance && *value > 0.0 => write!(
+                    f,
+                    "NonPhysical: {id} endurance {value}: it is a stress under the ultimate, for more than 1000 cycles"
                 ),
                 _ => write!(f, "NonPhysical: {} {} = {} is not above zero", id, field.name(), value),
             },

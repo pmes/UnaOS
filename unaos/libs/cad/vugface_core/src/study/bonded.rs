@@ -340,6 +340,7 @@ pub(super) fn checked(s: &mut Solved, ts: doc_core::CheckedBodies) {
 /// bond's edge; then what one solve says of all of them.
 pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
     let r = &s.solved.result;
+    let study = cache(view).and_then(|c| c.studies.iter().find(|x| x.id == s.id));
     let mut out = Vec::new();
     // Only a body whose peak can be trusted has a figure.
     let figure = |b: &SolvedBody| b.answer.factor().filter(|_| b.peak.singular.is_none());
@@ -376,6 +377,11 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
             out.extend(said.peak_line().into_iter().chain(b.peak.sentences()).map(own));
         }
         out.extend(said.safety_lines().into_iter().map(own));
+        // FEA-FATIGUE (SR1733)
+        if let Some((st, c)) = study.and_then(|x| Some((x, x.cycle?))) {
+            let m = st.others.iter().find(|p| p.of == b.of).map_or(&st.material, |p| &p.material);
+            out.extend(fatigue::lines(&said, m, c).into_iter().map(own));
+        }
         if let Some(o) = q.outside_linear.as_ref().filter(|o| matches!(o.tripped, fea_core::Tripped::Strain | fea_core::Tripped::Both)) {
             // The linear model's test reads the whole field, the places left out with it.
             let at = match o.strain {

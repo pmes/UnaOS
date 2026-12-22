@@ -3,7 +3,7 @@
 //
 //! The library: the starting set (plain data, each figure as its source publishes it) and the entries a person adds.
 //!
-//! EVERY builtin figure is [`Provenance::Recalled`]: entered from memory of the named document and NOT yet read
+//! EVERY builtin figure is [`Provenance::Recalled`] (or derived from one that is): entered from memory of the named document and NOT yet read
 //! against it (MEASURE condition (a), SR1323). A figure becomes `Checked { by, date }` by a data edit once a person
 //! reads it against the document. A figure that could not be recalled to its printed precision is ABSENT and reading
 //! it refuses `MaterialField` by name; the absent fields are listed per entry below.
@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 
 use crate::MaterialError;
 use crate::field::{Basis, Provenance, Sourced};
-use crate::material::{Isotropic, Material, Model};
+use crate::material::{Endurance, Isotropic, Material, Model};
 use crate::unit::Unit;
 
 /// A recalled figure; the starting set's literals are finite with non-empty sources, so `ok()` never drops one (the
@@ -24,17 +24,28 @@ fn r(published: f64, unit: Unit, basis: Basis, source: &'static str) -> Option<S
     Sourced::new(published, unit, basis, source, Provenance::Recalled).ok()
 }
 
+/// FEA-FATIGUE (SR1730): a steel's endurance as half its ultimate at a million cycles, the textbook rule for steels up to
+/// 1400 MPa (the rule recalled, as the ultimate is). It scatters widely: a mean of smooth polished specimens.
+fn half_ultimate(ultimate: f64, unit: Unit) -> Option<Endurance> {
+    let rule = Provenance::Derived { rule: Cow::Borrowed("half the recalled ultimate") };
+    let strength = Sourced::new(0.5 * ultimate, unit, Basis::Typical, SHIGLEY, rule).ok()?;
+    Some(Endurance { strength, cycles: 1e6, limit: true })
+}
+
 fn iso(id: &'static str, m: Isotropic) -> Material {
     Material { id: Cow::Borrowed(id), model: Model::Isotropic(m) }
 }
 
 const EN1993: &str = "EN 1993-1-1 §3.2.6 (design values of material coefficients)";
 const EN1993_T31: &str = "EN 1993-1-1 Table 3.1 (S235, t <= 40 mm)";
+const SHIGLEY: &str = "Shigley's Mechanical Engineering Design (steels: 0.5 of the ultimate)";
 const ASM_6061: &str = "ASM Handbook Vol. 2 (typical properties, 6061-T6)";
 const A240: &str = "ASTM A240/A240M (304, annealed)";
 const SS_HB: &str = "ASM Specialty Handbook: Stainless Steels (304, annealed)";
 
 /// The starting set, in display order.
+///
+/// An endurance is present for the two steels (derived) and al-6061-t6 (recalled), absent for the rest.
 ///
 /// | id | absent (refuses `MaterialField`) |
 /// |---|---|
@@ -56,6 +67,7 @@ pub fn builtin_materials() -> Vec<Material> {
                 yield_strength: r(235.0, Unit::MPa, Min, EN1993_T31),
                 ultimate: r(360.0, Unit::MPa, Min, EN1993_T31),
                 expansion: r(12.0, Unit::MicroPerK, Typ, EN1993),
+                endurance: half_ultimate(360.0, Unit::MPa),
             },
         ),
         iso(
@@ -67,6 +79,7 @@ pub fn builtin_materials() -> Vec<Material> {
                 yield_strength: r(36.0, Unit::Ksi, Min, "ASTM A36/A36M (specified minimum yield)"),
                 ultimate: r(58.0, Unit::Ksi, Min, "ASTM A36/A36M (tensile 58-80 ksi, the minimum)"),
                 expansion: r(6.5e-6, Unit::PerDegF, Typ, "AISC Steel Construction Manual (coefficient of expansion)"),
+                endurance: half_ultimate(58.0, Unit::Ksi),
             },
         ),
         iso(
@@ -78,6 +91,8 @@ pub fn builtin_materials() -> Vec<Material> {
                 yield_strength: r(276.0, Unit::MPa, Typ, ASM_6061),
                 ultimate: r(310.0, Unit::MPa, Typ, ASM_6061),
                 expansion: r(23.6, Unit::MicroPerK, Typ, "ASM Handbook Vol. 2 (6061-T6, mean 20-100 C)"),
+                endurance: r(96.5, Unit::MPa, Typ, "ASM Handbook Vol. 2 (6061-T6, rotating beam, 500 million cycles)")
+                    .map(|strength| Endurance { strength, cycles: 5e8, limit: false }),
             },
         ),
         iso(
@@ -89,6 +104,7 @@ pub fn builtin_materials() -> Vec<Material> {
                 yield_strength: r(205.0, Unit::MPa, Min, A240),
                 ultimate: r(515.0, Unit::MPa, Min, A240),
                 expansion: None,
+                endurance: None,
             },
         ),
         iso(

@@ -6,7 +6,7 @@
 //! bad entries by name.
 
 use material_core::{
-    Basis, Field, Isotropic, Library, Material, MaterialError, Model, Provenance, Sourced, Unit, builtin_materials,
+    Basis, Endurance, Field, Isotropic, Library, Material, MaterialError, Model, Provenance, Sourced, Unit, builtin_materials,
 };
 
 use Basis::{Minimum as Min, Typical as Typ};
@@ -25,6 +25,7 @@ fn expected() -> Vec<(&'static str, Vec<(Field, f64, Unit, Basis)>)> {
                 (Field::Yield, 235.0, Unit::MPa, Min),
                 (Field::Ultimate, 360.0, Unit::MPa, Min),
                 (Field::Expansion, 12.0, Unit::MicroPerK, Typ),
+                (Field::Endurance, 180.0, Unit::MPa, Typ),
             ],
         ),
         (
@@ -35,6 +36,7 @@ fn expected() -> Vec<(&'static str, Vec<(Field, f64, Unit, Basis)>)> {
                 (Field::Yield, 36.0, Unit::Ksi, Min),
                 (Field::Ultimate, 58.0, Unit::Ksi, Min),
                 (Field::Expansion, 6.5e-6, Unit::PerDegF, Typ),
+                (Field::Endurance, 29.0, Unit::Ksi, Typ),
             ],
         ),
         (
@@ -46,6 +48,7 @@ fn expected() -> Vec<(&'static str, Vec<(Field, f64, Unit, Basis)>)> {
                 (Field::Yield, 276.0, Unit::MPa, Typ),
                 (Field::Ultimate, 310.0, Unit::MPa, Typ),
                 (Field::Expansion, 23.6, Unit::MicroPerK, Typ),
+                (Field::Endurance, 96.5, Unit::MPa, Typ),
             ],
         ),
         (
@@ -100,14 +103,21 @@ fn no_builtin_figure_claims_checked() {
     for m in builtin_materials() {
         for &f in m.model.fields() {
             if let Ok(s) = m.field(f) {
-                assert_eq!(s.provenance(), &Provenance::Recalled, "{} {}", m.id, f.name());
                 assert!(s.is_recalled());
-                assert!(s.line().ends_with("(recalled, not yet checked against the document)"), "{}", s.line());
+                // FEA-FATIGUE (SR1730): the steels' endurance is derived, and says from what.
+                if f == Field::Endurance && m.id != "al-6061-t6" {
+                    assert_eq!(s.provenance(), &Provenance::Derived { rule: "half the recalled ultimate".into() }, "{}", m.id);
+                    assert_eq!(s.published(), 0.5 * m.field(Field::Ultimate).unwrap().published(), "{}", m.id);
+                    assert!(s.line().ends_with("(derived: half the recalled ultimate)"), "{}", s.line());
+                } else {
+                    assert_eq!(s.provenance(), &Provenance::Recalled, "{} {}", m.id, f.name());
+                    assert!(s.line().ends_with("(recalled, not yet checked against the document)"), "{}", s.line());
+                }
                 n += 1;
             }
         }
     }
-    assert_eq!(n, 27);
+    assert_eq!(n, 30);
     let s235 = Library::builtin().get("steel-s235").unwrap().clone();
     assert!(s235.stiffness().unwrap().recalled);
     assert!(s235.density().unwrap().recalled);
@@ -222,6 +232,16 @@ fn bad_entries_are_refused_by_name() {
     assert_eq!(
         Sourced::new(1.0, Unit::MPa, Typ, "  ", Provenance::Recalled),
         Err(MaterialError::EmptySource { what: "source" })
+    );
+    // FEA-FATIGUE (SR1730): an endurance at the ultimate, or for too few cycles.
+    for (strength, cycles, value) in [(250.0, 1e6, 250.0), (100.0, 1e3, 1e3), (100.0, f64::INFINITY, f64::INFINITY)] {
+        let e = Endurance { strength: s(strength, Unit::MPa).unwrap(), cycles, limit: true };
+        let m = mk(Isotropic { ultimate: s(250.0, Unit::MPa), endurance: Some(e), ..Isotropic::default() });
+        assert_eq!(m.check(), Err(MaterialError::NonPhysical { id: id(), field: Field::Endurance, value }));
+    }
+    assert_eq!(
+        Sourced::new(1.0, Unit::MPa, Typ, "x", Provenance::Derived { rule: " ".into() }),
+        Err(MaterialError::EmptySource { what: "rule" })
     );
     assert!(lib.is_empty());
 }

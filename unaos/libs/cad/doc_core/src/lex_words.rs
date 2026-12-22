@@ -150,6 +150,9 @@ pub(super) fn contact(id: (String, u32), mut f: Fields, st: &mut State) -> Resul
     if let Some(kind) = st.kinds.get(&study) {
         return Err(Refusal { line, col: id.1, what: What::KindOfSeveral { study, kind: kind.to_string(), contact: id.0 } });
     }
+    if st.cycled.contains(&study) {
+        return Err(Refusal { line, col: id.1, what: What::ContactOnCycle { study, contact: id.0 } });
+    }
     let v = f.req("of")?;
     let Val::List(xs) = &v.val else { return Err(Refusal { line, col: v.col, what: What::ContactBodies { contact: id.0, found: 1 } }) };
     let of = xs.iter().map(|x| st.body(x, "of", line)).collect::<Result<Vec<_>, _>>()?;

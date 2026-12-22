@@ -30,7 +30,7 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
     for (i, s) in doc.stmts.iter().enumerate() {
         let line = doc.line(i);
         match s.plain() {
-            Stmt::Study { id, of, h, elements, budget, quarter, kind, modes } => {
+            Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle } => {
                 let Some(body) = r.bodies.iter().find(|b| b.id == *of).cloned() else {
                     fail(r, line, id, Fault::Upstream(of.clone()));
                     continue;
@@ -61,6 +61,7 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     budget: *budget,
                     quarter: *quarter,
                     kind: crate::StudyKind::fea(*kind, *modes),
+                    cycle: *cycle,
                     threads: r.threads.iter().filter(|t| t.on == *of || s.more().contains(&t.on)).map(|t| t.text.clone()).collect(),
                     supports: Vec::new(),
                     loads: Vec::new(),

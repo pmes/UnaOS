@@ -375,7 +375,8 @@ pub enum Stmt {
     /// ([`Limits`], the smaller applies).
     /// FEA-KINDS (SR1494): `kind=modal` / `kind=buckling` (absent: the static stress study, written as before) and its
     /// `modes=` (1 to 20; absent: fea_core's default, 6 modal, 1 buckling).
-    Study { id: String, of: String, h: f64, elements: Option<u64>, budget: Option<u64>, quarter: Option<u32>, kind: Option<StudyKind>, modes: Option<u32> },
+    /// FEA-FATIGUE (SR1732): `cycle=reversed` / `cycle=zero-to-max`: all the loads swing together, a stress study's alone; absent: they stand.
+    Study { id: String, of: String, h: f64, elements: Option<u64>, budget: Option<u64>, quarter: Option<u32>, kind: Option<StudyKind>, modes: Option<u32>, cycle: Option<fea_core::Cycle> },
     /// `support <id> study=<id> kind=<word> ...`: `face` the brep_core face word as stored (canonical, bracketed; None
     /// for the point kinds).
     Support { id: String, study: String, kind: SupportKind, face: Option<String> },
@@ -806,6 +807,9 @@ pub enum What {
     ThreadKeys(&'static str),
     /// FEA-KINDS (SR1494): `modes=` on a study with no `kind=` (a static study has no modes).
     ModesOnStatic { study: String },
+    /// FEA-FATIGUE (SR1732): `cycle=` on a frequency or buckling study; a `contact` in a study that has one.
+    CycleOnKind { study: String, kind: String },
+    ContactOnCycle { study: String, contact: String },
     /// FEA-BONDED-KINDS (SR1706): a `contact` in a frequency or buckling study, which takes glued bodies only.
     KindOfSeveral { study: String, kind: String, contact: String },
     /// FEA-CONTACT (SR1636): `of=` of a contact that is not two bodies.
@@ -904,6 +908,11 @@ impl core::fmt::Display for Refusal {
             What::HoleKeys(s) => write!(f, "HoleKeys: {s}"),
             What::ThreadKeys(s) => write!(f, "ThreadKeys: {s}"),
             What::Modes { study, asked } => write!(f, "Modes: study {study} asks for {asked} modes; a study takes 1 to 20"),
+            What::CycleOnKind { study, kind } => write!(f, "CycleOnKind: study {study} has cycle= and kind={kind}; how long a part lasts is read from a stress study, so take one of the two out"),
+            What::ContactOnCycle { study, contact } => write!(
+                f,
+                "ContactOnCycle: study {study} swings its loads (cycle=) and contact {contact} is in it: how much of a contact is pressed changes as the load swings, so the stress does not swing with it; glue the two bodies, or take cycle= out"
+            ),
             What::ModesOnStatic { study } => write!(f, "ModesOnStatic: study {study} has modes= but no kind=; modes are for kind=modal or kind=buckling"),
             What::LoadKind { load, found } => write!(
                 f,

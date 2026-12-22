@@ -1,0 +1,63 @@
+02-plate-on-and-off: 960x600
+keys: c (the same loads put on and taken off: no new run)
+
+VON MISES STRESS
+(MPA)
+198.2 MPA
+159.3 MPA
+120.3 MPA
+81.43 MPA
+PEAK 198.2 MPA
+42.51 MPA
+3.600 MPA
+CIVIDIS: DARK BLUE
+LOW, YELLOW HIGH
+SHAPE: AS DESIGNED
+(V: DEFORMED)
+THE RECOVERED AND REPORTED PEAKS AGREE WITHIN 0.91 % ON THE ELEMENTS AROUND
+THE PEAK
+THE PEAK WAS NOT CHECKED ON A COARSER MESH: THAT MESH WOULD BE PAST THE
+AUTOMATIC LIMIT OF 20000 DEGREES OF FREEDOM; ASK FOR THE CHECK
+FACTOR OF SAFETY 1.186 AGAINST YIELD 235 MPA (STEEL-S235, RECALLED): ABOVE 1
+BY MORE THAN THE PATCH GAP 0.91 % (NO COARSER MESH WAS CHECKED): THE PART
+DOES NOT YIELD
+FATIGUE, ALL LOADS PUT ON AND TAKEN OFF: FACTOR 1.211 AGAINST 180.0 MPA
+BORNE FOR 1E6 CYCLES (STEEL-S235, DERIVED: HALF THE RECALLED ULTIMATE), BY
+GOODMAN'S LINE TO THE ULTIMATE 360.0 MPA (RECALLED): BEYOND 1E6 CYCLES BY
+THIS FIGURE
+THE LOWER OF THE TWO FACTORS GOVERNS: 1.186 AGAINST A LOAD THAT STANDS, NOT
+1.211 IN FATIGUE
+AN ESTIMATE FROM THE STRESS READ, NOT A LIFE TO EXPECT
+WHAT MAKES A REAL PART LAST LESS, NONE OF IT COUNTED HERE: SURFACE FINISH,
+SIZE, WELDS, CORROSION, A STEADY LOAD BESIDE THE SWINGING ONE
+WHAT MAKES IT LAST MORE: A SHARP NOTCH COUNTS FOR LESS IN FATIGUE THAN ITS
+FULL STRESS, AND A PLACE THAT IS PRESSED IS COUNTED HERE AS IF IT WERE
+PULLED
+MESH COARSER THAN ASKED: 1 ELEMENT EDGES ACROSS ON [OPERAND 0 [SWEPT EXTRUDE
+L4]], [OPERAND 0 [SWEPT EXTRUDE L3]], [OPERAND 0 [SWEPT EXTRUDE L1]],
+[OPERAND 0 [SWEPT EXTRUDE L2]] (2 WANTED)
+53727 DEGREES OF FREEDOM, SOLVED IN 9.231 S
+[panel] STUDY T1 OF PLATE: ALL LOADS PUT ON AND
+[panel] TAKEN OFF; ELEMENT SIZE H 8 MM, 8
+[panel] SEGMENTS PER QUARTER TURN OF A CURVE
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA,
+[panel] POISSON 0.3, YIELD 235 MPA, ULTIMATE
+[panel] 360 MPA, RECALLED)
+[panel] SUPPORT ROOT: FIXED ON [SWEPT EXTRUDE
+[panel] L4] (PLANE, 160.0 MM²)
+[panel] LOAD PULL: FORCE [10000 0 0] N ON
+[panel] [SWEPT EXTRUDE L2] (PLANE, 160.0 MM²)
+[panel] + SUPPORT
+[panel] + LOAD
+
+every line of the result:
+the recovered and reported peaks agree within 0.91 % on the elements around the peak
+the peak was not checked on a coarser mesh: that mesh would be past the automatic limit of 20000 degrees of freedom; ask for the check
+factor of safety 1.186 against yield 235 MPa (steel-s235, recalled): above 1 by more than the patch gap 0.91 % (no coarser mesh was checked): the part does not yield
+fatigue, all loads put on and taken off: factor 1.211 against 180.0 MPa borne for 1e6 cycles (steel-s235, derived: half the recalled ultimate), by Goodman's line to the ultimate 360.0 MPa (recalled): beyond 1e6 cycles by this figure
+the lower of the two factors governs: 1.186 against a load that stands, not 1.211 in fatigue
+an estimate from the stress read, not a life to expect
+what makes a real part last less, none of it counted here: surface finish, size, welds, corrosion, a steady load beside the swinging one
+what makes it last more: a sharp notch counts for less in fatigue than its full stress, and a place that is pressed is counted here as if it were pulled
+mesh coarser than asked: 1 element edges across on [operand 0 [swept extrude l4]], [operand 0 [swept extrude l3]], [operand 0 [swept extrude l1]], [operand 0 [swept extrude l2]] (2 wanted)
+53727 degrees of freedom, solved in 9.231 s
