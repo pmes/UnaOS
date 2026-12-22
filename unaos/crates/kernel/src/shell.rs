@@ -1062,7 +1062,7 @@ fn fs_mv(console: &mut Console, src: &str, dst: &str, force: bool) {
                 }
                 // UNLINKRING-SAVE (SR10262): a file over a file is one step on UnaFS, and the moved file inherits the versions.
                 if matches!((src_st.kind, d.kind), (NodeKind::File, NodeKind::File)) {
-                    over = match mt.rename_over(&spath, &dpath, SHELL_PRINCIPAL, true) {
+                    over = match mt.rename_over(&spath, &dpath, SHELL_PRINCIPAL, &crate::fs::vfs::asker(SHELL_PRINCIPAL), true) {
                         Err(VfsError::Unsupported) => None,
                         r => Some(r),
                     };
@@ -9169,16 +9169,17 @@ pub fn fullkeep_selftest() {
 
 // UNLINKRING-SAVE (SR10262) — TAIL-APPENDED. `tests renameover`: a file with three versions is replaced by each swap a person's
 // save can take, and every one adds one: `mv -f` and `cp -f` (the shell verbs themselves), then `put_file_atomic`. A system
-// store (`put_store_atomic`) adds none and loses none. The replaced file's owner row stays on the name throughout (the
-// history must not turn public). The control is the swap they had, unlink then rename: it must lose them all.
-// `:: RENAMEOVER: before=3 mv=4 cp=5 atomic=6 store=6 newest=ok owner=ok oldswap=0 -> PASS|FAIL|SKIP ::`
+// store (`put_store_atomic`) adds none and loses none. The control is the swap they had, unlink then rename: it must lose them
+// all. `owner`: the replaced file's owner and grants stay on the name exactly, also when the file moved in has an owner and
+// grants of its own (review N4). `deny`: a person who may not read the file cannot take it over; both files stay as they were.
+// `:: RENAMEOVER: before=3 mv=4 cp=5 atomic=6 store=6 newest=ok owner=ok deny=ok oldswap=0 -> PASS|FAIL|SKIP ::`
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 pub fn renameover_selftest() {
     use crate::fs::vfs::AttrValue;
     const K: &str = SHELL_PRINCIPAL;
     let mt = vfs_mount_table();
     if !matches!(mt.volume_name("/"), Ok(v) if v == "native") {
-        serial_println!(":: RENAMEOVER: before=- mv=- cp=- atomic=- store=- newest=- owner=- oldswap=- -> SKIP reason=root-not-unafs ::");
+        serial_println!(":: RENAMEOVER: before=- mv=- cp=- atomic=- store=- newest=- owner=- deny=- oldswap=- -> SKIP reason=root-not-unafs ::");
         return;
     }
     let (doc, new) = ("/RO-DOC.TXT", "/RO-NEW.TXT");
@@ -9190,15 +9191,23 @@ pub fn renameover_selftest() {
     let count = || crate::fs::unafs::with_unafs(|fs| crate::fs::unafs::versions_on(fs, doc).map(|v| v.len())).ok().and_then(|r| r.ok()).map_or(-1, |n| n as i64);
     let newest = |want: &[u8]| crate::fs::unafs::with_unafs(|fs| crate::fs::unafs::read_version_on(fs, doc, 0)).is_ok_and(|r| r.is_ok_and(|d| d == want));
     let holds = |want: &[u8]| mt.read(doc, 0, 64).is_ok_and(|d| d == want);
-    let owned = || matches!(mt.get_attr(doc, "owner", K), Ok(AttrValue::Str(s)) if s == "erin");
+    let me = match crate::fs::vfs::asker(K) {
+        w if w == K => String::from("erin"),
+        w => w,
+    };
+    let row = |p: &str, k: &str, v: &str| mt.set_attr(p, k, AttrValue::Str(String::from(v)), K).is_ok();
+    let has = |k: &str, v: &str| matches!(mt.get_attr(doc, k, K), Ok(AttrValue::Str(s)) if s == v);
+    let owned = || has("owner", &me) && has("grants:bob", "rw") && mt.get_attr(doc, "grants:carol", K).is_err();
     clean();
-    let mut laid = mt.put_file(doc, b"one\n", K).is_ok() && mt.set_attr(doc, "owner", AttrValue::Str(String::from("erin")), K).is_ok();
+    let mut laid = mt.put_file(doc, b"one\n", K).is_ok() && row(doc, "owner", &me) && row(doc, "grants:bob", "rw");
     for b in [&b"two\n"[..], b"three\n", b"four\n"] {
         laid = laid && mt.save_file(doc, b, K).is_ok();
     }
     let before = count();
     let mut console = Console::new();
-    laid = laid && mt.put_file(new, b"moved\n", K).is_ok();
+    laid = laid && mt.put_file(new, b"moved\n", K).is_ok() && row(new, "owner", "bob") && row(new, "grants:carol", "r");
+    let deny = matches!(mt.rename_over(new, doc, K, "mallory", true), Err(crate::fs::vfs::VfsError::Denied))
+        && count() == before && holds(b"four\n") && owned() && mt.read(new, 0, 64).is_ok_and(|d| d == b"moved\n");
     fs_mv(&mut console, new, doc, true);
     let mv = count();
     let (mut seen, mut own) = (holds(b"moved\n") && newest(b"four\n") && mt.stat(new).is_err(), owned());
@@ -9218,9 +9227,9 @@ pub fn renameover_selftest() {
     let oldswap = count();
     clean();
     let ok = |b: bool| if b { "ok" } else { "FAIL" };
-    let pass = laid && seen && own && (before, mv, cp, atomic, store, oldswap) == (3, 4, 5, 6, 6, 0);
+    let pass = laid && seen && own && deny && (before, mv, cp, atomic, store, oldswap) == (3, 4, 5, 6, 6, 0);
     serial_println!(
-        ":: RENAMEOVER: before={} mv={} cp={} atomic={} store={} newest={} owner={} oldswap={} -> {} ::{}",
-        before, mv, cp, atomic, store, ok(seen), ok(own), oldswap, if pass { "PASS" } else { "FAIL" }, if laid { "" } else { " (a step refused)" }
+        ":: RENAMEOVER: before={} mv={} cp={} atomic={} store={} newest={} owner={} deny={} oldswap={} -> {} ::{}",
+        before, mv, cp, atomic, store, ok(seen), ok(own), ok(deny), oldswap, if pass { "PASS" } else { "FAIL" }, if laid { "" } else { " (a step refused)" }
     );
 }

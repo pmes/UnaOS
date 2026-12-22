@@ -337,9 +337,10 @@ pub trait VfsBackend {
     }
 
     /// UNLINKRING-SAVE (SR10262): [`rename`](VfsBackend::rename) that may land on an existing FILE, which it replaces in one step:
-    /// the moved file inherits the replaced one's kept versions, and with `keep` its contents as the newest. An error leaves
-    /// both files. Default `Unsupported` (FAT keeps no versions; its callers unlink, then rename).
-    fn rename_over(&self, _from_rel: &str, _to_rel: &str, _principal: &str, _keep: bool) -> Result<(), VfsError> {
+    /// the moved file inherits the replaced one's kept versions, and with `keep` its contents as the newest. `who` is the person
+    /// asking: they must be able to READ the replaced file, whose history they would otherwise come by. An error leaves both
+    /// files. Default `Unsupported` (FAT keeps no versions; its callers unlink, then rename).
+    fn rename_over(&self, _from_rel: &str, _to_rel: &str, _principal: &str, _who: &str, _keep: bool) -> Result<(), VfsError> {
         Err(VfsError::Unsupported)
     }
 
@@ -686,8 +687,8 @@ impl MountTable {
 
     /// UNLINKRING-SAVE (SR10262): [`rename`](Self::rename) onto a name that may hold a file: [`VfsBackend::rename_over`], behind
     /// the same walls and refusals. `Unsupported` = this volume has no such step, nothing changed.
-    pub fn rename_over(&self, from: &str, to: &str, principal: &str, keep: bool) -> Result<(), VfsError> {
-        self.rename_by(from, to, principal, |b, f, t| b.rename_over(f, t, principal, keep))
+    pub fn rename_over(&self, from: &str, to: &str, principal: &str, who: &str, keep: bool) -> Result<(), VfsError> {
+        self.rename_by(from, to, principal, |b, f, t| b.rename_over(f, t, principal, who, keep))
     }
 
     fn rename_by(&self, from: &str, to: &str, principal: &str, op: impl FnOnce(&dyn VfsBackend, &str, &str) -> Result<(), VfsError>) -> Result<(), VfsError> {
@@ -2029,28 +2030,32 @@ impl VfsBackend for NativeBackend {
         .map_err(unafs_err)?
     }
 
-    /// UNLINKRING-SAVE (SR10262): the crate's `rename_over`. The history the moved file inherits is as private as the replaced
-    /// file was: the caller must be able to READ that file, and a moved file with no owner row (public) takes the replaced
-    /// one's `owner` and `grants:` rows before the swap.
-    fn rename_over(&self, from_rel: &str, to_rel: &str, principal: &str, keep: bool) -> Result<(), VfsError> {
+    /// UNLINKRING-SAVE (SR10262, review N4): the crate's `rename_over`. The name keeps the replaced file's access: when that file
+    /// has an owner, the moved file's `owner` and `grants:` rows become exactly its rows, whoever owned the moved file, in the
+    /// swap's own transaction. Else replacing Alice's document with Bob's would make Bob the owner of her history and let his
+    /// grantees read it. `who` must be able to read the replaced file. A replaced file with NO owner row was public, its
+    /// history with it: the moved file then keeps its own rows, so a private file moved over a public name stays private.
+    fn rename_over(&self, from_rel: &str, to_rel: &str, principal: &str, who: &str, keep: bool) -> Result<(), VfsError> {
         use ::unafs::inode::AttributeValue;
         crate::fs::unafs::with_unafs_write(|fs| {
             let id = fs.resolve_path(&native_abs(from_rel)).map_err(|_| VfsError::NoSuchPath)?;
             native_write_authz(fs, id, principal)?;
             let (sparent, sleaf) = native_parent(fs, from_rel)?;
             let (dparent, dleaf) = native_parent(fs, to_rel)?;
-            let mut rows = Vec::new();
-            if let Ok(old) = fs.resolve_path(&native_abs(to_rel)) {
+            let mut rows: Vec<(String, Option<AttributeValue>)> = Vec::new();
+            if let Some(old) = fs.resolve_path(&native_abs(to_rel)).ok().filter(|o| *o != id) {
                 native_write_authz(fs, old, principal)?;
-                if !matches!(crate::fs::unafs::read_authz(fs, old, principal), crate::fs::unafs::ReadAuthz::Permit) {
+                if !matches!(crate::fs::unafs::read_authz(fs, old, who), crate::fs::unafs::ReadAuthz::Permit) {
                     return Err(VfsError::Denied);
                 }
                 let (src, dst) = (fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?, fs.read_inode(old).map_err(|_| VfsError::NoSuchPath)?);
                 if matches!(native_kind(dst.kind), NodeKind::Dir) {
                     return Err(VfsError::IsADirectory);
                 }
-                if !src.attributes.contains_key("owner") && matches!(dst.attributes.get("owner"), Some(AttributeValue::String(_))) {
-                    rows.extend(dst.attributes.iter().filter(|(k, _)| *k == "owner" || k.starts_with("grants:")).map(|(k, v)| (k.clone(), Some(v.clone()))));
+                if matches!(dst.attributes.get("owner"), Some(AttributeValue::String(_))) {
+                    let access = |k: &str| k == "owner" || k.starts_with("grants:");
+                    rows.extend(src.attributes.keys().chain(src.large_attributes.keys()).filter(|k| access(k) && !dst.attributes.contains_key(*k)).map(|k| (k.clone(), None)));
+                    rows.extend(dst.attributes.iter().filter(|(k, _)| access(k)).map(|(k, v)| (k.clone(), Some(v.clone()))));
                 }
             }
             crate::fs::unafs::diskfull::rename_root(fs, self.volume_name(), (sparent, &sleaf), (dparent, &dleaf), &rows, keep)
@@ -4105,7 +4110,7 @@ impl MountTable {
     /// versions the new file inherits the old one's, its contents added. A store that must not grow a history asks for
     /// [`put_store_atomic`](Self::put_store_atomic).
     pub fn put_file_atomic(&self, path: &str, data: &[u8], principal: &str) -> Result<bool, VfsError> {
-        self.put_swapped(path, data, principal, true)
+        self.put_swapped(path, data, principal, &asker(principal), true)
     }
 
     /// UNLINKRING-SAVE (SR10262): [`put_file_atomic`](Self::put_file_atomic) for a file the SYSTEM keeps for itself: the replaced
@@ -4114,16 +4119,16 @@ impl MountTable {
     /// every change of a setting); the Bluetooth bonds (bthid.rs: a replaced link key must not stay readable); the hardware
     /// report (video/settings.rs: remade on request); an opened version's scratch copy (video/quarry/ops.rs: a cache).
     pub fn put_store_atomic(&self, path: &str, data: &[u8], principal: &str) -> Result<bool, VfsError> {
-        self.put_swapped(path, data, principal, false)
+        self.put_swapped(path, data, principal, principal, false)
     }
 
-    fn put_swapped(&self, path: &str, data: &[u8], principal: &str, keep: bool) -> Result<bool, VfsError> {
+    fn put_swapped(&self, path: &str, data: &[u8], principal: &str, who: &str, keep: bool) -> Result<bool, VfsError> {
         let tmp = alloc::format!("{}.new", path);
         if let Err(e) = self.put_file(&tmp, data, principal).and_then(|_| self.read_back(&tmp, data)) {
             let _ = self.unlink(&tmp, principal);
             return Err(e);
         }
-        self.swap_in(&tmp, path, principal, keep)
+        self.swap_in(&tmp, path, principal, who, keep)
     }
 
     /// The swap itself: the finished `tmp` becomes `path`. On UnaFS one step ([`rename_over`](Self::rename_over)): a failure
@@ -4131,8 +4136,8 @@ impl MountTable {
     /// without it (FAT) the old file is unlinked, then the temp renamed over its name: an unlink that failed with the old
     /// file still there drops the temp and leaves `path`; a rename failure after it leaves the temp (it is then the only copy).
     /// A volume with no rename gets the temp's bytes copied to `path`, then the temp dropped: `Ok(false)`.
-    pub fn swap_in(&self, tmp: &str, path: &str, principal: &str, keep: bool) -> Result<bool, VfsError> {
-        match self.rename_over(tmp, path, principal, keep) {
+    pub fn swap_in(&self, tmp: &str, path: &str, principal: &str, who: &str, keep: bool) -> Result<bool, VfsError> {
+        match self.rename_over(tmp, path, principal, who, keep) {
             Ok(()) => return Ok(true),
             Err(VfsError::Unsupported) => {}
             Err(e) => {
@@ -4248,7 +4253,7 @@ impl StreamOut {
 
     /// Every byte is written: swap it in ([`MountTable::swap_in`]).
     pub fn finish(self, mt: &MountTable, principal: &str) -> Result<(), VfsError> {
-        mt.swap_in(&self.tmp, &self.path, principal, true).map(|_| ())
+        mt.swap_in(&self.tmp, &self.path, principal, &asker(principal), true).map(|_| ())
     }
 
     /// The stream failed: the partial goes, the old file is as it was.
@@ -4274,4 +4279,27 @@ impl MountTable {
         }
         self.put_file_atomic(path, data, principal).map(|_| ())
     }
+}
+
+// UNLINKRING-SAVE (SR10262, review N4) — TAIL-APPENDED. WHO asks to take over a file's history. The shell, the desktop and the
+// Linux layer all write as the kernel, for whom every read check answers yes, so the check is asked as the person instead.
+// AT THE JOIN with exec-pathauth / exec-quarryprincipal: `session_person` is `pathauth::session_principal` (use that one, drop
+// this), `asker(SHELL_PRINCIPAL)` in shell.rs becomes the line's `Actor::for_line()?.who()` (a line of the serial wire is the
+// kernel's even while somebody is logged in; here it is asked as that person), and the Linux layer's becomes `p.principal`.
+/// The logged-in person's principal, `user:<name>#<uid>`; `None` with nobody logged in (or the root session).
+pub fn session_person() -> Option<String> {
+    #[cfg(all(feature = "login", any(target_arch = "x86_64", feature = "aarch64_el0")))]
+    {
+        let mut b = [0u8; 32];
+        let n = crate::arch::syscall::session_name(&mut b)?;
+        let uid = crate::fs::users::id_of(&b[..n])?;
+        return core::str::from_utf8(&b[..n]).ok().map(|name| alloc::format!("user:{}#{}", name, uid));
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
+/// Whom a save made as `principal` is asked as: the person, when the kernel acts for one; the kernel at its own console.
+pub fn asker(principal: &str) -> String {
+    if principal == KERNEL_PRINCIPAL { session_person().unwrap_or_else(|| String::from(KERNEL_PRINCIPAL)) } else { String::from(principal) }
 }

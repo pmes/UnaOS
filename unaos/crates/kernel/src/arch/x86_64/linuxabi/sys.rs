@@ -742,11 +742,16 @@ fn do_rename(p: &LinuxProc, from_va: u64, to_va: u64) -> i64 {
     // no such step and refuses as before.
     let mt = crate::shell::vfs_mount_table();
     let file = |p: &str| matches!(stat_full(p), Ok((false, _)));
-    let r = if file(&f) && file(&t) { mt.rename_over(&f, &t, KERNEL_PRINCIPAL, true) } else { mt.rename(&f, &t, KERNEL_PRINCIPAL) };
+    let r = if file(&f) && file(&t) { mt.rename_over(&f, &t, KERNEL_PRINCIPAL, &who(), true) } else { mt.rename(&f, &t, KERNEL_PRINCIPAL) };
     match r {
         Ok(()) => 0,
         Err(e) => save_errno(&e),
     }
+}
+
+/// Whose Linux program this is, for a read check (JOIN: `p.principal`, exec-pathauth); nobody logged in is nobody.
+fn who() -> String {
+    crate::fs::vfs::session_person().unwrap_or_else(|| String::from("anon"))
 }
 
 /// A refused truncate or rename: a full volume by name, anything else -EACCES as before.
