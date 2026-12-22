@@ -484,7 +484,9 @@ fn win_verb(mode: &[u8]) -> ! {
             bits |= 0x04;
         }
         a.paint(0x0030_6090);
-        if a.present() == 0 && a.close() == 0 && a.present() == una_abi::EBADF && a.word(0) == 0 {
+        let shown = a.present() == 0;
+        unsafe { sys1(una_abi::SYS_SLEEP_MS, 100) }; // on the panel while `bigwin_selftest` reads where
+        if shown && a.close() == 0 && a.present() == una_abi::EBADF && a.word(0) == 0 {
             bits |= 0x08;
         }
     }

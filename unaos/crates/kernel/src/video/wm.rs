@@ -34796,6 +34796,14 @@ pub mod surface {
         let t = table();
         t.rows.iter().find(|r| r.used && r.owner_asid == owner && r.run != 0 && r.presented && (get(r.run).w, get(r.run).h) == (w, h)).map(|r| r.id)
     }
+    /// Is `id`'s whole box, title bar included, inside the work area?
+    pub fn test_inside(id: WinId) -> bool {
+        let fb = *super::super::WRITER.lock();
+        let t = table();
+        let (Some(r), true) = (row(&t, id), fb.is_ready()) else { return false };
+        let ((x, y, w, h), (pw, ph)) = (outer_box(r), (fb.info().width, fb.info().height));
+        x + w <= pw && y >= work_top(pw, ph) && y + h <= work_top(pw, ph) + work_h(pw, ph)
+    }
     #[derive(Clone, Copy, PartialEq, Debug)]
     pub enum State {
         Live,
