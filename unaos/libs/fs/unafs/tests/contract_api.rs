@@ -159,6 +159,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("version_census", Read),
     ("snapshot_blocks", Read), // UNAFSPERMIT (SR10262, R3-D)
     ("permit_frees", Read), // UNAFSPERMIT (SR10262): the cloud seat's estimate
+    ("replace_fresh_room", Read), // UNAFSPERMIT (SR10262, review A1): replace_fresh's charge
     ("name_index_ready", Read),
     ("name_index_count", Read),
     ("name_index_check", Read),
@@ -168,7 +169,7 @@ const CLASSES: &[(&str, Class)] = &[
 
 /// Pinned counts per class: a change here is a deliberate classification, never an accident.
 const PINNED: &[(Class, usize)] =
-    &[(Mutate, 40), (Read, 25), (Accessor, 21), (Config, 6), (Lifecycle, 9), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
+    &[(Mutate, 40), (Read, 26), (Accessor, 21), (Config, 6), (Lifecycle, 9), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
 
 /// UNAFSCONTRACT3 (SR10250): names that must not exist on the type — an instance-level doubt or resolve could hand a
 /// caller another commit's fate as its own (D1); `last_commit` was SR10246's.
@@ -1069,6 +1070,7 @@ fn reads(sc: &Scene, id: u64, ver: u64) -> Vec<(&'static str, ReadOp)> {
         ("versions", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.versions(ver)))),
         ("read_version", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.read_version(ver, 0, 0, 1 << 20)))),
         ("version_census", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.version_census()))),
+        ("replace_fresh_room", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.replace_fresh_room(unafs::superblock::ROOT_INODE_ID, "room", &Default::default(), 4096)))),
         ("permit_frees", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.permit_frees(&unafs::RoomPermit::versions([(ver, 1), (ver, 2)]))))),
         ("snapshot_blocks", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.snapshot_index().map(|v| v.first().map(|e| e.generation)).and_then(|g| fs.snapshot_blocks(g.unwrap_or(1)))))),
         ("name_index_ready", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.name_index_ready()))),

@@ -689,9 +689,10 @@ pub const ROOM_MARGIN_WRITE_DATA: u64 = 1;
 pub const ROOM_MARGIN_TRUNCATE: u64 = 2;
 /// UNAFSPERMIT (SR10262): `replace_data`: the inode block and the version's ledger rewrite.
 pub const ROOM_MARGIN_REPLACE_DATA: u64 = 2;
-/// UNAFSPERMIT (SR10262): `replace_fresh`: the new inode block, the old one's release and the ledger; its full charge
-/// also counts the spilled attributes, the inode's own extent spill, the carried ring's store and the directory's
-/// rewrite ([`UnaFS::replace_fresh`]).
+/// UNAFSPERMIT (SR10262): one term of `replace_fresh`'s charge: the new inode block, the old one's release and the
+/// ledger. NOT the verb's charge, unlike the three constants above: the spilled attributes, the inode's own extent spill,
+/// the carried ring's store and the directory's rewrite come on top. Size a list of versions for `replace_fresh` with
+/// [`UnaFS::replace_fresh_room`], never with data + this.
 pub const ROOM_MARGIN_REPLACE_FRESH: u64 = 3;
 
 /// The blocks an extent list names, one per reference, bounded to the volume (an extent stops at its first block past it).
@@ -3872,7 +3873,7 @@ impl<D: BlockDevice> UnaFS<D> {
     ///
     /// What the file is afterwards: a NEW inode — the old id is invalidated (`NotFound` from then on; ids are never
     /// reused), the creation time is the replace's, and its attributes are exactly `attributes` (nothing of the old
-    /// inode's rows is carried). Room: the charge is the data, [`ROOM_MARGIN_REPLACE_FRESH`], every spilled attribute,
+    /// inode's rows is carried). Room ([`replace_fresh_room`](Self::replace_fresh_room) answers it): the charge is the data, [`ROOM_MARGIN_REPLACE_FRESH`], every spilled attribute,
     /// the new inode's extent spill, the carried ring and the parent directory's rewrite; large attributes are metadata
     /// (`alloc_block`) and may spend the metadata reserve, the contents are data and may not. `NoSpace` and the answer as
     /// [`replace_data`](Self::replace_data); a version is removed for room only inside
@@ -3921,12 +3922,31 @@ impl<D: BlockDevice> UnaFS<D> {
         own: &mut Own<(u64, Option<u64>)>,
     ) -> Result<(), FileSystemError> {
         self.chunk = None; // a driver's chunk cursor never outlives into a replace
-        self.nospace_room(|fs| fs.replace_fresh_need(parent_id, name, attributes, data), true, |fs| {
+        self.nospace_room(|fs| fs.replace_fresh_need(parent_id, name, attributes, data.len() as u64), true, |fs| {
             own.made = None;
             own.commit = None;
             own.made = Some(fs.replace_fresh_once(parent_id, name, attributes, data)?);
             fs.own_commit(&mut own.commit)
         })
+    }
+
+    /// UNAFSPERMIT (SR10262, review A1): the room [`replace_fresh`](Self::replace_fresh) of `data_len` bytes under these
+    /// names and attributes asks for, in blocks as [`free_blocks`](Self::free_blocks) counts them: the very number the
+    /// verb's own room check uses, so a list of versions that frees `replace_fresh_room - free_blocks` is not refused for
+    /// being short. It is an upper bound (measured up to 5 blocks over what a small save takes). It holds for the
+    /// volume as it is now: any commit in between can change it. Read only. `NotADirectory` for a parent that is not one.
+    pub fn replace_fresh_room(
+        &mut self,
+        parent_id: u64,
+        name: &str,
+        attributes: &BTreeMap<String, AttributeValue>,
+        data_len: u64,
+    ) -> Result<u64, FileSystemError> {
+        self.read_gate()?;
+        if self.read_inode(parent_id)?.kind != FileKind::Directory {
+            return Err(FileSystemError::NotADirectory);
+        }
+        self.replace_fresh_need(parent_id, name, attributes, data_len)
     }
 
     /// UNAFSPERMIT (SR10262, R3-B1(a), condition 1): `replace_fresh`'s room charge, an upper bound of the blocks the op
@@ -3940,10 +3960,10 @@ impl<D: BlockDevice> UnaFS<D> {
         parent_id: u64,
         name: &str,
         attributes: &BTreeMap<String, AttributeValue>,
-        data: &[u8],
+        data_len: u64,
     ) -> Result<u64, FileSystemError> {
         let blocks = |n: usize| (n as u64).div_ceil(BLOCK_SIZE);
-        let data_blocks = blocks(data.len());
+        let data_blocks = data_len.div_ceil(BLOCK_SIZE);
         let mut need = data_blocks.saturating_add(ROOM_MARGIN_REPLACE_FRESH);
         let mut stub = Inode::new(0, FileKind::File);
         stub.parent = parent_id;

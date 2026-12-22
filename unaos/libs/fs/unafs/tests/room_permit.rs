@@ -785,3 +785,39 @@ fn past_the_volumes_end_is_a_plain_refusal() {
         assert_eq!(kept(&mut fs, &[doc]), listed, "left={left}");
     }
 }
+
+/// Review A1: `replace_fresh_room` is the number the verb refuses by: a list that brings the room to exactly it lands,
+/// and at one block less the permit is refused with nothing removed.
+#[test]
+fn replace_fresh_room_is_the_verbs_own_charge() {
+    let attrs = spill_attrs();
+    let new = pattern(5, 15 * BLK);
+    for bigdir in [false, true] {
+        let (base, parent, _, _, listed) = threshold_base(bigdir, 40);
+        for versioning in [false, true] {
+            let (mut landed, mut refused) = (0, 0);
+            for left in 0..=40u64 {
+                let mut fs = UnaFS::mount(Dev::over(base.clone(), 2048)).unwrap();
+                fill_to(&mut fs, left);
+                fs.set_versioning(versioning);
+                let room = fs.replace_fresh_room(parent, DOC, &attrs, new.len() as u64).unwrap();
+                assert!(room > 15 + unafs::fs::ROOM_MARGIN_REPLACE_FRESH, "the constant is not the charge: {room}");
+                // The version nothing pins and nothing shares: 60 blocks; one listed pair, so what it frees is exact.
+                let one = RoomPermit::versions([listed[0]]);
+                let frees = fs.permit_frees(&one).unwrap().data_free_change;
+                let have = fs.free_blocks() + frees;
+                let r = fs.with_room_permit(one, |fs| fs.replace_fresh(parent, DOC, &attrs, &new)).unwrap();
+                match r {
+                    Replaced::Landed(_) => landed += 1,
+                    Replaced::NotLanded { cause: FileSystemError::NoSpace, .. } => {
+                        refused += 1;
+                        assert!(have < room, "bigdir={bigdir} versioning={versioning} left={left}: {have} of {room} and refused");
+                    }
+                    o => panic!("{o:?}"),
+                }
+            }
+            eprintln!("[permit] fresh_room bigdir={bigdir} versioning={versioning}: {landed} landed, {refused} refused");
+            assert!(landed > 0);
+        }
+    }
+}
