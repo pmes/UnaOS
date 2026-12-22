@@ -14144,6 +14144,11 @@ fn sys_recv_for(row: usize) -> i64 {
         // already moved to an earlier grantee cannot use a second deposit to steal it back (its residual
         // CAP_GRANT handle is delegation-dead once ownership left it). The whole line is knob-gated, so
         // knob-off / aarch64 (where no socket is ever transferable) is byte-identical.
+        //
+        // NETDEVLOCK (LEDGER SR10339): the migration may SLEEP on the stack's lock, and a task killed in that sleep never
+        // comes back here. So the inbox slot is given back first: the reserved handle carries the record and the node now,
+        // and the teardown wipes a reserved handle, while it leaves a reserved SLOT to the frame that reserved it.
+        xfer_slot_release(row, k); // consume the inbox slot (record ownership moved to the handle)
         #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
         xfer_socket_migrate(
             kind,
@@ -14152,7 +14157,6 @@ fn sys_recv_for(row: usize) -> i64 {
             row,
         );
         handle_set(row, h, target);
-        xfer_slot_release(row, k); // consume the inbox slot (record ownership moved to the handle)
         return h as i64;
     }
     EAGAIN

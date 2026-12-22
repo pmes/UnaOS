@@ -482,9 +482,10 @@ static STACK: StackLock = StackLock(SpinMutex::new(None));
 /// NETDEVLOCK (LEDGER SR10339): `STACK`'s lock. A hold is one poll of the interface: too long to mask. Its holders are
 /// preemptible kernel tasks as well as ring-3 calls (interrupts masked), so a waiter must never spin: it would keep a
 /// same-core holder from running. The rule sits in the type: `lock` tries, and SLEEPS one tick between two tries, with the
-/// caller's interrupt state given back afterwards. Two duties for callers: never sleep while holding it (a sleeper can be
-/// retired, and the lock with it), and never call `lock` where sleeping is not allowed — the one such place, a program's
-/// teardown, leaves its row in [`ROWS_GONE`] instead.
+/// caller's interrupt state given back afterwards. Three duties for callers: never sleep while holding it (a sleeper can be
+/// retired, and the lock with it); never call `lock` where sleeping is not allowed — the one such place, a program's
+/// teardown, leaves its row in [`ROWS_GONE`] instead; and hold no half-made state across `lock` that only the caller can
+/// undo, because a task killed in that sleep never returns.
 struct StackLock(SpinMutex<Option<SmolStack>>);
 
 impl StackLock {
@@ -637,10 +638,10 @@ fn dhcp_acquire() {
     }
     // NETCLOCK: a wall-bounded wait (STACK released between polls); the DISCOVER goes out on the first due
     // poll and is retransmitted on smoltcp's own timer in REAL seconds, not once per 10k loop iterations.
-    DHCP_RUNNING.store(true, Ordering::Release);
+    DHCP_UNTIL_MS.store(now_ms() + DHCP_WAIT_MS, Ordering::Release);
     kick();
     let got = pump_until(DHCP_WAIT_MS, dhcp_event);
-    DHCP_RUNNING.store(false, Ordering::Release);
+    DHCP_UNTIL_MS.store(0, Ordering::Release);
 
     let mut g = STACK.lock();
     let Some(stack) = g.as_mut() else { return };
@@ -775,7 +776,7 @@ pub fn service_poll() { #[cfg(feature = "wifi")] if crate::drivers::mt7925::down
     let Some(mut g) = STACK.try_lock() else { return };
     let Some(stack) = g.as_mut() else { return };
     poll_now(stack);
-    if DHCP_RUNNING.load(Ordering::Relaxed) || !DHCP_ATTEMPTED.load(Ordering::Relaxed) { // LEASERENEW (B888): the drain no longer stops at the first lease (a renewal's Configured, a lost lease's Deconfigured); `dhcp_event`'s `stack.dhcp?` is the check that a socket still answers (LINE-NEUTRAL)
+    if now_ms() < DHCP_UNTIL_MS.load(Ordering::Relaxed) || !DHCP_ATTEMPTED.load(Ordering::Relaxed) { // LEASERENEW (B888): the drain no longer stops at the first lease (a renewal's Configured, a lost lease's Deconfigured); `dhcp_event`'s `stack.dhcp?` is the check that a socket still answers (LINE-NEUTRAL)
         return;
     }
     if let Some((cidr, router, dns)) = dhcp_event(stack) {
@@ -783,8 +784,9 @@ pub fn service_poll() { #[cfg(feature = "wifi")] if crate::drivers::mt7925::down
     } dhcp_lost(stack); // LEASERENEW (B888): a held lease's Deconfigured drops the address (LINE-NEUTRAL)
 }
 
-/// NETCLOCK: a `dhcp_acquire` is pumping (it owns the DHCP socket's events until it returns).
-static DHCP_RUNNING: AtomicBool = AtomicBool::new(false);
+/// NETCLOCK: until when a `dhcp_acquire` is pumping (it owns the DHCP socket's events until it returns); 0 = none. A time,
+/// not a flag (NETDEVLOCK SR10339): the pump sleeps, and a task killed there never clears a flag.
+static DHCP_UNTIL_MS: AtomicI64 = AtomicI64::new(0);
 
 /// The DHCP socket's lease event, if one is pending: (address, router, first DNS server).
 fn dhcp_event(stack: &mut SmolStack) -> Option<(Ipv4Cidr, Option<Ipv4Address>, Option<Ipv4Address>)> {
