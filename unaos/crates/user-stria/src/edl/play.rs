@@ -730,7 +730,7 @@ impl Player {
 
 impl crate::Play for Player {
     fn pos(&self) -> bar::Pos {
-        bar::Pos { media_ms: ms_of(self.now_t, self.tb), dur_ms: ms_of(self.end, self.tb), playing: self.playing }
+        bar::Pos { media_ms: ms_of(self.now_t, self.tb), dur_ms: ms_of(self.end, self.tb), playing: self.playing, ended: self.ended, stopped: self.stopped.is_some() }
     }
     fn set_playing(&mut self, on: bool) {
         if on == self.playing {

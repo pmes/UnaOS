@@ -272,6 +272,8 @@ pub struct Win {
     pub s100: i32,
     /// The rows between the picture and the bar: an edit's tracks.
     pub band: usize,
+    /// What the bar's upper row says of the open file.
+    pub label: bar::Info,
     /// The words the window shows when nothing plays: said again after a resize.
     said: Option<(String, Vec<String>)>,
 }
@@ -291,7 +293,7 @@ impl Win {
                 let small = sys(SYS_WIN_CREATE, SMALL as u64, SMALL as u64, 0, 0);
                 if small >= 0 {
                     let surf = (landmark_base() + 0x5000) as *mut u32;
-                    return Win { id: small, info, row: None, surf, stride: SMALL as usize, w: SMALL as usize, h: SMALL as usize, s100: 100, band: 0, said: None };
+                    return Win { id: small, info, row: None, surf, stride: SMALL as usize, w: SMALL as usize, h: SMALL as usize, s100: 100, band: 0, label: bar::Info::default(), said: None };
                 }
                 if tries >= 50 {
                     Line::new(b":: STRIA: SYS_WIN_CREATE refused code=").dec(small).put(b" ::").wire();
@@ -303,7 +305,7 @@ impl Win {
         };
         let word = |off: usize| unsafe { info.add(off / 4).read_volatile() };
         let row = (0..126).map(|r| (una_abi::WIN_INFO_ROW0 + r * una_abi::WIN_INFO_ROW_BYTES) / 4).find(|&r| word(r * 4) != 0 && word(r * 4 + 4) as i64 == id);
-        let mut win = Win { id, info, row, surf: core::ptr::null_mut(), stride: 0, w: 0, h: 0, s100: 100, band: 0, said: None };
+        let mut win = Win { id, info, row, surf: core::ptr::null_mut(), stride: 0, w: 0, h: 0, s100: 100, band: 0, label: bar::Info::default(), said: None };
         if row.is_none() || word(una_abi::WIN_INFO_MAGIC_OFF) != una_abi::WIN_INFO_MAGIC || !win.read_row() {
             Line::new(b":: STRIA: no info row for the window ::").wire();
             exit(1);
@@ -393,7 +395,16 @@ impl Win {
     }
     /// The bar, painted and its own rows composited: a picture decoded and waiting above it is not shown early.
     fn bar(&mut self, pos: &bar::Pos, t: &Transport) {
-        bar::paint(&mut self.surf(), pos, t.vol, t.muted);
+        let info = core::mem::take(&mut self.label);
+        bar::paint(&mut self.surf(), pos, &info, t.vol, t.muted);
+        self.label = info;
+        self.present_rows(self.geo().y0.max(0) as usize, self.h);
+    }
+    /// The bar's upper row while `path` is opened (the kernel Player's word).
+    fn opening(&mut self, path: &str) {
+        self.label = bar::Info { name: String::from(face::name(path)), facts: String::new() };
+        let info = self.label.clone();
+        bar::info(&mut self.surf(), &info, "opening...");
         self.present_rows(self.geo().y0.max(0) as usize, self.h);
     }
     /// VUGMIN: bit 1 of the info page's flags = every window hidden (a good citizen stops presenting).
@@ -447,7 +458,7 @@ impl Cur {
 
 impl Play for Session {
     fn pos(&self) -> bar::Pos {
-        bar::Pos { media_ms: self.media_ms, dur_ms: self.dur_ms, playing: self.playing }
+        bar::Pos { media_ms: self.media_ms, dur_ms: self.dur_ms, playing: self.playing, ended: self.ended, stopped: false }
     }
     fn set_playing(&mut self, on: bool) {
         Session::set_playing(self, on)
@@ -659,7 +670,8 @@ impl Session {
             }
             // no decoder fits: the labelled test picture in its place, the sound playing (the kernel Player's SWAPBACKVPLAY B956)
             let dec = VDec::open(&v).unwrap_or_else(|(dec, why)| {
-                s.note = Some(why);
+                let _ = why; // on the wire (`swap stand-in`)
+                s.note = Some(alloc::format!("No decoder for {}: a test picture is shown.", s.v_codec.to_ascii_uppercase()));
                 dec
             });
             let first = d.track_index(v.id).map_or(Ok(None), |i| d.first_pts(i));
@@ -694,6 +706,22 @@ impl Session {
             s.pics = Some(Pictures::new(Pics::new(d, dec, v, vpts0, s.frame_ms), size, s.room.saturating_sub(s.need)));
         }
         Ok(s)
+    }
+
+    /// Its codecs, size, sound and length, for the bar (the kernel Player's info line); then what is missing of it.
+    fn facts(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if self.size != (0, 0) {
+            parts.push(alloc::format!("{} {}x{}", self.v_codec.to_ascii_uppercase(), self.size.0, self.size.1));
+        }
+        if let Some(snd) = &self.sound {
+            parts.push(alloc::format!("{} {}", snd.codec.to_ascii_uppercase(), snd.words()));
+        }
+        if self.dur_ms > 0 {
+            parts.push(ui::clock_text(self.dur_ms));
+        }
+        parts.extend(self.note.clone());
+        parts.join("   ")
     }
 
     fn has_video(&self) -> bool {
@@ -1052,6 +1080,7 @@ impl Session {
 /// The window's words when nothing plays (a refusal, or no file yet).
 fn say(win: &mut Win, title: &str, lines: &[&str]) {
     win.band = 0;
+    win.label = bar::Info::default();
     let mut fb = win.surf();
     let (w, h, x) = (fb.w, fb.h, fb.px(12));
     ui::fill(&mut fb, 0, 0, w, h, BG);
@@ -1119,6 +1148,8 @@ pub fn open_edl(win: &mut Win, path: &str, room: Option<usize>, given: Option<re
     match edl::play::Player::open(path, room, given, (win.w as u32, win.pic_h() as u32)) {
         Ok(p) => {
             p.open_line();
+            let (w, h) = p.prog();
+            win.label = bar::Info { name: alloc::format!("NLE - {}", face::stem(path)), facts: alloc::format!("{}x{}   {}", w, h, ui::clock_text(Play::pos(&p).dur_ms)) };
             clear(win);
             Ok(p)
         }
@@ -1146,6 +1177,7 @@ fn clear(win: &mut Win) {
 /// Open `path` and say so on the wire (and on the window when it cannot).
 fn open(win: &mut Win, path: &str) -> Option<Cur> {
     win.band = 0;
+    win.opening(path);
     if is_edl(path) {
         return open_edl(win, path, None, None).ok().map(|p| Cur::Edl(Box::new(face::Edit::new(p))));
     }
@@ -1165,6 +1197,7 @@ fn open_film(win: &mut Win, path: &str) -> Option<Session> {
             if let Some(n) = &s.note {
                 Line::new(b":: STRIA: note ").put(ui::fit(n, 120).as_bytes()).put(b" ::").wire();
             }
+            win.label = bar::Info { name: String::from(face::name(path)), facts: s.facts() };
             clear(win);
             if !s.has_video() {
                 paint_sound_only(win, &s);
@@ -1450,7 +1483,7 @@ pub extern "C" fn _start() -> ! {
                 }
                 dirty |= said.is_some();
                 let pos = t.pos(p.pos());
-                let sec = pos.media_ms / 1000 + if pos.playing { 0 } else { 1 << 40 };
+                let sec = pos.mark();
                 if dirty || sec != t.sec {
                     t.sec = sec;
                     win.bar(&pos, &t);
@@ -1468,7 +1501,6 @@ pub extern "C" fn _start() -> ! {
         s.snd_ms += t1.saturating_sub(t0);
         let t2 = now_ms();
         let shown = s.show_due(&mut win);
-        dirty |= shown;
         let mut picture = shown;
         if !s.ended && s.playing && s.done(now) {
             s.ended = true;
@@ -1495,9 +1527,9 @@ pub extern "C" fn _start() -> ! {
             win.present_rows(0, win.pic_h());
             s.show_ms += now_ms().saturating_sub(t2);
         }
-        // The bar: on every picture, every second of the clock, and every transport act.
+        // The bar: when its clock or its knob moves, and on every transport act.
         let pos = t.pos(Play::pos(s));
-        let sec = pos.media_ms / 1000 + if s.playing { 0 } else { 1 << 40 };
+        let sec = pos.mark();
         if dirty || sec != t.sec {
             t.sec = sec;
             win.bar(&pos, &t);
@@ -1521,7 +1553,7 @@ enum Slide {
 }
 
 /// The transport's own state: the volume (0 ..= bar::VOL_MAX), mute, the pointer, the buttons held, the bar's last
-/// painted second.
+/// painted `Pos::mark`.
 struct Transport {
     vol: i32,
     muted: bool,
