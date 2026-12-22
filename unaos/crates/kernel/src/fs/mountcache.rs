@@ -230,6 +230,12 @@ impl UsbNow {
     }
 }
 
+/// Serials that name no volume: unset, the `fatfs` crate's default, and the constants our formatters wrote before each
+/// format drew its own ("UNAS", the builder's "LC4C" card).
+pub fn serial_counts(serial: u32) -> bool {
+    !matches!(serial, 0 | 0x1234_5678 | amber_core::fat32::VOL_ID | 0x4C43_3443)
+}
+
 /// Is the disk the root was found on still there? Another disk in its place is the root only when it carries the root's
 /// own volume serial (the same card, enumerated again); else no root is bound and every path under it answers an error.
 /// An empty place keeps the root's mounts, whose reads answer for themselves.

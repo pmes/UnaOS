@@ -466,6 +466,8 @@ pub enum NoRoot {
     KernelNotFound,
     /// [`MAX_ENTRIES`] was reached, so "not found" cannot be claimed honestly.
     WalkCapHit,
+    /// A disk that is there did not answer (SR10302): it may be the one this kernel came from, so the one found waits.
+    DiskSilent,
 }
 
 impl NoRoot {
@@ -474,6 +476,7 @@ impl NoRoot {
             NoRoot::NoDiskEnumerated => "no-disk-enumerated",
             NoRoot::KernelNotFound => "kernel-not-found-on-any-volume",
             NoRoot::WalkCapHit => "walk-cap-hit",
+            NoRoot::DiskSilent => "disk-did-not-answer",
         }
     }
 }
@@ -597,13 +600,13 @@ pub fn survey() -> Survey {
         if *seen != fp { UNREAD_RUN.store(0, core::sync::atomic::Ordering::Relaxed); } // another set of disks: its silent walks are counted from none
     }
     // The walk runs OUTSIDE both locks (see [`CACHE`]): a long disk read never holds one.
-    if let Some(v) = keyheld_take(&fp) { return v; } let v = walk_and_witness(); if keyboot_locked() { keyheld_put(&fp, &v); return v; } // UNLOCKSTACK (B1092): while locked the walk's answer is HELD (KEYHELD, file tail) so every caller is answered from one walk, not one per caller. KEYBOOT (B688): while the keyed root is locked (the unlock hold) no answer is cached, neither CACHE nor PENDING — the root binds after the unlock (LINE-NEUTRAL append, before this comment; body at the tail)
-    if v.root.is_some() {
+    if let Some(v) = keyheld_take(&fp) { return v; } let mut v = walk_and_witness(); if keyboot_locked() { keyheld_put(&fp, &v); return v; } // UNLOCKSTACK (B1092): while locked the walk's answer is HELD (KEYHELD, file tail) so every caller is answered from one walk, not one per caller. KEYBOOT (B688): while the keyed root is locked (the unlock hold) no answer is cached, neither CACHE nor PENDING — the root binds after the unlock (LINE-NEUTRAL append, before this comment; body at the tail)
+    unread_walked(v.unread); unread_hold(&mut v); if v.root.is_some() {
         *PENDING.lock() = None;
         *CACHE.lock() = Some(v.clone()); crate::bootpace::record_once(&ROOT_BIND_STAMP, "root-bind"); // BOOTSLOW (rmbp-ledger B201): the BPACE `root-bind` rung — the instant the boot first HAS a root, stamped where the answer is cached and nowhere else, so every caller (the root pass, a verb, a fixture) reports the same moment. `record_once` because two walks can race to this line. ⚠ LINE-NEUTRAL fold, statement BEFORE the comment; the latch and the root pass are at this file's tail.
     } else {
         RESURVEYS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        unread_walked(v.unread); *PENDING.lock() = Some((fp, v.clone()));
+        *PENDING.lock() = Some((fp, v.clone()));
     }
     v
 }
@@ -3164,4 +3167,18 @@ fn unread_due() -> bool {
     let gap = 500u64 << UNREAD_RUN.load(Relaxed).saturating_sub(1).min(6);
     let (at, now) = (UNREAD_AT.load(Relaxed), crate::arch::ms() as u64);
     now.saturating_sub(at) >= gap && UNREAD_AT.compare_exchange(at, now + UNREAD_CLAIM_MS, Relaxed, Relaxed).is_ok()
+}
+
+/// A root once cached is the root for the whole boot, so one found while another disk was busy could be a second stick
+/// that carries this kernel, taken before the boot disk answered. It waits for up to [`UNREAD_WAITS`] such walks (3.5 s
+/// with the pauses above), unless it carries the serial the loader read off the boot volume.
+fn unread_hold(v: &mut Survey) {
+    const UNREAD_WAITS: u32 = 3;
+    let walks = UNREAD_RUN.load(core::sync::atomic::Ordering::Relaxed);
+    let Some(f) = v.root.as_ref().filter(|_| v.unread && walks <= UNREAD_WAITS) else { return };
+    if crate::fs::mountcache::serial_counts(f.vol_id) && f.vol_id == crate::drivers::block::boot_volume_serial() {
+        return;
+    }
+    serial_println!("[vfs] root waits source={} walk={} of {} why=another-disk-did-not-answer ::", f.source.name(), walks, UNREAD_WAITS);
+    (v.root, v.root_files, v.reason) = (None, 0, Some(NoRoot::DiskSilent));
 }
