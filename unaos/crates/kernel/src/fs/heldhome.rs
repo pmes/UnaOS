@@ -402,9 +402,11 @@ fn make_account(name: &str, pw: &Option<List<u8>>, admin: &str) -> Result<To, Ke
 /// The last write for a new account failed: take the account away again, so that the same thing can be asked again (its
 /// name would be taken). When that fails too, the account stands without the files, and the person is told what to do.
 fn unmake(to: &To, why: KeptNo) -> KeptNo {
-    let r = users::delete_user(to.name.as_bytes());
-    serial_println!("[heldhome] new account={} last write failed reason={} account_removed={}", to.name, why.reason(), r.is_ok());
-    if r.is_ok() { KeptNo::Undone } else { KeptNo::AccountOnly }
+    // the account that was made here and no other: the name may be somebody else's by now
+    let r = users::delete_user_as(to.name.as_bytes(), Some(to.uid));
+    let gone = r.is_ok() || users::id_of(to.name.as_bytes()) != Some(to.uid);
+    serial_println!("[heldhome] new account={} uid={} last write failed reason={} account_removed={} gone={}", to.name, to.uid, why.reason(), r.is_ok(), gone);
+    if gone { KeptNo::Undone } else { KeptNo::AccountOnly }
 }
 
 /// The sentence for a finished choice.
@@ -866,11 +868,12 @@ fn fat_apply(k: &Kept, choice: &Choice, admin: &str, mut to: To) -> Result<Text,
         }
         Choice::New(n, pw) => {
             to = make_account(n, pw, admin)?;
-            let mut settings: Option<Text> = None;
+            let (mut settings, mut bound): (Option<Text>, bool) = (None, false);
             let mut last = || -> Result<(), KeptNo> {
                 to.still(admin)?;
                 record(k, choice, admin, &to)?;
                 settings = fat_settings_aside(&fs, top)?;
+                bound = true;
                 users::homeuid_bind(&fs, &to.name, to.uid).map_err(|_| KeptNo::Busy)?;
                 if cut(CUT_FINAL) {
                     return Err(KeptNo::Unfinished);
@@ -885,7 +888,9 @@ fn fat_apply(k: &Kept, choice: &Choice, admin: &str, mut to: To) -> Result<Text,
                             serial_println!("[heldhome] settings NOT put back folder={} name={}", k.leaf, s);
                         }
                     }
-                    users::homeuid_unbind(&fs, &to.name);
+                    if bound {
+                        users::homeuid_unbind(&fs, &to.name);
+                    }
                     return Err(unmake(&to, e));
                 }
             }

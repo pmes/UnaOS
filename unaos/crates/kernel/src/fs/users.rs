@@ -1591,7 +1591,7 @@ fn rehash_if_legacy(name: &[u8], password: &[u8]) {
 /// name (`Refused`). The row's SLOT is compacted away and reused by the next create; the row's UID is
 /// never reissued (`next_uid` does not move), which is the whole of `multiuser.md` §2. Published
 /// through the same swap; a failed publish restores the RAM table.
-pub fn delete_user(name: &[u8]) -> Result<u32, UsersError> {
+pub fn delete_user(name: &[u8]) -> Result<u32, UsersError> { delete_user_as(name, None) } pub(super) fn delete_user_as(name: &[u8], only: Option<u32>) -> Result<u32, UsersError> { // HELDHOME (SR10305): `only` = this uid or nobody, asked under TABLE
     let mut nb = [0u8; NAME_MAX];
     if matches!(whoami(&mut nb), Some(n) if &nb[..n] == name) {
         return Err(UsersError::InUse);
@@ -1604,7 +1604,7 @@ pub fn delete_user(name: &[u8]) -> Result<u32, UsersError> {
         return Err(UsersError::Refused);
     };
     let saved = t.rows;
-    let uid = t.rows[i].uid;
+    let uid = t.rows[i].uid; if only.is_some_and(|u| u != uid) { return Err(UsersError::Refused); }
     // PATHAUTH3 R2.10 (SR10269): the FAT home and its record go FIRST (parked in place, under TABLE), so a later user
     // of the same name never inherits them; a failed flush puts both back.
     let native = seat_with(&mut t) == SEAT_UNAFS;
