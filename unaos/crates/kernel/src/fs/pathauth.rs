@@ -971,7 +971,11 @@ impl Actor {
 
     pub fn put_file_atomic(&self, path: &str, data: &[u8]) -> Result<bool, VfsError> {
         self.live(path)?;
-        self.mt().put_file_atomic(path, data, self.hand(path))
+        // Review R5 (SR10298): the swap also makes and removes `<path>.new`; the kernel's hand needs a yes for both names.
+        let new = alloc::format!("{}.new", path);
+        let (a, b) = (self.hand(path), self.hand(&new));
+        let hand = if a == b { a } else { &self.who };
+        self.mt().put_file_atomic(path, data, hand)
     }
 
     pub fn truncate(&self, path: &str, size: u64) -> Result<(), VfsError> {
