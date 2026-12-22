@@ -5,14 +5,15 @@
 //! The emergency stack: one per core, 16 KiB with 4 KiB below it. A synchronous fault taken in the kernel runs on it
 //! (`exceptions::__vec_sync_el`), so a fault caused by a stack that ran out has a stack to be reported on.
 //!
-//! The pool: every task's kernel stack comes from [`KSTACKS`], a static area of 113 slots in six sizes. It is static so
+//! The pool: every task's kernel stack comes from [`KSTACKS`], a static area of 141 slots in six sizes. It is static so
 //! that the page below each stack can be left out of the map before the map is live (`stackguard.rs`), which a heap slab
-//! cannot have. When no slot is left the stack is a heap slab as before: the spawn is not refused, the task is
+//! cannot have. A program is not started when its slot would be missing ([`program_room`]). When a kernel task finds no
+//! slot its stack is a heap slab as before: the spawn is not refused, the task is
 //! named, and `:: STACKS:` counts it (`unguarded_now`, `unguarded_peak`; not 0 = FAIL).
 //!
 //! ```text
 //! [stack] UNGUARDED task=<name> size=<bytes> now=<n> peak=<n>
-//! [stack] pool slots=113 used=<n> peak=<n> unguarded=<n> returned=1 blame=4/4   tests stackpool
+//! [stack] pool slots=141 used=<n> peak=<n> programs=<peak>/76 unguarded=<n> returned=1 blame=4/4   tests stackpool
 //! [stack] emerg cpu=<n> on_emerg=1 nested=1 regs=1 resumed=1            tests stackemerg, one line per core
 //! [stack] OVERFLOW task=<name>:<id> stack=<lo>..<hi> size=<n> fault=<far> pc=<elr> depth=<n> via=<sync|irq|serror> cpu=<n> stopped=<n>/<n> -> machine stopped     a core's own stack: task=<boot|ap|emerg>:<core>
 //! [stack] GUARD HIT slot=<task>:<id> fault=<far> pc=<elr> sp=<sp> via=<..> cpu=<n> stopped=<n>/<n> -> machine stopped     SP was not in that slot
@@ -86,8 +87,14 @@ const EDGES: usize = ABSORBER + HIGH_GUARD;
 
 /// `(usable bytes, slots)`, smallest first; 64 slots a class at most (one bitmap word each). 48 KiB is a program's kernel
 /// stack, 64 a task that runs a window pass, 96 `render`, 256 the players.
-const CLASSES: [(usize, usize); 6] = [(16 << 10, 32), (32 << 10, 16), (48 << 10, 48), (64 << 10, 12), (96 << 10, 3), (256 << 10, 2)];
+const CLASSES: [(usize, usize); 7] = [(16 << 10, 32), (32 << 10, 16), (PROGRAM, 64), (PROGRAM, 12), (64 << 10, 12), (96 << 10, 3), (256 << 10, 2)];
 pub const SLOTS: usize = before(CLASSES.len()).1;
+/// A program's or a program thread's kernel stack. It never takes a larger slot: those are few, and the desktop's.
+const PROGRAM: usize = 48 << 10;
+/// Programs at once (`wincap::proc_limit`). Their 76 slots also hold the program threads (8 at most, `syscall::NTHREAD`)
+/// and [`KEEP`] for the kernel's own 48 KiB tasks.
+pub const PROGRAMS: usize = 64;
+const KEEP: usize = 4;
 const fn stride(c: usize) -> usize {
     PAGE + CLASSES[c].0 + EDGES
 }
@@ -102,7 +109,18 @@ const fn before(c: usize) -> (usize, usize) {
     (b, n)
 }
 const POOL_BYTES: usize = before(CLASSES.len()).0;
-const _: () = assert!(EDGES == PAGE && POOL_BYTES == 5800 << 10 && SLOTS == 113);
+const _: () = assert!(EDGES == PAGE && POOL_BYTES == 7368 << 10 && SLOTS == 141 && of_size(PROGRAM) == PROGRAMS + 8 + KEEP);
+/// Slots of `size` bytes, over every class of that size.
+const fn of_size(size: usize) -> usize {
+    let (mut n, mut i) = (0, 0);
+    while i < CLASSES.len() {
+        if CLASSES[i].0 == size {
+            n += CLASSES[i].1;
+        }
+        i += 1;
+    }
+    n
+}
 
 /// On the Pi it is a section of its own after `__bss_end` (pi-baremetal.ld): `_start` clears .bss with the caches off, and
 /// a slot is filled when it is handed out.
@@ -115,6 +133,7 @@ static mut KSTACKS: Pool = Pool([0; POOL_BYTES]);
 static TAKEN: [AtomicU64; CLASSES.len()] = [const { AtomicU64::new(0) }; CLASSES.len()];
 static USED: AtomicU32 = AtomicU32::new(0);
 static USED_PEAK: AtomicU32 = AtomicU32::new(0);
+static PROGRAM_PEAK: AtomicUsize = AtomicUsize::new(0);
 static UNGUARDED: AtomicUsize = AtomicUsize::new(0);
 static UNGUARDED_PEAK: AtomicUsize = AtomicUsize::new(0);
 
@@ -146,6 +165,16 @@ pub fn unguarded() -> (usize, usize) {
     (UNGUARDED.load(Relaxed), UNGUARDED_PEAK.load(Relaxed))
 }
 
+/// 48 KiB slots taken.
+fn programs() -> usize {
+    (0..CLASSES.len()).filter(|&c| CLASSES[c].0 == PROGRAM).map(|c| TAKEN[c].load(Relaxed).count_ones() as usize).sum()
+}
+
+/// A slot is left for one more program, or, with `thread`, for one more thread of a program.
+pub fn program_room(thread: bool) -> bool {
+    programs() + if thread { 0 } else { KEEP } < of_size(PROGRAM)
+}
+
 const HEAP: usize = usize::MAX;
 
 /// One task's kernel stack: absorber, usable bytes, high guard. Derefs to all of it; dropping it gives it back.
@@ -163,7 +192,7 @@ impl KStack {
     /// A stack with `bytes` usable, painted (`witness`) or zeroed, for the task `name`. Never refused.
     pub fn new(name: &'static str, bytes: usize) -> KStack {
         let len = bytes + EDGES;
-        let slot = (0..CLASSES.len()).filter(|&c| bytes <= CLASSES[c].0).find_map(|c| take(c).map(|i| (c, i)));
+        let slot = (0..CLASSES.len()).filter(|&c| bytes <= CLASSES[c].0 && (bytes != PROGRAM || CLASSES[c].0 == PROGRAM)).find_map(|c| take(c).map(|i| (c, i)));
         let mut s = match slot {
             Some((class, index)) => {
                 let o = &OWNER[before(class).1 + index];
@@ -172,6 +201,9 @@ impl KStack {
                 o.id.store(0, Relaxed);
                 o.usable.store(bytes, Release);
                 USED_PEAK.fetch_max(USED.fetch_add(1, Relaxed) + 1, Relaxed);
+                if CLASSES[class].0 == PROGRAM {
+                    PROGRAM_PEAK.fetch_max(programs(), Relaxed);
+                }
                 KStack { ptr: (slot_at(class, index) + PAGE) as *mut u8, len, class, index }
             }
             None => {
@@ -247,11 +279,11 @@ impl Drop for KStack {
 fn pool_fixture() {
     const ID: u64 = u64::MAX;
     let (mut placed, mut back) = (0, 0);
-    for (c, (size, _)) in CLASSES.iter().enumerate() {
+    for (size, _) in CLASSES.iter() {
         let s = KStack::new("stackpool", *size);
         s.own(ID);
         let (class, index, at) = (s.class, s.index, s.as_ptr() as usize);
-        placed += (class >= c && class != HEAP && at % PAGE == 0 && at == slot_at(class, index) + PAGE) as usize;
+        placed += (class != HEAP && CLASSES[class].0 >= *size && (*size != PROGRAM || CLASSES[class].0 == PROGRAM) && at % PAGE == 0 && at == slot_at(class, index) + PAGE) as usize;
         drop(s);
         if class != HEAP {
             // Free, or already someone else's.
@@ -264,8 +296,8 @@ fn pool_fixture() {
     let blame = [ran_out(&s, s.guard + 8), ran_out(&s, s.hi - 64), !ran_out(&s, s.guard - 16), !ran_out(&free, free.lo)].iter().filter(|&&b| b).count();
     let n = CLASSES.len();
     let (_, peak) = unguarded();
-    serial_println!("[stack] pool slots={} used={} peak={} unguarded={} returned={} blame={}/4", SLOTS, USED.load(Relaxed), USED_PEAK.load(Relaxed), peak, (back == n) as u32, blame);
-    serial_println!(":: STACKPOOL: placed={}/{} returned={}/{} unguarded_peak={} -> {} ::", placed, n, back, n, peak, if placed == n && back == n && peak == 0 && blame == 4 { "PASS" } else { "FAIL" });
+    serial_println!("[stack] pool slots={} used={} peak={} programs={}/{} unguarded={} returned={} blame={}/4", SLOTS, USED.load(Relaxed), USED_PEAK.load(Relaxed), PROGRAM_PEAK.load(Relaxed), of_size(PROGRAM), peak, (back == n) as u32, blame);
+    serial_println!(":: STACKPOOL: placed={}/{} returned={}/{} peak={}/{} programs={}/{} unguarded_peak={} -> {} ::", placed, n, back, n, USED_PEAK.load(Relaxed), SLOTS, PROGRAM_PEAK.load(Relaxed), of_size(PROGRAM), peak, if placed == n && back == n && peak == 0 && blame == 4 { "PASS" } else { "FAIL" });
 }
 
 // ── Stopping the machine ─────────────────────────────────────────────────────────────────────────────────────────────

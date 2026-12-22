@@ -3792,8 +3792,8 @@ launcher's deepest chain without a bind is 24368 B. The size is margin for the l
 `arch/aarch64/kstack.rs`, `arch/aarch64/stackguard.rs`. A kernel stack overrun faults on an unmapped page, is reported by name
 and stops the machine. Up to 3584 B past its end a task writes into its own absorber, and `:: STACKS:` reports that instead.
 
-**The guard pages.** One 4 KiB page below every kernel stack: 113 task slots, each core's own stack (64 KiB, the scheduler's),
-each core's emergency stack, the boot stack (512 KiB): 122 pages on the Pi and virt, 130 on the Orin. `stackguard::punch` takes them out of a root before any core
+**The guard pages.** One 4 KiB page below every kernel stack: 141 task slots, each core's own stack (64 KiB, the scheduler's),
+each core's emergency stack, the boot stack (512 KiB): 150 pages on the Pi and virt, 158 on the Orin. `stackguard::punch` takes them out of a root before any core
 translates through it (after `mmu_wxn::carve`, which wants whole 2 MiB blocks), so no TLB maintenance is owed, and a program's
 root, a copy of the kernel's, has the same holes. It splits blocks into tables of its own (2 L2 and 10 L3 a root) and drops the
 contiguous bit; short of tables, a page stays mapped and `holes=` is less than `want=`. The Pi has one root. The Orin's EL2 root
@@ -3813,9 +3813,11 @@ fault inside the entry itself still loses the outer state on 24 instructions on 
 itself nested) and 14 on the way out; `state_lost` knows them by address, and the machine stops with a line that says so. TPIDR must be valid or 0 before the vectors are installed: every core calls `percpu::init` first, the Orin boot
 core at the early install. ESR/ELR/FAR are read by CurrentEL: on virt and the Orin the boot core is at EL1 while others are at EL2.
 
-**The pool.** 113 slots: 16 KiB x32, 32 KiB x16, 48 KiB x48 (programs), 64 KiB x12, 96 KiB x3, 256 KiB x2, 5800 KiB in all. A slot is `[guard 4096][absorber
+**The pool.** 141 slots: 16 KiB x32, 32 KiB x16, 48 KiB x76 (programs), 64 KiB x12, 96 KiB x3, 256 KiB x2, 7368 KiB in all. A slot is `[guard 4096][absorber
 3584][usable][high guard 512]`. It is static so that the guard pages can be left out of the map before the map is live. A size
-whose slots are all taken uses the next larger; with none left the task gets a heap slab as before, prints `[stack] UNGUARDED
+whose slots are all taken uses the next larger, except 48 KiB, which stays in its own: 64 programs (`wincap::proc_limit` on
+aarch64), their 8 threads and 4 for the kernel's tasks. A launch past that is refused as a full process table, a thread with
+-EAGAIN. A kernel task that finds no slot gets a heap slab as before, prints `[stack] UNGUARDED
 task=<name> ..` and is counted. A peak above 0 makes `:: STACKS:` FAIL, on a lane and on a person's machine alike, every 30 s.
 On the Pi the pool is a section after `__bss_end`; the link fails if image and stacks reach the heap at 32 MiB.
 

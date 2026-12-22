@@ -32,7 +32,7 @@ SECTIONS
     __bss_end = .;
 
     /* STACKGUARDPAGE (LEDGER SR10306): the kernel-stack pool (arch/aarch64/kstack.rs). After __bss_end, so the entry's
-       clear, which runs with the caches off, skips its 5.7 MiB: a slot is filled when it is handed out. */
+       clear, which runs with the caches off, skips its 7.2 MiB: a slot is filled when it is handed out. */
     .kstacks (NOLOAD) : ALIGN(4096) { *(.kstacks) }
 
     /* Initial stack: reserved ABOVE __bss_end so the BSS clear (which covers only

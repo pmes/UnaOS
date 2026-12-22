@@ -11011,7 +11011,7 @@ fn uvug_witness(_demo_cpu: usize) {
 
 /// How many concurrently-tracked joinable EL0 threads the kernel holds handles for (the test uses 2). A small
 /// fixed pool; `-EAGAIN` when exhausted (never grown — same discipline as the Proc/handle tables).
-const NTHREAD: usize = 8;
+const NTHREAD: usize = 8; // `kstack::CLASSES` keeps a stack for each
 
 /// One live thread the kernel can be `SYS_THREAD_JOIN`ed on: the owning ASID (only that process's parent may
 /// join) plus the completion `JoinHandle` (an `Arc<Semaphore>` posted in `exit()`). Taken out of the table by
@@ -11090,7 +11090,7 @@ fn sys_thread_spawn(entry: u64, sp: u64, arg: u64, place: u64) -> i64 {
     // naming: it already means "the thread table is full, try later", which is transient, while this
     // condition is a standing platform limitation until the secondaries drop to EL1. The serial line
     // `spawn_user_thread` emits is what distinguishes them today.
-    if !super::sched::el0_placement_possible(cpu) {
+    if !super::sched::el0_placement_possible(cpu) || !super::kstack::program_room(true) { // SR10306: no guarded stack for it
         return EAGAIN;
     }
     // Claim a tracking slot, retain the shared address space for the new thread, then spawn it. The retain
@@ -26153,7 +26153,7 @@ fn sys_prof(op: u64, buf: u64, len: u64) -> i64 {
 /// table grows, so it can no longer be what stops a storm. A refusal is said on the wire by the valve.
 fn proc_admit() -> bool {
     let running = proc_table_headroom().1;
-    if running >= crate::video::wincap::proc_limit() {
+    if running >= crate::video::wincap::proc_limit() || !super::kstack::program_room(false) { // SR10306: no guarded stack for it
         crate::video::wincap::note_spawn_refused(running);
         return false;
     }
