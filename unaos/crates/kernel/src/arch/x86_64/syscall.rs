@@ -5622,7 +5622,7 @@ fn pack_input(ev: crate::pal::Event) -> Option<u64> {
         Event::KeyUp(b) => (INPUT_EV_KEY_UP, b as u64),
         Event::Mouse { x, y } => (INPUT_EV_MOUSE_REL, pack_xy(x, y)),
         Event::MouseAbsolute { x, y } => (INPUT_EV_MOUSE_ABS, ptr_abs_payload_hid(x, y)), // AETHERPTR (B543) — the tablet's 0..=32767 coordinate leaves as the focused program's WINDOW px (una_abi::INPUT_EV_MOUSE_ABS's contract), never raw; fn at this file's tail. ⚠ LINE-NEUTRAL: edited in place.
-        Event::Button(mask) => (INPUT_EV_BUTTON, mask as u64),
+        Event::Button(mask) => (INPUT_EV_BUTTON, mask as u64 | (crate::video::clipboard::press_mods() as u64) << 8), // STRIACUT (SR10301): Shift / Option held at the press ride [15:8] (una_abi::INPUT_MOD_*); ONE reader for both arches, beside `action_code`
         // WHEEL: the delta rides the low byte as a raw two's-complement i8 — ring 3 sign-extends
         // (`payload as u8 as i8`). Cast through `u8` first: `i8 as u64` would sign-extend to
         // 0xFFFF_FFFF_FFFF_FFxx and smear a negative detent across the type field.

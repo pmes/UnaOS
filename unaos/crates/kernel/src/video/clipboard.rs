@@ -583,3 +583,11 @@ pub fn get_file_ref() -> Option<String> {
     buf.truncate(n);
     String::from_utf8(buf).ok()
 }
+
+/// STRIACUT (LEDGER SR10301): the modifiers held now, as an `INPUT_EV_BUTTON`'s `[15:8]` carries them
+/// (`una_abi::INPUT_MOD_SHIFT` / `INPUT_MOD_OPTION`), from `keymap`'s two readers. Both arches' `pack_input` call this one fn.
+pub fn press_mods() -> u8 {
+    let shift = if super::keymap::shift_held() { una_abi::INPUT_MOD_SHIFT } else { 0 };
+    let option = if super::keymap::option_held() { una_abi::INPUT_MOD_OPTION } else { 0 };
+    shift | option
+}
