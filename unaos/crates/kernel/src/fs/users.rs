@@ -866,6 +866,12 @@ pub fn login(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
         serial_println!("[users] login refused");
         return Err(UsersError::Refused);
     }
+    open_verified(name, password)
+}
+
+/// [`login`]'s second half, for the caller that has just asked [`verify`] itself (the screen's worker, whose submit may have
+/// been given up on in between). Never call it on a password nobody checked.
+pub fn open_verified(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
     rehash_if_legacy(name, password);
     let id = id_of(name).ok_or(UsersError::Refused)?;
     SESSION_UID.store(0, core::sync::atomic::Ordering::Release); if !arch_session_login(id, name) {
