@@ -49,3 +49,34 @@ What the names not in base0 are, by the logs:
 - ZOOM: `why=pixel`. Also red in g3red of lanes.txt. Not traced.
 - [wc-d] verify win=8: the same surface and count (160x8, bad_cache=174) is in an older lane of exec-quarryprincipal.
 FATREPLACE `lostpub=bad` (g2 of lanes.txt) did not come back in r2red or r2green, so it was not traced.
+
+== re-review of 66d278c8a: lane n1, native root, code tip f64f70ad1, 900 s, arroyo rc=1 (serial.log carries fault text)
+:: LNXZEROPAGE: busy=25 exit=0 said=true | broken=1 ended=1 syscalls=0 at_page=true -> PASS ::
+:: MAPHOME: refused munmap=-5 madvise=-5 kept=3 | end_busy=true asked=1 kept=3 | busy=25 munmap=0 left=0 saved=true | denied munmap=0 left=0 | files=3 named=true other_person_told=false -> PASS ::
+:: MASKLOCK: holds=8 two_lock=3399 stuck=0 switched_out=0 if_in_hold=0 -> PASS ::
+:: WRITEHEAL: busy write=busy closed=1 read=saved later_write=ok | error write=refused closed=1 read=saved later_write=ok | errors latched=1 remount_write=ok told=ro+works -> PASS ::
+:: NLE: frames=0 seeks=0 runup=0 agree=0/0 counter=frame-ord mix=0 kat=0/2 colour=0/1 env=skip(no-audio) xfades=0 swaps=0 standin=0 export=FAIL keys=ok drag=ok -> FAIL ::
+:: NLEPLAN: route=1 seek=1 shuttle=0 scrub=1 point=1 -> FAIL ::
+:: ZOOM: z=2 px_ok=3 present_us=6595 -> FAIL :: panel=1280x800 smooth_us=45298 engage_us=1001 budget_us=4000 under=0 lost=0 why=band present_full_us=6675 present_band_us=5275 rows=646/800 skipped=0 furn_rows=ok furn=1/2 sweep_whole=0 sweep_boot=0 flush_noted=1 double_notes=0 pass_notes=0
+
+NLEPLAN, from n1:
+[nleplan] seek click at=1 ms=33 back=1 key=m marker_at_1=1
+[nle] shuttle shuttle+ held (restart in flight: no frame shown yet)
+[nle] shuttle shuttle+ held (restart in flight: no frame shown yet)
+[nle] shuttle shuttle+ held (restart in flight: no frame shown yet)
+[nle] shuttle shuttle+ held (restart in flight: no frame shown yet)
+[nleplan] shuttle l x4 rate=1x max=8x
+Cause: `tests nle` ran first (the root is mounted early here; in base0 it was skipped) and ended its last job (jid 42,
+`why=aborted`). An ended job has neither `eos` nor `err`, and `job_exit` clears `LIVE` for the current job only, so
+`finished()` is false for good and `shuttle_hold` holds each `l`. The kernel code under test is not at fault: a person's next
+play sets both anew. The fixture's first fix waited for `LIVE` and so did nothing; 9cbbb9650 takes the job away without a
+wait. That commit is type-checked (wit) and has NOT been run in a lane: the round allowed one.
+ZOOM: `why=band` here, a time budget (4000 us); QUEUE ZOOMPIXEL has the three readings.
+Not exercised in n1: the notice "File not saved" shown to its own person, its removal at Log Out, a pulled stick, execve
+after a loss, a disk busy after a sector landed (the last has no kernel fixture; the host test covers the count of a landed
+root record).
+
+== FAIL names, n1 (65)
+:: zeolite: DNS, APPMENU2, APPQUIT, BEZEL, BRIGHTKEYS, BRIGHTSTEP, CONSOLEPICK, DESKTOPCRAFT, DOCK, DOCKGONE, DOCKPIN, DOCKPINS, DOCKRUN, DONGLEBOOT, FILESEARCH, FIRSTUSER, FIXTURERETAIN, GATESTEAL, HELPVERB, I8042, INPUTSTALL, INSTALL, LINUXABI-KAT2, LINUXABI-KAT3, LINUXABI-KAT4, MENUBATT, NLE, NLEPLAN, PANICSCREEN, POWER-UI, PULSEQUIT, PUMPWEDGE, ROOTDISK, SCROLLVIEW, SELFBUILD1, SELFBUILD2, SELFBUILD3, SELFBUILD4, SETTINGS, SETTINGS-USERS, SETTINGSMAP, SHIMMERIDLE, SHOTMENU, STACKS, STARFIELD, STARTSCENE, TEXTSCALE, TOASTCAP, TSTE, UNINSTALL, UPDATEUI, VEILCOST, VERDICTS, VOLUMES, X86BIND, ZOOM, [nle] fixture export, [vugres] selftest pos=true, [wc-d] verify win=1, [wc-d] verify win=2, [wc-d] verify win=3, [wc-d] verify win=4, [wc-d] verify win=5, [wc-d] verify win=6, [wc-d] verify win=8
+
+in n1, in neither base lane: NLEPLAN, ZOOM

@@ -48,3 +48,50 @@ test a_refused_flush_after_the_root_is_a_landed_commit ... ok
 test one_unreadable_block_fails_one_write ... ok
 test a_closed_volume_shows_the_saved_state ... ok
 test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.29s
+
+== re-review of 66d278c8a. red5: a refused flush is not owed
+test a_refused_flush_after_the_root_is_a_landed_commit ... ok
+test the_next_write_lands_once_the_disk_answers ... ok
+test a_refusing_disk_is_not_a_full_disk ... ok
+test a_cut_after_a_refused_flush_keeps_a_whole_tree ... FAILED
+test one_unreadable_block_fails_one_write ... ok
+test a_closed_volume_shows_the_saved_state ... ok
+thread 'a_cut_after_a_refused_flush_keeps_a_whole_tree' (2441663) panicked at unaos/libs/fs/unafs/tests/write_recovers.rs:276:13:
+remount=false write 1: the file is a mixture
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+== red6: any operation's unwind opens a closed volume
+test a_refused_flush_after_the_root_is_a_landed_commit ... ok
+test a_refused_operation_never_opens_a_closed_volume ... FAILED
+test the_next_write_lands_once_the_disk_answers ... ok
+test a_refusing_disk_is_not_a_full_disk ... ok
+test one_unreadable_block_fails_one_write ... ok
+test a_closed_volume_shows_the_saved_state ... ok
+test a_cut_after_a_refused_flush_keeps_a_whole_tree ... ok
+thread 'a_refused_operation_never_opens_a_closed_volume' (2442620) panicked at unaos/libs/fs/unafs/tests/write_recovers.rs:297:5:
+a snapshot that does not exist opened it
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.01s
+== red7: a root write that landed with an error is not counted
+test a_refusing_disk_is_not_a_full_disk ... ok
+test a_root_write_that_landed_with_an_error_is_counted ... FAILED
+test a_refused_operation_never_opens_a_closed_volume ... ok
+test a_refused_flush_after_the_root_is_a_landed_commit ... ok
+test the_next_write_lands_once_the_disk_answers ... ok
+test one_unreadable_block_fails_one_write ... ok
+test a_closed_volume_shows_the_saved_state ... ok
+test a_cut_after_a_refused_flush_keeps_a_whole_tree ... ok
+thread 'a_root_write_that_landed_with_an_error_is_counted' (2444475) panicked at unaos/libs/fs/unafs/tests/write_recovers.rs:324:5:
+assertion `left == right` failed: the landed commit was not counted
+  left: 0
+ right: 1
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+== the whole crate at f7a20725f (the crate is the same at f64f70ad1): rc=0, 39 results, 284 passed, 0 failed
+test a_cut_before_the_write_leaves_nothing_held_on_disk ... ok
+test a_cut_between_chunks_leaves_a_shorter_file ... ok
+test a_refused_flush_after_the_root_is_a_landed_commit ... ok
+test a_refusing_disk_is_not_a_full_disk ... ok
+test the_next_write_lands_once_the_disk_answers ... ok
+test a_refused_operation_never_opens_a_closed_volume ... ok
+test a_root_write_that_landed_with_an_error_is_counted ... ok
+test one_unreadable_block_fails_one_write ... ok
+test a_closed_volume_shows_the_saved_state ... ok
+test a_cut_after_a_refused_flush_keeps_a_whole_tree ... ok
