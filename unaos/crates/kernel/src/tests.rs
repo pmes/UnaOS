@@ -6754,7 +6754,7 @@ pub mod bootlist {
         if STARTED.swap(true, AcqRel) {
             return;
         }
-        super::bootlist_arm::go("bootlist", worker, 0, None);
+        super::bootlist_arm::go("bootlist", worker, 0, Some(48 * 1024)); // SR10335: 25,080 B by calls on x86, 20,448 on the Orin
     }
 
     fn worker(_arg: usize) {

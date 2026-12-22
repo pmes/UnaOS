@@ -23357,14 +23357,26 @@ fn retile_selftest() {
     // four rows up, inside the frame, and the leg reported `painted=false live=false` against a
     // compositor that was painting correctly. The x term was right all along (`+ BORDER` explicit).
     let (bx0, by0) = (before.0 + BORDER(), before.1 + TITLE_H() + BORDER());
-    let painted = read(bx0 + 1, by0 + 1) == b_col;
+    // SR10335: a pass that finds the compositor busy folds into the holder's next round, so its paint lands a little later:
+    // look for up to 250 ms, and print how long it took.
+    let settles = |x: usize, y: usize| {
+        let t0 = crate::arch::ms();
+        loop {
+            let (hit, ms) = (read(x, y) == b_col, crate::arch::ms().saturating_sub(t0));
+            if hit || ms > 250 {
+                return (hit, ms);
+            }
+            core::hint::spin_loop();
+        }
+    };
+    let (painted, paint_ms) = settles(bx0 + 1, by0 + 1);
 
     close(wa);
 
     let after = info_box(wb).unwrap_or(before);
     let moved = after != before;
     // The survivor still reaches the panel at its NEW box...
-    let live_ok = read(after.0 + BORDER() + 1, after.1 + TITLE_H() + BORDER() + 1) == b_col;
+    let (live_ok, live_ms) = settles(after.0 + BORDER() + 1, after.1 + TITLE_H() + BORDER() + 1);
     // ...and its OLD box is RECLAIMED. Three points inside the abandoned content area — desktop
     // where the desktop still owns them, and provably no longer B's paint where furniture does.
     // FURNITURE-OCC: see [`vacated_points`] for why that is the same rule stated for a panel that
@@ -23374,10 +23386,10 @@ fn retile_selftest() {
     let ghost_free = !moved || reclaimed;
     let ok = painted && live_ok && ghost_free;
     serial_println!(
-        "[wc-j] retile survivor={} moved={} painted={} live={} old_desktop={} ({}/3) -> {} covered={}",
+        "[wc-j] retile survivor={} moved={} painted={} live={} old_desktop={} ({}/3) -> {} covered={} paint_ms={} live_ms={}",
         wb, moved, painted, live_ok, ghost_free, clean,
         if ok { "PASS" } else { "FAIL" },
-        covered
+        covered, paint_ms, live_ms
     );
     close(wb);
 }
