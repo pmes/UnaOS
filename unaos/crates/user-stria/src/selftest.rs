@@ -41,6 +41,8 @@ pub static T0: AtomicU64 = AtomicU64::new(0);
 /// The app's own wall for the self-test. COPIED from the kernel's `WAIT_MS` (45 s, kernel striaapp.rs:41), less 5 s
 /// for the spawn, the film open and the serial write. If that number changes, this one changes with it.
 const SELFTEST_DEADLINE_MS: u64 = 40_000;
+/// What the sound leg is given (ms): eight clips of a few seconds, decoded one and a half times.
+const SOUND_MS: u64 = 4_000;
 /// What the face leg is given (ms): two files copied, about ten saves, twenty pictures exported.
 const FACE_MS: u64 = 8_000;
 
@@ -256,6 +258,49 @@ impl render::Source for Crafted {
     }
 }
 
+/// The sound leg (the kernel's `tests play`, whose decoder is gone): every TEST.<EXT> the folder holds, decoded to its end,
+/// then once more from its middle. `(files that did both, files found)`; the format that failed is on the wire.
+fn sound_leg(dir: &str) -> (usize, usize) {
+    let (mut good, mut n) = (0, 0);
+    for ext in ["WAV", "FLAC", "OPUS", "OGG", "MP3", "AAC", "M4A", "AIF"] {
+        let path = alloc::format!("{}/TEST.{}", dir, ext);
+        if crate::sys::stat_size(path.as_bytes()).is_err() {
+            continue;
+        }
+        n += 1;
+        let got = sound_file(&path);
+        good += got.is_some_and(|(all, rest)| all > 0 && rest > 0 && rest < all) as usize;
+        let (all, rest) = got.unwrap_or((0, 0));
+        Line::new(b":: STRIA: sound leg ").put(ext.as_bytes()).put(b" frames=").dec(all as i64).put(b" from_middle=").dec(rest as i64).put(b" ::").wire();
+    }
+    (good, n)
+}
+
+/// Frames of `path` from its start, and from half its length.
+fn sound_file(path: &str) -> Option<(usize, usize)> {
+    let open = || {
+        let src = Found::new(path).ok()?.open().ok()?;
+        if demux_core::probe(&src.head(16).ok()?).is_none() {
+            return src.sound().ok();
+        }
+        let d = src.demux(budget::room(), false).ok()?;
+        Some(audio_core::Decoder::from_source(audio_core::container::open_demuxed(d).ok()?))
+    };
+    let mut s = crate::media::Sound::new(open()?).ok()?;
+    let mut pend = Vec::new();
+    let mut run = |s: &mut crate::media::Sound| {
+        let mut all = 0;
+        while !s.eos {
+            pend.clear();
+            all += s.block(&mut pend, 256);
+        }
+        all
+    };
+    let all = run(&mut s);
+    s.seek(all as u64 * 500 / s.out_rate.max(1) as u64, &open);
+    Some((all, run(&mut s)))
+}
+
 /// What the legs found (each `None` until its leg runs: the end line prints `-`).
 #[derive(Default)]
 struct Res {
@@ -273,6 +318,7 @@ struct Res {
     room_reel: Option<bool>,
     surface: Option<bool>,
     room: Option<bool>,
+    sound: Option<(usize, usize)>,
     face: Option<crate::face::selftest::Found>,
     clock: Option<&'static str>,
     unshown: Option<(&'static str, u64, u64)>,
@@ -637,6 +683,16 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
         res.fail("room-reel");
     }
     res.sample(4);
+    // ---- sound (the kernel's `tests play` samples)
+    if elapsed() + SOUND_MS > SELFTEST_DEADLINE_MS {
+        res.unshown = Some(("sound", c, elapsed()));
+        return end(win, &film, &res, Some(c));
+    }
+    let sound = sound_leg(&armed.dir);
+    if sound.0 != sound.1 || sound.1 == 0 {
+        res.fail("sound");
+    }
+    res.sound = Some(sound);
     // ---- face (face/selftest.rs): the edit's keys, presses, save and export on a copy in the person's home
     if elapsed() + FACE_MS > SELFTEST_DEADLINE_MS {
         res.unshown = Some(("face", c, elapsed()));
@@ -721,6 +777,7 @@ fn end(win: &Win, film: &FilmFields, res: &Res, c: Option<u64>) {
     word(&mut l, b" edl_room=", res.room, b"shown", b"missing");
     word(&mut l, b" edl_room_reel=", res.room_reel, b"named", b"missing");
     word(&mut l, b" edl_dims=", res.dims, b"refused", b"ADMITTED");
+    pair(&mut l, b" sound=", res.sound);
     pair(&mut l, b" face=", res.face.as_ref().map(|f| (f.passed, f.of)));
     word(&mut l, b" save=", res.face.as_ref().map(|f| f.save), b"ok", b"bad");
     word(&mut l, b" export=", res.face.as_ref().map(|f| f.export), b"ok", b"bad");
