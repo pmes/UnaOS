@@ -66,3 +66,28 @@ X86 BASE, the same lane at 22dd6f347 (before this branch), rc=1:
 
 NOT RUN: every busy road changed after the review (prefs held, bus write's swap refused, Linux EAGAIN, SIGBUS and lost
 write-back, owed rows, a marked file with no row, the ring 3 programs), and the bind task given up. No fixture makes them happen.
+
+
+PRINTSTACK AND THE CONFIRM REVIEW (code 9ba7bd3e4). Type-check rc=0 at that code: the six sets above and x86 + unafs + wc + login + linuxabi.
+
+PI, one boot at 9ba7bd3e4, desktop image (WITNESS TESTS_AT_BOOT CENSUS PIDESK QUARRY), same card layout, ended by its 300 s wall after the
+verdicts printed. kernel8.img sha256 ab7f176aa66e33b8434e3fbacc080c9e36d08f2a36ca8eb3a5357455f56d2e95
+    :: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 min_headroom=12288 min_task=bootlist-probe of=16384 task=bootlist-probe -> PASS ::
+    :: MASKEDBIND: discard=ok reloads=1 rebinds=0 unbound=refused first=-11 tries=7 final=0 masked_binds=0 -> PASS ::
+    :: ROWKEEP: bits=0x7ff want=0x7ff rows=64 -> PASS ::
+  Screen dumps: at 4 s the boot log is on the full-screen console; at 12 s the desktop is up and the console window holds text.
+  mbench pi4-regression.spec 127 of 131. Missing: U11-defer, u11fix, K3-mount, wc-fv. The same image at de2a95b2d (one boot) misses the same
+  four, and ROWKEEP, which it does not have; it also hits every line this one hits, and one more (dragperf). U11-defer passes in the image
+  without a desktop: here its launcher waits 34 to 68 s, past the programs' 32 s parks. The host was loaded in all runs.
+  Two earlier boots of this round read SERWIT-2 FAIL (the console replay charged the tap with no submit; fixed, 4c49f9bb4) and SHARD-PRESS
+  painted=false (the press folded into a pass on another core; the fixture now looks for up to 250 ms, 9ba7bd3e4).
+
+X86, `./arroyo test-zenbook 420` at 9ba7bd3e4, rc=1.
+    :: STACKS: traversed=0 entered=0 floor=1024 under=0 allowed=0 min_headroom=5888 min_task=bootlist of=16384 task=bootlist -> PASS ::
+    :: MASKEDBIND: discard=ok reloads=1 rebinds=0 unbound=refused first=-11 tries=13 final=0 masked_binds=0 -> PASS ::
+  Missing: NVME (rw=bad:rbatch), I8042, WPA2KAT, the three the base lane above misses. This build does not mirror the log to the glass; the
+  dump shows the shell on the desktop.
+
+HAS IT BEEN OVERRUNNING: no run shows it. In every capture of this branch STACKS reads traversed=0 entered=0, and the least a 16 KiB
+aarch64 task had left is 12016 B, on the images before the fix too (desktop with login 12064, capstone; desktop 12064, capstone). In
+those images the console had become a window or livecon held the prints. The one open shape, before livecon arms, has no capture.
