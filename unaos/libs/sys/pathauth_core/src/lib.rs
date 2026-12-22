@@ -960,10 +960,12 @@ pub const EXPORT_KEPT: Notice = stopped("Export stopped", "You logged out; the u
 pub const SHOT_STOPPED: Notice = stopped("Screenshot stopped", "A screenshot was stopped when you logged out.");
 pub const SHOT_REMOVED: Notice = stopped("Screenshot stopped", "You logged out; the unfinished file was removed.");
 pub const SHOT_KEPT: Notice = stopped("Screenshot stopped", "You logged out; the unfinished file was kept.");
+/// Told to the account a store's load made the administrator (R100), at its next login.
+pub const ADMIN_MADE: Notice = stopped("Administrator", "Your account now manages this computer.");
 
-pub const NOTICES: [&Notice; 13] = [
+pub const NOTICES: [&Notice; 14] = [
     &HOME_CLOSED, &HOME_CLOSED_STANDING, &FILE_CLOSED, &HOME_ASIDE, &LINUX_ENDED, &LINUX_LEFT, &CARD_IN_USE,
-    &EXPORT_STOPPED, &EXPORT_REMOVED, &EXPORT_KEPT, &SHOT_STOPPED, &SHOT_REMOVED, &SHOT_KEPT,
+    &EXPORT_STOPPED, &EXPORT_REMOVED, &EXPORT_KEPT, &SHOT_STOPPED, &SHOT_REMOVED, &SHOT_KEPT, &ADMIN_MADE,
 ];
 
 /// A refusal that names one file: `<before>"<leaf>"<after>: <why>.` On one line in a status bar; in a dialog the clause
@@ -1156,6 +1158,19 @@ pub fn line_live(typed: Option<u32>, now: u32) -> bool {
     typed.is_none_or(|t| t == now)
 }
 
+/// May an account lose its administrator's role, or be deleted, on a machine with `admins` administrators? Never the only
+/// one (review 844881e79, condition 4).
+pub fn leaves_an_admin(is_admin: bool, admins: usize) -> bool {
+    !is_admin || admins > 1
+}
+
+/// A store with accounts and no administrator: is its first account the machine's first, which R100 makes the
+/// administrator? Uids are given in order and never again, so it is when no account was ever deleted. After a deletion
+/// the account that is left is somebody else, and no load promotes it.
+pub fn first_is_the_first(first_uid: u32, next_uid: u32, accounts: usize) -> bool {
+    next_uid.checked_sub(first_uid).is_some_and(|given| given as usize == accounts)
+}
+
 /// The wire mark's rest value: no line of the serial wire is running.
 pub const WIRE_NONE: u64 = u64::MAX;
 
@@ -1213,6 +1228,15 @@ mod tests {
     fn a_line_ends_with_the_login_it_was_typed_in() {
         assert!(line_live(Some(7), 7) && !line_live(Some(7), 8) && !line_live(Some(7), 9));
         assert!(line_live(None, 7) && line_live(None, 8), "the serial wire's");
+    }
+
+    /// Review 844881e79, condition 4. Go-red: answer `true`.
+    #[test]
+    fn a_machine_keeps_its_administrator() {
+        assert!(!leaves_an_admin(true, 1) && leaves_an_admin(true, 2) && leaves_an_admin(false, 1) && leaves_an_admin(false, 0));
+        assert!(first_is_the_first(40, 41, 1) && first_is_the_first(40, 43, 3));
+        assert!(!first_is_the_first(41, 42 + 1, 1), "a later account was deleted");
+        assert!(!first_is_the_first(40, 43, 2) && !first_is_the_first(9, 3, 1));
     }
 
     /// Review R8. Go-red: cut at the end.

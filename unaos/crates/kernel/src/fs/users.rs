@@ -403,6 +403,8 @@ pub enum UsersError {
     WeakKdf,
     /// SECLOGIN M2: the user is the open session's and cannot be deleted while logged in.
     InUse,
+    /// Review 844881e79, condition 4 (SR10298): the machine's only administrator is not deleted.
+    LastAdmin,
 }
 
 pub fn users_reason(e: UsersError) -> &'static str {
@@ -421,6 +423,7 @@ pub fn users_reason(e: UsersError) -> &'static str {
         UsersError::Volume => "volume",
         UsersError::WeakKdf => "weak-kdf",
         UsersError::InUse => "in-use",
+        UsersError::LastAdmin => "last-admin",
     }
 }
 
@@ -1622,6 +1625,9 @@ pub fn delete_user(name: &[u8]) -> Result<u32, UsersError> {
     let Some(i) = (0..t.count as usize).find(|&i| t.rows[i].name() == name) else {
         return Err(UsersError::Refused);
     };
+    if !pathauth_core::leaves_an_admin(t.rows[i].role == ROLE_ADMIN, admins_in(&t)) {
+        return Err(UsersError::LastAdmin);
+    }
     let saved = t.rows;
     let uid = t.rows[i].uid;
     // PATHAUTH3 R2.10 (SR10269): the FAT home and its record go FIRST (parked in place, under TABLE), so a later user
@@ -3491,8 +3497,7 @@ pub fn set_role(name: &[u8], role: Role) -> Result<(), UsersError> {
         return Err(UsersError::Volume);
     }
     let Some(i) = (0..t.count as usize).find(|&i| t.rows[i].name() == name) else { return Err(UsersError::Refused) };
-    let admins = (0..t.count as usize).filter(|&j| t.rows[j].role == ROLE_ADMIN).count();
-    if role == Role::Standard && t.rows[i].role == ROLE_ADMIN && admins <= 1 {
+    if role == Role::Standard && !pathauth_core::leaves_an_admin(t.rows[i].role == ROLE_ADMIN, admins_in(&t)) {
         return Err(UsersError::Refused);
     }
     let saved = t.rows[i];
@@ -3508,6 +3513,10 @@ pub fn set_role(name: &[u8], role: Role) -> Result<(), UsersError> {
             Err(e)
         }
     }
+}
+
+fn admins_in(t: &Table) -> usize {
+    (0..t.count as usize).filter(|&j| t.rows[j].role == ROLE_ADMIN && t.rows[j].name() != ROOT_NAME).count()
 }
 
 /// The first administrator's name (the store's order), copied into `out`.
@@ -3556,7 +3565,9 @@ pub fn admin_authority(action: &str) -> Result<(), &'static str> {
 }
 
 /// R77 -> R100 at the store's load: a store with root's row, or with users and no administrator, promotes its
-/// first user to administrator and drops root's row (root locked). Idempotent; the RAM table is R100's this boot
+/// first user to administrator and drops root's row (root locked). Review 844881e79, condition 4 (SR10298): with no root
+/// row the first user is promoted only while no account was ever deleted (else it is not the machine's first, and the
+/// load says so and changes nothing), and whoever is promoted is told at their next login. Idempotent; the RAM table is R100's this boot
 /// even when the card refuses the write (`persisted=0`: the next write carries it).
 pub fn migrate_r100() {
     static REG: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
@@ -3572,7 +3583,15 @@ pub fn migrate_r100() {
     if root_i.is_none() && (admin_i.is_some() || first_i.is_none()) {
         return;
     }
+    if let (None, Some(i)) = (root_i, first_i) {
+        if !pathauth_core::first_is_the_first(t.rows[i].uid, t.next_uid, cnt) {
+            drop(t);
+            serial_println!("[users] no administrator in the store and accounts were deleted: nobody is promoted (SR10298)");
+            return;
+        }
+    }
     let pick = admin_i.or(first_i);
+    let made = if admin_i.is_none() { pick.map(|i| t.rows[i].uid) } else { None };
     let mut ab = [0u8; NAME_MAX];
     let mut al = 0;
     if let Some(i) = pick {
@@ -3590,6 +3609,9 @@ pub fn migrate_r100() {
     }
     let persisted = flush(&mut t).is_ok();
     drop(t);
+    if let Some(uid) = made {
+        STOPPED.lock().push((uid, &pathauth_core::ADMIN_MADE));
+    }
     FU_MIGRATED.store(true, core::sync::atomic::Ordering::Release);
     serial_println!(
         "[users] migrated R77->R100 admin={} root=locked persisted={} (R100: the first user is the administrator; root has no row)",
