@@ -31,7 +31,7 @@ use crate::edl::play::Tap;
 use crate::media::VDec;
 use crate::reader::Found;
 use crate::sys::{exit, now_ms, sleep_ms, sys};
-use crate::{budget, Line, Win, DIM, TESTF, VID_H, VID_W};
+use crate::{budget, Line, Win, DIM, TESTF};
 
 /// Set where the trigger matches: the panic handler's oom end then names the EDL (R4.2).
 pub static ARMED: AtomicBool = AtomicBool::new(false);
@@ -442,14 +442,14 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
     // ---- ref
     if elapsed() + 97 * c_film > SELFTEST_DEADLINE_MS {
         res.unshown = Some(("ref", c_film, elapsed()));
-        return end(&film, &res, None);
+        return end(win, &film, &res, None);
     }
     let t_ref = now_ms();
     let (reel, reel_file) = match Found::new(&reel_path).ok().and_then(|f| f.open().ok()).and_then(|s| Some((s.demux(budget::room(), true).ok()?, s.file))) {
         Some(r) => r,
         None => {
             res.fail("reel-path");
-            return end(&film, &res, None);
+            return end(win, &film, &res, None);
         }
     };
     let rf = reference(&reel, tb);
@@ -459,26 +459,26 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
         Err(why) => {
             res.fail(why);
             res.sample(1);
-            return end(&film, &res, Some(c));
+            return end(win, &film, &res, Some(c));
         }
     };
     res.sample(1);
     // ---- offline (R2.7 leg 1)
     if elapsed() + 67 * c > SELFTEST_DEADLINE_MS {
         res.unshown = Some(("offline", c, elapsed()));
-        return end(&film, &res, Some(c));
+        return end(win, &film, &res, Some(c));
     }
     let mut p = match crate::open_edl(win, &edl_path, None, Some((reel_path.as_str(), &reel, reel_file.as_ref()))) {
         Ok(p) => p,
         Err(_) => {
             res.fail("open");
-            return end(&film, &res, Some(c));
+            return end(win, &film, &res, Some(c));
         }
     };
     if p.reels.reels.len() != 1 || p.reels.reels[0].path != reel_path {
         res.fail("reel-path");
     }
-    // measurer's condition 3: the fixture is admitted at the programme raster only because 260 > 240
+    // measurer's condition 3: the fixture is admitted at the programme raster because the window's picture is not smaller
     if p.adm.raster.is_some() || p.opt.raster.is_some() {
         res.fail("unfit-raster");
     }
@@ -550,12 +550,9 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
     if elapsed() + 800 + 87 * c > SELFTEST_DEADLINE_MS {
         res.unshown = Some(("live", c, elapsed()));
         drop(p);
-        return end(&film, &res, Some(c));
+        return end(win, &film, &res, Some(c));
     }
-    for y in 0..VID_H {
-        win.fb[y * crate::ui::W..y * crate::ui::W + VID_W].fill(SENTINEL);
-    }
-    win.present_rows(0, VID_H);
+    sentinel(win);
     p.tap = Some(Tap::new());
     let bound = 800 + 87 * c;
     let t_live = now_ms();
@@ -593,17 +590,9 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
             res.fail("live-pcm");
         }
     }
-    // the surface: the video rect equals the back buffer with alpha, and no sentinel remains
-    let mut ok = shown > 0;
-    for y in 0..VID_H {
-        for x in 0..VID_W {
-            let i = y * crate::ui::W + x;
-            let s = unsafe { win.surf.add(i).read_volatile() };
-            if s != (0xFF00_0000 | win.fb[i]) || s == (0xFF00_0000 | SENTINEL) {
-                ok = false;
-            }
-        }
-    }
+    // the surface: the pictures and their bars covered the whole picture rect, so no sentinel remains
+    let d = win.dst();
+    let ok = shown > 0 && (0..d.h).all(|y| d.px[y * d.stride..y * d.stride + d.w].iter().all(|&p| p != crate::ui::OPAQUE | SENTINEL));
     res.surface = Some(ok);
     if !ok && shown > 0 {
         res.fail("surface");
@@ -623,24 +612,14 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
     }
     Line::new(b":: STRIA: edl dims size=2147483648x3221225472 runs=4 old_need_kib=").dec((old_kib) as i64).put(b" -> ").put(if dims_ok { b"refused" as &[u8] } else { b"ADMITTED" }).put(b" ::").wire();
     // ---- room (R2.7 leg 3)
-    for v in win.fb.iter_mut() {
-        *v = SENTINEL;
-    }
-    win.present();
+    sentinel(win);
     // review B4: the room sits BETWEEN the reel's cost and the edit's need (~6.5 MiB), so the reel is
     // admitted at load and the refusal must come from Player::open's own sum: its reason carries no `reel=`
     let refused = match crate::open_edl(win, &edl_path, Some(ROOM_EDIT), None) {
         Ok(_) => false,
         Err(r) => r.reason.starts_with("over-room") && !r.reason.contains("reel="),
     };
-    let mut dim = false;
-    for y in 40..80usize {
-        for x in 0..crate::ui::W {
-            if unsafe { win.surf.add(y * crate::ui::W + x).read_volatile() } == 0xFF00_0000 | DIM {
-                dim = true;
-            }
-        }
-    }
+    let dim = win.surf().px.contains(&(crate::ui::OPAQUE | DIM));
     res.room = Some(refused && dim);
     if !(refused && dim) {
         res.fail("room");
@@ -655,11 +634,19 @@ pub fn after_film(win: &mut Win, armed: &Armed, film: FilmFields) {
         res.fail("room-reel");
     }
     res.sample(4);
-    end(&film, &res, Some(c))
+    end(win, &film, &res, Some(c))
+}
+
+/// The whole window in the sentinel's colour, presented.
+fn sentinel(win: &mut Win) {
+    let mut fb = win.surf();
+    let (w, h) = (fb.w, fb.h);
+    crate::ui::fill(&mut fb, 0, 0, w, h, SENTINEL);
+    win.present();
 }
 
 /// The ONE end line (R2.7, R4.1, R5.1(c)).
-fn end(film: &FilmFields, res: &Res, c: Option<u64>) {
+fn end(win: &Win, film: &FilmFields, res: &Res, c: Option<u64>) {
     let edl = if res.reason.is_some() {
         "FAIL"
     } else if res.unshown.is_some() {
@@ -719,6 +706,7 @@ fn end(film: &FilmFields, res: &Res, c: Option<u64>) {
     word(&mut l, b" edl_room_reel=", res.room_reel, b"named", b"missing");
     word(&mut l, b" edl_dims=", res.dims, b"refused", b"ADMITTED");
     l.put(b" edl_clock=").put(res.clock.unwrap_or("-").as_bytes());
+    l.put(b" window=").dec(win.w as i64).put(b"x").dec(win.h as i64);
     l.put(b" edl_heap_peak_kib=").dec((crate::HEAP.usage().1 / 1024) as i64);
     let list = |l: &mut Line, k: &[u8], v: &[Option<usize>; 5]| {
         l.put(k);

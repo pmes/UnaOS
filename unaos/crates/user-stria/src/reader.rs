@@ -34,6 +34,13 @@ pub const CHANGED: i64 = 1;
 /// The blocks one file keeps: a picture's cursors (at most four runs) and the sound's, each in its own place.
 const BLOCKS: usize = 8;
 
+/// STRIATABLECAP (SR10301): the most samples a container whose table is built in memory may state: Matroska / WebM and a
+/// fragmented MP4 (a progressive MP4's table stays in the file). demux_core allocates that table before an open can be
+/// admitted, up to its own TABLE_MAX of 1 GiB; the cloud's `OpenOptions` cap replaces this one when it comes. The file's
+/// size bounds a Matroska table (EXPANDED_MAX: the kernel Player's own file limit), the runs' stated counts a fragmented one.
+const TABLE_SAMPLES_MAX: u64 = (16 << 20) / core::mem::size_of::<demux_core::Sample>() as u64;
+const EXPANDED_MAX: u64 = 96 << 20;
+
 /// The kept blocks, the one read last at the end, and what reading them cost (the closing wire line).
 struct BlockCache {
     blocks: Vec<(u64, Vec<u8>)>,
@@ -158,11 +165,10 @@ pub struct Src {
 }
 
 impl Found {
-    /// `Err(code)`: the stat's refusal, or -E2BIG over [`FILE_CAP`].
+    /// `Err(code)`: the stat's refusal, or -E2BIG over [`FILE_CAP`] when the file has to be held whole.
     pub fn new(path: &str) -> Result<Found, i64> {
         let path = Vec::from(path.as_bytes());
         let stat = match sys::stat(&path) {
-            Ok(s) if s.size > FILE_CAP as u64 => return Err(una_abi::E2BIG),
             Ok(s) => Some(s),
             Err(e) if e == ENOSYS => None,
             Err(e) => return Err(e),
@@ -171,6 +177,9 @@ impl Found {
             None => true,
             Some(s) => s.size > 0 && sys::read_chunk(&path, 0, &mut [0u8; 1]) == ENOSYS,
         };
+        if whole && stat.is_some_and(|s| s.size > FILE_CAP as u64) {
+            return Err(una_abi::E2BIG);
+        }
         Ok(Found { path, stat, whole })
     }
     /// The heap an open takes before any decoder: the sound's cursor, and the kept blocks or the held bytes' class.
@@ -212,12 +221,79 @@ impl Src {
     /// The container's demuxer over this source, no header element over half of `room` read whole (`TooBig` names it).
     /// `wav`: a RIFF/WAVE file opens as demux_core's one-track PCM table (a reel; the film road plays it bare).
     pub fn demux(&self, room: usize, wav: bool) -> Result<Demuxer, demux_core::Error> {
+        self.table_cap()?;
         let d = OpenOptions::default();
         let opts = OpenOptions { head_max: d.head_max.min(room as u64 / 2), ..d };
         if wav && demux_core::wav::is_wav_at(&*self.at)? {
             return Demuxer::open_wav_at(self.at.clone(), opts);
         }
         Demuxer::open_at(self.at.clone(), opts)
+    }
+
+    /// STRIATABLECAP: refuse a table this program will not hold, before demux_core builds it.
+    fn table_cap(&self) -> Result<(), demux_core::Error> {
+        let get = |at: u64, b: &mut [u8]| -> Result<bool, demux_core::Error> {
+            let mut k = 0;
+            while k < b.len() {
+                match self.at.read_at(at + k as u64, &mut b[k..]).map_err(demux_core::Error::Read)? {
+                    0 => return Ok(false),
+                    n => k += n,
+                }
+            }
+            Ok(true)
+        };
+        let too_long = Err(demux_core::Error::Unsupported("its sample table is larger than this program holds"));
+        let len = self.at.len();
+        let mut h = [0u8; 16];
+        if !get(0, &mut h[..8])? {
+            return Ok(()); // the demuxer says what is wrong with it
+        }
+        if h[..4] == [0x1A, 0x45, 0xDF, 0xA3] {
+            return if len > EXPANDED_MAX { too_long } else { Ok(()) };
+        }
+        if &h[4..8] != b"ftyp" {
+            return Ok(());
+        }
+        // the fragments' runs: every `moof` / `traf` / `trun`'s stated count, summed (a run may state samples no byte backs)
+        let be = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as u64;
+        let (mut n, mut at, mut ends) = (0u64, 0u64, Vec::new());
+        while at + 8 <= len {
+            while ends.last().is_some_and(|&e| at >= e) {
+                ends.pop();
+            }
+            if !get(at, &mut h[..8])? {
+                break;
+            }
+            let (mut size, mut head) = (be(&h), 8);
+            if size == 1 {
+                if !get(at + 8, &mut h[8..16])? {
+                    break;
+                }
+                (size, head) = (be(&h[8..]) << 32 | be(&h[12..]), 16);
+            }
+            if size < head {
+                break; // to the end of the file (0), or not a box
+            }
+            match &h[4..8] {
+                b"moof" | b"traf" if ends.len() < 4 => {
+                    ends.push(at.saturating_add(size));
+                    at += head;
+                    continue;
+                }
+                b"trun" if !ends.is_empty() => {
+                    let mut c = [0u8; 8];
+                    if get(at + head, &mut c)? {
+                        n += be(&c[4..]);
+                    }
+                    if n > TABLE_SAMPLES_MAX {
+                        return too_long;
+                    }
+                }
+                _ => {}
+            }
+            at = at.saturating_add(size);
+        }
+        Ok(())
     }
 
     /// A bare sound file's decoder, reading forward through this source.
@@ -229,8 +305,7 @@ impl Src {
 /// The heap sample tables take, by class. `copies`: the demuxers held over one open (`Demuxer::share` clones an expanded
 /// table whole; a paged open's stays in the file and is shared, 0). `sounds`: the sound decoders held; each collects its
 /// track's samples into a list of its own, on a paged open too (audio_core container.rs `units_of`).
-/// It is asked of an OPEN demuxer: the first table is already allocated, up to demux_core's TABLE_MAX, when it is
-/// admitted (QUEUE STRIAFILECAP; the cap belongs in `OpenOptions`).
+/// It is asked of an OPEN demuxer: the first table is already allocated, up to STRIATABLECAP's bound, when it is admitted.
 pub fn table_cost(d: &Demuxer, copies: usize, sounds: usize) -> usize {
     let bytes = |n: u64| usize::try_from(n).ok().and_then(|n| budget::mul(n, core::mem::size_of::<demux_core::Sample>())).map_or(usize::MAX, budget::class);
     let all = d.tracks().iter().fold(0u64, |n, t| n.saturating_add(t.sample_count));

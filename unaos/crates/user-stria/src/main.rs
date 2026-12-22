@@ -7,18 +7,19 @@
 // Stria plays), as ONE ring-3 program on the image. Peter (2026-10-14): "which is the base handler that takes care of
 // playing video? throw getting it up to speed natively into the mix."
 //
-// WHAT IT IS. A window over one media file read off the volume: `stria <path>` (argv[1]; a Quarry double-click
+// WHAT IT IS. A resizable window (SYS_WIN_CREATE2, 960x540 logical) over one media file read off the volume: `stria <path>` (argv[1]; a Quarry double-click
 // delivers the path as a BUS_VERB_NOTICE frame in this program's mailbox, video/quarry/openers.rs, polled every
 // pass). The container is demuxed by demux_core (MP4, Matroska, WebM; a bare WAV/FLAC/Ogg/MP3/AAC/AIFF file goes
 // straight to audio_core), the pictures decoded by vp8_core / vp9_core / av1_core / h264_core and the sound by
-// audio_core — the SAME no_std cores the host Stria (handlers/stria, gneiss_pal's dsp arm) and the kernel's Player
-// (video/vplay.rs) play through (seam `shared-core`).
+// audio_core — the SAME no_std cores the host Stria (handlers/stria, gneiss_pal's dsp arm) plays through (seam
+// `shared-core`). STRIACUT (LEDGER SR10301): the kernel's Player and editor are gone; this program is the one editor and
+// player, and their code that no core held came here.
 //
 // THE LOOP (one thread; mirrors handlers/stria/src/media.rs's `Player::tick` and the kernel's vplay.rs job/consumer
 // split, folded into one pass): drain the input ring and the mailbox; advance the CLOCK; feed the sound
 // (SYS_AUDIO_WRITE until -EAGAIN, the unaccepted tail kept); decode video packets until one picture is converted and
 // waiting (for at most about one picture's time per pass, so the sound is fed between slow packets); present it once the
-// clock reaches its time (SYS_WIN_PRESENT); sleep until the next picture is due (at most 10 ms; 1 ms while behind).
+// clock reaches its time (SYS_WIN_PRESENT_ROWS; the picture is decoded into the window's own surface, no copy is kept); sleep until the next picture is due (at most 10 ms; 1 ms while behind).
 //
 // THE CLOCK. Master = the sound (handlers/stria media.rs:18 "master clock = audio when an audio track decodes and an
 // output exists, else wall"): `base_ms + SYS_AUDIO_POS(PLAYED) * 1000 / rate` — frames the HDA ring has PLAYED, capped
@@ -34,7 +35,7 @@
 // against the clock its pass began with, dropped everything (x86 runs 17 to 19: 2 to 5 pictures of 82).
 //
 // TRANSPORT (bar.rs). Under the picture: play/pause, the time, the track (a click seeks there), the speaker (mute) and
-// five volume steps. Keys: Space plays/pauses, Left/Right seek 5 s, Up/Down step the volume, `m` mutes, Esc quits.
+// five volume steps; both slide under a held button. A click on a film's picture plays/pauses. Keys: Space plays/pauses, Left/Right seek 5 s, Up/Down step the volume, `m` mutes, Esc quits.
 // The pointer is the one the kernel delivers (AETHERPTR B543: INPUT_EV_MOUSE_ABS in window px) and its shape is asked
 // of the compositor (CURSORSHAPE B550: the hand over a control). Pause CLOSES the sound's stream (nothing queued plays
 // on); resume and seek reopen it at the clock (audio_core's own seek table, demux_core's keyframe seek, the pictures
@@ -43,9 +44,9 @@
 // FILE ASSOCIATION. res/app.res declares the media types (video/webm, video/mp4, video/x-matroska, audio/wav,
 // audio/mpeg, audio/flac, audio/ogg, audio/aac, audio/mp4, audio/aiff); APPRES publishes them at the program's sight
 // and, under the kernel's `stria`, fs/assoc.rs puts STRIA.ELF first among their registrants, so a Quarry double-click
-// opens the file here (the path arrives in the mailbox: `notice_path`).
+// opens the file here (the path arrives in the mailbox: `notice_path`; a file opened while one plays replaces it).
 //
-// HEAP. The file is read as it plays, at an offset (reader.rs: demux_core's `ReadAt`; at most FILE_CAP), and a picture's
+// HEAP. The file is read as it plays, at an offset (reader.rs: demux_core's `ReadAt`), and a picture's
 // decoder state is budgeted per codec (media.rs `bytes_per_px`): cursors + sample table + frames + budget::SIDE over budget::room() (STRIAHOME
 // C3: THE one budget rule, budget.rs; the room is the capacity less the heap's live bytes) is refused BY NAME on the
 // window and the wire before any decoder exists.
@@ -81,27 +82,25 @@ use alloc::vec::Vec;
 use demux_core::Demuxer;
 use media::{Out, Sound, VDec};
 use reader::{Found, Src};
+use ui::Surf;
 use sys::{exit, now_ms, sleep_ms, sys, write};
 use una_abi::{
-    input_ev_payload, input_ev_type, input_ev_xy, AUDIO_POS_PLAYED, AUDIO_POS_UNDERRUNS, AUDIO_WRITE_MAX, BUS_FRAME_MAX, BUS_HDR_LEN, BUS_KIND_REPLY,
-    BUS_MAGIC, BUS_VERB_NOTICE, CURSOR_ARROW, CURSOR_HAND, EAGAIN, INPUT_EV_BUTTON, INPUT_EV_CLOSE_REQ, INPUT_EV_KEY_DOWN, INPUT_EV_MOUSE_ABS, KEY_DOWN,
+    input_ev_payload, input_ev_type, input_ev_xy, win_info_surface_va, AUDIO_POS_PLAYED, AUDIO_POS_UNDERRUNS, AUDIO_WRITE_MAX, BUS_FRAME_MAX, BUS_HDR_LEN, BUS_KIND_REPLY,
+    BUS_MAGIC, BUS_VERB_NOTICE, CURSOR_ARROW, CURSOR_HAND, EAGAIN, INPUT_EV_BUTTON, INPUT_EV_CLOSE_REQ, INPUT_EV_KEY_DOWN, INPUT_EV_MOUSE_ABS, INPUT_EV_WIN_RESIZE, KEY_DOWN,
     KEY_ESC, KEY_LEFT, KEY_RIGHT, KEY_UP, MRECV_NOWAIT, SYS_AUDIO_CLOSE, SYS_AUDIO_OPEN, SYS_AUDIO_POS, SYS_AUDIO_WRITE, SYS_CURSOR_SHAPE, SYS_INPUT_POLL,
-    SYS_WIN_CREATE, SYS_WIN_PRESENT, SYS_WIN_PRESENT_ROWS,
+    SYS_WIN_CREATE, SYS_WIN_CREATE2, SYS_WIN_PRESENT, SYS_WIN_PRESENT_ROWS, SYS_WIN_RESURFACE, WIN_F_RESIZABLE,
 };
 
 #[global_allocator]
 static HEAP: vein_ring3::heap::Heap = vein_ring3::heap::Heap::sbrk_top(vein_ring3::heap::TOP_SHIFT); // MEMROOM (R8): the private copy (top class 32 MiB) moved to vein_ring3::heap (archived under wip/memroom/)
 
-/// The compositor's window ceiling (FB_WIN_MAX_W/H on every arch): the surface is always this stride.
-pub const MAX_W: i32 = 288;
-pub const MAX_H: i32 = 288;
-/// The transport bar under the picture.
-pub const BAR_H: i32 = 28;
-/// The video rect.
-pub const VID_W: usize = MAX_W as usize;
-pub const VID_H: usize = (MAX_H - BAR_H) as usize;
-/// The largest file opened. It bounds a whole read (the heap's top size class is 32 MiB) and, for a media file read at an
-/// offset, the walk and the sample table of an open that expands one (Matroska, a fragmented MP4): QUEUE STRIAFILECAP.
+/// The window asked for, logical pixels (times the panel's scale).
+const WIN_W: u32 = 960;
+const WIN_H: u32 = 540;
+/// The window on a kernel without SYS_WIN_CREATE2 (or with no room for the larger surface): the old verb's ceiling.
+const SMALL: u32 = 288;
+/// The largest file held whole: an EDL's text, and a media file on a kernel that cannot read at an offset (reader.rs; the
+/// heap's top size class is 32 MiB).
 pub const FILE_CAP: usize = 24 << 20;
 /// How long the picture holds for the sound's stream to run.
 const AUDIO_WAIT_MS: u64 = 2_000;
@@ -248,34 +247,136 @@ fn landmark_base() -> u64 {
 
 pub struct Win {
     id: i64,
+    /// The RO info page.
+    info: *const u32,
+    /// The window's row on it (words); `None`: a SYS_WIN_CREATE window, whose surface is at base + 0x5000.
+    row: Option<usize>,
     surf: *mut u32,
-    flags: *const u32,
-    pub fb: Vec<u32>,
+    stride: usize,
+    pub w: usize,
+    pub h: usize,
+    /// The panel's UI scale x 100.
+    pub s100: i32,
+    /// The rows between the picture and the bar: an edit's tracks.
+    pub band: usize,
+    /// The words the window shows when nothing plays: said again after a resize.
+    said: Option<(String, Vec<String>)>,
 }
 
 impl Win {
-    /// Copy the back buffer to the surface (alpha opaque) and composite.
-    pub fn present(&mut self) {
-        for (i, &c) in self.fb.iter().enumerate() {
-            unsafe { self.surf.add(i).write_volatile(0xFF00_0000 | c) };
+    /// The program's one window. A launch during the desktop's own start may meet a busy compositor: retry for 5 s.
+    fn open() -> Win {
+        let info = (landmark_base() + 0x4000) as *const u32;
+        let mut tries = 0;
+        let id = loop {
+            let id = sys(SYS_WIN_CREATE2, WIN_W as u64, WIN_H as u64, WIN_F_RESIZABLE, 0);
+            if id >= 0 {
+                break id;
+            }
+            // no such verb, or no room for that surface: the small window
+            if id == una_abi::ENOSYS || id == una_abi::ENOMEM || tries >= 50 {
+                let small = sys(SYS_WIN_CREATE, SMALL as u64, SMALL as u64, 0, 0);
+                if small >= 0 {
+                    let surf = (landmark_base() + 0x5000) as *mut u32;
+                    return Win { id: small, info, row: None, surf, stride: SMALL as usize, w: SMALL as usize, h: SMALL as usize, s100: 100, band: 0, said: None };
+                }
+                if tries >= 50 {
+                    Line::new(b":: STRIA: SYS_WIN_CREATE refused code=").dec(small).put(b" ::").wire();
+                    exit(1);
+                }
+            }
+            sleep_ms(100);
+            tries += 1;
+        };
+        let word = |off: usize| unsafe { info.add(off / 4).read_volatile() };
+        let row = (0..126).map(|r| (una_abi::WIN_INFO_ROW0 + r * una_abi::WIN_INFO_ROW_BYTES) / 4).find(|&r| word(r * 4) != 0 && word(r * 4 + 4) as i64 == id);
+        let mut win = Win { id, info, row, surf: core::ptr::null_mut(), stride: 0, w: 0, h: 0, s100: 100, band: 0, said: None };
+        if row.is_none() || word(una_abi::WIN_INFO_MAGIC_OFF) != una_abi::WIN_INFO_MAGIC || !win.read_row() {
+            Line::new(b":: STRIA: no info row for the window ::").wire();
+            exit(1);
         }
+        // the scale is on the page only once a window is open: a scaled panel gets its size by the first resurface
+        win.s100 = (word(una_abi::WIN_INFO_SCALE_X100) as i32).clamp(100, 400);
+        if win.s100 != 100 {
+            win.resize(WIN_W * win.s100 as u32 / 100, WIN_H * win.s100 as u32 / 100);
+        }
+        win
+    }
+
+    /// The surface as the window's row names it now. `false`: the row names none.
+    fn read_row(&mut self) -> bool {
+        let Some(row) = self.row else { return true };
+        let w = |k: usize| unsafe { self.info.add(row + k).read_volatile() };
+        let (ww, hh, stride) = (w(2) as usize, w(3) as usize, w(4) as usize / 4);
+        match win_info_surface_va(self.info as u64, w(7)) {
+            Some(va) if w(7) != 0 && ww > 0 && hh > 0 && stride >= ww => {
+                (self.surf, self.w, self.h, self.stride) = (va as *mut u32, ww, hh, stride);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A new surface of `w x h` (held to the largest the panel's page allows), zeroed; the old one shows until the next
+    /// present. `false`: the window keeps the one it has.
+    fn resize(&mut self, w: u32, h: u32) -> bool {
+        if self.row.is_none() {
+            return false;
+        }
+        let edge = |off: usize| unsafe { self.info.add(off / 4).read_volatile() }.max(1);
+        let (w, h) = (w.clamp(1, edge(una_abi::WIN_INFO_EDGE_W)), h.clamp(1, edge(una_abi::WIN_INFO_EDGE_H)));
+        if (w as usize, h as usize) == (self.w, self.h) {
+            return false;
+        }
+        let r = sys(SYS_WIN_RESURFACE, self.id as u64, w as u64, h as u64, 0);
+        if r < 0 {
+            Line::new(b":: STRIA: resurface refused code=").dec(r).put(b" ::").wire();
+            return false;
+        }
+        self.read_row()
+    }
+
+    /// The whole window's pixels.
+    pub fn surf(&mut self) -> Surf<'_> {
+        // SAFETY: the row names `h` rows of `stride` mapped pixels at `surf`, this program's own window; one thread, and
+        // the borrow of `self` keeps a resurface out while they are lent.
+        let px = unsafe { core::slice::from_raw_parts_mut(self.surf, self.stride * self.h) };
+        Surf { px, stride: self.stride, w: self.w as i32, h: self.h as i32, s100: self.s100 }
+    }
+    /// The bar's place in the window.
+    pub fn geo(&self) -> bar::Geo {
+        bar::Geo::new(self.w as i32, self.h as i32, self.s100)
+    }
+    /// The picture's rows: what the bar and the band leave.
+    pub fn pic_h(&self) -> usize {
+        (self.geo().y0.max(0) as usize).saturating_sub(self.band)
+    }
+    /// The picture's rect.
+    pub fn dst(&mut self) -> media::Dst<'_> {
+        let h = self.pic_h();
+        let s = self.surf();
+        media::Dst { px: s.px, stride: s.stride, w: s.w as usize, h }
+    }
+
+    /// Composite the whole window.
+    pub fn present(&mut self) {
         sys(SYS_WIN_PRESENT, self.id as u64, 0, 0, 0);
     }
-    /// STRIAHOME C4 (R2.3): copy rows `y0..y1` of the back buffer to the surface (alpha opaque) — whether or not the
-    /// window is visible — then, only when it is, composite just those rows (`SYS_WIN_PRESENT_ROWS`; on `-ENOSYS` the
-    /// whole-box `SYS_WIN_PRESENT`, user-vug's rule).
+    /// Composite rows `y0..y1` when the window is visible (`SYS_WIN_PRESENT_ROWS`; on `-ENOSYS` the whole box).
     pub fn present_rows(&mut self, y0: usize, y1: usize) {
-        let (y0, y1) = (y0.min(ui::H), y1.min(ui::H));
-        for i in y0 * ui::W..y1 * ui::W {
-            unsafe { self.surf.add(i).write_volatile(0xFF00_0000 | self.fb[i]) };
-        }
-        if self.visible() && sys(SYS_WIN_PRESENT_ROWS, self.id as u64, y0 as u64, y1 as u64, 0) == una_abi::ENOSYS {
+        let (y0, y1) = (y0.min(self.h), y1.min(self.h));
+        if y0 < y1 && self.visible() && sys(SYS_WIN_PRESENT_ROWS, self.id as u64, y0 as u64, y1 as u64, 0) == una_abi::ENOSYS {
             sys(SYS_WIN_PRESENT, self.id as u64, 0, 0, 0);
         }
     }
+    /// The bar, painted and its own rows composited: a picture decoded and waiting above it is not shown early.
+    fn bar(&mut self, pos: &bar::Pos, t: &Transport) {
+        bar::paint(&mut self.surf(), pos, t.vol, t.muted);
+        self.present_rows(self.geo().y0.max(0) as usize, self.h);
+    }
     /// VUGMIN: bit 1 of the info page's flags = every window hidden (a good citizen stops presenting).
     pub fn visible(&self) -> bool {
-        (unsafe { self.flags.read_volatile() } & 2) == 0
+        (unsafe { self.info.add(0x20 / 4).read_volatile() } & 2) == 0
     }
 }
 
@@ -346,9 +447,10 @@ pub struct Session {
     pub a_codec: &'static str,
     pub size: (u32, u32),
     v_eos: bool,
-    /// The converted picture waiting for its time, in `pend`.
+    /// The converted picture waiting for its time, in the window's picture rect.
     next: Option<u64>,
-    pend: Vec<u32>,
+    /// A seek while paused: the first picture from there is shown at once, whatever the clock says.
+    still: bool,
     skip_until: u64,
     // the sound
     sound: Option<Sound>,
@@ -445,7 +547,7 @@ impl Session {
             size: (0, 0),
             v_eos: true,
             next: None,
-            pend: alloc::vec![0; VID_W * VID_H],
+            still: false,
             skip_until: 0,
             sound: None,
             share: None,
@@ -513,7 +615,7 @@ impl Session {
             s.sound = Some(snd);
             return Ok(s);
         }
-        let d = src.demux(room, false).map_err(|e| refuse(alloc::format!("demux ({})", e), alloc::format!("{}", e)))?;
+        let mut d = src.demux(room, false).map_err(|e| refuse(alloc::format!("demux ({})", e), alloc::format!("{}", e)))?;
         // three demuxers are held over this open (the picture's, `share`, the sound's own) and one sound
         let held = held.saturating_add(reader::table_cost(&d, 3, 1));
         s.need = held.saturating_add(budget::SIDE);
@@ -523,6 +625,7 @@ impl Session {
                 alloc::format!("Its sample tables need {} KiB; the room is {} KiB.", need / 1024, room / 1024),
             ));
         }
+        media::open_colour(&mut d).map_err(|e| refuse(alloc::format!("demux ({})", e), alloc::format!("{}", e)))?;
         s.dur_ms = d.duration_ns() / 1_000_000;
         if let Some(v) = d.video_track().cloned() {
             s.v_codec = media::tok(&v.codec);
@@ -724,9 +827,9 @@ impl Session {
 
     /// Decode until one picture is converted and waiting, or about one picture's time has gone: the clock read again
     /// after every packet, so each picture is judged against the time it is ready at.
-    fn pull_video(&mut self) {
+    fn pull_video(&mut self, win: &mut Win) {
         let t0 = now_ms();
-        while self.next.is_none() && self.pull_packet() {
+        while self.next.is_none() && self.pull_packet(win) {
             let now = now_ms();
             self.clock(now);
             if now.saturating_sub(t0) >= self.frame_ms {
@@ -736,7 +839,7 @@ impl Session {
     }
 
     /// One packet decoded (`false`: none left, or no pictures).
-    fn pull_packet(&mut self) -> bool {
+    fn pull_packet(&mut self, win: &mut Win) -> bool {
         let (Some(d), Some(vdec), Some(vt)) = (self.demux.as_mut(), self.vdec.as_mut(), self.vid.as_ref()) else { return false };
         if self.v_eos && !vdec.pending() {
             return false;
@@ -745,7 +848,8 @@ impl Session {
         let to_ms = move |ns: i64| (ns - z).max(0) as u64 / 1_000_000;
         let (skip, fms, media) = (self.skip_until, self.frame_ms, self.media_ms);
         let stale = self.last_shown.map_or(0, |t| t + STALE_MS); // none shown yet: the first is drawn, however late
-        let want = move |pts: u64| pts >= skip && (pts + fms > media || pts >= stale);
+        // from a seek on: the picture that covers `skip`, then every later one
+        let want = move |pts: u64| pts + fms > skip && (pts + fms > media || pts >= stale);
         let pkt = loop {
             match d.try_next_packet() {
                 Ok(Some(p)) if p.track == vt.id => break Some(p),
@@ -761,16 +865,16 @@ impl Session {
                 }
             }
         };
-        let (data, pts_ns): (&[u8], i64) = match &pkt {
+        let (data, pts_ns, key): (&[u8], i64, bool) = match &pkt {
             // the payload whole: demux_core has put a header-stripped track's `frame_prefix` in front (tests/stripped.rs)
-            Some(p) => (p.data.as_slice(), vt.to_ns(p.pts)),
+            Some(p) => (p.data.as_slice(), vt.to_ns(p.pts), p.keyframe),
             None => {
                 self.v_eos = true;
-                (&[] as &[u8], 0)
+                (&[] as &[u8], 0, false)
             }
         };
         let pts_ms = to_ms(pts_ns);
-        match vdec.decode(data, pts_ms, pts_ns, &to_ms, &want, &mut self.pend, VID_W, VID_H) {
+        match vdec.decode(data, key, pts_ns, &to_ms, &want, &mut win.dst()) {
             Ok(Out::Shown(t)) => {
                 self.decoded += 1;
                 self.seen_ms = self.seen_ms.max(t);
@@ -798,19 +902,17 @@ impl Session {
         true
     }
 
-    /// Show the waiting picture if its time has come: into the back buffer's video rect. `true` = shown.
-    fn show_due(&mut self, fb: &mut [u32]) -> bool {
+    /// Is the waiting picture due? `true`: the caller presents it (it is in the window's picture rect already).
+    fn show_due(&mut self) -> bool {
         let Some(t) = self.next else { return false };
-        if t > self.media_ms {
+        if t > self.media_ms && !self.still {
             return false;
         }
-        for r in 0..VID_H {
-            fb[r * ui::W..r * ui::W + VID_W].copy_from_slice(&self.pend[r * VID_W..r * VID_W + VID_W]);
-        }
+        self.still = false;
         self.next = None;
         self.gap_max = self.gap_max.max(t.saturating_sub(self.last_shown.unwrap_or(self.skip_until)));
         self.last_shown = Some(t);
-        let late = self.media_ms - t;
+        let late = self.media_ms.saturating_sub(t);
         self.shown += 1;
         self.sync_sum += late;
         self.late_max = self.late_max.max(late);
@@ -946,6 +1048,7 @@ impl Session {
             let key = key.ok().flatten();
             self.next = None;
             self.skip_until = ms;
+            self.still = !self.playing;
             (self.last_shown, self.seen_ms) = (None, ms);
             let mut l = Line::new(b":: STRIA: seek to_ms=");
             l.dec(ms as i64).put(b" key_ms=").dec(key.map_or(-1, |k| (k - target + ms as i64 * 1_000_000) / 1_000_000)).put(b" ::");
@@ -958,6 +1061,20 @@ impl Session {
             self.audio_restart(ms);
         } else {
             self.audio_stop();
+        }
+    }
+
+    /// The window has a new surface, black: a picture already waiting went with the old one. While the film plays the next
+    /// picture fills it; a still one is decoded again.
+    fn resized(&mut self) {
+        if self.playing {
+            if self.next.take().is_some() {
+                self.dropped += 1;
+            }
+        } else if self.has_video() {
+            let ended = self.ended;
+            self.seek(self.media_ms);
+            self.ended = ended;
         }
     }
 
@@ -988,50 +1105,60 @@ impl Session {
 
 /// The window's words when nothing plays (a refusal, or no file yet).
 fn say(win: &mut Win, title: &str, lines: &[&str]) {
-    ui::fill(&mut win.fb, 0, 0, MAX_W, MAX_H, BG);
-    ui::text(&mut win.fb, 12, 16, title, INK);
-    for (i, s) in lines.iter().enumerate() {
-        let mut y = 40 + i as i32 * 24;
-        for chunk in ui::fit(s, 33 * 3).as_bytes().chunks(33) {
-            ui::text(&mut win.fb, 12, y, core::str::from_utf8(chunk).unwrap_or("?"), DIM);
-            y += 10;
+    win.band = 0;
+    let mut fb = win.surf();
+    let (w, h, x) = (fb.w, fb.h, fb.px(12));
+    ui::fill(&mut fb, 0, 0, w, h, BG);
+    let y = fb.px(16);
+    ui::text(&mut fb, x, y, title, INK);
+    let cols = ((w - 2 * x) / ui::text_w(&fb, 1)).max(4) as usize;
+    let mut y = fb.px(40);
+    for s in lines {
+        for l in ui::wrap(s, cols) {
+            ui::text(&mut fb, x, y, &l, DIM);
+            y += fb.px(12);
         }
+        y += fb.px(12);
     }
+    win.said = Some((String::from(title), lines.iter().map(|l| String::from(*l)).collect()));
     win.present();
 }
 
 /// One sentence over the foot of the picture, broken between words; the next picture drawn takes it away.
-fn caption(fb: &mut [u32], words: &str) {
-    let mut lines: Vec<String> = alloc::vec![String::new()];
-    for w in words.split(' ') {
-        let l = lines.last_mut().expect("never empty");
-        if !l.is_empty() && l.len() + 1 + w.len() > 33 {
-            lines.push(String::from(w));
-        } else {
-            if !l.is_empty() {
-                l.push(' ');
-            }
-            l.push_str(w);
-        }
-    }
-    let h = 12 * lines.len() as i32 + 12;
-    let y = VID_H as i32 - h;
-    ui::fill(fb, 0, y, MAX_W, h, BG);
+fn caption(win: &mut Win, words: &str) {
+    let foot = win.pic_h() as i32;
+    let mut fb = win.surf();
+    let x = fb.px(12);
+    let lines = ui::wrap(words, ((fb.w - 2 * x) / ui::text_w(&fb, 1)).max(4) as usize);
+    let h = fb.px(12 * lines.len() as i32 + 12);
+    let w = fb.w;
+    ui::fill(&mut fb, 0, foot - h, w, h, BG);
     for (i, l) in lines.iter().enumerate() {
-        ui::text(fb, 12, y + 8 + 12 * i as i32, l, INK);
+        let y = foot - h + fb.px(8 + 12 * i as i32);
+        ui::text(&mut fb, x, y, l, INK);
     }
 }
 
 /// The picture rect when the file has no pictures: what is playing.
 fn paint_sound_only(win: &mut Win, s: &Session) {
-    ui::fill(&mut win.fb, 0, 0, MAX_W, VID_H as i32, BG);
-    ui::text(&mut win.fb, 12, 16, "Stria", INK);
+    let h = win.pic_h();
+    let mut fb = win.surf();
+    let (w, x) = (fb.w, fb.px(12));
+    ui::fill(&mut fb, 0, 0, w, h as i32, BG);
+    let cols = ((w - 2 * x) / ui::text_w(&fb, 1)).max(4) as usize;
     let name = s.path.rsplit('/').next().unwrap_or(&s.path);
-    ui::text(&mut win.fb, 12, 40, &ui::fit(name, 33), INK);
-    ui::text(&mut win.fb, 12, 56, &alloc::format!("audio: {}", s.a_codec), DIM);
-    if let Some(n) = &s.note {
-        ui::text(&mut win.fb, 12, 72, &ui::fit(n, 33), DIM);
+    let mut rows = alloc::vec![(16, String::from("Stria"), INK), (40, String::from(name), INK), (56, alloc::format!("audio: {}", s.a_codec), DIM)];
+    if let Some(snd) = &s.sound {
+        rows.push((72, snd.words(), DIM)); // the kernel Player's info line
     }
+    if let Some(n) = &s.note {
+        rows.push((88, n.clone(), DIM));
+    }
+    for (y, t, c) in rows {
+        let y = fb.px(y);
+        ui::text(&mut fb, x, y, &ui::fit(&t, cols), c);
+    }
+    win.present_rows(0, h);
 }
 
 /// The Player opens `path` as an edit when its name ends `.edl`, any case (vplay's `is_edl` rule).
@@ -1043,10 +1170,10 @@ fn is_edl(path: &str) -> bool {
 /// STRIAHOME C4: open the edit at `path` (`room`: the room rule's override) and say so on the wire, or say the refusal
 /// on the wire and the window.
 pub fn open_edl(win: &mut Win, path: &str, room: Option<usize>, given: Option<reader::Given>) -> Result<edl::play::Player, Refusal> {
-    match edl::play::Player::open(path, room, given) {
+    match edl::play::Player::open(path, room, given, (win.w as u32, win.pic_h() as u32)) {
         Ok(p) => {
             p.open_line();
-            ui::fill(&mut win.fb, 0, 0, MAX_W, MAX_H, 0);
+            clear(win);
             Ok(p)
         }
         Err(r) => {
@@ -1055,14 +1182,24 @@ pub fn open_edl(win: &mut Win, path: &str, room: Option<usize>, given: Option<re
             // refusal as a fault; the leg's own verdict is in the end line (`edl_room=`)
             let verdict: &[u8] = if room.is_some() { b" -> REFUSED reason=" } else { b" -> FAIL reason=" };
             Line::new(b":: STRIA: open path=").put(path.as_bytes()).put(verdict).put(r.reason.as_bytes()).put(b" ::").wire();
-            say(win, "Stria", &[&ui::fit(path, 99), &r.say]);
+            say(win, "Stria", &[path, &r.say]);
             Err(r)
         }
     }
 }
 
+/// An opened file's window: black, no words.
+fn clear(win: &mut Win) {
+    win.said = None;
+    let mut fb = win.surf();
+    let (w, h) = (fb.w, fb.h);
+    ui::fill(&mut fb, 0, 0, w, h, 0);
+    win.present();
+}
+
 /// Open `path` and say so on the wire (and on the window when it cannot).
 fn open(win: &mut Win, path: &str) -> Option<Cur> {
+    win.band = 0;
     if is_edl(path) {
         return open_edl(win, path, None, None).ok().map(Cur::Edl);
     }
@@ -1082,7 +1219,7 @@ fn open_film(win: &mut Win, path: &str) -> Option<Session> {
             if let Some(n) = &s.note {
                 Line::new(b":: STRIA: note ").put(ui::fit(n, 120).as_bytes()).put(b" ::").wire();
             }
-            ui::fill(&mut win.fb, 0, 0, MAX_W, MAX_H, 0);
+            clear(win);
             if !s.has_video() {
                 paint_sound_only(win, &s);
             }
@@ -1095,7 +1232,7 @@ fn open_film(win: &mut Win, path: &str) -> Option<Session> {
                 // STRIAHOME C5: in self-test mode the ONE end line is `selftest::after_film`'s (film=FAIL there)
                 Line::new(b":: STRIA: end -> FAIL reason=open frames=0 audio=none drift_ms=0 late_max_ms=0 dropped=0 clock=wall ::").wire();
             }
-            say(win, "Stria", &[&ui::fit(path, 99), &r.say]);
+            say(win, "Stria", &[path, &r.say]);
             None
         }
     }
@@ -1111,7 +1248,8 @@ fn first_path() -> Option<String> {
     TESTF.iter().find(|p| sys::stat_size(p.as_bytes()).is_ok()).map(|p| String::from(*p))
 }
 
-/// The mailbox: a Quarry open is a BUS_VERB_NOTICE frame whose body is the file's path.
+/// The mailbox: a Quarry open is a BUS_VERB_NOTICE frame whose body is the file's path; a second launch of the program
+/// while it runs brings its argument as a BUS_VERB_OPEN_ARG frame. Either names the file to play next.
 fn notice_path() -> Option<String> {
     static mut RX: [u8; BUS_FRAME_MAX] = [0; BUS_FRAME_MAX];
     // SAFETY: one thread; nothing else borrows RX.
@@ -1134,7 +1272,13 @@ fn notice_path() -> Option<String> {
                     }
                 }
             }
-            una_abi::BUS_VERB_OPEN_ARG => {} // a running instance's launch argument: not read yet (owed, LEDGER SR186's proposal)
+            una_abi::BUS_VERB_OPEN_ARG => {
+                if let Some(p) = una_abi::open_arg_body(&rx[..n as usize]).and_then(|b| core::str::from_utf8(b).ok()) {
+                    if p.starts_with('/') {
+                        return Some(String::from(p));
+                    }
+                }
+            }
             una_abi::BUS_VERB_PREF_CHANGED => {} // Stria subscribes to no key
             _ => {} // a reply no ask waits for (Stria asks nothing through `bus_ask` today)
         }
@@ -1147,20 +1291,7 @@ pub extern "C" fn _start() -> ! {
     budget::init(); // STRIAHOME C3: the break before any allocation (budget.rs)
     selftest::T0.store(now_ms(), core::sync::atomic::Ordering::Relaxed); // STRIAHOME R4.1: the self-test's clock origin
     let _ = &APP_NOTE;
-    let base = landmark_base();
-    // The window first (a launch during the desktop's own start may meet a busy compositor: retry for 5 s).
-    let mut id = sys(SYS_WIN_CREATE, MAX_W as u64, MAX_H as u64, 0, 0);
-    let mut tries = 0;
-    while id < 0 && tries < 50 {
-        sleep_ms(100);
-        id = sys(SYS_WIN_CREATE, MAX_W as u64, MAX_H as u64, 0, 0);
-        tries += 1;
-    }
-    if id < 0 {
-        Line::new(b":: STRIA: SYS_WIN_CREATE refused code=").dec(id).put(b" ::").wire();
-        exit(1);
-    }
-    let mut win = Win { id, surf: (base + 0x5000) as *mut u32, flags: unsafe { ((base + 0x4000) as *const u32).add(0x20 / 4) }, fb: alloc::vec![BG; ui::W * ui::H] };
+    let mut win = Win::open();
     // STRIAHOME C5 (R3.3): the self-test's trigger, read before the first open
     let armed = selftest::trigger();
     let mut cur: Option<Cur> = match first_path() {
@@ -1170,7 +1301,7 @@ pub extern "C" fn _start() -> ! {
             None
         }
     };
-    let mut t = Transport { vol: bar::VOL_MAX, muted: false, ptr: None, buttons: 0, sec: u64::MAX };
+    let mut t = Transport { vol: bar::VOL_MAX, muted: false, ptr: None, buttons: 0, sec: u64::MAX, slide: Slide::None };
     // the film leg's fields, waiting for the session to be dropped (R5.1(b)); a film that did not open is film=FAIL
     let mut pending: Option<selftest::FilmFields> = match (&armed, &cur) {
         (Some(_), None) => Some(selftest::FilmFields { verdict: "FAIL", reason: Some("open"), frame_ms: 0, text: String::from("frames=0 audio=none drift_ms=0 late_max_ms=0 dropped=0 clock=wall") }),
@@ -1183,6 +1314,7 @@ pub extern "C" fn _start() -> ! {
         }
         let now = now_ms();
         let mut dirty = false;
+        let mut size = None; // the last size asked for this pass: a drag's steps cost one surface
         // Input: the keys and the pointer drive the transport; Esc and the window's close quit.
         let mut k = 0;
         while k < 32 {
@@ -1195,6 +1327,7 @@ pub extern "C" fn _start() -> ! {
             let p = input_ev_payload(ev);
             match input_ev_type(ev) {
                 INPUT_EV_CLOSE_REQ => exit(0),
+                INPUT_EV_WIN_RESIZE => size = Some(((p >> 16) as u32 & 0xFFFF, p as u32 & 0xFFFF)),
                 INPUT_EV_KEY_DOWN if p as u8 == KEY_ESC => exit(0),
                 INPUT_EV_KEY_DOWN => {
                     if let Some(c) = cur.as_mut() {
@@ -1206,15 +1339,31 @@ pub extern "C" fn _start() -> ! {
                     // control, asked of the compositor on every pointer event (the kernel compares, no ring-3 cache).
                     let (x, y) = input_ev_xy(p);
                     t.ptr = Some((x, y));
-                    let over = cur.as_ref().is_some_and(|c| bar::over_control(x, y, &c.pos()));
+                    let over = cur.as_ref().is_some_and(|c| {
+                        let film = matches!(c, Cur::Film(s) if s.has_video()) && (y as usize) < win.pic_h();
+                        film || bar::over_control(&win.geo(), x, y, &c.pos())
+                    });
                     let _ = sys(SYS_CURSOR_SHAPE, if over { CURSOR_HAND } else { CURSOR_ARROW }, 0, 0, 0);
+                    if let Some(c) = cur.as_mut() {
+                        dirty |= t.moved(c.play(), &win.geo(), x);
+                    }
                 }
                 INPUT_EV_BUTTON => {
                     let (m, was) = (p as u8, t.buttons);
                     t.buttons = m;
                     if m & 1 != 0 && was & 1 == 0 {
                         if let (Some(c), Some((x, y))) = (cur.as_mut(), t.ptr) {
-                            dirty |= t.click(c.play(), x, y);
+                            let film = matches!(c, Cur::Film(s) if s.has_video());
+                            if film && y >= 0 && (y as usize) < win.pic_h() {
+                                dirty |= t.key(c.play(), b' '); // a click on the picture plays / pauses
+                            } else {
+                                dirty |= t.click(c.play(), &win.geo(), x, y);
+                            }
+                        }
+                    }
+                    if m & 1 == 0 && was & 1 != 0 {
+                        if let Some(c) = cur.as_mut() {
+                            dirty |= t.released(c.play());
                         }
                     }
                 }
@@ -1231,6 +1380,19 @@ pub extern "C" fn _start() -> ! {
             }
             t.sec = u64::MAX;
         }
+        if size.is_some_and(|(w, h)| win.resize(w, h)) {
+            t.sec = u64::MAX;
+            match cur.as_mut() {
+                None => {
+                    if let Some((title, lines)) = win.said.take() {
+                        say(&mut win, &title, &lines.iter().map(|l| l.as_str()).collect::<Vec<_>>());
+                    }
+                }
+                Some(Cur::Film(s)) if s.has_video() => s.resized(),
+                Some(Cur::Film(s)) => paint_sound_only(&mut win, s),
+                Some(Cur::Edl(p)) => p.resized((win.w as u32, win.pic_h() as u32)),
+            }
+        }
         let s = match cur.as_mut() {
             None => {
                 sleep_ms(50);
@@ -1242,17 +1404,15 @@ pub extern "C" fn _start() -> ! {
                 // an edit that cannot go on says why over its last picture
                 let said = p.say.take();
                 if let Some(w) = &said {
-                    caption(&mut win.fb, w);
+                    caption(&mut win, w);
+                    win.present_rows(0, win.pic_h());
                 }
                 dirty |= said.is_some();
-                let pos = p.pos();
+                let pos = t.pos(p.pos());
                 let sec = pos.media_ms / 1000 + if pos.playing { 0 } else { 1 << 40 };
                 if dirty || sec != t.sec {
                     t.sec = sec;
-                    bar::paint(&mut win.fb, &pos, t.vol, t.muted);
-                    if win.visible() || said.is_some() {
-                        win.present();
-                    }
+                    win.bar(&pos, &t);
                 }
                 sleep_ms(if pos.playing { 5 } else { 10 });
                 continue;
@@ -1263,10 +1423,12 @@ pub extern "C" fn _start() -> ! {
         let t0 = now_ms();
         s.feed_audio();
         let t1 = now_ms();
-        s.pull_video();
+        s.pull_video(&mut win);
         s.snd_ms += t1.saturating_sub(t0);
         s.pic_ms += now_ms().saturating_sub(t1);
-        dirty |= s.show_due(&mut win.fb);
+        let shown = s.show_due();
+        dirty |= shown;
+        let mut picture = shown;
         if !s.ended && s.playing && s.done(now) {
             s.ended = true;
             s.playing = false;
@@ -1282,20 +1444,21 @@ pub extern "C" fn _start() -> ! {
         let slow = s.too_slow();
         if slow && armed.is_none() && win.visible() && s.slow_at.is_none() {
             s.slow_at = Some(now);
-            dirty = true;
+            picture = true;
             Line::new(b":: STRIA: slow frames=").dec(s.shown as i64).put(b"/").dec((s.shown + s.dropped) as i64).put(b" late_max_ms=").dec(s.late_max as i64).put(b" ::").wire();
         }
-        if dirty && s.slow_at.is_some_and(|t| now.saturating_sub(t) < SLOW_SAY_MS) {
-            caption(&mut win.fb, SLOW_WORDS);
+        if picture && s.slow_at.is_some_and(|t| now.saturating_sub(t) < SLOW_SAY_MS) {
+            caption(&mut win, SLOW_WORDS);
+        }
+        if picture {
+            win.present_rows(0, win.pic_h());
         }
         // The bar: on every picture, every second of the clock, and every transport act.
-        let sec = s.media_ms / 1000 + if s.playing { 0 } else { 1 << 40 };
+        let pos = t.pos(Play::pos(s));
+        let sec = pos.media_ms / 1000 + if s.playing { 0 } else { 1 << 40 };
         if dirty || sec != t.sec {
             t.sec = sec;
-            bar::paint(&mut win.fb, &Play::pos(s), t.vol, t.muted);
-            if win.visible() {
-                win.present();
-            }
+            win.bar(&pos, &t);
         }
         let wait = match s.next {
             Some(n) if s.playing => n.saturating_sub(s.media_ms).clamp(1, 10),
@@ -1306,6 +1469,15 @@ pub extern "C" fn _start() -> ! {
     }
 }
 
+/// What a held button slides on the bar.
+#[derive(Clone, Copy, PartialEq)]
+enum Slide {
+    None,
+    /// The track: where the pointer asks to be; the seek is the release's (the kernel Player's `scrub_release`).
+    Seek(u64),
+    Vol,
+}
+
 /// The transport's own state: the volume (0 ..= bar::VOL_MAX), mute, the pointer, the buttons held, the bar's last
 /// painted second.
 struct Transport {
@@ -1314,6 +1486,7 @@ struct Transport {
     ptr: Option<(i32, i32)>,
     buttons: u8,
     sec: u64,
+    slide: Slide,
 }
 
 impl Transport {
@@ -1364,17 +1537,14 @@ impl Transport {
     }
 
     /// A left press at `(x, y)` (window px): the bar's control under it. `true` = repaint.
-    fn click(&mut self, s: &mut dyn Play, x: i32, y: i32) -> bool {
-        match bar::hit(x, y, &s.pos()) {
+    fn click(&mut self, s: &mut dyn Play, g: &bar::Geo, x: i32, y: i32) -> bool {
+        match bar::hit(g, x, y, &s.pos()) {
             bar::Hit::Play => {
                 let on = !s.pos().playing;
                 s.set_playing(on);
                 self.said(s, b"click", if on { b"play" } else { b"pause" });
             }
-            bar::Hit::Seek(ms) => {
-                s.seek(ms);
-                self.said(s, b"click", b"seek");
-            }
+            bar::Hit::Seek(ms) => self.slide = Slide::Seek(ms), // the release seeks
             bar::Hit::Mute => {
                 self.muted = !self.muted;
                 s.set_gain(self.gain());
@@ -1384,11 +1554,54 @@ impl Transport {
                 self.vol = v.clamp(0, bar::VOL_MAX);
                 self.muted = false;
                 s.set_gain(self.gain());
+                self.slide = Slide::Vol;
                 self.said(s, b"click", b"vol");
             }
             bar::Hit::Nothing => return false,
         }
         true
+    }
+
+    /// The pointer moved to `x` while a slider is held (moved from the kernel's player.rs `scrub_motion` / `vol_motion`).
+    /// `true` = repaint.
+    fn moved(&mut self, s: &mut dyn Play, g: &bar::Geo, x: i32) -> bool {
+        match self.slide {
+            Slide::None => false,
+            Slide::Seek(was) => {
+                let ms = g.seek_at(x, s.pos().dur_ms);
+                self.slide = Slide::Seek(ms);
+                ms != was
+            }
+            Slide::Vol => {
+                let v = g.vol_at(x);
+                let new = v != self.vol || self.muted;
+                if new {
+                    (self.vol, self.muted) = (v, false);
+                    s.set_gain(self.gain());
+                }
+                new
+            }
+        }
+    }
+
+    /// The left button came up: a held track seeks. `true` = repaint.
+    fn released(&mut self, s: &mut dyn Play) -> bool {
+        match core::mem::replace(&mut self.slide, Slide::None) {
+            Slide::Seek(ms) => {
+                s.seek(ms);
+                self.said(s, b"click", b"seek");
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// What the bar shows: the clock, or the place a held track asks for.
+    fn pos(&self, p: bar::Pos) -> bar::Pos {
+        match self.slide {
+            Slide::Seek(media_ms) => bar::Pos { media_ms, ..p },
+            _ => p,
+        }
     }
 }
 
@@ -1415,7 +1628,7 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     exit(status)
 }
 
-/// EXECNAME (B322, R82): the launch declaration — it opens a window (SYS_WIN_CREATE), so a bare `stria` detaches like
+/// EXECNAME (B322, R82): the launch declaration — it opens a window, so a bare `stria` detaches like
 /// `bg`. Kept by the link scripts under a PT_NOTE header; read by `midden_core::app_note_flags`.
 #[used]
 #[link_section = ".note.unaos.app"]

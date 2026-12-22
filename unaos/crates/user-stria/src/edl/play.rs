@@ -4,7 +4,8 @@
 // STRIAHOME C4 (LEDGER SR10270; DESIGN-CUT0-CUT1.md R2.3, R2.4, R2.5, R4.3, R5.1, R5.3): the EDL player. It owns the
 // edit, its reels and ONE `timeline_core::render::Renderer`, and drives it from the program's loop: the sound first
 // (`Renderer::sound` into the stream, or into a wall-paced counter where there is none), then the picture due on the
-// clock (`Renderer::video`), fitted into the window's video rect by timeline_core's ONE letterbox (`Canvas::blit_fit`).
+// clock (`Renderer::video`), fitted into the window's picture rect by yuv_core's ONE letterbox and scaler
+// (`media::Dst::place_rgba`), straight into the window's surface.
 // Every seek, resume and restart builds a fresh renderer from that tick; a renderer opens its decoders itself.
 //
 // Wire lines: `:: STRIA: open path=<p> edl=1 tracks=v<n>a<m> reels=<k> dur_ms=<d> size=<w>x<h> rate=<r|none>
@@ -16,13 +17,13 @@ use alloc::vec::Vec;
 
 use timeline_core::editor::EditorState;
 use timeline_core::render::{self, Budget, FrameSink, Options, PcmSink, Renderer, Sound, Video};
-use timeline_core::view::{fnv1a, Canvas, Order, Still};
+use timeline_core::view::fnv1a;
 use timeline_core::{Kind, Timebase, Timeline};
 use una_abi::{AUDIO_POS_PLAYED, AUDIO_RATE_MAX, AUDIO_RATE_MIN, AUDIO_WRITE_MAX, EAGAIN, SYS_AUDIO_CLOSE, SYS_AUDIO_OPEN, SYS_AUDIO_POS, SYS_AUDIO_WRITE};
 
 use super::source::Reels;
 use crate::sys::{now_ms, sys};
-use crate::{bar, budget, media, ui, Line, Refusal, Win, AUDIO_WAIT_MS, DRAIN_MS, VID_H, VID_W};
+use crate::{bar, budget, media, ui, Line, Refusal, Win, AUDIO_WAIT_MS, DRAIN_MS};
 
 /// The most decode runs the core holds at once: `live`, `mix` and `STACK_UNDER` (2) stack slots
 /// (timeline_core render/video.rs `Runs`).
@@ -58,14 +59,18 @@ fn ms_of(t: i64, tb: Timebase) -> u64 {
     (t.max(0) as u128 * 1000 * tb.num as u128 / tb.den.max(1) as u128) as u64
 }
 
-/// R5.3: the raster Stria asks of the core — the window's picture area only when it is below the programme's size in
-/// both dimensions (and never for a programme at or above 1920x1080); else `None`, the programme's own size.
-pub fn raster_for(prog: (u32, u32)) -> Option<(u32, u32)> {
-    let (w, h) = prog;
-    if w >= 1920 && h >= 1080 {
-        return None;
-    }
-    if (VID_W as u32) < w && (VID_H as u32) < h { Some((VID_W as u32, VID_H as u32)) } else { None }
+/// R5.3: the raster Stria asks of the core — the window's picture area `pic` when it is below the programme's size in both
+/// dimensions, at every programme size (STRIACUT: a 1080p edit in a 960 x 512 picture does not hold four full rasters);
+/// else `None`, the programme's own size.
+pub fn raster_for(prog: (u32, u32), pic: (u32, u32)) -> Option<(u32, u32)> {
+    (pic.0 > 0 && pic.1 > 0 && pic.0 < prog.0 && pic.1 < prog.1).then_some(pic)
+}
+
+/// What [`sums`] is asked with, kept so a resize can ask again.
+struct Parts {
+    files: usize,
+    vids: Vec<(u32, u32, usize, usize)>,
+    prog: (u32, u32),
 }
 
 /// The open's admission (R2.5, R4.3, R5.1, R5.3 with the measurer's condition 4): what it named and what it found.
@@ -188,7 +193,9 @@ pub struct Player {
     finished: Option<u64>,
     sound_end: bool,
     pub gain: i32,
-    canvas: Canvas,
+    parts: Parts,
+    /// One picture is owed while paused: a seek, a resize or an edit changed what stands under the playhead.
+    still: bool,
     refusals_said: usize,
     // the counts
     pub shown: u64,
@@ -209,8 +216,8 @@ fn refuse(reason: String, say: String) -> Refusal {
 impl Player {
     /// Read the EDL at `path`, load its reels, admit it against the room (`room`: an override of [`budget::room`], the
     /// self-test's room leg) and build the renderer over the whole playing range. `given`: a reel the caller already
-    /// read and demuxed (`reader::Given`), shared, not read again and not counted again.
-    pub fn open(path: &str, room: Option<usize>, given: Option<crate::reader::Given>) -> Result<Player, Refusal> {
+    /// read and demuxed (`reader::Given`), shared, not read again and not counted again. `pic`: the window's picture area.
+    pub fn open(path: &str, room: Option<usize>, given: Option<crate::reader::Given>, pic: (u32, u32)) -> Result<Player, Refusal> {
         let room = room.unwrap_or_else(budget::room);
         let text = crate::sys::read_file(path.as_bytes(), crate::FILE_CAP).map_err(|e| refuse(alloc::format!("read code={}", e), alloc::format!("Could not read it (code {}).", e)))?;
         let text = core::str::from_utf8(&text).map_err(|_| refuse(String::from("edl-not-utf8"), String::from("The EDL is not UTF-8 text.")))?;
@@ -236,8 +243,8 @@ impl Player {
             .filter_map(|s| s.src)
             .find_map(|id| reels.get(id).and_then(|r| r.video.as_ref()).map(|v| (v.track.width, v.track.height)))
             .filter(|&(w, h)| w > 0 && h > 0)
-            .unwrap_or((VID_W as u32, VID_H as u32));
-        let raster = raster_for(prog);
+            .unwrap_or(pic);
+        let raster = raster_for(prog, pic);
         // RENDERGUARD (SR1400): the sizes and counts the reels state are the CORE's to judge. `guard_probe` builds the
         // renderer at a 1 x 1 raster with no budget (its `admit` reads every scheduled reel's facts before any buffer;
         // the black frame is 4 bytes), so a crafted size is refused by the core's `Error::Size` before the app's sums.
@@ -296,7 +303,8 @@ impl Player {
             finished: None,
             sound_end: false,
             gain: 256,
-            canvas: Canvas::new(VID_W as u32, VID_H as u32, Order::Rgba),
+            parts: Parts { files: files.unwrap_or(0), vids, prog },
+            still: false,
             refusals_said: 0,
             shown: 0,
             dropped: 0,
@@ -333,6 +341,46 @@ impl Player {
     /// A fresh renderer over `range` at the open's budget and options (a seek's, or the self-test's offline leg's).
     pub fn renderer(&self, range: core::ops::Range<i64>) -> Result<Renderer<Reels>, render::Error> {
         Renderer::new(&self.st.timeline, range, &self.reels, &self.reels, Budget::bytes(self.adm.budget_b), self.opt)
+    }
+
+    /// The window's picture area is `pic` now: the raster follows it when the room admits the change (else the pictures are
+    /// scaled as they were), and a still picture is drawn again.
+    pub fn resized(&mut self, pic: (u32, u32)) {
+        let raster = raster_for(self.parts.prog, pic);
+        self.still = true;
+        if raster == self.opt.raster {
+            return;
+        }
+        let Some(sm) = sums(self.parts.files, &self.parts.vids, self.adm.runs, self.parts.prog, raster) else { return };
+        if budget::admit(sm.need, self.adm.room).is_err() {
+            return;
+        }
+        (self.opt.raster, self.adm.raster, self.adm.need) = (raster, raster, sm.need);
+        self.adm.budget_b = self.adm.room.saturating_sub(sm.outside).saturating_sub(sm.slack);
+        if self.playing {
+            self.restart(self.now_t, now_ms());
+        }
+    }
+
+    /// The picture under a playhead that stands still, by a renderer of its own. `true` = the window's picture changed.
+    fn draw_still(&mut self, win: &mut Win) -> bool {
+        let t = self.now_t.clamp(0, (self.end - 1).max(0));
+        let mut r = match self.renderer(t..self.end) {
+            Ok(r) => r,
+            Err(e) => {
+                self.stop_on(t, &e);
+                return true;
+            }
+        };
+        let mut sink = WinOut { win, tap: None, shown: false };
+        let v = r.video(&mut self.reels, Some(t), &mut sink);
+        let shown = sink.shown;
+        self.r = r;
+        if let Err(e) = v {
+            self.stop_on(t, &e);
+            return true;
+        }
+        shown
     }
 
     /// Close the stream (what is queued does not play).
@@ -397,8 +445,9 @@ impl Player {
     /// One pass of the program's loop. `true` = the window's picture changed.
     pub fn tick(&mut self, now: u64, win: &mut Win) -> bool {
         if !self.playing || self.ended {
-            return false;
+            return core::mem::take(&mut self.still) && self.draw_still(win);
         }
+        self.still = false;
         // 1. the stream, once per renderer
         if let Some((rate, ch)) = self.r.format() {
             if !self.opened && !self.dead && self.handle <= 0 {
@@ -460,7 +509,7 @@ impl Player {
         // 3. the clock, 4. the picture due
         self.now_t = self.clock(now);
         let before = self.r.report().dropped;
-        let mut sink = WinOut { win, canvas: &mut self.canvas, tap: self.tap.as_mut(), shown: false };
+        let mut sink = WinOut { win, tap: self.tap.as_mut(), shown: false };
         let v = self.r.video(&mut self.reels, Some(self.now_t), &mut sink);
         let shown = sink.shown;
         self.dropped += self.r.report().dropped - before;
@@ -539,6 +588,7 @@ impl crate::Play for Player {
         } else {
             self.now_t = t.clamp(0, self.end);
             self.ended = false;
+            self.still = true;
         }
     }
     fn set_gain(&mut self, g: i32) {
@@ -546,10 +596,9 @@ impl crate::Play for Player {
     }
 }
 
-/// The window's sink: the picture fitted into the 288 x 260 video rect, packed into the back buffer, its rows presented.
+/// The window's sink: the picture fitted into the window's picture rect, its rows presented.
 struct WinOut<'a> {
     win: &'a mut Win,
-    canvas: &'a mut Canvas,
     tap: Option<&'a mut Tap>,
     shown: bool,
 }
@@ -560,18 +609,8 @@ impl FrameSink for WinOut<'_> {
             t.frames.push((out_t, fnv1a(rgba)));
             t.at_ms.push(crate::sys::now_ms());
         }
-        for px in self.canvas.px.chunks_exact_mut(4) {
-            px.copy_from_slice(&[0, 0, 0, 255]);
-        }
-        self.canvas.blit_fit(&Still { width: w, height: h, rgba: rgba.to_vec() }, 0, 0, VID_W as u32, VID_H as u32);
-        for y in 0..VID_H {
-            let row = &self.canvas.px[y * VID_W * 4..(y + 1) * VID_W * 4];
-            let dst = &mut self.win.fb[y * ui::W..y * ui::W + VID_W];
-            for (d, p) in dst.iter_mut().zip(row.chunks_exact(4)) {
-                *d = (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32;
-            }
-        }
-        self.win.present_rows(0, VID_H);
+        self.win.dst().place_rgba(rgba, w as usize, h as usize);
+        self.win.present_rows(0, self.win.pic_h());
         self.shown = true;
     }
 }

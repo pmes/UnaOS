@@ -1,28 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-// STRIAMETAL (SR139): the transport bar — the window's bottom BAR_H rows under the picture, laid out left to right:
+// STRIAMETAL (SR139): the transport bar — the window's bottom BAR_H logical rows, laid out left to right (STRIACUT, SR10301:
+// at the window's live width and the panel's scale; the track takes what the rest leaves):
 //
 //   [ play/pause ] [ m:ss/m:ss ] [ ======o------ the track ] [ speaker + five volume steps ]
-//     x 4..24        x 28..         x TRACK0..TRACK1             x VOL0..284
 //
 // A click on the button toggles play; on the track seeks to that fraction of the duration; on the speaker mutes;
 // on a step sets the volume. `hit` answers what a window-px point is over; `over_control` drives the pointer shape
 // (CURSORSHAPE B550: the hand over a control, the arrow elsewhere — the compositor draws it, this program never does).
 
-use crate::{ui, ACCENT, BAR_H, DIM, INK, MAX_W, VID_H};
+use crate::ui::{self, Surf};
+use crate::{ACCENT, DIM, INK};
 
-/// The bar's top row.
-pub const Y0: i32 = VID_H as i32;
+/// The bar's height, logical pixels.
+pub const BAR_H: i32 = 28;
 const BAR_BG: u32 = 0x1C_1C22;
 const TRACK_BG: u32 = 0x3A_3A44;
-const BUTTON: (i32, i32) = (4, 24);
-const TIME_X: i32 = 28;
-const TRACK0: i32 = 112;
-const TRACK1: i32 = 222;
-const VOL0: i32 = 230;
-/// The first volume step's x; steps are STEP_W apart.
-const STEPS_X: i32 = VOL0 + 12;
 const STEP_W: i32 = 8;
 /// The volume scale: 0 (silent) ..= VOL_MAX, two levels per drawn step.
 pub const VOL_MAX: i32 = 10;
@@ -36,8 +30,47 @@ pub enum Hit {
     Nothing,
 }
 
-fn centre() -> i32 {
-    Y0 + BAR_H / 2
+/// Where the bar's parts are in a window of `w x h` pixels at scale `s100` (pixels, all of them).
+#[derive(Clone, Copy)]
+pub struct Geo {
+    pub w: i32,
+    pub y0: i32,
+    pub h: i32,
+    s100: i32,
+}
+
+impl Geo {
+    pub fn new(w: i32, h: i32, s100: i32) -> Geo {
+        let bh = (BAR_H * s100 / 100).min(h);
+        Geo { w, y0: h - bh, h: bh, s100 }
+    }
+    fn px(&self, n: i32) -> i32 {
+        n * self.s100 / 100
+    }
+    /// The seek track's ends: after the time (13 glyphs), before the speaker.
+    fn track(&self) -> (i32, i32) {
+        let x0 = self.px(28) + 13 * 8 * (self.s100 / 100).max(1);
+        (x0, self.vol0() - self.px(8))
+    }
+    fn vol0(&self) -> i32 {
+        self.w - self.px(12 + STEP_W * (VOL_MAX / 2) + 6)
+    }
+    fn steps_x(&self) -> i32 {
+        self.vol0() + self.px(12)
+    }
+    /// The volume a pointer at `x` asks for: the step under it, 0 left of the first.
+    pub fn vol_at(&self, x: i32) -> i32 {
+        let d = x - self.steps_x();
+        if d < 0 { 0 } else { ((d / self.px(STEP_W).max(1) + 1) * 2).min(VOL_MAX) }
+    }
+    /// The time a pointer at `x` asks for, clamped to the track: a press on it, or a drag begun there.
+    pub fn seek_at(&self, x: i32, dur_ms: u64) -> u64 {
+        let (a, b) = self.track();
+        if b <= a {
+            return 0;
+        }
+        (x - a).clamp(0, b - a) as u64 * dur_ms / (b - a) as u64
+    }
 }
 
 /// STRIAHOME C4: what the bar reads of whatever plays (a film's `Session` or an EDL's `edl::Player`, both through
@@ -49,79 +82,83 @@ pub struct Pos {
     pub playing: bool,
 }
 
-/// Paint the bar for `s` at volume `vol` (muted or not) into the back buffer.
-pub fn paint(fb: &mut [u32], s: &Pos, vol: i32, muted: bool) {
-    let cy = centre();
-    ui::fill(fb, 0, Y0, MAX_W, BAR_H, BAR_BG);
+/// Paint the bar for `s` at volume `vol` (muted or not) into the window.
+pub fn paint(fb: &mut Surf, s: &Pos, vol: i32, muted: bool) {
+    let g = Geo::new(fb.w, fb.h, fb.s100);
+    let cy = g.y0 + g.h / 2;
+    let p = |n: i32| g.px(n);
+    ui::fill(fb, 0, g.y0, g.w, g.h, BAR_BG);
     // play / pause
     if s.playing {
-        ui::fill(fb, 8, cy - 7, 4, 14, INK);
-        ui::fill(fb, 15, cy - 7, 4, 14, INK);
+        ui::fill(fb, p(8), cy - p(7), p(4), p(14), INK);
+        ui::fill(fb, p(15), cy - p(7), p(4), p(14), INK);
     } else {
-        for r in 0..14 {
-            let w = if r < 7 { r + 1 } else { 14 - r };
-            ui::fill(fb, 9, cy - 7 + r, w * 3 / 2, 1, INK);
+        let n = p(14);
+        for r in 0..n {
+            let w = if r < n / 2 { r + 1 } else { n - r };
+            ui::fill(fb, p(9), cy - n / 2 + r, w * 3 / 2, 1, INK);
         }
     }
     // the time
-    let t = if s.dur_ms > 0 && s.dur_ms < 600_000 {
+    let t = if s.dur_ms > 0 && s.dur_ms < 6_000_000 {
         alloc::format!("{}/{}", ui::clock_text(s.media_ms.min(s.dur_ms)), ui::clock_text(s.dur_ms))
     } else {
         ui::clock_text(s.media_ms)
     };
-    ui::text(fb, TIME_X, cy - 4, &t, INK);
+    let k = fb.k();
+    ui::text(fb, p(28), cy - 4 * k, &t, INK);
     // the track
-    let len = TRACK1 - TRACK0;
-    ui::fill(fb, TRACK0, cy - 2, len, 4, TRACK_BG);
-    if s.dur_ms > 0 {
-        let at = (s.media_ms.min(s.dur_ms) * len as u64 / s.dur_ms) as i32;
-        ui::fill(fb, TRACK0, cy - 2, at, 4, ACCENT);
-        ui::fill(fb, TRACK0 + at - 2, cy - 5, 4, 10, INK);
+    let (x0, x1) = g.track();
+    if x1 > x0 {
+        ui::fill(fb, x0, cy - p(2), x1 - x0, p(4), TRACK_BG);
+        if s.dur_ms > 0 {
+            let at = (s.media_ms.min(s.dur_ms) * (x1 - x0) as u64 / s.dur_ms) as i32;
+            ui::fill(fb, x0, cy - p(2), at, p(4), ACCENT);
+            ui::fill(fb, x0 + at - p(2), cy - p(5), p(4), p(10), INK);
+        }
     }
     // the speaker, struck through when muted, and the steps
-    ui::fill(fb, VOL0, cy - 2, 3, 5, INK);
-    for r in 0..9 {
-        let h = if r < 5 { r } else { 8 - r };
-        ui::fill(fb, VOL0 + 3, cy - 4 + r, 1 + h.min(4), 1, INK);
+    let v = g.vol0();
+    ui::fill(fb, v, cy - p(2), p(3), p(5), INK);
+    for r in 0..p(9) {
+        let h = r.min(p(9) - 1 - r);
+        ui::fill(fb, v + p(3), cy - p(4) + r, 1 + h, 1, INK);
     }
     if muted {
-        for k in 0..8 {
-            ui::fill(fb, VOL0 + k, cy - 4 + k, 1, 1, 0xFF_5050);
+        for d in 0..p(8) {
+            ui::fill(fb, v + d, cy - p(4) + d, k, k, 0xFF_5050);
         }
     }
     for i in 0..(VOL_MAX / 2) {
-        let h = 4 + i * 2;
-        let x = STEPS_X + i * STEP_W;
+        let h = p(4 + i * 2);
         let lit = !muted && vol >= (i + 1) * 2;
-        ui::fill(fb, x, cy + 5 - h, STEP_W - 3, h, if lit { ACCENT } else { DIM });
+        ui::fill(fb, g.steps_x() + p(i * STEP_W), cy + p(5) - h, p(STEP_W - 3), h, if lit { ACCENT } else { DIM });
     }
 }
 
 /// What `(x, y)` (window px) is over, for the session `s`.
-pub fn hit(x: i32, y: i32, s: &Pos) -> Hit {
-    if y < Y0 || y >= Y0 + BAR_H || x < 0 || x >= MAX_W {
+pub fn hit(g: &Geo, x: i32, y: i32, s: &Pos) -> Hit {
+    if y < g.y0 || y >= g.y0 + g.h || x < 0 || x >= g.w {
         return Hit::Nothing;
     }
-    if (BUTTON.0..BUTTON.1).contains(&x) {
+    if (g.px(4)..g.px(24)).contains(&x) {
         return Hit::Play;
     }
-    if (TRACK0 - 3..TRACK1 + 3).contains(&x) {
-        if s.dur_ms == 0 {
-            return Hit::Nothing;
-        }
-        let at = (x - TRACK0).clamp(0, TRACK1 - TRACK0) as u64;
-        return Hit::Seek(at * s.dur_ms / (TRACK1 - TRACK0) as u64);
+    let (x0, x1) = g.track();
+    if (x0 - g.px(3)..x1 + g.px(3)).contains(&x) {
+        return if s.dur_ms == 0 { Hit::Nothing } else { Hit::Seek(g.seek_at(x, s.dur_ms)) };
     }
-    if (VOL0..STEPS_X - 2).contains(&x) {
+    let sx = g.steps_x();
+    if (g.vol0()..sx - g.px(2)).contains(&x) {
         return Hit::Mute;
     }
-    if (STEPS_X..STEPS_X + STEP_W * (VOL_MAX / 2)).contains(&x) {
-        return Hit::Vol((((x - STEPS_X) / STEP_W) + 1) * 2);
+    if (sx..sx + g.px(STEP_W * (VOL_MAX / 2))).contains(&x) {
+        return Hit::Vol(g.vol_at(x));
     }
     Hit::Nothing
 }
 
 /// Is `(x, y)` over something a click acts on (the pointer's hand)?
-pub fn over_control(x: i32, y: i32, s: &Pos) -> bool {
-    !matches!(hit(x, y, s), Hit::Nothing)
+pub fn over_control(g: &Geo, x: i32, y: i32, s: &Pos) -> bool {
+    !matches!(hit(g, x, y, s), Hit::Nothing)
 }

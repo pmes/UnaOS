@@ -208,7 +208,9 @@ impl Reels {
                         return Err(over(need));
                     }
                     let src = found.open().map_err(unread)?;
-                    let d = src.demux(room, true).map_err(|e| err(alloc::format!("reel-demux reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, e)))?;
+                    let bad = |e: demux_core::Error| err(alloc::format!("reel-demux reel={} ({})", s.reel, e), alloc::format!("{}: {}", path, e));
+                    let mut d = src.demux(room, true).map_err(bad)?;
+                    media::open_colour(&mut d).map_err(bad)?;
                     // the reel's own table stays; the audio probe below opens (and drops) one share and one sound
                     let probed = files.saturating_add(cost).saturating_add(table_cost(&d, 2, 1));
                     if probed > room {
