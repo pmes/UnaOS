@@ -94,6 +94,7 @@ const SCTLR_EL1_VAL: u64 = 0x30D0_0800 | (1 << 0) | (1 << 2) | (1 << 12);
 /// translation moves neither PC nor SP once we are at EL1. No table build / cache-clean here:
 /// `mmu_tegra::init` already wrote `L1_EL1` and cleaned it to the Point of Coherency.
 unsafe fn enable_el1_regime(l1_pa: u64) {
+    unsafe { super::mmu_wxn::zero_vmid_at_el2() }; // before the flush below: `tlbi vmalle1` acts on the current VMID
     unsafe {
         core::arch::asm!(
             "msr MAIR_EL1, {mair}",

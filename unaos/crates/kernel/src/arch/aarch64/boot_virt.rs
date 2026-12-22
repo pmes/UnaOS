@@ -175,6 +175,7 @@ unsafe fn clean_l1_to_poc() {
 /// enabling EL1 translation moves neither PC nor SP once we are at EL1.
 unsafe fn enable_el1_regime() {
     let ttbr0 = &raw const L1 as u64;
+    unsafe { super::mmu_wxn::zero_vmid_at_el2() }; // before the flush below: `tlbi vmalle1` acts on the current VMID
     unsafe {
         core::arch::asm!(
             "msr MAIR_EL1, {mair}",

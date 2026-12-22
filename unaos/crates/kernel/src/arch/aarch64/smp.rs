@@ -318,7 +318,7 @@ extern "C" fn __secondary_rust(_advisory: u64) -> ! {
     #[cfg(feature = "smp7")]
     smp7::stage(core, smp7::STAGE_TIMER);
 
-    serial_println!(":: AARCH64 SMP: core {} online (EL1, MMU on, GIC+IPI+timer ready) ::", core);
+    super::mmu_wxn::say_old_vmid(core); serial_println!(":: AARCH64 SMP: core {} online (EL1, MMU on, GIC+IPI+timer ready) ::", core);
     // SMP-7: stamp READY *before* the publish, so a core that is counted online always has a ready
     // timestamp (the BSP reads the evidence only after observing CORE_READY, so it cannot see the
     // stage without the stamp — the reverse order could).

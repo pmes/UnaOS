@@ -525,3 +525,35 @@ pub fn ensure() {
         crate::tests::register("wxaudit", wxaudit_fixture);
     }
 }
+
+// STACKGUARDPAGE (LEDGER SR10306): one VMID on every core. VTTBR_EL2 resets UNKNOWN; its VMID tags the EL1&0 TLB
+// entries even with stage 2 off, and `tlbi vmalle1` / `tlbi vaae1is` act on the current VMID only. Two cores left
+// under different VMIDs do not hear each other's invalidates.
+
+/// Write 0 to VTTBR_EL2 and say what it held. At EL2, before the EL1&0 flush that arms the regime.
+#[cfg(not(feature = "baremetal"))]
+pub unsafe fn zero_vmid_at_el2() {
+    let (was, mpidr): (u64, u64);
+    unsafe {
+        core::arch::asm!(
+            "mrs {w}, vttbr_el2",
+            "msr vttbr_el2, xzr",
+            "isb",
+            "mrs {m}, mpidr_el1",
+            w = out(reg) was,
+            m = out(reg) mpidr,
+            options(nostack, preserves_flags),
+        );
+    }
+    serial_println!("[mmu] vttbr mpidr={:#x} was={:#x} now=0", mpidr & 0xff_ffff, was);
+}
+
+/// The value `boot::drop_to_el1` found in VTTBR_EL2 on this core, once, from the register it was carried in.
+#[cfg(feature = "baremetal")]
+pub fn say_old_vmid(core: usize) {
+    let was: u64;
+    unsafe {
+        core::arch::asm!("mrs {w}, tpidr_el0", "msr tpidr_el0, xzr", w = out(reg) was, options(nomem, nostack, preserves_flags));
+    }
+    serial_println!("[mmu] vttbr cpu={} was={:#x} now=0", core, was);
+}
