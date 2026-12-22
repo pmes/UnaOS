@@ -830,6 +830,9 @@ REQUIRE \[wc-d\] latch-check forced=16 printed=1 rolled=16 win=31 reroll=0 -> PA
 # under the read: nothing is left to read, and it stays free.
 #   [wc-d] verify win=3 surf=920x560 band=none scale=1x at (9,21) panel=1920x1200 checked=515200 bad_cache=0 bad_ram=1600 moved=0 occ=1/1 first=none desk=3->4 cause=row-changed reread=no -> RACED
 FORBID \[wc-d\] verify .*cause=(source|table-busy|row-changed) reread=no -> RACED
+# SURFHOLD (LEDGER SR10304): a surface freed while a compositor pass may still read it stays out of the heap until that pass ends.
+#   [surf] heap-hold check kept=1 whole=1 after=0 -> PASS
+REQUIRE \[surf\] heap-hold check kept=1 whole=1 after=0 -> PASS
 # ── CLOSESCOPE (rmbp-ledger B212, 2026-09-24) — THE CLOSE-BOX PATH NAMES THE WINDOW IT CLOSED ──────
 # `[wm] close-scope` (CLOSEMIN) read `win=0` on every close-box press on both arches: `wc_close_click`
 # was owner-scoped and passed `WIN_NONE`, although the click router that calls it had the hit's

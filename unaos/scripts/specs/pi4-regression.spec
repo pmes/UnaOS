@@ -587,6 +587,9 @@ FORBID \[wc-d\] verify .*-> FAIL
 # under the read: nothing is left to read, and it stays free.
 #   [wc-d] verify win=3 surf=920x560 band=none scale=1x at (9,21) panel=1920x1200 checked=515200 bad_cache=0 bad_ram=1600 moved=0 occ=1/1 first=none desk=3->4 cause=row-changed reread=no -> RACED
 FORBID \[wc-d\] verify .*cause=(source|table-busy|row-changed) reread=no -> RACED
+# SURFHOLD (LEDGER SR10304): a surface freed while a compositor pass may still read it stays out of the heap until that pass ends.
+#   [surf] heap-hold check kept=1 whole=1 after=0 -> PASS
+REQUIRE \[surf\] heap-hold check kept=1 whole=1 after=0 -> PASS
 
 # --- 4a-band. CHROMEBAND (2026-08-25): chrome row fills are clipped to the band, like content.
 # ---    `fill_rect_ceramic` walked the WHOLE box height on every call; on a banded stage (WC-M,
