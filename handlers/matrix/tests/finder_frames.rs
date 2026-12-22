@@ -300,3 +300,42 @@ fn finderthumbs_frames() {
     let table = format!("| frame | size | what the person did |\n|---|---|---|\n{}\n", shot.table.join("\n"));
     std::fs::write(shot.dir.join("frames-table.md"), table).unwrap();
 }
+
+/// THUMB-HEIC and THUMB-PDF-SPANS (LEDGER SR1680, SR1683): the ONE card of each file in `HEIC_FRAMES` (its pictures made by the
+/// service, nothing drawn by hand), side by side at three times its size, into `FINDER_FRAMES`.
+#[test]
+#[ignore]
+fn thumbheic_cards() {
+    let dir = PathBuf::from(std::env::var("HEIC_FRAMES").expect("HEIC_FRAMES: a folder of photos and documents"));
+    let mut names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| card::kind_of(n).is_some()).collect();
+    names.sort();
+    let mut c = ThumbService::new(Config::default()).client(dir.clone());
+    let mut text = FontText::new();
+    let mut cards: Vec<(Vec<u8>, i32, i32)> = Vec::new();
+    for n in &names {
+        let (content, l) = model_card(&dir, n);
+        let ask = card::Ask { path: n.clone(), kind: content.kind.unwrap(), max_w: card::BOX_W, max_h: card::BOX_H, max_bytes: card::MAX_BYTES, max_lines: card::MAX_LINES };
+        let t = Instant::now();
+        let a = loop {
+            c.pass();
+            match c.preview(&ask) {
+                Preview::Pending if t.elapsed() < LONG => std::thread::sleep(Duration::from_millis(5)),
+                a => break a,
+            }
+        };
+        println!("{n}: {}", match &a { Preview::Stored(_) => "its own small picture", Preview::Still { .. } => "made from it", _ => "no picture" });
+        cards.push((card::paint(&content, &l, Some(&a), false, Some(&mut text)), l.w, l.h));
+    }
+    let (w, h) = (cards.iter().map(|c| c.1 + 8).sum::<i32>() + 8, cards.iter().map(|c| c.2).max().unwrap() + 16);
+    let mut px = vec![225u8; (w * h * 4) as usize];
+    let mut x0 = 8;
+    for (p, cw, ch) in &cards {
+        for y in 0..*ch {
+            let (d, s) = ((((y + 8) * w + x0) * 4) as usize, (y * cw * 4) as usize);
+            px[d..d + (*cw * 4) as usize].copy_from_slice(&p[s..s + (*cw * 4) as usize]);
+        }
+        x0 += cw + 8;
+    }
+    let big: Vec<u8> = (0..h * 3).flat_map(|y| (0..w * 3).flat_map(move |x| ((y / 3 * w + x / 3) * 4..(y / 3 * w + x / 3) * 4 + 4))).map(|i| px[i as usize] | if i % 4 == 3 { 255 } else { 0 }).collect();
+    std::fs::write(out().join("cards.png"), png(&big, w * 3, h * 3)).unwrap();
+}
