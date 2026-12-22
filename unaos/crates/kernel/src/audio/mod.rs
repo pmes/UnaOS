@@ -54,7 +54,7 @@ pub fn hda_built() -> bool {
 pub fn usb_arrived(vid: u16, pid: u16) {
     USB_ID.store((vid as u32) << 16 | pid as u32, Ordering::Relaxed);
     USB_PRESENT.store(true, Ordering::Release);
-    serial_println!("[audio] sink usb:{:04x}:{:04x} registered current={}", vid, pid, label(current())); #[cfg(feature = "uac")] mixer::level_changed(); // IDLEUSBLEVEL (rmbp-ledger B808): a device that arrives takes the level in force now, not at its first play. LINE-NEUTRAL append, before this comment.
+    serial_println!("[audio] sink usb:{:04x}:{:04x} registered current={}", vid, pid, label(current())); mixer::retry_now(); #[cfg(feature = "uac")] mixer::level_changed(); // IDLEUSBLEVEL (rmbp-ledger B808): a device that arrives takes the level in force now, not at its first play. LINE-NEUTRAL append, before this comment.
 }
 
 /// The USB device left.
@@ -119,6 +119,7 @@ pub fn sink(name: &str) -> Result<Sink, &'static str> {
     }
     CHOSEN.store(if s == Sink::Usb { 2 } else { 1 }, Ordering::Release);
     crate::prefs::set_sys(PREF_KEY, crate::prefs::PrefValue::Str(String::from(if s == Sink::Usb { "usb" } else { "hda" })));
+    mixer::retry_now(); // ALERTRETRY (SR10450): the same output chosen again is tried at once
     serial_println!("[audio] sink={} chosen", label(s));
     Ok(s)
 }
@@ -630,6 +631,7 @@ fn bt_choose(name: &str) -> Result<Sink, &'static str> {
     }
     CHOSEN.store(3, Ordering::Release);
     crate::prefs::set_sys(PREF_KEY, crate::prefs::PrefValue::Str(String::from("bt")));
+    mixer::retry_now();
     serial_println!("[audio] sink={} chosen", label(Sink::Bt));
     Ok(Sink::Bt)
 }

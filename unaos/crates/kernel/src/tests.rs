@@ -5639,7 +5639,7 @@ fn sinkall_selftest() {
     let bt = if bt_live != "absent" {
         bt_live
     } else {
-        let (open, after, _, _, ok) = mixer::bt_synthetic(&play::alert_fixture_pcm());
+        let (open, after, _, _, ok) = mixer::bt_synthetic(&play::alert_pcm());
         if open == 1 && after == 0 && ok { "synthetic" } else { "FAIL" }
     };
     let live = if hda == "ok" { Some(("hda", 0usize)) } else if usb == "ok" { Some(("usb", 1usize)) } else { None };
@@ -5677,7 +5677,7 @@ fn sinkall_alert(sink: &str, k: usize) -> &'static str {
     let one = asked && play::pump_until(1_000, || mixer::sources() == 1);
     let zero = one && play::pump_until(4_000, || mixer::sources() == 0 && !play::alert_sounding());
     let frames = mixer::delivered()[k].wrapping_sub(d0);
-    let alert = (play::alert_fixture_pcm().len() / 2) as u64; // mono 16-bit, 48 kHz
+    let alert = (play::alert_pcm().len() / 2) as u64; // mono 16-bit, 48 kHz
     let want = if k == 2 { alert * 44_100 / 48_000 } else { alert };
     let ok = n0 == 0 && one && zero && frames + 2 >= want;
     serial_println!("[sinkall] leg source=alert sink={} sources={}->{}->{} frames={} want={} -> {}", sink, n0, one as u8, if zero { 0 } else { 1 }, frames, want, if ok { "ok" } else { "FAIL" });

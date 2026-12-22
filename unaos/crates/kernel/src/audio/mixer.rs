@@ -41,7 +41,7 @@
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU64, Ordering}; use audio_core::resample::Sinc; // NLE4BKERNEL (rmbp-ledger B896): the mixer's rate converters (file tail). LINE-NEUTRAL append, before this comment.
+use core::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering}; use audio_core::resample::Sinc; // NLE4BKERNEL (rmbp-ledger B896): the mixer's rate converters (file tail). LINE-NEUTRAL append, before this comment.
 
 /// The mixer's one format: 48 kHz, 2 x 16-bit.
 pub const RATE: u32 = 48_000;
@@ -304,7 +304,9 @@ struct Out {
 /// ALERTRETRY (LEDGER SR10450): when a dead output may be opened again. The HDA door says yes at once and the stream dies on
 /// the next service tick, so a sound that could not play was opened again on every pump, without end. After a failure the next
 /// try waits 250 ms, then twice as long each time, up to 30 s. An output that played a frame clears it, and so does another
-/// output becoming the wanted one.
+/// output becoming the wanted one. Somebody asking for sound does not wait out the pause: a new source, an output chosen
+/// again and a USB sound device arriving make ONE try due at once ([`retry_now`]); the count stays, so if that try fails too
+/// the next pause is as long as it would have been.
 struct Retry {
     kind: u8,
     fails: u32,
@@ -330,20 +332,73 @@ impl Retry {
     fn due(&self, kind: u8, now: i64) -> bool {
         self.fails == 0 || self.kind != kind || now >= self.at_ms
     }
+
+    /// The next try is due now, with the failures still counted.
+    fn asked(&mut self, now: i64) {
+        self.at_ms = self.at_ms.min(now);
+    }
 }
+
+/// Somebody asked for sound: the next pump that finds no output open tries at once. A mark, not a call: OUT may be held.
+static RETRY_NOW: AtomicBool = AtomicBool::new(false);
+pub fn retry_now() {
+    RETRY_NOW.store(true, Ordering::Release);
+}
+
+/// An alert begins within this long of being asked for, or it is dropped: never heard late.
+const ALERT_STALE_MS: i64 = 1_000;
+
+/// The alert asked for at `asked`: too late to begin now? `begun` = some of it was played, on an output that works.
+fn alert_stale(begun: bool, asked: i64, now: i64) -> bool {
+    !begun && now - asked > ALERT_STALE_MS
+}
+
+/// The output failed and has played nothing since ([`Retry`]'s count is not 0). The frames a dead stream swallowed count as
+/// played in the accounts, so this, not the count of frames, says whether an alert was heard.
+static OUT_DEAD: AtomicBool = AtomicBool::new(false);
+
+/// When the alert latched or open now was asked for.
+static ALERT_ASKED_MS: AtomicI64 = AtomicI64::new(0);
+
+/// `hda::play` latches an alert, `src` being the one still open (0 = none). A second ask before the tick took the first is
+/// the same one sound, timed from now.
+pub fn alert_ask(src: u32) -> Result<(), &'static str> {
+    if src != 0 {
+        return Err("busy");
+    }
+    ALERT_ASKED_MS.store(crate::clock::stack_ms(), Ordering::Release);
+    Ok(())
+}
+
+/// The alert open or about to open, of which `played` frames went to the output, comes too late: said once, its opener closes it.
+fn alert_late(name: &str, played: u64) -> bool {
+    let begun = played != 0 && !OUT_DEAD.load(Ordering::Acquire);
+    let late = name == ALERT && alert_stale(begun, ALERT_ASKED_MS.load(Ordering::Acquire), crate::clock::stack_ms());
+    if late {
+        serial_println!("[audio] alert dropped reason=stale");
+    }
+    late
+}
+
+/// The alert's source name.
+const ALERT: &str = "alert";
 
 /// One failed output, one line, so at most one line a step.
 fn retry_later(o: &mut Out, kind: u8) {
     let wait = o.retry.failed(kind, crate::clock::stack_ms());
+    OUT_DEAD.store(true, Ordering::Release);
     serial_println!("[audio] mix sink={} did not start: fails={} next_try_ms={}", kind_name(kind), o.retry.fails, wait);
 }
 
-/// The rule itself, for `tests audiomix`: the steps, the ceiling, a change of output.
+/// The rule itself, for `tests audiomix`: the steps, the ceiling, a change of output, a try asked for, a stale alert.
 fn retry_kat() -> bool {
     let mut r = Retry::NEW;
     let steps: Vec<i64> = (0..9).map(|_| r.failed(OUT_HDA, 1_000)).collect();
-    steps[..] == [250, 500, 1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]
-        && !r.due(OUT_HDA, 30_999) && r.due(OUT_HDA, 31_000) && r.due(OUT_USB, 1_000) && r.failed(OUT_USB, 1_000) == 250
+    let paced = steps[..] == [250, 500, 1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000] && !r.due(OUT_HDA, 30_999) && r.due(OUT_HDA, 31_000);
+    r.asked(5_000);
+    let asked = r.due(OUT_HDA, 5_000) && r.fails == 9 && r.failed(OUT_HDA, 5_000) == 30_000 && !r.due(OUT_HDA, 34_999);
+    let stale = !alert_stale(false, 1_000, 2_000) && alert_stale(false, 1_000, 2_001) && !alert_stale(true, 1_000, 9_000);
+    paced && asked && stale && r.due(OUT_USB, 1_000) && r.failed(OUT_USB, 1_000) == 250
 }
 
 static OUT: crate::sync::Mutex<Out> =
@@ -512,6 +567,8 @@ fn deliver(o: &mut Out) -> bool {
                 serial_println!("[audio] mix sink=hda lost errno={} (superseded)", took);
                 let kind = o.kind;
                 release(o);
+                o.pend.clear(); // the period it refused is lost with it: kept, it would be played late, whenever an output opens
+                o.pend_off = 0;
                 retry_later(o, kind);
             }
             return false;
@@ -561,6 +618,7 @@ pub fn pump() {
         let q = queued(o);
         if o.retry.fails != 0 && o.kind != OUT_NONE && q < o.delivered {
             o.retry = Retry::NEW; // a frame was played: this output works
+            OUT_DEAD.store(false, Ordering::Release);
         }
         {
             let mut m = MIX.lock();
@@ -592,8 +650,12 @@ pub fn pump() {
         }
         if o.retry.fails != 0 && o.retry.kind != want {
             o.retry = Retry::NEW; // another output is wanted now
+            OUT_DEAD.store(false, Ordering::Release);
         }
         if o.kind == OUT_NONE {
+            if RETRY_NOW.swap(false, Ordering::AcqRel) {
+                o.retry.asked(crate::clock::stack_ms());
+            }
             if want == OUT_NONE || !o.retry.due(want, crate::clock::stack_ms()) {
                 return;
             }
@@ -660,6 +722,9 @@ pub fn open(name: &'static str, gain: u16) -> Result<u32, &'static str> {
 /// SINKALL: a kernel source in any `SYS_AUDIO_OPEN` format (8..48 kHz, 1|2 ch, 8|16 bit; widened and resampled on the
 /// way in): the Player (`player` / `video`) and the alert open here. Its opener [`close`]s it.
 pub fn open_fmt(name: &'static str, rate: u32, ch: u8, bits: u8, gain: u16) -> Result<u32, &'static str> {
+    if alert_late(name, 0) {
+        return Err("stale");
+    }
     let r = {
         let rs = ingest_sinc(rate, ch); let mut m = MIX.lock(); // NLE4BKERNEL (B896): a non-48 kHz source's table is built BEFORE MIX (file tail)
         let r = m.open(name, rate, ch, bits, gain, None); m.keep_sinc(&r, rs);
@@ -669,17 +734,23 @@ pub fn open_fmt(name: &'static str, rate: u32, ch: u8, bits: u8, gain: u16) -> R
         r
     };
     if let Ok(id) = r {
+        retry_now();
         serial_println!("[audio] mix open id={} name={} rate={} ch={} bits={} gain={}", id, name, rate, ch, bits, gain);
     }
     r.map_err(|(_, why)| why)
 }
 
-/// SINKALL: kernel source `id`'s account now (after a pump), None once it is closed.
+/// SINKALL: kernel source `id`'s account now (after a pump), None once it is closed. An alert that comes too late reads
+/// drained, so its opener closes it.
 pub fn state(id: u32) -> Option<Played> {
     pump();
     let m = MIX.lock();
     let sp = SINK_PLAYED.load(Ordering::Acquire);
-    m.srcs.iter().find(|s| s.id == id).map(|s| s.account(sp))
+    m.srcs.iter().find(|s| s.id == id).map(|s| {
+        let mut p = s.account(sp);
+        p.drained = p.drained || alert_late(s.name, p.played);
+        p
+    })
 }
 
 /// SINKALL: source frames of `id` the sink has played — the A/V clock. Paint-context safe: `try_lock`, never a pump;
@@ -772,6 +843,7 @@ pub fn r3_open(row: usize, tgen: u64, alive: fn(usize, u64) -> bool, pid: u64, r
         r
     };
     if let Ok(id) = r {
+        retry_now();
         serial_println!("[audio] mix open id={} name=ring3 pid={} rate={} ch={} bits={} gain={}", id, pid, rate, ch, bits, UNITY);
     }
     r
