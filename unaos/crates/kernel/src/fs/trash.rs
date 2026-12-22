@@ -684,13 +684,14 @@ pub fn register_tests() {
         let _ = crate::tests::defer("remtrash", remtrash_selftest); // REMFAT (SR10272): from the shell on test builds only (review C1); at boot it is the first removable mount's
         #[cfg(feature = "tests-at-boot")]
         crate::fs::removable::on_first_mount(|| crate::tests::register("remtrash", remtrash_selftest));
-        crate::tests::register_root("trashwrite", trashwrite_selftest);
+        #[cfg(feature = "witness")]
+        crate::fs::fat::replace::on_volume("trashwrite", trashwrite_selftest);
     }
 }
 
 /// `tests trashwrite` (moved out of `tests replace`, FATREPLACE SR10253): the index writer on the FAT volume of the
 /// global block device, first write (create) then a second, both by the kernel's whole-file replace.
-#[cfg(any(feature = "tests-at-boot", feature = "witness"))]
+#[cfg(feature = "witness")]
 pub fn trashwrite_selftest() {
     use crate::fs::fat::BlockSource;
     let src = BlockSource::Default;

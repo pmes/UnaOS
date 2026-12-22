@@ -3088,3 +3088,32 @@ pub mod blkbusy_fixture {
         crate::drivers::block::busy_census();
     }
 }
+
+// JOINHOOK (SR10296): fixtures of other owners that need the live FAT volume (`tests trashwrite`, `tests prefsbusy`). They
+// are held until `fat::probe_once` has the volume, then registered after `replace` and `blkbusy`; a later one registers at once.
+#[cfg(feature = "witness")]
+static VOLUME_FIXTURES: crate::sync::Mutex<(bool, alloc::vec::Vec<(&'static str, fn())>)> = crate::sync::Mutex::new((false, alloc::vec::Vec::new()));
+
+#[cfg(feature = "witness")]
+pub fn on_volume(name: &'static str, f: fn()) {
+    {
+        let mut g = VOLUME_FIXTURES.lock();
+        if !g.0 {
+            g.1.push((name, f));
+            return;
+        }
+    }
+    crate::tests::register(name, f);
+}
+
+#[cfg(feature = "witness")]
+pub fn volume_up() {
+    let held = {
+        let mut g = VOLUME_FIXTURES.lock();
+        g.0 = true;
+        core::mem::take(&mut g.1)
+    };
+    for (name, f) in held {
+        crate::tests::register(name, f);
+    }
+}

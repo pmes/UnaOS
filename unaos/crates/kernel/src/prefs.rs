@@ -2650,10 +2650,10 @@ pub fn register_tests() {
     crate::tests::register("prefscap", prefscap_selftest);
 }
 
-/// The fixtures that need the root volume: `tests prefsbusy` here, and the Trash's own.
+/// The fixtures that need a volume: `tests prefsbusy` here, and the Trash's own.
 pub fn register_volume_tests() {
     #[cfg(feature = "witness")]
-    crate::tests::register_root("prefsbusy", prefsbusy_selftest);
+    crate::fs::fat::replace::on_volume("prefsbusy", prefsbusy_selftest);
     crate::fs::trash::register_tests();
 }
 

@@ -190,7 +190,7 @@ file drivers/xhci/ring.rs KERNEL size=6677 mods=0 mentions=0 tokens=0 -- xHCI tr
 file drivers/xhci/trb.rs KERNEL size=327 mods=0 mentions=0 tokens=0 -- xHCI transfer request blocks (driver)
 file flight_recorder.rs KERNEL size=12893 mods=1 mentions=0 tokens=1 -- the serial boot log capture ring (boot path)
 file fs/exfat.rs KERNEL size=5313 mods=0 mentions=0 tokens=0 -- the exFAT filesystem
-file fs/fat/replace.rs KERNEL size=75399 mods=5 mentions=0 tokens=0 ledger=SR10274 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
+file fs/fat/replace.rs KERNEL size=75897 mods=5 mentions=0 tokens=0 ledger=SR10274 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
 file fs/fatperf.rs KERNEL size=639 mods=0 mentions=0 tokens=0 -- FAT listing and launch timing (filesystem instrument)
 file fs/mod.rs KERNEL size=1303 mods=30 mentions=0 tokens=0 -- the filesystem layer root
 file fs/sdhc4c.rs KERNEL size=7592 mods=0 mentions=0 tokens=0 -- the SD card write permit (block)
@@ -533,11 +533,11 @@ file smolnet.rs APP-DEBT ceiling=44192 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R14
 raise arch/aarch64/syscall.rs ceiling=492546 ledger=SR10278 -- exec-fatreplace +6094, exec-fatmove +3061, exec-vugf2 +380: the owner-table fences of the FAT replace and of a relocated entry, and the dialog drop at tenant teardown
 raise arch/x86_64/syscall.rs ceiling=591034 ledger=SR10279 -- exec-stor1mv +8027, exec-vugf2 +574, exec-blockbusy +790: ladder fixtures placed off the launcher core, the dialog drop at tenant teardown, and path syscalls that wait on a busy disk
 raise drivers/block.rs ceiling=105166 ledger=SR10280 -- exec-blockbusy +11293: the park scope: an x86 ring-3 path syscall sleeps and retries on a busy storage device
-raise fs/fat.rs ceiling=123931 ledger=SR10281 -- exec-fatreplace +10506, exec-fatmove +7618, exec-blockbusy +911, the wrhook rename +16: the callers and fences of the chain swap, the cross-sector move by reference, and Busy kept as Busy
+raise fs/fat.rs ceiling=123977 ledger=SR10281 -- exec-fatreplace +10506, exec-fatmove +7618, exec-blockbusy +911, the wrhook rename +16, the volume-fixture call +46 (SR10296): the callers and fences of the chain swap, the cross-sector move by reference, and Busy kept as Busy
 raise fs/removable.rs ceiling=21447 ledger=SR10282 -- exec-fatreplace +422, exec-fatmove +2319, exec-remfat +2288: a torn move on a stick is resolved at mount, and a removable card is known by its mount record
-raise fs/trash.rs ceiling=17270 ledger=SR10283 -- exec-fatreplace +596, exec-remfat +4490: the Trash index is saved by the whole-file replace, and a removable card is refused with a reason
+raise fs/trash.rs ceiling=17273 ledger=SR10283 -- exec-fatreplace +596, exec-remfat +4490: the Trash index is saved by the whole-file replace, and a removable card is refused with a reason
 raise fs/vfs.rs ceiling=79281 ledger=SR10284 -- exec-fatreplace +9890, exec-fatmove +779, exec-blockbusy +863: the mount table replace verb and its three answers, and the busy answer table
-raise prefs.rs ceiling=68753 ledger=SR10285 -- exec-blockbusy +1425: defaults are never saved over a settings file the load could not read
+raise prefs.rs ceiling=68760 ledger=SR10285 -- exec-blockbusy +1425: defaults are never saved over a settings file the load could not read
 raise video/dialog.rs ceiling=37333 ledger=SR10286 -- exec-vugf2 +2743: a dialog is bound to the generation of the tenant that posted it and leaves with it
 raise video/dnd.rs ceiling=13971 ledger=SR10287 -- exec-remfat +152: a card item dropped on the Trash is kept and the person is told once per drop
 raise video/dock.rs ceiling=111060 ledger=SR10288 -- exec-stor1mv +4, exec-remfat +327: the Trash tile refuses a card item and says so
