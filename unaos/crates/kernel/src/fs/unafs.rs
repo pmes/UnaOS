@@ -3388,9 +3388,9 @@ pub mod splitread {
 /// KEYBOOT: the root candidate [`keyboot_probe`] named (the volume [`keyboot_unwrap`] opens).
 static KB_HANDLE: Mutex<Option<block::BlockHandle>> = Mutex::new(None);
 /// KEYBOOT: the probe saw a key slot on the root candidate.
-static KB_KEYED: AtomicBool = AtomicBool::new(false);
+static KB_KEYED: crate::fs::mountcache::Fact = crate::fs::mountcache::Fact::new(0);
 /// KEYBOOT: the keyed root was opened with its key this boot.
-static KB_UNLOCKED: AtomicBool = AtomicBool::new(false);
+static KB_UNLOCKED: crate::fs::mountcache::Fact = crate::fs::mountcache::Fact::new(0);
 /// KEYBOOT: the OPEN root's unwrapped data key (wiped on drop) — what a rebind of that root opens it with.
 static KB_KEY: Mutex<Option<::unafs::VolumeKey>> = Mutex::new(None);
 
@@ -3431,7 +3431,7 @@ pub fn keyboot_probe() -> Option<(block::BlockHandle, bool)> {
         let read = handle_read(h, span.base_lba, &mut b[..512]).is_ok() && handle_read(h, span.base_lba + 1, &mut b[512..]).is_ok();
         let keyed = read && !matches!(::unafs::KeySlot::parse(&b), Ok(None));
         kb_masked(|| *KB_HANDLE.lock() = Some(h)); // crawl B 7: IRQ-masked, as `keyboot_mount` takes it inside the masked MOUNT hold (a holder preempted here would deadlock it)
-        KB_KEYED.store(keyed, Ordering::Release); crate::fs::mountcache::changed();
+        KB_KEYED.set(keyed as u32);
         return Some((h, keyed));
     }
     None
@@ -3638,7 +3638,7 @@ fn kb_bind_root(handle: block::BlockHandle, key: ::unafs::VolumeKey) -> Result<b
         return Err(MountError::Busy);
     };
     drop(prev);
-    KB_UNLOCKED.store(true, Ordering::Release); crate::fs::mountcache::changed(); // SR10302: LAST, after the bind above: a build before this line answered for the locked root
+    KB_UNLOCKED.set(1); // SR10302: LAST, after the bind above: a build before this line answered for the locked root
     serial_println!(
         "[keyboot] root unlocked handle={} via={} bound={} (the data key lives only with the open root, in RAM, wiped on drop)",
         handle_kind_name(handle),
@@ -3694,12 +3694,12 @@ pub fn keyboot_ram_take() -> Option<UnaFS<::unafs::MemDevice>> {
 
 /// KEYBOOT: the keyed root was opened with its key this boot.
 pub fn root_unlocked() -> bool {
-    KB_UNLOCKED.load(Ordering::Acquire)
+    KB_UNLOCKED.is()
 }
 
 /// KEYBOOT: the root candidate is keyed and not opened yet — a bind now would refuse it (`KeyRequired`).
 pub fn root_locked() -> bool {
-    KB_KEYED.load(Ordering::Acquire) && !KB_UNLOCKED.load(Ordering::Acquire)
+    KB_KEYED.is() && !KB_UNLOCKED.is()
 }
 
 /// DISKFULL (rmbp-ledger B699; BP-storage-21, BP-bar-26; research B §6: a full disk must never wedge the OS or lose the
@@ -3930,7 +3930,7 @@ pub fn keyboot_adopt(handle: block::BlockHandle, key: Option<::unafs::VolumeKey>
         *KB_HANDLE.lock() = Some(handle);
         *KB_KEY.lock() = key;
     });
-    KB_UNLOCKED.store(on, Ordering::Release); crate::fs::mountcache::changed();
+    KB_UNLOCKED.set(on as u32);
 }
 
 // =================================================================================================
@@ -4984,7 +4984,7 @@ fn bind_dead_task(_: usize) {
 /// NVMEBOOT: the negative answer, cached (DONGLEBOOT B658's idea): the namespace was read and carries no UnaFS
 /// volume (NVME4KN Z31: any LBA size 512..4096 is served). Never set on an I/O error, nor while no namespace is published.
 #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
-static NVME_ROOT_NONE: AtomicBool = AtomicBool::new(false);
+static NVME_ROOT_NONE: crate::fs::mountcache::Fact = crate::fs::mountcache::Fact::new(0);
 
 /// NVMEBOOT: mint and hold the boot's NVMe root grant over the namespace's UnaFS volume. Idempotent; silent.
 /// `true` when the grant is live.
@@ -4994,7 +4994,7 @@ pub fn ensure_nvme_root_grant() -> bool {
         return true;
     }
     // `UNAOS_ROOT_PREFER=sdhc` is the operator's way to boot the card's root over an installed disk (AHCIROOT).
-    if NVME_ROOT_NONE.load(Ordering::Acquire) || cfg!(feature = "root-prefer-sdhc") {
+    if NVME_ROOT_NONE.is() || cfg!(feature = "root-prefer-sdhc") {
         return false;
     }
     if block::nvme_info().is_none() {
@@ -5003,7 +5003,7 @@ pub fn ensure_nvme_root_grant() -> bool {
     let span = match locate_on(block::BlockHandle::Nvme) {
         Ok(span) => span,
         Err(MountError::NoVolume) | Err(MountError::BadSectorSize(_)) => {
-            NVME_ROOT_NONE.store(true, Ordering::Release);
+            NVME_ROOT_NONE.set(1);
             return false;
         }
         Err(_) => { crate::fs::mountcache::changed(); return false; } // SR10302: not an answer; the next ask reads again
@@ -5012,7 +5012,7 @@ pub fn ensure_nvme_root_grant() -> bool {
     let Some((first, last)) = nvme_grant_lbas(&span) else {
         return false;
     };
-    let held = nvme_root_one(&span) && block::hold_nvme_root_grant(first, last); crate::fs::mountcache::changed(); held // NVMEROOTONE (zenbook-ledger Z22): a namespace with a second UnaFS volume gets no grant (body at the file tail; LINE-NEUTRAL fold)
+    let held = nvme_root_one(&span) && block::hold_nvme_root_grant(first, last); if !held { crate::fs::mountcache::changed(); } held // NVMEROOTONE (zenbook-ledger Z22): a namespace with a second UnaFS volume gets no grant (body at the file tail; LINE-NEUTRAL fold)
 }
 
 /// NVMEBOOT: make the shared UnaFS mount ride `want` — drop a mount bound elsewhere (an earlier lazy bind),
@@ -5074,7 +5074,7 @@ fn nvme_root_one(span: &PartitionSpan) -> bool {
         Ok(None) => true,
         Ok(Some(second)) => {
             serial_println!("[nvme] root grant refused why=two-volumes first={} second={}", span.base_lba, second.base_lba);
-            NVME_ROOT_NONE.store(true, Ordering::Release);
+            NVME_ROOT_NONE.set(1);
             false
         }
         Err(_) => false,
@@ -5167,7 +5167,7 @@ fn nvme_lba_one(dev: &mut SdSectorDevice, span: &PartitionSpan) -> bool {
             None => true,
             Some(second) => {
                 serial_println!("[nvme] root grant refused why=two-volumes first={} second={}", span.base_lba, second.base_lba);
-                NVME_ROOT_NONE.store(true, Ordering::Release);
+                NVME_ROOT_NONE.set(1);
                 false
             }
         },

@@ -43,13 +43,13 @@
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use crate::drivers::block::{MAX_USB_DISKS, USB_DISKS};
 use crate::fs::bootdisk::{Found, Home, Survey};
 use crate::fs::fat::{self, BlockSource, FatError};
 use crate::fs::vfs::MountTable;
-use crate::sync::{Mutex, Tracked};
+use crate::sync::Mutex;
 
 /// Moves on every change to a fact the table is built from (USB geometry aside, which has its own).
 static GEN: AtomicU64 = AtomicU64::new(0);
@@ -102,6 +102,30 @@ impl Edge {
 impl Drop for Edge {
     fn drop(&mut self) {
         changed();
+    }
+}
+
+/// The one order that is right: the state first, then the declaration.
+pub fn declare(store: impl FnOnce()) {
+    store();
+    changed();
+}
+
+/// A word the table depends on (the keyed root's lock, a root grant). It has no other store, so none goes undeclared.
+pub struct Fact(AtomicU32);
+
+impl Fact {
+    pub const fn new(v: u32) -> Self {
+        Fact(AtomicU32::new(v))
+    }
+    pub fn get(&self) -> u32 {
+        self.0.load(Ordering::Acquire)
+    }
+    pub fn is(&self) -> bool {
+        self.get() != 0
+    }
+    pub fn set(&self, v: u32) {
+        declare(|| self.0.store(v, Ordering::Release));
     }
 }
 
@@ -348,6 +372,7 @@ pub fn root_refused(handle: crate::drivers::block::BlockHandle) -> bool {
     let source = match handle {
         BlockHandle::Global => BlockSource::Default,
         BlockHandle::Usb => BlockSource::Usb,
+        #[allow(unreachable_patterns)]
         _ => return false,
     };
     s.same != Some(true) && fat::source_unit(source).map(|n| n as usize) == Some(s.now.ix) && s.now.here()
@@ -549,6 +574,7 @@ fn remount_leg(mt: &MountTable) -> Option<bool> {
 /// were given. RED when no ask is answered from a held table, when an ask builds without a change of generation, when a
 /// change does not build, when the held table names other volumes than a new one, or when a leg fails:
 /// * `mid` — a change in the middle of a build: that table is not held;
+/// * `fact` — a [`Fact`] is stored first and declared after (the unlock of a keyed root, the root grants);
 /// * `clone` — an edit to a caller's table is not seen by the next caller;
 /// * `list` — a write to a [`Tracked`] list is a change, a read is not;
 /// * `usb`, `swap`, `remount` — see [`usb_leg`], [`swap_leg`], [`remount_leg`].
@@ -559,7 +585,15 @@ pub fn selftest() {
     const FORCED: u64 = 8;
     const BLOCK: usize = 32 * 1024;
     let us = crate::hidstall::now_us;
-    let survey = crate::fs::bootdisk::survey();
+    // The fixture before this one keeps the stick busy; a walk that met that is made again after half a second.
+    let start = crate::arch::ms();
+    let survey = loop {
+        let s = crate::fs::bootdisk::survey();
+        if s.root.is_some() || !s.unread || crate::arch::ms().saturating_sub(start) > 5000 {
+            break s;
+        }
+        crate::arch::sched::yield_now();
+    };
     let Some(root) = &survey.root else {
         serial_println!(":: MOUNTCACHE: no root bound -> SKIP ::");
         return;
@@ -623,21 +657,29 @@ pub fn selftest() {
         BUILDS.load(Ordering::Relaxed), HITS.load(Ordering::Relaxed)
     );
 
+    // The generation that build started from: without the re-check at its end the table would be held under it.
     let mid = (0..3).any(|_| {
+        let mut start = GEN.load(Ordering::Acquire);
         changed();
+        start += 1;
         let _ = table_with(changed);
-        let now = generation();
-        crate::arch::without_interrupts(|| HELD.lock().as_ref().map_or(true, |h| h.at != now))
+        crate::arch::without_interrupts(|| HELD.lock().as_ref().map_or(true, |h| h.at.0 != start))
+    });
+    let fact = (0..3).any(|_| {
+        let f = Fact::new(0);
+        let (before, mut inside) = (generation(), generation());
+        declare(|| inside = generation());
+        inside == before && generation() != before && moves(|| f.set(1)) && f.is()
     });
     let clone = {
         let mut mine = table().mt;
         mine.unmount("/boot") && !mine.prefixes().contains(&"/boot") && describe(&table().mt) == was
     };
     let list = {
-        let l = Tracked::new(0u32, changed);
+        let l = crate::sync::Tracked::new(0u32, changed);
         moves(|| *l.lock() += 1) && (0..3).any(|_| !moves(|| assert!(*l.lock() == 1)))
     };
-    let legs = [("mid", Some(mid)), ("clone", Some(clone)), ("list", Some(list)), ("usb", usb_leg()), ("swap", swap_leg(root)), ("remount", remount_leg(&mt))];
+    let legs = [("mid", Some(mid)), ("fact", Some(fact)), ("clone", Some(clone)), ("list", Some(list)), ("usb", usb_leg()), ("swap", swap_leg(root)), ("remount", remount_leg(&mt))];
     let mut said = String::new();
     for (n, v) in legs {
         said.push_str(&alloc::format!(" {}={}", n, match v { Some(true) => "ok", Some(false) => "BAD", None => "skip" }));
