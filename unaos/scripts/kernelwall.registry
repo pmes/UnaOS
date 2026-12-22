@@ -515,7 +515,7 @@ file drivers/uvc.rs APP-DEBT ceiling=57735 owner=SONDE queue=KWOUT-SONDE ruled:R
 file drivers/xhci/isoch.rs APP-DEBT ceiling=32049 owner=SONDE queue=KWOUT-SONDE ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (sonde.rs 1) (split owed: the kernel part stays)
 file sonde.rs APP-DEBT ceiling=21850 owner=SONDE queue=KWOUT-SONDE ruled:R142 -- a test fixture exercising the Sonde probe program (`tests sonde`)
 file audio/mixer.rs APP-DEBT ceiling=24249 owner=SOUND queue=KWOUT-SOUND ruled:R142 mentions=12 tokens=10 -- mixes and resamples every program's sound into the one sink: a sound server (the sink seam stays kernel; split owed)
-file drivers/hda_play.rs APP-DEBT ceiling=51202 owner=STRIA queue=KWOUT-STRIA ruled:R142 -- a WAV player on the HDA stream
+file drivers/hda_play.rs APP-DEBT ceiling=51188 owner=STRIA queue=KWOUT-STRIA ruled:R142 -- a WAV player on the HDA stream
 file soundopeners.rs APP-DEBT ceiling=3115 owner=STRIA queue=KWOUT-STRIA ruled:R142 -- the sound opener routing (which program plays a file)
 file striaapp.rs APP-DEBT ceiling=3884 owner=STRIA queue=KWOUT-STRIA ruled:R142 -- Stria's ring-3 witness fixture
 file video/export.rs APP-DEBT ceiling=19387 owner=STRIA queue=KWOUT-STRIA ruled:R142 -- the editor's export (encode and mux)
@@ -593,6 +593,7 @@ raise fs/unafs.rs ceiling=139255 ledger=SR10390 -- the tree before it +7104, exe
 raise window2.rs ceiling=6452 ledger=SR10359 -- exec-fixturesafe +60: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file
 raise crate:trash_core ceiling=17584 ledger=SR10314 -- exec-pathauth +1211, exec-fixturesafe +1271: a restore puts an item back only under the restoring person's home; a purge that deletes only the named Trash items
 raise crate:pixel_core ceiling=199302 ledger=SR1578 -- JPEG scaled decode, PNG bound, orientation, for ring-3 thumbnails
+raise net_dns.rs ceiling=4379 ledger=SR10453 -- exec-netlock +706: one lookup as a value (its query, the server that may answer, the reply that echoes both), shared by both stacks, so neither stack names more of the resolver than it did
 repair fs/removable.rs mentions=+1 tokens=+1 ledger=SR10307 -- exec-fatmove: a stick whose check failed is not mounted, and the person is told
 repair fs/removable.rs mentions=+1 tokens=+1 ledger=SR10308 -- exec-fatmove: a stick mounted after its resolve is announced as on the direct road
 
@@ -970,6 +971,11 @@ mitem fs/users.rs::users_reason kernel -- who a session is and whose home a fold
 mitem tests.rs::register_root kernel -- registers a self-test (PATHAUTH SR10251)
 mitem fs/users.rs::session_uid kernel -- who a session is and whose home a folder is, as the path door and its self-test ask (PATHAUTH SR10257, SR10269)
 mitem arch/aarch64/sched.rs::current_task_asid kernel -- a task's own address space, asked by the boot battery's scope (FIXTURESAFE SR10275)
+mitem net_phy.rs::tx_drop_busy kernel -- the NIC layer: frames a link dropped, counted at the seam (NETDEVLOCK SR10339)
+mitem net_phy.rs::tx_drop_full kernel -- the NIC layer: frames a link dropped, counted at the seam (NETDEVLOCK SR10339)
+mitem net_phy.rs::tx_drops kernel -- the NIC layer: frames a link dropped, counted at the seam (NETDEVLOCK SR10339)
+mitem net_tick.rs::scope_release_dead kernel -- a reaped task gives its network scope back (NETDEVLOCK SR10339)
+mitem audio/mixer.rs::retry_now kernel -- the sound sink is chosen or arrives: a dead output is tried again (ALERTRETRY SR10450)
 
 # ── owner groups (the sum of their files' ceilings) and the total ──
 group AETHER ceiling=11060
@@ -990,13 +996,13 @@ group PRINCIPIA ceiling=503478
 group PULSE ceiling=39248
 group SONDE ceiling=126790
 group SOUND ceiling=24249
-group STRIA ceiling=267234
+group STRIA ceiling=267220
 group TABULA ceiling=52637
 group TESTS ceiling=321354
 group VEIN ceiling=10796
 group VUG ceiling=17424
 group ZIRCON ceiling=173373
-total app-debt-size=8786040
+total app-debt-size=8786026
 
 # ── includes reaching outside crates/kernel/src (data: a row each; code: only the seeded ones, size-ratcheted) ──
 include unaos/crates/kernel/src/arch/aarch64/syscall.rs :: concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/user_blob.bin") -- the ring-3 test blob the aarch64 kernel carries (data, built by arroyo before the kernel)
