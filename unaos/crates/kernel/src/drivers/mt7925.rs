@@ -2713,10 +2713,14 @@ pub fn link_tx(frame: &[u8]) {
     link_post(&mut S9_LINK.lock(), frame)
 }
 
-/// [`link_tx`] for the stack: a link held elsewhere this instant drops the frame, as a busy air does (`tx_room` was asked first).
+/// [`link_tx`] for the stack: a link held elsewhere this instant drops the frame, counted (`tx_room` was asked first).
 pub fn link_tx_try(frame: &[u8]) {
-    if let Some(mut g) = S9_LINK.try_lock() {
-        link_post(&mut g, frame)
+    match S9_LINK.try_lock() {
+        Some(mut g) => link_post(&mut g, frame),
+        None => {
+            #[cfg(feature = "smolnet")]
+            crate::net_phy::tx_drop_busy();
+        }
     }
 }
 
@@ -2727,6 +2731,8 @@ fn link_post(g: &mut Option<Link9>, frame: &[u8]) {
     };
     if frame.len() < ETH_HDR || frame.len() > ETH_MAX || !room(l) {
         l.full += 1;
+        #[cfg(feature = "smolnet")]
+        crate::net_phy::tx_drop_full();
         return;
     }
     let slot = l.txb + l.wi as u64 * DATA_SLOT;

@@ -204,6 +204,46 @@ pub fn parse_a(pkt: &[u8], txid: u16) -> Dns {
     Dns::NoAnswer
 }
 
+/// READSIDE13 (SR10256): is `reply` the answer to `query` (a [`build_query`] datagram)? The same transaction id and the one
+/// question echoed, its name compared without case. A reply without its question is not taken: nothing says whose it is.
+pub fn answers(reply: &[u8], query: &[u8]) -> bool {
+    query.len() > HDR_LEN
+        && reply.len() >= query.len()
+        && reply[..2] == query[..2]
+        && reply[2] & 0x80 != 0
+        && reply[4..6] == query[4..6]
+        && reply[HDR_LEN..query.len()].eq_ignore_ascii_case(&query[HDR_LEN..])
+}
+
+/// DNSPORTPAIR (LEDGER SR10339): a lookup waits this long for its answer, sends the same query once more, and waits as long
+/// again. The first may have been dropped on the way: a datagram has nobody else to send it twice.
+pub const RESEND_MS: i64 = 1_000;
+
+/// One lookup: its query, and the server that may answer it.
+pub struct Lookup {
+    buf: [u8; 300],
+    len: usize,
+    server: [u8; 4],
+}
+
+impl Lookup {
+    /// `None` = the name cannot be encoded.
+    pub fn new(host: &str, server: [u8; 4], txid: u16) -> Option<Lookup> {
+        let mut buf = [0u8; 300];
+        let len = build_query(&mut buf, txid, host)?;
+        Some(Lookup { buf, len, server })
+    }
+
+    pub fn query(&self) -> &[u8] {
+        &self.buf[..self.len]
+    }
+
+    /// The answer in a datagram from `ip:port`. `None` = it is not this lookup's (late, foreign): drop it and wait on.
+    pub fn heard(&self, ip: [u8; 4], port: u16, data: &[u8]) -> Option<Dns> {
+        (ip == self.server && port == DNS_PORT && answers(data, self.query())).then(|| parse_a(data, u16::from_be_bytes([self.buf[0], self.buf[1]])))
+    }
+}
+
 /// Build a well-formed DNS A-record REPLY for a query whose QNAME is `host`, into `out`, returning its
 /// length — the deterministic-gate fixture (mirrors pi/genet's `build_a_response`, but stack-only / no
 /// `alloc` so it is arch-neutral and usable from any gate). QR=1 RD=1 RA=1 + `rcode`; `ancount` answer

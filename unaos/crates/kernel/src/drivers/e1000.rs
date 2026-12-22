@@ -516,6 +516,8 @@ impl E1000 {
                 return;
             }
             if crate::clock::stack_ms() - t0 >= TX_ROOM_MS {
+                #[cfg(feature = "smolnet")]
+                crate::net_phy::tx_drop_full();
                 serial_println!("[e1000] TX timeout: no descriptor came free in {} ms, frame dropped", TX_ROOM_MS);
                 return;
             }
@@ -1038,7 +1040,8 @@ pub fn raw_rx(out: &mut [u8]) -> Option<usize> {
 /// SOCK-1: transmit one raw L2 frame from the smoltcp Device. Short-locks `NET_DEVICE`.
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 pub fn raw_tx(frame: &[u8]) {
-    let here = NET_DEVICE.lock().as_mut().map(|n| n.tx_post(frame)); // no room = dropped, as on a busy wire; `tx_room` was asked first
+    let here = NET_DEVICE.lock().as_mut().map(|n| n.tx_post(frame)); // no room = dropped and counted; `tx_room` was asked first
+    if here == Some(false) { crate::net_phy::tx_drop_full(); }
     if here.is_none() { #[cfg(feature = "wifi10")] if crate::wifi::data::raw_tx(frame) { return; } #[cfg(feature = "wifi")] if crate::drivers::mt7925::bound() { <crate::drivers::mt7925::MtRadio as crate::net_phy::RawNic>::transmit(frame); return; } #[cfg(feature = "usbnet")] crate::drivers::xhci::usbnet::raw_tx(frame); } // MT7925S9 (zenbook-ledger Z46): the MT7925 link takes the frame when the stack was built on it (802.3 TXD on TX ring 0). WIFIDHCP (B831): the kept Wi-Fi station takes the frame when the stack was built on it. USBNET (SO56): no e1000 -> the frame is queued for the xHCI device-service pass; knob-off the else is empty and folds
 }
 

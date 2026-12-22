@@ -274,10 +274,12 @@ pub fn arp_resolve(ip: [u8; 4]) -> Option<[u8; 6]> {
 pub fn info_line() -> alloc::string::String {
     match e1000::hw_addr() {
         Some((_mac, ip, up)) => alloc::format!(
-            "smolnet: iface {}/24  gw {}  medium=ethernet  link {}  (smoltcp 0.13.1)",
+            "smolnet: iface {}/24  gw {}  medium=ethernet  link {}  (smoltcp 0.13.1)  tx dropped: busy {} full {}",
             e1000::fmt_ip(&ip),
             e1000::fmt_ip(&GATEWAY_IP),
-            if up { "UP" } else { "DOWN" }
+            if up { "UP" } else { "DOWN" },
+            crate::net_phy::tx_drops().0,
+            crate::net_phy::tx_drops().1
         ),
         None => alloc::string::String::from("smolnet: no interface (no NIC)"),
     }
@@ -897,12 +899,16 @@ fn udp_handle(stack: &SmolStack, s: Sock) -> Option<SocketHandle> {
 }
 
 /// Bind socket `sid` to a local UDP `port`. `Ok(())` or `Err(())` (already bound / port 0
-/// / unknown sid). Idempotent-unfriendly by smoltcp design (rebinding an open socket errors).
+/// / unknown sid / the port of a live lookup, whose answers it would take). Idempotent-unfriendly by smoltcp design
+/// (rebinding an open socket errors).
 pub fn stack_bind(sock: impl Into<Sock>, port: u16) -> Result<(), ()> {
     let s: Sock = sock.into();
     let mut g = STACK.lock();
     let stack = g.as_mut().ok_or(())?;
     let handle = udp_handle(stack, s).ok_or(())?;
+    if (0..NSOCK).any(|i| i != s.sid && LOOKUP[i].load(Ordering::Acquire) != 0 && udp_port(stack, i) == Some(port)) {
+        return Err(());
+    }
     stack.sockets.get_mut::<udp::Socket>(handle).bind(port).map_err(|_| ())
 }
 
@@ -1010,6 +1016,7 @@ pub fn stack_close(sid: usize) {
         // `socket_desc_validate` after this slot is first-fit-reused (no rebind — the U11x fence).
         if sid < NSOCK {
             SOCK_GEN[sid].fetch_add(1, Ordering::AcqRel);
+            LOOKUP[sid].store(0, Ordering::Release);
         }
     }
 }
@@ -1040,6 +1047,7 @@ fn free_row(stack: &mut SmolStack, row: usize) {
                 // SOCK-3: bump the generation on teardown too, so a recycled slot never hands its
                 // next tenant a stale-gen socket-id a lingering handle could rebind to.
                 SOCK_GEN[sid].fetch_add(1, Ordering::AcqRel);
+                LOOKUP[sid].store(0, Ordering::Release);
             }
         }
     }
@@ -2052,35 +2060,95 @@ pub fn sntp_x86_gate() {
 
 /// The host the SNTP client resolves for its time source (RFC-standard NTP pool name).
 const SNTP_POOL_HOST: &str = "pool.ntp.org";
-/// SOCK-8 resolver ephemeral source port — distinct from the SOCK-2 witness (49200) and the SNTP client
-/// (49250) so a co-resident witness never collides on a bound port.
-const DNS_SPORT: u16 = 49260;
-/// A fixed transaction id for the resolver's queries. `parse_a` requires the reply to echo it (a mismatch
-/// is a stale/spoofed datagram). ASCII "SD" (Sock-Dns).
+/// The transaction id of the gate's canned datagrams (a lookup draws its own, [`lookup_open`]). ASCII "SD" (Sock-Dns).
+#[cfg(feature = "witness")]
 const DNS_TXID: u16 = 0x5344;
 
-/// SOCK-8: resolve `host` to a single IPv4 A record via one bounded, non-blocking UDP query to the
-/// DHCP-provided DNS server (`dns_server()`, gateway fallback). Opens a kernel-owned UDP socket in the
-/// persistent set (owner [`own_row`]: a program killed inside its lookup leaves no socket behind), binds the
-/// ephemeral client port, sends the A-record query to `server:53`, pumps for the reply, and parses it with
-/// the shared, hostile-input-hardened `crate::net_dns::parse_a`. Returns the four address octets on a
-/// resolved A record, or `None` on no NIC / query-build failure / no reply / a malformed / no-answer /
-/// server-error reply. The socket is always closed before returning.
+/// SOCK-8: resolve `host` to a single IPv4 A record over UDP to the DHCP-provided DNS server (`dns_server()`, gateway
+/// fallback). Opens a kernel-owned UDP socket in the persistent set (owner [`own_row`]: a program killed inside its lookup
+/// leaves no socket behind) on a port and a transaction id of its own ([`lookup_open`]), sends the A-record query to
+/// `server:53`, and takes only the datagram from there that answers it: a late or foreign one is dropped and the wait goes
+/// on. No answer after `net_dns::RESEND_MS`: the query goes out once more. Parsed with the shared, hostile-input-hardened
+/// `crate::net_dns::parse_a`. The four address octets, or `None` on no NIC / query-build failure / no reply / a malformed /
+/// no-answer / server-error reply. The socket is always closed before returning.
 pub fn resolve(host: &str) -> Option<[u8; 4]> {
     let server = dns_server();
-    let mut qbuf = [0u8; 300];
-    let qlen = crate::net_dns::build_query(&mut qbuf, DNS_TXID, host)?;
-    let sid = stack_open(own_row())?;
-    let _ = stack_bind(sid, DNS_SPORT);
-    let _ = stack_sendto(sid, server, crate::net_dns::DNS_PORT, &qbuf[..qlen]);
-    let mut buf = [0u8; 512];
-    let got = stack_recvfrom(sid, &mut buf);
-    stack_close(sid);
-    let (_src, _port, n) = got?;
-    match crate::net_dns::parse_a(&buf[..n], DNS_TXID) {
-        crate::net_dns::Dns::Resolved(ip) => Some(ip),
+    let (s, txid) = lookup_open()?;
+    let Some(q) = crate::net_dns::Lookup::new(host, server, txid) else {
+        stack_close(s.sid);
+        return None;
+    };
+    let mut got = None;
+    for _ in 0..2 {
+        let _ = stack_sendto(s, server, crate::net_dns::DNS_PORT, q.query());
+        let heard = pump_until(crate::net_dns::RESEND_MS, |stack| {
+            let Some(handle) = udp_handle(stack, s) else { return Some(None) };
+            let sock = stack.sockets.get_mut::<udp::Socket>(handle);
+            while let Ok((data, meta)) = sock.recv() {
+                let IpAddress::Ipv4(v4) = meta.endpoint.addr;
+                if let Some(d) = q.heard(v4.octets(), meta.endpoint.port, data) {
+                    return Some(Some(d));
+                }
+            }
+            None
+        });
+        if let Some(d) = heard {
+            got = d; // the answer, or the socket is gone
+            break;
+        }
+        if crate::arch::sched::current_kill_armed() {
+            break;
+        }
+    }
+    stack_close(s.sid);
+    match got {
+        Some(crate::net_dns::Dns::Resolved(ip)) => Some(ip),
         _ => None, // malformed / no A record / server error — the caller falls back
     }
+}
+
+/// A live lookup's transaction id with bit 16 set (0 = the slot is no lookup).
+static LOOKUP: [AtomicU32; NSOCK] = [const { AtomicU32::new(0) }; NSOCK];
+/// The lowest port a lookup takes: above the fixed ones (SOCK-2's 49200, SNTP's 49250).
+const LOOKUP_PORT0: u32 = 50_000;
+
+/// The local port UDP slot `sid` is bound to.
+fn udp_port(stack: &SmolStack, sid: usize) -> Option<u16> {
+    match stack.reg[sid] {
+        Some((h, _, SockKind::Udp)) => Some(stack.sockets.get::<udp::Socket>(h).endpoint().port).filter(|p| *p != 0),
+        _ => None,
+    }
+}
+
+/// A UDP socket for one lookup, bound to a port no other socket holds, and a transaction id no live lookup has. Both start
+/// from the kernel's random pool (READSIDE13's design; two lookups at once used to share one port and one id, and the first
+/// socket got both answers).
+fn lookup_open() -> Option<(Sock, u16)> {
+    let mut r = [0u8; 4];
+    crate::rand::drbg_fill(&mut r);
+    let (p0, t0) = (u16::from_le_bytes([r[0], r[1]]) as u32, u16::from_le_bytes([r[2], r[3]]));
+    let sid = stack_open(own_row())?;
+    let s = Sock::from(sid);
+    let bound = {
+        let mut g = STACK.lock();
+        let stack = g.as_mut()?;
+        let handle = udp_handle(stack, s)?;
+        let span = 65_536 - LOOKUP_PORT0;
+        // At most NSOCK - 1 others exist, so NSOCK tries find a free one of each.
+        let port = (0..NSOCK as u32).map(|k| (LOOKUP_PORT0 + (p0 + k) % span) as u16).find(|p| (0..NSOCK).all(|i| i == sid || udp_port(stack, i) != Some(*p)));
+        let txid = (0..NSOCK as u16).map(|k| t0.wrapping_add(k)).find(|t| LOOKUP.iter().all(|l| l.load(Ordering::Acquire) != 0x1_0000 | *t as u32));
+        match (port, txid) {
+            (Some(p), Some(t)) if stack.sockets.get_mut::<udp::Socket>(handle).bind(p).is_ok() => {
+                LOOKUP[sid].store(0x1_0000 | t as u32, Ordering::Release);
+                Some(t)
+            }
+            _ => None,
+        }
+    };
+    if bound.is_none() {
+        stack_close(sid);
+    }
+    bound.map(|t| (s, t))
 }
 
 /// True once the SOCK-8 boot DNS witness has run (one-shot).

@@ -345,8 +345,8 @@ pub fn idlenet_selftest() {
     }
     let w = LEDGER.census().since(&boot);
     serial_println!(
-        "[idlenet] window by={} counted_at=sockets(smolnet:connect,sendto,send) uncounted=dhcp-socket,icmp,arp",
-        w.by()
+        "[idlenet] window by={} counted_at=sockets(smolnet:connect,sendto,send) uncounted=dhcp-socket,icmp,arp tx_drop_busy={} tx_drop_full={}",
+        w.by(), crate::net_phy::tx_drops().0, crate::net_phy::tx_drops().1
     );
     serial_println!(
         ":: IDLENET: window_s={} connects={} unattributed={} sends={} -> {} ::",

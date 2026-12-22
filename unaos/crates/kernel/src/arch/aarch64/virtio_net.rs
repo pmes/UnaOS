@@ -626,6 +626,7 @@ static NET6_OPS: crate::net_phy::net6::NicOps = crate::net_phy::net6::NicOps {
     mac: net6_mac,
     link_up: net6_link_up,
     rx_ready: net6_rx_ready,
+    tx_ready: || true, // each post waits for its own completion
     // SUBSYSTEM-named, never board-named (R16): this string reaches shared witness lines.
     name: "virtio-net",
 };

@@ -335,7 +335,11 @@ pub(super) fn keep(bar0: u64, prep: tx::Prep, rxr: rx::Rx, mut seen: rx::Seen, c
 /// on (STATIONTX B843: the status is reaped on a later pass). `true` = posted. No room = refused BEFORE the Link numbers
 /// the frame, so the ring never carries a gap.
 pub(in crate::wifi) fn station_tx(eth: &[u8]) -> bool {
-    let Some(mut g) = STATION.try_lock() else { return false }; // the frame is dropped, as on a busy air; `station_tx_room` was asked first
+    let Some(mut g) = STATION.try_lock() else {
+        #[cfg(feature = "smolnet")]
+        crate::net_phy::tx_drop_busy(); // the frame is dropped; `station_tx_room` was asked first
+        return false;
+    };
     let Some(st) = g.as_mut() else { return false };
     if st.lost.is_some() {
         return false;
@@ -344,6 +348,8 @@ pub(in crate::wifi) fn station_tx(eth: &[u8]) -> bool {
     tx::reap(st.bar0, &mut st.q, now);
     if !st.q.room() {
         st.q.full += 1;
+        #[cfg(feature = "smolnet")]
+        crate::net_phy::tx_drop_full();
         return false;
     }
     match st.link.send(eth) {

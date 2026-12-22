@@ -200,6 +200,26 @@ pub fn tx_emission_counts() -> (u32, u32, u32) {
     )
 }
 
+// NETDEVLOCK (LEDGER SR10339): the frames the stack handed a link and the link dropped, on every link: its lock was held
+// elsewhere that instant, or its TX ring was full. TCP sends such a frame again; a datagram is gone, so the drop is counted.
+static TX_DROP_BUSY: AtomicU32 = AtomicU32::new(0);
+static TX_DROP_FULL: AtomicU32 = AtomicU32::new(0);
+
+/// The link's lock was busy: one frame dropped.
+pub fn tx_drop_busy() {
+    TX_DROP_BUSY.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The link's TX ring was full: one frame dropped.
+pub fn tx_drop_full() {
+    TX_DROP_FULL.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Frames dropped since boot: (busy lock, full ring).
+pub fn tx_drops() -> (u32, u32) {
+    (TX_DROP_BUSY.load(Ordering::Relaxed), TX_DROP_FULL.load(Ordering::Relaxed))
+}
+
 impl<N: RawNic, O: RxObserver> Device for SmoltcpPhy<N, O> {
     type RxToken<'a>
         = PhyRxToken<'a>
@@ -876,6 +896,8 @@ pub mod net6 {
         /// ARMNET (B346): a received frame is waiting (virtio: used-ring index moved; rtl8168: the descriptor at
         /// `rx_cur` has OWN clear). A pure read with no side effects: the poll gate's RX half.
         pub rx_ready: fn() -> bool,
+        /// Room for one more frame now ([`RawNic::tx_ready`]): `false` = smoltcp keeps the packet for a later poll.
+        pub tx_ready: fn() -> bool,
         /// A SUBSYSTEM name for the wire (`"virtio-net"`, `"rtl8168"`) — never a board name (R16).
         pub name: &'static str,
     }
@@ -923,6 +945,9 @@ pub mod net6 {
             if let Some(n) = nic() {
                 (n.tx)(frame)
             }
+        }
+        fn tx_ready() -> bool {
+            nic().is_none_or(|n| (n.tx_ready)())
         }
         fn mac() -> Option<[u8; 6]> {
             (nic()?.mac)()
@@ -974,8 +999,6 @@ pub mod net6 {
     /// Nothing scheduled (`poll_delay` = None): look again once a second. Never closer than 1 ms.
     const IDLE_POLL_MS: i64 = 1_000;
     const MIN_POLL_MS: i64 = 1;
-    /// DNS transaction-id sequence (the id was the poll clock's low half).
-    static DNS_SEQ: AtomicU32 = AtomicU32::new(0);
     /// Next ephemeral source port for an active open.
     static EPHEMERAL: AtomicU32 = AtomicU32::new(49152);
 
@@ -1785,12 +1808,12 @@ pub mod net6 {
     /// The lookup itself: all I/O, no printing. Returns the verdict the one emission point renders.
     fn dns_lookup(host: &str, server: Option<[u8; 4]>) -> DnsVerdict {
         let Some(server) = server else { return DnsVerdict::NoResolver };
-        let mut qbuf = [0u8; 320];
-        // The transaction id is the poll clock's low half: two lookups in one boot never collide, and
-        // `parse_a` REJECTS a datagram whose id does not match, so a late reply to a previous query
-        // can never be read as the answer to this one.
-        let txid = ((now_ms() as u32).wrapping_add(DNS_SEQ.fetch_add(0x9e37, Ordering::Relaxed)) as u16) ^ 0x4e36;
-        let Some(qlen) = crate::net_dns::build_query(&mut qbuf, txid, host) else {
+        // DNSPORTPAIR: the port and the transaction id are this lookup's own, from the random pool (x86's `lookup_open`), and
+        // only the server's datagram that echoes the id and the question is taken: a late or foreign one is dropped.
+        let mut r = [0u8; 4];
+        crate::rand::drbg_fill(&mut r);
+        let (p0, txid) = (u16::from_le_bytes([r[0], r[1]]), u16::from_le_bytes([r[2], r[3]]));
+        let Some(q) = crate::net_dns::Lookup::new(host, server, txid) else {
             return DnsVerdict::BadName;
         };
         // A kernel-side lookup borrows a ring-3 socket slot for the duration and gives it straight
@@ -1801,27 +1824,76 @@ pub mod net6 {
         // SPLIT, deliberately: `bind` and `sendto` fail for different reasons (no free ephemeral port
         // vs. the stack refusing the datagram) and the old single "SEND FAILED (socket unusable)"
         // could not say which. A witness that cannot name the step it failed at costs a whole boot.
-        let bound = bind(sid, next_ephemeral()).is_ok();
-        let sent = bound && sendto(sid, server, crate::net_dns::DNS_PORT, &qbuf[..qlen]).is_ok();
-        let mut rbuf = [0u8; 512];
+        let s = Sock::from(sid);
+        let bound = lookup_bind(s, p0).is_ok();
+        let mut sent = false;
         let v = if !bound {
             DnsVerdict::BindFailed
-        } else if !sent {
-            DnsVerdict::SendFailed
         } else {
-            match recvfrom(sid, &mut rbuf) {
-                Some((_src, _sport, n)) => match crate::net_dns::parse_a(&rbuf[..n], txid) {
-                    crate::net_dns::Dns::Resolved(a) => DnsVerdict::Resolved(a),
-                    crate::net_dns::Dns::ServerErr(rc) => DnsVerdict::ServerErr(rc),
-                    crate::net_dns::Dns::NoAnswer => DnsVerdict::NoRecord,
-                    crate::net_dns::Dns::Malformed => DnsVerdict::Malformed,
-                },
+            // Asked, and once more after `RESEND_MS` without an answer: the first datagram may have been dropped.
+            let mut got = None;
+            for _ in 0..2 {
+                sent |= sendto(s, server, crate::net_dns::DNS_PORT, q.query()).is_ok();
+                if !sent {
+                    break;
+                }
+                let heard = pump_until(crate::net_dns::RESEND_MS, |stack| {
+                    let Some(handle) = row(stack, s, Kind::Udp) else { return Some(None) };
+                    let sock = stack.sockets.get_mut::<udp::Socket>(handle);
+                    while let Ok((data, meta)) = sock.recv() {
+                        let IpAddress::Ipv4(v4) = meta.endpoint.addr;
+                        if let Some(d) = q.heard(v4.octets(), meta.endpoint.port, data) {
+                            return Some(Some(d));
+                        }
+                    }
+                    None
+                });
+                if let Some(d) = heard {
+                    got = d; // the answer, or the socket is gone
+                    break;
+                }
+            }
+            match got {
+                Some(crate::net_dns::Dns::Resolved(a)) => DnsVerdict::Resolved(a),
+                Some(crate::net_dns::Dns::ServerErr(rc)) => DnsVerdict::ServerErr(rc),
+                Some(crate::net_dns::Dns::NoAnswer) => DnsVerdict::NoRecord,
+                Some(crate::net_dns::Dns::Malformed) => DnsVerdict::Malformed,
+                None if !sent => DnsVerdict::SendFailed,
                 None => DnsVerdict::NoAnswer,
             }
         };
         // The slot goes back on EVERY arm above, including the two that never used it.
         close(sid);
         v
+    }
+
+    /// The slots that are live lookups, one bit each: no other socket may bind their ports.
+    static LOOKUPS: AtomicU32 = AtomicU32::new(0);
+    /// The lowest port a lookup takes: above the fixed ones (the NET6 fixture's 49252, genet's 49523).
+    const LOOKUP_PORT0: u32 = 50_000;
+
+    /// The local port UDP slot `sid` is bound to.
+    fn udp_port(stack: &Stack, sid: usize) -> Option<u16> {
+        match stack.reg[sid] {
+            Some((h, _, Kind::Udp)) => Some(stack.sockets.get::<udp::Socket>(h).endpoint().port).filter(|p| *p != 0),
+            _ => None,
+        }
+    }
+
+    /// Bind a lookup's socket to a port no other socket holds, the search starting at the random `p0`.
+    fn lookup_bind(s: Sock, p0: u16) -> Result<(), ()> {
+        let mut g = STACK.lock();
+        let stack = g.as_mut().ok_or(())?;
+        let handle = row(stack, s, Kind::Udp).ok_or(())?;
+        let span = 65_536 - LOOKUP_PORT0;
+        // At most NSOCK - 1 others exist, so NSOCK tries find a free one.
+        let port = (0..NSOCK as u32)
+            .map(|k| (LOOKUP_PORT0 + (p0 as u32 + k) % span) as u16)
+            .find(|p| (0..NSOCK).all(|i| i == s.sid || udp_port(stack, i) != Some(*p)))
+            .ok_or(())?;
+        stack.sockets.get_mut::<udp::Socket>(handle).bind(port).map_err(|_| ())?;
+        LOOKUPS.fetch_or(1 << s.sid, Ordering::AcqRel);
+        Ok(())
     }
 
     // ── The socket registry: what the EL0 syscall family drives ───────────────────────────────────
@@ -1910,6 +1982,7 @@ pub mod net6 {
             stack.reg[sid] = None;
             stack.listen_port[sid] = 0;
             SOCK_GEN[sid].fetch_add(1, Ordering::AcqRel);
+            LOOKUPS.fetch_and(!(1 << sid), Ordering::AcqRel);
         }
     }
 
@@ -1933,7 +2006,7 @@ pub mod net6 {
         }
     }
 
-    /// Bind UDP socket `sid` to a local port.
+    /// Bind UDP socket `sid` to a local port. Refused: the port of a live lookup, whose answers it would take.
     pub fn bind(sock: impl Into<Sock>, port: u16) -> Result<(), ()> {
         let s: Sock = sock.into();
         if port == 0 {
@@ -1942,6 +2015,10 @@ pub mod net6 {
         let mut g = STACK.lock();
         let stack = g.as_mut().ok_or(())?;
         let handle = row(stack, s, Kind::Udp).ok_or(())?;
+        let live = LOOKUPS.load(Ordering::Acquire);
+        if (0..NSOCK).any(|i| i != s.sid && live & (1 << i) != 0 && udp_port(stack, i) == Some(port)) {
+            return Err(());
+        }
         stack.sockets.get_mut::<udp::Socket>(handle).bind(port).map_err(|_| ())
     }
 
@@ -2342,8 +2419,8 @@ pub mod net6 {
         }
         let (tx, arp, dhcp) = super::tx_emission_counts();
         serial_println!(
-            "{} polls={} tx={} rx={} arp_reply={} dhcp={} nic={} ::",
-            P6, polls(), tx, RX_FRAMES.load(Ordering::Relaxed), arp, dhcp, nic_name()
+            "{} polls={} tx={} rx={} arp_reply={} dhcp={} nic={} tx_drop_busy={} tx_drop_full={} ::",
+            P6, polls(), tx, RX_FRAMES.load(Ordering::Relaxed), arp, dhcp, nic_name(), super::tx_drops().0, super::tx_drops().1
         );
     }
 

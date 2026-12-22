@@ -961,6 +961,7 @@ static NET6_OPS: crate::net_phy::net6::NicOps = crate::net_phy::net6::NicOps {
     mac: net6_mac,
     link_up: is_up,
     rx_ready: net6_rx_ready,
+    tx_ready: tx_room,
     name: "usbnet-ecm",
 };
 
