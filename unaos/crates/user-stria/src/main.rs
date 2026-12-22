@@ -17,8 +17,8 @@
 // THE LOOP (one thread; mirrors handlers/stria/src/media.rs's `Player::tick` and the kernel's vplay.rs job/consumer
 // split, folded into one pass): drain the input ring and the mailbox; advance the CLOCK; feed the sound
 // (SYS_AUDIO_WRITE until -EAGAIN, the unaccepted tail kept); decode video packets until one picture is converted and
-// waiting (at most PACKETS_PER_TICK per pass); present it once the clock reaches its time (SYS_WIN_PRESENT); sleep
-// until the next picture is due (at most 10 ms).
+// waiting (for at most about one picture's time per pass, so the sound is fed between slow packets); present it once the
+// clock reaches its time (SYS_WIN_PRESENT); sleep until the next picture is due (at most 10 ms; 1 ms while behind).
 //
 // THE CLOCK. Master = the sound (handlers/stria media.rs:18 "master clock = audio when an audio track decodes and an
 // output exists, else wall"): `base_ms + SYS_AUDIO_POS(PLAYED) * 1000 / rate` — frames the HDA ring has PLAYED, capped
@@ -29,7 +29,9 @@
 //
 // DROPS. A picture is converted only while it can still be shown: once the clock has passed its slot
 // (pts + frame_ms <= clock) it is decoded (references) and counted dropped, never drawn — the kernel Player's rule
-// (vplay.rs `present`: the newest due frame wins, the older ones are drops).
+// (vplay.rs `present`: the newest due frame wins, the older ones are drops). The clock is read again before every packet,
+// and at least one picture in STALE_MS of film is drawn even when it is late: a decoder at about real time, judged
+// against the clock its pass began with, dropped everything (x86 runs 17 to 19: 2 to 5 pictures of 82).
 //
 // TRANSPORT (bar.rs). Under the picture: play/pause, the time, the track (a click seeks there), the speaker (mute) and
 // five volume steps. Keys: Space plays/pauses, Left/Right seek 5 s, Up/Down step the volume, `m` mutes, Esc quits.
@@ -99,8 +101,9 @@ pub const VID_H: usize = (MAX_H - BAR_H) as usize;
 pub const FILE_CAP: usize = 24 << 20;
 /// How long the picture holds for the sound's stream to run.
 const AUDIO_WAIT_MS: u64 = 2_000;
-/// Work bounds per pass (the window stays live while a slow decoder catches up).
-const PACKETS_PER_TICK: usize = 8;
+/// The most film time that passes without a picture drawn, however late.
+const STALE_MS: u64 = 250;
+/// The sound decoded per pass (the window stays live while a slow decoder catches up).
 const BLOCKS_PER_TICK: usize = 6;
 /// THE FILM'S FLOOR (review of ed8ec9601, B1): what a play must reach to end PASS. The longest film time between two
 /// shown pictures, the sound's underruns (10 ms each), and one picture shown of every FLOOR_RATIO decoded.
@@ -666,67 +669,81 @@ impl Session {
         }
     }
 
-    /// Decode until one picture is converted and waiting, at most PACKETS_PER_TICK packets.
+    /// Decode until one picture is converted and waiting, or about one picture's time has gone: the clock read again
+    /// after every packet, so each picture is judged against the time it is ready at.
     fn pull_video(&mut self) {
-        let (Some(d), Some(vdec), Some(vt)) = (self.demux.as_mut(), self.vdec.as_mut(), self.vid.as_ref()) else { return };
+        let t0 = now_ms();
+        while self.next.is_none() && self.pull_packet() {
+            let now = now_ms();
+            self.clock(now);
+            if now.saturating_sub(t0) >= self.frame_ms {
+                break;
+            }
+        }
+    }
+
+    /// One packet decoded (`false`: none left, or no pictures).
+    fn pull_packet(&mut self) -> bool {
+        let (Some(d), Some(vdec), Some(vt)) = (self.demux.as_mut(), self.vdec.as_mut(), self.vid.as_ref()) else { return false };
+        if self.v_eos && !vdec.pending() {
+            return false;
+        }
         let z = vt.to_ns(self.vpts0);
         let to_ms = move |ns: i64| (ns - z).max(0) as u64 / 1_000_000;
         let (skip, fms, media) = (self.skip_until, self.frame_ms, self.media_ms);
-        let want = move |pts: u64| pts >= skip && pts + fms > media;
-        let mut n = 0usize;
-        while self.next.is_none() && n < PACKETS_PER_TICK && !(self.v_eos && !vdec.pending()) {
-            n += 1;
-            let pkt = loop {
-                match d.try_next_packet() {
-                    Ok(Some(p)) if p.track == vt.id => break Some(p),
-                    Ok(Some(_)) => continue,
-                    Ok(None) => break None,
-                    Err(e) => {
-                        // the pictures stop here and the end line says so: never a shorter film that passes
-                        if !self.cut {
-                            Line::new(b":: STRIA: packet error ").put(ui::fit(&alloc::format!("{}", e), 120).as_bytes()).put(b" ::").wire();
-                        }
-                        self.cut = true;
-                        break None;
-                    }
-                }
-            };
-            let (data, pts_ns): (&[u8], i64) = match &pkt {
-                Some(p) if vt.frame_prefix.is_empty() => (p.data.as_slice(), vt.to_ns(p.pts)),
-                Some(p) => {
-                    self.prefixed.clear();
-                    self.prefixed.extend_from_slice(&vt.frame_prefix);
-                    self.prefixed.extend_from_slice(&p.data);
-                    (self.prefixed.as_slice(), vt.to_ns(p.pts))
-                }
-                None => {
-                    self.v_eos = true;
-                    (&[] as &[u8], 0)
-                }
-            };
-            let pts_ms = to_ms(pts_ns);
-            match vdec.decode(data, pts_ms, pts_ns, &to_ms, &want, &mut self.pend, VID_W, VID_H) {
-                Ok(Out::Shown(t)) => {
-                    self.decoded += 1;
-                    self.seen_ms = self.seen_ms.max(t);
-                    self.next = Some(t);
-                }
-                Ok(Out::Dropped(t)) => {
-                    self.decoded += 1;
-                    if t >= skip {
-                        self.seen_ms = self.seen_ms.max(t);
-                        self.dropped += 1;
-                    }
-                }
-                Ok(Out::None) => {}
+        let stale = self.last_shown.map_or(0, |t| t + STALE_MS); // none shown yet: the first is drawn, however late
+        let want = move |pts: u64| pts >= skip && (pts + fms > media || pts >= stale);
+        let pkt = loop {
+            match d.try_next_packet() {
+                Ok(Some(p)) if p.track == vt.id => break Some(p),
+                Ok(Some(_)) => continue,
+                Ok(None) => break None,
                 Err(e) => {
-                    self.errs += 1;
-                    if self.errs <= 3 {
-                        Line::new(b":: STRIA: decode error pts_ms=").dec(pts_ms as i64).put(b" ").put(ui::fit(&e, 80).as_bytes()).put(b" ::").wire();
+                    // the pictures stop here and the end line says so: never a shorter film that passes
+                    if !self.cut {
+                        Line::new(b":: STRIA: packet error ").put(ui::fit(&alloc::format!("{}", e), 120).as_bytes()).put(b" ::").wire();
                     }
+                    self.cut = true;
+                    break None;
+                }
+            }
+        };
+        let (data, pts_ns): (&[u8], i64) = match &pkt {
+            Some(p) if vt.frame_prefix.is_empty() => (p.data.as_slice(), vt.to_ns(p.pts)),
+            Some(p) => {
+                self.prefixed.clear();
+                self.prefixed.extend_from_slice(&vt.frame_prefix);
+                self.prefixed.extend_from_slice(&p.data);
+                (self.prefixed.as_slice(), vt.to_ns(p.pts))
+            }
+            None => {
+                self.v_eos = true;
+                (&[] as &[u8], 0)
+            }
+        };
+        let pts_ms = to_ms(pts_ns);
+        match vdec.decode(data, pts_ms, pts_ns, &to_ms, &want, &mut self.pend, VID_W, VID_H) {
+            Ok(Out::Shown(t)) => {
+                self.decoded += 1;
+                self.seen_ms = self.seen_ms.max(t);
+                self.next = Some(t);
+            }
+            Ok(Out::Dropped(t)) => {
+                self.decoded += 1;
+                if t >= skip {
+                    self.seen_ms = self.seen_ms.max(t);
+                    self.dropped += 1;
+                }
+            }
+            Ok(Out::None) => {}
+            Err(e) => {
+                self.errs += 1;
+                if self.errs <= 3 {
+                    Line::new(b":: STRIA: decode error pts_ms=").dec(pts_ms as i64).put(b" ").put(ui::fit(&e, 80).as_bytes()).put(b" ::").wire();
                 }
             }
         }
+        true
     }
 
     /// Show the waiting picture if its time has come: into the back buffer's video rect. `true` = shown.
@@ -1169,6 +1186,7 @@ pub extern "C" fn _start() -> ! {
         }
         let wait = match s.next {
             Some(n) if s.playing => n.saturating_sub(s.media_ms).clamp(1, 10),
+            None if s.playing && s.has_video() && !s.v_eos => 1, // behind: the time goes to the decoder
             _ => 10,
         };
         sleep_ms(wait);
