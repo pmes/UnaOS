@@ -98,8 +98,13 @@ pub fn step_window(which: usize, d: i64) {
 
 /// With no program to ask, the alert sound follows what is stored.
 pub fn stored_sound() -> bool {
-    use crate::prefs_client::sys_flag;
-    sys_flag(KEY_DND) != Some(true) && sys_flag(&pn::key_of("system", 2)) != Some(false)
+    let mut r = Rules::default();
+    for key in [KEY_DND, KEY_DND_FROM, KEY_DND_UNTIL, &pn::key_of("system", 2)] {
+        if let Some(v) = crate::prefs_client::sys_get(key) {
+            r.choose(key, v);
+        }
+    }
+    !r.quiet(super::postbox::local_min()) && r.of(b"system").sound
 }
 
 /// Failed store writes said so far (a fixture).

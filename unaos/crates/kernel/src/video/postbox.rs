@@ -703,6 +703,11 @@ fn panel() -> Option<(usize, usize)> {
 // The program sets its text from the line (`lay::text_px_x100`): the cell that arithmetic counts in is the kernel's font's.
 const _: () = assert!(super::font::CELL_H == notice_core::lay::CELL_H);
 
+/// The minute of the local day; `u32::MAX` = no clock is set.
+pub fn local_min() -> u32 {
+    crate::clock::try_unix_now().map_or(u32::MAX, |u| (crate::clock::locale::current().local(u).0 / 60 % 1440) as u32)
+}
+
 /// `DISPLAY_GET`: the panel, the scale, the look, the text line, and where the kernel's bar, taskbar and calendar stand.
 pub fn display() -> wire::Display {
     use super::{metrics, softy, text, theme, wm};
@@ -715,7 +720,7 @@ pub fn display() -> wire::Display {
         (ph, u32::MAX)
     };
     let locale = crate::clock::locale::current();
-    let local_min = crate::clock::try_unix_now().map_or(u32::MAX, |u| (locale.local(u).0 / 60 % 1440) as u32);
+    let local_min = local_min();
     let bit = |on: bool, b: u32| if on { b } else { 0 };
     let look = bit(theme::is_dark(), wire::LOOK_DARK) | bit(theme::contrast(), wire::LOOK_CONTRAST) | bit(super::look::is_softy(), wire::LOOK_SOFTY)
         | bit(locale.h24(), wire::LOOK_H24) | (theme::accent_index() as u32) << 8 | (theme::highlight_index() as u32) << 16;
