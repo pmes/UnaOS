@@ -309,13 +309,15 @@ pub fn rm_to_trash(console: &mut crate::console::Console, verb: &str, paths: &[S
 /// ([`crate::fs::fixture::Fx`]); a taken name SKIPs. The person's Trash is never emptied: the two files go into it and
 /// come back out by the names the Trash gave them (items already there before the fixture are never looked at), and
 /// "nothing left" means none of the fixture's own items is left.
-fn rm_selftest() {
+fn rm_selftest(plant: Plant) {
     let t = mt();
     let base = home_base();
     let mut fx = match crate::fs::fixture::Fx::open(&t, &base, "RMFX") {
         Ok(f) => f,
         Err(why) => {
-            serial_println!(":: TRASH: quarry=0 midden=0 listed=0 restored=0 paths=- now_flag=- -> SKIP reason={} ::", why);
+            let (planted, item) = plant_end(&t, &base, plant); // laid before the TRASH legs: read back here too
+            let word = if planted == "LOST" || item == "LOST" { "FAIL" } else { "SKIP" };
+            serial_println!(":: TRASH: quarry=0 midden=0 listed=0 restored=0 paths=- now_flag=- -> {} reason={} :: planted={} trash_item={} ::", word, why, planted, item);
             return;
         }
     };
@@ -325,7 +327,6 @@ fn rm_selftest() {
     for p in [&q, &m, &now] {
         let _ = fx.file_at(&t, p, p.as_bytes());
     }
-    let plant = plant_begin(&t, &base); // FIXTURESAFE: before the snapshot, so its Trash item counts as the person's
     let before: Vec<String> = entries().into_iter().map(|e| e.name).collect();
     let mut c = crate::console::Console::new();
     let quarry = trash(&q).is_ok() as u32; // Quarry's Delete: `ops::do_trash` -> `fs::trash::trash(&path)`
@@ -345,9 +346,11 @@ fn rm_selftest() {
     let _ = fx.close(&t);
     let (planted, item) = plant_end(&t, &base, plant);
     let pass = quarry == 1 && midden == 1 && in_list == 2 && restored == 2 && paths_ok && destroyed && planted != "LOST" && item != "LOST";
+    // a plant that could not be laid tested nothing about the person's files: never a PASS
+    let word = if !pass { "FAIL" } else if planted == "unlaid" || item == "unlaid" { "SKIP reason=plant-not-laid" } else { "PASS" };
     serial_println!(
         ":: TRASH: quarry={} midden={} listed={} restored={} paths={} now_flag={} -> {} :: planted={} trash_item={} ::",
-        quarry, midden, in_list, restored, if paths_ok { "ok" } else { "moved" }, if destroyed { "destroyed" } else { "kept" }, if pass { "PASS" } else { "FAIL" }, planted, item
+        quarry, midden, in_list, restored, if paths_ok { "ok" } else { "moved" }, if destroyed { "destroyed" } else { "kept" }, word, planted, item
     );
 }
 
@@ -372,12 +375,15 @@ pub fn selftest() {
         serial_println!(":: TRASH: base={} reason=no-home -> SKIP ::", base);
         return;
     }
+    // FIXTURESAFE (SR10275): the person's stand-ins, laid before the FIRST leg of any kind and read back after the last
+    // (`rm_selftest`), so an empty() of the session home's Trash anywhere below reads `trash_item=LOST` -> FAIL.
+    let plant = plant_begin(&t, &base);
     crate::fs::unafstime::selftest(&base);
     let mut fx = match crate::fs::fixture::Fx::open(&t, &base, "TRASHFX") {
         Ok(f) => f,
         Err(why) => {
             serial_println!(":: TRASH: base={} -> SKIP reason={} ::", base, why);
-            rm_selftest();
+            rm_selftest(plant);
             return;
         }
     };
@@ -466,7 +472,7 @@ pub fn selftest() {
         ":: TRASH: store={} trashed={} restored={} emptied={} query_ok={} -> {} ::",
         s.name(), trashed, restored, emptied, query_ok, if pass { "PASS" } else { "FAIL" }
     );
-    rm_selftest(); // TRASHRM (B692): Quarry's and Midden's deletes in one listing, both restored, `rm -P` destroys
+    rm_selftest(plant); // TRASHRM (B692): Quarry's and Midden's deletes in one listing, both restored, `rm -P` destroys
 }
 
 // ── HIDSTALL (rmbp-ledger B485): the Trash's change generation ───────────────────────────────────────────────────────
@@ -565,8 +571,9 @@ pub fn purge_counted(names: &[String]) -> Result<(usize, u64, u64), String> {
 
 // ── FIXTURESAFE (LEDGER SR10275) — TRASHRM's planted-file leg — TAIL-APPENDED ────────────────────────────────────────
 // The old fixture unlinked `<home>/QRMFX.TXT` and emptied the person's Trash before it ran. This leg stands in for the
-// person: a file at that old fixed name and an item already in the Trash, both laid before the fixture's legs and read
-// back after them. `planted=` / `trash_item=`: `kept`, `LOST` (the verdict is then FAIL) or `unlaid` (could not be laid).
+// person: a file at that old fixed name and an item already in the Trash, both laid before the first TRASH leg and read back
+// after the last TRASHRM leg. `planted=` / `trash_item=`: `kept`, `LOST` (the verdict is then FAIL) or `unlaid` (could not
+// be laid: the verdict is a SKIP). The other Trash fixtures (TRASHTOAST, UNDOMOVE) run outside its span.
 // Everything it lays is its own (an exclusive create); a QRMFX.TXT the person has is not touched, and is itself the plant.
 
 const PLANT_LEAF: &str = "QRMFX.TXT";
@@ -581,16 +588,16 @@ struct Plant {
 fn plant_begin(t: &MountTable, base: &str) -> Plant {
     let mut fx = crate::fs::fixture::Fx::names_in(base, KERNEL_PRINCIPAL);
     let path = fx.at(PLANT_LEAF);
-    if t.stat(&path).is_err() {
+    if !crate::fs::fixture::taken(t, &path) {
         let _ = fx.file_at(t, &path, PLANT_BODY);
     }
     let body = t.read(&path, 0, 4096).ok();
     let item = crate::fs::fixture::Fx::open(t, base, "RMPLANT").ok().and_then(|mut f| {
         let p = f.at("KEEP.TXT");
-        let laid = f.file_at(t, &p, PLANT_BODY) && trash(&p).is_ok();
-        match entries().into_iter().find(|e| e.orig == p) {
-            Some(e) if laid => Some((f, e.name, p)),
-            _ => {
+        let laid = if f.file_at(t, &p, PLANT_BODY) { trash(&p).ok() } else { None }; // the name THIS trash gave it
+        match laid {
+            Some(name) => Some((f, name, p)),
+            None => {
                 let _ = f.close(t);
                 None
             }
