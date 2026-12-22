@@ -187,7 +187,7 @@ pub(crate) fn read_got(p: &str) -> Result<Option<Vec<u8>>, crate::fs::vfs::VfsEr
     let mt = store_mt();
     match mt.stat(p) {
         Ok(_) => {}
-        Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume) => return Ok(None), // no file, or no volume claims the path yet (the store read before the root binds, as before)
+        Err(crate::fs::vfs::VfsError::NoSuchPath) => return Ok(None), // READSIDE9 (SR10256): `NoSuchVolume` is a refusal, not absence (BLKBUSY's stricter side): the volume that holds the file is not there yet, so nothing about the file is known and no save may follow
         Err(e) => return Err(e),
     }
     if machine_refused(&mt, p)? { return Ok(None); } // MACHINESTOREPLANT (rmbp-ledger B1156): a machine-store file whose nearest owner row is not ROOTACL's `system` is read as absent (file tail)
@@ -305,7 +305,7 @@ fn parse_said(p: &str, text: &[u8]) -> Result<PrefTree, prefs_core::ParseError> 
 fn domains_on_volume() -> Result<Vec<String>, crate::fs::vfs::VfsError> {
     let mut v: Vec<String> = Vec::new();
     match store_mt().read_dir(&path()) {
-        Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume) => {} // no settings folder yet, or no volume claims it yet
+        Err(crate::fs::vfs::VfsError::NoSuchPath) => {} // no settings folder yet (no volume yet is a refusal, as in `read_got`)
         Err(e) => return Err(e), // BUSYKERNEL (SR10235): unreadable is not "no domains"
         Ok(ents) => for e in ents {
             if !matches!(e.kind, crate::fs::vfs::NodeKind::File) {

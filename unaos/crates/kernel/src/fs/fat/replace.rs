@@ -2755,13 +2755,15 @@ pub mod blkbusy_fixture {
                         Err(err) => crate::fs::attrsys::errno_of(&err),
                     };
                     strict = match crate::prefs::read_got(&crate::prefs::domain_path("general")) {
+                        Err(e) if crate::fs::vfs::is_busy(&e) => "busy",
+                        Err(crate::fs::vfs::VfsError::NoSuchVolume) => "novolume", // a lane with no root: refused all the same, but NOT by the busy device
                         Err(_) => "err",
                         Ok(None) => "absent",
                         Ok(Some(_)) => "read",
                     };
                 });
             });
-            let ok = taken && e == una_abi::EAGAIN && strict == "err" && run_r == "busy" && run_w == "busy" && file_now().as_deref() == Some(&old[..]);
+            let ok = taken && e == una_abi::EAGAIN && (strict == "busy" || strict == "novolume") && run_r == "busy" && run_w == "busy" && file_now().as_deref() == Some(&old[..]);
             fail |= !ok;
             alloc::format!("{}(errno={} prefs={} run_read={} run_write={} loan={})", if ok { "ok" } else { "FAIL" }, e, strict, run_r, run_w, taken)
         };
