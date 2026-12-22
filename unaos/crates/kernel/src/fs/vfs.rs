@@ -1228,6 +1228,12 @@ fn fat_err(e: crate::fs::fat::FatError) -> VfsError {
     }
 }
 
+/// SR10299: the owner row of a FAT file could not be read or written: the errno the row store answered.
+#[cfg(target_arch = "aarch64")]
+fn row_err(rc: i64) -> VfsError {
+    if rc == una_abi::EAGAIN { VfsError::Backend(BUSY) } else { VfsError::Backend("owner-row") }
+}
+
 /// VFS-2: map a FAT *create*-path error. `Unsupported` here means the name is
 /// not a representable 8.3 short name — VFAT LFN write is out of scope this arc
 /// (documented bound), so it surfaces as [`VfsError::Unsupported`] rather than
@@ -1508,12 +1514,13 @@ impl VfsBackend for FatBackend {
             return Ok(()); // no-op
         }
         if size == 0 {
-            // Truncate-to-zero = free the chain + a fresh 0-length entry (the
-            // only shrink fat.rs's PUBLIC surface expresses; there is no in-place
-            // shrink primitive). delete_located marks the slot 0xE5 FIRST, THEN
-            // frees the chain (crash-safe), then a fresh entry reclaims the name.
-            fs.delete_located(dir_lba, dir_off, de.first_cluster()).map_err(fat_err)?;
-            fs.create_in_dir(parent, &leaf, 0x20).map_err(fat_create_err)?;
+            // In place (SR10299): the name, the owned mark and the slot its owner row is keyed by all stay. The row stops
+            // naming the old first cluster BEFORE the file does; refused, nothing changed.
+            #[cfg(target_arch = "aarch64")]
+            if self.source == crate::fs::fat::BlockSource::Default {
+                crate::arch::syscall::owned_emptied(&fs, dir_lba, dir_off).map_err(row_err)?;
+            }
+            fs.empty_located(dir_lba, dir_off, de.first_cluster()).map_err(fat_err)?;
             return Ok(());
         }
         if size > cur {
@@ -1569,12 +1576,26 @@ impl VfsBackend for FatBackend {
         }
         // Same parent -> rename in place (files AND dirs); across parents -> move (the seam refuses
         // a DIRECTORY source with IsDirectory, because its `..` would need rewriting).
-        let r = if sparent == dparent {
-            fs.rename_entry(sparent, &sleaf, &dleaf)
-        } else {
-            fs.move_entry(sparent, &sleaf, dparent, &dleaf)
+        let go = || {
+            if sparent == dparent {
+                fs.rename_entry(sparent, &sleaf, &dleaf)
+            } else {
+                fs.move_entry(sparent, &sleaf, dparent, &dleaf)
+            }
         };
-        r.map(|_| ()).map_err(fat_create_err)
+        // SR10299: whoever moves a slot moves its owner row with it, or refuses.
+        #[cfg(target_arch = "aarch64")]
+        if self.source == crate::fs::fat::BlockSource::Default {
+            let (de, lba, off) = fs.locate_in_dir(sparent, &sleaf).map_err(fat_err)?;
+            if !de.is_dir {
+                let to = self.on_volume(to_rel);
+                return match crate::arch::syscall::owned_rename(&fs, (lba, off), to.trim_start_matches('/'), go) {
+                    Ok(r) => r.map(|_| ()).map_err(fat_create_err),
+                    Err(rc) => Err(row_err(rc)),
+                };
+            }
+        }
+        go().map(|_| ()).map_err(fat_create_err)
     }
 
     fn volume_bytes(&self) -> Option<u64> {

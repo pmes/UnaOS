@@ -28233,10 +28233,7 @@ fn settle_owed_row(fs: &crate::fs::fat::FatFs, name: &str, fc: u32, dir_lba: u64
         rc = acl_rc(&native_persist_grants_r(dir_lba, dir_off as u32));
     }
     if rc == 0 {
-        let _irq = IrqGuard::mask_save();
-        if let Some(e) = OWED_ROWS.lock().iter_mut().find(|e| **e == (dir_lba, dir_off as u32)) {
-            *e = (0, 0);
-        }
+        owed_done(dir_lba, dir_off as u32);
     }
     serial_println!("[acl] open file={} rc={}: its missing owner row {}", name, rc, if rc == 0 { "is stored" } else { "is still owed" });
 }
@@ -28495,4 +28492,90 @@ pub fn owner_verb(path: &str, to: Option<&str>) -> alloc::string::String {
         return format!("{}: owned by {} until this machine restarts; the disk is busy. Run the command again to keep it", path, to);
     }
     format!("{}: owned by {}", path, to)
+}
+
+// ── SR10299: the owner row goes where its file goes. Kernel-side FAT roads (the path table: shell, file browser, Trash). ──
+
+/// Run `go`, a rename or a move of the FAT file at `from`, and carry its owner row to the slot and the name it gets. `to` is the
+/// new name on the volume, with its directories: the boot's rebuild finds rows by name in the root only, and a row whose name
+/// has a `/` is never taken for a root file. `Err` = the row could not be read, or a program has the file open and its handle
+/// names the slot: nothing changed. If the row cannot be stored at its new place after the rename, it is owed: it stays in RAM, the
+/// owner's next open stores it, and the mark keeps the file closed to others after a restart.
+pub fn owned_rename<T>(
+    fs: &crate::fs::fat::FatFs,
+    from: (u64, usize),
+    to: &str,
+    go: impl FnOnce() -> Result<(T, u64, usize), crate::fs::fat::FatError>,
+) -> Result<Result<(T, u64, usize), crate::fs::fat::FatError>, i64> {
+    let marked = fs.owned_mark(from.0, from.1).map_err(|e| if matches!(e, crate::fs::fat::FatError::Busy) { EAGAIN } else { EIO })?;
+    let row = if marked { stored_row(from.0, from.1 as u32)? } else { None };
+    let ns = ns_lock();
+    let ram = owned_snapshot_row(from.0, from.1 as u32).is_some();
+    if !marked && !ram {
+        drop(ns);
+        return Ok(go());
+    }
+    if openfile_is_open(from.0, from.1 as u32) {
+        return Err(EAGAIN);
+    }
+    let done = go();
+    let Ok((_, lba, off)) = &done else { return Ok(done) };
+    let (lba, off) = (*lba, *off);
+    let moved = (lba, off) != from;
+    if moved {
+        owned_clear(lba, off as u32); // whatever a former file of this slot left
+        owned_rekey(from.0, from.1 as u32, lba, off as u32);
+    }
+    if let (Some(r), false) = (&row, ram) {
+        let _ = install_native_row(r, lba, off as u32, false);
+    }
+    if marked {
+        owe_row(lba, off as u32);
+    }
+    drop(ns);
+    if let Some(r) = row {
+        let rc = acl_rc(&crate::fs::unafs::with_unafs(|u| {
+            let g: alloc::vec::Vec<(&[u8], &[u8])> = r.grants.iter().map(|(k, v)| (k.as_slice(), v.as_slice())).collect();
+            crate::fs::unafs::native_acl_write_on(u, lba, off as u32, to, r.first_cluster, &r.owner, &g)
+        }));
+        if rc == 0 {
+            owed_done(lba, off as u32);
+            owned_stored(lba, off as u32);
+        }
+        // The old slot's row goes last, and only if the slot is another one now.
+        let old = if moved { acl_rc(&crate::fs::unafs::native_acl_clear_r(from.0, from.1 as u32)) } else { 0 };
+        if rc != 0 || old != 0 {
+            serial_println!("[acl] rename to={} rc={} old_row_rc={}: its owner row {}", to, rc, old, if rc != 0 { "is owed" } else { "is stored, the old one stays" });
+        }
+    }
+    Ok(done)
+}
+
+/// The FAT file at this slot is about to be emptied in place: its stored row stops naming a first cluster (the next write gives
+/// the file a new one, and [`rowless`] takes a row for another file's when they differ). `Err` = not written, do not empty it.
+pub fn owned_emptied(fs: &crate::fs::fat::FatFs, dir_lba: u64, dir_off: usize) -> Result<(), i64> {
+    if !fs.owned_mark(dir_lba, dir_off).map_err(|e| if matches!(e, crate::fs::fat::FatError::Busy) { EAGAIN } else { EIO })? {
+        return Ok(());
+    }
+    let Some(r) = stored_row(dir_lba, dir_off as u32)? else { return Ok(()) };
+    let rc = acl_rc(&crate::fs::unafs::with_unafs(|u| {
+        let g: alloc::vec::Vec<(&[u8], &[u8])> = r.grants.iter().map(|(k, v)| (k.as_slice(), v.as_slice())).collect();
+        crate::fs::unafs::native_acl_write_on(u, dir_lba, dir_off as u32, &r.name, 0, &r.owner, &g)
+    }));
+    if rc == 0 { Ok(()) } else { Err(rc) }
+}
+
+/// The row in RAM follows its file to another slot.
+fn owned_rekey(l0: u64, o0: u32, l1: u64, o1: u32) {
+    let _irq = IrqGuard::mask_save();
+    if let Some(r) = OWNED_FILES.lock().iter_mut().find(|r| r.dir_lba == l0 && r.dir_off == o0) {
+        (r.dir_lba, r.dir_off, r.stored) = (l1, o1, false);
+    }
+}
+
+fn owed_done(dir_lba: u64, dir_off: u32) {
+    let _irq = IrqGuard::mask_save();
+    if let Some(e) = OWED_ROWS.lock().iter_mut().find(|e| **e == (dir_lba, dir_off)) {
+        *e = (0, 0);
+    }
 }

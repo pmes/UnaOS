@@ -3833,6 +3833,11 @@ impl FatFs {
         // 2. Publish the SHARED chain head + size into the destination entry (DIR_MUTATION RMW). BOTH
         //    the source and destination names now point at the same chain (a transient duplicate).
         self.write_dir_entry_fields(dlba, doff, head, src_de.size)?;
+        // SR10299: the owned mark goes with the file, before the old name does. Refused: the move is not finished.
+        #[cfg(target_arch = "aarch64")]
+        if self.owned_mark(src_lba, src_off)? {
+            self.mark_owned(dlba, doff, true)?;
+        }
         // 3. LAST: mark the SOURCE entry deleted (`0xE5`) WITHOUT freeing the chain — the chain stays
         //    live under the destination name. This is the genuinely-new "unlink-keep-chain" step
         //    (`mark_dir_deleted`, NOT `delete_located`, which would `free_chain`).
@@ -7131,5 +7136,21 @@ impl FatFs {
             buf[dir_off + 12] = now;
             self.wr_sector(dir_lba, &buf)
         })
+    }
+}
+
+// ── SR10299: an empty file in place. FILE-TAIL append: no line above moves. ──
+
+impl FatFs {
+    /// Make the file at this slot 0 bytes long, IN PLACE: its name, its attributes and its owned mark stay. The entry lets go of
+    /// the chain first and the chain is freed after, `delete_located`'s order: a cut between leaves lost clusters, never a
+    /// live entry over free ones. A bad chain refuses with nothing changed.
+    pub fn empty_located(&self, dir_lba: u64, dir_off: usize, first_cluster: u32) -> Result<(), FatError> {
+        let _ = self.chain_clusters(first_cluster)?;
+        self.write_dir_entry_fields_mtime(dir_lba, dir_off, 0, 0)?;
+        if first_cluster != 0 {
+            self.free_chain(first_cluster)?;
+        }
+        Ok(())
     }
 }
