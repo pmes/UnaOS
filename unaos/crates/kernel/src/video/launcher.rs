@@ -449,6 +449,8 @@ static ST: crate::sync::Mutex<Option<St>> = crate::sync::Mutex::new(None);
 static PROGS: crate::sync::Mutex<Vec<Prog>> = crate::sync::Mutex::new(Vec::new());
 static FILES: crate::sync::Mutex<Vec<search::Hit>> = crate::sync::Mutex::new(Vec::new());
 static SNAP_OWED: AtomicBool = AtomicBool::new(false);
+/// Whose names `FILES` holds (HELDHOME SR10305): a session change while the field is open walks again.
+static FILES_FOR: crate::sync::Mutex<String> = crate::sync::Mutex::new(String::new());
 static RANK_OWED: AtomicBool = AtomicBool::new(false);
 static PAINT_OWED: AtomicBool = AtomicBool::new(false);
 static PICK: crate::sync::Mutex<Option<Item>> = crate::sync::Mutex::new(None); static PICK_POSTED: super::svclatch::Latch = super::svclatch::Latch::new(); // SVCLATCH (B462)
@@ -945,6 +947,10 @@ fn rerank() {
         Some(st) => st.query.clone(),
         None => return,
     };
+    if !FILES.lock().is_empty() && *FILES_FOR.lock() != search::asker() {
+        FILES.lock().clear();
+        SNAP_OWED.store(true, Ordering::Release);
+    }
     let lru = LRU.lock().clone();
     let help = help_pages(&q);
     // NAMEINDEX (B432) / FILESEARCH (B741): the Files section asks the volume's name index itself (one range scan,
@@ -992,11 +998,13 @@ pub fn service() {
         crate::help::index::ensure_loaded(); // HELPSEARCH (B729): read HELP.IDX once, here on the pass, never in a door
         let p = programs();
         // NAMEINDEX (B432): an indexed root needs no walk — each keystroke asks the index.
+        let who = search::asker();
         let idx = search::indexed();
         let s = if idx { search::Snapshot { hits: Vec::new(), truncated: false } } else { search::snapshot(search::SNAP_BUDGET) };
         serial_println!("[launcher] snapshot programs={} files={} truncated={} ms={} src={}", p.len(), s.hits.len(), s.truncated as u8, crate::arch::ms().saturating_sub(t0), if idx { search::SRC_INDEX } else { "walk" });
         *PROGS.lock() = p;
         *FILES.lock() = s.hits;
+        *FILES_FOR.lock() = who;
         RANK_OWED.store(true, Ordering::Release);
     }
     if RANK_OWED.swap(false, Ordering::AcqRel) {

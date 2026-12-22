@@ -4635,3 +4635,12 @@ impl MountTable {
         let _ = (path, principal);
     }
 }
+
+// HELDHOME (LEDGER SR10305): the read question alone, for a walk that already has the entry in hand.
+impl MountTable {
+    /// May `principal` read `path`? The backend's own `authorize_read`, without the stat [`MountTable::open_read`] adds
+    /// (on a FAT that looks the name up from the root again, for every entry of a walk).
+    pub fn may_read(&self, path: &str, principal: &str) -> bool {
+        self.resolve(path).is_ok_and(|(b, rel)| b.authorize_read(rel, principal).is_ok())
+    }
+}

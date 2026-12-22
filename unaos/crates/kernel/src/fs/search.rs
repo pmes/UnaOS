@@ -41,9 +41,19 @@ fn join(dir: &str, name: &str) -> String {
     if dir == "/" { alloc::format!("/{}", name) } else { alloc::format!("{}/{}", dir, name) }
 }
 
-/// Walk the names under the session home, then `/`, breadth-first, at most `budget` entries.
+/// Who a search answers: the person logged in, else `anon` (which reads only what everyone may).
+pub fn asker() -> String {
+    crate::fs::pathauth::session_principal().unwrap_or_else(|| String::from("anon"))
+}
+
+/// May `who` see the name at `path` in a search? The path door's own answer (HELDHOME SR10305: a walk listed at kernel
+/// authority, so names inside other people's and set-aside homes were shown). A refused folder is not walked into.
+pub fn visible(mt: &crate::fs::vfs::MountTable, path: &str, who: &str) -> bool {
+    mt.may_read(path, who)
+}
+
+/// Walk the names under the session home, then `/`, breadth-first, at most `budget` entries, as the person logged in.
 pub fn snapshot(budget: usize) -> Snapshot {
-    let mt = crate::shell::vfs_mount_table();
     let mut roots: Vec<String> = Vec::new();
     if let Some(h) = crate::prefs::home() {
         if !h.is_empty() {
@@ -51,6 +61,13 @@ pub fn snapshot(budget: usize) -> Snapshot {
         }
     }
     roots.push(String::from("/"));
+    snapshot_from(&roots, budget, &asker())
+}
+
+/// [`snapshot`] of `roots` as `who`.
+pub fn snapshot_from(roots: &[String], budget: usize, who: &str) -> Snapshot {
+    let mt = crate::shell::vfs_mount_table();
+    let _quiet = crate::fs::pathauth::QuietDoubts::hold();
     let mut hits: Vec<Hit> = Vec::new();
     let mut seen_dirs: Vec<String> = Vec::new();
     let mut truncated = false;
@@ -72,6 +89,9 @@ pub fn snapshot(budget: usize) -> Snapshot {
                     break 'roots;
                 }
                 let p = join(&dir, &e.name);
+                if !visible(&mt, &p, who) {
+                    continue;
+                }
                 let is_dir = matches!(e.kind, crate::fs::vfs::NodeKind::Dir);
                 if is_dir && !skip(&p) && depth + 1 < MAX_DEPTH {
                     q.push_back((p.clone(), depth + 1));

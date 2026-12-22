@@ -271,11 +271,18 @@ pub(super) fn search_names(q: &str, max: usize) -> (Vec<(String, bool)>, &'stati
     if let Some(hits) = crate::fs::search::query(q, max) {
         return (hits.into_iter().map(|h| (h.path, h.dir)).collect(), crate::fs::search::SRC_INDEX, 0);
     }
-    // A FAT root: a bounded breadth-first walk of the namespace through the one listing seam.
+    search_walk("/", q, max, &crate::fs::search::asker())
+}
+
+/// A FAT root: a bounded breadth-first walk of the namespace from `root` through the one listing seam; only the names
+/// `who` may read (HELDHOME SR10305: the listing is made at kernel authority).
+fn search_walk(root: &str, q: &str, max: usize, who: &str) -> (Vec<(String, bool)>, &'static str, usize) {
+    let mt = crate::shell::vfs_mount_table();
+    let _quiet = crate::fs::pathauth::QuietDoubts::hold();
     let ql = q.to_ascii_lowercase();
     let mut hits: Vec<(String, bool)> = Vec::new();
     let mut queue: alloc::collections::VecDeque<String> = alloc::collections::VecDeque::new();
-    queue.push_back(String::from("/"));
+    queue.push_back(String::from(root));
     let mut dirs = 0usize;
     while let Some(d) = queue.pop_front() {
         if dirs >= DIRS_MAX || hits.len() >= max || q.is_empty() {
@@ -286,6 +293,9 @@ pub(super) fn search_names(q: &str, max: usize) -> (Vec<(String, bool)>, &'stati
         for e in rows.iter() {
             let p = super::join(&d, &e.name);
             let is_dir = matches!(e.kind, NodeKind::Dir);
+            if e.name == "." || e.name == ".." || !crate::fs::search::visible(&mt, &p, who) {
+                continue;
+            }
             if e.name.to_ascii_lowercase().contains(ql.as_str()) {
                 hits.push((p.clone(), is_dir));
                 if hits.len() >= max {
@@ -576,4 +586,10 @@ pub(super) fn view_of(mode: &str) -> View {
         "columns" => View::Columns,
         _ => View::List,
     }
+}
+
+/// `tests heldhome`: Quarry's walk from `root` as `who`; the paths it shows.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn heldwit_walk(root: &str, q: &str, who: &str) -> Vec<String> {
+    search_walk(root, q, 64, who).0.into_iter().map(|h| h.0).collect()
 }
