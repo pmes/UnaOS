@@ -455,10 +455,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         // registered at this point, so the reaper can never be placed on the not-yet-scheduling BSP. It
         // blocks on `REAPER_SEM` until something is queued, so an early spawn costs an idle task and no
         // duty cycle. Unconditional (no framebuffer gate): a panel-less boot has teardown orphans too.
-        unaos_kernel::arch::sched::spawn_auto(
+        unaos_kernel::arch::sched::spawn_stack(
             "orphan-reaper",
             unaos_kernel::arch::syscall::orphan_reaper,
-            0,
+            0, unaos_kernel::arch::sched::CPU_AUTO, unaos_kernel::arch::sched::DEEP_STACK_SIZE,
         );
 
         // M6g Part B: probe the microSD (EMMC2 first, legacy SDHCI fallback) and register it as the block
@@ -667,11 +667,15 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             // carried onto the boot media), copies it into a fresh M6d slot, and drops it to EL0. The
             // loaded bytes are untrusted — contained by EL0 + per-page perms + the M6b fault-kill net. It
             // doubles as its own verdict. No-op (one skip line) when no SD block device was registered.
-            unaos_kernel::arch::sched::spawn(
+            // STACKFIX (LEDGER SR10277): 32 KiB. On 16 KiB it kept 256 B on QEMU raspi4b (16128 used, no interrupt in it).
+            // The stack goes to the FAT load and `map_image_into_slot` -> `stamp_machine_store` -> `bootdisk::survey`. Metal
+            // adds a sector read's USB rescue (4112 B, off the ELF) and one interrupt (5776, `stacks::FLOOR`): 26016 of
+            // 32768, 6752 B left. The ELF's direct calls alone give 13680 without USB: 2448 B of the use is indirect calls.
+            unaos_kernel::arch::sched::spawn_stack(
                 "m6g-loader",
                 unaos_kernel::arch::syscall::m6g_loader,
                 0,
-                vcpu,
+                vcpu, 32 * 1024,
             );
 
             // U4: the process model + per-process handle table — sys_spawn (returns a HANDLE) + sys_wait
@@ -717,11 +721,11 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             // handles, off the reserved console index), prints AGAIN (the console cap survived the spawns), and
             // reaps both by handle. Gated after U5 for the same reason U5 gates after U4 — the 8 slots free as
             // the prior fixtures exit. Fully QEMU-verifiable (its children load off the SD, like U4).
-            unaos_kernel::arch::sched::spawn(
+            unaos_kernel::arch::sched::spawn_stack(
                 "u6-launch",
                 unaos_kernel::arch::syscall::u6_launcher,
                 cpu,
-                vcpu,
+                vcpu, unaos_kernel::arch::sched::DEEP_STACK_SIZE,
             );
 
             // U6b: real File handles — SYS_OPEN/SYS_READ routed through the object table, making U6a's `File`
@@ -733,11 +737,11 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             // the bytes, then proves the SYS_READ CHECK denies both a no-CAP_READ File (rights arm) and a
             // non-File Socket (kind arm) with -EACCES. Gated after U6 for the same reason U6 gates after U5 —
             // the 8 slots free as the prior fixtures exit. Fully QEMU-verifiable (reads the SD, like U4/U6).
-            unaos_kernel::arch::sched::spawn(
+            unaos_kernel::arch::sched::spawn_stack(
                 "u6b-launch",
                 unaos_kernel::arch::syscall::u6b_launcher,
                 cpu,
-                vcpu,
+                vcpu, unaos_kernel::arch::sched::DEEP_STACK_SIZE,
             );
 
             // U7: cross-process capability transfer — the first CROSS-process op on the object table. A
@@ -749,29 +753,35 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             // use is -EACCES. The launcher also proves the single-writer invariant kernel-side (the child's
             // row is byte-clear while the deposit sits in its inbox) and that teardown leaves no descriptor,
             // inbox slot, or transfer record behind. Fully QEMU-verifiable (cooperative SYS_YIELD polling).
-            // U7STK (PARITY §6.1b) — this ONE task gets a RIGHT-SIZED kernel stack, not the blanket
-            // 16 KiB `sched::TASK_STACK_SIZE`, and the number is measured rather than chosen:
+            // U7STK (PARITY §6.1b), resized by STACKFIX (LEDGER SR10277) — this ONE task gets a RIGHT-SIZED kernel
+            // stack, not the blanket 16 KiB `sched::TASK_STACK_SIZE`. What the number rests on:
             //
-            //   * QEMU raspi4b, `[u7stk]` high-water, AFTER the `#[inline(never)]` fix that took
-            //     `u7_launcher`'s own frame from 5696 B to 16 B:  peak hw = 12296 B (75% of 16 KiB).
-            //     BEFORE that fix the same probe read hw = 16384 B, headroom = 0 — the whole stack
-            //     touched, surviving by exactly zero bytes.
-            //   * Static worst case over the whole call graph reachable from `u7_launcher`:
-            //     26880 B before the fix, 14240 B after — i.e. 16 KiB was impossible before, and is
-            //     a 2144-byte squeeze after.
-            //   * METAL TAKES A PATH QEMU CANNOT. The Pi's USB-storage route adds
-            //     `xhci::bot_transfer -> bot_rescue_escalate -> run_bot_stage -> ... ->
-            //     fbcon::__print -> wm::composite`, a subtree measuring 5520 B on its own; QEMU
-            //     raspi4b models no xHCI and never takes it. 12296 + 5520 = 17816 > 16384, so 16 KiB
-            //     is NOT safe on hardware even with the frame fix — which is exactly the trap the
-            //     original defect set (three arcs gated green on the path metal does not take).
+            //   * 32 KiB (the old size) OVERRAN with a card present. `[u7stk] at=after:k1_persist` read hw=32768
+            //     headroom=0 in every carded capture from 2026-12-14 on, with `[redzone] LOW-REDZONE TRAVERSED
+            //     task=69:u7-launch`. There is no guard page here: past the 1 KiB absorber the overrun writes into the
+            //     heap block below, without a fault.
+            //   * The chain is the UnaFS bind on the launcher's own stack, frame sizes read off the aarch64 ELF
+            //     (llvm-objdump): k1_persist_launcher 1392 + native_rebuild_into_owned 1488 + native_acl_list 3616
+            //     + prebind 9376 + bind_mount 3232 + mount_on 5328 + UnaFS::mount_keyed 6304 = 30736 B before the
+            //     first sector read. A passphrase-keyed volume adds argon2, 15936 B.
+            //   * Static worst case over the launcher's direct-call graph (k2_liveenf -> prefs -> bootdisk survey ->
+            //     bind -> argon2): 51488 B. Indirect calls and IRQ frames are not in it. Without a bind: 24368 B
+            //     (the measured mark without a bind is 13200 B).
+            //   * METAL TAKES A PATH QEMU CANNOT: the USB-storage route (`xhci::bot_transfer -> bot_rescue_escalate ->
+            //     ... -> wm::composite`) is a 5520 B subtree QEMU raspi4b (no xHCI) never runs.
             //
-            // 32 KiB is therefore the smallest power-of-two that clears the measured metal worst case
-            // with margin: 1.84x the static worst case, 2.66x the QEMU peak. The cost is 16 KiB of
-            // heap for ONE task; raising `TASK_STACK_SIZE` would have charged every kernel task in
-            // the system for this one task's cascade. `[u7stk]` rides the witness image, so the next
-            // arc that grows a launcher watches `headroom=` shrink on the gate instead of on metal.
-            const U7_LAUNCH_STACK_SIZE: usize = 32 * 1024;
+            // 64 KiB is the smallest power of two over the 51488 B worst case (14048 B left). The bind itself now runs on
+            // its own `unafs-bind` task for any caller with less than `BIND_STACK` left (`fs/unafs.rs`, THE RULE), so this
+            // size is the margin for the launcher's other cascades, and `:: STACKS:` (stacks.rs) fails the lane if any
+            // task traverses its absorber again. The cost is 32 KiB of heap for one task.
+            //
+            const U7_LAUNCH_STACK_SIZE: usize = 64 * 1024;
+            // STACKFIX (LEDGER SR10277): `tests-src` is spawned below when there is a panel (an AP is online here already),
+            // unless this image stops in the boot-log or usb-debug loop first. The launcher waits for it only then.
+            #[cfg(all(feature = "baremetal", not(any(feature = "login", feature = "bootlog", feature = "usbdebug"))))]
+            if framebuffer_addr != 0 {
+                unaos_kernel::tests::battery_expect();
+            }
             unaos_kernel::arch::sched::spawn_stack(
                 "u7-launch",
                 unaos_kernel::arch::syscall::u7_launcher,

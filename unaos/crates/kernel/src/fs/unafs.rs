@@ -4548,8 +4548,7 @@ fn prebind() -> Result<(), MountError> {
     }
     #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
     {
-        let _ = me;
-        let Some(_bind) = BIND.try_lock() else { return Ok(()) };
+        let Some(_bind) = BindLatch::take(me) else { return Ok(()) };
         if mount_unbound() { prebind_now() } else { Ok(()) }
     }
 }
@@ -4586,7 +4585,7 @@ fn prebind_now() -> Result<(), MountError> {
                 if g.is_none() {
                     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
                     splitread::note_bound(m.handle); #[cfg(all(target_arch = "aarch64", feature = "baremetal"))] { readarm::note_bound(m.handle); }
-                    *g = Some(m);
+                    *g = Some(*m);
                     None
                 } else {
                     Some(m)
@@ -4645,36 +4644,87 @@ pub fn poison_leg() -> &'static str {
 
 /// The bind task's usable stack: 64 KiB until measured; its rule (BINDLIVE B873) is [`bind_stack_rule`] of the printed `high_kib`.
 const BIND_STACK: usize = 64 * 1024;
-/// A caller whose usable stack is at most this binds through the task.
-const BIND_SMALL: usize = (if cfg!(target_arch = "x86_64") { 32 } else { 16 }) * 1024; // UNLOCKSTACK (rmbp-ledger B1092): x86 16 -> 32 KiB — flight 39's keyed boots bound on-caller on the 32 KiB `render` (overflowed, high=36904) and `usb-pump` (entered its absorber); both now take this task road. aarch64 unchanged.
+/// THE RULE (STACKFIX, LEDGER SR10277; both arches): a task with IRQs OPEN never starts a bind with less than
+/// [`BIND_STACK`] of stack below it. A task with that much ROOM left (its stack pointer to its usable floor, not its stack's size) binds on
+/// its own stack; every other task binds on `unafs-bind` and waits. What decides it is the bind chain, not the caller's
+/// name: on aarch64 `prebind` to `mount_keyed` is 24240 B of frames before the first sector read and argon2 adds 15936 B on
+/// a passphrase-keyed volume; on x86 a keyed bind overflowed the 32 KiB `render` at high=36904 (UNLOCKSTACK, B1092). So no
+/// 16, 32 or 64 KiB task binds on itself, whoever it is; the 160 KiB decoders do. THE HOLE:
+/// two callers cannot park, so they bind on the stack they have, however small. One has no task identity (the boot stack,
+/// [`bind_in_hold`]). The other has IRQs masked, and EVERY SYSCALL does on both arches: when the mount is unbound after
+/// boot (a K9 discard, a Busy abort, [`force_remount`]) the next program's syscall binds on its own kernel stack, printing
+/// `bind on=caller .. why=masked` (both specs forbid the line). On aarch64 that stack is 32 KiB with no guard page: an
+/// unkeyed bind leaves about 1 to 3 KB, a passphrase-keyed one needs about 41.8 KB and writes into the heap below. On x86
+/// it is 16 KiB and the task dies by name in its guard page. OPEN: QUEUE MASKEDBINDSTACK.
+#[cfg(target_arch = "x86_64")]
+const BIND_SMALL: usize = 32 * 1024; // the `tests unafslock` / `tests lockreg` legs' worker stack: a size the rule sends to the task
 /// The join's bound: splitwrite's `TICKET_BOUND_MS` (the ticket's own bound), the same 1500 ms.
 const BIND_BOUND_MS: u64 = 1_500;
 
 /// The no-ticket builds' binder latch (non-`wc` x86, aarch64). TRY-locked only — never spun on — so holding it across the
-/// unmasked bind and the join park is sound; `try_lock` records no order edge (no inversion under MOUNT), and x86's
-/// registry releases it if its holder dies.
+/// unmasked bind and the join park is sound; `try_lock` records no order edge (no inversion under MOUNT), and a
+/// holder's death releases it: x86's registry, aarch64's [`bind_release_dead`] by [`BIND_BY`].
 #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
 static BIND: Mutex<()> = Mutex::new(());
+/// aarch64 (STACKFIX, SR10277): the task holding [`BIND`] (0 = none, or a caller with no task identity, which cannot die).
+#[cfg(target_arch = "aarch64")]
+static BIND_BY: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// [`BIND`] held by a task. On aarch64 the holder's id is set and cleared in the same masked span as the latch, so a kill
+/// (taken at a tick or a yield) never finds one without the other.
+#[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+struct BindLatch(Option<crate::sync::MutexGuard<'static, ()>>);
+#[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+impl BindLatch {
+    #[track_caller]
+    fn take(me: u64) -> Option<Self> {
+        crate::arch::without_interrupts(|| {
+            let g = BIND.try_lock()?;
+            #[cfg(target_arch = "aarch64")]
+            BIND_BY.store(me, Ordering::Release);
+            #[cfg(not(target_arch = "aarch64"))]
+            let _ = me;
+            Some(Self(Some(g)))
+        })
+    }
+}
+#[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+impl Drop for BindLatch {
+    fn drop(&mut self) {
+        crate::arch::without_interrupts(|| {
+            #[cfg(target_arch = "aarch64")]
+            BIND_BY.store(0, Ordering::Release);
+            drop(self.0.take());
+        });
+    }
+}
 /// The last bind task's generation, and whether one is still running (set by the spawner, cleared by the task).
 static BIND_GEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static BIND_LIVE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// The bind task's result, tagged with its generation; a result of a superseded generation is dropped.
-static BIND_OUT: Mutex<Option<(u64, Result<BoundMount, MountError>)>> = Mutex::new(None);
+static BIND_OUT: Mutex<Option<(u64, Result<alloc::boxed::Box<BoundMount>, MountError>)>> = Mutex::new(None);
 
-/// `Some(usable KiB)` when the caller should bind on the task: a scheduled task, IRQs unmasked (it must park in the
-/// join), its usable stack span at most [`BIND_SMALL`].
+/// `(usable span, room)` of the calling task's stack in bytes: `room` = this frame down to the usable floor.
+fn caller_stack() -> Option<(usize, usize)> {
+    let (lo, hi) = crate::arch::without_interrupts(crate::arch::sched::current_stack_bounds)?;
+    let mark = 0u8;
+    let sp = core::hint::black_box(&mark) as *const u8 as u64;
+    Some((hi.saturating_sub(lo) as usize, sp.saturating_sub(lo) as usize))
+}
+
+/// `Some(usable KiB)` when the caller must bind on the task (THE RULE at [`BIND_STACK`]): a scheduled task, IRQs unmasked
+/// (it must park in the join), less than [`BIND_STACK`] of room left.
 fn small_caller() -> Option<usize> {
     crate::arch::sched::current_id()?;
     if crate::arch::irqs_masked() {
         return None;
     }
-    let (lo, hi) = crate::arch::without_interrupts(crate::arch::sched::current_stack_bounds)?;
-    let span = hi.saturating_sub(lo) as usize;
-    (span <= BIND_SMALL).then_some(span >> 10)
+    let (span, room) = caller_stack()?;
+    (room < BIND_STACK).then_some(span >> 10)
 }
 
 /// Take the result of generation `bgen` (the generation) (masked short take; a stale result is dropped outside the hold).
-fn bind_take(bgen: u64) -> Option<Result<BoundMount, MountError>> {
+fn bind_take(bgen: u64) -> Option<Result<alloc::boxed::Box<BoundMount>, MountError>> {
     let got = crate::arch::without_interrupts(|| BIND_OUT.lock().take());
     match got {
         Some((g, r)) if g == bgen => Some(r),
@@ -4697,7 +4747,8 @@ fn run_sized(name: &'static str, entry: fn(usize), arg: usize) -> bool {
     {
         // aarch64's JoinHandle has no bounded join: poll the task's own done flag (`RUN_DONE`, set as its last act) on the
         // clock that runs through a masked span, napping a tick between looks; the handle is dropped unjoined (its Arc
-        // keeps the semaphore alive until the task posts).
+        // keeps the semaphore alive until the task posts). STACKFIX (SR10277): where the timer is not live (QEMU raspi4b)
+        // a tick sleeper never wakes, so the look is a yield there (`sys_sleep_ms`'s shape) and the bound still holds.
         let t0 = crate::hidstall::now_us();
         loop {
             if RUN_DONE.swap(false, Ordering::AcqRel) {
@@ -4708,7 +4759,11 @@ fn run_sized(name: &'static str, entry: fn(usize), arg: usize) -> bool {
                 drop(h);
                 return false;
             }
-            crate::arch::sched::sleep_ticks(1);
+            if crate::arch::timer::is_live() {
+                crate::arch::sched::sleep_ticks(1);
+            } else {
+                crate::arch::sched::yield_now();
+            }
         }
     }
 }
@@ -4723,10 +4778,30 @@ fn run_done() {
     RUN_DONE.store(true, Ordering::Release);
 }
 
-/// The bind, on the caller or on a sized task. Wire once per bind: `[unafs] bind on=<task|caller> stack_kib=<n>`.
-fn bind_sized() -> Result<BoundMount, MountError> {
+/// The bind, its result boxed. Never inlined (STACKFIX, SR10277): the by-value mount moves of [`bind_mount`] cost a
+/// 9392 B frame in [`prebind`] that a caller paid even when the bind ran on the task; here only the binding stack pays.
+#[inline(never)]
+fn bind_boxed() -> Result<alloc::boxed::Box<BoundMount>, MountError> {
+    bind_mount().map(alloc::boxed::Box::new)
+}
+
+/// How long the last bind itself took, in microseconds (its caller's wait for a core not counted).
+static BIND_US: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// [`bind_boxed`], timed into [`BIND_US`].
+fn bind_timed() -> Result<alloc::boxed::Box<BoundMount>, MountError> {
+    let t0 = crate::hidstall::now_us();
+    let r = bind_boxed();
+    BIND_US.store(crate::hidstall::now_us().saturating_sub(t0), Ordering::Release);
+    r
+}
+
+/// The bind, on the caller or on a sized task. Wire once per bind: `[unafs] bind on=<task|caller> stack_kib=<n> ..
+/// task=<the caller>`.
+fn bind_sized() -> Result<alloc::boxed::Box<BoundMount>, MountError> {
     let bgen = BIND_GEN.load(Ordering::Acquire);
     if let Some(r) = bind_take(bgen) {
+        bind_high_say(); // its real time, past the bound its caller gave up at
         return r; // a task that outlived its join finished meanwhile: its bind is this bind
     }
     if BIND_LIVE.load(Ordering::Acquire) {
@@ -4734,14 +4809,18 @@ fn bind_sized() -> Result<BoundMount, MountError> {
         return Err(MountError::Busy); // that task still runs (or died): never a second concurrent bind
     }
     let Some(kib) = small_caller() else {
-        serial_println!("[unafs] bind on=caller stack_kib={} (HEAPREGION B854)", crate::arch::without_interrupts(crate::arch::sched::current_stack_bounds).map_or(0, |(lo, hi)| (hi.saturating_sub(lo) >> 10) as usize));
-        return bind_mount();
+        let (span, room) = caller_stack().unwrap_or((0, 0));
+        let why = if room >= BIND_STACK { "room" } else if crate::arch::irqs_masked() { "masked" } else { "no-task" };
+        serial_println!("[unafs] bind on=caller stack_kib={} room_kib={} task={} why={} (HEAPREGION B854)", span >> 10, room >> 10, crate::arch::sched::current_name().unwrap_or("-"), why);
+        let r = bind_timed();
+        serial_println!("[unafs] bind on=caller ms={} ok={}", BIND_US.load(Ordering::Relaxed) / 1000, r.is_ok());
+        return r;
     };
     let bgen = BIND_GEN.fetch_add(1, Ordering::AcqRel) + 1;
     BIND_LIVE.store(true, Ordering::Release);
     #[cfg(not(target_arch = "x86_64"))]
     RUN_DONE.store(false, Ordering::Release);
-    serial_println!("[unafs] bind on=task stack_kib={} caller_kib={} (HEAPREGION B854)", BIND_STACK >> 10, kib);
+    serial_println!("[unafs] bind on=task stack_kib={} caller_kib={} task={} (HEAPREGION B854)", BIND_STACK >> 10, kib, crate::arch::sched::current_name().unwrap_or("-"));
     if !run_sized("unafs-bind", bind_task, bgen as usize) {
         serial_println!("[unafs] bind on=task why=bind-died bound_ms={} gen={} -> Busy (HEAPREGION B854: the ticket/latch given back; no new bind until the task ends)", BIND_BOUND_MS, bgen);
         TXN_BUSY.store(true, Ordering::Relaxed);
@@ -4752,7 +4831,7 @@ fn bind_sized() -> Result<BoundMount, MountError> {
 
 /// `unafs-bind`: one `bind_mount` on the sized stack, the result posted under its generation.
 fn bind_task(bgen: usize) {
-    bind_live_own(); let r = bind_mount(); bind_high_note();
+    bind_live_own(); let r = bind_timed(); bind_high_note();
     let stale = crate::arch::without_interrupts(|| BIND_OUT.lock().replace((bgen as u64, r)));
     drop(stale);
     BIND_TID.store(0, Ordering::Release); BIND_LIVE.store(false, Ordering::Release);
@@ -4846,18 +4925,26 @@ fn bind_live_own() {
 
 /// `lockowner::release_dead`'s `unafs-bind` case: `tid` will never run again. `true` = it was the bind task, and
 /// `BIND_LIVE` is given back (its result never posts; the next pre-bind binds afresh). Atomics only: it runs on the dying
-/// core's slab inside `release_task`.
-#[cfg(target_arch = "x86_64")]
+/// core's slab inside `release_task`. aarch64 calls it from both of its death paths (`sched::exit`, `sched::retire_killed`)
+/// and there it frees the [`BIND`] latch too, when `tid` held it: a caller killed in its join would else leave every later
+/// bind Busy for the rest of the boot.
 pub fn bind_release_dead(tid: u64) -> bool {
+    #[cfg(target_arch = "aarch64")]
+    if tid != 0 && BIND_BY.compare_exchange(tid, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+        // SAFETY: the recorded holder never runs again, so its guard is never used or dropped.
+        unsafe { BIND.force_unlock() };
+        serial_println!("[lock] released-on-death name=unafs-bind-latch tid={}", tid);
+    }
     if tid == 0 || BIND_TID.compare_exchange(tid, 0, Ordering::AcqRel, Ordering::Acquire).is_err() {
         return false;
     }
+    #[cfg(target_arch = "x86_64")]
     BIND_DEATHS.fetch_add(1, Ordering::AcqRel);
     BIND_LIVE.store(false, Ordering::Release);
     true
 }
 
-/// The bind task's own stack high-water (x86: masked read of this core's current slab; no paint or aarch64 = unknown).
+/// The bind task's own stack high-water (masked read of this core's current slab; no paint = unknown).
 fn bind_high_note() {
     #[cfg(target_arch = "x86_64")]
     let h = crate::arch::without_interrupts(|| {
@@ -4866,17 +4953,17 @@ fn bind_high_note() {
         crate::arch::sched::slab_high(base, len)
     });
     #[cfg(not(target_arch = "x86_64"))]
-    let h: Option<usize> = None;
+    let h: Option<usize> = crate::arch::without_interrupts(crate::arch::sched::current_stack_high);
     BIND_HIGH.store(h.map_or(usize::MAX, |b| b.max(1)), Ordering::Release);
 }
 
-/// The joined caller's line: `[unafs] bind on=task stack_kib=<n> high_kib=<n|?> rule_kib=<n>`.
+/// The joined caller's line: `[unafs] bind on=task ms=<n> stack_kib=<n> high_kib=<n|?> rule_kib=<n>`; `ms` is the bind itself.
 fn bind_high_say() {
-    let h = BIND_HIGH.load(Ordering::Acquire);
+    let h = BIND_HIGH.load(Ordering::Acquire); let ms = BIND_US.load(Ordering::Acquire) / 1000;
     if h == 0 || h == usize::MAX {
-        serial_println!("[unafs] bind on=task stack_kib={} high_kib=? (BINDLIVE B873: no paint — a build without witness)", BIND_STACK >> 10);
+        serial_println!("[unafs] bind on=task ms={} stack_kib={} high_kib=? (BINDLIVE B873: no paint — a build without witness)", ms, BIND_STACK >> 10);
     } else {
-        serial_println!("[unafs] bind on=task stack_kib={} high_kib={} rule_kib={} (BINDLIVE B873: the rule is 2x high, rounded up to 16 KiB)", BIND_STACK >> 10, h.div_ceil(1024), bind_stack_rule(h) >> 10);
+        serial_println!("[unafs] bind on=task ms={} stack_kib={} high_kib={} rule_kib={} (BINDLIVE B873: the rule is 2x high, rounded up to 16 KiB)", ms, BIND_STACK >> 10, h.div_ceil(1024), bind_stack_rule(h) >> 10);
     }
 }
 
@@ -5585,7 +5672,11 @@ pub fn unafs_leg() -> &'static str {
 #[track_caller]
 pub fn bind_now() -> Result<(), MountError> {
     if crate::arch::sched::current_id().is_none() {
-        return with_unafs(|_| ());
+        #[inline(never)] // STACKFIX (SR10277): the in-hold bind's frame stays off a task's [`bind_now`]
+        fn no_task() -> Result<(), MountError> {
+            with_unafs(|_| ())
+        }
+        return no_task();
     }
     let start = crate::arch::now_cycles();
     let budget = crate::arch::hw_wait_budget();

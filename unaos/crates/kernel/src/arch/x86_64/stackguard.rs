@@ -236,7 +236,7 @@ extern "C" fn overflow_exit() -> ! {
         );
         serial_println!("[stack] guard hit task={} size={} high={} holding={}", name, len.saturating_sub(super::sched::STACK_GUARD), (base + len as u64).saturating_sub(fault), holding);
         OVF_LAST.store(((cpu as u64) << 8) | df, Ordering::Relaxed);
-        OVF_COUNT.fetch_add(1, Ordering::Release);
+        OVF_COUNT.fetch_add(1, Ordering::Release); crate::stacks::breached(name, tid, len.saturating_sub(super::sched::STACK_GUARD), 3); // STACKFIX (SR10277): a guard-page death is a traversal
         // Re-lay the absorber so RENDSTACK's switch-out check does not read the abandoned overflow as a
         // TRAVERSED guard and panic the machine this path exists to keep.
         super::sched::stack_repaint_absorber(cpu);

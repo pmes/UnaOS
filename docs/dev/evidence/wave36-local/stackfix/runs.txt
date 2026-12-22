@@ -1,0 +1,160 @@
+STACKFIX (LEDGER SR10277) — runs, 2026-12-21
+
+Pi, image built at 2788e57f7 (./arroyo kernel8 with UNAOS_WITNESS=1 UNAOS_TESTS_AT_BOOT=1 UNAOS_CENSUS=1, rc=0), 128 MB card
+image with a 4 MB UnaFS volume, qemu-system-aarch64 -machine raspi4b by hand under timeout 300 (rc=124: the wall ended it).
+
+== with the fix (kernel8.img b0cc4832cb1c9c14)
+529: :: STACKS: traversed=0 entered=0 min_headroom=240 of=16384 task=m6g-loader -> PASS ::
+1316: [unafs] bind on=task stack_kib=64 caller_kib=64 task=u7-launch (HEAPREGION B854)
+1324: [unafs] bind on=task stack_kib=64 high_kib=25 rule_kib=64 (BINDLIVE B873: the rule is 2x high, rounded up to 16 KiB)
+binds on=task 24, results taken 24, on=caller 0, bind-died 0
+1332: [u7stk] at=after:k1_persist task=69:u7-launch sp=0x2ae2e40 low=0x2ad3000 top=0x2ae3000 len=65536 used=448 hw=19424 headroom=46112
+2557: [u7stk] at=after:k3_mount task=69:u7-launch sp=0x2ae2e40 low=0x2ad3000 top=0x2ae3000 len=65536 used=448 hw=20656 headroom=44880
+2991: [u7stk] at=after:bandy_rt task=69:u7-launch sp=0x2ae2e40 low=0x2ad3000 top=0x2ae3000 len=65536 used=448 hw=20656 headroom=44880
+3013: [taskexit] tid=69 name='u7-launch' core=2 reason=exit
+
+== red: the tree as it was (U7_LAUNCH_STACK_SIZE 32 KiB and aarch64 binding on any caller over 16 KiB), verdict kept (kernel8.img 38c4e3fc6756396d)
+   This run reverted FIX A (the size) AND the aarch64 half of the bind rule. FIX A reverted alone would not go red (not run): the bind rule sends a 32 KiB
+   launcher's bind to unafs-bind, and its deepest static chain without a bind is 24368 B. Its why=no-task word is the mutation's (the shipped rule never sends such a caller there).
+-    (room < BIND_STACK).then_some(span >> 10)
++    (if cfg!(target_arch = "aarch64") { span <= 16 * 1024 } else { room < BIND_STACK }).then_some(span >> 10)
+-            const U7_LAUNCH_STACK_SIZE: usize = 64 * 1024;
++            const U7_LAUNCH_STACK_SIZE: usize = 32 * 1024;
+526: :: STACKS: traversed=0 entered=0 min_headroom=240 of=16384 task=m6g-loader -> PASS ::
+1278: :: STACKS: traversed=1 entered=0 min_headroom=240 of=32768 task=u7-launch -> FAIL ::
+1279: [redzone] cpu=2 LOW-REDZONE TRAVERSED task=69:u7-launch — this task's OWN SP crossed its usable floor into the 1024 B absorber below it; the absorber is EXHAUSTED, so the slab BELOW this stack may already hold a SMASHED parked frame — grow this task's stack NOW
+1506: :: STACKS: traversed=1 entered=0 min_headroom=0 of=32768 task=u7-launch -> FAIL ::
+1260: [unafs] bind on=caller stack_kib=32 room_kib=19 task=u7-launch why=no-task (HEAPREGION B854)
+1270: [u7stk] at=after:k1_persist task=69:u7-launch sp=0x2ad9e40 low=0x2ad2000 top=0x2ada000 len=32768 used=448 hw=32768 headroom=0
+
+== U11-defer failed in both runs above, before the first bind (settled below)
+serial-pisite.log: :: [u11fix] park margin — B parked 247ms before unlink-GO (parked_out=0), A parked 260ms before read-GO (parked_out=false) and 262ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS bud
+serial-control.log: :: [u11fix] park margin — B parked 320ms before unlink-GO (parked_out=0), A parked 330ms before read-GO (parked_out=false) and 333ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS bud
+serial-task.log: :: [u11fix] park margin — B parked 328ms before unlink-GO (parked_out=0), A parked 338ms before read-GO (parked_out=false) and 341ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS bud
+serial-wcf.log: :: [u11fix] park margin — B parked 283ms before unlink-GO (parked_out=0), A parked 294ms before read-GO (parked_out=false) and 297ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS bud
+serial-pi-p6.log: :: [u11fix] park margin — B parked 254ms before unlink-GO (parked_out=0), A parked 262ms before read-GO (parked_out=false) and 266ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS bud
+serial-pi-fix.log: :: [u11fix] park margin — B parked 1095ms before unlink-GO (parked_out=1), A parked 1109ms before read-GO (parked_out=true) and 6110ms before close-GO (parked_out=true); park primitive=SYS_SLEEP_MS bu
+serial-pi-red.log: :: [u11fix] park margin — B parked 1047ms before unlink-GO (parked_out=1), A parked 6051ms before read-GO (parked_out=false) and 6053ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS 
+
+== x86, ./arroyo test 300 (complete at +124.7 s; rc=1 on rows this arc does not touch)
+785: :: STACKS: traversed=0 entered=0 min_headroom=12800 of=16384 task=u1a-hello -> PASS ::
+1093: [stack] OVERFLOW task=lockreg-guard stack=0x3d46800..0x3d4a800 fault=0x3d45c48 rip=0x3ce39e16 via=df -> task halted
+1781: :: STACKS: traversed=0 entered=0 min_headroom=5600 of=16384 task=winx-app -> PASS ::
+FAIL tags in the capture: HELPVERB TESTF TSTE VERDICTS X86BIND zeolite. exec/platform's x86 captures of the same day carry the same six (plus U2 and others).
+lockreg-guard dies in its guard page on purpose and is not counted. No UnaFS volume in this lane: no bind ran on x86.
+
+== type-checks (cargo check --release, rc): Pi 0, virt 0, Orin (tegra) 0, x86 (ehcihid,sdhcblk,smolnet,wc,sdwrite) 0
+
+== base: a59c3d93d image, same card contents, 300 s wall (rc=124) (kernel8.img 148fe243fdd5cf92)
+511: :: SCHED: task 'tests-src' -> core 2 (policy: caller-pinned, no-migrate; prio 1) ::
+742: :: CENSUS: armed=all knob=UNAOS_CENSUS bits=131071 ::
+830: :: U11-defer: cross-process unlink-defers-free — B unlinks A's open file; chain freed at A's last close ::
+850: :: TESTS: deferred=0 fire=tests at_boot=21 ::
+860: :: [u11fix] park margin — B parked 272ms before unlink-GO (parked_out=0), A parked 287ms before read-GO (parked_out=false) and 290ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS budget=0x8000 ::
+869: :: U11-defer: cross-process unlink-defers-free — name gone at unlink, reader keeps original bytes, chain freed (all FAT copies) + re-allocatable at last close -> PASS ::
+991: [u7stk] at=after:k1_persist task=69:u7-launch sp=0x2adae40 low=0x2ad3000 top=0x2adb000 len=32768 used=448 hw=32768 headroom=0
+997: [redzone] cpu=2 LOW-REDZONE TRAVERSED task=69:u7-launch — this task's OWN SP crossed its usable floor into the 1024 B absorber below it; the absorber is EXHAUSTED, so the slab BELOW this stack may already hold a SMASHED parked frame — grow this task's stack NO
+2751: [taskexit] tid=69 name='u7-launch' core=2 reason=exit
+
+== why U11-defer failed: tests-src (the tests-at-boot battery) shares core 2 with u7-launch and nothing preempts on raspi4b
+line numbers: U11-defer banner / battery first..last line / verdict
+base 830 / 742..850 PASS (the battery ran beside U11, which has no park)   fix 750 / 754..845 FAIL   red 746 / 751..845 FAIL
+No bind ran before the first release in any run. Why the launcher got to U11-defer before the battery in the fix and red
+boots and after it in the base boot (and in kernel8cert's three captures that have the task) is not known.
+
+== with the floor, the sizes, and the battery held off U11-defer (kernel8.img e64804673076a373), same card contents, 300 s wall (rc=124)
+519: :: SCHED: task 'tests-src' -> core 2 (policy: caller-pinned, no-migrate; prio 1) ::
+528: :: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 min_headroom=12448 of=16384 task=capstone -> PASS ::
+747: :: U11-defer: cross-process unlink-defers-free — B unlinks A's open file; chain freed at A's last close ::
+762: :: [u11fix] park margin — B parked 225ms before unlink-GO (parked_out=0), A parked 234ms before read-GO (parked_out=false) and 237ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS budget=0x8000 ::
+771: :: U11-defer: cross-process unlink-defers-free — name gone at unlink, reader keeps original bytes, chain freed (all FAT copies) + re-allocatable at last close -> PASS ::
+788: :: CENSUS: armed=all knob=UNAOS_CENSUS bits=131071 ::
+883: :: TESTS: deferred=0 fire=tests at_boot=21 ::
+1439: [u7stk] at=after:k1_persist task=69:u7-launch sp=0x2b10e10 low=0x2b01000 top=0x2b11000 len=65536 used=496 hw=14608 headroom=50928
+3156: [taskexit] tid=69 name='u7-launch' core=2 reason=exit
+1351: :: U11-reap: teardown-last-close reaper FAIL — head=130895 ff_busy=130886 measured=true want_ff=130886 a_w=0x3 b_w=0x0 opened=true unlinked=false read=true done=2 killed=0 cleared=true c1(gone=false,alive=true) c2_alive=true c3(freed=false,reuse=false,rank=true) (want 0x3/0x7/t/t/t/2/0/t/t/t/t/t/t/t) ::
+   The battery (788..883) had moved onto U11-reap (783..1351). U11-reap passed in the base, fix and red boots. So the order was turned
+   round: the launcher now waits for the battery to end before U11-defer (tests.rs battery_wait). That form ran next (below).
+
+lowest EL0 kernel-stack headroom ([el0stkhw]): el0-midden 17864 of 32768 (was 1472 of 16384). No [stacks] line: no task under the floor.
+
+== chains off the Pi ELF (llvm-objdump, direct calls only, a bind on its own task)
+m6g_loader 17792   aarch64_svc_handler 21488   u6b_launcher 13600   u6_launcher 11456   orphan_reaper 11408
+aarch64_irq_handler (returning paths) 4960 in the first build, 4768 in this one; __vec_irq saves 816 more
+x86: timer_interrupt_handler 160 + prof::sample_x86 320 + 40 pushed; one-off wedge reports up to about 8.3 KB
+
+== the tip form: the launcher waits for the battery (image of 659069a59, kernel8.img 19cbb72747b56ea0), 300 s wall (rc=124)
+517: :: SCHED: task 'tests-src' -> core 2 (policy: caller-pinned, no-migrate; prio 1) ::
+518: :: CENSUS: armed=all knob=UNAOS_CENSUS bits=131071 ::
+530: :: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 min_headroom=12448 of=16384 task=capstone -> PASS ::
+531: [flight] ring rolling_kib=1024 pinned_head_kib=64 heap_free_mib=34 captured=41563 (FLIGHTRING B400: the newest 1024 KiB always held, the boot's first 64 KiB pinned)
+601:  FLIGHTRING: reason=floor=false wrapped=true newest=true head=true marker=true tail_live=true prefill=16 ::
+603: :: FLIGHTRING: rolling_kib=192 pinned_kib=64 tail_live=1 prefill_lines=16 wrapped=1 live_wrapped=0 test_lines=3565 -> FAIL ::
+814: :: TESTS: deferred=0 fire=tests at_boot=21 ::
+817: [tests] launcher waited 796 ms for the boot battery (STACKFIX)
+822: :: U11-defer: cross-process unlink-defers-free — B unlinks A's open file; chain freed at A's last close ::
+836: :: [u11fix] park margin — B parked 219ms before unlink-GO (parked_out=0), A parked 227ms before read-GO (parked_out=false) and 229ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS budget=0x8000 ::
+847: :: U11-defer: cross-process unlink-defers-free — name gone at unlink, reader keeps original bytes, chain freed (all FAT copies) + re-allocatable at last close -> PASS ::
+859: :: U11-reap: teardown-last-close reaper — A exits holding the last open of an unlinked file; its chain freed by the reaper ::
+887: :: U11-reap: teardown-last-close reaper — A exits holding the unlinked file open, its chain freed by the reaper (all FAT copies) + re-allocatable, no teardown leak -> PASS ::
+2655: [taskexit] tid=69 name='u7-launch' core=2 reason=exit
+
+== red on the floor: the same tree, only m6g-loader put back to 16 KiB (kernel8.img a101d03c89b7260d), 300 s wall (rc=124); restored after
+-                vcpu, 32 * 1024,
++                vcpu, 16 * 1024,
+429: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
+430: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
+514: :: SCHED: task 'tests-src' -> core 2 (policy: caller-pinned, no-migrate; prio 1) ::
+523: [flight] ring rolling_kib=1024 pinned_head_kib=64 heap_free_mib=34 captured=40393 (FLIGHTRING B400: the newest 1024 KiB always held, the boot's first 64 KiB pinned)
+745: :: CENSUS: armed=all knob=UNAOS_CENSUS bits=131071 ::
+758: :: FLIGHTRING: rolling_kib=1024 pinned_kib=64 tail_live=1 prefill_lines=16 wrapped=1 live_wrapped=0 test_lines=14860 -> PASS ::
+837: :: TESTS: deferred=0 fire=tests at_boot=21 ::
+840: [tests] launcher waited 11 ms for the boot battery (STACKFIX)
+848: :: U11-defer: cross-process unlink-defers-free — B unlinks A's open file; chain freed at A's last close ::
+861: :: [u11fix] park margin — B parked 316ms before unlink-GO (parked_out=0), A parked 326ms before read-GO (parked_out=false) and 329ms before close-GO (parked_out=false); park primitive=SYS_SLEEP_MS budget=0x8000 ::
+870: :: U11-defer: cross-process unlink-defers-free — name gone at unlink, reader keeps original bytes, chain freed (all FAT copies) + re-allocatable at last close -> PASS ::
+884: :: U11-reap: teardown-last-close reaper — A exits holding the last open of an unlinked file; its chain freed by the reaper ::
+912: :: U11-reap: teardown-last-close reaper — A exits holding the unlinked file open, its chain freed by the reaper (all FAT copies) + re-allocatable, no teardown leak -> PASS ::
+2862: [taskexit] tid=69 name='u7-launch' core=2 reason=exit
+3651: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
+3652: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
+5997: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
+5998: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
+8157: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
+8158: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
+10367: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
+10368: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
+12395: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
+12396: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
+14396: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
+14397: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
+16684: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
+16685: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
+19157: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
+19158: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
+21655: :: STACKS: traversed=0 entered=0 floor=6144 under=1 allowed=0 min_headroom=256 of=16384 task=m6g-loader -> FAIL ::
+21656: [stacks] under floor=6144: task=m6g-loader headroom=256 of=16384 allow=NO
+m6g-loader used 16128 B; the direct-call chain without USB is 13680 B, so 2448 B of it came through indirect calls the chain tool does not follow.
+
+== After the review: code 24b36df68 (images built at 983258259, docs only above it) ==
+Type-checks rc=0: Pi baremetal,skip_xhci,witness,tests-at-boot,census; virt tests-at-boot; Orin tegra,ga10bprobe4a;
+x86 ehcihid,sdhcblk,smolnet,wc,sdwrite; x86 ehcihid,kbdwit,sdw,sdhcblk,smolnet,sdwrite; and, because those two do not compile
+fs/unafs.rs, x86 unafs,ehcihid,sdhcblk,smolnet,wc,sdwrite and unafs,ehcihid,sdhcblk,smolnet,sdwrite.
+
+Pi, raspi4b, card, kernel8.img sha256 f25008b6ab2323fd4c11058e0e07c5647858ab4043c541b16d52157e31a3c623, stopped by its own 300 s wall (rc=124):
+:: STACKS: traversed=0 entered=0 floor=6144 under=0 allowed=0 min_headroom=12016 min_task=capstone of=16384 task=capstone -> PASS ::
+[flight] ring rolling_kib=1024 pinned_head_kib=64 heap_free_mib=34 captured=40131 (...)
+:: FLIGHTRING: rolling_kib=1024 pinned_kib=64 tail_live=1 prefill_lines=16 wrapped=1 live_wrapped=0 test_lines=14860 -> PASS ::
+[tests] launcher waited 11 ms for the boot battery (STACKFIX)
+:: U11-defer: ... -> PASS ::    :: U11-reap: ... -> PASS ::
+24 of `[unafs] bind on=task ms=<16..42> stack_kib=64 high_kib=23 rule_kib=48 (...)`; 0 `why=masked`, 0 `bind on=caller`, 0 `bind-died`.
+Replayed against pi4-regression.spec: FAIL, 125 of 129 required, 15 forbidden hits. The 659069a59 capture replays 125 of 129 with 16.
+Its STACKS and why=masked rows are green. New here against that capture: `[wc-k] rollup scope=fills` did not print (nor in the a59c3d93d base capture).
+
+x86 `./arroyo test 300`: rc=1, run complete at 129 s:
+:: STACKS: traversed=0 entered=0 floor=1024 under=0 allowed=0 min_headroom=12560 min_task=xhci-poll of=16384 task=xhci-poll -> PASS ::
+:: STACKS: traversed=0 entered=0 floor=1024 under=0 allowed=0 min_headroom=5600 min_task=winx-app of=16384 task=winx-app -> PASS ::
+:: FLIGHTRING: rolling_kib=3606 ... -> PASS ::
+FAIL lines: SERWIT-1B, PWRDRAIN, VERDICTS, HELPVERB, TSTE vfsroute.refuse, X86BIND, zeolite, TESTF. The first two are not in the
+earlier x86 capture of this branch: both read 65 lines for 64, with a `[heap] poison checked` line of lockreg's in between (the
+QUEUE SR9859 class: serial-ring fixtures count another core's line). Not run a second time.

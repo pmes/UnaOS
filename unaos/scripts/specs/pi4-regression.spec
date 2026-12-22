@@ -2546,3 +2546,12 @@ FORBID :: BOOTLIST: .* -> FAIL ::
 REQUIRE :: SERLINE: masked=16 handed=\d+ sub=\d+ staged=\d+ dropped=0 residue=\d+ -> PASS ::
 COUNT 16 \[serline\] fill \d+
 FORBID \[serial\] dropped \d+ lines
+# --- STACKFIX (LEDGER SR10277), TAIL-APPENDED — the kernel-stack verdict (`stacks.rs`, both arches, once it changes, from
+# --- `mirror_service`). REQUIRE = it printed with no task past its absorber; the FORBIDs red a later FAIL and the
+# --- scheduler's own TRAVERSED report. u7-launch ran past 32 KiB for weeks with `[redzone] ... TRAVERSED` on the wire and
+# --- every lane green.
+REQUIRE :: STACKS: traversed=0 entered=[0-9]+ floor=[0-9]+ under=0 allowed=[0-9]+ min_headroom=[0-9]+ min_task=.* of=[0-9]+ task=.* -> PASS ::
+FORBID :: STACKS: .* -> FAIL ::
+# --- A bind with IRQs masked (any syscall) runs on the caller's own small stack: QUEUE MASKEDBINDSTACK.
+FORBID \[unafs\] bind on=caller .* why=masked
+FORBID \[redzone\] cpu=[0-9]+ LOW-REDZONE TRAVERSED task=

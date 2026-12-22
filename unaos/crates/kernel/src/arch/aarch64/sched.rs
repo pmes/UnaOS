@@ -3737,6 +3737,11 @@ pub fn spawn(name: &'static str, entry: fn(usize), arg: usize, cpu: usize) -> u6
     spawn_inner(name, entry, arg, cpu, PRIO_NORMAL, None, TASK_STACK_SIZE)
 }
 
+/// STACKFIX (LEDGER SR10277) — 32 KiB, for `u6-launch`, `u6b-launch` and `orphan-reaper`: 11456, 13600 and 11408 B off the
+/// ELF (direct calls; a FAT write and the USB rescue only metal takes), and 5776 B more for one interrupt
+/// (`stacks::FLOOR`), which 16 KiB does not hold. The worst of them leaves 13392 B here (24 KiB left 5200, under the floor).
+pub const DEEP_STACK_SIZE: usize = 32 * 1024;
+
 /// U7STK — like `spawn`, but with a caller-sized kernel stack instead of the blanket
 /// [`TASK_STACK_SIZE`]. For the ONE task whose measured high-water does not fit 16 KiB: the fixture
 /// cascade's `u7-launch`, whose entry (`syscall::u7_launcher`) is a straight-line chain of ~47
@@ -3801,8 +3806,17 @@ pub fn spawn_auto(name: &'static str, entry: fn(usize), arg: usize) -> u64 {
 /// CAPABILITY: it reaches into `super::uslots`, the per-board user-MMU facade. Pi, Orin, and (JV1) virt.
 #[cfg(feature = "aarch64_el0")]
 pub fn spawn_user(name: &'static str, user_entry: u64, user_sp: u64, cpu: usize) -> u64 {
-    spawn_user_inner(name, user_entry, user_sp, super::uslots::boot_ttbr0(), cpu, TASK_STACK_SIZE)
+    spawn_user_inner(name, user_entry, user_sp, super::uslots::boot_ttbr0(), cpu, EL0_KSTACK_SIZE)
 }
+
+/// STACKFIX (LEDGER SR10277) — the KERNEL stack of an EL0 task (its syscalls and exceptions run on it): 32 KiB, the size
+/// `run`'s programs already had (`RUN_IMAGE_KSTACK_SIZE`), not the kernel tasks' 16. The syscall handler's deepest chain
+/// off the ELF WITHOUT a UnaFS bind (direct calls) is 21488 B; a syscall runs masked, so no interrupt lands on top of it:
+/// about 11 KB left, 8.8 KB with the indirect calls counted (2448 B on `m6g-loader`'s same image-load path). A syscall that
+/// has to BIND the volume does not fit the rule at `fs::unafs::BIND_STACK`: it binds here, `why=masked`. An unkeyed bind
+/// leaves about 1 to 3 KB; a passphrase-keyed one needs about 41.8 KB and overruns into the heap (QUEUE MASKEDBINDSTACK). On 16 KiB `[el0stkhw]` read up to 16040 B used on QEMU, where no timer interrupt ever lands.
+#[cfg(feature = "aarch64_el0")]
+const EL0_KSTACK_SIZE: usize = 32 * 1024;
 
 /// Like `spawn_user`, but the task runs in its OWN per-task address space (M6d): `user_ttbr0` is the
 /// slot root `slot_l1_pa | (asid << 48)` from `boot::slot_ttbr0`. `dispatch_next` installs it on
@@ -3816,7 +3830,7 @@ pub fn spawn_user_slot(
     user_ttbr0: u64,
     cpu: usize,
 ) -> u64 {
-    spawn_user_inner(name, user_entry, user_sp, user_ttbr0, cpu, TASK_STACK_SIZE)
+    spawn_user_inner(name, user_entry, user_sp, user_ttbr0, cpu, EL0_KSTACK_SIZE)
 }
 
 /// EL0STK — `spawn_stack`'s EL0 twin: like `spawn_user_slot`, but with a caller-sized KERNEL stack for
@@ -3999,7 +4013,7 @@ pub fn spawn_user_thread(
     assert!(cpu < NUM_CPUS, "spawn_user_thread: cpu out of range");
     let done = Arc::new(Semaphore::new(0));
     done.init(); // reserve the waiter list BEFORE the thread can run + post (alloc-free park)
-    let mut stack: Box<[u8]> = alloc::vec![0u8; TASK_STACK_SIZE + STACK_REDZONE + STACK_HIGHGUARD].into_boxed_slice();
+    let mut stack: Box<[u8]> = alloc::vec![0u8; EL0_KSTACK_SIZE + STACK_REDZONE + STACK_HIGHGUARD].into_boxed_slice();
     // EL0STK: paint — see `spawn_user_inner`. Threads retire through the same `exit()` funnel, so
     // `el0_stk_report` reads their stacks too; an unpainted one would report zero fill as depth.
     #[cfg(feature = "witness")]
@@ -5032,7 +5046,7 @@ fn retire_killed(idx: usize, task: Box<Task>) {
     // own under this same id — releasing first would reconcile a task about to raise again. No-op
     // (one eight-entry scan of relaxed loads) for the overwhelming majority of deaths, which hold no
     // barrier at all. Idempotent with the `exit()` arm by the registry's own compare-exchange claim.
-    crate::video::wm::drain_release_dead(tid);
+    crate::video::wm::drain_release_dead(tid); crate::fs::unafs::bind_release_dead(tid); // STACKFIX (SR10277): the UnaFS bind latch
     task.state.store(STATE_FINISHED, Ordering::Release);
     #[cfg(feature = "witness")] if task.user_entry == 0 { serial_println!("[taskexit] tid={} name='{}' core={} reason=killed", tid, task.name, task.cpu); } drop(task); // frees the kernel stack — TASKEXIT (B211): the off-CPU reap names the task's recorded placement first; kernel threads only, same-line fold.
     // Drop this task out of its slot's live count, then settle — which withholds the confirmation while
@@ -5131,7 +5145,7 @@ pub fn exit() -> ! {
         // `wm::close_owner`, which raises and lowers a barrier of its own under this same id, so a
         // release ordered before it would reconcile a task that is about to raise again. Costs one
         // eight-entry scan of relaxed loads on every death, and finds nothing on almost all of them.
-        crate::video::wm::drain_release_dead((*raw).id); #[cfg(feature = "witness")] if (*raw).user_entry == 0 { serial_println!("[taskexit] tid={} name='{}' core={} reason=exit", (*raw).id, (*raw).name, cpu); } // TASKEXIT (rmbp-ledger B211, SMPBALK8's open half): the on-CPU death names its core; kernel threads only — an EL0 death is the `[el0live]` reap ledger's. Same-line fold: no `Location` below moves.
+        crate::video::wm::drain_release_dead((*raw).id); crate::fs::unafs::bind_release_dead((*raw).id); #[cfg(feature = "witness")] if (*raw).user_entry == 0 { serial_println!("[taskexit] tid={} name='{}' core={} reason=exit", (*raw).id, (*raw).name, cpu); } // TASKEXIT (rmbp-ledger B211, SMPBALK8's open half): the on-CPU death names its core; kernel threads only — an EL0 death is the `[el0live]` reap ledger's. Same-line fold: no `Location` below moves.
         (*raw).state.store(STATE_FINISHED, Ordering::Release);
         // `old_sp` is a throwaway on the dying stack — the scheduler never reads it back and never
         // switches into a finished task.
@@ -5553,7 +5567,7 @@ fn dispatch_next(cpu: usize) -> bool {
     unsafe {
         switch_context(SCHED[cpu].scheduler_sp.as_ptr(), entry_sp);
     }
-    super::exceptions::irq_mark(false); spin8(cpu, SPIN8_DISPATCH); let lz = unsafe { guard_state(&(&(*raw).stack)[..STACK_REDZONE]) }; if lz != 0 { let (lid, lnm) = unsafe { ((*raw).id, (*raw).name) }; if GUARD_LO_LAST.swap(lid, Ordering::Relaxed) != lid && GUARD_LO_REPORTS.fetch_add(1, Ordering::Relaxed) < 16 { serial_println!("[redzone] cpu={} LOW-REDZONE {} task={}:{} — this task's OWN SP crossed its usable floor into the {} B absorber below it{}", cpu, if lz & 2 != 0 { "TRAVERSED" } else { "entered" }, lid, lnm, STACK_REDZONE, if lz & 2 != 0 { "; the absorber is EXHAUSTED, so the slab BELOW this stack may already hold a SMASHED parked frame — grow this task's stack NOW" } else { ", which ABSORBED it, so no neighbour was reached — grow this task's stack" }); } } // PREEMPTOFFARMIRQMARKSTALE (zenbook-ledger Z101): every switch-out lands here, so a mark a switch inside the IRQ handler left set is cleared before the scheduler or the next task runs (`exceptions::irq_mark`). LINE-NEUTRAL
+    super::exceptions::irq_mark(false); spin8(cpu, SPIN8_DISPATCH); let lz = unsafe { guard_state(&(&(*raw).stack)[..STACK_REDZONE]) }; if lz != 0 { let (lid, lnm) = unsafe { ((*raw).id, (*raw).name) }; if GUARD_LO_LAST.swap(lid, Ordering::Relaxed) != lid && GUARD_LO_REPORTS.fetch_add(1, Ordering::Relaxed) < 16 { serial_println!("[redzone] cpu={} LOW-REDZONE {} task={}:{} — this task's OWN SP crossed its usable floor into the {} B absorber below it{}", cpu, if lz & 2 != 0 { "TRAVERSED" } else { "entered" }, lid, lnm, STACK_REDZONE, if lz & 2 != 0 { "; the absorber is EXHAUSTED, so the slab BELOW this stack may already hold a SMASHED parked frame — grow this task's stack NOW" } else { ", which ABSORBED it, so no neighbour was reached — grow this task's stack" }); } } { let t = unsafe { &*raw }; crate::stacks::switched_out(t.name, t.id, &t.stack[STACK_REDZONE..t.stack.len() - STACK_HIGHGUARD], lz, t.state.load(Ordering::Acquire) == STATE_FINISHED); } /* STACKFIX (SR10277): the `:: STACKS:` verdict */ // PREEMPTOFFARMIRQMARKSTALE (zenbook-ledger Z101): every switch-out lands here, so a mark a switch inside the IRQ handler left set is cleared before the scheduler or the next task runs (`exceptions::irq_mark`). LINE-NEUTRAL
     let busy_cyc = now_cyc().wrapping_sub(busy_t0);
     // The switch-back always lands IRQ-masked (yield_now/exit mask first; timer_preempt runs in the
     // auto-masked IRQ handler), so the Box reclaim below can't race a re-entrant preempt on this
@@ -8539,7 +8553,7 @@ fn load_witness_poll() {
     // case) would make the interval zero and disable the rate limit, so the same substitute
     // `el0_refusal_rollup` uses is applied here rather than dividing by a fabricated rate.
     let freq = timer::cntfrq();
-    LOAD_POLL_NEXT.store(now + if freq == 0 { 62_500_000 } else { freq }, Ordering::Relaxed);
+    LOAD_POLL_NEXT.store(now + if freq == 0 { 62_500_000 } else { freq }, Ordering::Relaxed); crate::stacks::poll(); // STACKFIX (SR10277): the `:: STACKS:` verdict on the loop the Orin and virt run (`mirror_service` never runs there, SO41)
     let _ = load_witness_emit();
 }
 
@@ -9928,7 +9942,7 @@ fn smpbal_worker(_: usize) {
 /// loaded core". Mirrors `spawn_inner` minus the placement policy/log; used solely by `smpbal_steal_witness`.
 #[cfg(all(feature = "pi", feature = "witness"))]
 fn spawn_stealable_on(name: &'static str, entry: fn(usize), arg: usize, cpu: usize) {
-    let mut stack: Box<[u8]> = alloc::vec![0u8; TASK_STACK_SIZE + STACK_REDZONE + STACK_HIGHGUARD].into_boxed_slice();
+    let mut stack: Box<[u8]> = alloc::vec![STACK_POISON; TASK_STACK_SIZE + STACK_REDZONE + STACK_HIGHGUARD].into_boxed_slice(); // STACKFIX (SR10277): painted like every other stack (`stacks.rs` reads zero fill as depth)
     let ctx_sp = build_initial_frame(&mut stack, task_trampoline);
     let id = NEXT_TID.fetch_add(1, Ordering::Relaxed);
     let task = Box::new(Task {
@@ -11248,6 +11262,21 @@ pub fn spawn_joinable_stack(name: &'static str, entry: fn(usize), arg: usize, cp
     done.init(); // reserve the waiter list BEFORE the task can run + post (alloc-free park)
     let id = spawn_inner(name, entry, arg, cpu, PRIO_NORMAL, Some(done.clone()), stack_bytes);
     JoinHandle { done, id }
+}
+
+/// STACKFIX (LEDGER SR10277): the current task's lifetime stack high-water in bytes (the `witness` paint), or `None` in a
+/// build without the paint or outside a task. The caller masks IRQs, as for [`current_stack_bounds`].
+pub fn current_stack_high() -> Option<usize> {
+    #[cfg(feature = "witness")]
+    {
+        let (lo, hi) = current_stack_bounds()?;
+        let len = (hi - lo) as usize;
+        // SAFETY: this core's own current task's usable span, mapped and live; bytes are only read.
+        let free = (0..len).take_while(|&i| unsafe { core::ptr::read_volatile((lo as *const u8).add(i)) } == STACK_POISON).count();
+        Some(len - free)
+    }
+    #[cfg(not(feature = "witness"))]
+    None
 }
 
 // ══ PREEMPTOFFARM (zenbook-ledger Z67) — `preemptoff`, x86's API on the aarch64 count COMPGATE already keeps ══
