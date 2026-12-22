@@ -11,3 +11,36 @@ Planted: ❌ glassauth gate: 5 finding(s). Use fs::pathauth::Actor::person() (or
   video/zz_gateplant_glassauth.rs:2: `<module>` reaches files with the kernel's authority (table x1) and has no row
   video/zz_gateplant_glassauth.rs:4: `p` reaches files with the kernel's authority (table x1) and has no row
 (rc 1)
+
+Review R7 (2026-12-22): fs/trash.rs and fs/assoc.rs brought under the gate, before their rows were written (rc 1):
+
+❌ glassauth gate: 29 finding(s). Use fs::pathauth::Actor::person() (or for_line() in a shell verb).
+  fs/assoc.rs:34: `<module>` reaches files with the kernel's authority (principal x1) and has no row
+  fs/assoc.rs:962: `build_stamped` reaches files with the kernel's authority (principal x1) and has no row
+  fs/assoc.rs:941: `build_stamped` reaches files with the kernel's authority (table x1) and has no row
+  fs/assoc.rs:381: `create_grouped` reaches files with the kernel's authority (principal x1) and has no row
+  fs/assoc.rs:679: `cycle_preferred_in` reaches files with the kernel's authority (principal x1) and has no row
+  fs/assoc.rs:442: `ensure_dirs` reaches files with the kernel's authority (principal x1) and has no row
+  fs/assoc.rs:153: `opener_for` reaches files with the kernel's authority (table x1) and has no row
+  fs/assoc.rs:836: `openertrust_selftest` reaches files with the kernel's authority (principal x1) and has no row
+  fs/assoc.rs:835: `openertrust_selftest` reaches files with the kernel's authority (table x1) and has no row
+  fs/assoc.rs:1214: `override_refusal` reaches files with the kernel's authority (table x1) and has no row
+  fs/assoc.rs:471: `owe` reaches files with the kernel's authority (table x1) and has no row
+  fs/assoc.rs:177: `root_takes_attrs` reaches files with the kernel's authority (principal x1) and has no row
+  fs/assoc.rs:263: `seed_in` reaches files with the kernel's authority (principal x1) and has no row
+  fs/assoc.rs:721: `selftest` reaches files with the kernel's authority (principal x1) and has no row
+  fs/assoc.rs:720: `selftest` reaches files with the kernel's authority (table x1) and has no row
+  fs/assoc.rs:538,539,543: `set_preferred_in` reaches files with the kernel's authority (principal x3) and has no row
+  fs/assoc.rs:558: `shell_verb` reaches files with the kernel's authority (table x1) and has no row
+  fs/assoc.rs:1284: `stamp_invalidate_for` reaches files with the kernel's authority (principal x1) and has no row
+  fs/assoc.rs:1164,1180: `stamp_selftest` reaches files with the kernel's authority (principal x2) and has no row
+  fs/assoc.rs:1150: `stamp_selftest` reaches files with the kernel's authority (table x1) and has no row
+  fs/assoc.rs:66: `str_attr` reaches files with the kernel's authority (principal x1) and has no row
+  fs/assoc.rs:692: `view_service` reaches files with the kernel's authority (table x1) and has no row
+  fs/trash.rs:22: `<module>` reaches files with the kernel's authority (principal x1) and has no row
+  fs/trash.rs:32: `mt` reaches files with the kernel's authority (table x1) and has no row
+  fs/trash.rs:324,326,326,338,339: `rm_selftest` reaches files with the kernel's authority (principal x5) and has no row
+  fs/trash.rs:358,370,372,372,393,407,427,429,434: `selftest` reaches files with the kernel's authority (principal x9) and has no row
+  fs/trash.rs:203: `trash` reaches files with the kernel's authority (principal x1) and has no row
+  fs/trash.rs:101: `watching` reaches files with the kernel's authority (Actor::upkeep x1) and has no row
+  glassauth-allow.txt:9: drivers/hda_play.rs|probe_task|Actor::kernel matches nothing: delete the row

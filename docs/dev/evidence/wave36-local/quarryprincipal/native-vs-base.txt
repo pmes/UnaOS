@@ -57,3 +57,41 @@ FAIL in both: APPMENU2 BEZEL BOOTFAT BRIGHTKEYS BRIGHTSTEP CONSOLEPICK DESKTOPCR
 ## WALLPAPER A-fails
    A :: WALLPAPER: src=/home/gab/GA-SECRET.TXT WxH=0x0 scaled=0x0 letterbox=0 ms=2 reason=vfs-eacces -> FAIL ::
    B :: WALLPAPER: src=procedural WxH=1280x800 scaled=1280x800 letterbox=0 ms=259 -> PASS ::
+
+Review round (2026-12-22), verdict tags of 21d831dd5 (A) against 4d48630ac (B), one lane each:
+
+NATIVE
+A fails 55 B fails 56
+FAIL in both: APPMENU2 BEZEL BOOTFAT BOOTLIST BRIGHTKEYS BRIGHTSTEP CONSOLEPICK DESKTOPCRAFT DOCKGONE DOCKPIN DOCKPINS DOCKRUN DONGLEBOOT FILESEARCH FIXTURERETAIN GATESTEAL HELPVERB I8042 INPUTSTALL LINUXABI LINUXABI-KAT LINUXABI-KAT2 LINUXABI-KAT3 LINUXABI2 LINUXABI3 LOGINRENDER NLE PLAYER POWER-UI
+
+## A11YTREE B-only-fails
+   A :: A11YTREE: windows=2 nodes=12 unnamed=0 focus=ok ring_px=3 s2=2 stops=108/108 missed=0 wire=ok -> PASS ::
+   B :: A11YTREE: windows=2 nodes=12 unnamed=0 focus=ok ring_px=3 s2=2 stops=104/108 missed=4 wire=ok -> FAIL ::
+
+## LINUXABI-KAT4 A-fails
+   A :: LINUXABI-KAT4: cow=ok cow_kernel=ok cow_prot=ok shared_fork=ok exec_lazy=fail(33) sigbus=fail(40) fail=33 exit=33 -> FAIL ::
+   B :: LINUXABI-KAT4: cow=ok cow_kernel=ok cow_prot=ok shared_fork=ok exec_lazy=ok sigbus=ok fail=none exit=0 -> PASS ::
+
+## PREEMPTAUDIT A-fails
+   A :: PREEMPTAUDIT: sites=176 isr=13 holder=136 both=27 converted=1 converted_sdhc=1 converted_unafs=1 unafs_leg=ok sdhc_irq_on=ok hold_irq_on=ok tick_in_hold=ok switched=0 loan_wait=ok loan_wait_us=2189 ptp_path=skip(no-uvc) ptp_yield=skip(no-uvc) ptp_yield_windows=0 loan_shed=0 loan_shed_kat=hel
+   B :: PREEMPTAUDIT: sites=176 isr=13 holder=136 both=27 converted=1 converted_sdhc=1 converted_unafs=1 unafs_leg=ok sdhc_irq_on=ok hold_irq_on=ok tick_in_hold=ok switched=0 loan_wait=ok loan_wait_us=2017 ptp_path=skip(no-uvc) ptp_yield=skip(no-uvc) ptp_yield_windows=0 loan_shed=0 loan_shed_kat=ok 
+
+## VIDEOPLAYER B-only-fails
+   A :: VIDEOPLAYER: open=ok frames=81 dropped=1 fps=30 av_sync_ms=1396 clock=wall codec=av1 -> PASS ::
+   B :: VIDEOPLAYER: open=ok frames=81 dropped=1 fps=30 av_sync_ms=2091 clock=wall codec=av1 -> FAIL ::
+
+## ZOOM B-only-fails
+   A :: ZOOM: z=2 px_ok=3 present_us=9845 -> PASS :: panel=1280x800 smooth_us=82013 engage_us=1663 budget_us=4000 under=0 lost=0 why=- present_full_us=10268 present_band_us=472 rows=32/800 skipped=1 furn_rows=ok furn=1/2 sweep_whole=0 sweep_boot=0 flush_noted=1 double_notes=0 pass_notes=0
+   B :: ZOOM: z=2 px_ok=3 present_us=13872 -> FAIL :: panel=1280x800 smooth_us=94578 engage_us=2153 budget_us=4000 under=0 lost=0 why=band present_full_us=14625 present_band_us=10850 rows=590/800 skipped=0 furn_rows=ok furn=1/2 sweep_whole=0 sweep_boot=0 flush_noted=1 double_notes=0 pass_notes=0
+
+FAT
+A fails 58 B fails 58
+FAIL in both: APPMENU2 BEZEL BOOTLIST BRIGHTKEYS BRIGHTSTEP CONSOLEPICK DESKTOPBUILT DESKTOPCRAFT DIMIDLE DOCKGONE DOCKPIN DOCKPINS DOCKRUN FILEOPEN GATESTEAL GLASSFIX2 HELPF1 HELPSEARCH HELPVERB I8042 INPUTSTALL LINUXABI LINUXABI-KAT LINUXABI2 LINUXABI3 MACHINE-KEY-UNSET NOTELEMETRY PLAYER PLAYWAV 
+
+## PUMPWEDGE B-only-fails
+   A (absent)
+   B :: PUMPWEDGE: age_ms=2023 last_step=net holder=- rehome=none deaths=0 -> FAIL :: pump=16@cpu5 passes=65 wedges=3 bound_ms=2000 heap_holder=none heap_spin_ms=0
+
+## ZOOM A-fails
+   A :: ZOOM: z=2 px_ok=3 present_us=11294 -> FAIL :: panel=1280x800 smooth_us=66957 engage_us=1805 budget_us=4000 under=0 lost=0 why=band present_full_us=10337 present_band_us=4512 rows=330/800 skipped=1 furn_rows=ok furn=1/2 sweep_whole=0 sweep_boot=0 flush_noted=1 double_notes=0 pass_notes=0
+   B :: ZOOM: z=2 px_ok=3 present_us=6779 -> PASS :: panel=1280x800 smooth_us=43558 engage_us=1226 budget_us=4000 under=0 lost=0 why=- present_full_us=6706 present_band_us=369 rows=32/800 skipped=1 furn_rows=ok furn=1/2 sweep_whole=0 sweep_boot=0 flush_noted=1 double_notes=0 pass_notes=0
