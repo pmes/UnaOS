@@ -773,6 +773,7 @@ fn resolve_task(_: usize) {
         crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", v.name).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, v.name).as_bytes());
         {
             let mut r = RESOLVING.lock();
+            crate::fs::volbind::attach(crate::fs::volbind::Key::Src(v.source()), crate::fs::volbind::Kind::Removable); // PATHAUTH3 R2.2 (SR10269): bound as `reconcile`'s mounts are, before anyone can see it
             MOUNTED.lock().push(v.clone());
             r.retain(|(x, _, _)| x.disk != v.disk);
         }
