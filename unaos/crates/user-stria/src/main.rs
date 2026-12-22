@@ -57,7 +57,7 @@
 //   `:: STRIA: frame n=<n> pts_ms=<p> late_ms=<l> ::` every 30th picture shown
 //   `:: STRIA: end -> PASS|FAIL|UNSHOWN frames=<n> audio=<ok|gaps|none> drift_ms=<n> film_gap_ms=<n> film_underruns=<n> film_shown=<shown>/<pictures> late_max_ms=<n> dropped=<n> clock=<audio|wall> film_cost_ms=<n>/<frame> ::`
 //   (the first 120 bytes after `-> ` are what the kernel's reader keeps: the three judged numbers come before the rest;
-//   `audio=gaps`: the sound ran with more underruns than the floor allows; UNSHOWN: only the ratio missed, and the
+//   `audio=gaps`: the sound ran with more underruns than the floor allows; UNSHOWN: only the ratio or the lateness missed, and the
 //   decode of one picture and its sound took longer than the picture lasts: the machine, not the player)
 
 extern crate alloc;
@@ -106,10 +106,12 @@ const STALE_MS: u64 = 250;
 /// The sound decoded per pass (the window stays live while a slow decoder catches up).
 const BLOCKS_PER_TICK: usize = 6;
 /// THE FILM'S FLOOR (review of ed8ec9601, B1): what a play must reach to end PASS. The longest film time between two
-/// shown pictures, the sound's underruns (10 ms each), and one picture shown of every FLOOR_RATIO decoded.
+/// shown pictures, the sound's underruns (10 ms each), one picture shown of every FLOOR_RATIO decoded, and the most a
+/// picture may come after its time.
 const FLOOR_GAP_MS: u64 = 500;
 const FLOOR_UNDERRUNS: i64 = 10;
 const FLOOR_RATIO: u64 = 4;
+const FLOOR_LATE_MS: u64 = 500;
 /// A written end of stream that has not played out by then is taken as played.
 const DRAIN_MS: u64 = 4_000;
 /// The default file when none is named (the staged sample, its card twin under a UnaFS root).
@@ -843,6 +845,8 @@ impl Session {
             ("FAIL", Some("underruns"))
         } else if self.shown * FLOOR_RATIO < all {
             (if cost > self.frame_ms { "UNSHOWN" } else { "FAIL" }, Some("pace"))
+        } else if self.late_max > FLOOR_LATE_MS {
+            (if cost > self.frame_ms { "UNSHOWN" } else { "FAIL" }, Some("late"))
         } else {
             ("PASS", None)
         };
