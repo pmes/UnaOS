@@ -212,6 +212,11 @@ impl Thumb {
 pub trait FirstPicture {
     /// The picture this packet completes, if any; an error ends the search (the poster rule's own).
     fn decode(&mut self, pkt: &Packet) -> Result<Option<Rgba>, ()>;
+    /// THUMB-HEVC-SPEED (SR1684): the picture it has decoded and holds back until later ones could no longer come before
+    /// it, given up now; nothing is decoded after it. None: it holds none.
+    fn held(&mut self) -> Option<Rgba> {
+        None
+    }
 }
 
 /// Font files a face hands [`Host::faces`]: upright regular ones, TrueType or OpenType, each optional.

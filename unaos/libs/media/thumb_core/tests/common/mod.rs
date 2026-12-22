@@ -59,6 +59,12 @@ impl FirstPicture for Pic {
             Err(_) => Err(()),
         }
     }
+    fn held(&mut self) -> Option<Rgba> {
+        if self.refuse_all {
+            return None;
+        }
+        self.d.flush().into_iter().next().map(|f| Rgba { w: f.width, h: f.height, rgba: f.to_rgba() })
+    }
 }
 impl Host for TestHost {
     fn video(&mut self, t: &Track) -> Option<Box<dyn FirstPicture>> {

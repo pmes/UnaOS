@@ -114,6 +114,41 @@ fn amberthumbs_poster_rule_tries_eight_samples_then_words() {
     assert_eq!(h.decodes.load(Relaxed), 1);
 }
 
+/// THUMB-HEVC-SPEED (LEDGER SR1684): a decoder that holds its first picture back (it may be shown after later ones) is asked
+/// for it after the first sample, a keyframe: one sample decoded, on a table open and on a Matroska. Holding none, it is
+/// given the next ones as before, and never asked again.
+#[test]
+fn hevcspeed_the_picture_held_back_is_the_poster() {
+    struct Late(Arc<[std::sync::atomic::AtomicU64; 2]>, bool);
+    impl FirstPicture for Late {
+        fn decode(&mut self, _: &Packet) -> Result<Option<Rgba>, ()> {
+            let n = self.0[0].fetch_add(1, Relaxed) + 1;
+            Ok((n == 3).then(|| Rgba { w: 4, h: 4, rgba: vec![7; 64] }))
+        }
+        fn held(&mut self) -> Option<Rgba> {
+            self.0[1].fetch_add(1, Relaxed);
+            self.1.then(|| Rgba { w: 4, h: 4, rgba: vec![9; 64] })
+        }
+    }
+    struct LateHost(Arc<[std::sync::atomic::AtomicU64; 2]>, bool);
+    impl Host for LateHost {
+        fn video(&mut self, _: &Track) -> Option<Box<dyn FirstPicture>> {
+            Some(Box::new(Late(self.0.clone(), self.1)))
+        }
+        fn bare_audio(&mut self, src: Arc<dyn ReadAt>) -> Box<dyn audio_core::io::Read> {
+            TestHost::new().bare_audio(src)
+        }
+    }
+    let films: [Arc<dyn ReadAt>; 2] = [film_7gb(), demux_core::testkit::Webm::new(8)];
+    for film in films {
+        for (holds, want) in [(true, (9, 1, 1)), (false, (7, 3, 1))] {
+            let mut h = LateHost(Default::default(), holds);
+            let Thumb::Still { pic, .. } = make(Kind::Film, film.clone(), &Caps::HOST, &flag(), &mut h) else { panic!() };
+            assert_eq!((pic.rgba[0], h.0[0].load(Relaxed), h.0[1].load(Relaxed)), want);
+        }
+    }
+}
+
 #[test]
 fn amberthumbs_film_over_its_budget_stops() {
     let small = Caps { film_bytes: 2048, ..Caps::HOST };

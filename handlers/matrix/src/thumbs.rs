@@ -261,6 +261,9 @@ impl FirstPicture for Pic {
             Err(_) => Err(()),
         }
     }
+    fn held(&mut self) -> Option<Rgba> {
+        self.0.flush().into_iter().next().map(|f| Rgba { w: f.width, h: f.height, rgba: f.to_rgba() })
+    }
 }
 
 /// The host's decoder registry, its still pictures' codecs, its ONE bare-audio reader and its installed faces.

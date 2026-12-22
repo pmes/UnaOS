@@ -1,0 +1,22 @@
+THUMB-HEVC-SPEED (SR1684): where the 1.4 to 2.0 s and 180 MB of a 4K HEVC film's poster went.
+
+1. Three pictures were decoded to show one. The decoder gives a picture only when no later one can come before it, so with B pictures the first
+   comes out after the third is decoded: 730, 380 and 277 ms, then 85 ms of colour. The poster rule now asks a decoder for what it holds after a first
+   sample that is a keyframe. The same for H.264 with B pictures (4K: 725 + 394 + 306 ms). It is the same picture: the film's first.
+2. Of one intra picture's 730 ms, 75 % was the inverse transform (callgrind: 8.2 thousand million instructions, 6.1 of them there), written as the
+   standard writes it, a full matrix product in 64 bits. Now in 32 bits, by the matrix's symmetry, rows of zeros skipped, scratch the size of the
+   block. The same residual to the bit: against the old form (kept for extended precision) on every size, dense, sparse and at the ends of the
+   range, and hevc_core's 38 conformance tests over the JCT-VC and WPT vectors on this machine.
+
+One 4K intra picture (scratch probe, release, load 4.4 to 5): 730 -> 300 ms; the B pictures after it 380 -> 195, 277 -> 215.
+Playback of HEVC, and Facet's HEIC, gain the same.
+
+Matrix's own decoders (tests/remake_cost.rs, release, cold, median of 5, load 4.3 to 5.2):
+file                                    before                    now
+HEVC 4K, a phone's settings             1,435 to 1,992 ms, 180 MB 426 ms (417-509), 92 MB, 0.58 MB read for 0.79
+H.264 4K with B pictures                not measured apart        697 ms (691-720), 74 MB
+12 MP HEIC by its 48 tiles              2,036 ms (1,930-2,146)    1,139 ms (1,082-1,222) and 1,027 (1,012-1,105) in two runs
+("before" for the film is films.txt of thumbmore, the same command and load; the HEIC's is heic.txt here)
+
+What is left of the film's 426 ms: about 300 the picture, 85 its colour at full size, 40 making it small. Making it small before its colour would
+save perhaps 80. Not done.
