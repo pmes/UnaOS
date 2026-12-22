@@ -297,8 +297,14 @@ mod live {
     const READY_BOUND_MS: u64 = 1500;
     /// Three exits inside this: no more starts this session.
     const EXIT_WINDOW_MS: u64 = 60_000;
-    /// An exit sooner than this after READY makes the next start wait.
-    const QUICK_MS: u64 = 10_000;
+    /// An exit sooner than this after READY is one of a row: each makes the next start wait longer, up to [`WAIT_MAX_MS`], and
+    /// this many end the starts of the session, however far apart they are.
+    const STEADY_MS: u64 = 300_000;
+    const WAIT_MAX_MS: u64 = 60_000;
+    const ROW_MAX: u32 = 10;
+    /// The last program's slot is asked again this often, this many times, before anything is read from the volume.
+    const HELD_ASK_MS: u64 = 500;
+    const HELD_ASKS: u32 = 20;
     const PASS_MS: u64 = 50;
     /// A session may open before the volume with `/apps` is bound (a slow stick): until then the image is not missing, and the
     /// start asks again this often, this long.
@@ -323,13 +329,15 @@ mod live {
         /// The last three exits' times, oldest first; quick exits in a row.
         exits: [u64; 3],
         quick: u32,
+        /// Asks in a row that found the last program's slot not cleared yet.
+        held: u32,
         /// No more starts this session.
         stopped: bool,
         /// The hang watch: the last count of taken frames, and since when it has stood still with frames waiting.
         taken: u32,
         since: u64,
     }
-    static LIFE: crate::sync::Mutex<Life> = crate::sync::Mutex::new(Life { open: false, opened: 0, epoch: 0, n: 0, pid: 0, owner: 0, born: 0, due: 0, delay: 0, exits: [0; 3], quick: 0, stopped: false, taken: 0, since: 0 });
+    static LIFE: crate::sync::Mutex<Life> = crate::sync::Mutex::new(Life { open: false, opened: 0, epoch: 0, n: 0, pid: 0, owner: 0, born: 0, due: 0, delay: 0, exits: [0; 3], quick: 0, held: 0, stopped: false, taken: 0, since: 0 });
     static READY_AT: AtomicU64 = AtomicU64::new(0);
     /// Frames the holder took from its mailbox: the ONLY thing that says it is alive.
     static TAKEN: AtomicU32 = AtomicU32::new(0);
@@ -365,7 +373,7 @@ mod live {
         #[cfg(feature = "login")]
         crate::video::postbox::session_open(crate::fs::users::session_key());
         let mut l = LIFE.lock();
-        *l = Life { open: true, opened: crate::arch::ms(), epoch: session_now(), n: 0, pid: 0, owner: 0, born: 0, due: crate::arch::ms().max(1), delay: 0, exits: [0; 3], quick: 0, stopped: false, taken: 0, since: 0 };
+        *l = Life { open: true, opened: crate::arch::ms(), epoch: session_now(), n: 0, pid: 0, owner: 0, born: 0, due: crate::arch::ms().max(1), delay: 0, exits: [0; 3], quick: 0, held: 0, stopped: false, taken: 0, since: 0 };
     }
 
     /// The session closes: no more starts, and the program ends before the session's sweep runs.
@@ -478,14 +486,18 @@ mod live {
             0 => 0,
             at => now.saturating_sub(at),
         };
-        l.quick = if lived >= QUICK_MS { 0 } else { l.quick + 1 };
+        l.quick = if lived >= STEADY_MS { 0 } else { l.quick + 1 };
         l.exits = [l.exits[1], l.exits[2], now.max(1)];
-        l.delay = if l.quick <= 1 { 0 } else { (500u64 << (l.quick - 2).min(3)).min(4000) };
+        l.delay = if l.quick <= 1 { 0 } else { (500u64 << (l.quick - 2).min(7)).min(WAIT_MAX_MS) };
         l.due = now.max(1) + l.delay;
         if l.exits[0] != 0 && now - l.exits[0] <= EXIT_WINDOW_MS {
-            stop(l, "three-exits", "Notifications are paused", "They are kept and will show when the desktop program runs again. It is tried again the next time you log in.");
+            stop(l, "three-exits", PAUSED.0, PAUSED.1);
+        } else if l.quick >= ROW_MAX {
+            stop(l, "exits-in-a-row", PAUSED.0, PAUSED.1);
         }
     }
+
+    const PAUSED: (&str, &str) = ("Notifications are paused", "They are kept and will show when the desktop program runs again. It is tried again the next time you log in.");
 
     /// No more starts this session, said once: the wire and the kernel's own alert (no focus taken).
     fn stop(l: &mut Life, why: &str, title: &str, line: &str) {
@@ -531,8 +543,7 @@ mod live {
             (l.open && !l.stopped && l.pid == 0 && l.due != 0 && crate::arch::ms() >= l.due).then_some((l.n + 1, l.delay))
         };
         if let Some((n, delay)) = go {
-            start(n, delay);
-            if n > 1 {
+            if start(n, delay) && n > 1 {
                 serial_println!("[wmcap] restart ms={}", crate::arch::ms().saturating_sub(t0));
             }
         }
@@ -566,8 +577,23 @@ mod live {
         crate::shell::vfs_mount_table().stat("/apps").is_ok()
     }
 
-    fn start(n: u32, delay: u64) {
-        let epoch = LIFE.lock().epoch;
+    /// `false` = nothing was started.
+    fn start(n: u32, delay: u64) -> bool {
+        let epoch = {
+            let mut l = LIFE.lock();
+            if holder().is_some() {
+                l.held += 1;
+                l.due = crate::arch::ms() + HELD_ASK_MS;
+                if l.held == 1 {
+                    serial_println!("[elessar] start waits reason=held");
+                } else if l.held > HELD_ASKS {
+                    stop(&mut l, "held", PAUSED.0, PAUSED.1);
+                }
+                return false;
+            }
+            l.held = 0;
+            l.epoch
+        };
         // The file is judged again at every session open: a repaired image starts, the same bad one is refused again.
         let got = image().and_then(|(c, b)| judge(&b).map(|d| (c, b, d)).map_err(|(why, d)| {
             serial_println!("[elessar] start refused reason={} sha256={}", why, Hex(&d));
@@ -575,7 +601,7 @@ mod live {
         }));
         let mut l = LIFE.lock();
         if !l.open || l.epoch != epoch {
-            return; // the session it was read for has closed; the next one's start is its own
+            return false; // the session it was read for has closed; the next one's start is its own
         }
         l.due = 0;
         let (_copy, bytes, digest) = match got {
@@ -585,7 +611,7 @@ mod live {
                 l.born = crate::arch::ms();
                 READY_AT.store(0, Relaxed);
                 exited(&mut l, "no-memory", crate::arch::ms());
-                return;
+                return false;
             }
             Err("absent") if !apps_bound() && crate::arch::ms().saturating_sub(l.opened) < VOLUME_WAIT_MS => {
                 if delay != VOLUME_ASK_MS {
@@ -593,7 +619,7 @@ mod live {
                 }
                 l.delay = VOLUME_ASK_MS;
                 l.due = crate::arch::ms() + VOLUME_ASK_MS;
-                return;
+                return false;
             }
             Err(why) => {
                 if !matches!(why, "unpinned" | "pin-mismatch") {
@@ -606,14 +632,9 @@ mod live {
                 };
                 let line = alloc::format!("The desktop program is {}. They are kept and will show when it runs again, after the system is repaired.", what);
                 stop(&mut l, why, "Notifications are off", &line);
-                return;
+                return false;
             }
         };
-        if holder().is_some() {
-            serial_println!("[elessar] start refused why=held");
-            l.due = crate::arch::ms() + 500;
-            return;
-        }
         drop(l);
         READY_AT.store(0, Relaxed);
         let r = crate::arch::syscall::spawn_desktop(&bytes);
@@ -626,7 +647,7 @@ mod live {
                 finish(pid, owner);
                 said_exit("logout", now);
             }
-            return;
+            return false;
         }
         l.n = n;
         l.born = now;
@@ -639,10 +660,12 @@ mod live {
                 drop(l);
                 serial_println!("[elessar] start n={} delay_ms={} path={} sha256={}", n, delay, super::PATH, Hex(&digest));
                 let _ = event(una_abi::SHELL_EV_SESSION, &[1, (n > 1) as u8]);
+                true
             }
             Err(why) => {
                 serial_println!("[elessar] start n={} loader={}", n, why);
                 exited(&mut l, "loader", now);
+                false
             }
         }
     }
