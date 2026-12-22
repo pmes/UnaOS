@@ -631,7 +631,7 @@ pub fn defer_contended(args: fmt::Arguments, spins: &mut u32) -> Defer {
         Defer::Lost => {
             // Counted in `DROPPED`, announced by the next drain, and still a SERWIT-1 FAIL. The law
             // does not bend for the fix that was supposed to satisfy it.
-            note_dropped();
+            note_dropped(); note_lost_tag(args); // SERIALLINELOSS (SR10273): the lost line's tag for the marker's `last=` (file tail). LINE-NEUTRAL, code before the comment.
             Defer::Lost
         }
         Defer::Retry => {
@@ -891,11 +891,11 @@ fn report_losses<F: FnMut(&str)>(emit: &mut F) {
         n: 0,
         truncated: false,
     };
-    let _ = write!(
+    let _ = if dropped == 0 { write!(
         w,
         "[serial] dropped {} lines, truncated {} (staging ring full, depth {})\n",
         dropped, truncated, SLOTS
-    );
+    ) } else { let mut t = [0u8; 8]; write!(w, "[serial] dropped {} lines, truncated {} (staging ring full, depth {}) last={} -> FAIL ::\n", dropped, truncated, SLOTS, lost_tag_str(&mut t)) }; // SERIALLINELOSS (SR10273): a LOSS is a verdict. ASCII-only tag (`lost_tag_str`, file tail) and `-> FAIL ::` last, so the marker is always valid UTF-8 and the verdict is never the part `MARKER_LEN` cuts (111 B at u32 maxima). A truncation-only marker keeps its text: that line is on the wire, sealed. LINE-NEUTRAL, code before the comment.
     let n = w.n;
     if let Ok(s) = core::str::from_utf8(&buf[..n]) {
         // Deliberately NOT counted in `EMITTED`: that counter means "submitted lines that reached the
@@ -3533,16 +3533,16 @@ fn sertx_selftest() { if crate::tests::defer_polled("serialtx", sertx_body, &SER
 /// machine that has no next anything, and this one is the ordinary case where there simply has not
 /// been a print for a while.
 ///
-/// aarch64 is a deliberate no-op: that arch still writes its own line synchronously inside the mask
-/// (B154 measures it rather than changing it), so a line that reached `_print` there has already
-/// reached the wire and the only residue is the contended one, which rides the next print exactly as
-/// it did before this arc. When the aarch64 port lands, this is the function it also wires up.
+/// aarch64 (SERIALLINELOSS, SR10273): masked, `SERIAL_PORT.try_lock`, one capped drain through the guard
+/// (`residual_drain_arm`, file tail). Since masked prints hand off to `_print`, an unmasked line can find the
+/// UART held by one and be staged with no later print to carry it; metal media builds run no census to flush it.
+/// The Jetson never calls `mirror_service` (orin-queue SO41), so a staged last line there waits for the next print.
 #[inline]
 pub fn residual_drain() {
     #[cfg(target_arch = "x86_64")]
     {
         let _ = crate::arch::serial::drain_owner();
-    }
+    } #[cfg(target_arch = "aarch64")] residual_drain_arm(); // SERIALLINELOSS (SR10273, condition 7). LINE-NEUTRAL, code before the comment.
 }
 
 // BOOTVERDICTS (rmbp-ledger B472, R80) — TAIL-APPENDED. SERWIT-2 is an accounting AUDIT, so it is a test:
@@ -3619,4 +3619,61 @@ impl Drop for Drainer {
             DRAINER.store(false, Ordering::Release);
         }
     }
+}
+
+// ---- SERIALLINELOSS (LEDGER SR10273): the lost line's tag, and the aarch64 residual drain (tail block) ----
+
+/// The tag (`serial_line::tag_key`, up to 8 bytes packed little-endian, 0 = none) of the last line
+/// [`defer_contended`] wrote off. Last writer wins; read only by [`report_losses`]' marker.
+static LOST_TAG: AtomicU64 = AtomicU64::new(0);
+
+/// Record the tag of a line that is being written off. Formats the first 16 bytes of `args` into a stack
+/// buffer: no allocation, no lock, no print. Runs inside `_print`'s masked region on both arches.
+fn note_lost_tag(args: fmt::Arguments) {
+    let mut head = [0u8; 16];
+    let mut w = BoundedWriter { buf: head.as_mut_ptr(), cap: head.len(), n: 0, truncated: false };
+    let _ = w.write_fmt(args);
+    let n = w.n;
+    LOST_TAG.store(crate::serial_line::tag_key(&head[..n]), Ordering::Relaxed);
+}
+
+/// Render [`LOST_TAG`] for the marker: ASCII graphic bytes only, stopping at the first 0 byte; any other
+/// byte (a cut multi-byte char among them) becomes `?`; an unknown tag is `?`. Always valid UTF-8.
+fn lost_tag_str(out: &mut [u8; 8]) -> &str {
+    let k = LOST_TAG.load(Ordering::Relaxed).to_le_bytes();
+    let mut n = 0usize;
+    for &c in k.iter() {
+        if c == 0 {
+            break;
+        }
+        out[n] = if c.is_ascii_graphic() { c } else { b'?' };
+        n += 1;
+    }
+    if n == 0 {
+        out[0] = b'?';
+        n = 1;
+    }
+    core::str::from_utf8(&out[..n]).unwrap_or("?")
+}
+
+/// aarch64 arm of [`residual_drain`]: the shape of `arch/aarch64/serial.rs`'s own drain, masked so an IRQ on
+/// this core never meets a `SERIAL_PORT` holder it interrupted; `try_lock`, so a held UART means its holder
+/// drains. Capped ([`drain_capped`]): this is the ordinary main-loop case, not a dying machine.
+#[cfg(target_arch = "aarch64")]
+fn residual_drain_arm() {
+    crate::arch::without_interrupts(|| {
+        if let Some(mut guard) = crate::arch::serial::SERIAL_PORT.try_lock() {
+            crate::serial_ring::drain_capped(|s: &str| {
+                tx_note_bytes(s.len());
+                #[cfg(feature = "logts")]
+                {
+                    let _ = crate::logts::PrefixWriter { inner: &mut *guard }.write_str(s);
+                }
+                #[cfg(not(feature = "logts"))]
+                {
+                    let _ = guard.write_str(s);
+                }
+            });
+        }
+    });
 }

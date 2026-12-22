@@ -540,3 +540,13 @@ FORBID :: STACKS: .* -> FAIL ::
 # --- A bind with IRQs masked (any syscall) runs on the caller's own small stack: QUEUE MASKEDBINDSTACK.
 FORBID \[unafs\] bind on=caller .* why=masked
 FORBID :: STACK: task=.* overflow guard hit .* TRAVERSED ::
+
+# ── SERIALLINELOSS (LEDGER SR10273), TAIL-APPENDED ────────────────────────────────────────────────
+# `tests serline` (serial_line.rs tail; runs at boot under tests-at-boot from `census_poll`): 16 masked
+# prints, each holding LINE_BUSY and SERIAL1, so each is handed to `_print` and staged. The REQUIRE is the
+# fixture's verdict; the COUNT is the wire count of its 16 lines (the in-kernel counters can be raised by
+# other cores, the wire count cannot); the FORBID reds any staging-ring loss marker. In this file and not
+# x86-test.spec: that file is read on every x86 leg and forbids REQUIRE/COUNT rows (x86-test.spec:9-38).
+REQUIRE :: SERLINE: masked=16 handed=\d+ sub=\d+ staged=\d+ dropped=0 residue=\d+ -> PASS ::
+COUNT 16 \[serline\] fill \d+
+FORBID \[serial\] dropped \d+ lines

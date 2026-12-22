@@ -1,0 +1,73 @@
+== run x86: /home/pmes/src/github.com/pmes/exec/scratch/serialloss/logs/serial-x86.log
+mode=full
+wall=339.4
+sha=e5c5848f
+completion=complete
+[serline] fill 00
+[serline] fill 01
+[serline] fill 02
+[serline] fill 03
+[serline] fill 04
+[serline] fill 05
+[serline] fill 06
+[serline] fill 07
+[serline] fill 08
+[serline] fill 09
+[serline] fill 10
+[serline] fill 11
+[serline] fill 12
+[serline] fill 13
+[serline] fill 14
+[serline] fill 15
+[serline] released: 16 masked lines handed off, 16 staged
+:: SERLINE: masked=16 handed=16 sub=16 staged=16 dropped=0 residue=6 -> PASS ::
+census: lines=170 defer_lost first=0 last=0 max=0 fail_lines=0
+first: :: SERIAL: lines=687 merged_fixed=126 trunc=0 deferred=16 defer_lost=0 bypass=0 by_source=[emit:686,user:1,raw:0,ring:0] -> PASS ::
+last:  :: SERIAL: lines=2360 merged_fixed=145 trunc=0 deferred=16 defer_lost=0 bypass=0 by_source=[emit:2347,user:13,raw:265,ring:0] -> PASS ::
+
+== run pi: /home/pmes/src/github.com/pmes/exec/scratch/serialloss/logs/serial-pi.log
+[serline] fill 00
+[serline] fill 01
+[serline] fill 02
+[serline] fill 03
+[serline] fill 04
+[serline] fill 05
+[serline] fill 06
+[serline] fill 07
+[serline] fill 08
+[serline] fill 09
+[serline] fill 10
+[serline] released: 16 masked lines handed off, 16 staged
+[serline] fill 11
+[serline] fill 12
+[serline] fill 13
+[serline] fill 14
+[serline] fill 15
+:: SERLINE: masked=16 handed=16 sub=16 staged=16 dropped=0 residue=5 -> PASS ::
+census: lines=299 defer_lost first=0 last=0 max=0 fail_lines=0
+first: :: SERIAL: lines=872 merged_fixed=19 trunc=0 deferred=56 defer_lost=0 bypass=0 by_source=[emit:872,user:0,raw:0,ring:0] -> PASS ::
+last:  :: SERIAL: lines=24725 merged_fixed=366 trunc=0 deferred=56 defer_lost=0 bypass=0 by_source=[emit:24725,user:0,raw:193,ring:0] -> PASS ::
+
+== run gored1: /home/pmes/src/github.com/pmes/exec/scratch/serialloss/logs/serial-gored1.log
+mode=full
+wall=300.7
+sha=8c786243-dd740a7
+completion=complete
+[serline] released: 16 masked lines handed off, 0 staged
+[serial] dropped 16 lines, truncated 0 (staging ring full, depth 64) last=? -> FAIL ::
+:: SERLINE: masked=16 handed=16 sub=0 staged=0 dropped=16 residue=0 -> FAIL ::
+census: lines=169 defer_lost first=16 last=16 max=16 fail_lines=1
+first: :: SERIAL: lines=686 merged_fixed=139 trunc=0 deferred=16 defer_lost=16 bypass=0 by_source=[emit:685,user:1,raw:0,ring:0] -> FAIL ::
+last:  :: SERIAL: lines=2350 merged_fixed=155 trunc=0 deferred=16 defer_lost=16 bypass=0 by_source=[emit:2337,user:13,raw:249,ring:0] -> PASS ::
+
+== run gored2: /home/pmes/src/github.com/pmes/exec/scratch/serialloss/logs/serial-gored2.log
+mode=full
+wall=300.7
+sha=8c786243-da55c75
+completion=complete
+[serline] released: 0 masked lines handed off, 0 staged
+:: SERLINE: masked=16 handed=0 sub=0 staged=0 dropped=0 residue=0 -> FAIL ::
+census: lines=169 defer_lost first=0 last=0 max=0 fail_lines=0
+first: :: SERIAL: lines=685 merged_fixed=124 trunc=0 deferred=0 defer_lost=0 bypass=0 by_source=[emit:684,user:1,raw:0,ring:0] -> PASS ::
+last:  :: SERIAL: lines=2353 merged_fixed=137 trunc=0 deferred=0 defer_lost=0 bypass=0 by_source=[emit:2340,user:13,raw:248,ring:0] -> PASS ::
+

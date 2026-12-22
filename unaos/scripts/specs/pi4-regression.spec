@@ -2553,3 +2553,11 @@ FORBID \[redzone\] cpu=[0-9]+ LOW-REDZONE TRAVERSED task=
 REQUIRE :: STACKEMERG: cores=[0-9]+ good=[0-9]+ -> PASS ::
 REQUIRE :: STACKPOOL: placed=4/4 returned=4/4 unguarded_peak=0 -> PASS ::
 FORBID \[stack\] (OVERFLOW|GUARD HIT|EMERGENCY SPENT|UNGUARDED)
+
+# --- SERIALLINELOSS (LEDGER SR10273), TAIL-APPENDED — `tests serline` (serial_line.rs tail; at boot under tests-at-boot,
+# --- from `census_poll`): 16 masked prints, each holding LINE_BUSY and SERIAL_PORT, so each is handed to `_print` and
+# --- STAGED (the in-the-wild aarch64 shape: another core holds the UART). REQUIRE = the verdict; COUNT = the wire count
+# --- of the 16 lines (counters can be raised by other cores, the wire count cannot); FORBID = any staging-ring loss marker.
+REQUIRE :: SERLINE: masked=16 handed=\d+ sub=\d+ staged=\d+ dropped=0 residue=\d+ -> PASS ::
+COUNT 16 \[serline\] fill \d+
+FORBID \[serial\] dropped \d+ lines
