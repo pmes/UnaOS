@@ -202,6 +202,11 @@ pub fn frame(jid: u32, tb: Timebase, total: u64, w: usize, h: usize, fit: timeli
         idle();
         return Err(String::from("the session ended")); // the logout asked, or has already gone on
     }
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    match DWELL.load(core::sync::atomic::Ordering::Relaxed) {
+        0 => {}
+        ms => crate::arch::sched::sleep_ms(ms),
+    }
     if e.frames == 0 {
         e.tb = tb;
         e.total = total.max(1);
@@ -404,6 +409,10 @@ pub fn end_for_logout(login: u32, dl: u64) -> Option<Ended> {
     }
     end
 }
+
+/// `tests glassauth`: how long each frame is made to take, as a very large one would (0: as it comes).
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub static DWELL: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 /// `tests glassauth`: `(width, height, wait ms)` of the export the last logout met.
 #[cfg(all(feature = "witness", feature = "tests-at-boot"))]

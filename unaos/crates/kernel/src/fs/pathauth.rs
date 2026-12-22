@@ -797,7 +797,7 @@ impl Actor {
         }
         let born = session_gen(); // read first: a login or logout between this and the name ends the handle at its first use
         #[cfg(feature = "login")]
-        let (up, session, root) = (crate::fs::users::screen_up(), session_principal(), crate::fs::users::root_session());
+        let (up, session, root) = (screen_now(), session_principal(), crate::fs::users::root_session());
         #[cfg(not(feature = "login"))]
         let (up, session, root): (bool, Option<alloc::string::String>, bool) = (false, None, false);
         match pathauth_core::glass_principal(cfg!(feature = "login"), SCREEN_BUILT, up, session.as_deref(), root) {
@@ -1403,3 +1403,18 @@ impl JobEnd {
         }
     }
 }
+
+/// Is the login or lock screen up, for [`Actor::person`]?
+#[cfg(feature = "login")]
+fn screen_now() -> bool {
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    if GLASSWIT_DOWN.load(core::sync::atomic::Ordering::Acquire) {
+        return false;
+    }
+    crate::fs::users::screen_up()
+}
+
+/// `tests glassauth`: a lane whose boot opened the login screen still runs the legs of a session at the desktop, after the
+/// `screen` leg has run with it up.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub static GLASSWIT_DOWN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);

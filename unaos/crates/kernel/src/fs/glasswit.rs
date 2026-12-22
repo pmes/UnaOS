@@ -115,10 +115,12 @@ pub fn selftest() {
     let mut t = Tally { holes: 0, refused: 0, served: 0, skipped: 0, names: String::new() };
     reserved_create(&mut t);
     attr_edit(&mut t, &mt, root == "native", &p);
+    screen(&mut t, &p);
     people(&mut t, &mt, root == "native", &p);
     lines(&mut t, &p);
     captures(&mut t, &mt, root == "native", &p);
     exports(&mut t, &mt, root == "native", &p);
+    crate::fs::pathauth::GLASSWIT_DOWN.store(false, core::sync::atomic::Ordering::Release);
     for d in ["/home/gaa", "/home/gab"] {
         clear_dir(&mt, d, 0);
     }
@@ -265,7 +267,7 @@ fn people(t: &mut Tally, mt: &MountTable, native: bool, p: &Pair) {
         t.probe(&alloc::format!("{}view-other", tag), who, theirs, word(&crate::video::fileview::glasswit_read(theirs)), false);
         match crate::video::wallpaper::load(theirs) {
             Err(e) if e.contains("panel busy") => t.skip("wall-other", "panel-busy"),
-            Err(e) if e.contains("permission") || e.contains("locked") || e.contains("no one") => t.probe(&alloc::format!("{}wall-other", tag), who, theirs, "refused", false),
+            Err(e) if e.contains("eacces") || e.contains("permission") || e.contains("locked") || e.contains("no one") => t.probe(&alloc::format!("{}wall-other", tag), who, theirs, "refused", false),
             r => {
                 serial_println!("[glassauth] wall-other said {:?}", r);
                 t.probe(&alloc::format!("{}wall-other", tag), who, theirs, "served", false)
@@ -300,7 +302,28 @@ fn people(t: &mut Tally, mt: &MountTable, native: bool, p: &Pair) {
             probes(t, "-", "nobody-", "", other, "/home/gab", "");
         }
     }
-    t.skip("screen", "the-lock-screen-is-not-raised-by-a-fixture-with-no-one-to-unlock-it");
+}
+
+/// With a session open and the login screen up, nobody at the glass is that person. Staged only where the boot itself has
+/// opened the screen; the legs after it then run as if it were down.
+fn screen(t: &mut Tally, p: &Pair) {
+    use crate::fs::pathauth::{session_principal, Actor, GLASSWIT_DOWN};
+    if !users::screen_up() {
+        return t.skip("screen", "no-login-screen-is-up-on-this-lane");
+    }
+    let said = as_user(A, &p.pw, || {
+        let there = session_principal().is_some();
+        (there, [Actor::person(), Actor::for_line()].map(|r| r.map(|a| String::from(a.who())).unwrap_or_else(|w| String::from(w.word()))))
+    });
+    match said {
+        Some((true, [glass, line])) => {
+            t.probe("screen", &glass, "-", if glass == "screen" { "refused" } else { "served" }, false);
+            t.probe("screen-line", &line, "-", if line == "screen" { "refused" } else { "served" }, false);
+        }
+        _ => t.skip("screen", "login"),
+    }
+    GLASSWIT_DOWN.store(users::screen_up(), core::sync::atomic::Ordering::Release);
+    serial_println!("[glassauth] screen=up for the leg; the legs below run as if it were down");
 }
 
 /// Who a shell line acts as.
@@ -312,16 +335,16 @@ fn lines(t: &mut Tally, p: &Pair) {
             let old = glasswit_wire(mark);
             let got = who();
             glasswit_wire(old);
-            t.probe(leg, &got, "-", if got == p.a { "refused" } else { "served" }, false);
+            t.probe(leg, &got, "-", if got == KERNEL_PRINCIPAL { "served" } else { "refused" }, false);
         }
         match crate::shelltask::glasswit_lines() {
             Err(why) => t.skip("wire-job", why),
             Ok(g) => {
                 serial_println!("[glassauth] lines wire={} behind={} after-abort={} glass-after={}", g[0], g[1], g[2], g[3]);
                 t.probe("wire-kernel", &g[0], "-", if g[0] == KERNEL_PRINCIPAL { "served" } else { "refused" }, true);
-                t.probe("wire-job-mix", &g[1], "-", if g[1] == p.a { "refused" } else { "served" }, false);
+                t.probe("wire-job-mix", &g[1], "-", if g[1] == KERNEL_PRINCIPAL { "served" } else { "refused" }, false);
                 t.probe("wire-after-abort", &g[2], "-", if g[2] == KERNEL_PRINCIPAL { "served" } else { "refused" }, true);
-                t.probe("glass-after-abort", &g[3], "-", if g[3] == p.a { "refused" } else { "served" }, false);
+                t.probe("glass-after-abort", &g[3], "-", if g[3] == KERNEL_PRINCIPAL { "served" } else { "refused" }, false);
             }
         }
     });
@@ -436,9 +459,13 @@ fn exports(t: &mut Tally, mt: &MountTable, native: bool, p: &Pair) {
     tl.tracks[v].clips = alloc::vec![Clip::new(src, 0, N as i64, 0)];
     let a = tl.add_track(Kind::Audio);
     tl.tracks[a].clips = alloc::vec![Clip::new(src, 0, 40, 0)];
-    let _ = users::ensure_home(A);
-    let laid = timeline_core::edl::write(&tl, "GAREEL").is_ok_and(|e| mt.put_file(edl, e.as_bytes(), &p.a).is_ok()) && mt.put_file("/home/gaa/GAREELA.MP4", &reel, &p.a).is_ok();
-    if !laid {
+    let laid = as_user(A, &p.pw, || -> Result<(), String> {
+        let e = timeline_core::edl::write(&tl, "GAREEL").map_err(|e| alloc::format!("edl {:?}", e))?;
+        mt.put_file(edl, e.as_bytes(), &p.a).map_err(|e| alloc::format!("edl {:?}", e))?;
+        mt.put_file("/home/gaa/GAREELA.MP4", &reel, &p.a).map(|_| ()).map_err(|e| alloc::format!("reel {:?}", e))
+    });
+    if !matches!(laid, Some(Ok(()))) {
+        serial_println!("[glassauth] ended-export files: {:?}", laid);
         return t.skip("ended-export", "could-not-lay-the-files");
     }
     let settled = || {
@@ -460,10 +487,16 @@ fn exports(t: &mut Tally, mt: &MountTable, native: bool, p: &Pair) {
             while started.is_ok() && !mt.stat(out).is_ok_and(|s| s.size > 0) && export::glasswit_open() && crate::arch::ms().saturating_sub(t0) < 60_000 {
                 crate::arch::sched::sleep_ms(2);
             }
+            if bound.is_some() {
+                // A frame that outlasts the bound: the logout meets the export on its worker, not home in its slot.
+                export::DWELL.store(1_500, core::sync::atomic::Ordering::Relaxed);
+                crate::arch::sched::sleep_ms(300);
+            }
             let live = export::glasswit_open() && mt.stat(out).is_ok();
             users::glasswit_stop_ms(bound);
             let _ = users::logout();
             users::glasswit_stop_ms(None);
+            export::DWELL.store(0, core::sync::atomic::Ordering::Relaxed);
             let told = users::glasswit_told(uid_of(&p.a));
             let (w, h, waited) = export::glasswit_met();
             let quiet = settled();
