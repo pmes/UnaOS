@@ -385,6 +385,18 @@ mod tests {
         assert_ne!(at(&pcm, 0, 0), at(&pcm, 31, 0), "the PCM block is a gradient, not flat");
     }
 
+    /// HEIF-ICC (SR1699): shown in sRGB, its profile still reported.
+    #[test]
+    fn avif_with_a_profile_is_converted() {
+        use gneiss_pal::dsp::image::avif_kat;
+        let icc = icc_core::kat::adobe_rgb_v2();
+        let d = PixelCoreSource.decode(&avif_kat::tagged_avif(&icc)).unwrap();
+        let mut want = PixelCoreSource.decode(&avif_kat::pixi_avif()).unwrap().rgba;
+        assert!(d.rgba != want);
+        icc_core::apply_icc_to_srgb(&icc, &mut want).unwrap();
+        assert!(d.rgba == want && d.icc == Some(icc));
+    }
+
     #[test]
     fn avif_stills_decode_through_heif() {
         use gneiss_pal::dsp::image::{avif_kat, decode_heif};

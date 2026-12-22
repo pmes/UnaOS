@@ -5053,6 +5053,7 @@ dependencies = [
  "audio_core",
  "demux_core",
  "gneiss_pal",
+ "icc_core",
  "pdf_core",
  "pixel_core",
  "timeline_core",

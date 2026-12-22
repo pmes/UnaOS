@@ -48,8 +48,9 @@ fn fit(v: &View, caps: &Caps) -> (u32, u32) {
     v.turned(scale::fitted(w, h, caps.box_w, caps.box_h))
 }
 
-/// `p`, the whole of `v` at any size and as stored, made into the box upright.
-fn upright(v: &View, p: Rgba, caps: &Caps) -> Result<Rgba, Why> {
+/// `p`, the whole of `v` at any size and as stored, made into the box upright and in sRGB. The photo's profile is its
+/// stored small picture's too.
+fn upright(v: &View, p: Rgba, h: &Heif, caps: &Caps) -> Result<Rgba, Why> {
     let img = pixel_core::Image {
         width: p.w,
         height: p.h,
@@ -57,7 +58,7 @@ fn upright(v: &View, p: Rgba, caps: &Caps) -> Result<Rgba, Why> {
         frames: None,
         loop_count: None,
         orientation: v.orientation(),
-        icc: None,
+        icc: h.icc.clone(),
         text: Vec::new(),
     };
     match boxed(&img, (v.w, v.h), caps)? {
@@ -180,7 +181,7 @@ pub(crate) fn make(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Resu
             let v = view(p.w, p.h, &of.transforms)?;
             let mut c = Canvas::new(v, caps)?;
             c.add(&p, 0, 0);
-            upright(&v, c.done(), caps)?
+            upright(&v, c.done(), &h, caps)?
         }
     };
     Ok(Thumb::Still { pic, length_ns: None })
@@ -196,7 +197,7 @@ fn stored(src: &Arc<Counted>, h: &Heif, v: View, caps: &Caps, host: &mut dyn Hos
     let (w, ht) = small.ispe?;
     room(caps, 0, w, ht, bytes_of(small), host).ok()?;
     let p = decode(src, h, small, None, caps, host).ok()?;
-    if does((p.w, p.h)) { upright(&v, p, caps).ok() } else { None }
+    if does((p.w, p.h)) { upright(&v, p, h, caps).ok() } else { None }
 }
 
 /// The grid `g` of `of`, tile by tile.
@@ -224,7 +225,7 @@ fn tiles(src: &Arc<Counted>, h: &Heif, of: &Item, g: heif::Grid, caps: &Caps, ho
         }
         c.add(&p, x, y);
     }
-    upright(&v, c.done(), caps)
+    upright(&v, c.done(), h, caps)
 }
 
 fn bytes_of(i: &Item) -> u64 {
@@ -298,7 +299,8 @@ mod tests {
                     let rgba = (y..y + 8).flat_map(|r| px[((r * w + x) * 4) as usize..((r * w + x + 12) * 4) as usize].to_vec()).collect();
                     c.add(&Rgba { w: 12, h: 8, rgba }, x as u64, y as u64);
                 }
-                let got = upright(&v, c.done(), &Caps::HOST).unwrap();
+                let none = Heif { brands: vec![], primary: 1, items: vec![], refs: vec![], icc: None };
+                let got = upright(&v, c.done(), &none, &Caps::HOST).unwrap();
                 assert_eq!((got.w, got.h, got.rgba), want, "{t:?}");
             }
         }

@@ -90,7 +90,7 @@ pub fn decode_heif(bytes: &[u8]) -> Result<Image, Error> {
         rgba = (v.y..v.y + v.h).flat_map(|r| &rgba[row(r)]).copied().collect();
         (w, ht) = (v.w, v.h);
     }
-    let mut img = Image { width: w, height: ht, rgba, frames: None, loop_count: None, orientation: v.orientation(), icc: None, text: Vec::new() };
+    let mut img = Image { width: w, height: ht, rgba, frames: None, loop_count: None, orientation: v.orientation(), icc: h.icc, text: Vec::new() };
     img.apply_orientation(); // back to 1
     Ok(img)
 }
@@ -578,6 +578,10 @@ pub mod avif_kat {
     }
     pub fn pixi_avif() -> Vec<u8> {
         build::avif(1, &[tile(true, vec![])])
+    }
+    /// The 4x4 picture with a colour profile beside its `nclx` (HEIF-ICC SR1699).
+    pub fn tagged_avif(icc: &[u8]) -> Vec<u8> {
+        build::avif(1, &[tile(true, vec![build::prof(icc)])])
     }
     /// A 2x2 grid of the 4x4 tile (output 7x6 of the 8x8 canvas, ImageGrid in `idat`).
     pub fn grid_2x2_avif() -> Vec<u8> {

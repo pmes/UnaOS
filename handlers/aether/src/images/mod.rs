@@ -108,7 +108,10 @@ pub fn decode_raster(bytes: &[u8]) -> Option<image::RgbaImage> {
     // `decode_heif` (demux_core's HEIF reader + av1_core), so grids and `clap` / `irot` now decode in the browser too.
     if is_avif(bytes) {
         return match gneiss_pal::dsp::image::decode_heif(bytes) {
-            Ok(img) => image::RgbaImage::from_raw(img.width, img.height, img.rgba),
+            Ok(mut img) => {
+                icc_to_srgb(&mut img); // HEIF-ICC (SR1699)
+                image::RgbaImage::from_raw(img.width, img.height, img.rgba)
+            }
             Err(e) => {
                 crate::ledger::record_dom(&format!("img-avif-refused:{e:?}"));
                 None
@@ -527,6 +530,17 @@ mod avif_kat_tests {
         }
         let g = super::decode_raster(&grid_2x2_avif()).expect("an AVIF grid decodes");
         assert_eq!((g.width(), g.height()), (7, 6));
+    }
+
+    /// HEIF-ICC (SR1699): an AVIF with a profile is shown in sRGB, as a tagged PNG is.
+    #[test]
+    fn avif_with_a_profile_is_converted() {
+        let icc = icc_core::kat::adobe_rgb_v2();
+        let mut want = super::decode_raster(&pixi_avif()).unwrap().into_raw();
+        let got = super::decode_raster(&gneiss_pal::dsp::image::avif_kat::tagged_avif(&icc)).unwrap().into_raw();
+        assert!(got != want);
+        icc_core::apply_icc_to_srgb(&icc, &mut want).unwrap();
+        assert_eq!(got, want);
     }
 }
 

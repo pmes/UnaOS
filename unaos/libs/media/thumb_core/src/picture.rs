@@ -225,6 +225,11 @@ pub(crate) fn boxed(img: &pixel_core::Image, (w, h): (u32, u32), caps: &Caps) ->
     let (dw, dh) = if turned { (fh, fw) } else { (fw, fh) };
     let (dw, dh) = (dw.min(img.width), dh.min(img.height));
     let pic = scale::into_size(img.width, img.height, &img.rgba, dw, dh).ok_or(Why::Unreadable)?;
-    let (w, h, rgba) = pixel_core::orient_rgba(pic.w, pic.h, &pic.rgba, o);
+    let (w, h, mut rgba) = pixel_core::orient_rgba(pic.w, pic.h, &pic.rgba, o);
+    // HEIF-ICC (SR1699): what it holds is in its profile's colours, whatever the format. One that icc_core refuses is
+    // shown as it is, as Facet shows it.
+    if let Some(p) = &img.icc {
+        let _ = icc_core::apply_icc_to_srgb(p, &mut rgba);
+    }
     Ok(Thumb::Still { pic: Rgba { w, h, rgba }, length_ns: None })
 }

@@ -186,7 +186,7 @@ pub struct Item {
     /// `ispe` (width, height).
     pub ispe: Option<(u32, u32)>,
     pub nclx: Option<Nclx>,
-    /// A `colr` of type `prof` / `rICC` is associated (the profile itself is not read).
+    /// A `colr` of type `prof` / `rICC` is associated (the profile itself: [`Heif::icc`]).
     pub icc: bool,
     /// `clap` / `irot` / `imir` in association order.
     pub transforms: Vec<Transform>,
@@ -213,6 +213,9 @@ pub struct Heif {
     pub primary: u32,
     pub items: Vec<Item>,
     pub refs: Vec<Reference>,
+    /// HEIF-ICC (SR1699): the colour profile of the picture shown (a `colr` of type `prof` / `rICC`): the primary item's,
+    /// else its first tile's. Once a file, however many items name it.
+    pub icc: Option<Vec<u8>>,
 }
 
 impl Heif {
@@ -440,6 +443,8 @@ fn parse_meta(bytes: &[u8], at: usize, file_len: usize, brands: Vec<[u8; 4]>) ->
     }
 
     // iprp: ipco properties, ipma associations.
+    let shown = items.iter().find(|i| i.id == primary).and_then(|i| i.dimg.first().copied());
+    let (mut own, mut tiles) = (None, None);
     if let Some(iprp) = child(&mb, b"iprp") {
         let ib = children(bytes, iprp)?;
         let props: Vec<BoxHeader> = match child(&ib, b"ipco") {
@@ -462,6 +467,14 @@ fn parse_meta(bytes: &[u8], at: usize, file_len: usize, brands: Vec<[u8; 4]>) ->
                     if let Some(it) = items.iter_mut().find(|i| i.id == item_id) {
                         associate(bytes, p, it)?;
                     }
+                    let body = &bytes[p.body..p.end];
+                    if &p.kind == b"colr" && (body.starts_with(b"prof") || body.starts_with(b"rICC")) {
+                        if item_id == primary {
+                            own = Some(&body[4..]);
+                        } else if Some(item_id) == shown {
+                            tiles = Some(&body[4..]);
+                        }
+                    }
                 }
             }
         }
@@ -470,7 +483,7 @@ fn parse_meta(bytes: &[u8], at: usize, file_len: usize, brands: Vec<[u8; 4]>) ->
     if !items.iter().any(|i| i.id == primary) {
         return Err(Error::Invalid("heif: primary item missing from iinf"));
     }
-    Ok(Heif { brands, primary, items, refs })
+    Ok(Heif { brands, primary, items, refs, icc: own.or(tiles).map(<[u8]>::to_vec) })
 }
 
 /// Resolve an `iloc` entry to absolute ranges (`len == 0` = to the end of the file / of `idat`).
@@ -655,6 +668,12 @@ pub mod build {
             b.extend_from_slice(&x.to_be_bytes());
         }
         b.push(if full_range { 0x80 } else { 0 });
+        bx(b"colr", &b)
+    }
+    /// A `colr` holding a colour profile (HEIF-ICC SR1699).
+    pub fn prof(icc: &[u8]) -> Vec<u8> {
+        let mut b = b"prof".to_vec();
+        b.extend_from_slice(icc);
         bx(b"colr", &b)
     }
     /// An `ImageGrid` body with 16-bit output dimensions (32-bit when either exceeds 65535).
