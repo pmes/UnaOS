@@ -23,8 +23,9 @@
 //! 5. Every source edge splits at its split points; a piece of the second operand with the same end vertices and
 //!    midpoint as one of the first IS that piece. Every face splits by its sections and imprints: a planar face by a
 //!    2D dart arrangement, a cylinder face (a uv-rectangle: mass.rs and tess.rs read no other curved face) only by
-//!    full-span iso lines into its uv grid, each side of a cell the chain of pieces along it; an untouched face is
-//!    copied.
+//!    full-span iso lines into its uv grid, each side of a cell the chain of pieces along it; a cylinder face cut part
+//!    way, or already cut (CUT-CURVED, LEDGER SR1559, src/trim.rs), by the same dart arrangement in its unrolled plane
+//!    (split.rs `split_cut`); an untouched face is copied.
 //! 6. Each sub-face's interior sample is classified against the other operand (classify.rs) and [`select`] keeps or
 //!    drops it (the table lives there and nowhere else). 6b: an imprint every kept use of which is by pieces of ONE
 //!    source face is erased and that face re-split, so a face is split only where a kept part meets a dropped one.
@@ -56,6 +57,7 @@
 //!      |   them merged with a face of the other operand                 |                   |                            |
 //!      | a vertex reference's ring naming a merged part (rings compare   | refuses NoSuch    | VUG-BREP-MERGE-VERTEX-LIFT |
 //!      |   exactly; faces and edges lift)                                |                   |                            |
+//!      | a cut cylinder face (SR1559) and another part of its surface   | two faces         | VUG-BREP-MERGE-TRIM        |
 //!      | an edge more than two faces use (a contact, not a seam)        | refused as before | none (CoEdgeCount)         |
 //! 7. Sew: every result edge used once each way, else `NotClosed`, or `CoEdgeCount` when more than twice (two solids
 //!    joined along an edge only); shells are the connected components, a shell of positive volume starts a solid, a
@@ -1111,11 +1113,12 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
     Ok((out, stats))
 }
 
-/// The sliver refusal's `what` (SR1337): the name and what to do.
 /// CUT-CURVED (SR1559): two faces on one cylinder where either is cut part way (a keyway's floor on another body's
 /// face, a second keyway's wall on the first's); the road records only whole uv rectangles as co-surface.
 pub const COSURFACE_CUT: &str = "coincident cut cylinder faces: a cut cylinder face lies on another body's cylinder face; \
                                  move one body off the other's surface by more than the tolerance, or cut before joining";
+
+/// The sliver refusal's `what` (SR1337): the name and what to do.
 pub const SLIVER: &str = "sliver thinner than the tolerance: make the offset zero or more than twice the tolerance";
 
 /// A sub-face's class against the other solid (classify.rs `class_of`). SR1337: a sample ON a face of the other solid

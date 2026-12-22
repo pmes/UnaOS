@@ -60,10 +60,10 @@ pub const SHELL_SAMPLE: f64 = 0.5;
 /// The sampled narrow check's tessellation chord, as a share of the wall t.
 pub const SHELL_CHORD: f64 = 0.125;
 
-/// The solid `b` hollowed to a wall `t` thick, the planar face `open` opened (the module doc).
 /// CUT-CURVED (SR1559): the refusal of a shell of a body with a cut cylinder face (a keyway, a slot, a part-way flat).
 pub const SHELL_CUT: &str = "shell of a body with a cut cylinder face: shell the body first, then cut the keyway or slot";
 
+/// The solid `b` hollowed to a wall `t` thick, the planar face `open` opened (the module doc).
 pub fn shell(b: &Brep, open: Id, t: f64, tol: Tol) -> Result<Brep, Refusal> {
     if !(t > tol.lin) || !t.is_finite() {
         return Err(Refusal::BadParam("shell t"));

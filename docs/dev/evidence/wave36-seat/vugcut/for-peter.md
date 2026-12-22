@@ -12,4 +12,6 @@ The keyed shaft also leaves as STEP and comes back with the same volume, bit for
 - A cross hole through the shaft, and a keyway with round ends, are still refused. The way to build them exactly is worked out and written down. They come next, after the mesher work.
 - A real keyway has a small radius at its bottom corners. That radius cannot be added yet, and it is on the list.
 
+**Also new (SR1561).** You can chamfer the whole outline of a rounded pocket, block or boss in one go. Before, you could only round it. The volumes match the formulas. Stress-testing a part chamfered this way has not been tried yet.
+
 **Pictures.** `frames/keyway-closed.png`, `frames/keyway-runout.png`, `frames/radial-slot-study.png`. None of them shows a keyed shaft studied, because it is not.
