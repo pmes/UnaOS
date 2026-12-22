@@ -7,7 +7,7 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 
 use crate::filters::{self, Decoded};
 use crate::lexer::{Lexer, Token, find, is_white};
@@ -65,6 +65,8 @@ pub struct Document {
     objstms: RefCell<BTreeMap<u32, ObjStm>>,
     busy: RefCell<BTreeSet<u32>>,
     crypt: Option<crate::crypt::Handler>,
+    /// The bytes its streams may still decode to, all together ([`Document::parse_within`]).
+    left: Cell<usize>,
 }
 
 impl Document {
@@ -78,6 +80,18 @@ impl Document {
     /// with `password`, the user or the owner password (`crate::crypt`, PDFCRYPT SR315): [`Error::Password`] when it is
     /// neither, [`Error::Encrypted`] for a standard dictionary the handler cannot read.
     pub fn parse_with_password(bytes: &[u8], password: &[u8]) -> Result<Document, Error> {
+        Document::open(bytes, password, usize::MAX)
+    }
+
+    /// THUMB-PDF (LEDGER SR1642): [`Document::parse`] for a caller with little room and time: everything the file's
+    /// streams decode to (its index, object streams, fonts, page content; not images, which a render bounds one by
+    /// one) comes to at most `most` bytes over the document's life; past that a stream answers [`Error::TooLarge`].
+    pub fn parse_within(bytes: &[u8], most: usize) -> Result<Document, Error> {
+        Document::open(bytes, b"", most)
+    }
+
+    fn open(bytes: &[u8], password: &[u8], most: usize) -> Result<Document, Error> {
+        let left = Cell::new(most);
         let head = &bytes[..bytes.len().min(1024)];
         let version = match find(head, b"%PDF-", 0) {
             Some(p) => {
@@ -89,8 +103,8 @@ impl Document {
             }
             None => String::new(),
         };
-        if let Ok(loaded) = xref::load(bytes) {
-            let mut doc = Document::new(bytes, loaded.entries, loaded.trailer, loaded.kind, version.clone());
+        if let Ok(loaded) = xref::load_within(bytes, &left) {
+            let mut doc = Document::new(bytes, loaded.entries, loaded.trailer, loaded.kind, version.clone(), left.clone());
             if doc.is_encrypted() {
                 doc.open_crypt(password)?;
             }
@@ -98,10 +112,10 @@ impl Document {
                 return Ok(doc);
             }
         }
-        Document::rebuild(bytes, version, password)
+        Document::rebuild(bytes, version, password, left)
     }
 
-    fn new(bytes: &[u8], entries: BTreeMap<u32, XrefEntry>, trailer: Dict, kind: XrefKind, version: String) -> Self {
+    fn new(bytes: &[u8], entries: BTreeMap<u32, XrefEntry>, trailer: Dict, kind: XrefKind, version: String, left: Cell<usize>) -> Self {
         Document {
             buf: bytes.to_vec(),
             entries,
@@ -112,13 +126,14 @@ impl Document {
             objstms: RefCell::new(BTreeMap::new()),
             busy: RefCell::new(BTreeSet::new()),
             crypt: None,
+            left,
         }
     }
 
     /// The reconstruction path: scan for objects, add every object stream's members, find /Root.
-    fn rebuild(bytes: &[u8], version: String, password: &[u8]) -> Result<Document, Error> {
+    fn rebuild(bytes: &[u8], version: String, password: &[u8], left: Cell<usize>) -> Result<Document, Error> {
         let (entries, trailer) = xref::reconstruct(bytes);
-        let mut doc = Document::new(bytes, entries, trailer, XrefKind::Rebuilt, version);
+        let mut doc = Document::new(bytes, entries, trailer, XrefKind::Rebuilt, version, left);
         let (mut catalog, xref_dict) = doc.scan_members();
         if !doc.trailer.contains(b"Root") {
             if let Some(d) = xref_dict {
@@ -287,12 +302,32 @@ impl Document {
 
     /// Undo a stream's filters, resolving indirect filter parameters through this document.
     pub fn decode(&self, s: &Stream) -> Result<Decoded, Error> {
-        filters::decode(s, &|o| self.get(o))
+        let d = filters::decode_within(s, &|o| self.get(o), self.left.get())?;
+        self.left.set(self.left.get().saturating_sub(d.data.len()));
+        Ok(d)
+    }
+
+    /// THUMB-PDF (LEDGER SR1642): [`Document::decode`] to at most `most` bytes, apart from what the document may still
+    /// decode: an image's, whose size its dictionary states.
+    pub(crate) fn decode_image(&self, s: &Stream, most: usize) -> Result<Decoded, Error> {
+        filters::decode_within(s, &|o| self.get(o), most)
     }
 
     /// The page tree walked in order (§7.7.3): /Kids, inherited /Resources /MediaBox /CropBox /Rotate; a node
     /// reached twice is a loop.
     pub fn pages(&self) -> Result<Vec<Page>, Error> {
+        self.leaves(None)
+    }
+
+    /// THUMB-PDF (LEDGER SR1642): the first page alone: [`Document::pages`]' walk, stopped there, its content read whole
+    /// or refused: a stream that does not decode is its error (`pages` leaves such a stream out), and content over
+    /// `max_content` bytes is [`Error::TooLarge`]. [`Error::Missing`] when there is no page.
+    pub fn first_page(&self, max_content: usize) -> Result<Page, Error> {
+        self.leaves(Some(max_content))?.pop().ok_or(Error::Missing)
+    }
+
+    /// The walk both are: every page, or (`first`) the first with its content whole within the bound.
+    fn leaves(&self, first: Option<usize>) -> Result<Vec<Page>, Error> {
         let cat = self.catalog().ok_or(Error::Missing)?;
         let root = cat.get(b"Pages").ok_or(Error::Missing)?;
         let mut visited = BTreeSet::new();
@@ -304,7 +339,7 @@ impl Document {
             _ => return Err(Error::Missing),
         };
         let mut out = Vec::new();
-        self.walk(&node, root.as_ref(), Inherit::default(), 0, &mut visited, &mut out)?;
+        self.walk(&node, root.as_ref(), Inherit::default(), 0, &mut visited, &mut out, first)?;
         Ok(out)
     }
 
@@ -316,6 +351,7 @@ impl Document {
         depth: usize,
         visited: &mut BTreeSet<Ref>,
         out: &mut Vec<Page>,
+        first: Option<usize>,
     ) -> Result<(), Error> {
         if depth > MAX_DEPTH {
             return Err(Error::Depth);
@@ -346,7 +382,10 @@ impl Document {
                     }
                 }
                 if let Object::Dict(d) = self.get(kid) {
-                    self.walk(&d, kid.as_ref(), inh.clone(), depth + 1, visited, out)?;
+                    self.walk(&d, kid.as_ref(), inh.clone(), depth + 1, visited, out, first)?;
+                    if first.is_some() && !out.is_empty() {
+                        return Ok(());
+                    }
                 }
             }
             return Ok(());
@@ -362,7 +401,7 @@ impl Document {
             crop_box: inh.crop.unwrap_or(media),
             rotate,
             resources: inh.resources.unwrap_or_default(),
-            contents: self.contents(node.get(b"Contents")),
+            contents: self.contents(node.get(b"Contents"), first)?,
             annots: node.get(b"Annots").cloned().unwrap_or(Object::Null),
             obj: me,
         });
@@ -370,24 +409,32 @@ impl Document {
     }
 
     /// Every /Contents stream decoded and joined with a newline; a stream that does not decode is skipped (a viewer
-    /// draws what it can).
-    fn contents(&self, c: Option<&Object>) -> Vec<u8> {
+    /// draws what it can), unless they are wanted `whole`, within that many bytes.
+    fn contents(&self, c: Option<&Object>, whole: Option<usize>) -> Result<Vec<u8>, Error> {
         let mut out = Vec::new();
         let mut add = |o: Object| {
             if let Object::Stream(s) = o {
-                if let Ok(d) = self.decode(&s) {
-                    if !out.is_empty() {
-                        out.push(b'\n');
+                match (self.decode(&s), whole) {
+                    (Ok(d), most) => {
+                        if !out.is_empty() {
+                            out.push(b'\n');
+                        }
+                        if most.is_some_and(|m| d.data.len() > m.saturating_sub(out.len())) {
+                            return Err(Error::TooLarge);
+                        }
+                        out.extend_from_slice(&d.data);
                     }
-                    out.extend_from_slice(&d.data);
+                    (Err(e), Some(_)) => return Err(e),
+                    (Err(_), None) => {}
                 }
             }
+            Ok(())
         };
         match self.get(c.unwrap_or(&Object::Null)) {
-            Object::Array(a) => a.iter().for_each(|o| add(self.get(o))),
-            o => add(o),
+            Object::Array(a) => a.iter().try_for_each(|o| add(self.get(o)))?,
+            o => add(o)?,
         }
-        out
+        Ok(out)
     }
 
     pub(crate) fn rect(&self, o: Option<&Object>) -> Option<[f64; 4]> {

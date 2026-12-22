@@ -295,11 +295,15 @@ pub struct GlyphSink<'d, 'f> {
     fallback: Fallback<'f>,
     /// Keyed by the font dictionary's value (the renderer hands the resolved dictionary).
     fonts: Vec<(Dict, PdfFont<'f>)>,
+    /// THUMB-PDF (LEDGER SR1642): the glyphs a page asked to be seen, and those of them with nothing to draw (no font
+    /// for them, or only the font's "no such glyph" box): what [`Rendered::refused`](crate::render::Rendered) cannot say.
+    pub shown: usize,
+    pub lost: usize,
 }
 
 impl<'d, 'f> GlyphSink<'d, 'f> {
     pub fn new(doc: &'d Document, fallback: Fallback<'f>) -> Self {
-        GlyphSink { doc, fallback, fonts: Vec::new() }
+        GlyphSink { doc, fallback, fonts: Vec::new(), shown: 0, lost: 0 }
     }
 
     fn index(&mut self, d: &Dict) -> usize {
@@ -332,11 +336,20 @@ impl<'d, 'f> GlyphSink<'d, 'f> {
 
     /// Draw a shown string: its outline in text space, its tx, its Type 3 glyphs.
     pub fn show(&mut self, d: &Dict, bytes: &[u8], p: &TextParams) -> Shown {
+        self.draw(d, bytes, p, false)
+    }
+
+    fn draw(&mut self, d: &Dict, bytes: &[u8], p: &TextParams, count: bool) -> Shown {
         let i = self.index(d);
         let doc = self.doc;
         let font = &self.fonts[i].1;
         let face = face(&font.program);
         let (placed, advance) = layout_in(font, &face, bytes, p);
+        if count {
+            let blank = |code| font.unicode(code).is_some_and(|s| s.chars().all(|c| c.is_whitespace() || c.is_control() || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{feff}')));
+            self.shown += placed.len();
+            self.lost += placed.iter().filter(|g| matches!(g.glyph, Glyph::None | Glyph::Gid(0)) && !blank(g.code)).count();
+        }
         let gm = face.matrix();
         let mut out = Shown { advance, ..Shown::default() };
         for g in &placed {
@@ -396,7 +409,7 @@ fn layout_in(font: &PdfFont<'_>, face: &Face<'_>, bytes: &[u8], p: &TextParams) 
 impl crate::render::TextSink for GlyphSink<'_, '_> {
     fn text(&mut self, r: &crate::render::TextRun) -> crate::render::Glyphs {
         let p = TextParams { size: r.size, char_spacing: r.char_spacing, word_spacing: r.word_spacing, h_scale: r.h_scale, rise: r.rise };
-        let s = self.show(r.font, r.bytes, &p);
+        let s = self.draw(r.font, r.bytes, &p, !matches!(r.render_mode, 3 | 7));
         crate::render::Glyphs { advance: s.advance, outline: to_svg(&s.outline), type3: s.type3 }
     }
 }

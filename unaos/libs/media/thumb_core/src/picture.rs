@@ -61,7 +61,7 @@ fn why(e: pixel_core::Error) -> Why {
     if e == pixel_core::Error::TooLarge { Why::TooLarge } else { Why::Unreadable }
 }
 
-fn limits(caps: &Caps) -> pixel_core::jpeg::ScaleLimits {
+pub(crate) fn limits(caps: &Caps) -> pixel_core::jpeg::ScaleLimits {
     pixel_core::jpeg::ScaleLimits { max_coef_bytes: caps.coef_bytes, max_out_pixels: caps.jpeg_out_pixels }
 }
 

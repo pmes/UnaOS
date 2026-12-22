@@ -238,3 +238,15 @@ fn finderthumbs_row_card_link_and_special_words() {
     assert_eq!(pending.len(), none.len());
     let _: &Facts = &m.facts("/Photos/beach.jpg").unwrap();
 }
+
+/// THUMB-PDF (SR1642): a PDF has a picture's place in a row, a cell and the card; until its page comes, a file's glyph.
+#[test]
+fn thumbpdf_a_document_has_a_pictures_place() {
+    use usage_core::browse::{Glyph, Shows, shows};
+    use usage_core::card::{PreviewKind, kind_of};
+    assert_eq!(kind_of("Report.PDF"), Some(PreviewKind::Page));
+    assert!(PreviewKind::Page.pictured() && !PreviewKind::Sound.pictured() && !PreviewKind::Text.pictured());
+    assert_eq!(shows("report.pdf", matrix_core::Kind::File), Shows::Picture(PreviewKind::Page, Glyph::File));
+    assert_eq!(shows("report.pdf", matrix_core::Kind::Dir), Shows::Glyph(Glyph::Folder));
+    assert_eq!(kind_of("report.odt"), None);
+}

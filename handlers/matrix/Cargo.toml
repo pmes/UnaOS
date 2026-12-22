@@ -30,6 +30,8 @@ usage_core = { path = "../../unaos/libs/fs/usage_core", features = ["unafs"] }
 # AMBERTHUMBS (SR1485): the by-size view's pictures. thumb_core decides what a file shows (no_std, shared); rustix's
 # safe `open` gives the one checked open its O_NOFOLLOW / O_NONBLOCK / O_NOATIME (the same crate and features Stria links).
 thumb_core = { path = "../../unaos/libs/media/thumb_core" }
+# THUMB-PDF (SR1642): the installed faces a PDF without its own fonts is drawn with (text_host's ONE lookup, Aether's too).
+text_host = { path = "../../libs/text_host" }
 rustix = { version = "1.1", features = ["fs", "time"] }
 
 [dev-dependencies]
@@ -41,3 +43,5 @@ tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
 raw_core = { path = "../../unaos/libs/media/raw_core" }
 # THUMB-EXIF-SMALL (SR1609): the tests write photos with an EXIF block (thumb_core's tests/common/embed.rs); a dev edge only.
 pixel_core = { path = "../../unaos/libs/media/pixel_core" }
+# THUMB-PDF (SR1642): the tests write their PDFs with pdf_core's own test writer (its tests/common, by path); a dev edge only.
+pdf_core = { path = "../../unaos/libs/web/pdf_core" }

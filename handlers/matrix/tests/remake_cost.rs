@@ -146,6 +146,7 @@ fn thumbremakecost_per_kind() {
                     let k = match k {
                         PreviewKind::Picture => Kind::Picture,
                         PreviewKind::Film => Kind::Film,
+                        PreviewKind::Page => Kind::Page,
                         _ => Kind::Sound,
                     };
                     let t = make(k, src.clone() as Arc<dyn ReadAt>, &caps, &Arc::new(AtomicBool::new(false)), &mut HostDecoders);

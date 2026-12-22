@@ -6,6 +6,7 @@
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 use crate::filters;
 use crate::lexer::{Lexer, Token, find, is_delim, is_white, rfind};
@@ -69,6 +70,11 @@ const MAX_SECTIONS: usize = 4096;
 /// merged map keeps its newer entry. A broken newest section is an error (the caller reconstructs); a broken older
 /// section ends the chain.
 pub fn load(buf: &[u8]) -> Result<Loaded, Error> {
+    load_within(buf, &Cell::new(usize::MAX))
+}
+
+/// THUMB-PDF (LEDGER SR1642): [`load`] whose xref streams together decode to at most what `left` holds, taken from it.
+pub(crate) fn load_within(buf: &[u8], left: &Cell<usize>) -> Result<Loaded, Error> {
     let start = find_startxref(buf).ok_or(Error::Syntax("no startxref", buf.len()))?;
     let mut entries = BTreeMap::new();
     let mut trailer = Dict::new();
@@ -80,7 +86,7 @@ pub fn load(buf: &[u8]) -> Result<Loaded, Error> {
         if !visited.insert(off) || visited.len() > MAX_SECTIONS {
             break;
         }
-        let (mut map, tr, is_stream) = match section(buf, off) {
+        let (mut map, tr, is_stream) = match section(buf, off, left) {
             Ok(s) => s,
             Err(e) if first => return Err(e),
             Err(_) => break,
@@ -88,7 +94,7 @@ pub fn load(buf: &[u8]) -> Result<Loaded, Error> {
         // §7.5.8.4 hybrid file: the hidden xref stream supplies what the table leaves free.
         if let Some(x) = tr.int(b"XRefStm") {
             if x >= 0 && visited.insert(x as usize) {
-                if let Ok((hidden, _, _)) = section(buf, x as usize) {
+                if let Ok((hidden, _, _)) = section(buf, x as usize, left) {
                     for (num, e) in hidden {
                         match map.get(&num) {
                             None | Some(XrefEntry::Free) => {
@@ -124,7 +130,7 @@ pub fn load(buf: &[u8]) -> Result<Loaded, Error> {
 type Section = (BTreeMap<u32, XrefEntry>, Dict, bool);
 
 /// One section at `off`: a classic table and its trailer, or an xref stream and its dictionary.
-fn section(buf: &[u8], off: usize) -> Result<Section, Error> {
+fn section(buf: &[u8], off: usize, left: &Cell<usize>) -> Result<Section, Error> {
     if off >= buf.len() {
         return Err(Error::Syntax("xref offset past the end", off));
     }
@@ -140,7 +146,7 @@ fn section(buf: &[u8], off: usize) -> Result<Section, Error> {
     if s.dict.name(b"Type") != Some(&b"XRef"[..]) {
         return Err(Error::Syntax("xref stream without /Type /XRef", off));
     }
-    let map = stream_entries(&s)?;
+    let map = stream_entries(&s, left)?;
     Ok((map, s.dict, true))
 }
 
@@ -188,8 +194,9 @@ fn table(lx: &mut Lexer<'_>) -> Result<(BTreeMap<u32, XrefEntry>, Dict), Error> 
 }
 
 /// §7.5.8.2-3: the rows of an xref stream (/W field widths, /Index subsections).
-fn stream_entries(s: &crate::object::Stream) -> Result<BTreeMap<u32, XrefEntry>, Error> {
-    let data = filters::decode(s, &|o| o.clone())?.data;
+fn stream_entries(s: &crate::object::Stream, left: &Cell<usize>) -> Result<BTreeMap<u32, XrefEntry>, Error> {
+    let data = filters::decode_within(s, &|o| o.clone(), left.get())?.data;
+    left.set(left.get().saturating_sub(data.len()));
     let w: Vec<usize> = s
         .dict
         .get(b"W")
