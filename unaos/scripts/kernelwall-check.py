@@ -1190,6 +1190,8 @@ def judge(repo, M, reg_text, seed_text, seed_sha, strict, base=None):
               'cure: <text>`' % (what, sid, crate, crate)); return
         if (said[0][0] or said[0][1]) != cls_:
             R('seat', '%s: ledger row %s says %s, the tree says %s' % (what, sid, said[0][0] or said[0][1], cls_)); return
+        if cls_ == 'APP-DEBT' and not re.fullmatch(r'\d+', r['kw'].get('size', '')):
+            R('seat', '%s carries no size= (its ceiling %s on ledger row %s cannot be checked without one)' % (what, said[0][2], sid)); return
         if cls_ == 'APP-DEBT' and int(r['kw'].get('size', '-1')) > int(said[0][2]):
             R('seat', '%s: size=%s is above the ceiling %s of ledger row %s (growth is a raise row)' % (
                 what, r['kw'].get('size'), said[0][2], sid)); return
@@ -2198,6 +2200,9 @@ def selftest(scratch_parent):
              dict(extra=add_dep('zzpad', CRATES_IO, parent='timeline_core'), reg=FIX_REG + zzvia % ('zzpad', 1, 'SR70'))),
             ('seat', 'an APP-DEBT crate registered above the seat row\'s ceiling',
              dict(extra=add_dep('zzapp_core', CRATES_IO, parent='timeline_core'), reg=FIX_REG + zzvia % ('zzapp_core', 101, 'SR70'))),
+            ('seat', 'an APP-DEBT crate on a seat row with no size=',
+             dict(extra=add_dep('zzapp_core', CRATES_IO, parent='timeline_core'),
+                  reg=FIX_REG + (zzvia % ('zzapp_core', 1, 'SR70')).replace(' size=1', ''))),
             ('seat', 'a seat: on a seeded Stria dependency',
              dict(reg=rg('owner=STRIA queue=KWOUT-STRIA ruled:R142', 'owner=STRIA queue=KWOUT-STRIA ruled:R142 seat:SR70'))),
             ('ruling', 'new KERNEL dependency with neither ruled: nor seat:',
