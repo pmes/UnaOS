@@ -201,10 +201,10 @@ fn a_partial_cut_across_a_cylinder_is_the_closed_form() {
 
 /// A failed cut HOLDS its body: a later cut into it waits as `Upstream`, and the held body is not drawn. The check SR1559's
 /// rewrite of this test dropped with the partial cut's refusal, put back (SR1572) on a body still refused today: a hole
-/// r 2 drilled ACROSS the r 5 rod (two cylinders whose axes cross, owed CUT-CROSS SR1562).
+/// drilled ACROSS the r 5 rod and as wide as it (two ellipses that cross). It was r 2 until CUT-CROSS (SR1562) built that.
 #[test]
 fn a_cut_brep_core_does_not_support_holds_the_body_for_later_cuts() {
-    let across = "sketch s2 o=[-10 0 10] z=[1 0 0] x=[0 1 0]\npoint s2p sketch=s2 x=0 y=0\ncircle s2o sketch=s2 centre=s2p r=2\n\
+    let across = "sketch s2 o=[-10 0 10] z=[1 0 0] x=[0 1 0]\npoint s2p sketch=s2 x=0 y=0\ncircle s2o sketch=s2 centre=s2p r=5\n\
                   extrude top sketch=s2 outer=s2o dir=[1 0 0] length=20 as=cut into=rod\n";
     let text = format!(
         "{HEAD}{}{}{across}{}{}",

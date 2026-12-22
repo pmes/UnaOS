@@ -25,6 +25,7 @@ use mesh_core::Mesh;
 use crate::earcut::{EarFail, earcut};
 use crate::surface::Surface;
 use crate::topo::{Brep, Id, UvBox};
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::f64::consts::{FRAC_PI_2, TAU};
@@ -157,6 +158,12 @@ fn pass(b: &Brep, step: f64, chord: f64, extra: &[Vec<f64>], cuts: &[Option<Vec<
                     face_of.push(f.id);
                 }
             }
+            (s, Some(_)) if crate::trim::has_bow(b, fi) => {
+                for t in unroll(b, fi, &s, f.reversed, &es, &mut pos, step, chord)? {
+                    tris.push(t);
+                    face_of.push(f.id);
+                }
+            }
             (s, Some(_)) if cuts[fi as usize].is_some() => {
                 // CUT-CURVED (SR1559): a cut cylinder face is its cells, each zipped by `strip` over the face's
                 // boundary nodes on its sides (a T-node on a slab line is a fan node).
@@ -251,6 +258,158 @@ fn pass(b: &Brep, step: f64, chord: f64, extra: &[Vec<f64>], cuts: &[Option<Vec<
         }
     }
     Ok(Tessellation { mesh: Mesh { positions: pos, triangles: tris }, face_of, chord })
+}
+
+/// CUT-CROSS (SR1562): an ear-cut's triangles reach right round the face, and halving such edges multiplies them (224,518
+/// triangles for a drilled shaft at 0.02 mm). Lawson's flips to the Delaunay triangulation, in the
+/// plane squeezed along the axis until the face is one step high, join nodes that are close in u. A squeeze is affine, so
+/// a valid triangulation stays one; a flip needs both new triangles to turn the same way as the old.
+fn narrow(tri: &mut [[u32; 3]], at: &[(u32, Vec2)], fixed: &BTreeSet<(u32, u32)>, wide: f64) {
+    let (lo, hi) = at.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |m, a| (m.0.min(a.1.y), m.1.max(a.1.y)));
+    if !(hi > lo) {
+        return;
+    }
+    let sq = (wide / (hi - lo)).min(1.0);
+    let p = |i: u32| Vec2::new(at[i as usize].1.x, at[i as usize].1.y * sq);
+    let area = |a: u32, b: u32, c: u32| (p(b) - p(a)).cross(p(c) - p(a));
+    // The angle at c of the triangle a, b, c: its sine and cosine, each times the two sides' lengths.
+    let angle = |a: u32, b: u32, c: u32| ((p(a) - p(c)).cross(p(b) - p(c)), (p(a) - p(c)).dot(p(b) - p(c)));
+    // Each pass flips edges of triangles no other flip of the pass has touched; the passes are bounded, and a face left
+    // short of Delaunay is only a face with more triangles.
+    for _ in 0..256 {
+        let mut side: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+        let mut done = vec![false; tri.len()];
+        let mut flips = 0;
+        for (n, t) in tri.iter().enumerate() {
+            for k in 0..3 {
+                side.insert((t[k], t[(k + 1) % 3]), n);
+            }
+        }
+        for n in 0..tri.len() {
+            for k in 0..3 {
+                let (i, j, c) = (tri[n][k], tri[n][(k + 1) % 3], tri[n][(k + 2) % 3]);
+                if done[n] || fixed.contains(&(i.min(j), i.max(j))) {
+                    continue;
+                }
+                let Some(&m) = side.get(&(j, i)) else { continue };
+                if done[m] || m == n {
+                    continue;
+                }
+                let Some(d) = tri[m].iter().copied().find(|x| *x != i && *x != j) else { continue };
+                let ((s0, c0), (s1, c1)) = (angle(i, j, c), angle(j, i, d));
+                let past = s0 * c1 + c0 * s1;
+                let size = libm::hypot(s0, c0) * libm::hypot(s1, c1);
+                if past < -1e-9 * size && area(c, i, d) > 0.0 && area(d, j, c) > 0.0 {
+                    (tri[n], tri[m]) = ([c, i, d], [d, j, c]);
+                    (done[n], done[m]) = (true, true);
+                    flips += 1;
+                    break;
+                }
+            }
+        }
+        if flips == 0 {
+            return;
+        }
+    }
+}
+
+/// CUT-CROSS (SR1562): a cylinder face with cross-section edges: its loops' nodes laid out in the unrolled plane (side r u, so
+/// the loops run counter-clockwise whichever way the face looks), ear-cut there, its interior edges flipped until the
+/// triangles are narrow about the axis ([`narrow`]), then every INTERIOR edge wider in u than the
+/// step halved, its middle lifted to the cylinder, until none is. Both triangles at an edge see the same edge, and no
+/// boundary edge is ever split, so the face stays sewn to its neighbours node for node. The chord witness is the grid's.
+#[allow(clippy::too_many_arguments)]
+fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: &mut Vec<Vec3>, step: f64, chord: f64) -> Result<Vec<[u32; 3]>, PassErr> {
+    let id = b.faces[fi as usize].id;
+    let Surface::Cylinder { f, r } = *s else { return Err(PassErr::Refuse(Refusal::Triangulation { face: id })) };
+    let w = if reversed { -r } else { r };
+    // Local nodes: a seam's node stands at two places of the plane.
+    let mut at: Vec<(u32, Vec2)> = Vec::new();
+    let mut rings: Vec<Vec<(u32, Vec2)>> = Vec::new();
+    let mut fixed: BTreeSet<(u32, u32)> = BTreeSet::new();
+    for (lp, row) in b.face_loops(fi).zip(crate::trim::unrolled(b, fi)?) {
+        let first = at.len();
+        for (&ce, p) in b.loops[lp as usize].coedges.iter().zip(&row) {
+            let nodes = coedge_nodes(b, es, ce);
+            for (k, &n) in nodes[..nodes.len() - 1].iter().enumerate() {
+                let (x, y, z) = f.local(pos[n as usize]);
+                let u = match p.bow {
+                    _ if k == 0 => p.ua,
+                    None => {
+                        let near = p.ua + (p.ub - p.ua) * k as f64 / (nodes.len() - 1) as f64;
+                        let a = libm::atan2(y, x);
+                        a + TAU * libm::round((near - a) / TAU)
+                    }
+                    Some(q) => {
+                        let lo = q.ta.min(q.tb);
+                        let t = libm::fmod(q.c.param(pos[n as usize]) - lo, TAU);
+                        p.ua + q.c.on(&f).du(q.ta, lo + if t < 0.0 { t + TAU } else { t })
+                    }
+                };
+                at.push((n, Vec2::new(w * u, z)));
+            }
+        }
+        rings.push((first..at.len()).map(|i| (i as u32, at[i].1)).collect());
+        for i in first..at.len() {
+            let j = if i + 1 < at.len() { i + 1 } else { first };
+            fixed.insert((i.min(j) as u32, i.max(j) as u32));
+        }
+    }
+    let mut tri = earcut(&rings[0], &rings[1..]).map_err(|e| match e {
+        EarFail::Undecided => Refusal::Undecidable,
+        EarFail::Stuck => Refusal::Triangulation { face: id },
+    })?;
+    let wide = r * step * (1.0 + 1e-9);
+    narrow(&mut tri, &at, &fixed, wide);
+    loop {
+        let mut mids: BTreeMap<(u32, u32), u32> = BTreeMap::new();
+        let mut out: Vec<[u32; 3]> = Vec::with_capacity(tri.len());
+        for t in &tri {
+            let mut m = [None; 3];
+            for k in 0..3 {
+                let (i, j) = (t[k].min(t[(k + 1) % 3]), t[k].max(t[(k + 1) % 3]));
+                let (p, q) = (at[i as usize].1, at[j as usize].1);
+                if fixed.contains(&(i, j)) || libm::fabs(p.x - q.x) <= wide {
+                    continue;
+                }
+                m[k] = Some(*mids.entry((i, j)).or_insert_with(|| {
+                    let c = (p + q) * 0.5;
+                    pos.push(s.point(c.x / w, c.y));
+                    at.push(((pos.len() - 1) as u32, c));
+                    (at.len() - 1) as u32
+                }));
+            }
+            // Turn the triangle so its split edges come first, then the four cases.
+            let n = m.iter().flatten().count();
+            let k = match n {
+                1 => (0..3).find(|&k| m[k].is_some()).unwrap_or(0),
+                2 => (0..3).find(|&k| m[k].is_some() && m[(k + 1) % 3].is_some()).unwrap_or(0),
+                _ => 0,
+            };
+            let (a, b1, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+            match (m[k], m[(k + 1) % 3], m[(k + 2) % 3]) {
+                (Some(x), Some(y), Some(z)) => out.extend([[a, x, z], [x, b1, y], [z, y, c], [x, y, z]]),
+                (Some(x), Some(y), None) => out.extend([[x, b1, y], [a, x, y], [a, y, c]]),
+                (Some(x), None, None) => out.extend([[a, x, c], [x, b1, c]]),
+                _ => out.push(*t),
+            }
+        }
+        tri = out;
+        if mids.is_empty() {
+            break;
+        }
+    }
+    let mut got = Vec::with_capacity(tri.len());
+    for t in tri {
+        let t = [at[t[0] as usize].0, at[t[1] as usize].0, at[t[2] as usize].0];
+        let (a, c, d) = (pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]);
+        let probes = [(a + c + d) / 3.0, (a + c) * 0.5, (c + d) * 0.5, (d + a) * 0.5];
+        if probes.iter().any(|q| s.distance(*q) > chord) {
+            return Err(PassErr::Retry(id));
+        }
+        got.push(t);
+    }
+    Ok(got)
 }
 
 /// VUGCOINCIDENT 2/2 (SR1337): a cylinder uv-rectangle face as the strip between its boundary node chains. In (u, v)
@@ -417,7 +576,7 @@ fn cut_cells(b: &Brep, tol: Tol) -> Result<(Vec<Vec<f64>>, Vec<Option<Vec<UvBox>
     let mut extra: Vec<Vec<f64>> = vec![Vec::new(); b.edges.len()];
     let mut cuts: Vec<Option<Vec<UvBox>>> = vec![None; b.faces.len()];
     for fi in 0..b.faces.len() as u32 {
-        if !crate::trim::is_cut(b, fi) {
+        if !crate::trim::is_cut(b, fi) || crate::trim::has_bow(b, fi) {
             continue;
         }
         let Surface::Cylinder { r, .. } = b.faces[fi as usize].surface else { continue };

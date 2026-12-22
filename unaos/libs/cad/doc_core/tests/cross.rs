@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! CUT-CROSS (LEDGER SR1562) in the document: a hole drilled into the outside of a shaft in one statement, and SR1520's own
+//! two documents that were refused, the cross hole and the round-ended keyway. The shaft is SR1520's: r 12 x 30 then r 8 x 30
+//! about x. The part of a hole of radius w from the crown down to a flat floor z deep is half a cross hole less the disc
+//! under the floor: C(w) / 2 - pi w^2 (R - z), C(w) = 8 R / 3 [(R^2 + w^2) E - (R^2 - w^2) K].
+
+use brep_core::{properties, validate};
+use doc_core::{Doc, read, replay, write};
+use std::f64::consts::{FRAC_PI_2, PI};
+
+const SHAFT: &str = "vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point a sketch=s1 x=0 y=0
+point b sketch=s1 x=60 y=0
+point c sketch=s1 x=60 y=8
+point d sketch=s1 x=30 y=8
+point e sketch=s1 x=30 y=12
+point f sketch=s1 x=0 y=12
+line l1 sketch=s1 a=a b=b
+line l2 sketch=s1 a=b b=c
+line l3 sketch=s1 a=c b=d
+line l4 sketch=s1 a=d b=e
+line l5 sketch=s1 a=e b=f
+line l6 sketch=s1 a=f b=a
+revolve sh sketch=s1 outer=l1 axis_o=[0 0] axis_d=[1 0] angle=6.283185307179586
+";
+const ON: &str = "[swept revolve l5]";
+const V0: f64 = PI * (144.0 + 64.0) * 30.0;
+
+fn cross(big: f64, w: f64) -> f64 {
+    let k = w / big;
+    let (mut a, mut b, mut p, mut s) = (1.0f64, (1.0 - k * k).sqrt(), 0.5, 0.5 * k * k);
+    for _ in 0..8 {
+        let c = (a - b) / 2.0;
+        (a, b) = ((a + b) / 2.0, (a * b).sqrt());
+        p *= 2.0;
+        s += p * c * c;
+    }
+    let kk = FRAC_PI_2 / a;
+    8.0 * big / 3.0 * ((big * big + w * w) * kk * (1.0 - s) - (big * big - w * w) * kk)
+}
+
+fn to_floor(big: f64, w: f64, z: f64) -> f64 {
+    cross(big, w) / 2.0 - PI * w * w * (big - z)
+}
+
+fn doc(text: &str) -> Doc {
+    let d = read(text).unwrap_or_else(|r| panic!("read: {r}\n{text}"));
+    assert_eq!(write(&d), text, "canonical");
+    d
+}
+
+fn removes(what: &str, tail: &str, want: f64) -> brep_core::Brep {
+    let d = doc(&format!("{SHAFT}{tail}"));
+    let r = replay(&d, d.tol);
+    assert!(r.failures.is_empty(), "{what}: {}", r.failures[0]);
+    let b = &r.bodies[0].brep;
+    validate(b, d.tol).unwrap();
+    let got = V0 - properties(b, d.tol).unwrap().volume;
+    println!("{what}: removes {got} want {want}");
+    assert!(((got - want) / V0).abs() <= 1e-12, "{what}: {got} vs {want}");
+    b.clone()
+}
+
+#[test]
+fn a_hole_in_a_shaft_in_one_statement() {
+    let h = |rest: &str| format!("hole h1 on=sh face={ON} {rest}\n");
+    let b = removes("through, d 4", &h("at=[15 90] d=4 depth=thru"), cross(12.0, 2.0));
+    // Where it stands: 15 along the axis, a quarter turn from the sketch: the bore's axis is y or z, never x.
+    let f = b.faces.iter().find(|f| matches!(f.surface, brep_core::Surface::Cylinder { r, .. } if r == 2.0)).unwrap();
+    let fr = f.surface.frame();
+    assert!((fr.o.x - 15.0).abs() < 1e-12 && fr.z.x.abs() < 1e-12, "{fr:?}");
+    for at in ["[15 0]", "[15 180]", "[9.5 37]", "[15 -90]"] {
+        removes(at, &h(&format!("at={at} d=4 depth=thru")), cross(12.0, 2.0));
+    }
+    removes("blind 5 from the crown", &h("at=[15 0] d=4 depth=5"), to_floor(12.0, 2.0, 5.0));
+    let cb = PI * 9.0 * 8.0;
+    removes("counterbored", &h("at=[15 0] d=6 depth=thru cbore=[12 4]"), to_floor(12.0, 6.0, 4.0) + cb + cross(12.0, 3.0) / 2.0);
+    removes("ISO 273 M4", &h("at=[15 0] std=M4 fit=medium depth=thru"), cross(12.0, 2.25));
+    // Four round the shaft: a pattern of the statement.
+    let four = "pattern p1 of=h1 kind=circular axis_o=[0 0 0] axis_d=[1 0 0] angle=1.5707963267948966 count=4\n";
+    removes("four round it, blind", &format!("{}{four}", h("at=[15 0] d=4 depth=5")), 4.0 * to_floor(12.0, 2.0, 5.0));
+    // On the thinner part, and beside a keyed face.
+    removes("on the r 8 part", "hole h1 on=sh face=[swept revolve l3] at=[45 30] d=5 depth=thru\n", cross(8.0, 2.5));
+}
+
+/// Each word typed back as a load lands on exactly its face, after a second hole into the same face.
+#[test]
+fn the_words_land_on_their_faces() {
+    let holes = format!("hole h1 on=sh face={ON} at=[15 0] d=4 depth=5\nhole h2 on=sh face={ON} at=[15 120] d=3 depth=5 cbore=[6 2]\n");
+    removes("two holes in one face", &holes, to_floor(12.0, 2.0, 5.0) + to_floor(12.0, 3.0, 2.0) + PI * 2.25 * 3.0);
+    for (w, r) in [("h1.bore", 2.0), ("h2.bore", 1.5), ("h2.cbore", 3.0), ("h1.bottom", 0.0), ("h2.cbore-floor", 0.0)].map(|(w, r)| (format!("[operand 1 [swept revolve {w}]]"), r)).into_iter().chain([(String::from(ON), 12.0)]) {
+        let d = doc(&format!("{SHAFT}{holes}material m1 of=sh lib=steel-s235\nstudy t1 of=sh h=5\nload w1 study=t1 face={w} force=[0 0 -10]\n"));
+        let rep = replay(&d, d.tol);
+        assert!(rep.failures.is_empty(), "{w}: {}", rep.failures[0]);
+        let s = &rep.studies[0];
+        let fea_core::Load::Force { face, .. } = &s.loads[0].1 else { panic!() };
+        let k = s.body.resolve_face(face).unwrap();
+        match s.body.faces[k as usize].surface {
+            brep_core::Surface::Cylinder { r: got, .. } => assert_eq!(got, r, "{w}"),
+            brep_core::Surface::Plane { .. } => assert_eq!(r, 0.0, "{w}"),
+            _ => panic!("{w}"),
+        }
+    }
+}
+
+#[test]
+fn what_a_round_face_refuses() {
+    let says = |rest: &str| {
+        let d = doc(&format!("{SHAFT}hole h1 on=sh face={ON} {rest}\n"));
+        let r = replay(&d, d.tol);
+        assert_eq!(r.failures.len(), 1, "{rest}");
+        r.failures[0].to_string()
+    };
+    for (rest, want) in [
+        ("at=[15 0] d=4 depth=thru csink=[8 90]", "is round, and a countersink in a round face is not built yet; use a counterbore, or a plain hole"),
+        ("at=[15 0] d=6 depth=thru cbore=[12 1]", "the counterbore is 1 mm deep, and across its 12 mm the round face falls away 1.61 mm; make it deeper"),
+        ("at=[15 0] d=16 depth=3", "the hole is 3 mm deep, and across its 16 mm the round face falls away 3.06 mm; make it deeper"),
+        ("at=[15 0] d=6 depth=thru cbore=[30 5]", "the counterbore is 30 mm wide and the round face 24 mm; make it narrower"),
+        ("at=[13 0] d=23.98 depth=thru", "a cross hole that leaves a wall thinner than a thousandth of the shaft's radius: make it narrower or move it toward the axis"),
+        ("at=[15 0] d=24 depth=thru", "the hole meets another round face in a way that is not built: as wide as the shaft"),
+    ] {
+        let s = says(rest);
+        println!("{s}");
+        assert!(s.contains(want), "{rest}: {s}");
+    }
+}
+
+/// SR1520's two refused documents, and what the study says of one.
+#[test]
+fn sr1520_s_refused_shafts_are_built_and_say_they_are_not_studied() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../docs/dev/evidence/wave36-seat/vugnext/sr1520-measure");
+    let read = |f: &str| read(&std::fs::read_to_string(root.join(f)).unwrap()).unwrap();
+    let vol = |d: &Doc| {
+        let r = replay(d, d.tol);
+        assert!(r.failures.is_empty(), "{:?}", r.failures);
+        V0 - properties(&r.bodies[0].brep, d.tol).unwrap().volume
+    };
+    assert!((vol(&read("shaft-crosshole.vug")) - cross(12.0, 2.0)).abs() <= 1e-12 * V0);
+    // The keyway: 16 between the end centres, half width 2, floor at 9.5.
+    let straight = 16.0 * (2.0 * 140f64.sqrt() + 144.0 * (2.0f64 / 12.0).asin() - 4.0 * 9.5);
+    assert!((vol(&read("shaft-keyway-round.vug")) - straight - to_floor(12.0, 2.0, 2.5)).abs() <= 1e-12 * V0);
+    let hole = format!("{SHAFT}hole h1 on=sh face={ON} at=[15 0] d=4 depth=thru\nmaterial m1 of=sh lib=steel-s235\nstudy t1 of=sh h=4\nsupport root study=t1 kind=fixed face=[swept revolve l6]\nload tip study=t1 face=[swept revolve l2] force=[1000 0 0]\n");
+    let d = doc(&hole);
+    let r = replay(&d, d.tol);
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+    let said = match doc_core::solve_study(&r.studies[0], doc_core::Limits::new(100_000, 1 << 30), d.tol) {
+        Err(e) => e.to_string(),
+        Ok(_) => panic!("the mesher takes no such edge"),
+    };
+    println!("{said}");
+    assert!(said.contains("did not mesh: UnsupportedCurve: "));
+    assert!(said.ends_with("is neither a line nor a circle; two round faces cross there (a cross hole, a round keyway end): this part can be modelled and exported but not yet studied"));
+}

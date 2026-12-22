@@ -1,0 +1,12 @@
+mutation in brep_core/src/tess.rs:
+- m[k] = Some(*mids.entry((i, j))
++ mids.remove(&(i, j));
+                m[k] = Some(*mids.entry((i, j))
+
+rc 101
+test a_cross_drilled_shaft_is_watertight ... FAILED
+thread 'a_cross_drilled_shaft_is_watertight' (17285) panicked at unaos/libs/cad/brep_core/tests/cross.rs:96:42:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.10s
+error: test failed, to rerun pass `-p brep_core --test cross`
+
+restored: sha256 52b8ebfb283424ef9d6b1dc3248f0d8364684ae103ab07884910e2fae24d0cc3 before, 52b8ebfb283424ef9d6b1dc3248f0d8364684ae103ab07884910e2fae24d0cc3 after

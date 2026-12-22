@@ -60,6 +60,7 @@ pub mod build;
 pub mod boolean;
 pub mod classify;
 pub mod curve;
+pub mod cylcyl; // CUT-CROSS (SR1562): two cylinders' section
 mod earcut;
 // VUGBREP3 (SR502): fillets and chamfers.
 pub mod fillet;
@@ -83,6 +84,7 @@ pub use boolean::{Op, Regularised, combine, difference, faces_named, intersectio
 pub use build::{extrude, revolve};
 pub use classify::{Class, Where, point_in_solid};
 pub use curve::{Curve, Frame, NurbsCurve};
+pub use cylcyl::CylCyl;
 pub use fillet::{chamfer, fillet};
 pub use mass::{Mass, area, centroid, inertia, properties, volume};
 pub use pattern::{InstanceFault, Layout, PatternRefusal, Patterned, Step, pattern}; // VUGPATTERN (SR1350)

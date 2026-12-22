@@ -7,9 +7,12 @@
 //! WHERE. On a face parallel to the sketch that opened the body (either cap of a plate, a step on it), `at` is that sketch's
 //! x and y ([`opening_sketch`]), whichever way the face looks; on any other flat face it is the face's own frame (a side's
 //! starts at its segment's start and runs along it, then along the extrude). The hole runs from the face into the body,
-//! square to it. `depth` is from the face to the flat bottom (a drill's point is not modelled); `thru` runs
+//! square to it. On the OUTSIDE of a round face (CUT-CROSS, LEDGER SR1562) `at` is [s deg]: s mm along the face's axis from
+//! where its frame starts (a revolve's axis_o, an extrude's sketch) and deg about it; the hole points at the axis, square to
+//! it, and `depth` is from the crown, the round face's own point there. `depth` is from the face to the flat bottom (a drill's point is not modelled); `thru` runs
 //! past the body's far side.
-//! ONE CUTTER. The hole is one revolve of a stepped profile about its axis, its mouth flush with the face, subtracted by
+//! ONE CUTTER. The hole is one revolve of a stepped profile about its axis, its mouth flush with the face (a round face: [`LIFT`]
+//! above the crown), subtracted by
 //! THE boolean (replay.rs `settle`): bore r; a counterbore D wide and h deep; a countersink D wide at the face, `deg` the
 //! full angle of its cone.
 //! THE WORDS. Each profile segment carries an EntityId of its own ([`seg_id`]: past every statement's index), spelled
@@ -124,12 +127,14 @@ pub(crate) fn words(id: &str, at: usize, h: &Hole) -> Vec<(String, u32)> {
 /// Why a hole was not made.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HoleFault {
-    /// The face is not flat.
+    /// The face takes no hole: a bore's own wall, a cone, a sphere, a rounded edge.
     Curved { face: String, kind: SurfaceKind },
     /// A dimension that cannot be (said whole).
     Size(String),
     /// The mouth cuts nothing of the face it is on.
     OffFace { face: String },
+    /// CUT-CROSS (SR1562): a countersink in a round face (a cone across a cylinder: no closed section).
+    RoundSink { face: String },
     /// The boolean's refusal, or a result that is no one body.
     Cut { head: Head, fault: Box<Fault> },
 }
@@ -138,12 +143,15 @@ impl core::fmt::Display for HoleFault {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             HoleFault::Curved { face, kind: SurfaceKind::Cylinder } => {
-                write!(f, "the face [{face}] is round: a hole into a round face is not built yet (owed CUT-CROSS); put the hole on a flat face")
+                write!(f, "the face [{face}] is the inside wall of a hole; put the hole on the outside of a round face, or on a flat face")
             }
-            HoleFault::Curved { face, kind } => write!(f, "the face [{face}] is a {}, not flat; put the hole on a flat face", kind_word(*kind)),
+            HoleFault::Curved { face, kind } => write!(f, "the face [{face}] is a {}; put the hole on a flat face or on a round shaft's side", kind_word(*kind)),
             HoleFault::Size(s) => f.write_str(s),
             HoleFault::OffFace { face } => {
                 write!(f, "the hole does not cut the face [{face}] it is on: it lies off it, or covers all of it; check at= and the diameter")
+            }
+            HoleFault::RoundSink { face } => {
+                write!(f, "the face [{face}] is round, and a countersink in a round face is not built yet; use a counterbore, or a plain hole")
             }
             HoleFault::Cut { head, fault } => {
                 let sink = matches!(head, Head::Csink { .. });
@@ -158,8 +166,9 @@ impl core::fmt::Display for HoleFault {
                         write!(f, "the hole only just touches another face of the body ({what}); move it or change its size a little")
                     }
                     Fault::Brep(brep_core::Refusal::NotClosedForm { .. }) => {
-                        write!(f, "the hole meets a round face or another hole at an angle, which is not built yet (owed CUT-CROSS); move it ({fault:?})")
+                        write!(f, "the hole meets another round face in a way that is not built: as wide as the shaft or the hole it crosses, breaking out through its side, or meeting a cone or a rounded edge; change its width or move it ({fault:?})")
                     }
+                    Fault::Brep(brep_core::Refusal::Unsupported(why)) if [brep_core::boolean::CROSS_NEAR, brep_core::cylcyl::THIN_WALL].contains(why) => f.write_str(why),
                     other => write!(f, "the hole could not be cut ({other:?}); move it or change its size"),
                 }
             }
@@ -188,7 +197,12 @@ pub(crate) struct Placed {
     /// The face's own source on the body before the hole.
     on: Source,
     face: String,
+    /// How far above the frame the cutter's mouth stands (mm): 0 on a flat face, [`LIFT`] on a round one.
+    lift: f64,
 }
+
+/// CUT-CROSS (SR1562): the cutter's mouth above a round face's crown (mm): clear of it, so the mouth cuts nothing.
+const LIFT: f64 = 1.0;
 
 /// The placed sketch that opened body `on`: its extrude's or revolve's (a boolean's is its `a` body's); None for a mirrored
 /// body, whose sketch lies elsewhere.
@@ -214,18 +228,35 @@ fn at_frame(sketch: Option<Frame>, pf: &Frame, tol: Tol) -> Frame {
 }
 
 /// The `at=` a point `p` of the flat face slot `f` of body `on` (its solid `b`) is written as (the face's hole tool); None
-/// for a face that is not flat.
+/// for a face that takes no hole.
 pub fn at_of(doc: &crate::Doc, on: &str, b: &Brep, f: u32, p: brep_core::Vec3) -> Option<[f64; 2]> {
-    let Surface::Plane { f: pf } = &b.faces.get(f as usize)?.surface else { return None };
+    let fc = b.faces.get(f as usize)?;
+    if let (Surface::Cylinder { f: cf, .. }, false) = (&fc.surface, fc.reversed) {
+        let (x, y, s) = cf.local(p);
+        return Some([s, libm::atan2(y, x).to_degrees()]);
+    }
+    let Surface::Plane { f: pf } = &fc.surface else { return None };
     let (x, y, _) = at_frame(opening_sketch(doc, on), pf, doc.tol).local(p);
     Some([x, y])
 }
 
 /// The hole statement at index `stmt` placed on face slot `f` of `body` (`face` the word as written, for sentences;
-/// `sketch` the body's [`opening_sketch`]): the face must be flat and the dimensions make a hole.
+/// `sketch` the body's [`opening_sketch`]): the face must be flat, or the outside of a cylinder, and the dimensions make a hole.
 pub(crate) fn place(body: &Brep, f: u32, face: &str, sketch: Option<Frame>, hole: &Hole, stmt: usize, tol: Tol) -> Result<Placed, Fault> {
     let bad = |w: HoleFault| Fault::Hole(w);
     let fc = &body.faces[f as usize];
+    if let (Surface::Cylinder { f: cf, r }, false) = (&fc.surface, fc.reversed) {
+        if let Head::Csink { .. } = hole.head {
+            return Err(bad(HoleFault::RoundSink { face: face.to_string() }));
+        }
+        sizes(hole, tol).map_err(|s| bad(HoleFault::Size(s)))?;
+        round_depth(hole, *r, tol).map_err(|s| bad(HoleFault::Size(s)))?;
+        let a = hole.at[1].to_radians();
+        let out = cf.x * libm::cos(a) + cf.y * libm::sin(a);
+        // As on a flat face: y into the body, x in the face (along the axis).
+        let frame = Frame::new(cf.o + cf.z * hole.at[0] + out * *r, cf.z.cross(-out), cf.z).map_err(Fault::Brep)?;
+        return Ok(Placed { frame, hole: *hole, stmt, on: fc.src.clone(), face: face.to_string(), lift: LIFT });
+    }
     let Surface::Plane { f: pf } = &fc.surface else {
         return Err(bad(HoleFault::Curved { face: face.to_string(), kind: fc.surface.kind() }));
     };
@@ -236,12 +267,35 @@ pub(crate) fn place(body: &Brep, f: u32, face: &str, sketch: Option<Frame>, hole
     // y runs into the body, so z = x cross y.
     let frame = Frame::new(mouth, of.x.cross(into), of.x).map_err(Fault::Brep)?;
     sizes(hole, tol).map_err(|s| bad(HoleFault::Size(s)))?;
-    Ok(Placed { frame, hole: *hole, stmt, on: fc.src.clone(), face: face.to_string() })
+    Ok(Placed { frame, hole: *hole, stmt, on: fc.src.clone(), face: face.to_string(), lift: 0.0 })
 }
 
 /// The countersink's depth: (R - r) / tan(deg / 2).
 fn sink_depth(r: f64, big: f64, deg: f64) -> f64 {
     (big - r) / libm::tan(deg.to_radians() / 2.0)
+}
+
+/// CUT-CROSS (SR1562): on a round face of radius `r` a flat floor (a counterbore's, a blind hole's) must lie below where the
+/// face has fallen away at the floor's edge, r - sqrt(r^2 - w^2) for a floor of radius w; else it is no floor all round.
+fn round_depth(h: &Hole, r: f64, tol: Tol) -> Result<(), String> {
+    let deep = |what: &str, w: f64, z: f64| {
+        if w >= r {
+            return Err(format!("the {what} is {} mm wide and the round face {} mm; make it narrower", f64_text(2.0 * w), f64_text(2.0 * r)));
+        }
+        let fall = r - libm::sqrt((r - w) * (r + w));
+        if z > fall + tol.lin {
+            return Ok(());
+        }
+        let up = libm::ceil(fall * 100.0) / 100.0;
+        Err(format!("the {what} is {} mm deep, and across its {} mm the round face falls away {} mm; make it deeper", f64_text(z), f64_text(2.0 * w), f64_text(up)))
+    };
+    if let Head::Cbore { d, h: k } = h.head {
+        deep("counterbore", d / 2.0, k)?;
+    }
+    match h.depth {
+        Some(z) => deep("hole", h.size.mm() / 2.0, z),
+        None => Ok(()),
+    }
 }
 
 /// Whether the dimensions make a hole; else the sentence.
@@ -309,7 +363,13 @@ impl Placed {
             Head::Csink { d, deg } => p.extend([((d / 2.0, 0.0), mouth), ((r, sink_depth(r, d / 2.0, deg)), s(Seg::Csink))]),
         }
         p.extend([((r, len), s(Seg::Bore)), ((0.0, len), end), ((0.0, 0.0), mouth)]);
-        let mut from = Vec2::new(0.0, 0.0);
+        // The mouth's own points (depth 0) stand `lift` above the crown; every depth is still from the crown.
+        for ((_, y), _) in &mut p {
+            if *y == 0.0 {
+                *y = -self.lift;
+            }
+        }
+        let mut from = Vec2::new(0.0, -self.lift);
         let mut area = 0.0;
         let mut edges = Vec::new();
         for ((x, y), id) in p {

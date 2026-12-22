@@ -1,0 +1,12 @@
+mutation in doc_core/src/study.rs:
+- if s.body.edges.iter().any(|e| e.id == *edge && matches!(e.curve, brep_core::Curve::CylCyl(_))) {
++ if false {
+
+rc 101
+test sr1520_s_refused_shafts_are_built_and_say_they_are_not_studied ... FAILED
+thread 'sr1520_s_refused_shafts_are_built_and_say_they_are_not_studied' (14038) panicked at unaos/libs/cad/doc_core/tests/cross.rs:155:5:
+assertion failed: said.ends_with("is neither a line nor a circle; two round faces cross there (a cross hole, a round keyway end): this part can be modelled and exported but not yet studied")
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.02s
+error: test failed, to rerun pass `-p doc_core --test cross`
+
+restored: sha256 d7300a6cc576fd3e61410f48121d7cab84beb0907b6bfb078fd9b8b4dbe7b39d before, d7300a6cc576fd3e61410f48121d7cab84beb0907b6bfb078fd9b8b4dbe7b39d after

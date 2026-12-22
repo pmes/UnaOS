@@ -55,6 +55,40 @@ fn b_a_size_and_enter_bores_one_hole() {
     assert_eq!(volume(&f), 60_000.0, "one step each");
 }
 
+/// CUT-CROSS (SR1562): over a round face, `b`, a size, Enter: the hole points at the axis, `at=` the millimetres along it and
+/// the nearest 5 degrees about it, and removes the closed form (r 2 in R 12, as doc_core tests/cross.rs).
+#[test]
+fn b_over_a_shaft_drills_across_it() {
+    let mut f = open(&format!("{HEAD}sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint sp sketch=s1 x=0 y=0\ncircle sc sketch=s1 centre=sp r=12\nextrude rod sketch=s1 outer=sc dir=[0 0 1] length=40\n"));
+    let before = volume(&f);
+    // A point of the side in view, wherever the camera stands.
+    let hit = (0..72).map(|i| 5.0 * i as f64).find(|d| {
+        let a = d.to_radians();
+        over(&mut f, [12.0 * a.cos(), 12.0 * a.sin(), 19.9]);
+        f.key("b");
+        let t = f.v.hole.clone().expect("the tool");
+        let on = t.face.is_some() && t.at == [20.0, if *d > 180.0 { d - 360.0 } else { *d }];
+        if !on {
+            f.key("Escape");
+        }
+        on
+    });
+    let deg = hit.expect("the side of the rod is in view");
+    f.typed("4");
+    assert!(f.key("Return"));
+    let at = f.v.hole.as_ref().map(|t| t.note.clone());
+    assert_eq!(at, None, "at {deg} degrees");
+    assert!(f.text().contains("hole h1 on=rod face=[swept extrude sc] at=[20 ") && f.text().ends_with("] d=4 depth=thru\n"), "{}", f.text());
+    let gone = before - volume(&f);
+    println!("at {deg} degrees: removes {gone}");
+    // 2 pi r^2 R (1 - k^2 / 8 - k^4 / 64 - 5 k^6 / 1024 - ..), k = 1 / 6.
+    let k = (1.0f64 / 6.0).powi(2);
+    let want = 2.0 * PI * 4.0 * 12.0 * (1.0 - k / 8.0 - k * k / 64.0 - 5.0 * k * k * k / 1024.0 - 35.0 * k.powi(4) / 16384.0);
+    assert!((gone - want).abs() < 1e-5, "{gone} vs {want}");
+    f.key("u");
+    assert_eq!(volume(&f), before);
+}
+
 #[test]
 fn a_refusal_is_a_sentence_and_changes_nothing() {
     let mut f = open(&plate());
@@ -71,14 +105,14 @@ fn a_refusal_is_a_sentence_and_changes_nothing() {
     assert!(!f.key("f") && f.v.fillet.is_none(), "another tool stays shut");
     f.key("Escape");
     assert!(f.v.hole.is_none());
-    // The hole's own wall is round: said at once.
+    // The hole's own wall is a round face seen from inside: said at once.
     f.key("b");
     f.typed("20");
     f.key("Return");
     let (x, y) = f.pixel_of("[operand 1 [swept revolve h1.bore]]");
     f.hover(x, y);
     f.key("b");
-    assert_eq!(f.v.hole.clone().unwrap().note.as_deref(), Some("that face is not flat: a hole into a round face is not built yet; pick a flat face"));
+    assert_eq!(f.v.hole.clone().unwrap().note.as_deref(), Some("that face takes no hole; pick a flat face or the outside of a round one"));
 }
 
 #[test]

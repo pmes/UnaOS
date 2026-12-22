@@ -225,12 +225,13 @@ fn what_cannot_be_a_hole_is_said_in_a_sentence() {
         let s = refused(&tail);
         assert!(s.contains(&format!("h1: Hole: {says}")), "{tail}: {s}");
     }
-    // Condition 5: a round face names CUT-CROSS as owed.
-    let rod = "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint p sketch=s1 x=0 y=0\ncircle c1 sketch=s1 centre=p r=10\nextrude rod sketch=s1 outer=c1 dir=[0 0 1] length=40\nhole h1 on=rod face=[swept extrude c1] at=[0 20] d=5 depth=thru\n";
+    // SR1560's condition 5 said a round face takes no hole; since CUT-CROSS (SR1562) its outside does (tests/cross.rs), and
+    // what is still refused says what to do.
+    let rod = "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint p sketch=s1 x=0 y=0\ncircle c1 sketch=s1 centre=p r=10\nextrude rod sketch=s1 outer=c1 dir=[0 0 1] length=40\nhole h1 on=rod face=[swept extrude c1] at=[20 0] d=5 depth=thru csink=[8 90]\n";
     let d = doc(rod);
     assert_eq!(
         replay(&d, d.tol).failures[0].to_string(),
-        "line 6, h1: Hole: the face [swept extrude c1] is round: a hole into a round face is not built yet (owed CUT-CROSS); put the hole on a flat face"
+        "line 6, h1: Hole: the face [swept extrude c1] is round, and a countersink in a round face is not built yet; use a counterbore, or a plain hole"
     );
 }
 

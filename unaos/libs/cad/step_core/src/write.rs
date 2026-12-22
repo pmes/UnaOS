@@ -127,7 +127,7 @@ fn nurbs(o: &mut Out, n: &NurbsCurve) -> Result<u64, Refusal> {
     )))
 }
 
-fn curve(o: &mut Out, c: &Curve) -> Result<u64, Refusal> {
+fn curve(o: &mut Out, c: &Curve, t0: f64, t1: f64, tol: Tol) -> Result<u64, Refusal> {
     match c {
         Curve::Line { o: p, dir } => {
             let pt = point(o, *p)?;
@@ -146,6 +146,14 @@ fn curve(o: &mut Out, c: &Curve) -> Result<u64, Refusal> {
             Ok(o.add(&body))
         }
         Curve::Nurbs(n) => nurbs(o, n),
+        // CUT-CROSS (SR1562): cross.rs's INTERSECTION_CURVE.
+        Curve::CylCyl(c) => {
+            let (s, off) = crate::cross::spline(c, t0, t1, tol)?;
+            let n = nurbs(o, &s)?;
+            let [a, b] = crate::cross::cylinders(c);
+            let (a, b) = (surface(o, &a)?, surface(o, &b)?);
+            Ok(o.add(&format!("INTERSECTION_CURVE({},#{n},(#{a},#{b}),.CURVE_3D.)", string(&crate::cross::label(off)))))
+        }
     }
 }
 
@@ -196,7 +204,7 @@ fn surface(o: &mut Out, s: &Surface) -> Result<u64, Refusal> {
 }
 
 /// One Brep's arena, then its shape representation; returns the representation's instance number.
-fn brep(o: &mut Out, b: &Brep, name: &str, ctx: u64) -> Result<u64, Refusal> {
+fn brep(o: &mut Out, b: &Brep, name: &str, ctx: u64, tol: Tol) -> Result<u64, Refusal> {
     if b.solids.is_empty() {
         return Err(Refusal::Unwritable { what: "brep with no solid" });
     }
@@ -228,7 +236,7 @@ fn brep(o: &mut Out, b: &Brep, name: &str, ctx: u64) -> Result<u64, Refusal> {
         if v0 >= vs.len() || v1 >= vs.len() {
             return Err(Refusal::Unwritable { what: "edge vertex out of range" });
         }
-        let c = curve(o, &e.curve)?;
+        let c = curve(o, &e.curve, e.t0, e.t1, tol)?;
         es.push(o.add(&format!("EDGE_CURVE('',#{},#{},#{c},.T.)", vs[v0], vs[v1])));
     }
     let mut fs = Vec::new();
@@ -299,7 +307,7 @@ pub fn write(breps: &[Brep], header: &Header, tol: Tol) -> Result<String, Refusa
 
     for (i, b) in breps.iter().enumerate() {
         let name = if breps.len() == 1 { String::from(header.name) } else { format!("{} {}", header.name, i + 1) };
-        let absr = brep(&mut o, b, &name, ctx)?;
+        let absr = brep(&mut o, b, &name, ctx, tol)?;
         let n = string(&name);
         let pc = o.add(&format!("PRODUCT_CONTEXT('',#{app},'mechanical')"));
         let p = o.add(&format!("PRODUCT({n},{n},'',(#{pc}))"));

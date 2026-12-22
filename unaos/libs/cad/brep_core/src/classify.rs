@@ -57,7 +57,7 @@ pub(crate) enum FaceGeo {
     /// A curved face with no uv box (not built by this crate).
     Other,
     /// CUT-CURVED (SR1559): a cut cylinder face, its loops unrolled (`trim::unrolled`) and its region's cells.
-    Trimmed { surface: Surface, pieces: Vec<crate::trim::Piece>, cells: Vec<UvBox> },
+    Trimmed { surface: Surface, pieces: Vec<Vec<crate::trim::Piece>>, cells: Vec<UvBox> },
 }
 
 fn wrap(a: f64) -> f64 {
@@ -111,8 +111,9 @@ pub(crate) fn face_geo(b: &Brep, fi: u32) -> Result<FaceGeo, Refusal> {
     }
     if crate::trim::is_cut(b, fi) {
         let loops = crate::trim::unrolled(b, fi)?;
-        let cells = crate::trim::cells_of(&loops)?;
-        return Ok(FaceGeo::Trimmed { surface: face.surface, pieces: loops.into_iter().flatten().collect(), cells });
+        // CUT-CROSS (SR1562): a face with a cross section is read from its pieces, not from cells.
+        let cells = if crate::trim::has_bow(b, fi) { Vec::new() } else { crate::trim::cells_of(&loops)? };
+        return Ok(FaceGeo::Trimmed { surface: face.surface, pieces: loops, cells });
     }
     Ok(match face.uv {
         Some(uv) => FaceGeo::Box { surface: face.surface, uv },
@@ -400,15 +401,23 @@ pub(crate) fn in_face(g: &FaceGeo, p: Vec3, tol: Tol) -> Result<Where, Refusal> 
 /// CUT-CURVED (LEDGER SR1559): a point on a cut cylinder face's surface against its region: within Tol.lin of a loop
 /// piece (unrolled, measured in millimetres on the cylinder) is `Boundary`, else `Inside` when a cell holds it (each
 /// u tried at its three turns, so the seam's two sides are one), else `Outside`.
-fn in_cut(s: &Surface, pieces: &[crate::trim::Piece], cells: &[UvBox], p: Vec3, tol: Tol) -> Result<Where, Refusal> {
+fn in_cut(s: &Surface, pieces: &[Vec<crate::trim::Piece>], cells: &[UvBox], p: Vec3, tol: Tol) -> Result<Where, Refusal> {
     let Surface::Cylinder { f, r } = *s else { return Err(Refusal::BadRef { what: "cut face on another surface" }) };
     let (a, b, v) = f.local(p);
     let u = libm::atan2(b, a);
     let cands = [u, u + TAU, u - TAU, u + 2.0 * TAU];
     for &uc in &cands {
-        if pieces.iter().any(|q| crate::trim::piece_dist(q, r, uc, v) <= tol.lin) {
+        if pieces.iter().flatten().any(|q| crate::trim::piece_dist(q, &f, r, uc, v) <= tol.lin) {
             return Ok(Where::Boundary);
         }
+    }
+    if pieces.iter().flatten().any(|q| q.bow.is_some()) {
+        for &uc in &cands {
+            if crate::trim::holds(pieces, &f, r, uc, v, tol).ok_or(Refusal::Undecidable)? {
+                return Ok(Where::Inside);
+            }
+        }
+        return Ok(Where::Outside);
     }
     for &uc in &cands {
         if cells.iter().any(|c| uc >= c.u0 && uc <= c.u1 && v >= c.v0 && v <= c.v1) {

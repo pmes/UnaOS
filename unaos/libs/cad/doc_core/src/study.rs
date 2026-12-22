@@ -509,8 +509,14 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
             s.id, s.line, word_of(s, *face, "face"), volmesh_core::MAX_PATCH_RHO_RATIO
         ),
         MeshRefusal::UnsupportedCurve { edge } => alloc::format!(
-            "study {} (line {}) did not mesh: UnsupportedCurve: {} is neither a line nor a circle",
-            s.id, s.line, word_of(s, *edge, "edge")
+            "study {} (line {}) did not mesh: UnsupportedCurve: {} is neither a line nor a circle{}",
+            s.id, s.line, word_of(s, *edge, "edge"),
+            // CUT-CROSS (SR1562): a cross hole's or a round keyway end's edge (owed CROSS-MESH).
+            if s.body.edges.iter().any(|e| e.id == *edge && matches!(e.curve, brep_core::Curve::CylCyl(_))) {
+                "; two round faces cross there (a cross hole, a round keyway end): this part can be modelled and exported but not yet studied"
+            } else {
+                ""
+            }
         ),
         MeshRefusal::SharpEdge { edge, degrees } => alloc::format!(
             "study {} (line {}) did not mesh: SharpEdge: the faces at {} meet at {degrees:.2} degrees; the general mesher takes edges of at least {} degrees{}",

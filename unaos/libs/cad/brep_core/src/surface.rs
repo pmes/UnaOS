@@ -12,6 +12,7 @@
 
 use crate::Refusal;
 use crate::curve::{Curve, Frame};
+use crate::cylcyl::{CylCyl, MIN_WALL_RATIO, THIN_WALL};
 use geom_core::{
     Circle2, CircleCircle, Conic, Line, Plane, PlanePlane, Revolution, SsiRefusal, SurfaceMeet, Tol, Vec2, Vec3,
     circle_circle2, coaxial, plane_cone, plane_cylinder, plane_plane, plane_sphere, plane_torus, sphere_sphere,
@@ -178,14 +179,15 @@ fn rank(k: SurfaceKind) -> u8 {
 /// The closed-form intersection of two analytic surfaces (as unbounded surfaces), through geom_core's one table
 /// (VUGQUADRIC, LEDGER SR1325): plane / plane (`plane_plane`), plane / cylinder (circle, zero / one / two lines, or an
 /// ellipse), plane / sphere (circle, point, empty), cylinder / cylinder with parallel axes (`circle_circle2` in the
-/// cross-section), plane / cone (`plane_cone`: circle, ellipse, the apex, two lines through it), plane / torus with the
+/// cross-section) or crossing (CUT-CROSS SR1562: cylcyl.rs's two branches while the smaller passes whole
+/// through the larger), plane / cone (`plane_cone`: circle, ellipse, the apex, two lines through it), plane / torus with the
 /// normal on the axis (`plane_torus`: circles), sphere / sphere (`sphere_sphere`: the radical circle) and every coaxial
 /// pair of cylinder, cone, sphere and torus (`coaxial`: circles, or the shared apex). A cone face lies on ONE nappe
 /// (radius r0 + k v >= 0, where `distance` is exact), geom_core's cone is the double cone: a closed curve on the other
 /// nappe is dropped here (a plane past the apex is `Empty`; of a hyperbola the far branch), lines through the apex
 /// are kept whole. A parabola or hyperbola section refuses `Unsupported` by name (no such edge curve; owed
 /// VUG-BREP-CONIC-EDGES). A tangent contact, or a contact on the common axis beside circles, refuses
-/// `Undecided { a, b, why }`. Every other pair or configuration (skew cylinders, non-coaxial pairs, a plane oblique to a
+/// `Undecided { a, b, why }`. Every other pair or configuration (a cylinder breaking out through another's side, equal radii crossing, non-coaxial pairs, a plane oblique to a
 /// torus) is `NotClosedForm` by name (VUG-BREP-SSI owed, marching).
 pub fn intersect(a: &Surface, b: &Surface, tol: Tol) -> Result<Intersection, Refusal> {
     let (a, b) = if rank(a.kind()) <= rank(b.kind()) { (a, b) } else { (b, a) };
@@ -221,7 +223,7 @@ pub fn intersect(a: &Surface, b: &Surface, tol: Tol) -> Result<Intersection, Ref
         }
         (Surface::Cylinder { f: c1, r: r1 }, Surface::Cylinder { f: c2, r: r2 }) => {
             if c1.z.cross(c2.z).mag() > tol.ang {
-                return Err(Refusal::NotClosedForm { a: SurfaceKind::Cylinder, b: SurfaceKind::Cylinder });
+                return cross_cylinders(c1, *r1, c2, *r2, tol);
             }
             let (x, y, _) = c1.local(c2.o);
             // VUGBREPSWAP (SR492): geom_core's circle_circle2 takes the circles as built; `Circle2::new` keeps a zero radius refused.
@@ -242,6 +244,26 @@ pub fn intersect(a: &Surface, b: &Surface, tol: Tol) -> Result<Intersection, Ref
         // Every remaining pair has no plane: cylinder, cone, sphere, torus, two at a time, about one axis.
         _ => lift(coaxial(&revolution(a)?, &revolution(b)?, tol).map_err(refuse)?, a.frame(), a, b),
     }
+}
+
+/// CUT-CROSS (SR1562): two cylinders whose axes are not parallel, d apart. The smaller one passing whole through the
+/// larger (r + d < R) meets it in the two branches of cylcyl.rs; apart (d >= R + r) they do not meet; between the two, and
+/// for equal radii, the section is not built and refuses `NotClosedForm` as before.
+fn cross_cylinders(c1: &Frame, r1: f64, c2: &Frame, r2: f64, tol: Tol) -> Result<Intersection, Refusal> {
+    let (f, r, g, big) = if r1 <= r2 { (c1, r1, c2, r2) } else { (c2, r2, c1, r1) };
+    let c = CylCyl { f: *f, r, g: *g, big, far: false };
+    let d = libm::fabs(c.offset());
+    if d >= big + r + tol.lin {
+        return Ok(Intersection::Empty);
+    }
+    let wall = big - r - d;
+    if wall <= tol.lin {
+        return Err(Refusal::NotClosedForm { a: SurfaceKind::Cylinder, b: SurfaceKind::Cylinder });
+    }
+    if wall < MIN_WALL_RATIO * big {
+        return Err(Refusal::Unsupported(THIN_WALL));
+    }
+    Ok(Intersection::Curves(vec![Curve::CylCyl(c), Curve::CylCyl(CylCyl { far: true, ..c })]))
 }
 
 /// A plane face's frame as geom_core's `n . X = d`.

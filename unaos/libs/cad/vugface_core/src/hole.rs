@@ -4,8 +4,8 @@
 //! CHARTER: Vug — shared-core (the face core) — the hole tool (VUG-HOLE-FEATURE, LEDGER SR1560): a hole in one command.
 //! Holds no geometry: doc_core's `hole` statement places and cuts it, its sentences say why not.
 //!
-//! `b` (bore) opens the tool at the flat face under the cursor, its centre the nearest half millimetre in the frame the
-//! statement's `at=` is read in (doc_core `hole::at_of`); a click re-picks. Typed: the diameter in mm (`6.6`) or a thread
+//! `b` (bore) opens the tool at the face under the cursor, flat or round, its centre the nearest half millimetre (on a round
+//! face, along its axis, and the nearest 5 degrees about it) in the frame the statement's `at=` is read in (doc_core `hole::at_of`); a click re-picks. Typed: the diameter in mm (`6.6`) or a thread
 //! (`M6`: the ISO 273 medium clearance hole, said to be recalled), then optionally a comma and the depth; with none the hole
 //! goes through. Enter commits ONE `hole h<n>` statement through journal/edit.rs `Journal::record_hole`; a refusal is the
 //! sentence doc_core says, the body unchanged and the tool left open; Esc cancels. A counterbore, a countersink or another
@@ -24,6 +24,8 @@ use doc_core::{Class, METRIC};
 
 /// The centre's grid (mm): a cursor places to the pixel, a person means a round figure.
 pub const SNAP_MM: f64 = 0.5;
+/// The angle's grid on a round face (degrees): 0, 45 and 90 are on it.
+pub const SNAP_DEG: f64 = 5.0;
 
 /// The open hole tool: the face, the hole's `at=`, the typed size, the last refusal's sentence.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,19 +36,24 @@ pub struct HoleTool {
     pub note: Option<String>,
 }
 
-/// The flat face under (x, y) and the snapped `at=` there; Err the sentence for a face that is not flat.
+/// The face under (x, y), flat or the outside of a round one (CUT-CROSS, SR1562), and the snapped `at=` there; Err the
+/// sentence for a face that takes no hole.
 fn pick<X: Face>(view: &View<X>, model: &Model, x: f64, y: f64) -> Option<Result<(PickedFace, [f64; 2]), String>> {
     let body = view.design.body.as_ref()?;
     let p = face_at(view, model, body, x, y)?;
     let b = body.breps.get(p.brep as usize)?;
     let Some(Entity::Face(f)) = b.find(p.face) else { return None };
-    if !matches!(b.faces[f as usize].surface, Surface::Plane { .. }) {
-        return Some(Err(String::from("that face is not flat: a hole into a round face is not built yet; pick a flat face")));
+    let fc = &b.faces[f as usize];
+    let round = matches!(fc.surface, Surface::Cylinder { .. });
+    if !(matches!(fc.surface, Surface::Plane { .. }) || round && !fc.reversed) {
+        return Some(Err(String::from("that face takes no hole; pick a flat face or the outside of a round one")));
     }
     let doc = &view.design.journal.doc;
     let on = crate::journal::live_bodies(doc, &view.design.journal.faults, None).get(p.brep as usize)?.id.clone();
     let at = at_of(doc, &on, b, f, Vec3::new(p.at[0], p.at[1], p.at[2]))?;
-    Some(Ok((p, at.map(|v| libm::round(v / SNAP_MM) * SNAP_MM + 0.0))))
+    // On a round face the second figure is an angle about its axis.
+    let snap = [SNAP_MM, if round { SNAP_DEG } else { SNAP_MM }];
+    Some(Ok((p, [0, 1].map(|i| libm::round(at[i] / snap[i]) * snap[i] + 0.0))))
 }
 
 /// The typed size and depth: `<mm>` or `M<size>`, then `,<depth>`; None while it is not one yet.

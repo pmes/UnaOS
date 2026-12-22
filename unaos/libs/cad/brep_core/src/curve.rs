@@ -2,6 +2,7 @@
 //! VUG-BREP-NURBS-SURF, owed) and `Frame`, the orthonormal placement every curve and surface is written in.
 
 use crate::Refusal;
+use crate::cylcyl::CylCyl;
 use geom_core::{Degenerate, Vec3};
 use alloc::vec::Vec;
 
@@ -54,6 +55,8 @@ pub enum Curve {
     Ellipse { f: Frame, a: f64, b: f64 },
     /// A rational B-spline curve.
     Nurbs(NurbsCurve),
+    /// CUT-CROSS (SR1562): one branch of two cylinders' section (cylcyl.rs), t the angle about the smaller one's axis.
+    CylCyl(CylCyl),
 }
 
 impl Curve {
@@ -63,6 +66,7 @@ impl Curve {
             Curve::Circle { f, r } => f.o + (f.x * libm::cos(t) + f.y * libm::sin(t)) * *r,
             Curve::Ellipse { f, a, b } => f.o + f.x * (*a * libm::cos(t)) + f.y * (*b * libm::sin(t)),
             Curve::Nurbs(n) => n.point(t),
+            Curve::CylCyl(c) => c.point(t),
         }
     }
 
@@ -73,6 +77,7 @@ impl Curve {
             Curve::Circle { f, r } => Some((f.y * libm::cos(t) - f.x * libm::sin(t)) * *r),
             Curve::Ellipse { f, a, b } => Some(f.y * (*b * libm::cos(t)) - f.x * (*a * libm::sin(t))),
             Curve::Nurbs(_) => None,
+            Curve::CylCyl(c) => Some(c.eval(t).1),
         }
     }
 
@@ -85,6 +90,7 @@ impl Curve {
                 let (hi, lo) = if a > b { (*a, *b) } else { (*b, *a) };
                 Some(hi * hi / lo)
             }
+            Curve::CylCyl(c) => Some(c.bend()),
         }
     }
 }

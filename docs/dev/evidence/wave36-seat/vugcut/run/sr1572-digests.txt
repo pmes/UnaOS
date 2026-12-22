@@ -25,12 +25,14 @@ wave36-seat/vugnext/sr1520-measure/encl-study.vug failures 0
   box mass 2a599cac507ca7e4 tess 78b3996bbd9d7dd3
 wave36-seat/vugnext/sr1520-measure/shaft-cf.vug failures 0
   sh mass a7cfc7cce7db9c89 tess 5c5a700d6035b858
-wave36-seat/vugnext/sr1520-measure/shaft-crosshole.vug failures 1
+wave36-seat/vugnext/sr1520-measure/shaft-crosshole.vug failures 0
+  sh mass 280f6e7c6614d179 tess ead3b67890f398f0
 wave36-seat/vugnext/sr1520-measure/shaft-flat.vug failures 0
   sh mass 2d0841d489dce7ac tess 725777dab30ab294
 wave36-seat/vugnext/sr1520-measure/shaft-keyway-closed.vug failures 0
   sh mass d6bb9912df9d3a86 tess 898f213f82846eb0
-wave36-seat/vugnext/sr1520-measure/shaft-keyway-round.vug failures 1
+wave36-seat/vugnext/sr1520-measure/shaft-keyway-round.vug failures 0
+  sh mass 52459be02d550b20 tess 11411110b6675dda
 wave36-seat/vugnext/sr1520-measure/shaft-keyway-runout.vug failures 0
   sh mass d3c12394a9015e06 tess 9d4761f3d50a952f
 wave36-seat/vugnext/sr1520-measure/shaft-study.vug failures 0

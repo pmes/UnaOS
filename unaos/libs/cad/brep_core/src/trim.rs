@@ -10,19 +10,26 @@
 //! - otherwise [`Region::Cells`]: each loop unrolled by an exact walk (anchored at an arc's midpoint, whose angle is
 //!   never the seam's, and advanced by each arc's own parameter span), then the u-slab decomposition: the slabs between
 //!   consecutive distinct u values, in each the v-intervals by even-odd over the arcs across it. The cells are disjoint
-//!   rectangles whose union is the region; mass.rs integrates each one exactly as it integrates a box.
+//!   rectangles whose union is the region; mass.rs integrates each one exactly as it integrates a box;
+//! - [`Region::Traced`] when a co-edge is a cross section (CUT-CROSS, LEDGER SR1562: cylcyl.rs, a cross hole or a round
+//!   keyway end): the same walk, each such piece carrying its own arc of the exact curve ([`Bow`]). The region is read from
+//!   the pieces themselves: mass.rs integrates round them, [`holds`] counts the exact crossings of the line u = constant,
+//!   [`sample`] finds a point inside. Nothing about it is a polyline.
 //!
 //! Refused by name: a loop that advances about the axis without closing (`WINDS`); a loop with no arc; an odd crossing
 //! count (loops that do not bound a region). A cone, sphere or torus face is always its box (cut faces of those kinds
 //! are not built: the boolean refuses them).
 
 use crate::Refusal;
-use crate::curve::Curve;
+use crate::curve::{Curve, Frame};
+use crate::cylcyl::CylCyl;
+use crate::quad::{nodes16, pieces};
 use crate::surface::Surface;
 use crate::topo::{Brep, UvBox};
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::f64::consts::{PI, TAU};
+use geom_core::Tol;
 
 /// The sentence for a cut whose region goes all the way round the axis with no seam to bound it.
 pub const WINDS: &str = "a cut region that winds about the axis: the cut takes away a full ring of the cylinder face; \
@@ -35,35 +42,47 @@ pub enum Region {
     Box(UvBox),
     /// A cut cylinder face: disjoint uv rectangles whose union is the face.
     Cells(Vec<UvBox>),
+    /// CUT-CROSS (SR1562): a cylinder face some of whose pieces are cross sections: its loops, unrolled.
+    Traced(Vec<Vec<Piece>>),
 }
 
-impl Region {
-    /// The rectangles, a box being one.
-    pub fn cells(&self) -> Vec<UvBox> {
-        match self {
-            Region::Box(b) => alloc::vec![*b],
-            Region::Cells(c) => c.clone(),
-        }
-    }
+/// CUT-CROSS (SR1562): the arc of a cross section a co-edge runs, from `ta` to `tb` (tb < ta when it runs back).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bow {
+    pub c: CylCyl,
+    pub ta: f64,
+    pub tb: f64,
 }
 
-/// One co-edge of a cut face, unrolled: from (u_a, v_a) to (u_b, v_b); u_a == u_b on a line, v_a == v_b on an arc.
+/// One co-edge of a cut face, unrolled: from (u_a, v_a) to (u_b, v_b); u_a == u_b on a line, v_a == v_b on an arc; a
+/// cross section's arc carries its curve.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Piece {
     pub ua: f64,
     pub va: f64,
     pub ub: f64,
     pub vb: f64,
+    pub bow: Option<Bow>,
 }
 
 fn arc_advance(cf_z_dot: f64, ta: f64, tb: f64) -> f64 {
     (tb - ta) * if cf_z_dot > 0.0 { 1.0 } else { -1.0 }
 }
 
+/// Whether a co-edge of face `fi` is a cross section (CUT-CROSS, SR1562).
+pub fn has_bow(b: &Brep, fi: u32) -> bool {
+    b.face_loops(fi).any(|lp| {
+        b.loops[lp as usize].coedges.iter().any(|&ce| matches!(b.edges[b.coedges[ce as usize].edge as usize].curve, Curve::CylCyl(_)))
+    })
+}
+
 /// Whether face `fi` is a cylinder face cut by SR1559's road (its region is not its uv box).
 pub fn is_cut(b: &Brep, fi: u32) -> bool {
     let f = &b.faces[fi as usize];
     let (Surface::Cylinder { f: fr, .. }, Some(_)) = (f.surface, f.uv) else { return false };
+    if has_bow(b, fi) {
+        return true;
+    }
     let mut all_circles = true;
     for lp in b.face_loops(fi) {
         for &ce in &b.loops[lp as usize].coedges {
@@ -121,8 +140,9 @@ pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
     let mut out = Vec::new();
     for lp in b.face_loops(fi) {
         let ces = &b.loops[lp as usize].coedges;
-        // Per co-edge: (is arc, u advance, v at start, v at end, the u of an arc's midpoint, its start vertex's angle).
-        let mut info: Vec<(bool, f64, f64, f64, f64, f64)> = Vec::with_capacity(ces.len());
+        // Per co-edge: (is arc, u advance, v at start, v at end, the u of an arc's midpoint, its start vertex's angle, the u
+        // from its start to that midpoint, its cross section).
+        let mut info: Vec<(bool, f64, f64, f64, f64, f64, f64, Option<Bow>)> = Vec::with_capacity(ces.len());
         for &ce in ces {
             let e = &b.edges[b.coedges[ce as usize].edge as usize];
             let (ta, tb) = b.coedge_range(ce);
@@ -131,10 +151,10 @@ pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
             let (sx, sy, _) = fr.local(b.vertices[vs as usize].p);
             let ang = libm::atan2(sy, sx);
             match e.curve {
-                Curve::Line { .. } => info.push((false, 0.0, z(ta), z(tb), 0.0, ang)),
-                Curve::Circle { f: cf, .. } => {
-                    let v = (cf.o - fr.o).dot(fr.z);
-                    let (x, y, _) = fr.local(e.curve.point((ta + tb) * 0.5));
+                Curve::Line { .. } => info.push((false, 0.0, z(ta), z(tb), 0.0, ang, 0.0, None)),
+                Curve::Circle { .. } | Curve::CylCyl(_) => {
+                    let tm = (ta + tb) * 0.5;
+                    let (x, y, _) = fr.local(e.curve.point(tm));
                     let mut um = libm::atan2(y, x);
                     while um < uv.u0 {
                         um += TAU;
@@ -142,7 +162,18 @@ pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
                     while um >= uv.u0 + TAU {
                         um -= TAU;
                     }
-                    info.push((true, arc_advance(cf.z.dot(fr.z), ta, tb), v, v, um, ang));
+                    match e.curve {
+                        Curve::Circle { f: cf, .. } => {
+                            let v = (cf.o - fr.o).dot(fr.z);
+                            let adv = arc_advance(cf.z.dot(fr.z), ta, tb);
+                            info.push((true, adv, v, v, um, ang, adv * 0.5, None));
+                        }
+                        Curve::CylCyl(c) => {
+                            let on = c.on(&fr);
+                            info.push((true, on.du(ta, tb), z(ta), z(tb), um, ang, on.du(ta, tm), Some(Bow { c, ta, tb })));
+                        }
+                        _ => {}
+                    }
                 }
                 _ => return Err(Refusal::Unsupported("trimmed curved face")),
             }
@@ -155,7 +186,7 @@ pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
             return Err(Refusal::Unsupported(WINDS));
         }
         let n = info.len();
-        let mut row = alloc::vec![Piece { ua: 0.0, va: 0.0, ub: 0.0, vb: 0.0 }; n];
+        let mut row = alloc::vec![Piece { ua: 0.0, va: 0.0, ub: 0.0, vb: 0.0, bow: None }; n];
         // One u per generator, exactly: a line's u is its start vertex's angle at the turn nearest the accumulated
         // walk (which only picks the turn); a line after a line keeps it; an arc's ends are its neighbouring lines' u,
         // or a vertex's own angle between two arcs. The walk starts at a line after an arc, so the loop closes on the
@@ -163,7 +194,7 @@ pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
         // their last bits: either would open a sliver slab with an odd crossing count).
         let near = |ang: f64, at: f64| ang + TAU * libm::round((at - ang) / TAU);
         let mut approx = alloc::vec![0.0; n];
-        let mut u = info[j].4 - info[j].1 * 0.5;
+        let mut u = info[j].4 - info[j].6;
         for k in 0..n {
             let i = (j + k) % n;
             approx[i] = u;
@@ -177,9 +208,9 @@ pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
             su[i] = if k > 0 && !info[prev].0 { su[prev] } else { near(info[i].5, approx[i]) };
         }
         for i in 0..n {
-            let (arc, _, va, vb, _, _) = info[i];
+            let (arc, _, va, vb, _, _, _, bow) = info[i];
             let ub = if arc { su[(i + 1) % n] } else { su[i] };
-            row[i] = Piece { ua: su[i], va, ub, vb };
+            row[i] = Piece { ua: su[i], va, ub, vb, bow };
         }
         out.push(row);
     }
@@ -218,23 +249,138 @@ pub fn uv_region(b: &Brep, fi: u32) -> Result<Region, Refusal> {
     if !is_cut(b, fi) {
         return Ok(Region::Box(uv));
     }
-    Ok(Region::Cells(cells_of(&unrolled(b, fi)?)?))
+    let loops = unrolled(b, fi)?;
+    Ok(if loops.iter().flatten().any(|p| p.bow.is_some()) { Region::Traced(loops) } else { Region::Cells(cells_of(&loops)?) })
 }
 
-/// The bounding box of unrolled loops.
-pub fn bounds(loops: &[Vec<Piece>]) -> UvBox {
+/// The bounding box of unrolled loops on a face of frame `fr`.
+pub fn bounds(loops: &[Vec<Piece>], fr: &Frame) -> UvBox {
     let mut bx = UvBox { u0: f64::INFINITY, u1: f64::NEG_INFINITY, v0: f64::INFINITY, v1: f64::NEG_INFINITY };
     for p in loops.iter().flatten() {
         bx.u0 = bx.u0.min(p.ua.min(p.ub));
         bx.u1 = bx.u1.max(p.ua.max(p.ub));
         bx.v0 = bx.v0.min(p.va.min(p.vb));
         bx.v1 = bx.v1.max(p.va.max(p.vb));
+        if let Some(w) = p.bow {
+            let (lo, hi) = (w.ta.min(w.tb), w.ta.max(w.tb));
+            let on = w.c.on(fr);
+            let (v0, v1) = on.v_range(lo, hi);
+            (bx.v0, bx.v1) = (bx.v0.min(v0), bx.v1.max(v1));
+            for t in on.turns() {
+                let t = lo + libm::fmod(libm::fmod(t - lo, TAU) + TAU, TAU);
+                if t < hi {
+                    let u = p.ua + on.du(w.ta, t);
+                    (bx.u0, bx.u1) = (bx.u0.min(u), bx.u1.max(u));
+                }
+            }
+        }
     }
     bx
 }
 
+/// CUT-CROSS (SR1562): the v of every crossing of the loops with the line of constant `u`, sorted. A piece takes its start
+/// and not its end, so a crossing at a joint counts once; the caller keeps `u` off the joints ([`clear_u`]).
+fn crossings(loops: &[Vec<Piece>], fr: &Frame, u: f64) -> Vec<f64> {
+    let mut vs: Vec<f64> = Vec::new();
+    for p in loops.iter().flatten() {
+        match p.bow {
+            Some(w) => {
+                // The curve knows angles, not turns: the crossing counts where its own u is this turn's.
+                let on = w.c.on(fr);
+                for (t, v) in on.cross_u(w.ta, w.tb, u) {
+                    if libm::fabs(p.ua + on.du(w.ta, t) - u) < PI {
+                        vs.push(v);
+                    }
+                }
+            }
+            None if p.va == p.vb && p.ua.min(p.ub) <= u && u < p.ua.max(p.ub) => vs.push(p.va),
+            None => {}
+        }
+    }
+    vs.sort_by(|x, y| x.partial_cmp(y).unwrap_or(Ordering::Equal));
+    vs
+}
+
+/// A u within `reach` of `u` whose line meets no joint and touches no curve where it turns back; `None` when every one tried
+/// does. A point more than `reach` (as a length) from every piece keeps its side of all of them over that move.
+fn clear_u(loops: &[Vec<Piece>], fr: &Frame, u: f64, reach: f64) -> Option<f64> {
+    let mut bad: Vec<f64> = Vec::new();
+    for p in loops.iter().flatten() {
+        bad.push(p.ua);
+        bad.push(p.ub);
+        if let Some(w) = p.bow {
+            let on = w.c.on(fr);
+            bad.extend(on.turns().into_iter().map(|t| p.ua + on.du(w.ta, t)));
+        }
+    }
+    let off = |x: f64| bad.iter().map(|b| libm::fabs(libm::remainder(x - b, TAU))).fold(f64::INFINITY, f64::min);
+    [0.0, 0.5, -0.5, 0.25, -0.25, 0.75, -0.75].iter().map(|k| u + k * reach).find(|&x| off(x) > reach / 32.0)
+}
+
+/// CUT-CROSS (SR1562): whether (u, v), a point farther than `tol.lin` from every piece, lies in the region the loops bound:
+/// the exact crossings above it, counted. `None` when no line near it is clear of the joints.
+pub fn holds(loops: &[Vec<Piece>], fr: &Frame, r: f64, u: f64, v: f64, tol: Tol) -> Option<bool> {
+    let x = clear_u(loops, fr, u, tol.lin / r * 0.5)?;
+    Some(crossings(loops, fr, x).iter().filter(|&&c| c > v).count() % 2 == 1)
+}
+
+/// CUT-CROSS (SR1562): whether one placed cycle holds (u, v); a point on it (within Tol) is not inside.
+pub fn cycle_holds(cycle: &[Piece], fr: &Frame, r: f64, u: f64, v: f64, tol: Tol) -> Result<bool, Refusal> {
+    if cycle.iter().any(|p| piece_dist(p, fr, r, u, v) <= tol.lin) {
+        return Ok(false);
+    }
+    holds(&[cycle.to_vec()], fr, r, u, v, tol).ok_or(Refusal::Undecidable)
+}
+
+/// CUT-CROSS (SR1562): the signed area of a cycle in (u, v), positive when it runs with the region on its left.
+pub fn signed_area(cycle: &[Piece], fr: &Frame) -> f64 {
+    let mut a = 0.0;
+    for p in cycle {
+        match p.bow {
+            Some(w) => {
+                let on = w.c.on(fr);
+                for (t0, t1) in pieces(w.ta, w.tb, w.c.piece()) {
+                    for (t, wt) in nodes16(t0, t1) {
+                        a -= wt * on.v(t) * on.speed(t).0;
+                    }
+                }
+            }
+            None => a -= p.va * (p.ub - p.ua),
+        }
+    }
+    a
+}
+
+/// CUT-CROSS (SR1562): a point inside the region: the middle of the longest inside stretch over 31 lines of constant u
+/// across its bounding box, clear of the joints.
+pub fn sample(loops: &[Vec<Piece>], fr: &Frame, r: f64, tol: Tol) -> Result<(f64, f64), Refusal> {
+    let bx = bounds(loops, fr);
+    let mut best: Option<(f64, f64, f64)> = None;
+    for i in 1..32 {
+        let Some(u) = clear_u(loops, fr, bx.u0 + (bx.u1 - bx.u0) * i as f64 / 32.0, tol.lin / r) else { continue };
+        let vs = crossings(loops, fr, u);
+        if vs.len() % 2 != 0 {
+            return Err(Refusal::BadRef { what: "cut cylinder loops bound no region" });
+        }
+        for p in vs.chunks(2) {
+            if best.map_or(true, |b| p[1] - p[0] > b.2) {
+                best = Some((u, (p[0] + p[1]) * 0.5, p[1] - p[0]));
+            }
+        }
+    }
+    match best {
+        Some((u, v, w)) if w > 2.0 * tol.lin => Ok((u, v)),
+        _ => Err(Refusal::Undecidable),
+    }
+}
+
 /// The distance, in millimetres on a cylinder of radius `r`, from (u, v) to an unrolled piece.
-pub fn piece_dist(p: &Piece, r: f64, u: f64, v: f64) -> f64 {
+pub fn piece_dist(p: &Piece, fr: &Frame, r: f64, u: f64, v: f64) -> f64 {
+    if let Some(w) = p.bow {
+        // In space, on the exact curve: the turn does not matter.
+        let q = fr.o + (fr.x * libm::cos(u) + fr.y * libm::sin(u)) * r + fr.z * v;
+        return w.c.arc_dist(w.ta.min(w.tb), w.ta.max(w.tb), q);
+    }
     if p.ua == p.ub {
         let (lo, hi) = (p.va.min(p.vb), p.va.max(p.vb));
         let dv = if v < lo { lo - v } else if v > hi { v - hi } else { 0.0 };
