@@ -1,0 +1,11 @@
+brep_core/src/fillet/lathe.rs
+- if s < 0.0 {
++ if false {
+cargo test -p brep_core --test lathe: exit 101
+test what_bounds_it_and_what_is_refused ... FAILED
+thread 'what_bounds_it_and_what_is_refused' (27593) panicked at unaos/libs/cad/brep_core/tests/lathe.rs:127:5:
+assertion failed: matches!(fillet(&b, &[rim(&b, 3.0, 4.0)], 2.6, T),
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.70s
+error: test failed, to rerun pass `-p brep_core --test lathe`
+assertion failed: matches!(fillet(&b, &[rim(&b, 3.0, 4.0)], 2.6, T),
+restored: sha256 a41b5aacb6193235c0b5625d57f76dd01191820c191490c98f343caf31342f69

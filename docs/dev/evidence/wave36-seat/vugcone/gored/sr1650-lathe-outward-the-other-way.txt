@@ -1,0 +1,19 @@
+brep_core/src/fillet/lathe.rs
+- let want = if convex { -mid } else { mid };
++ let want = if convex { mid } else { -mid };
+cargo test -p brep_core --test lathe: exit 101
+test a_rim_chamfered_is_the_cone_between_its_two_lengths ... FAILED
+test a_groove_s_rims_and_floor_round_as_they_would_be_drawn ... FAILED
+test a_taper_s_shoulder_and_a_bore_s_inside ... FAILED
+test what_bounds_it_and_what_is_refused ... FAILED
+thread 'a_rim_chamfered_is_the_cone_between_its_two_lengths' (27191) panicked at unaos/libs/cad/brep_core/tests/lathe.rs:52:5:
+thread 'a_groove_s_rims_and_floor_round_as_they_would_be_drawn' (27190) panicked at unaos/libs/cad/brep_core/tests/lathe.rs:52:5:
+thread 'a_taper_s_shoulder_and_a_bore_s_inside' (27192) panicked at unaos/libs/cad/brep_core/tests/lathe.rs:52:5:
+thread 'what_bounds_it_and_what_is_refused' (27193) panicked at unaos/libs/cad/brep_core/tests/lathe.rs:52:5:
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+error: test failed, to rerun pass `-p brep_core --test lathe`
+chamfered 1 by 2: 36963.50814482853 vs 44961.00623652583
+one rim: 42050.06655920421 vs 45118.847776141534
+a shoulder: 8040.742667792199 vs 8378.164303814972
+a ball on the axis but for a hair: 10.855484406401217 vs 83.14863917173247
+restored: sha256 a41b5aacb6193235c0b5625d57f76dd01191820c191490c98f343caf31342f69

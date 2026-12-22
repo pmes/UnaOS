@@ -29,6 +29,8 @@
 //!    SR1348); the end face E (the third face) a plane;
 //!    for a fillet E perpendicular to the edge (an oblique end is an ellipse on a trimmed curved face: VUG-BREP-SSI);
 //!    the neighbours a (in F1) and b (in F2) lines. The trim points lie on a and b.
+//!    FOOT-ROUND (LEDGER SR1650): on an inside edge one of them may run back from the vertex (the foot of a wall narrower than its
+//!    plate): it is lengthened to its trim point instead of shortened, and E grows by the round's end.
 //! 5. `RadiusTooLarge { edge, max }`, `max` in the operation's own parameter (r; for a chamfer d1 at the given d2/d1),
 //!    the smallest closed-form bound, refused when the parameter is within Tol.lin of it or past it: (i) each
 //!    neighbour edge's trims, summed over every listed edge, stay inside its length; (ii) each changed region (the
@@ -205,6 +207,19 @@ fn edit(b: &Brep, ids: &[Id], kind: Kind, tol: Tol) -> Result<Brep, Refusal> {
         }
     }
 
+    // LATHE-RIM (SR1650): the rims between two faces turned about one axis first, one after another; the rest as before (the edges
+    // an operation does not touch keep their Ids).
+    let (turned, rest): (Vec<Id>, Vec<Id>) = es.iter().map(|&e| b.edges[e as usize].id).partition(|id| match b.find(*id) {
+        Some(Entity::Edge(e)) => is_lathe(b, &uses, e),
+        _ => false,
+    });
+    if !turned.is_empty() {
+        let mut w = b.clone();
+        for id in turned {
+            w = lathe(&w, id, kind, tol)?;
+        }
+        return if rest.is_empty() { Ok(w) } else { edit(&w, &rest, kind, tol) };
+    }
     // FILLET-CHAIN (SR1524): the listed edges the whole tangent loop of a planar face take the chain road.
     if let Some((face, lp)) = chain_of(b, &es, tol) {
         return fillet_chain(b, face, lp, kind, tol);
@@ -306,12 +321,18 @@ fn plan(
             let far = if ae.v[0] == v { ae.v[1] } else { ae.v[0] };
             let d = (b.vertices[far as usize].p - b.vertices[v as usize].p).normalize()?;
             let along = d.dot(w[i]);
-            if along <= tol.ang {
+            // FOOT-ROUND (SR1650): at the end of an inside edge a neighbour may run back from it, along the face the round spreads
+            // over: the foot of a wall that stops short of its plate's side. Its end moves out along its own line instead (k < 0).
+            let back = along < -tol.ang && !convex;
+            if along <= tol.ang && !back {
                 return Err(Refusal::Unsupported("fillet end edge along the edge"));
             }
             adj[i] = a;
             dir[i] = d;
             k[i] = kappa[i] / along;
+        }
+        if k[0] < 0.0 && k[1] < 0.0 {
+            return Err(Refusal::Unsupported("fillet end edge along the edge"));
         }
         if corner_at[v as usize] {
             ends.push(End { v, face: u32::MAX, adj, dir, k, corner: true });
@@ -377,6 +398,52 @@ fn foreign(b: &Brep, face: u32, skip: &[u32], toward: Vec3, tol: Tol) -> Result<
     Ok(out)
 }
 
+/// FOOT-ROUND (SR1650): the least height along `w`, from 0 up, at which an edge of `face` other than `skip` crosses the strip that stands
+/// on [v0, v0 + len t]: a line's lowest point over the strip, a circle's where it crosses the strip's two sides (its lowest point
+/// between them is [`foreign`]'s).
+fn across(b: &Brep, face: u32, skip: &[u32], v0: Vec3, t: Vec3, w: Vec3, len: f64) -> Result<f64, Refusal> {
+    let mut low = f64::INFINITY;
+    let at = |p: Vec3| ((p - v0).dot(t), (p - v0).dot(w));
+    for ce in b.face_loops(face).flat_map(|lp| b.loops[lp as usize].coedges.iter()) {
+        let ei = b.coedges[*ce as usize].edge;
+        if skip.contains(&ei) {
+            continue;
+        }
+        let e = &b.edges[ei as usize];
+        let mut take = |h: f64| {
+            if h >= 0.0 {
+                low = low.min(h);
+            }
+        };
+        match &e.curve {
+            Curve::Line { .. } => {
+                let ((s0, h0), (s1, h1)) = (at(e.curve.point(e.t0)), at(e.curve.point(e.t1)));
+                for s in [0.0, len] {
+                    if (s0 - s) * (s1 - s) < 0.0 {
+                        take(h0 + (h1 - h0) * (s - s0) / (s1 - s0));
+                    }
+                }
+            }
+            Curve::Circle { f, r } => {
+                let ((sc, _), (a, c)) = (at(f.o), (f.x.dot(t) * r, f.y.dot(t) * r));
+                let m = libm::hypot(a, c);
+                for s in [0.0, len] {
+                    let q = (s - sc) / m;
+                    if m > 0.0 && libm::fabs(q) < 1.0 {
+                        for u in [libm::acos(q), -libm::acos(q)].map(|u| libm::atan2(c, a) + u) {
+                            if wrap(u - e.t0) <= e.t1 - e.t0 {
+                                take(at(e.curve.point(u)).1);
+                            }
+                        }
+                    }
+                }
+            }
+            _ => return Err(Refusal::Unsupported("fillet beside an ellipse or NURBS edge")),
+        }
+    }
+    Ok(low)
+}
+
 fn cross2(a: Vec2, b: Vec2) -> f64 {
     a.x * b.y - a.y * b.x
 }
@@ -387,7 +454,7 @@ fn size(b: &Brep, plans: &[Plan], rho: f64, tol: Tol) -> Result<(), Refusal> {
     for p in plans {
         for end in p.ends.iter().filter(|x| !x.corner) {
             for i in 0..2 {
-                cons[end.adj[i] as usize] += end.k[i];
+                cons[end.adj[i] as usize] += end.k[i].max(0.0); // a lengthened neighbour gives nothing up (SR1650)
             }
         }
     }
@@ -402,7 +469,9 @@ fn size(b: &Brep, plans: &[Plan], rho: f64, tol: Tol) -> Result<(), Refusal> {
         for end in p.ends.iter().filter(|x| !x.corner) {
             for i in 0..2 {
                 let a = &b.edges[end.adj[i] as usize];
-                bound = bound.min((a.t1 - a.t0) / cons[end.adj[i] as usize]);
+                if end.k[i] > 0.0 {
+                    bound = bound.min((a.t1 - a.t0) / cons[end.adj[i] as usize]);
+                }
             }
         }
         let v0 = b.vertices[p.ends[0].v as usize].p;
@@ -423,6 +492,11 @@ fn size(b: &Brep, plans: &[Plan], rho: f64, tol: Tol) -> Result<(), Refusal> {
                     continue;
                 }
                 bound = bound.min(q2.y.max(0.0) / p.kappa[i]);
+            }
+            // FOOT-ROUND (SR1650): past a lengthened neighbour the strip is bounded by no edge of its own, so one of the face's may
+            // cross it with neither end inside (the plate's side).
+            if p.ends.iter().any(|x| !x.corner && x.k[i] < 0.0) {
+                bound = bound.min(across(b, p.f[i], &skip, v0, p.t, wi, p.len)? / p.kappa[i]);
             }
         }
         // (ii) the corner triangles in E: q - V = alpha A + beta B with A, B the trim vectors per unit parameter.
@@ -555,8 +629,10 @@ fn chain(w: &Brep, mut rest: Vec<(u32, bool)>) -> Result<Vec<(u32, bool)>, Refus
 mod build;
 mod chain; // FILLET-CHAIN (SR1524): the chain road
 mod corner;
+mod lathe; // LATHE-RIM (SR1650): a rim between two faces turned about one axis
 mod ring;
 use build::*;
 use chain::{chain_of, fillet_chain};
 use corner::*;
+use lathe::{is_lathe, lathe};
 use ring::*;
