@@ -1,0 +1,161 @@
+//! The constraint and Op statements of the reader, moved whole from lex.rs (VUGCUT SR1560, a pure move under the file cap).
+
+use super::*;
+
+/// A constraint verb's keys, or None when `verb` is no constraint.
+pub(super) const CONS_VERBS: [&str; 19] = [
+    "coincident",
+    "on_line",
+    "on_circle",
+    "horizontal",
+    "vertical",
+    "parallel",
+    "perpendicular",
+    "tangent_line_circle",
+    "tangent_circles",
+    "equal_length",
+    "equal_radius",
+    "distance",
+    "distance_point_line",
+    "angle",
+    "radius",
+    "diameter",
+    "fix",
+    "midpoint",
+    "symmetric",
+];
+
+pub(super) fn constraint(verb: &str, f: &mut Fields, st: &State) -> Result<Option<(String, Cons)>, Refusal> {
+    if !CONS_VERBS.contains(&verb) {
+        return Ok(None);
+    }
+    let sk = f.target(st, "sketch", Kind::Sketch)?;
+    let s = sk.as_str();
+    let c = match verb {
+        "coincident" => Cons::Coincident(f.pref(st, "a", s)?, f.pref(st, "b", s)?),
+        "on_line" => Cons::PointOnLine(f.pref(st, "p", s)?, f.entity(st, "line", s)?),
+        "on_circle" => Cons::PointOnCircle(f.pref(st, "p", s)?, f.entity(st, "circle", s)?),
+        "horizontal" => Cons::Horizontal(f.entity(st, "line", s)?),
+        "vertical" => Cons::Vertical(f.entity(st, "line", s)?),
+        "parallel" => Cons::Parallel(f.entity(st, "a", s)?, f.entity(st, "b", s)?),
+        "perpendicular" => Cons::Perpendicular(f.entity(st, "a", s)?, f.entity(st, "b", s)?),
+        "tangent_line_circle" => Cons::TangentLineCircle(f.entity(st, "line", s)?, f.entity(st, "circle", s)?),
+        "tangent_circles" => Cons::TangentCircles(f.entity(st, "a", s)?, f.entity(st, "b", s)?),
+        "equal_length" => Cons::EqualLength(f.entity(st, "a", s)?, f.entity(st, "b", s)?),
+        "equal_radius" => Cons::EqualRadius(f.entity(st, "a", s)?, f.entity(st, "b", s)?),
+        "distance" => Cons::Distance(f.pref(st, "a", s)?, f.pref(st, "b", s)?, f.f64("d")?),
+        "distance_point_line" => Cons::DistancePointLine(f.pref(st, "p", s)?, f.entity(st, "line", s)?, f.f64("d")?),
+        "angle" => Cons::Angle(f.entity(st, "a", s)?, f.entity(st, "b", s)?, f.f64("angle")?),
+        "radius" => Cons::Radius(f.entity(st, "circle", s)?, f.f64("r")?),
+        "diameter" => Cons::Diameter(f.entity(st, "circle", s)?, f.f64("d")?),
+        "fix" => Cons::Fix(f.pref(st, "p", s)?, f.nums::<2>("at")?),
+        "midpoint" => Cons::Midpoint(f.pref(st, "p", s)?, f.entity(st, "line", s)?),
+        _ => Cons::Symmetric(f.pref(st, "a", s)?, f.pref(st, "b", s)?, f.entity(st, "line", s)?),
+    };
+    Ok(Some((sk, c)))
+}
+
+/// One Op by its verb (the compose site for VUGMAKEPOCKET / VUGMAKESLICE: a new field is a new key).
+pub(super) fn op_stmt(verb: &str, f: &mut Fields) -> Result<Op, Refusal> {
+    let line = f.line;
+    Ok(match verb {
+        "drill" => Op::Drill {
+            points: f.pts("points")?,
+            top: f.f64("top")?,
+            depth: f.f64("depth")?,
+            peck: f.f64("peck")?,
+            tool: f.u32("tool")?,
+            feeds: Feeds { feed: f.f64("feed")?, plunge: f.f64("plunge")?, rpm: f.f64("rpm")? },
+        },
+        "contour" => Op::Contour {
+            profile: f.pts("profile")?,
+            top: f.f64("top")?,
+            depth: f.f64("depth")?,
+            side: f.pick("side", &SIDES)?,
+            tool: f.u32("tool")?,
+            feeds: Feeds { feed: f.f64("feed")?, plunge: f.f64("plunge")?, rpm: f.f64("rpm")? },
+        },
+        // The fold composed these onto VUGMAKEPOCKET (SR479) and VUGMAKESLICE (SR483): the pocket and face took top /
+        // chord / climb / feeds and the face became a rectangle with a direction; `slice` is the new FDM Op.
+        "pocket" => Op::Pocket2_5D {
+            outline: f.pts("outline")?,
+            islands: f.polys("islands")?,
+            top: f.f64("top")?,
+            depth: f.f64("depth")?,
+            stepover: f.f64("stepover")?,
+            chord: f.f64("chord")?,
+            climb: f.pick("climb", &YESNO)?,
+            tool: f.u32("tool")?,
+            feeds: Feeds { feed: f.f64("feed")?, plunge: f.f64("plunge")?, rpm: f.f64("rpm")? },
+        },
+        "face" => Op::Face {
+            lo: f.vec2("lo")?,
+            hi: f.vec2("hi")?,
+            top: f.f64("top")?,
+            depth: f.f64("depth")?,
+            stepover: f.f64("stepover")?,
+            along: f.pick("along", &FACE_DIRS)?,
+            tool: f.u32("tool")?,
+            feeds: Feeds { feed: f.f64("feed")?, plunge: f.f64("plunge")?, rpm: f.f64("rpm")? },
+        },
+        "slice" => {
+            let tv = f.req("triangles")?;
+            let mut triangles = Vec::new();
+            for t in list(&tv, "triangles", line)? {
+                let parts = list(t, "triangles", line)?;
+                if parts.len() != 3 {
+                    return Err(bad(t, "triangles", line));
+                }
+                triangles.push([
+                    vec3(&parts[0], "triangles", line)?,
+                    vec3(&parts[1], "triangles", line)?,
+                    vec3(&parts[2], "triangles", line)?,
+                ]);
+            }
+            let params = SliceParams {
+                tool: f.u32("tool")?,
+                layer_h: f.f64("layer_h")?,
+                first_layer: f.f64("first_layer")?,
+                width: f.f64("width")?,
+                perimeters: f.u32("perimeters")?,
+                density: f.f64("density")?,
+                top_layers: f.u32("top_layers")?,
+                bottom_layers: f.u32("bottom_layers")?,
+                filament: f.f64("filament")?,
+                print_feed: f.f64("print_feed")?,
+                first_layer_feed: f.f64("first_layer_feed")?,
+                retract: f.f64("retract")?,
+                retract_feed: f.f64("retract_feed")?,
+                retract_min_travel: f.f64("retract_min_travel")?,
+                z_hop: f.f64("z_hop")?,
+                hotend_c: f.f64("hotend_c")?,
+                bed_c: f.f64("bed_c")?,
+            };
+            Op::Slice { triangles, params }
+        }
+        "print_layers" => {
+            let sv = f.req("slices")?;
+            let mut slices = Vec::new();
+            for s in list(&sv, "slices", line)? {
+                let parts = list(s, "slices", line)?;
+                if parts.len() != 2 {
+                    return Err(bad(s, "slices", line));
+                }
+                slices.push((num(&parts[0], "slices", line)?, polys(&parts[1], "slices", line)?));
+            }
+            Op::PrintLayers { slices, tool: f.u32("tool")? }
+        }
+        "rest" => Op::Rest {
+            outline: f.pts("outline")?,
+            islands: f.polys("islands")?,
+            top: f.f64("top")?,
+            depth: f.f64("depth")?,
+            after: f.u32("after")?,
+            stepover: f.f64("stepover")?,
+            climb: f.pick("climb", &YESNO)?,
+            tool: f.u32("tool")?,
+            feeds: Feeds { feed: f.f64("feed")?, plunge: f.f64("plunge")?, rpm: f.f64("rpm")? },
+        }, // VUGMAKEREST (SR517)
+        _ => Op::LaserCut { polylines: f.polys("polylines")?, passes: f.u32("passes")? },
+    })
+}
