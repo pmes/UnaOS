@@ -106,7 +106,7 @@ pub fn postbox_selftest() {
     let named = pb::post(b"nobody knows this title", b"line\nsecond") && pb::fixture_take().first().is_some_and(|n| n.app() == b"system" && n.line() == b"line");
     // A button's answer goes to the program that asked; one that has its slot since is told nothing.
     let head = crate::video::dialog::headless(true);
-    let asks = pb::post_answer(b"Asks", b"line", b"Undo", 0x4242, 7, 0);
+    let asks = pb::post_program(0x4242, b"Asks", b"line", Some((b"Undo", 7, 0)));
     let answer = pb::fixture_take().pop().is_some_and(|mut n| {
         let live = pb::run_action(&n);
         pb::fixture_other_tenant(&mut n);
@@ -116,13 +116,22 @@ pub fn postbox_selftest() {
     let d0 = pb::dropped();
     let held = (0..pb::IQ + 1).filter(|_| pb::post(b"q", b"q")).count();
     let queue = held == pb::IQ && pb::dropped() == d0 + 1;
+    // Running programs: one posts a few at once, all of them together leave the kernel its places, and none is "system".
+    pb::fixture_drain();
+    let burst = (0..12).filter(|_| pb::post_program(0x4243, b"System", b"q", None)).count();
+    let own = pb::fixture_take().iter().all(|n| n.app() == b"program");
+    let rate = burst == pb::BURST as usize && own;
+    let crowd = (0..12u64).filter(|k| pb::post_program(0x4250 + k, b"Loud", b"q", None)).count();
+    let kernel = (0..pb::IQ).filter(|_| pb::post_full(b"system", b"Disk full", b"q", b"", pb::ACT_NONE, b"")).count();
+    let reserve = crowd == pb::IQ_PROGRAMS && kernel == pb::IQ - pb::IQ_PROGRAMS;
+    pb::fixture_drain();
     pb::journal_restore(live);
     pb::fixture_hold_restore(inq);
     let w = |b: bool| if b { "ok" } else { "fail" };
-    let pass = posted && loud == 16 && quiet == 2 && read_first && then_oldest && named && answer && queue;
+    let pass = posted && loud == 16 && quiet == 2 && read_first && then_oldest && named && answer && queue && rate && reserve;
     serial_println!(
-        ":: POSTBOX: noisy={} quiet={} read_first={} then_oldest={} named={} answer={} queue={} -> {} ::",
-        loud, quiet, w(read_first), w(then_oldest), w(named), w(answer), w(queue), if pass { "PASS" } else { "FAIL" }
+        ":: POSTBOX: noisy={} quiet={} read_first={} then_oldest={} named={} answer={} queue={} rate={} reserve={} -> {} ::",
+        loud, quiet, w(read_first), w(then_oldest), w(named), w(answer), w(queue), w(rate), w(reserve), if pass { "PASS" } else { "FAIL" }
     );
 }
 

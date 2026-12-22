@@ -1040,7 +1040,7 @@ FORBID :: BIGWIN: .*FAIL
 REQUIRE :: WMCAP: pin=ok flip=pin-mismatch nopin=unpinned others=eacces spawn=eacces door=1 verb30=einval control=ok bits=0x3f -> PASS ::
 FORBID :: WMCAP: .*FAIL
 # POSTBOX (LEDGER SR10297, SHELLPLAT "Elessar" S3), TAIL-APPENDED: `tests postbox`, the post journal's bound: one app holds at most a quarter, and loses its own oldest read post first, then its own oldest.
-REQUIRE :: POSTBOX: noisy=16 quiet=2 read_first=ok then_oldest=ok named=ok answer=ok queue=ok -> PASS ::
+REQUIRE :: POSTBOX: noisy=16 quiet=2 read_first=ok then_oldest=ok named=ok answer=ok queue=ok rate=ok reserve=ok -> PASS ::
 FORBID :: POSTBOX: .*FAIL
 # LAYERS (LEDGER SR10297, SHELLPLAT "Elessar" S4, BP-video-42), TAIL-APPENDED: `tests layers`, the compositor's half of the desktop program's surfaces (clamp, foreign owner, not before the first present, input rects and opaque pixels only, under a modal, a held move, the blend, the close).
 REQUIRE :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::

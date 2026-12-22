@@ -2816,7 +2816,7 @@ pub fn screen_notice_from(owner: u64, body: &[u8]) {
     {
         let mut t = [0u8; crate::video::wm::MAX_TITLE];
         let n = crate::video::wm::app_name_of(owner, &mut t);
-        crate::video::postbox::post(if n == 0 { b"Program" } else { &t[..n] }, body); // DIALOG M3 (B395): an app's bus notice (the holocron client's start/answer line) is a one-line TOAST, never a dialog
+        let _ = crate::video::postbox::post_program(owner, if n == 0 { b"Program" } else { &t[..n] }, body, None); // DIALOG M3 (B395): an app's bus notice (the holocron client's start/answer line) is a one-line TOAST, never a dialog
     }
     #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
     let _ = (owner, body);

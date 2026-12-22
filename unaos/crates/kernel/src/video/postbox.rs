@@ -61,6 +61,8 @@ pub struct Note {
     pub shown: bool,
     /// Whose it is ([`WHO`] when it was posted); 0 = the machine's, posted with nobody logged in.
     who: u32,
+    /// A running program posted it.
+    program: bool,
 }
 
 fn put(dst: &mut [u8], src: &[u8]) -> u8 {
@@ -73,7 +75,7 @@ fn put(dst: &mut [u8], src: &[u8]) -> u8 {
 }
 
 impl Note {
-    pub const EMPTY: Note = Note { app: [0; AL], al: 0, title: [0; TL], tl: 0, line: [0; LL], ll: 0, label: [0; BL], bl: 0, act: 0, arg: [0; XL], xl: 0, quiet: false, seq: 0, at: 0, read: false, shown: false, who: 0 };
+    pub const EMPTY: Note = Note { app: [0; AL], al: 0, title: [0; TL], tl: 0, line: [0; LL], ll: 0, label: [0; BL], bl: 0, act: 0, arg: [0; XL], xl: 0, quiet: false, seq: 0, at: 0, read: false, shown: false, who: 0, program: false };
     fn make(app: &[u8], title: &[u8], line: &[u8], label: &[u8], act: u8, arg: &[u8]) -> Note {
         let mut n = Note::EMPTY;
         n.set_app(app);
@@ -109,6 +111,43 @@ pub fn s(b: &[u8]) -> &str {
 
 /// Posts waiting for the service pass (the two queues this replaces held 8 and 4).
 pub const IQ: usize = 12;
+/// The last places are the kernel's: running programs together fill the queue only this far, so "Disk full" always gets in.
+pub const IQ_PROGRAMS: usize = IQ - 4;
+/// One program's posts: this many at once, then one more every [`REFILL_MS`].
+pub const BURST: u8 = 4;
+const REFILL_MS: u64 = 2000;
+/// Programs counted at once (the one quiet longest makes room; [`IQ_PROGRAMS`] holds whatever their number).
+const POSTERS: usize = 16;
+#[derive(Clone, Copy)]
+struct Poster {
+    owner: u64,
+    tenancy: u64,
+    left: u8,
+    /// When `left` was last counted.
+    at: u64,
+}
+static RATE: crate::sync::Mutex<[Poster; POSTERS]> = crate::sync::Mutex::new([Poster { owner: 0, tenancy: 0, left: BURST, at: 0 }; POSTERS]);
+
+/// May the program at `owner` post one more now?
+fn admit(owner: u64) -> bool {
+    let (now, tenancy) = (crate::arch::ms(), tenancy(owner));
+    let Some(mut g) = RATE.try_lock() else { return false };
+    let k = g.iter().position(|p| p.at != 0 && p.owner == owner && p.tenancy == tenancy).unwrap_or_else(|| {
+        let k = (0..POSTERS).min_by_key(|&k| g[k].at).unwrap_or(0);
+        g[k] = Poster { owner, tenancy, left: BURST, at: now.max(1) };
+        k
+    });
+    let p = &mut g[k];
+    let back = now.saturating_sub(p.at) / REFILL_MS;
+    if back > 0 {
+        p.left = (p.left as u64 + back).min(BURST as u64) as u8;
+        p.at = now;
+    }
+    p.left > 0 && {
+        p.left -= 1;
+        true
+    }
+}
 /// The queue: a TOAST-shaped post (no app given) carries an empty app until [`drain`] reads it from its title.
 #[derive(Clone, Copy)]
 pub struct Queue {
@@ -124,7 +163,7 @@ static WHO: AtomicU32 = AtomicU32::new(0);
 fn enqueue(mut n: Note) -> bool {
     n.who = WHO.load(Ordering::Acquire);
     if let Some(mut g) = INQ.try_lock() {
-        if g.n < IQ {
+        if g.n < if n.program { IQ_PROGRAMS } else { IQ } {
             let i = g.n;
             g.q[i] = n;
             g.n += 1;
@@ -158,10 +197,27 @@ pub fn post(title: &[u8], body: &[u8]) -> bool {
     enqueue(Note::make(b"", title, body, b"", ACT_NONE, b""))
 }
 
-/// REFUSALUI (B468): a notice that carries the bus poster's default button: pressing it answers `owner` with
-/// `INPUT_EV_DIALOG_ANSWER` (`token`, button `ix`).
-pub fn post_answer(title: &[u8], body: &[u8], label: &[u8], owner: u64, token: u8, ix: u8) -> bool {
-    enqueue(Note::make(b"", title, body, label, if label.is_empty() { ACT_NONE } else { ACT_ANSWER }, &answer_arg(owner, tenancy(owner), token, ix)))
+/// The running program at `owner` posts; `title` is the name the kernel knows it by. `false` = it posts too fast, or the
+/// programs' places are taken. With a button (REFUSALUI B468: label, token, index) a press answers it with
+/// `INPUT_EV_DIALOG_ANSWER`. It is filed under its own name, never under `system`: that share is the kernel's.
+pub fn post_program(owner: u64, title: &[u8], body: &[u8], button: Option<(&[u8], u8, u8)>) -> bool {
+    if !admit(owner) {
+        DROPPED.fetch_add(1, Ordering::Relaxed);
+        return false;
+    }
+    let word = |c: &&u8| c.is_ascii_alphanumeric() || **c == b'_' || **c == b'-';
+    let own: Vec<u8> = title.iter().take_while(word).take(AL).map(|c| c.to_ascii_lowercase()).collect();
+    let app = match crate::fs::appres::key_of_title(title) {
+        Some(k) => k.into_bytes(),
+        None if own.is_empty() || own == b"system" => b"program".to_vec(),
+        None => own,
+    };
+    let mut n = match button.filter(|b| !b.0.is_empty()) {
+        Some((label, token, ix)) => Note::make(&app, title, body, label, ACT_ANSWER, &answer_arg(owner, tenancy(owner), token, ix)),
+        None => Note::make(&app, title, body, b"", ACT_NONE, b""),
+    };
+    n.program = true;
+    enqueue(n)
 }
 
 /// Which program `owner` (a compositor owner key) is now: its slot's generation, which no later program in that slot has.

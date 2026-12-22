@@ -767,7 +767,7 @@ pub fn bus_fulfil(verb: u8, owner: u64, body: &[u8]) -> i64 {
     let ix = match verb { una_abi::BUS_VERB_DIALOG => 0, una_abi::BUS_VERB_SHEET => 1, _ => 2 };
     BUS_POSTED[ix].fetch_add(1, Ordering::Relaxed);
     if verb == una_abi::BUS_VERB_TOAST {
-        let posted = if r.nb > 0 { let ix = r.nb - 1; super::postbox::post_answer(title, r.message, r.buttons[ix as usize], owner, r.token, ix) } else { super::postbox::post(title, r.message) }; return if posted { 0 } else { -16 }; // REFUSALUI (B468): the default button rides the toast; its press answers the poster
+        let posted = super::postbox::post_program(owner, title, r.message, (r.nb > 0).then(|| (r.buttons[r.nb as usize - 1], r.token, r.nb - 1))); return if posted { 0 } else { -16 }; // REFUSALUI (B468): the default button rides the toast; its press answers the poster
     }
     let mut d = Dlg::new(Icon::Caution, title, r.message, r.info, &r.buttons[..(r.nb.max(1) as usize)]);
     d.owner = owner;
