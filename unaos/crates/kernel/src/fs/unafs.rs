@@ -4639,14 +4639,18 @@ pub fn poison_leg() -> &'static str {
 
 /// The bind task's usable stack: 64 KiB until measured; its rule (BINDLIVE B873) is [`bind_stack_rule`] of the printed `high_kib`.
 const BIND_STACK: usize = 64 * 1024;
-/// THE RULE (STACKFIX, LEDGER SR10277; both arches, every caller): a bind never starts with less than [`BIND_STACK`] of
-/// stack below it. A task with that much ROOM left (its stack pointer to its usable floor, not its stack's size) binds on
+/// THE RULE (STACKFIX, LEDGER SR10277; both arches): a task with IRQs OPEN never starts a bind with less than
+/// [`BIND_STACK`] of stack below it. A task with that much ROOM left (its stack pointer to its usable floor, not its stack's size) binds on
 /// its own stack; every other task binds on `unafs-bind` and waits. What decides it is the bind chain, not the caller's
 /// name: on aarch64 `prebind` to `mount_keyed` is 24240 B of frames before the first sector read and argon2 adds 15936 B on
 /// a passphrase-keyed volume; on x86 a keyed bind overflowed the 32 KiB `render` at high=36904 (UNLOCKSTACK, B1092). So no
-/// 16, 32 or 64 KiB task binds on itself, whoever it is; the 160 KiB decoders do. Two callers cannot take the task: one
-/// with IRQs masked (it cannot park; its line says `why=masked`) and one with no task identity (the boot stack,
-/// [`bind_in_hold`]).
+/// 16, 32 or 64 KiB task binds on itself, whoever it is; the 160 KiB decoders do. THE HOLE:
+/// two callers cannot park, so they bind on the stack they have, however small. One has no task identity (the boot stack,
+/// [`bind_in_hold`]). The other has IRQs masked, and EVERY SYSCALL does on both arches: when the mount is unbound after
+/// boot (a K9 discard, a Busy abort, [`force_remount`]) the next program's syscall binds on its own kernel stack, printing
+/// `bind on=caller .. why=masked` (both specs forbid the line). On aarch64 that stack is 32 KiB with no guard page: an
+/// unkeyed bind leaves about 1 to 3 KB, a passphrase-keyed one needs about 41.8 KB and writes into the heap below. On x86
+/// it is 16 KiB and the task dies by name in its guard page. OPEN: QUEUE MASKEDBINDSTACK.
 #[cfg(target_arch = "x86_64")]
 const BIND_SMALL: usize = 32 * 1024; // the `tests unafslock` / `tests lockreg` legs' worker stack: a size the rule sends to the task
 /// The join's bound: splitwrite's `TICKET_BOUND_MS` (the ticket's own bound), the same 1500 ms.

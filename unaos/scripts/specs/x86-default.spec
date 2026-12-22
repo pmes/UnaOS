@@ -537,4 +537,6 @@ FORBID :: RTC: .* -> FAIL ::
 # (which panics here). The fixtures that die in their guard page on purpose are not counted.
 REQUIRE :: STACKS: traversed=0 entered=[0-9]+ floor=[0-9]+ under=0 allowed=[0-9]+ min_headroom=[0-9]+ of=[0-9]+ task=.* -> PASS ::
 FORBID :: STACKS: .* -> FAIL ::
+# --- A bind with IRQs masked (any syscall) runs on the caller's own small stack: QUEUE MASKEDBINDSTACK.
+FORBID \[unafs\] bind on=caller .* why=masked
 FORBID :: STACK: task=.* overflow guard hit .* TRAVERSED ::

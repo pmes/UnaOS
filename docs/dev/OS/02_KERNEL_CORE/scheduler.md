@@ -3769,9 +3769,13 @@ Orin and virt (the Orin's loop never calls the former, orin-queue SO41). `min_he
 `witness` paint. `x86-default.spec` and `pi4-regression.spec` REQUIRE the PASS and FORBID the FAIL and the
 TRAVERSED report. There is still no guard page under an aarch64 task stack (QUEUE STACKGUARDPAGE).
 
-The overrun itself was the UnaFS bind on the caller's stack. The rule, written once at `fs/unafs.rs` `BIND_STACK`: a bind
-never starts with less than 64 KiB of stack below it; a task with less room binds on `unafs-bind` and waits. The wait looks
-by `yield_now` where the timer is not live. The rule alone keeps a 32 KiB `u7-launch` whole: the red run had to revert both
+The overrun itself was the UnaFS bind on the caller's stack. The rule, written once at `fs/unafs.rs` `BIND_STACK`: a task
+with interrupts open never starts a bind with less than 64 KiB of stack below it; with less room it binds on `unafs-bind` and
+waits. The wait looks by `yield_now` where the timer is not live. **The rule does not cover a masked caller, and every syscall
+is one** (it cannot park): if the mount was dropped after boot, the next program's syscall binds on its own kernel stack and
+prints `bind on=caller .. why=masked`. On aarch64 (32 KiB, no guard page) an unkeyed bind leaves about 1 to 3 KB and a
+passphrase-keyed one needs about 41.8 KB, so it writes into the heap; on x86 (16 KiB) the task dies in its guard page. Both
+specs forbid the line; the fix is owed (QUEUE MASKEDBINDSTACK). The rule alone keeps a 32 KiB `u7-launch` whole: the red run had to revert both
 its 64 KiB size (FIX A) and the aarch64 half of the rule. With FIX A alone reverted the bind goes to `unafs-bind`, and the
 launcher's deepest chain without a bind is 24368 B. The size is margin for the launcher's other chains.
 
