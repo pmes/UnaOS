@@ -16,6 +16,8 @@ const INTER: &[(&str, &str, bool)] = &[("InterVariable.ttf", "inter", false)];
 const DEJAVU: &[(&str, &str, bool)] = &[("DejaVuSans.ttf", "dejavu-sans", false), ("DejaVuSans-Bold.ttf", "dejavu-sans-bold", true)];
 const FACE_MAX: usize = 4 * 1024 * 1024;
 const CACHE: usize = 256 * 1024;
+/// The smallest a line is set to make it fit, against the size the person chose.
+const SHRINK: f32 = 0.8;
 
 pub struct Text {
     eng: Engine<'static>,
@@ -87,10 +89,16 @@ impl Text {
         self.eng.measure(s, st) / k
     }
 
-    /// `s` with its line's top at logical `(x, y)`, ending before `to`.
+    /// `s` with its line's top at logical `(x, y)`, ending before `to`. Words that do not fit are set smaller, down to
+    /// [`SHRINK`], before any of them is left out: a notice should reach the person whole.
     pub fn draw(&mut self, sf: &mut Surf, (x, y): (f32, f32), to: f32, s: &[u8], ink: u32, bold: bool) {
-        let st = self.style(bold);
-        let base = y * sf.k + self.eng.baseline_in_line(Role::Sans, self.size, self.line);
+        let (mut st, mut size) = (self.style(bold), self.size);
+        let (room, need) = ((to - x) * sf.k, self.eng.measure(s, st));
+        if need > room && room > 0.0 {
+            size *= (room / need * 0.995).max(SHRINK); // a hair under: advances are rounded per size
+            st = Style::new(Role::Sans, bold, size);
+        }
+        let base = y * sf.k + self.eng.baseline_in_line(Role::Sans, size, self.line);
         let (w, ink) = (sf.w, argb(ink, 255));
         let px = &mut *sf.px;
         self.eng.draw_with(s, st, x * sf.k, base, Some(to * sf.k), None, ink & 0xFF_FFFF, &mut |x, y, a| {
