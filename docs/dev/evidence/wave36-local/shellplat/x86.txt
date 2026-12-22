@@ -1,0 +1,73 @@
+# SHELLPLAT Elessar, x86 lane at 4f0fa5173: UNAOS_WC=1 UNAOS_LOGIN=1 UNAOS_LOGINST=1 UNAOS_FACET=1 UNAOS_QUARRY=1 UNAOS_FTDIRX=1 UNAOS_QEMU_FULL=1 ./arroyo test 420 (rc=1: other fixtures' FAILs, compared with the base in x86-base.txt)
+[0;33m⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,login,loginst,tests-at-boot,census,smolnet,wc,quarry,facet,sdwrite,ftdirx[0m
+ELESSAR pin: ok sha256=eb1de8a3d76fee1688f36bfc7c7674673e86e7f86d2826b44d94665de4204c43
+1095: :: NOTICE: title=Fixture-A to=toast:1 error=dialog:1 dismissed=1 screen=0 -> PASS ::
+1375: :: NOTICE: title=Fixture-A to=toast:1 error=dialog:1 dismissed=1 screen=0 -> PASS ::
+1853: [postbox] trimmed app=pbnoisy n=1
+1854: [postbox] trimmed app=pbnoisy n=2
+1855: :: POSTBOX: noisy=16 quiet=2 read_first=ok then_oldest=ok named=ok queue=ok -> PASS ::
+1867: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
+2319: :: TOASTCAP: dialogs=8 primary_max=1 return=ok esc=ok -> PASS ::
+2338: :: REFUSALUI: opener=alert toast_action=answered fwpin=toast rootacl=alert -> PASS :: repeat=once queued=0
+2764: [postbox] filed seq=21 app=pointerfeel title=Trackpad test
+2765: [postbox] filed seq=22 app=trash title=Trash emptied
+2767: :: NOTIFYPANE: apps=2 allow=2 dnd_window=0-0 -> PASS :: listed=1 live=1 window=1
+2793: [bezel] level kind=brightness level=13/16 src=readback sent=0
+2795: [bezel] level kind=volume level=9/16 src=model sent=0
+2796: [bezel] level kind=mute level=9/16 src=model sent=0
+2797: :: BEZEL: brightness=ok volume=ok mute=ok scale=shared -> PASS :: keys=1 slider_sync=1
+4850: [postbox] filed seq=23 app=system title=bg-user needs more memory
+4851: [postbox] filed seq=24 app=system title=bg-user needs more memory
+4852: [postbox] filed seq=25 app=system title=bg-user ran out of memory and cl
+4853: [postbox] filed seq=26 app=system title=bg-user ran out of memory and cl
+4858: [tests] release n=10 verdict=none at=231247ms held=attr,volumes,testf,rootdisk,bootfat,bootfatseam,pathauth,bigwin,wmcap,elessar :: ROOTHOLD: the root pass has its verdict; the fixtures that read the root run now ::
+4896: [postbox] filed seq=27 app=system title=Dock
+5072: [vfs] root = boot volume serial=0x9330a0f3 source=global match=/KERNEL.ELF sha=unknown unafs=unbuilt matches=1 home=- files=1 aliased=usb->global window_off=0x3bf0f090 window_len=4096 file_off=0x206090 candidates=56 disks=global=present usb=present sdhc=present tegra-sd=unbuilt ::
+5257: [postbox] filed seq=28 app=system title=bg-user needs more memory
+5320: :: BIGWIN: wc=1 grant=1280x690 grow=1280x690 back=1200x603 bits=0x7ff kzero=ok reuse=1 retired_at_present=2 pacer=1 refuse=ok guard=ok quiet=ok inflight=ok edge=ok leaked_kb=0 -> PASS ::
+5323: [postbox] filed seq=29 app=system title=bg-user stopped: fault:14:0x1000
+5328: [spawn] refused path=/apps/elessar.elf reason=desktop-image
+5331: :: WMCAP: pin=ok flip=pin-mismatch nopin=unpinned others=eacces spawn=eacces door=1 verb30=einval control=ok bits=0x3f -> PASS ::
+5339: [elessar] start n=1 delay_ms=0 path=/apps/ELESSAR.ELF sha256=eb1de8a3d76fee1688f36bfc7c7674673e86e7f86d2826b44d94665de4204c43
+5343: [elessar] ready font=inter
+5344: [elessar] test leg=holder ok=1
+5345: [postbox] tone -> nopath
+5346: [layer] open win=0 340x64 wm_id=3
+5347: [layer] open win=1 340x64 wm_id=5
+5357: [layer] open win=2 340x64 wm_id=6
+5361: [spawn] refused path=/apps/elessar.elf reason=desktop-image
+5364: [elessar] test leg=refusals ok=1
+5412: [postbox] tone -> nopath
+5463: :: PATHAUTH: root=boot holes=0 refused=19 public_ok=8 public_bad=0 absent=6 served=[] -> PASS ::
+5485: [postbox] filed seq=30 app=elfixture title=One
+5486: [postbox] filed seq=31 app=elfixture title=Two
+5487: [postbox] tone -> nopath
+5488: [layer] open win=0 340x64 wm_id=3
+5489: [postbox] filed seq=32 app=elfixture title=Thr
+5490: [postbox] filed seq=33 app=elfixture title=Fou
+5506: [layer] open win=1 340x64 wm_id=5
+5507: [postbox] tone -> nopath
+5508: [layer] open win=2 340x64 wm_id=6
+5509: [elessar] test leg=stack ok=1
+5517: [elessar] test leg=readback ok=1
+5518: [elessar] test leg=words ok=1
+5521: [layer] open win=1 340x64 wm_id=5
+5522: [elessar] test leg=press ok=1
+5557: [layer] open win=0 360x460 wm_id=3
+5579: [elessar] test leg=center ok=1
+5580: [postbox] filed seq=34 app=elfixture title=Gap
+5581: [postbox] filed seq=35 app=elfixture title=Gap
+5591: [elessar] exit cause=hang uptime_ms=12824
+5596: [elessar] start n=2 delay_ms=0 path=/apps/ELESSAR.ELF sha256=eb1de8a3d76fee1688f36bfc7c7674673e86e7f86d2826b44d94665de4204c43
+5597: [wmcap] restart ms=104
+5600: [elessar] ready font=inter
+5601: [elessar] test leg=hang ok=1
+5605: [elessar] test leg=gap ok=1
+5606: [bezel] level kind=brightness level=12/16 src=readback sent=1
+5607: [layer] open win=0 200x200 wm_id=3
+5615: [elessar] test leg=bezel ok=1
+5618: [postbox] tone -> nopath
+5619: [elessar] test leg=alert ok=1
+5622: [elessar] exit cause=fixture uptime_ms=2184
+5623: :: ELESSAR: holder=1 pin=ok others=eacces spawn=eacces verb30=einval flip=refused posts=4 shown=3 waited=1 badge=ok flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok -> PASS :: hang_ms=2168 readback=72 wrong=0 words=102 gone=ok end=ok
+5763: [postbox] filed seq=36 app=system title=Network connected

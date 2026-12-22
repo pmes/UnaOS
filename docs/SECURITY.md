@@ -1152,6 +1152,38 @@ Each row is OPEN until a run printed its probe line; the `[x]` rows are x86 only
 - **Logout's bound (review condition 6).** The closing person is marked ended first (`fork`, `vfork`, `clone`, `clone3` answer -EAGAIN), then the walk repeats until none of their Linux processes is left, for at most 2 s. At the bound the rest stay asked to end, can make no child, and serial says how many; logout goes on.
 - Not closed this round: Linux `rename` over an existing file answers `-EACCES` (QUEUE LNXRENAMEOVER); cwd stays a path; a FAT rename or shrink of an open file ends or refuses the holder; native homes are not parked by `delete_user`.
 
+### The desktop program's capability (SHELLPLAT "Elessar", LEDGER SR10297; BP-security-19)
+
+One ring-3 program draws notifications, the Notification Center and the bezel. `SYS_SHELL` answers nobody else.
+
+- [x] **Bound to bytes.** The capability is minted only for a file at `/apps/ELESSAR.ELF` whose SHA-256 equals the pin
+  compiled into the running kernel; the bytes digested are the bytes loaded. Ring 3 cannot start that path, and a copy
+  elsewhere holds nothing. The kernel and the program are one release unit: the updater installs both or neither, and a
+  self-hosted build builds the program first. A kernel installed alone answers `pin-mismatch` and runs without it.
+- [x] **Not the person.** It runs as `desktop:<user>#<uid>`. No administrator check accepts that name, and it opens nothing
+  in the home that was not granted to it.
+- [x] **Gone with its session.** The record is a slot, its generation and the session's epoch; it is cleared with the slot's
+  generation, and the program is ended before the session's own sweep at Log Out.
+- [x] **Presence.** A post's action runs only within 2 s of a press the kernel itself delivered to the program's glass;
+  while the session is locked, input regions, read marks and actions are refused.
+
+Residuals:
+
+- (a) A program in the administrator's session can still replace `/apps/ELESSAR.ELF` where a root lets it. The kernel then
+  refuses to start it and the session runs without the desktop program: a denial, not a takeover.
+- (b) An object with no owner row is writable by every principal, this one included, on an x86 native UnaFS root.
+- (c) The pin is compiled into the kernel image. On an x86 native root the image's volume is the boot FAT beside it; on a FAT
+  root it is the same volume as `/apps`. Ring 3 cannot replace the kernel image while PATHAUTH3's boot-FAT write posture is in
+  the tree (merged at 31c01568b); that posture refuses a file with no owner row outside
+  the caller's home, it is not a kernel-only list. The kernel's own writers (the updater, a self-hosted build, the boot-FAT
+  unlock) and anyone with the card in another machine can replace the image and the pin together.
+- (d) The desktop program can draw a convincing lock card or credential prompt (credential phishing). Its layers take
+  presses, never keys; an ordinary window it opened takes keys once the person focuses it. The defence is the lock chord: the kernel reads it before any program and
+  always shows the real lock card. **Press the lock keys to be sure.**
+- (e) Holocron and Principia are still trusted by path and name, which carries (a) as a takeover. Pinning them the same way
+  is a separate item.
+- (f) The journal of posts is not cleared at Log Out: the next session's program can list the last one's posts.
+
 ### Aether enforces the web's security model (AETHERORIGIN, LEDGER SR86 — `handlers/aether/src/security/`)
 
 Aether is a JS-enabled browser (CODEX §2, Amendment II), so the page is the attacker. The engine now enforces

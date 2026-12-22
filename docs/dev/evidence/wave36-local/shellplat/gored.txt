@@ -1,0 +1,119 @@
+# Go-red. Three mutated kernels, each carrying several mutations at once, and the pin gate. Mutations: at the end of this file.
+A field's cause is the mutation that names its rule; with several in one kernel a field can also be red from another one, so
+this is "each field was seen red", not one kernel per field.
+
+Fields never seen red: WMCAP pin, control · POSTBOX named · LAYERS closed · ELESSAR holder, pin, flicker, gone, end ·
+PATHAUTH (it stayed PASS with the listing filter out: no leg covers it) · the Log Out order (no leg).
+BEZEL: FAIL only in kernel 1 (keys=0).
+
+## pin gate (scripts/elessar-pin.sh)
+# as built
+ELESSAR pin: ok sha256=eb1de8a3d76fee1688f36bfc7c7674673e86e7f86d2826b44d94665de4204c43
+rc=0
+# one bit of the staged program moved
+ELESSAR pin: RED: ELESSAR pin missing or stale in k.elf (staged 05d85544a882470edbb2ebb67c72961156b94d0ce0ee8ba9804d8edbcf8de097)
+rc=1
+# the program not staged
+ELESSAR pin: RED: a desktop kernel and no none.elf
+rc=1
+# a kernel without a desktop, the program staged beside it
+ELESSAR pin: RED: e.elf is staged beside a kernel with no desktop
+rc=1
+
+## kernel 1, x86
+:: POSTBOX: noisy=18 quiet=2 read_first=fail then_oldest=fail named=ok queue=fail -> FAIL ::
+:: LAYERS: clamp=ok others=fail unseen=fail hit=ok through=fail modal=fail held_move=fail blend=ok closed=ok -> FAIL ::
+:: BEZEL: brightness=ok volume=ok mute=ok scale=split -> FAIL :: keys=0 slider_sync=1
+:: WMCAP: pin=ok flip=ok nopin=absent others=fail spawn=fail door=0 verb30=fail control=ok bits=0x23 -> FAIL ::
+[elessar] test leg=holder ok=1
+[elessar] test leg=refusals ok=0
+:: PATHAUTH: root=boot holes=0 refused=19 public_ok=8 public_bad=0 absent=6 served=[] -> PASS ::
+[elessar] test leg=stack ok=0
+[elessar] test leg=readback ok=1
+[elessar] test leg=words ok=0
+[elessar] test leg=press ok=0
+[elessar] test leg=center ok=0
+[elessar] test leg=hang ok=0
+[elessar] test leg=gap ok=0
+[elessar] test leg=bezel ok=0
+[elessar] test leg=alert ok=0
+:: ELESSAR: holder=1 pin=ok others=fail spawn=fail verb30=fail flip=minted posts=4 shown=4 waited=0 badge=fail flicker=0 restack=0 hang=fail gap=fail bezel=fail alert=fail -> FAIL :: hang_ms=6005 readback=96 wrong=0 words=0 gone=ok end=ok
+
+## kernel 1, Pi raspi4b (window verbs b20, b21, b22 clear: want 0x7fffff)
+:: POSTBOX: noisy=18 quiet=2 read_first=fail then_oldest=fail named=ok queue=fail -> FAIL ::
+:: LAYERS: clamp=fail others=fail unseen=fail hit=ok through=fail modal=fail held_move=fail blend=ok closed=ok -> FAIL ::
+[elessar] test leg=holder ok=1
+[elessar] test leg=refusals ok=0
+[elessar] test leg=stack ok=0
+[elessar] test leg=readback ok=1
+[elessar] test leg=words ok=0
+:: EL0: window verbs — witness=0xfffff checksum=0xfabe809492cf2325 (want 0x7fffff/0xfabe809492cf2325 done=true) :: FAIL ::
+[elessar] test leg=press ok=0
+[elessar] test leg=center ok=0
+[elessar] test leg=hang ok=0
+[elessar] test leg=gap ok=0
+[elessar] test leg=bezel ok=0
+[elessar] test leg=alert ok=0
+:: ELESSAR: holder=1 pin=ok others=n/a spawn=n/a verb30=n/a flip=minted posts=4 shown=4 waited=0 badge=fail flicker=0 restack=0 hang=fail gap=fail bezel=fail alert=fail -> FAIL :: hang_ms=6002 readback=12 wrong=0 words=0 gone=ok end=ok
+
+## kernel 2, x86
+:: POSTBOX: noisy=16 quiet=2 read_first=ok then_oldest=ok named=ok queue=ok -> PASS ::
+:: LAYERS: clamp=fail others=ok unseen=ok hit=fail through=ok modal=fail held_move=fail blend=fail closed=ok -> FAIL ::
+:: BEZEL: brightness=ok volume=ok mute=ok scale=shared -> PASS :: keys=1 slider_sync=1
+:: WMCAP: pin=ok flip=pin-mismatch nopin=unpinned others=eacces spawn=eacces door=1 verb30=einval control=ok bits=0x3f -> PASS ::
+[elessar] test leg=holder ok=1
+[elessar] test leg=refusals ok=1
+:: PATHAUTH: root=boot holes=0 refused=19 public_ok=8 public_bad=0 absent=6 served=[] -> PASS ::
+[elessar] test leg=stack ok=0
+[elessar] test leg=readback ok=0
+[elessar] test leg=words ok=1
+[elessar] test leg=press ok=0
+[elessar] test leg=center ok=0
+[elessar] test leg=hang ok=1
+[elessar] test leg=gap ok=0
+[elessar] test leg=bezel ok=0
+[elessar] test leg=alert ok=1
+:: ELESSAR: holder=1 pin=ok others=eacces spawn=eacces verb30=einval flip=refused posts=4 shown=3 waited=1 badge=fail flicker=0 restack=2 hang=ok gap=fail bezel=fail alert=ok -> FAIL :: hang_ms=2164 readback=72 wrong=48 words=102 gone=ok end=ok
+
+## mutations, kernel 1 (old text -> new text)
+m(W,'Some(_) => Err(("pin-mismatch", got)),','Some(_) => Ok(got),')
+m(W,'None => Err(("unpinned", got)),','None => Err(("absent", got)),')
+m(W,'        let Some((owner, tenancy)) = crate::arch::syscall::desk_caller()','        if op == 0xFF { return una_abi::EINVAL; }\n        let Some((owner, tenancy)) = crate::arch::syscall::desk_caller()')
+m(W,'    if !rel.eq_ignore_ascii_case(PATH) {','    if rel != PATH {')
+m(W,'        return op_for_holder(op, a1, a2, a3);','        live::taken(owner);\n        return op_for_holder(op, a1, a2, a3);')
+m(W,'let sent = super::event(una_abi::SHELL_EV_LEVEL, &v.to_bytes());','let sent = false;')
+m(W,'(crate::video::backlight::pos_for_raw(raw, max, LEVELS as usize) as u8).min(LEVELS)','(crate::video::backlight::pos_for_raw(raw, max, LEVELS as usize) as u8).saturating_sub(1)')
+m(W,'postbox::badge(a1.min(u32::MAX as u64) as u32, a2 != 0);','postbox::badge(a1.min(9) as u32 + 1, a2 != 0);')
+m(P,'    ALERT_OWED.store(true, Ordering::Release);','')
+m(P,'(self.cap / 4).max(1)','(self.cap / 4).max(1) + 2')
+m(P,'position(|m| mine(m) && m.read)','position(|m| mine(m) && m.read && false)')
+m(P,'''        }
+    }
+    DROPPED.fetch_add(1, Ordering::Relaxed);
+    }
+m(L,'.min(ph.saturating_sub(h)).max(top)','.min(ph.saturating_sub(h) + 0 * top)')
+m(L,'Some(r) if live(r) && r.owner_asid == owner => seat','Some(r) if live(r) => seat')
+m(L,'let over = r.presented && r.z','let over = r.z')
+m(L,'>> 24 == 0xFF\n','>> 24 <= 0xFF\n')
+m(L,'if over && best','if over && live(r) && best')
+m(L,'if band & MORE == 0 && t.rows','if t.rows')
+m(L,'(255 - a) + 127;','(255 - a) + 254;')
+m(B+'libs/sys/notice_core/src/model.rs','pub const STACK_MAX: usize = 3;','pub const STACK_MAX: usize = 4;')
+m(K+'video/wm.rs',"""        super::cursor::note_overlay_withheld();
+    }
+    own
+    }
+m(K+'fs/vfs.rs','let seen = !name.is_empty() && pathauth_core::list_entry_visible(','let seen = !name.is_empty() || pathauth_core::list_entry_visible(')
+m(B+'crates/user-elessar/src/text.rs','        let (mut st, mut size, r) = (self.style(bold), self.size, self.raster());','        if to >= 0.0 { return; }\n        let (mut st, mut size, r) = (self.style(bold), self.size, self.raster());')
+m(B+'crates/user-elessar/src/main.rs','Shell::new(*restart != 0)','Shell::new(*restart > 1)')
+m(K+'bus.rs','BUS_KIND_REPLY) || !verb_valid(verb) {','BUS_KIND_REPLY) || (!verb_valid(verb) && verb != 30) {')
+    m(K+'arch/'+a+'/syscall.rs','_ => return EINVAL, // unreachable (frame_parse','_ => return 0, // unreachable (frame_parse')
+
+## mutations, kernel 2
+m(L,'.min(pw.saturating_sub(w))','.min(pw)')
+m(L,'x: x - r.x as i32, y: y - r.y as i32 })','x: x - r.x as i32 + 1, y: y - r.y as i32 })')
+m(L,'(255 - a) + 127;','(255 - a) + 255;')
+m(L,'if band & MORE == 0 && t.rows','if t.rows')
+P=K+'video/postbox.rs'; s=open(P).read(); assert s.count('app.is_empty() { b"system" }')==2; open(P,'w').write(s.replace('app.is_empty() { b"system" }','app.is_empty() { b"unknown" }'))
+m(K+'video/wmcap.rs','postbox::badge(a1.min(u32::MAX as u64) as u32, a2 != 0);','postbox::badge(a1 as u32 + 1, a2 != 0);')
+m(B+'crates/user-elessar/src/main.rs','Shell::new(*restart != 0)','Shell::new(*restart > 1)')

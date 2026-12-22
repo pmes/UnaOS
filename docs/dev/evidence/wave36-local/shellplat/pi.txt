@@ -1,0 +1,55 @@
+# SHELLPLAT Elessar, Pi image at 4f0fa5173, booted by hand in QEMU raspi4b, 300 s: UNAOS_PIDESK=1 UNAOS_QUARRY=1 UNAOS_LOGIN=1 UNAOS_WITNESS=1 UNAOS_TESTS_AT_BOOT=1 UNAOS_CENSUS=1 ./arroyo kernel8
+[0;33m⚡ kernel features: baremetal,skip_xhci,witness,tests-at-boot,census,desktop_firmware,quarry,login[0m
+ELESSAR pin: ok sha256=f3b0795f13f45b2f24c37641b51d234ca1b3f3ba6d5cce1f8add016f3d30b36f
+925: [postbox] trimmed app=pbnoisy n=1
+926: [postbox] trimmed app=pbnoisy n=2
+927: :: POSTBOX: noisy=16 quiet=2 read_first=ok then_oldest=ok named=ok queue=ok -> PASS ::
+936: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
+939: [elessar] start n=1 delay_ms=0 path=/apps/ELESSAR.ELF sha256=f3b0795f13f45b2f24c37641b51d234ca1b3f3ba6d5cce1f8add016f3d30b36f
+944: [elessar] ready font=bitmap
+946: [elessar] test leg=holder ok=1
+947: [elessar] test leg=refusals ok=1
+948: [postbox] filed seq=21 app=elfixture title=One
+949: [postbox] filed seq=22 app=elfixture title=Two
+950: [postbox] filed seq=23 app=elfixture title=Thr
+951: [postbox] filed seq=24 app=elfixture title=Fou
+952: [postbox] tone -> nopath
+954: [layer] open win=0 340x64 wm_id=3
+968: [layer] open win=1 340x64 wm_id=4
+970: [layer] open win=2 340x64 wm_id=5
+971: [elessar] test leg=stack ok=1
+972: [elessar] test leg=readback ok=1
+973: [elessar] test leg=words ok=1
+984: [layer] open win=2 340x64 wm_id=5
+988: [elessar] test leg=press ok=1
+1141: [layer] open win=0 360x460 wm_id=3
+1148: [elessar] test leg=center ok=1
+1149: [postbox] filed seq=25 app=elfixture title=Gap
+1150: [postbox] filed seq=26 app=elfixture title=Gap
+1233: [spawn] refused path=/apps/elessar.elf reason=desktop-image
+1237: :: EL0: window verbs — create/present/present_rows/move/close witness=0x7fffff surface=128x128 checksum=0xfabe809492cf2325 :: PASS ::
+1469: [elessar] exit cause=hang uptime_ms=8659
+1518: [elessar] start n=2 delay_ms=0 path=/apps/ELESSAR.ELF sha256=f3b0795f13f45b2f24c37641b51d234ca1b3f3ba6d5cce1f8add016f3d30b36f
+1519: [wmcap] restart ms=427
+1520: [elessar] ready font=bitmap
+1521: [elessar] test leg=hang ok=1
+1522: [elessar] test leg=gap ok=1
+1523: [bezel] level kind=brightness level=12/16 src=readback sent=1
+1524: [layer] open win=0 200x200 wm_id=4
+1550: [elessar] test leg=bezel ok=1
+1559: [postbox] tone -> nopath
+1560: [elessar] test leg=alert ok=1
+1563: [elessar] exit cause=fixture uptime_ms=2567
+1564: :: ELESSAR: holder=1 pin=ok others=n/a spawn=n/a verb30=n/a flip=refused posts=4 shown=3 waited=1 badge=ok flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok -> PASS :: hang_ms=2492 readback=72 wrong=0 words=74 gone=ok end=ok
+1738: [postbox] filed seq=27 app=system title=bg-user needs more memory
+1772: [postbox] filed seq=28 app=system title=bg-user needs more memory
+1856: [postbox] filed seq=29 app=system title=bg-user ran out of memory and cl
+1929: [postbox] filed seq=30 app=system title=bg-user ran out of memory and cl
+# every FAIL line
+602: :: SHARD-PRESS: menu=250x277+0+34 panel=640x480 routed=true(open) opened=true painted=false dismissed=true(dismiss) closed=true erased=true :: FAIL ::
+1063: :: EL0: fb test — mapped=32x32 threads=2 present=5 checksum=0x8d99530ca96d4b25 (want 32x32/1/0x8d99530ca96d4b25 done=true) :: FAIL ::
+1251: [wc-fv] focus-vis at (214,155) a=0xff2020 b=0x20ff20 stack=0x20ff20/true raise=0xff2020/true shell=0xf5f7fb/false reraise=0x20ff20/true -> FAIL
+1349: [wc-iso] close-iso base_k=true base_f=true closed=1/true isolate=0x20c080/true forced=0xf5f7fb/false table_visible=true refuse=0/true ctrls min=true zoom=true close=true park=parked-visible/0x2d2b55/true restore=true/0x20c080/true uncover=true reaped=true -> FAIL owner_sibling_up=true
+1625: :: WINRESIZE: zones=2 strip=true min=160x64 drags=0 clamped=0 drag=false clamp=false minstop=false aspect=false keys=true past=true cursor=fail cursor_shapes=10 -> FAIL ::
+7414: :: K3-mount: native unafs volume located (base_lba=245760, 2048 blocks) + superblock v7 mounted + ls/cat byte-verified FAIL [w=0x15f] ::
+7677: :: RMDIR-UNAFS: native directory removal -> FAIL (mkdir=false file=false notempty=Err(NoSuchPath) child=false notdir=false root=false emptied=false denied=Err(NoSuchPath) survived=false removed=Err(NoSuchPath) gone=true durable=true) ::
