@@ -3139,10 +3139,10 @@ fn take_at(tab: usize) -> (usize, bool) {
 }
 
 // ── NOTIFYPANE (rmbp-ledger B435, MACPARITY rows 24/26) — the Notifications tab ─────────────────────────────────────
-// Row 0 Do Not Disturb (`notifypane::set_dnd`, moved here from General row 8); row 1 its schedule, from / until
+// Row 0 Do Not Disturb (moved here from General row 8); row 1 its schedule, from / until
 // a local hour stepped by -/+ (equal = no schedule); row 2 the column heads; rows 3..=8 the apps NOTIFY has seen (its
 // posts) and the stored stanzas: Allow, Banner/Center, Sound; row 9 the `settings/notify` link. Every change applies
-// LIVE in `notifypane`'s cell and latches ONE store write drained on NOTIFY's service pass (never a bus call here).
+// at once: `notifypane` hands it to the desktop program, whose rules these are, and stores it on the service pass (never a bus call here).
 
 /// The Notifications tab's index on the strip (FILETYPES precedes it; A11YPANE (B655) follows it; REASK's Privacy is last).
 pub const NP_TAB: usize = 8;
@@ -3156,21 +3156,24 @@ const NP_STEP_W: usize = 28;
 const NP_STEPS: [usize; 4] = [TRACK_X, TRACK_X + 90, TRACK_X + 150, TRACK_X + 240];
 
 fn paint_notifypane(st: &mut State) {
-    let np = super::notifypane::window();
-    let dnd = super::notifypane::dnd();
-    let rows = super::notifypane::rows();
+    let Some(np) = super::notifypane::table() else {
+        groups(st, &[(0, 0)]);
+        txt2(st, LABEL_X, 0, "Notifications are paused: the desktop program is not running.");
+        return;
+    };
+    let (dnd, rows) = (np.dnd, &np.apps);
     let shown = rows.len().min(NP_APP_ROWS);
     if shown > 0 { groups(st, &[(0, 1), (NP_ROW0, NP_ROW0 + shown - 1)]); } else { groups(st, &[(0, 1)]); }
     txt(st, LABEL_X, 0, "Do Not Disturb");
     tog(st, 0, TOG_X, dnd, false);
-    let sched = super::notifypane::in_window_now();
+    let sched = np.scheduled(super::appearance::local_hour().map_or(u32::MAX, |h| h * 60));
     txt2(st, TRACK_X, 0, if dnd { "On" } else if sched { "On (scheduled)" } else { "Off" });
     txt(st, LABEL_X, 1, "Scheduled");
     let sy = mid_y(1, BTN_H());
     for (k, x) in NP_STEPS.iter().enumerate() { btn_at(st, *x, sy, NP_STEP_W, if k % 2 == 0 { "-" } else { "+" }, false, false); }
-    txt(st, NP_STEPS[0] + NP_STEP_W + 8, 1, &alloc::format!("{:02}:00", np.0));
-    txt(st, NP_STEPS[2] + NP_STEP_W + 8, 1, &alloc::format!("{:02}:00", np.1));
-    txt2(st, NP_STEPS[3] + NP_STEP_W + 12, 1, if np.0 == np.1 { "no schedule" } else { "quiet hours" });
+    txt(st, NP_STEPS[0] + NP_STEP_W + 8, 1, &alloc::format!("{:02}:00", np.from));
+    txt(st, NP_STEPS[2] + NP_STEP_W + 8, 1, &alloc::format!("{:02}:00", np.until));
+    txt2(st, NP_STEPS[3] + NP_STEP_W + 12, 1, if np.from == np.until { "no schedule" } else { "quiet hours" });
     txt2(st, LABEL_X, 2, "App");
     txt2(st, NP_ALLOW_X - 8, 2, "Allow");
     txt2(st, NP_STYLE_X, 2, "Style");
@@ -3187,12 +3190,12 @@ fn paint_notifypane(st: &mut State) {
 }
 
 fn press_notifypane(row: usize, cx: usize) {
+    if super::notifypane::table().is_none() { return; } // the pane says why
     let on_box = |x: usize| cx >= x && cx < x + 24;
     match row {
         0 if cx >= TOG_X && cx < TOG_X + draw::DIMS.toggle_w => { // SETTINGSCRAFT: the switch, right-aligned
-            let on = !super::notifypane::dnd();
-            super::notifypane::set_dnd(on);
-            say("notify_dnd", if on { "1" } else { "0" }, true);
+            super::notifypane::toggle_dnd();
+            say("notify_dnd", if super::notifypane::dnd() { "1" } else { "0" }, true);
         }
         1 => {
             let Some(k) = NP_STEPS.iter().position(|x| cx >= *x && cx < *x + NP_STEP_W) else { return };

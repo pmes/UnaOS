@@ -12,18 +12,19 @@
 //! - **Input.** A pointer event goes to a layer only inside one of the rects its program named (at most [`RECTS`], none at
 //!   first) AND over a pixel whose alpha is 0xFF: a layer the person cannot see takes no press from what is under it. A
 //!   press grabs the pointer until its release. The layer never takes the keyboard.
+//! - **Popup.** A layer placed with `POPUP` is told of a press beside it (a button with the pointer at -1, -1) and that press
+//!   is spent, except on the bar's own items; what the program does with it is its rule.
 //! - **Place.** Inside the panel and below the menu bar, whatever was asked: the in-use lights stay visible.
 //!
 //! Kernel because: it routes the person's presses and decides what covers what. What a layer SHOWS is its program's.
 use super::*;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::{AcqRel, Acquire, Release}};
+use notice_core::wire::{MORE, POPUP};
 
 /// Layers one program may have open.
 pub const MAX: usize = 8;
 /// Input rects per layer.
 pub const RECTS: usize = 16;
-/// In `LAYER_SET`'s band argument: more moves follow; this one is held and shown with the last (one pass on the glass).
-pub const MORE: u64 = 0x100;
 /// Every overlay layer's z has this bit: above any window's. The modal row, while a layer is up, has the bit above it.
 const Z_LAYER: u32 = 0x4000_0000;
 pub(super) const Z_MODAL: u32 = 0x8000_0000;
@@ -37,9 +38,10 @@ struct Entry {
     rects: [(i32, i32, i32, i32); RECTS],
     /// A held move ([`MORE`]).
     to: Option<(usize, usize)>,
+    popup: bool,
 }
 /// Read and written only under a `table()` hold (a leaf): an entry means something only while its row is a live layer.
-static ENTRIES: Mutex<[Entry; MAX]> = Mutex::new([Entry { id: WIN_NONE, row: 0, n: 0, rects: [(0, 0, 0, 0); RECTS], to: None }; MAX]);
+static ENTRIES: Mutex<[Entry; MAX]> = Mutex::new([Entry { id: WIN_NONE, row: 0, n: 0, rects: [(0, 0, 0, 0); RECTS], to: None, popup: false }; MAX]);
 /// A layer may be open (cleared when a look finds none), so a desktop without one asks nothing.
 static ANY: AtomicBool = AtomicBool::new(false);
 /// The layer that holds the pointer since a press, and the one it is over ([`WIN_NONE`] = none).
@@ -90,7 +92,7 @@ pub fn create(owner: u64, run: usize, row: usize, band: u64, x: i32, y: i32) -> 
         let mut e = ENTRIES.lock();
         let free = e.iter().position(|e| e.id == id).or_else(|| e.iter().position(|e| !t.rows.iter().any(|r| live(r) && r.id == e.id && r.id != id)));
         match free {
-            Some(k) => e[k] = Entry { id, row: row as u16, n: 0, rects: [(0, 0, 0, 0); RECTS], to: None },
+            Some(k) => e[k] = Entry { id, row: row as u16, n: 0, rects: [(0, 0, 0, 0); RECTS], to: None, popup: false },
             None => {
                 // One program has at most MAX of these; the caller sees a refused create.
                 if let Some(r) = row_mut(&mut t, id) {
@@ -112,7 +114,7 @@ pub fn is_layer(id: WinId) -> bool {
 
 /// `LAYER_SET`: move `owner`'s layer; the last of a set moves every held one with it, in one pass.
 pub fn set(id: WinId, owner: u64, band: u64, x: i32, y: i32) -> i64 {
-    if band & !MORE != una_abi::SHELL_BAND_OVERLAY {
+    if band & !(MORE | POPUP) != una_abi::SHELL_BAND_OVERLAY {
         return una_abi::EINVAL;
     }
     let Some(room) = room() else { return una_abi::EAGAIN };
@@ -126,7 +128,7 @@ pub fn set(id: WinId, owner: u64, band: u64, x: i32, y: i32) -> i64 {
         let mut es = ENTRIES.lock();
         for e in es.iter_mut() {
             if e.id == id {
-                e.to = Some(to);
+                (e.to, e.popup) = (Some(to), band & POPUP != 0);
             }
             if band & MORE == 0 && t.rows.iter().any(|r| live(r) && r.id == e.id && r.owner_asid == owner) {
                 if let Some((x, y)) = e.to.take() {
@@ -242,9 +244,37 @@ pub fn grabbed(mask: u8, x: i32, y: i32) -> bool {
     }
     true
 }
+/// The popup layer a press beside every layer is told to; none while a modal row is up.
+fn popup() -> Option<Hit> {
+    if !any() || MODAL_WIN.load(Acquire) != WIN_NONE {
+        return None;
+    }
+    let t = table();
+    let es = ENTRIES.lock();
+    let open = |r: &&Window| live(r) && r.presented && !lock_veiled(r);
+    t.rows.iter().filter(open).find_map(|r| es.iter().find(|e| e.id == r.id && e.popup).map(|e| Hit { id: r.id, owner: r.owner_asid, row: e.row, x: -1, y: -1 }))
+}
+fn beside(mask: u8, x: i32, y: i32) -> bool {
+    use crate::video::postbox::{bar_spot, BarSpot};
+    let Some(h) = popup() else { return false };
+    let spot = bar_spot(x, y);
+    if let BarSpot::Bell = spot {
+        return false;
+    }
+    push_at(&h, -1, -1);
+    push(h.owner, una_abi::input_ev_pack(una_abi::INPUT_EV_BUTTON, mask as u64));
+    if let BarSpot::Item(name) = spot {
+        push(h.owner, una_abi::input_ev_pack(una_abi::INPUT_EV_BUTTON, 0));
+        serial_println!("[notify] switch from=center to={}", name);
+        return false;
+    }
+    GRAB.store(h.id, Release);
+    true
+}
+
 /// A press at `(x, y)`: `true` = a layer's, and nobody else's.
 pub fn press(mask: u8, x: i32, y: i32) -> bool {
-    let Some(h) = hit(x, y, WIN_NONE) else { return false };
+    let Some(h) = hit(x, y, WIN_NONE) else { return beside(mask, x, y) };
     GRAB.store(h.id, Release);
     OVER.store(h.id, Release);
     PRESSED.store(crate::arch::ms().max(1), Release);
@@ -363,6 +393,11 @@ pub fn boxes(owner: u64) -> ([(usize, usize, usize, usize); MAX], usize) {
         n += 1;
     }
     (b, n)
+}
+/// Layer rows of any program, on the glass or not.
+#[cfg(feature = "witness")]
+pub fn open_rows() -> usize {
+    table().rows.iter().filter(|r| live(r)).count()
 }
 #[cfg(feature = "witness")]
 pub fn restack_take() -> u32 {

@@ -1,5 +1,7 @@
 //! Where things sit, in logical px (the painter scales them). A rect is `(x, y, w, h)`.
 
+use crate::wire::{Display, LOOK_SOFTY};
+
 pub type Rect = (usize, usize, usize, usize);
 
 /// A card, the gap between cards, and its distance from the panel's right edge.
@@ -27,6 +29,31 @@ pub const AGE_X: usize = DX_X - 44;
 pub const BEZEL: usize = 200;
 /// The bezel's lift from the panel's bottom.
 pub const BEZEL_LIFT: usize = 96;
+
+/// The bitmap cell the kernel's text sizes are counted from, and the UI text's CSS px per 26ths of it (`video/font.rs`).
+pub const CELL_H: usize = 16;
+
+/// The UI text's size, device px x 100: the size the person chose is told by its line, and set at the panel's ppi.
+pub fn text_px_x100(d: &Display) -> usize {
+    let s2 = (d.scale_x100 as usize / 50).max(1);
+    d.ui_line as usize * 26 / (CELL_H * s2) * 100 * d.ppi.max(1) as usize / 96
+}
+
+/// The Center's top left, device px: under the bar at the right; with a taskbar, above it at the right, and beside the clock's
+/// calendar while that is open and leaves the room.
+pub fn center_at(d: &Display) -> (usize, usize) {
+    let (w, h) = (d.px(CENTER.0), d.px(CENTER.1));
+    let pw = d.panel_w as usize;
+    if !d.has(LOOK_SOFTY) {
+        return (pw.saturating_sub(w + d.px(8)), d.work_top as usize + d.px(4));
+    }
+    let gap = d.px(12);
+    let x = match d.cal_x {
+        c if c != u32::MAX && c as usize >= w + 2 * gap => c as usize - gap - w,
+        _ => pw.saturating_sub(w + gap),
+    };
+    (x, (d.work_bottom as usize).saturating_sub(gap + h))
+}
 
 pub fn inside(x: usize, y: usize, r: Rect) -> bool {
     x >= r.0 && y >= r.1 && x < r.0 + r.2 && y < r.1 + r.3
@@ -62,6 +89,19 @@ pub fn age(now: u64, at: u64, local_min: Option<u32>, h24: bool) -> alloc::strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_center_stands_clear_of_the_furniture() {
+        let una = Display { panel_w: 2880, panel_h: 1800, scale_x100: 200, ppi: 220, ui_line: 32, work_top: 56, work_bottom: 1800, cal_x: u32::MAX, look: 0, local_min: 0 };
+        assert_eq!(center_at(&una), (2880 - 720 - 16, 64));
+        let softy = Display { look: LOOK_SOFTY, work_bottom: 1704, ..una };
+        assert_eq!(center_at(&softy), (2880 - 720 - 24, 1704 - 24 - 920));
+        assert_eq!(center_at(&Display { cal_x: 2000, ..softy }).0, 2000 - 24 - 720);
+        assert_eq!(center_at(&Display { cal_x: 760, ..softy }).0, 2880 - 720 - 24, "no room beside it");
+        assert_eq!(center_at(&Display { panel_w: 640, panel_h: 480, work_bottom: 440, ..softy }), (0, 0));
+        assert_eq!(text_px_x100(&una), 13 * 100 * 220 / 96);
+        assert_eq!(text_px_x100(&Display { scale_x100: 0, ppi: 0, ..una }), 52 * 100 / 96);
+    }
 
     #[test]
     fn ages_and_presses() {

@@ -729,6 +729,23 @@ pub fn headless(on: bool) -> bool {
     HEADLESS.swap(on, Ordering::Relaxed)
 }
 
+/// A fixture's look for the dialog it caused, up or pending (model only), and its removal.
+#[cfg(feature = "witness")]
+pub fn pending(title: &[u8]) -> bool {
+    let g = ST.lock();
+    g.cur.iter().chain(g.pend.iter()).any(|d| d.message() == title)
+}
+#[cfg(feature = "witness")]
+pub fn drop_pending(title: &[u8]) {
+    let mut g = ST.lock();
+    if g.pend.as_ref().is_some_and(|d| d.message() == title) {
+        g.pend = None;
+    }
+    if g.cur.as_ref().is_some_and(|d| d.message() == title) {
+        g.cur = None;
+    }
+}
+
 /// Open what is pending now (window-safe callers that must see it up at once: the refused Log Out, fixtures).
 pub fn open_now() {
     open_pending();

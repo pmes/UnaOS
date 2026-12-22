@@ -33,10 +33,10 @@ impl Look {
         Look { d: Display { scale_x100: 100, ..Display::default() }, text: Text::load(), icons: Vec::new() }
     }
 
-    /// Take the kernel's record; `true` = the cards must be drawn again (more than the clock or the Center's place changed).
+    /// Take the kernel's record; `true` = the cards must be drawn again (more than the clock or the calendar changed).
     pub fn take(&mut self, d: Display) -> bool {
         let was = self.d;
-        let same = Display { local_min: was.local_min, center_x: was.center_x, center_y: was.center_y, ..d } == was;
+        let same = Display { local_min: was.local_min, cal_x: was.cal_x, ..d } == was;
         self.d = d;
         if !same {
             self.text.resize(&d);

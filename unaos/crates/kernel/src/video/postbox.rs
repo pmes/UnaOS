@@ -490,10 +490,25 @@ pub fn alert() {
     ALERT_OWED.store(true, Ordering::Release);
 }
 
-/// `strip::press_route`'s arm, ahead of the menus and behind the program's own layers: the bell toggles the Center; a press
-/// outside the open Center closes it and is spent. Atomics only.
+/// What of the bar's a press beside an open popup layer is on: the bell (it is told by itself), a status item (the popup goes
+/// and the item opens on the one press, SMALLFIX4), or neither.
+pub enum BarSpot {
+    Bell,
+    Item(&'static str),
+    None,
+}
+pub fn bar_spot(x: i32, y: i32) -> BarSpot {
+    let Some((pw, ph)) = panel().filter(|_| x >= 0 && y >= 0) else { return BarSpot::None };
+    let (px, py) = (x as usize, y as usize);
+    if super::menubar::bell_box_abs(pw, ph).is_some_and(|b| px >= b.0 && px < b.0 + b.2 && py >= b.1 && py < b.1 + b.3) {
+        return BarSpot::Bell;
+    }
+    super::statusmenu::item_at(pw, ph, px, py).map_or(BarSpot::None, |i| BarSpot::Item(super::status::item_name(i)))
+}
+
+/// `strip::press_route`'s arm, ahead of the menus and behind the program's own layers: a press on the bell. Atomics only.
 pub fn bell_press_at(x: i32, y: i32) -> bool {
-    use super::{menubar, softy, status, statusmenu};
+    use super::{menubar, status, statusmenu};
     let Some((pw, ph)) = panel().filter(|_| x >= 0 && y >= 0) else { return false };
     let (px, py) = (x as usize, y as usize);
     if let Some(b) = menubar::bell_box_abs(pw, ph) {
@@ -514,27 +529,13 @@ pub fn bell_press_at(x: i32, y: i32) -> bool {
             return true;
         }
     }
-    if !center_open() {
-        return false;
-    }
-    if let Some(i) = statusmenu::item_at(pw, ph, px, py) {
-        // SMALLFIX4: the Center closes and the status item opens on this press
-        bell(wire::BELL_CLOSE);
-        serial_println!("[notify] switch from=center to={}", status::item_name(i));
-        return false;
-    }
-    if super::look::is_softy() && softy::startmenu::open_kind() == 2 {
-        return false; // SOFTY3 (B651): the Center is the calendar's while that flyout is open
-    }
-    bell(wire::BELL_CLOSE);
-    true
+    false
 }
 
 /// One pass (`wmcap::service`): file what was posted, tell the program, run the action a press asked for.
 pub fn service() {
     let wake = |kind: u8, p: &[u8]| super::wmcap::event(kind, p);
     for n in drain() {
-        super::notifypane::seen(n.app());
         let n = {
             let mut j = journal();
             if n.who != WHO.load(Ordering::Acquire) {
@@ -549,8 +550,8 @@ pub fn service() {
     if b != 0 && !wake(una_abi::SHELL_EV_BELL, &[b]) {
         serial_println!("[notify] bell press dropped (no desktop program took it)");
     }
-    if ALERT_OWED.swap(false, Ordering::AcqRel) {
-        let _ = wake(una_abi::SHELL_EV_ALERT, &[]);
+    if ALERT_OWED.swap(false, Ordering::AcqRel) && !wake(una_abi::SHELL_EV_ALERT, &[]) && super::notifypane::stored_sound() {
+        tone(); // nobody to ask: an alert is not silent because the desktop program is
     }
     let seq = ACT_OWED.swap(0, Ordering::AcqRel);
     if seq != 0 {
@@ -639,33 +640,28 @@ fn panel() -> Option<(usize, usize)> {
     fb.is_ready().then(|| (fb.info().width, fb.info().height))
 }
 
-/// `DISPLAY_GET`: the panel, the scale, the look, the text and where the kernel's bar and taskbar leave the Center.
+// The program sets its text from the line (`lay::text_px_x100`): the cell that arithmetic counts in is the kernel's font's.
+const _: () = assert!(super::font::CELL_H == notice_core::lay::CELL_H);
+
+/// `DISPLAY_GET`: the panel, the scale, the look, the text line, and where the kernel's bar, taskbar and calendar stand.
 pub fn display() -> wire::Display {
     use super::{metrics, softy, text, theme, wm};
     let Some((pw, ph)) = panel() else { return wire::Display::default() };
     let (s2, line) = (metrics::s2().max(1), text::grid_cell().1);
-    let (sw, sh) = (metrics::size(notice_core::lay::CENTER.0), metrics::size(notice_core::lay::CENTER.1));
-    let (cx, cy) = if super::look::is_softy() {
-        // SOFTY3 (B651): above the taskbar; left of the calendar while that is open
-        let gap = softy::palette::px(softy::palette::FLY_GAP);
-        let x = match softy::startmenu::rect() {
-            Some((fx, _, _, _)) if softy::startmenu::open_kind() == 2 && fx >= sw + 2 * gap => fx - gap - sw,
-            _ => pw.saturating_sub(sw + gap),
-        };
-        (x, softy::taskbar::top(pw, ph).saturating_sub(gap + sh))
+    let (bottom, cal) = if super::look::is_softy() {
+        let open = softy::startmenu::open_kind() == 2;
+        (softy::taskbar::top(pw, ph), softy::startmenu::rect().filter(|_| open).map_or(u32::MAX, |r| r.0 as u32))
     } else {
-        (pw.saturating_sub(sw + metrics::size(8)), wm::TITLE_H() + metrics::size(4))
+        (ph, u32::MAX)
     };
     let locale = crate::clock::locale::current();
     let local_min = crate::clock::try_unix_now().map_or(u32::MAX, |u| (locale.local(u).0 / 60 % 1440) as u32);
     let bit = |on: bool, b: u32| if on { b } else { 0 };
     let look = bit(theme::is_dark(), wire::LOOK_DARK) | bit(theme::contrast(), wire::LOOK_CONTRAST) | bit(super::look::is_softy(), wire::LOOK_SOFTY)
         | bit(locale.h24(), wire::LOOK_H24) | (theme::accent_index() as u32) << 8 | (theme::highlight_index() as u32) << 16;
-    // The UI text is `font_size` CSS px at the panel's ppi; the cell the size gives is `line`, which is what the kernel keeps.
-    let css = line * 26 / (super::font::CELL_H * s2);
     wire::Display {
-        panel_w: pw as u32, panel_h: ph as u32, scale_x100: s2 as u32 * 50, ui_px_x100: css as u32 * 100 * super::dpi::face_ppi().max(1) / 96, ui_line: line as u32,
-        work_top: wm::TITLE_H() as u32, center_x: cx as u32, center_y: cy as u32, look, local_min,
+        panel_w: pw as u32, panel_h: ph as u32, scale_x100: s2 as u32 * 50, ppi: super::dpi::face_ppi() as u32, ui_line: line as u32,
+        work_top: wm::TITLE_H() as u32, work_bottom: bottom as u32, cal_x: cal, look, local_min,
     }
 }
 

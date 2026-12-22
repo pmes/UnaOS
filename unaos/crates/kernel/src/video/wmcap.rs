@@ -29,6 +29,9 @@ const _: () = {
         assert!(una_abi::BUS_VERB_ALL[i] != una_abi::BUS_VERB_SHELL_EVENT);
         i += 1;
     }
+    // notice_core's own words to the pinned program, beside una-abi's.
+    assert!(notice_core::wire::OP_RULES > una_abi::SHELL_OP_TONE && notice_core::wire::EV_CHOICE > una_abi::SHELL_EV_ALERT);
+    assert!((notice_core::wire::MORE | notice_core::wire::POPUP) & 0xFF == 0 && una_abi::SHELL_BAND_OVERLAY < 0x100);
 };
 
 /// `SYS_SPAWN_PATH`'s question: is `path` the desktop image? ASCII case-insensitive (a FAT resolves names that way), with
@@ -185,7 +188,20 @@ mod live {
         Wait::Park(core::ptr::addr_of!(WAKE) as u64, now)
     }
 
+    /// The test's own lock: `tests elessar` asks the refusals without veiling the glass.
+    #[cfg(feature = "witness")]
+    pub static TEST_LOCK: AtomicBool = AtomicBool::new(false);
+    /// The test's own ask, as the holder's.
+    #[cfg(feature = "witness")]
+    pub fn ask(op: u64, a1: u64, a2: u64, a3: u64) -> i64 {
+        op_for_holder(op, a1, a2, a3)
+    }
+
     fn locked() -> bool {
+        #[cfg(feature = "witness")]
+        if TEST_LOCK.load(Acquire) {
+            return true;
+        }
         #[cfg(feature = "login")]
         return crate::video::lock::veiled();
         #[cfg(not(feature = "login"))]
@@ -201,6 +217,31 @@ mod live {
     /// `b` to the caller's `to`: its length.
     fn out(to: u64, b: &[u8]) -> i64 {
         if crate::arch::syscall::desk_copy_out(to, b) { b.len() as i64 } else { una_abi::EFAULT }
+    }
+
+    /// `LAYER_INPUT`. Its own frame: the two tables here are half a KiB that no other op's road carries down to the compositor.
+    #[inline(never)]
+    fn layer_input(owner: u64, win: u64, from: u64, n: u64) -> i64 {
+        use crate::arch::syscall as sc;
+        use crate::video::wm::layers;
+        let id = match sc::desk_row(win) {
+            Ok(id) => id,
+            Err(e) => return e,
+        };
+        if n > layers::RECTS as u64 {
+            return una_abi::EINVAL;
+        }
+        let n = n as usize;
+        let (mut raw, mut rects) = ([0u8; layers::RECTS * 16], [(0i32, 0i32, 0i32, 0i32); layers::RECTS]);
+        if !sc::desk_copy_in(&mut raw[..n * 16], from) {
+            return una_abi::EFAULT;
+        }
+        for (r, b) in rects[..n].iter_mut().zip(raw.chunks_exact(16)) {
+            let at = |k: usize| i32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+            *r = (at(0), at(4), at(8), at(12));
+        }
+        layers::pointer_stale();
+        layers::set_input(id, owner, &rects[..n])
     }
 
     /// A holder's op.
@@ -233,26 +274,7 @@ mod live {
                 }
                 Err(e) => e,
             },
-            una_abi::SHELL_OP_LAYER_INPUT => {
-                let id = match sc::desk_row(a1) {
-                    Ok(id) => id,
-                    Err(e) => return e,
-                };
-                let n = a3 as usize;
-                if a3 > layers::RECTS as u64 {
-                    return una_abi::EINVAL;
-                }
-                let (mut raw, mut rects) = ([0u8; layers::RECTS * 16], [(0i32, 0i32, 0i32, 0i32); layers::RECTS]);
-                if !sc::desk_copy_in(&mut raw[..n * 16], a2) {
-                    return una_abi::EFAULT;
-                }
-                for (r, b) in rects[..n].iter_mut().zip(raw.chunks_exact(16)) {
-                    let at = |k: usize| i32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
-                    *r = (at(0), at(4), at(8), at(12));
-                }
-                layers::pointer_stale();
-                layers::set_input(id, owner, &rects[..n])
-            }
+            una_abi::SHELL_OP_LAYER_INPUT => layer_input(owner, a1, a2, a3),
             una_abi::SHELL_OP_DISPLAY_GET => {
                 let b = postbox::display().to_bytes();
                 if a2 < b.len() as u64 { una_abi::EINVAL } else { out(a1, &b) }
@@ -271,6 +293,16 @@ mod live {
             una_abi::SHELL_OP_BADGE => {
                 postbox::badge(a1.min(u32::MAX as u64) as u32, a2 != 0);
                 0
+            }
+            wire::OP_RULES => {
+                if a2 > notice_core::rules::TABLE_MAX as u64 {
+                    return una_abi::EINVAL;
+                }
+                let mut b = alloc::vec![0u8; a2 as usize];
+                if !sc::desk_copy_in(&mut b, a1) {
+                    return una_abi::EFAULT;
+                }
+                if crate::video::notifypane::report(&b) { 0 } else { una_abi::EINVAL }
             }
             una_abi::SHELL_OP_TONE => {
                 postbox::tone();
@@ -391,6 +423,8 @@ mod live {
         }
         if why == "logout" {
             crate::video::postbox::session_end();
+            crate::video::notifypane::session_end();
+            SAY.lock().clear();
         }
     }
 
@@ -402,7 +436,14 @@ mod live {
 
     fn said_exit(why: &str, born: u64) {
         crate::video::postbox::badge(0, false);
+        crate::video::notifypane::gone();
         serial_println!("[elessar] exit cause={} uptime_ms={}", why, crate::arch::ms().saturating_sub(born));
+    }
+
+    /// Is a session open here that is still the live one? (A desktop can be left standing by a session that closed under it.)
+    pub fn session_open() -> bool {
+        let l = LIFE.lock();
+        l.open && l.epoch == session_now()
     }
 
     /// Is the program running, how many starts did this session take, and how many hangs were ended this boot? (fixtures)
@@ -423,7 +464,14 @@ mod live {
             return;
         }
         LAST.store(now, Relaxed);
+        // Every road that closes a session ends the program; one that forgot to is caught here, by the epoch.
+        let over = LIFE.try_lock().is_some_and(|l| l.open && l.epoch != session_now());
+        if over && !WORKING.load(Acquire) {
+            end("logout");
+            crate::video::postbox::session_closed();
+        }
         crate::video::postbox::display_service();
+        say_service();
         if RESYNC.swap(false, AcqRel) {
             let _ = event(una_abi::SHELL_EV_RESYNC, &[]);
         }
@@ -501,9 +549,18 @@ mod live {
     const PAUSED: (&str, &str) = ("Notifications are paused", "They are kept and will show when the desktop program runs again. It is tried again the next time you log in.");
 
     /// No more starts this session, said once: the wire and the kernel's own alert (no focus taken).
-    fn stop(l: &mut Life, why: &str, title: &str, line: &str) {
+    fn stop(l: &mut Life, why: &str, title: &'static str, line: &str) {
         l.stopped = true;
         l.due = 0;
+        serial_println!("[elessar] stopped why={} title={} line={}", why, title, line);
+        alert(title, line);
+    }
+
+    /// Alerts the dialog had no room for yet; [`service`] asks again.
+    static SAY: crate::sync::Mutex<alloc::vec::Vec<(&'static str, alloc::string::String)>> = crate::sync::Mutex::new(alloc::vec::Vec::new());
+
+    /// The kernel's own word on the glass, where the desktop program cannot say it: one alert with an OK (no focus taken).
+    pub fn alert(title: &'static str, line: &str) {
         let mut text = alloc::string::String::new();
         let mut col = 0;
         for w in line.split(' ') {
@@ -517,9 +574,16 @@ mod live {
             text.push_str(w);
             col += w.len();
         }
+        SAY.lock().push((title, text));
+    }
+    fn say_service() {
         use crate::video::dialog as d;
-        let up = d::post(d::Dlg::new(d::Icon::Caution, title.as_bytes(), title.as_bytes(), text.as_bytes(), &[b"OK"]));
-        serial_println!("[elessar] stopped why={} said={} title={} line={}", why, up as u8, title, line);
+        let Some(mut g) = SAY.try_lock().filter(|g| !g.is_empty()) else { return };
+        let up = d::post(d::Dlg::new(d::Icon::Caution, g[0].0.as_bytes(), g[0].0.as_bytes(), g[0].1.as_bytes(), &[b"OK"]));
+        if up {
+            serial_println!("[elessar] alert title={}", g[0].0);
+            g.remove(0);
+        }
     }
 
     /// The slow half: end a program that hangs, start one that is due.

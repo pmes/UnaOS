@@ -5,7 +5,7 @@
 //!
 //! What the desktop program does with a notification, without a pixel in it: [`wire`] is the byte form the kernel and the
 //! program exchange over `SYS_SHELL` and bus verb 30, [`lay`] is where things sit (logical px), [`model`] is the card
-//! stack, the Center and the unread count. The per-app rule is `prefs_core::notify::route`, asked by the caller.
+//! stack, the Center and the unread count, [`rules`] is who may show what (`prefs_core::notify::route` is the verdict).
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -13,4 +13,5 @@ extern crate alloc;
 
 pub mod lay;
 pub mod model;
+pub mod rules;
 pub mod wire;

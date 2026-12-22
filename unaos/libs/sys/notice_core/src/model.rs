@@ -6,6 +6,8 @@
 //! pointer over a card stops its clock; opening the Center marks what it shows as read. **The gap rule:** a program started
 //! again in the same session shows what it finds waiting in the Center only; the first start of a session shows it as cards.
 
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::lay;
@@ -48,6 +50,7 @@ impl Item {
 #[derive(Clone, Debug)]
 pub struct Card {
     pub item: Item,
+    born: u64,
     until: u64,
     /// The time left, frozen while the pointer is over it (0 = the clock runs).
     left: u64,
@@ -72,8 +75,15 @@ pub struct Row {
     pub y: usize,
 }
 
+/// A post's own words on the wire (the kernel kept printable ASCII only).
+pub fn word(b: &[u8]) -> &str {
+    core::str::from_utf8(b).unwrap_or("?")
+}
+
 #[derive(Default)]
 pub struct Shell {
+    /// What was decided, one wire line each; the program prints and empties it.
+    pub log: Vec<String>,
     /// The journal, oldest first.
     pub items: Vec<Item>,
     /// Newest first.
@@ -100,22 +110,28 @@ impl Shell {
         let gap = core::mem::take(&mut self.gap);
         let new: Vec<Item> = self.items.iter().filter(|i| i.seq > self.last).cloned().collect();
         let mut tone = false;
+        let mut queued = Vec::new();
         for i in new {
             self.last = i.seq;
             let (shown, kept, sound) = route(&rule(&i.app), i.flags & wire::P_QUIET != 0, dnd);
+            let old = gap || i.flags & (wire::P_SHOWN | wire::P_READ) != 0;
+            let to = if !kept { "blocked(allow=0)" } else if shown && !old && !self.center { "banner" } else { "collected" };
+            self.log.push(format!("[notify] post app={} title={} dnd={} -> {}", word(&i.app), word(&i.title), dnd as u8, to));
             if !kept {
                 self.items.retain(|x| x.seq != i.seq);
                 fx.push(Fx::Dismiss(i.seq));
                 continue;
             }
-            if gap || i.flags & (wire::P_SHOWN | wire::P_READ) != 0 {
+            if old {
                 continue;
             }
             tone |= sound;
             if shown && !self.center {
                 if self.wait.len() >= WAIT_MAX {
-                    self.wait.remove(0);
+                    let old = self.wait.remove(0);
+                    self.log.push(format!("[notify] closed by=overflow title={} (kept in the center)", word(&old.title)));
                 }
+                queued.push(i.seq);
                 self.wait.push(i);
             }
         }
@@ -123,6 +139,9 @@ impl Shell {
             fx.push(Fx::Tone);
         }
         self.promote(now, &mut fx);
+        for i in self.wait.iter().filter(|i| queued.contains(&i.seq)) {
+            self.log.push(format!("[notify] queued title={} waiting={}", word(&i.title), self.wait.len()));
+        }
         fx
     }
 
@@ -131,13 +150,14 @@ impl Shell {
         while self.cards.len() < STACK_MAX && !self.wait.is_empty() && !self.center {
             let item = self.wait.remove(0);
             fx.push(Fx::Shown(item.seq));
-            self.cards.insert(0, Card { item, until: now + CARD_MS, left: 0 });
+            self.cards.insert(0, Card { item, born: now, until: now + CARD_MS, left: 0 });
         }
     }
 
     /// Time passes; `hover` = the card under the pointer.
     pub fn tick(&mut self, now: u64, hover: Option<u32>) -> Vec<Fx> {
         let mut fx = Vec::new();
+        let log = &mut self.log;
         self.cards.retain_mut(|c| {
             if hover == Some(c.item.seq) {
                 if c.left == 0 {
@@ -147,6 +167,10 @@ impl Shell {
                 return true;
             }
             c.left = 0;
+            if now >= c.until {
+                log.push(format!("[notify] closed by=timeout title={}", word(&c.item.title)));
+                log.push(format!("[notify] toast close reason=timeout after_ms={}", now.saturating_sub(c.born)));
+            }
             now < c.until
         });
         self.promote(now, &mut fx);
@@ -167,7 +191,9 @@ impl Shell {
         let mut fx = Vec::new();
         if let Some(k) = self.cards.iter().position(|c| c.item.seq == seq) {
             let c = self.cards.remove(k);
-            if lay::card_hit(x, y, c.item.has_button()) == lay::CardHit::Button {
+            let button = lay::card_hit(x, y, c.item.has_button()) == lay::CardHit::Button;
+            self.log.push(format!("[notify] closed by={} title={}", if button { "button" } else { "press" }, word(&c.item.title)));
+            if button {
                 if let Some(i) = self.items.iter_mut().find(|i| i.seq == seq) {
                     i.flags |= wire::P_READ; // the kernel marks it with the action
                 }
@@ -178,14 +204,23 @@ impl Shell {
         fx
     }
 
-    /// Open the Center: everything it shows is read.
-    pub fn open(&mut self) -> Vec<Fx> {
+    /// Open the Center (`by` = bell | clock): everything it shows is read.
+    pub fn open(&mut self, by: &str) -> Vec<Fx> {
         self.center = true;
+        let (unread, rows) = (self.unread(), self.rows());
+        let mut apps: Vec<&[u8]> = self.items.iter().map(|i| &i.app[..]).collect();
+        apps.sort_unstable();
+        apps.dedup();
+        let shown = rows.iter().filter(|r| !r.head).count();
+        let l = format!("[notify] center open items={} unread={} apps={} shown={} by={}", self.items.len(), unread, apps.len(), shown, by);
+        self.log.push(l);
         self.see()
     }
 
-    pub fn close(&mut self, now: u64) -> Vec<Fx> {
+    /// `by` = bell | clock | outside | action.
+    pub fn close(&mut self, by: &str, now: u64) -> Vec<Fx> {
         self.center = false;
+        self.log.push(format!("[notify] center close by={}", by));
         let mut fx = Vec::new();
         self.promote(now, &mut fx);
         fx
@@ -217,7 +252,8 @@ impl Shell {
         let Some(r) = hit else { return Vec::new() };
         let seq = self.items[r.ix].seq;
         if x + 4 >= lay::DX_X && x < lay::DX_X + lay::DX_W + 4 {
-            self.items.remove(r.ix);
+            let gone = self.items.remove(r.ix);
+            self.log.push(format!("[notify] center dismiss title={} left={}", word(&gone.title), self.items.len()));
             self.wait.retain(|i| i.seq != seq);
             let mut fx = alloc::vec![Fx::Dismiss(seq)];
             fx.extend(self.see()); // the row that scrolled into view is seen
@@ -225,7 +261,7 @@ impl Shell {
         } else if self.items[r.ix].acts() {
             self.wait.retain(|i| i.seq != seq);
             let mut fx = alloc::vec![Fx::Act(seq)];
-            fx.extend(self.close(now));
+            fx.extend(self.close("action", now));
             fx
         } else {
             Vec::new()
@@ -297,6 +333,16 @@ mod tests {
         assert!(s.idle());
         // the same journal again shows nothing twice
         assert_eq!(s.sync(j, |_| DEFAULT, false, 20_000), vec![]);
+        assert_eq!(
+            [0, 3, 4, 5, 6].map(|k| s.log[k].as_str()),
+            [
+                "[notify] post app=a title=t dnd=0 -> banner",
+                "[notify] post app=a title=t dnd=0 -> banner",
+                "[notify] queued title=t waiting=1",
+                "[notify] closed by=timeout title=t",
+                "[notify] toast close reason=timeout after_ms=5000",
+            ]
+        );
     }
 
     #[test]
@@ -334,6 +380,8 @@ mod tests {
         let fx = s.sync(vec![item(1, "off", 0), item(2, "ctr", 0), item(3, "q", wire::P_QUIET)], rule, false, 0);
         assert_eq!(fx, vec![Fx::Dismiss(1), Fx::Tone]);
         assert_eq!((s.cards.len(), s.unread()), (0, 2));
+        assert_eq!(s.log[0], "[notify] post app=off title=t dnd=0 -> blocked(allow=0)");
+        assert_eq!(s.log[1], "[notify] post app=ctr title=t dnd=0 -> collected");
         let j = vec![item(2, "ctr", 0), item(3, "q", wire::P_QUIET), item(4, "x", 0)];
         assert_eq!(s.sync(j, rule, true, 0), vec![], "Do Not Disturb: no card, no sound");
         assert_eq!(s.unread(), 3);
@@ -343,7 +391,7 @@ mod tests {
     fn the_center_reads_dismisses_acts_and_clears() {
         let mut s = Shell::new(false);
         s.sync(vec![item(1, "a", 0), item(2, "b", wire::P_ACT), item(3, "a", 0)], |_| DEFAULT, true, 0);
-        assert_eq!(s.open(), vec![Fx::Read(3), Fx::Read(1), Fx::Read(2)]);
+        assert_eq!(s.open("bell"), vec![Fx::Read(3), Fx::Read(1), Fx::Read(2)]);
         assert_eq!(s.unread(), 0);
         let rows = s.rows();
         assert_eq!(rows.iter().map(|r| (r.head, s.items[r.ix].seq)).collect::<Vec<_>>(), vec![(true, 3), (false, 3), (false, 1), (true, 2), (false, 2)]);
@@ -357,7 +405,7 @@ mod tests {
         assert_eq!(s.press_center(60, y(&s, 3), 0), vec![], "no action: nothing");
         assert_eq!(s.press_center(60, y(&s, 2), 0), vec![Fx::Act(2)]);
         assert!(!s.center);
-        s.open();
+        s.open("bell");
         assert_eq!(s.press_center(lay::CLEAR.0, lay::CLEAR.1, 0), vec![Fx::Clear]);
         assert!(s.items.is_empty() && s.center);
     }
@@ -380,7 +428,7 @@ mod tests {
     fn the_center_never_lists_past_its_edge() {
         let mut s = Shell::new(false);
         s.sync((1..=100).map(|k| item(k, "a", 0)).collect(), |_| DEFAULT, true, 0);
-        s.open();
+        s.open("bell");
         let last = *s.rows().last().unwrap();
         assert!(last.y + lay::ITEM_H <= lay::CENTER.1 - 4 && s.unread() > 0);
     }

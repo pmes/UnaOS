@@ -92,7 +92,7 @@ impl Text {
         let Some(eng) = self.eng.as_mut() else { return };
         // the size the person chose, held to the line the kernel lays its own text on
         let fit = eng.fit_size(Role::Sans, None, self.line).unwrap_or(12.0);
-        self.size = (d.ui_px_x100 as f32 / 100.0).min(fit).max(6.0);
+        self.size = (notice_core::lay::text_px_x100(d) as f32 / 100.0).min(fit).max(6.0);
         eng.set_px_per_pt(d.scale_x100 as f32 / 100.0);
     }
 

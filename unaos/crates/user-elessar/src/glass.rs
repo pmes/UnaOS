@@ -7,11 +7,8 @@
 use una_abi::{SHELL_BAND_OVERLAY, SHELL_OP_LAYER_INPUT, SHELL_OP_LAYER_OPEN, SHELL_OP_LAYER_SET, SYS_SHELL, SYS_WIN_CLOSE, SYS_WIN_PRESENT};
 use vein_ring3::sys::sys;
 
-/// `LAYER_SET`'s band with this bit holds the move for the last one of a set (`wm::layers::MORE`).
-const MORE: u64 = 0x100;
-
 pub struct Layer {
-    win: u64,
+    pub win: u64,
     /// Its info-page row: what pointer events name it by.
     pub row: u16,
     pub w: usize,
@@ -52,9 +49,9 @@ impl Layer {
         sys(SYS_WIN_PRESENT, self.win, 0, 0, 0);
     }
 
-    /// Move it; with `more`, together with the next one moved without it.
-    pub fn place(&self, x: usize, y: usize, more: bool) {
-        sys(SYS_SHELL, SHELL_OP_LAYER_SET, self.win, SHELL_BAND_OVERLAY | if more { MORE } else { 0 }, pair(x, y));
+    /// Move it; `how` = `wire::MORE` (together with the next one moved without it), `wire::POPUP`, or 0.
+    pub fn place(&self, x: usize, y: usize, how: u64) {
+        sys(SYS_SHELL, SHELL_OP_LAYER_SET, self.win, SHELL_BAND_OVERLAY | how, pair(x, y));
     }
 
     /// The whole layer takes the pointer (where it is opaque).

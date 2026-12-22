@@ -11,9 +11,19 @@ pub const HOW_SHOWN: u64 = 1;
 pub const HOW_DISMISS: u64 = 2;
 pub const HOW_CLEAR: u64 = 3;
 
-/// `BELL`'s payload byte: the bell was pressed; a press fell outside the Center; the clock's flyout opened or closed.
+// Three words this kernel and the program it pins say to each other beside una-abi's: nobody else can speak them (the
+// capability), and the two are built and staged together. The kernel asserts that none is one of una-abi's.
+/// `SYS_SHELL` op: the rules in force, for Settings to draw (`a1` ptr, `a2` len; [`crate::rules::Rules::to_bytes`]).
+pub const OP_RULES: u64 = 64;
+/// Event: the person chose a rule in Settings ([`crate::rules::choice`]).
+pub const EV_CHOICE: u8 = 64;
+/// `LAYER_SET`'s band with this bit holds the move for the last one of a set.
+pub const MORE: u64 = 0x100;
+/// `LAYER_SET`'s band with this bit: a press beside the layer is told to its owner (a button event with the pointer at -1, -1).
+pub const POPUP: u64 = 0x200;
+
+/// `BELL`'s payload byte: the bell was pressed; the clock's flyout opened or closed.
 pub const BELL_TOGGLE: u8 = 1;
-pub const BELL_CLOSE: u8 = 2;
 pub const BELL_OPEN: u8 = 4;
 pub const BELL_CLOCK_CLOSED: u8 = 5;
 
@@ -91,21 +101,22 @@ pub fn post_take(b: &[u8]) -> Option<(Post<'_>, &[u8])> {
     Some((p, &b[o..]))
 }
 
-/// `DISPLAY_GET`'s record: the panel, the scale, the look and where the shell's own furniture leaves room.
+/// `DISPLAY_GET`'s record, facts only: the panel, the scale, the look and where the shell's own furniture stands. What is laid
+/// out from them is [`crate::lay`]'s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Display {
     pub panel_w: u32,
     pub panel_h: u32,
     /// Device px per logical px, x 100.
     pub scale_x100: u32,
-    /// The UI text size, device px x 100, and its line height, device px.
-    pub ui_px_x100: u32,
+    /// The panel's pixels per inch, as text is set for it, and the UI text's line height, device px.
+    pub ppi: u32,
     pub ui_line: u32,
-    /// The first row under the bar.
+    /// The first row under the bar, and the row the taskbar begins at (the panel's height without one).
     pub work_top: u32,
-    /// Where the Center's top left goes.
-    pub center_x: u32,
-    pub center_y: u32,
+    pub work_bottom: u32,
+    /// The left edge of the clock's open calendar; `u32::MAX` while it is closed.
+    pub cal_x: u32,
     /// `LOOK_*` bits, accent index in bits 8..16, highlight index in 16..24.
     pub look: u32,
     /// Minutes since local midnight; `u32::MAX` while no clock is set.
@@ -126,13 +137,13 @@ impl Display {
         b
     }
     fn words(&self) -> [u32; 10] {
-        [self.panel_w, self.panel_h, self.scale_x100, self.ui_px_x100, self.ui_line, self.work_top, self.center_x, self.center_y, self.look, self.local_min]
+        [self.panel_w, self.panel_h, self.scale_x100, self.ppi, self.ui_line, self.work_top, self.work_bottom, self.cal_x, self.look, self.local_min]
     }
     pub fn parse(b: &[u8]) -> Option<Display> {
         let w = |i: usize| u32_at(b, i * 4);
         Some(Display {
-            panel_w: w(0)?, panel_h: w(1)?, scale_x100: w(2)?, ui_px_x100: w(3)?, ui_line: w(4)?,
-            work_top: w(5)?, center_x: w(6)?, center_y: w(7)?, look: w(8)?, local_min: w(9)?,
+            panel_w: w(0)?, panel_h: w(1)?, scale_x100: w(2)?, ppi: w(3)?, ui_line: w(4)?,
+            work_top: w(5)?, work_bottom: w(6)?, cal_x: w(7)?, look: w(8)?, local_min: w(9)?,
         })
     }
     pub fn accent(&self) -> u8 {
@@ -216,7 +227,7 @@ mod tests {
         let e = event(4, 0x0102_0304, b"xy");
         assert_eq!(event_parse(&e), Some((4, 0x0102_0304, &b"xy"[..])));
         assert_eq!(event_parse(&e[..4]), None);
-        let d = Display { panel_w: 2880, panel_h: 1800, scale_x100: 200, ui_px_x100: 2990, ui_line: 32, work_top: 56, center_x: 9, center_y: 8, look: LOOK_DARK | 3 << 8 | 5 << 16, local_min: u32::MAX };
+        let d = Display { panel_w: 2880, panel_h: 1800, scale_x100: 200, ppi: 220, ui_line: 32, work_top: 56, work_bottom: 1700, cal_x: 9, look: LOOK_DARK | 3 << 8 | 5 << 16, local_min: u32::MAX };
         assert_eq!(Display::parse(&d.to_bytes()), Some(d));
         assert_eq!((d.accent(), d.highlight(), d.px(3)), (3, 5, 6));
         assert_eq!(Display::parse(&d.to_bytes()[..39]), None);
