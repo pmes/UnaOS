@@ -29742,20 +29742,21 @@ pub fn winresize_selftest() {
     // Leg 3 — past the panel edge: clamps inside the panel and inside the 400x300 slot.
     let c0 = wm::RS_CLAMPED.load(Relaxed);
     let i1 = wm::info(w);
-    let (bx1, by1) = i1.map(|i| ((i.x + i.w * i.scale + wm::BORDER()) as i32 + e / 2, (i.y + i.h * i.scale + wm::BORDER()) as i32 + e / 2)).unwrap_or((brx, bry));
+    let (bx1, by1) = i1.map(|i| ((i.x + i.ext.0 + wm::BORDER()) as i32 + e / 2, (i.y + i.ext.1 + wm::BORDER()) as i32 + e / 2)).unwrap_or((brx, bry));
     let r3 = drag(bx1, by1, pw as i32 + 400, ph as i32 + 400);
     let clamp_ok = match (r3, wm::info(w)) {
-        (Some((w3, h3)), Some(i)) => w3 <= WRZ_CW && h3 <= WRZ_CH && i.x + w3 * i.scale + wm::BORDER() <= pw && i.y + h3 * i.scale + wm::BORDER() <= ph && wm::RS_CLAMPED.load(Relaxed) > c0,
+        (Some((w3, h3)), Some(i)) => w3 <= WRZ_CW && h3 <= WRZ_CH && i.x + i.ext.0 + wm::BORDER() <= pw && i.y + i.ext.1 + wm::BORDER() <= ph && wm::RS_CLAMPED.load(Relaxed) > c0
+            /* BIGWIN (B5): this window has a ring-3 owner, so the box passed the surface and the scale is the largest that fits it */ && i.ext.0 > WRZ_CW * sc as usize && i.scale == (i.ext.0 / w3).min(i.ext.1 / h3) && i.scale >= sc as usize,
         _ => false,
     };
     // Leg 4 — toward the origin: stops at the minimum.
     let i2 = wm::info(w);
-    let (bx2, by2) = i2.map(|i| ((i.x + i.w * i.scale + wm::BORDER()) as i32 + e / 2, (i.y + i.h * i.scale + wm::BORDER()) as i32 + e / 2)).unwrap_or((brx, bry));
+    let (bx2, by2) = i2.map(|i| ((i.x + i.ext.0 + wm::BORDER()) as i32 + e / 2, (i.y + i.ext.1 + wm::BORDER()) as i32 + e / 2)).unwrap_or((brx, bry));
     let min_ok = drag(bx2, by2, 0, 0) == Some((wm::RS_MIN_W, wm::RS_MIN_H));
     // Leg 5 — Shift keeps the aspect (from the minimum, grow width only).
     crate::video::keymap::note_mods(crate::drivers::xhci::HID_MOD_SHIFT);
     let a0 = wm::info(w);
-    let (bx3, by3) = a0.map(|i| ((i.x + i.w * i.scale + wm::BORDER()) as i32 + e / 2, (i.y + i.h * i.scale + wm::BORDER()) as i32 + e / 2)).unwrap_or((brx, bry));
+    let (bx3, by3) = a0.map(|i| ((i.x + i.ext.0 + wm::BORDER()) as i32 + e / 2, (i.y + i.ext.1 + wm::BORDER()) as i32 + e / 2)).unwrap_or((brx, bry));
     let ar = drag(bx3, by3, bx3 + 60 * sc as i32, by3);
     crate::video::keymap::note_mods(0);
     let aspect_ok = match (a0, ar) {

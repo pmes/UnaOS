@@ -187,6 +187,8 @@ pub const WIN_NONE: WinId = 0;
 /// logic). Never a live handle — re-read it after any mutating call.
 #[derive(Clone, Copy)]
 pub struct WindowInfo {
+    /// BIGWIN: the content box on the panel, in panel pixels: `w * scale` x `h * scale`, or more while a frame holds it.
+    pub ext: (usize, usize),
     /// Window id (`1..=MAX_WINDOWS`).
     pub id: WinId,
     /// Owning address-space id, as passed to [`create`]. Opaque to this module.
@@ -2938,7 +2940,7 @@ pub fn info(id: WinId) -> Option<WindowInfo> {
         y: r.y,
         w: r.w,
         h: r.h,
-        scale: r.scale,
+        scale: r.scale, ext: content_extent(r),
         z: r.z,
         damaged: r.damaged,
     })
@@ -15801,7 +15803,7 @@ pub fn zoom(id: WinId) -> &'static str {
             if r.compat || r.owner_asid == 0 || native_slot((r.id as usize).wrapping_sub(1)) { // UIMETRICS (B372): zoom magnifies; a native window has no magnified form
                 return "declined";
             }
-            let before = outer_box(r);
+            let before = outer_box(r); if r.frame.0 != 0 { r.frame = (0, 0); r.scale = r.frame_sc; } // BIGWIN: a zoom starts from the window without its drag frame
             let out = match r.zoom_saved.take() {
                 Some((sx, sy, ss)) => {
                     r.x = sx;
@@ -24139,7 +24141,7 @@ fn place(_created: WinId) -> (usize, alloc::vec::Vec<(usize, usize, usize, usize
         // the pixels they leave behind belong to nobody afterwards, and nothing else in this module
         // knows they were abandoned. Recorded here (the one place that can see both geometries) and
         // reclaimed by `reclaim` at every `place` call site.
-        let before = outer_box(r);
+        let before = outer_box(r); r.frame = (0, 0); // BIGWIN: a tiled row has no drag frame
         r.scale = scale;
         r.x = cx + BORDER();
         // PULSE-2 — the last-resort clamp. The scale rule already keeps a single row inside
@@ -34854,8 +34856,15 @@ fn content_extent(r: &Window) -> (usize, usize) {
     if r.frame.0 != 0 { r.frame } else { (r.w.saturating_mul(r.scale), r.h.saturating_mul(r.scale)) }
 }
 /// May this row be dragged past its surface?
+///
+/// A `SYS_WIN_CREATE` window does too (R117): its program keeps the surface it has, and the kernel draws that at the
+/// largest whole-number scale the dragged box holds, the rest filled. A CREATE2 window without `WIN_F_RESIZABLE`, a
+/// native or kernel row and the compat row stop at their surface.
 fn grows(r: &Window) -> bool {
-    r.resizable
+    r.resizable || magnifies(r)
+}
+fn magnifies(r: &Window) -> bool {
+    r.run == 0 && !r.compat && r.owner_asid != 0 && !is_kernel_owner(r.owner_asid) && !native_slot((r.id as usize).wrapping_sub(1))
 }
 /// Give `r` the size `w x h` in source pixels of its unframed scale; `past` = the surface does not cover it.
 fn frame_set(r: &mut Window, w: usize, h: usize, past: bool) {
@@ -34865,7 +34874,7 @@ fn frame_set(r: &mut Window, w: usize, h: usize, past: bool) {
     r.frame = if past { (w.saturating_mul(r.frame_sc), h.saturating_mul(r.frame_sc)) } else { (0, 0) };
     r.w = w.min(r.stride / 4);
     r.h = h.min(r.surf_len / r.stride.max(1));
-    r.scale = r.frame_sc;
+    r.scale = if past && magnifies(r) { (r.frame.0 / r.w.max(1)).min(r.frame.1 / r.h.max(1)).max(r.frame_sc) } else { r.frame_sc };
 }
 /// What a resize of `r` starts from, in its solver's units: `(w, h, scale, largest w, largest h)`. `edge` =
 /// [`surface::content_edge_max`], read before TABLE.

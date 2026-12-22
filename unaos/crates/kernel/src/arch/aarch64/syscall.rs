@@ -27295,7 +27295,7 @@ pub fn arm_winresize_selftest() {
         release(was_routed);
         wm::info(w).map(|i| (i.w, i.h))
     };
-    let br = |i: &wm::WindowInfo| ((i.x + i.w * i.scale + wm::BORDER()) as i32 - 2, (i.y + i.h * i.scale + wm::BORDER()) as i32 - 2);
+    let br = |i: &wm::WindowInfo| ((i.x + i.ext.0 + wm::BORDER()) as i32 - 2, (i.y + i.ext.1 + wm::BORDER()) as i32 - 2);
     let (brx, bry) = (probes[7].0, probes[7].1);
     // Leg 3 (drag) — the plain BR drag: through the router when aimed (the cursor is on the BR probe).
     let (dx, dy) = (40i32, 30i32);
@@ -27305,7 +27305,8 @@ pub fn arm_winresize_selftest() {
     let (bx1, by1) = wm::info(w).map(|i| br(&i)).unwrap_or((brx, bry));
     let r3 = drag(bx1, by1, pw as i32 + 400, ph as i32 + 400);
     let clamp_ok = match (r3, wm::info(w)) {
-        (Some((w3, h3)), Some(i)) => w3 <= ARZ_CW && h3 <= ARZ_CH && i.x + w3 * i.scale + wm::BORDER() <= pw && i.y + h3 * i.scale + wm::BORDER() <= ph && wm::RS_CLAMPED.load(Relaxed) > c0,
+        (Some((w3, h3)), Some(i)) => w3 <= ARZ_CW && h3 <= ARZ_CH && i.x + i.ext.0 + wm::BORDER() <= pw && i.y + i.ext.1 + wm::BORDER() <= ph && wm::RS_CLAMPED.load(Relaxed) > c0
+            /* BIGWIN (B5): this window has a ring-3 owner, so the box passed the surface and the scale is the largest that fits it */ && i.ext.0 > ARZ_CW * sc as usize && i.scale == (i.ext.0 / w3).min(i.ext.1 / h3) && i.scale >= sc as usize,
         _ => false,
     };
     // Leg 5 (minstop) — toward the origin: stops at the minimum.
