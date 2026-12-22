@@ -1,0 +1,21 @@
+The arc's suites, once: Aether at 10e7ff281 (debug, load 4 to 7), the others and the dependents' builds at 83f855cfc.
+aether rc=0 passed=3689 failed=0 ignored=1 (the five reds of 419d3716d among the passed)
+still_core rc=0 passed=6 failed=0 ignored=2
+pdf_core rc=0 passed=180 failed=0 ignored=0
+demux_core rc=0 passed=161 failed=0 ignored=1
+av1_core rc=0 passed=54 failed=0 ignored=0
+thumb_core rc=0 passed=52 failed=0 ignored=2
+facet rc=0 passed=43 failed=0 ignored=0
+gneiss_pal rc=0 passed=137 failed=0 ignored=0
+matrix rc=0 passed=91 failed=0 ignored=7
+aether-norun rc=0 builds
+bandy-norun rc=0 builds
+amber_bytes-norun rc=0 builds
+timeline_core-norun rc=0 builds
+stria-norun rc=0 builds
+play-check-norun rc=0 builds
+nle-norun rc=0 builds
+una-norun rc=0 builds
+lumen-norun rc=0 builds
+facet-view-norun rc=0 builds
+pdf_core gained one pub on a function after Aether's run; Aether was built again after it. av1_core's public vectors need a network and were skipped.
