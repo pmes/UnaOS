@@ -4636,11 +4636,48 @@ impl MountTable {
     }
 }
 
-// HELDHOME (LEDGER SR10305): the read question alone, for a walk that already has the entry in hand.
+// HELDHOME (LEDGER SR10305): the read question for a walk that lists as a person.
 impl MountTable {
-    /// May `principal` read `path`? The backend's own `authorize_read`, without the stat [`MountTable::open_read`] adds
-    /// (on a FAT that looks the name up from the root again, for every entry of a walk).
+    /// May `principal` read `path`? The backend's own `authorize_read`, without the stat [`MountTable::open_read`] adds.
     pub fn may_read(&self, path: &str, principal: &str) -> bool {
         self.resolve(path).is_ok_and(|(b, rel)| b.authorize_read(rel, principal).is_ok())
     }
+
+    /// The names and kinds in `path` that `principal` may read. On a native volume in one hold, by inode id: asking by
+    /// path resolves every entry from the root again (63 s for the 4904 names of the lane's volume).
+    pub fn read_dir_as(&self, path: &str, principal: &str) -> Result<Vec<(String, NodeKind)>, VfsError> {
+        let (b, rel) = self.resolve(path)?;
+        #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+        if b.volume_name() == "native" {
+            return native_dir_as(&native_abs(rel), principal);
+        }
+        let base = rel.trim_end_matches('/');
+        let mut v = b.read_dir_kinds(rel)?;
+        v.retain(|(n, _)| n != "." && n != ".." && b.authorize_read(&alloc::format!("{}/{}", base, n), principal).is_ok());
+        Ok(v)
+    }
+}
+
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn native_dir_as(abs: &str, principal: &str) -> Result<Vec<(String, NodeKind)>, VfsError> {
+    let base = abs.trim_end_matches('/');
+    let ents = crate::fs::unafs::with_unafs_read(|fs| {
+        let id = fs.resolve_path(abs).map_err(|_| VfsError::NoSuchPath)?;
+        fs.ls(id).map_err(|_| VfsError::NotADirectory)
+    })
+    .map_err(unafs_err)??;
+    let mut out = Vec::new();
+    for part in ents.chunks(16) {
+        // a big directory is several short holds, not one long one
+        crate::fs::unafs::with_unafs_read(|fs| {
+            for e in part.iter().filter(|e| e.name != "." && e.name != ".." && e.kind != ::unafs::FileKind::System) {
+                let p = alloc::format!("{}/{}", base, e.name);
+                if matches!(crate::fs::unafs::read_authz_at(fs, e.inode_id, principal, Some(&p)), crate::fs::unafs::ReadAuthz::Permit) {
+                    out.push((e.name.clone(), native_kind(e.kind)));
+                }
+            }
+        })
+        .map_err(unafs_err)?;
+    }
+    Ok(out)
 }

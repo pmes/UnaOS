@@ -292,7 +292,7 @@ fn native_trees(mt: &MountTable, t: &mut Tally) {
 fn native_deluser(mt: &MountTable, t: &mut Tally) {
     let made = users::create_user_unset(OLD.as_bytes()).is_ok() && users::ensure_home(OLD.as_bytes()).is_ok();
     let home = alloc::format!("/home/{}", OLD);
-    let laid = made && mt.put_file(&alloc::format!("{}/open.txt", home), b"open", K).is_ok() && mt.remove_attr(&home, "owner", K).is_ok();
+    let laid = made && mt.remove_attr(&home, "owner", K).is_ok() && mt.put_file(&alloc::format!("{}/open.txt", home), b"open", K).is_ok();
     let before = reads(&alloc::format!("{}/open.txt", home), STRANGER);
     let gone = users::delete_user(OLD.as_bytes()).is_ok();
     let words = users::deleted_home_words();
@@ -330,9 +330,12 @@ fn search_leg(mt: &MountTable, t: &mut Tally) {
     let t0 = crate::arch::ms();
     let whole = crate::fs::search::snapshot(crate::fs::search::SNAP_BUDGET);
     let ms = crate::arch::ms().saturating_sub(t0);
+    let t0 = crate::arch::ms();
+    let all = crate::fs::search::snapshot_from(&[String::from("/")], crate::fs::search::SNAP_BUDGET, K).hits.len(); // no question asked: what the walk alone costs
+    let kms = crate::arch::ms().saturating_sub(t0);
     let ok = laid && kept.is_some() && own1 && bad1 == 0 && quarry.map_or(true, |q| q.0 && q.1 == 0);
     let word = |q: (bool, usize)| alloc::format!("own={} others={}", if q.0 { "shown" } else { "MISSING" }, q.1);
-    t.leg("search", ok, 0, &alloc::format!("laid={} kept={} launcher=[{}] quarry=[{}] whole_names={} whole_ms={}", laid, kept.is_some(), word((own1, bad1)), quarry.map_or(String::from("not in this build"), word), whole.hits.len(), ms));
+    t.leg("search", ok, 0, &alloc::format!("laid={} kept={} launcher=[{}] quarry=[{}] whole_names={} whole_ms={} unasked_names={} unasked_ms={}", laid, kept.is_some(), word((own1, bad1)), quarry.map_or(String::from("not in this build"), word), whole.hits.len(), ms, all, kms));
     let _ = mt.unlink(&mine, K);
     let _ = mt.unlink(&theirs, K);
 }

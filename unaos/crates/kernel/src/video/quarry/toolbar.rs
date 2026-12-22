@@ -293,10 +293,11 @@ fn search_walk(root: &str, q: &str, max: usize, who: &str) -> (Vec<(String, bool
         for e in rows.iter() {
             let p = super::join(&d, &e.name);
             let is_dir = matches!(e.kind, NodeKind::Dir);
-            if e.name == "." || e.name == ".." || !crate::fs::search::visible(&mt, &p, who) {
+            let hit = e.name.to_ascii_lowercase().contains(ql.as_str());
+            if e.name == "." || e.name == ".." || !(hit || is_dir) || !crate::fs::search::visible(&mt, &p, who) {
                 continue;
             }
-            if e.name.to_ascii_lowercase().contains(ql.as_str()) {
+            if hit {
                 hits.push((p.clone(), is_dir));
                 if hits.len() >= max {
                     break;

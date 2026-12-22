@@ -79,20 +79,17 @@ pub fn snapshot_from(roots: &[String], budget: usize, who: &str) -> Snapshot {
                 continue;
             }
             seen_dirs.push(dir.clone());
-            let Ok(ents) = mt.read_dir(&dir) else { continue };
-            for e in ents {
-                if e.name == "." || e.name == ".." || e.name.is_empty() {
+            let Ok(ents) = mt.read_dir_as(&dir, who) else { continue };
+            for (name, kind) in ents {
+                if name.is_empty() {
                     continue;
                 }
                 if hits.len() >= budget {
                     truncated = true;
                     break 'roots;
                 }
-                let p = join(&dir, &e.name);
-                if !visible(&mt, &p, who) {
-                    continue;
-                }
-                let is_dir = matches!(e.kind, crate::fs::vfs::NodeKind::Dir);
+                let p = join(&dir, &name);
+                let is_dir = matches!(kind, crate::fs::vfs::NodeKind::Dir);
                 if is_dir && !skip(&p) && depth + 1 < MAX_DEPTH {
                     q.push_back((p.clone(), depth + 1));
                 }
