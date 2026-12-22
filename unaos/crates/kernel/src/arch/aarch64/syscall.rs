@@ -24404,13 +24404,13 @@ fn net6_pack(sid: usize) -> u64 {
 /// that CHECK the packed `(gen, sid)` is validated against the live registry (present, owner-matched,
 /// generation-matched) so a stale or foreign handle is refused rather than rebound.
 #[cfg(feature = "net6")]
-fn net6_sid_of(asid: u64, handle: u64, req: u32) -> Result<usize, i64> {
+fn net6_sid_of(asid: u64, handle: u64, req: u32) -> Result<crate::net_phy::net6::Sock, i64> {
     match handle_resolve(asid, handle, req) {
         Ok(HandleTarget::Socket(raw)) => {
             let sid = ((raw & 0xFFFF_FFFF) as usize).checked_sub(1).ok_or(EACCES)?;
             let generation = (raw >> 32) as u32;
             if crate::net_phy::net6::sock_valid(asid, sid, generation) {
-                Ok(sid)
+                Ok(crate::net_phy::net6::Sock::of(asid, sid, generation))
             } else {
                 Err(EACCES) // stale (freed+reused), foreign, or a free registry slot
             }

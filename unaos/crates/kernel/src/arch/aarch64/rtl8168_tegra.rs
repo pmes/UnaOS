@@ -2319,6 +2319,13 @@ mod metal {
             self.r8(REG_PHYSTATUS) & PHYSTATUS_LINKSTS != 0
         }
 
+        /// The next TX descriptor is ours (OWN clear): a frame that stalled on a dead link leaves it the NIC's.
+        fn tx_room(&self) -> bool {
+            dma_rmb();
+            // SAFETY: `tx_cur` < NUM_TX, inside the ring; a status read.
+            unsafe { read_volatile(self.tx_ring.add(self.tx_cur)) }.opts1 & DESC_OWN == 0
+        }
+
         /// Transmit one raw Ethernet frame (smoltcp builds the full L2 frame): copy it into the next
         /// TX buffer, post an OWN|FS|LS descriptor, kick the normal-priority queue (TPPoll.NPQ), and
         /// wait (bounded) for the NIC to clear OWN. A stalled link leaves OWN set — surfaced, not
@@ -5506,7 +5513,9 @@ mod metal {
     }
 
     /// The one registered RTL8168 NIC (populated by [`net4_bringup`]). Mirrors the x86 e1000
-    /// `NET_DEVICE` registry; the smoltcp Device adapter reaches the rings through it.
+    /// `NET_DEVICE` registry; the smoltcp Device adapter reaches the rings through it. NETDEVLOCK (LEDGER SR10339): a hold
+    /// can last [`TX_WAIT_MS`] and print, so it is not masked, and the socket path (system calls, interrupts masked) never
+    /// waits for it: `raw_rx`, `raw_tx`, `net6_rx_ready`, `net6_mac` and `link_up` try it. Only the bring-up spins.
     pub static NET4_DEVICE: crate::sync::Mutex<Option<Rtl8168>> = crate::sync::Mutex::new(None);
 
     // ── Static FALLBACK addressing (used only if DHCP does not lease within the bounded timeout) ──
@@ -5560,17 +5569,33 @@ mod metal {
     /// Pop one raw RX frame for the smoltcp Device. Short-locks NET4_DEVICE per ring op (the poll must
     /// not hold the lock across a transmit) — the e1000 `raw_rx` discipline.
     fn raw_rx(out: &mut [u8]) -> Option<usize> {
-        NET4_DEVICE.lock().as_mut().and_then(|n| n.rx_frame_raw(out))
+        NET4_DEVICE.try_lock()?.as_mut().and_then(|n| n.rx_frame_raw(out))
     }
     /// Transmit one raw L2 frame from the smoltcp Device. Short-locks NET4_DEVICE.
     fn raw_tx(frame: &[u8]) {
-        if let Some(n) = NET4_DEVICE.lock().as_mut() {
-            n.transmit(frame);
+        let Some(mut g) = NET4_DEVICE.try_lock() else {
+            crate::net_phy::tx_drop_busy(); // held elsewhere this instant: dropped; `tx_room` was asked first
+            return;
+        };
+        if let Some(n) = g.as_mut() {
+            if n.tx_room() {
+                n.transmit(frame);
+            } else {
+                crate::net_phy::tx_drop_full();
+            }
         }
+    }
+    /// Can a frame go out now? Held elsewhere this instant, or the next descriptor still the NIC's: not yet, and smoltcp
+    /// keeps the packet. No NIC = yes (the frame then goes nowhere, as before).
+    fn tx_room() -> bool {
+        NET4_DEVICE.try_lock().is_some_and(|g| g.as_ref().is_none_or(|n| n.tx_room()))
     }
     /// Link-up snapshot for the interface witness. `false` if the NIC never came up.
     fn link_up() -> bool {
-        NET4_DEVICE.lock().as_ref().map(|n| n.link_up()).unwrap_or(false)
+        match NET4_DEVICE.try_lock() {
+            Some(g) => g.as_ref().is_some_and(|n| n.link_up()),
+            None => true, // held = a frame is moving over it
+        }
     }
 
     // ── The RawNic seam: the shared `net_phy::SmoltcpPhy` moves L2 frames through these ──
@@ -5581,6 +5606,9 @@ mod metal {
         }
         fn transmit(frame: &[u8]) {
             raw_tx(frame)
+        }
+        fn tx_ready() -> bool {
+            tx_room()
         }
         fn mac() -> Option<[u8; 6]> {
             NET4_DEVICE.lock().as_ref().map(|n| n.mac)
@@ -5685,8 +5713,8 @@ mod metal {
         // NET-ARP-1 emission witness (counted at the phy TxToken — wire-side of the seam).
         let (txn, arp_reply, dhcp) = crate::net_phy::tx_emission_counts();
         serial_println!(
-            "{}   [netarp1] smoltcp emitted {} frames (arp-reply={} dhcp={}) ::",
-            P4, txn, arp_reply, dhcp
+            "{}   [netarp1] smoltcp emitted {} frames (arp-reply={} dhcp={} tx_drop_busy={} tx_drop_full={}) ::",
+            P4, txn, arp_reply, dhcp, crate::net_phy::tx_drops().0, crate::net_phy::tx_drops().1
         );
         serial_println!(
             "{}   smoltcp 0.13 Interface BOUND over RTL8168: MAC set, {}.{}.{}.{}/{} + default gw {}.{}.{}.{} [{} lease-owner={}], medium=ethernet, polled OK; link {} — live ICMP/ARP is attended-metal ::",
@@ -5728,6 +5756,7 @@ mod metal {
         mac: net6_mac,
         link_up: link_up,
         rx_ready: net6_rx_ready,
+        tx_ready: tx_room,
         // SUBSYSTEM-named, never board-named (R16): this string reaches shared witness lines.
         name: "rtl8168",
     };
@@ -5736,7 +5765,8 @@ mod metal {
     /// back filled). A pure read: none of the armed-build scans `rx_frame_raw` runs on an empty ring. The
     /// bring-up DHCP window and the NET6 surface both gate on it.
     fn net6_rx_ready() -> bool {
-        match NET4_DEVICE.lock().as_ref() {
+        let Some(g) = NET4_DEVICE.try_lock() else { return false };
+        match g.as_ref() {
             Some(n) => {
                 dma_rmb();
                 unsafe { read_volatile(n.rx_ring.add(n.rx_cur)) }.opts1 & DESC_OWN == 0
@@ -5748,7 +5778,7 @@ mod metal {
     /// The station MAC for the NET6 adapter (`None` if bring-up never registered a NIC).
     #[cfg(feature = "net6")]
     fn net6_mac() -> Option<[u8; 6]> {
-        NET4_DEVICE.lock().as_ref().map(|n| n.mac)
+        NET4_DEVICE.try_lock()?.as_ref().map(|n| n.mac) // asked once, by `net6::ensure`, which asks again on `None`
     }
 
     /// Register this driver with the shared NET6 surface and bring the persistent stack up on the

@@ -447,6 +447,11 @@ pub fn probe() {
     }
 }
 
+/// The report descriptor the fake controller can serve. The canned touchpad's is 191 bytes, and is measured against this when
+/// the kernel is built (DWI2CTPPANIC: it had outgrown 160, and `tests dwi2ctp` panicked). The driver refuses a device's
+/// length over `RDESC_MAX`.
+const FAKE_RDESC: usize = 256;
+
 /// The KAT's controller: one device acks at `ack`, answering the descriptor register 0x0001 with `desc`.
 struct FakeState {
     comp: u32,
@@ -473,7 +478,7 @@ struct FakeState {
     writes: u32,
     /// ZENBOOKTOUCHPADREPORTS (Z18): the report descriptor served at `rdreg`, the input reports a PLAIN read serves in
     /// turn, and the command writes (a STOP after more than 2 written bytes) counted.
-    rdesc: [u8; 160],
+    rdesc: [u8; FAKE_RDESC],
     rdesc_n: usize,
     rdreg: u16,
     input: [[u8; 32]; 2],
@@ -527,7 +532,7 @@ impl Fake {
                 wn: 0,
                 rpos: 0,
                 writes: 0,
-                rdesc: [0; 160],
+                rdesc: [0; FAKE_RDESC],
                 rdesc_n: 0,
                 rdreg: 0,
                 input: [[0; 32]; 2],
@@ -627,7 +632,7 @@ impl Mmio for Fake {
                     let b = if st.wn == 2 && reg == 0x0001 {
                         st.desc.get(st.rpos).copied().unwrap_or(0xff)
                     } else if st.wn == 2 && st.rdesc_n > 0 && reg == st.rdreg {
-                        if st.rpos < st.rdesc_n { st.rdesc[st.rpos] } else { 0xff }
+                        if st.rpos < st.rdesc_n { st.rdesc.get(st.rpos).copied().unwrap_or(0xff) } else { 0xff }
                     } else if st.wn == 0 && st.in_i < st.in_n {
                         st.input[st.in_i].get(st.rpos).copied().unwrap_or(0)
                     } else if st.wn == 0 && st.in_n > 0 {
@@ -1397,6 +1402,7 @@ pub mod touchpad {
         0x05, 0x0d, 0x09, 0x0e, 0xa1, 0x01, 0x85, 0x03, 0x09, 0x22, 0xa1, 0x02, 0x09, 0x52, 0x15, 0x00, 0x25, 0x0a,
         0x75, 0x08, 0x95, 0x01, 0xb1, 0x02, 0xc0, 0xc0,
     ];
+    const _: () = assert!(KAT_RDESC.len() <= super::FAKE_RDESC);
 
     /// One canned touch report for [`KAT_RDESC`]: `[17, 0, 0x04, body x14]`.
     fn kat_report(x: u16, y: u16, tip: bool, button: bool) -> [u8; 32] {

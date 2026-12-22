@@ -517,7 +517,7 @@ file drivers/uvc.rs APP-DEBT ceiling=57735 owner=SONDE queue=KWOUT-SONDE ruled:R
 file drivers/xhci/isoch.rs APP-DEBT ceiling=32049 owner=SONDE queue=KWOUT-SONDE ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (sonde.rs 1) (split owed: the kernel part stays)
 file sonde.rs APP-DEBT ceiling=21850 owner=SONDE queue=KWOUT-SONDE ruled:R142 -- a test fixture exercising the Sonde probe program (`tests sonde`)
 file audio/mixer.rs APP-DEBT ceiling=24249 owner=SOUND queue=KWOUT-SOUND ruled:R142 mentions=12 tokens=10 -- mixes and resamples every program's sound into the one sink: a sound server (the sink seam stays kernel; split owed)
-file drivers/hda_play.rs APP-DEBT ceiling=51202 owner=STRIA queue=KWOUT-STRIA ruled:R142 -- a WAV player on the HDA stream
+file drivers/hda_play.rs APP-DEBT ceiling=51188 owner=STRIA queue=KWOUT-STRIA ruled:R142 -- a WAV player on the HDA stream
 file soundopeners.rs APP-DEBT ceiling=3115 owner=STRIA queue=KWOUT-STRIA ruled:R142 -- the sound opener routing (which program plays a file)
 file striaapp.rs APP-DEBT ceiling=3884 owner=STRIA queue=KWOUT-STRIA ruled:R142 -- Stria's ring-3 witness fixture
 file video/export.rs APP-DEBT ceiling=19387 owner=STRIA queue=KWOUT-STRIA ruled:R142 -- the editor's export (encode and mux)
@@ -637,6 +637,7 @@ raise install/unafsmirror.rs ceiling=4071 ledger=SR10418 -- exec-unafsreplace +2
 raise keyring.rs ceiling=29248 ledger=SR10419 -- exec-unafsreplace +40: a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
 raise video/panicscreen.rs ceiling=12347 ledger=SR10420 -- exec-unafsreplace +8: a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
 repair fs/unafs.rs mentions=+1 tokens=+1 ledger=SR10375 -- `disks_mark` asks the installer module which SATA port is the root, as the bind beside it does
+raise smolnet.rs ceiling=52678 ledger=SR10454 -- past the silent headroom by 294: a lock whose waiters sleep, a claim on a socket, frames left to a waiter, the test rungs off the usb-pump loop
 repair fs/removable.rs mentions=+1 tokens=+1 ledger=SR10307 -- exec-fatmove: a stick whose check failed is not mounted, and the person is told
 repair fs/removable.rs mentions=+1 tokens=+1 ledger=SR10308 -- exec-fatmove: a stick mounted after its resolve is announced as on the direct road
 repair fs/unafs.rs mentions=+1 tokens=+1 ledger=SR10393 -- the SATA root reader answers the accounts store through here, so that `fs/users.rs` names no installer module (SR10256)
@@ -896,6 +897,7 @@ mitem prof.rs::on_tick_arm kernel -- the profiler tick and boot stack top
 mitem pwwire.rs::key_class app owner=MIDDEN -- the shell's password table on the console wire
 mitem pwwire.rs::wire_note app owner=MIDDEN -- the shell's password table on the console wire
 mitem selftest.rs::capture kernel -- serial capture for self-tests
+mitem smolnet.rs::Sock kernel -- the network stack: a system call's claim on a socket (NETDEVLOCK SR10339)
 mitem smolnet.rs::dhcp_reset kernel -- the network stack poll and its witnesses
 mitem smolnet.rs::lease_of kernel -- the network stack poll and its witnesses
 mitem smolnet.rs::service_poll kernel -- the network stack poll and its witnesses
@@ -904,6 +906,9 @@ mitem smolnet.rs::witness_tick2 kernel -- the network stack poll and its witness
 mitem smolnet.rs::witness_tick3 kernel -- the network stack poll and its witnesses
 mitem smolnet.rs::witness_tick6 kernel -- the network stack poll and its witnesses
 mitem smolnet.rs::witness_tick_dns kernel -- the network stack poll and its witnesses
+mitem smolnet.rs::waiting kernel -- the network stack: somebody waits for the frames in the ring (NETDEVLOCK SR10339)
+mitem smolnet.rs::wit kernel -- the network stack: the fixture of its two locks (NETDEVLOCK SR10339)
+mitem smolnet.rs::witness6_open kernel -- the network stack poll and its witnesses
 mitem sync.rs::Mutex kernel -- the kernel lock and its owner tracking
 mitem sync.rs::MutexGuard kernel -- the kernel lock and its owner tracking
 mitem sync.rs::arm kernel -- the kernel lock and its owner tracking
@@ -1129,6 +1134,10 @@ mitem fs/vfs.rs::StreamOut kernel -- the mount table: who makes a file's history
 mitem fs/bootdisk.rs::window_addr kernel -- the kernel image's own load address (SR10262)
 mitem arch/x86_64/linuxabi/sys.rs::home_prefix kernel -- the Linux personality: where a program's home is (SR10262)
 mitem fs/unafs.rs::read_version_on kernel -- the native volume: one earlier version of a file (SR10262)
+mitem net_phy.rs::tx_drop_busy kernel -- the NIC layer: frames a link dropped, counted at the seam (NETDEVLOCK SR10339)
+mitem net_phy.rs::tx_drop_full kernel -- the NIC layer: frames a link dropped, counted at the seam (NETDEVLOCK SR10339)
+mitem net_phy.rs::tx_drops kernel -- the NIC layer: frames a link dropped, counted at the seam (NETDEVLOCK SR10339)
+mitem audio/mixer.rs::retry_now kernel -- the sound sink is chosen or arrives: a dead output is tried again (ALERTRETRY SR10450)
 
 # ── owner groups (the sum of their files' ceilings) and the total ──
 group AETHER ceiling=11060
@@ -1149,7 +1158,7 @@ group PRINCIPIA ceiling=503478
 group PULSE ceiling=39248
 group SONDE ceiling=126790
 group SOUND ceiling=24249
-group STRIA ceiling=267234
+group STRIA ceiling=267220
 group TABULA ceiling=52637
 group TESTS ceiling=321354
 group VEIN ceiling=10796

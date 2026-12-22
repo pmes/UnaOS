@@ -29,8 +29,9 @@
 
 use core::alloc::Layout;
 use core::ptr::{read_volatile, write_volatile};
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use crate::sync::Mutex;
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use crate::drivers::masklock::MaskedMutex;
+use crate::sync::{Mutex, MutexGuard};
 
 use crate::drivers::pci::PciScanner;
 use net::arp::{ArpCache, ArpStateMachine};
@@ -112,6 +113,8 @@ const RX_BUF_SIZE: usize = 2048;
 
 /// Number of TX descriptors (`NUM_TX * 16` must be a 128-byte multiple: 8 * 16 = 128).
 const NUM_TX: usize = 8;
+/// How long the engine waits for a free TX descriptor (the device lock is not held meanwhile).
+const TX_ROOM_MS: i64 = 20;
 /// Per-descriptor transmit buffer size (one full Ethernet frame fits).
 const TX_BUF_SIZE: usize = 2048;
 
@@ -206,9 +209,14 @@ struct TxDesc {
     special: u16,
 }
 
-pub struct E1000 {
+/// NETDEVLOCK (LEDGER SR10339): the device itself — the registers, the two rings, the counters. Behind [`NET_DEVICE`], held
+/// masked for ONE descriptor at a time: no wait for the device, no print, no protocol work. What talks a protocol is
+/// [`E1000`], behind its own lock.
+pub struct Rings {
     mmio_base: usize,
     mac: [u8; 6],
+    /// The engine's current address (`E1000::poll` writes it when a lease lands), for `hw_addr`.
+    our_ip: [u8; 4],
     rx_ring: *mut RxDesc,
     rx_buffers: *mut u8,
     rx_cur: usize,
@@ -216,7 +224,16 @@ pub struct E1000 {
     tx_ring: *mut TxDesc,
     tx_buffers: *mut u8,
     tx_cur: usize,
+    /// Frames posted on the ring.
     tx_count: u64,
+}
+
+/// The hand-rolled protocol engine (ARP, DHCP, the TCP echo listener, the blocking shell verbs, the boot self-test). It
+/// reaches the wire through [`NET_DEVICE`], one short hold per frame, so its own long waits hold no lock a syscall asks for.
+pub struct E1000 {
+    mac: [u8; 6],
+    /// `poll`'s frame buffer, taken out for the length of a pass (2 KiB that is not on the caller's stack).
+    rx_buf: alloc::vec::Vec<u8>,
     arp_state: ArpStateMachine,
     dhcp: net::dhcp::DhcpClient,
     tcp: net::tcp::TcpListener,
@@ -248,11 +265,10 @@ pub struct E1000 {
     selftest_ping_tries: u16,
 }
 
-// The driver owns raw DMA pointers; it is only ever touched behind `NET_DEVICE`'s
-// Mutex, so sharing across the (single-CPU) interrupt/main contexts is sound.
-unsafe impl Send for E1000 {}
+// SAFETY: `Rings` owns raw DMA pointers; they are only ever used behind `NET_DEVICE`'s lock.
+unsafe impl Send for Rings {}
 
-impl E1000 {
+impl Rings {
     #[inline]
     fn reg_read(&self, off: u32) -> u32 {
         unsafe { read_volatile((self.mmio_base + off as usize) as *const u32) }
@@ -413,9 +429,18 @@ impl E1000 {
         );
     }
 
-    /// Transmit a single Ethernet frame. Copies it into the next TX buffer, posts a
-    /// descriptor (EOP|IFCS|RS), bumps the tail, and waits for the descriptor-done bit.
-    fn transmit(&mut self, frame: &[u8]) {
+    /// Is there room to post one more frame? One slot stays empty, so a full ring never reads as an empty one (TDT == TDH).
+    fn tx_room(&self) -> bool {
+        let free = |i: usize| unsafe { read_volatile(self.tx_ring.add(i % NUM_TX)) }.status & TX_STATUS_DD != 0;
+        free(self.tx_cur) && free(self.tx_cur + 1)
+    }
+
+    /// Post one Ethernet frame: copy it into the next TX buffer, write its descriptor (EOP|IFCS|RS), bump the tail. `false` =
+    /// no room, nothing written. Never waits for the device: the frame before may still be on its way out.
+    fn tx_post(&mut self, frame: &[u8]) -> bool {
+        if !self.tx_room() {
+            return false;
+        }
         let i = self.tx_cur;
         let len = frame.len().min(TX_BUF_SIZE);
         let buf = unsafe { self.tx_buffers.add(i * TX_BUF_SIZE) };
@@ -434,23 +459,69 @@ impl E1000 {
 
         self.tx_cur = (self.tx_cur + 1) % NUM_TX;
         self.reg_write(REG_TDT, self.tx_cur as u32);
+        self.tx_count += 1;
+        true
+    }
 
-        // Wait for the controller to mark the descriptor done (bounded). On real
-        // hardware a stalled link could leave DD clear; surface that rather than
-        // silently counting a frame that never went out.
-        let mut done = false;
-        for _ in 0..1_000_000 {
-            let d = unsafe { read_volatile(self.tx_ring.add(i)) };
-            if d.status & TX_STATUS_DD != 0 {
-                done = true;
-                break;
+    fn link_up(&self) -> bool {
+        self.reg_read(REG_STATUS) & STATUS_LU != 0
+    }
+
+    /// Unmask the receiver-timer interrupt (RXT0) so received packets raise the MSI.
+    fn enable_rx_interrupt(&self) {
+        let _ = self.reg_read(REG_ICR); // clear any stale causes first
+        self.reg_write(REG_IMS, IMS_RXT0);
+    }
+
+    /// A received frame waits in the ring (the next descriptor's DD bit); nothing is consumed.
+    fn rx_waiting(&self) -> bool {
+        unsafe { read_volatile(self.rx_ring.add(self.rx_cur)) }.status & RX_STATUS_DD != 0
+    }
+
+    /// Pop one completed RX descriptor's raw Ethernet frame into `out` and recycle the descriptor back to hardware (clear
+    /// DD, advance RDT — the standard 8254x head/tail protocol). The copied length, or `None` if the ring is empty.
+    /// `length` is written by the device via DMA; clamped so a misbehaving NIC can never make an out-of-bounds slice.
+    fn rx_frame_raw(&mut self, out: &mut [u8]) -> Option<usize> {
+        let desc = unsafe { read_volatile(self.rx_ring.add(self.rx_cur)) };
+        if desc.status & RX_STATUS_DD == 0 {
+            return None;
+        }
+        let len = (desc.length as usize).min(RX_BUF_SIZE).min(out.len());
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                self.rx_buffers.add(self.rx_cur * RX_BUF_SIZE),
+                out.as_mut_ptr(),
+                len,
+            );
+        }
+        self.rx_count += 1;
+        let mut d = desc;
+        d.status = 0;
+        unsafe { write_volatile(self.rx_ring.add(self.rx_cur), d) };
+        let old = self.rx_cur;
+        self.rx_cur = (self.rx_cur + 1) % NUM_RX;
+        self.reg_write(REG_RDT, old as u32);
+        Some(len)
+    }
+}
+
+impl E1000 {
+    /// Transmit one frame. A full ring is waited for with the device lock given back between two looks (up to
+    /// [`TX_ROOM_MS`]); a stalled link is said, not silently counted.
+    fn transmit(&mut self, frame: &[u8]) {
+        let t0 = crate::clock::stack_ms();
+        loop {
+            let posted = NET_DEVICE.lock().as_mut().map(|n| n.tx_post(frame));
+            if posted != Some(false) {
+                return;
+            }
+            if crate::clock::stack_ms() - t0 >= TX_ROOM_MS {
+                #[cfg(feature = "smolnet")]
+                crate::net_phy::tx_drop_full();
+                serial_println!("[e1000] TX timeout: no descriptor came free in {} ms, frame dropped", TX_ROOM_MS);
+                return;
             }
             core::hint::spin_loop();
-        }
-        if done {
-            self.tx_count += 1;
-        } else {
-            serial_println!("[e1000] TX timeout: descriptor {} never completed", i);
         }
     }
 
@@ -746,47 +817,7 @@ impl E1000 {
                     "[selftest] gateway {} reachable — ICMP echo reply seq={} (outbound path OK)",
                     fmt_ip(&GATEWAY_IP), seq
                 );
-                // Also exercise the outbound TCP path: connect to the gateway's echo port,
-                // send a probe, read the echo, and close. Graceful if nothing listens there.
-                let o = self.connect(GATEWAY_IP, TCP_SELFTEST_PORT, TCP_PROBE_PAYLOAD);
-                if o.established {
-                    serial_println!(
-                        "[selftest] TCP connect to {}:{} OK — established, {} bytes echoed, closed={}",
-                        fmt_ip(&GATEWAY_IP), TCP_SELFTEST_PORT, o.rx_len, o.closed
-                    );
-                    // A server is present, so also exercise the streaming/linger receive path:
-                    // fetch a multi-segment response and read it all until the peer closes.
-                    let (sf, _body) = self.fetch(GATEWAY_IP, TCP_STREAM_PORT, STREAM_PROBE_PAYLOAD);
-                    if sf.established {
-                        serial_println!(
-                            "[selftest] TCP stream from {}:{} OK — {} bytes received, closed={}",
-                            fmt_ip(&GATEWAY_IP), TCP_STREAM_PORT, sf.rx_len, sf.closed
-                        );
-                    } else {
-                        serial_println!(
-                            "[selftest] TCP stream to {}:{} — no streaming server",
-                            fmt_ip(&GATEWAY_IP), TCP_STREAM_PORT
-                        );
-                    }
-                } else {
-                    serial_println!(
-                        "[selftest] TCP connect to {}:{} — no server (ok if the backend has none)",
-                        fmt_ip(&GATEWAY_IP), TCP_SELFTEST_PORT
-                    );
-                }
-                // And the outbound UDP path: send a datagram to the gateway echo port, await echo.
-                let u = self.udp_send(GATEWAY_IP, UDP_SELFTEST_PORT, UDP_PROBE_PAYLOAD);
-                if u.replied {
-                    serial_println!(
-                        "[selftest] UDP echo from {}:{} OK — {} bytes",
-                        fmt_ip(&GATEWAY_IP), UDP_SELFTEST_PORT, u.rx_len
-                    );
-                } else {
-                    serial_println!(
-                        "[selftest] UDP send to {}:{} — no echo (ok if the backend has none)",
-                        fmt_ip(&GATEWAY_IP), UDP_SELFTEST_PORT
-                    );
-                }
+                PROBES_DUE.store(true, Ordering::Release); // the connections wait for their replies: `net-tick`'s ([`E1000::selftest_probes`])
                 self.selftest_armed = false;
                 return;
             }
@@ -817,6 +848,53 @@ impl E1000 {
                     self.selftest_armed = false;
                 }
             }
+        }
+    }
+
+    /// The rest of the link self-test, once the gateway answered: one TCP connection, one streaming fetch, one datagram.
+    /// Blocking (up to seconds with no answer): never from `service_net`.
+    #[cfg_attr(not(all(feature = "smolnet", target_arch = "x86_64")), allow(dead_code))] // no `net-tick` there: not run
+    fn selftest_probes(&mut self) {
+        // Also exercise the outbound TCP path: connect to the gateway's echo port,
+        // send a probe, read the echo, and close. Graceful if nothing listens there.
+        let o = self.connect(GATEWAY_IP, TCP_SELFTEST_PORT, TCP_PROBE_PAYLOAD);
+        if o.established {
+            serial_println!(
+                "[selftest] TCP connect to {}:{} OK — established, {} bytes echoed, closed={}",
+                fmt_ip(&GATEWAY_IP), TCP_SELFTEST_PORT, o.rx_len, o.closed
+            );
+            // A server is present, so also exercise the streaming/linger receive path:
+            // fetch a multi-segment response and read it all until the peer closes.
+            let (sf, _body) = self.fetch(GATEWAY_IP, TCP_STREAM_PORT, STREAM_PROBE_PAYLOAD);
+            if sf.established {
+                serial_println!(
+                    "[selftest] TCP stream from {}:{} OK — {} bytes received, closed={}",
+                    fmt_ip(&GATEWAY_IP), TCP_STREAM_PORT, sf.rx_len, sf.closed
+                );
+            } else {
+                serial_println!(
+                    "[selftest] TCP stream to {}:{} — no streaming server",
+                    fmt_ip(&GATEWAY_IP), TCP_STREAM_PORT
+                );
+            }
+        } else {
+            serial_println!(
+                "[selftest] TCP connect to {}:{} — no server (ok if the backend has none)",
+                fmt_ip(&GATEWAY_IP), TCP_SELFTEST_PORT
+            );
+        }
+        // And the outbound UDP path: send a datagram to the gateway echo port, await echo.
+        let u = self.udp_send(GATEWAY_IP, UDP_SELFTEST_PORT, UDP_PROBE_PAYLOAD);
+        if u.replied {
+            serial_println!(
+                "[selftest] UDP echo from {}:{} OK — {} bytes",
+                fmt_ip(&GATEWAY_IP), UDP_SELFTEST_PORT, u.rx_len
+            );
+        } else {
+            serial_println!(
+                "[selftest] UDP send to {}:{} — no echo (ok if the backend has none)",
+                fmt_ip(&GATEWAY_IP), UDP_SELFTEST_PORT
+            );
         }
     }
 
@@ -874,37 +952,19 @@ impl E1000 {
         }
     }
 
-    fn link_up(&self) -> bool {
-        self.reg_read(REG_STATUS) & STATUS_LU != 0
-    }
-
-    /// Unmask the receiver-timer interrupt (RXT0) so received packets raise the MSI.
-    fn enable_rx_interrupt(&self) {
-        let _ = self.reg_read(REG_ICR); // clear any stale causes first
-        self.reg_write(REG_IMS, IMS_RXT0);
-    }
-
-    /// Drain all completed RX descriptors, handing each frame to `net::ingress`.
-    /// Recycles descriptors back to hardware by advancing RDT, following the
-    /// standard 8254x head/tail protocol.
+    /// Drain all completed RX descriptors, handing each frame to `net::ingress`. Each frame is copied out under its own
+    /// short hold of [`NET_DEVICE`]; the parsing, the prints and the replies run with that lock free.
     pub fn poll(&mut self) {
+        let mut buf = core::mem::take(&mut self.rx_buf);
+        buf.resize(RX_BUF_SIZE, 0); // first pass only: the buffer comes back below
         loop {
-            let desc = unsafe { read_volatile(self.rx_ring.add(self.rx_cur)) };
-            if desc.status & RX_STATUS_DD == 0 {
-                break; // hardware hasn't filled this slot yet
-            }
-            // `length` is written by the device via DMA; clamp to the buffer size so a
-            // misbehaving NIC can never make us construct an out-of-bounds slice.
-            let len = (desc.length as usize).min(RX_BUF_SIZE);
-            let frame = unsafe {
-                core::slice::from_raw_parts(self.rx_buffers.add(self.rx_cur * RX_BUF_SIZE), len)
-            };
-
-            self.rx_count += 1;
+            let got = NET_DEVICE.lock().as_mut().and_then(|n| n.rx_frame_raw(&mut buf).map(|len| (len, n.rx_count)));
+            let Some((len, count)) = got else { break };
+            let frame = &buf[..len];
             if let Some(eth) = EthernetFrame::new(frame) {
                 serial_println!(
                     "[e1000] RX #{} len={} src={} dst={} type={:?} irqs={}",
-                    self.rx_count,
+                    count,
                     len,
                     fmt_mac(&eth.source_mac()),
                     fmt_mac(&eth.destination_mac()),
@@ -912,7 +972,7 @@ impl E1000 {
                     IRQ_COUNT.load(Ordering::Relaxed)
                 );
             } else {
-                serial_println!("[e1000] RX #{} len={} (runt/unparseable)", self.rx_count, len);
+                serial_println!("[e1000] RX #{} len={} (runt/unparseable)", count, len);
             }
 
             // Learn IP→MAC mappings and capture ICMP echo replies addressed to us before the
@@ -938,6 +998,9 @@ impl E1000 {
                     if let Some(ip) = self.dhcp.leased_ip {
                         if self.arp_state.our_ip() != ip {
                             self.arp_state = ArpStateMachine::new(ip, self.mac);
+                            if let Some(n) = NET_DEVICE.lock().as_mut() {
+                                n.our_ip = ip;
+                            }
                             serial_println!("[dhcp] bound: IP {}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3]);
                         }
                     }
@@ -958,99 +1021,41 @@ impl E1000 {
                 net::ingress(frame, &self.arp_state, &mut tx_scratch)
             };
 
-            // Recycle: clear DD and hand the descriptor back via RDT.
-            let mut d = desc;
-            d.status = 0;
-            unsafe { write_volatile(self.rx_ring.add(self.rx_cur), d) };
-            let old = self.rx_cur;
-            self.rx_cur = (self.rx_cur + 1) % NUM_RX;
-            self.reg_write(REG_RDT, old as u32);
-
-            // Transmit the reply (if any) once the RX descriptor is back in hardware's hands.
             if let Some(n) = reply {
                 self.transmit(&tx_scratch[..n]);
                 serial_println!("[e1000] TX reply len={}", n);
             }
         }
-    }
-
-    fn snapshot(&self) -> NetInfo {
-        NetInfo {
-            mac: self.mac,
-            link_up: self.link_up(),
-            rx_count: self.rx_count,
-            tx_count: self.tx_count,
-            irq_count: IRQ_COUNT.load(Ordering::Relaxed),
-            mmio_base: self.mmio_base,
-            tcp_conns: self.tcp.active_conns(),
-        }
+        self.rx_buf = buf;
     }
 }
 
-// --- SOCK-1: additive raw L2 accessors for the smoltcp `Device` adapter (smolnet.rs) ---
-// x86-only + feature-gated: knob-off / aarch64 builds don't compile any of this, so the driver is
-// byte-identical. These expose the ring at the Ethernet-frame boundary WITHOUT the hand-rolled
-// `observe`/`net::ingress` processing — smoltcp owns the stack when it's driving. Poll-driven only
-// (called from the blocking `smolnet::ping`/`arp`/witness pumps), never from the MSI handler.
+/// The engine is at work (a blocking verb, the self-test, a poll pass): the frames in the ring are its own, so the smoltcp
+/// side leaves them there. It is told "nothing now" and never waits. (Held across the whole verb, as one lock was before.)
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-impl E1000 {
-    /// Pop one completed RX descriptor's raw Ethernet frame into `out` and recycle the descriptor
-    /// back to hardware (clear DD, advance RDT) — the same head/tail protocol `poll()` uses, minus
-    /// the responder dispatch. Returns the copied length, or `None` if the ring is empty.
-    fn rx_frame_raw(&mut self, out: &mut [u8]) -> Option<usize> {
-        let desc = unsafe { read_volatile(self.rx_ring.add(self.rx_cur)) };
-        if desc.status & RX_STATUS_DD == 0 {
-            return None;
-        }
-        let len = (desc.length as usize).min(RX_BUF_SIZE).min(out.len());
-        unsafe {
-            core::ptr::copy_nonoverlapping(
-                self.rx_buffers.add(self.rx_cur * RX_BUF_SIZE),
-                out.as_mut_ptr(),
-                len,
-            );
-        }
-        self.rx_count += 1;
-        let mut d = desc;
-        d.status = 0;
-        unsafe { write_volatile(self.rx_ring.add(self.rx_cur), d) };
-        let old = self.rx_cur;
-        self.rx_cur = (self.rx_cur + 1) % NUM_RX;
-        self.reg_write(REG_RDT, old as u32);
-        Some(len)
-    }
-
-    /// Transmit one raw Ethernet frame (smoltcp already built the full L2 frame). Thin wrapper over
-    /// the existing `transmit` so smolnet shares the TX ring + `tx_count`.
-    fn tx_frame_raw(&mut self, frame: &[u8]) {
-        self.transmit(frame);
-    }
-
-    /// Our current IP (DHCP may have moved it off the static default).
-    fn our_ip_raw(&self) -> [u8; 4] {
-        self.arp_state.our_ip()
-    }
+fn engine_busy() -> bool {
+    ENGINE.try_lock().is_none()
 }
 
 /// SOCK-1: pull one raw L2 frame for the smoltcp Device. Short-locks `NET_DEVICE` (the token-driven
 /// smolnet poll must not hold the lock across a transmit, so each ring op locks independently).
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 pub fn raw_rx(out: &mut [u8]) -> Option<usize> {
-    let r = NET_DEVICE.lock().as_mut().and_then(|n| n.rx_frame_raw(out)); #[cfg(feature = "usbnet")] let r = r.or_else(|| crate::drivers::xhci::usbnet::raw_rx(out)); #[cfg(feature = "wifi10")] let r = r.or_else(|| crate::wifi::data::raw_rx(out)); #[cfg(feature = "wifi")] let r = r.or_else(|| <crate::drivers::mt7925::MtRadio as crate::net_phy::RawNic>::rx_frame_raw(out)); r // MT7925S9 (zenbook-ledger Z46): then the MT7925 link (the firmware's header-translated frames), bound only when its hw_addr answered. WIFIDHCP (B831): then the kept Wi-Fi station (bound only when neither answered hw_addr). USBNET (SO56): with no e1000 the smoltcp Device reads the USB Ethernet link through this same accessor — the guard is dropped at the `;` before the fallback runs
+    let r = if engine_busy() { None } else { NET_DEVICE.lock().as_mut().and_then(|n| n.rx_frame_raw(out)) }; #[cfg(feature = "usbnet")] let r = r.or_else(|| crate::drivers::xhci::usbnet::raw_rx(out)); #[cfg(feature = "wifi10")] let r = r.or_else(|| crate::wifi::data::raw_rx(out)); #[cfg(feature = "wifi")] let r = r.or_else(|| <crate::drivers::mt7925::MtRadio as crate::net_phy::RawNic>::rx_frame_raw(out)); r // MT7925S9 (zenbook-ledger Z46): then the MT7925 link (the firmware's header-translated frames), bound only when its hw_addr answered. WIFIDHCP (B831): then the kept Wi-Fi station (bound only when neither answered hw_addr). USBNET (SO56): with no e1000 the smoltcp Device reads the USB Ethernet link through this same accessor — the guard is dropped at the `;` before the fallback runs
 }
 
 /// SOCK-1: transmit one raw L2 frame from the smoltcp Device. Short-locks `NET_DEVICE`.
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 pub fn raw_tx(frame: &[u8]) {
-    if let Some(n) = NET_DEVICE.lock().as_mut() {
-        n.tx_frame_raw(frame);
-    } else { #[cfg(feature = "wifi10")] if crate::wifi::data::raw_tx(frame) { return; } #[cfg(feature = "wifi")] if crate::drivers::mt7925::bound() { <crate::drivers::mt7925::MtRadio as crate::net_phy::RawNic>::transmit(frame); return; } #[cfg(feature = "usbnet")] crate::drivers::xhci::usbnet::raw_tx(frame); } // MT7925S9 (zenbook-ledger Z46): the MT7925 link takes the frame when the stack was built on it (802.3 TXD on TX ring 0). WIFIDHCP (B831): the kept Wi-Fi station takes the frame when the stack was built on it. USBNET (SO56): no e1000 -> the frame is queued for the xHCI device-service pass; knob-off the else is empty and folds
+    let here = NET_DEVICE.lock().as_mut().map(|n| n.tx_post(frame)); // no room = dropped and counted; `tx_room` was asked first
+    if here == Some(false) { crate::net_phy::tx_drop_full(); }
+    if here.is_none() { #[cfg(feature = "wifi10")] if crate::wifi::data::raw_tx(frame) { return; } #[cfg(feature = "wifi")] if crate::drivers::mt7925::bound() { <crate::drivers::mt7925::MtRadio as crate::net_phy::RawNic>::transmit(frame); return; } #[cfg(feature = "usbnet")] crate::drivers::xhci::usbnet::raw_tx(frame); } // MT7925S9 (zenbook-ledger Z46): the MT7925 link takes the frame when the stack was built on it (802.3 TXD on TX ring 0). WIFIDHCP (B831): the kept Wi-Fi station takes the frame when the stack was built on it. USBNET (SO56): no e1000 -> the frame is queued for the xHCI device-service pass; knob-off the else is empty and folds
 }
 
 /// SOCK-1: `(MAC, current IP, link-up)` for the smolnet interface config / `ifconfig`. `None` if no NIC.
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 pub fn hw_addr() -> Option<([u8; 6], [u8; 4], bool)> {
-    let r = NET_DEVICE.lock().as_ref().map(|n| (n.mac, n.our_ip_raw(), n.link_up())); #[cfg(feature = "usbnet")] let r = r.or_else(crate::drivers::xhci::usbnet::hw_addr); #[cfg(feature = "wifi10")] let r = r.or_else(crate::wifi::data::hw_addr); #[cfg(feature = "wifi")] let r = r.or_else(crate::drivers::mt7925::hw_addr); r // MT7925S9 (zenbook-ledger Z46): the MT7925 link answers after it (S5's MAC, link up once associated). WIFIDHCP (B831): the kept Wi-Fi station answers last (and is then the stack's link). USBNET (SO56): every smolnet verb and fixture keys on this triple, so the link answering here is what puts DHCP, ping, arp, dns and the ring-3 sockets on the dongle with no stack edit
+    let r = NET_DEVICE.lock().as_ref().map(|n| (n.mac, n.our_ip, n.link_up())); #[cfg(feature = "usbnet")] let r = r.or_else(crate::drivers::xhci::usbnet::hw_addr); #[cfg(feature = "wifi10")] let r = r.or_else(crate::wifi::data::hw_addr); #[cfg(feature = "wifi")] let r = r.or_else(crate::drivers::mt7925::hw_addr); r // MT7925S9 (zenbook-ledger Z46): the MT7925 link answers after it (S5's MAC, link up once associated). WIFIDHCP (B831): the kept Wi-Fi station answers last (and is then the stack's link). USBNET (SO56): every smolnet verb and fixture keys on this triple, so the link answering here is what puts DHCP, ping, arp, dns and the ring-3 sockets on the dongle with no stack edit
 }
 
 /// Read-only snapshot of the NIC state for the shell.
@@ -1066,8 +1071,29 @@ pub struct NetInfo {
     pub tcp_conns: usize,
 }
 
-/// The one registered network device (populated by [`init`]).
-pub static NET_DEVICE: Mutex<Option<E1000>> = Mutex::new(None);
+/// The one registered network device (populated by [`init`]). NETDEVLOCK (SR10339): taken by the preemptible `usb-pump` task
+/// AND by ring-3 socket calls, which run with interrupts masked. It was a plain lock held across whole polls, transmits and
+/// shell verbs: `usb-pump` was switched out inside a hold, a receive on the same core spun for it masked, and the core was
+/// dead. Now every hold is masked and one descriptor long.
+pub static NET_DEVICE: MaskedMutex<Option<Rings>> = MaskedMutex::new(None);
+
+/// The protocol engine's lock. Its holds are long (a `ping`, a connect), so NOBODY SPINS FOR IT: `service_net` and the
+/// smoltcp side try it, the shell verbs sleep for it ([`engine`]).
+static ENGINE: Mutex<Option<E1000>> = Mutex::new(None);
+
+/// The engine for a blocking verb: tried, one tick of sleep between two tries.
+fn engine() -> MutexGuard<'static, Option<E1000>> {
+    loop {
+        if let Some(g) = ENGINE.try_lock() {
+            return g;
+        }
+        crate::arch::sched::sleep_ticks(1);
+        core::hint::spin_loop(); // off a task the sleep returns at once
+    }
+}
+
+/// The echo listener's connections at the last `service_net` pass (`info` never asks the engine).
+static TCP_CONNS: AtomicUsize = AtomicUsize::new(0);
 
 /// MMIO base of the NIC, published for the lock-free MSI handler (which must not take the
 /// NET_DEVICE lock). Set during [`init`]; 0 means no NIC / interrupts not wired.
@@ -1096,9 +1122,10 @@ pub fn init(bus: u8, slot: u8, func: u8) {
     let bar = PciScanner::get_bar_address(bus, slot, func);
     serial_println!("[e1000] BAR0 = {:#x}; enabling bus master + bringing up RX/TX", bar);
 
-    let mut nic = E1000 {
+    let mut dev = Rings {
         mmio_base: bar as usize,
         mac: [0; 6],
+        our_ip: OUR_IP,
         rx_ring: core::ptr::null_mut(),
         rx_buffers: core::ptr::null_mut(),
         rx_cur: 0,
@@ -1107,8 +1134,13 @@ pub fn init(bus: u8, slot: u8, func: u8) {
         tx_buffers: core::ptr::null_mut(),
         tx_cur: 0,
         tx_count: 0,
-        arp_state: ArpStateMachine::new(OUR_IP, [0; 6]),
-        dhcp: net::dhcp::DhcpClient::new([0; 6], DHCP_XID),
+    };
+    dev.reset_and_init();
+    let mut nic = E1000 {
+        mac: dev.mac,
+        rx_buf: alloc::vec::Vec::new(),
+        arp_state: ArpStateMachine::new(OUR_IP, dev.mac),
+        dhcp: net::dhcp::DhcpClient::new(dev.mac, DHCP_XID),
         tcp: net::tcp::TcpListener::new(TCP_ECHO_PORT),
         tcp_client: None,
         tcp_local_port: TCP_LOCAL_PORT_BASE,
@@ -1123,15 +1155,11 @@ pub fn init(bus: u8, slot: u8, func: u8) {
         selftest_arp_tries: 0,
         selftest_ping_tries: 0,
     };
-    nic.reset_and_init();
-    // Re-arm the ARP state machine + DHCP client now that the MAC is known.
-    nic.arp_state = ArpStateMachine::new(OUR_IP, nic.mac);
-    nic.dhcp = net::dhcp::DhcpClient::new(nic.mac, DHCP_XID);
 
     serial_println!(
         "[e1000] up: MAC={} link={} ip={}.{}.{}.{} (RX {} / TX {} desc, promiscuous)",
         fmt_mac(&nic.mac),
-        if nic.link_up() { "UP" } else { "DOWN" },
+        if dev.link_up() { "UP" } else { "DOWN" },
         OUR_IP[0], OUR_IP[1], OUR_IP[2], OUR_IP[3],
         NUM_RX, NUM_TX
     );
@@ -1141,6 +1169,11 @@ pub fn init(bus: u8, slot: u8, func: u8) {
     // and provoking inbound RX. It runs a bounded number of attempts, then disarms — see
     // `selftest_tick`. (Supersedes the old one-shot gateway ARP probe.)
     nic.selftest_armed = true;
+
+    // Publish the MMIO base so the lock-free MSI handler can read/clear ICR. Interrupts
+    // themselves are wired by `enable_interrupts`, called from the arch-specific PCI init.
+    MMIO_BASE.store(dev.mmio_base, Ordering::Release);
+    *NET_DEVICE.lock() = Some(dev); // the engine transmits through it, the DISCOVER below first
 
     // Kick off DHCP (best effort): broadcast a DISCOVER now; the OFFER/ACK are handled in
     // poll(), which applies the lease. If no server answers (socket / vmnet-host modes), we
@@ -1153,10 +1186,7 @@ pub fn init(bus: u8, slot: u8, func: u8) {
         }
     }
 
-    // Publish the MMIO base so the lock-free MSI handler can read/clear ICR. Interrupts
-    // themselves are wired by `enable_interrupts`, called from the arch-specific PCI init.
-    MMIO_BASE.store(nic.mmio_base, Ordering::Release);
-    *NET_DEVICE.lock() = Some(nic);
+    *ENGINE.lock() = Some(nic);
 }
 
 /// Wire the NIC's RX interrupt: enable MSI (delivering `vector` to `msg_addr` — the interrupt
@@ -1182,38 +1212,31 @@ pub fn enable_interrupts(bus: u8, slot: u8, func: u8, msg_addr: u32, vector: u32
 /// then service TCP retransmission timers. No-op if no NIC is present (e.g. on aarch64 / when
 /// no e1000 was found).
 pub fn service_net() {
-    if let Some(nic) = NET_DEVICE.lock().as_mut() {
-        nic.poll();
-        nic.selftest_tick();
-        nic.tcp_tick();
-    }
+    // Somebody waits for a reply through smoltcp, which reads the same receive ring: the engine leaves the frames to it, or it
+    // would take the reply and drop it.
+    #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+    let mine = !crate::smolnet::waiting();
+    #[cfg(not(all(feature = "smolnet", target_arch = "x86_64")))]
+    let mine = true;
+    if let Some(mut g) = ENGINE.try_lock() {
+        if let Some(nic) = g.as_mut() {
+            if mine {
+                nic.poll();
+            }
+            nic.selftest_tick();
+            nic.tcp_tick();
+            TCP_CONNS.store(nic.tcp.active_conns(), Ordering::Relaxed);
+        }
+    } // held elsewhere (a shell verb is waiting for its reply): that verb polls, this pass does not
     if !crate::boot::services_gate("net") {
         return; // INSTALLBARE (R86): no smoltcp witness, dhcp or idle poll under the setter / the login screen (flight 22: 39 `[net]` lines, 2 s masked recvfroms)
     }
-    // SOCK-1 (knob-on): the smoltcp boot connectivity witness. Runs AFTER the NET_DEVICE guard
-    // above is dropped — its blocking ICMP pump short-locks NET_DEVICE per ring op, so holding the
-    // lock here would deadlock (crate::sync::Mutex is not reentrant). One-shot; no-op knob-off / no NIC.
     #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-    if nic_present() && ladder_armed() { crate::smolnet::witness_tick(); } // INPUTSTALL2 M3 (B388): inline only on the e1000; with no e1000 the ladder runs on `net-tick` ([`witness_ladder`]), never inside the usb-pump loop
-    // SOCK-2 (knob-on): the smoltcp persistent-socket UDP round-trip witness. Same one-shot,
-    // post-guard discipline as SOCK-1's — its pump short-locks NET_DEVICE per ring op.
-    #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-    if nic_present() && ladder_armed() { crate::smolnet::witness_tick2(); } // INPUTSTALL2 M3 (B388): inline only on the e1000; with no e1000 the ladder runs on `net-tick` ([`witness_ladder`]), never inside the usb-pump loop
-    // SOCK-3 (knob-on): the smoltcp persistent-socket TCP round-trip witness. Same one-shot,
-    // post-guard discipline — its connect/recv pumps short-lock NET_DEVICE per ring op.
-    #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-    if nic_present() && ladder_armed() { crate::smolnet::witness_tick3(); } // INPUTSTALL2 M3 (B388): inline only on the e1000; with no e1000 the ladder runs on `net-tick` ([`witness_ladder`]), never inside the usb-pump loop
-    // SOCK-6 (knob-on): the smoltcp TCP SERVER witness — STATEFUL (arms a listener, then polls accept
-    // across passes). Awaits an inbound connect from scripts/net-inject.py under UNAOS_NET=socket;
-    // hermetic slirp never connects in, so it prints an honest PENDING note and keeps listening cheaply.
-    #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-    if nic_present() && ladder_armed() { crate::smolnet::witness_tick6(); } #[cfg(all(feature = "smolnet", target_arch = "x86_64"))] crate::smolnet::service_poll(); // NETCLOCK (B335): the stack's idle service — one poll when smoltcp's `poll_delay` ran out or a frame waits, never per pass; LINE-NEUTRAL same-line append
-    // SOCK-8 (knob-on): the smoltcp DNS client — one-shot, resolves `pool.ntp.org` via the DHCP-provided
-    // DNS server (gateway fallback). Runs before the SNTP witness (which reuses the resolver). Same
-    // post-guard discipline (its UDP pump short-locks NET_DEVICE per ring op). Under slirp the resolve may
-    // succeed (10.0.2.3 forwards to the host); otherwise it prints the honest `no answer` note.
-    #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-    if nic_present() && ladder_armed() { crate::smolnet::witness_tick_dns(); } // INPUTSTALL2 M3 (B388): inline only on the e1000; with no e1000 the ladder runs on `net-tick` ([`witness_ladder`]), never inside the usb-pump loop
+    crate::smolnet::service_poll(); // NETCLOCK (B335): the stack's idle service — one poll when smoltcp's `poll_delay` ran out or a frame waits, never per pass
+    // LADDERPUMP (NETDEVLOCK SR10339): NOTHING here may wait for a reply. This pass is the `usb-pump` loop, which also feeds the
+    // sound output and reads the keys: a DNS question nobody answered held it 2 s, and a clip that had just opened was called
+    // stalled with no frame played (`PLAYCODEC` Opus, `[lag] stall … pump=net pump_ms=2022.4`). The SOCK rungs and the link
+    // self-test's connections run on the `net-tick` task ([`witness_ladder`]), whatever the link is.
     // SNTPDRV M3: the SNTP hang-off is RETIRED from this driver tick — a NIC driver only moves frames.
     // The client is driven by `crate::net_tick::service_tick()` from the scheduler's 5 s periodic hook
     // (main.rs, beside `emit_load_witness`), so changing the NIC (e1000 / USB Ethernet) cannot lose the clock.
@@ -1237,13 +1260,13 @@ pub struct PingOutcome {
 /// Blocking ICMP ping from the shell: resolve `ip` then send `count` echo requests,
 /// returning a summary. `None` if no NIC is present.
 pub fn ping(ip: [u8; 4], count: u16) -> Option<PingOutcome> {
-    NET_DEVICE.lock().as_mut().map(|nic| nic.ping(ip, count))
+    engine().as_mut().map(|nic| nic.ping(ip, count))
 }
 
 /// Blocking ARP resolve from the shell. Returns the peer MAC, or `None` if unresolved /
 /// no NIC is present.
 pub fn arp_resolve(ip: [u8; 4]) -> Option<[u8; 6]> {
-    NET_DEVICE.lock().as_mut().and_then(|nic| nic.resolve(ip))
+    engine().as_mut().and_then(|nic| nic.resolve(ip))
 }
 
 /// Outcome of a blocking [`connect`] (rendered by the `connect` shell command).
@@ -1262,14 +1285,14 @@ pub struct ConnectOutcome {
 /// Blocking outbound TCP connect from the shell: resolve `ip`, open to `port`, send `payload`
 /// (empty = connect then immediately close), read the response, and close. `None` if no NIC.
 pub fn connect(ip: [u8; 4], port: u16, payload: &[u8]) -> Option<ConnectOutcome> {
-    NET_DEVICE.lock().as_mut().map(|nic| nic.connect(ip, port, payload))
+    engine().as_mut().map(|nic| nic.connect(ip, port, payload))
 }
 
 /// Blocking streaming fetch from the shell (e.g. an HTTP GET): connect, send `payload` as the
 /// request, then read the whole response until the peer closes. Returns the outcome plus the
 /// captured response bytes (bounded by `CLIENT_RX_CAP`). `None` if no NIC is present.
 pub fn fetch(ip: [u8; 4], port: u16, payload: &[u8]) -> Option<(ConnectOutcome, alloc::vec::Vec<u8>)> {
-    NET_DEVICE.lock().as_mut().map(|nic| nic.fetch(ip, port, payload))
+    engine().as_mut().map(|nic| nic.fetch(ip, port, payload))
 }
 
 /// Outcome of a blocking [`udp_send`] (rendered by the `nc -u` shell command).
@@ -1288,12 +1311,20 @@ pub struct UdpOutcome {
 /// Blocking outbound UDP send from the shell: resolve `ip`, send one datagram to `port`, and
 /// briefly await a reply. `None` if no NIC is present.
 pub fn udp_send(ip: [u8; 4], port: u16, payload: &[u8]) -> Option<UdpOutcome> {
-    NET_DEVICE.lock().as_mut().map(|nic| nic.udp_send(ip, port, payload))
+    engine().as_mut().map(|nic| nic.udp_send(ip, port, payload))
 }
 
 /// Snapshot of the current NIC state, if any (used by the `ifconfig` shell command).
 pub fn info() -> Option<NetInfo> {
-    NET_DEVICE.lock().as_ref().map(|n| n.snapshot())
+    NET_DEVICE.lock().as_ref().map(|n| NetInfo {
+        mac: n.mac,
+        link_up: n.link_up(),
+        rx_count: n.rx_count,
+        tx_count: n.tx_count,
+        irq_count: IRQ_COUNT.load(Ordering::Relaxed),
+        mmio_base: n.mmio_base,
+        tcp_conns: TCP_CONNS.load(Ordering::Relaxed),
+    })
 }
 
 /// Format a MAC address as `xx:xx:xx:xx:xx:xx`.
@@ -1320,24 +1351,35 @@ pub fn nic_present() -> bool {
 /// nothing is consumed (the smolnet poll gate asks this before deciding to poll). `false` with no e1000.
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 pub fn rx_ready() -> bool {
-    NET_DEVICE
-        .lock()
-        .as_ref()
-        .map(|n| unsafe { read_volatile(n.rx_ring.add(n.rx_cur)) }.status & RX_STATUS_DD != 0)
-        .unwrap_or(false)
+    !engine_busy() && NET_DEVICE.lock().as_ref().is_some_and(|n| n.rx_waiting())
+}
+
+/// NETDEVLOCK (SR10339): room for one more frame on the TX ring now; `None` with no e1000. The post no longer waits for the
+/// frame to leave, so a full ring is answered as back-pressure and smoltcp keeps the packet for a later poll.
+#[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
+pub fn tx_room() -> Option<bool> {
+    NET_DEVICE.lock().as_ref().map(|n| n.tx_room())
 }
 
 /// INPUTSTALL2 M3 (rmbp-ledger B388): the smoltcp boot ladder (SOCK-1/2/3/6, SOCK-8) for a boot with NO e1000
-/// (the metal: the USB dongle), driven from the `net-tick` task instead of `service_net`. Flight 24 card 3:
+/// (the metal: the USB dongle), driven from the `net-tick` task instead of `service_net`; since LADDERPUMP on every link. Flight 24 card 3:
 /// the ladder's `pump_until` spins (`SOCK-2` 12:38:52 … `SOCK-3 … REFUSED` 12:39:08) ran inside the
-/// `usb-pump` loop and held its HID step for 16 s after login (`hid_gap_ms=16016`). The e1000 keeps the inline
-/// order (its hand-rolled `poll()` in this function must not race the ladder's pumps). Each rung is its own
+/// `usb-pump` loop and held its HID step for 16 s after login (`hid_gap_ms=16016`). On an e1000
+/// the engine's `poll()` leaves the ring alone while a pump waits (`smolnet::waiting`). Each rung is its own
 /// one-shot latch, so the call is idempotent per tick. R80: the ladder is a test and belongs in `tests`; this
 /// only takes it off the input path.
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 pub fn witness_ladder() {
     static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-    if nic_present() || !ladder_armed() || !crate::boot::services_gate("net") {
+    if !crate::boot::services_gate("net") {
+        return;
+    }
+    if PROBES_DUE.swap(false, Ordering::AcqRel) {
+        if let Some(nic) = engine().as_mut() {
+            nic.selftest_probes();
+        }
+    }
+    if !ladder_armed() {
         return;
     }
     if !SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
@@ -1347,12 +1389,19 @@ pub fn witness_ladder() {
     crate::smolnet::witness_tick2();
     crate::smolnet::witness_tick3();
     crate::smolnet::witness_tick6();
+    // SOCK-6 waits for a peer to call: on an e1000 it listens for one second of each pass, or the call would rarely meet it.
+    let end = crate::clock::stack_ms() + 1_000;
+    while nic_present() && crate::smolnet::witness6_open() && crate::clock::stack_ms() < end {
+        crate::smolnet::witness_tick6();
+    }
     crate::smolnet::witness_tick_dns();
 }
 
+/// The gateway answered the boot link self-test: its connections are due on `net-tick`.
+static PROBES_DUE: AtomicBool = AtomicBool::new(false);
+
 /// INPUTSTALL2 M4 (rmbp-ledger B388, R80 — the seat's ruling): the SOCK ladder is a TEST, so it never runs at
-/// boot. `tests sock` arms it; the next net pass then runs it on the path the NIC dictates (e1000: inline in
-/// [`service_net`], its order unchanged; no e1000: the `net-tick` task via [`witness_ladder`]). Each rung keeps
+/// boot. `tests sock` arms it; the next net pass then runs it on the `net-tick` task ([`witness_ladder`]). Each rung keeps
 /// its own one-shot latch. The lease (`SOCK-5`) is the stack's service, not a rung, and is untouched.
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 static LADDER_ARMED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
@@ -1368,7 +1417,6 @@ pub fn ladder_armed() -> bool {
 pub fn sock_selftest() {
     LADDER_ARMED.store(true, core::sync::atomic::Ordering::Release);
     serial_println!(
-        "[tests] sock armed path={} (INPUTSTALL2/R80: the SOCK ladder runs only when typed; its lines follow on the next net pass)",
-        if nic_present() { "e1000-inline" } else { "net-tick" }
+        "[tests] sock armed path=net-tick (INPUTSTALL2/R80: the SOCK ladder runs only when typed; its lines follow within a minute)"
     );
 }

@@ -397,7 +397,7 @@ fn probe_and_init() -> Option<VirtioNet> {
 
 /// The one registered virtio-net device (populated by [`vnet_bringup`]). Mirrors NET-4's `NET4_DEVICE`
 /// / the x86 e1000 `NET_DEVICE` registry; the smoltcp Device adapter reaches the rings through it.
-pub static VNET_DEVICE: crate::sync::Mutex<Option<VirtioNet>> = crate::sync::Mutex::new(None);
+pub static VNET_DEVICE: crate::drivers::masklock::MaskedMutex<Option<VirtioNet>> = crate::drivers::masklock::MaskedMutex::new(None); // NETDEVLOCK (LEDGER SR10339): ring-3 calls take it with interrupts masked; every hold is one descriptor
 
 // ── Static fallback addressing: the slirp subnet (guest is 10.0.2.15; gateway/ping target 10.0.2.2).
 //    Used only if DHCP fails to lease within the timeout — slirp's DHCP server hands out these exact
@@ -626,6 +626,7 @@ static NET6_OPS: crate::net_phy::net6::NicOps = crate::net_phy::net6::NicOps {
     mac: net6_mac,
     link_up: net6_link_up,
     rx_ready: net6_rx_ready,
+    tx_ready: || true, // each post waits for its own completion
     // SUBSYSTEM-named, never board-named (R16): this string reaches shared witness lines.
     name: "virtio-net",
 };

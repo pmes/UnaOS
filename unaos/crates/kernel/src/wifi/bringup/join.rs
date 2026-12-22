@@ -301,6 +301,9 @@ struct Station {
 
 /// THE station. Lock order: smolnet's `STACK` -> `STATION` (smoltcp's poll calls the accessor triple); nothing
 /// takes `STATION` then `STACK`. No sleep is taken under it (`rx::drain`, `tx::fire_frame`'s status spin).
+/// NETDEVLOCK (LEDGER SR10339): the stack's accessors run in ring-3 calls with interrupts masked, and a hold here (a drain, a
+/// re-join step) is preemptible and too long to mask, so NONE of them waits for the lock: each tries it, and a busy station
+/// has no frame, no room, and the MAC it last had.
 static STATION: crate::sync::Mutex<Option<Station>> = crate::sync::Mutex::new(None);
 
 /// From `wifi10()` after its end line, when `link` returned the Link (S10a LINKED): the engines stay armed and
@@ -332,7 +335,11 @@ pub(super) fn keep(bar0: u64, prep: tx::Prep, rxr: rx::Rx, mut seen: rx::Seen, c
 /// on (STATIONTX B843: the status is reaped on a later pass). `true` = posted. No room = refused BEFORE the Link numbers
 /// the frame, so the ring never carries a gap.
 pub(in crate::wifi) fn station_tx(eth: &[u8]) -> bool {
-    let mut g = STATION.lock();
+    let Some(mut g) = STATION.try_lock() else {
+        #[cfg(feature = "smolnet")]
+        crate::net_phy::tx_drop_busy(); // the frame is dropped; `station_tx_room` was asked first
+        return false;
+    };
     let Some(st) = g.as_mut() else { return false };
     if st.lost.is_some() {
         return false;
@@ -341,6 +348,8 @@ pub(in crate::wifi) fn station_tx(eth: &[u8]) -> bool {
     tx::reap(st.bar0, &mut st.q, now);
     if !st.q.room() {
         st.q.full += 1;
+        #[cfg(feature = "smolnet")]
+        crate::net_phy::tx_drop_full();
         return false;
     }
     match st.link.send(eth) {
@@ -363,7 +372,7 @@ pub(in crate::wifi) fn station_tx_room() -> bool {
 
 /// `data::raw_rx`: the next kept data frame to us as Ethernet; the station is serviced once when none is kept.
 pub(in crate::wifi) fn station_rx(out: &mut [u8]) -> Option<usize> {
-    let mut g = STATION.lock();
+    let mut g = STATION.try_lock()?;
     let st = g.as_mut()?;
     if st.lost.is_some() {
         return None;
@@ -390,7 +399,16 @@ pub(in crate::wifi) fn station_pending() -> bool {
 
 /// `data::hw_addr` / `data::kept`: the station MAC and whether its link is up (not lost), while a station is kept.
 pub(in crate::wifi) fn station_mac() -> Option<(Mac, bool)> {
-    STATION.lock().as_ref().map(|st| (st.link.mac(), st.lost.is_none()))
+    use core::sync::atomic::{AtomicU64, Ordering};
+    /// The last answer, for a caller that finds the lock held: MAC in bits 0..48, bit 48 = up, bit 49 = a station is kept.
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let Some(g) = STATION.try_lock() else {
+        let v = LAST.load(Ordering::Acquire).to_le_bytes();
+        return (v[6] & 2 != 0).then_some(([v[0], v[1], v[2], v[3], v[4], v[5]], v[6] & 1 != 0));
+    };
+    let now = g.as_ref().map(|st| (st.link.mac(), st.lost.is_none()));
+    LAST.store(now.map_or(0, |(m, up)| u64::from_le_bytes([m[0], m[1], m[2], m[3], m[4], m[5], 2 | up as u8, 0])), Ordering::Release);
+    now
 }
 
 // ── STATIONWATCH / STATIONTX (rmbp-ledger B843): the station serviced on its own drains, dropped on a loss, re-joined ──
@@ -504,8 +522,8 @@ fn rate_step(st: &mut Station, now: u64) {
 
 /// The re-join's state (PURE, `data::Rejoin`: LOST_AT, LOST_WHY, the attempt count and the backoff). Lock order: smolnet's
 /// `STACK` -> `STATION` -> `REJOIN` (`lose` takes it under `STATION`); never held while taking `STATION` or `STACK`, never
-/// across a sleep.
-static REJOIN: crate::sync::Mutex<super::super::data::Rejoin> = crate::sync::Mutex::new(super::super::data::Rejoin::new());
+/// across a sleep. NETDEVLOCK (LEDGER SR10339): held masked, a few stores: `lose` comes here from a system call's poll too.
+static REJOIN: crate::drivers::masklock::MaskedMutex<super::super::data::Rejoin> = crate::drivers::masklock::MaskedMutex::new(super::super::data::Rejoin::new());
 /// The station task has been started (once per boot, by the first `keep`).
 static SPAWNED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// The station task's check cadence.

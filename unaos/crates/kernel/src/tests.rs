@@ -370,7 +370,7 @@ fn ensure_shellux() {
     #[cfg(all(feature = "witness", target_arch = "x86_64"))]
     {
         static DONE: AtomicBool = AtomicBool::new(false);
-        if !DONE.swap(true, Ordering::AcqRel) { register("masklock", crate::drivers::masklock::wit::selftest); #[cfg(all(feature = "unafs", feature = "tests-at-boot"))] register("writeheal", crate::fs::unafs::writeheal::selftest); register("shellux", crate::shellux::selftest); register("shortcuts", crate::video::shortcuts::selftest); register("scrollback", crate::console::scrollback_selftest); register("termcolor", crate::termcolor::selftest); }
+        if !DONE.swap(true, Ordering::AcqRel) { register("masklock", crate::drivers::masklock::wit::selftest); #[cfg(feature = "smolnet")] register("netlock", crate::smolnet::wit::selftest); #[cfg(all(feature = "unafs", feature = "tests-at-boot"))] register("writeheal", crate::fs::unafs::writeheal::selftest); register("shellux", crate::shellux::selftest); register("shortcuts", crate::video::shortcuts::selftest); register("scrollback", crate::console::scrollback_selftest); register("termcolor", crate::termcolor::selftest); }
     }
     // SETTINGS (R75): the settings fixture (open, idle=5, save, re-read, compare) beside it.
     #[cfg(all(feature = "witness", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
@@ -3448,12 +3448,12 @@ fn lock2_unlocked(l: (crate::video::wm::WinId, bool)) -> (bool, Option<u64>) {
 // AUDIOMIX (rmbp-ledger B731) — TAIL-APPENDED. `tests audiomix`: the mixer (`audio/mixer.rs`) mixes a 440 and a 660 Hz
 // source for 1 s into the sink's period stream (an offline `Mix`, the speaker untouched), read back FFT-free: zero
 // crossings and peaks show both tones, a half gain and master level 8 halve the peak, mute is silence.
-// `:: AUDIOMIX: sources=2 mixed=ok underruns=0 mute=ok -> PASS|FAIL ::`; a kernel with no audio path says SKIP.
+// `:: AUDIOMIX: sources=2 mixed=ok underruns=0 mute=ok retry=ok -> PASS|FAIL ::`; a kernel with no audio path says SKIP.
 fn audiomix_selftest() {
     #[cfg(any(feature = "uvc", feature = "hda-tone"))]
     crate::audio::mixer::selftest();
     #[cfg(not(any(feature = "uvc", feature = "hda-tone")))]
-    serial_println!(":: AUDIOMIX: sources=0 mixed=- underruns=0 mute=- -> SKIP reason=no-audio-path ::");
+    serial_println!(":: AUDIOMIX: sources=0 mixed=- underruns=0 mute=- retry=- -> SKIP reason=no-audio-path ::");
 }
 
 // STAGEWINDOW (rmbp-ledger B733, BP-boot-17, BP-bar-8) — TAIL-APPENDED, the body of `tests kelfstage`'s cut leg. THE
@@ -5714,7 +5714,7 @@ fn sinkall_selftest() {
     let bt = if bt_live != "absent" {
         bt_live
     } else {
-        let (open, after, _, _, ok) = mixer::bt_synthetic(&play::alert_fixture_pcm());
+        let (open, after, _, _, ok) = mixer::bt_synthetic(&play::alert_pcm());
         if open == 1 && after == 0 && ok { "synthetic" } else { "FAIL" }
     };
     let live = if hda == "ok" { Some(("hda", 0usize)) } else if usb == "ok" { Some(("usb", 1usize)) } else { None };
@@ -5752,7 +5752,7 @@ fn sinkall_alert(sink: &str, k: usize) -> &'static str {
     let one = asked && play::pump_until(1_000, || mixer::sources() == 1);
     let zero = one && play::pump_until(4_000, || mixer::sources() == 0 && !play::alert_sounding());
     let frames = mixer::delivered()[k].wrapping_sub(d0);
-    let alert = (play::alert_fixture_pcm().len() / 2) as u64; // mono 16-bit, 48 kHz
+    let alert = (play::alert_pcm().len() / 2) as u64; // mono 16-bit, 48 kHz
     let want = if k == 2 { alert * 44_100 / 48_000 } else { alert };
     let ok = n0 == 0 && one && zero && frames + 2 >= want;
     serial_println!("[sinkall] leg source=alert sink={} sources={}->{}->{} frames={} want={} -> {}", sink, n0, one as u8, if zero { 0 } else { 1 }, frames, want, if ok { "ok" } else { "FAIL" });

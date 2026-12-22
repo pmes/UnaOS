@@ -28,9 +28,9 @@
 //    and drops it. smoltcp's neighbor cache re-ARPs per op (that IS the "ARP-triggering poll").
 //  * The `Device` reaches the NIC via the additive `e1000::raw_rx`/`raw_tx` accessors, each of which
 //    briefly locks `NET_DEVICE`. Tokens never hold that lock across another lock (no reentrancy).
-//  * Poll-driven ONLY. Never invoked from the MSI handler. Single-CPU main-loop / shell discipline:
-//    while a blocking op runs, `service_net()`'s hand-rolled `poll()` is not running (same CPU), so
-//    the two RX drains never race. (Residual: a non-ICMP/ARP frame arriving inside a smolnet pump
+//  * Poll-driven ONLY. Never invoked from the MSI handler. While a blocking op waits (`waiting`),
+//    `service_net()`'s hand-rolled `poll()` leaves the RX ring to it, so the two drains do not
+//    race. (Residual: a non-ICMP/ARP frame arriving inside a smolnet pump
 //    window is dropped by smoltcp rather than served by the hand-rolled listeners — bounded, and no
 //    worse than the hand-rolled `ping`'s own pump monopolising the CPU.)
 //  * ARP MAC surfacing: smoltcp hides the resolved neighbor MAC, so the Device snoops inbound ARP
@@ -90,7 +90,7 @@ impl RawNic for E1000Nic {
         if !e1000::nic_present() {
             return crate::drivers::xhci::usbnet::tx_room(); // NETCLOCK M3: the dongle's room (the Wi-Fi station's fold moved to this fn's first line, STATIONTXGATE B855; LINE-NEUTRAL)
         }
-        true
+        e1000::tx_room().unwrap_or(true) // NETDEVLOCK (SR10339): the e1000 posts and does not wait, so its ring can be full
     }
 }
 
@@ -195,6 +195,7 @@ fn pump(mac: [u8; 6], our_ip: [u8; 4], target: [u8; 4], count: u16, stop_on_arp:
     // NETCLOCK M2: real clock, polled when this interface's `poll_delay` runs out or a frame waits; capped by the wall.
     let deadline = now_ms() + (PING_BASE_MS + PING_PER_MS * count as i64).min(PING_MAX_MS);
     let mut next_poll: i64 = 0;
+    wait_from(deadline);
 
     loop {
         let now = now_ms();
@@ -243,6 +244,7 @@ fn pump(mac: [u8; 6], our_ip: [u8; 4], target: [u8; 4], count: u16, stop_on_arp:
         }
     }
 
+    wait_over(deadline);
     PumpResult { mac: dev.obs.snoop, sent, received }
 }
 
@@ -274,27 +276,28 @@ pub fn arp_resolve(ip: [u8; 4]) -> Option<[u8; 6]> {
 pub fn info_line() -> alloc::string::String {
     match e1000::hw_addr() {
         Some((_mac, ip, up)) => alloc::format!(
-            "smolnet: iface {}/24  gw {}  medium=ethernet  link {}  (smoltcp 0.13.1)",
+            "smolnet: iface {}/24  gw {}  medium=ethernet  link {}  (smoltcp 0.13.1)  tx dropped: busy {} full {}",
             e1000::fmt_ip(&ip),
             e1000::fmt_ip(&GATEWAY_IP),
-            if up { "UP" } else { "DOWN" }
+            if up { "UP" } else { "DOWN" },
+            crate::net_phy::tx_drops().0,
+            crate::net_phy::tx_drops().1
         ),
         None => alloc::string::String::from("smolnet: no interface (no NIC)"),
     }
 }
 
-// --- the boot connectivity witness (M2), driven one-shot from service_net knob-on ---
+// --- the boot connectivity witness (M2), driven one-shot from `net-tick` after `tests sock` ---
 
 /// True once the witness has run (one-shot).
 static WITNESS_DONE: AtomicBool = AtomicBool::new(false);
-/// service_net call counter — lets the link/NIC settle before the witness fires.
+/// `net-tick` passes (5 s each) since `tests sock`: one rung a pass, once the link settled.
 static WITNESS_TICKS: AtomicU32 = AtomicU32::new(0);
-/// service_net calls to skip before arming the witness (the boot self-test + link bring-up warm up).
-const WITNESS_WARMUP: u32 = 16;
+/// Passes to skip before the witness.
+const WITNESS_WARMUP: u32 = 2;
 
 /// One-shot smoltcp connectivity witness: knob-on, ping the gateway ×4 through the mature stack and
-/// emit the UNCOUNTED witness line. Called from `e1000::service_net()` each main-loop pass, AFTER
-/// the NET_DEVICE guard is dropped (the ping pump re-locks it per ring op). No-op once done / no NIC.
+/// emit the UNCOUNTED witness line. Called from `e1000::witness_ladder` on `net-tick`. No-op once done / no NIC.
 pub fn witness_tick() {
     if WITNESS_DONE.load(Ordering::Relaxed) {
         return;
@@ -477,7 +480,64 @@ struct SmolStack {
     dhcp: Option<SocketHandle>,
 }
 
-static STACK: SpinMutex<Option<SmolStack>> = SpinMutex::new(None);
+static STACK: StackLock = StackLock(SpinMutex::new(None));
+
+/// NETDEVLOCK (LEDGER SR10339): `STACK`'s lock. A hold is one poll of the interface: too long to mask. Its holders are
+/// preemptible kernel tasks as well as ring-3 calls (interrupts masked), so a waiter must never spin: it would keep a
+/// same-core holder from running. The rule sits in the type: `lock` tries, and SLEEPS one tick between two tries, with the
+/// caller's interrupt state given back afterwards. Three duties for callers: never sleep while holding it (a sleeper can be
+/// retired, and the lock with it); never call `lock` where sleeping is not allowed — the one such place, a program's
+/// teardown, leaves its row in [`ROWS_GONE`] instead; and hold no half-made state across `lock` that only the caller can
+/// undo, because a task killed in that sleep never returns.
+struct StackLock(SpinMutex<Option<SmolStack>>);
+
+impl StackLock {
+    fn lock(&self) -> crate::sync::MutexGuard<'_, Option<SmolStack>> {
+        loop {
+            if let Some(g) = self.try_lock() {
+                return g;
+            }
+            rest();
+        }
+    }
+
+    /// Every way in first frees the sockets of the rows that ended, and the kernel-owned ones of reaped tasks, so no caller ever sees a dead owner's socket.
+    fn try_lock(&self) -> Option<crate::sync::MutexGuard<'_, Option<SmolStack>>> {
+        let mut g = self.0.try_lock()?;
+        if ROWS_GONE.iter().any(|w| w.load(Ordering::Acquire) != 0) {
+            for (i, w) in ROWS_GONE.iter().enumerate() {
+                let mut bits = w.swap(0, Ordering::AcqRel);
+                while bits != 0 {
+                    if let Some(stack) = g.as_mut() {
+                        free_row(stack, i * 32 + bits.trailing_zeros() as usize);
+                    }
+                    bits &= bits - 1;
+                }
+            }
+        }
+        for sid in 0..NSOCK {
+            if KERNEL_TID[sid].load(Ordering::Acquire) == DEAD {
+                if let Some(stack) = g.as_mut() {
+                    close_in(stack, sid); // READSIDE13: opened by a kernel exchange whose task was reaped
+                }
+            }
+        }
+        Some(g)
+    }
+}
+
+/// Handle rows whose program ended and whose sockets are not freed yet, one bit per row (`procslot::SHARED_ROW` included).
+static ROWS_GONE: [AtomicU32; crate::procslot::SHARED_ROW / 32 + 1] = [const { AtomicU32::new(0) }; crate::procslot::SHARED_ROW / 32 + 1];
+
+/// One tick off the core between two tries. Under a preempt-off span (ZEOLITEHOG SR10256: never a sleep there) and off a task
+/// (the boot path) it is one spin.
+fn rest() {
+    if crate::arch::sched::current_id().is_some() && !crate::arch::sched::preemptoff::witness().0 {
+        crate::arch::sched::sleep_ticks(1);
+    } else {
+        core::hint::spin_loop();
+    }
+}
 
 /// Build the persistent stack ONCE (idempotent). Constructs the interface + empty
 /// `SocketSet` from the static storage and moves them into `STACK`. Called from the
@@ -591,10 +651,10 @@ fn dhcp_acquire() {
     }
     // NETCLOCK: a wall-bounded wait (STACK released between polls); the DISCOVER goes out on the first due
     // poll and is retransmitted on smoltcp's own timer in REAL seconds, not once per 10k loop iterations.
-    DHCP_RUNNING.store(true, Ordering::Release);
+    DHCP_UNTIL_MS.store(now_ms() + DHCP_WAIT_MS, Ordering::Release);
     kick();
     let got = pump_until(DHCP_WAIT_MS, dhcp_event);
-    DHCP_RUNNING.store(false, Ordering::Release);
+    DHCP_UNTIL_MS.store(0, Ordering::Release);
 
     let mut g = STACK.lock();
     let Some(stack) = g.as_mut() else { return };
@@ -637,6 +697,24 @@ fn dhcp_apply(stack: &mut SmolStack, cidr: Ipv4Cidr, router: Option<Ipv4Address>
         addr[0], addr[1], addr[2], addr[3], cidr.prefix_len(),
         e1000::fmt_ip(&gw.octets())
     );
+}
+
+/// Until when somebody waits for a reply through smoltcp on the e1000's one receive ring; 0 = nobody. A time, not a count: a
+/// task killed in its wait clears nothing.
+static WAIT_UNTIL_MS: AtomicI64 = AtomicI64::new(0);
+
+/// `e1000::service_net` asks: are the frames in the ring a waiter's?
+pub fn waiting() -> bool {
+    now_ms() < WAIT_UNTIL_MS.load(Ordering::Acquire)
+}
+
+/// A wait to `deadline` begins; [`wait_over`] ends it unless a later one began meanwhile.
+fn wait_from(deadline: i64) {
+    WAIT_UNTIL_MS.fetch_max(deadline, Ordering::AcqRel);
+}
+
+fn wait_over(deadline: i64) {
+    let _ = WAIT_UNTIL_MS.compare_exchange(deadline, 0, Ordering::AcqRel, Ordering::Acquire);
 }
 
 /// NETCLOCK M2: a socket just queued data or opened a connection — the next gated poll is due now.
@@ -683,35 +761,46 @@ fn poll_now(stack: &mut SmolStack) {
 /// `STACK` is held for ONE gated poll plus the check and RELEASED between iterations (M4: every TCP and UDP
 /// pump, not only `stack_recvfrom`), so the main loop's `net_tick` and another core's socket syscall get it
 /// between any two polls. `check` runs on the first pass even when no poll is due (a reply may already be
-/// buffered) and after every poll. Between polls the caller PARKS one tick (`sleep_ticks(1)`, NETYIELD) with `STACK` released — legal in the IF-masked syscall
-/// handler (SYS_SLEEP_MS's path), a no-op off a scheduled task, a spin under a preempt-off span (the BSP boot path then spins as before); the deadline is the wall clock. `None` = budget spent (or no stack).
-fn pump_until<T>(budget_ms: i64, mut check: impl FnMut(&mut SmolStack) -> Option<T>) -> Option<T> {
+/// buffered), after every poll and after every sleep: another caller's poll may have brought the reply, and the socket may
+/// have been closed (NETDEVLOCK; on a quiet wire the next due poll is far off). Between polls the caller PARKS one tick (`sleep_ticks(1)`, NETYIELD) with `STACK` released — legal in the IF-masked syscall
+/// handler (SYS_SLEEP_MS's path), a no-op off a scheduled task (the BSP boot path then spins as before); the deadline is the wall clock. `None` = budget spent (or no stack).
+/// NETDEVLOCK (SR10339): `None` also when `STACK` stayed busy to the deadline, or when the task is being killed: the caller then
+/// cleans up and returns, and the syscall boundary retires it. Nothing in the loop spins for a lock a task on this core may hold.
+fn pump_until<T>(budget_ms: i64, check: impl FnMut(&mut SmolStack) -> Option<T>) -> Option<T> {
     let deadline = now_ms() + budget_ms;
+    wait_from(deadline);
+    let r = pump_to(deadline, budget_ms, check);
+    wait_over(deadline);
+    r
+}
+
+fn pump_to<T>(deadline: i64, budget_ms: i64, mut check: impl FnMut(&mut SmolStack) -> Option<T>) -> Option<T> {
+    let slept = crate::arch::sched::current_id().is_some(); // off a task the sleep below returns at once: gated as before
     let mut first = true;
     loop {
         let due = poll_due(true);
-        if first || due {
-            let mut g = STACK.lock();
-            let stack = g.as_mut()?;
-            if due {
-                poll_now(stack);
-            }
-            if let Some(v) = check(stack) {
-                return Some(v);
+        if first || due || slept {
+            if let Some(mut g) = STACK.try_lock() {
+                let stack = g.as_mut()?;
+                if due {
+                    poll_now(stack);
+                }
+                if let Some(v) = check(stack) {
+                    return Some(v);
+                }
+                first = false;
             }
         }
-        first = false;
         if now_ms() >= deadline {
             if budget_ms > ACCEPT_E1000_MS {
                 PUMP_CAPPED.fetch_add(1, Ordering::Relaxed); // a real wait ran out (not the per-pass accept window)
             }
             return None;
         }
-        if crate::arch::sched::preemptoff::witness().0 {
-            core::hint::spin_loop(); // ZEOLITEHOG (SR10256): never a sleep under a preempt-off span
-        } else {
-            crate::arch::sched::sleep_ticks(1); // NETYIELD (SR10247 round 3): was `core::hint::spin_loop()` — inside SYS_RECVFROM / SYS_RECV / SYS_CONNECT that held the caller's core, IF masked, up to RECV_MS = 2 s per call (`100%*(zeolite-resolver)` in every installdemo capture); `STACK` is not held here (the guard dropped with the block above)
+        if crate::arch::sched::current_kill_armed() {
+            return None;
         }
+        rest(); // NETYIELD (SR10247 round 3): was a spin, which held the caller's core, IF masked, up to RECV_MS inside SYS_RECVFROM / SYS_RECV / SYS_CONNECT
     }
 }
 
@@ -725,7 +814,7 @@ pub fn service_poll() { #[cfg(feature = "wifi")] if crate::drivers::mt7925::down
     let Some(mut g) = STACK.try_lock() else { return };
     let Some(stack) = g.as_mut() else { return };
     poll_now(stack);
-    if DHCP_RUNNING.load(Ordering::Relaxed) || !DHCP_ATTEMPTED.load(Ordering::Relaxed) { // LEASERENEW (B888): the drain no longer stops at the first lease (a renewal's Configured, a lost lease's Deconfigured); `dhcp_event`'s `stack.dhcp?` is the check that a socket still answers (LINE-NEUTRAL)
+    if now_ms() < DHCP_UNTIL_MS.load(Ordering::Relaxed) || !DHCP_ATTEMPTED.load(Ordering::Relaxed) { // LEASERENEW (B888): the drain no longer stops at the first lease (a renewal's Configured, a lost lease's Deconfigured); `dhcp_event`'s `stack.dhcp?` is the check that a socket still answers (LINE-NEUTRAL)
         return;
     }
     if let Some((cidr, router, dns)) = dhcp_event(stack) {
@@ -733,8 +822,9 @@ pub fn service_poll() { #[cfg(feature = "wifi")] if crate::drivers::mt7925::down
     } dhcp_lost(stack); // LEASERENEW (B888): a held lease's Deconfigured drops the address (LINE-NEUTRAL)
 }
 
-/// NETCLOCK: a `dhcp_acquire` is pumping (it owns the DHCP socket's events until it returns).
-static DHCP_RUNNING: AtomicBool = AtomicBool::new(false);
+/// NETCLOCK: until when a `dhcp_acquire` is pumping (it owns the DHCP socket's events until it returns); 0 = none. A time,
+/// not a flag (NETDEVLOCK SR10339): the pump sleeps, and a task killed there never clears a flag.
+static DHCP_UNTIL_MS: AtomicI64 = AtomicI64::new(0);
 
 /// The DHCP socket's lease event, if one is pending: (address, router, first DNS server).
 fn dhcp_event(stack: &mut SmolStack) -> Option<(Ipv4Cidr, Option<Ipv4Address>, Option<Ipv4Address>)> {
@@ -768,7 +858,7 @@ pub fn stack_open(owner: usize) -> Option<usize> {
     let mut g = STACK.lock();
     if !ensure_stack(&mut g) {
         return None;
-    } sweep_dead(g.as_mut()?); // READSIDE13 (SR10256): file tail
+    }
     let stack = g.as_mut().unwrap();
     let sid = stack.reg.iter().position(|s| s.is_none())?;
     // SAFETY: `sid` is a free `reg` slot, so buffer set `sid` is not borrowed by any live
@@ -810,14 +900,50 @@ pub fn stack_open(owner: usize) -> Option<usize> {
     Some(sid)
 }
 
+/// NETDEVLOCK (LEDGER SR10339): one caller's claim on a socket: slot, owning row, generation. Every wait in this file sleeps
+/// with `STACK` free, and so does `STACK.lock()` itself, so the slot may have been closed, opened again or handed to another
+/// row by the time the caller has the lock: each lookup asks all three again ([`live`]). A ring-3 call passes what its
+/// handle said (`syscall::socket_of`); the kernel's own exchanges pass the slot they opened (no row asked).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Sock {
+    pub sid: usize,
+    row: Option<usize>,
+    generation: u32,
+}
+
+impl Sock {
+    pub fn of(row: usize, sid: usize, generation: u32) -> Sock {
+        Sock { sid, row: Some(row), generation }
+    }
+}
+
+impl From<usize> for Sock {
+    fn from(sid: usize) -> Sock {
+        Sock { sid, row: None, generation: sock_gen(sid) }
+    }
+}
+
+/// The registry row of `s` if it is still the caller's.
+fn live(stack: &SmolStack, s: Sock) -> Option<(SocketHandle, SockKind)> {
+    let (handle, owner, kind) = (*stack.reg.get(s.sid)?)?;
+    (sock_gen(s.sid) == s.generation && s.row.is_none_or(|r| r == owner)).then_some((handle, kind))
+}
+
+/// [`live`], and UDP: a TCP handle routed to a datagram call is rejected here, before smoltcp's typed accessor panics.
+fn udp_handle(stack: &SmolStack, s: Sock) -> Option<SocketHandle> {
+    live(stack, s).filter(|(_, k)| *k == SockKind::Udp).map(|(h, _)| h)
+}
+
 /// Bind socket `sid` to a local UDP `port`. `Ok(())` or `Err(())` (already bound / port 0
-/// / unknown sid). Idempotent-unfriendly by smoltcp design (rebinding an open socket errors).
-pub fn stack_bind(s: impl Into<Sock>, port: u16) -> Result<(), ()> {
-    let s = s.into(); let mut g = STACK.lock();
+/// / unknown sid / the port of a live lookup, whose answers it would take). Idempotent-unfriendly by smoltcp design
+/// (rebinding an open socket errors).
+pub fn stack_bind(sock: impl Into<Sock>, port: u16) -> Result<(), ()> {
+    let s: Sock = sock.into();
+    let mut g = STACK.lock();
     let stack = g.as_mut().ok_or(())?;
-    let (handle, kind) = here(stack, s).ok_or(())?;
-    if kind != SockKind::Udp || (0..NSOCK).any(|i| i != s.sid && LOOKUP[i].load(Ordering::Acquire) != 0 && udp_port(stack, i) == Some(port)) {
-        return Err(()); // a TCP handle routed to sys_bind — reject before the typed accessor panics; or a live lookup's port (READSIDE13)
+    let handle = udp_handle(stack, s).ok_or(())?;
+    if (0..NSOCK).any(|i| i != s.sid && LOOKUP[i].load(Ordering::Acquire) != 0 && udp_port(stack, i) == Some(port)) {
+        return Err(());
     }
     stack.sockets.get_mut::<udp::Socket>(handle).bind(port).map_err(|_| ())
 }
@@ -825,8 +951,10 @@ pub fn stack_bind(s: impl Into<Sock>, port: u16) -> Result<(), ()> {
 /// Queue `payload` to `ip:port` on socket `sid` and pump a short bounded loop to kick ARP
 /// + egress. `Ok(len)` once queued (best-effort egress), or `Err(())` (socket can't send /
 /// buffer full / unbound / unknown sid) → the syscall maps that to `-EAGAIN`.
-pub fn stack_sendto(s: impl Into<Sock>, ip: [u8; 4], port: u16, payload: &[u8]) -> Result<usize, ()> {
-    let s = s.into(); #[cfg(feature = "usbdebug")] let sid = s.sid;
+pub fn stack_sendto(sock: impl Into<Sock>, ip: [u8; 4], port: u16, payload: &[u8]) -> Result<usize, ()> {
+    let s: Sock = sock.into();
+    let sid = s.sid;
+    let _ = sid;
     #[cfg(feature = "usbdebug")]
     serial_println!("[net] poll enter op=sendto sid={} len={} masked={}", sid, payload.len(), !x86_64::instructions::interrupts::are_enabled() as u8);
     let r = stack_sendto_inner(s, ip, port, payload);
@@ -836,11 +964,8 @@ pub fn stack_sendto(s: impl Into<Sock>, ip: [u8; 4], port: u16, payload: &[u8]) 
 }
 fn stack_sendto_inner(s: Sock, ip: [u8; 4], port: u16, payload: &[u8]) -> Result<usize, ()> {
     let mut g = STACK.lock();
-    let stack = g.as_mut().ok_or(())?; let sid = s.sid;
-    let (handle, kind) = here(stack, s).ok_or(())?;
-    if kind != SockKind::Udp {
-        return Err(()); // a TCP handle routed to sys_sendto — reject before the typed accessor panics
-    }
+    let stack = g.as_mut().ok_or(())?;
+    let handle = udp_handle(stack, s).ok_or(())?;
     let ep = IpEndpoint::new(IpAddress::v4(ip[0], ip[1], ip[2], ip[3]), port);
     {
         let sock = stack.sockets.get_mut::<udp::Socket>(handle);
@@ -848,7 +973,7 @@ fn stack_sendto_inner(s: Sock, ip: [u8; 4], port: u16, payload: &[u8]) -> Result
             return Err(());
         }
         sock.send_slice(payload, ep).map_err(|_| ())?;
-    } crate::net_tick::note_send(idle_own(stack, sid)); // IDLENET (B672): one datagram queued (LINE-NEUTRAL append)
+    } crate::net_tick::note_send(idle_own(stack, s.sid)); // IDLENET (B672): one datagram queued (LINE-NEUTRAL append)
     // NETCLOCK: the datagram is queued; one poll now egresses it (or starts ARP). The rest rides the
     // gated polls of `stack_recvfrom` / `service_poll` — no 20k-iteration send pump.
     kick();
@@ -861,8 +986,10 @@ fn stack_sendto_inner(s: Sock, ip: [u8; 4], port: u16, payload: &[u8]) -> Result
 /// inbound delivery in this ONE IF-masked call), then returns the first datagram
 /// `(src_ip, src_port, len)` copied into `out` (truncated to `out.len()`), or `None` if
 /// none arrived within the budget → the syscall maps that to `-EAGAIN`. NEVER blocks.
-pub fn stack_recvfrom(s: impl Into<Sock>, out: &mut [u8]) -> Option<([u8; 4], u16, usize)> {
-    let s = s.into(); #[cfg(feature = "usbdebug")] let sid = s.sid;
+pub fn stack_recvfrom(sock: impl Into<Sock>, out: &mut [u8]) -> Option<([u8; 4], u16, usize)> {
+    let s: Sock = sock.into();
+    let sid = s.sid;
+    let _ = sid;
     #[cfg(feature = "usbdebug")]
     serial_println!("[net] poll enter op=recvfrom sid={} masked={}", sid, !x86_64::instructions::interrupts::are_enabled() as u8);
     let r = stack_recvfrom_bounded(s, out);
@@ -879,11 +1006,8 @@ pub fn stack_recvfrom(s: impl Into<Sock>, out: &mut [u8]) -> Option<([u8; 4], u1
 fn stack_recvfrom_bounded(s: Sock, out: &mut [u8]) -> Option<([u8; 4], u16, usize)> {
     // NETCLOCK M2/M4: `pump_until` — gated polls, `STACK` released between every two, the wall the bound.
     pump_until(RECV_MS, |stack| {
-        // Re-validated every pass: the lock was released, so the slot may have been closed, or be another socket now.
-        let Some((handle, kind)) = here(stack, s) else { return Some(None) };
-        if kind != SockKind::Udp {
-            return Some(None); // a TCP handle routed to sys_recvfrom — reject before the typed accessor panics
-        }
+        // Re-validated every pass: the lock was released, so the slot may have been closed.
+        let Some(handle) = udp_handle(stack, s) else { return Some(None) }; // gone, another's, or a TCP handle routed to sys_recvfrom
         let sock = stack.sockets.get_mut::<udp::Socket>(handle);
         if sock.can_recv() {
             if let Ok((data, meta)) = sock.recv() {
@@ -919,7 +1043,7 @@ fn close_in(stack: &mut SmolStack, sid: usize) {
     if let Some(Some((handle, _, kind))) = stack.reg.get(sid).copied() {
         stack.sockets.remove(handle);
         stack.reg[sid] = None;
-        if sid < NSOCK { KERNEL_TID[sid].store(0, Ordering::Release); LOOKUP[sid].store(0, Ordering::Release); } // READSIDE13
+        if sid < NSOCK { KERNEL_TID[sid].store(0, Ordering::Release); } // READSIDE13
         // SOCK-7: release the socket's TCP stream-buffer set back to the free-list (decoupled from sid).
         if let SockKind::Tcp(buf) = kind {
             free_tcp_buf(stack, buf);
@@ -931,30 +1055,27 @@ fn close_in(stack: &mut SmolStack, sid: usize) {
         // `socket_desc_validate` after this slot is first-fit-reused (no rebind — the U11x fence).
         if sid < NSOCK {
             SOCK_GEN[sid].fetch_add(1, Ordering::AcqRel);
+            LOOKUP[sid].store(0, Ordering::Release);
         }
     }
 }
 
 /// Teardown hook: free every socket OWNED by HANDLES row `row` (the caller exited / was
 /// killed). Called from `clear_handle_row` so a dying task leaks no persistent socket and
-/// a reused slot inherits none. No-op if the stack was never built.
+/// a reused slot inherits none. No-op if the stack was never built. NETDEVLOCK (SR10339): it runs where sleeping is not
+/// allowed (`exit` with interrupts masked, the scheduler's reap), so it does not wait: the row is marked, and freed here if
+/// `STACK` is free, else by the next one to take it ([`StackLock::try_lock`]) — before a new owner of the row can open one.
 pub fn free_row_sockets(row: usize) {
-    let mut g = STACK.lock();
-    let Some(stack) = g.as_mut() else { return };
+    if let Some(w) = ROWS_GONE.get(row / 32) {
+        w.fetch_or(1 << (row % 32), Ordering::AcqRel);
+        kick(); // the idle service's next pass takes the lock
+        drop(STACK.try_lock());
+    }
+}
+fn free_row(stack: &mut SmolStack, row: usize) {
     for sid in 0..NSOCK {
-        if let Some((handle, owner, kind)) = stack.reg[sid] {
-            if owner == row {
-                stack.sockets.remove(handle);
-                stack.reg[sid] = None;
-                // SOCK-7: release the TCP stream-buffer set (decoupled from sid).
-                if let SockKind::Tcp(buf) = kind {
-                    free_tcp_buf(stack, buf);
-                }
-                stack.listen_port[sid] = 0;
-                // SOCK-3: bump the generation on teardown too, so a recycled slot never hands its
-                // next tenant a stale-gen socket-id a lingering handle could rebind to.
-                SOCK_GEN[sid].fetch_add(1, Ordering::AcqRel);
-            }
+        if matches!(stack.reg[sid], Some((_, owner, _)) if owner == row) {
+            close_in(stack, sid);
         }
     }
 }
@@ -1132,7 +1253,7 @@ pub fn stack_open_tcp(owner: usize) -> Option<usize> {
     let mut g = STACK.lock();
     if !ensure_stack(&mut g) {
         return None;
-    } sweep_dead(g.as_mut()?); // READSIDE13 (SR10256): file tail
+    }
     let stack = g.as_mut().unwrap();
     let sid = stack.reg.iter().position(|s| s.is_none())?;
     let buf = alloc_tcp_buf(stack)?;
@@ -1144,9 +1265,9 @@ pub fn stack_open_tcp(owner: usize) -> Option<usize> {
 
 /// Look up a TCP registry slot: the handle iff `sid` is present AND kind-tagged `Tcp`. `None` = free /
 /// wrong-kind (a UDP handle routed to a stream syscall — rejected before smoltcp's typed accessor panics).
-fn tcp_handle(stack: &SmolStack, sid: usize) -> Option<SocketHandle> {
-    match stack.reg.get(sid).and_then(|s| s.as_ref()) {
-        Some((h, _, SockKind::Tcp(_))) => Some(*h),
+fn tcp_handle(stack: &SmolStack, s: Sock) -> Option<SocketHandle> {
+    match live(stack, s) {
+        Some((h, SockKind::Tcp(_))) => Some(h),
         _ => None,
     }
 }
@@ -1165,7 +1286,7 @@ fn tcp_pump_chunked<T>(
     // NETCLOCK M4: one gated poll per `STACK` hold (was a 4000-poll chunk), the wall the bound.
     let mut gone = Some(on_gone);
     pump_until(budget_ms, |stack| {
-        let Some(handle) = tcp_here(stack, s) else { return gone.take() };
+        let Some(handle) = tcp_handle(stack, s) else { return gone.take() };
         check(stack.sockets.get_mut::<tcp::Socket>(handle))
     })
 }
@@ -1173,13 +1294,14 @@ fn tcp_pump_chunked<T>(
 /// Active-open TCP socket `sid` to `ip:port`. NON-BLOCKING (ring-3 poll model): issues the SYN if the
 /// socket is Closed (idempotent — a re-call while SYN-SENT just pumps), then pumps a bounded loop
 /// (lock-released chunks) chasing the handshake. Returns `Established` / `InProgress` / `Refused`.
-pub fn stack_connect(s: impl Into<Sock>, ip: [u8; 4], port: u16) -> ConnectOutcome {
-    let s = s.into(); let sid = s.sid;
+pub fn stack_connect(sock: impl Into<Sock>, ip: [u8; 4], port: u16) -> ConnectOutcome {
+    let s: Sock = sock.into();
+    let sid = s.sid;
     // (1) Issue the SYN under the lock, but ONLY from state Closed (so a poll re-call is a no-op open).
     {
         let mut g = STACK.lock();
         let Some(stack) = g.as_mut() else { return ConnectOutcome::Refused };
-        let Some(handle) = tcp_here(stack, s) else { return ConnectOutcome::Refused };
+        let Some(handle) = tcp_handle(stack, s) else { return ConnectOutcome::Refused };
         let local = next_ephemeral(); let own = idle_own(stack, sid); // IDLENET (B672): a ring-3 socket's connect is Ring3's; a kernel socket's is its task's starter (LINE-NEUTRAL append)
         let SmolStack { iface, sockets, .. } = stack;
         let sock = sockets.get_mut::<tcp::Socket>(handle);
@@ -1211,12 +1333,13 @@ pub fn stack_connect(s: impl Into<Sock>, ip: [u8; 4], port: u16) -> ConnectOutco
 /// then a short bounded egress pump. `Ok(n)` = bytes queued (`n < data.len()` if the ring filled);
 /// `Err(true)` = would-block (tx ring full right now — ring 3 retries, `-EAGAIN`); `Err(false)` = not
 /// connected / wrong-kind / gone (ring 3 `-ENOTCONN`).
-pub fn stack_send(s: impl Into<Sock>, data: &[u8]) -> Result<usize, bool> {
-    let s = s.into(); let sid = s.sid;
+pub fn stack_send(sock: impl Into<Sock>, data: &[u8]) -> Result<usize, bool> {
+    let s: Sock = sock.into();
+    let sid = s.sid;
     let queued = {
         let mut g = STACK.lock();
         let stack = g.as_mut().ok_or(false)?;
-        let handle = tcp_here(stack, s).ok_or(false)?;
+        let handle = tcp_handle(stack, s).ok_or(false)?;
         let sock = stack.sockets.get_mut::<tcp::Socket>(handle);
         if !sock.may_send() {
             return Err(false); // not ESTABLISHED (still connecting, or the tx half is closed)
@@ -1236,8 +1359,8 @@ pub fn stack_send(s: impl Into<Sock>, data: &[u8]) -> Result<usize, bool> {
 /// Non-blocking stream-recv on TCP socket `sid`: pump a bounded loop (lock-released chunks) driving the
 /// connection, then return the first stream bytes copied into `out`, `WouldBlock` if none arrived
 /// within the budget, or `Eof` once the peer's FIN is delivered and the rx ring is drained.
-pub fn stack_recv(s: impl Into<Sock>, out: &mut [u8]) -> RecvOutcome {
-    let s = s.into();
+pub fn stack_recv(sock: impl Into<Sock>, out: &mut [u8]) -> RecvOutcome {
+    let s: Sock = sock.into();
     // A closure that tries a dequeue; `Some(outcome)` stops the pump.
     let try_recv = |sock: &mut tcp::Socket, out: &mut [u8]| -> Option<RecvOutcome> {
         match sock.recv_slice(out) {
@@ -1256,7 +1379,7 @@ pub fn stack_recv(s: impl Into<Sock>, out: &mut [u8]) -> RecvOutcome {
     {
         let mut g = STACK.lock();
         if let Some(stack) = g.as_mut() {
-            if let Some(handle) = tcp_here(stack, s) {
+            if let Some(handle) = tcp_handle(stack, s) {
                 if let Some(o) = try_recv(stack.sockets.get_mut::<tcp::Socket>(handle), out) {
                     return o;
                 }
@@ -1304,14 +1427,15 @@ pub fn stack_recv(s: impl Into<Sock>, out: &mut [u8]) -> RecvOutcome {
 /// SOCK-6: arm TCP socket `sid` as a passive LISTENER on local `port`. `Ok(())`, or `Err(())` (unknown
 /// sid / wrong-kind / port 0 / smoltcp refuses — the socket is already open). No pump: listening is
 /// passive descriptor state (the accept pump drives the inbound handshake), so this is IF-masked-safe.
-pub fn stack_listen(s: impl Into<Sock>, port: u16) -> Result<(), ()> {
-    let s = s.into(); let sid = s.sid;
+pub fn stack_listen(sock: impl Into<Sock>, port: u16) -> Result<(), ()> {
+    let s: Sock = sock.into();
+    let sid = s.sid;
     if port == 0 {
         return Err(());
     }
     let mut g = STACK.lock();
     let stack = g.as_mut().ok_or(())?;
-    let handle = tcp_here(stack, s).ok_or(())?;
+    let handle = tcp_handle(stack, s).ok_or(())?;
     stack.sockets.get_mut::<tcp::Socket>(handle).listen(port).map_err(|_| ())?;
     // SOCK-7: remember the port so `stack_accept`'s re-arm re-listens on it after peeling a connection.
     if sid < NSOCK {
@@ -1328,13 +1452,14 @@ pub fn stack_listen(s: impl Into<Sock>, port: u16) -> Result<(), ()> {
 /// ring 3 re-drives `sys_accept`). `NotListening` if the socket is not armed for listen / vanished /
 /// wrong-kind. NEVER blocks. The listener socket-id + generation are unchanged, so the caller's listener
 /// handle survives across unbounded accepts.
-pub fn stack_accept(s: impl Into<Sock>) -> AcceptOutcome {
-    let s = s.into(); let sid = s.sid;
-    // NETCLOCK M2: ONE gated poll (the SOCK-6 witness calls this every `service_net` pass and ring 3
+pub fn stack_accept(sock: impl Into<Sock>) -> AcceptOutcome {
+    let s: Sock = sock.into();
+    let sid = s.sid;
+    // NETCLOCK M2: ONE gated poll (the SOCK-6 witness calls this over and over and ring 3
     // re-drives `sys_accept`; it was 40,000 polls = 40 smoltcp-seconds per pass, the boot-20 DISCOVER storm).
     let budget = if e1000::nic_present() { ACCEPT_E1000_MS } else { ACCEPT_MS };
     pump_until(budget, |stack| {
-        let Some(handle) = tcp_here(stack, s) else { return Some(AcceptOutcome::NotListening) };
+        let Some(handle) = tcp_handle(stack, s) else { return Some(AcceptOutcome::NotListening) };
         match stack.sockets.get_mut::<tcp::Socket>(handle).state() {
             // Still waiting for a SYN, or mid-handshake (SYN received, ACK pending) — keep pumping.
             tcp::State::Listen | tcp::State::SynReceived => None,
@@ -1407,21 +1532,20 @@ fn peel_and_rearm(stack: &mut SmolStack, lsid: usize) -> AcceptOutcome {
     AcceptOutcome::Connected(conn_sid)
 }
 
-// --- the boot UDP round-trip witness (M1), driven one-shot from service_net knob-on ---
+// --- the boot UDP round-trip witness (M1), driven one-shot from `net-tick` after `tests sock` ---
 
 /// True once the SOCK-2 witness has run (one-shot).
 static WITNESS2_DONE: AtomicBool = AtomicBool::new(false);
-/// service_net call counter — lets the link/NIC settle before the witness fires.
+/// `net-tick` passes (5 s each) since `tests sock`: one rung a pass, once the link settled.
 static WITNESS2_TICKS: AtomicU32 = AtomicU32::new(0);
 /// Warm up a little past SOCK-1's witness so the two don't contend on the first passes.
-const WITNESS2_WARMUP: u32 = 24;
+const WITNESS2_WARMUP: u32 = 3;
 
 /// One-shot kernel-side UDP round-trip witness (M1): open a UDP socket in the PERSISTENT
 /// set, bind an ephemeral port, send a DNS query to slirp's resolver, pump, receive the
 /// reply, close, and emit the UNCOUNTED witness line. Proves the persistent interface +
 /// SocketSet carry a real datagram round-trip end to end from the kernel. No-op once done
-/// / no NIC. Runs from `service_net` AFTER the NET_DEVICE guard drops (the pump re-locks
-/// NET_DEVICE per ring op), on the BSP main loop.
+/// / no NIC. Runs on `net-tick`.
 pub fn witness_tick2() {
     if WITNESS2_DONE.load(Ordering::Relaxed) {
         return;
@@ -1462,14 +1586,14 @@ fn udp_dns_roundtrip() -> Option<([u8; 4], u16, usize)> {
     r
 }
 
-// --- the boot TCP round-trip witness (SOCK-3 M1), driven one-shot from service_net knob-on ---
+// --- the boot TCP round-trip witness (SOCK-3 M1), driven one-shot from `net-tick` after `tests sock` ---
 
 /// True once the SOCK-3 witness has run (one-shot).
 static WITNESS3_DONE: AtomicBool = AtomicBool::new(false);
-/// service_net call counter — lets the link/NIC settle before the witness fires.
+/// `net-tick` passes (5 s each) since `tests sock`: one rung a pass, once the link settled.
 static WITNESS3_TICKS: AtomicU32 = AtomicU32::new(0);
 /// Warm up past SOCK-2's witness so the boot self-test + the two UDP/ICMP witnesses settle first.
-const WITNESS3_WARMUP: u32 = 40;
+const WITNESS3_WARMUP: u32 = 4;
 
 /// slirp forwards a guest TCP connection to its built-in DNS resolver (10.0.2.3:53) out to the host's
 /// resolver over TCP, so a DNS-over-TCP query is a genuine hermetic 3-way-handshake + stream round-trip
@@ -1492,8 +1616,7 @@ const DNS_TCP_QUERY: [u8; 26] = {
 /// active-open to slirp's resolver over TCP (poll-looping `connect` until ESTABLISHED), send a
 /// DNS-over-TCP query, receive the reply, close, and emit the UNCOUNTED witness line. Proves the
 /// persistent interface + `SocketSet` carry a real byte-stream round-trip end to end from the kernel.
-/// No-op once done / no NIC. Runs from `service_net` on the BSP main loop, AFTER the NET_DEVICE guard
-/// drops (the pump re-locks NET_DEVICE per ring op).
+/// No-op once done / no NIC. Runs on `net-tick`.
 pub fn witness_tick3() {
     if WITNESS3_DONE.load(Ordering::Relaxed) {
         return;
@@ -1551,11 +1674,11 @@ fn tcp_dns_roundtrip() -> (bool, usize) {
     (true, n)
 }
 
-// --- the TCP SERVER witness (SOCK-6/7 M2), driven STATEFUL from service_net knob-on ---
+// --- the TCP SERVER witness (SOCK-6/7 M2), driven STATEFUL from `net-tick` ---
 //
 // Unlike SOCK-1..3/5 (one-shot, guest-INITIATED round-trips hermetic under slirp), a server witness
 // needs a peer to connect INTO the guest — which slirp's NAT will not do. The witness therefore ARMS a
-// PERSISTENT listener and stays LISTENING across service_net passes, awaiting `scripts/net-inject.py`'s
+// PERSISTENT listener and stays LISTENING across its passes, awaiting `scripts/net-inject.py`'s
 // gateway-side active-opens under `UNAOS_NET=socket`. Under the default (hermetic) slirp backend no peer
 // ever connects, so it prints the honest SOCK-6 + SOCK-7 `witness PENDING` notes once and keeps listening
 // cheaply (light per-pass pump) — the mission stays green.
@@ -1575,7 +1698,7 @@ pub const SOCK6_LISTEN_PORT: u16 = 8080;
 /// 2 = serving #1 (await its probe, echo, latch SOCK-6 OK); 3 = listening for connection #2 on the SAME
 /// persistent listener; 4 = serving #2 (echo, latch SOCK-7 OK); 5 = done.
 static WITNESS6_STATE: AtomicU32 = AtomicU32::new(0);
-/// service_net call counter — settle past SOCK-3's witness before arming.
+/// `net-tick` passes since `tests sock` — past SOCK-3's witness before arming.
 static WITNESS6_TICKS: AtomicU32 = AtomicU32::new(0);
 /// The PERSISTENT listening socket-id, stored between passes (the socket lives in the persistent set,
 /// owned by the kernel `usize::MAX` row so no ring-3 teardown frees it). Constant across both accepts —
@@ -1587,14 +1710,19 @@ static WITNESS7_CONN: AtomicUsize = AtomicUsize::new(usize::MAX);
 /// frame-stealing-lost attempt (the two RX drains — hand-rolled `poll()` and the smolnet pump — race
 /// for inbound frames; a lost handshake/probe just re-arms and retries rather than latching INCOMPLETE).
 static WITNESS6_PENDING_SHOWN: AtomicBool = AtomicBool::new(false);
-/// Warm up past SOCK-3's witness (WARMUP 40) so the boot self-test + the ICMP/UDP/TCP witnesses settle.
-const WITNESS6_WARMUP: u32 = 56;
+/// Warm up past SOCK-3's witness so the boot self-test + the ICMP/UDP/TCP witnesses settle.
+const WITNESS6_WARMUP: u32 = 5;
 
-/// SOCK-6/7 server witness (M2), STATEFUL across `service_net` passes: arm a PERSISTENT TCP LISTENER on
+/// The SOCK-6/7 listener is armed and not yet done.
+pub fn witness6_open() -> bool {
+    matches!(WITNESS6_STATE.load(Ordering::Relaxed), 1..=4)
+}
+
+/// SOCK-6/7 server witness (M2), STATEFUL across `net-tick` passes: arm a PERSISTENT TCP LISTENER on
 /// `SOCK6_LISTEN_PORT`, accept + echo a FIRST inbound connection (SOCK-6 OK), then — the listener having
 /// survived — accept + echo a SECOND inbound connection on the SAME listener (SOCK-7 OK). Proves the
-/// persistent listen/accept seam carries repeated inbound connections. Runs on the BSP main loop AFTER
-/// the NET_DEVICE guard drops (the pumps re-lock NET_DEVICE per ring op). No-op once both served / no NIC.
+/// persistent listen/accept seam carries repeated inbound connections. On an e1000 it listens
+/// for one second of each pass (`e1000::witness_ladder`). No-op once both served / no NIC.
 /// The ring-3 `sys_listen`/`sys_accept` syscalls wrap this exact seam.
 pub fn witness_tick6() {
     let state = WITNESS6_STATE.load(Ordering::Relaxed);
@@ -1716,7 +1844,7 @@ pub fn witness_tick6() {
 const SNTP_SPORT: u16 = 49250;
 
 /// SNTP-X86: one bounded, non-blocking sync attempt against `server`. Opens a kernel-owned UDP socket in
-/// the persistent set (`usize::MAX` owner — never a ring-3 slot, so no task teardown frees it), binds the
+/// the persistent set (`usize::MAX` owner; [`release_dead`] frees it with its task), binds the
 /// ephemeral client port, sends the 48-byte client request to `server:123`, pumps for the reply, and
 /// parses it. On a usable reply it anchors `crate::clock` as `Sntp{stratum}` (capturing the monotonic tick
 /// in the same breath) and returns `(unix_secs, stratum)`. `None` on no NIC / no reply / KoD / malformed —
@@ -1962,56 +2090,106 @@ pub fn sntp_x86_gate() {
 
 /// The host the SNTP client resolves for its time source (RFC-standard NTP pool name).
 const SNTP_POOL_HOST: &str = "pool.ntp.org";
-/// The transaction id of the gate's canned datagrams (a lookup's own is drawn per lookup, [`lookup_open`]). ASCII "SD".
+/// The transaction id of the gate's canned datagrams (a lookup draws its own, [`lookup_open`]). ASCII "SD" (Sock-Dns).
 #[cfg(feature = "witness")]
 const DNS_TXID: u16 = 0x5344;
 
-/// SOCK-8: resolve `host` to a single IPv4 A record via one bounded UDP query to the DHCP-provided DNS server
-/// (`dns_server()`, gateway fallback). READSIDE13 (SR10256): each lookup has its own port and transaction id
-/// ([`lookup_open`]) and takes only the server's answer to its own question; anything else on the port is dropped and the
-/// wait goes on. Returns the four address octets, or `None` on no NIC / no free socket / query-build failure / no reply /
-/// a malformed / no-answer / server-error reply. The kernel-owned socket is closed here, or by [`release_dead`] when the
-/// task is reaped inside the wait (`SYS_RESOLVE` waits in [`pump_until`], where a ring-3 caller sleeps).
+/// SOCK-8: resolve `host` to a single IPv4 A record over UDP to the DHCP-provided DNS server (`dns_server()`, gateway
+/// fallback). Opens a kernel-owned UDP socket in the persistent set (`usize::MAX` owner: [`release_dead`] frees it when its task is reaped, so a program killed inside its lookup
+/// leaves no socket behind) on a port and a transaction id of its own ([`lookup_open`]), sends the A-record query to
+/// `server:53`, and takes only the datagram from there that answers it: a late or foreign one is dropped and the wait goes
+/// on. No answer after `net_dns::RESEND_MS`: the query goes out once more. Parsed with the shared, hostile-input-hardened
+/// `crate::net_dns::parse_a`. The four address octets, or `None` on no NIC / query-build failure / no reply / a malformed /
+/// no-answer / server-error reply. The socket is always closed before returning.
 pub fn resolve(host: &str) -> Option<[u8; 4]> {
     let server = dns_server();
-    let mut qbuf = [0u8; 300];
-    let qlen = crate::net_dns::build_query(&mut qbuf, 0, host)?;
     let (s, txid) = lookup_open()?;
-    qbuf[..2].copy_from_slice(&txid.to_be_bytes());
-    let _ = stack_sendto(s, server, crate::net_dns::DNS_PORT, &qbuf[..qlen]);
-    let from = IpEndpoint::new(IpAddress::v4(server[0], server[1], server[2], server[3]), crate::net_dns::DNS_PORT);
-    let mut buf = [0u8; 512];
-    let got = pump_until(RECV_MS, |stack| {
-        let Some((handle, SockKind::Udp)) = here(stack, s) else { return Some(None) };
-        let sock = stack.sockets.get_mut::<udp::Socket>(handle);
-        while let Ok((data, meta)) = sock.recv() {
-            if meta.endpoint == from && crate::net_dns::answers(data, &qbuf[..qlen]) {
-                let n = data.len().min(buf.len());
-                buf[..n].copy_from_slice(&data[..n]);
-                return Some(Some(n));
+    let Some(q) = crate::net_dns::Lookup::new(host, server, txid) else {
+        stack_close(s.sid);
+        return None;
+    };
+    let mut got = None;
+    for _ in 0..2 {
+        let _ = stack_sendto(s, server, crate::net_dns::DNS_PORT, q.query());
+        let heard = pump_until(crate::net_dns::RESEND_MS, |stack| {
+            let Some(handle) = udp_handle(stack, s) else { return Some(None) };
+            let sock = stack.sockets.get_mut::<udp::Socket>(handle);
+            while let Ok((data, meta)) = sock.recv() {
+                let IpAddress::Ipv4(v4) = meta.endpoint.addr;
+                if let Some(d) = q.heard(v4.octets(), meta.endpoint.port, data) {
+                    return Some(Some(d));
+                }
             }
+            None
+        });
+        if let Some(d) = heard {
+            got = d; // the answer, or the socket is gone
+            break;
         }
-        None
-    })
-    .flatten();
+        if crate::arch::sched::current_kill_armed() {
+            break;
+        }
+    }
     stack_close(s.sid);
-    match crate::net_dns::parse_a(&buf[..got?], txid) {
-        crate::net_dns::Dns::Resolved(ip) => Some(ip),
+    match got {
+        Some(crate::net_dns::Dns::Resolved(ip)) => Some(ip),
         _ => None, // malformed / no A record / server error — the caller falls back
     }
 }
 
+/// A live lookup's transaction id with bit 16 set (0 = the slot is no lookup).
+static LOOKUP: [AtomicU32; NSOCK] = [const { AtomicU32::new(0) }; NSOCK];
+/// The lowest port a lookup takes: above the fixed ones (SOCK-2's 49200, SNTP's 49250).
+const LOOKUP_PORT0: u32 = 50_000;
+
+/// The local port UDP slot `sid` is bound to.
+fn udp_port(stack: &SmolStack, sid: usize) -> Option<u16> {
+    match stack.reg[sid] {
+        Some((h, _, SockKind::Udp)) => Some(stack.sockets.get::<udp::Socket>(h).endpoint().port).filter(|p| *p != 0),
+        _ => None,
+    }
+}
+
+/// A UDP socket for one lookup, bound to a port no other socket holds, and a transaction id no live lookup has. Both start
+/// from the kernel's random pool (READSIDE13's design; two lookups at once used to share one port and one id, and the first
+/// socket got both answers).
+fn lookup_open() -> Option<(Sock, u16)> {
+    let mut r = [0u8; 4];
+    crate::rand::drbg_fill(&mut r);
+    let (p0, t0) = (u16::from_le_bytes([r[0], r[1]]) as u32, u16::from_le_bytes([r[2], r[3]]));
+    let sid = stack_open(usize::MAX)?;
+    let s = Sock::from(sid);
+    let bound = {
+        let mut g = STACK.lock();
+        let stack = g.as_mut()?;
+        let handle = udp_handle(stack, s)?;
+        let span = 65_536 - LOOKUP_PORT0;
+        // At most NSOCK - 1 others exist, so NSOCK tries find a free one of each.
+        let port = (0..NSOCK as u32).map(|k| (LOOKUP_PORT0 + (p0 + k) % span) as u16).find(|p| (0..NSOCK).all(|i| i == sid || udp_port(stack, i) != Some(*p)));
+        let txid = (0..NSOCK as u16).map(|k| t0.wrapping_add(k)).find(|t| LOOKUP.iter().all(|l| l.load(Ordering::Acquire) != 0x1_0000 | *t as u32));
+        match (port, txid) {
+            (Some(p), Some(t)) if stack.sockets.get_mut::<udp::Socket>(handle).bind(p).is_ok() => {
+                LOOKUP[sid].store(0x1_0000 | t as u32, Ordering::Release);
+                Some(t)
+            }
+            _ => None,
+        }
+    };
+    if bound.is_none() {
+        stack_close(sid);
+    }
+    bound.map(|t| (s, t))
+}
+
 /// True once the SOCK-8 boot DNS witness has run (one-shot).
 static WITNESS_DNS_DONE: AtomicBool = AtomicBool::new(false);
-/// service_net call counter — settle past the SOCK-5 DHCP lease (so `dns_server()` sees the leased DNS) but
-/// before the SNTP witness, which reuses the resolver.
+/// `net-tick` passes (5 s each) since `tests sock` — settle past the SOCK-5 DHCP lease, so `dns_server()` sees the leased DNS.
 static WITNESS_DNS_TICKS: AtomicU32 = AtomicU32::new(0);
-/// Warm up past SOCK-6's witness (WARMUP 56) + the DHCP lease, and ahead of the SNTP witness (WARMUP 72).
-const WITNESS_DNS_WARMUP: u32 = 64;
+const WITNESS_DNS_WARMUP: u32 = 6;
 
 /// SOCK-8 boot DNS witness: knob-on, one-shot — resolve `pool.ntp.org` through the shared DNS client and
-/// emit the witness line. Runs on the BSP main loop from `service_net`, AFTER the NET_DEVICE guard drops
-/// (the UDP pump re-locks NET_DEVICE per ring op). Under hermetic slirp the resolve may SUCCEED (10.0.2.3
+/// emit the witness line. Runs on `net-tick` (`e1000::witness_ladder`), never in the usb-pump loop: the
+/// lookup sleeps up to 2 s. Under hermetic slirp the resolve may SUCCEED (10.0.2.3
 /// forwards to the host resolver) — captured as the live-resolve witness; if it times out, the honest
 /// `no answer` line prints instead. Either way the mission stays green. No-op once done / no NIC.
 pub fn witness_tick_dns() {
@@ -2561,70 +2739,15 @@ pub fn dhcp_reset() -> bool {
     true
 }
 
-// ══════════ READSIDE13 (SR10256) — whose socket a slot is, across a wait and across a death ══════════
+// ══════════ READSIDE13 (SR10256) — whose socket a kernel-owned slot is, across a death ══════════
 //
-// Since ZEOLITEHOG a ring-3 caller sleeps between the polls of [`pump_until`], so a slot can change hands inside a wait and
-// a caller can be reaped there (`reap_killed` runs no drop). Three rules:
-//  * every socket call names its socket by slot, owner and generation ([`Sock`]) and asks for all three on every pass;
-//  * a KERNEL-owned socket (owner `usize::MAX`: a lookup, SNTP, a shell verb's fetch) records the task that opened it; when
-//    that task is reaped the slot is marked, and the next open closes it (the reap itself takes no lock);
-//  * a lookup's port and transaction id are its own while it lives, and no other socket may bind that port.
-
-/// One socket: its slot, and the owner and generation it had when the caller named it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Sock {
-    sid: usize,
-    owner: usize,
-    generation: u32,
-}
-
-impl Sock {
-    /// The socket a handle of row `owner` names (`sock_valid`'s three facts).
-    pub fn of(owner: usize, sid: usize, generation: u32) -> Sock {
-        Sock { sid, owner, generation }
-    }
-    /// Its slot.
-    pub fn slot(self) -> usize {
-        self.sid
-    }
-}
-
-/// A caller that opened slot `sid` itself: whatever socket is there now.
-impl From<usize> for Sock {
-    fn from(sid: usize) -> Sock {
-        let g = STACK.lock();
-        match g.as_ref().and_then(|st| st.reg.get(sid)).and_then(|r| r.as_ref()) {
-            Some((_, owner, _)) => Sock { sid, owner: *owner, generation: SOCK_GEN[sid].load(Ordering::Acquire) },
-            None => Sock { sid: NSOCK, owner: 0, generation: 0 }, // names nothing
-        }
-    }
-}
-
-/// `s`, if its slot still holds that very socket.
-fn here(stack: &SmolStack, s: Sock) -> Option<(SocketHandle, SockKind)> {
-    match stack.reg.get(s.sid).and_then(|r| r.as_ref()) {
-        Some((h, owner, kind)) if *owner == s.owner && SOCK_GEN[s.sid].load(Ordering::Acquire) == s.generation => Some((*h, *kind)),
-        _ => None,
-    }
-}
-
-fn tcp_here(stack: &SmolStack, s: Sock) -> Option<SocketHandle> {
-    here(stack, s).and_then(|_| tcp_handle(stack, s.sid))
-}
-
-/// The local port UDP slot `sid` is bound to.
-fn udp_port(stack: &SmolStack, sid: usize) -> Option<u16> {
-    match stack.reg[sid] {
-        Some((h, _, SockKind::Udp)) => Some(stack.sockets.get::<udp::Socket>(h).endpoint().port).filter(|p| *p != 0),
-        _ => None,
-    }
-}
+// A task can be reaped inside a wait (`reap_killed` runs no drop). A socket the kernel opens for its own exchange (owner
+// `usize::MAX`: a lookup, SNTP, a shell verb's fetch) records the task that opened it; when that task is reaped the slot is
+// marked, and the next caller to take `STACK` closes it ([`StackLock::try_lock`]), with the sockets of the ended rows.
 
 /// The task that opened each kernel-owned socket (0 = none, or no task), or [`DEAD`]: it was reaped.
 static KERNEL_TID: [core::sync::atomic::AtomicU64; NSOCK] = [const { core::sync::atomic::AtomicU64::new(0) }; NSOCK];
 const DEAD: u64 = u64::MAX;
-/// A live lookup's transaction id with bit 16 set (0 = the slot is no lookup).
-static LOOKUP: [AtomicU32; NSOCK] = [const { AtomicU32::new(0) }; NSOCK];
 
 /// Called under `STACK` as the slot is filled.
 fn kernel_owner_note(sid: usize, owner: usize) {
@@ -2642,37 +2765,188 @@ pub fn release_dead(tid: u64) {
     }
 }
 
-/// Close what [`release_dead`] marked, before a slot is looked for.
-fn sweep_dead(stack: &mut SmolStack) {
-    for sid in 0..NSOCK {
-        if KERNEL_TID[sid].load(Ordering::Acquire) == DEAD {
-            close_in(stack, sid);
+/// NETDEVLOCK (LEDGER SR10339): `tests netlock` — the dead core itself, on the real locks, holder and receiver on ONE core.
+/// Device leg: a task keeps [`e1000::NET_DEVICE`] for longer than a time slice, eight times, as `usb-pump` did when it was
+/// switched out; the receiver, interrupts masked as in a system call, asks for the same lock and then runs the receive path's
+/// own [`rx_ready`]. Stack leg: a task keeps [`STACK`] the same way with interrupts on (its holds are long by design, so it IS
+/// switched out); the receiver, masked, first does what a dying program does ([`free_row_sockets`], on a row no program has, with
+/// one socket open), which must not wait at all, then waits with the path's own `lock`, which must let the holder run. The
+/// real ones waited for ever; here a wait of [`wit::GIVE_UP_MS`] is counted `stuck`. `row_left` = sockets of the ended row
+/// still open at the end. Last leg: a receive sleeps on a socket and a
+/// second task on its core, which runs only if the receive gives way, closes the socket and opens its slot again: the receive
+/// must end then (`gone_ms`, far under `RECV_MS`), not wait on the new owner's socket.
+/// `:: NETLOCK: dev_holds=8 dev_asks=<n> switched_out=0 if_in_hold=0 stack_holds=8 stack_waits=<n> teardowns=<n> row_left=0 stuck=0 gone_ms=<n> -> PASS ::`.
+#[cfg(feature = "witness")]
+pub mod wit {
+    use super::{ensure_stack, free_row_sockets, rx_ready, sock_gen, stack_bind, stack_close, stack_open, stack_recvfrom};
+    use super::{e1000, AtomicU32, Sock, RECV_MS, STACK};
+    use crate::arch::sched::{sleep_ticks, spawn, yield_now, PRIO_NORMAL};
+    use core::sync::atomic::{AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
+
+    const HOLDS: u32 = 8;
+    const HOLD_MS: u64 = 25;
+    pub const GIVE_UP_MS: u64 = 200;
+    const NONE: usize = usize::MAX;
+    /// The handle row the teardown leg ends: the last of the row type, past every program slot.
+    const ROW: usize = crate::procslot::ROW_ID_MAX;
+    /// The core of the live hold (`NONE` between holds), and which leg's holder is done (bit 0 device, bit 1 stack).
+    static DEV_AT: AtomicUsize = AtomicUsize::new(NONE);
+    static STACK_AT: AtomicUsize = AtomicUsize::new(NONE);
+    static HELD: AtomicU32 = AtomicU32::new(0);
+    static ENDED: AtomicU32 = AtomicU32::new(0);
+    static ASKS: AtomicU32 = AtomicU32::new(0);
+    static OUT: AtomicU32 = AtomicU32::new(0);
+    static IF_ON: AtomicU32 = AtomicU32::new(0);
+    static WAITS: AtomicU32 = AtomicU32::new(0);
+    static DOWNS: AtomicU32 = AtomicU32::new(0);
+    static STUCK: AtomicU32 = AtomicU32::new(0);
+    static SID: AtomicUsize = AtomicUsize::new(NONE);
+    static GONE_MS: AtomicU32 = AtomicU32::new(u32::MAX);
+
+    fn cpu() -> usize {
+        crate::arch::percpu::this_cpu().cpu_index as usize
+    }
+
+    fn keep(at: &AtomicUsize) {
+        at.store(cpu(), Release);
+        let end = crate::arch::ms() + HOLD_MS;
+        while crate::arch::ms() < end {
+            core::hint::spin_loop();
         }
+        at.store(NONE, Release);
     }
-}
 
-/// The lowest port a lookup takes: above the fixed ones (SOCK-2's 49200, SNTP's 49250).
-const LOOKUP_PORT0: u32 = 50_000;
-
-/// A kernel-owned UDP socket for one lookup, bound to a port no other socket holds, and a transaction id no live lookup
-/// has. Both start from the kernel's random pool.
-fn lookup_open() -> Option<(Sock, u16)> {
-    let sid = stack_open(usize::MAX)?;
-    let s = Sock::from(sid);
-    let mut r = [0u8; 4];
-    crate::rand::drbg_fill(&mut r);
-    let (p0, t0) = (u16::from_le_bytes([r[0], r[1]]) as u32, u16::from_le_bytes([r[2], r[3]]));
-    let mut g = STACK.lock();
-    let stack = g.as_mut()?;
-    let (handle, _) = here(stack, s)?;
-    let span = 65_536 - LOOKUP_PORT0;
-    // At most NSOCK - 1 others exist, so NSOCK tries find a free one of each.
-    let port = (0..NSOCK as u32).map(|k| (LOOKUP_PORT0 + (p0 + k) % span) as u16).find(|p| (0..NSOCK).all(|i| i == sid || udp_port(stack, i) != Some(*p)))?;
-    let txid = (0..NSOCK as u16).map(|k| t0.wrapping_add(k)).find(|t| LOOKUP.iter().all(|l| l.load(Ordering::Acquire) != 0x1_0000 | *t as u32))?;
-    if stack.sockets.get_mut::<udp::Socket>(handle).bind(port).is_err() {
-        close_in(stack, sid);
-        return None;
+    fn holder(_: usize) {
+        for _ in 0..HOLDS {
+            {
+                let _g = e1000::NET_DEVICE.lock();
+                IF_ON.fetch_add(!crate::arch::irqs_masked() as u32, Relaxed);
+                keep(&DEV_AT);
+            }
+            sleep_ticks(2);
+        }
+        let _ = stack_open(ROW);
+        HELD.fetch_or(1, Release);
+        for _ in 0..HOLDS {
+            {
+                let _g = STACK.lock();
+                keep(&STACK_AT);
+            }
+            sleep_ticks(2);
+        }
+        HELD.fetch_or(2, Release);
+        ENDED.fetch_add(1, Release);
     }
-    LOOKUP[sid].store(0x1_0000 | txid as u32, Ordering::Release);
-    Some((s, txid))
+
+    fn receiver(_: usize) {
+        while HELD.load(Acquire) & 1 == 0 {
+            {
+                let _syscall = crate::arch::IrqMask::new();
+                OUT.fetch_add((DEV_AT.load(Acquire) == cpu()) as u32, Relaxed);
+                let t0 = crate::arch::ms();
+                loop {
+                    if e1000::NET_DEVICE.try_lock().is_some() {
+                        let _ = rx_ready(false); // the line the core died in
+                        ASKS.fetch_add(1, Relaxed);
+                        break;
+                    }
+                    if crate::arch::ms().saturating_sub(t0) >= GIVE_UP_MS {
+                        STUCK.fetch_add(1, Relaxed);
+                        break;
+                    }
+                    core::hint::spin_loop();
+                }
+            }
+            yield_now();
+        }
+        while HELD.load(Acquire) & 2 == 0 {
+            {
+                let _syscall = crate::arch::IrqMask::new();
+                let held = STACK_AT.load(Acquire) == cpu();
+                let t0 = crate::arch::ms();
+                if held {
+                    free_row_sockets(ROW);
+                    DOWNS.fetch_add(1, Relaxed);
+                    STUCK.fetch_add((crate::arch::ms().saturating_sub(t0) >= GIVE_UP_MS) as u32, Relaxed);
+                }
+                let t0 = crate::arch::ms();
+                drop(STACK.lock());
+                if held {
+                    WAITS.fetch_add(1, Relaxed);
+                    STUCK.fetch_add((crate::arch::ms().saturating_sub(t0) >= GIVE_UP_MS) as u32, Relaxed);
+                }
+            }
+            yield_now();
+        }
+        if let Some(sid) = stack_open(crate::procslot::SHARED_ROW) {
+            let s = Sock::of(crate::procslot::SHARED_ROW, sid, sock_gen(sid));
+            let _ = stack_bind(s, 49_270);
+            SID.store(sid, Release);
+            let t0 = crate::arch::ms();
+            let got = {
+                let _syscall = crate::arch::IrqMask::new();
+                stack_recvfrom(s, &mut [0u8; 64])
+            };
+            if got.is_none() {
+                GONE_MS.store(crate::arch::ms().saturating_sub(t0) as u32, Release);
+            }
+        }
+        ENDED.fetch_add(1, Release);
+    }
+
+    fn closer(_: usize) {
+        while SID.load(Acquire) == NONE && ENDED.load(Acquire) < 2 {
+            sleep_ticks(1);
+        }
+        let sid = SID.load(Acquire);
+        if sid != NONE {
+            sleep_ticks(20);
+            stack_close(sid);
+            let again = stack_open(crate::procslot::SHARED_ROW);
+            let t0 = crate::arch::ms();
+            while ENDED.load(Acquire) < 2 && crate::arch::ms().saturating_sub(t0) < 3_000 {
+                sleep_ticks(1);
+            }
+            if let Some(sid) = again {
+                stack_close(sid);
+            }
+        }
+        ENDED.fetch_add(1, Release);
+    }
+
+    pub fn selftest() {
+        if !e1000::nic_present() || !stack_built() {
+            serial_println!(":: NETLOCK: -> SKIP reason=no-e1000 ::");
+            return;
+        }
+        for a in [&HELD, &ENDED, &ASKS, &OUT, &IF_ON, &WAITS, &DOWNS, &STUCK] {
+            a.store(0, Release);
+        }
+        SID.store(NONE, Release);
+        GONE_MS.store(u32::MAX, Release);
+        let on = crate::arch::smp::worker_cpu(0).unwrap_or_else(cpu);
+        spawn("netlock-recv", receiver, 0, on, PRIO_NORMAL);
+        spawn("netlock-hold", holder, 0, on, PRIO_NORMAL);
+        spawn("netlock-close", closer, 0, on, PRIO_NORMAL);
+        let t0 = crate::arch::ms();
+        while ENDED.load(Acquire) < 3 && crate::arch::ms().saturating_sub(t0) < 20_000 {
+            sleep_ticks(5);
+        }
+        let held = HELD.load(Acquire);
+        let (asks, waits, stuck) = (ASKS.load(Relaxed), WAITS.load(Relaxed), STUCK.load(Relaxed));
+        let (out, on, gone) = (OUT.load(Relaxed), IF_ON.load(Relaxed), GONE_MS.load(Acquire));
+        let downs = DOWNS.load(Relaxed);
+        let left = STACK.lock().as_ref().map_or(0, |st| st.reg.iter().flatten().filter(|(_, o, _)| *o == ROW).count());
+        let ok = downs > 0 && left == 0 && ENDED.load(Acquire) == 3 && held == 3 && asks > 0 && waits > 0 && stuck == 0 && out == 0 && on == 0 && (gone as i64) < RECV_MS / 2;
+        serial_println!(
+            ":: NETLOCK: dev_holds={} dev_asks={} switched_out={} if_in_hold={} stack_holds={} stack_waits={} teardowns={} row_left={} stuck={} gone_ms={} -> {} ::",
+            if held & 1 != 0 { HOLDS } else { 0 }, asks, out, on, if held & 2 != 0 { HOLDS } else { 0 }, waits, downs, left, stuck,
+            if gone == u32::MAX { -1 } else { gone as i64 }, if ok { "PASS" } else { "FAIL" }
+        );
+    }
+
+    /// The stack exists or can be built now (no DHCP: `init` runs that).
+    fn stack_built() -> bool {
+        ensure_stack(&mut STACK.lock())
+    }
 }

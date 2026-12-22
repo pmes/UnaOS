@@ -1335,11 +1335,10 @@ static ALERT_SRC: AtomicU32 = AtomicU32::new(0);
 const ALERT_RATE: u32 = 48_000;
 const ALERT_MS: usize = 180;
 
-/// Ask for one alert sound on the next service tick. `Err("busy")` while an alert is latched or sounding.
+/// Ask for one alert sound on the next service tick. `Err("busy")` while an alert is sounding. ALERTRETRY (LEDGER SR10450): the
+/// mixer keeps the time of the ask and drops an alert that has not begun to play 1 s after it (`mixer::alert_ask`).
 pub fn request_alert() -> Result<(), &'static str> {
-    if alert_sounding() {
-        return Err("busy");
-    }
+    crate::audio::mixer::alert_ask(ALERT_SRC.load(Ordering::Acquire))?;
     ALERT.store(true, Ordering::Release);
     Ok(())
 }
@@ -1354,8 +1353,8 @@ fn alert_partial(n: usize, hz: u64, amp: i64) -> i64 {
     if neg { -s } else { s }
 }
 
-/// The chime's PCM (mono, 16-bit LE).
-fn alert_pcm() -> Vec<u8> {
+/// The chime's PCM (mono, 16-bit LE), as the mixer source takes it; also `tests sinkall`'s synthetic BT leg.
+pub fn alert_pcm() -> Vec<u8> {
     let total = ALERT_RATE as usize * ALERT_MS / 1000;
     let attack = ALERT_RATE as usize / 500; // 2 ms
     let mut v = Vec::with_capacity(total * 2);
@@ -1881,11 +1880,6 @@ pub fn fixture_feed(upto: u64) -> u64 {
 
 pub fn fixture_end() {
     src_end();
-}
-
-/// The alert's chime as the mixer source takes it (mono 16-bit, 48 kHz) — `tests sinkall`'s synthetic BT leg.
-pub fn alert_fixture_pcm() -> Vec<u8> {
-    alert_pcm()
 }
 
 // ── NLE4BKERNEL (rmbp-ledger B896) — TAIL-APPENDED: `start` refuses a stream whose codec rate is not its source's ──────────

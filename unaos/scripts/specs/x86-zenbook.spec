@@ -25,7 +25,7 @@
 #   * the typed fixtures register only from the `tests` verb, which needs a session on this `login` line: section 7 below
 #     (ZENBOOKLANETYPED, Z16, measured at d7ad4440e).
 #   * ZENBOOKLANELIST (zenbook-ledger Z19): the builder re-creates target/x86_64_esp every run (builder/src/main.rs:1252),
-#     so `test_zenbook` stages the LANE list (unaos/fixtures/lanes/zenbook/TESTS.LIST: `platform @zenbook`, `gen7 @rmbp12`)
+#     so `test_zenbook` stages the LANE list (unaos/fixtures/lanes/zenbook/TESTS.LIST: `platform @zenbook`, `audiomix @zenbook`, `gen7 @rmbp12`)
 #     through the ONE stager `bootlist_stage` and the builder carries it onto the ESP (UNAOS_BOOTLIST_STAGE,
 #     `stage_bootlist_carry`); the typist's first typed verb is held on the list's light summary. Section 8 pins the list.
 #   * the pixel witness (GOPIGNITEPIXEL, zenbook-ledger Z28): gop_ignite paints five named squares and reads them back before
@@ -65,9 +65,11 @@ REQUIRE \[login\] installer: create-user user=una\b
 REQUIRE \[desktop\] built at=
 REQUIRE :: OLDEST: board=zenbook year=2024 image=\S+ net=(absent|present) -> BOOTS ::
 
-# ── 8. ZENBOOKLANELIST (Z19): the lane list read as the Zenbook: the @zenbook line runs, the @rmbp12 line is counted ──
-REQUIRE \[bootlist\] list src=/boot/TESTS\.LIST bytes=\d+ light=1 heavy=0 heavy_mode=after boot=\S+ cpu=\d+ board=zenbook other=1\b
-REQUIRE :: BOOTLIST: ran=1 pass=1 fail=0 skip=0 heavy=none ms=\d+ ::
+# ── 8. ZENBOOKLANELIST (Z19): the lane list read as the Zenbook: the @zenbook lines run, the @rmbp12 line is counted ──
+REQUIRE \[bootlist\] list src=/boot/TESTS\.LIST bytes=\d+ light=2 heavy=0 heavy_mode=after boot=\S+ cpu=\d+ board=zenbook other=1\b
+REQUIRE :: BOOTLIST: ran=2 pass=2 fail=0 skip=0 heavy=none ms=\d+ ::
+# ALERTRETRY / AUDIOMIXZC (LEDGER SR10450): `tests audiomix` from the list: the mix rule and the retry rule, both offline
+REQUIRE :: AUDIOMIX: sources=2 mixed=ok underruns=0 mute=ok retry=ok -> PASS ::
 FORBID \[bootlist\] list=absent
 FORBID \[bootlist\] list src=.* board=(rmbp12|pi4|orin)\b
 
