@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 
-//! VUGCUT (SR1571): the frames of a cut shaft studied through its document, painted by the face core's own
+//! VUGCUT (SR1571, SR1560): the frames of a cut shaft studied through its document, of the hole tool and of a plate with a
+//! hole studied, painted by the face core's own
 //! `raster::render` and written with their words to docs/dev/evidence/wave36-seat/vugcut/frames/ (the shape of
-//! tests/study_frames.rs). Release and `#[ignore]`: the studies are past the dev sizes; figures in sr1571.md.
+//! tests/study_frames.rs). The two studies are release and
+//! `#[ignore]` (past the dev sizes); figures in sr1571.md and sr1560.md.
 
 #[path = "../../../unaos/libs/cad/vugface_core/tests/study_common/mod.rs"]
 mod study_common;
@@ -46,4 +48,39 @@ fn frames_the_keyed_shaft_studied() {
     f.run_here();
     assert!(study::is_current(&f.v), "{:?}", f.v.study.status);
     println!("{}", shot(&f, "keyed-shaft-study", "x, r on parts/keyed-shaft-study.vug (h 4, quarter 2, 500 N down at the end)"));
+}
+
+/// SR1560: the hole tool on the plate: a thread typed (its size said to be recalled), a refusal's sentence, and
+/// parts/plate-three-holes.vug, a plain, a counterbored and a countersunk hole.
+#[test]
+fn frames_the_hole_tool() {
+    let text = std::fs::read_to_string(evidence().join("parts/plate-three-holes.vug")).expect("the part");
+    let plain: String = text.lines().filter(|l| !l.starts_with("hole ")).map(|l| format!("{l}\n")).collect();
+    let mut f = host(open_at(&plain, (640, 480)));
+    let (x, y) = f.v.project_f64([30.0, 30.0, 10.0]).expect("in view");
+    f.hover(x, y);
+    f.key("b");
+    f.typed("M6");
+    shot(&f, "hole-typed", "b on the plate's top, M6 typed");
+    f.typed("70");
+    f.key("Return");
+    let said = f.v.hole.as_ref().and_then(|t| t.note.clone()).expect("a refusal");
+    assert!(said.starts_with("the hole cuts the body into 3 pieces"), "{said}");
+    shot(&f, "hole-refused", &format!("... 70 typed, Enter: {said}"));
+    let mut f = host(open_at(&text, (640, 480)));
+    f.key("t");
+    shot(&f, "plate-three-holes", "parts/plate-three-holes.vug, t (the feature tree)");
+}
+
+/// SR1560: a plate with a hole in tension (parts/plate-hole-tension.vug: h 8, quarter 8, 1.6 kN).
+#[test]
+#[ignore = "release: 53,727 DOF"]
+fn frames_the_plate_with_a_hole_studied() {
+    let text = std::fs::read_to_string(evidence().join("parts/plate-hole-tension.vug")).expect("the part");
+    let mut f = host(open_at(&text, (960, 600)));
+    f.key("x");
+    f.key("r");
+    f.run_here();
+    assert!(study::is_current(&f.v), "{:?}", f.v.study.status);
+    println!("{}", shot(&f, "plate-hole-tension", "x, r on parts/plate-hole-tension.vug (h 8, quarter 8, 1.6 kN along the plate)"));
 }

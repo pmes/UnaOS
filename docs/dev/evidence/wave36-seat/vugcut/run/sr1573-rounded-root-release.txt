@@ -1,0 +1,23 @@
+load-gate: load 4.45 avail 15293 MB disk 28G at 03:41:34
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling doc_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/doc_core)
+    Finished `release` profile [optimized] target(s) in 14.77s
+     Running tests/keyway.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugcut2/release/build/doc_core/7ba79e32d3a38665/out/keyway-7ba79e32d3a38665)
+
+running 1 test
+r 1: meshing: about 15356 to 61424 elements, about 120 to 480 MB, minutes
+r 1: general mesh: 31026 nodes (4163 corners), 21377 T10, dihedral 5.00 .. 173.41 deg, min face angle 20.02 deg, volume 19416.325617 mm3 (body 19416.585381); 3 round(s), 334 quality insertions, 441 relocations, 3 peeled, 54 untangling moves, 326 bad left in 12.9 s; peak 7.086 at Vec3 { x: 31.114943186946412, y: 2.556307983491347, z: -7.580586355522797 }, gap 0.176
+r 0.5: meshing: about 69111 to 276444 elements, about 540 to 2160 MB, minutes
+r 0.5: TooLarge: study t1 (line 28) needs 138222 elements, past this machine's limit of 60000; a coarser h asks for less (0.5 s)
+test a_rounded_keyway_root_measured ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 14.13s
+

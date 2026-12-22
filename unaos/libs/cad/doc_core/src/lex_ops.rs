@@ -159,3 +159,39 @@ pub(super) fn op_stmt(verb: &str, f: &mut Fields) -> Result<Op, Refusal> {
         _ => Op::LaserCut { polylines: f.polys("polylines")?, passes: f.u32("passes")? },
     })
 }
+
+/// VUG-HOLE-FEATURE (SR1560): a hole's own keys: `at=`, `d=` or `std=` with `fit=`, `depth=`, at most one of `cbore=` and
+/// `csink=`. The numbers are judged at replay (a param may drive them).
+pub(super) fn hole_fields(f: &mut Fields) -> Result<crate::hole::Hole, Refusal> {
+    use crate::hole::{FITS, Head, Hole, Size};
+    let (line, vcol) = (f.line, f.vcol);
+    let keys = |s| Refusal { line, col: vcol, what: What::HoleKeys(s) };
+    let at = f.nums::<2>("at")?;
+    let size = match (f.opt("d"), f.opt("std")) {
+        (Some(d), None) => Size::Mm(num(&d, "d", line)?),
+        (None, Some(v)) => {
+            let Val::Word(w) = &v.val else { return Err(bad(&v, "std", line)) };
+            let t = crate::METRIC.iter().find(|t| t.name == w).ok_or_else(|| Refusal { line, col: v.col, what: What::UnknownStd(w.clone()) })?;
+            Size::Iso { thread: t.name, fit: f.pick("fit", &FITS)? }
+        }
+        _ => return Err(keys("a hole takes its diameter as d=<mm>, or as std=<M size> with fit=fine, medium or coarse: exactly one of the two")),
+    };
+    let dv = f.req("depth")?;
+    let depth = match &dv.val {
+        Val::Word(w) if w == "thru" => None,
+        _ => Some(num(&dv, "depth", line)?),
+    };
+    let head = match (f.opt("cbore"), f.opt("csink")) {
+        (None, None) => Head::Plain,
+        (Some(v), None) => {
+            let [d, h] = nums::<2>(&v, "cbore", line)?;
+            Head::Cbore { d, h }
+        }
+        (None, Some(v)) => {
+            let [d, deg] = nums::<2>(&v, "csink", line)?;
+            Head::Csink { d, deg }
+        }
+        _ => return Err(keys("a hole takes a counterbore or a countersink, not both")),
+    };
+    Ok(Hole { at, size, depth, head })
+}

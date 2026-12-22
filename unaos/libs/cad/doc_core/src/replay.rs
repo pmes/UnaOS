@@ -106,6 +106,8 @@ pub enum Fault {
     AmbiguousFace { name: String, faces: Vec<String>, count: u32, choices: Vec<FaceChoice> },
     /// A stored face word that does not read (only a Doc built in code can hold one): brep_core's named reason.
     BadFaceWord { name: String, what: &'static str },
+    /// VUG-HOLE-FEATURE (SR1560): a hole that was not made, as a sentence.
+    Hole(crate::hole::HoleFault),
 }
 
 /// VUGSTUDYLIFT (SR1387): one face an ambiguous face word names, as a fix card offers it: its word (outer brackets
@@ -470,6 +472,7 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
     let bt = tol; // VUGBREPSWAP (SR492): the document's Tol is brep_core's (geom_core's one Tol).
     let ids = Ids::of(doc); // VUGDOCNAMES (SR1339): one document id, one EntityId
     let mut built: BTreeSet<String> = BTreeSet::new();
+    let mut holes = crate::hole::Holes::new(); // VUG-HOLE-FEATURE (SR1560): each hole's cutter, for a pattern of it
     let mut bodies: Vec<Body> = Vec::new(); // VUGDOCBOOL (SR1332): the named bodies, in the order they opened
     for (i, s) in doc.stmts.iter().enumerate() {
         let line = doc.line(i); if edit_step(&mut r, &mut built, s, (line, i), bt, &ids) { stand(&mut bodies, s, &built, &r); continue; } // VUGFACEFILLET (SR511): fillet / chamfer after their feature; VUGDOCBOOL (SR1332): the edit stands in its body
@@ -485,7 +488,11 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
             // VUGPATTERN (SR1351)
             Stmt::Pattern { id, of, kind, count } => {
                 let feature = doc.stmts.iter().map(|x| x.plain()).find(|x| x.id() == Some(of.as_str()));
-                pattern_step(&mut r, &mut built, &mut bodies, (id, feature, of, kind, *count), line, |f| sweep(f, &by_id, &work, bt, &ids), bt);
+                pattern_step(&mut r, &mut built, &mut bodies, (id, feature, of, kind, *count), line, |f| sweep(f, &by_id, &work, bt, &ids), &holes, bt);
+                continue;
+            }
+            Stmt::Hole { id, on, face, hole } => {
+                hole_step(&mut r, &mut built, &mut bodies, &mut holes, (id, on, face, hole), (doc, i), bt, &ids);
                 continue;
             }
             Stmt::Mirror { id, of, plane_o, plane_n, join } => {
@@ -741,19 +748,26 @@ impl Ids {
                 ids.ix.insert(id.clone(), i as u32);
                 ids.names.insert(i as u32, id.clone());
             }
+            // VUG-HOLE-FEATURE (SR1560): a hole's faces, `<id>.bore` and the rest.
+            if let Stmt::Hole { id, hole, .. } = s.plain() {
+                for (w, k) in crate::hole::words(id, i, hole) {
+                    ids.ix.insert(w.clone(), k);
+                    ids.names.insert(k, w);
+                }
+            }
         }
         ids
     }
     /// An id word of a statement at index `at`: an entity declared before it, else gone.
     fn look(&self, w: &str, at: usize) -> Look {
         match self.ix.get(w) {
-            Some(&i) if (i as usize) < at => Look::Entity(i),
+            Some(&i) if crate::hole::declared_at(i) < at => Look::Entity(i),
             _ => Look::Gone,
         }
     }
     /// The id of entity statement `i`, if it is declared before `before`.
     fn name(&self, i: u32, before: usize) -> Option<String> {
-        if (i as usize) < before { self.names.get(&i).cloned() } else { None }
+        if crate::hole::declared_at(i) < before { self.names.get(&i).cloned() } else { None }
     }
 }
 
@@ -1065,6 +1079,7 @@ impl core::fmt::Debug for Fault {
             Fault::Instance { k, fault } => write!(f, "Instance({}, {:?})", k, fault), // VUGPATTERN (SR1351)
             Fault::Missed => f.write_str("Missed"),
             Fault::FullTurn { max } => write!(f, "FullTurn(max {})", max),
+            Fault::Hole(w) => write!(f, "Hole: {w}"), // VUG-HOLE-FEATURE (SR1560)
             Fault::Material(e) => write!(f, "Material({:?})", e), // VUGSTUDY (SR1370)
             Fault::NoSuchFace { name, .. } => write!(f, "NoSuchFace({:?})", name),
             Fault::AmbiguousFace { name, .. } => write!(f, "AmbiguousFace({:?})", name),
@@ -1251,9 +1266,14 @@ fn pattern_step(
     (id, feature, of, kind, count): (&String, Option<&Stmt>, &String, &crate::PatternKind, u32),
     line: u32,
     build: impl Fn(&Stmt) -> Option<Result<Brep, Fault>>,
+    holes: &crate::hole::Holes,
     tol: Tol,
 ) {
-    let Some(Stmt::Combined { feature, op, into }) = feature else { return fail(r, line, id, Fault::NotSweep) };
+    let (feature, op, into) = match feature {
+        Some(Stmt::Combined { feature, op, into }) => (&**feature, *op, into),
+        Some(h @ Stmt::Hole { on, .. }) => (h, brep_core::Op::Difference, on), // VUG-HOLE-FEATURE (SR1560)
+        _ => return fail(r, line, id, Fault::NotSweep),
+    };
     if !built.contains(of) {
         return fail(r, line, id, Fault::Upstream(of.clone()));
     }
@@ -1261,7 +1281,8 @@ fn pattern_step(
         Ok(kb) => kb,
         Err(w) => return fail(r, line, id, Fault::Upstream(w)),
     };
-    let tool = match build(feature) {
+    let again = holes.get(of).map(|h| h.cutter(&base, crate::hole::travel(kind, count), tol));
+    let tool = match again.or_else(|| build(feature)) {
         Some(Ok(t)) => t,
         Some(Err(f)) => return fail(r, line, id, f),
         None => return fail(r, line, id, Fault::Upstream(of.clone())),
@@ -1275,7 +1296,7 @@ fn pattern_step(
             count,
         },
     };
-    match brep_core::pattern(&base, &tool, *op, &layout, 1, tol) {
+    match brep_core::pattern(&base, &tool, op, &layout, 1, tol) {
         Ok(p) => {
             bodies[k].brep = Ok(p.brep.clone());
             bodies[k].at = id.clone();
@@ -1337,6 +1358,51 @@ fn mirror_step(
             if join {
                 bodies[k].brep = Err(id.clone());
             }
+            fail(r, line, id, f);
+        }
+    }
+}
+
+// ---- VUG-HOLE-FEATURE (SR1560): a hole replays onto its body ----
+
+/// The hole statement: its body live (else `Upstream`), its face word resolved on the body as it stands here by the study's
+/// road ([`study_face`]), then ONE cutter subtracted by [`settle`] (hole.rs). Success stands the hole in the body; a refusal
+/// holds the body, like any combining feature's.
+#[allow(clippy::too_many_arguments)]
+fn hole_step(
+    r: &mut Replay,
+    built: &mut BTreeSet<String>,
+    bodies: &mut [Body],
+    holes: &mut crate::hole::Holes,
+    (id, on, face, hole): (&String, &String, &String, &crate::hole::Hole),
+    (doc, at): (&Doc, usize),
+    tol: Tol,
+    ids: &Ids,
+) {
+    let line = doc.line(at);
+    let (k, base) = match live(bodies, on) {
+        Ok(kb) => kb,
+        Err(w) => return fail(r, line, id, Fault::Upstream(w)),
+    };
+    let made = study_face(&base, face, at, ids, tol)
+        .and_then(|rf| base.resolve_face(&rf).map_err(|_| Fault::BadFaceWord { name: unbracket(face), what: "no face" }))
+        .and_then(|f| crate::hole::place(&base, f, &unbracket(face), crate::hole::opening_sketch(doc, on), hole, at, tol))
+        .and_then(|p| {
+            let cutter = p.cutter(&base, 0.0, tol)?;
+            let res = settle(&base, &cutter, brep_core::Op::Difference, tol).map_err(|f| p.cut_fault(f))?;
+            p.opened(&res)?;
+            Ok((p, res))
+        });
+    match made {
+        Ok((p, res)) => {
+            bodies[k].at = id.clone();
+            holes.insert(id.clone(), p);
+            bodies[k].brep = Ok(res.clone());
+            built.insert(id.clone());
+            r.solids.push(SolidOut { id: id.clone(), brep: res });
+        }
+        Err(f) => {
+            bodies[k].brep = Err(id.clone());
             fail(r, line, id, f);
         }
     }

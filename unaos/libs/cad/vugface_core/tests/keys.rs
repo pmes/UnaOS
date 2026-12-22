@@ -104,7 +104,8 @@ fn vugfacekeynames_ring_edge_names_every_byte() {
 fn vugfacekeynames_help_spellings_unchanged() {
     let col = |t: &[(&'static str, &'static str)]| t.iter().map(|r| r.0).collect::<Vec<&'static str>>();
     // SHELL (SR1553): the shell tool's row "w" after the edge tool's, old -> new: the one spelling added.
-    assert_eq!(col(vugface_core::help::SHORTCUTS), ["h / 0", "1", "3", "7", "p", "l / c / a", "e", "o", "d", "Esc", "click", "middle / right drag", "Alt+drag", "wheel / pinch", "f / Shift+f", "w", "i", "Tab", "Enter / Backspace", "Escape", "PageDown / PageUp", "r", "t", "u / U", "Up / Down, Delete, Enter", "s / Cmd+S", "Cmd+Shift+S", "d (outside a sketch)", "x", "?"]);
+    // VUG-HOLE-FEATURE (SR1560): the hole tool's row "b" after the shell's: the one spelling added.
+    assert_eq!(col(vugface_core::help::SHORTCUTS), ["h / 0", "1", "3", "7", "p", "l / c / a", "e", "o", "d", "Esc", "click", "middle / right drag", "Alt+drag", "wheel / pinch", "f / Shift+f", "w", "b", "i", "Tab", "Enter / Backspace", "Escape", "PageDown / PageUp", "r", "t", "u / U", "Up / Down, Delete, Enter", "s / Cmd+S", "Cmd+Shift+S", "d (outside a sketch)", "x", "?"]);
     // FEA-KINDS (SR1495): one row added, "[ / ]" (the modes of a natural-frequency or buckling result); every spelling
     // before it unchanged. FEA-REACTIONS (SR1517): one row added, "n" (the force each support carries), after "v"; every
     // other spelling unchanged.

@@ -1,0 +1,385 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! VUG-HOLE-FEATURE (LEDGER SR1560): a hole as ONE statement, `hole <id> on=<body> face=<flat face's word> at=[x y]
+//! d=<mm> | std=<M size> fit=fine|medium|coarse depth=thru|<mm> [cbore=[D h] | csink=[D deg]]`.
+//!
+//! WHERE. On a face parallel to the sketch that opened the body (either cap of a plate, a step on it), `at` is that sketch's
+//! x and y ([`opening_sketch`]), whichever way the face looks; on any other flat face it is the face's own frame (a side's
+//! starts at its segment's start and runs along it, then along the extrude). The hole runs from the face into the body,
+//! square to it. `depth` is from the face to the flat bottom (a drill's point is not modelled); `thru` runs
+//! past the body's far side.
+//! ONE CUTTER. The hole is one revolve of a stepped profile about its axis, its mouth flush with the face, subtracted by
+//! THE boolean (replay.rs `settle`): bore r; a counterbore D wide and h deep; a countersink D wide at the face, `deg` the
+//! full angle of its cone.
+//! THE WORDS. Each profile segment carries an EntityId of its own ([`seg_id`]: past every statement's index), spelled
+//! `<id>.bore`, `<id>.cbore`, `<id>.cbore-floor`, `<id>.csink`, `<id>.bottom` in the document's one id map (replay.rs
+//! `Ids`): `[operand 1 [swept revolve h1.bore]]` names the bore as any swept face's word does, through later booleans and
+//! a pattern (`[operand 1 [instance 2 [swept revolve h1.bore]]]`). A dotted word is no statement id, so none collides.
+//! THE STANDARD. `std=` takes its diameter from [`crate::standards`] (ISO 273). Those figures are RECALLED, not checked
+//! against the document, and [`Size::words`] says so; nothing here says a hole is to a standard.
+//! REFUSALS are sentences ([`HoleFault`]): what does not fit, and what to do.
+
+use crate::replay::Fault;
+use crate::{Class, METRIC, Stmt, Tol, f64_text};
+use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use brep_core::{Brep, Frame, Source, Surface, SurfaceKind, Vec2};
+use sketch_core::{Edge, EntityId, Loop, Profile};
+
+/// The bore: a diameter in mm, or an ISO 273 clearance hole by its thread and series.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Size {
+    Mm(f64),
+    Iso { thread: &'static str, fit: Class },
+}
+
+impl Size {
+    /// The diameter (mm).
+    pub fn mm(&self) -> f64 {
+        match self {
+            Size::Mm(d) => *d,
+            Size::Iso { thread, fit } => METRIC.iter().find(|t| t.name == *thread).map_or(0.0, |t| t.hole(*fit)),
+        }
+    }
+    /// What a person reads: the diameter, and for a table row the standard by number, the row, and that it is recalled.
+    pub fn words(&self) -> String {
+        match self {
+            Size::Mm(d) => format!("{} mm", f64_text(*d)),
+            Size::Iso { thread, fit } => {
+                format!("{} mm (ISO 273 {}, {thread}; recalled, not checked against the standard)", f64_text(self.mm()), fit.name())
+            }
+        }
+    }
+}
+
+/// The hole's mouth.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Head {
+    Plain,
+    /// `cbore=[D h]`: D wide, h deep from the face, a flat floor.
+    Cbore { d: f64, h: f64 },
+    /// `csink=[D deg]`: D wide at the face, `deg` the full cone angle in degrees.
+    Csink { d: f64, deg: f64 },
+}
+
+/// The hole's own fields (the statement's id, body and face stand beside it).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hole {
+    pub at: [f64; 2],
+    pub size: Size,
+    /// None: `depth=thru`.
+    pub depth: Option<f64>,
+    pub head: Head,
+}
+
+/// `fit=`'s words: the clearance series (never the tap drill).
+pub(crate) const FITS: [(&str, Class); 3] = [("fine", Class::Fine), ("medium", Class::Medium), ("coarse", Class::Coarse)];
+
+/// The profile segments, in the order of their ids.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seg {
+    Bore,
+    Cbore,
+    CboreFloor,
+    Csink,
+    Bottom,
+}
+
+const SEGS: [(Seg, &str); 5] = [(Seg::Bore, "bore"), (Seg::Cbore, "cbore"), (Seg::CboreFloor, "cbore-floor"), (Seg::Csink, "csink"), (Seg::Bottom, "bottom")];
+
+/// A synthetic EntityId's base: above every statement index, below the gone placeholders (`replay::GONE`).
+const BASE: u32 = 1 << 30;
+/// The mouth and a through hole's far end: segments the body never keeps, with no word.
+const UNNAMED: u32 = 7;
+
+/// The EntityId of segment `k` (0..8) of the hole statement at index `at`.
+fn raw_id(at: usize, k: u32) -> u32 {
+    BASE + (at as u32) * 8 + k
+}
+
+/// The EntityId of `seg` of the hole statement at index `at`.
+pub fn seg_id(at: usize, seg: Seg) -> u32 {
+    raw_id(at, seg as u32)
+}
+
+/// The index of the statement that declares EntityId `i`: itself, or the hole statement's for a segment's.
+pub(crate) fn declared_at(i: u32) -> usize {
+    if i >= BASE { ((i - BASE) / 8) as usize } else { i as usize }
+}
+
+/// The segments a hole statement has, each with its word (`<id>.<segment>`) and EntityId.
+pub(crate) fn words(id: &str, at: usize, h: &Hole) -> Vec<(String, u32)> {
+    let has = |s: Seg| match s {
+        Seg::Bore => true,
+        Seg::Cbore | Seg::CboreFloor => matches!(h.head, Head::Cbore { .. }),
+        Seg::Csink => matches!(h.head, Head::Csink { .. }),
+        Seg::Bottom => h.depth.is_some(),
+    };
+    SEGS.iter().filter(|(s, _)| has(*s)).map(|(s, w)| (format!("{id}.{w}"), seg_id(at, *s))).collect()
+}
+
+/// Why a hole was not made.
+#[derive(Clone, Debug, PartialEq)]
+pub enum HoleFault {
+    /// The face is not flat.
+    Curved { face: String, kind: SurfaceKind },
+    /// A dimension that cannot be (said whole).
+    Size(String),
+    /// The mouth cuts nothing of the face it is on.
+    OffFace { face: String },
+    /// The boolean's refusal, or a result that is no one body.
+    Cut { head: Head, fault: Box<Fault> },
+}
+
+impl core::fmt::Display for HoleFault {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            HoleFault::Curved { face, kind: SurfaceKind::Cylinder } => {
+                write!(f, "the face [{face}] is round: a hole into a round face is not built yet (owed CUT-CROSS); put the hole on a flat face")
+            }
+            HoleFault::Curved { face, kind } => write!(f, "the face [{face}] is a {}, not flat; put the hole on a flat face", kind_word(*kind)),
+            HoleFault::Size(s) => f.write_str(s),
+            HoleFault::OffFace { face } => {
+                write!(f, "the hole does not cut the face [{face}] it is on: it lies off it, or covers all of it; check at= and the diameter")
+            }
+            HoleFault::Cut { head, fault } => {
+                let sink = matches!(head, Head::Csink { .. });
+                match &**fault {
+                    Fault::EmptyBody => f.write_str("the hole takes away the whole body"),
+                    Fault::MultipleSolids { solids } => write!(f, "the hole cuts the body into {solids} pieces, and a body is one piece; move it or make it smaller"),
+                    _ if sink => write!(
+                        f,
+                        "the countersink runs over the edge of its face or into another hole, which is not built yet; keep it whole on the face, or use a counterbore ({fault:?})"
+                    ),
+                    Fault::Brep(brep_core::Refusal::Contact { what, .. }) => {
+                        write!(f, "the hole only just touches another face of the body ({what}); move it or change its size a little")
+                    }
+                    Fault::Brep(brep_core::Refusal::NotClosedForm { .. }) => {
+                        write!(f, "the hole meets a round face or another hole at an angle, which is not built yet (owed CUT-CROSS); move it ({fault:?})")
+                    }
+                    other => write!(f, "the hole could not be cut ({other:?}); move it or change its size"),
+                }
+            }
+        }
+    }
+}
+
+fn kind_word(k: SurfaceKind) -> &'static str {
+    match k {
+        SurfaceKind::Plane => "plane",
+        SurfaceKind::Cylinder => "cylinder",
+        SurfaceKind::Cone => "cone",
+        SurfaceKind::Sphere => "sphere",
+        SurfaceKind::Torus => "rounded (torus) face",
+    }
+}
+
+/// A hole placed on its body: what the hole statement cuts with, and a pattern of it cuts with again.
+#[derive(Clone, Debug)]
+pub(crate) struct Placed {
+    /// The hole's sketch frame: the mouth's centre, y into the body, x in the face.
+    frame: Frame,
+    hole: Hole,
+    /// The hole statement's index (its segments' ids).
+    stmt: usize,
+    /// The face's own source on the body before the hole.
+    on: Source,
+    face: String,
+}
+
+/// The placed sketch that opened body `on`: its extrude's or revolve's (a boolean's is its `a` body's); None for a mirrored
+/// body, whose sketch lies elsewhere.
+pub(crate) fn opening_sketch(doc: &crate::Doc, on: &str) -> Option<Frame> {
+    let find = |id: &str| doc.stmts.iter().map(|s| s.plain()).find(|s| s.id() == Some(id));
+    let mut body = on;
+    loop {
+        match find(body)? {
+            Stmt::Boolean { a, .. } => body = a,
+            Stmt::Extrude { sketch, .. } | Stmt::Revolve { sketch, .. } => {
+                let Stmt::Sketch { o, z, x, .. } = find(sketch)? else { return None };
+                let v = |a: &[f64; 3]| brep_core::Vec3::new(a[0], a[1], a[2]);
+                return Frame::new(v(o), v(z), v(x)).ok();
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// The frame `at` is read in on a flat face of frame `pf` (module doc, WHERE).
+fn at_frame(sketch: Option<Frame>, pf: &Frame, tol: Tol) -> Frame {
+    sketch.filter(|s| s.z.cross(pf.z).mag() <= tol.ang).unwrap_or(*pf)
+}
+
+/// The `at=` a point `p` of the flat face slot `f` of body `on` (its solid `b`) is written as (the face's hole tool); None
+/// for a face that is not flat.
+pub fn at_of(doc: &crate::Doc, on: &str, b: &Brep, f: u32, p: brep_core::Vec3) -> Option<[f64; 2]> {
+    let Surface::Plane { f: pf } = &b.faces.get(f as usize)?.surface else { return None };
+    let (x, y, _) = at_frame(opening_sketch(doc, on), pf, doc.tol).local(p);
+    Some([x, y])
+}
+
+/// The hole statement at index `stmt` placed on face slot `f` of `body` (`face` the word as written, for sentences;
+/// `sketch` the body's [`opening_sketch`]): the face must be flat and the dimensions make a hole.
+pub(crate) fn place(body: &Brep, f: u32, face: &str, sketch: Option<Frame>, hole: &Hole, stmt: usize, tol: Tol) -> Result<Placed, Fault> {
+    let bad = |w: HoleFault| Fault::Hole(w);
+    let fc = &body.faces[f as usize];
+    let Surface::Plane { f: pf } = &fc.surface else {
+        return Err(bad(HoleFault::Curved { face: face.to_string(), kind: fc.surface.kind() }));
+    };
+    let into = if fc.reversed { pf.z } else { -pf.z };
+    let of = at_frame(sketch, pf, tol);
+    let at = of.at(hole.at[0], hole.at[1], 0.0);
+    let mouth = at - pf.z * (at - pf.o).dot(pf.z);
+    // y runs into the body, so z = x cross y.
+    let frame = Frame::new(mouth, of.x.cross(into), of.x).map_err(Fault::Brep)?;
+    sizes(hole, tol).map_err(|s| bad(HoleFault::Size(s)))?;
+    Ok(Placed { frame, hole: *hole, stmt, on: fc.src.clone(), face: face.to_string() })
+}
+
+/// The countersink's depth: (R - r) / tan(deg / 2).
+fn sink_depth(r: f64, big: f64, deg: f64) -> f64 {
+    (big - r) / libm::tan(deg.to_radians() / 2.0)
+}
+
+/// Whether the dimensions make a hole; else the sentence.
+fn sizes(h: &Hole, tol: Tol) -> Result<(), String> {
+    let d = h.size.mm();
+    let mm = f64_text;
+    let pos = |x: f64| x.is_finite() && x > tol.lin;
+    if !pos(d) {
+        return Err(format!("the hole's diameter is {} mm; it must be more than nothing", mm(d)));
+    }
+    if let Some(z) = h.depth {
+        if !pos(z) {
+            return Err(format!("the hole's depth is {} mm; it must be more than nothing (or depth=thru)", mm(z)));
+        }
+    }
+    let deep = |head: &str, k: f64| match h.depth {
+        Some(z) if !(k < z - tol.lin) => Err(format!("the {head} is {} mm deep and the hole only {} mm; make the hole deeper", mm(libm::round(k * 1e4) / 1e4), mm(z))),
+        _ => Ok(()),
+    };
+    match h.head {
+        Head::Plain => Ok(()),
+        Head::Cbore { d: big, h: k } => {
+            if !(big > d + 2.0 * tol.lin) || !big.is_finite() {
+                return Err(format!("the counterbore is {} mm wide and the hole {} mm; it must be wider than the hole", mm(big), mm(d)));
+            }
+            if !pos(k) {
+                return Err(format!("the counterbore is {} mm deep; it must be more than nothing", mm(k)));
+            }
+            deep("counterbore", k)
+        }
+        Head::Csink { d: big, deg } => {
+            if !(big > d + 2.0 * tol.lin) || !big.is_finite() {
+                return Err(format!("the countersink is {} mm wide and the hole {} mm; it must be wider than the hole", mm(big), mm(d)));
+            }
+            if !(deg > 0.0 && deg < 180.0) {
+                return Err(format!("the countersink's angle is {} degrees; it must be between 0 and 180 (90 is usual)", mm(deg)));
+            }
+            deep("countersink", sink_depth(d / 2.0, big / 2.0, deg))
+        }
+    }
+}
+
+impl Placed {
+    /// The cutter: the stepped profile revolved a full turn about the hole's axis. A through hole's length clears every
+    /// point of `body` seen from the mouth in any direction, `reach` mm of travel added (a pattern moves the cutter).
+    pub(crate) fn cutter(&self, body: &Brep, reach: f64, tol: Tol) -> Result<Brep, Fault> {
+        const CHORD: f64 = 1.0;
+        let h = &self.hole;
+        let r = h.size.mm() / 2.0;
+        let (len, end) = match h.depth {
+            Some(z) => (z, seg_id(self.stmt, Seg::Bottom)),
+            None => {
+                let t = brep_core::tessellate(body, CHORD, tol).map_err(Fault::Brep)?;
+                let far = t.mesh.positions.iter().map(|p| (*p - self.frame.o).mag()).fold(0.0, f64::max);
+                (2.0 * (far + CHORD) + libm::fabs(reach) + 1.0 + self.mouth_depth(), raw_id(self.stmt, UNNAMED))
+            }
+        };
+        let s = |g: Seg| seg_id(self.stmt, g);
+        let mouth = raw_id(self.stmt, UNNAMED);
+        // (the segment's end, its id), from the axis at the mouth outward, down, and back to the axis.
+        let mut p: Vec<((f64, f64), u32)> = Vec::new();
+        match h.head {
+            Head::Plain => p.push(((r, 0.0), mouth)),
+            Head::Cbore { d, h: k } => p.extend([((d / 2.0, 0.0), mouth), ((d / 2.0, k), s(Seg::Cbore)), ((r, k), s(Seg::CboreFloor))]),
+            Head::Csink { d, deg } => p.extend([((d / 2.0, 0.0), mouth), ((r, sink_depth(r, d / 2.0, deg)), s(Seg::Csink))]),
+        }
+        p.extend([((r, len), s(Seg::Bore)), ((0.0, len), end), ((0.0, 0.0), mouth)]);
+        let mut from = Vec2::new(0.0, 0.0);
+        let mut area = 0.0;
+        let mut edges = Vec::new();
+        for ((x, y), id) in p {
+            let to = Vec2::new(x, y);
+            area += (from.x * to.y - to.x * from.y) / 2.0;
+            edges.push(Edge::Line { from, to, src: EntityId(id) });
+            from = to;
+        }
+        let prof = Profile { outer: Loop { edges, area }, holes: Vec::new() };
+        brep_core::revolve(&prof, &self.frame, Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0), core::f64::consts::TAU, tol).map_err(Fault::Brep)
+    }
+
+    fn mouth_depth(&self) -> f64 {
+        match self.hole.head {
+            Head::Plain => 0.0,
+            Head::Cbore { h, .. } => h,
+            Head::Csink { d, deg } => sink_depth(self.hole.size.mm() / 2.0, d / 2.0, deg),
+        }
+    }
+
+    /// The boolean's refusal as the hole's.
+    pub(crate) fn cut_fault(&self, fault: Fault) -> Fault {
+        Fault::Hole(HoleFault::Cut { head: self.hole.head, fault: Box::new(fault) })
+    }
+
+    /// Whether the cut body `res` shows the hole's mouth in the face it is on: a face of the hole beside that face.
+    pub(crate) fn opened(&self, res: &Brep) -> Result<(), Fault> {
+        let on = brep_core::strip0(&self.on);
+        let is_on = |s: &Source| brep_core::strip0(s) == on;
+        let mine = |s: &Source| matches!(s, Source::Operand { k: 1, of } if matches!(&**of, Source::Swept { entity, .. } if entity.0 >= BASE && declared_at(entity.0) == self.stmt));
+        let face_of = |ce: &brep_core::CoEdge| &res.faces[res.loops[ce.loop_ as usize].face as usize];
+        let beside = res.coedges.iter().filter(|c| mine(&face_of(c).src)).any(|c| {
+            res.coedges.iter().any(|o| {
+                let g = face_of(o);
+                o.edge == c.edge && (is_on(&g.src) || g.also.iter().any(is_on))
+            })
+        });
+        if beside { Ok(()) } else { Err(Fault::Hole(HoleFault::OffFace { face: self.face.clone() })) }
+    }
+}
+
+/// The hole of a statement (through any `Driven`): its id, body, face word and fields.
+pub fn hole_of(s: &Stmt) -> Option<(&str, &str, &str, &Hole)> {
+    match s.plain() {
+        Stmt::Hole { id, on, face, hole } => Some((id, on, face, hole)),
+        _ => None,
+    }
+}
+
+/// The hole in the words a face shows beside its row: "6.6 mm (ISO 273 medium, M6; recalled, ..) through, counterbore 11 x 6.5 mm".
+pub fn hole_words(h: &Hole) -> String {
+    let depth = match h.depth {
+        None => String::from("through"),
+        Some(z) => format!("{} mm deep", f64_text(z)),
+    };
+    let head = match h.head {
+        Head::Plain => String::new(),
+        Head::Cbore { d, h } => format!(", counterbore {} mm wide, {} mm deep", f64_text(d), f64_text(h)),
+        Head::Csink { d, deg } => format!(", countersink {} mm wide, {} degrees", f64_text(d), f64_text(deg)),
+    };
+    format!("{} {depth}{head}", h.size.words())
+}
+
+/// Every hole's cutter kept as it is replayed, by the hole statement's id: a pattern of it cuts with it again.
+pub(crate) type Holes = alloc::collections::BTreeMap<String, Placed>;
+
+/// How far a pattern carries the cutter (mm), added to a through hole's length.
+pub(crate) fn travel(kind: &crate::PatternKind, count: u32) -> f64 {
+    match kind {
+        crate::PatternKind::Linear { spacing, .. } => libm::fabs(*spacing) * count as f64,
+        crate::PatternKind::Circular { .. } => 0.0,
+    }
+}

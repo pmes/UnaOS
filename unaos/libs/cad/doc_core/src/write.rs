@@ -437,6 +437,30 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             w.f("t", *t);
             w.w("open", open);
         }
+        // VUG-HOLE-FEATURE (SR1560)
+        Stmt::Hole { id, on, face, hole } => {
+            use crate::hole::{FITS, Head, Size};
+            w.head("hole", id);
+            w.w("on", on);
+            w.w("face", face);
+            w.arr("at", &hole.at);
+            match hole.size {
+                Size::Mm(d) => w.f("d", d),
+                Size::Iso { thread, fit } => {
+                    w.w("std", thread);
+                    w.w("fit", word_of(&FITS, fit));
+                }
+            }
+            match hole.depth {
+                Some(z) => w.f("depth", z),
+                None => w.w("depth", "thru"),
+            }
+            match hole.head {
+                Head::Plain => {}
+                Head::Cbore { d, h } => w.arr("cbore", &[d, h]),
+                Head::Csink { d, deg } => w.arr("csink", &[d, deg]),
+            }
+        }
         Stmt::Mirror { id, of, plane_o, plane_n, join } => {
             w.head("mirror", id);
             w.w("of", of);

@@ -16,7 +16,7 @@
 //!   revolve `angle`, the `angle` constraint's `angle`, tool `sig`, a pattern's `angle` — `lin` for every other).
 //! * The header's Tol is compared exactly, as a Changed on the pseudo-id [`HEADER_ID`].
 //! * Order is a change only where replay reads it: extrude, revolve, fillet / chamfer (SR524), the combining features
-//!   and booleans (VUGDOCBOOL, SR1332), patterns and mirrors (VUGPATTERN, SR1351) and the Ops. The ids
+//!   and booleans (VUGDOCBOOL, SR1332), patterns and mirrors (VUGPATTERN, SR1351), holes (SR1560) and the Ops. The ids
 //!   both documents hold, in the new order and mapped to their old position, keep their longest increasing run
 //!   (patience sort); each other one is a [`Entry::Moved`] with its 1-based positions among the ordered statements.
 //! * The entries: the header change, the Removed in old order, then per statement of the new document its Moved,
@@ -210,7 +210,7 @@ fn ordered(s: &Stmt) -> bool {
         || matches!(s, Stmt::Combined { .. } | Stmt::Boolean { .. }) // VUGDOCBOOL (SR1332): replay reads their order
         || matches!(s, Stmt::Referenced { .. }) // VUGDOCNAMES (SR1339): a fillet / chamfer in the source form
         || matches!(s, Stmt::Pattern { .. } | Stmt::Mirror { .. }) // VUGPATTERN (SR1351): replay reads their order
-        || matches!(s, Stmt::Shell { .. }) // SHELL (SR1552): an edit like a fillet
+        || matches!(s, Stmt::Shell { .. } | Stmt::Hole { .. }) // SHELL (SR1552): an edit like a fillet; VUG-HOLE-FEATURE (SR1560)
 }
 
 /// The ordered statements both documents hold that left the longest increasing run: key -> (old, new) 1-based

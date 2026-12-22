@@ -322,3 +322,51 @@ fn solve(text: &str, h: f64, limits: Limits) -> doc_core::Solved {
     }
     s
 }
+
+/// The two long floor edges of the keyway rounded (r mm), both keyed shafts.
+fn rooted(base: &str, r: f64) -> String {
+    let e = |k: &str| format!("[edge [operand 1 [swept extrude {k}]] [operand 1 [extrude cap_end 0 0]]]");
+    format!("{base}fillet rf on=kw edges=[{} {}] r={r}\n", e("k1"), e("k3"))
+}
+
+/// KEYWAY-ROOT-FILLET (SR1573, the measure): the two LONG floor edges round today, each adding (1 - pi / 4) r^2 of section
+/// over its length; the floor edges at the keyway's ends as well meet them in a concave corner of three planes, which the
+/// fillet roads refuse (still owed).
+#[test]
+fn a_keyway_s_long_root_edges_round_and_its_corners_do_not() {
+    let tol = Tol::default();
+    for (x0, l) in [(5.0, 20.0), (-1.0, 25.0)] {
+        for r in [0.2, 0.5] {
+            let rep = replay(&read(&rooted(&format!("{SHAFT}{}", keyway("sh", x0, 25.0)), r)).unwrap(), tol);
+            assert!(rep.failures.is_empty(), "{}", rep.failures[0]);
+            let v = brep_core::properties(&rep.bodies[0].brep, tol).unwrap().volume;
+            let want = shaft_volume() - removed(l) + 2.0 * l * (1.0 - std::f64::consts::FRAC_PI_4) * r * r;
+            assert!(((v - want) / want).abs() <= 1e-12, "x0 {x0} r {r}: {v} vs {want}");
+        }
+    }
+    let all = format!("{SHAFT}{}fillet rf on=kw edges=[{}] r=0.5\n", keyway("sh", 5.0, 25.0), ["k1", "k2", "k3", "k4"].map(|k| format!("[edge [operand 1 [swept extrude {k}]] [operand 1 [extrude cap_end 0 0]]]")).join(" "));
+    let f = replay(&read(&all).unwrap(), tol).failures;
+    assert!(matches!(&f[0].fault, doc_core::Fault::Brep(brep_core::Refusal::CornerNotBlended { .. })), "{:?}", f[0]);
+}
+
+/// SR1573: the rounded root studied, or the mesher's refusal said (release; the figures in sr1573.md).
+#[test]
+#[ignore = "release: the keyed shaft with its root rounded"]
+fn a_rounded_keyway_root_measured() {
+    for r in [1.0, 0.5] {
+        let text = pulled_text(false, 5.0, 25.0, 4.0, 2);
+        let (cut, study) = text.split_at(text.find("material m1").unwrap());
+        let rep = replay(&read(&format!("{}{study}", rooted(cut, r))).unwrap(), Tol::default());
+        assert!(rep.failures.is_empty(), "{}", rep.failures[0]);
+        match doc_core::forecast_study(&rep.studies[0], Tol::default()) {
+            Some(Ok(fc)) => println!("r {r}: {}", doc_core::forecast_words(&fc)),
+            other => println!("r {r}: {other:?}"),
+        }
+        let t0 = std::time::Instant::now();
+        // One minute, then stopped by its own watch.
+        match solve_study_watched(&rep.studies[0], Limits { elements: 60_000, bytes: 1 << 30, check_dofs: 0 }, Tol::default(), &mut |_| t0.elapsed().as_secs() < 60) {
+            Ok(s) => println!("r {r}: {} in {:.1} s; peak {:.3} at {:?}, gap {:.3}", s.mesh, t0.elapsed().as_secs_f64(), s.peak.peak, s.peak.at, s.peak.patch_gap),
+            Err(e) => println!("r {r}: {e} ({:.1} s)", t0.elapsed().as_secs_f64()),
+        }
+    }
+}

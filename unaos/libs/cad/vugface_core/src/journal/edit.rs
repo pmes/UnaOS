@@ -30,7 +30,7 @@ pub fn solid_stmts(doc: &Doc) -> Vec<Stmt> {
         .filter(|s| match bare(s) { // VUGFACEBODIES (SR1340): a cut, a join, a boolean and a driven feature feed a solid
             Stmt::Extrude { .. } | Stmt::Revolve { .. } | Stmt::Fillet { .. } | Stmt::Chamfer { .. } | Stmt::Boolean { .. } => true,
             Stmt::Pattern { .. } | Stmt::Mirror { .. } => true, // VUGPATTERN (SR1351): a refused count names its line and keeps the body
-            Stmt::Shell { .. } => true, // SHELL (SR1552): an edit that feeds a solid
+            Stmt::Shell { .. } | Stmt::Hole { .. } => true, // SHELL (SR1552): an edit that feeds a solid; VUG-HOLE-FEATURE (SR1560)
             Stmt::Sketch { id: sk, .. }
             | Stmt::Point { sketch: sk, .. }
             | Stmt::Line { sketch: sk, .. }
@@ -75,6 +75,27 @@ impl Journal {
         self.commit(Doc { tol: self.doc.tol, stmts, lines: Vec::new() });
         self.cursor = at;
         Some(new_id)
+    }
+
+    /// VUG-HOLE-FEATURE (SR1560): the hole tool's commit: a `hole h<n>` of the Body's solid `brep` after the frozen
+    /// features, through [`Journal::adopt`] (one snapshot; a refusal changes nothing). `Err` is the sentence of the hole's
+    /// own fault, else the first failure's.
+    pub fn record_hole(&mut self, brep: u32, face: String, hole: doc_core::hole::Hole) -> Result<super::Regen, String> {
+        let on = live_bodies(&self.doc, &self.faults, None).get(brep as usize).map(|b| b.id.clone()).ok_or("the body drawn is not the document's")?;
+        let at = self.closed.min(self.doc.stmts.len());
+        let mut stmts = self.doc.stmts.clone();
+        let id = free(&stmts, |n| format!("h{}", n + 1));
+        stmts.insert(at, Stmt::Hole { id: id.clone(), on, face, hole });
+        let cand = Doc { tol: self.doc.tol, stmts, lines: Vec::new() };
+        if let Some(f) = doc_core::replay(&cand, cand.tol).failures.iter().find(|f| f.id == id) {
+            return Err(match &f.fault {
+                doc_core::Fault::Hole(w) => w.to_string(),
+                _ => f.to_string(),
+            });
+        }
+        let r = self.adopt(cand)?;
+        self.cursor = at;
+        Ok(r)
     }
 }
 

@@ -217,6 +217,7 @@ fn fault_name(f: &Fault) -> String {
         Fault::NoSuchFace { name: n, .. } => format!("no-such-face({})", n),
         Fault::AmbiguousFace { name: n, .. } => format!("ambiguous-face({})", n),
         Fault::BadFaceWord { name: n, what } => format!("bad-face-word({}: {})", n, what),
+        Fault::Hole(w) => format!("hole({w})"), // VUG-HOLE-FEATURE (SR1560)
     }
 }
 

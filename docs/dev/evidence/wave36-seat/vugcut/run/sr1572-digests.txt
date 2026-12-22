@@ -4,6 +4,10 @@ wave36-seat/vugcut/parts/keyway-closed.vug failures 0
   sh mass d6bb9912df9d3a86 tess 898f213f82846eb0
 wave36-seat/vugcut/parts/keyway-runout.vug failures 0
   sh mass d3c12394a9015e06 tess 9d4761f3d50a952f
+wave36-seat/vugcut/parts/plate-hole-tension.vug failures 0
+  plate mass cc3858f52cc90c4f tess a30cf797261e473c
+wave36-seat/vugcut/parts/plate-three-holes.vug failures 0
+  plate mass 0d587ec90bcb3044 tess 3bc8233ee3fc9f10
 wave36-seat/vugcut/parts/radial-slot-study.vug failures 0
   sh mass 613f708ad75d5ed3 tess e87555c41f4ae0aa
 wave36-seat/vugnext/sr1520-measure/bracket-full.vug failures 0
