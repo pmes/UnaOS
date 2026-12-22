@@ -280,12 +280,12 @@ extern "C" fn __secondary_rust_virt(_advisory: u64) -> ! {
         }
     }
     let core = derived; // linear index; indexes the stack / per-CPU block / CORE_READY slot
+    // Per-CPU block reachable via TPIDR_EL2, indexed by the linear core id (the IPI handler resolves its counter
+    // through this). Before the vectors (STACKGUARDPAGE, SR10306): the fault entry finds its stack through TPIDR.
+    percpu::init(core);
     // Per-core VBAR_EL2 (+ HCR_EL2 IMO/FMO/AMO so a physical IRQ taken at EL2 targets EL2) — matches the
     // BSP; installed before IRQs are unmasked.
     exceptions::install();
-    // Per-CPU block reachable via TPIDR_EL2, indexed by the linear core id (the IPI handler resolves its
-    // counter through this).
-    percpu::init(core);
     // This core's GICv3 redistributor (wake + banked Group 1) and its system-register CPU interface —
     // both banked, so the BSP's setup does not cover them. `init_secondary_v3` resolves THIS core's
     // redistributor by matching its MPIDR affinity against GICR_TYPER (the Tegra234 GICR base + stride

@@ -1875,6 +1875,8 @@ pub const CPU_AUTO: usize = usize::MAX;
 /// Cores registered as online + scheduling (the `CPU_AUTO` placement candidate set). Set by
 /// `mark_online` when the BSP releases an AP into `run`; never cleared (a core stays a candidate).
 static ONLINE_MASK: [AtomicBool; NUM_CPUS] = [const { AtomicBool::new(false) }; NUM_CPUS];
+/// STACKGUARDPAGE (SR10306): does `cpu` run a dispatch loop?
+pub fn dispatches(cpu: usize) -> bool { ONLINE_MASK.get(cpu).is_some_and(|m| m.load(Ordering::Acquire)) }
 
 /// Round-robin cursor for `CPU_AUTO` tie-breaking: when several online cores share the minimum load,
 /// the scan starts at a rotating offset so consecutive auto-placements fan out instead of stacking.
@@ -5387,6 +5389,7 @@ fn spin8_state(cpu: usize) -> (u64, u64) {
 fn dispatch_next(cpu: usize) -> bool {
     spin8(cpu, SPIN8_DISPATCH);
     mask_irq();
+    super::kstack::park_if_stopped(); // STACKGUARDPAGE (SR10306): another core stopped the machine
     // SCHED-7: start each pass with no busy span recorded; the busy branch below overwrites this with
     // the task's measured execution span. An empty pass leaves it 0, so `run()` folds the whole pass
     // (drain + this empty dispatch + the following WFI/poll-spin) in as idle.

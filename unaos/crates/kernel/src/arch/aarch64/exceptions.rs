@@ -21,11 +21,7 @@
 // timer/GIC work the handler does is all MMIO + EL0-accessible system registers, so the IRQ path
 // itself is EL-agnostic; only installing VBAR and decoding a fault differ by EL.
 
-use core::sync::atomic::{AtomicU8, Ordering};
-
-// The Exception Level we were booted at (2 or 1), latched in `install`. The IRQ/timer hot path is
-// EL-uniform, but VBAR install and fault decoding need the right banked-register names.
-static BOOT_EL: AtomicU8 = AtomicU8::new(0);
+use core::sync::atomic::Ordering;
 
 // The IRQ stub banks ELR/SPSR for the EL the exception was taken AT. A single `global_asm!` can't
 // `#[cfg]` individual lines, so the whole bank/unbank SEQUENCE is selected here and spliced into
@@ -119,7 +115,7 @@ core::arch::global_asm!(concat!(
 __exception_vectors:
     // Current EL with SP0
     .balign 0x80
-    b __vec_sync          // 0x000 Synchronous
+    b __vec_sync_el       // 0x000 Synchronous
     .balign 0x80
     b __vec_irq           // 0x080 IRQ
     .balign 0x80
@@ -128,7 +124,7 @@ __exception_vectors:
     b __vec_serror        // 0x180 SError
     // Current EL with SPx  (this is where our timer IRQ lands: 0x280)
     .balign 0x80
-    b __vec_sync          // 0x200 Synchronous
+    b __vec_sync_el       // 0x200 Synchronous
     .balign 0x80
     b __vec_irq           // 0x280 IRQ
     .balign 0x80
@@ -297,6 +293,8 @@ __vec_irq:
     RESTORE_FP
     RESTORE_GPRS
     eret
+    .globl __vec_irq_end
+__vec_irq_end:
 
     // ---- Fault paths: save, pass a kind code, log + halt in Rust (never returns) ----
     // The `b .` after each call makes the halt an assembly-level guarantee: aarch64_fault_handler is
@@ -327,6 +325,8 @@ __vec_sync:
     stp x0, x1, [sp, #-32]!
     str x2, [sp, #16]
     mov x0, #0
+    add x1, sp, #816      // the interrupted SP (32 + SAVE_FP 528 + SAVE_GPRS 256)
+    mov x2, sp            // the banked ELR/SPSR, which the epilogue below reloads
     bl aarch64_fault_handler
     // JB1e (the A78AE erratum-1941500 heal): the handler returns 1 to RETRY the faulting
     // instruction after I-side invalidation (EC=0 with a valid D-side word = the proven stale
@@ -353,10 +353,122 @@ __vec_sync:
     RESTORE_GPRS
     eret
 1:  b .
+
+    // ---- STACKGUARDPAGE (SR10306): a synchronous fault taken in the kernel (0x000, 0x200) ----
+    // __vec_sync's first instruction pushes on the stack that may be the one that ran out. This entry stores nothing
+    // until SP is this core's emergency stack: TPIDRRO_EL0 holds x0 (the kernel's one free register; EL0 is not running
+    // and it is 0 again before anything else can read it), the per-CPU block holds x1, x2 and SP. NZCV is in SPSR.
+    // First fault: SP = the emergency top. A fault inside it stays where it is, as long as SP lies in the emergency
+    // stack and the count is under 4; otherwise the stack is spent: one short line, and the core halts.
+    // A nested fault between here and the push, or between the ELR write and the eret at the end, still loses the outer
+    // state: on the Orin that includes an EC=0 strike (erratum 1941500) on these instructions, as in __vec_sync before.
+    .globl __vec_sync_el
+__vec_sync_el:
+    msr TPIDRRO_EL0, x0
+    mrs x0, CurrentEL
+    cmp x0, #0x8
+    b.eq 1f
+    mrs x0, TPIDR_EL1
+    b 2f
+1:  mrs x0, TPIDR_EL2
+2:  cbz x0, 9f
+    stp x1, x2, [x0, #{e_x1}]
+    ldr x2, [x0, #{e_top}]
+    cbz x2, 8f
+    mov x1, sp
+    str x1, [x0, #{e_sp}]
+    ldr x1, [x0, #{e_depth}]
+    add x1, x1, #1
+    str x1, [x0, #{e_depth}]
+    cmp x1, #1
+    b.ne 3f
+    mov sp, x2
+    b 4f
+3:  cmp x1, #4
+    b.hi 7f
+    mov x1, sp
+    cmp x1, x2
+    b.hi 7f
+    ldr x2, [x0, #{e_lo}]
+    add x2, x2, #1024     // room for this frame
+    cmp x1, x2
+    b.lo 7f
+4:  ldr x1, [x0, #{e_sp}]
+    str x1, [sp, #-16]!   // the SP to go back to
+    ldp x1, x2, [x0, #{e_x1}]
+    mrs x0, TPIDRRO_EL0
+    msr TPIDRRO_EL0, xzr
+    SAVE_GPRS
+    SAVE_FP
+    mrs x2, CurrentEL
+    cmp x2, #0x8
+    b.eq 1f
+    mrs x0, ELR_EL1
+    mrs x1, SPSR_EL1
+    b 2f
+1:  mrs x0, ELR_EL2
+    mrs x1, SPSR_EL2
+2:  mrs x2, SP_EL0
+    stp x0, x1, [sp, #-32]!
+    str x2, [sp, #16]
+    mov x0, #0
+    ldr x1, [sp, #816]
+    mov x2, sp
+    bl aarch64_fault_handler
+    cbz x0, 6f
+    ldp x0, x1, [sp]
+    ldr x2, [sp, #16]
+    add sp, sp, #32
+    msr SP_EL0, x2
+    mrs x2, CurrentEL
+    cmp x2, #0x8
+    b.eq 1f
+    msr ELR_EL1, x0
+    msr SPSR_EL1, x1
+    b 2f
+1:  msr ELR_EL2, x0
+    msr SPSR_EL2, x1
+2:  RESTORE_FP
+    RESTORE_GPRS
+    msr TPIDRRO_EL0, x0
+    mrs x0, CurrentEL
+    cmp x0, #0x8
+    b.eq 1f
+    mrs x0, TPIDR_EL1
+    b 2f
+1:  mrs x0, TPIDR_EL2
+2:  stp x1, x2, [x0, #{e_x1}]
+    ldr x1, [x0, #{e_depth}]
+    sub x1, x1, #1
+    str x1, [x0, #{e_depth}]
+    ldr x1, [sp]
+    mov sp, x1
+    ldp x1, x2, [x0, #{e_x1}]
+    mrs x0, TPIDRRO_EL0
+    msr TPIDRRO_EL0, xzr
+    eret
+6:  b .
+    // The emergency stack is spent. The count goes to 16 first: a fault from here on halts without a word.
+7:  ldr x1, [x0, #{e_depth}]
+    cmp x1, #16
+    b.hs 6b
+    mov x2, #16
+    str x2, [x0, #{e_depth}]
+    ldr x2, [x0, #{e_top}]
+    mov sp, x2
+    ldr x0, [x0, #{e_sp}]
+    bl aarch64_emergency_spent
+    b .
+8:  ldp x1, x2, [x0, #{e_x1}]
+9:  mrs x0, TPIDRRO_EL0
+    msr TPIDRRO_EL0, xzr
+    b __vec_sync
     .globl __vec_fiq
 __vec_fiq:
     SAVE_GPRS
     mov x0, #2
+    mov x1, #0
+    mov x2, #0
     bl aarch64_fault_handler
     b .
     // ---- SError: drain-tolerant. A fail-closed MMIO probe (poisoned/aborted V3D or PCIe access)
@@ -374,20 +486,61 @@ __vec_serror:
     bl aarch64_serror_drain_check
     cbnz x0, 6f
     mov x0, #3
+    mov x1, #0
+    mov x2, #0
     bl aarch64_fault_handler
     b .
 6:  RESTORE_FP
     RESTORE_GPRS
     eret
+    .globl __vec_serror_end
+__vec_serror_end:
 "#,
     svc_stub!()
-));
+),
+    e_top = const super::percpu::EMERG_TOP,
+    e_lo = const super::percpu::EMERG_LO,
+    e_depth = const super::percpu::EMERG_DEPTH,
+    e_sp = const super::percpu::EMERG_SAVE_SP,
+    e_x1 = const super::percpu::EMERG_SAVE_X1,
+);
 
 unsafe extern "C" {
     static __exception_vectors: u8;
+    static __vec_irq: u8;
+    static __vec_irq_end: u8;
+    static __vec_serror: u8;
+    static __vec_serror_end: u8;
 }
 
-/// Install the exception vector table into VBAR for the current Exception Level, and latch the EL.
+/// STACKGUARDPAGE (SR10306): what the core was doing when the fault at `pc` hit. An interrupt that lands with too little
+/// stack left faults inside its own entry, on its first push.
+pub fn fault_via(pc: u64) -> &'static str {
+    let at = |p: *const u8| p as u64;
+    if (at(&raw const __vec_irq)..at(&raw const __vec_irq_end)).contains(&pc) {
+        "irq"
+    } else if (at(&raw const __vec_serror)..at(&raw const __vec_serror_end)).contains(&pc) {
+        "serror"
+    } else {
+        "sync"
+    }
+}
+
+/// STACKGUARDPAGE (SR10306): ESR, ELR and FAR of the exception being handled. By CurrentEL: the boot core drops to EL1
+/// while the other virt and Orin cores stay at EL2, so no one stored EL is right for all of them.
+pub fn syndrome() -> (u64, u64, u64) {
+    let (esr, elr, far): (u64, u64, u64);
+    unsafe {
+        if current_el() == 2 {
+            core::arch::asm!("mrs {}, ESR_EL2", "mrs {}, ELR_EL2", "mrs {}, FAR_EL2", out(reg) esr, out(reg) elr, out(reg) far, options(nomem, nostack, preserves_flags));
+        } else {
+            core::arch::asm!("mrs {}, ESR_EL1", "mrs {}, ELR_EL1", "mrs {}, FAR_EL1", out(reg) esr, out(reg) elr, out(reg) far, options(nomem, nostack, preserves_flags));
+        }
+    }
+    (esr, elr, far)
+}
+
+/// Install the exception vector table into VBAR for the current Exception Level.
 /// Must run before interrupts are unmasked. VBAR requires a 2 KiB-aligned base (bits[10:0] RES0);
 /// we assert the table came out aligned so a misalignment surfaces loudly instead of silently
 /// pointing VBAR a few KiB short of the table.
@@ -396,7 +549,6 @@ pub fn install() {
     assert!(vbar & 0x7FF == 0, "exception vector table is not 2 KiB aligned: {:#x}", vbar);
 
     let el = current_el();
-    BOOT_EL.store(el, Ordering::Relaxed);
     unsafe {
         match el {
             2 => {
@@ -547,14 +699,7 @@ extern "C" fn aarch64_serror_drain_check() -> u64 {
     if !SERROR_DRAIN_ARMED.load(Ordering::SeqCst) {
         return 0;
     }
-    let esr: u64;
-    unsafe {
-        if BOOT_EL.load(Ordering::Relaxed) == 2 {
-            core::arch::asm!("mrs {}, ESR_EL2", out(reg) esr, options(nomem, nostack, preserves_flags));
-        } else {
-            core::arch::asm!("mrs {}, ESR_EL1", out(reg) esr, options(nomem, nostack, preserves_flags));
-        }
-    }
+    let (esr, _, _) = syndrome();
     SERROR_DRAIN_ESR.store(esr, Ordering::Relaxed);
     SERROR_DRAINED.fetch_add(1, Ordering::Relaxed);
     1
@@ -564,6 +709,7 @@ extern "C" fn aarch64_serror_drain_check() -> u64 {
 /// interface, route by INTID, and signal EOI. Lock-free in the common (timer) case.
 #[unsafe(no_mangle)]
 extern "C" fn aarch64_irq_handler() {
+    super::kstack::park_if_stopped(); // STACKGUARDPAGE (SR10306): another core stopped the machine; this one never returns
     // M6e (baremetal only): if this IRQ interrupted an EL0 task, count it — the crisp, metal-only
     // proof that EL0 is now preemptible (I-unmasked). Read the banked SPSR_EL1 BEFORE gic::handle_irq
     // (which may context-switch and thus clobber the per-core SPSR_EL1). Its value here is THIS
@@ -601,7 +747,8 @@ const EC0_HEAL_CAP: u32 = 1024;
 const EC0_SAME_PC_CAP: u32 = 32;
 
 /// Fatal-exception logger (called from the sync/fiq/serror stubs; `kind`: 0=sync, 2=fiq, 3=serror).
-/// Reads the syndrome/return/fault-address registers for the EL we booted at, prints them, and
+/// `sp` is the interrupted stack pointer and `frame` the banked ELR/SPSR the entry reloads if this returns 1 (0 and null
+/// for fiq/serror). Reads the syndrome/return/fault-address registers of the EL it runs at, prints them, and
 /// halts — the ARM analogue of the x86 page-fault/GPF/double-fault handlers.
 ///
 /// JB1e exception: an EC=0x00 "unknown reason" sync fault whose D-side instruction word reads back
@@ -611,18 +758,11 @@ const EC0_SAME_PC_CAP: u32 = 32;
 /// OS-side mitigation). Returns 1 to make __vec_sync restore the frame and eret back to the
 /// faulting PC; every heal prints one counted line. All other faults print and halt as before.
 #[unsafe(no_mangle)]
-extern "C" fn aarch64_fault_handler(kind: u64) -> u64 {
-    let (esr, elr, far): (u64, u64, u64);
-    unsafe {
-        if BOOT_EL.load(Ordering::Relaxed) == 2 {
-            core::arch::asm!("mrs {}, ESR_EL2", out(reg) esr, options(nomem, nostack, preserves_flags));
-            core::arch::asm!("mrs {}, ELR_EL2", out(reg) elr, options(nomem, nostack, preserves_flags));
-            core::arch::asm!("mrs {}, FAR_EL2", out(reg) far, options(nomem, nostack, preserves_flags));
-        } else {
-            core::arch::asm!("mrs {}, ESR_EL1", out(reg) esr, options(nomem, nostack, preserves_flags));
-            core::arch::asm!("mrs {}, ELR_EL1", out(reg) elr, options(nomem, nostack, preserves_flags));
-            core::arch::asm!("mrs {}, FAR_EL1", out(reg) far, options(nomem, nostack, preserves_flags));
-        }
+extern "C" fn aarch64_fault_handler(kind: u64, sp: u64, frame: *mut u64) -> u64 {
+    let (esr, elr, far) = syndrome();
+    // STACKGUARDPAGE (SR10306): `tests stackemerg`'s own marked breakpoints.
+    if kind == 0 && (esr >> 26) & 0x3F == 0x3C && super::kstack::probe_hit(esr & 0xFFFF, sp, frame) {
+        return 1;
     }
     // JB1e: the erratum heal, tried BEFORE the fatal print. Conditions: a sync entry, EC=0, an
     // ELR in the identity-mapped kernel range, a VALID-looking D-side instruction word (nonzero,
@@ -770,7 +910,7 @@ extern "C" fn aarch64_el0_fault_handler() -> ! {
         // No current task: a kernel bug — fatal, never a kill. kind=4 can never take the JB1e
         // heal path (it is kind==0-gated), so the handler always prints-and-halts here; the
         // explicit hlt_loop restores the divergence the old `-> !` signature provided.
-        aarch64_fault_handler(4);
+        aarch64_fault_handler(4, 0, core::ptr::null_mut());
         crate::arch::hlt_loop();
     };
     // KEYSTAT: name the PID as well as the task name. The name alone is not an identity — every

@@ -2129,12 +2129,12 @@ fn tegra_early_stop(boot_info: &'static mut BootInfo) -> ! {
     // struck fbcon's glyph loop (the boot's heaviest ifetch+store stretch) under mmu_tegra's
     // divergent Part-C probe-and-spin vectors, twice, ms after `panel LIVE`. From here every
     // EC=0-with-valid-D-side strike heals (`ic iallu` + retry) instead of dying; Part C now
-    // covers only the silent MMU switch itself. Audited safe this early: the handler reads the
-    // EL it booted at (BOOT_EL latches 2 here), serial is live (the banner above printed), the
+    // covers only the silent MMU switch itself. Audited safe this early: the handler reads
+    // CurrentEL (SR10306), serial is live (the banner above printed), the
     // fatal path busy-spins (timer::LIVE is still false), and the IRQ entries stay dormant —
     // install()'s HCR_EL2.AMO|IMO|FMO routing changes where a physical IRQ WOULD land, but DAIF
     // stays fully masked until JM4's enable_irq below, by which point the GIC is up.
-    unaos_kernel::arch::exceptions::install(); #[cfg(feature = "orinwdt")] unaos_kernel::arch::wdt_tegra::boot_arm(); // ORIN-REBOOT: arm the TKE boot watchdog HERE — MMU device window live (the TKE is MMIO), serial live (the witness must land), vectors healed — so every later wedge (GIC, USB, panel, the drop) sits inside the covered window. Disarmed on the terminus line; knob-off the statement vanishes (APPENDED to this line, so no panic Location shifts).
+    unaos_kernel::arch::percpu::init(0); /* STACKGUARDPAGE (SR10306): TPIDR_EL2 resets UNKNOWN and the fault entry follows it from the install on */ unaos_kernel::arch::exceptions::install(); #[cfg(feature = "orinwdt")] unaos_kernel::arch::wdt_tegra::boot_arm(); // ORIN-REBOOT: arm the TKE boot watchdog HERE — MMU device window live (the TKE is MMIO), serial live (the witness must land), vectors healed — so every later wedge (GIC, USB, panel, the drop) sits inside the covered window. Disarmed on the terminus line; knob-off the statement vanishes (APPENDED to this line, so no panic Location shifts).
     // JM7 (video): report the GOP the firmware handed off (addr=0 = headless boot, fbcon inert).
     // With a monitor connected, fbcon has been mirroring serial output onto this framebuffer since
     // kernel_main step 0 (under the UEFI map), and mmu_tegra just mapped its GiBs into BOTH tables

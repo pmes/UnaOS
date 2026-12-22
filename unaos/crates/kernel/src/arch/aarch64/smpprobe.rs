@@ -576,6 +576,7 @@ fn set_checkpoint(leg: u32) {
 extern "C" fn __smpprobe_leg_rust(leg: u64) -> ! {
     // leg 14: install this core's EL2 vectors (+ HCR IMO/FMO/AMO). The first step past the bare MMU.
     if leg >= 14 {
+        percpu::none_yet(); // STACKGUARDPAGE (SR10306): this core's TPIDR is UNKNOWN until leg 16
         exceptions::install();
     }
     // leg 15 (PRIME SUSPECT): resolve this core's GICR frame and read its GICR_WAKER ONCE. Read-only —
@@ -1423,8 +1424,8 @@ fn read_checkpoint6(idx: usize) -> u64 {
 #[unsafe(no_mangle)]
 extern "C" fn __smpprobe_leg22_rust(idx: u64) -> ! {
     let idx = (idx as usize) % 6; // defensive: a garbage ctxid must never index out of the slots
+    percpu::init(idx); // before the vectors: the fault entry reads TPIDR (STACKGUARDPAGE, SR10306)
     exceptions::install();
-    percpu::init(idx);
     gic::init_secondary_v3();
     gic::enable_sgi(PROBE_IPI_SGI);
     exceptions::enable_irq();

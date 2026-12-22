@@ -179,8 +179,8 @@ mod smp7 {
     /// `NONE`; a core stuck at `N` died between stage N and N+1 — that is the diagnostic.
     pub const STAGE_NONE: u32 = 0;
     pub const STAGE_RUST: u32 = 1; // MMU on, id re-derived from MPIDR_EL1, bounds-checked
-    pub const STAGE_VECTORS: u32 = 2; // VBAR installed
-    pub const STAGE_PERCPU: u32 = 3; // TPIDR per-CPU block live
+    pub const STAGE_PERCPU: u32 = 2; // TPIDR per-CPU block live
+    pub const STAGE_VECTORS: u32 = 3; // VBAR installed
     pub const STAGE_GIC: u32 = 4; // CPU interface + IPI SGI + IRQ unmasked
     pub const STAGE_TIMER: u32 = 5; // this core's periodic tick armed
     pub const STAGE_READY: u32 = 6; // CORE_READY published
@@ -298,14 +298,14 @@ extern "C" fn __secondary_rust(_advisory: u64) -> ! {
     // From here every stage bump narrows a lost core to the step it died in.
     #[cfg(feature = "smp7")]
     smp7::checkin(core, mpidr);
-    // Per-core VBAR_EL2 so a fault on this core is caught rather than jumping to a stale vector.
-    exceptions::install();
-    #[cfg(feature = "smp7")]
-    smp7::stage(core, smp7::STAGE_VECTORS);
-    // Per-CPU data reachable via TPIDR_EL2 (the IPI handler resolves its counter through this).
+    // Per-CPU data first (STACKGUARDPAGE, SR10306): the fault entry finds this core's emergency stack through TPIDR.
     percpu::init(core);
     #[cfg(feature = "smp7")]
     smp7::stage(core, smp7::STAGE_PERCPU);
+    // Per-core VBAR so a fault on this core is caught rather than jumping to a stale vector.
+    exceptions::install();
+    #[cfg(feature = "smp7")]
+    smp7::stage(core, smp7::STAGE_VECTORS);
     // This core's GIC CPU interface + the IPI SGI (both banked per-core), then unmask IRQ.
     gic::init_cpu_interface();
     gic::enable_sgi(IPI_RESCHED);

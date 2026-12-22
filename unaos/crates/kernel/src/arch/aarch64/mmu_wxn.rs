@@ -523,6 +523,7 @@ pub fn ensure() {
     static DONE: AtomicBool = AtomicBool::new(false);
     if !DONE.swap(true, Ordering::AcqRel) {
         crate::tests::register("wxaudit", wxaudit_fixture);
+        super::kstack::ensure();
     }
 }
 
