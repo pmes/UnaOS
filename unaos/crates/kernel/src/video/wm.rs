@@ -10915,6 +10915,7 @@ pub fn blit_debt_forgive(dead: usize) -> u64 {
                 .fetch_update(AcqRel, Relaxed, |f| if f > 0 { Some(f - 1) } else { None });
             break;
         }
+        surface::FORGIVE_SEQ.fetch_add(1, AcqRel); // BIGWIN: again per credit: a core that came back may have entered a pass over a run shown since the last count
         BLIT_ACTIVE.fetch_sub(1, AcqRel);
         owed += 1;
     }
