@@ -11,8 +11,9 @@
 //!
 //! | kind | shows | read |
 //! |---|---|---|
-//! | [`Kind::Picture`] | its (first) picture, fitted in the box, never stretched; a JPEG decoded at 1/2, 1/4 or 1/8, the smallest still covering the box | the head (facts) first, then the file whole, within the caps |
+//! | [`Kind::Picture`] | its (first) picture, fitted in the box, never stretched; a JPEG decoded at 1/2, 1/4 or 1/8, the smallest still covering the box; a camera RAW's own preview the same way, developed only when it has none that will do | the head (facts) first, then the file whole, within the caps; of a RAW its preview's bytes only |
 //! | [`Kind::Film`] | its poster ([`poster::rule`], the first picture of the first [`poster::SAMPLES`] samples) and its length | the container's index and up to that many samples, never the file |
+//! | [`Kind::Page`] | a PDF's first page, whole and as it is, else nothing ([`page`]) | the file whole, within the caps |
 //! | [`Kind::Sound`] | a waveform strip of [`Caps::windows`] short windows spread over it ([`strip`]), and its length | the index and the windows, never the file |
 //!
 //! Anything refused, over a cap, cancelled or unreadable is [`Thumb::Nothing`]: the card says its words and draws no
@@ -30,11 +31,12 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::AtomicBool;
 
-pub use demux_core::{Packet, ReadAt, Track};
+pub use demux_core::{Packet, ReadAt, ReadFault, Track};
 /// The bare-audio byte source a face's [`Host`] hands back (audio_core's, named here so a face need not link audio_core).
 pub use audio_core::io::Read as AudioRead;
 
 pub mod cache;
+pub mod page;
 pub mod picture;
 pub mod poster;
 pub mod read;
@@ -50,6 +52,8 @@ pub enum Kind {
     Picture,
     Film,
     Sound,
+    /// A document with pages (a PDF): its first.
+    Page,
 }
 
 /// The caps a face sets (C4: a small machine sets them lower; nothing here is a buried constant but the host default).
@@ -72,12 +76,16 @@ pub struct Caps {
     pub windows: u32,
     /// One window's length in milliseconds.
     pub window_ms: u32,
-    /// JPEG-DCT-SCALE (SR1490): a JPEG is decoded at 1/2, 1/4 or 1/8 (pixel_core `decode_scaled`), so its caps are its
+    /// JPEG-DCT-SCALE (SR1490): a JPEG is decoded at 1/2, 1/4 or 1/8 (pixel_core `decode_draft`), so its caps are its
     /// own: the file at most, the coefficients the decoder may hold (a progressive file keeps them all), and the
     /// SCALED output's pixels at most (the pixel cap judged on what is made, not on the file's size).
     pub jpeg_file: u64,
     pub coef_bytes: u64,
     pub jpeg_out_pixels: u64,
+    /// THUMB-PDF (SR1642): what a document's streams decode to at most, all together (its images apart), and its page's
+    /// content alone.
+    pub page_streams: u64,
+    pub page_content: u64,
 }
 
 impl Caps {
@@ -97,13 +105,16 @@ impl Caps {
         jpeg_file: 64 << 20,
         coef_bytes: 96 << 20,
         jpeg_out_pixels: 1 << 22,
+        page_streams: 48 << 20,
+        page_content: 4 << 20,
     };
 
     /// The most memory one thumbnail holds at once, in bytes (C4): the largest of [`Caps::picture_peak`],
-    /// [`Caps::film_peak`] and [`Caps::sound_peak`]. One worker makes one at a time, so this is the worker's peak.
+    /// [`Caps::film_peak`], [`Caps::sound_peak`] and [`Caps::page_peak`]. A face that makes one at a time holds this at
+    /// most; one that makes several keeps them within it together by [`Host::hold`].
     /// At [`Caps::HOST`]: 2 x 32 MiB + 2 x 128 MiB + 256 KiB + the box, about 320 MiB; a small machine lowers the caps.
     pub fn peak_bytes(&self) -> u64 {
-        self.picture_peak().max(self.film_peak()).max(self.sound_peak()).max(self.jpeg_peak())
+        self.picture_peak().max(self.film_peak()).max(self.sound_peak()).max(self.jpeg_peak()).max(self.page_peak())
     }
     /// A JPEG's (SR1490): its file in hand, its coefficients, the scaled planes (at most four components) and RGBA at
     /// the output cap, the head, the box.
@@ -121,13 +132,24 @@ impl Caps {
         let frames = self.max_pixels.saturating_mul(4).saturating_mul(2);
         self.max_file.saturating_mul(2).saturating_add(frames).saturating_add(self.head).saturating_add(self.boxed())
     }
+    /// A document's (SR1642): an image in it takes the thumbnail no further than [`Caps::picture_peak`]; without one, what
+    /// [`Caps::page_beside`] says of a file at its cap.
+    pub fn page_peak(&self) -> u64 {
+        self.page_beside(self.max_file).max(self.picture_peak())
+    }
+    /// What the making of a `len`-byte document's page holds beside its images: the file and pdf_core's copy of it, what
+    /// its streams decode to, the page as drawn and its masks and layers.
+    pub fn page_beside(&self, len: u64) -> u64 {
+        len.saturating_mul(2).saturating_add(self.page_streams).saturating_add(self.boxed() * (page::OVER * page::OVER) as u64 * 4)
+    }
     /// A film's: the bytes read and two decoded frames at the pixel cap, the box.
     pub fn film_peak(&self) -> u64 {
         self.film_bytes.saturating_add(self.max_pixels.saturating_mul(4).saturating_mul(2)).saturating_add(self.boxed())
     }
-    /// A sound's: the bytes read and one window's samples (at most [`strip::MAX_CHANNELS`] channels of f32 at 192 kHz).
+    /// A sound's: the bytes read, held (a small one is sought in memory, SR1614) and in the decoder's hands, and one
+    /// window's samples (at most [`strip::MAX_CHANNELS`] channels of f32 at 192 kHz).
     pub fn sound_peak(&self) -> u64 {
-        self.sound_bytes.saturating_add(192_000 * strip::MAX_CHANNELS as u64 * 4 * self.window_ms as u64 / 1000)
+        self.sound_bytes.saturating_mul(2).saturating_add(192_000 * strip::MAX_CHANNELS as u64 * 4 * self.window_ms as u64 / 1000)
     }
     fn boxed(&self) -> u64 {
         self.box_w as u64 * self.box_h as u64 * 4
@@ -187,19 +209,49 @@ pub trait FirstPicture {
     fn decode(&mut self, pkt: &Packet) -> Result<Option<Rgba>, ()>;
 }
 
+/// Font files a face hands [`Host::faces`]: upright regular ones, TrueType or OpenType, each optional.
+#[derive(Clone, Default)]
+pub struct Faces {
+    pub sans: Option<Arc<[u8]>>,
+    pub mono: Option<Arc<[u8]>>,
+    /// Without one, `sans` stands for it.
+    pub serif: Option<Arc<[u8]>>,
+}
+
 /// What the face supplies: its decoders and its bare-audio reader (the host's ONE `file_at::Reader`).
 pub trait Host {
     /// A decoder for this video track (None: no decoder for its codec).
     fn video(&mut self, track: &Track) -> Option<Box<dyn FirstPicture>>;
+    /// THUMB-FIRST-SCREEN (SR1608): what is being made will hold at most `bytes` at once, said before they are taken
+    /// (until then it holds its head, [`Caps::head`]). Said again when that changes: the new figure replaces the last,
+    /// whose bytes are gone by then. A face that makes several at a time waits here until its one budget has room; a
+    /// face that makes one at a time need do nothing.
+    fn hold(&mut self, _bytes: u64) {}
+    /// THUMB-PDF (SR1642): the faces a page's text is drawn with where the file leaves its fonts out (none: such a page
+    /// shows its kind's icon).
+    fn faces(&mut self) -> Faces {
+        Faces::default()
+    }
     /// A bare audio file's byte source over `src` (MP3 / FLAC / WAV / Ogg / AIFF / ADTS), reading only through it.
     fn bare_audio(&mut self, src: Arc<dyn ReadAt>) -> Box<dyn AudioRead>;
+}
+
+/// THUMB-EXIF-SMALL (SR1609): what `src` can show AT ONCE, from its first bytes alone, until [`make`]'s real picture
+/// replaces it (it always must: a camera's own small picture can be older than the photo). Only a photo's embedded
+/// picture that covers `at_least` as it will be shown; None costs one read of the head, which `make` reads too.
+pub fn quick(kind: Kind, src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &Arc<AtomicBool>) -> Option<Rgba> {
+    match kind {
+        Kind::Picture => picture::quick(src, caps, at_least, cancel),
+        _ => None,
+    }
 }
 
 /// THE choice: what `kind` shows for the file `src`, within `caps`, stopping within one read of `cancel`.
 pub fn make(kind: Kind, src: Arc<dyn ReadAt>, caps: &Caps, cancel: &Arc<AtomicBool>, host: &mut dyn Host) -> Thumb {
     match kind {
-        Kind::Picture => picture::make(src, caps, cancel),
+        Kind::Picture => picture::make(src, caps, cancel, host),
         Kind::Film => poster::make(src, caps, cancel, host),
         Kind::Sound => strip::make(src, caps, cancel, host),
+        Kind::Page => page::make(src, caps, cancel, host),
     }
 }

@@ -17,10 +17,12 @@
 // Streaming bounds MEMORY, not WORK, and the input is untrusted — see [`MAX_OUTPUT`] for the second
 // bound, which is the one that keeps a compression bomb from turning a service pass into a stall.
 //
-// The Huffman decoder is the canonical count/symbol form from RFC 1951 §3.2.2 (the "puff" shape):
-// decode bit-by-bit, comparing against the running count of codes of each length. It is not the
-// fastest possible decoder — a real one would use a lookup table — but it is short enough to audit
-// line by line, which is what a self-hosting rung needs from its first decompressor.
+// The Huffman decoder is the canonical count/symbol form from RFC 1951 §3.2.2 (the "puff" shape) with a lookup
+// table over its first FAST_BITS bits (THUMB-FIRST-SCREEN, LEDGER SR1616: bit by bit was four fifths of a PNG's
+// time); a longer code walks the counts as before. THE SOURCE'S CONTRACT: a byte is pulled only when the bits in hand
+// do not settle the next code or field, never ahead, so at every return exactly ceil(bits used / 8) bytes were pulled
+// (a git pack and an HTTP body go on past the stream). tests/inflate_differential.rs holds output, errors and pulls
+// byte for byte against the bit-by-bit decoder this replaced.
 
 use alloc::boxed::Box;
 use alloc::vec;
@@ -81,18 +83,39 @@ pub const MAX_OUTPUT: u64 = 512 * 1024 * 1024;
 /// A pull source of compressed bytes. `next()` returns `None` at end of input.
 pub trait ByteSource {
     fn next(&mut self) -> Option<u8>;
+    /// The bytes `next` would give from here, when the source holds them in memory: LOOKED AT, not pulled. Empty (the
+    /// default): it cannot say, and every byte goes through `next`.
+    fn ahead(&self) -> &[u8] {
+        &[]
+    }
+    /// Pull `n` bytes of [`ByteSource::ahead`] at once (never more than it showed).
+    fn skip(&mut self, n: usize) {
+        for _ in 0..n {
+            self.next();
+        }
+    }
 }
 
 /// A push sink for decompressed bytes.
 pub trait Sink {
+    /// True for a sink whose `push` never answers `Err`: the decoder may then hand it bytes in runs, since no
+    /// refusal can come back to say at which byte (and how many source bytes in) to stop.
+    const TAKES_ALL: bool = false;
     /// Consume one decompressed byte. `Err(())` aborts the whole inflate.
     fn push(&mut self, byte: u8) -> Result<(), ()>;
+    /// Consume a run of them, in order: the same as pushing each (a sink that can take a run at once says so here).
+    fn push_slice(&mut self, bytes: &[u8]) -> Result<(), ()> {
+        for &b in bytes {
+            self.push(b)?;
+        }
+        Ok(())
+    }
 }
 
 // ── The bit reader ────────────────────────────────────────────────────────────────────────────
-// DEFLATE packs codes LSB-first within each byte, except Huffman codes themselves, which are packed
-// MSB-first as bits but are ACCUMULATED here one bit at a time by the decoder — so this reader only
-// ever needs the LSB-first primitive.
+// DEFLATE packs codes LSB-first within each byte, except Huffman codes themselves, which are packed MSB-first: the
+// lookup table is indexed by the bits as they arrive (a code reversed). Never more than 7 bits are left in hand
+// between two reads, so `align` drops only the current byte's rest.
 
 struct BitReader<'a, S: ByteSource> {
     src: &'a mut S,
@@ -118,24 +141,29 @@ impl<'a, S: ByteSource> BitReader<'a, S> {
         }
     }
 
+    /// One more byte into the bits in hand.
+    #[inline]
+    fn pull(&mut self) -> Result<(), InflateError> {
+        let b = self.byte()? as u32;
+        self.bit_buf |= b << self.bit_cnt;
+        self.bit_cnt += 8;
+        Ok(())
+    }
+
     #[inline]
     fn bit(&mut self) -> Result<u32, InflateError> {
-        if self.bit_cnt == 0 {
-            self.bit_buf = self.byte()? as u32;
-            self.bit_cnt = 8;
-        }
-        let b = self.bit_buf & 1;
-        self.bit_buf >>= 1;
-        self.bit_cnt -= 1;
-        Ok(b)
+        self.bits(1)
     }
 
     /// `n` bits, LSB-first (RFC 1951 §3.1.1). `n <= 16`.
+    #[inline]
     fn bits(&mut self, n: u32) -> Result<u32, InflateError> {
-        let mut v = 0u32;
-        for i in 0..n {
-            v |= self.bit()? << i;
+        while self.bit_cnt < n {
+            self.pull()?;
         }
+        let v = self.bit_buf & ((1 << n) - 1);
+        self.bit_buf >>= n;
+        self.bit_cnt -= n;
         Ok(v)
     }
 
@@ -148,7 +176,12 @@ impl<'a, S: ByteSource> BitReader<'a, S> {
 
 // ── The Huffman decoder ───────────────────────────────────────────────────────────────────────
 
+/// The lookup table's index bits: 1024 entries of 2 bytes (2 KiB, on the heap) a table, at most three tables at once.
+const FAST_BITS: u32 = 10;
+
 struct Huffman {
+    /// For every [`FAST_BITS`]-bit prefix as it arrives: `symbol << 4 | length`, or 0 when its code is longer (or none).
+    fast: Vec<u16>,
     /// `counts[len]` = how many symbols have a code of that bit length (index 0 unused).
     counts: [u16; 16],
     /// Symbols ordered by (code length, symbol) — the canonical order.
@@ -188,19 +221,76 @@ impl Huffman {
         for len in 1..15 {
             offs[len + 1] = offs[len] + counts[len];
         }
+        // The first code of each length (RFC 1951 §3.2.2 step 2), then each symbol's: reversed into the table.
+        let mut next = [0u16; 16];
+        for len in 1..15 {
+            next[len + 1] = (next[len] + counts[len]) << 1;
+        }
+        let mut fast = vec![0u16; 1 << FAST_BITS];
         let mut symbols = vec![0u16; used];
         for (sym, &l) in lengths.iter().enumerate() {
             if l != 0 {
                 symbols[offs[l as usize] as usize] = sym as u16;
                 offs[l as usize] += 1;
+                let l = l as u32;
+                if l <= FAST_BITS {
+                    let mut i = (next[l as usize].reverse_bits() >> (16 - l)) as usize;
+                    while i < fast.len() {
+                        fast[i] = (sym as u16) << 4 | l as u16;
+                        i += 1 << l;
+                    }
+                }
+                next[l as usize] += 1;
             }
         }
-        Ok(Self { counts, symbols })
+        Ok(Self { fast, counts, symbols })
     }
 
-    /// Decode one symbol, consuming bits until the accumulated code falls inside the range of codes
-    /// of the current length (RFC 1951 §3.2.2).
+    /// Decode one symbol: from the table when the bits in hand settle its code, else one more byte and again.
+    #[inline]
     fn decode<S: ByteSource>(&self, br: &mut BitReader<'_, S>) -> Result<u16, InflateError> {
+        loop {
+            let e = self.fast[(br.bit_buf & ((1 << FAST_BITS) - 1)) as usize];
+            let l = (e & 15) as u32;
+            if l != 0 && l <= br.bit_cnt {
+                br.bit_buf >>= l;
+                br.bit_cnt -= l;
+                return Ok(e >> 4);
+            }
+            if br.bit_cnt >= FAST_BITS {
+                return self.decode_long(br);
+            }
+            br.pull()?;
+        }
+    }
+
+    /// The symbol whose code opens `bits` and its length; None when no code of 15 bits or fewer does.
+    #[inline]
+    fn of(&self, bits: u64) -> Option<(u32, u32)> {
+        let e = self.fast[(bits & ((1 << FAST_BITS) - 1)) as usize] as u32;
+        if e != 0 { Some((e >> 4, e & 15)) } else { self.of_long(bits) }
+    }
+
+    #[cold]
+    fn of_long(&self, bits: u64) -> Option<(u32, u32)> {
+        let (mut code, mut first, mut index) = (0i32, 0i32, 0i32);
+        for len in 1..16 {
+            code |= (bits >> (len - 1) & 1) as i32;
+            let count = self.counts[len] as i32;
+            if code - count < first {
+                return self.symbols.get((index + (code - first)) as usize).map(|&s| (s as u32, len as u32));
+            }
+            index += count;
+            first = (first + count) << 1;
+            code <<= 1;
+        }
+        None
+    }
+
+    /// The same, a bit at a time: until the accumulated code falls inside the range of codes of the current length
+    /// (RFC 1951 §3.2.2). A code longer than the table's index, or none.
+    #[cold]
+    fn decode_long<S: ByteSource>(&self, br: &mut BitReader<'_, S>) -> Result<u16, InflateError> {
         let mut code: i32 = 0;
         let mut first: i32 = 0;
         let mut index: i32 = 0;
@@ -243,9 +333,9 @@ const CLEN_ORDER: [usize; 19] = [
 const WINDOW: usize = 32 * 1024;
 
 /// The 32 KiB history window plus the running gzip trailer state. Every produced byte passes through
-/// here exactly once: into the window (so back-references can find it), into the CRC, and into the
-/// caller's sink.
-struct Window<'a, K: Sink> {
+/// here exactly once: into the window (so back-references can find it), into the CRC (gzip's alone: `CRC` is false for
+/// zlib and a bare stream, whose reports never carried one), and into the caller's sink.
+struct Window<'a, K: Sink, const CRC: bool> {
     buf: Box<[u8; WINDOW]>,
     pos: usize,
     produced: u64,
@@ -253,10 +343,11 @@ struct Window<'a, K: Sink> {
     sink: &'a mut K,
 }
 
-impl<'a, K: Sink> Window<'a, K> {
+impl<'a, K: Sink, const CRC: bool> Window<'a, K, CRC> {
     fn new(sink: &'a mut K) -> Self {
         Self {
-            buf: Box::new([0u8; WINDOW]),
+            // Zeroed on the heap: never a 32 KiB value on the stack first.
+            buf: vec![0u8; WINDOW].into_boxed_slice().try_into().expect("WINDOW bytes"),
             pos: 0,
             produced: 0,
             crc: Crc32::new(),
@@ -274,8 +365,26 @@ impl<'a, K: Sink> Window<'a, K> {
         self.buf[self.pos] = b;
         self.pos = (self.pos + 1) & (WINDOW - 1);
         self.produced += 1;
-        self.crc.update(&[b]);
+        if CRC {
+            self.crc.update(&[b]);
+        }
         self.sink.push(b).map_err(|_| InflateError::SinkRejected)
+    }
+
+    /// The `n` bytes just written to the window's end by [`run`]: into the CRC and the sink.
+    #[inline]
+    fn flush(&mut self, n: usize) -> Result<(), InflateError> {
+        if n == 0 {
+            return Ok(());
+        }
+        let run = &self.buf[self.pos..self.pos + n];
+        if CRC {
+            self.crc.update(run);
+        }
+        self.sink.push_slice(run).map_err(|_| InflateError::SinkRejected)?;
+        self.pos = (self.pos + n) & (WINDOW - 1);
+        self.produced += n as u64;
+        Ok(())
     }
 
     /// Copy `len` bytes from `dist` back in the history. Overlapping copies are correct and
@@ -284,11 +393,28 @@ impl<'a, K: Sink> Window<'a, K> {
         if dist == 0 || dist as u64 > self.produced || dist > WINDOW {
             return Err(InflateError::BadDistance);
         }
-        for _ in 0..len {
-            let b = self.buf[(self.pos + WINDOW - dist) & (WINDOW - 1)];
-            self.emit(b)?;
+        // The budget, as `emit` holds it: the bytes under it are produced, then the refusal.
+        let fits = (MAX_OUTPUT - self.produced).min(len as u64) as usize;
+        let (mut left, mut dist) = (fits, dist);
+        while left > 0 {
+            // A run that neither wraps the window nor reads a byte it has not written yet.
+            let from = (self.pos + WINDOW - dist) & (WINDOW - 1);
+            let n = left.min(dist).min(WINDOW - self.pos).min(WINDOW - from);
+            self.buf.copy_within(from..from + n, self.pos);
+            let run = &self.buf[self.pos..self.pos + n];
+            if CRC {
+                self.crc.update(run);
+            }
+            self.sink.push_slice(run).map_err(|_| InflateError::SinkRejected)?;
+            self.pos = (self.pos + n) & (WINDOW - 1);
+            self.produced += n as u64;
+            left -= n;
+            // A repeating run: what lies behind now holds the period twice, so twice as far back is the same bytes.
+            if n == dist && 2 * dist <= WINDOW {
+                dist *= 2;
+            }
         }
-        Ok(())
+        if fits < len { Err(InflateError::OutputBudget) } else { Ok(()) }
     }
 }
 
@@ -348,7 +474,7 @@ pub fn gunzip<S: ByteSource, K: Sink>(
     }
 
     // --- RFC 1951 deflate stream ---
-    let mut win = Window::new(sink);
+    let mut win = Window::<_, true>::new(sink);
     deflate_body(&mut br, &mut win)?;
 
     // --- RFC 1952 §2.3.1 trailer: CRC32 then ISIZE, both little-endian ---
@@ -383,9 +509,9 @@ pub fn gunzip<S: ByteSource, K: Sink>(
 /// be a second decoder to audit and a second place for a back-reference bug to hide, which is exactly
 /// what the module header's "short enough to audit line by line" claim is worth protecting. The
 /// wrappers stay separate — they check different checksums and must say so by name.
-fn deflate_body<S: ByteSource, K: Sink>(
+fn deflate_body<S: ByteSource, K: Sink, const CRC: bool>(
     br: &mut BitReader<'_, S>,
-    win: &mut Window<'_, K>,
+    win: &mut Window<'_, K, CRC>,
 ) -> Result<(), InflateError> {
     loop {
         let last = br.bit()?;
@@ -469,6 +595,7 @@ impl<'a, K: Sink> AdlerSink<'a, K> {
 }
 
 impl<K: Sink> Sink for AdlerSink<'_, K> {
+    const TAKES_ALL: bool = K::TAKES_ALL;
     #[inline]
     fn push(&mut self, byte: u8) -> Result<(), ()> {
         self.a += byte as u32;
@@ -478,6 +605,31 @@ impl<K: Sink> Sink for AdlerSink<'_, K> {
             self.reduce();
         }
         self.inner.push(byte)
+    }
+    #[inline]
+    fn push_slice(&mut self, bytes: &[u8]) -> Result<(), ()> {
+        for run in bytes.chunks(ADLER_NMAX) {
+            if self.since + run.len() > ADLER_NMAX {
+                self.reduce();
+            }
+            // Sixteen at a time: b gains 16 a and each byte by how many sums it is in.
+            let (sixteens, rest) = run.as_chunks::<16>();
+            for c in sixteens {
+                let (mut s, mut w) = (0u32, 0u32);
+                for (i, &x) in c.iter().enumerate() {
+                    s += x as u32;
+                    w += (16 - i as u32) * x as u32;
+                }
+                self.b += 16 * self.a + w;
+                self.a += s;
+            }
+            for &b in rest {
+                self.a += b as u32;
+                self.b += self.a;
+            }
+            self.since += run.len();
+        }
+        self.inner.push_slice(bytes)
     }
 }
 
@@ -521,7 +673,7 @@ pub fn zlib_inflate<S: ByteSource, K: Sink>(
         return Err(InflateError::BadZlibHeader); // FDICT: we have no preset dictionary to supply
     }
 
-    let mut win = Window::new(&mut adler_sink);
+    let mut win = Window::<_, false>::new(&mut adler_sink);
     deflate_body(&mut br, &mut win)?;
     let produced = win.produced;
     drop(win);
@@ -620,12 +772,15 @@ fn dynamic_tables<S: ByteSource>(
     Ok((lit, dist))
 }
 
-fn inflate_block<S: ByteSource, K: Sink>(
+fn inflate_block<S: ByteSource, K: Sink, const CRC: bool>(
     br: &mut BitReader<'_, S>,
-    win: &mut Window<'_, K>,
+    win: &mut Window<'_, K, CRC>,
     lit: &Huffman,
     dist: &Huffman,
 ) -> Result<(), InflateError> {
+    if K::TAKES_ALL && run(br, win, lit, dist)? {
+        return Ok(());
+    }
     loop {
         let sym = lit.decode(br)?;
         match sym {
@@ -646,6 +801,111 @@ fn inflate_block<S: ByteSource, K: Sink>(
     }
 }
 
+/// THUMB-FIRST-SCREEN (SR1616): a block's symbols while the source shows at least 8 bytes ahead, for a sink that takes
+/// all: 56 bits in hand at a time (a length, its extra bits, a distance and its own are at most 48), the bytes made
+/// handed on in runs, when the window wraps and at the return. True at the block's end; false when the bytes ahead (or the output budget) run short, for the loop above to
+/// finish at the same bit. The bytes looked at and not used are never pulled: at every return, an error's too, the
+/// source stands at the byte after the last bit used.
+fn run<S: ByteSource, K: Sink, const CRC: bool>(
+    br: &mut BitReader<'_, S>,
+    win: &mut Window<'_, K, CRC>,
+    lit: &Huffman,
+    dist: &Huffman,
+) -> Result<bool, InflateError> {
+    let (mut buf, mut cnt, mut at) = (br.bit_buf as u64, br.bit_cnt, 0usize);
+    let mut n = 0usize; // bytes in the window, not yet handed on
+    let data = br.src.ahead();
+    let r = loop {
+        let Some(w) = data.get(at..at + 8) else { break Ok(false) };
+        if win.produced + n as u64 + 4 + 258 > MAX_OUTPUT {
+            break Ok(false);
+        }
+        buf |= u64::from_le_bytes(w.try_into().unwrap()) << cnt;
+        at += (63 - cnt as usize) >> 3;
+        cnt |= 56;
+        // Up to two literals, then the symbol after them: 15 + 15 bits leave 26, so a third symbol refills first.
+        let Some((mut sym, mut l)) = lit.of(buf) else {
+            cnt -= 15;
+            break Err(InflateError::BadSymbol);
+        };
+        buf >>= l;
+        cnt -= l;
+        if sym < 256 {
+            win.buf[(win.pos + n) & (WINDOW - 1)] = sym as u8;
+            n += 1;
+            if win.pos + n == WINDOW {
+                if let Err(e) = win.flush(core::mem::take(&mut n)) {
+                    break Err(e);
+                }
+            }
+            // A second symbol only if it is a literal of the table (at most 10 bits): 41 bits were left.
+            let e = lit.fast[(buf & ((1 << FAST_BITS) - 1)) as usize] as u32;
+            if e == 0 || e >> 4 >= 256 {
+                continue;
+            }
+            (sym, l) = (e >> 4, e & 15);
+            buf >>= l;
+            cnt -= l;
+            win.buf[(win.pos + n) & (WINDOW - 1)] = sym as u8;
+            n += 1;
+            if win.pos + n == WINDOW {
+                if let Err(e) = win.flush(core::mem::take(&mut n)) {
+                    break Err(e);
+                }
+            }
+            continue;
+        }
+        if sym == 256 {
+            break Ok(true);
+        }
+        if sym > 285 {
+            break Err(InflateError::BadSymbol);
+        }
+        let i = sym as usize - 257;
+        let x = LEN_EXTRA[i] as u32;
+        let len = LEN_BASE[i] as usize + (buf & ((1 << x) - 1)) as usize;
+        buf >>= x;
+        cnt -= x;
+        let Some((d, l)) = dist.of(buf) else {
+            cnt -= 15;
+            break Err(InflateError::BadSymbol);
+        };
+        buf >>= l;
+        cnt -= l;
+        if d >= 30 {
+            break Err(InflateError::BadSymbol);
+        }
+        let x = DIST_EXTRA[d as usize] as u32;
+        let far = DIST_BASE[d as usize] as usize + (buf & ((1 << x) - 1)) as usize;
+        buf >>= x;
+        cnt -= x;
+        let to = win.pos + n;
+        if far <= to && to + len < WINDOW {
+            // Wholly inside the window as it lies: copied there, handed on with the run.
+            let (mut to, mut far, mut left) = (to, far, len);
+            while left > 0 {
+                let k = left.min(far);
+                win.buf.copy_within(to - far..to - far + k, to);
+                (to, left, far) = (to + k, left - k, 2 * far); // the run repeats: twice as far back is the same bytes
+            }
+            n += len;
+            continue;
+        }
+        if let Err(e) = win.flush(core::mem::take(&mut n)).and_then(|()| win.copy(far, len)) {
+            break Err(e);
+        }
+    };
+    // The whole bytes in hand go back unpulled; the last byte's rest stays, as `bits` leaves it. (A stream that ends
+    // inside `ahead` never pulls past it: `at` counts only bytes that were there.)
+    let used = at - cnt as usize / 8;
+    br.bit_cnt = cnt % 8;
+    br.bit_buf = buf as u32 & ((1 << br.bit_cnt) - 1);
+    br.src.skip(used);
+    br.consumed += used as u64;
+    win.flush(n)?;
+    r
+}
+
 /// A human-readable reason for a FAIL line.
 /// What a completed raw DEFLATE (RFC 1951, no container) walk produced.
 pub struct RawReport {
@@ -663,7 +923,7 @@ pub struct RawReport {
 /// exactly what browsers do. There is no checksum to check: the container is the one that carries it.
 pub fn inflate_raw<S: ByteSource, K: Sink>(src: &mut S, sink: &mut K) -> Result<RawReport, InflateError> {
     let mut br = BitReader::new(src);
-    let mut win = Window::new(sink);
+    let mut win = Window::<_, false>::new(sink);
     deflate_body(&mut br, &mut win)?;
     Ok(RawReport { uncompressed: win.produced, compressed: br.consumed })
 }

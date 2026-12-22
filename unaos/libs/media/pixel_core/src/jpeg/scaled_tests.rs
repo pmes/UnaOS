@@ -115,11 +115,11 @@ fn jpegdctscale_contract_a_planes() {
     for (name, bytes) in set() {
         let full = parse(&bytes, Want::Full).unwrap();
         for s in [2u32, 4, 8] {
-            let sc = parse(&bytes, Want::Scaled { at_least: (1, 1), limits: LIMITS }).map(|mut p| {
+            let sc = parse(&bytes, Want::Scaled { at_least: (1, 1), limits: LIMITS, draft: false }).map(|mut p| {
                 // at_least (1, 1) always picks 1/8: re-parse at the scale this loop names.
                 if s != 8 {
                     let w = full.frame.width as u32;
-                    p = parse(&bytes, Want::Scaled { at_least: (w.div_ceil(s), (full.frame.height as u32).div_ceil(s)), limits: LIMITS }).unwrap();
+                    p = parse(&bytes, Want::Scaled { at_least: (w.div_ceil(s), (full.frame.height as u32).div_ceil(s)), limits: LIMITS, draft: false }).unwrap();
                 }
                 p
             });
@@ -203,7 +203,7 @@ fn jpegdctscale_compact_store_is_the_full_store() {
     for (name, bytes) in set().into_iter().filter(|n| n.0.ends_with("base")) {
         let full = parse(&bytes, Want::Full).unwrap();
         for at in [(1u32, 1u32), (60, 40), (110, 80)] {
-            let sc = parse(&bytes, Want::Scaled { at_least: at, limits: LIMITS }).unwrap();
+            let sc = parse(&bytes, Want::Scaled { at_least: at, limits: LIMITS, draft: false }).unwrap();
             for (cf, cs) in full.frame.comps.iter().zip(&sc.frame.comps) {
                 if cs.keep.is_empty() {
                     assert_eq!(cf.coefs, cs.coefs, "{name}");

@@ -165,6 +165,18 @@ pub(super) fn kept(k: usize) -> Vec<u8> {
     axis.iter().flat_map(|&r| axis.iter().map(move |&c| r * 8 + c)).collect()
 }
 
+/// What `kept(2)` lists, as the constant the inner loops index by (no bounds check, no list to walk).
+const KEPT2: [usize; 25] = [0, 1, 3, 5, 7, 8, 9, 11, 13, 15, 24, 25, 27, 29, 31, 40, 41, 43, 45, 47, 56, 57, 59, 61, 63];
+
+/// A block's `kept(2)` coefficients into its place in the store.
+#[inline]
+pub(super) fn gather(blk: &[i16; 64], out: &mut [i16]) {
+    let out: &mut [i16; 25] = out.try_into().expect("25 a block");
+    for j in 0..25 {
+        out[j] = blk[KEPT2[j]];
+    }
+}
+
 /// One component's plane at `c.kxy` samples a block (padded to whole blocks). The IDCT makes `c.k` a side; an axis
 /// that needs fewer is box-averaged down. A block the picture's edge cuts (its last block row or column) is made by
 /// the full islow and each sample is the mean of the REAL samples it covers, so the edge is never averaged with the
@@ -176,18 +188,34 @@ fn plane(c: &Component, q: &[u16; 64]) -> Result<Vec<u8>, Error> {
     let stride = c.pbw * kx;
     let mut out = crate::zeroed(stride * c.pbh * ky)?;
     let per = if c.keep.is_empty() { 64 } else { c.keep.len() };
-    let (edge_x, edge_y) = (c.cw % 8 != 0, c.ch % 8 != 0);
+    let whole = c.keep.is_empty() || !c.edge.is_empty(); // a draft has only the means
+    let (edge_x, edge_y) = (whole && c.cw % 8 != 0, whole && c.ch % 8 != 0);
     let mut blk = [0i16; 64];
     let mut tmp = [0u8; 64];
     for by in 0..c.bh {
-        for bx in 0..c.bw {
+        // THUMB-FIRST-SCREEN (SR1616): a row of whole blocks at one sample each is its DCs (`idct_1x1`).
+        let mut from = 0;
+        if (k, per) == (1, 1) && !(edge_y && by == c.bh - 1) {
+            from = c.bw - edge_x as usize;
+            let dcs = &c.coefs[by * c.pbw..by * c.pbw + from];
+            for (o, &dc) in out[by * stride..by * stride + from].iter_mut().zip(dcs) {
+                *o = clamp(descale(dc as i32 * q[0] as i32, 3));
+            }
+        }
+        for bx in from..c.bw {
             let off = (by * c.pbw + bx) * per;
             if c.keep.is_empty() {
                 blk.copy_from_slice(&c.coefs[off..off + 64]);
             } else {
                 blk = [0; 64];
+                if let (2, Ok(kept)) = (k, <&[i16; 25]>::try_from(&c.coefs[off..off + per])) {
+                    for j in 0..25 {
+                        blk[KEPT2[j]] = kept[j];
+                    }
+                } else {
                 for (j, &n) in c.keep.iter().enumerate() {
                     blk[n as usize] = c.coefs[off + j];
+                }
                 }
             }
             let o = by * ky * stride + bx * kx;
@@ -216,6 +244,16 @@ fn plane(c: &Component, q: &[u16; 64]) -> Result<Vec<u8>, Error> {
                         }
                         out[o + y * stride + x] = ((a + n / 2) / n) as u8;
                     }
+                }
+                continue;
+            }
+            if (rx, ry) == (1, 1) && k < 8 {
+                // Every sample the IDCT makes is one of the plane's: nothing to average.
+                let at = &mut out[o..];
+                match k {
+                    4 => idct_4x4(&blk, q, at, stride),
+                    2 => idct_2x2(&blk, q, at, stride),
+                    _ => idct_1x1(&blk, q, at, stride),
                 }
                 continue;
             }
@@ -256,9 +294,14 @@ pub(super) fn reconstruct(f: &Frame, qt: &[[u16; 64]; 4], adobe: Option<u8>, jfi
         // Output pixel x covers this component's samples from x * s * own / max; at kx a block that is index
         // x * s * own * kx / (8 * max) of the plane (exact for every ratio this decoder takes).
         let xs: Vec<usize> = (0..w).map(|x| (x * s * c.h * kx / (8 * f.hmax)).min(pw - 1)).collect();
+        let straight = xs.iter().enumerate().all(|(x, &sx)| sx == x);
         for y in 0..h {
             let sy = (y * s * c.v * ky / (8 * f.vmax)).min(ph - 1);
             let row = &p[sy * stride..];
+            if straight {
+                o[y * w..(y + 1) * w].copy_from_slice(&row[..w]);
+                continue;
+            }
             for (x, &sx) in xs.iter().enumerate() {
                 o[y * w + x] = row[sx];
             }

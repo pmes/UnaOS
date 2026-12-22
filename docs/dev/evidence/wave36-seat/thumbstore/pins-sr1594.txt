@@ -1,0 +1,84 @@
+# SR1594: every pinned frame that moved, old -> new (sha256 of the PNG). The other 31 pinned frames did not move.
+# Why: the card gained its kind line, and, for an item inside a folder of the view, its share of that folder.
+thumb/card-film-480x320.png
+  23e770259e0bbda4b0f0f5cf237651947cdb7770a0ff334148eb5d51d38facab
+  -> e63837c05f465c69c7052b6efcbb1b13a2611fedf732de00f099a8a5e3174628
+thumb/card-film-960x600.png
+  82a46a430d2ee9c6e108a98ec2ef7aaa8019ecd2f07cd5618f4b7f90fe964c03
+  -> e3dbb2be7f6c800b5961feb11444f7e6fec630991e75bfa1b2aabffc9625920b
+thumb/card-folder-480x320.png
+  066716bda5e810b4494d850550b2bce70c803b510595b8bf6e96f0a51112d5fe
+  -> 50ba699ff77001ac0b6d277cc5830dbc1a2bbea14b479e44c6456c16d396e9b6
+thumb/card-folder-960x600.png
+  d677f609f285c0cbd5eb2626a7a1496b5adad56de36f06cfa51a7b2afc74e67e
+  -> 4106952515295abdb2c709085f0e112f59a0fe49d3cc09e160d5da2ec0a6ffe8
+thumb/card-picture-480x320.png
+  794f111d891e9c77a84dd17b98f85bc0deeb5180ae69ce2aed05dc412632a3b5
+  -> 1fda4dd28f8b68b413604934b22c92bc4b5811c058bcbf1202ae7bcd5c48abbc
+thumb/card-picture-960x600.png
+  9449a9b333ba88cf817f088b2e33d1aee72ca64d06880046059d36900bbf35f8
+  -> 47fe887a454bdbc358b87fe46335da236681a1677ec95371dbc027a7d463addf
+thumb/card-picture-loading-480x320.png
+  cd54f7a426252673a69c5e85db2123d2531c5ac81f03da4e556d31e4c68e829c
+  -> 6a7e241e85dd4cb2a4ce3db40df5e558d205cfb3f64fa33acfc701cd43cd9a0f
+thumb/card-picture-loading-960x600.png
+  d146c7686031477c812d5155c7a553800347358280969fd445d9632b477f9ba5
+  -> 9dfe9272d4ce580fdff9f807ecf5dda06b5b2d88caeb9a759eb1e385aaef12e0
+thumb/card-sound-480x320.png
+  bee98c0f6a7a4ee9567726132dfea286b15fb4cf7825d39d0e91b7e466ae4af3
+  -> 85a865c06942d63950928144a4f51b8f23938ce63081de644b3bbfcc1c94efa4
+thumb/card-sound-960x600.png
+  2765ca3062647106e2cc7e1dcbaacdf7341a68c9997dfd2beed1a522f58d778d
+  -> cde8d78fb403e7d9ef6b51874e3fb17b21a91a073a0ccbd2661e1c69081bc54b
+thumb/card-text-480x320.png
+  bfd569c4f92b436a7bdd1a5d1ae5a00dfc22f032d41372eec9a617c3630ecaa4
+  -> ea9ceca0071783282c39e57683bd0fdd6e90db00deaabd9f12a116f29e2beb06
+thumb/card-text-960x600.png
+  384bf6af1db15e4db29dc0e13fa82174e2014e3de8c92e5812a37fb5015bf640
+  -> 89e435942b75764c31420bc53dbfcf6c539f97e8270ac0cf6de5f90f348ba479
+thumb/card-unreadable-480x320.png
+  2d9609cce81268f1c6ed99024b1c1bf5d8d8ff55e094ed0f19f3438cbcd07451
+  -> 3b94945ef64edf5a3b88ec3180cbc4f7f391b55350f28d68db4dcecfe34ecff8
+thumb/card-unreadable-960x600.png
+  c6eda64d4c913aeee6d51ccca58aa7bdcd2ff16cf25e71afed77983930f016a2
+  -> cc7b8000450a62f54e0c473d4bbf9499f99ad85600e89e2c37c9a73c65c4394e
+usage/card-edge-bottom-left.png
+  6cff884bd510f6a86490eef0a5a685e0940b0db5e742897eec949d01b860fe9a
+  -> 01052eb40c8776538d6274774ffe04246ca1f38925ec14cfc9d64f2f4cdb9a04
+usage/card-edge-bottom-right.png
+  be31f61e2b3d7d21457cde83c786a4e36b64fa19e291706d36b3761785ab1b28
+  -> f86cc35602b62def2cf67f4ff09e2d602ed787a8428d7c76b6e20e7c8513e666
+usage/card-edge-top-left.png
+  933d72311f07a2e2114f3a6c8f2485b5a456a7f39ebfbd34da1f1d6f8c942185
+  -> a9986d26f90e85cc4a81d95059476d282b0413668d8418388b9c54642b93feb6
+usage/card-edge-top-right.png
+  c64c3873871bcb57a6d28f1128083a91c54bc5bceb564a6c1aa551ee07f62701
+  -> 7b987e2178bc251614888604a3e6985ef49194655dc999654a55b0dea91221e5
+usage/card-film.png
+  19f25bd22ae14a75939c141d54f2d633fbd6a7f095a0391c5b882a0856769352
+  -> 7c6be3a58e45527e28ced433e8d154aa291ff05da35e0e796a731f1513afee79
+usage/card-folder.png
+  c42b4e3aef7c709510196abdaa5a32ed5f18d3bbf42c0a910a393e58f384f24e
+  -> 75adf53788a33cf2615707b8a2fc54f9977461ff808aef096466f37c1a47409c
+usage/card-list-row.png
+  b232043f542d25c581456a0644e63c11447b3fc4e083ec1659369730e7a9de3f
+  -> dfa7710491f5e0a64d80d9d3abb1883c472467f6b1dac4912e5718c5a3378540
+usage/card-picture-pending.png
+  9d877c3223482aca5029ef2cefb3b07f211108cc0280a0f8103516fd0d517f1e
+  -> 39641a22e8caa94dc30e2b10edcc02385eaa1ac982d8374ff05a1659f99cee66
+usage/card-picture.png
+  45af4f57970c61a9d60d9df6157880f7fec6bc10b25106400ddea5cbc15f4618
+  -> 6be689af8d5a72806f21c0a2e6505eed40f20b4ba13351b6e9569742f87f92ea
+usage/card-sound.png
+  afda17deec738aa61eea5d8454a65330f85fff4d378fb788e467ff382cf25dd8
+  -> c4ba748101703adefa9783c1bebe277d4034e6452a61cb877507165016b66093
+usage/card-text.png
+  92ebb617eb0cb0ae27b8b33521294bd0aac57a8cea30e47ec79bf41f883743f5
+  -> 2e28882208eaa01a595770e6f66f71e7501c86220341a072b0b3d82b18fc9374
+
+# Pinned words, old -> new (tests/card.rs):
+holiday-2019.mp4: + "Film (MP4)" first
+PINNED_NOTES: + "Text (TXT)" first
+PINNED_FOLDER: + "Folder" first
+PINNED_TRASHED: + "Picture (PNG)" first
+PINNED_PARTS: unchanged

@@ -178,7 +178,7 @@ pub fn cases() -> Vec<(&'static str, Vec<u8>, [Result<usize, &'static str>; 3])>
                 be32(b, 8, u32::MAX);
                 b.truncate(12);
             }),
-            all(Err("unsupported container feature: a sample table larger than 1 GiB")),
+            all(Err("a sample table of 240518168520 B is above the cap of 1073741824 B")),
         ),
         (
             "mp4-co64-offset-u64max",
@@ -230,7 +230,7 @@ pub fn cases() -> Vec<(&'static str, Vec<u8>, [Result<usize, &'static str>; 3])>
         (
             "fmp4-trun-no-fields-count-u32max",
             edit(&pattern(&frag()), &[b"moof", b"traf", b"trun"], |b| *b = [0, 0, 0, 0].into_iter().chain(u32::MAX.to_be_bytes()).collect()),
-            all(Err("unsupported container feature: a sample table larger than 1 GiB")),
+            all(Err("a sample table of 240518168520 B is above the cap of 1073741824 B")),
         ),
         ("mkv-control", mkv(1_000_000, None, &[cluster(0, &[simple(0, 0x80, &[1, 2, 3]), simple(40, 0, &[4, 5])])]), all(Ok(2))),
         (

@@ -7,12 +7,16 @@
 //! box back bit for bit. Then the enclosure made by the shell (its box, `shell t=2`, the lip joined): what the study
 //! screen says before its mesh starts, and the study end to end (release only).
 //!
-//! Each frame is painted by the face core's own `raster::render`, written with its words file to
+//! Each frame is painted by the face core's own `raster::render`, kept with its words file in
 //! docs/dev/evidence/wave36-seat/vugshell/frames/.
+//! Where they go: tests/frames_common (SR1579): a run writes under the target dir and holds the words to the tracked
+//! ones; `VUG_FRAMES_REMAKE=1` re-makes the tracked files.
 
 #[path = "../../../unaos/libs/cad/vugface_core/tests/study_common/mod.rs"]
 mod study_common;
+mod frames_common;
 
+use frames_common::keep;
 use study_common::*;
 use vugface_core::study;
 
@@ -27,17 +31,10 @@ fn lip() -> String {
     ENCL.lines().skip_while(|l| !l.starts_with("sketch s3")).take_while(|l| !l.starts_with("fillet ")).map(|l| format!("{l}\n")).collect()
 }
 
-fn dir() -> std::path::PathBuf {
-    let d = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/dev/evidence/wave36-seat/vugshell/frames");
-    std::fs::create_dir_all(&d).expect("the frames folder");
-    d
-}
-
-/// Write the frame and its words (`keys` how the person got there, the journal's note, the shell tool's note).
+/// Keep the frame and its words (`keys` how the person got there, the journal's note, the shell tool's note).
 fn shot(f: &F, name: &str, keys: &str) {
     let fr = f.frame();
     let png = pixel_core::png::encode::encode_rgba(fr.width, fr.height, &fr.rgba).expect("png");
-    std::fs::write(dir().join(format!("{name}.png")), png).expect("write png");
     let mut words = format!("{name}: {}x{}\nkeys: {keys}\n\n", fr.width, fr.height);
     if let Some(t) = &f.v.shell {
         words.push_str(&format!("shell tool: wall={}\n", t.buffer));
@@ -49,7 +46,7 @@ fn shot(f: &F, name: &str, keys: &str) {
         words.push_str(&format!("screen: {s}\n"));
     }
     words.push_str(&format!("document:\n{}", f.text()));
-    std::fs::write(dir().join(format!("{name}.txt")), &words).expect("write words");
+    keep("vugshell", name, &png, &words);
 }
 
 fn volume(f: &F) -> f64 {
@@ -154,13 +151,12 @@ const FILLETED: &str = include_str!("../../../docs/dev/evidence/wave36-seat/vugn
 fn screen_words(f: &F, name: &str, keys: &str) -> String {
     let fr = f.frame();
     let png = pixel_core::png::encode::encode_rgba(fr.width, fr.height, &fr.rgba).expect("png");
-    std::fs::write(dir().join(format!("{name}.png")), png).expect("write png");
     let l = study::layout(&f.v);
     let mut words = format!("{name}: {}x{}\nkeys: {keys}\n\n", fr.width, fr.height);
     for r in &l.runs {
         words.push_str(&format!("{}\n", r.text));
     }
-    std::fs::write(dir().join(format!("{name}.txt")), &words).expect("write words");
+    keep("vugshell", name, &png, &words);
     words.replace('\n', " ").to_uppercase()
 }
 

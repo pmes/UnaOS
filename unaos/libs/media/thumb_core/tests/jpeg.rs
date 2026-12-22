@@ -58,11 +58,14 @@ fn amberthumbs_jpeg_100_megapixels_gets_a_picture() {
 
 #[test]
 fn amberthumbs_jpeg_progressive_over_the_coefficient_cap_is_words() {
-    // A progressive file keeps every coefficient (2 bytes a sample); a baseline one of the same size keeps one a block.
+    // A progressive file whose colour is needed at 1/8 keeps every coefficient (2 bytes a sample); a baseline one of the
+    // same size keeps one a block, and so does a progressive one that needs no AC coefficient (THUMB-DC-ONLY SR1646).
     let (w, h) = (1600, 1200);
     let caps = Caps { coef_bytes: (w * h) as u64, ..Caps::HOST };
-    let prog = write(&Spec { progressive: true, ..Spec::new(w, h, S444, gradient) });
+    let prog = write(&Spec { progressive: true, ..Spec::new(w, h, S420, gradient) });
     assert_eq!(thumb(prog, &caps), Thumb::Nothing(Why::TooLarge));
+    let prog = write(&Spec { progressive: true, ..Spec::new(w, h, S444, gradient) });
+    assert!(matches!(thumb(prog, &caps), Thumb::Still { .. }));
     let base = write(&Spec::new(w, h, S444, gradient));
     assert!(matches!(thumb(base, &caps), Thumb::Still { .. }));
 }

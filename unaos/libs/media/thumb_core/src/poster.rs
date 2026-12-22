@@ -24,20 +24,21 @@ pub const SAMPLES: usize = 8;
 
 /// THE poster rule over an open film: the first picture of the first [`SAMPLES`] samples (None: none decoded). A table
 /// open reads them from its table; an index open (a Matroska opened by its head, SR1527) reads the same samples, the
-/// video track's first in decode order, through its cursor, which visits the first Cluster only.
+/// video track's first in decode order, by its first Cluster's block headers and no further (`Demuxer::lead`, SR1644).
 pub fn rule(d: &mut Demuxer, pic: &mut dyn FirstPicture) -> Result<Option<Rgba>, Why> {
     let Some(vt) = d.video_track() else { return Ok(None) };
-    let (id, ti) = (vt.id, d.track_index(vt.id).unwrap_or(0));
+    let ti = d.track_index(vt.id).unwrap_or(0);
     if d.indexed() {
-        let mut n = 0;
-        while n < SAMPLES {
-            let Some(pk) = d.try_next_packet().map_err(|_| Why::Unreadable)? else { break };
-            if pk.track != id {
-                continue;
-            }
-            n += 1;
-            if let Some(r) = step(pic, &pk) {
-                return r;
+        // THUMB-MKV-READ (SR1644): one, then all of them: the first sample is a picture in nearly every film, and finding
+        // the eighth reads a block header more for each block before it.
+        let mut tried = 0;
+        for n in [1, SAMPLES] {
+            for s in d.lead(ti, n).map_err(|_| Why::Unreadable)?.into_iter().skip(tried) {
+                tried += 1;
+                let pk = d.try_packet_at(&s).map_err(|_| Why::Unreadable)?;
+                if let Some(r) = step(pic, &pk) {
+                    return r;
+                }
             }
         }
         return Ok(None);
@@ -71,6 +72,7 @@ pub fn make(src: Arc<dyn ReadAt>, caps: &Caps, cancel: &Arc<AtomicBool>, host: &
 }
 
 fn film(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Thumb {
+    host.hold(caps.film_bytes);
     let opts = OpenOptions { head_max: caps.film_head, ..OpenOptions::default() };
     // NOCUES-CALLERS (LEDGER SR1527): a Matroska head (demux_core's `probe` on the first 8 bytes) opens by its head,
     // `cueless_lazy`: a WebM without Cues is never walked whole for its poster. An MP4 stays a paged `open_at`.
@@ -91,6 +93,8 @@ fn film(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Thumb {
     if vt.width as u64 * vt.height as u64 > caps.max_pixels {
         return Thumb::Nothing(Why::TooLarge);
     }
+    // The bytes read and the decoder's pictures: 24 B a pixel holds the most measured (HEVC 4K, 22; H.264 9; AV1 16).
+    host.hold(caps.film_bytes.saturating_add(vt.width as u64 * vt.height as u64 * 24));
     let Some(mut pic) = host.video(vt) else { return Thumb::Nothing(Why::NoPicture) };
     let length_ns = Some(d.duration_ns()).filter(|&n| n > 0);
     match rule(&mut d, &mut *pic) {

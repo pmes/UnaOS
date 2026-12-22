@@ -27,7 +27,7 @@ fn to8(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
 
-impl Interp<'_, '_> {
+impl Interp<'_, '_, '_> {
     /// Run `f` with the canvas replaced by `init`; return what it drew and put the canvas back.
     fn offscreen(&mut self, init: Pixmap, f: impl FnOnce(&mut Self)) -> Pixmap {
         let saved = core::mem::replace(&mut self.canvas, init);
@@ -68,7 +68,7 @@ impl Interp<'_, '_> {
     /// A form XObject whose /Group has /S /Transparency: drawn into its own canvas, composited back once with the
     /// current ca, soft mask and blend mode.
     pub(super) fn group(&mut self, s: &Stream, g: &Dict) {
-        let Some((m, bbox, data, res)) = self.form_parts(s) else { return };
+        let Some((m, bbox, data, res)) = self.form_parts(s) else { return self.lost("form") };
         let flag = |k: &[u8]| matches!(g.get(k).map(|o| self.doc.get(o)), Some(Object::Bool(true)));
         let (isolated, knockout) = (flag(b"I"), flag(b"K"));
         if knockout {

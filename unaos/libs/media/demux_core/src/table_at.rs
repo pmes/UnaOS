@@ -655,7 +655,7 @@ fn build(sk: &[u8], stbl: &[BoxHeader], refs: &[Ref], shift: i64, src: &dyn Read
         mp4::full(&mut r)?;
         let fixed = r.u32()?;
         t.n = r.u32()? as u64;
-        crate::table_room(0, t.n as usize)?;
+        crate::Room::new(0, u64::MAX).take(0, t.n as usize)?;
         t.sizes = if fixed != 0 {
             Sizes::Fixed(fixed)
         } else {
@@ -671,7 +671,7 @@ fn build(sk: &[u8], stbl: &[BoxHeader], refs: &[Ref], shift: i64, src: &dyn Read
         r.skip(3)?;
         let field = r.u8()? as u32;
         t.n = r.u32()? as u64;
-        crate::table_room(0, t.n as usize)?;
+        crate::Room::new(0, u64::MAX).take(0, t.n as usize)?;
         if !matches!(field, 4 | 8 | 16) {
             return Err(Error::Invalid("stz2 field size"));
         }

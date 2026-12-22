@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use common::*;
-use thumb_core::{Caps, Counted, FirstPicture, Host, Kind, Packet, ReadAt, Rgba, Thumb, Track, Why, make, poster, scale};
+use thumb_core::{Caps, Counted, FirstPicture, Host, Kind, Packet, ReadAt, Rgba, Thumb, Track, Why, make, poster, scale, strip};
 
 fn flag() -> Arc<AtomicBool> {
     Arc::new(AtomicBool::new(false))
@@ -63,10 +63,11 @@ fn amberthumbs_huge_header_reads_only_its_head() {
 fn amberthumbs_file_over_its_cap_is_never_read() {
     let f = flag();
     let src = Probe::new(bytes_of(png(64, 64)), u64::MAX, f.clone());
-    // Over every file cap: nothing read at all.
+    // Over every file cap: its first 8 bytes only, to know it is not a RAW (whose preview is a small part of it:
+    // THUMB-RAW-PREVIEW SR1610; until then nothing was read, and an uncompressed RAW over 64 MB showed nothing).
     let tiny = Caps { max_file: 16, jpeg_file: 16, ..Caps::HOST };
     assert_eq!(make(Kind::Picture, src.clone(), &tiny, &f, &mut TestHost::new()), Thumb::Nothing(Why::TooLarge));
-    assert_eq!(src.reads.load(Relaxed), 0);
+    assert_eq!((src.reads.load(Relaxed), src.bytes.load(Relaxed)), (1, 8));
     // JPEG-DCT-SCALE (SR1490): over the picture cap but under the JPEG one, only its head is read (to know it is not a
     // JPEG), never its body.
     let src = Probe::new(bytes_of(png(512, 512)), u64::MAX, f.clone());
@@ -148,7 +149,8 @@ impl Host for OneHost {
 
 /// A 2-hour WebM without Cues (demux_core's testkit, generated, never held) gets its poster from its head and its first
 /// Cluster (one second of film, whatever the length): at every bitrate the bytes to the first picture are within the
-/// open's two reads, that Cluster and two 32 KiB read-aheads; at 8 Mb/s the calls and bytes are pinned. Before SR1527 the poster
+/// open's two reads, that Cluster and two 32 KiB read-aheads; at 8 Mb/s the calls and bytes are pinned: since THUMB-MKV-READ
+/// (SR1644) that Cluster's first block alone, 6 calls and 102,056 B, where it was 32 and 954,024. Before SR1527 the poster
 /// opened it by the whole walk (every Cluster's block headers: 5.9 GB of 7.2 GB at 8 Mb/s), over the film's 16 MiB budget.
 #[test]
 fn amberthumbs_cueless_webm_poster_reads_its_head_and_first_cluster() {
@@ -168,7 +170,7 @@ fn amberthumbs_cueless_webm_poster_reads_its_head_and_first_cluster() {
         let first = src.cluster + 4 * 32 * 1024;
         assert!(bytes <= first, "{mbps} Mb/s: {bytes} B to the first picture, past the open and first Cluster ({first} B)");
         if mbps == 8 {
-            assert_eq!((calls, bytes), (32, 954_024), "8 Mb/s: the calls and bytes to the first picture");
+            assert_eq!((calls, bytes), (6, 102_056), "8 Mb/s: the calls and bytes to the first picture");
         }
     }
 }
@@ -199,6 +201,37 @@ fn amberthumbs_sound_in_a_container_and_its_budget() {
     let small = Caps { sound_bytes: 4096, ..Caps::HOST };
     let t = make(Kind::Sound, sound_2h(), &small, &flag(), &mut TestHost::new());
     assert_eq!(t, Thumb::Nothing(Why::OverBudget));
+}
+
+/// THUMB-SOUND-CAPS (LEDGER SR1614): Opus and Vorbis learn their length only by seeking, and a FLAC's window costs 0.4 MB
+/// to find: both showed nothing. An Ogg that fits the budget is read once; a FLAC over it has the windows it can buy.
+#[test]
+fn thumbsound_opus_vorbis_and_flac_show_something() {
+    let dir = "unaos/libs/media/audio_core/tests/vectors/";
+    let run = |rel: &str, caps: &Caps| {
+        let src = Probe::new(bytes_of(read(&format!("{dir}{rel}"))), u64::MAX, flag());
+        let t = make(Kind::Sound, src.clone(), caps, &flag(), &mut TestHost::new());
+        println!("MEASURE {rel} of {} B: {} B read in {} reads: {}", src.len(), src.bytes.load(Relaxed), src.reads.load(Relaxed), match &t { Thumb::Strip { peaks, length_ns } => format!("{} windows, {length_ns:?}", peaks.len()), o => format!("{o:?}") });
+        (t, src.bytes.load(Relaxed), src.len())
+    };
+    for rel in ["lossy/chromium-bear-opus.ogg", "lossy/chromium-sfx.ogg"] {
+        let (t, read, len) = run(rel, &Caps::HOST);
+        let Thumb::Strip { peaks, length_ns: Some(ns) } = t else { panic!("{rel}: {t:?}") };
+        assert_eq!(peaks.len(), Caps::HOST.windows as usize);
+        assert!(ns > 100_000_000 && peaks.iter().any(|&p| p > 0), "{rel}: {ns}");
+        assert!(read <= len + 5 * 32 * 1024, "{rel}: the file once and its opening, {read} of {len}");
+    }
+    // Under the budget at 8 MB, over it at the host's: all its windows, then as many as 4 MB buys, spread the same way.
+    let (all, _, _) = run("flac/subset-35.flac", &Caps { sound_bytes: 64 << 20, ..Caps::HOST });
+    let Thumb::Strip { peaks, length_ns } = all else { panic!() };
+    assert_eq!(peaks.len(), 40);
+    let (few, read, len) = run("flac/subset-35.flac", &Caps::HOST);
+    let Thumb::Strip { peaks: some, length_ns: same } = few else { panic!("{few:?}") };
+    assert!(len > Caps::HOST.sound_bytes && read <= Caps::HOST.sound_bytes, "{read} of {len}");
+    assert!((strip::FEWEST as usize..40).contains(&some.len()) && same == length_ns, "{}", some.len());
+    // Too little even for the fewest: its length, never nothing.
+    let (t, _, _) = run("flac/subset-35.flac", &Caps { sound_bytes: 1 << 20, ..Caps::HOST });
+    assert_eq!(t, Thumb::Length(length_ns.unwrap()));
 }
 
 // ---- cancellation (C2: the flag, not a clock) ----

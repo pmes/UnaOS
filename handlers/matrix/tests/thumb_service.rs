@@ -2,10 +2,10 @@
 // Copyright (C) 2026 The Architect & Una
 
 //! FINDERTHUMBS (SR1499): ONE thumbnail service per process, a client per screen. Two clients never cancel each
-//! other's asks; the worker takes the newest pass's asks first (what just came into view), nearest first within a
+//! other's asks; the service takes the newest pass's asks first (what just came into view), nearest first within a
 //! pass; a busy client never starves another (round robin, stated on `ThumbService`); a client keeps at most
 //! CLIENT_ASKS wanted; the by-size view's client is the process's service; and a browser scrolling a 5,000-photo
-//! folder under usage_core's settle asks nothing while it moves, drops what scrolled away, runs one job at a time and
+//! folder under usage_core's settle asks nothing while it moves, drops what scrolled away, runs at most `workers` jobs and
 //! fills the bottom once it stops. Every fixture lives in a fresh test directory.
 
 mod photos;
@@ -134,7 +134,7 @@ fn finderthumbs_two_clients_never_cancel_each_other() {
     assert!(matches!(answer(&mut map, &ask("/p003.png")), Preview::Still { .. }));
     assert!(matches!(answer(&mut browser, &ask("/p003.png")), Preview::Still { .. }));
     assert_eq!(svc.stats().opens - before, 1, "one open for two clients");
-    assert_eq!(svc.stats().max_running, 1);
+    assert!(svc.stats().max_running as usize <= Config::default().workers);
 }
 
 #[test]
@@ -173,7 +173,7 @@ fn finderthumbs_a_busy_client_never_starves_another() {
     for i in 0..70 {
         browser.preview(&ask(&format!("/p{i:03}.png")));
     }
-    assert_eq!(browser.wanted(), CLIENT_ASKS, "a client keeps at most CLIENT_ASKS wanted");
+    assert_eq!(browser.wanted(), 70, "all a window shows is wanted (SR1608: at a ceiling of 64 the rest never came)");
     map.pass();
     map.preview(&ask("/p069.png"));
     map.preview(&ask("/p068.png"));
@@ -196,6 +196,20 @@ fn finderthumbs_the_views_share_the_process_service() {
     assert!(Arc::ptr_eq(v.thumbs.as_ref().unwrap().service(), &service()), "the by-size view asks the process's one service");
     let browser = service().client(t.path().to_path_buf());
     assert!(Arc::ptr_eq(browser.service(), &service()));
+}
+
+#[test]
+fn finderthumbs_a_client_keeps_at_most_client_asks_wanted() {
+    let _alone = alone();
+    let t = tempfile::tempdir().unwrap();
+    let svc = ThumbService::new(Config::default());
+    let mut c = svc.client(t.path().to_path_buf());
+    svc.pause(true);
+    c.pass();
+    for i in 0..CLIENT_ASKS + 50 {
+        c.preview(&ask(&format!("/p{i:04}.png")));
+    }
+    assert_eq!((c.wanted(), CLIENT_ASKS), (CLIENT_ASKS, 1024));
 }
 
 /// The scroll probe of the design, as a test: a 30-row list over 5,000 photos moving 10 rows a frame at 60 fps,
@@ -286,6 +300,6 @@ fn finderthumbs_scroll_5000_photos() {
     );
     assert_eq!(filled, 30, "the bottom filled");
     assert!(most_asks <= visible, "a frame asks at most the viewport's {visible} rows: {most_asks}");
-    assert_eq!(s.max_running, 1);
+    assert!(s.max_running as usize <= Config::default().workers);
     assert!(runs_scrolling <= asked_at_rest as u64, "nothing made while moving beyond what the rest asked");
 }

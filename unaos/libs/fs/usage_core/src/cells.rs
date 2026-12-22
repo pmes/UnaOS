@@ -60,7 +60,7 @@ impl Face {
                 if n.kind != NodeKind::File {
                     return None;
                 }
-                let kind = kind_of(&n.name).filter(|k| matches!(k, PreviewKind::Picture | PreviewKind::Film))?;
+                let kind = kind_of(&n.name).filter(|k| k.pictured())?;
                 let area = picture_area(c.cell.rect)?;
                 let (cx, cy) = c.cell.rect.centre();
                 let d = (cx - px) as i64 * (cx - px) as i64 + (cy - py) as i64 * (cy - py) as i64;
@@ -86,11 +86,17 @@ impl Face {
         self.pics.retain(|p, (a, _)| asks.iter().any(|k| k.path == *p && k.area == *a));
         let mut changed = false;
         for k in asks {
-            if matches!(self.pics.get(&k.path), Some((_, Some(a))) if *a != Preview::Pending) {
+            let ask = Ask { path: k.path.clone(), kind: k.kind, max_w: k.area.w as u32, max_h: k.area.h as u32, max_bytes: MAX_BYTES, max_lines: MAX_LINES };
+            let had = self.pics.get(&k.path).and_then(|p| p.1.as_ref()).filter(|a| **a != Preview::Pending);
+            if had.is_some() && !previews.more(&ask) {
                 continue;
             }
-            let ask = Ask { path: k.path.clone(), kind: k.kind, max_w: k.area.w as u32, max_h: k.area.h as u32, max_bytes: MAX_BYTES, max_lines: MAX_LINES };
+            // Asked again after a first picture (SR1609): the cell changes when another one comes, and keeps what it
+            // shows while nothing does.
             let a = crate::card::accept(&ask, previews.preview(&ask));
+            if a == Preview::Pending && had.is_some() || had == Some(&a) {
+                continue;
+            }
             changed |= a != Preview::Pending;
             self.pics.insert(k.path, (k.area, Some(a)));
         }

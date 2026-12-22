@@ -1,0 +1,9 @@
+load-gate: load 5.86 avail 14606 MB at 04:02:27
+test thumbremakecost_folder_of_5000 ... REMAKE folder: 5000 names, 132 separate files, 25.9 GB as named
+REMAKE first screen, list 280x600: 20 asks, 20 pictures, first 156.024455ms, all 3.236690293s
+REMAKE the same screen again, still held: 7.487µs
+REMAKE first screen, grid 960x600: 41 asks, 41 pictures, first 136.238321ms, all 6.026988169s
+REMAKE the same screen again, still held: 38.102µs
+REMAKE every picture: 4200 asked, 4200 pictures, 499.595552711s (page drops 322.912343ms left out), runs 4200 timed out 0, cache (8382720, 8388608)
+REMAKE back to the first screen: first 69.73401ms, all 5.201226443s, 0 of 41 from the memory cache
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 515.85s

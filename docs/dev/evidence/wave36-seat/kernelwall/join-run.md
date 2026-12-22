@@ -1,0 +1,51 @@
+# The kernel wall on the bench's join, run from the cloud seat (2026-12-22)
+
+`UNAOS_KERNELWALL_BASE=a8eff544b python3 unaos/scripts/kernelwall-check.py` on origin/exec-join bdd641a91, rc 1, 42 findings:
+
+```
+RED [ruling] new direct dependency fatswap_core carries no ruled:R<n>
+RED [ruling] new APP-DEBT crate keyname_core in the closure carries no ruled:R<n>
+RED [crate.grew] APP-DEBT path crate pixel_core the kernel links grew: size 199302, ceiling 155794 (a `raise crate:pixel_core ceiling=N ledger=<id whose row names pixel_core>` row, or move the use to ring 3)
+RED [appfile.grew] APP-DEBT file video/vplay.rs grew: size 125052, ceiling 120986 (owner STRIA; hard, no raise row possible)
+RED [stria.item] the kernel names Stria crate item timeline_core::GainEnv, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::editor::SHUTTLE_MAX, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::editor::gain_step_word, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::At, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::Clicked, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::Effect, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::Input, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::Input::Key, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::KEYS, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::KeyIn::Ring, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::Keymap::default, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::Mods, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::Mods::Known, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::Moved, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::Pressed, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::ReleaseArm, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::ReleaseArm::EnvDel, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::Route, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::State, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::State::default, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::drag_move, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::perform::Plan, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::perform::moved, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::perform::ms_tick, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::perform::out_ms, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::perform::pressed, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::perform::released, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::perform::snap_word, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::perform::verb, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::press, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::release, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::ring_help_rows, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::route, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::face::word, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::keys::ALT, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::keys::NAMED, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::keys::Named, not named at the seed (hard: no row form)
+RED [stria.item] the kernel names Stria crate item timeline_core::keys::SHIFT, not named at the seed (hard: no row form)
+KERNELWALL: RED (42 finding(s))
+```
+
+pixel_core: answered by the raise line citing SR1578. The 38 stria.item and the vplay.rs growth come from e95a624a6 and 87f80afbb (bench kernel commits, 2026-12-02); Peter ruled on 2026-12-22 that Stria comes out of the kernel, so they clear when the bench's cut lands.

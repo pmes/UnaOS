@@ -61,9 +61,12 @@ fn finderthumbs_asks_are_the_visible_pictures_nearest_the_centre() {
         (browse::item_rect(Mode::List, view.w, i).centre().1 - centre).abs()
     }).collect();
     assert!(d.windows(2).all(|p| p[0] <= p[1]), "nearest the centre first: {d:?}");
-    // A tall viewport is capped.
-    let all: Vec<Row> = (0..500).map(|i| row(i, "p.jpg", Kind::File)).collect();
-    let tall = View { w: 280, h: 400 * browse::ROW_H, scroll: 0 };
+    // A large window asks for everything it shows (SR1608: at a cap of 64 a grid of 153 cells never filled); only a
+    // viewport no screen has is capped.
+    let all: Vec<Row> = (0..1500).map(|i| row(i, "p.jpg", Kind::File)).collect();
+    assert_eq!(browse::asks(&all, Mode::Grid, View { w: 1920, h: 1000, scroll: 0 }).len(), 153);
+    assert_eq!(browse::asks(&all, Mode::Grid, View { w: 3840, h: 2160, scroll: 0 }).len(), 680);
+    let tall = View { w: 280, h: 1200 * browse::ROW_H, scroll: 0 };
     assert_eq!(browse::asks(&all, Mode::List, tall).len(), browse::MAX_ASKS);
     // The grid asks at its cells' picture size, for its visible cells only.
     let g = View { w: 340, h: 3 * browse::CELL, scroll: 4 * browse::CELL };
@@ -234,4 +237,16 @@ fn finderthumbs_row_card_link_and_special_words() {
     assert_eq!(pending.len(), (l.w * l.h * 4) as usize);
     assert_eq!(pending.len(), none.len());
     let _: &Facts = &m.facts("/Photos/beach.jpg").unwrap();
+}
+
+/// THUMB-PDF (SR1642): a PDF has a picture's place in a row, a cell and the card; until its page comes, a file's glyph.
+#[test]
+fn thumbpdf_a_document_has_a_pictures_place() {
+    use usage_core::browse::{Glyph, Shows, shows};
+    use usage_core::card::{PreviewKind, kind_of};
+    assert_eq!(kind_of("Report.PDF"), Some(PreviewKind::Page));
+    assert!(PreviewKind::Page.pictured() && !PreviewKind::Sound.pictured() && !PreviewKind::Text.pictured());
+    assert_eq!(shows("report.pdf", matrix_core::Kind::File), Shows::Picture(PreviewKind::Page, Glyph::File));
+    assert_eq!(shows("report.pdf", matrix_core::Kind::Dir), Shows::Glyph(Glyph::Folder));
+    assert_eq!(kind_of("report.odt"), None);
 }

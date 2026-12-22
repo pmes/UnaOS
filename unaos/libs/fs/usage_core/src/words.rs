@@ -38,6 +38,43 @@ pub fn ago(then: u64, now: u64) -> String {
     if a == "today" || then == 0 { a } else { format!("{a} ago") }
 }
 
+/// USAGE-HOVER (LEDGER SR1594; R144): what kind of thing an entry is, as the card's first line says it. What a name is
+/// comes from type_core's ONE table and nothing else: the noun is the MIME's own class, the format the name's own
+/// extension. A name the table does not hold says so in plain words; nothing is guessed.
+pub fn kind_line(name: &str, kind: crate::model::NodeKind) -> String {
+    use crate::model::NodeKind;
+    match kind {
+        NodeKind::Dir => return String::from("Folder"),
+        NodeKind::Link => return String::from("Link"),
+        NodeKind::Other => return String::from("Special file"),
+        NodeKind::Rest { .. } => return String::from("Several items"),
+        NodeKind::File => {}
+    }
+    let ext = type_core::ext_of(name).map(|e| e.to_uppercase());
+    match (type_core::by_extension(name), ext) {
+        (Some(mime), Some(e)) => {
+            let noun = match mime.split('/').next() {
+                Some("image") => "Picture",
+                Some("video") => "Film",
+                Some("audio") => "Sound",
+                Some("text") => "Text",
+                _ => "File",
+            };
+            format!("{noun} ({e})")
+        }
+        (_, Some(e)) => format!("A kind of file UnaOS does not know ({e})"),
+        _ => String::from("A file whose name does not say its kind"),
+    }
+}
+
+/// USAGE-HOVER (SR1594): the words when an item the view shows is no longer where the view saw it.
+pub fn gone(name: &str) -> String {
+    format!("\u{201c}{name}\u{201d} is no longer there: it was moved or removed after this view was made.")
+}
+
+/// USAGE-HOVER (SR1594): what a view that has been overtaken says of itself, after its place in the top bar.
+pub const OUT_OF_DATE: &str = "out of date; open it again";
+
 /// The label of a part of the volume.
 pub fn part(c: Class) -> &'static str {
     match c {

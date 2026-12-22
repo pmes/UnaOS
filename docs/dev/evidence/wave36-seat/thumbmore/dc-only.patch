@@ -1,0 +1,119 @@
+--- /root/unaos-bench/scratch/cloud/wave36/thumbmore/jpeg.orig.rs	2026-12-22 09:00:44.533557745 +0000
++++ /root/unaos-bench/scratch/cloud/wave36/thumbmore/tree/unaos/libs/media/pixel_core/src/jpeg.rs	2026-12-22 09:02:14.824897635 +0000
+@@ -151,7 +151,32 @@
+     }
+ }
+ 
++/// THUMB-DC-ONLY: how many bits a many-code step looks at.
++const RUN_BITS: u32 = 13;
+ impl Huffman {
++    /// For each prefix, every whole step it holds taken together: bits 0..5 all their bits, bit 5 set when the last ends the block, bits
++    /// 8.. the zig-zag places they advance (the end's own not counted); 0 when not even one is whole.
++    fn runs(steps: &[u16], out: &mut [u16]) {
++        for (i, o) in out.iter_mut().enumerate() {
++            let (mut used, mut adv, mut end) = (0u32, 0u32, 0u32);
++            while end == 0 {
++                let left = RUN_BITS - used;
++                let at = ((i as u32) << used & ((1 << RUN_BITS) - 1)) >> (RUN_BITS - LOOKUP_BITS);
++                let e = steps[at as usize] as u32;
++                let bits = e & 31;
++                if e == 0 || bits > left {
++                    break;
++                }
++                used += bits;
++                if e >> 8 == 128 {
++                    end = COEF;
++                } else {
++                    adv += e >> 8;
++                }
++            }
++            *o = if adv > 63 { 0 } else { (adv << 8 | end | used) as u16 };
++        }
++    }
+     /// THUMB-FIRST-SCREEN (SR1616): for each lookup prefix the whole step its AC code makes, no value read: bits 0..5
+     /// the code's and its value's bits together, [`COEF`], bits 8.. the advance; 0 when the code is longer.
+     fn steps(&self, out: &mut [u16]) {
+@@ -275,12 +300,22 @@
+     /// the refills and the refusals of [`block`]'s loop, one table step a code ([`Huffman::steps`]). For a block whose
+     /// reduced IDCT reads its DC alone.
+     #[inline(always)]
+-    fn skip_ac(&mut self, h: &Huffman, steps: &[u16; 1 << LOOKUP_BITS]) -> Result<(), Error> {
++    fn skip_ac(&mut self, h: &Huffman, steps: &[u16; 1 << LOOKUP_BITS], runs: &[u16; 1 << RUN_BITS]) -> Result<(), Error> {
+         let (mut k, mut e) = (1u32, 0u32);
+         while k < 64 {
+             if self.n < 16 {
+                 self.fill();
+             }
++            let m = runs[(self.buf >> (64 - RUN_BITS)) as usize] as u32;
++            if m != 0 && k + (m >> 8) <= 63 {
++                self.buf <<= m & 31;
++                self.n -= m & 31;
++                if m & COEF != 0 {
++                    return Ok(());
++                }
++                k += m >> 8;
++                continue;
++            }
+             e = steps[(self.buf >> (64 - LOOKUP_BITS)) as usize] as u32;
+             let mut bits = e & 31;
+             if e == 0 || bits > self.n {
+@@ -641,6 +676,11 @@
+         c.kxy = (8, 8);
+         if scale > 1 {
+             c.kxy = scaled::samples_per_block(c.h, c.v, hmax, vmax, scale);
++            if let (8, Want::Scaled { at_least, .. }, false) = (scale, want, std_env_off()) {
++                if c.bw as u32 >= at_least.0 && c.bh as u32 >= at_least.1 {
++                    c.kxy = (1, 1);
++                }
++            }
+             c.k = c.kxy.0.max(c.kxy.1);
+             if !progressive {
+                 c.keep = scaled::kept(c.k);
+@@ -720,6 +760,14 @@
+             return Err(Error::Malformed("missing huffman table"));
+         }
+     }
++    if f.progressive && ss > 0 && f.scale == 8 && f.comps.iter().all(|c| c.kxy == (1, 1)) {
++        // no block of this decode reads an AC coefficient: on to the marker that ends the scan
++        let mut p = start;
++        while p + 1 < data.len() && !(data[p] == 0xFF && data[p + 1] != 0 && data[p + 1] != 0xFF && !(0xD0..=0xD7).contains(&data[p + 1])) {
++            p += 1;
++        }
++        return if p + 1 >= data.len() { Err(Error::Truncated) } else { Ok(p) };
++    }
+     for c in f.comps.iter_mut() {
+         c.dc_pred = 0;
+     }
+@@ -739,11 +787,16 @@
+     let progressive = f.progressive;
+     // 4 KiB, once a scan, on the heap; none for a full or a progressive decode.
+     let mut steps: Vec<u16> = Vec::new();
++    let mut runs: Vec<u16> = Vec::new();
+     if COMPACT && !progressive {
+         steps.resize(4 << LOOKUP_BITS, 0);
+         for (s, t) in steps.chunks_exact_mut(1 << LOOKUP_BITS).zip(ac_tabs) {
+             t.iter().for_each(|t| t.steps(s));
+         }
++        runs.resize(4 << RUN_BITS, 0);
++        for ((s, r), t) in steps.chunks_exact(1 << LOOKUP_BITS).zip(runs.chunks_exact_mut(1 << RUN_BITS)).zip(ac_tabs) {
++            t.iter().for_each(|_| Huffman::runs(s, r));
++        }
+     }
+     let decode_block = |c: &mut Component, br: &mut Bits, eobrun: &mut u32, bx: usize, by: usize| -> Result<(), Error> {
+         let dct = dc_tabs[c.td].as_ref().unwrap_or(&empty);
+@@ -751,7 +804,7 @@
+         if COMPACT && !progressive && c.k == 1 && c.edge_slot(bx, by).is_none() {
+             // THUMB-FIRST-SCREEN (SR1616): only the DC is read by a 1x1 IDCT (`keep` is [0]).
+             c.coefs[by * c.pbw + bx] = dc_first(&mut c.dc_pred, dct, br)?;
+-            return br.skip_ac(act, steps[c.ta << LOOKUP_BITS..].first_chunk().expect("four tables"));
++            return br.skip_ac(act, steps[c.ta << LOOKUP_BITS..].first_chunk().expect("four tables"), runs[c.ta << RUN_BITS..].first_chunk().expect("four tables"));
+         }
+         if COMPACT && !c.keep.is_empty() {
+             // JPEG-DCT-SCALE (SR1489): every coefficient is parsed; only those the reduced IDCT reads are kept.
+@@ -1469,3 +1522,6 @@
+     icc.sort_by_key(|c| c.0);
+     Some(icc.into_iter().flat_map(|c| c.1).collect())
+ }
++
++pub static OFF: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
++fn std_env_off() -> bool { OFF.load(core::sync::atomic::Ordering::Relaxed) }

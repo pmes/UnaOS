@@ -1,0 +1,217 @@
+load-gate: load 5.60 avail 15089 MB disk 28 GB at 05:11:06
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+warning: unused import: `crypto_core::Digest`
+   --> unaos/libs/sys/tls_core/src/cryptocore_provider.rs:171:13
+    |
+171 |         use crypto_core::Digest as _;
+    |             ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tls_core` (lib) generated 1 warning
+warning: unused imports: `String` and `format`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:13
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |             ^^^^^^           ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `ToString`
+  --> unaos/libs/media/timeline_core/src/schedule.rs:50:38
+   |
+50 | use alloc::{format, string::{String, ToString}};
+   |                                      ^^^^^^^^
+
+warning: variable does not need to be mutable
+   --> unaos/libs/media/timeline_core/src/view.rs:350:63
+    |
+350 |     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): on...
+    |                                                               ----^^
+    |                                                               |
+    |                                                               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `tc`
+   --> unaos/libs/media/timeline_core/src/view.rs:350:63
+    |
+350 | ...64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs...
+    |                                ^^^^^^ help: if this is intentional, prefix it with an underscore: `_tc`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+   --> unaos/libs/media/timeline_core/src/lib.rs:574:106
+    |
+563 | ...is not before the out mark", EditError::Hold => "no exact one-frame hold of that length", EditError::Style => "no such title sty...
+    |                                 --------------- matches all the relevant values
+...
+574 | ...der changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRI...
+    |                                                                ^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `regrow` is never used
+   --> unaos/libs/media/timeline_core/src/schedule.rs:253:19
+    |
+239 | impl RunWalk {
+    | ------------ method in this implementation
+...
+253 |     pub(crate) fn regrow(&mut self, tl: &Timeline, end: i64) {
+    |                   ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `ci` is never read
+    --> unaos/libs/media/timeline_core/src/schedule.rs:1862:5
+     |
+1859 | struct Cur {
+     |        --- field in this struct
+...
+1862 |     ci: usize,
+     |     ^^
+     |
+     = note: `Cur` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: multiple methods are never used
+    --> unaos/libs/media/timeline_core/src/schedule.rs:1930:19
+     |
+1917 | impl Walk {
+     | --------- methods in this implementation
+...
+1930 |     pub(crate) fn at(&self) -> i64 {
+     |                   ^^
+...
+1935 |     pub(crate) fn done(&self) -> bool {
+     |                   ^^^^
+...
+1940 |     pub(crate) fn end(&self) -> i64 {
+     |                   ^^^
+...
+1945 |     pub(crate) fn regrow(&mut self, tl: &Timeline, end: i64) {
+     |                   ^^^^^^
+...
+1959 |     pub(crate) fn set_growing(&mut self, g: &[SourceId]) {
+     |                   ^^^^^^^^^^^
+...
+1965 |     pub(crate) fn take_fix(&mut self) -> Option<(i64, i64)> {
+     |                   ^^^^^^^^
+...
+1970 |     pub(crate) fn park(&self) -> Option<i64> {
+     |                   ^^^^
+...
+1975 |     pub(crate) fn provisional(&self) -> Option<i64> {
+     |                   ^^^^^^^^^^^
+...
+1980 |     pub(crate) fn next_at(&self) -> i64 {
+     |                   ^^^^^^^
+...
+1988 |     pub(crate) fn cadence(&self) -> Cadence {
+     |                   ^^^^^^^
+...
+1993 |     pub(crate) fn set_made(&mut self, n: u64) {
+     |                   ^^^^^^^^
+...
+1998 |     pub(crate) fn forget(&mut self, n: u64) {
+     |                   ^^^^^^
+
+warning: function `summary` is never used
+    --> unaos/libs/media/timeline_core/src/schedule.rs:2274:15
+     |
+2274 | pub(crate) fn summary(tl: &Timeline, range: Range<i64>, idx: &dyn SourceIndex, cadence: Cadence) -> Result<(Vec<Step>, Vec<AudioRu...
+     |               ^^^^^^^
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+     = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6920:9
+     |
+6920 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6920 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused `Result` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+     = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: unused return value of `EditorState::commit` that must be used
+    --> unaos/libs/media/timeline_core/src/editor.rs:6926:9
+     |
+6926 |         self.commit(tl);
+     |         ^^^^^^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+6926 |         let _ = self.commit(tl);
+     |         +++++++
+
+warning: `timeline_core` (lib) generated 13 warnings (run `cargo fix --lib -p timeline_core` to apply 3 suggestions)
+    Finished `release` profile [optimized] target(s) in 0.16s
+     Running tests/remake_cost.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-thumbfast/release/build/matrix/09c5f00f37f0bd09/out/remake_cost-09c5f00f37f0bd09)
+
+running 2 tests
+test thumbremakecost_folder_of_5000 ... REMAKE folder: 5000 names, 132 separate files, 25.9 GB as named
+REMAKE first screen, list 280x600: 20 asks, 20 pictures, first 84.96387ms, all 2.180093475s
+REMAKE the same screen again, still held: 7.071µs
+REMAKE first screen, grid 960x600: 41 asks, 41 pictures, first 62.840146ms, all 4.645296317s
+REMAKE the same screen again, still held: 38.94µs
+REMAKE every picture: 4200 asked, 4200 pictures, 417.14287049s (page drops 371.408512ms left out), runs 4200 timed out 0, cache (8382720, 8388608)
+REMAKE back to the first screen: first 87.320321ms, all 4.752359693s, 0 of 41 from the memory cache
+ok
+test thumbremakecost_per_kind ... REMAKE | file | bytes | shows | cold ms (median of 5, least-most) | bytes read | reads | peak MB |
+REMAKE | film-av1-1080p.mp4 | 2014954 | Nothing(NoPicture) | 0.3 (0.2-0.6) | 34007 | 6 | 0.0 |
+REMAKE | film-h264-1080p-faststart.mp4 | 31852638 | picture 160x90 | 87.2 (79.5-91.2) | 458402 | 18 | 17.9 |
+REMAKE | film-h264-1080p-moov-end.mp4 | 31852638 | picture 160x90 | 88.3 (82.1-113.3) | 462086 | 21 | 17.9 |
+REMAKE | film-h264-1080p.mkv | 31854743 | picture 160x90 | 126.9 (91.4-129.8) | 7739517 | 256 | 17.9 |
+REMAKE | film-h264-4k-phone.mp4 | 27721471 | picture 160x90 | 462.8 (409.0-491.6) | 2296936 | 78 | 72.1 |
+REMAKE | film-hevc-4k-phone.mp4 | 7910098 | Nothing(NoPicture) | 0.3 (0.1-0.7) | 37009 | 6 | 0.1 |
+REMAKE | film-vp9-1080p.webm | 5756236 | picture 160x90 | 142.3 (107.3-161.2) | 2280580 | 100 | 18.5 |
+REMAKE | jpg-12mp-progressive.jpg | 2319365 | picture 160x120 | 83.0 (69.3-100.7) | 2581509 | 79 | 39.7 |
+REMAKE | jpg-12mp.jpg | 2877855 | picture 160x120 | 64.4 (57.1-75.2) | 3139999 | 96 | 9.4 |
+REMAKE | jpg-48mp.jpg | 10317726 | picture 160x120 | 297.8 (245.4-433.3) | 10579870 | 323 | 36.2 |
+REMAKE | png-6mp-photo.png | 13537204 | picture 160x106 | 560.3 (440.0-579.4) | 13799348 | 422 | 72.3 |
+REMAKE | png-screenshot.png | 2606918 | picture 55x120 | 116.7 (107.3-190.3) | 2869062 | 88 | 27.5 |
+REMAKE | raw-24mp-14bit.arw | 48480962 | Nothing(TooLarge) | 0.4 (0.2-0.7) | 262144 | 8 | 0.3 |
+REMAKE | raw-24mp-craw.arw | 24416962 | picture 160x106 | 739.4 (734.2-964.8) | 24679106 | 754 | 168.9 |
+REMAKE | sound-10min.wav | 105840078 | strip of 40 | 19.9 (17.8-21.6) | 2686976 | 82 | 0.2 |
+REMAKE | sound-4min.flac | 25653279 | Nothing(OverBudget) | 20.4 (17.3-20.9) | 4194304 | 128 | 0.4 |
+REMAKE | sound-4min.m4a | 5808208 | strip of 40 | 84.6 (70.7-90.9) | 361636 | 521 | 1.4 |
+REMAKE | sound-4min.mp3 | 5761611 | strip of 40 | 61.1 (59.0-63.9) | 1376256 | 42 | 0.3 |
+REMAKE | sound-4min.opus | 2740014 | Nothing(NoPicture) | 0.1 (0.1-0.3) | 65536 | 2 | 0.1 |
+REMAKE | text-300kb.txt | 306893 | 6 lines | 0.1 (0.1-0.1) | 2048 | 1 | 0.0 |
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 450.78s
+

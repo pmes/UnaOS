@@ -1,0 +1,53 @@
+SR1579, measured 2026-12-22.
+
+1. Go-red: vugface_core study/paint.rs:106 'degrees of freedom' -> 'degrees of motion' (one word on the masked line), alone, then restored and its sha256 checked:
+thread 'frames_the_heated_bar' (9745) panicked at vessels/vug-view/tests/frames_common/mod.rs:54:9:
+23a-heated-bar: line 31 of the frame's words changed
+  drawn:   5043 DEGREES OF MOTION, SOLVED IN <n> S
+  tracked: 5043 DEGREES OF FREEDOM, SOLVED IN <n> S
+<target>/tmp/frames/vugowed/23a-heated-bar.txt against vessels/vug-view/../../docs/dev/evidence/wave36-seat/vugowed/frames/23a-heated-bar.txt; if the change is meant, re-make it with VUG_FRAMES_REMAKE=1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+2. The ignored release frames (cargo test --release -p vug-view --test shell_frames --test sr1522_frames --test thin_frames -- --ignored): 4 passed, 1 failed:
+thread 'frames_the_thin_walled_enclosure' (22322) panicked at vessels/vug-view/tests/frames_common/mod.rs:54:9:
+02-enclosure-studied: line 6 of the frame's words changed
+  drawn:   20.57 MPA
+  tracked: 50.26 MPA
+<target>/tmp/frames/vugthin/02-enclosure-studied.txt against vessels/vug-view/../../docs/dev/evidence/wave36-seat/vugthin/frames/02-enclosure-studied.txt; if the change is meant, re-make it with VUG_FRAMES_REMAKE=1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+The tracked vugthin/frames/02-enclosure-studied.txt against what this tree draws:
+6,11c6,11
+< 50.26 MPA
+< 40.21 MPA
+< 30.16 MPA
+< 20.10 MPA
+< 10.05 MPA
+< PEAK 50.26 MPA
+---
+> 20.57 MPA
+> 16.46 MPA
+> 12.34 MPA
+> 8.228 MPA
+> PEAK 20.57 MPA
+> 4.114 MPA
+17c17
+< THE RECOVERED AND REPORTED PEAKS AGREE WITHIN 77.1 % ON THE ELEMENTS AROUND
+---
+> THE RECOVERED AND REPORTED PEAKS AGREE WITHIN 5.18 % ON THE ELEMENTS AROUND
+24,25c24,25
+< FACTOR OF SAFETY 5.491 AGAINST YIELD 276 MPA (AL-6061-T6, RECALLED): ABOVE 1
+< BY MORE THAN THE PATCH GAP 77.1 % (NO COARSER MESH WAS CHECKED): THE PART
+---
+> FACTOR OF SAFETY 13.42 AGAINST YIELD 276 MPA (AL-6061-T6, RECALLED): ABOVE 1
+> BY MORE THAN THE PATCH GAP 5.18 % (NO COARSER MESH WAS CHECKED): THE PART
+37c37
+< MESH COARSER THAN ASKED: 2.022 ELEMENT EDGES PER QUARTER TURN ON [OPERAND 0
+---
+> MESH COARSER THAN ASKED: 1.936 ELEMENT EDGES PER QUARTER TURN ON [OPERAND 0
+39c39
+< MESH COARSER THAN ASKED: 2.043 ELEMENT EDGES PER QUARTER TURN ON [OPERAND 0
+---
+> MESH COARSER THAN ASKED: 2.048 ELEMENT EDGES PER QUARTER TURN ON [OPERAND 0
+
+The frame is from 0b4f61b78 (SR1542); volmesh_core changed after it (8b957c986, 89545a104, SR1555). The test's own next line asserts '77.1 %', so it was red before this row too. The frame is not re-made here.

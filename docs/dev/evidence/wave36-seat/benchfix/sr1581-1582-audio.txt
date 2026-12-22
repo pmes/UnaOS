@@ -1,0 +1,61 @@
+SR1581 VORBIS-BAD-PACKET-TIME and SR1582 MATROSKA-SOUND-PREFIX, measured 2026-12-22. audio_core is guarded: NOTHING here is applied.
+Each patch applies alone to the tree of this commit, and the two cures apply together:
+  git apply sr1581-test.patch sr1581-cure.patch sr1582-test.patch sr1582-cure.patch
+  cargo test -p audio_core --test bad_packet --test stripped_sound
+
+SR1581, before (container.rs, MkvVorbis::block): test-av-384k (44.1 kHz Vorbis in WebM), the packet-type bit set on packet k, or on k and k + 1:
+packet 20 x1: 88064 frames played, info says 87040, clean 89088; the tail is early by Some(1024) frames (23.2 ms)
+  a seek to 80088 says it lands at 79552; 7488 frames follow of 9536
+packet 20 x2: 87040 frames played, info says 86016, clean 89088; the tail is early by Some(2048) frames (46.4 ms)
+  a seek to 80088 says it lands at 79552; 6464 frames follow of 9536
+packet 40 x1: 88064 frames played, info says 87040, clean 89088; the tail is early by Some(1024) frames (23.2 ms)
+  a seek to 80088 says it lands at 79552; 7488 frames follow of 9536
+packet 40 x2: 87040 frames played, info says 86016, clean 89088; the tail is early by Some(2048) frames (46.4 ms)
+  a seek to 80088 says it lands at 79552; 6464 frames follow of 9536
+packet 60 x1: 88064 frames played, info says 87040, clean 89088; the tail is early by Some(1024) frames (23.2 ms)
+  a seek to 80088 says it lands at 79552; 7488 frames follow of 9536
+packet 60 x2: 87040 frames played, info says 86016, clean 89088; the tail is early by Some(2048) frames (46.4 ms)
+  a seek to 80088 says it lands at 79552; 6464 frames follow of 9536
+
+SR1581, with the cure:
+packet 20 x1: 89088 frames played, info says 89088, clean 89088; the tail is early by Some(0) frames (0.0 ms)
+  a seek to 80088 says it lands at 79552; 9536 frames follow of 9536
+packet 20 x2: 89088 frames played, info says 89088, clean 89088; the tail is early by Some(0) frames (0.0 ms)
+  a seek to 80088 says it lands at 79552; 9536 frames follow of 9536
+packet 40 x1: 89088 frames played, info says 89088, clean 89088; the tail is early by Some(0) frames (0.0 ms)
+  a seek to 80088 says it lands at 79552; 9536 frames follow of 9536
+packet 40 x2: 89088 frames played, info says 89088, clean 89088; the tail is early by Some(0) frames (0.0 ms)
+  a seek to 80088 says it lands at 79552; 9536 frames follow of 9536
+packet 60 x1: 89088 frames played, info says 89088, clean 89088; the tail is early by Some(0) frames (0.0 ms)
+  a seek to 80088 says it lands at 79552; 9536 frames follow of 9536
+packet 60 x2: 89088 frames played, info says 89088, clean 89088; the tail is early by Some(0) frames (0.0 ms)
+  a seek to 80088 says it lands at 79552; 9536 frames follow of 9536
+
+Cause: a packet that fails to decode plays nothing; the next good one overlaps the block BEFORE the bad one. The bad packet's time
+is gone, so everything after it is early for the rest of the film. When its block size cannot be read the index loses it too.
+Cure: the index times such a packet as the block before it; block() plays silence for whatever a packet owes and did not decode.
+
+SR1582, before: a sound track with ContentCompAlgo 3 (header stripping), assembled in the test:
+opus: 200 frames of TOC 0xe4
+opus over memory: states Some(262560) (want Some(24000)), plays 262560 frames (want 24000), equal false
+opus over source: states Some(262560) (want Some(24000)), plays 262560 frames (want 24000), equal false
+vorbis: 84 frames of first byte 0x3e
+vorbis over memory: states Some(0) (want Some(84992)), plays 0 frames (want 84992), equal false
+vorbis over source: states Some(0) (want Some(84992)), plays 0 frames (want 84992), equal false
+pcm over memory: states Some(19160) (want Some(19200)), plays 19200 frames (want 19200), equal false
+pcm over source: states Some(19160) (want Some(19200)), plays 19200 frames (want 19200), equal false
+
+SR1582, with the cure:
+opus over memory: states Some(24000) (want Some(24000)), plays 24000 frames (want 24000), equal true
+opus over source: states Some(24000) (want Some(24000)), plays 24000 frames (want 24000), equal true
+vorbis over memory: states Some(84992) (want Some(84992)), plays 84992 frames (want 84992), equal true
+vorbis over source: states Some(84992) (want Some(84992)), plays 84992 frames (want 84992), equal true
+pcm over memory: states Some(19200) (want Some(19200)), plays 19200 frames (want 19200), equal true
+pcm over source: states Some(19200) (want Some(19200)), plays 19200 frames (want 19200), equal true
+
+Cause: MkvTrack reads payloads by sample_data / read_sample, which by contract leave the prefix out; PcmSource reads whole packets but
+counts its frames without the prefix, so its length and seeks are short. Cure: packets through try_packet_at (borrowed as before when
+nothing is stripped); the prefix counted in PCM.
+No muxer was found that strips Vorbis, Opus or PCM; no real file was looked for outside this machine. The file is legal (RFC 9559).
+
+With each cure alone: spans_door 2, vplayaudio_kat 3, robust 6, seek_kat 8, all green (the staged TESTF files were skipped, not there).

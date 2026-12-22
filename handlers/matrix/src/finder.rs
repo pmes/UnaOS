@@ -46,12 +46,43 @@ use std::path::{Path, PathBuf};
 use bandy::state::{BrowseEntry, BrowseKind, BrowseListing, FsOutcome, FsVerb};
 use bandy::MatrixEvent;
 use bandy::Origin;
+use usage_core::browse::{Mode, Reveal, Row, View, reveal};
 
 use crate::volume::StdVolume;
 
 // MATRIXCORE (SR99): the listing (exclusion, classification, order), the sandboxed resolver, the listing frame and
 // the bare-name rule are `matrix_core`'s — the Finder is their std face (outcomes, io errors, the verbs' I/O).
 // The names the Finder never lists are the core's build-noise set (`matrix_core::BUILD_NOISE`).
+
+/// USAGE-REVEAL (LEDGER SR1595; R140: "it should integrate with the file browser"): the browser opened on one item.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Revealed {
+    /// The item's folder, as [`Finder::list`] lists it.
+    pub listing: BrowseListing,
+    /// The same entries as the browser's rows.
+    pub rows: Vec<Row>,
+    /// The item's row, and the scroll that shows it whole.
+    pub at: Reveal,
+}
+
+/// Why an item could not be shown in the browser: the words a person reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotRevealed {
+    /// It is not where it was: moved or removed.
+    Gone(String),
+    /// It is there and the browser does not show it.
+    Hidden(String),
+    /// The path is not this browser's to open, or its folder did not read.
+    Refused(String),
+}
+
+impl NotRevealed {
+    pub fn words(&self) -> &str {
+        match self {
+            NotRevealed::Gone(w) | NotRevealed::Hidden(w) | NotRevealed::Refused(w) => w,
+        }
+    }
+}
 
 /// A file-browser cursor anchored at an absolute workspace root. All paths in
 /// and out of the Finder are workspace-relative (`""` = the root itself).
@@ -78,6 +109,15 @@ fn io_outcome(e: &std::io::Error, verb: &str) -> FsOutcome {
         return deny(format!("read-only volume: {verb} refused (EROFS)"));
     }
     FsOutcome::Error { message: format!("{verb}: {e}") }
+}
+
+/// What an outcome says, for a person.
+fn outcome_words(o: FsOutcome) -> String {
+    match o {
+        FsOutcome::Denied { reason } => reason,
+        FsOutcome::Error { message } => message,
+        o => format!("{o:?}"),
+    }
 }
 
 /// Validate a bare filename (rename target / new folder name): no separators,
@@ -187,6 +227,42 @@ impl Finder {
         let (parent, breadcrumbs) = matrix_core::breadcrumbs(&rel_norm);
 
         Ok(BrowseListing { path: rel_norm, parent, breadcrumbs, entries })
+    }
+
+    /// USAGE-REVEAL (SR1595): open the browser on `path` (relative to the root) in `view`: its folder listed by the ONE
+    /// [`Finder::list`], and usage_core's reveal rule for the row and the scroll. An item no longer there is refused in
+    /// words, never answered with a neighbour. Nothing is opened or followed: a link is shown as the row it is.
+    pub fn reveal(&self, path: &str, mode: Mode, view: View) -> Result<Revealed, NotRevealed> {
+        let path = path.trim_end_matches('/');
+        let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+        let gone = || NotRevealed::Gone(usage_core::words::gone(name));
+        let dir = self.resolve(folder).map_err(|o| NotRevealed::Refused(outcome_words(o)))?;
+        let there = |p: &Path| std::fs::symlink_metadata(p).is_ok();
+        if name.is_empty() || !there(&dir.join(name)) {
+            return Err(gone());
+        }
+        let listing = self.list(folder).map_err(|o| NotRevealed::Refused(outcome_words(o)))?;
+        let rows: Vec<Row> = listing
+            .entries
+            .iter()
+            .map(|e| Row {
+                path: e.path.clone(),
+                name: e.name.clone(),
+                kind: match e.kind {
+                    BrowseKind::Dir => matrix_core::Kind::Dir,
+                    BrowseKind::File => matrix_core::Kind::File,
+                    BrowseKind::Other if e.is_symlink => matrix_core::Kind::Symlink,
+                    BrowseKind::Other => matrix_core::Kind::Other,
+                },
+                depth: 0,
+            })
+            .collect();
+        match reveal(&rows, path, mode, view) {
+            Some(at) => Ok(Revealed { listing, rows, at }),
+            // Listed a moment after it was seen: gone in between, or one of the names the browser leaves out.
+            None if there(&dir.join(name)) => Err(NotRevealed::Hidden(format!("The file browser does not show \u{201c}{name}\u{201d}: it leaves out folders of build output."))),
+            None => Err(gone()),
+        }
     }
 
     // --- FILE OPERATIONS ----------------------------------------------------

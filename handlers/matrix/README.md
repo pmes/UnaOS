@@ -136,15 +136,18 @@ std walker: `impl usage_core::Held` in `src/volume.rs`, the host's `st_blocks`, 
 space is not read), `UsageView::of_vault` walks a UnaFS vault with `usage_core::unafs_walk`. The view only ASKS:
 `Effect::Trash` becomes `Finder::run_verb(FsVerb::Delete, path, None, confirmed)`, which answers `NeedsConfirm`
 until the person confirms and then goes to the ONE Trash (trash_core through the vault). Nothing in the view deletes.
+`r` on what a card shows, or on the selection, opens the file browser there (SR1595): `UsageView::reveal` answers with the
+folder's listing, the row to select and the scroll that shows it (`Finder::reveal`); an item no longer there is refused in
+words and the view marks itself out of date. Frames: `docs/dev/evidence/wave36-seat/thumbstore/for-peter.md`.
+
 Frames of the view driven by a scripted person: `docs/dev/evidence/wave36-seat/amberusage/frames.md`.
 
 **The hover card (AMBERHOVER, SR1366 / SR1380; Peter, R144).** Whatever the pointer rests on (or `i` on the
 selection) gets a card with context, from `usage_core::card`. A picture, a film, a sound or a text asks the face's
-preview hook; on the host `usage::BusPreviews` answers it over the roads that already exist: Facet decodes a picture
-(`FacetCommand::ImageOpen` / `ImageRender`, the same delegation an Open makes), Stria opens a film or a sound paused
-(`SMessage::MediaPoster`: its length, its first picture, fitted into the card with yuv_core's one resampler), and a
-text's first lines are read through `StdVolume::head` (at most 2048 bytes). It never waits: Pending until the answer
-has come in on the bus, one request in flight, a refusal is simply no preview.
+preview hook; on the host `src/thumbs.rs` answers it (SR1485, SR1499): the process's one `ThumbService`: a few
+makers over `thumb_core` within one memory budget, one looker that answers what needs no making (SR1608), one memory-only
+cache, one checked open. A photo's own small picture shows first and the real one always replaces it (SR1609). No picture
+crosses the bus. The face never waits: Pending until it is made, and a refusal is simply no preview.
 
 ## How it plugs into the bus
 
