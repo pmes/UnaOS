@@ -146,6 +146,7 @@ Pi, typed `tests stackstop emergency` (1920x1200; stopscreen-emergency-1920x1200
 [stack] EMERGENCY SPENT cpu=1 sp=0xc0d200 stack=0xc0d000..0xc11000 pc=0x286d2c fault=0xa03ff0 esr=0xf2005e02 stopped=3/3 -> machine stopped
 UnaOS stopped.
 The kernel failed while it was handling another failure.
+Turn the power off and on to start again.
 
 Pi, typed `tests stackstop irq`: QEMU raspi4b delivers no timer interrupt, so the machine did not stop:
 [stack] stackstop: no interrupt came in 2 s
