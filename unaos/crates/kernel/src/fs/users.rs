@@ -1001,6 +1001,8 @@ pub fn logout() -> (usize, usize) {
         s.1 = 0;
         s.2 = 0; SESSION_GEN.fetch_add(1, core::sync::atomic::Ordering::AcqRel); // SESSIONGEN (B462): under SESSION_LOCAL
     }
+    #[cfg(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+    crate::video::quarry::live::poster::forget(); // STRIACUT (SR10301): Quick Look's last picture was read with this person's rights
     // SO37 ON THE WIRE. The epoch printed is the one now LIVE, i.e. the one that has just been opened by
     // this logout — so `epoch=N` says "every stamp carrying N-1 or older is refused from here on", and a
     // boot's session boundaries are countable on serial with no fixture armed. This is the ONE string SO37

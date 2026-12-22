@@ -41,8 +41,9 @@ const RUN_MS: u64 = 10_000;
 const KEEP_MS: u64 = 30_000;
 const STEP: usize = 1024 * 1024;
 
-/// A file as it was when it was asked for: its path, size and mtime.
-type Key = (String, u64, i64);
+/// A file as it was when it was asked for: its path, size and mtime, and whose login asked (`prefs::session_gen`): what one
+/// person may read is not shown to the next.
+type Key = (String, u64, i64, u32);
 
 /// What the program said of a file. Both empty: it could not say.
 #[derive(Default)]
@@ -131,11 +132,11 @@ pub fn facts(key: &(&str, u64, i64)) -> Facts {
 }
 
 fn same(k: &Key, key: &(&str, u64, i64)) -> bool {
-    k.0 == key.0 && k.1 == key.1 && k.2 == key.2
+    k.0 == key.0 && k.1 == key.1 && k.2 == key.2 && k.3 == crate::prefs::session_gen()
 }
 
 fn ask(s: &mut State, key: &(&str, u64, i64), want: Want) {
-    s.job = Some(Job { key: (String::from(key.0), key.1, key.2), want, asked: crate::arch::ms(), run: None });
+    s.job = Some(Job { key: (String::from(key.0), key.1, key.2, crate::prefs::session_gen()), want, asked: crate::arch::ms(), run: None });
     BUSY.store(true, Ordering::Release);
 }
 
@@ -166,8 +167,21 @@ fn kill_task(_: usize) {
     *DYING.lock() = None;
 }
 
-/// Quarry's service pass. One load when nothing is asked for.
+/// Log Out (`fs::users::logout`): the next pass drops what was made for the person, and the run in hand.
+pub fn forget() {
+    FORGET.store(true, Ordering::Release);
+}
+static FORGET: AtomicBool = AtomicBool::new(false);
+
+/// Quarry's service pass. Two loads when nothing is asked for.
 pub fn service() {
+    if FORGET.swap(false, Ordering::AcqRel) {
+        if let Some(s) = STATE.lock().as_mut() {
+            end(s);
+            (s.done, s.facts) = (None, None);
+        }
+        LANDED.fetch_add(1, Ordering::AcqRel); // a card still up is drawn again, without the picture
+    }
     if !BUSY.load(Ordering::Acquire) {
         return;
     }

@@ -4572,6 +4572,7 @@ pub mod poster {
     #[allow(dead_code)] // the shape of poster.rs's
     pub enum Facts { Wait, Made(Vec<String>), No(&'static str), NoProgram(&'static str) }
     pub fn facts(_: &(&str, u64, i64)) -> Facts { Facts::NoProgram("no-media-program-in-this-build") }
+    pub fn forget() {}
     pub fn service() {}
 }
 
