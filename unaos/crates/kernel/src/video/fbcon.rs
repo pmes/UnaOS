@@ -1583,6 +1583,9 @@ pub fn milestone(ms: u64, tag: &str) {
                         format_args!(":: [{:>8} ms] {} ::\n", ms, tag),
                     );
                     band = c.flush_dirty();
+                } else if c.ready {
+                    YIELDED.fetch_add(1, Ordering::Relaxed);
+                    YIELD_UNANNOUNCED.fetch_add(1, Ordering::Relaxed);
                 }
             }
         });
@@ -3778,6 +3781,9 @@ impl FbCon {
 /// that the window's first composite comes after it. Bounded: a painter preempted under a masked caller cannot finish.
 /// Never call it under TABLE.
 pub fn panel_yield() {
+    if gui_held() {
+        return; // no console line reaches the panel now; a painter killed mid-line must not cost every create the bound
+    }
     for _ in 0..1_000_000 {
         if crate::arch::without_interrupts(|| FBCON.try_lock().is_some()) && PANEL_PAINTERS.load(Ordering::SeqCst) == 0 {
             return;
