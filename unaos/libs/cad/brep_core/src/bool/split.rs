@@ -507,7 +507,12 @@ fn split_cut(
             bx.v0 = bx.v0.min(a.y);
             bx.v1 = bx.v1.max(a.y);
         }
-        let lp = |c: usize| -> Vec<(u32, bool)> { cycles[c].iter().map(|&d| (ws[d / 2], d % 2 == 1)).collect() };
+        // The cycles run counter-clockwise about S_u x S_v; a reversed face (a hole's wall) runs them back, as `cell_loop`
+        // does (VUG-HOLE-FEATURE SR1560: missing, a blind hole cut into a hole's wall refused `NotClosed`).
+        let lp = |c: usize| -> Vec<(u32, bool)> {
+            let on = cycles[c].iter().map(|&d| (ws[d / 2], d % 2 == 1));
+            if face.reversed { on.rev().map(|(w, back)| (w, !back)).collect() } else { on.collect() }
+        };
         let mut loops = vec![lp(p)];
         for &h in &holes[p] {
             loops.push(lp(h));

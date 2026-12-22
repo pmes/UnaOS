@@ -574,6 +574,18 @@ fn bound_of(fedges: &[u32], pieces: &[Vec<(u32, bool)>]) -> Vec<u32> {
     fedges.iter().flat_map(|&e| pieces[e as usize].iter().map(|p| p.0)).collect()
 }
 
+/// VUG-HOLE-FEATURE (SR1560): whether circle `c` is a whole edge of face `fi` of `s` (its rim), so a section along it lies
+/// on the face's boundary all round. No edge of the plane it was cut from can pierce the face there but across that rim,
+/// which the edge / edge step finds, so the pair is not marked for the pierce step.
+fn is_rim(s: &Brep, fi: usize, fedges: &[Vec<u32>], c: &Curve, tol: Tol) -> bool {
+    let Curve::Circle { f, r } = c else { return false };
+    fedges[fi].iter().any(|&e| {
+        let e = &s.edges[e as usize];
+        matches!(&e.curve, Curve::Circle { f: g, r: q } if g.o.dist(f.o) <= tol.lin && g.z.cross(f.z).mag() <= tol.ang && libm::fabs(q - r) <= tol.lin)
+            && libm::fabs(e.t1 - e.t0) >= TAU - tol.ang
+    })
+}
+
 fn mid(w: &WEdge) -> Vec3 {
     w.curve.point((w.t0 + w.t1) * 0.5)
 }
@@ -672,11 +684,17 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                             return Err(Refusal::Unsupported("oblique section of a curved face"));
                         }
                         if !ok(sa) || !ok(sb) {
+                            // VUG-HOLE-FEATURE (SR1560): the curved face's own rim circle (a countersink's mouth flush with
+                            // its plane) crosses nothing: it is an imprint on the plane, as a cylinder's rim is.
+                            if (ok(sa) || is_rim(a, fa, &fedges[0], &c, tol)) && (ok(sb) || is_rim(b, fb, &fedges[1], &c, tol)) {
+                                sects.push((fa, fb, c));
+                                continue;
+                            }
                             return Err(Refusal::Unsupported("section on a cone, sphere or torus face"));
                         }
                         sects.push((fa, fb, c));
+                        met[fa][fb] = true;
                     }
-                    met[fa][fb] = true;
                 }
             }
         }
