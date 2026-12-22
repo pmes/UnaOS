@@ -104,6 +104,12 @@ pub trait Previews {
     /// AMBERTHUMBS (SR1484): a frame pass begins; the asks that follow are everything still wanted (a face stops the
     /// work for anything not asked again).
     fn pass(&mut self) {}
+    /// THUMB-EXIF-SMALL (LEDGER SR1609): true while the last answer to `ask` is a first picture only (a photo's own
+    /// small one) and the real one is on its way: a view that keeps answers asks again until this is false, so a first
+    /// picture is never the last. The default: every answer is the final one.
+    fn more(&self, _ask: &Ask) -> bool {
+        false
+    }
 }
 
 /// The kind of preview a file named `name` would have, from type_core's one table.

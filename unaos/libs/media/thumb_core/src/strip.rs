@@ -31,6 +31,7 @@ pub fn make(src: Arc<dyn ReadAt>, caps: &Caps, cancel: &Arc<AtomicBool>, host: &
 }
 
 fn sound(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Thumb {
+    host.hold(caps.sound_peak());
     let opts = OpenOptions { head_max: caps.sound_bytes, ..OpenOptions::default() };
     let (mut dec, container_ns) = match Demuxer::open_at(src.clone(), opts) {
         Ok(d) => {

@@ -413,3 +413,57 @@ fn amberthumbs_frames() {
     let table = format!("| frame | size | what the person did | what it says |\n|---|---|---|---|\n{}\n", fr.lines.join("\n"));
     std::fs::write(fr.dir.join("frames-table.md"), table).unwrap();
 }
+
+// ---- a first picture is never the last (THUMB-EXIF-SMALL SR1609) ----
+
+/// Answers a flat first picture, then the same twice while the real one is made, then the real one (or none, when
+/// the file turns out to show nothing).
+struct FirstThenReal {
+    asked: std::collections::BTreeMap<(String, u32), u32>,
+    real: bool,
+}
+impl Previews for FirstThenReal {
+    fn preview(&mut self, a: &Ask) -> Preview {
+        let n = self.asked.entry((a.path.clone(), a.max_w)).or_default();
+        *n += 1;
+        let grey = |v: u8| Preview::Still { still: Still { w: 8, h: 6, rgba: [v, v, v, 255].repeat(48) }, length_ns: None };
+        match (*n, self.real) {
+            (1, _) => Preview::Pending,
+            (2..=4, _) => grey(9),
+            (_, true) => grey(200),
+            (_, false) => Preview::None,
+        }
+    }
+    fn more(&self, a: &Ask) -> bool {
+        (2..=4).contains(self.asked.get(&(a.path.clone(), a.max_w)).unwrap_or(&0))
+    }
+}
+
+#[test]
+fn thumbexif_the_real_picture_always_replaces_the_first() {
+    for real in [true, false] {
+        let mut f = face(960, 600);
+        let mut t = 0;
+        rest_on(&mut f, "/Photos/beach.jpg", &mut t);
+        let mut h = FirstThenReal { asked: Default::default(), real };
+        let mut changed = Vec::new();
+        let mut firsts = 0;
+        for _ in 0..8 {
+            changed.push(f.poll(&mut h));
+            firsts += f.cell_picture("/Photos/beach.jpg").is_some_and(|s| s.rgba[0] == 9) as u32;
+        }
+        assert_eq!(firsts, 3, "the first picture stood while the real one was made");
+        assert_eq!(changed, [true, true, false, false, true, false, false, false], "a repaint for the card's Pending, the first and the real one only");
+        let (cell, card) = (f.cell_picture("/Photos/beach.jpg").map(|s| s.rgba[0]), f.card.as_ref().unwrap().answer.clone());
+        if real {
+            assert_eq!(cell, Some(200));
+            assert!(matches!(card, Some(Preview::Still { still, .. }) if still.rgba[0] == 200));
+        } else {
+            assert_eq!((cell, card), (None, Some(Preview::None)), "a file that shows nothing does not keep its first picture");
+        }
+        // And it is not asked again.
+        let n: u32 = h.asked.values().sum();
+        f.poll(&mut h);
+        assert_eq!(h.asked.values().sum::<u32>(), n);
+    }
+}

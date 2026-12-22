@@ -798,13 +798,17 @@ impl Face {
     fn poll_card(&mut self, previews: &mut dyn Previews) -> bool {
         let Some(c) = self.card.as_mut() else { return false };
         let (Some(kind), Some(path)) = (c.content.kind, c.content.path.clone()) else { return false };
-        if matches!(c.answer, Some(ref a) if *a != Preview::Pending) {
-            return false;
-        }
         let (bw, bh) = if c.layout.boxr.w > 0 { (c.layout.boxr.w as u32, c.layout.boxr.h as u32) } else { (card::BOX_W, card::BOX_H) };
         let ask = Ask { path, kind, max_w: bw, max_h: bh, max_bytes: MAX_BYTES, max_lines: MAX_LINES };
+        let had = matches!(c.answer, Some(ref a) if *a != Preview::Pending);
+        if had && !previews.more(&ask) {
+            return false;
+        }
         c.asks += 1;
         let a = card::accept(&ask, previews.preview(&ask));
+        if had && a == Preview::Pending {
+            return false;
+        }
         let changed = c.answer.as_ref() != Some(&a);
         c.answer = Some(a);
         changed

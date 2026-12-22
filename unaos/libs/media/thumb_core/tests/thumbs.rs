@@ -63,10 +63,11 @@ fn amberthumbs_huge_header_reads_only_its_head() {
 fn amberthumbs_file_over_its_cap_is_never_read() {
     let f = flag();
     let src = Probe::new(bytes_of(png(64, 64)), u64::MAX, f.clone());
-    // Over every file cap: nothing read at all.
+    // Over every file cap: its first 8 bytes only, to know it is not a RAW (whose preview is a small part of it:
+    // THUMB-RAW-PREVIEW SR1610; until then nothing was read, and an uncompressed RAW over 64 MB showed nothing).
     let tiny = Caps { max_file: 16, jpeg_file: 16, ..Caps::HOST };
     assert_eq!(make(Kind::Picture, src.clone(), &tiny, &f, &mut TestHost::new()), Thumb::Nothing(Why::TooLarge));
-    assert_eq!(src.reads.load(Relaxed), 0);
+    assert_eq!((src.reads.load(Relaxed), src.bytes.load(Relaxed)), (1, 8));
     // JPEG-DCT-SCALE (SR1490): over the picture cap but under the JPEG one, only its head is read (to know it is not a
     // JPEG), never its body.
     let src = Probe::new(bytes_of(png(512, 512)), u64::MAX, f.clone());

@@ -11,7 +11,7 @@
 //!
 //! | kind | shows | read |
 //! |---|---|---|
-//! | [`Kind::Picture`] | its (first) picture, fitted in the box, never stretched; a JPEG decoded at 1/2, 1/4 or 1/8, the smallest still covering the box | the head (facts) first, then the file whole, within the caps |
+//! | [`Kind::Picture`] | its (first) picture, fitted in the box, never stretched; a JPEG decoded at 1/2, 1/4 or 1/8, the smallest still covering the box; a camera RAW's own preview the same way, developed only when it has none that will do | the head (facts) first, then the file whole, within the caps; of a RAW its preview's bytes only |
 //! | [`Kind::Film`] | its poster ([`poster::rule`], the first picture of the first [`poster::SAMPLES`] samples) and its length | the container's index and up to that many samples, never the file |
 //! | [`Kind::Sound`] | a waveform strip of [`Caps::windows`] short windows spread over it ([`strip`]), and its length | the index and the windows, never the file |
 //!
@@ -191,14 +191,29 @@ pub trait FirstPicture {
 pub trait Host {
     /// A decoder for this video track (None: no decoder for its codec).
     fn video(&mut self, track: &Track) -> Option<Box<dyn FirstPicture>>;
+    /// THUMB-FIRST-SCREEN (SR1608): what is being made will hold at most `bytes` at once, said before they are taken
+    /// (until then it holds its head, [`Caps::head`]). Said again when that changes: the new figure replaces the last,
+    /// whose bytes are gone by then. A face that makes several at a time waits here until its one budget has room; a
+    /// face that makes one at a time need do nothing.
+    fn hold(&mut self, _bytes: u64) {}
     /// A bare audio file's byte source over `src` (MP3 / FLAC / WAV / Ogg / AIFF / ADTS), reading only through it.
     fn bare_audio(&mut self, src: Arc<dyn ReadAt>) -> Box<dyn AudioRead>;
+}
+
+/// THUMB-EXIF-SMALL (SR1609): what `src` can show AT ONCE, from its first bytes alone, until [`make`]'s real picture
+/// replaces it (it always must: a camera's own small picture can be older than the photo). Only a photo's embedded
+/// picture that covers `at_least` as it will be shown; None costs one read of the head, which `make` reads too.
+pub fn quick(kind: Kind, src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &Arc<AtomicBool>) -> Option<Rgba> {
+    match kind {
+        Kind::Picture => picture::quick(src, caps, at_least, cancel),
+        _ => None,
+    }
 }
 
 /// THE choice: what `kind` shows for the file `src`, within `caps`, stopping within one read of `cancel`.
 pub fn make(kind: Kind, src: Arc<dyn ReadAt>, caps: &Caps, cancel: &Arc<AtomicBool>, host: &mut dyn Host) -> Thumb {
     match kind {
-        Kind::Picture => picture::make(src, caps, cancel),
+        Kind::Picture => picture::make(src, caps, cancel, host),
         Kind::Film => poster::make(src, caps, cancel, host),
         Kind::Sound => strip::make(src, caps, cancel, host),
     }
