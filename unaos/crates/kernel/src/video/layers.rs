@@ -285,6 +285,11 @@ pub fn pointer_stale() {
     AT.store(u64::MAX, Release);
 }
 
+/// The session changed: no earlier press is this person's.
+pub fn press_forget() {
+    PRESSED.store(0, Release);
+}
+
 /// Did the person press on a layer within `ms`?
 pub fn pressed_within(ms: u64) -> bool {
     let p = PRESSED.load(Acquire);

@@ -1019,6 +1019,11 @@ pub fn logout() -> (usize, usize) {
     (ended, windows)
 }
 
+/// Whose session it is, as one number: 0 = none, 1 = root's, else the uid (never issued again) + 1. The journal's key.
+pub fn session_key() -> u32 {
+    if whoami(&mut [0u8; NAME_MAX]).is_some() || root_session() { session_uid().unwrap_or(0) + 1 } else { 0 }
+}
+
 /// The logged-in user's name, copied into `out`; `None` when no session is open.
 pub fn whoami(out: &mut [u8; NAME_MAX]) -> Option<usize> {
     let s = SESSION_LOCAL.lock();

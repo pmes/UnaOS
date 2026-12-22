@@ -1164,6 +1164,9 @@ One ring-3 program draws notifications, the Notification Center and the bezel. `
   in the home that was not granted to it.
 - [x] **Gone with its session.** The record is a slot, its generation and the session's epoch; it is cleared with the slot's
   generation, and the program is ended before the session's own sweep at Log Out.
+- [x] **No one else's posts.** A post belongs to the person whose session it was made in (`postbox.rs`, `Note::who`, the
+  never-reissued uid). Log Out empties the journal, the queue and the owed action; what is posted while the session closes
+  stays the leaver's, and the next session drops it. A post made with nobody logged in goes to the first person who logs in.
 - [x] **Presence.** A post's action runs only within 2 s of a press the kernel itself delivered to the program's glass;
   while the session is locked, input regions, read marks and actions are refused.
 
@@ -1182,7 +1185,6 @@ Residuals:
   always shows the real lock card. **Press the lock keys to be sure.**
 - (e) Holocron and Principia are still trusted by path and name, which carries (a) as a takeover. Pinning them the same way
   is a separate item.
-- (f) The journal of posts is not cleared at Log Out: the next session's program can list the last one's posts.
 
 ### Aether enforces the web's security model (AETHERORIGIN, LEDGER SR86 — `handlers/aether/src/security/`)
 

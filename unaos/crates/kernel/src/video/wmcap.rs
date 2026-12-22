@@ -357,6 +357,8 @@ mod live {
     /// A session's desktop was built: the program is owed. (A second session over the first ends the old program first.)
     pub fn begin() {
         end("session");
+        #[cfg(feature = "login")]
+        crate::video::postbox::session_open(crate::fs::users::session_key());
         let mut l = LIFE.lock();
         *l = Life { open: true, opened: crate::arch::ms(), n: 0, pid: 0, owner: 0, born: 0, due: crate::arch::ms().max(1), delay: 0, exits: [0; 3], quick: 0, stopped: false, taken: 0, since: 0 };
     }
@@ -372,6 +374,9 @@ mod live {
         if pid != 0 {
             finish(pid, owner);
             said_exit(why, born);
+        }
+        if why == "logout" {
+            crate::video::postbox::session_end();
         }
     }
 

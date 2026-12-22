@@ -59,6 +59,8 @@ pub struct Note {
     pub read: bool,
     /// A card showed it (a program started again does not show it twice).
     pub shown: bool,
+    /// Whose it is ([`WHO`] when it was posted); 0 = the machine's, posted with nobody logged in.
+    who: u32,
 }
 
 fn put(dst: &mut [u8], src: &[u8]) -> u8 {
@@ -71,7 +73,7 @@ fn put(dst: &mut [u8], src: &[u8]) -> u8 {
 }
 
 impl Note {
-    pub const EMPTY: Note = Note { app: [0; AL], al: 0, title: [0; TL], tl: 0, line: [0; LL], ll: 0, label: [0; BL], bl: 0, act: 0, arg: [0; XL], xl: 0, quiet: false, seq: 0, at: 0, read: false, shown: false };
+    pub const EMPTY: Note = Note { app: [0; AL], al: 0, title: [0; TL], tl: 0, line: [0; LL], ll: 0, label: [0; BL], bl: 0, act: 0, arg: [0; XL], xl: 0, quiet: false, seq: 0, at: 0, read: false, shown: false, who: 0 };
     fn make(app: &[u8], title: &[u8], line: &[u8], label: &[u8], act: u8, arg: &[u8]) -> Note {
         let mut n = Note::EMPTY;
         n.set_app(app);
@@ -116,7 +118,11 @@ pub struct Queue {
 static INQ: crate::sync::Mutex<Queue> = crate::sync::Mutex::new(Queue { q: [Note::EMPTY; IQ], n: 0 });
 static DROPPED: AtomicU32 = AtomicU32::new(0);
 
-fn enqueue(n: Note) -> bool {
+/// The person whose session it is, as [`session_open`] was told; 0 = nobody.
+static WHO: AtomicU32 = AtomicU32::new(0);
+
+fn enqueue(mut n: Note) -> bool {
+    n.who = WHO.load(Ordering::Acquire);
     if let Some(mut g) = INQ.try_lock() {
         if g.n < IQ {
             let i = g.n;
@@ -306,6 +312,59 @@ pub fn journal_restore(j: Journal) {
     g.seq = seq;
 }
 
+// ── whose posts they are ─────────────────────────────────────────────────────────────────────────────────
+//
+// BP-security-19: a post is the person's it was made for. Log Out empties the journal, the queue and the owed action; what is
+// posted while the session closes stays the leaver's; the next session keeps only its own person's and the machine's posts
+// ("Previous session stopped" has nobody to belong to), and those become that person's.
+
+/// `who`'s session opened (`users::session_key`; 0 = a fixture's session, nobody).
+pub fn session_open(who: u32) {
+    WHO.store(who, Ordering::Release);
+    forget_all_but(Some(who));
+}
+/// The session closes: nothing of it is kept, shown or run. [`WHO`] stays the leaver until [`session_closed`].
+pub fn session_end() {
+    forget_all_but(None);
+}
+/// The session's programs are ended: from here on a post is the machine's.
+pub fn session_closed() {
+    WHO.store(0, Ordering::Release);
+}
+
+fn forget_all_but(who: Option<u32>) {
+    ACT_OWED.store(0, Ordering::Release);
+    BELL.store(0, Ordering::Release);
+    ALERT_OWED.store(false, Ordering::Release);
+    super::wm::layers::press_forget();
+    let keep = |n: &mut Note| match who {
+        Some(w) if n.who == 0 || n.who == w => {
+            n.who = w;
+            true
+        }
+        _ => false,
+    };
+    let mut j = journal();
+    let n0 = j.v.len();
+    j.v.retain_mut(keep);
+    let gone = n0 - j.v.len();
+    drop(j);
+    let mut q = INQ.lock();
+    let mut k = 0;
+    for i in 0..q.n {
+        let mut n = q.q[i];
+        if keep(&mut n) {
+            q.q[k] = n;
+            k += 1;
+        }
+    }
+    let waiting = core::mem::replace(&mut q.n, k) - k;
+    drop(q);
+    if gone + waiting > 0 {
+        serial_println!("[postbox] forgotten posts={} waiting={} reason={}", gone, waiting, if who.is_some() { "another-person" } else { "logout" });
+    }
+}
+
 // ── the desktop program's side (S6): what it is told, what it reads, what it reports ─────────────────────
 //
 // The program decides (rules, Do Not Disturb, the sound, what is a card) and draws; the journal, the bell's press and a
@@ -406,7 +465,13 @@ pub fn service() {
     let wake = |kind: u8, p: &[u8]| super::wmcap::event(kind, p);
     for n in drain() {
         super::notifypane::seen(n.app());
-        let n = journal().file(n, crate::arch::ms());
+        let n = {
+            let mut j = journal();
+            if n.who != WHO.load(Ordering::Acquire) {
+                continue; // taken from the queue before the session changed: not this person's
+            }
+            j.file(n, crate::arch::ms())
+        };
         serial_println!("[postbox] filed seq={} app={} title={}", n.seq, s(n.app()), s(n.title()));
         let _ = wake(una_abi::SHELL_EV_POST, &n.seq.to_le_bytes());
     }
@@ -420,7 +485,7 @@ pub fn service() {
     let seq = ACT_OWED.swap(0, Ordering::AcqRel);
     if seq != 0 {
         let n = journal().v.iter().find(|n| n.seq == seq).copied();
-        if let Some(n) = n {
+        if let Some(n) = n.filter(|n| n.who == WHO.load(Ordering::Acquire)) {
             run_action(&n);
         }
     }
