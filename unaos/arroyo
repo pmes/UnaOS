@@ -6319,6 +6319,14 @@ test_x86_64() {
         echo -e "${COLOR_GREEN}✔ XHCIHUB pointer clause: evts=${_xh_evts} > 0 — the hub-downstream pointer delivered reports for the ${XHCIHUB_MOVES} injected abs moves.${COLOR_RESET}"
     fi
     if ! scan_serial_faults "$SERIAL_LOG" "serial.log"; then
+        # READSIDE10 (LEDGER SR10256): the spec is scored on a red run too, so its own rows are read on every run (a lane
+        # with a standing red line never reached the replay below). The rc stays red; a capture the completion checker did
+        # not call complete is not scored (the replay's own refusal).
+        if [ "$X86_TEST_VERDICT" = complete ]; then
+            x86_spec_replay "$SERIAL_LOG" || true
+        else
+            echo -e "${COLOR_YELLOW}⚠ spec replay not run — the capture is '${X86_TEST_VERDICT}', not complete${COLOR_RESET}"
+        fi
         echo -e "${COLOR_RED}❌ x86_64 test FAILED — the serial log carries fault text (lines above). Log at ${SERIAL_LOG}${COLOR_RESET}"
         return 1
     fi

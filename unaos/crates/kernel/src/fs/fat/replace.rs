@@ -2721,6 +2721,7 @@ pub mod blkbusy_fixture {
         let mt = table();
         let old = old_bytes();
         let mut fail = false;
+        let mut skip = cfg!(not(target_arch = "x86_64")); // a leg that did not run: the verdict is SKIP, never PASS (READSIDE10)
 
         // Leg A (every arch): the caller holds the loan; a masked read and prefs' strict read are refused busy.
         let a = if !reset_old(&mt) {
@@ -2770,10 +2771,11 @@ pub mod blkbusy_fixture {
             use crate::drivers::block::{busy_counts, trunc_swaps, ParkForce};
             let new = new_bytes();
             match two_cpus() {
-                None => alloc::string::String::from("R=skip W=skip K=skip P=skip X1=skip X2=skip (fewer than 3 CPUs)"),
+                None => { skip = true; alloc::string::String::from("R=skip W=skip K=skip P=skip X1=skip X2=skip (fewer than 3 CPUs)") }
                 Some(cpus) => {
                     // R: a read parks behind a 300 ms holder.
                     let r = if !reset_old(&mt) {
+                        fail = true;
                         alloc::string::String::from("FAIL(reset)")
                     } else {
                         let w0 = busy_counts().0;
@@ -2785,6 +2787,7 @@ pub mod blkbusy_fixture {
                     };
                     // W: a TRUNC parks, then the swap answers it.
                     let w = if !reset_old(&mt) {
+                        fail = true;
                         alloc::string::String::from("FAIL(reset)")
                     } else {
                         let s0 = trunc_swaps();
@@ -2797,6 +2800,7 @@ pub mod blkbusy_fixture {
                     };
                     // K: the bound forced to 50 ms behind a 300 ms holder; refused at the TRUNC's `stat`, before the swap.
                     let k = if !reset_old(&mt) {
+                        fail = true;
                         alloc::string::String::from("FAIL(reset)")
                     } else {
                         let res = {
@@ -2811,6 +2815,7 @@ pub mod blkbusy_fixture {
                     };
                     // P: no holder; fx Busy at the swap's publish write, the bound forced to 0.
                     let p = if !reset_old(&mt) {
+                        fail = true;
                         alloc::string::String::from("FAIL(reset)")
                     } else {
                         super::fx::arm(src, super::fx::NONE, u32::MAX, None);
@@ -2818,6 +2823,7 @@ pub mod blkbusy_fixture {
                         let _ = super::fx::disarm();
                         let at = super::fx::publish_at();
                         if !reset_old(&mt) {
+                            fail = true;
                             alloc::string::String::from("FAIL(reset2)")
                         } else {
                             struct FxOff;
@@ -2853,7 +2859,7 @@ pub mod blkbusy_fixture {
         let x86 = alloc::string::String::from("R..X2=skip (aarch64 never parks: PARK-ARM)");
 
         let _ = mt.unlink(PATH, K);
-        serial_println!(":: BLKBUSY-FX: A={} {} -> {} ::", a, x86, if fail { "FAIL" } else { "PASS" });
+        serial_println!(":: BLKBUSY-FX: A={} {} -> {} ::", a, x86, if fail { "FAIL" } else if skip { "SKIP" } else { "PASS" });
         crate::drivers::block::busy_census();
     }
 }
