@@ -23358,7 +23358,7 @@ fn retile_selftest() {
     // compositor that was painting correctly. The x term was right all along (`+ BORDER` explicit).
     let (bx0, by0) = (before.0 + BORDER(), before.1 + TITLE_H() + BORDER());
     // SR10335: a pass that finds the compositor busy folds into the holder's next round, so its paint lands a little later:
-    // look for up to 250 ms, and print how long it took.
+    // look for up to 250 ms, print how long it took, and fail above 100 (`glass` takes a fold no holder served in about 64).
     let settles = |x: usize, y: usize| {
         let t0 = crate::arch::ms();
         loop {
@@ -23384,7 +23384,7 @@ fn retile_selftest() {
     let pts = [(bx0 + 1, by0 + 1), (bx0 + 2, by0 + 2), (bx0 + 5, by0 + 5)];
     let (reclaimed, clean, covered) = vacated_points(&pts, b_col);
     let ghost_free = !moved || reclaimed;
-    let ok = painted && live_ok && ghost_free;
+    let ok = painted && live_ok && ghost_free && paint_ms <= 100 && live_ms <= 100;
     serial_println!(
         "[wc-j] retile survivor={} moved={} painted={} live={} old_desktop={} ({}/3) -> {} covered={} paint_ms={} live_ms={}",
         wb, moved, painted, live_ok, ghost_free, clean,
@@ -27826,7 +27826,7 @@ fn compgate_rollup() {
         "IDLE"
     };
     serial_println!(
-        "[compgate] rollup entered={} folds={} waits={} waitok={} maxwait_us={} reruns={} passes={} maxhold_us={} preempt_deferred={} blitnet=[{},{},{},{},{},{},{},{}] -> {}",
+        "[compgate] rollup entered={} folds={} waits={} waitok={} maxwait_us={} reruns={} passes={} maxhold_us={} preempt_deferred={} blitnet=[{},{},{},{},{},{},{},{}] -> {} glass={}",
         entered,
         folds,
         COMPGATE_WAITS.load(Relaxed),
@@ -27837,7 +27837,8 @@ fn compgate_rollup() {
         COMPGATE_MAXHOLD_US.load(Relaxed),
         compgate_preempt_deferrals(),
         net[0], net[1], net[2], net[3], net[4], net[5], net[6], net[7],
-        verdict
+        verdict,
+        GLASS_FOLDS.load(Relaxed)
     );
 }
 
@@ -34146,6 +34147,10 @@ pub fn app_mint_restore(owner: u64, note: Option<(u64, u64)>) -> Option<(u64, u6
 #[cfg(target_arch = "aarch64")]
 const PASS_ROOM: u64 = 32 * 1024;
 
+/// Folds the `glass` task took (`[compgate] rollup glass=`).
+#[cfg(target_arch = "aarch64")]
+static GLASS_FOLDS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 #[cfg(target_arch = "aarch64")]
 static PASS_OWED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
@@ -34166,10 +34171,28 @@ fn small_stack_declines() -> bool {
     true
 }
 
-/// The `glass` task's half: one pass for all that were declined since its last look.
+/// The `glass` task's half: one pass for all that were declined since its last look, and for a pass that folded into another
+/// core's after that core's last look at [`COMPGATE_PENDING`]: nothing else on a still desktop comes back for it.
 #[cfg(target_arch = "aarch64")]
 pub(super) fn composite_owed() {
-    if PASS_OWED.swap(false, core::sync::atomic::Ordering::AcqRel) {
+    let declined = PASS_OWED.swap(false, core::sync::atomic::Ordering::AcqRel);
+    // Taken only from a compositor that has been quiet for QUIET_MS: no pass seen running and none begun. A busy one serves its
+    // folds itself, and one more pass there makes the others fold (Pi boots: 814 folds and two fixtures red against 97 and none).
+    use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    const QUIET_MS: u64 = 48;
+    static ENTERED_THEN: AtomicU64 = AtomicU64::new(u64::MAX);
+    static QUIET_SINCE: AtomicU64 = AtomicU64::new(0);
+    let (now, entered) = (crate::arch::ms(), COMPGATE_ENTERED.load(Relaxed) as u64);
+    if ENTERED_THEN.swap(entered, Relaxed) != entered || COMPGATE_HOLDER_CORE.load(Relaxed) != usize::MAX {
+        QUIET_SINCE.store(now, Relaxed);
+    }
+    let folded = now.saturating_sub(QUIET_SINCE.load(Relaxed)) >= QUIET_MS
+        && COMPGATE_PENDING.swap(false, core::sync::atomic::Ordering::AcqRel)
+        && comp_gate_owed(); // the flag outlives the damage: a masked holder leaves it set, and a later pass draws all there was
+    if folded {
+        GLASS_FOLDS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
+    if declined || folded {
         composite();
     }
 }

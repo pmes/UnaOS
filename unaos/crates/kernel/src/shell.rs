@@ -1075,7 +1075,7 @@ fn fs_mv(console: &mut Console, src: &str, dst: &str, force: bool) {
         Err(VfsError::Backend("exists")) =>
             console.println(&alloc::format!("mv: {}: file exists (-EEXIST)", dpath)),
         Err(e) => match crate::fs::vfs::in_use_words(&e, &spath) {
-            Some(w) => vfs_say(console, &alloc::format!("mv: {} (-EBUSY)", w)),
+            Some(w) => vfs_say(console, &alloc::format!("mv: {} ({})", w, if e == VfsError::Backend(crate::fs::vfs::IN_USE) { "-EBUSY" } else { "-EIO" })),
             None => vfs_fail(console, "mv", &dpath, e),
         },
     }

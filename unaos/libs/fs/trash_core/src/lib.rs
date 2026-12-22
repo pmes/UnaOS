@@ -332,8 +332,11 @@ pub fn trash(fs: &mut impl TrashFs, cx: &Ctx, path: &str) -> Result<String, Stri
             fs.rename(path, &dst)?;
             let e = Entry { orig: path.to_string(), name: name.clone(), when: cx.now, by: String::new(), id: None };
             if let Err(why) = fs.append_file(&index_path(home), render_index(&[e]).as_bytes()) {
-                let _ = fs.rename(&dst, path); // never leave an unindexed item
-                return Err(format!("index: {why}"));
+                // Never leave an unindexed item; if it cannot go back, say where it is.
+                return Err(match fs.rename(&dst, path) {
+                    Ok(()) => format!("index: {why}"),
+                    Err(back) => format!("index: {why}; {dst} could not be moved back: {back}"),
+                });
             }
         }
     }

@@ -265,9 +265,15 @@ pub fn restore(name: &str) -> Result<String, String> {
 
 // ── applying an entry ───────────────────────────────────────────────────────────────────────────────────────────
 
-/// `true` = the inverse (undo), `false` = the verb again (redo). `Err(why)` = it no longer applies.
-fn apply(e: &mut Entry, back: bool) -> Result<(), &'static str> {
+/// `true` = the inverse (undo), `false` = the verb again (redo). `Err(why)` = it no longer applies;
+/// `said` = the file system's own sentence for the person, when it gave one.
+fn apply(e: &mut Entry, back: bool, said: &mut Option<String>) -> Result<(), &'static str> {
     let t = mt();
+    let mut keep = |w: String| {
+        if crate::fs::vfs::says_move_words(&w) {
+            *said = Some(w);
+        }
+    };
     let same = |p: &str, id: Option<u64>| match (id, id_of(&t, p)) {
         (Some(a), Some(b)) => a == b,
         _ => true,
@@ -284,7 +290,7 @@ fn apply(e: &mut Entry, back: bool) -> Result<(), &'static str> {
             if !now.eq_ignore_ascii_case(&then) && t.stat(&then).is_ok() { // crawl A 28: a case-only rename finds itself on a case-insensitive volume
                 return Err("occupied");
             }
-            ops::op_rename(&now, &then).map_err(|_| "rename-failed")
+            ops::op_rename(&now, &then).map_err(|w| { keep(w); "rename-failed" })
         }
         Verb::Copy | Verb::Duplicate => {
             if back {
@@ -294,7 +300,7 @@ fn apply(e: &mut Entry, back: bool) -> Result<(), &'static str> {
                 if !same(&e.to, e.inode) {
                     return Err("changed");
                 }
-                e.held = crate::fs::trash::trash(&e.to).map_err(|_| "trash-refused")?;
+                e.held = crate::fs::trash::trash(&e.to).map_err(|w| { keep(w); "trash-refused" })?;
                 Ok(())
             } else {
                 if e.held.is_empty() {
@@ -303,7 +309,7 @@ fn apply(e: &mut Entry, back: bool) -> Result<(), &'static str> {
                 if t.stat(&e.to).is_ok() {
                     return Err("occupied");
                 }
-                let p = crate::fs::trash::restore(&e.held).map_err(|_| "not-in-trash")?;
+                let p = crate::fs::trash::restore(&e.held).map_err(|w| { keep(w); "not-in-trash" })?;
                 e.held.clear();
                 e.inode = id_of(&t, &p);
                 Ok(())
@@ -337,7 +343,7 @@ fn apply(e: &mut Entry, back: bool) -> Result<(), &'static str> {
                 }
                 let mut ok = true;
                 for (_, name) in e.members.iter().rev() {
-                    ok &= crate::fs::trash::restore(name).is_ok();
+                    ok &= crate::fs::trash::restore(name).map_err(&mut keep).is_ok();
                 }
                 if ok { Ok(()) } else { Err("not-in-trash") }
             } else {
@@ -348,7 +354,10 @@ fn apply(e: &mut Entry, back: bool) -> Result<(), &'static str> {
                 for (orig, name) in e.members.iter_mut() {
                     match crate::fs::trash::trash(orig) {
                         Ok(n) => *name = n,
-                        Err(_) => ok = false,
+                        Err(w) => {
+                            keep(w);
+                            ok = false;
+                        }
                     }
                 }
                 if ok { Ok(()) } else { Err("trash-refused") }
@@ -359,12 +368,12 @@ fn apply(e: &mut Entry, back: bool) -> Result<(), &'static str> {
                 if t.stat(&e.from).is_ok() {
                     return Err("occupied");
                 }
-                crate::fs::trash::restore(&e.to).map(|_| ()).map_err(|_| "not-in-trash")
+                crate::fs::trash::restore(&e.to).map(|_| ()).map_err(|w| { keep(w); "not-in-trash" })
             } else {
                 if t.stat(&e.from).is_err() {
                     return Err("gone");
                 }
-                e.to = crate::fs::trash::trash(&e.from).map_err(|_| "trash-refused")?;
+                e.to = crate::fs::trash::trash(&e.from).map_err(|w| { keep(w); "trash-refused" })?;
                 Ok(())
             }
         }
@@ -373,13 +382,13 @@ fn apply(e: &mut Entry, back: bool) -> Result<(), &'static str> {
                 if t.stat(&e.to).is_err() {
                     return Err("gone");
                 }
-                e.from = crate::fs::trash::trash(&e.to).map_err(|_| "trash-refused")?;
+                e.from = crate::fs::trash::trash(&e.to).map_err(|w| { keep(w); "trash-refused" })?;
                 Ok(())
             } else {
                 if t.stat(&e.to).is_ok() {
                     return Err("occupied");
                 }
-                crate::fs::trash::restore(&e.from).map(|_| ()).map_err(|_| "not-in-trash")
+                crate::fs::trash::restore(&e.from).map(|_| ()).map_err(|w| { keep(w); "not-in-trash" })
             }
         }
     }
@@ -400,9 +409,9 @@ fn why_text(why: &str) -> &'static str {
     }
 }
 
-fn refused_toast(verb: Verb, why: &str, back: bool) {
+fn refused_toast(verb: Verb, text: &str, back: bool) {
     let title = alloc::format!("Can't {} {}", if back { "undo" } else { "redo" }, verb.label());
-    let _ = crate::video::notify::post_full(b"Quarry", title.as_bytes(), why_text(why).as_bytes(), b"", crate::video::notify::ACT_NONE, &[]);
+    let _ = crate::video::notify::post_full(b"Quarry", title.as_bytes(), text.as_bytes(), b"", crate::video::notify::ACT_NONE, &[]);
 }
 
 /// Re-read the shown folder and say what happened in the status line (Quarry may be closed: then nothing).
@@ -436,12 +445,13 @@ fn step(back: bool, seq: Option<u64>) -> Result<Verb, &'static str> {
         }
         Some(Err(v)) => {
             serial_println!("[quarry] {} verb={} from=- to=- -> refused:not-latest", op, v.name());
-            refused_toast(v, "not-latest", back);
+            refused_toast(v, why_text("not-latest"), back);
             return Err("not-latest");
         }
         Some(Ok(e)) => e,
     };
-    let r = apply(&mut e, back);
+    let mut said = None;
+    let r = apply(&mut e, back, &mut said);
     let verb = e.verb;
     match r {
         Ok(()) => {
@@ -457,8 +467,14 @@ fn step(back: bool, seq: Option<u64>) -> Result<Verb, &'static str> {
         Err(why) => {
             serial_println!("[quarry] {} verb={} from={} to={} -> refused:{}", op, verb.name(), e.from, e.to, why);
             mirror(&JOURNAL.lock());
-            refused_toast(verb, why, back);
-            refresh(alloc::format!("{} {} refused ({})", op, verb.label(), why_text(why)));
+            let text = said.as_deref().unwrap_or(why_text(why));
+            // A toast is one line of 56 characters: a whole sentence goes to the dialog.
+            if said.is_some() && cfg!(feature = "login") {
+                ops::refuse_notice(text);
+            } else {
+                refused_toast(verb, text, back);
+            }
+            refresh(alloc::format!("{} {} refused ({})", op, verb.label(), text));
             repaint();
             Err(why)
         }

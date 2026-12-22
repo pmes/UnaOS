@@ -335,6 +335,8 @@ pub fn rm_to_trash(console: &mut crate::console::Console, verb: &str, paths: &[S
                 moved += 1;
                 console.println(&alloc::format!("{}: moved {} to the Trash as {} (`trash restore {}` puts it back)", verb, p, n, n));
             }
+            // Half moved: `-P` would free the clusters the other name still holds.
+            Err(e) if crate::fs::vfs::says_half_moved(&e) => console.println(&alloc::format!("{}: {}: not deleted. {}", verb, p, e)),
             Err(e) => console.println(&alloc::format!("{}: {}: not deleted ({}); `{} -P {}` deletes it now", verb, p, e, verb, p)),
         }
     }

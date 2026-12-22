@@ -1281,6 +1281,7 @@ fn fat_err(e: crate::fs::fat::FatError) -> VfsError {
         FatError::NotFound => VfsError::NoSuchPath,
         FatError::IsDirectory => VfsError::IsADirectory,
         FatError::Busy => VfsError::Backend(BUSY),
+        FatError::HalfMoved => VfsError::Backend(HALF_MOVED),
         _ => VfsError::Backend(crate::fs::fat::fat_reason(e)),
     }
 }
@@ -5108,10 +5109,32 @@ pub const BUSY_WORDS: &str = "The disk is busy. Try again.";
 /// The backend word for a file that cannot be renamed or moved while a program has it open (`-EBUSY`, SR10299).
 pub const IN_USE: &str = "in-use";
 
-/// The sentence for a person whose rename or move of `path` was refused with [`IN_USE`]; `None` for any other error.
+/// The backend word for a move that may have left the file under both names (`-EIO`, SR10299).
+pub const HALF_MOVED: &str = "half-moved";
+const HALF_MOVED_TAIL: &str = "Deleting either one damages the other. Copy it to another disk first.";
+const IN_USE_TAIL: &str = "is open in a program. Close it and try again.";
+
+/// Does this error text carry [`HALF_MOVED`]'s sentence? Then nothing may offer to delete the file.
+pub fn says_half_moved(s: &str) -> bool {
+    s.contains(HALF_MOVED_TAIL)
+}
+
+/// Does it carry a sentence of [`in_use_words`]? Then it is shown to the person as it is.
+pub fn says_move_words(s: &str) -> bool {
+    says_half_moved(s) || s.contains(IN_USE_TAIL)
+}
+
+/// The sentence for a person whose rename or move of `path` ended in [`IN_USE`] or [`HALF_MOVED`]; `None` for any other error.
 pub fn in_use_words(e: &VfsError, path: &str) -> Option<String> {
     let name = path.rsplit('/').next().unwrap_or(path);
-    (*e == VfsError::Backend(IN_USE)).then(|| alloc::format!("{} is open in a program. Close it and try again.", name))
+    match e {
+        VfsError::Backend(IN_USE) => Some(alloc::format!("{} {}", name, IN_USE_TAIL)),
+        VfsError::Backend(HALF_MOVED) => Some(alloc::format!(
+            "The disk failed: {} may now be in two places, as one file. {}",
+            name, HALF_MOVED_TAIL
+        )),
+        _ => None,
+    }
 }
 
 impl MountTable {
