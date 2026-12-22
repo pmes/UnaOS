@@ -204,6 +204,7 @@ pub fn elessar_selftest() {
     say("refusals", asked && pin == "ok" && flip == "refused");
 
     // Four posts: three cards, one waiting; a press on the oldest card's button runs its action and lets the fourth in.
+    pb::strays(true);
     let live = pb::journal_hold(64);
     let _ = wmcap::event(una_abi::SHELL_EV_RESYNC, &[]);
     let _ = until(8_000, &mut || pb::unread() == 0 && up() == 0);
@@ -321,18 +322,20 @@ pub fn elessar_selftest() {
     say("hover", hover);
     // Settings' own press with a disk that takes nothing: the choice is in use and the person is told.
     let head = crate::video::dialog::headless(true);
+    let others_up = crate::video::dialog::aside(None);
     let said0 = crate::video::notifypane::said();
     crate::video::notifypane::FAIL_NEXT.store(true, core::sync::atomic::Ordering::Release);
     crate::video::notifypane::choose("notify.elsave.allow", V::Bool(false));
     crate::video::notifypane::service();
     let unsaved = until(2_000, &mut || crate::video::notifypane::said() == said0 + 1 && crate::video::dialog::pending(b"Choice not saved"))
         && post(b"elsave") && until(2_000, &mut || pb::queued() == 0 && !has(b"elsave"));
-    crate::video::dialog::drop_pending(b"Choice not saved");
+    let _ = crate::video::dialog::aside(Some(others_up));
     crate::video::dialog::headless(head);
     say("unsaved", unsaved);
     let legs = locked && nopress && rules && hover && unsaved;
 
     pb::journal_restore(live);
+    pb::strays(false);
     if mine {
         wmcap::end("fixture");
     } else {
@@ -371,6 +374,7 @@ pub fn login_selftest() {
     let running = || crate::video::desktopbuild::built() && wmcap::session_open() && wmcap::ready() && wmcap::life().0;
     let post = |t: &[u8]| pb::post_full(b"ellogin", t, b"the first session's", b"", pb::ACT_NONE, b"");
     let mine = || pb::journal().v.iter().filter(|p| p.app() == b"ellogin").count();
+    pb::strays(true);
     login::reopen_after_logout();
     let first = login::sign_in(NAME, PW);
     let start = first && until(90_000, &mut || running());
@@ -382,6 +386,7 @@ pub fn login_selftest() {
     let second = login::sign_in(NAME, PW);
     let again = second && until(90_000, &mut || running()) && wmcap::life().1 == 1;
     let kept = until(3_000, &mut || mine() != 0 || layers::open_rows() != 0);
+    pb::strays(false);
     let w = |b: bool| if b { "ok" } else { "fail" };
     let pass = first && start && cards && late && out && second && again && !kept;
     serial_println!(

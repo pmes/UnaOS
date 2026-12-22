@@ -241,7 +241,25 @@ pub fn drain() -> Vec<Note> {
     if HELD.load(Ordering::Acquire) != 0 {
         return Vec::new(); // a fixture's posts: its own to read
     }
+    #[cfg(feature = "witness")]
+    if let Some(aside) = STRAYS.lock().as_mut() {
+        let (own, stray) = take_queue().into_iter().partition(|n| n.app().starts_with(b"el"));
+        let mut stray: Vec<Note> = stray;
+        aside.append(&mut stray);
+        return own;
+    }
     take_queue()
+}
+
+/// While `tests elessar` runs, what the machine itself posts ("Network connected") waits here: the legs count cards and tones.
+#[cfg(feature = "witness")]
+static STRAYS: crate::sync::Mutex<Option<Vec<Note>>> = crate::sync::Mutex::new(None);
+#[cfg(feature = "witness")]
+pub fn strays(hold: bool) {
+    let was = core::mem::replace(&mut *STRAYS.lock(), hold.then(Vec::new));
+    was.into_iter().flatten().for_each(|n| {
+        let _ = enqueue(n);
+    });
 }
 
 fn take_queue() -> Vec<Note> {
