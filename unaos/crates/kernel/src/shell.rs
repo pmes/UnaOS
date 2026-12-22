@@ -5452,12 +5452,12 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
         },
         "owner" => match args.len() {
             // SR10299 (LEDGER): a file whose owner record is lost is closed to ordinary accounts; this is the way back.
-            #[cfg(target_arch = "aarch64")]
+            #[cfg(feature = "aarch64_el0")]
             1 | 2 => match vfs_read_target("owner", args[0]) {
                 Ok((_, path)) => console.println(&crate::arch::syscall::owner_verb(&path, args.get(1).copied())),
                 Err(msg) => console.println(&msg),
             },
-            #[cfg(not(target_arch = "aarch64"))]
+            #[cfg(not(feature = "aarch64_el0"))]
             1 | 2 => console.println("owner: not needed on this machine: the volume keeps each file's owner with the file"),
             _ => console.println("usage: owner <file> | owner <file> <user> | owner <file> none"),
         },

@@ -1230,7 +1230,7 @@ fn fat_err(e: crate::fs::fat::FatError) -> VfsError {
 }
 
 /// SR10299: the owner row of a FAT file could not be read or written: the errno the row store answered.
-#[cfg(target_arch = "aarch64")]
+#[cfg(feature = "aarch64_el0")]
 fn row_err(rc: i64) -> VfsError {
     if rc == una_abi::EAGAIN { VfsError::Backend(BUSY) } else { VfsError::Backend("owner-row") }
 }
@@ -1517,7 +1517,7 @@ impl VfsBackend for FatBackend {
         if size == 0 {
             // In place (SR10299): the name, the owned mark and the slot its owner row is keyed by all stay. The row stops
             // naming the old first cluster BEFORE the file does; refused, nothing changed.
-            #[cfg(target_arch = "aarch64")]
+            #[cfg(feature = "aarch64_el0")]
             if self.source == crate::fs::fat::BlockSource::Default {
                 crate::arch::syscall::owned_emptied(&fs, dir_lba, dir_off).map_err(row_err)?;
             }
@@ -1585,7 +1585,7 @@ impl VfsBackend for FatBackend {
             }
         };
         // SR10299: whoever moves a slot moves its owner row with it, or refuses.
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(feature = "aarch64_el0")]
         if self.source == crate::fs::fat::BlockSource::Default {
             let (de, lba, off) = fs.locate_in_dir(sparent, &sleaf).map_err(fat_err)?;
             if !de.is_dir {
