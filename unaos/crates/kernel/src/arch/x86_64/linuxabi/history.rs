@@ -16,6 +16,7 @@
 use crate::fs::vfs::{asker, AttrValue, KERNEL_PRINCIPAL as K};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 // argv[1] = the leg's letter and the byte it writes, argv[2] = the file, argv[3] = the rename's target. Exit 0 = every call
 // answered as it should. Position independent: it runs as a static PIE with its headers in the one R+X segment.
@@ -149,6 +150,19 @@ unsafe extern "C" {
     static linuxhist_end: u8;
 }
 
+/// The deepest this road's rename(2) has taken a program's kernel stack, and that stack's size: rename over a file with
+/// versions is its deepest file call (it overflowed 16 KiB, run at 07ca59294). A witness build paints the stacks; 0 without.
+static RENAME_HIGH: AtomicUsize = AtomicUsize::new(0);
+static RENAME_SIZE: AtomicUsize = AtomicUsize::new(0);
+
+pub fn note_stack() {
+    #[cfg(feature = "witness")]
+    if let Some((_, high, size)) = crate::arch::sched::current_stack_high() {
+        RENAME_HIGH.fetch_max(high, Ordering::AcqRel);
+        RENAME_SIZE.store(size, Ordering::Release);
+    }
+}
+
 /// The program as a static ELF: one R+X segment holding the headers and the code.
 fn image() -> Vec<u8> {
     // SAFETY: the two labels bound the bytes assembled above, in the kernel's read-only data.
@@ -239,6 +253,7 @@ pub fn selftest() {
     }
     let direct = mt.version_count(&plain);
     clean();
+    serial_println!("[linuxhist] rename(2) kernel stack high={} of {}", RENAME_HIGH.load(Ordering::Acquire), RENAME_SIZE.load(Ordering::Acquire));
     let pass = ok && seen && owner && before == 2 && n == [3, 4, 5, 6, 7] && none == 0 && direct == 8;
     let w = |b: bool| if b { "ok" } else { "FAIL" };
     serial_println!(

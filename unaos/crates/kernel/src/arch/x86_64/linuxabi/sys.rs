@@ -745,6 +745,8 @@ fn do_rename(p: &LinuxProc, from_va: u64, to_va: u64) -> i64 {
     let mt = crate::shell::vfs_mount_table();
     let file = |p: &str| matches!(stat_full(p), Ok((false, _)));
     let r = if file(&f) && file(&t) { mt.rename_over(&f, &t, KERNEL_PRINCIPAL, &who(), crate::fs::vfs::Keep::Program) } else { mt.rename(&f, &t, KERNEL_PRINCIPAL) };
+    #[cfg(feature = "unafs")]
+    super::history::note_stack();
     match r {
         Ok(()) => 0,
         Err(e) => save_errno(&e),

@@ -94,6 +94,11 @@ use crate::arch::{apic, percpu};
 /// `spawn_stack` verbatim, and it is the trade the Pi settled after dsktp boot 11.
 const TASK_STACK_SIZE: usize = 16 * 1024;
 
+/// The kernel stack of a ring-3 task (and of each of its threads): every syscall it makes runs here, the window verbs
+/// down to the compositor's paint included. Measured at 16 KiB: `bg-user` (STAT.ELF, a window created, raised, tiled and
+/// killed) kept 1024 B, exactly `stacks::FLOOR`, so one more frame or one deeper interrupt was the guard page.
+const USER_TASK_STACK_SIZE: usize = 32 * 1024;
+
 /// RENDSTACK — the GUARD SPAN below every x86 kernel stack, one 4 KiB page wide.
 ///
 /// It is a POISONED span, not an unmapped page, and that is a measurement rather than a
@@ -2724,7 +2729,7 @@ fn spawn_user_inner(
     let target_cpu = pick_cpu(target_cpu, !preemptible, name);
     assert!(target_cpu < MAX_CPUS, "spawn_user: target_cpu out of range");
     // RENDSTACK: guard span below the usable stack, same shape as `spawn_inner`'s.
-    let mut stack: Box<[u8]> = alloc::vec![0u8; TASK_STACK_SIZE + STACK_GUARD].into_boxed_slice();
+    let mut stack: Box<[u8]> = alloc::vec![0u8; USER_TASK_STACK_SIZE + STACK_GUARD].into_boxed_slice();
     paint_stack(&mut stack); super::stackguard::arm(stack.as_ptr() as u64, stack.len(), name); // SMALLFIX M6 (STACKGUARD): the guard page goes NOT-PRESENT after the paint. ⚠ SAME-LINE fold, line-neutral.
     let ctx_rsp = build_initial_frame(&mut stack[STACK_GUARD..], user_task_trampoline);
     let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); crate::prof::note_user_task(id, name);
@@ -2979,7 +2984,7 @@ pub fn spawn_user_thread(
     done.init(); // reserve the waiter list BEFORE the thread can run + post (alloc-free park)
 
     // RENDSTACK: guard span below the usable stack, same shape as `spawn_inner`'s.
-    let mut stack: Box<[u8]> = alloc::vec![0u8; TASK_STACK_SIZE + STACK_GUARD].into_boxed_slice();
+    let mut stack: Box<[u8]> = alloc::vec![0u8; USER_TASK_STACK_SIZE + STACK_GUARD].into_boxed_slice();
     paint_stack(&mut stack); super::stackguard::arm(stack.as_ptr() as u64, stack.len(), name); // SMALLFIX M6 (STACKGUARD): the guard page goes NOT-PRESENT after the paint. ⚠ SAME-LINE fold, line-neutral.
     let ctx_rsp = build_initial_frame(&mut stack[STACK_GUARD..], user_task_trampoline);
     let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); crate::prof::note_thread(id, name);
