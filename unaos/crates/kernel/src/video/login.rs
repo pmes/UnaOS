@@ -803,7 +803,7 @@ fn drop_submit() {
             break l >> 1;
         }
     };
-    let _ = WORK.lock().take();
+    *WORK.lock() = None; // dropped in its place: wiped
     let _ = DONE.lock().take();
     kb_released();
     BUSY.store(false, Ordering::Release);
@@ -1082,10 +1082,10 @@ fn clear_passwords(f: &mut Form) {
 /// form; a matching pair goes through `users::set_first_password` (refused unless the row is unset), then
 /// either logs the user in (a first login) or closes back onto the root desktop (root's boot prompt).
 fn submit_setpw() {
-    let (name, nlen, pw, plen, pw2, p2len, login_after, chg, old, olen) = {
-        let f = FORM.lock();
-        (f.name, f.name_len, f.pw, f.pw_len, f.pw2, f.pw2_len, f.setpw_login, f.chg, f.old, f.old_len)
-    };
+    let f = FORM.lock();
+    let (pw, pw2, old) = (Typed(f.pw), Typed(f.pw2), Typed(f.old));
+    let (name, nlen, plen, p2len, login_after, chg, olen) = (f.name, f.name_len, f.pw_len, f.pw2_len, f.setpw_login, f.chg, f.old_len);
+    drop(f);
     if chg == CHG_OWN && olen == 0 {
         let mut f = FORM.lock();
         f.message = "Type your current password";
@@ -1154,10 +1154,10 @@ fn apply_setpw(n: &[u8], login_after: bool, written: Result<(), &'static str>, s
 /// one goes through `users::installer_create_user` (the adduser path), then the session opens for THAT user
 /// (`users::login`, the call Log Out -> screen -> login makes) and the desktop ignites for them.
 fn submit_create() {
-    let (name, nlen, pw, plen, pw2, p2len) = {
-        let f = FORM.lock();
-        (f.name, f.name_len, f.pw, f.pw_len, f.pw2, f.pw2_len)
-    };
+    let f = FORM.lock();
+    let (pw, pw2) = (Typed(f.pw), Typed(f.pw2));
+    let (name, nlen, plen, p2len) = (f.name, f.name_len, f.pw_len, f.pw2_len);
+    drop(f);
     let n = &name[..nlen];
     let who = core::str::from_utf8(n).unwrap_or("?");
     if pw[..plen] != pw2[..p2len] {
@@ -1203,10 +1203,10 @@ fn submit() {
     if setpw_form() {
         return submit_setpw();
     }
-    let (name, nlen, pw, plen) = {
-        let f = FORM.lock();
-        (f.name, f.name_len, f.pw, f.pw_len)
-    };
+    let f = FORM.lock();
+    let pw = Typed(f.pw);
+    let (name, nlen, plen) = (f.name, f.name_len, f.pw_len);
+    drop(f);
     if !users::load_once() {
         FORM.lock().message = "Storage is not ready yet";
         return;
@@ -2462,17 +2462,72 @@ enum Outcome {
     Unlock { verified: bool }, VolUnlock { ok: bool, why: &'static str }, // KEYBOOT (B688)
 }
 
-#[derive(Clone, Copy)]
+/// A typed secret in this module's hands; wiped where it lies when it goes out of scope.
+struct Typed([u8; FIELD_MAX]);
+impl core::ops::Deref for Typed {
+    type Target = [u8; FIELD_MAX];
+    fn deref(&self) -> &[u8; FIELD_MAX] {
+        &self.0
+    }
+}
+impl Typed {
+    fn wipe(&mut self) {
+        for b in self.0.iter_mut() {
+            // SAFETY: a store into our own array; volatile, so that nothing the compiler sees unread is left unwritten.
+            unsafe { core::ptr::write_volatile(b, 0) };
+        }
+        core::sync::atomic::compiler_fence(Ordering::SeqCst);
+    }
+}
+impl Drop for Typed {
+    fn drop(&mut self) {
+        self.wipe();
+    }
+}
+
+/// Never moved with a secret in it (a move leaves the bytes behind): filled in its place ([`Work::fill`]), and the slot it
+/// waits in is wiped under its lock when the worker takes it ([`work_take`]) or the submit is dropped (`*WORK.lock() = None`).
 struct Work {
     n: u32, // its number ([`LIVE`]); 0 = computed inline, nobody waits for it elsewhere
     job: Job,
     name: [u8; FIELD_MAX],
     nlen: usize,
-    pw: [u8; FIELD_MAX],
+    pw: Typed,
     plen: usize,
     /// SETTINGSREKEY (B483): the change form's current password (empty for every other job).
-    old: [u8; FIELD_MAX],
+    old: Typed,
     olen: usize,
+}
+
+impl Work {
+    fn empty(job: Job) -> Work {
+        Work { n: 0, job, name: [0; FIELD_MAX], nlen: 0, pw: Typed([0; FIELD_MAX]), plen: 0, old: Typed([0; FIELD_MAX]), olen: 0 }
+    }
+    fn fill(&mut self, n: &[u8], p: &[u8], o: &[u8]) {
+        fn put(to: &mut [u8; FIELD_MAX], s: &[u8]) -> usize {
+            let k = s.len().min(FIELD_MAX);
+            to[..k].copy_from_slice(&s[..k]);
+            k
+        }
+        self.nlen = put(&mut self.name, n);
+        self.plen = put(&mut self.pw.0, p);
+        self.olen = put(&mut self.old.0, o);
+    }
+    fn wipe(&mut self) {
+        self.pw.wipe();
+        self.old.wipe();
+    }
+}
+
+/// The waiting submit, copied into `w`; its slot is wiped before the lock is let go. `false` = none waits.
+#[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", feature = "baremetal")))]
+fn work_take(w: &mut Work) -> bool {
+    let mut g = WORK.lock();
+    let Some(s) = g.as_ref() else { return false };
+    (w.n, w.job) = (s.n, s.job);
+    w.fill(&s.name[..s.nlen], &s.pw[..s.plen], &s.old[..s.olen]);
+    *g = None;
+    true
 }
 
 #[derive(Clone, Copy)]
@@ -2630,20 +2685,20 @@ fn dispatch_old(job: Job, n: &[u8], p: &[u8], o: &[u8]) {
     if submit_busy() {
         return; // one at a time: its worker may have begun a session
     }
-    let mut w = Work { n: 0, job, name: [0; FIELD_MAX], nlen: n.len().min(FIELD_MAX), pw: [0; FIELD_MAX], plen: p.len().min(FIELD_MAX), old: [0; FIELD_MAX], olen: o.len().min(FIELD_MAX) };
-    w.name[..w.nlen].copy_from_slice(&n[..w.nlen]);
-    w.pw[..w.plen].copy_from_slice(&p[..w.plen]);
-    w.old[..w.olen].copy_from_slice(&o[..w.olen]);
     let windowed = FORM.lock().windowed || kb_off_render(job); // KEYBOOT2 (B810): the unlock's KDF takes the worker windowed or headless, never the render/input task (LINE-NEUTRAL fold, code first; body at the tail)
     if windowed && kb_worker(job).is_some() && !BUSY.swap(true, Ordering::AcqRel) { // KEYBOOT3 (B856): `kb_worker` — x86 `worker_core()` for every job (unchanged); the Pi's unlock on a worker core (tail). LINE-NEUTRAL
         let _ = DONE.lock().take(); kb_woke_clear(); // a late outcome of a released submit is never applied to this one. KEYBOOT4 (B864): nor labelled by its late wake (LINE-NEUTRAL, body at the tail)
         BUSY_T0_MS.store(t0, Ordering::Relaxed);
-        w.n = NUMBER.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1);
+        let num = NUMBER.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1);
         OPENS.store(matches!(job, Job::User | Job::Create | Job::Root | Job::SetPw { login_after: true, .. }), Ordering::Release);
-        LIVE.store((w.n as u64) << 1, Ordering::Release);
-        *WORK.lock() = Some(w);
-        // SAFETY: a plain store into our own local; volatile so the scrub of the password copy is not elided.
-        unsafe { core::ptr::write_volatile(&mut w.pw, [0; FIELD_MAX]); core::ptr::write_volatile(&mut w.old, [0; FIELD_MAX]) };
+        LIVE.store((num as u64) << 1, Ordering::Release);
+        {
+            let mut g = WORK.lock();
+            *g = None;
+            let w = g.insert(Work::empty(job));
+            w.n = num;
+            w.fill(n, p, o);
+        }
         FORM.lock().message = "Working...";
         repaint();
         #[cfg(target_arch = "x86_64")]
@@ -2652,9 +2707,10 @@ fn dispatch_old(job: Job, n: &[u8], p: &[u8], o: &[u8]) {
         }
         kb_spawn_arm(job); return; // KEYBOOT3 (B856): the Pi's `login-submit` spawn (tail; a no-op on x86, which spawned above). LINE-NEUTRAL
     }
+    let mut w = Work::empty(job);
+    w.fill(n, p, o);
     let _ = crate::hidstall::scope_masked_take(); let _ = crate::hidstall::scope_masked_by(); let (out, kdf_ms, adduser_ms) = compute(&w); let (masked_ms, masked_by, on_cpu, pump_cpu) = submit_place(); // MASKCENSUS (B1028): the holder's window opens with the scope's. LOGINSTALL (B1008): the scope opened before the slow half, read after it (LINE-NEUTRAL fold, code first; body at the tail)
-    w.pw = [0; FIELD_MAX];
-    w.old = [0; FIELD_MAX];
+    w.wipe();
     let d = Done { n: 0, out, name: w.name, nlen: w.nlen, kdf_ms, adduser_ms, on_worker: false, blocked_ms: crate::arch::ms().saturating_sub(t0), masked_ms, on_cpu, pump_cpu, masked_by };
     say(&d, job_word(job));
     apply(&d);
@@ -2675,12 +2731,12 @@ fn worker_core() -> Option<usize> {
 /// `login-submit`: compute one submit and post its outcome. Exits when done (the task is freed).
 #[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", feature = "baremetal")))] // KEYBOOT3 (B856): widened in place — the Pi's unlock runs it too
 fn submit_worker(_: usize) {
-    let Some(mut w) = WORK.lock().take() else {
+    let mut w = Work::empty(Job::User);
+    if !work_take(&mut w) {
         return; // its submit was released, or another worker took this one's: BUSY is that submit's, and its answer is due
-    };
+    }
     let _ = crate::hidstall::scope_masked_take(); let _ = crate::hidstall::scope_masked_by(); let (out, kdf_ms, adduser_ms) = compute(&w); let (masked_ms, masked_by, on_cpu, pump_cpu) = submit_place(); // MASKCENSUS (B1028): the holder's window opens with the scope's. LOGINSTALL (B1008): as the inline arm (LINE-NEUTRAL fold, code first; body at the tail)
-    w.pw = [0; FIELD_MAX];
-    w.old = [0; FIELD_MAX];
+    w.wipe();
     let landed = {
         let mut g = DONE.lock();
         let yes = live(w.n);
@@ -2724,7 +2780,7 @@ pub fn submit_drain() { crate::video::lock::service(); civil_tick(); // CLOCKPAI
                 }
                 return;
             }
-            let _ = WORK.lock().take(); kb_released(); // KEYBOOT2 (B810): a parked unlock key no outcome will bind is dropped, wiped (LINE-NEUTRAL fold, code first)
+            *WORK.lock() = None; kb_released(); // KEYBOOT2 (B810): a parked unlock key no outcome will bind is dropped, wiped (LINE-NEUTRAL fold, code first)
             serial_println!("[login] submit on=worker NO OUTCOME after {} ms — the form is released (INPUTSTALL M5)", bound);
             BUSY.store(false, Ordering::Release);
             let mut f = FORM.lock();
@@ -3124,10 +3180,8 @@ pub fn settings_rekey_fixture() -> &'static str {
     let Some(ml) = users::whoami(&mut me) else { return if map { "no-session" } else { "FAIL" } };
     const OLD: &[u8] = b"\x7fsettingsrekey-wrong";
     const NEW: &[u8] = b"\x7fsettingsrekey-new";
-    let mut w = Work { n: 0, job: Job::SetPw { login_after: false, chg: CHG_OWN }, name: [0; FIELD_MAX], nlen: ml.min(FIELD_MAX), pw: [0; FIELD_MAX], plen: NEW.len(), old: [0; FIELD_MAX], olen: OLD.len() };
-    w.name[..w.nlen].copy_from_slice(&me[..w.nlen]);
-    w.pw[..NEW.len()].copy_from_slice(NEW);
-    w.old[..OLD.len()].copy_from_slice(OLD);
+    let mut w = Work::empty(Job::SetPw { login_after: false, chg: CHG_OWN });
+    w.fill(&me[..ml], NEW, OLD);
     let refused = matches!(compute(&w).0, Outcome::SetPw { written: Err("bad-old-password"), .. });
     let unwritten = !users::verify(&me[..ml], NEW);
     if map && refused && unwritten { "ok" } else { "FAIL" }
@@ -3671,6 +3725,7 @@ fn kb_compute(w: &Work, words: bool) -> (Outcome, u64, u64) {
         use crate::fs::unafs::MountError;
         use ::unafs::fs::FileSystemError;
         use ::unafs::KeySlotError;
+        let mine = || w.n == 0 || live(w.n); // the form gave up on it, or Log Out did: its key is not parked
         let r = if words {
             let mut buf = [0u8; KB_WORDS_MAX];
             let n = {
@@ -3679,14 +3734,14 @@ fn kb_compute(w: &Work, words: bool) -> (Outcome, u64, u64) {
                 k.wlen
             };
             let r = match core::str::from_utf8(&buf[..n]) {
-                Ok(s) => crate::fs::unafs::keyboot_unwrap(&::unafs::Unlock::Recovery(s)),
+                Ok(s) => crate::fs::unafs::keyboot_unwrap(&::unafs::Unlock::Recovery(s), &mine),
                 Err(_) => Err(MountError::Fs(FileSystemError::KeySlot(KeySlotError::BadRecovery))),
             };
             // SAFETY: our own stack buffer; volatile so the scrub of the words copy is not elided.
             unsafe { core::ptr::write_volatile(&mut buf, [0; KB_WORDS_MAX]) };
             r
         } else {
-            crate::fs::unafs::keyboot_unwrap(&::unafs::Unlock::Password(&w.pw[..w.plen]))
+            crate::fs::unafs::keyboot_unwrap(&::unafs::Unlock::Password(&w.pw[..w.plen]), &mine)
         };
         match r {
             Ok(()) => (true, ""),
