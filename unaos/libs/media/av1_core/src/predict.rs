@@ -231,7 +231,7 @@ impl<'a, 'f> Dec<'a, 'f> {
             left[OFF - 1] = corner;
         }
         let maxv = (1i32 << bd) - 1;
-        let mut pred = [0i32; 64 * 64];
+        let mut pred = core::mem::take(&mut self.block); // AVIF-SPEED (SR1703): every mode writes the whole block, so nothing is cleared
         let is_directional = (V_PRED..=D67_PRED).contains(&mode);
         if plane == 0 && self.use_filter_intra {
             // §7.11.2.3 recursive intra prediction
@@ -445,6 +445,7 @@ impl<'a, 'f> Dec<'a, 'f> {
                 p.set(x + j, y + i, pred[i * 64 + j] as u16);
             }
         }
+        self.block = pred;
     }
 
     /// §7.11.4

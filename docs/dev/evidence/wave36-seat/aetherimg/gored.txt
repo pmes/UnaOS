@@ -12,3 +12,9 @@ G11 a cut after a mirror taken from the wrong side: RED rc=101 heif::tests::thum
 G12 the profile not applied: RED rc=101 heificc_a_tagged_png, heificc_the_small_picture_is_converted | 'assertion failed: got.rgba == want && want != plain.rgba' | reverted, sha256 d6c552896347 unchanged
 G13 the profile lost on the way to the small picture: RED rc=101 heificc_the_small_picture_is_converted | 'it shows' | reverted, sha256 ce507c6278ef unchanged
 G14 a profile only the tiles name not found: RED rc=101 heificc_the_small_picture_is_converted | 'assertion failed: small_of(&build::still(1, &tiles)) ==' | reverted, sha256 e5f99a0c4b5c unchanged
+G15 a block's last row of coefficients left out: RED rc=101 avifspeed_pictures_as_before | 'assertion `left == right` failed: grain\n  left: (8, 11579946585405353998)' | reverted, sha256 4e38f7c2a709 unchanged
+G16 the frame's edge not looked at: RED rc=101 cdef::tests::avifspeed_the_filter_as_written | 'assertion `left == right` failed: 12 bits, plane 0, block 6 4, sample 6 1, strengths 144 64\n  left: 2839' | reverted, sha256 548a6af7a6ca unchanged
+G17 taps of no strength that bound nothing: RED rc=101 avifspeed_pictures_as_before | 'assertion `left == right` failed: grain\n  left: (8, 5404617609076095471)' | reverted, sha256 35d56fcd1612 unchanged
+G18 restoration given one picture for both: RED rc=101 avifspeed_pictures_as_before | 'assertion `left == right` failed: superres\n  left: (3, 13324593628826052466)' | reverted, sha256 0238c70b73d1 unchanged
+G19 a picture cut in its own memory by the wrong width: RED rc=101 avifspeed_a_still_is_the_streams_first_picture | 'still12' | reverted, sha256 0238c70b73d1 unchanged
+G20 what is left of the last block read as this one's: RED rc=101 avifspeed_pictures_as_before, transform::tests::avifspeed_empty_rows_left_out | '0 0 1' | reverted, sha256 4e38f7c2a709 unchanged
