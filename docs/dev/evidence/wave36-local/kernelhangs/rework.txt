@@ -1,0 +1,51 @@
+Lanes after the review of d6d5d0868. x86 QEMU, native root, each a whole 900 s run (./arroyo test 900). All rc=1.
+base0 and base1 = bcf028b5c, the tree this branch starts from. r2red = 88697e0c9 with the f5bff98af fixture change and the four
+removals below. r2green = f5bff98af, the last commit that changes a source; the commit with this file changes docs only.
+
+== r2green
+:: LNXZEROPAGE: busy=25 exit=0 said=true | broken=1 ended=1 syscalls=0 at_page=true -> PASS ::
+:: MAPHOME: refused munmap=-5 madvise=-5 kept=3 | end_busy=true kept=3 | busy=25 munmap=0 left=0 saved=true -> PASS ::
+:: MASKLOCK: holds=8 two_lock=3185 stuck=0 switched_out=0 if_in_hold=0 -> PASS ::
+:: WRITEHEAL: busy write=busy closed=1 read=saved later_write=ok | error write=refused closed=1 read=saved latched=1 remount_write=ok told=ro+works -> PASS ::
+:: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=93 lost_max=6 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=30 contended=blocked nametie=true fence=true fence_attempts=2 xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true stagechoice=true dirrace=ok lostpub=ok stalewriters=ok,ok,ok claimfault=ok alias=same movewin=one,withdrawn,dup,withdrawn,withdrawn,dst resolve=one,nofree rorder=ok rskip=ok rcross=left fields=same rowmismatch=left rdir=one barrier=issue-order-only order=issue-order-only src=global -> PASS ::
+
+== r2red
+:: LNXZEROPAGE: busy=25 exit=0 said=true | broken=1 ended=1 syscalls=0 at_page=true -> PASS ::
+:: MAPHOME: refused munmap=0 madvise=0 kept=0 | end_busy=false kept=0 | busy=0 munmap=0 left=0 saved=false -> FAIL ::
+:: MASKLOCK: holds=8 two_lock=5796 stuck=8 switched_out=8 if_in_hold=8 -> FAIL ::
+:: WRITEHEAL: busy write=busy closed=1 read=FAIL later_write=ok | error write=refused closed=1 read=FAIL latched=0 remount_write=ok told=ro+works -> FAIL ::
+:: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=94 lost_max=7 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=30 contended=blocked nametie=true fence=true fence_attempts=2 xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true stagechoice=true dirrace=ok lostpub=ok stalewriters=ok,ok,ok claimfault=ok alias=same movewin=one,withdrawn,dup,withdrawn,withdrawn,dst resolve=one,nofree rorder=ok rskip=ok rcross=left fields=same rowmismatch=left rdir=one barrier=issue-order-only order=issue-order-only src=global -> PASS ::
+
+Removals in r2red: MaskedMutex does not mask while its fixture runs; munmap and madvise ignore a refused write-back; a
+closed volume does not put its last saved inode table back. LNXZEROPAGE has no removal here (its red is in lanes.txt).
+An earlier red run was stopped by hand: `:: MAPHOME: open=Denied -> FAIL ::`, a fault of the fixture (f5bff98af).
+
+Not shown by a kernel fixture: F1 and F8 have host tests (host.txt). F4, F5, F6, F7, F12, F13 were type-checked only.
+
+== FAIL names, base0 (73)
+:: zeolite: DNS, APPMENU2, APPQUIT, BEZEL, BOOTLIST, BRIGHTKEYS, BRIGHTSTEP, CLICK-BAND, CONSOLEPICK, DESKTOPCRAFT, DOCK, DOCKGONE, DOCKPIN, DOCKPINS, DOCKRUN, DONGLEBOOT, FILESEARCH, FIRSTUSER, FIXTURERETAIN, GATESTEAL, GLASSFIX2, HELPVERB, I8042, INPUTSTALL, INSTALL, LINUXABI-KAT2, LINUXABI-KAT3, LINUXABI-KAT4, MENUBATT, NOTELEMETRY, PANICSCREEN, POWER-UI, PREFSBUSY, PULSEQUIT, PUMPWEDGE, QUARRYDOOR, ROOTDISK, SCROLLVIEW, SELFBUILD1, SELFBUILD2, SELFBUILD3, SELFBUILD4, SETTINGS, SETTINGS-USERS, SETTINGSMAP, SHIMMERIDLE, SHOTMENU, SHOTREGION, STACKS, STARFIELD, STARTSCENE, TEXTSCALE, TOASTCAP, TSTE, UNINSTALL, UPDATEUI, VEILCOST, VERDICTS, VOLUMES, WINRESIZE, WINSNAP, X86BIND, [vugres] selftest pos=true, [wc-d] verify win=1, [wc-d] verify win=2, [wc-d] verify win=3, [wc-d] verify win=4, [wc-d] verify win=5, [wc-d] verify win=6, [wc-d] verify win=7, [wc-d] verify win=9, [wm-act] direct partition=true, [wm-act] dragmouse press_level=true
+
+== FAIL names, r2green (69)
+:: zeolite: DNS, APPMENU2, APPQUIT, BEZEL, BOOTLIST, BRIGHTKEYS, BRIGHTSTEP, CONSOLEPICK, DESKTOPCRAFT, DOCK, DOCKGONE, DOCKPIN, DOCKPINS, DOCKRUN, DONGLEBOOT, FILESEARCH, FIRSTUSER, FIXTURERETAIN, GATESTEAL, HELPVERB, I8042, INPUTSTALL, INSTALL, LINUXABI-KAT2, LINUXABI-KAT3, LINUXABI-KAT4, MENUBATT, NLE, NLEPLAN, PANICSCREEN, POWER-UI, PULSEQUIT, PUMPWEDGE, ROOTDISK, SCROLLVIEW, SELFBUILD1, SELFBUILD2, SELFBUILD3, SELFBUILD4, SETTINGS, SETTINGS-USERS, SETTINGSMAP, SHIMMERIDLE, SHOTMENU, STACKS, STARFIELD, STARTSCENE, TEXTSCALE, TOASTCAP, TSTE, UNINSTALL, UPDATEUI, VEILCOST, VERDICTS, VOLUMES, X86BIND, ZOOM, [nle] fixture drag, [nle] fixture export, [nle] fixture keys, [vugres] selftest pos=true, [wc-d] verify win=1, [wc-d] verify win=2, [wc-d] verify win=3, [wc-d] verify win=4, [wc-d] verify win=5, [wc-d] verify win=6, [wc-d] verify win=7, [wc-d] verify win=8
+
+in r2green, not in base0: NLE, NLEPLAN, ZOOM, [nle] fixture drag, [nle] fixture export, [nle] fixture keys, [wc-d] verify win=8
+in base0, not in r2green: CLICK-BAND, GLASSFIX2, NOTELEMETRY, PREFSBUSY, QUARRYDOOR, SHOTREGION, WINRESIZE, WINSNAP, [wc-d] verify win=9, [wm-act] direct partition=true, [wm-act] dragmouse press_level=true
+in r2red, not in base0: MAPHOME, MASKLOCK, NLE, NLEPLAN, OVERLAYS, UNDOMOVE, WRITEHEAL, [nle] fixture drag, [nle] fixture export, [wc-d] verify win=8
+
+== FAIL names, base1 (67)
+A11YTREE, APPMENU2, APPQUIT, ATTRSURF, BEZEL, BLKBUSY-FX, BOOTLIST, BRIGHTKEYS, BRIGHTSTEP, CONSOLEPICK, DESKTOPCRAFT, DOCK, DOCKGONE, DOCKPIN, DOCKPINS, DOCKRUN, DONGLEBOOT, FATREPLACE, FIRSTUSER, FIXTURERETAIN, GATESTEAL, HELPVERB, I8042, INPUTSTALL, LINUXABI-KAT2, LINUXABI-KAT3, LINUXABI-KAT4, MENUBATT, NLE, PANICSCREEN, POWER-UI, PREFSBUSY, PULSEQUIT, PUMPWEDGE, ROOTDISK, SELFBUILD1, SELFBUILD2, SELFBUILD3, SELFBUILD4, SETTINGS, SETTINGS-USERS, SETTINGSMAP, SHIMMERIDLE, STACKS, STARTSCENE, TEXTSCALE, TOASTCAP, TRASHWRITE, TSTE, U5, UNINSTALL, UPDATEUI, VEILCOST, VERDICTS, VOLUMES, X86BIND, [nle] fixture drag, [nle] fixture export, [nle] fixture keys, [vugres] selftest pos=true, [wc-d] verify win=1, [wc-d] verify win=2, [wc-d] verify win=3, [wc-d] verify win=4, [wc-d] verify win=5, [wc-d] verify win=6, [wc-d] verify win=8
+
+in r2green, in neither base lane: NLEPLAN, ZOOM
+
+What the names not in base0 are, by the logs:
+- NLE, [nle] fixture export/keys/drag: base0 did not run them (`:: NLE: reason=fixture-write (neither /home nor / took the
+  reels) -> SKIP ::`); base1 did, and has them red. export: `source 2 has no stream to seek`, a VP8 reel, no disk refusal
+  in the line. keys and drag: base1 `saved=refused(... NoSuchPath)`, r2green `saved=refused(... Backend("busy"))`: the save
+  runs on the render task, which never waits for the disk (QUEUE NLESAVEBUSY).
+- NLEPLAN shuttle=0: red in all five lanes of this branch, not red on the base. It follows whether NLE ran first: the
+  passes on record (base0 and three runs of exec-striaunitedk) all had NLE skipped; base1, where NLE ran, printed
+  `:: NLEPLAN: reason=busy (an EDL is open in the Player) -> SKIP ::`. That is a correlation; the cause was not traced
+  (QUEUE NLEPLANORDER).
+- ZOOM: `why=pixel`. Also red in g3red of lanes.txt. Not traced.
+- [wc-d] verify win=8: the same surface and count (160x8, bad_cache=174) is in an older lane of exec-quarryprincipal.
+FATREPLACE `lostpub=bad` (g2 of lanes.txt) did not come back in r2red or r2green, so it was not traced.
