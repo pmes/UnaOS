@@ -84,8 +84,8 @@ prefs.rs	selftest	unlink	2	LEFT witness-only: PREFS-FIXTURE writes and restores 
 prefs.rs	settingsfiles_selftest	unlink	1	LEFT witness-only: removes settings/sftest, the fixture's own domain file
 prefs.rs	unset_bus_legs	unlink	1	LEFT witness-only: restores the person's domain file as it was (saved bytes) or removes the one it created
 prefs.rs	unset_selftest	unlink	2	LEFT witness-only: restores the person's domain files from saved bytes; needs a fixture prefs store (owed)
-video/player.rs	fixture	put_file	2	LEFT GUARDED FILE (player.rs): needs the owner; PLAYER fixture writes its own WAV names
-video/player.rs	fixture	unlink	2	LEFT GUARDED FILE (player.rs): needs the owner
+video/player.rs	fixture	put_file	2	GUARDED FILE (player.rs), no check of its own; tests::call runs `tests player` / `tests nle` only when none of the names in tests.rs WRITES is in /home or /, and removes those names after. PLAYER: PLAYERFX.WAV; NLE (same fn name): the five NLEFX* reels and EDL
+video/player.rs	fixture	unlink	2	GUARDED FILE (player.rs), no check of its own; tests::call runs `tests player` / `tests nle` only when none of the names in tests.rs WRITES is in /home or /, and removes those names after. PLAYER: PLAYERFX.WAV, after a failed write and at the end
 flight_recorder.rs	reserve_log	delete_located	1	product code a fixture reaches: the boot recorder re-creating its own log file when it is too small
 tests.rs	kelfstage_selftest	unstage	1	KELFSTAGE: SKIPs when any A/B slot file exists (abimage::slot_taken), so it drops only its own stage
 tests.rs	updateui_selftest	unstage	1	UPDATEUI: SKIPs when a stage or a set-aside image exists, so it drops only its own stage
@@ -143,5 +143,6 @@ fs/fat/replace.rs	run	write_whole	2	FATREPLACE: FRPLTR.IDX, one of OWN_ROOT_NAME
 install/abimage.rs	put	truncate	1	product code ABIMAGE / KELFSTAGE drive: the A/B slot's own files, and both SKIP when any slot file is there
 install/abimage.rs	stage_core	truncate	1	as `put`
 video/quarry/ops.rs	op_rename	rename	1	product code the Quarry fixtures drive on names inside their own folders
-video/player.rs	size_leg	put_file	1	LEFT GUARDED FILE (player.rs), `tests nle`: writes <reel>.MP4 and <stem>.EDL (NLEFXE/NLEFXG; NLESZ*, NLEPX*) into /home or / with no check of its own: it writes over a file of that name
-video/player.rs	size_leg	unlink	1	LEFT GUARDED FILE (player.rs), `tests nle`: unlinks <stem>.MP4 (NLESZA) before it makes it, with no check of its own
+video/player.rs	size_leg	put_file	1	GUARDED FILE (player.rs), no check of its own; tests::call runs `tests player` / `tests nle` only when none of the names in tests.rs WRITES is in /home or /, and removes those names after. NLE: <reel>.MP4 and <stem>.EDL (NLEFXE/NLEFXG; NLESZ*, NLEPX*)
+video/player.rs	size_leg	unlink	1	GUARDED FILE (player.rs), no check of its own; tests::call runs `tests player` / `tests nle` only when none of the names in tests.rs WRITES is in /home or /, and removes those names after. NLE: NLESZA.MP4, before the refused export
+tests.rs	call	unlink	1	the wrapper itself: removes only WRITES names that were checked absent just before the fixture ran

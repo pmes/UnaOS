@@ -62,13 +62,66 @@ static FAILED: crate::sync::Mutex<[Option<&'static str>; 16]> = crate::sync::Mut
 /// How many fixtures are parked behind the verb.
 pub fn deferred_count() -> usize { DEFERRED.load(Ordering::Relaxed) }
 
+/// Fixtures that write files under fixed names with no check of their own: `video/player.rs` is a guarded file, so the
+/// check is here (FIXTURESAFE, LEDGER SR10275). One row: the registered name, the word its verdict line starts with, and
+/// EVERY file name it writes or unlinks. They work in `/home`, else in `/` ([`WRITES_IN`]).
+/// `scripts/fixture-unlink-gate.sh` compares this table with the names in player.rs: a name added there turns it red.
+const WRITES: [(&str, &str, &[&str]); 2] = [
+    ("player", "PLAYER", &["PLAYERFX.WAV"]),
+    ("nle", "NLE", &[
+        "NLEFXA.MP4", "NLEFXB.MP4", "NLEFXC.MP4", "NLEFXD.MP4", "NLEFXE.MP4", "NLEFXG.MP4",
+        "NLEFX.EDL", "NLEFX.MP4", "NLEFXR.MP4", "NLEFXK.MKV", "NLEKEY.EDL", "NLEDRG.EDL",
+        "NLESZ.EDL", "NLESZ.MP4", "NLESZF.EDL", "NLESZF.MP4", "NLESZS.EDL", "NLESZS.MP4", "NLESZA.EDL", "NLESZA.MP4",
+        "NLEPXL.EDL", "NLEPXL.MP4", "NLEPXF.EDL", "NLEPXF.MP4", "NLEPXS.EDL", "NLEPXS.MP4",
+    ]),
+];
+/// The two folders those fixtures try, in their order.
+const WRITES_IN: [&str; 2] = ["/home", ""];
+
+/// Run one fixture: the one call of every road (`tests <name>`, `tests all`, the boot list, `tests-at-boot`, the held
+/// root fixtures). A fixture in [`WRITES`] runs only when none of its names is there in either folder (a taken name, or a
+/// check that failed, SKIPs with the name and nothing is touched); then every one of those names it left is removed. A
+/// folder on no mounted volume cannot hold a name before the run, and nothing is removed from it after.
+fn call(name: &'static str, f: fn()) {
+    let Some((_, word, leaves)) = WRITES.iter().find(|r| r.0 == name) else { return f() };
+    use crate::fs::vfs::{VfsError, KERNEL_PRINCIPAL};
+    let t = crate::shell::vfs_mount_table();
+    let mut free: alloc::vec::Vec<alloc::string::String> = alloc::vec::Vec::new();
+    for dir in WRITES_IN {
+        for leaf in leaves.iter() {
+            let p = format!("{}/{}", dir, leaf);
+            if matches!(t.stat(&p), Err(VfsError::NoSuchVolume)) {
+                continue;
+            }
+            if crate::fs::fixture::taken(&t, &p) {
+                serial_println!(":: {}: -> SKIP reason=name-exists name={} {} ::", word, p, crate::fs::fixture::LEFTOVER);
+                return;
+            }
+            free.push(p);
+        }
+    }
+    f();
+    let t = crate::shell::vfs_mount_table();
+    let (mut gone, mut left) = (0usize, 0usize);
+    for p in &free {
+        match t.unlink(p, KERNEL_PRINCIPAL) {
+            Ok(_) => gone += 1,
+            Err(_) if !crate::fs::fixture::taken(&t, p) => {}
+            Err(e) => {
+                left += 1;
+                serial_println!("[tests] {} left {}: {:?}", name, p, e);
+            }
+        }
+    }
+    serial_println!("[tests] {} its own files: removed={} left={}", name, gone, left);
+}
+
 /// Register a fixture. Deferred by default; run at once under `tests-at-boot`.
 pub fn register(name: &'static str, f: fn()) {
     #[cfg(feature = "tests-at-boot")]
     {
         AT_BOOT.fetch_add(1, Ordering::Relaxed);
-        f();
-        let _ = name;
+        call(name, f);
     }
     #[cfg(not(feature = "tests-at-boot"))]
     {
@@ -127,7 +180,7 @@ pub fn run(name: Option<&str>) -> usize {
         if let Some(want) = name { if want != n { continue; } }
         serial_println!(":: TESTS: run {} ::", n);
         *CUR.lock() = n;
-        crate::serial_line::tail_arm(); let vb = verdicts(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _fx = crate::allocator::census::fx_enter(n); /* FIXTURERETAIN (B1017): the fixture's >= 64 KiB blocks are `fx:<n>` in the census (LINE-NEUTRAL) */ f(); skip_note(n, vb); verdict_note(n); #[cfg(all(feature = "witness", target_arch = "x86_64"))] { fixture_stack_note(n); } // QUIETBOOT3 (B352): the fixture's own wire tail, for the glass.
+        crate::serial_line::tail_arm(); let vb = verdicts(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _fx = crate::allocator::census::fx_enter(n); /* FIXTURERETAIN (B1017): the fixture's >= 64 KiB blocks are `fx:<n>` in the census (LINE-NEUTRAL) */ call(n, f); skip_note(n, vb); verdict_note(n); #[cfg(all(feature = "witness", target_arch = "x86_64"))] { fixture_stack_note(n); } // QUIETBOOT3 (B352): the fixture's own wire tail, for the glass.
         if RUN_GEN.load(Ordering::Acquire) == my_gen { *CUR.lock() = ""; } // BOOTLIST (B817): a superseded run leaves CUR to the run that replaced it (LINE-NEUTRAL)
         ran += 1;
     }
@@ -8828,9 +8881,9 @@ pub fn root_release(verdict: &str) {
         let mut names = alloc::string::String::new();
         for (n, _) in held.iter() { if !names.is_empty() { names.push(','); } names.push_str(n); }
         serial_println!("[tests] release n={} verdict={} at={}ms held={} :: ROOTHOLD: the root pass has its verdict; the fixtures that read the root run now ::", held.len(), verdict, crate::arch::ms(), names);
-        for (_, f) in held {
+        for (n, f) in held {
             AT_BOOT.fetch_add(1, Ordering::Relaxed);
-            f();
+            call(n, f);
         }
     }
     #[cfg(not(target_arch = "x86_64"))]

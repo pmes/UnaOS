@@ -30,12 +30,18 @@
 # statement counts as the helper's folder. The census (docs/dev/evidence/wave36-local/fixturesafe/CENSUS.md)
 # is the hand reading behind the rows.
 #
+# THE GUARDED FILE. `tests player` and `tests nle` write fixed names from video/player.rs, which is not edited here; the
+# check that none of them is a person's is `tests::call` over the table WRITES in tests.rs. This gate compares the two:
+# every upper-case file name and every NLE*/PLAYERFX stem in player.rs's strings must be in the table (or be one of its
+# read-only inputs), and every table name must still be in player.rs. Not seen: a listed stem given a new extension, or a
+# name built from pieces.
+#
 # THE CONTROLS. A scan that matched nothing would read as a clean tree. Controls run over an in-memory synthetic
 # file before any verdict, through the same functions the tree goes through: ten MUST fire (a bare unlink, a
 # `delete_tree`, `trash::empty()` two same-file calls below a fixture, a sink in a fn with `;` in its signature's array
 # types, each of rename / truncate / write_whole, and a fn known only by `register`, `register_root` and
 # `defer_polled`), five MUST NOT (the sink in a comment, in a string, through `fx.`, a Vec's `truncate(n)`, in a fn no fixture reaches), and
-# four drive the count path (a right row, a second call, a gone call, no row). A control that
+# four drive the count path (a right row, a second call, a gone call, no row), and four the name table. A control that
 # misbehaves exits 2: a gate that gave no verdict is not a pass.
 #
 # Exit: 0 clean, 1 finding(s), 2 no verdict (a control failed or the tree was not found).
@@ -56,7 +62,8 @@ SINK_RE = re.compile('|'.join(SINKS))
 HELPER = re.compile(r'\bfx\b|\bFx\b|\bfx_prefix\b|\bfixture_file\b|\bfixture_drop\b|\bfx\.|\bfxt\b|\bfxd\b')
 NAME_FIX = re.compile(r'(selftest$|_witness$|witness_once$|fixture)')
 
-def strip(src):
+def strip(src, strings=False):
+    """Comments and string literals blanked, newlines kept; `strings=True` keeps the literals."""
     out, i, n = [], 0, len(src)
     while i < n:
         c = src[i]
@@ -73,12 +80,12 @@ def strip(src):
         elif c == 'r' and re.match(r'r#*"', src[i:i+8]) and (i == 0 or not (src[i-1].isalnum() or src[i-1] == '_')):
             m = re.match(r'r(#*)"', src[i:]); h = m.group(1); end = src.find('"' + h, i + len(m.group(0)))
             end = n if end < 0 else end + 1 + len(h)
-            out.append('""' + re.sub(r'[^\n]', ' ', src[i+2:end])); i = end
+            out.append(src[i:end] if strings else '""' + re.sub(r'[^\n]', ' ', src[i+2:end])); i = end
         elif c == '"':
             j = i + 1
             while j < n and src[j] != '"':
                 j += 2 if src[j] == '\\' else 1
-            out.append('"' + re.sub(r'[^\n]', ' ', src[i+1:j]) + '"'); i = j + 1
+            out.append(src[i:j+1] if strings else '"' + re.sub(r'[^\n]', ' ', src[i+1:j]) + '"'); i = j + 1
         elif c == "'":
             m = re.match(r"'(\\.[^']*|[^'\\])'", src[i:])
             if m: out.append("' '" + ' ' * (len(m.group(0)) - 3)); i += len(m.group(0))
@@ -186,6 +193,23 @@ def judge(found, allow):
             out.append('%s:%d: fixture fn `%s` calls `%s` %d time(s) (lines %s), %s:%d allows %d' % (k[0], lines[-1] if lines else 0, k[1], k[2], hits, ','.join(map(str, lines)) or '-', os.path.basename(allow_path), n, want))
     return out
 
+# tests.rs WRITES against the names in the guarded file those fixtures live in.
+READS = {'TEST.WAV', 'TEST.OGG', 'TEST.OPUS', 'TEST.AAC', 'TEST.MP4', 'TEST.WEBM'}  # inputs player.rs only opens
+FILE_RE = re.compile(r'(?<![A-Za-z0-9_])([A-Z][A-Z0-9]*\.(?:WAV|MP3|OGG|OPUS|AAC|MP4|MKV|WEBM|EDL|TXT|TMP|PNG))(?![A-Za-z0-9_])')
+STEM_RE = re.compile(r'(?<![A-Za-z0-9_])((?:NLE|PLAYERFX)[A-Z0-9]+|PLAYERFX)(?![A-Za-z0-9_])')
+def names_check(tests_src, player_src):
+    m = re.search(r'const WRITES:[^=]*=\s*\[(.*?)\n\];', strip(tests_src, True), re.S)
+    if not m: return ['tests.rs: the WRITES table was not found']
+    table = set(FILE_RE.findall(m.group(1)))
+    lits = ' '.join(re.findall(r'"((?:[^"\\]|\\.)*)"', strip(player_src, True)))
+    files = set(FILE_RE.findall(lits)) - READS
+    stems = set(STEM_RE.findall(lits)) | {f.split('.')[0] for f in files}
+    out = ['video/player.rs names `%s`, which tests.rs WRITES does not list' % f for f in sorted(files - table)]
+    have = {t.split('.')[0] for t in table}
+    out += ['video/player.rs names `%s`, and tests.rs WRITES lists no file of that stem' % x for x in sorted(stems - have) if x not in {f.split('.')[0] for f in files - table}]
+    out += ['tests.rs WRITES lists `%s`, which video/player.rs does not name' % t for t in sorted(table) if t.split('.')[0] not in stems]
+    return out
+
 # ---- controls --------------------------------------------------------------------------------------------
 CTRL = '''
 fn bare_selftest() { let _ = mt.unlink("/A", K); }
@@ -227,7 +251,12 @@ counts = [('right', {('ctrl.rs', 'bare_selftest', 'unlink'): 1}, one, 0), ('a se
           ('a gone call', {('ctrl.rs', 'bare_selftest', 'unlink'): 1}, [], 1), ('no row', {}, one, 1)]
 for name, rows, calls, want in counts:
     if len(judge(calls, {k: [1, 0, v, []] for k, v in rows.items()})) != want: bad.append('COUNT CONTROL wrong: %s' % name)
-n_ctrl = len(want_fire) + len(must_not) + len(counts)
+T = 'const WRITES: [(&str, &[&str]); 1] = [\n    ("p", &["PLAYERFX.WAV", "NLEFXA.MP4"]),\n];'
+P = '// "NLEOLD.MP4"\nput("/home/PLAYERFX.WAV"); r("NLEFXA"); open("TEST.WAV");'
+names = [('a match', P, 0), ('a new file name', P + 'put("{}/OTHER.EDL");', 1), ('a new stem', P + 'leg("NLEFXZ");', 1), ('a name gone', P.replace('NLEFXA', 'x'), 1)]
+for name, src, want in names:
+    if len(names_check(T, src)) != want: bad.append('NAMES CONTROL wrong: %s' % name)
+n_ctrl = len(want_fire) + len(must_not) + len(counts) + len(names)
 if bad:
     for b in bad: print('fixture-unlink: CONTROL FAILED — ' + b)
     print('fixture-unlink: NO VERDICT (rc=2)')
@@ -257,6 +286,8 @@ try:
 except FileNotFoundError:
     print('fixture-unlink: allow-list %s missing — NO VERDICT (rc=2)' % allow_path); sys.exit(2)
 findings += judge(found, allow)
+if 'video/player.rs' in files or 'tests.rs' in files:
+    findings += names_check(files.get('tests.rs', ''), files.get('video/player.rs', ''))
 print('fixture-unlink: controls %d/%d; %d fixture sink calls, %d allow-listed, %d finding(s)' % (n_ctrl, n_ctrl, len(found), sum(v[1] for v in allow.values()), len(findings)))
 for f in findings:
     print('fixture-unlink: FINDING ' + f)
