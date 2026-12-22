@@ -104,3 +104,7 @@ wave36-seat/vugten/parts/09-tapered-handle.vug failures 0
   hd mass 5f3e492a9e1189c2 tess cc494c4f8220776b
 wave36-seat/vugten/parts/10-snap-clip.vug failures 0
   lid mass 61f2eb203ac410de tess ee66675c199c3f32
+wave36-seat/cadjoin/parts/block-top.vug failures 0
+  b mass 69683ee248adc75c tess 20f6d6cbce580277
+wave36-seat/cadjoin/parts/l-post.vug failures 0
+  b mass e4ec196d611754cd tess 26efa4ae7c889876

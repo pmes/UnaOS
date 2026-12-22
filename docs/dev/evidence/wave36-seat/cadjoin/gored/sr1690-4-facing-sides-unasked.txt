@@ -1,0 +1,7 @@
+unaos/libs/cad/brep_core/src/fillet/chain.rs
+- if crate::sweep::touch(&seg(x)?, &seg(y)?, tol)? {
++ if false && crate::sweep::touch(&seg(x)?, &seg(y)?, tol)? {
+
+red: what_bounds_it
+thread 'what_bounds_it' panicked at unaos/libs/cad/brep_core/tests/chain_mitre.rs:155:14:
+Ok(39)

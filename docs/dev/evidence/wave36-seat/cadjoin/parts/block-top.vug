@@ -1,0 +1,12 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point sp0 sketch=s x=0 y=0
+point sp1 sketch=s x=60 y=0
+point sp2 sketch=s x=60 y=40
+point sp3 sketch=s x=0 y=40
+line sl0 sketch=s a=sp0 b=sp1
+line sl1 sketch=s a=sp1 b=sp2
+line sl2 sketch=s a=sp2 b=sp3
+line sl3 sketch=s a=sp3 b=sp0
+extrude b sketch=s outer=sl0 dir=[0 0 1] length=20
+fillet r on=b edges=[[edge [extrude cap_end 0 0] [swept extrude sl0]] [edge [extrude cap_end 0 0] [swept extrude sl1]] [edge [extrude cap_end 0 0] [swept extrude sl2]] [edge [extrude cap_end 0 0] [swept extrude sl3]]] r=6

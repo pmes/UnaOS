@@ -1,0 +1,7 @@
+unaos/libs/cad/brep_core/src/fillet/chain.rs
+- nearest = nearest.min(dist_to(b, e, b.vertices[j.v as usize].p) / far);
++ let _ = far;
+
+red: what_bounds_it
+thread 'what_bounds_it' panicked at unaos/libs/cad/brep_core/tests/chain_mitre.rs:155:14:
+Ok(16)

@@ -1,0 +1,26 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point sp0 sketch=s x=0 y=0
+point sp1 sketch=s x=60 y=0
+point sp2 sketch=s x=60 y=40
+point sp3 sketch=s x=0 y=40
+line sl0 sketch=s a=sp0 b=sp1
+line sl1 sketch=s a=sp1 b=sp2
+line sl2 sketch=s a=sp2 b=sp3
+line sl3 sketch=s a=sp3 b=sp0
+extrude b sketch=s outer=sl0 dir=[0 0 1] length=10
+sketch t o=[0 0 10] z=[0 0 1] x=[1 0 0]
+point tp0 sketch=t x=15 y=8
+point tp1 sketch=t x=45 y=8
+point tp2 sketch=t x=45 y=18
+point tp3 sketch=t x=27 y=18
+point tp4 sketch=t x=27 y=32
+point tp5 sketch=t x=15 y=32
+line tl0 sketch=t a=tp0 b=tp1
+line tl1 sketch=t a=tp1 b=tp2
+line tl2 sketch=t a=tp2 b=tp3
+line tl3 sketch=t a=tp3 b=tp4
+line tl4 sketch=t a=tp4 b=tp5
+line tl5 sketch=t a=tp5 b=tp0
+extrude p sketch=t outer=tl0 dir=[0 0 1] length=18 as=join into=b
+fillet r on=p edges=[[edge [operand 0 [extrude cap_end 0 0]] [operand 1 [swept extrude tl0]]] [edge [operand 0 [extrude cap_end 0 0]] [operand 1 [swept extrude tl1]]] [edge [operand 0 [extrude cap_end 0 0]] [operand 1 [swept extrude tl2]]] [edge [operand 0 [extrude cap_end 0 0]] [operand 1 [swept extrude tl3]]] [edge [operand 0 [extrude cap_end 0 0]] [operand 1 [swept extrude tl4]]] [edge [operand 0 [extrude cap_end 0 0]] [operand 1 [swept extrude tl5]]]] r=4

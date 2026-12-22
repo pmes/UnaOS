@@ -1,0 +1,7 @@
+unaos/libs/cad/brep_core/src/fillet/chain.rs
+- !closed && k.arc.is_none() && (
++ false && !closed && k.arc.is_none() && (
+
+red: what_bounds_it
+thread 'what_bounds_it' panicked at unaos/libs/cad/brep_core/tests/chain_mitre.rs:200:57:
+called `Result::unwrap()` on an `Err` value: RadiusTooLarge { edge: Id(24), max: 3.0 }

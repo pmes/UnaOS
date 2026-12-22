@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/fillet/chain.rs
+- a * c > 0.0 && libm::fabs(a) >= 1.0 - tol.ang
++ a * c > 0.0
+
+red: walls_that_lean_are_refused
+thread 'walls_that_lean_are_refused' panicked at unaos/libs/cad/brep_core/tests/chain_mitre.rs:218:5:
+assertion failed: matches!(fillet(&b, &top, 1.0, T),
+    Err(Refusal::CornerNotBlended { reason: "partial", .. }))

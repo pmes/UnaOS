@@ -119,3 +119,18 @@ fn a_flange_on_a_mitred_leg() {
         trip("flange", &union(&leg, &turned(&[(bore, z), (32.0, z), (32.0, z + 8.0), (bore, z + 8.0)], 0.0, 0.0), T).unwrap());
     }
 }
+
+/// CHAIN-MITRE (SR1690): rounds that meet in a corner's halving plane, on an ellipse.
+#[test]
+fn rounds_that_meet_at_a_corner() {
+    let slab = |q: &[(f64, f64)], z0: f64, h: f64| extrude(&poly(q), &Frame::new(Vec3::Z * z0, Vec3::Z, Vec3::X).unwrap(), Vec3::Z, h, T).unwrap();
+    let l = [(20.0, 10.0), (40.0, 10.0), (40.0, 18.0), (28.0, 18.0), (28.0, 28.0), (20.0, 28.0)];
+    let b = union(&slab(&[(0.0, 0.0), (60.0, 0.0), (60.0, 40.0), (0.0, 40.0)], 0.0, 10.0), &slab(&l, 10.0, 10.0), T).unwrap();
+    let side = |z: f64, i: usize| edge_at(&b, Vec3::new((l[i].0 + l[(i + 1) % 6].0) / 2.0, (l[i].1 + l[(i + 1) % 6].1) / 2.0, z));
+    for (w, z, n) in [("foot", 10.0, 6), ("top", 20.0, 6), ("two sides", 10.0, 2)] {
+        let es: Vec<_> = (6 - n..6).map(|i| side(z, i)).collect();
+        let s = trip(w, &fillet(&b, &es, 2.0, T).unwrap());
+        assert_eq!(s.contains("ELLIPSE"), n == 6, "{w}");
+        trip(w, &chamfer(&b, &es, 2.0, 1.0, T).unwrap());
+    }
+}

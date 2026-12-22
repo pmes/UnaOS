@@ -137,17 +137,24 @@ fn what_bounds_it_and_what_is_refused() {
     assert!((max(fillet(&h, &es, 2.5, T)) - 2.0).abs() < 1e-9);
     let low = union(&prism(rect(0.0, 0.0, 60.0, 40.0), 0.0, 10.0), &prism(rect(20.0, 12.0, 35.0, 22.0), 10.0, 14.0), T).unwrap();
     assert!((max(fillet(&low, &foot(&low, 10.0), 4.5, T)) - 4.0).abs() < 1e-9);
-    // Three sides of four, and an L's inside corner, where two rounds would meet in a mitre: the corner says which it is.
+    // Old -> new (CHAIN-MITRE, SR1690): three sides of four, an L's inside corner, the top of the post and a square pocket's mouth were
+    // refused here, "partial"; they are built (tests/chain_mitre.rs has their volumes).
     let b = post(rect(20.0, 12.0, 35.0, 22.0));
     let partial = |r: Result<Brep, Refusal>| assert!(matches!(r, Err(Refusal::CornerNotBlended { reason: "partial", .. })), "{:?}", r.map(|b| b.faces.len()));
-    partial(fillet(&b, &foot(&b, 10.0)[..3], 1.0, T));
+    let built = |r: Result<Brep, Refusal>| validate(&r.unwrap(), T).unwrap();
+    built(fillet(&b, &foot(&b, 10.0)[..3], 1.0, T));
     let l = post(poly(&[(20.0, 10.0), (40.0, 10.0), (40.0, 18.0), (28.0, 18.0), (28.0, 28.0), (20.0, 28.0)]));
-    partial(fillet(&l, &foot(&l, 10.0), 1.0, T));
+    built(fillet(&l, &foot(&l, 10.0), 1.0, T));
     // The top of the same post is not a foot: its corners are the box's.
     let top: Vec<Id> = foot(&b, 20.0);
-    partial(fillet(&b, &top, 1.0, T));
+    built(fillet(&b, &top, 1.0, T));
     assert!(b.faces.iter().all(|f| matches!(f.surface, Surface::Plane { .. })));
     // Nor is the mouth of a square pocket, which the face goes round the outside of too, but whose walls go down.
     let p = difference(&prism(rect(0.0, 0.0, 60.0, 40.0), 0.0, 10.0), &prism(rect(20.0, 12.0, 35.0, 22.0), 5.0, 11.0), T).unwrap();
-    partial(fillet(&p, &foot(&p, 10.0), 1.0, T));
+    built(fillet(&p, &foot(&p, 10.0), 1.0, T));
+    // The top with one upright: a corner with three edges listed beside corners with two.
+    let upright = b.edges.iter().find(|e| (e.curve.point((e.t0 + e.t1) * 0.5) - Vec3::new(20.0, 12.0, 15.0)).magnitude() < 1e-9).unwrap().id;
+    let mut more = top;
+    more.push(upright);
+    partial(fillet(&b, &more, 1.0, T));
 }

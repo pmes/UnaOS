@@ -534,6 +534,12 @@ fn levels(
     Ok(((c, cmesh, cresult), Some((t, tmesh, tresult))))
 }
 
+/// CHAIN-MITRE (SR1690): whether both faces of `edge` are roundings.
+fn between_rounds(b: &brep_core::Brep, edge: brep_core::Id) -> bool {
+    let on = b.coedges.iter().filter(|c| b.edges[c.edge as usize].id == edge).map(|c| &b.faces[b.loops[c.loop_ as usize].face as usize]);
+    on.clone().count() == 2 && on.into_iter().all(|f| f.name.op == brep_core::OpKind::Fillet)
+}
+
 /// volmesh_core's refusal at the study: `MeshTooCoarse` names its sketch entity (or the body edge, by its durable word)
 /// as the document writes it; every other refusal by volmesh_core's own sentence.
 fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
@@ -564,6 +570,10 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
             s.id, s.line, word_of(s, *edge, "edge"),
             // CUT-SLOPE (SR1626): a sloped flat's edge across a round face (owed ELLIPSE-MESH, SR1632).
             match s.body.edges.iter().find(|e| e.id == *edge).map(|e| &e.curve) {
+                // CHAIN-MITRE (SR1690; owed SR1693): the same ellipse, between two rounds.
+                Some(brep_core::Curve::Ellipse { .. }) if between_rounds(&s.body, *edge) => {
+                    "; two rounded edges meet in a corner there: this part can be modelled and exported but not yet studied; to study it now, leave that rounding out"
+                }
                 Some(brep_core::Curve::Ellipse { .. }) => "; a flat slopes across a round face there (a rib up to a boss, a mitred end): this part can be modelled and exported but not yet studied",
                 // CONE-CYL (SR1665): owed with CONIC-MESH (SR1653).
                 Some(brep_core::Curve::ConeCyl(_)) => "; a round hole meets a cone there (a countersink into another hole, a hole across a taper): this part can be modelled and exported but not yet studied",
