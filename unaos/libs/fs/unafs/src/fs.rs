@@ -183,6 +183,10 @@ pub enum FileSystemError {
 /// as (inode id, version `seq`) pairs. Built only by [`RoomPermit::versions`]; carried into ONE call by
 /// [`UnaFS::with_room_permit`] or spent by [`UnaFS::drop_versions`]. No permit = no kept version is ever removed to
 /// make room: an unattended writer or a system store stops with `NoSpace`.
+///
+/// A PERMIT HAS NO VOLUME IDENTITY (review A3). The pairs are small numbers that repeat from volume to volume: a list
+/// built on one mount and spent on another removes whatever it happens to name there. Build and spend a permit on the
+/// SAME mount, and throw away every open list at a remount and after an `fsck` repair.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoomPermit {
     versions: Vec<(u64, u64)>,
@@ -3438,7 +3442,13 @@ impl<D: BlockDevice> UnaFS<D> {
     /// top-level mutating call `f` makes returns, whatever that call did (a call that needed no room spends it unused),
     /// and when `f` returns or unwinds (a guard). It is read only by the room-making of `write_data` (unsplit),
     /// `truncate_data`, `replace_data` and `replace_fresh`; never by `commit`, the migration, snapshots, `grow`,
-    /// `recover` or `fsck`. Inside another permit's closure: `Err(RoomPermitNested)`, `f` not run.
+    /// `recover` or `fsck`. Inside another permit's closure: `Err(RoomPermitNested)`, `f` not run. A verb that commits
+    /// outside the transaction guard (`restore_version`, the snapshot verbs) neither reads nor spends the permit.
+    ///
+    /// TWO COMMITS, not one (review): the removal lands first, the save after it. A power cut between the two leaves the
+    /// listed versions gone and the save not made, the file with its old contents, nothing half-removed and nothing
+    /// leaked. In a split op (`hold_fresh`) the driver may release its lock between the two, so another writer can take
+    /// the room and the save can then answer `NoSpace` with the versions already gone.
     pub fn with_room_permit<R>(&mut self, permit: RoomPermit, f: impl FnOnce(&mut Self) -> R) -> Result<R, FileSystemError> {
         if self.permit_scope {
             return Err(FileSystemError::RoomPermitNested);

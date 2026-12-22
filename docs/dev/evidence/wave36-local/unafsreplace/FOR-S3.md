@@ -162,6 +162,13 @@ Each path: read the answer as section 2 says; discard on a non-Settled standing 
 - The shell verbs `snap create` (shell.rs:7727-7737) and `snap drop` (shell.rs:7742-7750): `snap drop` reports every Err as a failure, which is false after a drain-commit failure (x7); read it by the snapshot_drop rule of section 2.
 - Every mount (`bind_in_hold` and the remount after a discard): read `standing()` after it.
 
+## 6b. A permit (UNAFSPERMIT, SR10262; review of 1272959a1)
+
+- A `RoomPermit` has no volume identity: its (inode, seq) pairs repeat from volume to volume. Build the list and spend it on the SAME mount. Drop every open list (an open "make room" dialog) at any remount, any discard of the instance (section 5) and any `fsck` repair, and build it again.
+- The removal and the save are TWO commits. A power cut between them: the listed versions are gone, the save is not made, the file holds its old contents. In the split driver the MOUNT is released between the two flips, so another writer can take the room: the save then answers NoSpace with the versions already gone. Say what was removed (`last_permitted`) in both cases.
+- Size a list for `replace_fresh` with `replace_fresh_room`, not with the data plus `ROOM_MARGIN_REPLACE_FRESH`.
+- `permit_frees` is an estimate, not a promise, on a volume with snapshots.
+
 ## 7. The reviewer's work list, in order
 
 1. The verb's or call's own answer is final (sections 2 and 4).
