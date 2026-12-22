@@ -476,7 +476,7 @@ pub fn plan_navigation(doc_url: &str, form: &NodeRef, submitter: Option<&NodeRef
         submitter.and_then(|s| attr(s, sub_attr)).or_else(|| attr(&form, form_attr))
     };
     let action = pick("action", "formaction").unwrap_or_default();
-    let method = pick("method", "formmethod").unwrap_or_default().trim().to_ascii_lowercase();
+    let method = method_of(&form, submitter); // AETHERFORMSSUBMITROAD (SR1278): the ONE method pick (tail block), also the dialog step's
     let enctype = pick("enctype", "formenctype").unwrap_or_default().trim().to_ascii_lowercase();
     if method == "dialog" {
         return None;
@@ -548,4 +548,12 @@ pub fn dirname_entry(tag: &str, ty: &str, dirname: Option<String>, field: &NodeR
     let chain: Vec<NodeRef> = std::iter::once(field.clone()).chain(field.ancestors()).collect();
     let rtl = chain.iter().rev().fold(false, |r, n| crate::layout::default_rtl(n, r));
     Some((d, if rtl { "rtl" } else { "ltr" }))
+}
+
+// ---- AETHERFORMSSUBMITROAD (LEDGER SR1278): the ONE submission method pick (named tail block) ----
+
+/// AETHERFORMSSUBMITROAD (SR1278): a submission's method keyword: the submitter's `formmethod` over the form's `method`,
+/// trimmed and lowercased (`plan_navigation`'s and the dialog step's, `js::forms::dialog_submit`).
+pub fn method_of(form: &NodeRef, submitter: Option<&NodeRef>) -> String {
+    submitter.and_then(|s| attr(s, "formmethod")).or_else(|| attr(form, "method")).unwrap_or_default().trim().to_ascii_lowercase()
 }

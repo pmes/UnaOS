@@ -45,7 +45,7 @@ pub fn handle_key(engine: &mut AetherEngine, key: &str) -> bool {
         let backward = mods.shift || key.ends_with("ISO_Left_Tab");
         return focus::tab(engine, backward).is_some();
     }
-    let Some(node) = engine.focused_node.clone() else { return false };
+    let Some(node) = engine.focused_node.clone() else { return false }; if let Some(used) = number_step_key(engine, &node, k) { return used; } // AETHERINPUTTYPINGFACTS (SR1279): a number field steps on ArrowUp / ArrowDown
     // A text field keeps its editing keys.
     if crate::forms::is_text_editable(&node) {
         return false;
@@ -53,10 +53,11 @@ pub fn handle_key(engine: &mut AetherEngine, key: &str) -> bool {
     let t = tag(&node);
     match k {
         Key::Return if matches!(t.as_str(), "a" | "area") && has_attr(&node, "href") => follow_link(engine, &node),
-        Key::Return | Key::Space if t == "summary" => click(engine, &node),
+        Key::Return | Key::Space if t == "summary" => k == Key::Space || click(engine, &node), // AETHERINPUTKEYPATH (SR1296): Space is armed for its keyup (lib.rs `key_down_seq`)
         Key::Up | Key::Left | Key::Down | Key::Right if radio_group(&node).is_some() => {
             radio_arrow(engine, &node, matches!(k, Key::Down | Key::Right))
         }
+        Key::Up | Key::Down | Key::Left | Key::Right | Key::Home | Key::End if t == "select" => select_key(engine, &node, k), // AETHERSELECTCONTROLSTATES (SR1280): a native select's arrow keys
         Key::Up | Key::Down | Key::Home | Key::End => listbox_key(engine, &node, k),
         _ => false,
     }
@@ -221,4 +222,39 @@ fn listbox_key(engine: &mut AetherEngine, node: &NodeRef, k: Key) -> bool {
         focus::focus(engine, Some(target), true);
     }
     true
+}
+
+// ---- AETHERINPUTTYPINGFACTS (LEDGER SR1279): the number field's ArrowUp / ArrowDown step (named tail block) ----
+
+/// AETHERINPUTTYPINGFACTS (SR1279): ArrowUp / ArrowDown in an editable `type=number` field step its value (the engine's
+/// `number_step`); None for any other key or control.
+fn number_step_key(engine: &mut AetherEngine, node: &NodeRef, k: Key) -> Option<bool> {
+    let number = matches!(k, Key::Up | Key::Down) && tag(node) == "input" && crate::forms::input_type(node) == "number" && crate::forms::is_text_editable(node);
+    number.then(|| engine.number_step(node, k == Key::Up))
+}
+
+// ---- AETHERSELECTCONTROLSTATES (LEDGER SR1280): a focused native select's arrow keys (named tail block) ----
+
+/// AETHERSELECTCONTROLSTATES (SR1280): Up / Left, Down / Right, Home, End on a focused single `<select>` pick the previous /
+/// next / first / last enabled option as Chromium's closed menulist does on Linux / Windows (js/html.rs `select_key_pick`:
+/// selectedness, `input` + `change`); the page relayouts and repaints as after a click. False (no script engine, a
+/// multiple or disabled select): the key is not used.
+fn select_key(engine: &mut AetherEngine, node: &NodeRef, k: Key) -> bool {
+    let dir = match k {
+        Key::Up | Key::Left => -1,
+        Key::Down | Key::Right => 1,
+        Key::Home => i32::MIN,
+        _ => i32::MAX,
+    };
+    let Some(js) = engine.js_engine.as_mut() else { return false };
+    let used = {
+        let _pg = js.scope();
+        crate::js::html::select_key_pick(&mut js.vm, node.id().0, dir)
+    };
+    if crate::js::take_mutated() {
+        engine.relayout();
+    }
+    engine.damage_rects.push((0, 0, engine.width, engine.height));
+    engine.needs_repaint = true;
+    used
 }

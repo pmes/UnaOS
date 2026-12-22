@@ -55,7 +55,7 @@ fn is_details_summary(n: &NodeRef) -> bool {
 
 /// An editing host (`contenteditable` other than "false").
 fn editing_host(n: &NodeRef) -> bool {
-    attr(n, "contenteditable").is_some_and(|v| !v.trim().eq_ignore_ascii_case("false"))
+    editing_host_of(n).is_some_and(|(h, _)| &h == n) // AETHERCONTENTEDITABLEBLOB (SR1271): HTML §6.8.1 — the element is the host of its editable content (an editable child, an invalid value and a `false` island are not hosts)
 }
 
 /// Focusable by default, without a `tabindex` (HTML §6.6.2's table, as Chromium applies it).
@@ -224,7 +224,7 @@ pub fn tab(engine: &mut AetherEngine, backward: bool) -> Option<NodeRef> {
     let doc = engine.document.as_ref()?.document_node();
     let r = Rendering::of(engine);
     let cur = position(engine);
-    let to = next(&doc, &r, cur.as_ref(), backward)?;
+    let to = next(&doc, &r, cur.as_ref(), backward)?; if tab_exits_document(engine, &doc, &r, &to, backward) { return Some(doc); } // AETHERINPUTKEYPATH (SR1296): a wrapping step leaves the document first
     focus(engine, Some(to.clone()), true);
     Some(to)
 }
@@ -234,38 +234,13 @@ pub fn tab(engine: &mut AetherEngine, backward: bool) -> Option<NodeRef> {
 /// the move came from the keyboard (`:focus-visible` matches and the focus ring paints).
 pub fn focus(engine: &mut AetherEngine, node: Option<NodeRef>, keyboard: bool) {
     crate::css::note_focus_modality(!keyboard);
-    if engine.focused_node != node {
-        if node.is_some() {
-            // A newly focused text control starts with a collapsed caret at 0 (as `AetherEngine::set_focus`).
-            engine.edit = crate::forms::edit::EditState::at(0);
-        }
-        engine.focused_node = node.clone();
-    }
+    engine.set_focus(node.clone()); // AETHERTEXTCHANGEFOCUSSYNC (SR1261): the ONE road: caret at 0, activeElement, the change commit and the focus events
     if node.is_some() {
         set_starting_point(node.clone());
     }
-    let new_id = node.as_ref().map(|n| n.id().0);
-    let (w, h, scroll) = (engine.width as f32, engine.height as f32, (engine.scroll_x, engine.scroll_y));
-    if let Some(js) = engine.js_engine.as_mut() {
-        let old = crate::js::page(|p| p.focused);
-        if old != new_id {
-            js.set_viewport(w, h, scroll);
-            if let Some(o) = old {
-                crate::js::page(|p| p.focused = None);
-                crate::js::events::fire_focus(&mut js.vm, o, "blur", new_id);
-                crate::js::events::fire_focus(&mut js.vm, o, "focusout", new_id);
-            }
-            crate::js::page(|p| p.focused = new_id);
-            if let Some(n) = new_id {
-                crate::js::events::fire_focus(&mut js.vm, n, "focus", old);
-                crate::js::events::fire_focus(&mut js.vm, n, "focusin", old);
-            }
-            let _ = crate::js::take_mutated();
-        }
-    }
     // A11YFACE (SR124): whether the author styles `:focus-visible` for the target (read now, while it holds
     // keyboard focus) decides whether its `outline: none` may remove the ring (render::focusring's table).
-    let styled = keyboard && node.as_ref().is_some_and(|n| crate::render::focusring::author_styles_focus_visible(&engine.stylesheets, n));
+    let styled = keyboard && node.as_ref().is_some_and(|n| crate::render::focusring::author_styles_focus_visible(&crate::css::with_page_links(engine.document.as_ref(), &engine.stylesheets), n));
     crate::render::focusring::set_author_focus_visible(styled);
     crate::render::focusring::set_target(node.clone().filter(|_| keyboard));
     // `:focus` / `:focus-visible` rules (and whatever the focus listeners changed) restyle the page.
@@ -294,4 +269,43 @@ pub fn scroll_into_view(engine: &mut AetherEngine, n: &NodeRef) {
         engine.damage_rects.push((0, 0, engine.width, engine.height));
         engine.needs_repaint = true;
     }
+}
+
+// ---- AETHERCONTENTEDITABLEBLOB (LEDGER SR1271): the ONE editability walk — the editing host of a node and its plaintext-only state (named tail block) ----
+
+/// AETHERCONTENTEDITABLEBLOB (SR1271): HTML §6.8.1: the editing host `n` (an element, or a Text node's parent) belongs to, and
+/// whether its content is `plaintext-only`. `contenteditable` "" / "true" / "plaintext-only" is editable, "false" is not, absent
+/// or an invalid value inherits; the host is the outermost element of the editable run (a `false` island ends it). The focus
+/// rules, the engine's typing road and `document.execCommand` all ask here.
+pub(crate) fn editing_host_of(n: &NodeRef) -> Option<(NodeRef, bool)> {
+    let mut cur = if n.as_element().is_some() { Some(n.clone()) } else { n.parent() };
+    let (mut host, mut plain) = (None, None);
+    while let Some(c) = cur.filter(|c| c.as_element().is_some()) {
+        match attr(&c, "contenteditable").map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("" | "true") => { plain.get_or_insert(false); host = Some(c.clone()); }
+            Some("plaintext-only") => { plain.get_or_insert(true); host = Some(c.clone()); }
+            Some("false") => break,
+            _ => {}
+        }
+        cur = c.parent();
+    }
+    host.map(|h| (h, plain.unwrap_or(false)))
+}
+
+// ---- AETHERINPUTKEYPATH (LEDGER SR1296): sequential navigation leaves the document before it wraps (named tail block) ----
+
+/// AETHERINPUTKEYPATH (SR1296): when the focused element is a stop of the order and the step to `to` wraps (forward onto an
+/// equal-or-earlier stop, backward onto an equal-or-later one), focus leaves the document instead: the element blurs and
+/// activeElement is the body (Chromium 158 headless: Tab past the last stop reads BODY, Shift+Tab past the first too). The
+/// starting point stays on the left element, so the next Tab / Shift+Tab re-enters at the first / last stop. True when it
+/// left.
+fn tab_exits_document(engine: &mut AetherEngine, doc: &NodeRef, r: &Rendering, to: &NodeRef, backward: bool) -> bool {
+    let Some(cur) = engine.focused_node.clone() else { return false };
+    let seq = order(doc, r);
+    let (Some(a), Some(b)) = (seq.iter().position(|n| *n == cur), seq.iter().position(|n| n == to)) else { return false };
+    if if backward { b < a } else { b > a } {
+        return false;
+    }
+    focus(engine, None, true);
+    true
 }

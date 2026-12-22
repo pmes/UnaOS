@@ -54,7 +54,7 @@ pub const PROPERTIES: &[&str] = &[
     "margin-inline", "margin-left", "margin-right", "margin-top", "mask", "mask-image", "max-block-size",
     "max-height", "max-inline-size", "max-width", "min-block-size", "min-height", "min-inline-size", "min-width",
     "mix-blend-mode", "object-fit", "object-position", "opacity", "order", "orphans", "outline", "outline-color",
-    "outline-offset", "outline-style", "outline-width", "overflow", "overflow-wrap", "overflow-x", "overflow-y",
+    "outline-offset", "outline-style", "outline-width", "overflow", "overflow-wrap", "overflow-x", "overflow-y", "overscroll-behavior", "overscroll-behavior-x", "overscroll-behavior-y", // AETHERINPUTKEYPATH (SR1296)
     "padding", "padding-block", "padding-bottom", "padding-inline", "padding-left", "padding-right",
     "padding-top", "page-break-after", "page-break-before", "page-break-inside", "perspective",
     "perspective-origin", "place-content", "place-items", "place-self", "pointer-events", "position", "quotes",
@@ -458,6 +458,7 @@ fn expand(prop: &str, v: &[CV]) -> Result<Vec<(String, String)>, ()> {
         }
         "gap" => plain_expand(prop, plain_n(prop).ok_or(())?, tv, |c| normalize_length_token("row-gap", c)),
         "overflow" => plain_expand(prop, plain_n(prop).ok_or(())?, tv, |c| ident_of(c).map(|i| i.to_ascii_lowercase()).filter(|x| matches!(x.as_str(), "visible" | "hidden" | "clip" | "scroll" | "auto" | "overlay"))),
+        "overscroll-behavior" => plain_expand(prop, plain_n(prop).ok_or(())?, tv, |c| ident_of(c).map(|i| i.to_ascii_lowercase()).filter(|x| matches!(x.as_str(), "auto" | "contain" | "none"))), // AETHERINPUTKEYPATH (SR1296): css-overscroll-1 §3, one or two keywords
         "place-content" | "place-items" | "place-self" | "align-content" | "justify-content" | "align-items" | "justify-items" | "align-self" | "justify-self" => alignment_expand(prop, tv),
         "flex" => {
             let parts = split_values(v);
@@ -924,18 +925,8 @@ pub fn get_computed_style(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 
 /// The page's stylesheets as the loader applies them: the document's `<style>` elements (now, in
 /// tree order) then the external sheets.
-fn current_sheets() -> Vec<String> {
-    let doc = dom::main_doc();
-    let styles: Vec<(usize, String)> = with_doc(|d| {
-        d.descendants(NodeId(doc))
-            .filter(|i| d.element(*i).is_some_and(|e| e.is_html("style")))
-            .map(|i| (i.0, d.text_content(i)))
-            .collect()
-    });
-    // AETHERDEBT SR93: a `<style>` CSP refuses (style-src-elem, nonce / hash) is not applied here
-    // either (the load-time collection in lib.rs applies the same gate).
-    let mut sheets: Vec<String> =
-        styles.into_iter().filter(|(el, text)| crate::security::style_element_allowed(*el, text)).map(|(_, t)| t).collect();
+pub(crate) fn current_sheets() -> Vec<String> {
+    let mut sheets: Vec<String> = style_element_sheets(&dom::node_ref(dom::main_doc())); // AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): the one collector (tail block)
     sheets.extend(page(|p| p.external_css.clone()));
     sheets
 }
@@ -955,7 +946,8 @@ pub(super) struct Flushed {
     held: HashMap<NodeId, (taffy::NodeId, (f32, f32))>,
     /// AETHERCSSOMNESTEDSCROLLERRECTS (SR1154): every element inside a scroll container, with its scroll-container ancestor
     /// elements (outermost first) — their CURRENT offsets are subtracted at read time ([`client_rect`]), like `pinned`.
-    scrolled: HashMap<NodeId, Vec<NodeId>>,
+    scrolled: HashMap<NodeId, Vec<NodeId>>, extent: std::cell::RefCell<HashMap<taffy::NodeId, (f32, f32)>>, // AETHERCSSOMSCROLLEXTENT (SR1275): per-flush memo of [`scroll_extent_of`]
+    tids: HashMap<NodeId, taffy::NodeId>, any_tf: bool, // AETHERHITRECTTRANSFORM (SR1266): each element's taffy node, and whether any box carries a transform (built once per flush)
 }
 
 thread_local! {
@@ -981,7 +973,7 @@ fn with_layout<R>(f: impl FnOnce(&Flushed) -> R) -> R {
             crate::css::apply_stylesheets(&mut tree, &sheets);
             let report = crate::css::computed_report(&tree);
             let (boxes, pinned, held, scrolled) = element_boxes(&tree);
-            Flushed { version, tree, report, boxes, pinned, held, scrolled }
+            Flushed { version, tids: element_tids(&tree), any_tf: any_transform(&tree), tree, report, boxes, pinned, held, scrolled, extent: Default::default() } // AETHERCSSOMSCROLLEXTENT (SR1275): the extent memo starts empty per flush
         }
     };
     let mut flushed = flushed; flushed_live_scroll(&mut flushed); let r = f(&flushed); // AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): the hold reads the live panel offsets
@@ -1054,7 +1046,7 @@ fn element_boxes(tree: &crate::layout::LayoutTree) -> (HashMap<NodeId, Vec<(f32,
         } else {
             for c in tree.taffy.children(t).unwrap_or_default() {
                 if let Ok(cl) = tree.taffy.layout(c) {
-                    work.push((c, x + cl.location.x, y + cl.location.y, pin));
+                    let cs = layout_core::col_shift(tree, c); work.push((c, x + cl.location.x + cs.0, y + cl.location.y + cs.1, pin));
                 }
             }
         }
@@ -1067,7 +1059,7 @@ fn element_boxes(tree: &crate::layout::LayoutTree) -> (HashMap<NodeId, Vec<(f32,
 /// The one conversion: [`client_rects`] and [`hit_test`] both read it.
 fn client_rect(f: &Flushed, id: NodeId, r: (f32, f32, f32, f32), scroll: (f64, f64)) -> (f64, f64, f64, f64) {
     let (px, py) = f.pinned.get(&id).copied().unwrap_or((false, false));
-    let (x, y, w, h) = r;
+    let (x, y, w, h) = rect_transformed(f, id, r); // AETHERHITRECTTRANSFORM (SR1266): the transformed box's bounding box
     let (x, y) = scroller_shifted(f, id, sticky_held_at(f, id, x, y, scroll));
     (x as f64 - if px { 0.0 } else { scroll.0 }, y as f64 - if py { 0.0 } else { scroll.1 }, w as f64, h as f64)
 }
@@ -1083,8 +1075,7 @@ pub fn client_rects(el: usize) -> Vec<(f64, f64, f64, f64)> {
     })
 }
 
-fn bounding(el: usize) -> (f64, f64, f64, f64) {
-    let rects = client_rects(el);
+pub(super) fn union_of(rects: Vec<(f64, f64, f64, f64)>) -> (f64, f64, f64, f64) { // AETHERRANGERECTSCARETPOINT (SR1284): bounding's union, shared with Range.getBoundingClientRect ([`bounding`] at the tail)
     let rects: Vec<_> = if rects.len() > 1 { rects.into_iter().filter(|r| r.2 > 0.0 || r.3 > 0.0).collect() } else { rects };
     if rects.is_empty() {
         return (0.0, 0.0, 0.0, 0.0);
@@ -1105,6 +1096,7 @@ fn initial_value(p: &str) -> &'static str {
         "float" | "clear" | "transform" | "box-shadow" | "text-shadow" | "max-width" | "max-height" | "filter"
         | "animation-name" | "text-transform" | "background-image" | "list-style-image" => "none",
         "overflow-x" | "overflow-y" => "visible",
+        "overscroll-behavior-x" | "overscroll-behavior-y" => "auto", // AETHERINPUTKEYPATH (SR1296)
         "box-sizing" => "content-box",
         "vertical-align" => "baseline",
         "background-repeat" => "repeat",
@@ -1114,6 +1106,7 @@ fn initial_value(p: &str) -> &'static str {
         "justify-content" | "align-content" | "align-items" | "align-self" | "justify-items" | "justify-self" => "normal",
         "direction" => "ltr", "unicode-bidi" => "normal",
         "pointer-events" => "auto",
+        "fill" => "rgb(0, 0, 0)", "stroke" => "none", "stroke-width" => "1px", // AETHERSVGDOMGEOMETRY (SR1297): SVG 2 §13 initial values
         "letter-spacing" | "word-spacing" | "row-gap" | "column-gap" => "normal",
         "font-synthesis-weight" | "font-synthesis-style" | "font-synthesis-small-caps" => "auto", "font-synthesis-position" => "none", "font-variant" | "font-variant-caps" => "normal",
         "min-width" | "min-height" | "border-top-left-radius" | "border-top-right-radius" | "border-bottom-right-radius" | "border-bottom-left-radius" => "0px",
@@ -1143,7 +1136,8 @@ pub fn computed_value(el: usize, prop: &str) -> String {
             return "none".into();
         }
     }
-    if report_covered(prop) { if let Some(s) = shorthand_computed(el, prop) { return s; } } if prop == "caption-side" { return caption_side_computed(el); } if prop == "font-synthesis" { return font_synthesis_computed(el); } if prop == "font-variant-caps" { return font_variant_caps_computed(el); } if prop == "text-decoration" { if let Some(v) = text_decoration_computed(el) { return v; } }
+    if prop == "font-stretch" { return font_stretch_computed(el); } // AETHERRANGERECTSCARETPOINT (SR1284): the percentage, as Chromium computes it
+    if report_covered(prop) { if let Some(s) = shorthand_computed(el, prop) { return s; } } if prop == "caption-side" { return caption_side_computed(el); } if prop == "font-synthesis" { return font_synthesis_computed(el); } if prop == "font-variant-caps" { return font_variant_caps_computed(el); } if prop == "text-decoration" { if let Some(v) = text_decoration_computed(el) { return v; } } if prop == "transform" { if let Some(v) = transform_computed(el).or_else(|| svg_transform_computed(el)) { return v; } } if let Some(v) = overflow_aspect_computed(el, prop) { return v; } // AETHERHITRECTTRANSFORM (SR1266): the computed matrix; AETHERLAYOUTREMAINDERS (SR1299): the overflow pair, aspect-ratio
     if matches!(prop, "width" | "height") {
         if let Some(v) = with_layout(|f| size_used(f, el, prop == "width")) { // AETHERCSSOMWIDTHHEIGHTUSED (SR1194): Blink's used size for a box (block-level or atomic inline), else the computed value below
             return format!("{}px", trim_num(v as f64));
@@ -1152,8 +1146,8 @@ pub fn computed_value(el: usize, prop: &str) -> String {
     // AETHERWPT4 (SR142): the cascaded value (every author sheet and the style attribute), inherited from the parent
     // for an inherited property the element does not declare — CSSOM §9's resolved value for the properties the
     // layout report does not compute.
-    if let Some(v) = cascaded_value(el, prop) {
-        return if matches!(prop, "min-width" | "max-width" | "min-height" | "max-height") { minmax_computed(el, &v) } else { v }; // AETHERCSSOMMINMAXUSED (SR1227)
+    if let Some(v) = crate::css::anim::applied_value(NodeId(el), prop) { return v; } if let Some(v) = cascaded_value(el, prop) {
+        return if matches!(prop, "min-width" | "max-width" | "min-height" | "max-height") { minmax_computed(el, &v) } else { svg_computed(prop, v) }; // AETHERCSSOMMINMAXUSED (SR1227); AETHERSVGDOMGEOMETRY (SR1297): SVG paint values as Chromium serializes them
     }
     let inline = inline_block(el).get(prop);
     if !inline.is_empty() {
@@ -1161,7 +1155,7 @@ pub fn computed_value(el: usize, prop: &str) -> String {
         return inline;
     }
     crate::ledger::record_css(&format!("getComputedStyle-initial-not-cascaded:{prop}"));
-    shorthand_computed(el, prop).or_else(|| (prop == "vertical-align").then(|| layout_core::default_vertical_align(&with_doc(|d| dom::local_name_in(d, el)))).flatten().map(|v| if v.0 == 1 { "sub" } else { "super" }.to_string())).unwrap_or_else(|| initial_value(prop).to_string()) // SR1207: the UA sub / super
+    shorthand_computed(el, prop).or_else(|| (prop == "vertical-align").then(|| with_doc(|d| dom::local_name_in(d, el))).and_then(|t| if matches!(t.as_str(), "td" | "th") { Some("middle".to_string()) } else { layout_core::default_vertical_align(&t).map(|v| if v.0 == 1 { "sub" } else { "super" }.to_string()) })).unwrap_or_else(|| initial_value(prop).to_string()) // SR1207: the UA sub / super; AETHERTABLECELLFACTS (SR1294): td / th `middle` (html.css via thead / tbody / tfoot)
 }
 
 thread_local! {
@@ -1204,7 +1198,7 @@ fn cascaded_declared(el: usize, prop: &str) -> Option<String> {
 /// undeclared inherited property take the parent's computed value, `initial` the initial value, `unset` / `revert`
 /// either by whether the property inherits. A value that still holds `var()` is left to the fallback path.
 fn cascaded_value(el: usize, prop: &str) -> Option<String> {
-    let declared = cascaded_declared(el, prop);
+    let declared = cascaded_declared(el, prop).or_else(|| svg_presentation(el, prop)); // AETHERSVGDOMGEOMETRY (SR1297): an SVG presentation attribute, below every author declaration
     let parent = || with_doc(|d| d.parent_element(NodeId(el)).map(|p| p.0)).filter(|p| with_doc(|d| d.element(NodeId(*p)).is_some()));
     let inherits = css_core::container::inherited_property(prop);
     let from_parent = || parent().map(|p| computed_value(p, prop)).filter(|v| !v.is_empty());
@@ -1322,12 +1316,7 @@ fn get_bounding_client_rect(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 
 fn get_client_rects(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
-    let rects = client_rects(el);
-    let vals: Vec<Value> = rects.into_iter().map(|r| rect_obj(vm, r, false)).collect();
-    let arr = vm.new_array(vals);
-    let p = iface("DOMRectList").unwrap().proto;
-    vm.heap.get_mut(arr).proto = Some(p);
-    Ok(Value::Object(arr))
+    Ok(rect_list(vm, client_rects(el))) // AETHERRANGERECTSCARETPOINT (SR1284): the one DOMRectList builder (Range.getClientRects too)
 }
 
 fn box_metric(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
@@ -1358,8 +1347,8 @@ fn box_metric(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let v = match which.as_str() {
         "offsetWidth" => w,
         "offsetHeight" => h,
-        "clientWidth" | "scrollWidth" => w - bl - br,
-        "clientHeight" | "scrollHeight" => h - bt - bb,
+        "clientWidth" => w - bl - br, "scrollWidth" => scroll_extent_of(el).map_or(w - bl - br, |e| e.0), // AETHERCSSOMSCROLLEXTENT (SR1275): the scrolling area, layout_core's one extent
+        "clientHeight" => h - bt - bb, "scrollHeight" => scroll_extent_of(el).map_or(h - bt - bb, |e| e.1), // AETHERCSSOMSCROLLEXTENT (SR1275)
         "clientTop" => bt,
         "clientLeft" => bl,
         // CSSOM View §7: relative to the offsetParent's padding edge, or to the initial containing
@@ -1438,7 +1427,7 @@ fn offset_parent_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 /// AETHERSTYLE3B (SR115): `scrollTop` / `scrollLeft` read the element's scroll offset of the last frame.
 fn scroll_pos_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
-    let (x, y) = if is_page_root(el) { page(|p| (p.scroll.0 as f32, p.scroll.1 as f32)) } else { crate::layout::element_scroll_offset(NodeId(el)) }; // AETHERWINDOWSCROLLAPPLY (SR1177): the root reads the viewport
+    let (x, y) = if is_page_root(el) { page(|p| (p.scroll.0 as f32, p.scroll.1 as f32)) } else { element_scroll_now(el) }; // AETHERWINDOWSCROLLAPPLY (SR1177): the root reads the viewport; AETHERAUDITJSSMALLFIXES (SR1263): an element reads its queued request
     Ok(num(if callee_str(vm, ctx) == "scrollTop" { y } else { x } as f64))
 }
 
@@ -1447,6 +1436,7 @@ fn scroll_pos_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
     let v = vm.to_number(&arg(vm, ctx, 0))? as f32;
     let (x, y) = if callee_str(vm, ctx) == "scrollTop" { (None, Some(v)) } else { (Some(v), None) };
+    if !is_page_root(el) && no_scroll_container(el) { return Ok(Value::Undefined); } // AETHERLAYOUTREMAINDERS (SR1299): no scroll container, no scroll
     if is_page_root(el) { page_scroll_to(x.map(f64::from), y.map(f64::from), false) } else { crate::layout::request_element_scroll(NodeId(el), x, y, crate::layout::ScrollBehavior::Auto) } // AETHERWINDOWSCROLLAPPLY (SR1177): the root scrolls the viewport
     Ok(Value::Undefined)
 }
@@ -1481,7 +1471,7 @@ fn scroll_to(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         y = Some(vm.to_number(&arg(vm, ctx, 1))? as f32);
     }
     if is_page_root(el) { page_scroll_to(x.map(f64::from), y.map(f64::from), by); return Ok(Value::Undefined); } if by { // AETHERWINDOWSCROLLAPPLY (SR1177): the root scrolls the viewport
-        let (cx, cy) = crate::layout::element_scroll_offset(NodeId(el));
+        let (cx, cy) = element_scroll_now(el); // AETHERAUDITJSSMALLFIXES (SR1263): two scrollBy in one task add up
         x = x.map(|d| cx + d);
         y = y.map(|d| cy + d);
     }
@@ -1575,7 +1565,7 @@ fn hit_test(x: f64, y: f64) -> Vec<usize> {
     });
     let mut hits: Vec<((i32, i64), usize, usize)> = raw
         .into_iter()
-        .filter(|(_, id)| computed_value(*id, "pointer-events") != "none" && computed_value(*id, "visibility") != "hidden")
+        .filter(|(_, id)| !hit_excluded(*id)) // AETHERHITRECTTRANSFORM (SR1266): the ONE hit predicate real pointer input shares
         .map(|(i, id)| (paint_layer(id, &top), i, id))
         .collect();
     hits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
@@ -1585,7 +1575,7 @@ fn hit_test(x: f64, y: f64) -> Vec<usize> {
         out.retain(|e| *e != r);
         out.push(r);
     }
-    out
+    super::svg_dom::hits_into(out, x, y) // AETHERSVGDOMGEOMETRY (SR1297): the shape under the point inside an svg first
 }
 
 fn point_args(vm: &mut Vm, ctx: &CallCtx, what: &str) -> JsResult<(f64, f64)> {
@@ -1914,6 +1904,7 @@ const SHORTHANDS: &[(&str, &[&str])] = &[
     ("inset", &["top", "right", "bottom", "left"]),
     ("gap", &["row-gap", "column-gap"]),
     ("overflow", &["overflow-x", "overflow-y"]),
+    ("overscroll-behavior", &["overscroll-behavior-x", "overscroll-behavior-y"]), // AETHERINPUTKEYPATH (SR1296)
     ("font-synthesis", &["font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps", "font-synthesis-position"]),
     ("flex", &["flex-grow", "flex-shrink", "flex-basis"]),
     ("outline", &["outline-color", "outline-style", "outline-width"]),
@@ -2041,7 +2032,7 @@ top>inset";
         "margin-block", "margin-inline", "padding-block", "padding-inline",
     ];
 
-    const PROBES: [&str; 8] = ["1px", "solid", "red", "1px solid red", "hidden", "1", "weight style small-caps", "center" /* SR1102: an alignment word for the place-* rows under alignment_expand */];
+    const PROBES: [&str; 9] = ["1px", "solid", "red", "1px solid red", "hidden", "1", "weight style small-caps", "center" /* SR1102: an alignment word for the place-* rows under alignment_expand */, "contain" /* SR1296: an overscroll-behavior keyword */];
 
     fn universe() -> Vec<String> {
         let mut names: Vec<String> = PROPERTIES.iter().map(|s| s.to_string()).collect();
@@ -2069,11 +2060,11 @@ top>inset";
                 old_of.insert(p, shs.split(' ').collect());
             }
         }
-        assert_eq!(keys + PLACE_SHORTHANDS.len(), SHORTHANDS.len(), "every old shorthand is a table row, plus SR1087's three place-* rows (SR1113: text-decoration joins the capture: 20 + 3 = 23)");
+        assert_eq!(keys + PLACE_SHORTHANDS.len() + 1 /* AETHERINPUTKEYPATH (SR1296): + overscroll-behavior */, SHORTHANDS.len(), "every old shorthand is a table row, plus SR1087's three place-* rows (SR1113: text-decoration joins the capture: 20 + 3 = 23)");
         let names = universe();
-        assert_eq!(names.len(), 250) /* SR800 fold: + font-variant-caps; SR1109: + text-wrap, text-wrap-mode, white-space-collapse; SR1113: + text-underline-position; + text-justify (SR1179); SR1185: + text-align-all; SR1080: + font-synthesis-position */;
+        assert_eq!(names.len(), 253) /* SR1296: + overscroll-behavior, -x, -y; SR800 fold: + font-variant-caps; SR1109: + text-wrap, text-wrap-mode, white-space-collapse; SR1113: + text-underline-position; + text-justify (SR1179); SR1185: + text-align-all; SR1080: + font-synthesis-position */;
         for p in &names {
-            let want = if let Some(sh) = PLACE_SHORTHANDS.iter().find(|sh| longhands(sh).unwrap().contains(p)) { vec![*sh] /* SR1087: a place-* longhand maps to its place row */ } else if FIXED.contains(&p.as_str()) { Vec::new() } else { old_of.get(p.as_str()).cloned().unwrap_or_default() };
+            let want = if let Some(sh) = PLACE_SHORTHANDS.iter().find(|sh| longhands(sh).unwrap().contains(p)) { vec![*sh] /* SR1087: a place-* longhand maps to its place row */ } else if p.starts_with("overscroll-behavior-") { vec!["overscroll-behavior"] /* SR1296: its new row */ } else if FIXED.contains(&p.as_str()) { Vec::new() } else { old_of.get(p.as_str()).cloned().unwrap_or_default() };
             assert_eq!(shorthands_of(p), want, "shorthands_of({p})");
         }
         for p in FIXED {
@@ -2483,6 +2474,7 @@ mod font_synthesis_position_tests {
 /// [`SHORTHANDS`] row with exactly n longhands; every other row has a grammar arm in [`serialize_shorthand`]. The
 /// `shorthand_table_serialize_*` tests pin both, so a new 2- or 4-longhand row cannot silently read "".
 const PLAIN_N: &[(&str, u8)] = &[
+    ("overscroll-behavior", 2), // AETHERINPUTKEYPATH (SR1296)
     ("margin", 4),
     ("padding", 4),
     ("inset", 4),
@@ -2617,6 +2609,7 @@ mod shorthand_table_expand_tests {
             "border-color" => ["red", "lime", "blue", "yellow"],
             "gap" => ["5px", "10px", "", ""],
             "overflow" => ["hidden", "auto", "", ""],
+            "overscroll-behavior" => ["contain", "none", "", ""], // AETHERINPUTKEYPATH (SR1296)
             "place-content" | "place-items" | "place-self" => ["center", "start", "", ""],
             _ => ["1px", "2px", "3px", "4px"],
         }
@@ -2842,8 +2835,8 @@ mod cssom_place_tests {
 
     #[test]
     fn cssom_place_table_pins() {
-        assert_eq!(SHORTHANDS.len(), 23);
-        assert_eq!(PLAIN_N.len(), 12);
+        assert_eq!(SHORTHANDS.len(), 24); // AETHERINPUTKEYPATH (SR1296): + overscroll-behavior
+        assert_eq!(PLAIN_N.len(), 13);
         for (sh, a, j) in [
             ("place-content", "align-content", "justify-content"),
             ("place-items", "align-items", "justify-items"),
@@ -3030,7 +3023,7 @@ mod cssom_align_words_one_tests {
 /// getBoundingClientRect does. Width and height are untouched (a hold moves, it does not resize). Read for both the
 /// element and its offsetParent: inside the parent's own stuck subtree both shift equally and the difference holds.
 fn offset_held_first(f: &Flushed, el: usize) -> Option<(f32, f32, f32, f32)> {
-    let (x, y, w, h) = f.boxes.get(&NodeId(el)).and_then(|v| v.first().copied())?;
+    let (x, y, w, h) = f.boxes.get(&NodeId(el)).and_then(|v| offset_fragments(v))?; // AETHERTEXTINDENTFIRSTLINE (SR1282): was v.first(); an inline's offset size is its fragments' union
     let (x, y) = sticky_held_at(f, NodeId(el), x, y, page(|p| p.scroll));
     Some((x, y, w, h))
 }
@@ -3261,7 +3254,7 @@ mod shorthand_computed_tests {
             ("a", "border-color", "rgb(0, 0, 0)"), // SR1104: the four colour longhands are report columns, so border-color composes
             ("a", "outline", "rgb(0, 0, 0) none 0px"), // SR1124: the three outline longhands are report columns; Chromium's computed form
             ("a", "background", ""),
-            ("o", "overflow", "hidden visible"),
+            ("o", "overflow", "hidden auto"), // AETHERLAYOUTREMAINDERS (SR1299): the computed pair (Chromium 158: hidden auto)
             // SR1100: a fully declared box shorthand composes from its report columns before the cascaded road (Chromium's resolved px).
             ("f", "margin", "16px"),
             ("p", "place-items", "center"),
@@ -3857,6 +3850,767 @@ fn minmax_computed(el: usize, v: &str) -> String {
     let fs = |e: usize| computed_value(e, "font-size").trim_end_matches("px").parse::<f32>().unwrap_or(16.0);
     let root = with_doc(|d| d.document_element().map(|r| r.0));
     let (f, rf) = (fs(el), root.map_or(16.0, fs));
-    let cx = layout_core::css::ParseCx { viewport: crate::css::parse_cx().viewport, font: (f, rf, f * 0.5, f * 0.5), container: (None, None) };
+    let cx = layout_core::css::ParseCx { viewport: crate::css::parse_cx().viewport, font: (f, rf, f * 0.5, f * 0.5), container: (None, None), ..layout_core::css::ParseCx::default() }; // AETHERTEXTINDENTFIRSTLINE (SR1282): the default lh basis
     layout_core::css::parse_px(v, &cx).map_or_else(|| v.to_string(), |px| format!("{}px", trim_num(px as f64)))
+}
+
+// ---- AETHERSTYLEELEMENTSCRIPTINSERTED (LEDGER SR1240): the one style-element collector and the style dirty flag (named tail block) ----
+
+thread_local! {
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): the documents (`layout::doc_key`) whose style elements a script changed since
+    /// their sheets were last collected (engine-isolated like css/mod.rs `note_change`), and the re-collects relayout ran.
+    static STYLE_DIRTY: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+    static RECOLLECTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): THE collector of a document's style-element sheet texts in tree order, read by the
+/// load path, relayout's re-collect and the CSSOM road: every `style` element (any namespace, as the load path's type selector
+/// matched; HTML §4.2.6) whose `type` is empty or `text/css`, its text inside `@media <list> { }` when its `media` is not empty
+/// or `all` (as stylesheets.rs `sheetText` wraps a constructed sheet); AETHERDEBT SR93: a `<style>` CSP refuses
+/// (style-src-elem, nonce / hash) is left out, checked after the arena borrow ends.
+pub(crate) fn style_element_sheets(root: &crate::dom::NodeRef) -> Vec<String> {
+    let styles: Vec<(usize, String, Option<String>)> = root.with_doc(style_elements_under); // AETHERSHADOWRENDER (SR1262): the element walk, shared with the shadow collector (tail block)
+    crate::css::note_style_order(root, styles // AETHERSHEETTREEORDER (SR1247): the FINAL list's element ids (after the overlay) recorded for the tree-order merge
+        .into_iter()
+        .filter(|(el, text, _)| crate::security::style_element_allowed(*el, text))
+        .filter_map(style_om_overlay(root)) // AETHERDOCUMENTSTYLESHEETS (SR1243): a CSSOM-mutated (or disabled) element sheet (tail block)
+        .map(|(el, text, media)| (el, match media {
+            Some(m) => format!("@media {m} {{\n{text}\n}}"),
+            None => text,
+        }))
+        .collect::<Vec<(usize, String)>>())
+}
+
+fn is_style_el(d: &html_core::Document, id: NodeId) -> bool {
+    d.element(id).is_some_and(|e| e.local == "style")
+}
+
+/// `id` or an element under it is a `style` element.
+fn holds_style_el(d: &html_core::Document, id: NodeId) -> bool {
+    is_style_el(d, id) || d.descendants(id).any(|i| is_style_el(d, i))
+}
+
+fn style_doc_key() -> Option<usize> {
+    page(|p| p.doc.clone()).as_ref().and_then(crate::layout::doc_key)
+}
+
+fn mark_style_dirty() {
+    let Some(k) = style_doc_key() else { return };
+    STYLE_DIRTY.with(|s| {
+        let mut s = s.borrow_mut();
+        if !s.contains(&k) {
+            s.push(k);
+        }
+    });
+}
+
+/// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): js/dom.rs `restyle_root`, on every recorded change: a text change whose parent is a
+/// `style`, an attribute change on a `style` (both O(1)), a child-list change of a `style`, or added nodes holding one (one
+/// pass over the added subtrees) mark the page's style sheets stale.
+pub(crate) fn style_change(change: &crate::css::Change) {
+    use crate::css::Change;
+    let hit = with_doc(|d| match change {
+        Change::Text { node } => d.parent(NodeId(*node)).is_some_and(|p| is_style_el(d, p)),
+        Change::Attribute { el, .. } => is_style_el(d, NodeId(*el)),
+        Change::Children { parent, added } => is_style_el(d, NodeId(*parent)) || added.iter().any(|&n| holds_style_el(d, NodeId(n))),
+    });
+    if hit {
+        mark_style_dirty();
+    }
+}
+
+/// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): js/dom.rs `detach_node` (every removal and move): a node leaving a `style`, or a
+/// subtree holding one, marks the page's style sheets stale (a removal's `Change` does not name the removed node).
+pub(crate) fn style_detaching(node: usize) {
+    if with_doc(|d| d.parent(NodeId(node)).is_some_and(|p| is_style_el(d, p)) || holds_style_el(d, NodeId(node))) {
+        mark_style_dirty();
+    }
+}
+
+/// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): relayout: true (and cleared) when this page's style elements changed since the last
+/// collection; counts a re-collect.
+pub(crate) fn take_style_dirty() -> bool {
+    let taken = take_style_dirty_quiet();
+    if taken {
+        RECOLLECTS.with(|c| c.set(c.get() + 1));
+    }
+    taken
+}
+
+/// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): the load path: its collection already saw every parse-time change.
+pub(crate) fn take_style_dirty_quiet() -> bool {
+    let Some(k) = style_doc_key() else { return false };
+    STYLE_DIRTY.with(|s| {
+        let mut s = s.borrow_mut();
+        let had = s.contains(&k);
+        s.retain(|&x| x != k);
+        had
+    })
+}
+
+/// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): the re-collects relayout ran on this thread (tests).
+#[cfg(test)]
+pub(crate) fn style_recollects() -> u64 {
+    RECOLLECTS.with(|c| c.get())
+}
+
+// ---- AETHERDOCUMENTSTYLESHEETS (LEDGER SR1243): CSSOM-mutated style-element sheets in the one collector (named tail block) ----
+
+/// AETHERDOCUMENTSTYLESHEETS (SR1243): a style element's sheet as CSSOM changed it: its document (`layout::doc_key`), the
+/// element, the (text, media) the sheet was created from (the collector applies it only while they still hold: a text or
+/// media change recreates the sheet, HTML §4.2.6), and its top-level rule texts (empty: disabled, or every rule deleted).
+struct StyleOm {
+    doc: usize,
+    el: usize,
+    src: (String, Option<String>),
+    rules: Vec<String>,
+}
+
+thread_local! {
+    static STYLE_OM: std::cell::RefCell<Vec<StyleOm>> = const { std::cell::RefCell::new(Vec::new()) };
+    static STYLE_OM_RULES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// AETHERDOCUMENTSTYLESHEETS (SR1243): style element `id`'s (text, media) as the collector reads them: `media` trimmed, None
+/// when empty or `all`.
+fn style_source(d: &html_core::Document, id: NodeId) -> (String, Option<String>) {
+    let media = d.element(id).and_then(|e| e.attr("media")).map(|m| m.trim().to_string()).filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("all"));
+    (d.text_content(id), media)
+}
+
+/// AETHERDOCUMENTSTYLESHEETS (SR1243): stylesheets.rs `__css_owned`: ONE op on element `el`'s published sheet in the page's
+/// document — "all" (the rule texts, the source taken now), "ins" / "set" (one rule text at `index`), "del", "clear" — then
+/// SR1240's dirty flag: the next relayout re-collects once however many ops a task sent.
+pub(crate) fn style_om_publish(el: usize, op: &str, index: usize, texts: Vec<String>) {
+    let Some(doc) = style_doc_key() else { return };
+    STYLE_OM_RULES.with(|c| c.set(c.get() + texts.len() as u64));
+    let src = (op == "all").then(|| crate::css::link_source(el).unwrap_or_else(|| with_doc(|d| style_source(d, NodeId(el))))); // AETHERLINKSHEET (SR1254): a link owner's source is its applied text
+    STYLE_OM.with(|m| {
+        let mut m = m.borrow_mut();
+        let at = m.iter().position(|o| o.doc == doc && o.el == el);
+        match (op, at, src) {
+            ("all", at, Some(src)) => {
+                let o = StyleOm { doc, el, src, rules: texts };
+                match at {
+                    Some(i) => m[i] = o,
+                    None => m.push(o),
+                }
+            }
+            ("clear", Some(i), _) => {
+                m.swap_remove(i);
+            }
+            (_, Some(i), _) => {
+                let rules = &mut m[i].rules;
+                let text = texts.into_iter().next().unwrap_or_default();
+                match op {
+                    "ins" if index <= rules.len() => rules.insert(index, text),
+                    "del" if index < rules.len() => {
+                        rules.remove(index);
+                    }
+                    "set" if index < rules.len() => rules[index] = text,
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    });
+    mark_style_dirty();
+}
+
+/// AETHERDOCUMENTSTYLESHEETS (SR1243): the collector's overlay for `root`'s document: each element's published rules joined
+/// ONCE per collection; an element whose (text, media) still match its sheet's source paints the sheet (nothing when empty).
+pub(crate) fn style_om_overlay(root: &crate::dom::NodeRef) -> impl FnMut((usize, String, Option<String>)) -> Option<(usize, String, Option<String>)> {
+    let doc = crate::layout::doc_key(root);
+    let mine: Vec<(usize, (String, Option<String>), String)> =
+        STYLE_OM.with(|m| m.borrow().iter().filter(|o| Some(o.doc) == doc).map(|o| (o.el, o.src.clone(), o.rules.join("\n"))).collect());
+    move |(el, text, media)| match mine.iter().find(|(e, (t, m), _)| *e == el && *t == text && *m == media) {
+        Some((_, _, sheet)) if sheet.is_empty() => None,
+        Some((_, _, sheet)) => Some((el, sheet.clone(), media)),
+        None => Some((el, text, media)),
+    }
+}
+
+/// AETHERDOCUMENTSTYLESHEETS (SR1243): the rule texts `__css_owned` received on this thread (each one a rule the prelude
+/// serialised for an op; tests).
+#[cfg(test)]
+pub(crate) fn style_om_rules() -> u64 {
+    STYLE_OM_RULES.with(|c| c.get())
+}
+
+// ---- AETHERAUDITJSSMALLFIXES (LEDGER SR1263): an element scroller reads back the position a script asked for in the same task (named tail block) ----
+
+/// AETHERAUDITJSSMALLFIXES (SR1263): `el`'s scroll offset as script sees it: a queued instant request (`scrollTop =`, `scrollTo`,
+/// `scrollBy`) clamped and snapped by the frame's own `scroll_target` over the last layout, as browsers answer after a
+/// forced layout; with no request, or a smooth one, the frame's offset (mid-flight, the animated value). The apply, the
+/// paint and the `scroll` event stay on the frame.
+fn element_scroll_now(el: usize) -> (f32, f32) {
+    let cur = crate::layout::element_scroll_offset(NodeId(el));
+    let Some((x, y, b)) = crate::layout::pending_element_scroll(NodeId(el)) else { return cur };
+    with_layout(|f| {
+        let Some(tid) = f.tree.node_map.iter().find(|(_, n)| n.id() == NodeId(el) && n.is_element()).map(|(t, _)| *t) else { return cur };
+        let smooth = match b {
+            crate::layout::ScrollBehavior::Smooth => true,
+            crate::layout::ScrollBehavior::Instant => false,
+            crate::layout::ScrollBehavior::Auto => layout_core::scroll::smooth_behavior(&f.tree, tid),
+        };
+        if smooth { cur } else { layout_core::scroll::scroll_target(&f.tree, tid, x.unwrap_or(cur.0), y.unwrap_or(cur.1)) }
+    })
+}
+
+// ---- AETHERSHADOWRENDER (LEDGER SR1262): a shadow root's style elements (named tail block) ----
+
+/// AETHERSHADOWRENDER (SR1262): the `style` elements (type absent, empty or text/css) under `r` in tree order, each with its
+/// (text, media) — [`style_element_sheets`]' walk (moved here verbatim), which [`shadow_style_sheets`] shares.
+fn style_elements_under(d: &html_core::Document, r: NodeId) -> Vec<(usize, String, Option<String>)> {
+    d.descendants(r)
+        .filter_map(|i| d.element(i).filter(|e| e.local == "style").map(|e| (i, e)))
+        .filter(|(_, e)| e.attr("type").is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case("text/css")))
+        .map(|(i, _)| { let (t, m) = style_source(d, i); (i.0, t, m) }) // AETHERDOCUMENTSTYLESHEETS (SR1243): one source of (text, media) (tail block)
+        .collect()
+}
+
+/// AETHERSHADOWRENDER (SR1262): the sheets of shadow root `root`'s `style` elements in tree order (CSS Scoping §3: they apply
+/// to that shadow tree only), through the document collector's walk and CSP gate; the document's tree-order record is not
+/// touched and no CSSOM overlay applies (owed AETHER-SHADOW-STYLESHEETS).
+pub(crate) fn shadow_style_sheets(d: &html_core::Document, root: NodeId) -> Vec<String> {
+    style_elements_under(d, root)
+        .into_iter()
+        .filter(|(el, text, _)| crate::security::style_element_allowed(*el, text))
+        .map(|(_, text, media)| match media {
+            Some(m) => format!("@media {m} {{\n{text}\n}}"),
+            None => text,
+        })
+        .collect()
+}
+
+// ---- AETHERHITRECTTRANSFORM (LEDGER SR1266): transformed rects, the computed matrix and the ONE hit predicate (named tail block) ----
+
+/// AETHERHITRECTTRANSFORM (SR1266): every element's taffy node in the flush tree (built once per flush).
+fn element_tids(tree: &crate::layout::LayoutTree) -> HashMap<NodeId, taffy::NodeId> {
+    tree.node_map.iter().filter(|(_, n)| n.is_element()).map(|(t, n)| (n.id(), *t)).collect()
+}
+
+/// AETHERHITRECTTRANSFORM (SR1266): whether any box of the flush tree carries a transform (or an individual transform
+/// property); with none, and no animation running, every rect takes the identity fast path ([`rect_transformed`]).
+fn any_transform(tree: &crate::layout::LayoutTree) -> bool {
+    tree.paint_map.values().any(|p| p.transform.is_some() || p.tf_translate.is_some() || p.tf_rotate.is_some() || p.tf_scale.is_some())
+}
+
+/// AETHERHITRECTTRANSFORM (SR1266): THE hit predicate of real pointer input (`hit_test_at`'s `hit_ok`) and of
+/// `elementFromPoint`: true when `el` is no hit target — computed `pointer-events: none` (it inherits: an `auto` child of
+/// a `none` parent is a target) or `visibility: hidden` / `collapse` from the cascade (the nearest declared value of `el`
+/// and its ancestors: a `visible` child of a hidden parent is a target). Never `paint.hidden`, which `opacity: 0` also sets:
+/// an `opacity: 0` box IS a target. Asked only for a box the point is inside; cost: two walks of `el`'s ancestors up to
+/// the nearest declaration (cached cascade lookups).
+pub(crate) fn hit_excluded(el: usize) -> bool {
+    if page(|p| p.doc.is_none()) || !dom::is_connected(el) {
+        return false;
+    }
+    if computed_value(el, "pointer-events") == "none" {
+        return true;
+    }
+    let mut cur = Some(el);
+    while let Some(e) = cur {
+        match cascaded_declared(e, "visibility").as_deref() {
+            Some("hidden" | "collapse") => return true,
+            Some("visible" | "initial" | "unset" | "revert" | "revert-layer") => return false,
+            _ => cur = with_doc(|d| d.parent_element(NodeId(e)).map(|p| p.0)),
+        }
+    }
+    false
+}
+
+/// AETHERHITRECTTRANSFORM (SR1266): element `el`'s (taffy node `t`) transform in border-box-local px through the painter's
+/// ONE builder (`PaintStyle::transform_matrix`): its `transform` list is the value a running animation or transition
+/// applies now (`anim::commit_values`), else the cascaded value (the flush tree may hold a value sampled mid-flight),
+/// parsed by the cascade's own `parse_transform_list`. `list_only` (getComputedStyle): the list's matrix alone, without
+/// translate / rotate / scale and transform-origin. Some(identity) for a non-empty identity list; None = none.
+fn live_matrix(f: &Flushed, el: usize, t: taffy::NodeId, list_only: bool) -> Option<[f32; 6]> {
+    let (p, l) = (f.tree.paint_map.get(&t)?, f.tree.taffy.layout(t).ok()?);
+    let ids = crate::css::anim::with_timeline(|tl| tl.animation_ids(Some(&NodeId(el))));
+    let live = ids.into_iter().filter_map(|id| crate::css::anim::commit_values(id, NodeId(el)).into_iter().find(|(k, _)| k == "transform")).last().map(|(_, v)| v);
+    let list = live.or_else(|| cascaded_value(el, "transform")).and_then(|v| layout_core::css::parse_transform_list(&v, &crate::css::parse_cx()));
+    if list.is_none() && !list_only {
+        return p.transform_matrix(l.size.width, l.size.height);
+    }
+    let mut p = p.clone();
+    if let Some(list) = list {
+        p.transform = Some(list);
+    }
+    if list_only {
+        (p.tf_translate, p.tf_rotate, p.tf_scale, p.transform_origin) = (None, None, None, Some([[0.0, 0.0], [0.0, 0.0]]));
+    }
+    let any = p.transform.as_ref().is_some_and(|v| !v.is_empty()) || p.tf_translate.is_some() || p.tf_rotate.is_some() || p.tf_scale.is_some();
+    p.transform_matrix(l.size.width, l.size.height).or(any.then_some(layout_core::paint::IDENTITY))
+}
+
+/// AETHERHITRECTTRANSFORM (SR1266): document rect `r` of element `id` mapped through its own and every ancestor's transform
+/// (T(o)·M·T(-o) about each box's document origin, composed up the taffy parent chain) as the axis-aligned bounding box
+/// of its four corners (CSSOM View §6 getBoundingClientRect). Identity fast path: no box transformed and no animation
+/// running, or the composition is the identity — `r` unchanged.
+fn rect_transformed(f: &Flushed, id: NodeId, r: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
+    use layout_core::paint::{mat_apply, mat_mul, IDENTITY};
+    if !f.any_tf && !crate::css::anim::with_timeline(|t| t.active()) {
+        return r;
+    }
+    let (mut m, mut t) = (IDENTITY, f.tids.get(&id).copied());
+    while let Some(n) = t {
+        if let Some(e) = f.tree.node_map.get(&n).filter(|n| n.is_element()).map(|n| n.id()) {
+            if let (Some(xf), Some(b)) = (live_matrix(f, e.0, n, false), f.boxes.get(&e).and_then(|v| v.first())) {
+                m = mat_mul(mat_mul(mat_mul([1.0, 0.0, 0.0, 1.0, b.0, b.1], xf), [1.0, 0.0, 0.0, 1.0, -b.0, -b.1]), m);
+            }
+        }
+        t = f.tree.taffy.parent(n);
+    }
+    if m == IDENTITY {
+        return r;
+    }
+    let pts = [(r.0, r.1), (r.0 + r.2, r.1), (r.0, r.1 + r.3), (r.0 + r.2, r.1 + r.3)].map(|(x, y)| mat_apply(m, x, y));
+    let (x0, y0) = pts.iter().fold((f32::INFINITY, f32::INFINITY), |a, p| (a.0.min(p.0), a.1.min(p.1)));
+    let (x1, y1) = pts.iter().fold((f32::NEG_INFINITY, f32::NEG_INFINITY), |a, p| (a.0.max(p.0), a.1.max(p.1)));
+    (x0, y0, x1 - x0, y1 - y0)
+}
+
+/// AETHERHITRECTTRANSFORM (SR1266): getComputedStyle's `transform` (css-transforms-1 §7.1 resolved value): `matrix(a, b, c,
+/// d, e, f)` of the list now (a running transition's current value too), each at 6 decimals, or `none`; None (the
+/// cascaded road) for an element without a box. `element.style.transform` keeps the cascaded text.
+fn transform_computed(el: usize) -> Option<String> {
+    with_layout(|f| {
+        let t = *f.tids.get(&NodeId(el))?;
+        let num = |v: &f32| format!("{}", (*v as f64 * 1e6).round() / 1e6 + 0.0);
+        Some(live_matrix(f, el, t, true).map_or_else(|| "none".to_string(), |m| format!("matrix({})", m.iter().map(num).collect::<Vec<_>>().join(", "))))
+    })
+}
+
+// ---- AETHERSVGINLINEPAINT (LEDGER SR1287): the svg painter's reads of the page cascade, and the gate that skips them (named tail block) ----
+
+/// AETHERSVGINLINEPAINT (SR1287): `prop`'s cascaded author value on `node` ([`cascaded_declared`]: every author sheet and the
+/// style attribute, shorthands expanded); None when `node` is not in the page's document.
+pub(crate) fn svg_cascaded(node: &crate::dom::NodeRef, prop: &str) -> Option<String> {
+    page(|p| p.doc.as_ref().is_some_and(|d| d.same_document(node))).then(|| cascaded_declared(node.id().0, prop)).flatten()
+}
+
+thread_local! {
+    /// SR1287: ((DOM version, CSSOM rule edits), whether any page sheet sets an SVG-only presentation property).
+    static SVG_SHEET_GATE: std::cell::Cell<Option<((u64, u64), bool)>> = const { std::cell::Cell::new(None) };
+}
+
+/// AETHERSVGINLINEPAINT (SR1287): whether any page sheet (`current_sheets`) declares an SVG-only presentation property
+/// (`fill*`, `stroke*`, `stop-*`, `clip-rule`), computed once per (DOM version, CSSOM rule edits) by a text scan. False (the
+/// common icon page: attributes + currentColor) lets the painter skip every cascade read.
+pub(crate) fn svg_page_css() -> bool {
+    let key = svg_css_key();
+    if !page(|p| p.doc.is_some()) {
+        return false;
+    }
+    if let Some((_, g)) = SVG_SHEET_GATE.with(|c| c.get()).filter(|e| e.0 == key) {
+        return g;
+    }
+    let g = current_sheets().iter().any(|s| svg_sheet_sets(&s.to_ascii_lowercase()));
+    SVG_SHEET_GATE.with(|c| c.set(Some((key, g))));
+    g
+}
+
+/// SR1287: a property name `fill*` / `stroke*` / `stop-*` / `clip-rule` at a token start followed (after `[a-z-]*` and
+/// blanks) by `:` in the lower-cased sheet text `s`. Over-matching only costs the cascade read.
+pub(crate) fn svg_sheet_sets(s: &str) -> bool {
+    let b = s.as_bytes();
+    ["fill", "stroke", "stop-", "clip-rule"].iter().any(|w| {
+        s.match_indices(w).any(|(i, _)| {
+            if i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'-') {
+                return false;
+            }
+            let mut j = i + w.len();
+            while j < b.len() && (b[j].is_ascii_lowercase() || b[j] == b'-') { j += 1; }
+            while j < b.len() && b[j].is_ascii_whitespace() { j += 1; }
+            j < b.len() && b[j] == b':'
+        })
+    })
+}
+
+/// SR1287: what the page's styling of an svg can change with: (DOM version, CSSOM rule edits) — the painter's memo key part.
+pub(crate) fn svg_css_key() -> (u64, u64) {
+    (page(|p| p.version), STYLE_OM_RULES.with(|c| c.get()))
+}
+
+// ---- AETHERSVGDOMGEOMETRY (LEDGER SR1297): an svg's content box for its geometry, SVG presentation attributes in the cascade, the transform of an unboxed svg element (named tail block) ----
+
+thread_local! {
+    /// SR1297: ((DOM version, CSSOM rule edits), whether any page sheet names `transform`).
+    static SVG_TF_GATE: std::cell::Cell<Option<((u64, u64), bool)>> = const { std::cell::Cell::new(None) };
+    /// SR1297: outer svg -> the fingerprint of its hovered descendants at its last paint (`render::svg_live_key`).
+    static SVG_HOVER: std::cell::RefCell<HashMap<usize, u64>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): element `el`'s content box in client coordinates (its border box through [`bounding`],
+/// less the taffy border and padding): the origin and size an inline svg's geometry is laid in. None without a box.
+pub(crate) fn svg_content_box(el: usize) -> Option<(f64, f64, f64, f64)> {
+    let (p, b) = with_layout(|f| f.tids.get(&NodeId(el)).and_then(|t| f.tree.taffy.layout(*t).ok()).map(|l| (l.padding, l.border)))?;
+    let (x, y, w, h) = bounding(el);
+    let (l, t) = ((p.left + b.left) as f64, (p.top + b.top) as f64);
+    Some((x + l, y + t, w - l - (p.right + b.right) as f64, h - t - (p.bottom + b.bottom) as f64))
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): whether `n` is in the page's document (the painter asks before reading the page's timeline).
+pub(crate) fn svg_in_page(n: &crate::dom::NodeRef) -> bool {
+    page(|p| p.doc.as_ref().is_some_and(|d| d.same_document(n)))
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): SVG 2 §6.6, a presentation attribute on an SVG element is an author declaration of zero
+/// specificity placed before every other: [`cascaded_value`] asks it only when no sheet or style attribute declares `prop`.
+fn svg_presentation(el: usize, prop: &str) -> Option<String> {
+    const PRES: [&str; 14] = [
+        "fill", "stroke", "stroke-width", "opacity", "fill-opacity", "stroke-opacity", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "fill-rule", "visibility", "display", "pointer-events",
+    ];
+    if !PRES.contains(&prop) {
+        return None;
+    }
+    with_doc(|d| d.element(NodeId(el)).filter(|e| e.ns == html_core::Namespace::Svg).and_then(|e| e.attr(prop)).map(|v| v.trim().to_string()))
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): an SVG paint value as Chromium's getComputedStyle serializes it: `fill` / `stroke` colours as
+/// `rgb()`, a unitless `stroke-width` / `stroke-dashoffset` in px, `stroke-dasharray` as `Npx, Npx`; the rest unchanged.
+fn svg_computed(prop: &str, v: String) -> String {
+    let px = |t: &str| t.parse::<f64>().map(|n| format!("{}px", trim_num(n))).unwrap_or_else(|_| t.to_string());
+    match prop {
+        "fill" | "stroke" => css_core::color::parse_color(&css_core::parser::parse_component_values(&v)).map(|c| color_string(&c)).unwrap_or(v),
+        "stroke-width" | "stroke-dashoffset" => px(v.trim()),
+        "stroke-dasharray" if v.trim() != "none" => v.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()).map(px).collect::<Vec<_>>().join(", "),
+        _ => v,
+    }
+}
+
+/// SR1297: whether `el`'s `transform` / `transform-origin` cascade is worth reading: a page sheet (once per [`svg_css_key`]) or
+/// `el`'s style attribute names `transform`.
+fn svg_tf_css(el: usize) -> bool {
+    let key = svg_css_key();
+    let g = match SVG_TF_GATE.with(|c| c.get()).filter(|e| e.0 == key) {
+        Some((_, g)) => g,
+        None => {
+            let g = current_sheets().iter().any(|s| s.contains("transform"));
+            SVG_TF_GATE.with(|c| c.set(Some((key, g))));
+            g
+        }
+    };
+    g || with_doc(|d| d.element(NodeId(el)).and_then(|e| e.attr("style")).is_some_and(|v| v.contains("transform")))
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): SVG element `el`'s CSS transform list as a matrix (origin 0 0): the list a running animation
+/// applies (`Timeline::effect_values` over `anim::base_value`, `commit_values`'s road without its CSS-text round trip, which
+/// keeps 3 decimals), else its cascaded `transform` parsed by `parse_transform_list`; built by `PaintStyle::transform_matrix`.
+/// None when neither sets one.
+fn svg_tf_list(el: usize) -> Option<[f32; 6]> {
+    let (now, cx) = (crate::css::anim::now_ms(), crate::css::parse_cx());
+    let base = |q: &str| crate::css::anim::base_value(NodeId(el), q);
+    let live = crate::css::anim::with_timeline(|t| {
+        let ops = |id| t.effect_values::<crate::layout::AetherHost>(id, now, &base, &cx)?.into_iter().find_map(|(k, v)| match v {
+            layout_core::anim::AnimValue::Transform(ops) if k == "transform" => Some(ops),
+            _ => None,
+        });
+        t.animation_ids(Some(&NodeId(el))).into_iter().filter_map(ops).last()
+    });
+    let ops = match live {
+        Some(ops) => ops,
+        None => layout_core::css::parse_transform_list(&svg_tf_css(el).then(|| cascaded_declared(el, "transform")).flatten()?, &cx)?,
+    };
+    let mut p = crate::layout::PaintStyle::default();
+    p.transform = Some(ops);
+    p.transform_origin = Some([[0.0, 0.0], [0.0, 0.0]]);
+    Some(p.transform_matrix(0.0, 0.0).unwrap_or(layout_core::paint::IDENTITY))
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): getComputedStyle's `transform` of an unboxed SVG element (a shape inside an inline svg):
+/// [`svg_tf_list`] serialized as [`transform_computed`] serializes a box's.
+fn svg_transform_computed(el: usize) -> Option<String> {
+    if !with_doc(|d| d.element(NodeId(el)).is_some_and(|e| e.ns == html_core::Namespace::Svg)) {
+        return None;
+    }
+    let num = |v: &f32| format!("{}", (*v as f64 * 1e6).round() / 1e6 + 0.0);
+    Some(format!("matrix({})", svg_tf_list(el)?.iter().map(num).collect::<Vec<_>>().join(", ")))
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): the matrix the painter writes for SVG element `el`: [`svg_tf_list`] about its
+/// `transform-origin` under SVG's initial `transform-box: view-box` (keywords, percentages and lengths of the outer svg's
+/// viewBox size, else its content box; Chromium 158: `center` on a 200px svg is `100px 100px`).
+pub(crate) fn svg_anim_matrix(el: usize) -> Option<[f32; 6]> {
+    let [a, b, c, d, e, f] = svg_tf_list(el)?;
+    let Some(v) = svg_tf_css(el).then(|| cascaded_declared(el, "transform-origin")).flatten() else { return Some([a, b, c, d, e, f]) };
+    let svg = crate::render::svg_outer(&dom::node_ref(el));
+    let vb: Vec<f32> = svg.as_ref().and_then(|s| s.as_element()?.attributes.borrow().get("viewBox").map(str::to_string)).map(|v| v.split(|c: char| c == ',' || c.is_whitespace()).filter_map(|t| t.parse().ok()).collect()).unwrap_or_default();
+    let full = if vb.len() == 4 { (vb[2], vb[3]) } else { svg.and_then(|s| svg_content_box(s.id().0)).map_or((0.0, 0.0), |r| (r.2 as f32, r.3 as f32)) };
+    let mut t: Vec<&str> = v.split_whitespace().collect();
+    if matches!(t.first(), Some(&("top" | "bottom"))) {
+        t.insert(0, "center");
+    }
+    let at = |i: usize, full: f32| match t.get(i).copied().unwrap_or("center") {
+        "left" | "top" => 0.0,
+        "center" => full / 2.0,
+        "right" | "bottom" => full,
+        s => s.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()).map(|p| p * full / 100.0).unwrap_or_else(|| s.trim_end_matches("px").parse().unwrap_or(0.0)),
+    };
+    let (ox, oy) = (at(0, full.0), at(1, full.1));
+    Some([a, b, c, d, e + ox - (a * ox + c * oy), f + oy - (b * ox + d * oy)])
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): a `:hover` rule on a shape: when outer svg `svg`'s hovered descendants (fingerprint `k`)
+/// changed since its last paint, the per-DOM-version cascade cache ([`cascaded_declared`], which matches `:hover` against the
+/// engine's hover chain) is dropped so the painter reads the hovered values.
+pub(crate) fn svg_hover_sync(svg: usize, k: u64) {
+    if SVG_HOVER.with(|m| m.borrow_mut().insert(svg, k).is_some_and(|o| o != k)) {
+        CASCADED.with(|c| *c.borrow_mut() = None);
+    }
+}
+
+// ---- AETHERLAYOUTREMAINDERS (LEDGER SR1299): the computed overflow pair, aspect-ratio serialisation, the scroll write on a non-scroll container (named tail block) ----
+
+/// AETHERLAYOUTREMAINDERS (SR1299): the computed (overflow-x, overflow-y) from the cascaded pair, css-overflow-3 §3.1 as Chromium
+/// 158 computes it: a `visible` axis beside a `hidden` / `scroll` / `auto` one becomes `auto`; `clip` stays `clip`.
+fn overflow_pair(el: usize) -> (String, String) {
+    let side = |p: &str| cascaded_value(el, p).map(|v| v.to_ascii_lowercase()).unwrap_or_else(|| "visible".into());
+    let (x, y) = (side("overflow-x"), side("overflow-y"));
+    let scrolls = |v: &str| matches!(v, "hidden" | "scroll" | "auto" | "overlay");
+    let fix = |v: &str, o: &str| if v == "visible" && scrolls(o) { "auto".to_string() } else { v.to_string() };
+    (fix(&x, &y), fix(&y, &x))
+}
+
+/// AETHERLAYOUTREMAINDERS (SR1299): `computed_value` for overflow-x / overflow-y / overflow (the pair; the shorthand is `x`, or
+/// `x y` when they differ: Chromium 158 `hidden auto`) and aspect-ratio (`<a> / <b>` with `b` 1 when omitted, `auto ` kept in
+/// front: Chromium 158 `16 / 9`, `auto 2 / 1`, `2 / 1`); None for every other property.
+fn overflow_aspect_computed(el: usize, prop: &str) -> Option<String> {
+    match prop {
+        "overflow-x" => Some(overflow_pair(el).0),
+        "overflow-y" => Some(overflow_pair(el).1),
+        "overflow" => {
+            let (x, y) = overflow_pair(el);
+            Some(if x == y { x } else { format!("{x} {y}") })
+        }
+        "aspect-ratio" => {
+            let v = cascaded_value(el, prop)?.to_ascii_lowercase();
+            let auto = v.split_whitespace().any(|t| t == "auto");
+            let nums: Vec<f64> = v.replace('/', " ").split_whitespace().filter(|t| *t != "auto").map(|t| t.parse::<f64>()).collect::<Result<_, _>>().ok()?;
+            let (a, b) = match nums.as_slice() {
+                [] => return Some(v),
+                [a] => (*a, 1.0),
+                [a, b] => (*a, *b),
+                _ => return None,
+            };
+            Some(format!("{}{} / {}", if auto { "auto " } else { "" }, trim_num(a), trim_num(b)))
+        }
+        _ => None,
+    }
+}
+
+/// AETHERLAYOUTREMAINDERS (SR1299): CSSOM View §7: a scrollTop / scrollLeft write on an element that is no scroll container
+/// does nothing (Chromium 158: an `overflow: clip` or `visible` box reads back 0). The pair is visible / clip on both axes;
+/// form controls keep the write (their UA overflow, which the author cascade does not hold: a textarea scrolls).
+fn no_scroll_container(el: usize) -> bool {
+    let (x, y) = overflow_pair(el);
+    let still = |v: &str| matches!(v, "visible" | "clip");
+    still(&x) && still(&y) && !with_doc(|d| ["textarea", "select", "input", "iframe"].iter().any(|t| dom::is_html_tag(d, el, t)))
+}
+
+// ---- AETHERCSSOMSCROLLEXTENT (LEDGER SR1275): scrollWidth / scrollHeight read layout_core's one scroll extent (named tail block) ----
+
+/// AETHERCSSOMSCROLLEXTENT (SR1275): CSSOM View §6 — element `el`'s scrolling area (w, h) from its padding-box origin:
+/// `layout_core::scroll::scroll_size`, THE extent the scroller clamp (`max_scroll`) reads, on the element's own box, for
+/// every `overflow` value (a `visible` box is measured as if it scrolled): its descendants' boxes and end margins, text and
+/// line boxes, abspos boxes whose containing block chain reaches it, plus the end padding, never below the client size.
+/// Memoized per flush in [`Flushed`] by box (the extent reads layout only, never the scroll offsets). None for an inline
+/// box or an element with no box: the caller keeps its value.
+fn scroll_extent_of(el: usize) -> Option<(f32, f32)> {
+    if computed_value(el, "display") == "inline" {
+        return None;
+    }
+    with_layout(|f| {
+        let t = f.tree.node_map.iter().find(|(_, n)| n.id() == NodeId(el)).map(|(t, _)| *t)?;
+        f.tree.taffy.layout(t).ok()?;
+        Some(*f.extent.borrow_mut().entry(t).or_insert_with(|| layout_core::scroll::scroll_size(&f.tree, t)))
+    })
+}
+
+// ---- AETHERTEXTINDENTFIRSTLINE (LEDGER SR1282): an inline's offset box spans its line fragments (named tail block) ----
+
+/// AETHERTEXTINDENTFIRSTLINE (SR1282): CSSOM View §7 for an element's border-box fragments `v` (document space):
+/// offsetLeft / offsetTop from the FIRST fragment's top-left, offsetWidth / offsetHeight from the bounding box of all of
+/// them (Chromium: a link wrapped over two lines is as wide as its lines' union and two lines tall). With several
+/// fragments the empty ones are left out, as [`bounding`] does. One fragment (a block) answers itself.
+fn offset_fragments(v: &[(f32, f32, f32, f32)]) -> Option<(f32, f32, f32, f32)> {
+    let &(x, y, w, h) = v.first()?;
+    let live: Vec<_> = v.iter().filter(|r| v.len() == 1 || r.2 > 0.0 || r.3 > 0.0).collect();
+    if live.len() < 2 {
+        return Some((x, y, w, h));
+    }
+    let x0 = live.iter().map(|r| r.0).fold(f32::INFINITY, f32::min);
+    let y0 = live.iter().map(|r| r.1).fold(f32::INFINITY, f32::min);
+    let x1 = live.iter().map(|r| r.0 + r.2).fold(f32::NEG_INFINITY, f32::max);
+    let y1 = live.iter().map(|r| r.1 + r.3).fold(f32::NEG_INFINITY, f32::max);
+    Some((x, y, x1 - x0, y1 - y0))
+}
+
+// ---- AETHERRANGERECTSCARETPOINT (LEDGER SR1284): Range rects and caret-from-point on the painter's range plan and painted text boxes; computed font-stretch (named tail block) ----
+
+/// AETHERRANGERECTSCARETPOINT (SR1284): an element's bounding client rect (the union of its client rects).
+fn bounding(el: usize) -> (f64, f64, f64, f64) {
+    union_of(client_rects(el))
+}
+
+/// AETHERRANGERECTSCARETPOINT (SR1284): a DOMRectList of `rects` (an Array whose prototype is DOMRectList.prototype).
+pub(super) fn rect_list(vm: &mut Vm, rects: Vec<(f64, f64, f64, f64)>) -> Value {
+    let vals: Vec<Value> = rects.into_iter().map(|r| rect_obj(vm, r, false)).collect();
+    let arr = vm.new_array(vals);
+    let p = iface("DOMRectList").unwrap().proto;
+    vm.heap.get_mut(arr).proto = Some(p);
+    Value::Object(arr)
+}
+
+pub(super) fn rect_value(vm: &mut Vm, r: (f64, f64, f64, f64)) -> Value {
+    rect_obj(vm, r, false)
+}
+
+/// AETHERRANGERECTSCARETPOINT (SR1284): one text fragment of the script-side layout ([`with_layout`]) where it shows NOW,
+/// in viewport px: the painted box (x, line top / bottom, font) of the same fragment when the last frame painted it
+/// (render::TextBox, the record press_at's hit reads), else the layout's own fragment box (`adv` None: an unpainted or
+/// stale frame — a span inside it is interpolated by character, AETHER-RANGE-RECTS-UNPAINTED owes glyph precision).
+struct Placed {
+    ifc: taffy::NodeId,
+    frag: usize,
+    node: taffy::NodeId,
+    dom: usize,
+    x: f32,
+    w: f32,
+    top: f32,
+    bottom: f32,
+    adv: Option<crate::fonts::lines::Advancer>,
+}
+
+/// Every text fragment of `f`'s tree, placed (built once per call): per DOM Text node, the k-th painted box (by fragment
+/// index) pairs with the k-th fragment of that node in this tree when their widths agree within 0.5px.
+fn placed(f: &Flushed, scroll: (f64, f64)) -> Vec<Placed> {
+    let mut painted: HashMap<usize, Vec<crate::render::TextBox>> = HashMap::new();
+    for b in crate::render::text_boxes() {
+        painted.entry(b.dom).or_default().push(b);
+    }
+    for v in painted.values_mut() {
+        v.sort_by_key(|b| b.frag);
+    }
+    let mut seen: HashMap<usize, usize> = HashMap::new();
+    let (sx, sy) = (scroll.0 as f32, scroll.1 as f32);
+    layout_core::hit::text_boxes(&f.tree)
+        .into_iter()
+        .map(|c| {
+            let dom = f.tree.node_map.get(&c.node).map_or(usize::MAX, |n| n.id().0);
+            let k = seen.entry(dom).or_insert(0);
+            *k += 1;
+            let p = painted.get(&dom).and_then(|v| v.get(*k - 1)).filter(|b| (b.w - c.w).abs() < 0.5);
+            match p {
+                Some(b) => {
+                    let (dx, dy) = (b.scroll.0 as f32 - sx, b.scroll.1 as f32 - sy);
+                    Placed { ifc: c.ifc, frag: c.frag, node: c.node, dom, x: b.x + dx, w: c.w, top: b.top + dy, bottom: b.bottom + dy, adv: Some(b.adv) }
+                }
+                None => Placed { ifc: c.ifc, frag: c.frag, node: c.node, dom, x: c.x - sx, w: c.w, top: c.top - sy, bottom: c.bottom - sy, adv: None },
+            }
+        })
+        .collect()
+}
+
+/// The pen-relative x extent of bytes [s, e) of placed fragment `p` (text `text`): the painter's span, else by character.
+fn span_in(p: &Placed, text: &str, s: usize, e: usize) -> (f32, f32) {
+    match &p.adv {
+        Some(a) => crate::selection::frag_span(a, text, s, e),
+        None => {
+            let n = text.chars().count().max(1) as f32;
+            let at = |b: usize| p.w * text[..b.min(text.len())].chars().count() as f32 / n;
+            (at(s), at(e))
+        }
+    }
+}
+
+/// AETHERRANGERECTSCARETPOINT (SR1284): CSSOM View §6.4 (Range getClientRects): the client rects of the Text parts of the range (start, end) —
+/// one per selected fragment part, through the painter's own range plan (`selection::plan_range`); a range collapsed in
+/// a Text node gives one zero-width rect at its caret, the line box tall (what Chromium answers: caret-anchored popups).
+pub(super) fn range_text_rects(s: (usize, u32), e: (usize, u32)) -> Vec<(f64, f64, f64, f64)> {
+    use crate::layout::inline::Frag;
+    let collapsed = s == e;
+    let (mut a, mut b) = (crate::selection::Point { node: s.0, offset: s.1 }, crate::selection::Point { node: e.0, offset: e.1 });
+    let mut at_end = false;
+    if collapsed {
+        let len = with_doc(|d| matches!(d.data(NodeId(s.0)), html_core::NodeData::Text(_)).then(|| crate::selection::node_length(d, s.0))).unwrap_or(0);
+        if len == 0 {
+            return Vec::new();
+        }
+        if s.1 < len { b.offset = s.1 + 1 } else { a.offset = len - 1; at_end = true; }
+    }
+    let sel = crate::selection::Selection { anchor: a, focus: b };
+    let scroll = page(|p| p.scroll);
+    with_layout(|f| {
+        let mut plans: HashMap<taffy::NodeId, HashMap<usize, crate::selection::FragSel>> = HashMap::new();
+        let mut out = Vec::new();
+        for p in placed(f, scroll) {
+            let plan = plans.entry(p.ifc).or_insert_with(|| crate::selection::plan_range(&f.tree, p.ifc, sel));
+            let Some(fs) = plan.get(&p.frag).filter(|fs| fs.end > fs.start) else { continue };
+            let Some(Frag::Text { text, .. }) = f.tree.inline.get(&p.ifc).and_then(|il| il.frags.get(p.frag)) else { continue };
+            let (x0, x1) = span_in(&p, text, fs.start, fs.end);
+            let (x0, x1) = if collapsed { let c = if at_end { x1 } else { x0 }; (c, c) } else { (x0, x1) };
+            out.push(((p.x + x0) as f64, p.top as f64, (x1 - x0) as f64, (p.bottom - p.top) as f64));
+            if collapsed {
+                break;
+            }
+        }
+        out
+    })
+}
+
+/// AETHERRANGERECTSCARETPOINT (SR1284): CSSOM View §6.1 caretPositionFromPoint's (node, offset) at viewport (x, y):
+/// None outside the viewport or over no box ([`hit_test`], its pointer-events / visibility filter); a text control's
+/// host element and 0 (Chromium's answer for the shadow-included case; AETHER-CARET-FROM-POINT-SHADOW owed); over an
+/// img its parent and the img's index (+1 past its middle); else the ONE text hit press_at places a caret with
+/// (`layout_core::hit::hit`, through `selection::caret_x` on painted boxes, by character on unpainted ones) over the
+/// placed fragments whose parent element is not excluded; no text at all: (that element, 0).
+pub(super) fn caret_at(x: f64, y: f64) -> Option<(usize, u32)> {
+    let el = *hit_test(x, y).first()?;
+    let tag = with_doc(|d| dom::local_name_in(d, el));
+    if matches!(tag.as_str(), "input" | "textarea") {
+        return Some((el, 0));
+    }
+    if tag == "img" {
+        let past = client_rects(el).first().is_some_and(|r| x > r.0 + r.2 / 2.0);
+        return dom::parent_of(el).map(|p| (p, super::range::index_of(el) + past as u32));
+    }
+    let scroll = page(|p| p.scroll);
+    let boxes = with_layout(|f| placed(f, scroll));
+    let mut excluded: HashMap<usize, bool> = HashMap::new();
+    for p in &boxes {
+        if let Some(par) = dom::parent_of(p.dom) {
+            excluded.entry(par).or_insert_with(|| computed_value(par, "pointer-events") == "none" || computed_value(par, "visibility") == "hidden");
+        }
+    }
+    let keep: Vec<&Placed> = boxes.iter().filter(|p| !dom::parent_of(p.dom).is_some_and(|par| excluded.get(&par) == Some(&true))).collect();
+    let hit = with_layout(|f| {
+        let core: Vec<layout_core::hit::TextBox> = keep.iter().map(|p| layout_core::hit::TextBox { ifc: p.ifc, frag: p.frag, node: p.node, x: p.x, w: p.w, top: p.top, bottom: p.bottom }).collect();
+        let caret = |i: usize, text: &str, b: usize| span_in(keep[i], text, b, b).0;
+        layout_core::hit::hit(&f.tree, &core, |_| (x as f32, y as f32), caret, |n| n.id().0).map(|h| (h.point.node, h.point.offset))
+    });
+    Some(hit.unwrap_or((el, 0)))
+}
+
+/// The natives' entry: the point arguments (elementFromPoint's checks) and the page's own document, then [`caret_at`].
+pub(super) fn caret_hit(vm: &mut Vm, ctx: &CallCtx, what: &str) -> JsResult<Option<(usize, u32)>> {
+    let (x, y) = point_args(vm, ctx, what)?;
+    Ok(if this_main_doc(vm, ctx) { caret_at(x, y) } else { None })
+}
+
+/// AETHERRANGERECTSCARETPOINT (SR1284): css-fonts-4 §2.3: computed `font-stretch` is a percentage (Chromium: condensed
+/// "75%", semi-condensed "87.5%"); a declared percentage passes through.
+fn font_stretch_computed(el: usize) -> String {
+    let v = cascaded_value(el, "font-stretch").unwrap_or_default();
+    let v = v.trim();
+    if v.ends_with('%') && layout_core::css::parse_font_stretch(v).is_some() {
+        return v.to_string();
+    }
+    match layout_core::css::parse_font_stretch(v).unwrap_or(100) {
+        63 => "62.5%".into(),
+        88 => "87.5%".into(),
+        113 => "112.5%".into(),
+        p => format!("{p}%"),
+    }
 }

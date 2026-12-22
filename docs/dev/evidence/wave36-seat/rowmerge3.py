@@ -1,11 +1,28 @@
-# rowmerge3.py <base> <arc>: word-level 3-way merge of handlers.md L90 (ours = HEAD, base..arc = theirs). Exit 1 on conflict.
-import subprocess,sys,tempfile,os
-g=lambda r:subprocess.run(['git','show',r+':docs/dev/blueprint/handlers.md'],capture_output=True,text=True).stdout
-H=g('HEAD').split('\n'); rows={'o':H[89],'b':g(sys.argv[1]).split('\n')[89],'t':g(sys.argv[2]).split('\n')[89]}
-d=tempfile.mkdtemp(dir=os.environ.get('TMPDIR','/root/unaos-bench/scratch/cloud/wave36/tmp'))
-for k,v in rows.items(): open(f'{d}/{k}','w').write(v.replace(' ','\n')+'\n')
-r=subprocess.run(['git','merge-file','-p',f'{d}/o',f'{d}/b',f'{d}/t'],capture_output=True,text=True)
-if r.returncode!=0 or '<<<<<<<' in r.stdout: print('rowmerge3 conflict rc',r.returncode); sys.exit(1)
-row=r.stdout.rstrip('\n').replace('\n',' ')
-H[89]=row; open('docs/dev/blueprint/handlers.md','w').write('\n'.join(H))
-print('rowmerge3 ok lines',len(H),'balance',row.count('(')-row.count(')'),'grew',len(row)-len(rows['o']))
+# usage: rowmerge3.py <base-rev> <arc-rev>  : applies the arc's L90 clause edits onto the conflicted/HEAD handlers.md row
+import subprocess,sys,difflib,re
+def row(rev):
+    return subprocess.run(['git','show',rev+':docs/dev/blueprint/handlers.md'],capture_output=True,text=True).stdout.split('\n')[89]
+def toks(r): return re.split(r'(?=, AETHER-)',r)
+base,arc=row(sys.argv[1]),row(sys.argv[2])
+p='docs/dev/blueprint/handlers.md'; s=open(p).read().split('\n')
+a=[i for i,l in enumerate(s) if l.startswith('<<<<<<<')]
+if a:
+    a=a[0]; b=[i for i,l in enumerate(s) if l.startswith('>>>>>>>')][0]; head=s[a+1]
+else: a=b=89; head=s[89]
+tb,ta=toks(base),toks(arc)
+sm=difflib.SequenceMatcher(None,tb,ta,autojunk=False); ok=True
+for t,i1,i2,j1,j2 in sm.get_opcodes():
+    if t=='equal': continue
+    old=''.join(tb[i1:i2]); new=''.join(ta[j1:j2])
+    if t=='insert':
+        anc=tb[i1-1]
+        if head.count(anc)==1: head=head.replace(anc,anc+new); print('ins after',anc[:60])
+        elif i1==len(tb): head=head+new; print('appended')
+        else: print('FAIL insert anchor',head.count(anc),repr(anc[:120])); ok=False
+    else:
+        if head.count(old)==1: head=head.replace(old,new); print('repl',old[:70].replace('\n',' '))
+        else:
+            print('FAIL replace count',head.count(old),'\n OLD',repr(old[:400]),'\n NEW',repr(new[:400])); ok=False
+if ok:
+    s[a:b+1]=[head]; open(p,'w').write('\n'.join(s)); print('lines',len(s)-1,'paren',head.count('(')-head.count(')'))
+sys.exit(0 if ok else 1)

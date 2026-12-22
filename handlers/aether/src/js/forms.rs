@@ -331,6 +331,7 @@ pub fn navigate(vm: &mut Vm, form: usize, submitter: Option<usize>) {
     if !dom::is_connected(form) || CONSTRUCTING.with(|c| c.borrow().contains(&form)) {
         return;
     }
+    if dialog_submit(vm, form, submitter) { return; } // AETHERFORMSSUBMITROAD (SR1278): method=dialog closes its dialog, no navigation (tail block)
     let Ok(Some(pairs)) = entry_list(vm, form, submitter) else { return };
     if !dom::is_connected(form) {
         return;
@@ -361,6 +362,7 @@ pub fn user_submission(vm: &mut Vm, form: usize, submitter: Option<usize>, coord
     if !dom::is_connected(form) || CONSTRUCTING.with(|c| c.borrow().contains(&form)) {
         return None;
     }
+    if dialog_submit(vm, form, submitter) { return None; } // AETHERFORMSSUBMITROAD (SR1278): method=dialog closes its dialog, no navigation (tail block)
     CLICK_COORDS.with(|c| c.set(Some(coords)));
     let list = entry_list(vm, form, submitter);
     CLICK_COORDS.with(|c| c.set(None));
@@ -1163,3 +1165,38 @@ pub fn install(vm: &mut Vm) {
 
 // ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the prelude helpers, handlers and form maps follow the engine running script (named tail block) ----
 pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_cell(&HELPERS, &mut r.forms_helpers); super::swap_ref(&CONSTRUCTING, &mut r.constructing); super::swap_ref(&PAST_NAMES, &mut r.past_names); super::swap_cell(&FORM_HANDLER, &mut r.form_handler); super::swap_cell(&SELECT_HANDLER, &mut r.select_handler); }
+
+// ---- AETHERFORMSSUBMITROAD (LEDGER SR1278): a method=dialog submission closes its dialog (named tail block) ----
+
+/// AETHERFORMSSUBMITROAD (SR1278): HTML §4.10.21.3 "submit", the dialog step (after the submit event, before the entry
+/// list): when the method (`crate::forms::method_of`: the submitter's formmethod over the form's) is `dialog`, the nearest
+/// ancestor `<dialog>` closes with the submitter's value as its return value (none: the return value stays), through the
+/// element's own `close()` (the top layer's ONE close: returnValue, focus restore, the queued `close`); no navigation.
+/// A form with no ancestor dialog does nothing. True when the method is dialog (the caller stops).
+pub fn dialog_submit(vm: &mut Vm, form: usize, submitter: Option<usize>) -> bool {
+    let Some(doc) = page(|p| p.doc.clone()) else { return false };
+    let sub_ref = submitter.map(|s| doc.node_at(NodeId(s)));
+    if core::method_of(&doc.node_at(NodeId(form)), sub_ref.as_ref()) != "dialog" {
+        return false;
+    }
+    let dialog = with_doc(|d| {
+        let mut cur = d.parent(NodeId(form));
+        while let Some(p) = cur {
+            if d.element(p).is_some_and(|e| e.local.as_str() == "dialog") {
+                return Some(p.0);
+            }
+            cur = d.parent(p);
+        }
+        None
+    });
+    let Some(dialog) = dialog else { return true };
+    let result = submitter.and_then(|s| attr_value(s, "value")).map(|v| s(&v)).unwrap_or(Value::Undefined);
+    let target = wrap(vm, dialog);
+    let Value::Object(o) = target.clone() else { return true };
+    let close = vm.get(o, &PropertyKey::from_str("close")).unwrap_or(Value::Undefined);
+    if vm.is_callable(&close) {
+        super::invoke(vm, "close", &close, &target, &[result]);
+        super::checkpoint(vm);
+    }
+    true
+}

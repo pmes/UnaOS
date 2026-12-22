@@ -24,12 +24,12 @@ pub struct ParseCx {
     /// AETHERSTYLE3B (SR115): the query container's content-box (width, height) for the container-relative
     /// units (css-contain-3 §6.1: cqw / cqi on the nearest container with a width, cqh / cqb on the nearest
     /// with a height; None = the small viewport's axis). `remeasure` fills it per element after a first layout.
-    pub container: (Option<f32>, Option<f32>),
+    pub container: (Option<f32>, Option<f32>), pub lh: (f32, f32), // AETHERTEXTINDENTFIRSTLINE (SR1282): the `lh` / `rlh` basis (the element's and the root's used line height; `tree::line_units` fills it on the font-relative replay)
 }
 
 impl Default for ParseCx {
     fn default() -> Self {
-        ParseCx { viewport: (800.0, 600.0), font: (16.0, 16.0, 8.0, 8.0), container: (None, None) }
+        ParseCx { viewport: (800.0, 600.0), font: (16.0, 16.0, 8.0, 8.0), container: (None, None), lh: (16.0 * 1.15, 16.0 * 1.15) }
     }
 }
 
@@ -77,7 +77,7 @@ pub struct SpecifiedStyle<H: Host> {
     pub justify: Option<taffy::style::JustifyContent>,
     pub align_items: Option<taffy::style::AlignItems>, pub align_content: Option<taffy::style::AlignContent>, // AETHERCSSALIGNCONTENTFIELD (SR1016): align-content's own field, folded by fold_into on a flex container
     pub align_self: Option<taffy::style::AlignSelf>, pub align_self_auto: bool, pub justify_items: Option<taffy::style::AlignItems>, pub justify_self: Option<taffy::style::AlignSelf>, pub justify_self_auto: bool, // AETHERCSSALIGNSELFARM (SR1068): an explicit align-self auto (taffy None), carried over an earlier rule by merge_specified
-    pub box_sizing: Option<taffy::style::BoxSizing>,
+    pub box_sizing: Option<taffy::style::BoxSizing>, pub order: Option<i32>, // AETHERFLEXORDERRTL (SR1293): css-flexbox-1 §5.4 `order` (tree::flex_order_children reads it)
     /// `display: flex` (Some(true)) versus any other display (Some(false)).
     /// Aether lays every block out as a column flex box, so a real flex
     /// container is the one that gets CSS flex semantics: row by default,
@@ -102,7 +102,7 @@ pub struct SpecifiedStyle<H: Host> {
     /// between, and the base value of an implicit keyframe.
     pub transition: crate::anim::TransitionLists,
     pub animation: crate::anim::AnimationLists,
-    pub animatable: Vec<(String, String)>, pub inherit_box: u32, // fold seam SR1007: AETHERCSSWIDENONINHERITEDINHERIT's explicit-inherit bits (tail block)
+    pub animatable: Vec<(String, String)>, pub inherit_box: u32, pub grid: Option<alloc::boxed::Box<GridSpec>>, // AETHERLAYOUTGRID (SR1264): the grid properties (tail block). fold seam SR1007: AETHERCSSWIDENONINHERITEDINHERIT's explicit-inherit bits (tail block)
 }
 
 /// The generated-content properties of one element or pseudo-element, as specified: `content`
@@ -295,7 +295,7 @@ pub fn parse_quotes(value: &str) -> Option<Quotes> {
 impl<H: Host> SpecifiedStyle<H> {
     /// Folds the specified layout declarations into a taffy style.
     pub fn fold_into(&self, node_style: &mut Style) {
-        if let Some(d) = self.display { node_style.display = d; }
+        if let Some(d) = self.display { node_style.display = d; } self.fold_grid(node_style);
         if let Some(fd) = self.flex_direction { node_style.flex_direction = fd; }
         if self.flex_container == Some(true) {
             // CSS initial values for a flex container, replacing the
@@ -308,8 +308,8 @@ impl<H: Host> SpecifiedStyle<H> {
         } else if let Some(w) = self.flex_wrap {
             node_style.flex_wrap = w;
         }
-        if let Some(g) = self.row_gap { node_style.gap.height = g; }
-        if let Some(g) = self.column_gap { node_style.gap.width = g; }
+        if let Some(g) = self.row_gap.filter(|_| self.gap_applies()) { node_style.gap.height = g; } // AETHERLAYOUTGAPBREAKFIXES (SR1277): css-align-3 §8, only a flex / grid container's gap reaches taffy
+        if let Some(g) = self.column_gap.filter(|_| self.gap_applies()) { node_style.gap.width = g; } // SR1277: the multicol gutter is PaintStyle::col_gap's road
         if let Some(v) = self.flex_grow { node_style.flex_grow = v; }
         if let Some(v) = self.flex_shrink { node_style.flex_shrink = v; }
         if let Some(v) = self.flex_basis { node_style.flex_basis = v; }
@@ -455,14 +455,14 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                 _ => Some(1),
             };
             if !matches!(value, "inherit" | "initial" | "unset" | "revert") {
-                style.paint.list_item = Some(value == "list-item");
+                style.paint.list_item = Some(value == "list-item"); style.paint.flow_root = Some(value == "flow-root"); // AETHERFLOATBFC (SR1292): flow-root is the block arm plus this BFC marker
             }
-            apply_display(value, style);
+            apply_display(value, style); line_clamp_block(Some(value), style);
         }
         // css-lists-3 §3: the marker style (inherited); `list-style` takes
         // its type keyword (position/image parts are not painted).
-        "list-style-type" | "list-style" => {
-            for part in value.split_whitespace() {
+        "list-style-type" | "list-style" | "list-style-image" | "list-style-position" => { // AETHERTEXTINDENTFIRSTLINE (SR1282): list-style-position
+            for part in list_style_image::<H>(prop, value, style).split_whitespace() {
                 let code = match part {
                     "none" => Some(0),
                     "disc" => Some(1),
@@ -474,7 +474,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                     "lower-roman" => Some(7),
                     "upper-roman" => Some(8),
                     "decimal-leading-zero" => Some(9),
-                    _ => None,
+                    "inside" | "outside" => { style.paint.list_inside = Some(part == "inside"); None } _ => None, // AETHERTEXTINDENTFIRSTLINE (SR1282)
                 };
                 if code.is_some() {
                     style.paint.list_style = code;
@@ -502,6 +502,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                 style.generated.quotes = Some(q);
             }
         }
+        "grid-template-columns" | "grid-template-rows" | "grid-auto-columns" | "grid-auto-rows" | "grid-auto-flow" | "grid-template-areas" | "grid-row-start" | "grid-row-end" | "grid-column-start" | "grid-column-end" | "grid-row" | "grid-column" | "grid-area" | "grid-template" | "grid" => apply_grid::<H>(prop, value, style, cx), // AETHERLAYOUTGRID (SR1264)
         "flex-direction" => match value {
             "row" => style.flex_direction = Some(FlexDirection::Row),
             "column" => style.flex_direction = Some(FlexDirection::Column),
@@ -592,7 +593,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                 _ => style.max_width = d,
             }
         }
-        "height" => { style.height = parse_dimension_str(value, cx); if style.height.is_none() { font_rel_undo(&mut style.paint, prop, &fr); } }
+        "height" => { style.height = parse_dimension_str(value, cx); style.paint.has_height = style.height.map(|d| d != Dimension::auto()); if style.height.is_none() { font_rel_undo(&mut style.paint, prop, &fr); } }
         "max-height" => { style.max_height = parse_dimension_str(value, cx); if style.max_height.is_none() { font_rel_undo(&mut style.paint, prop, &fr); } }
         "table-layout" => match value {
             "fixed" => style.paint.table_fixed = Some(true),
@@ -872,7 +873,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         },
         // css-sizing-4 §5: `auto` | `<ratio>` | `auto && <ratio>`.
         "aspect-ratio" => match parse_aspect_ratio(value) {
-            Some(r) => style.aspect_ratio = Some(r),
+            Some(r) => { style.aspect_ratio = Some(r); style.paint.aspect_auto = Some(ratio_has_auto(value)); } // AETHERLAYOUTREMAINDERS (SR1299): `auto && <ratio>`
             None => {
                 if !is_neutral_keyword(value) {
                     H::record_css(&format!("aspect-ratio-value:{}", clip(value)));
@@ -921,7 +922,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
             }
         },
         // css-will-change-1 §2: a hint a UA may ignore.
-        "will-change" => {}
+        "will-change" => style.paint.will_change = Some(will_change_bits(value)), // AETHERLAYOUTREMAINDERS (SR1299): §2: a property that would make a stacking context / containing block makes one
         // AETHERSTYLE3 (SR103): css-contain-3 §3 — query containers (the host's second cascade evaluates
         // `@container` against their sizes) and size containment (`fold_into`).
         // AETHERSTYLE3C (SR122): `normal | [ [ size | inline-size ] || scroll-state ]` (css-conditional-5 §2.1).
@@ -971,7 +972,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                     _ => {}
                 }
             }
-            style.paint.contain_size = Some(size);
+            style.paint.contain_size = Some(size); style.paint.contain_cb = Some(contain_makes_cb(value)); // AETHERLAYOUTREMAINDERS (SR1299): layout / paint containment
             if paint {
                 style.paint.clip = Some(true);
             }
@@ -1095,10 +1096,9 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         // lays out no columns, so there is nothing for them to do (the column-* properties stay ledgered).
         "break-before" | "break-after" | "break-inside" | "page-break-before" | "page-break-after"
         | "page-break-inside" | "-webkit-column-break-before" | "-webkit-column-break-after"
-        | "-webkit-column-break-inside" => {}
-        // Float approximation: no real float layout (text does not wrap
-        // around the box), but a floated box sizes to content and hugs its
-        // edge instead of stretching full width.
+        | "-webkit-column-break-inside" => break_inside_arm(prop, value, &mut style.paint), // AETHERLAYOUTGAPBREAKFIXES (SR1277): the *break-inside names write PaintStyle::break_avoid
+        // Floats (AETHERFLOATBFC SR1292): the inline road and `tree::float_flow` place them; this arm
+        // sizes the box to content (width auto) on its side (the float arm below).
         "vertical-align" => {
             style.paint.vertical_align = match value {
                 "baseline" => Some((0, 0.0)),
@@ -1147,7 +1147,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         // this). Hiding the whole box would drop that image — only the
         // TEXT goes away. Small indents are ignored (no first-line
         // indent support).
-        "text-indent" => {
+        "text-indent" => { style.paint.text_indent = text_indent_of(value, cx).or(style.paint.text_indent); // AETHERTEXTINDENTFIRSTLINE (SR1282): the first-line indent (inline::first_line_edges); the IR hide below is kept
             if let Some(px) = parse_px(value, cx) {
                 if px <= -999.0 {
                     style.paint.text_hidden = Some(true);
@@ -1161,8 +1161,8 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         "text-justify" => { if let Some(c) = text_justify_code::<H>(value) { style.paint.text_justify = Some(c); } } "text-align-last" => { if let Some(c) = text_align_last_code::<H>(value) { style.paint.text_align_last = Some(c); } } "text-align" | "text-align-all" => text_align_apply::<H>(prop, value, style), // AETHERTEXTALIGNLAST (SR1062): text-align-last parses through text_align_last_code; AETHERTEXTALIGNALL (SR1185): text-align and its css-text-4 longhand text-align-all share ONE table (text_align_code)
         "justify-content" => match align_word::<H>(value) {
             "center" => style.justify = Some(taffy::style::JustifyContent::CENTER),
-            "flex-end" | "end" => style.justify = Some(taffy::style::JustifyContent::END),
-            "flex-start" | "start" | "normal" => style.justify = Some(taffy::style::JustifyContent::START),
+            "flex-end" => style.justify = Some(taffy::style::JustifyContent::FLEX_END), "end" => style.justify = Some(taffy::style::JustifyContent::END), // AETHERFLEXORDERRTL (SR1293): flex-end / flex-start are flex-relative (main-end of a reversed row is the left), end / start writing-mode-relative
+            "flex-start" | "normal" => style.justify = Some(taffy::style::JustifyContent::FLEX_START), "start" => style.justify = Some(taffy::style::JustifyContent::START),
             "space-between" => style.justify = Some(taffy::style::JustifyContent::SPACE_BETWEEN),
             "space-around" => style.justify = Some(taffy::style::JustifyContent::SPACE_AROUND),
             "space-evenly" => style.justify = Some(taffy::style::JustifyContent::SPACE_EVENLY),
@@ -1222,7 +1222,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         "box-shadow" | "-webkit-box-shadow" => {
             style.paint.shadows = Some(H::parse_box_shadow(value));
         }
-        "background-image" => match extract_css_url(value) {
+        "background-image" => match extract_css_url(value).or_else(|| image_set_url(value)) {
             Some(_) => bg_image_layers::<H>(&mut style.paint, value),
             None => { bg_image_clear::<H>(&mut style.paint, value);
                 if !is_neutral_keyword(value) {
@@ -1233,7 +1233,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         "background" => { bg_shorthand_reset::<H>(&mut style.paint, value); bg_currentcolor::<H>(&mut style.paint, value); sys_slot(&mut style.paint.sys_background, value);
             // Shorthand: a color and/or an image url, plus the repeat
             // keyword and a `position / size` pair when present.
-            bg_shorthand_none::<H>(&mut style.paint, value); bg_shorthand_layer_props::<H>(&mut style.paint, value); if extract_css_url(value).is_some() {
+            bg_shorthand_none::<H>(&mut style.paint, value); bg_shorthand_layer_props::<H>(&mut style.paint, value); if extract_css_url(value).or_else(|| image_set_url(value)).is_some() {
                 bg_image_layers::<H>(&mut style.paint, value);
             }
             let mut got_color = false;
@@ -1318,7 +1318,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
             "ltr" => style.paint.rtl = Some(false),
             _ => {}
         },
-        "unicode-bidi" => style.paint.unicode_bidi = unicode_bidi_code(value).or(style.paint.unicode_bidi),
+        "unicode-bidi" => style.paint.unicode_bidi = unicode_bidi_code(value).or(style.paint.unicode_bidi), "order" => apply_order::<H>(value, style), // AETHERFLEXORDERRTL (SR1293)
         "color-scheme" => { if let Some(s) = parse_color_scheme(value) { style.paint.color_scheme = Some(s); } } // AETHERCSSWIDECOLORCONTROLSDARK (SR1031)
         // css-text-decor-3 §4: offset-x offset-y [blur] && [color], comma-separated layers.
         "text-shadow" => {
@@ -1554,14 +1554,15 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
             "break-all" => style.paint.word_break = Some(1),
             "keep-all" => style.paint.word_break = Some(2),
             // Legacy: word-break: break-word = overflow-wrap: anywhere.
-            "break-word" => style.paint.overflow_wrap = Some(1),
+            "break-word" => style.paint.overflow_wrap = Some(2), // AETHERLINEBREAKFACTS (SR1281): css-text-3 §5.2: the same as overflow-wrap: anywhere
             _ => {}
         },
         "overflow-wrap" | "word-wrap" => match value {
             "normal" => style.paint.overflow_wrap = Some(0),
-            "break-word" | "anywhere" => style.paint.overflow_wrap = Some(1),
+            "break-word" => style.paint.overflow_wrap = Some(1), "anywhere" => style.paint.overflow_wrap = Some(2), // AETHERLINEBREAKFACTS (SR1281): anywhere (2) also feeds min-content
             _ => {}
         },
+        "hyphens" | "tab-size" | "line-break" => line_break_facts_decl(prop, value, style, cx), // AETHERLINEBREAKFACTS (SR1281)
         "letter-spacing" => {
             if value == "normal" {
                 style.paint.letter_spacing = Some(0.0);
@@ -1618,7 +1619,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         // lands. The icon-font-replacement idiom (a solid background-color
         // shaped by an SVG mask) is the whole reason UI icons exist as
         // one-colour boxes; without the stencil they paint as blobs.
-        "mask-image" | "-webkit-mask-image" => match extract_css_url(value) {
+        "mask-image" | "-webkit-mask-image" => match image_set_url(value).or_else(|| extract_css_url(value)) {
             Some(u) => style.paint.mask_image = Some(u),
             None => {
                 if !is_neutral_keyword(value) {
@@ -1737,6 +1738,9 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                 style.paint.caret_color = Some(c);
             }
         }
+        "accent-color" => { if let Some(c) = accent_color_value::<H>(value) { style.paint.accent_color = Some(c); } } // AETHERCSSCOLORMIXOKLCH (SR1268)
+        "isolation" => match value.trim().to_ascii_lowercase().as_str() { "isolate" => style.paint.isolate = Some(true), "auto" | "initial" | "unset" | "revert" => style.paint.isolate = Some(false), "inherit" => {} other => H::record_css(&format!("isolation-value:{}", clip(other))) }, // SR1268: css-compositing-1 §3.4
+        "mix-blend-mode" => match value.trim().to_ascii_lowercase().as_str() { "inherit" => {} "normal" | "initial" | "unset" | "revert" => style.paint.blend = Some(false), _ => style.paint.blend = Some(true) }, // AETHERLAYOUTREMAINDERS (SR1299): css-compositing-1 §3.2 (a stacking context; blending owed)
         "outline-offset" => {
             if let Some(px) = parse_px(value, cx) {
                 style.paint.outline_offset = Some(px);
@@ -1800,11 +1804,13 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         "cursor" => {
             let kw = value.rsplit(',').next().unwrap_or("").trim().to_ascii_lowercase();
             match cursor_keyword(&kw) {
-                Some(k) => style.cursor = Some(k),
+                Some(k) => match cursor_urls(value) { Some(u) => { style.cursor = Some(k); style.paint.cursor_urls = Some(u); } None => H::record_css(&format!("cursor-value:{}", clip(value))) },
                 None if matches!(kw.as_str(), "inherit" | "unset") => {}
                 None => H::record_css(&format!("cursor-value:{}", clip(value))),
             }
         }
+        "text-overflow" => match value { "clip" | "initial" | "unset" => style.paint.text_overflow = Some(0), "ellipsis" => style.paint.text_overflow = Some(1), v if is_neutral_keyword(v) => {} v => H::record_css(&format!("text-overflow-value:{}", clip(v))) }, // AETHERTEXTELLIPSISCLAMP (SR1267)
+        "line-clamp" | "-webkit-line-clamp" => line_clamp_arm::<H>(value, style), // AETHERTEXTELLIPSISCLAMP (SR1267)
         // Vendor-prefixed spellings of properties this engine implements
         // with the SAME value grammar. Only these are aliased: the old
         // `-webkit-box-*` flexbox properties (box-flex/box-align/box-pack)
@@ -2360,8 +2366,8 @@ pub fn resolve_vars<H: Host>(value: &str, depth: u8) -> String {
 pub fn extract_css_url(value: &str) -> Option<String> {
     let start = value.find("url(")?;
     let rest = &value[start + 4..];
-    let end = rest.find(')')?;
-    let inner = rest[..end].trim().trim_matches(|c| c == '"' || c == '\'').trim();
+    let end = css_url_end(rest)?;
+    let inner = css_url_unescape(&rest[..end]);
     if inner.is_empty() {
         return None;
     }
@@ -2377,7 +2383,7 @@ pub fn strip_css_urls(value: &str) -> String {
     while let Some(start) = rest.find("url(") {
         out.push_str(&rest[..start]);
         out.push(' ');
-        match rest[start + 4..].find(')') {
+        match css_url_end(&rest[start + 4..]) {
             Some(end) => rest = &rest[start + 4 + end + 1..],
             None => return out,
         }
@@ -2454,19 +2460,20 @@ pub fn merge_paint<H: Host>(dst: &mut PaintStyle<H>, src: &PaintStyle<H>) {
     }
     merge_border_pending(dst, src); merge_border_alpha(dst, src); if src.radius.is_some() { dst.radius_v = src.radius_v; } if src.color.is_some() { dst.color_alpha = src.color_alpha; } if src.decoration_color.is_some() { dst.deco_alpha = src.deco_alpha; } copy!(
         background, color, font_size, weight, border, line_height, hidden, clip, underline,
-        nowrap, family, italic, text_transform, border_width, bg_repeat, text_hidden,
+        nowrap, family, italic, text_transform, border_width, bg_repeat, text_hidden, text_indent, list_inside,
         mask_repeat, text_align, text_align_last, text_justify, object_fit, flex_container, border_style, radius,
-        white_space, word_break, overflow_wrap, letter_spacing, line_through, overline, display_kind, decoration_color, decoration_style, decoration_thickness, underline_offset, underline_position,
-        ua_vmargin, border_collapse, caption_side, border_spacing, has_width, position_kind, z_index,
-        list_item, list_style, vertical_align, float, opacity, font_size_rel, table_fixed, bg_alpha,
+        white_space, word_break, overflow_wrap, hyphens, tab_size, line_break, letter_spacing, line_through, overline, display_kind, decoration_color, decoration_style, decoration_thickness, underline_offset, underline_position,
+        ua_vmargin, border_collapse, caption_side, border_spacing, has_width, has_height, position_kind, z_index,
+        list_item, list_style, vertical_align, float, flow_root, opacity, font_size_rel, table_fixed, bg_alpha,
         stretch, word_spacing, rtl, unicode_bidi, clear, tf_translate, tf_rotate, tf_scale, transform_origin, inset_px,
         overflow, col_count, col_width, col_gap, col_fill, col_rule_width, col_rule_style, col_rule_color,
         writing_mode, text_orientation, container_type, contain_size,
         scrollbar_gutter, scroll_smooth, snap_type, snap_align, snap_stop, scroll_padding, col_span,
-        deco_clone, text_combine, scroll_margin, container_scroll,
-        outline_style, outline_width, outline_color, caret_color, outline_offset, synth_weight, synth_style, synth_small_caps, synth_position, small_caps, color_scheme,
+        deco_clone, text_combine, scroll_margin, container_scroll, break_avoid,
+        outline_style, outline_width, outline_color, caret_color, outline_offset, synth_weight, synth_style, synth_small_caps, synth_position, small_caps, color_scheme, accent_color, isolate, text_overflow, line_clamp,
+        will_change, contain_cb, blend, aspect_auto, // AETHERLAYOUTREMAINDERS (SR1299)
     );
-    clone!(text_shadows, transform, clip_path, filter, backdrop_filter, container_name); dst.merge_inherit(src); dst.merge_currentcolor(src); dst.merge_system_colors(src); merge_white_space_halves(dst, src); border_width_apply(dst); // SR1069
+    clone!(text_shadows, transform, clip_path, filter, backdrop_filter, container_name, list_image); dst.merge_inherit(src); dst.merge_currentcolor(src); dst.merge_system_colors(src); merge_white_space_halves(dst, src); border_width_apply(dst); // SR1069
     if let Some(src_list) = &src.font_rel {
         let list = dst.font_rel.get_or_insert_with(Vec::new);
         for (p, v) in src_list {
@@ -2475,7 +2482,7 @@ pub fn merge_paint<H: Host>(dst: &mut PaintStyle<H>, src: &PaintStyle<H>) {
         }
     }
     merge_bg_image_none(dst, src); merge_bg_layers(dst, src); clone!(pct_math, bg_gradient, shadows);
-    clone!(bg_image, bg_more, bg_size, bg_position, bg_repeat_more, bg_position_more, bg_size_more, mask_image, mask_size, mask_position, object_position);
+    clone!(bg_image, bg_more, bg_size, bg_position, bg_repeat_more, bg_position_more, bg_size_more, mask_image, mask_size, mask_position, object_position, cursor_urls);
 }
 
 
@@ -2606,8 +2613,8 @@ pub fn merge_specified<H: Host>(dst: &mut SpecifiedStyle<H>, src: &SpecifiedStyl
     take!(display, flex_direction, width, height, position,
           inset_top, inset_left, inset_right, inset_bottom, justify, align_items, align_content, align_self, justify_items, justify_self,
           max_width, max_height, min_width, min_height, box_sizing,
-          flex_container, flex_wrap, row_gap, row_gap_normal, column_gap, flex_grow, flex_shrink, flex_basis, aspect_ratio); // SR1181: row_gap_normal
-    merge_paint(&mut dst.paint, &src.paint); dst.merge_inherit_box(src);
+          flex_container, flex_wrap, row_gap, row_gap_normal, column_gap, flex_grow, flex_shrink, flex_basis, aspect_ratio, order); // SR1181: row_gap_normal; SR1293: order
+    merge_paint(&mut dst.paint, &src.paint); dst.merge_inherit_box(src); merge_grid(dst, src);
     dst.transition.merge(&src.transition);
     dst.animation.merge(&src.animation);
     for (p, v) in &src.animatable {
@@ -2706,7 +2713,7 @@ fn font_unit_px(unit: &str, cx: &ParseCx) -> Option<f32> {
         "em" => Some(em),
         "rem" => Some(rem),
         "ex" => Some(ex),
-        "ch" => Some(ch),
+        "ch" => Some(ch), "lh" => Some(cx.lh.0), "rlh" => Some(cx.lh.1), // AETHERTEXTINDENTFIRSTLINE (SR1282): css-values-4 §6.1.1
         _ => None,
     }
 }
@@ -2714,7 +2721,7 @@ fn font_unit_px(unit: &str, cx: &ParseCx) -> Option<f32> {
 /// A number with a font-relative unit, as a value in px at the current
 /// basis (`1.5em`, `2rem`, `3ex`, `10ch`).
 fn parse_font_relative(v: &str, cx: &ParseCx) -> Option<f32> {
-    for unit in ["rem", "em", "ex", "ch"] {
+    for unit in ["rlh", "rem", "lh", "em", "ex", "ch"] { // AETHERTEXTINDENTFIRSTLINE (SR1282): lh / rlh
         if let Some(n) = v.strip_suffix(unit) {
             let n = n.trim();
             if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e')) {
@@ -2741,7 +2748,7 @@ pub fn is_font_relative(value: &str) -> bool {
             while i < b.len() && b[i].is_ascii_alphabetic() {
                 i += 1;
             }
-            if matches!(&value[start..i], "em" | "rem" | "ex" | "ch") {
+            if matches!(&value[start..i], "em" | "rem" | "ex" | "ch" | "lh" | "rlh") { // AETHERTEXTINDENTFIRSTLINE (SR1282)
                 return true;
             }
         } else {
@@ -3067,7 +3074,7 @@ impl MathParser<'_> {
 
 /// `display` value -> Aether's box approximation (flex-backed).
 fn apply_display<H: Host>(value: &str, style: &mut SpecifiedStyle<H>) {
-    match value {
+    contents_display(value, style); match value { // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the `contents` flag first (tail block)
         "none" => style.display = Some(Display::None),
         // Real flex containers: CSS flex semantics (see fold_into).
         "flex" | "inline-flex" | "-webkit-box" | "-webkit-inline-box" | "-webkit-flex"
@@ -3089,6 +3096,8 @@ fn apply_display<H: Host>(value: &str, style: &mut SpecifiedStyle<H>) {
             style.flex_container = Some(false);
             style.flex_direction = Some(FlexDirection::Row);
         }
+        "contents" => {} // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): no box (the host splices the children; AETHER.ELF's builder does not yet, owed)
+        "grid" | "inline-grid" => apply_display_grid(style), // AETHERLAYOUTGRID (SR1264)
         "inherit" | "initial" | "unset" | "revert" => {}
         other => H::record_css(&format!("display:{}", other)),
     }
@@ -3854,10 +3863,10 @@ impl<H: Host> SpecifiedStyle<H> {
         }
         if bits & INHERIT_BOX_DISPLAY != 0 {
             (self.display, self.flex_container) = (None, None);
-            (self.paint.display_kind, self.paint.flex_container, self.paint.list_item) = (None, None, None);
+            (self.paint.display_kind, self.paint.flex_container, self.paint.list_item, self.paint.flow_root) = (None, None, None, None); // AETHERFLOATBFC (SR1292): flow_root
         }
         if bits & INHERIT_BOX_WIDTH != 0 { (self.width, self.paint.has_width) = (None, None); }
-        if bits & INHERIT_BOX_HEIGHT != 0 { self.height = None; }
+        if bits & INHERIT_BOX_HEIGHT != 0 { (self.height, self.paint.has_height) = (None, None); } // AETHERIMGATTRHINTHEIGHTAUTO (SR1239)
         if bits & INHERIT_BOX_POSITION != 0 { (self.position, self.paint.position_kind) = (None, None); }
         if bits & INHERIT_BOX_BORDER != 0 {
             (self.paint.border, self.paint.border_width, self.paint.border_style, self.paint.border_alpha) = (None, None, None, None); self.paint.border_pending = None;
@@ -3990,8 +3999,8 @@ fn font_rel_undo<H: Host>(paint: &mut PaintStyle<H>, prop: &str, fr: &FontRelUnd
 /// [`apply_declaration`] except `direction`. THE one list of the parsed longhand names; `css_wide_all_list_covers_arms`
 /// (tests/css_wide_initial.rs) pins that every arm name is here or in [`ALL_SKIPPED`], so a new arm reds the pin.
 pub const ALL_LONGHANDS: &[&str] = &[
-    "display", "list-style-type", "content", "counter-reset", "counter-set", "counter-increment", "quotes",
-    "flex-direction", "flex-wrap", "row-gap", "column-gap", "flex-grow", "flex-shrink", "flex-basis",
+    "display", "list-style-type", "list-style-image", "list-style-position", "content", "counter-reset", "counter-set", "counter-increment", "quotes",
+    "flex-direction", "flex-wrap", "row-gap", "column-gap", "flex-grow", "flex-shrink", "flex-basis", "order", // SR1293: order
     "width", "min-width", "max-width", "height", "min-height", "max-height",
     "table-layout", "border-collapse", "caption-side", "border-spacing",
     "overflow-x", "overflow-y", "scrollbar-gutter", "scroll-behavior", "scroll-snap-type", "scroll-snap-align", "scroll-snap-stop",
@@ -4001,15 +4010,15 @@ pub const ALL_LONGHANDS: &[&str] = &[
     "margin-top", "margin-right", "margin-bottom", "margin-left",
     "position", "z-index", "top", "right", "bottom", "left",
     "aspect-ratio", "transform", "translate", "rotate", "scale", "transform-origin", "transform-style", "backface-visibility", "perspective", "perspective-origin", "transform-box",
-    "clip-path", "will-change", "container-type", "container-name", "contain",
+    "clip-path", "will-change", "container-type", "container-name", "contain", "mix-blend-mode", // SR1299: mix-blend-mode
     "writing-mode", "text-combine-upright", "text-orientation",
     "column-count", "column-width", "column-fill", "column-rule-width", "column-rule-style", "column-rule-color", "column-span", "box-decoration-break",
     "filter", "backdrop-filter", "break-before", "break-after", "break-inside",
-    "vertical-align", "clear", "float", "text-indent", "text-align", "text-align-all", "text-align-last", "text-justify", "justify-content", "align-items", "align-content", "align-self", "justify-items", "justify-self", // SR1068 SR1088
+    "vertical-align", "clear", "float", "text-indent", "text-align", "text-align-all", "text-align-last", "text-justify", "justify-content", "align-items", "align-content", "align-self", "justify-items", "justify-self", "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-auto-flow", "grid-template-areas", "grid-row-start", "grid-row-end", "grid-column-start", "grid-column-end", // SR1068 SR1088; SR1264 the grid longhands
     "background-color", "background-image", "background-size", "background-position", "background-repeat", "box-shadow",
     "color", "font-family", "font-stretch", "font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps", "font-synthesis-position", "font-variant-caps", "font-size", "font-weight", "font-style", "line-height",
     "word-spacing", "letter-spacing", "text-shadow", "visibility", "opacity",
-    "text-decoration-line", "white-space", "white-space-collapse", "text-wrap-mode", "word-break", "overflow-wrap", "box-sizing", "text-transform",
+    "text-decoration-line", "white-space", "white-space-collapse", "text-wrap-mode", "word-break", "overflow-wrap", "hyphens", "tab-size", "line-break", "box-sizing", "text-transform",
     "object-fit", "object-position", "mask-image", "mask-size", "mask-position", "mask-repeat",
     "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
     "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius",
@@ -4020,8 +4029,8 @@ pub const ALL_LONGHANDS: &[&str] = &[
     "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "text-decoration-color",
     // SR1038 / SR1045 folds: text-decoration-style / -thickness, text-underline-offset / -position (the arms landed with their folds).
     "text-decoration-style", "text-decoration-thickness", "text-underline-offset", "text-underline-position",
-    "caret-color", // SR1040 fold
-    "color-scheme", // SR1031 fold: the color-scheme arm (inherited; `all` resets it)
+    "caret-color", "accent-color", "isolation", // SR1040 fold; SR1268: accent-color, isolation
+    "color-scheme", "text-overflow", "line-clamp", // SR1031 fold: the color-scheme arm (inherited; `all` resets it)
 ];
 
 /// AETHERCSSWIDEALL (SR1021): the arm names `all` does not iterate, by reason.
@@ -4029,11 +4038,11 @@ pub const ALL_SKIPPED: &[&str] = &[
     // css-cascade-4 §3.1: `all` leaves `direction` and `unicode-bidi` (its arm is SR1008's; the SR1021 fold added the name); `all` is this arm.
     "direction", "unicode-bidi", "all",
     // SHORTHANDS: reset through their longhands, which are listed (the `border-width` shorthand under initial / unset would write 3px into every side of `paint.border` and re-create the sides `border-*-style: none` cleared).
-    "list-style", "text-wrap", "flex-flow", "gap", "flex", "overflow", "scroll-padding", "scroll-margin", "padding", "margin", "inset", "container", "columns", "column-rule", "background", "font-synthesis", "font-variant", "font", "border", "border-top", "border-right", "border-bottom", "border-left", "border-style", "border-color", "border-width", "border-radius", "text-decoration", "mask", "outline",
+    "list-style", "text-wrap", "flex-flow", "gap", "flex", "overflow", "scroll-padding", "scroll-margin", "padding", "margin", "inset", "container", "columns", "column-rule", "background", "font-synthesis", "font-variant", "font", "border", "border-top", "border-right", "border-bottom", "border-left", "border-style", "border-color", "border-width", "border-radius", "text-decoration", "mask", "outline", "grid-row", "grid-column", "grid-area", "grid-template", "grid",
     // LOGICAL names: `apply_logical` / the scroll-margin arms re-apply them as the physical longhands listed.
     "overflow-inline", "overflow-block", "scroll-margin-block", "scroll-margin-inline", "scroll-margin-block-start", "scroll-margin-block-end", "scroll-margin-inline-start", "scroll-margin-inline-end",
     // ALIAS spellings of a listed name (the same field, the same value grammar).
-    "grid-gap", "grid-row-gap", "grid-column-gap", "-webkit-text-combine", "-ms-text-combine-horizontal", "page-break-before", "page-break-after", "page-break-inside", "-webkit-column-break-before", "-webkit-column-break-after", "-webkit-column-break-inside", "-webkit-box-shadow", "word-wrap", "-webkit-mask", "-webkit-mask-image", "-webkit-mask-size", "-webkit-mask-position", "-webkit-mask-repeat", "place-content", "place-items", "place-self", // SR1074
+    "grid-gap", "grid-row-gap", "grid-column-gap", "-webkit-text-combine", "-ms-text-combine-horizontal", "page-break-before", "page-break-after", "page-break-inside", "-webkit-column-break-before", "-webkit-column-break-after", "-webkit-column-break-inside", "-webkit-box-shadow", "word-wrap", "-webkit-mask", "-webkit-mask-image", "-webkit-mask-size", "-webkit-mask-position", "-webkit-mask-repeat", "place-content", "place-items", "place-self", "-webkit-line-clamp", // SR1074
 ];
 
 /// AETHERCSSWIDEALL (SR1021): `all: inherit | initial | unset` applies the keyword to each of [`ALL_LONGHANDS`] through
@@ -4117,7 +4126,7 @@ pub fn erase_reverted<H: Host>(s: &mut SpecifiedStyle<H>, bits: u32) {
         s.flex_container = None;
         s.paint.flex_container = None;
         s.paint.display_kind = None;
-        s.paint.list_item = None;
+        s.paint.list_item = None; s.paint.flow_root = None; // AETHERFLOATBFC (SR1292)
     }
     for i in 0..4 {
         if bits & (2 << i) != 0 {
@@ -4347,8 +4356,8 @@ fn self_alignment<H: Host>(prop: &str, word: &str, auto: bool) -> Option<Option<
     match word {
         "auto" if auto => Some(None),
         "center" => Some(Some(A::CENTER)),
-        "flex-end" | "end" => Some(Some(A::END)),
-        "flex-start" | "start" => Some(Some(A::START)),
+        "flex-end" => Some(Some(A::FLEX_END)), "end" => Some(Some(A::END)), // AETHERFLEXORDERRTL (SR1293): flex-relative vs writing-mode-relative
+        "flex-start" => Some(Some(A::FLEX_START)), "start" => Some(Some(A::START)),
         "baseline" => Some(Some(A::BASELINE)),
         "stretch" | "normal" => Some(Some(A::STRETCH)),
         "inherit" => None,
@@ -4640,7 +4649,7 @@ pub fn declaration_parses<H: Host, S: ProbeSink>(prop: &str, value: &str, cx: &P
 /// shorthand): a `url(...)` written before any `-gradient(` is a url layer, else a gradient the host parses; `none`
 /// and a value neither road reads are no layer.
 fn parse_bg_layer<H: Host>(layer: &str) -> Option<crate::paint::BgLayer<H>> {
-    let lower = layer.to_ascii_lowercase();
+    if let Some(l) = image_set_layer::<H>(layer) { return l; } let lower = layer.to_ascii_lowercase();
     match (lower.find("url("), lower.find("-gradient(")) {
         (Some(u), Some(g)) if u < g => extract_css_url(layer).map(crate::paint::BgLayer::Url),
         (_, Some(_)) => H::parse_gradient(layer).map(crate::paint::BgLayer::Gradient),
@@ -5007,8 +5016,8 @@ fn apply_align_self<H: Host>(word: &str, style: &mut SpecifiedStyle<H>) {
     let v = match word {
         "auto" => None,
         "center" => Some(A::CENTER),
-        "flex-end" | "end" => Some(A::END),
-        "flex-start" | "start" => Some(A::START),
+        "flex-end" => Some(A::FLEX_END), "end" => Some(A::END), // AETHERFLEXORDERRTL (SR1293): flex-relative vs writing-mode-relative
+        "flex-start" => Some(A::FLEX_START), "start" => Some(A::START),
         "baseline" => Some(A::BASELINE),
         "stretch" | "normal" => Some(A::STRETCH),
         "inherit" => return,
@@ -5398,4 +5407,630 @@ fn radius_v_corner(prior: Option<[f32; 4]>, r: &[f32; 4], i: usize, value: &str,
 /// None when the vertical radii equal the horizontal ones and none is a percentage (a % resolves per axis, so it rides Some).
 fn radius_v_norm(h: &[f32; 4], v: [f32; 4]) -> Option<[f32; 4]> {
     if v == *h && h.iter().all(|&a| a >= 0.0) { None } else { Some(v) }
+}
+
+// ---- AETHERCSSIMAGESETCURSOR (LEDGER SR1259): image-set() layers in one canonical url string; cursor url candidates (named tail block) ----
+
+/// AETHERCSSIMAGESETCURSOR (SR1259): css-images-4 §2.4 `image-set(<option>#)` / `-webkit-image-set(...)` in `value` as the
+/// canonical layer string `paint::image_set_options` reads: `image-set(` + options joined by '\n' + `)`, each
+/// `<dppx> <type|*> <url>` (the url last: a data: url holds commas). An option is `url(..)` or a quoted string with an
+/// optional resolution (`x`, `dppx`, `dpi`, `dpcm`; default 1x) and `type(..)`; None when no option names a url.
+pub fn image_set_url(value: &str) -> Option<String> {
+    let start = value.to_ascii_lowercase().find("image-set(")? + "image-set(".len();
+    let (end, opts) = image_set_scan(&value[start..]);
+    end?;
+    let opts: Vec<String> = opts.into_iter().filter_map(image_set_option).collect();
+    (!opts.is_empty()).then(|| format!("image-set({})", opts.join("\n")))
+}
+
+/// AETHERCSSIMAGESETCURSOR (SR1259): `v` begins just inside a `(`: the index of its matching `)` and the pieces between
+/// the commas at that depth, quotes respected (a quoted data: url keeps its comma).
+fn image_set_scan(v: &str) -> (Option<usize>, Vec<&str>) {
+    let (mut depth, mut quote, mut from, mut out) = (1i32, None, 0, Vec::new());
+    for (i, c) in v.char_indices() {
+        match (quote, c) {
+            (Some(q), c) => if c == q { quote = None },
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '(') => depth += 1,
+            (None, ')') => { depth -= 1; if depth == 0 { out.push(v[from..i].trim()); return (Some(i), out); } }
+            (None, ',') if depth == 1 => { out.push(v[from..i].trim()); from = i + 1; }
+            _ => {}
+        }
+    }
+    (None, out)
+}
+
+/// AETHERCSSIMAGESETCURSOR (SR1259): one option as `<dppx> <type|*> <url>`; a gradient or an unreadable option is None.
+fn image_set_option(opt: &str) -> Option<String> {
+    let (url, rest) = if opt.len() >= 4 && opt[..4].eq_ignore_ascii_case("url(") {
+        let e = 4 + image_set_scan(&opt[4..]).0?;
+        (extract_css_url(&opt[..=e])?, &opt[e + 1..])
+    } else {
+        let q = opt.chars().next().filter(|c| *c == '"' || *c == '\'')?;
+        let e = 1 + opt[1..].find(q)?;
+        (opt[1..e].trim().to_string(), &opt[e + 1..])
+    };
+    let (mut res, mut ty) = (1.0f32, "*");
+    for tok in rest.split_whitespace() {
+        match tok.to_ascii_lowercase().strip_prefix("type(") {
+            Some(t) => ty = &tok[5..5 + t.trim_end_matches(')').len()],
+            None => res = image_set_res(tok)?,
+        }
+    }
+    let ty = ty.trim_matches(|c| c == '"' || c == '\'');
+    (!url.is_empty() && !ty.is_empty()).then(|| format!("{res} {ty} {url}"))
+}
+
+/// AETHERCSSIMAGESETCURSOR (SR1259): a `<resolution>` in dppx (css-values-4 §7.4: 96dpi = 1dppx = 1x, 1dpcm = 2.54dpi).
+fn image_set_res(tok: &str) -> Option<f32> {
+    let t = tok.to_ascii_lowercase();
+    let (n, k) = [("dppx", 1.0), ("dpcm", 2.54 / 96.0), ("dpi", 1.0 / 96.0), ("x", 1.0)].iter().find_map(|(u, k)| t.strip_suffix(u).map(|n| (n.to_string(), *k)))?;
+    n.parse::<f32>().ok().map(|n| n * k).filter(|r| *r > 0.0)
+}
+
+/// AETHERCSSIMAGESETCURSOR (SR1259): `parse_bg_layer`'s image-set road: Some for a layer that IS an image-set (Url = the
+/// canonical string; a set naming no url = its FIRST gradient option, a gradient being resolution-independent), else None.
+fn image_set_layer<H: Host>(layer: &str) -> Option<Option<crate::paint::BgLayer<H>>> {
+    let t = layer.trim();
+    let open = t.find('(').filter(|_| t.to_ascii_lowercase().starts_with("image-set(") || t.to_ascii_lowercase().starts_with("-webkit-image-set("))? + 1;
+    Some(image_set_url(t).map(crate::paint::BgLayer::Url).or_else(|| {
+        image_set_scan(&t[open..]).1.into_iter().filter(|o| o.to_ascii_lowercase().contains("-gradient(")).find_map(|o| {
+            let p = o.find('(')? + 1;
+            H::parse_gradient(&o[..p + image_set_scan(&o[p..]).0? + 1]).map(crate::paint::BgLayer::Gradient)
+        })
+    }))
+}
+
+/// AETHERCSSIMAGESETCURSOR (SR1259): css-ui-4 §5.1 `[<url> [<x> <y>]?,]* <keyword>`: the url candidates before the keyword
+/// with their hotspots (default 0 0); None (the declaration invalid) when an item is not `url(..)` with zero or two numbers.
+fn cursor_urls(value: &str) -> Option<Vec<(String, f32, f32)>> {
+    let items = crate::anim::split_commas(value);
+    items[..items.len().saturating_sub(1)]
+        .iter()
+        .map(|it| {
+            let e = 4 + css_url_end(it.get(4..).filter(|_| it.len() >= 4 && it[..4].eq_ignore_ascii_case("url("))?)?;
+            let n = it[e + 1..].split_whitespace().map(|t| t.parse::<f32>().ok()).collect::<Option<Vec<f32>>>()?;
+            let (x, y) = match n[..] { [] => (0.0, 0.0), [x, y] => (x, y), _ => return None };
+            Some((extract_css_url(&it[..=e])?, x, y))
+        })
+        .collect()
+}
+
+// ---- AETHERLISTSTYLECONTENTIMAGE (LEDGER SR1258): list-style-image in the longhand and the list-style shorthand (named tail block) ----
+
+/// AETHERLISTSTYLECONTENTIMAGE (SR1258): css-lists-3 §3.2 / §3.4: writes `PaintStyle::list_image` from the `list-style-image`
+/// longhand or the `list-style` shorthand: a `url()` is `Some(Some(url))`; the longhand's `none` / `initial` and a shorthand with
+/// no url (the shorthand resets its omitted longhands) are `Some(None)`; `inherit` / `unset` / `revert` leave the field to the
+/// painter's inheritance; a gradient is not parsed (owed AETHER-LIST-STYLE-IMAGE-GRADIENT). Returns the text the arm's
+/// type-keyword loop reads: the value, or "" for the image longhand (its `none` is not a type).
+fn list_style_image<'a, H: Host>(prop: &str, value: &'a str, style: &mut SpecifiedStyle<H>) -> &'a str {
+    if prop == "list-style-type" {
+        return value;
+    }
+    let kw = |k: &str| value.trim().eq_ignore_ascii_case(k);
+    if !(kw("inherit") || kw("unset") || kw("revert") || kw("revert-layer")) {
+        let url = extract_css_url(value);
+        if url.is_some() || prop == "list-style" || kw("none") || kw("initial") {
+            style.paint.list_image = Some(url);
+        }
+    }
+    if prop == "list-style-image" { "" } else { value }
+}
+
+// ---- AETHERLAYOUTGRID (LEDGER SR1264): CSS Grid parsed into taffy's own grid styles (named tail block) ----
+
+use taffy::style::{GridAutoFlow, GridPlacement, GridTemplateArea, GridTemplateAreas, GridTemplateComponent, GridTemplateRepetition, MaxTrackSizingFunction, MinTrackSizingFunction, RepetitionCount, TrackSizingFunction};
+
+/// AETHERLAYOUTGRID (SR1264): the grid properties an element's rules specified (css-grid-2 §7, §8), each `Some` once written;
+/// [`SpecifiedStyle::fold_grid`] folds them into the box's taffy style, [`merge_grid`] overlays them rule by rule. `areas`
+/// `Some(None)` is `none`; `lines` is [row-start, row-end, column-start, column-end].
+#[derive(Default, Clone, Debug, PartialEq)]
+pub struct GridSpec {
+    pub template_columns: Option<Vec<GridTemplateComponent<String>>>,
+    pub template_rows: Option<Vec<GridTemplateComponent<String>>>,
+    pub auto_columns: Option<Vec<TrackSizingFunction>>,
+    pub auto_rows: Option<Vec<TrackSizingFunction>>,
+    pub auto_flow: Option<GridAutoFlow>,
+    pub areas: Option<Option<GridTemplateAreas<String>>>,
+    pub lines: [Option<GridPlacement<String>>; 4],
+}
+
+/// AETHERLAYOUTGRID (SR1264): `display: grid | inline-grid` (css-grid-2 §5.1) is taffy's grid container on the flex road's item
+/// fact (`flex_container`): its children are blockified items, never an inline formatting context or a margin-collapse run.
+fn apply_display_grid<H: Host>(style: &mut SpecifiedStyle<H>) {
+    (style.display, style.flex_container, style.paint.flex_container) = (Some(Display::Grid), Some(true), Some(true));
+}
+
+/// AETHERLAYOUTGRID (SR1264): one grid declaration. `initial` / `unset` (non-inherited) write the initial value; `inherit` and
+/// `revert` leave the cascade as it is (owed AETHER-LAYOUT-GRID-INHERIT); a value the grammar refuses is dropped and recorded.
+fn apply_grid<H: Host>(prop: &str, value: &str, style: &mut SpecifiedStyle<H>, cx: &ParseCx) {
+    let kw = value.trim().to_ascii_lowercase();
+    let v = match kw.as_str() {
+        "inherit" | "revert" | "revert-layer" => return,
+        "initial" | "unset" => match prop { "grid-auto-flow" => "row", "grid-auto-columns" | "grid-auto-rows" => "auto", p if p.starts_with("grid-template") || p == "grid" => "none", _ => "auto" },
+        _ => value,
+    };
+    let mut g = style.grid.as_deref().cloned().unwrap_or_default();
+    if grid_set(prop, v, &mut g, cx) { style.grid = Some(alloc::boxed::Box::new(g)) } else { H::record_css(&format!("grid-value:{}:{}", prop, clip(value))) }
+}
+
+/// AETHERLAYOUTGRID (SR1264): parse `v` for `prop` into `g`; false (nothing written) when the grammar refuses it. The shorthands:
+/// grid-row / grid-column (`a / b`), grid-area (1-4 lines), grid-template and grid (`none` or `<rows> / <columns>`; the area-string
+/// and `auto-flow` forms are owed AETHER-LAYOUT-GRID-SHORTHAND-AREAS).
+fn grid_set(prop: &str, v: &str, g: &mut GridSpec, cx: &ParseCx) -> bool {
+    const LONG: [&str; 4] = ["grid-row-start", "grid-row-end", "grid-column-start", "grid-column-end"];
+    match prop {
+        "grid-template-columns" => grid_tracks(v, cx).map(|t| g.template_columns = Some(t)).is_some(),
+        "grid-template-rows" => grid_tracks(v, cx).map(|t| g.template_rows = Some(t)).is_some(),
+        "grid-auto-columns" | "grid-auto-rows" => {
+            let Some(t) = split_top_level(v).iter().map(|s| grid_track(s, cx)).collect::<Option<Vec<_>>>().filter(|t| !t.is_empty()) else { return false };
+            *(if prop == "grid-auto-rows" { &mut g.auto_rows } else { &mut g.auto_columns }) = Some(t);
+            true
+        }
+        "grid-auto-flow" => grid_flow(v).map(|f| g.auto_flow = Some(f)).is_some(),
+        "grid-template-areas" => grid_areas(v).map(|a| g.areas = Some(a)).is_some(),
+        _ if LONG.contains(&prop) => grid_line(v).map(|l| g.lines[LONG.iter().position(|p| *p == prop).unwrap_or(0)] = Some(l)).is_some(),
+        "grid-row" | "grid-column" => {
+            let ((a, b), base) = (split_top_level_slash(v), if prop == "grid-row" { 0 } else { 2 });
+            let s = grid_line(a);
+            let e = match b { Some(b) => grid_line(b), None => s.clone().map(grid_ident_or_auto) };
+            let (Some(s), Some(e)) = (s, e) else { return false };
+            (g.lines[base], g.lines[base + 1]) = (Some(s), Some(e));
+            true
+        }
+        "grid-area" => {
+            let Some(p) = v.split('/').map(grid_line).collect::<Option<Vec<_>>>().filter(|p| p.len() <= 4) else { return false };
+            let at = |i: usize, from: &GridPlacement<String>| p.get(i).cloned().unwrap_or_else(|| grid_ident_or_auto(from.clone()));
+            let (rs, cs) = (p[0].clone(), at(1, &p[0]));
+            g.lines = [Some(rs.clone()), Some(at(2, &rs)), Some(cs.clone()), Some(at(3, &cs))];
+            true
+        }
+        "grid-template" | "grid" => {
+            let (rows, cols) = if v.trim().eq_ignore_ascii_case("none") { (Vec::new(), Vec::new()) } else {
+                let (r, c) = split_top_level_slash(v);
+                let Some(c) = c.filter(|c| !r.contains(['"', '\'']) && !(r.to_ascii_lowercase() + *c).contains("auto-flow")) else { return false };
+                let (Some(r), Some(c)) = (grid_tracks(r, cx), grid_tracks(c, cx)) else { return false };
+                (r, c)
+            };
+            (g.template_rows, g.template_columns, g.areas) = (Some(rows), Some(cols), Some(None));
+            if prop == "grid" {
+                let auto = TrackSizingFunction { min: MinTrackSizingFunction::auto(), max: MaxTrackSizingFunction::auto() };
+                (g.auto_rows, g.auto_columns, g.auto_flow) = (Some(vec![auto]), Some(vec![auto]), Some(GridAutoFlow::Row));
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// AETHERLAYOUTGRID (SR1264): a single-value `grid-row` / `grid-column` / `grid-area` copies a `<custom-ident>` start to the
+/// omitted end, anything else leaves it `auto` (css-grid-2 §8.4).
+fn grid_ident_or_auto(p: GridPlacement<String>) -> GridPlacement<String> {
+    if let GridPlacement::NamedLine(n, 0) = p { GridPlacement::NamedLine(n, 0) } else { GridPlacement::Auto }
+}
+
+/// AETHERLAYOUTGRID (SR1264): a `<grid-line>` (css-grid-2 §8.3): `auto`, a non-zero integer (negative counts from the end), `span N`,
+/// a `<custom-ident>` (an area's implied `-start` / `-end` line), `N <custom-ident>`, `span <custom-ident>`.
+fn grid_line(s: &str) -> Option<GridPlacement<String>> {
+    let w: Vec<&str> = s.split_whitespace().collect();
+    let int = |t: &str| t.parse::<i16>().ok().filter(|n| *n != 0);
+    let ident = |t: &str| (!t.eq_ignore_ascii_case("span") && !t.eq_ignore_ascii_case("auto") && t.parse::<f32>().is_err()
+        && t.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_' || c == '-')).then(|| String::from(t));
+    match w.as_slice() {
+        [a] if a.eq_ignore_ascii_case("auto") => Some(GridPlacement::Auto),
+        [a] => int(*a).map(line::<GridPlacement<String>>).or_else(|| ident(*a).map(|n| GridPlacement::NamedLine(n, 0))),
+        [k, n] | [n, k] if k.eq_ignore_ascii_case("span") => match n.parse::<u16>().ok().filter(|n| *n > 0) {
+            Some(n) => Some(GridPlacement::Span(n)),
+            None => ident(*n).map(|n| GridPlacement::NamedSpan(n, 1)),
+        },
+        [a, b] => match (int(*a), int(*b)) {
+            (Some(i), None) => ident(*b).map(|n| GridPlacement::NamedLine(n, i)),
+            (None, Some(i)) => ident(*a).map(|n| GridPlacement::NamedLine(n, i)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// AETHERLAYOUTGRID (SR1264): `grid-auto-flow: [row | column] || dense`.
+fn grid_flow(v: &str) -> Option<GridAutoFlow> {
+    let mut w: Vec<String> = v.split_whitespace().map(|t| t.to_ascii_lowercase()).collect();
+    w.sort();
+    match w.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["row"] => Some(GridAutoFlow::Row),
+        ["column"] => Some(GridAutoFlow::Column),
+        ["dense"] | ["dense", "row"] => Some(GridAutoFlow::RowDense),
+        ["column", "dense"] => Some(GridAutoFlow::ColumnDense),
+        _ => None,
+    }
+}
+
+/// AETHERLAYOUTGRID (SR1264): a track list (css-grid-2 §7.2): `none`, or track sizes and `repeat(N | auto-fill | auto-fit, ...)`
+/// (one auto repeater at most); `[line names]` are parsed and skipped (owed AETHER-LAYOUT-GRID-LINE-NAMES).
+fn grid_tracks(v: &str, cx: &ParseCx) -> Option<Vec<GridTemplateComponent<String>>> {
+    if v.trim().eq_ignore_ascii_case("none") {
+        return Some(Vec::new());
+    }
+    let mut out = Vec::new();
+    for t in grid_tokens(v) {
+        let l = t.to_ascii_lowercase();
+        let Some(inner) = l.strip_prefix("repeat(").and_then(|r| r.strip_suffix(')')) else {
+            out.push(GridTemplateComponent::Single(grid_track(&l, cx)?));
+            continue;
+        };
+        let (n, list) = inner.split_once(',')?;
+        let count = match n.trim() { "auto-fill" => RepetitionCount::AutoFill, "auto-fit" => RepetitionCount::AutoFit, k => RepetitionCount::Count(k.parse::<u16>().ok().filter(|k| *k > 0)?) };
+        let tracks = grid_tokens(list).iter().map(|s| grid_track(s, cx)).collect::<Option<Vec<_>>>().filter(|t| !t.is_empty())?;
+        out.push(GridTemplateComponent::Repeat(GridTemplateRepetition { count, tracks, line_names: Vec::new() }));
+    }
+    (!out.is_empty() && out.iter().filter(|c| c.is_auto_repetition()).count() <= 1).then_some(out)
+}
+
+/// AETHERLAYOUTGRID (SR1264): [`split_top_level`] with the `[line names]` groups left out.
+fn grid_tokens(v: &str) -> Vec<&str> {
+    let (mut out, mut in_names) = (Vec::new(), false);
+    for t in split_top_level(v) {
+        if in_names || t.starts_with('[') { in_names = !t.ends_with(']') } else { out.push(t) }
+    }
+    out
+}
+
+/// AETHERLAYOUTGRID (SR1264): one `<track-size>`: a length / %, `<n>fr`, `auto`, `min-content`, `max-content`, `minmax(min, max)`,
+/// `fit-content(<length-percentage>)`.
+fn grid_track(s: &str, cx: &ParseCx) -> Option<TrackSizingFunction> {
+    let l = s.trim().to_ascii_lowercase();
+    if let Some((a, b)) = l.strip_prefix("minmax(").and_then(|r| r.strip_suffix(')')).and_then(|r| r.split_once(',')) {
+        return Some(TrackSizingFunction { min: grid_min(a.trim(), cx)?, max: grid_max(b.trim(), cx)? });
+    }
+    if let Some(x) = l.strip_prefix("fit-content(").and_then(|r| r.strip_suffix(')')).map(str::trim) {
+        let max = match x.strip_suffix('%') {
+            Some(p) => MaxTrackSizingFunction::fit_content_percent(p.trim().parse::<f32>().ok()? / 100.0),
+            None => MaxTrackSizingFunction::fit_content_px(parse_px(x, cx)?),
+        };
+        return Some(TrackSizingFunction { min: MinTrackSizingFunction::auto(), max });
+    }
+    let max = grid_max(&l, cx)?;
+    Some(TrackSizingFunction { min: if max.is_fr() { MinTrackSizingFunction::auto() } else { grid_min(&l, cx)? }, max })
+}
+
+/// AETHERLAYOUTGRID (SR1264): a track's minimum sizing function (no `fr`).
+fn grid_min(s: &str, cx: &ParseCx) -> Option<MinTrackSizingFunction> {
+    match s {
+        "auto" => Some(MinTrackSizingFunction::auto()),
+        "min-content" => Some(MinTrackSizingFunction::min_content()),
+        "max-content" => Some(MinTrackSizingFunction::max_content()),
+        _ => parse_length_percentage_str(s, cx).map(MinTrackSizingFunction::from),
+    }
+}
+
+/// AETHERLAYOUTGRID (SR1264): a track's maximum sizing function (`<n>fr` too).
+fn grid_max(s: &str, cx: &ParseCx) -> Option<MaxTrackSizingFunction> {
+    match s.strip_suffix("fr").and_then(|n| n.trim().parse::<f32>().ok()).filter(|n| *n >= 0.0) {
+        Some(n) => Some(MaxTrackSizingFunction::fr(n)),
+        None => grid_min(s, cx).map(MaxTrackSizingFunction::from),
+    }
+}
+
+/// AETHERLAYOUTGRID (SR1264): `grid-template-areas` (css-grid-2 §7.3): `none`, or one quoted string per row, the same cell count in
+/// each, `.` runs as null cells, every name one rectangle; areas carry 1-based lines.
+fn grid_areas(v: &str) -> Option<Option<GridTemplateAreas<String>>> {
+    let mut rest = v.trim();
+    if rest.eq_ignore_ascii_case("none") {
+        return Some(None);
+    }
+    let mut rows: Vec<Vec<&str>> = Vec::new();
+    while let Some(q) = rest.chars().next() {
+        let end = if q == '"' || q == '\'' { rest[1..].find(q)? + 1 } else { return None };
+        rows.push(rest[1..end].split_whitespace().collect());
+        rest = rest[end + 1..].trim_start();
+    }
+    let (nr, nc) = (rows.len(), rows.first()?.len());
+    if nc == 0 || rows.iter().any(|r| r.len() != nc) {
+        return None;
+    }
+    let mut areas: Vec<GridTemplateArea<String>> = Vec::new();
+    for (r, c) in (0..nr).flat_map(|r| (0..nc).map(move |c| (r, c))) {
+        let name = rows[r][c];
+        if name.chars().all(|ch| ch == '.') || areas.iter().any(|a| a.name == name) {
+            continue;
+        }
+        let w = (c..nc).take_while(|&k| rows[r][k] == name).count();
+        let h = (r..nr).take_while(|&k| rows[k][c] == name).count();
+        if (0..nr).any(|rr| (0..nc).any(|cc| (rows[rr][cc] == name) != ((r..r + h).contains(&rr) && (c..c + w).contains(&cc)))) {
+            return None;
+        }
+        areas.push(GridTemplateArea { name: String::from(name), row_start: r as u16 + 1, row_end: (r + h) as u16 + 1, column_start: c as u16 + 1, column_end: (c + w) as u16 + 1 });
+    }
+    Some(Some(GridTemplateAreas { areas, row_count: nr as u16, column_count: nc as u16 }))
+}
+
+impl<H: Host> SpecifiedStyle<H> {
+    /// AETHERLAYOUTGRID (SR1264): the specified grid fields into the box's taffy style; an element with no grid declaration writes nothing.
+    pub fn fold_grid(&self, st: &mut Style) {
+        let Some(g) = self.grid.as_deref() else { return };
+        if let Some(v) = &g.template_columns { st.grid_template_columns = v.clone(); }
+        if let Some(v) = &g.template_rows { st.grid_template_rows = v.clone(); }
+        if let Some(v) = &g.auto_columns { st.grid_auto_columns = v.clone(); }
+        if let Some(v) = &g.auto_rows { st.grid_auto_rows = v.clone(); }
+        if let Some(v) = g.auto_flow { st.grid_auto_flow = v; }
+        if let Some(v) = &g.areas { st.grid_template_areas = v.clone(); }
+        let [rs, re, cs, ce] = &g.lines;
+        for (dst, src) in [(&mut st.grid_row.start, rs), (&mut st.grid_row.end, re), (&mut st.grid_column.start, cs), (&mut st.grid_column.end, ce)] {
+            if let Some(p) = src { *dst = p.clone(); }
+        }
+    }
+}
+
+/// AETHERLAYOUTGRID (SR1264): [`merge_specified`]'s grid overlay: each field `src` specified replaces `dst`'s.
+fn merge_grid<H: Host>(dst: &mut SpecifiedStyle<H>, src: &SpecifiedStyle<H>) {
+    let Some(s) = src.grid.as_deref() else { return };
+    let d = dst.grid.get_or_insert_with(Default::default);
+    if s.template_columns.is_some() { d.template_columns = s.template_columns.clone(); }
+    if s.template_rows.is_some() { d.template_rows = s.template_rows.clone(); }
+    if s.auto_columns.is_some() { d.auto_columns = s.auto_columns.clone(); }
+    if s.auto_rows.is_some() { d.auto_rows = s.auto_rows.clone(); }
+    if s.auto_flow.is_some() { d.auto_flow = s.auto_flow; }
+    if s.areas.is_some() { d.areas = s.areas.clone(); }
+    for i in 0..4 {
+        if s.lines[i].is_some() { d.lines[i] = s.lines[i].clone(); }
+    }
+}
+
+// ---- AETHERFLEXORDERRTL (LEDGER SR1293): css-flexbox-1 §5.4 `order` (named tail block) ----
+
+/// AETHERFLEXORDERRTL (SR1293): `order: <integer>` (not inherited, initial 0) into `SpecifiedStyle::order`; `initial` /
+/// `unset` are 0, `inherit` stays neutral, anything else is refused and recorded (`order-value:`). A real flex or grid
+/// container sorts its taffy child list by it (`tree::flex_order_children`).
+fn apply_order<H: Host>(value: &str, style: &mut SpecifiedStyle<H>) {
+    match value {
+        "initial" | "unset" => style.order = Some(0),
+        "inherit" => {}
+        v => match v.parse::<i32>() {
+            Ok(n) => style.order = Some(n),
+            Err(_) => H::record_css(&format!("order-value:{}", clip(v))),
+        },
+    }
+}
+
+// ---- AETHERCSSCOLORMIXOKLCH (LEDGER SR1268): accent-color in the caret-color shape (named tail block) ----
+
+/// AETHERCSSCOLORMIXOKLCH (SR1268): an `accent-color` value (css-ui-4 §6.1: `auto | <color>`, inherited) as
+/// [`PaintStyle::accent_color`] holds it: `auto` / `initial` `Some(None)` (the forms painter's own #0075ff); a colour through
+/// `H::parse_color_alpha` `Some(Some(rgb))` (alpha not read: the painter fills opaque). `inherit` / `unset` / `revert` are
+/// None silently (the paint walk's Inherited road keeps the parent's; there is no inherit bit, so a later rule's
+/// `inherit` does not erase an earlier rule's colour); `currentcolor` is not read (None, ledgered).
+fn accent_color_value<H: Host>(v: &str) -> Option<Option<(u8, u8, u8)>> {
+    let v = v.trim();
+    if v.eq_ignore_ascii_case("auto") || v.eq_ignore_ascii_case("initial") {
+        return Some(None);
+    }
+    if ["inherit", "unset", "revert"].iter().any(|k| v.eq_ignore_ascii_case(k)) {
+        return None;
+    }
+    match H::parse_color_alpha(v) {
+        Some((c, _)) => Some(Some(c)),
+        None => {
+            H::record_css(&format!("accent-color-value:{}", clip(v)));
+            None
+        }
+    }
+}
+
+// ---- AETHERSMALLFIXESTHREE (LEDGER SR1290): url() honours CSS string syntax (named tail block) ----
+
+/// AETHERSMALLFIXESTHREE (SR1290): css-syntax-3 §4.3.5 / §4.3.6: the byte index of the `)` that closes a `url(` whose body
+/// is `rest`: a quote opens a string that ends only at its matching unescaped quote (parentheses and commas inside it are
+/// literal), and a backslash escapes the next char in either form; None when the url is unclosed.
+fn css_url_end(rest: &str) -> Option<usize> {
+    let mut quote = None;
+    let mut it = rest.char_indices();
+    while let Some((i, c)) = it.next() {
+        match (quote, c) {
+            (_, '\\') => {
+                it.next();
+            }
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, ')') => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// AETHERSMALLFIXESTHREE (SR1290): a url body (between `url(` and its `)`) as the url, unescaped ONCE (css_core re-serializes
+/// every url as a `"`-string escaping `"` and `\`): whitespace trimmed, a quoted body's quotes dropped, css-syntax-3 §4.3.7
+/// escapes processed: `\` + 1-6 hex digits + one optional whitespace is that code point (0, a surrogate or past U+10FFFF is
+/// U+FFFD), `\` + newline is nothing, `\` + any other char is that char.
+fn css_url_unescape(body: &str) -> String {
+    let b = body.trim();
+    let (b, q) = match b.chars().next() {
+        Some(c @ ('"' | '\'')) => (&b[1..], Some(c)),
+        _ => (b, None),
+    };
+    let mut out = String::with_capacity(b.len());
+    let mut it = b.chars().peekable();
+    while let Some(c) = it.next() {
+        if Some(c) == q {
+            break;
+        }
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let mut hex = String::new();
+        while hex.len() < 6 && it.peek().is_some_and(|h| h.is_ascii_hexdigit()) {
+            hex.extend(it.next());
+        }
+        if hex.is_empty() {
+            match it.next() {
+                Some('\n') | None => {}
+                Some(e) => out.push(e),
+            }
+            continue;
+        }
+        if it.peek().is_some_and(|w| w.is_ascii_whitespace()) {
+            it.next();
+        }
+        out.push(u32::from_str_radix(&hex, 16).ok().filter(|&n| n != 0).and_then(char::from_u32).unwrap_or('\u{FFFD}'));
+    }
+    out.trim().to_string()
+}
+
+// ---- AETHERLAYOUTREMAINDERS (LEDGER SR1299): `aspect-ratio: auto && <ratio>`, will-change, layout / paint containment (named tail block) ----
+
+/// AETHERLAYOUTREMAINDERS (SR1299): whether an `aspect-ratio` value carries `auto` beside a ratio (css-sizing-4 §5.1).
+fn ratio_has_auto(value: &str) -> bool {
+    let v = value.to_ascii_lowercase();
+    v.split_whitespace().any(|t| t == "auto") && v.split_whitespace().any(|t| t != "auto")
+}
+
+/// AETHERLAYOUTREMAINDERS (SR1299): css-will-change-1 §2: bit 1 = a named property would make a stacking context (transform
+/// and its individual properties, perspective, opacity, filter, backdrop-filter, clip-path, mask, isolation, mix-blend-mode,
+/// contain), bit 2 = it would make a containing block for fixed / absolute boxes (transform family, perspective, filter,
+/// backdrop-filter, contain); `auto` and other properties 0.
+fn will_change_bits(value: &str) -> u8 {
+    value.split(',').map(|t| t.trim().to_ascii_lowercase()).fold(0u8, |b, t| b | match t.as_str() {
+        "transform" | "translate" | "rotate" | "scale" | "perspective" | "filter" | "backdrop-filter" | "contain" => 3,
+        "opacity" | "clip-path" | "mask" | "isolation" | "mix-blend-mode" => 1,
+        _ => 0,
+    })
+}
+
+/// AETHERLAYOUTREMAINDERS (SR1299): css-contain-2 §3.3 / §3.5: layout or paint containment (`layout`, `paint`, `strict`,
+/// `content`) makes the box a containing block for absolute and fixed descendants and a stacking context.
+fn contain_makes_cb(value: &str) -> bool {
+    value.split_whitespace().any(|k| matches!(k.to_ascii_lowercase().as_str(), "layout" | "paint" | "strict" | "content"))
+}
+
+// ---- AETHERTEXTELLIPSISCLAMP (LEDGER SR1267): line-clamp parsing and the -webkit-box block road (named tail block) ----
+
+/// AETHERTEXTELLIPSISCLAMP (SR1267): the bit of `PaintStyle::line_clamp` that says `display` is `-webkit-box` /
+/// `-webkit-inline-box` (the low bits are the clamp count, 0 = `none`).
+pub const CLAMP_WEBKIT_BOX: u32 = 1 << 31;
+
+/// AETHERTEXTELLIPSISCLAMP (SR1267): `line-clamp` / `-webkit-line-clamp` (css-overflow-4 §4): `none` (and the
+/// initial / unset keywords) is 0, a positive integer N clamps to N lines; anything else is recorded. The
+/// `-webkit-box` bit is kept.
+fn line_clamp_arm<H: Host>(value: &str, style: &mut SpecifiedStyle<H>) {
+    let n = match value {
+        "none" | "initial" | "unset" => 0,
+        v => match v.parse::<u32>() {
+            Ok(n) if n >= 1 && n < CLAMP_WEBKIT_BOX => n,
+            _ => {
+                if !is_neutral_keyword(v) {
+                    H::record_css(&format!("line-clamp-value:{}", clip(v)));
+                }
+                return;
+            }
+        },
+    };
+    let bit = style.paint.line_clamp.unwrap_or(0) & CLAMP_WEBKIT_BOX;
+    style.paint.line_clamp = Some(bit | n);
+    line_clamp_block(None, style);
+}
+
+/// AETHERTEXTELLIPSISCLAMP (SR1267): called by the `display` arm (with its value: it sets or clears the
+/// `-webkit-box` bit) and by the clamp arm, so the cascade order of the two declarations does not matter (the cascade
+/// applies every winning declaration onto one style). A `-webkit-box` / `-webkit-inline-box` with a positive clamp
+/// leaves the flex road for the block road (it becomes an inline formatting root whose lines the clamp counts, as
+/// Chromium lays a clamped `-webkit-box` out); a real `display: flex` keeps flex and ignores the clamp (Chromium).
+fn line_clamp_block<H: Host>(display: Option<&str>, style: &mut SpecifiedStyle<H>) {
+    if let Some(d) = display.filter(|d| !matches!(*d, "inherit" | "initial" | "unset" | "revert")) {
+        let n = style.paint.line_clamp.unwrap_or(0) & !CLAMP_WEBKIT_BOX;
+        let bit = if matches!(d, "-webkit-box" | "-webkit-inline-box") { CLAMP_WEBKIT_BOX } else { 0 };
+        if bit != 0 || style.paint.line_clamp.is_some() {
+            style.paint.line_clamp = Some(bit | n);
+        }
+    }
+    let lc = style.paint.line_clamp.unwrap_or(0);
+    if lc & CLAMP_WEBKIT_BOX != 0 && lc & !CLAMP_WEBKIT_BOX != 0 && style.flex_container == Some(true) {
+        style.flex_container = Some(false);
+        style.paint.flex_container = Some(false);
+    }
+}
+
+// ---- AETHERPSEUDOPLACEHOLDERSELECTION (LEDGER SR1269): the `display: contents` flag (named tail block) ----
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): a display keyword other than the CSS-wide four records whether it is
+/// `contents` (a later `display: block` clears an earlier `contents`); `display` itself keeps the last box keyword.
+fn contents_display<H: Host>(value: &str, style: &mut SpecifiedStyle<H>) {
+    if !matches!(value, "inherit" | "initial" | "unset" | "revert") {
+        style.paint.contents = Some(value == "contents");
+    }
+}
+
+// ---- AETHERLAYOUTGAPBREAKFIXES (LEDGER SR1277): the gap container gate and the break-inside value (named tail block) ----
+
+impl<H: Host> SpecifiedStyle<H> {
+    /// AETHERLAYOUTGAPBREAKFIXES (SR1277): css-align-3 §8: `row-gap` / `column-gap` act on flex and grid containers
+    /// (grid rides `flex_container = Some(true)`, SR1264) and, for the column gap, multicol containers (the
+    /// `PaintStyle::col_gap` road, not taffy's). On any other box the gap is stored, reported, and kept out of
+    /// taffy's style. `paint.flex_container` carries the kind into a partial-spec refold (`tree::refold`'s seed).
+    fn gap_applies(&self) -> bool {
+        self.flex_container == Some(true) || self.paint.flex_container == Some(true)
+    }
+}
+
+/// AETHERLAYOUTGAPBREAKFIXES (SR1277): css-break-3 §3.2 `break-inside`, and its legacy aliases `page-break-inside` /
+/// `-webkit-column-break-inside` (§3.4), into `PaintStyle::break_avoid`: `avoid` / `avoid-column` keep the box whole in
+/// a multicol container; `auto` / `avoid-page` / `avoid-region` do not. break-before / break-after stay dropped (owed
+/// AETHER-MULTICOL-FORCED-BREAKS).
+fn break_inside_arm<H: Host>(prop: &str, value: &str, p: &mut PaintStyle<H>) {
+    if !prop.ends_with("break-inside") {
+        return;
+    }
+    match value.trim().to_ascii_lowercase().as_str() {
+        "avoid" | "avoid-column" => p.break_avoid = Some(true),
+        "auto" | "avoid-page" | "avoid-region" => p.break_avoid = Some(false),
+        _ => {}
+    }
+}
+
+// ---- AETHERLINEBREAKFACTS (LEDGER SR1281): hyphens / tab-size / line-break into the line breaker's paint fields (named tail block) ----
+
+/// AETHERLINEBREAKFACTS (SR1281): css-text-3 §5.4 `hyphens` (manual 0 / none 1 / auto 2), §4.2 `tab-size` (a number of
+/// spaces as `Some(n)`, a length as `Some(-px)`; negative refused) and §5.3 `line-break` (auto 0 / loose 1 / normal 2 /
+/// strict 3 / anywhere 4) into the paint fields tree.rs resolve copies into `TextMode` (inherited like word-break).
+/// `initial` writes the initial value; inherit / unset / revert leave the inherited one; any other value is dropped
+/// and recorded, so `@supports` answers false for it.
+fn line_break_facts_decl<H: Host>(prop: &str, value: &str, style: &mut SpecifiedStyle<H>, cx: &ParseCx) {
+    let v = value.trim().to_ascii_lowercase();
+    if matches!(v.as_str(), "inherit" | "unset" | "revert") {
+        return;
+    }
+    let ok = match (prop, v.as_str()) {
+        ("hyphens", "manual" | "initial") => Some(style.paint.hyphens = Some(0)),
+        ("hyphens", "none") => Some(style.paint.hyphens = Some(1)),
+        ("hyphens", "auto") => Some(style.paint.hyphens = Some(2)),
+        ("line-break", w) => ["auto", "loose", "normal", "strict", "anywhere"].iter().position(|k| *k == w).or((w == "initial").then_some(0)).map(|c| style.paint.line_break = Some(c as u8)),
+        ("tab-size", "initial") => Some(style.paint.tab_size = Some(8.0)),
+        ("tab-size", w) => match w.parse::<f32>() {
+            Ok(n) => (n.is_finite() && n >= 0.0).then(|| style.paint.tab_size = Some(n)),
+            Err(_) => parse_px(w, cx).filter(|px| px.is_finite() && *px >= 0.0).map(|px| style.paint.tab_size = Some(-px)),
+        },
+        _ => None,
+    };
+    if ok.is_none() {
+        H::record_css(&format!("{prop}-value:{}", clip(value)));
+    }
+}
+
+// ---- AETHERTEXTINDENTFIRSTLINE (LEDGER SR1282): text-indent's value (named tail block) ----
+
+/// AETHERTEXTINDENTFIRSTLINE (SR1282): css-text-3 §7.1 `text-indent: <length-percentage> && hanging? && each-line?` as
+/// (value, is a percentage of the block's content width, hanging). `each-line` parses and is not built (owed
+/// AETHER-TEXT-INDENT-EACH-LINE). None for anything else. `inline::first_line_edges` applies it to the first line.
+pub fn text_indent_of(value: &str, cx: &ParseCx) -> Option<(f32, bool, bool)> {
+    let (mut len, mut hanging) = (None, false);
+    for t in value.split_whitespace() {
+        match t {
+            "hanging" => hanging = true,
+            "each-line" => {}
+            _ if len.is_none() => len = Some(match t.strip_suffix('%') { Some(p) => (p.parse::<f32>().ok()?, true), None => (parse_px(t, cx)?, false) }),
+            _ => return None,
+        }
+    }
+    len.map(|(v, pct)| (v, pct, hanging))
 }

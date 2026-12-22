@@ -260,6 +260,7 @@ fn anim_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
                 "cancel" => t.cancel(id, now),
                 _ => t.reverse(id, now),
             });
+            if op == "cancel" && ok && a.get("q") == Some(&J::Bool(true)) { CANCELED.with(|c| c.borrow_mut().push((id, now))); } // AETHERWAAPICANCELEVENTORDER (SR1224): the `cancel` event waits for the next send-events step
             poke();
             json!(ok)
         }
@@ -311,6 +312,7 @@ fn anim_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 
 pub fn install(vm: &mut Vm) {
     let g = vm.realm().global;
+    CANCELED.with(|c| c.borrow_mut().clear()); // AETHERWAAPICANCELEVENTORDER (SR1224): a new document's handles restart at 1
     let fo = vm.make_native("__anim", 3, anim_native as NativeFn, false);
     vm.heap.get_mut(g).props.insert(PropertyKey::from_str("__anim"), Prop::data(Value::Object(fo), WC));
     if let Err(e) = vm.run_script_str(PRELUDE) {
@@ -328,26 +330,6 @@ pub fn poll(vm: &mut Vm) -> usize {
         return 0;
     }
     let mut n = 0;
-    for e in crate::css::anim::take_timed_events() {
-        let el = e.event.key().0;
-        if super::dom::kind(el) != super::dom::NK::Element {
-            continue;
-        }
-        let init = vm.new_plain_object();
-        let name_key = if e.event.interface() == "TransitionEvent" { "propertyName" } else { "animationName" };
-        let _ = vm.create_data_property(init, PropertyKey::from_str(name_key), s(e.event.name()));
-        let _ = vm.create_data_property(init, PropertyKey::from_str("elapsedTime"), super::idl::num(e.elapsed));
-        let _ = vm.create_data_property(init, PropertyKey::from_str("pseudoElement"), s(""));
-        let ev = events::new_event(vm, e.event.interface(), e.event.kind(), true, false, Some(init));
-        let r = super::idl::root(vm, Value::Object(ev));
-        let _ = events::dispatch(vm, ev, TargetKey::Node(el));
-        super::idl::unroot(vm, r);
-        super::checkpoint(vm);
-        n += 1;
-        if super::engine_poisoned() {
-            return n;
-        }
-    }
     // AETHERSTYLE3C (SR122): the pending plays / pauses the last frame resolved — their `ready` promises.
     let ready = crate::css::anim::with_timeline(|t| t.take_ready());
     if !ready.is_empty() {
@@ -371,8 +353,32 @@ pub fn poll(vm: &mut Vm) -> usize {
             let ids = json!(done).to_string();
             super::invoke(vm, "animation-finish", &f, &Value::Undefined, &[s(&ids)]);
             super::checkpoint(vm);
-            if !super::engine_poisoned() { super::invoke(vm, "animation-finish", &f, &Value::Undefined, &[s(&ids), Value::Bool(true)]); super::checkpoint(vm); } // AETHERANIMATIONEVENTSSAMEFRAME (SR1219): Web Animations 1 §4.4.15: `finished` resolved and its reactions run (the checkpoint above), then the `finish` event
             n += done.len();
+        }
+        if super::engine_poisoned() {
+            return n;
+        }
+    }
+    let settle = { let g = vm.realm().global; vm.get(g, &PropertyKey::from_str("__anim_settle")).unwrap_or(Value::Undefined) };
+    for (e, id, ty) in frame_order(crate::css::anim::take_timed_events(), &done, CANCELED.with(|c| std::mem::take(&mut *c.borrow_mut()))) { // AETHERWAAPICANCELEVENTORDER (SR1224): Web Animations 1 §4.4.18.2: after the timelines' promises and a checkpoint, ONE list by scheduled time, then composite order
+        let Some(e) = e else { if vm.is_callable(&settle) { super::invoke(vm, "animation-finish", &settle, &Value::Undefined, &[s(&json!([id]).to_string()), s(ty)]); super::checkpoint(vm); n += 1; } if super::engine_poisoned() { return n; } continue; };
+        let el = e.event.key().0;
+        if super::dom::kind(el) != super::dom::NK::Element {
+            continue;
+        }
+        let init = vm.new_plain_object();
+        let name_key = if e.event.interface() == "TransitionEvent" { "propertyName" } else { "animationName" };
+        let _ = vm.create_data_property(init, PropertyKey::from_str(name_key), s(e.event.name()));
+        let _ = vm.create_data_property(init, PropertyKey::from_str("elapsedTime"), super::idl::num(e.elapsed));
+        let _ = vm.create_data_property(init, PropertyKey::from_str("pseudoElement"), s(""));
+        let ev = events::new_event(vm, e.event.interface(), e.event.kind(), true, false, Some(init));
+        let r = super::idl::root(vm, Value::Object(ev));
+        let _ = events::dispatch(vm, ev, TargetKey::Node(el));
+        super::idl::unroot(vm, r);
+        super::checkpoint(vm);
+        n += 1;
+        if super::engine_poisoned() {
+            return n;
         }
     }
     n
@@ -582,6 +588,17 @@ const PRELUDE: &str = r#"
         var i = info(a);
         a.dispatchEvent(new AnimationPlaybackEvent(type, { currentTime: i ? i.currentTime : null, timelineTime: timeline ? timeline.currentTime : null }));
     };
+    // ---- AETHERWAAPIFINISHSYNC (LEDGER SR1251): Web Animations 1 §4.4.12 update an animation's finished state, the ONE path (named block) ----
+    // finished-ness is the native timeline's play state; didSeek is the spec's flag (the timeline holds the time, so it selects nothing here);
+    // syncNotify resolves `finished` in the call, else a microtask runs the finish notification steps for the promise current now
+    var updateFinishedState = function (a, didSeek, syncNotify) {
+        var st = state(a), fin = function () { var i = info(a); return !!i && i.state === 'finished'; };
+        if (fin() && !st.done) {
+            if (syncNotify) { st.done = true; st.resolve(a); return; }
+            var p = st.finished;
+            Promise.resolve().then(function () { if (st.finished === p && !st.done && fin()) { st.done = true; st.resolve(a); } });
+        } else if (!fin() && st.done) { fresh(st, a); }
+    };
     class Animation extends EventTarget {
         constructor(effect, tl) {
             super();
@@ -606,16 +623,16 @@ const PRELUDE: &str = r#"
         set currentTime(v) {
             if (v === null) { return; }
             var id = ensure(this, true);
-            if (id) { call('seek', null, { id: id, t: Number(v) }); }
+            if (id) { call('seek', null, { id: id, t: Number(v) }); updateFinishedState(this, true, false); }
         }
         get startTime() { var i = info(this); return i ? i.startTime : null; }
         set startTime(v) {
             if (v === null) { return; }
             var id = ensure(this, true);
-            if (id) { call('start', null, { id: id, t: Number(v) }); }
+            if (id) { call('start', null, { id: id, t: Number(v) }); updateFinishedState(this, true, false); }
         }
         get playbackRate() { var i = info(this); return i ? i.rate : 1; }
-        set playbackRate(v) { var id = ensure(this, true); if (id) { call('rate', null, { id: id, rate: Number(v) }); } }
+        set playbackRate(v) { var id = ensure(this, true); if (id) { call('rate', null, { id: id, rate: Number(v) }); updateFinishedState(this, false, false); } }
         updatePlaybackRate(v) { this.playbackRate = v; }
         get ready() { var st = state(this); if (!st.readyP) { st.readyP = Promise.resolve(this); } return st.readyP; }
         get finished() { return state(this).finished; }
@@ -627,13 +644,12 @@ const PRELUDE: &str = r#"
         set onremove(f) { state(this).handlers.remove = f; }
         play() {
             var st = state(this);
-            if (st.done) { fresh(st, this); }
             var id = st.id;
             if (!id) { ensure(this, false); return; }
             if (call('play', null, { id: id }) !== true) {
                 throw new DOMException("Failed to execute 'play' on 'Animation': Cannot play reversed Animation with infinite target effect end.", 'InvalidStateError');
             }
-            if (!st.readyRes) { arm(st); }
+            if (!st.readyRes) { arm(st); } updateFinishedState(this, false, false);
         }
         pause() {
             var id = ensure(this, true);
@@ -641,19 +657,20 @@ const PRELUDE: &str = r#"
                 throw new DOMException("Failed to execute 'pause' on 'Animation': Cannot pause, Animation has infinite target effect end.", 'InvalidStateError');
             }
             var pst = state(this);
-            if (id && !pst.readyRes) { arm(pst); }
+            if (id && !pst.readyRes) { arm(pst); } if (id) { updateFinishedState(this, false, false); }
         }
         finish() {
             var id = ensure(this, true);
             if (!id || call('finish', null, { id: id }) !== true) {
                 throw new DOMException("Failed to execute 'finish' on 'Animation': Cannot finish Animation with a playbackRate of 0 or an infinite target effect end.", 'InvalidStateError');
             }
+            updateFinishedState(this, true, true); // AETHERWAAPIFINISHSYNC (SR1251): §4.4.15: `finished` resolves inside the call; the `finish` event stays queued for the frame
         }
         cancel() {
             var st = state(this);
             if (!st.id) { return; }
             var was = this.playState;
-            call('cancel', null, { id: st.id });
+            call('cancel', null, { id: st.id, q: was !== 'idle' }); // AETHERWAAPICANCELEVENTORDER (SR1224): queued, Web Animations 1 §4.4.14
             if (st.readyRes) {
                 st.readyRej(new DOMException('The user aborted a request.', 'AbortError'));
                 st.readyRes = null;
@@ -662,14 +679,13 @@ const PRELUDE: &str = r#"
             if (was !== 'idle') {
                 if (!st.done) {
                     st.reject(new DOMException('The user aborted a request.', 'AbortError'));
-                    st.done = true;
-                }
-                dispatchPlayback(this, 'cancel');
+                    fresh(st, this); // AETHERWAAPICANCELEVENTORDER (SR1224): §4.4.14: a new pending finished promise
+                } else { fresh(st, this); } // AETHERWAAPIFINISHSYNC (SR1251): §4.4.14 replaces a resolved finished promise too
             }
         }
         reverse() {
             var id = ensure(this, true);
-            if (id) { var st = state(this); if (st.done) { fresh(st, this); } call('reverse', null, { id: id }); }
+            if (id) { call('reverse', null, { id: id }); updateFinishedState(this, false, false); }
         }
         persist() {}
         commitStyles() {
@@ -718,8 +734,8 @@ const PRELUDE: &str = r#"
             var a = OBJS.get(id);
             if (!a) { return; }
             var st = state(a);
-            if (!ev && !st.done) { st.done = true; st.resolve(a); }
-            if (ev) { dispatchPlayback(a, 'finish'); }
+            if (!ev) { updateFinishedState(a, false, false); } // AETHERWAAPIFINISHSYNC (SR1251): the frame's update-animations step, through the ONE path
+            if (ev) { dispatchPlayback(a, ev === true ? 'finish' : ev); } // AETHERWAAPICANCELEVENTORDER (SR1224): `finish` / `cancel` from the sorted frame list
         });
     });
     [AnimationEffect, KeyframeEffect, AnimationTimeline, DocumentTimeline, AnimationPlaybackEvent, Animation, CSSAnimation, CSSTransition].forEach(function (C) {
@@ -744,3 +760,49 @@ const PRELUDE: &str = r#"
     }
 })();
 "#;
+
+// ---- AETHERWAAPICANCELEVENTORDER (LEDGER SR1224): one frame's animation events in scheduled-time then composite order (named tail block) ----
+
+thread_local! {
+    /// AETHERWAAPICANCELEVENTORDER (SR1224): the script animations `cancel()`ed since the last [`poll`] (handle, timeline ms of
+    /// the call): their `cancel` events go out at the next send-events step (Web Animations 1 §4.4.14), never inside the call.
+    static CANCELED: std::cell::RefCell<Vec<(u64, f64)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// AETHERWAAPICANCELEVENTORDER (SR1224): Web Animations 1 §4.4.18.2: the frame's CSS events (`css`), the script animations
+/// that finished (`done`) and the queued `cancel`s as ONE list, stable-sorted by scheduled event time (the timeline's
+/// `TimedEvent::at`; a finish at its end time from `Timeline::info`; a cancel at its call), then composite order: CSS
+/// transitions, CSS animations, script animations (by handle); within a CSS class the timeline's emission order (creation
+/// order: the engine keeps no tree position). Each item is `(Some(event), 0, "")` or `(None, handle, "finish" | "cancel")`.
+fn frame_order(css: Vec<layout_core::anim::TimedEvent<NodeId>>, done: &[u64], cancels: Vec<(u64, f64)>) -> Vec<(Option<layout_core::anim::TimedEvent<NodeId>>, u64, &'static str)> {
+    let now = crate::css::anim::now_ms();
+    let fin: Vec<(f64, u64)> = crate::css::anim::with_timeline(|t| {
+        done.iter()
+            .map(|&id| {
+                let at = t.info(id, now).and_then(|i| {
+                    let start = i.start_time?;
+                    let end = (i.timing.delay + i.timing.duration * i.timing.iterations + i.timing.end_delay).max(0.0);
+                    Some(if i.rate > 0.0 { start + end / i.rate } else { start })
+                });
+                (at.filter(|a| a.is_finite()).map_or(now, |a| a.min(now)), id)
+            })
+            .collect()
+    });
+    let mut all: Vec<(f64, u8, u64, Option<layout_core::anim::TimedEvent<NodeId>>, &'static str)> = Vec::new();
+    for e in css {
+        let at = if e.at.is_finite() { e.at } else { now };
+        let class = if e.event.interface() == "TransitionEvent" { 0 } else { 1 };
+        all.push((at, class, 0, Some(e), ""));
+    }
+    all.extend(fin.into_iter().map(|(at, id)| (at, 2, id, None, "finish")));
+    all.extend(cancels.into_iter().map(|(id, at)| (if at.is_finite() { at } else { now }, 2, id, None, "cancel")));
+    all.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    all.into_iter().map(|(_, _, id, e, ty)| (e, id, ty)).collect()
+}
+
+// ---- AETHERANIMPERDOCUMENT (LEDGER SR1237): the queued cancels follow the engine running script (named tail block) ----
+
+/// AETHERANIMPERDOCUMENT (SR1237): exchanges [`CANCELED`] with the realm's parked copy (`js::realm_swap`).
+pub(super) fn realm_swap(r: &mut super::Realm) {
+    super::swap_ref(&CANCELED, &mut r.anim_canceled);
+}

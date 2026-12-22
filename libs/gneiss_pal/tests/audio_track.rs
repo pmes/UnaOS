@@ -34,22 +34,37 @@ fn core_data(sub: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../unaos/libs/media/audio_core/tests/data").join(sub)
 }
 
-/// Fetch a listed vector into `target/audiotrack-vectors` (sha256-checked) and return its bytes. A
-/// vector that is neither cached with the right sha256 nor fetched in this run FAILS the test naming
-/// the file, no network included: a skip is a pass under GATE-HOSTTESTS, whose plain `cargo test`
-/// hides a passing test's stderr (SR10074). A cached vector with the right sha256 needs no network.
+/// Fetch a listed vector into the cache (sha256-checked) and return its bytes. The cache is
+/// `$UNAOS_MEDIA_VECTORS` when set (demux_core's vector directory; one filled directory serves every
+/// tree on the bench), else `target/audiotrack-vectors`. A vector that is neither cached with the right
+/// sha256 nor fetched in this run FAILS the test naming the file, no network included: a skip is a pass
+/// under GATE-HOSTTESTS, whose plain `cargo test` hides a passing test's stderr (SR10074). A cached
+/// vector with the right sha256 needs no network. With `UNAOS_VECTORS_OFFLINE=1` (GATE-HOSTTESTS sets
+/// it) nothing is downloaded: a gate's verdict must not hang on a remote host's rate limit (HTTP 429 at
+/// the seat's check), so an absent vector fails closed, naming the file, its sha256, its url and how to
+/// fill the cache.
 fn vector(name: &str) -> Vec<u8> {
     let list = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/audiotrack-vectors.txt")).unwrap();
     let line = list.lines().find(|l| l.split_whitespace().next() == Some(name)).expect("listed");
     let mut it = line.split_whitespace().skip(1);
     let (sha, url) = (it.next().unwrap(), it.next().unwrap());
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/audiotrack-vectors");
+    let dir = std::env::var_os("UNAOS_MEDIA_VECTORS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/audiotrack-vectors"));
     std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{name}: cannot create {}: {e}", dir.display()));
     let sha256 = |f: &Path| -> String {
         let o = Command::new("sha256sum").arg(f).output().unwrap_or_else(|e| panic!("{name}: cannot run sha256sum on {}: {e}", f.display()));
         String::from_utf8_lossy(&o.stdout).split_whitespace().next().unwrap_or("").to_string()
     };
     let p = dir.join(name);
+    if !p.exists() && std::env::var_os("UNAOS_VECTORS_OFFLINE").is_some_and(|v| v == "1") {
+        panic!(
+            "{name}: not cached in {} and UNAOS_VECTORS_OFFLINE=1 (GATE-HOSTTESTS downloads nothing), so nothing was tested. \
+             Fill the cache once: run `cargo test -p gneiss_pal --test audio_track` without UNAOS_VECTORS_OFFLINE, or put \
+             {name} (sha256 {sha}, from {url}) in that directory or in a directory named by UNAOS_MEDIA_VECTORS",
+            dir.display()
+        );
+    }
     if !p.exists() {
         // One temp file per vector and per process (`sfx.mp3.<pid>.part`), never
         // `with_extension("part")`: that gave sfx.mp3 and sfx.flac the one `sfx.part`, the two tests

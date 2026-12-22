@@ -973,7 +973,90 @@ pub fn install(vm: &mut Vm) {
 
     let dp = dom::proto("Document");
     op(vm, dp, "createRange", 0, create_range);
+    op(vm, p, "getClientRects", 0, range_client_rects); op(vm, p, "getBoundingClientRect", 0, range_bounding_rect); // AETHERRANGERECTSCARETPOINT (SR1284)
+    op(vm, dp, "caretPositionFromPoint", 2, caret_position_from_point); op(vm, dp, "caretRangeFromPoint", 2, caret_range_from_point); caret_position_install(vm); // AETHERRANGERECTSCARETPOINT (SR1284)
 }
 
 // ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the live ranges follow the engine running script (named tail block) ----
 pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&RANGES, &mut r.ranges); }
+
+// ---- AETHERRANGERECTSCARETPOINT (LEDGER SR1284): Range.getClientRects / getBoundingClientRect and document.caretPositionFromPoint / caretRangeFromPoint (named tail block) ----
+
+/// The platform-object tag of a CaretPosition (slots: offset node, offset).
+pub const T_CARET_POSITION: u8 = 47;
+
+/// AETHERRANGERECTSCARETPOINT (SR1284): CSSOM View §6.4: the border boxes of every element the range contains whose
+/// parent it does not contain ([`super::cssom::client_rects`]), then the client rects of its Text parts
+/// ([`super::cssom::range_text_rects`]: the painter's range plan; a collapsed range in text gives its caret rect).
+fn range_rects(s: Bp, e: Bp) -> Vec<(f64, f64, f64, f64)> {
+    let mut out = Vec::new();
+    if s != e {
+        let root = common_ancestor(s, e);
+        let els: Vec<usize> = dom::with_doc(|d| d.descendants(NodeId(root)).filter(|i| d.element(*i).is_some()).map(|i| i.0).collect());
+        for n in els {
+            if contained(n, s, e) && !parent_of(n).is_some_and(|p| contained(p, s, e)) {
+                out.extend(super::cssom::client_rects(n));
+            }
+        }
+    }
+    out.extend(super::cssom::range_text_rects((s.node, s.off), (e.node, e.off)));
+    out
+}
+
+fn range_client_rects(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let (s, e) = this_abstract(vm, ctx)?;
+    let rects = range_rects(s, e);
+    Ok(super::cssom::rect_list(vm, rects))
+}
+
+/// The union of the range's rects (a lone caret rect stays zero-wide; no rect: all zeros).
+fn range_bounding_rect(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let (s, e) = this_abstract(vm, ctx)?;
+    let r = super::cssom::union_of(range_rects(s, e));
+    Ok(super::cssom::rect_value(vm, r))
+}
+
+fn caret_position_from_point(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let Some((node, off)) = super::cssom::caret_hit(vm, ctx, "caretPositionFromPoint")? else { return Ok(Value::Null) };
+    let p = proto_of("CaretPosition");
+    Ok(Value::Object(host_obj(vm, p, T_CARET_POSITION, vec![num(node as f64), num(off as f64)])))
+}
+
+/// The legacy WebKit form: a collapsed Range at the same point.
+fn caret_range_from_point(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let Some((node, off)) = super::cssom::caret_hit(vm, ctx, "caretRangeFromPoint")? else { return Ok(Value::Null) };
+    let b = Bp { node, off };
+    Ok(make_range(vm, b, b))
+}
+
+fn this_caret(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Bp> {
+    match this_tagged(vm, &ctx.this, T_CARET_POSITION) {
+        Some(o) => Ok(Bp { node: slot_num(vm, o, 0) as usize, off: slot_num(vm, o, 1) as u32 }),
+        None => vm.throw_type("Illegal invocation"),
+    }
+}
+
+fn caret_offset_node(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let b = this_caret(vm, ctx)?;
+    Ok(wrap(vm, b.node))
+}
+
+fn caret_offset(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let b = this_caret(vm, ctx)?;
+    Ok(num(b.off as f64))
+}
+
+/// CaretPosition.getClientRect(): the caret rect of the collapsed range at the position.
+fn caret_client_rect(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let b = this_caret(vm, ctx)?;
+    let r = super::cssom::union_of(range_rects(b, b));
+    Ok(super::cssom::rect_value(vm, r))
+}
+
+fn caret_position_install(vm: &mut Vm) {
+    let cp = interface(vm, "CaretPosition", None, None);
+    dom::register_iface("CaretPosition", cp);
+    attr(vm, cp.proto, "offsetNode", caret_offset_node, None);
+    attr(vm, cp.proto, "offset", caret_offset, None);
+    op(vm, cp.proto, "getClientRect", 0, caret_client_rect);
+}

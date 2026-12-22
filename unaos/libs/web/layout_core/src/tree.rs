@@ -129,7 +129,7 @@ fn is_non_rendered(name: &str) -> bool {
         name,
         "head" | "script" | "style" | "title" | "meta" | "link" | "template"
             | "noscript" | "object" | "embed"
-            | "option" | "optgroup"
+            | "option" | "optgroup" | "source"
     )
 }
 
@@ -166,10 +166,10 @@ pub fn is_inline(name: &str) -> bool {
         name,
         "a" | "span" | "b" | "strong" | "i" | "em" | "u" | "s" | "code" | "small" | "big"
             | "sup" | "sub" | "label" | "abbr" | "cite" | "q" | "time" | "img" | "wbr" | "br"
-            | "video" | "audio"
+            | "video" | "audio" | "picture" | "svg" // AETHERSVGINLINEPAINT (SR1287): an inline svg sits on the text line (computed display inline)
             | "mark" | "del" | "ins" | "strike" | "var" | "dfn" | "kbd" | "samp" | "tt" | "acronym"
             | "bdi" | "bdo" | "data" | "output" | "nobr" | "font" | "ruby"
-            | "td" | "th" | "button" | "input" | "select"
+            | "td" | "th" | "button" | "input" | "select" | "textarea" // AETHERSELECTCONTROLSTATES (SR1280): a textarea is an inline-level control like input / select (its cols width, not the line)
     )
 }
 
@@ -249,7 +249,7 @@ pub fn is_inline_node<N: DomNode>(node: &N) -> bool {
     }
     // Replaced media elements are inline boxes whatever their (never rendered) <source>
     // children are — testing those made a <video><source></video> a full-width block.
-    if matches!(tag.as_str(), "video" | "audio") {
+    if matches!(tag.as_str(), "video" | "audio" | "svg") { // AETHERSVGINLINEPAINT (SR1287): an svg's shape children never make it a block
         return true;
     }
     // An inline element that CONTAINS block-level children is broken around
@@ -353,7 +353,7 @@ pub fn build_taffy_tree<H: Host>(
     // <video>/<audio> are replaced elements: their <source>/<track>
     // children and fallback content never render; an <iframe>'s children are its fallback too
     // (HTML §4.8.5: never rendered when frames are supported — AETHERSUITE, SR131).
-    let replaced_media = node_tag.as_deref().is_some_and(|t| matches!(t, "video" | "audio" | "iframe"));
+    let replaced_media = node_tag.as_deref().is_some_and(|t| matches!(t, "video" | "audio" | "iframe" | "svg")); // AETHERSVGINLINEPAINT (SR1287): an svg's children are drawn by its rasterizer, never boxed
 
     let mut kids: Vec<(taffy::NodeId, bool)> = Vec::new();
     // A textarea's text is its VALUE, painted inside the control, not
@@ -569,7 +569,7 @@ pub fn build_taffy_tree<H: Host>(
             _ => None,
         };
         // AETHERCAPTIONSIDE (SR460): a caption's align= is caption-side (`caption_side_attr`), never text-align.
-        if let Some(a) = dom_node.attr("align").filter(|a| tag != "caption" && !table_align_hint::<H>(a, &tag, &mut style, &mut paint, cx)) {
+        br_clear_hint::<H>(dom_node, &tag, &mut style, &mut paint, cx); if let Some(a) = dom_node.attr("align").filter(|a| tag != "caption" && !table_align_hint::<H>(a, &tag, &mut style, &mut paint, cx)) { // AETHERFLOATBFC (SR1292): br clear= first
             match a.trim().to_ascii_lowercase().as_str() {
                 "center" | "middle" => paint.text_align = Some(5),
                 "right" => paint.text_align = Some(6),
@@ -823,8 +823,8 @@ fn control_intrinsic<H: Host, F: Fonts + ?Sized>(node: &H::Node, fonts: &F, font
             }
         }
         Control::Select => {
-            let label = select_selected_option::<H>(node).map(|(_, l)| l).unwrap_or_default();
-            Some((text_advance(fonts, &label, 0, CONTROL_FONT_PX) + 4.0 + 20.0, lh + 2.0))
+            let label = select_widest_label::<H, F>(node, fonts); // AETHERSELECTCONTROLSTATES (SR1280): the widest option label, not the selected one
+            Some((label + 4.0 + 20.0, select_rows::<H>(node) * lh + 2.0)) // AETHERSELECTCONTROLSTATES (SR1280): a size / multiple list box is that many rows
         }
         Control::Textarea => {
             let rows = attr("rows").and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(2.0);
@@ -1187,7 +1187,7 @@ pub fn default_font_size(tag: &str, inherited: f32) -> f32 {
 /// anywhere down the tree still wins.
 fn propagate_text_align<H: Host>(tree: &mut LayoutTree<H>) {
     fn walk<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId, inherited: Option<u8>) {
-        let effective = tree.paint_map.get(&id).and_then(|p| p.text_align).or(inherited); logical_dir_resolve(tree, id); rtl_start_blocks(tree, id, effective); float_logical_align(tree, id);
+        let effective = tree.paint_map.get(&id).and_then(|p| p.text_align).or(inherited); logical_dir_resolve(tree, id); rtl_start_blocks(tree, id, effective); float_logical_align(tree, id); flex_dir_rtl(tree, id); // AETHERFLEXORDERRTL (SR1293): taffy's own direction on a real flex / grid container
         if let Some(align) = effective.filter(|&a| a != 0 && a != 4 && a != 7 && a != 8) {
             if let Ok(st) = tree.taffy.style(id) {
                 let mut st = st.clone();
@@ -1584,7 +1584,7 @@ fn rescale_ua_margins<H: Host>(tree: &mut LayoutTree<H>, sizes: &NodeMap<f32>) {
 /// opportunity, an atomic box's width — plus its own padding and border.
 fn min_content_width<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, id: taffy::NodeId, text: &NodeMap<TextRun>, fonts: &F) -> f32 {
     if let Some(run) = text.get(&id) {
-        return if is_img_alt(tree, id) { img_alt_measure(run, 0.0, fonts).0 } else { measure_text_run(run, 0.0, fonts).0 };
+        return if is_img_alt(tree, id) { img_alt_measure(run, 0.0, fonts).0 } else { measure_text_run(&TextRun { mode: crate::TextMode { overflow_wrap: if run.mode.overflow_wrap == 1 { 0 } else { run.mode.overflow_wrap }, ..run.mode }, ..run.clone() }, 0.0, fonts).0 }; // AETHERLINEBREAKFACTS (SR1281): break-word (1) adds no min-content opportunity, anywhere (2) does (css-text-3 §5.5)
     }
     let Ok(l) = tree.taffy.layout(id) else { return 0.0 };
     let edges = l.padding.left + l.padding.right + l.border.left + l.border.right;
@@ -1592,7 +1592,7 @@ fn min_content_width<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, id: taffy
     if kids.is_empty() {
         // A leaf: replaced/control boxes keep their width; empty boxes are 0
         // unless the author sized them.
-        return if tree.paint_map.get(&id).and_then(|p| p.has_width) == Some(true)
+        return if (tree.paint_map.get(&id).and_then(|p| p.has_width) == Some(true) && !tree.node_map.get(&id).and_then(|n| n.tag()).is_some_and(|t| matches!(t.as_str(), "td" | "th")))
             || tree
                 .node_map
                 .get(&id)
@@ -1611,7 +1611,7 @@ fn min_content_width<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, id: taffy
             min_content_width(tree, k, text, fonts) + m
         })
         .fold(0.0f32, f32::max);
-    if tree.paint_map.get(&id).and_then(|p| p.has_width) == Some(true) {
+    if tree.paint_map.get(&id).and_then(|p| p.has_width) == Some(true) && !tree.node_map.get(&id).and_then(|n| n.tag()).is_some_and(|t| matches!(t.as_str(), "td" | "th")) { // AETHERTABLECELLFACTS (SR1294): a cell's own width is a column constraint, not min-content
         return l.size.width.max(inner + edges);
     }
     inner + edges
@@ -1665,7 +1665,7 @@ fn reresolve_font_relative<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>,
     let viewport = ParseCx::new(tree.viewport.0, tree.viewport.1).viewport;
     for (id, decls) in todo {
         let Some(run) = elems.get(&id) else { continue };
-        let cx = ParseCx { viewport, font: font_units(fonts, run.sel(), run.font_size, root_fs), container: (None, None) };
+        let cx = ParseCx { viewport, font: font_units(fonts, run.sel(), run.font_size, root_fs), container: (None, None), lh: line_units(tree, elems, fonts, run) }; // AETHERTEXTINDENTFIRSTLINE (SR1282): the lh / rlh basis
         refold(tree, id, css::reapply_declarations(&decls, &cx)); // SR1130 / SR1136: the one refold tail, seeded with the paint fields fold_into reads
     }
     true
@@ -1711,7 +1711,7 @@ pub fn apply_specs<H: Host>(tree: &mut LayoutTree<H>, specs: &[(taffy::NodeId, R
         let entry = tree.paint_map.entry(node_id).or_default();
         css::merge_paint(entry, &spec.paint);
     }
-    system_color_pass(tree); inherit_box_pass(tree, specs, &mut abs_nodes); size_flex_items_by_content(tree, specs);
+    system_color_pass(tree); inherit_box_pass(tree, specs, &mut abs_nodes); size_flex_items_by_content(tree, specs); root_pct_height(tree); flex_order_children(tree, specs); // AETHERFLEXORDERRTL (SR1293)
     // AETHERCAPTIONSIDECSS (SR462): a caption whose cascaded, inherited caption-side is bottom goes after the rows.
     caption_side_order(tree);
     // Static-position fallback: `position:absolute` with no inset specified
@@ -1743,7 +1743,7 @@ fn size_flex_items_by_content<H: Host>(tree: &mut LayoutTree<H>, specs: &[(taffy
             .taffy
             .style(*node_id)
             .is_ok_and(|s| matches!(s.flex_direction, FlexDirection::Row | FlexDirection::RowReverse));
-        let kids = tree.taffy.children(*node_id).unwrap_or_default();
+        let kids = tree.taffy.children(*node_id).unwrap_or_default(); grid_replaced_items(tree, *node_id, &kids); // AETHERLAYOUTGRID (SR1264)
         for kid in kids {
             let author_width = by_box.get(&kid).is_some_and(|s| s.width.is_some());
             let Ok(st) = tree.taffy.style(kid) else { continue };
@@ -1877,7 +1877,7 @@ fn prepass<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, fonts: &F) -> P
                 }
                 if let Some(v) = paint.and_then(|p| p.overflow_wrap) {
                     size.mode.overflow_wrap = v;
-                }
+                } if let Some(p) = paint { if let Some(v) = p.hyphens { size.mode.hyphens = v; } if let Some(v) = p.tab_size { size.mode.tab_size = Some(v); } if let Some(v) = p.line_break { size.mode.line_break = v; } } // AETHERLINEBREAKFACTS (SR1281): hyphens / tab-size / line-break ride the mode, inherited with `size`
                 if let Some(v) = paint.and_then(|p| p.letter_spacing) {
                     size.mode.letter_spacing = v;
                 }
@@ -1918,10 +1918,9 @@ fn prepass<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, fonts: &F) -> P
                 if tag == "img" || is_image_input(dom_node) { // AETHERIMAGEINPUTFETCH (SR461): an image input sizes as an img
                     // width/height attributes win; else intrinsic dimensions.
                     let intrinsic = H::img_intrinsic(dom_node);
-                    let w = attr_px("width").or(intrinsic.map(|(w, _)| w));
-                    let h = attr_px("height").or(intrinsic.map(|(_, h)| h));
+                    let (w, h) = img_aspect_wh(attr_px("width"), attr_px("height"), intrinsic); // AETHERIMGAUTOWIDTHASPECT (SR1234): one attribute given, the other follows the intrinsic ratio
                     if let Some(run) = img_alt_extent::<H>(tree, node_id, &size) { out.text.insert(node_id, run); } else if let (Some(w), Some(h)) = img_icon_box::<H>(tree, node_id, w, h) { // AETHERIMGALT (SR681): a failed img laid out as its inline alt text
-                        out.imgs.insert(node_id, (w, h));
+                        out.imgs.insert(node_id, (w, h)); img_aspect_media(out.media, node_id, intrinsic.filter(|&(iw, ih)| iw > 0.0 && ih > 0.0).or(attr_px("width").zip(attr_px("height"))), (w, h)); // AETHERIMGAUTOWIDTHASPECT (SR1234): a loaded img rides the replaced-media road; AETHERIMGATTRHINTHEIGHTAUTO (SR1239): before load the attributes give the ratio
                     }
                 }
             } else if dom_node.is_text() {
@@ -1982,14 +1981,14 @@ fn prepass<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, fonts: &F) -> P
     // A replaced media box with an auto width is its own (attribute / intrinsic) width — not
     // stretched across a column container the way an auto-width block is. Height follows when
     // both axes are auto; with only the width specified the measure keeps the aspect ratio.
-    for (&id, &(w, h, _)) in &media_info {
+    for (&id, &(w, h, ratio)) in &media_info {
         if let Ok(st) = tree.taffy.style(id) {
             let mut st = st.clone();
-            let wa = st.size.width == Dimension::auto();
+            let wa = replaced_auto_width::<H>(tree, id, &st); // AETHERIMGAUTOWIDTHASPECT (SR1234): the block builder's 100% placeholder is an auto width too
             let ha = st.size.height == Dimension::auto();
-            if wa {
-                st.size.width = Dimension::length(w);
-                if ha {
+            if img_pin_style::<H>(tree, id, &mut st, (w, h, ratio)) { let _ = tree.taffy.set_style(id, st); } else if wa { let (pw, ph) = media_flex_pin::<H>(tree, id, &st, ha); // AETHERMEDIAFLEXCROSSSTRETCH (SR1248): a flex-stretched canvas / video / iframe leaves its stretched axis to taffy
+                st.size.width = if pw { Dimension::length(w) } else { Dimension::auto() };
+                if ph {
                     st.size.height = Dimension::length(h);
                 }
                 let _ = tree.taffy.set_style(id, st);
@@ -2051,7 +2050,7 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
                     AvailableSpace::MinContent => 0.0,
                     AvailableSpace::MaxContent => vw_cap,
                 });
-                let (w, h) = if alt_ids.contains(&node_id) { img_alt_measure(run, wrap_width, fonts) } else { measure_text_run(run, wrap_width, fonts) };
+                let (w, h) = if alt_ids.contains(&node_id) { img_alt_measure(run, wrap_width, fonts) } else if known.width.is_none() && matches!(avail.width, AvailableSpace::MinContent) && run.mode.overflow_wrap == 1 { measure_text_run(&TextRun { mode: crate::TextMode { overflow_wrap: 0, ..run.mode }, ..run.clone() }, wrap_width, fonts) } else { measure_text_run(run, wrap_width, fonts) }; // AETHERLINEBREAKFACTS (SR1281): break-word adds no min-content opportunity, anywhere (2) does (css-text-3 §5.5)
                 Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) }
             })
         });
@@ -2084,7 +2083,7 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
         }
         run_pass(tree);
     }
-    let mut widths = widths; if blockwidth::auto_overflow(tree, &mut widths) { run_pass(tree); } // Row-spanning cells take the height of the rows they span. AETHERMARGINAUTOOVERFLOW (SR1065): the over-constrained auto margins zeroed first
+    let mut widths = widths; if blockwidth::auto_overflow(tree, &mut widths) { run_pass(tree); } if blockwidth::float_shrink(tree, &mut widths, &|t, id| min_content_width(t, id, &text_info, fonts)) { run_pass(tree); } // Row-spanning cells take the height of the rows they span. AETHERMARGINAUTOOVERFLOW (SR1065): the over-constrained auto margins zeroed first
     if has_tables && table::fix_rowspans(tree) {
         run_pass(tree);
     }
@@ -2148,12 +2147,12 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
     let is_cell = |tree: &LayoutTree<H>, id: taffy::NodeId| {
         tree.node_map.get(&id).and_then(|n| n.tag().map(|t| matches!(t.as_str(), "td" | "th"))).unwrap_or(false)
     };
-    let mut saved_widths: Vec<(taffy::NodeId, Dimension)> = Vec::new(); let alt_caps = img_alt_cap(tree, &text_info); if !alt_caps.is_empty() { run_pass(tree); }
+    let mut saved_widths: Vec<(taffy::NodeId, Dimension)> = Vec::new(); let alt_caps = img_alt_cap(tree, &text_info); if !alt_caps.is_empty() { run_pass(tree); } let mut float_saved = blockwidth::Saved::new(); // AETHERFLOATBFC (SR1292): `float_flow`'s writes
     for _ in 0..4 {
         let heights = inline::layout_all(tree, &text_info, &elem_info, fonts);
         let mut changed = false;
         for (id, h) in heights {
-            let h = clear_floats(tree, id, h);
+            let h = inline::line_clamp_height(tree, id, clear_floats(tree, id, h)); // AETHERTEXTELLIPSISCLAMP (SR1267): a line clamp caps the auto height at line N
             let Ok(st) = tree.taffy.style(id) else { continue };
             // AETHERSTYLE3 (SR103): a vertical IFC root is as wide as its lines' block extent and as tall as
             // its inline size (or its longest line).
@@ -2239,14 +2238,14 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
                 changed = true;
             }
         }
-        if !changed {
+        changed |= float_flow(tree, &collapsed, &mut float_saved); if !changed { // AETHERFLOATBFC (SR1292): block-level floats placed from the settled flow
             break;
         }
         run_pass(tree);
     }
     // AETHERSTYLE3 (SR103): the block multicol containers fragment their settled content into the columns
     // and take the tallest column's height (one more pass places what follows them).
-    let mut mc_heights: Vec<(taffy::NodeId, Dimension)> = Vec::new();
+    let valigned = if has_tables { table::valign_cells(tree) } else { Vec::new() }; if !valigned.is_empty() { run_pass(tree); } let mut mc_heights: Vec<(taffy::NodeId, Dimension)> = Vec::new(); // AETHERTABLECELLFACTS (SR1294): cell vertical-align once the rows settle (one more pass only when a cell moved)
     for &(id, n, w, gap) in &mc_geom {
         let cols = crate::multicol::balance_blocks(tree, id, n, w, gap);
         tree.multicol.insert(id, cols);
@@ -2269,7 +2268,7 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
     if fixed_viewport(tree, &mut fixed_saved) {
         run_pass(tree);
     }
-    record_fixed(tree, &fixed_saved);
+    let mut abs_saved = Vec::new(); if abs_static_out(tree, &mut abs_saved) { run_pass(tree); } record_fixed(tree, &fixed_saved); // AETHERFLEXORDERRTL (SR1293): an inset-less abspos / fixed box leaves the flow at its static place
     // AETHERFIT2 (SR191): restored FIRST — a record taken after another pass rewrote a size gives that pass's
     // own restore below the last word on its field.
     for f in fixed_saved {
@@ -2282,7 +2281,7 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
             let _ = tree.taffy.set_style(f.id, st);
         }
     }
-    img_alt_uncap(tree, alt_caps); for (id, d) in mc_heights {
+    abs_static_restore(tree, abs_saved); img_alt_uncap(tree, alt_caps); for (id, d) in mc_heights {
         if let Ok(st) = tree.taffy.style(id) {
             let mut st = st.clone();
             st.size.height = d;
@@ -2297,7 +2296,7 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
             let _ = tree.taffy.set_style(id, st);
         }
     }
-    for (id, d) in saved_min {
+    table::unvalign_cells(tree, valigned); for (id, d) in saved_min {
         if let Ok(st) = tree.taffy.style(id) {
             let mut st = st.clone();
             st.min_size.height = d;
@@ -2318,7 +2317,7 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
             let _ = tree.taffy.set_style(id, st);
         }
     }
-    crate::writing::restore(tree, writing_saved);
+    float_restore(tree, float_saved); crate::writing::restore(tree, writing_saved); // AETHERFLOATBFC (SR1292): before the writing / collapse / width restores it layered over
     collapse::restore(tree, collapsed);
     if restore_widths {
         blockwidth::restore(tree, widths);
@@ -2546,7 +2545,7 @@ fn sync<H: Host>(twin: &mut LayoutTree<H>, kept: &mut LayoutTree<H>, prep: &Prep
     // The twin is a copy of the kept arena plus its own inserts (retarget's new boxes, generated content, the
     // anonymous boxes of `fix_display_contexts`) and no removal: the kept arena makes as many, and they must be the
     // keys the twin's new boxes hold.
-    let Some(made) = twin.taffy.total_node_count().checked_sub(kept.taffy.total_node_count()) else { return false };
+    if frees_hoisted(kept, &used, &known, &used_set) { return false; } let Some(made) = twin.taffy.total_node_count().checked_sub(kept.taffy.total_node_count()) else { return false }; // AETHERINPUTCLICKPATH (SR1295): never free a box a kept box still hoists (tail block)
     let created: BTreeSet<u64> = used_set.iter().copied().filter(|id| !known.contains(id)).collect();
     if created.len() != made {
         return false;
@@ -2722,7 +2721,7 @@ fn reresolve_container_units<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H
             Some(run) => font_units(fonts, run.sel(), run.font_size, root_fs),
             None => ParseCx::default().font,
         };
-        let cx = ParseCx { viewport, font, container: (qw, qh) };
+        let cx = ParseCx { viewport, font, container: (qw, qh), lh: elems.get(&id).map_or(ParseCx::default().lh, |r| line_units(tree, elems, fonts, r)) }; // AETHERTEXTINDENTFIRSTLINE (SR1282): the lh / rlh basis
         refold(tree, id, css::reapply_declarations(&decls, &cx)); // SR1136: the one refold tail, seeded with the paint fields fold_into reads
     }
     true
@@ -2928,11 +2927,11 @@ fn fixed_viewport<H: Host>(tree: &mut LayoutTree<H>, saved: &mut Vec<FixedSaved>
         let Some(parent) = tree.taffy.parent(id) else { continue };
         // AETHERABSCB (SR431): the containing-block rectangle — the viewport for a fixed box, else the nearest
         // positioned ancestor's padding box (None: the parent is it, taffy's own place stands).
-        let fixed = tree.paint_map.get(&id).and_then(|p| p.position_kind) == Some(3);
-        let (cx, cy, cw, ch) = if fixed {
+        let fixed = tree.paint_map.get(&id).and_then(|p| p.position_kind) == Some(3); let tcb = if fixed { fixed_transform_cb(tree, parent) } else { None }; // AETHERHITRECTTRANSFORM (SR1266): a transformed ancestor contains a fixed box
+        let (cx, cy, cw, ch) = if fixed && tcb.is_none() {
             (0.0, 0.0, vw, vh)
         } else {
-            match abs_containing_block(tree, parent) {
+            match tcb.unwrap_or_else(|| abs_containing_block(tree, parent)) {
                 Some(r) => r,
                 None => continue,
             }
@@ -2983,7 +2982,7 @@ fn record_fixed<H: Host>(tree: &mut LayoutTree<H>, saved: &[FixedSaved]) {
         if st.position != taffy::style::Position::Absolute || st.display == taffy::style::Display::None {
             continue;
         }
-        let Some(ins) = specified(tree, id, saved).map(|f| f.inset) else { continue };
+        let Some(ins) = specified(tree, id, saved).map(|f| f.inset) else { continue }; if tree.taffy.parent(id).is_some_and(|p| fixed_transform_cb(tree, p).is_some()) { continue; } // AETHERHITRECTTRANSFORM (SR1266): it scrolls with its transformed containing block
         let (x, y) = chain_origin(tree, id);
         let fx = (inset_px(ins.left, vw).is_some() || inset_px(ins.right, vw).is_some()).then_some(x);
         let fy = (inset_px(ins.top, vh).is_some() || inset_px(ins.bottom, vh).is_some()).then_some(y);
@@ -3003,7 +3002,7 @@ fn record_fixed<H: Host>(tree: &mut LayoutTree<H>, saved: &[FixedSaved]) {
 /// [`fixed_viewport`] measures its parent's area; None when `parent` itself is positioned (taffy already lays the
 /// box against it).
 pub fn abs_containing_block<H: Host>(tree: &LayoutTree<H>, parent: taffy::NodeId) -> Option<(f32, f32, f32, f32)> {
-    let positioned = |n: taffy::NodeId| matches!(tree.paint_map.get(&n).and_then(|p| p.position_kind), Some(1..=4));
+    let positioned = |n: taffy::NodeId| matches!(tree.paint_map.get(&n).and_then(|p| p.position_kind), Some(1..=4)) || tree.paint_map.get(&n).is_some_and(|p| p.contain_cb == Some(true)); // AETHERLAYOUTREMAINDERS (SR1299): contain layout / paint is a containing block
     if positioned(parent) {
         return None;
     }
@@ -3822,7 +3821,7 @@ fn inherit_box<H: Host>(child: &SpecifiedStyle<H>, ps: &Style, pp: &PaintStyle<H
     }
     if bits & css::INHERIT_BOX_DISPLAY != 0 {
         (p.display, p.flex_container, p.flex_direction, p.flex_wrap, p.align_items) = (Some(ps.display), pp.flex_container, child.flex_direction, child.flex_wrap, child.align_items);
-        (p.paint.flex_container, p.paint.display_kind, p.paint.list_item) = (pp.flex_container, Some(pp.display_kind.unwrap_or(if inline_parent { 0 } else { 1 })), Some(pp.list_item == Some(true)));
+        (p.paint.flex_container, p.paint.display_kind, p.paint.list_item) = (pp.flex_container, Some(pp.display_kind.unwrap_or(if inline_parent { 0 } else { 1 })), Some(pp.list_item == Some(true))); p.paint.flow_root = pp.flow_root; // AETHERFLOATBFC (SR1292)
     }
     if bits & css::INHERIT_BOX_WIDTH != 0 { (p.width, p.paint.has_width) = (Some(ps.size.width), pp.has_width); }
     if bits & css::INHERIT_BOX_HEIGHT != 0 { p.height = Some(ps.size.height); }
@@ -4030,7 +4029,7 @@ fn table_align_hint<H: Host>(align: &str, tag: &str, style: &mut Style, paint: &
 /// not seeded: the re-resolution keeps a re-applied min-height on a size container (owed AETHER-CSS-CONTAIN-SIZE-MIN-HEIGHT).
 fn refold<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId, mut spec: SpecifiedStyle<H>) {
     if let Some(p) = tree.paint_map.get(&id) {
-        spec.paint.position_kind = spec.paint.position_kind.or(p.position_kind);
+        spec.paint.position_kind = spec.paint.position_kind.or(p.position_kind); spec.paint.flex_container = spec.paint.flex_container.or(p.flex_container); // AETHERLAYOUTGAPBREAKFIXES (SR1277): the container kind the gap gate reads
         if p.scrollbar_gutter != Some(2) || spec.padding[3].is_some() {
             spec.paint.overflow = spec.paint.overflow.or(p.overflow);
             spec.paint.scrollbar_gutter = spec.paint.scrollbar_gutter.or(p.scrollbar_gutter);
@@ -4316,4 +4315,455 @@ pub fn default_vertical_align(tag: &str) -> Option<(u8, f32)> {
         "sub" => Some((1, 0.0)),
         _ => None,
     }
+}
+
+// ---- AETHERIMGAUTOWIDTHASPECT (LEDGER SR1234): a loaded img's auto width is its own and one specified side derives the other from the intrinsic ratio (named tail block) ----
+
+/// AETHERIMGAUTOWIDTHASPECT (SR1234): a replaced box's width is auto when its style says `auto` or it is the block builder's
+/// `100%` placeholder with no author width (`PaintStyle::has_width`, blockwidth `abs_shrink`'s test): the ONE predicate the
+/// media pin and [`img_pin_style`] read, so a block-level replaced box takes its own width (CSS2 §10.3.4), never the container's.
+fn replaced_auto_width<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId, st: &Style) -> bool {
+    st.size.width == Dimension::auto() || (st.size.width == Dimension::percent(1.0) && tree.paint_map.get(&id).and_then(|p| p.has_width) != Some(true))
+}
+
+/// AETHERIMGAUTOWIDTHASPECT (SR1234): an img's (width, height) from its attributes: exactly one given and a usable intrinsic size,
+/// the other follows the intrinsic ratio (HTML §15.4.3, CSS2 §10.6.2); otherwise each attribute or the intrinsic side, as before.
+fn img_aspect_wh(aw: Option<f32>, ah: Option<f32>, intrinsic: Option<(f32, f32)>) -> (Option<f32>, Option<f32>) {
+    match (aw, ah, intrinsic.filter(|&(iw, ih)| iw > 0.0 && ih > 0.0)) {
+        (Some(w), None, Some((iw, ih))) => (Some(w), Some(w * ih / iw)),
+        (None, Some(h), Some((iw, ih))) => (Some(h * iw / ih), Some(h)),
+        _ => (aw.or(intrinsic.map(|(w, _)| w)), ah.or(intrinsic.map(|(_, h)| h))),
+    }
+}
+
+/// AETHERIMGAUTOWIDTHASPECT (SR1234): a loaded img (both intrinsic sides > 0) joins `media_info` as (w, h, intrinsic ratio), so
+/// the media measure arm sizes its free axis by the ratio; a broken or pending img keeps the img arm alone.
+fn img_aspect_media(media: &mut NodeMap<(f32, f32, f32)>, id: taffy::NodeId, intrinsic: Option<(f32, f32)>, (w, h): (f32, f32)) {
+    if let Some((iw, ih)) = intrinsic.filter(|&(iw, ih)| iw > 0.0 && ih > 0.0) {
+        media.insert(id, (w, h, iw / ih));
+    }
+}
+
+/// AETHERIMGAUTOWIDTHASPECT (SR1234): the media pin for an img (or an image input, SR461): the height is pinned only by a
+/// `height` attribute (a specified height), so a `max-width`-clamped width keeps the ratio; an auto width is pinned to `w` when
+/// the `width` attribute is given or the height is still auto, else (a specified height) it follows `Style::aspect_ratio` unless
+/// the author set one. false for every other media box (the media pin applies as before).
+fn img_pin_style<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId, st: &mut Style, (w, h, ratio): (f32, f32, f32)) -> bool {
+    let Some(node) = tree.node_map.get(&id) else { return false };
+    if node.tag().as_deref() != Some("img") && !is_image_input(node) {
+        return false;
+    }
+    let attr = |n: &str| node.attr(n).and_then(|v| v.trim().parse::<f32>().ok()).is_some();
+    let wa = replaced_auto_width::<H>(tree, id, st); img_auto_ratio(tree, id, st); // AETHERLAYOUTREMAINDERS (SR1299): `aspect-ratio: auto <ratio>` yields to the natural ratio
+    if st.size.height == Dimension::auto() && attr("height") && tree.paint_map.get(&id).and_then(|p| p.has_height) != Some(false) { // AETHERIMGATTRHINTHEIGHTAUTO (SR1239): an author `height:auto` overrides the hint
+        st.size.height = Dimension::length(h);
+    }
+    if wa && ((attr("width") && tree.paint_map.get(&id).and_then(|p| p.has_width) != Some(false)) || (st.size.height == Dimension::auto() && replaced_flex_stretched::<H>(tree, id, st).is_none())) { // AETHERIMGATTRHINTHEIGHTAUTO (SR1239): an author `width:auto` overrides the hint; a stretched column-flex item keeps its auto width
+        st.size.width = Dimension::length(w);
+    } else if wa && st.aspect_ratio.is_none() {
+        st.size.width = Dimension::auto();
+        st.aspect_ratio = Some(ratio);
+    }
+    true
+}
+
+// ---- AETHERIMGATTRHINTHEIGHTAUTO (LEDGER SR1239): a stretched column-flex img keeps its auto width (named tail block) ----
+
+/// AETHERIMGATTRHINTHEIGHTAUTO (SR1239), generalised by AETHERMEDIAFLEXCROSSSTRETCH (SR1248): the axis on which a real (author)
+/// flex container stretches its replaced item `id`: align-self (else the container's align-items) `stretch` or `normal`
+/// (css-align-3 §6.1) and neither cross margin auto (css-flexbox-1 §9.4 step 11); Horizontal in a column container, Vertical
+/// in a single-line row container with a definite (length) height. [`img_pin_style`] and the media pin ([`media_flex_pin`])
+/// then leave that axis auto, so taffy hands the measure the stretched size and the media arm derives the other side from the
+/// ratio (§9.8, §9.2 step 3B).
+fn replaced_flex_stretched<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId, st: &Style) -> Option<taffy::geometry::AbsoluteAxis> {
+    let parent = tree.taffy.parent(id)?;
+    let ps = tree.taffy.style(parent).ok()?;
+    let align = st.align_self.unwrap_or(ps.align_items);
+    let col = matches!(ps.flex_direction, FlexDirection::Column | FlexDirection::ColumnReverse);
+    let (m0, m1) = if col { (st.margin.left, st.margin.right) } else { (st.margin.top, st.margin.bottom) };
+    (tree.paint_map.get(&parent).and_then(|p| p.flex_container) == Some(true) && ps.display != Display::Grid // AETHERLAYOUTGRID (SR1264): a grid parent's items are aligned by taffy's grid
+        && (col || (ps.flex_wrap == taffy::style::FlexWrap::NoWrap && ps.size.height.into_raw().tag() == taffy::style::CompactLength::LENGTH_TAG))
+        && (align == taffy::style::AlignItems::STRETCH || align == taffy::style::AlignItems::NORMAL)
+        && m0 != LengthPercentageAuto::auto()
+        && m1 != LengthPercentageAuto::auto())
+    .then_some(if col { taffy::geometry::AbsoluteAxis::Horizontal } else { taffy::geometry::AbsoluteAxis::Vertical })
+}
+
+// ---- AETHERMEDIAFLEXCROSSSTRETCH (LEDGER SR1248): a flex-stretched canvas / video / iframe leaves its stretched axis to taffy (named tail block) ----
+
+/// AETHERMEDIAFLEXCROSSSTRETCH (SR1248): which sides the media pin fixes, (width, height), for a non-img replaced box with an
+/// auto width: `(true, ha)` as before unless [`replaced_flex_stretched`] names an axis for a canvas, video or iframe with no
+/// presentational width / height attribute on that axis (a canvas's attributes are its bitmap size, never a hint, HTML
+/// §4.12.5): then that axis stays auto; canvas and video leave the other side to the media arm's ratio, an iframe (no natural
+/// ratio, css-sizing-4 §5) and an attribute hint on the other side keep it (css-flexbox-1 §9.4 step 11).
+fn media_flex_pin<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId, st: &Style, ha: bool) -> (bool, bool) {
+    let Some(node) = tree.node_map.get(&id) else { return (true, ha) };
+    let tag = node.tag();
+    let (kind, iframe) = (matches!(tag.as_deref(), Some("canvas" | "video" | "iframe")), tag.as_deref() == Some("iframe"));
+    let hint = |n: &str| tag.as_deref() != Some("canvas") && node.attr(n).and_then(|v| v.trim().parse::<f32>().ok()).is_some();
+    match replaced_flex_stretched::<H>(tree, id, st) {
+        Some(taffy::geometry::AbsoluteAxis::Horizontal) if kind && !hint("width") => (false, ha && (iframe || hint("height"))),
+        Some(taffy::geometry::AbsoluteAxis::Vertical) if kind && ha && !hint("height") => (iframe || hint("width"), false),
+        _ => (true, ha),
+    }
+}
+
+// ---- AETHERLAYOUTGRID (LEDGER SR1264): a grid container's replaced items are not stretched by `normal` (named tail block) ----
+
+/// AETHERLAYOUTGRID (SR1264): css-align-3 §6.1: `normal` self-alignment behaves as `start` on a replaced grid item. taffy reads that
+/// from `item_is_replaced`, so a grid parent's img / video / canvas / iframe / embed / object / audio / svg children carry it (a flex
+/// parent's children are left as they were).
+fn grid_replaced_items<H: Host>(tree: &mut LayoutTree<H>, parent: taffy::NodeId, kids: &[taffy::NodeId]) {
+    if !tree.taffy.style(parent).is_ok_and(|s| s.display == Display::Grid) {
+        return;
+    }
+    for &k in kids {
+        let replaced = tree.node_map.get(&k).and_then(|n| n.tag()).is_some_and(|t| matches!(t.as_str(), "img" | "video" | "canvas" | "iframe" | "embed" | "object" | "audio" | "svg"));
+        let Ok(st) = tree.taffy.style(k) else { continue };
+        if replaced && !st.item_is_replaced {
+            let mut st = st.clone();
+            st.item_is_replaced = true;
+            let _ = tree.taffy.set_style(k, st);
+        }
+    }
+}
+
+// ---- AETHERHITRECTTRANSFORM (LEDGER SR1266): a transformed ancestor is a fixed box's containing block (named tail block) ----
+
+/// AETHERHITRECTTRANSFORM (SR1266): css-transforms-1 §2 / filter-effects-1 §5: the nearest ancestor (from `parent`) with a
+/// `transform`, an individual transform property or a `filter` other than none is the containing block of a
+/// `position: fixed` descendant. None = no such ancestor (the viewport stands, [`fixed_viewport`] unchanged); Some(None) =
+/// `parent` is it (taffy's own out-of-flow place stands); Some(Some(rect)) = that ancestor's padding box in document
+/// space, measured as [`abs_containing_block`] does.
+fn fixed_transform_cb<H: Host>(tree: &LayoutTree<H>, parent: taffy::NodeId) -> Option<Option<(f32, f32, f32, f32)>> {
+    let mut cur = Some(parent);
+    while let Some(n) = cur {
+        let tf = |p: &crate::paint::PaintStyle<H>| p.transform.as_ref().is_some_and(|t| !t.is_empty()) || p.tf_translate.is_some() || p.tf_rotate.is_some() || p.tf_scale.is_some() || p.filter.as_ref().is_some_and(|f| f.is_some()) || p.cb_hint(); // AETHERLAYOUTREMAINDERS (SR1299): will-change / contain
+        if tree.paint_map.get(&n).is_some_and(tf) {
+            if n == parent {
+                return Some(None);
+            }
+            let l = tree.taffy.layout(n).ok()?;
+            let (x, y) = chain_origin(tree, n);
+            let (w, h) = (l.size.width - l.border.left - l.border.right - l.scrollbar_size.width, l.size.height - l.border.top - l.border.bottom - l.scrollbar_size.height);
+            return Some(Some((x + l.border.left, y + l.border.top, w, h)));
+        }
+        cur = tree.taffy.parent(n);
+    }
+    None
+}
+
+// ---- AETHERFLEXORDERRTL (LEDGER SR1293): out-of-flow static abspos, the root percentage height, `order`, taffy's direction (named tail block) ----
+
+/// AETHERFLEXORDERRTL (SR1293): css-position-3 §3.4 / CSS 2.2 §10.3.7: an absolutely positioned (or fixed) box with every
+/// inset auto sits at its static position and is OUT of flow. `apply_specs` keeps it taffy `Relative` so the passes learn
+/// that place; here, after the last [`fixed_viewport`], each such box (not under an inline formatting root: owed
+/// AETHER-LAYOUT-ABS-STATIC-INLINE) becomes `Absolute`: under a block box its insets are the settled in-flow place (its
+/// location less the parent's border and its own margin: taffy's out-of-flow area is the padding box), under a real flex /
+/// grid container they stay auto (taffy's alignment-based static position, css-flexbox-1 §4.1). The caller lays out again
+/// (the following siblings move up, the parent's auto height excludes it); [`abs_static_restore`] puts the fallback back.
+fn abs_static_out<H: Host>(tree: &mut LayoutTree<H>, saved: &mut Vec<(taffy::NodeId, Style)>) -> bool {
+    let mut ids: Vec<taffy::NodeId> = tree.paint_map.iter().filter(|(_, p)| matches!(p.position_kind, Some(2 | 3))).map(|(id, _)| *id).collect();
+    ids.sort_by_key(|id| u64::from(*id));
+    let auto = LengthPercentageAuto::auto();
+    for id in ids {
+        let Ok(st) = tree.taffy.style(id).cloned() else { continue };
+        if st.position != Position::Relative || st.display == Display::None || st.inset.left != auto || st.inset.right != auto || st.inset.top != auto || st.inset.bottom != auto {
+            continue;
+        }
+        let Some(parent) = tree.taffy.parent(id) else { continue };
+        if inline::is_ifc_root(tree, parent) { abs_static_inline(tree, id, parent, &st, saved); // AETHERLAYOUTREMAINDERS (SR1299): the line's top at its inline place
+            continue;
+        }
+        let flex = tree.paint_map.get(&parent).and_then(|p| p.flex_container) == Some(true) || tree.taffy.style(parent).is_ok_and(|s| s.display == Display::Grid);
+        let mut n = st.clone();
+        n.position = Position::Absolute;
+        if !flex {
+            let (Ok(l), Ok(pl)) = (tree.taffy.layout(id), tree.taffy.layout(parent)) else { continue };
+            n.inset.left = LengthPercentageAuto::length(l.location.x - pl.border.left - l.margin.left);
+            n.inset.top = LengthPercentageAuto::length(l.location.y - pl.border.top - l.margin.top);
+        }
+        saved.push((id, st));
+        let _ = tree.taffy.set_style(id, n);
+    }
+    !saved.is_empty()
+}
+
+/// AETHERFLEXORDERRTL (SR1293): [`abs_static_out`]'s position and insets put back (the layout it settled stays).
+fn abs_static_restore<H: Host>(tree: &mut LayoutTree<H>, saved: Vec<(taffy::NodeId, Style)>) {
+    for (id, old) in saved.into_iter().rev() {
+        if let Ok(st) = tree.taffy.style(id) {
+            let mut st = st.clone();
+            st.position = old.position;
+            st.inset = old.inset;
+            let _ = tree.taffy.set_style(id, st);
+        }
+    }
+}
+
+/// AETHERFLEXORDERRTL (SR1293): CSS 2.2 §10.5 / §10.1: the root element's containing block is the initial containing block,
+/// the viewport, whose height is definite: the `html` box's percentage height / min-height / max-height resolve against
+/// it (the box tree's root is the document box, whose auto height left `html { height: 100% }` indefinite and the whole
+/// `html, body { height: 100% }` chain at 0). Rewritten through [`dim_vp`] / [`lpa_vp`] at the fold (a resize builds a new
+/// tree); body's and every deeper % then resolve through taffy against a definite parent.
+fn root_pct_height<H: Host>(tree: &mut LayoutTree<H>) {
+    let vh = tree.viewport.1;
+    let Some(html) = tree.node_map.iter().find_map(|(id, n)| n.tag().filter(|t| t == "html").map(|_| *id)) else { return };
+    let Ok(st) = tree.taffy.style(html) else { return };
+    let (h, mn, mx) = (dim_vp(st.size.height, vh), lpa_vp(st.min_size.height, vh), lpa_vp(st.max_size.height, vh));
+    if h != st.size.height || mn != st.min_size.height || mx != st.max_size.height {
+        let mut st = st.clone();
+        (st.size.height, st.min_size.height, st.max_size.height) = (h, mn, mx);
+        let _ = tree.taffy.set_style(html, st);
+    }
+}
+
+/// AETHERFLEXORDERRTL (SR1293): css-flexbox-1 §5.4 / css-grid-2 §8: a real flex or grid container lays its items out (and
+/// paints them: the painter walks this child list) in order-modified document order: the taffy child list stably sorted
+/// by (`order`, DOM index). Only a container with a non-zero `order` child is touched; DOM, Tab and selector order are the
+/// DOM's own. A box with no DOM node of its own (an anonymous item, a pseudo-element) keeps its place after its predecessor.
+fn flex_order_children<H: Host>(tree: &mut LayoutTree<H>, specs: &[(taffy::NodeId, Rc<SpecifiedStyle<H>>)]) {
+    let order: NodeMap<i32> = specs.iter().filter_map(|(k, s)| s.order.filter(|&o| o != 0).map(|o| (*k, o))).collect();
+    if order.is_empty() {
+        return;
+    }
+    for (id, spec) in specs {
+        if spec.flex_container != Some(true) {
+            continue;
+        }
+        let kids = tree.taffy.children(*id).unwrap_or_default();
+        if !kids.iter().any(|k| order.contains_key(k)) {
+            continue;
+        }
+        let me = tree.node_map.get(id).cloned();
+        let mut last = 0usize;
+        let mut keyed: Vec<(i32, usize, usize, taffy::NodeId)> = Vec::new();
+        for (i, &k) in kids.iter().enumerate() {
+            let own = tree.node_map.get(&k).filter(|n| n.parent().zip(me.as_ref()).is_some_and(|(p, m)| p.same(m)));
+            if let Some(n) = own {
+                last = n.preceding_siblings().len();
+            }
+            keyed.push((order.get(&k).copied().unwrap_or(0), last, i, k));
+        }
+        keyed.sort_by_key(|t| (t.0, t.1, t.2));
+        let sorted: Vec<taffy::NodeId> = keyed.into_iter().map(|t| t.3).collect();
+        if sorted != kids {
+            let _ = tree.taffy.set_children(*id, &sorted);
+        }
+    }
+}
+
+/// AETHERFLEXORDERRTL (SR1293): css-writing-modes-4 §2.1: a real flex or grid container lays out in its used `direction`
+/// ([`is_rtl`]) through taffy's own `Style::direction` (taffy 0.15.1: an rtl row's main-start is the right, an rtl grid's
+/// columns run right to left, Start vs FlexStart resolved against it). Each container takes its OWN direction, so an ltr
+/// island inside rtl stays ltr and nothing is mirrored twice; the block approximation keeps its own rtl hooks.
+fn flex_dir_rtl<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId) {
+    let Ok(st) = tree.taffy.style(id) else { return };
+    if tree.paint_map.get(&id).and_then(|p| p.flex_container) != Some(true) && st.display != Display::Grid {
+        return;
+    }
+    let d = if is_rtl(tree, id) { taffy::style::Direction::Rtl } else { taffy::style::Direction::Ltr };
+    if st.direction != d {
+        let mut st = st.clone();
+        st.direction = d;
+        let _ = tree.taffy.set_style(id, st);
+    }
+}
+
+// ---- AETHERFLOATBFC (LEDGER SR1292): block-level floats placed by the one float fit, clearance, BFC boxes beside them (named tail block) ----
+
+/// AETHERFLOATBFC (SR1292): CSS 2.2 §9.5 for the block flow. Each block container holding floats
+/// `blockwidth::float_out` took out of flow is walked in tree order with the inline road's own fit
+/// (`inline::float_fit` / `float_edges`) and the floats before each child:
+/// - a float goes to the first place at or below the flow position (the bottom of the previous in-flow block's MARGIN
+///   box: its specified bottom margin, which collapse handed to the next block, does not collapse with a float) where
+///   its margin box fits, written as its insets (left / top, or right / top for a right float);
+/// - an in-flow block with `clear` gets the margin-top that puts its border top at the cleared floats' bottom (§9.5.2),
+///   and so does a clearing inline box among the blocks (the generated clearfix aether's `generated` keeps inline);
+/// - an in-flow block that establishes a BFC (`inline::is_bfc_root`) is narrowed beside the floats at its top (its
+///   margins become at least the float edges) or, when it has an author width whose border box does not fit the gap,
+///   moved below by the same fit loop (an auto-width one is always narrowed: its min-content is not checked);
+/// - a container that is itself a BFC root (not a table cell) grows (min-height) to its floats' bottom (§10.6.7).
+/// Writes join `saved` (first touch) and [`float_restore`] puts them back. Returns whether a style changed, so the IFC
+/// loop lays out again. Every placement reads only boxes BEFORE it in tree order, and `inline::outer_floats` only floats
+/// before a root's branch: no write feeds back into what decided it.
+fn float_flow<H: Host>(tree: &mut LayoutTree<H>, collapsed: &collapse::Saved, saved: &mut blockwidth::Saved) -> bool {
+    use taffy::style::{Display, Position};
+    if !tree.paint_map.values().any(|p| p.float.is_some_and(|f| f != 0)) {
+        return false;
+    }
+    let len = LengthPercentageAuto::length;
+    let mut changed = false;
+    let mut stack = vec![tree.root_node];
+    while let Some(id) = stack.pop() {
+        let kids = tree.taffy.children(id).unwrap_or_default();
+        stack.extend(kids.iter().copied());
+        if !kids.iter().any(|k| blockwidth::is_block_float(tree, *k)) {
+            continue;
+        }
+        let pl = *tree.taffy.unrounded_layout(id);
+        let (ox, oy) = (pl.border.left + pl.padding.left, pl.border.top + pl.padding.top);
+        let cw = pl.size.width - ox - pl.padding.right - pl.border.right;
+        let rtl = is_rtl(tree, id);
+        let mut floats: Vec<inline::Float> = Vec::new();
+        let mut writes: Vec<(taffy::NodeId, Style, Style)> = Vec::new();
+        let mut y = 0.0f32;
+        for k in kids {
+            let (Ok(kst), kl) = (tree.taffy.style(k).cloned(), *tree.taffy.unrounded_layout(k)) else { continue };
+            let base = saved.iter().find(|(s, _)| *s == k).map(|(_, st)| st.clone()).unwrap_or_else(|| kst.clone());
+            let mut n = kst.clone();
+            if blockwidth::is_block_float(tree, k) {
+                let (w, h) = (kl.size.width + kl.margin.left + kl.margin.right, kl.size.height + kl.margin.top + kl.margin.bottom);
+                let side = css::float_side(tree.paint_map.get(&k).and_then(|p| p.float).unwrap_or(0), rtl);
+                let (fx, fy) = inline::float_fit(&floats, w, side, y, cw);
+                floats.push(inline::Float { side, x: fx, y: fy, w, h });
+                n.inset.top = len(pl.padding.top + fy);
+                if side == 1 { n.inset.left = len(pl.padding.left + fx) } else { n.inset.right = len(pl.padding.right + cw - fx - w) }
+            } else if kst.display != Display::None && kst.position != Position::Absolute && (collapse::in_flow_block_pub(tree, k, &kst) || tree.paint_map.get(&k).and_then(|p| p.clear).is_some_and(|c| c != 0)) {
+                let mt0 = collapse::px(base.margin.top);
+                let natural = kl.location.y - oy - mt0.map_or(0.0, |m| kl.margin.top - m);
+                let mut top = natural;
+                let clear = css::clear_side(tree.paint_map.get(&k).and_then(|p| p.clear).unwrap_or(0), rtl);
+                if clear != 0 {
+                    top = floats.iter().filter(|f| clear == 3 || f.side == clear).map(|f| f.y + f.h).fold(top, f32::max);
+                }
+                let (mut ml, mut mr) = (base.margin.left, base.margin.right);
+                if inline::is_bfc_root(tree, k) && !floats.is_empty() {
+                    let need = if tree.paint_map.get(&k).and_then(|p| p.has_width) == Some(true) { kl.size.width } else { 0.0 };
+                    top = inline::float_fit(&floats, need, 1, top, cw).1;
+                    let (l, r) = inline::float_edges(&floats, top, cw);
+                    let (ml0, mr0) = (collapse::px(base.margin.left).unwrap_or(0.0), collapse::px(base.margin.right).unwrap_or(0.0));
+                    if l > ml0 { ml = len(l) }
+                    if cw - r > mr0 { mr = len(cw - r) }
+                }
+                (n.margin.left, n.margin.right) = (ml, mr);
+                if let Some(m) = mt0 { n.margin.top = len(m + top - natural) }
+                let mb = collapsed.iter().find(|(s, ..)| *s == k).and_then(|(_, _, b)| collapse::px(*b)).unwrap_or(kl.margin.bottom);
+                y = top + kl.size.height + mb;
+            } else {
+                continue;
+            }
+            writes.push((k, kst, n));
+        }
+        let st = tree.taffy.style(id).cloned();
+        let td = tree.node_map.get(&id).and_then(|n| n.tag()).is_some_and(|t| matches!(t.as_str(), "td" | "th"));
+        if let (Ok(cst), true, false) = (st, inline::is_bfc_root(tree, id), td) {
+            let base = saved.iter().find(|(s, _)| *s == id).map(|(_, st)| st.clone()).unwrap_or_else(|| cst.clone());
+            let fb = floats.iter().map(|f| f.y + f.h).fold(0.0f32, f32::max);
+            if let (true, Some(m0)) = (base.size.height.is_auto() && fb > 0.0, collapse::px(base.min_size.height)) {
+                let ev = pl.padding.top + pl.padding.bottom + pl.border.top + pl.border.bottom;
+                let mut n = cst.clone();
+                n.min_size.height = len(m0.max(if cst.box_sizing == taffy::style::BoxSizing::BorderBox { fb + ev } else { fb }));
+                writes.push((id, cst, n));
+            }
+        }
+        for (k, old, n) in writes {
+            if n == old {
+                continue;
+            }
+            if !saved.iter().any(|(s, _)| *s == k) {
+                saved.push((k, old));
+            }
+            let _ = tree.taffy.set_style(k, n);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// AETHERFLOATBFC (SR1292): puts back the margins, insets and min-height [`float_flow`] wrote (latest first).
+fn float_restore<H: Host>(tree: &mut LayoutTree<H>, saved: blockwidth::Saved) {
+    for (id, old) in saved.into_iter().rev() {
+        if let Ok(st) = tree.taffy.style(id) {
+            let mut st = st.clone();
+            (st.margin, st.inset, st.min_size.height) = (old.margin, old.inset, old.min_size.height);
+            let _ = tree.taffy.set_style(id, st);
+        }
+    }
+}
+
+/// AETHERFLOATBFC (SR1292): HTML rendering §15.3 (Blink's HTMLBRElement presentation attribute): `<br clear=left | right |
+/// all | both>` is `clear: left | right | both | both`, ONE declaration through [`apply_inline_style`] before style=""
+/// and the cascade (the [`table_align_hint`] road), read by `inline::br_clear`.
+fn br_clear_hint<H: Host>(node: &H::Node, tag: &str, style: &mut Style, paint: &mut PaintStyle<H>, cx: &ParseCx) {
+    let decl = match node.attr("clear").filter(|_| tag == "br").map(|c| c.trim().to_ascii_lowercase()).as_deref() {
+        Some("left") => "clear: left",
+        Some("right") => "clear: right",
+        Some("all" | "both") => "clear: both",
+        _ => return,
+    };
+    apply_inline_style::<H>(decl, style, paint, cx);
+}
+
+// ---- AETHERLAYOUTREMAINDERS (LEDGER SR1299): the inline static position, `aspect-ratio: auto <ratio>` on an img (named tail block) ----
+
+/// AETHERLAYOUTREMAINDERS (SR1299): css-position-3 §3.4: an inset-less absolute / fixed box `id` among the inline content of
+/// IFC root `parent` takes no line space and sits at its static position: its inline place (taffy's row x, as
+/// [`abs_static_out`]'s block case) and the TOP of the line box holding it (`InlineLayout::lines`, root content-box space;
+/// taffy's own y set the empty box on the baseline, 8px low). Goes `Absolute` with those insets (padding-box relative) on
+/// [`abs_static_out`]'s saved list, which [`abs_static_restore`] puts back.
+fn abs_static_inline<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId, parent: taffy::NodeId, st: &Style, saved: &mut Vec<(taffy::NodeId, Style)>) {
+    let (Ok(l), Ok(pl)) = (tree.taffy.layout(id).copied(), tree.taffy.layout(parent).copied()) else { return };
+    let cy = l.location.y - pl.border.top - pl.padding.top;
+    let Some(top) = tree.inline.get(&parent).and_then(|il| il.lines.iter().rev().find(|ln| ln.0 <= cy + 0.01).or(il.lines.first()).map(|ln| ln.0)) else { return };
+    let mut n = st.clone();
+    n.position = Position::Absolute;
+    n.inset.left = LengthPercentageAuto::length(l.location.x - pl.border.left - l.margin.left);
+    n.inset.top = LengthPercentageAuto::length(pl.padding.top + top);
+    saved.push((id, st.clone()));
+    let _ = tree.taffy.set_style(id, n);
+}
+
+/// AETHERLAYOUTREMAINDERS (SR1299): css-sizing-4 §5.1: `aspect-ratio: auto <ratio>` on a replaced element uses its natural ratio
+/// once it has one: a loaded img (it reaches [`img_pin_style`] through `media_info`) drops the author ratio; before load the
+/// given ratio stands (the fold's `Style::aspect_ratio`).
+fn img_auto_ratio<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId, st: &mut Style) {
+    if tree.paint_map.get(&id).and_then(|p| p.aspect_auto) == Some(true) {
+        st.aspect_ratio = None;
+    }
+}
+
+// ---- AETHERTEXTINDENTFIRSTLINE (LEDGER SR1282): the lh / rlh basis (named tail block) ----
+
+/// AETHERTEXTINDENTFIRSTLINE (SR1282): css-values-4 §6.1.1 `lh` / `rlh`: (the element's, the root element's) used line
+/// height, through the ONE fn the line box uses (`Fonts::line_height`; `line-height: normal` is the font's normal line
+/// height). Fills `ParseCx::lh` on the font-relative replay. The root is the `html` element's run, else the element's own.
+pub(crate) fn line_units<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, elems: &NodeMap<TextRun>, fonts: &F, run: &TextRun) -> (f32, f32) {
+    let lh = |r: &TextRun| fonts.line_height(r.sel(), r.font_size, r.line_height);
+    let html = tree.node_map.iter().find_map(|(id, n)| n.tag().filter(|t| t == "html").map(|_| *id));
+    (lh(run), html.and_then(|h| elems.get(&h)).map_or(lh(run), lh))
+}
+
+// ---- AETHERSELECTCONTROLSTATES (LEDGER SR1280): a select's intrinsic width (its widest option) and rows (size / multiple) (named tail block) ----
+
+/// AETHERSELECTCONTROLSTATES (SR1280): the advance of a select's widest option label (whitespace collapsed, the control face at
+/// `CONTROL_FONT_PX` as the select arm measured its selected label): browsers size a select to its longest option.
+fn select_widest_label<H: Host, F: Fonts + ?Sized>(node: &H::Node, fonts: &F) -> f32 {
+    node.descendants()
+        .into_iter()
+        .filter(|d| d.tag().as_deref() == Some("option"))
+        .map(|o| text_advance(fonts, &o.text().split_whitespace().collect::<Vec<_>>().join(" "), 0, CONTROL_FONT_PX))
+        .fold(0.0, f32::max)
+}
+
+/// AETHERSELECTCONTROLSTATES (SR1280): the rows a select shows (HTML §4.10.7 display size): its `size` when positive, else 4 for
+/// a `multiple` list box, else 1 (the drop-down).
+fn select_rows<H: Host>(node: &H::Node) -> f32 {
+    match node.attr("size").and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| *n > 0) {
+        Some(n) => n as f32,
+        None if node.has_attr("multiple") => 4.0,
+        None => 1.0,
+    }
+}
+
+// ---- AETHERINPUTCLICKPATH (LEDGER SR1295): a kept tree never frees a box its recorded out-of-flow lists still name (named tail block) ----
+/// AETHERINPUTCLICKPATH (SR1295): whether [`sync`] would free a box (in `known`, not in `used_set`) that a box it keeps still
+/// lists among its `hoisted_children` — the absolutely positioned boxes taffy recorded, at the last layout, as laid out
+/// by that containing block. Taffy rewrites that list only when it lays the containing block out as a container
+/// (`compute_oof_layout`); a containing block left with no children is laid out as a leaf and keeps the old list, and its
+/// rounding walks it (removing the pressed absolutely positioned element inside its own mousedown handler freed it:
+/// "invalid SlotMap key used"). Such a relayout is laid out whole on the twin instead, where the box is a live orphan.
+fn frees_hoisted<H: Host>(kept: &LayoutTree<H>, used: &[taffy::NodeId], known: &BTreeSet<u64>, used_set: &BTreeSet<u64>) -> bool {
+    let freed = |k: &taffy::NodeId| known.contains(&u64::from(*k)) && !used_set.contains(&u64::from(*k));
+    used.iter().filter(|id| known.contains(&u64::from(**id))).any(|id| kept.taffy.hoisted_children(*id).is_ok_and(|h| h.iter().any(freed)))
 }

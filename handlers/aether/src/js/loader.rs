@@ -581,11 +581,11 @@ fn run_module(vm: &mut Vm, el: usize, rec: &ScriptRec, src: &str) -> Result<(), 
                 p.inline_module_seq
             });
             let base = dom::base_url(dom::node_document(el));
-            format!("{}#inline-module-{n}", base.split('#').next().unwrap_or(&base))
+            format!("{base}#inline-module-{n}") // AETHERCORSPLATFORMFIXES (SR1283): the map key; the record is named `base` itself (run_module_keyed)
         }
     };
     let r = super::enter(vm, "module", |vm| -> Result<Option<Obj>, Value> {
-        let p = vm.run_module(&name, src)?;
+        let p = run_module_keyed(vm, &name, src)?; // AETHERCORSPLATFORMFIXES (SR1283): `import.meta.url` is the base URL, the map keeps the unique key
         Ok(Some(p))
     });
     let out = match r {
@@ -869,12 +869,7 @@ pub fn window_load_tail(vm: &mut Vm, force: bool) {
     if page(|p| p.ready_state) != "interactive" {
         return;
     }
-    let imgs: Vec<usize> = with_doc(|d| (0..d.nodes.len()).filter(|&i| d.element(NodeId(i)).is_some_and(|e| e.is_html("img"))).collect());
-    let waits = !force && imgs.into_iter().any(|i| {
-        dom::in_main_document(i)
-            && !dom::node_ref(i).as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow()))
-            && super::html::img_selected_url(i).is_some_and(|u| crate::images::pending(&u))
-    });
+    let waits = !force && load_blocked(vm); // AETHERWINDOWLOADWAITSSUBRESOURCES (SR1236): every wait through the ONE predicate
     if waits {
         return;
     }
@@ -887,4 +882,43 @@ pub fn window_load_tail(vm: &mut Vm, force: bool) {
     super::events::fire_simple(vm, TargetKey::Window, "load", false, false);
     super::checkpoint(vm);
     super::timeline::nav_mark(vm, "loadEventEnd");
+}
+
+// ---- AETHERWINDOWLOADWAITSSUBRESOURCES (LEDGER SR1236): the load tail's ONE predicate over the subsystems' in-flight facts (named tail block) ----
+
+/// AETHERWINDOWLOADWAITSSUBRESOURCES (SR1236): HTML "delay the load event": true while something the window's `load` waits
+/// for is in flight, each arm an existing subsystem fact (no set of its own): an eager (`loading` != lazy) img of the main
+/// document with its selected source on the off-thread road (`images::pending`, SR1223's test, moved here), or a queued
+/// navigation of a child context under the top (`frames::navs_pending`; `frames::ensure` first, so an iframe a timer
+/// inserted or re-pointed after the tick's `frames::service` gets its navigation queued). Stylesheets inserted by script,
+/// image inputs, posters, CSS images and fonts are never in flight on the engine today (owed on the handlers sheet).
+fn load_blocked(vm: &mut Vm) -> bool {
+    super::window::frames::ensure(vm);
+    if super::window::frames::navs_pending() {
+        return true;
+    }
+    if crate::css::stylesheets_block_load() { return true; } // AETHERLOADWAITSSTYLESHEETS (SR1250): a blocking stylesheet, its @imports or the parser links' seed still owed
+    let imgs: Vec<usize> = with_doc(|d| (0..d.nodes.len()).filter(|&i| d.element(NodeId(i)).is_some_and(|e| e.is_html("img"))).collect());
+    imgs.into_iter().any(|i| {
+        dom::in_main_document(i)
+            && !dom::node_ref(i).as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow()))
+            && super::html::img_selected_url(i).is_some_and(|u| crate::images::pending(&u))
+    })
+}
+
+// ---- AETHERCORSPLATFORMFIXES (LEDGER SR1283): an inline module's import.meta.url (named tail block) ----
+
+/// AETHERCORSPLATFORMFIXES (SR1283): `Vm::run_module` (the same load / link / evaluate) with the record NAMED by the
+/// script's base URL — HTML §8.1.3: an inline module script's base URL is the document's, and `import.meta.url` reads the
+/// record's name — while the module map keeps the unique `<base>#inline-module-<n>` KEY (`Vm::load_module` finds modules
+/// by key), so two inline modules never alias each other nor an external module at the document's own URL.
+fn run_module_keyed(vm: &mut Vm, key: &str, src: &str) -> JsResult<Obj> {
+    let url = key.find("#inline-module-").map_or(key, |i| &key[..i]);
+    let m = vm.module_from_source(js_core::string::JsStr::from_str(url), src)?;
+    if let Some(e) = vm.modules.iter_mut().rev().find(|(_, x)| *x == m) {
+        e.0 = js_core::string::JsStr::from_str(key);
+    }
+    vm.load_requested(m)?;
+    vm.link_module(m)?;
+    vm.evaluate_module(m)
 }

@@ -402,7 +402,6 @@ mod tests {
     /// status row reads `session=resumed`; `/new` resets to `session=new`.
     #[test]
     fn vein_turns_ride_one_cli_session_and_new_starts_fresh() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let fx = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../libs/gneiss_pal/tests/fixtures/claudecode");
         let d = dir.path().display();
@@ -414,8 +413,17 @@ mod tests {
             fx.join("turn1.jsonl").display()
         );
         let bin = dir.path().join("claude");
-        std::fs::write(&bin, script).unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Written by a child shell so this process never holds a write descriptor to the script: a parallel
+        // test's fork while it is open would carry it to that child's exec, and exec of a file open for
+        // writing fails ETXTBSY (gneiss_pal claudecode.rs `write_script`, the same race).
+        let mut w = std::process::Command::new("sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(&bin)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut w.stdin.take().unwrap(), script.as_bytes()).unwrap();
+        assert!(w.wait().unwrap().success(), "writing {} failed", bin.display());
         let path = dir.path().join("settings");
         let mut store = PrefStore::empty(&path);
         store.set("vein", "provider", PrefValue::Str("claudecode".into())).unwrap();

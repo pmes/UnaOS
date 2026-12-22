@@ -403,7 +403,7 @@ pub fn run_faces(sel: &FontSel, text: &str) -> Vec<&'static Face> {
     let mut faces: Vec<&'static Face> = st.iter().copied().collect();
     let n = faces.len();
     for c in text.chars() {
-        if !needs_glyph(c) || faces.iter().any(|f| f.font.glyph_index(c) != 0) {
+        if !needs_glyph(c) || faces.iter().any(|f| f.font.glyph_index(c) != 0 && webfont::face_allows(f, c)) { // AETHERFONTFACEURANGESHAPING (SR1260): a char only out-of-range web faces cover takes the system fallback
             continue;
         }
         if let Some(f) = fallback_for(c, sel).map(|f| synthesis_gate(f, sel.no_synth)) {
