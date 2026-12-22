@@ -5950,7 +5950,9 @@ fn sinkall_slider_on(sink: &str, k: usize) -> Option<u64> {
     if play::fixture_source("player").is_err() {
         return Some(u64::MAX);
     }
-    let steady = play::pump_until(1_000, || play::fixture_feed(LONG) >= 9_600 && mixer::output() == Some(sink));
+    // it plays (its frames are heard), not only taken: the stream comes up on a task (PUMPHDA B1091), and a level set under that
+    // start waits for the codec's lock, 30 ms here
+    let steady = play::pump_until(3_000, || play::fixture_feed(LONG) >= 9_600 && mixer::output() == Some(sink) && matches!(play::position_ms(), 100..=60_000));
     let (l0, m0) = status::volume();
     let lv = if l0 >= 16 { 15 } else { l0 + 1 };
     let by = if k == 0 { "amp" } else if sinkall_usb_sets().1 { "set-cur" } else { "mixer" };
