@@ -2012,6 +2012,18 @@ pub fn source_unit(source: BlockSource) -> Option<u8> {
     }
 }
 
+/// SEATDISKS (LEDGER SR10460): can the disk behind `source` be taken out? THE one test: a disk the USB registry holds, under any
+/// of its names. A SATA disk, the NVMe disk and the card in the machine's own slot are the machine's.
+pub fn removable(source: BlockSource) -> bool {
+    source_unit(source).is_some() || (source == BlockSource::Default && crate::drivers::block::info().is_some_and(|d| d.slot_id != 0))
+}
+
+/// The name the disk behind `source` gives itself.
+pub fn source_product(source: BlockSource) -> Option<alloc::string::String> {
+    let d = source_device(source)?;
+    core::str::from_utf8(&d.product).ok().map(|p| alloc::string::String::from(p.trim_matches(['\0', ' '])))
+}
+
 /// Append `v` only if absent. The serial list is at most a handful of entries, so a linear scan is
 /// both the simplest and the fastest thing here.
 fn push_unique(out: &mut alloc::vec::Vec<u32>, v: u32) {
@@ -6937,6 +6949,7 @@ pub fn wr_stats_take() -> (u32, u32, u32) {
     (FAT_WRITES.swap(0, Relaxed), DIRENT_WRITES.swap(0, Relaxed), MAX_RUN_BLOCKS.swap(0, Relaxed))
 }
 
+#[derive(Clone, Copy)]
 struct PendDirent { source: BlockSource, lba: u64, off: usize, first: u32, size: u32, expect: Option<u32> } // FATREPLACE: `expect` = the first cluster the slot named when this burst's first defer was compared (None = uncompared)
 struct PendCell(core::cell::UnsafeCell<Option<PendDirent>>);
 unsafe impl Sync for PendCell {}
@@ -6953,14 +6966,32 @@ fn pend_lock(block: bool) -> bool {
     }
 }
 
-/// Write the pending dir entry (RMW of its sector: first cluster, size, mtime) and clear it. Lock held.
-fn pend_write_locked() {
+/// A held-back dir entry that nothing guards (`expect` = None) was refused by the disk and dropped: the next [`settle_dirent`] says so.
+static PEND_LOST: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Write the pending dir entry (RMW of its sector: first cluster, size, mtime) and clear it; one the disk refused stays
+/// pending while its slot can be compared again (F24, SR10463). Lock held.
+fn pend_write_locked() -> Result<(), FatError> {
     // SAFETY: PEND_LOCK is held by the caller.
     let slot = unsafe { &mut *PEND.0.get() };
-    let Some(p) = slot.take() else { return };
-    PEND_VALID.store(false, Ordering::Release);
+    let Some(p) = *slot else { return Ok(()) };
+    let mut done = |r: Result<(), FatError>| {
+        if r.is_ok() || p.expect.is_none() {
+            *slot = None;
+            PEND_VALID.store(false, Ordering::Release);
+            PEND_LOST.fetch_or(r.is_err(), Ordering::AcqRel);
+        }
+        r
+    };
     let mut buf = [0u8; SECTOR_SIZE];
-    if read_sector(p.source, p.lba, &mut buf).is_err() { serial_println!("[fs] deferred dirent read FAILED lba={}", p.lba); return; } if let Some(e) = p.expect { if !replace::slot_matches(&buf, p.off, None, e, None) { replace::stale_note(p.lba); return; } } // FATREPLACE: a deferred entry whose slot no longer names its chain is dropped, never written over a replace
+    if let Err(e) = read_sector(p.source, p.lba, &mut buf) {
+        serial_println!("[fs] deferred dirent read FAILED lba={}", p.lba);
+        return done(Err(e));
+    }
+    if p.expect.is_some_and(|e| !replace::slot_matches(&buf, p.off, None, e, None)) {
+        replace::stale_note(p.lba); // FATREPLACE: a deferred entry whose slot no longer names its chain is dropped, never written over a replace
+        return done(Ok(()));
+    }
     let o = p.off;
     buf[o + 20..o + 22].copy_from_slice(&((p.first >> 16) as u16).to_le_bytes());
     buf[o + 26..o + 28].copy_from_slice(&((p.first & 0xFFFF) as u16).to_le_bytes());
@@ -6970,8 +7001,26 @@ fn pend_write_locked() {
         buf[o + 22..o + 24].copy_from_slice(&mt.to_le_bytes());
         buf[o + 24..o + 26].copy_from_slice(&md.to_le_bytes());
     }
-    if write_sector(p.source, p.lba, &buf).is_err() { serial_println!("[fs] deferred dirent write FAILED lba={}", p.lba); return; }
+    if let Err(e) = write_sector(p.source, p.lba, &buf) {
+        serial_println!("[fs] deferred dirent write FAILED lba={}", p.lba);
+        return done(Err(e));
+    }
     DIRENT_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    done(Ok(()))
+}
+
+/// F2/F24 (SR10463), for `fsync`: the size and first cluster a grown file still owes its directory are on the disk when this
+/// answers `Ok`. The disk's own answer otherwise.
+pub fn settle_dirent() -> Result<(), FatError> {
+    if PEND_VALID.load(Ordering::Acquire) {
+        with_dir_lock(|| {
+            pend_lock(true);
+            let r = pend_write_locked();
+            PEND_LOCK.store(false, Ordering::Release);
+            r
+        })?;
+    }
+    if PEND_LOST.swap(false, Ordering::AcqRel) { Err(FatError::Io) } else { Ok(()) }
 }
 
 /// Flush the deferred dir entry (blocking). `by` names the trigger for the `[fs] dirent flushed by=` line
@@ -6980,8 +7029,7 @@ fn pend_write_locked() {
 pub fn flush_pending_dirent_by(by: &str) {
     if !PEND_VALID.load(Ordering::Acquire) { return; }
     let had = with_dir_lock(|| { pend_lock(true); // FATREPLACE R14: DIR outside PEND, the one order (a deferred dirent RMW is a directory RMW)
-    let had = PEND_VALID.load(Ordering::Acquire);
-    pend_write_locked();
+    let had = PEND_VALID.load(Ordering::Acquire) && pend_write_locked().is_ok();
     PEND_LOCK.store(false, Ordering::Release); had });
     if had { crate::bootlog_println!("[fs] dirent flushed by={}", by); }
 }
@@ -6995,8 +7043,7 @@ pub fn flush_pending_dirent() { flush_pending_dirent_by("close"); }
 pub fn flush_pending_dirent_try() {
     if !PEND_VALID.load(Ordering::Acquire) { return; }
     let Some(Some(had)) = try_with_dir_lock(|| { if !pend_lock(false) { return None; } // FATREPLACE R14: DIR (never waited for) outside PEND
-    let had = PEND_VALID.load(Ordering::Acquire);
-    pend_write_locked();
+    let had = PEND_VALID.load(Ordering::Acquire) && pend_write_locked().is_ok();
     PEND_LOCK.store(false, Ordering::Release); Some(had) }) else { return };
     if had { serial_println!("[fs] dirent flushed by=idle"); }
 }
@@ -7020,7 +7067,7 @@ impl FatFs {
             pend_lock(true);
             // SAFETY: PEND_LOCK held.
             let slot = unsafe { &mut *PEND.0.get() };
-            if let Some(p) = slot.as_ref() { if p.lba != lba || p.off != off { pend_write_locked(); } }
+            if let Some(p) = slot.as_ref() { if p.lba != lba || p.off != off { if let Err(e) = pend_write_locked() { PEND_LOCK.store(false, Ordering::Release); return Err(e); } } }
             let slot = unsafe { &mut *PEND.0.get() };
             *slot = Some(PendDirent { source: self.source, lba, off, first, size, expect: None });
             PEND_LBA.store(lba, Ordering::Relaxed);

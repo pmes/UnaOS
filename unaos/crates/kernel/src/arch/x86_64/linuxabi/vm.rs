@@ -1068,9 +1068,11 @@ pub fn msync(p: &mut LinuxProc, addr: u64, len: u64, _flags: u64) -> i64 {
 }
 
 /// `fsync` / `fdatasync` (74, 75) of the open file `pin`: a `write` is in the file when it answers, a changed page of a shared
-/// mapping is not, so this program's pages of the file go home first (SR10442). -EIO, as `msync`, when one did not.
+/// mapping is not, so this program's pages of the file go home first (SR10442). Then the size and place a FAT holds back for a
+/// file that grew (SR10463); a UnaFS write has committed both when it answers. -EIO, as `msync`, when one did not.
 pub fn fsync(p: &mut LinuxProc, pin: &crate::fs::openobj::ObjRef) -> i64 {
-    if p.asp.writeback_of(0, CANON_MAX, Some(&pin.key), Some(&mut Wait::new())).is_all() { 0 } else { -EIO }
+    let pages = p.asp.writeback_of(0, CANON_MAX, Some(&pin.key), Some(&mut Wait::new())).is_all();
+    if pages && crate::fs::fat::settle_dirent().is_ok() { 0 } else { -EIO }
 }
 
 /// `mincore(addr, len, vec)` (27): one byte per page, bit 0 = resident.

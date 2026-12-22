@@ -244,4 +244,4 @@ selfdiag.rs	trunc_selftest	put_file	2	SELFDIAGTRUNC: SKIPs name-exists when any 
 selfdiag.rs	trunc_selftest	unlink	2	SELFDIAGTRUNC: SKIPs name-exists when any of its names is there, so these are its own files
 fs/unafs.rs	legs	unlink	1	WRITEHEAL: SKIPs name-exists when /var/writeheal.tmp is there, so it is its own file; it works on the volume below the mount table, where Fx does not reach
 arch/x86_64/linuxabi/selfbuild3.rs	maphome	put_file	1	MAPHOME: fx_begin made the run's own folder through Fx (or SKIPs); the file is inside it and fx_end removes it
-arch/x86_64/linuxabi/writepause.rs	selftest	put_file	4	WRITEPAUSED: into the folder it made itself (Fx::open_as)
+arch/x86_64/linuxabi/writepause.rs	selftest	put_file	6	WRITEPAUSED: into the folder it made itself (Fx::open_as)

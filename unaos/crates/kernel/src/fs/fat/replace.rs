@@ -2594,7 +2594,10 @@ fn pend_defer_if_locked(fs: &FatFs, expect: u32, lba: u64, off: usize, first: u3
         }
         _ => {
             if slot.is_some() {
-                super::pend_write_locked();
+                if let Err(e) = super::pend_write_locked() {
+                    super::PEND_LOCK.store(false, Ordering::Release);
+                    return Err(e); // the other file's entry is still owed: it is not lost for this one's
+                }
             }
             let mut buf = [0u8; SECTOR_SIZE];
             if let Err(e) = super::read_sector(fs.source, lba, &mut buf) {
@@ -2640,9 +2643,9 @@ impl FatSwapVol<'_> {
             }
             core::hint::spin_loop();
         }
-        super::pend_write_locked();
         let mut buf = [0u8; SECTOR_SIZE];
         let r = (|| -> Result<Result<(), EntryFacts>, FatError> {
+            super::pend_write_locked()?;
             super::read_sector(fs.source, at.lba, &mut buf)?;
             if !slot_matches(&buf, at.off, Some(&at.name), old.first, Some(old.size)) {
                 return Ok(Err(EntryFacts { first: slot_first(&buf, at.off), size: slot_size(&buf, at.off), is_file: slot_live_file(&buf, at.off) }));
