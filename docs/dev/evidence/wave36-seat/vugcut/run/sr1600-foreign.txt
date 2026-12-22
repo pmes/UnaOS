@@ -1,0 +1,42 @@
+The foreign allocations caught inside the measured windows, 300 runs of a temporary probe (tests/sparse_budget.rs with a backtrace on any allocation from a thread that is not the test's; not committed).
+
+    138 FOREIGN 148 bytes in Some("main")
+     44 FOREIGN 48 bytes in Some("main")
+     44 FOREIGN 608 bytes in Some("main")
+     44 FOREIGN 96 bytes in Some("main")
+
+== 48 bytes
+   2: __rustc::__rust_alloc
+   3: <std::sync::mpmc::context::Context>::new
+   4: <std::sys::thread_local::native::lazy::Storage<core::cell::Cell<core::option::Option<std::sync::mpmc::context::Context>>, ()>>::get_or_init_slow::<<std::sync::mpmc::context::Context>::with::CONT
+   5: <std::sync::mpmc::list::Channel<test::event::CompletedTest>>::recv
+   6: test::console::run_tests_console
+   7: test::test_main_inner
+   8: test::test_main_env_args
+
+== 96 bytes
+   2: __rustc::__rust_alloc
+   3: <alloc::raw_vec::RawVecInner>::finish_grow
+   4: <alloc::raw_vec::RawVec<std::path::PathBuf>>::grow_one
+   5: <std::sync::mpmc::waker::SyncWaker>::register
+   6: <std::sync::mpmc::list::Channel<test::event::CompletedTest>>::recv::{closure#1}
+   7: <std::sync::mpmc::list::Channel<test::event::CompletedTest>>::recv
+   8: test::console::run_tests_console
+
+== 148 bytes
+   2: __rustc::__rust_alloc
+   3: <hashbrown::raw::RawTable<(test::types::TestId, test::run_tests::RunningTest)>>::reserve_rehash::<hashbrown::map::make_hasher<test::types::TestId, test::run_tests::RunningTest, core::hash::Build
+   4: test::console::run_tests_console
+   5: test::test_main_inner
+   6: test::test_main_env_args
+   7: zz_budget_who::main
+   8: <fn() -> std::process::ExitCode as core::ops::function::FnOnce<()>>::call_once
+
+== 608 bytes
+   2: __rustc::__rust_alloc
+   3: <alloc::raw_vec::RawVecInner>::finish_grow
+   4: <alloc::raw_vec::RawVec<(test::types::TestDesc, alloc::vec::Vec<u8>)>>::grow_one
+   5: <alloc::collections::vec_deque::VecDeque<test::run_tests::TimeoutEntry>>::grow
+   6: test::console::run_tests_console
+   7: test::test_main_inner
+   8: test::test_main_env_args

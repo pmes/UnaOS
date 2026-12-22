@@ -3,9 +3,11 @@
 //
 //! VUGFEASTREAM (SR1342): `SymCsr::csr_bytes` is the heap a `SymCsr` holds, and `SymCsr::from_parts` allocates nothing
 //! (it moves the caller's parts in). A counting global allocator (tests/sparse_budget.rs's shape; the `unsafe impl` is
-//! this TEST crate's, the library stays `forbid(unsafe_code)`) and ONE test, because the counter is global.
+//! this TEST crate's, the library stays `forbid(unsafe_code)`) and ONE test, because the counter is
+//! global; it counts the test's own thread only (SR1600).
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use geom_core::linalg::SymCsr;
@@ -13,12 +15,17 @@ use geom_core::linalg::SymCsr;
 struct Counting;
 static CUR: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    /// Set on the test's own thread. libtest's main thread allocates while the test runs (its running-test table, and 48
+    /// + 96 bytes the first time it blocks waiting for the result: the 144 of SR1574), and that is not the library's heap.
+    static ON: Cell<bool> = const { Cell::new(false) };
+}
 
 // SAFETY: forwards to the system allocator unchanged; the counters are atomics read only by this test.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         let p = unsafe { System.alloc(l) };
-        if !p.is_null() {
+        if !p.is_null() && ON.with(|o| o.get()) {
             let now = CUR.fetch_add(l.size(), Ordering::SeqCst) + l.size();
             PEAK.fetch_max(now, Ordering::SeqCst);
         }
@@ -26,7 +33,9 @@ unsafe impl GlobalAlloc for Counting {
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
         unsafe { System.dealloc(p, l) };
-        CUR.fetch_sub(l.size(), Ordering::SeqCst);
+        if ON.with(|o| o.get()) {
+            CUR.fetch_sub(l.size(), Ordering::SeqCst);
+        }
     }
 }
 
@@ -35,6 +44,7 @@ static GLOBAL: Counting = Counting;
 
 #[test]
 fn csr_bytes_is_the_held_heap_and_from_parts_allocates_nothing() {
+    ON.with(|o| o.set(true));
     // A tridiagonal n = 1000: row r holds (r, r) and (r, r + 1).
     let n = 1000;
     let base = CUR.load(Ordering::SeqCst);
