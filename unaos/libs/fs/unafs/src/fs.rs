@@ -1227,7 +1227,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// XTS (B689): a `cipher = 1` slot is refused here (`Unsupported`) — this volume's blocks are plaintext and
     /// keying writes block 0 only; a ciphered volume is made by [`encipher`].
     pub fn set_key_slot(&mut self, slot: crate::keyslot::KeySlot) -> Result<(), FileSystemError> {
-        self.write_gate()?; // VERSIONSCOMPAT (SR154)
+        self.write_gate()?; self.open_gate()?; // VERSIONSCOMPAT (SR154); a closed volume takes no key change either (SR10338)
         if self.key_slot.is_some() {
             return Err(FileSystemError::KeySlot(crate::keyslot::KeySlotError::AlreadyKeyed));
         }
@@ -1251,7 +1251,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// — [`set_key_slot`](Self::set_key_slot) without the `AlreadyKeyed` refusal: block 0 rewritten with sector 0
     /// byte-identical, then flushed; a failed write leaves the previous slot in RAM (the disk holds the old or the new).
     pub fn replace_key_slot(&mut self, slot: crate::keyslot::KeySlot) -> Result<(), FileSystemError> {
-        self.write_gate()?; // VERSIONSCOMPAT (SR154)
+        self.write_gate()?; self.open_gate()?; // VERSIONSCOMPAT (SR154); a closed volume takes no key change either (SR10338)
         let sb = self.superblock.clone();
         let prev = self.key_slot.replace(slot);
         let wrote = self.block0(&sb).and_then(|b| {
