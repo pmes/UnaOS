@@ -5,14 +5,15 @@
 //! boot side-effect, so a first boot with no root password ran the whole press battery beneath the
 //! modal set-password screen and every press fixture went red (boot 16). A fixture now REGISTERS
 //! itself here instead of running; the operator fires the registry from the desktop shell with
-//! `tests` (all) or `tests <name>`, which tells a boot problem from a test problem.
+//! `tests all` or `tests <name>`, which tells a boot problem from a test problem.
 //!
 //! * Default: `register` stores the fixture; the boot prints ONE line
 //!   `:: TESTS: deferred=<n> fire=tests ::` once every registering source has been through.
 //! * `tests-at-boot` (`UNAOS_TESTS_AT_BOOT=1`, the QEMU lanes' default): `register` RUNS the fixture on
 //!   the spot — the call site is the old call site, so the lanes see the old order — and the boot line
 //!   reads `deferred=0`.
-//! * `tests` / `tests <name>` / `tests list`: refused until `fs::users::desktop_allowed()` (the
+//! * `tests` alone prints the usage and the list and runs nothing (FIXTURESAFE, SR10275); `tests all` runs the battery.
+//! * `tests all` / `tests <name>` / `tests list`: refused until `fs::users::desktop_allowed()` (the
 //!   installer's gate — no test runs beneath the set-password or create-user screens).
 //!
 //! Pass/fail is the serial verdict tap's own count (`selftest::capture` calls [`tally`] for every
@@ -192,7 +193,7 @@ pub fn run(name: Option<&str>) -> usize {
     ran
 }
 
-/// The `tests` shell verb: `tests` (all) · `tests <name>` · `tests list`.
+/// The `tests` shell verb: `tests` (usage and the list, runs nothing) · `tests all` · `tests <name>` · `tests list`.
 pub fn shell_verb(args: &[&str], console: &mut Console) {
     #[cfg(feature = "login")]
     if !crate::fs::users::desktop_allowed() {
@@ -205,13 +206,19 @@ pub fn shell_verb(args: &[&str], console: &mut Console) {
     ensure_shellux(); ensure_selfinstall(); ensure_unafsx86(); ensure_usbnet(); ensure_kvblank8(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] crate::video::wm::k2p::ensure_tests(); // K2P (B671): `tests k2p` — 200 synthetic reports through the input-to-photon carriers (`video/wm.rs` tail). LINE-NEUTRAL append, code before the comment. 
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] crate::video::shotmask::ensure_tests(); crate::video::blitter::ensure_tests(); crate::prof::ensure_tests(); crate::video::text::ensure_tests(); crate::video::metrics::ensure_tests(); #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] crate::video::menubar::ensure_tests(); // MENUBARSLOTS (B499): `tests menubar`. GLASSEYES (B343): `tests shot`. KCOMP (B321): `tests blitter`. PROFILE (B331): `tests prof`.
     ensure_shellux(); ensure_selfinstall(); ensure_unafsx86(); ensure_usbnet(); #[cfg(target_arch = "x86_64")] crate::execname::ensure(); #[cfg(any(feature = "aarch64_el0", target_arch = "x86_64", all(target_arch = "aarch64", feature = "desktop_firmware")))] /* ARMNOEL0: the prefs_client cfg (lib.rs) */ crate::prefs_client::ensure_tests(); #[cfg(feature = "selfdiag")] crate::selfdiag::ensure(); // EXECNAME (B322): `tests exec`. SETTINGSBUS (B337): `tests settingsbus`. SELFDIAG (B324): `tests selfdiag`. (merge12 fold: one line)
-    if args.first().copied() == Some("list") {
+    // FIXTURESAFE (LEDGER SR10275, seat decision): the bare word runs NOTHING. It ran the whole battery on the person's
+    // machine; the battery is `tests all` now.
+    if args.is_empty() {
+        for l in ["usage: tests <name>   run one test", "       tests all      run every test (they write and remove their own files on your volumes)", "       tests list     the names (below)"] { console.println(l); }
+        serial_println!(":: TESTS: no name given: usage and list printed, nothing run ::");
+    }
+    if matches!(args.first().copied(), None | Some("list")) {
         let t = TABLE.lock();
         for e in t.iter().flatten() { console.println(&format!("{:<14} {}", e.0, crate::smallfix3::arc_of(e.0))); serial_println!("[tests] list {:<14} {}", e.0, crate::smallfix3::arc_of(e.0)); } // SMALLFIX3 (B416): each fixture with its arc. QEMUSKIP (B558/B613): and on the wire — the serial door never sees a routed verb's console (LINE-NEUTRAL append, before this comment)
         console.println(&format!("{} deferred, {} ran at boot", deferred_count(), AT_BOOT.load(Ordering::Relaxed))); serial_println!(":: TESTS: list n={} deferred={} at_boot={} ::", t.iter().flatten().count(), deferred_count(), AT_BOOT.load(Ordering::Relaxed)); // QEMUSKIP (B558/B613): the list's tail on the wire (LINE-NEUTRAL append, before this comment)
         return;
     }
-    let name = args.first().copied(); *ARG.lock() = args.get(1).map(|a| alloc::string::String::from(*a)); #[cfg(feature = "wifi")] arg2_set(args.get(2).copied()); // AUDIOCODEC (SR30): `tests play <fmt>` reads its <fmt> via `arg()`
+    let name = args.first().copied().filter(|n| *n != "all"); *ARG.lock() = args.get(1).map(|a| alloc::string::String::from(*a)); #[cfg(feature = "wifi")] arg2_set(args.get(2).copied()); // AUDIOCODEC (SR30): `tests play <fmt>` reads its <fmt> via `arg()`
     let (p0, f0) = (PASS.load(Ordering::Relaxed), FAIL.load(Ordering::Relaxed));
     let ran = run(name);
     let (p, f) = (PASS.load(Ordering::Relaxed).wrapping_sub(p0), FAIL.load(Ordering::Relaxed).wrapping_sub(f0));
@@ -532,7 +539,7 @@ fn console_verdicts(console: &mut Console) {
     }
 }
 /// AUDIOCODEC (SR30): the word after the fixture name in `tests <name> <arg>` (e.g. `tests play flac`), for fixtures
-/// that take one; `None` from a bare `tests <name>`, from `tests` (all) and at boot.
+/// that take one; `None` from a bare `tests <name>`, from `tests all` and at boot.
 static ARG: crate::sync::Mutex<Option<alloc::string::String>> = crate::sync::Mutex::new(None);
 pub fn arg() -> Option<alloc::string::String> { ARG.lock().clone() }
 
@@ -8526,7 +8533,7 @@ mod typed_child {
 
     /// `true` = the run was handed to `tests-fx` (or refused while one is live); `false` = run inline.
     pub(super) fn hand(args: &[&str], console: &mut crate::console::Console) -> bool {
-        if crate::arch::sched::current_name() != Some("render") || args.first().copied() == Some("list") {
+        if crate::arch::sched::current_name() != Some("render") || matches!(args.first().copied(), None | Some("list")) { // the usage and the list print where they were typed
             return false;
         }
         if LIVE.swap(true, AcqRel) {
@@ -8552,8 +8559,8 @@ mod typed_child {
 
 // ── PUMPSTACK (rmbp-ledger B1006) — the per-fixture stack witness, called from `run`'s fixture line (one fold). The
 // reading is the RUNNING task's lifetime high-water (`sched::current_stack_high`, RENDSTACK's `stack_high_water`):
-// exact per fixture on a `bootlist-fx` child (one child per list row), cumulative on a `shell-job` running all of
-// `tests`. `on=` names the task, so a capture says which stack each fixture ran on (flight 38: `uvccam` on the list's
+// exact per fixture on a `bootlist-fx` child (one child per list row), cumulative on a `shell-job` running
+// `tests all`. `on=` names the task, so a capture says which stack each fixture ran on (flight 38: `uvccam` on the list's
 // 64 KiB child, never the pump). x86 `witness` only; the aarch64 line is owed (STACK-POOL-ONE). At the tail. ──
 #[cfg(all(feature = "witness", target_arch = "x86_64"))]
 fn fixture_stack_note(name: &str) {
