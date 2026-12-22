@@ -5370,7 +5370,11 @@ static REAPER_SEM: super::sched::Semaphore = super::sched::Semaphore::new(0);
 /// U6: rows in the owner/grants table — one per PRIVATE (owned) file currently tracked. Bounded and
 /// static (the OPEN_FILES idiom). A row is FREE iff `dir_lba == 0` (a real directory entry never sits
 /// at LBA 0 — that is the MBR/boot sector — so 0 is an unambiguous free marker, as in `sys_unlink`).
-const NOWNED: usize = 16;
+///
+/// MASKEDBIND (SR10299): a cache of the rows on the volume, not a limit on owned files. A row that is stored there gives its
+/// place up when nobody has the file open ([`owned_make_room`]) and is read back at the next open ([`rowless`]). At most
+/// [`NOPENFILE`] rows are held by open files.
+const NOWNED: usize = 64;
 /// U6: grantees per owned file. Bounded; a full grant list is `-ENOSPC` on SYS_FGRANT.
 const NFGRANT: usize = 4;
 
@@ -5408,6 +5412,8 @@ struct OwnedFile {
     owner_gen: u64,
     owner_ppid: PrincipalRecord, // K1 M2.3: owner's persistent principal (NONE = anonymous/not-persisted)
     grants: [FileGrant; NFGRANT],
+    /// SR10299: this row, as it stands, is on the volume and its file carries the owned mark: it can be read back.
+    stored: bool,
 }
 
 impl OwnedFile {
@@ -5418,6 +5424,7 @@ impl OwnedFile {
         owner_gen: 0,
         owner_ppid: PrincipalRecord::NONE,
         grants: [FileGrant::EMPTY; NFGRANT],
+        stored: false,
     };
 }
 
@@ -5465,6 +5472,7 @@ fn owned_install_persisted(
     dir_off: u32,
     owner_ppid: PrincipalRecord,
     grants: &[(PrincipalRecord, u32); NFGRANT],
+    stored: bool,
 ) -> bool {
     let mut row_grants = [FileGrant::EMPTY; NFGRANT];
     for (j, &(p, r)) in grants.iter().enumerate() {
@@ -5479,7 +5487,9 @@ fn owned_install_persisted(
         owner_gen: 0,
         owner_ppid,
         grants: row_grants,
+        stored,
     };
+    owned_make_room(dir_lba, dir_off);
     let _irq = IrqGuard::mask_save();
     let mut t = OWNED_FILES.lock();
     for r in t.iter_mut() {
@@ -5511,17 +5521,18 @@ fn owned_set_owner(dir_lba: u64, dir_off: u32, owner_asid: u64, owner_gen: u64, 
     if owner_ppid.kind == PRIN_KERNEL_REPLY {
         return false;
     }
+    owned_make_room(dir_lba, dir_off);
     let _irq = IrqGuard::mask_save();
     let mut t = OWNED_FILES.lock();
     for row in t.iter_mut() {
         if row.dir_lba == dir_lba && row.dir_off == dir_off {
-            *row = OwnedFile { dir_lba, dir_off, owner_asid, owner_gen, owner_ppid, grants: [FileGrant::EMPTY; NFGRANT] };
+            *row = OwnedFile { dir_lba, dir_off, owner_asid, owner_gen, owner_ppid, grants: [FileGrant::EMPTY; NFGRANT], stored: false };
             return true;
         }
     }
     for row in t.iter_mut() {
         if row.dir_lba == 0 {
-            *row = OwnedFile { dir_lba, dir_off, owner_asid, owner_gen, owner_ppid, grants: [FileGrant::EMPTY; NFGRANT] };
+            *row = OwnedFile { dir_lba, dir_off, owner_asid, owner_gen, owner_ppid, grants: [FileGrant::EMPTY; NFGRANT], stored: false };
             return true;
         }
     }
@@ -5766,6 +5777,7 @@ fn owned_grant(
             if !(live_owner || name_owner) {
                 return EACCES;
             }
+            row.stored = false; // SR10299: until this set of grants is written too, the row must stay in RAM
             // F2 (security-review MF1/MF3): a grant slot addresses the target grantee by its LIVE `(asid, gen)`
             // OR — for a slot REBUILT from disk (`asid == OWNER_ASID_PERSISTED`, no live incarnation) — by its
             // persistent principal. Without the ppid arm, a post-reboot revoke/update of a rebuilt grantee (whose
@@ -5866,6 +5878,7 @@ fn owned_restore_grants(dir_lba: u64, dir_off: u32, grants: &[FileGrant; NFGRANT
     for row in t.iter_mut() {
         if row.dir_lba == dir_lba && row.dir_off == dir_off {
             row.grants = *grants;
+            row.stored = false;
             return;
         }
     }
@@ -9101,7 +9114,7 @@ fn sys_open(name_ptr: u64, name_len: u64, mode: u64) -> i64 {
             return EIO;
         }
     } else {
-        let rl = rowless(&fs, dir_lba, dir_off, de.first_cluster(), asid);
+        let rl = rowless(&fs, dir_lba, dir_off, de.first_cluster(), asid, &caller_ppid);
         if rl != 0 {
             return rl;
         }
@@ -16761,7 +16774,7 @@ const ATR_MAGIC: [u8; 8] = *b"UNAATR1\0";
 const ATR_VERSION: u16 = 1;
 const ATR_HEADER_LEN: usize = 512; // the header owns file sector 0 alone (no row shares its sector)
 const ATR_ROW_STRIDE: usize = 256; // 2 rows per 512-byte sector, none straddling -> 1 row = 1 sector RMW
-const ATR_ROWS: usize = NOWNED; // 16 — the on-disk bound MIRRORS the in-RAM OWNED_FILES bound (no growth)
+const ATR_ROWS: usize = 16; // the on-disk format's own bound (it was the in-RAM OWNED_FILES bound until SR10299)
 const ATR_FILE_LEN: usize = ATR_HEADER_LEN + ATR_ROW_STRIDE * ATR_ROWS; // 4608 bytes
 
 const ATR_FLAG_COMMITTED: u32 = 1 << 0; // header valid+complete (M2 writes it AFTER the rows, at create)
@@ -17826,7 +17839,7 @@ fn native_migrate_from_sidecar(fs: &crate::fs::fat::FatFs) -> usize {
 /// forged owner. Returns the number of rows installed.
 fn native_rebuild_into_owned(fs: &crate::fs::fat::FatFs) -> usize {
     let mut installed = 0usize;
-    // MASKEDBIND (SR10299): an unread list means every owned file is public for this boot, so a busy disk is asked again.
+    // MASKEDBIND (SR10299): without the list a file from before the owned mark is public for this boot, so a busy disk is asked again.
     let mut rows = crate::fs::unafs::native_acl_list_r();
     for _ in 0..4 {
         if !matches!(rows, Err(crate::fs::unafs::MountError::Busy)) {
@@ -17838,7 +17851,7 @@ fn native_rebuild_into_owned(fs: &crate::fs::fat::FatFs) -> usize {
     if let Err(e) = &rows {
         use crate::fs::unafs::MountError;
         if !matches!(e, MountError::NoVolume | MountError::NoStorage | MountError::BadSectorSize(_)) {
-            serial_println!("[acl] rebuild: the owner rows were not read err={:?} (owned files are public until the next boot)", e);
+            serial_println!("[acl] rebuild: the owner rows were not read err={:?} (each owned file is looked up when it is opened)", e);
         }
     }
     for row in rows.unwrap_or_default() {
@@ -17851,8 +17864,8 @@ fn native_rebuild_into_owned(fs: &crate::fs::fat::FatFs) -> usize {
         }
         // SR10299: a file from before the mark gets it here, with its row at hand: a later boot that cannot read the rows
         // then finds it closed instead of public.
-        let _ = fs.mark_owned(rlba, roff, true);
-        if install_native_row(&row, rlba, roff as u32) {
+        let marked = fs.mark_owned(rlba, roff, true).is_ok();
+        if install_native_row(&row, rlba, roff as u32, marked) == RowIn::Yes {
             installed += 1; // an owner this kernel cannot name: no row, and the mark keeps the file closed
         }
     }
@@ -22767,7 +22780,7 @@ fn bus_cat(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, text: &mut a
     if de.is_dir {
         return EISDIR;
     }
-    let rl = rowless(&fs, dir_lba, dir_off, de.first_cluster(), asid);
+    let rl = rowless(&fs, dir_lba, dir_off, de.first_cluster(), asid, &ppid);
     if rl != 0 {
         return rl;
     }
@@ -22814,7 +22827,7 @@ fn bus_cp(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
     if sde.is_dir {
         return EISDIR;
     }
-    let rl = rowless(&fs, s_lba, s_off, sde.first_cluster(), asid);
+    let rl = rowless(&fs, s_lba, s_off, sde.first_cluster(), asid, &ppid);
     if rl != 0 {
         return rl;
     }
@@ -22920,18 +22933,24 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
         let _ns = ns_lock();
         match fs.find_located(name) {
             Ok((de, l, o)) => {
-                let rl = if de.is_dir { 0 } else { rowless(&fs, l, o, de.first_cluster(), asid) };
+                let rl = if de.is_dir { 0 } else { rowless(&fs, l, o, de.first_cluster(), asid, &ppid) };
                 if rl != 0 {
                     return rl;
                 }
-                Some((de.is_dir, de.first_cluster(), l, o))
+                // Judged and copied under this hold: once it drops, the row may leave RAM (SR10299).
+                let own = (
+                    owned_unlink_permitted(l, o as u32, asid, agen, ppid),
+                    owned_snapshot_grants_full(l, o as u32),
+                    owned_owner_ppid(l, o as u32),
+                );
+                Some((de.is_dir, de.first_cluster(), l, o, own))
             }
             Err(crate::fs::fat::FatError::NotFound) => None,
             Err(crate::fs::fat::FatError::Busy) => return EAGAIN,
             Err(_) => return EIO,
         }
     };
-    let Some((is_dir, cluster, dir_lba, dir_off)) = existing else {
+    let Some((is_dir, cluster, dir_lba, dir_off, (permitted, grants, old_owner))) = existing else {
         return match bus_lay(&fs, name, name, content, asid, agen, ppid, None) {
             Ok(_) => 0,
             Err(e) => e,
@@ -22941,7 +22960,7 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
         return EISDIR; // v1: files only, exactly as cat/cp
     }
     // TRUNCATE is an owner-only authority (see the doc note): a public file is anyone's.
-    if !owned_unlink_permitted(dir_lba, dir_off as u32, asid, agen, ppid) {
+    if !permitted {
         return EACCES;
     }
     if !crate::fs::fat::is_short_name(name) {
@@ -22949,8 +22968,6 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
     }
     // The full grant rows go onto the replacement (BANDY-2 lens-2 fix): a content rewrite is not a revoke, and the
     // direct-syscall twin (open existing + write) keeps them.
-    let grants = owned_snapshot_grants_full(dir_lba, dir_off as u32);
-    let old_owner = owned_owner_ppid(dir_lba, dir_off as u32);
     // SR10299: the new file is laid BESIDE the old one, bytes and owner row, before the old one is touched. Its row already
     // carries the final name, so nothing has to reach the volume after the old file is gone.
     static BESIDE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
@@ -23067,6 +23084,8 @@ fn bus_lay(
             if rc != 0 {
                 serial_println!("[acl] write file={} rc={}: its grants are kept for this boot only", row_name, rc);
             }
+        } else if matches!(r, Ok(true)) {
+            owned_stored(lba, off as u32);
         }
     }
     Ok((lba, off, fc))
@@ -23109,7 +23128,7 @@ fn bus_rm(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str) -> i64 {
         if de.is_dir {
             return EISDIR; // v1: files only (rmdir is a later verb)
         }
-        let rl = rowless(&fs, dir_lba, dir_off, de.first_cluster(), asid);
+        let rl = rowless(&fs, dir_lba, dir_off, de.first_cluster(), asid, &ppid);
         if rl != 0 {
             return rl;
         }
@@ -23179,7 +23198,7 @@ fn bus_mv(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
     if sde.is_dir {
         return EISDIR; // v1: files only (directory rename disturbs no `..`, but stays out of scope)
     }
-    let rl = rowless(&fs, s_lba, s_off, sde.first_cluster(), asid);
+    let rl = rowless(&fs, s_lba, s_off, sde.first_cluster(), asid, &ppid);
     if rl != 0 {
         return rl;
     }
@@ -28229,6 +28248,9 @@ fn persist_owner(fs: &crate::fs::fat::FatFs, name: &str, fc: u32, dir_lba: u64, 
     if no_row_volume(&r) {
         unmark(fs, name, dir_lba, dir_off);
     }
+    if matches!(r, Ok(true)) {
+        owned_stored(dir_lba, dir_off as u32);
+    }
     acl_rc(&r)
 }
 
@@ -28250,10 +28272,10 @@ fn unmark(fs: &crate::fs::fat::FatFs, name: &str, dir_lba: u64, dir_off: usize) 
 
 /// The gate BEFORE `owned_access_ok` / `owned_unlink_permitted`, for a caller at an existing file, under its namespace hold.
 /// Those read "no row in RAM" as public. Here a file that carries the owned mark and has no row in RAM is looked up on the
-/// volume: `0` = go on (a row is there now, or the file was never owned), `-EAGAIN` = the volume is busy, `-EACCES` = the row
-/// is gone and the file is closed to every account. ASID 0 (the kernel shell, the file browser) still reaches it.
-fn rowless(fs: &crate::fs::fat::FatFs, dir_lba: u64, dir_off: usize, fc: u32, asid: u64) -> i64 {
-    use crate::fs::unafs::MountError;
+/// volume. `0` = go on: its row is in RAM now, or the file was never owned, or its row is lost and the caller is an
+/// administrator. `-EAGAIN` / `-EIO` = the owner records cannot be read now. `-EACCES` = the row is lost and the file is closed to
+/// ordinary accounts; the shell's `owner` verb gives it an owner again. ASID 0 (the kernel shell, the file browser) reaches it.
+fn rowless(fs: &crate::fs::fat::FatFs, dir_lba: u64, dir_off: usize, fc: u32, asid: u64, ppid: &PrincipalRecord) -> i64 {
     if asid == 0 || owned_snapshot_grants_full(dir_lba, dir_off as u32).is_some() {
         return 0;
     }
@@ -28263,25 +28285,85 @@ fn rowless(fs: &crate::fs::fat::FatFs, dir_lba: u64, dir_off: usize, fc: u32, as
         Err(crate::fs::fat::FatError::Busy) => return EAGAIN,
         Err(_) => return EIO,
     }
-    match crate::fs::unafs::with_unafs_read(|u| crate::fs::unafs::native_acl_read_on(u, dir_lba, dir_off as u32)) {
-        Err(MountError::Busy) => return EAGAIN,
+    let lost = match stored_row(dir_lba, dir_off as u32) {
+        Err(rc) => {
+            acl_said(dir_lba, dir_off, "the owner records cannot be read now", rc);
+            return rc;
+        }
         Ok(Some(row)) if row.first_cluster == 0 || fc == 0 || row.first_cluster == fc => {
-            if install_native_row(&row, dir_lba, dir_off as u32) {
-                return 0;
+            match install_native_row(&row, dir_lba, dir_off as u32, true) {
+                RowIn::Yes => return 0,
+                RowIn::Full => {
+                    acl_said(dir_lba, dir_off, "its owner record was read and no place in RAM is free for it now", EAGAIN);
+                    return EAGAIN;
+                }
+                RowIn::Unknown => "its owner record names an owner this system does not know",
             }
         }
-        _ => {}
-    }
-    static SAID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-    if SAID.fetch_add(1, Ordering::Relaxed) < 8 {
-        serial_println!("[acl] lba={} off={}: an owned file with no owner row on the volume -> closed", dir_lba, dir_off);
-    }
-    EACCES
+        Ok(Some(_)) => "the owner record at its place is another file's",
+        Ok(None) => "an owned file whose owner record is lost",
+    };
+    let rc = match administrator(ppid) {
+        Some(true) => 0,
+        Some(false) => EACCES,
+        None => EAGAIN, // the user table is in use
+    };
+    acl_said(dir_lba, dir_off, lost, rc);
+    rc
 }
 
-/// One persisted row into `OWNED_FILES`. `false`: an owner this kernel cannot name, or the table is full.
-fn install_native_row(row: &crate::fs::unafs::NativeAclRow, dir_lba: u64, dir_off: u32) -> bool {
-    let Some(owner) = principal_from_native(&row.owner) else { return false };
+/// The wire's word for a file answered without its owner row: a few a boot.
+fn acl_said(dir_lba: u64, dir_off: usize, why: &str, rc: i64) {
+    static SAID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+    if SAID.fetch_add(1, Ordering::Relaxed) < 16 {
+        let end = if rc == 0 { "opened for an administrator" } else if rc == EACCES { "closed" } else { "ask again" };
+        serial_println!("[acl] lba={} off={}: {} -> {} rc={}", dir_lba, dir_off, why, end, rc);
+    }
+}
+
+/// The owner row stored for this slot. `Err` = it could not be read: `-EAGAIN` for a busy or still locked volume, `-EIO` for one
+/// that is absent or failing. That is never "no row".
+fn stored_row(dir_lba: u64, dir_off: u32) -> Result<Option<crate::fs::unafs::NativeAclRow>, i64> {
+    use crate::fs::unafs::MountError;
+    match crate::fs::unafs::with_unafs_read(|u| crate::fs::unafs::native_acl_read_tri(u, dir_lba, dir_off)) {
+        Ok(Ok(row)) => Ok(row),
+        Err(MountError::Busy | MountError::Fs(::unafs::fs::FileSystemError::KeyRequired)) => Err(EAGAIN),
+        Ok(Err(())) | Err(_) => Err(EIO),
+    }
+}
+
+/// Is this principal the open account of an administrator? `None`: the user table is in use, ask again.
+#[cfg(feature = "login")]
+fn administrator(p: &PrincipalRecord) -> Option<bool> {
+    if p.kind != PRIN_USER {
+        return Some(false);
+    }
+    let s = p.value.get(5..p.len as usize).unwrap_or(&[]);
+    let Some(cut) = s.iter().position(|&c| c == b'#') else { return Some(false) };
+    let uid = s[cut + 1..].iter().try_fold(0u32, |n, &d| n.checked_mul(10)?.checked_add(d.checked_sub(b'0')? as u32));
+    match uid {
+        Some(uid) => crate::fs::users::is_admin(&s[..cut], uid),
+        None => Some(false),
+    }
+}
+#[cfg(not(feature = "login"))]
+fn administrator(_p: &PrincipalRecord) -> Option<bool> {
+    Some(false) // no accounts in this image; the console is ASID 0
+}
+
+/// What became of a row read from the volume.
+#[derive(PartialEq, Eq)]
+enum RowIn {
+    Yes,
+    /// Every row in RAM is held by an open file or is not on the volume.
+    Full,
+    /// Its owner is not a principal this kernel can name.
+    Unknown,
+}
+
+/// One persisted row into `OWNED_FILES`. `stored`: its file carries the mark, so the row may leave RAM again.
+fn install_native_row(row: &crate::fs::unafs::NativeAclRow, dir_lba: u64, dir_off: u32, stored: bool) -> RowIn {
+    let Some(owner) = principal_from_native(&row.owner) else { return RowIn::Unknown };
     let mut grants = [(PrincipalRecord::NONE, 0u32); NFGRANT];
     for (j, (gk, rv)) in row.grants.iter().enumerate().take(NFGRANT) {
         if let Some(p) = grantee_from_grant_key(gk) {
@@ -28291,5 +28373,126 @@ fn install_native_row(row: &crate::fs::unafs::NativeAclRow, dir_lba: u64, dir_of
             }
         }
     }
-    owned_install_persisted(dir_lba, dir_off, owner, &grants)
+    if owned_install_persisted(dir_lba, dir_off, owner, &grants, stored) { RowIn::Yes } else { RowIn::Full }
+}
+
+/// The row of this slot is on the volume as it stands in RAM, and the file carries the mark.
+fn owned_stored(dir_lba: u64, dir_off: u32) {
+    let _irq = IrqGuard::mask_save();
+    if let Some(r) = OWNED_FILES.lock().iter_mut().find(|r| r.dir_lba == dir_lba && r.dir_off == dir_off) {
+        r.stored = true;
+    }
+}
+
+/// Before a row for this slot is placed: if the table is full, one that can be read back leaves it. Called under the namespace
+/// hold (or at boot), where no open of the file that loses its row can be half-way: a file somebody has open keeps its row,
+/// because calls on a handle do not ask [`rowless`].
+fn owned_make_room(dir_lba: u64, dir_off: u32) {
+    for i in 0..NOWNED {
+        let _irq = IrqGuard::mask_save();
+        let (l, o) = {
+            let t = OWNED_FILES.lock();
+            if t.iter().any(|r| r.dir_lba == 0 || (r.dir_lba == dir_lba && r.dir_off == dir_off)) {
+                return;
+            }
+            if !t[i].stored {
+                continue;
+            }
+            (t[i].dir_lba, t[i].dir_off)
+        };
+        if row_owed(l, o) || openfile_is_open(l, o) {
+            continue;
+        }
+        let mut t = OWNED_FILES.lock();
+        if t[i].stored && t[i].dir_lba == l && t[i].dir_off == o {
+            t[i] = OwnedFile::EMPTY;
+            return;
+        }
+    }
+}
+
+/// Does any process have the file at this slot open?
+fn openfile_is_open(dir_lba: u64, dir_off: u32) -> bool {
+    let _irq = IrqGuard::mask_save();
+    OPEN_FILES.lock().iter().any(|r| r.refcount != 0 && r.dir_lba == dir_lba && r.dir_off == dir_off)
+}
+
+/// The shell's `owner <file> [<user>|none]`: who owns a file of the boot volume, and the administrator's way to give a file whose
+/// owner record is lost an owner again, or to open it to everyone. `path` is absolute. Returns the line for the person.
+pub fn owner_verb(path: &str, to: Option<&str>) -> alloc::string::String {
+    use alloc::format;
+    const LATER: &str = "the owner records cannot be read now. Try again.";
+    if to.is_some() {
+        #[cfg(feature = "login")]
+        if crate::fs::users::admin_authority("file-owner").is_err() {
+            return "owner: only an administrator can change a file's owner".into();
+        }
+    }
+    let vol = match crate::fs::vfs::el0_resolve(path) {
+        Ok(v) => v,
+        Err(crate::fs::vfs::El0LocateError::Busy) => return format!("owner: {}: {}", path, LATER),
+        Err(_) => return format!("owner: {}: not a file of the boot volume", path),
+    };
+    let Ok(fs) = crate::fs::fat::mount() else { return format!("owner: {}: the boot volume cannot be read now. Try again.", path) };
+    let ns = ns_lock();
+    let mut created = false;
+    let (de, lba, off) = match open_locate(&fs, &vol, 0, &mut created) {
+        Ok(t) if !t.0.is_dir => t,
+        Ok(_) => return format!("owner: {}: is a directory", path),
+        Err(ENOENT) => return format!("owner: {}: not found", path),
+        Err(EACCES) => return format!("owner: {}: belongs to the system", path),
+        Err(_) => return format!("owner: {}: the boot volume cannot be read now. Try again.", path),
+    };
+    let Ok(marked) = fs.owned_mark(lba, off) else { return format!("owner: {}: the boot volume cannot be read now. Try again.", path) };
+    let Some(to) = to else {
+        let ram = owned_snapshot_row(lba, off as u32).map(|(p, _)| p);
+        drop(ns);
+        if ram.is_none() && !marked {
+            return format!("{}: no owner; every account can open it", path);
+        }
+        let name = match ram {
+            Some(p) => match native_project_owner_grants(&p, &[(PrincipalRecord::NONE, 0u32); NFGRANT]) {
+                Some((b, _)) => b,
+                None => return format!("{}: owned by a running program", path),
+            },
+            None => match stored_row(lba, off as u32) {
+                Err(_) => return format!("owner: {}: {}", path, LATER),
+                Ok(Some(r)) if r.first_cluster == 0 || de.first_cluster() == 0 || r.first_cluster == de.first_cluster() => r.owner,
+                Ok(_) => return format!("{}: closed, its owner record is lost. `owner {} <user>` gives it an owner, `owner {} none` opens it to every account", path, path, path),
+            },
+        };
+        return format!("{}: owned by {}", path, core::str::from_utf8(&name).unwrap_or("?"));
+    };
+    if to == "none" {
+        drop(ns);
+        if !matches!(acl_rc(&crate::fs::unafs::native_acl_clear_r(lba, off as u32)), 0) {
+            return format!("owner: {}: {}", path, LATER);
+        }
+        let _ns = ns_lock();
+        let same = matches!(open_locate(&fs, &vol, 0, &mut created), Ok((_, l, o)) if l == lba && o == off);
+        if !same || fs.mark_owned(lba, off, false).is_err() {
+            return format!("owner: {}: the boot volume could not be written; the file is still closed", path);
+        }
+        owned_clear(lba, off as u32);
+        serial_println!("[acl] owner file={} none -> open to every account", vol);
+        return format!("{}: open to every account", path);
+    }
+    #[cfg(feature = "login")]
+    let who = crate::fs::users::id_of(to.as_bytes()).and_then(|id| user_principal(to.as_bytes(), id));
+    #[cfg(not(feature = "login"))]
+    let who: Option<PrincipalRecord> = None;
+    let Some(who) = who else { return format!("owner: {}: no such user", to) };
+    if fs.mark_owned(lba, off, true).is_err() {
+        return format!("owner: {}: the boot volume could not be written; nothing changed", path);
+    }
+    if !owned_set_owner(lba, off as u32, OWNER_ASID_PERSISTED, 0, who) {
+        return format!("owner: {}: too many owned files are open. Try again.", path);
+    }
+    owe_row(lba, off as u32); // until it is stored: the row stays in RAM and the owner's next open stores it
+    drop(ns);
+    settle_owed_row(&fs, &vol, de.first_cluster(), lba, off, who);
+    if row_owed(lba, off as u32) {
+        return format!("{}: owned by {} until this machine restarts; the disk is busy. Run the command again to keep it", path, to);
+    }
+    format!("{}: owned by {}", path, to)
 }

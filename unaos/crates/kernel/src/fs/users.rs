@@ -736,6 +736,14 @@ pub fn id_of(name: &[u8]) -> Option<u32> {
     (0..t.count as usize).find(|&i| t.rows[i].name() == name).map(|i| t.rows[i].uid)
 }
 
+/// Is `name` with this `uid` an administrator? `None`: the table is in use. For a system call, which runs masked and cannot
+/// wait for a holder on its own core (LEDGER SR10299).
+#[cfg(target_arch = "aarch64")]
+pub fn is_admin(name: &[u8], uid: u32) -> Option<bool> {
+    let t = TABLE.try_lock()?;
+    Some((0..t.count as usize).any(|i| t.rows[i].name() == name && t.rows[i].uid == uid && t.rows[i].role == ROLE_ADMIN))
+}
+
 /// `/home/<name>` for an existing user, copied into `out`; the length written.
 pub fn home_of(name: &[u8], out: &mut [u8; HOME_MAX]) -> Option<usize> {
     let t = TABLE.lock();

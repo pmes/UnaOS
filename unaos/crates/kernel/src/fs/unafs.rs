@@ -1412,6 +1412,18 @@ pub fn native_acl_read_on(fs: &mut KernelUnaFS, dir_lba: u64, dir_off: u32) -> O
     native_acl_row_of(fs, id)
 }
 
+/// [`native_acl_read_on`] with the answers kept apart: `Ok(None)` = no row at this slot, `Err` = it could not be read (SR10299).
+#[cfg(target_arch = "aarch64")]
+pub fn native_acl_read_tri(fs: &mut KernelUnaFS, dir_lba: u64, dir_off: u32) -> Result<Option<NativeAclRow>, ()> {
+    let id = match fs.resolve_path(&format!("/{}", acl_file_name(dir_lba, dir_off))) {
+        Ok(id) => id,
+        Err(ref e) if is_absent(e) => return Ok(None),
+        Err(_) => return Err(()),
+    };
+    fs.read_inode(id).map_err(|_| ())?;
+    Ok(native_acl_row_of(fs, id))
+}
+
 /// K6: extract a [`NativeAclRow`] from an already-resolved ACL-file inode. A row with no `owner`
 /// attribute yields `None` (public / not an ACL). Shared by the single-row read and the list walk.
 fn native_acl_row_of(fs: &mut KernelUnaFS, id: u64) -> Option<NativeAclRow> {
