@@ -190,7 +190,7 @@ file drivers/xhci/ring.rs KERNEL size=6677 mods=0 mentions=0 tokens=0 -- xHCI tr
 file drivers/xhci/trb.rs KERNEL size=327 mods=0 mentions=0 tokens=0 -- xHCI transfer request blocks (driver)
 file flight_recorder.rs KERNEL size=12893 mods=1 mentions=0 tokens=1 -- the serial boot log capture ring (boot path)
 file fs/exfat.rs KERNEL size=5313 mods=0 mentions=0 tokens=0 -- the exFAT filesystem
-file fs/fat/replace.rs KERNEL size=64996 mods=4 mentions=0 tokens=0 ledger=SR10253 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve (filesystem)
+file fs/fat/replace.rs KERNEL size=75931 mods=5 mentions=0 tokens=0 ledger=SR10274 -- the FAT whole-file replace: chain swap, volume lock, reader fence, duplicate resolve, the busy fixture (filesystem)
 file fs/fatperf.rs KERNEL size=639 mods=0 mentions=0 tokens=0 -- FAT listing and launch timing (filesystem instrument)
 file fs/mod.rs KERNEL size=1303 mods=30 mentions=0 tokens=0 -- the filesystem layer root
 file fs/sdhc4c.rs KERNEL size=7592 mods=0 mentions=0 tokens=0 -- the SD card write permit (block)
@@ -530,6 +530,23 @@ file net_sntp.rs APP-DEBT ceiling=1493 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R14
 file net_sntp_client.rs APP-DEBT ceiling=6357 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 -- the SNTP time client: a service; the kernel clock only takes the time
 file net_tick.rs APP-DEBT ceiling=6577 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 mentions=2 tokens=3 -- mixed by the mention rule: names app code (net_sntp_client.rs 2) (split owed: the kernel part stays)
 file smolnet.rs APP-DEBT ceiling=44192 owner=ZIRCON queue=KWOUT-ZIRCON ruled:R142 mentions=12 tokens=25 -- mixed by the mention rule: names app code (net_sntp.rs 6, net_dns.rs 5, video/notify.rs 1) (split owed: the kernel part stays)
+raise arch/aarch64/syscall.rs ceiling=492550 ledger=SR10278 -- exec-fatreplace +6094, exec-fatmove +3061, exec-vugf2 +380: the owner-table fences of the FAT replace and of a relocated entry, and the dialog drop at tenant teardown
+raise arch/x86_64/syscall.rs ceiling=591038 ledger=SR10279 -- exec-stor1mv +8027, exec-vugf2 +574, exec-blockbusy +790: ladder fixtures placed off the launcher core, the dialog drop at tenant teardown, and path syscalls that wait on a busy disk
+raise drivers/block.rs ceiling=105166 ledger=SR10280 -- exec-blockbusy +11293: the park scope: an x86 ring-3 path syscall sleeps and retries on a busy storage device
+raise fs/fat.rs ceiling=123931 ledger=SR10281 -- exec-fatreplace +10506, exec-fatmove +7618, exec-blockbusy +911, the wrhook rename +16: the callers and fences of the chain swap, the cross-sector move by reference, and Busy kept as Busy
+raise fs/removable.rs ceiling=21214 ledger=SR10282 -- exec-fatreplace +422, exec-fatmove +2319, exec-remfat +2288: a torn move on a stick is resolved at mount, and a removable card is known by its mount record
+raise fs/trash.rs ceiling=16185 ledger=SR10283 -- exec-fatreplace +596, exec-remfat +4490: the Trash index is saved by the whole-file replace, and a removable card is refused with a reason
+raise fs/vfs.rs ceiling=79281 ledger=SR10284 -- exec-fatreplace +9890, exec-fatmove +779, exec-blockbusy +863: the mount table replace verb and its three answers, and the busy answer table
+raise prefs.rs ceiling=67909 ledger=SR10285 -- exec-blockbusy +1425: defaults are never saved over a settings file the load could not read
+raise video/dialog.rs ceiling=37276 ledger=SR10286 -- exec-vugf2 +2743: a dialog is bound to the generation of the tenant that posted it and leaves with it
+raise video/dnd.rs ceiling=13971 ledger=SR10287 -- exec-remfat +152: a card item dropped on the Trash is kept and the person is told once per drop
+raise video/dock.rs ceiling=111060 ledger=SR10288 -- exec-stor1mv +4, exec-remfat +327: the Trash tile refuses a card item and says so
+raise video/facet.rs ceiling=42932 ledger=SR10289 -- exec-remfat +163: the viewer says that a card has no Trash and keeps the image open
+raise video/notify.rs ceiling=41145 ledger=SR10290 -- exec-vugf2 +790: a dead tenant's notification button answers nobody
+raise video/prtscr.rs ceiling=40294 ledger=SR10291 -- exec-fatreplace +24: one match arm: the new FAT error for a refused stale publish
+raise video/quarry/live.rs ceiling=93594 ledger=SR10292 -- exec-remfat +108: a held key never confirms a delete
+raise video/quarry/ops.rs ceiling=53987 ledger=SR10293 -- exec-remfat +15872: Delete Immediately on a removable card, with two presses and its checks
+raise video/toast.rs ceiling=3347 ledger=SR10294 -- exec-vugf2 +88: a toast answer carries the generation of the tenant that posted it
 
 # ── items of MIXED files named by KERNEL files: kernel (any file may name it) or app (only the seeded namers) ──
 mitem arch/aarch64/display_tegra.rs::beam_position kernel -- Orin scan-out: beam position and EL0 fault note
@@ -799,6 +816,29 @@ mitem wifi/firmware.rs::set_headers kernel -- Wi-Fi firmware staging
 mitem wifi/firmware.rs::stage_attempt kernel -- Wi-Fi firmware staging
 mitem wifi/firmware.rs::staged_count kernel -- Wi-Fi firmware staging
 mitem wifi/firmware.rs::with_staged kernel -- Wi-Fi firmware staging
+mitem drivers/block.rs::NoPark kernel -- the block layer: a ring-3 path syscall waits on a busy storage device (BLKBUSY SR10274)
+mitem drivers/block.rs::PARK_SITE_RMW kernel -- the block layer: a ring-3 path syscall waits on a busy storage device (BLKBUSY SR10274)
+mitem drivers/block.rs::PARK_SITE_VOL kernel -- the block layer: a ring-3 path syscall waits on a busy storage device (BLKBUSY SR10274)
+mitem drivers/block.rs::ParkForce kernel -- the block layer: fixture hooks of `tests blkbusy` over the device loan (BLKBUSY SR10274)
+mitem drivers/block.rs::ParkScope kernel -- the block layer: a ring-3 path syscall waits on a busy storage device (BLKBUSY SR10274)
+mitem drivers/block.rs::ParkStep kernel -- the block layer: a ring-3 path syscall waits on a busy storage device (BLKBUSY SR10274)
+mitem drivers/block.rs::blkbusy_hold_loan kernel -- the block layer: fixture hooks of `tests blkbusy` over the device loan (BLKBUSY SR10274)
+mitem drivers/block.rs::blkbusy_with_loan kernel -- the block layer: fixture hooks of `tests blkbusy` over the device loan (BLKBUSY SR10274)
+mitem drivers/block.rs::busy_census kernel -- the block layer: counters and lines of the busy wait and the chain swap (BLKBUSY SR10274)
+mitem drivers/block.rs::busy_counts kernel -- the block layer: counters and lines of the busy wait and the chain swap (BLKBUSY SR10274)
+mitem drivers/block.rs::busy_park kernel -- the block layer: a ring-3 path syscall waits on a busy storage device (BLKBUSY SR10274)
+mitem drivers/block.rs::note_swap_leaked kernel -- the block layer: counters and lines of the busy wait and the chain swap (BLKBUSY SR10274)
+mitem drivers/block.rs::note_trunc_swap kernel -- the block layer: counters and lines of the busy wait and the chain swap (BLKBUSY SR10274)
+mitem drivers/block.rs::park_note_inelig kernel -- the block layer: a ring-3 path syscall waits on a busy storage device (BLKBUSY SR10274)
+mitem drivers/block.rs::park_release_dead kernel -- the block layer: a ring-3 path syscall waits on a busy storage device (BLKBUSY SR10274)
+mitem drivers/block.rs::park_skip_probe_once kernel -- the block layer: fixture hooks of `tests blkbusy` over the device loan (BLKBUSY SR10274)
+mitem drivers/block.rs::park_slot_names kernel -- the block layer: fixture hooks of `tests blkbusy` over the device loan (BLKBUSY SR10274)
+mitem drivers/block.rs::trunc_swaps kernel -- the block layer: counters and lines of the busy wait and the chain swap (BLKBUSY SR10274)
+mitem fs/attrsys.rs::errno_of kernel -- the one VFS error to errno map of the path syscalls
+mitem fs/fat.rs::read_sectors kernel -- the FAT driver: the sector run funnels
+mitem fs/fat.rs::write_sectors kernel -- the FAT driver: the sector run funnels
+mitem fs/vfs.rs::is_busy kernel -- the mount table: the answer table of a whole-file write (BLKBUSY SR10274)
+mitem fs/vfs.rs::swap_answer kernel -- the mount table: the answer table of a whole-file write (BLKBUSY SR10274)
 
 # ── owner groups (the sum of their files' ceilings) and the total ──
 group AETHER ceiling=11060
