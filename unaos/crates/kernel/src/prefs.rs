@@ -528,6 +528,13 @@ pub fn read_file() -> Option<Result<PrefTree, prefs_core::ParseError>> {
 
 // ── Get / set / list ─────────────────────────────────────────────────────────────────────────
 
+/// Does the tree in memory hold the settings of the person logged in now (and not yet the last one's)? No I/O.
+pub fn loaded_now() -> bool {
+    let mut wb = [0u8; WHO_BUF];
+    let u = user_name_in(&mut wb).unwrap_or("");
+    LOADED_FOR.lock().as_deref() == Some(u)
+}
+
 /// The value of `ns`/`key`, or `None`. Never does I/O.
 pub fn get(ns: &str, k: &str) -> Option<PrefValue> {
     TREE.lock().get(ns, k).cloned()

@@ -1078,7 +1078,7 @@ impl Actor {
 
     pub fn opener_for(&self, path: &str, mime: &str) -> Result<(alloc::string::String, &'static str), VfsError> {
         self.stat(path)?;
-        Ok(crate::fs::assoc::opener_for_in(self.mt(), path, mime))
+        Ok(crate::fs::assoc::opener_as(self.mt(), &self.who, path, mime))
     }
 
     /// What the registry calls a type (no path).

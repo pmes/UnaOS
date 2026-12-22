@@ -7762,7 +7762,7 @@ fn unafs_verb_snaps() -> alloc::vec::Vec<String> {
 
 /// QUARRYPRINCIPAL C7, review R1 (SR10298): an administrator's line, or the machine console's. Asked by every verb that
 /// reaches a whole volume and not a file: a retained root (`snap`), a raw block (`dd`), an install, the sources' unpack.
-fn line_admin(verb: &str) -> Result<(), String> {
+pub(crate) fn line_admin(verb: &str) -> Result<(), String> {
     if line_actor(verb, "/")?.is_kernel() {
         return Ok(());
     }

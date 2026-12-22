@@ -3242,7 +3242,7 @@ fn paint_filetypes(st: &mut State) {
     txt2(st, TRACK_X, FT_FAV_ROW, &alloc::format!("{} added (drag a folder onto Quarry's sidebar)", favs));
     let v = crate::fs::assoc::view();
     let preferred = v.iter().filter(|r| !r.preferred.is_empty()).count();
-    txt2(st, LABEL_X, 0, &alloc::format!("File types ({}, {} with an app). Click a type to change its app:", v.len(), preferred));
+    txt2(st, LABEL_X, 0, &alloc::format!("File types ({}, {} with an app). Click a type to change your app:", v.len(), preferred));
     if v.is_empty() { crate::fs::assoc::owe_view(); txt2(st, LABEL_X, 1, "Reading /system/filetypes ..."); return; }
     let first = ft_first(v.len());
     let shown = v.len().saturating_sub(first).min(FT_ROWS);
