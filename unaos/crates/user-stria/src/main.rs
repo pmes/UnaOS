@@ -39,7 +39,7 @@
 // The pointer is the one the kernel delivers (AETHERPTR B543: INPUT_EV_MOUSE_ABS in window px) and its shape is asked
 // of the compositor (CURSORSHAPE B550: the hand over a control). Pause CLOSES the sound's stream (nothing queued plays
 // on); resume and seek reopen it at the clock (audio_core's own seek table, demux_core's keyframe seek, the pictures
-// decoded unseen up to the target). Every act: `:: STRIA: transport how=<key|click> act=<a> ms=<n> vol=<n> muted=<n> ::`.
+// decoded unseen up to the target). Every act: `:: STRIA: transport how=<key|click|menu> act=<a> ms=<n> vol=<n> muted=<n> ::`.
 //
 // FILE ASSOCIATION. res/app.res declares the media types (video/webm, video/mp4, video/x-matroska, audio/wav,
 // audio/mpeg, audio/flac, audio/ogg, audio/aac, audio/mp4, audio/aiff); APPRES publishes them at the program's sight
@@ -74,6 +74,7 @@ mod edl;
 mod export;
 mod face;
 mod media;
+mod playback;
 mod reader;
 mod selftest;
 mod sys;
@@ -1338,6 +1339,7 @@ pub extern "C" fn _start() -> ! {
         let ok = open_edl(&mut win, &path, None, None).is_ok_and(|p| export::run(&mut face::Edit::new(p), &mut win, &line).ok);
         exit(if ok { 0 } else { 1 });
     }
+    let mut menu = playback::Menu::default();
     let mut later: VecDeque<u64> = VecDeque::new(); // events an export met and left
     let mut cur: Option<Cur> = match first_path() {
         Some(p) => open(&mut win, &p),
@@ -1387,7 +1389,25 @@ pub extern "C" fn _start() -> ! {
                     Some(c) => dirty |= t.key(c.play(), p as u8),
                     None => {}
                 },
-                // Home and End, and the keyboard's previous and next track keys (the kernel's video/mediakeys.rs)
+                // the menu's rows, and the media keys (playback.rs): an open text line is left as it is
+                una_abi::INPUT_EV_MENU_PICK => {
+                    if let (Some(c), Some(pick)) = (cur.as_mut(), playback::picked(p as u32)) {
+                        match (c, pick) {
+                            (c, playback::Pick::Playing(on)) => {
+                                c.play().set_playing(on);
+                                t.said(c.play(), b"menu", if on { b"play" } else { b"pause" });
+                            }
+                            (Cur::Edl(e), playback::Pick::Edge(end)) => e.word(if end { "end" } else { "home" }, false),
+                            (c, playback::Pick::Edge(end)) => {
+                                let to = if end { c.pos().dur_ms } else { 0 };
+                                c.play().seek(to);
+                                t.said(c.play(), b"menu", b"seek");
+                            }
+                        }
+                        dirty = true;
+                    }
+                }
+                // Home and End
                 INPUT_EV_ACTION if p == ACTION_LINE_START || p == ACTION_LINE_END => match cur.as_mut() {
                     Some(Cur::Edl(e)) => {
                         e.home_end(p == ACTION_LINE_END);
@@ -1478,6 +1498,7 @@ pub extern "C" fn _start() -> ! {
                 }
             }
         }
+        menu.tell(now, cur.as_ref().map(|c| c.pos().playing));
         let s = match cur.as_mut() {
             None => {
                 sleep_ms(50);
@@ -1582,7 +1603,7 @@ impl Transport {
         if self.muted { 0 } else { self.vol * 256 / bar::VOL_MAX }
     }
 
-    /// The wire line of every transport act: `:: STRIA: transport how=<key|click> act=<a> ms=<clock> vol=<v> muted=<0|1> ::`.
+    /// The wire line of every transport act: `:: STRIA: transport how=<key|click|menu> act=<a> ms=<clock> vol=<v> muted=<0|1> ::`.
     fn said(&self, s: &dyn Play, how: &[u8], act: &[u8]) {
         let mut l = Line::new(b":: STRIA: transport how=");
         l.put(how).put(b" act=").put(act).put(b" ms=").dec(s.pos().media_ms as i64).put(b" vol=").dec(self.vol as i64);

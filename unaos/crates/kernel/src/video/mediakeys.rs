@@ -4,25 +4,35 @@
 //!
 //! STRIACUT (LEDGER SR10301) — F7 / F8 / F9 and a headset's buttons, once the kernel plays no media itself. The press edge
 //! ([`media_key`]: `fnrow`, under the HID pump, and `bt::avctp`, under the BT lock) only stores a latch; Quarry's service
-//! pass ([`service`]) picks the program and puts the key into its input ring. The program is the focused window's owner
-//! when that is the media program, else the running media program behind it: play / pause reaches Stria from behind another
-//! window. The media program is the first registrant of `video/mp4`.
+//! pass ([`service`]) puts the key into the media program's input ring. THE MEDIA PROGRAM is one path,
+//! `appres::STRIA_PATH`, as its launcher armed it (a program that only bears the name receives nothing). The run
+//! that published last gets the key, in front or behind another window.
 //!
-//! What the program receives: previous = the line-start action (15, to the start), play / pause = Space, next = the
-//! line-end action (16, to the end). Whether it is sounding is the mixer's word on its ring-3 stream ([`sounding`]): Stria
-//! closes its stream when it pauses. Wire: `[media] key=<prev|playpause|next> owner=<n> delivered=<true|false>`, or
-//! `[media] key=<…> -> none (no media program is running)`.
+//! What the program receives is a PICK of a row it published itself (`video::appmenu`): the menu "Playback", whose rows have
+//! the ids [`PLAY`], [`PAUSE`], [`TO_START`], [`TO_END`]. So a media key types nothing into an open text line, and whether it
+//! plays is the program's own word, not its sound stream's ([`sounding`]): the tree holds the row "Pause" while it plays and
+//! "Play" while it does not, a silent film's too. Wire: `[media] key=<prev|playpause|next> owner=<n> delivered=<true|false>`, or
+//! `[media] key=<…> -> none (no media program has anything open)`.
 
-use alloc::string::String;
 use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 
-use super::keymap::Action;
+use una_abi::MenuWireItem;
+
 use super::wm;
+use crate::fs::appres::STRIA_PATH;
+
+/// The rows' ids. HAND-KEPT PAIR with user-stria's `playback.rs`.
+const PLAY: u32 = 0x4D4B_0001;
+const PAUSE: u32 = 0x4D4B_0002;
+const TO_START: u32 = 0x4D4B_0003;
+const TO_END: u32 = 0x4D4B_0004;
 
 /// `0` none, else key + 1.
 static MEDIA: AtomicU8 = AtomicU8::new(0);
-/// The media program's owner key, noted when it opens a sound stream (0: it has opened none).
-static STREAM_OWNER: AtomicU64 = AtomicU64::new(0);
+/// The run of the media program that published the menu (0: none has one, so nothing is open).
+static OWNER: AtomicU64 = AtomicU64::new(0);
+/// That menu's word: 1 = it plays.
+static PLAYING: AtomicU8 = AtomicU8::new(0);
 
 /// F7 (`0`), F8 (`1`), F9 (`2`) went down. Atomics only (the HID service's context, and the BT lock's).
 pub fn media_key(k: u8) {
@@ -36,58 +46,29 @@ pub fn media_take() -> u8 {
     MEDIA.swap(0, Ordering::AcqRel)
 }
 
-/// Is `owner` a run of the program at `path`: its launch path, else the name its launcher armed.
-fn runs(owner: u64, path: &str) -> bool {
-    if owner == 0 || wm::is_kernel_owner(owner) {
-        return false;
+/// Is `owner` a run of the media program: the path its launcher armed.
+fn runs(owner: u64) -> bool {
+    owner != 0 && !wm::is_kernel_owner(owner) && wm::app_path_with(owner, |p| p == STRIA_PATH).unwrap_or(false)
+}
+
+/// `owner` published `items` (`appmenu::verb_publish`, no lock held): the media program's rows say whether it plays.
+pub fn published(owner: u64, items: &[MenuWireItem]) {
+    let has = |id: u32| items.iter().any(|i| i.id == id);
+    if !(has(PLAY) || has(PAUSE)) || !runs(owner) {
+        return dropped(owner); // the tree that said so is replaced
     }
-    wm::app_path_with(owner, |p| p == path).unwrap_or_else(|| {
-        let mut b = [0u8; wm::MAX_TITLE];
-        let n = wm::app_name_of(owner, &mut b);
-        n > 0 && b[..n].eq_ignore_ascii_case(wm::program_name(path).as_bytes())
-    })
+    PLAYING.store(has(PAUSE) as u8, Ordering::Release);
+    OWNER.store(owner, Ordering::Release);
 }
 
-/// The media program: the first registrant of `video/mp4` that is a program.
-fn program() -> Option<String> {
-    let mt = crate::shell::vfs_mount_table();
-    crate::fs::assoc::registrants_in(&mt, crate::fs::filetype::VIDEO_MP4).into_iter().map(|r| r.opener).find(|o| o.starts_with('/'))
+/// `owner`'s menu is gone (cleared, or the program closed: `appmenu::drop_owner`, interrupts masked). Atomics only.
+pub fn dropped(owner: u64) {
+    let _ = OWNER.compare_exchange(owner, 0, Ordering::AcqRel, Ordering::Relaxed);
 }
 
-/// The owner a media key goes to.
-fn pick() -> Option<u64> {
-    let path = program()?;
-    let focus = wm::focus_asid();
-    if runs(focus, &path) {
-        return Some(focus);
-    }
-    let mut ring = alloc::vec::Vec::new();
-    wm::focus_ring(&mut ring);
-    ring.into_iter().find(|&o| runs(o, &path))
-}
-
-/// The program that owns `owner` opened a sound stream (the arch's SYS_AUDIO_OPEN, no lock held).
-pub fn note_stream(owner: u64) {
-    if runs(owner, crate::fs::appres::STRIA_PATH) {
-        STREAM_OWNER.store(owner, Ordering::Release);
-    } else {
-        let _ = STREAM_OWNER.compare_exchange(owner, 0, Ordering::AcqRel, Ordering::Relaxed); // another program has the slot now
-    }
-}
-
-/// Is the media program's stream sounding? Atomics only.
+/// Does the media program play (a silent film too)? Atomics only.
 pub fn sounding() -> bool {
-    let o = STREAM_OWNER.load(Ordering::Acquire);
-    o != 0 && stream_live(o)
-}
-
-#[cfg(all(target_arch = "x86_64", any(feature = "hda-tone", feature = "uvc")))]
-fn stream_live(owner: u64) -> bool {
-    crate::audio::mixer::r3_live(owner as usize - 1) // x86's owner key is the slot row + 1
-}
-#[cfg(not(all(target_arch = "x86_64", any(feature = "hda-tone", feature = "uvc"))))]
-fn stream_live(_owner: u64) -> bool {
-    false // no ring-3 sink in this build
+    OWNER.load(Ordering::Acquire) != 0 && PLAYING.load(Ordering::Acquire) != 0
 }
 
 fn push(owner: u64, ev: u64) -> bool {
@@ -108,26 +89,27 @@ pub fn service() {
     if k == 0 {
         return;
     }
-    let (name, ev) = match k {
-        1 => ("prev", una_abi::input_ev_pack(una_abi::INPUT_EV_ACTION, super::clipboard::action_code(Action::CursorLineStart))),
-        2 => ("playpause", una_abi::input_ev_pack(una_abi::INPUT_EV_KEY_DOWN, b' ' as u64)),
-        _ => ("next", una_abi::input_ev_pack(una_abi::INPUT_EV_ACTION, super::clipboard::action_code(Action::CursorLineEnd))),
+    let on = sounding();
+    let (name, id) = match k {
+        1 => ("prev", TO_START),
+        2 => ("playpause", if on { PAUSE } else { PLAY }),
+        _ => ("next", TO_END),
     };
-    let Some(owner) = pick() else {
-        serial_println!("[media] key={} -> none (no media program is running)", name);
+    let owner = OWNER.load(Ordering::Acquire);
+    if owner == 0 {
+        serial_println!("[media] key={} -> none (no media program has anything open)", name);
         return;
-    };
-    let was = sounding();
-    let delivered = push(owner, ev);
-    if k == 2 && delivered && STREAM_OWNER.load(Ordering::Acquire) == owner {
-        super::bezel::arm_transport(!was); // what the press lands on; a program that never opened a stream shows no bezel
+    }
+    let delivered = push(owner, una_abi::input_ev_pack(una_abi::INPUT_EV_MENU_PICK, id as u64));
+    if delivered {
+        super::bezel::arm_transport(on != (k == 2)); // what the press lands on; F7 and F9 show the state they leave
     }
     serial_println!("[media] key={} owner={} delivered={}", name, owner, delivered);
 }
 
 /// `play <file>` / `play stop` at the shell. A film, a sound or an edit opens as a double-click in Quarry opens it; a bare
 /// name the folder lacks is looked up in system/test-f. `stop` is the play / pause key, sent only while the media program
-/// sounds.
+/// plays (a silent film too, both arches).
 #[cfg(feature = "quarry")]
 pub fn play_verb(args: &[&str], path: &str, console: &mut crate::console::Console) {
     let Some(&arg) = args.first() else {

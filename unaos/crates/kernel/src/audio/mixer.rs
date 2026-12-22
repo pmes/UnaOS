@@ -515,7 +515,6 @@ pub fn pump() {
             let p = m.emitted.saturating_sub(q);
             SINK_PLAYED.store(p, Ordering::Release);
             reap(&mut *m, p);
-            r3_publish(&m);
             // SINKALL: nothing more will come once every source has ENDED and holds nothing (not only when none is
             // open): HDA gets its end of stream then, so a clip shorter than the ring's prime still runs and drains.
             let quiet = m.srcs.iter().all(|s| s.ended && s.ring.is_empty());
@@ -708,7 +707,6 @@ pub fn r3_open(row: usize, tgen: u64, alive: fn(usize, u64) -> bool, pid: u64, r
         let r = m.open("ring3", rate as u32, ch as u8, bits as u8, UNITY, Some(Owner { row, tgen, alive, pid })); m.keep_sinc(&r, rs);
         if r.is_ok() {
             status(&m, wanted());
-            r3_publish(&m);
         }
         r
     };
@@ -729,7 +727,6 @@ pub fn r3_write(handle: u64, row: usize, tgen: u64, data: &[u8]) -> i64 {
                 let id = m.srcs[i].id;
                 if data.is_empty() {
                     m.end(id);
-                    r3_publish(&m);
                     0
                 } else if m.srcs[i].ended {
                     una_abi::EIO
@@ -767,7 +764,6 @@ pub fn r3_close(handle: u64, row: usize, tgen: u64) -> i64 {
         let Some(i) = mine(&m, handle, row, tgen) else { return una_abi::EBADF };
         let s = m.srcs.remove(i);
         closed(&s, "close", SINK_PLAYED.load(Ordering::Acquire), &m);
-        r3_publish(&m);
     }
     pump();
     0
@@ -1084,26 +1080,5 @@ fn bt_drain(o: &mut Out) {
     }
 }
 
-// ── STRIACUT (LEDGER SR10301): which ring-3 programs are sounding ────────────────────────────────────────────────────
-// A slot row's bit is set while it holds a stream it has not ended. Kept here, under MIX, wherever that can change; read
-// by `video::mediakeys` with atomics alone (a headset's button is answered under the BT lock). The kernel mixer's gain
-// ramps, source alignment and witness tap went with the kernel's EDL mode: timeline_core's `render` mixes in ring 3
-// through audio_core's `ramp::at`, and a kernel source's gain is its hold gain.
-static R3_LIVE: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
-
-fn r3_publish(m: &Mix) {
-    let mut now = [0u64; 4];
-    for o in m.srcs.iter().filter(|s| !s.ended).filter_map(|s| s.owner.as_ref()) {
-        if let Some(w) = now.get_mut(o.row / 64) {
-            *w |= 1 << (o.row % 64);
-        }
-    }
-    for (a, v) in R3_LIVE.iter().zip(now) {
-        a.store(v, Ordering::Release);
-    }
-}
-
-/// Does slot `row` hold a stream it has not ended? Atomics only.
-pub fn r3_live(row: usize) -> bool {
-    R3_LIVE.get(row / 64).is_some_and(|w| w.load(Ordering::Acquire) >> (row % 64) & 1 != 0)
-}
+// STRIACUT (LEDGER SR10301): the kernel mixer's gain ramps, source alignment and witness tap went with the kernel's EDL
+// mode: timeline_core's `render` mixes in ring 3 through audio_core's `ramp::at`, and a kernel source's gain is its hold gain.

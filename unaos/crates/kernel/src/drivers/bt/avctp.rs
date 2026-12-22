@@ -32,7 +32,7 @@
 //!   and sends nothing ([`Watch::heard`]); `ct_volume` stays true while muted.
 //! * THE EFFECTS ([`apply`]): play/pause/next/prev go to the media-key door (`video::mediakeys::media_key`, the
 //!   F7/F8/F9 router; atomics only, so safe under `BT`) — PLAY flips only a stream that is not playing, PAUSE and STOP
-//!   only one that is (`mediakeys::sounding`: the media program's ring-3 stream); the volume goes to the one master model through
+//!   only one that is (`mediakeys::sounding`: the media program's own word); the volume goes to the one master model through
 //!   `audio::bt_master` (0..=127 onto the 0..=16 level).
 //!
 //! Locks: `BT`, then [`VOL_NOTE`] alone or [`WATCH`] alone (never both, never with `avdtp`'s `A2` or `ACP_DUE`); `audio::bt_master` reaches
@@ -271,7 +271,7 @@ pub fn abs_of(level: u8) -> u8 {
     (((level.min(16) as u32) * 127 + 8) / 16) as u8
 }
 
-/// The media program's ring-3 stream is sounding (STRIACUT SR10301; atomics).
+/// The media program plays, by its own word (STRIACUT SR10301; atomics).
 fn playing() -> bool {
     #[cfg(feature = "wc")]
     return crate::video::mediakeys::sounding();
