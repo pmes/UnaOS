@@ -1,0 +1,19 @@
+RED
+unaos/libs/cad/fea_core/src/kept.rs
+- if c.slides(p) {
+        return vec![p.n];
++ if c.slides(p) || true {
+        return vec![p.n];
+cargo test -p fea_core --test contact -- factor
+
+test what_one_factor_saves_on_hertz ... ignored, release: 13,950 to 34,821 DOF on the direct road, twice
+test one_factor_serves_two_faces_that_meet_at_an_edge ... ok
+test the_passes_from_one_factor_give_the_whole_passes_answer ... FAILED
+thread 'the_passes_from_one_factor_give_the_whole_passes_answer' (9539) panicked at unaos/libs/cad/fea_core/tests/contact.rs:604:5:
+test result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 13 filtered out; finished in 23.29s
+
+a pin that grips: 2 of 3, 2.2951644542438585e-1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+restored byte for byte

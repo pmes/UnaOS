@@ -14,7 +14,7 @@ mod bonded_common;
 use bench::{name_where, quarter_annulus};
 use bonded_common::*;
 use fea_core::bonded::{BondedResult, BondedStudy, run};
-use fea_core::contact::Contact;
+use fea_core::contact::{Contact, Reuse};
 use fea_core::{FeaError, Load, Precond, Road, Support};
 use geom_core::Vec3;
 use material_core::{Field, Material};
@@ -282,6 +282,10 @@ fn hertz(m: usize) -> (Pieces, f64, f64) {
 }
 
 fn hertz_at(m: usize, road: Road) {
+    hertz_by(m, road, Reuse::Cheaper);
+}
+
+fn hertz_by(m: usize, road: Road, reuse: Reuse) -> Vec<Vec3> {
     let (st, al) = (lib("steel-s235"), lib("al-6061-t6"));
     let ((e1, n1), (e2, n2)) = (eg(&st), eg(&al));
     let es = 1.0 / ((1.0 - n1 * n1) / e1 + (1.0 - n2 * n2) / e2);
@@ -297,12 +301,13 @@ fn hertz_at(m: usize, road: Road) {
     s.supports.push((0, Support::Roller { face: name_where(&p.mesh[0], |x| x.z == 0.0) }));
     s.loads = vec![(1, Load::Pressure { face: name_where(&p.mesh[1], |x| x.z == 80.0), p: load / 2.0 / w })];
     s.contacts = vec![Contact { bodies: [0, 1], slides: true, over: 0.0, crown: Some(|x| x.x * x.x / 200.0) }];
-    s.road = road;
+    (s.road, s.reuse) = (road, reuse);
     let t0 = std::time::Instant::now();
     let r = run(&s).unwrap();
-    println!("{m} cells a half width, {:.1} s", t0.elapsed().as_secs_f64());
+    println!("{m} cells a half width, {road:?}, reuse {reuse:?}: {:.1} s", t0.elapsed().as_secs_f64());
     checked(&r);
     let c = &r.contacts[0];
+    println!("  {} of {} passes from the first one's factor, {:.1e} mm off the whole solve; {} MB", c.reused, c.passes, c.apart, r.cost.bytes >> 20);
     let top = c.highest().unwrap().0;
     let edge = c.corners.iter().filter(|k| k.closed).map(|k| k.at.x).fold(0.0, f64::max);
     println!("  peak {top:.2} against {want:.2} MPa ({:+.2} %), pressed to x {edge:.3} against 1", 100.0 * (top / want - 1.0));
@@ -310,6 +315,16 @@ fn hertz_at(m: usize, road: Road) {
     // left is the blocks' end at 40 half widths). THE TOLERANCE, m cells: 1 % + 10 % / m^2; the width, one cell.
     assert!((top / want - 1.0).abs() < 0.01 + 0.10 / (m * m) as f64 && (edge - 1.0).abs() <= 1.0 / m as f64 + 1e-9);
     assert!((c.force - load / 2.0 * t).abs() < 1e-6 * load);
+    r.displacement
+}
+
+/// CONTACT-PASS-COST (SR1635): what one factor for all the passes saves, and that it changes no bit.
+#[test]
+#[ignore = "release: 11,439 to 34,821 DOF on the direct road, twice"]
+fn what_one_factor_saves_on_hertz() {
+    for m in [3, 6, 12] {
+        assert!(hertz_by(m, Road::Envelope, Reuse::Never) == hertz_by(m, Road::Envelope, Reuse::Cheaper), "{m}");
+    }
 }
 
 #[test]
@@ -568,4 +583,72 @@ fn what_a_contact_refuses() {
     let e = run(&t).unwrap_err();
     println!("{e}");
     assert!(matches!(e, FeaError::ContactSlid { bodies: [0, 1], .. }), "{e}");
+}
+
+/// CONTACT-PASS-COST (SR1635): `s` on the direct road with every pass whole, and with the passes after the first from its factor:
+/// the same states, the same answer to the last bit; how many passes were reused and how far the last of them stood from the
+/// whole solve of its state (over the largest move).
+fn from_one_factor(what: &str, s: &BondedStudy) -> BondedResult {
+    let mut t = s.clone();
+    (t.road, t.reuse) = (Road::Envelope, Reuse::Never);
+    let whole = run(&t).unwrap();
+    t.reuse = Reuse::Always;
+    let from = run(&t).unwrap();
+    let (a, b) = (&whole.contacts[0], &from.contacts[0]);
+    let bits = |r: &BondedResult| r.displacement.iter().flat_map(|u| [u.x.to_bits(), u.y.to_bits(), u.z.to_bits()]).collect::<Vec<_>>();
+    let apart = b.apart / from.peak_displacement.value;
+    let open = b.corners.iter().filter(|c| !c.closed).count();
+    println!("{what}: {} passes, {} from one factor; {open} of {} corners end open; the last of them {apart:.1e} off the whole solve; {} KB against {}", a.passes, b.reused, b.corners.len(), from.cost.bytes >> 10, whole.cost.bytes >> 10);
+    assert_eq!(bits(&whole), bits(&from), "{what}");
+    assert_eq!((a.passes, a.reused, &a.corners), (b.passes, 0, &b.corners), "{what}");
+    assert!(b.passes > 1 && b.reused == b.passes - 1 && apart < 1e-9, "{what}: {} of {}, {apart:e}", b.reused, b.passes);
+    // No more room than the whole passes took: the same answer, whichever pass then is whole.
+    t.budget = whole.cost.bytes;
+    let tight = run(&t).unwrap();
+    assert!(bits(&tight) == bits(&whole) && tight.contacts[0].passes == a.passes && tight.cost.bytes <= t.budget, "{what}");
+    from
+}
+
+#[test]
+fn the_passes_from_one_factor_give_the_whole_passes_answer() {
+    let (st, al) = (lib("steel-s235"), lib("al-6061-t6"));
+    let p = pin(2, 12);
+    let round = |m: &fea_core::VolMesh, r: f64| name_where(m, move |x| (x.x.hypot(x.y) - r).abs() < 1e-9);
+    // Sliding: moved, pushed, tight and loose; the loose one opens more than it keeps, and closes some again.
+    for (over, push) in [(0.0, None), (0.002, None), (-0.01, None), (0.0, Some(500.0))] {
+        from_one_factor(&format!("a pin, {over}, {push:?}"), &pinned(&p, &[&st, &al], over, push));
+    }
+    // Gripping: an opened corner is free three ways.
+    let mut s = pinned(&p, &[&st, &al], 0.0, Some(500.0));
+    s.contacts[0].slides = false;
+    from_one_factor("a pin that grips", &s);
+    // The ring held round, so its nodes' frames are turned, and free along the axis but at one end.
+    let mut s = pinned(&p, &[&st, &al], 0.0, Some(500.0));
+    s.supports.retain(|x| !matches!(x.1, Support::Fixed { .. }));
+    s.supports.push((1, Support::Cylinder { face: round(&p.mesh[1], 30.0), radial: true, axial: false, tangential: true }));
+    from_one_factor("a pin in a ring held round", &s);
+}
+
+/// A block in a square corner, tipped off the wall: the nodes of the edge follow both faces, and one of the two opens.
+#[test]
+fn one_factor_serves_two_faces_that_meet_at_an_edge() {
+    let (st, al) = (lib("steel-s235"), lib("al-6061-t6"));
+    let p = corner(0.0);
+    let mut s = p.study(&[&st, &al]);
+    for b in 0..2 {
+        for on in [(|x: Vec3| x.z == 0.0) as fn(Vec3) -> bool, |x| x.z == 5.0] {
+            s.supports.push((b, Support::Roller { face: name_where(&p.mesh[b], on) }));
+        }
+    }
+    s.supports.push((0, Support::Fixed { face: name_where(&p.mesh[0], |x| x.y == 0.0) }));
+    s.supports.push((0, Support::Roller { face: name_where(&p.mesh[0], |x| x.x == 0.0) }));
+    s.loads = vec![
+        (1, Load::Force { face: name_where(&p.mesh[1], |x| x.y == 20.0), total: Vec3::new(120.0, -300.0, 0.0) }),
+        (1, Load::Gravity { g: Vec3::X * -9810.0 * 1e4 }),
+    ];
+    s.contacts = vec![Contact { bodies: [0, 1], slides: true, over: 0.0, crown: None }];
+    let r = from_one_factor("a block in a corner", &s);
+    let on = |wall: bool, closed: bool| r.contacts[0].corners.iter().filter(|c| c.closed == closed && if wall { c.at.x == 10.0 && c.at.y > 10.0 } else { c.at.y == 10.0 && c.at.x > 10.0 }).count();
+    println!("  wall {} open {} pressed, floor {} open {} pressed", on(true, false), on(true, true), on(false, false), on(false, true));
+    assert!(on(true, false) > 0 && on(false, true) > 0);
 }

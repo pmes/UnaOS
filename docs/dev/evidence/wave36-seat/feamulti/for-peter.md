@@ -96,7 +96,8 @@ enclosures shown in earlier pictures had their highest stress right, and those f
 - Friction. The screen says how hard a fit presses, not whether it will hold a twist or a push.
 - The glue's own strength is not checked.
 - A shaft longer than its sleeve has to be drawn as lengths glued end to end; the screen says so when it refuses.
-- A face that opens takes several solves, so it is slower: 16 seconds for the pin joint.
+- A face that opens takes several solves, so it is slower: about 14 seconds for the pin joint. For thin, flat meshes this is now three
+  times quicker (26 seconds became 8), with the same answer to the last digit. The pin joint is not one of those yet.
 - The two faces must have the same outline. A small foot on a large plate is refused, and the screen says so.
 - Vibration and buckling still take one body.
 - The metal figures (strength, stiffness, expansion) are from memory of published tables and marked "recalled" on the

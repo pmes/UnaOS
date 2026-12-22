@@ -212,7 +212,7 @@ fn once(s: &StudyOut, h: f64, quarter: Option<u32>, (ecap, ewhose): (u64, Whose)
     for w in &mut fc.walls {
         w.faces = [0, 1].map(|k| wall(s, &one, w.ids[k], &w.faces[k]));
     }
-    if !tell(StudyStage::Meshing, Some(0.0), forecast_words(&fc)) {
+    if !tell(StudyStage::Meshing, Some(0.0), forecast_said(&fc, !s.contacts.is_empty())) {
         return Err(Level2::Stopped(StudyStage::Meshing));
     }
     let mut mw = |m: volmesh_core::MeshProgress| tell(StudyStage::Meshing, None, alloc::format!("meshing (round {}: {})", m.round, m.step));

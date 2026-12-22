@@ -70,6 +70,8 @@ pub struct BondedStudy<'a> {
     pub start_open: bool,
     /// The passes before `ContactNotSettled` ([`contact::MOST_PASSES`]).
     pub most_passes: usize,
+    /// Whether the passes after the first use its factor (CONTACT-PASS-COST, SR1635): the answer is the same, bit for bit.
+    pub reuse: contact::Reuse,
     /// The iterative roads' cap where the caller sets one (None: [`Study`]'s own).
     pub most_iterations: Option<usize>,
     pub road: Road,
@@ -80,7 +82,7 @@ pub struct BondedStudy<'a> {
 
 impl<'a> BondedStudy<'a> {
     pub fn new(bodies: Vec<BondedBody<'a>>, tol: Tol) -> BondedStudy<'a> {
-        BondedStudy { bodies, supports: Vec::new(), loads: Vec::new(), contacts: Vec::new(), start_open: false, most_passes: contact::MOST_PASSES, most_iterations: None, road: Road::Auto, precond: Precond::Sa, budget: usize::MAX, tol }
+        BondedStudy { bodies, supports: Vec::new(), loads: Vec::new(), contacts: Vec::new(), start_open: false, most_passes: contact::MOST_PASSES, reuse: contact::Reuse::Cheaper, most_iterations: None, road: Road::Auto, precond: Precond::Sa, budget: usize::MAX, tol }
     }
 
     /// Body `i` as a study of its own (its mesh, material, supports and loads; the gravity and the temperature are every

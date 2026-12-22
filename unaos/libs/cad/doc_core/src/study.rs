@@ -1000,6 +1000,22 @@ pub fn meshed_words(mesh: &BodyMesh) -> String {
 /// VOLMESH-FORECAST (LEDGER SR1542): the forecast in a person's words: "meshing: about N/2 to 2N elements, about A to B MB,
 /// <seconds | minutes | tens of minutes or more>; the thinnest wall <gap> mm between <face> and <face> at (x, y, z)".
 pub fn forecast_words(fc: &volmesh_core::Forecast) -> String {
+    forecast_said(fc, false)
+}
+
+/// The most the direct solve of a contact study holds (CONTACT-PASS-COST, SR1635), on `n` elements: it is taken up to
+/// `CONTACT_FLOPS` multiply-adds, the rows' widths squared and halved, so the widths add up to sqrt(2 x DOF x that) at the most
+/// (Cauchy), or to half the square of the DOF; eight bytes each. With it the vectors its later passes read (fea_core `kept`).
+fn direct_most(n: u64) -> f64 {
+    let dofs = n as f64 * DOFS_PER_ELEMENT;
+    8.0 * libm::sqrt(dofs * 2.0 * fea_core::CONTACT_FLOPS).min(0.5 * dofs * dofs) + 64.0 * dofs
+}
+
+/// Degrees of freedom to a T10 element. MEASURED: 4.3 (30,060 elements) to 5.2 (675).
+const DOFS_PER_ELEMENT: f64 = 5.2;
+
+/// [`forecast_words`]; `contact`: the study may take the direct road of a contact, whose factor the upper figure then holds.
+fn forecast_said(fc: &volmesh_core::Forecast, contact: bool) -> String {
     let (lo, hi) = (fc.elements / FORECAST_SPREAD, fc.elements.saturating_mul(FORECAST_SPREAD));
     let mb = |n: u64| libm::ceil(n as f64 * FORECAST_BYTES_PER_ELEMENT / 1048576.0) as u64;
     let secs = hi as f64 * FORECAST_SECONDS_PER_ELEMENT;
@@ -1010,7 +1026,9 @@ pub fn forecast_words(fc: &volmesh_core::Forecast) -> String {
     } else {
         "tens of minutes or more"
     };
-    let mut w = alloc::format!("meshing: about {lo} to {hi} elements, about {} to {} MB, {class}", mb(lo), mb(hi));
+    let direct = if contact { libm::ceil(direct_most(hi) / 1048576.0) as u64 } else { 0 };
+    let with = if contact { " with the direct solve a contact may take" } else { "" };
+    let mut w = alloc::format!("meshing: about {lo} to {hi} elements, about {} to {} MB{with}, {class}", mb(lo), mb(hi) + direct);
     if let Some(t) = fc.walls.first() {
         w.push_str(&alloc::format!(
             "; the thinnest wall {:.3} mm between {} and {} at ({:.3}, {:.3}, {:.3})",
