@@ -324,7 +324,7 @@ fn search_leg(mt: &MountTable, t: &mut Tally) {
     let walk: Vec<String> = crate::fs::search::snapshot_from(&roots, crate::fs::search::SNAP_BUDGET, &who).hits.into_iter().map(|h| h.path).collect();
     let (own1, bad1) = count(&walk);
     #[cfg(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
-    let quarry = Some(count(&crate::video::quarry::toolbar::heldwit_walk(&base, "TXT", &who)));
+    let quarry = Some(count(&crate::video::quarry::live::toolbar::heldwit_walk(&base, "TXT", &who)));
     #[cfg(not(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))))]
     let quarry: Option<(bool, usize)> = None;
     let t0 = crate::arch::ms();
