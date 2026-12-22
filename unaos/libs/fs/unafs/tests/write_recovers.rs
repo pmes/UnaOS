@@ -25,6 +25,8 @@ struct Knobs {
     reads: Rc<Cell<u32>>,
     /// Refuse exactly one flush: the one after this many. Negative = none.
     flush_after: Rc<Cell<i32>>,
+    /// The disk goes away at the write after this many. Negative = never.
+    write_after: Rc<Cell<i32>>,
 }
 
 #[derive(Clone)]
@@ -41,7 +43,10 @@ impl BlockDevice for Flaky {
         self.0.borrow_mut().read_block(id, buf)
     }
     fn write_block(&mut self, id: u64, buf: &[u8]) -> Result<(), Error> {
-        if self.1.dead_writes.get() {
+        let n = self.1.write_after.get();
+        self.1.write_after.set((n - 1).max(-1));
+        if self.1.dead_writes.get() || n == 0 {
+            self.1.dead_writes.set(true);
             self.1.dead_reads.set(true); // the disk goes away at the write
             return Err(Error::Io("refused".into()));
         }
@@ -64,6 +69,7 @@ fn volume() -> (UnaFS<Flaky>, Flaky, u64) {
     let d = Flaky(Rc::new(RefCell::new(MemDevice::new())), Knobs::default());
     d.1.refuse_after.set(-1);
     d.1.flush_after.set(-1);
+    d.1.write_after.set(-1);
     d.0.borrow_mut().write_block(3999, &vec![0u8; BLOCK_SIZE as usize]).unwrap();
     let mut fs = UnaFS::format(d.clone(), 20).unwrap();
     let id = fs.create_file(fs.superblock.root_inode, "keep.txt".into()).unwrap();
@@ -154,4 +160,37 @@ fn a_refused_flush_after_the_root_is_a_landed_commit() {
     let mut fs = UnaFS::mount(d).unwrap();
     assert!(fs.resolve_path("/once.txt").is_ok() && fs.resolve_path("/next.txt").is_ok());
     assert!(fs.fsck(false).unwrap().is_clean());
+}
+
+/// A save that failed is never shown: wherever the disk went away, a volume closed to writes reads its last SAVED state,
+/// also for the names, and the same after it opens again.
+#[test]
+fn a_closed_volume_shows_the_saved_state() {
+    let mut closed = 0;
+    for n in 0..64 {
+        let (mut fs, d, id) = volume();
+        let root = fs.superblock.root_inode;
+        fs.write_data(id, 0, b"committed").unwrap();
+        fs.set_auto_reopen(false);
+        d.1.write_after.set(n);
+        let failed = fs.write_data(id, 0, b"lost save").is_err() || fs.create_file(root, "lost.txt".into()).is_err();
+        if !failed {
+            break;
+        }
+        assert!(fs.writes_closed(), "write {n}");
+        let wrote = fs.commit_stats().commits;
+        d.1.dead_reads.set(false); // reads work again, writes do not; nothing asks for the saved state yet
+        let was = if wrote > 1 { &b"lost save"[..] } else { &b"committed"[..] };
+        assert_eq!(fs.read_data(id, 0, 9).unwrap(), was, "write {n}: a save that failed is shown");
+        assert!(fs.resolve_path("/lost.txt").is_err(), "write {n}: a name that was not saved is shown");
+        let hits = fs.gate_hits();
+        assert!(fs.write_data(id, 0, b"again").is_err() && fs.writes_closed() && fs.gate_hits() == hits + 1);
+        d.1.dead_writes.set(false);
+        fs.reopen_writes().unwrap();
+        assert_eq!(fs.read_data(id, 0, 9).unwrap(), was);
+        fs.write_data(id, 0, b"after").unwrap();
+        assert!(fs.fsck(false).unwrap().is_clean());
+        closed += 1;
+    }
+    assert!(closed > 3, "the disk never went away inside a write");
 }

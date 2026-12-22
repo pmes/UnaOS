@@ -371,6 +371,13 @@ pub struct UnaFS<D: BlockDevice> {
     /// UNAFSWRITE (B825): this mount's identity ([`NEXT_INSTANCE`]) — a staged commit flips only on the
     /// instance that staged it.
     instance: u64,
+    /// UNWINDPOISON (SR10338): the committed entry of every inode the open transaction moved or cleared: what `imap` goes
+    /// back to when the saved state cannot be read, so a closed volume never shows a save that did not land.
+    imap_undo: BTreeMap<u64, u64>,
+    /// UNWINDPOISON (SR10338): does a write on a closed mount ask the disk itself ([`set_auto_reopen`](Self::set_auto_reopen))?
+    auto_reopen: bool,
+    /// UNWINDPOISON (SR10338): writes refused because the mount is closed.
+    gate_hits: u64,
     /// UNAFSWRITE (B825): failed-transaction reloads so far — a staged commit whose RAM was reloaded is lost.
     unwinds: u64,
     /// UNAFSWRITE2 (rmbp-ledger B844): [`hold_fresh`](Self::hold_fresh) is on — `write_fresh` keeps its blocks in RAM.
@@ -660,6 +667,9 @@ impl<D: BlockDevice> UnaFS<D> {
             fresh_held: Vec::new(),
             fresh_nodes: 0,
             again: None,
+            imap_undo: BTreeMap::new(),
+            auto_reopen: true,
+            gate_hits: 0,
             chunk: None,
         };
 
@@ -790,6 +800,9 @@ impl<D: BlockDevice> UnaFS<D> {
             fresh_held: Vec::new(),
             fresh_nodes: 0,
             again: None,
+            imap_undo: BTreeMap::new(),
+            auto_reopen: true,
+            gate_hits: 0,
             chunk: None,
         };
 
@@ -1112,6 +1125,7 @@ impl<D: BlockDevice> UnaFS<D> {
 
     pub(crate) fn imap_clear(&mut self, id: u64) {
         if let Some(e) = self.imap.get_mut(id as usize) {
+            self.imap_undo.entry(id).or_insert(*e);
             *e = 0;
             self.imap_touch(id);
         }
@@ -1131,7 +1145,8 @@ impl<D: BlockDevice> UnaFS<D> {
     /// also migrates both maps to the paged v7 shape (UNAFSMAP).
     pub fn commit(&mut self) -> Result<(), FileSystemError> {
         // VERSIONSCOMPAT (SR154): a read-only mount never flips the root; what was staged is discarded.
-        if let Err(e) = self.write_gate().and_then(|()| self.closed_gate()) {
+        self.closed_gate()?; // UNWINDPOISON (SR10338): nothing is staged on a closed mount
+        if let Err(e) = self.write_gate() {
             self.txn_unwind();
             return Err(e);
         }
@@ -1420,6 +1435,7 @@ impl<D: BlockDevice> UnaFS<D> {
         // 6. The new tree is the committed tree.
         self.fresh_held.clear(); // UNAFSWRITE2 (B844): the held blocks are on the medium and now reachable
         self.fresh_nodes = 0; // UNAFSWRITE2 (B861)
+        self.imap_undo.clear();
         self.root = new_root;
         self.active_slot = slot;
         self.imap_tree.finish_commit();
@@ -1444,7 +1460,8 @@ impl<D: BlockDevice> UnaFS<D> {
     /// [`flip`](Self::flip)s. A pending v6 -> v7 migration commits whole here (`None`: nothing to write or flip).
     /// A failure unwinds to the committed root, as a failed commit does.
     pub fn stage(&mut self) -> Result<Option<StagedCommit>, FileSystemError> {
-        if let Err(e) = self.write_gate().and_then(|()| self.closed_gate()) {
+        self.closed_gate()?; // UNWINDPOISON (SR10338): nothing is staged on a closed mount
+        if let Err(e) = self.write_gate() {
             self.txn_unwind();
             return Err(e);
         }
@@ -1578,7 +1595,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// auto-commit-off caller keeps its staged work on a plain refusal.
     fn txn_guard<T>(&mut self, op: impl FnOnce(&mut Self) -> Result<T, FileSystemError>) -> Result<T, FileSystemError> {
         self.write_gate()?; // VERSIONSCOMPAT (SR154): a read-only mount stages nothing
-        self.reopen_writes()?; // UNWINDPOISON (SR10338): one earlier failure never decides this write
+        self.open_gate()?; // UNWINDPOISON (SR10338): one earlier failure never decides this write
         let (epoch, ids, clean) = (self.refmap.epoch(), self.imap.len(), !self.has_staged());
         let r = op(self);
         let grew = self.imap.len() != ids;
@@ -1784,6 +1801,7 @@ impl<D: BlockDevice> UnaFS<D> {
             self.decref_extents(&old_index);
             self.free_block(old);
         }
+        self.imap_undo.entry(idx as u64).or_insert(old);
         self.imap[idx] = nb;
         self.imap_touch(idx as u64);
         Ok(())
@@ -2540,7 +2558,7 @@ impl<D: BlockDevice> UnaFS<D> {
         parent_id: u64,
         files: Vec<BatchFile>,
     ) -> Result<Vec<u64>, FileSystemError> {
-        self.reopen_writes()?; // UNWINDPOISON (SR10338)
+        self.open_gate()?; // UNWINDPOISON (SR10338)
         let ids = match self.create_files_batch_inner(parent_id, files) {
             Ok(ids) => ids,
             Err(e) => {
@@ -3405,7 +3423,7 @@ impl<D: BlockDevice> UnaFS<D> {
         creator: String,
         timestamp: u64,
     ) -> Result<u64, FileSystemError> {
-        self.reopen_writes()?; // UNWINDPOISON (SR10338)
+        self.open_gate()?; // UNWINDPOISON (SR10338)
         let mut index = self.snapshot_index()?;
         if index.len() >= SNAPSHOT_CAP {
             return Err(FileSystemError::SnapshotCapReached(SNAPSHOT_CAP));
@@ -3459,8 +3477,7 @@ impl<D: BlockDevice> UnaFS<D> {
     ///
     /// If even the reload fails (device error mid-unwind), the mount is
     /// CLOSED to writes: nothing is allocatable and no commit runs. Reads still
-    /// work (the failed transaction's held blocks stay readable in RAM and never
-    /// land). UNWINDPOISON (SR10338): closed is not for ever. The next write
+    /// work, on the last committed inode map. UNWINDPOISON (SR10338): closed is not for ever. The next write
     /// asks the disk again ([`reopen_writes`](Self::reopen_writes)), so a disk that was only
     /// busy, or failed once, takes writes again without a remount.
     fn txn_unwind(&mut self) {
@@ -3477,6 +3494,16 @@ impl<D: BlockDevice> UnaFS<D> {
                         "[UNAFS] :: txn unwind reload failed: writes closed until the last saved state can be read again",
                     );
                 }
+                // The failed transaction leaves RAM too: reads answer the last saved state (its blocks are never reused
+                // before a commit), and nothing of it can be shown and then vanish.
+                self.imap.truncate(self.root.next_inode as usize);
+                for (id, old) in core::mem::take(&mut self.imap_undo) {
+                    if let Some(e) = self.imap.get_mut(id as usize) {
+                        *e = old;
+                    }
+                }
+                self.fresh_held.clear();
+                self.fresh_nodes = 0;
                 self.refmap.poison();
             }
         }
@@ -3492,6 +3519,7 @@ impl<D: BlockDevice> UnaFS<D> {
         self.root = loaded.root;
         self.active_slot = loaded.active_slot;
         self.imap = loaded.imap;
+        self.imap_undo.clear();
         self.imap_tree = loaded.imap_tree;
         self.refmap = loaded.refmap.carrying(&self.refmap);
         self.refmap.set_budget(self.map_budget);
@@ -3524,9 +3552,40 @@ impl<D: BlockDevice> UnaFS<D> {
         Ok(())
     }
 
-    /// No commit runs from a closed mount: its RAM is the failed transaction's.
-    fn closed_gate(&self) -> Result<(), FileSystemError> {
+    /// UNWINDPOISON (SR10338): who asks the disk again when the mount is closed. On (a fresh mount): every write does, first.
+    /// Off: only [`reopen_writes`](Self::reopen_writes), so a caller can ask at its own pace.
+    pub fn set_auto_reopen(&mut self, on: bool) {
+        self.auto_reopen = on;
+    }
+
+    /// UNWINDPOISON (SR10338): how many writes this mount refused because it is closed.
+    pub fn gate_hits(&self) -> u64 {
+        self.gate_hits
+    }
+
+    /// UNWINDPOISON (SR10338): this mount's identity (a remount has another).
+    pub fn mount_instance(&self) -> u64 {
+        self.instance
+    }
+
+    /// UNWINDPOISON (SR10338): close the mount to writes (a disk that reads and fails every write). What was staged is
+    /// undone first.
+    pub fn close_writes(&mut self) {
+        if self.has_staged() || self.in_flight {
+            self.txn_unwind();
+        }
+        self.refmap.poison();
+    }
+
+    /// The gate of every write.
+    fn open_gate(&mut self) -> Result<(), FileSystemError> {
+        if self.auto_reopen { self.reopen_writes() } else { self.closed_gate() }
+    }
+
+    /// No commit runs from a closed mount.
+    fn closed_gate(&mut self) -> Result<(), FileSystemError> {
         if self.writes_closed() {
+            self.gate_hits += 1;
             return Err(StorageError::Io("the last saved state could not be read".into()).into());
         }
         Ok(())
