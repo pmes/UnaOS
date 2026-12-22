@@ -1,0 +1,18 @@
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 29.83s
+     Running tests/sharp_keyway.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugmesh/release/build/fea_core/0caa2a81552e3c39/out/sharp_keyway-0caa2a81552e3c39)
+
+running 1 test
+keyed shaft: 52488 T10, 9 rounds, dihedral 10.01 .. 167.06, mesh 9.6 s, solve 23.9 s; mean sigma_zz at mid-length 2.2800 MPa against F / A 2.2799 (A from the section)
+test the_keyed_shaft_meshes_and_solves ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 33.56s
+

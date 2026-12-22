@@ -1,0 +1,81 @@
+BEFORE (de3e3961e)
+DIG shaft h4 q2: 9686a09e443dab18 23003 T10 14 rounds least 5.002324 untangled 25 [11s]
+DIG shaft h3 q2: c4d883796fbb7cad 19059 T10 5 rounds least 5.000450 untangled 41 [3s]
+DIG shaft h3 q4: ce0fcd9bea9786d8 53489 T10 2 rounds least 10.023748 untangled 0 [2s]
+DIG L 80: 10cd78a63f43e4e9 29528 T10 10 rounds least 5.004258 untangled 49 [9s]
+DIG bar minus r2: ed383250cf785374 50923 T10 1 rounds least 5.010500 untangled 6 [1s]
+DIG plate q2: 3fed363995f32b79 2894 T10 1 rounds least 5.073712 untangled 1 [0s]
+DIG boss q2: ec2d4bf19a65c562 3295 T10 1 rounds least 10.177611 untangled 0 [0s]
+DIG fillet q2: 441a92d8e0f00a3d 2372 T10 1 rounds least 10.018247 untangled 0 [0s]
+DIG pocket q2: 954ae64658c44408 4097 T10 2 rounds least 5.005095 untangled 1 [0s]
+DIG Kirsch q2: a904b64da7c0b6ce 2830 T10 3 rounds least 10.281833 untangled 0 [0s]
+DIG plate q4: 222f2b44337b4b26 10101 T10 2 rounds least 10.166719 untangled 0 [0s]
+DIG plate q8: 541f534169acf6ce 33648 T10 3 rounds least 10.027959 untangled 0 [1s]
+DIG Kirsch q4: 38fb61623bae2fe6 3280 T10 3 rounds least 10.046971 untangled 0 [0s]
+DIG boss q4: 30c9960ffc5f3f89 10037 T10 1 rounds least 10.094364 untangled 0 [0s]
+DIG fillet q4: 3a031e3524b9c01d 5645 T10 1 rounds least 10.048495 untangled 0 [0s]
+DIG pocket q4: 25ae5ba36d63d153 10623 T10 2 rounds least 10.007954 untangled 0 [0s]
+DIG bar: ce155c14d5292a6d 2697 T10 1 rounds least 10.188186 untangled 0 [0s]
+DIG bracket: 735b774cef5c5804 6362 T10 2 rounds least 10.010132 untangled 0 [0s]
+DIG square pocket: 201c151e4b9561e2 1705 T10 1 rounds least 10.915742 untangled 0 [0s]
+DIG thin: 2c37e15b20ff5a39 1379 T10 2 rounds least 10.231566 untangled 0 [0s]
+DIG cup: 0cf2f92a2c0d1594 132610 T10 11 rounds least 5.000182 untangled 77 [91s]
+shaft h 3 quarter 2: 50579 T10, 6 rounds, least dihedral 5.00, relaxed 0; energy 4.545286 N mm, peak 70.7233 MPa at (30.633, -0.171, -8.068), patch gap 15.560 %
+shaft h 4 quarter 2: 27565 T10, 8 rounds, least dihedral 5.00, relaxed 0; energy 4.542856 N mm, peak 76.9029 MPa at (30.304, -1.507, -8.144), patch gap 27.682 %
+filleted enclosure: 132610 T10, 11 rounds, least dihedral 5.00, relaxed 8; energy 1.264383 N mm, peak 22.3084 MPa at (36.260, 2.036, 2.735), patch gap 13.183 %
+plate minus r 5, q 2: 2894 T10, least dihedral 5.07; energy 347.470007 N mm, peak 337.8657 MPa, patch gap 9.036 %
+round pocket r 5, q 2: 4097 T10, least dihedral 5.01; energy 312.727825 N mm, peak 303.4250 MPa, patch gap 9.630 %
+bar minus r 2, q 4: 50923 T10, least dihedral 5.01; energy 28.711064 N mm, peak 268.7197 MPa, patch gap 11.117 %
+L 80, q 2: 29528 T10, least dihedral 5.00; energy 6.533087 N mm, peak 47.2724 MPa, patch gap 15.557 %
+
+AFTER
+DIG shaft h4 q2: cc65d6c6e4d94a2a 23003 T10 14 rounds least 5.004663 untangled 25 [11s]
+DIG shaft h3 q2: 44dd644230c338c9 19059 T10 5 rounds least 8.709743 untangled 41 [3s]
+DIG shaft h3 q4: ce0fcd9bea9786d8 53489 T10 2 rounds least 10.023748 untangled 0 [2s]
+DIG L 80: 55787c8df1e798e6 29528 T10 10 rounds least 5.007944 untangled 49 [10s]
+DIG bar minus r2: 1afe357e4cf18e5a 50923 T10 1 rounds least 9.026915 untangled 6 [1s]
+DIG plate q2: 72aec751c06c19c1 2894 T10 1 rounds least 9.081752 untangled 1 [0s]
+DIG boss q2: ec2d4bf19a65c562 3295 T10 1 rounds least 10.177611 untangled 0 [0s]
+DIG fillet q2: 441a92d8e0f00a3d 2372 T10 1 rounds least 10.018247 untangled 0 [0s]
+DIG pocket q2: 408960bbd6c98a1a 4097 T10 2 rounds least 9.028509 untangled 1 [0s]
+DIG Kirsch q2: a904b64da7c0b6ce 2830 T10 3 rounds least 10.281833 untangled 0 [0s]
+DIG plate q4: 222f2b44337b4b26 10101 T10 2 rounds least 10.166719 untangled 0 [0s]
+DIG plate q8: 541f534169acf6ce 33648 T10 3 rounds least 10.027959 untangled 0 [1s]
+DIG Kirsch q4: 38fb61623bae2fe6 3280 T10 3 rounds least 10.046971 untangled 0 [0s]
+DIG boss q4: 30c9960ffc5f3f89 10037 T10 1 rounds least 10.094364 untangled 0 [0s]
+DIG fillet q4: 3a031e3524b9c01d 5645 T10 1 rounds least 10.048495 untangled 0 [0s]
+DIG pocket q4: 25ae5ba36d63d153 10623 T10 2 rounds least 10.007954 untangled 0 [0s]
+DIG bar: ce155c14d5292a6d 2697 T10 1 rounds least 10.188186 untangled 0 [0s]
+DIG bracket: 735b774cef5c5804 6362 T10 2 rounds least 10.010132 untangled 0 [0s]
+DIG square pocket: 201c151e4b9561e2 1705 T10 1 rounds least 10.915742 untangled 0 [0s]
+DIG thin: 2c37e15b20ff5a39 1379 T10 2 rounds least 10.231566 untangled 0 [0s]
+DIG cup: 7e59369166a045fb 132610 T10 11 rounds least 5.000371 untangled 77 [101s]
+shaft h 3 quarter 2: 50579 T10, 6 rounds, least dihedral 9.00, relaxed 0; energy 4.545288 N mm, peak 70.7241 MPa at (30.633, -0.171, -8.068), patch gap 15.560 %
+shaft h 4 quarter 2: 27565 T10, 8 rounds, least dihedral 9.00, relaxed 0; energy 4.542856 N mm, peak 76.9030 MPa at (30.304, -1.507, -8.144), patch gap 27.682 %
+filleted enclosure: 132610 T10, 11 rounds, least dihedral 5.00, relaxed 8; energy 1.264384 N mm, peak 22.3209 MPa at (36.260, 2.036, 2.735), patch gap 13.175 %
+plate minus r 5, q 2: 2894 T10, least dihedral 9.08; energy 347.476777 N mm, peak 337.8750 MPa, patch gap 9.036 %
+round pocket r 5, q 2: 4097 T10, least dihedral 9.03; energy 312.728211 N mm, peak 303.4253 MPa, patch gap 9.630 %
+bar minus r 2, q 4: 50923 T10, least dihedral 9.03; energy 28.711064 N mm, peak 268.7197 MPa, patch gap 11.117 %
+L 80, q 2: 29528 T10, least dihedral 5.01; energy 6.533093 N mm, peak 47.2642 MPa, patch gap 15.355 %
+
+WITHOUT THE JACOBIAN GUARD
+shaft h 3 quarter 2: 50579 T10, 6 rounds, least dihedral 9.00, relaxed 0; energy 4.545288 N mm, peak 70.7241 MPa at (30.633, -0.171, -8.068), patch gap 15.560 %
+shaft h 4 quarter 2: 27565 T10, 8 rounds, least dihedral 9.00, relaxed 0; energy 4.542856 N mm, peak 76.9030 MPa at (30.304, -1.507, -8.144), patch gap 27.682 %
+filleted enclosure: 132610 T10, 11 rounds, least dihedral 5.00, relaxed 8; energy 1.264384 N mm, peak 22.3209 MPa at (36.260, 2.036, 2.735), patch gap 13.175 %
+plate minus r 5, q 2: 2894 T10, least dihedral 9.08; energy 347.476777 N mm, peak 337.8750 MPa, patch gap 9.036 %
+round pocket r 5, q 2: 4097 T10, least dihedral 9.03; energy 312.728211 N mm, peak 303.4253 MPa, patch gap 9.630 %
+bar minus r 2, q 4: 50923 T10, least dihedral 9.03; energy 28.711064 N mm, peak 268.7197 MPa, patch gap 11.117 %
+L 80, q 2: 29528 T10, least dihedral 5.01; energy 6.533092 N mm, peak 68.5013 MPa, patch gap 40.444 %
+
+THE FIRST DESIGN (band inside untangle)
+DIG shaft h4 q2: 94dbb4454953c152 23003 T10 14 rounds least 5.00 untangled 33 [10s]
+DIG shaft h3 q2: 3d83183a17570487 18156 T10 3 rounds least 5.04 untangled 55 [2s]
+DIG shaft h3 q4: ce0fcd9bea9786d8 53489 T10 2 rounds least 10.02 untangled 0 [2s]
+DIG L 80: 498464c3f2e72425 30135 T10 11 rounds least 5.04 untangled 33 [10s]
+DIG bar minus r2: cd08de7b8ce25c8f 50923 T10 1 rounds least 9.03 untangled 6 [1s]
+DIG plate q2: 72aec751c06c19c1 2894 T10 1 rounds least 9.08 untangled 1 [0s]
+DIG boss q2: ec2d4bf19a65c562 3295 T10 1 rounds least 10.18 untangled 0 [0s]
+DIG fillet q2: 441a92d8e0f00a3d 2372 T10 1 rounds least 10.02 untangled 0 [0s]
+DIG pocket q2: 408960bbd6c98a1a 4097 T10 2 rounds least 9.03 untangled 1 [0s]
+DIG Kirsch q2: a904b64da7c0b6ce 2830 T10 3 rounds least 10.28 untangled 0 [0s]
+DIG cup: 0d908190d2450cd6 134190 T10 18 rounds least 5.03 untangled 88 [170s]

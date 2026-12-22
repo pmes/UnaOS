@@ -30,7 +30,7 @@
 //!    sweep (bit for bit) and this road otherwise. MESH-QUADRIC (LEDGER SR1522): cone and ring-torus faces too (a chamfer,
 //!    a fillet of a round edge, a revolved shoulder), clear of the axis within [`MAX_PATCH_RHO_RATIO`]. Sphere faces,
 //!    ellipse and NURBS edges, edges whose faces meet under [`MIN_EDGE_DIHEDRAL_DEG`] and face corners under
-//!    [`MIN_CORNER_DEG`] refuse by name.
+//!    [`MIN_GENERAL_CORNER_DEG`] refuse by name.
 //! 6. VUGVOLGRADED (LEDGER SR1336), [`mesh_sweep_sized`] / [`mesh_body_sized`]: a [`SizeField`] beside
 //!    [`MeshParams`] (whose `h` is then the far field): a curvature rule (`per_quarter_turn`), per-face sizes by brep
 //!    Name and a gradation (`grade`). Boundary first: each profile segment is divided at equal increments of its
@@ -124,13 +124,24 @@ pub const COUNT_ROUNDING: f64 = 1e-9;
 /// the ratio): a refusal by estimate comes before anything per element is allocated.
 pub const ESTIMATE_SLACK: f64 = 2.0;
 /// VUGVOLGENERAL (SR1341), modelling bounds of the general road. The smallest angle between the two face half-planes
-/// at a brep edge: below it the protecting balls of one face hold the other face's nodes at every scale (the restart
-/// rounds would not converge), so the body refuses `SharpEdge` (owed VOLMESH-SHARP).
-pub const MIN_EDGE_DIHEDRAL_DEG: f64 = 90.0;
+/// at a brep edge the general road takes; a sharper edge refuses `SharpEdge` naming both angles. VOLMESH-SHARP-KEYWAY
+/// (LEDGER SR1570): 90 -> 60, MEASURED (release, h 5 grade 1.6): a prism's sweep edge at 80, 70, 60 degrees meshes in
+/// one round inside the 9-degree band (least 10.00, 10.16, 10.71); at 55 it never settles (32 rounds) and at 45 its
+/// edge's chain grows past 500 nodes in round 1 (owed VOLMESH-SHARP-45): a keyway's 80.41-degree wall edge is taken.
+pub const MIN_EDGE_DIHEDRAL_DEG: f64 = 60.0;
+/// VOLMESH-SHARP-KEYWAY (LEDGER SR1570): the sharpest face corner the GENERAL road takes (the swept road and cdt.rs keep
+/// [`MIN_CORNER_DEG`], Ruppert's 2D input bound). MEASURED (release, grade 1.6, a part-way flat's end wall): 36 .. 60
+/// degrees mesh in one or two rounds inside the 9-degree band at h 5 and h 2.5; at 35 an exact predicate cannot decide
+/// and at 33.56 (a keyway flat's end wall on an r 12 shaft) the protection check fails at the corner vertex in round 1
+/// (owed VOLMESH-SHARP-CORNER). A sharper corner refuses `SharpFaceCorner` naming both angles.
+pub const MIN_GENERAL_CORNER_DEG: f64 = 36.0;
 /// The restart rounds [`mesh_general`] allows before `NotConforming`.
 pub const MAX_ROUNDS: u32 = 32;
-/// The chain reconciliations per round before `NotConforming`.
+/// The chain reconciliations per round before the chains freeze (VOLMESH-LIP, LEDGER SR1565; `NotConforming` before it).
 pub const MAX_RECONCILE: u32 = 16;
+/// VOLMESH-LIP (LEDGER SR1565): the dihedral angle every element of a mesh whose surface settled by freezing keeps, else
+/// [`Refusal::FrozenBand`]: the 9-degree band tests/general.rs pins over every fixture, not a new one.
+pub const BAND_DIHEDRAL_DEG: f64 = 9.0;
 /// The quality pass refines an inside tetrahedron whose circumradius exceeds this many times its shortest edge
 /// (Shewchuk's radius-edge bound for Delaunay refinement, recalled) ...
 pub const RADIUS_EDGE: f64 = 2.0;
@@ -303,17 +314,21 @@ pub enum Refusal {
     UnsupportedCurve { edge: Id },
     /// The two faces at this edge meet at `degrees` between their half-planes, under [`MIN_EDGE_DIHEDRAL_DEG`].
     SharpEdge { edge: Id, degrees: f64 },
-    /// This face's corner at `vertex` is `degrees`, under [`MIN_CORNER_DEG`].
+    /// This face's corner at `vertex` is `degrees`, under [`MIN_GENERAL_CORNER_DEG`].
     SharpFaceCorner { face: Id, vertex: Id, degrees: f64 },
-    /// The general road did not conform within `rounds` (restart rounds, or chain reconciliations). VOLMESH-FORECAST
+    /// The general road did not conform within `rounds` restart rounds. VOLMESH-FORECAST
     /// (LEDGER SR1542): `at` is the place that never settled, the cell (the far field's size) the most rounds restarted
     /// at (SR1520's enclosure named its last tiling restart, not its lip), `check` the check that failed there last and
     /// `times` the rounds it failed in.
     NotConforming { rounds: u32, at: Vec3, check: &'static str, times: u32 },
     /// VOLMESH-FORECAST (LEDGER SR1542): before a round, the forecast found a wall (two faces sharing no edge, `faces`
     /// their durable words) `gap` mm thick at `at` that needs elements of at most `h` mm, and with them the mesh needs
-    /// about `elements`, past `budget`.
-    ThinWall { faces: [String; 2], gap: f64, at: Vec3, h: f64, elements: u64, budget: u64 },
+    /// about `elements`, past `budget`. FORECAST-FACE-WORDS (LEDGER SR1564): `ids` the two faces' brep `Id`s, so a caller
+    /// that holds the document spells them in its own words (`faces` spells a swept face's sketch entity by its number).
+    ThinWall { faces: [String; 2], ids: [Id; 2], gap: f64, at: Vec3, h: f64, elements: u64, budget: u64 },
+    /// VOLMESH-LIP (LEDGER SR1565): the surface settled only by withholding `withheld` boundary splits (the chains frozen
+    /// at [`MAX_RECONCILE`]) and the element at `at` then has a dihedral angle under [`BAND_DIHEDRAL_DEG`].
+    FrozenBand { withheld: u32, degrees: f64, at: Vec3 },
     /// FEAROUNDHOLE (LEDGER SR1408): the caller's watch ([`mesh_general_watched`]) answered false in round `round`; no
     /// mesh, nothing held.
     Stopped { round: u32 },
@@ -381,12 +396,12 @@ impl fmt::Display for Refusal {
             }
             Refusal::SharpEdge { edge, degrees } => write!(
                 f,
-                "SharpEdge: the faces at edge {:?} meet at {degrees:.2} degrees, under {MIN_EDGE_DIHEDRAL_DEG}",
+                "SharpEdge: the faces at edge {:?} meet at {degrees:.2} degrees; the general mesher takes edges of at least {MIN_EDGE_DIHEDRAL_DEG} degrees",
                 edge
             ),
             Refusal::SharpFaceCorner { face, vertex, degrees } => write!(
                 f,
-                "SharpFaceCorner: face {:?} has a {degrees:.2} degree corner at vertex {:?}, under {MIN_CORNER_DEG}",
+                "SharpFaceCorner: face {:?} has a {degrees:.2} degree corner at vertex {:?}; the general mesher takes face corners of at least {MIN_GENERAL_CORNER_DEG} degrees",
                 face, vertex
             ),
             Refusal::NotConforming { rounds, at, check, times } => write!(
@@ -394,10 +409,15 @@ impl fmt::Display for Refusal {
                 "NotConforming: the mesh did not conform to the body within {rounds} rounds; it never settled near ({:.3}, {:.3}, {:.3}), where the {check} check failed in {times} of them",
                 at.x, at.y, at.z
             ),
-            Refusal::ThinWall { faces, gap, at, h, elements, budget } => write!(
+            Refusal::ThinWall { faces, gap, at, h, elements, budget, .. } => write!(
                 f,
                 "ThinWall: the wall between {} and {} is {gap:.3} mm thick at ({:.3}, {:.3}, {:.3}); it needs elements of at most {h:.3} mm there, and the mesh then needs about {elements} elements, past the limit of {budget}: raise the limit, thicken the wall, or study a smaller part",
                 faces[0], faces[1], at.x, at.y, at.z
+            ),
+            Refusal::FrozenBand { withheld, degrees, at } => write!(
+                f,
+                "FrozenBand: the surface settled only with {withheld} boundary splits withheld, and an element at ({:.3}, {:.3}, {:.3}) then has a {degrees:.2} degree dihedral angle, under the {BAND_DIHEDRAL_DEG} degrees such a mesh must keep; mesh with another h",
+                at.x, at.y, at.z
             ),
             Refusal::Stopped { round } => write!(f, "Stopped: meshing was stopped in round {round}; there is no mesh"),
         }
@@ -828,9 +848,12 @@ pub struct Forecast {
 }
 
 /// One wall the forecast read: its two faces by their durable words, how thick, where, the element size it asks.
+/// FORECAST-FACE-WORDS (LEDGER SR1564): `ids` the two faces' brep `Id`s (in `faces`' order), for a caller that spells them
+/// in the document's own words.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WallNote {
     pub faces: [String; 2],
+    pub ids: [Id; 2],
     pub gap: f64,
     pub at: Vec3,
     pub h: f64,
@@ -897,6 +920,9 @@ pub struct GeneralStats {
     pub body_volume: f64,
     pub rounds: u32,
     pub reconcile: u32,
+    /// VOLMESH-LIP (SR1565): the boundary splits withheld to settle the surface (its chains frozen at the reconciliation
+    /// cap); 0 when it settled by itself.
+    pub frozen: u32,
     pub surface_nodes: u32,
     pub interior_points: u32,
     pub quality_inserted: u32,
@@ -925,7 +951,8 @@ impl fmt::Display for GeneralStats {
             "mesh: {} nodes ({} corners), {} T10, dihedral {:.2} .. {:.2} deg, min face angle {:.2} deg, volume {:.6} mm3 (body {:.6}); {} round(s), {} quality insertions, {} relocations, {} peeled, {} untangling moves, {} bad left",
             self.nodes, self.corners, self.elements, self.min_dihedral_deg, self.max_dihedral_deg, self.min_angle_2d_deg,
             self.volume, self.body_volume, self.rounds, self.quality_inserted, self.relocated, self.peeled, self.untangled, self.bad_after
-        )
+        )?;
+        if self.frozen > 0 { write!(f, ", {} boundary splits withheld to settle the surface", self.frozen) } else { Ok(()) }
     }
 }
 

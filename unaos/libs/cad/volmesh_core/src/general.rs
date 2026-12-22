@@ -5,7 +5,7 @@
 //! Conforming Delaunay on a fixed, exact surface with protecting balls (Shewchuk, "Tetrahedral mesh generation by
 //! Delaunay refinement", SoCG 1998; Cheng, Dey & Shewchuk, Delaunay Mesh Generation, CRC 2012; both recalled). Each ROUND:
 //! 1. the surface (surface.rs): the body read (supported surfaces and curves, face corners, then edge dihedrals), edge
-//!    chains, face meshes, chains reconciled;
+//!    chains, face meshes, chains reconciled (or frozen at the cap: VOLMESH-LIP, SR1565);
 //! 2. PROTECTION: no node of another face strictly inside a face triangle's equatorial ball, and no triangle of a face
 //!    sharing no edge with it (an opposite wall) nearer the ball's centre than its radius; a violation adds size sources
 //!    (RESTART_GAP x the measured gap, within 5 % .. 75 % of the triangle's longest edge) and the round restarts.
@@ -371,17 +371,19 @@ pub enum Octree {
 /// FEAROUNDHOLE (LEDGER SR1408): the general road's options: the restart rounds (`crate::MAX_ROUNDS` by default) and the
 /// octree rule ([`Octree::Centre`] by default). VOLMESH-THIN-FILLET (SR1555): `curved_cure`, on by default, peels a flap
 /// its own surface mid nodes invert at any dihedral and relaxes what untangle leaves inverted; off, the road is the one
-/// before SR1555 (the cure's closed cases compare the two).
+/// before SR1555 (the cure's closed cases compare the two). VOLMESH-LIP (SR1565): `max_reconcile`, the chain
+/// reconciliations a round makes before the chains freeze (`crate::MAX_RECONCILE` by default).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GeneralOptions {
     pub max_rounds: u32,
     pub octree: Octree,
     pub curved_cure: bool,
+    pub max_reconcile: u32,
 }
 
 impl Default for GeneralOptions {
     fn default() -> Self {
-        GeneralOptions { max_rounds: crate::MAX_ROUNDS, octree: Octree::Centre, curved_cure: true }
+        GeneralOptions { max_rounds: crate::MAX_ROUNDS, octree: Octree::Centre, curved_cure: true, max_reconcile: crate::MAX_RECONCILE }
     }
 }
 
@@ -447,7 +449,7 @@ pub fn mesh_general_watched(
         if !watch(MeshProgress { round, step: "starting a round" }) {
             return Err(Refusal::Stopped { round });
         }
-        match one_round(body, params, &f, &doms, lo, hi, body_volume, round, (opts.octree, opts.curved_cure, &inverted_at, cell), tol, watch)? {
+        match one_round(body, params, &f, &doms, lo, hi, body_volume, round, (opts, &inverted_at, cell), tol, watch)? {
             Round::Done(mut m) => {
                 m.stats.estimate = est;
                 m.log = log;
@@ -693,7 +695,7 @@ fn one_round(
     hi: Vec3,
     body_volume: f64,
     round: u32,
-    (octree, cure, inverted_at, cell): (Octree, bool, &BTreeSet<[i64; 3]>, f64),
+    (GeneralOptions { octree, curved_cure: cure, max_reconcile, .. }, inverted_at, cell): (GeneralOptions, &BTreeSet<[i64; 3]>, f64),
     tol: Tol,
     watch: &mut dyn FnMut(MeshProgress) -> bool,
 ) -> Result<Round, Refusal> {
@@ -701,7 +703,7 @@ fn one_round(
     let max = params.max_elements;
     let cap = usize::try_from(max.saturating_mul(4).saturating_add(4096)).unwrap_or(usize::MAX);
     // 1. The surface.
-    let s = surface::mesh_surface(body, doms, f, max, tol)?;
+    let s = surface::mesh_surface(body, doms, f, max, max_reconcile, round, tol)?;
     ask("the surface")?;
     // 2. Protection.
     let balls: Vec<Ball> = s.tris.iter().map(|&(_, t)| tri_ball(s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize])).collect();
@@ -1109,6 +1111,11 @@ fn one_round(
     if !inverted.is_empty() {
         return Ok(Round::Again(inverted, "inverted"));
     }
+    // VOLMESH-LIP (SR1565): a surface settled by freezing its chains is held to the band, never passed below it.
+    if s.withheld > 0 && dmin < crate::BAND_DIHEDRAL_DEG {
+        let p = pts4(&d, ins[worst.1]);
+        return Err(Refusal::FrozenBand { withheld: s.withheld, degrees: dmin, at: (p[0] + p[1] + p[2] + p[3]) / 4.0 });
+    }
     let elem: BTreeMap<u32, u32> = ins.iter().enumerate().map(|(e, &t)| (t, e as u32)).collect();
     let mut boundary = Vec::with_capacity(surf.len());
     for (tri, (key, &face)) in surf.iter().enumerate() {
@@ -1149,6 +1156,7 @@ fn one_round(
         body_volume,
         rounds: round,
         reconcile: s.reconcile,
+        frozen: s.withheld,
         surface_nodes: s.pos.len() as u32,
         interior_points,
         quality_inserted: inserted,
@@ -1371,7 +1379,7 @@ fn face_word(body: &Brep, slot: u32) -> alloc::string::String {
 /// listed thinnest first, one per pair of faces.
 pub(crate) fn forecast(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<crate::Forecast, Refusal> {
     let (mut f, doms, lo, hi) = setup(body, params, field, tol)?;
-    let s = surface::mesh_surface(body, &doms, &f, params.max_elements, tol)?;
+    let s = surface::mesh_surface(body, &doms, &f, params.max_elements, crate::MAX_RECONCILE, 1, tol)?;
     let balls: Vec<Ball> = s.tris.iter().map(|&(_, t)| tri_ball(s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize])).collect();
     let grid = BallGrid::new(balls.clone(), lo, hi);
     let prot = protection(body, &s, &balls, &grid, lo, hi, tol)?;
@@ -1399,11 +1407,17 @@ pub(crate) fn forecast(body: &Brep, params: &MeshParams, field: &SizeField, tol:
     let elements = estimate(body, &f, lo, hi, tol);
     let walls: Vec<crate::WallNote> = notes
         .iter()
-        .map(|&(gap, pair, at, h)| crate::WallNote { faces: [face_word(body, pair[0]), face_word(body, pair[1])], gap, at, h })
+        .map(|&(gap, pair, at, h)| crate::WallNote {
+            faces: [face_word(body, pair[0]), face_word(body, pair[1])],
+            ids: [body.faces[pair[0] as usize].id, body.faces[pair[1] as usize].id],
+            gap,
+            at,
+            h,
+        })
         .collect();
     if elements > params.max_elements {
         return Err(match walls.first() {
-            Some(w) => Refusal::ThinWall { faces: w.faces.clone(), gap: w.gap, at: w.at, h: w.h, elements, budget: params.max_elements },
+            Some(w) => Refusal::ThinWall { faces: w.faces.clone(), ids: w.ids, gap: w.gap, at: w.at, h: w.h, elements, budget: params.max_elements },
             None => Refusal::TooLarge { elements, budget: params.max_elements },
         });
     }

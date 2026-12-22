@@ -1,0 +1,33 @@
+go-red sr1567-lift-off: volmesh_core/src/general_curved.rs
+-     for (v, x0) in first {
++     for (v, x0) in first.into_iter().take(0) {
+rc=101
+thread 'the_lift_changes_no_count_and_lowers_no_angle' (14279) panicked at unaos/libs/cad/volmesh_core/tests/lift.rs:41:9:
+failures:
+
+---- the_lift_changes_no_count_and_lowers_no_angle stdout ----
+bar: 2697 T10, 1 rounds, least dihedral 10.188 -> 10.188
+plate q4: 10101 T10, 2 rounds, least dihedral 10.167 -> 10.167
+L bracket: 6362 T10, 2 rounds, least dihedral 10.010 -> 10.010
+boss q4: 10037 T10, 1 rounds, least dihedral 10.094 -> 10.094
+fillet q4: 5645 T10, 1 rounds, least dihedral 10.048 -> 10.048
+round pocket q4: 10623 T10, 2 rounds, least dihedral 10.008 -> 10.008
+square pocket: 1705 T10, 1 rounds, least dihedral 10.916 -> 10.916
+thin plate: 1379 T10, 2 rounds, least dihedral 10.232 -> 10.232
+plate q8: 33648 T10, 3 rounds, least dihedral 10.028 -> 10.028
+boss q2: 3295 T10, 1 rounds, least dihedral 10.178 -> 10.178
+fillet q2: 2372 T10, 1 rounds, least dihedral 10.018 -> 10.018
+plate q2: 2894 T10, 1 rounds, least dihedral 5.074 -> 5.074
+
+thread 'the_lift_changes_no_count_and_lowers_no_angle' (14279) panicked at unaos/libs/cad/volmesh_core/tests/lift.rs:41:9:
+plate q2: 5.073711523495975
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_lift_changes_no_count_and_lowers_no_angle
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.08s
+
+
+restored byte-identical: True sha256 b7f92311b96f03ba98a0b8689ba582dfd40618c5e6ae684a47bad0df45f6bcdc

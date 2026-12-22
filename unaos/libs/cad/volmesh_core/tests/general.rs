@@ -64,7 +64,23 @@ fn fixtures() -> Vec<(&'static str, brep_core::Brep, f64, SizeField, f64, bool)>
         ("(f) round pocket r5", round_pocket(), 5.0, q(4), 12000.0 - 150.0 * PI, false),
         ("(f) square pocket", square_pocket(), 5.0, SizeField::new(), 11000.0, true),
         ("(h) thin 20x10x1 at h5", thin(), 5.0, SizeField::new(), 200.0, true),
+        // VOLMESH-PLATE-Q2 (SR1567): three meshes an untangled vertex left at 5 degrees, lifted to the band.
+        ("(m) plate minus r5, q 2", plate_hole(), 5.0, q(2), 12000.0 - 250.0 * PI, false),
+        ("(m) round pocket r5, q 2", round_pocket(), 5.0, q(2), 12000.0 - 150.0 * PI, false),
+        ("(m) bar 10x10x30 minus r2, q 4", bar_hole(), 5.0, q(4), 3000.0 - 120.0 * PI, false),
+        // VOLMESH-SHARP-KEYWAY (SR1570): the band held between the new limits and the old (edges 90 -> 60, face corners
+        // 60 -> 36 on this road): sweep edges at 80, 70, 60 degrees, a part-way flat's end-wall corner at 40 and 36.
+        ("(k) wedge edge 80", wedge(80.0), 5.0, SizeField::new(), wedge_volume(80.0), true),
+        ("(k) wedge edge 70", wedge(70.0), 5.0, SizeField::new(), wedge_volume(70.0), true),
+        ("(k) wedge edge 60", wedge(60.0), 5.0, SizeField::new(), wedge_volume(60.0), true),
+        ("(k) flat corner 40", part_flat(40.0), 5.0, SizeField::new(), 16000.0 - 1000.0 * (40.0f64).to_radians().tan(), true),
+        ("(k) flat corner 36", part_flat(36.0), 5.0, SizeField::new(), 16000.0 - 1000.0 * (36.0f64).to_radians().tan(), true),
     ]
+}
+
+/// SR1570: the wedge prism's closed-form volume.
+fn wedge_volume(deg: f64) -> f64 {
+    20.0 * 20.0 * (80.0 - 20.0 / deg.to_radians().tan()) / 2.0
 }
 
 /// Every fixture: the generic checks, the volume against its closed form (planar bodies to 1e-12 relative, curved ones
@@ -93,8 +109,10 @@ fn every_fixture_meshes_and_holds_its_closed_forms() {
             assert!(rel(st.volume, exact) < 1e-12, "{name}: volume rel {:e}", rel(st.volume, exact));
             assert!(r.flat_area_worst < 1e-12, "{name}: flat face area rel {:e}", r.flat_area_worst);
         } else {
-            curved = curved.max(r.curved_area_worst);
-            vcurved = vcurved.max(rel(st.volume, exact));
+            // The T10 arc's error goes as the piece to the fourth: 2 per quarter turn is held to 16 times the pins at 4.
+            let k = if f.per_quarter_turn == Some(2) { 16.0 } else { 1.0 };
+            curved = curved.max(r.curved_area_worst / k);
+            vcurved = vcurved.max(rel(st.volume, exact) / k);
         }
     }
     println!("band over the fixtures: dihedral {dmin:.3} .. {dmax:.3}; flat area worst {flat:e}; curved area worst {curved:e}; curved volume worst {vcurved:e}");
@@ -220,12 +238,14 @@ fn every_swept_fixture_on_both_roads() {
     let r = mesh_general(&swept_body(&common::revolve_y(&kite, TAU)), &MeshParams { h: 2.0, max_elements: 2_000_000 }, &SizeField::new(), T);
     println!("kite: {r:?}");
     assert!(matches!(r, Err(Refusal::Brep(brep_core::Refusal::Euler { .. }))));
-    let cone = brep_core::primitives::cone(5.0, 3.0, 10.0, T).unwrap();
+    // VOLMESH-SHARP-KEYWAY (SR1570): the frustum r 5 to 3 over 10 (rims 78.69 / 101.31) is taken now; a frustum r 5 to 3
+    // over 1 has its rim at 26.57 degrees, under 60.
+    let cone = brep_core::primitives::cone(5.0, 3.0, 1.0, T).unwrap();
     let r = mesh_general(&swept_body(&common::revolve_y(&hemi, TAU)), &MeshParams { h: 2.0, max_elements: 2_000_000 }, &SizeField::new(), T);
     let Err(e @ Refusal::UnsupportedSurface { kind: SurfaceKind::Sphere, .. }) = r else { panic!("hemisphere: {r:?}") };
     println!("hemisphere: {e}");
     // MESH-QUADRIC (SR1522): the frustum's cone face is taken now; the body is refused by the edge rule every body has
-    // (its narrow rim at 78.69 degrees, under 90): was UnsupportedSurface Cone.
+    // (its rim at 26.57 degrees, under 60): was UnsupportedSurface Cone.
     let r = mesh_general(&cone, &MeshParams { h: 2.0, max_elements: 2_000_000 }, &SizeField::new(), T);
     let Err(e @ Refusal::SharpEdge { .. }) = r else { panic!("cone frustum: {r:?}") };
     println!("cone frustum: {e}");
@@ -259,7 +279,7 @@ fn mesh_body_chooses_the_road() {
 /// 737 s); every closed form of `verify` holds and the moves are counted.
 #[test]
 fn a_curved_element_its_wall_inverts_is_untangled() {
-    let cut = brep_core::difference(&boxb(0.0, 0.0, 0.0, 10.0, 10.0, 30.0), &cyl(5.0, 5.0, 2.0, -5.0, 35.0), T).unwrap();
+    let cut = bar_hole();
     let g = mesh_general_rounds(&cut, &MeshParams { h: 5.0, max_elements: 2_000_000 }, &q(4), 3, T).unwrap_or_else(|e| panic!("bar minus r 2: {e}"));
     println!("bar minus r 2: {}; log {:?}", g.stats, g.log);
     let r = verify("bar minus r 2", &cut, &g);

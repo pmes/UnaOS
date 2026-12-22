@@ -7,7 +7,7 @@
 //!    refused: every node of it lies on one sphere, so a face triangle is a Delaunay face only if it is Delaunay ON the
 //!    sphere, which no unrolled domain gives), every edge a line or a circle, every
 //!    edge's two faces meeting at an angle between their half-planes of at least `MIN_EDGE_DIHEDRAL_DEG`, every face
-//!    corner at least `MIN_CORNER_DEG`; each refused by name, naming the brep entity.
+//!    corner at least `MIN_GENERAL_CORNER_DEG` (SR1570); each refused by name, naming the brep entity.
 //! 2. The 3D size field `Field3`: the far field, per-face sizes by brep Name, the curvature rule on every cylinder face
 //!    and circle edge, the restart point sources general.rs adds; h(x) = min(h_far, min over sources (h_s + (grade - 1)
 //!    d(x, source))), d to a face max(its surface distance, its box distance) (never coarser than asked).
@@ -21,12 +21,17 @@
 //!    conformity reads holds triangle by triangle), a cone's and a torus's faces then flipped to the Gabriel diagonal in
 //!    3D (`gabriel`); a node is lifted by the surface's own (u, v). A
 //!    boundary piece cdt.rs splits (always at its parametric midpoint) is read back as the dyadic midpoint in the edge's
-//!    own parameter and added to the shared chain; every face is re-meshed until none splits a chain (`MAX_RECONCILE`).
+//!    own parameter and added to the shared chain; every face is re-meshed until none splits a chain. VOLMESH-LIP
+//!    (LEDGER SR1565): past `MAX_RECONCILE` reconciliations every face is meshed once more with the chains FROZEN (cdt.rs
+//!    `refine_held`: no boundary piece splits), so the faces conform by construction; `SurfMesh::withheld` counts the
+//!    pieces a split was withheld from, and general.rs holds such a mesh to `BAND_DIHEDRAL_DEG`. Why it does not settle by
+//!    itself on a long face: cdt.rs refines in queue order from scratch each time, one new chain node renumbers what
+//!    follows, and the face asks a new split further along (a 320 mm wall's floor: its splits walk the edge).
 
 use crate::cdt;
 use crate::profile::{Curve as C2, Loops, Piece, Pieces, Seg};
 use crate::size;
-use crate::{Entity, MAX_ARC_STEP, MAX_PATCH_RHO_RATIO, MAX_RECONCILE, MIN_CORNER_DEG, MIN_EDGE_DIHEDRAL_DEG, Refusal, SizeField, Tri2};
+use crate::{Entity, MAX_ARC_STEP, MAX_PATCH_RHO_RATIO, MIN_EDGE_DIHEDRAL_DEG, MIN_GENERAL_CORNER_DEG, Refusal, SizeField, Tri2};
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -629,11 +634,11 @@ pub(crate) fn sharpest_corner(fd: &FaceDom) -> Option<(f64, u32, u32)> {
     best
 }
 
-/// The face corner check (MIN_CORNER_DEG), naming the face and the brep vertex.
+/// The face corner check (MIN_GENERAL_CORNER_DEG, SR1570), naming the face and the brep vertex.
 pub(crate) fn check_corners(b: &Brep, doms: &[FaceDom]) -> Result<(), Refusal> {
     for (fi, fd) in doms.iter().enumerate() {
         if let Some((deg, li, si)) = sharpest_corner(fd) {
-            if deg < MIN_CORNER_DEG {
+            if deg < MIN_GENERAL_CORNER_DEG {
                 let lp = b.face_loops(fi as u32).nth(li as usize).unwrap_or(0);
                 let ce = b.loops[lp as usize].coedges[si as usize];
                 let (v, _) = b.coedge_ends(ce);
@@ -654,6 +659,8 @@ pub(crate) struct SurfMesh {
     pub segs: BTreeMap<(u32, u32), (u32, f64, f64)>,
     pub min_angle: f64,
     pub reconcile: u32,
+    /// VOLMESH-LIP (SR1565): the boundary pieces a split was withheld from in the frozen pass (0: it settled).
+    pub withheld: u32,
 }
 
 /// The dyadic snap of a 2D parameter cdt.rs produced by halving: its edge parameter (module doc step 4).
@@ -688,19 +695,24 @@ fn snap(m: &CoMap, ts: &[f64], t2: f64) -> f64 {
     approx
 }
 
-/// Mesh every face against shared chains until no face splits a chain (module doc steps 3 and 4).
-pub(crate) fn mesh_surface(b: &Brep, doms: &[FaceDom], f: &Field3, budget: u64, tol: Tol) -> Result<SurfMesh, Refusal> {
+/// Mesh every face against shared chains until no face splits a chain, or `max_reconcile` reconciliations are made and
+/// the chains freeze (module doc steps 3 and 4). `round` the restart round, for the refusal.
+pub(crate) fn mesh_surface(b: &Brep, doms: &[FaceDom], f: &Field3, budget: u64, max_reconcile: u32, round: u32, tol: Tol) -> Result<SurfMesh, Refusal> {
     let mut chains: Vec<Vec<f64>> = b.edges.iter().map(|e| chain(&e.curve, e.t0, e.t1, f, tol)).collect();
     let mut out: Vec<Tri2> = Vec::new();
     let mut reconcile = 0;
+    let mut frozen = false;
+    let mut withheld: u32;
     loop {
         out.clear();
+        withheld = 0;
         let mut added: Vec<(u32, f64)> = Vec::new();
         for (fi, fd) in doms.iter().enumerate() {
             let pieces = pieces(fd, &chains);
             let dom = fd.dom;
             let size = |q: Vec2| f.at(dom.lift(q));
-            let tri = cdt::refine(&fd.loops, &pieces, cdt::Size::Point(&size), budget, 1, tol)?;
+            let (tri, held) = cdt::refine_held(&fd.loops, &pieces, cdt::Size::Point(&size), budget, 1, frozen, tol)?;
+            withheld += held;
             for be in &tri.boundary {
                 let m = &fd.maps[be.loop_ as usize][be.segment as usize];
                 let ts = &chains[m.edge as usize];
@@ -717,10 +729,12 @@ pub(crate) fn mesh_surface(b: &Brep, doms: &[FaceDom], f: &Field3, budget: u64, 
             break;
         }
         reconcile += 1;
-        if reconcile > MAX_RECONCILE {
+        // Frozen, only cdt.rs's phase A (a piece that is not an edge of its face's triangulation) still splits a chain.
+        if frozen {
             let (e, t) = added[0];
-            return Err(Refusal::NotConforming { rounds: reconcile, at: b.edges[e as usize].curve.point(t), check: "chain reconciliation", times: reconcile });
+            return Err(Refusal::NotConforming { rounds: round, at: b.edges[e as usize].curve.point(t), check: "frozen chain", times: 1 });
         }
+        frozen = reconcile > max_reconcile;
         for (e, t) in added {
             let ts = &mut chains[e as usize];
             if !ts.contains(&t) {
@@ -786,7 +800,7 @@ pub(crate) fn mesh_surface(b: &Brep, doms: &[FaceDom], f: &Field3, budget: u64, 
         }
         min_angle = min_angle.min(tri.min_angle_deg);
     }
-    Ok(SurfMesh { pos, tris, segs, min_angle, reconcile })
+    Ok(SurfMesh { pos, tris, segs, min_angle, reconcile, withheld })
 }
 
 /// MESH-QUADRIC (LEDGER SR1522): a face mesh's interior edges flipped until each triangle's equatorial ball (general.rs

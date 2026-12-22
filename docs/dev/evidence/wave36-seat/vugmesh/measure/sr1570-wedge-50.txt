@@ -1,0 +1,5 @@
+wedge 50: valid Ok(()), 6 faces
+wedge 50 h 5 q None grade 1.6: OK 0.1s | 1655 T10, rounds 1, dihedral 10.33..160.76, reconcile 4 | 1:inverted(0.0s) | log 
+  stats: surface nodes 304 interior points 126 quality inserted 9 relocated 0 bad 11 -> 0 peeled 0 untangled 0
+  elements under 6 / 9 / 10 degrees: 0 / 0 / 0
+  10.335 deg at (15.433,14.792,1.411): (13.985,16.667,0.000)[plane0+plane5] (14.684,17.500,3.143)[plane5] (15.563,12.502,0.000)[plane0] (17.500,12.500,2.500)[interior]

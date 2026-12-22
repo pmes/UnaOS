@@ -35,6 +35,8 @@ fn plane_cylinder() -> Vec<(&'static str, brep_core::Brep, f64, SizeField)> {
 /// 0x67705d2bf4fb7375 -> 0x38fb61623bae2fe6 (2,390 -> 3,280; Kt n 4 3.0741 -> 3.0550 against Heywood 3.0322), the L
 /// bracket 0x96ddd196243d4842 -> 0x735b774cef5c5804 (5,978 -> 6,362; energy 62.1866 -> 62.3205 N mm), the thin plate
 /// 0xd509a47f8fc02760 -> 0x2c37e15b20ff5a39 (1,133 -> 1,379; plane-strain tip -0.869 % -> -0.727 % of strip theory).
+/// VOLMESH-PLATE-Q2 (LEDGER SR1567) moved one: the plate at 2 per quarter turn 0x3fed363995f32b79 -> 0x72aec751c06c19c1
+/// (2,894 T10 both; least dihedral 5.07 -> 9.08; its peak pulled 337.866 -> 337.875 MPa, fea_core tests/lifted.rs).
 const BASE_DIGESTS: [u64; 11] = [
     0xce155c14d5292a6d,
     0x222f2b44337b4b26,
@@ -45,7 +47,7 @@ const BASE_DIGESTS: [u64; 11] = [
     0x25ae5ba36d63d153,
     0x201c151e4b9561e2,
     0x2c37e15b20ff5a39,
-    0x3fed363995f32b79,
+    0x72aec751c06c19c1,
     0x541f534169acf6ce,
 ];
 
@@ -306,7 +308,8 @@ fn spheres_and_sharp_rims_are_refused_by_name() {
         println!("{name}: {e}");
         assert!(e.to_string().contains("cone and torus patches clear of the axis"));
     }
-    let cone = brep_core::primitives::cone(5.0, 3.0, 10.0, T).unwrap();
+    // VOLMESH-SHARP-KEYWAY (SR1570): r 5 to 3 over 10 (rim 78.69) is taken now; over 1 its rim is 26.57, under 60.
+    let cone = brep_core::primitives::cone(5.0, 3.0, 1.0, T).unwrap();
     let r = mesh_general(&cone, &MeshParams { h: 2.0, max_elements: 2_000_000 }, &q(2), T);
     println!("cone frustum: {r:?}");
     assert!(matches!(r, Err(Refusal::SharpEdge { .. })));

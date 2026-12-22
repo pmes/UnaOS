@@ -1,0 +1,44 @@
+load-gate: load 1.99 avail 15531 MB disk 15G at 00:47:33
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugmesh/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 2.52s
+     Running tests/general.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugmesh/debug/build/volmesh_core/bcf1ff0e6df050ae/out/general-bcf1ff0e6df050ae)
+
+running 1 test
+test every_fixture_meshes_and_holds_its_closed_forms ... FAILED
+
+failures:
+
+---- every_fixture_meshes_and_holds_its_closed_forms stdout ----
+| fixture | nodes | T10 | dihedral min .. max | worst det J / 6V | flat area rel | curved area rel | volume rel | rounds (why) | quality ins / relocated / bad before -> after | ms |
+| (a) bar 10x10x100 | 4428 | 2697 | 10.19 .. 163.42 | 1.0000 | 6.8e-16 | 0.0e0 | 5.1e-15 | 1 [] | 24 / 1 / 30 -> 0 | 1961 |
+| (b) plate 40x30x10 minus r5 | 14790 | 10101 | 10.17 .. 163.63 | 0.0054 | 1.0e-6 | 5.9e-6 | 8.4e-7 | 2 ["tiling"] | 91 / 18 / 93 -> 10 | 3642 |
+| (b) Kirsch quarter t5 | 6392 | 3280 | 10.05 .. 164.13 | 0.6373 | 1.4e-7 | 4.0e-6 | 6.0e-8 | 3 ["protection vertex", "tiling"] | 42 / 1 / 37 -> 0 | 3754 |
+| (c) L bracket | 9639 | 6362 | 10.01 .. 165.32 | 1.0000 | 1.2e-15 | 0.0e0 | 1.4e-15 | 2 ["protection wall"] | 47 / 9 / 50 -> 13 | 2163 |
+| (d) boss r5 | 14615 | 10037 | 10.09 .. 166.91 | 0.7323 | 6.0e-6 | 6.3e-6 | 7.8e-7 | 1 [] | 76 / 9 / 92 -> 10 | 2508 |
+| (e) fillet r3 | 8680 | 5645 | 10.05 .. 163.97 | 0.8643 | 1.2e-7 | 6.5e-6 | 7.7e-8 | 1 [] | 46 / 8 / 41 -> 2 | 1549 |
+| (f) round pocket r5 | 15402 | 10623 | 10.01 .. 165.03 | 0.3519 | 3.1e-6 | 5.3e-6 | 4.4e-7 | 2 ["tiling"] | 134 / 47 / 155 -> 36 | 4019 |
+| (f) square pocket | 3018 | 1705 | 10.92 .. 160.69 | 1.0000 | 5.7e-16 | 0.0e0 | 5.0e-16 | 1 [] | 25 / 0 / 24 -> 0 | 884 |
+| (h) thin 20x10x1 at h5 | 2784 | 1379 | 10.23 .. 164.18 | 1.0000 | 2.8e-16 | 0.0e0 | 2.8e-16 | 2 ["protection vertex"] | 23 / 0 / 27 -> 4 | 734 |
+| (k) wedge edge 80 | 3465 | 2065 | 10.00 .. 163.32 | 1.0000 | 6.2e-16 | 0.0e0 | 7.3e-15 | 1 [] | 18 / 0 / 14 -> 0 | 718 |
+| (k) wedge edge 70 | 3258 | 1946 | 10.16 .. 160.74 | 1.0000 | 4.7e-16 | 0.0e0 | 6.0e-15 | 1 [] | 16 / 0 / 16 -> 0 | 702 |
+
+thread 'every_fixture_meshes_and_holds_its_closed_forms' (13487) panicked at unaos/libs/cad/volmesh_core/tests/general.rs:30:98:
+(k) wedge edge 60: SharpFaceCorner: face Id(21) has a 60.00 degree corner at vertex Id(1); the general mesher takes face corners of at least 60 degrees
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    every_fixture_meshes_and_holds_its_closed_forms
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 24.29s
+
+error: test failed, to rerun pass `-p volmesh_core --test general`

@@ -1,0 +1,10 @@
+SR1520 enclosure: valid Ok(()), 32 faces
+SR1520 enclosure h 2.3 q None grade 1.6: OK 47.3s | 69897 T10, rounds 8, dihedral 5.00..174.95, reconcile 11 | 1:protection(0.4s) 2:protection(1.6s) 3:protection(1.3s) 4:tiling(7.5s) 5:tiling(8.3s) 6:tiling(8.5s) 7:tiling(8.4s) 8:inverted(11.0s) | log protection vertexx20@1.489 protection wallx2@1.538 protection wallx2@1.560 tilingx20@0.711 tilingx16@0.701 tilingx6@0.714 tilingx10@1.108
+  stats: surface nodes 12023 interior points 2925 quality inserted 2236 relocated 760 bad 2040 -> 982 peeled 5 untangled 19 frozen 0
+  elements under 6 / 9 / 10 degrees: 12 / 35 / 43
+  5.001 deg at (78.086,3.676,23.646): (78.567,4.129,23.928)[interior] (78.750,3.750,22.500)[interior] (77.728,3.751,24.970)[cyl17] (77.299,3.073,23.187)[cyl17]
+  5.002 deg at (4.302,48.537,22.040): (3.877,48.959,22.562)[interior] (5.000,48.000,21.664)[cyl13+plane14] (5.000,48.000,22.757)[cyl13+plane14] (3.331,49.187,21.176)[interior]
+  5.003 deg at (2.186,1.936,20.480): (2.870,2.887,20.985)[cyl11] (1.462,2.655,20.370)[interior] (2.978,0.704,20.392)[interior] (1.433,1.497,20.174)[cyl9]
+  5.013 deg at (77.844,2.888,21.543): (77.505,2.543,21.600)[interior] (77.500,2.500,21.250)[interior] (78.247,3.382,21.445)[interior] (78.125,3.125,21.875)[interior]
+  5.014 deg at (4.376,1.702,7.248): (3.737,1.294,7.117)[interior] (3.769,2.264,6.914)[cyl11] (5.000,2.000,7.460)[cyl11+plane18] (5.000,1.250,7.500)[interior]
+  5.030 deg at (79.425,45.032,8.179): (78.950,46.699,9.102)[interior] (78.750,45.000,7.500)[interior] (80.000,45.000,8.594)[plane4+cyl5] (80.000,43.429,7.520)[plane4]

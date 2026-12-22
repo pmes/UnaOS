@@ -21,13 +21,17 @@
 //! J. Algorithms 18 (1995) 548-585, and Shewchuk, Comput. Geom. 22 (2002) 21-74: a size function bounded below by a
 //! positive size keeps the angle bound and termination); everything else is unchanged.
 //!
+//! VOLMESH-LIP (SR1565): a FROZEN refinement (`refine_held`, surface.rs at its reconciliation cap) never splits a
+//! subsegment: an encroached one stays, and a circumcentre blocked by or encroaching one is not inserted; each such
+//! subsegment is counted once (the boundary splits withheld). Unfrozen, every step above is the one it always was.
+//!
 //! The arena's capacity is grown by hand and never past its cap (2 x the budget's triangle share + 8 per boundary
 //! node + 64), so a refused mesh never allocated past its budget's share.
 
 use crate::profile::{Loops, Pieces};
 use crate::size::Field;
 use crate::{BoundaryEdge2, MIN_ANGLE_DEG, Refusal, Tri2};
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeSet, VecDeque};
 use alloc::vec;
 use alloc::vec::Vec;
 use geom_core::{Predicate, Tol, Vec2, incircle, orient2d};
@@ -89,6 +93,9 @@ struct Cdt<'a> {
     factor: u64,
     budget: u64,
     fresh: Vec<u32>,
+    /// VOLMESH-LIP (SR1565): no subsegment is split; `withheld` the ones a split was asked of.
+    frozen: bool,
+    withheld: BTreeSet<u32>,
 }
 
 /// The size Ruppert's quality test refines to (VUGVOLGRADED, SR1336): one `h` everywhere (the uniform mesh), or the
@@ -103,7 +110,13 @@ pub(crate) enum Size<'f> {
 
 /// Triangulate and refine. `budget` / `factor` is the number of inside triangles allowed (`factor` = 3 x layers for
 /// a sweep, 1 for a plain triangulation); past it the refinement refuses TooLarge with `inside x factor`.
-pub(crate) fn refine(loops: &Loops, pieces: &Pieces, h: Size<'_>, budget: u64, factor: u64, _tol: Tol) -> Result<Tri2, Refusal> {
+pub(crate) fn refine(loops: &Loops, pieces: &Pieces, h: Size<'_>, budget: u64, factor: u64, tol: Tol) -> Result<Tri2, Refusal> {
+    Ok(refine_held(loops, pieces, h, budget, factor, false, tol)?.0)
+}
+
+/// VOLMESH-LIP (SR1565): [`refine`], `frozen` withholding every subsegment split (module doc); with it the count of
+/// subsegments a split was withheld from. Unfrozen it is [`refine`] and the count 0.
+pub(crate) fn refine_held(loops: &Loops, pieces: &Pieces, h: Size<'_>, budget: u64, factor: u64, frozen: bool, _tol: Tol) -> Result<(Tri2, u32), Refusal> {
     let cap_inside = budget / factor.max(1);
     let p0 = pieces.nodes.len();
     let cap_tris = (cap_inside as usize).saturating_mul(2).saturating_add(8 * p0 + 64);
@@ -129,6 +142,8 @@ pub(crate) fn refine(loops: &Loops, pieces: &Pieces, h: Size<'_>, budget: u64, f
         factor: factor.max(1),
         budget,
         fresh: Vec::new(),
+        frozen,
+        withheld: BTreeSet::new(),
     };
     c.init(&pieces.nodes)?;
     c.conform(pieces)?;
@@ -137,7 +152,7 @@ pub(crate) fn refine(loops: &Loops, pieces: &Pieces, h: Size<'_>, budget: u64, f
         return Err(c.too_large());
     }
     c.ruppert(h)?;
-    Ok(c.output())
+    Ok((c.output(), c.withheld.len() as u32))
 }
 
 impl<'a> Cdt<'a> {
@@ -663,7 +678,11 @@ impl<'a> Cdt<'a> {
         loop {
             if let Some(s) = segq.pop_front() {
                 if self.subs[s as usize].live && self.encroached(s)? {
-                    self.split(s, &mut segq, &mut triq)?;
+                    if self.frozen {
+                        self.withheld.insert(s);
+                    } else {
+                        self.split(s, &mut segq, &mut triq)?;
+                    }
                 }
                 continue;
             }
@@ -677,6 +696,9 @@ impl<'a> Cdt<'a> {
                 return Err(Refusal::Undecidable);
             }
             match self.locate(c, t, true)? {
+                Loc::Blocked(s) if self.frozen => {
+                    self.withheld.insert(s);
+                }
                 Loc::Blocked(s) => {
                     self.split(s, &mut segq, &mut triq)?;
                     if self.alive[ti] {
@@ -702,6 +724,8 @@ impl<'a> Cdt<'a> {
                     if enc.is_empty() {
                         self.insert_with(c, &cav)?;
                         self.queue_fresh(&mut segq, &mut triq);
+                    } else if self.frozen {
+                        self.withheld.extend(enc);
                     } else {
                         for s in enc {
                             if self.subs[s as usize].live {

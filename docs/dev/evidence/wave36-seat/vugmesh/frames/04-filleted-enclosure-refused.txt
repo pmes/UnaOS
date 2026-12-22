@@ -1,0 +1,29 @@
+04-filleted-enclosure-refused: 960x600
+keys: x, r (vugthin/frames/04 re-made: elements=400000 refused before any round, its wall in the document's words)
+
+[panel] STUDY T1 OF BOX: ELEMENT SIZE H 4 MM, 2
+[panel] SEGMENTS PER QUARTER TURN OF A CURVE
+[panel] MATERIAL M1: AL-6061-T6 (E 68.9 GPA,
+[panel] POISSON 0.33, YIELD 276 MPA, ULTIMATE
+[panel] 310 MPA, RECALLED)
+[panel] SUPPORT BASE: FIXED ON [OPERAND 0
+[panel] [OPERAND 0 [EXTRUDE CAP_START 0 0]]]
+[panel] (PLANE, 3978 MM²)
+[panel] LOAD LID: FORCE [0 50 0] N ON [OPERAND
+[panel] 1 [SWEPT EXTRUDE ML0]] (PLANE, 210.0
+[panel] MM²)
+[panel] + SUPPORT
+[panel] + LOAD
+[panel] CANNOT RUN: STUDY T1 (LINE 90) DID NOT
+[panel] MESH: THINWALL: THE WALL BETWEEN
+[panel] [OPERAND 0 [OPERAND 1 [SWEPT EXTRUDE
+[panel] IA0]]] AND [BLEND FILLET [EDGE [OPERAND
+[panel] 0 [OPERAND 1 [EXTRUDE CAP_END 0 0]]]
+[panel] [OPERAND 0 [OPERAND 1 [SWEPT EXTRUDE
+[panel] IL1]]]]] IS 0.435 MM THICK AT (78.000,
+[panel] 5.000, 3.000); IT NEEDS ELEMENTS OF AT
+[panel] MOST 0.652 MM THERE, AND THE MESH THEN
+[panel] NEEDS ABOUT 1068279 ELEMENTS, PAST THE
+[panel] LIMIT OF 400000: RAISE THE LIMIT,
+[panel] THICKEN THE WALL, OR STUDY A SMALLER
+[panel] PART

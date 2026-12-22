@@ -1,0 +1,27 @@
+go-red sr1565-freeze-off: volmesh_core/src/surface.rs
+- frozen = reconcile > max_reconcile;
++ if reconcile > max_reconcile { let (e, t) = (0usize, 0.0); return Err(Refusal::NotConforming { rounds: round, at: b.edges[e].curve.point(t), check: "chain reconciliation", times: 1 }); }
+rc=101
+failures:
+
+---- a_frozen_mesh_under_the_band_is_refused stdout ----
+NotConforming: the mesh did not conform to the body within 1 rounds; it never settled near (0.000, 10.000, 0.000), where the chain reconciliation check failed in 1 of them
+
+thread 'a_frozen_mesh_under_the_band_is_refused' (2121) panicked at unaos/libs/cad/volmesh_core/tests/lip.rs:49:66:
+NotConforming { rounds: 1, at: Vec3 { x: 0.0, y: 10.0, z: 0.0 }, check: "chain reconciliation", times: 1 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- a_frozen_surface_conforms_and_says_what_it_withheld stdout ----
+
+thread 'a_frozen_surface_conforms_and_says_what_it_withheld' (2122) panicked at unaos/libs/cad/volmesh_core/tests/lip.rs:29:32:
+called `Result::unwrap()` on an `Err` value: NotConforming { rounds: 2, at: Vec3 { x: 0.0, y: 10.0, z: 0.0 }, check: "chain reconciliation", times: 1 }
+
+
+failures:
+    a_frozen_mesh_under_the_band_is_refused
+    a_frozen_surface_conforms_and_says_what_it_withheld
+
+test result: FAILED. 0 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.36s
+
+
+restored byte-identical: True sha256 ab594ca49bce315e5ab8277a99cd271b4ec00810ede91550e8833e5bc4727641

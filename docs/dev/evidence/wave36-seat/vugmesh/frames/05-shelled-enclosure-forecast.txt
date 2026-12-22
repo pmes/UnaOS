@@ -1,0 +1,22 @@
+05-shelled-enclosure-forecast: 960x600
+keys: x, r (vugshell/frames/05 re-made: the enclosure made by the shell, its wall in the document's words)
+
+[panel] STUDY T1 OF BOX: ELEMENT SIZE H 2.3 MM,
+[panel] CURVES AT THE MESHER'S OWN COUNT
+[panel] MATERIAL M1: AL-6061-T6 (E 68.9 GPA,
+[panel] POISSON 0.33, YIELD 276 MPA, ULTIMATE
+[panel] 310 MPA, RECALLED)
+[panel] SUPPORT BASE: FIXED ON [EXTRUDE
+[panel] CAP_START 0 0] (PLANE, 3978 MM²)
+[panel] LOAD LID: FORCE [0 50 0] N ON [OPERAND
+[panel] 1 [SWEPT EXTRUDE ML0]] (PLANE, 210.0
+[panel] MM²)
+[panel] + SUPPORT
+[panel] + LOAD
+[panel] SOLVING: MESHING: ABOUT 72839 TO 291358
+[panel] ELEMENTS, ABOUT 570 TO 2277 MB,
+[panel] MINUTES; THE THINNEST WALL 0.949 MM
+[panel] BETWEEN [OPERAND 0 [INNER [SWEPT
+[panel] EXTRUDE OA0]]] AND [OPERAND 1 [SWEPT
+[panel] EXTRUDE MA0]] AT (77.503, 3.347,
+[panel] 30.935) (ESC STOPS)

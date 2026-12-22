@@ -33,13 +33,23 @@ pub(super) fn t10_score(x: &[Vec3; 10]) -> f64 {
     m / v6
 }
 
+/// VOLMESH-PLATE-Q2 (LEDGER SR1567): the least scaled Jacobian (`t10_score`) a lift may leave round its vertex. CHOSEN, not
+/// derived: with no floor a lift reached 9 degrees by folding an element of the L 80 mm fillet to 0.0137, and that mesh's
+/// peak stress went from 47.27 to 68.50 MPa; two rules were tried, 0.1 (every lift that mattered kept, that peak 47.26)
+/// and no loss at all (the plate's, the pocket's and the bar's lifts refused).
+const LIFT_MIN_JACOBIAN: f64 = 0.1;
+
 /// UNTANGLING (the curved half of the sliver step): an inside element whose T10, with its mid nodes ON the curved
 /// surface, is inverted at a corner or a quadrature point (a thin element whose edge or face lies on a concave wall,
 /// pushed through by the sagitta) has each of its INTERIOR vertices (whose edges are straight) moved by `relocate`'s
 /// search (26 directions x 4 steps) to raise the least scaled Jacobian (`t10_score`) over the vertex's star, keeping
 /// every star element positive by exact orient3d and its smallest dihedral at or over MIN_GENERAL_DIHEDRAL_DEG; 8
 /// sweeps at most. An element it cannot untangle (no interior vertex, or no move helps) is left to the round's
-/// restart. Returns the moves made.
+/// restart. VOLMESH-PLATE-Q2 (LEDGER SR1567): then each vertex it moved whose star is valid but holds an element under
+/// `BAND_DIHEDRAL_DEG` (9) is searched once more from where it first stood, every star element kept at or over the band; a
+/// place found replaces the one under the band, else that one stays; so does it where the place leaves an element's least
+/// scaled Jacobian under [`LIFT_MIN_JACOBIAN`] that was not already as low. No element that restarts a round is in such a
+/// star, so no round changes. Returns the moves made.
 pub(super) fn untangle(body: &Brep, s: &SurfMesh, d: &mut Del, ins: &[u32], sedge: &BTreeMap<(u32, u32), u32>, first_free: u32) -> Result<u32, Refusal> {
     let mut star: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     for &t in ins {
@@ -50,10 +60,10 @@ pub(super) fn untangle(body: &Brep, s: &SurfMesh, d: &mut Del, ins: &[u32], sedg
         }
     }
     let score = |d: &Del, ts: &[u32]| -> f64 { ts.iter().map(|&t| t10_score(&t10_of(body, s, d, sedge, t))).fold(f64::INFINITY, f64::min) };
-    let admissible = |d: &Del, ts: &[u32]| -> Result<bool, Refusal> {
+    let admissible = |d: &Del, ts: &[u32], least: f64| -> Result<bool, Refusal> {
         for &t in ts {
             let p = d.tv[t as usize].map(|v| d.pts[v as usize]);
-            if crate::del3::vol(p[0], p[1], p[2], p[3])? != 1 || quality(p).1 < MIN_GENERAL_DIHEDRAL_DEG {
+            if crate::del3::vol(p[0], p[1], p[2], p[3])? != 1 || quality(p).1 < least {
                 return Ok(false);
             }
         }
@@ -70,6 +80,35 @@ pub(super) fn untangle(body: &Brep, s: &SurfMesh, d: &mut Del, ins: &[u32], sedg
             }
         }
     }
+    // The best place for `v` (score, position) from `x0`, every star element at or over `least` degrees.
+    let search = |d: &mut Del, ts: &[u32], v: u32, x0: Vec3, least: f64| -> Result<(f64, Vec3), Refusal> {
+        d.pts[v as usize] = x0;
+        let mut len = 0.0;
+        let mut cnt = 0.0;
+        for &u in ts {
+            for &w in &d.tv[u as usize] {
+                if w != v {
+                    len += (d.pts[w as usize] - x0).mag();
+                    cnt += 1.0;
+                }
+            }
+        }
+        let len = len / cnt;
+        let mut best = (score(d, ts), x0);
+        for step in [0.25, 0.0625, 0.015625, 0.00390625] {
+            for &dir in &dirs {
+                let x = best.1 + dir * (step * len);
+                d.pts[v as usize] = x;
+                let q = score(d, ts);
+                if q > best.0 && admissible(d, ts, least)? {
+                    best = (q, x);
+                }
+            }
+            d.pts[v as usize] = best.1;
+        }
+        Ok(best)
+    };
+    let mut first: BTreeMap<u32, Vec3> = BTreeMap::new();
     let mut moves = 0u32;
     for _sweep in 0..8 {
         let bad: Vec<u32> = ins.iter().copied().filter(|&t| t10_score(&t10_of(body, s, d, sedge, t)) <= 0.0).collect();
@@ -81,30 +120,10 @@ pub(super) fn untangle(body: &Brep, s: &SurfMesh, d: &mut Del, ins: &[u32], sedg
             for v in d.tv[t as usize] {
                 let Some(ts) = star.get(&v) else { continue };
                 let x0 = d.pts[v as usize];
-                let mut len = 0.0;
-                let mut cnt = 0.0;
-                for &u in ts {
-                    for &w in &d.tv[u as usize] {
-                        if w != v {
-                            len += (d.pts[w as usize] - x0).mag();
-                            cnt += 1.0;
-                        }
-                    }
-                }
-                let len = len / cnt;
-                let mut best = (score(d, ts), x0);
-                for step in [0.25, 0.0625, 0.015625, 0.00390625] {
-                    for &dir in &dirs {
-                        let x = best.1 + dir * (step * len);
-                        d.pts[v as usize] = x;
-                        let q = score(d, ts);
-                        if q > best.0 && admissible(d, ts)? {
-                            best = (q, x);
-                        }
-                    }
-                    d.pts[v as usize] = best.1;
-                }
+                let best = search(d, ts, v, x0, MIN_GENERAL_DIHEDRAL_DEG)?;
+                d.pts[v as usize] = best.1;
                 if best.1 != x0 {
+                    first.entry(v).or_insert(x0);
                     moves += 1;
                     changed = true;
                 }
@@ -112,6 +131,19 @@ pub(super) fn untangle(body: &Brep, s: &SurfMesh, d: &mut Del, ins: &[u32], sedg
         }
         if !changed {
             break;
+        }
+    }
+    for (v, x0) in first {
+        let ts = &star[&v];
+        let at = d.pts[v as usize];
+        let was = score(d, ts);
+        if !(was > 0.0) || admissible(d, ts, crate::BAND_DIHEDRAL_DEG)? {
+            continue;
+        }
+        let best = search(d, ts, v, x0, crate::BAND_DIHEDRAL_DEG)?;
+        d.pts[v as usize] = best.1;
+        if !(best.0 >= was.min(LIFT_MIN_JACOBIAN) && admissible(d, ts, crate::BAND_DIHEDRAL_DEG)?) {
+            d.pts[v as usize] = at;
         }
     }
     Ok(moves)

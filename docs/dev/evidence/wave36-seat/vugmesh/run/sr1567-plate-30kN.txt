@@ -1,0 +1,4 @@
+plate q2: 2894 T10, least dihedral 5.07, energy 349.266003 N mm, end ux 2.322221e-2 mm, peak nodal von Mises 324.935 MPa
+plate q8: 33648 T10, least dihedral 10.03, energy 349.948785 N mm, end ux 2.320320e-2 mm, peak nodal von Mises 343.806 MPa
+plate q2: 2894 T10, least dihedral 9.08, energy 349.272621 N mm, end ux 2.322265e-2 mm, peak nodal von Mises 324.944 MPa
+plate q8: 33648 T10, least dihedral 10.03, energy 349.948785 N mm, end ux 2.320320e-2 mm, peak nodal von Mises 343.806 MPa

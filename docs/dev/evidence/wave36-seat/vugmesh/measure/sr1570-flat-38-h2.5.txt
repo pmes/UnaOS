@@ -1,0 +1,5 @@
+part-way flat 38: valid Ok(()), 8 faces
+part-way flat 38 h 2.5 q None grade 1.6: OK 0.7s | 14587 T10, rounds 2, dihedral 10.03..163.50, reconcile 6 | 1:tiling(0.2s) 2:inverted(0.4s) | log tilingx2@1.269
+  stats: surface nodes 1386 interior points 1635 quality inserted 79 relocated 3 bad 74 -> 5 peeled 0 untangled 0
+  elements under 6 / 9 / 10 degrees: 0 / 0 / 0
+  10.030 deg at (26.536,17.369,13.254): (27.504,17.269,13.496)[plane7] (26.875,18.137,12.384)[plane7] (25.674,17.186,13.148)[interior] (26.092,16.884,13.988)[plane7]

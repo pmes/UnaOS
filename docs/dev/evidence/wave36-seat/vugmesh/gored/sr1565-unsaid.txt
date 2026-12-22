@@ -1,0 +1,23 @@
+go-red sr1565-unsaid: doc_core/src/study.rs
+- && g.stats.frozen > 0
++ && g.stats.frozen > 1000
+rc=101
+failures:
+
+---- a_frozen_mesh_is_said stdout ----
+meshed / meshed
+
+thread 'a_frozen_mesh_is_said' (2363) panicked at unaos/libs/cad/doc_core/tests/study_thin.rs:160:5:
+assertion `left == right` failed
+  left: "meshed"
+ right: "meshed; 10 boundary splits withheld to settle the surface"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_frozen_mesh_is_said
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 4.65s
+
+
+restored byte-identical: True sha256 f9c4222f269f48105d61b489514963f3c3e2a48fa0109d3a53d8641adc11e856

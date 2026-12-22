@@ -1,0 +1,30 @@
+load-gate: load 0.62 avail 15631 MB disk 16G at 23:28:48
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling doc_core v0.1.0 (/home/user/exec/vugmesh/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 4.05s
+     Running tests/study_thin.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugmesh/debug/build/doc_core/dadeefb813565268/out/study_thin-dadeefb813565268)
+
+running 1 test
+meshing: about 63649 to 254596 elements, about 498 to 1990 MB, minutes; the thinnest wall 0.993 mm between [operand 1 [swept extrude 58]] and [operand 1 [swept extrude 78]] at (77.804, 4.249, 32.517)
+
+thread 'the_enclosure_names_its_thinnest_wall_in_its_own_words' (2652) panicked at unaos/libs/cad/doc_core/tests/study_thin.rs:116:9:
+a face named by an entity number: [operand 1 [swept extrude 58]]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test the_enclosure_names_its_thinnest_wall_in_its_own_words ... FAILED
+
+failures:
+
+failures:
+    the_enclosure_names_its_thinnest_wall_in_its_own_words
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 6.00s
+
+error: test failed, to rerun pass `-p doc_core --test study_thin`
