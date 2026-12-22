@@ -3414,8 +3414,10 @@ static KB_KEY: crate::drivers::masklock::MaskedMutex<Option<::unafs::VolumeKey>>
 /// KEYBOOT: `mount_on`'s open — with the open root's key for THE unlocked root's handle, `UnaFS::mount` otherwise.
 fn keyboot_mount(handle: block::BlockHandle, adapter: BlockAdapter<SdSectorDevice>) -> Result<KernelUnaFS, FileSystemError> {
     if *KB_HANDLE.lock() == Some(handle) {
-        if let Some(k) = KB_KEY.lock().as_ref() {
-            return UnaFS::mount_with_key(adapter, k);
+        // AHCIREGLOCK (SR10337): copied out first: a mount reads and can write the disk, and this lock masks interrupts.
+        let key = KB_KEY.lock().clone();
+        if let Some(k) = key {
+            return UnaFS::mount_with_key(adapter, &k);
         }
     }
     UnaFS::mount(adapter)

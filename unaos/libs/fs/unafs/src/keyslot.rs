@@ -163,7 +163,8 @@ pub enum Unlock<'a> {
 
 /// The unwrapped data key. Wiped on drop; its one consumer is [`crate::storage::VolumeCipher::new`] (a
 /// `cipher = 1` volume's block path).
-pub struct VolumeKey([u8; KEY_LEN]);
+#[derive(Clone)]
+pub struct VolumeKey([u8; KEY_LEN]); // a copy is wiped on its own drop
 
 impl VolumeKey {
     /// The key bytes (the block path's HKDF; `tests volkey`'s never-on-disk scan).
