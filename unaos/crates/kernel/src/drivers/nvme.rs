@@ -269,8 +269,16 @@ fn submit(c: &mut Ctrl, admin: bool, cmd: &mut [u32; 16]) -> Result<u32, ()> {
     Ok(dw0)
 }
 
+/// UNWINDPOISON (SR10338): why a command gave nothing. `Busy` = the controller's lock was not free inside the bound and
+/// NO command was issued (the disk is well, ask again); `Io` = the disk's own failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NvmeErr {
+    Busy,
+    Io,
+}
+
 /// The ONE way [`CTRL`] is held: interrupts masked, a bounded try, never an unbounded spin.
-fn with_ctrl<R>(lba: u64, f: impl FnOnce(&mut Ctrl) -> Result<R, ()>) -> Result<R, ()> {
+fn with_ctrl<R>(lba: u64, f: impl FnOnce(&mut Ctrl) -> Result<R, ()>) -> Result<R, NvmeErr> {
     // NVMEIRQWAIT (Z49): the caller's own mask, read before the hold masks (an unmasked caller's holds may sleep).
     // NVMEPREEMPTOFF (Z52): a holder asleep in `cq_wait` holds the preempt-off count, so no contender ever runs on its
     // CPU while it holds `CTRL`: the yield and the at-once refusal are retired; the busy line's bounded path stays.
@@ -286,14 +294,14 @@ fn with_ctrl<R>(lba: u64, f: impl FnOnce(&mut Ctrl) -> Result<R, ()>) -> Result<
             if n <= 4 {
                 serial_println!("[nvme] busy refused lba={} waited_ms={} bound_ms={} n={}", lba, spun / cycles_ms(1).max(1), T_HOLD_MS, n);
             }
-            Err(())
+            Err(NvmeErr::Busy)
         },
         |mut guard| match &mut *guard {
             Some(c) => {
                 c.sleep_ok = open;
-                f(c)
+                f(c).map_err(|()| NvmeErr::Io)
             }
-            None => Err(()),
+            None => Err(NvmeErr::Io),
         },
     )
 }
@@ -335,7 +343,7 @@ fn io_cmd(c: &mut Ctrl, opc: u32, lba: u64, bytes: usize) -> Result<(), ()> {
 }
 
 /// Move `len` bytes (whole blocks) at `lba`, chunked by `max_xfer`, through the bounce.
-fn transfer(lba: u64, ptr: *mut u8, len: usize, write: bool) -> Result<(), ()> {
+fn transfer(lba: u64, ptr: *mut u8, len: usize, write: bool) -> Result<(), NvmeErr> {
     with_ctrl(lba, |c| {
         let bs = 1usize << c.lba_shift;
         if len == 0 || len % bs != 0 {
@@ -365,13 +373,13 @@ fn transfer(lba: u64, ptr: *mut u8, len: usize, write: bool) -> Result<(), ()> {
 }
 
 /// Read whole blocks at `lba` into `buf`. What `block::read_blocks_nvme` calls.
-pub(crate) fn read_at(lba: u64, buf: &mut [u8]) -> Result<(), ()> {
+pub(crate) fn read_at(lba: u64, buf: &mut [u8]) -> Result<(), NvmeErr> {
     transfer(lba, buf.as_mut_ptr(), buf.len(), false)
 }
 
 /// Write whole blocks at `lba` from `buf`. TWO callers: `block::write_blocks_nvme` (grant-checked, NVMEBOOT
 /// Z9) and [`selftest`]'s scratch leg. Never call it from anywhere else.
-pub(crate) fn write_at(lba: u64, buf: &[u8]) -> Result<(), ()> {
+pub(crate) fn write_at(lba: u64, buf: &[u8]) -> Result<(), NvmeErr> {
     transfer(lba, buf.as_ptr() as *mut u8, buf.len(), true)
 }
 
@@ -685,7 +693,7 @@ fn scratch_rw(lba: u64, bs: usize) -> &'static str {
     }
     let expect = match with_ctrl(lba, |c| Ok(len.div_ceil((c.max_xfer / bs).max(1) * bs) as u32)) {
         Ok(n) => n,
-        Err(()) => return "bad:busy",
+        Err(_) => return "bad:busy",
     };
     let w0 = IO_WRITE_CMDS.load(Ordering::Relaxed);
     if write_at(lba, &pat).is_err() {
@@ -717,7 +725,7 @@ fn scratch_rw(lba: u64, bs: usize) -> &'static str {
 
 /// NVM Flush (opcode 0x00) on namespace 1, through the one hold — what `block::flush_nvme` forwards, the
 /// K8a pre-flip barrier of a UnaFS root on the NVMe.
-pub(crate) fn flush() -> Result<(), ()> {
+pub(crate) fn flush() -> Result<(), NvmeErr> {
     with_ctrl(0, |c| {
         let mut cmd = [0u32; 16];
         cmd[0] = 0x00; // NVM Flush

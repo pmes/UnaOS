@@ -3900,7 +3900,7 @@ pub fn read_blocks_nvme(lba: u64, buf: &mut [u8]) -> Result<usize, BlockError> {
     let dev = nvme_info().ok_or(BlockError::NotReady)?;
     let count = span_blocks(&dev, lba, buf.len())?;
     let bs = dev.block_size as usize;
-    crate::drivers::nvme::read_at(lba, &mut buf[..count * bs]).map_err(|_| BlockError::Io)?;
+    crate::drivers::nvme::read_at(lba, &mut buf[..count * bs]).map_err(nvme_err)?;
     Ok(buf.len())
 }
 
@@ -4075,9 +4075,9 @@ pub fn write_blocks_nvme(lba: u64, buf: &[u8]) -> Result<(), BlockError> {
         }
     }
     let bs = dev.block_size as usize;
-    crate::drivers::nvme::write_at(lba, buf).map_err(|_| BlockError::Io)?;
+    crate::drivers::nvme::write_at(lba, buf).map_err(nvme_err)?;
     let mut rb = alloc::vec![0u8; count * bs];
-    crate::drivers::nvme::read_at(lba, &mut rb).map_err(|_| BlockError::Io)?;
+    started_step(true, || crate::drivers::nvme::read_at(lba, &mut rb).map_err(nvme_err))?; // the write is done: never `Busy` from here
     if let Some(i) = (0..count).find(|&i| rb[i * bs..(i + 1) * bs] != buf[i * bs..(i + 1) * bs]) {
         serial_println!(":: [nvme] write readback MISMATCH lba={} — the medium does not hold what was written ::", lba + i as u64);
         return Err(BlockError::Io);
@@ -4104,7 +4104,7 @@ pub fn nvme_run_census() -> (u32, u32) {
 /// completes it as a no-op, NVMe 1.4).
 #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
 pub fn flush_nvme() -> Result<(), BlockError> {
-    crate::drivers::nvme::flush().map_err(|_| BlockError::Io)
+    crate::drivers::nvme::flush().map_err(nvme_err)
 }
 
 /// NVMEBOOT: the NVMe root's standing write refusal, as [`handle_write_veto`] reports it (the root-granted
@@ -6040,4 +6040,13 @@ fn started_step<R>(started: bool, mut step: impl FnMut() -> Result<R, BlockError
 #[allow(dead_code)]
 pub fn landed(step: impl FnMut() -> Result<(), BlockError>) -> Result<(), BlockError> {
     started_step(true, step)
+}
+
+/// UNWINDPOISON (SR10338): the NVMe driver's word in the block layer's, as [`ahci_err`] is SATA's.
+#[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+fn nvme_err(e: crate::drivers::nvme::NvmeErr) -> BlockError {
+    match e {
+        crate::drivers::nvme::NvmeErr::Busy => BlockError::Busy,
+        crate::drivers::nvme::NvmeErr::Io => BlockError::Io,
+    }
 }
