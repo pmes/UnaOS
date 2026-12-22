@@ -8,8 +8,8 @@
 //!    is the standard convex box corner: all three of its edges listed (two refuse `CornerNotBlended { vertex,
 //!    reason: "partial" }`: the two cylinders would meet along an ellipse on trimmed cylinders), degree 3 ("degree"),
 //!    its three faces planes with mutually perpendicular normals within Tol.ang ("oblique"), each face's outward
-//!    normal against the listed edge it does not hold ("concave": the seven-octant corner is
-//!    VUG-BREP-3-CORNER-CONCAVE), and for a chamfer d1 == d2 within Tol.lin ("unequal-radii"; the fillet takes one r).
+//!    normal against the listed edge it does not hold, or, in a pocket's corner, each along it (SR1601: the same patch
+//!    about the same centre, facing the void; "concave" names a corner whose three edges are mixed), and for a chamfer d1 == d2 within Tol.lin ("unequal-radii"; the fillet takes one r).
 //!    Such a corner V with edge directions d0, d1, d2 (from V, list order) and setback s (r, or d) trims every edge
 //!    back by s and every face to its trim vertex V + s (d_a + d_b); the fillet's patch is the sphere octant centred
 //!    at c = V + r (d0 + d1 + d2) in the frame z = -d2, x = -d0 (or -d1, so y is minus the other), u and v in
@@ -87,6 +87,7 @@ pub fn fillet(b: &Brep, edges: &[Id], r: f64, tol: Tol) -> Result<Brep, Refusal>
     if !(r > 0.0) || !r.is_finite() {
         return Err(Refusal::BadParam("fillet radius"));
     }
+    cut_guard(b, edges)?;
     edit(b, edges, Kind::Fillet { r }, tol)
 }
 
@@ -97,7 +98,25 @@ pub fn chamfer(b: &Brep, edges: &[Id], d1: f64, d2: f64, tol: Tol) -> Result<Bre
     if !(d1 > 0.0) || !d1.is_finite() || !(d2 > 0.0) || !d2.is_finite() {
         return Err(Refusal::BadParam("chamfer distance"));
     }
+    cut_guard(b, edges)?;
     edit(b, edges, Kind::Chamfer { d1, d2 }, tol)
+}
+
+/// CUT-CURVED (SR1559): the refusal of a fillet or chamfer along a cut cylinder face (a keyway's, a slot's or a part-way
+/// flat's edge on the shaft): the blend roads take a cylinder face only as its whole uv rectangle.
+pub const FILLET_CUT: &str = "fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot";
+
+/// A listed edge one of whose faces is a cut cylinder face refuses [`FILLET_CUT`].
+fn cut_guard(b: &Brep, edges: &[Id]) -> Result<(), Refusal> {
+    for &id in edges {
+        let Some(ei) = b.edges.iter().position(|e| e.id == id) else { continue };
+        for c in b.coedges.iter().filter(|c| c.edge as usize == ei) {
+            if crate::trim::is_cut(b, b.loops[c.loop_ as usize].face) {
+                return Err(Refusal::Unsupported(FILLET_CUT));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]

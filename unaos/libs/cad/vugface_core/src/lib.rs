@@ -41,6 +41,8 @@ pub mod extrude;
 pub mod fillet;
 // SHELL (SR1553): the shell tool.
 pub mod shell;
+// VUG-HOLE-FEATURE (SR1560): the hole tool.
+pub mod hole;
 pub mod help;
 pub mod journal;
 pub mod keys; // VUGFACE-KEYNAMES (SR1467): the key names and bits are keyname_core's

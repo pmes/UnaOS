@@ -7,8 +7,8 @@
 //!
 //! A planar face integrates by Green's theorem in its own (s, t) frame: ∬ g ds dt = ∮ (∫_0^s g(σ, t) dσ) dt. The
 //! inner integral is 4-point Gauss-Legendre, exact because g is a polynomial of degree <= 3. The boundary integral
-//! is 16-point GL: exact on lines, and on pieces of at most π/4 for arcs and ellipses. A curved face is a uv-rectangle,
-//! integrated by tensor 16-point GL with n dA = ±(S_u × S_v) du dv: angles on pieces of at most π/4, linear directions
+//! is 16-point GL: exact on lines, and on pieces of at most π/4 for arcs and ellipses. A curved face is a uv-rectangle (a cut cylinder face its
+//! rectangles, CUT-CURVED SR1559), integrated by tensor 16-point GL with n dA = ±(S_u × S_v) du dv: angles on pieces of at most π/4, linear directions
 //! (a cylinder's or cone's v) exact. A curved face without a uv box is refused, never approximated.
 
 use crate::Refusal;
@@ -17,6 +17,8 @@ use geom_core::{Tol, Vec3};
 use crate::quad::{nodes4, nodes16, pieces};
 use crate::surface::Surface;
 use crate::topo::Brep;
+use crate::trim::Region;
+use alloc::vec::Vec;
 use core::f64::consts::FRAC_PI_4;
 
 /// Volume, surface area, centroid and the inertia tensor about the centroid, for unit density.
@@ -92,6 +94,7 @@ fn planar_loop(b: &Brep, face: u32, lp: u32, c: Vec3, m: &mut Moments) -> Result
             Curve::Line { .. } => f64::INFINITY,
             Curve::Circle { .. } | Curve::Ellipse { .. } => FRAC_PI_4,
             Curve::Nurbs(_) => return Err(Refusal::Unsupported("NURBS edge on a planar face")),
+            Curve::CylCyl(_) => return Err(Refusal::Unsupported("a cylinder / cylinder section on a planar face")),
         };
         for (p0, p1) in pieces(ta, tb, max) {
             for (t, w) in nodes16(p0, p1) {
@@ -111,13 +114,61 @@ fn planar_loop(b: &Brep, face: u32, lp: u32, c: Vec3, m: &mut Moments) -> Result
 /// A curved uv-rectangle face by tensor Gauss-Legendre.
 fn curved(b: &Brep, face: u32, c: Vec3, m: &mut Moments) -> Result<(), Refusal> {
     let f = &b.faces[face as usize];
-    let uv = f.uv.ok_or(Refusal::Unsupported("trimmed curved face"))?;
+    // CUT-CURVED (SR1559): a cut cylinder face is its region's cells, each integrated as a box is; a face that is its
+    // box is that one box (trim.rs), so every face built before integrates exactly as it did.
+    let cells = match crate::trim::uv_region(b, face)? {
+        Region::Box(uv) => alloc::vec![uv],
+        Region::Cells(cells) => cells,
+        Region::Traced(loops) => return traced(b, face, &loops, c, m),
+    };
     let sgn = if f.reversed { -1.0 } else { 1.0 };
     let s = &f.surface;
     let vmax = match s {
         Surface::Cylinder { .. } | Surface::Cone { .. } => f64::INFINITY,
         _ => FRAC_PI_4,
     };
+    for uv in cells {
+        cell(s, uv, sgn, vmax, c, m);
+    }
+    Ok(())
+}
+
+/// CUT-CROSS (SR1562): a cylinder face with cross-section edges by Green's theorem in its own (u, v): with the region on the
+/// loops' left, the double integral of g is minus the loop integral of (the integral of g over v up to the curve) du. The
+/// inner integral is 4-point Gauss (g has degree <= 3 in v: exact); a line has du = 0; an arc is taken on pieces of at most
+/// pi/4 and a cross section on `CylCyl::piece`. A reversed face's loops run the other way round.
+fn traced(b: &Brep, face: u32, loops: &[Vec<crate::trim::Piece>], c: Vec3, m: &mut Moments) -> Result<(), Refusal> {
+    let f = &b.faces[face as usize];
+    let Surface::Cylinder { f: fr, r } = f.surface else { return Err(Refusal::Unsupported("trimmed curved face")) };
+    let sgn = if f.reversed { -1.0 } else { 1.0 };
+    // The inner integral starts at the loops' first point, so the figure does not depend on how the uv box was written.
+    let from = loops.iter().flatten().next().map_or(0.0, |p| p.va);
+    let mut upto = |e: Vec3, v: f64, w: f64| {
+        for (vi, wi) in nodes4(from, v) {
+            m.add(fr.o + e * r + fr.z * vi - c, e * sgn, -sgn * w * wi * r);
+        }
+    };
+    for p in loops.iter().flatten() {
+        if let Some(w) = p.bow {
+            let on = w.c.on(&fr);
+            for (t0, t1) in pieces(w.ta, w.tb, w.c.piece()) {
+                for (t, wt) in nodes16(t0, t1) {
+                    upto(on.out(t), on.v(t), wt * on.speed(t).0);
+                }
+            }
+        } else if p.ua != p.ub {
+            for (u0, u1) in pieces(p.ua, p.ub, FRAC_PI_4) {
+                for (u, wu) in nodes16(u0, u1) {
+                    upto(fr.x * libm::cos(u) + fr.y * libm::sin(u), p.va, wu);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One uv rectangle of a curved face by tensor Gauss-Legendre.
+fn cell(s: &Surface, uv: crate::topo::UvBox, sgn: f64, vmax: f64, c: Vec3, m: &mut Moments) {
     for (u0, u1) in pieces(uv.u0, uv.u1, FRAC_PI_4) {
         for (u, wu) in nodes16(u0, u1) {
             for (v0, v1) in pieces(uv.v0, uv.v1, vmax) {
@@ -132,7 +183,6 @@ fn curved(b: &Brep, face: u32, c: Vec3, m: &mut Moments) -> Result<(), Refusal> 
             }
         }
     }
-    Ok(())
 }
 
 pub(crate) fn face_moments(b: &Brep, face: u32, c: Vec3, m: &mut Moments) -> Result<(), Refusal> {

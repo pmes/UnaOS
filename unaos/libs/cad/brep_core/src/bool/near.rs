@@ -1,0 +1,128 @@
+//! CHARTER: Vug (CODEX §2, 3D) — shared-core: brep_core boolean, whether a curve stays clear of a face it has no closed form
+//! against (CUT-CROSS, LEDGER SR1562): a cross section's edge against a later body, a circle against a crossing cylinder,
+//! an ellipse nobody asked for; and whether a whole curved face does (KEYWAY-END-CORNERS, LEDGER SR1601): the round corner of
+//! a cutter deep in the cut, whose sphere or torus has no closed form against the shaft it never comes near.
+//!
+//! THE BOUND. The distance to a surface changes by at most the distance moved, so over an interval of half-width q (in the
+//! parameter) about t the curve keeps |distance(P(t))| - L q from the surface, L a closed-form bound on |dP/dt|. An interval
+//! is CLEAR when that is more than Tol.lin, or when P(t) is farther than L q + Tol.lin outside the face's box; otherwise it
+//! is halved. Every interval clear: the edge does not meet the face, and that is a proof, not a sample. An interval still
+//! not clear at L q <= Tol.lin, or [`BUDGET`] evaluations spent: it cannot be told from a meeting, and the caller refuses.
+
+use super::*;
+
+/// Evaluations of one edge against one face: enough to tell a gap of ten times Tol.lin on any curve measured (tests/cross.rs).
+const BUDGET: usize = 1 << 16;
+
+/// The refusal's sentence.
+pub const CROSS_NEAR: &str = "an edge where two round faces cross runs into, or within the tolerance of, a face of the other \
+                              body; that cut is not built yet: move it clear of the edge, or make that cut first";
+
+/// A bound on |dP/dt|; `None` for a NURBS curve.
+fn speed(c: &Curve) -> Option<f64> {
+    match c {
+        Curve::Line { .. } => Some(1.0),
+        Curve::Circle { r, .. } => Some(*r),
+        Curve::Ellipse { a, b, .. } => Some(a.max(*b)),
+        Curve::CylCyl(c) => Some(c.speed()),
+        Curve::Nurbs(_) => None,
+    }
+}
+
+fn outside(bx: &Bx, p: Vec3) -> f64 {
+    let g = |lo: f64, hi: f64, x: f64| (lo - x).max(x - hi).max(0.0);
+    let d = Vec3::new(g(bx.0.x, bx.1.x, p.x), g(bx.0.y, bx.1.y, p.y), g(bx.0.z, bx.1.z, p.z));
+    d.mag()
+}
+
+/// Whether a whole section curve provably misses one of the two faces' boxes at every point (they are not both reached).
+pub(super) fn misses(c: &Curve, a: &Bx, b: &Bx, tol: Tol) -> bool {
+    let Some(l) = speed(c) else { return false };
+    let mut todo = vec![(0.0, TAU)];
+    for _ in 0..BUDGET {
+        let Some((x, y)) = todo.pop() else { return true };
+        let (m, reach) = ((x + y) * 0.5, l * (y - x) * 0.5);
+        let p = c.point(m);
+        if outside(a, p) > reach + tol.lin || outside(b, p) > reach + tol.lin {
+            continue;
+        }
+        if reach <= tol.lin || (outside(a, p) == 0.0 && outside(b, p) == 0.0) {
+            return false;
+        }
+        todo.push((x, m));
+        todo.push((m, y));
+    }
+    todo.is_empty()
+}
+
+/// Pieces of one face tried against one surface.
+const PIECES: usize = 1 << 14;
+
+/// How far, at most, a point of `s` lies from the middle of its (u, v) piece `c`: go along v at the middle's u, then round
+/// the axis at the end's v. With hu, hv the half-widths, the first leg is hv times the speed along v, the second at most hu
+/// times the largest distance from the axis on the piece:
+/// - cylinder: v is a length (speed 1), the distance from the axis r;
+/// - cone: dS/dv = k e(u) + z, speed sqrt(1 + k^2); the distance |r0 + k v|, linear in v, so largest at an end;
+/// - sphere: v the latitude, speed r; the distance r cos v <= r;
+/// - torus: v the angle about the tube, speed `minor`; the distance major + minor cos v <= major + minor.
+/// A plane has no (u, v) box: None.
+fn reach_of(s: &Surface, c: &UvBox) -> Option<f64> {
+    let (hu, hv) = ((c.u1 - c.u0) * 0.5, (c.v1 - c.v0) * 0.5);
+    Some(match *s {
+        Surface::Plane { .. } => return None,
+        Surface::Cylinder { r, .. } => hv + hu * r,
+        Surface::Cone { r0, k, .. } => hv * libm::sqrt(1.0 + k * k) + hu * libm::fabs(r0 + k * c.v0).max(libm::fabs(r0 + k * c.v1)),
+        Surface::Sphere { r, .. } => (hv + hu) * r,
+        Surface::Torus { major, minor, .. } => hv * minor + hu * (major + minor),
+    })
+}
+
+/// SR1601: whether curved face `f` provably stays off the part of surface `s` inside `within`. Its (u, v) box, which bounds
+/// it, is halved across its longer side until each piece's middle is farther from `s`, or from the box, than [`reach_of`] the
+/// piece plus Tol.lin. One-sided: `true` is a proof, `false` only "not shown" (a piece still undecided at a reach of
+/// Tol.lin, or [`PIECES`] middles tried, at most 45 halvings deep from a metre), and the caller then refuses as it did.
+pub(super) fn face_clear(f: &Face, s: &Surface, within: &Bx, tol: Tol) -> bool {
+    let Some(uv) = f.uv else { return false };
+    let mut todo = vec![uv];
+    for _ in 0..PIECES {
+        let Some(c) = todo.pop() else { return true };
+        let Some(reach) = reach_of(&f.surface, &c) else { return false };
+        let (um, vm) = ((c.u0 + c.u1) * 0.5, (c.v0 + c.v1) * 0.5);
+        let p = f.surface.point(um, vm);
+        if s.distance(p) > reach + tol.lin || outside(within, p) > reach + tol.lin {
+            continue;
+        }
+        if reach <= tol.lin {
+            return false;
+        }
+        // The side whose leg of the reach is the longer.
+        let flat = UvBox { v0: vm, v1: vm, ..c };
+        let round = reach_of(&f.surface, &flat).unwrap_or(0.0);
+        if round * 2.0 > reach {
+            todo.extend([UvBox { u1: um, ..c }, UvBox { u0: um, ..c }]);
+        } else {
+            todo.extend([UvBox { v1: vm, ..c }, UvBox { v0: vm, ..c }]);
+        }
+    }
+    todo.is_empty()
+}
+
+/// Whether the curve over [t0, t1] provably misses the part of `s` inside the box `within` (module doc).
+pub(super) fn clear_of(c: &Curve, t0: f64, t1: f64, s: &Surface, within: &Bx, tol: Tol) -> bool {
+    let Some(l) = speed(c) else { return false };
+    let mut todo = vec![(t0, t1)];
+    for _ in 0..BUDGET {
+        let Some((a, b)) = todo.pop() else { return true };
+        let (m, reach) = ((a + b) * 0.5, l * (b - a) * 0.5);
+        let p = c.point(m);
+        if s.distance(p) > reach + tol.lin || outside(within, p) > reach + tol.lin {
+            continue;
+        }
+        if reach <= tol.lin {
+            return false;
+        }
+        todo.push((a, m));
+        todo.push((m, b));
+    }
+    todo.is_empty()
+}

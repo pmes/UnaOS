@@ -1,0 +1,14 @@
+mutation in brep_core/src/surface.rs:
+- if wall < MIN_WALL_RATIO * big {
++ if wall < 0.0 {
+
+rc 101
+test near_the_side_the_margin_is_stated ... FAILED
+thread 'near_the_side_the_margin_is_stated' (13347) panicked at unaos/libs/cad/brep_core/tests/cross.rs:210:5:
+assertion `left == right` failed
+  left: Ok(Brep { vertices: [Vertex { id: Id(1), name: Name { op: Revolve, role: CapStart, a: 0, b: 1 }, p: Vec3 { x: 11.464037869507273, y: 3.5462424799360743, z: -40.0 } }, Vertex { id: Id(4), name: Name { op: Boolean, role: Section, a: 3, b: 7 }, p: Vec3 { x: 11.464037869507273, y: 3.5462424799360743, z: -1.6953428987980317 } }, Vertex { id: Id(6), name: Name { op: Boolean, role: Section, a: 3,
+ right: Err(Unsupported("a cross hole that leaves a wall thinner than a thousandth of the shaft's radius: make it narrower or move it toward the axis"))
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.07s
+error: test failed, to rerun pass `-p brep_core --test cross`
+
+restored: sha256 d823dfea7b192b1f26218e6fe5c565b943fe9e13f2acca7f6b24a5350f83146b before, d823dfea7b192b1f26218e6fe5c565b943fe9e13f2acca7f6b24a5350f83146b after

@@ -796,6 +796,21 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             st.sources.insert(name.clone(), alloc::vec![a.clone(), b.clone()]); // VUGSTUDY (SR1370)
             Stmt::Boolean { id: name, op, a, b }
         }
+        // VUG-HOLE-FEATURE (SR1560): hole.rs's grammar.
+        "hole" => {
+            let id = need_id(tid, line, vcol)?;
+            let ov = f.req("on")?;
+            let on = st.body(&ov, "on", line)?;
+            let face = face_word(&f.req("face")?, "face", line, st)?;
+            let hole = hole_fields(&mut f)?;
+            f.done()?;
+            let id = st.declare(id, line, Kind::Feature, None)?;
+            st.combining.insert(id.clone(), on.clone()); // a pattern may name it
+            for (w, k) in crate::hole::words(&id, st.at as usize, &hole) {
+                st.ents.insert(w, k); // the hole's faces are words from here on
+            }
+            Stmt::Hole { id, on, face, hole }
+        }
         // VUGPATTERN (SR1351): the module doc's table.
         "pattern" => {
             let id = need_id(tid, line, vcol)?;
@@ -1181,12 +1196,13 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
 }
 
 /// VUGDOCPARAM (SR1334): every verb `statement` types besides the constraints (an unknown one is `UnknownVerb`).
-const VERBS: [&str; 33] = [
+const VERBS: [&str; 34] = [
     "sketch", "point", "line", "circle", "arc", "extrude", "revolve", "boolean", "machine", "axis", "tool", "stock",
     "fixture", "drill", "contour", "pocket", "face", "print_layers", "laser_cut", "slice", "rest", "fillet", "chamfer",
     "scan", "photo", "param", "pattern", "mirror", // VUGPATTERN (SR1351)
     "material", "study", "support", "load", // VUGSTUDY (SR1370)
     "shell", // SHELL (SR1552)
+    "hole", // VUG-HOLE-FEATURE (SR1560)
 ];
 
 /// VUGDOCPARAM (SR1334): the pre-pass — each `(<expr>)` leaf of every item, left to right, parsed at its column,
@@ -1235,164 +1251,6 @@ fn with_id(mut s: Stmt, name: String) -> Stmt {
     s
 }
 
-/// A constraint verb's keys, or None when `verb` is no constraint.
-const CONS_VERBS: [&str; 19] = [
-    "coincident",
-    "on_line",
-    "on_circle",
-    "horizontal",
-    "vertical",
-    "parallel",
-    "perpendicular",
-    "tangent_line_circle",
-    "tangent_circles",
-    "equal_length",
-    "equal_radius",
-    "distance",
-    "distance_point_line",
-    "angle",
-    "radius",
-    "diameter",
-    "fix",
-    "midpoint",
-    "symmetric",
-];
-
-fn constraint(verb: &str, f: &mut Fields, st: &State) -> Result<Option<(String, Cons)>, Refusal> {
-    if !CONS_VERBS.contains(&verb) {
-        return Ok(None);
-    }
-    let sk = f.target(st, "sketch", Kind::Sketch)?;
-    let s = sk.as_str();
-    let c = match verb {
-        "coincident" => Cons::Coincident(f.pref(st, "a", s)?, f.pref(st, "b", s)?),
-        "on_line" => Cons::PointOnLine(f.pref(st, "p", s)?, f.entity(st, "line", s)?),
-        "on_circle" => Cons::PointOnCircle(f.pref(st, "p", s)?, f.entity(st, "circle", s)?),
-        "horizontal" => Cons::Horizontal(f.entity(st, "line", s)?),
-        "vertical" => Cons::Vertical(f.entity(st, "line", s)?),
-        "parallel" => Cons::Parallel(f.entity(st, "a", s)?, f.entity(st, "b", s)?),
-        "perpendicular" => Cons::Perpendicular(f.entity(st, "a", s)?, f.entity(st, "b", s)?),
-        "tangent_line_circle" => Cons::TangentLineCircle(f.entity(st, "line", s)?, f.entity(st, "circle", s)?),
-        "tangent_circles" => Cons::TangentCircles(f.entity(st, "a", s)?, f.entity(st, "b", s)?),
-        "equal_length" => Cons::EqualLength(f.entity(st, "a", s)?, f.entity(st, "b", s)?),
-        "equal_radius" => Cons::EqualRadius(f.entity(st, "a", s)?, f.entity(st, "b", s)?),
-        "distance" => Cons::Distance(f.pref(st, "a", s)?, f.pref(st, "b", s)?, f.f64("d")?),
-        "distance_point_line" => Cons::DistancePointLine(f.pref(st, "p", s)?, f.entity(st, "line", s)?, f.f64("d")?),
-        "angle" => Cons::Angle(f.entity(st, "a", s)?, f.entity(st, "b", s)?, f.f64("angle")?),
-        "radius" => Cons::Radius(f.entity(st, "circle", s)?, f.f64("r")?),
-        "diameter" => Cons::Diameter(f.entity(st, "circle", s)?, f.f64("d")?),
-        "fix" => Cons::Fix(f.pref(st, "p", s)?, f.nums::<2>("at")?),
-        "midpoint" => Cons::Midpoint(f.pref(st, "p", s)?, f.entity(st, "line", s)?),
-        _ => Cons::Symmetric(f.pref(st, "a", s)?, f.pref(st, "b", s)?, f.entity(st, "line", s)?),
-    };
-    Ok(Some((sk, c)))
-}
-
-/// One Op by its verb (the compose site for VUGMAKEPOCKET / VUGMAKESLICE: a new field is a new key).
-fn op_stmt(verb: &str, f: &mut Fields) -> Result<Op, Refusal> {
-    let line = f.line;
-    Ok(match verb {
-        "drill" => Op::Drill {
-            points: f.pts("points")?,
-            top: f.f64("top")?,
-            depth: f.f64("depth")?,
-            peck: f.f64("peck")?,
-            tool: f.u32("tool")?,
-            feeds: Feeds { feed: f.f64("feed")?, plunge: f.f64("plunge")?, rpm: f.f64("rpm")? },
-        },
-        "contour" => Op::Contour {
-            profile: f.pts("profile")?,
-            top: f.f64("top")?,
-            depth: f.f64("depth")?,
-            side: f.pick("side", &SIDES)?,
-            tool: f.u32("tool")?,
-            feeds: Feeds { feed: f.f64("feed")?, plunge: f.f64("plunge")?, rpm: f.f64("rpm")? },
-        },
-        // The fold composed these onto VUGMAKEPOCKET (SR479) and VUGMAKESLICE (SR483): the pocket and face took top /
-        // chord / climb / feeds and the face became a rectangle with a direction; `slice` is the new FDM Op.
-        "pocket" => Op::Pocket2_5D {
-            outline: f.pts("outline")?,
-            islands: f.polys("islands")?,
-            top: f.f64("top")?,
-            depth: f.f64("depth")?,
-            stepover: f.f64("stepover")?,
-            chord: f.f64("chord")?,
-            climb: f.pick("climb", &YESNO)?,
-            tool: f.u32("tool")?,
-            feeds: Feeds { feed: f.f64("feed")?, plunge: f.f64("plunge")?, rpm: f.f64("rpm")? },
-        },
-        "face" => Op::Face {
-            lo: f.vec2("lo")?,
-            hi: f.vec2("hi")?,
-            top: f.f64("top")?,
-            depth: f.f64("depth")?,
-            stepover: f.f64("stepover")?,
-            along: f.pick("along", &FACE_DIRS)?,
-            tool: f.u32("tool")?,
-            feeds: Feeds { feed: f.f64("feed")?, plunge: f.f64("plunge")?, rpm: f.f64("rpm")? },
-        },
-        "slice" => {
-            let tv = f.req("triangles")?;
-            let mut triangles = Vec::new();
-            for t in list(&tv, "triangles", line)? {
-                let parts = list(t, "triangles", line)?;
-                if parts.len() != 3 {
-                    return Err(bad(t, "triangles", line));
-                }
-                triangles.push([
-                    vec3(&parts[0], "triangles", line)?,
-                    vec3(&parts[1], "triangles", line)?,
-                    vec3(&parts[2], "triangles", line)?,
-                ]);
-            }
-            let params = SliceParams {
-                tool: f.u32("tool")?,
-                layer_h: f.f64("layer_h")?,
-                first_layer: f.f64("first_layer")?,
-                width: f.f64("width")?,
-                perimeters: f.u32("perimeters")?,
-                density: f.f64("density")?,
-                top_layers: f.u32("top_layers")?,
-                bottom_layers: f.u32("bottom_layers")?,
-                filament: f.f64("filament")?,
-                print_feed: f.f64("print_feed")?,
-                first_layer_feed: f.f64("first_layer_feed")?,
-                retract: f.f64("retract")?,
-                retract_feed: f.f64("retract_feed")?,
-                retract_min_travel: f.f64("retract_min_travel")?,
-                z_hop: f.f64("z_hop")?,
-                hotend_c: f.f64("hotend_c")?,
-                bed_c: f.f64("bed_c")?,
-            };
-            Op::Slice { triangles, params }
-        }
-        "print_layers" => {
-            let sv = f.req("slices")?;
-            let mut slices = Vec::new();
-            for s in list(&sv, "slices", line)? {
-                let parts = list(s, "slices", line)?;
-                if parts.len() != 2 {
-                    return Err(bad(s, "slices", line));
-                }
-                slices.push((num(&parts[0], "slices", line)?, polys(&parts[1], "slices", line)?));
-            }
-            Op::PrintLayers { slices, tool: f.u32("tool")? }
-        }
-        "rest" => Op::Rest {
-            outline: f.pts("outline")?,
-            islands: f.polys("islands")?,
-            top: f.f64("top")?,
-            depth: f.f64("depth")?,
-            after: f.u32("after")?,
-            stepover: f.f64("stepover")?,
-            climb: f.pick("climb", &YESNO)?,
-            tool: f.u32("tool")?,
-            feeds: Feeds { feed: f.f64("feed")?, plunge: f.f64("plunge")?, rpm: f.f64("rpm")? },
-        }, // VUGMAKEREST (SR517)
-        _ => Op::LaserCut { polylines: f.polys("polylines")?, passes: f.u32("passes")? },
-    })
-}
-
 // VUGSHELL (SR1551): the word road lives in lex_words.rs (a pure move under the file cap).
 #[path = "lex_words.rs"]
 mod words;
@@ -1420,74 +1278,11 @@ fn axes(v: &V, line: u32) -> Result<[bool; 3], Refusal> {
     Ok(out)
 }
 
-// ---- VUGMAKEMACHINELIB (SR544): a machine from a library ----
-
-/// The resolver that holds nothing: [`read`]'s, and a library's own (a library naming a library refuses).
-struct NoLib;
-
-impl Lib for NoLib {
-    fn resolve(&self, _name: &str) -> Option<String> {
-        None
-    }
-}
-
-/// The `lib=<name>` value resolved and read by THE reader: the library machine's statement with its axes / tools held
-/// in `lib` (the caller sets the part's id and `loaded`). The name is a word of the id charset (never a path); an
-/// unresolved name is `UnknownLib`, a library that does not read or holds more than the machine is `BadLib`, both at
-/// the part's line and the value's column.
-fn lib_machine(lv: &V, line: u32, lib: &dyn Lib) -> Result<MachineStmt, Refusal> {
-    let name = match &lv.val {
-        Val::Word(w) if valid_id(w) => w.clone(),
-        _ => return Err(bad(lv, "lib", line)),
-    };
-    let Some(text) = lib.resolve(&name) else {
-        return Err(Refusal { line, col: lv.col, what: What::UnknownLib(name) });
-    };
-    let at = |r: Refusal| Refusal { line, col: lv.col, what: What::BadLib { name: name.clone(), at: Box::new(r) } };
-    let not = |l: u32| at(Refusal { line: l, col: 1, what: What::NotLibrary });
-    let d = read_with(&text, &NoLib).map_err(|r| at(r))?;
-    let m = match d.stmts.first() {
-        Some(Stmt::Machine(m)) if m.loaded.is_none() => m.clone(),
-        Some(_) => return Err(not(d.line(0))),
-        None => return Err(not(1)),
-    };
-    let mut stmts = Vec::new();
-    for (i, s) in d.stmts.iter().enumerate().skip(1) {
-        match s {
-            Stmt::Axis(_) | Stmt::Tool(_) => stmts.push(s.clone()),
-            _ => return Err(not(d.line(i))),
-        }
-    }
-    Ok(MachineStmt { lib: Some(MachineLib { name, stmts }), ..m })
-}
-
-// ---- VUGMAKEMACHINELIBHELD (SR556): a re-read from the libraries the Doc holds ----
-
-/// The resolver that answers from a document's own held libraries: `lib=<name>` resolves to the library the Doc's
-/// machine already carries (`MachineStmt.lib`), written by THE writer as a library document (the machine without
-/// `loaded`, then its axes / tools) and read back by THE reader in [`lib_machine`]; no file is opened (BP-vug-4).
-/// A name the Doc does not hold resolves None (`UnknownLib` by line).
-pub struct HeldLib<'a>(pub &'a Doc);
-
-impl Lib for HeldLib<'_> {
-    fn resolve(&self, name: &str) -> Option<String> {
-        self.0.stmts.iter().find_map(|s| match s {
-            Stmt::Machine(m) => m.lib.as_ref().filter(|l| l.name == name).map(|l| {
-                let mut stmts = Vec::with_capacity(l.stmts.len() + 1);
-                stmts.push(Stmt::Machine(MachineStmt { loaded: None, lib: None, ..m.clone() }));
-                stmts.extend(l.stmts.iter().cloned());
-                crate::write::write(&Doc { tol: self.0.tol, stmts, lines: Vec::new() })
-            }),
-            _ => None,
-        })
-    }
-}
-
-impl Doc {
-    /// THE reader over `text` resolving `machine <id> lib=<name>` from the libraries this Doc holds ([`HeldLib`]): a
-    /// re-read of the document's own text (an applied proposal, a deleted row) needs no filesystem and survives a
-    /// Save As to another directory.
-    pub fn reread(&self, text: &str) -> Result<Doc, Refusal> {
-        read_with(text, &HeldLib(self))
-    }
-}
+// VUGCUT (SR1560): the constraint / Op statements and the machine library live in lex_ops.rs and lex_lib.rs (pure moves).
+#[path = "lex_ops.rs"]
+mod ops;
+use ops::{CONS_VERBS, constraint, hole_fields, op_stmt};
+#[path = "lex_lib.rs"]
+mod library;
+pub use library::HeldLib;
+use library::{NoLib, lib_machine};

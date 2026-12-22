@@ -1,0 +1,11 @@
+mutation in brep_core/src/fillet/corner.rs:
+- surface, concave && uv.is_some(), uv
++ surface, false, uv
+
+rc 101
+test a_pocket_s_corners_round ... FAILED
+thread 'a_pocket_s_corners_round' (32021) panicked at unaos/libs/cad/brep_core/tests/cross.rs:511:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.01s
+error: test failed, to rerun pass `-p brep_core --test cross`
+
+restored: sha256 3bf561255f155a630300b571048fcc924c5e6665dd24f7ccb01655b7b36e0aab before, 3bf561255f155a630300b571048fcc924c5e6665dd24f7ccb01655b7b36e0aab after

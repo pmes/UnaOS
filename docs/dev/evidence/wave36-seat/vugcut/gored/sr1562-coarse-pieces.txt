@@ -1,0 +1,11 @@
+mutation in brep_core/src/cylcyl.rs:
+- FRAC_PI_4.min(1.6 * 
++ FRAC_PI_4.max(1.6 * 
+
+rc 101
+test near_the_side_the_margin_is_stated ... FAILED
+thread 'near_the_side_the_margin_is_stated' (13151) panicked at unaos/libs/cad/brep_core/tests/cross.rs:208:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.01s
+error: test failed, to rerun pass `-p brep_core --test cross`
+
+restored: sha256 e190ddef5910fe5bdb87b24e5268371b62b631b456bff83c0f1e05541e7ef458 before, e190ddef5910fe5bdb87b24e5268371b62b631b456bff83c0f1e05541e7ef458 after

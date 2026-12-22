@@ -1,0 +1,140 @@
+brep_core tests/cross.rs, dev profile
+90 deg r/R 0.05 d 0.0000 seam 0.30: mass off by 3.5e-15; hole 27.134875573930913 want 27.134875574059212, off by 4.7e-12
+90 deg r/R 0.05 d 0.0000 seam -1.57: mass off by 5.8e-15; hole 27.134875573850877 want 27.134875574059212, off by 7.7e-12
+90 deg r/R 0.05 d 5.7000 seam 0.30: mass off by 2.3e-15; hole 23.873311695882876 want 23.87331169596743, off by 3.5e-12
+90 deg r/R 0.05 d 5.7000 seam -1.57: mass off by 1.3e-15; hole 23.873311695919256 want 23.87331169596743, off by 2.0e-12
+90 deg r/R 0.05 d 11.0580 seam 0.30: mass off by 1.3e-15; hole 10.386929176100239 want 10.386929176053245, off by 4.5e-12
+90 deg r/R 0.05 d 11.0580 seam -1.57: mass off by 1.1e-15; hole 10.386929176012927 want 10.386929176053245, off by 3.9e-12
+round keyway off the seam: removed 187.31997437327664 want 187.31997437320507
+90 deg r/R 0.25 d 0.0000 seam 0.30: mass off by 4.1e-15; hole 673.240326282903 want 673.2403262830502, off by 2.2e-13
+90 deg r/R 0.25 d 0.0000 seam -1.57: mass off by 6.6e-16; hole 673.2403262830267 want 673.2403262830502, off by 3.5e-14
+90 deg r/R 0.25 d 4.5000 seam 0.30: mass off by 8.4e-16; hole 622.2939584385895 want 622.2939584386193, off by 4.8e-14
+90 deg r/R 0.25 d 4.5000 seam -1.57: mass off by 4.3e-16; hole 622.293958438604 want 622.2939584386193, off by 2.4e-14
+90 deg r/R 0.25 d 8.7300 seam 0.30: mass off by 1.6e-15; hole 446.5141740805848 want 446.51417408064214, off by 1.3e-13
+90 deg r/R 0.25 d 8.7300 seam -1.57: mass off by 3.8e-15; hole 446.51417408050474 want 446.51417408064214, off by 3.1e-13
+90 deg r/R 0.5 d 0.0000 seam 0.30: mass off by 3.5e-16; hole 2626.629099562786 want 2626.629099562774, off by 4.5e-15
+90 deg r/R 0.5 d 0.0000 seam -1.57: mass off by 2.0e-15; hole 2626.629099562706 want 2626.629099562774, off by 2.6e-14
+90 deg r/R 0.5 d 3.0000 seam 0.30: mass off by 1.6e-15; hole 2529.890171681589 want 2529.890171681642, off by 2.1e-14
+90 deg r/R 0.5 d 3.0000 seam -1.57: mass off by 2.4e-15; hole 2529.89017168156 want 2529.890171681642, off by 3.3e-14
+90 deg r/R 0.5 d 5.8200 seam 0.30: mass off by 2.2e-15; hole 2226.1619355276343 want 2226.1619355277107, off by 3.4e-14
+90 deg r/R 0.5 d 5.8200 seam -1.57: mass off by 1.1e-16; hole 2226.161935527707 want 2226.1619355277107, off by 1.6e-15
+90 deg r/R 0.75 d 0.0000 seam 0.30: mass off by 1.4e-15; hole 5640.4437795655285 want 5640.44377956557, off by 7.4e-15
+90 deg r/R 0.75 d 0.0000 seam -1.57: mass off by 1.8e-16; hole 5640.443779565576 want 5640.44377956557, off by 9.7e-16
+90 deg r/R 0.75 d 1.5000 seam 0.30: mass off by 1.0e-15; hole 5575.499740797884 want 5575.499740797916, off by 5.7e-15
+90 deg r/R 0.75 d 1.5000 seam -1.57: mass off by 4.0e-15; hole 5575.4997407977935 want 5575.499740797916, off by 2.2e-14
+90 deg r/R 0.75 d 2.9100 seam 0.30: mass off by 1.1e-15; hole 5382.528996324807 want 5382.528996324773, off by 6.3e-15
+90 deg r/R 0.75 d 2.9100 seam -1.57: mass off by 3.2e-15; hole 5382.528996324676 want 5382.528996324773, off by 1.8e-14
+90 deg r/R 0.95 d 0.0000 seam 0.30: mass off by 6.3e-15; hole 8503.611682375282 want 8503.611682375456, off by 2.1e-14
+90 deg r/R 0.95 d 0.0000 seam -1.57: mass off by 4.9e-15; hole 8503.611682375322 want 8503.611682375456, off by 1.6e-14
+90 deg r/R 0.95 d 0.3000 seam 0.30: mass off by 1.7e-15; hole 8497.140499008805 want 8497.140499008758, off by 5.6e-15
+90 deg r/R 0.95 d 0.3000 seam -1.57: mass off by 9.2e-16; hole 8497.140499008732 want 8497.140499008758, off by 3.0e-15
+90 deg r/R 0.95 d 0.5820 seam 0.30: mass off by 6.6e-15; hole 8478.614004889685 want 8478.614004889869, off by 2.2e-14
+a 64-chord polyline would have answered 64 of 128 wrongly
+90 deg r/R 0.95 d 0.5820 seam -1.57: mass off by 1.2e-14; hole 8478.614004889547 want 8478.614004889869, off by 3.8e-14
+two bores crossing: removed 1509.0638151621388 want 1509.0638151620515
+60 deg r/R 0.05 d 0.0000 seam 0.30: mass off by 2.1e-15; hole 31.332655434111075 want 31.332655434220175, off by 3.5e-12
+60 deg r/R 0.05 d 0.0000 seam -1.57: mass off by 3.5e-15; hole 31.332655434038315 want 31.332655434220175, off by 5.8e-12
+60 deg r/R 0.05 d 5.7000 seam 0.30: mass off by 3.7e-15; hole 27.566525868038298 want 27.566525868229277, off by 6.9e-12
+60 deg r/R 0.05 d 5.7000 seam -1.57: mass off by 7.3e-16; hole 27.566525868191093 want 27.566525868229277, off by 1.4e-12
+60 deg r/R 0.05 d 11.0580 seam 0.30: mass off by 1.2e-15; hole 11.993792711633432 want 11.99379271169584, off by 5.2e-12
+60 deg r/R 0.05 d 11.0580 seam -1.57: mass off by 6.4e-16; hole 11.993792711662536 want 11.99379271169584, off by 2.8e-12
+60 deg r/R 0.25 d 0.0000 seam 0.30: mass off by 7.4e-16; hole 777.3909672176233 want 777.3909672176611, off by 4.9e-14
+60 deg r/R 0.25 d 0.0000 seam -1.57: mass off by 3.4e-15; hole 777.390967217485 want 777.3909672176611, off by 2.3e-13
+60 deg r/R 0.25 d 4.5000 seam 0.30: mass off by 4.4e-15; hole 718.5631688390058 want 718.5631688392293, off by 3.1e-13
+square: 616 triangles, the uncut shaft 304
+60 deg r/R 0.25 d 4.5000 seam -1.57: mass off by 2.0e-15; hole 718.5631688393332 want 718.5631688392293, off by 1.4e-13
+60 deg r/R 0.25 d 8.7300 seam 0.30: mass off by 4.3e-15; hole 515.5901572046641 want 515.5901572048843, off by 4.3e-13
+60 deg r/R 0.25 d 8.7300 seam -1.57: mass off by 8.1e-16; hole 515.5901572049261 want 515.5901572048843, off by 8.1e-14
+60 deg r/R 0.5 d 0.0000 seam 0.30: mass off by 3.6e-15; hole 3032.970035387567 want 3032.9700353877442, off by 5.8e-14
+60 deg r/R 0.5 d 0.0000 seam -1.57: mass off by 3.0e-15; hole 3032.970035387596 want 3032.9700353877442, off by 4.9e-14
+60 deg r/R 0.5 d 3.0000 seam 0.30: mass off by 2.0e-15; hole 2921.2655432810716 want 2921.2655432811694, off by 3.3e-14
+60 deg r/R 0.5 d 3.0000 seam -1.57: mass off by 2.4e-15; hole 2921.2655432810498 want 2921.2655432811694, off by 4.1e-14
+60 deg r/R 0.5 d 5.8200 seam 0.30: mass off by 1.7e-16; hole 2570.5503854732524 want 2570.550385473244, off by 3.2e-15
+60 deg r/R 0.5 d 5.8200 seam -1.57: mass off by 1.0e-15; hole 2570.550385473296 want 2570.550385473244, off by 2.0e-14
+60 deg r/R 0.75 d 0.0000 seam 0.30: mass off by 2.5e-15; hole 6513.02346896215 want 6513.023468962265, off by 1.8e-14
+60 deg r/R 0.75 d 0.0000 seam -1.57: mass off by 2.7e-15; hole 6513.023468962143 want 6513.023468962265, off by 1.9e-14
+60 deg r/R 0.75 d 1.5000 seam 0.30: mass off by 2.2e-15; hole 6438.032552432633 want 6438.032552432732, off by 1.5e-14
+60 deg r/R 0.75 d 1.5000 seam -1.57: mass off by 2.2e-15; hole 6438.032552432633 want 6438.032552432732, off by 1.5e-14
+60 deg r/R 0.75 d 2.9100 seam 0.30: mass off by 4.5e-15; hole 6215.209129897943 want 6215.209129898149, off by 3.3e-14
+60 deg r/R 0.75 d 2.9100 seam -1.57: mass off by 5.3e-15; hole 6215.209129897907 want 6215.209129898149, off by 3.9e-14
+60 deg r/R 0.95 d 0.0000 seam 0.30: mass off by 7.6e-15; hole 9819.12498780671 want 9819.124987807032, off by 3.3e-14
+60 deg r/R 0.95 d 0.0000 seam -1.57: mass off by 3.0e-15; hole 9819.124987806907 want 9819.124987807032, off by 1.3e-14
+round keyway across the seam: removed 187.3199743732548 want 187.31997437320507
+60 deg r/R 0.95 d 0.3000 seam 0.30: mass off by 8.3e-15; hole 9811.652708889203 want 9811.652708889555, off by 3.6e-14
+60 deg r/R 0.95 d 0.3000 seam -1.57: mass off by 3.0e-16; hole 9811.652708889567 want 9811.652708889555, off by 1.3e-15
+60 deg r/R 0.95 d 0.5820 seam 0.30: mass off by 9.5e-16; hole 9790.260156156233 want 9790.260156156193, off by 4.1e-15
+60 deg r/R 0.95 d 0.5820 seam -1.57: mass off by 6.5e-15; hole 9790.26015615592 want 9790.260156156193, off by 2.8e-14
+30 deg r/R 0.05 d 0.0000 seam 0.30: mass off by 2.2e-15; hole 54.26975114832749 want 54.26975114811843, off by 3.9e-12
+30 deg r/R 0.05 d 0.0000 seam -1.57: mass off by 5.1e-16; hole 54.269751148167416 want 54.26975114811843, off by 9.0e-13
+30 deg r/R 0.05 d 5.7000 seam 0.30: mass off by 1.3e-15; hole 47.74662339205679 want 47.74662339193487, off by 2.6e-12
+30 deg r/R 0.05 d 5.7000 seam -1.57: mass off by 1.4e-15; hole 47.74662339207134 want 47.74662339193487, off by 2.9e-12
+30 deg r/R 0.05 d 11.0580 seam 0.30: mass off by 1.9e-15; hole 20.77385835228779 want 20.773858352106494, off by 8.7e-12
+30 deg r/R 0.05 d 11.0580 seam -1.57: mass off by 3.4e-15; hole 20.773858352433308 want 20.773858352106494, off by 1.6e-11
+30 deg r/R 0.25 d 0.0000 seam 0.30: mass off by 1.0e-15; hole 1346.4806525661988 want 1346.4806525661006, off by 7.3e-14
+30 deg r/R 0.25 d 0.0000 seam -1.57: mass off by 8.9e-16; hole 1346.4806525661843 want 1346.4806525661006, off by 6.2e-14
+30 deg r/R 0.25 d 4.5000 seam 0.30: mass off by 4.5e-16; hole 1244.5879168772808 want 1244.5879168772387, off by 3.4e-14
+30 deg r/R 0.25 d 4.5000 seam -1.57: mass off by 9.4e-16; hole 1244.5879168771498 want 1244.5879168772387, off by 7.1e-14
+30 deg r/R 0.25 d 8.7300 seam 0.30: mass off by 9.4e-16; hole 893.0283481613733 want 893.0283481612844, off by 1.0e-13
+30 deg r/R 0.25 d 8.7300 seam -1.57: mass off by 9.4e-16; hole 893.0283481613733 want 893.0283481612844, off by 1.0e-13
+30 deg r/R 0.5 d 0.0000 seam 0.30: mass off by 1.5e-15; hole 5253.258199125412 want 5253.258199125549, off by 2.6e-14
+30 deg r/R 0.5 d 0.0000 seam -1.57: mass off by 2.5e-15; hole 5253.258199125776 want 5253.258199125549, off by 4.3e-14
+30 deg r/R 0.5 d 3.0000 seam 0.30: mass off by 2.6e-16; hole 5059.780343363309 want 5059.780343363285, off by 4.7e-15
+30 deg r/R 0.5 d 3.0000 seam -1.57: mass off by 2.0e-15; hole 5059.780343363469 want 5059.780343363285, off by 3.6e-14
+30 deg r/R 0.5 d 5.8200 seam 0.30: mass off by 2.0e-15; hole 4452.32387105524 want 4452.323871055422, off by 4.1e-14
+30 deg r/R 0.5 d 5.8200 seam -1.57: mass off by 2.3e-16; hole 4452.323871055443 want 4452.323871055422, off by 4.7e-15
+30 deg r/R 0.75 d 0.0000 seam 0.30: mass off by 4.5e-16; hole 11280.88755913118 want 11280.887559131143, off by 3.4e-15
+30 deg r/R 0.75 d 0.0000 seam -1.57: mass off by 2.5e-15; hole 11280.887559131355 want 11280.887559131143, off by 1.9e-14
+30 deg r/R 0.75 d 1.5000 seam 0.30: mass off by 1.7e-16; hole 11150.999481595849 want 11150.999481595834, off by 1.3e-15
+30 deg r/R 0.75 d 1.5000 seam -1.57: mass off by 1.7e-15; hole 11150.99948159598 want 11150.999481595834, off by 1.3e-14
+30 deg r/R 0.75 d 2.9100 seam 0.30: mass off by 3.2e-15; hole 10765.057992649818 want 10765.057992649548, off by 2.5e-14
+30 deg r/R 0.75 d 2.9100 seam -1.57: mass off by 1.3e-15; hole 10765.057992649658 want 10765.057992649548, off by 1.0e-14
+30 deg r/R 0.95 d 0.0000 seam 0.30: mass off by 7.0e-16; hole 17007.22336475097 want 17007.223364750917, off by 3.2e-15
+on both seams: 620 triangles, the uncut shaft 304
+30 deg r/R 0.95 d 0.0000 seam -1.57: mass off by 2.3e-16; hole 17007.2233647509 want 17007.223364750917, off by 1.1e-15
+30 deg r/R 0.95 d 0.3000 seam 0.30: mass off by 3.2e-15; hole 16994.28099801777 want 16994.28099801752, off by 1.5e-14
+30 deg r/R 0.95 d 0.3000 seam -1.57: mass off by 5.2e-15; hole 16994.28099801793 want 16994.28099801752, off by 2.4e-14
+two bores crossing: removed 1509.0638151621388 want 1509.0638151620515
+30 deg r/R 0.95 d 0.5820 seam 0.30: mass off by 2.5e-15; hole 16957.228009779938 want 16957.22800977974, off by 1.2e-14
+30 deg r/R 0.95 d 0.5820 seam -1.57: mass off by 1.8e-15; hole 16957.22800977988 want 16957.22800977974, off by 8.2e-15
+worst: the part 1.16e-14, the hole 1.57e-11
+r 3, 0.0121 mm of wall: mass off by 2.5e-15, pieces a turn 43.7379771597082
+r 3, 0.1 mm of wall: mass off by 1.0e-15, pieces a turn 15.251219917724736
+r 11.9, 0.0121 mm of wall: mass off by 8.5e-15, pieces a turn 87.08883400593913
+round keyway beside the seam: removed 187.31997437322207 want 187.31997437320507
+off centre: 616 triangles, the uncut shaft 304
+equal bores crossing: Err(NotClosedForm { a: Cylinder, b: Cylinder })
+tilted: 626 triangles, the uncut shaft 304
+keyway over the hole at 9: Unsupported("an edge where two round faces cross runs into, or within the tolerance of, a face of the other body; that cut is not built yet: move it clear of the edge, or make that cut first")
+keyway over the hole at 9: Unsupported("an edge where two round faces cross runs into, or within the tolerance of, a face of the other body; that cut is not built yet: move it clear of the edge, or make that cut first")
+keyway over the hole at 0: removed 339.12852390074113 want 339.1285239006059
+keyway over the hole at 0: removed 339.12852390074113 want 339.1285239006059
+steep: 680 triangles, the uncut shaft 304
+wide: 928 triangles, the uncut shaft 304
+wide, on the seams: 940 triangles, the uncut shaft 304
+fine: 618 triangles, the uncut shaft 304
+
+step_core tests/cross.rs
+r 3 d 0 angle 1.57: 35517.907043071435 (0x40e157bd067f30fc) -> STEP -> 0x40e157bd067f30fc; 57610 bytes; section of two cylinders; the spline is within 6.7e-8 mm of it
+r 3 d 0 angle 1.57: 35517.907043071311 (0x40e157bd067f30eb) -> STEP -> 0x40e157bd067f30eb; 59825 bytes; section of two cylinders; the spline is within 6.7e-8 mm of it
+r 4 d 5 angle 1.10: 34986.600168374724 (0x40e1155334944eb1) -> STEP -> 0x40e1155334944eb1; 107998 bytes; section of two cylinders; the spline is within 2.0e-8 mm of it
+r 11 d 0 angle 1.57: 28172.289234706092 (0x40db831282d248e2) -> STEP -> 0x40db831282d248e2; 251545 bytes; section of two cylinders; the spline is within 1.5e-8 mm of it
+
+doc_core tests/cross.rs
+line 16, h1: Hole: the face [swept revolve l5] is round, and a countersink in a round face is not built yet; use a counterbore, or a plain hole
+line 16, h1: Hole: the counterbore is 1 mm deep, and across its 12 mm the round face falls away 1.61 mm; make it deeper
+line 16, h1: Hole: the hole is 3 mm deep, and across its 16 mm the round face falls away 3.06 mm; make it deeper
+line 16, h1: Hole: the counterbore is 30 mm wide and the round face 24 mm; make it narrower
+line 16, h1: Hole: a cross hole that leaves a wall thinner than a thousandth of the shaft's radius: make it narrower or move it toward the axis
+through, d 4: removes 300.5420291381961 want 300.54202913815516
+line 16, h1: Hole: the hole meets another round face in a way that is not built: as wide as the shaft or the hole it crosses, breaking out through its side, or meeting a cone or a rounded edge; change its width or move it (Brep(NotClosedForm { a: Cylinder, b: Cylinder }))
+[15 0]: removes 300.54202913810514 want 300.54202913815516
+study t1 (line 18) did not mesh: UnsupportedCurve: a edge of the body no word names alone is neither a line nor a circle; two round faces cross there (a cross hole, a round keyway end): this part can be modelled and exported but not yet studied
+[15 180]: removes 300.54202913810514 want 300.54202913815516
+two holes in one face: removes 137.38899499868785 want 137.38899499873915
+[9.5 37]: removes 300.54202913815243 want 300.54202913815516
+[15 -90]: removes 300.54202913819245 want 300.54202913815516
+blind 5 from the crown: removes 62.30642026856003 want 62.30642026856337
+counterbored: removes 971.3506997474906 want 971.3506997475156
+ISO 273 M4: removes 380.01864574379215 want 380.0186457438149
+four round it, blind: removes 249.22568107417828 want 249.2256810742535
+on the r 8 part: removes 310.2760070205659 want 310.2760070206068

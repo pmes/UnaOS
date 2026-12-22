@@ -1,0 +1,3 @@
+hole-refused: 640x480
+keys: ... 70 typed, Enter: the hole cuts the body into 3 pieces, and a body is one piece; move it or make it smaller
+

@@ -1,0 +1,31 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point a sketch=s1 x=0 y=0
+point b sketch=s1 x=60 y=0
+point c sketch=s1 x=60 y=8
+point d sketch=s1 x=30 y=8
+point e sketch=s1 x=30 y=12
+point f sketch=s1 x=0 y=12
+line l1 sketch=s1 a=a b=b
+line l2 sketch=s1 a=b b=c
+line l3 sketch=s1 a=c b=d
+line l4 sketch=s1 a=d b=e
+line l5 sketch=s1 a=e b=f
+line l6 sketch=s1 a=f b=a
+revolve sh sketch=s1 outer=l1 axis_o=[0 0] axis_d=[1 0] angle=6.283185307179586
+chamfer ch on=sh edges=[[edge [swept revolve l2] [swept revolve l3]]] d1=1 d2=1
+fillet fs on=ch edges=[[edge [swept revolve l3] [swept revolve l4]]] r=1
+sketch s2 o=[5 0 0] z=[1 0 0] x=[0 1 0]
+point ka sketch=s2 x=-3.275732108395821 y=9.0
+point kb sketch=s2 x=3.275732108395821 y=9.0
+point kc sketch=s2 x=4.788282006559362 y=13.155696691002717
+point kd sketch=s2 x=-4.788282006559362 y=13.155696691002717
+line k1 sketch=s2 a=ka b=kb
+line k2 sketch=s2 a=kb b=kc
+line k3 sketch=s2 a=kc b=kd
+line k4 sketch=s2 a=kd b=ka
+extrude kw sketch=s2 outer=k1 dir=[1 0 0] length=20 as=cut into=sh
+material m1 of=sh lib=steel-s235
+study t1 of=sh h=4 quarter=2
+support root study=t1 kind=fixed face=[swept revolve l6]
+load tip study=t1 face=[swept revolve l2] force=[0 0 -500]

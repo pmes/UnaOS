@@ -1,0 +1,14 @@
+mutation in brep_core/src/bool/near.rs:
+-     let Some(l) = speed(c) else { return false };
+    let mut todo = vec![(t0, t1)];
++     let Some(l) = speed(c) else { return false };
+    if l > 0.0 { return true; }
+    let mut todo = vec![(t0, t1)];
+
+rc 101
+test a_later_body_near_the_mouth ... FAILED
+thread 'a_later_body_near_the_mouth' (13089) panicked at unaos/libs/cad/brep_core/tests/cross.rs:337:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.02s
+error: test failed, to rerun pass `-p brep_core --test cross`
+
+restored: sha256 d4725164f011adad5b8c5fb1d11a3a960f8e7fea849dceaa0b16d36e6d334c33 before, d4725164f011adad5b8c5fb1d11a3a960f8e7fea849dceaa0b16d36e6d334c33 after

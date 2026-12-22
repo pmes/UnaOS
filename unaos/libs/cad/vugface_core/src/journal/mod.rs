@@ -294,6 +294,7 @@ pub fn value(s: &Stmt) -> Option<f64> {
         Stmt::Fillet { r, .. } => Some(*r),
         Stmt::Chamfer { d1, .. } => Some(*d1),
         Stmt::Pattern { count, .. } => Some(*count as f64), // VUGPATTERN (SR1351): a pattern row's value is its count
+        Stmt::Hole { hole: doc_core::hole::Hole { size: doc_core::hole::Size::Mm(d), .. }, .. } => Some(*d), // VUG-HOLE-FEATURE (SR1560): a typed diameter (a table size is its row's word)
         _ => None,
     }
 }
@@ -314,6 +315,7 @@ fn with_value(s: &Stmt, v: f64) -> Option<Stmt> {
         Stmt::Extrude { length, .. } => *length = v,
         Stmt::Revolve { angle, .. } => *angle = v.to_radians(),
         Stmt::Fillet { r, .. } => *r = v,
+        Stmt::Hole { hole: doc_core::hole::Hole { size: doc_core::hole::Size::Mm(d), .. }, .. } => *d = v, // VUG-HOLE-FEATURE (SR1560)
         Stmt::Chamfer { d1, d2, .. } => {
             *d1 = v;
             *d2 = v;

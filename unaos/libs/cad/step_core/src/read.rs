@@ -99,6 +99,7 @@ const SUBSET: &[&str] = &[
     "B_SPLINE_CURVE_WITH_KNOTS",
     "SURFACE_CURVE",
     "SEAM_CURVE",
+    "INTERSECTION_CURVE",
     "VERTEX_POINT",
     "EDGE_CURVE",
     "ORIENTED_EDGE",
@@ -466,6 +467,27 @@ impl<'a> Rd<'a> {
                 let ps = self.rec(i, n, 4)?;
                 self.curve(self.rf(i, n, ps, 1)?, u, depth + 1)
             }
+            // CUT-CROSS (SR1562): the exact section of its two surfaces (cross.rs); its spline chooses the branch.
+            n @ "INTERSECTION_CURVE" => {
+                let ps = self.rec(i, n, 4)?;
+                let of = self.list(i, n, ps, 2)?;
+                let no = |why| Refusal::Unsupported { entity: why, instance: id };
+                if of.len() != 2 {
+                    return Err(no(format!("{n} with {} associated geometries", of.len())));
+                }
+                let mut s = Vec::new();
+                for k in 0..2 {
+                    let si = self.rf(i, n, of, k)?;
+                    if self.inst(si)?.is("PCURVE") {
+                        return Err(no(format!("{n} given by PCURVEs")));
+                    }
+                    s.push(self.surface(si, u)?);
+                }
+                match self.curve(self.rf(i, n, ps, 1)?, u, depth + 1)? {
+                    Curve::Nurbs(c) => crate::cross::exact(&c, &[s[0], s[1]], self.tol).map_err(no),
+                    _ => Err(no(format!("{n} whose curve is not a B-spline"))),
+                }
+            }
             _ => Err(self.refuse(i)),
         }
     }
@@ -751,6 +773,7 @@ impl<'a> Rd<'a> {
             Curve::Line { o, dir } => ((pa - *o).dot(*dir), (pz - *o).dot(*dir)),
             Curve::Circle { f, r } => angles(f, *r, *r),
             Curve::Ellipse { f, a, b } => angles(f, *a, *b),
+            Curve::CylCyl(c) => c.range(pa, pz, closed, self.tol),
             Curve::Nurbs(n) => {
                 let (lo, hi) = n.range();
                 if closed { (lo, hi) } else { (self.project(n, pa, false), self.project(n, pz, true)) }
@@ -940,8 +963,60 @@ fn walk(b: &Brep, s: &Surface, lp: &[(u32, bool)], reversed: bool, tol: Tol) -> 
     Ok(Walk { u, v, rho, wind })
 }
 
-/// The uv rectangle a curved face's boundary bounds, refused (with the reason) when the boundary is not one.
+/// The uv box of a curved face: the rectangle its boundary bounds; CUT-CURVED (LEDGER SR1559): for a cylinder whose
+/// every edge lies along its axis or around it (lines and coaxial circles) or is its section with another (CUT-CROSS SR1562) and whose loops close without going round,
+/// the bounding box of its loops (a keyway's, a slot's, a part-way flat's cut face; brep_core `trim` reads its region
+/// from the loops). Anything else is refused with the reason as before.
 fn uv_box(b: &Brep, s: &Surface, reversed: bool, loops: &[Vec<(u32, bool)>], tol: Tol) -> Result<UvBox, &'static str> {
+    match uv_rect(b, s, reversed, loops, tol) {
+        Err("trimmed curved face") if matches!(s, Surface::Cylinder { .. }) => {
+            let iso = loops.iter().flatten().all(|&(e, _)| matches!(b.edges[e as usize].curve, Curve::Line { .. } | Curve::Circle { .. } | Curve::CylCyl(_)));
+            let ws: Vec<Walk> = loops.iter().map(|l| walk(b, s, l, reversed, tol)).collect::<Result<_, _>>()?;
+            if !iso || ws.iter().any(|w| w.wind != 0) {
+                return Err("trimmed curved face");
+            }
+            // The outer loop (the first) sets the u range; each other loop's walk is its own turn, moved by whole turns
+            // into that range.
+            let span = |w: &Walk| w.u.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |m, x| (m.0.min(*x), m.1.max(*x)));
+            let (u0, u1) = span(&ws[0]);
+            let (mut v0, mut v1) = (f64::INFINITY, f64::NEG_INFINITY);
+            for w in &ws {
+                let (mut lo, mut hi) = span(w);
+                while lo < u0 - tol.ang {
+                    lo += TAU;
+                    hi += TAU;
+                }
+                while hi > u1 + tol.ang {
+                    lo -= TAU;
+                    hi -= TAU;
+                }
+                if lo < u0 - tol.ang {
+                    return Err("trimmed curved face");
+                }
+                for x in &w.v {
+                    v0 = v0.min(*x);
+                    v1 = v1.max(*x);
+                }
+            }
+            // CUT-CROSS (SR1562): a cross section's own extremes, not its samples'.
+            for &(e, _) in loops.iter().flatten() {
+                let e = &b.edges[e as usize];
+                if let Curve::CylCyl(c) = &e.curve {
+                    let (lo, hi) = c.on(s.frame()).v_range(e.t0, e.t1);
+                    (v0, v1) = (v0.min(lo), v1.max(hi));
+                }
+            }
+            if !(u1 - u0 > tol.ang) || u1 - u0 > TAU + tol.ang || !(v1 > v0) {
+                return Err("trimmed curved face");
+            }
+            Ok(UvBox { u0, u1, v0, v1 })
+        }
+        other => other,
+    }
+}
+
+/// The uv rectangle a curved face's boundary bounds, refused (with the reason) when the boundary is not one.
+fn uv_rect(b: &Brep, s: &Surface, reversed: bool, loops: &[Vec<(u32, bool)>], tol: Tol) -> Result<UvBox, &'static str> {
     let ws: Vec<Walk> = loops.iter().map(|l| walk(b, s, l, reversed, tol)).collect::<Result<_, _>>()?;
     let (u0, u1, full) = if ws.len() == 1 {
         if ws[0].wind != 0 {

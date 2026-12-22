@@ -221,6 +221,7 @@ fn fault_name(f: &Fault) -> String {
         Fault::FaceOnSeveral { name: n, .. } => format!("face-on-several({})", n),
         Fault::FaceOnNone { name: n, .. } => format!("face-on-none({})", n),
         Fault::NotInStudy { body, .. } => format!("not-in-study({})", body),
+        Fault::Hole(w) => format!("hole({w})"), // VUG-HOLE-FEATURE (SR1560)
     }
 }
 

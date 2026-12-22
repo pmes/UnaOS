@@ -1,0 +1,11 @@
+mutation in step_core/src/cross.rs:
+- if off <= tol.lin => {
++ if off <= 1e9 => {
+
+rc 101
+test what_another_program_may_write_there ... FAILED
+thread 'what_another_program_may_write_there' (13429) panicked at unaos/libs/cad/step_core/tests/cross.rs:79:14:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+error: test failed, to rerun pass `-p step_core --test cross`
+
+restored: sha256 22d31de8e218210f4c732e0d9d66b75065ba023c5eb1870f7b1479a903e40f00 before, 22d31de8e218210f4c732e0d9d66b75065ba023c5eb1870f7b1479a903e40f00 after

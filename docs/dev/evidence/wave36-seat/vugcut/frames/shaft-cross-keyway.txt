@@ -1,0 +1,3 @@
+shaft-cross-keyway: 960x600
+keys: parts/shaft-cross-keyway.vug
+

@@ -1,0 +1,83 @@
+load-gate: load 5.80 avail 14713 MB disk 28G at 03:38:59
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling doc_core v0.1.0 (/home/user/exec/vugcut/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 1.08s
+     Running tests/hole.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugcut2/debug/build/doc_core/e36c730ff1360ddd/out/hole-e36c730ff1360ddd)
+
+running 9 tests
+test a_picked_hole_face_mints_its_word ... ok
+test a_table_size_says_it_is_recalled ... ok
+counterbore over the plate's edge: removes 554.2718280072077 want 554.2718280072152 (of the body 1.2505552149377764e-16)
+bore over the plate's edge: removes 294.4619748849509 want 294.4619748849458 (of the body 8.526512829121202e-17)
+bore over the edge, blind: removes 176.67718493097345 want 176.67718493096746 (of the body 9.994967816358743e-17)
+two through holes 5 apart: removes 637.0416909481937 want 637.0416909482267 (of the body 5.494863823211442e-16)
+a blind hole into a through hole: removes 519.0727905592721 want 519.0727905593075 (of the body 5.892767755237097e-16)
+deeper than the plate is through: removes 342.11943997590424 want 342.11943997592846 (of the body 4.0358827391173693e-16)
+through, d 6.6: removes 342.11943997590424 want 342.11943997592846 (of the body 4.0358827391173693e-16)
+exactly as deep is through: removes 342.11943997590424 want 342.11943997592846 (of the body 4.0358827391173693e-16)
+ISO 273 medium M6: removes 342.11943997590424 want 342.11943997592846 (of the body 4.0358827391173693e-16)
+a wider hole on the same axis: removes 585.4043750699057 want 585.404375069922 (of the body 2.7284841053187845e-16)
+line 12, h1: Hole: the countersink runs over the edge of its face or into another hole, which is not built yet; keep it whole on the face, or use a counterbore (Brep(Unsupported("hyperbola section (no hyperbola edge curve)")))
+blind 7 deep: removes 239.48360798314388 want 239.48360798314994 (of the body 1.0089706847793423e-16)
+a hole on the step: removes 12169.646003293848 want 12169.646003293848 (of the body 0e0)
+test at_is_in_the_sketch_s_own_frame ... ok
+test a_hole_that_breaks_out_overlaps_or_runs_deep_is_built_right_or_said ... ok
+test the_reader_says_what_a_hole_needs ... ok
+line 12, h1: Hole: the hole's diameter is 0 mm; it must be more than nothing
+line 12, h1: Hole: the hole's depth is -2 mm; it must be more than nothing (or depth=thru)
+line 12, h1: Hole: the counterbore is 5 mm wide and the hole 6 mm; it must be wider than the hole
+line 12, h1: Hole: the counterbore is 4 mm deep and the hole only 4 mm; make the hole deeper
+line 12, h1: Hole: the countersink's angle is 180 degrees; it must be between 0 and 180 (90 is usual)
+line 12, h1: Hole: the countersink is 3 mm deep and the hole only 2 mm; make the hole deeper
+counterbored 11 x 6.5: removes 737.4574595036538 want 737.457459503668 (of the body 2.3684757858670006e-16)
+line 12, h1: Hole: the hole does not cut the face [extrude cap_end 0 0] it is on: it lies off it, or covers all of it; check at= and the diameter
+line 12, h1: Hole: the hole takes away the whole body
+line 12, h1: Hole: the hole cuts the body into 2 pieces, and a body is one piece; move it or make it smaller
+line 12, h1: Hole: the hole only just touches another face of the body (tangent edges); move it or change its size a little
+test what_cannot_be_a_hole_is_said_in_a_sentence ... ok
+blind counterbored: removes 456.1592533012299 want 456.1592533012379 (of the body 1.3358203432289884e-16)
+as made: [operand 1 [swept revolve h1.bore]] -> Ok("cylinder r 3.3000 at 20.000 20.000")
+countersunk 12 at 90: removes 438.30872384357644 want 438.30872384354075 (of the body 5.949611174097906e-16)
+countersunk 12 at 82: removes 452.77255325047736 want 452.77255325044314 (of the body 5.7032896923677375e-16)
+a row of four: removes 2949.82983801471 want 2949.829838014672 (of the body 6.290671687262754e-16)
+countersunk 12 at 120: removes 397.654348910095 want 397.6543489100518 (of the body 7.200166389035682e-16)
+from the bottom: removes 136.8477759903617 want 136.8477759903714 (of the body 1.6153004859612945e-16)
+as made: [operand 1 [swept revolve h1.cbore]] -> Ok("cylinder r 5.5000 at 20.000 20.000")
+into the side x = 100: removes 3421.194399759319 want 3421.194399759285 (of the body 5.684341886080802e-16)
+test each_kind_of_hole_removes_its_closed_form ... ok
+a quarter turn onto the plate's edge: half a hole: removes 188.49555921535648 want 188.49555921538757 (of the body 5.182225019476998e-16)
+as made: [operand 1 [swept revolve h1.cbore-floor]] -> Ok("plane z 7.0000")
+as made: [operand 1 [swept revolve h1.bottom]] -> Ok("plane z 2.0000")
+test a_hole_is_patterned_driven_and_diffed ... ok
+as made: [operand 1 [swept revolve h2.bore]] -> Ok("cylinder r 3.3000 at 60.000 20.000")
+as made: [operand 1 [swept revolve h2.csink]] -> Ok("cone at 60.000 20.000")
+after a later cut: [operand 1 [swept revolve h1.bore]] -> Ok("cylinder r 3.3000 at 20.000 20.000")
+after a later cut: [operand 1 [swept revolve h1.cbore]] -> Ok("cylinder r 5.5000 at 20.000 20.000")
+after a later cut: [operand 1 [swept revolve h1.cbore-floor]] -> Ok("plane z 7.0000")
+after a later cut: [operand 1 [swept revolve h1.bottom]] -> Ok("plane z 2.0000")
+after a later cut: [operand 1 [swept revolve h2.bore]] -> Ok("cylinder r 3.3000 at 60.000 20.000")
+after a later cut: [operand 1 [swept revolve h2.csink]] -> Ok("cone at 60.000 20.000")
+after a pattern: [operand 1 [swept revolve h1.bore]] -> Ok("cylinder r 3.3000 at 20.000 20.000")
+after a pattern: [operand 1 [swept revolve h1.cbore]] -> Ok("cylinder r 5.5000 at 20.000 20.000")
+after a pattern: [operand 1 [swept revolve h1.cbore-floor]] -> Ok("plane z 7.0000")
+after a pattern: [operand 1 [swept revolve h1.bottom]] -> Ok("plane z 2.0000")
+after a pattern: [operand 1 [swept revolve h2.bore]] -> Ok("cylinder r 3.3000 at 60.000 20.000")
+after a pattern: [operand 1 [swept revolve h2.csink]] -> Ok("cone at 60.000 20.000")
+after both: [operand 1 [swept revolve h1.bore]] -> Ok("cylinder r 3.3000 at 20.000 20.000")
+after both: [operand 1 [swept revolve h1.cbore]] -> Ok("cylinder r 5.5000 at 20.000 20.000")
+after both: [operand 1 [swept revolve h1.cbore-floor]] -> Ok("plane z 7.0000")
+after both: [operand 1 [swept revolve h1.bottom]] -> Ok("plane z 2.0000")
+after both: [operand 1 [swept revolve h2.bore]] -> Ok("cylinder r 3.3000 at 60.000 20.000")
+after both: [operand 1 [swept revolve h2.csink]] -> Ok("cone at 60.000 20.000")
+test every_hole_word_typed_back_lands_on_its_face ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.58s
+

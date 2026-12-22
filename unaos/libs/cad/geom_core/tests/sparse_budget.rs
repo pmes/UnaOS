@@ -3,7 +3,8 @@
 //
 //! VUGLINALGSPARSE (SR1324): the byte budget is checked BEFORE the allocation that would pass it. This binary installs
 //! a counting global allocator (the shape of unaos/libs/fs/unafs/tests/map_bench.rs; the `unsafe impl GlobalAlloc` is
-//! the TEST crate's, the library stays `forbid(unsafe_code)`) and holds ONE test, because the counter is global.
+//! the TEST crate's, the library stays `forbid(unsafe_code)`) and holds ONE test, because the counter is
+//! global; it counts the test's own thread only (SR1600, tests/lobpcg.rs's `ON` flag).
 //!
 //! For every allocating road: with an unlimited budget the measured peak heap of the call is <= the bytes the road
 //! reports for itself (the bound is honest: `SymCsr::assembly_bytes`, `EnvelopeFactor::bytes`, `Solution::bytes`, the
@@ -13,6 +14,7 @@
 //! PCG 40n + 24n (block-Jacobi) or 40n + 8·nnz (IC(0)).
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use geom_core::linalg::{EnvelopeFactor, Pcg, Precond, SolveRefusal, SymCsr, rcm, solve_pcg};
@@ -20,11 +22,16 @@ use geom_core::linalg::{EnvelopeFactor, Pcg, Precond, SolveRefusal, SymCsr, rcm,
 struct Counting;
 static CUR: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    /// Set on the test's own thread. libtest's main thread allocates while the test runs (its running-test table, and 48
+    /// + 96 bytes the first time it blocks waiting for the result: the 144 of SR1574), and that is not the library's heap.
+    static ON: Cell<bool> = const { Cell::new(false) };
+}
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         let p = unsafe { System.alloc(l) };
-        if !p.is_null() {
+        if !p.is_null() && ON.with(|o| o.get()) {
             let now = CUR.fetch_add(l.size(), Ordering::SeqCst) + l.size();
             PEAK.fetch_max(now, Ordering::SeqCst);
         }
@@ -32,7 +39,9 @@ unsafe impl GlobalAlloc for Counting {
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
         unsafe { System.dealloc(p, l) };
-        CUR.fetch_sub(l.size(), Ordering::SeqCst);
+        if ON.with(|o| o.get()) {
+            CUR.fetch_sub(l.size(), Ordering::SeqCst);
+        }
     }
 }
 
@@ -81,6 +90,7 @@ fn refused(r: Result<impl std::fmt::Debug, SolveRefusal>, budget: usize, what: &
 
 #[test]
 fn budget_refuses_before_allocating() {
+    ON.with(|o| o.set(true));
     const K: usize = 12;
     let n = K * K * K;
     let t = grid3(K);

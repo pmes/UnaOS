@@ -1,0 +1,11 @@
+mutation in doc_core/src/hole.rs:
+- if *y == 0.0 {
++ if *y >= 0.0 {
+
+rc 101
+test a_hole_in_a_shaft_in_one_statement ... FAILED
+thread 'a_hole_in_a_shaft_in_one_statement' (13896) panicked at unaos/libs/cad/doc_core/tests/cross.rs:58:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p doc_core --test cross`
+
+restored: sha256 52a9dcf8c9a5f8e5fd701681e20130293aa9d53f069a3e52cc8802f11ee9a346 before, 52a9dcf8c9a5f8e5fd701681e20130293aa9d53f069a3e52cc8802f11ee9a346 after

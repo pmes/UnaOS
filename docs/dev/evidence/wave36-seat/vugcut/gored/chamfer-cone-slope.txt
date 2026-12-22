@@ -1,0 +1,22 @@
+
+running 3 tests
+test what_the_chain_road_cannot_do_is_refused_by_name ... ok
+test a_tangent_chain_is_chamfered_to_the_closed_form ... FAILED
+test a_tangent_chain_is_filleted_to_the_closed_form ... ok
+
+failures:
+
+---- a_tangent_chain_is_chamfered_to_the_closed_form stdout ----
+
+thread 'a_tangent_chain_is_chamfered_to_the_closed_form' (28282) panicked at unaos/libs/cad/brep_core/tests/fillet_chain.rs:143:76:
+pocket floor (concave): EdgeOffSurface { edge: Id(78), face: Id(105) }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_tangent_chain_is_chamfered_to_the_closed_form
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+
+error: test failed, to rerun pass `-p brep_core --test fillet_chain`

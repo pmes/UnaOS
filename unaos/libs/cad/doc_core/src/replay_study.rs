@@ -294,6 +294,7 @@ impl core::fmt::Display for Failure {
             Fault::FaceOnNone { name, bodies } => write!(f, "FaceOnNone: the face [{name}] is a face of none of the study's bodies ({})", bodies.join(", ")),
             Fault::NotInStudy { body, study } => write!(f, "NotInStudy: body {body} is not one of study {study}'s bodies; add it to the study's of=[...]"),
             Fault::BadFaceWord { name, what } => write!(f, "BadFaceWord: the face word [{name}] does not read: {what}"),
+            Fault::Hole(w) => write!(f, "Hole: {w}"), // VUG-HOLE-FEATURE (SR1560)
             Fault::Material(e) => write!(f, "Material: {e}"),
             Fault::Upstream(u) => write!(f, "Upstream: waits on {u}, which did not replay"),
             other => write!(f, "{:?}", other),

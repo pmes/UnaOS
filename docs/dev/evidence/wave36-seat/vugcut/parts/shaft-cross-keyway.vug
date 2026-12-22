@@ -1,0 +1,31 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point a sketch=s1 x=0 y=0
+point b sketch=s1 x=80 y=0
+point c sketch=s1 x=80 y=8
+point d sketch=s1 x=50 y=8
+point e sketch=s1 x=50 y=12
+point f sketch=s1 x=0 y=12
+line l1 sketch=s1 a=a b=b
+line l2 sketch=s1 a=b b=c
+line l3 sketch=s1 a=c b=d
+line l4 sketch=s1 a=d b=e
+line l5 sketch=s1 a=e b=f
+line l6 sketch=s1 a=f b=a
+revolve sh sketch=s1 outer=l1 axis_o=[0 0] axis_d=[1 0] angle=6.283185307179586
+sketch s2 o=[0 0 13] z=[0 0 1] x=[1 0 0]
+point ka sketch=s2 x=8 y=-2
+point kb sketch=s2 x=24 y=-2
+point kc sketch=s2 x=24 y=2
+point kd sketch=s2 x=8 y=2
+point kr sketch=s2 x=24 y=0
+point kl sketch=s2 x=8 y=0
+line k1 sketch=s2 a=ka b=kb
+arc k2 sketch=s2 centre=kr r=2 start=-1.5707963267948966 end=1.5707963267948966
+line k3 sketch=s2 a=kc b=kd
+arc k4 sketch=s2 centre=kl r=2 start=1.5707963267948966 end=4.71238898038469
+extrude kw sketch=s2 outer=k1 dir=[0 0 -1] length=3.5
+fillet kf on=kw edges=[[edge [extrude cap_end 0 0] [swept extrude k1]] [edge [extrude cap_end 0 0] [swept extrude k2]] [edge [extrude cap_end 0 0] [swept extrude k3]] [edge [extrude cap_end 0 0] [swept extrude k4]]] r=0.5
+boolean part op=difference a=sh b=kw
+hole h1 on=part face=[operand 0 [swept revolve l5]] at=[40 0] d=6 depth=thru cbore=[10 4]
+hole h2 on=part face=[operand 0 [operand 0 [swept revolve l3]]] at=[65 0] d=4 depth=6 tip=118
