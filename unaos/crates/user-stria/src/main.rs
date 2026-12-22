@@ -628,7 +628,7 @@ impl Session {
             })?;
             let snd = Sound::new(dec).map_err(|e| refuse(e.clone(), e))?;
             s.a_codec = snd.codec;
-            s.dur_ms = audio_core::AudioDecoder::info(&snd.dec).frames.map_or(0, |f| f * 1000 / snd.rate.max(1) as u64);
+            s.dur_ms = poster::sound_ms(path, &src, &snd);
             s.sound = Some(snd);
             return Ok(s);
         }

@@ -22,7 +22,7 @@ use thumb_core::{FirstPicture, Rgba};
 
 use crate::media::{self, Dst, Out, Sound, VDec};
 use crate::reader::{self, Found, Src};
-use crate::sys::{append, now_ms, sleep_ms};
+use crate::sys::{append, attr_int, attrs, now_ms, sleep_ms, stat};
 use crate::{budget, Line};
 
 const PATH: &str = "/dev/quicklook/poster";
@@ -167,7 +167,7 @@ fn look(path: &str, w: usize, h: usize) -> (String, Option<Picture>) {
     };
     let Some(format) = demux_core::probe(&head) else {
         let Some(snd) = src.sound().ok().and_then(|d| Sound::new(d).ok()) else { return (String::from("Not a format Stria plays."), None) };
-        return (sound_lines(&snd), None);
+        return (sound_lines(&snd, sound_ms(path, &src, &snd)), None);
     };
     let mut d = match open(&src, format, room) {
         Ok(d) => d,
@@ -175,7 +175,7 @@ fn look(path: &str, w: usize, h: usize) -> (String, Option<Picture>) {
     };
     let Some(vt) = d.video_track().cloned() else {
         let snd = audio_core::container::open_demuxed(d.share()).ok().map(audio_core::Decoder::from_source).and_then(|d| Sound::new(d).ok());
-        return (snd.map_or(String::from("Not a format Stria plays."), |s| sound_lines(&s)), None);
+        return (snd.map_or(String::from("Not a format Stria plays."), |s| sound_lines(&s, d.duration_ns() / 1_000_000)), None);
     };
     let sound = d.audio_track().map_or("none", |a| media::tok(&a.codec));
     let fps = match rate(&mut d, &vt) {
@@ -210,8 +210,22 @@ fn open(src: &Src, format: Format, room: usize) -> Result<Demuxer, demux_core::E
     Demuxer::open_indexed_at(src.at(), OpenOptions { cueless_lazy: true, head_max: d.head_max.min(room as u64 / 2), ..d })
 }
 
-fn sound_lines(s: &Sound) -> String {
-    let ms = audio_core::AudioDecoder::info(&s.dec).frames.map_or(0, |f| f * 1000 / s.rate.max(1) as u64);
+/// How long a bare sound file plays, in ms (0: not known). Its decoder says so from the headers; an Ogg's says nothing until it
+/// has played, so the length stored with the file (`media:duration_ms`, when it is of this mtime), and with none stored, or on a
+/// volume without attributes, its last page.
+pub fn sound_ms(path: &str, src: &Src, s: &Sound) -> u64 {
+    use una_abi::attr_keys::{FACTS_MTIME, MEDIA_DURATION_MS};
+    if let Some(f) = audio_core::AudioDecoder::info(&s.dec).frames.filter(|f| *f > 0) {
+        return f * 1000 / s.rate.max(1) as u64;
+    }
+    let stored = attrs(path.as_bytes()).ok().and_then(|rows| {
+        let now = stat(path.as_bytes()).ok()?.mtime as i64;
+        attr_int(&rows, MEDIA_DURATION_MS).filter(|ms| *ms > 0 && attr_int(&rows, FACTS_MTIME) == Some(now))
+    });
+    stored.map(|ms| ms as u64).or_else(|| sound_facts(src, 0).ok()??.duration_ms).unwrap_or(0)
+}
+
+fn sound_lines(s: &Sound, ms: u64) -> String {
     let len = if ms > 0 { alloc::format!("\nLength: {}", crate::ui::clock_text(ms)) } else { String::new() };
     alloc::format!("Audio: {}  {}{}", s.codec.to_ascii_uppercase(), s.words(), len)
 }

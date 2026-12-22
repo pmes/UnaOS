@@ -361,6 +361,27 @@ pub fn attrs(path: &[u8]) -> Result<Vec<u8>, i64> {
     }
 }
 
+/// The first of [`attrs`]' rows: its key, its value wire, the rows after it.
+pub fn attr_row(rows: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
+    let k = u16::from_le_bytes([*rows.first()?, *rows.get(1)?]) as usize;
+    let (key, wire) = (rows.get(2..2 + k)?, rows.get(2 + k..)?);
+    let (_, _, used) = una_abi::attr_wire_parse(wire).ok()?;
+    Some((key, &wire[..used], &wire[used..]))
+}
+
+/// The number [`attrs`]' rows hold as `key`.
+pub fn attr_int(rows: &[u8], key: &str) -> Option<i64> {
+    let mut rest = rows;
+    while let Some((k, wire, after)) = attr_row(rest) {
+        if k == key.as_bytes() {
+            let (tag, v, _) = una_abi::attr_wire_parse(wire).ok()?;
+            return if tag == una_abi::ATTR_TAG_INT { Some(i64::from_le_bytes(v.try_into().ok()?)) } else { None };
+        }
+        rest = after;
+    }
+    None
+}
+
 /// Set attribute `key` of `path` to `wire` (one value wire). 0 or -errno.
 pub fn set_attr(path: &[u8], key: &[u8], wire: &[u8]) -> i64 {
     let mut req = alloc::vec![0u8; una_abi::ATTR_REQ_HDR_LEN + path.len() + key.len() + wire.len()];

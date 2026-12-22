@@ -23,7 +23,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use una_abi::{ENOENT, ENOTSUP};
 
-use crate::sys::{append, attrs, read_file, rename, set_attr, unlink, write_file};
+use crate::sys::{append, attr_row, attrs, read_file, rename, set_attr, unlink, write_file};
 
 /// What the save writes beside the file, and what it moves the old file to.
 pub const NEW: &str = ".stria-new";
@@ -86,13 +86,11 @@ fn carry(from: &[u8], to: &[u8]) -> Option<usize> {
     };
     let (mut rest, mut lost) = (&rows[..], 0);
     while rest.len() >= 2 {
-        let k = u16::from_le_bytes([rest[0], rest[1]]) as usize;
-        let (Some(key), Some(wire)) = (rest.get(2..2 + k), rest.get(2 + k..)) else { return None };
-        let Ok((_, _, used)) = una_abi::attr_wire_parse(wire) else { return None };
-        if !systems_own(key) && set_attr(to, key, &wire[..used]) < 0 {
+        let (key, wire, after) = attr_row(rest)?;
+        if !systems_own(key) && set_attr(to, key, wire) < 0 {
             lost += 1;
         }
-        rest = &wire[used..];
+        rest = after;
     }
     Some(lost)
 }
