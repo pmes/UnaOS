@@ -7116,6 +7116,8 @@ fn panic(info: &PanicInfo) -> ! {
     // `try_lock` to itself and dropped the whole panic message: red screen, no words). It also flushes
     // anything other cores had staged just before the fault. Takes no lock, so it cannot deadlock.
     #[cfg(all(target_arch = "x86_64", feature = "wc"))] unaos_kernel::video::panicscreen::note_panic(info); unaos_kernel::serial_ring::enter_panic_mode(); // PANICSCREEN (B406): the reason and its file:line, first (only the first entry counts)
+    #[cfg(target_arch = "aarch64")]
+    unaos_kernel::arch::kstack::stop_machine("panic");
     // The stop screen, with the message and its place on it (visible on hardware with no serial), then the same on serial.
     let what = format_args!("{}", unaos_kernel::video::stopscreen::ERROR);
     match info.location() {
@@ -7124,7 +7126,9 @@ fn panic(info: &PanicInfo) -> ! {
     }
     serial_println!("=== KERNEL PANIC ===");
     serial_println!("{}", info);
-    #[cfg(all(target_arch = "x86_64", feature = "wc"))] unaos_kernel::video::panicscreen::finish(); #[cfg(not(all(target_arch = "x86_64", feature = "wc")))] unaos_kernel::arch::hlt_loop(); // PANICSCREEN (B406): the log, the 10 s countdown, the restart (UNAOS_PANIC_HOLD holds)
+    #[cfg(target_arch = "aarch64")]
+    unaos_kernel::arch::kstack::halt();
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))] unaos_kernel::video::panicscreen::finish(); #[cfg(all(target_arch = "x86_64", not(feature = "wc")))] unaos_kernel::arch::hlt_loop(); // PANICSCREEN (B406): the log, the 10 s countdown, the restart (UNAOS_PANIC_HOLD holds)
 }
 
 // ── JETSON-EL0 (M1b): the Orin's first EL0 round trip ───────────────────────────────────────────────

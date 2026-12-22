@@ -3794,7 +3794,7 @@ its one free register, and counts how deep the core is in faults. A nested fault
 one with SP outside that stack, prints `[stack] EMERGENCY SPENT` once and stops the machine; a fault after that halts without a
 word, so no fault can loop. A handler that returns 1 (the Orin's EC=0 heal, erratum 1941500) resumes on the interrupted stack. A nested
 fault inside the entry itself still loses the outer state on 24 instructions on the way in (34 when the fault being entered is
-itself nested) and 14 on the way out; `state_lost` knows them by address, and that core stops with a line that says so. TPIDR must be valid or 0 before the vectors are installed: every core calls `percpu::init` first, the Orin boot
+itself nested) and 14 on the way out; `state_lost` knows them by address, and the machine stops with a line that says so. TPIDR must be valid or 0 before the vectors are installed: every core calls `percpu::init` first, the Orin boot
 core at the early install. ESR/ELR/FAR are read by CurrentEL: on virt and the Orin the boot core is at EL1 while others are at EL2.
 
 **The pool.** 90 slots: 16 KiB x32, 32 KiB x48, 64 KiB x8, 256 KiB x2, 3792 KiB in all. A slot is `[guard 4096][absorber
@@ -3808,10 +3808,14 @@ its EL1 flush and prints what it held (`[mmu] vttbr ..`). A virt or Orin seconda
 there, and an EL1&0 invalidate it issues (a program slot built or torn down by a kernel task) acts on its own VMID.
 
 **A stack that ran out stops the machine.** `kstack::overrun` recognises a data abort in a slot's guard page: serial panic mode
-first, then an SGI to the other dispatching cores and up to 100 ms for them to park, then `[stack] OVERFLOW`, then the panic
-screen with the task's name (painted only if the console lock is free), then `:: STACKS: .. FAIL` on serial only. The task is
-named only when the interrupted SP is in that slot; otherwise the line is `[stack] GUARD HIT` and the screen blames the kernel. A core that runs masked parks at its next interrupt or dispatch; `stopped=` says how many had. If
-two cores fail at once only the first reports.
+first, then an SGI to the other cores (core 0 also where it runs its own loop and not the scheduler's) and up to 100 ms for them to park, then `[stack] OVERFLOW`, then the panic
+screen with the task's name (painted without a lock), then `:: STACKS: .. FAIL` on serial only. The task is
+named only when the interrupted SP is in that slot; otherwise the line is `[stack] GUARD HIT` and the screen blames the kernel. A core that runs masked parks at its next interrupt or dispatch; `stopped=` says how many had, and
+`[stop] cpu=N did not stop in 100 ms` names each that had not. If two cores fail at once only the first reports.
+
+**Every other kernel fault, and a panic, stops the machine the same way** (`kstack::stop_machine`): the other cores first, then the
+stop screen with the fault's name and addresses. A program's own fault does not come here: `aarch64_el0_fault_handler` ends the
+program. An SError taken while a program runs does, because it is asynchronous and may be the kernel's own late write.
 
 **What a stop does to a disk.** A core that parks at once can be between two sectors of a write. To the disk that is a power cut.
 UnaFS is copy-on-write: a commit that did not finish leaves the old root in force. FAT has no journal: a file, its directory entry
@@ -3820,7 +3824,7 @@ doing DMA is not stopped.
 
 Fixtures: `tests stackemerg` (a marked breakpoint and a nested one on every dispatching core), `tests stackpool`, and `tests
 stackstop now`, which gives the overrun report with `via=test`, spends the emergency stack and leaves the machine stopped. The
-last runs only when typed with its word.
+last runs only when typed with its word, as does `tests kfault now`, a kernel read of an address nothing maps.
 
 Left for the arming step, after MASKEDBINDSTACK: the guard entries themselves in every root, guards under the secondary, boot
 and emergency stacks, `repair_fb_l2`'s skip on the Orin, `tests sg-scratch` over a real overrun. Then the EL0 stack charge.

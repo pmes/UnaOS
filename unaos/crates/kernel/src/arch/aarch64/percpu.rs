@@ -164,6 +164,12 @@ pub fn this_cpu() -> &'static PerCpuData {
     unsafe { &*(read_tpidr() as *const PerCpuData) }
 }
 
+/// This core's index, or `NUM_CPUS` before its `init`. For the fault and panic paths, which can come first.
+pub fn index_or_none() -> usize {
+    let p = read_tpidr();
+    (0..NUM_CPUS).find(|&c| unsafe { &raw const PERCPU[c] } as u64 == p).unwrap_or(NUM_CPUS)
+}
+
 /// Another core's block, by index — for the BSP to read an AP's counters (e.g. the IPI smoke test).
 /// Cross-core reads go through the atomic fields; the struct itself is written once, at `init`.
 pub fn cpu(index: usize) -> &'static PerCpuData {

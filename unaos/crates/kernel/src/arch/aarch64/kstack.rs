@@ -52,7 +52,7 @@ fn sp_now() -> u64 {
 }
 
 fn cpu_now() -> usize {
-    percpu::this_cpu().cpu_index as usize
+    percpu::index_or_none()
 }
 
 /// `__vec_sync_el`'s last call on a core: the emergency stack itself is spent. SP is back at its top, `sp` is what it
@@ -65,14 +65,14 @@ extern "C" fn aarch64_emergency_spent(sp: u64) -> ! {
     let (stopped, of) = stop_others();
     let (lo, hi) = emergency_span(cpu);
     serial_println!("[stack] EMERGENCY SPENT cpu={} sp={:#x} stack={:#x}..{:#x} pc={:#x} fault={:#x} esr={:#x} stopped={}/{} -> machine stopped", cpu, sp, lo, hi, elr, far, esr, stopped, of);
-    screen(format_args!("The kernel failed while it was handling another failure."));
+    screen(format_args!("The kernel failed while it was handling another failure."), format_args!(""));
     halt()
 }
 
 /// The words on the glass, and the same words on serial (`boot-leg.sh` looks for the first).
-fn screen(what: core::fmt::Arguments) {
+pub fn screen(what: core::fmt::Arguments, detail: core::fmt::Arguments) {
     use crate::video::stopscreen::{HEAD, RESTART};
-    crate::video::fbcon::panic_screen(what, format_args!(""));
+    crate::video::fbcon::panic_screen(what, detail);
     serial_println!("{}", HEAD);
     serial_println!("{}", what);
     serial_println!("{}", RESTART);
@@ -270,7 +270,7 @@ static STOP: AtomicU32 = AtomicU32::new(0);
 static PARKED: AtomicU32 = AtomicU32::new(0);
 
 /// Interrupts masked, for good.
-fn halt() -> ! {
+pub fn halt() -> ! {
     unsafe { core::arch::asm!("msr daifset, #0xf", options(nomem, nostack, preserves_flags)) };
     loop {
         unsafe { core::arch::asm!("wfe", options(nomem, nostack, preserves_flags)) };
@@ -295,8 +295,18 @@ fn park(by: u32) {
     }
 }
 
-/// Stop the other dispatching cores: an SGI each and up to 100 ms for them to park. `(parked, asked)`. A core that runs
-/// with interrupts masked, or gets none (QEMU raspi4b), parks at its next dispatch pass, inside that time or after it.
+/// A kernel fault or a panic: this core takes no more interrupts, the others stop. Before a word is painted, so no other
+/// core draws over it, and none goes on writing to a disk. The caller ends in [`halt`].
+pub fn stop_machine(cause: &str) {
+    unsafe { core::arch::asm!("msr daifset, #0xf", options(nomem, nostack, preserves_flags)) };
+    crate::serial_ring::enter_panic_mode();
+    let (stopped, of) = stop_others();
+    serial_println!("[stop] cause={} cpu={} stopped={}/{} -> machine stopped", cause, cpu_now(), stopped, of);
+}
+
+/// Stop the other cores that run tasks: an SGI each and up to 100 ms for them to park. `(parked, asked)`. A core that runs
+/// with interrupts masked, or gets none (QEMU raspi4b), parks at its next dispatch pass, inside that time or after it; one
+/// that has not parked in time is named. Core 0 is asked even where it is not `dispatches` (the Orin's and virt's own loop).
 /// Two cores that fail at once: the second one parks here and only the first reports.
 fn stop_others() -> (u32, u32) {
     let me = cpu_now();
@@ -304,7 +314,7 @@ fn stop_others() -> (u32, u32) {
         park(by);
     }
     let mut asked = 0u32;
-    for c in (0..NUM_CPUS).filter(|&c| c != me && super::sched::dispatches(c)) {
+    for c in (0..NUM_CPUS).filter(|&c| c != me && (super::sched::dispatches(c) || c == 0 && me < NUM_CPUS)) {
         asked |= 1 << c;
         #[cfg(feature = "baremetal")]
         super::gic::send_sgi(c, super::smp::IPI_RESCHED);
@@ -315,7 +325,11 @@ fn stop_others() -> (u32, u32) {
     while PARKED.load(Acquire) & asked != asked && super::timer::cntpct() < until {
         core::hint::spin_loop();
     }
-    ((PARKED.load(Acquire) & asked).count_ones(), asked.count_ones())
+    let parked = PARKED.load(Acquire) & asked;
+    for c in (0..NUM_CPUS).filter(|c| (asked & !parked) >> c & 1 != 0) {
+        serial_println!("[stop] cpu={} did not stop in 100 ms: it may run on until its next interrupt or task switch", c);
+    }
+    (parked.count_ones(), asked.count_ones())
 }
 
 // ── The overrun report ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -367,16 +381,16 @@ fn stop_for((name, id, lo, hi): (&'static str, u64, u64, u64), pc: u64, far: u64
     let (stopped, of) = stop_others();
     if !ran_out(lo, hi, sp) {
         serial_println!("[stack] GUARD HIT slot={}:{} fault={:#x} pc={:#x} sp={:#x} via={} cpu={} stopped={}/{} -> machine stopped", name, id, far, pc, sp, via, cpu_now(), stopped, of);
-        screen(format_args!("The kernel reached into memory it must not use."));
+        screen(format_args!("The kernel reached into memory it must not use."), format_args!(""));
         return;
     }
     serial_println!("[stack] OVERFLOW task={}:{} stack={:#x}..{:#x} size={} fault={:#x} pc={:#x} depth={} via={} cpu={} stopped={}/{} -> machine stopped", name, id, lo, hi, hi - lo, far, pc, hi.wrapping_sub(far), via, cpu_now(), stopped, of);
-    screen(format_args!("The kernel task \"{}\" ran past the end of its stack.", name));
+    screen(format_args!("The kernel task \"{}\" ran past the end of its stack.", name), format_args!(""));
     // Last, and on serial only (`stacks::out`). It takes a lock the task may have died holding; the screen is up by then.
     crate::stacks::breached(name, id, (hi - lo) as usize, 3);
 }
 
-// ── tests stackemerg, tests stackstop ───────────────────────────────────────────────────────────────────────────────
+// ── tests stackemerg, tests stackstop, tests kfault ───────────────────────────────────────────────────────────────────────────────
 
 /// The fixtures' breakpoints: the outer one, the one taken inside its handler, and the one that runs the stack out.
 const BRK_OUTER: u64 = 0x5E01;
@@ -533,6 +547,18 @@ fn stop_fixture() {
     unsafe { core::arch::asm!("brk #0x5e03") };
 }
 
+/// `tests kfault now`: stops the machine with a read of an address nothing maps. Typed only, like `stackstop`.
+fn kfault_fixture() {
+    if cfg!(feature = "tests-at-boot") || crate::tests::arg().as_deref() != Some("now") {
+        serial_println!("[stop] kfault: not run. `tests kfault now` runs it, and it stops the machine.");
+        return;
+    }
+    serial_println!("[stop] kfault: the machine stops here");
+    // SAFETY: not safe on purpose. Beyond the kernel map's input range, so the read faults and touches nothing.
+    unsafe { core::arch::asm!("ldr {0}, [{0}]", inout(reg) 1u64 << 47 => _, options(nostack, readonly)) };
+    serial_println!("[stop] kfault: the read did not fault");
+}
+
 /// Register the fixtures once.
 pub fn ensure() {
     static DONE: AtomicBool = AtomicBool::new(false);
@@ -540,5 +566,6 @@ pub fn ensure() {
         crate::tests::register("stackemerg", emerg_fixture);
         crate::tests::register("stackpool", pool_fixture);
         crate::tests::register("stackstop", stop_fixture);
+        crate::tests::register("kfault", kfault_fixture);
     }
 }

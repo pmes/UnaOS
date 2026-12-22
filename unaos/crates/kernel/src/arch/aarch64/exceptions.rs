@@ -783,7 +783,9 @@ const EC0_SAME_PC_CAP: u32 = 32;
 /// Fatal-exception logger (called from the sync/fiq/serror stubs; `kind`: 0=sync, 2=fiq, 3=serror).
 /// `sp` is the interrupted stack pointer and `frame` the banked ELR/SPSR the entry reloads if this returns 1 (0 and null
 /// for fiq/serror). Reads the syndrome/return/fault-address registers of the EL it runs at, prints them, and
-/// halts — the ARM analogue of the x86 page-fault/GPF/double-fault handlers.
+/// stops the machine: every other core first, then the stop screen. A program's own fault is not this: at EL0 a synchronous
+/// one goes to `aarch64_el0_fault_handler`, which ends the program. An SError is asynchronous and names no program, so one
+/// taken while EL0 runs does stop the machine.
 ///
 /// JB1e exception: an EC=0x00 "unknown reason" sync fault whose D-side instruction word reads back
 /// valid is the PROVEN A78AE erratum-1941500 signature (stale I-side state; MIDR r0p1 is in the
@@ -871,10 +873,30 @@ extern "C" fn aarch64_fault_handler(kind: u64, sp: u64, frame: *mut u64) -> u64 
     };
     // ESR EC field (bits 31:26) classifies the exception — the single most useful number here.
     let ec = (esr >> 26) & 0x3F;
+    super::kstack::stop_machine("fault");
     serial_println!("=== AARCH64 EXCEPTION: {} ===", what);
     serial_println!("ESR={:#x} (EC={:#04x})  ELR={:#x}  FAR={:#x}", esr, ec, elr, far);
     if lost {
-        serial_println!("[stack] ELR is in the fault entry itself: the state of the fault it was handling is lost, so this core stops");
+        serial_println!("[stack] ELR is in the fault entry itself: the state of the fault it was handling is lost, so the machine stops");
+    }
+    // The glass before the probe below, which can fault in its turn.
+    let name = match (kind, ec) {
+        (0 | 4, 0x00) => "undefined instruction",
+        (0 | 4, 0x20 | 0x21) => "instruction abort",
+        (0 | 4, 0x24 | 0x25) => "data abort",
+        (0 | 4, 0x22) => "misaligned program counter",
+        (0 | 4, 0x26) => "misaligned stack pointer",
+        (0 | 4, 0x3C) => "breakpoint",
+        (3, _) => "asynchronous abort",
+        (2, _) => "unexpected fast interrupt",
+        _ => "exception",
+    };
+    let words = format_args!("{}", crate::video::stopscreen::ERROR);
+    // FAR holds an address for an abort with ISS.FnV clear and for a misaligned PC; otherwise it is stale.
+    if matches!(kind, 0 | 4) && (matches!(ec, 0x20 | 0x21 | 0x24 | 0x25) && esr >> 10 & 1 == 0 || ec == 0x22) {
+        super::kstack::screen(words, format_args!("{} in the kernel, pc={:#x} addr={:#x}", name, elr, far));
+    } else {
+        super::kstack::screen(words, format_args!("{} in the kernel, pc={:#x} code={:#x}", name, elr, esr));
     }
     // JB1f: when heals ran this boot, say so at the fatal stop — distinguishes "the budget/streak
     // cap declared this PC wedged" from "a fresh non-healable fault" without counting serial
@@ -911,7 +933,7 @@ extern "C" fn aarch64_fault_handler(kind: u64, sp: u64, frame: *mut u64) -> u64 
             (ctr >> 28) & 1,
         );
     }
-    crate::arch::hlt_loop();
+    super::kstack::halt();
 }
 
 /// M6b: a non-SVC synchronous exception from EL0 — data/instruction abort, alignment, UNDEF, a

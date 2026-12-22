@@ -65,4 +65,25 @@ STACKEMERG, STACKPOOL and :: STACKS: PASS. Reds: K3-mount, chrome-truth, VERDICT
 The glass at the stop: stopscreen-640x480.png, stopscreen-1920x1200.png. via=test: no real overrun. From the 1920x1200 run:
 [stack] OVERFLOW task=render:74 stack=0xd76e00..0xd7ee00 size=32768 fault=0xd75ff8 pc=0x12e9fc depth=36360 via=test cpu=1 stopped=3/3 -> machine stopped
 [stack] EMERGENCY SPENT cpu=1 sp=0xc0a200 stack=0xc0a000..0xc0e000 pc=0x12f924 fault=0xa03ff0 esr=0xf2005e02 stopped=3/3 -> machine stopped
-Not seen on a panel: the panic and x86 fault screens with their detail line, the x86 `wc` screen with its countdown, GUARD HIT, 2880x1800, any Orin or bench Pi.
+Not seen on a panel in these two runs: the panic and x86 fault screens with their detail line, the x86 `wc` screen with its countdown, GUARD HIT, 2880x1800, any Orin or bench Pi.
+
+== Pi, 1920x1200, typed, 75 s wall, no spec: a kernel data abort, then (second boot) a panic. c67e97eaa plus the stop-every-core change.
+The glass at the end of the wall: stopscreen-kfault-1920x1200.png, stopscreen-panic-1920x1200.png. Nothing follows either block on serial.
+[stop] kfault: the machine stops here
+[stop] cause=fault cpu=1 stopped=3/3 -> machine stopped
+=== AARCH64 EXCEPTION: SYNCHRONOUS ===
+ESR=0x96000004 (EC=0x25)  ELR=0x2b0f88  FAR=0x800000000000
+UnaOS stopped.
+The kernel hit an error it cannot recover from.
+Turn the power off and on to start again.
+
+[stop] cause=panic cpu=1 stopped=3/3 -> machine stopped
+=== KERNEL PANIC ===
+panicked at crates/kernel/src/shell.rs:5222:13:
+Manual Panic Requested by Architect!
+
+Earlier in the kfault boot three programs faulted at EL0 and only they ended:
+:: EL0 FAULT: task 'el0-wild-write' pid=48 KILLED — EC=0x24 ISS=0x4f ELR=0xa00044 FAR=0x0 ::
+:: EL0 FAULT: task 'el0-code-write' pid=49 KILLED — EC=0x24 ISS=0x4f ELR=0xa0005c FAR=0xa00058 ::
+:: EL0 FAULT: task 'el0-stack-exec' pid=50 KILLED — EC=0x20 ISS=0xf ELR=0xa03ff0 FAR=0xa03ff0 ::
+Not run: a core that does not stop in 100 ms, an SError or FIQ stop, a fault before percpu::init, virt, any Orin or bench Pi.
