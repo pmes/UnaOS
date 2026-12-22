@@ -4467,7 +4467,11 @@ impl FatBackend {
                 if let Some(w) = lost {
                     return ReplaceAnswer { outcome: ReplaceOutcome::Unsure(w), order, leaked: true };
                 }
-                if order == Order::Durable && !fr::acl_rekey(self.source, lba, off, first) {
+                // Re-keyed after a swap that is only issued in order too (every FAT replace today): a row left at 0 is
+                // matched by name alone after the next boot. `lost` above read the slot back naming `first`. A device
+                // that then keeps this row but loses the earlier publish at a power cut has a row that does not match:
+                // the rebuild installs no owner for that file.
+                if !fr::acl_rekey(self.source, lba, off, first) {
                     serial_println!("[fatreplace] owner row left at 0 (rekey refused) lba={} off={}", lba, off);
                 }
                 ReplaceAnswer { outcome: ReplaceOutcome::Replaced, order, leaked: impl_leaked || leaked_of(&old) }
