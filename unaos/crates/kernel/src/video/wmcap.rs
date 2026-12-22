@@ -293,8 +293,9 @@ mod live {
 
     /// Events the program has taken nothing of for this long: it hangs (BP-video-23's window).
     const HANG_MS: u64 = 2000;
-    /// A program that never says READY is watched from here on.
-    const READY_BOUND_MS: u64 = 1500;
+    /// A program is watched from its READY on: before it, it reads its fonts, and a slow stick may take long. One that never
+    /// says READY is watched from here on.
+    const READY_BOUND_MS: u64 = 30_000;
     /// Three exits inside this: no more starts this session.
     const EXIT_WINDOW_MS: u64 = 60_000;
     /// An exit sooner than this after READY is one of a row: each makes the next start wait longer, up to [`WAIT_MAX_MS`], and
