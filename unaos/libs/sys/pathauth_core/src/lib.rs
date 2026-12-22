@@ -176,7 +176,7 @@ pub fn user_name_of(principal: &str) -> Option<&str> {
     if name.is_empty() { None } else { Some(name) }
 }
 
-/// QUARRYPRINCIPAL C1 (LEDGER SR10295): the names the kernel acts or stamps rows under. No new account may take one.
+/// QUARRYPRINCIPAL C1 (LEDGER SR10298): the names the kernel acts or stamps rows under. No new account may take one.
 pub const RESERVED_NAMES: [&str; 5] = ["kernel", "anon", MACHINE_OWNER, SYSTEM_OWNER, SCRATCH_OWNER];
 
 /// Is `n` (an account name as typed) one of [`RESERVED_NAMES`], whatever its case?
@@ -965,7 +965,7 @@ pub fn notice_fits(n: &Notice) -> bool {
         && n.text.split('\n').all(|l| !l.is_empty() && ascii(l) && len(l) <= width)
 }
 
-// ── QUARRYPRINCIPAL C2 (LEDGER SR10295): who a line or a press at the glass acts as ──────────────────────────────────
+// ── QUARRYPRINCIPAL C2 (LEDGER SR10298): who a line or a press at the glass acts as ──────────────────────────────────
 
 /// Why the glass has no principal to act as.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1033,7 +1033,7 @@ mod tests {
         assert!(!notice_fits(&cut));
     }
 
-    /// QUARRYPRINCIPAL C1 (SR10295): every bare principal of the kernel is refused as a new account's name.
+    /// QUARRYPRINCIPAL C1 (SR10298): every bare principal of the kernel is refused as a new account's name.
     #[test]
     fn no_new_account_takes_a_principals_name() {
         for n in ["kernel", "anon", "machine", "system", "scratch", "Kernel", "SYSTEM"] {
@@ -1047,7 +1047,7 @@ mod tests {
         }
     }
 
-    /// QUARRYPRINCIPAL C2 (SR10295): the six arms, and the two builds whose console is the machine's.
+    /// QUARRYPRINCIPAL C2 (SR10298): the six arms, and the two builds whose console is the machine's.
     #[test]
     fn the_glass_is_the_person() {
         let g = glass_principal;
@@ -1060,7 +1060,7 @@ mod tests {
         assert_eq!(g(true, true, false, None, false), Err(GlassWhy::NoSession));
     }
 
-    /// QUARRYPRINCIPAL C2 (SR10295): the mark fails closed.
+    /// QUARRYPRINCIPAL C2 (SR10298): the mark fails closed.
     #[test]
     fn only_the_marked_task_is_the_wire() {
         for (m, c) in [(WIRE_NONE, Some(5)), (WIRE_NONE, None), (0, Some(0)), (0, None), (5, None), (5, Some(6)), (WIRE_NONE, Some(WIRE_NONE))] {

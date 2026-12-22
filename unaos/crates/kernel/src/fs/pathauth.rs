@@ -548,7 +548,7 @@ pub fn forced_latch_leg(mt: &crate::fs::vfs::MountTable) -> (bool, bool, u32, bo
 
 /// PATHAUTH2 (SR10257): the logged-in person's principal, `user:<name>#<uid>` (the never-reissued uid), or `None`
 /// with no session — what the kernel acts AS when it acts for the person at the glass (the panic log viewer, the Trash).
-/// QUARRYPRINCIPAL C1 (SR10295): from the users store's own record of the session, so every build with `login` answers
+/// QUARRYPRINCIPAL C1 (SR10298): from the users store's own record of the session, so every build with `login` answers
 /// (it read the arch's copy, which QEMU virt without ring 3 does not have).
 pub fn session_principal() -> Option<alloc::string::String> {
     #[cfg(feature = "login")]
@@ -733,7 +733,7 @@ pub fn pathwit_doubt_said(id: u64) -> bool {
 }
 
 // =====================================================================================================================
-// QUARRYPRINCIPAL C2 (LEDGER SR10295) — the desktop and the shell act AS the person at the glass.
+// QUARRYPRINCIPAL C2 (LEDGER SR10298) — the desktop and the shell act AS the person at the glass.
 //
 // `Actor` is one mount table, one principal and the session generation it was made in. `video/`, `shell.rs` and
 // `drivers/hda_play.rs` reach files only through one (`unaos/scripts/glassauth-gate.sh` holds that), so a surface

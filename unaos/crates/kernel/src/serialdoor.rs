@@ -177,7 +177,7 @@ mod imp {
                     return;
                 }
                 {
-                    let _wire = crate::fs::pathauth::WireMark::enter(); // QUARRYPRINCIPAL C2 (SR10295): this line came over the serial wire
+                    let _wire = crate::fs::pathauth::WireMark::enter(); // QUARRYPRINCIPAL C2 (SR10298): this line came over the serial wire
                     scratch(|pal| {
                         let _ = crate::origin::with(crate::origin::Origin::Door, || crate::shell::dispatch_command(&line, con, pal));
                     });

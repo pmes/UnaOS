@@ -78,7 +78,7 @@ mod imp {
     struct Entry {
         line: String,
         glass: bool,
-        /// QUARRYPRINCIPAL C2 (SR10295): the line came over the serial wire ([`submit_wire`]) and acts as the kernel.
+        /// QUARRYPRINCIPAL C2 (SR10298): the line came over the serial wire ([`submit_wire`]) and acts as the kernel.
         wire: bool,
     }
     struct Queue {
@@ -169,7 +169,7 @@ mod imp {
         submit_as(line, console, false)
     }
 
-    /// QUARRYPRINCIPAL C2 (SR10295): [`submit`] for a line the headless serial door read (`serialdoor.rs`, its one
+    /// QUARRYPRINCIPAL C2 (SR10298): [`submit`] for a line the headless serial door read (`serialdoor.rs`, its one
     /// caller). A line typed into any glass console is never tagged, whoever typed it.
     pub fn submit_wire(line: &str, console: &mut Console) -> bool {
         submit_as(line, console, true)
@@ -488,7 +488,7 @@ mod imp {
             }
         }
         let v = ABORT_VERB.try_lock().map(|v| v.clone()).unwrap_or_default();
-        ABORT_TID.store(0, Release); if reaped { crate::tests_watch::disarm_task(tid); crate::fs::pathauth::wire_clear(tid); /* QUARRYPRINCIPAL C2 (SR10295): the dead task's wire mark (its guard never drops) */ } // TESTWATCH (B532): a reaped job's watch ends with it; an abandoned one stays watched (LINE-NEUTRAL fold)
+        ABORT_TID.store(0, Release); if reaped { crate::tests_watch::disarm_task(tid); crate::fs::pathauth::wire_clear(tid); /* QUARRYPRINCIPAL C2 (SR10298): the dead task's wire mark (its guard never drops) */ } // TESTWATCH (B532): a reaped job's watch ends with it; an abandoned one stays watched (LINE-NEUTRAL fold)
         ABORTS.fetch_add(1, Relaxed);
         serial_println!("[shelltask] abort verb={} tid={} after_ms={} locks_released={} queued_kept={} how={}", v, tid, after, released, kept, how);
         PENDING.store(true, Release);

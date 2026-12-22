@@ -261,7 +261,7 @@ mod imp {
         // SAFETY: `arg` is the `Arc::into_raw` [`run_bounded`] handed this task — one strong count, ours.
         let s: Arc<Shared<R>> = unsafe { Arc::from_raw(arg as *const Shared<R>) };
         s.tid.store(crate::sync::here_tid(), Release);
-        let _k = crate::fs::pathauth::FixtureMark::leg(s.fixture); // QUARRYPRINCIPAL C2 (SR10295): a fixture's leg acts as the fixture
+        let _k = crate::fs::pathauth::FixtureMark::leg(s.fixture); // QUARRYPRINCIPAL C2 (SR10298): a fixture's leg acts as the fixture
         let r = (s.f)();
         drop(_k);
         *s.out.lock() = Some(r);

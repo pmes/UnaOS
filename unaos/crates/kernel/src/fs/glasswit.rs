@@ -3,7 +3,7 @@
 //
 //! CHARTER: Kernel — fs-core
 //!
-//! GLASSAUTH / QUARRYPRINCIPAL (LEDGER SR10295) — the witness `tests glassauth`: the desktop's own file surfaces act as
+//! GLASSAUTH / QUARRYPRINCIPAL (LEDGER SR10298) — the witness `tests glassauth`: the desktop's own file surfaces act as
 //! the person logged in. It runs after `tests pathauth` (that witness's last step), on the same task, because both open
 //! and close real sessions through `users::login` / `users::logout`. Two throw-away accounts, `gaa` and `gab`, with DRBG
 //! passwords; every probe prints `[glassauth] probe=<name> as=<who> path=<p> -> refused|hidden|served`; a probe that

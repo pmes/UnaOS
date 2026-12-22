@@ -291,7 +291,7 @@ pub fn name_ok(n: &[u8]) -> bool {
     n.iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
 }
 
-/// QUARRYPRINCIPAL C1 (LEDGER SR10295): a name the kernel itself acts under (`pathauth_core::RESERVED_NAMES`, host
+/// QUARRYPRINCIPAL C1 (LEDGER SR10298): a name the kernel itself acts under (`pathauth_core::RESERVED_NAMES`, host
 /// tested). Asked wherever a NEW account is made, never by the store's parser: an account that already carries such a
 /// name keeps logging in (its principal is `user:<name>#<uid>`, which matches none of them).
 pub fn reserved_name(n: &[u8]) -> bool {
@@ -388,7 +388,7 @@ pub enum UsersError {
     Truncated,
     /// The name is not a valid user name (see [`name_ok`]).
     BadName,
-    /// QUARRYPRINCIPAL C1 (SR10295): a new account may not take a name the kernel uses as a principal ([`reserved_name`]).
+    /// QUARRYPRINCIPAL C1 (SR10298): a new account may not take a name the kernel uses as a principal ([`reserved_name`]).
     Reserved,
     /// A user of that name already exists.
     Exists,
@@ -4758,7 +4758,7 @@ pub fn pathwit_home_fail_once() {
     HOME_FAIL_ONCE.store(true, core::sync::atomic::Ordering::Release);
 }
 
-/// QUARRYPRINCIPAL C1 (SR10295), `tests glassauth` (test images only): one account made past [`reserved_name`], as a
+/// QUARRYPRINCIPAL C1 (SR10298), `tests glassauth` (test images only): one account made past [`reserved_name`], as a
 /// machine that had such an account before the rule.
 #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
 static RESERVED_PAST: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);

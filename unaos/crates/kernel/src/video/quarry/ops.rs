@@ -909,7 +909,7 @@ fn do_info() {
 
 // ── keyboard ────────────────────────────────────────────────────────────────────────────────────
 
-/// QUARRYPRINCIPAL C1 (SR10295): who an attribute edit is made as; `None` with accounts and nobody logged in.
+/// QUARRYPRINCIPAL C1 (SR10298): who an attribute edit is made as; `None` with accounts and nobody logged in.
 pub(crate) fn attr_editor() -> Option<String> {
     #[cfg(feature = "login")]
     return crate::fs::pathauth::session_principal();
@@ -921,7 +921,7 @@ fn commit_edit() {
     let Some(e) = EDIT.lock().take() else { return };
     match e.target {
         Target::Attr(path, key, int) => {
-            // QUARRYPRINCIPAL C1 (SR10295): as the person's full principal. The bare name went to the volume before, and
+            // QUARRYPRINCIPAL C1 (SR10298): as the person's full principal. The bare name went to the volume before, and
             // an account named `kernel` wrote with the kernel's authority. A build with no accounts keeps `P`.
             let Some(who) = attr_editor() else {
                 say(String::from("The attribute wasn't changed: no one is logged in."));

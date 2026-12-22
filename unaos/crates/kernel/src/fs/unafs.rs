@@ -6565,7 +6565,7 @@ fn read_verdict(fs: &mut KernelUnaFS, ino: &::unafs::inode::Inode, principal: &s
 }
 
 // =================================================================================================
-// QUARRYPRINCIPAL C2 (LEDGER SR10295) — a file's kept versions, asked AS a principal. The volume is resolved once; the
+// QUARRYPRINCIPAL C2 (LEDGER SR10298) — a file's kept versions, asked AS a principal. The volume is resolved once; the
 // object is found, asked and used in ONE hold, so what was authorized is what is read or restored. TAIL-APPENDED.
 // =================================================================================================
 

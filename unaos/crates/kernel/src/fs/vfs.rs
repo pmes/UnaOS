@@ -4637,7 +4637,7 @@ impl MountTable {
 }
 
 impl MountTable {
-    /// QUARRYPRINCIPAL C2 (SR10295): could the row that governs `path` not be decided (a Doubt), so that a refusal there
+    /// QUARRYPRINCIPAL C2 (SR10298): could the row that governs `path` not be decided (a Doubt), so that a refusal there
     /// is "its permissions could not be checked" and not "you don't have permission"? Asked for the words only.
     pub fn doubt_at(&self, path: &str) -> bool {
         #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
