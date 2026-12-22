@@ -34922,12 +34922,11 @@ impl core::ops::DerefMut for PaceBuf {
         match self { PaceBuf::Heap(v) => v, PaceBuf::Frames { run, len, .. } => unsafe { core::slice::from_raw_parts_mut(crate::frames::run_pa(run) as *mut u8, *len) } }
     }
 }
-/// Per wm slot: the pair's charge in bytes, on its owner's books (`PACE_HELD`, the owner's slot in `PACE_BY`) or, once its
+/// Per wm slot: the pair's charge, on its owner's books (`PACE_HELD`, one word of pages, owner's slot and that slot's
+/// generation, so what is swapped out always says whose it is) or, once its
 /// row is gone and a lock is not free, on the kernel's (`PACE_KEPT`). Whoever swaps a value out settles it.
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 static PACE_HELD: SegVec<core::sync::atomic::AtomicU64> = SegVec::new(|| core::sync::atomic::AtomicU64::new(0));
-#[cfg(all(target_arch = "x86_64", feature = "wc"))]
-static PACE_BY: SegVec<core::sync::atomic::AtomicUsize> = SegVec::new(|| core::sync::atomic::AtomicUsize::new(0));
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 static PACE_KEPT: SegVec<core::sync::atomic::AtomicU64> = SegVec::new(|| core::sync::atomic::AtomicU64::new(0));
 /// The slot's CREATE2 row closed and its copies are not out yet; no new row takes the slot meanwhile.
@@ -34953,7 +34952,7 @@ fn pace_prime(id: WinId) {
     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
     {
         let s = (id as usize).wrapping_sub(1);
-        let _ = (PACE_EPOCH.get(s), PACE_HELD.get(s), PACE_BY.get(s), PACE_KEPT.get(s));
+        let _ = (PACE_EPOCH.get(s), PACE_HELD.get(s), PACE_KEPT.get(s));
         PACE_LOCK_PENDING.prime(s);
         PACE_REFUSED.clear(s);
     }
@@ -34971,7 +34970,6 @@ fn pace_row_leaving(id: WinId) {
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 fn pace_drop_pair(slot: usize, shadow: &mut PaceBuf, mirror: &mut PaceBuf) {
     use core::sync::atomic::Ordering::AcqRel;
-    use crate::usermem::{self as um, Pool, What};
     crate::arch::without_interrupts(|| {
         for b in [shadow, mirror] {
             if let PaceBuf::Frames { .. } = b {
@@ -34982,10 +34980,26 @@ fn pace_drop_pair(slot: usize, shadow: &mut PaceBuf, mirror: &mut PaceBuf) {
         }
         let held = PACE_HELD.get(slot).swap(0, AcqRel);
         if held != 0 {
-            um::release_what(PACE_BY.get(slot).load(core::sync::atomic::Ordering::Acquire), Pool::Frames, What::Pacer, held);
+            pace_uncharge(held);
         }
         kept_back(slot);
     });
+}
+const _: () = assert!(crate::procslot::SLOT_ID_MAX < 1 << 16);
+/// `PACE_HELD`'s word: pages `[63:40]`, slot `[39:24]`, the slot's generation `[23:0]`.
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+fn pace_charge(bytes: u64, slot: usize, sgen: u64) -> u64 {
+    (bytes >> 12) << 40 | (slot as u64) << 24 | sgen & 0xFF_FFFF
+}
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+fn pace_charge_bytes(held: u64) -> u64 {
+    (held >> 40) << 12
+}
+/// Off its owner's books, if that owner is still the slot's tenant (else `slot_end` took it with the rest).
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+fn pace_uncharge(held: u64) {
+    use crate::usermem::{release_from, Pool, What};
+    release_from((held >> 24) as usize & 0xFFFF, held & 0xFF_FFFF, Pool::Frames, What::Pacer, pace_charge_bytes(held));
 }
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 fn kept_back(slot: usize) {
@@ -35019,9 +35033,9 @@ fn pace_frames_pair(slot: usize, run: usize, surf: usize, len: usize, epoch: u32
         };
         *buf = PaceBuf::Frames { run: a, len, of: surf };
         *m = PaceBuf::Frames { run: b, len, of: surf };
+        let charge = pace_charge(2 * one, owner, g.sgen());
         um::commit(g);
-        PACE_BY.get(slot).store(owner, Release);
-        PACE_HELD.get(slot).store(2 * one, Release);
+        PACE_HELD.get(slot).store(charge, Release);
         surface::PAIRS.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
         Ok(())
     });
@@ -35064,7 +35078,7 @@ fn pace_reap() {
     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
     {
         use core::sync::atomic::{AtomicBool, Ordering::{AcqRel, Acquire}};
-        use crate::usermem::{self as um, Pool, What};
+        use crate::usermem::{self as um, Pool};
         static SAID: AtomicBool = AtomicBool::new(false);
         if PACE_PENDING_N.load(Acquire) == 0 {
             return;
@@ -35079,9 +35093,9 @@ fn pace_reap() {
                 let held = crate::arch::without_interrupts(|| {
                     let held = PACE_HELD.get(s).swap(0, AcqRel);
                     if held != 0 {
-                        um::kernel_reserve(Pool::Frames, held);
-                        PACE_KEPT.get(s).fetch_add(held, AcqRel);
-                        um::release_what(PACE_BY.get(s).load(Acquire), Pool::Frames, What::Pacer, held);
+                        um::kernel_reserve(Pool::Frames, pace_charge_bytes(held));
+                        PACE_KEPT.get(s).fetch_add(pace_charge_bytes(held), AcqRel);
+                        pace_uncharge(held);
                     }
                     if !PACE_LOCK_PENDING.test(s) {
                         kept_back(s); // the lock's holder was another call of this, and it is through
@@ -35089,7 +35103,7 @@ fn pace_reap() {
                     held
                 });
                 if held != 0 && !SAID.swap(true, AcqRel) {
-                    serial_println!("[surf] pacer copies held slot={} kb={} cause=shadow-lock", s, held >> 10);
+                    serial_println!("[surf] pacer copies held slot={} kb={} cause=shadow-lock", s, pace_charge_bytes(held) >> 10);
                 }
                 continue;
             };

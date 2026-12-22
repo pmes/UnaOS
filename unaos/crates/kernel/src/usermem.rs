@@ -78,6 +78,8 @@ pub struct Grant { slot: usize, pool: Pool, bytes: u64, kernel_extra: u64, class
 
 impl Grant {
     pub fn bytes(&self) -> u64 { self.bytes }
+    /// The generation of the slot it was asked for: what [`release_from`] wants back.
+    pub fn sgen(&self) -> u64 { self.sgen }
     /// A launch's ask was made before its slot existed: the slot it is committed to.
     /// The pending bytes move to the slot's books (returned by its `slot_end` if the grant is never settled).
     pub fn bind(&mut self, s: usize) {
@@ -418,9 +420,22 @@ pub fn release(s: usize, pool: Pool, bytes: u64) {
 
 /// As `release`, for the cap class of `what` (a surface goes back as a surface).
 pub fn release_what(s: usize, pool: Pool, what: What, bytes: u64) {
+    release_body(s, pool, what, bytes, None);
+}
+
+/// As `release_what`, for a charge taken in generation `sgen` of the slot (its low 24 bits): once that tenant's `slot_end`
+/// has run, its books are closed and nothing is taken from the next tenant's.
+pub fn release_from(s: usize, sgen: u64, pool: Pool, what: What, bytes: u64) {
+    release_body(s, pool, what, bytes, Some(sgen));
+}
+
+fn release_body(s: usize, pool: Pool, what: What, bytes: u64, sgen: Option<u64>) {
     let class = cap_of(&what).filter(|&c| c != CapOn::Read);
     let d = budget(|| {
         let i = pool as usize;
+        if s < N && sgen.is_some_and(|g| (SGEN[s].load(Relaxed) ^ g) & 0xFF_FFFF != 0) {
+            return false;
+        }
         // REVIEW 7: ONE clamp for the slot and the total — a release above what the slot holds takes only what it
         // holds from both, and says so.
         let take = if s < N { bytes.min(HELD[i][s].load(Relaxed)) } else { bytes };
