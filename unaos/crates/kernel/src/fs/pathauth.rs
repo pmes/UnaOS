@@ -645,10 +645,6 @@ fn orphans_ready(mt: &crate::fs::vfs::MountTable) {
 /// session). Set and cleared by `users::login` / `users::logout`.
 static HOME_UNVERIFIED: crate::sync::Mutex<Option<alloc::string::String>> = crate::sync::Mutex::new(None);
 
-/// The words the person sees when the judge could not decide their home.
-pub const HOME_UNVERIFIED_TITLE: &str = "Home folder not opened";
-pub const HOME_UNVERIFIED_TEXT: &str = "Your home folder could not be checked, so it is not opened this session. Nothing in it was changed. Log out and log in again to retry; if this message comes back, ask the person who looks after this computer to check the disk.";
-
 /// Mark (`Some`) or clear (`None`) the session principal whose home is unverified.
 pub fn home_unverified_set(p: Option<alloc::string::String>) {
     crate::arch::without_interrupts(|| *HOME_UNVERIFIED.lock() = p);
@@ -681,8 +677,8 @@ fn session_ended(principal: &str) -> bool {
 // Review c10cdcc19 C2 (LEDGER SR10269) — a Doubt refusal is said in words, not only as "permission denied".
 // =====================================================================================================================
 
-pub const DOUBT_TITLE: &str = "Permissions could not be checked";
-pub const DOUBT_TEXT: &str = "UnaOS could not work out who this file belongs to, so it was not opened or changed. It may have been made by an older version of UnaOS. Ask the person who looks after this computer to check it.";
+/// The words (`pathauth_core::notice_fits` holds that they fit the dialog).
+const DOUBT: pathauth_core::Notice = pathauth_core::FILE_CLOSED;
 
 /// Listings and searches in flight (each asks every entry): a Doubt met there hides the entry and is not said.
 static DOUBT_QUIET: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
@@ -722,7 +718,7 @@ pub fn say_doubt(id: u64, principal: &str) {
         true
     });
     if first {
-        serial_println!("[pathauth] doubt said id={} principal={} notice=\"{}\"", id, principal, DOUBT_TITLE);
-        crate::fs::users::screen_notice(DOUBT_TITLE.as_bytes(), DOUBT_TEXT.as_bytes());
+        serial_println!("[pathauth] doubt said id={} principal={} notice=\"{}\"", id, principal, DOUBT.title);
+        crate::fs::users::screen_notice(DOUBT.title.as_bytes(), DOUBT.text.as_bytes());
     }
 }

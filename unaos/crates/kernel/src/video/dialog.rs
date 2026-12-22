@@ -657,7 +657,7 @@ pub enum Kind {
 }
 
 /// THE sorting table. An untabled title is INFORMATION (the Trash two-step, Get Info).
-pub const SORTED: [(&[u8], Kind); 7] = [
+pub const SORTED: [(&[u8], Kind); 11] = [
     (b"Quarry", Kind::Error),
     (b"Storage read-only", Kind::Error),
     (b"Log Out", Kind::Error),
@@ -665,7 +665,15 @@ pub const SORTED: [(&[u8], Kind); 7] = [
     (b"USB stick removed", Kind::Info),
     (b"Low Battery", Kind::Info),
     (b"Too many windows", Kind::Info),
+    // PATHAUTH3 (SR10269, review dfa26850e C3): a toast would cut these to one line of 52 characters
+    (pathauth_core::HOME_CLOSED.title.as_bytes(), Kind::Error),
+    (pathauth_core::FILE_CLOSED.title.as_bytes(), Kind::Error),
+    (pathauth_core::HOME_ASIDE.title.as_bytes(), Kind::Error),
+    (pathauth_core::CARD_IN_USE.title.as_bytes(), Kind::Error),
 ];
+
+/// The sizes `pathauth_core::notice_fits` checks its notices against are this dialog's.
+const _: () = assert!(TL == pathauth_core::NOTICE_TITLE && ML == pathauth_core::DIALOG_LINE && IL == pathauth_core::DIALOG_LINES);
 
 pub fn kind_of(title: &[u8]) -> Kind {
     SORTED.iter().find(|e| e.0 == title).map(|e| e.1).unwrap_or(Kind::Info)

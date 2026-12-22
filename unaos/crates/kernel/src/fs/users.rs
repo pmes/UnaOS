@@ -4459,10 +4459,10 @@ fn linux_end_for(closing: &str) -> usize {
     let (n, left) = { let _ = closing; (0usize, 0usize) };
     serial_println!("[users] session-end linux={} left={}", n, left);
     if left > 0 {
-        let text = alloc::format!("{} still closing. Unsaved work in them is lost.", left);
-        screen_notice(b"Linux programs ended", text.as_bytes());
+        let n = &pathauth_core::LINUX_LEFT;
+        screen_notice(n.title.as_bytes(), n.text.replace(n.fill.0, &alloc::format!("{}", left)).as_bytes());
     } else if n > 0 {
-        screen_notice(b"Linux programs ended", b"Closed at logout. Unsaved work in them is lost.");
+        screen_notice(pathauth_core::LINUX_ENDED.title.as_bytes(), pathauth_core::LINUX_ENDED.text.as_bytes());
     }
     n.saturating_sub(left)
 }
@@ -4570,8 +4570,8 @@ fn delete_unpark_home(p: &Parked) {
     if !(back && rec) {
         // Review C8 (SR10269): the rollback could not put the home back. Said on the glass; `ensure_home` refuses to
         // make this user a fresh home while the parked one is there.
-        let text = alloc::format!("Deleting the account {} did not finish, and its home folder could not be put back. Nothing in it was lost: it is kept as HOME/{}. The account will get no home folder until it is put back; ask the person who looks after this computer.", p.leaf, p.parked);
-        screen_notice(b"Home folder set aside", text.as_bytes());
+        let n = &pathauth_core::HOME_ASIDE;
+        screen_notice(n.title.as_bytes(), n.text.replace(n.fill.0, &p.parked).as_bytes());
     }
 }
 
@@ -4606,7 +4606,7 @@ fn home_unverified_begin(name: &[u8], id: u32) {
     let who = alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id);
     serial_println!("[users] home=/home/{} unverified principal={} (own-home refused this session)", core::str::from_utf8(name).unwrap_or("?"), who);
     crate::fs::pathauth::home_unverified_set(Some(who));
-    screen_notice(crate::fs::pathauth::HOME_UNVERIFIED_TITLE.as_bytes(), crate::fs::pathauth::HOME_UNVERIFIED_TEXT.as_bytes());
+    screen_notice(pathauth_core::HOME_CLOSED.title.as_bytes(), pathauth_core::HOME_CLOSED.text.as_bytes());
 }
 
 /// Review B2 witness: plant raw `bytes` as `HCRON/HOMEUID/<NAME>` on the store volume (a record the judge cannot read).

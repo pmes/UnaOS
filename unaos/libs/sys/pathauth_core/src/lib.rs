@@ -874,9 +874,96 @@ pub fn home_unverified_gate(v: Verdict, unverified: bool) -> Verdict {
     }
 }
 
+/// Where a notice is shown. The kernel's `video/dialog.rs` and `video/toast.rs` const-assert these sizes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Surface {
+    /// Three `\n`-separated lines of [`DIALOG_LINE`] characters.
+    Dialog,
+    /// One line of [`TOAST_LINE`] characters.
+    Toast,
+}
+pub const NOTICE_TITLE: usize = 24;
+pub const DIALOG_LINE: usize = 64;
+pub const DIALOG_LINES: usize = 3;
+pub const TOAST_LINE: usize = 52;
+
+/// A notice the file-authority code raises (review dfa26850e C3, C4). `fill` is a token in `text` the kernel replaces,
+/// with the most characters its value takes (`("", 0)`: none).
+pub struct Notice {
+    pub title: &'static str,
+    pub text: &'static str,
+    pub surface: Surface,
+    pub fill: (&'static str, usize),
+}
+
+pub const HOME_CLOSED: Notice = Notice {
+    title: "Home folder not opened",
+    text: "Your home folder could not be checked, so it stays closed.\nNothing in it was changed. Log out and log in to try again.\nIf this comes back, the disk may need checking.",
+    surface: Surface::Dialog,
+    fill: ("", 0),
+};
+pub const FILE_CLOSED: Notice = Notice {
+    title: "File not opened",
+    text: "UnaOS could not tell who this file belongs to.\nIt was left as it is.\nAn administrator of this computer can check it.",
+    surface: Surface::Dialog,
+    fill: ("", 0),
+};
+/// `<parked>` is `<uid 8 hex>.<NNN>`.
+pub const HOME_ASIDE: Notice = Notice {
+    title: "Home folder set aside",
+    text: "An account was not fully deleted. Its files are safe.\nThey are in HOME/<parked> on the system disk.\nUnaOS cannot put them back by itself yet.",
+    surface: Surface::Dialog,
+    fill: ("<parked>", 12),
+};
+pub const LINUX_ENDED: Notice = Notice {
+    title: "Linux programs ended",
+    text: "Closed at logout. Unsaved work in them is lost.",
+    surface: Surface::Toast,
+    fill: ("", 0),
+};
+/// Some were still running at logout's bound.
+pub const LINUX_LEFT: Notice = Notice {
+    title: "Linux programs ended",
+    text: "<n> still closing. Unsaved work in them is lost.",
+    surface: Surface::Toast,
+    fill: ("<n>", 5),
+};
+pub const CARD_IN_USE: Notice = Notice {
+    title: "Card in use",
+    text: "This card was inserted by another user.\nRemove it and insert it again to use it.",
+    surface: Surface::Dialog,
+    fill: ("", 0),
+};
+pub const NOTICES: [&Notice; 6] = [&HOME_CLOSED, &FILE_CLOSED, &HOME_ASIDE, &LINUX_ENDED, &LINUX_LEFT, &CARD_IN_USE];
+
+/// Does the notice reach the person whole: printable ASCII, the title and every line within its surface?
+pub fn notice_fits(n: &Notice) -> bool {
+    let (lines, width) = match n.surface {
+        Surface::Dialog => (DIALOG_LINES, DIALOG_LINE),
+        Surface::Toast => (1, TOAST_LINE),
+    };
+    let ascii = |s: &str| s.bytes().all(|b| (0x20..0x7f).contains(&b));
+    let len = |l: &str| if !n.fill.0.is_empty() && l.contains(n.fill.0) { l.len() - n.fill.0.len() + n.fill.1 } else { l.len() };
+    n.title.len() <= NOTICE_TITLE
+        && ascii(n.title)
+        && n.text.split('\n').count() <= lines
+        && n.text.split('\n').all(|l| !l.is_empty() && ascii(l) && len(l) <= width)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review dfa26850e C3: every notice fits the surface that shows it (nothing is cut).
+    #[test]
+    fn c3_every_notice_fits_its_surface() {
+        for n in NOTICES {
+            assert!(notice_fits(n), "{:?} \"{}\" does not fit: {}", n.surface, n.title, n.text);
+            assert!(n.fill.0.is_empty() || n.text.contains(n.fill.0), "\"{}\" has no {}", n.title, n.fill.0);
+        }
+        let cut = Notice { title: "x", text: "Your home folder could not be checked, so it is not opened this session.", surface: Surface::Dialog, fill: ("", 0) };
+        assert!(!notice_fits(&cut));
+    }
 
     const ANON: &str = "anon";
     const UNA: &str = "user:una#1001";

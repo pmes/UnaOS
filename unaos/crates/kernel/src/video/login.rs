@@ -2555,7 +2555,7 @@ fn dialog2_fixture() {
     let row = power_row_fixture();
     let origin = crate::origin::fixture();
     let alert_window = "deleted"; // the `State::Alert` variant, `Ctl::AlertOk` and the notice queue are gone: this line compiles only without them
-    let ok = errs == 3 && infos == 4 && row && verbs == 3 && origin;
+    let ok = errs == 7 && infos == 4 && row && verbs == 3 && origin;
     serial_println!(
         ":: DIALOG2: alert_window={} errors_to_dialog={} info_to_toast={} login_power_row={} bus_verbs={} origin={} -> {} ::",
         alert_window, errs, infos, row as u8, verbs, if origin { "explicit" } else { "FAIL" }, if ok { "PASS" } else { "FAIL" }
