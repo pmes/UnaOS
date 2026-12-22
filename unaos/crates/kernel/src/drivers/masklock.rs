@@ -60,11 +60,12 @@ impl<T> DerefMut for MaskedGuard<'_, T> {
     }
 }
 
-/// `tests masklock` (x86): the hang's shape, on the real disk registry, without the hang. A holder task keeps
-/// [`BLOCK_DEVICE`](crate::drivers::block::BLOCK_DEVICE) for longer than a time slice, eight times; a second task on the
-/// same core polls. Whenever the poller runs on the holder's core it asks whether the registry is held: "yes" means the
-/// holder was switched out inside its hold, which is where a spinner with preemption off would wait for ever.
-/// `:: MASKLOCK: holds=8 polls=<n> switched_out=0 if_in_hold=0 -> PASS ::`.
+/// `tests masklock` (x86): the hang itself, with two locks, on the real disk registry. A holder task keeps
+/// [`BLOCK_DEVICE`](crate::drivers::block::BLOCK_DEVICE) for longer than a time slice, eight times. A second task on the
+/// same core does what `with_unafs` did: with preemption off it takes the volume's lock (a lock of this fixture's stands
+/// for it) and then asks for the registry. If the holder was switched out inside its hold, it can never answer: the second
+/// task holds the core. The real spinner waited for ever; this one gives up after [`GIVE_UP_MS`] and counts `stuck`.
+/// `:: MASKLOCK: holds=8 two_lock=<n> stuck=0 switched_out=0 if_in_hold=0 -> PASS ::`.
 #[cfg(all(target_arch = "x86_64", feature = "witness"))]
 pub mod wit {
     use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering::*};
@@ -75,6 +76,11 @@ pub mod wit {
     static AT: AtomicUsize = AtomicUsize::new(NONE);
     static DONE: AtomicU32 = AtomicU32::new(0);
     static POLLS: AtomicU32 = AtomicU32::new(0);
+    static STUCK: AtomicU32 = AtomicU32::new(0);
+    /// Stands for the volume (`fs::unafs::MOUNT`): a plain lock, held with preemption off across the registry's.
+    static VOLUME: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
+    /// Eight times a time slice's order: a holder that can run at all has let go by then.
+    const GIVE_UP_MS: u64 = 200;
     static OUT: AtomicU32 = AtomicU32::new(0);
     static IF_ON: AtomicU32 = AtomicU32::new(0);
     static HOME: AtomicUsize = AtomicUsize::new(NONE);
@@ -105,11 +111,20 @@ pub mod wit {
         while DONE.load(Acquire) == 0 {
             crate::arch::sched::preemptoff::scoped(|| {
                 let me = cpu();
-                if me == HOME.load(Relaxed) {
-                    POLLS.fetch_add(1, Relaxed);
-                }
                 if me == AT.load(Acquire) {
                     OUT.fetch_add(1, Relaxed);
+                }
+                let _vol = VOLUME.lock();
+                let t0 = crate::arch::ms();
+                while crate::drivers::block::BLOCK_DEVICE.try_lock().is_none() {
+                    if crate::arch::ms().saturating_sub(t0) >= GIVE_UP_MS {
+                        STUCK.fetch_add(1, Relaxed);
+                        break;
+                    }
+                    core::hint::spin_loop();
+                }
+                if me == HOME.load(Relaxed) {
+                    POLLS.fetch_add(1, Relaxed);
                 }
             });
             crate::arch::sched::yield_now();
@@ -118,7 +133,7 @@ pub mod wit {
     }
 
     pub fn selftest() {
-        for a in [&DONE, &POLLS, &OUT, &IF_ON] {
+        for a in [&DONE, &POLLS, &STUCK, &OUT, &IF_ON] {
             a.store(0, Release);
         }
         let on = crate::arch::smp::worker_cpu(0).unwrap_or_else(cpu);
@@ -128,8 +143,9 @@ pub mod wit {
         while DONE.load(Acquire) < 2 && crate::arch::ms().saturating_sub(t0) < 10_000 {
             crate::arch::sched::sleep_ticks(5);
         }
-        let (done, polls, out, on) = (DONE.load(Acquire) == 2, POLLS.load(Relaxed), OUT.load(Relaxed), IF_ON.load(Relaxed));
-        let ok = done && polls > 0 && out == 0 && on == 0;
-        serial_println!(":: MASKLOCK: holds={} polls={} switched_out={} if_in_hold={} -> {} ::", if done { HOLDS } else { 0 }, polls, out, on, if ok { "PASS" } else { "FAIL" });
+        let (done, polls, stuck) = (DONE.load(Acquire) == 2, POLLS.load(Relaxed), STUCK.load(Relaxed));
+        let (out, on) = (OUT.load(Relaxed), IF_ON.load(Relaxed));
+        let ok = done && polls > 0 && stuck == 0 && out == 0 && on == 0;
+        serial_println!(":: MASKLOCK: holds={} two_lock={} stuck={} switched_out={} if_in_hold={} -> {} ::", if done { HOLDS } else { 0 }, polls, stuck, out, on, if ok { "PASS" } else { "FAIL" });
     }
 }
