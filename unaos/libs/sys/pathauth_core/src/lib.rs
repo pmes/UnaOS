@@ -1654,8 +1654,9 @@ mod tests_b2 {
 pub enum FatDesk {
     /// The boot FAT, or the volume the accounts live on: only the person's own home.
     System,
-    /// Another medium (a stick, a card, a second disk), and whether it is bound to THIS session.
-    Medium { mine: bool },
+    /// Another medium. `mine`: bound to THIS session. `fixed`: an internal disk (or one of unknown kind), which binds to
+    /// whoever logs in and so says nothing about whose it is. `admin`: the session is an administrator's.
+    Medium { mine: bool, fixed: bool, admin: bool },
 }
 
 /// May the person `principal` change (or make) `vol_path` through the desktop's own surfaces? A FAT keeps no owner rows and
@@ -1668,8 +1669,10 @@ pub fn desk_fat_write(vol: FatDesk, vol_path: &str, principal: &str, session: Op
     match vol {
         FatDesk::System if exists => boot_fat_write(vol_path, principal, row, &[]),
         FatDesk::System => boot_fat_create(vol_path, principal, &[]),
-        FatDesk::Medium { mine: false } => Verdict::Deny("card-not-mine"),
-        FatDesk::Medium { mine: true } => {
+        FatDesk::Medium { mine: false, .. } => Verdict::Deny("card-not-mine"),
+        // Review R2 (SR10298): another disk's /EFI, /KERNEL.ELF, /APPS and homes are an administrator's to change.
+        FatDesk::Medium { fixed: true, admin: false, .. } => Verdict::Deny("fixed-disk"),
+        FatDesk::Medium { .. } => {
             if vol_path.split('/').any(|c| c == "." || c == "..") {
                 return Verdict::Deny("doubt");
             }
@@ -1682,15 +1685,31 @@ pub fn desk_fat_write(vol: FatDesk, vol_path: &str, principal: &str, session: Op
 mod tests_desk_fat {
     use super::*;
 
+    /// Review R2. Go-red: drop the `fixed: true, admin: false` arm.
+    #[test]
+    fn a_fixed_disk_is_an_administrators() {
+        let me = "user:ann#7";
+        let w = |mine, fixed, admin, p: &str, e| desk_fat_write(FatDesk::Medium { mine, fixed, admin }, p, me, Some(me), Row::None, e).permitted();
+        for e in [false, true] {
+            for p in ["/EFI/BOOT/BOOTX64.EFI", "/KERNEL.ELF", "/APPS/VUG.ELF", "/HOME/bob/x", "/HOME/ann/x", "/DATA.TXT"] {
+                assert!(!w(true, true, false, p, e), "standard, fixed: {p}");
+                assert!(w(true, true, true, p, e), "administrator, fixed: {p}");
+                assert!(w(true, false, false, p, e), "standard, removable: {p}");
+                assert!(!w(false, true, true, p, e), "administrator, bound to no session of theirs: {p}");
+            }
+            assert!(!w(true, true, true, "/HCRON/USERS.DAT", e), "the accounts store is the kernel's on any disk");
+        }
+    }
+
     #[test]
     fn the_person_writes_their_card_and_their_home_only() {
         let (me, other) = ("user:ann#7", "user:bob#8");
         let w = |v, p: &str, who: &str, s: Option<&str>, e| desk_fat_write(v, p, who, s, Row::None, e).permitted();
-        let mine = FatDesk::Medium { mine: true };
+        let mine = FatDesk::Medium { mine: true, fixed: false, admin: false };
         for e in [false, true] {
             assert!(w(mine, "/DCIM/A.JPG", me, Some(me), e));
             assert!(w(mine, "/HOME/bob/x", me, Some(me), e)); // another machine's name on a card: the session's, as reads are
-            assert!(!w(FatDesk::Medium { mine: false }, "/DCIM/A.JPG", me, Some(me), e));
+            assert!(!w(FatDesk::Medium { mine: false, fixed: false, admin: true }, "/DCIM/A.JPG", me, Some(me), e));
             assert!(!w(mine, "/HCRON/USERS.DAT", me, Some(me), e));
             assert!(!w(mine, "/a/../HCRON/X", me, Some(me), e));
             for v in [mine, FatDesk::System] {

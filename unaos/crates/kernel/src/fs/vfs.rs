@@ -4686,7 +4686,13 @@ impl FatBackend {
             (pathauth_core::FatDesk::System, crate::fs::pathauth::owner_row(self.source, &vol, principal), exists)
         } else {
             let mine = matches!(self.bind_check(principal), Some(Ok(())));
-            (pathauth_core::FatDesk::Medium { mine }, pathauth_core::Row::None, true)
+            // Review R2 (SR10298): a disk whose kind is not known to be removable counts as fixed.
+            let removable = crate::fs::volbind::kind_of(crate::fs::volbind::Key::Src(self.source), principal).is_some_and(|(k, _)| k == crate::fs::volbind::Kind::Removable);
+            #[cfg(feature = "login")]
+            let admin = !removable && crate::fs::users::admin_session();
+            #[cfg(not(feature = "login"))]
+            let admin = false;
+            (pathauth_core::FatDesk::Medium { mine, fixed: !removable, admin }, pathauth_core::Row::None, true)
         };
         let v = pathauth_core::desk_fat_write(kind, &vol, principal, session.as_deref(), row, exists);
         crate::fs::pathauth::home_gate(v, principal).permitted()
