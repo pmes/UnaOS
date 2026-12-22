@@ -4963,7 +4963,8 @@ impl<D: BlockDevice> UnaFS<D> {
         if same_dir {
             src_entries[pos].name = new_name.into();
             src_entries.retain(|e| e.name != new_name || e.inode_id == moved.inode_id);
-            src_entries.sort_by(|a, b| a.name.cmp(&b.name));
+            // Names are unique, so the order is the stable sort's, without its 4 KiB buffer on the stack (over 20 entries).
+            src_entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
             let data = crate::codec::serialize(&src_entries)?;
             self.rewrite_data_inner(parent_id, &data)?;
         } else {
@@ -4978,7 +4979,7 @@ impl<D: BlockDevice> UnaFS<D> {
                 inode_id: moved.inode_id,
                 kind: moved.kind,
             });
-            dst_entries.sort_by(|a, b| a.name.cmp(&b.name));
+            dst_entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
             let dst_data = crate::codec::serialize(&dst_entries)?;
             self.rewrite_data_inner(new_parent_id, &dst_data)?;
         }
@@ -5017,7 +5018,8 @@ impl<D: BlockDevice> UnaFS<D> {
     /// ATTRIBUTES (review N2): the replaced file's go with its inode; the moved file keeps its own, changed by `rows` in this
     /// same transaction: `Some` sets one, `None` removes it (an absent one is no error). A caller whose access rows are
     /// attributes MUST pass them: the moved file inherits the replaced file's history, and a moved file with rows of its own,
-    /// or none, would show that history to other people. `rows` apply whether or not `new_name` held a file.
+    /// or none, would show that history to other people. `rows` apply whether or not `new_name` held a file. They publish no
+    /// `AttributeSet` event (`std`), as [`set_attribute`](Self::set_attribute) does.
     ///
     /// A POWER CUT at any point leaves one of two states, whole: both names as they were, each with its own ring, or
     /// `new_name` holding the moved file with the ring that includes the replaced contents, and `old_name` gone. There is no
@@ -5085,8 +5087,9 @@ impl<D: BlockDevice> UnaFS<D> {
 
     /// UNLINKRING-SAVE (SR10262, review N1): the room [`rename_over`](Self::rename_over) of these names and rows asks for, in blocks as
     /// [`free_blocks`](Self::free_blocks) counts them: the very number the verb's own room check uses under a permit, as
-    /// [`replace_fresh_room`](Self::replace_fresh_room) is for its verb. An upper bound, for the volume as it is now: any
-    /// commit in between can change it. The rename itself may still land with less, since its blocks are metadata and may
+    /// [`replace_fresh_room`](Self::replace_fresh_room) is for its verb. For the volume as it is now: any commit in
+    /// between can change it. An upper bound but for the index blocks that many `rows` rewrite, which it does not count (the
+    /// metadata reserve carries them). The rename itself may still land with less, since its blocks are metadata and may
     /// spend the reserve. Read only. `NotADirectory` for a parent that is not one, `NotFound` with no `old_name`.
     pub fn rename_over_room(
         &mut self,
