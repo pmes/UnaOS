@@ -522,7 +522,7 @@ pub struct Survey {
     pub reason: Option<NoRoot>,
     /// Home soil: one [`Home`] per enumerated non-root disk with a FAT volume, in enumeration
     /// order. Mounted whether or not a root was found.
-    pub others: Vec<Home>,
+    pub others: Vec<Home>, pub unread: bool, // SR10302: a disk that is there did not answer (busy, or a read failed): "no root" is then not known
 }
 
 /// The cached answer (module docs §Cost). A plain spin lock rather than the interrupt-masked idiom
@@ -591,7 +591,7 @@ pub fn survey() -> Survey {
     let fp = present_fingerprint();
     // The machine has not changed since the last walk said "no root", so neither has the answer.
     if let Some((seen, v)) = PENDING.lock().as_ref() {
-        if *seen == fp {
+        if *seen == fp && !(v.unread && unread_due()) {
             return v.clone();
         }
     }
@@ -602,7 +602,7 @@ pub fn survey() -> Survey {
         *CACHE.lock() = Some(v.clone()); crate::bootpace::record_once(&ROOT_BIND_STAMP, "root-bind"); // BOOTSLOW (rmbp-ledger B201): the BPACE `root-bind` rung — the instant the boot first HAS a root, stamped where the answer is cached and nowhere else, so every caller (the root pass, a verb, a fixture) reports the same moment. `record_once` because two walks can race to this line. ⚠ LINE-NEUTRAL fold, statement BEFORE the comment; the latch and the root pass are at this file's tail.
     } else {
         RESURVEYS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        *PENDING.lock() = Some((fp, v.clone()));
+        unread_walked(v.unread); *PENDING.lock() = Some((fp, v.clone()));
     }
     v
 }
@@ -954,7 +954,7 @@ fn walk_and_witness() -> Survey {
     let mut candidates: u32 = 0;
     let mut disks: Vec<Disk> = Vec::new();
     let mut unafs: Vec<bool> = Vec::new();
-    let mut any_disk = false; let usb = crate::fs::mountcache::UsbNow::read(); // SR10302: BEFORE a sector is read, so a swap during the walk is a mismatch
+    let mut any_disk = false; let mut unread = false; let usb = crate::fs::mountcache::UsbNow::read(); // SR10302: BEFORE a sector is read, so a swap during the walk is a mismatch
     let mut cap_hit = false;
 
     // USBREG (SO33): the LIVE source list. `ALL_SOURCES` is the compiled-in source KINDS and cannot
@@ -967,7 +967,7 @@ fn walk_and_witness() -> Survey {
         if fat::source_present(*src) {
             any_disk = true;
         }
-        let Ok(fs) = fat::mount_source(*src) else { continue };
+        let fs = match fat::mount_source(*src) { Ok(fs) => fs, Err(e) => { unread |= fat::source_present(*src) && !matches!(e, fat::FatError::NotFat | fat::FatError::Unsupported | fat::FatError::NoDisk); continue } };
         let vol_id = fs.volume_fingerprint().0;
         // DEDUPE BY DEVICE, before the walk and before the mount: on the tegra build one card is
         // published under BOTH `Default` and `Usb` (module docs §"One disk can wear two names").
@@ -991,7 +991,7 @@ fn walk_and_witness() -> Survey {
             if !walk_rows(&fs, "", 0, &rows, &mut budget, &mut candidates, &mut hits) {
                 cap_hit = true;
             }
-        }
+        } else { unread = true; }
         if let Some(d) = disks.last_mut() {
             d.hits = hits;
         }
@@ -1065,7 +1065,7 @@ fn walk_and_witness() -> Survey {
             );
         }
         let root_files = d.hits.len() as u32;
-        return Survey { root: Some(f), root_files, reason: None, others };
+        return Survey { root: Some(f), root_files, reason: None, others, unread };
     }
 
     let reason = if !any_disk {
@@ -1087,7 +1087,7 @@ fn walk_and_witness() -> Survey {
         win,
         WINDOW
     );
-    Survey { root: None, root_files: 0, reason: Some(reason), others }
+    Survey { root: None, root_files: 0, reason: Some(reason), others, unread }
 }
 
 /// One directory's rows, depth-first. Returns `false` if the entry budget ran out inside it.
@@ -3139,4 +3139,22 @@ fn keyheld_unafs(src: BlockSource) -> &'static str {
     KEYHELD_SET.store(true, core::sync::atomic::Ordering::Release);
     *KEYHELD_UNAFS.lock() = Some((src, w));
     w
+}
+
+/// SURVEYBUSY (SR10302): when the last no-root walk with a disk that did not answer was made, and how many ran in a row.
+/// Such a walk was remembered until the set of disks changed, so one busy read of the boot stick left the machine
+/// without a root until a replug. It is walked again when asked, after half a second doubling to 32 s (a dead disk).
+static UNREAD_AT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static UNREAD_RUN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+fn unread_walked(unread: bool) {
+    use core::sync::atomic::Ordering::Relaxed;
+    UNREAD_AT.store(crate::arch::ms() as u64, Relaxed);
+    if unread { UNREAD_RUN.fetch_add(1, Relaxed); } else { UNREAD_RUN.store(0, Relaxed); }
+}
+
+fn unread_due() -> bool {
+    use core::sync::atomic::Ordering::Relaxed;
+    let gap = 500u64 << UNREAD_RUN.load(Relaxed).saturating_sub(1).min(6);
+    (crate::arch::ms() as u64).saturating_sub(UNREAD_AT.load(Relaxed)) >= gap
 }
