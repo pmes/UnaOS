@@ -967,6 +967,7 @@ fn walk_and_witness() -> Survey {
         if fat::source_present(*src) {
             any_disk = true;
         }
+        if fat::source_present(*src) && fat::source_unit(*src).is_some() && usb.of(*src).is_none() { unread = true; continue; } // SR10302: a USB disk published after `usb` was read has no identity here; the walk is made again
         let fs = match fat::mount_source(*src) { Ok(fs) => fs, Err(e) => { unread |= fat::source_present(*src) && !matches!(e, fat::FatError::NotFat | fat::FatError::Unsupported | fat::FatError::NoDisk); continue } };
         let vol_id = fs.volume_fingerprint().0;
         // DEDUPE BY DEVICE, before the walk and before the mount: on the tegra build one card is
