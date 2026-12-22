@@ -1,0 +1,16 @@
+RED
+unaos/libs/cad/vugface_core/src/help.rs
+- crate::study::wrap(what, cols.saturating_sub(kw + 1)));
++ crate::study::wrap(what, cols.saturating_sub(kw + 1)).into_iter().take(1).collect::<Vec<_>>());
+cargo test -p vugface_core --test study_setup key_help
+
+test the_key_help_says_every_row_whole ... FAILED
+thread 'the_key_help_says_every_row_whole' (21469) panicked at unaos/libs/cad/vugface_core/tests/study_setup.rs:245:17:
+assertion `left == right` failed: 640x480
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+assertion `left == right` failed: 640x480
+  left: "H / 0 1 3 7 P L / C / A E O D , (WHILE PULLING) V ESC CLICK MIDDLE / RIGHT DRAG ALT+DRAG WHEEL / PINCH F / SHIFT+F W B G M I TAB ENTER / BACKSPACE ESCAPE PAGEDOWN / PAGEUP R T U / U UP / DOWN, DELETE, ENTER S / CMD+S CMD+SHIFT+S"
+ right: "H / 0 1 3 7"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+restored byte for byte

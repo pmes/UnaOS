@@ -24,11 +24,15 @@ pub fn panel_cols(width: u32) -> usize {
 /// [`ROW_PX`] from the top, as many as [`panel_fit`] holds, each through `style(i, row)` -> (text, colour, banded: the
 /// cursor's tint behind it), clipped to [`panel_cols`].
 pub fn paint_panel(fr: &mut Raster, rows: &[String], first: usize, style: &dyn Fn(usize, &str) -> (String, [u8; 4], bool)) {
+    paint_panel_at(fr, panel_x0(fr.width), rows, first, style)
+}
+
+/// [`paint_panel`] from `x0` to the frame's right edge (the key help's, SR1659).
+pub fn paint_panel_at(fr: &mut Raster, x0: f32, rows: &[String], first: usize, style: &dyn Fn(usize, &str) -> (String, [u8; 4], bool)) {
     let (w, h) = (fr.width as f32, fr.height as f32);
-    let x0 = panel_x0(fr.width);
     raster::tint(fr, &[vec![(x0, 0.0), (w, 0.0), (w, h), (x0, h)]], rgba(raster::BACKGROUND), 0.9);
     raster::line(fr, (x0, 0.0), (x0, h), rgba(INK));
-    let cols = panel_cols(fr.width);
+    let cols = libm::floorf((w - x0 - 8.0) / 8.0).max(1.0) as usize;
     for (k, i) in (first..rows.len().min(first + panel_fit(fr.height))).enumerate() {
         let y = 4.0 + k as f32 * ROW_PX;
         let (text, col, band) = style(i, &rows[i]);

@@ -372,7 +372,7 @@ impl<X: Face> View<X> {
             "3" => self.right(model),
             "7" => self.top(model),
             "p" | "P" => self.preset = self.preset.next(),
-            "?" => self.help = crate::help::Help::next_for(self.help, self.size.1, self.study.open), // VUGFACEHELPOVERLAY (SR650): the text `?` only (GTK also sends `Shift+question`)
+            "?" => self.help = crate::help::Help::next(self.help, self.size, self.study.open), // VUGFACEHELPOVERLAY (SR650): the text `?` only (GTK also sends `Shift+question`)
             _ => return false,
         }
         true
@@ -540,17 +540,16 @@ impl<X: Face> View<X> {
         Some(true)
     }
 
-    /// The help in the panel (journal.rs `paint_panel`, the report sheet's style: the primary text colour, no band), its
-    /// page's rows from the top; with more than one page the foot row says `<page>/<pages>`.
+    /// The help through the panel's painter (journal.rs `paint_panel_at`, the report sheet's style: the primary text colour, no
+    /// band), its page's lines from the top; with more than one page the foot row says `<page>/<pages>`.
     fn help_overlay(&self, fr: &mut crate::raster::Frame) {
         let Some(h) = self.help else { return };
-        let rows = crate::help::Help::rows_for(crate::journal::panel_cols(fr.width), self.study.open); // VUGSTUDYFACE (SR1443): the study's keys while its screen is open
+        let pages = crate::help::Help::pages(fr.width, fr.height, self.study.open);
+        let (x0, page) = (crate::help::Help::x0(fr.width), h.page.min(pages.len() - 1)); // a frame grown since: its last page
         let ink = crate::raster::rgba(palette_core::TEXT_PRIMARY.1);
-        crate::journal::paint_panel(fr, &rows, h.page * crate::journal::panel_fit(fr.height), &|_, r| (r.to_string(), ink, false));
-        let pages = crate::help::Help::pages_for(fr.height, self.study.open);
-        if pages > 1 {
-            let x0 = crate::journal::panel_x0(fr.width);
-            crate::raster::text(fr, &format!("{}/{}", h.page + 1, pages), x0 + 4.0, fr.height as f32 - crate::journal::ROW_PX, ink);
+        crate::journal::paint_panel_at(fr, x0, &pages[page], 0, &|_, r| (r.to_string(), ink, false));
+        if pages.len() > 1 {
+            crate::raster::text(fr, &format!("{}/{}", page + 1, pages.len()), x0 + 4.0, fr.height as f32 - crate::journal::ROW_PX, ink);
         }
     }
 }
