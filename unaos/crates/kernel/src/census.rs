@@ -127,3 +127,22 @@ macro_rules! census_println {
 /// CENSUSBANNER (SR10260): the census banner is said once per boot, from whichever caller reaches it first.
 #[cfg(feature = "census")]
 static BANNER_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+// ── INSTALLDEMOARM (LEDGER SR10303, RULINGS R25 orin 22): THE BOOT'S WRITE CONSENT ───────────────────────────────────
+// No shipped image writes a disk, a card or a stick for a TEST unless a person asked. A fixture that writes a medium at
+// boot needs a [`TestLane`], and only [`test_lane`] makes one: only in a build with `tests-at-boot`
+// (`UNAOS_TESTS_AT_BOOT=1`, the QEMU battery lanes; the `kernel features:` banner names it; no image line carries it).
+// `witness` is NOT that guard: every image line sets it. No arch, board or target term belongs here: the hole this
+// closes was a `not(target_arch = "x86_64")` beside the feature.
+
+/// Leave to write a medium at boot with no person asking. The field is private: nothing else can make one.
+#[derive(Clone, Copy)]
+pub struct TestLane(());
+
+/// The one source of a [`TestLane`]: `Some` only in a `tests-at-boot` build, on every arch.
+pub const fn test_lane() -> Option<TestLane> {
+    if cfg!(feature = "tests-at-boot") { Some(TestLane(())) } else { None }
+}
+
+// THE BUILD LINE: loosen the guard above and any image without `tests-at-boot` stops compiling, on either arch.
+const _: () = assert!(cfg!(feature = "tests-at-boot") || test_lane().is_none(), "INSTALLDEMOARM: a build without tests-at-boot must not write a disk at boot");

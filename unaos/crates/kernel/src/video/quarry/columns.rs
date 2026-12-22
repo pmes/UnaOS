@@ -750,7 +750,12 @@ pub fn quarryio_selftest() {
     let t = crate::shell::vfs_mount_table();
     let base = super::ops::home_dir();
     let dir = join(&base, "QIOTMP");
-    let _ = super::ops::op_delete(&dir);
+    // FIXTURESAFE (SR10275): QIOTMP is this run's own (op_mkdir, an exclusive create) or the fixture SKIPs and leaves it
+    // as it is; before, an existing <home>/QIOTMP tree was deleted whole first.
+    if crate::fs::fixture::taken(&t, &dir) {
+        serial_println!(":: QUARRYIO: base={} -> SKIP reason={} ::", base, crate::fs::fixture::taken_why_dir(&t, &dir));
+        return;
+    }
     if super::ops::op_mkdir(&dir).is_err() {
         serial_println!(":: QUARRYIO: base={} reason=mkdir -> SKIP ::", base);
         return;
@@ -1186,6 +1191,12 @@ fn leg_disk() -> Result<Option<(String, String)>, String> {
     let Some(dir) = dir else { return Ok(None) };
     let k = KERNEL_PRINCIPAL;
     let md = join(dir, "Q2NOTE.MD");
+    // FIXTURESAFE (SR10275): a Q2NOTE.MD already in the home (the person's) skips the leg and is left as it is; before, it
+    // was written over and then unlinked. `Scratch` releases only the file this run made.
+    if crate::fs::fixture::taken(&mt, &md) {
+        serial_println!("[quarry2] disk leg -> SKIP reason={}", crate::fs::fixture::taken_why(&mt, &md));
+        return Ok(None);
+    }
     let body = b"# QUARRY2\n- a list\n";
     let put = mt.put_file(&md, body, k); // VFSPUTREST (rmbp-ledger B969): the ONE VFS whole-file writer
     let mut scratch = Scratch { md: md.clone(), trashed: None }; // from here, every exit releases the file

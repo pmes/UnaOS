@@ -282,7 +282,17 @@ pub fn selftest() {
         return;
     };
     if let Some(k) = crate::fs::vfs::home_unwritable(&mt, dir) { serial_println!(":: FILETYPE: typed=0 sniffed=0 ext=0 assoc=- override=- quarry=- dir={} -> SKIP reason=home-not-writable({}) ::", dir, k); return; } // QEMUSKIP (B613): a store that refuses writes cannot stage FTPIC.DAT
-    let p = |leaf: &str| if dir == "/" { alloc::format!("/{}", leaf) } else { alloc::format!("{}/{}", dir, leaf) };
+    // FIXTURESAFE (SR10275): every case file is an exclusive create in the fixture's own fresh folder `<dir>/FTYPEFX`;
+    // a taken name SKIPs and nothing is touched (before, each `<dir>/<leaf>` was unlinked first).
+    let mut fx = match crate::fs::fixture::Fx::open(&mt, dir, "FTYPEFX") {
+        Ok(f) => f,
+        Err(why) => {
+            serial_println!(":: FILETYPE: typed=0 sniffed=0 ext=0 assoc=- override=- quarry=- dir={} -> SKIP reason={} ::", dir, why);
+            return;
+        }
+    };
+    let fxdir = String::from(fx.dir());
+    let p = |leaf: &str| alloc::format!("{}/{}", fxdir, leaf);
     let (png, wav, lnx, una) = (&type_core::fixture::PNG[..], &type_core::fixture::WAV[..], type_core::fixture::elf(0x40_0000), type_core::fixture::elf(0));
     // (leaf, content, the type it must come out as, the leg that must decide it before any stamp)
     let cases: [(&str, &[u8], &str, Source); 8] = [
@@ -299,8 +309,8 @@ pub fn selftest() {
     let (mut sniffed, mut ext, mut unknown, mut wrong) = (0u32, 0u32, 0u32, 0u32);
     for (leaf, body, want, src_want) in cases.iter() {
         let path = p(leaf);
-        let _ = mt.unlink(&path, k);
-        if mt.create(&path, NodeKind::File, k).is_err() || (!body.is_empty() && mt.write(&path, 0, body, k).is_err()) {
+        if !fx.file_at(&mt, &path, body) {
+            let _ = fx.close(&mt);
             serial_println!(":: FILETYPE: typed=0 sniffed=0 ext=0 assoc=- override=- quarry=- dir={} reason=create {} -> FAIL ::", dir, leaf);
             return;
         }
@@ -343,7 +353,7 @@ pub fn selftest() {
         let was = mt.get_attr(&obj, assoc::PREFERRED_KEY, k).ok();
         let changed = mt.set_attr(&obj, assoc::PREFERRED_KEY, AttrValue::Str(String::from("org.unaos.fileview")), k).is_ok()
             && assoc::opener_for_in(&mt, &note, TEXT_PLAIN).0 == "fileview"; // FILETYPES (B423): the registry names a signature
-        if let Some(v) = was { let _ = mt.set_attr(&obj, assoc::PREFERRED_KEY, v, k); }
+        match was { Some(v) => { let _ = mt.set_attr(&obj, assoc::PREFERRED_KEY, v, k); } None => { let _ = mt.remove_attr(&obj, assoc::PREFERRED_KEY, k); } } // FIXTURESAFE (SR10275): no choice before is no choice after (it used to stay set to fileview)
         assoc_ok = changed && op0 == "textedit";
         // Per-file override wins over the database.
         let set = mt.set_attr(&note, assoc::PREFERRED_KEY, AttrValue::Str(String::from("fileview")), k).is_ok();
@@ -371,9 +381,7 @@ pub fn selftest() {
     };
     #[cfg(not(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))))]
     let quarry = "skip(no-quarry)";
-    for (leaf, _, _, _) in cases.iter() {
-        let _ = mt.unlink(&p(leaf), k);
-    }
+    let _ = fx.close(&mt);
     let pass = wrong == 0 && sniffed == 5 && ext == 2 && unknown == 1 && attr_ok && assoc_ok && override_ok && quarry != "MISMATCH";
     serial_println!(
         ":: FILETYPE: typed={} sniffed={} ext={} assoc={} override={} quarry={} dir={} attrs={} -> {} ::",

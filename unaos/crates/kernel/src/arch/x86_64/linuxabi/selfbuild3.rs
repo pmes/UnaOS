@@ -67,7 +67,7 @@ fn kat3() -> (String, String, String, String, bool) {
         return skip();
     };
     let size = alloc::format!("{}", src_size);
-    let scratch = alloc::format!("{}kat3.tmp", super::sys::home_prefix());
+    let scratch = alloc::format!("{}kat3.tmp", super::selfbuild::fx_prefix());
     let argv = [KAT3, super::selfbuild::SRC, size.as_str(), scratch.as_str()];
     for c in [&vm::PEAK_RESIDENT, &vm::FAULTS_ANON, &vm::FAULTS_FILE, &vm::WRITEBACK_PAGES, &vm::REFUSALS, &vm::POOL_PEAK] {
         c.store(0, Ordering::Relaxed);
@@ -114,8 +114,7 @@ fn tcc_libc() -> (String, String) {
     if exists(super::selfbuild::TCC).is_none() || exists(PRINTF_C).is_none() {
         return (libc, String::from("skip"));
     }
-    let out = alloc::format!("{}hellop.lnx", super::sys::home_prefix());
-    let _ = crate::shell::vfs_mount_table().unlink(&crate::shell::vfs_path(&out), crate::fs::vfs::KERNEL_PRINCIPAL);
+    let out = alloc::format!("{}hellop.lnx", super::selfbuild::fx_prefix());
     let argv: Vec<&str> = alloc::vec!["tcc", "-static", "-o", out.as_str(), "-x", "c", PRINTF_C]; // SELFBUILD4: `-x c` — tcc types a file by its extension and the volume's name ends in upper-case `.C` (host-proven: `unrecognized file type` without it)
     serial_println!("[selfbuild3] linux {} -static -o {} -x c {}", super::selfbuild::TCC, out, PRINTF_C);
     let (r, cap) = run_cap(super::selfbuild::TCC, &argv, 60_000);
@@ -159,6 +158,10 @@ fn tcc_libc() -> (String, String) {
 
 /// `tests selfbuild3`.
 pub fn selftest() {
+    if let Err(why) = super::selfbuild::fx_begin("SELFBLD3") {
+        serial_println!(":: SELFBUILD3: mmap=skip shared=skip anon_mib=0 resident_pages=0 libc=none tcc_libc=skip -> SKIP reason={} ::", why);
+        return;
+    }
     let (mmap, shared, anon, resident, kat_ok) = kat3();
     let (libc, tcc) = tcc_libc();
     let verdict = if (mmap != "skip" && !kat_ok) || tcc.starts_with("fail") {
@@ -168,6 +171,7 @@ pub fn selftest() {
     } else {
         "SKIP"
     };
+    super::selfbuild::fx_end();
     serial_println!(
         ":: SELFBUILD3: mmap={} shared={} anon_mib={} resident_pages={} libc={} tcc_libc={} -> {} ::",
         mmap, shared, anon, resident, libc, tcc, verdict

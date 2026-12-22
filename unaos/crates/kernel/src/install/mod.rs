@@ -13,6 +13,8 @@
 //   * The engine only runs when explicitly ARMED. In this arc the arm is the `installdemo` feature +
 //     the `UNAOS_INSTALLDEMO=1` knob, and the target is ONLY a dedicated blank scratch disk the build
 //     attaches over the usb-storage slot (the boot volume is a separate ide-hd ESP, never touched).
+//   * INSTALLDEMOARM (SR10303): the unattended witness writes only with a `crate::census::TestLane`, which only a
+//     `tests-at-boot` build can make, on every arch. The feature alone arms the typed `install` verb and nothing else.
 //   * Before the first write, `blank_check` reads the target's leading sectors and REFUSES (honest
 //     line, no writes) unless they are blank — the guard that keeps the engine off any volume that
 //     already holds a partition table or filesystem.
@@ -338,7 +340,7 @@ fn self_test_hashes() -> bool {
 /// The INSTALL witness: run the whole engine end-to-end against the armed scratch target and emit the
 /// verdict line. One-shot; call once a block device is present. Emits, on success:
 /// `:: INSTALL: gpt+fat32+copy verify => PASS ::` plus the negative-test + refusal-guard evidence.
-pub fn run_demo() {
+pub fn run_demo(_lane: crate::census::TestLane) {
     match run_demo_inner() {
         Ok(()) => {
             serial_println!(":: INSTALL: gpt+fat32+copy verify => PASS ::");
@@ -410,7 +412,7 @@ pub fn install_probe_once() {
     // witness rides, so the log carries the guard's decision table and its live verdict for every
     // candidate the machine enumerated — including the disk the engine is about to write.
     selfguard::selftest();
-    let _may_write = cfg!(any(not(target_arch = "x86_64"), feature = "tests-at-boot")); if !_may_write { serial_println!("[install] armed, verbs only: the unattended boot fixture (partition::run_fixture, run_demo) writes nothing on an image without tests-at-boot (R25; INSTALL4 B619)"); } #[cfg(feature = "installdemo")] let _partition_took_it = !_may_write || partition::probe_once(); #[cfg(not(feature = "installdemo"))] let _partition_took_it = !_may_write; if !_partition_took_it { run_demo(); } // INSTALL4 (B619): the gate is `_may_write` — main.rs:1817/:6048 call this one-shot on every installdemo image without instgui, and `run_fixture`/`sata_fixture`/`run_demo` WRITE (the first empty slot of a SATA GPT disk, a blank global disk) with no operator: on the image line that is R25's exact shape, so the writers run only on the QEMU lanes (tests-at-boot, never on media, R77 M3); folded onto this line, nothing below moves. PARTINSTALL: the leg is chosen BY CONTENT, not by a new knob (R28: "find your own disk by content"). `partition::probe_once` parses the attached disk's GPT; a disk that HAS a valid table is a partition-install fixture and `run_demo` — whose whole ladder starts with `blank_check` — could only print a `NotBlank` refusal about it. A blank scratch has no parseable table, `probe_once` returns false, and this leg is byte-for-byte the behaviour it always had. Folded onto the existing `run_demo();` line so no `panic::Location` below it moves.
+    let Some(lane) = crate::census::test_lane() else { serial_println!("[install] armed, verbs only: the unattended boot fixture (partition::run_fixture, run_demo) writes nothing on an image without tests-at-boot (R25; INSTALL4 B619)"); selfguard::live_media_leg(); return; }; #[cfg(feature = "installdemo")] let took = partition::run_fixture(lane); #[cfg(not(feature = "installdemo"))] let took = false; if !took { run_demo(lane); } // INSTALLDEMOARM (SR10303): the writers TAKE a `TestLane`, which only a `tests-at-boot` build can make, on EVERY arch. INSTALL4 (B619) spelled this gate `any(not(x86_64), tests-at-boot)`, so an aarch64 build that called this one-shot would have written the first blank disk it found; without the token the call below does not compile. `run_fixture`/`sata_fixture`/`run_demo` WRITE (the first empty slot of a SATA GPT disk, a blank global disk) with no operator: R25's exact shape. PARTINSTALL: the leg is chosen BY CONTENT, not by a new knob (R28: "find your own disk by content"). `partition::run_fixture` parses the attached disk's GPT; a disk that HAS a valid table is a partition-install fixture and `run_demo` — whose whole ladder starts with `blank_check` — could only print a `NotBlank` refusal about it. A blank scratch has no parseable table, it returns false, and this leg is the behaviour it always had.
     // INSTALL-SELF: and again AFTER the engine ran, because the engine just put a FAT32 volume on the
     // scratch disk — the harness's only live FAT fixture. This is where the serial reader meets real
     // media instead of synthetic bytes.

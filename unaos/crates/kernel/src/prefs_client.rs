@@ -470,7 +470,7 @@ pub fn selftest() {
     let moved = shown == want as u32;
     let fired = CHANGED_N.load(Ordering::Relaxed).wrapping_sub(c0);
     // Restore the operator's value; the window follows it through the same PrefChanged path.
-    let _ = pref_set(crate::prefs::NS, key::IDLE_MIN, PrefValue::Int(orig));
+    crate::prefs::put_back_int(key::IDLE_MIN, before);
     let _ = settings::bus_changes();
     let pass = set_ok && get_eq && changed == 1 && moved && DIRECT_WRITERS == 0;
     serial_println!(

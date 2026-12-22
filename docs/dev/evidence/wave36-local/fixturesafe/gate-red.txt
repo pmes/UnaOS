@@ -1,0 +1,6 @@
+fixture-unlink: controls 7/7; 150 fixture sink calls, 150 allow-listed, 1 finding(s)
+fixture-unlink: FINDING video/textedit.rs:638: fixture fn `selftest` calls `unlink` 2 time(s) (lines 619,638), fixture-unlink.allow:55 allows 1
+
+# second red: an unlink of /NOTES.TXT planted in fatgrow_run, then restored
+fixture-unlink: controls 7/7; 192 fixture sink calls, 191 allow-listed, 1 finding(s)
+fixture-unlink: FINDING fs/fat.rs:4922: fixture fn `fatgrow_run` calls `unlink` on a path not made by fs::fixture::Fx (allow-list it with a reason, or use Fx)

@@ -5049,14 +5049,13 @@ pub fn hwtab2_probe() -> (String, String) {
     };
     let path = hw_report_path();
     let mt = crate::shell::vfs_mount_table();
-    let home = crate::fs::trash::home_base();
-    if mt.stat(&home).is_err() {
-        let _ = mt.create(&home, NodeKind::Dir, P);
-    }
+    let _ = mt.create(&crate::fs::trash::home_base(), NodeKind::Dir, P); // refused when it is there
     let report = if let Some(k) = crate::fs::vfs::home_unwritable(&mt, &path) {
         alloc::format!("skip(home-not-writable:{})", k)
+    } else if crate::fs::fixture::taken(&mt, &path) {
+        // FIXTURESAFE (SR10275): the person's saved report is left as it is (the probe used to save over it).
+        String::from("skip(name-taken)")
     } else {
-        let existed = mt.stat(&path).is_ok();
         drop(mt);
         let (r, toasted) = hw_report_save(&c);
         let mt = crate::shell::vfs_mount_table();
@@ -5080,9 +5079,7 @@ pub fn hwtab2_probe() -> (String, String) {
                 }
             }
         };
-        if !existed {
-            let _ = mt.unlink(&path, P);
-        }
+        let _ = mt.unlink(&path, P);
         out
     };
     if let Some(mut g) = HW_NOTE.try_lock() {

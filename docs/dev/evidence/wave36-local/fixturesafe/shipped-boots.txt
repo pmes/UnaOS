@@ -1,0 +1,44 @@
+FIXTURESAFE + INSTALLDEMOARM: boots of kernels built WITHOUT tests-at-boot (UNAOS_WITNESS=1). QEMU, 2026-12-21/22.
+Pi: kernel at 635288d95. x86: kernel at 75b5b71c9; the one commit after it touches arch/aarch64/syscall.rs only.
+
+== 1. Pi (raspi4b), quiet boot, card with a person's files under the tests' names (FRESH, DELME, GRNT, K2PRIV, VFS2TST.BIN, UNAFS.ATR, NOTES/A.TXT)
+FAT listing and all 29 sha256 the same before and after. No BATTERY line on the wire.
+The UnaFS partition did change: the system made its own settings folder. No test wrote there; the volume's one file is the same.
+[prefs] machine store dir=/settings owner=system made=1 at=spawn
+
+== 2. Pi, second boot of that card, 'tests cardladder' typed on the serial line
+[tests] tests cardladder: makes the folder /BOOTTEST on the boot volume, writes test files in it, then removes it
+:: TESTS: run cardladder ::
+:: TESTS: ran=1 pass=13 fail=0 failed=[] skipped=[] ::
+:: BATTERY: folder=/BOOTTEST reclaimed=no files=3/3 -> open ::
+:: BATTERY-DOTDOT: folder=/BOOTTEST dotdot=Some(0) want=Some(0) -> PASS ::
+:: BATTERY-SCOPE: kernel-task ttbr0-asid=1 row=0 battery=no -> PASS ::
+:: BATTERY: folder=/BOOTTEST removed=yes ::
+:: U9: real File writes — open-RW+seek+write+readback OK, RO-write/wrong-kind/revoked-cap all -EACCES, on-disk sector changed + size unchanged -> PASS ::
+:: U10: file growth — open-RW+grow-write+readback OK, original cluster intact, RO-write -EACCES, on-disk size grew + appended data present + both FAT copies consistent -> PASS ::
+:: K1-atr: UNAFS.ATR owner/grants format M1 — codec PASS (16-row bound, per-row CRC fail-closed, binding-checked), on-disk helpers disk PASS (single-row write_at under NAMESPACE); ENFORCEMENT-INERT — persistence STOPS for the seat's principal decision ::
+:: BANDY-GRANT: bus write-truncate preserves grants — grantee still admitted via bus AND direct gate (byte-equivalent), new content read back, grant re-persisted durable, self-cleaned PASS [w=0x7f] ::
+:: DIRNS: abs=ok nested=ok escape=refused acl=refused root=ok relhome=ok (wrote=20 read=20 root_alias=false esc=0->1) -> PASS ::
+:: LFNMV: sys_rename_long=-EINVAL shell_mv_long=ok alias_leak=false readback=ok (aarch64: SYS_RENAME LFNMV.TMP -> LongNameViaSysRename.txt refused before any write; shell mv /boot/BOOTTEST/LFNMV.TMP -> /boot/BOOTTEST/LongNameViaShellMv.txt listed under the long name only, source gone) -> PASS ::
+:: CARDLADDER: chain_done=true ::
+FAT listing and all 29 sha256 the same as before boot 1. UnaFS: fsck clean, same files, no snapshot; inode numbers were used
+(7 -> 13) by the owner rows of the test's files, which are gone again.
+An earlier typed run (75b5b71c9) also removed its folder and left the files the same, but printed no CARDLADDER or ran= line; 635288d95 cures that.
+
+== 3. x86, a person's /UNALOG.BIN (100000 bytes of text, one run) on the SD card
+:: SDHC4C: /UNALOG.BIN on the SD card is not a log this system made (no record of ours at its start, and not an unused reservation) — nothing is written to it ::
+b13ad39234e83b0ad934af898517fdc405dacc902ec78775e28601243d49f8a3  foreign-before.bin
+b13ad39234e83b0ad934af898517fdc405dacc902ec78775e28601243d49f8a3  foreign-after.bin
+bytes of the card that differ: 0
+The first boot of this case stopped printing after 144 lines, at the display line, before the card was read; it is not counted. This is the second.
+
+== 4. x86, the builder's own unused UNALOG.BIN (64 KiB of 0xAA)
+:: SDHC4C: selftest bounds extent=[97..225) — 4/4 out-of-extent spans REFUSED (below, above, straddle, overflow); the permit admits nothing outside its extent ::
+9addf76b20b116397d5c64c1e04a6b474bab25f0f7c0aba7dc8b9e72bafe4891  own-before.bin
+85f6f242e32507c7ce57e5e560854e136736575518ffdc07f681d818197973e6  own-after.bin
+bytes of the card that differ: 512
+:: SDHC4C-REC: unaos first-persistent-write cy=13780315140 cluster=2 lba=[97..225) vol=0x4c433443 ::
+
+
+== 5. The rule itself, on the host (is_ours extracted from fs/sdhc4c.rs)
+record=true fill_aa=true fill_00=true | longer_00=false late_byte=false text=false fill_41=false short_read=false empty=false

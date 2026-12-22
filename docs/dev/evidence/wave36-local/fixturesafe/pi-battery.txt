@@ -1,0 +1,136 @@
+FIXTURESAFE (SR10275), round 3: the ring-3 boot battery in its own folder, one Pi boot.
+
+Build: UNAOS_WITNESS=1 UNAOS_CENSUS=1 ./arroyo kernel8 (rc=0), no tests-at-boot. Booted by hand: qemu-system-aarch64 -machine raspi4b,
+400 s, card image from make-pi-img.sh. On the card, in the FAT root, the test planted 10 files and 2 folders with the
+battery's own names, each with a text of its own: FRESH, DELME, DEFER, DEFER2, OWNED, K2PRIV, GRNT .BIN, DIRNS.TXT, VFS2TST.TXT,
+LFNMV.TMP, FDSUB/KEEP.TXT, FGROWDIR/KEEP.TXT. The kernel before this change deleted or wrote over most of them, or skipped.
+
+== the battery's lines, folder open to folder removed ==
+
+:: BATTERY: folder=/BOOTTEST reclaimed=no files=3/3 -> open ::
+:: U9: real File writes — SYS_SEEK + File+CAP_WRITE routed through fat::write_at (in place) ::
+:: U9: real File writes — open-RW+seek+write+readback OK, RO-write/wrong-kind/revoked-cap all -EACCES, on-disk sector changed + size unchanged -> PASS ::
+:: U10: file growth — File+CAP_WRITE past EOF routed through fat::write_grow (alloc + zero + chain, dir size last) ::
+:: U10: file growth — open-RW+grow-write+readback OK, original cluster intact, RO-write -EACCES, on-disk size grew + appended data present + both FAT copies consistent -> PASS ::
+:: U10-create: file create — SYS_OPEN O_CREAT routed through fat::create_in_root (fresh dir entry, grow-from-empty) ::
+:: U10-create: file create — O_CREAT+write-from-empty+readback OK, idempotent re-open, on-disk entry present with right size + content, no duplicate -> PASS ::
+:: U10-delete: file delete — SYS_UNLINK routed through fat::delete_located (dir 0xE5 + free chain, all FAT copies) ::
+:: U10-delete: file delete — create+write+unlink OK, re-open -ENOENT, on-disk entry gone + chain freed (all FAT copies) + cluster re-allocatable -> PASS ::
+:: U11: open-file lifecycle — SYS_CLOSE + generation-tagged file-ids (stale sibling to a reused slot -> -EACCES, no rebind) ::
+:: U11: open-file lifecycle — SYS_CLOSE + gen-tagged file-ids: close/double-close/round-trip OK, stale sibling to a reused slot -EACCES (gen mismatch, no rebind), A11 unlinked + B11 present -> PASS ::
+:: U11-defer: cross-process unlink-defers-free — B unlinks A's open file; chain freed at A's last close ::
+:: U11-defer: cross-process unlink-defers-free — name gone at unlink, reader keeps original bytes, chain freed (all FAT copies) + re-allocatable at last close -> PASS ::
+:: U11-reuse: sys_unlink slot-recycle — two files sharing a recycled dir slot BOTH free their chains (all FAT copies) -> PASS ::
+:: U11-reap: teardown-last-close reaper — A exits holding the last open of an unlinked file; its chain freed by the reaper ::
+:: U11-reap: teardown-last-close reaper — A exits holding the unlinked file open, its chain freed by the reaper (all FAT copies) + re-allocatable, no teardown leak -> PASS ::
+:: U6-grants: owner/grants on open — non-owner denied, owner grants read, revoke re-denies ::
+:: U6-grants: owner/grants on open — non-owner -EACCES, owner grant admits R|W, grantee unlink -EACCES (delete owner-only), non-owner grant -EACCES, revoke re-denies -> PASS ::
+:: K1-atr: UNAFS.ATR owner/grants format M1 — codec PASS (16-row bound, per-row CRC fail-closed, binding-checked), on-disk helpers disk PASS (single-row write_at under NAMESPACE); ENFORCEMENT-INERT — persistence STOPS for the seat's principal decision ::
+:: K1-persist: native unafs owner/grants SURVIVE REBOOT — rebuild+enforce PASS (owner-by-name admit+regrant+revoke; impostor+anon deny; grantee R admit/W deny; public stays public; named owner survives teardown) [w=0x3fff] ::
+:: K1-corrupt: UNAFS.ATR torn owner row fails closed to PUBLIC at boot PASS — migration skips the bad-CRC row (nothing native, no OWNED_FILES owner); anonymous open admitted (no forged owner) ::
+:: K2-liveenf: cross-reboot ACL LIVE via REAL programs — owner K2OWN.BIN re-admitted by name+IMAGE-digest after native-attr rebuild, impostor K2IMP.BIN (distinct image) refused (-EACCES); grow-repersist landed the real chain head; self-cleaned rebuild+enforce PASS [w=0x7f] ::
+:: K3-revoke: SYS_FGRANT revoke commit-ordering — two-phase durable-first PASS (revoke survives reboot; kept grant intact; forced persist-fail -> -EIO with in-RAM grant left intact, RAM/disk consistent) [w=0x7f] ::
+:: K5-lockspan: native unafs revoke/re-persist SMP window — stale snapshot written under a SEPARATE MOUNT hold resurrects (control); production revoke+re-persist fused under ONE with_unafs hold stays narrowed (K5B); kept grant intact; create-gate not leaked PASS [w=0x3f] ::
+:: K9-parity: staged ACL persist mid-staging-failure discard — no partial-durable row + later commit carries no discarded residue PASS (fail-closed; A intact; B absent post-reboot; volume recovers) [w=0x7f] ::
+:: FATDIRS: fat.rs directory create/remove — create_dir(child .,..+publish), remove_dir(empty-only via delete_located) PASS (new dir `.`/`..` well-formed; file-in-dir; non-empty refused; empty rmdir frees+reuses the cluster; root-like + file targets refused) [w=0xff] ::
+:: FATMOVE: fat.rs rename_entry(in-place 8.3 name RMW) + move_entry(dst-entry-first, then 0xE5 src keep-chain) PASS (rename: name-swap, old gone/new=same head+size, content intact, onto-existing refused; move: cross-dir by-reference, content intact, onto-existing refused, directory refused, empty-file relink) [w=0x1ff] ::
+:: CLOCK3-fat: FAT mtime derives from the unified clock — after a Manual civil anchor, a created file's dir-entry date matches the anchor PASS (deterministic 2020-06-15 anchor; date != zero-placeholder; civil clock restored) [w=0x07] ::
+:: K6-migrate: native owner/grants round-trip + sidecar migration native-before-delete (codec forward+reverse; IMAGE row migrates+verifies+converges, legacy PROGRAM_NAME stays) PASS [w=0xff] ::
+:: FATGROW: directory chain grew on slot exhaustion — cluster=512B slots/clus=16 filled=14 boundary=FG014.BIN chain 1->2 (tail=132366 fresh=132367) new-cluster-zeroed=yes fats=2 agree entries=17 re-mounted=yes freed=yes PASS ::
+:: VFS2: write test — created /VFS2TST.TXT, wrote 35, readback OK :: PASS ::
+:: VFS2: write test — created /vfs2ntv.txt, wrote 38, readback OK :: PASS ::
+:: BANDY-CODEC: native v1 wire frozen (request+reply goldens, typed ls/cat/cp payloads, error-reply = errno-no-body), decode fail-closed (body ceiling 4096 B) PASS [w=0x3f] ::
+:: BANDY-CODEC2: write-side wire frozen (write/rm/mv request goldens, typed write [name_len][name][content] payload, empty + at-ceiling content, decode fail-closed) PASS [w=0x3f] ::
+:: BANDY-ATTR: attribute verbs on the wire (set/get/list/query/stat request goldens 11..=15, typed bodies, fail-closed) -> PASS [w=0x3f] ::
+:: BANDY-STAMP: kernel-written principal — caller-supplied REJECTED (-EINVAL), replies stamped RESERVED-KERNEL kind (ungrantable, unadoptable, unpersistable), mailbox bounded per-ASID fail-closed, gen-fenced PASS [w=0xff] ::
+:: BANDY-GRANT: bus write-truncate preserves grants — grantee still admitted via bus AND direct gate (byte-equivalent), new content read back, grant re-persisted durable, self-cleaned PASS [w=0x7f] ::
+:: BANDY-RT: midden (program #3) round-trip — ls/cat/cp parsed at EL0 into typed frames, kernel-fulfilled under the stamped IMAGE_SHA256 principal, replies printed; cp copy byte-exact + private-to-invoker; self-cleaned PASS [w=0xf/mw=0x3ff] ::
+:: BANDY-EQ: equivalence — denied-via-bus == denied-via-syscall (byte-same -EACCES) and allowed == allowed, both legs at EL0 through the production paths PASS ::
+:: BANDY-WR: write-side round-trip at EL0 — write->cat byte-exact, rm->cat -ENOENT, mv->cat(new) byte-exact + cat(old) -ENOENT, all under midden's stamped principal PASS ::
+:: BANDY-EQ2: write-side equivalence — rm/mv/write of a foreign-owned file denied-via-bus == denied-via-syscall (byte-same -EACCES), real EL0 legs PASS ::
+:: BANDY-ACL: destructive-verb ACL integrity — denied rm/mv/write left the foreign owner row intact, no stolen name, write-side fixtures self-cleaned PASS ::
+:: DIRNS: abs=ok nested=ok escape=refused acl=refused root=ok relhome=ok (wrote=20 read=20 root_alias=false esc=0->1) -> PASS ::
+:: STOR2-MV: aarch64 SYS_RENAME — the dispatch arm over bus_mv's body, spoken directly from EL0 with the source OPEN ::
+:: STOR2-MV: aarch64 SYS_RENAME (el0-stor2mv) — rename of an OPEN file returns 0, the old name is -ENOENT while the descriptor lives, the descriptor follows the file, the new name reads back A||B, and -EEXIST/-ENOENT/-EINVAL match x86 byte for byte :: PASS [w=0x3f/0x3f] ::
+:: LFNMV: sys_rename_long=-EINVAL shell_mv_long=ok alias_leak=false readback=ok (aarch64: SYS_RENAME LFNMV.TMP -> LongNameViaSysRename.txt refused before any write; shell mv /boot/BOOTTEST/LFNMV.TMP -> /boot/BOOTTEST/LongNameViaShellMv.txt listed under the long name only, source gone) -> PASS ::
+:: BATTERY: folder=/BOOTTEST removed=yes ::
+
+== the FAT root before (mdir) ==
+
+ Volume in drive : is UNAOS-PI   
+ Volume Serial Number is 9224-9FB0
+Directory for ::/
+
+APPS         <DIR>     2026-12-21  18:57 
+DEFER    BIN        34 2026-12-21  18:57 
+DEFER2   BIN        35 2026-12-21  18:57 
+DELME    BIN        34 2026-12-21  18:57 
+DIRNS    TXT        34 2026-12-21  18:57 
+FDSUB        <DIR>     2026-12-21  18:57 
+FGROWDIR     <DIR>     2026-12-21  18:57 
+FRESH    BIN        34 2026-12-21  18:57 
+GRNT     BIN        33 2026-12-21  18:57 
+GROW     BIN       512 2026-12-21  18:57 
+HELLO    BIN        51 2026-12-21  18:57 
+K2IMP    BIN        74 2026-12-21  18:57 
+K2OWN    BIN       128 2026-12-21  18:57 
+K2PRIV   BIN        35 2026-12-21  18:57 
+LFNMV    TMP        21 2026-12-21  18:57 
+MIDDEN   BIN      4076 2026-12-21  18:57 
+OWNED    BIN        34 2026-12-21  18:57 
+SCRATCH  BIN      1024 2026-12-21  18:57 
+TESTS~1  LIS      3328 2026-12-21  18:57  TESTS.LIST
+VFS2TST  TXT        21 2026-12-21  18:57 
+BCM271~1 DTB     56407 2026-12-21  18:57  bcm2711-rpi-4-b.dtb
+config   txt       842 2026-12-21  18:57 
+fixup4   dat      5499 2026-12-21  18:57 
+kernel8  img   5799752 2026-12-21  18:57 
+overlays     <DIR>     2026-12-21  18:57 
+start4   elf   2305632 2026-12-21  18:57 
+SRC      TGZ  59478441 2026-12-21  18:57 
+SRC      SHA        74 2026-12-21  18:57 
+       28 files          67 656 155 bytes
+                         55 092 224 bytes free
+
+== the FAT root after ==
+
+ Volume in drive : is UNAOS-PI   
+ Volume Serial Number is 9224-9FB0
+Directory for ::/
+
+APPS         <DIR>     2026-12-21  18:57 
+DEFER    BIN        34 2026-12-21  18:57 
+DEFER2   BIN        35 2026-12-21  18:57 
+DELME    BIN        34 2026-12-21  18:57 
+DIRNS    TXT        34 2026-12-21  18:57 
+FDSUB        <DIR>     2026-12-21  18:57 
+FGROWDIR     <DIR>     2026-12-21  18:57 
+FRESH    BIN        34 2026-12-21  18:57 
+GRNT     BIN        33 2026-12-21  18:57 
+GROW     BIN       512 2026-12-21  18:57 
+HELLO    BIN        51 2026-12-21  18:57 
+K2IMP    BIN        74 2026-12-21  18:57 
+K2OWN    BIN       128 2026-12-21  18:57 
+K2PRIV   BIN        35 2026-12-21  18:57 
+LFNMV    TMP        21 2026-12-21  18:57 
+MIDDEN   BIN      4076 2026-12-21  18:57 
+OWNED    BIN        34 2026-12-21  18:57 
+SCRATCH  BIN      1024 2026-12-21  18:57 
+TESTS~1  LIS      3328 2026-12-21  18:57  TESTS.LIST
+VFS2TST  TXT        21 2026-12-21  18:57 
+BCM271~1 DTB     56407 2026-12-21  18:57  bcm2711-rpi-4-b.dtb
+config   txt       842 2026-12-21  18:57 
+fixup4   dat      5499 2026-12-21  18:57 
+kernel8  img   5799752 2026-12-21  18:57 
+overlays     <DIR>     2026-12-21  18:57 
+start4   elf   2305632 2026-12-21  18:57 
+SRC      TGZ  59478441 2026-12-21  18:57 
+SRC      SHA        74 2026-12-21  18:57 
+       28 files          67 656 155 bytes
+                         55 091 712 bytes free
+
+sha256 of every file on the FAT, before against after: identical (34 files).
+The 512 bytes less free space are one new cluster of the root directory: its two clusters were full (32 entries), the folder
+needed one more slot, and a FAT directory does not shrink. fsck.fat -n on the partition reported no error.
+
+Not flown: a leftover folder (reclaimed=yes), a refused folder (SKIP), x86 `tests ladder`, K2-metal, a second boot.

@@ -686,10 +686,23 @@ pub fn selftest() {
     };
     // The sniff never overwrites a set type: a text file typed by hand as Markdown keeps it through a forced refresh.
     let sticky = if attrs {
-        let probe = "/system/FTPROBE.TXT";
-        let _ = mt.unlink(probe, k);
-        let made = mt.create(probe, NodeKind::File, k).is_ok() && mt.write(probe, 0, b"plain words\n", k).is_ok();
-        let r = if !made {
+        // FIXTURESAFE (SR10275): the probe is an exclusive create in a fresh folder FTFX on `/system`; a taken name
+        // makes this leg `name-exists` (the verdict SKIPs) and nothing is touched.
+        let opened = crate::fs::fixture::Fx::open(&mt, "/system", "FTFX");
+        let taken = match &opened {
+            Err(why) if !why.starts_with("folder-not-made") => {
+                serial_println!("[filetypes] sticky leg not run -> SKIP reason={}", why);
+                true
+            }
+            _ => false,
+        };
+        let mut fx = opened.ok();
+        let probe_s = fx.as_ref().map(|f| f.at("FTPROBE.TXT")).unwrap_or_default();
+        let probe = probe_s.as_str();
+        let made = fx.as_mut().is_some_and(|f| f.file_at(&mt, probe, b"plain words\n"));
+        let r = if taken {
+            "name-exists"
+        } else if !made {
             "probe-refused"
         } else if crate::fs::attrfacts::edit_in(&mt, probe, ft::TYPE_KEY, AttrValue::Str(String::from(ft::TEXT_MARKDOWN)), k).is_err() {
             "edit-refused"
@@ -700,14 +713,16 @@ pub fn selftest() {
                 _ => "overwritten",
             }
         };
-        let _ = mt.unlink(probe, k);
+        if let Some(f) = fx {
+            let _ = f.close(&mt);
+        }
         r
     } else {
         "skip"
     };
     let openwith = registrants_in(&mt, ft::TEXT_PLAIN).len();
     let resolved = why.clone().unwrap_or_else(|| String::from("ok"));
-    let pass = why.is_none() && matches!(amend, "ok" | "skip") && matches!(sticky, "ok" | "skip") && openwith >= 2 && cost_ok; let word = if pass { "PASS" } else if !attrs && why.is_none() && openwith >= 2 { "SKIP reason=no-attr-root" } else { "FAIL" }; // QEMUCLASS1 (B570): a root that takes no attributes builds no registry (`build_stamped` :934 notes `failed` on enotsup), so the cost legs have no subject; the resolution legs still decide (ASSOCSTAMP's word)
+    let pass = why.is_none() && matches!(amend, "ok" | "skip") && matches!(sticky, "ok" | "skip" | "name-exists") && openwith >= 2 && cost_ok; let word = if pass && sticky == "name-exists" { "SKIP reason=name-exists" } else if pass { "PASS" } else if !attrs && why.is_none() && openwith >= 2 { "SKIP reason=no-attr-root" } else { "FAIL" }; // QEMUCLASS1 (B570): a root that takes no attributes builds no registry (`build_stamped` :934 notes `failed` on enotsup), so the cost legs have no subject; the resolution legs still decide (ASSOCSTAMP's word)
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
     let bar_ms = crate::video::desktopbuild::last_bar_ms();
     #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
@@ -761,16 +776,23 @@ pub fn openertrust_selftest() {
         serial_println!(":: OPENERTRUST: registrant=skip foreign_path=skip carried=skip -> PASS :: kept=skip foreign=none (the root takes no attributes: no file can carry una:preferred)");
         return;
     }
-    let mk = |p: &str| {
-        let _ = mt.unlink(p, k);
-        mt.create(p, NodeKind::File, k).is_ok() && mt.write(p, 0, b"opener trust probe\n", k).is_ok()
-    };
+    // FIXTURESAFE (SR10275): every probe file is an exclusive create inside a fresh folder OTFX this fixture makes (on
+    // `/system`, and on each other volume it tries); a taken name SKIPs (on `/system`) or skips that volume.
+    let body: &[u8] = b"opener trust probe\n";
     let pref = |p: &str, v: &str| mt.set_attr(p, PREFERRED_KEY, AttrValue::Str(String::from(v)), k).is_ok();
     let has_pref = |p: &str| mt.get_attr(p, PREFERRED_KEY, k).is_ok();
     let _ = seed_in(&mt); // `/system` exists on an attribute root (ROOTDISK2); idempotent
-    let probe = "/system/OTPROBE.TXT";
+    let mut fx = match crate::fs::fixture::Fx::open(&mt, "/system", "OTFX") {
+        Ok(f) => f,
+        Err(why) => {
+            serial_println!(":: OPENERTRUST: registrant=skip foreign_path=skip carried=skip -> SKIP reason={} ::", why);
+            return;
+        }
+    };
+    let probe_s = fx.at("OTPROBE.TXT");
+    let probe = probe_s.as_str();
     let default = opener_for_in(&mt, &object_path(ft::TEXT_PLAIN), ft::TEXT_PLAIN).0;
-    let registrant = if !mk(probe) {
+    let registrant = if !fx.file_at(&mt, probe, body) {
         String::from("probe-refused")
     } else if !pref(probe, "org.unaos.fileview") {
         String::from("set-refused")
@@ -789,14 +811,15 @@ pub fn openertrust_selftest() {
         }
     }
     // A copy within the root keeps the choice; one from another volume does not.
-    let copy = "/system/OTCOPY.TXT";
-    let kept = if pref(probe, "org.unaos.fileview") && mk(copy) {
+    let copy_s = fx.at("OTCOPY.TXT");
+    let copy = copy_s.as_str();
+    let kept = if pref(probe, "org.unaos.fileview") && fx.file_at(&mt, copy, body) {
         crate::fs::filetype::carry_in(&mt, probe, copy);
         if has_pref(copy) { "ok" } else { "dropped" }
     } else {
         "probe-refused"
     };
-    let _ = mt.unlink(copy, k);
+    let _ = fx.remove(&mt, copy);
     let mut foreign = String::from("none");
     let mut carried = String::from("skip");
     let prefixes: Vec<String> = mt.prefixes().into_iter().map(String::from).collect();
@@ -804,23 +827,25 @@ pub fn openertrust_selftest() {
         if pfx == "/" || matches!(mt.same_volume(pfx, probe), Ok(true)) || !matches!(mt.write_veto(pfx), Ok(None)) {
             continue;
         }
-        let src = alloc::format!("{}/OTPROBE.TXT", pfx.trim_end_matches('/'));
-        if !mk(&src) {
+        let Ok(mut vfx) = crate::fs::fixture::Fx::open(&mt, pfx, "OTFX") else { continue };
+        let src = vfx.at("OTPROBE.TXT");
+        if !vfx.file_at(&mt, &src, body) {
+            let _ = vfx.close(&mt);
             continue;
         }
         if !pref(&src, "org.unaos.fileview") {
-            let _ = mt.unlink(&src, k);
+            let _ = vfx.close(&mt);
             continue; // this volume takes no attributes: nothing to carry
         }
         foreign = pfx.clone();
-        let made = mk(copy);
+        let made = fx.file_at(&mt, copy, body);
         crate::fs::filetype::carry_in(&mt, &src, copy);
         carried = String::from(if !made { "copy-refused" } else if has_pref(copy) { "CARRIED" } else { "stripped" });
-        let _ = mt.unlink(&src, k);
-        let _ = mt.unlink(copy, k);
+        let _ = vfx.close(&mt);
+        let _ = fx.remove(&mt, copy);
         break;
     }
-    let _ = mt.unlink(probe, k);
+    let _ = fx.close(&mt);
     let pass = registrant == "ok" && foreign_path == "refused" && kept == "ok" && matches!(carried.as_str(), "stripped" | "skip");
     serial_println!(
         ":: OPENERTRUST: registrant={} foreign_path={} carried={} -> {} :: kept={} foreign={} default={}",

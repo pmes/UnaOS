@@ -140,7 +140,7 @@ pub static DOCS: &[VerbDoc] = &[
     // ── audio ──
     d("play", "audio", "stream a WAV file to the sound device, or stop playback", "play <path.wav> | play stop", &["play /home/ann/TUNE.WAV", "play stop"]),
     // ── tests ──
-    d("tests", "tests", "run the desktop test fixtures (all, one by name, or list them); refused until first-boot setup is done", "tests [name] | tests list", &["tests list", "tests helpdoc", "tests"]),
+    d("tests", "tests", "run a test by name, or all; alone it only lists them; refused before first-boot setup", "tests <name> | tests all | tests list", &["tests list", "tests helpdoc", "tests all"]),
     d("census", "tests", "start, stop or list the periodic samplers (all off at boot, R80)", "census list | census start <name>|all | census stop [<name>|all]", &["census list", "census start serial", "census stop"]), d("prof", "tests", "the sampling profiler: arm it on the timer interrupt, then read where the time went (off at boot, R80)", "prof [status] | prof start [hz] | prof stop | prof top [n] | prof dump | prof sys | prof tasks", &["prof start", "prof stop", "prof top 20", "prof tasks"]),
     d("tste", "tests", "run the in-OS self-test suite: a PASS/FAIL/SKIP table", "tste", &["tste"]),
     d("selftest", "tests", "alias of tste", "selftest", &["selftest"]),

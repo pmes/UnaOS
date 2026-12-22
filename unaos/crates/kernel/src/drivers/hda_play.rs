@@ -409,39 +409,42 @@ fn synth_wav() -> Vec<u8> {
     v
 }
 
-/// The PLAYWAV fixture (`synth_wav`) written to the first writable of the user's home, /home, / as `TEST.WAV` (an
-/// earlier one replaced); None when none takes it. `fixture_drop` unlinks it.
-pub fn fixture_file() -> Option<String> {
+/// The PLAYWAV fixture (`synth_wav`) written as `TEST.WAV` inside the fixture's own fresh folder `PLAYFX` in the first
+/// writable of the user's home, /home, /; None when none takes it. `fixture_drop` removes it and the folder.
+/// FIXTURESAFE (SR10275): an exclusive create in a folder the fixture made (`fs::fixture::Fx`); a person's own
+/// `TEST.WAV` is never replaced or unlinked (before, it was overwritten, and unlinked when the write failed).
+pub fn fixture_file() -> Option<(crate::fs::fixture::Fx, String)> {
     let mut cands: Vec<String> = Vec::new();
     #[cfg(feature = "login")]
     {
         let mut b = [0u8; crate::fs::users::NAME_MAX];
         if let Some(n) = crate::fs::users::whoami(&mut b) {
-            if let Ok(name) = core::str::from_utf8(&b[..n]) { cands.push(alloc::format!("/home/{}/TEST.WAV", name)); }
+            if let Ok(name) = core::str::from_utf8(&b[..n]) { cands.push(alloc::format!("/home/{}", name)); }
         }
     }
-    cands.push(String::from("/home/TEST.WAV"));
-    cands.push(String::from("/TEST.WAV"));
+    cands.push(String::from("/home"));
+    cands.push(String::from("/"));
     let wav = synth_wav();
     let mt = crate::shell::vfs_mount_table();
-    let p = crate::fs::vfs::KERNEL_PRINCIPAL;
-    let mut written: Option<&String> = None;
     for c in cands.iter() {
-        if mt.put_file(c, &wav, p).is_ok() { written = Some(c); break; } // VFSPUTSWEEP (B983)
-        let _ = mt.unlink(c, p);
+        let Ok(mut fx) = crate::fs::fixture::Fx::open(&mt, c, "PLAYFX") else { continue };
+        if let Some(p) = fx.file(&mt, "TEST.WAV", &wav) {
+            return Some((fx, p));
+        }
+        let _ = fx.close(&mt);
     }
-    written.cloned()
+    None
 }
 
-/// Unlink a `fixture_file`.
-pub fn fixture_drop(path: &str) {
-    let _ = crate::shell::vfs_mount_table().unlink(path, crate::fs::vfs::KERNEL_PRINCIPAL);
+/// Remove a `fixture_file` (the file and its folder, only as made).
+pub fn fixture_drop(fx: crate::fs::fixture::Fx) {
+    let _ = fx.close(&crate::shell::vfs_mount_table());
 }
 
 /// `tests playwav`.
 pub fn selftest() {
     let mt = crate::shell::vfs_mount_table();
-    let Some(path) = fixture_file() else {
+    let Some((fx, path)) = fixture_file() else {
         if let Some(k) = crate::fs::vfs::home_unwritable(&mt, "/home") { serial_println!(":: PLAYWAV: path=- -> SKIP reason=home-not-writable({}) ::", k); } else { serial_println!(":: PLAYWAV: path=- reason=no-writable-path -> FAIL ::"); } // QEMUSKIP (B613): a home the volume refuses is SKIP, never FAIL
         return;
     };
@@ -464,7 +467,7 @@ pub fn selftest() {
         }
         Err(r) => serial_println!(":: PLAYWAV: path={} reason=no-codec ({}) -> SKIP ::", path, r),
     }
-    fixture_drop(path);
+    fixture_drop(fx);
 }
 
 // ── AUDIO7 (B313) M3 — the play witness ──────────────────────────────────────────────────────────────

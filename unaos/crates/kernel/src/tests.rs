@@ -5,14 +5,15 @@
 //! boot side-effect, so a first boot with no root password ran the whole press battery beneath the
 //! modal set-password screen and every press fixture went red (boot 16). A fixture now REGISTERS
 //! itself here instead of running; the operator fires the registry from the desktop shell with
-//! `tests` (all) or `tests <name>`, which tells a boot problem from a test problem.
+//! `tests all` or `tests <name>`, which tells a boot problem from a test problem.
 //!
 //! * Default: `register` stores the fixture; the boot prints ONE line
 //!   `:: TESTS: deferred=<n> fire=tests ::` once every registering source has been through.
 //! * `tests-at-boot` (`UNAOS_TESTS_AT_BOOT=1`, the QEMU lanes' default): `register` RUNS the fixture on
 //!   the spot — the call site is the old call site, so the lanes see the old order — and the boot line
 //!   reads `deferred=0`.
-//! * `tests` / `tests <name>` / `tests list`: refused until `fs::users::desktop_allowed()` (the
+//! * `tests` alone prints the usage and the list and runs nothing (FIXTURESAFE, SR10275); `tests all` runs the battery.
+//! * `tests all` / `tests <name>` / `tests list`: refused until `fs::users::desktop_allowed()` (the
 //!   installer's gate — no test runs beneath the set-password or create-user screens).
 //!
 //! Pass/fail is the serial verdict tap's own count (`selftest::capture` calls [`tally`] for every
@@ -62,13 +63,79 @@ static FAILED: crate::sync::Mutex<[Option<&'static str>; 16]> = crate::sync::Mut
 /// How many fixtures are parked behind the verb.
 pub fn deferred_count() -> usize { DEFERRED.load(Ordering::Relaxed) }
 
+/// Fixtures that write files under fixed names with no check of their own: `video/player.rs` is a guarded file, so the
+/// check is here (FIXTURESAFE, LEDGER SR10275). One row: the registered name, the word its verdict line starts with, and
+/// EVERY file name it writes or unlinks. They work in `/home`, else in `/` ([`WRITES_IN`]).
+/// `scripts/fixture-unlink-gate.sh` compares this table with the names in player.rs: a name added there turns it red.
+const WRITES: [(&str, &str, &[&str]); 2] = [
+    ("player", "PLAYER", &["PLAYERFX.WAV"]),
+    ("nle", "NLE", &[
+        "NLEFXA.MP4", "NLEFXB.MP4", "NLEFXC.MP4", "NLEFXD.MP4", "NLEFXE.MP4", "NLEFXG.MP4",
+        "NLEFX.EDL", "NLEFX.MP4", "NLEFXR.MP4", "NLEFXK.MKV", "NLEKEY.EDL", "NLEDRG.EDL",
+        "NLESZ.EDL", "NLESZ.MP4", "NLESZF.EDL", "NLESZF.MP4", "NLESZS.EDL", "NLESZS.MP4", "NLESZA.EDL", "NLESZA.MP4",
+        "NLEPXL.EDL", "NLEPXL.MP4", "NLEPXF.EDL", "NLEPXF.MP4", "NLEPXS.EDL", "NLEPXS.MP4",
+    ]),
+];
+/// The two folders those fixtures try, in their order.
+const WRITES_IN: [&str; 2] = ["/home", ""];
+
+/// Every name now in those two folders (a folder that does not list, or has no volume, gives none).
+fn names_now(t: &crate::fs::vfs::MountTable) -> alloc::collections::BTreeSet<alloc::string::String> {
+    let list = |d: &'static str| t.read_dir(if d.is_empty() { "/" } else { d }).unwrap_or_default().into_iter().map(move |e| format!("{}/{}", d, e.name));
+    WRITES_IN.into_iter().flat_map(list).collect()
+}
+
+/// Run one fixture: the one call of every road (`tests <name>`, `tests all`, the boot list, `tests-at-boot`, the held
+/// root fixtures). A fixture in [`WRITES`] runs only when none of its names is there in either folder (a taken name, or a
+/// check that failed, SKIPs with the name and nothing is touched); then every one of those names it left is removed. A
+/// folder on no mounted volume cannot hold a name before the run, and nothing is removed from it after.
+fn call(name: &'static str, f: fn()) {
+    let Some((_, word, leaves)) = WRITES.iter().find(|r| r.0 == name) else { return f() };
+    use crate::fs::vfs::{VfsError, KERNEL_PRINCIPAL};
+    let t = crate::shell::vfs_mount_table();
+    let mut free: alloc::vec::Vec<alloc::string::String> = alloc::vec::Vec::new();
+    for dir in WRITES_IN {
+        for leaf in leaves.iter() {
+            let p = format!("{}/{}", dir, leaf);
+            if matches!(t.stat(&p), Err(VfsError::NoSuchVolume)) {
+                continue;
+            }
+            if crate::fs::fixture::taken(&t, &p) {
+                serial_println!(":: {}: -> SKIP reason={} ::", word, crate::fs::fixture::taken_why(&t, &p));
+                return;
+            }
+            free.push(p);
+        }
+    }
+    let before = names_now(&t);
+    f();
+    let t = crate::shell::vfs_mount_table();
+    // A name [`WRITES`] lacks (built from pieces, or with a new extension: the gate cannot read those) is not removed: it
+    // may be somebody else's file made meanwhile. It is named here, so the table gets it.
+    let unlisted: alloc::vec::Vec<_> = names_now(&t).difference(&before).filter(|p| !free.iter().any(|q| q.eq_ignore_ascii_case(p))).cloned().collect();
+    for p in &unlisted {
+        serial_println!(":: {}-NAMES: new name={} is not in tests::WRITES (left as it is) -> FAIL ::", word, p);
+    }
+    let (mut gone, mut left) = (0usize, 0usize);
+    for p in &free {
+        match t.unlink(p, KERNEL_PRINCIPAL) {
+            Ok(_) => gone += 1,
+            Err(_) if !crate::fs::fixture::taken(&t, p) => {}
+            Err(e) => {
+                left += 1;
+                serial_println!("[tests] {} left {}: {:?}", name, p, e);
+            }
+        }
+    }
+    serial_println!("[tests] {} its own files: removed={} left={} unlisted={}", name, gone, left, unlisted.len());
+}
+
 /// Register a fixture. Deferred by default; run at once under `tests-at-boot`.
 pub fn register(name: &'static str, f: fn()) {
     #[cfg(feature = "tests-at-boot")]
     {
         AT_BOOT.fetch_add(1, Ordering::Relaxed);
-        f();
-        let _ = name;
+        call(name, f);
     }
     #[cfg(not(feature = "tests-at-boot"))]
     {
@@ -192,7 +259,7 @@ pub fn run(name: Option<&str>) -> usize {
         if let Some(want) = name { if want != n { continue; } }
         serial_println!(":: TESTS: run {} ::", n);
         *CUR.lock() = n;
-        crate::serial_line::tail_arm(); let vb = verdicts(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _fx = crate::allocator::census::fx_enter(n); /* FIXTURERETAIN (B1017): the fixture's >= 64 KiB blocks are `fx:<n>` in the census (LINE-NEUTRAL) */ f(); skip_note(n, vb); verdict_note(n); #[cfg(all(feature = "witness", target_arch = "x86_64"))] { fixture_stack_note(n); } // QUIETBOOT3 (B352): the fixture's own wire tail, for the glass.
+        crate::serial_line::tail_arm(); let vb = verdicts(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _fx = crate::allocator::census::fx_enter(n); /* FIXTURERETAIN (B1017): the fixture's >= 64 KiB blocks are `fx:<n>` in the census (LINE-NEUTRAL) */ call(n, f); skip_note(n, vb); verdict_note(n); #[cfg(all(feature = "witness", target_arch = "x86_64"))] { fixture_stack_note(n); } // QUIETBOOT3 (B352): the fixture's own wire tail, for the glass.
         if RUN_GEN.load(Ordering::Acquire) == my_gen { *CUR.lock() = ""; } // BOOTLIST (B817): a superseded run leaves CUR to the run that replaced it (LINE-NEUTRAL)
         ran += 1;
     }
@@ -204,26 +271,51 @@ pub fn run(name: Option<&str>) -> usize {
     ran
 }
 
-/// The `tests` shell verb: `tests` (all) · `tests <name>` · `tests list`.
+/// INSTALLDEMOARM (SR10303): the typed words that write the boot volume, and what each writes where. Said where the person
+/// typed, before the first write.
+const SAYS: [(&str, &str); 2] = [
+    ("cardladder", "tests cardladder: makes the folder /BOOTTEST on the boot volume, writes test files in it, then removes it"),
+    ("fatlfn", "tests fatlfn: makes the folder /LFNTEST on the boot volume, writes test files in it and leaves it there; the next run replaces it"),
+];
+
+fn say_writes(args: &[&str], console: &mut Console) {
+    let Some(want) = args.first() else { return };
+    #[cfg(all(target_arch = "aarch64", feature = "desktop_firmware"))]
+    if crate::arch::sched::current_name() == Some("tests-fx") { return; } // said on the console it was typed on
+    for (n, line) in SAYS {
+        if (*want == n || *want == "all") && registered(n) {
+            console.println(line);
+            serial_println!("[tests] {}", line);
+        }
+    }
+}
+
+/// The `tests` shell verb: `tests` (usage and the list, runs nothing) · `tests all` · `tests <name>` · `tests list`.
 pub fn shell_verb(args: &[&str], console: &mut Console) {
     #[cfg(feature = "login")]
     if !crate::fs::users::desktop_allowed() {
         console.println("tests: refused — finish first-boot setup (root password, then create a user) before the desktop suite runs");
         return;
     }
-    #[cfg(all(target_arch = "aarch64", feature = "desktop_firmware"))] { if typed_child::hand(args, console) { return; } } ensure_shellux(); ensure_selfinstall(); ensure_unafsx86(); ensure_lumen(); ensure_netring3(); ensure_netclock(); crate::pwwire::ensure_tests(); // CONSOLEFIX (B365): `tests pwwire`, `tests notice`. LUMENBIN: `tests lumen`. NETRING3: `tests net` (merge10 fold). NETCLOCK/ARMNET (merge12 fold)
+    say_writes(args, console); #[cfg(all(target_arch = "aarch64", feature = "desktop_firmware"))] { if typed_child::hand(args, console) { return; } } ensure_shellux(); ensure_selfinstall(); ensure_unafsx86(); ensure_lumen(); ensure_netring3(); ensure_netclock(); crate::pwwire::ensure_tests(); // CONSOLEFIX (B365): `tests pwwire`, `tests notice`. LUMENBIN: `tests lumen`. NETRING3: `tests net` (merge10 fold). NETCLOCK/ARMNET (merge12 fold)
     ensure_ring3win(); ensure_ring3abi(); ensure_elfbss(); crate::smallfix3::ensure(); crate::smallfix4::ensure(); crate::smallfix5::ensure(); crate::smallfix6::ensure(); crate::smallfix7::ensure(); crate::shelltask::ensure_tests(); crate::serialdoor::ensure_tests(); crate::hidstall::ensure(); ensure_fpu(); #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))] { crate::video::cursor::cursorshape::ensure(); } /* CURSORSHAPE: the module is gated so (cursor.rs tail); ARMVIRT found the ungated call reds every aarch64 kernel without el0 */ // SHELLTASK (B458): `tests shelltask`. SMALLFIX3 (B416): `tests smallfix3`. RING3WIN, RING3ABI2 (merge12 fold)
     ensure_shellux(); ensure_selfinstall(); ensure_unafsx86(); crate::fs::filetype::ensure_tests(); #[cfg(target_arch = "x86_64")] crate::loaderstage::ensure_tests(); crate::soundopeners::ensure(); // LOADERSTALL (B490): `tests loader`. FILETYPE (B307): `tests filetype`.
     ensure_shellux(); ensure_selfinstall(); ensure_unafsx86(); ensure_usbnet(); ensure_kvblank8(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] crate::video::wm::k2p::ensure_tests(); // K2P (B671): `tests k2p` — 200 synthetic reports through the input-to-photon carriers (`video/wm.rs` tail). LINE-NEUTRAL append, code before the comment. 
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] crate::video::shotmask::ensure_tests(); crate::video::blitter::ensure_tests(); crate::prof::ensure_tests(); crate::video::text::ensure_tests(); crate::video::metrics::ensure_tests(); #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] crate::video::menubar::ensure_tests(); // MENUBARSLOTS (B499): `tests menubar`. GLASSEYES (B343): `tests shot`. KCOMP (B321): `tests blitter`. PROFILE (B331): `tests prof`.
     ensure_shellux(); ensure_selfinstall(); ensure_unafsx86(); ensure_usbnet(); #[cfg(target_arch = "x86_64")] crate::execname::ensure(); #[cfg(any(feature = "aarch64_el0", target_arch = "x86_64", all(target_arch = "aarch64", feature = "desktop_firmware")))] /* ARMNOEL0: the prefs_client cfg (lib.rs) */ crate::prefs_client::ensure_tests(); #[cfg(feature = "selfdiag")] crate::selfdiag::ensure(); // EXECNAME (B322): `tests exec`. SETTINGSBUS (B337): `tests settingsbus`. SELFDIAG (B324): `tests selfdiag`. (merge12 fold: one line)
-    if args.first().copied() == Some("list") {
+    // FIXTURESAFE (LEDGER SR10275, seat decision): the bare word runs NOTHING. It ran the whole battery on the person's
+    // machine; the battery is `tests all` now.
+    if args.is_empty() {
+        for l in ["usage: tests <name>   run one test", "       tests all      run every test (they write and remove their own files on your volumes)", "       tests list     the names (below)"] { console.println(l); }
+        serial_println!(":: TESTS: no name given: usage and list printed, nothing run ::");
+    }
+    if matches!(args.first().copied(), None | Some("list")) {
         let t = TABLE.lock();
         for e in t.iter().flatten() { console.println(&format!("{:<14} {}", e.0, crate::smallfix3::arc_of(e.0))); serial_println!("[tests] list {:<14} {}", e.0, crate::smallfix3::arc_of(e.0)); } // SMALLFIX3 (B416): each fixture with its arc. QEMUSKIP (B558/B613): and on the wire — the serial door never sees a routed verb's console (LINE-NEUTRAL append, before this comment)
         console.println(&format!("{} deferred, {} ran at boot", deferred_count(), AT_BOOT.load(Ordering::Relaxed))); serial_println!(":: TESTS: list n={} deferred={} at_boot={} ::", t.iter().flatten().count(), deferred_count(), AT_BOOT.load(Ordering::Relaxed)); // QEMUSKIP (B558/B613): the list's tail on the wire (LINE-NEUTRAL append, before this comment)
         return;
     }
-    let name = args.first().copied(); *ARG.lock() = args.get(1).map(|a| alloc::string::String::from(*a)); #[cfg(feature = "wifi")] arg2_set(args.get(2).copied()); // AUDIOCODEC (SR30): `tests play <fmt>` reads its <fmt> via `arg()`
+    let name = args.first().copied().filter(|n| *n != "all"); *ARG.lock() = args.get(1).map(|a| alloc::string::String::from(*a)); #[cfg(feature = "wifi")] arg2_set(args.get(2).copied()); // AUDIOCODEC (SR30): `tests play <fmt>` reads its <fmt> via `arg()`
     let (p0, f0) = (PASS.load(Ordering::Relaxed), FAIL.load(Ordering::Relaxed));
     let ran = run(name);
     let (p, f) = (PASS.load(Ordering::Relaxed).wrapping_sub(p0), FAIL.load(Ordering::Relaxed).wrapping_sub(f0));
@@ -546,7 +638,7 @@ fn console_verdicts(console: &mut Console) {
     }
 }
 /// AUDIOCODEC (SR30): the word after the fixture name in `tests <name> <arg>` (e.g. `tests play flac`), for fixtures
-/// that take one; `None` from a bare `tests <name>`, from `tests` (all) and at boot.
+/// that take one; `None` from a bare `tests <name>`, from `tests all` and at boot.
 static ARG: crate::sync::Mutex<Option<alloc::string::String>> = crate::sync::Mutex::new(None);
 pub fn arg() -> Option<alloc::string::String> { ARG.lock().clone() }
 
@@ -1924,10 +2016,21 @@ fn unplug_selftest() {
         return;
     };
     let point = format!("{}/{}", crate::fs::bootdisk::VOLUMES, name);
-    let file = format!("{}/UNPLUG.TMP", point);
-    // 1. a write: the volume is now dirty (counted, and FAT[1]'s clean bit cleared on disk)
+    // FIXTURESAFE (SR10275): every name this fixture writes is inside its own fresh folder UNPLUGFX on the card, made by
+    // an exclusive create; a taken name SKIPs and nothing on the card is touched. The scratch file is an exclusive
+    // create, and only a file this fixture made is removed (before, a card's own UNPLUG.TMP was unlinked at the end
+    // even when the create had refused it).
     let t = crate::shell::vfs_mount_table();
-    let wrote = t.create(&file, NodeKind::File, P).is_ok() && t.write(&file, 0, b"unplug", P).is_ok();
+    let mut fx = match crate::fs::fixture::Fx::open(&t, &point, "UNPLUGFX") {
+        Ok(f) => f,
+        Err(why) => {
+            serial_println!(":: UNPLUG: detached=0 enodev=0 panics=0 windows_marked=0 replug=- eject=- -> SKIP reason={} vol={} ::", why, name);
+            return;
+        }
+    };
+    let file = fx.at("UNPLUG.TMP");
+    // 1. a write: the volume is now dirty (counted, and FAT[1]'s clean bit cleared on disk)
+    let wrote = fx.file_at(&t, &file, b"unplug");
     drop(t);
     let quarry = q_open(&point);
     // 2. the pull — the driver's own retraction, then the main-loop reconcile
@@ -1936,13 +2039,17 @@ fn unplug_selftest() {
     let pull_dirty = crate::fs::removable::last_pull().filter(|(n, _)| *n == name).map(|(_, d)| d);
     // 3. every verb over the departed volume answers -ENODEV, at once (the block layer refuses a dead slot anyway)
     let t = crate::shell::vfs_mount_table();
+    let newf = fx.at("NEW.TMP");
     let errs = [
         t.read_dir(&point).err(),
         t.stat(&file).err(),
         t.read(&file, 0, 6).err(),
         t.write(&file, 0, b"x", P).err(),
-        t.create(&format!("{}/NEW.TMP", point), NodeKind::File, P).err(),
+        t.create(&newf, NodeKind::File, P).err(),
     ];
+    if errs[4].is_none() {
+        fx.own(&newf, false); // the volume did not depart: the create landed in the fixture's folder
+    }
     drop(t);
     let enodev = errs.iter().flatten().filter(|e| crate::fs::attrsys::errno_of(e) == una_abi::ENODEV).count();
     let listed = match crate::shell::vfs_ls_collect(crate::fs::bootdisk::VOLUMES) {
@@ -1957,8 +2064,8 @@ fn unplug_selftest() {
     let replug = settle(&|| crate::fs::removable::mounted_names().iter().any(|n| *n == name))
         && !crate::fs::removable::departed(&point)
         && crate::shell::vfs_mount_table().stat(&point).is_ok();
-    // 6. Eject (the sidebar's verb): a write first (the scratch file goes), then the flush
-    let _ = crate::shell::vfs_mount_table().unlink(&file, P);
+    // 6. Eject (the sidebar's verb): a write first (the fixture's own scratch file and folder go), then the flush
+    let _ = fx.close(&crate::shell::vfs_mount_table());
     let ejected = replug && crate::fs::removable::eject(&name);
     let eject = crate::fs::removable::last_eject().filter(|(n, _, _)| ejected && *n == name);
     let safe = eject.as_ref().map(|e| e.2).unwrap_or(false);
@@ -2163,7 +2270,17 @@ fn undomove_selftest() {
         let _ = t.create(&home, NodeKind::Dir, P);
     }
     let base = format!("{}/UndoMoveTest", home);
-    let _ = ops::op_delete(&base);
+    // FIXTURESAFE (SR10275): the folder is this run's own (made below by op_mkdir, an exclusive create) or the fixture
+    // SKIPs and leaves it as it is; before, an existing <home>/UndoMoveTest tree was deleted whole first.
+    if crate::fs::fixture::taken(&t, &base) {
+        serial_println!(":: UNDOMOVE: -> SKIP reason={} ::", crate::fs::fixture::taken_why_dir(&t, &base));
+        return;
+    }
+    // The person's Trash as it was: an item already there (one trashed from an earlier folder of this name included) is
+    // never restored, deleted or counted. The run's own items are the ones added since, from inside `base/`.
+    let before_run: alloc::vec::Vec<alloc::string::String> = crate::fs::trash::entries().into_iter().map(|e| e.name).collect();
+    let inside = format!("{}/", base);
+    let run_made = |e: &crate::fs::trash::Entry| e.orig.starts_with(&inside) && !before_run.contains(&e.name);
     let saved = undo::fixture_take();
     let (a, b) = (format!("{}/A", base), format!("{}/B", base));
     let (mv, mv_to) = (format!("{}/MOVE.TXT", a), format!("{}/MOVE.TXT", b));
@@ -2171,7 +2288,8 @@ fn undomove_selftest() {
     let gone = format!("{}/GONE.TXT", a);
     let nf = format!("{}/NEWDIR", a);
     let mk = |p: &str| t.create(p, NodeKind::File, P).and_then(|_| t.write(p, 0, p.as_bytes(), P)).is_ok();
-    let made = ops::op_mkdir(&base).is_ok() && ops::op_mkdir(&a).is_ok() && ops::op_mkdir(&b).is_ok() && mk(&mv) && mk(&rn) && mk(&gone);
+    let made_base = ops::op_mkdir(&base).is_ok(); // only then is anything at `base` this run's to delete
+    let made = made_base && ops::op_mkdir(&a).is_ok() && ops::op_mkdir(&b).is_ok() && mk(&mv) && mk(&rn) && mk(&gone);
     let at = |p: &str| t.stat(p).is_ok();
     let fwd = || at(&mv_to) && !at(&mv) && at(&rn_to) && !at(&rn) && !at(&gone) && at(&nf);
     let back = || at(&mv) && !at(&mv_to) && at(&rn) && !at(&rn_to) && at(&gone) && !at(&nf);
@@ -2190,13 +2308,15 @@ fn undomove_selftest() {
     let before = undo::depth().0;
     let refused = (filled && undo::undo() == Err("not-empty") && undo::depth().0 + 1 == before && at(&nf)) as u32;
     // clean-up: the trashed file out of the Trash, then the scratch tree
-    for e in crate::fs::trash::entries().into_iter().filter(|e| e.orig.starts_with(&base)) {
+    for e in crate::fs::trash::entries().into_iter().filter(|e| made_base && run_made(e)) {
         if crate::fs::trash::restore(&e.name).is_ok() {
             let _ = ops::op_delete(&e.orig);
         }
     }
-    let _ = ops::op_delete(&base);
-    let leftovers = at(&base) as usize + crate::fs::trash::entries().iter().filter(|e| e.orig.starts_with(&base)).count();
+    if made_base {
+        let _ = ops::op_delete(&base);
+    }
+    let leftovers = at(&base) as usize + crate::fs::trash::entries().iter().filter(|e| run_made(e)).count();
     undo::fixture_put(saved);
     serial_println!("[undomove] made={} verbs={} fwd={} back={} fwd_again={} filled={} base={}", made, verbs_ok, fwd1, back_ok, fwd2, filled, base);
     let pass = pushed == 4 && fwd1 && undone == 4 && back_ok && redone == 4 && fwd2 && refused == 1 && leftovers == 0;
@@ -2455,6 +2575,11 @@ pub fn kelf_booted_slot() -> Option<u8> {
 fn kelfstage_selftest() {
     use crate::install::abimage::{self, kelfsha};
     use crate::install::abslot;
+    // FIXTURESAFE (SR10275): a staged image (the person's pending update) SKIPs; `unstage` below would drop it.
+    if let Some(n) = abimage::slot_taken() {
+        serial_println!(":: KELFSTAGE: -> SKIP reason={} (an image is staged; the fixture leaves it) ::", n);
+        return;
+    }
     let before = abimage::kelf_record();
     let a_before = before.as_deref().and_then(|r| kelfsha::find(r, kelfsha::SLOT_A));
     let src = alloc::format!("/boot/{}", abslot::ELF);
@@ -3173,7 +3298,11 @@ fn fileversions_face() -> (bool, alloc::string::String) {
         if ops::native_path(&path).is_none() {
             return (menu, format!("menu={} listed=skip restored_via_face=skip refused=skip", okf(menu)));
         }
-        let _ = ops::op_delete(&path);
+        // FIXTURESAFE (SR10275): a VersionsFace.txt already in the home (the person's, with its versions) SKIPs the face
+        // and is left as it is; before, it was deleted first. The one removed at the end is the one this run made.
+        if crate::fs::fixture::taken(&t, &path) {
+            return (menu, format!("menu={} listed=skip restored_via_face=skip refused=skip reason={}", okf(menu), crate::fs::fixture::taken_word(&t, &path)));
+        }
         let body = |k: u8| -> alloc::vec::Vec<u8> { (0..3000u32).map(|i| k.wrapping_mul(37).wrapping_add(i as u8)).collect() };
         let made = t.create(&path, NodeKind::File, P).is_ok() && t.write(&path, 0, &body(0), P).is_ok();
         let writes = (1..=3u8).filter(|&k| t.write(&path, 0, &body(k), P).is_ok()).count();
@@ -4643,14 +4772,24 @@ fn trashtoast_selftest() {
     if t.stat(&home).is_err() {
         let _ = t.create(&home, NodeKind::Dir, P);
     }
-    let base = format!("{}/TrashToastTest", home);
-    let _ = ops::op_delete(&base);
+    // FIXTURESAFE (SR10275): the scratch folder is the fixture's own, made fresh by an exclusive create; a taken name
+    // SKIPs and is left as it is (before, any folder of this name was deleted, tree and all).
+    let mut fx = match crate::fs::fixture::Fx::open(&t, &home, "TrashToastTest") {
+        Ok(f) => f,
+        Err(why) => {
+            serial_println!(":: TRASHTOAST: items=0 toasts=0 undone=0 empty=- -> SKIP reason={} ::", why);
+            return;
+        }
+    };
+    let base = String::from(fx.dir());
+    // the person's Trash as it was: an item already there is never restored, deleted or counted by this fixture
+    let before: Vec<String> = crate::fs::trash::entries().into_iter().map(|e| e.name).collect();
     let saved = undo::fixture_take();
     let files: Vec<String> = ["ONE.TXT", "TWO.TXT", "THREE.TXT"].iter().map(|n| format!("{}/{}", base, n)).collect();
     let solo = format!("{}/SOLO.TXT", base);
     let mk = |p: &str| t.create(p, NodeKind::File, P).and_then(|_| t.write(p, 0, p.as_bytes(), P)).is_ok();
     let at = |p: &str| t.stat(p).is_ok();
-    let made = ops::op_mkdir(&base).is_ok() && files.iter().all(|p| mk(p)) && mk(&solo);
+    let made = files.iter().all(|p| mk(p)) && mk(&solo); // inside the fresh folder: every name was free
     // the batch of three: one toast, one entry, all gone
     let t0 = undo::trash_toasts();
     undo::batch_begin();
@@ -4685,19 +4824,22 @@ fn trashtoast_selftest() {
     let (_, s_ok) = crate::video::dnd::deliver(&pl(alloc::vec![dnd_files[0].clone()]), &crate::video::dnd::Target::Trash, false);
     let d_single = s_ok && undo::trash_toasts() - t3 == 1 && !at(&dnd_files[0]) && undo::undo().is_ok() && at(&dnd_files[0]);
     let dnd = dnd_made && d_ok && d_toasts == 1 && d_entries == 1 && d_gone && d_undone && d_single;
-    // clean-up: anything still in the Trash from the scratch folder, then the folder
-    for e in crate::fs::trash::entries().into_iter().filter(|e| e.orig.starts_with(&base)) {
-        if crate::fs::trash::restore(&e.name).is_ok() {
-            let _ = ops::op_delete(&e.orig);
-        }
+    // clean-up: the fixture's own items still in the Trash (from its folder, and not there before it ran) come back
+    // into its folder, and then the folder goes (its contents are the fixture's own files)
+    let inside = format!("{}/", base);
+    let own = |e: &crate::fs::trash::Entry| e.orig.starts_with(&inside) && !before.contains(&e.name);
+    for e in crate::fs::trash::entries().into_iter().filter(|e| own(e)) {
+        let _ = crate::fs::trash::restore(&e.name);
     }
-    let _ = ops::op_delete(&base);
-    let leftovers = at(&base) as usize + crate::fs::trash::entries().iter().filter(|e| e.orig.starts_with(&base)).count();
-    let empty = trashtoast_empty_leg(&base); // TRASHBATCHDOCK (B762): the dock's Empty Trash, at the END (file tail)
+    fx.own_tree(&t);
+    let _ = fx.close(&t);
+    let leftovers = at(&base) as usize + crate::fs::trash::entries().iter().filter(|e| own(e)).count();
+    let empty = trashtoast_empty_leg(&home, &before); // TRASHBATCHDOCK (B762): the dock's Empty Trash, at the END (file tail)
     undo::fixture_put(saved);
     serial_println!("[trashtoast] made={} entries={} gone={} pressed={} single={} leftovers={} base={} dnd_toasts={} dnd_entries={} dnd_gone={} dnd_undone={} dnd_single={}", made, entries, gone, pressed, single, leftovers, base, d_toasts, d_entries, d_gone, d_undone, d_single);
-    let pass = made && items == 3 && toasts == 1 && entries == 1 && gone && pressed == "quarry-undone" && undone == 3 && single && leftovers == 0 && dnd && empty;
-    serial_println!(":: TRASHTOAST: items={} toasts={} undone={} empty={} -> {} :: dnd={}", items, toasts, undone, if empty { "ok" } else { "FAIL" }, if pass { "PASS" } else { "FAIL" }, if dnd { "ok" } else { "FAIL" });
+    let pass = made && items == 3 && toasts == 1 && entries == 1 && gone && pressed == "quarry-undone" && undone == 3 && single && leftovers == 0 && dnd && empty != Some(false);
+    let word = if !pass { "FAIL" } else if empty.is_none() { "SKIP reason=empty-leg-not-run" } else { "PASS" };
+    serial_println!(":: TRASHTOAST: items={} toasts={} undone={} empty={} -> {} :: dnd={}", items, toasts, undone, match empty { Some(true) => "ok", Some(false) => "FAIL", None => "skip" }, word, if dnd { "ok" } else { "FAIL" });
 }
 // ══════════════ UNDOKEYS (rmbp-ledger B743) — `tests undokeys` — TAIL-APPENDED ══════════════
 
@@ -4749,11 +4891,16 @@ fn undokeys_selftest() {
         let _ = t.create(&home, NodeKind::Dir, P);
     }
     let base = format!("{}/UndoKeysTest", home);
-    let _ = ops::op_delete(&base);
+    // FIXTURESAFE (SR10275): as UNDOMOVE — the folder is this run's own or the fixture SKIPs (it was deleted whole first).
+    if crate::fs::fixture::taken(&t, &base) {
+        serial_println!(":: UNDOKEYS: -> SKIP reason={} ::", crate::fs::fixture::taken_why_dir(&t, &base));
+        return;
+    }
     let saved = undo::fixture_take();
     let (old, new) = (format!("{}/OLD.TXT", base), format!("{}/NEW.TXT", base));
     let at = |p: &str| t.stat(p).is_ok();
-    let made = ops::op_mkdir(&base).is_ok() && t.create(&old, NodeKind::File, P).is_ok();
+    let made_base = ops::op_mkdir(&base).is_ok(); // only then is the folder this run's to delete
+    let made = made_base && t.create(&old, NodeKind::File, P).is_ok();
     let renamed = made && undo::rename(&old, &new).is_ok() && at(&new) && !at(&old);
     let z = press(0x1D, table.cmd_role);
     let z_act = z.map(|(a, _)| a);
@@ -4761,7 +4908,9 @@ fn undokeys_selftest() {
     let sz = press(0x1D, table.cmd_role | HID_MOD_SHIFT);
     let sz_act = sz.map(|(a, _)| a);
     let redo_ok = undo_ok && sz_act == Some(Action::Redo) && ops::action(Action::Redo) && at(&new) && !at(&old);
-    let _ = ops::op_delete(&base);
+    if made_base {
+        let _ = ops::op_delete(&base);
+    }
     let leftovers = at(&base) as u32;
     undo::fixture_put(saved);
     // M2 — the zoom chord reaches the magnifier and never the focused window.
@@ -5426,30 +5575,41 @@ fn usbsuspend_selftest() {
 /// exactly one `Trash emptied` toast was posted. Runs on `trashtoast_selftest`'s set-aside journal; the scratch folder
 /// is removed. `[trashtoast] empty before=3 items=3 bytes=<n> ms=<n> after=0 journal=1->0 toasts=1`.
 #[cfg(all(feature = "quarry", feature = "witness", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
-fn trashtoast_empty_leg(base: &str) -> bool {
+fn trashtoast_empty_leg(home: &str, before: &[alloc::string::String]) -> Option<bool> {
     use alloc::{string::String, vec::Vec};
-    use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL as P};
     use crate::video::quarry::live::ops;
     use crate::video::quarry::undo;
+    // FIXTURESAFE (SR10275): the Dock's Empty Trash after-part (journal, toast, counters) over a delete of ONLY the
+    // fixture's own three items, by the names the Trash gave them (`fs::trash::purge_counted`); the person's Trash is
+    // never emptied. "before" and "after" count the fixture's own items. Its own fresh folder; a taken name SKIPs the leg (`None`).
     let t = crate::shell::vfs_mount_table();
-    let _ = ops::op_delete(base);
-    let _ = crate::fs::trash::empty();
+    let mut fx = match crate::fs::fixture::Fx::open(&t, home, "TTEMPTY") {
+        Ok(f) => f,
+        Err(why) => {
+            serial_println!("[trashtoast] empty leg not run -> SKIP reason={}", why);
+            return None;
+        }
+    };
+    let base = String::from(fx.dir());
     let files: Vec<String> = ["E1.TXT", "E2.TXT", "E3.TXT"].iter().map(|n| format!("{}/{}", base, n)).collect();
-    let made = ops::op_mkdir(base).is_ok() && files.iter().all(|p| t.create(p, NodeKind::File, P).and_then(|_| t.write(p, 0, p.as_bytes(), P)).is_ok());
+    let made = files.iter().all(|p| fx.file_at(&t, p, p.as_bytes()));
     undo::batch_begin();
     let trashed = files.iter().filter(|p| undo::trash(p).is_ok()).count();
     let _ = undo::batch_end();
-    let before = crate::fs::trash::count();
+    let mine = || -> Vec<String> { crate::fs::trash::entries().into_iter().filter(|e| e.orig.starts_with(&base) && !before.contains(&e.name)).map(|e| e.name).collect() };
+    let names = mine();
+    let before_n = names.len();
     let j0 = undo::depth().0;
     let t0 = crate::video::dock::emptied_toasts();
-    let r = crate::video::dock::empty_trash_now();
+    let r = crate::video::dock::empty_trash_finish(crate::fs::trash::purge_counted(&names));
     let toasts = crate::video::dock::emptied_toasts() - t0;
-    let after = crate::fs::trash::count();
+    let after = mine().len();
     let j1 = undo::depth().0;
-    let _ = ops::op_delete(base);
+    fx.own_tree(&t);
+    let _ = fx.close(&t);
     let (n, bytes, ms) = r.as_ref().map(|&(n, b, ms, _)| (n, b, ms)).unwrap_or((0, 0, 0));
-    serial_println!("[trashtoast] empty before={} items={} bytes={} ms={} after={} journal={}->{} toasts={}", before, n, bytes, ms, after, j0, j1, toasts);
-    made && trashed == 3 && before == 3 && r.is_ok() && n == 3 && after == 0 && j0 == 1 && j1 == 0 && toasts == 1 && t.stat(base).is_err()
+    serial_println!("[trashtoast] empty before={} items={} bytes={} ms={} after={} journal={}->{} toasts={}", before_n, n, bytes, ms, after, j0, j1, toasts);
+    Some(made && trashed == 3 && before_n == 3 && r.is_ok() && n == 3 && after == 0 && j0 == 1 && j1 == 0 && toasts == 1 && t.stat(&base).is_err())
 }
 
 // SINKALL (rmbp-ledger B767; BP-audio-14/15/16) — TAIL-APPENDED. `tests sinkall`: the Player, the video's sound and the
@@ -5622,7 +5782,8 @@ fn settingsmap_selftest() {
     } else {
         (0, None)
     };
-    let _ = crate::prefs::set(NS, k, PrefValue::Str(was.unwrap_or_else(|| alloc::string::String::from("mon"))));
+    // FIXTURESAFE (SR10275): a key the person never set goes back to unset, not to a stored default.
+    let _ = match was { Some(w) => crate::prefs::set(NS, k, PrefValue::Str(w)).is_ok(), None => crate::prefs::unset(NS, k).is_ok() };
     let ok = wrote.is_ok() && changed == 1 && arrived.map_or(true, |a| a == 1);
     serial_println!(
         ":: SETTINGSMAP: reload leg key={}.{} changed={} arrived={} wrote={} -> {} :: reload={} ::",
@@ -6171,7 +6332,7 @@ fn sinkall_start(sink: &str) -> Option<u64> {
         serial_println!("[sinkall] leg start sink={} -> not-measured (the ring is the HDA stream's)", sink);
         return None;
     }
-    let Some(path) = play::fixture_file() else {
+    let Some((fx, path)) = play::fixture_file() else {
         serial_println!("[sinkall] leg start sink={} -> not-measured (no writable home for the fixture)", sink);
         return None;
     };
@@ -6183,7 +6344,7 @@ fn sinkall_start(sink: &str) -> Option<u64> {
     if !done {
         play::stop_all();
     }
-    play::fixture_drop(&path);
+    play::fixture_drop(fx);
     serial_println!(
         "[sinkall] leg start sink={} done={} epoch_moved={} start_gap_ms={} refill_ms={} reattach={} walk={} crst={} replayed={}",
         sink, done as u8, moved as u8, gap.map_or(-1, |g| g as i64), play::REFILL_MS, { let sc = crate::drivers::hda::start_counts(); sc.0.wrapping_sub(sc0.0) }, { let sc = crate::drivers::hda::start_counts(); sc.1.wrapping_sub(sc0.1) }, { let sc = crate::drivers::hda::start_counts(); sc.2.wrapping_sub(sc0.2) }, { let sc = crate::drivers::hda::start_counts(); sc.3.wrapping_sub(sc0.3) }
@@ -6366,7 +6527,8 @@ fn textscale2_selftest() {
     };
     #[cfg(not(feature = "aether"))]
     let aether = "skip(no-aether-knob)";
-    let _ = crate::prefs::set(crate::prefs::NS, "display.font_size", PrefValue::Int(was.unwrap_or(crate::video::settings::A11Y_TEXT_PX[0])));
+    // FIXTURESAFE (SR10275): a key the person never set goes back to unset, not to a stored default.
+    let _ = match was { Some(w) => crate::prefs::set(crate::prefs::NS, "display.font_size", PrefValue::Int(w)).is_ok(), None => crate::prefs::unset(crate::prefs::NS, "display.font_size").is_ok() };
     let bad = shell == "bad" || aether == "bad" || !set_ok;
     let v = if bad { "FAIL" } else if shell == "ok" && aether == "ok" { "PASS" } else { "SKIP" };
     crate::serial_line::tail_arm();
@@ -8470,7 +8632,7 @@ mod typed_child {
 
     /// `true` = the run was handed to `tests-fx` (or refused while one is live); `false` = run inline.
     pub(super) fn hand(args: &[&str], console: &mut crate::console::Console) -> bool {
-        if crate::arch::sched::current_name() != Some("render") || args.first().copied() == Some("list") {
+        if crate::arch::sched::current_name() != Some("render") || matches!(args.first().copied(), None | Some("list")) { // the usage and the list print where they were typed
             return false;
         }
         if LIVE.swap(true, AcqRel) {
@@ -8496,8 +8658,8 @@ mod typed_child {
 
 // ── PUMPSTACK (rmbp-ledger B1006) — the per-fixture stack witness, called from `run`'s fixture line (one fold). The
 // reading is the RUNNING task's lifetime high-water (`sched::current_stack_high`, RENDSTACK's `stack_high_water`):
-// exact per fixture on a `bootlist-fx` child (one child per list row), cumulative on a `shell-job` running all of
-// `tests`. `on=` names the task, so a capture says which stack each fixture ran on (flight 38: `uvccam` on the list's
+// exact per fixture on a `bootlist-fx` child (one child per list row), cumulative on a `shell-job` running
+// `tests all`. `on=` names the task, so a capture says which stack each fixture ran on (flight 38: `uvccam` on the list's
 // 64 KiB child, never the pump). x86 `witness` only; the aarch64 line is owed (STACK-POOL-ONE). At the tail. ──
 #[cfg(all(feature = "witness", target_arch = "x86_64"))]
 fn fixture_stack_note(name: &str) {
@@ -8825,9 +8987,9 @@ pub fn root_release(verdict: &str) {
         let mut names = alloc::string::String::new();
         for (n, _) in held.iter() { if !names.is_empty() { names.push(','); } names.push_str(n); }
         serial_println!("[tests] release n={} verdict={} at={}ms held={} :: ROOTHOLD: the root pass has its verdict; the fixtures that read the root run now ::", held.len(), verdict, crate::arch::ms(), names);
-        for (_, f) in held {
+        for (n, f) in held {
             AT_BOOT.fetch_add(1, Ordering::Relaxed);
-            f();
+            call(n, f);
         }
     }
     #[cfg(not(target_arch = "x86_64"))]

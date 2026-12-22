@@ -399,7 +399,12 @@ pub fn selftest() {
     let mt = crate::shell::vfs_mount_table();
     let base = alloc::format!("{}/DragDropTest", crate::fs::trash::home_base());
     let (a, b) = (alloc::format!("{}/A", base), alloc::format!("{}/B", base));
-    let _ = super::ops::op_delete(&base);
+    // FIXTURESAFE (SR10275): the folder is this run's own (op_mkdir, an exclusive create) or the fixture SKIPs and leaves
+    // it as it is; before, an existing <home>/DragDropTest tree was deleted whole first.
+    if crate::fs::fixture::taken(&mt, &base) {
+        serial_println!(":: DRAGDROP: fixture={} -> SKIP reason={} ::", base, crate::fs::fixture::taken_why_dir(&mt, &base));
+        return;
+    }
     let made = super::ops::op_mkdir(&base).is_ok() && super::ops::op_mkdir(&a).is_ok() && super::ops::op_mkdir(&b).is_ok();
     let f0 = alloc::format!("{}/dnd.txt", base);
     let wrote = made && mt.create(&f0, NodeKind::File, crate::fs::vfs::KERNEL_PRINCIPAL).is_ok() && mt.write(&f0, 0, b"dragdrop\n", crate::fs::vfs::KERNEL_PRINCIPAL).is_ok();
@@ -607,7 +612,11 @@ fn drag_n(paths: &[String], t: Target) -> Option<(Action, bool)> {
 /// `:: DRAGDROP2: multi=ok dock=ok desktop=ok spring=ok ring3=ok -> PASS ::`.
 pub fn selftest2() {
     let base = alloc::format!("{}/DragDrop2Test", crate::fs::trash::home_base());
-    let _ = super::ops::op_delete(&base);
+    // FIXTURESAFE (SR10275): as DRAGDROP — this run's own folder or SKIP (it was deleted whole first).
+    if crate::fs::fixture::taken(&crate::shell::vfs_mount_table(), &base) {
+        serial_println!(":: DRAGDROP2: fixture={} -> SKIP reason={} ::", base, crate::fs::fixture::taken_why_dir(&crate::shell::vfs_mount_table(), &base));
+        return;
+    }
     let a = alloc::format!("{}/A", base);
     let names = ["f1.txt", "f2.txt", "f3.txt"];
     let files: Vec<String> = names.iter().map(|n| alloc::format!("{}/{}", base, n)).collect();

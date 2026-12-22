@@ -310,9 +310,11 @@ pub fn selftest() {
             return verdict(0, 0, 0, 0, "-", 0, "no-fixture", "SKIP");
         }
     };
-    // A prior run that stopped midway leaves the fixture behind: clear it so the census starts clean.
+    // FIXTURESAFE (SR10275): an app already installed under the fixture's name (the person's, or a run that stopped
+    // midway) SKIPs the fixture and is left as it is; before, it was uninstalled first.
     if !app_entries(&mt, FX).is_empty() {
-        let _ = uninstall_as(FX, KERNEL_PRINCIPAL);
+        serial_println!(":: UNINSTALL: reason=name-exists app={} (yours, or left by a stopped run: remove it to run this test) ::", FX);
+        return verdict(0, 0, 0, 0, "-", 0, "name-exists", "SKIP");
     }
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
     let pins0 = {

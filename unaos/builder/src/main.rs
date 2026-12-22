@@ -840,7 +840,8 @@ fn main() {
     if std::env::var("UNAOS_KEYBOOT_DEFER").is_ok() { feats.push("keyboot_defer"); }
     // AUTOLOCK3 (rmbp-ledger B875): `tests autolock` reads its credential from the card's staged fixture file. Kept in sync with arroyo's map.
     if std::env::var("UNAOS_AUTOLOCK_FIXTURE").is_ok() { feats.push("autolock_fixture"); }
-    if std::env::var("UNAOS_TESTS_AT_BOOT").is_ok() { feats.push("tests-at-boot"); }
+    // Set and not empty: `UNAOS_TESTS_AT_BOOT=` means off, as in arroyo's map. The feature is leave to write disks at boot.
+    if std::env::var("UNAOS_TESTS_AT_BOOT").is_ok_and(|v| !v.is_empty()) { feats.push("tests-at-boot"); }
     if std::env::var("UNAOS_CENSUS").is_ok() { feats.push("census"); } // QUIETBOOT (R80): every census sampler on at boot. Kept in sync with arroyo.
     // BT-BOND M1 / HOLOCRON SELFTESTS: UNAOS_HCRONST=1 arms the store's two BOOT-TIME-WRITE selftests
     // (`holocron::selftest_once`, `btbond::selftest_once`). Its own knob and NOT part of

@@ -943,6 +943,26 @@ pub fn codec_selftest() -> bool {
 
 // ── The fixture (M4) ─────────────────────────────────────────────────────────────────────────
 
+/// FIXTURESAFE (LEDGER SR10275): why the preference fixtures must not run, or `None`. They remove the domain files
+/// `fixturens`, `sftest` and `pcaptest`, so one already there is somebody's; and they restore the person's own domain
+/// files from bytes read first, REMOVING a file whose read answered nothing, so a file that is there and does not read
+/// stops them too. What this does not cover: a cut between their write and their restore loses the person's file
+/// (QUEUE PREFSFIXTURESTORE).
+#[cfg(feature = "witness")]
+fn fixture_blocked() -> Option<String> {
+    let mt = crate::shell::vfs_mount_table();
+    let there = |p: &str| !matches!(mt.stat(p), Err(crate::fs::vfs::VfsError::NoSuchVolume)) && crate::fs::fixture::taken(&mt, p);
+    for d in ["fixturens", "sftest", "pcaptest"] {
+        let p = domain_path(d);
+        if there(&p) {
+            return Some(alloc::format!("name-exists name={} {}", p, crate::fs::fixture::LEFTOVER));
+        }
+    }
+    let mut own: Vec<String> = ON_DISK.lock().iter().cloned().collect();
+    own.push(String::from("general"));
+    own.into_iter().map(|d| domain_path(&d)).find(|p| read_all(p).is_none() && there(p)).map(|p| alloc::format!("unreadable name={} (yours; left as it is)", p))
+}
+
 /// `tests prefs`: set/get each of the four types, save, re-read the FILE through the VFS, parse it with
 /// prefs_core and compare; then a malformed file is refused (no panic) and the defaults hold, and the
 /// operator's own file is restored byte for byte. Prints `:: PREFS-FIXTURE: ... -> PASS ::`.
@@ -951,6 +971,10 @@ pub fn selftest() {
     if let Some(k) = crate::fs::vfs::home_unwritable(&crate::shell::vfs_mount_table(), &path()) { serial_println!(":: PREFS-FIXTURE: dir={} -> SKIP reason=home-not-writable({}) ::", path(), k); serial_println!(":: SETTINGSFILES: dir={} -> SKIP reason=home-not-writable({}) ::", path(), k); return; } ensure_loaded(); // QEMUSKIP (B613): every leg saves to <home>/settings — a refused volume is SKIP (the run's `[prefs] set … ok=0 why=Io`)
     #[cfg(any(feature = "aarch64_el0", target_arch = "x86_64", all(target_arch = "aarch64", feature = "desktop_firmware")))] let codec = codec_selftest(); // ARMNOEL0: widened (with its twin) to the `crate::bus` cfg
     #[cfg(not(any(feature = "aarch64_el0", target_arch = "x86_64", all(target_arch = "aarch64", feature = "desktop_firmware"))))] let codec = true; // no bus on this build: the codec leg is vacuous, not failed
+    if let Some(why) = fixture_blocked() {
+        serial_println!(":: PREFS-FIXTURE: -> SKIP reason={} ::", why); // and the four preference fixtures chained below
+        return;
+    }
     // SETTINGSFILES (R98): the legs below run on the `general` domain file (power.lowbat_shutdown_pct's)
     // and the fixture's own `settings/fixturens`; every other domain file is untouched.
     let p = domain_path("general");
@@ -1213,6 +1237,10 @@ pub fn prefscap_selftest() {
     use prefs_core::wire::{fulfil_as, EACCES, ENOSPC, VERB_DECLARE, VERB_SET};
     ensure_loaded();
     const ME: Caller = Caller::Program("pcaptest"); if let Some(k) = crate::fs::vfs::home_unwritable(&crate::shell::vfs_mount_table(), &path()) { serial_println!(":: PREFSCAP: dir={} -> SKIP reason=home-not-writable({}) ::", path(), k); return; } // QEMUSKIP (B613): `own=` is a save to <home>/settings
+    if let Some(why) = fixture_blocked() {
+        serial_println!(":: PREFSCAP: -> SKIP reason={} ::", why);
+        return;
+    }
     let mut o = Vec::new();
     let own = fulfil_as(&mut KernelStore, VERB_SET, b"app.pcaptest.level\x003", true, ME, &mut o) == 0
         && get(prefs_core::files::APP_NS, "pcaptest.level") == Some(PrefValue::Int(3));
@@ -2677,4 +2705,14 @@ pub fn prefsbusy_selftest() {
         });
     });
     serial_println!(":: PREFSBUSY: strict={} loan={} -> {} ::", strict, taken, if taken && strict == "err" { "PASS" } else { "FAIL" });
+}
+
+/// FIXTURESAFE (SR10275): a fixture puts an integer `system` key back over the bus; one the person never set goes back to
+/// unset, not to a stored default.
+#[cfg(all(feature = "witness", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+pub fn put_back_int(k: &str, was: Option<i64>) {
+    let _ = match was {
+        Some(v) => crate::prefs_client::pref_set(NS, k, PrefValue::Int(v)).is_ok(),
+        None => unset(NS, k).is_ok(),
+    };
 }

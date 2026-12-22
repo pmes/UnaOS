@@ -2118,13 +2118,22 @@ fn build_png(w: u32, h: u32, depth: u8, colour: u8, plte: &[u8], filtered: &[u8]
 /// zoom, browse to a neighbour, open the palette image, browse back, close, unlink both.
 #[cfg(feature = "witness")]
 pub fn imgview_selftest() {
-    use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL as P};
     let fail = |why: &str| serial_println!(":: IMGVIEW: {} :: FAIL ::", why);
     if crate::video::panel_info_nonblocking().is_none() {
         serial_println!(":: IMGVIEW: no panel :: SKIP ::");
         return;
     }
-    let home = crate::fs::trash::home_base();
+    // FIXTURESAFE (SR10275): the PNGs live in a fresh folder `<home>/IVTEST` this run makes (fs::fixture::Fx) or the
+    // witness SKIPs; before, <home>/IVTESTA/B/C.PNG were unlinked first. Browsing then sees only the fixture's files.
+    let mt = crate::shell::vfs_mount_table();
+    let mut fx = match crate::fs::fixture::Fx::open(&mt, &crate::fs::trash::home_base(), "IVTEST") {
+        Ok(f) => f,
+        Err(why) => {
+            serial_println!(":: IMGVIEW: path=- -> SKIP reason={} ::", why);
+            return;
+        }
+    };
+    let home = String::from(fx.dir());
     let (pa, pb) = (alloc::format!("{}/IVTESTA.PNG", home), alloc::format!("{}/IVTESTB.PNG", home));
     // 64x64 RGBA, filter 0.
     let mut a: Vec<u8> = Vec::new();
@@ -2147,13 +2156,10 @@ pub fn imgview_selftest() {
         }
     }
     let files = [(&pa, build_png(64, 64, 8, 6, &[], &a)), (&pb, build_png(16, 16, 4, 3, &plte, &b))];
-    let mt = crate::shell::vfs_mount_table();
     for (p, bytes) in files.iter() {
-        let _ = mt.unlink(p, P);
-        if mt.create(p, NodeKind::File, P).is_err() || mt.write(p, 0, bytes, P).is_err() {
+        if !fx.file_at(&mt, p, bytes) {
             fail("could not write the fixture PNGs");
-            let _ = mt.unlink(&pa, P);
-            let _ = mt.unlink(&pb, P);
+            let _ = fx.close(&mt);
             return;
         }
     }
@@ -2178,16 +2184,13 @@ pub fn imgview_selftest() {
     let back = shown() != pb && is_open();
     // A refused file shows a message window, not nothing.
     let junk = alloc::format!("{}/IVTESTC.PNG", home);
-    let _ = mt.unlink(&junk, P);
-    let junk_ok = mt.create(&junk, NodeKind::File, P).is_ok() && mt.write(&junk, 0, b"not a png at all", P).is_ok() && {
+    let junk_ok = fx.file_at(&mt, &junk, b"not a png at all") && {
         open_path(&junk);
         is_open() && shown() == junk && VIEW.lock().is_none()
     };
     close();
     let closed = !is_open();
-    let _ = mt.unlink(&junk, P);
-    let _ = mt.unlink(&pa, P);
-    let _ = mt.unlink(&pb, P);
+    let _ = fx.close(&mt);
     let ok = opened && zoomed && fitted && browsed && pal_ok && back && junk_ok && closed;
     serial_println!(
         ":: IMGVIEW: path={} WxH=64x64 zoom={} fit={} browse_n={} colour=rgba pal={} refusal-window={} -> {} ::",

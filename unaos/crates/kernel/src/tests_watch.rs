@@ -73,12 +73,12 @@ fn my_tid() -> u64 {
     }
 }
 
-/// The verb's name as the line prints it: the fixture word of a `tests <name>` line (`all` for a bare `tests`), else
+/// The verb's name as the line prints it: the fixture word of a `tests <name>` line (`list` for a bare `tests`, which runs nothing), else
 /// the line's first word. Pure.
 pub fn verb_name(line: &str) -> &str {
     let mut w = line.split_whitespace();
     match w.next() {
-        Some("tests") => w.next().unwrap_or("all"),
+        Some("tests") => w.next().unwrap_or("list"),
         Some(v) => v,
         None => "-",
     }

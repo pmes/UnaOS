@@ -124,6 +124,20 @@ pub const RESERVE_NAME: &str = "UNALOG.BIN";
 /// the failure mode reserve-once exists to remove.
 pub const RESERVE_BYTES: u32 = 64 * 1024;
 
+/// What a record this system wrote starts with (`fs/fat.rs`, `sdhc4c_write_verify`).
+pub const RECORD_HEAD: &[u8] = b":: SDHC4C-REC:";
+
+/// FIXTURESAFE (SR10275): is a file of the reserved name one this system made? `bytes` are its first [`RESERVE_BYTES`].
+/// Yes when it starts with a record of ours, or is a reservation nothing was written to yet: exactly [`RESERVE_BYTES`]
+/// long and all one fill byte, 0x00 or the 0xAA the builder's `stage_sdhc4c_volume` lays down. Anything else is a person's.
+pub fn is_ours(size: u32, bytes: &[u8]) -> bool {
+    bytes.starts_with(RECORD_HEAD)
+        || (size == RESERVE_BYTES
+            && bytes.len() == RESERVE_BYTES as usize
+            && matches!(bytes[0], 0x00 | 0xAA)
+            && bytes.iter().all(|b| *b == bytes[0]))
+}
+
 /// No reserve pass has run yet. Refuses.
 const ST_UNATTEMPTED: u8 = 0;
 /// A reserve pass has claimed the right to publish the extent and has not finished. Refuses.

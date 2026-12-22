@@ -1013,8 +1013,8 @@ fn head_sha<T: InstallTarget>(t: &T, e: &gpt::GptEntryView) -> Result<[u8; 32], 
 /// under `installdemo`, against a disk the build attached for it, and it is NOT the operator path —
 /// that is [`install_into_partition`], which takes the index from its caller. The distinction is
 /// written here rather than left implicit because the next reader will be deciding whether to widen
-/// it, and the answer is no.
-pub fn run_fixture() -> bool {
+/// it, and the answer is no. INSTALLDEMOARM (SR10303): it takes a `TestLane`, so only a `tests-at-boot` build can call it.
+pub fn run_fixture(_: crate::census::TestLane) -> bool {
     // AHCIWRITE: the SATA leg is tried FIRST and takes the boot when a SATA disk carries a GPT.
     // Selection is by CONTENT, not by a second knob (R28) — the same rule that chose between this
     // fixture and `run_demo`. On a run with no `UNAOS_AHCI_DISK` nothing answers and the USB leg
@@ -1217,26 +1217,6 @@ fn transport_leg() {
     serial_println!(
         ":: INSTALL: SATA transport arm ABSENT in this build (no `ahci` feature) — refusal unmeasured here ::"
     );
-}
-
-/// The probe `install_probe_once` calls. One-shot, and it answers the only question the caller has:
-/// did the partition fixture take this boot?
-pub fn probe_once() -> bool {
-    use core::sync::atomic::{AtomicU8, Ordering};
-    // Three states, not two: UNRUN, RAN-AND-TOOK-IT, RAN-AND-DECLINED. A bare `bool` done-flag would
-    // make the second call answer "already done" with no way to say which way it went.
-    const UNRUN: u8 = 0;
-    const TOOK: u8 = 1;
-    const DECLINED: u8 = 2;
-    static STATE: AtomicU8 = AtomicU8::new(UNRUN);
-    match STATE.load(Ordering::Relaxed) {
-        TOOK => return true,
-        DECLINED => return false,
-        _ => {}
-    }
-    let took = run_fixture();
-    STATE.store(if took { TOOK } else { DECLINED }, Ordering::Relaxed);
-    took
 }
 
 // ---------------------------------------------------------------------------------------------

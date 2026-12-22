@@ -111,7 +111,7 @@ pub fn stat_ctime_line(console: &mut crate::console::Console, mt: &crate::fs::vf
 /// write it a second later, its mtime advances. SKIP (reason=no-unafs-volume) on FAT, SKIP
 /// (reason=clock-unset) while the kernel clock has no anchor.
 pub fn selftest(base: &str) {
-    use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL as P};
+    use crate::fs::vfs::KERNEL_PRINCIPAL as P;
     let t = crate::shell::vfs_mount_table();
     let hook = hook_installed() as u8;
     let native = matches!(t.stat(base), Ok(st) if st.id.is_some());
@@ -123,9 +123,16 @@ pub fn selftest(base: &str) {
         serial_println!(":: UNAFSTIME: hook={} mtime=- ctime=- reason=clock-unset -> SKIP ::", hook);
         return;
     };
-    let path = alloc::format!("{}/TIMEFX.TXT", base.trim_end_matches('/'));
-    let _ = t.unlink(&path, P);
-    let created = t.create(&path, NodeKind::File, P).is_ok();
+    // FIXTURESAFE (SR10275): inside the fixture's own fresh folder `<base>/TIMEFX`; a taken name SKIPs.
+    let mut fx = match crate::fs::fixture::Fx::open(&t, base, "TIMEFX") {
+        Ok(f) => f,
+        Err(why) => {
+            serial_println!(":: UNAFSTIME: hook={} mtime=- ctime=- -> SKIP reason={} ::", hook, why);
+            return;
+        }
+    };
+    let path = fx.at("TIMEFX.TXT");
+    let created = fx.file_at(&t, &path, b"");
     let st0 = t.stat(&path).ok();
     let m0 = st0.as_ref().and_then(|s| s.mtime).unwrap_or(0);
     let c0 = ctime_of(&t, &path).unwrap_or(0);
@@ -138,12 +145,12 @@ pub fn selftest(base: &str) {
     let wrote = t.write(&path, 0, b"time", P).is_ok();
     let m1 = t.stat(&path).ok().and_then(|s| s.mtime).unwrap_or(0);
     let listed = t
-        .read_dir(base)
+        .read_dir(fx.dir())
         .ok()
         .and_then(|v| v.into_iter().find(|e| e.name == "TIMEFX.TXT"))
         .and_then(|e| e.mtime)
         .is_some();
-    let _ = t.unlink(&path, P);
+    let _ = fx.close(&t);
     let mtime_ok = created && near(m0) && wrote && m1 > m0 && listed;
     let ctime_ok = near(c0);
     let pass = hook == 1 && mtime_ok && ctime_ok;

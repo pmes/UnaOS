@@ -597,9 +597,12 @@ pub fn test() {
     let writable = native && {
         ensure_dir(&mt, "/var");
         ensure_dir(&mt, DIR);
+        // FIXTURESAFE (SR10275): the probe is an exclusive create, removed only when this run made it; a
+        // /var/log/panic.probe already there is left as it is and answers writable=false (it was put_file'd over).
         let probe = "/var/log/panic.probe";
-        let ok = mt.put_file(probe, b"probe\n", crate::fs::vfs::KERNEL_PRINCIPAL).is_ok();
-        let _ = mt.unlink(probe, crate::fs::vfs::KERNEL_PRINCIPAL);
+        let mut fx = crate::fs::fixture::Fx::names_in(DIR, crate::fs::vfs::KERNEL_PRINCIPAL);
+        let ok = !crate::fs::fixture::taken(&mt, probe) && fx.file_at(&mt, probe, b"probe\n");
+        let _ = fx.close(&mt);
         ok
     };
     let pass = drawn && restored;

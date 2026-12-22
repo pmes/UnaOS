@@ -1757,6 +1757,8 @@ reserve, zero kernel FAT mutation on the card, ever**:
 1. The **host** stages a fixed-size (64 KiB), contiguous `UNALOG.BIN` in the root of the card's
    FAT volume.
 2. The kernel **adopts** it: locate the entry, require `size >= 64 KiB` and a valid chain head,
+   require that this system made the file (it starts with `:: SDHC4C-REC:`, or it is exactly 64 KiB
+   of one fill byte, 0x00 or 0xAA; anything else is a person's and is never written, SR10275),
    walk the chain it already has, require exactly **one contiguous run**, derive the absolute LBA
    extent, prove it, publish it.
 3. Every later write is admitted only inside that extent.

@@ -86,15 +86,19 @@ fn exists(path: &str) -> Option<u64> {
 /// probe_missing=[…] -> PASS|FAIL|SKIP ::`. PASS = tcc compiled HELLO.C into a file AND that file ran and printed its line.
 /// The probe is measurement (its count and `-ENOSYS` list), not part of the verdict.
 pub fn selftest() {
-    let out = alloc::format!("{}hello.lnx", super::sys::home_prefix());
     if exists(TCC).is_none() || exists(SRC).is_none() {
         serial_println!(
             ":: SELFBUILD1: tcc=skip hello=skip probe=none probe_syscalls=0 probe_missing=[] -> SKIP reason=tcc-hello-not-staged ::"
         );
         return;
     }
-    // A stale output from an earlier run must not pass for a fresh one.
-    let _ = crate::shell::vfs_mount_table().unlink(&crate::shell::vfs_path(&out), crate::fs::vfs::KERNEL_PRINCIPAL);
+    // FIXTURESAFE (SR10275): the output goes in the fixture's own fresh folder (`fx_begin`), so a stale output cannot
+    // pass for a fresh one and no file of the person's is unlinked or overwritten; a taken folder name SKIPs.
+    if let Err(why) = fx_begin("SELFBLD1") {
+        serial_println!(":: SELFBUILD1: tcc=skip hello=skip probe=none probe_syscalls=0 probe_missing=[] -> SKIP reason={} ::", why);
+        return;
+    }
+    let out = alloc::format!("{}hello.lnx", fx_prefix());
     let argv: Vec<&str> = alloc::vec!["tcc", "-nostdlib", "-static", "-o", out.as_str(), "-x", "c", SRC]; // SELFBUILD4: `-x c` — tcc types a file by its extension and the volume's name ends in upper-case `.C` (host-proven: `unrecognized file type` without it)
     serial_println!("[selfbuild] linux {} -nostdlib -static -o {} -x c {}", TCC, out, SRC);
     let (r, cap) = run_cap(TCC, &argv, 30_000);
@@ -155,6 +159,7 @@ pub fn selftest() {
         (String::from("none"), 0, String::new())
     };
     let pass = tcc == "ok" && hello == "ok";
+    fx_end();
     serial_println!(
         ":: SELFBUILD1: tcc={} hello={} probe={} probe_syscalls={} probe_missing=[{}] -> {} ::",
         tcc,
@@ -164,4 +169,37 @@ pub fn selftest() {
         pm,
         if pass { "PASS" } else { "FAIL" }
     );
+}
+
+// ── FIXTURESAFE (LEDGER SR10275) — TAIL-APPENDED ─────────────────────────────────────────────────────────────────────
+// Every output and scratch file of a `tests selfbuild*` run (tcc's and lld's outputs, rustc's TMPDIR, the KATs' scratch
+// files) goes in that run's own fresh folder `<home>/<NAME>/`, made by an exclusive create; a taken name SKIPs the
+// fixture. At the end everything in the folder (all of it made by this run: the fixture or the program it ran) and
+// then the folder are removed. Before, the outputs were fixed names in the home, unlinked before each run.
+
+static FX: crate::sync::Mutex<Option<(crate::fs::fixture::Fx, String)>> = crate::sync::Mutex::new(None);
+
+/// Open the run's folder `<home>/<name>`. `Err` is the SKIP reason; nothing was touched.
+pub(crate) fn fx_begin(name: &str) -> Result<(), String> {
+    let home = super::sys::home_prefix();
+    let t = crate::shell::vfs_mount_table();
+    let fx = crate::fs::fixture::Fx::open(&t, &crate::shell::vfs_path(home.trim_end_matches('/')), name)?;
+    *FX.lock() = Some((fx, alloc::format!("{}{}/", home, name)));
+    Ok(())
+}
+
+/// The run's folder as a path prefix (trailing slash) while a selfbuild fixture runs; the session home otherwise.
+pub(crate) fn fx_prefix() -> String {
+    let p = FX.lock().as_ref().map(|(_, p)| p.clone());
+    p.unwrap_or_else(super::sys::home_prefix)
+}
+
+/// Remove what the run made in its folder, then the folder.
+pub(crate) fn fx_end() {
+    let taken = FX.lock().take();
+    if let Some((mut fx, _)) = taken {
+        let t = crate::shell::vfs_mount_table();
+        fx.own_listing(&t);
+        let _ = fx.close(&t);
+    }
 }

@@ -73,7 +73,8 @@ pub fn selftest() {
 
     // 2. write a key under the prefix; 3. one pass of the mailbox returns its frame.
     let live0 = crate::video::dimidle::idle_min() as i64;
-    let orig = sys_int(key::IDLE_MIN, 0, 1440).unwrap_or(live0);
+    let stored = sys_int(key::IDLE_MIN, 0, 1440);
+    let orig = stored.unwrap_or(live0);
     let want: i64 = if orig == 7 { 9 } else { 7 };
     let d0 = R3_DELIVERED.load(Ordering::Relaxed);
     let set_ok = pref_set(crate::prefs::NS, key::IDLE_MIN, PrefValue::Int(want)).is_ok();
@@ -83,7 +84,7 @@ pub fn selftest() {
     // 4. teardown unsubscribes: no prefix left, and the restoring write reaches nobody on the row.
     unsubscribe_row(row);
     let gone = row_prefixes(row) == 0;
-    let _ = pref_set(crate::prefs::NS, key::IDLE_MIN, PrefValue::Int(orig));
+    crate::prefs::put_back_int(key::IDLE_MIN, stored);
     let (after, _, _) = pass(row, 0);
 
     if let Some(sub) = saved {

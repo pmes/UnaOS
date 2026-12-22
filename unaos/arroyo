@@ -467,6 +467,8 @@ _feats=""
 # read-only half and prints `:: sdhc: w1 armed=0 ... -> DRYRUN ::` naming the LBA it would have
 # written — so the question "would arming this build write, and where" is answered by a boot that
 # writes nothing. x86_64 only; aarch64 media byte-identical. Default OFF.
+# INSTALLDEMOARM (LEDGER SR10303): the boot self-test writes only in a `tests-at-boot` build; every shipped image runs the
+# DRYRUN half (`w1 armed=0`), `sdw` or not. The write PATH below is unchanged.
 # SDHCRW (rmbp-ledger B166, R59, 2026-09-22) — **DEFAULT-ON NOW, and `UNAOS_SDW=1` decides nothing.**
 # Peter's ruling on the boot volume's default posture is *"read write."* and LAWS §3 reads default-on
 # with a named opt-out, never opt-in — so 4a/4b's ladder rides EVERY x86 image and a plain
@@ -735,7 +737,7 @@ _feats="${_feats}sdw,"
 # /system/fixtures/autolock.cred (`autolock_fixture_stage` puts it on the x86, Pi and Orin cards' p2 under the same knob, AUTOLOCK4 B885), never a literal. Implies `login` in
 # Cargo.toml. Kept in sync with builder/src/main.rs.
 [ -n "${UNAOS_AUTOLOCK_FIXTURE:-}" ] && _feats="${_feats}autolock_fixture,"
-# R77 M3: UNAOS_TESTS_AT_BOOT=1 runs the desktop fixture registry (`tests.rs`) at registration, in boot order, exactly as before the `tests` verb existed; unset, the desktop boots quiet and `tests` fires them. The test/test-arm lanes default it ON (top of this file). Kept in sync with builder/src/main.rs.
+# R77 M3: UNAOS_TESTS_AT_BOOT=1 runs the desktop fixture registry (`tests.rs`) at registration, in boot order, exactly as before the `tests` verb existed; unset, the desktop boots quiet and `tests all` fires them (`tests` alone only lists). The test/test-arm lanes default it ON (top of this file). Kept in sync with builder/src/main.rs.
 [ -n "${UNAOS_TESTS_AT_BOOT:-}" ] && _feats="${_feats}tests-at-boot,"
 # QUIETBOOT (R80): UNAOS_CENSUS=1 boots with every periodic sampler (`census.rs`) on; unset, the boot prints the boot and `census start <name>` turns one on. The battery verbs export it (head `case`).
 [ -n "${UNAOS_CENSUS:-}" ] && _feats="${_feats}census,"
@@ -769,6 +771,8 @@ _feats="${_feats}sdw,"
 # builder/src/main.rs. INSTALL4 (rmbp-ledger B619): the knob rides scripts/image-line.env (the `install` verb family
 # on the card, flight 35); the unattended witness (`install_probe_once` -> `run_fixture`/`run_demo`) writes ONLY in a
 # build with `tests-at-boot` (the battery lanes' head `case` exports it), so on media it prints one line and writes nothing.
+# INSTALLDEMOARM (LEDGER SR10303): that holds on EVERY arch, by type: the writers take a `census::TestLane`, and
+# crates/kernel/src/census.rs carries a const assert that fails the build if a non-tests-at-boot image could make one.
 [ -n "${UNAOS_INSTALLDEMO:-}" ] && _feats="${_feats}installdemo,"
 # SMOLNET-DEFAULT: smoltcp is the DEFAULT x86 net stack (2026-07-17, Peter's ruling). The mature
 # smoltcp TCP/IP stack (ROADMAP §1b) carries the shell's ping/arp/ifconfig + the socket syscalls + the
@@ -9843,6 +9847,17 @@ BRACEPY
     else
         [ "$_lbrc" -eq 2 ] && echo -e "${COLOR_RED}❌ lba32 gate gave NO VERDICT — its control fixture did not behave, which is not a clean tree${COLOR_RESET}"
     fi
+    # GATE-FIXTUREUNLINK (LEDGER SR10275, FIXTURESAFE): every build carries the `tests <name>` verb, so a fixture that
+    # removes a FIXED name removes the person's file. `scripts/fixture-unlink-gate.sh` reads the call shape: an unlink /
+    # remove_dir / put_file / tree delete / Trash empty in a fixture, not through `fs/fixture.rs`'s folder, is a finding
+    # unless `scripts/fixture-unlink.allow` names it with a reason (a row that matches nothing is a finding too).
+    local _furc=0
+    "$WORKSPACE_DIR/scripts/fixture-unlink-gate.sh" || _furc=$?
+    if [ "$_furc" -eq 0 ]; then
+        echo -e "${COLOR_GREEN}  ✅ fixture-unlink (no fixture removes a name it did not make, outside the reasoned allow-list)${COLOR_RESET}"
+    else
+        [ "$_furc" -eq 2 ] && echo -e "${COLOR_RED}❌ fixture-unlink gate gave NO VERDICT — a control did not behave, which is not a clean tree${COLOR_RESET}"
+    fi
 
     if [ "$_urc" -ne 0 ]; then
         echo -e "${COLOR_RED}❌ check FAILED — userspace crates did not compile (see above)${COLOR_RESET}"
@@ -9910,6 +9925,10 @@ BRACEPY
     fi
     if [ "$_lbrc" -ne 0 ]; then
         echo -e "${COLOR_RED}❌ check FAILED — a 64-bit LBA is narrowed to 32 bits with \`as\` outside a registered refusal (see GATE-LBA32 above)${COLOR_RESET}"
+        return 1
+    fi
+    if [ "$_furc" -ne 0 ]; then
+        echo -e "${COLOR_RED}❌ check FAILED — a fixture removes a name it did not make, or the gate gave no verdict (see fixture-unlink above; make it through fs::fixture::Fx, or add a reasoned row to scripts/fixture-unlink.allow)${COLOR_RESET}"
         return 1
     fi
 }
@@ -12095,7 +12114,7 @@ kernel8() {
     fi
     # R77 M3: UNAOS_TESTS_AT_BOOT=1 adds `tests-at-boot` — the desktop fixture registry (`tests.rs`) runs at
     # registration in boot order, as before the `tests` verb; the kernel8-test lane exports it (top of this file),
-    # the flashed Pi image leaves it unset and boots quiet, `tests` fires the battery from the shell.
+    # the flashed Pi image leaves it unset and boots quiet, `tests all` fires the battery from the shell.
     if [ -n "${UNAOS_TESTS_AT_BOOT:-}" ]; then
         K8_FEATS="${K8_FEATS},tests-at-boot"
         echo -e "${COLOR_YELLOW}  • UNAOS_TESTS_AT_BOOT: kernel8 runs the desktop fixture registry at boot (R77 M3)${COLOR_RESET}"

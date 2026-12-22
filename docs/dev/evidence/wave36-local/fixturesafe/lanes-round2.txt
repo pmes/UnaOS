@@ -1,0 +1,102 @@
+FIXTURESAFE (SR10275), round 2: three lanes at b8d9cd7d8 (last code commit 2fa2b4b2c; docs only after it). One row per changed fixture.
+pi  = kernel8 (UNAOS_WITNESS=1 UNAOS_TESTS_AT_BOOT=1 UNAOS_CENSUS=1) booted by hand on raspi4b, 400 s, 128 MB card with a FAT and a 4 MB UnaFS volume.
+      The build verb ended rc=1 at banner-cert (`feature=tests-at-boot ... MISSING`); an earlier kernel8 build from another branch stopped there too.
+zen = ./arroyo test-zenbook 1100, UnaFS root on NVMe, first user made. rc=1. The lane's own typist stopped: the recovery-words screen waits for a key it
+      never sends, and no shell window was open. A second typist sent Enter, clicked the shell in the Dock and typed the bare word once and `tests <name>` 49 times.
+      Not typed: `tests unafs`, so UNAFSX86-T has no line. "not registered" = the verb answered NOT-FOUND on this image.
+x86 = ./arroyo test 300, default media, no /home. rc=1. Second start: the first went silent after WINX-7's opening line and is not counted.
+Each lane exits red. Pi: the same 24 short spec lines as a reference capture from another branch. x86: the same 18/31 REQUIREs of x86-default.spec.
+
+fixture	pi	zen	x86
+TRASH	no line	not registered	SKIP (reason=no-home)
+UNAFSTIME	no line	no line	no line
+TRASHTOAST	no line	PASS	no line
+QUARRYOPS	no line	not registered	no line
+UNPLUG	no line	SKIP (reason=no-removable-fat-volume (UNAOS_USB2=sf))	SKIP (reason=no-removable-fat-volume (UNAOS_USB2=sf))
+FATREPLACE	no line	SKIP (:: FATREPLACE: no FAT volume on the global block device)	PASS
+SELFBUILD1	no line	PASS	no line
+SELFBUILD2	no line	PASS	no line
+SELFBUILD3	no line	PASS	no line
+SELFBUILD4	no line	PASS	no line
+SELFBUILD5	no line	SKIP (:: SELFBUILD5: mremap=ok altstack=ok lld=skip link_ms=0 link_peak_mib=0 relink_runs=0)	no line
+SELFBUILD6	no line	SKIP (:: SELFBUILD6: dyn=skip lld_dyn=skip rustc_version=skip rustc_hello=skip proc_macro=skip relocs=0 ms=4)	no line
+PLAYWAV	no line	FAIL (reason=stalled written=9600 played=0 sink=hda)	no line
+PUMPHDA	no line	no line	no line
+SINKALL	no line	no line	no line
+APPTRUST	no line	PASS	no line
+OPENERTRUST	no line	PASS	no line
+FILETYPES	no line	PASS	no line
+ATTRSURF	no line	PASS	SKIP (reason=no-unafs-volume)
+FILETYPE	no line	PASS	no line
+SDWRITE	no line	no line	no line
+NAMEINDEX	no line	PASS	no line
+NAMEINDEXTX	no line	PASS	no line
+ROOTACL	no line	not registered	no line
+MACHINESTORE	no line	not registered	no line
+K4-write	PASS	no line	no line
+K8a-cow	PASS	no line	no line
+K8b-snap	PASS	no line	no line
+K8c-snapread	PASS	no line	no line
+F2-mutations	PASS	no line	no line
+UNAFSX86-T	no line	no line	no line
+UNAFSLOCK	no line	PASS	no line
+VFS2-fat	no line	no line	no line
+VFS2-native	no line	no line	no line
+RMDIR-UNAFS	PASS	no line	no line
+TSTE:layout	PASS	no line	no line
+TSTE:vfsroute	PASS x11	no line	PASS ; SKIP (reason=name-exists name=/VFSROUTE.DIR (yours, or left by a stopped run)
+TSTE:shell.relics	PASS x13	no line	PASS x3
+LFNMV	PASS	SKIP (:: LFNMV: SKIPPED — /boot refuses writes (the boot FAT is sacred (R99): read-only for every principal) (x86_64)	no line
+SELFDIAG	no line	PASS	no line
+UNAAPP	no line	not registered	no line
+IMGVIEW	no line	PASS x4	no line
+FACET	no line	not registered	no line
+RAWCORE	no line	PASS	no line
+PANICSCREEN	no line	PASS	no line
+QUARRYLIVE	no line	PASS	no line
+FILEOPEN	no line	not registered	no line
+FILEVERSIONS	no line	PASS	no line
+TEXTEDIT	no line	not registered	no line
+WINDOW2	no line	FAIL (:: WINDOW2: bytes=67108864 image_limit=67108864 alloc48m=ok fixed20m=fail(load: load range is not free RAM on )	no line
+HWTAB2	no line	no line	no line
+DIRNS	PASS	no line	no line
+UNAFSGROW	no line	PASS	no line
+UNINSTALL	no line	PASS	no line
+UNDOMOVE	no line	PASS	no line
+UNDOKEYS	no line	PASS	no line
+QUARRYIO	no line	FAIL (:: QUARRYIO: paints=9 io_in_paint=0 io_in_service=7 holds_max=1 cols_in_io=0 pending=0)	no line
+QUARRY2	no line	PASS	no line
+DRAGDROP	no line	PASS	no line
+DRAGDROP2	no line	PASS	no line
+FATGROW	PASS	no line	no line
+FAT-LFN	no line	SKIP (:: FAT-LFN: SKIPPED — no FAT volume on the boot block device ::)	PASS
+FAT-LFN-DEL	no line	no line	PASS
+FAT-LFN-MV	no line	no line	PASS
+ABIMAGE	no line	not registered	no line
+KELFSTAGE	no line	not registered	no line
+HCRON	no line	no line	no line
+SETTINGSMAP	no line	no line	no line
+PREFSCLIENT	no line	no line	no line
+PREFCHANGED	no line	no line	no line
+PLAYER	no line	FAIL (:: PLAYER: open=ok transport=ok seek=bad method=table volume=split close_stops=1 coded=ogg:table,opus:table,ad)	no line
+NLE	no line	FAIL (:: NLE: frames=0 seeks=0 runup=0 agree=0/0 counter=frame-ord mix=0 kat=0/2 colour=0/1 env=skip(no-sink) xfades) x2	no line
+LADDER	no line	no line	no line
+PREFS-FIXTURE	no line	PASS	no line
+PREFS-UNSET	no line	PASS	no line
+PREFS-UNSET-BUS	no line	PASS	no line
+SETTINGSFILES	no line	PASS	no line
+PREFSCAP	no line	PASS	no line
+
+Wire lines:
+[01:09:31Z] :: TESTS: no name given: usage and list printed, nothing run ::
+[01:11:28Z] :: PLAYWAV: path=/home/una/PLAYFX/TEST.WAV reason=stalled written=9600 played=0 sink=hda -> FAIL ::
+[01:13:25Z] :: NLE: frames=0 seeks=0 runup=0 agree=0/0 counter=frame-ord mix=0 kat=0/2 colour=0/1 env=skip(no-sink) xfades=0 swaps=0 standin=0 export=FAIL keys=ok drag=ok -> FAIL ::
+[01:13:25Z] [tests] nle its own files: removed=7 left=0
+[01:13:35Z] :: NLE: frames=0 seeks=0 runup=0 agree=0/0 counter=frame-ord mix=0 kat=0/2 colour=0/1 env=skip(no-sink) xfades=0 swaps=0 standin=0 export=FAIL keys=ok drag=ok -> FAIL ::
+[01:13:35Z] [tests] nle its own files: removed=7 left=0
+[01:13:55Z] :: QUARRYIO: paints=9 io_in_paint=0 io_in_service=7 holds_max=1 cols_in_io=0 pending=0 -> FAIL :: dir=/home/una/QIOTMP passes=2 pending_at_open=5 typed=0 io_other=4 relist_rows=201 relist_held_us=10789 off_lock=ok paint_defer=ok stale=dropped nav_rows=201 nav_held_us=10665 nav_off_lock=ok nav_deferred=ok nav_paint_defer=ok nav_stale=dropped nav_travel=FAIL history=1 expand_deferred=ok expand_held_us=540 key_travel=FAIL drop_history=ok disclose_deferred=FAIL disclose_held_us=16888 neg_cache=ok show_io_off_lock=ok
+[01:14:39Z] :: WINDOW2: bytes=67108864 image_limit=67108864 alloc48m=ok fixed20m=fail(load: load range is not free RAM on this machine (would overlay the kernel or its heap)) lld_pie=skip(lld-not-staged) kdf_ring3=ok -> FAIL ::
+[01:14:43Z] :: PLAYER: open=ok transport=ok seek=bad method=table volume=split close_stops=1 coded=ogg:table,opus:table,adts:table -> FAIL ::
+[01:14:43Z] [tests] player its own files: removed=0 left=0
+[fixture] check failed path=/VFSROUTE.DIR err=NoSuchVolume: counted as taken
+:: TSTE: vfsroute.refuse -> SKIP reason=name-exists name=/VFSROUTE.DIR (yours, or left by a stopped run: remove it to run this test) ::

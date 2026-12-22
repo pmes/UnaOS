@@ -595,6 +595,11 @@ pub fn user_slots_free() -> usize {
     (0..user_slots()).filter(|&s| !SLOT_USED[s].load(Ordering::Acquire)).count()
 }
 
+/// Is slot `s` a running program's? False for one never claimed.
+pub fn user_slot_used(s: usize) -> bool {
+    s < user_slots() && SLOT_USED[s].load(Ordering::Acquire)
+}
+
 /// Register one more live EL0 thread against the slot owning `asid` (a `SYS_THREAD_SPAWN` joining an
 /// existing address space). Balanced by that thread's eventual `teardown_user_slot` at exit. MUST be
 /// called on a live slot (refcount already >= 1) BEFORE the new thread can be dispatched.

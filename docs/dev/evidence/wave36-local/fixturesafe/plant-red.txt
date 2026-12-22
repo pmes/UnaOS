@@ -1,0 +1,3 @@
+x86, UNAOS_WC=1 UNAOS_USB2=sf UNAOS_FACET=1 UNAOS_QUARRY=1 ./arroyo test 200, one added empty() of the session home's Trash after TRASH's empty_at in fs/trash.rs selftest (removed again after the run):
+:: TRASH: store=index trashed=2 restored=1 emptied=1 query_ok=3 -> PASS ::
+:: TRASH: quarry=1 midden=1 listed=2 restored=2 paths=ok now_flag=destroyed -> FAIL :: planted=kept trash_item=LOST ::

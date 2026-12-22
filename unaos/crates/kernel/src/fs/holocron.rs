@@ -1573,6 +1573,16 @@ pub fn selftest_once() {
         );
         return;
     }
+    // FIXTURESAFE (SR10275): the scratch leaf is this run's own or the witness SKIPs (it was written over first).
+    let taken = match fs.locate_in_dir(0, HCRON_DIR) {
+        Ok((d, _, _)) => crate::fs::fixture::taken_fat(&fs, d.first_cluster(), SCRATCH),
+        Err(crate::fs::fat::FatError::NotFound) => false,
+        Err(_) => true, // a failed check is not "absent"
+    };
+    if taken {
+        serial_println!(":: [hcron] store round-trip: SKIPPED reason=name-exists name=/{}/{} (yours, or left by a stopped run: remove it to run this test) ::", HCRON_DIR, SCRATCH);
+        return;
+    }
     drop(fs);
 
     // A class-0x01-shaped body on a fixture address, never a real peer's.

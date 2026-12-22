@@ -4518,6 +4518,17 @@ pub fn current_id() -> Option<u64> {
     if raw.is_null() { None } else { Some(unsafe { (*raw).id }) }
 }
 
+/// The ASID of the address space the task on THIS core belongs to: 0 for a kernel task, and outside a task. It is the
+/// task's own `user_ttbr0`, not the TTBR0 register: `dispatch_next` leaves the register alone for a kernel task, so there
+/// it still names the last program that ran on the core.
+pub fn current_task_asid() -> u64 {
+    let irq = irq_save_mask();
+    let raw = SCHED[percpu::this_cpu().cpu_index as usize].current.load(Ordering::Acquire) as *const Task;
+    let asid = if raw.is_null() { 0 } else { unsafe { (*raw).user_ttbr0 >> 48 } };
+    irq_restore(irq);
+    asid
+}
+
 /// The id of the task currently dispatched on **any** core, or None if that core is idle (in the
 /// scheduler/idle context) or out of range. The cross-core twin of [`current_id`], which reports
 /// only the calling core.

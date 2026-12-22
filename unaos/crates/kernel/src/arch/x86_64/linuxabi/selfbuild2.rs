@@ -58,7 +58,7 @@ fn kat2() -> String {
         return String::from("skip");
     };
     let size = alloc::format!("{}", src_size);
-    let scratch = alloc::format!("{}kat2.tmp", super::sys::home_prefix());
+    let scratch = alloc::format!("{}kat2.tmp", super::selfbuild::fx_prefix());
     let argv = [KAT2, SRC, size.as_str(), scratch.as_str()];
     let (r, cap) = run_cap(KAT2, &argv, 20_000);
     let rep = match r {
@@ -110,6 +110,10 @@ fn kat2() -> String {
 
 /// `tests selfbuild2`.
 pub fn selftest() {
+    if let Err(why) = super::selfbuild::fx_begin("SELFBLD2") {
+        serial_println!(":: SELFBUILD2: kat2=skip probe=none hi=skip cat_lines=0 probe_syscalls=0 probe_missing=[] -> SKIP reason={} ::", why);
+        return;
+    }
     let kat = kat2();
     let first = crate::shell::vfs_mount_table()
         .read(&crate::shell::vfs_path(SRC), 0, 256)
@@ -151,6 +155,7 @@ pub fn selftest() {
     } else {
         "FAIL"
     };
+    super::selfbuild::fx_end();
     serial_println!(
         ":: SELFBUILD2: kat2={} probe={} hi={} cat_lines={} probe_syscalls={} probe_missing=[{}] -> {} ::",
         kat, probe, hi, cat_lines, pn, pm, verdict
