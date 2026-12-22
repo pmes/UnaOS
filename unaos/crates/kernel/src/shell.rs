@@ -3851,8 +3851,13 @@ pub fn vfsroute_witness() {
     let fat_refused = fat_attr == Err(VfsError::Unsupported);
     // FIXTURESAFE (SR10275): the probe expects a refusal, but a FAT root implements `remove_dir`, so a /VFSROUTE.DIR the
     // person keeps is never sent one: the leg prints SKIP (below) and the name is left as it is.
-    let rmdir_taken = crate::fs::fixture::taken(&mt, "/VFSROUTE.DIR");
-    let native_rmdir = if rmdir_taken { Err(VfsError::NoSuchPath) } else { mt.remove_dir("/VFSROUTE.DIR", SHELL_PRINCIPAL) };
+    let rmdir_skip = match mt.stat("/VFSROUTE.DIR") {
+        Err(VfsError::NoSuchPath) => None,
+        Ok(_) => Some(alloc::format!("name-exists name=/VFSROUTE.DIR {}", crate::fs::fixture::LEFTOVER)),
+        Err(VfsError::NoSuchVolume) => Some(String::from("no-such-volume name=/VFSROUTE.DIR (nothing is mounted at the root, so there is nothing to ask)")),
+        Err(e) => Some(alloc::format!("check-failed name=/VFSROUTE.DIR err={:?}", e)),
+    };
+    let native_rmdir = if rmdir_skip.is_some() { Err(VfsError::NoSuchPath) } else { mt.remove_dir("/VFSROUTE.DIR", SHELL_PRINCIPAL) };
     // On a board whose root volume IS a FAT mount, `remove_dir` is implemented and answers about the
     // object (`NoSuchPath`) rather than about the capability; on a native root it is the capability
     // refusal. Both are typed errors from the volume that owns the path, which is the property.
@@ -3860,8 +3865,8 @@ pub fn vfsroute_witness() {
         native_rmdir,
         Err(VfsError::Unsupported) | Err(VfsError::NoSuchPath) | Err(VfsError::NotADirectory)
     );
-    if rmdir_taken {
-        serial_println!(":: TSTE: vfsroute.refuse -> SKIP reason=name-exists name=/VFSROUTE.DIR (yours, or left by a stopped run: remove it to run this test) ::");
+    if let Some(why) = rmdir_skip {
+        serial_println!(":: TSTE: vfsroute.refuse -> SKIP reason={} ::", why);
     } else {
         verdict(
             "vfsroute.refuse",
