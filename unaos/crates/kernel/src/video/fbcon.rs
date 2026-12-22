@@ -3818,6 +3818,9 @@ const GLASS_RING: usize = 64 * 1024;
 const GLASS_SPINS: u32 = 1 << 14;
 /// Bytes drawn between two looks at the ring: at most [`CHUNK`], so that a contended console refuses all of them or none.
 const GLASS_STEP: usize = 16;
+/// How long `glass` draws before it looks at the other work it owes: a window pass declined on a small stack is to run within its
+/// 16 ms, however fast the prints come.
+const GLASS_SLICE_MS: u64 = 8;
 /// `glass`'s stack. Measured: docs/dev/evidence/wave36-local/maskedbind/frames.txt.
 pub const GLASS_STACK_SIZE: usize = 64 * 1024;
 
@@ -3904,14 +3907,21 @@ fn glass_peek(out: &mut [u8; GLASS_STEP]) -> (usize, usize) {
     .unwrap_or((0, 0))
 }
 
-/// Draw what waits. Stops at a panic, a hold of the panel or a contended console: the text stays for the next pass.
-fn glass_draw() {
+/// Draw what waits, for [`GLASS_SLICE_MS`] at most. Stops at a panic, a hold of the panel or a contended console: the text stays
+/// for the next pass. `true`: the time ran out with text left, so the caller comes back without a nap.
+fn glass_draw() -> bool {
     if GLASS_DRAWING.swap(true, Ordering::Acquire) {
-        return;
+        return false;
     }
     let mut buf = [0u8; GLASS_STEP];
+    let mut more = false;
+    let t0 = crate::arch::ms();
     loop {
         if glass_panicking() {
+            break;
+        }
+        if crate::arch::ms().saturating_sub(t0) >= GLASS_SLICE_MS {
+            more = true;
             break;
         }
         if !console_takes_glyphs() {
@@ -3937,6 +3947,7 @@ fn glass_draw() {
         });
     }
     GLASS_DRAWING.store(false, Ordering::Release);
+    more
 }
 
 /// Drop what waits.
@@ -3951,7 +3962,7 @@ fn glass_sync() {
     }
     let t0 = crate::arch::ms();
     loop {
-        glass_draw();
+        let _ = glass_draw();
         let left = glass_ring(|r| r.head != r.tail).unwrap_or(true) || GLASS_DRAWING.load(Ordering::Acquire);
         if !left || glass_panicking() || crate::arch::ms().saturating_sub(t0) > 100 {
             return;
@@ -3999,10 +4010,14 @@ pub(super) fn glass_live() -> bool {
 fn glass_task(_: usize) {
     GLASS_LIVE.store(true, Ordering::Release);
     loop {
-        glass_draw();
+        let more = glass_draw();
         console_service(); // the rows a paced present still owes
         #[cfg(target_arch = "aarch64")]
         super::wm::composite_owed();
+        if more {
+            crate::arch::sched::yield_now();
+            continue;
+        }
         #[cfg(target_arch = "x86_64")]
         crate::arch::sched::sleep_ms(16);
         #[cfg(target_arch = "aarch64")]
