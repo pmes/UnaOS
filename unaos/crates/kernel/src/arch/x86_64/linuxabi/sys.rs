@@ -14,7 +14,7 @@ use super::LinuxProc; // SELFBUILD3: the memory syscalls (and their constants) m
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 /// `handle` result meaning "would block — nothing consumed, call me again after a yield".
 pub const RETRY: i64 = i64::MIN;
@@ -211,12 +211,14 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
                 return -EACCES;
             }
             if flags & O_TRUNC != 0 && want_write {
-                // UNLINKRING-SAVE (SR10262): emptied in place, so the file's versions stay and its contents become one.
-                if let Err(e) = crate::shell::vfs_mount_table().truncate(&full, 0, KERNEL_PRINCIPAL) {
+                // UNLINKRING-SAVE (SR10262): emptied in place, so the file's versions stay. This is the open's one version.
+                if let Err(e) = crate::shell::vfs_mount_table().truncate_by_program(&full, 0, KERNEL_PRINCIPAL, &AtomicBool::new(false)) {
                     return save_errno(&e);
                 }
             } // SELFBUILD3: no slurp — read/pread/mmap go to the VFS (and the block cache under it) per call
-            install(p, Desc::new(Kind::File { path: full, pos: 0, read: acc != 1, write: acc != 0 }, fl), 0, cloexec)
+            let d = Desc::new(Kind::File { path: full, pos: 0, read: acc != 1, write: acc != 0 }, fl);
+            d.saved.store(flags & O_TRUNC != 0, Ordering::Release);
+            install(p, d, 0, cloexec)
         }
         Err(e) => {
             if flags & O_CREAT == 0 {
@@ -373,7 +375,7 @@ pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>) -> i64 {
             let mut done = 0usize;
             while done < v.len() {
                 let n = (v.len() - done).min(4096);
-                match mt.write(path, (at + done) as u64, &v[done..done + n], KERNEL_PRINCIPAL) {
+                match mt.write_by_program(path, (at + done) as u64, &v[done..done + n], KERNEL_PRINCIPAL, &d.saved) {
                     Ok(w) if w > 0 => done += w,
                     _ => break,
                 }
@@ -742,7 +744,7 @@ fn do_rename(p: &LinuxProc, from_va: u64, to_va: u64) -> i64 {
     // no such step and refuses as before.
     let mt = crate::shell::vfs_mount_table();
     let file = |p: &str| matches!(stat_full(p), Ok((false, _)));
-    let r = if file(&f) && file(&t) { mt.rename_over(&f, &t, KERNEL_PRINCIPAL, &who(), true) } else { mt.rename(&f, &t, KERNEL_PRINCIPAL) };
+    let r = if file(&f) && file(&t) { mt.rename_over(&f, &t, KERNEL_PRINCIPAL, &who(), crate::fs::vfs::Keep::Program) } else { mt.rename(&f, &t, KERNEL_PRINCIPAL) };
     match r {
         Ok(()) => 0,
         Err(e) => save_errno(&e),

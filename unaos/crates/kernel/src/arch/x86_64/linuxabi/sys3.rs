@@ -19,7 +19,7 @@ use super::{sys, LinuxProc};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 const ENOENT: i64 = 2;
 const EIO: i64 = 5;
@@ -212,7 +212,8 @@ fn statx(p: &mut LinuxProc, a: [u64; 6]) -> i64 {
 // ---------------------------------------------------------------------------------------------
 
 /// Set `path` to `len` bytes through the mount table; `cur` is the caller's view of the contents (kept in step).
-fn set_len(path: &str, len: u64, cur: &mut Vec<u8>) -> i64 {
+/// `saved`: the open's one version ([`fd::Desc::saved`]).
+fn set_len(path: &str, len: u64, cur: &mut Vec<u8>, saved: &AtomicBool) -> i64 {
     use crate::fs::vfs::{VfsError, KERNEL_PRINCIPAL};
     if len > MAX_FILE {
         return -EFBIG;
@@ -221,14 +222,14 @@ fn set_len(path: &str, len: u64, cur: &mut Vec<u8>) -> i64 {
         return -EACCES;
     }
     let mt = crate::shell::vfs_mount_table();
-    match mt.truncate(path, len, KERNEL_PRINCIPAL) {
+    match mt.truncate_by_program(path, len, KERNEL_PRINCIPAL, saved) {
         Ok(()) => {}
         Err(VfsError::Unsupported) => {
             // No in-place shrink/grow on this backend: rewrite. Shrink = empty the file, write the kept prefix back;
             // grow = write zeros from the old end.
             let old = cur.len() as u64;
             let (from, bytes): (u64, Vec<u8>) = if len < old {
-                if mt.truncate(path, 0, KERNEL_PRINCIPAL).is_err() {
+                if mt.truncate_by_program(path, 0, KERNEL_PRINCIPAL, saved).is_err() {
                     return -EIO;
                 }
                 (0, cur[..len as usize].to_vec())
@@ -238,7 +239,7 @@ fn set_len(path: &str, len: u64, cur: &mut Vec<u8>) -> i64 {
             let mut done = 0usize;
             while done < bytes.len() {
                 let n = (bytes.len() - done).min(4096);
-                match mt.write(path, from + done as u64, &bytes[done..done + n], KERNEL_PRINCIPAL) {
+                match mt.write_by_program(path, from + done as u64, &bytes[done..done + n], KERNEL_PRINCIPAL, saved) {
                     Ok(w) if w > 0 => done += w,
                     _ => return -EIO,
                 }
@@ -260,7 +261,7 @@ fn ftruncate(p: &mut LinuxProc, fdn: u64, len: i64) -> i64 {
         Kind::File { path, write: true, .. } => {
             let path = path.clone();
             let mut cur = prefix(&path, len as u64); // SELFBUILD3: no slurped copy — the kept prefix from the VFS
-            set_len(&path, len as u64, &mut cur)
+            set_len(&path, len as u64, &mut cur, &d.saved)
         }
         Kind::File { .. } => -EINVAL, // not open for writing
         _ => -EINVAL,
@@ -279,7 +280,7 @@ fn truncate_path(p: &mut LinuxProc, path_va: u64, len: i64) -> i64 {
     let Ok(st) = mt.stat(&full) else { return -ENOENT };
     let _ = (mt, st);
     let mut cur = prefix(&full, len as u64);
-    set_len(&full, len as u64, &mut cur)
+    set_len(&full, len as u64, &mut cur, &AtomicBool::new(false))
 }
 
 fn fallocate(p: &mut LinuxProc, fdn: u64, mode: u64, off: i64, len: i64) -> i64 {
@@ -303,7 +304,7 @@ fn fallocate(p: &mut LinuxProc, fdn: u64, mode: u64, off: i64, len: i64) -> i64 
                 return 0;
             }
             let mut cur = prefix(&path, end);
-            set_len(&path, end, &mut cur)
+            set_len(&path, end, &mut cur, &d.saved)
         }
         Kind::File { .. } => -EBADF,
         _ => -EINVAL,

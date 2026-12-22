@@ -64,7 +64,7 @@ impl KSpace<'_> {
             return false;
         }
         self.asp.vm.remove(va, va + len);
-        self.asp.vm.insert(Vma { start: va, end: va + len, r, w, x, shared: false, file, foff });
+        self.asp.vm.insert(Vma { start: va, end: va + len, r, w, x, shared: false, file, foff, saved: None });
         true
     }
 

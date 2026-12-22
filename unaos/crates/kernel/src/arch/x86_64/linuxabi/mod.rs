@@ -52,6 +52,8 @@ pub mod selfbuild4; // SELFBUILD4 (B356): `tests selfbuild4`
 pub mod remap; // SELFBUILD5 (B357): mremap, sigaltstack at delivery, getcpu
 pub mod selfbuild5; // SELFBUILD5 (B357): `tests selfbuild5`
 pub mod ldso; // SELFBUILD6 (B360): PT_INTERP programs through the shared loader core (ldso_core)
+#[cfg(feature = "unafs")]
+pub mod history; // UNLINKRING-SAVE (SR10262): `tests linuxhistory`
 pub mod selfbuild6; // SELFBUILD6 (B360): `tests selfbuild6`
 
 use alloc::collections::BTreeSet;

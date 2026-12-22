@@ -133,11 +133,11 @@ pub fn load(asp: &mut AddrSpace, img: &Image) -> Result<(), &'static str> {
             let v = match k {
                 Kind::File(i) => {
                     let s = &segs[i];
-                    Vma { start, end, r: true, w: s.flags & 2 != 0, x: s.flags & 1 != 0, shared: false, file: Some(file.clone()), foff: s.off + (start - s.vaddr) }
+                    Vma { start, end, r: true, w: s.flags & 2 != 0, x: s.flags & 1 != 0, shared: false, file: Some(file.clone()), foff: s.off + (start - s.vaddr), saved: None }
                 }
                 Kind::Anon(i) => {
                     let s = &segs[i];
-                    Vma { start, end, r: true, w: s.flags & 2 != 0, x: s.flags & 1 != 0, shared: false, file: None, foff: 0 }
+                    Vma { start, end, r: true, w: s.flags & 2 != 0, x: s.flags & 1 != 0, shared: false, file: None, foff: 0, saved: None }
                 }
                 Kind::Eager => return,
             };

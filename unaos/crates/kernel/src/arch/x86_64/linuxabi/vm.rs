@@ -75,11 +75,13 @@ pub struct Vma {
     pub shared: bool,
     pub file: Option<Arc<String>>,
     pub foff: u64,
+    /// UNLINKRING-SAVE (SR10262, review N3): the open this was mapped through ([`super::fd::Desc::saved`]).
+    pub saved: Option<Arc<AtomicBool>>,
 }
 
 impl Vma {
     pub fn anon(start: u64, end: u64, w: bool) -> Vma {
-        Vma { start, end, r: true, w, x: false, shared: false, file: None, foff: 0 }
+        Vma { start, end, r: true, w, x: false, shared: false, file: None, foff: 0, saved: None }
     }
     fn none(&self) -> bool {
         !self.r && !self.w && !self.x
@@ -527,6 +529,8 @@ impl AddrSpace {
         for v in shared {
             let Some(path) = v.file.as_ref() else { continue };
             let Ok(st) = mt.stat(path) else { continue };
+            let own = AtomicBool::new(false);
+            let saved = v.saved.as_deref().unwrap_or(&own);
             for (va, e) in self.leaf_range(lo.max(v.start), hi.min(v.end)) {
                 if e & DIRTY == 0 {
                     continue;
@@ -537,7 +541,7 @@ impl AddrSpace {
                     let bytes = unsafe { core::slice::from_raw_parts((e & ADDR) as *const u8, len) };
                     let mut done = 0usize;
                     while done < len {
-                        match mt.write(path, off + done as u64, &bytes[done..], KERNEL_PRINCIPAL) {
+                        match mt.write_by_program(path, off + done as u64, &bytes[done..], KERNEL_PRINCIPAL, saved) {
                             Ok(w) if w > 0 => done += w,
                             _ => break,
                         }
@@ -661,6 +665,7 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
     if !anon && off & (PAGE - 1) != 0 {
         return -EINVAL;
     }
+    let mut saved = None;
     let file = if anon {
         None
     } else {
@@ -671,6 +676,7 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
                 if !*read || (shared && w && !*write) {
                     return -EACCES;
                 }
+                saved = Some(d.saved.clone());
                 Some(Arc::new(path.clone()))
             }
             Kind::Dir { .. } => return -ENODEV,
@@ -695,7 +701,7 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
         }
     };
     let r = r || w || x; // x86: write and execute imply read
-    p.asp.vm.insert(Vma { start: base, end: base + len, r, w, x, shared, file, foff: off });
+    p.asp.vm.insert(Vma { start: base, end: base + len, r, w, x, shared, file, foff: off, saved });
     if flags & 0x8000 != 0 {
         // MAP_POPULATE: back it now (best effort, within the budget).
         let mut a = base;

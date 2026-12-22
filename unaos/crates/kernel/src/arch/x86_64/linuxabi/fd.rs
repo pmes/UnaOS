@@ -8,7 +8,7 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 pub const PIPE_CAP: usize = 64 * 1024;
 pub const O_NONBLOCK: u32 = 0o4000;
@@ -36,11 +36,14 @@ pub enum Kind {
 pub struct Desc {
     pub k: crate::sync::Mutex<Kind>,
     pub flags: AtomicU32,
+    /// UNLINKRING-SAVE (SR10262, review N3): this open has kept its one version ([`crate::fs::vfs::Keep::Program`]); shared by
+    /// the descriptor's duplicates, a forked child and the mappings made through it.
+    pub saved: Arc<AtomicBool>,
 }
 
 impl Desc {
     pub fn new(k: Kind, flags: u32) -> Arc<Desc> {
-        Arc::new(Desc { k: crate::sync::Mutex::new(k), flags: AtomicU32::new(flags) })
+        Arc::new(Desc { k: crate::sync::Mutex::new(k), flags: AtomicU32::new(flags), saved: Arc::new(AtomicBool::new(false)) })
     }
     pub fn nonblock(&self) -> bool {
         self.flags.load(Ordering::Relaxed) & O_NONBLOCK != 0

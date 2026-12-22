@@ -277,7 +277,7 @@ impl Exp {
         rep.video_bytes = st.video_bytes();
         let (_, len) = st.finish(&build::Mp4Options::default(), &extras).map_err(|e| ("write-refused", e))?;
         if let Some(f) = self.file.take() {
-            f.finish(&crate::shell::vfs_mount_table(), crate::fs::vfs::KERNEL_PRINCIPAL).map_err(|e| ("write-refused", alloc::format!("replace {}: {:?}", self.out, e)))?;
+            f.finish(&crate::shell::vfs_mount_table(), crate::fs::vfs::KERNEL_PRINCIPAL, crate::fs::vfs::Keep::Never).map_err(|e| ("write-refused", alloc::format!("replace {}: {:?}", self.out, e)))?;
         }
         rep.bytes = len;
         rep.ms = crate::arch::ms().saturating_sub(self.t0);

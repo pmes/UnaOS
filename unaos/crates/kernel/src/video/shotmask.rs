@@ -415,7 +415,7 @@ fn write_mask(path: &str, dir: &str, m: &[MaskRect], pw: usize, ph: usize) -> Re
     let file = crate::fs::vfs::StreamOut::begin(&mt, path, p).map_err(|e| format!("create {}: {:?}", path, e))?;
     match stream_mask(&mt, &file.tmp, m, pw, ph) {
         Ok(n) => {
-            file.finish(&mt, p).map_err(|e| format!("replace {}: {:?}", path, e))?;
+            file.finish(&mt, p, crate::fs::vfs::Keep::Never).map_err(|e| format!("replace {}: {:?}", path, e))?;
             let _ = crate::fs::filetype::stamp_as_in(&mt, path, crate::fs::filetype::IMAGE_PNG);
             Ok(n)
         }

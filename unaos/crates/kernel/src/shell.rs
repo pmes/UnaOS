@@ -602,14 +602,24 @@ fn fs_append(console: &mut Console, arg: &str, data: &[u8]) {
     }
 }
 
+/// UNLINKRING-SAVE (SR10262): what an unlink took with the file, as `rm` says it.
+fn earlier(n: usize) -> String {
+    match n {
+        0 => String::new(),
+        1 => String::from(" and its 1 earlier version"),
+        n => alloc::format!(" and its {} earlier versions", n),
+    }
+}
+
 /// JD6 `rm`: delete a FILE. A directory is `-EISDIR` (use `rmdir`, or `rm -r`); an absent name is
 /// `-ENOENT` EXCEPT under `force` (JD14 `-f`), which is quiet the way POSIX `rm -f` is. A
 /// wrong-usage `-EISDIR` is still shown under `-f`, exactly as POSIX `rm -f DIR` still complains.
 pub(crate) fn fs_rm(console: &mut Console, arg: &str, force: bool) { // TRASHRM (B692): pub(crate) so `tests trash` drives `rm -P`'s body
     use crate::fs::vfs::VfsError;
     let Some((mt, path)) = vfs_write_open(console, "rm", arg) else { return };
+    let n = mt.version_count(&path);
     match mt.unlink(&path, SHELL_PRINCIPAL) {
-        Ok(()) => vfs_say(console, &alloc::format!("removed {}", path)),
+        Ok(()) => vfs_say(console, &alloc::format!("removed {}{}", path, earlier(n))),
         Err(VfsError::NoSuchPath) => {
             if !force {
                 console.println_styled(crate::video::theme::TERM_RED, &alloc::format!("rm: {}: not found (-ENOENT)", path));
@@ -757,7 +767,7 @@ fn cp_over(console: &mut Console, mt: &crate::fs::vfs::MountTable, spath: &str, 
     };
     let short = match vfs_copy_bytes(mt, spath, &out.tmp, size) {
         Ok(n) if n == size => {
-            return match out.finish(mt, SHELL_PRINCIPAL) {
+            return match out.finish(mt, SHELL_PRINCIPAL, crate::fs::vfs::Keep::Person) {
                 Ok(()) => vfs_say(console, &alloc::format!("copied {} -> {} ({} bytes)", spath, dpath, n)),
                 Err(e) => vfs_fail(console, "cp", dpath, e),
             };
@@ -914,9 +924,11 @@ fn rm_tree(
         .map_err(|e| alloc::format!("{}: {}", dir, vfs_err(e)))?;
     for r in rows.iter().filter(|r| matches!(r.kind, NodeKind::File)) {
         let child = vfs_join(dir, &r.name);
+        let n = mt.version_count(&child);
         mt.unlink(&child, SHELL_PRINCIPAL)
             .map_err(|e| alloc::format!("{}: {}", child, vfs_err(e)))?;
         stats.files += 1;
+        stats.versions += n;
     }
     for r in rows.iter().filter(|r| matches!(r.kind, NodeKind::Dir)) {
         let child = vfs_join(dir, &r.name);
@@ -948,18 +960,19 @@ fn fs_rm_recursive(console: &mut Console, arg: &str, force: bool) {
         Err(e) => return vfs_fail(console, "rm", &path, e),
     };
     if matches!(st.kind, NodeKind::File) {
+        let n = mt.version_count(&path);
         return match mt.unlink(&path, SHELL_PRINCIPAL) {
-            Ok(()) => vfs_say(console, &alloc::format!("removed {}", path)),
+            Ok(()) => vfs_say(console, &alloc::format!("removed {}{}", path, earlier(n))),
             Err(e) => vfs_fail(console, "rm", &path, e),
         };
     }
-    let mut stats = RmStats { dirs: 0, files: 0 };
+    let mut stats = RmStats { dirs: 0, files: 0, versions: 0 };
     match rm_tree(&mt, &path, 1, &mut stats) {
         Ok(()) => match mt.remove_dir(&path, SHELL_PRINCIPAL) {
             Ok(()) => {
                 stats.dirs += 1;
                 vfs_say(console, &alloc::format!(
-                    "removed {} ({} file(s), {} dir(s))", path, stats.files, stats.dirs));
+                    "removed {} ({} file(s), {} dir(s)){}", path, stats.files, stats.dirs, earlier(stats.versions)));
             }
             Err(e) => {
                 vfs_fail(console, "rm", &path, e);
@@ -1062,7 +1075,7 @@ fn fs_mv(console: &mut Console, src: &str, dst: &str, force: bool) {
                 }
                 // UNLINKRING-SAVE (SR10262): a file over a file is one step on UnaFS, and the moved file inherits the versions.
                 if matches!((src_st.kind, d.kind), (NodeKind::File, NodeKind::File)) {
-                    over = match mt.rename_over(&spath, &dpath, SHELL_PRINCIPAL, &crate::fs::vfs::asker(SHELL_PRINCIPAL), true) {
+                    over = match mt.rename_over(&spath, &dpath, SHELL_PRINCIPAL, &crate::fs::vfs::asker(SHELL_PRINCIPAL), crate::fs::vfs::Keep::Person) {
                         Err(VfsError::Unsupported) => None,
                         r => Some(r),
                     };
@@ -1074,7 +1087,7 @@ fn fs_mv(console: &mut Console, src: &str, dst: &str, force: bool) {
                     _ if over.is_some() => Ok(()),
                     NodeKind::File => mt.unlink(&dpath, SHELL_PRINCIPAL),
                     NodeKind::Dir => {
-                        let mut st = RmStats { dirs: 0, files: 0 };
+                        let mut st = RmStats { dirs: 0, files: 0, versions: 0 };
                         match rm_tree(&mt, &dpath, 1, &mut st) {
                             Ok(()) => mt.remove_dir(&dpath, SHELL_PRINCIPAL),
                             Err(msg) => {
@@ -1831,6 +1844,8 @@ const CP_MAX_DEPTH: u32 = 32;
 /// JD13: a running tally of a `rm -r` for the summary / partial-failure report (the delete twin of
 /// `CpStats`, no byte count — a delete moves no data).
 struct RmStats {
+    /// Earlier versions that went with the files.
+    versions: usize,
     dirs: u32,
     files: u32,
 }
@@ -9206,7 +9221,7 @@ pub fn renameover_selftest() {
     let before = count();
     let mut console = Console::new();
     laid = laid && mt.put_file(new, b"moved\n", K).is_ok() && row(new, "owner", "bob") && row(new, "grants:carol", "r");
-    let deny = matches!(mt.rename_over(new, doc, K, "mallory", true), Err(crate::fs::vfs::VfsError::Denied))
+    let deny = matches!(mt.rename_over(new, doc, K, "mallory", crate::fs::vfs::Keep::Person), Err(crate::fs::vfs::VfsError::Denied))
         && count() == before && holds(b"four\n") && owned() && mt.read(new, 0, 64).is_ok_and(|d| d == b"moved\n");
     fs_mv(&mut console, new, doc, true);
     let mv = count();
