@@ -868,9 +868,9 @@ pub fn login(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
     }
     rehash_if_legacy(name, password);
     let id = id_of(name).ok_or(UsersError::Refused)?;
-    if !arch_session_login(id, name) {
+    SESSION_UID.store(0, core::sync::atomic::Ordering::Release); if !arch_session_login(id, name) {
         return Err(UsersError::Refused);
-    }
+    } SESSION_UID.store(id, core::sync::atomic::Ordering::Release); // HELDHOME (SR10305): see `session_uid`
     crate::fs::volbind::on_login(&alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id)); // PATHAUTH3 R2.2 (SR10269): every unbound medium is the new session's
     // M2: `/home/<name>` exists from the first login on — created here, on the EL0 FAT volume. A volume
     // that cannot take the write (read-only, vetoed) still opens the session: the home is owed, not the
@@ -1003,7 +1003,7 @@ fn epoch_proof(name: &[u8]) -> &'static str {
 pub fn logout() -> (usize, usize) {
     // SECLOGIN M3: the session's programs are ENDED first (windows closed, then killed through the close
     // box's own path), THEN the stamps — a program cannot outlive the session that started it.
-    #[cfg(feature = "lumen")] crate::keyring::door_logout(); let root = root_session(); if root { ROOT_LIVE.store(false, core::sync::atomic::Ordering::Release); } let closing = crate::fs::pathauth::session_principal(); let (mut ended, windows) = arch_session_logout(root); if let Some(c) = closing.as_deref() { crate::fs::volbind::on_logout(c); ended += linux_end_for(c); } #[cfg(feature = "lumen")] crate::keyring::kdf_relogout(); // PATHAUTH3 R2.2 (SR10269): the closing session's media end (fixed disks go back to unbound, C3). LOGIN13 M3 (R63): the ROOT session's Log Out ends ROOT's programs (uid 0, the root epoch) by the same walk, and root does not come back this boot. MEMROOM (CONDITIONS-R3 6): the ring KDF's run goes back and is taken again here, the session's programs ended, before the login screen takes input.
+    #[cfg(feature = "lumen")] crate::keyring::door_logout(); let root = root_session(); if root { ROOT_LIVE.store(false, core::sync::atomic::Ordering::Release); } let closing = crate::fs::pathauth::session_principal(); let (mut ended, windows) = arch_session_logout(root); SESSION_UID.store(0, core::sync::atomic::Ordering::Release); if let Some(c) = closing.as_deref() { crate::fs::volbind::on_logout(c); ended += linux_end_for(c); } #[cfg(feature = "lumen")] crate::keyring::kdf_relogout(); // PATHAUTH3 R2.2 (SR10269): the closing session's media end (fixed disks go back to unbound, C3). LOGIN13 M3 (R63): the ROOT session's Log Out ends ROOT's programs (uid 0, the root epoch) by the same walk, and root does not come back this boot. MEMROOM (CONDITIONS-R3 6): the ring KDF's run goes back and is taken again here, the session's programs ended, before the login screen takes input.
     {
         let mut s = SESSION_LOCAL.lock();
         s.1 = 0;
@@ -4730,4 +4730,13 @@ static HOME_FAIL_ONCE: core::sync::atomic::AtomicBool = core::sync::atomic::Atom
 #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
 pub fn pathwit_home_fail_once() {
     HOME_FAIL_ONCE.store(true, core::sync::atomic::Ordering::Release);
+}
+
+/// The open session's uid (0 = none), set with the arch's session record. `pathauth::session_principal` reads it instead
+/// of the table: it is asked inside a mount-table build (`volbind::attach`), and the store's own save builds one under
+/// `TABLE`, so on a native root every save in an open session waited for itself (HELDHOME SR10305).
+static SESSION_UID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+pub fn session_uid() -> Option<u32> {
+    Some(SESSION_UID.load(core::sync::atomic::Ordering::Acquire)).filter(|&u| u != 0)
 }

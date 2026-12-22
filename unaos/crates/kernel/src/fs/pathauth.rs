@@ -553,7 +553,7 @@ pub fn session_principal() -> Option<alloc::string::String> {
         let mut b = [0u8; 32];
         let n = crate::arch::syscall::session_name(&mut b)?;
         let name = core::str::from_utf8(&b[..n]).ok()?;
-        let uid = crate::fs::users::id_of(name.as_bytes())?;
+        let uid = crate::fs::users::session_uid()?; // HELDHOME (SR10305): never the table's lock, see `session_uid`
         return Some(alloc::format!("user:{}#{}", name, uid));
     }
     #[allow(unreachable_code)]
