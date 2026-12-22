@@ -108,10 +108,12 @@ pub fn is_open() -> bool {
     STATE.load(Ordering::Acquire) == OPEN
 }
 
-/// Called by the launcher task before its first file leg. False: the folder was refused, the line says why.
+/// Called by the launcher task before its first file leg. False: the folder was refused (the line says why), or the
+/// battery has already closed it: it is opened once per boot, and after [`close`] a leg has no folder to work in.
 pub fn open() -> bool {
-    if STATE.load(Ordering::Acquire) != IDLE {
-        return STATE.load(Ordering::Acquire) != REFUSED;
+    let s = STATE.load(Ordering::Acquire);
+    if s != IDLE {
+        return matches!(s, OPEN | NO_VOLUME);
     }
     let state = match fat::mount() {
         Err(FatError::NoDisk) | Err(FatError::NotFat) => NO_VOLUME,
@@ -154,12 +156,13 @@ fn seed(fs: &FatFs, name: &str, bytes: &[u8]) -> bool {
         .is_ok_and(|(n, _, _)| n == bytes.len())
 }
 
-/// May `leg` run? Prints its SKIP line when the folder was refused.
+/// May `leg` run? Prints its SKIP line when the folder was refused, or is closed already.
 pub fn ready(leg: &str) -> bool {
-    if STATE.load(Ordering::Acquire) != REFUSED {
-        return true;
+    match STATE.load(Ordering::Acquire) {
+        REFUSED => serial_println!(":: {}: -> SKIP reason=no-battery-folder ({}) ::", leg, *WHY.lock()),
+        CLOSED => serial_println!(":: {}: -> SKIP reason=no-battery-folder (closed: once per boot) ::", leg),
+        _ => return true,
     }
-    serial_println!(":: {}: -> SKIP reason=no-battery-folder ({}) ::", leg, *WHY.lock());
     false
 }
 
