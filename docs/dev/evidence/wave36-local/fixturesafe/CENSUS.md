@@ -1,6 +1,6 @@
 # FIXTURESAFE (SR10275): census of test fixtures that destroy files
 
-87 rows: fixtures that delete, overwrite or reset something by a fixed name. 78 are fixed and 9 are left, each with its reason.
+88 rows: fixtures that delete, overwrite or reset something by a fixed name. 80 are fixed and 8 are left, each with its reason.
 
 ## How it was read
 
@@ -24,7 +24,7 @@ and nothing is touched. SKIP means the fixture prints a SKIP and leaves the name
 | TRASHTOAST empty leg | tests.rs:5479 | emptied the Trash | home | own folder TTEMPTY; purges only its own three items |
 | QUARRYOPS | video/quarry/ops.rs:1030 | deleted the QOPSTMP tree; sent a delete of the home, expecting a refusal | home | own folder; the home refusal is asked of the guard |
 | UNPLUG | tests.rs:1889 | unlinked UNPLUG.TMP; wrote into it; left NEW.TMP | card under test | own folder UNPLUGFX |
-| FATREPLACE and movewin | fs/fat/replace.rs:1859 | put_file, unlink and bent entries at 9 root names; unlinked DST.TXT and SRC.TXT in folders it had not made | boot FAT (`/` or `/boot`) | SKIP when any name exists. Its fault legs cut writes on the volume under test, and every image line carries it: it writes only its own names |
+| FATREPLACE and movewin | fs/fat/replace.rs:1861 | put_file, unlink and bent entries at 9 root names; unlinked DST.TXT and SRC.TXT in folders it had not made | boot FAT (`/` or `/boot`) | SKIP when any name exists. Its fault legs cut writes on the volume under test, and every image line carries it: it writes only its own names |
 | SELFBUILD1 | arch/x86_64/linuxabi/selfbuild.rs:88 | unlinked and wrote hello.lnx, hellop.lnx | home | own folder SELFBLD1 |
 | SELFBUILD2 | arch/x86_64/linuxabi/selfbuild2.rs:112 | wrote over kat2.tmp | home | own folder SELFBLD2 |
 | SELFBUILD3 | arch/x86_64/linuxabi/selfbuild3.rs:160 | wrote over kat3.tmp and its output | home | own folder SELFBLD3 |
@@ -49,13 +49,13 @@ and nothing is touched. SKIP means the fixture prints a SKIP and leaves the name
 | F2-mutations | fs/unafs.rs:2452 | unlinked F2SRC, F2DST, F2OTHER.TXT | native root | SKIP name-exists |
 | UNAFSX86-T | fs/unafs.rs:2742 | wrote over and unlinked unafsx86.tst | `/home` | SKIP name-exists |
 | UNAFSLOCK write leg | fs/unafs.rs:4365 | wrote into and unlinked unafslock.tmp | `/var` | SKIP name-exists |
-| VFS2-fat | fs/vfs.rs:2449 | unlinked VFS2TST.TXT | boot FAT (`/` or `/boot`) | SKIP name-exists |
-| VFS2-native | fs/vfs.rs:2532 | unlinked vfs2ntv.txt | native root | SKIP name-exists |
-| RMDIR-UNAFS | fs/vfs.rs:2897 | emptied and removed RMDIRW | native root | SKIP folder-exists |
-| TSTE layout.mv | shell.rs:4263 | unlinked LAYMV1/2/3.TMP | `/boot`, `/apps` | SKIP name-exists |
-| LFNMV | shell.rs:8581 | unlinked every LONGNA* file and three more names | `/boot` | SKIP name-exists; LONGNA* names stay |
-| TSTE vfsroute.touch | shell.rs:4623 | removed VFSR1.TXT | `/` | SKIP name-exists |
-| TSTE vfsroute.refuse | shell.rs:3674 | sent a remove_dir to VFSROUTE.DIR | `/` | SKIP name-exists |
+| VFS2-fat | fs/vfs.rs:2449 | unlinked VFS2TST.TXT | boot FAT (`/` or `/boot`) | in /BOOTTEST; SKIP name-exists |
+| VFS2-native | fs/vfs.rs:2534 | unlinked vfs2ntv.txt | native root | SKIP name-exists |
+| RMDIR-UNAFS | fs/vfs.rs:2899 | emptied and removed RMDIRW | native root | SKIP folder-exists |
+| TSTE layout.mv | shell.rs:4268 | unlinked LAYMV1/2/3.TMP | `/boot`, `/apps` | SKIP name-exists |
+| LFNMV | shell.rs:8586 | unlinked every LONGNA* file and three more names | `/boot` | in /BOOTTEST; SKIP name-exists; LONGNA* names stay |
+| TSTE vfsroute.touch | shell.rs:4628 | removed VFSR1.TXT | `/` | SKIP name-exists |
+| TSTE vfsroute.refuse | shell.rs:3674 | sent a remove_dir to VFSROUTE.DIR | `/` | SKIP, naming what the check answered |
 | TSTE shell.relics | shell.rs:3374 | wrote over, moved over and removed RELIC1-3.TXT; unlinked XVOL.TXT | `/` and one more volume | SKIP name-exists |
 | SELFDIAG | selfdiag.rs:245 | wrote over its tree and left it behind | `/var/tmp` or `/boot` | own folder |
 | UNAAPP | unaapp.rs:167 | unlinked and re-laid fix.rs, fix2.txt, moved.txt | `/var/tmp/una` | own folder |
@@ -70,8 +70,8 @@ and nothing is touched. SKIP means the fixture prints a SKIP and leaves the name
 | TEXTEDIT | video/textedit.rs:607 | saved over and unlinked TEXTEDIT.TMP | first writable volume | a taken name is passed over |
 | WINDOW2 fixed20m | window2.rs:152 | wrote over and unlinked window2-fixed20m.lnx | home | a taken name answers skip |
 | HWTAB2 report probe | video/settings.rs:5022 | saved over a hardware report | home | a taken name answers skip |
-| DIRNS (aarch64) | arch/aarch64/syscall.rs:24890 | unlinked DIRNS.TXT and the DIRNSD tree | boot FAT (`/` or `/boot`) | SKIP name-exists |
-| DIRNS (x86) | arch/x86_64/syscall.rs:24130 | unlinked the DIRNSD tree | boot FAT (`/` or `/boot`) | SKIP name-exists |
+| DIRNS (aarch64) | arch/aarch64/syscall.rs:24934 | unlinked DIRNS.TXT and the DIRNSD tree | boot FAT (`/` or `/boot`) | in /BOOTTEST; SKIP name-exists |
+| DIRNS (x86) | arch/x86_64/syscall.rs:24157 | unlinked the DIRNSD tree | boot FAT (`/` or `/boot`) | in /BOOTTEST; SKIP name-exists |
 | UNAFSGROW leg 2 | fs/unafsgrow.rs:35 | unlinked unafsgrow.img, wrote it, left it | `/var/tmp` | a taken name runs the leg in RAM |
 | UNINSTALL | install/uninstall.rs:298 | uninstalled an app named uninstfx | `/apps` | SKIP name-exists |
 | UNDOMOVE | tests.rs:2164 | deleted the UndoMoveTest tree | home | SKIP folder-exists |
@@ -80,19 +80,21 @@ and nothing is touched. SKIP means the fixture prints a SKIP and leaves the name
 | QUARRY2 disk leg | video/quarry/columns.rs:1187 | wrote over and unlinked Q2NOTE.MD | home | a taken name skips the leg |
 | DRAGDROP | video/quarry/dragdrop.rs:398 | deleted the DragDropTest tree | home | SKIP folder-exists |
 | DRAGDROP2 | video/quarry/dragdrop.rs:613 | deleted the DragDrop2Test tree | home | SKIP folder-exists |
-| FATGROW | fs/fat.rs:4921 | emptied and removed FGROWDIR | boot FAT (`/` or `/boot`) | SKIP folder-exists |
-| FAT-LFN, FAT-LFN-DEL, FAT-LFN-MV | fs/fat.rs:6035 | emptied and removed LFNTEST | boot FAT (`/` or `/boot`) | SKIP folder-exists. It leaves LFNTEST by design, so a card that keeps it SKIPs from the second boot |
+| FATGROW | fs/fat.rs:4943 | emptied and removed FGROWDIR | boot FAT (`/` or `/boot`) | in /BOOTTEST; SKIP folder-exists |
+| FAT-LFN, FAT-LFN-DEL, FAT-LFN-MV | fs/fat.rs:6043 | emptied and removed LFNTEST | boot FAT (`/` or `/boot`) | own folder with a marker: the LFNTEST it leaves is taken back by the next boot; any other LFNTEST SKIPs |
 | ABIMAGE | install/abimage.rs:496 | dropped a pending staged kernel (STAGE, NEW, SIDECAR, SHUTDOWN) | ESP | SKIP name-exists |
 | KELFSTAGE | tests.rs:2476 | dropped a pending staged kernel | ESP | SKIP name-exists |
 | HCRON round-trip | fs/holocron.rs:1555 | wrote over and unlinked HCRNTEST.DAT | boot FAT (`/` or `/boot`) `/HCRON` | SKIP name-exists |
-| STORM fat writer (`storm n fat`) | shell.rs:6836 | wrote over and deleted STORMW.TMP | USB stick | SKIP name-exists |
+| STORM fat writer (`storm n fat`) | shell.rs:6841 | wrote over and deleted STORMW.TMP | USB stick | SKIP name-exists |
 | SETTINGSMAP font leg | tests.rs:6381 | left an unset preference stored | preferences | an unset key goes back to unset |
 | PREFSCLIENT | prefs_client.rs:453 | left an unset idle minutes stored | preferences | an unset key goes back to unset |
 | PREFCHANGED | prefchanged_fx.rs:56 | left an unset idle minutes stored | preferences | an unset key goes back to unset |
+| Ring-3 boot battery (aarch64) | arch/aarch64/syscall.rs:16321 | deleted or wrote over about 40 fixed .BIN and .TXT names and FDSUB, FDR0, FMSUB, FMDIR in the root at every boot; grew GROW.BIN | boot FAT (`/` or `/boot`) | own folder /BOOTTEST with a marker (`fs/battery.rs`): its names are looked up there. A folder without the marker SKIPs every leg |
+| K2-metal (aarch64, `k2_leave`) | arch/aarch64/syscall.rs:20232 | creates and deletes K2PRIV.BIN | boot FAT (`/` or `/boot`) | the one leg that must act in the root (it tests the boot rebuild of root names across a power cut): runs only with `tests-at-boot`, else SKIP acts-at-fat-root; a K2PRIV.BIN its program does not own SKIPs |
 | PLAYER | video/player.rs:835 | wrote over and unlinked PLAYERFX.WAV | home or `/` | player.rs is a guarded file and is unchanged; `tests::call` SKIPs when the name exists, and removes it after a run |
 | NLE and its size leg | video/player.rs:2026 | wrote over 26 fixed .MP4, .MKV and .EDL names and left them | home or `/` | as PLAYER: `tests::call` holds the 26 names; the gate compares the table with player.rs |
 | UNDOMOVE Trash leg | tests.rs:2164 | deleted any Trash item with a matching name | home | acts only on Trash names that were not there before |
-| Ring-3 file chain (x86, `tests ladder`) | arch/x86_64/syscall.rs:30670 | deletes FRESH, DELME, DEFER, GROW, STOR1-3, WRFOR and S9G.BIN | boot FAT (`/` or `/boot`) | SKIP name-exists before the first rung |
+| Ring-3 file chain (x86, `tests ladder`) | arch/x86_64/syscall.rs:30652 | deletes FRESH, DELME, DEFER, GROW, STOR1-3, WRFOR and S9G.BIN | boot FAT (`/` or `/boot`) | own folder /BOOTTEST with a marker, as the aarch64 battery |
 | SETTINGSFILES | prefs.rs:1022 | removed settings/sftest | preferences | SKIP name-exists |
 | PREFSCAP | prefs.rs:1175 | removed settings/pcaptest | preferences | SKIP name-exists |
 
@@ -105,8 +107,7 @@ and nothing is touched. SKIP means the fixture prints a SKIP and leaves the name
 | PREFS-UNSET-BUS | prefs.rs:2187 | as above | preferences | as PREFS-FIXTURE. HAZARD |
 | PREFS-UNSET machine and road legs | prefs.rs:2413 | as above, session and machine files | preferences | as PREFS-FIXTURE. HAZARD |
 | AUTOLOCK preference legs | tests.rs:4999 | deletes the lock preferences domain, then restores its bytes; two sibling legs store an unset key | preferences | runs only in a session holding the fixture credential |
-| Ring-3 boot battery (aarch64) | arch/aarch64/syscall.rs:16299 | deletes or writes over about 30 fixed .BIN and .TXT names and FDSUB, FDR0, FMSUB, FMDIR; grows GROW.BIN | boot FAT (`/` or `/boot`) | HAZARD: the Pi image line sets UNAOS_WITNESS=1, so it runs at every boot of a shipped card with no name check. All names in QUEUE PIBOOTBATTERY; needs a seat decision |
-| home-acl, epoch, ident | arch/aarch64/syscall.rs:24769 | opens a fixed name with create, then deletes it | boot FAT (`/` or `/boot`) | compiled only under `loginst`, the QEMU login image |
+| home-acl, epoch, ident | arch/aarch64/syscall.rs:24813 | opens a fixed name with create, then deletes it | boot FAT (`/` or `/boot`) | compiled only under `loginst`, the QEMU login image |
 | login chain (12 fixtures) | fs/users.rs:1332 | creates, changes and removes accounts in the users store | users store | compiled only under `loginst`, the QEMU login image |
 | install engine fixture | install/partition.rs:1224 | partitions and formats a scratch disk | a second disk | needs the `installdemo` knob. On x86 it also needs `tests-at-boot`; on aarch64 it does not. HAZARD: QUEUE INSTALLDEMOARM |
 
@@ -122,5 +123,5 @@ and nothing is touched. SKIP means the fixture prints a SKIP and leaves the name
 
 ## What the gate does not see
 
-It works on tokens inside one file. A helper in another file, a closure handed to `register`, a raw `.write(`
-and the aarch64 boot battery are outside it.
+It works on tokens inside one file. A helper in another file, a closure handed to `register`, a method call and a raw `.write(`
+are outside it. Of the two boot batteries it checks which root their own code mounts, not what the ring-3 programs do.
