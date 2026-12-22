@@ -55,8 +55,9 @@
 //   `:: STRIA: open path=<p> -> FAIL reason=<r> ::` (and the window says why)
 //   `:: STRIA: audio handle=<h> rate=<r> underruns=<u> state=<open|refused|end> ::` (h < 0 = the open's errno)
 //   `:: STRIA: frame n=<n> pts_ms=<p> late_ms=<l> ::` every 30th picture shown
-//   `:: STRIA: end -> PASS|FAIL|UNSHOWN frames=<n> audio=<ok|gaps|none> drift_ms=<n> film_gap_ms=<n> film_underruns=<n> film_shown=<shown>/<pictures> late_max_ms=<n> dropped=<n> clock=<audio|wall> film_cost_ms=<n>/<frame> ::`
+//   `:: STRIA: end -> PASS|FAIL|UNSHOWN frames=<n> audio=<ok|gaps|none> drift_ms=<n> film_gap_ms=<n> film_underruns=<n> film_shown=<shown>/<pictures> late_max_ms=<n> dropped=<n> errs=<n> clock=<audio|wall> film_cost_ms=<n>/<frame> ::`
 //   (the first 120 bytes after `-> ` are what the kernel's reader keeps: the three judged numbers come before the rest;
+//   <pictures> counts those that did not decode, `errs` too, and any of them is a FAIL, reason `decode`;
 //   `audio=gaps`: the sound ran with more underruns than the floor allows; UNSHOWN: only the ratio or the lateness missed, and the
 //   decode of one picture and its sound took longer than the picture lasts: the machine, not the player)
 
@@ -373,7 +374,9 @@ pub struct Session {
     busy_ms: u64,
     decoded: u64,
     by_audio: u64,
+    /// Packets the decoder refused, and those of them from `skip_until` on: pictures the film owed.
     errs: u64,
+    lost: u64,
     pub note: Option<String>,
     /// STRIAHOME C3: the open's admission, `need` against `room` (bytes; the open line's `need_kib=` / `room_kib=`).
     pub need: usize,
@@ -454,6 +457,7 @@ impl Session {
             decoded: 0,
             by_audio: 0,
             errs: 0,
+            lost: 0,
             note: None,
             need: held.saturating_add(budget::SIDE),
             room,
@@ -754,6 +758,10 @@ impl Session {
             Ok(Out::None) => {}
             Err(e) => {
                 self.errs += 1;
+                if pts_ms >= skip {
+                    self.seen_ms = self.seen_ms.max(pts_ms); // its film time went by with no picture
+                    self.lost += 1;
+                }
                 if self.errs <= 3 {
                     Line::new(b":: STRIA: decode error pts_ms=").dec(pts_ms as i64).put(b" ").put(ui::fit(&e, 80).as_bytes()).put(b" ::").wire();
                 }
@@ -829,8 +837,8 @@ impl Session {
         }
         let fault = self.cut || self.file.as_ref().is_some_and(|f| f.fault() != 0);
         let under = self.under + under;
-        let all = self.shown + self.dropped;
-        // the pictures decoded after the last one shown are a gap too
+        let all = self.shown + self.dropped + self.lost;
+        // the pictures decoded, or refused, after the last one shown are a gap too
         let gap = self.last_shown.map_or(self.gap_max, |t| self.gap_max.max(self.seen_ms.saturating_sub(t)));
         let cost = self.busy_ms / self.decoded.max(1);
         let (verdict, reason) = if fault {
@@ -839,6 +847,8 @@ impl Session {
             ("FAIL", Some("no-frame"))
         } else if !self.has_video() && self.audio_frames == 0 {
             ("FAIL", Some("no-sound"))
+        } else if self.errs > 0 {
+            ("FAIL", Some("decode"))
         } else if gap > FLOOR_GAP_MS {
             ("FAIL", Some("gap"))
         } else if under > FLOOR_UNDERRUNS {
@@ -857,7 +867,7 @@ impl Session {
         l.put(b" film_gap_ms=").dec(gap as i64).put(b" film_underruns=").dec(under);
         l.put(b" film_shown=").dec(self.shown as i64).put(b"/").dec(all as i64);
         l.put(b" late_max_ms=").dec(self.late_max as i64);
-        l.put(b" dropped=").dec(self.dropped as i64);
+        l.put(b" dropped=").dec(self.dropped as i64).put(b" errs=").dec(self.errs as i64);
         l.put(b" clock=").put(if self.by_audio > 0 && self.by_audio * 2 >= self.shown { b"audio" as &[u8] } else { b"wall" });
         l.put(b" film_cost_ms=").dec(cost as i64).put(b"/").dec(self.frame_ms as i64);
         l.put(b" ::");
