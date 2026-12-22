@@ -2124,17 +2124,24 @@ impl VfsBackend for NativeBackend {
     /// swap's own transaction. Else replacing Alice's document with Bob's would make Bob the owner of her history and let his
     /// grantees read it. `who` must be able to read the replaced file. A replaced file with NO owner row was public, its
     /// history with it: the moved file then keeps its own rows, so a private file moved over a public name stays private.
+    /// (A name the `system` owns has an owner row and reads for everyone: a private file an administrator moves over it does too.)
+    /// `who` must also be able to WRITE both files, and when the moved file's owner would change, be that owner (or the kernel):
+    /// else Bob, moving Alice's file over his own, would have it for good, a write grant on it being enough.
     fn rename_over(&self, from_rel: &str, to_rel: &str, principal: &str, who: &str, keep: Keep) -> Result<(), VfsError> {
         use ::unafs::inode::AttributeValue;
         crate::fs::unafs::with_unafs_write(|fs| {
             let id = fs.resolve_path(&native_abs(from_rel)).map_err(|_| VfsError::NoSuchPath)?;
-            native_write_authz(fs, id, principal)?;
+            for p in [principal, who] {
+                native_write_authz(fs, id, p)?;
+            }
             let (sparent, sleaf) = native_parent(fs, from_rel)?;
             let (dparent, dleaf) = native_parent(fs, to_rel)?;
             let mut rows: Vec<(String, Option<AttributeValue>)> = Vec::new();
             let mut keeps = keep == Keep::Person;
             if let Some(old) = fs.resolve_path(&native_abs(to_rel)).ok().filter(|o| *o != id) {
-                native_write_authz(fs, old, principal)?;
+                for p in [principal, who] {
+                    native_write_authz(fs, old, p)?;
+                }
                 if !matches!(crate::fs::unafs::read_authz(fs, old, who), crate::fs::unafs::ReadAuthz::Permit) {
                     return Err(VfsError::Denied);
                 }
@@ -2145,7 +2152,10 @@ impl VfsBackend for NativeBackend {
                 if keep == Keep::Program {
                     keeps = fs.versions(old).is_ok_and(|v| !v.is_empty());
                 }
-                if matches!(dst.attributes.get("owner"), Some(AttributeValue::String(_))) {
+                if let Some(AttributeValue::String(name_owner)) = dst.attributes.get("owner") {
+                    if matches!(src.attributes.get("owner"), Some(AttributeValue::String(o)) if o != name_owner && o != who && who != KERNEL_PRINCIPAL) {
+                        return Err(VfsError::Denied); // the move would take the file from its owner
+                    }
                     let access = |k: &str| k == "owner" || k.starts_with("grants:");
                     rows.extend(src.attributes.keys().chain(src.large_attributes.keys()).filter(|k| access(k) && !dst.attributes.contains_key(*k)).map(|k| (k.clone(), None)));
                     rows.extend(dst.attributes.iter().filter(|(k, _)| access(k)).map(|(k, v)| (k.clone(), Some(v.clone()))));
@@ -4380,6 +4390,9 @@ impl MountTable {
 // AT THE JOIN with exec-pathauth / exec-quarryprincipal: `session_person` is `pathauth::session_principal` (use that one, drop
 // this), `asker(SHELL_PRINCIPAL)` in shell.rs becomes the line's `Actor::for_line()?.who()` (a line of the serial wire is the
 // kernel's even while somebody is logged in; here it is asked as that person), and the Linux layer's becomes `p.principal`.
+// The `principal` those callers pass (the kernel, today) becomes the same actor: then the walls and the parents are asked as the
+// person too, as is `save_file`'s in-place replace, which asks only `principal`. A Linux program of the root session is asked as
+// `anon` here (no person), so its rename over an owned file is refused; `p.principal` answers that one.
 /// The logged-in person's principal, `user:<name>#<uid>`; `None` with nobody logged in (or the root session).
 pub fn session_person() -> Option<String> {
     #[cfg(all(feature = "login", any(target_arch = "x86_64", feature = "aarch64_el0")))]

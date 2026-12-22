@@ -100,7 +100,7 @@ REQUIRE \[unafs\] bind_now kat=ok r=ok bound=1 masked=0\b
 REQUIRE :: UNAFSX86-T: root=unafs create=ok write=ok remount-read=ok owner=ok unlink=ok -> PASS ::
 FORBID :: UNAFSX86-T: .*-> (SKIP|FAIL)
 # UNLINKRING-SAVE (LEDGER SR10262): the version history across every swap a person's save takes, and what a real Linux program (O_RDWR writes, a shared mapping, O_TRUNC, ftruncate, rename(2)) adds to it: one version per open, none to a file that has none
-REQUIRE :: RENAMEOVER: before=3 mv=4 cp=5 atomic=6 store=6 newest=ok owner=ok deny=ok oldswap=0 -> PASS ::
+REQUIRE :: RENAMEOVER: before=3 mv=4 cp=5 atomic=6 store=6 newest=ok owner=ok deny=ok take=ok oldswap=0 -> PASS ::
 REQUIRE :: LINUXHIST: before=2 write=3 map=4 trunc=5 cut=6 rename=7 whole=ok owner=ok fresh=0 direct=8 -> PASS ::
 FORBID :: (RENAMEOVER|LINUXHIST): .*-> (SKIP|FAIL)
 # COVERAGE-SKIP X86BIND the shell's volume-binding witness, printed by the verbs' mount path (shell.rs), not a verdict of `tests renameover`
