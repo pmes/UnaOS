@@ -86,13 +86,8 @@ pub fn stat_size(path: &[u8]) -> Result<u64, i64> {
 /// `SYS_STAT(path)`, or -errno (a directory is -EISDIR).
 pub fn stat(path: &[u8]) -> Result<Stat, i64> {
     let mut st = [0u8; USER_STAT_LEN];
-    let mut r = sys(SYS_STAT, path.as_ptr() as u64, path.len() as u64, st.as_mut_ptr() as u64, 0);
-    let mut again = 0u64; // STRIAHOME: an -EIO/-EBUSY/-EAGAIN is asked again (read_file's rule); -ENOENT is an answer
-    while (r == una_abi::EIO || r == una_abi::EBUSY || r == una_abi::EAGAIN) && again < READ_RETRIES {
-        again += 1;
-        sleep_ms(20 * again);
-        r = sys(SYS_STAT, path.as_ptr() as u64, path.len() as u64, st.as_mut_ptr() as u64, 0);
-    }
+    let out = st.as_mut_ptr() as u64;
+    let r = while_busy(|| sys(SYS_STAT, path.as_ptr() as u64, path.len() as u64, out, 0));
     if r < 0 {
         return Err(r);
     }
@@ -145,22 +140,34 @@ pub fn list_dir(path: &[u8]) -> Result<Vec<alloc::string::String>, i64> {
 /// The most of a listing that is read.
 const LIST_MAX: usize = 1 << 20;
 
-/// How many times one chunk is asked again after a refusal (20, 40, … ms apart: 720 ms at most per chunk).
-const READ_RETRIES: u64 = 8;
+/// How long a refusal that may be the disk being busy is asked again (the kernel answers a busy device -EIO on this tree,
+/// -EAGAIN once BLKBUSY SR10274 is in): vein_ring3's -EAGAIN policy is 2 s; a read under the xHCI loan was seen refused past
+/// 720 ms (STRIACUT: TEST.OGG, `read fault … code=-5`), so this one waits longer. A real fault says itself this much later.
+const BUSY_MS: u64 = 4_000;
+/// The longest pause between two asks.
+const BUSY_PAUSE_MS: u64 = 200;
 
-/// `SYS_PATH_READ` at `offset` (at most PATH_IO_MAX bytes), a transient refusal asked again: bytes read (0 = EOF) or
-/// -errno. STRIAHOME: x86 QEMU's usb stick answered -EIO mid-file while the xHCI loan was held (runs-cut1.txt run 8), so
-/// it is asked again at the same offset, a bounded number of times. Review condition 10: only -EIO / -EBUSY / -EAGAIN
-/// are asked again (`stat`'s rule); -ENOENT, -EINVAL … are answers.
-pub fn read_chunk(path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
-    let mut r = path_read(path, offset, out);
-    let mut again = 0u64;
-    while (r == una_abi::EIO || r == una_abi::EBUSY || r == una_abi::EAGAIN) && again < READ_RETRIES {
-        again += 1;
-        sleep_ms(20 * again);
-        r = path_read(path, offset, out);
+/// `call` again while it answers -EIO, -EBUSY or -EAGAIN, 20, 40, … ms apart, for [`BUSY_MS`]; the last answer. Review
+/// condition 10: -ENOENT, -EINVAL … are answers.
+fn while_busy(mut call: impl FnMut() -> i64) -> i64 {
+    let t0 = now_ms();
+    let mut r = call();
+    let mut pause = 20;
+    // the asks are counted too: on a kernel whose clock or sleep stands still the time alone would not end this
+    let mut left = 100;
+    while (r == una_abi::EIO || r == una_abi::EBUSY || r == una_abi::EAGAIN) && left > 0 && now_ms().saturating_sub(t0) < BUSY_MS {
+        sleep_ms(pause);
+        pause = (pause + 20).min(BUSY_PAUSE_MS);
+        left -= 1;
+        r = call();
     }
     r
+}
+
+/// `SYS_PATH_READ` at `offset` (at most PATH_IO_MAX bytes), a busy disk asked again ([`while_busy`]): bytes read (0 = EOF)
+/// or -errno.
+pub fn read_chunk(path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
+    while_busy(|| path_read(path, offset, out))
 }
 
 /// Read a whole file of at most `max` bytes (an EDL, a font, a manifest; a media file is read through reader.rs). `Err(code)`: the first refusal (-E2BIG when it is over `max`).

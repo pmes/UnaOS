@@ -10,7 +10,7 @@
 //   * the kernel's cost is per CALL, not per byte (each one builds the mount table and walks the path: x86 run18 in
 //     runs-cut1.txt, whose live leg timed out on demux_core's 512 B peeks), so the file is read in blocks of
 //     PATH_IO_MAX, the last BLOCKS of them kept, and every small read and every cursor is answered from those.
-//   * a transient refusal is asked again HERE, by sys.rs's ONE rule (READ_RETRIES), and then is `Gone` with its code:
+//   * a transient refusal is asked again HERE, by sys.rs's ONE rule (`while_busy`), and then is `Gone` with its code:
 //     audio_core's decoders do not promise to resume after a failed read, so `Busy` never leaves this file.
 //   * the first fault is kept (`FileAt::fault`) and said on the wire, so a sound decoder's wordless `Io` is still named.
 // A kernel without SYS_PATH_READ or SYS_STAT (ENOSYS) has the file read whole through the handle verbs, as before: the
@@ -127,6 +127,10 @@ impl FileAt {
     }
     /// One whole block of the file as it was at open, or the fault.
     fn fill(&self, base: u64, b: &mut [u8]) -> Result<(), ReadFault> {
+        match self.fault() {
+            0 => {}
+            code => return Err(self.gone(base, code)), // it failed for good: not waited for again
+        }
         match sys::stat(&self.path) {
             Ok(now) if now == self.at_open => {}
             Ok(_) => return Err(self.gone(base, CHANGED)),
