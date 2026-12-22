@@ -109,3 +109,13 @@ fn a_taper_s_rims() {
     let b = turned(&[(0.0, 0.0), (30.0, 0.0), (30.0, 5.0), (12.0, 5.0), (9.0, 17.0), (0.0, 17.0)], 0.0, 0.0);
     trip("boss", &chamfer(&b, &[ring(&b, 12.0, 5.0)], 2.0, 1.0, T).unwrap());
 }
+
+/// CUT-BAND-FLANGE (SR1655): a flange on a tube whose far end is cut on the slant.
+#[test]
+fn a_flange_on_a_mitred_leg() {
+    let sq = extrude(&poly(&[(-90.0, -90.0), (90.0, -90.0), (90.0, 90.0), (-90.0, 90.0)]), &Frame::new(Vec3::Z * 60.0, Vec3::new(0.6, 0.0, 0.8), Vec3::Y).unwrap(), Vec3::new(0.6, 0.0, 0.8), 120.0, T).unwrap();
+    let leg = difference(&turned(&[(14.0, 0.0), (17.0, 0.0), (17.0, 100.0), (14.0, 100.0)], 0.0, 0.0), &sq, T).unwrap();
+    for (bore, z) in [(14.0, 0.0), (17.0, 12.0)] {
+        trip("flange", &union(&leg, &turned(&[(bore, z), (32.0, z), (32.0, z + 8.0), (bore, z + 8.0)], 0.0, 0.0), T).unwrap());
+    }
+}

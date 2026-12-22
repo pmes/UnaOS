@@ -1,0 +1,22 @@
+brep_core/src/bool/mod.rs
+- if hi - lo <= tol.lin {
+                return Ok(());
+            }
+            if cut {
++ if hi - lo <= tol.lin && !cut {
+                return Ok(());
+            }
+            if cut {
+cargo test -p brep_core --test band_flange: exit 101
+test the_same_stretch_cut_away_or_kept ... FAILED
+test a_leg_with_a_side_hole ... FAILED
+test a_ring_on_a_mitred_leg_is_the_ring_drawn_before_the_mitre ... FAILED
+thread 'the_same_stretch_cut_away_or_kept' (10157) panicked at unaos/libs/cad/brep_core/tests/band_flange.rs:104:83:
+thread 'a_leg_with_a_side_hole' (10155) panicked at unaos/libs/cad/brep_core/tests/band_flange.rs:123:100:
+thread 'a_ring_on_a_mitred_leg_is_the_ring_drawn_before_the_mitre' (10156) panicked at unaos/libs/cad/brep_core/tests/band_flange.rs:88:50:
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+error: test failed, to rerun pass `-p brep_core --test band_flange`
+called `Result::unwrap()` on an `Err` value: Contact { what: "coincident cut cylinder faces: a cut cylinder face lies on another body's cylinder face; move one body off the other's surface by more than the tolerance, or cut before joining", a: Id(9), b: Id(13) }
+called `Result::unwrap()` on an `Err` value: Contact { what: "coincident cut cylinder faces: a cut cylinder face lies on another body's cylinder face; move one body off the other's surface by more than the tolerance, or cut before joining", a: Id(14), b: Id(14) }
+a flange on the bore's size, slant 0.393, seam 0, leg first: Contact { what: "coincident cut cylinder faces: a cut cylinder face lies on another body's cylinder face; move one body off the other's surface by more than the tolerance, or cut before joining", a: Id(13), b: Id(14) }
+restored: sha256 307fe4aca74e4360a1b764a67c26bc624a130025d089555bf163c1c61adbcb0d

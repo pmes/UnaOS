@@ -1,0 +1,10 @@
+brep_core/src/bool/regularise.rs
+- let uv = UvBox { v0: ut.v0.min(ends[0]).min(ends[1]), v1: ut.v1.max(ends[0]).max(ends[1]), ..ut };
++ let uv = ut;
+cargo test -p brep_core --test band_flange: exit 101
+test a_ring_on_a_mitred_leg_is_the_ring_drawn_before_the_mitre ... FAILED
+thread 'a_ring_on_a_mitred_leg_is_the_ring_drawn_before_the_mitre' (15804) panicked at unaos/libs/cad/brep_core/tests/band_flange.rs:103:25:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.45s
+error: test failed, to rerun pass `-p brep_core --test band_flange`
+assertion `left == right` failed: a flange on the bore's size, slant 0.393, seam 0, leg first: each wall's box
+restored: sha256 c61e463c464a63af4b30f99ea0c77ae9e1553d77e5deb58043d040176b90e030

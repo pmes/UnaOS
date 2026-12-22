@@ -648,9 +648,6 @@ fn edge_cross(c1: &Curve, c2: &Curve, tol: Tol) -> Result<Vec<(Vec3, bool)>, Ref
 /// are the same set in a common frame (full / full with the seams on one generator, or equal partial ranges).
 fn cosurface(fa: &Face, fb: &Face, cut: bool, tol: Tol) -> Result<(), Refusal> {
     let refuse = |what| Err(contact(what, 0, fa.id, fb.id));
-    if cut {
-        return refuse(COSURFACE_CUT);
-    }
     match (fa.surface, fb.surface) {
         (Surface::Plane { .. }, Surface::Plane { .. }) => Ok(()),
         (Surface::Cylinder { f: f1, r }, Surface::Cylinder { f: f2, .. }) => {
@@ -661,6 +658,9 @@ fn cosurface(fa: &Face, fb: &Face, cut: bool, tol: Tol) -> Result<(), Refusal> {
             let hi = u1.v1.min(zb0.max(zb1));
             if hi - lo <= tol.lin {
                 return Ok(());
+            }
+            if cut {
+                return refuse(COSURFACE_CUT);
             }
             let ang = |p: Vec3| {
                 let (x, y, _) = f1.local(p);
@@ -677,6 +677,7 @@ fn cosurface(fa: &Face, fb: &Face, cut: bool, tol: Tol) -> Result<(), Refusal> {
                 refuse("partial overlap of coincident cylinder faces")
             }
         }
+        _ if cut => refuse(COSURFACE_CUT),
         _ => refuse("coincident cone, sphere or torus faces"),
     }
 }
@@ -734,6 +735,11 @@ pub struct Regularised {
 pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularised), Refusal> {
     validate(a, tol)?;
     validate(b, tol)?;
+    // CUT-BAND-FLANGE (SR1655): a cut wall ringed where a whole band of the other body ends on it.
+    let ring_a = seam::ringed(a, b, tol);
+    let ring_b = seam::ringed(b, a, tol);
+    let rings = [ring_a.as_ref().map_or(&[][..], |x| &x.1), ring_b.as_ref().map_or(&[][..], |x| &x.1)];
+    let (a, b) = (ring_a.as_ref().map_or(a, |x| &x.0), ring_b.as_ref().map_or(b, |x| &x.0));
     // SEAM-TURN (SR1652): two overlapping bands of one cylinder start on one generator, where either's seam is free to move.
     let turned_b = seam::turned(b, a, tol);
     let b = turned_b.as_ref().unwrap_or(b);
@@ -1170,7 +1176,8 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             }
         }
     }
-    let stats = regularise(&mut kept, &mut we, &mut own, &wv, tol)?;
+    let rung: Vec<u32> = (0..2).flat_map(|k| bound_of(rings[k], &pieces[k])).collect();
+    let stats = regularise(&mut kept, &mut we, &mut own, &wv, &rung, tol)?;
 
     // 7. Sew and emit.
     let mut out = Brep::new();
