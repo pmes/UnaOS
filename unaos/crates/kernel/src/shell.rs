@@ -6829,6 +6829,7 @@ fn bg_jobs_claim(jobs: &mut [Option<BgJob>; 12]) -> Option<usize> {
 /// * **raw-scratch leg** (no FAT volume — the honest fallback, and it SAYS so): bounded
 ///   read/write/verify rounds on the last-but-one LBA via `read_block_usb`/`write_block_usb`,
 ///   original sector restored at the end (the `mission_write_selftest` RMW-restore discipline).
+///   Only when that sector is blank; otherwise the leg says so and writes nothing.
 ///   This still contends for the claim under the fleet, but the masked-RMW leg is NOT exercised —
 ///   the begin line names that, so a green run cannot be over-read.
 ///
@@ -6928,6 +6929,12 @@ fn storm_fat_writer(_: usize) {
             let mut orig = [0u8; 512];
             if crate::drivers::block::read_block_usb(scratch, &mut orig).is_err() {
                 serial_println!(":: STORM: fatw done leg=none — scratch LBA {} unreadable; nothing exercised ::", scratch);
+                return;
+            }
+            // FIXTURESAFE (SR10275): a stick whose FAT does not mount can hold another file system, or a damaged FAT, and this
+            // sector one of its files. A cut before the restore would lose it, so only a blank sector is written.
+            if orig.iter().any(|b| *b != 0) {
+                serial_println!(":: STORM: fatw done leg=none — sector {} of the stick is not blank and may be part of a file; nothing was written ::", scratch);
                 return;
             }
             let mut verify = [0u8; 512];
