@@ -125,7 +125,8 @@ fn a_tube_answers_the_logarithm_and_its_stress_settles_as_the_mesh_gets_finer() 
         let w = 0.25 * 2.0 * std::f64::consts::PI * len * per;
         let outside = m.nodes.iter().zip(&f.at).filter(|x| (r(*x.0) - b).abs() < 1e-9).map(|x| (x.1 - 20.0 - per / hb).abs()).fold(0.0, f64::max);
         // What the stress leaves out shrinks with the square of the element, and it is what the sentence says.
-        println!("  {}", t.stress_line());
+        println!("  {}", t.stress_line(None));
+        assert!(t.stress_line(Some([0.0, 0.0, 0.0, 9.0])).contains(" K off (up to 9.000 K on the coarser mesh"));
         assert!(t.straight < lost, "{} after {lost}", t.straight);
         lost = t.straight;
         println!("  film: watts {:.7} for {w:.7}, its face within {outside:.1e} K of {:.4}", f.into[0], 20.0 + per / hb);
@@ -144,13 +145,21 @@ fn the_temperatures_are_said_in_words() {
     let names = ["h1".to_string(), "h2".to_string()];
     let t = of(10.0);
     let said = t.lines(&names, &[(mat.id.to_string(), &mat)]);
-    println!("{said:#?}\n{}\n{}", t.stress_line(), t.check_line([80.0, 68.0, 3.0]));
+    println!("{said:#?}\n{}\n{}", t.stress_line(None), t.check_line([80.0, 68.0, 3.0, 0.0]));
     assert!(said[0].starts_with("hottest 80.00 K at (") && said[0].contains(", 0.000) mm, coldest 68.94 K at (") && said[0].ends_with("the temperature the part was made at"));
     assert!(said[1].starts_with("heat h1 puts 2.947 W into the part; heat h2 takes 2.947 W out of it; what goes in is what comes out, to 1e-12 W"));
     assert!(said[2].starts_with("steel-s235 conducts 53.3 W/(m K) (recalled, EN 1993-1-2"), "{}", said[2]);
     assert!(said[3].contains("not how long that takes"));
-    assert!(t.stress_line().ends_with("here nothing is lost by that"));
-    assert!(t.check_line([80.0, 68.0, 3.0]).ends_with("apart from this by 0 K, 0.94 K and 0.053 W (1.80 %)"));
+    assert!(t.stress_line(None).ends_with("here nothing is lost by that"));
+    assert!(t.check_line([80.0, 68.0, 3.0, 0.0]).ends_with("apart from this by 0 K, 0.94 K and 0.053 W (1.80 %)"));
+    assert!(t.check_line(t.values()).ends_with("apart from this by 0 K, 0 K and 0 W"));
+    // Many: the five that carry most, and the rest together.
+    let mut many = t.clone();
+    many.into = vec![0.5, -4.0, 3.0, -0.25, 6.0, -5.0, -0.25];
+    let ids: Vec<String> = (1..8).map(|i| format!("q{i}")).collect();
+    let l = &many.lines(&ids, &[])[1];
+    println!("{l}");
+    assert!(l.starts_with("heat q5 puts 6.000 W into the part; heat q6 takes 5.000 W out of it; heat q2 ") && l.contains("; the other 2 heats put 0 W in and take 0.5000 W out; what goes in"));
     assert!(of(80.0).lines(&names, &[])[1].starts_with("heat h1 passes nothing; heat h2 passes nothing"));
 }
 

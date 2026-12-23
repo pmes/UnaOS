@@ -10,7 +10,7 @@
 //! THE CHECK of the peaks on a coarser mesh is one solve of the whole, read body by body.
 
 use super::*;
-use fea_core::bonded::{BodyResult, BondedBody, BondedResult, BondedStudy, run_watched};
+use fea_core::bonded::{BodyResult, BondedBody, BondedResult, BondedStudy};
 use fea_core::contact::{ContactResult, Lame, lame};
 use volmesh_core::bonded::{arena_id, body_of_id};
 use volmesh_core::{BondRefusal, BondedMesh, GeneralMesh, bonded_forecast, mesh_bonded_watched};
@@ -49,6 +49,8 @@ pub struct SolvedContact {
 pub struct CheckedBodies {
     pub peaks: Vec<PeakTrust>,
     pub contacts: Vec<Option<[f64; 2]>>,
+    /// FEA-CONDUCTION (SR1736): `Temperatures::values` on the coarser mesh, of a study with heat.
+    pub heat: Option<[f64; 4]>,
 }
 
 /// The body whose peak and safety the whole's result carries: the lowest factor of safety, else the highest stress.
@@ -169,7 +171,11 @@ fn solve_fault(s: &StudyOut, error: FeaError) -> StudyFault {
         return StudyFault::Fea { id, line, error, said };
     }
     if let FeaError::GluedFace { item, index, to, .. } = &error {
-        let list = if *item == "load" { s.loads.get(*index).map(|x| &x.0) } else { s.supports.get(*index).map(|x| &x.0) };
+        let list = match *item {
+            "load" => s.loads.get(*index).map(|x| &x.0),
+            "heat" => s.heats.get(*index).map(|x| &x.0),
+            _ => s.supports.get(*index).map(|x| &x.0),
+        };
         if let Some(i) = list {
             let said = alloc::format!(
                 "GluedFace: {item} {} (line {}) is on the face {}, which {} {}: it is inside the assembly, so nothing outside can hold or push it",
@@ -191,8 +197,8 @@ type Tell<'t> = &'t mut dyn FnMut(StudyStage, Option<f64>, String) -> bool;
 
 /// One mesh and one solve of `s` at `h` / `quarter` (`mesh_and_run`'s rules and refusals).
 #[allow(clippy::too_many_arguments)]
-fn once(s: &StudyOut, h: f64, quarter: Option<u32>, ecap: (u64, Whose), bcap: (u64, Whose), dofs: Option<u64>, tol: Tol, tell: Tell) -> Result<(BondedMesh, BondedResult), Level2> {
-    once_with(s, h, quarter, ecap, bcap, dofs, tol, tell, &mut |x, w| run_watched(x, w))
+fn once(s: &StudyOut, h: f64, quarter: Option<u32>, ecap: (u64, Whose), bcap: (u64, Whose), dofs: Option<u64>, tol: Tol, tell: Tell) -> Result<(BondedMesh, (BondedResult, Option<HeatAnswer>)), Level2> {
+    once_with(s, h, quarter, ecap, bcap, dofs, tol, tell, &mut |x, w| super::heat::run_several(s, x, w))
 }
 
 /// FEA-BONDED-KINDS (SR1706): one mesh and one frequency or buckling run of `s`, drawn as [`assemble`] draws a stress: the bodies side
@@ -201,12 +207,16 @@ pub(super) fn kind(s: &StudyOut, ecap: (u64, Whose), bcap: (u64, Whose), dofs: O
     let (m, mut answer) = once_with(s, s.h, s.quarter, ecap, bcap, dofs, tol, tell, &mut |x, w| match s.kind {
         fea_core::Kind::Modal { modes } => fea_core::bonded::run_modal_watched(x, modes, w).map(KindAnswer::Modal),
         fea_core::Kind::Buckling { modes } => fea_core::bonded::run_buckling_watched(x, modes, w).map(KindAnswer::Buckling),
-        fea_core::Kind::Static => Err(FeaError::Modes { asked: 0, max: fea_core::MODES_MAX }),
+        fea_core::Kind::Static => match super::heat::of_several(s, x, w)? {
+            Some(h) => Ok(KindAnswer::Heat(h)),
+            None => Err(FeaError::Modes { asked: 0, max: fea_core::MODES_MAX }),
+        },
     })?;
     let on = |shape: &mut Vec<brep_core::geom_core::Vec3>| *shape = m.bodies.iter().flat_map(|b| b.nodes.iter().map(|&n| shape[n as usize])).collect();
     match &mut answer {
         KindAnswer::Modal(a) => a.modes.iter_mut().for_each(|x| on(&mut x.shape)),
         KindAnswer::Buckling(a) => a.modes.iter_mut().for_each(|x| on(&mut x.shape)),
+        KindAnswer::Heat(_) => {}
     }
     let mesh = side_by_side(s, &m.bodies.iter().map(|b| (&b.mesh, b.glued.iter().map(|g| g.0).collect())).collect::<Vec<_>>());
     Ok((BodyMesh::General(GeneralMesh { mesh, stats: m.stats, log: m.log }), answer))
@@ -280,7 +290,7 @@ pub(super) fn solve(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut dyn FnMu
         going = watch(&Progress { stage, fraction: reached, words });
         going
     };
-    let (m, r) = match once(s, s.h, s.quarter, cap(limits.elements, s.elements), cap(limits.bytes as u64, s.budget), None, tol, &mut tell) {
+    let (m, (r, mut heat)) = match once(s, s.h, s.quarter, cap(limits.elements, s.elements), cap(limits.bytes as u64, s.budget), None, tol, &mut tell) {
         Ok(x) => x,
         Err(Level2::Fault(f)) => return Err(f),
         Err(Level2::Stopped(stage)) => return Err(StudyFault::Stopped { study: s.id.clone(), line: s.line, stage }),
@@ -294,12 +304,15 @@ pub(super) fn solve(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut dyn FnMu
     } else {
         check(s, &m, &r, limits, tol, Some(limits.check_dofs), false, watch)
     };
-    Ok(assemble(s, m, r, tol, trusts))
+    if let Some(h) = &mut heat {
+        h.coarse = trusts.heat;
+    }
+    Ok(assemble(s, m, r, tol, trusts, heat))
 }
 
 fn unchecked(s: &StudyOut, m: &BondedMesh, r: &BondedResult, tol: Tol, why: Unchecked) -> CheckedBodies {
     let peaks = (0..m.bodies.len()).map(|b| trust(s, m, r, b, tol, Companion::Unchecked(why.clone()))).collect();
-    CheckedBodies { peaks, contacts: alloc::vec![None; s.contacts.len()] }
+    CheckedBodies { peaks, contacts: alloc::vec![None; s.contacts.len()], heat: None }
 }
 
 /// The check of every body's peak on one coarser solve (and with `third` a coarser one still): `check`'s rules.
@@ -311,18 +324,18 @@ fn check(s: &StudyOut, m: &BondedMesh, r: &BondedResult, limits: Limits, tol: To
     let (ecap, ewhose) = cap(limits.elements, s.elements);
     let (bcap, bwhose) = cap(limits.bytes as u64, s.budget);
     let held = (2 * m.bodies.iter().map(|b| b.mesh.heap_bytes()).sum::<usize>()).saturating_add(r.cost.bytes) as u64;
-    let mut level = |k: u32, dofs: Option<u64>| -> Result<(StudyOut, BondedMesh, BondedResult), Unchecked> {
+    let mut level = |k: u32, dofs: Option<u64>| -> Result<(StudyOut, BondedMesh, BondedResult, Option<[f64; 4]>), Unchecked> {
         let c = coarser(s, k)?;
         let e = dofs.map(|d| (d / 3).max(1)).filter(|&a| a < ecap);
         match once(&c, c.h, c.quarter, (e.unwrap_or(ecap), ewhose), (bcap.saturating_sub(held), bwhose), dofs, tol, &mut tell) {
-            Ok((m, r)) => Ok((c, m, r)),
+            Ok((m, (r, h))) => Ok((c, m, r, h.map(|h| h.temperatures.values()))),
             Err(Level2::Stopped(_)) => Err(Unchecked::Stopped),
             Err(Level2::Dofs(d)) => Err(Unchecked::Larger { dofs: Some(d), limit: dofs.unwrap_or(0) }),
             Err(Level2::Fault(StudyFault::TooLarge { what: "elements", .. })) if e.is_some() => Err(Unchecked::Larger { dofs: None, limit: dofs.unwrap_or(0) }),
             Err(Level2::Fault(f)) => Err(Unchecked::Refused { said: f.to_string() }),
         }
     };
-    let (c, cm, cr) = match level(2, auto) {
+    let (c, cm, cr, heat) = match level(2, auto) {
         Ok(x) => x,
         Err(u) => return unchecked(s, m, r, tol, u),
     };
@@ -332,7 +345,7 @@ fn check(s: &StudyOut, m: &BondedMesh, r: &BondedResult, limits: Limits, tol: To
         Err(u) => return unchecked(s, m, r, tol, u),
     };
     let cx = study(&c, &cm, 0, tol);
-    let tx = t.as_ref().map(|(o, tm, tr)| (study(o, tm, 0, tol), tr));
+    let tx = t.as_ref().map(|(o, tm, tr, _)| (study(o, tm, 0, tol), tr));
     let contacts = cr.contacts.iter().map(|c| c.highest().map(|h| [c.mean(), h.0])).collect();
     let peaks = (0..m.bodies.len())
         .map(|b| {
@@ -343,7 +356,7 @@ fn check(s: &StudyOut, m: &BondedMesh, r: &BondedResult, limits: Limits, tol: To
             trust(s, m, r, b, tol, Companion::Coarse { coarse, third })
         })
         .collect();
-    CheckedBodies { peaks, contacts }
+    CheckedBodies { peaks, contacts, heat }
 }
 
 /// [`check_peak`] of a solved study over several bodies.
@@ -393,7 +406,7 @@ fn side_by_side(s: &StudyOut, parts: &[(&VolMesh, Vec<volmesh_core::Id>)]) -> Vo
 }
 
 /// The bodies' answers as one [`Solved`] (module doc).
-fn assemble(s: &StudyOut, m: BondedMesh, r: BondedResult, tol: Tol, checked: CheckedBodies) -> Solved {
+fn assemble(s: &StudyOut, m: BondedMesh, r: BondedResult, tol: Tol, checked: CheckedBodies, heat: Option<HeatAnswer>) -> Solved {
     let BondedMesh { bodies: parts, stats, log, .. } = m;
     let names = core::iter::once((&s.of, &s.lib)).chain(s.others.iter().map(|p| (&p.of, &p.lib)));
     let glued: Vec<Vec<volmesh_core::Id>> = parts.iter().map(|p| p.glued.iter().map(|g| g.0).collect()).collect();
@@ -470,5 +483,5 @@ fn assemble(s: &StudyOut, m: BondedMesh, r: BondedResult, tol: Tol, checked: Che
     out.estimate.eta = libm::sqrt(bodies.iter().map(|b| b.answer.result.estimate.eta * b.answer.result.estimate.eta).sum::<f64>());
     out.unbounded = !out.coarse.is_empty();
     let peak = bodies[at].peak.clone();
-    Solved { mesh: BodyMesh::General(GeneralMesh { mesh, stats, log }), result: out, peak, reactions: Ok(r.reactions), bodies, away: None, contacts, glued: still }
+    Solved { mesh: BodyMesh::General(GeneralMesh { mesh, stats, log }), result: out, peak, reactions: Ok(r.reactions), bodies, away: None, contacts, glued: still, heat }
 }

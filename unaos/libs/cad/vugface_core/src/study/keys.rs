@@ -42,7 +42,7 @@ pub(super) fn choose_key<X: Face>(view: &mut View<X>, what: Choice, at: usize, k
     let n = match what {
         Choice::Material => material_core::Library::builtin().len(),
         Choice::Support => SUPPORT_KINDS.len(),
-        Choice::Load => LOAD_KINDS.len(),
+        Choice::Load => LOAD_KINDS.len() + HEAT_KINDS.len(),
     };
     match fk {
         Some(FieldKey::Up) => view.study.mode = Mode::Choose { what, at: (at + n - 1) % n },
@@ -255,6 +255,7 @@ pub(super) fn enter_row<X: Face>(view: &mut View<X>, kind: RowKind) -> bool {
             let (what, face) = match doc.stmts[i].plain() {
                 Stmt::Support { kind, face, .. } => (What::Support(kind.clone()), face.clone()),
                 Stmt::Load { kind, face, .. } => (What::Load(kind.clone()), face.clone()),
+                Stmt::Heat { kind, face, .. } => (What::Heat(kind.clone()), Some(face.clone())),
                 _ => return false,
             };
             let on = doc.stmts[i].more().first().cloned();
@@ -308,6 +309,10 @@ pub(super) fn stop<X: Face>(view: &mut View<X>) {
 /// FEA-REACTIONS (SR1517): the reactions in place of the stress sentences, on a current stress result only; a frequency
 /// or buckling result has no reactions and prints none.
 pub(super) fn toggle_forces<X: Face>(view: &mut View<X>) -> bool {
+    if heat::alone(view) {
+        view.study.status = Some(("only temperatures were asked for: nothing holds the part, so nothing pushes on it".into(), false));
+        return true;
+    }
     if kind_current(view) {
         view.study.status = Some(("a frequency or buckling study carries no reactions: they belong to a stress study".into(), false));
         return true;
@@ -322,6 +327,10 @@ pub(super) fn toggle_forces<X: Face>(view: &mut View<X>) -> bool {
 }
 
 pub(super) fn toggle_deformed<X: Face>(view: &mut View<X>) -> bool {
+    if heat::alone(view) {
+        view.study.status = Some(("no shape to draw: only temperatures were asked for; a support that holds the part gives its shape and stress".into(), false));
+        return true;
+    }
     if kind_current(view) && !view.study.kind.as_ref().is_some_and(|k| k.solved.answer.draws()) {
         view.study.status = Some(("no shape to draw: this result is said in words only".into(), false));
         return true;

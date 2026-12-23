@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! FEA-CONDUCTION (SR1736) on the screen: a heat made by hand from the loads' chooser, its row, the temperatures in colour when
+//! nothing holds the part, and beside the stress when something does; every figure with its unit.
+
+mod study_common;
+
+use study_common::*;
+use vugface_core::raster;
+use vugface_core::study::{self, What};
+
+const END: &str = "[extrude cap_end 0 0]";
+
+fn drawn(lines: &[String]) {
+    for ch in lines.iter().flat_map(|l| l.to_uppercase().chars().collect::<Vec<_>>()) {
+        assert!(raster::has_glyph(ch), "no glyph for {ch:?}");
+    }
+}
+
+#[test]
+fn a_heat_is_made_with_the_hands_and_answers_temperatures() {
+    let mut f = open(&kind_bar(20.0, 5.0, "", "heat heat1 study=t1 face=[extrude cap_start 0 0] held=80\n"));
+    f.key("x");
+    assert!(f.rows().iter().any(|r| r.starts_with("heat heat1: kept at 80 K on [extrude cap_start 0 0] (plane, 100.0 mm²)")), "{:?}", f.rows());
+    f.row_to("+ load");
+    f.key("Return");
+    assert!(f.status().iter().any(|s| s.trim() == "heat: a face that loses heat to air"), "{:?}", f.status());
+    f.key("Up");
+    f.key("Return");
+    assert!(matches!(&f.v.study.mode, study::Mode::Draft(d) if matches!(d.what, What::Heat(_))));
+    assert!(f.status()[0].starts_with("click a face for the heat: a face that loses heat to air"), "{:?}", f.status());
+    f.click_face(END);
+    assert!(f.status()[0].contains("W/(m² K)"), "{:?}", f.status());
+    f.typed("0");
+    f.key("Return");
+    assert!(f.status().iter().any(|s| s.contains("above 0 W/(m² K)")), "{:?}", f.status());
+    f.typed("500");
+    f.key("Return");
+    assert!(f.status()[0].starts_with("the air's temperature"), "{:?}", f.status());
+    f.typed("10");
+    f.key("Return");
+    assert!(f.text().contains("heat heat2 study=t1 face=[extrude cap_end 0 0] film=500 air=10\n"), "{}", f.text());
+    drawn(&f.rows());
+
+    f.key("r");
+    f.run_here();
+    assert!(study::kind_current(&f.v), "{:?}", f.v.study.status);
+    let k = f.v.study.kind.as_ref().unwrap();
+    let said = study::kind_lines(&f.v, k);
+    println!("{said:#?}");
+    drawn(&said);
+    assert!(said[0].starts_with("hottest 80.00 K at (") && said[1].starts_with("heat heat1 puts 2.947 W into the part; heat heat2 takes 2.947 W out of it"));
+    assert!(said.iter().any(|l| l.starts_with("on the coarser mesh the hottest place is 80.00 K")));
+    // The colours run from the coldest to the hottest, the legend in kelvin.
+    let m = k.solved.mesh.mesh();
+    let at = |z: f64| k.colours[m.nodes.iter().position(|x| x.z == z).unwrap()];
+    assert!(at(0.0) == study::ramp(1.0) && at(20.0) == study::ramp(0.0));
+    let l: Vec<String> = study::layout(&f.v).runs.iter().map(|r| r.text.clone()).collect();
+    assert!(l.iter().any(|t| t == "80.00 K") && l.iter().any(|t| t == "68.94 K") && l.iter().any(|t| t.starts_with("TEMPERATURE (K")), "{l:?}");
+    // No shape and no forces, in words; the modes' keys pass over it.
+    for (key, why) in [("v", "no shape to draw"), ("n", "nothing holds the part")] {
+        f.key(key);
+        assert!(f.status().iter().any(|s| s.contains(why)), "{key}: {:?}", f.status());
+    }
+    f.key("]");
+    assert!(f.v.study.kind.as_ref().unwrap().colours.iter().any(|c| *c == study::ramp(1.0)), "the colours stand");
+    let (x, y) = f.v.project_f64([5.0, 0.0, 10.0]).unwrap();
+    f.hover(x, y);
+    if let Some(r) = &f.v.study.hover {
+        println!("{}", r.words);
+        assert!(r.words.ends_with(" K"), "{}", r.words);
+    }
+    f.frame();
+
+    // Edited in place, and taken out.
+    f.row_to("heat heat2");
+    f.key("Return");
+    f.key("Return");
+    assert!(f.status()[0].contains(": 500_"), "{:?}", f.status());
+    f.typed("250");
+    f.key("Return");
+    f.key("Return");
+    assert!(f.text().contains("film=250 air=10\n"), "{}", f.text());
+    f.row_to("heat heat2");
+    f.key("Delete");
+    assert!(!f.text().contains("heat2"));
+}
+
+#[test]
+fn a_held_part_says_its_stress_and_its_temperatures() {
+    let rollers: String = ["[extrude cap_start 0 0]", END, "[swept extrude s1l1]", "[swept extrude s1l4]"].iter().enumerate().map(|(i, f)| format!("support r{i} study=t1 kind=roller face={f}\n")).collect();
+    let mut f = open(&kind_bar(20.0, 5.0, "", &format!("{rollers}heat h1 study=t1 face=[extrude cap_start 0 0] held=80\nheat h2 study=t1 face={END} held=0\n")));
+    f.key("x");
+    f.key("r");
+    f.run_here();
+    assert!(study::is_current(&f.v), "{:?}", f.v.study.status);
+    let said = study::result_lines(&f.v, f.v.study.shown.as_ref().unwrap());
+    println!("{said:#?}");
+    drawn(&said);
+    for want in ["the peak changed by ", "hottest 80.00 K at (", "heat h1 puts 21.32 W into the part", "the stress is of the temperature at each element's corners", "on the coarser mesh", "strength at room temperature"] {
+        assert!(said.iter().any(|l| l.contains(want)), "{want}");
+    }
+    let (x, y) = f.v.project_f64([5.0, 0.0, 10.0]).unwrap();
+    f.hover(x, y);
+    if let Some(r) = &f.v.study.hover {
+        println!("{}", r.words);
+        assert!(r.words.contains(" MPa, ") && r.words.contains(" K, displacement"), "{}", r.words);
+    }
+    // A check asked for keeps the coarser mesh's figures.
+    f.key("k");
+    f.run_here();
+    assert!(f.v.study.shown.as_ref().unwrap().solved.heat.as_ref().unwrap().coarse.is_some());
+    // A swing beside heat is refused in words, and nothing changes.
+    let before = f.text();
+    f.key("c");
+    assert!(f.status().iter().any(|s| s.contains("the heat is steady")), "{:?}", f.status());
+    assert_eq!(f.text(), before);
+}

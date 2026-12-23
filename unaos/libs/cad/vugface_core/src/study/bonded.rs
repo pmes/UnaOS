@@ -160,7 +160,7 @@ pub(super) fn join<X: Face>(view: &mut View<X>) -> bool {
     let Some(c) = cache(view) else { return false };
     let Some(s) = c.studies.iter().find(|s| s.id == id).cloned() else {
         // A statement of the study that does not read: said as it is.
-        let mine = |f: &str| f == id || doc.stmts.iter().any(|s| s.id() == Some(f) && matches!(s.plain(), Stmt::Contact { study, .. } | Stmt::Support { study, .. } | Stmt::Load { study, .. } if *study == id));
+        let mine = |f: &str| f == id || doc.stmts.iter().any(|s| s.id() == Some(f) && matches!(s.plain(), Stmt::Contact { study, .. } | Stmt::Support { study, .. } | Stmt::Load { study, .. } | Stmt::Heat { study, .. } if *study == id));
         let why = c.failures.iter().find(|(f, _)| mine(f)).map_or_else(|| format!("study {id} did not replay"), |(_, w)| w.clone());
         return no(view, format!("not changed: {why}"));
     };
@@ -324,6 +324,9 @@ pub(super) fn zone_words<X: Face>(view: &View<X>, s: &Solved, n: usize) -> Strin
 
 /// A finished check: each body's trust put on it, the whole's from the body it shows.
 pub(super) fn checked(s: &mut Solved, ts: doc_core::CheckedBodies) {
+    if let Some(h) = &mut s.heat {
+        h.coarse = ts.heat.or(h.coarse);
+    }
     for (c, x) in s.contacts.iter_mut().zip(ts.contacts) {
         c.coarse = x;
     }
@@ -394,6 +397,7 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
         out.extend(coarse_lines(view, &b.mesh, &q.coarse).into_iter().map(own));
     }
     out.extend(temperature(view, s));
+    out.extend(s.solved.heat.iter().flat_map(|h| h.stress_lines())); // FEA-CONDUCTION (SR1736)
     // THREAD-CALLOUT (SR1671): said here as it is of one body.
     out.extend(cache(view).and_then(|c| c.studies.iter().find(|x| x.id == s.id)).and_then(|x| doc_core::thread::study_words(&x.threads)));
     let moves = |b: &SolvedBody| b.answer.result.outside_linear.as_ref().filter(|o| matches!(o.tripped, fea_core::Tripped::Displacement | fea_core::Tripped::Both)).map(|o| o.displacement);

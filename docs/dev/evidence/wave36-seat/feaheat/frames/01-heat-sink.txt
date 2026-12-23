@@ -1,0 +1,87 @@
+01-heat-sink: 1280x800
+keys: x, r on parts/heat-sink.vug (25 W into the foot of an aluminium heat sink, its fins in air)
+
+TEMPERATURE (K FROM
+THE ONE THE PART WAS
+MADE AT)
+69.63 K
+68.95 K
+68.26 K
+67.58 K
+66.89 K
+66.21 K
+CIVIDIS: DARK BLUE
+COLD, YELLOW HOT
+HOTTEST 69.63 K AT (30.000, 0.000, 35.714) MM, COLDEST 66.21 K AT (0.000, 30.000, 0.000) MM, EACH
+COUNTED FROM THE TEMPERATURE THE PART WAS MADE AT
+HEAT CHIP PUTS 25.00 W INTO THE PART; HEAT AIR1 TAKES 2.019 W OUT OF IT; HEAT AIR23 TAKES 2.019 W OUT
+OF IT; HEAT AIR11 TAKES 1.691 W OUT OF IT; HEAT AIR9 TAKES 1.691 W OUT OF IT; THE OTHER 19 HEATS PUT 0
+W IN AND TAKE 17.58 W OUT; WHAT GOES IN IS WHAT COMES OUT, TO 1E-11 W
+AL-6061-T6 CONDUCTS 167 W/(M K) (RECALLED, ASM HANDBOOK VOL. 2 (TYPICAL PROPERTIES, 6061-T6)): TAKEN
+THE SAME HOWEVER HOT IT IS
+THIS IS WHERE THE HEAT SETTLES, NOT HOW LONG THAT TAKES; WHAT A HOT FACE LOSES BY GLOWING IS NOT IN IT
+ON THE COARSER MESH THE HOTTEST PLACE IS 69.61 K, THE COLDEST 66.21 K AND 25.00 W GO THROUGH: APART
+FROM THIS BY 0.023 K, 0.0011 K AND 0 W
+25462 TEMPERATURES, SOLVED IN 0.7793 S; A SUPPORT THAT HOLDS THE PART GIVES ITS STRESS TOO
+[panel] STUDY T1 OF SINK: ELEMENT SIZE H 3 MM, CURVES AT THE
+[panel] MESHER'S OWN COUNT
+[panel] MATERIAL M1: AL-6061-T6 (E 68.9 GPA, POISSON 0.33,
+[panel] YIELD 276 MPA, ULTIMATE 310 MPA, RECALLED)
+[panel] HEAT CHIP: 25 W PUT IN, EVENLY ON [SWEPT EXTRUDE L0]
+[panel] (PLANE, 2400 MM²)
+[panel] HEAT AIR1: LOSES 25 W/(M² K) TO AIR AT 0 K ON [SWEPT
+[panel] EXTRUDE L1] (PLANE, 1200 MM²)
+[panel] HEAT AIR2: LOSES 25 W/(M² K) TO AIR AT 0 K ON [SWEPT
+[panel] EXTRUDE L2] (PLANE, 120.0 MM²)
+[panel] HEAT AIR3: LOSES 25 W/(M² K) TO AIR AT 0 K ON [SWEPT
+[panel] EXTRUDE L3] (PLANE, 1000 MM²)
+[panel] HEAT AIR4: LOSES 25 W/(M² K) TO AIR AT 0 K ON [SWEPT
+[panel] EXTRUDE L4] (PLANE, 336.0 MM²)
+[panel] HEAT AIR5: LOSES 25 W/(M² K) TO AIR AT 0 K ON [SWEPT
+[panel] EXTRUDE L5] (PLANE, 1000 MM²)
+[panel] HEAT AIR6: LOSES 25 W/(M² K) TO AIR AT 0 K ON [SWEPT
+[panel] EXTRUDE L6] (PLANE, 120.0 MM²)
+[panel] HEAT AIR7: LOSES 25 W/(M² K) TO AIR AT 0 K ON [SWEPT
+[panel] EXTRUDE L7] (PLANE, 1000 MM²)
+[panel] HEAT AIR8: LOSES 25 W/(M² K) TO AIR AT 0 K ON [SWEPT
+[panel] EXTRUDE L8] (PLANE, 336.0 MM²)
+[panel] HEAT AIR9: LOSES 25 W/(M² K) TO AIR AT 0 K ON [SWEPT
+[panel] EXTRUDE L9] (PLANE, 1000 MM²)
+[panel] HEAT AIR10: LOSES 25 W/(M² K) TO AIR AT 0 K ON
+[panel] [SWEPT EXTRUDE L10] (PLANE, 120.0 MM²)
+[panel] HEAT AIR11: LOSES 25 W/(M² K) TO AIR AT 0 K ON
+[panel] [SWEPT EXTRUDE L11] (PLANE, 1000 MM²)
+[panel] HEAT AIR12: LOSES 25 W/(M² K) TO AIR AT 0 K ON
+[panel] [SWEPT EXTRUDE L12] (PLANE, 336.0 MM²)
+[panel] HEAT AIR13: LOSES 25 W/(M² K) TO AIR AT 0 K ON
+[panel] [SWEPT EXTRUDE L13] (PLANE, 1000 MM²)
+[panel] HEAT AIR14: LOSES 25 W/(M² K) TO AIR AT 0 K ON
+[panel] [SWEPT EXTRUDE L14] (PLANE, 120.0 MM²)
+[panel] HEAT AIR15: LOSES 25 W/(M² K) TO AIR AT 0 K ON
+[panel] [SWEPT EXTRUDE L15] (PLANE, 1000 MM²)
+[panel] HEAT AIR16: LOSES 25 W/(M² K) TO AIR AT 0 K ON
+[panel] [SWEPT EXTRUDE L16] (PLANE, 336.0 MM²)
+[panel] HEAT AIR17: LOSES 25 W/(M² K) TO AIR AT 0 K ON
+[panel] [SWEPT EXTRUDE L17] (PLANE, 1000 MM²)
+[panel] HEAT AIR18: LOSES 25 W/(M² K) TO AIR AT 0 K ON
+[panel] [SWEPT EXTRUDE L18] (PLANE, 120.0 MM²)
+[panel] HEAT AIR19: LOSES 25 W/(M² K) TO AIR AT 0 K ON
+[panel] [SWEPT EXTRUDE L19] (PLANE, 1000 MM²)
+[panel] HEAT AIR20: LOSES 25 W/(M² K) TO AIR AT 0 K ON
+[panel] [SWEPT EXTRUDE L20] (PLANE, 336.0 MM²)
+[panel] HEAT AIR21: LOSES 25 W/(M² K) TO AIR AT 0 K ON
+[panel] [SWEPT EXTRUDE L21] (PLANE, 1000 MM²)
+[panel] HEAT AIR22: LOSES 25 W/(M² K) TO AIR AT 0 K ON
+[panel] [SWEPT EXTRUDE L22] (PLANE, 120.0 MM²)
+[panel] HEAT AIR23: LOSES 25 W/(M² K) TO AIR AT 0 K ON
+[panel] [SWEPT EXTRUDE L23] (PLANE, 1200 MM²)
+[panel] + SUPPORT
+[panel] + LOAD
+
+every line of the result:
+hottest 69.63 K at (30.000, 0.000, 35.714) mm, coldest 66.21 K at (0.000, 30.000, 0.000) mm, each counted from the temperature the part was made at
+heat chip puts 25.00 W into the part; heat air1 takes 2.019 W out of it; heat air23 takes 2.019 W out of it; heat air11 takes 1.691 W out of it; heat air9 takes 1.691 W out of it; the other 19 heats put 0 W in and take 17.58 W out; what goes in is what comes out, to 1e-11 W
+al-6061-t6 conducts 167 W/(m K) (recalled, ASM Handbook Vol. 2 (typical properties, 6061-T6)): taken the same however hot it is
+this is where the heat settles, not how long that takes; what a hot face loses by glowing is not in it
+on the coarser mesh the hottest place is 69.61 K, the coldest 66.21 K and 25.00 W go through: apart from this by 0.023 K, 0.0011 K and 0 W
+25462 temperatures, solved in 0.7793 s; a support that holds the part gives its stress too

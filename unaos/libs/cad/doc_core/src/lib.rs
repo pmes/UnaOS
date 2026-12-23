@@ -159,6 +159,7 @@ pub use study::{Limits, Solved, StudyFault, Whose, solve_study}; // VUGSTUDYSOLV
 pub use study::{Progress, STUDY_GENERAL_GRADE, StudyStage, solve_study_watched}; // FEAROUNDHOLE (SR1409)
 pub use study::{FORECAST_BYTES_PER_ELEMENT, FORECAST_SECONDS_PER_ELEMENT, FORECAST_SPREAD, forecast_study, forecast_words}; // VOLMESH-FORECAST (SR1542)
 pub use study::meshed_words; // VOLMESH-LIP (SR1565)
+pub use study::{HeatAnswer, PeakCheck}; // FEA-CONDUCTION (SR1736)
 pub use study::{CheckedBodies, SolvedBody, SolvedContact, Touch, check_bodies, touching}; // FEA-MULTIMATERIAL (SR1588), FACE-CONTACT-KEY (SR1658)
 pub use study::{Away, CHECK_DOFS, check_peak}; // FEA-PEAK-ESTIMATE (SR1428); SR1589
 pub use study::{KIND_CHECK_SHARE, KindAnswer, KindCheck, KindSolved, check_kind, kind_trust_lines, solve_kind_watched}; // FEA-KINDS (SR1494)
@@ -388,6 +389,9 @@ pub enum Stmt {
     /// FEA-CONTACT (SR1636): `contact <id> study=<id> of=[a b] [kind=slide] [interference=<mm> | clearance=<mm>]`, `of` two
     /// bodies of the study that touch. An older build refuses it `UnknownVerb`; without one, touching bodies are glued.
     Contact { id: String, study: String, of: [String; 2], slides: bool, interference: Option<f64>, clearance: Option<f64> },
+    /// FEA-CONDUCTION (SR1736): `heat <id> study=<id> face=<word> <held=<K> | power=<W> | film=<W/(m2 K)> air=<K>>`: what is known of the
+    /// heat at one face, every temperature counted from the one the part was made at. An older build refuses it `UnknownVerb`.
+    Heat { id: String, study: String, kind: HeatKind, face: String },
     /// `load <id> study=<id> [face=<word>] <force= | pressure= | bearing= | remote= at= | moment= | gravity=>`: `face`
     /// None for gravity.
     Load { id: String, study: String, kind: LoadKind, face: Option<String> },
@@ -493,6 +497,31 @@ impl LoadKind {
     }
 }
 
+/// FEA-CONDUCTION (SR1736): a heat's kind and its values (fea_core's `Heat` without the face).
+#[derive(Clone, Debug, PartialEq)]
+pub enum HeatKind {
+    /// `held=<K>`: the face is kept that much warmer than the part was made.
+    Held(f64),
+    /// `power=<W>`: watts into the face, spread evenly.
+    Power(f64),
+    /// `film=<W/(m2 K)> air=<K>`: the face loses heat to air.
+    Film { film: f64, air: f64 },
+}
+
+impl HeatKind {
+    /// The value key that names the kind.
+    pub fn key(&self) -> &'static str {
+        match self {
+            HeatKind::Held(_) => "held",
+            HeatKind::Power(_) => "power",
+            HeatKind::Film { .. } => "film",
+        }
+    }
+}
+
+/// FEA-CONDUCTION (SR1736): the value keys of a heat, exactly one of which it carries.
+pub const HEAT_KEYS: [&str; 3] = ["held", "power", "film"];
+
 /// VUGSTUDY (SR1370): the value keys of a load, exactly one of which a load statement carries.
 pub const LOAD_KEYS: [&str; 7] = ["force", "pressure", "bearing", "remote", "moment", "gravity", "temperature"];
 
@@ -595,7 +624,7 @@ impl Stmt {
             Stmt::Hole { id, .. } => Some(id), // VUG-HOLE-FEATURE (SR1560)
             Stmt::Contact { id, .. } => Some(id), // FEA-CONTACT (SR1636)
             Stmt::Thread { id, .. } => Some(id), // THREAD-CALLOUT (SR1671)
-            Stmt::Material { id, .. } | Stmt::Study { id, .. } | Stmt::Support { id, .. } | Stmt::Load { id, .. } => Some(id), // VUGSTUDY (SR1370)
+            Stmt::Material { id, .. } | Stmt::Study { id, .. } | Stmt::Support { id, .. } | Stmt::Load { id, .. } | Stmt::Heat { id, .. } => Some(id), // VUGSTUDY (SR1370)
             Stmt::Axis(_) | Stmt::Tool(_) | Stmt::Stock(_) | Stmt::Fixture(_) | Stmt::Photo { .. } => None, // VUGDOCPHOTOREF (SR652)
         }
     }
@@ -667,7 +696,7 @@ impl Stmt {
             // VUGSTUDY (SR1370): a material's and a study's body, a support's / load's study (a face word's entities are
             // sources, not dependencies: the VUGDOCNAMES rule).
             Stmt::Material { of, .. } | Stmt::Study { of, .. } => alloc::vec![of.as_str()],
-            Stmt::Support { study, .. } | Stmt::Load { study, .. } => alloc::vec![study.as_str()],
+            Stmt::Support { study, .. } | Stmt::Load { study, .. } | Stmt::Heat { study, .. } => alloc::vec![study.as_str()],
             Stmt::Contact { study, of, .. } => alloc::vec![study.as_str(), of[0].as_str(), of[1].as_str()],
             Stmt::Sketch { .. }
             | Stmt::Machine(_)
@@ -810,6 +839,13 @@ pub enum What {
     /// FEA-FATIGUE (SR1732): `cycle=` on a frequency or buckling study; a `contact` in a study that has one.
     CycleOnKind { study: String, kind: String },
     ContactOnCycle { study: String, contact: String },
+    /// FEA-CONDUCTION (SR1736): a heat carries `found` of its value keys: exactly one of held, power, film.
+    HeatKeys { heat: String, found: Vec<String> },
+    /// FEA-CONDUCTION (SR1736): a `heat` in a frequency or buckling study; in one with `cycle=`; beside a temperature load; beside a contact.
+    HeatOnKind { study: String, kind: String },
+    HeatOnCycle { study: String },
+    HeatAndTemperature { study: String, load: String },
+    HeatWithContact { study: String, contact: String },
     /// FEA-BONDED-KINDS (SR1706): a `contact` in a frequency or buckling study, which takes glued bodies only.
     KindOfSeveral { study: String, kind: String, contact: String },
     /// FEA-CONTACT (SR1636): `of=` of a contact that is not two bodies.
@@ -912,6 +948,22 @@ impl core::fmt::Display for Refusal {
             What::ContactOnCycle { study, contact } => write!(
                 f,
                 "ContactOnCycle: study {study} swings its loads (cycle=) and contact {contact} is in it: how much of a contact is pressed changes as the load swings, so the stress does not swing with it; glue the two bodies, or take cycle= out"
+            ),
+            What::HeatKeys { heat, found } => write!(
+                f,
+                "HeatKeys: heat {heat} carries {} of held, power, film{}; it carries exactly one, and film= goes with air=",
+                found.len(),
+                if found.is_empty() { String::new() } else { alloc::format!(" ({})", found.join(", ")) }
+            ),
+            What::HeatOnKind { study, kind } => write!(f, "HeatOnKind: study {study} has heat and kind={kind}; heat enters a stress study only, so take one of the two out"),
+            What::HeatOnCycle { study } => write!(
+                f,
+                "HeatOnCycle: study {study} swings its loads (cycle=) and has heat: the heat is steady, and a steady load beside a swinging one is not modelled; take one of the two out"
+            ),
+            What::HeatAndTemperature { study, load } => write!(f, "HeatAndTemperature: study {study} has heat and load {load}: both say how hot the part is; take one of the two out"),
+            What::HeatWithContact { study, contact } => write!(
+                f,
+                "HeatWithContact: study {study} has heat and contact {contact} is in it: how much heat crosses two faces that only touch is not known here; glue the two bodies, or take the heat out"
             ),
             What::ModesOnStatic { study } => write!(f, "ModesOnStatic: study {study} has modes= but no kind=; modes are for kind=modal or kind=buckling"),
             What::LoadKind { load, found } => write!(

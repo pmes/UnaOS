@@ -35,6 +35,8 @@ use crate::{ENVELOPE_FLOPS, FeaError, IC0_SHIFTS};
 
 /// A watt in N mm/s.
 const WATT: f64 = 1e3;
+/// The most heats said one by one.
+const SAID: usize = 6;
 /// A W/(m² K) in N/(mm s K).
 const PER_M2: f64 = 1e-3;
 
@@ -113,24 +115,34 @@ impl Temperatures {
         if self.bodies.is_empty() { self.at.clone() } else { self.bodies.concat() }
     }
 
-    /// What two meshes are compared by: the hottest, the coldest (K) and what goes through (W).
-    pub fn values(&self) -> [f64; 3] {
-        [self.hottest.value, self.coldest.value, self.flows()]
+    /// What two meshes are compared by: the hottest, the coldest (K), what goes through (W) and [`Temperatures::straight`] (K).
+    pub fn values(&self) -> [f64; 4] {
+        [self.hottest.value, self.coldest.value, self.flows(), self.straight]
     }
 
     /// THE SENTENCES of the temperatures: `names` the heats' ids, `metals` each material and its id (a bonded study's each once).
     pub fn lines(&self, names: &[String], metals: &[(String, &Material)]) -> Vec<String> {
         let at = |p: &Peak| format!("{} K at ({:.3}, {:.3}, {:.3}) mm", sig4(p.value), p.point.x, p.point.y, p.point.z);
         let mut out = vec![format!("hottest {}, coldest {}, each counted from the temperature the part was made at", at(&self.hottest), at(&self.coldest))];
-        let each: Vec<String> = names
-            .iter()
-            .zip(&self.into)
+        // A part with many heats: the largest by name, the rest added up.
+        let mut order: Vec<(&String, &f64)> = names.iter().zip(&self.into).collect();
+        let mut rest = Vec::new();
+        if order.len() > SAID {
+            order.sort_by(|a, b| libm::fabs(*b.1).total_cmp(&libm::fabs(*a.1)));
+            rest = order.split_off(SAID - 1);
+        }
+        let mut each: Vec<String> = order
+            .into_iter()
             .map(|(n, w)| match *w {
                 w if libm::fabs(w) <= self.allowed => format!("heat {n} passes nothing"),
                 w if w > 0.0 => format!("heat {n} puts {} W into the part", sig4(w)),
                 w => format!("heat {n} takes {} W out of it", sig4(-w)),
             })
             .collect();
+        if !rest.is_empty() {
+            let of = |sign: f64| sig4(rest.iter().map(|x| (sign * x.1).max(0.0)).sum());
+            each.push(format!("the other {} heats put {} W in and take {} W out", rest.len(), of(1.0), of(-1.0)));
+        }
         out.push(format!("{}; what goes in is what comes out, to {:.0e} W", each.join("; "), self.apart.max(1e-12)));
         let conducts: Vec<String> = metals
             .iter()
@@ -147,22 +159,23 @@ impl Temperatures {
         out
     }
 
-    /// What a stress study made of them, said with its answer.
-    pub fn stress_line(&self) -> String {
+    /// What a stress study made of them, said with its answer; `coarse` the [`Temperatures::values`] of the mesh its peak was checked on.
+    pub fn stress_line(&self, coarse: Option<[f64; 4]>) -> String {
         let much = if self.straight > 1e-6 * libm::fabs(self.hottest.value - self.coldest.value) {
-            format!("inside an element that is up to {} K off, and less on a finer mesh", sig4(self.straight))
+            let on = coarse.map(|c| format!(" (up to {} K on the coarser mesh: what that does to the peak is in the difference said above)", sig4(c[3])));
+            format!("inside an element that is up to {} K off{}, and less on a finer mesh", sig4(self.straight), on.unwrap_or_default())
         } else {
             String::from("here nothing is lost by that")
         };
         format!("the stress is of the temperature at each element's corners and straight between them, an approximation: {much}")
     }
 
-    /// Against the same study on a mesh twice as coarse, `coarse` its [`Temperatures::values`].
-    pub fn check_line(&self, coarse: [f64; 3]) -> String {
-        let [hot, cold, w] = self.values();
-        let share = if w > self.allowed { format!(" ({})", crate::peak::percent(libm::fabs(w - coarse[2]) / w, true)) } else { String::new() };
+    /// Against the same study on a coarser mesh, `coarse` its [`Temperatures::values`].
+    pub fn check_line(&self, coarse: [f64; 4]) -> String {
+        let [hot, cold, w, _] = self.values();
+        let share = if libm::fabs(w - coarse[2]) > self.allowed && w > 0.0 { format!(" ({})", crate::peak::percent(libm::fabs(w - coarse[2]) / w, true)) } else { String::new() };
         format!(
-            "on a mesh twice as coarse the hottest place is {} K, the coldest {} K and {} W go through: apart from this by {} K, {} K and {} W{share}",
+            "on the coarser mesh the hottest place is {} K, the coldest {} K and {} W go through: apart from this by {} K, {} K and {} W{share}",
             sig4(coarse[0]),
             sig4(coarse[1]),
             sig4(coarse[2]),

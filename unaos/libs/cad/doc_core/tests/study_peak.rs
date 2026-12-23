@@ -159,7 +159,7 @@ fn a_sharp_inside_corner_through_the_document_is_said_in_words_with_no_number() 
     let s = bracket(5.0);
     let out = timed("bracket h 5", || solve_study(&s, LIM, TOL).unwrap());
     assert!(matches!(out.peak.check, Check::Done { .. }), "its coarser mesh is small: checked by itself");
-    let (third, away) = check_peak(&s, &out, LIM, TOL, true, &mut |_| true);
+    let (third, away, _) = check_peak(&s, &out, LIM, TOL, true, &mut |_| true);
     // SR1589: the figure read away from the corner has its own trust, on the same coarser meshes read by the same rule.
     let a = out.away.as_ref().expect("the corner is named");
     println!("  away from the corner: {:.3} MPa; {:?}; with a third level {:?}", a.settled.worst.von_mises, a.peak.check, away.as_ref().unwrap().check);

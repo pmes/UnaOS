@@ -103,6 +103,7 @@ pub fn rows<X: Face>(view: &View<X>) -> Vec<Row> {
             out.push(row(RowKind::Load(i), format!("load {lid}: {}{on}{}", load_words(kind), fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), fail.is_some()));
         }
     }
+    out.extend(heat::rows(view, doc, &id, &failed));
     out.push(row(RowKind::AddSupport, "+ support".into(), false));
     out.push(row(RowKind::AddLoad, "+ load".into(), false));
     out
@@ -157,6 +158,7 @@ pub fn steps(w: &What) -> Vec<Step> {
             LoadKind::Gravity(_) => vec![Step::Vector("gravity", "mm/s²")],
             LoadKind::Temperature(_) => vec![Step::Number("temperature change (uniform)", "K")],
         },
+        What::Heat(k) => heat::steps(k),
     }
 }
 
@@ -171,6 +173,7 @@ pub(super) fn kind_default(choice: Choice, i: usize) -> What {
             "point" => SupportKind::Point { at: [0.0; 3], axes: [true; 3] },
             _ => SupportKind::PointMoved { at: [0.0; 3], axes: [true; 3], by: [0.0; 3] },
         }),
+        _ if i >= LOAD_KINDS.len() => What::Heat(heat::kind_default(i - LOAD_KINDS.len())),
         _ => What::Load(match LOAD_KINDS[i] {
             "force" => LoadKind::Force([0.0, 0.0, -100.0]),
             "pressure" => LoadKind::Pressure(1.0),
@@ -235,6 +238,7 @@ pub(super) fn value_text(w: &What, step: Step) -> String {
         (What::Load(LoadKind::Force(f) | LoadKind::Bearing(f) | LoadKind::Moment(f) | LoadKind::Gravity(f)), Step::Vector(..)) => v(f),
         (What::Load(LoadKind::Remote { force, .. }), Step::Vector(..)) => v(force),
         (What::Load(LoadKind::Pressure(p) | LoadKind::Temperature(p)), Step::Number(..)) => plain(*p),
+        (What::Heat(k), Step::Number(n, _)) => plain(heat::value(k, n)),
         (What::Contact { fit, .. }, Step::Number(..)) if *fit != 0.0 => plain(*fit),
         _ => String::new(),
     }
@@ -291,6 +295,7 @@ pub(super) fn apply_value(w: &mut What, step: Step, text: &str) -> Result<(), St
                     *quarter = if n[0] == 0.0 { None } else { Some(n[0] as u32) };
                 }
                 What::Load(LoadKind::Pressure(p) | LoadKind::Temperature(p)) => *p = n[0],
+                What::Heat(k) => heat::set(k, name, n[0])?,
                 What::Contact { fit, .. } => *fit = n[0],
                 _ => {}
             }
@@ -334,6 +339,7 @@ pub(super) fn draft_name(w: &What) -> String {
     match w {
         What::Support(k) => format!("{} support", k.word()),
         What::Load(k) => format!("{} load", k.key()),
+        What::Heat(k) => heat::name(k).into(),
         What::Study { .. } => "study".into(),
         What::Contact { .. } => "contact".into(),
     }
@@ -376,6 +382,10 @@ pub(super) fn finish_draft<X: Face>(view: &mut View<X>, d: Draft) -> bool {
         What::Load(k) => {
             let id = d.replaces.and_then(|i| doc.stmts.get(i)).and_then(|s| s.id().map(String::from)).unwrap_or_else(|| fresh_id(&doc, "load"));
             Stmt::Load { id, study: sid.clone(), kind: k.clone(), face: if matches!(k, LoadKind::Gravity(_) | LoadKind::Temperature(_)) { None } else { d.face.clone() } }
+        }
+        What::Heat(k) => {
+            let id = d.replaces.and_then(|i| doc.stmts.get(i)).and_then(|s| s.id().map(String::from)).unwrap_or_else(|| fresh_id(&doc, "heat"));
+            Stmt::Heat { id, study: sid.clone(), kind: k.clone(), face: d.face.clone().unwrap_or_default() }
         }
         What::Study { .. } | What::Contact { .. } => return false,
     };

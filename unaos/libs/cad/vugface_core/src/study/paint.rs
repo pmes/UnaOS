@@ -157,6 +157,7 @@ pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
     if let Some(out_t) = temperature_line(view, s, &lib) {
         out.push(out_t);
     }
+    out.extend(s.solved.heat.iter().flat_map(|h| h.stress_lines())); // FEA-CONDUCTION (SR1736)
     // THREAD-CALLOUT (SR1671): a thread on the body is a note, and the mesh was the plain cylinder's.
     out.extend(cache(view).and_then(|c| c.studies.iter().find(|x| x.id == s.id)).and_then(|x| doc_core::thread::study_words(&x.threads)));
     if let Some(o) = &r.outside_linear {
@@ -304,7 +305,7 @@ pub fn status_lines<X: Face>(view: &View<X>) -> Vec<(String, bool)> {
             let items: Vec<String> = match what {
                 Choice::Material => material_core::Library::builtin().iter().map(|m| material_line(&m.id)).collect(),
                 Choice::Support => SUPPORT_KINDS.iter().map(|s| s.to_string()).collect(),
-                Choice::Load => LOAD_KINDS.iter().map(|s| s.to_string()).collect(),
+                Choice::Load => LOAD_KINDS.iter().map(|s| s.to_string()).chain((0..HEAT_KINDS.len()).map(|i| heat::name(&heat::kind_default(i)).to_string())).collect(),
             };
             let name = match what {
                 Choice::Material => "the material",

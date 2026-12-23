@@ -32,7 +32,7 @@ pub(super) fn run<X: Face>(view: &mut View<X>, check: Option<bool>) -> bool {
         view.study.status = Some((format!("cannot run: {why}"), true));
         return true;
     };
-    let kinded = study.kind != fea_core::Kind::Static;
+    let kinded = study.kind != fea_core::Kind::Static || study.heat_alone();
     let work = match (check, kinded) {
         (None, false) => Work::Solve,
         (None, true) => Work::SolveKind,
@@ -107,6 +107,9 @@ pub fn finish<X: Face>(view: &mut View<X>, job: &Job, out: Outcome, secs: f64) {
                     s.solved.peak = pt.0;
                     if let Some((a, p)) = s.solved.away.as_mut().zip(pt.1) {
                         a.peak = p;
+                    }
+                    if let Some(h) = &mut s.solved.heat {
+                        h.coarse = pt.2.or(h.coarse);
                     }
                 }
             }

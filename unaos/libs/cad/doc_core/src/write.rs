@@ -595,6 +595,20 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 K::Temperature(t) => w.f("temperature", *t),
             }
         }
+        // FEA-CONDUCTION (SR1736)
+        Stmt::Heat { id, study, kind, face } => {
+            w.head("heat", id);
+            w.w("study", study);
+            w.w("face", face);
+            match kind {
+                crate::HeatKind::Held(t) => w.f("held", *t),
+                crate::HeatKind::Power(p) => w.f("power", *p),
+                crate::HeatKind::Film { film, air } => {
+                    w.f("film", *film);
+                    w.f("air", *air);
+                }
+            }
+        }
         // FEA-CONTACT (SR1636)
         Stmt::Contact { id, study, of, slides, interference, clearance } => {
             w.head("contact", id);
