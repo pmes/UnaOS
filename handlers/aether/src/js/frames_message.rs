@@ -4,6 +4,7 @@
 //! `postMessage` between windows of one engine, and the realm's helpers for it (`js/frames.rs`'s, moved out of it for SR1743).
 
 use super::*;
+use crate::frame_mail::{Mail, Wid};
 
 // =================================================================================================
 // postMessage (HTML §9.3.3)
@@ -12,6 +13,16 @@ use super::*;
 /// `postMessage(message, targetOrigin, transfer)` / `postMessage(message, options)` on context
 /// `target`'s window.
 pub fn post_message(vm: &mut Vm, ctx: &CallCtx, target: ContextId) -> JsResult<Value> {
+    post_to(vm, ctx, Some(target), 0)
+}
+
+/// The same on window `to` of the page, whichever engine it is in (SR1743).
+pub(super) fn post(vm: &mut Vm, ctx: &CallCtx, to: Wid) -> JsResult<Value> {
+    post_to(vm, ctx, tree::by_wid(to).filter(|id| !tree::is_remote(*id)), to)
+}
+
+/// `target`: the context here, or None for the window `to` elsewhere.
+fn post_to(vm: &mut Vm, ctx: &CallCtx, target: Option<ContextId>, to: Wid) -> JsResult<Value> {
     need(vm, ctx, 1, "Window", "postMessage")?;
     let message = arg(vm, ctx, 0);
     let a1 = arg(vm, ctx, 1);
@@ -38,10 +49,27 @@ pub fn post_message(vm: &mut Vm, ctx: &CallCtx, target: ContextId) -> JsResult<V
             }
         },
     };
+    let origin = tree::display_origin(&origin_of(inc)).to_string();
+    let Some(target) = target else {
+        // Text goes to another engine: the platform's own serializer, and the ports it ships.
+        let list = call_page(vm, "__msg_xfer", &[transfer, s("Window")])?;
+        let pkt = call_page(vm, "__msg_pack", &[message, list])?;
+        let Some(o) = pkt.as_object() else { return Ok(Value::Undefined) };
+        let mut text = |k: &str| {
+            let v = vm.get(o, &PropertyKey::from_str(k))?;
+            string(vm, &v)
+        };
+        let (data, ports) = (text("data")?, text("ports")?);
+        let ports = crate::js::ports::carry(&ports, None);
+        if let Some(from) = tree::wid_of(inc) {
+            tree::with_post(|p| p.send(from, to, Mail::Message { origin, wanted, data, ports }));
+        }
+        return Ok(Value::Undefined);
+    };
     // StructuredSerializeWithTransfer: a DataCloneError surfaces here, before the origin check drops
     // the message (as the spec orders it).
     let (data, ports) = match HELPERS.with(Cell::get) {
-        Some((clone_fn, _)) => {
+        Some(clone_fn) => {
             let pair = vm.call(&Value::Object(clone_fn), &Value::Undefined, &[message, transfer])?;
             match pair.as_object() {
                 Some(o) => (vm.get(o, &PropertyKey::Index(0))?, vm.get(o, &PropertyKey::Index(1))?),
@@ -56,7 +84,6 @@ pub fn post_message(vm: &mut Vm, ctx: &CallCtx, target: ContextId) -> JsResult<V
         }
     }
     let source = window_seen_by(vm, target, inc);
-    let origin = tree::display_origin(&origin_of(inc)).to_string();
     let fp = vm.intr().function_proto;
     let f = vm.make_native_with("", 0, deliver_message, false, Some(fp), vec![num(target as f64), data, s(&origin), source, ports]);
     let r = root(vm, Value::Object(f));
@@ -72,16 +99,52 @@ fn deliver_message(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let origin = vm.native_slot(ctx.callee, 2);
     let source = vm.native_slot(ctx.callee, 3);
     let ports = vm.native_slot(ctx.callee, 4);
+    fire(vm, key, "message", [data, origin, source, ports])
+}
+
+/// A `MessageEvent` of type `ty` at a window.
+fn fire(vm: &mut Vm, key: TargetKey, ty: &str, [data, origin, source, ports]: [Value; 4]) -> JsResult<Value> {
     let init = vm.new_plain_object();
     vm.create_data_property(init, PropertyKey::from_str("data"), data)?;
     vm.create_data_property(init, PropertyKey::from_str("origin"), origin)?;
     vm.create_data_property(init, PropertyKey::from_str("lastEventId"), s(""))?;
     vm.create_data_property(init, PropertyKey::from_str("source"), source)?;
-    let e = events::new_event(vm, "MessageEvent", "message", false, false, Some(init));
+    let e = events::new_event(vm, "MessageEvent", ty, false, false, Some(init));
     let ports = if ports.is_undefined() { Value::Object(vm.new_array(Vec::new())) } else { ports };
     vm.heap.get_mut(e).props.insert(PropertyKey::from_str("ports"), Prop::data(ports, E));
     events::dispatch(vm, e, key);
     Ok(Value::Undefined)
+}
+
+/// Calls one of the platform's functions on the page's global. A page that put its own there talks to itself.
+fn call_page(vm: &mut Vm, name: &str, args: &[Value]) -> JsResult<Value> {
+    let g = vm.realms[0].global;
+    let f = vm.get(g, &PropertyKey::from_str(name))?;
+    vm.call(&f, &Value::Undefined, args)
+}
+
+/// A message that came from another engine, at context `id`'s window (SR1743): the origin it is meant for is asked here, where
+/// the document is, and its text is read as a stranger's.
+pub(super) fn arrived(vm: &mut Vm, id: ContextId, from: Wid, [origin, data, ports]: [&str; 3], wanted: Option<&str>) {
+    let Some(key) = target_key(id) else { return };
+    let mine = origin_of(id);
+    if let Some(w) = wanted.filter(|w| !tree::same_origin(w, &mine)) {
+        return windows::drop_letter(tree::display_origin(w), tree::display_origin(&mine));
+    }
+    let there = tree::with_post(|p| p.hub.exists(from));
+    let source = if there { windows::window(vm, from) } else { Value::Null };
+    let ports = crate::js::ports::arrive(ports);
+    let r = crate::js::enter(vm, "frame-message", |vm| {
+        let ports = call_page(vm, "__msg_adopt", &[s(&ports)])?;
+        let data = call_page(vm, "__sc_de", &[s(data), ports.clone()]);
+        Ok::<_, Value>((data, ports))
+    });
+    let _ = match r {
+        Some(Ok((Ok(data), ports))) => fire(vm, key, "message", [data, s(origin), source, ports]),
+        Some(_) => fire(vm, key, "messageerror", [Value::Null, s(origin), source, Value::Undefined]),
+        None => return,
+    };
+    crate::js::checkpoint(vm);
 }
 
 /// The top realm's hidden helpers: StructuredSerialize/Deserialize in one pass (same agent, so the
@@ -168,67 +231,5 @@ pub(super) const PRELUDE: &str = r#"
         return [data, Object.freeze(ports)];
     };
     hide('__aether_clone', clone);
-
-    var XO = ['window', 'self', 'location', 'close', 'closed', 'focus', 'blur', 'frames', 'length', 'top', 'opener', 'parent', 'postMessage'];
-    var secErr = function (k) {
-        return new DOMException("Blocked a frame from accessing a cross-origin frame (property '" + String(k) + "').", 'SecurityError');
-    };
-    var isIndex = function (k) { return typeof k === 'string' && /^(0|[1-9][0-9]*)$/.test(k); };
-    var xo = function (w) {
-        var loc = null, me = null;
-        var locProxy = function () {
-            if (loc) { return loc; }
-            loc = new Proxy(Object.create(null), {
-                get: function (t, k) {
-                    if (k === 'replace') { return function replace(u) { w.location.replace(u); }; }
-                    if (k === 'then' || typeof k === 'symbol') { return undefined; }
-                    throw secErr('location.' + String(k));
-                },
-                set: function (t, k, v) {
-                    if (k === 'href') { w.location.href = v; return true; }
-                    throw secErr('location.' + String(k));
-                },
-                has: function (t, k) { return k === 'href' || k === 'replace'; },
-                getOwnPropertyDescriptor: function (t, k) { throw secErr('location.' + String(k)); },
-                defineProperty: function (t, k) { throw secErr('location.' + String(k)); },
-                deleteProperty: function (t, k) { throw secErr('location.' + String(k)); },
-                ownKeys: function () { return ['href', 'replace']; },
-                getPrototypeOf: function () { return null; },
-                setPrototypeOf: function (t, p) { return p === null; },
-            });
-            return loc;
-        };
-        me = new Proxy(Object.create(null), {
-            get: function (t, k) {
-                if (isIndex(k)) { return w[k]; }
-                if (k === 'window' || k === 'self' || k === 'frames') { return me; }
-                if (k === 'location') { return locProxy(); }
-                if (k === 'then' || typeof k === 'symbol') { return undefined; }
-                if (XO.indexOf(k) >= 0) { return w[k]; }
-                throw secErr(k);
-            },
-            set: function (t, k, v) {
-                if (k === 'location') { w.location.href = v; return true; }
-                throw secErr(k);
-            },
-            has: function (t, k) { return isIndex(k) ? w[k] !== undefined : XO.indexOf(k) >= 0; },
-            getOwnPropertyDescriptor: function (t, k) {
-                if (isIndex(k) && w[k] !== undefined) { return { value: w[k], writable: false, enumerable: true, configurable: true }; }
-                if (XO.indexOf(k) >= 0) { return { value: me[k], writable: false, enumerable: false, configurable: true }; }
-                throw secErr(k);
-            },
-            defineProperty: function (t, k) { throw secErr(k); },
-            deleteProperty: function (t, k) { throw secErr(k); },
-            ownKeys: function () {
-                var out = [];
-                for (var i = 0; i < w.length; i++) { out.push(String(i)); }
-                return out.concat(XO);
-            },
-            getPrototypeOf: function () { return null; },
-            setPrototypeOf: function (t, p) { return p === null; },
-        });
-        return me;
-    };
-    hide('__aether_xo', xo);
 })();
 "#;

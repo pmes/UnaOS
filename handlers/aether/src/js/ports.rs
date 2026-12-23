@@ -123,6 +123,11 @@ fn bind_in(r: &mut HashMap<u64, Ent>, csv: &str, from: Option<Owner>, to: Option
     pass(r, csv, |e| e.by.is_none() && e.to == from, |e| e.to = to)
 }
 
+/// The ports of a message that came by a road of the engine's own are for the realm that reads it (SR1743).
+pub fn arrive(csv: &str) -> String {
+    if csv.is_empty() { String::new() } else { bind_in(&mut reg(), csv, None, Some(here())) }
+}
+
 /// A carried port that is for worker or document `to` (a shared worker's client port: which worker is known last).
 pub fn bind(id: u64, to: Owner) {
     pass(&mut reg(), &id.to_string(), |e| e.by.is_none(), |e| e.to = Some(to));

@@ -60,6 +60,9 @@ impl Inbox {
         let doc = SERIAL.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = channel();
         inboxes().insert(doc, tx);
+        if let Some(b) = BELL.with(|b| b.borrow().clone()) {
+            bells().insert(doc, b);
+        }
         Inbox { doc, rx }
     }
 }
@@ -74,6 +77,21 @@ thread_local! {
     static INBOX: RefCell<Option<Inbox>> = const { RefCell::new(None) };
     /// AETHERWORKERS2 (SR125): on a dedicated worker's thread, the worker's own inbox serial ([`enter_worker`]).
     static THREAD_SERIAL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+thread_local! {
+    /// SR1743: on a frame's own thread, what wakes it between its frames ([`set_bell`]).
+    static BELL: RefCell<Option<crate::frame_mail::Bell>> = const { RefCell::new(None) };
+}
+
+fn bells() -> std::sync::MutexGuard<'static, HashMap<u64, crate::frame_mail::Bell>> {
+    static B: OnceLock<Mutex<HashMap<u64, crate::frame_mail::Bell>>> = OnceLock::new();
+    B.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What is put in the inbox of a document of this thread rings `b`.
+pub fn set_bell(b: crate::frame_mail::Bell) {
+    BELL.with(|x| *x.borrow_mut() = Some(b));
 }
 
 /// A worker inbox's delivery: (kind, payload) onto the worker thread's own queue; false when it is gone.
@@ -124,7 +142,14 @@ pub fn doc() -> u64 {
 pub fn post(doc: u64, kind: &str, payload: String) -> bool {
     let tx = inboxes().get(&doc).cloned();
     match tx {
-        Some(tx) => tx.send((kind.to_string(), payload)).is_ok(),
+        Some(tx) => {
+            let sent = tx.send((kind.to_string(), payload)).is_ok();
+            let bell = bells().get(&doc).cloned();
+            if let (true, Some(b)) = (sent, bell) {
+                b();
+            }
+            sent
+        }
         None => routes().get(&doc).is_some_and(|r| r(kind, payload)),
     }
 }
@@ -132,6 +157,7 @@ pub fn post(doc: u64, kind: &str, payload: String) -> bool {
 /// A document is gone: everything the storage family held for it is released.
 pub fn retire(doc: u64) {
     inboxes().remove(&doc);
+    bells().remove(&doc);
     routes().remove(&doc);
     channels().retain(|c| c.doc != doc);
     crate::storage::idb::doc_gone(doc);

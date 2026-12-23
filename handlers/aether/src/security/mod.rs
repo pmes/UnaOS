@@ -398,6 +398,11 @@ impl RequestContext {
         let mode = pseudo(headers, ":aether-mode").filter(|m| matches!(m.as_str(), "cors" | "no-cors" | "same-origin")).unwrap_or_else(|| "cors".into());
         let cred = pseudo(headers, ":aether-credentials").filter(|m| matches!(m.as_str(), "omit" | "same-origin" | "include")).unwrap_or_else(|| "same-origin".into());
         let dest = pseudo(headers, ":aether-destination").unwrap_or_default();
+        // SR1743: the cache is kept apart by the page all the frames are in, which a frame of another origin cannot read.
+        if let Some(i) = crate::frame_identity::get() {
+            headers.retain(|(k, _)| k != ":top-level-site");
+            headers.push((":top-level-site".into(), i.top_url));
+        }
         let mut ctx = RequestContext::for_page(&mode, &cred, &dest);
         let referrer = pseudo(headers, ":aether-referrer");
         let policy = pseudo(headers, ":aether-referrer-policy").and_then(|p| ReferrerPolicy::parse_token(&p)).unwrap_or_default();

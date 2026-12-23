@@ -1455,9 +1455,9 @@ pub fn install(vm: &mut Vm) {
     global_accessor(vm, "window", global_self, None, None, true);
     global_accessor(vm, "document", global_document, None, None, true);
     global_accessor(vm, "location", location_get, Some(location_put), None, true);
-    global_accessor(vm, "top", global_self, None, None, true);
+    global_accessor(vm, "top", frames::windows::global_top, None, None, true);
     for name in ["self", "frames", "parent"] {
-        global_accessor(vm, name, global_self, Some(replaceable_set), Some(name), false);
+        global_accessor(vm, name, if name == "parent" { frames::windows::global_parent } else { global_self }, Some(replaceable_set), Some(name), false);
     }
     for name in ["innerWidth", "innerHeight", "outerWidth", "outerHeight", "scrollX", "scrollY", "pageXOffset", "pageYOffset", "devicePixelRatio", "screenX", "screenY", "screenLeft", "screenTop"] {
         global_accessor(vm, name, global_number, Some(replaceable_set), Some(name), false);

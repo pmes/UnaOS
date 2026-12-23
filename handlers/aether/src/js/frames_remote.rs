@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::frame_identity::Identity;
-use crate::frame_mail::Mail;
+use crate::frame_mail::{Mail, Wid};
 use crate::remote_frame::{Document, Place, Remote};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -65,6 +65,8 @@ pub(super) fn offer(vm: &mut Vm, c: &tree::BrowsingContext, d: Given) -> bool {
     match started {
         Ok(r) => {
             tree::set_remote(c.id, Some(r));
+            windows::make_other(vm, c.id);
+            windows::publish();
             // Here it is an empty document from now on.
             let doc = dom::new_document(true, "text/html", d.url);
             populate(doc, "");
@@ -72,7 +74,6 @@ pub(super) fn offer(vm: &mut Vm, c: &tree::BrowsingContext, d: Given) -> bool {
                 (c.document, c.url, c.origin, c.sandbox) = (doc, d.url.to_string(), d.origin.to_string(), d.sandbox);
                 c.readiness = Readiness::Loading;
             });
-            let _ = vm;
             true
         }
         Err(why) => {
@@ -119,7 +120,7 @@ fn identity(c: &tree::BrowsingContext, d: Given) -> Identity {
 fn start(c: &tree::BrowsingContext, d: Given, place: Place) -> Result<Remote, String> {
     let wid = tree::wid_of(c.id).ok_or("no window")?;
     let hub = tree::with_post(|p| p.hub.clone());
-    hub.sandboxed(wid, d.sandbox);
+    hub.shows(wid, d.origin, d.sandbox);
     // Its script may ask for its size at once, so the page is laid out for it now; a frame inside a frame of this engine has the
     // size its attributes give, as it is painted.
     let el = c.container.ok_or("no container")?;
@@ -153,16 +154,29 @@ pub(super) fn service(vm: &mut Vm) -> usize {
         n += 1;
         let Some(id) = tree::by_wid(l.to) else { continue };
         // What a frame's engine says of its frame holds while it is the one that shows it.
-        let current = tree::remote(id, |r| r.engine.load(Ordering::SeqCst) == l.engine).unwrap_or(false);
+        let current = tree::remote(id, |r| r.engine == l.engine).unwrap_or(false);
         match l.mail {
             Mail::Console(level, text) => crate::js::host::console_out(level, &text),
             Mail::Loaded if current => loaded(vm, id),
             Mail::Failed(why) if current => failed(vm, id, &why),
-            Mail::Navigate { url, .. } if current && l.from == l.to => queue_nav(id, url, None),
+            Mail::Navigate { url, origin } => navigate(l.from, l.to, id, url, origin, current),
+            Mail::Message { origin, wanted, data, ports } if !tree::is_remote(id) => message::arrived(vm, id, l.from, [&origin, &data, &ports], wanted.as_deref()),
             _ => {}
         }
     }
     n
+}
+
+/// Window `to`, context `id` here, is asked by one of window `from` to show `url`.
+fn navigate(from: Wid, to: Wid, id: ContextId, url: String, origin: String, current: bool) {
+    if from == to && !current {
+        return; // the document that asked is gone already
+    }
+    if id == TOP {
+        page(|p| p.pending_nav = Some(url));
+    } else {
+        queue_nav_by(id, url, origin);
+    }
 }
 
 /// The iframe load event steps (HTML 4.8.5) for a document that loaded in an engine of its own.

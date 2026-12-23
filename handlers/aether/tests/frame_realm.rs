@@ -248,7 +248,7 @@ fn a_frame_in_a_frame_of_a_third_origin() {
     let inner = serve(vec![("/", "<body style='margin:0;background:rgb(1, 2, 3)'><script>console.log('inner ' + location.port.length)</script>".into())]);
     let outer = serve(vec![
         ("/", format!("<body style=margin:0><iframe style='display:block;border:0;width:300px;height:100px' src=\"{inner}/\"></iframe><iframe src=\"/same\"></iframe><script>console.log('outer')</script>")),
-        ("/same", "<script>parent.console.log('same ' + (parent.document === top.document))</script>".into()),
+        ("/same", "<script>parent.console.log('same ' + (parent.document === frameElement.ownerDocument))</script>".into()),
     ]);
     let mut e = page(&format!("<iframe src=\"{outer}/\"></iframe>"));
     let mut lines: Vec<_> = said().split('|').map(String::from).collect();
@@ -301,4 +301,151 @@ fn script_sandboxes_a_frame() {
     assert_eq!(r, "allow-forms,true,1,true,2,allow-forms allow-scripts");
     quiet(&mut e);
     assert_eq!((said().as_str(), eval(&mut e, "String(i.contentDocument)").as_str()), ("null", "null"));
+}
+
+/// Messages go both ways and between frames, with who sent them, and are read by the one they are for.
+#[test]
+fn messages_go_both_ways() {
+    let site = serve(vec![(
+        "/",
+        "<script>addEventListener('message', e => {\
+            if (e.data.port) { e.ports[0].postMessage([e.ports.length, 'over the port']); e.ports[0].onmessage = m => e.ports[0].postMessage(m.data + '!'); return }\
+            if (e.data.kind) { e.source.postMessage({ map: e.data.map, view: new Uint8Array(e.data.view.buffer), kind: Object.prototype.toString.call(e.data.map), own: e.data instanceof Object, from: e.origin, parent: e.source === parent }, e.origin); return }\
+            e.source.postMessage('echo ' + e.data, '*')\
+        }); parent.postMessage('loaded ' + (parent === top) + (parent === self) + frames.length + parent.length, '*')</script>"
+            .into(),
+    )]);
+    let mut e = page(&format!(
+        "<script>addEventListener('message', e => hit.push([typeof e.data === 'string' ? e.data : 'data', e.origin === '{site}', e.source === (window.i && i.contentWindow), e.ports.length].join()))</script><iframe id=i src=\"{site}/\"></iframe>"
+    ));
+    assert_eq!(eval(&mut e, "hit.join('|')"), "loaded truefalse01,true,true,0");
+    eval(&mut e, "hit.length = 0; var w = i.contentWindow; w.postMessage('any', '*'); w.postMessage('wrong', 'http://elsewhere.test'); w.postMessage('mine', '/'); w.postMessage('right', i.src)");
+    quiet(&mut e);
+    assert_eq!(eval(&mut e, "hit.join('|')"), "echo any,true,true,0|echo right,true,true,0");
+    eval(&mut e, "hit.length = 0; var got; onmessage = e => { got = e.data }; w.postMessage({ kind: 1, map: new Map([[1, { a: [undefined, 2n] }]]), view: new Uint16Array([258]) }, '*')");
+    quiet(&mut e);
+    assert_eq!(eval(&mut e, "[got.kind, got.own, got.from, got.parent, got.map.get(1).a[1] === 2n, got.map instanceof Map, got.view.join()].join()"), "[object Map],true,http://framerealm.test,true,true,true,2,1");
+    // A port goes along, and works both ways after.
+    eval(&mut e, "hit.length = 0; onmessage = null; var c = new MessageChannel(); c.port1.onmessage = m => { hit.push('port ' + m.data); if (hit.length === 1) c.port1.postMessage('back') }; w.postMessage({ port: 1 }, '*', [c.port2])");
+    quiet(&mut e);
+    assert_eq!(eval(&mut e, "hit.join('|')"), "port 1,over the port|port back!");
+    assert_eq!(eval(&mut e, "try { w.postMessage(() => 1, '*') } catch (x) { x.name }"), "DataCloneError");
+    assert_eq!(eval(&mut e, "try { w.postMessage(1, 'no origin') } catch (x) { x.name }"), "SyntaxError");
+}
+
+/// Two frames of different origins speak to each other through the tree, and the page's own frame to them.
+#[test]
+fn frames_speak_to_each_other() {
+    let talk = |name: &str| attr(&format!("<script>var log = []; addEventListener('message', e => {{ if (e.data === 'say') top.postMessage('{name}:' + log.sort().join(), '*'); else log.push(e.data + (e.source === e.source.window) + (e.source === top)) }})</script>"));
+    let mut e = page(&format!(
+        "<script>onmessage = e => hit.push(e.data)</script><iframe sandbox=allow-scripts srcdoc=\"{}\"></iframe><iframe sandbox=allow-scripts srcdoc=\"{}\"></iframe><iframe srcdoc=\"<script>parent.frames[0].postMessage('from the page\\'s frame', '*')</script>\"></iframe>",
+        talk("a").replace("</script>", "; onload = () => setTimeout(() => parent.frames[1].postMessage(&quot;from a&quot;, &quot;*&quot;), 0)</script>"),
+        talk("b")
+    ));
+    eval(&mut e, "frames[0].postMessage('say', '*'); frames[1].postMessage('say', '*')");
+    quiet(&mut e);
+    assert_eq!(eval(&mut e, "hit.sort().join('|')"), "a:from the page's frametruefalse|b:from atruefalse");
+}
+
+/// What a page may see of a frame of another origin, and the frame of the page: thirteen names, and nothing by any other.
+#[test]
+fn a_window_of_another_origin_shows_little() {
+    let probe = "function look(w) { var o = [];\
+        for (var k of ['window', 'self', 'frames', 'location', 'closed', 'length', 'top', 'opener', 'parent', 'postMessage', 'close', 'focus', 'blur']) o.push(typeof w[k]);\
+        for (var f of [() => w.document, () => w.secret, () => w.localStorage, () => w.fetch, () => w.location.href, () => w.location.hash = 'x', () => w.secret = 1, () => Object.getOwnPropertyDescriptor(w, 'document'),\
+            () => Object.defineProperty(w, 'x', { value: 1 }), () => delete w.x, () => w.eval, () => w.name, () => w.constructor])\
+            try { f(); o.push('OPEN ' + f) } catch (x) { o.push(x.name === 'SecurityError' ? '' : x.name) }\
+        var t = g => { try { return String(g()) } catch (x) { return x.name } };\
+        o.push(w.then === undefined, Object.getPrototypeOf(w) === null, Object.keys(w).join(), t(() => 'document' in w), 'top' in w, Object.prototype.toString.call(w), Object.getOwnPropertyNames(w).join('+'));\
+        return o.join() }";
+    let want = "object,object,object,object,boolean,number,object,object,object,function,function,function,function,,,,,,,,,,,,,,true,true,";
+    let mut e = page(&format!("<script>var secret = 1; onmessage = e => hit.push(e.data); {probe}</script><iframe id=i sandbox=allow-scripts srcdoc=\"{}\"></iframe>", attr(&format!("<iframe></iframe><script>var secret = 2; {probe} parent.postMessage(look(parent), '*')</script>"))));
+    assert_eq!(eval(&mut e, "hit.join()"), format!("{want}0,SecurityError,true,[object Object],0+window+self+location+closed+frames+length+top+opener+parent+blur+close+focus+postMessage+then"), "the page as the frame sees it");
+    assert_eq!(eval(&mut e, "look(i.contentWindow)"), format!("{want}0,SecurityError,true,[object Object],0+window+self+location+closed+frames+length+top+opener+parent+blur+close+focus+postMessage+then"), "the frame as the page sees it");
+    assert_eq!(eval(&mut e, "[i.contentWindow === frames[0], i.contentWindow.top === window, i.contentWindow.parent === window, i.contentWindow.length, i.contentWindow[0].parent === i.contentWindow].join()"), "true,true,true,1,true");
+    assert_eq!(eval(&mut e, "var w = i.contentWindow; i.remove(); [w.closed, w.length, w.parent, w.top, w.postMessage('x', '*')].join()"), "true,0,,,");
+}
+
+/// The windows under another are counted in tree order and not in the order they were made, for whoever asks.
+#[test]
+fn windows_are_counted_in_tree_order() {
+    let mut e = page("<script>onmessage = e => hit.push(e.data)</script><iframe id=i sandbox=allow-scripts srcdoc=\"<script>onmessage = () => parent.postMessage(Array.from({ length: parent.length }, (_, k) => parent.frames[k] === self).join(), '*')</script>\"></iframe>");
+    eval(&mut e, "i.contentWindow.postMessage(1, '*')");
+    quiet(&mut e);
+    eval(&mut e, "document.body.prepend(document.createElement('iframe'))");
+    quiet(&mut e);
+    eval(&mut e, "i.contentWindow.postMessage(1, '*')");
+    quiet(&mut e);
+    assert_eq!(eval(&mut e, "hit.join('|')"), "true|false,true");
+}
+
+/// The window a page holds stays the same object whatever it shows; the document it had is over when the origin changes.
+#[test]
+fn the_window_stays_the_same() {
+    let site = serve(vec![("/", "<script>parent.postMessage('other', '*')</script>".into())]);
+    let mine = "<script>var secret = 7; parent.hit.push('mine'); var page = parent; setInterval(() => page.hit.push('old ticks'), 10); (function f() { requestAnimationFrame(f) })(); function inside() { return typeof document + secret }</script>";
+    let mut e = page("<script>onmessage = e => hit.push(e.data)</script><iframe id=i></iframe>");
+    eval(&mut e, &format!("var w = i.contentWindow, seen = [w.document === i.contentDocument, w === i.contentWindow]; i.srcdoc = {mine:?}"));
+    let end = Instant::now() + Duration::from_secs(20);
+    while !eval(&mut e, "hit.join()").contains("ticks") {
+        assert!(Instant::now() < end);
+        aether::event_loop::settle(e.js_engine.as_mut().unwrap(), 20);
+    }
+    assert_eq!(eval(&mut e, "var kept = w.inside; [seen.join(), w === i.contentWindow, w.secret, w.document === i.contentDocument, w.document.defaultView === w, w.eval('globalThis') === w, kept()].join()"), "true,true,true,7,true,true,true,object7");
+    eval(&mut e, &format!("hit.length = 0; i.removeAttribute('srcdoc'); i.src = '{site}/'"));
+    quiet(&mut e);
+    assert!(eval(&mut e, "hit.join()").trim_end_matches("other").split(',').all(|x| x == "old ticks" || x.is_empty()), "{}", eval(&mut e, "hit.join()"));
+    eval(&mut e, "hit.length = 0");
+    aether::event_loop::settle(e.js_engine.as_mut().unwrap(), 200);
+    assert_eq!(eval(&mut e, "[hit.join(), w === i.contentWindow, i.contentDocument, (() => { try { return w.secret } catch (x) { return x.name } })(), (() => { try { return kept() } catch (x) { return 'no' } })()].join('|')"), "|true||SecurityError|object7");
+    eval(&mut e, "i.srcdoc = '<p id=p>here</p><script>var again = 1</' + 'script>'");
+    quiet(&mut e);
+    assert_eq!(eval(&mut e, "[w === i.contentWindow, w.again, typeof w.secret, w.document.getElementById('p').textContent, w.eval('globalThis') === w, w.document.defaultView === w, i.contentDocument === w.document].join()"), "true,1,undefined,here,true,true,true");
+}
+
+/// Who may send a window elsewhere: whoever is around it; the frame itself; the page only by its sandbox's word.
+#[test]
+fn who_may_navigate_whom() {
+    let site = serve(vec![
+        ("/", "<script>parent.postMessage('first', '*')</script>".into()),
+        ("/two", "<script>parent.postMessage('second ' + location.pathname, '*')</script>".into()),
+        ("/self", "<script>location = '/two'</script>".into()),
+        ("/up", "<script>top.location = '/taken'</script>".into()),
+        ("/open", "<script>open('/taken', '_top')</script>".into()),
+        ("/beside", "<script>parent.frames[0].location.replace('{}/two')</script>".into()),
+        ("/blank", "<script>if (!name) { name = 'x'; location = 'about:blank' }</script>".into()),
+    ]);
+    let hear = "<script>onmessage = e => hit.push(e.data)</script>";
+    let mut e = page(&format!("{hear}<iframe id=i src=\"{site}/\"></iframe>"));
+    eval(&mut e, &format!("i.contentWindow.location = '{site}/two'"));
+    quiet(&mut e);
+    eval(&mut e, &format!("i.contentWindow.location.replace('{site}/self')"));
+    quiet(&mut e);
+    assert_eq!(eval(&mut e, "hit.join('|')"), "first|second /two|second /two");
+    assert_eq!(eval(&mut e, "['javascript:parent.hit.push(1)', 'http://['].map(u => { try { i.contentWindow.location = u } catch (x) { return x.name } }).join()"), "SecurityError,SyntaxError");
+    quiet(&mut e);
+    assert_eq!((eval(&mut e, "hit.length").as_str(), e.take_pending_nav().is_none()), ("3", true));
+    let refused = || aether::js::console_lines().iter().filter(|l| l.1.contains("Unsafe attempt to initiate navigation")).count();
+    for path in ["up", "open"] {
+        let mut e = page(&format!("<iframe src=\"{site}/{path}\"></iframe>"));
+        assert_eq!((e.take_pending_nav().map(|n| n.url), refused()), (None, 1), "{path}");
+        let mut e = page(&format!("<iframe sandbox='allow-scripts allow-same-origin' src=\"{site}/{path}\"></iframe>"));
+        assert_eq!((e.take_pending_nav().map(|n| n.url), refused()), (None, 1), "{path}, sandboxed");
+        let mut e = page(&format!("<iframe sandbox='allow-scripts allow-top-navigation' src=\"{site}/{path}\"></iframe>"));
+        assert_eq!((e.take_pending_nav().map(|n| n.url), refused()), (Some(format!("{site}/taken")), 0), "{path}, allowed");
+    }
+    // A frame beside it: one of its own origin, and not from a sandbox; one of another origin never.
+    let third = serve(vec![("/beside", format!("<script>parent.frames[0].location.replace('{site}/two')</script>"))]);
+    for (beside, went) in [(format!("src=\"{site}/beside\""), true), (format!("sandbox='allow-scripts allow-same-origin' src=\"{site}/beside\""), false), (format!("src=\"{third}/beside\""), false)] {
+        let mut e = page(&format!("{hear}<iframe src=\"{site}/\"></iframe>"));
+        eval(&mut e, &format!("var f = document.createElement('div'); f.innerHTML = {:?}; document.body.append(f)", format!("<iframe {beside}></iframe>")));
+        quiet(&mut e);
+        assert_eq!((eval(&mut e, "hit.join()"), refused()), if went { ("first,second /two".into(), 0) } else { ("first".into(), 1) }, "{beside}");
+    }
+    // `about:blank` is of the origin of whoever asked: the frame's own, so not the page's; the page's when the page asks.
+    let mut e = page(&format!("<iframe id=i src=\"{site}/blank\"></iframe>"));
+    assert_eq!(eval(&mut e, "String(i.contentDocument)"), "null");
+    eval(&mut e, "i.contentWindow.location = 'about:blank'");
+    quiet(&mut e);
+    assert_eq!(eval(&mut e, "i.contentDocument.URL + i.contentWindow.origin"), "about:blankhttp://framerealm.test");
 }

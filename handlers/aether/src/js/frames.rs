@@ -55,6 +55,8 @@ mod message;
 mod open;
 #[path = "frames_remote.rs"]
 mod remote;
+#[path = "frames_windows.rs"]
+pub(in crate::js) mod windows;
 pub use message::post_message;
 pub use remote::own_engines;
 pub use open::{parse_boolean_feature, tokenize_features, window_open};
@@ -79,7 +81,8 @@ pub(in crate::js) struct JsCtx {
     /// The document the context showed last (a discarded context's `document` still answers).
     last_doc: usize,
     location: Option<Obj>,
-    xo: Option<Obj>,
+    /// SR1743: the window shows a document of another origin (`frames_windows.rs`).
+    other: bool,
     /// The document whose script was refused aloud ([`scripts_allowed`] says it once a document).
     told: Option<usize>,
     /// AETHER-FRAME-REALM (SR1743): why its document, one of another origin, has no engine of its own.
@@ -91,6 +94,8 @@ pub(in crate::js) struct NavRequest {
     ctx: ContextId,
     url: String,
     srcdoc: Option<String>,
+    /// SR1743: the origin of the document that asked, for one that has none of its own (`about:blank`); None: the parent's.
+    by: Option<String>,
 }
 
 thread_local! {
@@ -100,8 +105,8 @@ thread_local! {
     static LAST_SCAN: Cell<(u64, usize)> = const { Cell::new((u64::MAX, usize::MAX)) };
     static SCANNING: Cell<bool> = const { Cell::new(false) };
     static SERVICING: Cell<bool> = const { Cell::new(false) };
-    /// The top realm's `__aether_clone` and `__aether_xo` (rooted).
-    static HELPERS: Cell<Option<(Obj, Obj)>> = const { Cell::new(None) };
+    /// The top realm's `__aether_clone` (rooted).
+    static HELPERS: Cell<Option<Obj>> = const { Cell::new(None) };
     /// AETHERWPT3 (SR138): the auxiliary browsing contexts `window.open` created (HTML §7.3.1.4).
     static AUX: RefCell<HashMap<ContextId, Aux>> = RefCell::new(HashMap::new());
     /// Auxiliary contexts whose `close()` queued "definitely close" (HTML §7.2.2.1).
@@ -143,7 +148,7 @@ pub fn reset() {
     LAST_SCAN.with(|l| l.set((u64::MAX, usize::MAX)));
     SCANNING.with(|b| b.set(false));
     SERVICING.with(|b| b.set(false));
-    HELPERS.with(|h| h.set(None));
+    windows::reset();
     AUX.with(|a| a.borrow_mut().clear());
     CLOSES.with(|c| c.borrow_mut().clear());
     tree::reset(dom::main_doc(), &crate::js::page_url());
@@ -208,32 +213,15 @@ fn target_key(id: ContextId) -> Option<TargetKey> {
     JS.with(|j| j.borrow().get(&id).map(|c| TargetKey::Other(c.serial)))
 }
 
-/// The cross-origin WindowProxy subset of context `id`'s window (made once, then the same object).
-fn xo_of(vm: &mut Vm, id: ContextId) -> Option<Value> {
-    if let Some(o) = JS.with(|j| j.borrow().get(&id).and_then(|c| c.xo)) {
-        return Some(Value::Object(o));
-    }
-    let (_, xo_fn) = HELPERS.with(Cell::get)?;
-    let g = global_of(id)?;
-    let v = vm.call(&Value::Object(xo_fn), &Value::Undefined, &[Value::Object(g)]).ok()?;
-    let o = v.as_object()?;
-    root(vm, v.clone());
-    JS.with(|j| {
-        if let Some(c) = j.borrow_mut().get_mut(&id) {
-            c.xo = Some(o);
-        }
-    });
-    Some(v)
-}
-
-/// Context `subject`'s window as context `viewer` may see it: the window itself when they are
-/// same-origin, else its cross-origin subset.
+/// Context `subject`'s window as context `viewer` may see it: one that shows a document of another origin is the cross-origin
+/// subset itself. The page's own is for its own: script of another origin does not run in this engine, and what is left of a
+/// document that did gets nothing.
 fn window_seen_by(vm: &mut Vm, viewer: ContextId, subject: ContextId) -> Value {
-    let Some(g) = global_of(subject) else { return Value::Null };
-    if same_origin(viewer, subject) {
-        return Value::Object(g);
+    let _ = vm;
+    match JS.with(|j| j.borrow().get(&subject).map(|c| (c.global, c.other))) {
+        Some((g, other)) if other || same_origin(viewer, subject) => Value::Object(g),
+        _ => Value::Null,
     }
-    xo_of(vm, subject).unwrap_or(Value::Null)
 }
 
 /// Context `id`'s window as the running script may see it.
@@ -479,19 +467,31 @@ fn create_child(vm: &mut Vm, parent: ContextId, container: usize) -> Option<Cont
         tree::update(id, |c| c.origin = format!("null#{id}"));
     }
     attach_realm(vm, id, doc);
+    if !same_origin(id, TOP) {
+        windows::make_other(vm, id);
+    }
     Some(id)
 }
 
 /// The realm and global of a new context `id` showing `doc` (an iframe's child navigable, or an auxiliary
 /// context's top-level traversable).
 fn attach_realm(vm: &mut Vm, id: ContextId, doc: usize) {
-    let saved = vm.cur_realm;
     let realm = vm.create_realm();
+    let g = vm.realms[realm as usize].global;
+    root(vm, Value::Object(g));
+    JS.with(|j| {
+        j.borrow_mut().insert(id, JsCtx { realm, global: g, serial: 0, last_doc: doc, location: None, other: false, told: None, refused: None });
+    });
+    dress(vm, id, realm, g);
+}
+
+/// Makes the global `g` of the new `realm` the window of context `id`.
+fn dress(vm: &mut Vm, id: ContextId, realm: u32, g: Obj) {
+    let saved = vm.cur_realm;
     // The members below are the binding's natives: they belong to the top realm, as every binding
     // native does (a native runs in its own realm; `events::target_of` compares against that realm's
     // global, so the child global resolves to its own target serial).
     vm.cur_realm = 0;
-    let g = vm.realms[realm as usize].global;
     let serial = page(|p| {
         p.target_serial += 1;
         p.target_serial
@@ -505,7 +505,9 @@ fn attach_realm(vm: &mut Vm, id: ContextId, doc: usize) {
         p.other_targets.insert(serial, (g, r));
     });
     JS.with(|j| {
-        j.borrow_mut().insert(id, JsCtx { realm, global: g, serial, last_doc: doc, location: None, xo: None, told: None, refused: None });
+        if let Some(c) = j.borrow_mut().get_mut(&id) {
+            (c.realm, c.serial, c.location, c.other) = (realm, serial, None, false);
+        }
     });
     define_window_members(vm, id, g);
     let top_g = vm.realms[0].global;
@@ -620,6 +622,9 @@ fn w_top(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     // AETHERWPT3 (SR138): the top-level traversable of the context's tree — TOP for an iframe of the page, the
     // auxiliary context itself (or the one an iframe sits in) for a `window.open` window.
     let top = tree::ancestors(id).last().copied().unwrap_or(id);
+    if top == TOP {
+        return Ok(windows::top(vm)); // SR1743: in a frame's engine the page's, which is elsewhere
+    }
     Ok(window_for(vm, top))
 }
 
@@ -875,8 +880,14 @@ fn queue_nav(ctx: ContextId, url: String, srcdoc: Option<String>) {
     NAVS.with(|q| {
         let mut q = q.borrow_mut();
         q.retain(|n| n.ctx != ctx);
-        q.push(NavRequest { ctx, url, srcdoc });
+        q.push(NavRequest { ctx, url, srcdoc, by: None });
     });
+}
+
+/// Queues a navigation a document of `origin` in another engine asked for.
+fn queue_nav_by(ctx: ContextId, url: String, origin: String) {
+    queue_nav(ctx, url, None);
+    NAVS.with(|q| q.borrow_mut().iter_mut().filter(|n| n.ctx == ctx).for_each(|n| n.by = Some(origin.clone())));
 }
 
 fn is_about_blank(u: &str) -> bool {
@@ -960,6 +971,9 @@ fn scan(vm: &mut Vm) -> usize {
     }
     LAST_SCAN.with(|l| l.set(key()));
     SCANNING.with(|b| b.set(false));
+    if n > 0 {
+        windows::publish();
+    }
     n
 }
 
@@ -1106,7 +1120,7 @@ fn navigate_now(vm: &mut Vm, nav: NavRequest) -> bool {
     let (url, markup, ctype, origin) = if let Some(sd) = nav.srcdoc {
         ("about:srcdoc".to_string(), sd, "text/html".to_string(), parent_origin)
     } else if is_about_blank(&nav.url) {
-        (nav.url.clone(), String::new(), "text/html".to_string(), parent_origin)
+        (nav.url.clone(), String::new(), "text/html".to_string(), nav.by.unwrap_or(parent_origin))
     } else if let Some(code) = nav.url.strip_prefix("javascript:") {
         // SR1743: a document in an engine of its own is of another origin than whoever asks (HTML 7.4.2.3.2: no road).
         if sandbox.is_some_and(|s| !s.scripts) || tree::is_remote(nav.ctx) || !scripts_allowed(c.document) {
@@ -1155,6 +1169,7 @@ fn navigate_now(vm: &mut Vm, nav: NavRequest) -> bool {
 fn show(vm: &mut Vm, id: ContextId, d: remote::Given, ctype: &str) {
     let remote::Given { url, markup, charset, origin, sandbox } = d;
     let container = tree::get(id).and_then(|c| c.container);
+    if tree::same_origin(origin, &origin_of(TOP)) { windows::make_own(vm, id) } else { windows::make_other(vm, id) }
     // A new Document for the new entry.
     let doc = dom::new_document(true, ctype, url);
     let quirks = populate(doc, markup);
@@ -1358,15 +1373,13 @@ pub fn install(vm: &mut Vm) {
     }
     let g = vm.realm().global;
     let c = vm.get(g, &PropertyKey::from_str("__aether_clone")).ok().and_then(|v| v.as_object());
-    let x = vm.get(g, &PropertyKey::from_str("__aether_xo")).ok().and_then(|v| v.as_object());
-    if let (Some(c), Some(x)) = (c, x) {
+    if let Some(c) = c {
         root(vm, Value::Object(c));
-        root(vm, Value::Object(x));
-        HELPERS.with(|h| h.set(Some((c, x))));
+        HELPERS.with(|h| h.set(Some(c)));
     }
     let realm = vm.cur_realm;
     JS.with(|j| {
-        j.borrow_mut().insert(TOP, JsCtx { realm, global: g, serial: 0, last_doc: dom::main_doc(), location: None, xo: None, told: None, refused: None });
+        j.borrow_mut().insert(TOP, JsCtx { realm, global: g, serial: 0, last_doc: dom::main_doc(), location: None, other: false, told: None, refused: None });
     });
     if let Some(i) = dom::iface("HTMLIFrameElement") {
         idl::attr(vm, i.proto, "contentDocument", iframe_content_document, None);
@@ -1386,4 +1399,4 @@ pub fn navs_pending() -> bool {
 }
 
 // ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): the browsing-context script state and the frame tree it indexes follow the engine running script (named tail block) ----
-pub(in crate::js) fn realm_swap(r: &mut crate::js::Realm) { crate::js::swap_ref(&JS, &mut r.js_frames); crate::js::swap_ref(&NAVS, &mut r.navs); crate::js::swap_cell(&LAST_SCAN, &mut r.last_scan); crate::js::swap_cell(&HELPERS, &mut r.frames_helpers); crate::js::swap_ref(&AUX, &mut r.aux); crate::js::swap_ref(&CLOSES, &mut r.closes); tree::realm_swap(&mut r.frame_tree); }
+pub(in crate::js) fn realm_swap(r: &mut crate::js::Realm) { crate::js::swap_ref(&JS, &mut r.js_frames); crate::js::swap_ref(&NAVS, &mut r.navs); crate::js::swap_cell(&LAST_SCAN, &mut r.last_scan); crate::js::swap_cell(&HELPERS, &mut r.frames_helpers); windows::realm_swap(&mut r.frame_windows); crate::js::swap_ref(&AUX, &mut r.aux); crate::js::swap_ref(&CLOSES, &mut r.closes); tree::realm_swap(&mut r.frame_tree); }

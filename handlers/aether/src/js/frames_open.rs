@@ -202,6 +202,26 @@ pub fn window_open(vm: &mut Vm, ctx: &CallCtx, source: ContextId) -> JsResult<Va
     let flag = |k: &str| tokens.iter().find(|(n, _)| n == k).is_some_and(|(_, v)| parse_boolean_feature(v));
     let noreferrer = flag("noreferrer");
     let noopener = flag("noopener") || noreferrer;
+    // SR1743: in a frame's engine the page around it is a window elsewhere.
+    let up = if crate::frame_identity::is_frame() && tree::ancestors(source).last().copied().unwrap_or(source) == TOP {
+        match target.to_ascii_lowercase().as_str() {
+            "_top" => tree::with_post(|p| Some(p.hub.top)),
+            "_parent" if source == TOP => tree::with_post(|p| p.hub.parent(p.me)),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    if let Some(w) = up {
+        if let Some(u) = url_record {
+            if !tree::wid_of(source).is_some_and(|from| windows::may_navigate(from, w)) {
+                crate::js::host::console_out(2, &format!("Unsafe attempt to initiate navigation for the page around this frame to '{}'.", crate::js::clip(&u, 120)));
+                return Ok(Value::Null);
+            }
+            windows::go(vm, source, w, &u)?;
+        }
+        return Ok(if noopener { Value::Null } else { windows::window(vm, w) });
+    }
     let (chosen, wtype) = choose_navigable(vm, &target, source, noopener);
     let Some(chosen) = chosen else { return Ok(Value::Null) };
     match wtype {

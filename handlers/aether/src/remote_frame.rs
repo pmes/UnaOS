@@ -21,7 +21,7 @@ use crate::frames::ChildSurface;
 use crate::AetherEngine;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -39,7 +39,9 @@ const CONSOLE_MAX: usize = 500;
 pub enum Order {
     /// The content box of its `<iframe>`.
     Size(u32, u32),
-    /// A letter waits, or the kill flag is up.
+    /// Something waits where the engine looks at every turn: a letter, a port's message.
+    Look,
+    /// The kill flag is up.
     Wake,
 }
 
@@ -67,7 +69,7 @@ struct State {
 pub struct Remote {
     pub wid: Wid,
     /// Its engine's name in letters; a letter of the one before it is not this one's.
-    pub engine: Arc<AtomicU64>,
+    pub engine: u64,
     orders: Sender<Order>,
     state: Arc<State>,
     back: Option<Receiver<Slot>>,
@@ -123,37 +125,48 @@ impl Remote {
         let (give, back) = channel();
         let state = Arc::new(State::default());
         state.busy.store(true, Ordering::SeqCst);
-        let engine = Arc::new(AtomicU64::new(0));
-        let (hub, st, bell, name, doc) = (hub.clone(), state.clone(), orders.clone(), engine.clone(), document.clone());
+        let bell: crate::frame_mail::Bell = {
+            let (st, orders) = (state.clone(), orders.clone());
+            Arc::new(move || {
+                st.owed.fetch_add(1, Ordering::SeqCst);
+                if orders.send(Order::Look).is_err() {
+                    st.owed.fetch_sub(1, Ordering::SeqCst);
+                }
+            })
+        };
+        if fault == 1 {
+            return Err("no thread (a test)".into());
+        }
+        // The mailbox is there before the thread is: what is sent to the window from now on waits for the document.
+        let post = Post::of_frame(hub.clone(), wid, bell.clone());
+        let (engine, hub, st, doc) = (post.address.engine, hub.clone(), state.clone(), document.clone());
         let thread = move || {
             let slot = match place {
                 Place::Free(s) => Some(s),
                 Place::After(r) => r.recv().ok().or_else(|| hub.slot()),
             };
-            if let (Some(_), false) = (&slot, st.kill.load(Ordering::SeqCst)) {
+            let address = post.address.clone();
+            let failed = |why: &str| {
+                if !st.kill.load(Ordering::SeqCst) {
+                    hub.send(crate::frame_mail::Letter { from: wid, to: wid, engine, mail: Mail::Failed(why.into()) }, &address);
+                }
+            };
+            if slot.is_none() {
+                failed("there is no room for its engine");
+            } else if !st.kill.load(Ordering::SeqCst) {
                 KILL.with(|k| *k.borrow_mut() = Some(st.kill.clone()));
-                let post = Post::of_frame(hub.clone(), wid, bell);
-                name.store(post.address.engine, Ordering::SeqCst);
-                let address = post.address.clone();
+                crate::js::broadcast::set_bell(bell);
                 POST.with(|p| p.set(Some(post)));
                 crate::frame_identity::enter(doc.identity.clone());
-                let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| live(&doc, size, &inbox, &st, wid, fault)));
-                if ran.is_err() && !st.kill.load(Ordering::SeqCst) {
-                    hub.send(crate::frame_mail::Letter { from: wid, to: wid, engine: address.engine, mail: Mail::Failed("its engine stopped".into()) }, &address);
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| live(&doc, size, &inbox, &st, wid, fault))).is_err() {
+                    failed("its engine stopped");
                 }
-            } else if slot.is_none() && !st.kill.load(Ordering::SeqCst) {
-                let post = Post::of_frame(hub.clone(), wid, bell);
-                name.store(post.address.engine, Ordering::SeqCst);
-                post.send(wid, wid, Mail::Failed("there is no room for its engine".into()));
             }
             st.busy.store(false, Ordering::SeqCst);
             if let Some(s) = slot {
                 let _ = give.send(s);
             }
         };
-        if fault == 1 {
-            return Err("no thread (a test)".into());
-        }
         // The stack a page's own thread has room for, and what the cost was measured with.
         std::thread::Builder::new().name("aether-frame".into()).stack_size(16 << 20).spawn(thread).map_err(|e| e.to_string())?;
         Ok(Remote { wid, engine, orders, state, back: Some(back), size, picture: None, loaded: false, document })
@@ -280,6 +293,7 @@ fn carry_out(e: &mut AetherEngine, o: Order) -> bool {
                 crate::js::events::fire_simple(&mut js.vm, crate::js::TargetKey::Window, "resize", false, false);
             }
         }
+        Order::Look => {}
         Order::Wake => return false,
     }
     true

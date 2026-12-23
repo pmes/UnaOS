@@ -59,8 +59,11 @@ pub struct Address {
     tx: Sender<Letter>,
     waiting: Arc<AtomicUsize>,
     /// Wakes an engine that sleeps between its frames.
-    bell: Option<Sender<crate::remote_frame::Order>>,
+    bell: Option<Bell>,
 }
+
+/// Rung when something was put where an engine that sleeps between its frames will look.
+pub type Bell = Arc<dyn Fn() + Send + Sync>;
 
 struct Window {
     parent: Option<Wid>,
@@ -69,6 +72,10 @@ struct Window {
     document: Address,
     container: Address,
     sandbox: Option<Sandbox>,
+    /// The origin of the document it shows, as `crate::frames` has it.
+    origin: String,
+    /// A person has clicked or typed in it.
+    used: bool,
 }
 
 /// The windows of one page.
@@ -93,7 +100,7 @@ pub struct Post {
     rx: Receiver<Letter>,
 }
 
-fn mailbox(bell: Option<Sender<crate::remote_frame::Order>>) -> (Address, Receiver<Letter>) {
+fn mailbox(bell: Option<Bell>) -> (Address, Receiver<Letter>) {
     let (tx, rx) = channel();
     (Address { engine: next(), tx, waiting: Arc::new(AtomicUsize::new(0)), bell }, rx)
 }
@@ -103,12 +110,12 @@ impl Post {
     pub fn of_page() -> Post {
         let (address, rx) = mailbox(None);
         let me = next();
-        let top = Window { parent: None, children: Vec::new(), document: address.clone(), container: address.clone(), sandbox: None };
+        let top = Window { parent: None, children: Vec::new(), document: address.clone(), container: address.clone(), sandbox: None, origin: String::new(), used: false };
         Post { hub: Arc::new(Hub { windows: Mutex::new(HashMap::from([(me, top)])), engines: AtomicUsize::new(0), top: me }), address, me, rx }
     }
 
     /// The mailbox of a frame's engine, whose window `me` is in the hub already. Letters to the window come here from now on.
-    pub fn of_frame(hub: Arc<Hub>, me: Wid, bell: Sender<crate::remote_frame::Order>) -> Post {
+    pub fn of_frame(hub: Arc<Hub>, me: Wid, bell: Bell) -> Post {
         let (address, rx) = mailbox(Some(bell));
         hub.document_in(me, address.clone());
         Post { hub, address, me, rx }
@@ -158,7 +165,7 @@ impl Hub {
     pub fn add(&self, parent: Option<Wid>, address: &Address) -> Wid {
         let id = next();
         let mut w = self.windows();
-        w.insert(id, Window { parent, children: Vec::new(), document: address.clone(), container: address.clone(), sandbox: None });
+        w.insert(id, Window { parent, children: Vec::new(), document: address.clone(), container: address.clone(), sandbox: None, origin: String::new(), used: false });
         if let Some(p) = parent.and_then(|p| w.get_mut(&p)) {
             p.children.push(id);
         }
@@ -176,20 +183,46 @@ impl Hub {
     pub fn document_in(&self, id: Wid, address: Address) {
         let mut w = self.windows();
         let below = w.get_mut(&id).map(|x| {
-            x.document = address;
+            (x.document, x.used) = (address, false);
             std::mem::take(&mut x.children)
         });
         below.unwrap_or_default().into_iter().for_each(|k| forget(&mut w, k));
     }
 
-    pub fn sandboxed(&self, id: Wid, s: Option<Sandbox>) {
+    /// Window `id` shows a document of `origin` under the sandbox `s`.
+    pub fn shows(&self, id: Wid, origin: &str, s: Option<Sandbox>) {
         if let Some(w) = self.windows().get_mut(&id) {
-            w.sandbox = s;
+            (w.origin, w.sandbox) = (origin.to_string(), s);
         }
+    }
+
+    /// Whether window `id`, or one around it, shows a document of the origin of `of`'s.
+    pub fn around_is_of(&self, id: Wid, of: Wid) -> bool {
+        let w = self.windows();
+        let Some(origin) = w.get(&of).map(|x| x.origin.clone()) else { return false };
+        let mut at = w.get(&id);
+        while let Some(x) = at {
+            if crate::frames::same_origin(&x.origin, &origin) {
+                return true;
+            }
+            at = x.parent.and_then(|p| w.get(&p));
+        }
+        false
     }
 
     pub fn sandbox(&self, id: Wid) -> Option<Sandbox> {
         self.windows().get(&id)?.sandbox
+    }
+
+    /// A person used window `id`, said by the engine that gave it the event; and whether one did.
+    pub fn use_it(&self, id: Wid) {
+        if let Some(w) = self.windows().get_mut(&id) {
+            w.used = true;
+        }
+    }
+
+    pub fn used(&self, id: Wid) -> bool {
+        self.windows().get(&id).is_some_and(|w| w.used)
     }
 
     pub fn remove(&self, id: Wid) {
@@ -252,7 +285,7 @@ impl Hub {
             return false;
         }
         if let Some(b) = &to.bell {
-            let _ = b.send(crate::remote_frame::Order::Wake);
+            b();
         }
         true
     }

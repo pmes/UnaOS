@@ -241,7 +241,17 @@ fn finish(key: u32, text: Result<String, String>) {
 
 /// Install the http(s) tracks whose fetch finished (called from `media::take_outbox`).
 pub fn poll() {
-    let done: Vec<(String, Result<String, String>)> = std::mem::take(&mut *FETCHED.lock().unwrap());
+    // SR1743: the store is the process's, and another engine's captions are not this one's to take.
+    let mine: Vec<String> = TRACKS.with(|t| t.borrow().tracks.iter().filter(|x| x.ready == LOADING).filter_map(|x| x.src.clone()).collect());
+    if mine.is_empty() {
+        return;
+    }
+    let done: Vec<(String, Result<String, String>)> = {
+        let mut f = FETCHED.lock().unwrap();
+        let (take, keep) = f.drain(..).partition(|(src, _)| mine.contains(src));
+        *f = keep;
+        take
+    };
     for (src, res) in done {
         let keys: Vec<u32> = TRACKS.with(|t| t.borrow().tracks.iter().filter(|x| x.ready == LOADING && x.src.as_deref() == Some(src.as_str())).map(|x| x.key).collect());
         for k in keys {
