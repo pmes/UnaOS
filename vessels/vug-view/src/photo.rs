@@ -456,7 +456,7 @@ fn accept(view: &mut View, i: usize) -> bool {
             true
         }
         Err(e) => {
-            ph.note = Some(format!("refused by the sketch {e}"));
+            ph.note = Some(format!("refused by the sketch: {e}"));
             false
         }
     };
@@ -844,7 +844,7 @@ fn enter_extrude(view: &mut View, i: usize, x: (String, [f64; 3], f64)) -> bool 
             view.design.pull = None;
             view.design.refusal = None;
         }
-        Err(e) => ph.note = Some(format!("refused by the sketch {e}")),
+        Err(e) => ph.note = Some(format!("refused by the sketch: {e}")),
     }
     true
 }
@@ -927,7 +927,7 @@ fn set_road(view: &mut View, i: usize) -> Option<bool> {
     let f = face.clone();
     let entered = match &verdict {
         Verdict::Refuse { why } => Err(format!("refused: {}", why.text())),
-        Verdict::Accept { .. } => enter_set(&mut view.design, &f, &doc, cand).map_err(|e| format!("refused by the sketch {e}")),
+        Verdict::Accept { .. } => enter_set(&mut view.design, &f, &doc, cand).map_err(|e| format!("refused by the sketch: {e}")),
     };
     let ph = view.ext.photo.as_mut()?;
     for o in &mut ph.offers[lo..=hi] {
@@ -1208,7 +1208,7 @@ fn single_road(view: &mut View, i: usize) -> Option<bool> {
         Verdict::Accept { .. } => doc_core::apply(&doc, &p)
             .map_err(|r| r.text())
             .and_then(|cand| enter_set(&mut view.design, &f, &doc, cand))
-            .map_err(|e| format!("refused by the sketch {e}")),
+            .map_err(|e| format!("refused by the sketch: {e}")),
     };
     let ph = view.ext.photo.as_mut()?;
     ph.offers[i].verdict = verdict;

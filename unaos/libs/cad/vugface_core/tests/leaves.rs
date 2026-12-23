@@ -102,9 +102,9 @@ fn the_model_seam_refuses_by_name() {
     assert_eq!(Model::from_triangles(&[[0.0; 3]; 3], &[[0, 1, 9]]).err().as_deref(), Some("triangle 0 names vertex 9 of 3"));
     assert_eq!(Model::from_triangles(&[[0.0; 3], [1.0, 0.0, 0.0], [0.0, f64::NAN, 0.0]], &[[0, 1, 2]]).err().as_deref(), Some("a position is not finite"));
     let e = mesh_from_bytes("x.stl", "stl", b"not a mesh").err().expect("refused");
-    assert!(e.starts_with("x.stl: STL "), "{e}");
+    assert_eq!(e, "x.stl: the file is cut short, or is no STL file; export it again");
     let e = mesh_from_bytes("x.ply", "", b"ply\nnonsense").err().expect("refused");
-    assert!(e.starts_with("x.ply: PLY "), "the PLY magic routes to the PLY reader: {e}");
+    assert_eq!(e, "x.ply: line 2 of the file's header does not read; export it again", "the PLY magic routes to the PLY reader");
 }
 
 /// A file's bytes to a mesh: an OBJ by its extension (one triangle), the same bytes with no extension fall back to OBJ.

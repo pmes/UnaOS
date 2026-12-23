@@ -56,3 +56,4 @@ pub mod raster;
 pub mod sketch;
 pub mod study; // VUGSTUDYFACE (SR1443): the study screen
 pub mod view;
+pub mod words; // DEBUG-NAMES (SR1758): what the screen says of its own refusals

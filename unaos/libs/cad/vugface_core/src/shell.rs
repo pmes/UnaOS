@@ -54,9 +54,9 @@ fn word_of(doc: &doc_core::Doc, b: &Brep, id: Id) -> String {
 }
 
 /// What the person reads for a refusal of `shell` on `b`: brep_core's `shell_words`, every face by its document word;
-/// a refusal that is not the shell's own (the validator's) by its name.
+/// a refusal that is not the shell's own (the validator's) in brep_core's words.
 pub fn refusal_words(doc: &doc_core::Doc, b: &Brep, r: &brep_core::Refusal) -> String {
-    brep_core::shell_words(r, &|id| word_of(doc, b, id)).unwrap_or_else(|| crate::sketch::refusal_word(&format!("{r:?}")))
+    brep_core::shell_words(r, &|id| word_of(doc, b, id)).unwrap_or_else(|| r.words())
 }
 
 /// The view's key, first: `w` opens the tool at the face under the cursor (with a body and no pull); while it is open,

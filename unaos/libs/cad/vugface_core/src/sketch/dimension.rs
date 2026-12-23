@@ -34,7 +34,7 @@ pub struct Dimension {
 }
 
 /// The dimension being edited: the typed text, the dimension it re-opened (an index in `dims`), the refusal's name
-/// after a refused Enter (cleared by the next key).
+/// after a refused Enter, a sentence (cleared by the next key).
 #[derive(Clone, Debug, PartialEq)]
 pub struct DimEdit {
     pub dim: Dim,
@@ -80,11 +80,6 @@ pub fn fmt_value(v: f64) -> String {
     let s = format!("{v:.3}");
     let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s };
     if s == "-0" { "0".to_string() } else { s }
-}
-
-/// A refusal's name: the text before its `(` ("Conflicting([..])" -> "Conflicting").
-pub fn refusal_word(e: &str) -> String {
-    e.split('(').next().unwrap_or(e).to_string()
 }
 
 /// A typed key into a number's text: digits, one `.`, a leading `-`, Backspace. False when the key is none of them.
@@ -133,13 +128,13 @@ impl Dim {
     }
 
     /// The constraint for the typed value `v` (mm, or degrees): a length not above `Tol.lin` or a non-finite value is
-    /// refused `Invalid`.
+    /// refused in a sentence (words.rs `NO_LENGTH`, `NO_FIGURE`).
     pub fn constraint(self, v: f64, sk: &Sketch) -> Result<Constraint, String> {
-        let invalid = || String::from("Invalid");
+        let invalid = || String::from(crate::words::NOTHING_TO_MEASURE);
         if !v.is_finite() {
-            return Err(invalid());
+            return Err(String::from(crate::words::NO_FIGURE));
         }
-        let pos = |v: f64| if v > Tol::DEFAULT.lin { Ok(v) } else { Err(invalid()) };
+        let pos = |v: f64| if v > Tol::DEFAULT.lin { Ok(v) } else { Err(String::from(crate::words::NO_LENGTH)) };
         match self {
             Dim::Angle(l1, l2) => {
                 let th = v.to_radians();
@@ -306,7 +301,7 @@ impl SketchFace {
     /// The refusal stays at the dimension: its name, the typed text cleared.
     fn refuse(&mut self, err: String) -> Result<(), String> {
         if let Some(e) = self.edit.as_mut() {
-            e.refusal = Some(refusal_word(&err));
+            e.refusal = Some(err.clone());
             e.buffer.clear();
         }
         Err(err)
@@ -317,7 +312,7 @@ impl SketchFace {
     fn commit_edit(&mut self) -> Result<(), String> {
         let Some(e) = self.edit.clone() else { return Ok(()) };
         let v = if e.buffer.is_empty() { e.dim.measure(&self.sketch) } else { e.buffer.parse::<f64>().ok() };
-        let c = match v.ok_or_else(|| String::from("Invalid")).and_then(|v| e.dim.constraint(v, &self.sketch)) {
+        let c = match v.ok_or_else(|| String::from(crate::words::NO_FIGURE)).and_then(|v| e.dim.constraint(v, &self.sketch)) {
             Ok(c) => c,
             Err(w) => return self.refuse(w),
         };
@@ -327,7 +322,7 @@ impl SketchFace {
         }
         let r = match self.apply_as(vec![c], true) {
             Ok(ids) if !ids.is_empty() => Ok(ids[0]),
-            Ok(_) => Err(String::from("Invalid")),
+            Ok(_) => Err(String::from(crate::words::NOTHING_TO_MEASURE)),
             Err(err) => Err(err),
         };
         match r {
@@ -361,20 +356,22 @@ impl SketchFace {
         let scr = |q: Vec2| self.to_screen(view, q).map(|(x, y)| (x as f32, y as f32));
         let mut out = Vec::new();
         let reopened = self.edit.as_ref().and_then(|e| e.reopened);
+        // DEBUG-NAMES (SR1758): the placed ones the refused one contradicts are in the refusal's colour with it.
+        let refused = self.edit.as_ref().is_some_and(|e| e.refusal.is_some());
         for (i, d) in self.dims.iter().enumerate() {
             if reopened == Some(i) || self.sketch.constraint(d.constraint).is_none() {
                 continue;
             }
             let (Some(v), Some(f)) = (d.dim.measure(&self.sketch), d.dim.foot(&self.sketch, d.anchor)) else { continue };
             let (Some(a), Some(f)) = (scr(d.anchor), scr(f)) else { continue };
-            out.push(DimensionGlyph { constraint: Some(d.constraint), anchor: a, foot: f, text: d.dim.label(v), editing: false, refused: false });
+            out.push(DimensionGlyph { constraint: Some(d.constraint), anchor: a, foot: f, text: d.dim.label(v), editing: false, refused: refused && self.clash.contains(&d.constraint) });
         }
         if let Some(e) = &self.edit {
             if let (Some(a), Some(f)) = (scr(e.anchor), e.dim.foot(&self.sketch, e.anchor).and_then(scr)) {
                 let text = match (&e.refusal, e.buffer.is_empty()) {
-                    (Some(w), _) => w.to_uppercase(),
+                    // DEBUG-NAMES (SR1758): refused, the value it has, in the refusal's colour; why stands whole at the top left (`sketch_overlay`).
                     (None, false) => e.buffer.clone(),
-                    (None, true) => e.dim.measure(&self.sketch).map(|v| e.dim.label(v)).unwrap_or_default(),
+                    _ => e.dim.measure(&self.sketch).map(|v| e.dim.label(v)).unwrap_or_default(),
                 };
                 let constraint = e.reopened.and_then(|i| self.dims.get(i)).map(|d| d.constraint);
                 out.push(DimensionGlyph { constraint, anchor: a, foot: f, text, editing: true, refused: e.refusal.is_some() });
@@ -509,7 +506,7 @@ impl Design {
             Err(r) => {
                 // MODEL-KEYS (SR1649): a taper that closes the shape is said at the pull.
                 if let Some(c) = self.combine.as_mut().filter(|_| pull.taper.is_some()) {
-                    c.refused = Some(r.sentence().unwrap_or_else(|| crate::sketch::refusal_word(&format!("{r:?}"))));
+                    c.refused = Some(r.words());
                 }
                 None
             }

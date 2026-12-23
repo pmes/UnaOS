@@ -199,3 +199,60 @@ With more than one refused, the foot speaks of the one in focus: Tab, or the poi
 | `UnmatchedLoop { replayed: 2, measured: 1 }` | the sketch has 2 outlines and 1 was measured; draw or measure the ones that are missing |
 | `UnmatchedShape { index: 0, kind: "sphere" }` | the measured sphere, number 1, has no face of its kind on the body; draw it first |
 | `UnmatchedShape { index: 0, kind: "thickness" }` | there is no body to hold the measured thickness against; draw it first |
+
+## D. What the screen refuses itself
+
+The sketch, a figure typed in it, an edge that is kept by its number, a mesh file that does not read, and a body that no STEP file holds, in that order. A mesh file's sentence
+follows its name. Seen in the sketch: `frames/refused-in-the-sketch.png`: both figures that contradict are red, and why stands at the top left.
+
+| was | is |
+|---|---|
+| `Conflicting([ConstraintId(3)])` | that cannot hold together with the rules before it; take one away, or change a figure |
+| `Redundant([ConstraintId(3)])` | the sketch holds that already; leave it out |
+| `Diverged` | the sketch does not settle; take away the rule added last |
+| `Invalid` | a length is greater than 0; type one, as 12.5 |
+| `Invalid` | that is no figure; type one, as 12.5 |
+| `Invalid` | there is nothing there to measure; pick the lines or the points again |
+| `Ambiguous { kind: Edge, count: 2 }` | kept by its number, as its name fits more than one edge; a change to the sketch may move it to another edge |
+| `NotManifold { vertex: Id(3) }` | kept by its number, as the faces round one of its corners do not close; a change to the sketch may move it to another edge |
+| `NoSuch { kind: Edge }` | kept by its number, as it has no name in the document; a change to the sketch may move it to another edge |
+| `WrongKind { want: Edge, got: Face }` | kept by its number, as it has no name in the document; a change to the sketch may move it to another edge |
+| `TooShort { len: 3 }` | the file is cut short, or is no STL file; export it again |
+| `CountMismatch { count: 9, len: 84 }` | the file is cut short, or is no STL file; export it again |
+| `Ascii { line: 4, expected: "facet" }` | line 4 does not read as STL, where facet goes; export the file again |
+| `Number { line: 4 }` | line 4 holds something that is no number; export the file again |
+| `NotStl` | the file begins as an STL file and is not one; export it again |
+| `NotPly` | the file is no PLY file; export it again |
+| `Header { line: 2 }` | line 2 of the file's header does not read; export it again |
+| `Format("binary middle")` | the file is written in the form binary middle, which is not read; export it as ascii or binary |
+| `Type("half")` | the file holds figures of the kind half, which are not read; export it with plain numbers |
+| `NoVertexXyz` | the file has no points with x, y and z; export the mesh with its points |
+| `NoFaceList` | the file has points and no faces; export the mesh with its faces |
+| `Truncated { element: "face", index: 3 }` | the file is cut short; export it again |
+| `Number { line: 9 }` | line 9 holds something that is no number; export the file again |
+| `IndexOutOfRange { face: 0, index: -1 }` | face 1 names a point that is not in the file; export it again |
+| `ShortFace { face: 0 }` | face 1 has fewer than three corners; mend the mesh and export it again |
+| `Number { line: 3 }` | line 3 lacks a number, or holds something that is none; export the file again |
+| `ZeroIndex { line: 3 }` | line 3 names a point that is not in the file; export it again |
+| `IndexOutOfRange { line: 3, index: 8 }` | line 3 names a point that is not in the file; export it again |
+| `ShortFace { line: 3, corners: 2 }` | the face on line 3 has fewer than three corners; mend the mesh and export it again |
+| `Utf8` | the file is no text, so no OBJ file; export it again |
+| `Unwritable { what: "solid with a void shell" }` | the body has a hollow with no way in, which this STEP writer cannot say; open the hollow, or save an STL file |
+| `Unwritable { what: "edge out of range" }` | the body holds something this STEP writer cannot say; save an STL file, or change the shape a little |
+| `NoShape` | the STEP file could not be made; save an STL file, or change the shape a little |
+| `Units { instance: 3, what: "length" }` | the STEP file could not be made; save an STL file, or change the shape a little |
+| `line 5: Invalid`, two figures typed in a row that takes one | line 5: this row takes one figure, and two are typed; keep one |
+| `tessellate: ..` | the body cannot be drawn: and the shape's sentence |
+| `export: the body is not a closed valid solid: ..` | export: the body cannot be written: and the shape's sentence |
+| `export: the design has no body` | export: the design has no body; draw one first |
+| `refused by the sketch Conflicting([..])`, on a photo | refused by the sketch: and its sentence |
+| `refused by the sketch outer a names no face slot`, on a photo | refused by the sketch: there is no outline a in it; pick the outline again |
+
+## Two pictures taken again
+
+| was | is |
+|---|---|
+| ![was](frames/was/pitch-refused.png) | ![is](../cadjoin/frames/pitch-refused.png) |
+| M10 HAS NO PITCH OF 1.1 MM / IT HAS 1.5 MM (COARSE) AND 1.25, 1, 0.75 MM (FINE / RECALLED FROM ISO 261, .. | the same words in two rows, not cut at "FINE" |
+| ![was](frames/was/edge-tool-too-large.png) | ![is](../vugtorus/frames/edge-tool-too-large.png) |
+| RADIUSTOOLARGE: THE ROUNDING OR CHAMFER RUNS INTO ANOTHER EDGE THERE / KEEP IT UNDER 10 MM | THE ROUNDING OR CHAMFER RUNS INTO ANOTHER EDGE THERE / KEEP IT UNDER 10 MM |

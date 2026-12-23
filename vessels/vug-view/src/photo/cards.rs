@@ -74,7 +74,7 @@ pub(super) fn extrude_named(view: &mut View, i: usize, doc: &Doc, p: &Proposal, 
         return Some(true);
     }
     let Some(slot) = slot else {
-        ph.note = Some(format!("refused by the sketch outer {outer} names no face slot"));
+        ph.note = Some(format!("refused by the sketch: there is no outline {outer} in it; pick the outline again"));
         return Some(true);
     };
     Some(enter_extrude(view, i, (slot, dir, length)))

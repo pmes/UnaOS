@@ -1,0 +1,25 @@
+file: unaos/libs/cad/vugface_core/src/sketch/dimension.rs
+mutation:
+- refused: refused && self.clash.contains(&d.constraint) }
++ refused: false }
+run: cargo test --offline -p vug-view --test sketch
+rc 101; RED; reverted, bytes the same
+
+test a_click_with_the_line_tool_creates_nothing_and_esc_selects ... ok
+test a_circle_grows_live_and_backspace_erases_it ... ok
+test dimension_tool_makes_the_rectangle_exact ... ok
+test a_length_of_nought_is_refused_in_a_sentence ... ok
+test a_typed_pull_gives_the_box_volume ... ok
+test dimensioned_rectangle_is_dof_zero_with_one_profile ... ok
+test extrude_ten_gives_the_box_volume ... ok
+test frames_a_dimension_refused ... ignored, writes frames
+test a_conflicting_dimension_is_refused_and_the_sketch_is_unchanged ... FAILED
+test pull_commits_a_body_that_replaces_the_mesh ... ok
+test rectangle_by_events_infers_h_v_and_coincident ... ok
+test the_cocoa_delete_erases_as_backspace_does ... ok
+test unproject_round_trips_on_each_world_plane ... ok
+test the_profile_is_tinted ... ok
+thread 'a_conflicting_dimension_is_refused_and_the_sketch_is_unchanged' (32205) panicked at vessels/vug-view/tests/sketch.rs:355:5:
+assertion `left == right` failed
+  left: [("10", false), ("16", false), ("16", true)]
+test result: FAILED. 12 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.12s

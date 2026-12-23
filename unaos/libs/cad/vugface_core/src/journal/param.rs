@@ -328,7 +328,7 @@ impl Journal {
             }
             Typed::Literal(v, second) if matches!(s, Stmt::Param { .. }) => {
                 if second.is_some() {
-                    return Err(format!("line {n}: Invalid"));
+                    return Err(format!("line {n}: this row takes one figure, and two are typed; keep one"));
                 }
                 vec![doc_core::f64_text(*v)]
             }
@@ -336,7 +336,7 @@ impl Journal {
                 let mut w = with_value(bare(s), *v).ok_or_else(|| format!("line {n}: no value"))?;
                 match (&mut w, second) {
                     (Stmt::Chamfer { d2, .. }, Some(b)) => *d2 = *b,
-                    (_, Some(_)) => return Err(format!("line {n}: Invalid")),
+                    (_, Some(_)) => return Err(format!("line {n}: this row takes one figure, and two are typed; keep one")),
                     _ => {}
                 }
                 let wl = stmt_text(&w);

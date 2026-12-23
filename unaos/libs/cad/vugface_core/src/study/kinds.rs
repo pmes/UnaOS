@@ -40,7 +40,7 @@ pub fn kind_of_shown(id: String, text: String, solved: KindSolved, secs: f64) ->
         tris.extend([[n[0], n[3], n[5]], [n[3], n[1], n[4]], [n[5], n[4], n[2]], [n[3], n[4], n[5]]]);
     }
     let pos: Vec<[f64; 3]> = m.nodes.iter().map(|p| [p.x, p.y, p.z]).collect();
-    let surface = Arc::new(Model::from_triangles(&pos, &tris).map_err(|e| format!("{e:?}"))?);
+    let surface = Arc::new(Model::from_triangles(&pos, &tris)?);
     let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     for p in &m.nodes {
         for (k, v) in [p.x, p.y, p.z].into_iter().enumerate() {
