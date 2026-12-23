@@ -283,7 +283,7 @@ fn a_computed_value_the_statement_refuses_is_named_at_its_line() {
 }
 
 /// MEASURED on the first run: the fault replay names for a computed radius of -60, at the sweeping feature's line.
-const NEGATIVE_RADIUS_FAULT: &str = "Brep(BadParam(\"profile arc radius\"))";
+const NEGATIVE_RADIUS_FAULT: &str = "Brep: the profile arc radius given makes no shape; it must be greater than zero";
 
 #[test]
 fn replay_with_refuses_by_name() {

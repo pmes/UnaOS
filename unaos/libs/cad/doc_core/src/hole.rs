@@ -193,7 +193,7 @@ impl core::fmt::Display for HoleFault {
                     Fault::Brep(r @ brep_core::Refusal::CrossesItself { .. }) => f.write_str(&r.sentence().unwrap_or_default()),
                     _ if sink => write!(
                         f,
-                        "the countersink runs into a rounded edge or another face in a way that is not built yet; keep it clear of it, or use a counterbore ({fault:?})"
+                        "the countersink runs into a rounded edge or another face in a way that is not built yet; keep it clear of it, or use a counterbore"
                     ),
                     // SR1603: a cone across a face up to its point is not built (CUT-CONE SR1627: brep_core `trim::ON_TIP`).
                     Fault::Brep(brep_core::Refusal::Unsupported(_)) if *pointed => f.write_str(
@@ -203,10 +203,11 @@ impl core::fmt::Display for HoleFault {
                         write!(f, "the hole only just touches another face of the body ({what}); move it or change its size a little")
                     }
                     Fault::Brep(brep_core::Refusal::NotClosedForm { .. }) => {
-                        write!(f, "the hole meets another round face in a way that is not built: as wide as the shaft or the hole it crosses, breaking out through its side, or meeting a cone or a rounded edge; change its width or move it ({fault:?})")
+                        write!(f, "the hole meets another round face in a way that is not built: as wide as the shaft or the hole it crosses, breaking out through its side, or meeting a cone or a rounded edge; change its width or move it")
                     }
                     Fault::Brep(brep_core::Refusal::Unsupported(why)) if [brep_core::boolean::CROSS_NEAR, brep_core::boolean::SLOPE_NEAR, brep_core::cylcyl::THIN_WALL].contains(why) => f.write_str(why),
-                    other => write!(f, "the hole could not be cut ({other:?}); move it or change its size"),
+                    Fault::Brep(r) => write!(f, "the hole could not be cut there: {}", r.words()),
+                    _ => f.write_str("the hole could not be cut there; move it or change its size"),
                 }
             }
         }

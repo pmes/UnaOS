@@ -193,13 +193,13 @@ fn a_pair_sets_the_count_and_the_step_and_an_expression_goes_into_the_count() {
 fn a_count_or_spacing_that_fails_refuses_by_line_and_keeps_the_body() {
     // A row of three holes 12 apart; `3,6` would make them touch (6 = the diameter): refused by name, the body kept.
     // MEASURED on the first run: along y the pair refuses Contact "edge tangent to face" (along x, doc_core's test,
-    // "tangent faces"): brep_core's own sentence either way (its bare name before SR1751), carried with the instance index.
+    // "tangent faces"): the screen's own sentence for a pattern (the program's names before SR1753).
     let mut f = open(&format!("{HEAD}{}pattern p1 of=h1 kind=linear dir=[0 1 0] spacing=12 count=3\n", plate_and_hole()));
     let before = f.text();
     f.edit("PATTERN P1", "3,6");
     let note = f.v.design.journal.note.clone().unwrap_or_default();
     println!("note: {note}");
-    assert!(note.starts_with("line 16: Instance(1, Brep: an edge only touches a round face there"), "{note}");
+    assert!(note.starts_with("line 16: Pattern: number 2 only just touches another or an edge of the body; change the spacing a little"), "{note}");
     assert_eq!(f.text(), before, "the document is unchanged");
     assert_eq!(f.bodies(), 1, "the body stays drawn");
     f.check("the last good body", holes(3.0));

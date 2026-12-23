@@ -34,7 +34,7 @@ pub(super) fn turned(s: &Brep, other: &Brep, tol: Tol) -> Option<Brep> {
         // SR1726: between the two, a cut wall it lies over has the say, if only that the seam stays.
         let to = nearest(tol.lin).or_else(|| match off_mouths(&s.faces[fi], &uv, other, tol) {
             Some(p) => p,
-            None => nearest(-tol.lin).or_else(|| touched(&s.faces[fi], &uv, other, tol)),
+            None => nearest(-tol.lin).or_else(|| touched(&s.faces[fi], &uv, other, tol)).or_else(|| on_bend(s, &rims, &s.faces[fi].surface, other, tol)),
         });
         let Some(p) = to else { continue };
         let d = wrap(ang(&f, p) - uv.u0);
@@ -79,6 +79,20 @@ fn off_mouths(f: &Face, uv: &UvBox, other: &Brep, tol: Tol) -> Option<Option<Vec
             return None;
         }
         Some((0..12).find(|&i| clear(i)).filter(|&i| i > 0).map(|i| g.surface.point(own + TAU * i as f64 / 12.0, lo)))
+    })
+}
+
+/// FLANGE-ON-BEND (LEDGER SR1753): the corner of the rim a bend of `other` ends in, where band `band` starts from that very rim (a flange's bore on
+/// a pipe's bend): the bend's own seam cannot turn, so the band's stands there.
+fn on_bend(s: &Brep, rims: &[u32; 2], band: &Surface, other: &Brep, tol: Tol) -> Option<Vec3> {
+    let mine: Vec<(Frame, f64)> = rims.iter().filter_map(|&e| if let Curve::Circle { f, r } = s.edges[e as usize].curve { Some((f, r)) } else { None }).collect();
+    (0..other.faces.len()).filter(|&k| near::along_bend(&other.faces[k].surface, band, tol)).find_map(|k| {
+        other.face_loops(k as u32).flat_map(|l| &other.loops[l as usize].coedges).find_map(|&c| {
+            let e = &other.edges[other.coedges[c as usize].edge as usize];
+            let Curve::Circle { f, r } = e.curve else { return None };
+            let same = e.v[0] == e.v[1] && mine.iter().any(|(g, q)| g.o.dist(f.o) <= tol.lin && g.z.cross(f.z).mag() <= tol.ang && libm::fabs(q - r) <= tol.lin);
+            same.then(|| other.vertices[e.v[0] as usize].p)
+        })
     })
 }
 

@@ -38,10 +38,21 @@ fn each_part_is_the_part_drawn() {
     let screw = pi * 2.25 * 2.25 * 0.25 + pi / 3.0 * (64.0 - 2.25f64.powi(3));
     let hinge = 3600.0 + 36.0 * (pi * 20.25 - shared) - 36.0 * pi * 6.25 - 3.0 * screw;
     let link = 9600.0 + 2.0 * (50.0 * pi * 12.0 + 50.0 * pi * 4.0) - 16.0 * pi * 12.0;
-    for (name, want) in [("04-hinge-leaf", hinge), ("11-link", link)] {
+    // The elbow: its bend by Pappus, two flanges, eight bolt holes.
+    let elbow = pi * (289.0 - 196.0) * 25.0 * pi + 16.0 * pi * (1024.0 - 196.0 - 4.0 * 3.3 * 3.3);
+    for (name, want) in [("03-pipe-elbow", elbow), ("04-hinge-leaf", hinge), ("11-link", link)] {
         let got = part(name);
         assert!(((got - want) / want).abs() < 1e-12, "{name}: {got} and {want}");
     }
+}
+
+/// The flange drawn back over the bend, as the elbow was first drawn: it says which way to draw it.
+#[test]
+fn a_flange_over_a_bend_says_what_to_do() {
+    let p = format!("{}/../../../../docs/dev/evidence/wave36-seat/vugparts/tried/03-pipe-elbow.vug.txt", env!("CARGO_MANIFEST_DIR"));
+    let d = read(&std::fs::read_to_string(&p).unwrap()).unwrap();
+    let said = replay(&d, d.tol).failures[0].to_string();
+    assert!(said.starts_with("line 16, fa: Brep: a straight round wall runs along the bend of a pipe") && said.contains("draw the flange or the collar outward from the end of the bend"), "{said}");
 }
 
 /// A person reads what is wrong and what to do, not the program's own names for it.

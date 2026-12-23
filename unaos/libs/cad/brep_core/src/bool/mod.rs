@@ -111,7 +111,7 @@ mod near;
 mod regularise;
 mod seam; // SEAM-TURN (SR1652)
 mod split;
-pub use near::{CONE_NEAR, CROSS_NEAR, RING_NEAR, SLOPE_NEAR, TAPER_NEAR};
+pub use near::{CONE_NEAR, CROSS_NEAR, OVER_BEND, RING_NEAR, SLOPE_NEAR, TAPER_NEAR};
 use meet::{Meet, by_first, curve_dist, curve_param, curve_surface, edge_cross, edge_meets, edge_param, line_circle3, param_tol, wrap};
 use near::{face_clear, misses};
 use regularise::regularise;
@@ -518,6 +518,9 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             };
             let meet = match intersect(sa, sb, tol) {
                 Err(_) if apart() => continue,
+                // FLANGE-ON-BEND (SR1753): a pipe's bend and the bore of the flange on its end, that share its rim and no more.
+                Err(_) if near::back_to_back((a, fa, &fedges[0]), (b, fb, &fedges[1]), tol) => continue,
+                Err(Refusal::NotClosedForm { .. }) if near::along_bend(sa, sb, tol) => return Err(Refusal::Unsupported(near::OVER_BEND)),
                 // RIM-OPENED (SR1752): the blend of a ring and the flat or the wall its rim lies in.
                 Err(Refusal::Undecided { .. }) if rests_on(b, fb, &fedges[1], &efaces[1], sa, tol) || rests_on(a, fa, &fedges[0], &efaces[0], sb, tol) => continue,
                 x => x?,

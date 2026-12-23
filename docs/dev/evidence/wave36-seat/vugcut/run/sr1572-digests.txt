@@ -138,3 +138,5 @@ wave36-seat/vugparts/parts/02-v-pulley.vug failures 0
   pul mass 4349434a740d0a7a tess d127b0f9ff0c7103
 wave36-seat/vugparts/parts/12-slotted-hub.vug failures 0
   disc mass 2b1005a4b1d0e090 tess 080472d08cde8caf
+wave36-seat/vugparts/parts/03-pipe-elbow.vug failures 0
+  pipe mass 422d80160c189f10 tess 5aa96fe2f9a60e49

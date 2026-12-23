@@ -215,7 +215,6 @@ impl Refusal {
     /// The refusal as a sentence that says what to do, for the ones that carry a figure (the `Unsupported` ones of the same
     /// modules are sentences already).
     pub fn sentence(&self) -> Option<alloc::string::String> {
-        let mm = |x: f64| libm::floor(x * 1e3) / 1e3;
         match self {
             Refusal::TaperCloses { what, depth, max } => Some(alloc::format!(
                 "the taper closes {} mm along, where {what}; make the extrude shorter than that, or the taper less than {} degrees",
@@ -249,6 +248,51 @@ impl Refusal {
             Refusal::CoEdgeCount { .. } => Some(alloc::format!("{} (more than two faces on one edge)", contact_words("solids meet along an edge")?)),
             _ => None,
         }
+    }
+
+    /// FLANGE-ON-BEND (LEDGER SR1753): what any refusal says to a person: its sentence, the words it carries, or what it was about. Never the
+    /// program's own dump of it.
+    pub fn words(&self) -> alloc::string::String {
+        use alloc::string::ToString;
+        if let Some(s) = self.sentence() {
+            return s;
+        }
+        match self {
+            Refusal::Unsupported(what) => what.to_string(),
+            Refusal::BadParam(what) => alloc::format!("the {what} given makes no shape; it must be greater than zero"),
+            Refusal::NotClosedForm { a, b } => alloc::format!(
+                "{} and {} cut into each other there along an edge that is not built; keep them apart, or change the size or the place of one",
+                kind_words(*a),
+                kind_words(*b)
+            ),
+            Refusal::Undecided { a, b, .. } => alloc::format!(
+                "{} and {} only touch there, or as good as; move one into the other a little, or clear of it",
+                kind_words(*a),
+                kind_words(*b)
+            ),
+            Refusal::RadiusTooLarge { max, .. } => alloc::format!("the rounding or chamfer runs into another edge there; keep it under {} mm", mm(*max)),
+            Refusal::CornerNotBlended { .. } => "the edges meet at a corner whose rounding is not built; round all three edges there by one size, or leave the corner square".into(),
+            Refusal::Contact { what, .. } => alloc::format!("the two bodies touch there in a way that is not built ({what}); move one of them a little"),
+            Refusal::ObliqueArc => "a round outline is pushed along a slant, which makes no round wall; push it square to its sketch".into(),
+            Refusal::ProfileCrossesAxis => "the outline lies on both sides of the line it is turned about; keep it on one side".into(),
+            Refusal::Degenerate(_) => "a length or a direction there comes to nothing; check the figures".into(),
+            _ => "the shape could not be made there; change its size or its place a little".into(),
+        }
+    }
+}
+
+/// Down to a thousandth of a millimetre.
+fn mm(x: f64) -> f64 {
+    libm::floor(x * 1e3) / 1e3
+}
+
+fn kind_words(k: SurfaceKind) -> &'static str {
+    match k {
+        SurfaceKind::Plane => "a flat face",
+        SurfaceKind::Cylinder => "a round face",
+        SurfaceKind::Cone => "a tapered face",
+        SurfaceKind::Sphere => "a ball face",
+        SurfaceKind::Torus => "a rounded edge or a bend",
     }
 }
 

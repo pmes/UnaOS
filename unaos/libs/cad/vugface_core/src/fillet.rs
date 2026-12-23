@@ -116,24 +116,20 @@ pub fn edge_at<X: Face>(view: &View<X>, model: &Model, body: &Body, x: f64, y: f
     Some(Picked { brep: k, edge: ed.id, name: ed.name, pts: edge_points(b, e) })
 }
 
-/// A brep_core refusal as a note: the sentence a document says for one too large (EDGE-TOOL-LETTERS, SR1694), a named contact's or
-/// construction's own words, any other by its name; at the edge, a corner's at its vertex.
+/// A brep_core refusal as a note: the sentence a document says for one too large (EDGE-TOOL-LETTERS, SR1694), any other in brep_core's words; at the edge, a corner's at its vertex.
 fn refusal_note(r: &Refusal, b: &Brep, e: &Picked) -> Note {
     let mid = midpoint(&e.pts);
     match *r {
         Refusal::RadiusTooLarge { max, .. } => Note { text: doc_core::too_large_words(max), at: mid },
-        Refusal::CornerNotBlended { vertex, reason } => {
-            // VUGBREPCORNER (SR512) composed: the corner's reason rides the note.
+        Refusal::CornerNotBlended { vertex, .. } => {
+            // VUGBREPCORNER (SR512) composed: the note stands at the corner.
             let at = match b.find(vertex) {
                 Some(Entity::Vertex(i)) => xyz(b.vertices[i as usize].p),
                 _ => mid,
             };
-            Note { text: format!("CornerNotBlended {reason}"), at }
+            Note { text: r.words(), at }
         }
-        Refusal::Unsupported(what) => Note { text: format!("Unsupported: {what}"), at: mid },
-        Refusal::RimBlocked { .. } => Note { text: String::from(brep_core::RIM_BLOCKED), at: mid },
-        Refusal::Contact { what, .. } => Note { text: r.sentence().unwrap_or_else(|| format!("Contact: {what}")), at: mid },
-        _ => Note { text: refusal_word(&format!("{r:?}")), at: mid },
+        _ => Note { text: r.words(), at: mid },
     }
 }
 

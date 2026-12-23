@@ -156,7 +156,7 @@ pub use replay::{StudyItem, StudyOut, StudyPart, StudySweep, face_word}; // VUGS
 pub use replay::NoEffect; // EDIT-SIDE-BRANCH (SR1654)
 pub use replay::FaceChoice; // VUGSTUDYLIFT (SR1387)
 pub use replay::too_large_words; // EDGE-TOOL-LETTERS (SR1694)
-pub use replay::rim_words; // RIM-OPENED (SR1752)
+pub use replay::{instance_words, rim_words}; // MODEL-KEYS (SR1649), RIM-OPENED (SR1752)
 pub use study::{Limits, Solved, StudyFault, Whose, solve_study}; // VUGSTUDYSOLVE (SR1371)
 pub use study::{Progress, STUDY_GENERAL_GRADE, StudyStage, solve_study_watched}; // FEAROUNDHOLE (SR1409)
 pub use study::{FORECAST_BYTES_PER_ELEMENT, FORECAST_SECONDS_PER_ELEMENT, FORECAST_SPREAD, forecast_study, forecast_words}; // VOLMESH-FORECAST (SR1542)
