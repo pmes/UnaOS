@@ -632,7 +632,7 @@ pub fn selftest_once() {
         DONE.store(false, Ordering::Relaxed); // not our turn yet — retry next pass
         return;
     }
-    let Ok(fs) = crate::fs::fat::mount() else {
+    let Ok(fs) = crate::fs::sysdisk::mount() else {
         serial_println!(":: [btbond] store round-trip: no FAT volume — SKIPPED ::");
         return;
     };

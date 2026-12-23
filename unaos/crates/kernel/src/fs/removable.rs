@@ -912,3 +912,21 @@ fn remtrash_at_mount() {
         }
     }
 }
+
+/// SYSDISK (SR10494): a person signed in. A stick that came in dirty while nobody could write to it was mounted without its
+/// check (`resolve_task`): it leaves the list here, and the next [`service`] pass mounts it again, with the check.
+pub fn remount_held() {
+    let again: Vec<RemVol> = {
+        let mut m = MOUNTED.lock();
+        let (again, keep) = m.drain(..).partition(|v: &RemVol| v.st.came_dirty && v.disk.here() && crate::fs::sysdisk::left_out(v.source()));
+        *m = keep;
+        again
+    };
+    for v in again.iter() {
+        crate::fs::volbind::detach(crate::fs::volbind::Key::Src(v.source()));
+        serial_println!("[volumes] unmounted /volumes/{} reason=check-owed slot={} ::", v.name, v.slot_id);
+    }
+    if !again.is_empty() {
+        SEEN_GEN.store(u64::MAX, Ordering::Release);
+    }
+}

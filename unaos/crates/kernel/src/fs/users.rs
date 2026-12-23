@@ -901,7 +901,7 @@ pub fn login(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
     let was = SESSION_UID.swap(0, core::sync::atomic::Ordering::AcqRel); if !arch_session_login(id, name) {
         SESSION_UID.store(was, core::sync::atomic::Ordering::Release); // refused: the session that was open stays
         return Err(UsersError::Refused);
-    } SESSION_UID.store(id, core::sync::atomic::Ordering::Release); // HELDHOME (SR10305): see `session_uid`
+    } SESSION_UID.store(id, core::sync::atomic::Ordering::Release); crate::fs::sysdisk::signed_in(); // HELDHOME (SR10305): see `session_uid`
     crate::fs::volbind::on_login(&alloc::format!("user:{}#{}", core::str::from_utf8(name).unwrap_or("?"), id)); // PATHAUTH3 R2.2 (SR10269): every unbound medium is the new session's
     // M2: `/home/<name>` exists from the first login on — created here, on the EL0 FAT volume. A volume
     // that cannot take the write (read-only, vetoed) still opens the session: the home is owed, not the
@@ -5716,6 +5716,9 @@ fn seat_adopt(out: &seatm::Out) {
     };
     #[cfg(feature = "witness")]
     cardaccounts_said(&imgs, img.as_deref(), out);
+    if let Some(s) = rung.and_then(|i| rung_source(i).or_else(|| rung_volume(i))) {
+        crate::fs::sysdisk::accounts(s, matches!(out.pin, seatm::Pin::Fat { rung: p, .. } if Some(p as usize) == rung)); // SR10494: that disk, and no other
+    }
     let mut t = TABLE.lock();
     match img.as_ref().and_then(|b| parse_image(b).ok()) {
         Some(p) => {
@@ -6014,7 +6017,7 @@ pub fn nobody_desktop() -> bool {
 fn seat_desktop() {
     use core::sync::atomic::Ordering;
     NOBODY.store(true, Ordering::Release);
-    crate::fs::bootfat::nobodys();
+    crate::fs::sysdisk::decided();
     serial_println!("[login] nobody's desktop: files as anon, plugged disks read-only, no homes, no accounts files; removable disks not asked for accounts: {:?}", not_asked());
     SERVICED.store(true, Ordering::Relaxed);
     let rungs = *SEAT_RUNGS.lock();
@@ -6035,7 +6038,7 @@ fn seat_desktop() {
 /// successful read before — the store is adopted and seated (`seat_adopt`), so writes are allowed from here.
 fn seat_published() {
     use core::sync::atomic::Ordering;
-    crate::fs::bootfat::chosen();
+    crate::fs::sysdisk::decided();
     acct_on_known(); crate::fs::bootstep::close("users-load", &alloc::format!("store={} via={} users={}", seat_word(), store_via(), count())); // BUSYACCOUNTS (SR10241): known — a store that was unreadable recovers here (screen down, stage from the real store)
     #[cfg(all(feature = "loginst", feature = "tests-at-boot"))]
     LOGINST_LIVE.store(true, Ordering::Release); // LOGINORDER (B206): the chain is live from here to the end of this arm — the desktop press battery waits for it

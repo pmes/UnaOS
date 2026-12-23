@@ -190,6 +190,8 @@ pub mod appres;
 pub mod attrfacts;
 /// ROOTDISK2 (B401, R99): the boot FAT is sacred — read-only for every principal, `fat_unlock` for the installer.
 pub mod bootfat;
+/// SYSDISK (SR10494): which disks of this boot are the system's, and where the kernel's own files go.
+pub mod sysdisk;
 /// ROOTDISK2 (B401, R99): the boot log on UnaFS (`/var/log/boot-<n>.log`), not `UNAOS.LOG` on the boot FAT.
 pub mod bootlog;
 /// SEARCH (B417 LAUNCHER; QUARRY3 B413 joins): `by_name(prefix, limit)` — files by name, ONE range scan of UnaFS's name index (NAMEINDEX B432); a FAT root walks.

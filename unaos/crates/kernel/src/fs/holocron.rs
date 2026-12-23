@@ -105,6 +105,7 @@
 use crate::sync::Mutex;
 
 use crate::hash::crc32;
+use crate::fs::sysdisk; // SR10495: the store is on the disk the system chose, or in memory
 
 // =========================================================================================
 // FORMAT CONSTANTS
@@ -724,7 +725,7 @@ fn store_dir(fs: &crate::fs::fat::FatFs, create: bool) -> Result<u32, HcronError
 /// has a previous generation worth protecting.
 fn write_store_file(leaf: &str, data: &[u8]) -> Result<(), HcronError> {
     if crate::fs::sysleaf::active() { return crate::fs::sysleaf::write(leaf, data).map_err(seat_err); } // BOOTFATSEAM (B453, R99)
-    let fs = crate::fs::fat::mount().map_err(|_| HcronError::NoStorage)?;
+    let fs = sysdisk::mount().map_err(|_| HcronError::NoStorage)?;
     if fs.write_veto().is_some() {
         return Err(HcronError::ReadOnly);
     }
@@ -766,7 +767,7 @@ fn write_store_file(leaf: &str, data: &[u8]) -> Result<(), HcronError> {
 #[cfg(feature = "hcronst")]
 fn unlink_store_file(leaf: &str) -> Result<(), HcronError> {
     if crate::fs::sysleaf::active() { return crate::fs::sysleaf::unlink(leaf).map_err(seat_err); } // BOOTFATSEAM (B453, R99)
-    let fs = crate::fs::fat::mount().map_err(|_| HcronError::NoStorage)?;
+    let fs = sysdisk::mount().map_err(|_| HcronError::NoStorage)?;
     if fs.write_veto().is_some() {
         return Err(HcronError::ReadOnly);
     }
@@ -833,7 +834,7 @@ fn publish_store_file(data: &[u8]) -> Result<(), HcronError> {
     proof?;
 
     // 3 + 4. Swap, under one mount.
-    let fs = crate::fs::fat::mount().map_err(|_| HcronError::NoStorage)?;
+    let fs = sysdisk::mount().map_err(|_| HcronError::NoStorage)?;
     if fs.write_veto().is_some() {
         return Err(HcronError::ReadOnly);
     }
@@ -866,7 +867,7 @@ fn publish_store_file(data: &[u8]) -> Result<(), HcronError> {
 /// evidence survived.
 fn quarantine_store_file(leaf: &str) -> Result<(), HcronError> {
     if crate::fs::sysleaf::active() { return if matches!(crate::fs::sysleaf::read(leaf, HCRON_IMAGE_MAX), crate::fs::sysleaf::Leaf::Absent) { Ok(()) } else { crate::fs::sysleaf::rename(leaf, HCRON_BAD_FILE).map_err(seat_err) }; } // BOOTFATSEAM (B453, R99)
-    let fs = crate::fs::fat::mount().map_err(|_| HcronError::NoStorage)?;
+    let fs = sysdisk::mount().map_err(|_| HcronError::NoStorage)?;
     if fs.write_veto().is_some() {
         return Err(HcronError::ReadOnly);
     }
@@ -933,7 +934,7 @@ pub fn load_once() {
     if crate::drivers::block::info().is_none() && !crate::fs::sysleaf::active() { // BOOTFATSEAM (B453): a native root answers without the global slot (the rMBP's card is `sdhc`)
         return; // storage not up yet — try again next pass, without latching
     }
-    if !crate::fs::sysleaf::active() && crate::fs::bootfat::bonds_wait() {
+    if !crate::fs::sysleaf::active() && sysdisk::bonds_wait() {
         return; // NOBODYKERNELWRITES (SR10482): a disk nobody chose is not asked for pairings; nothing is latched
     }
 
@@ -1190,7 +1191,7 @@ pub fn flush_if_dirty() {
     if crate::drivers::block::info().is_none() {
         return; // no medium to write to yet; stay dirty and retry
     }
-    if !crate::fs::sysleaf::active() && crate::fs::bootfat::bonds_wait() {
+    if !crate::fs::sysleaf::active() && sysdisk::bonds_wait() {
         return; // NOBODYKERNELWRITES (SR10482): the pairings stay in memory, still dirty
     }
     if ehci_hid_busy() {
@@ -1600,7 +1601,7 @@ pub fn selftest_once() {
     }
     const SCRATCH: &str = "HCRNTEST.DAT";
 
-    let Ok(fs) = crate::fs::fat::mount() else {
+    let Ok(fs) = sysdisk::mount() else {
         serial_println!(":: [hcron] store round-trip: no FAT volume — SKIPPED ::");
         return;
     };
@@ -1866,7 +1867,7 @@ fn seat_read(leaf: &str, out: &mut alloc::vec::Vec<u8>) -> Result<(), HcronError
 /// error: `load_once` does not latch on it); an over-long file is `TrailingBytes` (not ours, as before); the read is
 /// whole or `Io` (`FatFs::read_whole`), never a part.
 fn fat_read(leaf: &str, out: &mut alloc::vec::Vec<u8>) -> Result<(), HcronError> {
-    let fs = crate::fs::fat::mount().map_err(|e| match e {
+    let fs = sysdisk::mount().map_err(|e| match e {
         crate::fs::fat::FatError::NoDisk | crate::fs::fat::FatError::NotFat => HcronError::NoStorage,
         _ => HcronError::Io,
     })?;

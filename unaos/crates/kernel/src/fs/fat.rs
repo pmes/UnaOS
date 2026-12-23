@@ -4461,6 +4461,11 @@ impl FatFs {
             permit::disarm(NAME, "internal error: reserve pass invoked on a non-Sdhc volume");
             return None;
         }
+        let _ = crate::fs::bootdisk::locate(); // the root pass is the main loop's next step; asked here, the card's part in it is known
+        if crate::fs::sysdisk::left_out(self.source) {
+            permit::disarm(NAME, "this card is not the system's disk, so the kernel's own record is not written to it (SR10495)");
+            return None;
+        }
 
         // --- locate. ADOPT-ONLY: absent is a refusal, never a create. ---
         let de = match self.find_located(NAME) {

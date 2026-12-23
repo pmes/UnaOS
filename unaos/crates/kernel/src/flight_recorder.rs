@@ -222,7 +222,7 @@ static LOG_VOL_REFUSED: AtomicBool = AtomicBool::new(false);
 /// device is registered — which `volume_matches` treats as a mismatch against any latched non-zero
 /// digest, the fail-closed direction.
 fn default_inquiry_digest() -> u64 {
-    let Some(d) = crate::drivers::block::info() else {
+    let Some(d) = crate::fs::sysdisk::device() else {
         return 0;
     };
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -241,7 +241,7 @@ fn latch_volume(fs: &crate::fs::fat::FatFs) {
     LOG_VOL_ID.store(vol_id, Ordering::Relaxed);
     LOG_VOL_CLUSTERS.store(clusters, Ordering::Relaxed);
     LOG_VOL_BLOCKS.store(
-        crate::drivers::block::info().map(|d| d.num_blocks).unwrap_or(0),
+        crate::fs::sysdisk::device().map(|d| d.num_blocks).unwrap_or(0),
         Ordering::Relaxed,
     );
     LOG_VOL_INQ.store(default_inquiry_digest(), Ordering::Relaxed);
@@ -257,7 +257,7 @@ fn volume_matches(fs: &crate::fs::fat::FatFs) -> bool {
         return true;
     }
     let (vol_id, clusters) = fs.volume_fingerprint();
-    let blocks = crate::drivers::block::info().map(|d| d.num_blocks).unwrap_or(0);
+    let blocks = crate::fs::sysdisk::device().map(|d| d.num_blocks).unwrap_or(0);
     vol_id == LOG_VOL_ID.load(Ordering::Relaxed)
         && clusters == LOG_VOL_CLUSTERS.load(Ordering::Relaxed)
         && blocks == LOG_VOL_BLOCKS.load(Ordering::Relaxed)
@@ -269,10 +269,10 @@ fn volume_matches(fs: &crate::fs::fat::FatFs) -> bool {
 fn refuse_foreign_volume(fs: &crate::fs::fat::FatFs) -> crate::fs::fat::FatError {
     if !LOG_VOL_REFUSED.swap(true, Ordering::Relaxed) {
         let (vol_id, clusters) = fs.volume_fingerprint();
-        let blocks = crate::drivers::block::info().map(|d| d.num_blocks).unwrap_or(0);
+        let blocks = crate::fs::sysdisk::device().map(|d| d.num_blocks).unwrap_or(0);
         serial_println!(
             ":: FR: flush REFUSED — {} was reserved on volume id={:#010x} clusters={} blocks={}, but \
-             BlockSource::Default now resolves to volume id={:#010x} clusters={} blocks={}; the boot \
+             the system's disk is now volume id={:#010x} clusters={} blocks={}; the boot \
              volume changed under the recorder and it does not follow (first, once) ::",
             LOG_NAME,
             LOG_VOL_ID.load(Ordering::Relaxed),
@@ -356,8 +356,8 @@ fn stamp_reservation(reused: bool) -> Result<usize, crate::fs::fat::FatError> {
 ///
 /// A directory under the name is a permanent failure (`IsDirectory`) — never delete it.
 fn reserve_log() -> Result<(u32, u32, bool), crate::fs::fat::FatError> {
-    use crate::fs::fat::{self, FatError};
-    let fs = fat::mount()?;
+    use crate::fs::fat::FatError;
+    let fs = crate::fs::sysdisk::mount()?; // SR10495: the disk the system chose, never whatever is in the global slot
     // FRVOL (GR21): bind the recorder to THIS volume before the first directory byte moves. Every
     // later flush re-derives its disk from `BlockSource::Default`, which a hot-plug can re-point.
     latch_volume(&fs);
@@ -396,7 +396,7 @@ fn reserve_log() -> Result<(u32, u32, bool), crate::fs::fat::FatError> {
 fn write_log(data: &[u8]) -> Result<usize, crate::fs::fat::FatError> {
     let first = LOG_FIRST.load(Ordering::Acquire);
     let size = LOG_SIZE.load(Ordering::Acquire);
-    let fs = crate::fs::fat::mount()?; // read-only: re-reads the BPB, mutates nothing
+    let fs = crate::fs::sysdisk::mount()?; // read-only: re-reads the BPB, mutates nothing
     // FRVOL (GR21): the mount above resolved `BlockSource::Default` AGAIN. If the global slot changed
     // occupant since the reservation, `first`/`size` now address a stranger's clusters — refuse.
     if !volume_matches(&fs) {
@@ -441,7 +441,7 @@ pub fn service() { #[cfg(feature = "unafs")] let Some(_inline) = worker::gate() 
     #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
     crate::drivers::block::evaluate_boot_medium_once(); if crate::fs::bootlog::divert(snapshot) { #[cfg(feature = "unafs")] worker::hand(); return; } // POINTERFEEL (B535): the FRGUARD verdict is derived (above, inline, on this first storage pass), so the body leaves the hid pump's core from here. ROOTDISK2 (B401, R99): no UNAOS.LOG reservation on the sacred boot FAT — the ring flushes to /var/log/boot-<n>.log on UnaFS
 
-    if crate::fs::bootfat::log_waits() {
+    if crate::fs::sysdisk::log_waits() {
         return; // NOBODYKERNELWRITES (SR10482): nothing is latched, the next pass asks again
     }
 
@@ -454,7 +454,8 @@ pub fn service() { #[cfg(feature = "unafs")] let Some(_inline) = worker::gate() 
     // one honest sentence. Latched to state 2 (permanent): a substitution is not a transient.
     // Byte-inert wherever `default_writable()` is the constant `true` — every x86 build without
     // `sdhcblk`, and every QEMU-virt aarch64 build.
-    if !crate::drivers::block::default_writable()
+    if crate::fs::sysdisk::source() == Some(crate::fs::fat::BlockSource::Default)
+        && !crate::drivers::block::default_writable()
         && RESERVED
             .compare_exchange(0, 2, Ordering::AcqRel, Ordering::Relaxed)
             .is_ok()

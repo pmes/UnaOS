@@ -764,7 +764,7 @@ fn disks_mark() -> u64 {
     eat(crate::install::ahciroot::root_port().and_then(block::ahci_info_port));
     #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
     eat(block::nvme_info());
-    h ^ crate::fs::bootfat::none_chosen() as u64 // SR10485: a verdict reached while plugged disks were left out ends with that state
+    h ^ crate::fs::sysdisk::mark() // SR10485, SR10494: a verdict reached while disks were left out ends when one is chosen or a person signs in
 }
 
 /// Record a bind's failure. A busy disk is no verdict; a volume that refused the mount for another reason leaves none
@@ -7667,17 +7667,17 @@ fn bind_try(h: block::BlockHandle) -> Result<KernelUnaFS, MountError> {
     })
 }
 
-/// NOBODYUNAFSSTICK (SR10485, SR10490): [`bind_try`], but while nothing of this boot is known to be the system's NO disk of
-/// the walk is opened, the internal card reader's included: a mount may write (a queued reclaim). It answers "no volume",
-/// which [`disks_mark`] lets stand only until a disk is chosen. A SATA or NVMe disk that holds the root grant is this boot's
+/// NOBODYUNAFSSTICK (SR10485, SR10490, SR10494): [`bind_try`], but until a person signs in only the disk of the root and the disk
+/// of the accounts are opened: a mount may write (a queued reclaim). Another disk, the internal card reader's included,
+/// answers "no volume", which [`disks_mark`] lets stand only until a disk is chosen or a person signs in. A SATA or NVMe disk that holds the root grant is this boot's
 /// system and is asked before the walk.
 fn bind_unheld(h: block::BlockHandle) -> Result<KernelUnaFS, MountError> {
-    if !crate::fs::bootfat::none_chosen() {
+    if crate::fs::sysdisk::may_bind(h) {
         return bind_try(h);
     }
     static SAID: crate::sync::Mutex<Option<block::BlockHandle>> = crate::sync::Mutex::new(None);
     if handle_info(h).is_some() && SAID.lock().replace(h) != Some(h) {
-        serial_println!("[unafsbind] handle={} not opened: no disk of this boot is known to be the system's (SR10490) ::", handle_kind_name(h));
+        serial_println!("[unafsbind] handle={} not opened: not the system's disk, nobody signed in (SR10490, SR10494) ::", handle_kind_name(h));
     }
     bind_seen(h, answer_of(&MountError::NoVolume));
     Err(MountError::NoVolume)

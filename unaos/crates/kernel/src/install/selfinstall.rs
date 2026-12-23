@@ -202,7 +202,7 @@ fn running_source(port: u8, want: Option<&str>) -> Result<(BlockSource, String),
         let name = source_words(f.source);
         return if want.is_some() { Err(alloc::format!("this computer runs from {}; UnaOS is copied from there", name)) } else { Ok((f.source, name)) };
     }
-    if !crate::fs::bootfat::none_chosen() {
+    if !crate::fs::sysdisk::none_chosen() {
         return Err(String::from("running volume not found"));
     }
     let (from, disks) = attached(port);
@@ -222,7 +222,7 @@ fn attached(port: u8) -> (alloc::vec::Vec<BlockSource>, alloc::vec::Vec<amber_co
 /// The installer window's list, before its confirm: `(token, name)`; the running system's own disk has no token.
 #[cfg(feature = "ahciroot")]
 pub fn sources(port: u8) -> Result<alloc::vec::Vec<(Option<String>, String)>, String> {
-    if matches!(crate::fs::bootdisk::locate(), crate::fs::bootdisk::Verdict::Bound(_)) || !crate::fs::bootfat::none_chosen() {
+    if matches!(crate::fs::bootdisk::locate(), crate::fs::bootdisk::Verdict::Bound(_)) || !crate::fs::sysdisk::none_chosen() {
         return running_source(port, None).map(|(_, n)| alloc::vec![(None, n)]);
     }
     let (_, disks) = attached(port);
@@ -487,7 +487,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
         return oc(false, false, "the card volume is not bootable");
     }
     serial_println!("[install] snapshot src={} files={} bytes={}", src_id.name(), tree.file_count, tree.total_bytes);
-    let from = if crate::fs::bootfat::none_chosen() { alloc::format!(" from {}", src_name) } else { String::new() };
+    let from = if crate::fs::sysdisk::none_chosen() { alloc::format!(" from {}", src_name) } else { String::new() };
     stage("snapshot", &alloc::format!("ok files={} bytes={}{}", tree.file_count, tree.total_bytes, from));
     let mut disk = match AhciDisk::new(sel, &p.verdict) {
         Ok(d) => d,

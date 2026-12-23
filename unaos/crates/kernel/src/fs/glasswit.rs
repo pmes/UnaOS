@@ -835,7 +835,7 @@ fn nobody_files(t: &mut Tally, who: &str) {
 fn nobody_kernel(t: &mut Tally, v: &str) {
     let t0 = crate::arch::ms();
     let (log, bonds) = loop {
-        let w = crate::fs::bootfat::both_waited();
+        let w = crate::fs::sysdisk::both_waited();
         let w = (w.0 || cfg!(feature = "unafs"), w.1); // SR10487: a UnaFS build never writes this file on a FAT disk (R99), so only its absence is judged
         if (w.0 && w.1) || crate::arch::ms().saturating_sub(t0) > 30_000 {
             break w;
