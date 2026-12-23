@@ -5,6 +5,7 @@ use crate::Refusal;
 use crate::conecyl::ConeCyl;
 use crate::conic::ConeFlat;
 use crate::cylcyl::CylCyl;
+use crate::torcut::TorusCut;
 use geom_core::{Degenerate, Vec3};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -65,6 +66,8 @@ pub enum Curve {
     Conic(Box<ConeFlat>),
     /// CONE-CYL (SR1665): a cylinder's section of a cone (conecyl.rs), t the angle about the cylinder's axis. Boxed for the same reason.
     ConeCyl(Box<ConeCyl>),
+    /// CUT-TORUS (SR1720): a flat's, or a parallel round cut's, section of a torus (torcut.rs). Boxed for the same reason.
+    Torus(Box<TorusCut>),
 }
 
 impl Curve {
@@ -77,6 +80,7 @@ impl Curve {
             Curve::CylCyl(c) => c.point(t),
             Curve::Conic(c) => c.point(t),
             Curve::ConeCyl(c) => c.point(t),
+            Curve::Torus(c) => c.point(t),
         }
     }
 
@@ -90,6 +94,7 @@ impl Curve {
             Curve::CylCyl(c) => Some(c.eval(t).1),
             Curve::Conic(c) => Some(c.tangent(t)),
             Curve::ConeCyl(c) => Some(c.eval(t).1),
+            Curve::Torus(c) => Some(c.eval(t).1),
         }
     }
 
@@ -105,6 +110,7 @@ impl Curve {
             Curve::CylCyl(c) => Some(c.bend()),
             Curve::Conic(c) => Some(c.bend(t0, t1)),
             Curve::ConeCyl(c) => Some(c.bend(t0, t1)),
+            Curve::Torus(c) => Some(c.bend(t0, t1)),
         }
     }
 }

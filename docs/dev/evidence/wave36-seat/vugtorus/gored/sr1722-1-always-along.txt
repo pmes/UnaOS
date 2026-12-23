@@ -1,0 +1,8 @@
+unaos/libs/cad/step_core/src/cross.rs
+- Ok(Curve::Torus(Box::new(if along { c } else { c.turned() })))
++ Ok(Curve::Torus(Box::new(if along || true { c } else { c.turned() })))
+
+red: out_and_back
+panicked at unaos/libs/cad/step_core/tests/torus_cut.rs:51:51:
+the same mirrored: Unsupported { entity: "ADVANCED_FACE (trimmed curved face)", instance: 389 }
+reverted

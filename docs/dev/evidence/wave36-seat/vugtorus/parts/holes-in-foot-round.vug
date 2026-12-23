@@ -1,0 +1,19 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1p0 sketch=s1 x=-35 y=-35
+point s1p1 sketch=s1 x=35 y=-35
+point s1p2 sketch=s1 x=35 y=35
+point s1p3 sketch=s1 x=-35 y=35
+line s1l0 sketch=s1 a=s1p0 b=s1p1
+line s1l1 sketch=s1 a=s1p1 b=s1p2
+line s1l2 sketch=s1 a=s1p2 b=s1p3
+line s1l3 sketch=s1 a=s1p3 b=s1p0
+extrude plate sketch=s1 outer=s1l0 dir=[0 0 1] length=8
+sketch s2 o=[0 0 8] z=[0 0 1] x=[1 0 0]
+point p2 sketch=s2 x=0 y=0
+circle c2 sketch=s2 centre=p2 r=12
+extrude boss sketch=s2 outer=c2 dir=[0 0 1] length=22 as=join into=plate
+fillet foot on=boss edges=[[edge [operand 0 [extrude cap_end 0 0]] [operand 1 [swept extrude c2]]]] r=6
+hole bore on=plate face=[operand 1 [extrude cap_end 0 0]] at=[0 0] d=12 depth=thru
+hole bolt on=plate face=[extrude cap_start 0 0] at=[17 0] d=6.6 depth=thru
+pattern bolts of=bolt kind=circular axis_o=[0 0 0] axis_d=[0 0 1] angle=full count=6

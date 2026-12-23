@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- if cut[0] != cut[1] && seam::whole(if cut[0] { &u2 } else { &u1 }, tol) {
++ if (cut[0] || cut[1]) && seam::whole(if cut[0] { &u2 } else { &u1 }, tol) {
+
+red: what_a_collar_is_still_refused_over
+panicked at unaos/libs/cad/brep_core/tests/band_flange.rs:237:62:
+called `Result::unwrap_err()` on an `Ok` value: Brep { vertices: [Vertex { id: Id(1), name: Name { op: Extrude, role: CapStart, a: 0, b: 0 }, p: Vec3 { x: 17.0, y: 0.0, z: 0.0 } }, Vertex { id: Id(3), name: Name { op: Extrude, role: C
+reverted

@@ -1,0 +1,12 @@
+unaos/libs/cad/brep_core/src/tess.rs
+- let deep = if rd.m > 0.0 { rd.m * step * (1.0 + 1e-9) } else { f64::INFINITY };
++ let deep = f64::INFINITY;
+
+red: a_cut_face_is_cut_again, a_sloped_flat, a_flat_across_a_rounded_rim, a_flat_as_deep_as_a_groove, all_three_operations, keyways, grooves_across_a_rounded_rim, holes_through_a_foot_round
+panicked at unaos/libs/cad/brep_core/tests/torus_cut.rs:103:60:
+two flats at 0.3: ChordUnreachable { face: Id(29) }
+panicked at unaos/libs/cad/brep_core/tests/torus_cut.rs:103:60:
+20 degrees through (31.5) at 0.3: ChordUnreachable { face: Id(17) }
+panicked at unaos/libs/cad/brep_core/tests/torus_cut.rs:103:60:
+round 2, flat 9 from the axis, seam 0.3 at 0.3: ChordUnreachable { face: Id(19) }
+reverted

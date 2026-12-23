@@ -64,6 +64,7 @@ mod conic2;
 pub mod curve;
 pub mod cylcyl; // CUT-CROSS (SR1562): two cylinders' section
 pub mod conecyl; // CONE-CYL (SR1665)
+pub mod torcut; // CUT-TORUS (SR1720)
 mod earcut;
 // VUGBREP3 (SR502): fillets and chamfers.
 pub mod fillet;
@@ -93,6 +94,7 @@ pub use conic::ConeFlat;
 pub use curve::{Curve, Frame, NurbsCurve};
 pub use cylcyl::CylCyl;
 pub use conecyl::ConeCyl; // CONE-CYL (SR1665)
+pub use torcut::{Cutter, TorusCut}; // CUT-TORUS (SR1720)
 pub use fillet::{chamfer, fillet};
 pub use mass::{Mass, area, centroid, inertia, properties, volume};
 pub use pattern::{InstanceFault, Layout, PatternRefusal, Patterned, ROW, Step, pattern, unchanged}; // VUGPATTERN (SR1350)
@@ -179,6 +181,9 @@ pub enum Refusal {
     /// "oblique" (not three perpendicular planes), "concave", "unequal-radii" (a chamfer's d1 != d2). The general
     /// vertex blend is VUG-BREP-3-CORNER-UNEQUAL, owed.
     CornerNotBlended { vertex: Id, reason: &'static str },
+    /// CUT-TORUS (LEDGER SR1720): the cut's edge on a torus runs where it crosses itself: the flat, or the side of the round cut, stands
+    /// between `under` and `over` from the middle of the ring (torcut.rs).
+    CrossesItself { under: f64, over: f64 },
     // SHELL (LEDGER SR1552): what `shell` (src/shell.rs) refuses, each by name; `shell_words` says each as a sentence.
     /// A convex cylinder or torus (a rounded edge) whose radius (a torus: its minor radius) `r` is at most the wall `t`:
     /// its inside copy would close.
@@ -224,7 +229,13 @@ impl Refusal {
                 mm(*radius),
                 libm::ceil(*reach * 1e3 - 1e-6) / 1e3
             )),
-            // CUT-TORUS (LEDGER SR1670): a finger groove across a knob's rounded rim, a hole through a bend's side.
+            Refusal::CrossesItself { under, over } => Some(alloc::format!(
+                "the edge of the cut would run where it crosses itself on the rounded edge; keep the flat, or the side of the round cut, less than \
+                 {} mm or more than {} mm from the middle of the ring that rounds it",
+                mm(*under),
+                libm::ceil(*over * 1e3 - 1e-6) / 1e3
+            )),
+            // CUT-TORUS (LEDGER SR1670): a cross hole through a rounded rim, a hole through a bend's side.
             Refusal::NotClosedForm { a: SurfaceKind::Cylinder, b: SurfaceKind::Torus } | Refusal::NotClosedForm { a: SurfaceKind::Torus, b: SurfaceKind::Cylinder } => {
                 Some(CYL_TORUS.into())
             }
@@ -233,9 +244,9 @@ impl Refusal {
     }
 }
 
-/// CUT-TORUS (SR1670): what a cylinder across a torus says (the edge has an exact curve; a cut torus face is what is not built).
-pub const CYL_TORUS: &str = "a round cut or boss crosses a rounded rim or a bend, which is not built yet; for a grip, draw the outline with its finger \
-                             grooves, extrude it, and round its edge last; for a hole, keep it clear of the rounding";
+/// CUT-TORUS (SR1670): what a cylinder across a torus says: its edge has no exact curve (torcut.rs).
+pub const CYL_TORUS: &str = "a round hole or boss runs across a rounded edge or a bend and not along its axis: that edge has no exact curve, so it is \
+                             not built; keep it clear of the rounding, or make the rounding smaller";
 
 impl From<geom_core::Degenerate> for Refusal {
     fn from(d: geom_core::Degenerate) -> Self {

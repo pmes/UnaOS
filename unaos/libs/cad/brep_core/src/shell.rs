@@ -91,7 +91,7 @@ pub fn shell(b: &Brep, open: Id, t: f64, tol: Tol) -> Result<Brep, Refusal> {
             _ => {}
         }
     }
-    if b.edges.iter().any(|e| matches!(e.curve, Curve::Ellipse { .. } | Curve::Nurbs(_) | Curve::Conic(_) | Curve::ConeCyl(_))) {
+    if b.edges.iter().any(|e| matches!(e.curve, Curve::Ellipse { .. } | Curve::Nurbs(_) | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_))) {
         return Err(Refusal::Unsupported("shell of an ellipse or NURBS edge"));
     }
     exact_narrow(b, of, t, tol)?;
@@ -300,6 +300,7 @@ fn mid2(s: &Seg2) -> Vec2 {
         Seg2::Line(a, b) => (*a + *b) * 0.5,
         Seg2::Oval(k) => k.at(k.start + k.sweep * 0.5),
         Seg2::Conic(k) => k.at(k.start + k.sweep * 0.5),
+        Seg2::Ring(k) => k.at(k.start + k.sweep * 0.5),
         Seg2::Arc(k) => {
             let a = k.start + 0.5 * k.sweep;
             Vec2::new(k.centre.x + k.radius * libm::cos(a), k.centre.y + k.radius * libm::sin(a))

@@ -71,7 +71,7 @@ fn heads(s: &Seg2) -> Result<(Vec2, Vec2), Refusal> {
             (d, d)
         }
         Seg2::Arc(k) => (left(at_angle(k.start)) * turn(k), left(at_angle(k.start + k.sweep)) * turn(k)),
-        Seg2::Oval(_) | Seg2::Conic(_) => return Err(NO_OVAL),
+        Seg2::Oval(_) | Seg2::Conic(_) | Seg2::Ring(_) => return Err(NO_OVAL),
     })
 }
 
@@ -222,7 +222,7 @@ fn first_meeting(parts: &[Vec<Part>], sign: f64, tol: Tol) -> (f64, &'static str
                     }
                 }
             }
-            Seg2::Oval(_) | Seg2::Conic(_) => {}
+            Seg2::Oval(_) | Seg2::Conic(_) | Seg2::Ring(_) => {}
         }
     }
     best

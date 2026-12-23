@@ -118,3 +118,9 @@ wave36-seat/feabond/parts/layered-column-buckling.vug failures 0
   left mass 7a5fd999b5bddcd9 tess 3a6b13301ef92f45
   core mass 6489d4b35ba08b01 tess 72801c7015555845
   right mass bf0d894af7ccba21 tess 4588df45efcb7645
+wave36-seat/vugtorus/parts/holes-in-foot-round.vug failures 0
+  plate mass 9bf144087db954a0 tess 492643c91b0db138
+wave36-seat/vugtorus/parts/keyway-into-shoulder.vug failures 0
+  collar mass 8ceba49ae431e606 tess 5871fac71e235ebc
+wave36-seat/vugtorus/parts/knob-as-first-drawn.vug failures 0
+  knob mass 8f5224fa9e6036e1 tess 591eab3aecd1c960

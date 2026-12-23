@@ -155,6 +155,12 @@ pub(crate) fn section_at(c: &Section, t: f64) -> (Vec3, Vec3, Vec3) {
     match c {
         Section::Cross(c) => c.eval(t),
         Section::Cone(c) => c.eval(t),
+        // CUT-TORUS (SR1721): refused at the body read too (owed RING-EDGE-MESH, SR1725); its second derivative by differences.
+        Section::Ring(c) => {
+            const E: f64 = 1e-4;
+            let (p, d) = c.eval(t);
+            (p, d, (c.eval(t + E).1 - c.eval(t - E).1) / (2.0 * E))
+        }
         Section::Taper(c) => c.eval(t), // CONE-CYL (SR1665): its edge is refused at the body read (`check_body`)
         Section::Flat(o) => {
             let (x, y) = (o.f.x * o.a, o.f.y * o.b);
@@ -734,6 +740,7 @@ pub(crate) fn chain(c: &Curve, t0: f64, t1: f64, f: &Field3, tol: Tol) -> Vec<f6
             Section::Flat(o) => o.a.max(o.b),
             Section::Cone(x) => x.speed(t0, t1),
             Section::Taper(x) => x.speed(),
+            Section::Ring(x) => x.speed(t0, t1),
         };
         let cum = size::cumulative(speed * (t1 - t0), 1.0, f.min, t0, t1, &|t| {
             let (p, d, _) = section_at(&x, t);

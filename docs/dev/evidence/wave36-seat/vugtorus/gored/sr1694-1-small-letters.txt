@@ -1,0 +1,10 @@
+- Mode::Fillet => format!("R={}", tool.buffer),
++ Mode::Fillet => format!("r={}", tool.buffer),
+- None => raster::text(fr, "PICK AN EDGE", 6.0, 20.0, col),
++ None => raster::text(fr, "pick an edge", 6.0, 20.0, col),
+
+red: every_letter_the_rounding_tool_says_is_drawn
+thread 'every_letter_the_rounding_tool_says_is_drawn' (27233) panicked at unaos/libs/cad/vugface_core/tests/edge_words.rs:31:5:
+PICK AN EDGE
+
+reverted

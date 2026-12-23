@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/torcut.rs
+- libm::fabs(gap) > slack * (1.0 - 1e-6)
++ libm::fabs(gap) > 0.0
+
+red: where_it_crosses_itself
+panicked at unaos/libs/cad/brep_core/tests/torcut.rs:267:13:
+assertion `left == right` failed
+reverted

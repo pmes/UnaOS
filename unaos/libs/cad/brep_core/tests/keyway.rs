@@ -49,7 +49,7 @@ fn moved(mut b: Brep, d: Vec3) -> Brep {
         match &mut e.curve {
             Curve::Line { o, .. } => *o = *o + d,
             Curve::Circle { f, .. } | Curve::Ellipse { f, .. } => f.o = f.o + d,
-            Curve::Nurbs(_) | Curve::CylCyl(_) | Curve::Conic(_) | Curve::ConeCyl(_) => panic!("no NURBS edge in a box"),
+            Curve::Nurbs(_) | Curve::CylCyl(_) | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) => panic!("no NURBS edge in a box"),
         }
     }
     for f in &mut b.faces {
@@ -190,11 +190,16 @@ fn the_refusals_say_what_to_do() {
     let top = b.faces.iter().find(|x| matches!(x.surface, Surface::Plane { f } if (f.o.z - 60.0).abs() < 1e-9)).expect("top").id;
     assert_eq!(shell(&b, top, 1.0, T), Err(Refusal::Unsupported(brep_core::shell::SHELL_CUT)));
     assert!(brep_core::shell::SHELL_CUT.contains("shell the body first"));
-    // A plain shaft on the cut shaft's cylinder: coincident with a cut face.
-    match union(&b, &shaft(), T) {
+    // Two cut shafts on one cylinder: coincident cut faces. Old -> new (COLLAR-OVER-CUT, SR1726): with the plain shaft it was refused the
+    // same way; a whole band over the cut one is built, and the two are the plain shaft.
+    let other = b.transformed(&brep_core::Transform::from_rotation(brep_core::Quat::from_axis_angle(Vec3::Z, 1.0).unwrap()).unwrap()).unwrap();
+    match union(&b, &other, T) {
         Err(Refusal::Contact { what, .. }) => assert_eq!(what, brep_core::boolean::COSURFACE_CUT),
         other => panic!("expected the coincident-cut refusal, got {other:?}"),
     }
+    let (whole, want) = (union(&b, &shaft(), T).unwrap(), brep_core::volume(&shaft()).unwrap());
+    validate(&whole, T).unwrap();
+    assert!((brep_core::volume(&whole).unwrap() - want).abs() <= 1e-13 * want);
     // The walk refuses a loop that goes round the axis without closing (the cut face's outer loop cut to its bottom
     // circle alone).
     let mut w = b.clone();

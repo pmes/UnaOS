@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- Ok(near::mouth_at(x, f, tol)?.map_or(Meet::Open, Meet::At))
++ { let _ = (x, f); Ok(Meet::Open) }
+
+red: a_collar_over_a_side_hole
+panicked at unaos/libs/cad/brep_core/tests/band_flange.rs:177:54:
+square end, hole at 1.57, collar 20 to 32, seam 0, pipe first: Unsupported("an edge where two round faces cross runs into, or within the tolerance of, a face of the other body; that cut is not built yet: move it clear of the edge, or 
+reverted

@@ -1,0 +1,12 @@
+unaos/libs/cad/brep_core/src/torcut.rs
+- times(x, (q * sy, q1
++ times(x, (libm::fabs(q * sy), q1
+
+red: every_point_is_on_both_surfaces, the_strip_a_flat_mills_off_a_round, a_face_reads_the_curve_as_it_is
+panicked at unaos/libs/cad/brep_core/tests/torcut.rs:92:21:
+Vec3 { x: -6.070129335222773, y: 2.831319703133772, z: 7.243757906616465 } Vec3 { x: 11.663704342837265, y: 5.979061805454097, z: 1.6858157020746596 } TorusCut { g: Frame { o: Vec3 { x: 4.172405527462884, y: 2.0472270544682964, z: 1.8438800
+panicked at unaos/libs/cad/brep_core/tests/torcut.rs:213:9:
+9: 7.218969870413256 14.437939740826497
+panicked at unaos/libs/cad/brep_core/tests/torcut.rs:146:21:
+assertion `left == right` failed: u -1.2788516291593557: TorusCut { g: Frame { o: Vec3 { x: 2.4210966250587895, y: -4.367955464973699, z: 0.2434259397339089 }, x: Vec3 { x: -0.23162263636702735, y: 0.2849298506420475, z: -0.930142964568075
+reverted

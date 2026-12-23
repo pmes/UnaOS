@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- if s.trim => split::cut_holds(s, p, we, tol),
++ if s.trim => { let _ = split::cut_holds; Err(Refusal::Undecidable) }
+
+red: a_sleeve_over_a_cut_and_the_other_operations
+panicked at unaos/libs/cad/brep_core/tests/band_flange.rs:216:44:
+called `Result::unwrap()` on an `Err` value: Undecidable
+reverted

@@ -30,6 +30,62 @@ pub const CONE_NEAR: &str = "the edge of a flat cut across a cone runs into, or 
 pub const TAPER_NEAR: &str = "the edge where a round hole meets a countersink or a taper runs into, or within the tolerance of, a face of the \
                               other body; that cut is not built yet: move it clear of the edge, or make that cut first";
 
+/// CUT-TORUS (SR1721): the same of an edge on a rounding, or of any edge of one body against a rounding of the other.
+pub const RING_NEAR: &str = "an edge runs into, or within the tolerance of, a rounded edge of the other body, where no exact point is known: \
+                             that cut is not built yet: move it clear of the rounding, or round after the cut";
+
+/// CUT-TORUS (SR1721): whether a face pair is a torus and a flat or a cylinder.
+pub(super) fn ring_pair(a: &Surface, b: &Surface) -> bool {
+    use SurfaceKind::{Cylinder, Plane, Torus};
+    matches!((a.kind(), b.kind()), (Torus, Plane | Cylinder) | (Plane | Cylinder, Torus))
+}
+
+/// CUT-TORUS (SR1721): where a circle standing along a cylinder's axis (a rounding's seam against a groove beside it) meets the cylinder:
+/// on the lines its flat cuts from it. `None` for a circle that stands any other way.
+pub(super) fn upright(cf: &Frame, r: f64, s: &Surface, tol: Tol) -> Result<Option<Vec<(f64, bool)>>, Refusal> {
+    let Surface::Cylinder { f, .. } = s else { return Ok(None) };
+    if libm::fabs(cf.z.dot(f.z)) > tol.ang {
+        return Ok(None);
+    }
+    let mut out = Vec::new();
+    if let Intersection::Curves(ls) = intersect(&Surface::Plane { f: *cf }, s, tol)? {
+        let one = ls.len() == 1;
+        for l in ls {
+            if let Curve::Line { o, dir } = l {
+                for (p, touch) in line_circle3(o, dir, cf, r, tol)? {
+                    let (x, y, _) = cf.local(p);
+                    out.push((libm::atan2(y, x), touch || one));
+                }
+            }
+        }
+    }
+    Ok(Some(out))
+}
+
+/// COLLAR-OVER-CUT (LEDGER SR1726): where a flat square to the wall `x.g` crosses the mouth `x` of a hole square to that wall: on the ring
+/// the flat has on the wall. `None` for a hole at a slant: no closed form.
+pub(super) fn mouth_at(x: &crate::cylcyl::CylCyl, flat: &Frame, tol: Tol) -> Result<Option<Vec<(f64, bool)>>, Refusal> {
+    if flat.z.cross(x.g.z).mag() > tol.ang {
+        return Ok(None);
+    }
+    let ring = Frame { o: x.g.o + x.g.z * ((flat.o - x.g.o).dot(flat.z) / x.g.z.dot(flat.z)), ..x.g };
+    let Some(at) = upright(&ring, x.big, &Surface::Cylinder { f: x.f, r: x.r }, tol)? else { return Ok(None) };
+    let on = Curve::Circle { f: ring, r: x.big };
+    // The hole comes out on the wall's far side too: that is the other mouth.
+    Ok(Some(at.into_iter().map(|(t, touch)| (on.point(t), touch)).filter(|p| x.dist(p.0) <= tol.lin).map(|(p, touch)| (x.param(p), touch)).collect()))
+}
+
+/// COLLAR-OVER-CUT (SR1726): where a line meets an ellipse's edge or two cylinders': on the ellipse's flat, on the smaller cylinder.
+pub(super) fn along_wall(l: &Curve, e: &Curve, tol: Tol) -> Result<Vec<(Vec3, bool)>, Refusal> {
+    let by = match e {
+        Curve::Ellipse { f, .. } => Surface::Plane { f: *f },
+        Curve::CylCyl(x) => Surface::Cylinder { f: x.f, r: x.r },
+        _ => return Ok(Vec::new()),
+    };
+    let Meet::At(ts) = curve_surface(l, &by, tol)? else { return Ok(Vec::new()) };
+    Ok(ts.into_iter().map(|(t, touch)| (l.point(t), touch)).filter(|p| curve_dist(e, p.0) <= tol.lin).collect())
+}
+
 /// A bound on |dP/dt| over [t0, t1]; `None` for a NURBS curve.
 fn speed(c: &Curve, t0: f64, t1: f64) -> Option<f64> {
     match c {
@@ -39,13 +95,19 @@ fn speed(c: &Curve, t0: f64, t1: f64) -> Option<f64> {
         Curve::CylCyl(c) => Some(c.speed()),
         Curve::Conic(c) => Some(c.speed(t0, t1)),
         Curve::ConeCyl(c) => Some(c.speed()),
+        Curve::Torus(c) => Some(c.speed(t0, t1)),
         Curve::Nurbs(_) => None,
     }
 }
 
-/// A conic's bound falls with the interval (its speed grows without end along the curve); every other curve's is one figure.
+/// A conic's bound falls with the interval (its speed grows without end along the curve), and a torus's (torcut.rs); every other curve's is
+/// one figure.
 fn tighter(c: &Curve, t0: f64, t1: f64, l: f64) -> f64 {
-    if let Curve::Conic(c) = c { c.speed(t0, t1) } else { l }
+    match c {
+        Curve::Conic(c) => c.speed(t0, t1),
+        Curve::Torus(c) => c.speed(t0, t1),
+        _ => l,
+    }
 }
 
 fn outside(bx: &Bx, p: Vec3) -> f64 {

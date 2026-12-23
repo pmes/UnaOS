@@ -1212,6 +1212,7 @@ fn swept(s: &Stmt, by_id: &BTreeMap<String, usize>, work: &[Work], tol: Tol, ids
 // VUGSHELL (SR1551): the study half lives in replay_study.rs (a pure move under the file cap).
 #[path = "replay_study.rs"]
 mod study;
+pub use study::too_large_words;
 use study::{studies, study_face, threads};
 
 // EDIT-SIDE-BRANCH (SR1654): the body table and the steps that change a body live in replay_body.rs (moved under the file cap).

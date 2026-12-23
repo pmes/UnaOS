@@ -1,0 +1,10 @@
+unaos/libs/cad/brep_core/src/classify.rs
+- surf.distance(p + d * s) > tol.lin
++ surf.distance(p + d * s) > 1e9
+
+red: grooves_across_a_rounded_rim, inside_a_nose_rounded_past_half_its_width
+panicked at unaos/libs/cad/brep_core/tests/torus_cut.rs:233:134:
+round 7, groove 3: NotClosed { edge: Id(9) }
+panicked at unaos/libs/cad/brep_core/tests/torus_cut.rs:333:17:
+assertion `left == right` failed: Vec3 { x: -6.5600000000000005, y: -2.7799999999999994, z: 21.13 }
+reverted

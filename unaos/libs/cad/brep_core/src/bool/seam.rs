@@ -22,7 +22,7 @@ pub(super) fn turned(s: &Brep, other: &Brep, tol: Tol) -> Option<Brep> {
         };
         // The first band of the other body on this cylinder that this one overlaps by more than `by`, and where its seam is: one that
         // overlaps before one that only touches (SR1669), or the overlapping pair would be refused.
-        let to = [tol.lin, -tol.lin].into_iter().find_map(|by| other.faces.iter().enumerate().find_map(|(k, g)| {
+        let nearest = |by: f64| other.faces.iter().enumerate().find_map(|(k, g)| {
             let (Surface::Cylinder { f: h, .. }, Some(w)) = (g.surface, g.uv) else { return None };
             if !whole(&w, tol) || crate::trim::is_cut(other, k as u32) || !matches!(intersect(&s.faces[fi].surface, &g.surface, tol), Ok(Intersection::Coincident)) {
                 return None;
@@ -30,7 +30,12 @@ pub(super) fn turned(s: &Brep, other: &Brep, tol: Tol) -> Option<Brep> {
             let z = |v: f64| (h.o + h.z * v - f.o).dot(f.z);
             let (a, b) = (z(w.v0), z(w.v1));
             (uv.v1.min(a.max(b)) - uv.v0.max(a.min(b)) >= by).then(|| g.surface.point(w.u0, w.v0))
-        }));
+        });
+        // SR1726: between the two, a cut wall it lies over has the say, if only that the seam stays.
+        let to = nearest(tol.lin).or_else(|| match off_mouths(&s.faces[fi], &uv, other, tol) {
+            Some(p) => p,
+            None => nearest(-tol.lin),
+        });
         let Some(p) = to else { continue };
         let d = wrap(ang(&f, p) - uv.u0);
         if d.min(TAU - d) <= tol.lin / r {
@@ -53,6 +58,28 @@ pub(super) fn turned(s: &Brep, other: &Brep, tol: Tol) -> Option<Brep> {
         }
     }
     out
+}
+
+/// COLLAR-OVER-CUT (LEDGER SR1726): where band `f` lies over a cut wall of `other` and its seam runs through a hole's mouth or a keyway
+/// there, which would part the band's own patch of wall in the mouth in two: the first place, of twelve round the turn, where the wall is
+/// whole along the band. `Some(None)`: over a cut wall, and the seam stays, clear as it stands or with no such place (the wall ends under
+/// the band all round, a mitre). None: over no cut wall.
+fn off_mouths(f: &Face, uv: &UvBox, other: &Brep, tol: Tol) -> Option<Option<Vec3>> {
+    other.faces.iter().enumerate().find_map(|(k, g)| {
+        let (Surface::Cylinder { f: h, .. }, Some(w)) = (g.surface, g.uv) else { return None };
+        if !crate::trim::is_cut(other, k as u32) || !matches!(intersect(&f.surface, &g.surface, tol), Ok(Intersection::Coincident)) {
+            return None;
+        }
+        let z = |v: f64| (f.surface.point(uv.u0, v) - h.o).dot(h.z);
+        let (lo, hi) = (w.v0.max(z(uv.v0).min(z(uv.v1))), w.v1.min(z(uv.v0).max(z(uv.v1))));
+        let (x, y, _) = h.local(f.surface.point(uv.u0, uv.v0));
+        let own = libm::atan2(y, x);
+        let clear = |i: usize| crate::trim::whole_along(other, k as u32, own + TAU * i as f64 / 12.0, lo, hi, tol);
+        if hi - lo <= tol.lin {
+            return None;
+        }
+        Some((0..12).find(|&i| clear(i)).filter(|&i| i > 0).map(|i| g.surface.point(own + TAU * i as f64 / 12.0, lo)))
+    })
 }
 
 /// CUT-BAND-FLANGE (LEDGER SR1655): `s` with each cut wall ringed where a whole band of `other` ends on it, and those rings (a flange
@@ -167,7 +194,7 @@ fn ring(s: &mut Brep, fi: u32, i: usize, v: f64, like: &crate::topo::Edge, corne
     e
 }
 
-fn whole(uv: &UvBox, tol: Tol) -> bool {
+pub(super) fn whole(uv: &UvBox, tol: Tol) -> bool {
     libm::fabs(uv.u1 - uv.u0 - TAU) <= tol.ang
 }
 
