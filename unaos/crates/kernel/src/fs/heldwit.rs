@@ -61,11 +61,11 @@ fn served(nr: u64, path: &str, data: &[u8], who: &str) -> bool {
     crate::fs::pathauth::fulfil(nr, &r, who, cap).is_ok()
 }
 
-fn reads(path: &str, who: &str) -> bool {
+pub(super) fn reads(path: &str, who: &str) -> bool {
     served(una_abi::SYS_PATH_READ, path, &[], who)
 }
 
-fn writes(path: &str, who: &str) -> bool {
+pub(super) fn writes(path: &str, who: &str) -> bool {
     served(una_abi::SYS_PATH_WRITE, path, b"x", who)
 }
 

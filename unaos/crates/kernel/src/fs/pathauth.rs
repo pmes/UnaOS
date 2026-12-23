@@ -1509,7 +1509,7 @@ fn fixture_id() -> Option<u64> {
     }
 }
 
-fn fixture_now() -> bool {
+pub fn fixture_now() -> bool {
     cfg!(feature = "witness") && fixture_id().is_some_and(|t| FIXTURE_TIDS.iter().any(|s| s.load(core::sync::atomic::Ordering::Acquire) == t))
 }
 

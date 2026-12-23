@@ -3600,8 +3600,7 @@ pub fn admin_authority(action: &str) -> Result<(), &'static str> {
         serial_println!("[auth] refused for={} principal=system reason=no-admin-session (R100: log in as the administrator)", action);
         return Err("no-admin-session");
     }
-    if nobody_desktop() && NOBODY_NEVER.contains(&action) {
-        serial_println!("[auth] refused for={} principal=anon reason=no-accounts (SR10474: this desktop belongs to nobody)", action);
+    if nobody_refuses(action) {
         return Err("no-accounts");
     }
     serial_println!("[auth] admin=system for={} (R100: no administrator on this machine yet)", action);
@@ -5959,9 +5958,25 @@ fn seat_stage_now() -> BootStage {
 
 /// F30 (SR10474): this boot has no accounts at all: no disk it asks holds any and none can take them. The desktop is nobody's.
 static NOBODY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-/// What asks for an administrator and would let that desktop past a file's owner: a raw block, and a file's owner itself.
-/// Installing is not here: it is what such a machine is for.
-const NOBODY_NEVER: [&str; 2] = ["dd", "file-owner"];
+/// NOBODYMAY (SR10480): ALL that a machine with no accounts read lets nobody do beyond reading: install, by each of its three
+/// doors, and the boot FAT writes of an install. A new action is refused until it is written here.
+const NOBODY_MAY: [&str; 4] = ["install", "install-window", "install-ssd-write", "boot-fat-write"];
+
+/// Are accounts read on this boot, be they none yet (the first-user form)?
+pub fn table_loaded() -> bool {
+    TABLE.lock().loaded
+}
+
+/// THE one place that refuses (SR10480): nobody is signed in, no accounts are read (none on this machine, not decided yet, or
+/// a store that cannot be read; the Pi's desktop never asks), and `action` is not in [`NOBODY_MAY`]. Said on the wire. A test
+/// image's fixture, on its own marked task, is the kernel and passes.
+pub fn nobody_refuses(action: &str) -> bool {
+    if session_uid().is_some() || table_loaded() || crate::fs::pathauth::fixture_now() || NOBODY_MAY.contains(&action) {
+        return false;
+    }
+    serial_println!("[auth] refused for={} principal=anon reason=no-accounts (SR10480: nobody may install, read a plugged disk and look)", action);
+    true
+}
 
 /// Is this the desktop of a machine with no accounts and nobody signed in? It acts as `anon`, reads a disk that was plugged in
 /// (`volbind::nobody_reads`), and reaches no home and no accounts file.

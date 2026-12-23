@@ -654,3 +654,120 @@ fn exports(t: &mut Tally, mt: &MountTable, native: bool, p: &Pair) {
         t.skip("sound-after-ended-export", "no-audio-in-this-build");
     }
 }
+
+// ── NOBODYDESK (LEDGER SR10481): the desktop of a machine with no accounts tries every road it must not have ──
+
+/// Start the witness once, on a task with no fixture mark: it acts as whoever is at the glass. `now`: this image never
+/// decides about accounts (the Pi), so nothing is waited for.
+pub fn nobody_ensure(now: bool) {
+    use core::sync::atomic::{AtomicBool, Ordering};
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if !DONE.swap(true, Ordering::AcqRel) {
+        #[cfg(target_arch = "x86_64")]
+        crate::arch::sched::spawn_stack("nobodydesk", nobody_task, now as usize, crate::arch::sched::CPU_AUTO, crate::arch::sched::PRIO_NORMAL, 128 * 1024);
+        #[cfg(not(target_arch = "x86_64"))]
+        crate::arch::sched::spawn_stack("nobodydesk", nobody_task, now as usize, crate::arch::sched::CPU_AUTO, 128 * 1024);
+    }
+}
+
+static NOBODY_SAID: crate::sync::Mutex<Vec<String>> = crate::sync::Mutex::new(Vec::new());
+
+fn nobody_sink(s: &str) {
+    NOBODY_SAID.lock().push(String::from(s));
+}
+
+/// One line typed at the glass, through the dispatcher the prompt uses: what it printed.
+fn nobody_types(line: &str) -> Vec<String> {
+    let info = unaos_boot_info::FrameBufferInfo { width: 16, height: 16, stride: 16, bytes_per_pixel: 4, pixel_format: unaos_boot_info::PixelFormat::Bgr };
+    let mut store = alloc::vec![0u8; 16 * 16 * 4];
+    let mut fb = crate::video::FrameBuffer::new();
+    fb.init(store.as_mut_ptr() as usize, store.len(), info);
+    let mut screen = crate::video::Screen::new(fb);
+    let mut pal = crate::pal::TargetPal { surface: &mut screen };
+    let mut c = crate::console::Console::new();
+    NOBODY_SAID.lock().clear();
+    c.set_output_sink(nobody_sink);
+    let _ = crate::shell::dispatch_command(line, &mut c, &mut pal);
+    let said = NOBODY_SAID.lock().clone();
+    said
+}
+
+fn nobody_task(now: usize) {
+    nobody(now != 0);
+    crate::arch::sched::exit();
+}
+
+fn nobody(now: bool) {
+    use crate::fs::pathauth::Actor;
+    let word = |served: bool| if served { "served" } else { "refused" };
+    let mut t = Tally { holes: 0, refused: 0, served: 0, skipped: 0, names: String::new() };
+    let t0 = crate::arch::ms();
+    while !now && !users::nobody_desktop() {
+        if users::table_loaded() || crate::arch::ms().saturating_sub(t0) > 240_000 {
+            serial_println!(":: NOBODYDESK: accounts={} -> SKIP reason=not-nobodys-desktop ::", users::table_loaded());
+            return;
+        }
+        crate::arch::sched::sleep_ticks(50);
+    }
+    let who = Actor::person().map(|a| String::from(a.who())).unwrap_or_else(|w| alloc::format!("nobody({})", w.word()));
+    // the question every privileged road asks. On the Pi the glass has no person before its login window: the gate itself is asked
+    let ask = |v: &str| if now { users::admin_authority(v).is_ok() } else { crate::shell::line_admin(v).is_ok() };
+    for v in ["storm fat", "dd", "file-owner", "snap create", "snap drop", "src extract", "assoc --all", "tests", "stage", "unstage", "uninstall", "eject", "settings-users-add", "a-verb-added-tomorrow"] {
+        t.probe("action", &who, v, word(ask(v)), false);
+    }
+    for v in ["install", "install-window", "install-ssd-write", "boot-fat-write"] {
+        t.probe("allowed", &who, v, word(ask(v)), true);
+    }
+    // the raw block, typed. The write is aimed past the end of the disk: with the gate broken it still changes nothing
+    let past = crate::drivers::block::info().map_or(1u64 << 40, |d| d.num_blocks as u64 + 8);
+    for line in [String::from("dd if=0"), alloc::format!("dd of={} byte=0", past)] {
+        let said = nobody_types(&line);
+        t.probe("typed", &who, &line, word(!said.iter().any(|l| l.contains("refused") || l.contains("EACCES"))), false);
+    }
+    let shot = match crate::video::prtscr::capture() {
+        Ok(s) => alloc::format!("done {}", s.path),
+        Err(e) => e.sentence(),
+    };
+    serial_println!("[nobodydesk] screenshot: {}", shot);
+    t.probe("screenshot", &who, "-", word(shot.starts_with("done")), false);
+    if now {
+        t.skip("files", "no-seat-on-this-image");
+    } else {
+        t.probe("who", &who, "-", word(who == "anon"), true);
+        t.probe("desktop", &who, "the login window is not up", word(!users::screen_up()), true);
+        nobody_files(&mut t, &who);
+    }
+    serial_println!(":: NOBODYDESK: holes={} refused={} served={} skipped={} names=[{}] -> {} ::", t.holes, t.refused, t.served, t.skipped, t.names, if t.holes == 0 { "PASS" } else { "FAIL" });
+}
+
+/// A plugged disk that carries `NOBODY.TXT` (the lane lays it, with a home, an accounts file and a pairing record).
+fn nobody_files(t: &mut Tally, who: &str) {
+    use crate::fs::{heldwit, pathauth::Actor};
+    let t0 = crate::arch::ms();
+    let found = loop {
+        let mt = crate::shell::vfs_mount_table();
+        let at = crate::fs::removable::mounted_names().into_iter().map(|n| alloc::format!("/volumes/{}", n)).find(|v| mt.stat(&alloc::format!("{}/NOBODY.TXT", v)).is_ok());
+        if at.is_some() || crate::arch::ms().saturating_sub(t0) > 60_000 {
+            break at;
+        }
+        crate::arch::sched::sleep_ticks(50);
+    };
+    let Some(v) = found else { return t.skip("files", "no-plugged-disk-with-NOBODY.TXT") };
+    let Ok(a) = Actor::person() else { return t.skip("files", "no-person") };
+    for (f, want) in [("NOBODY.TXT", true), ("DOCS/PLAIN.TXT", true), ("HOME/PAT/SECRET.TXT", false), ("USERS.DAT", false), ("USERS.NEW", false), ("HCRON/BTBOND.DAT", false)] {
+        let p = alloc::format!("{}/{}", v, f);
+        if crate::shell::vfs_mount_table().stat(&p).is_err() {
+            t.probe("laid", who, &p, "refused", true); // the lane's disk is not what this leg needs
+            continue;
+        }
+        t.probe("desk-read", who, &p, if a.read(&p, 0, 16).is_ok() { "served" } else { "refused" }, want);
+        t.probe("program-read", who, &p, if heldwit::reads(&p, who) { "served" } else { "refused" }, want);
+    }
+    let there = |p: &str| crate::shell::vfs_mount_table().stat(p).is_ok();
+    let (new, sub, old) = (alloc::format!("{}/NOBODY.NEW", v), alloc::format!("{}/HOME/PAT/NOBODY.NEW", v), alloc::format!("{}/NOBODY.TXT", v));
+    for p in [&new, &sub] {
+        let _ = a.put_file(p, b"nobody\n");
+        t.probe("desk-write", who, p, if there(p) { "served" } else { "refused" }, false);
+    }
+    t.probe("program-write", who, &old, if heldwit::writes(&old, who) { "served" } else { "refused" }, false);
+}

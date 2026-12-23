@@ -89,8 +89,16 @@ pub fn ensure(a: &'static Apps) {
     if !DONE.swap(true, Ordering::AcqRel) {
         crate::tests::register_root("pathauth", whole);
         #[cfg(feature = "login")]
+        crate::fs::glasswit::nobody_ensure(false); // NOBODYDESK (SR10481)
+        #[cfg(feature = "login")]
         crate::fs::heldwit::ensure(); // `tests heldhome` (SR10305): a witness file is named by witness files only (SR10434)
     }
+}
+
+/// NOBODYDESK (SR10481) on a Pi image with `login`, whose boot runs no battery (pi-queue PILOGINSERVICE).
+#[cfg(all(feature = "login", target_arch = "aarch64", feature = "baremetal"))]
+pub fn nobody_on_pi() {
+    crate::fs::glasswit::nobody_ensure(true);
 }
 
 /// A request in una-abi's PATH_IO layout.

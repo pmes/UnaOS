@@ -250,6 +250,8 @@ pub fn loginless_source() {
 /// that spawns no battery task ([`battery_expect`] not called: no panel, or an image that stops before the panel path).
 #[cfg(target_arch = "aarch64")]
 pub fn battery_wait() {
+    #[cfg(all(feature = "baremetal", feature = "tests-at-boot", feature = "witness", feature = "login"))]
+    crate::fs::pathwit::nobody_on_pi(); // SR10481
     #[cfg(all(feature = "baremetal", feature = "tests-at-boot", not(feature = "login")))]
     {
         if !BATTERY_EXPECTED.load(Ordering::Acquire) {

@@ -131,7 +131,7 @@ fn logout_where(closing: &str, only: Option<Key>) {
     });
 }
 
-/// F30 (LEDGER SR10474): the desktop of a machine with no accounts reads a removable medium that nobody owns: `Some(Ok)` or, for
+/// F30 (LEDGER SR10474): the desktop of a machine with no accounts reads any plugged medium that nobody owns, a phone included: `Some(Ok)` or, for
 /// a home or an accounts file on it, `Some(Err)`. `None`: not that desktop, not `anon`, or not such a medium; [`check`] decides.
 pub fn nobody_reads(key: Key, principal: &str, vol_path: &str) -> Option<Result<(), VfsError>> {
     #[cfg(feature = "login")]
