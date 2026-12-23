@@ -600,13 +600,13 @@ pub fn survey() -> Survey {
         if *seen != fp { UNREAD_RUN.store(0, core::sync::atomic::Ordering::Relaxed); } // another set of disks: its silent walks are counted from none
     }
     // The walk runs OUTSIDE both locks (see [`CACHE`]): a long disk read never holds one.
-    if let Some(v) = keyheld_take(&fp) { *PENDING.lock() = None; return v; } let b0 = WALK_BUSY.load(core::sync::atomic::Ordering::Relaxed); let mut v = walk_and_witness(); unread_walked(v.unread); if keyboot_locked() { *PENDING.lock() = None; keyheld_put(&fp, &v); return v; } // UNLOCKSTACK (B1092): while locked the walk's answer is HELD (KEYHELD, file tail) so every caller is answered from one walk, not one per caller. KEYBOOT (B688): while the keyed root is locked (the unlock hold) no answer is cached, neither CACHE nor PENDING — the root binds after the unlock (LINE-NEUTRAL append, before this comment; body at the tail)
+    if let Some(v) = keyheld_take(&fp) { *PENDING.lock() = None; if v.root.is_some() { crate::fs::bootfat::chosen(); } return v; } let b0 = WALK_BUSY.load(core::sync::atomic::Ordering::Relaxed); let mut v = walk_and_witness(); unread_walked(v.unread); if keyboot_locked() { *PENDING.lock() = None; keyheld_put(&fp, &v); return v; } // UNLOCKSTACK (B1092): while locked the walk's answer is HELD (KEYHELD, file tail) so every caller is answered from one walk, not one per caller. KEYBOOT (B688): while the keyed root is locked (the unlock hold) no answer is cached, neither CACHE nor PENDING — the root binds after the unlock (LINE-NEUTRAL append, before this comment; body at the tail)
     // BUSYJOIN (SR10237), BUSYACCOUNTS (SR10241): the accounts seat waits while the last walk met a busy disk, or while a root
     // waits for a silent one. The answer itself is asked again on [`unread_due`]'s pace: it is kept, never settled.
     let (busy, held) = (walk_met_busy(b0), unread_hold(&mut v));
     LAST_WALK_BUSY.store(busy || held, core::sync::atomic::Ordering::Release);
     if v.root.is_some() {
-        *PENDING.lock() = None;
+        *PENDING.lock() = None; crate::fs::bootfat::chosen();
         *CACHE.lock() = Some(v.clone()); crate::bootpace::record_once(&ROOT_BIND_STAMP, "root-bind"); // BOOTSLOW (rmbp-ledger B201): the BPACE `root-bind` rung — the instant the boot first HAS a root, stamped where the answer is cached and nowhere else, so every caller (the root pass, a verb, a fixture) reports the same moment. `record_once` because two walks can race to this line. ⚠ LINE-NEUTRAL fold, statement BEFORE the comment; the latch and the root pass are at this file's tail.
     } else {
         RESURVEYS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);

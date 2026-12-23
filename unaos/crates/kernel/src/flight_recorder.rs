@@ -441,6 +441,10 @@ pub fn service() { #[cfg(feature = "unafs")] let Some(_inline) = worker::gate() 
     #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
     crate::drivers::block::evaluate_boot_medium_once(); if crate::fs::bootlog::divert(snapshot) { #[cfg(feature = "unafs")] worker::hand(); return; } // POINTERFEEL (B535): the FRGUARD verdict is derived (above, inline, on this first storage pass), so the body leaves the hid pump's core from here. ROOTDISK2 (B401, R99): no UNAOS.LOG reservation on the sacred boot FAT — the ring flushes to /var/log/boot-<n>.log on UnaFS
 
+    if crate::fs::bootfat::log_waits() {
+        return; // NOBODYKERNELWRITES (SR10482): nothing is latched, the next pass asks again
+    }
+
     // FRGUARD (GR21): do not even ATTEMPT a reservation on a volume the block layer will refuse to
     // write. The refusal would surface anyway — every mutating path below ends at `write_block` /
     // `write_blocks`, which fail closed — but it would surface LATE and in the wrong voice: the

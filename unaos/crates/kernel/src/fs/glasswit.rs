@@ -712,10 +712,10 @@ fn nobody(now: bool) {
     let who = Actor::person().map(|a| String::from(a.who())).unwrap_or_else(|w| alloc::format!("nobody({})", w.word()));
     // the question every privileged road asks. On the Pi the glass has no person before its login window: the gate itself is asked
     let ask = |v: &str| if now { users::admin_authority(v).is_ok() } else { crate::shell::line_admin(v).is_ok() };
-    for v in ["storm fat", "dd", "file-owner", "snap create", "snap drop", "src extract", "assoc --all", "tests", "stage", "unstage", "uninstall", "eject", "settings-users-add", "a-verb-added-tomorrow"] {
+    for v in ["storm fat", "dd", "file-owner", "snap create", "snap drop", "src extract", "assoc --all", "tests", "stage", "unstage", "uninstall", "settings-users-add", "a-verb-added-tomorrow"] {
         t.probe("action", &who, v, word(ask(v)), false);
     }
-    for v in ["install", "install-window", "install-ssd-write", "boot-fat-write"] {
+    for v in ["install", "install-window", "install-ssd-write", "boot-fat-write", "eject"] {
         t.probe("allowed", &who, v, word(ask(v)), true);
     }
     // the raw block, typed. The write is aimed past the end of the disk: with the gate broken it still changes nothing
@@ -770,4 +770,31 @@ fn nobody_files(t: &mut Tally, who: &str) {
         t.probe("desk-write", who, p, if there(p) { "served" } else { "refused" }, false);
     }
     t.probe("program-write", who, &old, if heldwit::writes(&old, who) { "served" } else { "refused" }, false);
+    nobody_kernel(t, &v);
+    let name = v.rsplit('/').next().unwrap_or("");
+    let out = crate::fs::removable::eject_as_person(name);
+    serial_println!("[nobodydesk] eject {}: {:?}", name, out);
+    t.probe("eject", who, &v, if out.is_ok() && !there(&old) { "served" } else { "refused" }, true);
+}
+
+/// NOBODYKERNELWRITES (SR10482): the kernel's own two files. Each writer must have asked and been held, and the disk's pairing
+/// record is byte for byte what the lane laid (64 zeros, which the store would set aside as damaged). The lane compares the
+/// whole image after the boot.
+fn nobody_kernel(t: &mut Tally, v: &str) {
+    let t0 = crate::arch::ms();
+    let (log, bonds) = loop {
+        let w = crate::fs::bootfat::both_waited();
+        if (w.0 && w.1) || crate::arch::ms().saturating_sub(t0) > 30_000 {
+            break w;
+        }
+        crate::arch::sched::sleep_ticks(50);
+    };
+    let mt = crate::shell::vfs_mount_table();
+    let gone = |f: &str| mt.stat(&alloc::format!("{}/{}", v, f)).is_err();
+    let bond = mt.read(&alloc::format!("{}/HCRON/BTBOND.DAT", v), 0, 128).is_ok_and(|b| b.len() == 64 && b.iter().all(|x| *x == 0));
+    let laid = mt.put_file(&alloc::format!("{}/KERNEL.NEW", v), b"kernel\n", KERNEL_PRINCIPAL).is_ok() || !gone("KERNEL.NEW");
+    serial_println!("[nobodydesk] kernel writers held: log={} pairings={} record-untouched={} kernel-write={}", log, bonds, bond, laid);
+    t.probe("kernel-log", "kernel", "UNAOS.LOG", if log && gone("UNAOS.LOG") { "refused" } else { "served" }, false);
+    t.probe("kernel-pairings", "kernel", "HCRON", if bonds && bond && gone("HCRON/BTBOND.BAD") && gone("HCRON/BTBOND.NEW") { "refused" } else { "served" }, false);
+    t.probe("kernel-write", "kernel", "KERNEL.NEW", if laid { "served" } else { "refused" }, false);
 }

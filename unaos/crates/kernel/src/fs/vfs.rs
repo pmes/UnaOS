@@ -1252,7 +1252,7 @@ impl FatBackend {
     /// lands and a write that fails closed several sectors in. `BlockSource::write_veto` is the
     /// single definition; the VFS reports its presence as a boolean and the shell prints its text.
     pub(crate) fn read_only(&self) -> bool { // HOMESOIL (orin 22): `pub(crate)` on the SAME LINE (no line moves) so `fs::bootdisk` can print `rw=` from the SAME sample that built the mount, instead of re-deriving the posture at a second site — which is the drift `write_veto` was made the one definition to end.
-        self.source.write_veto().is_some()
+        self.source.write_veto().is_some() || crate::fs::bootfat::unchosen_veto(self.source).is_some()
     }
 
     /// LAYOUT (orin 18): bind this mount's root at `dir` — a volume-relative directory such as
@@ -1739,7 +1739,7 @@ impl VfsBackend for FatBackend {
     /// the same answer the block layer gives, with the REASON attached, so the operator line names
     /// the mechanism that said no instead of a bare `-ENOTSUP`.
     fn write_veto(&self) -> Option<&'static str> {
-        crate::fs::bootfat::veto(&self.volume).or_else(|| self.source.write_veto()) // SMALLFIX3 (B416): R99 asked BEFORE the write, so a fixture's skip guard (XVOL's `write_veto`) sees the sacred FAT
+        crate::fs::bootfat::veto(&self.volume).or_else(|| self.source.write_veto()).or_else(|| crate::fs::bootfat::unchosen_veto(self.source)) // SMALLFIX3 (B416): R99 asked BEFORE the write, so a fixture's skip guard (XVOL's `write_veto`) sees the sacred FAT
     }
 
     fn rename(&self, from_rel: &str, to_rel: &str, principal: &str) -> Result<(), VfsError> {

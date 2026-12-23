@@ -3706,7 +3706,17 @@ fn shell_relics_native_witness() {
             (in_index && ls_ok && cat_ok && dropped,
              alloc::format!("gen={} index={} ls={} cat={} dropped={}", g, in_index, ls_ok, cat_ok, dropped))
         }
-        None => (false, alloc::format!("no generation created ({})", created)),
+        None => {
+            // Nobody signed in and no accounts read: `snap create` must be refused, and no generation is there (SR10480).
+            #[cfg(feature = "login")]
+            let nobody = crate::fs::users::session_uid().is_none() && !crate::fs::users::table_loaded() && created.contains("refused (no-accounts)");
+            #[cfg(not(feature = "login"))]
+            let nobody = false;
+            if nobody {
+                serial_println!("[relics] snap: refused with nobody signed in, as it must be; nothing created");
+            }
+            (nobody, alloc::format!("no generation created ({})", created))
+        }
     };
     verdict("shell.relics.snap", ok, &why);
 

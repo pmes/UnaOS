@@ -922,6 +922,9 @@ pub fn load_once() {
     if crate::drivers::block::info().is_none() && !crate::fs::sysleaf::active() { // BOOTFATSEAM (B453): a native root answers without the global slot (the rMBP's card is `sdhc`)
         return; // storage not up yet — try again next pass, without latching
     }
+    if !crate::fs::sysleaf::active() && crate::fs::bootfat::bonds_wait() {
+        return; // NOBODYKERNELWRITES (SR10482): a disk nobody chose is not asked for pairings; nothing is latched
+    }
 
     let mut buf: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
     // The live leaf first. Only if it is ABSENT does the staging leaf get a look — a live store that
@@ -1141,6 +1144,9 @@ pub fn flush_if_dirty() {
     }
     if crate::drivers::block::info().is_none() {
         return; // no medium to write to yet; stay dirty and retry
+    }
+    if !crate::fs::sysleaf::active() && crate::fs::bootfat::bonds_wait() {
+        return; // NOBODYKERNELWRITES (SR10482): the pairings stay in memory, still dirty
     }
     if ehci_hid_busy() {
         // Cannot be proven safe on this pass, so nothing is written on this pass. Read the guard's

@@ -284,7 +284,7 @@ fn reconcile() {
                     fat::FatKind::Fat32 => "fat32",
                 };
                 #[cfg(target_arch = "x86_64")]
-                if came_dirty && src.write_veto().is_none() {
+                if came_dirty && src.write_veto().is_none() && crate::fs::bootfat::unchosen_veto(src).is_none() {
                     // MOVEWIN R2 (M7): a FAT stick that arrived dirty is resolved BEFORE it enters MOUNTED, in a task (this is
                     // the x86 main loop, which must stay unmasked and lock-free); the task publishes the mount after it.
                     serial_println!("[volumes] resolving /volumes/{} source={} slot={} fs={} came_dirty=1 ::", uniq, src.name(), d.slot_id, kind);

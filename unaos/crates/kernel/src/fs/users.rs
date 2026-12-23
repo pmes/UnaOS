@@ -5959,8 +5959,8 @@ fn seat_stage_now() -> BootStage {
 /// F30 (SR10474): this boot has no accounts at all: no disk it asks holds any and none can take them. The desktop is nobody's.
 static NOBODY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// NOBODYMAY (SR10480): ALL that a machine with no accounts read lets nobody do beyond reading: install, by each of its three
-/// doors, and the boot FAT writes of an install. A new action is refused until it is written here.
-const NOBODY_MAY: [&str; 4] = ["install", "install-window", "install-ssd-write", "boot-fat-write"];
+/// doors, the boot FAT writes of an install, and eject, which protects the disk. A new action is refused until it is written here.
+const NOBODY_MAY: [&str; 5] = ["install", "install-window", "install-ssd-write", "boot-fat-write", "eject"];
 
 /// Are accounts read on this boot, be they none yet (the first-user form)?
 pub fn table_loaded() -> bool {
@@ -5974,7 +5974,7 @@ pub fn nobody_refuses(action: &str) -> bool {
     if session_uid().is_some() || table_loaded() || crate::fs::pathauth::fixture_now() || NOBODY_MAY.contains(&action) {
         return false;
     }
-    serial_println!("[auth] refused for={} principal=anon reason=no-accounts (SR10480: nobody may install, read a plugged disk and look)", action);
+    serial_println!("[auth] refused for={} principal=anon reason=no-accounts (SR10480: nobody may install, read or eject a plugged disk, and look)", action);
     true
 }
 
@@ -5988,6 +5988,7 @@ pub fn nobody_desktop() -> bool {
 fn seat_desktop() {
     use core::sync::atomic::Ordering;
     NOBODY.store(true, Ordering::Release);
+    crate::fs::bootfat::nobodys();
     serial_println!("[login] nobody's desktop: files as anon, plugged disks read-only, no homes, no accounts files; removable disks not asked for accounts: {:?}", not_asked());
     SERVICED.store(true, Ordering::Relaxed);
     let rungs = *SEAT_RUNGS.lock();
@@ -6008,6 +6009,7 @@ fn seat_desktop() {
 /// successful read before — the store is adopted and seated (`seat_adopt`), so writes are allowed from here.
 fn seat_published() {
     use core::sync::atomic::Ordering;
+    crate::fs::bootfat::chosen();
     acct_on_known(); crate::fs::bootstep::close("users-load", &alloc::format!("store={} via={} users={}", seat_word(), store_via(), count())); // BUSYACCOUNTS (SR10241): known — a store that was unreadable recovers here (screen down, stage from the real store)
     #[cfg(all(feature = "loginst", feature = "tests-at-boot"))]
     LOGINST_LIVE.store(true, Ordering::Release); // LOGINORDER (B206): the chain is live from here to the end of this arm — the desktop press battery waits for it

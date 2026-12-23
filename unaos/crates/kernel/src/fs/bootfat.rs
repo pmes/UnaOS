@@ -259,13 +259,19 @@ fn governs(src: crate::fs::fat::BlockSource) -> bool {
 
 /// `FatFs::write_veto`, FIRST: the R99 refusal for a raw `FatFs` on the boot FAT's medium while the gate is shut.
 pub fn veto_source(src: crate::fs::fat::BlockSource) -> Option<&'static str> {
-    if governs(src) { Some(SACRED_VETO) } else { None }
+    if governs(src) { Some(SACRED_VETO) } else { unchosen_veto(src) }
 }
 
 /// `fat::write_sector` / `write_sectors`, FIRST: refuse a write to the sacred boot FAT that reached the medium
 /// layer without asking. Said on the wire (the first eight; every one is counted).
 pub fn raw_guard(src: crate::fs::fat::BlockSource, site: &str, lba: u64) -> Result<(), crate::fs::fat::FatError> {
     if !governs(src) {
+        if unchosen(src) {
+            if UNCHOSEN_REFUSED.fetch_add(1, Ordering::Relaxed) < 4 {
+                serial_println!("[boot] fat write refused source={} lba={} site={} (SR10482: nobody chose this disk) ::", src.name(), lba, site);
+            }
+            return Err(crate::fs::fat::FatError::Unsupported);
+        }
         return Ok(());
     }
     if RAW_REFUSED.fetch_add(1, Ordering::Relaxed) < 8 {
@@ -349,3 +355,63 @@ fn boot_candidates() -> alloc::vec::Vec<crate::fs::fat::BlockSource> {
     v
 }
 
+// ── NOBODYKERNELWRITES (LEDGER SR10482) — a login image writes no disk that nobody chose ────────────────────────────────
+// Chosen: this kernel was found on a disk, or accounts were read or can be made. Until one of the two is known, and for
+// good on nobody's desktop, no FAT write reaches a disk that can be pulled, and the kernel's own log and pairing store
+// wait in memory. After `seat_desktop` a fixed disk is held too; before it the accounts machine must see whether a fixed
+// disk can take accounts. An install writes its target below the FAT layer, or through [`fat_unlock`]: both pass.
+
+pub const UNCHOSEN_VETO: &str = "nobody chose this disk: this kernel was not found on it and no accounts were read (SR10482)";
+static CHOSEN: AtomicBool = AtomicBool::new(false);
+static NOBODYS: AtomicBool = AtomicBool::new(false);
+static UNCHOSEN_REFUSED: AtomicU32 = AtomicU32::new(0);
+static LOG_HELD: AtomicBool = AtomicBool::new(false);
+static BONDS_HELD: AtomicBool = AtomicBool::new(false);
+
+/// A root was found (`bootdisk::survey`), or the accounts are published (`users::seat_published`).
+pub fn chosen() {
+    CHOSEN.store(true, Ordering::Release);
+}
+
+/// The seat decided: no accounts, and no disk that can take them.
+pub fn nobodys() {
+    NOBODYS.store(true, Ordering::Release);
+}
+
+/// Nothing of this boot's disks is known to be the system's.
+pub fn none_chosen() -> bool {
+    cfg!(feature = "login") && !CHOSEN.load(Ordering::Acquire)
+}
+
+fn unchosen(src: crate::fs::fat::BlockSource) -> bool {
+    none_chosen() && UNLOCKS.load(Ordering::Acquire) == 0 && (NOBODYS.load(Ordering::Acquire) || crate::fs::fat::removable(src))
+}
+
+pub fn unchosen_veto(src: crate::fs::fat::BlockSource) -> Option<&'static str> {
+    if unchosen(src) { Some(UNCHOSEN_VETO) } else { None }
+}
+
+/// May the flight recorder write `UNAOS.LOG` now? It asks again on its next pass.
+pub fn log_waits() -> bool {
+    waits(&LOG_HELD, "UNAOS.LOG")
+}
+
+/// May the pairing store be read, set aside or written now? It asks again on its next pass.
+pub fn bonds_wait() -> bool {
+    waits(&BONDS_HELD, "the pairing store")
+}
+
+fn waits(said: &AtomicBool, what: &str) -> bool {
+    if !none_chosen() {
+        return false;
+    }
+    if !said.swap(true, Ordering::AcqRel) {
+        serial_println!("[boot] {} stays in memory: no disk of this boot is known to be the system's (SR10482) ::", what);
+    }
+    true
+}
+
+/// Did both writers ask, and were they held? The `nobodydesk` witness.
+pub fn both_waited() -> (bool, bool) {
+    (LOG_HELD.load(Ordering::Acquire), BONDS_HELD.load(Ordering::Acquire))
+}
