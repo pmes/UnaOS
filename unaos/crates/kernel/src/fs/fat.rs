@@ -4073,13 +4073,15 @@ impl FatFs {
     /// deterministic. The caller MUST have already made the directory entry unreachable (`mark_dir_deleted`) —
     /// freeing a chain a live entry still points at would alias. A 0-length file (`first_cluster == 0`) owns no
     /// clusters, so this is a no-op returning the empty chain. Answers the clusters freed: all, or fewer when a Linux program
-    /// that is being ended asked (F70, SR10529); the rest stay marked used and named by nothing, as after a cut.
+    /// that is being ended asked (F70, SR10529); the rest stay marked used and named by nothing, as after a cut, and the disk is left
+    /// marked not clean.
     pub fn free_chain(&self, first_cluster: u32) -> Result<alloc::vec::Vec<u32>, FatError> {
         crate::fs::openobj::fat_chain_gone(self.source, first_cluster); let mut chain = self.chain_clusters(first_cluster)?; // PATHAUTH3 R2.5 (SR10269)
         let per = (SECTOR_SIZE / if self.kind == FatKind::Fat32 { 4 } else { 2 }) as u32;
         let mut done = 0usize;
         while done < chain.len() {
-            if done > 0 && crate::fs::diskwait::dying() {
+            // F77 (SR10532): only where the clean mark can tell that space is lost; anywhere else the free is finished.
+            if done > 0 && crate::fs::diskwait::over(self.source) && crate::fs::removable::not_clean(self.source) {
                 serial_println!("[fat] free stopped with its program: clusters={} of={}", done, chain.len());
                 break;
             }
@@ -7660,6 +7662,8 @@ pub struct Resolve {
     pub left: u32,
     /// Nothing was resolved: a read failed, the entry cap was passed, or the volume slot was busy.
     pub skipped: bool,
+    /// Skipped because the volume or the disk was busy: worth asking again (F76, SR10531).
+    pub busy: bool,
     /// The smallest first cluster of any record (`u32::MAX` = none): the fixture's witness that the `first < 2`
     /// skip held.
     pub min_first: u32,
@@ -7699,7 +7703,7 @@ impl FatFs {
         let mut out = Resolve { min_first: u32::MAX, ..Default::default() };
         let Some(_vl) = replace::vol_lock("resolve", self.source) else {
             serial_println!("[fat] resolve: vol={} skipped busy ::", vol);
-            out.skipped = true;
+            (out.skipped, out.busy) = (true, true);
             return out;
         };
         let root_key = match self.kind {
@@ -7749,8 +7753,9 @@ impl FatFs {
                 }
                 false
             });
-            if r.is_err() {
+            if let Err(e) = r {
                 read_err = true;
+                out.busy = e == FatError::Busy;
                 break;
             }
             if over {

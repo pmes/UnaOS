@@ -375,6 +375,10 @@ pub fn flock_drop(owner: usize) {
     locks(|v| v.retain(|e| e.1 != owner));
 }
 
+pub fn flock_reset() {
+    locks(|v| v.clear());
+}
+
 fn flock(p: &mut LinuxProc, fdn: u64, op: u64) -> i64 {
     let Some(d) = sys::get(p, fdn) else { return -EBADF };
     let path = match &*fd::lk(&d.k) {

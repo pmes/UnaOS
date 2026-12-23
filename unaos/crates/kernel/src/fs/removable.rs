@@ -156,8 +156,9 @@ fn fixed_names(s: &crate::fs::bootdisk::Survey) -> Vec<String> {
 /// a superfloppy, else MBR partition 1's start). A NAME for the wire, never a mount decision.
 fn sniff(ix: usize, blocks: u64) -> (&'static str, u8) {
     let mut sec = [0u8; 512];
-    if crate::drivers::block::read_block_usb_ix(ix, 0, &mut sec).is_err() {
-        return ("unreadable", 0);
+    let not_read = |e| if e == crate::drivers::block::BlockError::Busy { "busy" } else { "unreadable" };
+    if let Err(e) = crate::drivers::block::read_block_usb_ix(ix, 0, &mut sec) {
+        return (not_read(e), 0);
     }
     let oem = |s: &[u8]| -> Option<&'static str> {
         match &s[3..11] {
@@ -172,8 +173,8 @@ fn sniff(ix: usize, blocks: u64) -> (&'static str, u8) {
     let Some(t) = crate::drivers::block::decode_mbr(&sec, blocks) else { return ("unknown", 0) };
     let Some(p) = t.iter().next() else { return ("unknown", 0) };
     let mut pbs = [0u8; 512];
-    if crate::drivers::block::read_block_usb_ix(ix, p.start_lba, &mut pbs).is_err() {
-        return ("unreadable", p.type_byte);
+    if let Err(e) = crate::drivers::block::read_block_usb_ix(ix, p.start_lba, &mut pbs) {
+        return (not_read(e), p.type_byte);
     }
     (oem(&pbs).unwrap_or(if p.type_byte == 0xEE { "gpt-nofat" } else { "unknown" }), p.type_byte)
 }
@@ -193,11 +194,25 @@ pub fn service() {
     remtrash_at_mount(); // before the generation check: a registration later than the mount is still served
     #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
     crate::arch::linuxabi::settle_left(); // SR10528: the files of a killed program whose call has returned
+    let again = AGAIN_AT.load(Ordering::Acquire);
+    if again != 0 && crate::arch::ms() >= again {
+        AGAIN_AT.store(0, Ordering::Release);
+        look_again();
+    }
     let g = crate::drivers::block::usb_publish_gen();
     if SEEN_GEN.swap(g, Ordering::AcqRel) == g {
         return;
     }
     reconcile(); // REMFAT (SR10272): the QEMU lane's card mounts long after the boot's fixtures ran, so `tests remtrash` runs here, once, at the first mount
+}
+
+/// F76 (SR10531): `arch::ms` when a disk whose first read answered busy is asked again; 0 = none.
+static AGAIN_AT: AtomicU64 = AtomicU64::new(0);
+const AGAIN_MS: u64 = 2_000;
+
+fn ask_again(src: BlockSource) {
+    serial_println!("[volumes] source={} is busy: it is asked again in {} ms ::", src.name(), AGAIN_MS);
+    AGAIN_AT.store(crate::arch::ms() + AGAIN_MS, Ordering::Release);
 }
 
 fn reconcile() {
@@ -275,7 +290,16 @@ fn reconcile() {
             continue;
         }
         let src = source_of_ix(*ix);
-        match fat::mount_source(src) {
+        let read = fat::mount_source(src);
+        let Some((fat1, came_dirty)) = (match &read {
+            Ok(fs) => fat1_state(*d, fs),
+            Err(fat::FatError::Busy) => None,
+            Err(_) => Some((None, false)),
+        }) else {
+            ask_again(src);
+            continue;
+        };
+        match read {
             Ok(fs) => {
                 let (name, _) = crate::fs::bootdisk::sanitize_label(&fs.label_raw());
                 let fp = fs.volume_fingerprint();
@@ -289,8 +313,6 @@ fn reconcile() {
                     None => { let dep: Vec<String> = DEPARTED.lock().iter().map(|(n, _)| n.clone()).filter(|n| !used.contains(n)).collect(); used.extend(dep.iter().cloned()); let u = crate::fs::bootdisk::next_volume_point(&mut used, &name).0; used.retain(|n| !dep.contains(n)); u } // crawl B 22: another stick never takes a DEPARTED name (BP-storage-20: only the same stick, by fingerprint, takes it back); the departed names are free again for the next stick's own `prior` (LINE-NEUTRAL fold, code first)
                 };
                 undepart(&uniq);
-                let fat1 = fat1_locate(*d, &fs);
-                let came_dirty = fat1.map(|f| fat1_clean(*ix, &f) == Some(false)).unwrap_or(false);
                 let st = Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), came_dirty: AtomicBool::new(came_dirty) });
                 let kind = match fs.kind() {
                     fat::FatKind::Fat16 => "fat16",
@@ -316,6 +338,10 @@ fn reconcile() {
                 let (kind, ty) = sniff(*ix, d.num_blocks);
                 // EXFAT (B392): no FAT volume and the boot sector says exFAT — the shared core mounts it.
                 let ex = if kind == "exfat" { Some(crate::fs::exfat::probe(*ix)) } else { None };
+                if kind == "busy" || matches!(ex, Some(Err("exfat-busy"))) {
+                    ask_again(src);
+                    continue;
+                }
                 if let Some(Ok(name)) = ex.as_ref() {
                     let (uniq, _point) = crate::fs::bootdisk::next_volume_point(&mut used, name);
                     undepart(&uniq); // UNPLUG (B703): the name is live again
@@ -491,24 +517,24 @@ struct Fat1 {
 /// Read the volume's boot sector off its own registry entry and place FAT[1]. Cross-checked against the mount's
 /// own geometry (`num_fats`); anything that does not read back sane is `None` and the volume is simply never
 /// dirty-marked (its writes are still counted).
-fn fat1_locate(disk: DiskId, fs: &fat::FatFs) -> Option<Fat1> {
+fn fat1_locate(disk: DiskId, fs: &fat::FatFs) -> Result<Option<Fat1>, crate::drivers::block::BlockError> {
     let ix = disk.ix;
     let part_lba = fs.extent().0;
     let mut bs = [0u8; 512];
-    crate::drivers::block::read_block_usb_ix(ix, part_lba, &mut bs).ok()?;
+    crate::drivers::block::read_block_usb_ix(ix, part_lba, &mut bs)?;
     let le16 = |o: usize| u16::from_le_bytes([bs[o], bs[o + 1]]) as u64;
     let le32 = |o: usize| u32::from_le_bytes([bs[o], bs[o + 1], bs[o + 2], bs[o + 3]]) as u64;
     if le16(11) != 512 {
-        return None;
+        return Ok(None);
     }
     let rsvd = le16(14);
     let copies = bs[16] as u32;
     let fat_sz = if le16(22) != 0 { le16(22) } else { le32(36) };
     if rsvd == 0 || fat_sz == 0 || copies == 0 || copies != fs.num_fats() {
-        return None;
+        return Ok(None);
     }
     let wide = matches!(fs.kind(), fat::FatKind::Fat32);
-    Some(Fat1 {
+    Ok(Some(Fat1 {
         lba0: part_lba + rsvd,
         stride: fat_sz,
         copies,
@@ -516,7 +542,20 @@ fn fat1_locate(disk: DiskId, fs: &fat::FatFs) -> Option<Fat1> {
         mask: if wide { 0x0800_0000 } else { 0x8000 },
         wide,
         disk,
-    })
+    }))
+}
+
+/// Where the clean bit is, and whether the disk came in dirty. `None`: the disk is busy, so neither is known.
+fn fat1_state(disk: DiskId, fs: &fat::FatFs) -> Option<(Option<Fat1>, bool)> {
+    use crate::drivers::block::BlockError::Busy;
+    let fat1 = match fat1_locate(disk, fs) {
+        Err(Busy) => return None,
+        r => r.ok().flatten(),
+    };
+    match fat1.as_ref().map(|f| fat1_clean(disk.ix, f)) {
+        Some(Err(Busy)) => None,
+        c => Some((fat1, matches!(c, Some(Ok(false))))),
+    }
 }
 
 fn fat1_word(sec: &[u8; 512], f: &Fat1) -> u32 {
@@ -527,11 +566,11 @@ fn fat1_word(sec: &[u8; 512], f: &Fat1) -> u32 {
     }
 }
 
-/// Copy 0's clean bit: `Some(true)` = clean. `None` = unreadable (the stick is gone).
-fn fat1_clean(ix: usize, f: &Fat1) -> Option<bool> {
+/// Copy 0's clean bit: `Ok(true)` = clean.
+fn fat1_clean(ix: usize, f: &Fat1) -> Result<bool, crate::drivers::block::BlockError> {
     let mut sec = [0u8; 512];
-    crate::drivers::block::read_block_usb_ix(ix, f.lba0, &mut sec).ok()?;
-    Some(fat1_word(&sec, f) & f.mask != 0)
+    crate::drivers::block::read_block_usb_ix(ix, f.lba0, &mut sec)?;
+    Ok(fat1_word(&sec, f) & f.mask != 0)
 }
 
 /// Set (`clean`) or clear the bit in EVERY FAT copy (a one-copy edit is a disagreeing volume), read-modify-write
@@ -607,7 +646,7 @@ fn flush(v: &RemVol) -> (u32, bool) {
             Ok(w) => {
                 n += w;
                 v.st.marked.store(false, Ordering::Release);
-                fat1_clean(v.ix, &f) == Some(true)
+                matches!(fat1_clean(v.ix, &f), Ok(true))
             }
             Err(()) => false,
         },
@@ -810,11 +849,28 @@ fn resolve_task(_: usize) {
                 None => return,
             }
         };
-        if let (true, Ok(fs)) = (v.disk.here(), fat::mount_source(v.source())) {
-            let res = fs.resolve_duplicates("dirty");
-            if res.retired > 0 {
-                v.st.writes.fetch_add(res.retired as u64, Ordering::AcqRel);
+        // F76 (SR10531): a call of the last session can still hold the volume. The mount waits for it, and is never made unchecked
+        // for that; a pull ends the wait.
+        let mut said = false;
+        while v.disk.here() {
+            let busy = match fat::mount_source(v.source()) {
+                Ok(fs) => {
+                    let res = fs.resolve_duplicates("dirty");
+                    if res.retired > 0 {
+                        v.st.writes.fetch_add(res.retired as u64, Ordering::AcqRel);
+                    }
+                    res.busy
+                }
+                Err(e) => e == fat::FatError::Busy,
+            };
+            if !busy {
+                break;
             }
+            if !said {
+                serial_println!("[volumes] /volumes/{} waits for its check: the disk is busy ::", v.name);
+                said = true;
+            }
+            crate::arch::sched::sleep_ticks(1_000);
         }
         serial_println!("[volumes] mounted /volumes/{} source={} slot={} fs={} removable=1 ::", v.name, v.source().name(), v.slot_id, v.fs);
         crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", v.name).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, v.name).as_bytes());
@@ -977,6 +1033,19 @@ pub fn unfinished() -> usize {
         }
     }
     n
+}
+
+/// F77 (SR10532): space of the volume on `src` is lost until a computer repairs it: it gets no clean mark any more. `false`: the
+/// volume has no mark that says so, now or on the disk.
+pub fn not_clean(src: BlockSource) -> bool {
+    let of = |v: &RemVol| (v.source() == src && v.disk.here() && v.fat1.is_some()).then(|| v.st.clone());
+    let Some(st) = MOUNTED.lock().iter().find_map(of).or_else(|| RESOLVING.lock().iter().find_map(|(v, _, _)| of(v))) else { return false };
+    if !st.marked.load(Ordering::Acquire) && !st.came_dirty.load(Ordering::Acquire) {
+        return false;
+    }
+    st.came_dirty.store(true, Ordering::Release); // first: with neither set a write would mark the disk anew
+    st.marked.store(false, Ordering::Release);
+    true
 }
 
 /// The next [`service`] pass compares the list with the disks again.

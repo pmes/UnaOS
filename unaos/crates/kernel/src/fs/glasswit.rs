@@ -496,7 +496,7 @@ fn long_stick(t: &mut Tally, p: &Pair) {
             return t.skip(leg, "login");
         }
         let (mut signed, mut in_ms, mut put, mut put_ms, mut there, mut had) = (false, 0, false, 0, false, 0);
-        let r = crate::fs::pathwit::long_write(&big, hold, &mut || {
+        let r = crate::fs::pathwit::long_write(&big, hold, None, &mut || {
             let t0 = ms();
             signed = users::login(B, &p.pw).is_ok();
             in_ms = ms() - t0;

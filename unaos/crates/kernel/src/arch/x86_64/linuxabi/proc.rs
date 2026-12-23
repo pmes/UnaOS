@@ -140,6 +140,9 @@ pub fn reset_session() {
     FORKS.store(0, Ordering::Release);
     CHILD_EXIT_OK.store(0, Ordering::Release);
     with_table(|t| t.clear());
+    if !left_any() {
+        super::sys3::flock_reset(); // F75 (SR10530): no Linux process is left, so no lock has an owner
+    }
     super::vm::told_reset(); // LNXZEROPAGE (SR10336)
     super::thread::reset(); // SELFBUILD2
     super::signal::reset();
@@ -175,16 +178,34 @@ pub fn is_left(i: &Arc<ProcInfo>) -> bool {
     left_any() && x86_64::instructions::interrupts::without_interrupts(|| LEFT.lock().iter().any(|e| Arc::ptr_eq(&e.0, i)))
 }
 
-/// Drops those that are gone. `true`: there was one.
+/// Takes back what those that are gone still held. `true`: there was one.
+///
+/// F75 (SR10530): a killed task's kernel stack goes with the references that are on it, so the process is never dropped by itself:
+/// its open files, their locks and its mapped files are let go here.
 pub fn left_settle() -> bool {
+    let now = crate::arch::ticks();
     let gone: Vec<Left> = x86_64::instructions::interrupts::without_interrupts(|| {
         let mut l = LEFT.lock();
-        let (gone, left): (Vec<_>, Vec<_>) = l.drain(..).partition(|(i, t, _)| t.gone().unwrap_or(!i.is_live() || i.kill.is_reaped()));
+        let (gone, left): (Vec<_>, Vec<_>) = l.drain(..).partition(|(i, t, _)| {
+            t.gone().unwrap_or(i.kill.is_reaped() || (!i.is_live() && now >= i.exit_tick.load(Ordering::Acquire) + 50))
+        });
         LEFT_N.store(left.len() as u32, Ordering::Release);
         *l = left;
         gone
     });
-    !gone.is_empty() // dropped outside the lock: a process's last reference frees its files
+    for (i, _, _) in gone.iter() {
+        let Some(mut lp) = i.lp.try_lock() else {
+            serial_println!("[linuxabi] pid={} ended holding its own lock: its open files stay open", i.pid);
+            continue;
+        };
+        lp.fds.clear();
+        // While its run still stands, that writes its mapped files home and frees it.
+        if !with_table(|t| t.iter().any(|e| Arc::ptr_eq(e, i))) && !i.freed.swap(true, Ordering::AcqRel) {
+            lp.exe_obj = None;
+            lp.asp.free_frames();
+        }
+    }
+    !gone.is_empty()
 }
 
 /// SR10522: the one line that names what is still there, and the call each task hangs in.
@@ -248,6 +269,7 @@ pub fn gc() {
         if !i.is_live() && !i.freed.load(Ordering::Acquire) && now >= i.exit_tick.load(Ordering::Acquire) + 50 && super::thread::all_gone(i.pid) {
             if let Some(mut lp) = i.lp.try_lock() {
                 lp.fds.clear(); // pipe EOF for the peers
+                lp.exe_obj = None;
                 // LNXZEROPAGE (SR10336): its changed mapped pages go home first. Asked once a pass (this runs in another
                 // program's syscall, or the verb's loop); a busy disk keeps the zombie's pages for the next pass, up to the
                 // bound every wait for the disk has.

@@ -739,6 +739,7 @@ pub fn run_path(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, 
     if ACTIVE.swap(true, Ordering::AcqRel) {
         return Err(String::from("another Linux program is running (one session at a time)"));
     }
+    settle_left(); // F75 (SR10530): a lock of a program that is gone is free before this one asks
     let r = run_inner(path, argv, deadline_ms, interactive, out);
     ACTIVE.store(false, Ordering::Release);
     r
@@ -901,6 +902,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
         {
             let mut lp = root.lp.lock();
             lp.fds.clear();
+            lp.exe_obj = None;
             lp.asp.free_frames();
             root.freed.store(true, Ordering::Release);
             root.finish(9);
@@ -990,6 +992,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
                 // LNXZEROPAGE (SR10336): a task ended while it slept for the disk may have died holding this: leak, never spin
                 if let Some(mut lp) = i.lp.try_lock() {
                     lp.fds.clear();
+                    lp.exe_obj = None; // F75 (SR10530): an ended task's stack keeps the process itself
                     lost.join(lp.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new()))); // the last chance: bounded, then said
                     lp.asp.free_frames();
                     i.freed.store(true, Ordering::Release); // under its lock: `write_home` takes nothing from it any more
