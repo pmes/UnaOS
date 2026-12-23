@@ -1,0 +1,21 @@
+load |  | top BODY | frame BODY | f ab c False t  hasFocus true,false scroll 0,0
+move border | T:mouseover@i(105,55) T:mousemove@i(105,55) | top BODY | frame BODY | f ab c False t  hasFocus true,false scroll 0,0
+move into field | F:mouseover@f(18,18) F:mousemove@f(18,18) | top BODY | frame BODY | f ab c False t  hasFocus true,false scroll 0,0
+click field | F:mousedown@f(38,18) T:window blur F:window focus F:focusin@f F:mouseup@f(38,18) F:click@f(38,18) | top i | frame f | f ab c False t  hasFocus true,true scroll 0,0
+type | F:keydown@f F:input@f F:keyup@f | top i | frame f | f abZ c False t  hasFocus true,true scroll 0,0
+click checkbox | F:mouseout@f(16,50) F:mouseover@c(16,50) F:mousedown@c(16,50) F:change@f F:focusout@f F:focusin@c F:mouseup@c(16,50) F:click@c(16,50) F:input@c F:change@c | top i | frame c | f abZ c True t  hasFocus true,true scroll 0,0
+click label | F:mouseout@c(50,48) F:mouseover@l(50,48) F:mousedown@l(50,48) F:focusout@c F:mouseup@l(50,48) F:click@l(50,48) F:focusin@c F:click@c(50,48) F:input@c F:change@c | top i | frame c | f abZ c False t  hasFocus true,true scroll 0,0
+click button | F:mouseout@l(20,110) F:mouseover@b(20,110) F:mousedown@b(20,110) F:focusout@c F:focusin@b F:mouseup@b(20,110) F:click@b(20,110) | top i | frame b | f abZ c False t  hasFocus true,true scroll 0,0
+wheel in frame | F:wheel@DIV(88,88) F:mouseout@b(20,110) F:mouseover@DIV(20,110) F:scroll@#document | top i | frame b | f abZ c False t  hasFocus true,true scroll 0,120
+wheel far | F:wheel@DIV(88,88) F:scroll@#document | top i | frame b | f abZ c False t  hasFocus true,true scroll 0,700
+wheel at its end | F:wheel@DIV(88,188) F:mouseout@DIV(20,210) T:scroll@#document | top i | frame b | f abZ c False t  hasFocus true,true scroll 100,700
+click top field | F:mouseover@b(20,110) T:scroll@#document F:scroll@#document T:mouseout@i(20,10) T:mouseover@t(20,10) T:mousedown@t(20,10) F:focusout@b F:window blur T:window focus T:focusin@t T:mouseup@t(20,10) T:click@t(20,10) | top t | frame BODY | f abZ c False t  hasFocus true,false scroll 0,0
+type top | T:keydown@t T:input@t F:mouseout@b(-92,-52) T:keyup@t | top t | frame BODY | f abZ c False t q hasFocus true,false scroll 0,0
+click blank in frame | F:mouseover@DIV(88,138) F:mousedown@DIV(88,138) T:change@t T:focusout@t T:window blur F:window focus F:mouseup@DIV(88,138) F:click@DIV(88,138) | top i | frame BODY | f abZ c False t q hasFocus true,true scroll 0,0
+Tab | F:keydown@BODY F:window blur T:window focus T:window focus T:keyup@BODY | top BODY | frame BODY | f abZ c False t q hasFocus false,false scroll 0,0
+Tab | T:keydown@BODY T:window blur T:keyup@BODY | top BODY | frame BODY | f abZ c False t q hasFocus false,false scroll 0,0
+back | T:mousedown@t(20,10) T:window focus T:focusin@t T:mouseup@t(20,10) T:click@t(20,10) | top t | frame BODY | f abZ c False t q hasFocus true,false scroll 0,0
+Tab from top field into frame | T:keydown@t T:focusout@t T:window blur F:window focus F:focusin@f F:keyup@f | top i | frame f | f abZ c False t q hasFocus true,true scroll 0,0
+move out | T:mouseout@t(600,400) | top i | frame f | f abZ c False t q hasFocus true,true scroll 0,0
+sandbox top i L T:window blur
+sandbox="allow-scripts" top i L T:window blur

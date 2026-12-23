@@ -1,0 +1,38 @@
+The arc's suites, once, at 7b4aea612 (debug, load 4 to 9). vectors of audio_core copied in; no test contacts a host that is not loopback.
+aether rc=0 passed=3703 failed=0 ignored=1
+matrix rc=0 passed=91 failed=0 ignored=7
+pixel_core rc=0 passed=78 failed=0 ignored=1
+still_core rc=0 passed=12 failed=0 ignored=2
+thumb_core rc=0 passed=52 failed=0 ignored=2
+facet rc=0 passed=43 failed=0 ignored=0
+gneiss_pal rc=0 passed=115 failed=0 ignored=0
+gneiss_pal-hevc-av1 rc=0 passed=137 failed=0 ignored=0
+pdf_core rc=0 passed=180 failed=0 ignored=0
+still_core ran with its feature tiff; gneiss_pal once as it is and once with hevc,av1, as the arc before ran it. No red anywhere.
+
+Built, tests and all, and not run (--no-run), 23 that depend on what was touched:
+aether-shell rc=0
+aethervideo-check rc=0
+amber_bytes rc=0
+export_core rc=0
+eyes rc=0
+facet-view rc=0
+git_core rc=0
+http_core rc=0 with its feature host, which its own tests need (rc=101 without; not touched by this arc)
+jpegenc_core rc=0
+lumen rc=0
+photo rc=0
+photo_core rc=0
+pixel-check rc=0
+play-check rc=0
+stria rc=0
+svg_core rc=0
+timeline_core rc=0
+type_core rc=0
+una rc=0
+una-res rc=0
+usage_core rc=0
+vug-view rc=0
+zip_core rc=0
+
+stria and play-check were built and not run, so their two known reds (the container's font, bear-opus.webm) were not met.
