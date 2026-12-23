@@ -931,9 +931,9 @@ pub(crate) fn current_sheets() -> Vec<String> {
     sheets
 }
 
-pub(super) struct Flushed {
+pub(in crate::js) struct Flushed {
     version: u64,
-    tree: crate::layout::LayoutTree,
+    pub(in crate::js) tree: crate::layout::LayoutTree,
     report: HashMap<NodeId, [String; crate::css::REPORT_COLS]>,
     boxes: HashMap<NodeId, Vec<(f32, f32, f32, f32)>>,
     /// AETHERFIT2 (SR191): every element in a `position: fixed` box's subtree, with the axes `LayoutTree::fixed_at`
@@ -947,7 +947,7 @@ pub(super) struct Flushed {
     /// AETHERCSSOMNESTEDSCROLLERRECTS (SR1154): every element inside a scroll container, with its scroll-container ancestor
     /// elements (outermost first) — their CURRENT offsets are subtracted at read time ([`client_rect`]), like `pinned`.
     scrolled: HashMap<NodeId, Vec<NodeId>>, extent: std::cell::RefCell<HashMap<taffy::NodeId, (f32, f32)>>, // AETHERCSSOMSCROLLEXTENT (SR1275): per-flush memo of [`scroll_extent_of`]
-    tids: HashMap<NodeId, taffy::NodeId>, any_tf: bool, // AETHERHITRECTTRANSFORM (SR1266): each element's taffy node, and whether any box carries a transform (built once per flush)
+    pub(in crate::js) tids: HashMap<NodeId, taffy::NodeId>, any_tf: bool, // AETHERHITRECTTRANSFORM (SR1266): each element's taffy node, and whether any box carries a transform (built once per flush)
 }
 
 thread_local! {
@@ -960,7 +960,7 @@ pub fn reset() {
 }
 
 /// Runs `f` over an up-to-date layout of the main document (rebuilt when the DOM changed).
-fn with_layout<R>(f: impl FnOnce(&Flushed) -> R) -> R {
+pub(in crate::js) fn with_layout<R>(f: impl FnOnce(&Flushed) -> R) -> R {
     let version = page(|p| p.version);
     let cached = FLUSHED.with(|c| c.borrow_mut().take());
     let flushed = match cached {

@@ -61,6 +61,14 @@ impl AetherEngine {
                 .or_else(|| frames::replaced_size(&cnode))
                 .unwrap_or((300.0, 150.0));
             let (w, h) = ((w.round() as u32).clamp(1, 4096), (h.round() as u32).clamp(1, 4096));
+            // SR1743: a document in an engine of its own paints itself; here is the picture that came last.
+            if let Some(picture) = frames::remote(id, |r| {
+                r.resize((w, h));
+                r.picture.clone()
+            }) {
+                picture.into_iter().for_each(|p| frames::set_child_surface(&cnode, p));
+                continue;
+            }
             let (snap, map) = frames::snapshot(&doc, bc.document);
             let painting = frames::alias_surfaces(&doc, &snap, &map);
             let mut sheets: Vec<String> = Vec::new();
@@ -81,6 +89,25 @@ impl AetherEngine {
         let parsed: Vec<css_core::stylesheet::Stylesheet> = css::with_page_links(self.document.as_ref(), &self.stylesheets).iter().map(|s| css_core::stylesheet::parse_stylesheet(s)).collect();
         crate::fonts::webfont::apply_rules(&parsed, &crate::images::page_base());
         self.frames_painted = Some((key, focus));
+    }
+
+    /// AETHER-FRAME-REALM (SR1743): the pictures that came from frames in engines of their own since the last frame: each
+    /// changes the box of its `<iframe>` and nothing else of the page.
+    pub(super) fn frame_pictures(&mut self) {
+        let Some(doc) = self.document.clone() else { return };
+        for id in frames::new_pictures() {
+            let above: Vec<_> = std::iter::once(id).chain(frames::ancestors(id)).filter_map(|c| frames::get(c)?.container).collect();
+            let (Some(own), Some(outer)) = (above.first(), above.last()) else { continue };
+            if above.len() == 1 {
+                if let Some(p) = frames::remote(id, |r| r.picture.clone()).flatten() {
+                    frames::set_child_surface(&doc.node_at(html_core::NodeId(*own)), p);
+                }
+            } else {
+                self.frames_painted = None; // the frames around it hold a copy
+            }
+            self.damage_node(&doc.node_at(html_core::NodeId(*outer)));
+            self.needs_repaint = true;
+        }
     }
 
     /// The focus, when it is inside a nested document.

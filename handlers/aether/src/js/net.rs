@@ -164,8 +164,11 @@ pub fn page_origin() -> String {
     if let Some(o) = crate::storage::worker_client_origin() {
         return o;
     }
+    if let Some(o) = crate::frame_identity::serialized().filter(|o| o != "null") {
+        return o;
+    }
     let url = super::page_url();
-    origin_of(&url).unwrap_or_else(|| format!("null:{}", NET.with(|n| n.borrow().doc)))
+    origin_of(&url).filter(|_| !crate::frame_identity::is_opaque()).unwrap_or_else(|| format!("null:{}", NET.with(|n| n.borrow().doc)))
 }
 
 fn origin_of(url: &str) -> Option<String> {
@@ -504,7 +507,7 @@ fn net_ws_open(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let (tx, rx) = channel();
     let Some(p) = start_op(Some(tx)) else { return Ok(num(0.0)) };
     let id = p.id();
-    let origin = origin_of(&super::page_url()).unwrap_or_else(|| "null".into());
+    let origin = crate::frame_identity::serialized().or_else(|| origin_of(&super::page_url())).unwrap_or_else(|| "null".into());
     crate::api::websockets::spawn(url, protocols, origin, p, rx);
     Ok(num(id as f64))
 }
@@ -578,9 +581,12 @@ fn storage_op(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     // context's origin AND the top-level site (`storage::storage_key`), so a document embedded under
     // another site does not share an area with the same origin at top level.
     let caller = super::window::frames::incumbent_origin(vm).unwrap_or_else(page_origin);
-    let origin = crate::storage::storage_key(&super::page_url(), &caller);
+    let origin = crate::frame_identity::storage_key(&super::page_url(), &caller);
     if op == "id" {
         return Ok(s(&origin));
+    }
+    if crate::frame_identity::is_opaque() {
+        return idl::throw_dom(vm, "SecurityError", "Failed to read the storage from 'Window': The document is sandboxed and lacks the 'allow-same-origin' flag.");
     }
     let local = area == "local";
     let a = arg(vm, ctx, 2);

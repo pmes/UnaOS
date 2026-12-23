@@ -11,3 +11,15 @@ A10 a blob address of the origin script gives: RED rc=101 an_id_opens_nothing_of
 A11 a blob read under the origin script gives: RED rc=101 an_id_opens_nothing_of_another_document | 'assertion `left == right` failed: an origin said is no origin   left: "[object ArrayBuffer],text/plain"' | reverted, sha256 9e0feb8bed34 unchanged
 A13 an error of any name: RED rc=101 a_message_makes_no_function | 'assertion `left == right` failed: {"t":"E","n":"Function","m":"hit = 1","i":0}   left: "function0"' | reverted, sha256 4d83d351200e unchanged
 A12 a view of any name: RED rc=101 a_message_makes_no_function | 'assertion `left == right` failed: {"t":"V","k":"Function","buf":"a","o":"b","l":"hit = 1","i":0}   left: "function0"' | reverted, sha256 4d83d351200e unchanged
+B1 the kill flag not the engine's: RED rc=101 a_frame_that_loops_for_ever_stops_nobody | '2 engines, not 1' | reverted, sha256 385d492918d6 unchanged
+B2 a panic that takes no notice: RED rc=101 an_engine_that_fails_leaves_the_page_alone | 'a test' | reverted, sha256 4af1bc203e88 unchanged
+B3 no cap: RED rc=101 ten_frames_and_the_cap | 'assertion `left == right` failed   left: (10, 10, 0)' | reverted, sha256 b961b46cd59d unchanged
+B4 the page's load does not wait: RED rc=101 the_page_waits_for_its_frames | 'assertion `left == right` failed: sandboxed   left: "page loaded|ran|frame loaded|iframe loaded"' | reverted, sha256 ae637d83e93d unchanged
+B5 the size not told at the start: RED rc=101 a_frame_is_as_large_as_its_box, a_frame_shows_what_its_page_shows | 'assertion `left == right` failed   left: "300x150|400x100"' | reverted, sha256 b194b3fa0c77 unchanged
+B6 the size not told later: RED rc=101 a_frame_is_as_large_as_its_box | 'assertion `left == right` failed   left: "400x100"' | reverted, sha256 4af1bc203e88 unchanged
+B7 a sandboxed frame of the origin of its address: RED rc=101 a_frame_is_who_it_is | 'http://127.0.0.1:46497; true; cookie k=frame; storage 1; session 0; base http://127.0.0.1:46497/; blob blob:http:' | reverted, sha256 b194b3fa0c77 unchanged
+B8 storage kept with the site's own: RED rc=101 a_frame_is_who_it_is | 'assertion `left == right` failed   left: "frame"' | reverted, sha256 f4705b5cd3df unchanged
+B9 a relative address against about:srcdoc: RED rc=101 a_frame_is_who_it_is | 'null; true; cookie SecurityError; storage SecurityError; session SecurityError; base about:srcdoc; blob blob:null/' | reverted, sha256 f4705b5cd3df unchanged
+B10 the sandbox property not the attribute: RED rc=101 a_frame_that_loops_for_ever_stops_nobody, script_sandboxes_a_frame, ten_frames_and_the_cap | 'assertion `left == right` failed   left: ",true,0,true,2,allow-scripts"' | reverted, sha256 ae637d83e93d unchanged
+B11 a new picture not shown: RED rc=101 a_frame_in_a_frame_of_a_third_origin | 'assertion `left == right` failed   left: ([255, 255, 255], [255, 255, 255])' | reverted, sha256 d29972c0d912 unchanged
+B12 the engine of the document before goes on: RED rc=101 there_and_back | '1 engines, not 0' | reverted, sha256 b194b3fa0c77 unchanged

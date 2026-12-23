@@ -92,6 +92,26 @@ pub fn set_cookie(url: &str, cookie_str: &str) {
     }
 }
 
+/// `document.cookie` of this thread's page at `url` (SR1743): a frame of another site sees and sets what its own requests
+/// would carry there, `SameSite` and `Partitioned` cookies by the page all the frames are in.
+fn embedded(url: &str) -> Option<http::CookieContext> {
+    crate::frame_identity::get()?;
+    let top = crate::frame_identity::top_site(url);
+    Some(http::CookieContext { cross_site: crate::security::origin::site_of(url) != top, top_level_navigation: false, safe_method: true, partition: Some(top).filter(|t| t != "null") })
+}
+
+pub fn page_cookies(url: &str) -> String {
+    let (Some(cx), Ok(u)) = (embedded(url), http::Url::parse(url)) else { return cookies_for(url) };
+    cookie_jar().lock().ok().and_then(|mut j| j.cookie_header_in(&u, now_secs(), false, &cx)).unwrap_or_default()
+}
+
+pub fn page_set_cookie(url: &str, cookie: &str) {
+    let (Some(cx), Ok(u)) = (embedded(url), http::Url::parse(url)) else { return set_cookie(url, cookie) };
+    if let Ok(mut j) = cookie_jar().lock() {
+        j.set_cookie_in(&u, cookie, now_secs(), false, &cx);
+    }
+}
+
 /// Blocking client builder for the sync JS paths (`fetch`/XHR run on their
 /// own thread, off the tokio runtime). Pre-wired to the shared jar so those
 /// requests carry — and record — the same cookies as the page load.

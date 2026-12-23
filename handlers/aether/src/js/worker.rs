@@ -88,7 +88,7 @@ fn worker_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
                 None => {
                     let doc = super::broadcast::doc();
                     crate::workers::dedicated::Creator {
-                        base: super::page_url(),
+                        base: crate::frame_identity::base_of(super::page_url()),
                         doc,
                         owner: doc,
                         parent: None,
@@ -104,7 +104,7 @@ fn worker_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
             };
             let id = crate::workers::dedicated::next_id();
             use crate::security::origin::Origin;
-            let me = Origin::of(&cr.base);
+            let me = if on_page { crate::frame_identity::origin_of(&cr.base) } else { Origin::of(&cr.base) };
             if !url.starts_with("data:") && !me.same_origin(&Origin::of(&url)) {
                 let msg = format!("Failed to construct 'Worker': Script at '{url}' cannot be accessed from origin '{}'.", me.serialize());
                 crate::security::refuse("worker-same-origin", &url, &msg);
@@ -196,14 +196,14 @@ fn shared_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         return vm.throw_type("SharedWorker is not exposed in a worker.");
     }
     let doc = super::broadcast::doc();
-    let base = super::page_url();
+    let base = crate::frame_identity::base_of(super::page_url());
     let Ok(url) = html_core::url::Url::parse(&base).and_then(|b| b.join(&input)).map(|u| u.to_string()) else {
         crate::js::ports::close(inside);
         return idl::throw_dom(vm, "SyntaxError", &format!("Failed to construct 'SharedWorker': The URL '{input}' is invalid."));
     };
     let object = crate::workers::dedicated::next_id();
     use crate::security::origin::Origin;
-    let me = Origin::of(&base);
+    let me = crate::frame_identity::origin_of(&base);
     if !url.starts_with("data:") && !me.same_origin(&Origin::of(&url)) {
         let msg = format!("Failed to construct 'SharedWorker': Script at '{url}' cannot be accessed from origin '{}'.", me.serialize());
         crate::security::refuse("sharedworker-same-origin", &url, &msg);

@@ -53,7 +53,10 @@
 mod message;
 #[path = "frames_open.rs"]
 mod open;
+#[path = "frames_remote.rs"]
+mod remote;
 pub use message::post_message;
+pub use remote::own_engines;
 pub use open::{parse_boolean_feature, tokenize_features, window_open};
 
 use html_core::url;
@@ -79,6 +82,8 @@ pub(in crate::js) struct JsCtx {
     xo: Option<Obj>,
     /// The document whose script was refused aloud ([`scripts_allowed`] says it once a document).
     told: Option<usize>,
+    /// AETHER-FRAME-REALM (SR1743): why its document, one of another origin, has no engine of its own.
+    refused: Option<&'static str>,
 }
 
 /// A queued navigation of a child context.
@@ -185,7 +190,7 @@ fn url_of(id: ContextId) -> String {
 
 fn origin_of(id: ContextId) -> String {
     if id == TOP {
-        return tree::url_origin(&crate::js::page_url());
+        return crate::frame_identity::context_origin().unwrap_or_else(|| tree::url_origin(&crate::js::page_url()));
     }
     tree::get(id).map(|c| c.origin).unwrap_or_else(|| format!("null#{id}"))
 }
@@ -362,7 +367,7 @@ fn refusal(id: ContextId) -> Option<&'static str> {
         return Some("its sandbox allows none");
     }
     if c.sandbox.is_some_and(|s| !s.same_origin) || !same_origin(id, TOP) || c.origin == "file://" && !c.url.starts_with("about:") {
-        return Some("it is not of the page's origin");
+        return Some(JS.with(|j| j.borrow().get(&id).and_then(|c| c.refused)).unwrap_or("it is not of the page's origin"));
     }
     refusal(c.parent?)
 }
@@ -466,7 +471,7 @@ fn create_child(vm: &mut Vm, parent: ContextId, container: usize) -> Option<Cont
     let doc = dom::new_document(true, "text/html", "about:blank");
     populate(doc, "");
     let name = dom::attr_value(container, "name").unwrap_or_default();
-    let sandbox = dom::attr_value(container, "sandbox").map(|v| Sandbox::parse(&v));
+    let sandbox = Sandbox::within(tree::get(parent).and_then(|c| c.sandbox), dom::attr_value(container, "sandbox").map(|v| Sandbox::parse(&v)));
     // The initial about:blank's origin is its creator's (the parent document's), unless sandboxed.
     let origin = origin_of(parent);
     let id = tree::create(parent, container, doc, "about:blank", &origin, &name, sandbox)?;
@@ -500,7 +505,7 @@ fn attach_realm(vm: &mut Vm, id: ContextId, doc: usize) {
         p.other_targets.insert(serial, (g, r));
     });
     JS.with(|j| {
-        j.borrow_mut().insert(id, JsCtx { realm, global: g, serial, last_doc: doc, location: None, xo: None, told: None });
+        j.borrow_mut().insert(id, JsCtx { realm, global: g, serial, last_doc: doc, location: None, xo: None, told: None, refused: None });
     });
     define_window_members(vm, id, g);
     let top_g = vm.realms[0].global;
@@ -973,7 +978,7 @@ pub fn service(vm: &mut Vm) -> usize {
     if crate::js::engine_poisoned() || SERVICING.with(|b| b.replace(true)) {
         return 0;
     }
-    let mut n = scan(vm);
+    let mut n = scan(vm) + remote::service(vm);
     // AETHERWPT3 (SR138): "definitely close" each auxiliary context whose close() ran (HTML §7.3.1.5: prompt to
     // unload, then destroy — `beforeunload`, then `pagehide` / `unload` children first).
     let closes: Vec<ContextId> = CLOSES.with(|c| std::mem::take(&mut *c.borrow_mut()));
@@ -1084,14 +1089,15 @@ fn navigate_now(vm: &mut Vm, nav: NavRequest) -> bool {
     // The nesting guard: a URL an ancestor already shows is not navigated to.
     if !nav.url.starts_with("about:") && !nav.url.starts_with("javascript:") {
         let me = strip_fragment(&nav.url).to_string();
-        if tree::ancestors(nav.ctx).into_iter().any(|a| strip_fragment(&url_of(a)) == me) {
+        let around = crate::frame_identity::get().map(|i| i.ancestors).unwrap_or_default();
+        if tree::ancestors(nav.ctx).into_iter().map(url_of).chain(around).any(|a| strip_fragment(&a) == me) {
             crate::ledger::record_dom("frames-recursive-navigation-refused");
             return false;
         }
     }
     let parent_origin = c.parent.map(origin_of).unwrap_or_else(|| c.origin.clone());
     let sandbox = match container {
-        Some(el) => dom::attr_value(el, "sandbox").map(|v| Sandbox::parse(&v)),
+        Some(el) => Sandbox::within(c.parent.and_then(tree::get).and_then(|p| p.sandbox), dom::attr_value(el, "sandbox").map(|v| Sandbox::parse(&v))),
         None => c.sandbox,
     };
     // `javascript:` URLs: the script runs in the context's realm; a string result is the new document.
@@ -1102,7 +1108,8 @@ fn navigate_now(vm: &mut Vm, nav: NavRequest) -> bool {
     } else if is_about_blank(&nav.url) {
         (nav.url.clone(), String::new(), "text/html".to_string(), parent_origin)
     } else if let Some(code) = nav.url.strip_prefix("javascript:") {
-        if sandbox.is_some_and(|s| !s.scripts) || !scripts_allowed(c.document) {
+        // SR1743: a document in an engine of its own is of another origin than whoever asks (HTML 7.4.2.3.2: no road).
+        if sandbox.is_some_and(|s| !s.scripts) || tree::is_remote(nav.ctx) || !scripts_allowed(c.document) {
             return false;
         }
         let Some(realm) = realm_of(nav.ctx) else { return false };
@@ -1132,48 +1139,58 @@ fn navigate_now(vm: &mut Vm, nav: NavRequest) -> bool {
             }
         }
     };
-    // The document being replaced unloads.
-    if c.readiness != Readiness::InitialBlank {
+    // The document being replaced unloads (one in an engine of its own ends with its engine).
+    if c.readiness != Readiness::InitialBlank && !tree::is_remote(nav.ctx) {
         unload_events(vm, nav.ctx, true);
     }
     let origin = if sandbox.is_some_and(|s| !s.same_origin) || origin == "null" { format!("null#{}", nav.ctx) } else { origin };
+    if remote::offer(vm, &c, remote::Given { url: &url, markup: &markup, charset, origin: &origin, sandbox }) {
+        return true;
+    }
+    show(vm, nav.ctx, remote::Given { url: &url, markup: &markup, charset, origin: &origin, sandbox }, &ctype);
+    true
+}
+
+/// The document that a navigation of context `id` got, shown by this engine: parsed, its scripts run, its events fired.
+fn show(vm: &mut Vm, id: ContextId, d: remote::Given, ctype: &str) {
+    let remote::Given { url, markup, charset, origin, sandbox } = d;
+    let container = tree::get(id).and_then(|c| c.container);
     // A new Document for the new entry.
-    let doc = dom::new_document(true, &ctype, &url);
-    let quirks = populate(doc, &markup);
+    let doc = dom::new_document(true, ctype, url);
+    let quirks = populate(doc, markup);
     page(|p| {
         if let Some(m) = p.docs.get_mut(&doc) {
             m.quirks = quirks;
             m.charset = charset.to_string();
         }
     });
-    tree::update(nav.ctx, |c| {
+    tree::update(id, |c| {
         c.document = doc;
-        c.url = url.clone();
-        c.origin = origin;
+        c.url = url.to_string();
+        c.origin = origin.to_string();
         c.sandbox = sandbox;
         c.readiness = Readiness::Loading;
     });
     JS.with(|j| {
-        if let Some(jc) = j.borrow_mut().get_mut(&nav.ctx) {
+        if let Some(jc) = j.borrow_mut().get_mut(&id) {
             jc.last_doc = doc;
         }
     });
-    run_scripts(vm, nav.ctx, doc);
+    run_scripts(vm, id, doc);
     // "The end" of the nested document, then the iframe load event steps.
-    tree::update(nav.ctx, |c| c.readiness = Readiness::Complete);
+    tree::update(id, |c| c.readiness = Readiness::Complete);
     events::fire_simple(vm, TargetKey::Node(doc), "DOMContentLoaded", true, false);
     crate::js::checkpoint(vm);
-    if let Some(t) = target_key(nav.ctx) {
+    if let Some(t) = target_key(id) {
         events::fire_simple(vm, t, "load", false, false);
         crate::js::checkpoint(vm);
     }
     if let Some(container) = container {
-        if tree::get(nav.ctx).is_some_and(|c| container_live(&c)) {
+        if tree::get(id).is_some_and(|c| container_live(&c)) {
             events::fire_simple(vm, TargetKey::Node(container), "load", false, false);
             crate::js::checkpoint(vm);
         }
     }
-    true
 }
 
 /// Whether script element `el` is a classic script (HTML §4.12.1.1 steps 8–11); Some(false) for a
@@ -1309,6 +1326,23 @@ fn iframe_loading_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     Ok(Value::Undefined)
 }
 
+/// The `sandbox` token list, cached under a number of its own (`js/dom.rs` has the others).
+const SO_SANDBOX: u8 = 80;
+
+/// `iframe.sandbox` ([SameObject, PutForwards=value] DOMTokenList; LEDGER SR1771): without it a script that sandboxes a frame
+/// before it loads it sandboxed nothing.
+fn iframe_sandbox_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let el = dom::this_element(vm, ctx)?;
+    Ok(dom::cached(vm, el, SO_SANDBOX, |vm| dom::make_collection(vm, dom::CK_TOKENS, el, "sandbox", "")))
+}
+
+fn iframe_sandbox_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let el = dom::this_element(vm, ctx)?;
+    let v = string(vm, &arg(vm, ctx, 0))?;
+    dom::set_attr(vm, el, "sandbox", &v);
+    Ok(Value::Undefined)
+}
+
 // =================================================================================================
 // Installation (top realm)
 // =================================================================================================
@@ -1332,12 +1366,13 @@ pub fn install(vm: &mut Vm) {
     }
     let realm = vm.cur_realm;
     JS.with(|j| {
-        j.borrow_mut().insert(TOP, JsCtx { realm, global: g, serial: 0, last_doc: dom::main_doc(), location: None, xo: None, told: None });
+        j.borrow_mut().insert(TOP, JsCtx { realm, global: g, serial: 0, last_doc: dom::main_doc(), location: None, xo: None, told: None, refused: None });
     });
     if let Some(i) = dom::iface("HTMLIFrameElement") {
         idl::attr(vm, i.proto, "contentDocument", iframe_content_document, None);
         idl::attr(vm, i.proto, "contentWindow", iframe_content_window, None);
         idl::attr(vm, i.proto, "loading", iframe_loading_get, Some(iframe_loading_set));
+        idl::attr(vm, i.proto, "sandbox", iframe_sandbox_get, Some(iframe_sandbox_set));
         idl::op(vm, i.proto, "getSVGDocument", 0, iframe_content_document);
     }
 }
@@ -1347,7 +1382,7 @@ pub fn install(vm: &mut Vm) {
 /// AETHERWINDOWLOADWAITSSUBRESOURCES (SR1236): a navigation of a context under the top is queued on `NAVS` and not yet run
 /// by [`service`] (an auxiliary context's never holds the opener's load). Read by `js::loader::load_blocked`.
 pub fn navs_pending() -> bool {
-    NAVS.with(|q| q.borrow().iter().any(|n| tree::ancestors(n.ctx).contains(&TOP)))
+    tree::loading() || NAVS.with(|q| q.borrow().iter().any(|n| tree::ancestors(n.ctx).contains(&TOP)))
 }
 
 // ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): the browsing-context script state and the frame tree it indexes follow the engine running script (named tail block) ----

@@ -1,0 +1,33 @@
+AETHER-FRAME-REALM (SR1743): what one engine can reach of another, by store. Read at the realm's first commit; condition 3.
+
+WHAT IT COSTS, one frame of 300 x 250 with a line of text and a script (../aetherfix/frame-realm-cost.rs put into tests/, release build, load about 6, ten of each):
+  one more engine on a thread of its own   90 ms (86 to 95)    19.7 MB
+  one more engine on the page's thread     86 ms (85 to 94)    17.8 MB
+  the first engine of the process          104 ms              41.0 MB resident in all
+  a page of ten frames as they were        149 ms              23.6 MB for the ten
+  In a debug build the first line was 474 ms and 20.2 MB. Eight frames, the most a page may have: about 160 MB.
+
+PER THREAD, so a frame's engine has its own and there is no address by which the page's could be named:
+  js::PAGE and every store of js::Realm (js/mod.rs); css/mod.rs, css/anim.rs; fonts/{mod, shape, webfont}.rs; images/mod.rs; layout/mod.rs, layout/generated.rs;
+  render/{mod, focusring, glyphcache}.rs; js/{history, selection, stylesheets, timeline, window, html, cssom, events, controls}.rs; dom/{select, shadow}.rs;
+  security/mod.rs DOC; storage/mod.rs (sessionStorage); media/{mod, mse, tracks}.rs; a11y/focus.rs; event_loop (the clock); ledger; perf.
+  Lost by it, on purpose: sessionStorage of a frame ends with its document.
+
+PROCESS-WIDE, and what a hostile frame could read or use up:
+  js/ports.rs, js/broadcast.rs, workers/*, storage/{idb, locks}.rs, api/blobstore.rs   by number or by a named origin: closed, SR1770 (ids.txt). An address of a blob is
+                          16 random bytes; who has it may load it as a script or as a document, which is then of the blob's origin and not of the loader's.
+  frame_mail.rs Hub       one a page, never the process: who is whose child, how many, gone or not, which is what HTML 7.2.3.3 lets anyone see. A frame that writes
+                          faster than the reader reads waits, and loses the letter after a second. At most 8 engines.
+  storage/mod.rs, storage/cache.rs, quota.rs    keyed by origin and by the page's site (frame_identity::storage_key); an opaque origin has no key and is refused.
+  net JAR (cookies)       asked and set under the frame's own requests' rules: SameSite and Partitioned by the page's site; opaque: refused.
+  net CACHE (HTTP)        parted by the page's site; the engine says which, not the frame.
+  images LAZY_*, css LINK_DONE, fonts NET_*     tagged with the thread that asked.
+  media FETCHED           each engine takes the addresses it asked for. media/tracks.rs FETCHED: any engine took ALL of them, so a frame could make a page lose its
+                          captions: cured with the realm.
+  fonts bytes (webfont.rs reg)    by address: a frame that names a font the page has fetched gets it without a request, so it can tell that the page has it, and draw
+                          with it. OPEN, named: AETHER-FONT-STORE-SITE.
+  security pending_headers    by address: headers of a document last loaded from there; a site's own answer about itself.
+  security cors cache     preflight answers, by origin; all opaque origins are "null" to it, as they are to the server that answered.
+  js/net.rs DOCS          `storage` events, compared by origin at the receiver.
+  images fontdb, text_host db, layout ID, perf ON    read only.
+  threads, memory, CPU    8 engines a page; a frame's workers are its own and end with it. No limit on what one engine allocates but js_core's own heap limit.

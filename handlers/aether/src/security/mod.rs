@@ -264,10 +264,15 @@ pub fn sync() {
             d.meta_referrer = Some(r);
         }
         if rebuild {
-            let mut list: Vec<csp::Policy> = d.headers.csp.clone();
+            // SR1743: an `about:` document in an engine of its own starts with the policies of whoever made it.
+            let made = crate::frame_identity::inherited(&url);
+            let mut list: Vec<csp::Policy> = made.as_ref().map_or_else(|| d.headers.csp.clone(), |m| m.policies.clone());
             list.extend(d.meta_csp.iter().map(|m| csp::Policy::parse(m, false, true)).filter(|p| !p.directives.is_empty()));
             let sandboxed = d.headers.sandboxed;
             let mut pl = csp::PolicyList::new(list, &url);
+            if let Some(m) = &made {
+                pl.self_origin = m.self_origin.clone();
+            }
             if sandboxed {
                 pl.self_origin = Origin::opaque();
             }
@@ -370,8 +375,8 @@ impl RequestContext {
         });
         RequestContext {
             has_page: true,
-            client_origin: Origin::of_document(&url, sandboxed),
-            top_site: crate::storage::top_level_site(&url),
+            client_origin: if sandboxed { Origin::opaque() } else { crate::frame_identity::origin_of(&url) },
+            top_site: crate::frame_identity::top_site(&url),
             mode: mode.into(),
             credentials: credentials.into(),
             destination: destination.into(),
@@ -548,7 +553,7 @@ impl RequestContext {
             cross_site: self.has_page && origin::site_of(url) != self.top_site,
             top_level_navigation: self.mode == "navigate",
             safe_method: matches!(method, "GET" | "HEAD" | "OPTIONS"),
-            partition: if self.has_page { crate::storage::cookie_partition_key(&self.client_url) } else { None },
+            partition: if self.has_page { Some(self.top_site.clone()).filter(|s| s != "null") } else { None },
         }
     }
 }

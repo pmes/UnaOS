@@ -831,6 +831,7 @@ impl Engine {
         clipboard::reset();
         page(|p| p.time_origin = crate::event_loop::now_ms());
         let mut vm = Vm::new(Box::new(host::AetherHost::default()));
+        vm.interrupt = crate::remote_frame::kill_flag(); // SR1743: a frame that is over stops at its next instruction
         vm.track_rejections = true;
         idl::install_domexception(&mut vm);
         events::install(&mut vm);
@@ -939,7 +940,7 @@ impl Engine {
         page(|p| {
             p.url = url.to_string();
             let root = p.doc.as_ref().map(|d| d.id().0).unwrap_or(0);
-            p.docs.insert(root, DocMeta { html: true, content_type: "text/html".into(), url: url.to_string(), quirks: false, charset: "UTF-8".into() });
+            p.docs.insert(root, DocMeta { html: true, content_type: "text/html".into(), url: url.to_string(), quirks: false, charset: crate::frame_identity::charset() });
         });
         net::note_url(url);
     }

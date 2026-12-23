@@ -539,7 +539,7 @@ fn global_frames_length(vm: &mut Vm, _ctx: &CallCtx) -> JsResult<Value> {
 
 fn global_origin(_vm: &mut Vm, _ctx: &CallCtx) -> JsResult<Value> {
     let u = super::page_url();
-    Ok(s(&url::Url::parse(&u).map(|u| super::html::url_part(&u, "origin")).unwrap_or_else(|_| "null".into())))
+    Ok(s(&crate::frame_identity::serialized().unwrap_or_else(|| url::Url::parse(&u).map(|u| super::html::url_part(&u, "origin")).unwrap_or_else(|_| "null".into()))))
 }
 
 fn window_open(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
@@ -1123,19 +1123,19 @@ fn default_view(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 }
 
 fn cookie_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    let d = this_doc(vm, ctx)?;
+    let d = this_doc(vm, ctx)?; if crate::frame_identity::is_opaque() { return throw_dom(vm, "SecurityError", "The document is sandboxed and lacks the 'allow-same-origin' flag."); } // SR1743
     if d != dom::main_doc() {
         return Ok(s(""));
     }
     crate::ledger::record_dom("document.cookie:get");
-    Ok(s(&crate::net::cookies_for(&super::page_url())))
+    Ok(s(&crate::net::page_cookies(&super::page_url())))
 }
 
 fn cookie_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    let d = this_doc(vm, ctx)?;
+    let d = this_doc(vm, ctx)?; if crate::frame_identity::is_opaque() { return throw_dom(vm, "SecurityError", "The document is sandboxed and lacks the 'allow-same-origin' flag."); } // SR1743
     let v = string(vm, &arg(vm, ctx, 0))?;
     if d == dom::main_doc() && !v.trim().is_empty() {
-        crate::net::set_cookie(&super::page_url(), &v);
+        crate::net::page_set_cookie(&super::page_url(), &v);
         crate::ledger::record_dom("document.cookie:set");
     }
     Ok(Value::Undefined)
@@ -1471,7 +1471,7 @@ pub fn install(vm: &mut Vm) {
     global_accessor(vm, "history", history_get, None, None, false);
     global_accessor(vm, "navigator", navigator_get, None, None, false);
     global_accessor(vm, "screen", screen_get, Some(replaceable_set), Some("screen"), false);
-    data(vm, g, "name", s(""), WEC);
+    data(vm, g, "name", s(&crate::frame_identity::name()), WEC);
     data(vm, g, "status", s(""), WEC);
 
     global_op(vm, "setTimeout", 1, set_timeout, None);

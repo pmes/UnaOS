@@ -23,7 +23,7 @@ pub mod fonts;
 pub mod api;
 pub mod media;
 pub mod selection;
-pub mod frames;
+pub mod frames; pub mod frame_identity; pub mod frame_mail; pub mod remote_frame; // SR1743: a frame of another origin in an engine of its own
 mod frame_paint;
 pub mod chrome;
 // AETHERDEVTOOLS (SR112): the developer-tools pane — a std reader of the engine, beside the std-free chrome model.
@@ -600,7 +600,7 @@ impl AetherEngine {
             self.relayout(); // AETHERMEDIA (SR107): a lazy image arrived — its box takes its size
             self.lazy_images_pass();
         }
-        self.rehover(); self.sel_changed(); // AETHERINPUTCLICKPATH (SR1295): the frame's relayouts are done: the pointer re-hits what moved under it
+        self.frame_pictures(); self.rehover(); self.sel_changed(); // AETHERINPUTCLICKPATH (SR1295): the frame's relayouts are done: the pointer re-hits what moved under it
         // The focused field's caret blinks: repaint its box when the phase flips.
         if let Some(node) = self.editing_node() {
             let on = (self.caret_epoch.elapsed().as_millis() / CARET_BLINK_MS) % 2 == 0;
