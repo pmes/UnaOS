@@ -10,6 +10,8 @@
 //! peak is a counting allocator's, above what was held before the call. Bytes and reads are the worker's own source's.
 //! `thumbfast_*` (LEDGER SR1608, SR1609, SR1611): folders of one kind, the screens left and come back to at each cache
 //! size, and how long a making nobody wants any more still runs.
+//! Its folder is hard links to a few files, which share one picture since THUMB-STORE-TRAIT (LEDGER SR1787): the figures of
+//! a whole folder taken before that do not compare with those taken after.
 
 #[path = "../../../unaos/libs/media/pixel_core/tests/common/jpeg_synth.rs"]
 #[allow(dead_code)]
@@ -132,7 +134,7 @@ fn files(d: &Path) -> Vec<PathBuf> {
 fn says(t: &Thumb) -> String {
     match t {
         Thumb::Still { pic, .. } => format!("picture {}x{}", pic.w, pic.h),
-        Thumb::Stored(pic) => format!("the stored picture {}x{}", pic.w, pic.h),
+        Thumb::Stored { pic, .. } => format!("the stored picture {}x{}", pic.w, pic.h),
         Thumb::Strip { peaks, .. } => format!("strip of {}", peaks.len()),
         o => format!("{o:?}"),
     }

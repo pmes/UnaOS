@@ -88,7 +88,7 @@ fn picture_for(a: &Ask) -> Still {
     let rgba = (0..h)
         .flat_map(|y| (0..w).flat_map(move |x| if film && (y * 8 / h.max(1)) % 2 == 1 { [230, 200, 120, 255] } else { [base[0].saturating_add((x * 60 / w.max(1)) as u8), base[1], base[2].saturating_add((y * 60 / h.max(1)) as u8), 255] }))
         .collect();
-    Still { w, h, rgba }
+    Still { w, h, rgba, of: None }
 }
 
 /// The face's worker, stood in for: Pending first for each (path, size), then the answer; every ask recorded.
@@ -427,7 +427,7 @@ impl Previews for FirstThenReal {
     fn preview(&mut self, a: &Ask) -> Preview {
         let n = self.asked.entry((a.path.clone(), a.max_w)).or_default();
         *n += 1;
-        let grey = |v: u8| Preview::Still { still: Still { w: 8, h: 6, rgba: [v, v, v, 255].repeat(48) }, length_ns: None };
+        let grey = |v: u8| Preview::Still { still: Still { w: 8, h: 6, rgba: [v, v, v, 255].repeat(48), of: None }, length_ns: None };
         match (*n, self.real) {
             (1, _) => Preview::Pending,
             (2..=4, _) => grey(9),

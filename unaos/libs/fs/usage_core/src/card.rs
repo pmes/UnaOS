@@ -88,6 +88,8 @@ pub struct Still {
     pub w: u32,
     pub h: u32,
     pub rgba: Vec<u8>,
+    /// CARD-SIZE (LEDGER SR1785): the size, as shown, of the picture or film this small one was made from, where known.
+    pub of: Option<(u32, u32)>,
 }
 
 /// The face's answer.
@@ -579,6 +581,45 @@ pub fn place(anchor: (i32, i32), w: i32, h: i32, cell: Rect, view: Rect) -> Rect
     r
 }
 
+/// The card's fact lines once `answer` is in. The kind line (a file's first fact) then says the picture's size (CARD-SIZE
+/// SR1785) and whose picture this is when it is the photo's own small one (THUMB-HEIC SR1680: the line it grows by is
+/// reserved). The card never grows: a size that would take a line more than there is goes unsaid.
+pub fn facts_with(c: &Content, l: &Layout, answer: Option<&Preview>) -> Vec<String> {
+    let (still, own) = match answer {
+        Some(Preview::Still { still, .. }) => (still, false),
+        Some(Preview::Stored(still)) => (still, true),
+        _ => return l.facts.clone(),
+    };
+    let Some(kind) = c.facts.first() else { return l.facts.clone() };
+    let room = l.facts.len() + if own { l.reserved } else { 0 };
+    let lines = |kind: &str| -> Vec<String> {
+        let kind = if own { words::own_small(kind) } else { String::from(kind) };
+        wrap(&kind, l.chars).into_iter().chain(c.facts[1..].iter().flat_map(|f| wrap(f, l.chars))).collect()
+    };
+    if let Some(v) = still.of.map(|of| lines(&words::sized(kind, of))).filter(|v| v.len() <= room) {
+        return v;
+    }
+    let mut v = lines(kind);
+    v.truncate(room);
+    v
+}
+
+/// HEAD-LINES (LEDGER SR1785): a text's first lines from `head`, its first bytes: what the card shows of it. Nothing for
+/// what is no text whatever its name says: a zero byte, or bytes that are not UTF-8 (a last character cut by the end of
+/// `head` is left out, not held against it).
+pub fn head_lines(head: &[u8], max_lines: u16) -> Preview {
+    let text = match core::str::from_utf8(head) {
+        Ok(t) => t,
+        Err(e) if e.error_len().is_none() => core::str::from_utf8(&head[..e.valid_up_to()]).unwrap_or(""),
+        Err(_) => return Preview::None,
+    };
+    if text.contains('\0') {
+        return Preview::None;
+    }
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    Preview::Lines(text.lines().take(max_lines as usize).map(|l| l.replace('\t', "    ")).collect())
+}
+
 /// THE ONE CARD PAINTER (FINDERTHUMBS, LEDGER SR1498): the card alone, `layout.w x layout.h` RGBA, top row first. The
 /// usage face places it over its map (`face::paint`); the browser shows it in its popover. Its size is the layout's
 /// (fixed before any answer: an answer only fills the box, the strip and the reserved lines). `labels` draws the
@@ -638,12 +679,7 @@ pub fn paint(c: &Content, l: &Layout, answer: Option<&Preview>, dark: bool, labe
         t.text(&mut px, w as u32, h as u32, line, PAD, y + 11, ink, clip);
         y += LINE;
     }
-    // THUMB-HEIC (SR1680): the kind line (a file's first fact) says whose picture this is; the line it grows by is reserved.
-    let own: Option<Vec<String>> = matches!(answer, Some(Preview::Stored(_))).then(|| {
-        let facts = c.facts.iter().enumerate().flat_map(|(i, f)| if i == 0 { wrap(&words::own_small(f), l.chars) } else { wrap(f, l.chars) });
-        facts.take(l.facts.len() + l.reserved).collect()
-    });
-    for line in own.as_ref().unwrap_or(&l.facts) {
+    for line in &facts_with(c, l, answer) {
         t.text(&mut px, w as u32, h as u32, line, PAD, y + 11, ink2, clip);
         y += LINE;
     }

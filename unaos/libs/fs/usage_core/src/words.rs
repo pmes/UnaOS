@@ -67,6 +67,11 @@ pub fn kind_line(name: &str, kind: crate::model::NodeKind) -> String {
     }
 }
 
+/// CARD-SIZE (LEDGER SR1785): a picture's or a film's kind line with its size in pixels, as it is shown.
+pub fn sized(kind_line: &str, (w, h): (u32, u32)) -> String {
+    format!("{kind_line}, {w} \u{d7} {h}")
+}
+
 /// THUMB-HEIC (LEDGER SR1680): a photo's kind line when its picture is the small one its camera stored in it, which an
 /// edit may have left behind.
 pub fn own_small(kind_line: &str) -> String {

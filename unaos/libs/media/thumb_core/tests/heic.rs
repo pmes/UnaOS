@@ -35,7 +35,7 @@ fn whole(b: &[u8], caps: &Caps) -> Rgba {
 }
 fn still(t: Thumb) -> Rgba {
     match t {
-        Thumb::Still { pic, length_ns: None } => pic,
+        Thumb::Still { pic, length_ns: None, .. } => pic,
         o => panic!("{o:?}"),
     }
 }
@@ -60,7 +60,7 @@ fn thumbheic_the_stored_picture_is_the_final_one() {
     for (angle, orientation) in [(0u8, 1u8), (1, 8), (2, 3), (3, 6)] {
         let f = photo(4, 4, 250, 190, vec![build::irot(angle)], vec![small()], &[(18, 1)]);
         let (t, decodes) = shown(&f, &SMALL_BOX);
-        let Thumb::Stored(p) = t else { panic!("{t:?}") };
+        let Thumb::Stored { pic: p, .. } = t else { panic!("{t:?}") };
         // The photo's size decides the picture's; the small one is made that size, then turned.
         let (w, h) = if angle & 1 == 1 { scale::fitted(190, 250, 40, 40) } else { scale::fitted(250, 190, 40, 40) };
         assert_eq!((p.w, p.h), (w, h));
@@ -71,7 +71,7 @@ fn thumbheic_the_stored_picture_is_the_final_one() {
     }
     // A mirrored photo's small picture is mirrored with it (HEIF-IMIR SR1698).
     let f = photo(4, 4, 250, 190, vec![build::imir(1)], vec![small()], &[(18, 1)]);
-    let Thumb::Stored(p) = shown(&f, &SMALL_BOX).0 else { panic!() };
+    let Thumb::Stored { pic: p, .. } = shown(&f, &SMALL_BOX).0 else { panic!() };
     let s = scale::into_size(alone.width, alone.height, &alone.rgba, p.w, p.h).unwrap();
     assert_eq!(p.rgba, pixel_core::orient_rgba(s.w, s.h, &s.rgba, 2).2);
 }
@@ -123,7 +123,7 @@ fn thumbheic_reads_and_holds_only_what_it_shows() {
     f.extend(build::bx(b"free", &vec![0; 70 << 20]));
     let src = probe(f);
     let t = make(Kind::Picture, src.clone(), &SMALL_BOX, &flag(), &mut TestHost::new());
-    assert!(matches!(t, Thumb::Stored(_)), "{t:?}");
+    assert!(matches!(t, Thumb::Stored { .. }), "{t:?}");
     let read = src.bytes.load(Relaxed);
     println!("MEASURE {read} B in {} reads of a file whose boxes and pictures are {boxes} B", src.reads.load(Relaxed));
     assert!(read < 100 << 10, "{read}");
@@ -177,6 +177,20 @@ fn thumbheic_what_lies_shows_nothing() {
     }
 }
 
+/// CARD-SIZE (LEDGER SR1785): the photo's size as shown, cut and turned, whichever picture stands for it.
+#[test]
+fn cardsize_a_photo_cut_and_turned() {
+    let of = |b: Vec<u8>, caps: &Caps| match shown(&b, caps).0 {
+        Thumb::Still { of, .. } => (false, of.unwrap()),
+        Thumb::Stored { of, .. } => (true, of.unwrap()),
+        o => panic!("{o:?}"),
+    };
+    assert_eq!(of(photo(4, 4, 250, 190, vec![build::irot(1)], vec![small()], &[(18, 1)]), &SMALL_BOX), (true, (190, 250)));
+    let cut = build::clap((301, 1), (201, 1), (-7, 1), (3, 1));
+    assert_eq!(of(photo(8, 6, 500, 280, vec![cut, build::irot(3)], vec![], &[]), &Caps::HOST), (false, (201, 301)));
+    assert_eq!(of(heic_kat::pcm_heic(), &SMALL_BOX), (false, (64, 48)));
+}
+
 /// A phone's colours: Display P3's three, as its profile states them, and sRGB's curve.
 fn p3() -> Vec<u8> {
     let curve = icc_core::kat::para(3, &[2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045]);
@@ -191,7 +205,7 @@ fn heificc_the_small_picture_is_converted() {
         p
     };
     let small_of = |b: &[u8]| match shown(b, &SMALL_BOX).0 {
-        Thumb::Still { pic, .. } | Thumb::Stored(pic) => pic,
+        Thumb::Still { pic, .. } | Thumb::Stored { pic, .. } => pic,
         o => panic!("{o:?}"),
     };
     let of = |props: Vec<Vec<u8>>, stored: bool| {
@@ -229,7 +243,7 @@ fn heificc_the_small_picture_is_converted() {
 #[test]
 fn heifnclx_wide_colours_without_a_profile() {
     let small_of = |b: &[u8]| match shown(b, &SMALL_BOX).0 {
-        Thumb::Still { pic, .. } | Thumb::Stored(pic) => pic,
+        Thumb::Still { pic, .. } | Thumb::Stored { pic, .. } => pic,
         o => panic!("{o:?}"),
     };
     let to = |mut px: Vec<u8>| { icc_core::code_points_to_srgb(12, 13).unwrap().apply_rgba(&mut px); px };

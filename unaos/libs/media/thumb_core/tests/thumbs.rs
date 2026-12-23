@@ -23,7 +23,7 @@ fn bytes_of(v: Vec<u8>) -> Arc<dyn ReadAt> {
 #[test]
 fn amberthumbs_picture_fits_the_box_never_stretched() {
     let t = make(Kind::Picture, bytes_of(png(640, 480)), &Caps::HOST, &flag(), &mut TestHost::new());
-    let Thumb::Still { pic, length_ns } = t else { panic!("{t:?}") };
+    let Thumb::Still { pic, length_ns, .. } = t else { panic!("{t:?}") };
     assert_eq!((pic.w, pic.h, length_ns), (160, 120, None));
     assert_eq!(pic.rgba.len(), 160 * 120 * 4);
     // A tall one is fitted by its height; a small one keeps its size (the card centres it, never enlarges it).
@@ -86,7 +86,7 @@ fn amberthumbs_film_7gb_poster_reads_its_index_and_a_few_samples() {
     let total = film.len();
     let src = Probe::new(film, u64::MAX, f.clone());
     let t = make(Kind::Film, src.clone(), &Caps::HOST, &f, &mut TestHost::new());
-    let Thumb::Still { pic, length_ns } = t else { panic!("{t:?}") };
+    let Thumb::Still { pic, length_ns, .. } = t else { panic!("{t:?}") };
     let (read, reads) = (src.bytes.load(Relaxed), src.reads.load(Relaxed));
     println!("MEASURE film {total} B: poster {}x{} after {read} B in {reads} reads, length {length_ns:?}", pic.w, pic.h);
     assert!(total > 7_000_000_000);
@@ -195,7 +195,7 @@ fn amberthumbs_cueless_webm_poster_reads_its_head_and_first_cluster() {
         let len = src.len();
         let mut h = OneHost(FirstOne { decodes: Default::default(), track: Default::default() });
         let t = make(Kind::Film, src.clone(), &Caps::HOST, &flag(), &mut h);
-        let Thumb::Still { pic, length_ns } = t else { panic!("{mbps} Mb/s: {t:?}") };
+        let Thumb::Still { pic, length_ns, .. } = t else { panic!("{mbps} Mb/s: {t:?}") };
         let (calls, bytes) = (src.calls.load(Relaxed), src.read.load(Relaxed));
         println!("MEASURE cue-less WebM {mbps} Mb/s, {len} B, 2 h: poster {}x{} after {calls} calls {bytes} B, length {length_ns:?}", pic.w, pic.h);
         assert_eq!(h.0.decodes.load(Relaxed), 1, "{mbps} Mb/s: the first sample decoded");

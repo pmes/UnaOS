@@ -177,13 +177,13 @@ pub(crate) fn make(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Resu
     if let Some((w, ht)) = grid.map(|g| (g.width, g.height)).or(of.ispe) {
         let v = view(w, ht, &of.transforms)?;
         if let Some(pic) = stored(src, &h, v, caps, host) {
-            return Ok(Thumb::Stored(pic));
+            return Ok(Thumb::Stored { pic, of: Some(v.shown()) });
         }
     }
     if src.cancelled() {
         return Err(Why::Cancelled);
     }
-    let pic = match grid {
+    let (pic, shown) = match grid {
         Some(g) => tiles(src, &h, of, g, caps, host)?,
         None => {
             let (w, ht) = of.ispe.ok_or(Why::Unreadable)?;
@@ -192,10 +192,10 @@ pub(crate) fn make(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Resu
             let v = view(p.w, p.h, &of.transforms)?;
             let mut c = Canvas::new(v, caps)?;
             c.add(&p, 0, 0);
-            upright(&v, c.done(), &h, of.nclx, caps)?
+            (upright(&v, c.done(), &h, of.nclx, caps)?, v.shown())
         }
     };
-    Ok(Thumb::Still { pic, length_ns: None })
+    Ok(Thumb::Still { pic, length_ns: None, of: Some(shown) })
 }
 
 /// The photo's own small picture, if one will do for `v`: the least of them.
@@ -212,7 +212,7 @@ fn stored(src: &Arc<Counted>, h: &Heif, v: View, caps: &Caps, host: &mut dyn Hos
 }
 
 /// The grid `g` of `of`, tile by tile.
-fn tiles(src: &Arc<Counted>, h: &Heif, of: &Item, g: heif::Grid, caps: &Caps, host: &mut dyn Host) -> Result<Rgba, Why> {
+fn tiles(src: &Arc<Counted>, h: &Heif, of: &Item, g: heif::Grid, caps: &Caps, host: &mut dyn Host) -> Result<(Rgba, (u32, u32)), Why> {
     let v = view(g.width, g.height, &of.transforms)?;
     if of.dimg.len() as u64 != g.rows as u64 * g.columns as u64 {
         return Err(Why::Unreadable);
@@ -236,7 +236,7 @@ fn tiles(src: &Arc<Counted>, h: &Heif, of: &Item, g: heif::Grid, caps: &Caps, ho
         }
         c.add(&p, x, y);
     }
-    upright(&v, c.done(), h, stated(h, of), caps)
+    Ok((upright(&v, c.done(), h, stated(h, of), caps)?, v.shown()))
 }
 
 fn bytes_of(i: &Item) -> u64 {

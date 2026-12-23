@@ -67,7 +67,7 @@ fn shows(file: Vec<u8>) -> Thumb {
 }
 fn pic(t: Thumb) -> Rgba {
     match t {
-        Thumb::Still { pic, length_ns: None } => pic,
+        Thumb::Still { pic, length_ns: None, .. } => pic,
         t => panic!("{t:?}"),
     }
 }

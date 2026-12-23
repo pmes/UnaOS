@@ -235,3 +235,21 @@ fn thumbexif_anything_else_is_none() {
         let _ = first(m, (96, 72));
     }
 }
+
+/// CARD-SIZE (LEDGER SR1785): the size a thumbnail says is the whole picture's, as it is shown.
+#[test]
+fn cardsize_the_shown_size_of_what_it_was_made_from() {
+    let of = |b: Vec<u8>| match shown(probe(b), &Caps::HOST) {
+        Thumb::Still { of, .. } => of,
+        o => panic!("{o:?}"),
+    };
+    let j = write(&Spec::new(400, 300, S420, photo));
+    for o in 1..=8u8 {
+        let want = if o < 5 { (400, 300) } else { (300, 400) };
+        assert_eq!(of(exif(&j, o, None)), Some(want), "orientation {o}");
+    }
+    assert_eq!(of(common::png(64, 48)), Some((64, 48)), "smaller than the box");
+    // A RAW is the sensor's size, not its preview's, turned as it is shown.
+    let j = |o| write(&Spec { orientation: Some(o), ..Spec::new(1616, 1080, S420, photo) });
+    assert_eq!((of(arw(3008, 2000, Some(&j(1)))), of(arw(3008, 2000, Some(&j(6))))), (Some((3008, 2000)), Some((2000, 3008))));
+}

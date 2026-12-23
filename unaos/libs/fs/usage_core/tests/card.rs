@@ -97,7 +97,7 @@ impl Previews for Rec {
 }
 
 fn still(w: u32, h: u32, rgb: [u8; 3]) -> Still {
-    Still { w, h, rgba: (0..w * h).flat_map(|_| [rgb[0], rgb[1], rgb[2], 255]).collect() }
+    Still { w, h, rgba: (0..w * h).flat_map(|_| [rgb[0], rgb[1], rgb[2], 255]).collect(), of: None }
 }
 
 #[test]
@@ -399,12 +399,12 @@ impl Previews for Synth {
             PreviewKind::Picture => {
                 let (w, h) = (a.max_w, a.max_w * 2 / 3);
                 let rgba = (0..h).flat_map(|y| (0..w).flat_map(move |x| [(60 + x) as u8, (90 + y) as u8, 180, 255])).collect();
-                Preview::Still { still: Still { w, h, rgba }, length_ns: None }
+                Preview::Still { still: Still { w, h, rgba, of: None }, length_ns: None }
             }
             PreviewKind::Film => {
                 let (w, h) = (a.max_w, a.max_w * 9 / 16);
                 let rgba = (0..h).flat_map(|y| (0..w).flat_map(move |x| if (y / 15) % 2 == 0 { [30, 70 + (x / 2) as u8, 120, 255] } else { [220, 180, 90, 255] })).collect();
-                Preview::Still { still: Still { w, h, rgba }, length_ns: Some(2_537_000_000_000) }
+                Preview::Still { still: Still { w, h, rgba, of: None }, length_ns: Some(2_537_000_000_000) }
             }
             PreviewKind::Sound => Preview::Length(203_000_000_000),
             PreviewKind::Page => Preview::None,
@@ -507,7 +507,7 @@ fn thumbheic_the_card_says_whose_picture_it_is() {
         kind: card::kind_of(name),
         path: Some(name.into()),
     };
-    let still = Still { w: 4, h: 3, rgba: vec![9; 48] };
+    let still = Still { w: 4, h: 3, rgba: vec![9; 48], of: None };
     let c = of("trip/IMG_1.HEIC");
     let l = card::layout(&c, W);
     let said = |answer: Option<Preview>| {
@@ -524,8 +524,46 @@ fn thumbheic_the_card_says_whose_picture_it_is() {
     let (stored, b) = said(Some(Preview::Stored(still.clone())));
     assert_eq!(stored, ["trip/IMG_1.HEIC", "Picture (HEIC), from the photo\u{2019}s own small", "picture", "In Photos"]);
     assert_eq!(a, b, "the picture itself is drawn alike");
+    // CARD-SIZE (SR1785): what it was made from, on the same line; beside whose picture it is, too.
+    let sized = Still { of: Some((3024, 4032)), ..still.clone() };
+    let (size, b) = said(Some(Preview::Still { still: sized.clone(), length_ns: None }));
+    assert_eq!(size, ["trip/IMG_1.HEIC", "Picture (HEIC), 3024 \u{d7} 4032", "In Photos"]);
+    assert_eq!(a, b, "the picture itself is drawn alike");
+    let (both, _) = said(Some(Preview::Stored(sized.clone())));
+    assert_eq!(both, ["trip/IMG_1.HEIC", "Picture (HEIC), 3024 \u{d7} 4032, from the photo\u{2019}s", "own small picture", "In Photos"]);
+    // A narrow card has no line to spare for it: the size goes unsaid and no other line is lost.
+    let film = of("a.mp4");
+    let l = card::layout(&film, 116);
+    assert_eq!(l.chars, 14);
+    let film_said = |still: &Still| card::facts_with(&film, &l, Some(&Preview::Still { still: still.clone(), length_ns: Some(1) }));
+    assert_eq!((film_said(&sized), l.facts.len()), (l.facts.clone(), 2));
     // Only a photo that can carry one has the line kept for it; a stored picture larger than asked is refused as any is.
     assert_eq!((of("a.heif").reserved(), of("a.avif").reserved(), of("a.jpg").reserved()), (1, 1, 0));
     let ask = Ask { path: "a.heic".into(), kind: PreviewKind::Picture, max_w: 3, max_h: 3, max_bytes: 0, max_lines: 0 };
     assert_eq!(card::accept(&ask, Preview::Stored(still)), Preview::None);
+}
+
+/// HEAD-LINES (SR1785): what a text's card shows of it, and nothing for what only its name calls a text.
+#[test]
+fn headlines_only_what_is_text() {
+    let lines = |b: &[u8]| match card::head_lines(b, 6) {
+        Preview::Lines(l) => Some(l),
+        Preview::None => None,
+        p => panic!("{p:?}"),
+    };
+    let some = |l: &[&str]| Some(l.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!(lines(b"one\r\n\ttwo\n\nfour"), some(&["one", "    two", "", "four"]));
+    assert_eq!(lines(&b"1\n2\n3\n4\n5\n6\n7\n8"[..]), some(&["1", "2", "3", "4", "5", "6"]));
+    assert_eq!(lines(b""), some(&[]));
+    assert_eq!(lines("\u{feff}caf\u{e9}".as_bytes()), some(&["caf\u{e9}"]), "a byte order mark is not a letter");
+    // A letter of two, three or four bytes cut by the end of what was read.
+    for (c, n) in [("\u{e9}", 2), ("\u{20ac}", 3), ("\u{1f600}", 4)] {
+        for cut in 1..n {
+            assert_eq!(lines(&[b"ab ", &c.as_bytes()[..cut]].concat()), some(&["ab "]), "{cut} of {n} bytes");
+        }
+    }
+    // A zero byte; bytes that are no UTF-8, inside or at the very end (0xFF begins no letter); Latin-1; UTF-16.
+    for not in [&b"ab\0cd"[..], b"ab\xffcd", b"ab\xff", b"caf\xe9 au lait", b"\xff\xfea\0b\0"] {
+        assert_eq!(lines(not), None, "{not:?}");
+    }
 }

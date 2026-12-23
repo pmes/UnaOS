@@ -198,7 +198,12 @@ fn preview(src: &Arc<Counted>, info: &pixel_core::raw::raw_core::RawInfo, len: u
         let fit = scale::fitted(w, h, caps.box_w, caps.box_h);
         f.width >= fit.0 && f.height >= fit.1 && same_shape((f.width, f.height), (w, h))
     });
-    Ok((boxed(&img, (f.width, f.height), caps)?, does))
+    let mut t = boxed(&img, (f.width, f.height), caps)?;
+    // CARD-SIZE (SR1785): the photo is the sensor's, whatever its preview holds.
+    if let (Thumb::Still { of, .. }, Some((w, h))) = (&mut t, sensor) {
+        *of = Some(if (5..=8).contains(&img.orientation) { (h, w) } else { (w, h) });
+    }
+    Ok((t, does))
 }
 
 /// The same shape within 2 %.
@@ -279,5 +284,5 @@ pub(crate) fn boxed(img: &pixel_core::Image, (w, h): (u32, u32), caps: &Caps) ->
     if let Some(p) = &img.icc {
         let _ = icc_core::apply_icc_to_srgb(p, &mut rgba);
     }
-    Ok(Thumb::Still { pic: Rgba { w, h, rgba }, length_ns: None })
+    Ok(Thumb::Still { pic: Rgba { w, h, rgba }, length_ns: None, of: Some((sw, sh)) })
 }

@@ -166,5 +166,5 @@ fn first(doc: &Document, src: &Arc<Counted>, beside: u64, caps: &Caps, host: &mu
     let p = r.pixmap;
     let (dw, dh) = (side(w, caps.box_w).min(p.w as u32), side(h, caps.box_h).min(p.h as u32));
     let pic: Rgba = scale::into_size(p.w as u32, p.h as u32, &p.data, dw, dh).ok_or(Why::Unreadable)?;
-    Ok(Thumb::Still { pic, length_ns: None })
+    Ok(Thumb::Still { pic, length_ns: None, of: None })
 }

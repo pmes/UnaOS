@@ -108,7 +108,7 @@ fn film(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Thumb {
                 return Thumb::Nothing(Why::Cancelled);
             }
             match scale::into_box(p.w, p.h, &p.rgba, caps.box_w, caps.box_h) {
-                Some(pic) => Thumb::Still { pic, length_ns },
+                Some(pic) => Thumb::Still { pic, length_ns, of: Some((p.w, p.h)) },
                 None => Thumb::Nothing(Why::Unreadable),
             }
         }
