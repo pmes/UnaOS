@@ -43,3 +43,10 @@ An error in the block where the data ran out ends that block and not the picture
 The kernel wall's unit: pixel_core 235,831 -> 235,957 (+126), type_core 9,685 unchanged. The raise the bench needs:
   raise crate:pixel_core ceiling=235957 ledger=SR1745
 The tests are in still_core/tests/jpeg_cut.rs: the wall counts pixel_core's tests folder too. Speed was not measured.
+
+JPEG-CUT-TABLE (SR1747), Aether's part, outside the wall. A file cut inside a table between two scans, or inside a scan's own header, was refused whole
+although scans had come. Aether now asks once more without the unfinished part, and only once, if a scan's header came before it. Of the 429 places
+between the scans of the 4,710-byte progressive file (tests/data/cutjpeg) 379 were refused with the end marker added; now none is. Every one of its cuts
+from the first scan's data on shows a picture (all 4,710 tried once; the test keeps to the 429, the whole takes 72 s in a debug build). In the 472,867
+cuts of 84 small files such places were 26,193, about 5 in a hundred. In the file's head a cut table is refused as before: nothing has come to show.
+Facet and the Finder do not ask again: they say a cut file is cut.

@@ -99,7 +99,7 @@ pub fn decode_raster(bytes: &[u8]) -> Option<Raster> {
         Err(e) => match sniff(bytes) {
             // AETHER-ICO (SR1700): a JPEG that ends early shows what came of it, as browsers do: once more, with the end
             // marker it lacks.
-            Some(Format::Jpeg) if e == Error::Truncated && !bytes.ends_with(&[0xFF, 0xD9]) => return decode_raster(&[bytes, &[0xFF, 0xD9]].concat()),
+            Some(Format::Jpeg) if e == Error::Truncated && !bytes.ends_with(&[0xFF, 0xD9]) => return cut_jpeg(bytes),
             Some(Format::WebP) => {
                 crate::ledger::record_dom(&format!("img-webp-refused:{e}"));
                 return None;
@@ -522,6 +522,17 @@ pub fn resolve(base: &str, src: &str) -> String {
         .unwrap_or_else(|_| src.to_string())
 }
 
+/// AETHER-ICO (SR1700): a JPEG that ended early, asked once more with the end marker it lacks. JPEG-CUT-TABLE (SR1747): cut inside a
+/// table between two scans it is refused still; then once, and only once, without that table, if a scan came before it.
+fn cut_jpeg(bytes: &[u8]) -> Option<Raster> {
+    let ended = |b: &[u8]| decode_raster(&[b, &[0xFF, 0xD9]].concat());
+    ended(bytes).or_else(|| {
+        let marker = |m: std::ops::RangeInclusive<u8>| move |w: &[u8]| w[0] == 0xFF && m.contains(&w[1]);
+        let last = bytes.windows(2).rposition(marker(0xC0..=0xFE)).filter(|&i| !(0xD0..=0xD9).contains(&bytes[i + 1]))?;
+        bytes[..last].windows(2).any(marker(0xDA..=0xDA)).then(|| ended(&bytes[..last]))?
+    })
+}
+
 /// AETHER-ICO (SR1700): a JPEG whose end has not come shows the part that has. Five files (tests/data/cutjpeg), cut to six
 /// tenths, to nine and by the end marker alone: how many pixels in a hundred are the whole picture's within 6.
 #[cfg(test)]
@@ -544,6 +555,33 @@ mod cut_jpeg_tests {
         }
         let want = [("baseline", [55, 92]), ("progressive", [50, 93]), ("cmyk", [52, 92]), ("photo-o5", [25, 79]), ("photo-o6", [25, 79])];
         assert_eq!(got, want.map(|(n, p)| (n, p.map(Some), Some(100))));
+    }
+
+    /// JPEG-CUT-TABLE (SR1747): once its first scan has begun, a file cut anywhere between two scans shows the ones before; in the
+    /// file's head there is nothing to show and a cut table stays refused.
+    #[test]
+    fn a_jpeg_cut_inside_a_table_shows_the_scans_before() {
+        let b = std::fs::read(format!("{}/tests/data/cutjpeg/progressive.jpg", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let ended = |n: usize| super::decode_raster(&[&b[..n], &[0xFF, 0xD9]].concat()).is_some();
+        let (mut at, mut end, mut between, mut rescued) = (2, 0, 0, 0);
+        while b[at + 1] != 0xD9 {
+            let next = at + 2 + u16::from_be_bytes([b[at + 2], b[at + 3]]) as usize;
+            if b[at + 1] != 0xDA {
+                at = next;
+                continue;
+            }
+            for n in (end..next).filter(|_| end > 0) {
+                assert!(super::decode_raster(&b[..n]).is_some(), "cut at {n}");
+                between += 1;
+                rescued += !ended(n) as u32;
+            }
+            at = (next..).find(|&k| b[k] == 0xFF && b[k + 1] != 0).unwrap();
+            end = at;
+        }
+        assert_eq!((between, rescued), (429, 379));
+        for n in [150, 190, 220] {
+            assert!(super::decode_raster(&b[..n]).is_none());
+        }
     }
 }
 
