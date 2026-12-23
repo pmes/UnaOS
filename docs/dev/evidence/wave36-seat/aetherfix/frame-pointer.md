@@ -4,7 +4,7 @@ A click never reaches a document in a frame: hit testing stops at the iframe's b
 
 ## What Chromium 158 does
 
-[frame-pointer-chromium.log](frame-pointer-chromium.log), by real mouse and key events ([frame-pointer-chromium.py](frame-pointer-chromium.py)); each line is a step, what the page (T) and the frame (F) heard, and the state after it. It is the test's expected list, line by line. In short:
+[frame-pointer-chromium.txt](frame-pointer-chromium.txt), by real mouse and key events ([frame-pointer-chromium.py](frame-pointer-chromium.py)); each line is a step, what the page (T) and the frame (F) heard, and the state after it. It is the test's expected list, line by line. In short:
 
 - A click in the frame is heard by the frame's document alone, `clientX/Y` counted from the frame's own corner. The page hears its window's blur.
 - The page's `activeElement` is the iframe; the frame's is its field, or its body after a click on nothing.
