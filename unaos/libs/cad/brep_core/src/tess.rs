@@ -722,6 +722,24 @@ fn strip(s: &Surface, uv: &UvBox, reversed: bool, bn: &[u32], pos: &[Vec3], id: 
     };
     let (bc, tc) = (chain(bl, &bot, br), chain(tl, &top, tr));
     let mut tri: Vec<[u32; 3]> = Vec::new();
+    // WIDE-BOSS (SR1757): a wall so narrow that its ends are one piece each, with nodes up its sides: no fan has an apex, and halving the step never
+    // gives one. The two sides are zipped in v.
+    if bc.len() == 2 && tc.len() == 2 && !(left.is_empty() && right.is_empty()) {
+        let side = |a: u32, mid: &[(f64, u32)], z: u32| -> Vec<(f64, u32)> { [(uv.v0, a)].iter().chain(mid).copied().chain([(uv.v1, z)]).collect() };
+        let (lc, rc) = (side(bl, &left, tl), side(br, &right, tr));
+        let (mut i, mut j) = (0, 0);
+        while i + 1 < lc.len() || j + 1 < rc.len() {
+            if i + 1 == lc.len() || (j + 1 < rc.len() && rc[j + 1].0 <= lc[i + 1].0) {
+                tri.push([lc[i].1, rc[j].1, rc[j + 1].1]);
+                j += 1;
+            } else {
+                tri.push([lc[i].1, rc[j].1, lc[i + 1].1]);
+                i += 1;
+            }
+        }
+        (left, right) = (Vec::new(), Vec::new());
+    }
+    let zipped = !tri.is_empty();
     let (mut i0, mut j0, mut i1, mut j1) = (0usize, 0usize, bc.len() - 1, tc.len() - 1);
     if !left.is_empty() {
         let mut side = vec![bl];
@@ -758,7 +776,7 @@ fn strip(s: &Surface, uv: &UvBox, reversed: bool, bn: &[u32], pos: &[Vec3], id: 
         }
     }
     let (mut i, mut j) = (i0, j0);
-    while i < i1 || j < j1 {
+    while !zipped && (i < i1 || j < j1) {
         if j == j1 || (i < i1 && bc[i + 1].0 <= tc[j + 1].0) {
             tri.push([bc[i].1, bc[i + 1].1, tc[j].1]);
             i += 1;

@@ -70,9 +70,9 @@ fn a_flange_over_a_bend_says_what_to_do() {
 fn a_contact_is_said_in_words() {
     let text = "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint a sketch=s x=0 y=-10\npoint b sketch=s x=60 y=-10\npoint c sketch=s x=60 y=10\npoint d sketch=s x=0 y=10\n\
 line l0 sketch=s a=a b=b\nline l1 sketch=s a=b b=c\nline l2 sketch=s a=c b=d\nline l3 sketch=s a=d b=a\nextrude bar sketch=s outer=l0 dir=[0 0 1] length=8\nsketch t o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint m sketch=t x=30 y=0\ncircle k sketch=t centre=m r=10\n\
-extrude boss sketch=t outer=k dir=[0 0 1] length=12 as=join into=bar\n";
+extrude way sketch=t outer=k dir=[0 0 1] length=8 as=cut into=bar\n";
     let d = read(text).unwrap();
     let r = replay(&d, d.tol);
     let said = r.failures[0].to_string();
-    assert_eq!(said, "line 15, boss: an edge only touches a round edge there and runs on past it; move one of them a little, or make one narrower (tangent edges)");
+    assert_eq!(said, "line 15, way: an edge only touches a round edge there and runs on past it; move one of them a little, or make one narrower (tangent edges)");
 }

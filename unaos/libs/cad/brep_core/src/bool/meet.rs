@@ -154,7 +154,8 @@ pub(super) fn wrap(a: f64) -> f64 {
     if r < 0.0 { r + TAU } else { r }
 }
 
-/// The parameters strictly inside edge `ei` (of operand `k`) where it crosses face `fo` of the other operand.
+/// The parameters strictly inside edge `ei` (of operand `k`) where it crosses face `fo` of the other operand, each with `true` where it only
+/// touches it (WIDE-BOSS, SR1757: the caller says which touch it takes).
 /// `split` holds the points already splitting the edge (step 2): a crossing there is owned by step 2. An edge lying
 /// on the face's surface gives none (SR1337: its pieces inside the face are imprints, step 4).
 #[allow(clippy::too_many_arguments)]
@@ -168,7 +169,7 @@ pub(super) fn edge_meets(
     fbox: &Bx,
     split: &[Vec3],
     tol: Tol,
-) -> Result<Vec<f64>, Refusal> {
+) -> Result<Vec<(f64, bool)>, Refusal> {
     let e = &src.edges[ei];
     let face = &oth.faces[fo];
     let mut out = Vec::new();
@@ -210,10 +211,7 @@ pub(super) fn edge_meets(
                 Where::Outside => {}
                 Where::Boundary => return Err(contact("edge meets edge", k, e.id, face.id)),
                 Where::Inside => {
-                    if tangent {
-                        return Err(contact("edge tangent to face", k, e.id, face.id));
-                    }
-                    out.push(t);
+                    out.push((t, tangent));
                 }
             }
         }

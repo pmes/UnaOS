@@ -1,0 +1,25 @@
+file: unaos/libs/cad/brep_core/src/bool/mod.rs
+mutation:
+- if touch && !(op == Op::Union && lies_in
++ if touch && !(lies_in
+run: cargo test --offline -p brep_core --no-fail-fast --test wide_boss --test flat_round
+rc 101; RED; reverted, bytes the same
+
+test an_ear_drawn_as_a_round_on_a_box ... ok
+test a_slot_cut_as_a_box_and_two_holes ... ok
+test the_wall_left_is_one_face ... ok
+test what_only_touches_is_refused_in_words ... FAILED
+test knuckles_on_a_leaf ... ok
+test a_bar_a_little_too_wide_or_narrow ... ok
+test a_bar_with_a_disc_on_each_end ... ok
+thread 'what_only_touches_is_refused_in_words' (28645) panicked at unaos/libs/cad/brep_core/tests/flat_round.rs:168:9:
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.65s
+test a_strip_a_hair_wide ... ok
+test the_other_touches_stay_refused ... FAILED
+test a_disc_inside_its_bar ... ok
+test a_boss_nearly_as_wide ... ok
+test a_boss_as_wide_as_its_bar ... ok
+thread 'the_other_touches_stay_refused' (28694) panicked at unaos/libs/cad/brep_core/tests/wide_boss.rs:137:23:
+assertion `left == right` failed: a hole as wide as the bar
+  left: "a flat and a round only touch along a line there, and the flat runs on past it (a rod lying on a plate, a hole that grazes a side); move one into the other a little, or clear of it (tangent faces)"
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s

@@ -43,3 +43,11 @@ fn a_shaft_with_an_oil_hole_across_its_end_edge() {
     let got = part("shaft-oil-hole");
     assert!((got - want).abs() < 1e-3, "{got} and {want}, the hole {hole}");
 }
+
+/// WIDE-BOSS (SR1757): a bar 24 mm wide with a boss 24 mm wide on its middle, bored right through, a bolt hole at each end.
+#[test]
+fn a_bar_with_a_boss_of_its_own_width() {
+    let want = 90.0 * 24.0 * 10.0 + PI * (144.0 * 14.0 - 25.0 * 24.0 - 2.0 * 3.3 * 3.3 * 10.0);
+    let got = part("wide-boss");
+    assert!(((got - want) / want).abs() < 1e-12, "{got} and {want}");
+}

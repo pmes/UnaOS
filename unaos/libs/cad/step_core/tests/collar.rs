@@ -3,7 +3,7 @@
 
 //! COLLAR-OVER-CUT (LEDGER SR1726): a pipe with a side hole and a collar over it, or half over it, out as STEP and back.
 
-use brep_core::primitives::cylinder;
+use brep_core::primitives::{box_, cylinder};
 use brep_core::{Brep, Quat, Tol, Transform, Vec3, area, difference, union, validate, volume};
 use step_core::{Header, read, write};
 
@@ -61,6 +61,21 @@ fn a_slanted_hole_across_an_end_edge() {
     let back = read(&write(core::slice::from_ref(&b), &hdr, T).unwrap(), T).unwrap().remove(0);
     validate(&back, T).unwrap();
     assert_eq!((back.faces.len(), back.edges.len()), (b.faces.len(), b.edges.len()));
+    for (x, y) in [(volume(&back).unwrap(), volume(&b).unwrap()), (area(&back).unwrap(), area(&b).unwrap())] {
+        assert!((x - y).abs() <= 1e-13 * y, "{x} {y}");
+    }
+}
+
+/// WIDE-BOSS (LEDGER SR1757): a boss exactly as wide as its bar, part way along: the bar's top is two faces that share two points.
+#[test]
+fn a_boss_as_wide_as_its_bar() {
+    let bar = box_(60.0, 20.0, 8.0, T).unwrap().transformed(&Transform::from_translation(Vec3::new(-30.0, -10.0, 0.0))).unwrap();
+    let b = union(&bar, &rod(10.0, 8.0, 12.0), T).unwrap();
+    let hdr = Header { name: "part", timestamp: "2026-12-23T00:00:00", author: "Vug", organization: "UnaOS", originating_system: "step_core tests", description: "" };
+    let back = read(&write(core::slice::from_ref(&b), &hdr, T).unwrap(), T).unwrap().remove(0);
+    validate(&back, T).unwrap();
+    assert_eq!((back.faces.len(), back.edges.len(), back.vertices.len()), (b.faces.len(), b.edges.len(), b.vertices.len()));
+    assert_eq!(back.faces.len(), 9);
     for (x, y) in [(volume(&back).unwrap(), volume(&b).unwrap()), (area(&back).unwrap(), area(&b).unwrap())] {
         assert!((x - y).abs() <= 1e-13 * y, "{x} {y}");
     }

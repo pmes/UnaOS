@@ -1,0 +1,27 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point p1 sketch=s1 x=-45 y=-12
+point p2 sketch=s1 x=45 y=-12
+point p3 sketch=s1 x=45 y=12
+point p4 sketch=s1 x=-45 y=12
+line l1 sketch=s1 a=p1 b=p2
+line l2 sketch=s1 a=p2 b=p3
+line l3 sketch=s1 a=p3 b=p4
+line l4 sketch=s1 a=p4 b=p1
+extrude bar sketch=s1 outer=l1 dir=[0 0 1] length=10
+sketch s2 o=[0 0 10] z=[0 0 1] x=[1 0 0]
+point c1 sketch=s2 x=0 y=0
+circle k1 sketch=s2 centre=c1 r=12
+extrude boss sketch=s2 outer=k1 dir=[0 0 1] length=14 as=join into=bar
+sketch s3 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point c2 sketch=s3 x=0 y=0
+circle k2 sketch=s3 centre=c2 r=5
+extrude bore sketch=s3 outer=k2 dir=[0 0 1] length=24 as=cut into=bar
+sketch s4 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point c3 sketch=s4 x=-33 y=0
+circle k3 sketch=s4 centre=c3 r=3.3
+extrude left sketch=s4 outer=k3 dir=[0 0 1] length=10 as=cut into=bar
+sketch s5 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point c4 sketch=s5 x=33 y=0
+circle k4 sketch=s5 centre=c4 r=3.3
+extrude right sketch=s5 outer=k4 dir=[0 0 1] length=10 as=cut into=bar

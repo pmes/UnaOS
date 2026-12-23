@@ -98,3 +98,13 @@ fn frames_the_cross_drilled_end() {
     turn(&mut f, (440.0, 330.0));
     shot(&f, "cross-drilled-end");
 }
+
+/// WIDE-BOSS (SR1757): a boss exactly as wide as the bar it stands on.
+#[test]
+#[ignore = "writes frames"]
+fn frames_the_wide_boss() {
+    let text = std::fs::read_to_string(evidence().join("parts/wide-boss.vug")).expect("the part");
+    let mut f = open_at(&text, (960, 640));
+    assert!(f.v.design.journal.faults.is_empty());
+    shot(&f, "wide-boss");
+}

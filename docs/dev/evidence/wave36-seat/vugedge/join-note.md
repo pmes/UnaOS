@@ -13,7 +13,7 @@ name before it out; those two only add the line and the column. A new kind of st
 
 # Joining a branch that changes the mesher, or keeps mesh digests
 
-SR1759 and SR1757 change brep_core src/tess.rs. SR1759 changes the mesh of a face of a ring (a rounding, a bend) that has a cut in it. In
+SR1759 and SR1757 change brep_core src/tess.rs. SR1759 changes the mesh of a face of a ring (a rounding, a bend) that has a cut in it; SR1757 adds triangles only where the mesher gave up before. In
 `../vugcut/run/sr1572-digests.txt` five parts moved, listed in `sr1759.md`; take this branch's lines for those five.
 
 If both branches change the mesher, only the parts with a rounding or a bend can differ for SR1759's reason. They are, under `docs/dev/evidence`:

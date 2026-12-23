@@ -388,6 +388,27 @@ fn ends_on(flat: &Face, w: Where, round: &Face) -> bool {
     w == Where::Boundary && flat.surface.kind() == SurfaceKind::Plane && round.surface.kind() == SurfaceKind::Cylinder
 }
 
+/// A flat and a round wall, either first.
+fn one_round(a: &Face, b: &Face) -> bool {
+    matches!((a.surface.kind(), b.surface.kind()), (SurfaceKind::Plane, SurfaceKind::Cylinder) | (SurfaceKind::Cylinder, SurfaceKind::Plane))
+}
+
+/// WIDE-BOSS (LEDGER SR1757): whether two edges, or an edge and a face, that touch at `p` (by their faces `fa` and `fb`) do so where a round wall
+/// touches a flat from within, both bodies on one side of it: a boss exactly as wide as its bar, part way along. Joined, the flat side has the say
+/// there, and the bar's top falls into two faces, one on each side of the boss, that share the point: round it the faces still make one ring. A
+/// round that touches from outside, or a hole that does from within, leaves the two hanging together at the point, and stays refused.
+fn lies_in(a: &Brep, fa: &[u32], b: &Brep, fb: &[u32], p: Vec3, tol: Tol) -> Result<bool, Refusal> {
+    for &x in fa {
+        for &y in fb {
+            let (x, y) = (&a.faces[x as usize], &b.faces[y as usize]);
+            if one_round(x, y) && outward(x, p)?.dot(outward(y, p)?) >= 1.0 - tol.ang {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// RIM-OPENED (LEDGER SR1752): whether rounding `fi` of `s` touches surface `o` along a whole rim of its own, past which its body goes on in a
 /// face on `o` (the ring a fillet takes off: its flat, its blend). The touch is then that face's edge, printed with it, and nothing
 /// crosses: a torus keeps to one side of a flat or a coaxial cylinder it touches.
@@ -638,7 +659,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             for (p, tangent) in edge_cross(&a.edges[ea].curve, &b.edges[eb].curve, tol)? {
                 let (Some(ta), Some(tb)) = (interior(0, ea, p), interior(1, eb, p)) else { continue };
                 let (ida, idb) = (a.edges[ea].id, b.edges[eb].id);
-                if tangent {
+                if tangent && !(op == Op::Union && lies_in(a, &efaces[0][ea], b, &efaces[1][eb], p, tol)?) {
                     return Err(contact("tangent edges", 0, ida, idb));
                 }
                 let v = wv.len() as u32;
@@ -660,8 +681,11 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                 if !meets || !overlap(&ebox[k][ei], &fbox[o][fo]) {
                     continue;
                 }
-                for t in edge_meets(src, ei, k, oth, fo, &geo[o][fo], &fbox[o][fo], &at, tol)? {
+                for (t, touch) in edge_meets(src, ei, k, oth, fo, &geo[o][fo], &fbox[o][fo], &at, tol)? {
                     let p = src.edges[ei].curve.point(t);
+                    if touch && !(op == Op::Union && lies_in(src, &efaces[k][ei], oth, &[fo as u32], p, tol)?) {
+                        return Err(contact("edge tangent to face", k, src.edges[ei].id, oth.faces[fo].id));
+                    }
                     pierce.push(Split { k, edge: ei as u32, t, v: wv.len() as u32 });
                     wv.push(WVert { p, name: section_name(src.edges[ei].id, oth.faces[fo].id)?, ids: [None, None] });
                 }
@@ -720,7 +744,10 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             }
             let flows = (wa == Where::Boundary && flows_on(a, 0, fa, fb, &efaces[0], &cosurf, m, tol)) || (wb == Where::Boundary && flows_on(b, 1, fb, fa, &efaces[1], &cosurf, m, tol));
             let ends = ends_on(&a.faces[fa], wa, &b.faces[fb]) || ends_on(&b.faces[fb], wb, &a.faces[fa]);
-            if !flows && !ends && outward(&a.faces[fa], m)?.cross(outward(&b.faces[fb], m)?).mag() <= tol.ang {
+            let (na, nb) = (outward(&a.faces[fa], m)?, outward(&b.faces[fb], m)?);
+            // WIDE-BOSS (SR1757): a boss as wide as its bar, drawn from under the bar's top: its wall touches the side from within.
+            let within = op == Op::Union && na.dot(nb) > 0.0 && one_round(&a.faces[fa], &b.faces[fb]);
+            if !flows && !ends && !within && na.cross(nb).mag() <= tol.ang {
                 return Err(contact("tangent faces", 0, ida, idb));
             }
             if wa == Where::Boundary || wb == Where::Boundary {
