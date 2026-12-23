@@ -27,7 +27,7 @@ use material_core::{Field, Material, MaterialError, Model};
 use crate::bonded::BondedStudy;
 use crate::result::StudyResult;
 use crate::stress::von_mises;
-use crate::study::Study;
+use crate::study::{Study, Support};
 use crate::{FeaError, Settled};
 
 /// The share of the ultimate borne for 1,000 cycles: a textbook figure (Shigley), recalled.
@@ -173,23 +173,36 @@ pub struct Beside {
     pub against_yield: Option<f64>,
 }
 
-/// `s` with the loads that swing alone (`stands` in the order of its loads): no heat, for heat is steady. A moved support swings.
+/// `s` with the loads that swing alone (`stands` in the order of its loads): no heat, for heat is steady. A moved support swings, or
+/// (MOVED-STANDS, SR1799: `held` in the order of its supports) stands: it is then where it is through the whole swing, moved by nothing.
 /// Refuses `NothingSwings`.
-pub fn swinging<'a>(s: &Study<'a>, stands: &[bool]) -> Result<Study<'a>, FeaError> {
+pub fn swinging<'a>(s: &Study<'a>, stands: &[bool], held: &[bool]) -> Result<Study<'a>, FeaError> {
     let mut x = s.clone();
     x.heat = None;
     x.loads = kept(&s.loads, stands);
-    let moves = s.supports.iter().any(|p| p.moves());
+    let moves = still(x.supports.iter_mut(), held);
     if x.loads.is_empty() && !moves { Err(FeaError::NothingSwings) } else { Ok(x) }
 }
 
 /// [`swinging`] of glued bodies.
-pub fn swinging_bodies<'a>(s: &BondedStudy<'a>, stands: &[bool]) -> Result<BondedStudy<'a>, FeaError> {
+pub fn swinging_bodies<'a>(s: &BondedStudy<'a>, stands: &[bool], held: &[bool]) -> Result<BondedStudy<'a>, FeaError> {
     let mut x = s.clone();
     x.heat = None;
     x.loads = kept(&s.loads, stands);
-    let moves = s.supports.iter().any(|p| p.1.moves());
+    let moves = still(x.supports.iter_mut().map(|p| &mut p.1), held);
     if x.loads.is_empty() && !moves { Err(FeaError::NothingSwings) } else { Ok(x) }
+}
+
+/// The supports that stand moved by nothing; whether one still moves.
+fn still<'s>(supports: impl Iterator<Item = &'s mut Support>, held: &[bool]) -> bool {
+    let mut moves = false;
+    for (i, p) in supports.enumerate() {
+        match p {
+            Support::Moved { by, .. } | Support::CylinderMoved { by, .. } | Support::PointMoved { by, .. } if held.get(i).copied().unwrap_or(false) => *by = Vec3::ZERO,
+            p => moves |= p.moves(),
+        }
+    }
+    moves
 }
 
 fn kept<T: Clone>(loads: &[T], stands: &[bool]) -> Vec<T> {

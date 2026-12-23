@@ -6,6 +6,8 @@
 //!
 //! * THE MATRIX. K_ij = ∫ k grad N_i · grad N_j dV on the stiffness rule; a face that loses heat to air adds ∫ h N_i N_j dA and
 //!   the load ∫ h T_air N_i dA; power P into a face is the load ∫ (P / A) N_i dA. Faces on TRI6, exact for N_i N_j on a flat face.
+//! * A JOINT (HEAT-JOINT, SR1798): two bodies that touch without being glued have their own nodes there; one with a conductance h adds
+//!   ∫ h (N_i T_a − N_i T_b)² dA over the face they share, one without adds nothing.
 //! * UNITS. Inside: mm, N, s, K. W/(m K) is N/(s K), the same number; a watt is 1,000 N mm/s; W/(m² K) is 1e-3 N/(mm s K).
 //!   Outside (every pub figure): W, K. A temperature is counted from the one the part was made at.
 //! * THE SOLVE. Held temperatures are eliminated as a prescribed motion is (crate::solve); then the envelope Cholesky within
@@ -14,7 +16,7 @@
 //!   sum of what the solve left on its free rows. Past the study's tolerance `HeatUnbalanced`, and no temperature is given.
 //!
 //! What a stress study reads of it is [`Temps`], through [`crate::thermal::Warm`]. Not modelled: heat that changes with time,
-//! a conductivity that changes with temperature, radiation, what a joint that is not glued lets through.
+//! a conductivity that changes with temperature, radiation, how a joint's conductance hangs on what presses it.
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -49,13 +51,55 @@ pub enum Heat {
     Power { face: Ref, watts: f64 },
     /// The face loses `h` W/(m² K) to air at the temperature `air`.
     Film { face: Ref, h: f64, air: f64 },
+    /// HEAT-REST (SR1797): [`Heat::Film`] on every outside face no other heat names: of every body, or (not `every`) of the heat's own.
+    Rest { h: f64, air: f64, every: bool },
 }
 
 impl Heat {
-    pub fn face(&self) -> &Ref {
+    /// The face it names; None for [`Heat::Rest`].
+    pub fn face(&self) -> Option<&Ref> {
         match self {
-            Heat::Held { face, .. } | Heat::Power { face, .. } | Heat::Film { face, .. } => face,
+            Heat::Held { face, .. } | Heat::Power { face, .. } | Heat::Film { face, .. } => Some(face),
+            Heat::Rest { .. } => None,
         }
+    }
+    /// What a face that loses heat to air loses it by.
+    fn film(&self) -> Option<(f64, f64)> {
+        match self {
+            Heat::Film { h, air, .. } | Heat::Rest { h, air, .. } => Some((*h, *air)),
+            _ => None,
+        }
+    }
+}
+
+/// HEAT-JOINT (SR1798): the face two bodies share without being glued, triangle by triangle: its nodes on the first and on the second.
+#[derive(Clone, Debug)]
+pub(crate) struct Joint {
+    pub bodies: [usize; 2],
+    /// W/(m² K); None: nothing says how much heat crosses, and none is taken to.
+    pub h: Option<f64>,
+    pub tris: Vec<[[usize; 6]; 2]>,
+}
+
+/// What crosses a joint.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Crossing {
+    pub bodies: [usize; 2],
+    pub h: Option<f64>,
+    /// From the first body into the second (W), and how much warmer the first is, on average over the face (K).
+    pub watts: f64,
+    pub drop: f64,
+}
+
+impl Crossing {
+    /// THE SENTENCE of contact `id` between the bodies `of`.
+    pub fn words(&self, id: &str, of: &[String; 2]) -> String {
+        let [a, b] = of;
+        let Some(h) = self.h else {
+            return format!("contact {id} is taken as not conducting: nothing says how much heat crosses from {a} to {b} there (conductance=)");
+        };
+        let (from, to, watts, drop) = if self.watts < 0.0 { (b, a, -self.watts, -self.drop) } else { (a, b, self.watts, self.drop) };
+        format!("contact {id} lets {} W across from {from} to {to}, {from} the warmer there by {} K on average, at {h} W/(m² K) over the whole face they share, pressed or open", sig4(watts), sig4(drop))
     }
 }
 
@@ -70,6 +114,11 @@ pub struct Temperatures {
     pub heats: Vec<(usize, Heat)>,
     /// The watts each of `heats` puts into the part (negative: takes out).
     pub into: Vec<f64>,
+    /// HEAT-REST (SR1797): on how many faces each of `heats` is.
+    pub faces: Vec<usize>,
+    /// HEAT-JOINT (SR1798): what crosses each contact, in the study's order; and whether two of its bodies are glued.
+    pub joints: Vec<Crossing>,
+    pub(crate) glued: bool,
     /// The hottest and the coldest place.
     pub hottest: Peak,
     pub coldest: Peak,
@@ -152,7 +201,7 @@ impl Temperatures {
             })
             .collect();
         out.push(format!("{}: taken the same however hot it is", conducts.join("; ")));
-        if !self.bodies.is_empty() {
+        if self.glued {
             out.push(String::from("heat crosses a glued face whole; a real glue line holds some of it back"));
         }
         out.push(String::from("this is where the heat settles, not how long that takes; what a hot face loses by glowing is not in it"));
@@ -199,7 +248,7 @@ fn small(d: f64) -> String {
 
 /// The temperatures of the one body of `s` (its supports and loads are not read).
 pub fn temperatures(s: &Study, heats: &[Heat], watch: &mut dyn FnMut(Progress) -> bool) -> Result<Temperatures, FeaError> {
-    solve(s, heats.iter().map(|h| (0, h.clone())).collect(), watch)
+    solve(s, heats.iter().map(|h| (0, h.clone())).collect(), &[], watch)
 }
 
 /// `m`'s conductivity in N/(s K), and whether it is recalled.
@@ -235,18 +284,20 @@ fn element(a: &Active, e: usize, k: f64, tol: geom_core::Tol, out: &mut Vec<(usi
     Ok(())
 }
 
-/// THE road: `heats` each on its body of `s` (a bonded study's whole, or one body).
-pub(crate) fn solve(s: &Study, heats: Vec<(usize, Heat)>, watch: &mut dyn FnMut(Progress) -> bool) -> Result<Temperatures, FeaError> {
+/// THE road: `heats` each on its body of `s` (a bonded study's whole, or one body), `joints` where its bodies touch without being glued.
+pub(crate) fn solve(s: &Study, heats: Vec<(usize, Heat)>, joints: &[Joint], watch: &mut dyn FnMut(Progress) -> bool) -> Result<Temperatures, FeaError> {
     let stop = || FeaError::Stopped { stage: Stage::Heating };
     let mut tell = |x: f64| watch(Progress { stage: Stage::Heating, fraction: Some(x), work: None });
     let a = active(s)?;
-    crate::support::connected(&a)?;
+    if joints.is_empty() {
+        crate::support::connected(&a)?;
+    }
     let nn = a.nodes.len();
     for (i, (_, h)) in heats.iter().enumerate() {
         let (fine, positive) = match h {
             Heat::Held { at, .. } => (at.is_finite(), true),
             Heat::Power { watts, .. } => (watts.is_finite(), true),
-            Heat::Film { h, air, .. } => (h.is_finite() && air.is_finite(), *h > 0.0),
+            Heat::Film { h, air, .. } | Heat::Rest { h, air, .. } => (h.is_finite() && air.is_finite(), *h > 0.0),
         };
         if !fine {
             return Err(FeaError::NonFinite { what: "heat", index: i });
@@ -255,7 +306,7 @@ pub(crate) fn solve(s: &Study, heats: Vec<(usize, Heat)>, watch: &mut dyn FnMut(
             return Err(FeaError::HeatFilm { heat: i });
         }
     }
-    if !heats.iter().any(|h| matches!(h.1, Heat::Held { .. } | Heat::Film { .. })) {
+    if !heats.iter().any(|h| !matches!(h.1, Heat::Power { .. })) {
         return Err(FeaError::HeatLoose);
     }
     // The faces, and the temperature each node is held at, by which item.
@@ -263,8 +314,13 @@ pub(crate) fn solve(s: &Study, heats: Vec<(usize, Heat)>, watch: &mut dyn FnMut(
     let mut ids = Vec::with_capacity(heats.len());
     let mut held: Vec<Option<(f64, usize)>> = vec![None; nn];
     for (i, (b, h)) in heats.iter().enumerate() {
-        let id = s.face_on(*b, h.face(), "heat", i)?;
-        let on = crate::support::tris_on(&a, id, h.face(), "heat", i)?;
+        let Some(face) = h.face() else {
+            tris.push(Vec::new());
+            ids.push(None);
+            continue;
+        };
+        let id = s.face_on(*b, face, "heat", i)?;
+        let on = crate::support::tris_on(&a, id, face, "heat", i)?;
         if let Heat::Held { at, .. } = h {
             for &n in on.iter().flat_map(|&t| &a.faces[t].1[..a.face_nodes]) {
                 match held[n] {
@@ -275,20 +331,66 @@ pub(crate) fn solve(s: &Study, heats: Vec<(usize, Heat)>, watch: &mut dyn FnMut(
             }
         }
         tris.push(on);
-        ids.push(id);
+        ids.push(Some(id));
     }
     // Heat given to a face that is held would go straight out again where it is held.
     for (i, (_, h)) in heats.iter().enumerate() {
-        if let Some(other) = (0..i).find(|&o| ids[o] == ids[i] && (matches!(h, Heat::Held { .. }) || matches!(heats[o].1, Heat::Held { .. }))) {
+        let same = |o: &usize| ids[*o].is_some() && ids[*o] == ids[i];
+        if let Some(other) = (0..i).find(|o| same(o) && core::mem::discriminant(&heats[*o].1) == core::mem::discriminant(h) && !matches!(h, Heat::Held { .. })) {
+            return Err(FeaError::HeatTwice { heat: i, other });
+        }
+        if let Some(other) = (0..i).find(|&o| same(&o) && (matches!(h, Heat::Held { .. }) || matches!(heats[o].1, Heat::Held { .. }))) {
             return Err(FeaError::HeatOnHeld { heat: i, other });
+        }
+    }
+    // HEAT-REST (SR1797): every face left, body by body, each face's triangles together as if it were named by itself.
+    let mut faces: Vec<usize> = ids.iter().map(|x| usize::from(x.is_some())).collect();
+    for (i, (b, h)) in heats.iter().enumerate() {
+        let Heat::Rest { every, .. } = h else { continue };
+        let covers = |b: usize, every: bool, id: volmesh_core::Id| every || s.on_body(b, id);
+        if let Some(other) = heats[..i].iter().position(|(o, x)| matches!(x, Heat::Rest { every: e, .. } if *e || *every || o == b)) {
+            return Err(FeaError::HeatTwice { heat: i, other });
+        }
+        let mut left: alloc::collections::BTreeMap<volmesh_core::Id, Vec<usize>> = Default::default();
+        for (t, f) in a.faces.iter().enumerate().filter(|(_, f)| !ids.contains(&Some(f.0)) && covers(*b, *every, f.0)) {
+            left.entry(f.0).or_default().push(t);
+        }
+        if left.is_empty() {
+            return Err(FeaError::HeatRestNone { heat: i });
+        }
+        faces[i] = left.len();
+        tris[i] = left.into_values().flatten().collect();
+    }
+    // HEAT-JOINT (SR1798): a body that no heat reaches, through its glue or a joint that conducts, could be at any temperature.
+    if !joints.is_empty() {
+        let of = crate::support::pieces(&a);
+        let count = of.iter().filter(|&&p| p != u32::MAX).max().map_or(0, |&p| p as usize + 1);
+        let mut known = vec![false; count];
+        for (k, _) in held.iter().enumerate().filter(|x| x.1.is_some()) {
+            known[of[k] as usize] = true;
+        }
+        for (_, on) in heats.iter().zip(&tris).filter(|x| x.0.1.film().is_some()) {
+            on.iter().for_each(|&t| known[of[a.faces[t].1[0]] as usize] = true);
+        }
+        for _ in joints {
+            for t in joints.iter().filter(|j| j.h.is_some()).filter_map(|j| j.tris.first()) {
+                let [p, q] = [0, 1].map(|k| of[t[k][0]] as usize);
+                let any = known[p] || known[q];
+                (known[p], known[q]) = (any, any);
+            }
+        }
+        if let Some(p) = known.iter().position(|k| !k) {
+            let e = (0..a.elements()).find(|&e| of[a.cell(e)[0]] as usize == p).unwrap_or(0);
+            return Err(FeaError::HeatLooseBody { body: s.body_of(e) });
         }
     }
     let mats = s.materials().iter().map(|(m, _)| conductivity(m)).collect::<Result<Vec<_>, _>>()?;
 
     // The matrix: every stage's bytes before it is allocated.
     let m = a.order.nodes();
-    let films: usize = heats.iter().zip(&tris).filter(|(h, _)| matches!(h.1, Heat::Film { .. })).map(|(_, t)| t.len()).sum();
-    let count = a.elements().saturating_mul(m * (m + 1) / 2).saturating_add(films.saturating_mul(a.face_nodes * (a.face_nodes + 1) / 2));
+    let films: usize = heats.iter().zip(&tris).filter(|(h, _)| h.1.film().is_some()).map(|(_, t)| t.len()).sum();
+    let crossed: usize = joints.iter().filter(|j| j.h.is_some()).map(|j| j.tris.len()).sum();
+    let count = a.elements().saturating_mul(m * (m + 1) / 2).saturating_add(films.saturating_mul(a.face_nodes * (a.face_nodes + 1) / 2)).saturating_add(crossed.saturating_mul(78));
     let base = a.bytes().saturating_add(nn.saturating_mul(core::mem::size_of::<Option<(f64, usize)>>() + 4 * core::mem::size_of::<f64>()));
     let building = base.saturating_add(count.saturating_mul(core::mem::size_of::<(usize, usize, f64)>())).saturating_add(SymCsr::assembly_bytes(nn, count));
     let too_large = |bytes: usize| FeaError::TooLarge { elements: a.elements(), dofs: nn, bytes, budget: s.budget };
@@ -316,7 +418,7 @@ pub(crate) fn solve(s: &Study, heats: Vec<(usize, Heat)>, watch: &mut dyn FnMut(
                     face_quadrature(&a.face_coords(nodes), &mut |_, _, w, n| (0..a.face_nodes).for_each(|i| f[nodes[i]] += WATT * watts / area * w * n[i]))?;
                 }
             }
-            Heat::Film { h, air, .. } => {
+            Heat::Film { h, air, .. } | Heat::Rest { h, air, .. } => {
                 for &q in on {
                     let nodes = &a.faces[q].1;
                     let mut fe = [[0.0f64; 6]; 6];
@@ -329,6 +431,20 @@ pub(crate) fn solve(s: &Study, heats: Vec<(usize, Heat)>, watch: &mut dyn FnMut(
                     for i in 0..a.face_nodes {
                         t.extend((i..a.face_nodes).map(|j| (nodes[i].min(nodes[j]), nodes[i].max(nodes[j]), fe[i][j])));
                     }
+                }
+            }
+        }
+    }
+    for (j, h) in joints.iter().filter_map(|j| Some((j, j.h?))) {
+        for [p, q] in &j.tris {
+            let mut fe = [[0.0f64; 6]; 6];
+            face_quadrature(&p.map(|n| a.nodes[n]), &mut |_, _, w, n| (0..6).for_each(|i| (0..6).for_each(|j| fe[i][j] += h * PER_M2 * w * n[i] * n[j])))?;
+            for i in 0..6 {
+                for j in 0..6 {
+                    t.push((p[i].min(q[j]), p[i].max(q[j]), -fe[i][j]));
+                }
+                for j in i..6 {
+                    t.extend([p, q].map(|s| (s[i].min(s[j]), s[i].max(s[j]), fe[i][j])));
                 }
             }
         }
@@ -394,7 +510,7 @@ pub(crate) fn solve(s: &Study, heats: Vec<(usize, Heat)>, watch: &mut dyn FnMut(
         match h {
             Heat::Held { .. } => {}
             Heat::Power { watts, .. } => into[i] = *watts,
-            Heat::Film { h, air, .. } => {
+            Heat::Film { h, air, .. } | Heat::Rest { h, air, .. } => {
                 for &q in on {
                     let nodes = &a.faces[q].1;
                     face_quadrature(&a.face_coords(nodes), &mut |_, _, w, n| {
@@ -403,6 +519,17 @@ pub(crate) fn solve(s: &Study, heats: Vec<(usize, Heat)>, watch: &mut dyn FnMut(
                 }
             }
         }
+    }
+    let mut crossings = Vec::with_capacity(joints.len());
+    for j in joints {
+        let (mut area, mut warmer) = (0.0, 0.0);
+        for [p, q] in &j.tris {
+            face_quadrature(&p.map(|n| a.nodes[n]), &mut |_, _, w, n| {
+                area += w;
+                warmer += w * (0..6).map(|i| n[i] * (at[p[i]] - at[q[i]])).sum::<f64>();
+            })?;
+        }
+        crossings.push(Crossing { bodies: j.bodies, h: j.h, watts: j.h.unwrap_or(0.0) * PER_M2 / WATT * warmer, drop: if area > 0.0 { warmer / area } else { 0.0 } });
     }
     let apart = libm::fabs(into.iter().sum::<f64>());
     // The rule crate::result `mechanics` holds a balance to: the study's tolerance of all that moves, or the arithmetic's floor.
@@ -430,6 +557,9 @@ pub(crate) fn solve(s: &Study, heats: Vec<(usize, Heat)>, watch: &mut dyn FnMut(
         bodies: Vec::new(),
         heats,
         into,
+        faces,
+        joints: crossings,
+        glued: false,
         apart,
         allowed,
         straight,
@@ -459,4 +589,9 @@ fn answer(s: &Study, k: &SymCsr, b: &[f64], left: usize, tell: &mut dyn FnMut(f6
     // One unknown a node makes this cheap beside the stress, so the stop is the one a missed balance would be re-solved at.
     let p = Pcg { precond: Precond::Ic0, rel_tol: s.pcg_rel_tol / BALANCE_MARGIN, max_iter: s.pcg_max_iter };
     Ok((solve_pcg_watched(k, b, &p, &IC0_SHIFTS, left, tell)?, Road::Pcg))
+}
+
+/// HEAT-JOINT (SR1798): why the body `name` has no temperature.
+pub fn loose_words(name: &str) -> String {
+    format!("nothing says how hot {name} is: it only touches the others, and no conductance says how much heat crosses there; keep one of its faces at a temperature (held=), let one lose heat to air (film= air=), or give the contact a conductance (conductance=)")
 }

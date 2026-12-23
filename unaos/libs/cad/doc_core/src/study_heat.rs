@@ -25,7 +25,11 @@ impl HeatAnswer {
                 metals.push((lib.clone(), m));
             }
         }
-        HeatAnswer { drawn: t.side_by_side(), lines: t.lines(&names, &metals), temperatures: t, coarse: None }
+        let mut lines = t.lines(&names, &metals);
+        let bodies = s.bodies();
+        lines.extend(s.contacts.iter().zip(&t.joints).map(|((i, _), x)| x.words(&i.id, &x.bodies.map(|b| bodies[b].clone()))));
+        lines.extend(s.heats.iter().zip(&t.faces).filter(|(h, _)| matches!(h.1, fea_core::Heat::Rest { .. })).map(|(h, n)| alloc::format!("heat {} is on the {n} faces no other heat names", h.0.id)));
+        HeatAnswer { drawn: t.side_by_side(), lines, temperatures: t, coarse: None }
     }
 
     /// Beside a stress: the temperatures, how the stress takes them, and the coarser mesh's.
@@ -46,6 +50,23 @@ impl StudyOut {
 
     fn just_heats(&self) -> Vec<(usize, fea_core::Heat)> {
         self.heat_on.iter().zip(&self.heats).map(|(&b, (_, h))| (b, h.clone())).collect()
+    }
+}
+
+impl Solved {
+    /// HEAT-JOINT (SR1798): the heat is worked out before the stress, over the whole of a shared face: said where some of it then opened.
+    pub fn heat_over_gaps(&self) -> Vec<String> {
+        let joints = self.heat.iter().flat_map(|h| &h.temperatures.joints);
+        let opened = |c: &SolvedContact| 1.0 - c.answer.pressed / c.answer.area.max(f64::MIN_POSITIVE);
+        self.contacts
+            .iter()
+            .zip(joints)
+            .filter(|(c, j)| j.h.is_some() && opened(c) > 1e-9)
+            .map(|(c, _)| {
+                let share = fea_core::peak::percent(opened(c), false);
+                alloc::format!("{share} of contact {} has opened, and heat was taken to cross there too: a gap holds it back, so what is behind it is hotter than said", c.id)
+            })
+            .collect()
     }
 }
 
@@ -81,7 +102,7 @@ pub(super) fn run_one(s: &StudyOut, st: &Study, w: Watch) -> Result<(StudyResult
     x.heat = heat.as_ref().map(|h| h.temperatures.whole());
     let mut r = fea_core::run_watched(&x, w)?;
     let swing = if s.some_stand() {
-        let mut y = fea_core::swinging(&x, &s.stands)?;
+        let mut y = fea_core::swinging(&x, &s.stands, &s.support_stands)?;
         let held = fea_core::kinds::result_bytes(&r);
         y.budget = x.budget.saturating_sub(held);
         let z = fea_core::run_watched(&y, w)?;
@@ -101,7 +122,7 @@ pub(super) fn run_several(s: &StudyOut, st: &fea_core::bonded::BondedStudy, w: W
     x.heat = heat.as_ref().map(|h| &h.temperatures);
     let mut r = fea_core::bonded::run_watched(&x, w)?;
     let swing = if s.some_stand() {
-        let mut y = fea_core::swinging_bodies(&x, &s.stands)?;
+        let mut y = fea_core::swinging_bodies(&x, &s.stands, &s.support_stands)?;
         let held = r.bodies.iter().map(|b| fea_core::kinds::result_bytes(&b.result)).sum::<usize>();
         y.budget = x.budget.saturating_sub(held);
         let z = fea_core::bonded::run_watched(&y, w)?;

@@ -123,7 +123,7 @@ fn beside_of(loads: Vec<Load>, stands: &[bool], cycle: Cycle, vm: &fea_core::Vol
     }
     s.loads = loads;
     s.heat = heat.map(|h| h.whole());
-    let w = fea_core::swinging(&s, stands).unwrap();
+    let w = fea_core::swinging(&s, stands, &[]).unwrap();
     let (all, swing) = (fea_core::run(&s).unwrap(), fea_core::run(&w).unwrap());
     fea_core::beside(mat, cycle, &vm.nodes, (&all, None), (&swing, None)).unwrap().unwrap()
 }
@@ -178,7 +178,7 @@ fn a_load_split_in_two_and_a_load_of_nothing() {
     }
     let mut s = Study::new(&vm, &mat, Tol::DEFAULT);
     s.loads = vec![pull(1.0)];
-    assert_eq!(fea_core::swinging(&s, &[true]).unwrap_err(), FeaError::NothingSwings);
+    assert_eq!(fea_core::swinging(&s, &[true], &[]).unwrap_err(), FeaError::NothingSwings);
     assert_eq!(fea_core::peak::percent(1e-14, true), "0.00 %");
     // Past yield at either end no life is read.
     let b = beside_of(vec![pull(-15_000.0), pull(10_000.0)], &[true, false], Cycle::Reversed, &vm, &mat, None);
@@ -209,4 +209,40 @@ fn heat_beside_a_swinging_load() {
     assert!((b.fatigue.mean - held).abs() < 1e-6 && (b.fatigue.amplitude - 50.0).abs() < 1e-6);
     assert!((b.fatigue.factor.unwrap() - 1.0 / (50.0 / 180.0 + held / 360.0)).abs() < 1e-8);
     assert!((b.highest - high).abs() < 1e-6 && b.end == fea_core::End::Other);
+}
+
+/// MOVED-STANDS (SR1799): a bar pulled out by a moved end that stands, E d / L = 105 MPa, and pressed on two sides by p = 40 that swings.
+/// Its end cannot follow, so the swing is (-p, 0, -nu p) and its von Mises p sqrt(1 - nu + nu^2); about a mean of 105.
+#[test]
+fn a_moved_support_that_stands_beside_a_swinging_push() {
+    let vm = mesh(&rect(10.0, 10.0), 60.0, 10.0);
+    let mat = s235();
+    let (e, nu, p) = (210_000.0, 0.3f64, 40.0);
+    let mut s = Study::new(&vm, &mat, Tol::DEFAULT);
+    let on = |f: fn(Vec3) -> bool| name_where(&vm, f);
+    s.supports = vec![
+        Support::Roller { face: on(|x| x.z == 0.0) },
+        Support::Point { at: Vec3::ZERO, axes: [true, true, false] },
+        Support::Point { at: Vec3::new(10.0, 0.0, 0.0), axes: [false, true, false] },
+    ];
+    // Every node of the far end moved along the bar alone, so its sides stay free.
+    s.supports.extend(vm.nodes.iter().filter(|x| x.z == 60.0).map(|&at| Support::PointMoved { at, axes: [false, false, true], by: Vec3::Z * 0.03 }));
+    s.loads = [on(|x| x.x == 0.0), on(|x| x.x == 10.0)].map(|face| Load::Pressure { face, p }).into();
+    let ends = s.supports.len();
+    let read = |held: &[bool]| {
+        let w = fea_core::swinging(&s, &[], held).unwrap();
+        fea_core::beside(&mat, Cycle::Reversed, &vm.nodes, (&fea_core::run(&s).unwrap(), None), (&fea_core::run(&w).unwrap(), None)).unwrap().unwrap()
+    };
+    let b = read(&vec![true; ends]);
+    let (a, m) = (p * (1.0 - nu + nu * nu).sqrt(), e * 0.03 / 60.0);
+    let end = |t: f64| { let (x, z) = (-p * t, m - nu * p * t); (x * x - x * z + z * z).sqrt() };
+    println!("{b:?}; by hand {a} about {m}, {} and {} MPa at the ends", end(1.0), end(-1.0));
+    assert!((b.fatigue.amplitude - a).abs() < 1e-6 && (b.fatigue.mean - m).abs() < 1e-6);
+    assert!((b.fatigue.factor.unwrap() - 1.0 / (a / 180.0 + m / 360.0)).abs() < 1e-8);
+    assert!((b.highest - end(1.0)).abs() < 1e-6 && b.end == fea_core::End::Loaded);
+    // Not said to stand it swings with the push, as it did: nothing is left to stand.
+    let b = read(&[]);
+    assert!((b.fatigue.amplitude - end(1.0)).abs() < 1e-6 && b.fatigue.mean < 1e-6, "{b:?}");
+    s.loads.clear();
+    assert_eq!(fea_core::swinging(&s, &[], &vec![true; ends]).unwrap_err(), FeaError::NothingSwings);
 }

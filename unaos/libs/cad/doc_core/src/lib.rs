@@ -162,6 +162,8 @@ pub use study::{FORECAST_BYTES_PER_ELEMENT, FORECAST_SECONDS_PER_ELEMENT, FORECA
 pub use study::meshed_words; // VOLMESH-LIP (SR1565)
 pub use study::SwingAnswer; // SR1761
 pub use study::{HeatAnswer, PeakCheck}; // FEA-CONDUCTION (SR1736)
+/// HEAT-REST (SR1797): the face word of a heat on every face no other heat names.
+pub const REST: &str = "rest";
 pub use study::{CheckedBodies, SolvedBody, SolvedContact, Touch, check_bodies, touching}; // FEA-MULTIMATERIAL (SR1588), FACE-CONTACT-KEY (SR1658)
 pub use study::{Away, CHECK_DOFS, check_peak}; // FEA-PEAK-ESTIMATE (SR1428); SR1589
 pub use study::{KIND_CHECK_SHARE, KindAnswer, KindCheck, KindSolved, check_kind, kind_trust_lines, solve_kind_watched}; // FEA-KINDS (SR1494)
@@ -382,7 +384,8 @@ pub enum Stmt {
     Study { id: String, of: String, h: f64, elements: Option<u64>, budget: Option<u64>, quarter: Option<u32>, kind: Option<StudyKind>, modes: Option<u32>, cycle: Option<fea_core::Cycle> },
     /// `support <id> study=<id> kind=<word> ...`: `face` the brep_core face word as stored (canonical, bracketed; None
     /// for the point kinds).
-    Support { id: String, study: String, kind: SupportKind, face: Option<String> },
+    /// MOVED-STANDS (SR1799): `swing=no`, `stands` here: a moved support that stands while the loads of a study with `cycle=` swing.
+    Support { id: String, study: String, kind: SupportKind, face: Option<String>, stands: bool },
     /// FEA-MULTIMATERIAL (SR1587): the study words of an assembly glued where its bodies touch. Over a `study`: `of=[a b
     /// ...]`, `more` the bodies after the first (never empty). Over a `support` or `load`: `body=<id>`, `more` that ONE
     /// body, needed when the face word names a face on more than one of the study's bodies. Every other field is the
@@ -391,9 +394,11 @@ pub enum Stmt {
     /// FEA-CONTACT (SR1636): `contact <id> study=<id> of=[a b] [kind=slide] [interference=<mm> | clearance=<mm>]`, `of` two
     /// bodies of the study that touch. An older build refuses it `UnknownVerb`; without one, touching bodies are glued.
     /// FEA-COULOMB (SR1795): `mu=<coefficient>` in place of `kind=slide`; an older build refuses it `UnknownKey`.
-    Contact { id: String, study: String, of: [String; 2], slides: bool, mu: Option<f64>, interference: Option<f64>, clearance: Option<f64> },
+    /// HEAT-JOINT (SR1798): `conductance=<W/(m2 K)>`: the heat it lets across, read where the study has `heat`; without it none is taken to cross.
+    Contact { id: String, study: String, of: [String; 2], slides: bool, mu: Option<f64>, interference: Option<f64>, clearance: Option<f64>, conductance: Option<f64> },
     /// FEA-CONDUCTION (SR1736): `heat <id> study=<id> face=<word> <held=<K> | power=<W> | film=<W/(m2 K)> air=<K>>`: what is known of the
     /// heat at one face, every temperature counted from the one the part was made at. An older build refuses it `UnknownVerb`.
+    /// HEAT-REST (SR1797): `face=rest` ([`REST`]) with `film=`: every outside face no other heat of the study names, of every body or of `body=`.
     Heat { id: String, study: String, kind: HeatKind, face: String },
     /// `load <id> study=<id> [face=<word>] <force= | pressure= | bearing= | remote= at= | moment= | gravity=>`: `face`
     /// None for gravity. SR1761: `swing=no`, `stands` here: in a study with `cycle=` it does not swing with the others.
@@ -462,6 +467,10 @@ impl SupportKind {
     /// Whether the kind names a face (every kind but the point ones).
     pub fn on_face(&self) -> bool {
         !matches!(self, SupportKind::Point { .. } | SupportKind::PointMoved { .. })
+    }
+    /// Whether it moves what it holds.
+    pub fn moves(&self) -> bool {
+        matches!(self, SupportKind::Moved { .. } | SupportKind::CylinderMoved { .. } | SupportKind::PointMoved { .. })
     }
 }
 
@@ -849,7 +858,11 @@ pub enum What {
     /// FEA-CONDUCTION (SR1736): a `heat` in a frequency or buckling study; in one beside a temperature load; beside a contact.
     HeatOnKind { study: String, kind: String },
     HeatAndTemperature { study: String, load: String },
-    HeatWithContact { study: String, contact: String },
+    /// HEAT-REST (SR1797): `face=rest` on a heat that is not a film.
+    HeatRest { heat: String },
+    /// MOVED-STANDS (SR1799): `swing=no` on a support that does not move, or in a study with no `cycle=`.
+    SwingOnFixed { support: String },
+    SwingOnStillSupport { study: String, support: String },
     /// FEA-BONDED-KINDS (SR1706): a `contact` in a frequency or buckling study, which takes glued bodies only.
     KindOfSeveral { study: String, kind: String, contact: String },
     /// FEA-CONTACT (SR1636): `of=` of a contact that is not two bodies.
@@ -965,10 +978,9 @@ impl core::fmt::Display for Refusal {
             What::HeatOnKind { study, kind } => write!(f, "HeatOnKind: study {study} has heat and kind={kind}; heat enters a stress study only, so take one of the two out"),
             What::SwingOnStill { study, load } => write!(f, "SwingOnStill: load {load} has swing=no and study {study} has no cycle=: none of its loads swing, so take swing=no out"),
             What::HeatAndTemperature { study, load } => write!(f, "HeatAndTemperature: study {study} has heat and load {load}: both say how hot the part is; take one of the two out"),
-            What::HeatWithContact { study, contact } => write!(
-                f,
-                "HeatWithContact: study {study} has heat and contact {contact} is in it: how much heat crosses two faces that only touch is not known here; glue the two bodies, or take the heat out"
-            ),
+            What::HeatRest { heat } => write!(f, "HeatRest: heat {heat} is on face=rest, every face no other heat names; only heat lost to air (film= air=) can be on all of those, so name one face for it"),
+            What::SwingOnFixed { support } => write!(f, "SwingOnFixed: support {support} has swing=no and does not move, so it never swings; take swing=no out"),
+            What::SwingOnStillSupport { study, support } => write!(f, "SwingOnStill: support {support} has swing=no and study {study} has no cycle=: nothing of it swings, so take swing=no out"),
             What::ModesOnStatic { study } => write!(f, "ModesOnStatic: study {study} has modes= but no kind=; modes are for kind=modal or kind=buckling"),
             What::LoadKind { load, found } => write!(
                 f,

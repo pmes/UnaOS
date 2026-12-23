@@ -69,6 +69,8 @@ pub struct Contact {
     pub over: f64,
     /// A further opening of the faces at each place (mm), zero where None: a crowned face's fall-away.
     pub crown: Option<fn(Vec3) -> f64>,
+    /// HEAT-JOINT (SR1798): the heat it lets across, W/(m² K); None: none is taken to cross. Read by a study's temperatures alone.
+    pub conductance: Option<f64>,
 }
 
 /// One corner of a contact face in the answer.

@@ -355,7 +355,7 @@ fn coarse_heat(levels: &Result<(Solo, Option<Solo>), Unchecked>) -> Option<[f64;
 /// SR1761: one body's answer where some loads stand: `w` the study's answer to the swinging ones alone.
 fn swing_of(s: &StudyOut, mesh: &BodyMesh, heat: Option<&HeatAnswer>, all: (&StudyResult, Option<&fea_core::Settled>), w: StudyResult) -> Result<SwingAnswer, FeaError> {
     let x = s.warmed(mesh.mesh(), Tol::DEFAULT, heat);
-    let st = fea_core::swinging(&x, &s.stands)?;
+    let st = fea_core::swinging(&x, &s.stands, &s.support_stands)?;
     let own = fea_core::settle(&st, &w)?;
     Ok(SwingAnswer::new(&s.material, &st, all, (&w, own.as_ref())))
 }
@@ -743,7 +743,7 @@ fn fea_fault(s: &StudyOut, error: FeaError) -> StudyFault {
     let (kind, index) = match &error {
         FeaError::NoSuchFace { item, index, .. } | FeaError::AmbiguousFace { item, index, .. } | FeaError::NotCylindrical { item, index, .. } => (*item, *index),
         FeaError::NonFinite { what, index } if *what == "support" || *what == "load" || *what == "heat" => (*what, *index),
-        FeaError::HeatFilm { heat } | FeaError::HeatConflict { heat, .. } | FeaError::HeatOnHeld { heat, .. } => ("heat", *heat),
+        FeaError::HeatFilm { heat } | FeaError::HeatConflict { heat, .. } | FeaError::HeatOnHeld { heat, .. } | FeaError::HeatTwice { heat, .. } | FeaError::HeatRestNone { heat } => ("heat", *heat),
         FeaError::LoadOnSupport { load, .. } | FeaError::BearingAlongAxis { load, .. } | FeaError::FaceSingular { load, .. } => ("load", *load),
         FeaError::RollerNotPlanar { support, .. }
         | FeaError::SupportsConflict { support, .. }
@@ -780,7 +780,7 @@ fn fea_fault(s: &StudyOut, error: FeaError) -> StudyFault {
     }
     for (k, (i, x)) in s.heats.iter().enumerate() {
         words.push((alloc::format!("heat {k}"), alloc::format!("heat {}", i.id)));
-        words.extend(i.face.as_ref().map(|w| (x.face().to_word(), w.clone())));
+        words.extend(x.face().zip(i.face.as_ref()).map(|(r, w)| (r.to_word(), w.clone())));
     }
     words.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then(a.0.cmp(&b.0)));
     // Replace through placeholders so a replacement is never rewritten by a later pattern.

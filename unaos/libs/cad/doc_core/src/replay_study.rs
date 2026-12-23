@@ -69,6 +69,7 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     entities: ids.names.clone(),
                     others: Vec::new(),
                     support_on: Vec::new(),
+                    support_stands: Vec::new(),
                     load_on: Vec::new(),
                     contacts: Vec::new(),
                     heats: Vec::new(),
@@ -111,6 +112,7 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     outs[k].1 = false;
                 } else if matches!(s.plain(), Stmt::Support { .. }) {
                     outs[k].0.support_on.push(on);
+                    outs[k].0.support_stands.push(matches!(s.plain(), Stmt::Support { stands: true, .. }));
                 } else {
                     outs[k].0.load_on.push(on);
                     outs[k].0.stands.push(matches!(s.plain(), Stmt::Load { stands: true, .. }));
@@ -122,8 +124,28 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     fail(r, line, id, Fault::Upstream(study.clone()));
                     continue;
                 };
-                match face_on(&outs[k].0, face, s.more().first(), i, ids, tol) {
-                    Ok((b, face_ref)) => {
+                // HEAT-REST (SR1797): no face of its own.
+                let on = if face == crate::REST {
+                    let body = s.more().first();
+                    match body.map(|b| outs[k].0.bodies().iter().position(|n| n == b)) {
+                        None => Ok((0, None)),
+                        Some(Some(b)) => Ok((b, None)),
+                        Some(None) => Err(Fault::NotInStudy { body: body.cloned().unwrap_or_default(), study: study.clone() }),
+                    }
+                } else {
+                    face_on(&outs[k].0, face, s.more().first(), i, ids, tol).map(|(b, f)| (b, Some(f)))
+                };
+                match on {
+                    Ok((b, None)) => {
+                        let crate::HeatKind::Film { film, air } = *kind else {
+                            fail(r, line, id, Fault::BadFaceWord { name: face.clone(), what: "only heat lost to air is on the rest of the faces" });
+                            outs[k].1 = false;
+                            continue;
+                        };
+                        outs[k].0.heats.push((StudyItem { id: id.clone(), line, face: Some(face.clone()) }, fea_core::Heat::Rest { h: film, air, every: s.more().is_empty() }));
+                        outs[k].0.heat_on.push(b);
+                    }
+                    Ok((b, Some(face_ref))) => {
                         let heat = match *kind {
                             crate::HeatKind::Held(at) => fea_core::Heat::Held { face: face_ref, at },
                             crate::HeatKind::Power(watts) => fea_core::Heat::Power { face: face_ref, watts },
@@ -139,7 +161,7 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                 }
             }
             // FEA-CONTACT (SR1636): both bodies must be the study's.
-            Stmt::Contact { id, study, of, slides, mu, interference, clearance } => {
+            Stmt::Contact { id, study, of, slides, mu, interference, clearance, conductance } => {
                 let Some(k) = outs.iter().position(|(o, _)| o.id == *study) else {
                     fail(r, line, id, Fault::Upstream(study.clone()));
                     continue;
@@ -154,7 +176,7 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                 };
                 // The diameter's figure, half of it on the radius.
                 let over = 0.5 * (interference.unwrap_or(0.0) - clearance.unwrap_or(0.0));
-                let c = fea_core::contact::Contact { bodies: [a, b], slides: *slides, mu: *mu, over, crown: None };
+                let c = fea_core::contact::Contact { bodies: [a, b], slides: *slides, mu: *mu, over, crown: None, conductance: *conductance };
                 outs[k].0.contacts.push((StudyItem { id: id.clone(), line, face: None }, c));
             }
             _ => {}

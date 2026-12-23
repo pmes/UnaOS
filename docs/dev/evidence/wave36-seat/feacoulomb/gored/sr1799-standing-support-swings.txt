@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/fatigue.rs
+- => *by = Vec3::ZERO,
++ => *by = *by * 1.0,
+cargo test -p fea_core --test fatigue moved
+
+test a_moved_support_that_stands_beside_a_swinging_push ... FAILED
+thread 'a_moved_support_that_stands_beside_a_swinging_push' (27856) panicked at unaos/libs/cad/fea_core/tests/fatigue.rs:240:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.03s
+
+restored byte for byte

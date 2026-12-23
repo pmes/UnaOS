@@ -215,7 +215,12 @@ pub enum FeaError {
     /// FEA-CONDUCTION (SR1736): a study warmed by a [`heat`] and by a [`Load::Temperature`].
     HeatAndTemperature,
     /// FEA-CONDUCTION (SR1736): heat in a study whose bodies touch without being glued.
-    HeatWithContact,
+    /// HEAT-REST (SR1797): two heats of one kind are on one face (or on the rest of one body).
+    HeatTwice { heat: usize, other: usize },
+    /// HEAT-REST (SR1797): a heat on the rest of the faces finds none left.
+    HeatRestNone { heat: usize },
+    /// HEAT-JOINT (SR1798): `body` touches the others without glue, and nothing says how hot it is.
+    HeatLooseBody { body: usize },
     /// FEA-CONDUCTION (SR1736): the watts in and out differ by `apart`, over the `allowed`.
     HeatUnbalanced { into: f64, out: f64, apart: f64, allowed: f64 },
     /// FEA-FATIGUE (SR1761): every load of a study that swings is said to stand.
@@ -341,9 +346,9 @@ impl fmt::Display for FeaError {
                 "HeatPrinted: {id} is not the same across its layers as along them, and this library holds no figure for how such a part conducts heat"
             ),
             FeaError::HeatAndTemperature => f.write_str("HeatAndTemperature: the study has heat and a temperature load: both say how hot the part is; take one of the two out"),
-            FeaError::HeatWithContact => f.write_str(
-                "HeatWithContact: the study has heat and a contact: how much heat crosses two faces that only touch is not known here; glue the two bodies, or take the heat out"
-            ),
+            FeaError::HeatTwice { heat, other } => write!(f, "HeatTwice: heat {other} and heat {heat} say the same kind of thing of one face, which would count it twice; keep one of the two"),
+            FeaError::HeatRestNone { heat } => write!(f, "HeatRestNone: heat {heat} is on the rest of the faces, and the other heats name every one of them; take it out"),
+            FeaError::HeatLooseBody { body } => write!(f, "HeatLooseBody: {}", heat::loose_words(&alloc::format!("body {}", body + 1))),
             FeaError::HeatUnbalanced { into, out, apart, allowed } => write!(
                 f,
                 "HeatUnbalanced: {into:.6} W go in and {out:.6} W come out, apart by {apart:.1e} W, over the {allowed:.1e} W allowed: no temperature is given"

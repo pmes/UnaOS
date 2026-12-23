@@ -27,7 +27,7 @@ pub(super) fn names(doc: &Doc, id: &str, of: &str) -> String {
 /// The contact statements of study `id` (FEA-CONTACT, SR1637): each's id, its bodies and its words.
 fn contact_of<'d>(doc: &'d Doc, id: &'d str) -> impl Iterator<Item = (&'d str, String)> + 'd {
     doc.stmts.iter().filter_map(move |s| match s.plain() {
-        Stmt::Contact { id: c, study, of: [a, b], slides, mu, interference, clearance } if study == id => {
+        Stmt::Contact { id: c, study, of: [a, b], slides, mu, interference, clearance, conductance } if study == id => {
             let fit = match (interference, clearance) {
                 (Some(x), _) => format!(", {} mm of interference on the diameter", plain(*x)),
                 (_, Some(x)) => format!(", {} mm of clearance on the diameter", plain(*x)),
@@ -38,7 +38,10 @@ fn contact_of<'d>(doc: &'d Doc, id: &'d str) -> impl Iterator<Item = (&'d str, S
                 Some(mu) => format!("hold each other by friction, coefficient {}", plain(*mu)),
                 None => "grip each other".to_string(),
             };
-            Some((c.as_str(), format!("contact {c}: {a} and {b} {how}{fit}")))
+            // HEAT-JOINT (SR1798)
+            let hot = doc.stmts.iter().any(|s| matches!(s.plain(), Stmt::Heat { study, .. } if study == id));
+            let across = conductance.map(|h| format!(", lets {} W/(m² K) of heat across{}", plain(h), if hot { "" } else { " (not read: the study has no heat)" })).unwrap_or_default();
+            Some((c.as_str(), format!("contact {c}: {a} and {b} {how}{fit}{across}")))
         }
         _ => None,
     })
@@ -306,7 +309,8 @@ pub(super) fn finish_joint<X: Face>(view: &mut View<X>, d: Draft) -> bool {
         return after_commit(view, Ok(()));
     };
     let id = was.as_ref().and_then(|(_, s)| s.id().map(String::from)).unwrap_or_else(|| fresh_id(&doc, "c"));
-    let new = Stmt::Contact { id, study, of, slides, mu, interference: (fit > 0.0).then_some(fit), clearance: (fit < 0.0).then_some(-fit) };
+    let conductance = was.as_ref().and_then(|(_, s)| if let Stmt::Contact { conductance, .. } = s.plain() { *conductance } else { None });
+    let new = Stmt::Contact { id, study, of, slides, mu, interference: (fit > 0.0).then_some(fit), clearance: (fit < 0.0).then_some(-fit), conductance };
     match was {
         Some((i, Stmt::Driven { stmt, exprs })) if matches!((&*stmt, &new), (Stmt::Contact { mu: m, interference: a, clearance: b, .. }, Stmt::Contact { mu: n, interference: c, clearance: e, .. }) if m == n && a == c && b == e) => {
             stmts[i] = Stmt::Driven { stmt: alloc::boxed::Box::new(new), exprs };
@@ -436,6 +440,7 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
     }
     out.extend(temperature(view, s));
     out.extend(s.solved.heat.iter().flat_map(|h| h.stress_lines())); // FEA-CONDUCTION (SR1736)
+    out.extend(s.solved.heat_over_gaps()); // HEAT-JOINT (SR1798)
     // THREAD-CALLOUT (SR1671): said here as it is of one body.
     out.extend(cache(view).and_then(|c| c.studies.iter().find(|x| x.id == s.id)).and_then(|x| doc_core::thread::study_words(&x.threads)));
     let moves = |b: &SolvedBody| b.answer.result.outside_linear.as_ref().filter(|o| matches!(o.tripped, fea_core::Tripped::Displacement | fea_core::Tripped::Both)).map(|o| o.displacement);

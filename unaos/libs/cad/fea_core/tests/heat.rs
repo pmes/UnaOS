@@ -12,7 +12,8 @@
 mod bench;
 mod bonded_common;
 use bench::{extrude_sized, mesh, name_where, quarter_annulus, rect, s235, ti_fixture};
-use bonded_common::{T, boxb, lib, pieces, steps};
+use bonded_common::{T, body, boxb, lib, pieces, steps};
+use fea_core::contact::Contact;
 use fea_core::{FeaError, Heat, Load, Road, Study, Support, Temperatures, VolMesh, bonded, run, temperatures};
 use geom_core::Vec3;
 use material_core::{Field, Material};
@@ -287,4 +288,105 @@ fn heat_that_does_not_add_up_is_no_answer() {
     let e = find(&s, &heats).unwrap_err();
     println!("{e}");
     assert!(matches!(e, FeaError::HeatUnbalanced { .. }) && format!("{e}").ends_with("no temperature is given"));
+}
+
+/// HEAT-REST (SR1797): air on every face no other heat names is the same faces each by its own statement, to the last bit; a face of no
+/// watts is named, so it is left out; what is counted twice, or finds nothing, is refused.
+#[test]
+fn air_on_the_rest_is_air_on_each_of_them() {
+    let (mat, m) = (s235(), extrude_sized(&rect(10.0, 10.0), 20.0, 5.0, None));
+    let s = Study::new(&m, &mat, T);
+    let on = |f: fn(Vec3) -> bool| name_where(&m, f);
+    let rest = Heat::Rest { h: 40.0, air: 5.0, every: true };
+    let given = [Heat::Power { face: on(|x| x.z == 0.0), watts: 12.0 }, Heat::Power { face: on(|x| x.z == 20.0), watts: 0.0 }];
+    // The boundary's faces in the order the body numbers them.
+    let mut left: Vec<fea_core::Id> = m.boundary.iter().map(|t| t.face).collect();
+    left.sort();
+    left.dedup();
+    let named: Vec<Heat> = left
+        .iter()
+        .map(|&f| m.boundary.iter().find(|t| t.face == f).unwrap())
+        .filter(|t| [0.0, 20.0].iter().all(|&z| t.nodes.iter().any(|&n| m.nodes[n as usize].z != z)))
+        .map(|t| Heat::Film { face: m.body.face_ref(m.body.faces.iter().position(|f| f.id == t.face).unwrap() as u32).unwrap(), h: 40.0, air: 5.0 })
+        .collect();
+    assert_eq!(named.len(), 4);
+    let (each, one) = (find(&s, &[&given[..], &named[..]].concat()).unwrap(), find(&s, &[&given[..], std::slice::from_ref(&rest)].concat()).unwrap());
+    assert!(each.at.iter().zip(&one.at).all(|(a, b)| a.to_bits() == b.to_bits()));
+    println!("{:?} W by {:?} faces", one.into, one.faces);
+    assert!(one.faces == [1, 1, 4] && (one.into[2] + 12.0).abs() < 1e-9);
+    let refused = |h: &[Heat]| {
+        let e = find(&s, h).unwrap_err();
+        println!("{e}");
+        e
+    };
+    assert!(matches!(refused(&[rest.clone(), rest.clone()]), FeaError::HeatTwice { heat: 1, other: 0 }));
+    assert!(matches!(refused(&[named[0].clone(), given[0].clone(), named[0].clone()]), FeaError::HeatTwice { heat: 2, other: 0 }));
+    assert!(matches!(refused(&[&given[..], &named[..], std::slice::from_ref(&rest)].concat()), FeaError::HeatRestNone { heat: 6 }));
+    // A face that is given watts and cooled as well is neither.
+    assert!(find(&s, &[named[0].clone(), Heat::Power { face: named[0].face().unwrap().clone(), watts: 3.0 }]).is_ok());
+}
+
+/// HEAT-JOINT (SR1798): two slabs that touch: three resistances in a row, and the jump q / h between their faces.
+#[test]
+fn heat_crosses_a_joint_by_its_conductance() {
+    let zs: Vec<f64> = steps(0.0, 15.0, 2).into_iter().chain(steps(15.0, 40.0, 3).into_iter().skip(1)).collect();
+    let g = steps(0.0, 10.0, 2);
+    let p = pieces(vec![boxb([0.0; 3], [10.0, 10.0, 15.0]), boxb([0.0, 0.0, 15.0], [10.0, 10.0, 40.0])], [&g, &g, &zs], |c| (c.z > 15.0) as usize, |x| x);
+    let (st, al) = (lib("steel-s235"), lib("al-6061-t6"));
+    let hot = (0, held(&p.mesh[0], 90.0, |x| x.z == 0.0));
+    let cold = (1, held(&p.mesh[1], 0.0, |x| x.z == 40.0));
+    let at = |conductance: Option<f64>, heats: &[(usize, Heat)]| {
+        let mut s = p.study(&[&st, &al]);
+        s.contacts = vec![Contact { bodies: [0, 1], slides: true, mu: None, over: 0.0, crown: None, conductance }];
+        bonded::temperatures(&s, heats, &mut |_| true)
+    };
+    let both = [hot.clone(), cold.clone()];
+    for h in [500.0, 5000.0] {
+        let t = at(Some(h), &both).unwrap();
+        let q = 90.0 / (15.0 / k_mm(&st) + 1.0 / (h * 1e-6) + 25.0 / k_mm(&al));
+        let j = &t.joints[0];
+        println!("{}; by hand {} W, {} K", j.words("c1", &["low".into(), "high".into()]), q * 100.0, q / (h * 1e-6));
+        assert!((t.into[0] - q * 100.0).abs() < 1e-9 && (j.watts - q * 100.0).abs() < 1e-9 && (j.drop - q / (h * 1e-6)).abs() < 1e-9);
+        assert!((t.into[0] + t.into[1]).abs() < 1e-9);
+    }
+    // So much that it is no joint: the glued answer.
+    let glued = bonded::temperatures(&p.study(&[&st, &al]), &both, &mut |_| true).unwrap();
+    let near = at(Some(1e9), &both).unwrap();
+    println!("glued {} W, 1e9 W/(m2 K) {} W", glued.into[0], near.into[0]);
+    assert!((near.into[0] / glued.into[0] - 1.0).abs() < 3e-6 && glued.joints.is_empty());
+    // None said: none crosses, each body at its own temperature, and a body with no heat of its own is refused.
+    let t = at(None, &both).unwrap();
+    println!("{}", t.joints[0].words("c1", &["low".into(), "high".into()]));
+    assert!(t.into.iter().all(|w| w.abs() < 1e-9) && (t.joints[0].drop - 90.0).abs() < 1e-9 && t.joints[0].watts == 0.0);
+    let e = at(None, std::slice::from_ref(&hot)).unwrap_err();
+    println!("{e}");
+    assert!(matches!(e, FeaError::HeatLooseBody { body: 1 }) && e.to_string().contains("it only touches the others"));
+    assert!((at(Some(5.0), &[hot.clone()]).unwrap().coldest.value - 90.0).abs() < 1e-9);
+    assert!(at(Some(-1.0), &both).is_err());
+    // Round: a ring in a ring, ln (c / a) / k1 + 1 / (h c) + ln (b / c) / k2.
+    let q = std::f64::consts::FRAC_PI_2;
+    let rs: Vec<f64> = steps(10.0, 15.0, 6).into_iter().chain(steps(15.0, 20.0, 6).into_iter().skip(1)).collect();
+    let r = pieces(vec![body(&quarter_annulus(10.0, 15.0), 0.0, 3.0), body(&quarter_annulus(15.0, 20.0), 0.0, 3.0)], [&rs, &steps(0.0, q, 6), &steps(0.0, 3.0, 1)], |x| (x.x > 15.0) as usize, |x| {
+        let (c, s) = if x.y == 0.0 { (1.0, 0.0) } else if x.y == q { (0.0, 1.0) } else { (x.y.cos(), x.y.sin()) };
+        Vec3::new(x.x * c, x.x * s, x.z)
+    });
+    let mut s = r.study(&[&st, &al]);
+    s.contacts = vec![Contact { bodies: [0, 1], slides: true, mu: None, over: 0.01, crown: None, conductance: Some(2000.0) }];
+    let on = |b: usize, at: f64| Heat::Held { face: name_where(&r.mesh[b], move |x| (x.x.hypot(x.y) - if b == 0 { 10.0 } else { 20.0 }).abs() < 1e-9), at };
+    let t = bonded::temperatures(&s, &[(0, on(0, 100.0)), (1, on(1, 0.0))], &mut |_| true).unwrap();
+    let want = q * 3.0 * 100.0 / ((1.5f64).ln() / k_mm(&st) + 1.0 / (2000e-6 * 15.0) + (4.0f64 / 3.0).ln() / k_mm(&al));
+    println!("rings: {} W for {want}", t.into[0]);
+    assert!((t.into[0] / want - 1.0).abs() < 1e-3);
+    // The stress reads them body by body: the contact's own numbering.
+    s.heat = Some(&t);
+    for b in 0..2 {
+        for f in [(|x: Vec3| x.x == 0.0) as fn(Vec3) -> bool, |x| x.y == 0.0, |x| x.z == 0.0, |x| x.z == 3.0] {
+            s.supports.push((b, Support::Roller { face: name_where(&r.mesh[b], f) }));
+        }
+    }
+    let warm = bonded::run(&s).unwrap().contacts[0].mean();
+    s.heat = None;
+    let made = bonded::run(&s).unwrap().contacts[0].mean();
+    println!("pressed with {warm:.2} MPa warm from inside, {made:.2} as made");
+    assert!(warm > 1.5 * made);
 }

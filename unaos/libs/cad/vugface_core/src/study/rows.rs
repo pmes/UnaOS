@@ -90,10 +90,10 @@ pub fn rows<X: Face>(view: &View<X>) -> Vec<Row> {
     });
     let (sup, load) = items_of(doc, &id);
     for i in sup {
-        if let Stmt::Support { id: sid, kind, face, .. } = doc.stmts[i].plain() {
+        if let Stmt::Support { id: sid, kind, face, stands, .. } = doc.stmts[i].plain() {
             let on = face.as_ref().map(|f| format!(" on {f}{}{}", bonded::on_body(&doc.stmts[i]), face_note(view, sid))).unwrap_or_default();
             let fail = failed(sid);
-            out.push(row(RowKind::Support(i), format!("support {sid}: {}{on}{}", support_words(kind), fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), fail.is_some()));
+            out.push(row(RowKind::Support(i), format!("support {sid}: {}{on}{}{}", support_words(kind), if *stands { fatigue::STANDS } else { "" }, fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), fail.is_some()));
         }
     }
     for i in load {
@@ -337,7 +337,7 @@ pub fn prompt(d: &Draft) -> String {
     }
     let keep = if d.replaces.is_some() { " (Enter keeps it)" } else { "" };
     match step {
-        Step::Face => format!("click a face for the {}{keep}; Esc cancels", draft_name(&d.what)),
+        Step::Face => format!("click a face for the {}{keep}{}; Esc cancels", draft_name(&d.what), if matches!(d.what, What::Heat(HeatKind::Film { .. })) { ", or r for every face no other heat names" } else { "" }),
         Step::Point => format!("click the point for the {} (it snaps to a corner or an edge's middle within {} px){keep}; Esc cancels", draft_name(&d.what), SNAP_PX as u32),
         Step::Flags(names) => {
             let f = flags_of(&d.what);
@@ -392,7 +392,9 @@ pub(super) fn finish_draft<X: Face>(view: &mut View<X>, d: Draft) -> bool {
     let stmt = match &d.what {
         What::Support(k) => {
             let id = d.replaces.and_then(|i| doc.stmts.get(i)).and_then(|s| s.id().map(String::from)).unwrap_or_else(|| fresh_id(&doc, "support"));
-            Stmt::Support { id, study: sid.clone(), kind: k.clone(), face: if k.on_face() { d.face.clone() } else { None } }
+            // MOVED-STANDS (SR1799): as a load below.
+            let stands = d.replaces.and_then(|i| doc.stmts.get(i)).is_some_and(|s| matches!(s.plain(), Stmt::Support { stands: true, .. })) && k.moves();
+            Stmt::Support { id, study: sid.clone(), kind: k.clone(), face: if k.on_face() { d.face.clone() } else { None }, stands }
         }
         What::Load(k) => {
             let id = d.replaces.and_then(|i| doc.stmts.get(i)).and_then(|s| s.id().map(String::from)).unwrap_or_else(|| fresh_id(&doc, "load"));

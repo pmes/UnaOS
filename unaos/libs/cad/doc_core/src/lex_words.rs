@@ -140,7 +140,7 @@ pub(super) fn several(verb: &str, id: Option<&(String, u32)>, items: &mut Vec<It
 
 // ---- FEA-CONTACT (SR1636): two bodies that touch without being glued ----
 
-/// `contact <id> study= of=[a b] [kind=slide | mu=] [interference= | clearance=]` past its id: two bodies, different (`SameBody`,
+/// `contact <id> study= of=[a b] [kind=slide | mu=] [interference= | clearance=] [conductance=]` past its id: two bodies, different (`SameBody`,
 /// `ContactBodies`); the fit one of the two and over zero (`ContactFit`, `BadValue`). Whether the study holds the bodies is
 /// replay's to say.
 pub(super) fn contact(id: (String, u32), mut f: Fields, st: &mut State) -> Result<Stmt, Refusal> {
@@ -152,9 +152,6 @@ pub(super) fn contact(id: (String, u32), mut f: Fields, st: &mut State) -> Resul
     }
     if st.cycled.contains(&study) {
         return Err(Refusal { line, col: id.1, what: What::ContactOnCycle { study, contact: id.0 } });
-    }
-    if st.heated.contains(&study) {
-        return Err(Refusal { line, col: id.1, what: What::HeatWithContact { study, contact: id.0 } });
     }
     let v = f.req("of")?;
     let Val::List(xs) = &v.val else { return Err(Refusal { line, col: v.col, what: What::ContactBodies { contact: id.0, found: 1 } }) };
@@ -175,6 +172,7 @@ pub(super) fn contact(id: (String, u32), mut f: Fields, st: &mut State) -> Resul
         if x > 0.0 { Ok(Some(x)) } else { Err(bad(&v, k, line)) }
     };
     let (mu, interference, clearance) = (over_nought("mu")?, over_nought("interference")?, over_nought("clearance")?);
+    let conductance = over_nought("conductance")?;
     if slides && mu.is_some() {
         return Err(Refusal { line, col: id.1, what: What::SlidesWithFriction { contact: id.0 } });
     }
@@ -183,14 +181,13 @@ pub(super) fn contact(id: (String, u32), mut f: Fields, st: &mut State) -> Resul
     }
     f.done()?;
     let id = st.declare(id, line, Kind::Analysis, None)?;
-    st.touching.insert(study.clone(), id.clone());
-    Ok(Stmt::Contact { id, study, of, slides, mu, interference, clearance })
+    Ok(Stmt::Contact { id, study, of, slides, mu, interference, clearance, conductance })
 }
 
 // ---- FEA-CONDUCTION (SR1736): what is known of the heat at one face ----
 
 /// `heat <id> study= face= <held= | power= | film= air=>` past its id: one kind (`HeatKeys`), a film over zero; refused in words
-/// where the study cannot take it (a kind, a temperature load, a contact).
+/// where the study cannot take it (a kind, a temperature load). HEAT-REST (SR1797): `face=rest`, a film's alone.
 pub(super) fn heat(id: (String, u32), mut f: Fields, st: &mut State) -> Result<Stmt, Refusal> {
     let line = f.line;
     let study = f.target(st, "study", Kind::Study)?;
@@ -200,9 +197,6 @@ pub(super) fn heat(id: (String, u32), mut f: Fields, st: &mut State) -> Result<S
     }
     if let Some(load) = st.warmed.get(&study).cloned() {
         return refuse(What::HeatAndTemperature { study, load });
-    }
-    if let Some(contact) = st.touching.get(&study).cloned() {
-        return refuse(What::HeatWithContact { study, contact });
     }
     let found: Vec<String> = f.items.iter().filter(|it| crate::HEAT_KEYS.contains(&it.key.as_str())).map(|it| it.key.clone()).collect();
     let [key] = &found[..] else { return refuse(What::HeatKeys { heat: id.0.clone(), found }) };
@@ -218,7 +212,16 @@ pub(super) fn heat(id: (String, u32), mut f: Fields, st: &mut State) -> Result<S
             HeatKind::Film { film, air: f.f64("air")? }
         }
     };
-    let face = face_word(&f.req("face")?, "face", line, st)?;
+    let on = f.req("face")?;
+    let face = match &on.val {
+        Val::Word(w) if w == crate::REST => {
+            if !matches!(kind, HeatKind::Film { .. }) {
+                return Err(Refusal { line, col: on.col, what: What::HeatRest { heat: id.0 } });
+            }
+            crate::REST.to_string()
+        }
+        _ => face_word(&on, "face", line, st)?,
+    };
     f.done()?;
     let id = st.declare(id, line, Kind::Analysis, None)?;
     st.heated.push(study.clone());

@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/heat.rs
+- !ids.contains(&Some(f.0)) && covers
++ covers
+cargo test -p fea_core --test heat air_on
+
+test air_on_the_rest_is_air_on_each_of_them ... FAILED
+thread 'air_on_the_rest_is_air_on_each_of_them' (24131) panicked at unaos/libs/cad/fea_core/tests/heat.rs:314:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.01s
+
+restored byte for byte

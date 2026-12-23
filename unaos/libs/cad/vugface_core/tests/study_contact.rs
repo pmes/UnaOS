@@ -253,3 +253,13 @@ fn m_gives_a_pair_friction() {
     f.keys(&["j", "m", "j", "Return"]);
     assert_eq!(f.text(), written(&fit("contact c1 study=t1 of=[shaft sleeve] kind=slide interference=0.02\n")), "{}", status(&f));
 }
+
+/// HEAT-JOINT (SR1798): the row says what a contact lets across, and that it is not read where there is no heat; `j` keeps it.
+#[test]
+fn a_contact_says_the_heat_it_lets_across() {
+    let mut f = open_at(&fit("contact c1 study=t1 of=[shaft sleeve] interference=0.02 conductance=3000\n"), (900, 700));
+    f.key("x");
+    assert!(f.rows()[0].contains("on the diameter, lets 3000 W/(m² K) of heat across (not read: the study has no heat)"), "{}", f.rows()[0]);
+    f.keys(&["j", "j", "Return"]);
+    assert_eq!(f.text(), written(&fit("contact c1 study=t1 of=[shaft sleeve] kind=slide interference=0.02 conductance=3000\n")));
+}

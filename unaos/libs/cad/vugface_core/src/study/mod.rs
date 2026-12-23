@@ -97,7 +97,7 @@ const ADV: f32 = 8.0;
 pub const KEYS: &[(&str, &str)] = &[
     ("x", "close the study screen (a running study stops)"),
     ("Up / Down", "move between the rows; in a list, between its choices (Tab too)"),
-    ("Left / Right", "on the study row: the other studies; on a load of a study whose loads swing: it stands, or swings; on a yes / no value: toggle it"),
+    ("Left / Right", "on the study row: the other studies; on a load or a moved support of a study whose loads swing: it stands, or swings; on a yes / no value: toggle it"),
     ("Enter", "edit the row (pick its face again, type its numbers), choose, confirm, make the first study"),
     ("Delete / BackSpace", "remove the row (u brings it back)"),
     ("r", "run the study (one at a time; Esc stops it)"),
@@ -409,7 +409,7 @@ fn refresh<X: Face>(view: &mut View<X>) {
     for s in &rep.studies {
         // FEA-MULTIMATERIAL (SR1588): each item on its own body of the study.
         let items = s.supports.iter().zip(&s.support_on).map(|((i, x), &b)| (i, x.face(), b)).chain(s.loads.iter().zip(&s.load_on).map(|((i, x), &b)| (i, x.face(), b)));
-        let items = items.chain(s.heats.iter().zip(&s.heat_on).map(|((i, x), &b)| (i, Some(x.face()), b))); // FEA-CONDUCTION (SR1736)
+        let items = items.chain(s.heats.iter().zip(&s.heat_on).map(|((i, x), &b)| (i, x.face(), b))); // FEA-CONDUCTION (SR1736)
         for (item, r, b) in items {
             let (of, brep) = if b == 0 { (&s.of, &s.body) } else { (&s.others[b - 1].of, &s.others[b - 1].body) };
             let Some(k) = bodies.iter().position(|x| x == of) else { continue };

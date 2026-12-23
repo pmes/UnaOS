@@ -65,7 +65,7 @@ fn a_press_fit_answers_lame() {
         let p = rings([a, c, b], 5, 8, 3.0);
         let mut s = p.study(&[&st, &al]);
         quarter(&p, &mut s, 3.0, true);
-        s.contacts = vec![Contact { bodies: [0, 1], slides, mu: None, over, crown: None }];
+        s.contacts = vec![Contact { bodies: [0, 1], slides, mu: None, over, crown: None, conductance: None }];
         let r = run(&s).unwrap();
         checked(&r);
         let k = &r.contacts[0];
@@ -110,7 +110,7 @@ fn stood<'a>(p: &'a Pieces, m: &[&'a Material]) -> BondedStudy<'a> {
         s.supports.push((b, Support::Roller { face: name_where(&p.mesh[b], |x| x.y == 0.0) }));
     }
     s.supports.push((0, Support::Roller { face: name_where(&p.mesh[0], |x| x.z == 0.0) }));
-    s.contacts = vec![Contact { bodies: [0, 1], slides: true, mu: None, over: 0.0, crown: None }];
+    s.contacts = vec![Contact { bodies: [0, 1], slides: true, mu: None, over: 0.0, crown: None, conductance: None }];
     s
 }
 
@@ -195,7 +195,7 @@ fn pinned<'a>(p: &'a Pieces, m: &[&'a Material], over: f64, push: Option<f64>) -
         Some(f) => s.loads.push((0, Load::Force { face: bore, total: Vec3::X * f })),
         None => s.supports.push((0, Support::Moved { face: bore, by: Vec3::X * 0.02 })),
     }
-    s.contacts = vec![Contact { bodies: [0, 1], slides: true, mu: None, over, crown: None }];
+    s.contacts = vec![Contact { bodies: [0, 1], slides: true, mu: None, over, crown: None, conductance: None }];
     s
 }
 
@@ -300,7 +300,7 @@ fn hertz_by(m: usize, road: Road, reuse: Reuse) -> Vec<Vec3> {
     }
     s.supports.push((0, Support::Roller { face: name_where(&p.mesh[0], |x| x.z == 0.0) }));
     s.loads = vec![(1, Load::Pressure { face: name_where(&p.mesh[1], |x| x.z == 80.0), p: load / 2.0 / w })];
-    s.contacts = vec![Contact { bodies: [0, 1], slides: true, mu: None, over: 0.0, crown: Some(|x| x.x * x.x / 200.0) }];
+    s.contacts = vec![Contact { bodies: [0, 1], slides: true, mu: None, over: 0.0, crown: Some(|x| x.x * x.x / 200.0), conductance: None }];
     (s.road, s.reuse) = (road, reuse);
     let t0 = std::time::Instant::now();
     let r = run(&s).unwrap();
@@ -374,7 +374,7 @@ fn smoothed_aggregation_beside_the_same_bodies_glued() {
         }
         s.supports.push((0, Support::Roller { face: name_where(&p.mesh[0], |x| x.z == 0.0) }));
         s.loads = vec![(1, Load::Pressure { face: name_where(&p.mesh[1], |x| x.z == 80.0), p: 1.0 / w })];
-        s.contacts = vec![Contact { bodies: [0, 1], slides: true, mu: None, over: 0.0, crown: Some(|x| x.x * x.x / 200.0) }];
+        s.contacts = vec![Contact { bodies: [0, 1], slides: true, mu: None, over: 0.0, crown: Some(|x| x.x * x.x / 200.0), conductance: None }];
         show(&format!("stretched, {m} cells a half width,"), s);
     }
     for n in [6usize, 9, 14] {
@@ -391,7 +391,7 @@ fn smoothed_aggregation_beside_the_same_bodies_glued() {
             let mut s = p.study(&[&st, &al]);
             quarter(&p, &mut s, 3.0, true);
             s.loads = vec![(1, Load::Pressure { face: name_where(&p.mesh[1], |x| (x.x.hypot(x.y) - 20.0).abs() < 1e-9), p: 1.0 })];
-            s.contacts = vec![Contact { bodies: [0, 1], slides, mu: None, over: 0.01, crown: None }];
+            s.contacts = vec![Contact { bodies: [0, 1], slides, mu: None, over: 0.01, crown: None, conductance: None }];
             show(&format!("press fit {nr} x {nt}, slides {slides},"), s);
         }
     }
@@ -478,7 +478,7 @@ fn the_work_of_a_hertz_pass() {
         }
         s.supports.push((0, Support::Roller { face: name_where(&p.mesh[0], |x| x.z == 0.0) }));
         s.loads = vec![(1, Load::Pressure { face: name_where(&p.mesh[1], |x| x.z == 80.0), p: 1.0 })];
-        s.contacts = vec![Contact { bodies: [0, 1], slides: true, mu: None, over: 0.0, crown: None }];
+        s.contacts = vec![Contact { bodies: [0, 1], slides: true, mu: None, over: 0.0, crown: None, conductance: None }];
         s.road = Road::Envelope;
         let mut work = None;
         let _ = fea_core::bonded::run_watched(&s, &mut |p| {
@@ -517,7 +517,7 @@ fn a_block_in_a_square_corner_presses_both_faces() {
         s.supports.push((0, Support::Roller { face: name_where(&p.mesh[0], |x| x.x == 0.0) }));
         let top = name_where(&p.mesh[1], |x| x.y == 20.0);
         s.loads = vec![(1, Load::Force { face: top, total: Vec3::Y * -300.0 }), (1, Load::Gravity { g: Vec3::X * -9810.0 * 1e6 })];
-        s.contacts = vec![Contact { bodies: [0, 1], slides: true, mu: None, over: 0.0, crown: None }];
+        s.contacts = vec![Contact { bodies: [0, 1], slides: true, mu: None, over: 0.0, crown: None, conductance: None }];
         run(&s)
     };
     let p = corner(0.0);
@@ -646,7 +646,7 @@ fn one_factor_serves_two_faces_that_meet_at_an_edge() {
         (1, Load::Force { face: name_where(&p.mesh[1], |x| x.y == 20.0), total: Vec3::new(120.0, -300.0, 0.0) }),
         (1, Load::Gravity { g: Vec3::X * -9810.0 * 1e4 }),
     ];
-    s.contacts = vec![Contact { bodies: [0, 1], slides: true, mu: None, over: 0.0, crown: None }];
+    s.contacts = vec![Contact { bodies: [0, 1], slides: true, mu: None, over: 0.0, crown: None, conductance: None }];
     let r = from_one_factor("a block in a corner", &s);
     let on = |wall: bool, closed: bool| r.contacts[0].corners.iter().filter(|c| c.closed == closed && if wall { c.at.x == 10.0 && c.at.y > 10.0 } else { c.at.y == 10.0 && c.at.x > 10.0 }).count();
     println!("  wall {} open {} pressed, floor {} open {} pressed", on(true, false), on(true, true), on(false, false), on(false, true));

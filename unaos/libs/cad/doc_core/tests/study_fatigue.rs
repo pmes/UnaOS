@@ -139,3 +139,33 @@ fn a_study_where_every_load_stands_is_refused_at_the_solve() {
     println!("{e}");
     assert!(e.to_string().contains("every one of them stands (swing=no): let one swing"));
 }
+
+/// MOVED-STANDS (SR1799): `swing=no` on a support that moves.
+#[test]
+fn a_moved_support_that_stands_reads_writes_and_is_refused_where_nothing_swings() {
+    let text = |cycle: &str, support: &str| {
+        format!(
+            "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch p o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint a sketch=p x=0 y=0\npoint b sketch=p x=10 y=0\npoint c sketch=p x=10 y=10\npoint d sketch=p x=0 y=10\n\
+             line p1 sketch=p a=a b=b\nline p2 sketch=p a=b b=c\nline p3 sketch=p a=c b=d\nline p4 sketch=p a=d b=a\nextrude bar sketch=p outer=p1 dir=[0 0 1] length=40\nmaterial m of=bar lib=steel-s235\n\
+             study t1 of=bar h=10{cycle}\nsupport foot study=t1 kind=fixed face=[extrude cap_start 0 0]\nsupport head study=t1 kind={support}\nload side study=t1 face=[swept extrude p2] pressure=5\n"
+        )
+    };
+    let moved = "moved face=[extrude cap_end 0 0] by=[0 0 0.02]";
+    let plain = text(" cycle=reversed", moved);
+    let stands = text(" cycle=reversed", &format!("{moved} swing=no"));
+    let study = |t: &str| {
+        let d = read(t).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(write(&d), t);
+        replay(&d, d.tol).studies[0].clone()
+    };
+    let (s, w) = (study(&plain), study(&stands));
+    assert!(s.support_stands == [false, false] && !s.some_stand() && w.support_stands == [false, true] && w.some_stand());
+    let refused = |t: &str| {
+        let e = read(t).unwrap_err();
+        println!("{e}");
+        e.what
+    };
+    assert!(matches!(refused(&text("", &format!("{moved} swing=no"))), What::SwingOnStillSupport { .. }));
+    assert!(matches!(refused(&text(" cycle=reversed", "roller face=[extrude cap_end 0 0] swing=no")), What::SwingOnFixed { .. }));
+    assert!(matches!(refused(&text(" cycle=reversed", &format!("{moved} swing=yes"))), What::BadValue { .. }));
+}

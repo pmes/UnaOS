@@ -161,6 +161,11 @@ fn wall(s: &StudyOut, one: &dyn Fn(usize) -> StudyOut, id: volmesh_core::Id, cor
 
 /// fea_core's refusal in the document's words; a glued face says the body on its other side by its id.
 fn solve_fault(s: &StudyOut, error: FeaError) -> StudyFault {
+    // HEAT-JOINT (SR1798): the body by its id, at the study.
+    if let FeaError::HeatLooseBody { body } = &error {
+        let said = alloc::format!("HeatLooseBody: {}", fea_core::heat::loose_words(&s.bodies().get(*body).cloned().unwrap_or_default()));
+        return StudyFault::Fea { id: s.id.clone(), line: s.line, error, said };
+    }
     // FEA-CONTACT (SR1636): each body by its id, at the contact the refusal is about (the study where it names none).
     let names = s.bodies();
     if let Some(said) = error.contact_words(&|b| names.get(b).cloned().unwrap_or_default()) {
@@ -319,7 +324,7 @@ pub(super) fn solve(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut dyn FnMu
 
 /// SR1761: each body's answer where some loads stand: `w` the bodies' answer to the swinging ones alone.
 fn swings(s: &StudyOut, m: &BondedMesh, r: &BondedResult, w: &BondedResult, tol: Tol) -> Result<Vec<SwingAnswer>, FeaError> {
-    let st = fea_core::swinging_bodies(&study(s, m, 0, tol), &s.stands)?;
+    let st = fea_core::swinging_bodies(&study(s, m, 0, tol), &s.stands, &s.support_stands)?;
     Ok((0..m.bodies.len())
         .map(|b| SwingAnswer::new(st.bodies[b].material, &st.body(b), (&r.bodies[b].result, r.bodies[b].settled.as_ref()), (&w.bodies[b].result, w.bodies[b].settled.as_ref())))
         .collect())

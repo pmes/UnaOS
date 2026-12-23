@@ -189,7 +189,7 @@ fn what_a_buckling_of_glued_bodies_refuses() {
     t.loads.push((0, Load::Temperature { delta: 5.0 }));
     assert!(matches!(no(&t, 1), FeaError::TemperatureInKind { .. }));
     let mut t = s.clone();
-    t.contacts = vec![Contact { bodies: [0, 1], slides: false, mu: None, over: 0.0, crown: None }];
+    t.contacts = vec![Contact { bodies: [0, 1], slides: false, mu: None, over: 0.0, crown: None, conductance: None }];
     assert!(matches!(no(&t, 1), FeaError::ContactInKind { kind: "a buckling study" }));
     let mut t = s.clone();
     t.loads.clear();

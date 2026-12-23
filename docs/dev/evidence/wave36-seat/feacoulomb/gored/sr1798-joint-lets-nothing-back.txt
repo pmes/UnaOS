@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/heat.rs
+- t.push((p[i].min(q[j]), p[i].max(q[j]), -fe[i][j]));
++ t.push((p[i].min(q[j]), p[i].max(q[j]), -0.5 * fe[i][j]));
+cargo test -p fea_core --test heat joint
+
+test heat_crosses_a_joint_by_its_conductance ... FAILED
+thread 'heat_crosses_a_joint_by_its_conductance' (24720) panicked at unaos/libs/cad/fea_core/tests/heat.rs:345:36:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.01s
+
+restored byte for byte

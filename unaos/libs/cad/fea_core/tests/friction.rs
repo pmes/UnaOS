@@ -19,7 +19,7 @@ use geom_core::Vec3;
 use material_core::{Field, Material};
 
 fn rubbing(mu: f64, over: f64) -> Vec<Contact> {
-    vec![Contact { bodies: [0, 1], slides: false, mu: Some(mu), over, crown: None }]
+    vec![Contact { bodies: [0, 1], slides: false, mu: Some(mu), over, crown: None, conductance: None }]
 }
 
 /// Coulomb's law on the answer itself, corner by corner.

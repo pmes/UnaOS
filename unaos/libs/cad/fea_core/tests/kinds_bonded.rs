@@ -170,7 +170,7 @@ fn what_a_frequency_of_glued_bodies_refuses() {
     t.loads = vec![(0, Load::Temperature { delta: 5.0 })];
     assert!(matches!(no(&t, 1), FeaError::TemperatureInKind { .. }));
     let mut t = s.clone();
-    t.contacts = vec![Contact { bodies: [0, 1], slides: true, mu: None, over: 0.0, crown: None }];
+    t.contacts = vec![Contact { bodies: [0, 1], slides: true, mu: None, over: 0.0, crown: None, conductance: None }];
     let e = no(&t, 1);
     println!("{e}");
     assert!(matches!(e, FeaError::ContactInKind { .. }) && format!("{e}").contains("changes with the load, so there is no one stiffness"));

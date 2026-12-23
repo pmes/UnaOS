@@ -540,7 +540,7 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 w.w("cycle", c.word()); // FEA-FATIGUE (SR1732)
             }
         }
-        Stmt::Support { id, study, kind, face } => {
+        Stmt::Support { id, study, kind, face, stands } => {
             use crate::SupportKind as K;
             w.head("support", id);
             w.w("study", study);
@@ -573,6 +573,9 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                         w.arr("by", by);
                     }
                 }
+            }
+            if *stands {
+                w.w("swing", "no"); // SR1799
             }
         }
         Stmt::Load { id, study, kind, face, stands } => {
@@ -613,7 +616,7 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             }
         }
         // FEA-CONTACT (SR1636)
-        Stmt::Contact { id, study, of, slides, mu, interference, clearance } => {
+        Stmt::Contact { id, study, of, slides, mu, interference, clearance, conductance } => {
             w.head("contact", id);
             w.w("study", study);
             w.w("of", &format!("[{}]", of.join(" ")));
@@ -628,6 +631,9 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             }
             if let Some(x) = clearance {
                 w.f("clearance", *x);
+            }
+            if let Some(x) = conductance {
+                w.f("conductance", *x);
             }
         }
         // FEA-MULTIMATERIAL (SR1587): the study's bodies in its `of=`, a support's or load's body last.
