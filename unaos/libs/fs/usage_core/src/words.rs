@@ -93,7 +93,23 @@ pub const STOPPED: &str = "There is too much here to count all of it.";
 pub const LIST_KEYS: &str = "g: as pictures \u{b7} u: by size";
 pub const GRID_KEYS: &str = "g: as a list \u{b7} u: by size";
 pub const BY_SIZE_SOON: &str = "Counting this folder. It is shown by size as soon as that is done.";
-pub const NOT_OPENED: &str = "This window shows files; it does not open them yet.";
+
+/// MATRIX-VIEW-OPEN (LEDGER SR1833): the line at the foot when a file is opened: who was asked, that nobody answered, what it
+/// said against it; and why nobody was asked.
+pub fn asked(o: crate::card::Opener, name: &str) -> String {
+    format!("Asked {} to open \u{201c}{name}\u{201d}.", o.words().0)
+}
+pub fn not_running(o: crate::card::Opener) -> String {
+    let (who, what) = o.words();
+    format!("{who} opens {what}, but it is not running here.")
+}
+pub fn would_not(o: crate::card::Opener, why: &str) -> String {
+    format!("{} could not open it: {why}", o.words().0)
+}
+pub const NO_OPENER: &str = "Nothing in UnaOS opens this kind of file from here yet.";
+pub const NEVER_OPENED: &str = "A device, a pipe or a socket is never opened.";
+pub const LINK_NOWHERE: &str = "This link points to something that is not there.";
+pub const LINK_OUTSIDE: &str = "This link points to something outside the folder this window was opened on.";
 
 /// USAGE-HOVER (SR1594): the words when an item the view shows is no longer where the view saw it.
 pub fn gone(name: &str) -> String {

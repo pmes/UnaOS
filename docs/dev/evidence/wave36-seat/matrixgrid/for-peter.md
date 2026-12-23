@@ -24,6 +24,14 @@ something every OS struggles with. This is the grid, in the window that opened f
   of a second of work. On UnaOS it will not have to look at all, because our file system can say so by itself. What that needs is
   written down for the bench.
 
+## Opening things
+
+- **Enter or a double click on a folder goes in. On a file it asks the program for that kind:** Facet for pictures, Stria for films and
+  sounds, Tabula for texts.
+- **Today none of them answers**, because this window runs on its own and starts nothing. After two seconds it says so at the bottom, for
+  example "Facet opens pictures, but it is not running here." As soon as they share one line, the same key opens the file.
+- A link is followed only inside the folder you opened. The window still cannot delete, move or change a file.
+
 ## How fast
 
 A folder of 5,000 photos of 12 megapixels, on this machine while other programs kept it busy.
@@ -45,11 +53,17 @@ one a few frames of a very fast scroll take up to 25, which can show as a small 
 | [2-mixed.png](frames/2-mixed.png) | a folder with everything in it |
 | [3-photo-card.png](frames/3-photo-card.png) | the card over a photo |
 | [4-scrolling.png](frames/4-scrolling.png) | a moment after a long scroll: the places first, then the pictures from the middle outwards |
+| [5-open.png](frames/5-open.png) | Enter on a photo, two seconds later |
 
 The window is a real one on a screen that exists only inside this machine. The photos are made up.
 
+## Put right on the way
+
+- **The window could stay white until you moved the mouse.** Its first picture was sometimes sent before the window was ready for it.
+
 ## Not done
 
+- **No file opens yet**, for the reason above.
 - **A window behind others or minimised goes on looking.** It is not told that it cannot be seen.
 - **Nobody has used it on a desk yet**, and it is not on UnaOS itself yet.
 - **The first screen of large photos without a small picture inside is no quicker than before.** Two seconds is what making 48 of them costs.

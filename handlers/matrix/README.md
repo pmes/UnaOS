@@ -199,7 +199,7 @@ synchronously by `vein` (workspace cortex) and `lumen` (initial genesis tree).
 **Built since (SR1829):** `matrix-view <folder>` (`vessels/matrix-view`, `cargo run -p matrix-view --features gtk`) is a
 window on a folder: the list, `g` for the same folder as pictures (SR1831), `u` for it by size, a card for what the pointer rests on, `r` from a by-size
 item to its place in the list. It follows what other programs do to the folder (SR1832, `src/fresh.rs`), and changes nothing
-on the disk. What follows is the design for a pane inside the
+on the disk. Enter on a file asks its program on the bus (SR1833, `finder::open_with`); none is started. What follows is the design for a pane inside the
 other vessels.
 
 The browse view is a NEW on-glass surface (a file list/grid distinct from the

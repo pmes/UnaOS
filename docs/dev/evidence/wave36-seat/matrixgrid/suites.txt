@@ -13,3 +13,10 @@ thumb_core rc=0 passed=62 failed=0 ignored=4 reds:
 matrix rc=0 passed=107 failed=0 ignored=14 reds: 
 matrix-view rc=0 passed=1 failed=0 ignored=0 reds: 
 amber_bytes rc=0 passed=18 failed=0 ignored=0 reds: 
+
+SR1833 (usage_core, thumb_core and amber_bytes were run before two test lines in matrix and the vessel's loop changed; matrix and matrix-view after)
+usage_core rc=0 passed=94 failed=0 ignored=0 reds: 
+thumb_core rc=0 passed=62 failed=0 ignored=4 reds: 
+amber_bytes rc=0 passed=18 failed=0 ignored=0 reds: 
+matrix rc=0 passed=110 failed=0 ignored=14 reds: 
+matrix-view rc=0 passed=3 failed=0 ignored=0 reds: 

@@ -12,7 +12,7 @@ use usage_core::card::{Ask, Preview, Previews};
 use usage_core::face::{Effect, Input, Key, Mods};
 use usage_core::held::{Costs, Facts, Held, MemHeld};
 use usage_core::model::{Budget, Config, Count, Usage, build};
-use usage_core::window::{BAR_H, Files, Found, LINGER_MS, NotFound, TWICE_MS, Window, mark};
+use usage_core::window::{BAR_H, Files, Found, LINGER_MS, NotFound, Opened, TWICE_MS, Window, mark};
 use usage_core::words;
 
 const NOW: u64 = 1_790_000_000;
@@ -30,6 +30,8 @@ struct Disk {
     gone: Vec<String>,
     refused: Vec<Effect>,
     news: Option<usage_core::fresh::Changed>,
+    opened: Vec<String>,
+    heard: Option<Option<String>>,
 }
 
 impl Disk {
@@ -42,7 +44,7 @@ impl Disk {
         m.counted("/Letters/one.txt", 8, 3_000, NOW);
         m.counted("/plan.pdf", 700, 350_000, NOW - 86_400 * 3);
         let count = Count::new(m.costs, CFG);
-        Disk { vol: m.into(), folder: "/".into(), model: None, count, slow: false, walks: 0, gone: vec![], refused: vec![], news: None }
+        Disk { vol: m.into(), folder: "/".into(), model: None, count, slow: false, walks: 0, gone: vec![], refused: vec![], news: None, opened: vec![], heard: None }
     }
     fn shown(&mut self, folder: &str) {
         if self.folder != folder {
@@ -87,6 +89,13 @@ impl Files for Disk {
     }
     fn facts(&self, path: &str) -> Option<Facts> {
         self.vol.borrow_mut().facts(path)
+    }
+    fn open(&mut self, path: &str) -> Opened {
+        self.opened.push(path.into());
+        if path.ends_with("way") { Opened::Folder("/Trip/day1".into()) } else { Opened::Says(format!("asked for {path}")) }
+    }
+    fn heard(&mut self) -> Option<Option<String>> {
+        self.heard.take()
     }
     fn refused(&mut self, what: &Effect) -> String {
         self.refused.push(what.clone());
@@ -242,11 +251,11 @@ fn window_there_and_back_by_the_pointer() {
     // The top bar: out of here.
     r.press((300, 5));
     assert_eq!((r.w.folder(), r.chosen()), ("/", Some("Trip")));
-    // A file is not opened here, and says so; the words go with the next thing done.
+    // A file is opened by whoever the disk asks, and it says so; the words go with the next thing done.
     let plan = r.row("plan.pdf");
     r.press(plan);
     r.press(plan);
-    assert_eq!((r.w.folder(), r.w.note()), ("/", Some(words::NOT_OPENED)));
+    assert_eq!((r.w.folder(), r.w.note(), r.d.opened.as_slice()), ("/", Some("asked for /plan.pdf"), &["/plan.pdf".to_string()][..]));
     r.key(Key::Up);
     assert_eq!(r.w.note(), None);
 }
@@ -476,4 +485,67 @@ fn window_takes_over_what_changed() {
     assert!(r.w.by_size().is_some(), "the view on the screen is not taken away");
     r.key(Key::Char('u'));
     assert_eq!((r.w.list().rows().len(), r.chosen()), (5, Some("Trip")));
+}
+
+/// MATRIX-VIEW-OPEN (LEDGER SR1833): Enter and a double click open, in the list and among the pictures; what is heard later
+/// changes the line at the foot; a link to a folder goes there; what is no file is never asked about.
+#[test]
+fn window_opens_by_asking() {
+    let mut r = Rig::new();
+    let mut rows = r.w.list().rows().to_vec();
+    for (name, kind) in [("a way", Kind::Symlink), ("pipe", Kind::Other)] {
+        rows.push(Row { path: format!("/{name}"), name: name.into(), kind, depth: 0 });
+    }
+    r.d.news = Some(usage_core::fresh::Changed { rows: Some(rows), ..Default::default() });
+    r.after(16);
+    for grid in [false, true] {
+        if grid {
+            r.key(Key::Char('g'));
+        }
+        let i = 2; // plan.pdf
+        while r.w.list().selected() != Some(i) {
+            r.key(if grid { Key::Right } else { Key::Down });
+        }
+        r.key(Key::Enter);
+        assert_eq!(r.w.note(), Some("asked for /plan.pdf"));
+        r.d.heard = Some(Some("it could not".into()));
+        assert!(r.w.frame(&mut r.d, &mut Pictures(0)));
+        assert_eq!(r.w.note(), Some("it could not"));
+        r.d.heard = Some(None);
+        r.after(16);
+        assert_eq!(r.w.note(), None);
+        r.key(Key::Up);
+        r.key(Key::Up);
+        r.key(Key::Left);
+    }
+    assert_eq!(r.d.opened, ["/plan.pdf", "/plan.pdf"]);
+    r.key(Key::Char('g'));
+    let pipe = r.row("pipe");
+    r.press(pipe);
+    r.press(pipe);
+    assert_eq!((r.w.note(), r.d.opened.len()), (Some(words::NEVER_OPENED), 2));
+    r.after(TWICE_MS + 1);
+    let way = r.row("a way");
+    r.press(way);
+    r.press(way);
+    assert_eq!((r.w.folder(), r.d.opened.len()), ("/Trip/day1", 3));
+}
+
+#[test]
+fn window_each_kind_has_one_opener_and_its_words() {
+    use usage_core::card::{Opener, PreviewKind, kind_of, opener_of};
+    for (name, kind, who) in [
+        ("a.jpg", Some(PreviewKind::Picture), Some(Opener::Facet)),
+        ("a.mp4", Some(PreviewKind::Film), Some(Opener::Stria)),
+        ("a.mp3", Some(PreviewKind::Sound), Some(Opener::Stria)),
+        ("a.txt", Some(PreviewKind::Text), Some(Opener::Tabula)),
+        ("a.pdf", Some(PreviewKind::Page), None),
+        ("a.xyzzy", None, None),
+    ] {
+        assert_eq!((kind_of(name), opener_of(name)), (kind, who), "{name}");
+    }
+    let says = |o| (words::asked(o, "x"), words::not_running(o), words::would_not(o, "no"));
+    assert_eq!(says(Opener::Stria), ("Asked Stria to open \u{201c}x\u{201d}.".into(), "Stria opens films and sounds, but it is not running here.".into(), "Stria could not open it: no".into()));
+    assert_eq!(says(Opener::Facet).1, "Facet opens pictures, but it is not running here.");
+    assert_eq!(says(Opener::Tabula).1, "Tabula opens texts, but it is not running here.");
 }

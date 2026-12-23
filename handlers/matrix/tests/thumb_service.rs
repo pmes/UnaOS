@@ -110,7 +110,8 @@ fn finderthumbs_two_clients_never_cancel_each_other() {
         Preview::Still { .. } => {}
         p => panic!("the map's picture: {p:?}"),
     }
-    assert_eq!(svc.stats().dropped, 0, "nothing the map wanted was stopped by the browser's pass");
+    // The browser's own may have been begun before it scrolled away.
+    assert_eq!(svc.stats().dropped, browser.stats().dropped, "nothing the map wanted was stopped by the browser's pass");
     assert_eq!(map.stats().dropped, 0);
     // A queued ask likewise: the map's waits while the browser's passes come and go.
     svc.pause(true);

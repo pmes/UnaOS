@@ -33,4 +33,6 @@ What is left over 16 ms of processor: 6 of 299 frames of a fling at 1920 x 1000 
 before; shaping each costs 0.1 to 0.2 ms (text_host), the picture itself 2 ms. At 900 x 600 no frame does.
 
 BROWSER-FRESH (SR1832), tests/fresh.rs. The first two test build, the last release; 5,000 photos in the folder, 48 on the screen.
+MEASURE one of 5,000 saved over in place: 1 picture made, 49 things looked at until it was seen
+MEASURE one of 5,000 put in the place of another: 1 made, 5098 looked at
 MEASURE left alone for 60 s with 48 pictures of 5,000 on the screen: 49.0 lstat every 2 s, 0.21 ms of processor every 2 s, 0.0106 % of one core

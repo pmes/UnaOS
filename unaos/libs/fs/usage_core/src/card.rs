@@ -72,6 +72,38 @@ impl PreviewKind {
     }
 }
 
+/// MATRIX-VIEW-OPEN (LEDGER SR1833): the program of UnaOS a file opens in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opener {
+    Facet,
+    Stria,
+    Tabula,
+}
+
+impl Opener {
+    /// Its name, and what it opens, as a person reads them.
+    pub fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Opener::Facet => ("Facet", "pictures"),
+            Opener::Stria => ("Stria", "films and sounds"),
+            Opener::Tabula => ("Tabula", "texts"),
+        }
+    }
+}
+
+/// A name's type, by type_core's one table.
+pub use type_core::by_extension as mime_of;
+
+/// THE ONE ANSWER to who opens a file, by the kind its card names ([`kind_of`]); None: nobody yet.
+pub fn opener_of(name: &str) -> Option<Opener> {
+    match kind_of(name)? {
+        PreviewKind::Picture => Some(Opener::Facet),
+        PreviewKind::Film | PreviewKind::Sound => Some(Opener::Stria),
+        PreviewKind::Text => Some(Opener::Tabula),
+        PreviewKind::Page => None,
+    }
+}
+
 /// The ask the face answers.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Ask {

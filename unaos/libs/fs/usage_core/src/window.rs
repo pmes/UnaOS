@@ -10,7 +10,7 @@
 //! | in the list | |
 //! |---|---|
 //! | click, Up, Down | select |
-//! | double click, Enter | go into a folder |
+//! | double click, Enter | go into a folder; a file is opened by the program for its kind ([`Files::open`]), none by the window |
 //! | Backspace, a click on the top bar | the folder around this one, this one selected |
 //! | `u` | by size; the by-size view it came from, while it still shows what that opened |
 //! | `g`, a click on the mark at the top bar's end | the same folder as a grid of pictures, and back ([`crate::grid`]) |
@@ -61,6 +61,15 @@ pub struct NotFound {
     pub gone: bool,
 }
 
+/// What came of opening something that is no folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opened {
+    /// A link to this folder: go there.
+    Folder(String),
+    /// The line for the foot.
+    Says(String),
+}
+
 /// The disk, as the window asks for it. Nothing is written through it. What changes under the window it says by
 /// [`Changes::since`], asked once a frame.
 pub trait Files: Changes {
@@ -74,6 +83,11 @@ pub trait Files: Changes {
     fn known(&self) -> Known<'_>;
     /// One look at one entry, never following a link.
     fn facts(&self, path: &str) -> Option<Facts>;
+    /// Open `path`, a file or a link: whoever opens its kind ([`crate::card::opener_of`]) is asked, nothing is started.
+    fn open(&mut self, path: &str) -> Opened;
+    /// What was heard since about the last file opened: the line for the foot, or Some(None) where all is well and the line may
+    /// go. Asked once a frame.
+    fn heard(&mut self) -> Option<Option<String>>;
     /// The by-size view asked for `what`, which this window does not do: the words for it.
     fn refused(&mut self, what: &Effect) -> String;
 }
@@ -360,14 +374,24 @@ impl Window {
         self.wanted = false;
     }
 
-    /// Row `row`, if it is a folder, is the folder shown.
+    /// Row `row`, if it is a folder or a link to one, is the folder shown; else it is opened.
     fn enter(&mut self, row: usize, files: &mut dyn Files) {
         let r = &self.list.rows()[row];
-        if r.kind != matrix_core::Kind::Dir {
-            self.note = Some(String::from(words::NOT_OPENED));
-            return;
+        let mut folder = r.path.clone();
+        match r.kind {
+            matrix_core::Kind::Dir => {}
+            matrix_core::Kind::Other => {
+                self.note = Some(String::from(words::NEVER_OPENED));
+                return;
+            }
+            _ => match files.open(&folder) {
+                Opened::Folder(to) => folder = to,
+                Opened::Says(line) => {
+                    self.note = Some(line);
+                    return;
+                }
+            },
         }
-        let folder = r.path.clone();
         match files.list(&folder) {
             Ok(rows) => {
                 self.list = Pane::new(rows, self.list.mode(), list_view(self.w, self.h, 0), around(self.w, self.h));
@@ -401,6 +425,10 @@ impl Window {
                 }
             }
             self.list.changed(&c.files);
+        }
+        if let Some(line) = files.heard() {
+            changed |= self.note != line;
+            self.note = line;
         }
         files.walk(self.wanted || (!self.by_size && self.list.resting()));
         if self.wanted {
