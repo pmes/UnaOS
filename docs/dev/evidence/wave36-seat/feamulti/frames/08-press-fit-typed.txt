@@ -27,6 +27,6 @@ keys: x, the pointer on the sleeve, j, 0.02 (parts/press-fit.vug without its con
 [panel] INTERFERENCE ON THE DIAMETER (MM; A
 [panel] MINUS IS A CLEARANCE, NOTHING TYPED IS
 [panel] NEITHER): 0.02_ ; ENTER SETS IT, J:
-[panel] SLIDE, ESC CANCELS
+[panel] SLIDE, M: FRICTION, ESC CANCELS
 [panel] [SWEPT EXTRUDE SLEEVEB]: CYLINDER,
 [panel] 753.9 MM²
