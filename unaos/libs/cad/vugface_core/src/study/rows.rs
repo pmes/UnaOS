@@ -80,6 +80,7 @@ pub fn rows<X: Face>(view: &View<X>) -> Vec<Row> {
     // FEA-KINDS (SR1495): the kind said after the body only when the study names one (a stress study's row as before).
     let kind = match studies(doc).get(view.study.at.min(n.saturating_sub(1))).map(|x| x.0).and_then(|i| doc.stmts.get(i)).map(|s| s.plain()) {
         Some(Stmt::Study { kind: Some(k), modes, .. }) => format!(" {};", doc_core::StudyKind::fea(Some(*k), *modes).words()),
+        Some(Stmt::Study { cycle: Some(c), .. }) => format!(" {};", fatigue::swing_words(*c)), // FEA-FATIGUE (SR1733)
         _ => String::new(),
     };
     out.push(row(RowKind::Study, format!("study {id} of {}:{kind} element size h {} mm, {curves}{others}{}{}", bonded::names(doc, &id, &of), plain(h), bonded::contacts(doc, &id, &failed), study_fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), study_fail.is_some()));
@@ -120,7 +121,7 @@ pub fn material_line(lib: &str) -> String {
                 if u.is_empty() || u == "1" { plain(v.published()) } else { format!("{} {u}", plain(v.published())) }
             };
             let f = |s: &Option<material_core::Sourced>, name: &str| s.as_ref().map(|v| format!(", {name} {}", fig(v))).unwrap_or_default();
-            let recalled = [&i.young, &i.yield_strength, &i.ultimate].iter().any(|s| s.as_ref().is_some_and(|v| v.is_recalled()));
+            let recalled = [&i.young, &i.poisson, &i.yield_strength, &i.ultimate].iter().any(|s| s.as_ref().is_some_and(|v| v.is_recalled()));
             format!("{lib} (E {}{}{}{}{})", i.young.as_ref().map(fig).unwrap_or("none".into()), f(&i.poisson, "Poisson"), f(&i.yield_strength, "yield"), f(&i.ultimate, "ultimate"), if recalled { ", recalled" } else { "" })
         }
         _ => format!("{lib}"),
@@ -392,9 +393,9 @@ pub(super) fn finish_study<X: Face>(view: &mut View<X>, d: Draft) -> bool {
     let mut stmts = doc.stmts.clone();
     match d.replaces {
         Some(i) => {
-            if let Some(Stmt::Study { id, of, elements, budget, .. }) = doc.stmts.get(i).map(|s| s.plain().clone()) {
+            if let Some(Stmt::Study { id, of, elements, budget, cycle, .. }) = doc.stmts.get(i).map(|s| s.plain().clone()) {
                 // FEA-MULTIMATERIAL (SR1587): the study's other bodies stay.
-                stmts[i] = Stmt::Study { id, of, h, elements, budget, quarter, kind, modes }.with_more(doc.stmts[i].more().to_vec());
+                stmts[i] = Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle }.with_more(doc.stmts[i].more().to_vec());
             }
         }
         None => return false,
@@ -439,7 +440,7 @@ pub(super) fn make_study<X: Face>(view: &mut View<X>, lib: Option<&str>) -> bool
         }
         None => (5.0, false),
     };
-    stmts.push(Stmt::Study { id: fresh_id(&doc, "t"), of: body, h, elements: None, budget: None, quarter: curved.then_some(4), kind: None, modes: None });
+    stmts.push(Stmt::Study { id: fresh_id(&doc, "t"), of: body, h, elements: None, budget: None, quarter: curved.then_some(4), kind: None, modes: None, cycle: None });
     let r = commit(view, stmts);
     view.study.at = studies(&view.design.journal.doc).len().saturating_sub(1);
     view.study.row = 0;

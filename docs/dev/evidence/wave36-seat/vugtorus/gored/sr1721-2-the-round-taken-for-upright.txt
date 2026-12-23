@@ -1,0 +1,12 @@
+unaos/libs/cad/brep_core/src/mass.rs
+- (e * cv + fr.z * sv) * sgn
++ e * sgn
+
+red: a_flat_across_a_rounded_rim, a_sloped_flat, all_three_operations, a_flat_as_deep_as_a_groove, holes_through_a_foot_round, grooves_across_a_rounded_rim, a_cut_face_is_cut_again, keyways
+panicked at unaos/libs/cad/brep_core/tests/torus_cut.rs:112:5:
+round 2, flat 9 from the axis, seam 0.3: 8864.63571530808 9202.387682973347
+panicked at unaos/libs/cad/brep_core/tests/torus_cut.rs:112:5:
+20 degrees through (31.5): 8899.288038126944 9274.365497607825
+panicked at unaos/libs/cad/brep_core/tests/torus_cut.rs:112:5:
+left and taken: 8893.369524663334 9311.555491169069
+reverted

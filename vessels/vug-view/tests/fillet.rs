@@ -3,7 +3,7 @@
 //
 //! VUGFACEFILLET (LEDGER SR511): the edge tool's host witness — on a 10 mm box body, the cursor beside the top-front
 //! edge and `f` picks that edge (its persistent Name), `2` Enter fillets it to the SR502 volume with 7 faces and a
-//! re-tessellated body; `12` Enter shows `RadiusTooLarge max 10` and leaves the body unchanged; Shift+f `2,3` Enter
+//! re-tessellated body; `12` Enter shows the sentence with the 10 mm there is and leaves the body unchanged; Shift+f `2,3` Enter
 //! chamfers it to 970. VUGFACETREEFILLET (LEDGER SR518): on a 10 mm box drawn and pulled through the face (so the
 //! document holds `x0`), `f 2 Enter` records ONE `fillet f0 on=x0` whose replay volume is the body's; `u` restores 1000
 //! and drops the row (`U` brings it back as one solid); deleting the fillet row in the panel restores the body.
@@ -103,7 +103,7 @@ fn a_radius_too_large_is_named_at_the_edge_and_the_body_is_unchanged() {
     assert!(typed(&mut vw, "12"));
     assert!(key(&mut vw, "Return"));
     let tool = vw.view.fillet.as_ref().expect("a refusal leaves the tool open");
-    assert_eq!(tool.note.as_ref().expect("a note").text, "RadiusTooLarge max 10");
+    assert_eq!(tool.note.as_ref().expect("a note").text, "RadiusTooLarge: the rounding or chamfer runs into another edge there; keep it under 10 mm");
     let b = body(&vw);
     assert_eq!(b.breps[0].faces.len(), 6);
     assert!((b.volume().unwrap() - 1000.0).abs() < 1e-9, "the body is unchanged");

@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/motion.rs
+- back: !c.back
++ back: c.back
+
+red: it_moves_with_its_part
+panicked at unaos/libs/cad/brep_core/tests/torcut.rs:305:17:
+Vec3 { x: -16.501805786351614, y: -5.841912403710287, z: 4.5737516840337396 } Vec3 { x: 16.501805786351618, y: 5.841912403710289, z: -4.573751684033742 }
+reverted

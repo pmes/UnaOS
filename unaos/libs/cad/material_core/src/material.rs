@@ -20,6 +20,17 @@ pub struct Isotropic {
     pub yield_strength: Option<Sourced>,
     pub ultimate: Option<Sourced>,
     pub expansion: Option<Sourced>,
+    pub endurance: Option<Endurance>,
+}
+
+/// FEA-FATIGUE (SR1730): what a material bears swung equally both ways, on a smooth polished specimen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Endurance {
+    pub strength: Sourced,
+    /// The cycles the figure is for.
+    pub cycles: f64,
+    /// The curve is flat past them (steels); false: it goes on falling, there is no endurance limit (aluminium).
+    pub limit: bool,
 }
 
 /// How the coupons behind a transversely isotropic entry were printed (descriptive data, carried with the entry).
@@ -86,6 +97,7 @@ impl Material {
             (Model::Isotropic(m), Field::Yield) => &m.yield_strength,
             (Model::Isotropic(m), Field::Ultimate) => &m.ultimate,
             (Model::Isotropic(m), Field::Expansion) => &m.expansion,
+            (Model::Isotropic(m), Field::Endurance) => return Ok(m.endurance.as_ref().map(|e| &e.strength)),
             (Model::Transverse(m), Field::Density) => &m.density,
             (Model::Transverse(m), Field::YoungXy) => &m.young_xy,
             (Model::Transverse(m), Field::YoungZ) => &m.young_z,
@@ -128,6 +140,7 @@ impl Material {
     /// 2. `NonPhysical`: density, moduli, strengths and expansions above zero.
     /// 3. `PoissonBounds`: isotropic -1 < nu < 0.5 (Timoshenko & Goodier, Theory of Elasticity §6: K > 0, G > 0).
     /// 4. `UltimateBelowYield`: S_u >= S_y when both are present.
+    ///    FEA-FATIGUE (SR1730): an endurance under the ultimate, for more than 1,000 cycles (`NonPhysical` with the figure).
     /// 5. When every elastic constant is present: `NotPositiveDefinite` (the compliance's smallest eigenvalue by
     ///    `geom_core::linalg::jacobi_sym` above zero) and `NotReciprocal` (compliance and stiffness symmetric, bitwise).
     pub fn check(&self) -> Result<(), MaterialError> {
@@ -152,6 +165,15 @@ impl Material {
                 if u.value() < y.value() {
                     return Err(MaterialError::UltimateBelowYield { id, yield_mpa: y.value(), ultimate_mpa: u.value() });
                 }
+            }
+        }
+        if let Model::Isotropic(Isotropic { endurance: Some(e), ultimate, .. }) = &self.model {
+            let wrong = |value| Err(MaterialError::NonPhysical { id: self.id_string(), field: Field::Endurance, value });
+            if !(e.cycles.is_finite() && e.cycles > 1e3) {
+                return wrong(e.cycles);
+            }
+            if ultimate.as_ref().is_some_and(|u| !(e.strength.value() < u.value())) {
+                return wrong(e.strength.value());
             }
         }
         if self.elastic_complete() {

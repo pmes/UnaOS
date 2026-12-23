@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/material_core/src/library.rs
+- poisson: r(0.3, Unit::One, Typ, "AISC 360-16 (Poisson's ratio 0.3)"),
++ poisson: None,
+cargo test -p fea_core --test metals
+
+test a_bar_of_every_metal_carries_f_over_a ... FAILED
+thread 'a_bar_of_every_metal_carries_f_over_a' (26232) panicked at unaos/libs/cad/fea_core/tests/metals.rs:25:44:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+restored byte for byte

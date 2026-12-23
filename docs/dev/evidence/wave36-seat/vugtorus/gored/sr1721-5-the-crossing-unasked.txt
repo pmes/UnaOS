@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- for (t, said) in k.crossings() {
++ for (t, said) in k.crossings().into_iter().take(0) {
+
+red: a_flat_as_deep_as_a_groove
+panicked at unaos/libs/cad/brep_core/tests/torus_cut.rs:361:9:
+assertion `left == right` failed: 8
+reverted

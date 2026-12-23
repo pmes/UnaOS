@@ -385,13 +385,13 @@ fn shift_f_two_comma_three_chamfers_to_970() {
 }
 
 /// Host `a_radius_too_large_is_named_at_the_edge_and_the_body_is_unchanged`: r = 12 refuses by name at the edge,
-/// `RadiusTooLarge max 10`, the body unchanged (1000).
+/// in the sentence a document says it in (SR1694), the body unchanged (1000).
 #[test]
 fn a_radius_too_large_is_refused_by_name() {
     let mut f = boxed();
     picked(&mut f, "f", Mode::Fillet);
     assert!(f.typed("12"));
     assert!(f.key("Return"));
-    assert_eq!(f.v.fillet.as_ref().expect("the tool stays open").note.as_ref().expect("a note").text, "RadiusTooLarge max 10");
+    assert_eq!(f.v.fillet.as_ref().expect("the tool stays open").note.as_ref().expect("a note").text, "RadiusTooLarge: the rounding or chamfer runs into another edge there; keep it under 10 mm");
     assert!((f.volume() - 1000.0).abs() < 1e-9);
 }

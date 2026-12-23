@@ -1,0 +1,21 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point p1 sketch=s1 x=0 y=0
+circle c1 sketch=s1 centre=p1 r=16
+extrude collar sketch=s1 outer=c1 dir=[0 0 1] length=12
+sketch s2 o=[0 0 12] z=[0 0 1] x=[1 0 0]
+point p2 sketch=s2 x=0 y=0
+circle c2 sketch=s2 centre=p2 r=10
+extrude shaft sketch=s2 outer=c2 dir=[0 0 1] length=40 as=join into=collar
+fillet root on=shaft edges=[[edge [operand 0 [extrude cap_end 0 0]] [operand 1 [swept extrude c2]]]] r=4
+fillet nose on=root edges=[[edge [operand 1 [extrude cap_end 0 0]] [operand 1 [swept extrude c2]]]] r=2
+sketch k o=[0 0 13.5] z=[0 0 1] x=[1 0 0]
+point kp0 sketch=k x=6 y=-3
+point kp1 sketch=k x=30 y=-3
+point kp2 sketch=k x=30 y=3
+point kp3 sketch=k x=6 y=3
+line kl0 sketch=k a=kp0 b=kp1
+line kl1 sketch=k a=kp1 b=kp2
+line kl2 sketch=k a=kp2 b=kp3
+line kl3 sketch=k a=kp3 b=kp0
+extrude key sketch=k outer=kl0 dir=[0 0 1] length=60 as=cut into=collar

@@ -30,7 +30,7 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
     for (i, s) in doc.stmts.iter().enumerate() {
         let line = doc.line(i);
         match s.plain() {
-            Stmt::Study { id, of, h, elements, budget, quarter, kind, modes } => {
+            Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle } => {
                 let Some(body) = r.bodies.iter().find(|b| b.id == *of).cloned() else {
                     fail(r, line, id, Fault::Upstream(of.clone()));
                     continue;
@@ -61,6 +61,7 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     budget: *budget,
                     quarter: *quarter,
                     kind: crate::StudyKind::fea(*kind, *modes),
+                    cycle: *cycle,
                     threads: r.threads.iter().filter(|t| t.on == *of || s.more().contains(&t.on)).map(|t| t.text.clone()).collect(),
                     supports: Vec::new(),
                     loads: Vec::new(),
@@ -340,7 +341,7 @@ impl core::fmt::Display for Failure {
             Fault::Hole(w) => write!(f, "Hole: {w}"), // VUG-HOLE-FEATURE (SR1560)
             // RIM-AFTER-CUT (SR1691): the room there is, a figure a person can type under.
             Fault::Brep(brep_core::Refusal::RadiusTooLarge { max, .. }) => {
-                write!(f, "RadiusTooLarge: the rounding or chamfer runs into another edge there; keep it under {} mm", crate::f64_text(libm::floor(max * 1e4 + 1e-5) / 1e4))
+                f.write_str(&too_large_words(*max))
             }
             Fault::Thread(w) => write!(f, "Thread: {w}"), // THREAD-CALLOUT (SR1671)
             Fault::Material(e) => write!(f, "Material: {e}"),
@@ -348,4 +349,9 @@ impl core::fmt::Display for Failure {
             other => write!(f, "{:?}", other),
         }
     }
+}
+
+/// The sentence for a rounding or chamfer too large by its room `max`, a document's and the screen's (SR1691, SR1694).
+pub fn too_large_words(max: f64) -> String {
+    alloc::format!("RadiusTooLarge: the rounding or chamfer runs into another edge there; keep it under {} mm", crate::f64_text(libm::floor(max * 1e4 + 1e-5) / 1e4))
 }

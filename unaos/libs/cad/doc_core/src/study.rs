@@ -568,16 +568,7 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
         MeshRefusal::UnsupportedCurve { edge } => alloc::format!(
             "study {} (line {}) did not mesh: UnsupportedCurve: {} is {}; the mesher takes lines, circles and the edge a cut leaves on a cylinder or a cone{}",
             s.id, s.line, word_of(s, *edge, "edge"),
-            // CONE-CYL (SR1665), the one curve a cut makes that the mesher does not take yet (SR1653, SR1632 built by SR1673).
-            // CHAIN-MITRE (SR1690; owed SR1693): the ellipse where two rounds meet, refused too until it is known to mesh.
-            if taper_cut(s, *edge) { "where a round hole and a cone cross" } else if between_rounds(&s.body, *edge) { "where two rounded edges meet" } else { "a free-form curve" },
-            if taper_cut(s, *edge) {
-                "; a round hole meets a cone there (a countersink into another hole, a hole across a taper): this part can be modelled and exported but not yet studied"
-            } else if between_rounds(&s.body, *edge) {
-                "; two rounded edges meet in a corner there: this part can be modelled and exported but not yet studied; to study it now, leave that rounding out"
-            } else {
-                ""
-            }
+            curve_words(s, *edge).0, curve_words(s, *edge).1
         ),
         MeshRefusal::SharpEdge { edge, degrees } => alloc::format!(
             "study {} (line {}) did not mesh: SharpEdge: the faces at {} meet at {degrees:.2} degrees; the general mesher takes edges of at least {} degrees{}",
@@ -633,9 +624,26 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
     StudyFault::Mesh { study: s.id.clone(), line: s.line, refusal, said }
 }
 
-/// CONE-CYL (LEDGER SR1665): whether an edge is where a round hole and a cone cross.
-fn taper_cut(s: &StudyOut, id: volmesh_core::Id) -> bool {
-    s.body.edges.iter().any(|e| e.id == id && matches!(e.curve, brep_core::Curve::ConeCyl(_)))
+/// The edges a cut makes that the mesher does not take yet: (what one is, what of the part and of its study).
+fn curve_words(s: &StudyOut, id: volmesh_core::Id) -> (&'static str, &'static str) {
+    match s.body.edges.iter().find(|e| e.id == id).map(|e| &e.curve) {
+        // CONE-CYL (SR1665): owed with CONIC-MESH (SR1653).
+        Some(brep_core::Curve::ConeCyl(_)) => (
+            "where a round hole and a cone cross",
+            "; a round hole meets a cone there (a countersink into another hole, a hole across a taper): this part can be modelled and exported but not yet studied",
+        ),
+        // CUT-TORUS (SR1721): owed RING-EDGE-MESH (SR1725).
+        Some(brep_core::Curve::Torus(_)) => (
+            "where a cut crosses a rounded edge",
+            "; a cut runs across a rounded edge there (a keyway into a shoulder's round, a hole through a foot's round): this part can be modelled and exported but not yet studied; to study it now, leave that rounding out",
+        ),
+        // CHAIN-MITRE (SR1690; owed SR1693): the ellipse where two rounds meet, refused too until it is known to mesh.
+        Some(brep_core::Curve::Ellipse { .. }) if between_rounds(&s.body, id) => (
+            "where two rounded edges meet",
+            "; two rounded edges meet in a corner there: this part can be modelled and exported but not yet studied; to study it now, leave that rounding out",
+        ),
+        _ => ("a free-form curve", ""),
+    }
 }
 
 /// VUGSTUDYLIFT (SR1387): the entity of the study's body carrying `id`, as `the face [word]` / `the edge [word]` /

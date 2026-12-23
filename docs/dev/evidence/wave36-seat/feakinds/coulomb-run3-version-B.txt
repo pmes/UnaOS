@@ -1,0 +1,91 @@
+=== hand pins
+-- mu 0.1
+  FRICTION mu 0.1: 12 passes, 3 with a new matrix, 9 load only; pressed 12, stuck 0, slid 12; friction carried 319.636 N
+  FRICTION mu 0.1: 11 passes, 2 with a new matrix, 9 load only; pressed 12, stuck 0, slid 12; friction carried 319.636 N
+over 0, push None: from closed, then from open
+  the two answers differ by 0.0e0 of the largest move
+  FRICTION mu 0.1: 7 passes, 2 with a new matrix, 5 load only; pressed 8, stuck 0, slid 8; friction carried 102.093 N
+  FRICTION mu 0.1: 7 passes, 2 with a new matrix, 5 load only; pressed 8, stuck 0, slid 8; friction carried 102.093 N
+over -0.01, push None: from closed, then from open
+  the two answers differ by 0.0e0 of the largest move
+  FRICTION mu 0.1: 13 passes, 3 with a new matrix, 10 load only; pressed 14, stuck 1, slid 13; friction carried 376.595 N
+  FRICTION mu 0.1: 13 passes, 3 with a new matrix, 10 load only; pressed 14, stuck 1, slid 13; friction carried 376.595 N
+over 0.002, push None: from closed, then from open
+  the two answers differ by 0.0e0 of the largest move
+  FRICTION mu 0.1: 11 passes, 4 with a new matrix, 7 load only; pressed 14, stuck 1, slid 13; friction carried 57.946 N
+  FRICTION mu 0.1: 11 passes, 4 with a new matrix, 7 load only; pressed 14, stuck 1, slid 13; friction carried 57.946 N
+over 0, push Some(500.0): from closed, then from open
+  the two answers differ by 0.0e0 of the largest move
+  FRICTION mu 0.1: 10 passes, 6 with a new matrix, 4 load only; pressed 8, stuck 1, slid 7; friction carried 45.193 N
+  FRICTION mu 0.1: 10 passes, 6 with a new matrix, 4 load only; pressed 8, stuck 1, slid 7; friction carried 45.193 N
+over -0.01, push Some(500.0): from closed, then from open
+  the two answers differ by 0.0e0 of the largest move
+-- mu 0.3
+called `Result::unwrap()` on an `Err` value: ContactNotSettled { passes: 40, flips: 0 }
+error: test failed, to rerun pass `-p fea_core --test contact`
+   pass 53: corners 0, stick/slip 0, load moved 8.7e-3; pressed 13, stuck 3; 0 it
+   pass 54: corners 0, stick/slip 0, load moved 8.5e-3; pressed 13, stuck 3; 0 it
+   pass 55: corners 0, stick/slip 0, load moved 8.2e-3; pressed 13, stuck 3; 0 it
+   pass 56: corners 0, stick/slip 0, load moved 7.9e-3; pressed 13, stuck 3; 0 it
+   pass 57: corners 0, stick/slip 0, load moved 7.7e-3; pressed 13, stuck 3; 0 it
+   pass 58: corners 0, stick/slip 0, load moved 7.4e-3; pressed 13, stuck 3; 0 it
+   pass 59: corners 0, stick/slip 0, load moved 7.2e-3; pressed 13, stuck 3; 0 it
+   pass 60: corners 0, stick/slip 0, load moved 6.9e-3; pressed 13, stuck 3; 0 it
+=== PIN JOINT mu 0.05
+  FRICTION mu 0.05: 19 passes, 7 with a new matrix, 12 load only; pressed 34, stuck 0, slid 34; friction carried 104.844 N
+PIN 28188 DOF 19 passes 45.1 s; pressed 42.24 of 188.49, force 2096.89, highest Some((130.0915032035115, Vec3 { x: -4.981269098369657, y: 0.43238659741896174, z: 0.0 }))
+  lug peak 98.108
+  pin peak 46.133
+  top peak 21.631
+  foot peak 27.856
+   pass 7: corners 0, stick/slip 0, load moved 5.0e-2; pressed 34, stuck 0; 140 it
+   pass 8: corners 0, stick/slip 0, load moved 2.5e-3; pressed 34, stuck 0; 140 it
+   pass 9: corners 0, stick/slip 0, load moved 4.4e-4; pressed 34, stuck 0; 140 it
+   pass 10: corners 0, stick/slip 0, load moved 2.3e-4; pressed 34, stuck 0; 140 it
+   pass 11: corners 0, stick/slip 0, load moved 1.2e-4; pressed 34, stuck 0; 140 it
+   pass 12: corners 0, stick/slip 0, load moved 6.5e-5; pressed 34, stuck 0; 140 it
+   pass 13: corners 0, stick/slip 0, load moved 3.4e-5; pressed 34, stuck 0; 140 it
+   pass 14: corners 0, stick/slip 0, load moved 1.8e-5; pressed 34, stuck 0; 140 it
+   pass 15: corners 0, stick/slip 0, load moved 9.3e-6; pressed 34, stuck 0; 140 it
+   pass 16: corners 0, stick/slip 0, load moved 4.9e-6; pressed 34, stuck 0; 140 it
+   pass 17: corners 0, stick/slip 0, load moved 2.6e-6; pressed 34, stuck 0; 140 it
+   pass 18: corners 0, stick/slip 0, load moved 1.3e-6; pressed 34, stuck 0; 140 it
+=== PIN JOINT mu 0.1
+PIN refused: ContactNotSettled: after 40 solves 0 places on the contact faces still change between pressed and open; no answer is given (a finer mesh there, or a support that holds the loose body, can
+   pass 7: corners 0, stick/slip 0, load moved 1.0e-1; pressed 34, stuck 0; 140 it
+   pass 8: corners 0, stick/slip 0, load moved 1.0e-2; pressed 34, stuck 0; 139 it
+   pass 9: corners 0, stick/slip 0, load moved 6.9e-3; pressed 34, stuck 0; 139 it
+   pass 10: corners 0, stick/slip 0, load moved 1.3e-2; pressed 34, stuck 0; 139 it
+   pass 11: corners 0, stick/slip 0, load moved 2.3e-2; pressed 34, stuck 0; 139 it
+   pass 12: corners 0, stick/slip 0, load moved 3.8e-2; pressed 34, stuck 0; 139 it
+   pass 13: corners 0, stick/slip 0, load moved 5.7e-2; pressed 34, stuck 0; 139 it
+   pass 14: corners 0, stick/slip 0, load moved 6.9e-2; pressed 34, stuck 0; 139 it
+   pass 15: corners 0, stick/slip 0, load moved 7.4e-2; pressed 34, stuck 0; 139 it
+   pass 16: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+   pass 17: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+   pass 18: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+   pass 22: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+   pass 30: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+   pass 38: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+   pass 46: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+   pass 54: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+=== PIN JOINT mu 0.3
+  FRICTION mu 0.3: 25 passes, 8 with a new matrix, 17 load only; pressed 36, stuck 1, slid 35; friction carried 577.486 N
+PIN 28188 DOF 25 passes 68.7 s; pressed 44.69 of 188.49, force 1949.75, highest Some((107.82246223614827, Vec3 { x: -4.466029399434878, y: 2.2482396232126467, z: 0.0 }))
+  lug peak 100.620
+  pin peak 54.587
+  top peak 20.070
+  foot peak 23.577
+   pass 7: corners 0, stick/slip 0, load moved 3.0e-1; pressed 34, stuck 0; 140 it
+   pass 8: corners 2, stick/slip 1, load moved 2.2e-1; pressed 36, stuck 1; 139 it
+   pass 9: corners 0, stick/slip 0, load moved 6.7e-2; pressed 36, stuck 1; 138 it
+   pass 10: corners 0, stick/slip 0, load moved 3.3e-2; pressed 36, stuck 1; 138 it
+   pass 11: corners 0, stick/slip 0, load moved 1.7e-2; pressed 36, stuck 1; 138 it
+   pass 12: corners 0, stick/slip 0, load moved 8.3e-3; pressed 36, stuck 1; 138 it
+   pass 13: corners 0, stick/slip 0, load moved 4.1e-3; pressed 36, stuck 1; 138 it
+   pass 14: corners 0, stick/slip 0, load moved 2.0e-3; pressed 36, stuck 1; 138 it
+   pass 15: corners 0, stick/slip 0, load moved 1.0e-3; pressed 36, stuck 1; 138 it
+   pass 16: corners 0, stick/slip 0, load moved 4.9e-4; pressed 36, stuck 1; 138 it
+   pass 17: corners 0, stick/slip 0, load moved 2.4e-4; pressed 36, stuck 1; 138 it
+   pass 18: corners 0, stick/slip 0, load moved 1.2e-4; pressed 36, stuck 1; 138 it
+   pass 22: corners 0, stick/slip 0, load moved 7.0e-6; pressed 36, stuck 1; 138 it

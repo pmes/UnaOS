@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/tess.rs
+- (s @ Surface::Torus { .. }, Some(uv)) if crate
++ (s @ Surface::Torus { .. }, Some(uv)) if false && crate
+
+red: a_cut_that_ends_on_the_round_or_at_its_rim
+panicked at unaos/libs/cad/brep_core/tests/torus_cut.rs:103:60:
+at the rim at 0.3: Triangulation { face: Id(23) }
+reverted

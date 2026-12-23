@@ -1,0 +1,12 @@
+unaos/libs/cad/step_core/src/cross.rs
+- Some((off, c)) if off <= tol.lin => {
+- let along = (pts[1] - pts[0]).dot(c.eval(c.param(pts[0])).1) > 0.0;
+- Ok(Curve::Torus(
++ Some((off, c)) if off <= 1e9 => {
++ let along = (pts[1] - pts[0]).dot(c.eval(c.param(pts[0])).1) > 0.0;
++ Ok(Curve::Torus(
+
+red: a_file_that_lies_is_refused
+panicked at unaos/libs/cad/step_core/tests/torus_cut.rs:73:14:
+Ok([Brep { vertices: [Vertex { id: Id(1), name: Name { op: Import, role: Entity, a: 9, b: 0 }, p: Vec3 { x: 8.0, y: 5.999999999999998, z: 0.0 } }, Vertex { id: Id(2), name: Name { op: Import, role: Entity, a: 11, b: 0 }, p: Vec3 { x: 7.9
+reverted

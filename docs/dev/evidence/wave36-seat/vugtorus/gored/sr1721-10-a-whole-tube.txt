@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/bool/split.rs
+- if rd.slim(&uv) <= tol.lin {
++ if rd.m == 0.0 && rd.slim(&uv) <= tol.lin {
+
+red: what_is_refused_says_so
+panicked at unaos/libs/cad/brep_core/tests/torus_cut.rs:310:5:
+assertion `left == right` failed
+reverted

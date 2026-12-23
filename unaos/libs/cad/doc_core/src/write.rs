@@ -512,7 +512,7 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             w.w("of", of);
             w.w("lib", lib);
         }
-        Stmt::Study { id, of, h, elements, budget, quarter, kind, modes } => {
+        Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle } => {
             w.head("study", id);
             if w.more.is_empty() {
                 w.w("of", of);
@@ -535,6 +535,9 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             }
             if let Some(n) = modes {
                 w.u("modes", *n as u64);
+            }
+            if let Some(c) = cycle {
+                w.w("cycle", c.word()); // FEA-FATIGUE (SR1732)
             }
         }
         Stmt::Support { id, study, kind, face } => {

@@ -60,10 +60,10 @@ fn contact_lines(c: &doc_core::SolvedContact) -> Vec<String> {
         "contact {id} between {a} and {b}: {part}; pressure {} MPa on average, {} to {} MPa along the pressed part, highest at ({}, {}, {}) mm; {} N in all",
         num(r.mean()), num(lo), num(hi), num(at.x), num(at.y), num(at.z), num(r.force)
     ));
-    out.push(match r.slides {
-        true => format!("contact {id} slides without friction, and only by a little: its nodes stay with the ones they are drawn on"),
-        false => format!("contact {id} grips: nothing slides where it is pressed, so its pressure varies along the face; whether friction can hold a push or a twist that size is not judged"),
-    });
+    match r.slides {
+        true => out.push(format!("contact {id} slides without friction, and only by a little: its nodes stay with the ones they are drawn on")),
+        false => out.extend(grip_lines(c)), // FEA-GRIP (SR1735)
+    }
     if let Some(l) = &c.lame {
         let (shaft, sleeve) = (&c.of[l.shaft], &c.of[1 - l.shaft]);
         out.push(format!(
@@ -340,6 +340,7 @@ pub(super) fn checked(s: &mut Solved, ts: doc_core::CheckedBodies) {
 /// bond's edge; then what one solve says of all of them.
 pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
     let r = &s.solved.result;
+    let study = cache(view).and_then(|c| c.studies.iter().find(|x| x.id == s.id));
     let mut out = Vec::new();
     // Only a body whose peak can be trusted has a figure.
     let figure = |b: &SolvedBody| b.answer.factor().filter(|_| b.peak.singular.is_none());
@@ -376,6 +377,11 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
             out.extend(said.peak_line().into_iter().chain(b.peak.sentences()).map(own));
         }
         out.extend(said.safety_lines().into_iter().map(own));
+        // FEA-FATIGUE (SR1733)
+        if let Some((st, c)) = study.and_then(|x| Some((x, x.cycle?))) {
+            let m = st.others.iter().find(|p| p.of == b.of).map_or(&st.material, |p| &p.material);
+            out.extend(fatigue::lines(&said, m, c).into_iter().map(own));
+        }
         if let Some(o) = q.outside_linear.as_ref().filter(|o| matches!(o.tripped, fea_core::Tripped::Strain | fea_core::Tripped::Both)) {
             // The linear model's test reads the whole field, the places left out with it.
             let at = match o.strain {
@@ -418,4 +424,25 @@ fn temperature<X: Face>(view: &View<X>, s: &Shown) -> Option<String> {
         plain(dt),
         each.join(", ")
     ))
+}
+
+/// FEA-GRIP (SR1735): THE LINES of a face that grips: the friction it needs, as a whole and at its worst place, and what that does
+/// not say. No coefficient is held here: the person compares their own.
+fn grip_lines(c: &doc_core::SolvedContact) -> Vec<String> {
+    let id = &c.id;
+    let whole = match c.answer.need {
+        Some(m) if m < 5e-5 => format!("contact {id} grips: nothing pushes or twists it along its face"),
+        Some(m) => format!("contact {id} grips: under a friction coefficient of {} the whole face slides", num(m)),
+        None => format!("contact {id} grips: its face cannot slide as one, for the supports or its own shape stop it"),
+    };
+    let place = match c.worst {
+        Some((m, _)) if m < 5e-5 => "no place needs any friction".to_string(),
+        Some((m, at)) if m.is_finite() => format!("no place slips over {}, which the one at ({}, {}, {}) mm needs", num(m), num(at.x), num(at.y), num(at.z)),
+        Some((_, at)) => format!("the place at ({}, {}, {}) mm slips whatever the friction: nothing presses it", num(at.x), num(at.y), num(at.z)),
+        None => "no place far enough from its rim is left to read".to_string(),
+    };
+    vec![
+        format!("{whole}; {place} (its rim left out: the stress there does not settle)"),
+        format!("between the two, places slip and pass their load on; the study holds {id} fast and says nothing of what happens once it slips. Compare with the coefficient of your two surfaces: none is held here"),
+    ]
 }

@@ -22,9 +22,12 @@ CONTACT ON [SWEPT EXTRUDE SHAFTB]
 CONTACT C1 BETWEEN SHAFT AND SLEEVE: THE WHOLE FACE IS PRESSED; PRESSURE
 26.49 MPA ON AVERAGE, 14.60 TO 29.78 MPA ALONG THE PRESSED PART, HIGHEST AT
 (-5.953, -5.344, 1.679) MM; 13314 N IN ALL
-CONTACT C1 GRIPS: NOTHING SLIDES WHERE IT IS PRESSED, SO ITS PRESSURE VARIES
-ALONG THE FACE; WHETHER FRICTION CAN HOLD A PUSH OR A TWIST THAT SIZE IS NOT
-JUDGED
+CONTACT C1 GRIPS: NOTHING PUSHES OR TWISTS IT ALONG ITS FACE; NO PLACE SLIPS
+OVER 0.2184, WHICH THE ONE AT (-6.975, 3.918, 6.852) MM NEEDS (ITS RIM LEFT
+OUT: THE STRESS THERE DOES NOT SETTLE)
+BETWEEN THE TWO, PLACES SLIP AND PASS THEIR LOAD ON; THE STUDY HOLDS C1 FAST
+AND SAYS NOTHING OF WHAT HAPPENS ONCE IT SLIPS. COMPARE WITH THE COEFFICIENT
+OF YOUR TWO SURFACES: NONE IS HELD HERE
 TO COMPARE, LAME'S FIGURE FOR THE INTERFERENCE OF C1 ALONE, ENDS FREE AND NO
 FRICTION: 25.49 MPA EVERYWHERE, HOOP STRESS -67.98 MPA IN SHAFT AND 66.28
 MPA AT THE INSIDE OF SLEEVE
@@ -35,10 +38,7 @@ EXTRUDE SHAFTB]
 SHAFT: THE RECOVERED AND REPORTED PEAKS AGREE WITHIN 1.93 % ON THE ELEMENTS
 AROUND THE PEAK
 SHAFT: THE PEAK CHANGED BY 1.77 % FROM A COARSER MESH WHOSE ELEMENTS ARE ON
-AVERAGE 1.91 TIMES AS LARGE
-SHAFT: THE PEAK IS ESTIMATED TO BE WITHIN 1.93 % OF THE CONVERGED VALUE
-SHAFT: FACTOR OF SAFETY 2.974 AWAY FROM THE RIM OF THE CONTACT ON [SWEPT
-LINES 1-21 OF 46: PAGEDOWN / PAGEUP
+LINES 1-21 OF 49: PAGEDOWN / PAGEUP
 [panel] STUDY T1 OF SHAFT, SLEEVE: ELEMENT SIZE
 [panel] H 4 MM, 4 SEGMENTS PER QUARTER TURN OF
 [panel] A CURVE; CONTACT C1: SHAFT AND SLEEVE
@@ -72,7 +72,8 @@ LINES 1-21 OF 46: PAGEDOWN / PAGEUP
 every line of the result:
 the lowest factor of safety is 2.974 in shaft away from the rim of the contact on [swept extrude shaftb]
 contact c1 between shaft and sleeve: the whole face is pressed; pressure 26.49 MPa on average, 14.60 to 29.78 MPa along the pressed part, highest at (-5.953, -5.344, 1.679) mm; 13314 N in all
-contact c1 grips: nothing slides where it is pressed, so its pressure varies along the face; whether friction can hold a push or a twist that size is not judged
+contact c1 grips: nothing pushes or twists it along its face; no place slips over 0.2184, which the one at (-6.975, 3.918, 6.852) mm needs (its rim left out: the stress there does not settle)
+between the two, places slip and pass their load on; the study holds c1 fast and says nothing of what happens once it slips. Compare with the coefficient of your two surfaces: none is held here
 to compare, Lame's figure for the interference of c1 alone, ends free and no friction: 25.49 MPa everywhere, hoop stress -67.98 MPa in shaft and 66.28 MPa at the inside of sleeve
 on the coarser mesh the average pressure of c1 was 26.55 MPa (0.22 % away) and its highest 29.46 MPa (1.09 % away)
 shaft: peak stress 79.01 MPa away from the rim of the contact on [swept extrude shaftb]
@@ -90,4 +91,4 @@ sleeve: the peak is estimated to be within 4.15 % of the converged value
 sleeve: factor of safety 3.176 away from the rim of the contact on [swept extrude sleevei] against yield 276 MPa (al-6061-t6, recalled): above 1 by more than the estimate 4.15 %: sleeve, away from those places, does not yield
 sleeve: no figure is given at the places named
 sleeve: left out: the elements that reach within 1.44 mm of those places (26.3 % of sleeve's volume, 32.4 % of its strain energy); the stress there grows as the mesh is refined
-26547 degrees of freedom, solved iteratively with multigrid (smoothed aggregation); the contact settled in 1 pass; 3.436 s in all
+26547 degrees of freedom, solved iteratively with multigrid (smoothed aggregation); the contact settled in 1 pass; 4.778 s in all

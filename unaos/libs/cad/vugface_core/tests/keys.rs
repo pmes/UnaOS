@@ -112,7 +112,7 @@ fn vugfacekeynames_help_spellings_unchanged() {
     // FEA-KINDS (SR1495): one row added, "[ / ]" (the modes of a natural-frequency or buckling result); every spelling
     // before it unchanged. FEA-REACTIONS (SR1517): one row added, "n" (the force each support carries), after "v"; every
     // other spelling unchanged. FACE-CONTACT-KEY (SR1658): one row added, "j" (how two touching bodies hold), after "g".
-    assert_eq!(col(vugface_core::study::KEYS), ["x", "Up / Down", "Left / Right", "Enter", "Delete / BackSpace", "r", "v", "n", "k / Shift+k", "g", "j", "[ / ]", "PageDown / PageUp", "click", "pointer", "Esc", "h 1 3 7 u U ?"]);
+    assert_eq!(col(vugface_core::study::KEYS), ["x", "Up / Down", "Left / Right", "Enter", "Delete / BackSpace", "r", "v", "n", "k / Shift+k", "g", "j", "c", "[ / ]", "PageDown / PageUp", "click", "pointer", "Esc", "h 1 3 7 u U ?"]);
     // MODEL-KEYS (SR1649): "v" and "g" added after "r": the sweep's and the grid's keys are base rows now.
-    assert_eq!(col(vugface_core::study::SHADOWS), ["r", "v", "g", "Up / Down", "Delete / BackSpace", "Enter", "Esc", "Tab", "PageDown / PageUp"]);
+    assert_eq!(col(vugface_core::study::SHADOWS), ["r", "v", "g", "c", "Up / Down", "Delete / BackSpace", "Enter", "Esc", "Tab", "PageDown / PageUp"]);
 }

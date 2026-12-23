@@ -57,7 +57,8 @@ pub(crate) enum FaceGeo {
     /// A curved face with no uv box (not built by this crate).
     Other,
     /// CUT-CURVED (SR1559): a cut cylinder face (or cone face, SR1627), its loops unrolled (`trim::unrolled`) and its region's cells.
-    Trimmed { surface: Surface, pieces: Vec<Vec<crate::trim::Piece>>, cells: Vec<UvBox> },
+    /// `rd` the surface as the walk reads it.
+    Trimmed { surface: Surface, pieces: Vec<Vec<crate::trim::Piece>>, cells: Vec<UvBox>, rd: crate::trim::Round },
 }
 
 fn wrap(a: f64) -> f64 {
@@ -98,6 +99,8 @@ pub(crate) fn seg2(f: &Frame, c: &Curve, ta: f64, tb: f64) -> Result<Seg2, Refus
         }
         // CUT-CONE (SR1627): over the weight D of conic.rs the section's point is affine in cos t and sin t: a projective circle.
         Curve::Conic(k) => Ok(Seg2::Conic(k.seen(f, ta, tb - ta))),
+        // CUT-TORUS (SR1721): the curve itself, seen in the frame.
+        Curve::Torus(k) => Ok(Seg2::Ring(crate::torcut::Seen { c: **k, f: *f, start: ta, sweep: tb - ta })),
         _ => Err(Refusal::Unsupported("ellipse or NURBS edge on a planar face in a boolean")),
     }
 }
@@ -120,7 +123,8 @@ pub(crate) fn face_geo(b: &Brep, fi: u32) -> Result<FaceGeo, Refusal> {
         let loops = crate::trim::unrolled(b, fi)?;
         // CUT-CROSS (SR1562): a face with a cross section is read from its pieces, not from cells.
         let cells = if crate::trim::is_traced(b, fi) { Vec::new() } else { crate::trim::cells_of(&loops)? };
-        return Ok(FaceGeo::Trimmed { surface: face.surface, pieces: loops, cells });
+        let rd = face.uv.and_then(|uv| crate::trim::Round::face(&face.surface, &uv)).ok_or(Refusal::BadRef { what: "cut face on another surface" })?;
+        return Ok(FaceGeo::Trimmed { surface: face.surface, pieces: loops, cells, rd });
     }
     Ok(match face.uv {
         Some(uv) => FaceGeo::Box { surface: face.surface, uv },
@@ -151,6 +155,7 @@ pub(crate) fn seg_dist(s: &Seg2, q: Vec2) -> f64 {
         }
         Seg2::Oval(k) => oval_dist(k, q),
         Seg2::Conic(k) => k.dist(q),
+        Seg2::Ring(k) => k.dist(q),
     }
 }
 
@@ -299,6 +304,7 @@ fn ray_hits(seg: &Seg2, q: Vec2, d: Vec2, tol: Tol, out: &mut Vec<f64>) -> bool 
             clean
         }
         Seg2::Conic(k) => k.ray(q, d, tol, out),
+        Seg2::Ring(k) => k.ray(q, d, tol, out),
     }
 }
 
@@ -331,6 +337,7 @@ pub(crate) fn inner_point(segs: &[Seg2], tol: Tol) -> Result<Vec2, Refusal> {
         Seg2::Arc(k) => k.radius * libm::fabs(k.sweep),
         Seg2::Oval(k) => k.wide() * libm::fabs(k.sweep),
         Seg2::Conic(k) => k.len(),
+        Seg2::Ring(k) => k.len(),
     };
     let mut order: Vec<usize> = (0..segs.len()).filter(|&i| len(&segs[i]) > tol.lin).collect();
     order.sort_by(|&x, &y| len(&segs[y]).partial_cmp(&len(&segs[x])).unwrap_or(core::cmp::Ordering::Equal));
@@ -354,6 +361,11 @@ pub(crate) fn inner_point(segs: &[Seg2], tol: Tol) -> Result<Vec2, Refusal> {
                     (k.at(t), Vec2::new(-w.y, w.x) * (1.0 / w.mag()))
                 }
                 Seg2::Conic(k) => {
+                    let t = k.start + k.sweep * fr;
+                    let w = k.way(t);
+                    (k.at(t), Vec2::new(-w.y, w.x) * (1.0 / w.mag()))
+                }
+                Seg2::Ring(k) => {
                     let t = k.start + k.sweep * fr;
                     let w = k.way(t);
                     (k.at(t), Vec2::new(-w.y, w.x) * (1.0 / w.mag()))
@@ -405,6 +417,10 @@ pub(crate) fn start_angle(s: &Seg2) -> f64 {
             let w = k.way(k.start);
             libm::atan2(w.y, w.x)
         }
+        Seg2::Ring(k) => {
+            let w = k.way(k.start);
+            libm::atan2(w.y, w.x)
+        }
     }
 }
 
@@ -413,7 +429,7 @@ pub(crate) fn start_bend(s: &Seg2) -> Option<f64> {
     match s {
         Seg2::Line(..) => Some(0.0),
         Seg2::Arc(k) => Some(k.sweep.signum() / k.radius),
-        Seg2::Oval(_) | Seg2::Conic(_) => None,
+        Seg2::Oval(_) | Seg2::Conic(_) | Seg2::Ring(_) => None,
     }
 }
 
@@ -497,29 +513,29 @@ pub(crate) fn in_face(g: &FaceGeo, p: Vec3, tol: Tol) -> Result<Where, Refusal> 
         FaceGeo::Planar { f, segs } => where2(segs, to2(f, p), tol),
         FaceGeo::Box { surface, uv } => in_box(surface, uv, p, tol),
         FaceGeo::Other => Err(Refusal::Unsupported("trimmed curved face")),
-        FaceGeo::Trimmed { surface, pieces, cells } => in_cut(surface, pieces, cells, p, tol),
+        FaceGeo::Trimmed { pieces, cells, rd, .. } => in_cut(rd, pieces, cells, p, tol),
     }
 }
 
 /// CUT-CURVED (LEDGER SR1559): a point on a cut cylinder or cone face's surface against its region: within Tol.lin of a loop
 /// piece (unrolled, measured in millimetres on the cylinder) is `Boundary`, else `Inside` when a cell holds it (each
 /// u tried at its three turns, so the seam's two sides are one), else `Outside`.
-fn in_cut(s: &Surface, pieces: &[Vec<crate::trim::Piece>], cells: &[UvBox], p: Vec3, tol: Tol) -> Result<Where, Refusal> {
-    let rd = crate::trim::Round::of(s).ok_or(Refusal::BadRef { what: "cut face on another surface" })?;
-    let (a, b, v) = rd.f.local(p);
+fn in_cut(rd: &crate::trim::Round, pieces: &[Vec<crate::trim::Piece>], cells: &[UvBox], p: Vec3, tol: Tol) -> Result<Where, Refusal> {
+    let (a, b, _) = rd.f.local(p);
+    let v = rd.v_of(p);
     if rd.at(v) <= tol.lin {
         return Ok(Where::Outside); // the cone's tip, or its other nappe: no cut face reaches it (trim.rs ON_TIP)
     }
     let u = libm::atan2(b, a);
     let cands = [u, u + TAU, u - TAU, u + 2.0 * TAU];
     for &uc in &cands {
-        if pieces.iter().flatten().any(|q| crate::trim::piece_dist(q, &rd, uc, v) <= tol.lin) {
+        if pieces.iter().flatten().any(|q| crate::trim::piece_dist(q, rd, uc, v) <= tol.lin) {
             return Ok(Where::Boundary);
         }
     }
     if cells.is_empty() {
         for &uc in &cands {
-            if crate::trim::holds(pieces, &rd, uc, v, tol).ok_or(Refusal::Undecidable)? {
+            if crate::trim::holds(pieces, rd, uc, v, tol).ok_or(Refusal::Undecidable)? {
                 return Ok(Where::Inside);
             }
         }
@@ -646,6 +662,10 @@ impl<'a> Body<'a> {
                             LineRevolution::On => continue 'dirs,
                             LineRevolution::Hits(h) => {
                                 for (s, touch) in h {
+                                    // SR1721: a ring narrower than its tube has an inside sheet too, which no face has.
+                                    if matches!(surf, Surface::Torus { .. }) && surf.distance(p + d * s) > tol.lin {
+                                        continue;
+                                    }
                                     if touch {
                                         if s > -tol.lin && in_face(g, p + d * s, tol)? != Where::Outside {
                                             continue 'dirs;

@@ -337,9 +337,37 @@ fn a_later_body_near_the_mouth() {
         let want = PI * R * R * (27.0 - gap);
         assert!((v0 - volume(&b).unwrap() - want).abs() <= 1e-12 * v0, "gap {gap}");
     }
-    for gap in [5e-7, 0.0, -1e-3, -1.0, -3.0] {
+    // Old -> new (COLLAR-OVER-CUT, SR1726): the slab through the mouth was refused `CROSS_NEAR`. A flat square to the shaft meets the mouth
+    // of a hole square to it in closed form, so touching is a named contact and through it the shaft is sawn.
+    for gap in [5e-7, 0.0] {
         let r = difference(&s, &slab(3.0 + gap), T);
-        assert!(matches!(r, Err(Refusal::Unsupported(brep_core::boolean::CROSS_NEAR))), "gap {gap}: {:?}", r.map(|b| volume(&b)));
+        assert!(matches!(r, Err(Refusal::Contact { what: "edge tangent to face", .. })), "gap {gap}: {:?}", r.map(|b| volume(&b)));
+    }
+    // The hole's slice at height z: a strip 2 w wide across the disc R.
+    let slice = |z: f64| {
+        let w = (9.0 - z * z).max(0.0).sqrt();
+        2.0 * (w * (R * R - w * w).sqrt() + R * R * (w / R).asin())
+    };
+    let hole = |c: f64| {
+        // z = -3 cos t takes the roots out of both ends; 4,000 halves of Simpson.
+        let (n, top) = (4000, (-c / 3.0f64).acos());
+        (0..=n).map(|i| {
+            let t = top * i as f64 / n as f64;
+            slice(-3.0 * t.cos()) * 3.0 * t.sin() * if i == 0 || i == n { 1.0 } else if i % 2 == 1 { 4.0 } else { 2.0 }
+        }).sum::<f64>() * top / (3.0 * n as f64)
+    };
+    let through = (PI * R * R * 60.0 - v0) / hole(3.0);
+    assert!((through - 0.5).abs() < 1e-11 || (through - 1.0).abs() < 1e-11, "the drill goes in to the axis, or through: {through}");
+    for gap in [-1e-3, -1.0, -3.0, -5.0] {
+        let c = 3.0 + gap;
+        let (kept, off) = (difference(&s, &slab(c), T).unwrap(), brep_core::intersection(&s, &slab(c), T).unwrap());
+        let want = PI * R * R * (30.0 + c) - through * hole(c);
+        assert!((volume(&kept).unwrap() - want).abs() <= 1e-11 * v0, "gap {gap}: {} {want}", volume(&kept).unwrap());
+        assert!((volume(&kept).unwrap() + volume(&off).unwrap() - v0).abs() <= 1e-12 * v0, "gap {gap}: what is kept and what is sawn off");
+        for b in [&kept, &off] {
+            validate(b, T).unwrap();
+            assert_eq!(tessellate(b, 0.1, T).unwrap().mesh.boundary_loops().unwrap().len(), 0, "gap {gap}");
+        }
     }
 }
 

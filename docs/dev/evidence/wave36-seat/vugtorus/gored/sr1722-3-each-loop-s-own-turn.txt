@@ -1,0 +1,8 @@
+unaos/libs/cad/step_core/src/read.rs
+- { TAU * libm::round(((v0 + v1) * 0.5 - w.v[0]) / TAU) } else
++ { TAU } else
+
+red: out_and_back
+panicked at unaos/libs/cad/step_core/tests/torus_cut.rs:51:51:
+a hole wholly in a foot's round: Unsupported { entity: "ADVANCED_FACE (trimmed torus face right round its tube)", instance: 518 }
+reverted

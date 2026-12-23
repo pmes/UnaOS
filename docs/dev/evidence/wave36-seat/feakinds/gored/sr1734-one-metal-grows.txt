@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/study.rs
+- crate::thermal::strain_of(m, b.as_ref(), crate::thermal::delta(s))?
++ crate::thermal::strain_of(if m.id == s.material.id { m } else { s.material }, b.as_ref(), crate::thermal::delta(s))?
+cargo test -p doc_core --test study_grip a_sleeve_cooled
+
+test a_sleeve_cooled_onto_a_shaft_presses_as_lame_says ... FAILED
+thread 'a_sleeve_cooled_onto_a_shaft_presses_as_lame_says' (25572) panicked at unaos/libs/cad/doc_core/tests/study_grip.rs:66:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 52.57s
+
+restored byte for byte

@@ -12,6 +12,7 @@
 use crate::curve::{Curve, Frame};
 use crate::conecyl::{self, ConeCyl};
 use crate::conic::ConeFlat;
+use crate::torcut::{self, TorusCut};
 use crate::trim::{Bow, Round};
 use crate::cylcyl::{self, CylCyl};
 use crate::quad;
@@ -89,6 +90,8 @@ pub enum Section {
     Cone(ConeFlat),
     /// CONE-CYL (LEDGER SR1665): a cylinder's section of a cone, on either (conecyl.rs).
     Taper(ConeCyl),
+    /// CUT-TORUS (LEDGER SR1721): a flat's, or a parallel round cut's, section of a torus, on the torus or on the cylinder (torcut.rs).
+    Ring(TorusCut),
 }
 
 impl Section {
@@ -99,6 +102,7 @@ impl Section {
             Curve::Ellipse { f, a, b } => Some(Section::Flat(Oval { f: *f, a: *a, b: *b })),
             Curve::Conic(c) => Some(Section::Cone(**c)),
             Curve::ConeCyl(c) => Some(Section::Taper(**c)),
+            Curve::Torus(c) => Some(Section::Ring(**c)),
             _ => None,
         }
     }
@@ -108,6 +112,7 @@ impl Section {
             Section::Flat(c) => c.point(t),
             Section::Cone(c) => c.point(t),
             Section::Taper(c) => c.point(t),
+            Section::Ring(c) => c.point(t),
         }
     }
     pub fn param(&self, p: Vec3) -> f64 {
@@ -116,6 +121,7 @@ impl Section {
             Section::Flat(c) => c.param(p),
             Section::Cone(c) => c.param(p),
             Section::Taper(c) => c.param(p),
+            Section::Ring(c) => c.param(p),
         }
     }
     pub fn arc_dist(&self, t0: f64, t1: f64, p: Vec3) -> f64 {
@@ -124,6 +130,7 @@ impl Section {
             Section::Flat(c) => c.arc_dist(t0, t1, p),
             Section::Cone(c) => c.arc_dist(t0, t1, p),
             Section::Taper(c) => c.arc_dist(t0, t1, p),
+            Section::Ring(c) => c.arc_dist(t0, t1, p),
         }
     }
     /// [ta, tb] (either order) in pieces a 16-point Gauss rule takes (an ellipse's integrands on a cylinder are cosines: an eighth of
@@ -134,11 +141,17 @@ impl Section {
             Section::Flat(_) => quad::pieces(ta, tb, FRAC_PI_4).collect(),
             Section::Cone(c) => c.pieces(ta, tb),
             Section::Taper(c) => quad::pieces(ta, tb, c.piece()).collect(),
+            Section::Ring(c) => c.pieces(ta, tb),
         }
     }
     /// The arc from `ta` to `tb` as a face on `s` reads it. A flat's section of a cone carries that cone; where two countersinks of one
     /// angle meet, the same flat cuts the other cone too (CONE-CYL, SR1665), and the arc is written there as that cone's own section.
     pub fn own(self, s: &Round, ta: f64, tb: f64) -> Bow {
+        // CUT-TORUS (SR1721): on a torus, its v at the turn the face's box has it.
+        if let (Section::Ring(c), true) = (self, s.m > 0.0) {
+            let v = c.on(&s.f).v((ta + tb) * 0.5);
+            return Bow { c: Section::Ring(TorusCut { lift: c.lift + TAU * libm::round((s.vm - v) / TAU), ..c }), ta, tb };
+        }
         let Section::Cone(c) = self else { return Bow { c: self, ta, tb } };
         let tip = |f: &Frame, r0: f64, k: f64| f.o - f.z * (r0 / k);
         if s.k == 0.0 || tip(&s.f, s.r0, s.k).dist(tip(&c.f, c.r0, c.k)) <= 1e-9 * s.r0.max(c.r0).max(1.0) {
@@ -158,6 +171,7 @@ impl Section {
         match self {
             Section::Cross(c) => On::Cross(c.on(fr)),
             Section::Taper(c) => On::Taper(c.on(fr)),
+            Section::Ring(c) => On::Ring(c.on(fr)),
             Section::Flat(c) => On::Flat(FlatOn {
                 c: *c,
                 fr: *fr,
@@ -199,6 +213,7 @@ pub enum On {
     Flat(FlatOn),
     Cone(ConeOn),
     Taper(conecyl::On),
+    Ring(torcut::On),
 }
 
 impl On {
@@ -207,6 +222,7 @@ impl On {
         match self {
             On::Cross(o) => o.du(ta, t),
             On::Taper(o) => o.du(ta, t),
+            On::Ring(o) => o.du(ta, t),
             On::Flat(o) => o.sigma * (t - ta),
             On::Cone(o) => o.sigma * (t - ta),
         }
@@ -215,6 +231,7 @@ impl On {
         match self {
             On::Cross(o) => o.v(t),
             On::Taper(o) => o.v(t),
+            On::Ring(o) => o.v(t),
             On::Flat(o) => o.fr.local(o.c.point(t)).2,
             On::Cone(o) => o.fr.local(o.c.point(t)).2,
         }
@@ -224,6 +241,7 @@ impl On {
         match self {
             On::Cross(o) => o.speed(t),
             On::Taper(o) => o.speed(t),
+            On::Ring(o) => o.speed(t),
             On::Flat(o) => (o.sigma, o.c.tangent(t).dot(o.fr.z)),
             On::Cone(o) => (o.sigma, o.c.tangent(t).dot(o.fr.z)),
         }
@@ -233,6 +251,7 @@ impl On {
         match self {
             On::Cross(o) => o.turns(),
             On::Taper(o) => o.turns(),
+            On::Ring(o) => o.turns(),
             On::Flat(_) | On::Cone(_) => Vec::new(),
         }
     }
@@ -241,6 +260,7 @@ impl On {
         match self {
             On::Cross(o) => o.cross_u(ta, tb, u),
             On::Taper(o) => o.cross_u(ta, tb, u),
+            On::Ring(o) => o.cross_u(ta, tb, u),
             On::Flat(FlatOn { sigma, u0, .. }) | On::Cone(ConeOn { sigma, u0, .. }) => {
                 let (lo, hi) = (ta.min(tb), ta.max(tb));
                 let t = lo + wrap(sigma * (u - u0) - lo);
@@ -253,6 +273,7 @@ impl On {
         match self {
             On::Cross(o) => o.out(t),
             On::Taper(o) => o.out(t),
+            On::Ring(o) => o.out(t),
             On::Flat(o) => {
                 let (x, y, _) = o.fr.local(o.c.point(t));
                 (o.fr.x * x + o.fr.y * y) * (1.0 / libm::hypot(x, y))
@@ -266,6 +287,7 @@ impl On {
         match self {
             On::Cross(o) => o.v_range(t0, t1),
             On::Taper(o) => o.v_range(t0, t1),
+            On::Ring(o) => o.v_range(t0, t1),
             On::Flat(_) | On::Cone(_) => {
                 let at = if let On::Cone(o) = self { o.c.tips() } else { [0.0, PI] };
                 let tips = at.into_iter().map(|t| t0 + wrap(t - t0)).filter(|t| *t < t1);

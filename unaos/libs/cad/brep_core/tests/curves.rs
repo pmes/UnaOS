@@ -101,5 +101,5 @@ fn degenerate_and_refused_intersections() {
     assert_eq!(intersect(&a, &b, T), Err(Refusal::NotClosedForm { a: SurfaceKind::Cylinder, b: SurfaceKind::Cylinder }));
     let tor = Surface::Torus { f: Frame::WORLD, major: 3.0, minor: 1.0 };
     let oblique = Surface::Plane { f: frame(Vec3::ZERO, Vec3::new(0.0, (PI / 6.0).sin(), (PI / 6.0).cos())) };
-    assert_eq!(intersect(&oblique, &tor, T), Err(Refusal::NotClosedForm { a: SurfaceKind::Plane, b: SurfaceKind::Torus }));
+    assert!(matches!(intersect(&oblique, &tor, T), Ok(Intersection::Curves(c)) if c.iter().all(|c| matches!(c, brep_core::Curve::Torus(_))))); // CUT-TORUS (SR1720)
 }

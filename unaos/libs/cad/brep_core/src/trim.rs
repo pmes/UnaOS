@@ -17,12 +17,15 @@
 //!   [`sample`] finds a point inside. Nothing about it is a polyline.
 //!
 //! Refused by name: a loop that advances about the axis without closing (`WINDS`); a loop with no arc; an odd crossing
-//! count (loops that do not bound a region). A sphere or torus face is always its box (cut faces of those kinds
-//! are not built: the boolean refuses them).
+//! count (loops that do not bound a region). A sphere face is always its box (a cut one is not built: the boolean refuses it).
 //!
 //! CUT-CONE (LEDGER SR1627): a CONE face is walked the same way, its rulings where a cylinder's lines are, a flat's section a
 //! [`Bow`] like the others. [`Round`] is what the walk reads of either surface: the radius r0 + k v, k = 0 on a cylinder, where it is
 //! r to the bit. A cut cone face is always `Traced`. One that reaches the cone's tip is refused ([`ON_TIP`]).
+//!
+//! CUT-TORUS (LEDGER SR1721): a TORUS face that does not go right round its tube is walked the same way again, v its angle about the tube, a
+//! circle about the tube standing where a cylinder's line does ([`Round::rung`]), a flat's or a parallel round cut's section (torcut.rs) a
+//! [`Bow`]. Always `Traced` too. Refused: one right round the tube ([`WHOLE_TUBE`]), one that comes to the ring's axis ([`ON_AXIS`]).
 
 use crate::Refusal;
 use crate::curve::{Curve, Frame};
@@ -33,7 +36,7 @@ use crate::topo::{Brep, UvBox};
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::f64::consts::{PI, TAU};
-use geom_core::Tol;
+use geom_core::{Tol, Vec3};
 
 /// The sentence for a cut whose region goes all the way round the axis with no seam to bound it.
 pub const WINDS: &str = "a cut region that winds about the axis: the cut takes away a full ring of the cylinder face; \
@@ -43,34 +46,82 @@ pub const WINDS: &str = "a cut region that winds about the axis: the cut takes a
 pub const ON_TIP: &str = "a cut across a cone that comes to its point: that is not built yet; blunt the point by a small flat, or make the \
                           cut before the point";
 
-/// CUT-CONE (SR1627): a cylinder or cone surface as the walk reads it (module doc).
+/// CUT-TORUS (LEDGER SR1721): the sentence for a cut of a rounding that comes to the ring's own axis.
+pub const ON_AXIS: &str = "a cut across a rounding that comes to a point (the corner of a foot rounded all round, a rim rounded to the middle): \
+                           that is not built yet; make the cut first and round after, or keep it clear of that corner";
+
+/// CUT-TORUS (SR1721): the sentence for a cut of a face that runs right round its tube.
+pub const WHOLE_TUBE: &str = "a cut across the bend of a pipe or a whole ring: that is not built yet; cut the straight part beside the bend, \
+                              or, for a leg or a flange on a bend, sweep the legs and the bend as one path";
+
+/// CUT-CONE (SR1627): a cylinder or cone surface as the walk reads it (module doc). CUT-TORUS (SR1721): or a torus, v its angle about the
+/// tube, taken at the turn nearest the middle of the face's box: a face that does not go right round the tube has one v a point.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Round {
     pub f: Frame,
     pub r0: f64,
     /// The radius gained per unit of v (0 on a cylinder).
     pub k: f64,
+    /// CUT-TORUS (SR1721): the tube's radius (r0 the ring's), 0 on a cylinder or cone; and the middle of the face's box in v.
+    pub m: f64,
+    pub vm: f64,
 }
 
 impl Round {
     /// `None` for a plane, a sphere or a torus.
     pub fn of(s: &Surface) -> Option<Round> {
         match *s {
-            Surface::Cylinder { f, r } => Some(Round { f, r0: r, k: 0.0 }),
-            Surface::Cone { f, r0, k } => Some(Round { f, r0, k }),
+            Surface::Cylinder { f, r } => Some(Round { f, r0: r, k: 0.0, m: 0.0, vm: 0.0 }),
+            Surface::Cone { f, r0, k } => Some(Round { f, r0, k, m: 0.0, vm: 0.0 }),
             _ => None,
         }
     }
+    /// CUT-TORUS (SR1721): the same of a face, which may lie on a torus; `None` for one right round its tube (and for a plane or a sphere).
+    pub fn face(s: &Surface, uv: &UvBox) -> Option<Round> {
+        match *s {
+            Surface::Torus { f, major, minor } if uv.v1 - uv.v0 < TAU - 1e-6 => Some(Round { f, r0: major, k: 0.0, m: minor, vm: (uv.v0 + uv.v1) * 0.5 }),
+            _ => Round::of(s),
+        }
+    }
+    /// The v of a point on the surface.
+    pub fn v_of(&self, p: Vec3) -> f64 {
+        let (x, y, z) = self.f.local(p);
+        if self.m == 0.0 {
+            return z;
+        }
+        let v = libm::atan2(z, libm::hypot(x, y) - self.r0);
+        v + TAU * libm::round((self.vm - v) / TAU)
+    }
+    pub fn point(&self, u: f64, v: f64) -> Vec3 {
+        let z = if self.m == 0.0 { v } else { self.m * libm::sin(v) };
+        self.f.o + (self.f.x * libm::cos(u) + self.f.y * libm::sin(u)) * self.at(v) + self.f.z * z
+    }
+    /// Whether an edge of the face stands at one u: a line, or a torus's circle about its tube.
+    pub fn rung(&self, c: &Curve) -> bool {
+        match c {
+            Curve::Line { .. } => true,
+            Curve::Circle { f, .. } => self.m > 0.0 && libm::fabs(f.z.dot(self.f.z)) < 0.5,
+            _ => false,
+        }
+    }
     pub fn at(&self, v: f64) -> f64 {
-        self.r0 + self.k * v
+        if self.m == 0.0 { self.r0 + self.k * v } else { self.r0 + self.m * libm::cos(v) }
     }
     /// The length along a ruling per unit of v.
     pub fn slant(&self) -> f64 {
-        libm::sqrt(1.0 + self.k * self.k)
+        if self.m == 0.0 { libm::sqrt(1.0 + self.k * self.k) } else { self.m }
+    }
+    /// The tube's angle `a` at some turn inside the box.
+    fn passes(&self, uv: &UvBox, a: f64) -> bool {
+        self.m > 0.0 && uv.v0 + libm::fmod(libm::fmod(a - uv.v0, TAU) + TAU, TAU) <= uv.v1
     }
     /// The largest radius on a face's box: the scale of its unrolled plane.
     pub fn wide(&self, uv: &UvBox) -> f64 {
-        self.at(uv.v0).max(self.at(uv.v1))
+        if self.passes(uv, 0.0) { self.r0 + self.m } else { self.at(uv.v0).max(self.at(uv.v1)) }
+    }
+    /// The least.
+    pub fn slim(&self, uv: &UvBox) -> f64 {
+        if self.passes(uv, PI) { self.r0 - self.m } else { self.at(uv.v0).min(self.at(uv.v1)) }
     }
 }
 
@@ -112,28 +163,29 @@ fn arc_advance(cf_z_dot: f64, ta: f64, tb: f64) -> f64 {
 /// or a sloped flat's ellipse (CUT-SLOPE, SR1626).
 pub fn has_bow(b: &Brep, fi: u32) -> bool {
     b.face_loops(fi).any(|lp| {
-        b.loops[lp as usize].coedges.iter().any(|&ce| matches!(b.edges[b.coedges[ce as usize].edge as usize].curve, Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_)))
+        b.loops[lp as usize].coedges.iter().any(|&ce| matches!(b.edges[b.coedges[ce as usize].edge as usize].curve, Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_)))
     })
 }
 
 /// CUT-CONE (SR1627): whether face `fi`'s region is read from its pieces rather than cells: one with a section, or a cut cone.
 pub fn is_traced(b: &Brep, fi: u32) -> bool {
-    has_bow(b, fi) || matches!(b.faces[fi as usize].surface, Surface::Cone { .. }) && is_cut(b, fi)
+    has_bow(b, fi) || matches!(b.faces[fi as usize].surface, Surface::Cone { .. } | Surface::Torus { .. }) && is_cut(b, fi)
 }
 
 /// Whether face `fi` is a cylinder or cone face cut by SR1559's road (its region is not its uv box).
 pub fn is_cut(b: &Brep, fi: u32) -> bool {
     let f = &b.faces[fi as usize];
-    let (Some(Round { f: fr, .. }), Some(_)) = (Round::of(&f.surface), f.uv) else { return false };
+    let Some(rd) = f.uv.and_then(|uv| Round::face(&f.surface, &uv)) else { return false };
+    let fr = rd.f;
     if has_bow(b, fi) {
         return true;
     }
     let mut all_circles = true;
     for lp in b.face_loops(fi) {
         for &ce in &b.loops[lp as usize].coedges {
-            match b.edges[b.coedges[ce as usize].edge as usize].curve {
+            match &b.edges[b.coedges[ce as usize].edge as usize].curve {
+                c if rd.rung(c) => all_circles = false,
                 Curve::Circle { .. } => {}
-                Curve::Line { .. } => all_circles = false,
                 _ => return false,
             }
         }
@@ -150,8 +202,8 @@ pub fn is_cut(b: &Brep, fi: u32) -> bool {
         let e = &b.edges[b.coedges[ce as usize].edge as usize];
         let (ta, tb) = b.coedge_range(ce);
         let d = match e.curve {
-            Curve::Line { .. } => {
-                let dv = (e.curve.point(tb) - e.curve.point(ta)).dot(fr.z);
+            ref c if rd.rung(c) => {
+                let dv = if rd.m > 0.0 { rd.v_of(e.curve.point(tb)) - rd.v_of(e.curve.point(ta)) } else { (e.curve.point(tb) - e.curve.point(ta)).dot(fr.z) };
                 (0.0, if dv > 0.0 { 1.0 } else { -1.0 })
             }
             Curve::Circle { f: cf, .. } => {
@@ -179,9 +231,10 @@ pub fn is_cut(b: &Brep, fi: u32) -> bool {
 /// The loops of a cut cylinder or cone face unrolled into its (u, v), u in its box's frame (module doc).
 pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
     let f = &b.faces[fi as usize];
-    let (Some(Round { f: fr, .. }), Some(uv)) = (Round::of(&f.surface), f.uv) else {
+    let Some((rd, uv)) = f.uv.and_then(|uv| Round::face(&f.surface, &uv).map(|r| (r, uv))) else {
         return Err(Refusal::Unsupported("trimmed curved face"));
     };
+    let fr = rd.f;
     let mut out = Vec::new();
     for lp in b.face_loops(fi) {
         let ces = &b.loops[lp as usize].coedges;
@@ -191,14 +244,14 @@ pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
         for &ce in ces {
             let e = &b.edges[b.coedges[ce as usize].edge as usize];
             let (ta, tb) = b.coedge_range(ce);
-            let z = |t: f64| (e.curve.point(t) - fr.o).dot(fr.z);
+            let z = |t: f64| if rd.m > 0.0 { rd.v_of(e.curve.point(t)) } else { (e.curve.point(t) - fr.o).dot(fr.z) };
             let (vs, _) = b.coedge_ends(ce);
             let (sx, sy, _) = fr.local(b.vertices[vs as usize].p);
             let ang = libm::atan2(sy, sx);
             match e.curve {
-                Curve::Line { .. } => info.push((false, 0.0, z(ta), z(tb), 0.0, ang, 0.0, None)),
-                Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) => {
-                    let bow = Section::of(&e.curve).zip(Round::of(&f.surface)).map(|(c, s)| c.own(&s, ta, tb));
+                ref c if rd.rung(c) => info.push((false, 0.0, z(ta), z(tb), 0.0, ang, 0.0, None)),
+                Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) => {
+                    let bow = Section::of(&e.curve).map(|c| c.own(&rd, ta, tb));
                     let tm = bow.map_or((ta + tb) * 0.5, |w| (w.ta + w.tb) * 0.5);
                     let (x, y, _) = fr.local(bow.map_or_else(|| e.curve.point(tm), |w| w.c.point(tm)));
                     let mut um = libm::atan2(y, x);
@@ -210,7 +263,7 @@ pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
                     }
                     match &e.curve {
                         Curve::Circle { f: cf, .. } => {
-                            let v = (cf.o - fr.o).dot(fr.z);
+                            let v = if rd.m > 0.0 { z(tm) } else { (cf.o - fr.o).dot(fr.z) };
                             let adv = arc_advance(cf.z.dot(fr.z), ta, tb);
                             info.push((true, adv, v, v, um, ang, adv * 0.5, None));
                         }
@@ -323,6 +376,18 @@ pub fn whole_from(b: &Brep, fi: u32, v: f64, tol: Tol) -> Result<f64, Refusal> {
     Ok(room)
 }
 
+/// COLLAR-OVER-CUT (SR1726): whether cut face `fi` holds the whole line of absolute angle `u` from `v0` to `v1` (its ends may lie on the
+/// face's edges). A line that runs through a joint of its loops is not said to.
+pub fn whole_along(b: &Brep, fi: u32, u: f64, v0: f64, v1: f64, tol: Tol) -> bool {
+    let (Some(uv), Ok(loops)) = (b.faces[fi as usize].uv, unrolled(b, fi)) else { return false };
+    let fr = b.faces[fi as usize].surface.frame();
+    let u = uv.u0 + libm::fmod(libm::fmod(u - uv.u0, TAU) + TAU, TAU);
+    let joint = loops.iter().flatten().any(|p| p.bow.is_some() && libm::fabs(libm::remainder(p.ua - u, TAU)) <= tol.ang);
+    let vs = crossings(&loops, fr, u);
+    let mid = (v0 + v1) * 0.5;
+    !joint && vs.iter().all(|v| *v <= v0 + tol.lin || *v >= v1 - tol.lin) && vs.iter().filter(|v| **v > mid).count() % 2 == 1
+}
+
 /// The bounding box of unrolled loops on a face of frame `fr`.
 pub fn bounds(loops: &[Vec<Piece>], fr: &Frame) -> UvBox {
     let mut bx = UvBox { u0: f64::INFINITY, u1: f64::NEG_INFINITY, v0: f64::INFINITY, v1: f64::NEG_INFINITY };
@@ -426,7 +491,7 @@ pub fn signed_area(cycle: &[Piece], fr: &Frame) -> f64 {
 pub fn sample(loops: &[Vec<Piece>], s: &Round, tol: Tol) -> Result<(f64, f64), Refusal> {
     let fr = &s.f;
     let bx = bounds(loops, fr);
-    let r = s.at(bx.v0).min(s.at(bx.v1));
+    let r = s.slim(&bx);
     let mut best: Option<(f64, f64, f64)> = None;
     for i in 1..32 {
         let Some(u) = clear_u(loops, fr, bx.u0 + (bx.u1 - bx.u0) * i as f64 / 32.0, tol.lin / r) else { continue };
@@ -441,7 +506,7 @@ pub fn sample(loops: &[Vec<Piece>], s: &Round, tol: Tol) -> Result<(f64, f64), R
         }
     }
     match best {
-        Some((u, v, w)) if w > 2.0 * tol.lin => Ok((u, v)),
+        Some((u, v, w)) if w * if s.m > 0.0 { s.m } else { 1.0 } > 2.0 * tol.lin => Ok((u, v)),
         _ => Err(Refusal::Undecidable),
     }
 }
@@ -452,7 +517,7 @@ pub fn piece_dist(p: &Piece, s: &Round, u: f64, v: f64) -> f64 {
     let (fr, r, slant) = (&s.f, s.at(v), s.slant());
     if let Some(w) = p.bow {
         // In space, on the exact curve: the turn does not matter.
-        let q = fr.o + (fr.x * libm::cos(u) + fr.y * libm::sin(u)) * r + fr.z * v;
+        let q = if s.m > 0.0 { s.point(u, v) } else { fr.o + (fr.x * libm::cos(u) + fr.y * libm::sin(u)) * r + fr.z * v };
         return w.c.arc_dist(w.ta.min(w.tb), w.ta.max(w.tb), q);
     }
     if p.ua == p.ub {

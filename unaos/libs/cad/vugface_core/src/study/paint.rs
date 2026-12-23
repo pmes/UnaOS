@@ -150,6 +150,9 @@ pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
     };
     out.extend(r.cost.floor_sentence());
     out.extend(said.safety_lines());
+    if let Some((m, c)) = cache(view).and_then(|x| x.studies.iter().find(|x| x.id == s.id)).and_then(|x| Some((&x.material, x.cycle?))) {
+        out.extend(fatigue::lines(&said, m, c)); // FEA-FATIGUE (SR1733)
+    }
     // FEA-THERMAL (SR1518): under a temperature the strength compared with is the source's, at room temperature.
     if let Some(out_t) = temperature_line(view, s, &lib) {
         out.push(out_t);

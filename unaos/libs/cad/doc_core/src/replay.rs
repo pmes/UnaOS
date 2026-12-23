@@ -213,6 +213,8 @@ pub struct StudyOut {
     pub quarter: Option<u32>,
     /// FEA-KINDS (SR1494): what the study computes (`kind=` / `modes=`; Static when absent).
     pub kind: fea_core::Kind,
+    /// FEA-FATIGUE (SR1732): how its loads swing, all together; None: they stand.
+    pub cycle: Option<fea_core::Cycle>,
     /// THREAD-CALLOUT (SR1671): the threads the study's bodies carry, each as a drawing writes it: none is modelled ([`crate::thread::study_words`]).
     pub threads: Vec<String>,
     /// Each support and load in document order with the statement it came from; every face named by its durable word.
@@ -1212,6 +1214,7 @@ fn swept(s: &Stmt, by_id: &BTreeMap<String, usize>, work: &[Work], tol: Tol, ids
 // VUGSHELL (SR1551): the study half lives in replay_study.rs (a pure move under the file cap).
 #[path = "replay_study.rs"]
 mod study;
+pub use study::too_large_words;
 use study::{studies, study_face, threads};
 
 // EDIT-SIDE-BRANCH (SR1654): the body table and the steps that change a body live in replay_body.rs (moved under the file cap).

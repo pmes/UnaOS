@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/bool/seam.rs
+- Some((0..12).find(
++ Some((0..1).find(
+
+red: a_collar_over_a_side_hole
+panicked at unaos/libs/cad/brep_core/tests/band_flange.rs:181:25:
+assertion `left == right` failed: square end, hole at 0.10, collar 15 to 29, seam 0, pipe first
+reverted
