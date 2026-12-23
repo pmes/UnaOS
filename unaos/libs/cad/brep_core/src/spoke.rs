@@ -438,7 +438,9 @@ impl On {
         let n = libm::ceil(TAU / self.c.piece() * 4.0) as usize;
         let at = |i: usize| TAU * i as f64 / n as f64;
         let slope = |t: f64| self.lean(t).1;
-        (0..n).filter(|&i| (slope(at(i)) > 0.0) != (slope(at(i + 1)) > 0.0)).map(|i| On::halve(at(i), at(i + 1), slope)).collect()
+        // Once round, the last place is the first to the bit: a turning that stands there is counted once.
+        let up: Vec<bool> = (0..n).map(|i| slope(at(i)) > 0.0).collect();
+        (0..n).filter(|&i| up[i] != up[(i + 1) % n]).map(|i| On::halve(at(i), at(i + 1), slope)).collect()
     }
 
     /// The parameters where the curve has the absolute angle `u` in the face's frame: on the ring one on each stretch between its turnings

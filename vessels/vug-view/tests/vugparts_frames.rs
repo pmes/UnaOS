@@ -30,7 +30,7 @@ fn turn(f: &mut F, to: (f64, f64)) {
 #[test]
 #[ignore = "writes frames"]
 fn frames_the_parts() {
-    for (p, to) in [("02-v-pulley", (560.0, 250.0)), ("04-hinge-leaf", (420.0, 340.0)), ("07-clevis-fork", (440.0, 330.0)), ("11-link", (480.0, 330.0)), ("12-slotted-hub", (400.0, 340.0))] {
+    for (p, to) in [("02-v-pulley", (560.0, 250.0)), ("04-hinge-leaf", (420.0, 340.0)), ("07-clevis-fork", (440.0, 330.0)), ("11-link", (480.0, 330.0)), ("12-slotted-hub", (400.0, 340.0)), ("10-hand-wheel", (500.0, 250.0)), ("13-cross-drilled-end", (440.0, 330.0)), ("14-bend-with-drain", (560.0, 300.0))] {
         let text = std::fs::read_to_string(evidence().join(format!("parts/{p}.vug"))).expect("the part");
         let mut f = open_at(&text, (960, 640));
         assert!(f.v.design.journal.faults.is_empty(), "{p}");

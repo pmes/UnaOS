@@ -421,10 +421,13 @@ fn fan(b: &Brep, fi: u32, s: &Surface, es: &[Vec<u32>], pos: &[Vec3], chord: f64
 /// a valid triangulation stays one; a flip needs both new triangles to turn the same way as the old.
 fn narrow(tri: &mut [[u32; 3]], at: &[(u32, Vec2)], fixed: &BTreeSet<(u32, u32)>, wide: f64) {
     let (lo, hi) = at.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |m, a| (m.0.min(a.1.y), m.1.max(a.1.y)));
-    if !(hi > lo) {
-        return;
+    if hi > lo {
+        delaunay(tri, at, fixed, (wide / (hi - lo)).min(1.0));
     }
-    let sq = (wide / (hi - lo)).min(1.0);
+}
+
+/// [`narrow`]'s flips, in the plane whose second side is `sq` times as long.
+fn delaunay(tri: &mut [[u32; 3]], at: &[(u32, Vec2)], fixed: &BTreeSet<(u32, u32)>, sq: f64) {
     let p = |i: u32| Vec2::new(at[i as usize].1.x, at[i as usize].1.y * sq);
     let area = |a: u32, b: u32, c: u32| (p(b) - p(a)).cross(p(c) - p(a));
     // The angle at c of the triangle a, b, c: its sine and cosine, each times the two sides' lengths.
@@ -495,7 +498,7 @@ fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: 
                 let (x, y, mut z) = f.local(pos[n as usize]);
                 if rd.m > 0.0 {
                     // A side of the box is straight here to the bit.
-                    z = tall * if p.bow.is_none() && (k == 0 || p.va == p.vb) { p.va } else { rd.v_of(pos[n as usize]) };
+                    z = tall * if p.bow.is_none() && (k == 0 || p.va == p.vb) || k == 0 && rd.whole { p.va } else { rd.v_of(pos[n as usize]) };
                 }
                 let u = match p.bow {
                     _ if k == 0 => p.ua,
@@ -526,17 +529,47 @@ fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: 
     })?;
     let wide = r * step * (1.0 + 1e-9);
     // On a torus the plane is not squeezed: a triangle is kept short both ways.
-    let deep = if rd.m > 0.0 { rd.m * step * (1.0 + 1e-9) } else { f64::INFINITY };
-    narrow(&mut tri, &at, &fixed, if rd.m > 0.0 { f64::INFINITY } else { wide });
+    // CUT-WHOLE-TUBE (LEDGER SR1756): right round the tube it is wide both ways, and the ring's step laid round the tube, a smaller circle, made four
+    // triangles for one: the tube has its own. There an edge is measured by both at once; its sag goes as the square, 1.44 of the half chord a step has.
+    let own = if rd.whole { (step_for(rd.m, chord) / step_for(r, chord)).max(1.0) } else { 1.0 };
+    let deep = if rd.m > 0.0 { rd.m * step * own * (1.0 + 1e-9) } else { f64::INFINITY };
+    let short = |d: Vec2| if rd.whole { libm::hypot(d.x / wide, d.y / deep) <= 1.2 } else { libm::fabs(d.x) <= wide && libm::fabs(d.y) <= deep };
+    // CUT-WHOLE-TUBE (SR1756): measured in steps both ways, the flips and the halving agree on what is long.
+    let steps = wide / deep;
+    if rd.whole {
+        delaunay(&mut tri, &at, &fixed, steps);
+    } else {
+        narrow(&mut tri, &at, &fixed, if rd.m > 0.0 { f64::INFINITY } else { wide });
+    }
+    // CUT-WHOLE-TUBE (SR1756): two nodes of the boundary can be joined across the face beside this one too (a curve that turns back shows its hollow to both), or
+    // at both sides of a seam: in space one edge with four triangles on it. So on a whole tube every such edge is halved.
+    let rim = at.len() as u32;
     loop {
         let mut mids: BTreeMap<(u32, u32), u32> = BTreeMap::new();
         let mut out: Vec<[u32; 3]> = Vec::with_capacity(tri.len());
+        // CUT-WHOLE-TUBE (SR1756): halved all at once the ear-cut's slivers stay slivers, and show as specks. There a round halves only what is some
+        // triangle's longest edge, and ends in flips.
+        let need = |at: &[(u32, Vec2)], e: (u32, u32)| {
+            let d = at[e.0 as usize].1 - at[e.1 as usize].1;
+            !fixed.contains(&e) && (!short(d) || rd.whole && e.1 < rim)
+        };
+        let mut first: BTreeSet<(u32, u32)> = BTreeSet::new();
+        if rd.whole {
+            for t in &tri {
+                let long = |e: &(u32, u32)| {
+                    let d = at[e.0 as usize].1 - at[e.1 as usize].1;
+                    libm::hypot(d.x, d.y * steps)
+                };
+                let edges = (0..3).map(|k| (t[k].min(t[(k + 1) % 3]), t[k].max(t[(k + 1) % 3])));
+                first.extend(edges.filter(|e| need(&at, *e)).max_by(|a, b| long(a).total_cmp(&long(b)).then(a.cmp(b))));
+            }
+        }
         for t in &tri {
             let mut m = [None; 3];
             for k in 0..3 {
                 let (i, j) = (t[k].min(t[(k + 1) % 3]), t[k].max(t[(k + 1) % 3]));
                 let (p, q) = (at[i as usize].1, at[j as usize].1);
-                if fixed.contains(&(i, j)) || libm::fabs(p.x - q.x) <= wide && libm::fabs(p.y - q.y) <= deep {
+                if !need(&at, (i, j)) || rd.whole && !first.contains(&(i, j)) {
                     continue;
                 }
                 m[k] = Some(*mids.entry((i, j)).or_insert_with(|| {
@@ -564,6 +597,9 @@ fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: 
         tri = out;
         if mids.is_empty() {
             break;
+        }
+        if rd.whole {
+            delaunay(&mut tri, &at, &fixed, steps);
         }
     }
     let mut got = Vec::with_capacity(tri.len());

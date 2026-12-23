@@ -142,3 +142,7 @@ wave36-seat/vugparts/parts/03-pipe-elbow.vug failures 0
   pipe mass 422d80160c189f10 tess 5aa96fe2f9a60e49
 wave36-seat/vugparts/parts/13-cross-drilled-end.vug failures 0
   sh mass 28f71452ebe702ed tess 04b25128dd75c093
+wave36-seat/vugparts/parts/10-hand-wheel.vug failures 0
+  rim mass 401d1b75bc3a9ff5 tess 85f180a4717d8b3e
+wave36-seat/vugparts/parts/14-bend-with-drain.vug failures 0
+  pipe mass eac43802c6a1ac33 tess a91ad9583c3a8fe3

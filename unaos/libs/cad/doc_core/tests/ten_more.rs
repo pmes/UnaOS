@@ -40,7 +40,17 @@ fn each_part_is_the_part_drawn() {
     let link = 9600.0 + 2.0 * (50.0 * pi * 12.0 + 50.0 * pi * 4.0) - 16.0 * pi * 12.0;
     // The elbow: its bend by Pappus, two flanges, eight bolt holes.
     let elbow = pi * (289.0 - 196.0) * 25.0 * pi + 16.0 * pi * (1024.0 - 196.0 - 4.0 * 3.3 * 3.3);
-    for (name, want) in [("03-pipe-elbow", elbow), ("04-hinge-leaf", hinge), ("11-link", link)] {
+    // The hand wheel (CUT-WHOLE-TUBE, SR1756): its rim, its hub less the square bore, and three spokes, each from the hub's round to the rim's inner
+    // side: at height h it is 2 w wide, and the rim stands 80 - sqrt(81 - h^2) from the middle.
+    let strip = |r: f64, w: f64| w * (r * r - w * w).sqrt() + r * r * (w / r).asin();
+    let n = 2000;
+    let spoke = (0..n).map(|i| {
+        let a = pi * (i as f64 + 0.5) / n as f64;
+        let (h, w) = (6.0 * a.cos(), 6.0 * a.sin());
+        (strip(80.0 - (81.0 - h * h).sqrt(), w) - strip(18.0, w)) * w * pi / n as f64
+    }).sum::<f64>();
+    let wheel = 2.0 * pi * pi * 80.0 * 81.0 + 30.0 * (pi * 324.0 - 144.0) + 3.0 * spoke;
+    for (name, want) in [("03-pipe-elbow", elbow), ("04-hinge-leaf", hinge), ("11-link", link), ("10-hand-wheel", wheel)] {
         let got = part(name);
         assert!(((got - want) / want).abs() < 1e-12, "{name}: {got} and {want}");
     }

@@ -8,3 +8,4 @@
 08-gear-blank: built 105387.795, counted 105387.323, apart 4.5e-6
 09-sheet-bracket: built 13156.525, counted 13156.590, apart -5.0e-6
 elbow, closed form 69389.12009425681
+10-hand-wheel: built 172354.171, counted 172353.728, apart 2.6e-6

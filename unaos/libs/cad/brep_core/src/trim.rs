@@ -23,9 +23,13 @@
 //! [`Bow`] like the others. [`Round`] is what the walk reads of either surface: the radius r0 + k v, k = 0 on a cylinder, where it is
 //! r to the bit. A cut cone face is always `Traced`. One that reaches the cone's tip is refused ([`ON_TIP`]).
 //!
-//! CUT-TORUS (LEDGER SR1721): a TORUS face that does not go right round its tube is walked the same way again, v its angle about the tube, a
+//! CUT-TORUS (LEDGER SR1721): a TORUS face is walked the same way again, v its angle about the tube, a
 //! circle about the tube standing where a cylinder's line does ([`Round::rung`]), a flat's or a parallel round cut's section (torcut.rs) a
-//! [`Bow`]. Always `Traced` too. Refused: one right round the tube ([`WHOLE_TUBE`]), one that comes to the ring's axis ([`ON_AXIS`]).
+//! [`Bow`]. Always `Traced` too. Refused: one that comes to the ring's axis ([`ON_AXIS`]).
+//!
+//! CUT-WHOLE-TUBE (LEDGER SR1756): one right round its tube (a pipe's bend, a hand wheel's rim) has a seam, a ring about the axis where v is both v0 and
+//! v0 + 2 pi, as a whole cylinder has one along it. Its unrolled plane is a box again, [`Round::whole`], and only a point ON the seam has two places in
+//! it: a circle about the tube and a section are read from their middles, the seam itself from which way it is run ([`Round::ring_v`]).
 
 use crate::Refusal;
 use crate::curve::{Curve, Frame};
@@ -50,12 +54,11 @@ pub const ON_TIP: &str = "a cut across a cone that comes to its point: that is n
 pub const ON_AXIS: &str = "a cut across a rounding that comes to a point (the corner of a foot rounded all round, a rim rounded to the middle): \
                            that is not built yet; make the cut first and round after, or keep it clear of that corner";
 
-/// CUT-TORUS (SR1721): the sentence for a cut of a face that runs right round its tube.
-pub const WHOLE_TUBE: &str = "a cut across the bend of a pipe or a whole ring: that is not built yet; cut the straight part beside the bend, \
-                              or, for a leg or a flange on a bend, sweep the legs and the bend as one path";
+/// CUT-WHOLE-TUBE (LEDGER SR1756): the sentence for a cut whose region goes right round a tube with no seam to bound it.
+pub const WHOLE_TUBE: &str = "a cut takes a whole ring out of a pipe's bend or a round bar's: make it in two steps, or draw what is left as pieces";
 
 /// CUT-CONE (SR1627): a cylinder or cone surface as the walk reads it (module doc). CUT-TORUS (SR1721): or a torus, v its angle about the
-/// tube, taken at the turn nearest the middle of the face's box: a face that does not go right round the tube has one v a point.
+/// tube, taken at the turn nearest the middle of the face's box: every point has one v but those on the seam of a face right round the tube.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Round {
     pub f: Frame,
@@ -65,21 +68,23 @@ pub struct Round {
     /// CUT-TORUS (SR1721): the tube's radius (r0 the ring's), 0 on a cylinder or cone; and the middle of the face's box in v.
     pub m: f64,
     pub vm: f64,
+    /// CUT-WHOLE-TUBE (LEDGER SR1756): right round the tube: `vm` stands half way round from the face's own seam, the ring at v0 that is v1 too.
+    pub whole: bool,
 }
 
 impl Round {
     /// `None` for a plane, a sphere or a torus.
     pub fn of(s: &Surface) -> Option<Round> {
         match *s {
-            Surface::Cylinder { f, r } => Some(Round { f, r0: r, k: 0.0, m: 0.0, vm: 0.0 }),
-            Surface::Cone { f, r0, k } => Some(Round { f, r0, k, m: 0.0, vm: 0.0 }),
+            Surface::Cylinder { f, r } => Some(Round { f, r0: r, k: 0.0, m: 0.0, vm: 0.0, whole: false }),
+            Surface::Cone { f, r0, k } => Some(Round { f, r0, k, m: 0.0, vm: 0.0, whole: false }),
             _ => None,
         }
     }
-    /// CUT-TORUS (SR1721): the same of a face, which may lie on a torus; `None` for one right round its tube (and for a plane or a sphere).
+    /// CUT-TORUS (SR1721): the same of a face, which may lie on a torus; `None` for a plane or a sphere.
     pub fn face(s: &Surface, uv: &UvBox) -> Option<Round> {
         match *s {
-            Surface::Torus { f, major, minor } if uv.v1 - uv.v0 < TAU - 1e-6 => Some(Round { f, r0: major, k: 0.0, m: minor, vm: (uv.v0 + uv.v1) * 0.5 }),
+            Surface::Torus { f, major, minor } => Some(Round { f, r0: major, k: 0.0, m: minor, vm: (uv.v0 + uv.v1) * 0.5, whole: uv.v1 - uv.v0 >= TAU - 1e-6 }),
             _ => Round::of(s),
         }
     }
@@ -95,6 +100,43 @@ impl Round {
     pub fn point(&self, u: f64, v: f64) -> Vec3 {
         let z = if self.m == 0.0 { v } else { self.m * libm::sin(v) };
         self.f.o + (self.f.x * libm::cos(u) + self.f.y * libm::sin(u)) * self.at(v) + self.f.z * z
+    }
+    /// CUT-WHOLE-TUBE (SR1756): the v at both ends of a run of the circle `c` about the tube. On a face right round the tube its ends may stand on the
+    /// seam, where v has two values: read off its middle, which never does (the seam splits every edge that crosses it), and its own length.
+    pub fn rung_v(&self, c: &Curve, ta: f64, tb: f64) -> (f64, f64) {
+        match c {
+            Curve::Circle { f, .. } if self.whole => {
+                let out = f.o - self.f.o;
+                let up = if f.z.dot(out.cross(self.f.z)) > 0.0 { 1.0 } else { -1.0 };
+                let (mid, half) = (self.v_of(c.point((ta + tb) * 0.5)), (tb - ta) * up * 0.5);
+                (self.at_seam(mid - half), self.at_seam(mid + half))
+            }
+            _ => (self.v_of(c.point(ta)), self.v_of(c.point(tb))),
+        }
+    }
+    /// CUT-WHOLE-TUBE (SR1756): the v of a ring about the axis that a loop with the region on its left runs along at `v`, `on` its way in u: the seam
+    /// bounds what is above it when run forward (v0) and what is below when run back (v1).
+    pub fn ring_v(&self, v: f64, on: f64) -> f64 {
+        let seam = self.vm - PI;
+        if self.whole && libm::fabs(libm::remainder(v - seam, TAU)) <= 1e-9 {
+            if on > 0.0 { seam } else { seam + TAU }
+        } else {
+            v
+        }
+    }
+    /// The v of an arc's end: a section's own where it may stand on the seam.
+    pub(crate) fn bow_v(&self, w: &Bow, t: f64) -> f64 {
+        self.at_seam(w.c.on(&self.f).v(t))
+    }
+    /// An end that stands on the seam to within rounding, on it to the bit, below or above.
+    fn at_seam(&self, v: f64) -> f64 {
+        let seam = self.vm - PI;
+        [seam, seam + TAU].into_iter().find(|s| libm::fabs(v - s) <= 1e-9).unwrap_or(v)
+    }
+    /// How far apart two tube angles are, the short way round (on a cylinder or a cone two heights).
+    fn apart(&self, a: f64, b: f64) -> f64 {
+        let d = libm::fabs(a - b);
+        if self.m > 0.0 && d > PI { libm::fabs(d - TAU) } else { d }
     }
     /// Whether an edge of the face stands at one u: a line, or a torus's circle about its tube.
     pub fn rung(&self, c: &Curve) -> bool {
@@ -203,7 +245,7 @@ pub fn is_cut(b: &Brep, fi: u32) -> bool {
         let (ta, tb) = b.coedge_range(ce);
         let d = match e.curve {
             ref c if rd.rung(c) => {
-                let dv = if rd.m > 0.0 { rd.v_of(e.curve.point(tb)) - rd.v_of(e.curve.point(ta)) } else { (e.curve.point(tb) - e.curve.point(ta)).dot(fr.z) };
+                let dv = if rd.m > 0.0 { let (a, z) = rd.rung_v(c, ta, tb); z - a } else { (e.curve.point(tb) - e.curve.point(ta)).dot(fr.z) };
                 (0.0, if dv > 0.0 { 1.0 } else { -1.0 })
             }
             Curve::Circle { f: cf, .. } => {
@@ -249,7 +291,10 @@ pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
             let (sx, sy, _) = fr.local(b.vertices[vs as usize].p);
             let ang = libm::atan2(sy, sx);
             match e.curve {
-                ref c if rd.rung(c) => info.push((false, 0.0, z(ta), z(tb), 0.0, ang, 0.0, None)),
+                ref c if rd.rung(c) => {
+                    let (va, vb) = if rd.m > 0.0 { rd.rung_v(c, ta, tb) } else { (z(ta), z(tb)) };
+                    info.push((false, 0.0, va, vb, 0.0, ang, 0.0, None));
+                }
                 Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_) => {
                     let bow = Section::of(&e.curve).map(|c| c.own(&rd, ta, tb));
                     let tm = bow.map_or((ta + tb) * 0.5, |w| (w.ta + w.tb) * 0.5);
@@ -265,12 +310,15 @@ pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
                         Curve::Circle { f: cf, .. } => {
                             let v = if rd.m > 0.0 { z(tm) } else { (cf.o - fr.o).dot(fr.z) };
                             let adv = arc_advance(cf.z.dot(fr.z), ta, tb);
+                            // A reversed face's loops run back, the region on their right.
+                            let v = rd.ring_v(v, if f.reversed { -adv } else { adv });
                             info.push((true, adv, v, v, um, ang, adv * 0.5, None));
                         }
                         _ => {
                             let Some(w) = bow else { continue };
                             let on = w.c.on(&fr);
-                            info.push((true, on.du(w.ta, w.tb), z(ta), z(tb), um, ang, on.du(w.ta, tm), bow));
+                            let (va, vb) = if rd.whole { (rd.bow_v(&w, w.ta), rd.bow_v(&w, w.tb)) } else { (z(ta), z(tb)) };
+                            info.push((true, on.du(w.ta, w.tb), va, vb, um, ang, on.du(w.ta, tm), bow));
                         }
                     }
                 }
@@ -522,11 +570,11 @@ pub fn piece_dist(p: &Piece, s: &Round, u: f64, v: f64) -> f64 {
     }
     if p.ua == p.ub {
         let (lo, hi) = (p.va.min(p.vb), p.va.max(p.vb));
-        let dv = if v < lo { lo - v } else if v > hi { v - hi } else { 0.0 };
+        let dv = if v >= lo && v <= hi { 0.0 } else { s.apart(v, lo).min(s.apart(v, hi)) };
         libm::hypot((u - p.ua) * r, dv * slant)
     } else {
         let (lo, hi) = (p.ua.min(p.ub), p.ua.max(p.ub));
         let du = if u < lo { lo - u } else if u > hi { u - hi } else { 0.0 };
-        libm::hypot(du * r, (v - p.va) * slant)
+        libm::hypot(du * r, s.apart(v, p.va) * slant)
     }
 }

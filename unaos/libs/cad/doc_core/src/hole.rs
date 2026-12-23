@@ -189,7 +189,8 @@ impl core::fmt::Display for HoleFault {
                     Fault::Brep(brep_core::Refusal::Unsupported(why))
                         if [brep_core::conecyl::THROUGH_TIP, brep_core::conecyl::BREAKS_OUT, brep_core::conecyl::ALONG_SIDE, brep_core::conecyl::TWO_SLOPES, brep_core::boolean::TAPER_NEAR,
                             // CUT-TORUS (SR1721): and what a cut across a rounding says.
-                            brep_core::trim::WHOLE_TUBE, brep_core::trim::ON_AXIS, brep_core::boolean::RING_NEAR].contains(why) => f.write_str(why),
+                            brep_core::trim::WHOLE_TUBE, brep_core::trim::ON_AXIS, brep_core::boolean::RING_NEAR,
+                            brep_core::spoke::OVER_TOP, brep_core::spoke::PAST_SIDE].contains(why) => f.write_str(why),
                     Fault::Brep(r @ brep_core::Refusal::CrossesItself { .. }) => f.write_str(&r.sentence().unwrap_or_default()),
                     _ if sink => write!(
                         f,

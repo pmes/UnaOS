@@ -78,10 +78,20 @@ fn bracket(x: f64, y: f64, z: f64) -> bool {
     if z < 3.0 { return x < 60.0 && !(x > 54.0 && yy < 6.0 && h(x - 54.0, 6.0 - yy) > 6.0) && h(((x - 42.0).abs() - 5.0).max(0.0), y - 10.0) >= 3.3 }
     x < 3.0 && z < 50.0 && !(z > 44.0 && yy < 6.0 && h(z - 44.0, 6.0 - yy) > 6.0) && h(((y - 10.0).abs() - 5.0).max(0.0), z - 34.0) >= 3.3
 }
+fn wheel(x: f64, y: f64, z: f64) -> bool {
+    let r = h(x, y);
+    let rim = h(r - 80.0, z) < 9.0;
+    let hub = r < 18.0 && z.abs() < 15.0;
+    let st = 2.0 * PI / 3.0;
+    let a = y.atan2(x); let a = a - st * (a / st).round();
+    let (along, across) = (r * a.cos(), r * a.sin());
+    let spoke = h(across, z) < 6.0 && along > 10.0 && along < 80.0;
+    (rim || hub || spoke) && !(x.abs() < 6.0 && y.abs() < 6.0)
+}
 fn main() {
     let n: u64 = 40_000_000;
     let g = 1.2207440846057596f64; let (a1, a2, a3) = (1.0 / g, 1.0 / (g * g), 1.0 / (g * g * g));
-    let parts: [(&str, fn(f64, f64, f64) -> bool, [f64; 6]); 9] = [
+    let parts: [(&str, fn(f64, f64, f64) -> bool, [f64; 6]); 10] = [("10-hand-wheel", wheel, [-90.0, 90.0, -90.0, 90.0, -15.0, 15.0]),
         ("01-hex-nut", nut, [-9.3, 9.3, -8.0, 8.0, 0.0, 8.4]), ("02-v-pulley", pulley, [-40.0, 40.0, -40.0, 40.0, 0.0, 32.0]),
         ("03-pipe-elbow-with-legs", elbow, [-32.0, 70.0, -32.0, 32.0, 0.0, 102.0]), ("04-hinge-leaf", hinge, [-4.5, 30.0, 0.0, 60.0, 0.0, 9.0]),
         ("05-pillow-block", pillow, [-70.0, 70.0, 0.0, 40.0, 0.0, 74.0]), ("06-screw-cap", cap, [-20.0, 20.0, -20.0, 20.0, 0.0, 18.0]),
