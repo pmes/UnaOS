@@ -88,7 +88,8 @@
 //!   them ([`Stmt::Bodies`]). `of=<body>` reads and writes as before.
 //! * FEA-CONTACT (SR1636): `contact <id> study=<id> of=[a b] [kind=slide] [interference=<mm> | clearance=<mm>]`: two bodies of
 //!   the study touch without being glued. They grip (no sliding while pressed) unless `kind=slide`; the interference or the
-//!   clearance is on the DIAMETER of the round face they share ([`Stmt::Contact`]).
+//!   clearance is on the DIAMETER of the round face they share ([`Stmt::Contact`]). FEA-COULOMB (SR1795): `mu=<coefficient>`: they hold
+//!   along the face by friction, up to that share of what presses them, and slide past it.
 //! * VUG-HOLE-FEATURE (SR1560): [`Stmt::Hole`], a plain, counterbored or countersunk hole in one statement ([`hole`]).
 //! * EXTRUDE-TAPER (SR1628): `extrude ... taper=<degrees>`, every wall leaning into the material. SWEEP-PATH (SR1629):
 //!   `sweep <id> sketch= outer= path=<sketch>`, a profile along straight runs and arcs; it takes `as=` / `into=` like an
@@ -389,7 +390,8 @@ pub enum Stmt {
     Bodies { stmt: Box<Stmt>, more: Vec<String> },
     /// FEA-CONTACT (SR1636): `contact <id> study=<id> of=[a b] [kind=slide] [interference=<mm> | clearance=<mm>]`, `of` two
     /// bodies of the study that touch. An older build refuses it `UnknownVerb`; without one, touching bodies are glued.
-    Contact { id: String, study: String, of: [String; 2], slides: bool, interference: Option<f64>, clearance: Option<f64> },
+    /// FEA-COULOMB (SR1795): `mu=<coefficient>` in place of `kind=slide`; an older build refuses it `UnknownKey`.
+    Contact { id: String, study: String, of: [String; 2], slides: bool, mu: Option<f64>, interference: Option<f64>, clearance: Option<f64> },
     /// FEA-CONDUCTION (SR1736): `heat <id> study=<id> face=<word> <held=<K> | power=<W> | film=<W/(m2 K)> air=<K>>`: what is known of the
     /// heat at one face, every temperature counted from the one the part was made at. An older build refuses it `UnknownVerb`.
     Heat { id: String, study: String, kind: HeatKind, face: String },
@@ -852,6 +854,8 @@ pub enum What {
     KindOfSeveral { study: String, kind: String, contact: String },
     /// FEA-CONTACT (SR1636): `of=` of a contact that is not two bodies.
     ContactBodies { contact: String, found: usize },
+    /// FEA-COULOMB (SR1795): `kind=slide`, which is without friction, and `mu=` on one contact.
+    SlidesWithFriction { contact: String },
     /// FEA-CONTACT (SR1636): an interference and a clearance on one contact.
     ContactFit { contact: String },
 }
@@ -940,6 +944,7 @@ impl core::fmt::Display for Refusal {
                 "KindOfSeveral: contact {contact} is in study {study}, which is kind={kind}: how much of a contact is pressed changes with the load, so there is no one stiffness for a frequency or a buckling; without the contact the two bodies are glued, and that is answered"
             ),
             What::ContactBodies { contact, found } => write!(f, "ContactBodies: contact {contact} is between two bodies, and of= names {found}; write of=[<body> <body>]"),
+            What::SlidesWithFriction { contact } => write!(f, "SlidesWithFriction: contact {contact} has both kind=slide, which is without friction, and mu=; keep mu= for faces that slide with friction, kind=slide for faces that slide freely"),
             What::ContactFit { contact } => write!(f, "ContactFit: contact {contact} has both interference= and clearance=; a fit is tight or loose, so keep one"),
             What::SameBody(b) => write!(f, "SameBody: body {b} is named twice; name each body once"),
             What::UnknownStd(name) => write!(f, "UnknownStd: no size {name} in the table (ISO 273, M1.6 to M30); write the diameter as d=<mm>"),

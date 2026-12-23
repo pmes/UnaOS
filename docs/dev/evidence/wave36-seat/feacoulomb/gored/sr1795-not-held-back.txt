@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/friction.rs
+- const SOFT: f64 = 2e-3;
++ const SOFT: f64 = 0.0;
+cargo test --release -p fea_core --test friction slope
+
+test a_block_on_a_slope_slips_at_its_angle ... FAILED
+thread 'a_block_on_a_slope_slips_at_its_angle' (25666) panicked at unaos/libs/cad/fea_core/tests/friction.rs:70:54:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.44s
+
+restored byte for byte

@@ -27,13 +27,18 @@ pub(super) fn names(doc: &Doc, id: &str, of: &str) -> String {
 /// The contact statements of study `id` (FEA-CONTACT, SR1637): each's id, its bodies and its words.
 fn contact_of<'d>(doc: &'d Doc, id: &'d str) -> impl Iterator<Item = (&'d str, String)> + 'd {
     doc.stmts.iter().filter_map(move |s| match s.plain() {
-        Stmt::Contact { id: c, study, of: [a, b], slides, interference, clearance } if study == id => {
+        Stmt::Contact { id: c, study, of: [a, b], slides, mu, interference, clearance } if study == id => {
             let fit = match (interference, clearance) {
                 (Some(x), _) => format!(", {} mm of interference on the diameter", plain(*x)),
                 (_, Some(x)) => format!(", {} mm of clearance on the diameter", plain(*x)),
                 _ => String::new(),
             };
-            Some((c.as_str(), format!("contact {c}: {a} and {b} {}{fit}", if *slides { "slide on each other" } else { "grip each other" })))
+            let how = match mu {
+                _ if *slides => "slide on each other".to_string(),
+                Some(mu) => format!("hold each other by friction, coefficient {}", plain(*mu)),
+                None => "grip each other".to_string(),
+            };
+            Some((c.as_str(), format!("contact {c}: {a} and {b} {how}{fit}")))
         }
         _ => None,
     })
@@ -61,6 +66,7 @@ fn contact_lines(c: &doc_core::SolvedContact) -> Vec<String> {
         num(r.mean()), num(lo), num(hi), num(at.x), num(at.y), num(at.z), num(r.force)
     ));
     match r.slides {
+        _ if r.rub.is_some() => out.extend(r.rub.iter().flat_map(|x| friction_lines(c, x))), // FEA-COULOMB (SR1795)
         true => out.push(format!("contact {id} slides without friction, and only by a little: its nodes stay with the ones they are drawn on")),
         false => out.extend(grip_lines(c)), // FEA-GRIP (SR1735)
     }
@@ -144,6 +150,7 @@ pub(super) fn glue_next<X: Face>(view: &mut View<X>) -> bool {
 
 /// What the figure is.
 pub(super) const FIT: &str = "interference on the diameter";
+pub(super) const MU: &str = "friction coefficient";
 
 /// `j`: the pair under the pointer (of several it touches, the one whose shared face is nearest; the study's only pair wherever
 /// the pointer is) taken into the number entry: a contact at its own figure, a glued pair as a press fit.
@@ -186,17 +193,17 @@ pub(super) fn join<X: Face>(view: &mut View<X>) -> bool {
     };
     let pair = t.bodies.map(|b| names[b].clone());
     let held = doc.stmts.iter().enumerate().find_map(|(i, s)| match s.plain() {
-        Stmt::Contact { study, of, slides, interference, clearance, .. } if *study == id && of.iter().all(|b| pair.contains(b)) => {
-            Some((i, of.clone(), *slides, interference.unwrap_or(0.0) - clearance.unwrap_or(0.0)))
+        Stmt::Contact { study, of, slides, mu, interference, clearance, .. } if *study == id && of.iter().all(|b| pair.contains(b)) => {
+            Some((i, of.clone(), *slides, *mu, interference.unwrap_or(0.0) - clearance.unwrap_or(0.0)))
         }
         _ => None,
     });
-    let (of, slides, fit, replaces) = match held {
-        Some((i, of, slides, fit)) => (of, slides, fit, Some(i)),
-        None => (pair, false, 0.0, None),
+    let (of, slides, mu, fit, replaces) = match held {
+        Some((i, of, slides, mu, fit)) => (of, slides, mu, fit, Some(i)),
+        None => (pair, false, None, 0.0, None),
     };
     view.study.status = None;
-    view.study.mode = Mode::Draft(Draft { what: What::Contact { of, slides: Some(slides), fit, round: t.round }, face: None, on: None, step: 0, text: String::new(), flag: 0, replaces });
+    view.study.mode = Mode::Draft(Draft { what: What::Contact { of, slides: Some(slides), mu, fit, round: t.round }, face: None, on: None, step: 0, text: String::new(), flag: 0, replaces });
     enter_step(view);
     true
 }
@@ -219,12 +226,15 @@ fn from_face<X: Face>(view: &View<X>, k: u32, id: Id, p: Vec3) -> f64 {
 /// `j` in the entry: grip, slide, glued, grip again; what is typed goes along. Nothing is written before Enter.
 pub(super) fn next_joint<X: Face>(view: &mut View<X>, mut d: Draft, step: Step) -> bool {
     if let Step::Number(..) = step {
-        if let Err(e) = apply_value(&mut d.what, step, &d.text.clone()) {
+        // What is typed of a friction goes with it.
+        if let (true, Err(e)) = (step != Step::Number(MU, ""), apply_value(&mut d.what, step, &d.text.clone())) {
             view.study.status = Some((e, true));
             return true;
         }
     }
-    if let What::Contact { slides, .. } = &mut d.what {
+    d.step = 0;
+    if let What::Contact { slides, mu, .. } = &mut d.what {
+        *mu = None;
         *slides = match *slides {
             Some(false) => Some(true),
             Some(true) => None,
@@ -237,26 +247,52 @@ pub(super) fn next_joint<X: Face>(view: &mut View<X>, mut d: Draft, step: Step) 
     true
 }
 
+/// FEA-COULOMB (SR1795): `m` in the entry: the two hold each other by friction, its coefficient typed; `m` again: they grip whatever it takes.
+/// The fit typed goes along.
+pub(super) fn friction<X: Face>(view: &mut View<X>, mut d: Draft, step: Step) -> bool {
+    if step == Step::Number(FIT, "mm") {
+        if let Err(e) = apply_value(&mut d.what, step, &d.text.clone()) {
+            view.study.status = Some((e, true));
+            return true;
+        }
+    }
+    d.step = 0;
+    if let What::Contact { slides, mu, .. } = &mut d.what {
+        (*slides, *mu) = (Some(false), if mu.is_some() { None } else { Some(0.0) });
+    }
+    view.study.status = None;
+    view.study.mode = Mode::Draft(d);
+    enter_step(view);
+    true
+}
+
 /// The entry's line.
 pub(super) fn joint_prompt(d: &Draft, step: Step) -> String {
-    let What::Contact { of: [a, b], slides, round, .. } = &d.what else { return String::new() };
+    let What::Contact { of: [a, b], slides, mu, round, .. } = &d.what else { return String::new() };
     let (how, next) = match slides {
+        Some(false) if mu.is_some() => ("hold each other by friction", "slide"),
         Some(false) => ("grip each other (a press fit)", "slide"),
         Some(true) => ("slide on each other and may part", "glued"),
         None => ("are glued", "a press fit"),
     };
     let figure = match step {
+        Step::Number(MU, _) => format!("; {MU} (over 0, of your own two surfaces: none is held here): {}_", d.text),
         Step::Number(name, unit) => format!("; {name} ({unit}; a minus is a clearance, nothing typed is neither): {}_", d.text),
         _ if slides.is_some() && !round => "; the face they share is flat, so it has no diameter for an interference".to_string(),
         _ => String::new(),
     };
-    format!("{a} and {b} {how} where they touch{figure} ; Enter sets it, j: {next}, Esc cancels")
+    let friction = match (slides, mu) {
+        (Some(false), None) => ", m: friction",
+        (Some(false), Some(_)) => ", m: a press fit",
+        _ => "",
+    };
+    format!("{a} and {b} {how} where they touch{figure} ; Enter {}, j: {next}{friction}, Esc cancels", if steps(&d.what).len() > d.step + 1 { "next" } else { "sets it" })
 }
 
 /// Enter: the `contact` statement made, changed or (glued) taken out; ONE snapshot. A figure left as it was keeps the
 /// expression it is written with.
 pub(super) fn finish_joint<X: Face>(view: &mut View<X>, d: Draft) -> bool {
-    let What::Contact { of, slides, fit, .. } = d.what else { return false };
+    let What::Contact { of, slides, mu, fit, .. } = d.what else { return false };
     let Some((_, study, ..)) = current(view) else { return false };
     let doc = view.design.journal.doc.clone();
     let mut stmts = doc.stmts.clone();
@@ -270,9 +306,9 @@ pub(super) fn finish_joint<X: Face>(view: &mut View<X>, d: Draft) -> bool {
         return after_commit(view, Ok(()));
     };
     let id = was.as_ref().and_then(|(_, s)| s.id().map(String::from)).unwrap_or_else(|| fresh_id(&doc, "c"));
-    let new = Stmt::Contact { id, study, of, slides, interference: (fit > 0.0).then_some(fit), clearance: (fit < 0.0).then_some(-fit) };
+    let new = Stmt::Contact { id, study, of, slides, mu, interference: (fit > 0.0).then_some(fit), clearance: (fit < 0.0).then_some(-fit) };
     match was {
-        Some((i, Stmt::Driven { stmt, exprs })) if matches!((&*stmt, &new), (Stmt::Contact { interference: a, clearance: b, .. }, Stmt::Contact { interference: c, clearance: e, .. }) if a == c && b == e) => {
+        Some((i, Stmt::Driven { stmt, exprs })) if matches!((&*stmt, &new), (Stmt::Contact { mu: m, interference: a, clearance: b, .. }, Stmt::Contact { mu: n, interference: c, clearance: e, .. }) if m == n && a == c && b == e) => {
             stmts[i] = Stmt::Driven { stmt: alloc::boxed::Box::new(new), exprs };
         }
         Some((i, _)) => stmts[i] = new,
@@ -450,5 +486,29 @@ fn grip_lines(c: &doc_core::SolvedContact) -> Vec<String> {
     vec![
         format!("{whole}; {place} (its rim left out: the stress there does not settle)"),
         format!("between the two, places slip and pass their load on; the study holds {id} fast and says nothing of what happens once it slips. Compare with the coefficient of your two surfaces: none is held here"),
+    ]
+}
+
+/// FEA-COULOMB (SR1795): THE LINES of a face held by friction: how much of what would make it slide is used, where it slides already, what
+/// friction carries, and what one loading does not say.
+fn friction_lines(c: &doc_core::SolvedContact, x: &fea_core::contact::Rub) -> Vec<String> {
+    let (id, share) = (&c.id, |v: f64| fea_core::peak::percent(v, false));
+    let whole = match c.answer.need {
+        Some(m) if m < 5e-5 => "nothing pushes or twists it along its face".to_string(),
+        Some(m) => format!("it holds, with {} in hand: the whole face would slide under a coefficient of {}", share((1.0 - m / x.mu).max(0.0)), num(m)),
+        None => "its face cannot slide as one, for the supports or its own shape stop it".to_string(),
+    };
+    let place = match x.worst {
+        Some((at, _)) if x.sliding > 0.0 => {
+            let part = if x.sliding > c.answer.pressed * (1.0 - 1e-9) { "all of what is pressed slides a little".to_string() } else { format!("{} of what is pressed slides a little and the rest sticks", share(x.sliding / c.answer.pressed)) };
+            format!("{part}, the furthest {} mm at ({}, {}, {}) mm", num(x.far), num(at.x), num(at.y), num(at.z))
+        }
+        Some((at, most)) => format!("no place slides, the nearest to it at ({}, {}, {}) mm with {} of its friction used", num(at.x), num(at.y), num(at.z), share(most)),
+        None => "nothing presses it".to_string(),
+    };
+    vec![
+        format!("contact {id} by friction, coefficient {}: {whole}; {place}", num(x.mu)),
+        format!("friction carries {} N of the {} N it could at {id}, each place's own added up", num(x.used), num(x.most)),
+        format!("the loads are put on once and all together: put on in another order, or taken off and on again, {id} may hold differently"),
     ]
 }

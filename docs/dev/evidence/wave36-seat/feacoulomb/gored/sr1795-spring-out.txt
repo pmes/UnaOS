@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/friction.rs
+- stiff: grade[i] * (most / over).min(STIFFEST)
++ stiff: 0.0 * (most / over).min(STIFFEST)
+cargo test --release -p fea_core --test friction pin_settles
+
+test a_pin_settles_to_one_state_from_either_start ... FAILED
+thread 'a_pin_settles_to_one_state_from_either_start' (21000) panicked at unaos/libs/cad/fea_core/tests/friction.rs:186:13:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1.69s
+
+restored byte for byte

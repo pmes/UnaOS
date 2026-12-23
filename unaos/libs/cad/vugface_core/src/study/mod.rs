@@ -105,7 +105,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("n", "on a stress result: the force each support carries, in newtons, and their balance (n again: the stress)"),
     ("k / Shift+k", "check the peak on a coarser mesh / with a third level too"),
     ("g", "glue the next body that has a material into the study (after the last one: its first body alone)"),
-    ("j", "glued, a press fit or a slide, for the two touching bodies under the pointer (j again: the next); type the interference in mm (a minus is a clearance), Enter sets it"),
+    ("j", "glued, a press fit or a slide, for the two touching bodies under the pointer (j again: the next); type the interference in mm (a minus is a clearance), Enter sets it; m: they hold by friction, its coefficient typed"),
     ("c", "how the loads swing: they stand, swing equally both ways, or go on and off; a stress result then says how long that would last"),
     ("[ / ]", "on a natural-frequency or buckling result: the previous / next mode"),
     ("PageDown / PageUp", "the result's sentences, when they do not all fit (the last line says how many more)"),
@@ -233,7 +233,8 @@ pub enum What {
     Study { h: f64, quarter: Option<u32>, kind: Option<doc_core::StudyKind>, modes: Option<u32> },
     /// FACE-CONTACT-KEY (SR1658): how two touching bodies hold each other: glued (`slides` None: no statement), gripping or
     /// sliding; `fit` the mm on the diameter of the `round` face they share (over zero an interference, under it a clearance).
-    Contact { of: [String; 2], slides: Option<bool>, fit: f64, round: bool },
+    /// FEA-COULOMB (SR1795): `mu` the friction they grip with, None: whatever it takes.
+    Contact { of: [String; 2], slides: Option<bool>, mu: Option<f64>, fit: f64, round: bool },
 }
 
 /// One step of a draft.

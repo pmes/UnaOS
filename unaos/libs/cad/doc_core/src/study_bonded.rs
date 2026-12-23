@@ -165,7 +165,7 @@ fn solve_fault(s: &StudyOut, error: FeaError) -> StudyFault {
     let names = s.bodies();
     if let Some(said) = error.contact_words(&|b| names.get(b).cloned().unwrap_or_default()) {
         let about = |x: &&(crate::StudyItem, fea_core::contact::Contact)| match &error {
-            FeaError::Contact { bodies, .. } | FeaError::ContactSlid { bodies, .. } => x.1.bodies == *bodies,
+            FeaError::Contact { bodies, .. } | FeaError::ContactSlid { bodies, .. } | FeaError::ContactSlips { bodies, .. } | FeaError::FrictionNotSettled { bodies, .. } => x.1.bodies == *bodies,
             _ => s.contacts.len() == 1,
         };
         // Of two contacts between the same bodies the second is the one too many.
@@ -253,7 +253,8 @@ fn once_with<R>(s: &StudyOut, h: f64, quarter: Option<u32>, (ecap, ewhose): (u64
     for w in &mut fc.walls {
         w.faces = [0, 1].map(|k| wall(s, &one, w.ids[k], &w.faces[k]));
     }
-    if !tell(StudyStage::Meshing, Some(0.0), forecast_said(&fc, !s.contacts.is_empty(), s.some_stand())) {
+    let holds = (!s.contacts.is_empty()).then(|| if s.contacts.iter().any(|c| c.1.mu.is_some()) { Holds::Rubs } else { Holds::Fast });
+    if !tell(StudyStage::Meshing, Some(0.0), forecast_said(&fc, holds, s.some_stand())) {
         return Err(Level2::Stopped(StudyStage::Meshing));
     }
     let mut mw = |m: volmesh_core::MeshProgress| tell(StudyStage::Meshing, None, alloc::format!("meshing (round {}: {})", m.round, m.step));

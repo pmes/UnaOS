@@ -140,7 +140,7 @@ pub(super) fn several(verb: &str, id: Option<&(String, u32)>, items: &mut Vec<It
 
 // ---- FEA-CONTACT (SR1636): two bodies that touch without being glued ----
 
-/// `contact <id> study= of=[a b] [kind=slide] [interference= | clearance=]` past its id: two bodies, different (`SameBody`,
+/// `contact <id> study= of=[a b] [kind=slide | mu=] [interference= | clearance=]` past its id: two bodies, different (`SameBody`,
 /// `ContactBodies`); the fit one of the two and over zero (`ContactFit`, `BadValue`). Whether the study holds the bodies is
 /// replay's to say.
 pub(super) fn contact(id: (String, u32), mut f: Fields, st: &mut State) -> Result<Stmt, Refusal> {
@@ -169,19 +169,22 @@ pub(super) fn contact(id: (String, u32), mut f: Fields, st: &mut State) -> Resul
         Some(k) if matches!(&k.val, Val::Word(w) if w == "slide") => true,
         Some(k) => return Err(bad(&k, "kind", line)),
     };
-    let mut fit = |k: &'static str| -> Result<Option<f64>, Refusal> {
+    let mut over_nought = |k: &'static str| -> Result<Option<f64>, Refusal> {
         let Some(v) = f.opt(k) else { return Ok(None) };
         let x = num(&v, k, line)?;
         if x > 0.0 { Ok(Some(x)) } else { Err(bad(&v, k, line)) }
     };
-    let (interference, clearance) = (fit("interference")?, fit("clearance")?);
+    let (mu, interference, clearance) = (over_nought("mu")?, over_nought("interference")?, over_nought("clearance")?);
+    if slides && mu.is_some() {
+        return Err(Refusal { line, col: id.1, what: What::SlidesWithFriction { contact: id.0 } });
+    }
     if interference.is_some() && clearance.is_some() {
         return Err(Refusal { line, col: id.1, what: What::ContactFit { contact: id.0 } });
     }
     f.done()?;
     let id = st.declare(id, line, Kind::Analysis, None)?;
     st.touching.insert(study.clone(), id.clone());
-    Ok(Stmt::Contact { id, study, of, slides, interference, clearance })
+    Ok(Stmt::Contact { id, study, of, slides, mu, interference, clearance })
 }
 
 // ---- FEA-CONDUCTION (SR1736): what is known of the heat at one face ----

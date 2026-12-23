@@ -1,0 +1,12 @@
+RED
+unaos/libs/cad/fea_core/src/contact.rs
+- plus(&along, &outer(a + b, on(&along, b)), -1.0 / (1.0 + a.dot(b)))
++ if a == b { NIL } else { along }
+cargo test --release -p doc_core --test study_friction shrink
+
+test a_longer_shrink_fit_holds_to_mu_p_a_r ... ignored, release: 14 long, three segments a quarter turn, ten studies of 6 to 15 solves
+test a_shrink_fit_holds_to_mu_p_a_r ... FAILED
+thread 'a_shrink_fit_holds_to_mu_p_a_r' (17892) panicked at unaos/libs/cad/doc_core/tests/study_friction.rs:144:72:
+test result: FAILED. 0 passed; 1 failed; 1 ignored; 0 measured; 4 filtered out; finished in 42.95s
+
+restored byte for byte

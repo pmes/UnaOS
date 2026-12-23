@@ -434,7 +434,7 @@ fn mesh_and_run_with<R>(
             }
             match volmesh_core::general_forecast(&s.body, &params, &general, tol) {
                 Ok(fc) => {
-                    if !tell(StudyStage::Meshing, Some(0.0), forecast_said(&spelled_forecast(s, fc), false, s.some_stand())) {
+                    if !tell(StudyStage::Meshing, Some(0.0), forecast_said(&spelled_forecast(s, fc), None, s.some_stand())) {
                         return Err(Level2::Stopped(StudyStage::Meshing));
                     }
                 }
@@ -1159,7 +1159,7 @@ pub fn meshed_words(mesh: &BodyMesh) -> String {
 /// VOLMESH-FORECAST (LEDGER SR1542): the forecast in a person's words: "meshing: about N/2 to 2N elements, about A to B MB,
 /// <seconds | minutes | tens of minutes or more>; the thinnest wall <gap> mm between <face> and <face> at (x, y, z)".
 pub fn forecast_words(fc: &volmesh_core::Forecast) -> String {
-    forecast_said(fc, false, false)
+    forecast_said(fc, None, false)
 }
 
 /// The most the direct solve of a contact study holds (CONTACT-PASS-COST, SR1635), on `n` elements: it is taken up to
@@ -1175,15 +1175,27 @@ fn direct_most(n: u64) -> f64 {
 const SWING_SECONDS: f64 = 2.0;
 const SWING_BYTES: f64 = 1.11;
 
+/// FEA-COULOMB (SR1795): how the bodies of a study that touch hold each other, for its forecast.
+#[derive(Clone, Copy, PartialEq)]
+enum Holds {
+    Fast,
+    /// By friction, with a coefficient.
+    Rubs,
+}
+
+/// The solves friction takes. MEASURED: 5 to 25 on the tests' joints and a document's of 28,188 degrees of freedom.
+const FRICTION_SOLVES: (usize, usize) = (5, 25);
+
 /// Degrees of freedom to a T10 element. MEASURED: 4.3 (30,060 elements) to 5.2 (675).
 const DOFS_PER_ELEMENT: f64 = 5.2;
 
 /// [`forecast_words`]; `contact`: the study may take the direct road of a contact, whose factor the upper figure then holds;
 /// `twice` (SR1761): the study is solved again for the loads that swing.
-fn forecast_said(fc: &volmesh_core::Forecast, contact: bool, twice: bool) -> String {
+fn forecast_said(fc: &volmesh_core::Forecast, contact: Option<Holds>, twice: bool) -> String {
     let (lo, hi) = (fc.elements / FORECAST_SPREAD, fc.elements.saturating_mul(FORECAST_SPREAD));
     let mb = |n: u64| libm::ceil(n as f64 * FORECAST_BYTES_PER_ELEMENT * if twice { SWING_BYTES } else { 1.0 } / 1048576.0) as u64;
-    let secs = hi as f64 * FORECAST_SECONDS_PER_ELEMENT * if twice { SWING_SECONDS } else { 1.0 };
+    let rubs = contact == Some(Holds::Rubs);
+    let secs = hi as f64 * FORECAST_SECONDS_PER_ELEMENT * if twice { SWING_SECONDS } else { 1.0 } * if rubs { FRICTION_SOLVES.1 as f64 } else { 1.0 };
     let class = if secs <= 10.0 {
         "seconds"
     } else if secs <= 600.0 {
@@ -1191,11 +1203,14 @@ fn forecast_said(fc: &volmesh_core::Forecast, contact: bool, twice: bool) -> Str
     } else {
         "tens of minutes or more"
     };
-    let direct = if contact { libm::ceil(direct_most(hi) / 1048576.0) as u64 } else { 0 };
-    let with = if contact { " with the direct solve a contact may take" } else { "" };
+    let direct = if contact.is_some() { libm::ceil(direct_most(hi) / 1048576.0) as u64 } else { 0 };
+    let with = if contact.is_some() { " with the direct solve a contact may take" } else { "" };
     let mut w = alloc::format!("meshing: about {lo} to {hi} elements, about {} to {} MB{with}, {class}", mb(lo), mb(hi) + direct);
     if twice {
         w.push_str(", solved a second time for the loads that swing");
+    }
+    if rubs {
+        w.push_str(&alloc::format!(", solved {} to {} times over for the friction", FRICTION_SOLVES.0, FRICTION_SOLVES.1));
     }
     if let Some(t) = fc.walls.first() {
         w.push_str(&alloc::format!(

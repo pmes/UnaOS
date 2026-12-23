@@ -111,6 +111,9 @@ pub(super) fn draft_key<X: Face>(view: &mut View<X>, mut d: Draft, k: &str, fk: 
     if k == "j" && matches!(d.what, What::Contact { .. }) {
         return bonded::next_joint(view, d, step);
     }
+    if k == "m" && matches!(d.what, What::Contact { .. }) {
+        return bonded::friction(view, d, step); // FEA-COULOMB (SR1795)
+    }
     match step {
         Step::Said => fk == Some(FieldKey::Enter) && next_step(view),
         Step::Face | Step::Point => {

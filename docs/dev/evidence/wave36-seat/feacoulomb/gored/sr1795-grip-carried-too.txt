@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/contact.rs
+- Some(if self.list[c.contact].mu.is_some() {
++ Some(if !self.slides(c) {
+cargo test --release -p fea_core --test contact without_a
+
+test without_a_coefficient_nothing_moves ... FAILED
+thread 'without_a_coefficient_nothing_moves' (26357) panicked at unaos/libs/cad/fea_core/tests/contact.rs:663:24:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 2.10s
+
+restored byte for byte

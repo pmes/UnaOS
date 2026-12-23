@@ -140,7 +140,11 @@ pub fn steps(w: &What) -> Vec<Step> {
             Step::Flags(&["natural frequencies", "buckling"]),
             Step::Number("modes (0: the default, 6 or 1)", ""),
         ],
-        What::Contact { slides, round, .. } => vec![if slides.is_some() && *round { Step::Number(bonded::FIT, "mm") } else { Step::Said }],
+        What::Contact { slides, mu, round, .. } => {
+            let rub = mu.map(|_| Step::Number(bonded::MU, ""));
+            let fit = (slides.is_some() && *round).then_some(Step::Number(bonded::FIT, "mm"));
+            if rub.is_none() && fit.is_none() { vec![Step::Said] } else { rub.into_iter().chain(fit).collect() }
+        }
         What::Support(k) => match k {
             SupportKind::Fixed | SupportKind::Roller => vec![Step::Face],
             SupportKind::Cylinder { .. } => vec![Step::Face, Step::Flags(&["radial", "axial", "tangential"])],
@@ -239,6 +243,8 @@ pub(super) fn value_text(w: &What, step: Step) -> String {
         (What::Load(LoadKind::Remote { force, .. }), Step::Vector(..)) => v(force),
         (What::Load(LoadKind::Pressure(p) | LoadKind::Temperature(p)), Step::Number(..)) => plain(*p),
         (What::Heat(k), Step::Number(n, _)) => plain(heat::value(k, n)),
+        (What::Contact { mu: Some(mu), .. }, Step::Number(bonded::MU, _)) if *mu > 0.0 => plain(*mu),
+        (What::Contact { .. }, Step::Number(bonded::MU, _)) => String::new(),
         (What::Contact { fit, .. }, Step::Number(..)) if *fit != 0.0 => plain(*fit),
         _ => String::new(),
     }
@@ -265,6 +271,15 @@ pub(super) fn apply_value(w: &mut What, step: Step, text: &str) -> Result<(), St
             }
         }
         Step::Number(name, unit) => {
+            if let (What::Contact { mu, .. }, bonded::MU) = (&mut *w, name) {
+                return match n[..] {
+                    [x] if x.is_finite() && x > 0.0 => {
+                        *mu = Some(x);
+                        Ok(())
+                    }
+                    _ => Err("the friction coefficient: one number over 0, for your own two surfaces (none is held here); m takes friction out".into()),
+                };
+            }
             if let (What::Contact { fit, .. }, true) = (&mut *w, n.is_empty()) {
                 *fit = 0.0; // Nothing typed: neither tight nor loose.
                 return Ok(());

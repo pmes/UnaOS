@@ -70,6 +70,8 @@ pub struct BondedStudy<'a> {
     pub contacts: Vec<Contact>,
     /// Start the passes from every contact open instead of closed: the settled answer is the same.
     pub start_open: bool,
+    /// FEA-COULOMB (SR1795): start a contact with friction from every corner stuck instead of sliding: the settled answer is the same.
+    pub start_stuck: bool,
     /// The passes before `ContactNotSettled` ([`contact::MOST_PASSES`]).
     pub most_passes: usize,
     /// Whether the passes after the first use its factor (CONTACT-PASS-COST, SR1635): the answer is the same, bit for bit.
@@ -86,7 +88,7 @@ pub struct BondedStudy<'a> {
 
 impl<'a> BondedStudy<'a> {
     pub fn new(bodies: Vec<BondedBody<'a>>, tol: Tol) -> BondedStudy<'a> {
-        BondedStudy { bodies, supports: Vec::new(), loads: Vec::new(), contacts: Vec::new(), start_open: false, most_passes: contact::MOST_PASSES, reuse: contact::Reuse::Cheaper, most_iterations: None, road: Road::Auto, precond: Precond::Sa, budget: usize::MAX, tol, heat: None }
+        BondedStudy { bodies, supports: Vec::new(), loads: Vec::new(), contacts: Vec::new(), start_open: false, start_stuck: false, most_passes: contact::MOST_PASSES, reuse: contact::Reuse::Cheaper, most_iterations: None, road: Road::Auto, precond: Precond::Sa, budget: usize::MAX, tol, heat: None }
     }
 
     /// Body `i` as a study of its own (its mesh, material, supports and loads; the gravity and the temperature are every

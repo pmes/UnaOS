@@ -95,7 +95,7 @@ impl Kept {
         for i in self.new_ones(c, closed).0 {
             let mut but = vec![true; c.pairs.len()];
             but[i] = false;
-            let t = c.ties(&but);
+            let t = c.ties(&but, &[]);
             let p = &c.pairs[i];
             for d in ways(c, p) {
                 if !go_on() {

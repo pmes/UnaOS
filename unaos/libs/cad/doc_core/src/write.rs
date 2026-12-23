@@ -613,12 +613,15 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             }
         }
         // FEA-CONTACT (SR1636)
-        Stmt::Contact { id, study, of, slides, interference, clearance } => {
+        Stmt::Contact { id, study, of, slides, mu, interference, clearance } => {
             w.head("contact", id);
             w.w("study", study);
             w.w("of", &format!("[{}]", of.join(" ")));
             if *slides {
                 w.w("kind", "slide");
+            }
+            if let Some(x) = mu {
+                w.f("mu", *x);
             }
             if let Some(x) = interference {
                 w.f("interference", *x);

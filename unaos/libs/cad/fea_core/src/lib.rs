@@ -237,6 +237,10 @@ pub enum FeaError {
     ContactLifts { body: usize },
     /// FEA-CONTACT (SR1634): after `passes` solves `flips` corners of the contact faces still change between open and closed.
     ContactNotSettled { passes: usize, flips: usize },
+    /// FEA-COULOMB (SR1795): a friction coefficient of `mu` does not hold `bodies`: the whole face slides.
+    ContactSlips { bodies: [usize; 2], mu: f64 },
+    /// FEA-COULOMB (SR1795): after `passes` solves friction on the contact between `bodies` still changes.
+    FrictionNotSettled { bodies: [usize; 2], mu: f64, passes: usize },
     /// FEA-CONTACT (SR1634): the faces of `bodies` slide `by` mm over each other, past [`contact::MOST_SLIDE`] of the narrowest
     /// shared face's `width`.
     ContactSlid { bodies: [usize; 2], by: f64, width: f64 },
@@ -268,6 +272,16 @@ impl FeaError {
             FeaError::ContactLifts { body } => {
                 format!("ContactLifts: the loads pull {} off the faces it rests on and nothing else holds it; add a support, or turn the load", name(*body))
             }
+            FeaError::ContactSlips { bodies: [a, b], mu } => format!(
+                "ContactSlips: a friction coefficient of {mu} does not hold {} and {} together: under these loads the whole face slides; press them harder, load them less, or add a support that stops it",
+                name(*a),
+                name(*b)
+            ),
+            FeaError::FrictionNotSettled { bodies: [a, b], mu, passes } => format!(
+                "FrictionNotSettled: after {passes} solves the friction between {} and {} (coefficient {mu}) still changes, as it does very near the load they slip at; no answer is given; load them a little less, or press them a little harder",
+                name(*a),
+                name(*b)
+            ),
             FeaError::ContactSlid { bodies: [a, b], by, width } => format!(
                 "ContactSlid: {} and {} slide {by:.3} mm over each other, more than {:.0} % of the {width:.3} mm their narrowest shared face is wide; this study is for faces that stay about where they are drawn",
                 name(*a),
@@ -348,6 +362,8 @@ impl fmt::Display for FeaError {
             | FeaError::ContactLoose { .. }
             | FeaError::ContactLifts { .. }
             | FeaError::ContactSlid { .. }
+            | FeaError::ContactSlips { .. }
+            | FeaError::FrictionNotSettled { .. }
             | FeaError::ContactNotSettled { .. } => f.write_str(&self.contact_words(&|b| alloc::format!("body {}", b + 1)).unwrap_or_default()),
             FeaError::BondNodes { body, what } => write!(f, "BondNodes: body {}: {what}", body + 1),
             FeaError::Solve(e) => write!(f, "Solve: {:?}", e),
