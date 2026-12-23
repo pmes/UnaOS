@@ -6966,8 +6966,9 @@ fn pend_lock(block: bool) -> bool {
     }
 }
 
-/// A held-back dir entry that nothing guards (`expect` = None) was refused by the disk and dropped: the next [`settle_dirent`] says so.
-static PEND_LOST: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// The disk whose held-back dir entry, one that nothing guards (`expect` = None), was refused and dropped: that disk's next
+/// [`settle_dirent`] says so.
+static PEND_LOST: crate::sync::Mutex<Option<BlockSource>> = crate::sync::Mutex::new(None);
 
 /// Write the pending dir entry (RMW of its sector: first cluster, size, mtime) and clear it; one the disk refused stays
 /// pending while its slot can be compared again (F24, SR10463). Lock held.
@@ -6976,10 +6977,12 @@ fn pend_write_locked() -> Result<(), FatError> {
     let slot = unsafe { &mut *PEND.0.get() };
     let Some(p) = *slot else { return Ok(()) };
     let mut done = |r: Result<(), FatError>| {
-        if r.is_ok() || p.expect.is_none() {
+        if r.is_ok() || (p.expect.is_none() && !matches!(r, Err(FatError::Busy))) { // a busy disk said nothing about the entry: it stays
             *slot = None;
             PEND_VALID.store(false, Ordering::Release);
-            PEND_LOST.fetch_or(r.is_err(), Ordering::AcqRel);
+            if r.is_err() {
+                *PEND_LOST.lock() = Some(p.source);
+            }
         }
         r
     };
@@ -7010,17 +7013,25 @@ fn pend_write_locked() -> Result<(), FatError> {
 }
 
 /// F2/F24 (SR10463), for `fsync`: the size and first cluster a grown file still owes its directory are on the disk when this
-/// answers `Ok`. The disk's own answer otherwise.
-pub fn settle_dirent() -> Result<(), FatError> {
+/// answers `Ok`. The disk's own answer otherwise. F32 (SR10476): asked for the disk `source` alone; another disk's entry is
+/// neither written nor answered for here.
+pub fn settle_dirent(source: BlockSource) -> Result<(), FatError> {
     if PEND_VALID.load(Ordering::Acquire) {
         with_dir_lock(|| {
             pend_lock(true);
-            let r = pend_write_locked();
+            // SAFETY: PEND_LOCK held.
+            let here = unsafe { &*PEND.0.get() }.as_ref().is_some_and(|p| p.source == source);
+            let r = if here { pend_write_locked() } else { Ok(()) };
             PEND_LOCK.store(false, Ordering::Release);
             r
         })?;
     }
-    if PEND_LOST.swap(false, Ordering::AcqRel) { Err(FatError::Io) } else { Ok(()) }
+    let mut lost = PEND_LOST.lock();
+    if *lost == Some(source) {
+        *lost = None;
+        return Err(FatError::Io);
+    }
+    Ok(())
 }
 
 /// Flush the deferred dir entry (blocking). `by` names the trigger for the `[fs] dirent flushed by=` line

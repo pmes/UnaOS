@@ -1069,10 +1069,21 @@ pub fn msync(p: &mut LinuxProc, addr: u64, len: u64, _flags: u64) -> i64 {
 
 /// `fsync` / `fdatasync` (74, 75) of the open file `pin`: a `write` is in the file when it answers, a changed page of a shared
 /// mapping is not, so this program's pages of the file go home first (SR10442). Then the size and place a FAT holds back for a
-/// file that grew (SR10463); a UnaFS write has committed both when it answers. -EIO, as `msync`, when one did not.
+/// file that grew, on this file's disk only (SR10463, SR10476); a busy disk is waited for, as for the pages. A UnaFS write has
+/// committed both when it answers. -EIO, as `msync`, when one did not.
 pub fn fsync(p: &mut LinuxProc, pin: &crate::fs::openobj::ObjRef) -> i64 {
-    let pages = p.asp.writeback_of(0, CANON_MAX, Some(&pin.key), Some(&mut Wait::new())).is_all();
-    if pages && crate::fs::fat::settle_dirent().is_ok() { 0 } else { -EIO }
+    let mut wait = Wait::new();
+    if !p.asp.writeback_of(0, CANON_MAX, Some(&pin.key), Some(&mut wait)).is_all() {
+        return -EIO;
+    }
+    let crate::fs::openobj::ObjKey::Fat { source, .. } = pin.key else { return 0 };
+    loop {
+        match crate::fs::fat::settle_dirent(source) {
+            Ok(()) => return 0,
+            Err(crate::fs::fat::FatError::Busy) if wait.again() => {}
+            Err(_) => return -EIO,
+        }
+    }
 }
 
 /// `mincore(addr, len, vec)` (27): one byte per page, bit 0 = resident.
