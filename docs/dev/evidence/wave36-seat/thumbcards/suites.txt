@@ -1,0 +1,38 @@
+The suites of the thumbcards arc, each whole and with none failed. Known reds not run here: stria's and play-check's (no suite of theirs was run).
+
+before 140ced24c (SR1788; the aether line is its images:: tests only)
+icc_core rc=0 passed=24 failed=0 ignored=0
+thumb_core rc=0 passed=54 failed=0 ignored=2
+gneiss_pal rc=0 passed=137 failed=0 ignored=0
+facet rc=0 passed=43 failed=0 ignored=0
+aether-images rc=0 passed=5 failed=0 ignored=0
+
+before 25bb4f1ca (SR1785, SR1787)
+usage_core rc=0 passed=63 failed=0 ignored=0
+thumb_core rc=0 passed=58 failed=0 ignored=2
+matrix rc=0 passed=93 failed=0 ignored=7
+
+before 7810e7b74 (SR1786)
+usage_core rc=0 passed=67 failed=0 ignored=0
+thumb_core rc=0 passed=58 failed=0 ignored=2
+matrix rc=0 passed=96 failed=0 ignored=8
+
+dependents, compiled with their tests and not run, at 7810e7b74
+amber_bytes rc=0
+facet rc=0
+comscan rc=0
+stria rc=0
+vein rc=0
+elessar rc=0
+play-check rc=0
+aethervideo-check rc=0
+una rc=0
+lumen rc=0
+facet-view rc=0
+pdf_core rc=0
+still_core rc=0
+quartzite rc=0
+aether rc=0
+
+Not compiled here: the kernel and the ring-3 programs (icc_core is under user-aether and, by two features, the kernel). The ignored tests
+are measurements and frame writers. finder_frames takes 6 minutes in a debug build, before and after.
