@@ -1039,7 +1039,10 @@ pub fn unfinished() -> usize {
 /// volume has no mark that says so, now or on the disk.
 pub fn not_clean(src: BlockSource) -> bool {
     let of = |v: &RemVol| (v.source() == src && v.disk.here() && v.fat1.is_some()).then(|| v.st.clone());
-    let Some(st) = MOUNTED.lock().iter().find_map(of).or_else(|| RESOLVING.lock().iter().find_map(|(v, _, _)| of(v))) else { return false };
+    // F79 (SR10534): one lock at a time. RESOLVING first, as `resolve_task` moves a volume: one on its way is not missed.
+    let checked = RESOLVING.lock().iter().find_map(|(v, _, _)| of(v));
+    let mounted = MOUNTED.lock().iter().find_map(of);
+    let Some(st) = checked.or(mounted) else { return false };
     if !st.marked.load(Ordering::Acquire) && !st.came_dirty.load(Ordering::Acquire) {
         return false;
     }

@@ -1397,7 +1397,7 @@ pub fn left_behind() {
 /// Is a killed program still in a kernel call (SR10521)?
 pub fn hung() -> bool {
     settle_left();
-    proc::left_any()
+    proc::left_in_call()
 }
 
 /// A killed program whose call has returned gives back its open files, also while nobody runs a Linux program.
