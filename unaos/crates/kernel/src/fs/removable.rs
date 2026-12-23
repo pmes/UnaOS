@@ -235,6 +235,10 @@ fn reconcile() {
     for v in gone.iter() {
         if v.disk.here() {
             // SR10512: not pulled. It is the disk this kernel runs from, listed before the root was known: `/`, `/boot` only.
+            let (n, safe) = flush(v); // F65 (SR10519): a write through this name marked it dirty; nobody would clear that later
+            if !safe {
+                serial_println!("[volumes] /volumes/{} left marked dirty: flushed={} (busy, or the write failed)", v.name, n);
+            }
             crate::fs::volbind::detach(crate::fs::volbind::Key::Src(v.source()));
             serial_println!("[volumes] unmounted /volumes/{} reason=system-disk slot={} ::", v.name, v.slot_id);
             changed = true;
@@ -296,7 +300,7 @@ fn reconcile() {
                     // the x86 main loop, which must stay unmasked and lock-free); the task publishes the mount after it.
                     serial_println!("[volumes] resolving /volumes/{} source={} slot={} fs={} came_dirty=1 ::", uniq, src.name(), d.slot_id, kind);
                     RESOLVING.lock().push((RemVol { ix: *ix, slot_id: d.slot_id, disk: *d, name: uniq, fs: kind, serial: Some(fp), fat1, st, mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }, false, now));
-                    crate::arch::sched::spawn("fat-resolve", resolve_task, 0, crate::arch::sched::CPU_AUTO, crate::arch::sched::PRIO_NORMAL);
+                    crate::arch::sched::spawn_stack("fat-resolve", resolve_task, 0, crate::arch::sched::CPU_AUTO, crate::arch::sched::PRIO_NORMAL, RESOLVE_STACK);
                     continue;
                 }
                 serial_println!(
@@ -777,6 +781,11 @@ fn resolve_overdue() {
     }
 }
 
+/// F63 (SR10517): `resolve_task` takes 17,016 B by direct calls (the FAT login image's disassembly), over the 16 KiB it had: twice
+/// that, in whole pages.
+#[cfg(target_arch = "x86_64")]
+const RESOLVE_STACK: usize = 36 * 1024;
+
 /// The resolve task: for each volume waiting, `FatFs::resolve_duplicates("dirty")` under the volume slot, then the mount
 /// is published into MOUNTED (the same lines `reconcile` says) and the next main-loop pass re-reads the registry, so a
 /// pull during the resolve is seen as a detach. A retire counts as a write (the pull's `dirty=`).
@@ -925,8 +934,12 @@ fn remtrash_at_mount() {
             fn task(a: usize) {
                 let _turn = crate::tests::disk_turn("remtrash"); // SR10507: a login fixture signed people in and out under it
                 run(a);
+                #[cfg(feature = "witness")]
+                if let Some((_, high, of)) = crate::arch::sched::current_stack_high() {
+                    serial_println!("[remtrash] stack high={} of={}", high, of);
+                }
             }
-            crate::arch::sched::spawn_stack("remtrash", task, 0, cpu, crate::arch::sched::PRIO_NORMAL, 32 * 1024); // 16 KiB: 520 bytes were left, then none
+            crate::arch::sched::spawn_stack("remtrash", task, 0, cpu, crate::arch::sched::PRIO_NORMAL, 64 * 1024); // SR10518: it signs in, 32,232 B by itself (SR10335)
         }
         None => {
             serial_println!("[tests] remtrash on=inline reason=no-worker-core");

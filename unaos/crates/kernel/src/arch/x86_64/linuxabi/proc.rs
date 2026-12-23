@@ -104,6 +104,33 @@ pub fn reset_session() {
     super::signal::reset();
 }
 
+/// SR10515: killed processes that were still there when their run or their Log Out stopped waiting, with their threads. Kept
+/// apart from the table, which the next run clears.
+static LEFT: crate::sync::Mutex<Vec<(Arc<ProcInfo>, super::thread::Tasks)>> = crate::sync::Mutex::new(Vec::new());
+
+pub fn left_add(i: &Arc<ProcInfo>) {
+    let tasks = super::thread::tasks_of(i.pid);
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        let mut l = LEFT.lock();
+        if !l.iter().any(|e| Arc::ptr_eq(&e.0, i)) {
+            l.push((i.clone(), tasks));
+        }
+    });
+}
+
+/// Those of an ended session that are still there; the others are dropped from the list.
+pub fn left_count() -> usize {
+    let (gone, n) = x86_64::instructions::interrupts::without_interrupts(|| {
+        let mut l = LEFT.lock();
+        let (gone, left): (Vec<_>, Vec<_>) = l.drain(..).partition(|(i, t)| t.gone().unwrap_or(!i.is_live() || i.kill.is_reaped()));
+        let n = left.iter().filter(|(i, _)| super::principal_ended(&i.owner)).count();
+        *l = left;
+        (gone, n)
+    });
+    drop(gone); // outside the lock: a process's last reference frees its files
+    n
+}
+
 pub fn register(i: Arc<ProcInfo>) {
     with_table(|t| t.push(i));
 }

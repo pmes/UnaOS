@@ -743,11 +743,42 @@ pub const FIXTURE_DIR: &str = "RMTRSHFX";
 /// an existing name), then the bytes. Never `put_file`, which unlinks an existing file first.
 #[cfg(any(feature = "tests-at-boot", feature = "witness"))]
 pub fn fixture_new(t: &MountTable, path: &str, data: &[u8]) -> bool {
-    t.create(path, NodeKind::File, P).is_ok() && t.write_all_at(path, 0, data, P).is_ok()
+    let who = fixture_who();
+    t.create(path, NodeKind::File, &who).is_ok() && t.write_all_at(path, 0, data, &who).is_ok()
+}
+
+/// Whose files the fixture makes: the person's signed in, so that what the person's own verbs do to them is asked.
+#[cfg(any(feature = "tests-at-boot", feature = "witness"))]
+fn fixture_who() -> String {
+    crate::fs::pathauth::session_principal().unwrap_or_else(|| String::from(P))
+}
+
+/// F64 (SR10518): a stick opens for a person, so with nobody signed in the fixture signs in an account of its own.
+#[cfg(any(feature = "tests-at-boot", feature = "witness"))]
+pub fn remtrash_selftest() {
+    if crate::fs::pathauth::session_principal().is_some() || !remtrash_person() {
+        remtrash_run()
+    }
+}
+
+/// `true` = it ran as that person.
+#[cfg(all(feature = "witness", feature = "login", feature = "tests-at-boot"))]
+fn remtrash_person() -> bool {
+    match crate::fs::pathwit::as_someone(remtrash_run) {
+        Ok(()) => true,
+        Err(why) => {
+            serial_println!("[remtrash] nobody signed in: {}", why);
+            false
+        }
+    }
+}
+#[cfg(all(any(feature = "tests-at-boot", feature = "witness"), not(all(feature = "witness", feature = "login", feature = "tests-at-boot"))))]
+fn remtrash_person() -> bool {
+    false
 }
 
 #[cfg(any(feature = "tests-at-boot", feature = "witness"))]
-pub fn remtrash_selftest() {
+fn remtrash_run() {
     let t = mt();
     // the card: the main loop mounts it (x86 `removable::service`); wait for it a bounded while, and only when the USB
     // registry holds a second disk (one disk is the boot stick on the QEMU lanes: no wait there, the fixture SKIPs).
@@ -770,7 +801,7 @@ pub fn remtrash_selftest() {
     };
     let card_root = alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, leaf_name);
     let dir = join(&card_root, FIXTURE_DIR);
-    if let Err(e) = t.create(&dir, NodeKind::Dir, P) {
+    if let Err(e) = t.create(&dir, NodeKind::Dir, &fixture_who()) {
         serial_println!(":: REMTRASH: card={} -> SKIP :: reason=folder-not-made path={} err={:?} (an existing folder of that name is left as it is) ::", leaf_name, dir, e);
         return;
     }
@@ -815,7 +846,7 @@ pub fn remtrash_selftest() {
     let base = home_base();
     let made_base = t.stat(&base).is_err() && t.create(&base, NodeKind::Dir, P).is_ok();
     let hdir = join(&base, FIXTURE_DIR);
-    let home_dir = if t.stat(&base).is_ok() && t.create(&hdir, NodeKind::Dir, P).is_ok() {
+    let home_dir = if t.stat(&base).is_ok() && t.create(&hdir, NodeKind::Dir, &fixture_who()).is_ok() {
         Some(hdir.clone())
     } else {
         serial_println!("[remtrash] home folder {} not made (it exists, or the home has none): home legs skipped, nothing there touched", hdir);

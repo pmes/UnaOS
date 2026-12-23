@@ -413,6 +413,8 @@ pub enum UsersError {
     WeakKdf,
     /// SECLOGIN M2: the user is the open session's and cannot be deleted while logged in.
     InUse,
+    /// SR10515: a program of the last session is still in its last kernel call.
+    Closing,
     /// Review 844881e79, condition 4 (SR10298): the machine's only administrator is not deleted.
     LastAdmin,
 }
@@ -435,6 +437,7 @@ pub fn users_reason(e: UsersError) -> &'static str {
         UsersError::OtherBusy => "another-disk-busy",
         UsersError::WeakKdf => "weak-kdf",
         UsersError::InUse => "in-use",
+        UsersError::Closing => "last-session-still-closing",
         UsersError::LastAdmin => "last-admin",
     }
 }
@@ -895,6 +898,15 @@ pub fn login(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
     if !verify(name, password) {
         serial_println!("[users] login refused");
         return Err(UsersError::Refused);
+    }
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    {
+        let left = crate::arch::linuxabi::wait_left();
+        if left != 0 {
+            serial_println!("[users] login not opened: linux left={}", left);
+            linux_end_say(left, left);
+            return Err(UsersError::Closing);
+        }
     }
     rehash_if_legacy(name, password);
     let id = id_of(name).ok_or(UsersError::Refused)?;

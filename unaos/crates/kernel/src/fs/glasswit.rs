@@ -239,6 +239,29 @@ fn as_user<R>(name: &[u8], pw: &[u8], f: impl FnOnce() -> R) -> Option<R> {
     Some(r)
 }
 
+/// F64 (SR10518): run `f` as a person of its own, for a fixture whose work needs somebody signed in (`tests remtrash`). The
+/// account is made here and removed after; the caller holds the disk turn, so no other sign-in fixture runs. `Err`: nobody
+/// could be signed in, and `f` did not run.
+pub fn as_someone(f: impl FnOnce()) -> Result<(), &'static str> {
+    use crate::fs::pathauth::{glasswit_lift, GLASSWIT_DOWN};
+    use core::sync::atomic::Ordering;
+    if users::user_count() == 0 {
+        return Err("empty-store");
+    }
+    let _ = glasswit_lift();
+    let pw = password().ok_or("no-entropy")?;
+    make(A, &pw)?;
+    GLASSWIT_DOWN.store(users::screen_up(), Ordering::Release);
+    let ran = as_user(A, &pw, f).ok_or("login");
+    GLASSWIT_DOWN.store(false, Ordering::Release);
+    let mt = crate::shell::vfs_mount_table();
+    clear_dir(&mt, "/home/gaa", 0);
+    if let Err(e) = users::delete_user(A) {
+        serial_println!("[glassauth] the account of the run stays: {}", users::users_reason(e));
+    }
+    ran
+}
+
 /// `Err` = refused, `Ok(false)` = the name was not shown.
 fn word<T>(r: &Result<T, String>) -> &'static str {
     if r.is_ok() { "served" } else { "refused" }

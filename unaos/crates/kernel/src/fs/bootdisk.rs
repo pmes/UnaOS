@@ -606,8 +606,8 @@ pub fn survey() -> Survey {
     let (busy, held) = (walk_met_busy(b0), unread_hold(&mut v));
     LAST_WALK_BUSY.store(busy || held, core::sync::atomic::Ordering::Release);
     if let Some(f) = &v.root {
-        *PENDING.lock() = None; crate::fs::sysdisk::root(f.source);
-        *CACHE.lock() = Some(v.clone()); crate::bootpace::record_once(&ROOT_BIND_STAMP, "root-bind"); // BOOTSLOW (rmbp-ledger B201): the BPACE `root-bind` rung — the instant the boot first HAS a root, stamped where the answer is cached and nowhere else, so every caller (the root pass, a verb, a fixture) reports the same moment. `record_once` because two walks can race to this line. ⚠ LINE-NEUTRAL fold, statement BEFORE the comment; the latch and the root pass are at this file's tail.
+        *PENDING.lock() = None; *CACHE.lock() = Some(v.clone()); // F65 (SR10519): the answer first: what `root` starts asks for it
+        crate::fs::sysdisk::root(f.source); crate::bootpace::record_once(&ROOT_BIND_STAMP, "root-bind"); // BOOTSLOW (rmbp-ledger B201): the BPACE `root-bind` rung — the instant the boot first HAS a root, stamped where the answer is cached and nowhere else, so every caller (the root pass, a verb, a fixture) reports the same moment. `record_once` because two walks can race to this line. ⚠ LINE-NEUTRAL fold, statement BEFORE the comment; the latch and the root pass are at this file's tail.
     } else {
         RESURVEYS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         *PENDING.lock() = Some((fp, v.clone()));

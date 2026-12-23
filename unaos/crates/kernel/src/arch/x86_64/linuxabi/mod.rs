@@ -797,8 +797,8 @@ fn pump_keys(edit: &mut String, pend: &mut String, out: &mut dyn FnMut(&str)) ->
 fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out: &mut dyn FnMut(&str)) -> Result<Report, String> {
     let dynfull = crate::shell::vfs_path(path); // SELFBUILD6: a PT_INTERP program goes through the loader (ldso.rs)
     let principal = sys::who(); // F57 (SR10509): and none starts while the Log Out ends them
-    if closing_now(&principal) {
-        return Err(String::from("the session is ending"));
+    if session_closed(&principal) {
+        return Err(String::from(CLOSED));
     }
     // PATHAUTH3 R1a (SR10269): captured here, once; every door of the session's processes acts as it
     let mut asp = AddrSpace::new();
@@ -891,6 +891,24 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     });
     let pml4 = root.pml4;
     proc::register(root.clone());
+    // F62 (SR10514): the Log Out marks the principal, then walks the table: it saw this process, or the mark is seen here.
+    if session_closed(&principal) {
+        {
+            let mut lp = root.lp.lock();
+            lp.fds.clear();
+            lp.asp.free_frames();
+            root.freed.store(true, Ordering::Release);
+            root.finish(9);
+        }
+        fs_tab_clear(pml4);
+        fpu::release_slot(pml4);
+        thread::release_all(pid, pml4);
+        ldso::forget(pml4);
+        proc::reset_session();
+        crate::fs::openobj::reap();
+        serial_println!("[linuxabi] pid={} not started: its session ended while it was loaded", pid);
+        return Err(String::from(CLOSED));
+    }
     let t0 = crate::arch::ms();
     // Pinned to THIS core (not CPU_AUTO): FS_BASE is per-core state; the dispatch hook re-asserts it per switch-in.
     let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
@@ -973,7 +991,9 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
                 } else {
                     serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back", i.pid);
                 }
-            } // else: leak the space rather than free tables a still-live task may be running on
+            } else {
+                proc::left_add(&i); // leak the space rather than free tables a still-live task may be running on; a sign-in waits for it (SR10515)
+            }
             fs_tab_clear(i.pml4);
             fpu::release_slot(i.pml4); // LINUXABI3
             thread::release_all(i.pid, i.pml4); // SELFBUILD2: thread keys, waiters, signal state
@@ -1289,7 +1309,10 @@ pub fn end_for(closing: &str) -> (usize, usize) {
             return (asked.len(), 0);
         }
         if crate::arch::ticks() >= deadline {
-            serial_println!("[linuxabi] session-end principal={} asked={} left={} reason=bound ms={} (still asked to end; they can make no child)", closing, asked.len(), left, END_BOUND_MS);
+            for i in proc::snapshot().iter().filter(|i| asked.contains(&i.pid)) {
+                proc::left_add(i);
+            }
+            serial_println!("[linuxabi] session-end principal={} asked={} left={} reason=bound ms={} (killed: each ends with the call it is in; nobody signs in before)", closing, asked.len(), left, END_BOUND_MS);
             write_home(closing);
             return (asked.len(), left);
         }
@@ -1342,6 +1365,35 @@ static ENDED: crate::sync::Mutex<Vec<(String, bool)>> = crate::sync::Mutex::new(
 pub fn principal_ended(principal: &str) -> bool {
     x86_64::instructions::interrupts::without_interrupts(|| ENDED.lock().iter().any(|e| e.0 == principal))
 }
+
+const CLOSED: &str = "the session is ending";
+
+/// F62 (SR10514): may no program of `principal` start? Its Log Out runs, or is over and the session now is not its own.
+fn session_closed(principal: &str) -> bool {
+    closing_now(principal) || (principal_ended(principal) && sys::who() != principal)
+}
+
+/// SR10515: nothing of a closed session runs in the next one. A killed program never gets back to its own code; what can still
+/// be alive is the one kernel call it is in (a long write to a disk). A sign-in asks here first and waits for it, bounded; the
+/// answer is how many are still there, and above 0 the sign-in is refused.
+pub fn wait_left() -> usize {
+    let deadline = crate::arch::ticks() + LEFT_BOUND_MS;
+    loop {
+        for i in proc::snapshot().iter().filter(|i| i.is_live() && !thread::proc_reaped(i) && principal_ended(&i.owner)) {
+            i.kill.request();
+            thread::kill_group(i.pid);
+            proc::left_add(i);
+        }
+        let n = proc::left_count();
+        if n == 0 || crate::arch::ticks() >= deadline {
+            return n;
+        }
+        crate::arch::sched::yield_now();
+    }
+}
+
+/// How long a sign-in waits for the last session's programs.
+const LEFT_BOUND_MS: u64 = 5_000;
 
 /// Is `principal`'s session being ended just now? Its programs still write their pages (F57).
 fn closing_now(principal: &str) -> bool {

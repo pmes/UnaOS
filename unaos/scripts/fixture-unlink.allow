@@ -183,8 +183,8 @@ fs/pathwit.rs	selftest	remove_dir	3	PATHAUTH self-test (SR10257): fixed PAWIT na
 fs/pathwit.rs	selftest	unlink	11	PATHAUTH self-test (SR10257): fixed PAWIT names, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
 fs/pathwit.rs	session_legs	put_file	1	PATHAUTH self-test (SR10257): fixed PAWIT names, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
 fs/pathwit.rs	session_legs	unlink	1	PATHAUTH self-test (SR10257): fixed PAWIT names, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
-fs/trash.rs	remtrash_selftest	remove_dir	2	REMTRASH: only names in `made` and the two folders this run made by exclusive create
-fs/trash.rs	remtrash_selftest	unlink	1	REMTRASH: only names in `made` and the two folders this run made by exclusive create
+fs/trash.rs	remtrash_run	remove_dir	2	REMTRASH: only names in `made` and the two folders this run made by exclusive create
+fs/trash.rs	remtrash_run	unlink	1	REMTRASH: only names in `made` and the two folders this run made by exclusive create
 fs/trash.rs	trashwrite_selftest	unlink	1	TRASHWRITE: /FRPLTR.IDX, after the name-exists SKIP
 fs/trash.rs	trashwrite_selftest	write_whole	2	TRASHWRITE: /FRPLTR.IDX, after the name-exists SKIP
 fs/trash.rs	write_whole	put_file_said	1	product code a fixture reaches: the Trash index's whole-file write

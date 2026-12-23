@@ -1466,3 +1466,9 @@ fn judged(ready: bool, early: bool, exit: &str) -> Option<&'static str> {
         None
     }
 }
+
+/// F64 (SR10518): the witness's throw-away person, for a fixture outside this folder's witnesses (`tests remtrash`).
+#[cfg(feature = "login")]
+pub fn as_someone(f: fn()) -> Result<(), &'static str> {
+    crate::fs::glasswit::as_someone(f)
+}

@@ -413,7 +413,21 @@ pub fn proc_reaped(info: &ProcInfo) -> bool {
 
 /// May the address space of `pid` be freed (no thread task can still run on it)?
 pub fn all_gone(pid: u32) -> bool {
-    of_pid(pid).iter().all(|t| t.gone())
+    tasks_of(pid).gone().unwrap_or(true)
+}
+
+/// The threads of a process, held past the table's own reset (SR10515).
+pub struct Tasks(Vec<Arc<Thr>>);
+
+impl Tasks {
+    /// `None`: a process without threads, whose own record says it.
+    pub fn gone(&self) -> Option<bool> {
+        (!self.0.is_empty()).then(|| self.0.iter().all(|t| t.gone()))
+    }
+}
+
+pub fn tasks_of(pid: u32) -> Tasks {
+    Tasks(of_pid(pid))
 }
 
 /// Process freed: release every thread key, forget its threads, waiters and signal state.

@@ -659,7 +659,7 @@ impl AddrSpace {
         }
         WRITEBACK_PAGES.fetch_add(n, Ordering::Relaxed);
         if !home.is_all() && (wait.is_some() || !home.busy) {
-            serial_println!("[linuxabi] mapped files not saved: kept={} busy={} gone={} files={:?}", home.kept, home.busy, home.gone, home.files);
+            serial_println!("[linuxabi] mapped files not saved: kept={} busy={} gone={} files={}", home.kept, home.busy, home.gone, home.files.len()); // SR10516: the boot log is on a disk: a count, no names
         }
         home
     }
@@ -737,7 +737,7 @@ impl Home {
         };
         #[cfg(feature = "login")]
         if super::principal_ended(who) {
-            serial_println!("[linuxabi] changes lost at log out: pages={} files={:?} told=next-sign-in", self.kept + self.gone, self.files);
+            serial_println!("[linuxabi] changes lost at log out: pages={} files={} told=next-sign-in", self.kept + self.gone, self.files.len());
             crate::fs::users::lost_later(who, named());
             return false;
         }
@@ -750,7 +750,7 @@ impl Home {
                 crate::fs::pathauth::notice_over(LOST_TITLE); // the session closed meanwhile
             }
         }
-        serial_println!("[linuxabi] changes lost: pages={} files={:?} shown={}", self.kept + self.gone, self.files, shown);
+        serial_println!("[linuxabi] changes lost: pages={} files={} shown={}", self.kept + self.gone, self.files.len(), shown);
         shown
     }
 
