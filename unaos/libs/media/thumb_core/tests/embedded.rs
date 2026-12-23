@@ -164,6 +164,41 @@ fn thumbexif_stands_upright_as_the_photo_does() {
     }
 }
 
+/// `jpeg` with `icc` in `n` segments straight after its SOI.
+fn tagged(jpeg: &[u8], icc: &[u8], n: usize) -> Vec<u8> {
+    let mut out = jpeg[..2].to_vec();
+    for (k, part) in icc.chunks(icc.len().div_ceil(n)).enumerate() {
+        out.extend([0xFF, 0xE2]);
+        out.extend((part.len() as u16 + 16).to_be_bytes());
+        out.extend(b"ICC_PROFILE\0");
+        out.extend([k as u8 + 1, n as u8]);
+        out.extend(part);
+    }
+    out.extend(&jpeg[2..]);
+    out
+}
+
+/// THUMB-EXIF-COLOUR (LEDGER SR1788): the first quick picture is in the photo's colours, as the real one is.
+#[test]
+fn thumbexifcolour_the_quick_picture_is_converted() {
+    let (wide, srgb) = (icc_core::kat::adobe_rgb_v2(), icc_core::kat::srgb_v2());
+    // Coloured: a grey is the same grey in any profile.
+    let small = write(&Spec::new(160, 120, S420, |c, x, _, _, _| [150, 100, 100 + (x / 2) as u8][c]));
+    let photo = write(&Spec::new(1600, 1200, S420, photo));
+    let plain = first(exif(&photo, 6, Some(&small)), (90, 120)).unwrap();
+    let mut want = plain.clone();
+    icc_core::apply_icc_to_srgb(&wide, &mut want.rgba).unwrap();
+    assert_ne!(want, plain, "the control: the profile moves these colours");
+    let q = |photo: &[u8], small: &[u8]| first(exif(photo, 6, Some(small)), (90, 120)).unwrap();
+    for n in [1, 3] {
+        assert!(q(&tagged(&photo, &wide, n), &small) == want, "in {n} segments");
+    }
+    assert!(q(&tagged(&photo, &srgb, 1), &tagged(&small, &wide, 1)) == want, "its own profile goes before the photo's");
+    for icc in [srgb.clone(), b"not a profile".to_vec()] {
+        assert!(q(&tagged(&photo, &icc, 1), &small) == plain);
+    }
+}
+
 #[test]
 fn thumbexif_anything_else_is_none() {
     let photo = write(&Spec::new(1600, 1200, S420, photo));

@@ -57,6 +57,39 @@ pub fn apply_icc_to_srgb(icc: &[u8], rgba: &mut [u8]) -> Result<Applied, Refusal
     }
 }
 
+/// HEIF-NCLX-WIDE (LEDGER SR1788): the transform to sRGB of a picture that states its colours by H.273 code points and
+/// carries no profile (an HEIF's `colr` nclx). None: they are sRGB's, or nothing this converts, and the pixels stay as
+/// they are. BT.709's transfer and its kin (1, 6, 14, 15) and an unstated one read as sRGB's curve, as Chromium reads
+/// them. Not converted: PQ (16) and HLG (18), which need tone mapping; 7, 9 to 12 and 17; primaries 2, 3 and 10.
+pub fn code_points_to_srgb(primaries: u16, transfer: u16) -> Option<Transform> {
+    const D65_XY: [f32; 2] = [0.3127, 0.3290];
+    const C_XY: [f32; 2] = [0.310, 0.316];
+    let chroma: [[f32; 2]; 4] = match primaries {
+        1 => display::SRGB_XY,
+        4 => [[0.67, 0.33], [0.21, 0.71], [0.14, 0.08], C_XY],
+        5 => [[0.64, 0.33], [0.29, 0.60], [0.15, 0.06], D65_XY],
+        6 | 7 => [[0.630, 0.340], [0.310, 0.595], [0.155, 0.070], D65_XY],
+        8 => [[0.681, 0.319], [0.243, 0.692], [0.145, 0.049], C_XY],
+        9 => [[0.708, 0.292], [0.170, 0.797], [0.131, 0.046], D65_XY],
+        11 => [[0.680, 0.320], [0.265, 0.690], [0.150, 0.060], [0.314, 0.351]],
+        12 => [[0.680, 0.320], [0.265, 0.690], [0.150, 0.060], D65_XY],
+        22 => [[0.630, 0.340], [0.295, 0.605], [0.155, 0.077], D65_XY],
+        _ => return None,
+    };
+    let curve = match transfer {
+        1 | 2 | 6 | 13 | 14 | 15 => SRGB_TRC,
+        4 => Curve::Gamma(2.2),
+        5 => Curve::Gamma(2.8),
+        8 => Curve::Gamma(1.0),
+        _ => return None,
+    };
+    if primaries == 1 && curve == SRGB_TRC {
+        return None;
+    }
+    let m = display::colorants(&chroma).ok()?;
+    Transform::to_srgb(&Profile { model: Model::MatrixTrc { m, trc: [curve.clone(), curve.clone(), curve] }, ..SRGB }).ok()
+}
+
 // ── KERNEL-ICC-CACHE (LEDGER SR376): one built transform per profile, kept across opens ──
 
 /// The 64-bit FNV-1a hash of `b` (the [`TransformCache`] key, with the length).

@@ -224,6 +224,44 @@ fn heificc_the_small_picture_is_converted() {
     assert!(most <= 8, "{most} of 255, on hard edges");
 }
 
+/// HEIF-NCLX-WIDE (SR1788): a photo that states its wide colours by code points and holds no profile, by every road, and
+/// Facet's whole decode the same.
+#[test]
+fn heifnclx_wide_colours_without_a_profile() {
+    let small_of = |b: &[u8]| match shown(b, &SMALL_BOX).0 {
+        Thumb::Still { pic, .. } | Thumb::Stored(pic) => pic,
+        o => panic!("{o:?}"),
+    };
+    let to = |mut px: Vec<u8>| { icc_core::code_points_to_srgb(12, 13).unwrap().apply_rgba(&mut px); px };
+    // The matrix is the same in both, so only the primaries differ.
+    let (wide, plain) = (build::nclx(12, 13, 6, false), build::nclx(1, 13, 6, false));
+    let grid = |own: &[&Vec<u8>], tile: &[&Vec<u8>]| {
+        let own = [vec![build::ispe(120, 48)], own.iter().map(|&p| p.clone()).collect()].concat();
+        let g = ItemSpec { kind: *b"grid", data: build::grid_data(1, 2, 120, 48), props: own, dimg: vec![2, 3], construction: 1 };
+        let t = |pattern| heic_kat::tile(pattern, tile.iter().map(|&p| p.clone()).collect());
+        build::still(1, &[g, t(true), t(false)])
+    };
+    let one = |p: &Vec<u8>| build::still(1, &[heic_kat::tile(true, vec![p.clone()])]);
+    let kept = |p: &Vec<u8>| photo(4, 4, 250, 190, vec![p.clone(), build::irot(1)], vec![small()], &[(18, 1)]);
+    for (road, a, b) in [
+        ("one picture", one(&plain), one(&wide)),
+        ("a grid that says it", grid(&[&plain], &[]), grid(&[&wide], &[])),
+        ("its tiles say it", grid(&[], &[&plain]), grid(&[], &[&wide])),
+        ("the stored small picture", kept(&plain), kept(&wide)),
+    ] {
+        let (p, w) = (small_of(&a), small_of(&b));
+        assert!(p.rgba != w.rgba && w.rgba == to(p.rgba), "{road}");
+        let (p, w) = (decode_heif(&a).unwrap(), decode_heif(&b).unwrap());
+        assert!(p.rgba != w.rgba && w.rgba == to(p.rgba), "{road}: Facet's");
+    }
+    // A profile beside them is what counts, once.
+    let both = build::still(1, &[heic_kat::tile(true, vec![wide.clone(), build::prof(&p3())])]);
+    let mut want = small_of(&one(&plain));
+    icc_core::apply_icc_to_srgb(&p3(), &mut want.rgba).unwrap();
+    assert!(small_of(&both) == want);
+    assert!(decode_heif(&both).unwrap().rgba == decode_heif(&one(&plain)).unwrap().rgba, "Facet's caller runs the profile");
+}
+
 /// The same for a PNG with a profile: every picture's small one leaves by the one door.
 #[test]
 fn heificc_a_tagged_png() {

@@ -1,0 +1,14 @@
+Bytes of .rs, comments out, counted by the seat's walls.py (whole crate with its tests, and src alone).
+
+before, 1374a1ccd:
+pixel_core crate 235957 src 138398
+type_core crate 9685 src 9565
+icc_core crate 52654 src 32822
+
+after SR1788:
+pixel_core crate 235957 src 138398
+type_core crate 9685 src 9565
+icc_core crate 55210 src 33781
+
+Who links icc_core: gneiss_pal (new, SR1788), facet, aether, pdf_core, thumb_core; pixel_core in its tests only; the kernel, optional, under
+`facet` and `dicc`. The kernel calls nothing of the new function. gneiss_pal is a host crate: no unaos/ lock names it.

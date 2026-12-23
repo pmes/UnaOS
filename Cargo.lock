@@ -1959,6 +1959,7 @@ dependencies = [
  "h264_core",
  "hevc_core",
  "http_core",
+ "icc_core",
  "infer_core",
  "log",
  "pixel_core",

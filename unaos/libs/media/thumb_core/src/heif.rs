@@ -48,9 +48,14 @@ fn fit(v: &View, caps: &Caps) -> (u32, u32) {
     v.turned(scale::fitted(w, h, caps.box_w, caps.box_h))
 }
 
+/// The code points the photo `of` states its colours by: its own, else its first tile's.
+fn stated(h: &Heif, of: &Item) -> Option<Nclx> {
+    of.nclx.or_else(|| h.item(*of.dimg.first()?)?.nclx)
+}
+
 /// `p`, the whole of `v` at any size and as stored, made into the box upright and in sRGB. The photo's profile is its
-/// stored small picture's too.
-fn upright(v: &View, p: Rgba, h: &Heif, caps: &Caps) -> Result<Rgba, Why> {
+/// stored small picture's too; without one, `says` are the code points of what was decoded (HEIF-NCLX-WIDE SR1788).
+fn upright(v: &View, p: Rgba, h: &Heif, says: Option<Nclx>, caps: &Caps) -> Result<Rgba, Why> {
     let img = pixel_core::Image {
         width: p.w,
         height: p.h,
@@ -62,7 +67,13 @@ fn upright(v: &View, p: Rgba, h: &Heif, caps: &Caps) -> Result<Rgba, Why> {
         text: Vec::new(),
     };
     match boxed(&img, (v.w, v.h), caps)? {
-        Thumb::Still { pic, .. } => Ok(pic),
+        Thumb::Still { mut pic, .. } => {
+            let says = says.filter(|_| h.icc.is_none());
+            if let Some(t) = says.and_then(|n| icc_core::code_points_to_srgb(n.colour_primaries, n.transfer_characteristics)) {
+                t.apply_rgba(&mut pic.rgba);
+            }
+            Ok(pic)
+        }
         _ => Err(Why::Unreadable),
     }
 }
@@ -181,7 +192,7 @@ pub(crate) fn make(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Resu
             let v = view(p.w, p.h, &of.transforms)?;
             let mut c = Canvas::new(v, caps)?;
             c.add(&p, 0, 0);
-            upright(&v, c.done(), &h, caps)?
+            upright(&v, c.done(), &h, of.nclx, caps)?
         }
     };
     Ok(Thumb::Still { pic, length_ns: None })
@@ -197,7 +208,7 @@ fn stored(src: &Arc<Counted>, h: &Heif, v: View, caps: &Caps, host: &mut dyn Hos
     let (w, ht) = small.ispe?;
     room(caps, 0, w, ht, bytes_of(small), host).ok()?;
     let p = decode(src, h, small, None, caps, host).ok()?;
-    if does((p.w, p.h)) { upright(&v, p, h, caps).ok() } else { None }
+    if does((p.w, p.h)) { upright(&v, p, h, small.nclx.or(h.item(h.primary).and_then(|of| stated(h, of))), caps).ok() } else { None }
 }
 
 /// The grid `g` of `of`, tile by tile.
@@ -225,7 +236,7 @@ fn tiles(src: &Arc<Counted>, h: &Heif, of: &Item, g: heif::Grid, caps: &Caps, ho
         }
         c.add(&p, x, y);
     }
-    upright(&v, c.done(), h, caps)
+    upright(&v, c.done(), h, stated(h, of), caps)
 }
 
 fn bytes_of(i: &Item) -> u64 {
@@ -300,7 +311,7 @@ mod tests {
                     c.add(&Rgba { w: 12, h: 8, rgba }, x as u64, y as u64);
                 }
                 let none = Heif { brands: vec![], primary: 1, items: vec![], refs: vec![], icc: None };
-                let got = upright(&v, c.done(), &none, &Caps::HOST).unwrap();
+                let got = upright(&v, c.done(), &none, None, &Caps::HOST).unwrap();
                 assert_eq!((got.w, got.h, got.rgba), want, "{t:?}");
             }
         }

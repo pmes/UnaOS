@@ -90,6 +90,12 @@ pub fn decode_heif(bytes: &[u8]) -> Result<Image, Error> {
         rgba = (v.y..v.y + v.h).flat_map(|r| &rgba[row(r)]).copied().collect();
         (w, ht) = (v.w, v.h);
     }
+    // HEIF-NCLX-WIDE (LEDGER SR1788): colours stated by code points, where no profile states them (a profile is the
+    // caller's to run); the photo's own, else its first tile's.
+    let says = primary.nclx.or_else(|| h.item(*primary.dimg.first()?)?.nclx).filter(|_| h.icc.is_none());
+    if let Some(t) = says.and_then(|n| icc_core::code_points_to_srgb(n.colour_primaries, n.transfer_characteristics)) {
+        t.apply_rgba(&mut rgba);
+    }
     let mut img = Image { width: w, height: ht, rgba, frames: None, loop_count: None, orientation: v.orientation(), icc: h.icc, text: Vec::new() };
     img.apply_orientation(); // back to 1
     Ok(img)

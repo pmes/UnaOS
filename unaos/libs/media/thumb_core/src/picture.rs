@@ -233,12 +233,33 @@ pub fn quick(src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &A
     if has.0 < fit.0 || has.1 < fit.1 || !same_shape((s.width, s.height), (f.width, f.height)) {
         return None;
     }
-    let mut img = pixel_core::jpeg::decode_scaled(small, cover(s.width, s.height, caps), limits(caps)).ok()?.image;
+    // THUMB-EXIF-COLOUR (LEDGER SR1788): stored in the photo's colours, and the profile that says which is the photo's.
+    let mut img = pixel_core::jpeg::decode_scaled(&with_profile(small, &head), cover(s.width, s.height, caps), limits(caps)).ok()?.image;
     img.orientation = e.orientation;
     match boxed(&img, (s.width, s.height), caps) {
         Ok(Thumb::Still { pic, .. }) => Some(pic),
         _ => None,
     }
+}
+
+/// `small`, a JPEG, with the ICC segments of the photo `head` begins (all of them lie before its frame header) put in
+/// front of its own, unless it has some: pixel_core joins and reads them as any JPEG's.
+fn with_profile(small: &[u8], head: &[u8]) -> Vec<u8> {
+    fn icc(b: &[u8]) -> Vec<u8> {
+        let (mut out, mut i) = (Vec::new(), 2);
+        while let Some(&[0xFF, m, a, l]) = b.get(i..i + 4) {
+            let end = i + 2 + u16::from_be_bytes([a, l]) as usize;
+            // The tables, the application segments and the comments; the frame header or anything else ends the walk.
+            let (true, Some(seg)) = (matches!(m, 0xDB | 0xC4 | 0xDD | 0xE0..=0xEF | 0xFE), b.get(i..end)) else { break };
+            if m == 0xE2 && seg.get(4..).is_some_and(|s| s.starts_with(b"ICC_PROFILE\0")) {
+                out.extend_from_slice(seg);
+            }
+            i = end;
+        }
+        out
+    }
+    let theirs = if icc(small).is_empty() { icc(head) } else { Vec::new() };
+    [&small[..2], &theirs, &small[2..]].concat()
 }
 
 /// `img` (a picture stored `w x h`, decoded whole or at 1/s) made into the box: the size the FULL picture fits it at

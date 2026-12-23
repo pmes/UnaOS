@@ -47,6 +47,8 @@ pixel_core = { path = "../../unaos/libs/media/pixel_core" }
 # INFERCORE (SR57): the local embedder's inference core — safetensors/ONNX readers, the BERT tokenizer
 # and encoder, written in UnaOS (`no_std`, zero dependencies).
 infer_core = { path = "../../unaos/libs/ml/infer_core", optional = true, features = ["std"] }
+# HEIF-NCLX-WIDE (SR1788): THE colour engine (`no_std`): an HEIF's wide colours stated by code points, for `decode_heif`.
+icc_core = { path = "../../unaos/libs/media/icc_core" }
 
 # PLAYBACK (SR26): the container core `dsp::demux` re-exports (`no_std`, no dependencies).
 demux_core = { path = "../../unaos/libs/media/demux_core" }
