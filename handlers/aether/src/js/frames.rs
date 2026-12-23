@@ -58,7 +58,6 @@ mod remote;
 #[path = "frames_windows.rs"]
 pub(in crate::js) mod windows;
 pub use message::post_message;
-pub use remote::own_engines;
 pub use open::{parse_boolean_feature, tokenize_features, window_open};
 
 use html_core::url;
@@ -168,6 +167,19 @@ fn realm_of(id: ContextId) -> Option<u32> {
 
 fn ctx_of_realm(r: u32) -> ContextId {
     JS.with(|j| j.borrow().iter().find(|(_, c)| c.realm == r).map(|(k, _)| *k)).unwrap_or(TOP)
+}
+
+/// The realm that runs what is written in node `n`'s document (a handler, a `javascript:` link): that of its window.
+pub fn realm_of_node(n: usize) -> u32 {
+    tree::by_document(dom::node_document(n)).and_then(realm_of).unwrap_or(0)
+}
+
+/// Runs `f` with realm `r` the running one.
+pub fn in_realm<R>(vm: &mut Vm, r: u32, f: impl FnOnce(&mut Vm) -> R) -> R {
+    let saved = std::mem::replace(&mut vm.cur_realm, r);
+    let v = f(vm);
+    vm.cur_realm = saved;
+    v
 }
 
 /// The context whose global object is `o`.
@@ -323,9 +335,9 @@ pub fn window_target_of_document(doc: usize) -> Option<TargetKey> {
     target_key(id)
 }
 
-/// AETHER-FRAME-GATE (SR1742), a stopgap until AETHER-FRAME-REALM: every document's nodes share the page's interface
-/// objects, so script in any frame can run code as the page. Until each origin has its own, only what is certainly of the
-/// page's origin runs. Asked at every road that compiles text found in a document (leaks.txt lists them): may the text of
+/// AETHER-FRAME-GATE (SR1742): every document's nodes share the page's interface objects, so script in any document of this
+/// engine can run code as the page. A document of another origin has an engine of its own (AETHER-FRAME-REALM, SR1743); one
+/// that could not get one is shown here, and only what is certainly of the page's origin runs here. Asked at every road that compiles text found in a document (leaks.txt lists them): may the text of
 /// node `n` run?
 pub(in crate::js) fn scripts_allowed(n: usize) -> bool {
     // Its node document, and the document it stands in when that is another.
@@ -510,7 +522,7 @@ fn dress(vm: &mut Vm, id: ContextId, realm: u32, g: Obj) {
         }
     });
     define_window_members(vm, id, g);
-    let top_g = vm.realms[0].global;
+    let top_g = windows::platform().unwrap_or(vm.realms[0].global);
     vm.heap.get_mut(g).props.insert(PropertyKey::from_str("__aether_parent"), Prop::data(Value::Object(top_g), WC));
     vm.cur_realm = realm;
     let r = crate::js::enter(vm, "frame-realm", |vm| vm.run_script_str(SETUP).map(|_| ()));

@@ -16,7 +16,6 @@ fn attr(s: &str) -> String {
 
 fn load(url: &str, body: &str) -> AetherEngine {
     aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "frame-realm");
-    aether::js::window::frames::own_engines(true);
     let mut e = AetherEngine::new();
     e.load_html(url, &format!("<!doctype html><title>page</title><style>body {{ margin: 0 }} iframe {{ display: block; border: 0 }}</style><script>var hit = []</script>{body}"), true);
     quiet(&mut e);

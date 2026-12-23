@@ -10,7 +10,6 @@ use super::*;
 use crate::frame_identity::Identity;
 use crate::frame_mail::{Mail, Wid};
 use crate::remote_frame::{Document, Place, Remote};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The document a navigation got.
 #[derive(Clone, Copy)]
@@ -20,14 +19,6 @@ pub(super) struct Given<'a> {
     pub charset: &'static str,
     pub origin: &'a str,
     pub sandbox: Option<Sandbox>,
-}
-
-/// Until the last commit of SR1743 nothing but its tests turns this on; without it every frame is shown as SR1742 left it.
-static ON: AtomicBool = AtomicBool::new(false);
-
-#[doc(hidden)]
-pub fn own_engines(on: bool) {
-    ON.store(on, Ordering::SeqCst);
 }
 
 /// Whether a document at `url` of `origin` is of another origin than this engine's page.
@@ -41,7 +32,8 @@ pub(super) fn offer(vm: &mut Vm, c: &tree::BrowsingContext, d: Given) -> bool {
     let before = tree::set_remote(c.id, None);
     let refused = |why| JS.with(|j| j.borrow_mut().get_mut(&c.id).map(|j| j.refused = why));
     refused(None);
-    let asks = ON.load(Ordering::SeqCst) && c.container.is_some() && is_foreign(d.url, d.origin) && d.sandbox.is_none_or(|s| s.scripts);
+    // An empty document (one that did not come, too) has nothing to run and needs none.
+    let asks = c.container.is_some() && !d.markup.is_empty() && is_foreign(d.url, d.origin) && d.sandbox.is_none_or(|s| s.scripts);
     let place = match (asks, c.parent.map(|p| super::refusal(p).is_none())) {
         (true, Some(true)) if d.origin == "file://" && !crate::js::page_url().starts_with("file:") => Err("it is a file of this computer"),
         (true, Some(true)) => {

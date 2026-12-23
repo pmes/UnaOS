@@ -899,12 +899,17 @@ into the page's ledger at its next request or script (`security::drain`). Proces
 - [x] **Embedding** — `security::may_embed(parent_origin, response)` for AETHERFRAMES: `frame-ancestors`
   decides when present, else `X-Frame-Options` (`DENY`, `SAMEORIGIN`, conflicting lists refuse).
 - [x] **Fetch Metadata**: `Sec-Fetch-Site/-Mode/-Dest` (`-User` on activated navigations) to trustworthy URLs.
-- [ ] **A page inside a page is NOT isolated from it (AETHER-FRAME-REALM, LEDGER SR1741, 2026-12-22): OPEN.** Script in a
-  frame, a cross-origin or sandboxed one too, can run code as the page around it: every document's nodes share one set of
-  interface objects, made in the page's realm, so `document.body.constructor.constructor(...)` compiles there. The page's own
-  globals are also copied into a frame's. `parent.document` and `contentDocument` do refuse across origins; that is not isolation.
-  STOPGAP (AETHER-FRAME-GATE, LEDGER SR1742): until it is closed, only a frame certainly of the page's origin runs any script,
-  handler or `javascript:` address; the rest is painted and does nothing. A frame of the page's own origin is as unisolated as before.
+- [x] **A page inside a page of another origin is isolated from it (AETHER-FRAME-REALM, LEDGER SR1743): cured, unflown.** Such a
+  frame (another scheme, host or port, `data:`, a sandbox without `allow-same-origin`, and whatever is inside one) gets a script
+  engine of its own on a thread of its own; the page keeps its box, its last picture and a mailbox. What crosses is text: messages
+  with their ports, navigations, sizes, the person's events. A window of another origin shows the names HTML 7.2.3.3 gives it and
+  no more. The frame asks, stores and keeps cookies as the site it is, apart by the page's site; a sandboxed one as nobody.
+  At most eight engines a page. It fails closed: a frame that gets no engine (one too many, no thread, a panic) is painted and
+  runs nothing, by the one predicate `scripts_allowed` (SR1742). Tested by seventeen roads out of a frame and twelve into it, each
+  seen open with the wall taken out (`handlers/aether/tests/frame_wall.rs`; `docs/dev/evidence/wave36-seat/aetherrealm/`, whose
+  `realm.txt` names every store two engines share). It is a wall between script engines in ONE process: a fault in the engine's own
+  code is not held by it. A frame of the page's own origin is not isolated, as in any browser; its global is its own now.
+- [ ] Open beside it, by name: a font file one page has fetched is there for any other by its address (AETHER-FONT-STORE-SITE).
 - [x] **What documents tell each other (AETHER-FRAME-LEAK, LEDGER SR1741).** Five smaller leaks beside the open one:
   `document.activeElement` answers the iframe, never the element inside; an event's `relatedTarget` is null across documents and
   its `view` is its own document's window; `getSelection()` in a frame of another origin is null, not the page's;

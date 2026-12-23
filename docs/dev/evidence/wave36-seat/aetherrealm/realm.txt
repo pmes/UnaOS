@@ -31,3 +31,12 @@ PROCESS-WIDE, and what a hostile frame could read or use up:
   js/net.rs DOCS          `storage` events, compared by origin at the receiver.
   images fontdb, text_host db, layout ID, perf ON    read only.
   threads, memory, CPU    8 engines a page; a frame's workers are its own and end with it. No limit on what one engine allocates but js_core's own heap limit.
+
+HOW THE WALL WAS TRIED (tests/frame_wall.rs). Out of a frame, for a sandboxed one, a data: one, one on another port, that one sandboxed, and a srcdoc inside a
+sandbox: the constructor of a node, of a native, of parent.postMessage, of a prototype's prototype, of the error a refusal throws, of location.replace; the page's
+global; parent.document, top.document, frameElement; localStorage, document.cookie; a blob address of the page's origin; indirect eval, a timer given as text, an
+inline handler, a javascript: link; and from a message: its source, its source's function, its data, its port. Each says the title of the document it came out in:
+"frame", or it is refused. Into a frame the same from the page. gored.txt D1 is the list with the wall taken out. D2.1 to D2.5 take a guard of SR1741 out with it,
+D3 takes all five out and leaves the wall: nothing leaks.
+THE PINS THAT TURNED: frame_gate (five kinds of nine run in engines of their own, only their message arrives; a handler in a frame of the page's origin must say
+top.hit for the page's variable), frame_origin (three foreign kinds are told their own). Named to the seat first.

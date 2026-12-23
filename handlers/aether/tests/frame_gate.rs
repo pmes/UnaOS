@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 
-//! AETHER-FRAME-GATE (LEDGER SR1742): a stopgap. Script in a frame can reach the page around it, whatever its origin, until
-//! AETHER-FRAME-REALM; so only a frame that is certainly of the page's origin runs any. The rest is laid out and painted.
+//! AETHER-FRAME-GATE (LEDGER SR1742): script in a document of the page's engine can reach the page, whatever its origin; so only
+//! one that is certainly of the page's origin runs there. A frame of another origin runs in an engine of its own (SR1743), and
+//! one that has none is laid out and painted.
 
 use aether::AetherEngine;
 use std::io::{Read, Write};
@@ -29,12 +30,14 @@ fn load(url: &str, body: &str) -> AetherEngine {
 }
 
 fn settle(e: &mut AetherEngine) {
-    for _ in 0..4 {
-        aether::event_loop::settle(e.js_engine.as_mut().unwrap(), 1000);
+    let mut still = 0;
+    while still < 4 {
+        aether::event_loop::settle(e.js_engine.as_mut().unwrap(), 5000);
         e.relayout();
         e.tick();
+        e.render_frame();
+        still = if aether::frames::busy() { 0 } else { still + 1 };
     }
-    e.render_frame();
 }
 
 fn eval(e: &mut AetherEngine, src: &str) -> String {
@@ -67,32 +70,34 @@ fn serve(html: String) -> String {
 }
 
 fn document() -> String {
-    format!("<body style='margin:0;background:rgb(1, 2, 3)'><script>{TRY}</script><button id=b onclick=\"{h}\">b</button><a id=a href=\"javascript:{h}\">a</a></body>", h = attr("hit.push('handler ' + document.title)"))
+    format!("<body style='margin:0;background:rgb(1, 2, 3)'><script>{TRY}</script><button id=b onclick=\"{h}\">b</button><a id=a href=\"javascript:{h}\">a</a></body>", h = attr("top.hit.push('handler ' + document.title)"))
 }
 
 #[test]
-fn a_frame_not_of_the_pages_origin_runs_nothing() {
+fn a_frame_not_of_the_pages_origin_runs_nothing_as_the_page() {
     let d = document();
     let in_srcdoc = |attrs: &str, d: &str| format!("<iframe id=i {attrs} srcdoc=\"{}\"></iframe>", attr(d));
     let file = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("frame-gate.html");
     std::fs::write(&file, &d).unwrap();
     let other = serve(d.clone());
-    for (name, frame) in [
-        ("sandboxed", in_srcdoc("sandbox=allow-scripts", &d)),
-        ("sandboxed, no scripts", in_srcdoc("sandbox", &d)),
-        ("of the page's origin, but no scripts", in_srcdoc("sandbox=allow-same-origin", &d)),
-        ("data:", format!("<iframe id=i src=\"data:text/html,{}\"></iframe>", attr(&d.replace('%', "%25").replace('#', "%23")))),
-        ("another port", format!("<iframe id=i src=\"{other}\"></iframe>")),
-        ("a file", format!("<iframe id=i src=\"file://{}\"></iframe>", file.display())),
-        ("srcdoc in a sandbox", in_srcdoc("sandbox=allow-scripts", &in_srcdoc("", &d))),
-        ("srcdoc in another origin", format!("<iframe id=i src=\"{}\"></iframe>", serve(in_srcdoc("", &d)))),
-        ("srcdoc where scripts are not allowed", in_srcdoc("sandbox=allow-same-origin", &in_srcdoc("", &d))),
+    // `true`: in an engine of its own, from which only its message comes (nothing ran before SR1743).
+    for (own, name, frame) in [
+        (true, "sandboxed", in_srcdoc("sandbox=allow-scripts", &d)),
+        (false, "sandboxed, no scripts", in_srcdoc("sandbox", &d)),
+        (false, "of the page's origin, but no scripts", in_srcdoc("sandbox=allow-same-origin", &d)),
+        (true, "data:", format!("<iframe id=i src=\"data:text/html,{}\"></iframe>", attr(&d.replace('%', "%25").replace('#', "%23")))),
+        (true, "another port", format!("<iframe id=i src=\"{other}\"></iframe>")),
+        (false, "a file", format!("<iframe id=i src=\"file://{}\"></iframe>", file.display())),
+        (true, "srcdoc in a sandbox", in_srcdoc("sandbox=allow-scripts", &in_srcdoc("", &d))),
+        (true, "srcdoc in another origin", format!("<iframe id=i src=\"{}\"></iframe>", serve(in_srcdoc("", &d)))),
+        (false, "srcdoc where scripts are not allowed", in_srcdoc("sandbox=allow-same-origin", &in_srcdoc("", &d))),
     ] {
         let mut e = load("http://framegate.test/", &frame);
-        assert!(click_in_frames(&mut e, "b") == 1 && click_in_frames(&mut e, "a") == 1, "{name}: the frame's document is there");
-        assert_eq!(eval(&mut e, "hit.join('|')"), "", "{name}");
+        let here = usize::from(!own);
+        assert!(click_in_frames(&mut e, "b") == here && click_in_frames(&mut e, "a") == here, "{name}: the frame's document is there");
+        assert_eq!(eval(&mut e, "hit.join('|')"), if own { "ran" } else { "" }, "{name}");
         let said = aether::js::console_lines().iter().filter(|l| l.1.starts_with("Aether does not run the scripts of the frame")).count();
-        assert_eq!(said, 1, "{name}: said once");
+        assert_eq!(said, here, "{name}: said once");
         assert_eq!(&e.surface()[(149 * e.width as usize + 299) * 4..][..3], [3, 2, 1], "{name}: it is painted");
     }
 }

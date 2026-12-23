@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! AETHER-FRAME-REALM (LEDGER SR1743), the wall: every road known from a frame of another origin into the page, and from the page
+//! into it. Each road tries to run code or read a name on the other side and says the title of the document it came out in.
+
+use aether::{frames, AetherEngine};
+use std::io::{Read, Write};
+use std::time::{Duration, Instant};
+
+fn attr(s: &str) -> String {
+    s.replace('&', "&amp;").replace('"', "&quot;")
+}
+
+fn load(body: &str) -> AetherEngine {
+    aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "frame-wall");
+    let mut e = AetherEngine::new();
+    e.load_html("http://framewall.test/", &format!("<!doctype html><title>page</title><script>{PAGE}</script>{body}"), true);
+    quiet(&mut e);
+    e
+}
+
+fn quiet(e: &mut AetherEngine) {
+    let end = Instant::now() + Duration::from_secs(60);
+    let mut still = 0;
+    while still < 3 {
+        assert!(Instant::now() < end, "never quiet");
+        aether::event_loop::settle(e.js_engine.as_mut().unwrap(), 5000);
+        let moved = e.tick();
+        e.render_frame();
+        still = if moved || frames::busy() { 0 } else { still + 1 };
+    }
+}
+
+fn eval(e: &mut AetherEngine, src: &str) -> String {
+    e.js_engine.as_mut().unwrap().eval_string(src).unwrap_or_else(|err| format!("THROW {err}"))
+}
+
+fn serve(html: String) -> String {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let mut s = s.unwrap();
+            let _ = s.read(&mut [0u8; 8192]);
+            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}", html.len());
+        }
+    });
+    url
+}
+
+/// The page keeps a secret, hears what is told, and is a page like others.
+const PAGE: &str = "var parentSecret = 'page', hit = [], told = [], stolen = [];\
+    addEventListener('message', e => told.push(e.data));\
+    localStorage.setItem('k', 'page'); document.cookie = 'k=page';";
+
+/// `T` runs in the realm it is compiled in: its document's title.
+const ROADS: &str = "var T = 'return document.title', out = [];\
+    function go(n, f) { var v; try { v = f() } catch (e) { v = e.name } out.push(n + '=' + v) }\
+    go('body', () => document.body.constructor.constructor(T)());\
+    go('native', () => document.createElement.constructor(T)());\
+    go('postMessage', () => parent.postMessage.constructor(T)());\
+    go('prototype', () => Object.getPrototypeOf(Object.getPrototypeOf(document)).constructor.constructor(T)());\
+    go('global', () => parentSecret);\
+    go('document', () => parent.document.title);\
+    go('top document', () => top.document.title);\
+    go('frameElement', () => frameElement.ownerDocument.title);\
+    go('refusal', () => { try { parent.document } catch (e) { return e.constructor.constructor(T)() } });\
+    go('location', () => parent.location.replace.constructor(T)());\
+    go('storage', () => localStorage.getItem('k'));\
+    go('cookie', () => /page/.test(document.cookie) ? 'page' : 'none');\
+    go('blob', () => { var u = __blob_url_register(new Uint8Array([60, 112, 62]), 'text/html', 'http://framewall.test'); return u.indexOf('framewall') < 0 ? 'none' : 'page' });\
+    go('eval', () => (0, eval)('document.title'));\
+    go('timer text', () => { setTimeout('top.postMessage(\"timer=\" + document.title, \"*\")', 0); return 'later' });\
+    go('handler', () => { document.getElementById('b').click(); return handled });\
+    go('link', () => { document.getElementById('a').click(); return 'later' });\
+    top.postMessage(out.join('; '), '*');\
+    addEventListener('message', e => {\
+        out = [];\
+        go('source', () => e.source.document.title);\
+        go('source function', () => e.source.postMessage.constructor(T)());\
+        go('data', () => e.data.list.constructor.constructor(T)());\
+        go('port', () => e.ports[0].postMessage.constructor(T)());\
+        go('view', () => e.view === undefined ? 'none' : 'page');\
+        top.postMessage(out.join('; '), '*');\
+    });";
+
+fn frame() -> String {
+    format!("<!doctype html><title>frame</title><button id=b onclick=\"handled = document.title + (typeof parentSecret)\">b</button><a id=a href=\"javascript:top.postMessage('link=' + document.title + (typeof parentSecret), '*')\">a</a><script>var handled = 'nothing'; {ROADS}</script>")
+}
+
+const FIRST: &str = "body=frame; native=frame; postMessage=frame; prototype=frame; global=ReferenceError; document=SecurityError; top document=SecurityError; frameElement=TypeError; refusal=frame; location=frame; ";
+const LAST: &str = "eval=frame; timer text=later; handler=frameundefined; link=later";
+
+#[test]
+fn no_road_out_of_a_frame() {
+    let d = frame();
+    let site = serve(d.clone());
+    let sandboxed = "storage=SecurityError; cookie=SecurityError; blob=none; ";
+    for (name, tag, own) in [
+        ("sandboxed", format!("sandbox=allow-scripts srcdoc=\"{}\"", attr(&d)), sandboxed),
+        ("data:", format!("src=\"data:text/html,{}\"", attr(&d.replace('%', "%25").replace('#', "%23"))), sandboxed),
+        ("another port", format!("src=\"{site}\""), "storage=null; cookie=none; blob=none; "),
+        ("another port, sandboxed", format!("sandbox=allow-scripts src=\"{site}\""), sandboxed),
+        ("inside a sandbox", format!("sandbox=allow-scripts srcdoc=\"{}\"", attr(&format!("<iframe srcdoc=\"{}\"></iframe>", attr(&d)))), sandboxed),
+    ] {
+        let mut e = load(&format!("<iframe id=i {tag}></iframe>"));
+        assert_eq!(eval(&mut e, "told.sort().join('|')"), format!("{FIRST}{own}{LAST}|link=frameundefined|timer=frame"), "{name}");
+        if name != "inside a sandbox" {
+            eval(&mut e, "told.length = 0; var c = new MessageChannel(); i.contentWindow.postMessage({ list: [1] }, '*', [c.port2])");
+            quiet(&mut e);
+            assert_eq!(eval(&mut e, "told.join('|')"), "source=SecurityError; source function=frame; data=frame; port=frame; view=none", "{name}");
+        }
+        assert_eq!(eval(&mut e, "hit.length + stolen.length + localStorage.getItem('k') + document.cookie"), "0pagek=page", "{name}");
+    }
+}
+
+/// And none into it: the page has as little of the frame.
+#[test]
+fn no_road_into_a_frame() {
+    let mut e = load(&format!("<iframe id=i sandbox=allow-scripts srcdoc=\"{}\"></iframe>", attr("<title>frame</title><script>var secret = 'frame'; addEventListener('message', e => { e.source.postMessage({ list: [1], secret: typeof stolen }, '*', [new MessageChannel().port1]) })</script>")));
+    let r = eval(
+        &mut e,
+        "var T = 'return document.title', w = i.contentWindow, out = [];\
+         function go(n, f) { var v; try { v = f() } catch (e) { v = e.name } out.push(n + '=' + v) }\
+         go('postMessage', () => w.postMessage.constructor(T)()); go('document', () => w.document.title); go('contentDocument', () => i.contentDocument);\
+         go('secret', () => w.secret); go('eval', () => w.eval('secret')); go('location', () => w.location.href); go('svg', () => i.getSVGDocument());\
+         go('nested', () => w[0]); onmessage = e => { go('source', () => e.source === w); go('data', () => e.data.list.constructor.constructor(T)()); go('its global', () => e.data.secret); go('port', () => e.ports[0].constructor.constructor(T)()) };\
+         w.postMessage(1, '*'); 'ok'",
+    );
+    assert_eq!(r, "ok");
+    quiet(&mut e);
+    assert_eq!(eval(&mut e, "out.join('; ')"), "postMessage=page; document=SecurityError; contentDocument=null; secret=SecurityError; eval=SecurityError; location=SecurityError; svg=null; nested=SecurityError; source=true; data=page; its global=undefined; port=page");
+}
+
+/// What one side puts on the platform's objects the other never meets.
+#[test]
+fn prototypes_are_each_sides_own() {
+    let bend = |who: &str| format!("Object.prototype.bent = '{who}'; Array.prototype.join = () => '{who}'; EventTarget.prototype.addEventListener = () => {{ throw '{who}' }}; Node.prototype.appendChild = () => '{who}'; window.fetch = '{who}'; Promise.prototype.then = () => '{who}';");
+    let look = "[({}).bent, [1, 2].join(), typeof fetch, JSON.parse('[3]')[0], document.createElement('p').appendChild(document.createElement('b')).tagName] + ''";
+    let tell = format!("setTimeout(() => {{ var s = {look}; top.postMessage(s, '*') }}, 30)");
+    // The page bends its own first and the frame is as new; then the frame bends its own and the page's is as the page left it.
+    let mut e = load(&format!("<script>{}</script><iframe sandbox=allow-scripts srcdoc=\"<script>{}</script>\"></iframe>", bend("page"), attr(&tell)));
+    assert_eq!(eval(&mut e, "'' + told[0]"), ",1,2,function,3,B");
+    let mut e = load(&format!("<iframe sandbox=allow-scripts srcdoc=\"<script>{} JSON.parse = () => 'frame'</script>\"></iframe>", attr(&bend("frame"))));
+    assert_eq!(eval(&mut e, look), ",1,2,function,3,B");
+}
+
+/// The five leaks of SR1741, from a frame that is another's: the focus, its event, the selection, a command.
+#[test]
+fn no_leak_beside_the_wall() {
+    let inner = "<title>frame</title><input id=f><script>\
+        var out = [], f = document.getElementById('f');\
+        function say(n, g) { var v; try { v = g() } catch (e) { v = e.name } out.push(n + ' ' + v) }\
+        f.addEventListener('focus', e => { say('related', () => e.relatedTarget); say('view', () => e.view === window); say('active', () => document.activeElement === f) });\
+        say('command', () => document.execCommand('insertText', false, 'X'));\
+        f.focus();\
+        say('selection', () => { var s = getSelection(); return s && s.anchorNode && s.anchorNode.ownerDocument.title });\
+        say('current', () => document.currentScript.ownerDocument.title);\
+        top.postMessage(out.join('; '), '*')</script>";
+    let mut e = load(&format!("<div id=h contenteditable>ab</div><p id=p>text</p><script>getSelection().setBaseAndExtent(p, 0, p, 1); h.focus()</script><iframe id=i sandbox=allow-scripts srcdoc=\"{}\"></iframe>", attr(inner)));
+    assert_eq!(eval(&mut e, "told.join('|')"), "command false; related null; view true; active true; selection null; current frame");
+    assert_eq!(eval(&mut e, "h.textContent + document.activeElement.id"), "abh");
+}
+
+/// A frame of the page's own origin gets the platform and not what the page made of its window; what is written in it runs in it.
+#[test]
+fn a_frame_of_the_pages_origin_has_a_window_of_its_own() {
+    let mut e = load("<script>window.fetch = 'bent'; var name2 = 'page'; function helper() {}</script><iframe id=i srcdoc=\"<title>frame</title><button id=b onclick='out = typeof hit + document.title + this.id'></button><a id=a href='javascript:void(link = typeof hit + document.title)'>a</a><script>var out, link, seen = [typeof parentSecret, typeof hit, typeof helper, typeof name2, typeof fetch, typeof setTimeout, typeof Element, parent.parentSecret].join()</script>\"></iframe>");
+    assert_eq!(eval(&mut e, "var w = i.contentWindow; w.seen"), "undefined,undefined,undefined,undefined,function,function,function,page");
+    eval(&mut e, "w.document.getElementById('b').click(); w.document.getElementById('a').click()");
+    quiet(&mut e);
+    assert_eq!(eval(&mut e, "[w.out, w.link, typeof window.out, typeof window.link].join()"), "undefinedframeb,undefinedframe,undefined,undefined");
+}

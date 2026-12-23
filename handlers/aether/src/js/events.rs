@@ -507,7 +507,7 @@ fn handler_value(vm: &mut Vm, t: TargetKey, ty: &str) -> Value {
             return Value::Null;
         }
         let params = if t == TargetKey::Window && ty == "error" { "event, source, lineno, colno, error" } else { "event" };
-        let fc = vm.intr().function_ctor;
+        let fc = vm.realms[match t { TargetKey::Node(n) => super::window::frames::realm_of_node(n), _ => 0 } as usize].intrinsics.function_ctor; // SR1743: in its own window's realm
         let compiled = crate::security::compiling_trusted(|| {
             super::enter(vm, "handler-compile", |vm| vm.construct(&Value::Object(fc), &[s(params), Value::String(body.clone())], None))
         });
@@ -524,7 +524,7 @@ fn handler_value(vm: &mut Vm, t: TargetKey, ty: &str) -> Value {
         // `with` statements build them. The body parsed alone above, so it cannot close the wrapper's
         // braces; the wrapper only adds the scopes and names the function for the handler.
         if let (Value::Object(_), TargetKey::Node(n)) = (&f, t) {
-            if let Some(scoped) = scoped_handler(vm, n, ty, params, body) {
+            if let Some(scoped) = super::window::frames::in_realm(vm, super::window::frames::realm_of_node(n), |vm| scoped_handler(vm, n, ty, params, body)) {
                 f = scoped;
             }
         }
@@ -1082,7 +1082,7 @@ fn follow_hyperlink_from(vm: &mut Vm, el: Option<usize>, href: &str) {
         Some(_) if !crate::security::javascript_url_allowed(el, href.trim()) => {}
         Some(src) => {
             let fp = vm.intr().function_proto;
-            let f = vm.make_native_with("", 0, run_javascript_url, false, Some(fp), vec![s(&src)]);
+            let f = super::window::frames::in_realm(vm, el.map_or(0, super::window::frames::realm_of_node), |vm| vm.make_native_with("", 0, run_javascript_url, false, Some(fp), vec![s(&src)])); // SR1743
             let r = root(vm, Value::Object(f));
             page(|p| p.tasks.push_back(super::Task::Callback(r)));
         }

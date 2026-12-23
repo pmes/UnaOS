@@ -11,7 +11,7 @@ fn load(html: &str) -> AetherEngine {
     let mut e = AetherEngine::new();
     e.load_html("http://frameorigin.test/", html, true);
     for _ in 0..4 {
-        aether::event_loop::settle(e.js_engine.as_mut().unwrap(), 1000);
+        aether::event_loop::settle(e.js_engine.as_mut().unwrap(), 5000);
         e.relayout();
         e.tick();
     }
@@ -59,9 +59,9 @@ fn each_document_names_its_own() {
     let same = |d: &str| format!("<iframe id=i srcdoc=\"{}\"></iframe>", attr(d));
     let nested = |d: &str| format!("<iframe id=i sandbox=allow-scripts srcdoc=\"{}\"></iframe>", attr(&format!("<iframe srcdoc=\"{}\"></iframe>", attr(d))));
     let told = "related null; view true; active true; selection page; window selection page";
-    // Not run at all since SR1742 (AETHER-FRAME-GATE): what they were told is `related null; view true; active true` and no selection.
+    // Of another origin, each in an engine of its own (SR1743; SR1742 ran none of them): the page keeps its field, its own focus.
     for (name, mut e) in [("sandboxed", page(sandboxed)), ("data", page(data)), ("nested", page(nested))] {
-        assert_eq!(eval(&mut e, "got.join('|') + document.activeElement.id"), "t", "{name}");
+        assert_eq!(eval(&mut e, "got.join('|') + document.activeElement.id"), "related null; view true; active true; selection null; window selection nullt", "{name}");
     }
     for (name, mut e) in [("same origin", page(same))] {
         assert_eq!(eval(&mut e, "got.join('|')"), told, "{name}: what the frame is told");

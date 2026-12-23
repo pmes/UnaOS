@@ -890,6 +890,7 @@ impl Engine {
         clipboard::install(&mut vm);
         observers::install(&mut vm);
         typed_om::install(&mut vm);
+        window::frames::windows::keep_platform(&mut vm); // SR1743: the last of the platform, before any script of the page
         Engine { vm, page: slot }
     }
 

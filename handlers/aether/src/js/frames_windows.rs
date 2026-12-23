@@ -21,6 +21,8 @@ use crate::frame_mail::{Mail, Wid};
 pub(in crate::js) struct Windows {
     made: HashMap<Wid, Obj>,
     maker: Option<Obj>,
+    /// The page's global as the platform made it, before any script of the page ran ([`keep_platform`]).
+    platform: Option<Obj>,
 }
 
 thread_local! {
@@ -106,6 +108,23 @@ const MAKER: &str = r#"
     };
 })
 "#;
+
+/// Keeps what the platform put on the page's global. A frame of the page's origin gets its global from this and not from the
+/// page's as it is by then: what the page's script put there, or put in the platform's place, is the page's.
+pub fn keep_platform(vm: &mut Vm) {
+    let g = vm.realms[0].global;
+    let kept = vm.new_object(None);
+    root(vm, Value::Object(kept));
+    let props: Vec<(PropertyKey, Prop)> = vm.heap.get(g).props.iter().map(|(k, p)| (k.clone(), p.clone())).collect();
+    for (k, p) in props {
+        vm.heap.get_mut(kept).props.insert(k, p);
+    }
+    WINDOWS.with(|w| w.borrow_mut().platform = Some(kept));
+}
+
+pub(super) fn platform() -> Option<Obj> {
+    WINDOWS.with(|w| w.borrow().platform)
+}
 
 fn maker(vm: &mut Vm) -> Option<Obj> {
     if let Some(m) = WINDOWS.with(|w| w.borrow().maker) {
