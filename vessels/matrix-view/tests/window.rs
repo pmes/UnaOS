@@ -158,4 +158,14 @@ fn matrixwindow_on_a_screen() {
     me.order("key u");
     let back = me.until("7-back", |s| differ(s, &shown, all) > 300_000);
     assert!(differ(&back, &size, all) < 20_000, "the by-size view as it was: {}", differ(&back, &size, all));
+    // The list again, and the same folder as pictures (BROWSER-GRID, LEDGER SR1831): by the mark at the bar's end, and back by
+    // the key.
+    me.order("key u");
+    let list = me.until("8-list-again", |s| differ(s, &back, all) > 300_000);
+    me.order("move 886 10");
+    me.order("click");
+    let grid = me.until("9-pictures", |s| differ(s, &list, all) > 5_000);
+    me.order("key g");
+    let again = me.until("10-list", |s| differ(s, &grid, all) > 5_000);
+    assert!(differ(&again, &list, all) < 2_000, "the list as it was left: {}", differ(&again, &list, all));
 }

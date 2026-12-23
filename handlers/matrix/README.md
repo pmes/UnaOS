@@ -197,7 +197,7 @@ synchronously by `vein` (workspace cortex) and `lumen` (initial genesis tree).
 ## Vessel view (design — not yet wired)
 
 **Built since (SR1829):** `matrix-view <folder>` (`vessels/matrix-view`, `cargo run -p matrix-view --features gtk`) is a
-window on a folder: the list, `u` for the same folder by size, a card for what the pointer rests on, `r` from a by-size
+window on a folder: the list, `g` for the same folder as pictures (SR1831), `u` for it by size, a card for what the pointer rests on, `r` from a by-size
 item to its place in the list. It shows and changes nothing on the disk. What follows is the design for a pane inside the
 other vessels.
 

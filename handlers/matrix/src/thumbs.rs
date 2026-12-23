@@ -48,7 +48,8 @@ use std::time::{Duration, Instant};
 
 use gneiss_pal::dsp::file_at;
 use gneiss_pal::dsp::video::{VideoDecoder, decoder_for};
-use thumb_core::{Cache, Caps, FirstPicture, HeifItem, Host, Identity, Kind, Nclx, Packet, ReadAt, ReadFault, Rgba, Store, Thumb, Track, Why};
+use thumb_core::scale::fitted;
+use thumb_core::{Cache, Caps, FirstPicture, Glance, HeifItem, Host, Identity, Kind, Nclx, Packet, ReadAt, ReadFault, Rgba, Store, Thumb, Track, Why};
 use usage_core::card::{Ask, Preview, PreviewKind, Previews, Still};
 
 /// How the host's threads run.
@@ -362,6 +363,15 @@ struct Want {
     file: Option<(File, Identity)>,
     /// Its first picture is on the screen (SR1609): made after those with nothing there.
     first: bool,
+    /// It is not on the screen yet (BROWSER-GRID SR1831): made while nothing that is waits.
+    ahead: bool,
+}
+
+impl Want {
+    /// What it waits behind: the least is taken first.
+    fn turn(&self) -> u8 {
+        if self.ahead { 2 } else { self.first as u8 }
+    }
 }
 
 /// The most files kept open between the look and the making (a screen can want a thousand).
@@ -378,6 +388,10 @@ struct Client {
     root: PathBuf,
     pass: u64,
     this_pass: HashSet<Ask>,
+    /// This pass's asks are for what is not on the screen yet.
+    ahead: bool,
+    /// The size each wanted picture will have in its ask's box, once its file was looked at.
+    sizes: HashMap<Ask, (u32, u32)>,
     queue: HashMap<Ask, Want>,
     answers: HashMap<Ask, Answer>,
     stats: Stats,
@@ -400,6 +414,8 @@ struct Job {
     flag: Arc<AtomicBool>,
     /// A maker's (a look is over before anyone can let go of it).
     making: bool,
+    /// It was taken for what is not on the screen.
+    ahead: bool,
     /// The client whose pass let go of it last (what it cost is counted there).
     dropped_by: Option<u64>,
 }
@@ -437,7 +453,9 @@ impl Shared {
     }
 }
 
-type Sh = Arc<(Mutex<Shared>, Condvar)>;
+/// What the threads share, and what each kind waits on (the looker, the makers): an ask of a screen's hundreds wakes the
+/// looker alone, never the makers, who would only stand in the face's way at the lock (BROWSER-GRID SR1831).
+type Sh = Arc<(Mutex<Shared>, [Condvar; 2])>;
 
 /// THE ONE THUMBNAIL SERVICE of a process (FINDERTHUMBS SR1499): one looker, [`Config::workers`] makers, one budget, one
 /// memory-only store; each screen (the by-size view, the sidebar's browser) holds a [`ThumbClient`].
@@ -446,7 +464,8 @@ type Sh = Arc<(Mutex<Shared>, Condvar)>;
 /// take the next job from the client after the one they served last that still wants something (round robin over the
 /// clients' ids), and from that client the ask wanted in its NEWEST pass first (what just came into view), nearest first
 /// within that pass (the order the screen asked in). The makers take asks with nothing on the screen before those that
-/// show a first picture. With k clients wanting, a client's newest ask starts within k jobs: a busy browser never
+/// show a first picture, and what no screen shows yet ([`Previews::ahead`]) only while no screen waits for anything; such
+/// ones never have every maker, where there are several, so one that comes on the screen finds one free or soon free. With k clients wanting, a client's newest ask starts within k jobs: a busy browser never
 /// freezes the usage map's pictures, and the map never starves the browser.
 ///
 /// **Passes.** A client's [`Previews::pass`] drops only ITS OWN asks it did not ask again; a running job is stopped
@@ -488,7 +507,7 @@ impl ThumbService {
                 paused: false,
                 started: Vec::new(),
             }),
-            Condvar::new(),
+            [Condvar::new(), Condvar::new()],
         ));
         // Each maker's head (thumb_core reads it before it can say what the rest needs) is off the budget from the start.
         let workers = cfg.workers.max(1);
@@ -508,7 +527,7 @@ impl ThumbService {
         let mut g = self.sh.0.lock().unwrap();
         let id = g.next_id;
         g.next_id += 1;
-        g.clients.insert(id, Client { root, pass: 0, this_pass: HashSet::new(), queue: HashMap::new(), answers: HashMap::new(), stats: Stats::default(), room: 0 });
+        g.clients.insert(id, Client { root, pass: 0, this_pass: HashSet::new(), ahead: false, sizes: HashMap::new(), queue: HashMap::new(), answers: HashMap::new(), stats: Stats::default(), room: 0 });
         ThumbClient { svc: self.clone(), id }
     }
 
@@ -526,7 +545,7 @@ impl ThumbService {
     pub fn pause(&self, on: bool) {
         let (m, cv) = &*self.sh;
         m.lock().unwrap().paused = on;
-        cv.notify_all();
+        cv.iter().for_each(Condvar::notify_all);
     }
 
     /// The absolute paths in the order their making started (the last 4096).
@@ -548,7 +567,7 @@ impl Drop for ThumbService {
             let mut g = m.lock().unwrap();
             g.stop = true;
             g.jobs.iter().for_each(|j| j.flag.store(true, Relaxed));
-            cv.notify_all();
+            cv.iter().for_each(Condvar::notify_all);
         }
         for t in self.threads.drain(..) {
             let _ = t.join();
@@ -668,8 +687,10 @@ impl Previews for ThumbClient {
         let Some(c) = g.clients.get_mut(&id) else { return };
         let last = std::mem::take(&mut c.this_pass);
         c.pass += 1;
+        c.ahead = false;
         c.queue.retain(|a, _| last.contains(a));
         c.answers.retain(|a, _| last.contains(a));
+        c.sizes.retain(|a, _| last.contains(a));
         // Only this client's own stale asks go; a running job stops only when nobody wants it.
         for j in g.jobs.iter_mut() {
             let before = j.wanters.len();
@@ -691,19 +712,32 @@ impl Previews for ThumbClient {
         if !c.this_pass.contains(ask) {
             c.this_pass.insert(ask.clone());
         }
-        if let Some(a) = c.answers.get(ask) {
-            return a.is.clone();
+        let (pass, at, ahead) = (c.pass, c.this_pass.len(), c.ahead);
+        if let Some(w) = c.queue.get_mut(ask) {
+            // It came on the screen: it is as new there as what is asked for the first time.
+            if w.ahead && !ahead {
+                (w.pass, w.at) = (pass, at);
+                cv[if w.looked { MAKE } else { LOOK }].notify_one();
+            }
+            w.ahead = ahead;
+        } else if !running && !c.answers.contains_key(ask) && c.queue.len() < CLIENT_ASKS {
+            c.queue.insert(ask.clone(), Want { pass, at, looked: false, file: None, first: false, ahead });
+            cv[LOOK].notify_one();
         }
-        if !running && !c.queue.contains_key(ask) && c.queue.len() < CLIENT_ASKS {
-            let at = c.this_pass.len();
-            c.queue.insert(ask.clone(), Want { pass: c.pass, at, looked: false, file: None, first: false });
-            cv.notify_all();
-        }
-        Preview::Pending
+        c.answers.get(ask).map_or(Preview::Pending, |a| a.is.clone())
     }
     fn more(&self, ask: &Ask) -> bool {
         let g = self.svc.sh.0.lock().unwrap();
         g.clients.get(&self.id).and_then(|c| c.answers.get(ask)).is_some_and(|a| a.first)
+    }
+    fn size(&self, ask: &Ask) -> Option<(u32, u32)> {
+        let g = self.svc.sh.0.lock().unwrap();
+        g.clients.get(&self.id)?.sizes.get(ask).copied()
+    }
+    fn ahead(&mut self) {
+        if let Some(c) = self.svc.sh.0.lock().unwrap().clients.get_mut(&self.id) {
+            c.ahead = true;
+        }
     }
 }
 
@@ -717,10 +751,14 @@ const MAKE: usize = 1;
 
 /// The next job of the looker or of a maker, by the stated order; every other client's ask for the same file (and the
 /// same text limits) at the same step joins it.
-fn next_job(g: &mut Shared, step: usize) -> Option<(Job, Option<(File, Identity)>)> {
+fn next_job(g: &mut Shared, step: usize, makers: usize) -> Option<(Job, Option<(File, Identity)>)> {
     let due = |w: &Want| w.looked == (step == MAKE);
-    let blank = g.clients.values().any(|c| c.queue.values().any(|w| due(w) && !w.first));
-    let due = |w: &Want| due(w) && w.first != blank;
+    let turn = g.clients.values().flat_map(|c| c.queue.values()).filter(|w| due(w)).map(Want::turn).min()?;
+    // The last free maker waits for what comes on the screen.
+    if step == MAKE && turn == 2 && makers > 1 && g.jobs.iter().filter(|j| j.making && j.ahead).count() + 1 >= makers {
+        return None;
+    }
+    let due = |w: &Want| due(w) && w.turn() == turn;
     let ids: Vec<u64> = g.clients.iter().filter(|(_, c)| c.queue.values().any(due)).map(|(&i, _)| i).collect();
     let id = *ids.iter().find(|&&i| i > g.last[step]).or(ids.first())?;
     g.last[step] = id;
@@ -739,11 +777,11 @@ fn next_job(g: &mut Shared, step: usize) -> Option<(Job, Option<(File, Identity)
     wanters.insert(0, Wanter { client: id, ask, pass: w.pass, at: w.at });
     let n = g.next_id;
     g.next_id += 1;
-    Some((Job { id: n, abs, wanters, flag: Arc::new(AtomicBool::new(false)), making: step == MAKE, dropped_by: None }, w.file))
+    Some((Job { id: n, abs, wanters, flag: Arc::new(AtomicBool::new(false)), making: step == MAKE, ahead: w.ahead, dropped_by: None }, w.file))
 }
 
 /// Wait for a job at `step`; None when the service stops.
-fn wait_for(sh: &Sh, step: usize) -> Option<(u64, PathBuf, Vec<Ask>, Arc<AtomicBool>, Option<(File, Identity)>)> {
+fn wait_for(sh: &Sh, step: usize, makers: usize) -> Option<(u64, PathBuf, Vec<Ask>, Arc<AtomicBool>, Option<(File, Identity)>)> {
     let (m, cv) = &**sh;
     let mut g = m.lock().unwrap();
     loop {
@@ -751,7 +789,7 @@ fn wait_for(sh: &Sh, step: usize) -> Option<(u64, PathBuf, Vec<Ask>, Arc<AtomicB
             return None;
         }
         if !g.paused {
-            if let Some((job, file)) = next_job(&mut g, step) {
+            if let Some((job, file)) = next_job(&mut g, step, makers) {
                 let r = (job.id, job.abs.clone(), job.wanters.iter().map(|w| w.ask.clone()).collect(), job.flag.clone(), file);
                 if step == MAKE {
                     if g.started.len() >= 4096 {
@@ -766,7 +804,7 @@ fn wait_for(sh: &Sh, step: usize) -> Option<(u64, PathBuf, Vec<Ask>, Arc<AtomicB
                 return Some(r);
             }
         }
-        g = cv.wait(g).unwrap();
+        g = cv[step].wait(g).unwrap();
     }
 }
 
@@ -805,6 +843,16 @@ enum Made {
     Nothing,
 }
 
+impl Made {
+    fn answer(&self, ask: &Ask) -> Preview {
+        match self {
+            Made::Thumb(t) => answer_of(t, ask),
+            Made::Text(p) => p.clone(),
+            Made::Nothing => Preview::None,
+        }
+    }
+}
+
 /// A text's first lines (at most the ask's bytes and lines), through the ONE open.
 fn text_head(abs: &Path, ask: &Ask, n: &mut Stats) -> Made {
     let file = match open_regular(abs) {
@@ -825,41 +873,49 @@ fn text_head(abs: &Path, ask: &Ask, n: &mut Stats) -> Made {
 enum Looked {
     /// Answered: nothing to make.
     Done(Made),
-    /// To be made: the file opened for it, and its own small picture if it has one that will do.
-    Make { file: Option<(File, Identity)>, first: Option<Thumb> },
+    /// To be made: the file opened for it, and what its head says: its size, its own small picture if one will do.
+    Make { file: Option<(File, Identity)>, says: Glance },
 }
 
 /// THE LOOKER: every wanted ask once, in the stated order, answering what needs no making.
 fn look(cfg: Config, sh: Sh) {
-    while let Some((id, abs, asks, flag, _)) = wait_for(&sh, LOOK) {
+    while let Some((id, abs, asks, flag, _)) = wait_for(&sh, LOOK, cfg.workers) {
         let mut n = Stats::default();
         let l = look_one(&abs, &asks, &flag, &cfg, &sh, &mut n);
+        // Scaled before the lock is taken: the face wants it too.
+        let of = |a: &Ask| match &l {
+            Looked::Done(m) => m.answer(a),
+            Looked::Make { says, .. } => says.first.as_ref().map_or(Preview::None, |t| answer_of(t, a)),
+        };
+        let is: Vec<(Ask, Preview)> = asks.into_iter().map(|a| { let p = of(&a); (a, p) }).collect();
         let (m, cv) = &*sh;
         let mut g = m.lock().unwrap();
         let k = g.jobs.iter().position(|j| j.id == id).expect("the job looked at");
         let job = g.jobs.swap_remove(k);
         g.stats.add(&n);
         match l {
-            Looked::Done(made) => answer_all(&mut g, job.wanters, &made, &n),
-            Looked::Make { file, first } => {
+            Looked::Done(_) => answer_all(&mut g, job.wanters, is, &n),
+            Looked::Make { file, says } => {
                 let kept: usize = g.clients.values().flat_map(|c| c.queue.values()).filter(|w| w.file.is_some()).count();
                 let mut file = file.filter(|_| kept < OPEN_FILES);
-                for w in job.wanters {
-                    let Some(c) = g.clients.get_mut(&w.client) else { continue };
+                for Wanter { client, ask, pass, at } in job.wanters {
+                    let Some(c) = g.clients.get_mut(&client) else { continue };
                     c.stats.add(&n);
                     let mut shown = false;
-                    if let Some(t) = &first {
-                        let is = answer_of(t, &w.ask);
-                        shown = is != Preview::None;
-                        if shown {
-                            c.answers.insert(w.ask.clone(), Answer { is, first: true });
-                        }
+                    if let Some((w, h)) = says.size {
+                        // As the picture is made: into the caps' box, and from there into the ask's.
+                        let (w, h) = fitted(w, h, cfg.caps.box_w, cfg.caps.box_h);
+                        c.sizes.insert(ask.clone(), fitted(w, h, ask.max_w, ask.max_h));
                     }
-                    c.queue.insert(w.ask, Want { pass: w.pass, at: w.at, looked: true, file: file.take(), first: shown });
+                    if let Some((_, p)) = is.iter().find(|(a, p)| *a == ask && *p != Preview::None) {
+                        shown = true;
+                        c.answers.insert(ask.clone(), Answer { is: p.clone(), first: true });
+                    }
+                    c.queue.insert(ask, Want { pass, at, looked: true, file: file.take(), first: shown, ahead: job.ahead });
+                    cv[MAKE].notify_one();
                 }
             }
         }
-        cv.notify_all();
     }
 }
 
@@ -879,9 +935,9 @@ fn look_one(abs: &Path, asks: &[Ask], flag: &Arc<AtomicBool>, cfg: &Config, sh: 
     n.opens += 1;
     // SR1609: it must cover the largest ask for it.
     let at_least = asks.iter().fold((0, 0), |m, a| (m.0.max(a.max_w), m.1.max(a.max_h)));
-    let first = file.try_clone().ok().and_then(|f| file_at::from_file(f).ok()).and_then(|src| thumb_core::quick(kind, src, &cfg.caps, at_least, flag));
-    n.firsts += first.is_some() as u64;
-    Looked::Make { file: Some((file, key)), first }
+    let says = file.try_clone().ok().and_then(|f| file_at::from_file(f).ok()).map(|src| thumb_core::glance(kind, src, &cfg.caps, at_least, flag)).unwrap_or_default();
+    n.firsts += says.first.is_some() as u64;
+    Looked::Make { file: Some((file, key)), says }
 }
 
 fn identity_of(md: &Metadata) -> Identity {
@@ -889,28 +945,24 @@ fn identity_of(md: &Metadata) -> Identity {
 }
 
 /// Every wanter answered from what was made: the final answer (a first picture's place is taken).
-fn answer_all(g: &mut Shared, wanters: Vec<Wanter>, made: &Made, n: &Stats) {
+fn answer_all(g: &mut Shared, wanters: Vec<Wanter>, is: Vec<(Ask, Preview)>, n: &Stats) {
     for w in wanters {
         let Some(c) = g.clients.get_mut(&w.client) else { continue };
         c.stats.add(n);
-        let is = match made {
-            Made::Thumb(t) => answer_of(t, &w.ask),
-            Made::Text(p) => p.clone(),
-            Made::Nothing => Preview::None,
-        };
+        let is = is.iter().find(|e| e.0 == w.ask).map_or(Preview::None, |e| e.1.clone());
         c.answers.insert(w.ask, Answer { is, first: false });
     }
 }
 
 /// A MAKER: one looked-at ask at a time, in the stated order.
 fn work(cfg: Config, sh: Sh, gate: Arc<Gate>) {
-    while let Some((id, abs, asks, flag, file)) = wait_for(&sh, MAKE) {
+    while let Some((id, abs, asks, flag, file)) = wait_for(&sh, MAKE, cfg.workers) {
         let mut n = Stats::default();
         let mut host = Maker { dec: HostDecoders, gate: &gate, held: 0, flag: flag.clone() };
         let (made, fired) = make_one(&abs, &asks[0], file, &flag, &cfg, &sh, &mut host, &mut n);
         drop(host); // what it held is gone: the next may take it
-        let (m, cv) = &*sh;
-        let mut g = m.lock().unwrap();
+        let is: Vec<(Ask, Preview)> = asks.into_iter().map(|a| { let p = made.answer(&a); (a, p) }).collect();
+        let mut g = sh.0.lock().unwrap();
         g.running_now -= 1;
         let k = g.jobs.iter().position(|j| j.id == id).expect("the running job");
         let job = g.jobs.swap_remove(k);
@@ -921,9 +973,8 @@ fn work(cfg: Config, sh: Sh, gate: Arc<Gate>) {
                 c.stats.add(&n);
             }
         } else {
-            answer_all(&mut g, job.wanters, &made, &n);
+            answer_all(&mut g, job.wanters, is, &n);
         }
-        cv.notify_all();
     }
 }
 

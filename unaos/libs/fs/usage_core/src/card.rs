@@ -132,6 +132,14 @@ pub trait Previews {
     fn more(&self, _ask: &Ask) -> bool {
         false
     }
+    /// BROWSER-GRID (LEDGER SR1831): the size the still that will answer `ask` has, where it is known before that is made: a
+    /// view leaves a place of that shape for it. The default: not known.
+    fn size(&self, _ask: &Ask) -> Option<(u32, u32)> {
+        None
+    }
+    /// The asks that follow in this pass are for what is not on the screen yet: a face makes them only while nothing that
+    /// is on it is wanted.
+    fn ahead(&mut self) {}
 }
 
 /// The kind of preview a file named `name` would have, from type_core's one table.
@@ -791,6 +799,11 @@ impl<T> Open<T> {
         let b = self.layout.boxr;
         let (max_w, max_h) = if b.w > 0 { (b.w as u32, b.h as u32) } else { (BOX_W, BOX_H) };
         Some(Ask::at(path, kind, max_w, max_h))
+    }
+
+    /// The thing it describes is drawn at `cell` now: beside it, as large as it was and with the answer it has.
+    pub fn moved(&mut self, anchor: (i32, i32), cell: Rect, bounds: Rect) {
+        (self.rect, self.cell) = (place(anchor, self.rect.w, self.rect.h, cell, bounds), cell);
     }
 
     /// The frame pass's ask, until the answer is final. True when what it shows changed.

@@ -1,0 +1,33 @@
+BROWSER-GRID (SR1831), tests/grid_cost.rs browsergrid_measure: release build, through matrix's own face as the window drives it, this machine (4 cores) with other
+programs on all of them: 'by the clock' holds their time too, 'processor' is the face's own. 5,000 names. 'Cold' is nothing in the store and the files' pages dropped.
+
+Before the lock and the copying were put right (memory: above what was held at the run's start):
+MEASURE a detailed photo is 2284 KB
+MEASURE first screen, nothing inside, 900x600: 48 pictures; cold: the first 0.14 s (0.13-0.14), all 1.90 s (1.82-2.27); opened again: all 0.06 s (0.05-0.07); load 6.83
+MEASURE first screen, nothing inside, 1920x1000: 153 pictures; cold: the first 0.28 s (0.26-0.36), all 8.37 s (8.28-8.92); opened again: all 0.20 s (0.18-0.21); load 7.86
+MEASURE first screen, a small one inside, 900x600: 48 pictures; cold: the first 0.08 s (0.04-0.08), all 0.47 s (0.37-0.48); opened again: all 0.08 s (0.05-0.09); load 8.27
+MEASURE first screen, a small one inside, 1920x1000: 153 pictures; cold: the first 0.18 s (0.13-0.19), all 1.69 s (1.07-2.04); opened again: all 0.29 s (0.26-0.31); load 8.68
+MEASURE a plain photo is 209 KB
+MEASURE scroll 900x600, steady, 500 px a second for 20 s: 1129 frames drawn: by the clock middle 2.2 longest 26.6 ms, 9 over 16; processor middle 2.2 longest 9.4 ms, 0 over 16; 39 pictures made a second; 4% of cells without theirs while it moved; the most memory 23 MB above the start; load 8.04
+MEASURE scroll 900x600, a fling, 6000 px a second, resting half a second every 2 s, to the end: 792 frames drawn: by the clock middle 3.1 longest 38.3 ms, 6 over 16; processor middle 2.9 longest 11.9 ms, 0 over 16; 12 pictures made a second; 98% of cells without theirs while it moved; the most memory 11 MB above the start; load 7.14
+MEASURE scroll 1920x1000, steady, 500 px a second for 20 s: 652 frames drawn: by the clock middle 27.5 longest 118.1 ms, 518 over 16; processor middle 8.3 longest 26.9 ms, 2 over 16; 63 pictures made a second; 7% of cells without theirs while it moved; the most memory 61 MB above the start; load 7.37
+MEASURE scroll 1920x1000, a fling, 6000 px a second, resting half a second every 2 s, to the end: 300 frames drawn: by the clock middle 12.6 longest 148.6 ms, 84 over 16; processor middle 8.1 longest 41.6 ms, 8 over 16; 16 pictures made a second; 99% of cells without theirs while it moved; the most memory 19 MB above the start; load 7.42
+MEASURE all 5,000, a screen after another: 5197 made in 71.5 s, 73 a second; the most memory 0 MB above the start; load 7.10
+
+As committed (memory: all that is held):
+MEASURE a detailed photo is 2284 KB
+MEASURE first screen, nothing inside, 900x600: 48 pictures; cold: the first 0.17 s (0.12-0.20), all 2.43 s (2.05-2.48); opened again: all 0.09 s (0.07-0.11); load 6.91
+MEASURE first screen, nothing inside, 1920x1000: 153 pictures; cold: the first 0.23 s (0.17-0.25), all 7.94 s (7.88-7.97); opened again: all 0.17 s (0.11-0.18); load 7.54
+MEASURE first screen, a small one inside, 900x600: 48 pictures; cold: the first 0.07 s (0.04-0.07), all 0.46 s (0.46-0.49); opened again: all 0.08 s (0.07-0.09); load 7.29
+MEASURE first screen, a small one inside, 1920x1000: 153 pictures; cold: the first 0.16 s (0.12-0.29), all 1.30 s (1.22-1.60); opened again: all 0.15 s (0.11-0.16); load 7.73
+MEASURE a plain photo is 209 KB
+MEASURE scroll 900x600, steady, 500 px a second for 20 s: 1121 frames drawn: by the clock middle 1.2 longest 21.3 ms, 2 over 16; processor middle 1.2 longest 7.3 ms, 0 over 16; 39 pictures made a second; 2% of cells without theirs while it moved; the most memory held 52 MB; load 7.01
+MEASURE scroll 900x600, a fling, 6000 px a second, resting half a second every 2 s, to the end: 816 frames drawn: by the clock middle 2.1 longest 45.4 ms, 2 over 16; processor middle 2.1 longest 10.7 ms, 0 over 16; 17 pictures made a second; 98% of cells without theirs while it moved; the most memory held 51 MB; load 6.12
+MEASURE scroll 1920x1000, steady, 500 px a second for 20 s: 1158 frames drawn: by the clock middle 7.7 longest 69.4 ms, 37 over 16; processor middle 4.1 longest 26.7 ms, 1 over 16; 84 pictures made a second; 5% of cells without theirs while it moved; the most memory held 102 MB; load 5.93
+MEASURE scroll 1920x1000, a fling, 6000 px a second, resting half a second every 2 s, to the end: 299 frames drawn: by the clock middle 9.6 longest 112.0 ms, 40 over 16; processor middle 5.4 longest 24.8 ms, 6 over 16; 9 pictures made a second; 99% of cells without theirs while it moved; the most memory held 95 MB; load 5.94
+MEASURE a full screen 900x600 without its words: 0.5 ms of processor
+MEASURE a full screen 1920x1000 without its words: 2.1 ms of processor
+MEASURE all 5,000, a screen after another: 5038 made in 45.8 s, 110 a second; the most memory held 53 MB; load 5.79
+
+What is left over 16 ms of processor: 6 of 299 frames of a fling at 1920 x 1000 and 1 of 1,158 of the steady scroll. A frame there can hold 153 names not seen
+before; shaping each costs 0.1 to 0.2 ms (text_host), the picture itself 2 ms. At 900 x 600 no frame does.

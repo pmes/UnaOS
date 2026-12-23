@@ -7,12 +7,13 @@
 //! the browser's walk ([`Sizes`]), the pictures by the process's thumbnail service, the words by text_host, a Surface's
 //! messages in and its blits out (R108's pane: a surface, an input stream, a resize). `vessels/matrix-view` is its window.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
 use bandy::state::{FsOutcome, FsVerb};
 use bandy::{MOD_CONTROL, MOD_SHIFT, MOD_SUPER, SMessage};
-use text_host::line::{PixelOrder, TextStyle};
+use text_host::line::{Line, PixelOrder, TextStyle};
 use usage_core::browse::{Known, Mode, Row, View, visible};
 use usage_core::face::{Effect, Input, Key, Mods, Text};
 use usage_core::model::Config;
@@ -23,6 +24,9 @@ use crate::browser::Sizes;
 use crate::finder::{Finder, NotRevealed, rows_of};
 use crate::thumbs::ThumbClient;
 use crate::volume::StdVolume;
+
+/// One notch of a mouse's wheel, as a Surface puts it on the bus (quartzite's `wire::scroll_wire`; AppKit's the same).
+const NOTCH: f64 = 3.0;
 
 /// The window's Surface in its vessel's tree.
 pub const SURFACE: &str = "matrix.files";
@@ -50,8 +54,8 @@ impl Files for Disk {
         self.shown(&l.path);
         Ok(rows_of(&l))
     }
-    fn reveal(&mut self, path: &str, view: View) -> Result<Found, NotFound> {
-        match self.finder.reveal(path.trim_start_matches('/'), Mode::List, view) {
+    fn reveal(&mut self, path: &str, mode: Mode, view: View) -> Result<Found, NotFound> {
+        match self.finder.reveal(path.trim_start_matches('/'), mode, view) {
             Ok(r) => {
                 self.shown(&r.listing.path);
                 Ok(Found { folder: r.listing.path, rows: r.rows, at: r.at })
@@ -82,14 +86,36 @@ impl Files for Disk {
 }
 
 /// The words of the window, drawn by the shared host text stack.
-struct Words(TextStyle);
+struct Words {
+    style: TextStyle,
+    /// The lines of this frame and of the last, as shaped (BROWSER-GRID SR1831: a folder of long names is measured many
+    /// times over, and nearly all of it is there again in the next frame).
+    lines: HashMap<String, (u64, Line)>,
+    frame: u64,
+}
+
+impl Words {
+    fn line(&mut self, s: &str) -> &Line {
+        if !self.lines.contains_key(s) {
+            self.lines.insert(s.into(), (0, self.style.shape(s)));
+        }
+        let l = self.lines.get_mut(s).expect("just put there");
+        l.0 = self.frame;
+        &l.1
+    }
+    /// A frame is drawn: what it and the one before did not use goes.
+    fn drawn(&mut self) {
+        self.lines.retain(|_, l| l.0 + 1 >= self.frame);
+        self.frame += 1;
+    }
+}
 
 impl Text for Words {
     fn text(&mut self, px: &mut [u8], w: u32, h: u32, s: &str, x: i32, baseline: i32, rgba: [u8; 4], clip: (i32, i32)) {
-        self.0.shape(s).paint(px, w, h, w as usize * 4, PixelOrder::Rgba, x as f32, baseline as f32, rgba, clip);
+        self.line(s).paint(px, w, h, w as usize * 4, PixelOrder::Rgba, x as f32, baseline as f32, rgba, clip);
     }
     fn width(&mut self, s: &str) -> Option<i32> {
-        Some(self.0.width(s).ceil() as i32)
+        Some(self.line(s).width.ceil() as i32)
     }
 }
 
@@ -113,7 +139,7 @@ impl FinderFace {
             window,
             disk,
             thumbs: crate::thumbs::service().client(root),
-            words: Words(TextStyle::new(&["Inter", "sans"], 11.0)),
+            words: Words { style: TextStyle::new(&["Inter", "sans"], 11.0), lines: HashMap::new(), frame: 0 },
             start: Instant::now(),
             dirty: true,
         })
@@ -141,7 +167,9 @@ impl FinderFace {
             },
             SMessage::BrowserScroll(_, dy, 0) => {
                 self.tick();
-                self.dirty |= self.window.scroll(at(*dy));
+                // A Surface sends a mouse's notch as this and nothing that tells it from three pixels of a touchpad's, which
+                // are hardly ever whole.
+                self.dirty |= if dy.abs() == NOTCH { self.window.wheel(dy.signum() as i32) } else { self.window.scroll(at(*dy)) };
                 return;
             }
             SMessage::SurfaceResend { url } if url == SURFACE => {
@@ -169,6 +197,7 @@ impl FinderFace {
             return None;
         }
         let pixels = self.window.paint(Some(&mut self.words));
+        self.words.drawn();
         Some(SMessage::SurfaceBlit { url: SURFACE.into(), width: w as u32, height: h as u32, pixels, damage: None, scroll: None })
     }
 }
@@ -188,6 +217,8 @@ fn key(name: &str) -> Option<(Key, Mods)> {
         "Escape" => Key::Esc,
         "Up" | "ArrowUp" => Key::Up,
         "Down" | "ArrowDown" => Key::Down,
+        "Left" | "ArrowLeft" => Key::Left,
+        "Right" | "ArrowRight" => Key::Right,
         "Delete" => Key::Delete,
         "space" => Key::Char(' '),
         _ => match (one.next(), one.next()) {

@@ -414,3 +414,23 @@ fn heificc_cost() {
     t.sort();
     println!("HEIFICC 160 x 120: {} us (median of 50; {} to {})", t[25], t[0], t[49]);
 }
+
+/// THUMB-GLANCE (LEDGER SR1831): a phone's photo says its size as shown, cut and turned, from its boxes; no picture decoded.
+#[test]
+fn thumbglance_a_photos_boxes_say_its_size() {
+    let crop = build::clap((301, 1), (201, 1), (-7, 1), (3, 1));
+    for f in [
+        photo(4, 4, 250, 190, vec![], vec![small()], &[(18, 1)]),
+        photo(4, 4, 250, 190, vec![build::irot(1)], vec![small()], &[(18, 1)]),
+        photo(8, 6, 500, 280, vec![crop, build::irot(3)], vec![], &[]),
+        heic_kat::pcm_heic(),
+        avif_kat::grid_2x2_avif(),
+    ] {
+        let src = probe(f.clone());
+        let g = thumb_core::glance(Kind::Picture, src.clone(), &SMALL_BOX, (40, 40), &flag());
+        let (Thumb::Still { pic, of, .. } | Thumb::Stored { pic, of }) = shown(&f, &SMALL_BOX).0 else { panic!() };
+        assert_eq!((g.size, g.first), (of, None));
+        let (w, h) = of.unwrap();
+        assert_eq!(scale::fitted(w, h, 40, 40), (pic.w, pic.h));
+    }
+}

@@ -188,16 +188,34 @@ impl Canvas {
     }
 }
 
+/// The photo of `h`, and its grid where it is made of tiles.
+fn photo<'a>(src: &Counted, h: &'a Heif) -> Result<(&'a Item, Option<heif::Grid>), Why> {
+    let of = h.item(h.primary).ok_or(Why::Unreadable)?;
+    match of.kind {
+        ItemKind::Grid => Ok((of, Some(heif::parse_grid(&h.data_at(src, of, 64).map_err(why)?).map_err(why)?))),
+        ItemKind::Hvc1 | ItemKind::Av01 => Ok((of, None)),
+        _ => Err(Why::NoPicture),
+    }
+}
+
+/// The photo's size as stored, where its boxes say it.
+fn stored_size(of: &Item, grid: Option<heif::Grid>) -> Option<(u32, u32)> {
+    grid.map(|g| (g.width, g.height)).or(of.ispe)
+}
+
+/// THUMB-GLANCE (LEDGER SR1831): the photo's size as it is shown, from its boxes alone.
+pub(crate) fn size(src: &Counted, caps: &Caps) -> Option<(u32, u32)> {
+    let h = heif::parse_heif_at(src, caps.head).ok()?;
+    let (of, grid) = photo(src, &h).ok()?;
+    let (w, ht) = stored_size(of, grid)?;
+    view(w, ht, &of.transforms).ok().map(|v| v.shown())
+}
+
 /// The photo `src` shows.
 pub(crate) fn make(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Result<Thumb, Why> {
     let h = heif::parse_heif_at(&**src, caps.head).map_err(why)?;
-    let of = h.item(h.primary).ok_or(Why::Unreadable)?;
-    let grid = match of.kind {
-        ItemKind::Grid => Some(heif::parse_grid(&h.data_at(&**src, of, 64).map_err(why)?).map_err(why)?),
-        ItemKind::Hvc1 | ItemKind::Av01 => None,
-        _ => return Err(Why::NoPicture),
-    };
-    if let Some((w, ht)) = grid.map(|g| (g.width, g.height)).or(of.ispe) {
+    let (of, grid) = photo(src, &h)?;
+    if let Some((w, ht)) = stored_size(of, grid) {
         let v = view(w, ht, &of.transforms)?;
         if let Some(pic) = stored(src, &h, v, caps, host) {
             return Ok(Thumb::Stored { pic, of: Some(v.shown()) });

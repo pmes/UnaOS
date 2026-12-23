@@ -13,8 +13,10 @@
 //! * **Where.** List: a [`PIC_W`] x [`PIC_H`] picture at the name's start in a [`ROW_H`] px row, indented [`INDENT`]
 //!   px a depth. Grid: [`CELL`] px cells, a [`GRID_PIC_W`] x [`GRID_PIC_H`] picture over the name.
 //! * **What is asked.** Only the visible picture and film rows (a folder, a link, a special file never), nearest the
-//!   viewport's centre first, at most [`MAX_ASKS`], each at its own picture size ([`asks`]).
-//! * **When.** Only once the viewport has rested [`SETTLE_MS`] (a fling shows glyphs and makes nothing); a row's card
+//!   viewport's centre first, at most [`MAX_ASKS`], each at its own picture size ([`asks`]); then, for as many as are left,
+//!   in the grid those of the next screen the way the view last went ([`ahead`], BROWSER-GRID SR1831).
+//! * **When.** Only once the viewport has rested [`SETTLE_MS`] (a fling shows glyphs and makes nothing), or while it moves
+//!   slower than a screen a second; a row's card
 //!   after the pointer (or the keyboard's focus) has rested on it [`DWELL_MS`]; Escape closes it. The clock is the
 //!   HOST's: [`Browse`] is fed its milliseconds and keeps none of its own.
 //! * **The card** is the usage view's ONE card ([`crate::card::content_of_entry`], [`crate::card::Open`]).
@@ -236,6 +238,18 @@ pub fn visible(mode: Mode, view: View, n: usize) -> Range<usize> {
     first.min(n)..last
 }
 
+/// BROWSER-GRID (LEDGER SR1831): the items of the screen after the one in view, going `down` or up, that are not in view.
+pub fn ahead(mode: Mode, view: View, n: usize, down: bool) -> Range<usize> {
+    let seen = visible(mode, view, n);
+    if down {
+        let next = visible(mode, View { scroll: view.scroll.max(0) + view.h.max(0), ..view }, n);
+        seen.end..next.end.max(seen.end)
+    } else {
+        let next = visible(mode, View { h: view.h.min(view.scroll.max(0)), scroll: (view.scroll - view.h).max(0), ..view }, n);
+        next.start.min(seen.start)..seen.start
+    }
+}
+
 /// How tall `n` items are, unscrolled.
 pub fn content_h(mode: Mode, w: i32, n: usize) -> i32 {
     match mode {
@@ -283,9 +297,14 @@ fn ask_size(mode: Mode) -> (u32, u32) {
 /// The asks for `rows` in `view`: only the visible picture and film rows (never a folder, a link, a special file),
 /// nearest the viewport's centre first (then in order), at most [`MAX_ASKS`], each at its picture size.
 pub fn asks(rows: &[Row], mode: Mode, view: View) -> Vec<Ask> {
+    asks_of(rows, mode, view, visible(mode, view, rows.len())).into_iter().map(|a| a.1).collect()
+}
+
+/// [`asks`] for the rows `of`, each with its row.
+fn asks_of(rows: &[Row], mode: Mode, view: View, of: Range<usize>) -> Vec<(usize, Ask)> {
     let (cx, cy) = (view.w / 2, view.scroll + view.h / 2);
     let (w, h) = ask_size(mode);
-    let mut v: Vec<(i64, usize, Ask)> = visible(mode, view, rows.len())
+    let mut v: Vec<(i64, usize, Ask)> = of
         .filter_map(|i| {
             let r = &rows[i];
             let Shows::Picture(kind, _) = shows(&r.name, r.kind) else { return None };
@@ -295,7 +314,7 @@ pub fn asks(rows: &[Row], mode: Mode, view: View) -> Vec<Ask> {
         })
         .collect();
     v.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-    v.into_iter().map(|e| e.2).take(MAX_ASKS).collect()
+    v.into_iter().map(|e| (e.1, e.2)).take(MAX_ASKS).collect()
 }
 
 // ---- when: the host's clocks fed to the rule ----
@@ -382,6 +401,12 @@ impl Browse {
         was != self.card
     }
 
+    /// What lies under a pointer that has not moved is another thing now: it rests on nothing until it moves (the
+    /// keyboard's row is what it was).
+    pub(crate) fn lift(&mut self) {
+        self.rest = self.rest.filter(|r| r.2);
+    }
+
     /// The viewport has rested [`SETTLE_MS`] (or never moved).
     pub fn settled(&self) -> bool {
         self.moved_at.map_or(true, |t| self.now.saturating_sub(t) >= SETTLE_MS)
@@ -420,23 +445,33 @@ pub enum Known<'a> {
 /// pointer, the keyboard's row, the scroll and its clock, calls [`Pane::poll`] on its frame pass, and draws.
 pub struct Pane {
     rows: Vec<Row>,
-    mode: Mode,
-    view: View,
-    bounds: Rect,
-    browse: Browse,
-    card: Option<Open<usize>>,
+    pub(crate) mode: Mode,
+    pub(crate) view: View,
+    pub(crate) bounds: Rect,
+    pub(crate) browse: Browse,
+    pub(crate) card: Option<Open<usize>>,
     /// The card opened before the folder's sizes were in: its entry's facts, until it is filled with them.
     early: Option<Facts>,
     /// Where along its row the pointer last was.
     along: i32,
-    /// The visible rows' answers.
-    pics: BTreeMap<String, Preview>,
+    /// The answers of the rows in view and of the screen ahead.
+    pub(crate) pics: BTreeMap<String, Preview>,
+    /// Each row's picture's size in its cell ((0, 0): not known), for its place until it comes ([`crate::grid`]).
+    pub(crate) shapes: Vec<(u16, u16)>,
+    /// The way the view last went.
+    down: bool,
+    /// The view moves slower than a screen a second, by where it was a while ago.
+    slow: bool,
+    pace: (u64, i32),
+    /// The view the last step between list and grid left.
+    pub(crate) back: Option<crate::grid::Left>,
 }
 
 impl Pane {
     /// `rows` in `view`; a card may stand anywhere in `bounds` (the view's own coordinates: the window around it).
     pub fn new(rows: Vec<Row>, mode: Mode, view: View, bounds: Rect) -> Pane {
-        Pane { rows, mode, view, bounds, browse: Browse::new(), card: None, early: None, along: 0, pics: BTreeMap::new() }
+        let shapes = alloc::vec![(0, 0); rows.len()];
+        Pane { rows, mode, view, bounds, browse: Browse::new(), card: None, early: None, along: 0, pics: BTreeMap::new(), shapes, down: true, slow: false, pace: (0, 0), back: None }
     }
     pub fn rows(&self) -> &[Row] {
         &self.rows
@@ -495,6 +530,21 @@ impl Pane {
         self.browse.selected = Some(row).filter(|&i| i < self.rows.len());
     }
     pub fn scroll_to(&mut self, scroll: i32, ms: u64) {
+        let was = self.view.scroll;
+        if scroll != was {
+            self.down = scroll > was;
+        }
+        // From rest: measured from here. Under way: over the last while, never over a moment too short to tell.
+        if self.browse.moved_at.is_none_or(|t| ms.saturating_sub(t) >= SETTLE_MS) {
+            (self.pace, self.slow) = ((ms, was), false);
+        }
+        let (t, gone) = (ms.saturating_sub(self.pace.0), scroll.abs_diff(self.pace.1) as u64);
+        if t >= SETTLE_MS {
+            self.slow = gone * 1000 <= self.view.h.max(0) as u64 * t;
+            if t >= 3 * SETTLE_MS {
+                self.pace = (ms, scroll);
+            }
+        }
         self.view.scroll = scroll;
         self.browse.scrolled(ms);
         self.close();
@@ -510,7 +560,11 @@ impl Pane {
         self.close();
     }
     pub fn resize(&mut self, view: View, bounds: Rect) {
+        let first = self.first_whole().filter(|_| self.mode == Mode::Grid).map(|i| (i, self.row_rect(i).y));
         (self.view, self.bounds) = (view, bounds);
+        if let Some((i, y)) = first {
+            self.view.scroll = self.scroll_for(i, y);
+        }
         self.browse.scrolled(self.browse.now);
         self.close();
     }
@@ -527,10 +581,11 @@ impl Pane {
 
     /// Where the card of the row at `row` opens from: the row's end, over the window beside the list; where the list leaves
     /// no room there (BROWSER-CARD-WINDOW SR1829), the pointer, or for the keyboard's row a little into the row.
-    fn anchor(&self, row: Rect, by_key: bool) -> (i32, i32) {
+    pub(crate) fn anchor(&self, row: Rect, by_key: bool) -> (i32, i32) {
         let end = row.x + row.w;
         let beside = end + card::OFFSET + card::CARD_W <= self.bounds.x + self.bounds.w;
-        (if beside { end } else if by_key { row.x + card::BOX_W as i32 } else { self.along }, row.y + row.h / 2)
+        let into = if self.mode == Mode::Grid { row.w / 2 } else { card::BOX_W as i32 };
+        (if beside { end } else if by_key { row.x + into } else { self.along }, row.y + row.h / 2)
     }
 
     /// THE FACE'S ONE CALL A FRAME, as [`crate::Face::poll`] is the usage view's: open the card whose time has come, ask for
@@ -569,13 +624,33 @@ impl Pane {
         }
         previews.pass();
         changed |= self.card.as_mut().is_some_and(|c| c.poll(previews));
-        let seen = &self.rows[visible(self.mode, self.view, self.rows.len())];
-        let seen: BTreeSet<&str> = seen.iter().map(|r| r.path.as_str()).collect();
-        self.pics.retain(|p, _| seen.contains(p.as_str()));
-        for ask in self.browse.asks(&self.rows, self.mode, self.view) {
+        let seen = visible(self.mode, self.view, self.rows.len());
+        let ahead = if self.mode == Mode::Grid { ahead(self.mode, self.view, self.rows.len(), self.down) } else { seen.end..seen.end };
+        let held: BTreeSet<&str> = self.rows[seen.start.min(ahead.start)..seen.end.max(ahead.end)].iter().map(|r| r.path.as_str()).collect();
+        self.pics.retain(|p, _| held.contains(p.as_str()));
+        if self.browse.settled() || self.slow {
+            let now = asks_of(&self.rows, self.mode, self.view, seen);
+            let mut next = asks_of(&self.rows, self.mode, self.view, ahead);
+            next.truncate(MAX_ASKS - now.len());
+            changed |= self.ask(now, previews);
+            previews.ahead();
+            self.ask(next, previews); // not on the screen: nothing to draw
+        }
+        changed
+    }
+
+    fn ask(&mut self, asks: Vec<(usize, Ask)>, previews: &mut dyn Previews) -> bool {
+        let mut changed = false;
+        for (i, ask) in asks {
             if let Some(a) = card::news(&ask, self.pics.get(&ask.path), previews) {
                 changed |= a != Preview::Pending;
-                self.pics.insert(ask.path, a);
+                self.pics.insert(ask.path.clone(), a);
+            }
+            if self.mode == Mode::Grid && self.shapes[i] == (0, 0) {
+                if let Some((w, h)) = previews.size(&ask).filter(|s| (1..=ask.max_w).contains(&s.0) && (1..=ask.max_h).contains(&s.1)) {
+                    self.shapes[i] = (w as u16, h as u16);
+                    changed = true;
+                }
             }
         }
         changed

@@ -1,0 +1,8 @@
+Whole suites over the tree of each commit, one cargo job at a time, other programs running. matrix-view's is the real window under Xvfb.
+
+SR1831
+usage_core rc=0 passed=88 failed=0 ignored=0 reds: 
+thumb_core rc=0 passed=62 failed=0 ignored=4 reds: 
+matrix rc=0 passed=103 failed=0 ignored=13 reds: 
+matrix-view rc=0 passed=1 failed=0 ignored=0 reds: 
+amber_bytes rc=0 passed=18 failed=0 ignored=0 reds: 

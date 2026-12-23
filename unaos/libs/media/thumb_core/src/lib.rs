@@ -260,8 +260,27 @@ pub trait Host {
 /// [`Thumb::Still`] whose `of` is the PHOTO's size, the one `make` will say (CARD-SIZE-QUICK, LEDGER SR1825).
 pub fn quick(kind: Kind, src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &Arc<AtomicBool>) -> Option<Thumb> {
     match kind {
-        Kind::Picture => picture::quick(src, caps, at_least, cancel),
+        Kind::Picture => picture::glance(src, caps, at_least, cancel, false).first,
         _ => None,
+    }
+}
+
+/// What a file's head says at once.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Glance {
+    /// A picture's size as it is shown (upright, cropped): [`make`]'s `of`, before it is made. A film's lies in its index
+    /// and is not said.
+    pub size: Option<(u32, u32)>,
+    /// [`quick`]'s first picture.
+    pub first: Option<Thumb>,
+}
+
+/// THUMB-GLANCE (LEDGER SR1831): [`quick`], and the picture's size beside it, from the same one read of the head (an HEIF's
+/// boxes): a face leaves a place of the picture's own shape before there is a picture.
+pub fn glance(kind: Kind, src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &Arc<AtomicBool>) -> Glance {
+    match kind {
+        Kind::Picture => picture::glance(src, caps, at_least, cancel, true),
+        _ => Glance::default(),
     }
 }
 
