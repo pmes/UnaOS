@@ -1,0 +1,32 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point s1p1 sketch=s1 x=0 y=0
+point s1p2 sketch=s1 x=30 y=0
+line w0 sketch=s1 a=s1p1 b=s1p2
+point s1p3 sketch=s1 x=30 y=0
+point s1p4 sketch=s1 x=30 y=2
+line w1 sketch=s1 a=s1p3 b=s1p4
+point s1p5 sketch=s1 x=30 y=2
+point s1p6 sketch=s1 x=0 y=2
+line w2 sketch=s1 a=s1p5 b=s1p6
+point s1p7 sketch=s1 x=0 y=4.5
+arc w3 sketch=s1 centre=s1p7 r=2.5 start=0.35 end=4.712388980385
+point s1p8 sketch=s1 x=2.348431782118 y=5.357244518639
+point s1p9 sketch=s1 x=4.227177207813 y=6.04304013355
+line w4 sketch=s1 a=s1p8 b=s1p9
+point s1p10 sketch=s1 x=0 y=4.5
+arc w5 sketch=s1 centre=s1p10 r=4.5 start=0.35 end=4.712388980385
+extrude leaf sketch=s1 outer=w0 dir=[0 1 0] length=60
+sketch t1 o=[0 0 -1] z=[0 0 1] x=[1 0 0]
+point t1p11 sketch=t1 x=-6 y=12
+point t1p12 sketch=t1 x=5.5 y=12
+point t1p13 sketch=t1 x=5.5 y=24
+point t1p14 sketch=t1 x=-6 y=24
+line z0 sketch=t1 a=t1p11 b=t1p12
+line z1 sketch=t1 a=t1p12 b=t1p13
+line z2 sketch=t1 a=t1p13 b=t1p14
+line z3 sketch=t1 a=t1p14 b=t1p11
+extrude gap sketch=t1 outer=z0 dir=[0 0 1] length=14 as=cut into=leaf
+pattern gaps of=gap kind=linear dir=[0 1 0] spacing=24 count=2
+hole sc on=leaf face=[swept extrude w2] at=[12 10] std=M4 fit=medium depth=thru csink=[8 90]
+pattern scs of=sc kind=linear dir=[0 1 0] spacing=20 count=3

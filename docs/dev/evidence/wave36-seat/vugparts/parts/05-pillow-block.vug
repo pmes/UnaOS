@@ -1,0 +1,52 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point s1p1 sketch=s1 x=-70 y=0
+point s1p2 sketch=s1 x=70 y=0
+line p0 sketch=s1 a=s1p1 b=s1p2
+point s1p3 sketch=s1 x=70 y=0
+point s1p4 sketch=s1 x=70 y=14
+line p1 sketch=s1 a=s1p3 b=s1p4
+point s1p5 sketch=s1 x=70 y=14
+point s1p6 sketch=s1 x=30 y=14
+line p2 sketch=s1 a=s1p5 b=s1p6
+point s1p7 sketch=s1 x=30 y=14
+point s1p8 sketch=s1 x=30 y=52.426406871193
+line p3 sketch=s1 a=s1p7 b=s1p8
+point s1p9 sketch=s1 x=30 y=52.426406871193
+point s1p10 sketch=s1 x=12.426406871193 y=70
+line p4 sketch=s1 a=s1p9 b=s1p10
+point s1p11 sketch=s1 x=12.426406871193 y=70
+point s1p12 sketch=s1 x=0 y=70
+line p5 sketch=s1 a=s1p11 b=s1p12
+point s1p13 sketch=s1 x=0 y=40
+arc p6 sketch=s1 centre=s1p13 r=30 start=1.570796326795 end=3.14159265359
+point s1p14 sketch=s1 x=-30 y=40
+point s1p15 sketch=s1 x=-30 y=14
+line p7 sketch=s1 a=s1p14 b=s1p15
+point s1p16 sketch=s1 x=-30 y=14
+point s1p17 sketch=s1 x=-70 y=14
+line p8 sketch=s1 a=s1p16 b=s1p17
+point s1p18 sketch=s1 x=-70 y=14
+point s1p19 sketch=s1 x=-70 y=0
+line p9 sketch=s1 a=s1p18 b=s1p19
+extrude body sketch=s1 outer=p0 dir=[0 1 0] length=40
+fillet roots on=body edges=[[edge [swept extrude p2] [swept extrude p3]] [edge [swept extrude p7] [swept extrude p8]]] r=4
+hole seat on=body face=[extrude cap_start 0 0] at=[0 40] d=30 depth=thru cbore=[42 15]
+sketch s2 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s2p20 sketch=s2 x=48 y=14.5
+point s2p21 sketch=s2 x=56 y=14.5
+line f0 sketch=s2 a=s2p20 b=s2p21
+point s2p22 sketch=s2 x=56 y=20
+arc f1 sketch=s2 centre=s2p22 r=5.5 start=-1.570796326795 end=1.570796326795
+point s2p23 sketch=s2 x=56 y=25.5
+point s2p24 sketch=s2 x=48 y=25.5
+line f2 sketch=s2 a=s2p23 b=s2p24
+point s2p25 sketch=s2 x=48 y=20
+arc f3 sketch=s2 centre=s2p25 r=5.5 start=1.570796326795 end=4.712388980385
+extrude slot sketch=s2 outer=f0 dir=[0 0 1] length=14 as=cut into=body
+pattern slots of=slot kind=linear dir=[-1 0 0] spacing=104 count=2
+sketch s3 o=[21.213203435596 8 61.213203435596] z=[0.707106781187 0 0.707106781187] x=[0 1 0]
+point s3p26 sketch=s3 x=0 y=0
+circle b sketch=s3 centre=s3p26 r=6
+extrude boss sketch=s3 outer=b dir=[0.707106781187 0 0.707106781187] length=5 as=join into=body
+hole grease on=body face=[operand 1 [extrude cap_end 0 0]] at=[0 0] d=5 depth=20

@@ -48,6 +48,8 @@ pub enum Fault {
     /// It depends on a statement that failed (that statement's id).
     Upstream(String),
     Brep(brep_core::Refusal),
+    /// RIM-OPENED (SR1752): something stands across the rim to be eased; `by` is the word of a face of it.
+    InTheWay { by: Option<String> },
     Make(make_core::Refusal),
     /// An Op in a document with no machine.
     NoMachine,
@@ -162,6 +164,8 @@ pub struct Replay {
     /// not the design's Make; the failures name each).
     pub program: Option<Program>,
     pub failures: Vec<Failure>,
+    /// RIM-OPENED (SR1752): what a statement did beyond what it names, in words: (line, id, sentence).
+    pub notes: Vec<(u32, String, String)>,
     /// VUGDOCBOOL (SR1332): the bodies whose every step regenerated, in the order they opened (a boolean's result in
     /// its `a` body's place): what a face draws. A held body is absent; its failing statement is in `failures`.
     pub bodies: Vec<BodyOut>,
@@ -664,6 +668,19 @@ fn edit_step(r: &mut Replay, built: &mut BTreeSet<String>, s: &Stmt, (line, at):
                 }
             },
         };
+        // RIM-OPENED (SR1752): a word for one arc of a rim something has cut, or for all of them, is the rim's; that is said.
+        let of = src.edges_of(&rf);
+        let rim = of.first().map_or(Vec::new(), |&e| brep_core::rim_of(&src, src.edges[e as usize].id, tol));
+        if rim.len() > 1 && of.iter().all(|&e| rim.contains(&src.edges[e as usize].id)) {
+            if !rim.iter().any(|e| hits.contains(e)) {
+                hits.push(rim[0]);
+                let n = brep_core::rim_pieces(&src, rim[0], tol);
+                if n > 1 {
+                    r.notes.push((line, id.clone(), rim_words(n, matches!(edit, Stmt::Chamfer { .. }))));
+                }
+            }
+            continue;
+        }
         match src.resolve_edge(&rf) {
             Ok(e) => hits.push(src.edges[e as usize].id),
             Err(e) => {
@@ -683,9 +700,19 @@ fn edit_step(r: &mut Replay, built: &mut BTreeSet<String>, s: &Stmt, (line, at):
             built.insert(id.clone());
             r.solids.push(SolidOut { id: id.clone(), brep });
         }
+        // RIM-OPENED (SR1752): what stands in the way, by its word.
+        Err(brep_core::Refusal::RimBlocked { by, .. }) => {
+            let by = src.faces.iter().position(|f| f.id == by).and_then(|f| minted_face(&src, f as u32, &|k| ids.name(k, usize::MAX)));
+            fail(r, line, id, Fault::InTheWay { by });
+        }
         Err(e) => fail(r, line, id, Fault::Brep(e)),
     }
     true
+}
+
+/// RIM-OPENED (LEDGER SR1752): what a rounding or a chamfer of a rim in `n` pieces says.
+pub fn rim_words(n: usize, chamfer: bool) -> String {
+    alloc::format!("that round edge is in {n} pieces, cut by what crosses it; all {n} are {}", if chamfer { "chamfered" } else { "rounded" })
 }
 
 // ---- SHELL (SR1552): a shell replays onto its feature's solid ----
@@ -1122,6 +1149,21 @@ fn unique_edges(b: &Brep) -> Vec<String> {
     b.edges.iter().filter(|e| b.edges_named(e.name).count() == 1).map(|e| e.name.to_word()).collect()
 }
 
+/// MODEL-KEYS (SR1649): why instance `k` (1000 row + place, brep_core's numbering) of a pattern was not made, as a sentence; the document's and the
+/// screen's one wording (moved here by SR1753). The feature itself is number 1.
+pub fn instance_words(k: u32, fault: &Fault) -> String {
+    let (row, place) = (k / 1000 + 1, k % 1000 + 1);
+    let which = if row > 1 { alloc::format!("number {place} in row {row}") } else { alloc::format!("number {place}") };
+    match fault {
+        Fault::Missed => alloc::format!("{which} misses the body; have fewer of them, or bring them closer"),
+        Fault::MultipleSolids { solids } => alloc::format!("{which} leaves the body in {solids} pieces, and a body is one piece"),
+        Fault::EmptyBody => alloc::format!("{which} takes away the whole body"),
+        Fault::Brep(brep_core::Refusal::Contact { .. }) => alloc::format!("{which} only just touches another or an edge of the body; change the spacing a little"),
+        Fault::Brep(r) => alloc::format!("{which}: {}", r.words()),
+        f => alloc::format!("{which} could not be made ({f:?})"),
+    }
+}
+
 impl core::fmt::Debug for Fault {
     /// The pre-SR590 words: a refusal's text (deviation.rs `fault_text`, journal.rs `regenerate`, tools/scan) names the
     /// fault, never its candidates.
@@ -1132,10 +1174,8 @@ impl core::fmt::Debug for Fault {
             Fault::Diverged => f.write_str("Diverged"),
             Fault::NoProfile { .. } => f.write_str("NoProfile"),
             Fault::Upstream(u) => write!(f, "Upstream({:?})", u),
-            Fault::Brep(e) => match e.sentence() {
-                Some(s) => write!(f, "Brep: {s}"), // EXTRUDE-TAPER (SR1628)
-                None => write!(f, "Brep({:?})", e),
-            },
+            Fault::Brep(e) => write!(f, "Brep: {}", e.words()), // EXTRUDE-TAPER (SR1628), FLANGE-ON-BEND (SR1753)
+            Fault::InTheWay { by } => write!(f, "InTheWay: {}{}", brep_core::RIM_BLOCKED, by.as_ref().map(|b| alloc::format!("; it is there: [{b}]")).unwrap_or_default()),
             Fault::Make(e) => write!(f, "Make({:?})", e),
             Fault::NoMachine => f.write_str("NoMachine"),
             Fault::NoSuchEdge { name, .. } => write!(f, "NoSuchEdge({:?})", name),
@@ -1149,7 +1189,7 @@ impl core::fmt::Debug for Fault {
             Fault::NotSweep => f.write_str("NotSweep"),
             Fault::EditPast { on, now } => write!(f, "EditPast: {}", settle_words(on, now)), // EDIT-SIDE-BRANCH (SR1654)
             Fault::NoEffect(w) => write!(f, "NoEffect: {w}"),
-            Fault::Instance { k, fault } => write!(f, "Instance({}, {:?})", k, fault), // VUGPATTERN (SR1351)
+            Fault::Instance { k, fault } => write!(f, "Pattern: {}", instance_words(*k, fault)), // VUGPATTERN (SR1351)
             Fault::Missed => f.write_str("Missed"),
             Fault::FullTurn { max } => write!(f, "FullTurn(max {})", max),
             Fault::Hole(w) => write!(f, "Hole: {w}"), // VUG-HOLE-FEATURE (SR1560)

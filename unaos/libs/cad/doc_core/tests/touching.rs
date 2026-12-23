@@ -60,7 +60,7 @@ fn two_rods_typed_end_to_end_are_one() {
     // The ring's own word named two edges and was refused; it is the seam's now, and a seam is not rounded.
     let ring = format!("[edge {lo} {hi}]");
     for l in &kinds(&ring)[..2] {
-        assert!(said(l).ends_with("Brep(NotClosedForm { a: Cylinder, b: Cylinder })"), "{l}: {}", said(l));
+        assert!(said(l).ends_with("Brep: a round face and a round face cut into each other there along an edge that is not built; keep them apart, or change the size or the place of one"), "{l}: {}", said(l));
     }
     for l in &kinds(&ring)[2..] {
         assert!(said(l).contains("f: WrongKind("), "{l}: {}", said(l));

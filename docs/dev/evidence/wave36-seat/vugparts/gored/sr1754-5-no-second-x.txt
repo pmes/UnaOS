@@ -1,0 +1,8 @@
+unaos/libs/cad/vugface_core/src/hole.rs
+- deg.map_or(Some(0.0), |d| d.parse().ok())?
++ deg.map_or(Some(0.0), |d| d.parse::<f64>().ok().map(|_| 0.0))?
+
+red: an_x_draws_a_hole_out_into_a_slot
+panicked at unaos/libs/cad/vugface_core/tests/model_keys.rs:296:9:
+vug-doc version=1 lin=1e-6 ang=1e-9
+reverted, the file the same to the byte

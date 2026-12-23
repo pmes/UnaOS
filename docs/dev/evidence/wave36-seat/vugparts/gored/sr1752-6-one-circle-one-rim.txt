@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/fillet/opened.rs
+- [a.1, a.2].iter().zip(&rim.of).all(|(&f, s)| b.faces[f as usize].src == *s)
++ let _ = (b, rim, a); true
+
+red: one_arc_is_the_rim
+panicked at unaos/libs/cad/brep_core/tests/rim_opened.rs:161:9:
+assertion failed: rim_of(&two, a, T).iter().all(|&i| side(i) == side(a))
+reverted, the file the same to the byte

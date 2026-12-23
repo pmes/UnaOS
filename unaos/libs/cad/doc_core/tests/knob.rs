@@ -89,7 +89,21 @@ fn a_keyway_into_a_shoulder_and_a_hole_through_its_foot() {
 fn what_is_refused_says_what_to_do() {
     let across = "sketch s3 o=[0 -40 12] z=[0 1 0] x=[1 0 0]\npoint k sketch=s3 x=12 y=0\ncircle x sketch=s3 centre=k r=1\nextrude cross sketch=s3 outer=x dir=[0 1 0] length=80 as=cut into=b\n";
     let e = made(&boss(5.0, across)).unwrap_err();
-    assert!(e.ends_with("a round hole or boss runs across a rounded edge or a bend and not along its axis: that edge has no exact curve, so it is not built; keep it clear of the rounding, or make the rounding smaller"), "{e}");
+    assert!(e.ends_with("a round hole or bar runs past the side of the ring or the rounded edge it meets instead of into it; make it narrower, or move it toward the middle of the ring"), "{e}");
+    // SPOKE (SR1755): through the middle of the post it builds, across the edge of its foot's round; at a slant it stays refused.
+    let through = |z: &str| across.replace("x=12 y=0", "x=2 y=0").replace("o=[0 -40 12] z=[0 1 0]", z).replace("dir=[0 1 0]", &z[z.find("z=").unwrap()..].replace("z=", "dir="));
+    let b = made(&boss(5.0, &through("o=[0 -40 14.5] z=[0 1 0]"))).unwrap();
+    assert_eq!(b.edges.iter().filter(|e| matches!(e.curve, Curve::Spoke(_))).count(), 4, "each mouth in two, the rim across it");
+    let r = |z: f64| if z >= 15.0 { 10.0 } else { 15.0 - (25.0 - (15.0 - z).powi(2)).sqrt() };
+    let half = |a: f64, x: f64| x * (a * a - x * x).sqrt() + a * a * (x / a).asin();
+    let slice = |z: f64| {
+        let w = (1.0 - (z - 14.5).powi(2)).max(0.0).sqrt();
+        half(r(z), 2.0 + w) - half(r(z), 2.0 - w)
+    };
+    let want = vol(&made(&boss(5.0, "")).unwrap()) - sum(13.5, 15.0, slice) - sum(15.0, 15.5, slice);
+    assert!((vol(&b) - want).abs() <= 1e-9 * want, "{} {want}", vol(&b));
+    let e = made(&boss(5.0, &through("o=[0 -40 10.5] z=[0 0.995 0.0998749217771909]"))).map(|_| ()).unwrap_err();
+    assert!(e.contains("a round hole or bar runs at a slant across a rounded edge or a bend"), "{e}");
     let hole = "hole h on=b face=[extrude cap_start 0 0] at=[12.5 0] d=3 depth=thru\n";
     let study = "material mt of=b lib=steel-s235\nstudy t1 of=b h=5\nsupport a study=t1 kind=fixed face=[extrude cap_start 0 0]\nload w study=t1 gravity=[0 0 -9810]\n";
     let d = read(&boss(5.0, &(hole.to_string() + study))).unwrap();
@@ -97,4 +111,9 @@ fn what_is_refused_says_what_to_do() {
     assert!(r.failures.is_empty(), "{}", r.failures[0]);
     let said = doc_core::solve_study(&r.studies[0], doc_core::Limits::new(50_000, 1 << 30), d.tol).err().unwrap().to_string();
     assert!(said.contains("UnsupportedCurve") && said.ends_with("; a cut runs across a rounded edge there (a keyway into a shoulder's round, a hole through a foot's round): this part can be modelled and exported but not yet studied; to study it now, leave that rounding out"), "{said}");
+    // SPOKE (SR1755): and one whose cross hole meets the round.
+    let d = read(&boss(5.0, &(through("o=[0 -40 14.5] z=[0 1 0]") + study))).unwrap();
+    let r = replay(&d, d.tol);
+    let said = doc_core::solve_study(&r.studies[0], doc_core::Limits::new(50_000, 1 << 30), d.tol).err().unwrap().to_string();
+    assert!(said.contains("UnsupportedCurve") && said.ends_with("; a round hole or bar meets a ring or a rounded edge there (a hand wheel's spoke, a cross hole in a shaft's rounded end): this part can be modelled and exported but not yet studied"), "{said}");
 }

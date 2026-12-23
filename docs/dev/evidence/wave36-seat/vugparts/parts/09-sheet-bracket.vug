@@ -1,0 +1,58 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point s1p1 sketch=s1 x=6 y=0
+point s1p2 sketch=s1 x=60 y=0
+line p0 sketch=s1 a=s1p1 b=s1p2
+point s1p3 sketch=s1 x=60 y=0
+point s1p4 sketch=s1 x=60 y=3
+line p1 sketch=s1 a=s1p3 b=s1p4
+point s1p5 sketch=s1 x=60 y=3
+point s1p6 sketch=s1 x=6 y=3
+line p2 sketch=s1 a=s1p5 b=s1p6
+point s1p7 sketch=s1 x=6 y=6
+arc p3 sketch=s1 centre=s1p7 r=3 start=3.14159265359 end=4.712388980385
+point s1p8 sketch=s1 x=3 y=6
+point s1p9 sketch=s1 x=3 y=50
+line p4 sketch=s1 a=s1p8 b=s1p9
+point s1p10 sketch=s1 x=3 y=50
+point s1p11 sketch=s1 x=0 y=50
+line p5 sketch=s1 a=s1p10 b=s1p11
+point s1p12 sketch=s1 x=0 y=50
+point s1p13 sketch=s1 x=0 y=6
+line p6 sketch=s1 a=s1p12 b=s1p13
+point s1p14 sketch=s1 x=6 y=6
+arc p7 sketch=s1 centre=s1p14 r=6 start=3.14159265359 end=4.712388980385
+extrude br sketch=s1 outer=p0 dir=[0 1 0] length=40
+fillet cor on=br edges=[[edge [extrude cap_start 0 0] [swept extrude p1]] [edge [extrude cap_start 0 0] [swept extrude p5]] [edge [extrude cap_end 0 0] [swept extrude p1]] [edge [extrude cap_end 0 0] [swept extrude p5]]] r=6
+sketch s2 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s2p15 sketch=s2 x=37 y=6.7
+point s2p16 sketch=s2 x=47 y=6.7
+line f0 sketch=s2 a=s2p15 b=s2p16
+point s2p17 sketch=s2 x=47 y=10
+arc f1 sketch=s2 centre=s2p17 r=3.3 start=-1.570796326795 end=1.570796326795
+point s2p18 sketch=s2 x=47 y=13.3
+point s2p19 sketch=s2 x=37 y=13.3
+line f2 sketch=s2 a=s2p18 b=s2p19
+point s2p20 sketch=s2 x=37 y=10
+arc f3 sketch=s2 centre=s2p20 r=3.3 start=1.570796326795 end=4.712388980385
+extrude sl1 sketch=s2 outer=f0 dir=[0 0 1] length=3 as=cut into=br
+sketch s4 o=[0 0 0] z=[1 0 0] x=[0 1 0]
+point s4p21 sketch=s4 x=5 y=30.7
+point s4p22 sketch=s4 x=15 y=30.7
+line u0 sketch=s4 a=s4p21 b=s4p22
+point s4p23 sketch=s4 x=15 y=34
+arc u1 sketch=s4 centre=s4p23 r=3.3 start=-1.570796326795 end=1.570796326795
+point s4p24 sketch=s4 x=15 y=37.3
+point s4p25 sketch=s4 x=5 y=37.3
+line u2 sketch=s4 a=s4p24 b=s4p25
+point s4p26 sketch=s4 x=5 y=34
+arc u3 sketch=s4 centre=s4p26 r=3.3 start=1.570796326795 end=4.712388980385
+extrude sl2 sketch=s4 outer=u0 dir=[1 0 0] length=3 as=cut into=br
+sketch s3 o=[0 18 0] z=[0 -1 0] x=[1 0 0]
+point s3p27 sketch=s3 x=3 y=3
+point s3p28 sketch=s3 x=28 y=3
+point s3p29 sketch=s3 x=3 y=28
+line g0 sketch=s3 a=s3p27 b=s3p28
+line g1 sketch=s3 a=s3p28 b=s3p29
+line g2 sketch=s3 a=s3p29 b=s3p27
+extrude gus sketch=s3 outer=g0 dir=[0 1 0] length=4 as=join into=br

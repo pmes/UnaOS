@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/spoke.rs
+- up[i] != up[(i + 1) % n]
++ up[i] != (slope(at(i + 1)) > 0.0)
+
+red: a_spoke_s_own_seam
+panicked at unaos/libs/cad/brep_core/tests/whole_tube.rs:224:113:
+0 -1.5707963267948966: the shape could not be made there; change its size or its place a little
+reverted, the file the same to the byte

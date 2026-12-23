@@ -1,0 +1,10 @@
+unaos/libs/cad/brep_core/src/bool/seam.rs
+- .or_else(|| touched(&s.faces[fi], &uv, other, tol))
++ (nothing)
+
+red: a_bar_with_a_disc_on_each_end, a_slot_cut_as_a_box_and_two_holes, the_wall_left_is_one_face, what_only_touches_is_refused_in_words, knuckles_on_a_leaf
+panicked at unaos/libs/cad/brep_core/tests/flat_round.rs:36:5:
+assertion `left == right` failed: discs 8 thick, seam 0.00, bar first true: faces
+  left: 7
+ right: 6
+reverted, the file the same to the byte

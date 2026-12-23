@@ -24,7 +24,7 @@ fn moved(mut b: Brep, d: Vec3) -> Brep {
         match &mut e.curve {
             Curve::Line { o, .. } => *o = *o + d,
             Curve::Circle { f, .. } | Curve::Ellipse { f, .. } => f.o = f.o + d,
-            Curve::Nurbs(_) | Curve::CylCyl(_) | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) => panic!("no NURBS edge in a primitive"),
+            Curve::Nurbs(_) | Curve::CylCyl(_) | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_) => panic!("no NURBS edge in a primitive"),
         }
     }
     for f in &mut b.faces {

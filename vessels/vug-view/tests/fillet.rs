@@ -315,7 +315,7 @@ fn editing_the_fillet_row_to_twelve_is_refused_by_line_and_the_body_kept() {
     assert!(key(&mut vw, "Return"));
     let note = vw.view.design.journal.note.clone().expect("refused");
     assert!(note.starts_with(&format!("line {}:", i + 2)), "the fillet's line named: {note}");
-    assert!(note.contains("RadiusTooLarge"), "{note}");
+    assert!(note.contains("the rounding or chamfer runs into another edge there; keep it under 9.999 mm") && !note.contains("RadiusTooLarge"), "{note}");
     assert_eq!(vw.view.design.journal.doc, before, "the document is unchanged");
     let v = body(&vw).volume().expect("volume");
     assert!((v - FILLETED).abs() <= 1e-6 * FILLETED, "the r 2 body is kept: volume {v}");

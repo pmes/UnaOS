@@ -1,0 +1,16 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point s1p1 sketch=s1 x=80 y=0
+circle r sketch=s1 centre=s1p1 r=9
+revolve rim sketch=s1 outer=r axis_o=[0 0] axis_d=[0 1] angle=6.283185307179586
+sketch s2 o=[0 0 -3] z=[0 0 1] x=[1 0 0]
+point s2p2 sketch=s2 x=10 y=-6
+point s2p3 sketch=s2 x=80 y=-6
+point s2p4 sketch=s2 x=80 y=6
+point s2p5 sketch=s2 x=10 y=6
+line q0 sketch=s2 a=s2p2 b=s2p3
+line q1 sketch=s2 a=s2p3 b=s2p4
+line q2 sketch=s2 a=s2p4 b=s2p5
+line q3 sketch=s2 a=s2p5 b=s2p2
+extrude sp sketch=s2 outer=q0 dir=[0 0 1] length=6 as=join into=rim
+pattern sps of=sp kind=circular axis_o=[0 0 0] axis_d=[0 0 1] angle=full count=3

@@ -182,7 +182,7 @@ fn split_cylinder(
                 let zb = (e.curve.point(e.t1) - f.o).dot(f.z);
                 libm::fabs(za.min(zb) - uv.v0) > tol.lin || libm::fabs(za.max(zb) - uv.v1) > tol.lin
             }
-            Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::ConeCyl(_) | Curve::Torus(_) => true,
+            Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_) => true,
             _ => false,
         }
     };
@@ -373,6 +373,15 @@ pub(super) fn cell_loop(s: Surface, uv: UvBox, cell: UvBox, reversed: bool, cand
 /// all the way along they are one edge to every other test here, and an order read off them would be an order of rounding.
 const PARTED: f64 = 1.0;
 
+/// How far an edge gets from its start: its chord, an arc past half a turn its diameter (FLAT-INTO-ROUND, LEDGER SR1751: a whole circle
+/// comes back to its start, and its chord of nothing had it taken for the line it touches there).
+fn reach(s: &Seg2) -> f64 {
+    match s {
+        Seg2::Arc(a) if libm::fabs(a.sweep) > PI => 2.0 * a.radius,
+        _ => (s.end() - s.start()).mag(),
+    }
+}
+
 /// THE dart arrangement (lifted unchanged out of `split_planar` by CUT-CURVED, LEDGER SR1559, so the cut cylinder road
 /// uses the same one): dart 2i runs piece i forward, 2i + 1 backward; `segs[d]` gives each dart's start direction and
 /// `from[d]` its start vertex; the result is the face cycles, each region on its darts' left.
@@ -405,7 +414,7 @@ fn arrange(segs: &[Seg2], from: &[u32], k: usize, id: Id, tol: Tol) -> Result<Ve
                 for o in &outd[x..y] {
                     let s = &segs[o.2];
                     let bend = start_bend(s).ok_or(contact("tangent curves meet", k, id, id))?;
-                    run.push((bend, (s.end() - s.start()).mag(), o.2));
+                    run.push((bend, reach(s), o.2));
                 }
                 run.sort_by(|p, q| p.0.partial_cmp(&q.0).unwrap_or(Ordering::Equal));
                 for w in run.windows(2) {
@@ -466,7 +475,8 @@ fn arrange(segs: &[Seg2], from: &[u32], k: usize, id: Id, tol: Tol) -> Result<Ve
 /// CUT-CONE (SR1627): a cone face takes the same road, a ruling where a cylinder has a line along its axis, a flat's section
 /// (conic.rs) beside the others, U = r (u - u0) at the face's largest radius r: no isometry now, but one stretch of the plane for
 /// every dart at a vertex, which keeps their order; areas are compared, never quoted. Refused where it reaches the tip.
-/// CUT-TORUS (SR1721): a torus face the same again (trim.rs), U at its largest radius, v the angle about the tube.
+/// CUT-TORUS (SR1721): a torus face the same again (trim.rs), U at its largest radius, v the angle about the tube. CUT-WHOLE-TUBE (LEDGER SR1756): one right
+/// round its tube too; a cycle there that climbs a whole turn is refused [`crate::trim::WHOLE_TUBE`].
 #[allow(clippy::too_many_arguments)]
 fn split_cut(
     src: &Brep,
@@ -481,7 +491,7 @@ fn split_cut(
 ) -> Result<(), Refusal> {
     let face = &src.faces[fi];
     let Some((rd, uv)) = face.uv.and_then(|uv| Round::face(&face.surface, &uv).map(|r| (r, uv))) else {
-        return Err(if let Surface::Torus { .. } = face.surface { Refusal::Unsupported(crate::trim::WHOLE_TUBE) } else { Refusal::BadRef { what: "cylinder split of another face" } });
+        return Err(Refusal::BadRef { what: "cylinder split of another face" });
     };
     if rd.slim(&uv) <= tol.lin {
         return Err(Refusal::Unsupported(if rd.m > 0.0 { crate::trim::ON_AXIS } else { crate::trim::ON_TIP }));
@@ -509,7 +519,10 @@ fn split_cut(
         let z = |t: f64| if rd.m > 0.0 { rd.v_of(e.curve.point(t)) } else { (e.curve.point(t) - f.o).dot(f.z) };
         match &e.curve {
             // CUT-TORUS (SR1721): a circle about the tube stands at one u, a circle about the axis at one v.
-            c if rd.m > 0.0 && rd.rung(c) => info.push((0.0, z(e.t0), z(e.t1), None, 0.0, None)),
+            c if rd.m > 0.0 && rd.rung(c) => {
+                let (va, vb) = rd.rung_v(c, e.t0, e.t1);
+                info.push((0.0, va, vb, None, 0.0, None));
+            }
             Curve::Circle { f: cf, .. } if rd.m > 0.0 => {
                 let adv = (e.t1 - e.t0) * if cf.z.dot(f.z) > 0.0 { 1.0 } else { -1.0 };
                 let (tm, v) = ((e.t0 + e.t1) * 0.5, z(e.t0));
@@ -525,7 +538,8 @@ fn split_cut(
                 let c = Section::of(c).ok_or(Refusal::Unsupported("oblique cut on a curved face"))?;
                 let w = c.own(&rd, e.t0, e.t1);
                 let (on, tm) = (w.c.on(&f), (w.ta + w.tb) * 0.5);
-                info.push((on.du(w.ta, w.tb), z(e.t0), z(e.t1), Some(u_of(w.c.point(tm))), on.du(w.ta, tm), Some(w)));
+                let (va, vb) = if rd.whole { (rd.bow_v(&w, w.ta), rd.bow_v(&w, w.tb)) } else { (z(e.t0), z(e.t1)) };
+                info.push((on.du(w.ta, w.tb), va, vb, Some(u_of(w.c.point(tm))), on.du(w.ta, tm), Some(w)));
             }
         }
     }
@@ -538,6 +552,8 @@ fn split_cut(
         let w = &we[ws[d / 2] as usize];
         let (a, b) = if d % 2 == 0 { (va, vb) } else { (vb, va) };
         let du = if d % 2 == 0 { adv } else { -adv };
+        // CUT-WHOLE-TUBE (SR1756): the seam of a face right round its tube bounds it from below run one way, from above run the other.
+        let (a, b) = if rd.whole && bow.is_none() && a == b && adv != 0.0 { (rd.ring_v(a, du), rd.ring_v(b, du)) } else { (a, b) };
         segs.push(Seg2::Line(Vec2::new(0.0, a), Vec2::new(du * r, b)));
         // The arrangement reads only the direction a dart leaves in: a cross section's is its tangent there.
         heads.push(match bow {
@@ -566,9 +582,11 @@ fn split_cut(
             _ => 0.0,
         });
         let mut anchor: Option<f64> = None;
+        let mut climb = 0.0;
         for &d in cyc {
             let Seg2::Line(a, b) = segs[d] else { return Err(Refusal::BadRef { what: "cut dart" }) };
             let du = b.x - a.x;
+            climb += b.y - a.y;
             if let (None, Some(um)) = (anchor, info[d / 2].3) {
                 let half = match info[d / 2] {
                     (_, _, _, _, h, Some(_)) => (if d % 2 == 0 { h } else { h - info[d / 2].0 }) * r,
@@ -579,7 +597,9 @@ fn split_cut(
             pts.push(Vec2::new(at.x, a.y));
             at = Vec2::new(at.x + du, b.y);
         }
-        if libm::fabs(at.x) > period * 0.5 {
+        // CUT-WHOLE-TUBE (SR1756): the same of one that goes round the tube: beyond a bend's own end.
+        let round = rd.whole && libm::fabs(climb) > PI;
+        if round || libm::fabs(at.x) > period * 0.5 {
             // A cycle of the face's own boundary that goes round is the outside beyond a whole boundary circle (the
             // planar road's unbounded cycle); one that uses a section goes round inside the face: refused.
             if cyc.iter().all(|&d| d / 2 < bound.len()) {
@@ -588,7 +608,7 @@ fn split_cut(
                 rows.push(Vec::new());
                 continue;
             }
-            return Err(Refusal::Unsupported(crate::trim::WINDS));
+            return Err(Refusal::Unsupported(if round { crate::trim::WHOLE_TUBE } else { crate::trim::WINDS }));
         }
         outside.push(false);
         let off = anchor.ok_or(Refusal::BadRef { what: "cut cylinder cycle with no arc" })?;
@@ -599,8 +619,8 @@ fn split_cut(
                 cyc.iter()
                     .enumerate()
                     .map(|(i, &d)| {
-                        let (_, va, vb, _, _, bow) = info[d / 2];
-                        let (va, vb) = if d % 2 == 0 { (va, vb) } else { (vb, va) };
+                        let bow = info[d / 2].5;
+                        let (va, vb) = (segs[d].start().y, segs[d].end().y);
                         Piece { ua: u(i), va, ub: u(i + 1), vb, bow: bow.map(|c| if d % 2 == 0 { c } else { Bow { ta: c.tb, tb: c.ta, ..c } }) }
                     })
                     .collect(),
@@ -756,6 +776,79 @@ mod tests {
                 assert_eq!(cycles.len(), 2);
                 assert!(cycles.iter().any(|c| c.contains(&0) && c.contains(&4) && c.contains(&3)), "the flat, the side, back along the arc: {cycles:?}");
             }
+        }
+    }
+
+    /// CUT-WHOLE-TUBE (LEDGER SR1756): a face right round its tube, cut by a ring round the tube, is two when its seam is among the pieces, as it always is;
+    /// with the seam left out nothing bounds what lies between, and the walk says so. No known cut reaches that: this is the call itself.
+    #[test]
+    fn a_tube_with_no_seam_is_refused_by_name() {
+        use crate::{Arc2, revolve};
+        use sketch_core::{Edge, EntityId, Loop, Profile};
+        let tol = Tol::DEFAULT;
+        let circle = Loop { edges: vec![Edge::Arc { arc: Arc2 { centre: Vec2::new(20.0, 0.0), radius: 4.0, start: 0.0, sweep: TAU }, src: EntityId(1) }], area: PI * 16.0 };
+        let b = revolve(&Profile { outer: circle, holes: vec![] }, &Frame::WORLD, Vec2::ZERO, Vec2::new(0.0, 1.0), PI, tol).unwrap();
+        let fi = (0..b.faces.len()).find(|&i| b.faces[i].surface.kind() == SurfaceKind::Torus).unwrap();
+        let g = crate::classify::face_geo(&b, fi as u32).unwrap();
+        let mut we: Vec<WEdge> = b.edges.iter().map(|e| WEdge { curve: e.curve.clone(), t0: e.t0, t1: e.t1, v: e.v, name: e.name }).collect();
+        // The ring round the tube half way along the bend, from a point of the seam back to it.
+        let (s, uv) = (b.faces[fi].surface, b.faces[fi].uv.unwrap());
+        let at = |v: f64| s.point((uv.u0 + uv.u1) * 0.5, v);
+        let c = (at(0.0) + at(PI)) * 0.5;
+        let x = (at(uv.v0) - c) * 0.25;
+        let f = Frame::new(c, x.cross(s.frame().z), x).unwrap();
+        we.push(WEdge { curve: Curve::Circle { f, r: 4.0 }, t0: 0.0, t1: TAU, v: [90, 90], name: we[0].name });
+        let ring = we.len() as u32 - 1;
+        let seam = (0..ring).find(|&w| matches!(we[w as usize].curve, Curve::Circle { r, .. } if r > 10.0)).unwrap();
+        let ends: Vec<u32> = (0..ring).filter(|&w| w != seam).collect();
+        let mut subs = Vec::new();
+        assert_eq!(split_cut(&b, 0, fi, &ends, &[ring], &we, &g, tol, &mut subs), Err(Refusal::Unsupported(crate::trim::WHOLE_TUBE)));
+    }
+
+    /// The wall `want` of a pipe r 14 to 17, 80 long, its seam at angle 0, with a hole r 3 through it at height 22 and angle `at` and all
+    /// above the flat that leans 45 degrees through (0, 0, 50) cut off: the wall as a sub-face, and its working edges.
+    fn cut_wall(at: f64, want: f64) -> (Sub, Vec<WEdge>) {
+        use crate::{extrude, Arc2};
+        use sketch_core::{Edge, EntityId, Loop, Profile};
+        let tol = Tol::DEFAULT;
+        let ring = |r: f64, turn: f64| Loop { edges: vec![Edge::Arc { arc: Arc2 { centre: Vec2::ZERO, radius: r, start: 0.0, sweep: turn }, src: EntityId(r as u32) }], area: turn * 0.5 * r * r };
+        let pipe = extrude(&Profile { outer: ring(17.0, TAU), holes: vec![ring(14.0, -TAU)] }, &Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap(), Vec3::Z, 80.0, tol).unwrap();
+        let d = Vec3::new(libm::cos(at), libm::sin(at), 0.0);
+        let hole = extrude(&Profile { outer: ring(3.0, TAU), holes: vec![] }, &Frame::new(Vec3::Z * 22.0, d, Vec3::Z).unwrap(), d, 40.0, tol).unwrap();
+        let q = [(-90.0, -90.0), (90.0, -90.0), (90.0, 90.0), (-90.0, 90.0)].map(|(x, y)| Vec2::new(x, y));
+        let edges = (0..4).map(|i| Edge::Line { from: q[i], to: q[(i + 1) % 4], src: EntityId(i as u32) }).collect();
+        let f = Frame::new(Vec3::Z * 50.0, Vec3::new(1.0, 0.0, 1.0) * libm::sqrt(0.5), Vec3::Y).unwrap();
+        let top = extrude(&Profile { outer: Loop { edges, area: 32400.0 }, holes: vec![] }, &f, f.z, 120.0, tol).unwrap();
+        let b = difference(&difference(&pipe, &hole, tol).unwrap(), &top, tol).unwrap();
+        let fi = (0..b.faces.len()).find(|&i| matches!(b.faces[i].surface, Surface::Cylinder { r, .. } if r == want)).unwrap();
+        let we = b.edges.iter().map(|e| WEdge { curve: e.curve.clone(), t0: e.t0, t1: e.t1, v: e.v, name: e.name }).collect();
+        let loops = b.face_loops(fi as u32).into_iter().map(|l| b.loops[l as usize].coedges.iter().map(|&c| (b.coedges[c as usize].edge, b.coedges[c as usize].reversed)).collect()).collect();
+        let c = &b.faces[fi];
+        (Sub { k: 0, src: 0, surface: c.surface, reversed: c.reversed, uv: c.uv, loops, sample: Vec3::ZERO, normal: Vec3::Z, parts: Vec::new(), trim: true }, we)
+    }
+
+    /// Step 6b asks which part of a wall an old piece's middle lies in, and takes that piece's answer, kept or dropped, for the whole: a
+    /// wrong yes or no here is a wall kept that should go. So `cut_holds` is asked all over a cut wall, outside and bore, the hole beside
+    /// the seam and on it, and told against the pipe's own sums: under the leaning flat, above the end, and not in the hole's mouth.
+    #[test]
+    fn a_point_of_a_cut_wall_is_told_from_one_in_its_hole_or_past_its_end() {
+        let tol = Tol::DEFAULT;
+        for (at, r) in [(1.0, 17.0), (0.0, 17.0), (1.0, 14.0), (0.0, 14.0)] {
+            let (s, we) = cut_wall(at, r);
+            let mut n = [0; 4];
+            for i in 0..72 {
+                let u = (i as f64 + 0.37) / 72.0 * TAU;
+                for j in 0..50 {
+                    let z = -4.0 + j as f64 * 1.51;
+                    let p = Vec3::new(r * libm::cos(u), r * libm::sin(u), z);
+                    let (out, across) = (r * libm::cos(u - at), r * libm::sin(u - at));
+                    // Which of: the wall, the hole's mouth, below the end, past the flat.
+                    let place = if z < 0.0 { 2 } else if p.x + z > 50.0 { 3 } else if out > 0.0 && libm::hypot(across, z - 22.0) < 3.0 { 1 } else { 0 };
+                    n[place] += 1;
+                    assert_eq!(cut_holds(&s, p, &we, tol).unwrap(), place == 0, "r {r}, the hole at {at}: angle {u}, height {z}, place {place}");
+                }
+            }
+            assert!(n.iter().all(|&n| n >= 8), "every place asked: {n:?}");
         }
     }
 }

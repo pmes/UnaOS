@@ -50,3 +50,26 @@ fn every_letter_the_rounding_tool_says_is_drawn() {
         assert!(f.frame().rgba == want.rgba, "{:?}", f.v.fillet.as_ref().and_then(|t| t.note.clone()));
     }
 }
+
+/// RIM-OPENED (LEDGER SR1752): a round edge two keyways have cut into pieces, one piece pointed at: the statement names the whole edge, all of it
+/// is rounded, and the tree's note says so.
+#[test]
+fn one_piece_of_a_cut_rim_is_the_rim() {
+    let slot = |id: &str, y0: f64, y1: f64| {
+        format!("sketch {id} o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint {id}0 sketch={id} x=-2 y={y0}\npoint {id}1 sketch={id} x=2 y={y0}\npoint {id}2 sketch={id} x=2 y={y1}\npoint {id}3 sketch={id} x=-2 y={y1}\nline {id}a sketch={id} a={id}0 b={id}1\nline {id}b sketch={id} a={id}1 b={id}2\nline {id}c sketch={id} a={id}2 b={id}3\nline {id}d sketch={id} a={id}3 b={id}0\nextrude {id}x sketch={id} outer={id}a dir=[0 0 1] length=20 as=cut into=b\n")
+    };
+    let mut f = open(&format!("{HEAD}sketch s o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint p sketch=s x=0 y=0\ncircle c sketch=s centre=p r=10\nextrude b sketch=s outer=c dir=[0 0 1] length=20\n{}{}", slot("k", 7.0, 12.0), slot("m", -12.0, -7.0)));
+    let (x, y) = f.v.project_f64([7.0710678, -7.0710678, 20.0]).expect("in view");
+    f.hover(x, y);
+    assert!(f.key("f") && f.v.fillet.as_ref().is_some_and(|t| t.edge.is_some()));
+    f.typed("1.5");
+    f.key("Return");
+    assert!(f.v.fillet.is_none(), "{:?}", f.v.fillet.as_ref().and_then(|t| t.note.clone()));
+    assert_eq!(f.v.design.journal.note.as_deref(), Some("that round edge is in 2 pieces, cut by what crosses it; all 2 are rounded"));
+    let text = doc_core::write(&f.v.design.journal.doc);
+    let last = text.lines().last().unwrap();
+    assert!(last.starts_with("fillet f0 on=mx edges=[[edge [") && last.ends_with("] r=1.5") && !last.contains("vertex"), "{last}");
+    // The body drawn is the document's; no piece of the old edge is left on it.
+    let b = &f.v.design.body.as_ref().unwrap().breps[0];
+    assert!(!b.edges.iter().any(|e| matches!(&e.curve, brep_core::Curve::Circle { f, r } if (r - 10.0).abs() < 1e-9 && (f.o.z - 20.0).abs() < 1e-9)));
+}

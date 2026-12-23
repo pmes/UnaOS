@@ -135,3 +135,33 @@ wave36-seat/feaheat/parts/hot-bore.vug failures 0
   block mass df7db9b7f9874f65 tess 4018766e1c92b366
 wave36-seat/feaheat/parts/plate-steady-pull.vug failures 0
   plate mass cc3858f52cc90c4f tess a30cf797261e473c
+wave36-seat/vugparts/parts/01-hex-nut.vug failures 0
+  nut mass 320371025e27d953 tess 6903a6326f26213b
+wave36-seat/vugparts/parts/04-hinge-leaf-rolled.vug failures 0
+  leaf mass 5f1d9345e4bdeab8 tess 85861fd787bc4b11
+wave36-seat/vugparts/parts/04-hinge-leaf.vug failures 0
+  leaf mass 95542df9949ca6d0 tess efe7427146943506
+wave36-seat/vugparts/parts/05-pillow-block.vug failures 0
+  body mass 11c0486a98b78e44 tess 58bf83a4fa95ac85
+wave36-seat/vugparts/parts/06-screw-cap.vug failures 0
+  cap mass 2574a7ab746b21ae tess 625a30743061e71d
+wave36-seat/vugparts/parts/07-clevis-fork.vug failures 0
+  fork mass 01f7385a5f4eb99b tess 95efc088ea56b535
+wave36-seat/vugparts/parts/08-gear-blank.vug failures 0
+  blank mass f733dea53382c671 tess f2bbf606cf08d62a
+wave36-seat/vugparts/parts/09-sheet-bracket.vug failures 0
+  br mass 95aa72afe6174791 tess 90c3d5c8b81b5f92
+wave36-seat/vugparts/parts/11-link.vug failures 0
+  bar mass 64f392d4f30fe367 tess cf64dbb820690f01
+wave36-seat/vugparts/parts/02-v-pulley.vug failures 0
+  pul mass 4349434a740d0a7a tess d127b0f9ff0c7103
+wave36-seat/vugparts/parts/12-slotted-hub.vug failures 0
+  disc mass 2b1005a4b1d0e090 tess 080472d08cde8caf
+wave36-seat/vugparts/parts/03-pipe-elbow.vug failures 0
+  pipe mass 422d80160c189f10 tess 5aa96fe2f9a60e49
+wave36-seat/vugparts/parts/13-cross-drilled-end.vug failures 0
+  sh mass 28f71452ebe702ed tess 04b25128dd75c093
+wave36-seat/vugparts/parts/10-hand-wheel.vug failures 0
+  rim mass 401d1b75bc3a9ff5 tess 85f180a4717d8b3e
+wave36-seat/vugparts/parts/14-bend-with-drain.vug failures 0
+  pipe mass eac43802c6a1ac33 tess a91ad9583c3a8fe3

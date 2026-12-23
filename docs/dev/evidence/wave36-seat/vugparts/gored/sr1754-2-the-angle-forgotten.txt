@@ -1,0 +1,8 @@
+unaos/libs/cad/doc_core/src/hole.rs
+- let turn = hole.slot.map_or(0.0, |s| s[1].to_radians());
++ let turn = 0.0f64;
+
+red: a_slot_is_the_one_drawn_the_long_way, it_patterns_and_its_faces_have_words
+panicked at unaos/libs/cad/doc_core/tests/slot.rs:68:9:
+35 degrees, figure 5: 18454334.33332845 and 18443871.899041995
+reverted, the file the same to the byte

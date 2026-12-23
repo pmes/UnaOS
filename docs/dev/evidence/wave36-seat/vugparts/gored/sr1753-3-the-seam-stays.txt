@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/bool/seam.rs
+- .or_else(|| on_bend(s, &rims, &s.faces[fi].surface, other, tol))
++ (nothing)
+
+red: a_flange_on_the_end_of_a_bare_bend
+panicked at unaos/libs/cad/brep_core/tests/bend_flange.rs:35:34:
+14 to 32, seam 0.4: Unsupported("a cut across the bend of a pipe or a whole ring: that is not built yet; cut the straight part beside the bend, or, for a leg or a flange on a bend, sweep the legs and the bend as one path") a cut across the bend of a pipe or a whole ring: that is not built yet; cut the straight part beside the bend, or, for a leg or a fl
+reverted, the file the same to the byte

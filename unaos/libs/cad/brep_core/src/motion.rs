@@ -30,6 +30,7 @@ use crate::Refusal;
 use crate::curve::{Curve, Frame, NurbsCurve};
 use crate::conic::ConeFlat;
 use crate::conecyl::ConeCyl;
+use crate::spoke::Spoke;
 use crate::torcut::{Cutter, TorusCut};
 use crate::cylcyl::CylCyl;
 use crate::names::Source;
@@ -100,6 +101,7 @@ impl Curve {
             Curve::CylCyl(c) => Curve::CylCyl(Box::new(CylCyl { f: moved_frame(&c.f, m), g: moved_frame(&c.g, m), ..**c })),
             Curve::Conic(c) => Curve::Conic(Box::new(ConeFlat { f: moved_frame(&c.f, m), p: moved_frame(&c.p, m), ..**c })),
             Curve::ConeCyl(c) => Curve::ConeCyl(Box::new(ConeCyl { f: moved_frame(&c.f, m), g: moved_frame(&c.g, m), ..**c })),
+            Curve::Spoke(c) => Curve::Spoke(Box::new(Spoke { f: moved_frame(&c.f, m), g: moved_frame(&c.g, m), ..**c })),
             Curve::Torus(c) => {
                 let by = match c.by {
                     Cutter::Flat(f) => Cutter::Flat(moved_frame(&f, m)),
@@ -121,6 +123,8 @@ impl Curve {
             // CUT-CONE (SR1627): as the cone itself is reflected (the slope negated), t the same angle.
             Curve::Conic(c) => Curve::Conic(Box::new(ConeFlat { f: flip_z(&c.f, r), k: -c.k, p: flip_y(&c.p, r), ..**c })),
             Curve::ConeCyl(c) => Curve::ConeCyl(Box::new(ConeCyl { f: flip_z(&c.f, r), g: flip_z(&c.g, r), k: -c.k, far: !c.far, ..**c })), // CONE-CYL (SR1665): both at once
+            // SPOKE (SR1755): both axes run back; the tube's own two sides stay.
+            Curve::Spoke(c) => Curve::Spoke(Box::new(Spoke { f: flip_z(&c.f, r), g: flip_z(&c.g, r), far: !c.far, ..**c })),
             // CUT-TORUS (SR1720): the ring's v runs back, so the run in v is negated and taken the other way.
             Curve::Torus(c) => {
                 let by = match c.by {

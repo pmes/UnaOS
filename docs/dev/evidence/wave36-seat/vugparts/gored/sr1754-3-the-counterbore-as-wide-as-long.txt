@@ -1,0 +1,8 @@
+unaos/libs/cad/doc_core/src/hole.rs
+- prism(d / 2.0, h, [5; 4], 6)?
++ prism(d / 2.0 + 0.1, h, [5; 4], 6)?
+
+red: a_slot_is_the_one_drawn_the_long_way
+panicked at unaos/libs/cad/doc_core/tests/slot.rs:68:9:
+a counterbored slot, figure 0: 58230.19084154331 and 58258.059512925276
+reverted, the file the same to the byte

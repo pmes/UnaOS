@@ -1,0 +1,10 @@
+unaos/libs/cad/doc_core/src/replay.rs
+- if n > 1 {
++ if n > 9 {
+
+red: the_word_of_a_rim_is_all_of_it_and_it_is_said
+panicked at unaos/libs/cad/doc_core/tests/rim_opened.rs:50:5:
+assertion `left == right` failed
+  left: []
+ right: [(26, "e", "that round edge is in 2 pieces, cut by what crosses it; all 2 are rounded")]
+reverted, the file the same to the byte

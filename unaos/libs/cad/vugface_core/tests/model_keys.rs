@@ -277,3 +277,97 @@ fn a_path_that_cannot_be_swept_is_said_and_stays_open() {
     let mut f = open(&format!("{HEAD}sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint a sketch=s1 x=0 y=0\npoint b sketch=s1 x=9 y=0\nline l sketch=s1 a=a b=b\n"));
     assert!(!f.key("v") && f.v.design.outline.is_none() && f.v.design.face.is_some());
 }
+
+/// SLOT (LEDGER SR1754): a width, an x and a length draw a slot; another x turns it; on a shaft it is a keyway.
+#[test]
+fn an_x_draws_a_hole_out_into_a_slot() {
+    let flat = |w: f64, l: f64| (l - w) * w + PI * w * w / 4.0;
+    for (typed, tail, cut) in [
+        ("6.6x20", "d=6.6 depth=thru slot=[20 0]", flat(6.6, 20.0) * 10.0),
+        ("6.6x20x90", "d=6.6 depth=thru slot=[20 90]", flat(6.6, 20.0) * 10.0),
+        ("M6X24x30,4", "std=M6 fit=medium depth=4 slot=[24 30]", flat(6.6, 24.0) * 4.0),
+    ] {
+        let mut f = open(&plate(""));
+        over(&mut f, [40.0, 30.0, 10.0]);
+        assert!(f.key("b"));
+        f.typed(typed);
+        assert!(f.key("Return"));
+        assert!(f.v.hole.is_none(), "{typed}: {:?}", f.v.hole.as_ref().and_then(|t| t.note.clone()));
+        assert!(f.text().ends_with(&format!("hole h1 on=plate face={TOP} at=[40 30] {tail}\n")), "{}", f.text());
+        near(volume(&f), 60_000.0 - cut, typed);
+        typed_the_same(&f);
+        f.key("u");
+        near(volume(&f), 60_000.0, "taken back");
+    }
+    // What does not read, and what is no slot.
+    let mut f = open(&plate(""));
+    over(&mut f, [40.0, 30.0, 10.0]);
+    f.key("b");
+    for (typed, says) in [("6.6x", "type the diameter in mm (6.6)"), ("6.6x20x9x9", "type the diameter in mm (6.6)"), ("6.6x5", "the slot is 5 mm long over all and 6.6 mm wide; it must be longer than it is wide")] {
+        f.typed(typed);
+        f.key("Return");
+        let note = f.v.hole.as_ref().expect("open").note.clone().expect("a sentence");
+        assert!(note.starts_with(says), "{typed}: {note}");
+        for _ in 0..typed.len() {
+            f.key("BackSpace");
+        }
+    }
+    // Repeated from its flat side or its round end, in the plate's own x.
+    for wall in ["side1", "end1"] {
+        let mut f = open(&plate(&format!("hole h1 on=plate face={TOP} at=[20 30] d=6 depth=4 slot=[16 90]\n")));
+        let (x, y) = f.pixel_of(&format!("[operand 1 [swept extrude h1.{wall}]]"));
+        f.hover(x, y);
+        f.key("g");
+        assert_eq!(f.v.grid.as_ref().unwrap().of.as_ref().map(|o| o.id.as_str()), Some("h1"), "{wall}");
+        f.typed("4,15");
+        f.key("Return");
+        assert!(f.text().ends_with("pattern p1 of=h1 kind=linear dir=[1 0 0] spacing=15 count=4\n"), "{}", f.text());
+        near(volume(&f), 60_000.0 - 4.0 * flat(6.0, 16.0) * 4.0, "four slots");
+    }
+}
+
+/// SLOT (SR1754): a count alone is a ring: round the disc's own edge, round a boss on it, round a shaft; on a plate there is none to go round.
+#[test]
+fn a_count_alone_is_a_ring() {
+    let disc = format!("{HEAD}sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint sp sketch=s1 x=12.5 y=20\ncircle sc sketch=s1 centre=sp r=40\nextrude disc sketch=s1 outer=sc dir=[0 0 1] length=8\n");
+    let whole = PI * 1600.0 * 8.0;
+    let ring = "kind=circular axis_o=[12.5 20 ";
+    for (hole, word, one) in [("d=6 depth=thru", "[operand 1 [swept revolve h1.bore]]", PI * 9.0 * 8.0), ("d=6 depth=4 slot=[12 0]", "[operand 1 [swept extrude h1.end1]]", (36.0 + PI * 9.0) * 4.0)] {
+        let mut f = open(&format!("{disc}hole h1 on=disc face={TOP} at=[40 20] {hole}\n"));
+        let (x, y) = f.pixel_of(word);
+        f.hover(x, y);
+        f.key("g");
+        f.typed("6");
+        assert!(f.key("Return"));
+        assert!(f.v.grid.is_none(), "{:?}", f.v.grid.as_ref().and_then(|g| g.note.clone()));
+        assert!(f.text().contains(&format!("pattern p1 of=h1 {ring}")) && f.text().ends_with("angle=full count=6\n"), "{}", f.text());
+        near(volume(&f), whole - 6.0 * one, hole);
+        typed_the_same(&f);
+    }
+    // A plate has no round edge; nothing changes.
+    let mut f = open(&plate(&format!("hole h1 on=plate face={TOP} at=[15 12] d=6 depth=thru\n")));
+    let before = f.text();
+    let (x, y) = f.pixel_of("[operand 1 [swept revolve h1.bore]]");
+    f.hover(x, y);
+    f.key("g");
+    f.typed("6");
+    f.key("Return");
+    assert!(f.v.grid.as_ref().unwrap().note.as_deref().unwrap().starts_with("a ring goes round a round edge of the flat it is on, and that flat has none but its own"));
+    assert_eq!(f.text(), before);
+    // Round a shaft.
+    let rod = format!("{HEAD}sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint sp sketch=s1 x=0 y=0\ncircle sc sketch=s1 centre=sp r=12\nextrude rod sketch=s1 outer=sc dir=[0 0 1] length=60\n");
+    let mut f = (0..24)
+        .find_map(|i| {
+            let deg = 15.0 * i as f64;
+            let mut f = open(&format!("{rod}hole h1 on=rod face=[swept extrude sc] at=[15 {deg}] d=6 depth=5\n"));
+            over(&mut f, [12.0 * deg.to_radians().cos(), 12.0 * deg.to_radians().sin(), 15.0]);
+            f.key("g");
+            f.v.grid.as_ref().unwrap().of.as_ref().is_some_and(|o| o.id == "h1").then_some(f)
+        })
+        .expect("a mouth in view");
+    let one = PI * 144.0 * 60.0 - volume(&f);
+    f.typed("4");
+    f.key("Return");
+    assert!(f.text().contains("pattern p1 of=h1 kind=circular axis_o=[0 0 ") && f.text().ends_with("angle=full count=4\n"), "{}", f.text());
+    near(volume(&f), PI * 144.0 * 60.0 - 4.0 * one, "four round a shaft");
+}

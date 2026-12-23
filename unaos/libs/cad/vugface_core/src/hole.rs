@@ -7,7 +7,8 @@
 //! `b` (bore) opens the tool at the face under the cursor, flat or round, its centre the nearest half millimetre (on a round
 //! face, along its axis, and the nearest 5 degrees about it) in the frame the statement's `at=` is read in (doc_core `hole::at_of`); a click re-picks. Typed: the diameter in mm (`6.6`) or a thread
 //! (`M6`: the ISO 273 medium clearance hole, said to be recalled), then optionally a comma and the depth; with none the hole
-//! goes through. Enter commits ONE `hole h<n>` statement through journal/edit.rs `Journal::record_hole`; a refusal is the
+//! goes through. SLOT (SR1754): an `x` and a length draws it out (`6.6x20`: 6.6 wide, 20 long over all, along x), a second `x` and an angle
+//! turns it (`6.6x20x90`); on a round face it lies along the shaft. Enter commits ONE `hole h<n>` statement through journal/edit.rs `Journal::record_hole`; a refusal is the
 //! sentence doc_core says, the body unchanged and the tool left open; Esc cancels. A counterbore, a countersink or another
 //! series is typed in the document (`cbore=`, `csink=`, `fit=`), and so is a drill's point (`tip=`).
 
@@ -72,6 +73,20 @@ pub fn parse(buf: &str) -> Option<(Size, Option<f64>)> {
     }))
 }
 
+/// SLOT (LEDGER SR1754): the typed text without its `x<length>` or `x<length>x<degrees>`, and those two (the angle 0 when not typed). None
+/// for a figure that does not read.
+pub fn drawn_out(buf: &str) -> Option<(String, Option<[f64; 2]>)> {
+    let (a, depth) = buf.split_once(',').map_or((buf, None), |(a, d)| (a, Some(d)));
+    let mut p = a.split(['x', 'X']);
+    let size = p.next()?;
+    let slot = match (p.next(), p.next(), p.next()) {
+        (None, ..) => None,
+        (Some(l), deg, None) => Some([l.parse::<f64>().ok()?, deg.map_or(Some(0.0), |d| d.parse().ok())?]),
+        _ => return None,
+    };
+    Some((depth.map_or(String::from(size), |d| format!("{size},{d}")), slot))
+}
+
 /// The view's key: `b` opens the tool (with a body and no pull); while it is open, the typed size, Backspace, Enter, Esc.
 pub fn key<X: Face>(view: &mut View<X>, model: &Model, k: &str) -> Option<bool> {
     if k == "b" && view.hole.is_none() {
@@ -101,7 +116,7 @@ pub fn key<X: Face>(view: &mut View<X>, model: &Model, k: &str) -> Option<bool> 
             if matches!(c, 'f' | 'F' | 'w') {
                 return Some(false); // the edge and the shell tools stay shut under this one
             }
-            if !(c.is_ascii_digit() || matches!(c, '.' | ',' | 'M' | 'm')) {
+            if !(c.is_ascii_digit() || matches!(c, '.' | ',' | 'M' | 'm' | 'x' | 'X')) {
                 return None;
             }
             tool.buffer.push(c);
@@ -133,10 +148,11 @@ pub fn press<X: Face>(view: &mut View<X>, model: &Model, button: Button, mods: u
 /// Enter: the statement recorded and the body drawn from the document's replay, or the sentence.
 fn commit<X: Face>(view: &mut View<X>) {
     let Some(tool) = view.hole.clone() else { return };
-    let said = match (&tool.face, parse(&tool.buffer)) {
+    let typed = drawn_out(&tool.buffer).and_then(|(b, slot)| parse(&b).map(|(size, depth)| (size, depth, slot)));
+    let said = match (&tool.face, typed) {
         (None, _) => Err(String::from("pick the flat face the hole goes into")),
-        (_, None) => Err(String::from("type the diameter in mm (6.6) or a thread from M1.6 to M30 (M6), then a comma and the depth if it does not go through")),
-        (Some(f), Some((size, depth))) => {
+        (_, None) => Err(String::from("type the diameter in mm (6.6) or a thread from M1.6 to M30 (M6), then a comma and the depth if it does not go through; for a slot an x and its whole length (6.6x20), and another x and its angle (6.6x20x90)")),
+        (Some(f), Some((size, depth, slot))) => {
             let doc = &view.design.journal.doc;
             let word = view.design.body.as_ref().and_then(|b| b.breps.get(f.brep as usize)).and_then(|b| match b.find(f.face) {
                 Some(Entity::Face(k)) => b.face_ref(k).or_else(|_| b.piece_ref(k)).ok().and_then(|r| doc_core::face_word(doc, &r)),
@@ -144,7 +160,7 @@ fn commit<X: Face>(view: &mut View<X>) {
             });
             match word {
                 None => Err(String::from("no word names that face alone in this document; pick another face")),
-                Some(w) => view.design.journal.record_hole(f.brep, w, Hole { at: tool.at, size, depth, tip: None, head: Head::Plain }),
+                Some(w) => view.design.journal.record_hole(f.brep, w, Hole { at: tool.at, size, depth, tip: None, head: Head::Plain, slot }),
             }
         }
     };
@@ -172,8 +188,10 @@ pub fn overlay<X: Face>(view: &View<X>, fr: &mut Raster) {
         return;
     };
     let (x, y) = (at.0 as f32 + 6.0, at.1 as f32);
-    raster::text(fr, &format!("HOLE={} AT {} {}", tool.buffer, doc_core::f64_text(tool.at[0]), doc_core::f64_text(tool.at[1])), x, y - 14.0, col);
-    if let Some((size @ Size::Iso { .. }, _)) = parse(&tool.buffer) {
+    // The font is capitals; a hole's own text stays as it was typed.
+    let (what, typed) = if tool.buffer.contains(['x', 'X']) { ("SLOT", tool.buffer.to_uppercase()) } else { ("HOLE", tool.buffer.clone()) };
+    raster::text(fr, &format!("{what}={typed} AT {} {}", doc_core::f64_text(tool.at[0]), doc_core::f64_text(tool.at[1])), x, y - 14.0, col);
+    if let Some((size @ Size::Iso { .. }, _)) = drawn_out(&tool.buffer).and_then(|(b, _)| parse(&b)) {
         raster::text(fr, &size.words().to_uppercase(), 6.0, 20.0, col); // whole from the left edge: "recalled" is never cut off
     }
     crate::shell::sentence(fr, tool.note.as_deref());

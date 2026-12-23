@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- Err(_) if near::back_to_back(
++ Err(_) if false && near::back_to_back(
+
+red: a_flange_on_the_end_of_a_bare_bend
+panicked at unaos/libs/cad/brep_core/tests/bend_flange.rs:35:34:
+a flange, 1.57 turned: Unsupported("a straight round wall runs along the bend of a pipe, and the two part a little more with every millimetre: draw the flange or the collar outward from the end of the bend, or give the bend a straight end, a line before the arc in its path") a straight round wall runs along the bend of a pipe, and the two part a little 
+reverted, the file the same to the byte

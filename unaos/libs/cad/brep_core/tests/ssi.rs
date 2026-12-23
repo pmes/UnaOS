@@ -143,10 +143,13 @@ fn tangent_pairs_refuse_undecided_and_the_rest_keep_not_closed_form() {
     let across = intersect(&skew, &narrowing(), T);
     assert!(matches!(&across, Ok(Intersection::Curves(c)) if c.len() == 2 && c.iter().all(|c| matches!(c, Curve::ConeCyl(_)))), "{across:?}");
     let g = 30f64.to_radians();
-    // CUT-TORUS (SR1720): a flat that slopes across a torus has its own curve; a hole across one has none.
+    // CUT-TORUS (SR1720): a flat that slopes across a torus has its own curve; a hole across one has its own too (SPOKE, SR1755) while it keeps
+    // inside the tube's height and does not lean.
     let sloped = intersect(&plane(Vec3::ZERO, v(0.0, g.sin(), g.cos())), &tor, T);
     assert!(matches!(&sloped, Ok(Intersection::Curves(c)) if !c.is_empty() && c.iter().all(|c| matches!(c, Curve::Torus(_)))), "{sloped:?}");
-    assert_eq!(intersect(&skew, &tor, T), nc(SurfaceKind::Cylinder, SurfaceKind::Torus));
+    assert_eq!(intersect(&skew, &tor, T), Err(Refusal::Unsupported(brep_core::spoke::OVER_TOP)));
+    let leaning = Surface::Cylinder { f: frame(Vec3::ZERO, v(1.0, 0.0, 0.1)), r: 0.5 };
+    assert_eq!(intersect(&leaning, &tor, T), nc(SurfaceKind::Cylinder, SurfaceKind::Torus));
     let off = Surface::Torus { f: frame(v(0.5, 0.0, 0.0), Vec3::Z), major: 3.0, minor: 1.0 };
     assert_eq!(intersect(&off, &narrowing(), T), nc(SurfaceKind::Cone, SurfaceKind::Torus));
     assert_eq!(intersect(&off, &s(0.0), T), nc(SurfaceKind::Sphere, SurfaceKind::Torus));

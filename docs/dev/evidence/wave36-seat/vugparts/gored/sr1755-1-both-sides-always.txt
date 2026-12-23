@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/bool/near.rs
+- let asked = sides(a).or(sides(b)).and_then(|s|
++ let asked = sides(a).or(sides(b)).map(|_| [true; 2]).and_then(|s|
+
+red: a_cross_hole_through_a_rounded_end
+panicked at unaos/libs/cad/brep_core/tests/spoke.rs:158:65:
+round 3, hole 1 at 28.5 4, turned 0.0: a round hole or bar runs past the side of the ring or the rounded edge it meets instead of into it; make it narrower, or move it toward the middle of the ring
+reverted, the file the same to the byte

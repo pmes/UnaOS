@@ -660,6 +660,11 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
 /// The edge a cut makes that the mesher does not take yet: (what it is, what of the part and of its study).
 fn curve_words(s: &StudyOut, id: volmesh_core::Id) -> (&'static str, &'static str) {
     match s.body.edges.iter().find(|e| e.id == id).map(|e| &e.curve) {
+        // SPOKE (SR1755): owed RING-EDGE-MESH (SR1725).
+        Some(brep_core::Curve::Spoke(_)) => (
+            "where a round hole or bar meets a ring or a rounded edge",
+            "; a round hole or bar meets a ring or a rounded edge there (a hand wheel's spoke, a cross hole in a shaft's rounded end): this part can be modelled and exported but not yet studied",
+        ),
         // CUT-TORUS (SR1721): owed RING-EDGE-MESH (SR1725).
         Some(brep_core::Curve::Torus(_)) => (
             "where a cut crosses a rounded edge",

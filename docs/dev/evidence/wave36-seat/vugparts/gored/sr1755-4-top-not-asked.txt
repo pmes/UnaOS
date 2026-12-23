@@ -1,0 +1,10 @@
+unaos/libs/cad/brep_core/src/spoke.rs
+- if z + r > minor - slack {
++ if false {
+
+red: what_is_refused_says_so
+panicked at unaos/libs/cad/brep_core/tests/spoke.rs:236:5:
+assertion `left == right` failed: as high as the round's top
+  left: "an edge only touches a round face there and runs on past it; move one of them a little, or change its size a little (edge tangent to face)"
+ right: "a round hole or bar square to a ring or a rounded edge must keep inside the rounding's full height, twice its radius: this one passes its top 
+reverted, the file the same to the byte

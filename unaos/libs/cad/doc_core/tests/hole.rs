@@ -295,7 +295,7 @@ fn a_hole_is_patterned_driven_and_diffed() {
     // Two bores that cross are the pattern's own refusal, at its line.
     let side = "hole h1 on=plate face=[swept extrude l1] at=[50 5] d=4 depth=thru\npattern p1 of=h1 kind=circular axis_o=[50 30 5] axis_d=[0 0 1] angle=1.5707963267948966 count=2\n";
     let d = doc(&format!("{PLATE}{side}"));
-    assert_eq!(replay(&d, d.tol).failures[0].to_string(), "line 13, p1: Instance(1, Brep(NotClosedForm { a: Cylinder, b: Cylinder }))");
+    assert_eq!(replay(&d, d.tol).failures[0].to_string(), "line 13, p1: Pattern: number 2: a round face and a round face cut into each other there along an edge that is not built; keep them apart, or change the size or the place of one");
     let text = format!("{PLATE}param dia value=6.6\nhole h1 on=plate face={TOP} at=[(20+10) 20] d=(dia) depth=thru cbore=[(dia+4.4) 6.5]\n");
     let d = doc(&text);
     let r2 = replay_with(&d, d.tol, &[("dia", 5.0)]).unwrap();

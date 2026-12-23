@@ -20,7 +20,8 @@
 //! curve a figure of eight: no parameter is smooth there. An arc that keeps clear of the place is as good as any other; a cut whose
 //! faces hold the place is refused with the figures to stay under or over ([`TorusCut::crossings`]).
 //!
-//! A round cut whose axis is not parallel has four roots of a quartic at each angle and no such form: refused, `surface::intersect`.
+//! A round cut square to the axis is spoke.rs's (SPOKE, LEDGER SR1755). One at a slant has four roots of a quartic at each angle and no such
+//! form: refused, `surface::intersect`.
 
 use crate::Refusal;
 use crate::curve::{Curve, Frame};
@@ -705,6 +706,22 @@ impl Seen {
     }
     pub fn at(&self, t: f64) -> Vec2 {
         self.flat(self.c.point(t) - self.f.o)
+    }
+    /// RIM-OPENED (LEDGER SR1752): the signed bend at the start, left positive. A flat's section of a surface bends by the surface's own bend
+    /// along it over the sine between the two (Meusnier); the torus's is 1 / m about the tube and cos v / rho about the axis. None
+    /// where the flat touches the torus.
+    pub(crate) fn bend(&self) -> Option<f64> {
+        let (p, d) = self.c.eval(self.start);
+        let way = (d * self.sweep.signum()).normalize().ok()?;
+        let g = &self.c.g;
+        let (x, y, z) = g.local(p);
+        let rho = libm::hypot(x, y);
+        let (cv, sv) = ((rho - self.c.major) / self.c.minor, z / self.c.minor);
+        let (out, about) = ((g.x * x + g.y * y) * (1.0 / rho), (g.y * x - g.x * y) * (1.0 / rho));
+        let normal = out * cv + g.z * sv;
+        let (a, b) = (way.dot(about), way.dot(g.z * cv - out * sv));
+        let across = self.f.z.cross(way).dot(normal);
+        (libm::fabs(across) > 1e-6).then(|| -(a * a * cv / rho + b * b / self.c.minor) / across)
     }
     /// The way it runs at t.
     pub fn way(&self, t: f64) -> Vec2 {

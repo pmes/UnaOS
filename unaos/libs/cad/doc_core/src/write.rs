@@ -479,6 +479,9 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 Head::Cbore { d, h } => w.arr("cbore", &[d, h]),
                 Head::Csink { d, deg } => w.arr("csink", &[d, deg]),
             }
+            if let Some(s) = &hole.slot {
+                w.arr("slot", s); // SLOT (SR1754)
+            }
         }
         // THREAD-CALLOUT (SR1671)
         Stmt::Thread { id, on, face, thread } => {

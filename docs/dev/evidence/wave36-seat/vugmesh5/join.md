@@ -46,3 +46,13 @@ answers a cylinder and a cone only) and its v taken round the tube; both are wri
 | feamulti 05, 09, 10 | one folded element said; the shaft's change 0.84 % | none; 1.77 % (SR1672) |
 | feakinds 03, the twisted press fit | 6.24 %, 0.70 % | 6.26 %, 0.69 % (the coarser mesh, SR1672) |
 | feabond 05, the study's keys | | the line of key `c` (SR1733) |
+
+# The joins of the trunk 1374a1ccd, 83b8dce1a (heat) and 8c715d0b9 (slots, spokes, whole rings)
+
+Three merge commits; the suites and the heavy frames run once, on the last. Conflicts: LEDGER.md (2,499 ids, SR1578 once), vug.md, the digests record, and
+doc_core src/study.rs, where cadjoin's new edge (`Curve::Spoke`, SR1755) joins `curve_words` with its own sentence. volmesh_core gains two arms so that
+it builds; its body read refuses that edge. NO PINNED DIGEST of volmesh_core moved by cadjoin's surface change, which is brep_core's own
+tessellation; volmesh_core meshes faces by itself.
+
+Pin old -> new, where SR1659 (every help row whole) and SR1754 (two longer rows) met: vessels/vug-view tests/view.rs, the key table on one page at
+1280x800 -> two there, one from 1280x860. Frames: feabond 03 to 05, the key help, more rows in them; every other the same but for seconds.

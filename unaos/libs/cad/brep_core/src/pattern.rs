@@ -176,6 +176,18 @@ fn unwrap0(s: &Source) -> Source {
     }
 }
 
+/// Every face's first-operand wrapper taken off: a boolean that is one step of a larger operation leaves the body's own words.
+pub(crate) fn unwrap_first(b: &mut Brep) {
+    for f in b.faces.iter_mut() {
+        f.src = unwrap0(&f.src);
+        for a in f.also.iter_mut() {
+            *a = unwrap0(a);
+        }
+        f.also.sort();
+        f.also.dedup();
+    }
+}
+
 /// EDIT-SIDE-BRANCH (SR1654): the boolean result `res` is the body `was` unchanged: no face of it, whole or merged, comes
 /// from operand `other`, and it has as many faces as before (filling a closed void exactly leaves no face of the filling).
 pub fn unchanged(was: &Brep, res: &Brep, other: u8) -> bool {
@@ -215,14 +227,7 @@ pub fn pattern(target: &Brep, tool: &Brep, op: Op, layout: &Layout, from: u32, t
             return Err(fault(InstanceFault::Missed));
         }
         if k > 0 {
-            for f in b.faces.iter_mut() {
-                f.src = unwrap0(&f.src);
-                for a in f.also.iter_mut() {
-                    *a = unwrap0(a);
-                }
-                f.also.sort();
-                f.also.dedup();
-            }
+            unwrap_first(&mut b);
         }
         reg.passes += r.passes;
         reg.faces += r.faces;

@@ -1,0 +1,14 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 -15 0] z=[0 -1 0] x=[1 0 0]
+point s1p1 sketch=s1 x=-15 y=0
+point s1p2 sketch=s1 x=15 y=0
+point s1p3 sketch=s1 x=15 y=40
+point s1p4 sketch=s1 x=-15 y=40
+line p0 sketch=s1 a=s1p1 b=s1p2
+line p1 sketch=s1 a=s1p2 b=s1p3
+line p2 sketch=s1 a=s1p3 b=s1p4
+line p3 sketch=s1 a=s1p4 b=s1p1
+extrude fork sketch=s1 outer=p0 dir=[0 1 0] length=30
+point s1p5 sketch=s1 x=0 y=40
+circle ear sketch=s1 centre=s1p5 r=15
+extrude ears sketch=s1 outer=ear dir=[0 1 0] length=30 as=join into=fork

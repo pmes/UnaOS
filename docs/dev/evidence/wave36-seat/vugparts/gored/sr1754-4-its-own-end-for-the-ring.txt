@@ -1,0 +1,8 @@
+unaos/libs/cad/vugface_core/src/grid.rs
+- .filter(|&e| !faces_of(e).any(|g| own.contains(&g)))
++ (nothing)
+
+red: a_count_alone_is_a_ring
+panicked at unaos/libs/cad/vugface_core/tests/model_keys.rs:355:5:
+assertion failed: f.v.grid.as_ref().unwrap().note.as_deref().unwrap().starts_with("a ring goes round a round edge of the flat it is on, and that flat has none but its own")
+reverted, the file the same to the byte

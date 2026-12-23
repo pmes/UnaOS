@@ -34,10 +34,99 @@ pub const TAPER_NEAR: &str = "the edge where a round hole meets a countersink or
 pub const RING_NEAR: &str = "an edge runs into, or within the tolerance of, a rounded edge of the other body, where no exact point is known: \
                              that cut is not built yet: move it clear of the rounding, or round after the cut";
 
+/// FLANGE-ON-BEND (LEDGER SR1753): what a straight pipe wall laid over a bend's own says.
+pub const OVER_BEND: &str = "a straight round wall runs along the bend of a pipe, and the two part a little more with every millimetre: \
+                             draw the flange or the collar outward from the end of the bend, or give the bend a straight end, a line before \
+                             the arc in its path";
+
+/// FLANGE-ON-BEND (SR1753): whether a cylinder and a torus are a straight pipe's wall and a bend's that it runs on from or lies over: the
+/// axis touches the ring's own middle circle.
+pub(super) fn along_bend(a: &Surface, b: &Surface, tol: Tol) -> bool {
+    let (Surface::Torus { f, major, .. }, Surface::Cylinder { f: c, .. }) = (if a.kind() == SurfaceKind::Torus { (*a, *b) } else { (*b, *a) }) else { return false };
+    let (_, _, h) = f.local(c.o);
+    let from = c.o - f.o - f.z * h;
+    let away = from - c.z * from.dot(c.z);
+    libm::fabs(c.z.dot(f.z)) <= tol.ang && libm::fabs(h) <= tol.lin && libm::fabs(away.mag() - major) <= tol.lin
+}
+
+/// The faces of each of two bodies: the body, a face of it, and each face's edges.
+type Of<'a> = (&'a Brep, usize, &'a [Vec<u32>]);
+
+/// FLANGE-ON-BEND (LEDGER SR1753): whether two round faces share a whole rim and lie on either side of its flat: then they meet in that rim and
+/// nowhere else, whatever their surfaces do further on. Which side a face lies on is read off its box, exactly.
+pub(super) fn back_to_back(a: Of, b: Of, tol: Tol) -> bool {
+    let rims = |(s, fi, fedges): Of| -> Vec<(Frame, f64)> {
+        fedges[fi].iter().filter_map(|&e| {
+            let e = &s.edges[e as usize];
+            match e.curve {
+                Curve::Circle { f, r } if libm::fabs(e.t1 - e.t0) >= TAU - tol.ang => Some((f, r)),
+                _ => None,
+            }
+        }).collect()
+    };
+    let theirs = rims(b);
+    rims(a).iter().any(|(f, r)| {
+        theirs.iter().any(|(g, q)| g.o.dist(f.o) <= tol.lin && g.z.cross(f.z).mag() <= tol.ang && libm::fabs(q - r) <= tol.lin)
+            && matches!((side(a, f, tol), side(b, f, tol)), (Some(x), Some(y)) if x != y)
+    })
+}
+
+/// Which side of the flat of rim `rim` its face lies on: true for the side the rim's axis points to. `None` when it lies on both, or is not read.
+fn side((s, fi, _): Of, rim: &Frame, tol: Tol) -> Option<bool> {
+    let face = &s.faces[fi];
+    let (uv, g) = (face.uv?, face.surface.frame());
+    let up = g.z.dot(rim.z);
+    let height = (rim.o - g.o).dot(g.z);
+    // The run of the face along the way the rim's flat faces, from the flat: a rim about the face's own axis, or a bend's end.
+    let (lo, hi, way) = match face.surface {
+        Surface::Cylinder { .. } | Surface::Cone { .. } if libm::fabs(up) >= 1.0 - tol.ang => (uv.v0 - height, uv.v1 - height, up > 0.0),
+        // A torus's circle about its tube at angle u: the flat holds the ring's axis, and a face that turns no more than half way from it
+        // keeps to one side.
+        Surface::Torus { .. } if libm::fabs(up) <= tol.ang && uv.u1 - uv.u0 <= PI => {
+            let (x, y, _) = g.local(rim.o);
+            let at = |u: f64| libm::fabs(libm::remainder(libm::atan2(y, x) - u, TAU)) <= tol.ang;
+            let ahead = |u: f64| (g.y * libm::cos(u) - g.x * libm::sin(u)).dot(rim.z) > 0.0;
+            if at(uv.u0) {
+                (0.0, 1.0, ahead(uv.u0))
+            } else if at(uv.u1) {
+                (-1.0, 0.0, ahead(uv.u1))
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    };
+    if lo >= -tol.lin {
+        Some(way)
+    } else if hi <= tol.lin {
+        Some(!way)
+    } else {
+        None
+    }
+}
+
 /// CUT-TORUS (SR1721): whether a face pair is a torus and a flat or a cylinder.
 pub(super) fn ring_pair(a: &Surface, b: &Surface) -> bool {
     use SurfaceKind::{Cylinder, Plane, Torus};
     matches!((a.kind(), b.kind()), (Torus, Plane | Cylinder) | (Plane | Cylinder, Torus))
+}
+
+/// SPOKE (LEDGER SR1755): two faces' surfaces through the closed-form table, a round cut square to a ring asked for only on the side of the
+/// tube the ring's face has: a hole through a shaft's rounded end is wider than the ring's inner side, which is no part of the shaft.
+pub(super) fn meet_of(a: &Face, b: &Face, tol: Tol) -> Result<Intersection, Refusal> {
+    let sides = |f: &Face| match (f.surface, f.uv) {
+        // Whether the box reaches past the tube's top or bottom to the side whose middle is at angle `at`.
+        (Surface::Torus { .. }, Some(uv)) => Some([0.0, PI].map(|at| {
+            let near = at + TAU * libm::round(((uv.v0 + uv.v1) * 0.5 - at) / TAU);
+            uv.v0 < near + PI * 0.5 - tol.ang && uv.v1 > near - PI * 0.5 + tol.ang
+        })),
+        _ => None,
+    };
+    let asked = sides(a).or(sides(b)).and_then(|s| crate::spoke::square_cuts(&a.surface, &b.surface, s, tol));
+    match asked {
+        Some(cs) => cs.map(|cs| if cs.is_empty() { Intersection::Empty } else { Intersection::Curves(cs) }),
+        None => intersect(&a.surface, &b.surface, tol),
+    }
 }
 
 /// CUT-TORUS (SR1721): where a circle standing along a cylinder's axis (a rounding's seam against a groove beside it) meets the cylinder:
@@ -60,6 +149,54 @@ pub(super) fn upright(cf: &Frame, r: f64, s: &Surface, tol: Tol) -> Result<Optio
         }
     }
     Ok(Some(out))
+}
+
+/// SPOKE (LEDGER SR1755): where a rounding's own seam (a circle about its tube) runs through a round cut square to the ring, at any angle to it:
+/// the zeros of |P(t) off the axis|^2 - r^2, a wave of two turns. `None` for any other edge or surface. Over a stretch of half-width h about its middle
+/// the wave moves by at most L1 h and its slope by at most L2 h, so a stretch is empty, or holds one crossing (halved to rounding), or is halved
+/// itself; one that comes to less than Tol.lin undecided is a touch.
+pub(super) fn seam_in(b: &Brep, ei: usize, s: &Surface, tol: Tol) -> Option<Vec<(f64, bool)>> {
+    let (Curve::Circle { f: cf, r }, Surface::Cylinder { f, r: hole }) = (&b.edges[ei].curve, s) else { return None };
+    let of = b.coedges.iter().filter(|c| c.edge == ei as u32).any(|c| match b.faces[b.loops[c.loop_ as usize].face as usize].surface {
+        Surface::Torus { f: g, .. } => libm::fabs(g.z.dot(cf.z)) <= tol.ang && libm::fabs(g.z.dot(f.z)) <= tol.ang,
+        _ => false,
+    });
+    if !of {
+        return None;
+    }
+    let flat = |v: Vec3| Vec2::new(v.dot(f.x), v.dot(f.y));
+    let (o, x, y) = (flat(cf.o - f.o), flat(cf.x) * *r, flat(cf.y) * *r);
+    let at = |t: f64| o + x * libm::cos(t) + y * libm::sin(t);
+    let gap = |t: f64| (at(t).mag() - hole) * (at(t).mag() + hole);
+    let slope = |t: f64| 2.0 * at(t).dot(y * libm::cos(t) - x * libm::sin(t));
+    let far = o.mag() + r;
+    let (l1, l2) = (2.0 * far * r, 2.0 * r * (r + far));
+    let mut todo: Vec<(f64, f64)> = (0..8).map(|i| (TAU * i as f64 / 8.0, TAU * (i + 1) as f64 / 8.0)).collect();
+    let mut out: Vec<(f64, bool)> = Vec::new();
+    while let Some((lo, hi)) = todo.pop() {
+        let (m, h) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+        if libm::fabs(gap(m)) > l1 * h {
+            continue;
+        }
+        if libm::fabs(slope(m)) > l2 * h {
+            let up = gap(lo) > 0.0;
+            if up != (gap(hi) > 0.0) {
+                let (mut a, mut b) = (lo, hi);
+                for _ in 0..60 {
+                    let m = (a + b) * 0.5;
+                    if (gap(m) > 0.0) == up { a = m } else { b = m }
+                }
+                out.push(((a + b) * 0.5, false));
+            }
+        } else if h * r <= tol.lin {
+            if !out.iter().any(|x| x.1 && libm::fabs(x.0 - m) <= 8.0 * h) {
+                out.push((m, true));
+            }
+        } else {
+            todo.extend([(lo, m), (m, hi)]);
+        }
+    }
+    Some(out)
 }
 
 /// COLLAR-OVER-CUT (LEDGER SR1726): where a flat square to the wall `x.g` crosses the mouth `x` of a hole square to that wall: on the ring
@@ -96,6 +233,7 @@ fn speed(c: &Curve, t0: f64, t1: f64) -> Option<f64> {
         Curve::Conic(c) => Some(c.speed(t0, t1)),
         Curve::ConeCyl(c) => Some(c.speed()),
         Curve::Torus(c) => Some(c.speed(t0, t1)),
+        Curve::Spoke(c) => Some(c.speed()),
         Curve::Nurbs(_) => None,
     }
 }

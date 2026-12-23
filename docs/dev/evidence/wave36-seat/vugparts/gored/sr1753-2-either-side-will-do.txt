@@ -1,0 +1,10 @@
+unaos/libs/cad/brep_core/src/bool/near.rs
+- (Some(x), Some(y)) if x != y)
++ (Some(_), Some(_)))
+
+red: over_the_bend_it_says_which_way_to_draw_it
+panicked at unaos/libs/cad/brep_core/tests/bend_flange.rs:83:9:
+assertion `left == right` failed: 14 to 32
+  left: Unsupported("an edge runs into, or within the tolerance of, a rounded edge of the other body, where no exact point is known: that cut is not built yet: move it clear of the rounding, or round after the cut")
+ right: Unsupported("a straight round wall runs along the bend of a pipe, and the two part a litt
+reverted, the file the same to the byte

@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/tess.rs
+- rd.whole && e.1 < rim
++ false && e.1 < rim
+
+red: no_edge_is_joined_twice
+panicked at unaos/libs/cad/brep_core/tests/whole_tube.rs:236:80:
+a hole 0.4 at 17, seam 2: directed edge 43->64 used 2 times
+reverted, the file the same to the byte

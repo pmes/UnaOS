@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- if cut == [false, false] && seam::whole
++ if cut == [true, true] && seam::whole
+
+red: a_keyed_bore_and_a_ribbed_foot, what_stands_in_the_way_is_named
+panicked at unaos/libs/cad/brep_core/tests/rim_opened.rs:55:63:
+bore, Round(1.0): Contact { what: "partial overlap of coincident cylinder faces", a: Id(27), b: Id(9) } Some("two round faces of one size and axis lie on each other over part of their turn only; make one a little larger, or draw both as one outline (partial overlap of coincident cylinder faces)")
+reverted, the file the same to the byte

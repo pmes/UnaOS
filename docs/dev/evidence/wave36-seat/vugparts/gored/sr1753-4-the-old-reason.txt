@@ -1,0 +1,10 @@
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- Err(Refusal::NotClosedForm { .. }) if near::along_bend(sa, sb, tol)
++ Err(Refusal::NotClosedForm { .. }) if false && near::along_bend(sa, sb, tol)
+
+red: over_the_bend_it_says_which_way_to_draw_it
+panicked at unaos/libs/cad/brep_core/tests/bend_flange.rs:83:9:
+assertion `left == right` failed: 14 to 32
+  left: NotClosedForm { a: Cylinder, b: Torus }
+ right: Unsupported("a straight round wall runs along the bend of a pipe, and the two part a little more with every millimetre: draw the flange or the collar outward from the end of the bend, or give the bend a straight end, a line before the arc in its path")
+reverted, the file the same to the byte
