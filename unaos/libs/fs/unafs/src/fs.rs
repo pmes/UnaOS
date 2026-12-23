@@ -592,6 +592,8 @@ pub struct UnaFS<D: BlockDevice> {
     /// UNAFSCONTRACT2 (SR10246): a non-Settled instance installed its READ VIEW (`read_gate`): its root and inode map
     /// were reloaded from the medium after a flush that answered Ok; reads answer from the committed tree.
     read_view: bool,
+    /// VIEWSHUT (SR10479): opened by [`mount_view`](Self::mount_view): nothing makes this instance writable.
+    view: bool,
 }
 
 /// UNAFSCONTRACT3 (SR10250): the digest of one written block — SHA-256 over the block number (u64, little-endian) and its
@@ -1440,6 +1442,7 @@ impl<D: BlockDevice> UnaFS<D> {
             readbacks: 0,
             written: Written::new(),
             read_view: false,
+            view: false,
             b0: sb_block, // UNAFSCONTRACT4 (SR10258): the bytes just written
             landed_written: Written::new(),
         };
@@ -1554,11 +1557,15 @@ impl<D: BlockDevice> UnaFS<D> {
     /// ROVIEW (SR10472): a mount that writes nothing, ever, for a volume somebody else owns (another disk's accounts). A
     /// reclaim queue a power cut left is read around: its blocks stay counted as used, and the tree is whole without the
     /// drain. The instance is never Settled, so every change answers `MustRemount`; its read view is the committed root just
-    /// loaded. A keyed volume is refused, as by [`mount`](Self::mount).
+    /// loaded. A keyed volume is refused, as by [`mount`](Self::mount). It stays a view for its life (VIEWSHUT, SR10479):
+    /// [`reload`](Self::reload) and [`reopen_writes`](Self::reopen_writes) answer `MustRemount`, and
+    /// [`set_auto_reopen`](Self::set_auto_reopen), which has no answer to give, does nothing.
     pub fn mount_view(device: D) -> Result<Self, FileSystemError> {
         let mut fs = Self::open_committed(device, None, None)?;
         fs.standing = Standing::Poisoned;
         fs.read_view = true;
+        fs.view = true;
+        fs.refmap.poison(); // as in `read_gate`: nothing is allocated from it
         Ok(fs)
     }
 
@@ -1631,6 +1638,7 @@ impl<D: BlockDevice> UnaFS<D> {
             readbacks: 0,
             written: Written::new(),
             read_view: false,
+            view: false,
             b0: b0_raw, // UNAFSCONTRACT4 (SR10258): block 0 as read, before the v8 stamp is rewritten in RAM
             landed_written: Written::new(),
         })
@@ -5755,6 +5763,9 @@ impl<D: BlockDevice> UnaFS<D> {
     /// lent for that call only: `forget` writes nothing, or every answer about the medium is void.
     #[inline(never)]
     pub fn reload_after(&mut self, forget: impl FnOnce(&mut D)) -> Result<(), FileSystemError> {
+        if self.view {
+            return Err(FileSystemError::MustRemount); // before `forget`: nothing of the view changes
+        }
         forget(&mut self.device);
         let (superblock, key_slot, _, b0) = Self::read_block0(&mut self.device)?;
         self.reload_under(superblock, key_slot, b0)
@@ -5810,7 +5821,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// UNWINDPOISON (SR10338): on = a write on a closed mount asks the disk itself, first. Off (a fresh mount): only
     /// [`reopen_writes`](Self::reopen_writes) does, so the owner asks at its own pace and `MustRemount` stands until then.
     pub fn set_auto_reopen(&mut self, on: bool) {
-        self.auto_reopen = on;
+        self.auto_reopen = on && !self.view;
     }
 
     /// UNWINDPOISON (SR10338): on = while the mount is closed, reads answer the last saved state this instance KNOWS, from

@@ -261,6 +261,13 @@ fn a_view_reads_around_a_pending_reclaim_queue_and_writes_nothing() {
     assert!(view.write_data(id, 0, b"changed!").is_err());
     assert!(view.create_file(root, "new.txt".into()).is_err());
     assert!(view.reclaim_drain().is_err() && view.commit().is_err());
+    // VIEWSHUT (SR10479): and nothing turns the view into a mount that takes them
+    assert!(matches!(view.reload(), Err(unafs::fs::FileSystemError::MustRemount)));
+    assert!(matches!(view.reload_after(|_| panic!("the device is not lent")), Err(unafs::fs::FileSystemError::MustRemount)));
+    assert!(matches!(view.reopen_writes(), Err(unafs::fs::FileSystemError::MustRemount)));
+    view.set_auto_reopen(true);
+    assert!(view.write_data(id, 0, b"changed!").is_err() && view.writes_closed());
+    assert_eq!(view.read_data(id, 0, 8).unwrap(), b"accounts");
     let after = view.test_device_mut().clone();
     let (mut a, mut b) = (device, after);
     assert_eq!(a.block_count(), b.block_count());
