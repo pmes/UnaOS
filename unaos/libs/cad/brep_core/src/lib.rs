@@ -95,7 +95,7 @@ pub use curve::{Curve, Frame, NurbsCurve};
 pub use cylcyl::CylCyl;
 pub use conecyl::ConeCyl; // CONE-CYL (SR1665)
 pub use torcut::{Cutter, TorusCut}; // CUT-TORUS (SR1720)
-pub use fillet::{chamfer, fillet};
+pub use fillet::{chamfer, fillet, rim_of, rim_pieces};
 pub use mass::{Mass, area, centroid, inertia, properties, volume};
 pub use pattern::{InstanceFault, Layout, PatternRefusal, Patterned, ROW, Step, pattern, unchanged}; // VUGPATTERN (SR1350)
 pub use geom_core::{Plane, Quat, Transform}; // VUGPATTERN (SR1350): the motion argument types, geom_core's own
@@ -184,6 +184,9 @@ pub enum Refusal {
     /// CUT-TORUS (LEDGER SR1720): the cut's edge on a torus runs where it crosses itself: the flat, or the side of the round cut, stands
     /// between `under` and `over` from the middle of the ring (torcut.rs).
     CrossesItself { under: f64, over: f64 },
+    /// RIM-OPENED (LEDGER SR1752): the ring that eases the rim of `edge`, which something has cut into arcs, does not meet the corner all
+    /// round: metal stands proud across it, or the air of a pocket lies under it; `by` is a face of what does.
+    RimBlocked { edge: Id, by: Id },
     // SHELL (LEDGER SR1552): what `shell` (src/shell.rs) refuses, each by name; `shell_words` says each as a sentence.
     /// A convex cylinder or torus (a rounded edge) whose radius (a torus: its minor radius) `r` is at most the wall `t`:
     /// its inside copy would close.
@@ -239,6 +242,7 @@ impl Refusal {
             Refusal::NotClosedForm { a: SurfaceKind::Cylinder, b: SurfaceKind::Torus } | Refusal::NotClosedForm { a: SurfaceKind::Torus, b: SurfaceKind::Cylinder } => {
                 Some(CYL_TORUS.into())
             }
+            Refusal::RimBlocked { .. } => Some(RIM_BLOCKED.into()),
             // FLAT-INTO-ROUND (LEDGER SR1751): the boolean's contacts, each with its short name after it.
             Refusal::Contact { what, .. } if *what == boolean::SLIVER => Some((*what).into()),
             Refusal::Contact { what, .. } => Some(alloc::format!("{} ({what})", contact_words(what)?)),
@@ -247,6 +251,10 @@ impl Refusal {
         }
     }
 }
+
+/// RIM-OPENED (LEDGER SR1752): what a rim says that something stands across.
+pub const RIM_BLOCKED: &str = "something stands in the way of that rounding or chamfer: metal that stands proud across the rim (a fin, a key above its \
+                               shaft), or a pocket across the foot; ease the edge before that is added, or keep it clear of the rim";
 
 /// FLAT-INTO-ROUND (LEDGER SR1751): what the boolean met, and what to do about it, by a contact's short name.
 fn contact_words(what: &str) -> Option<&'static str> {

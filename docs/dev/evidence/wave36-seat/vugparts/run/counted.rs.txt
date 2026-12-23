@@ -11,7 +11,7 @@ fn nut(x: f64, y: f64, z: f64) -> bool {
 }
 fn pulley(x: f64, y: f64, z: f64) -> bool {
     let rho = h(x, y); if rho < 8.0 || (x > 0.0 && x < 10.3 && y.abs() < 2.5) { return false }
-    let w = if z > 16.0 { 32.0 - z } else { z }; if w < 0.0 { return false }
+    let w = if z > 16.0 { 32.0 - z } else { z }; if w < 0.0 || rho < 9.0 - w { return false }
     if rho < 16.0 { return true }
     if w < 6.0 { return fill(rho, w, 16.0, 6.0, 1.0, -1.0, 3.0) }
     if rho > 40.0 || (rho - 39.0) + (7.0 - w) > 1.0 { return false }
@@ -82,7 +82,7 @@ fn main() {
     let n: u64 = 40_000_000;
     let g = 1.2207440846057596f64; let (a1, a2, a3) = (1.0 / g, 1.0 / (g * g), 1.0 / (g * g * g));
     let parts: [(&str, fn(f64, f64, f64) -> bool, [f64; 6]); 9] = [
-        ("01-hex-nut", nut, [-9.3, 9.3, -8.0, 8.0, 0.0, 8.4]), ("02-v-pulley-bore-chamfer-left-out", pulley, [-40.0, 40.0, -40.0, 40.0, 0.0, 32.0]),
+        ("01-hex-nut", nut, [-9.3, 9.3, -8.0, 8.0, 0.0, 8.4]), ("02-v-pulley", pulley, [-40.0, 40.0, -40.0, 40.0, 0.0, 32.0]),
         ("03-pipe-elbow-with-legs", elbow, [-32.0, 70.0, -32.0, 32.0, 0.0, 102.0]), ("04-hinge-leaf", hinge, [-4.5, 30.0, 0.0, 60.0, 0.0, 9.0]),
         ("05-pillow-block", pillow, [-70.0, 70.0, 0.0, 40.0, 0.0, 74.0]), ("06-screw-cap", cap, [-20.0, 20.0, -20.0, 20.0, 0.0, 18.0]),
         ("07-clevis-fork", clevis, [-15.0, 15.0, -15.0, 15.0, -35.0, 55.0]), ("08-gear-blank", gear, [-50.0, 50.0, -50.0, 50.0, 0.0, 30.0]),

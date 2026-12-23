@@ -1018,8 +1018,26 @@ impl Brep {
     }
 
     fn resolve_edge_in(&self, adj: &Adj, r: &Ref) -> Result<u32, NameRefusal> {
+        Self::one(RefKind::Edge, self.edges_in(adj, r)?)
+    }
+
+    /// RIM-OPENED (LEDGER SR1752): every edge slot a reference names, where [`Brep::resolve_edge`] wants the one: none, or the arcs of a rim.
+    pub fn edges_of(&self, r: &Ref) -> Vec<u32> {
+        self.edges_in(&Adj::of(self), r).unwrap_or_default()
+    }
+
+    /// RIM-OPENED (SR1752): the word of the whole rim that edge `e` is one of several arcs of: its two faces, no ends. None where that word
+    /// names another edge too.
+    pub fn rim_ref(&self, e: u32, tol: geom_core::Tol) -> Option<Ref> {
+        let rim = crate::fillet::rim_of(self, self.edges.get(e as usize)?.id, tol);
+        let r = Ref::Edge(EdgeRef { faces: self.pair(&Adj::of(self), e).ok()?, ends: None });
+        (rim.len() > 1 && self.edges_of(&r).iter().all(|&x| rim.contains(&self.edges[x as usize].id))).then_some(r)
+    }
+
+    /// The edges a reference names, by its readings in turn; an edge word's missing face is the refusal.
+    fn edges_in(&self, adj: &Adj, r: &Ref) -> Result<Vec<u32>, NameRefusal> {
         match r {
-            Ref::Name(n) => Self::one(RefKind::Edge, self.edges_named(*n).collect()),
+            Ref::Name(n) => Ok(self.edges_named(*n).collect()),
             Ref::Edge(k) => {
                 let mut named: Vec<&Source> = k.faces.iter().collect();
                 if let Some(ends) = &k.ends {
@@ -1053,7 +1071,7 @@ impl Brep {
                 if hits.is_empty() {
                     self.present(named.into_iter(), lifts)?; // the face that is gone by both readings, not one a boolean renamed
                 }
-                Self::one(RefKind::Edge, hits)
+                Ok(hits)
             }
             // MOUTH (SR1633): the faces by the edge word's two readings, then the hole's own side.
             Ref::Mouth { k, edge } => {
@@ -1065,7 +1083,7 @@ impl Brep {
                 if hits.is_empty() {
                     self.present(edge.faces.iter(), lifts)?;
                 }
-                Self::one(RefKind::Edge, hits)
+                Ok(hits)
             }
             _ => Err(Self::wrong(RefKind::Edge, r)),
         }

@@ -134,3 +134,5 @@ wave36-seat/vugparts/parts/09-sheet-bracket.vug failures 0
   br mass 95aa72afe6174791 tess 90c3d5c8b81b5f92
 wave36-seat/vugparts/parts/11-link.vug failures 0
   bar mass 64f392d4f30fe367 tess cf64dbb820690f01
+wave36-seat/vugparts/parts/02-v-pulley.vug failures 0
+  pul mass 4349434a740d0a7a tess d127b0f9ff0c7103

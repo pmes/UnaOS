@@ -1,5 +1,5 @@
 01-hex-nut: built 1339.494, counted 1339.495, apart -4.8e-7
-02-v-pulley-bore-chamfer-left-out: built 81020.640, counted 81019.996, apart 7.9e-6
+02-v-pulley: built 80973.358, counted 80972.739, apart 7.7e-6
 03-pipe-elbow-with-legs: built 69389.120, counted 69387.455, apart 2.4e-5
 04-hinge-leaf: built 4258.117, counted 4258.065, apart 1.2e-5
 05-pillow-block: built 155884.243, counted 155885.190, apart -6.1e-6

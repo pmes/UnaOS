@@ -339,6 +339,10 @@ fn cosurface(fa: &Face, fb: &Face, cut: [bool; 2], tol: Tol) -> Result<(), Refus
             if cut[0] != cut[1] && seam::whole(if cut[0] { &u2 } else { &u1 }, tol) {
                 return Ok(());
             }
+            // RIM-OPENED (SR1752): or a whole band and a part one (a bore a keyway has opened from end to end), the same way.
+            if cut == [false, false] && seam::whole(&u1, tol) != seam::whole(&u2, tol) {
+                return Ok(());
+            }
             if cut[0] || cut[1] {
                 return refuse(COSURFACE_CUT);
             }
@@ -382,6 +386,20 @@ fn flows_on(s: &Brep, k: usize, fi: usize, fo: usize, efaces: &[Vec<u32>], cosur
 /// an edge, where four faces meet.
 fn ends_on(flat: &Face, w: Where, round: &Face) -> bool {
     w == Where::Boundary && flat.surface.kind() == SurfaceKind::Plane && round.surface.kind() == SurfaceKind::Cylinder
+}
+
+/// RIM-OPENED (LEDGER SR1752): whether rounding `fi` of `s` touches surface `o` along a whole rim of its own, past which its body goes on in a
+/// face on `o` (the ring a fillet takes off: its flat, its blend). The touch is then that face's edge, printed with it, and nothing
+/// crosses: a torus keeps to one side of a flat or a coaxial cylinder it touches.
+fn rests_on(s: &Brep, fi: usize, fedges: &[Vec<u32>], efaces: &[Vec<u32>], o: &Surface, tol: Tol) -> bool {
+    s.faces[fi].surface.kind() == SurfaceKind::Torus
+        && fedges[fi].iter().any(|&e| {
+            let ed = &s.edges[e as usize];
+            matches!(ed.curve, Curve::Circle { .. })
+                && libm::fabs(ed.t1 - ed.t0) >= TAU - tol.ang
+                && (0..7).all(|i| o.distance(ed.curve.point(i as f64)) <= tol.lin)
+                && efaces[e as usize].iter().any(|&g| g as usize != fi && matches!(intersect(&s.faces[g as usize].surface, o, tol), Ok(Intersection::Coincident)))
+        })
 }
 
 /// The boundary pieces (working edges) of a face, from its edges' piece rows.
@@ -500,6 +518,8 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             };
             let meet = match intersect(sa, sb, tol) {
                 Err(_) if apart() => continue,
+                // RIM-OPENED (SR1752): the blend of a ring and the flat or the wall its rim lies in.
+                Err(Refusal::Undecided { .. }) if rests_on(b, fb, &fedges[1], &efaces[1], sa, tol) || rests_on(a, fa, &fedges[0], &efaces[0], sb, tol) => continue,
                 x => x?,
             };
             match meet {

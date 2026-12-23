@@ -26,7 +26,7 @@ fn part(name: &str) -> f64 {
 fn each_part_is_the_part_drawn() {
     let pi = std::f64::consts::PI;
     for (name, want) in [
-        ("01-hex-nut", 1339.495), ("04-hinge-leaf-rolled", 4258.065), ("05-pillow-block", 155885.190), ("06-screw-cap", 14279.455),
+        ("01-hex-nut", 1339.495), ("02-v-pulley", 80972.739), ("04-hinge-leaf-rolled", 4258.065), ("05-pillow-block", 155885.190), ("06-screw-cap", 14279.455),
         ("07-clevis-fork", 39855.031), ("08-gear-blank", 105387.323), ("09-sheet-bracket", 13156.590),
     ] {
         let got = part(name);

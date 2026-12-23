@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/fillet/opened.rs
+- long = long.min(crate::trim::whole_from(b, w, v_on(b, w, c.o), tol)?);
++ let _ = w;
+
+red: what_stands_in_the_way_is_named
+panicked at unaos/libs/cad/brep_core/tests/rim_opened.rs:202:14:
+Err(Contact { what: "tangent curves meet", a: Id(28), b: Id(28) })
+reverted, the file the same to the byte

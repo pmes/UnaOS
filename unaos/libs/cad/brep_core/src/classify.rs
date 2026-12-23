@@ -424,12 +424,13 @@ pub(crate) fn start_angle(s: &Seg2) -> f64 {
     }
 }
 
-/// The signed bend of a segment at its start, left positive: 0 on a line, 1 / r on an arc; None on a conic.
+/// The signed bend of a segment at its start, left positive: 0 on a line, 1 / r on an arc, a flat's section of a torus by torcut.rs; None on a conic.
 pub(crate) fn start_bend(s: &Seg2) -> Option<f64> {
     match s {
         Seg2::Line(..) => Some(0.0),
         Seg2::Arc(k) => Some(k.sweep.signum() / k.radius),
-        Seg2::Oval(_) | Seg2::Conic(_) | Seg2::Ring(_) => None,
+        Seg2::Oval(_) | Seg2::Conic(_) => None,
+        Seg2::Ring(k) => k.bend(),
     }
 }
 
