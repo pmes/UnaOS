@@ -286,13 +286,13 @@ fn what_a_bonded_study_refuses() {
     assert!(matches!(fea_core::bonded::run(&s).unwrap_err(), FeaError::Unconstrained { .. }));
     s.supports.push(foot);
     // A material without the figure it needs refuses by its own name.
-    let brass = lib("brass-c360");
-    let mut b = p.study(&[&st, &brass]);
+    let pla = lib("pla");
+    let mut b = p.study(&[&st, &pla]);
     b.supports = s.supports.clone();
     b.loads = vec![top];
     let e = fea_core::bonded::run(&b).unwrap_err();
     println!("{e}");
-    assert!(format!("{e}").contains("brass-c360"));
+    assert!(format!("{e}").contains("pla has no sourced young"));
     // Two bodies that share no node are two pieces.
     let mut far = p.nodes[1].clone();
     let most = p.total as u32;

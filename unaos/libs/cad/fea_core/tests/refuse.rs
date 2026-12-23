@@ -78,7 +78,11 @@ fn a_material_lacking_poisson_and_a_small_budget_refuse() {
     let m = bar();
     let start = name_where(&m, |x| x.z == 0.0);
     let end = name_where(&m, |x| x.z == 100.0);
-    let a36 = Library::builtin().get("steel-a36").unwrap().clone();
+    let mut a36 = Library::builtin().get("steel-a36").unwrap().clone();
+    // Every metal of the library has its ratio now (SR1738): this one without.
+    if let material_core::Model::Isotropic(i) = &mut a36.model {
+        i.poisson = None;
+    }
     let mut s = Study::new(&m, &a36, T);
     s.supports = vec![Support::Fixed { face: start.clone() }];
     s.loads = vec![Load::Force { face: end.clone(), total: Vec3::new(0.0, -100.0, 0.0) }];

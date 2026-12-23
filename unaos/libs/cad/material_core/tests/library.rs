@@ -33,6 +33,7 @@ fn expected() -> Vec<(&'static str, Vec<(Field, f64, Unit, Basis)>)> {
             vec![
                 (Field::Density, 490.0, Unit::LbPerFt3, Typ),
                 (Field::Young, 29000.0, Unit::Ksi, Typ),
+                (Field::Poisson, 0.3, Unit::One, Typ),
                 (Field::Yield, 36.0, Unit::Ksi, Min),
                 (Field::Ultimate, 58.0, Unit::Ksi, Min),
                 (Field::Expansion, 6.5e-6, Unit::PerDegF, Typ),
@@ -56,11 +57,12 @@ fn expected() -> Vec<(&'static str, Vec<(Field, f64, Unit, Basis)>)> {
             vec![
                 (Field::Density, 8.00, Unit::GPerCm3, Typ),
                 (Field::Young, 193.0, Unit::GPa, Typ),
+                (Field::Poisson, 0.29, Unit::One, Typ),
                 (Field::Yield, 205.0, Unit::MPa, Min),
                 (Field::Ultimate, 515.0, Unit::MPa, Min),
             ],
         ),
-        ("brass-c360", vec![(Field::Density, 0.307, Unit::LbPerIn3, Typ), (Field::Young, 14000.0, Unit::Ksi, Typ)]),
+        ("brass-c360", vec![(Field::Density, 0.307, Unit::LbPerIn3, Typ), (Field::Young, 14000.0, Unit::Ksi, Typ), (Field::Poisson, 0.32, Unit::One, Typ)]),
         ("pla", vec![(Field::Density, 1.24, Unit::GPerCm3, Typ)]),
         ("petg", vec![(Field::Density, 1.27, Unit::GPerCm3, Typ)]),
         ("abs", vec![(Field::Density, 1.04, Unit::GPerCm3, Typ)]),
@@ -104,6 +106,13 @@ fn no_builtin_figure_claims_checked() {
         for &f in m.model.fields() {
             if let Ok(s) = m.field(f) {
                 assert!(s.is_recalled());
+                // MATERIAL-POISSON (SR1738): brass's ratio is worked out from its two moduli.
+                if f == Field::Poisson && m.id == "brass-c360" {
+                    assert!(s.line().ends_with("(derived: from the recalled moduli E and G)"), "{}", s.line());
+                    assert!((s.value() - (14000.0 / (2.0 * 5300.0) - 1.0)).abs() < 1e-3);
+                    n += 1;
+                    continue;
+                }
                 // FEA-FATIGUE (SR1730): the steels' endurance is derived, and says from what.
                 if f == Field::Endurance && m.id != "al-6061-t6" {
                     assert_eq!(s.provenance(), &Provenance::Derived { rule: "half the recalled ultimate".into() }, "{}", m.id);
@@ -117,7 +126,7 @@ fn no_builtin_figure_claims_checked() {
             }
         }
     }
-    assert_eq!(n, 30);
+    assert_eq!(n, 33);
     let s235 = Library::builtin().get("steel-s235").unwrap().clone();
     assert!(s235.stiffness().unwrap().recalled);
     assert!(s235.density().unwrap().recalled);
@@ -172,8 +181,8 @@ fn derived_shear_modulus_agrees_with_the_published_figure() {
     }
     // Absent nu: the derivation refuses by name.
     assert_eq!(
-        lib.get("steel-a36").unwrap().shear_modulus(),
-        Err(MaterialError::MaterialField { id: "steel-a36".into(), field: Field::Poisson })
+        Material { id: "no-ratio".into(), model: Model::Isotropic(Isotropic { young: Sourced::new(1.0, Unit::GPa, Typ, "test fixture", Provenance::Recalled).ok(), ..Isotropic::default() }) }.shear_modulus(),
+        Err(MaterialError::MaterialField { id: "no-ratio".into(), field: Field::Poisson })
     );
 }
 

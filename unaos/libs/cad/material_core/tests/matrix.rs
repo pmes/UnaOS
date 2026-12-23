@@ -200,7 +200,7 @@ fn positive_definiteness_matches_the_closed_form_condition() {
 fn compliance_and_stiffness_are_symmetric_bitwise() {
     let lib = Library::builtin();
     let mut mats: Vec<Material> = lib.iter().filter(|m| m.stiffness().is_ok()).cloned().collect();
-    assert_eq!(mats.len(), 2, "s235 and 6061-T6 carry every elastic constant");
+    assert_eq!(mats.len(), 5, "every metal carries every elastic constant (SR1738)");
     mats.push(ti(3000.0, 2200.0, 0.35, 0.3, 900.0));
     mats.push(iso(1000.0, 0.49));
     for m in mats {
@@ -213,7 +213,7 @@ fn compliance_and_stiffness_are_symmetric_bitwise() {
         }
     }
     // An entry missing an elastic constant refuses by name.
-    for id in ["steel-a36", "ss-304", "brass-c360", "pla", "petg", "abs", "pa6"] {
+    for id in ["pla", "petg", "abs", "pa6"] {
         let e = lib.get(id).unwrap().stiffness().unwrap_err();
         assert!(matches!(e, MaterialError::MaterialField { .. }), "{}: {:?}", id, e);
     }

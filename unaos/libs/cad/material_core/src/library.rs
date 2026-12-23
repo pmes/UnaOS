@@ -50,10 +50,10 @@ const SS_HB: &str = "ASM Specialty Handbook: Stainless Steels (304, annealed)";
 /// | id | absent (refuses `MaterialField`) |
 /// |---|---|
 /// | steel-s235 | none |
-/// | steel-a36 | poisson |
+/// | steel-a36 | none |
 /// | al-6061-t6 | none |
-/// | ss-304 | poisson, expansion |
-/// | brass-c360 | poisson, yield, ultimate, expansion |
+/// | ss-304 | expansion |
+/// | brass-c360 | yield, ultimate, expansion |
 /// | pla, petg, abs, pa6 | young, poisson, yield, ultimate, expansion |
 pub fn builtin_materials() -> Vec<Material> {
     use Basis::{Minimum as Min, Typical as Typ};
@@ -75,7 +75,7 @@ pub fn builtin_materials() -> Vec<Material> {
             Isotropic {
                 density: r(490.0, Unit::LbPerFt3, Typ, "AISC Steel Construction Manual (weight of steel)"),
                 young: r(29000.0, Unit::Ksi, Typ, "AISC 360-16 (E = 29,000 ksi)"),
-                poisson: None,
+                poisson: r(0.3, Unit::One, Typ, "AISC 360-16 (Poisson's ratio 0.3)"),
                 yield_strength: r(36.0, Unit::Ksi, Min, "ASTM A36/A36M (specified minimum yield)"),
                 ultimate: r(58.0, Unit::Ksi, Min, "ASTM A36/A36M (tensile 58-80 ksi, the minimum)"),
                 expansion: r(6.5e-6, Unit::PerDegF, Typ, "AISC Steel Construction Manual (coefficient of expansion)"),
@@ -100,7 +100,7 @@ pub fn builtin_materials() -> Vec<Material> {
             Isotropic {
                 density: r(8.00, Unit::GPerCm3, Typ, SS_HB),
                 young: r(193.0, Unit::GPa, Typ, SS_HB),
-                poisson: None,
+                poisson: r(0.29, Unit::One, Typ, SS_HB),
                 yield_strength: r(205.0, Unit::MPa, Min, A240),
                 ultimate: r(515.0, Unit::MPa, Min, A240),
                 expansion: None,
@@ -112,6 +112,15 @@ pub fn builtin_materials() -> Vec<Material> {
             Isotropic {
                 density: r(0.307, Unit::LbPerIn3, Typ, "Copper Development Association, C36000 data"),
                 young: r(14000.0, Unit::Ksi, Typ, "Copper Development Association, C36000 data"),
+                // MATERIAL-POISSON (SR1738): 14000 / (2 x 5300) - 1 = 0.3208; the source gives G, no ratio.
+                poisson: Sourced::new(
+                    0.32,
+                    Unit::One,
+                    Typ,
+                    "Copper Development Association, C36000 data (E 14,000 ksi, G 5,300 ksi)",
+                    Provenance::Derived { rule: Cow::Borrowed("from the recalled moduli E and G") },
+                )
+                .ok(),
                 ..Isotropic::default()
             },
         ),

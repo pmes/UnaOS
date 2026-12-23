@@ -86,6 +86,13 @@ fn aluminium_says_it_has_no_limit_and_past_yield_there_is_no_life() {
     println!("{}", s[0]);
     assert!(s[0].contains("factor 1.930 against 96.50 MPa borne for 5e8 cycles (al-6061-t6, recalled; no endurance limit: figure is at 5e8 cycles)"), "{}", s[0]);
     assert!(s[0].ends_with(": beyond 5e8 cycles by this figure"));
+    // A metal with no figure for it: said beside its stress, not refused.
+    let f = solved(&pulled(" cycle=reversed", "ss-304", 5000.0));
+    // MATERIAL-POISSON (SR1738): its ratio shown, and that it is recalled.
+    assert!(f.rows()[1].contains("ss-304 (E 193 GPa, Poisson 0.29, ") && f.rows()[1].contains("recalled"), "{}", f.rows()[1]);
+    let s = said(&f);
+    println!("{}", s[0]);
+    assert_eq!(s[0], "fatigue, all loads swinging equally both ways: not given: the library holds no figure for how ss-304 lasts under a swinging load");
     let f = solved(&pulled(" cycle=reversed", "steel-s235", 24000.0));
     let s = said(&f);
     println!("{}", s[0]);

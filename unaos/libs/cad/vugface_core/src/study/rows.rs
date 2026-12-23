@@ -121,7 +121,7 @@ pub fn material_line(lib: &str) -> String {
                 if u.is_empty() || u == "1" { plain(v.published()) } else { format!("{} {u}", plain(v.published())) }
             };
             let f = |s: &Option<material_core::Sourced>, name: &str| s.as_ref().map(|v| format!(", {name} {}", fig(v))).unwrap_or_default();
-            let recalled = [&i.young, &i.yield_strength, &i.ultimate].iter().any(|s| s.as_ref().is_some_and(|v| v.is_recalled()));
+            let recalled = [&i.young, &i.poisson, &i.yield_strength, &i.ultimate].iter().any(|s| s.as_ref().is_some_and(|v| v.is_recalled()));
             format!("{lib} (E {}{}{}{}{})", i.young.as_ref().map(fig).unwrap_or("none".into()), f(&i.poisson, "Poisson"), f(&i.yield_strength, "yield"), f(&i.ultimate, "ultimate"), if recalled { ", recalled" } else { "" })
         }
         _ => format!("{lib}"),
