@@ -111,11 +111,11 @@ wave36-seat/cadjoin/parts/l-post.vug failures 0
 wave36-seat/cadjoin/parts/handle-butt-last.vug failures 0
   hd mass 5ffa8f6541a4bf02 tess d99e580bd5f016fc
 wave36-seat/vugtorus/parts/holes-in-foot-round.vug failures 0
-  plate mass 9bf144087db954a0 tess 492643c91b0db138
+  plate mass 9bf144087db954a0 tess cda489155f0511df
 wave36-seat/vugtorus/parts/keyway-into-shoulder.vug failures 0
-  collar mass 8ceba49ae431e606 tess 5871fac71e235ebc
+  collar mass 8ceba49ae431e606 tess c8644e7a06fb4003
 wave36-seat/vugtorus/parts/knob-as-first-drawn.vug failures 0
-  knob mass 8f5224fa9e6036e1 tess 591eab3aecd1c960
+  knob mass 8f5224fa9e6036e1 tess f4876a7c4a191ca2
 wave36-seat/vugparts/parts/01-hex-nut.vug failures 0
   nut mass 320371025e27d953 tess 6903a6326f26213b
 wave36-seat/vugparts/parts/04-hinge-leaf-rolled.vug failures 0
@@ -125,7 +125,7 @@ wave36-seat/vugparts/parts/04-hinge-leaf.vug failures 0
 wave36-seat/vugparts/parts/05-pillow-block.vug failures 0
   body mass 11c0486a98b78e44 tess 58bf83a4fa95ac85
 wave36-seat/vugparts/parts/06-screw-cap.vug failures 0
-  cap mass 2574a7ab746b21ae tess 625a30743061e71d
+  cap mass 2574a7ab746b21ae tess b513ef76db0e64ba
 wave36-seat/vugparts/parts/07-clevis-fork.vug failures 0
   fork mass 01f7385a5f4eb99b tess 95efc088ea56b535
 wave36-seat/vugparts/parts/08-gear-blank.vug failures 0
@@ -141,7 +141,7 @@ wave36-seat/vugparts/parts/12-slotted-hub.vug failures 0
 wave36-seat/vugparts/parts/03-pipe-elbow.vug failures 0
   pipe mass 422d80160c189f10 tess 5aa96fe2f9a60e49
 wave36-seat/vugparts/parts/13-cross-drilled-end.vug failures 0
-  sh mass 28f71452ebe702ed tess 04b25128dd75c093
+  sh mass 28f71452ebe702ed tess 1fba37baf87f7020
 wave36-seat/vugparts/parts/10-hand-wheel.vug failures 0
   rim mass 401d1b75bc3a9ff5 tess 85f180a4717d8b3e
 wave36-seat/vugparts/parts/14-bend-with-drain.vug failures 0

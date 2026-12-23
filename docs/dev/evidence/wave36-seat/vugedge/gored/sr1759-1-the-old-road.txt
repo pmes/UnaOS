@@ -1,0 +1,16 @@
+file: unaos/libs/cad/brep_core/src/tess.rs
+mutation:
+- let ring = rd.m > 0.0;
++ let ring = rd.whole;
+run: cargo test --offline -p brep_core -p doc_core --no-fail-fast --test round_specks
+rc 101; RED; reverted, bytes the same
+
+test two_hundred_meshes_of_cut_roundings has been running for over 60 seconds
+test two_hundred_meshes_of_cut_roundings ... FAILED
+thread 'two_hundred_meshes_of_cut_roundings' (17737) panicked at unaos/libs/cad/brep_core/tests/round_specks.rs:71:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 108.67s
+test the_five_parts_that_moved ... FAILED
+thread 'the_five_parts_that_moved' (19858) panicked at unaos/libs/cad/doc_core/tests/round_specks.rs:32:13:
+assertion `left == right` failed: vugparts/parts/06-screw-cap at 0.05
+  left: 36480
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.09s

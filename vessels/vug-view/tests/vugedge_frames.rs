@@ -88,3 +88,13 @@ fn frames_the_oil_hole() {
     turn(&mut f, (535.0, 290.0));
     shot(&f, "shaft-oil-hole");
 }
+
+/// ROUND-SPECKS (SR1759): the cross-drilled end of the second ten parts, its rounding's mesh made anew.
+#[test]
+#[ignore = "writes frames"]
+fn frames_the_cross_drilled_end() {
+    let text = std::fs::read_to_string(evidence().join("../vugparts/parts/13-cross-drilled-end.vug")).expect("the part");
+    let mut f = open_at(&text, (960, 640));
+    turn(&mut f, (440.0, 330.0));
+    shot(&f, "cross-drilled-end");
+}

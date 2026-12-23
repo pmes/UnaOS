@@ -561,17 +561,18 @@ fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: 
     })?;
     let wide = r * step * (1.0 + 1e-9);
     // On a torus the plane is not squeezed: a triangle is kept short both ways.
-    // CUT-WHOLE-TUBE (LEDGER SR1756): right round the tube it is wide both ways, and the ring's step laid round the tube, a smaller circle, made four
-    // triangles for one: the tube has its own. There an edge is measured by both at once; its sag goes as the square, 1.44 of the half chord a step has.
-    let own = if rd.whole { (step_for(rd.m, chord) / step_for(r, chord)).max(1.0) } else { 1.0 };
+    // CUT-WHOLE-TUBE (LEDGER SR1756), ROUND-SPECKS (SR1759: every torus face, a rounding with a cut in it too): the ring's step laid round the tube, a
+    // smaller circle, made four triangles for one: the tube has its own. There an edge is measured by both at once; its sag goes as the square, 1.44 of the half chord a step has.
+    let ring = rd.m > 0.0;
+    let own = if ring { (step_for(rd.m, chord) / step_for(r, chord)).max(1.0) } else { 1.0 };
     let deep = if rd.m > 0.0 { rd.m * step * own * (1.0 + 1e-9) } else { f64::INFINITY };
-    let short = |d: Vec2| if rd.whole { libm::hypot(d.x / wide, d.y / deep) <= 1.2 } else { libm::fabs(d.x) <= wide && libm::fabs(d.y) <= deep };
+    let short = |d: Vec2| if ring { libm::hypot(d.x / wide, d.y / deep) <= 1.2 } else { libm::fabs(d.x) <= wide && libm::fabs(d.y) <= deep };
     // CUT-WHOLE-TUBE (SR1756): measured in steps both ways, the flips and the halving agree on what is long.
     let steps = wide / deep;
-    if rd.whole {
+    if ring {
         delaunay(&mut tri, &at, &fixed, steps);
     } else {
-        narrow(&mut tri, &at, &fixed, if rd.m > 0.0 { f64::INFINITY } else { wide });
+        narrow(&mut tri, &at, &fixed, wide);
     }
     // CUT-WHOLE-TUBE (SR1756): two nodes of the boundary can be joined across the face beside this one too (a curve that turns back shows its hollow to both), or
     // at both sides of a seam: in space one edge with four triangles on it. So on a whole tube every such edge is halved.
@@ -579,14 +580,14 @@ fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: 
     loop {
         let mut mids: BTreeMap<(u32, u32), u32> = BTreeMap::new();
         let mut out: Vec<[u32; 3]> = Vec::with_capacity(tri.len());
-        // CUT-WHOLE-TUBE (SR1756): halved all at once the ear-cut's slivers stay slivers, and show as specks. There a round halves only what is some
+        // CUT-WHOLE-TUBE (SR1756), ROUND-SPECKS (SR1759): halved all at once the ear-cut's slivers stay slivers, and show as specks. On a torus a round halves only what is some
         // triangle's longest edge, and ends in flips.
         let need = |at: &[(u32, Vec2)], e: (u32, u32)| {
             let d = at[e.0 as usize].1 - at[e.1 as usize].1;
             !fixed.contains(&e) && (!short(d) || rd.whole && e.1 < rim)
         };
         let mut first: BTreeSet<(u32, u32)> = BTreeSet::new();
-        if rd.whole {
+        if ring {
             for t in &tri {
                 let long = |e: &(u32, u32)| {
                     let d = at[e.0 as usize].1 - at[e.1 as usize].1;
@@ -601,7 +602,7 @@ fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: 
             for k in 0..3 {
                 let (i, j) = (t[k].min(t[(k + 1) % 3]), t[k].max(t[(k + 1) % 3]));
                 let (p, q) = (at[i as usize].1, at[j as usize].1);
-                if !need(&at, (i, j)) || rd.whole && !first.contains(&(i, j)) {
+                if !need(&at, (i, j)) || ring && !first.contains(&(i, j)) {
                     continue;
                 }
                 m[k] = Some(*mids.entry((i, j)).or_insert_with(|| {
@@ -630,7 +631,7 @@ fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: 
         if mids.is_empty() {
             break;
         }
-        if rd.whole {
+        if ring {
             delaunay(&mut tri, &at, &fixed, steps);
         }
     }
