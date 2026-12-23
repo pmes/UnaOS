@@ -1,0 +1,8 @@
+unaos/libs/cad/doc_core/src/hole.rs
+- let half = long / 2.0 - r;
++ let half = long / 2.0;
+
+red: it_patterns_and_its_faces_have_words, a_slot_is_the_one_drawn_the_long_way, on_a_shaft_it_is_a_keyway
+panicked at unaos/libs/cad/doc_core/tests/slot.rs:123:5:
+assertion failed: (of("") - one).abs() < 1e-9
+reverted, the file the same to the byte

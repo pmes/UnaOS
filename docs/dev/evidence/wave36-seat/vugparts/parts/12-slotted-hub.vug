@@ -1,0 +1,12 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point p1 sketch=s1 x=0 y=0
+circle c1 sketch=s1 centre=p1 r=45
+extrude disc sketch=s1 outer=c1 dir=[0 0 1] length=10
+sketch s2 o=[0 0 10] z=[0 0 1] x=[1 0 0]
+point p2 sketch=s2 x=0 y=0
+circle c2 sketch=s2 centre=p2 r=14
+extrude shaft sketch=s2 outer=c2 dir=[0 0 1] length=40 as=join into=disc
+hole slot on=disc face=[operand 0 [extrude cap_end 0 0]] at=[30 0] std=M6 fit=medium depth=thru cbore=[11 4] slot=[18 0]
+pattern slots of=slot kind=circular axis_o=[0 0 0] axis_d=[0 0 1] angle=full count=6
+hole key on=disc face=[operand 1 [swept extrude c2]] at=[24 -60] d=6 depth=3.5 slot=[22 0]
