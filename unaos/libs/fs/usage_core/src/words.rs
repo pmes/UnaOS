@@ -78,6 +78,22 @@ pub fn own_small(kind_line: &str) -> String {
     format!("{kind_line}, from the photo\u{2019}s own small picture")
 }
 
+/// BROWSER-CARD-BIG (LEDGER SR1828): a folder's count; `so_far`: it is still being counted.
+pub fn items(n: u64, so_far: bool) -> String {
+    let s = if n == 1 { "" } else { "s" };
+    if so_far { format!("{n} item{s} so far") } else { format!("{n} item{s}") }
+}
+
+/// The last line of a card opened before its folder's sizes were in: what is still being counted, or that it was given up.
+pub const COUNTING: &str = "Still counting what is in it.";
+pub const COUNTING_AROUND: &str = "Still counting the folder it is in.";
+pub const STOPPED: &str = "There is too much here to count all of it.";
+
+/// BROWSER-CARD-WINDOW (LEDGER SR1829): the file window's own words.
+pub const LIST_KEYS: &str = "u: by size";
+pub const BY_SIZE_SOON: &str = "Counting this folder. It is shown by size as soon as that is done.";
+pub const NOT_OPENED: &str = "This window shows files; it does not open them yet.";
+
 /// USAGE-HOVER (SR1594): the words when an item the view shows is no longer where the view saw it.
 pub fn gone(name: &str) -> String {
     format!("\u{201c}{name}\u{201d} is no longer there: it was moved or removed after this view was made.")

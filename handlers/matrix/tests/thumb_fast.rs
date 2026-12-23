@@ -248,7 +248,7 @@ fn thumbexif_first_then_always_the_real_one() {
     assert_eq!(svc.started().len(), 1, "shown while the one maker was still at another file");
     for f in &firsts[..2] {
         let s = still(f.0.clone());
-        assert_eq!((s.w, s.h), (96, 72));
+        assert_eq!((s.w, s.h, s.of), (96, 72, Some((800, 600))), "the photo's size is said already (CARD-SIZE-QUICK SR1825)");
         assert!(s.rgba[0] > 200, "the small picture, not the photo: {}", s.rgba[0]);
     }
     assert_eq!((&firsts[2], &firsts[3]), (&(Preview::Pending, false), &(Preview::Pending, false)), "another shape is never shown; a picture with none waits");

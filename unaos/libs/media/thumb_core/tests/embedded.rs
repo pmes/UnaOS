@@ -135,7 +135,7 @@ fn thumbtiff_a_plain_one_is_its_picture() {
 // ---- a photo's own small picture ----
 
 fn first(b: Vec<u8>, at_least: (u32, u32)) -> Option<Rgba> {
-    quick(Kind::Picture, probe(b), &Caps::HOST, at_least, &flag())
+    quick(Kind::Picture, probe(b), &Caps::HOST, at_least, &flag()).map(pic)
 }
 
 #[test]
@@ -143,7 +143,9 @@ fn thumbexif_a_covering_one_is_shown_at_once() {
     let small = write(&Spec::new(160, 120, S420, red));
     let f = exif(&write(&Spec::new(1600, 1200, S420, photo)), 1, Some(&small));
     let src = probe(f.clone());
-    let p = quick(Kind::Picture, src.clone(), &Caps::HOST, (160, 120), &flag()).expect("shown at once");
+    let t = quick(Kind::Picture, src.clone(), &Caps::HOST, (160, 120), &flag()).expect("shown at once");
+    assert!(matches!(t, Thumb::Still { of: Some((1600, 1200)), length_ns: None, .. }), "it says the photo's size, not its own");
+    let p = pic(t);
     assert_eq!(p, alone(small), "the embedded picture, not the photo's");
     assert!(src.bytes.load(Relaxed) <= 68 << 10, "{}", src.bytes.load(Relaxed));
     // The real road does not look at it.
@@ -156,8 +158,12 @@ fn thumbexif_stands_upright_as_the_photo_does() {
     let photo = write(&Spec::new(1600, 1200, S420, photo));
     for o in 1..=8u8 {
         let f = exif(&photo, o, Some(&small));
-        let (q, real) = (first(f.clone(), (96, 72)).unwrap(), pic(shown(probe(f), &Caps::HOST)));
+        let (q, real) = (first(f.clone(), (96, 72)).unwrap(), pic(shown(probe(f.clone()), &Caps::HOST)));
         assert_eq!((q.w, q.h), (real.w, real.h), "orientation {o}");
+        // CARD-SIZE-QUICK (SR1825): the size said with it is the one the real picture says.
+        let of = |t: Thumb| if let Thumb::Still { of, .. } = t { of } else { panic!("{t:?}") };
+        let says = of(quick(Kind::Picture, probe(f.clone()), &Caps::HOST, (96, 72), &flag()).unwrap());
+        assert_eq!((says, says), (of(shown(probe(f), &Caps::HOST)), Some(if o > 4 { (1200, 1600) } else { (1600, 1200) })), "orientation {o}");
         let mean = q.rgba.iter().zip(&real.rgba).map(|(a, b)| a.abs_diff(*b) as u64).sum::<u64>() as f64 / q.rgba.len() as f64;
         println!("MEASURE embedded against real, orientation {o}: {}x{} mean difference {mean:.2}", q.w, q.h);
         assert!(mean < 12.0, "orientation {o}: the same scene the same way up: {mean}");

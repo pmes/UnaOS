@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! BROWSER-CARD-WINDOW (LEDGER SR1829; Peter, R140: "should integrate with the file browser and be fully interactive"): the
+//! one window over the browser's list and the by-size view, over a volume in memory: both ways and back by the pointer and
+//! by the keys, the selection kept; one walk; a card that opens on what is rested on and does not stay for ever; and
+//! nothing that would change a file.
+
+use matrix_core::{Kind, Volume};
+use usage_core::browse::{self, DWELL_MS, Known, Mode, ROW_H, Row, View};
+use usage_core::card::{Ask, Preview, Previews};
+use usage_core::face::{Effect, Input, Key, Mods};
+use usage_core::held::{Costs, Facts, Held, MemHeld};
+use usage_core::model::{Budget, Config, Count, Usage, build};
+use usage_core::window::{BAR_H, Files, Found, LINGER_MS, NotFound, TWICE_MS, Window};
+use usage_core::words;
+
+const NOW: u64 = 1_790_000_000;
+const CFG: Config = Config { now: NOW, old_days: None, old_min_blocks: 0, whole_volume: false };
+const NO: Mods = Mods { shift: false, cmd: false };
+
+struct Disk {
+    vol: std::cell::RefCell<MemHeld>,
+    folder: String,
+    /// The walk's answer, held back while `slow`.
+    model: Option<Usage>,
+    count: Count,
+    slow: bool,
+    walks: usize,
+    gone: Vec<String>,
+    refused: Vec<Effect>,
+}
+
+impl Disk {
+    fn new() -> Disk {
+        let mut m = MemHeld::new(Costs { unit: 512, per_file_blocks: 0, write_margin: 0 });
+        for i in 0..40u64 {
+            m.counted(&format!("/Trip/day{}/p{i:02}.jpg", i % 2), 100 + i, (100 + i) * 512, NOW - 86_400 * i);
+        }
+        m.counted("/Trip/big film.mp4", 9_000, 4_600_000, NOW - 86_400);
+        m.counted("/Letters/one.txt", 8, 3_000, NOW);
+        m.counted("/plan.pdf", 700, 350_000, NOW - 86_400 * 3);
+        let count = Count::new(m.costs, CFG);
+        Disk { vol: m.into(), folder: "/".into(), model: None, count, slow: false, walks: 0, gone: vec![], refused: vec![] }
+    }
+    fn shown(&mut self, folder: &str) {
+        if self.folder != folder {
+            (self.folder, self.model, self.count.stopped) = (folder.to_string(), None, false);
+        }
+    }
+}
+
+impl Files for Disk {
+    fn list(&mut self, folder: &str) -> Result<Vec<Row>, String> {
+        let mut v = self.vol.borrow_mut().list(folder).map_err(|_| String::from("not a folder"))?;
+        v.sort_by_key(|e| (e.kind != Kind::Dir, e.name.clone()));
+        self.shown(folder);
+        Ok(v.into_iter().map(|e| Row { path: matrix_core::join(folder, &e.name), name: e.name, kind: e.kind, depth: 0 }).collect())
+    }
+    fn reveal(&mut self, path: &str, view: View) -> Result<Found, NotFound> {
+        if self.gone.iter().any(|g| g == path) {
+            return Err(NotFound { words: words::gone(words::name_of(path)), gone: true });
+        }
+        let folder = match path.rsplit_once('/') {
+            Some(("", _)) | None => "/",
+            Some((f, _)) => f,
+        };
+        let rows = self.list(folder).map_err(|words| NotFound { words, gone: false })?;
+        let at = browse::reveal(&rows, path, Mode::List, view).unwrap();
+        Ok(Found { folder: folder.into(), rows, at })
+    }
+    fn walk(&mut self, wanted: bool) {
+        if wanted && !self.slow && self.model.is_none() && !self.count.stopped {
+            self.walks += 1;
+            self.model = build(&mut *self.vol.borrow_mut(), &self.folder, &Budget::default(), CFG).ok();
+        }
+    }
+    fn known(&self) -> Known<'_> {
+        self.model.as_ref().map_or(Known::SoFar(&self.count), Known::Whole)
+    }
+    fn facts(&self, path: &str) -> Option<Facts> {
+        self.vol.borrow_mut().facts(path)
+    }
+    fn refused(&mut self, what: &Effect) -> String {
+        self.refused.push(what.clone());
+        "Nothing was removed.".into()
+    }
+}
+
+struct Pictures(usize);
+impl Previews for Pictures {
+    fn preview(&mut self, _: &Ask) -> Preview {
+        self.0 += 1;
+        Preview::None
+    }
+}
+
+struct Rig {
+    w: Window,
+    d: Disk,
+    t: u64,
+}
+
+impl Rig {
+    fn new() -> Rig {
+        let mut d = Disk::new();
+        let w = Window::open(&mut d, "/", 900, 600).unwrap();
+        Rig { w, d, t: 1_000 }
+    }
+    fn after(&mut self, ms: u64) {
+        self.t += ms;
+        self.w.input(Input::Tick { ms: self.t }, &mut self.d);
+        self.w.frame(&mut self.d, &mut Pictures(0));
+    }
+    fn on(&mut self, ev: Input) -> bool {
+        self.w.input(Input::Tick { ms: self.t }, &mut self.d);
+        let r = self.w.input(ev, &mut self.d);
+        self.w.frame(&mut self.d, &mut Pictures(0));
+        r
+    }
+    fn key(&mut self, k: Key) {
+        self.on(Input::Key(k, NO));
+    }
+    /// Where row `name` of the list is, in the window.
+    fn row(&self, name: &str) -> (i32, i32) {
+        let i = self.w.list().rows().iter().position(|r| r.name == name).unwrap_or_else(|| panic!("no {name}"));
+        let r = self.w.list().row_rect(i);
+        (r.x + 60, r.y + ROW_H / 2 + BAR_H)
+    }
+    fn press(&mut self, (x, y): (i32, i32)) {
+        self.on(Input::Press { x, y, clicks: 1, mods: NO });
+        self.on(Input::Release { x, y });
+    }
+    fn chosen(&self) -> Option<&str> {
+        self.w.list().selected().map(|i| self.w.list().rows()[i].name.as_str())
+    }
+}
+
+#[test]
+fn window_there_and_back_by_the_keys() {
+    let mut r = Rig::new();
+    let names: Vec<&str> = r.w.list().rows().iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, ["Letters", "Trip", "plan.pdf"]);
+    r.key(Key::Down);
+    r.key(Key::Down);
+    assert_eq!(r.chosen(), Some("Trip"));
+    r.key(Key::Enter);
+    assert_eq!((r.w.folder(), r.w.list().rows().len()), ("/Trip", 3));
+    // By size: the folder's one walk, and the view of it.
+    r.key(Key::Char('u'));
+    r.after(16);
+    let f = r.w.by_size().expect("by size");
+    assert_eq!((f.usage.nodes[f.usage.root].path.as_str(), f.rows()[0].label.as_str()), ("/Trip", "big film.mp4"));
+    assert_eq!(r.d.walks, 2, "one walk for each folder a row was rested on in");
+    // Down to the second row, into it, its first picture: `r` shows it in the list, selected.
+    r.key(Key::Down);
+    r.key(Key::Down);
+    let folder = r.w.by_size().unwrap().selected.iter().next().unwrap().clone();
+    r.key(Key::Enter);
+    r.key(Key::Down);
+    let path = r.w.by_size().unwrap().selected.iter().next().unwrap().clone();
+    assert!(path.starts_with(&format!("{folder}/p")), "{path}");
+    r.key(Key::Char('r'));
+    assert!(r.w.by_size().is_none());
+    assert_eq!((r.w.folder(), r.chosen()), (folder.as_str(), path.rsplit('/').next()));
+    r.after(DWELL_MS);
+    assert_eq!(r.w.list().card().map(|c| c.content.path.as_deref()), Some(Some(path.as_str())), "its card opens by itself, as any row's");
+    // And back: the by-size view as it was left, one level down, the same thing selected, nothing counted again for it.
+    let walks = r.d.walks;
+    r.key(Key::Char('u'));
+    let f = r.w.by_size().expect("back");
+    assert_eq!((f.stack.len(), f.selected.iter().next()), (2, Some(&path)));
+    assert_eq!(r.d.walks, walks);
+    // Esc goes out of the level, then back to the list as it was.
+    r.key(Key::Esc);
+    assert_eq!(r.w.by_size().map(|f| f.stack.len()), Some(1));
+    r.key(Key::Esc);
+    assert_eq!((r.w.by_size().is_some(), r.w.folder(), r.chosen()), (false, folder.as_str(), path.rsplit('/').next()));
+    // Up, and up: each time the folder come from is the selected one; at the top it stays.
+    r.key(Key::Back);
+    assert_eq!((r.w.folder(), r.chosen()), ("/Trip", folder.rsplit('/').next()));
+    r.key(Key::Back);
+    assert_eq!((r.w.folder(), r.chosen()), ("/", Some("Trip")));
+    r.key(Key::Back);
+    assert_eq!(r.w.folder(), "/");
+    // The view of another folder is not what `u` shows now.
+    r.key(Key::Char('u'));
+    r.after(16);
+    let u = &r.w.by_size().unwrap().usage;
+    assert_eq!(u.nodes[u.root].path, "/");
+    // Nor when a folder was gone into from the list that view was left for.
+    r.key(Key::Char('u'));
+    r.key(Key::Enter);
+    r.key(Key::Char('u'));
+    r.after(16);
+    let u = &r.w.by_size().unwrap().usage;
+    assert_eq!(u.nodes[u.root].path, "/Trip");
+}
+
+#[test]
+fn window_there_and_back_by_the_pointer() {
+    let mut r = Rig::new();
+    let at = r.row("Trip");
+    // A click selects; two slow ones do no more; a double click goes in.
+    r.press(at);
+    assert_eq!((r.chosen(), r.w.folder()), (Some("Trip"), "/"));
+    r.after(TWICE_MS + 1);
+    r.press(at);
+    assert_eq!(r.w.folder(), "/");
+    r.after(50);
+    r.press(at);
+    assert_eq!(r.w.folder(), "/Trip");
+    // Rest on a row: its card, whole in the window; the folder's sizes were walked once for it.
+    let film = r.row("big film.mp4");
+    r.on(Input::Move { x: film.0, y: film.1 });
+    r.after(DWELL_MS);
+    let c = r.w.list().card().expect("a card").clone();
+    assert_eq!((c.content.title.as_str(), r.d.walks), ("big film.mp4", 1));
+    assert!(c.rect.x >= 0 && c.rect.y + BAR_H >= 0 && c.rect.x + c.rect.w <= 900 && c.rect.y + BAR_H + c.rect.h <= 600, "{:?}", c.rect);
+    assert!((c.rect.x - film.0).abs() < 40 && c.rect.y >= film.1 - BAR_H, "by the pointer, under the row: {:?}", c.rect);
+    let with = r.w.paint(None);
+    r.on(Input::Move { x: film.0, y: 590 });
+    assert!(r.w.list().card().is_none() && r.w.paint(None) != with, "off the rows it goes at once, and it was in the picture");
+    // By size from the same walk; its card; and the item in the list by `r` over the card.
+    r.key(Key::Char('u'));
+    r.after(16);
+    assert_eq!((r.w.by_size().is_some(), r.d.walks), (true, 1), "no second walk");
+    let p = r.w.by_size().unwrap().pane_rect();
+    r.on(Input::Move { x: p.x + 20, y: p.y + 9 });
+    r.after(DWELL_MS);
+    let theirs = r.w.by_size().unwrap().card.as_ref().expect("the by-size view's card").content.clone();
+    assert_eq!(theirs, c.content, "the same card in both");
+    r.key(Key::Char('r'));
+    assert_eq!((r.w.by_size().is_some(), r.w.folder(), r.chosen()), (false, "/Trip", Some("big film.mp4")));
+    // The top bar: out of here.
+    r.press((300, 5));
+    assert_eq!((r.w.folder(), r.chosen()), ("/", Some("Trip")));
+    // A file is not opened here, and says so; the words go with the next thing done.
+    let plan = r.row("plan.pdf");
+    r.press(plan);
+    r.press(plan);
+    assert_eq!((r.w.folder(), r.w.note()), ("/", Some(words::NOT_OPENED)));
+    r.key(Key::Up);
+    assert_eq!(r.w.note(), None);
+}
+
+#[test]
+fn window_a_card_does_not_stay_for_ever() {
+    let mut r = Rig::new();
+    let plan = r.row("plan.pdf");
+    r.on(Input::Move { x: plan.0, y: plan.1 });
+    assert!(r.w.waits());
+    r.after(DWELL_MS);
+    assert!(r.w.carded() && r.w.waits());
+    r.after(LINGER_MS - 10);
+    assert!(r.w.carded());
+    r.after(10);
+    assert!(!r.w.carded(), "its time ran out");
+    r.after(DWELL_MS * 4);
+    assert!(!r.w.carded() && !r.w.waits(), "it does not come back by itself, and nothing goes on");
+    // The least movement brings it back, on the same row.
+    r.on(Input::Move { x: plan.0 + 1, y: plan.1 });
+    r.after(DWELL_MS);
+    assert!(r.w.carded());
+    r.w.left();
+    assert!(!r.w.carded(), "a surface that can tell closes it at once");
+    // One the keys opened goes too, and what was selected stays selected.
+    r.key(Key::Down);
+    r.after(DWELL_MS);
+    assert!(r.w.carded());
+    r.after(LINGER_MS);
+    assert!(!r.w.carded() && r.chosen().is_some());
+    // In the by-size view as well.
+    r.key(Key::Char('u'));
+    r.after(16);
+    for by_key in [false, true] {
+        if by_key {
+            r.key(Key::Down);
+            r.key(Key::Char('i'));
+        } else {
+            let p = r.w.by_size().unwrap().pane_rect();
+            r.on(Input::Move { x: p.x + 20, y: p.y + 9 });
+        }
+        r.after(DWELL_MS);
+        assert!(r.w.carded(), "{by_key}");
+        r.after(LINGER_MS);
+        assert!(!r.w.carded(), "{by_key}");
+    }
+    // While a folder is still being counted its card has news, and stays.
+    let mut r = Rig::new();
+    r.d.slow = true;
+    let trip = r.row("Trip");
+    r.on(Input::Move { x: trip.0, y: trip.1 });
+    r.after(DWELL_MS);
+    for n in 1..20 {
+        r.d.count.note("/Trip", &usage_core::model::Tally { items: n, blocks: n, ..Default::default() });
+        r.after(LINGER_MS / 2);
+        assert!(r.w.carded(), "{n}");
+    }
+}
+
+#[test]
+fn window_says_what_it_waits_for_and_what_it_will_not_do() {
+    let mut r = Rig::new();
+    r.d.slow = true;
+    r.key(Key::Char('u'));
+    r.after(16);
+    assert_eq!((r.w.by_size().is_some(), r.w.note()), (false, Some(words::BY_SIZE_SOON)));
+    assert!(r.w.waits());
+    r.d.slow = false;
+    r.after(16);
+    assert!(r.w.by_size().is_some() && r.w.note().is_none());
+    // Delete asks, and is answered in words; the disk was asked for nothing else.
+    r.key(Key::Down);
+    r.key(Key::Delete);
+    assert_eq!((r.w.note(), r.d.refused.len()), (Some("Nothing was removed."), 1));
+    assert!(matches!(&r.d.refused[0], Effect::Trash(p) if p == &["/Trip"]));
+    // What is no longer there is said, and the view says it is out of date.
+    r.d.gone.push("/Trip".into());
+    r.key(Key::Char('r'));
+    assert!(r.w.by_size().is_some_and(|f| f.stale.is_some()) && r.w.note().unwrap().contains("no longer there"), "{:?}", r.w.note());
+    // Too much to count: no by-size view, and it says so once.
+    let mut r = Rig::new();
+    (r.d.slow, r.d.count.stopped) = (true, true);
+    r.key(Key::Char('u'));
+    r.after(16);
+    assert_eq!((r.w.by_size().is_some(), r.w.note()), (false, Some(words::STOPPED)));
+}
+
+#[test]
+fn window_long_lists_scroll_with_the_keys_and_the_wheel() {
+    let mut r = Rig::new();
+    r.on(Input::Resize { w: 300, h: BAR_H + 4 * ROW_H });
+    for k in [Key::Down, Key::Down, Key::Enter, Key::Down, Key::Enter] {
+        r.key(k);
+    }
+    assert_eq!((r.w.folder(), r.w.list().rows().len()), ("/Trip/day0", 20));
+    for i in 0..20 {
+        r.key(Key::Down);
+        let q = r.w.list().row_rect(i);
+        assert!(r.w.list().selected() == Some(i) && q.y >= 0 && q.y + q.h <= 4 * ROW_H, "{i} {q:?}");
+    }
+    assert!(!r.w.scroll(500), "already at the end");
+    assert!(r.w.scroll(-10_000) && r.w.list().view().scroll == 0);
+    assert_eq!(r.w.paint(None).len(), (300 * (BAR_H + 4 * ROW_H) * 4) as usize);
+    // A size of nothing is no trouble.
+    r.on(Input::Resize { w: 0, h: 0 });
+    assert!(r.w.paint(None).is_empty());
+}

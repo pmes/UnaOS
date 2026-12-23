@@ -256,8 +256,9 @@ pub trait Host {
 
 /// THUMB-EXIF-SMALL (SR1609): what `src` can show AT ONCE, from its first bytes alone, until [`make`]'s real picture
 /// replaces it (it always must: a camera's own small picture can be older than the photo). Only a photo's embedded
-/// picture that covers `at_least` as it will be shown; None costs one read of the head, which `make` reads too.
-pub fn quick(kind: Kind, src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &Arc<AtomicBool>) -> Option<Rgba> {
+/// picture that covers `at_least` as it will be shown; None costs one read of the head, which `make` reads too. It is a
+/// [`Thumb::Still`] whose `of` is the PHOTO's size, the one `make` will say (CARD-SIZE-QUICK, LEDGER SR1825).
+pub fn quick(kind: Kind, src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &Arc<AtomicBool>) -> Option<Thumb> {
     match kind {
         Kind::Picture => picture::quick(src, caps, at_least, cancel),
         _ => None,

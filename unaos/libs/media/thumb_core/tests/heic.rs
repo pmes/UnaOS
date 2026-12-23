@@ -276,6 +276,117 @@ fn heifnclx_wide_colours_without_a_profile() {
     assert!(decode_heif(&both).unwrap().rgba == decode_heif(&one(&plain)).unwrap().rgba, "Facet's caller runs the profile");
 }
 
+/// HEIF-HDR-TONE (LEDGER SR1830): a PQ or HLG photo by every road, by the peak it states wherever it states it, and Facet's
+/// whole decode the same.
+#[test]
+fn heifhdr_by_every_road() {
+    let small_of = |b: &[u8]| match shown(b, &SMALL_BOX).0 {
+        Thumb::Still { pic, .. } | Thumb::Stored { pic, .. } => pic,
+        o => panic!("{o:?}"),
+    };
+    let plain = build::nclx(1, 13, 6, false);
+    let grid = |own: &[&Vec<u8>], tile: &[&Vec<u8>]| {
+        let own = [vec![build::ispe(120, 48)], own.iter().map(|&p| p.clone()).collect()].concat();
+        let g = ItemSpec { kind: *b"grid", data: build::grid_data(1, 2, 120, 48), props: own, dimg: vec![2, 3], construction: 1 };
+        let t = |pattern| heic_kat::tile(pattern, tile.iter().map(|&p| p.clone()).collect());
+        build::still(1, &[g, t(true), t(false)])
+    };
+    let one = |p: &[&Vec<u8>]| build::still(1, &[heic_kat::tile(true, p.iter().map(|&p| p.clone()).collect())]);
+    let kept = |p: &[&Vec<u8>]| {
+        let props = p.iter().map(|&p| p.clone()).chain([build::irot(1)]).collect();
+        photo(4, 4, 250, 190, props, vec![small()], &[(18, 1)])
+    };
+    let peak = build::clli(400, 90);
+    for t in [16u16, 18] {
+        let hdr = build::nclx(9, t, 6, false);
+        let to = |mut px: Vec<u8>, c: Option<u16>| { assert!(icc_core::hdr_to_srgb(9, t, c, &mut px)); px };
+        for (road, a, b, c) in [
+            ("one picture", one(&[&plain]), one(&[&hdr]), None),
+            ("and its peak", one(&[&plain]), one(&[&hdr, &peak]), Some(400)),
+            ("a grid", grid(&[&plain], &[]), grid(&[&hdr, &peak], &[]), Some(400)),
+            ("its tiles", grid(&[], &[&plain]), grid(&[], &[&hdr, &peak]), Some(400)),
+            ("the grid says the one, its tiles the other", grid(&[&plain], &[]), grid(&[&hdr], &[&peak]), Some(400)),
+            ("the stored small picture", kept(&[&plain]), kept(&[&hdr, &peak]), Some(400)),
+        ] {
+            let (p, h) = (small_of(&a), small_of(&b));
+            assert!(p.rgba != h.rgba && h.rgba == to(p.rgba, c), "{road}, {t}");
+            let (p, h) = (decode_heif(&a).unwrap(), decode_heif(&b).unwrap());
+            assert!(p.rgba != h.rgba && h.rgba == to(p.rgba, c), "{road}, {t}: Facet's");
+        }
+        // A peak cut short says nothing, and the photo is shown; beside a profile the code points do not count.
+        let cut = build::clli(400, 90)[..9].to_vec();
+        let cut = [&9u32.to_be_bytes()[..], &cut[4..]].concat();
+        assert!(small_of(&one(&[&hdr, &cut])) == small_of(&one(&[&hdr])));
+        let mut want = small_of(&one(&[&plain]));
+        icc_core::apply_icc_to_srgb(&p3(), &mut want.rgba).unwrap();
+        assert!(small_of(&one(&[&hdr, &build::prof(&p3())])) == want);
+    }
+}
+
+/// A photo in neither is the same to the bit as before HEIF-HDR-TONE: the digest is that of 722d082af's sources.
+#[test]
+fn heifhdr_leaves_every_other_photo_alone() {
+    let mut all = 0xcbf2_9ce4_8422_2325u64;
+    let mut take = |b: &[u8]| b.iter().for_each(|&x| all = (all ^ x as u64).wrapping_mul(0x0100_0000_01b3));
+    let pairs = [None, Some((1, 13)), Some((1, 1)), Some((2, 2)), Some((9, 1)), Some((9, 14)), Some((12, 13)), Some((1, 4)), Some((1, 8)), Some((9, 7)), Some((10, 13)), Some((9, 17))];
+    for p in pairs {
+        let says: Vec<Vec<u8>> = p.map(|(p, t)| build::nclx(p, t, 6, false)).into_iter().collect();
+        let own = [vec![build::ispe(120, 48)], says.clone()].concat();
+        let g = ItemSpec { kind: *b"grid", data: build::grid_data(1, 2, 120, 48), props: own, dimg: vec![2, 3], construction: 1 };
+        for f in [
+            build::still(1, &[heic_kat::tile(true, says.clone())]),
+            build::still(1, &[g, heic_kat::tile(true, vec![]), heic_kat::tile(false, says.clone())]),
+            photo(4, 4, 250, 190, [says.clone(), vec![build::irot(1)]].concat(), vec![small()], &[(18, 1)]),
+        ] {
+            match shown(&f, &SMALL_BOX).0 {
+                Thumb::Still { pic, .. } | Thumb::Stored { pic, .. } => take(&pic.rgba),
+                o => panic!("{o:?}"),
+            }
+            take(&decode_heif(&f).unwrap().rgba);
+        }
+    }
+    assert_eq!(all, 0x3238_b7b5_e829_ac0c, "{all:#x}");
+}
+
+/// What eight bits cost a ten-bit photo: `HDR_TEN` holds the files and what Chromium showed of each patch.
+#[test]
+#[ignore = "a measurement over HDR_TEN's files"]
+fn heifhdr_ten_bits_measure() {
+    let d = std::path::PathBuf::from(std::env::var("HDR_TEN").expect("HDR_TEN: a folder"));
+    for n in ["ten_1_13", "ten_9_16", "ten_9_18"] {
+        let i = decode_heif(&std::fs::read(d.join(format!("{n}.avif"))).unwrap()).unwrap();
+        let want = std::fs::read_to_string(d.join(format!("{n}.txt"))).unwrap();
+        let mut off: Vec<(u8, usize, [u8; 3], Vec<u8>)> = want
+            .split(' ')
+            .enumerate()
+            .map(|(k, v)| {
+                let v: Vec<u8> = v.split(',').map(|c| c.parse().unwrap()).collect();
+                let o = ((k / 32 * 8 + 4) * i.width as usize + k % 32 * 8 + 4) * 4;
+                let got = [i.rgba[o], i.rgba[o + 1], i.rgba[o + 2]];
+                ((0..3).map(|c| got[c].abs_diff(v[c])).max().unwrap(), k, got, v)
+            })
+            .collect();
+        off.sort_by(|a, b| b.0.cmp(&a.0));
+        let mean = off.iter().map(|o| o.0 as f64).sum::<f64>() / off.len() as f64;
+        println!("MEASURE {n}: at most {} of 255, mean {mean:.2}, over 3: {}; worst patch {}: {:?} for {:?}", off[0].0, off.iter().filter(|o| o.0 > 3).count(), off[0].1, off[0].2, off[0].3);
+    }
+}
+
+/// For Peter: an HDR photo as it was shown until now, and as it is: `HDR_PHOTO` into `HDR_FRAME`.
+#[test]
+#[ignore = "writes a frame for Peter"]
+fn heifhdr_frame() {
+    let b = std::fs::read(std::env::var("HDR_PHOTO").expect("HDR_PHOTO: an AVIF or HEIC in PQ or HLG")).unwrap();
+    let h = demux_core::heif::parse_heif(&b).unwrap();
+    let of = h.item(h.primary).unwrap();
+    let (w, ht, was) = gneiss_pal::dsp::image::decode_heif_item(of, &h.data(&b, of).unwrap(), None).unwrap();
+    let is = decode_heif(&b).unwrap().rgba;
+    let line = |px: &[u8], y: u32| px[(y * w * 4) as usize..((y + 1) * w * 4) as usize].to_vec();
+    let both: Vec<u8> = (0..ht).flat_map(|y| [line(&was, y), [255; 32].to_vec(), line(&is, y)].concat()).collect();
+    let png = pixel_core::png::encode::encode_rgba(w * 2 + 8, ht, &both).unwrap();
+    std::fs::write(std::env::var("HDR_FRAME").expect("HDR_FRAME: a PNG to write"), png).unwrap();
+}
+
 /// The same for a PNG with a profile: every picture's small one leaves by the one door.
 #[test]
 fn heificc_a_tagged_png() {

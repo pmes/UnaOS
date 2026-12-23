@@ -123,7 +123,7 @@ fn io_outcome(e: &std::io::Error, verb: &str) -> FsOutcome {
 }
 
 /// What an outcome says, for a person.
-fn outcome_words(o: FsOutcome) -> String {
+pub(crate) fn outcome_words(o: FsOutcome) -> String {
     match o {
         FsOutcome::Denied { reason } => reason,
         FsOutcome::Error { message } => message,

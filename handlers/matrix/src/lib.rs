@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 // host face: the std volume (volume.rs), the walk over host paths, and the bus loop below.
 
 pub mod browser; // BROWSER-CARD (SR1786, R144): one folder of the file browser over usage_core's Pane
+pub mod face; // BROWSER-CARD-WINDOW (SR1829, R140): the file window on the bus, over usage_core's one Window
 pub mod finder;
 pub mod graft;
 pub mod indexer;

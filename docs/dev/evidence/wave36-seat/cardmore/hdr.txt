@@ -1,0 +1,31 @@
+HEIF-HDR-TONE (SR1830): what Chromium 158.0.8127.36 (headless, an sRGB canvas) shows of PQ and HLG photos, and what the rule in icc_core
+makes of the same. The rig is hdr-rig/; the figures themselves are unaos/libs/media/icc_core/tests/hdr_chromium.txt.
+
+The curve against light (greys): PQ code, nits, Chromium's linear light, nits over it
+   64   5.23 nits  0.013   402        128  94.07 nits  0.2307  408        152  235.09 nits  0.5647  416
+   96  24.98 nits  0.0612  408        144 174.12 nits  0.4287  406        184  757.36 nits  0.9216  822
+Straight at 406 nits to 203, then a roll to full at 1000. HLG is the same curve after its 1.2 gamma at 1000 nits.
+
+`clli` moves it (PQ code 148, about 203 nits): none or 0: 187. 250: 247. 400: 229. 600: 212. 800: 198. 1000 and more: 187.
+`mdcv` of 600 or 4000 nits changes nothing. Unstated primaries (2) are read as BT.709's.
+
+icc_core::hdr_to_srgb against it, 985 patches a line (tests/kat.rs hdr_against_chromium):
+  1/16, 1/18, 9/16, 9/18, 12/16, 12/18 without a peak: 1 of 255 at most
+  9/16 and 9/18 with 250, 400, 600, 4000 nits: 1 of 255 at most
+  9/16 with 100 nits (under the page's white): 2 at most, at 224,255,192; 9/18 with 100: 1
+
+Ten bits (owed HEIF-HDR-10BIT): the decoders hand over 8, so a code is rounded before the curve. Against Chromium on a lossless ten-bit
+AVIF of 985 patches (thumb_core tests/heic.rs heifhdr_ten_bits_measure):
+  MEASURE ten_1_13: at most 0 of 255, mean 0.00, over 3: 0; worst patch 0: [0, 0, 0] for [0, 0, 0]
+  MEASURE ten_9_16: at most 5 of 255, mean 0.33, over 3: 5; worst patch 476: [0, 255, 12] for [0, 255, 7]
+  MEASURE ten_9_18: at most 4 of 255, mean 0.33, over 3: 2; worst patch 322: [0, 238, 3] for [0, 238, 7]
+  The worst: ten-bit 257,771,513 in BT.2020 PQ: 0,255,12 where Chromium shows 0,255,7. In a smooth sky two neighbouring 8-bit PQ codes are up
+  to 3 of 255 apart once shown, where ten bits have steps under 1.
+
+Cost, release build, machine busy: 4 million pixels in 496 ms (PQ) and 539 ms (HLG). A thumbnail was not timed apart.
+
+Bytes of .rs, comments out, by the seat's walls.py (whole crate with its tests, and src alone):
+  icc_core    55,210 -> 59,809    src  33,781 ->  36,427
+  demux_core 482,453 -> 482,636   src 283,322 -> 283,505
+No public function's signature changed in either. heif::Item gained the field max_cll; nothing outside demux_core builds an Item by literal,
+and no source under unaos/crates names heif.

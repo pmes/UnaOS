@@ -2776,6 +2776,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "matrix-view"
+version = "0.1.0"
+dependencies = [
+ "bandy",
+ "matrix",
+ "quartzite",
+ "tempfile",
+ "tokio",
+ "usage_core",
+]
+
+[[package]]
 name = "matrix_core"
 version = "0.1.0"
 

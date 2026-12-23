@@ -881,7 +881,7 @@ fn look_one(abs: &Path, asks: &[Ask], flag: &Arc<AtomicBool>, cfg: &Config, sh: 
     let at_least = asks.iter().fold((0, 0), |m, a| (m.0.max(a.max_w), m.1.max(a.max_h)));
     let first = file.try_clone().ok().and_then(|f| file_at::from_file(f).ok()).and_then(|src| thumb_core::quick(kind, src, &cfg.caps, at_least, flag));
     n.firsts += first.is_some() as u64;
-    Looked::Make { file: Some((file, key)), first: first.map(|pic| Thumb::Still { pic, length_ns: None, of: None }) }
+    Looked::Make { file: Some((file, key)), first }
 }
 
 fn identity_of(md: &Metadata) -> Identity {

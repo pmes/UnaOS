@@ -1,0 +1,48 @@
+WALK-STAT-ONCE (SR1827): the usage walk before (bf1a4e69f) and after, tests/walk_cost.rs `walk_probe`, test build, this machine with other programs running.
+
+A made tree of 10,301 entries (100 folders of 99 files, links, hard links), under `strace -f -c`:
+  before  statx 20,318   blocks 126320  items 10301  nodes 4226  digest aa8546ef6ca74704
+  after   statx 10,318   blocks 126320  items 10301  nodes 4226  digest aa8546ef6ca74704
+2,000,000 hard links in one folder (2,000,003 entries), two runs each, turn about:
+  before  29.0 s, 23.8 s  peak 140 MB   digest 23ff638e95eff9ab
+  after   21.6 s, 20.8 s  peak 110 MB   digest 23ff638e95eff9ab
+The digest is over every kept node and every large old file, all their fields.
+
+BROWSER-CARD-BIG (SR1828), release build, this machine with other programs running (load 7 to 9 on 4 cores).
+
+The walk of 2,000,000 hard links in one folder, by turns without and with the card's reporting (tests/walk_cost.rs, WALK_WATCHED):
+  MEASURE walk entries=2000003 digest=23ff638e95eff9ab secs=15.57 peak_mb=109 said=0
+  MEASURE walk entries=2000003 digest=23ff638e95eff9ab secs=12.27 peak_mb=109 said=1954 WATCHED
+  MEASURE walk entries=2000003 digest=23ff638e95eff9ab secs=12.47 peak_mb=109 said=0
+  MEASURE walk entries=2000003 digest=23ff638e95eff9ab secs=11.29 peak_mb=109 said=1954 WATCHED
+  MEASURE walk entries=2000003 digest=23ff638e95eff9ab secs=11.89 peak_mb=109 said=0
+  MEASURE walk entries=2000003 digest=23ff638e95eff9ab secs=11.59 peak_mb=109 said=1954 WATCHED
+  MEASURE walk entries=2000003 digest=23ff638e95eff9ab secs=12.81 peak_mb=109 said=0
+  MEASURE walk entries=2000003 digest=23ff638e95eff9ab secs=11.70 peak_mb=109 said=1954 WATCHED
+  MEASURE walk entries=2000003 digest=23ff638e95eff9ab secs=12.78 peak_mb=109 said=0
+  MEASURE walk entries=2000003 digest=23ff638e95eff9ab secs=11.98 peak_mb=109 said=1954 WATCHED
+  Least of five: 11.89 s without, 11.29 s with; means 13.10 and 11.77. The reporting costs less than the runs differ by.
+
+The most memory a walk of the browser's new limit holds, 4,000,000 entries in one folder (names of 12 letters):
+  MEASURE walk entries=3999992 unreadable=0 blocks=234856 items=3999992 nodes=67 digest=4bd75994abd9107b secs=51.49 peak_mb=216 said=3907
+  216 MB. A name's own bytes are in it: names of 255 letters throughout would add about 1 GB. That was not run.
+
+The card of that folder of 2,000,000, from the end of the half second's rest (tests/browser_view.rs browsercard_big_measure, a frame
+every 16 ms, two runs). Before this change: no card at all (the limit was 2,000,000 entries, and it has 2,000,003 with what holds it).
+MEASURE first_ms=2 full_ms=21491 longest_frame_us=123
+  2 ms: Folder / In this folder / Changed today / Still counting what is in it. /  /  /  /  /  / 
+  4008 ms: Folder / In this folder / 62 MB so far / 312316 items so far / Largest so far: f1983741.dat 139 KB, / f1951891.dat 135 KB, f1878480.dat 131 KB / Changed today / Still counting what is in it. /  / 
+  8009 ms: Folder / In this folder / 62 MB so far / 670716 items so far / Largest so far: f1983741.dat 139 KB, / f1951891.dat 135 KB, f1878480.dat 131 KB / Changed today / Still counting what is in it. /  / 
+  12024 ms: Folder / In this folder / 62 MB so far / 1039356 items so far / Largest so far: f1983741.dat 139 KB, / f1951891.dat 135 KB, f1878480.dat 131 KB / Changed today / Still counting what is in it. /  / 
+  16033 ms: Folder / In this folder / 62 MB so far / 1436668 items so far / Largest so far: f1983741.dat 139 KB, / f1951891.dat 135 KB, f1878480.dat 131 KB / Changed today / Still counting what is in it. /  / 
+  20041 ms: Folder / In this folder / 62 MB so far / 1841148 items so far / Largest so far: f1983741.dat 139 KB, / f1951891.dat 135 KB, f1878480.dat 131 KB / Changed today / Still counting what is in it. /  / 
+  21491 ms: Folder / In this folder / 62 MB · 100% of this view / 2000000 items / Largest: f1983741.dat 139 KB (under 1%), / f1951891.dat 135 KB (under 1%), f1878480.dat / 131 KB (under 1%) / Changed today / Frees 62 MB once the Trash is emptied. / 
+MEASURE first_ms=0 full_ms=20156 longest_frame_us=143
+  0 ms: Folder / In this folder / Changed today / Still counting what is in it. /  /  /  /  /  / 
+  4009 ms: Folder / In this folder / 62 MB so far / 334844 items so far / Largest so far: f1983741.dat 139 KB, / f1951891.dat 135 KB, f1878480.dat 131 KB / Changed today / Still counting what is in it. /  / 
+  8016 ms: Folder / In this folder / 62 MB so far / 716796 items so far / Largest so far: f1983741.dat 139 KB, / f1951891.dat 135 KB, f1878480.dat 131 KB / Changed today / Still counting what is in it. /  / 
+  12021 ms: Folder / In this folder / 62 MB so far / 1120252 items so far / Largest so far: f1983741.dat 139 KB, / f1951891.dat 135 KB, f1878480.dat 131 KB / Changed today / Still counting what is in it. /  / 
+  16037 ms: Folder / In this folder / 62 MB so far / 1551356 items so far / Largest so far: f1983741.dat 139 KB, / f1951891.dat 135 KB, f1878480.dat 131 KB / Changed today / Still counting what is in it. /  / 
+  20043 ms: Folder / In this folder / 62 MB so far / 1988604 items so far / Largest so far: f1983741.dat 139 KB, / f1951891.dat 135 KB, f1878480.dat 131 KB / Changed today / Still counting what is in it. /  / 
+  20156 ms: Folder / In this folder / 62 MB · 100% of this view / 2000000 items / Largest: f1983741.dat 139 KB (under 1%), / f1951891.dat 135 KB (under 1%), f1878480.dat / 131 KB (under 1%) / Changed today / Frees 62 MB once the Trash is emptied. / 
+(The names in these lines were cut at 12 letters when this was run; they keep 16 now.)

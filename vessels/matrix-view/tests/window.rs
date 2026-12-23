@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! BROWSER-CARD-WINDOW (LEDGER SR1829): the real window, a person's pointer and keys, and what is then on the screen. It
+//! needs a build with `--features gtk` and an Xvfb of its own (no network, nobody's screen); where there is none it says so
+//! and passes. `MATRIX_SHOTS` keeps the pictures, `MATRIX_FOLDER` shows a folder of yours in place of the made one.
+#![cfg(all(target_os = "linux", feature = "gtk"))]
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// Stopped when the test lets go of it, however it ends.
+struct Held(Child);
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+struct Person {
+    _py: Held,
+    says: ChildStdin,
+    hears: BufReader<ChildStdout>,
+    dir: PathBuf,
+}
+
+type Shot = (usize, usize, Vec<u8>);
+
+impl Person {
+    fn order(&mut self, o: &str) {
+        writeln!(self.says, "{o}").unwrap();
+        let mut l = String::new();
+        self.hears.read_line(&mut l).unwrap();
+        assert_eq!(l.trim(), "ok", "{o}");
+    }
+    fn shot(&mut self) -> Shot {
+        let p = self.dir.join("shot.ppm");
+        self.order(&format!("shot {}", p.display()));
+        let b = std::fs::read(p).unwrap();
+        let end = b.iter().position(|&c| c == b'\n').unwrap();
+        let head = String::from_utf8(b[..end].to_vec()).unwrap();
+        let n: Vec<usize> = head.split(' ').skip(1).map(|v| v.parse().unwrap()).collect();
+        (n[0], n[1], b[end + 1..].to_vec())
+    }
+    /// The screen once `ok` holds of it, as it is when it has stopped changing; kept as `name`.
+    fn until(&mut self, name: &str, ok: impl Fn(&Shot) -> bool) -> Shot {
+        let t = Instant::now();
+        let mut last = self.shot();
+        loop {
+            std::thread::sleep(Duration::from_millis(300));
+            let s = self.shot();
+            if ok(&s) && s == last {
+                if let Some(d) = std::env::var_os("MATRIX_SHOTS") {
+                    std::fs::copy(self.dir.join("shot.ppm"), Path::new(&d).join(format!("{name}.ppm"))).unwrap();
+                }
+                return s;
+            }
+            assert!(t.elapsed() < Duration::from_secs(90), "{name}: the screen never showed it");
+            last = s;
+        }
+    }
+}
+
+/// How many pixels differ inside `(x, y, w, h)`.
+fn differ(a: &Shot, b: &Shot, (x, y, w, h): (usize, usize, usize, usize)) -> usize {
+    (y..y + h).flat_map(|q| (x..x + w).map(move |p| (q * a.0 + p) * 3)).filter(|&o| a.2[o..o + 3] != b.2[o..o + 3]).count()
+}
+
+fn have(cmd: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(cmd).is_file()))
+}
+
+#[test]
+fn matrixwindow_on_a_screen() {
+    if !have("Xvfb") || !have("python3") {
+        println!("skipped: this machine has no Xvfb (or no python3) to show the window on");
+        return;
+    }
+    let made = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let folder = std::env::var_os("MATRIX_FOLDER").map(PathBuf::from).unwrap_or_else(|| {
+        std::fs::create_dir(made.path().join("Trip")).unwrap();
+        for i in 0..5usize {
+            std::fs::write(made.path().join(format!("Trip/p{i}.dat")), vec![1u8; 40_000 * (i + 1)]).unwrap();
+        }
+        std::fs::write(made.path().join("notes.txt"), "Thursday\n- call about the tap\n").unwrap();
+        made.path().to_path_buf()
+    });
+    let mut x = Command::new("Xvfb")
+        .args(["-displayfd", "1", "-screen", "0", "900x600x24", "-nolisten", "tcp"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(Held)
+        .unwrap();
+    let mut n = String::new();
+    BufReader::new(x.0.stdout.take().unwrap()).read_line(&mut n).unwrap();
+    if n.trim().is_empty() {
+        println!("skipped: Xvfb does not start on this machine");
+        return;
+    }
+    let display = format!(":{}", n.trim());
+    let mut py = Command::new("python3")
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/xdrive.py"))
+        .env("DISPLAY", &display)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map(Held)
+        .unwrap();
+    let mut me = Person { says: py.0.stdin.take().unwrap(), hears: BufReader::new(py.0.stdout.take().unwrap()), _py: py, dir: home.path().to_path_buf() };
+    let mut l = String::new();
+    me.hears.read_line(&mut l).unwrap();
+    if l.trim() != "ready" {
+        println!("skipped: no pointer to move here ({})", l.trim());
+        return;
+    }
+    let runtime = home.path().join("run");
+    std::fs::create_dir(&runtime).unwrap();
+    std::fs::set_permissions(&runtime, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let _window = Command::new(env!("CARGO_BIN_EXE_matrix-view"))
+        .arg(&folder)
+        .args(["--size", "900x600"])
+        .envs([("DISPLAY", display.as_str()), ("GDK_BACKEND", "x11"), ("GSK_RENDERER", "cairo"), ("GTK_A11Y", "none"), ("GIO_USE_VFS", "local"), ("DBUS_SESSION_BUS_ADDRESS", "disabled:")])
+        .env("HOME", home.path())
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .env("XDG_CONFIG_HOME", home.path())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(Held)
+        .unwrap();
+    // The list: a light bar across the top, and a second row under the first.
+    let all = (0, 0, 900, 600);
+    let list = me.until("1-list", |s| s.2[(10 * s.0 + 880) * 3] > 200 && s.2[(400 * s.0 + 450) * 3] > 200);
+    // The pointer rests on the first row: a card beside it, and nothing else on the screen moves but that.
+    let row = |i: i32| 22 + i * 27 + 13;
+    me.order(&format!("move 90 {}", row(0)));
+    let folder_card = me.until("2-folder-card", |s| differ(s, &list, all) > 10_000);
+    assert!(differ(&folder_card, &list, (0, 0, 200, 22 + 27)) == 0, "the row it is about is not covered");
+    // Another row (`MATRIX_ROW`), another card.
+    let other = std::env::var("MATRIX_ROW").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    me.order(&format!("move 90 {}", row(other)));
+    me.until("3-file-card", |s| differ(s, &list, all) > 10_000 && differ(s, &folder_card, all) > 2_000);
+    // By size, by the key; a card there.
+    me.order("move 899 599");
+    me.order("key u");
+    let size = me.until("4-by-size", |s| differ(s, &list, all) > 300_000);
+    me.order(&format!("move 700 {}", 22 + 9));
+    me.until("5-by-size-card", |s| differ(s, &size, all) > 10_000);
+    // That row's item in the list, selected; and back.
+    me.order("key r");
+    let shown = me.until("6-in-the-list", |s| differ(s, &size, all) > 300_000);
+    me.order("move 899 599");
+    me.order("key u");
+    let back = me.until("7-back", |s| differ(s, &shown, all) > 300_000);
+    assert!(differ(&back, &size, all) < 20_000, "the by-size view as it was: {}", differ(&back, &size, all));
+}

@@ -48,14 +48,33 @@ fn fit(v: &View, caps: &Caps) -> (u32, u32) {
     v.turned(scale::fitted(w, h, caps.box_w, caps.box_h))
 }
 
-/// The code points the photo `of` states its colours by: its own, else its first tile's.
-fn stated(h: &Heif, of: &Item) -> Option<Nclx> {
-    of.nclx.or_else(|| h.item(*of.dimg.first()?)?.nclx)
+/// What a picture says of its colours beside a profile: its code points, and its brightest light in nits.
+#[derive(Clone, Copy, Default)]
+struct Says {
+    nclx: Option<Nclx>,
+    max_cll: Option<u16>,
+}
+
+fn says(i: &Item) -> Says {
+    Says { nclx: i.nclx, max_cll: i.max_cll }
+}
+
+impl Says {
+    /// Its own, and what it leaves out as `of` says it.
+    fn or(self, of: Says) -> Says {
+        Says { nclx: self.nclx.or(of.nclx), max_cll: self.max_cll.or(of.max_cll) }
+    }
+}
+
+/// What the photo `of` says of its colours: its own, else its first tile's.
+fn stated(h: &Heif, of: &Item) -> Says {
+    says(of).or(of.dimg.first().and_then(|&t| h.item(t)).map(says).unwrap_or_default())
 }
 
 /// `p`, the whole of `v` at any size and as stored, made into the box upright and in sRGB. The photo's profile is its
-/// stored small picture's too; without one, `says` are the code points of what was decoded (HEIF-NCLX-WIDE SR1788).
-fn upright(v: &View, p: Rgba, h: &Heif, says: Option<Nclx>, caps: &Caps) -> Result<Rgba, Why> {
+/// stored small picture's too; without one, `says` is what was said of what was decoded (HEIF-NCLX-WIDE SR1788; a PQ or HLG
+/// one is brought into the screen's range, HEIF-HDR-TONE SR1830).
+fn upright(v: &View, p: Rgba, h: &Heif, says: Says, caps: &Caps) -> Result<Rgba, Why> {
     let img = pixel_core::Image {
         width: p.w,
         height: p.h,
@@ -68,9 +87,13 @@ fn upright(v: &View, p: Rgba, h: &Heif, says: Option<Nclx>, caps: &Caps) -> Resu
     };
     match boxed(&img, (v.w, v.h), caps)? {
         Thumb::Still { mut pic, .. } => {
-            let says = says.filter(|_| h.icc.is_none());
-            if let Some(t) = says.and_then(|n| icc_core::code_points_to_srgb(n.colour_primaries, n.transfer_characteristics)) {
-                t.apply_rgba(&mut pic.rgba);
+            if let Some(n) = says.nclx.filter(|_| h.icc.is_none()) {
+                let (primaries, transfer) = (n.colour_primaries, n.transfer_characteristics);
+                if !icc_core::hdr_to_srgb(primaries, transfer, says.max_cll, &mut pic.rgba) {
+                    if let Some(t) = icc_core::code_points_to_srgb(primaries, transfer) {
+                        t.apply_rgba(&mut pic.rgba);
+                    }
+                }
             }
             Ok(pic)
         }
@@ -192,7 +215,7 @@ pub(crate) fn make(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Resu
             let v = view(p.w, p.h, &of.transforms)?;
             let mut c = Canvas::new(v, caps)?;
             c.add(&p, 0, 0);
-            (upright(&v, c.done(), &h, of.nclx, caps)?, v.shown())
+            (upright(&v, c.done(), &h, says(of), caps)?, v.shown())
         }
     };
     Ok(Thumb::Still { pic, length_ns: None, of: Some(shown) })
@@ -208,7 +231,7 @@ fn stored(src: &Arc<Counted>, h: &Heif, v: View, caps: &Caps, host: &mut dyn Hos
     let (w, ht) = small.ispe?;
     room(caps, 0, w, ht, bytes_of(small), host).ok()?;
     let p = decode(src, h, small, None, caps, host).ok()?;
-    if does((p.w, p.h)) { upright(&v, p, h, small.nclx.or(h.item(h.primary).and_then(|of| stated(h, of))), caps).ok() } else { None }
+    if does((p.w, p.h)) { upright(&v, p, h, says(small).or(h.item(h.primary).map(|of| stated(h, of)).unwrap_or_default()), caps).ok() } else { None }
 }
 
 /// The grid `g` of `of`, tile by tile.
@@ -311,7 +334,7 @@ mod tests {
                     c.add(&Rgba { w: 12, h: 8, rgba }, x as u64, y as u64);
                 }
                 let none = Heif { brands: vec![], primary: 1, items: vec![], refs: vec![], icc: None };
-                let got = upright(&v, c.done(), &none, None, &Caps::HOST).unwrap();
+                let got = upright(&v, c.done(), &none, Says::default(), &Caps::HOST).unwrap();
                 assert_eq!((got.w, got.h, got.rgba), want, "{t:?}");
             }
         }

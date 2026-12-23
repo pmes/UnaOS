@@ -79,6 +79,11 @@ impl<D: BlockDevice> Volume for UnaFsHeld<'_, D> {
 }
 
 impl<D: BlockDevice> Held for UnaFsHeld<'_, D> {
+    /// The directory alone, no file's inode read.
+    fn names(&mut self, dir: &str) -> Result<Vec<String>, Self::Error> {
+        let id = self.fs.resolve_path(dir)?;
+        Ok(self.fs.ls(id)?.into_iter().map(|e| e.name).collect())
+    }
     fn facts(&mut self, path: &str) -> Option<Facts> {
         let id = self.fs.resolve_path(path).ok()?;
         let ino = self.fs.read_inode(id).ok()?;

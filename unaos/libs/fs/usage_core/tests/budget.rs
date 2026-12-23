@@ -150,3 +150,54 @@ fn a_million_entries_within_the_budget() {
     assert!(peak < 1 << 30, "under 1 GiB: {peak}");
     assert!(secs < 60.0);
 }
+
+/// WALK-LARGEST (LEDGER SR1826): a folder of more entries than the model may hold nodes: what it names as largest, and
+/// what it keeps, is what is largest, wherever the walk met it.
+#[test]
+fn walk_largest_is_looked_for_in_the_whole_folder() {
+    let _g = ONE.lock().unwrap();
+    struct Flat(Gen);
+    impl Volume for Flat {
+        type Error = ();
+        fn list(&mut self, d: &str) -> Result<Vec<Entry>, ()> {
+            self.0.list(d)
+        }
+        fn stat(&mut self, _: &str) -> Option<Stat> {
+            None
+        }
+        fn read(&mut self, _: &str) -> Option<Vec<u8>> {
+            None
+        }
+    }
+    impl Held for Flat {
+        fn facts(&mut self, p: &str) -> Option<Facts> {
+            let mut f = self.0.facts(p)?;
+            if let (_, Some(i)) = Gen::parse(p) {
+                // The largest come last of all; f7 is the largest of what comes first.
+                f.own = Blocks::Count(match i { 7 => 50, 24_996 => 900, 24_998 => 800, 24_999 => 700, _ => 1 + i % 7 });
+            }
+            Some(f)
+        }
+        fn totals(&mut self) -> Option<Totals> {
+            None
+        }
+        fn costs(&self) -> Costs {
+            self.0.costs()
+        }
+    }
+    // Room for every node, for fewer than the folder has, and for hardly any.
+    let mut seen = Vec::new();
+    for max_nodes in [100_000, 20_000, 60] {
+        let b = Budget { max_nodes, ..Budget::default() };
+        let u = build(&mut Flat(Gen { dirs: 1, files: 25_000 }), "/", &b, Config { whole_volume: false, ..cfg() }).unwrap();
+        let d = &u.nodes[u.find("/d0").unwrap()];
+        let largest: Vec<(&str, u64)> = d.largest.iter().map(|l| (l.name.as_str(), l.blocks)).collect();
+        assert_eq!(largest, [("f24996", 900), ("f24998", 800), ("f24999", 700)], "room for {max_nodes} nodes");
+        assert_eq!(d.items, 25_001);
+        if max_nodes > 60 {
+            assert_eq!(d.children.iter().take(4).map(|&c| u.nodes[c].blocks).collect::<Vec<_>>(), [900, 800, 700, 50]);
+        }
+        seen.push(format!("{:?}", if max_nodes > 60 { u.nodes } else { Vec::new() }));
+    }
+    assert!(seen[0] == seen[1], "the model does not depend on the room, while a folder's share fits");
+}
