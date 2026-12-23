@@ -265,7 +265,7 @@ fn the_reader_says_what_a_hole_needs() {
     let at = |rest: &str| read(&format!("{PLATE}hole h1 on=plate face={TOP} at=[30 20] {rest}\n")).unwrap_err();
     assert_eq!(at("d=6 std=M6 fit=fine depth=thru").what, What::HoleKeys("a hole takes its diameter as d=<mm>, or as std=<M size> with fit=fine, medium or coarse: exactly one of the two"));
     assert_eq!(at("depth=thru").col, 1);
-    assert_eq!(at("std=M7 fit=fine depth=thru").to_string(), format!("line 12, column {}: UnknownStd: no size M7 in the table (ISO 273, M1.6 to M30); write the diameter as d=<mm>", 60));
+    assert_eq!(at("std=M7 fit=fine depth=thru").to_string(), format!("line 12, column {}: no size M7 in the table (ISO 273, M1.6 to M30); write the diameter as d=<mm>", 60));
     assert_eq!(at("std=M6 depth=thru").what, What::MissingKey("fit"));
     assert_eq!(at("std=M6 fit=tap-drill depth=thru").what, What::BadValue { key: "fit".into() });
     assert_eq!(at("d=6 depth=thru cbore=[10 3] csink=[12 90]").what, What::HoleKeys("a hole takes a counterbore or a countersink, not both"));

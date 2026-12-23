@@ -135,6 +135,7 @@ mod study; // VUGSTUDYSOLVE (SR1371)
 mod suggest;
 pub mod sweep; // SWEEP-PATH (SR1629)
 pub mod thread; // THREAD-CALLOUT (SR1671)
+mod words; // DEBUG-NAMES (SR1758)
 mod write;
 
 pub use diff::{Diff, Entry, Field, HEADER_ID, diff};
@@ -167,6 +168,7 @@ pub use study::{KIND_CHECK_SHARE, KindAnswer, KindCheck, KindSolved, check_kind,
 pub use expr::{BinOp, Expr, Func}; // VUGDOCPARAM (SR1334)
 pub use replay::{Overridden, ParamOut, replay_with}; // VUGDOCPARAM (SR1334)
 pub use replay::{edge_word, upgrade}; // VUGDOCNAMES (SR1339)
+pub use words::Target;
 pub use write::{escape, f64_text, write};
 
 /// The one tolerance policy (BP-vug-2): sketch_core's re-export (geom_core's `Tol` once VUGSHIMSWAP folds).
@@ -707,7 +709,7 @@ impl Doc {
     }
 }
 
-/// A read that did not happen: the line, the 1-based byte column, and what.
+/// A read that did not happen: the line, the column as an editor counts it (characters, from 1), and what.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Refusal {
     pub line: u32,
@@ -734,7 +736,7 @@ pub enum What {
     CrossSketch(String),
     /// A reference to an id of the wrong kind of statement (`sketch=` not a sketch, `on=` not a feature, an entity
     /// reference that names no entity).
-    WrongTarget(String),
+    WrongTarget(words::Target),
     /// A string or a list that does not close on its line.
     Unterminated,
     /// A backslash escape outside the one rule.
@@ -875,42 +877,9 @@ pub(crate) fn of_word<T: Copy>(table: &[(&'static str, T)], w: &str) -> Option<T
     table.iter().find(|(n, _)| *n == w).map(|(_, t)| *t)
 }
 
-/// VUGSTUDY (SR1370): a read refusal as one line a person reads: the line and column, then the study refusals as
-/// sentences naming the statement and the bodies as written; every other refusal by its name (`Debug`).
+/// A read refusal as one line a person reads: the line and column, then what is wrong and what to change (words.rs; DEBUG-NAMES, SR1758).
 impl core::fmt::Display for Refusal {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "line {}, column {}: ", self.line, self.col)?;
-        match &self.what {
-            What::SecondMaterial { body, first } => write!(
-                f,
-                "SecondMaterial: body {body} already has its material from {first}; a body has one material (edit {first} instead)"
-            ),
-            What::NoMaterial { study, body, near } => {
-                write!(f, "NoMaterial: study {study} is of body {body}, which has no material")?;
-                if near.is_empty() {
-                    write!(f, ", and no body it was made from has one")?;
-                } else {
-                    let had: Vec<String> = near.iter().map(|(b, l)| alloc::format!("{b} has {l}")).collect();
-                    write!(f, " ({}; a joined, cut or mirrored body takes none of theirs)", had.join(", "))?;
-                }
-                write!(f, "; write `material <id> of={body} lib=<library id>` before the study")
-            }
-            What::KindOfSeveral { study, kind } => write!(f, "KindOfSeveral: study {study} is of several bodies and kind={kind}; a frequency or buckling study takes one body"),
-            What::ContactBodies { contact, found } => write!(f, "ContactBodies: contact {contact} is between two bodies, and of= names {found}; write of=[<body> <body>]"),
-            What::ContactFit { contact } => write!(f, "ContactFit: contact {contact} has both interference= and clearance=; a fit is tight or loose, so keep one"),
-            What::SameBody(b) => write!(f, "SameBody: body {b} is named twice; name each body once"),
-            What::UnknownStd(name) => write!(f, "UnknownStd: no size {name} in the table (ISO 273, M1.6 to M30); write the diameter as d=<mm>"),
-            What::HoleKeys(s) => write!(f, "HoleKeys: {s}"),
-            What::ThreadKeys(s) => write!(f, "ThreadKeys: {s}"),
-            What::Modes { study, asked } => write!(f, "Modes: study {study} asks for {asked} modes; a study takes 1 to 20"),
-            What::ModesOnStatic { study } => write!(f, "ModesOnStatic: study {study} has modes= but no kind=; modes are for kind=modal or kind=buckling"),
-            What::LoadKind { load, found } => write!(
-                f,
-                "LoadKind: load {load} carries {} of the load keys{}; a load carries exactly one of force, pressure, bearing, remote, moment, gravity",
-                found.len(),
-                if found.is_empty() { String::new() } else { alloc::format!(" ({})", found.join(", ")) }
-            ),
-            w => write!(f, "{:?}", w),
-        }
+        write!(f, "line {}, column {}: {}", self.line, self.col, self.what.words())
     }
 }

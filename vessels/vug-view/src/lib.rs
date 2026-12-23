@@ -126,7 +126,7 @@ impl Viewer {
     pub fn open_against(scan: &str, design: &str, size: (u32, u32), preset: Preset) -> Result<Viewer, String> {
         let (title, mesh, tracked, margin) = read_scan(scan)?; // VUGSCANROADWORDMARGIN (SR637): and the fused volume's truncation; VUGFACEDEVIATIONSOLIDFAULT (SR565): the one scan reader, shared with open_scan
         let text = std::fs::read_to_string(design).map_err(|e| format!("{design}: {e}"))?;
-        let doc = doc_core::read_with(&text, &doc_host::DirLib::beside(std::path::Path::new(design))).map_err(|e| format!("{design}: {e:?}"))?; // VUGMAKEMACHINELIBFACE (SR548)
+        let doc = doc_core::read_with(&text, &doc_host::DirLib::beside(std::path::Path::new(design))).map_err(|e| format!("{design}: {e}"))?; // VUGMAKEMACHINELIBFACE (SR548)
         Viewer::open_road(mesh, &doc, &title, size, preset, margin, tracked).map_err(|e| format!("{design}: {e}")).map(|mut v| { v.hold_names(Some(title.as_str()), Some(design)); v }) // VUGFACEGDTREPORTKEY (SR575): the scan's name and the design path held for the report; VUGFACEGDTREMEASURE (SR560): a PLY carries no truncation; VUGSCANROADWORDMARGIN (SR637): a .prb's fused volume does
     }
 
@@ -257,7 +257,7 @@ impl Viewer {
     fn open_vug(path: &str, title: &str, size: (u32, u32), preset: Preset) -> Result<Viewer, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
         let lib = doc_host::DirLib::beside(std::path::Path::new(path)); // VUGMAKEMACHINELIBFACE (SR548): `lib=<name>` beside the part
-        let doc = doc_core::read_with(&text, &lib).map_err(|r| format!("{path}: line {}: {:?}", r.line, r.what))?;
+        let doc = doc_core::read_with(&text, &lib).map_err(|r| format!("{path}: {r}"))?;
         let (doc, photo_doc, photo_frame) = take_photo(doc, path); // VUGDOCPHOTOREF (SR652); VUGDOCPHOTOREFCROP (SR660): and its frame: the photo line kept on the Viewer, never in the journal
         let mut v = Viewer::open_doc(doc, title, size, preset).map_err(|e| format!("{path}: {e}"))?;
         v.view.design.journal.shelf = shelf(&lib); // VUGFACEJOURNALFAULTFIXMANY (SR584): the machines beside the part, for a NoMachine fix

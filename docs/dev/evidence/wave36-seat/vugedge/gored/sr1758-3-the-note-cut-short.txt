@@ -1,0 +1,10 @@
+file: unaos/libs/cad/vugface_core/src/journal/mod.rs
+mutation:
+- crate::study::paint::wrap(n, cols)
++ vec![clip(n)]
+run: cargo test --offline -p vugface_core --test bodies a_long_note
+rc 101; RED; reverted, bytes the same
+
+test a_long_note_is_shown_whole_and_a_short_one_as_before ... FAILED
+thread 'a_long_note_is_shown_whole_and_a_short_one_as_before' (16123) panicked at unaos/libs/cad/vugface_core/tests/bodies.rs:651:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.29s

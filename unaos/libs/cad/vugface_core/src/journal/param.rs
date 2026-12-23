@@ -377,9 +377,9 @@ impl Journal {
                     _ => None,
                 };
                 if let Some(k) = k {
-                    self.refused = Some((k, format!("{:?}", r.what)));
+                    self.refused = Some((k, r.what.words()));
                 }
-                Err(format!("line {}: {:?}", k.map_or(r.line, |k| self.doc.line(k)), r.what))
+                Err(format!("line {}: {}", k.map_or(r.line, |k| self.doc.line(k)), r.what.words()))
             }
             Err(e) => Err(format!("line {}: {}", self.doc.line(self.cursor), e.text())),
         }

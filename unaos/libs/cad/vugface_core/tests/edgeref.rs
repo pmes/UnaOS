@@ -457,11 +457,11 @@ fn consumed() -> String {
 #[test]
 fn an_operation_or_target_the_reader_refuses_changes_nothing() {
     let cases: [(String, &str, &str, &str); 5] = [
-        (consumed(), "extrude x ", "into=block", "Consumed"),
-        (through_hole(), "extrude hole ", "into=nobody", "UnknownRef"),
-        (through_hole(), "extrude hole ", "into=s1", "WrongTarget"),
-        (through_hole(), "extrude plate ", "cut", "MissingKey"),
-        (through_hole(), "extrude hole ", "new into=plate", "IntoOnNew"),
+        (consumed(), "extrude x ", "into=block", "the body block was used up by b on an earlier line; name b instead"),
+        (through_hole(), "extrude hole ", "into=nobody", "there is no nobody on an earlier line; check the name, or move its line above this one"),
+        (through_hole(), "extrude hole ", "into=s1", "s1 is a sketch, and a body goes here; name one"),
+        (through_hole(), "extrude plate ", "cut", "into= is missing; add it"),
+        (through_hole(), "extrude hole ", "new into=plate", "a new body goes into nothing; take into= away, or write as=join, as=cut or as=common"),
     ];
     for (text, row, typed, name) in cases {
         let mut f = open(&text);

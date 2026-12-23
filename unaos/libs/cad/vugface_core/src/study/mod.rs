@@ -44,7 +44,7 @@ mod rows;
 mod keys;
 mod run;
 mod result;
-mod paint;
+pub(crate) mod paint;
 mod bonded; // FEA-MULTIMATERIAL (SR1588)
 mod kinds;
 pub use rows::*;

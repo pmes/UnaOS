@@ -82,7 +82,7 @@ fn one_word(x: &V, key: &str, line: u32, st: &State) -> Result<(Option<brep_core
         Err((e, other)) => {
             let col = col_of(e.at);
             let what = match (e.what, other) {
-                ("unknown entity", Some(id)) => What::WrongTarget(id),
+                ("unknown entity", Some(id)) => st.wrong(&id, Kind::Entity.words()),
                 ("bad number", _) => What::BadNumber,
                 _ => What::BadValue { key: key.to_string() },
             };

@@ -592,7 +592,7 @@ impl Journal {
                     cand.stmts.remove((r.line - 2) as usize);
                     continue;
                 }
-                Err(r) => return Err(format!("line {}: {:?}", r.line, r.what)),
+                Err(r) => return Err(format!("line {}: {}", r.line, r.what.words())),
                 Ok(_) => {}
             }
             let rep = doc_core::replay(&cand, cand.tol);
@@ -629,8 +629,10 @@ impl Journal {
         let t = match typed(&buf) {
             Ok(t) => t,
             Err((col, what)) => {
-                self.refused = Some((i, format!("{what:?}")));
-                return Err(format!("line {}: {what:?} at col {col}", self.doc.line(i)));
+                // DEBUG-NAMES (SR1758): the place as the field counts it, in characters.
+                let at = buf.get(..(col as usize).saturating_sub(1)).map_or(col, |s| s.chars().count() as u32 + 1);
+                self.refused = Some((i, what.words()));
+                return Err(format!("line {}: {}, at character {at}", self.doc.line(i), what.words()));
             }
         };
         let line = self.edit_line(i, &t)?;
@@ -744,9 +746,23 @@ pub fn overlay<X: Face>(view: &View<X>, fr: &mut Raster) {
         }
         (text, col, i == j.cursor)
     });
-    fix_overlay(j, fr, x0, h, &clip); // VUGFACEJOURNALFAULTFIX (SR578): the offered fix above the note
-    if let Some(n) = &j.note_row() { // VUGFACEJOURNALHOLDNOFIXWORD (SR630): the note row's one sayer (`held=<ids> no fix` when no held root has a fix)
-        let col = if n.starts_with("line ") { rgba(REFUSED) } else { rgba(INK) };
-        raster::text(fr, &clip(&n.to_uppercase()), x0 + 4.0, h - ROW_PX, col);
+    // DEBUG-NAMES (SR1758): a refusal is a sentence that says what to change, so it is shown whole, its lines from the foot up.
+    let note = j.note_row().map(|n| n.to_uppercase());
+    let lines = match &note {
+        Some(n) if n.starts_with("LINE ") => crate::study::paint::wrap(n, cols),
+        Some(n) => vec![clip(n)],
+        None => Vec::new(),
+    };
+    let more = lines.len().saturating_sub(1) as f32 * ROW_PX;
+    if more > 0.0 {
+        let (w, top) = (fr.width as f32, h - more - ROW_PX - 2.0);
+        raster::tint(fr, &[vec![(x0 + 1.0, top), (w, top), (w, h), (x0 + 1.0, h)]], rgba(raster::BACKGROUND), 1.0);
+    }
+    fix_overlay(j, fr, x0, h - more, &clip); // VUGFACEJOURNALFAULTFIX (SR578): the offered fix above the note
+    if let Some(n) = &note { // VUGFACEJOURNALHOLDNOFIXWORD (SR630): the note row's one sayer (`held=<ids> no fix` when no held root has a fix)
+        let col = if n.starts_with("LINE ") { rgba(REFUSED) } else { rgba(INK) };
+        for (k, line) in lines.iter().enumerate() {
+            raster::text(fr, line, x0 + 4.0, h - more - ROW_PX + k as f32 * ROW_PX, col);
+        }
     }
 }

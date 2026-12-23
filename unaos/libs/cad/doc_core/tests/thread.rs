@@ -161,12 +161,12 @@ extrude bolt sketch=s1 outer=a1 dir=[0 0 1] length=6
     assert!(replay(&d, d.tol).failures[0].to_string().ends_with("Thread: M8 x 1.25 is on that stretch of the face already (th1); change that one, or delete it"));
     // What the reader refuses, at its column.
     let bad = |rest: &str| read(&with(BOLT, &on(SHANK, rest))).unwrap_err().to_string();
-    assert!(bad("std=M7").ends_with("ThreadKeys: no such size in the table (ISO 262 coarse, M1.6 to M30); a fine thread is its size with pitch=<mm>"), "{}", bad("std=M7"));
+    assert!(bad("std=M7").ends_with(": no such size in the table (ISO 262 coarse, M1.6 to M30); a fine thread is its size with pitch=<mm>"), "{}", bad("std=M7"));
     for one in ["length=20", "at=[0 0 40]"] {
-        assert!(bad(&format!("std=M8 {one}")).ends_with("ThreadKeys: a thread shorter than its face takes both length=<mm> and at=[x y z], a point at the end it starts from; leave both out for the whole face"));
+        assert!(bad(&format!("std=M8 {one}")).ends_with(": a thread shorter than its face takes both length=<mm> and at=[x y z], a point at the end it starts from; leave both out for the whole face"));
     }
     for c in ["6", "g6", "6gH", "6g6H", "\"6g\""] {
-        assert!(bad(&format!("std=M8 class={c}")).ends_with("ThreadKeys: class= is a tolerance class, such as 6g for a shaft or 6H for a hole"), "{c}");
+        assert!(bad(&format!("std=M8 class={c}")).ends_with(": class= is a tolerance class, such as 6g for a shaft or 6H for a hole"), "{c}");
     }
 }
 

@@ -445,7 +445,7 @@ fn a_part_beside_its_library_opens_and_replays() {
     let lost = dir.join("lost.vug");
     std::fs::write(&lost, format!("{body}\nmachine mill lib=nosuch loaded=1\n")).expect("part");
     let e = Viewer::open(lost.to_str().expect("utf-8 path"), (W, H), Preset::Una).err().expect("refused");
-    assert!(e.contains("UnknownLib(\"nosuch\")"), "{e}");
+    assert!(e.contains("there is no machine library called nosuch; check the name, or put its file beside the document") && !e.contains("UnknownLib"), "{e}");
 }
 
 // VUGFACEJOURNALSOLIDFAULT (LEDGER SR572): a document whose only failure no solid reads (an Op naming no machine) opens
