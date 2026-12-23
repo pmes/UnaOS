@@ -92,9 +92,15 @@ pub fn decode_heif(bytes: &[u8]) -> Result<Image, Error> {
     }
     // HEIF-NCLX-WIDE (LEDGER SR1788): colours stated by code points, where no profile states them (a profile is the
     // caller's to run); the photo's own, else its first tile's.
-    let says = primary.nclx.or_else(|| h.item(*primary.dimg.first()?)?.nclx).filter(|_| h.icc.is_none());
-    if let Some(t) = says.and_then(|n| icc_core::code_points_to_srgb(n.colour_primaries, n.transfer_characteristics)) {
-        t.apply_rgba(&mut rgba);
+    let tile = primary.dimg.first().and_then(|&t| h.item(t));
+    let says = primary.nclx.or_else(|| tile?.nclx).filter(|_| h.icc.is_none());
+    if let Some((primaries, transfer)) = says.map(|n| (n.colour_primaries, n.transfer_characteristics)) {
+        // HEIF-HDR-TONE (LEDGER SR1830): PQ and HLG into the screen's range, by the brightest light the photo states.
+        if !icc_core::hdr_to_srgb(primaries, transfer, primary.max_cll.or_else(|| tile?.max_cll), &mut rgba) {
+            if let Some(t) = icc_core::code_points_to_srgb(primaries, transfer) {
+                t.apply_rgba(&mut rgba);
+            }
+        }
     }
     let mut img = Image { width: w, height: ht, rgba, frames: None, loop_count: None, orientation: v.orientation(), icc: h.icc, text: Vec::new() };
     img.apply_orientation(); // back to 1

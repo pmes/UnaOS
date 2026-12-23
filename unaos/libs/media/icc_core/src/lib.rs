@@ -27,6 +27,8 @@
 
 extern crate alloc;
 
+use alloc::vec::Vec;
+
 pub mod display;
 pub mod profile;
 pub mod transform;
@@ -57,14 +59,11 @@ pub fn apply_icc_to_srgb(icc: &[u8], rgba: &mut [u8]) -> Result<Applied, Refusal
     }
 }
 
-/// HEIF-NCLX-WIDE (LEDGER SR1788): the transform to sRGB of a picture that states its colours by H.273 code points and
-/// carries no profile (an HEIF's `colr` nclx). None: they are sRGB's, or nothing this converts, and the pixels stay as
-/// they are. BT.709's transfer and its kin (1, 6, 14, 15) and an unstated one read as sRGB's curve, as Chromium reads
-/// them. Not converted: PQ (16) and HLG (18), which need tone mapping; 7, 9 to 12 and 17; primaries 2, 3 and 10.
-pub fn code_points_to_srgb(primaries: u16, transfer: u16) -> Option<Transform> {
+/// H.273's colour primaries as (x, y) of red, green, blue and white; None: not read.
+fn chroma_of(primaries: u16) -> Option<[[f32; 2]; 4]> {
     const D65_XY: [f32; 2] = [0.3127, 0.3290];
     const C_XY: [f32; 2] = [0.310, 0.316];
-    let chroma: [[f32; 2]; 4] = match primaries {
+    Some(match primaries {
         1 => display::SRGB_XY,
         4 => [[0.67, 0.33], [0.21, 0.71], [0.14, 0.08], C_XY],
         5 => [[0.64, 0.33], [0.29, 0.60], [0.15, 0.06], D65_XY],
@@ -75,7 +74,15 @@ pub fn code_points_to_srgb(primaries: u16, transfer: u16) -> Option<Transform> {
         12 => [[0.680, 0.320], [0.265, 0.690], [0.150, 0.060], D65_XY],
         22 => [[0.630, 0.340], [0.295, 0.605], [0.155, 0.077], D65_XY],
         _ => return None,
-    };
+    })
+}
+
+/// HEIF-NCLX-WIDE (LEDGER SR1788): the transform to sRGB of a picture that states its colours by H.273 code points and
+/// carries no profile (an HEIF's `colr` nclx). None: they are sRGB's, or nothing this converts, and the pixels stay as
+/// they are. BT.709's transfer and its kin (1, 6, 14, 15) and an unstated one read as sRGB's curve, as Chromium reads
+/// them. Not converted: PQ (16) and HLG (18), which are [`hdr_to_srgb`]'s; 7, 9 to 12 and 17; primaries 2, 3 and 10.
+pub fn code_points_to_srgb(primaries: u16, transfer: u16) -> Option<Transform> {
+    let chroma = chroma_of(primaries)?;
     let curve = match transfer {
         1 | 2 | 6 | 13 | 14 | 15 => SRGB_TRC,
         4 => Curve::Gamma(2.2),
@@ -88,6 +95,94 @@ pub fn code_points_to_srgb(primaries: u16, transfer: u16) -> Option<Transform> {
     }
     let m = display::colorants(&chroma).ok()?;
     Transform::to_srgb(&Profile { model: Model::MatrixTrc { m, trc: [curve.clone(), curve.clone(), curve] }, ..SRGB }).ok()
+}
+
+/// HEIF-HDR-TONE (LEDGER SR1830): straight RGBA8 in PQ (`transfer` 16) or HLG (18) to sRGB in place, its light brought into
+/// a screen's range as Chromium 158 brings it (measured: tests/hdr_chromium.txt; the curve is the reference white tone
+/// map). False, and nothing touched, for any other transfer or primaries this does not read; unstated ones (2) are BT.709's.
+///
+/// Light is counted in 203 nits, the white of a page. HLG takes its 1.2 system gamma at 1000 nits. The largest channel in
+/// BT.2020 picks one gain for all three: up to 1 a straight line to `y`; from there to the photo's peak a curve to full,
+/// eight points of a parabola joined in the logarithm of the gain; over it, full. The peak is `max_cll` nits (a `clli`'s
+/// MaxCLL), 1000 where there is none; `y` is a half at 1000 and more, and nearer 1 the less there is to bring in. A peak
+/// of 203 or less is only cut.
+pub fn hdr_to_srgb(primaries: u16, transfer: u16, max_cll: Option<u16>, rgba: &mut [u8]) -> bool {
+    use libm::{expf, log2f, powf, sqrtf};
+    const NITS: f32 = 203.0;
+    /// The steps of the tables, each over the square root of what it is of: fine where the eye is.
+    const STEPS: usize = 4096;
+    let Some(chroma) = chroma_of(if primaries == 2 { 1 } else { primaries }) else { return false };
+    let (Ok(own), Ok(wide), Ok(out)) = (display::colorants(&chroma), display::colorants(&chroma_of(9).unwrap_or(chroma)), display::colorants(&display::SRGB_XY)) else {
+        return false;
+    };
+    // A code value's light: PQ's own in 203 nits, HLG's of the scene.
+    let light: [f32; 256] = core::array::from_fn(|i| {
+        let v = i as f32 / 255.0;
+        if transfer == 16 {
+            let p = powf(v, 32.0 / 2523.0);
+            powf((p - 0.8359375).max(0.0) / (18.8515625 - 18.6875 * p), 16384.0 / 2610.0) * 10000.0 / NITS
+        } else if v <= 0.5 {
+            v * v / 3.0
+        } else {
+            (expf((v - 0.559_910_7) / 0.178_832_77) + 0.284_668_92) / 12.0
+        }
+    });
+    let most = match transfer {
+        16 => light[255],
+        18 => 1000.0 / NITS,
+        _ => return false,
+    };
+    // The system gamma's part of the gain, by the scene's luminance (the picture's own weights, at its own white).
+    let [x, y] = chroma[3];
+    let own_white = transform::mul(&bradford(transform::D50, [x / y, 1.0, (1.0 - x - y) / y]), &own);
+    let system: Vec<f32> = (0..=STEPS).map(|i| powf(i as f32 / STEPS as f32, 0.4) * most).collect();
+    // The gain by the largest channel.
+    let peak = f32::from(max_cll.filter(|&c| c > 0).unwrap_or(1000)) / NITS;
+    let knee = 1.0 - 0.5 * (log2f(peak) / log2f(1000.0 / NITS)).min(1.0);
+    let (mx, my) = (0.35 + 0.65 / knee, 0.35 * knee + 0.65);
+    let points: [[f32; 3]; 8] = core::array::from_fn(|i| {
+        let t = i as f32 / 7.0;
+        let u = 1.0 - t;
+        let (x, y) = (u * u + 2.0 * u * t * mx + t * t * peak, u * u * knee + 2.0 * u * t * my + t * t);
+        let slope = (u * (my - knee) + t * (1.0 - my)) / (u * (mx - 1.0) + t * (peak - mx));
+        [x, log2f(y / x), (x * slope - y) * core::f32::consts::LOG2_E / (x * y)]
+    });
+    let gain: Vec<f32> = (0..=STEPS)
+        .map(|i| {
+            let x = i as f32 / STEPS as f32 * (i as f32 / STEPS as f32) * most;
+            if peak <= 1.0 {
+                1.0
+            } else if x <= 1.0 {
+                knee
+            } else if x >= peak {
+                1.0 / x
+            } else {
+                let k = points.iter().rposition(|p| p[0] <= x).unwrap_or(0).min(6);
+                let ([xa, ga, ma], [xb, gb, mb]) = (points[k], points[k + 1]);
+                let (h, u) = (xb - xa, (x - xa) / (xb - xa));
+                let (u2, u3) = (u * u, u * u * u);
+                libm::exp2f((2.0 * u3 - 3.0 * u2 + 1.0) * ga + (u3 - 2.0 * u2 + u) * h * ma + (3.0 * u2 - 2.0 * u3) * gb + (u3 - u2) * h * mb)
+            }
+        })
+        .collect();
+    let code: Vec<u8> = (0..=STEPS).map(|i| (oetf(i as f32 / STEPS as f32 * (i as f32 / STEPS as f32)) * 255.0 + 0.5) as u8).collect();
+    let at = |t: &[f32], v: f32| {
+        let v = sqrtf(v.clamp(0.0, 1.0)) * STEPS as f32;
+        let i = (v as usize).min(STEPS - 1);
+        t[i] + (t[i + 1] - t[i]) * (v - i as f32)
+    };
+    let (to_wide, to_out) = (transform::mul(&transform::inverse(&wide), &own), transform::mul(&transform::inverse(&out), &own));
+    for px in rgba.chunks_exact_mut(4) {
+        let own = [light[px[0] as usize], light[px[1] as usize], light[px[2] as usize]];
+        let w = transform::apply(&to_wide, own);
+        let largest = w[0].max(w[1]).max(w[2]);
+        let system = if transfer == 18 { at(&system, own_white[1][0] * own[0] + own_white[1][1] * own[1] + own_white[1][2] * own[2]) } else { 1.0 };
+        let gain = system * at(&gain, largest * system / most);
+        for (c, v) in px.iter_mut().zip(transform::apply(&to_out, own)) {
+            *c = code[(sqrtf((v * gain).clamp(0.0, 1.0)) * STEPS as f32 + 0.5) as usize];
+        }
+    }
+    true
 }
 
 // ── KERNEL-ICC-CACHE (LEDGER SR376): one built transform per profile, kept across opens ──

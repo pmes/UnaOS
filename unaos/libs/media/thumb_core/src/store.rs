@@ -16,8 +16,8 @@
 use crate::{Caps, Thumb};
 
 /// The version of the rule that makes the pictures: raised when the same file and box would show another picture, so
-/// every older one is a miss.
-pub const RULE: u32 = 1;
+/// every older one is a miss. 2: a PQ or HLG photo is brought into the screen's range (HEIF-HDR-TONE, LEDGER SR1830).
+pub const RULE: u32 = 2;
 
 /// A file's contents, as its volume names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

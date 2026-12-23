@@ -94,6 +94,8 @@ fn thumbstore_another_class_or_an_older_rule_is_a_miss() {
     let (now, large) = (card(), Caps { box_w: 320, box_h: 240, ..Caps::HOST }.class());
     assert_eq!((now.box_w, now.box_h, now.rule), (160, 120, RULE));
     let old = Class { rule: RULE - 1, ..now };
+    // HEIF-HDR-TONE (LEDGER SR1830) shows some photos otherwise: what was made under rule 1 is made again.
+    assert_eq!((RULE, old.rule), (2, 1));
     c.put(&file(1, 1), old, still(10));
     assert!(c.get(&file(1, 1), now).is_none(), "made by an older rule");
     c.put(&file(1, 1), now, still(20));
