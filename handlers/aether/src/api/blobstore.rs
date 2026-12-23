@@ -26,6 +26,13 @@ fn store() -> &'static Mutex<HashMap<String, Entry>> {
     STORE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// AETHER-ID-OWNER (SR1770): the origin the running realm makes and reads blob URLs under: never what script says it is, and an
+/// opaque one is nobody else's.
+pub fn origin_here() -> String {
+    let o = crate::js::net::page_origin();
+    if o == "null" { format!("null:worker{}", crate::js::broadcast::doc()) } else { o }
+}
+
 /// File API §8.3.1 "generate a new blob URL": `blob:` + the serialized origin + `/` + a UUID (RFC 4122 §4.4,
 /// version 4), and the entry added under it.
 pub fn register(origin: &str, bytes: Vec<u8>, mime: &str) -> String {
@@ -35,7 +42,7 @@ pub fn register(origin: &str, bytes: Vec<u8>, mime: &str) -> String {
     let h: String = r.iter().map(|b| format!("{b:02x}")).collect();
     let uuid = format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32]);
     let o = if origin.is_empty() { "null" } else { origin };
-    let url = format!("blob:{o}/{uuid}");
+    let url = format!("blob:{}/{uuid}", if o.starts_with("null") { "null" } else { o });
     if let Ok(mut s) = store().lock() {
         s.insert(url.clone(), Entry { bytes: Arc::new(bytes), mime: mime.to_string(), origin: o.to_string() });
     }

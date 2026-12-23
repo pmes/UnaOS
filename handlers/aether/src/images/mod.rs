@@ -978,5 +978,5 @@ pub fn svg_tree(markup: &str) -> Option<resvg::usvg::Tree> {
 /// origin (`api::blobstore`, the store fetch and script loading resolve through): the Blob's bytes for [`request_lazy`]'s
 /// thread to decode as it decodes network bytes (sniffed), or the error a revoked / unknown url settles with.
 fn blob_bytes(url: &str) -> Result<Vec<u8>, String> {
-    crate::api::blobstore::resolve(url, Some(&crate::js::net::page_origin())).map(|e| e.bytes.to_vec()).ok_or_else(|| "revoked or unknown blob URL".to_string())
+    crate::api::blobstore::resolve(url, Some(&crate::api::blobstore::origin_here())).map(|e| e.bytes.to_vec()).ok_or_else(|| "revoked or unknown blob URL".to_string())
 }

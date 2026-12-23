@@ -1236,7 +1236,7 @@ pub const PRELUDE: &str = r#"
             var integrity = init.integrity !== undefined ? String(init.integrity) : (src ? src.integrity : '');
             // AETHERWPT3 (SR138): URL parsing attaches a blob: URL's entry (File API §8.3.4), so a Request keeps
             // its Blob even after the URL is revoked.
-            var blobEntry = src ? src.blobEntry : (/^blob:/i.test(url) && typeof __blob_url_resolve === 'function' ? __blob_url_resolve(url, hereOrigin()) : undefined);
+            var blobEntry = src ? src.blobEntry : (/^blob:/i.test(url) && typeof __blob_url_resolve === 'function' ? __blob_url_resolve(url) : undefined);
             if (mode === 'no-cors' && ['GET', 'HEAD', 'POST'].indexOf(m) < 0) { throw new TypeError("Failed to construct 'Request': '" + m + "' is unsupported in no-cors mode."); }
             ST.set(this, {
                 url: url, method: m, headers: headers, body: body, bytes: bytes, signal: own, redirect: redirect,
@@ -1448,7 +1448,7 @@ pub const PRELUDE: &str = r#"
                 return;
             }
             if (/^blob:/i.test(url)) {
-                var entry = rs.blobEntry !== undefined ? rs.blobEntry : (typeof __blob_url_resolve === 'function' ? __blob_url_resolve(url, hereOrigin()) : null);
+                var entry = rs.blobEntry !== undefined ? rs.blobEntry : (typeof __blob_url_resolve === 'function' ? __blob_url_resolve(url) : null);
                 var br = blobResponse(url, rs.method, entry, rs.headers.get('range'));
                 if (!br) { reject(new TypeError('Failed to fetch')); return; }
                 creatingResponse = { type: 'basic', url: url.replace(/#.*$/, ''), redirected: false, status: br[0], statusText: br[1], headers: headersFrom(br[2], 'immutable'), body: streamOf(br[3]) };

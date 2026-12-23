@@ -152,12 +152,17 @@ fn worker_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
             let id = id_arg(vm, ctx, 1)?;
             let data = str_arg(vm, ctx, 2)?;
             let ports = str_arg(vm, ctx, 3)?;
-            crate::workers::dedicated::post(id, data, ports);
+            if crate::workers::dedicated::made_here(id) { // SR1770: a realm speaks to its own workers
+                let ports = super::ports::carry(&ports, Some(super::ports::Owner::Worker(id)));
+                crate::workers::dedicated::post(id, data, ports);
+            }
             Ok(Value::Undefined)
         }
         "terminate" => {
             let id = id_arg(vm, ctx, 1)?;
-            crate::workers::dedicated::terminate(id);
+            if crate::workers::dedicated::made_here(id) {
+                crate::workers::dedicated::terminate(id);
+            }
             Ok(Value::Undefined)
         }
         _ => vm.throw_type("__worker: unknown operation"),
@@ -183,6 +188,9 @@ fn shared_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let navigator = str_arg(vm, ctx, 4)?;
     let inside = id_arg(vm, ctx, 5)?;
     let outside = id_arg(vm, ctx, 6)?;
+    if super::ports::carry(&inside.to_string(), None).is_empty() || !super::ports::is_mine(outside) {
+        return vm.throw_type("Illegal invocation"); // SR1770: not a channel this realm made
+    }
     if crate::workers::dedicated::creator().is_some() {
         crate::js::ports::close(inside);
         return vm.throw_type("SharedWorker is not exposed in a worker.");

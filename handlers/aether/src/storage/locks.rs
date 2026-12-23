@@ -113,6 +113,11 @@ pub fn request(key: &str, name: &str, exclusive: bool, if_available: bool, steal
     json!({ "id": id, "state": state })
 }
 
+/// AETHER-ID-OWNER (SR1770): whether request `id` is document (or worker) `doc`'s.
+pub fn belongs(id: u64, doc: u64) -> bool {
+    mgr().reqs.iter().any(|r| r.id == id && r.doc == doc)
+}
+
 /// The lock's callback settled (or its holder went away): release it and grant what waits.
 pub fn release(id: u64) {
     let granted = {

@@ -407,6 +407,15 @@ fn db_of_txn<'a>(r: &'a mut Registry, txn: u64) -> R<(&'a mut Db, usize)> {
     Ok((db, i))
 }
 
+/// AETHER-ID-OWNER (SR1770): whether connection `conn` and transaction `txn`, as far as they exist, are document (or worker)
+/// `doc`'s: their ids are counted up and script can name any.
+fn belongs(conn: u64, txn: u64, doc: u64) -> bool {
+    let r = reg();
+    let owner = |conn: u64| r.conns.get(&conn).and_then(|k| r.dbs.get(k)).or_else(|| r.txns.get(&txn).and_then(|k| r.dbs.get(k))).and_then(|db| db.conns.iter().find(|c| c.id == conn)).map(|c| c.doc);
+    let of_txn = r.txns.get(&txn).and_then(|k| r.dbs.get(k)).and_then(|db| db.txns.iter().find(|t| t.id == txn)).and_then(|t| owner(t.conn));
+    [owner(conn), of_txn].into_iter().flatten().all(|d| d == doc)
+}
+
 // ------------------------------------------------------------------------------------------------ factory
 
 /// §4.3 `databases()`: the names and versions of the storage key's databases.
@@ -1168,6 +1177,7 @@ fn keys_list(v: &J) -> R<Vec<Key>> {
 /// `__idb(op, json)`: dispatches one binding call; answers JSON (`{"e","m"}` on a DOMException).
 pub fn dispatch(key: &str, doc: u64, op: &str, a: &J) -> J {
     let res: R<J> = (|| -> R<J> { match op {
+        _ if !belongs(u(a, "conn"), u(a, "txn"), doc) => err("InvalidStateError", "The database connection is not this document's."),
         "databases" => Ok(databases(key)),
         "open" => open(key, s(a, "name"), a.get("version").and_then(J::as_u64), doc, a.get("notify").and_then(J::as_bool).unwrap_or(true)),
         "deleteDatabase" => delete_database(key, s(a, "name"), a.get("notify").and_then(J::as_bool).unwrap_or(true)),

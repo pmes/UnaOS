@@ -69,6 +69,10 @@ struct Ent {
     owner: Owner,
     /// (serialized data, comma-separated port ids) received while in transit.
     pending: Vec<(String, String)>,
+    /// AETHER-ID-OWNER (SR1770), in transit only: the realm that shipped it, until a message of that realm carries it.
+    by: Option<Owner>,
+    /// AETHER-ID-OWNER (SR1770), in transit only: the realm the message that carries it is for. No other may adopt it.
+    to: Option<Owner>,
 }
 
 fn reg() -> MutexGuard<'static, HashMap<u64, Ent>> {
@@ -86,6 +90,46 @@ thread_local! {
 /// Marks the current thread as dedicated worker `id`'s (its realm owns the ports it mints and adopts).
 pub fn set_worker_owner(id: Option<u64>) {
     WORKER.with(|w| w.set(id));
+}
+
+/// AETHER-ID-OWNER (SR1770): port ids are counted up and script can call `__port`, so an id proves nothing: every operation
+/// asks whose port it is. A message being sent from this realm to `to` (None: not known yet, its port is itself in transit)
+/// carries `csv`: the ids this realm did ship, now bound for `to`; any other id is left out.
+fn carry_in(r: &mut HashMap<u64, Ent>, csv: &str, to: Option<Owner>) -> String {
+    let me = here();
+    pass(r, csv, |e| e.by == Some(me), |e| (e.by, e.to) = (None, to))
+}
+
+/// The ids of `csv` in transit that `may` pass, each changed by `f`.
+fn pass(r: &mut HashMap<u64, Ent>, csv: &str, may: impl Fn(&Ent) -> bool, f: impl Fn(&mut Ent)) -> String {
+    let mut ids: Vec<&str> = Vec::new();
+    for x in csv.split(',') {
+        let Some(e) = x.parse().ok().and_then(|id: u64| r.get_mut(&id)) else { continue };
+        if e.owner == Owner::Transit && may(e) {
+            f(e);
+            ids.push(x);
+        }
+    }
+    ids.join(",")
+}
+
+/// [`carry_in`] for a message that does not go by a port (a worker's, a window's).
+pub fn carry(csv: &str, to: Option<Owner>) -> String {
+    if csv.is_empty() { String::new() } else { carry_in(&mut reg(), csv, to) }
+}
+
+/// The ids of a message carried `from` one address, now for another (it got its receiver, or goes on in a port's backlog).
+fn bind_in(r: &mut HashMap<u64, Ent>, csv: &str, from: Option<Owner>, to: Option<Owner>) -> String {
+    pass(r, csv, |e| e.by.is_none() && e.to == from, |e| e.to = to)
+}
+
+/// A carried port that is for worker or document `to` (a shared worker's client port: which worker is known last).
+pub fn bind(id: u64, to: Owner) {
+    pass(&mut reg(), &id.to_string(), |e| e.by.is_none(), |e| e.to = Some(to));
+}
+
+pub(super) fn is_mine(id: u64) -> bool {
+    reg().get(&id).is_some_and(|e| e.owner == here())
 }
 
 /// The owner a port minted or adopted on this thread gets.
@@ -207,8 +251,8 @@ fn port_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
             let owner = here();
             {
                 let mut r = reg();
-                r.insert(a, Ent { peer: Some(b), owner, pending: Vec::new() });
-                r.insert(b, Ent { peer: Some(a), owner, pending: Vec::new() });
+                r.insert(a, Ent { peer: Some(b), owner, pending: Vec::new(), by: None, to: None });
+                r.insert(b, Ent { peer: Some(a), owner, pending: Vec::new(), by: None, to: None });
             }
             let arr = vm.new_array(vec![num(a as f64), num(b as f64)]);
             Ok(Value::Object(arr))
@@ -218,7 +262,9 @@ fn port_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
             let data = str_arg(vm, ctx, 2)?;
             let ports = str_arg(vm, ctx, 3)?;
             let mut r = reg();
-            let Some(peer) = r.get(&id).and_then(|e| e.peer) else { return Ok(Value::Undefined) };
+            let Some(peer) = r.get(&id).filter(|e| e.owner == here()).and_then(|e| e.peer) else { return Ok(Value::Undefined) };
+            let Some(to) = r.get(&peer).map(|e| e.owner) else { return Ok(Value::Undefined) };
+            let ports = carry_in(&mut r, &ports, (to != Owner::Transit).then_some(to));
             let Some(pe) = r.get_mut(&peer) else { return Ok(Value::Undefined) };
             // Delivered under the lock: an adopt that re-owns the peer cannot interleave and reorder.
             if pe.owner == Owner::Transit {
@@ -232,8 +278,10 @@ fn port_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
             let id = id_arg(vm, ctx, 1)?;
             let backlog = str_arg(vm, ctx, 2)?;
             let backlog: Vec<(String, String)> = serde_json::from_str::<Vec<(String, String)>>(&backlog).unwrap_or_default();
-            if let Some(e) = reg().get_mut(&id) {
-                e.owner = Owner::Transit;
+            let mut r = reg();
+            let backlog: Vec<(String, String)> = backlog.into_iter().map(|(d, p)| { let p = bind_in(&mut r, &p, Some(here()), None); (d, p) }).collect();
+            if let Some(e) = r.get_mut(&id).filter(|e| e.owner == here()) {
+                (e.owner, e.by, e.to) = (Owner::Transit, Some(here()), None);
                 let later = std::mem::take(&mut e.pending);
                 e.pending = backlog;
                 e.pending.extend(later);
@@ -247,10 +295,11 @@ fn port_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
             let owner = here();
             let mut r = reg();
             let mut peer = 0u64;
-            if let Some(e) = r.get_mut(&id) {
-                e.owner = owner;
+            if let Some(e) = r.get_mut(&id).filter(|e| e.owner == Owner::Transit && (e.to == Some(owner) || e.by == Some(owner))) {
+                (e.owner, e.by, e.to) = (owner, None, None);
                 peer = e.peer.unwrap_or(0);
                 for (data, ports) in std::mem::take(&mut e.pending) {
+                    let ports = bind_in(&mut r, &ports, None, Some(owner));
                     deliver(owner, id, &data, &ports);
                 }
             }
@@ -260,14 +309,18 @@ fn port_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         // callback): it closes as `close()` would.
         "collected" => {
             let id = id_arg(vm, ctx, 1)?;
-            close(id);
+            if is_mine(id) {
+                close(id);
+            }
             Ok(Value::Undefined)
         }
         // AETHERWORKERS3 (SR129): how many registered ports this realm owns.
         "live" => Ok(num(owned_by(here()) as f64)),
         "close" => {
             let id = id_arg(vm, ctx, 1)?;
-            close(id);
+            if is_mine(id) {
+                close(id);
+            }
             Ok(Value::Undefined)
         }
         _ => vm.throw_type("__port: unknown operation"),

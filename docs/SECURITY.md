@@ -910,6 +910,10 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   its `view` is its own document's window; `getSelection()` in a frame of another origin is null, not the page's;
   `document.currentScript` and `execCommand` keep to their own document. The readers found clean are in
   `docs/dev/evidence/wave36-seat/aetherfix/leaks.txt`.
+- [x] **A number is no key (AETHER-ID-OWNER, LEDGER SR1770).** The natives behind message ports, workers, channels, locks,
+  IndexedDB and blob URLs are in script's reach and name process-wide things by counted ids; each asks whose the thing is, and a
+  blob URL's origin is the engine's to say, never an argument. A structured message is text from anywhere: its reader makes data
+  from a fixed list of kinds and nothing that runs. The census: `docs/dev/evidence/wave36-seat/aetherrealm/ids.txt`.
 - [ ] Owed — the sites this arc could not touch (each a named call, the function exists): the navigation code
   (`net/mod.rs` `fetch_document_final` / `post_document_typed`) must call `security::set_document_headers` with
   the final response headers and send `security::navigation_headers`; COOP's `origin::coop_requires_switch`

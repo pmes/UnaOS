@@ -204,7 +204,7 @@ fn bc_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
             let origin = crate::js::net::page_origin();
             let targets: Vec<(u64, u64)> = {
                 let ch = channels();
-                let Some(me) = ch.iter().find(|c| c.id == id) else { return Ok(Value::Undefined) };
+                let Some(me) = ch.iter().find(|c| c.id == id && c.doc == doc()) else { return Ok(Value::Undefined) };
                 ch.iter().filter(|c| c.id != id && c.key == me.key && c.name == me.name).map(|c| (c.doc, c.id)).collect()
             };
             for (d, cid) in targets {
@@ -215,7 +215,7 @@ fn bc_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         }
         "close" => {
             let id = vm.to_number(&arg(vm, ctx, 1))? as u64;
-            channels().retain(|c| c.id != id);
+            channels().retain(|c| c.id != id || c.doc != doc()); // SR1770: its own channel only
             Ok(Value::Undefined)
         }
         _ => vm.throw_type("__bc: unknown operation"),
@@ -376,6 +376,9 @@ pub const SERIALIZE: &str = r#"
         };
         return JSON.stringify(walk(value));
     };
+    // AETHER-ID-OWNER (SR1770): `text` may come from another origin and may not be `ser`'s: a name in it picks from these alone.
+    var VIEWS = ['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float16Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array', 'DataView'];
+    var ERRS = ['Error', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError'];
     var de = function (text, ports) {
         var mem = [];
         var unnum = function (n) {
@@ -402,6 +405,7 @@ pub const SERIALIZE: &str = r#"
                 case 'AB': o = unhex(n.b).buffer; break;
                 case 'V': {
                     var buf = walk(n.buf);
+                    if (VIEWS.indexOf(n.k) < 0 || !(buf instanceof ArrayBuffer)) { throw err('A serialized value'); }
                     var C = globalThis[n.k];
                     o = typeof C === 'function' ? new C(buf, n.o, n.l) : new Uint8Array(buf, n.o, n.l);
                     break;
@@ -409,7 +413,7 @@ pub const SERIALIZE: &str = r#"
                 case 'M': o = new Map(); mem[n.i] = o; n.e.forEach(function (kv) { o.set(walk(kv[0]), walk(kv[1])); }); return o;
                 case 'Se': o = new Set(); mem[n.i] = o; n.e.forEach(function (x) { o.add(walk(x)); }); return o;
                 case 'E': {
-                    var EC = globalThis[n.n] || Error;
+                    var EC = ERRS.indexOf(n.n) < 0 ? Error : globalThis[n.n];
                     o = n.m === undefined ? new EC() : new EC(n.m);
                     break;
                 }
