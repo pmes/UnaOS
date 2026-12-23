@@ -413,13 +413,15 @@ fn preview(d: &mut Design) {
     let j = &d.journal;
     let got: Result<Option<Body>, String> = match doc_core::replay_with(&j.doc, j.doc.tol, &[(id.as_str(), v)]) {
         Ok(r) => match split_faults(&j.doc, r.failures.clone()).0.first() {
-            Some(f) => Err(format!("line {}: {:?} {}", f.line, f.fault, f.id)),
+            Some(f) => Err(f.to_string()),
             None => {
                 let breps: Vec<brep_core::Brep> = r.bodies.into_iter().map(|b| b.brep).collect();
                 if breps.is_empty() { Ok(None) } else { Body::from_breps(breps, j.doc.tol).map(Some) }
             }
         },
-        Err(o) => Err(format!("{o:?}")),
+        // The id is the row's own and its value read: the document's refusal under it is what is left.
+        Err(doc_core::Overridden::Refused(r)) => Err(format!("line {}: {}", r.line, r.what.words())),
+        Err(_) => Err(String::from("that value does not go into the design; write a figure")),
     };
     match got {
         Ok(b) => {

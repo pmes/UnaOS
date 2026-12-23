@@ -61,3 +61,115 @@ stands in the document. To change a wording: one line in `unaos/libs/cad/doc_cor
 
 `at= takes ..` stands for every key that takes one thing: the document says what, for each (`takes` in the same file). A key it has no words for gets the general
 sentence, the `zeta=` row.
+
+## B. A line that reads and cannot be made
+
+`Brep: ..` in the left column is how the shape's own refusals were printed; their sentences are brep_core's and only lost that word. `Hole:`, `Thread:`, `Pattern:` and `Material:` stay: they say what kind of line it is.
+
+| was | is |
+|---|---|
+| `BadRef("p1")` | p1 is not a line, and a line goes here; name one |
+| `Conflicting` | this cannot hold together with the rules before it; take it away, or change its figure |
+| `Diverged` | the sketch does not settle; take away the rule added last, or draw its points nearer to where they belong |
+| `NoProfile` | the outline named does not close; join its ends |
+| `NoProfile` | the outline named does not close; join its ends, or name an edge of one that does (l1, c2) |
+| `Upstream("f1")` | it waits on f1, which could not be made; mend f1 first |
+| `Brep: the rounding or chamfer runs into another edge there; keep it under 9.999 mm` | the rounding or chamfer runs into another edge there; keep it under 9.9995 mm |
+| `Brep: that cut leaves a round face in a shape that is not built; move one of the bodies a little, or make the cuts in another order` | that cut leaves a round face in a shape that is not built; move one of the bodies a little, or make the cuts in another order |
+| `InTheWay: something stands in the way of that rounding or chamfer: metal that stands proud across the rim (a fin, a key above its shaft), or` | something stands in the way of that rounding or chamfer: metal that stands proud across the rim (a fin, a key above its shaft), or a pocket across the foot; ease the edge before that is added, or keep it clear of the rim; it is there: [extrude cap_end 0 0] |
+| `Make(DepthAboveTop)` | the cut's floor is not below its top; give a depth greater than 0 mm |
+| `NoMachine` | there is no machine in the document; add a machine line above this one |
+| `NoSuchEdge("extrude side 0 9")` | the edge [extrude side 0 9] is not on the body; pick the edge again |
+| `AmbiguousEdge("extrude side 0 1")` | the edge name [extrude side 0 1] fits 2 edges of the body; pick the one you mean again |
+| `EmptyBody` | nothing is left of the body; make the cut smaller, or move it |
+| `MultipleSolids(2)` | the body would be in 2 pieces, and a body is one piece; change it so that it holds together |
+| `EditPast: on=plate is the body as it was before hole, so this edit would be left out; write on=hole` | on=plate is the body as it was before hole, so this edit would be left out; write on=hole |
+| `NoEffect: it takes nothing off plate: the shape taken away does not reach into plate` | it takes nothing off plate: the shape taken away does not reach into plate |
+| `NotSweep` | only an extrude, a revolve or a sweep joins, cuts or keeps; name one |
+| `SourceGone("swept extrude l2")` | the word [swept extrude l2] (entity l2) is on no face of the body (a later edit removed it, or its entity is gone); pick it again |
+| `WrongKind("vertex [..]")` | [vertex [..]] names a corner, and an edge goes here; pick an edge |
+| `NotManifold("edge [..]")` | the faces round a corner of [edge [..]] do not close, so it cannot be told apart; name another edge |
+| `BadEdgeWord("rim 0": arity)` | the edge name [rim 0] does not read; pick the edge again |
+| `Pattern: number 2 misses the body; have fewer of them, or bring them closer` | Pattern: number 2 misses the body; have fewer of them, or bring them closer |
+| `Pattern: number 3 could not be made: there is no machine in the document; add a machine line above this one` | Pattern: number 3 could not be made: there is no machine in the document; add a machine line above this one |
+| `Missed` | it misses the body; move it onto the body |
+| `FullTurn(max 7)` | those steps come to a full turn or more; have 7 at most, or make the angle smaller |
+| `Material(UnknownMaterial { id: "steel-x" })` | Material: there is no material called steel-x in the library; check the name |
+| `NoSuchFace("extrude cap_end 0 0")` | the face [extrude cap_end 0 0] is no face of the body; its faces are [extrude cap_start 0 0] |
+| `NoSuchFace("piece [..]")` | the piece [piece [..]] is not split off any more: its face is one face again, [extrude cap_start 0 0]; its faces are  |
+| `AmbiguousFace("extrude cap_end 0 0")` | the face [extrude cap_end 0 0] is 2 faces of the body; name one by its source word:  |
+| `AmbiguousFace("extrude cap_end 0 0")` | the face [extrude cap_end 0 0] is 2 faces of the body; choose one: [piece [..]] (12.0 mm^2, touches [swept extrude l1]) or a face no word tells apart (12.0 mm^2, touches [swept extrude l1]); the body's other faces are  |
+| `BadFaceWord("cap": arity)` | the face name [cap] does not read; pick the face again |
+| `Hole: the hole does not cut the face [extrude cap_end 0 0] it is on: it lies off it, or covers all of it; check at= and the diameter` | Hole: the hole does not cut the face [extrude cap_end 0 0] it is on: it lies off it, or covers all of it; check at= and the diameter |
+| `FaceOnSeveral("extrude cap_end 0 0")` | the face [extrude cap_end 0 0] is a face of more than one of the study's bodies (a, b); add body=<id> to say which |
+| `FaceOnNone("extrude cap_end 0 0")` | the face [extrude cap_end 0 0] is a face of none of the study's bodies (a); pick the face again |
+| `NotInStudy("pin")` | body pin is not one of study t1's bodies; add it to the study's of=[...] |
+| `Thread: M10 has no pitch of 1.1 mm; it has 1.5, 1.25, 1 and 0.75` | Thread: M10 has no pitch of 1.1 mm; it has 1.5, 1.25, 1 and 0.75 |
+
+### A machining step that gives no program
+
+| was | is |
+|---|---|
+| `OutsideEnvelope { at: 11, x: 210.0, y: 40.0, z: -5.00001 }` | the tool leaves the machine's reach at move 12, at 210 40 -5 mm; move the part, or use a larger machine |
+| `FeedAboveMax { at: 0, feed: 9000.0, max: 5000.0 }` | move 1 asks for 9000 mm/min, and the machine does 5000 at most; lower the feed |
+| `BadFeed { at: 2, feed: 0.0 }` | move 3 has no feed; give a feed greater than 0 mm/min |
+| `RapidIntoStock { at: 4 }` | the fast move 5 runs through the stock; raise the safe height, or start the cut higher |
+| `FixtureCollision { at: 5, fixture: "vise" }` | move 6 runs into the fixture vise; move the fixture, or the part |
+| `UnknownTool { at: 0, tool: 3 }` | there is no tool 3 on the machine; add it, or name one that is there |
+| `UnitsMismatch { program: Mm, machine: Mm }` | the program and the machine are not in the same units; set both to mm, or both to inch |
+| `MachineInvalid { what: "safe_z outside envelope" }` | the safe height is outside the machine's reach; lower it |
+| `OpOwed { op: "LaserCut", owed: "VUG-MAKE-LASER" }` | that step is not built yet; use drill, contour, pocket, face, rest or slice |
+| `ContourDegenerate { what: "zero area" }` | the contour holds no area; draw it round something |
+| `ContourSelfIntersects` | the contour crosses itself; draw it so that it does not |
+| `ToolTooLarge { tool: 2 }` | tool 2 is too wide for this cut; use a narrower one |
+| `DepthAboveTop` | the cut's floor is not below its top; give a depth greater than 0 mm |
+| `Unsayable { dialect: Marlin, at: 6, what: "arc" }` | the machine's controller has no way to say move 7; choose another controller, or change that step |
+| `Unsupported { line: 4, word: "G5" }` | line 4 of the machine's program holds a word that is not taken; take it out |
+| `Parse { line: 4, what: "R arc with equal ends" }` | line 4 of the machine's program does not read; check it |
+| `IslandOutsideOutline { island: 0 }` | island 1 is not wholly inside the outline; move it in |
+| `OutlineSelfIntersects` | the pocket's outlines cross themselves or each other; draw them so that they do not |
+| `NoRings` | no closed path could be laid in the pocket; make it wider, or use a narrower tool |
+| `NoEntry { tool: 1 }` | tool 1 has no way into the cut: there is no room to wind down, and it does not cut at its centre; use a narrower tool, or one with cc=yes |
+| `BadParameter { what: "chord not positive" }` | chord= takes more than 0 mm; change it |
+| `OpenLoop { layer: 0, gap: 0.25 }` | the body is open at layer 1: its outline has a gap of 0.25 mm; mend the body there |
+| `SliceInvalid { what: "part thinner than the first layer" }` | the part is thinner than the first layer; make that layer thinner |
+| `StepoverLeavesCore { tool: 1 }` | tool 1 leaves uncut metal between its passes; make stepover= smaller than the tool is wide |
+| `RestNoEntry { region: 0, tool: 2 }` | tool 2 has no way into what is left at place 1; use a narrower tool, or one with cc=yes |
+| `BadParameter { what: "stock size not positive" }` | the stock has a side of 0 mm or less; give each a size |
+| `BadParameter { what: "stepover outside (0, DC]" }` | stepover= takes more than 0 mm and at most the tool's width; change it |
+| `BadParameter { what: "stepover not positive" }` | stepover= takes more than 0 mm; change it |
+| `BadParameter { what: "tool radius not positive" }` | the tool is 0 mm wide; give it a width with dc= |
+| `BadParameter { what: "rest tool not smaller than the first" }` | the second tool is not narrower than the first; use a narrower one |
+| `BadParameter { what: "ramp angle outside (0, 90) degrees" }` | ramp= takes an angle between 0 and 90 degrees; change it |
+| `BadParameter { what: "face rectangle min above max" }` | the two corners of the face are the wrong way round; swap lo= and hi= |
+| `BadParameter { what: "cell not positive" }` | the step the cut is worked out in is too small; make it larger |
+| `BadParameter { what: "non-finite vertex" }` | a corner of the body is no figure; mend the body |
+| `BadParameter { what: "machine is not an FDM printer" }` | a slice is printed, and this machine is no printer; use a printer |
+| `BadParameter { what: "empty triangle soup" }` | there is nothing to slice; give a body |
+| `BadParameter { what: "tool number repeated" }` | two tools have one number; give each its own |
+| `BadParameter { what: "envelope outside axis travel" }` | the machine's reach is larger than its axes travel; make it smaller |
+| `BadParameter { what: "envelope min above max" }` | the two corners of the machine's reach are the wrong way round; swap them |
+| `BadParameter { what: "axis min above max" }` | an axis ends before it begins; swap min= and max= |
+| `BadParameter { what: "axis limit not positive" }` | an axis has a speed limit of 0 or less; give it one |
+| `BadParameter { what: "fewer than 3 points" }` | the contour needs 3 points or more; add some |
+| `BadParameter { what: "edge reverses" }` | the contour turns back on itself; take that point out |
+| `BadParameter { what: "something new" }` | a figure of this step or of the machine is out of its range; check them |
+
+### A material
+
+| was | is |
+|---|---|
+| `MaterialField { id: "al-x", field: YoungXy }` | Material: al-x has no stiffness along its layers from a named source; choose another material, or add the figure with its source |
+| `FieldNotInModel { id: "al-x", field: UltimateZ }` | Material: al-x has no such figure as breaking strength across its layers; choose another material |
+| `NonPhysical { id: "al-x", field: Density, value: -1.0 }` | Material: al-x's density is given as -1, and it is greater than 0 in any material; correct it |
+| `PoissonBounds { id: "al-x", field: Poisson, value: 0.7 }` | Material: al-x's Poisson's ratio is given as 0.7, and it lies between -1 and 0.5; correct it |
+| `UltimateBelowYield { id: "al-x", yield_mpa: 200.0, ultimate_mpa: 100.0 }` | Material: al-x breaks at 100 MPa, below the 200 MPa it yields at; correct one of the two |
+| `NotPositiveDefinite { id: "al-x", min_eigen: -1.0 }` | Material: al-x's stiffness figures do not go together; correct them |
+| `NotReciprocal { id: "al-x", i: 0, j: 1 }` | Material: al-x's stiffness figures differ one way and the other; correct them |
+| `UnitKind { id: "al-x", field: Density, unit: MPa }` | Material: al-x's density is given in MPa, which is no unit for it; correct the unit |
+| `EmptySource { what: "by" }` | Material: a figure has no source named; name it |
+| `NonFinite { value: NaN }` | Material: a figure of the material is no number; correct it |
+| `InfillBelowSolid { density: 0.4 }` | Material: a printed part filled to 0.4 is not studied; print it solid, or study it as solid |
+| `InfillOutOfRange { density: 1.4 }` | Material: a filling of 1.4 is outside 0 to 1; correct it |
+| `Duplicate { id: "al-x" }` | Material: two materials are called al-x; rename one |
+| `UnknownMaterial { id: "al-x" }` | Material: there is no material called al-x in the library; check the name |

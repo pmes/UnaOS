@@ -211,10 +211,9 @@ pub fn overlay(view: &View, fr: &mut Frame) {
         (Ok(_), true) => rgba(palette_core::TEXT_PRIMARY.1),
         (Ok(_), false) => rgba(palette_core::TEXT_SECONDARY.1),
     };
-    for (i, line) in corner(m).iter().enumerate() {
-        let text = line.to_uppercase();
-        let (x, y) = line_at(corner_origin(view, fr.width), &text, i); // VUGFACEJOURNALSOLIDFAULT (SR572): the ONE corner geometry, paint and hit; VUGFACEJOURNALFAULTFIX (SR578): its right edge left of a shown panel
-        raster::text(fr, &text, x, y, col);
+    for (i, (_, text)) in corner_rows(&corner(m), corner_origin(view, fr.width)).iter().enumerate() {
+        let (x, y) = line_at(corner_origin(view, fr.width), text, i); // VUGFACEJOURNALSOLIDFAULT (SR572): the ONE corner geometry, paint and hit; VUGFACEJOURNALFAULTFIX (SR578): its right edge left of a shown panel
+        raster::text(fr, text, x, y, col);
     }
     ring(view, m, fr); // VUGFACEDEVIATIONPICK (SR543): the ring at the picked vertex
 }
@@ -703,9 +702,9 @@ pub fn datum_key(view: &mut View, model: &Model, k: &str) -> Option<bool> {
 // it from there.
 use crate::journal::split_faults;
 
-/// A failure as the refusal names it: `line N: <fault> <id>`.
+/// A failure as a person reads it: `line N, <id>: <what is wrong and what to change>`.
 fn fault_text(f: &doc_core::Failure) -> String {
-    format!("line {}: {:?} {}", f.line, f.fault, f.id)
+    f.to_string()
 }
 
 /// ` faults=<m>` when the map stood beside any failure, else nothing (the journal line's tail).
@@ -782,19 +781,30 @@ pub fn line_at(width: u32, text: &str, i: usize) -> (f32, f32) {
     (x.max(0.0), 6.0 + LINE_PX * i as f32)
 }
 
+/// DEBUG-NAMES (LEDGER SR1758): the corner's rows as drawn, each with the line it is of: a fault says what to change, so one wider than the frame
+/// leaves room for is wrapped; every other line is one row, as before. The paint and the hit read this.
+pub fn corner_rows(lines: &[String], width: u32) -> Vec<(usize, String)> {
+    let cols = (width.saturating_sub(12) / 8).max(1) as usize;
+    lines.iter().enumerate().flat_map(|(i, l)| {
+        let text = l.to_uppercase();
+        let rows = if l.starts_with("fault line ") && text.chars().count() > cols { vugface_core::study::wrap(&text, cols) } else { vec![text] };
+        rows.into_iter().map(move |r| (i, r))
+    }).collect()
+}
+
 /// A click at (x, y) on a journal map's `fault line N` corner line selects statement N in the panel; true when it did
 /// (the click is taken). Any other click, or a map with no journal, is not taken.
 pub fn fault_click(view: &mut View, x: f64, y: f64) -> bool {
     let Some(m) = view.ext.deviation.as_ref().filter(|m| m.source.is_some()) else { return false };
     let w = corner_origin(view, view.size.0); // VUGFACEJOURNALFAULTFIX (SR578): the paint's right edge, so the hit stays one geometry
-    let line = corner(m).into_iter().enumerate().find_map(|(i, l)| {
-        let text = l.to_uppercase();
+    let lines = corner(m);
+    let line = corner_rows(&lines, w).into_iter().enumerate().find_map(|(i, (of, text))| {
         let (x0, y0) = line_at(w, &text, i);
         let inside = x as f32 >= x0 && (x as f32) < x0 + 8.0 * text.chars().count() as f32 && y as f32 >= y0 && (y as f32) < y0 + LINE_PX;
         if !inside {
             return None;
         }
-        l.strip_prefix("fault line ")?.split(':').next()?.parse::<u32>().ok()
+        lines[of].strip_prefix("fault line ")?.split([',', ':']).next()?.parse::<u32>().ok()
     });
     match line {
         Some(n) => view.design.journal.select_line(n),

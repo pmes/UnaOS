@@ -45,10 +45,37 @@ fn every_letter_the_rounding_tool_says_is_drawn() {
         let mut want = f.frame();
         f.key("Return");
         say(&mut want, "!", x + 6.0, y + 4.0, rgba(REFUSED));
-        say(&mut want, "RADIUSTOOLARGE: THE ROUNDING OR CHAMFER RUNS INTO ANOTHER EDGE THERE", 6.0, 36.0, rgba(REFUSED));
+        say(&mut want, "THE ROUNDING OR CHAMFER RUNS INTO ANOTHER EDGE THERE", 6.0, 36.0, rgba(REFUSED));
         say(&mut want, "KEEP IT UNDER 10 MM", 6.0, 50.0, rgba(REFUSED));
         assert!(f.frame().rgba == want.rgba, "{:?}", f.v.fillet.as_ref().and_then(|t| t.note.clone()));
     }
+}
+
+/// DEBUG-NAMES (LEDGER SR1758): the screen's letters are capitals and a few signs, drawn dot by dot: every one that a refusal's sentence holds (the
+/// string literals of the sayer's own file) is among them, or a person reads a gap.
+#[test]
+fn every_letter_a_refusal_holds_is_drawn() {
+    let src = include_str!("../../doc_core/src/words.rs");
+    let mut missing: Vec<char> = Vec::new();
+    for l in src.lines().filter(|l| !l.trim_start().starts_with("//")) {
+        let (mut inside, mut hole, mut it) = (false, false, l.chars().peekable());
+        while let Some(c) = it.next() {
+            match c {
+                '"' => inside = !inside,
+                '{' if inside && it.peek() != Some(&'.') => hole = true,
+                '}' if inside && hole => hole = false,
+                _ if inside && !hole => {
+                    let c = if c == '\\' { it.next().unwrap() } else { c };
+                    let up = c.to_ascii_uppercase();
+                    if up != ' ' && !raster::has_glyph(up) && !missing.contains(&up) {
+                        missing.push(up);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{missing:?}");
 }
 
 /// RIM-OPENED (LEDGER SR1752): a round edge two keyways have cut into pieces, one piece pointed at: the statement names the whole edge, all of it

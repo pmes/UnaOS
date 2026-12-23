@@ -5,6 +5,7 @@
 //! stop, counts from 1, gives lengths in mm, and holds no name of the program's own. The enums' `Debug` keeps those names, for programs.
 //! No match on them has a `_` arm: a new refusal does not compile until it has its sentence (docs/dev/evidence/wave36-seat/vugedge/join-note.md).
 
+use crate::replay::{Fault, instance_words};
 use crate::{What, f64_text};
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -169,3 +170,211 @@ impl What {
     }
 }
 
+/// The kind of sketch entity a rule's slot takes, with its article.
+fn slot(k: crate::RefKind) -> &'static str {
+    use crate::RefKind as K;
+    match k {
+        K::Point => "a point",
+        K::Line => "a line",
+        K::Round => "a circle or an arc",
+        K::Ends => "a line or an arc",
+        K::Arc => "an arc",
+        K::Live => "a point, a line, a circle or an arc",
+    }
+}
+
+/// The kind of thing a word of the body names, with its article.
+fn part(k: brep_core::RefKind) -> &'static str {
+    match k {
+        brep_core::RefKind::Vertex => "a corner",
+        brep_core::RefKind::Edge => "an edge",
+        brep_core::RefKind::Face => "a face",
+    }
+}
+
+fn faces(xs: &[String]) -> String {
+    xs.iter().map(|x| format!("[{x}]")).collect::<Vec<_>>().join(", ")
+}
+
+/// A rounding or chamfer too large, by the room there is `max` (SR1691, SR1694): the document's and the edge tool's.
+pub fn too_large_words(max: f64) -> String {
+    format!("the rounding or chamfer runs into another edge there; keep it under {} mm", f64_text(libm::floor(max * 1e4 + 1e-5) / 1e4))
+}
+
+/// A figure to a ten thousandth, no more digits than it has.
+fn mm(v: f64) -> String {
+    f64_text(libm::round(v * 1e4) / 1e4)
+}
+
+impl Fault {
+    /// The sentence for a line that reads and cannot be made.
+    pub fn words(&self) -> String {
+        match self {
+            Fault::BadRef { id, kind } => format!("{id} is not {k}, and {k} goes here; name one", k = slot(*kind)),
+            Fault::Conflicting => "this cannot hold together with the rules before it; take it away, or change its figure".into(),
+            Fault::Diverged => "the sketch does not settle; take away the rule added last, or draw its points nearer to where they belong".into(),
+            Fault::NoProfile { loops } if loops.is_empty() => "the outline named does not close; join its ends".into(),
+            Fault::NoProfile { loops } => format!("the outline named does not close; join its ends, or name an edge of one that does ({})", loops.join(", ")),
+            Fault::Upstream(u) => format!("it waits on {u}, which could not be made; mend {u} first"),
+            Fault::Brep(brep_core::Refusal::RadiusTooLarge { max, .. }) => too_large_words(*max),
+            Fault::Brep(e) => e.words(),
+            Fault::InTheWay { by } => format!("{}{}", brep_core::RIM_BLOCKED, by.as_ref().map(|b| format!("; it is there: [{b}]")).unwrap_or_default()),
+            Fault::Make(e) => make_words(e),
+            Fault::NoMachine => "there is no machine in the document; add a machine line above this one".into(),
+            Fault::NoSuchEdge { name, .. } => format!("the edge [{name}] is not on the body; pick the edge again"),
+            Fault::AmbiguousEdge { name, count, .. } => format!("the edge name [{name}] fits {count} edges of the body; pick the one you mean again"),
+            Fault::EmptyBody => "nothing is left of the body; make the cut smaller, or move it".into(),
+            Fault::MultipleSolids { solids } => format!("the body would be in {solids} pieces, and a body is one piece; change it so that it holds together"),
+            Fault::EditPast { on, now } => crate::replay::settle_words(on, now),
+            Fault::NoEffect(w) => format!("{w}"),
+            Fault::NotSweep => "only an extrude, a revolve or a sweep joins, cuts or keeps; name one".into(),
+            Fault::SourceGone { name, source, entity } => {
+                let ent = entity.as_ref().map(|e| format!(" (entity {e})")).unwrap_or_default();
+                let what = if name == source { format!("the word [{name}]{ent} is") } else { format!("the word [{name}] names [{source}]{ent}, which is") };
+                format!("{what} on no face of the body (a later edit removed it, or its entity is gone); pick it again")
+            }
+            Fault::WrongKind { name, want, got } => format!("[{name}] names {}, and {w} goes here; pick {w}", part(*got), w = part(*want)),
+            Fault::NotManifold { name, .. } => format!("the faces round a corner of [{name}] do not close, so it cannot be told apart; name another edge"),
+            Fault::BadEdgeWord { name, .. } => format!("the edge name [{name}] does not read; pick the edge again"),
+            Fault::Instance { k, fault } => format!("Pattern: {}", instance_words(*k, fault)),
+            Fault::Missed => "it misses the body; move it onto the body".into(),
+            Fault::FullTurn { max } => format!("those steps come to a full turn or more; have {max} at most, or make the angle smaller"),
+            Fault::Material(e) => format!("Material: {}", material_words(e)),
+            Fault::NoSuchFace { name, faces: fs, unsplit: Some(one) } => {
+                format!("the piece [{name}] is not split off any more: its face is one face again, [{one}]; its faces are {}", faces(fs))
+            }
+            Fault::NoSuchFace { name, faces: fs, unsplit: None } => format!("the face [{name}] is no face of the body; its faces are {}", faces(fs)),
+            Fault::AmbiguousFace { name, faces: fs, count, choices } if choices.is_empty() => {
+                format!("the face [{name}] is {count} faces of the body; name one by its source word: {}", faces(fs))
+            }
+            // VUGSTUDYLIFT (SR1387): the faces it names as a person's choice, each with its hint.
+            Fault::AmbiguousFace { name, faces: fs, count, choices } => {
+                let hint = |c: &crate::FaceChoice| {
+                    let t = if c.touches.is_empty() { String::new() } else { format!(", touches {}", faces(&c.touches)) };
+                    format!("{:.1} mm^2{t}", c.area)
+                };
+                let named: Vec<String> = choices.iter().map(|c| match &c.word {
+                    Some(w) => format!("[{w}] ({})", hint(c)),
+                    None => format!("a face no word tells apart ({})", hint(c)),
+                }).collect();
+                let rest: Vec<String> = fs.iter().filter(|x| !choices.iter().any(|c| c.word.as_deref() == Some(x.as_str()))).cloned().collect();
+                let same = if choices.iter().all(|c| c.word.is_none()) {
+                    "; they have one source and touch the same faces, so no word tells them apart: change the model so they differ, or name another face"
+                } else {
+                    ""
+                };
+                format!("the face [{name}] is {count} faces of the body; choose one: {}{same}; the body's other faces are {}", named.join(" or "), faces(&rest))
+            }
+            Fault::BadFaceWord { name, .. } => format!("the face name [{name}] does not read; pick the face again"),
+            Fault::Hole(w) => format!("Hole: {w}"),
+            Fault::FaceOnSeveral { name, bodies } => format!("the face [{name}] is a face of more than one of the study's bodies ({}); add body=<id> to say which", bodies.join(", ")),
+            Fault::FaceOnNone { name, bodies } => format!("the face [{name}] is a face of none of the study's bodies ({}); pick the face again", bodies.join(", ")),
+            Fault::NotInStudy { body, study } => format!("body {body} is not one of study {study}'s bodies; add it to the study's of=[...]"),
+            Fault::Thread(w) => format!("Thread: {w}"),
+        }
+    }
+}
+
+/// Why a machining step gives no program. Moves, regions and layers are counted from 1.
+fn make_words(e: &make_core::Refusal) -> String {
+    use make_core::Refusal as M;
+    match e {
+        M::OutsideEnvelope { at, x, y, z } => format!("the tool leaves the machine's reach at move {}, at {} {} {} mm; move the part, or use a larger machine", at + 1, mm(*x), mm(*y), mm(*z)),
+        M::FeedAboveMax { at, feed, max } => format!("move {} asks for {} mm/min, and the machine does {} at most; lower the feed", at + 1, mm(*feed), mm(*max)),
+        M::BadFeed { at, .. } => format!("move {} has no feed; give a feed greater than 0 mm/min", at + 1),
+        M::RapidIntoStock { at } => format!("the fast move {} runs through the stock; raise the safe height, or start the cut higher", at + 1),
+        M::FixtureCollision { at, fixture } => format!("move {} runs into the fixture {fixture}; move the fixture, or the part", at + 1),
+        M::UnknownTool { tool, .. } => format!("there is no tool {tool} on the machine; add it, or name one that is there"),
+        M::UnitsMismatch { .. } => "the program and the machine are not in the same units; set both to mm, or both to inch".into(),
+        M::MachineInvalid { what } => shop(what).into(),
+        M::OpOwed { .. } => "that step is not built yet; use drill, contour, pocket, face, rest or slice".into(),
+        M::ContourDegenerate { what } => shop(what).into(),
+        M::ContourSelfIntersects => "the contour crosses itself; draw it so that it does not".into(),
+        M::ToolTooLarge { tool } => format!("tool {tool} is too wide for this cut; use a narrower one"),
+        M::DepthAboveTop => "the cut's floor is not below its top; give a depth greater than 0 mm".into(),
+        M::Unsayable { at, .. } => format!("the machine's controller has no way to say move {}; choose another controller, or change that step", at + 1),
+        M::Unsupported { line, .. } => format!("line {line} of the machine's program holds a word that is not taken; take it out"),
+        M::Parse { line, .. } => format!("line {line} of the machine's program does not read; check it"),
+        M::IslandOutsideOutline { island } => format!("island {} is not wholly inside the outline; move it in", island + 1),
+        M::OutlineSelfIntersects => "the pocket's outlines cross themselves or each other; draw them so that they do not".into(),
+        M::NoRings => "no closed path could be laid in the pocket; make it wider, or use a narrower tool".into(),
+        M::NoEntry { tool } => format!("tool {tool} has no way into the cut: there is no room to wind down, and it does not cut at its centre; use a narrower tool, or one with cc=yes"),
+        M::BadParameter { what } => shop(what).into(),
+        M::OpenLoop { layer, gap } => format!("the body is open at layer {}: its outline has a gap of {} mm; mend the body there", layer + 1, mm(*gap)),
+        M::SliceInvalid { what } => shop(what).into(),
+        M::StepoverLeavesCore { tool } => format!("tool {tool} leaves uncut metal between its passes; make stepover= smaller than the tool is wide"),
+        M::RestNoEntry { region, tool } => format!("tool {tool} has no way into what is left at place {}; use a narrower tool, or one with cc=yes", region + 1),
+    }
+}
+
+/// make_core's short reasons, said.
+fn shop(what: &str) -> &'static str {
+    match what {
+        "stock size not positive" => "the stock has a side of 0 mm or less; give each a size",
+        "stepover outside (0, DC]" => "stepover= takes more than 0 mm and at most the tool's width; change it",
+        "stepover not positive" => "stepover= takes more than 0 mm; change it",
+        "chord not positive" => "chord= takes more than 0 mm; change it",
+        "tool radius not positive" => "the tool is 0 mm wide; give it a width with dc=",
+        "rest tool not smaller than the first" => "the second tool is not narrower than the first; use a narrower one",
+        "ramp angle outside (0, 90) degrees" => "ramp= takes an angle between 0 and 90 degrees; change it",
+        "face rectangle min above max" => "the two corners of the face are the wrong way round; swap lo= and hi=",
+        "cell not positive" | "cell not above tol.lin" => "the step the cut is worked out in is too small; make it larger",
+        "part thinner than the first layer" => "the part is thinner than the first layer; make that layer thinner",
+        "non-finite vertex" => "a corner of the body is no figure; mend the body",
+        "machine is not an FDM printer" => "a slice is printed, and this machine is no printer; use a printer",
+        "empty triangle soup" => "there is nothing to slice; give a body",
+        "tool number repeated" => "two tools have one number; give each its own",
+        "safe_z outside envelope" => "the safe height is outside the machine's reach; lower it",
+        "envelope outside axis travel" => "the machine's reach is larger than its axes travel; make it smaller",
+        "envelope min above max" => "the two corners of the machine's reach are the wrong way round; swap them",
+        "axis min above max" => "an axis ends before it begins; swap min= and max=",
+        "axis limit not positive" => "an axis has a speed limit of 0 or less; give it one",
+        "zero area" => "the contour holds no area; draw it round something",
+        "fewer than 3 points" => "the contour needs 3 points or more; add some",
+        "edge reverses" => "the contour turns back on itself; take that point out",
+        _ => "a figure of this step or of the machine is out of its range; check them",
+    }
+}
+
+/// Why a material cannot be used.
+fn material_words(e: &material_core::MaterialError) -> String {
+    use material_core::MaterialError as E;
+    match e {
+        E::MaterialField { id, field } => format!("{id} has no {} from a named source; choose another material, or add the figure with its source", figure(*field)),
+        E::FieldNotInModel { id, field } => format!("{id} has no such figure as {}; choose another material", figure(*field)),
+        E::NonPhysical { id, field, value } => format!("{id}'s {} is given as {value}, and it is greater than 0 in any material; correct it", figure(*field)),
+        E::PoissonBounds { id, field, value } => format!("{id}'s {} is given as {value}, and it lies between -1 and 0.5; correct it", figure(*field)),
+        E::UltimateBelowYield { id, yield_mpa, ultimate_mpa } => format!("{id} breaks at {ultimate_mpa} MPa, below the {yield_mpa} MPa it yields at; correct one of the two"),
+        E::NotPositiveDefinite { id, .. } => format!("{id}'s stiffness figures do not go together; correct them"),
+        E::NotReciprocal { id, .. } => format!("{id}'s stiffness figures differ one way and the other; correct them"),
+        E::UnitKind { id, field, unit } => format!("{id}'s {} is given in {}, which is no unit for it; correct the unit", figure(*field), unit.symbol()),
+        E::EmptySource { .. } => "a figure has no source named; name it".into(),
+        E::NonFinite { .. } => "a figure of the material is no number; correct it".into(),
+        E::InfillBelowSolid { density } => format!("a printed part filled to {density} is not studied; print it solid, or study it as solid"),
+        E::InfillOutOfRange { density } => format!("a filling of {density} is outside 0 to 1; correct it"),
+        E::Duplicate { id } => format!("two materials are called {id}; rename one"),
+        E::UnknownMaterial { id } => format!("there is no material called {id} in the library; check the name"),
+    }
+}
+
+/// A material's figure as a person calls it.
+fn figure(f: material_core::Field) -> &'static str {
+    use material_core::Field as F;
+    match f {
+        F::Density => "density",
+        F::Young => "stiffness",
+        F::Poisson => "Poisson's ratio",
+        F::Yield => "yield strength",
+        F::Ultimate => "breaking strength",
+        F::Expansion => "heat expansion",
+        F::YoungXy => "stiffness along its layers",
+        F::YoungZ => "stiffness across its layers",
+        F::PoissonXy => "Poisson's ratio along its layers",
+        F::PoissonXz => "Poisson's ratio across its layers",
+        F::ShearXz => "shear stiffness across its layers",
+        F::UltimateXy => "breaking strength along its layers",
+        F::UltimateZ => "breaking strength across its layers",
+        F::ExpansionXy => "heat expansion along its layers",
+        F::ExpansionZ => "heat expansion across its layers",
+    }
+}

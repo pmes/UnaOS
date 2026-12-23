@@ -345,7 +345,7 @@ fn enter(face: &mut SketchFace, doc: &Doc, p: &Proposal) -> Result<(), String> {
     };
     let rep = doc_core::replay(&cand, doc.tol);
     if let Some(f) = rep.failures.first() {
-        return Err(format!("replay {:?} {}", f.fault, f.id));
+        return Err(format!("{}: {}", f.id, f.fault.words()));
     }
     let sk = &rep.sketches.iter().find(|s| s.id == SKETCH_ID).ok_or("no sketch")?.sketch;
     let ordinal = cand.stmts[..idx].iter().filter(|s| matches!(s, Stmt::Constraint { .. })).count();
@@ -802,7 +802,7 @@ fn side_proposal(view: &View, bytes: &[u8], name: &str, camera_mm: Option<f64>) 
         .max_by(|a, b| a.outer.area.abs().total_cmp(&b.outer.area.abs()))
         .and_then(|p| p.outer.edges.first())
         .map(|e| PlainNames.entity(e.src()))
-        .ok_or("NoProfile")?;
+        .ok_or("the outline does not close; join its ends")?;
     let mut doc = doc_of(face);
     let id = (0u32..).map(|n| format!("x{n}")).find(|id| !doc.stmts.iter().any(|st| st.id() == Some(id.as_str()))).unwrap_or_default();
     let z = face.plane.z;

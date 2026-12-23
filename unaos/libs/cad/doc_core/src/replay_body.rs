@@ -55,7 +55,7 @@ pub(super) fn foothold(bodies: &[Body], on: &str) -> Result<(), (usize, Fault)> 
 }
 
 /// [`Fault::EditPast`] as a sentence.
-pub(super) fn settle_words(on: &str, now: &str) -> String {
+pub(crate) fn settle_words(on: &str, now: &str) -> String {
     alloc::format!("on={on} is the body as it was before {now}, so this edit would be left out; write on={now}")
 }
 

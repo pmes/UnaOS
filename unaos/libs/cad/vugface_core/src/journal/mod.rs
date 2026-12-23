@@ -216,14 +216,14 @@ pub struct Regen {
 }
 
 /// Regenerate the design from `doc` through doc_core's `replay`: a failure on a statement a solid reads (SR565's ONE rule,
-/// deviation.rs `split_faults` over [`solid_stmts`]) is `Err("line N: <fault> <id>")` and nothing is built; every other
+/// deviation.rs `split_faults` over [`solid_stmts`]) is `Err("line N, <id>: <what is wrong and what to change>")` and nothing is built; every other
 /// failure is carried in `Regen::faults` (VUGFACEJOURNALSOLIDFAULT, SR572); else the solids become the Body and the open sketch a SketchFace (its plane by `Frame::new`, its
 /// origin the point fixed at (0, 0), its dimensions re-placed beside their feet).
 pub fn regenerate(doc: &Doc) -> Result<Regen, String> {
     let rep = doc_core::replay(doc, doc.tol);
     let (on_solid, faults) = hold(split_faults(doc, rep.failures.clone())); // VUGFACEJOURNALSOLIDFAULT (SR572): only a solid's failure refuses; VUGFACEJOURNALSOLIDFAULTFIX (SR598): ONE held solid fault joins the carried
     if let Some(f) = on_solid.first() {
-        return Err(format!("line {}: {:?} {}", f.line, f.fault, f.id));
+        return Err(f.to_string());
     }
     let breps: Vec<brep_core::Brep> = live_bodies(doc, &faults, Some(&rep)).into_iter().map(|b| b.brep).collect(); // VUGFACEBODIES (SR1340): doc_core's body table (a cut draws cut, a driven feature draws); VUGFACEJOURNALSOLIDFAULTFIX (SR598): the held chain dropped
     let body = if breps.is_empty() { None } else { Some(Body::from_breps(breps, doc.tol)?) };
@@ -232,8 +232,8 @@ pub fn regenerate(doc: &Doc) -> Result<Regen, String> {
     };
     let Stmt::Sketch { id, o, z, x } = bare(&doc.stmts[j]) else { return Err(format!("line {}: not a sketch", doc.line(j))) }; // VUGFACEBODIES (SR1340)
     let v = |a: &[f64; 3]| brep_core::Vec3::new(a[0], a[1], a[2]);
-    let plane = Frame::new(v(o), v(z), v(x)).map_err(|e| format!("line {}: {e:?} {id}", doc.line(j)))?;
-    let sk = rep.sketches.iter().find(|s| s.id == *id).map(|s| s.sketch.clone()).ok_or_else(|| format!("line {}: Diverged {id}", doc.line(j)))?;
+    let plane = Frame::new(v(o), v(z), v(x)).map_err(|e| format!("line {}, {id}: {}", doc.line(j), e.words()))?;
+    let sk = rep.sketches.iter().find(|s| s.id == *id).map(|s| s.sketch.clone()).ok_or_else(|| format!("line {}, {id}: {}", doc.line(j), Fault::Diverged.words()))?;
     let (mut ents, mut kons, mut origin) = (Vec::new(), Vec::new(), None);
     for s in &doc.stmts[j + 1..] {
         match bare(s) { // VUGFACEBODIES (SR1340): a driven entity is a slot too

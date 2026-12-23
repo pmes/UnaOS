@@ -285,10 +285,10 @@ fn a_held_root_keeps_the_other_bodies_and_names_its_dependants() {
     );
     let f = open(&text);
     let j = &f.v.design.journal;
-    let words: Vec<String> = j.faults.iter().map(|x| format!("{:?} {}", x.fault, x.id)).collect();
+    let words: Vec<String> = j.faults.iter().map(|x| x.to_string()).collect();
     println!("{words:?}");
-    assert!(words.iter().any(|w| w.starts_with("NoSuchEdge") && w.ends_with(" f1")), "{words:?}");
-    assert!(words.iter().any(|w| w == "Upstream(\"f1\") c1"), "{words:?}");
+    assert!(words.iter().any(|w| w.contains(", f1: the edge [extrude side 0 9] is not on the body; pick the edge again")), "{words:?}");
+    assert!(words.iter().any(|w| w.ends_with(", c1: it waits on f1, which could not be made; mend f1 first")), "{words:?}");
     let at = |id: &str| j.doc.stmts.iter().position(|s| s.id() == Some(id)).unwrap();
     assert!(j.faulted(at("f1")) && j.faulted(at("c1")), "the held root and its dependant are painted");
     assert!(!j.faulted(at("x")) && !j.faulted(at("y")));
@@ -570,10 +570,10 @@ fn a_flush_cut_commits_one_line_and_draws_the_same_through_hole() {
 fn an_empty_or_split_cut_refuses_its_open_by_line_and_name() {
     let empty = try_open(&plate_cut_by(-5.0, -5.0, 45.0, 35.0)).err().expect("refused");
     println!("{empty}");
-    assert_eq!(empty, "line 21: EmptyBody cut");
+    assert_eq!(empty, "line 21, cut: nothing is left of the body; make the cut smaller, or move it");
     let split = try_open(&plate_cut_by(15.0, -5.0, 25.0, 35.0)).err().expect("refused");
     println!("{split}");
-    assert_eq!(split, "line 21: MultipleSolids(2) cut");
+    assert_eq!(split, "line 21, cut: the body would be in 2 pieces, and a body is one piece; change it so that it holds together");
 }
 
 // ---- VUGFLUSHFOLD (SR1344): the through hole a person writes ----

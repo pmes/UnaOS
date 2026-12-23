@@ -516,7 +516,7 @@ fn a_fault_no_solid_reads_still_measures() {
     println!("{}", lines.join("\n"));
     let line = rp.failures[0].line;
     assert_eq!(lines[..c0.len()], c0[..], "the measured lines unchanged");
-    assert_eq!(lines[c0.len()..], [format!("fault line {line}: NoMachine o1"), "faults=1".to_string()]);
+    assert_eq!(lines[c0.len()..], [format!("fault line {line}, o1: there is no machine in the document; add a machine line above this one"), "faults=1".to_string()]);
 
     // A conflicting stroke in a sketch no feature names: measured, its faults named on that sketch.
     let open_sketch = "sketch s3 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint q1 sketch=s3 x=0 y=0\nfix q2 sketch=s3 p=q1 at=[0 0]\nfix q3 sketch=s3 p=q1 at=[5 0]\n";
@@ -529,7 +529,7 @@ fn a_fault_no_solid_reads_still_measures() {
     // A conflicting radius in the post's sketch: a solid reads it, the design refuses by line as before.
     let doc = doc_core::read(&DOC.replace("radius r1 sketch=s2 circle=c1 r=40\n", "radius r1 sketch=s2 circle=c1 r=40\nradius r2 sketch=s2 circle=c1 r=45\n")).expect("reads");
     let e = Viewer::open_deviation(scan().clone(), &doc, "fixture", SIZE, Preset::Una, None).err().expect("a solid's fault refuses");
-    assert!(e.starts_with("line ") && e.contains("Conflicting"), "{e}");
+    assert!(e.starts_with("line ") && e.contains("this cannot hold together with the rules before it; take it away, or change its figure"), "{e}");
 
     // The journal: an Op enters the document, no solid statement moved: generation kept, the fault counted.
     let mut j = journal_viewer();
@@ -543,7 +543,7 @@ fn a_fault_no_solid_reads_still_measures() {
     assert_eq!((src.generation, src.measured, src.refused.as_deref()), (0, 0, None), "an Op does not re-measure");
     let lines = corner(map);
     println!("{}", lines.join("\n"));
-    assert!(lines.iter().any(|l| l.starts_with("fault line ") && l.ends_with(": NoMachine o1")), "{lines:?}");
+    assert!(lines.iter().any(|l| l.starts_with("fault line ") && l.ends_with(", o1: there is no machine in the document; add a machine line above this one")), "{lines:?}");
     assert_eq!(lines.last().map(String::as_str), Some("design=journal@0 solids=2 faults=1"), "{lines:?}");
 }
 
@@ -856,9 +856,12 @@ fn a_click_on_a_corner_fault_line_selects_its_statement() {
     let lines = corner(v.view.deviation.as_ref().unwrap());
     println!("{}", lines.join("\n"));
     let (i, line) = lines.iter().enumerate().find(|(_, l)| l.starts_with("fault line ")).expect("a fault line on the corner");
-    let n: u32 = line["fault line ".len()..].split(':').next().unwrap().parse().expect("its line number");
-    let text = line.to_uppercase();
-    let (x0, y0) = vug_view::deviation::line_at(SIZE.0, &text, i);
+    let n: u32 = line["fault line ".len()..].split([',', ':']).next().unwrap().parse().expect("its line number");
+    // Its last row: a line wider than the frame is wrapped, and every row of it is the line.
+    let rows = vug_view::deviation::corner_rows(&lines, SIZE.0);
+    let (k, text) = rows.iter().enumerate().rfind(|(_, r)| r.0 == i).map(|(k, r)| (k, r.1.clone())).unwrap();
+    assert!(rows.iter().filter(|r| r.0 == i).count() > 1 && rows.iter().filter(|r| r.0 == i).map(|r| r.1.as_str()).collect::<Vec<_>>().join(" ") == line.to_uppercase(), "whole, in rows");
+    let (x0, y0) = vug_view::deviation::line_at(SIZE.0, &text, k);
     let (x, y) = ((x0 + 4.0 * text.chars().count() as f32) as f64, (y0 + vug_view::deviation::LINE_PX * 0.5) as f64);
     assert!(!v.view.design.journal.panel, "the panel starts hidden");
     v.input(&bandy::SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
@@ -963,9 +966,11 @@ fn the_corner_moves_left_of_the_shown_panel_and_its_fault_click_hits() {
         }
     }
     let (i, line) = lines.iter().enumerate().find(|(_, l)| l.starts_with("fault line ")).expect("a fault line on the corner");
-    let n: u32 = line["fault line ".len()..].split(':').next().unwrap().parse().expect("its line number");
-    let text = line.to_uppercase();
-    let (fx, fy) = line_at(right, &text, i);
+    let n: u32 = line["fault line ".len()..].split([',', ':']).next().unwrap().parse().expect("its line number");
+    let rows = vug_view::deviation::corner_rows(&lines, right);
+    let (k, text) = rows.iter().enumerate().find(|(_, r)| r.0 == i).map(|(k, r)| (k, r.1.clone())).unwrap();
+    assert!(rows.iter().filter(|r| r.0 == i).all(|r| 8.0 * r.1.chars().count() as f32 + 6.0 <= right as f32), "every row of it clears the panel: {rows:?}");
+    let (fx, fy) = line_at(right, &text, k);
     let (x, y) = ((fx + 4.0 * text.chars().count() as f32) as f64, (fy + LINE_PX * 0.5) as f64);
     assert!((x as f32) < x0, "the click is left of the panel");
     let o1 = v.view.design.journal.doc.stmts.iter().position(|s| s.id() == Some("o1")).expect("the Op");
@@ -1381,7 +1386,7 @@ fn a_held_document_opens_the_map_held_and_its_fix_re_measures() {
     println!("{}", lines.join("\n"));
     assert_eq!(map.held.as_deref(), Some("post"));
     assert!(lines.contains(&"held=post".to_string()), "{lines:?}");
-    assert!(lines.contains(&format!("fault line {line}: NoProfile post")), "{lines:?}");
+    assert!(lines.iter().any(|l| l.starts_with(&format!("fault line {line}, post: the outline named does not close; join its ends"))), "{lines:?}");
     assert_eq!(lines.last().map(String::as_str), Some("design=journal@0 solids=1 faults=1"), "{lines:?}");
     assert!(!map.names.is_empty() && map.names.iter().all(|n| !n.starts_with("post/")), "the box alone: {:?}", map.names);
     let rms0 = map.result.as_ref().map(|d| d.stats.rms_mm).map_err(|e| format!("{e:?}"));
@@ -1442,10 +1447,10 @@ fn two_held_roots_name_both_on_the_corner_and_the_first_fix_re_measures() {
     let lines = corner(map);
     println!("{}", lines.join("\n"));
     assert_eq!(map.held.as_deref(), Some("post,post2"));
-    assert!([String::from("held=post,post2"), format!("fault line {line}: NoProfile post"), format!("fault line {line2}: NoProfile post2")].map(|w| lines.iter().position(|l| *l == w)).windows(2).all(|p| p[0].is_some() && p[0] < p[1]), "VUGFACEJOURNALHOLDREST (SR611): held= order unchanged, named first: {lines:?}");
+    assert!([String::from("held=post,post2"), format!("fault line {line}, post: the outline named does not close; join its ends"), format!("fault line {line2}, post2: the outline named does not close; join its ends")].map(|w| lines.iter().position(|l| l.starts_with(&w))).windows(2).all(|p| p[0].is_some() && p[0] < p[1]), "VUGFACEJOURNALHOLDREST (SR611): held= order unchanged, named first: {lines:?}");
     assert!(lines.contains(&"held=post,post2".to_string()), "{lines:?}");
-    assert!(lines.contains(&format!("fault line {line}: NoProfile post")), "{lines:?}");
-    assert!(lines.contains(&format!("fault line {line2}: NoProfile post2")), "{lines:?}");
+    assert!(lines.iter().any(|l| l.starts_with(&format!("fault line {line}, post: the outline named does not close; join its ends"))), "{lines:?}");
+    assert!(lines.iter().any(|l| l.starts_with(&format!("fault line {line2}, post2: the outline named does not close; join its ends"))), "{lines:?}");
     assert_eq!(lines.last().map(String::as_str), Some("design=journal@0 solids=1 faults=2"), "{lines:?}");
 
     // The first root's card: Tab to the post's own circle, Return replaces it and the map re-measures.

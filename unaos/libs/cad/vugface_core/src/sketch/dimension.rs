@@ -605,7 +605,19 @@ pub(super) fn dimension_overlay<X: Face>(view: &View<X>, face: &SketchFace, fr: 
         if let Some(t) = pull_label(view) {
             if let Some((x, y)) = view.project_f64(p.centroid) {
                 let refused = view.design.combine.as_ref().is_some_and(|c| c.refused.is_some());
-                raster::text(fr, &t, x as f32 + 6.0, y as f32 - 28.0, rgba(if refused { REFUSED } else { ACTIVE }));
+                let (x, y, col) = (x as f32 + 6.0, y as f32 - 28.0, rgba(if refused { REFUSED } else { ACTIVE }));
+                // DEBUG-NAMES (SR1758): a refusal is a sentence, shown whole: past the frame's side it is wrapped, its rows growing upward, and moved
+                // left until a row holds forty letters.
+                let w = fr.width as f32;
+                let rows = if refused && x + 8.0 * t.chars().count() as f32 > w {
+                    crate::study::paint::wrap(&t, libm::floorf((w - 8.0 - x.min(w - 328.0).max(4.0)) / 8.0).max(1.0) as usize)
+                } else {
+                    alloc::vec![t]
+                };
+                let left = if rows.len() > 1 { x.min(w - 328.0).max(4.0) } else { x };
+                for (k, row) in rows.iter().enumerate() {
+                    raster::text(fr, row, left, y - 14.0 * (rows.len() - 1 - k) as f32, col);
+                }
             }
         }
     }

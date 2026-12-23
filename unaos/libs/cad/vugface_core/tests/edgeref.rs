@@ -269,9 +269,9 @@ fn a_gone_source_is_held_named_in_words_and_its_fix_removes_the_fillet() {
     assert!(f.key("Delete"));
     assert_eq!(f.v.design.journal.note.as_deref(), Some("deleted s1o"));
     let j = &f.v.design.journal;
-    let faults: Vec<String> = j.faults.iter().map(|x| format!("{:?} {}", x.fault, x.id)).collect();
+    let faults: Vec<String> = j.faults.iter().map(|x| x.to_string()).collect();
     println!("{faults:?}");
-    assert!(faults.iter().any(|w| w.starts_with("SourceGone(") && w.ends_with(" f0")), "{faults:?}");
+    assert!(faults.iter().any(|w| w.contains(", f0: the word [") && w.contains("on no face of the body")), "{faults:?}");
     assert!(rel(f.volume(), 12000.0) <= PIN, "the plate draws (held fillet dropped): {}", f.volume());
     // Reopened from its text: the defect this arc fixes (before it, a source-word fillet's SourceGone held the plate's
     // body in doc_core's table and the face drew no body at all).
@@ -298,8 +298,8 @@ fn a_gone_source_is_held_named_in_words_and_its_fix_removes_the_fillet() {
 fn an_edit_past_its_body_is_held_and_its_card_names_the_statement_to_use() {
     let mut f = open(&format!("{}fillet late on=plate edges=[[edge [swept extrude s1l1] [swept extrude s1l2]]] r=2\n", through_hole()));
     assert!(rel(f.volume(), 12000.0 - 250.0 * PI) <= PIN, "the bored plate draws");
-    let faults: Vec<String> = f.v.design.journal.faults.iter().map(|x| format!("{:?} {}", x.fault, x.id)).collect();
-    assert_eq!(faults, ["EditPast: on=plate is the body as it was before hole, so this edit would be left out; write on=hole late"]);
+    let faults: Vec<String> = f.v.design.journal.faults.iter().map(|x| format!("{} {}", x.fault.words(), x.id)).collect();
+    assert_eq!(faults, ["on=plate is the body as it was before hole, so this edit would be left out; write on=hole late"]);
     f.row("fillet late ");
     let fix = f.v.design.journal.offered().expect("a fix on the held fillet");
     assert!(fix.text.starts_with("fillet late on=hole edges=[[edge [swept extrude s1l1] [swept extrude s1l2]]] r=2"), "{}", fix.text);

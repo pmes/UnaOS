@@ -207,7 +207,7 @@ fn a_refused_edit_keeps_the_geometry_and_names_the_line() {
     assert!(typed(&mut vw, "0"));
     assert!(key(&mut vw, "Return"));
     let note = vw.view.design.journal.note.clone().expect("refused");
-    assert!(note.starts_with(&format!("line {}:", x + 2)), "the extrude's line named: {note}");
+    assert!(note.starts_with(&format!("line {},", x + 2)), "the extrude's line named: {note}");
     assert_eq!(doc(&vw), &before);
     assert!((volume(&vw) - 1600.0).abs() < 1e-4);
 }
@@ -487,7 +487,7 @@ fn a_doc_with_an_op_naming_no_machine_opens_with_its_fault_and_a_body() {
     // A conflicting fix in the box's sketch: a solid reads it, the journal refuses by line as before.
     let d = doc_core::read(&BOX_DRILL.replace("fix f4 sketch=s1 p=p4 at=[0 10]\n", "fix f4 sketch=s1 p=p4 at=[0 10]\nfix f5 sketch=s1 p=p1 at=[1 1]\n")).expect("reads");
     let e = Viewer::open_doc(d, "box", (W, H), Preset::Una).err().expect("a solid's fault refuses");
-    assert!(e.starts_with("line ") && e.contains("Conflicting"), "{e}");
+    assert!(e.starts_with("line ") && e.contains("this cannot hold together with the rules before it; take it away, or change its figure"), "{e}");
 }
 
 // VUGFACEJOURNALFAULTFIX (LEDGER SR578): the box and drill with the shop's library machine; the panel deletes the machine

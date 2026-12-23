@@ -173,7 +173,7 @@ fn every_hole_word_typed_back_lands_on_its_face() {
     // A segment the hole has not, and a hole not made yet, are sources that are gone, named as typed.
     let d = doc(&format!("{PLATE}{holes}"));
     let gone = found(&d, "[operand 1 [swept revolve h2.bottom]]").unwrap_err();
-    assert!(gone.contains("SourceGone") && gone.contains("h2.bottom"), "{gone}");
+    assert!(gone.contains("on no face of the body") && gone.contains("h2.bottom") && !gone.contains("SourceGone"), "{gone}");
 }
 
 /// A face a person picks spells back as the same word.

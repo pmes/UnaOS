@@ -196,7 +196,7 @@ fn a_path_a_sweep_does_not_take_is_said_at_its_line() {
         println!("{}", r.failures[0]);
         r.failures[0].to_string()
     };
-    assert_eq!(said(&ELBOW.replace("value=50", "value=16")), "line 16, pipe: Brep: a bend of radius 16 mm in the path is tighter than the profile, which reaches 17 mm toward its centre; make the bend's radius more than that");
+    assert_eq!(said(&ELBOW.replace("value=50", "value=16")), "line 16, pipe: a bend of radius 16 mm in the path is tighter than the profile, which reaches 17 mm toward its centre; make the bend's radius more than that");
     // SWEEP-MITRE (SR1651): a corner is taken between two straight runs, not beside an arc.
     assert!(said(&ELBOW.replace("point d sketch=s2 x=(bend) y=(30+bend)", "point d sketch=s2 x=(bend) y=(30+bend)\npoint f sketch=s2 x=(bend+20) y=(60+bend)").replace("line on sketch=s2 a=d b=e", "line on sketch=s2 a=d b=f")).contains("the path has a corner"));
     assert!(said(&ELBOW.replace("point a sketch=s2 x=0 y=0", "point a sketch=s2 x=0 y=2")).contains("must start on the profile's plane"));

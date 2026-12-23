@@ -62,7 +62,7 @@ fn a_flange_over_a_bend_says_what_to_do() {
     let p = format!("{}/../../../../docs/dev/evidence/wave36-seat/vugparts/tried/03-pipe-elbow.vug.txt", env!("CARGO_MANIFEST_DIR"));
     let d = read(&std::fs::read_to_string(&p).unwrap()).unwrap();
     let said = replay(&d, d.tol).failures[0].to_string();
-    assert!(said.starts_with("line 16, fa: Brep: a straight round wall runs along the bend of a pipe") && said.contains("draw the flange or the collar outward from the end of the bend"), "{said}");
+    assert!(said.starts_with("line 16, fa: a straight round wall runs along the bend of a pipe") && said.contains("draw the flange or the collar outward from the end of the bend"), "{said}");
 }
 
 /// A person reads what is wrong and what to do, not the program's own names for it.
@@ -74,5 +74,5 @@ extrude boss sketch=t outer=k dir=[0 0 1] length=12 as=join into=bar\n";
     let d = read(text).unwrap();
     let r = replay(&d, d.tol);
     let said = r.failures[0].to_string();
-    assert_eq!(said, "line 15, boss: Brep: an edge only touches a round edge there and runs on past it; move one of them a little, or make one narrower (tangent edges)");
+    assert_eq!(said, "line 15, boss: an edge only touches a round edge there and runs on past it; move one of them a little, or make one narrower (tangent edges)");
 }

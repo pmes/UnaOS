@@ -279,11 +279,11 @@ fn a_computed_value_the_statement_refuses_is_named_at_its_line() {
     assert!(r.bodies.is_empty());
     let lit = canonical(&PLATE.replace("r=(min(w,h)/8)", "r=-60"));
     assert_eq!(replay(&lit, lit.tol).failures, r.failures, "the literal's refusal, the same");
-    assert_eq!(format!("{:?}", r.failures[0].fault), NEGATIVE_RADIUS_FAULT);
+    assert_eq!(r.failures[0].fault.words(), NEGATIVE_RADIUS_FAULT);
 }
 
 /// MEASURED on the first run: the fault replay names for a computed radius of -60, at the sweeping feature's line.
-const NEGATIVE_RADIUS_FAULT: &str = "Brep: the profile arc radius given makes no shape; it must be greater than zero";
+const NEGATIVE_RADIUS_FAULT: &str = "the profile arc radius given makes no shape; it must be greater than zero";
 
 #[test]
 fn replay_with_refuses_by_name() {

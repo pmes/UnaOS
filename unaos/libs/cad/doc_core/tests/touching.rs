@@ -48,21 +48,21 @@ fn two_rods_typed_end_to_end_are_one() {
     };
     for w in [format!("[vertex {lo} {lo} {hi}]"), format!("[vertex {lo} {hi} {hi}]"), format!("[vertex {cap} {hi} {hi}]")] {
         for l in kinds(&w) {
-            assert!(said(&l).contains("f: WrongKind(\"vertex "), "{l}: {}", said(&l));
+            assert!(said(&l).contains("] names a corner, and "), "{l}: {}", said(&l));
         }
     }
     // Inside a face's word: a corner's round, a rounding of the ring.
     for w in [format!("[corner fillet [vertex {lo} {hi} {hi}]]"), format!("[blend fillet [edge {lo} {hi}]]")] {
         for l in &kinds(&w)[2..] {
-            assert!(said(l).contains("f: SourceGone: "), "{l}: {}", said(l));
+            assert!(said(l).contains(" on no face of the body"), "{l}: {}", said(l));
         }
     }
     // The ring's own word named two edges and was refused; it is the seam's now, and a seam is not rounded.
     let ring = format!("[edge {lo} {hi}]");
     for l in &kinds(&ring)[..2] {
-        assert!(said(l).ends_with("Brep: a round face and a round face cut into each other there along an edge that is not built; keep them apart, or change the size or the place of one"), "{l}: {}", said(l));
+        assert!(said(l).ends_with(": a round face and a round face cut into each other there along an edge that is not built; keep them apart, or change the size or the place of one"), "{l}: {}", said(l));
     }
     for l in &kinds(&ring)[2..] {
-        assert!(said(l).contains("f: WrongKind("), "{l}: {}", said(l));
+        assert!(said(l).contains("] names an edge, and a face goes here; pick a face"), "{l}: {}", said(l));
     }
 }

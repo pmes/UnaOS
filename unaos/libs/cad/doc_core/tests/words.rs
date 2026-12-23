@@ -4,16 +4,18 @@
 //! DEBUG-NAMES (LEDGER SR1758): every refusal a document can meet is a sentence. Each variant is said once here; the list below is held to the enum
 //! by a match with no `_` arm, so a new one is added here or this file does not compile.
 
-use doc_core::{Refusal, Target, What, read};
+use doc_core::{Fault, Refusal, Target, What, read};
 
 fn s(x: &str) -> String {
     x.into()
 }
 
-/// What no sentence may hold: the variant's own name, a brace, a path, an id or a name_with_underscores. (`u{..}` is what a person types.)
+/// What no sentence may hold: the variant's own name, a brace, a path, an id or a name_with_underscores. (`u{..}` is what a person types, MPa a unit.)
 fn plain(name: &str, said: &str) {
-    let t = said.replace("u{..}", "");
-    assert!(!t.contains(name) && !["{", "}", "::", "Id("].iter().any(|x| t.contains(x)), "{name}: {said}");
+    let t = said.replace("u{..}", "").replace("MPa", "");
+    // The words a person knows may stand before a sentence: "Hole: ...".
+    let known = ["Pattern", "Hole", "Thread", "Material"].contains(&name);
+    assert!((known || !t.contains(name)) && !["{", "}", "::", "Id("].iter().any(|x| t.contains(x)), "{name}: {said}");
     assert!(!t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| w.len() > 1 && w.contains('_') && !w.starts_with('_') && !w.ends_with('_')), "{name}, snake case: {said}");
     assert!(!t.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w.chars().next().is_some_and(|c| c.is_ascii_uppercase()) && w.chars().skip(1).any(|c| c.is_ascii_uppercase()) && w.chars().any(|c| c.is_ascii_lowercase())), "{name}, a program's name: {said}");
     assert!(!said.ends_with('.') && said.len() > 12, "{name}: {said}");
@@ -86,4 +88,126 @@ fn a_line_as_typed_and_what_is_said() {
     assert_eq!(said(&format!("{h}photo path=\"Lüftergehäuse.jpg\" pitch=no\n")), "line 5, column 38: this is not a number that goes here; write one like 12.5, and a count as a whole number from 0 up");
     // A name's kinds are for the sentence alone.
     assert_eq!(What::WrongTarget("s1".into()), What::WrongTarget(Target { id: s("s1"), is: "a sketch", want: "a body" }));
+}
+
+// ---- B: a line that reads and cannot be made ----
+
+/// One of each `Fault`, held to the enum by a match with no `_` arm.
+fn every_fault() -> Vec<Fault> {
+    use brep_core::Refusal as B;
+    let face = |w: Option<&str>| doc_core::FaceChoice { word: w.map(s), area: 12.0, touches: vec![s("swept extrude l1")] };
+    let all = vec![
+        Fault::BadRef { id: s("p1"), kind: doc_core::RefKind::Line }, Fault::Conflicting, Fault::Diverged, Fault::NoProfile { loops: vec![] },
+        Fault::NoProfile { loops: vec![s("l1"), s("c2")] }, Fault::Upstream(s("f1")), Fault::Brep(B::RadiusTooLarge { edge: brep_core::Id(3), max: 9.9995 }),
+        Fault::Brep(B::Unsupported("trimmed curved face")), Fault::InTheWay { by: Some(s("extrude cap_end 0 0")) }, Fault::Make(make_core::Refusal::DepthAboveTop),
+        Fault::NoMachine, Fault::NoSuchEdge { name: s("extrude side 0 9"), edges: vec![] }, Fault::AmbiguousEdge { name: s("extrude side 0 1"), edges: vec![], count: 2 },
+        Fault::EmptyBody, Fault::MultipleSolids { solids: 2 }, Fault::EditPast { on: s("plate"), now: s("hole") },
+        Fault::NoEffect(doc_core::NoEffect { op: brep_core::Op::Difference, body: s("plate") }), Fault::NotSweep,
+        Fault::SourceGone { name: s("swept extrude l2"), source: s("swept extrude l2"), entity: Some(s("l2")) },
+        Fault::WrongKind { name: s("vertex [..]"), want: brep_core::RefKind::Edge, got: brep_core::RefKind::Vertex }, Fault::NotManifold { name: s("edge [..]"), vertex: brep_core::Id(1) },
+        Fault::BadEdgeWord { name: s("rim 0"), what: "arity" }, Fault::Instance { k: 1, fault: Box::new(Fault::Missed) }, Fault::Instance { k: 2, fault: Box::new(Fault::NoMachine) },
+        Fault::Missed, Fault::FullTurn { max: 7 }, Fault::Material(material_core::MaterialError::UnknownMaterial { id: s("steel-x") }),
+        Fault::NoSuchFace { name: s("extrude cap_end 0 0"), faces: vec![s("extrude cap_start 0 0")], unsplit: None },
+        Fault::NoSuchFace { name: s("piece [..]"), faces: vec![], unsplit: Some(s("extrude cap_start 0 0")) },
+        Fault::AmbiguousFace { name: s("extrude cap_end 0 0"), faces: vec![], count: 2, choices: vec![] },
+        Fault::AmbiguousFace { name: s("extrude cap_end 0 0"), faces: vec![], count: 2, choices: vec![face(Some("piece [..]")), face(None)] },
+        Fault::BadFaceWord { name: s("cap"), what: "arity" }, Fault::Hole(doc_core::hole::HoleFault::OffFace { face: s("extrude cap_end 0 0") }),
+        Fault::FaceOnSeveral { name: s("extrude cap_end 0 0"), bodies: vec![s("a"), s("b")] }, Fault::FaceOnNone { name: s("extrude cap_end 0 0"), bodies: vec![s("a")] },
+        Fault::NotInStudy { body: s("pin"), study: s("t1") }, Fault::Thread(s("M10 has no pitch of 1.1 mm; it has 1.5, 1.25, 1 and 0.75")),
+    ];
+    let kinds = |f: &Fault| match f {
+        Fault::BadRef { .. } => 0, Fault::Conflicting => 1, Fault::Diverged => 2, Fault::NoProfile { .. } => 3, Fault::Upstream(_) => 4, Fault::Brep(_) => 5, Fault::InTheWay { .. } => 6,
+        Fault::Make(_) => 7, Fault::NoMachine => 8, Fault::NoSuchEdge { .. } => 9, Fault::AmbiguousEdge { .. } => 10, Fault::EmptyBody => 11, Fault::MultipleSolids { .. } => 12,
+        Fault::EditPast { .. } => 13, Fault::NoEffect(_) => 14, Fault::NotSweep => 15, Fault::SourceGone { .. } => 16, Fault::WrongKind { .. } => 17, Fault::NotManifold { .. } => 18,
+        Fault::BadEdgeWord { .. } => 19, Fault::Instance { .. } => 20, Fault::Missed => 21, Fault::FullTurn { .. } => 22, Fault::Material(_) => 23, Fault::NoSuchFace { .. } => 24,
+        Fault::AmbiguousFace { .. } => 25, Fault::BadFaceWord { .. } => 26, Fault::Hole(_) => 27, Fault::FaceOnSeveral { .. } => 28, Fault::FaceOnNone { .. } => 29,
+        Fault::NotInStudy { .. } => 30, Fault::Thread(_) => 31,
+    };
+    let mut got: Vec<i32> = all.iter().map(kinds).collect();
+    got.sort();
+    got.dedup();
+    assert_eq!(got, (0..=31).collect::<Vec<_>>(), "one of each is said");
+    all
+}
+
+/// The faces' and edges' own words, which a person picks and the document keeps, stand in brackets: `[extrude cap_end 0 0]`.
+fn unworded(t: &str) -> String {
+    let (mut out, mut deep) = (String::new(), 0);
+    for c in t.chars() {
+        match c {
+            '[' => deep += 1,
+            ']' => deep -= 1,
+            _ if deep == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+#[test]
+fn every_line_that_cannot_be_made_says_what_to_change() {
+    for f in every_fault() {
+        println!("{f:?}\n    -> {}", f.words());
+        plain(&name(&format!("{f:?}")), &unworded(&f.words()));
+    }
+}
+
+/// The 25 of make_core, moves, places and layers counted from 1, lengths in mm.
+#[test]
+fn every_machining_step_that_gives_no_program_says_what_to_change() {
+    use make_core::Refusal as M;
+    let u = make_core::machine::Units::Mm;
+    let mut all = vec![
+        M::OutsideEnvelope { at: 11, x: 210.0, y: 40.0, z: -5.00001 }, M::FeedAboveMax { at: 0, feed: 9000.0, max: 5000.0 }, M::BadFeed { at: 2, feed: 0.0 }, M::RapidIntoStock { at: 4 },
+        M::FixtureCollision { at: 5, fixture: s("vise") }, M::UnknownTool { at: 0, tool: 3 }, M::UnitsMismatch { program: u, machine: u }, M::MachineInvalid { what: "safe_z outside envelope" },
+        M::OpOwed { op: "LaserCut", owed: "VUG-MAKE-LASER" }, M::ContourDegenerate { what: "zero area" }, M::ContourSelfIntersects, M::ToolTooLarge { tool: 2 }, M::DepthAboveTop,
+        M::Unsayable { dialect: make_core::gcode::Dialect::Marlin, at: 6, what: "arc" }, M::Unsupported { line: 4, word: s("G5") }, M::Parse { line: 4, what: "R arc with equal ends" },
+        M::IslandOutsideOutline { island: 0 }, M::OutlineSelfIntersects, M::NoRings, M::NoEntry { tool: 1 }, M::BadParameter { what: "chord not positive" }, M::OpenLoop { layer: 0, gap: 0.25 },
+        M::SliceInvalid { what: "part thinner than the first layer" }, M::StepoverLeavesCore { tool: 1 }, M::RestNoEntry { region: 0, tool: 2 },
+    ];
+    let n = all.len();
+    for w in ["stock size not positive", "stepover outside (0, DC]", "stepover not positive", "tool radius not positive", "rest tool not smaller than the first", "ramp angle outside (0, 90) degrees",
+        "face rectangle min above max", "cell not positive", "non-finite vertex", "machine is not an FDM printer", "empty triangle soup", "tool number repeated", "envelope outside axis travel",
+        "envelope min above max", "axis min above max", "axis limit not positive", "fewer than 3 points", "edge reverses", "something new"] {
+        all.push(M::BadParameter { what: w });
+    }
+    for (i, m) in all.into_iter().enumerate() {
+        let (d, said) = (format!("{m:?}"), Fault::Make(m).words());
+        println!("{d}\n    -> {said}");
+        plain(&name(&d), &said);
+        assert!(i < n || !said.contains(d.split('"').nth(1).unwrap()), "{said}");
+    }
+}
+
+#[test]
+fn every_material_that_is_refused_says_what_to_change() {
+    use material_core::{Field, MaterialError as E, Unit};
+    let id = || s("al-x");
+    for e in [E::MaterialField { id: id(), field: Field::YoungXy }, E::FieldNotInModel { id: id(), field: Field::UltimateZ }, E::NonPhysical { id: id(), field: Field::Density, value: -1.0 },
+        E::PoissonBounds { id: id(), field: Field::Poisson, value: 0.7 }, E::UltimateBelowYield { id: id(), yield_mpa: 200.0, ultimate_mpa: 100.0 }, E::NotPositiveDefinite { id: id(), min_eigen: -1.0 },
+        E::NotReciprocal { id: id(), i: 0, j: 1 }, E::UnitKind { id: id(), field: Field::Density, unit: Unit::MPa }, E::EmptySource { what: "by" }, E::NonFinite { value: f64::NAN },
+        E::InfillBelowSolid { density: 0.4 }, E::InfillOutOfRange { density: 1.4 }, E::Duplicate { id: id() }, E::UnknownMaterial { id: id() }] {
+        let (d, said) = (format!("{e:?}"), Fault::Material(e).words());
+        println!("{d}\n    -> {said}");
+        plain(&name(&d), &said);
+    }
+}
+
+/// What is counted is counted from 1, and a length is in mm, to a ten thousandth.
+#[test]
+fn moves_layers_and_places_are_counted_from_one() {
+    use make_core::Refusal as M;
+    for (m, want) in [
+        (M::OutsideEnvelope { at: 0, x: 210.0, y: 40.125, z: -5.00001 }, "the tool leaves the machine's reach at move 1, at 210 40.125 -5 mm; move the part, or use a larger machine"),
+        (M::FeedAboveMax { at: 1, feed: 9000.0, max: 5000.0 }, "move 2 asks for 9000 mm/min, and the machine does 5000 at most; lower the feed"),
+        (M::BadFeed { at: 2, feed: 0.0 }, "move 3 has no feed; give a feed greater than 0 mm/min"),
+        (M::RapidIntoStock { at: 3 }, "the fast move 4 runs through the stock; raise the safe height, or start the cut higher"),
+        (M::FixtureCollision { at: 4, fixture: s("vise") }, "move 5 runs into the fixture vise; move the fixture, or the part"),
+        (M::IslandOutsideOutline { island: 0 }, "island 1 is not wholly inside the outline; move it in"),
+        (M::OpenLoop { layer: 0, gap: 0.25 }, "the body is open at layer 1: its outline has a gap of 0.25 mm; mend the body there"),
+        (M::RestNoEntry { region: 0, tool: 2 }, "tool 2 has no way into what is left at place 1; use a narrower tool, or one with cc=yes"),
+    ] {
+        assert_eq!(Fault::Make(m).words(), want);
+    }
+    assert!(Fault::Make(M::Unsayable { dialect: make_core::gcode::Dialect::Marlin, at: 6, what: "arc" }).words().contains("move 7"));
 }
