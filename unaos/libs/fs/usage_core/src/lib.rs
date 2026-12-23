@@ -24,6 +24,7 @@
 //! * [`words`] — every sentence a person reads, in plain words and sizes.
 //! * [`card`] — the hover card (AMBERHOVER): context for whatever the pointer rests on, and the preview hook.
 //! * [`face`] — the interactive view: a state machine driven by input events, painted into RGBA.
+//! * [`window`] — the file window: the browser and the by-size view in one, the way between them, its keys and pixels.
 //! * [`browse`] — the file browser's rule (FINDERTHUMBS): pictures and glyphs in its rows, its asks, its card.
 //!
 //! Nothing in this crate removes, writes or moves anything: the answers are data a face shows and a person acts on.
@@ -46,6 +47,7 @@ pub mod model;
 pub mod treemap;
 #[cfg(feature = "unafs")]
 pub mod unafs_walk;
+pub mod window; // BROWSER-CARD-WINDOW (SR1829): one window over the browser's list and the by-size view
 pub mod words;
 
 pub use candidates::{Candidate, CandidateKind, Plan, Returns, Undo, candidates, freed, offered, plan};

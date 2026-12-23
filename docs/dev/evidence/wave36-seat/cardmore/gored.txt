@@ -16,3 +16,17 @@ G12: unaos/libs/media/thumb_core/src/picture.rs: `length_ns: None, of: Some(show
 G13: unaos/libs/media/thumb_core/src/picture.rs: `length_ns: None, of: Some(shown) })` -> `length_ns: None, of: Some((f.width, f.height)) })`: RED ['result:', 'thumbexif_stands_upright_as_the_photo_does'] ['assertion `left == right` failed: orientation 5'] restored=same bytes
 G14: unaos/libs/fs/usage_core/src/card.rs: `units[..units.len() - cut as usize]` -> `units[..units.len()]`: RED ['headlines_utf16_by_its_mark', 'result:'] ['assertion `left == right` failed: 1'] restored=same bytes
 G15: unaos/libs/fs/usage_core/src/card.rs: `Some(utf16(t, u16::from_be_bytes))` -> `Some(utf16(t, u16::from_le_bytes))`: RED ['headlines_utf16_by_its_mark', 'result:'] ['assertion `left == right` failed'] restored=same bytes
+G16: unaos/libs/fs/usage_core/src/window.rs: `if self.carded() && self.now.saturating_sub(self.quiet) >= LINGER_MS {` -> `if false {`: RED ['result:', 'window_a_card_does_not_stay_for_ever'] ['its time ran out'] restored=same bytes
+G17: unaos/libs/fs/usage_core/src/window.rs: `if new {
+            self.quiet = self.now;
+        }` -> ``: RED ['result:', 'window_a_card_does_not_stay_for_ever'] ['assertion failed: r.w.carded()'] restored=same bytes
+G18: unaos/libs/fs/usage_core/src/window.rs: `if let Some(f) = self.size.as_mut().filter(|_| n.gone) {
+                    f.mark_stale(path);
+             ` -> ``: RED ['result:', 'window_says_what_it_waits_for_and_what_it_will_not_do'] ['Some("“Trip” is no longer there: it was moved or removed after this view was made.")'] restored=same bytes
+G19: unaos/libs/fs/usage_core/src/window.rs: `if self.size.is_some() {
+                    self.by_size = true;
+                } else {` -> `{`: RED ['result:', 'window_there_and_back_by_the_keys'] ['assertion `left == right` failed'] restored=same bytes
+G20: unaos/libs/fs/usage_core/src/window.rs: `Input::Key(Key::Esc, _) => top && f.card.is_none(),` -> `Input::Key(Key::Esc, _) => f.card.is_none(),`: RED ['result:', 'window_there_and_back_by_the_keys'] ['assertion `left == right` failed'] restored=same bytes
+G22: unaos/libs/fs/usage_core/src/browse.rs: `(if beside { end } else` -> `(if true { end } else`: RED ['result:', 'window_there_and_back_by_the_pointer'] ['by the pointer, under the row: Rect { x: 586, y: 81, w: 300, h: 240 }'] restored=same bytes
+G21: unaos/libs/fs/usage_core/src/window.rs: `(self.folder, self.size, self.wanted) = (folder, None, false);` -> `(self.folder, self.wanted) = (folder, false);`: RED ['result:', 'window_there_and_back_by_the_keys'] ['assertion `left == right` failed'] restored=same bytes
+G23: handlers/matrix/src/face.rs: `self.finder.run_verb(FsVerb::Delete, p.trim_start_matches('/'), None, false)` -> `self.finder.run_verb(FsVerb::NewFolder, "", Some("x"), false)`: RED ['filewindow_there_and_back_and_nothing_changed', 'result:'] ['assertion `left == right` failed: nothing was removed, moved, renamed or written'] restored=same bytes

@@ -7,7 +7,8 @@
 //! usage_core's ([`Pane`]); this file is the platform arm: the folder listed by [`Finder::list`], a row's facts by one
 //! `lstat`, the pictures by the process's ONE thumbnail service, and the folder's sizes walked on a thread of their
 //! own, the first time something is pointed at. BROWSER-CARD-BIG (LEDGER SR1828): a card does not wait for that walk; it
-//! opens with what is known and counts up as the walk says how far it is ([`Known`]). No window calls it yet (docs/dev/evidence/wave36-seat/finderthumbs/live-browser.md).
+//! opens with what is known and counts up as the walk says how far it is ([`Known`]). The window over it is [`crate::face`]
+//! (SR1829), which shares [`Sizes`] with this view.
 
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -40,17 +41,62 @@ impl Drop for Walk {
     }
 }
 
-/// One folder of the browser.
-pub struct BrowserView {
-    pub listing: BrowseListing,
-    pub pane: Pane,
-    pub thumbs: ThumbClient,
+/// One folder's sizes: its ONE walk, on a thread from the first time they are wanted, and what it has said.
+pub struct Sizes {
+    folder: String,
     vol: StdVolume,
     config: Config,
     model: Option<Usage>,
     walk: Option<Walk>,
     /// What the walk has counted; once it is stopped (a folder past its budget) all there will be, and it is not tried again.
     count: Count,
+}
+
+impl Sizes {
+    pub fn new(root: std::path::PathBuf, folder: &str, config: Config) -> Sizes {
+        let (vol, config) = (StdVolume::new(root), Config { whole_volume: false, ..config });
+        Sizes { folder: folder.to_string(), count: Count::new(vol.costs(), config), vol, config, model: None, walk: None }
+    }
+
+    /// The walk is under way.
+    pub fn walking(&self) -> bool {
+        self.walk.is_some()
+    }
+
+    pub fn known(&self) -> Known<'_> {
+        self.model.as_ref().map_or(Known::SoFar(&self.count), Known::Whole)
+    }
+
+    /// The frame pass, never waiting: the walk begun if it is `wanted` and never was, and what it has said since taken over.
+    pub fn frame(&mut self, wanted: bool) {
+        if self.model.is_some() || self.count.stopped {
+            return;
+        }
+        match self.walk.as_ref().map(|w| w.done.try_recv()) {
+            None if wanted => self.walk = Some(walk(self.vol.root().to_path_buf(), self.folder.clone(), self.config)),
+            None => {}
+            Some(r) => {
+                // Its last words are taken before it is let go of; while it is speaking, the next frame has them.
+                if let Some(mut said) = self.walk.as_ref().and_then(|w| w.said.try_lock().ok()) {
+                    self.count.take(&mut said);
+                }
+                if !matches!(r, Err(TryRecvError::Empty)) {
+                    self.model = r.ok().flatten();
+                    self.count.stopped = self.model.is_none();
+                    self.walk = None;
+                }
+            }
+        }
+    }
+}
+
+/// One folder of the browser.
+pub struct BrowserView {
+    pub listing: BrowseListing,
+    pub pane: Pane,
+    pub thumbs: ThumbClient,
+    vol: StdVolume,
+    sizes: Sizes,
 }
 
 impl BrowserView {
@@ -63,17 +109,12 @@ impl BrowserView {
     pub fn of(finder: &Finder, listing: BrowseListing, config: Config, mode: Mode, view: View, bounds: Rect) -> BrowserView {
         let root = finder.root().to_path_buf();
         let pane = Pane::new(rows_of(&listing), mode, view, bounds);
-        let vol = StdVolume::new(root.clone());
-        let config = Config { whole_volume: false, ..config };
         let v = BrowserView {
+            sizes: Sizes::new(root.clone(), &listing.path, config),
             listing,
             pane,
             thumbs: crate::thumbs::service().client(root.clone()),
-            count: Count::new(vol.costs(), config),
-            vol,
-            config,
-            model: None,
-            walk: None,
+            vol: StdVolume::new(root),
         };
         v.room();
         v
@@ -87,7 +128,7 @@ impl BrowserView {
 
     /// The folder's sizes are being walked.
     pub fn walking(&self) -> bool {
-        self.walk.is_some()
+        self.sizes.walking()
     }
 
     fn room(&self) {
@@ -96,26 +137,9 @@ impl BrowserView {
 
     /// The face's frame pass, never waiting: the card and the rows' pictures. True when something on screen changed.
     pub fn frame(&mut self) -> bool {
-        if self.model.is_none() && !self.count.stopped {
-            match self.walk.as_ref().map(|w| w.done.try_recv()) {
-                None if self.pane.resting() => self.walk = Some(walk(self.vol.root().to_path_buf(), self.listing.path.clone(), self.config)),
-                None => {}
-                Some(r) => {
-                    // Its last words are taken before it is let go of; while it is speaking, the next frame has them.
-                    if let Some(mut said) = self.walk.as_ref().and_then(|w| w.said.try_lock().ok()) {
-                        self.count.take(&mut said);
-                    }
-                    if !matches!(r, Err(TryRecvError::Empty)) {
-                        self.model = r.ok().flatten();
-                        self.count.stopped = self.model.is_none();
-                        self.walk = None;
-                    }
-                }
-            }
-        }
+        self.sizes.frame(self.pane.resting());
         let vol = &mut self.vol;
-        let known = self.model.as_ref().map_or(Known::SoFar(&self.count), Known::Whole);
-        self.pane.poll(known, &mut |p| vol.facts(p), &mut self.thumbs)
+        self.pane.poll(self.sizes.known(), &mut |p| vol.facts(p), &mut self.thumbs)
     }
 }
 
@@ -212,7 +236,7 @@ mod tests {
         // A walk that has started, holds what they share, and has not answered.
         let (tx, done) = channel();
         let said = Arc::new(Mutex::new(Count::new(v.vol.costs(), config)));
-        v.walk = Some(Walk { stop: Arc::new(AtomicBool::new(false)), said: said.clone(), done });
+        v.sizes.walk = Some(Walk { stop: Arc::new(AtomicBool::new(false)), said: said.clone(), done });
         let (held, release) = (channel(), channel::<()>());
         let holder = std::thread::spawn(move || {
             let mut c = said.lock().unwrap();

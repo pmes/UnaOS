@@ -89,6 +89,11 @@ pub const COUNTING: &str = "Still counting what is in it.";
 pub const COUNTING_AROUND: &str = "Still counting the folder it is in.";
 pub const STOPPED: &str = "There is too much here to count all of it.";
 
+/// BROWSER-CARD-WINDOW (LEDGER SR1829): the file window's own words.
+pub const LIST_KEYS: &str = "u: by size";
+pub const BY_SIZE_SOON: &str = "Counting this folder. It is shown by size as soon as that is done.";
+pub const NOT_OPENED: &str = "This window shows files; it does not open them yet.";
+
 /// USAGE-HOVER (SR1594): the words when an item the view shows is no longer where the view saw it.
 pub fn gone(name: &str) -> String {
     format!("\u{201c}{name}\u{201d} is no longer there: it was moved or removed after this view was made.")
