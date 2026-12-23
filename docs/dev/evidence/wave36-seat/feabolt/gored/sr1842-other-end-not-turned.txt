@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/steps.rs
+- if cycle == Cycle::Reversed { -1.0 }
++ if cycle == Cycle::Reversed { 0.0 }
+cargo test -p fea_core --test joint share_of_the_swing
+
+test a_tight_bolt_feels_its_share_of_the_swing ... FAILED
+thread 'a_tight_bolt_feels_its_share_of_the_swing' (3716) panicked at unaos/libs/cad/fea_core/tests/joint.rs:117:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 2.20s
+
+restored byte for byte

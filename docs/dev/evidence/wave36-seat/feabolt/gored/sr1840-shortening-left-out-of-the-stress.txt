@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/steps.rs
+- x * b.short)
++ x * 0.0 * b.short)
+cargo test -p fea_core --test joint diagram
+
+test the_joint_diagram ... FAILED
+thread 'the_joint_diagram' (2920) panicked at unaos/libs/cad/fea_core/tests/joint.rs:101:13:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.73s
+
+restored byte for byte

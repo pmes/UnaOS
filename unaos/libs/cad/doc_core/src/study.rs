@@ -78,6 +78,7 @@ impl StudyStage {
             fea_core::Stage::Modes { .. } => StudyStage::Modes,
             fea_core::Stage::Buckles { .. } => StudyStage::Buckles,
             fea_core::Stage::Heating => StudyStage::Heating,
+            fea_core::Stage::Reducing | fea_core::Stage::Stepping { .. } => StudyStage::Factoring, // FEA-BOLT (SR1840)
         }
     }
     /// The share of the whole study a stage spans (a face's one bar): meshing 0..0.1, assembling 0.1..0.2, the solve

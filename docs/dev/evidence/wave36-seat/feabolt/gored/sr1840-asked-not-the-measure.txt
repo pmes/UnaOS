@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/joint.rs
+- let still = |change: f64, l: &[f64]| change <= STILL * l.iter().map(|x| libm::fabs(*x)).fold(asked, f64::max);
++ let still = |change: f64, l: &[f64]| change <= STILL * l.iter().map(|x| libm::fabs(*x)).fold(0.0, f64::max);
+cargo test -p fea_core --test joint diagram
+
+test the_joint_diagram ... FAILED
+thread 'the_joint_diagram' (16755) panicked at unaos/libs/cad/fea_core/tests/joint.rs:90:48:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.16s
+
+restored byte for byte

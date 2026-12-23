@@ -210,6 +210,10 @@ pub enum Stage {
     Buckles { step: usize },
     /// FEA-CONDUCTION (SR1736): the temperatures ([`crate::heat`]).
     Heating,
+    /// FEA-BOLT (SR1840): a joint reduced to the corners of its contact faces.
+    Reducing,
+    /// FEA-BOLT (SR1840): step `step` of `of` on them, after `sweeps` sweeps.
+    Stepping { step: usize, of: usize, sweeps: usize },
 }
 
 impl Stage {
@@ -223,6 +227,8 @@ impl Stage {
             Stage::Modes { .. } => "finding the mode shapes",
             Stage::Buckles { .. } => "finding the buckling modes",
             Stage::Heating => "finding the temperatures",
+            Stage::Reducing => "reducing the joint to the corners of its faces",
+            Stage::Stepping { .. } => "putting the loads on in their order",
         }
     }
 }
@@ -250,6 +256,12 @@ impl Progress {
             s.push_str(&alloc::format!(": step {step}"));
             if self.work.is_none() {
                 return s;
+            }
+        }
+        if let Stage::Stepping { step, of, sweeps } = self.stage {
+            s.push_str(&alloc::format!(": step {step} of {of}"));
+            if sweeps > crate::contact::EXPECTED_SWEEPS {
+                s.push_str(&alloc::format!(", still going: {sweeps} sweeps where {} were expected; it is refused at {}", crate::contact::EXPECTED_SWEEPS, crate::contact::MOST_SWEEPS));
             }
         }
         // FEA-CHECK-CAP (SR1519): a buckling step that states its work (the direct check's factor) says it too.
@@ -508,7 +520,7 @@ pub fn roller_edges(s: &Study) -> Result<Vec<support::RollerEdge>, FeaError> {
 }
 
 /// The assembled global load vector (node-major, 3 per active node) and whether a recalled density went into it.
-fn loads(s: &Study, a: &Active, faces: &support::Faces) -> Result<(Vec<f64>, bool), FeaError> {
+pub(crate) fn loads(s: &Study, a: &Active, faces: &support::Faces) -> Result<(Vec<f64>, bool), FeaError> {
     let mut f = vec![0.0f64; a.dofs()];
     let mut recalled = false;
     let add = |f: &mut [f64], nodes: &[usize], fe: &[f64]| {

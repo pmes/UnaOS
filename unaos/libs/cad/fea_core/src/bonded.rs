@@ -44,6 +44,10 @@ use crate::support::{Frames, centre};
 use crate::thermal::Warm;
 use crate::{Stage, element};
 
+#[path = "steps.rs"]
+mod steps; // FEA-BOLT (SR1840)
+pub use steps::run_swung;
+
 /// What every bonded result says.
 pub const GLUED: &str = "the bodies are glued where they touch: no sliding and no gap; the strength of the glue itself is not judged";
 
@@ -69,6 +73,15 @@ pub struct BondedStudy<'a> {
     pub loads: Vec<(usize, Load)>,
     /// FEA-CONTACT (SR1634): the pairs of touching bodies that are NOT glued (crate::contact); empty: all are.
     pub contacts: Vec<Contact>,
+    /// FEA-BOLT (SR1840): bodies tightened to a force, and the step (from 1) each load, and each support that moves, is put on in, in their
+    /// order; an empty list: all in step 1. With no bolt and all in step 1 nothing here is read.
+    pub bolts: Vec<contact::Bolt>,
+    pub load_steps: Vec<usize>,
+    pub support_steps: Vec<usize>,
+    /// Take the road of a study in steps though it has one: the answer is the same (crate::contact's joint).
+    pub reduced: bool,
+    /// The contact corners such a study may have before `JointTooLarge` ([`contact::MOST_CORNERS`]).
+    pub most_corners: usize,
     /// Start the passes from every contact open instead of closed: the settled answer is the same.
     pub start_open: bool,
     /// FEA-COULOMB (SR1795): start a contact with friction from every corner stuck instead of sliding: the settled answer is the same.
@@ -89,7 +102,7 @@ pub struct BondedStudy<'a> {
 
 impl<'a> BondedStudy<'a> {
     pub fn new(bodies: Vec<BondedBody<'a>>, tol: Tol) -> BondedStudy<'a> {
-        BondedStudy { bodies, supports: Vec::new(), loads: Vec::new(), contacts: Vec::new(), start_open: false, start_stuck: false, most_passes: contact::MOST_PASSES, reuse: contact::Reuse::Cheaper, most_iterations: None, road: Road::Auto, precond: Precond::Sa, budget: usize::MAX, tol, heat: None }
+        BondedStudy { bodies, supports: Vec::new(), loads: Vec::new(), contacts: Vec::new(), bolts: Vec::new(), load_steps: Vec::new(), support_steps: Vec::new(), reduced: false, most_corners: contact::MOST_CORNERS, start_open: false, start_stuck: false, most_passes: contact::MOST_PASSES, reuse: contact::Reuse::Cheaper, most_iterations: None, road: Road::Auto, precond: Precond::Sa, budget: usize::MAX, tol, heat: None }
     }
 
     /// Body `i` as a study of its own (its mesh, material, supports and loads; the gravity and the temperature are every
@@ -193,6 +206,8 @@ pub struct BondedResult {
     pub volume: f64,
     /// What each contact carries, in the study's order.
     pub contacts: Vec<ContactResult>,
+    /// FEA-BOLT (SR1840): how a study with bolts or steps came to this answer.
+    pub history: Option<alloc::boxed::Box<contact::History>>,
 }
 
 impl BondedResult {
@@ -265,6 +280,9 @@ pub fn run(s: &BondedStudy) -> Result<BondedResult, FeaError> {
 
 /// Run the study under `watch` ([`crate::run_watched`]'s rules, stages and refusals).
 pub fn run_watched(s: &BondedStudy, watch: &mut dyn FnMut(Progress) -> bool) -> Result<BondedResult, FeaError> {
+    if s.stepped() {
+        return steps::run(s, watch);
+    }
     if s.contacts.is_empty() {
         return run_on(s, None, watch);
     }
@@ -457,7 +475,7 @@ fn run_on(s: &BondedStudy, contacts: Option<&Contacts>, watch: &mut dyn FnMut(Pr
         &w,
         watch,
         &|w: &Study, a: &Active, fr: &Frames, d: &Mats, f: &[f64], sv: Solved, rec: bool, base: usize, watch: &mut dyn FnMut(Progress) -> bool| {
-            results(s, w, a, fr, d, f, sv, rec, base, watch)
+            results(s, w, a, fr, d, f, &sv, None, rec, base, watch)
         },
         |r| &mut r.cost,
     )
@@ -477,7 +495,8 @@ fn results(
     fr: &Frames,
     d: &Mats,
     f: &[f64],
-    sv: Solved,
+    sv: &Solved,
+    history: Option<&contact::History>,
     recalled_in: bool,
     base: usize,
     watch: &mut dyn FnMut(Progress) -> bool,
@@ -503,12 +522,13 @@ fn results(
     if need > s.budget {
         return Err(FeaError::TooLarge { elements: a.elements(), dofs: a.dofs(), bytes: need, budget: s.budget });
     }
-    let m = result::mechanics(w, a, fr, f, &sv)?;
+    let m = result::mechanics(w, a, fr, f, sv)?;
     let (displacement, peak_displacement) = result::displacement_of(a, &sv.u);
     let (_, diagonal) = centre(a);
-    let cost = result::cost_of(&sv, a.nodes.len(), need, m.floor);
+    let cost = result::cost_of(sv, a.nodes.len(), need, m.floor);
     // Each on its body's own elements.
-    let th = studies.iter().map(Warm::of).collect::<Result<Vec<_>, _>>()?;
+    let mut th = studies.iter().map(Warm::of).collect::<Result<Vec<_>, _>>()?;
+    steps::pulled(history, &mut th);
     let bonds = bonds_of(s, d, &th);
     let contacts = match (w.contacts, &sv.contact) {
         (Some(c), Some(z)) => {
@@ -580,7 +600,7 @@ fn results(
     }
     let reactions = crate::reaction::said(w, &m.reactions, &m.balance)?;
     let relative = libm::sqrt(eta2 / (2.0 * m.energy + eta2));
-    Ok(BondedResult { bodies, displacement, peak_displacement, reactions, balance: m.balance, energy: m.energy, work: m.work, cost, relative, recalled, volume, contacts })
+    Ok(BondedResult { bodies, displacement, peak_displacement, reactions, balance: m.balance, energy: m.energy, work: m.work, cost, relative, recalled, volume, contacts, history: history.map(|h| alloc::boxed::Box::new(h.clone())) })
 }
 
 /// What each body's bonds are to crate::settled: its glued faces, those glued to an unlike material (another stiffness or

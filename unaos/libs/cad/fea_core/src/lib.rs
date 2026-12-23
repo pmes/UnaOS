@@ -253,6 +253,24 @@ pub enum FeaError {
     /// FEA-CONTACT (SR1634): the faces of `bodies` slide `by` mm over each other, past [`contact::MOST_SLIDE`] of the narrowest
     /// shared face's `width`.
     ContactSlid { bodies: [usize; 2], by: f64, width: f64 },
+    /// FEA-BOLT (SR1840): `body` cannot be tightened as a bolt: `what`.
+    Bolt { body: usize, what: &'static str },
+    /// FEA-BOLT (SR1840): bolt `body` was to pull with `asked` N and no shortening gives it; `got` at the last try.
+    BoltNotReached { body: usize, asked: f64, got: f64 },
+    /// FEA-BOLT (SR1840): nothing is put on in `step` of `last`.
+    StepEmpty { step: usize, last: usize },
+    /// FEA-BOLT (SR1840): steps in a study none of whose bodies are in contact.
+    StepsWithoutContact,
+    /// FEA-BOLT (SR1840): heat, or a temperature, in a study with a bolt or steps.
+    HeatInSteps,
+    /// FEA-BOLT (SR1840): the contact faces have `corners` corners, over the `most` a joint is reduced to.
+    JointTooLarge { corners: usize, most: usize },
+    /// FEA-BOLT (SR1840): step `step` still changed after `sweeps` sweeps.
+    JointNotSettled { step: usize, sweeps: usize },
+    /// FEA-BOLT (SR1840): the answer, read on itself, is off the contact's law by `off` of the largest corner force.
+    JointOffLaw { off: f64 },
+    /// FEA-BOLT (SR1842): after `rounds` rounds a swing's ends still move, by `off` of the swing.
+    SwingNotSettled { rounds: usize, off: f64 },
 }
 
 impl From<MaterialError> for FeaError {
@@ -299,6 +317,28 @@ impl FeaError {
             ),
             FeaError::ContactNotSettled { passes, flips } => format!(
                 "ContactNotSettled: after {passes} solves {flips} places on the contact faces still change between pressed and open; no answer is given (a finer mesh there, or a support that holds the loose body, can help)"
+            ),
+            FeaError::Bolt { body, what } => format!("Bolt: {}: {what}", name(*body)),
+            FeaError::BoltNotReached { body, asked, got } => format!(
+                "BoltNotReached: {} cannot be tightened to {asked} N: it pulls with {got:.4e} N at the last try; see that its head and its nut press on what it clamps, and that nothing else holds it",
+                name(*body)
+            ),
+            FeaError::StepEmpty { step: 0, .. } => String::from("StepEmpty: steps are counted from 1; give step=1 or a higher whole number"),
+            FeaError::StepEmpty { step, last } => format!("StepEmpty: nothing is put on in step {step} of {last}; number the steps 1, 2, 3 with none left out"),
+            FeaError::StepsWithoutContact => String::from(
+                "StepsWithoutContact: a bolt or an order of loads needs two parts that touch: where everything is glued the order makes no difference; add a contact, or take the preload and the steps out",
+            ),
+            FeaError::HeatInSteps => String::from("HeatInSteps: heat or a temperature beside a bolt or steps is not worked out; take the heat out, or the preload and the steps"),
+            FeaError::JointTooLarge { corners, most } => {
+                format!("JointTooLarge: the contact faces have {corners} corners, over the {most} a joint in steps is worked out on; make the mesh coarser there, or put fewer bolts in one study")
+            }
+            FeaError::JointNotSettled { step, sweeps } => format!(
+                "JointNotSettled: in step {step} the contact faces still change after {sweeps} sweeps, as they do very near the load they slip at; no answer is given; load them a little less, or tighten a little more"
+            ),
+            FeaError::JointOffLaw { off } => format!("JointOffLaw: the answer breaks the contact's own rule by {off:.1e} of its largest force, so it is not given; a finer mesh at the contact can help"),
+            FeaError::SwingNotSettled { rounds, off } => format!(
+                "SwingNotSettled: after {rounds} rounds of the swinging load the joint still creeps, by {:.1} % of the swing from one round to the next; it may be shaking loose; tighten it more, or let the load swing less",
+                100.0 * off
             ),
             _ => return None,
         })
@@ -375,6 +415,15 @@ impl fmt::Display for FeaError {
             | FeaError::ContactSlid { .. }
             | FeaError::ContactSlips { .. }
             | FeaError::FrictionNotSettled { .. }
+            | FeaError::Bolt { .. }
+            | FeaError::BoltNotReached { .. }
+            | FeaError::StepEmpty { .. }
+            | FeaError::StepsWithoutContact
+            | FeaError::HeatInSteps
+            | FeaError::JointTooLarge { .. }
+            | FeaError::JointNotSettled { .. }
+            | FeaError::JointOffLaw { .. }
+            | FeaError::SwingNotSettled { .. }
             | FeaError::ContactNotSettled { .. } => f.write_str(&self.contact_words(&|b| alloc::format!("body {}", b + 1)).unwrap_or_default()),
             FeaError::BondNodes { body, what } => write!(f, "BondNodes: body {}: {what}", body + 1),
             FeaError::Solve(e) => write!(f, "Solve: {:?}", e),

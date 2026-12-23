@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/joint.rs
+- let mut leaps = 16;
++ let mut leaps = 0;
+cargo test -p fea_core --test joint two_plates
+
+test two_plates_hold_mu_f ... FAILED
+thread 'two_plates_hold_mu_f' (16498) panicked at unaos/libs/cad/fea_core/tests/joint.rs:162:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1.89s
+
+restored byte for byte

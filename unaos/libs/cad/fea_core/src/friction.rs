@@ -89,7 +89,7 @@ pub(super) struct Asked {
 
 impl Contacts {
     /// The coefficient at corner `k`; None where the faces take no friction, or the supports leave it no way to slide.
-    fn rubs(&self, k: usize) -> Option<f64> {
+    pub(super) fn rubs(&self, k: usize) -> Option<f64> {
         let ways = |q: M3| q[0][0] + q[1][1] + q[2][2];
         self.list[self.pairs[k].contact].mu.filter(|_| self.moves(k) && self.pairs[k].q.is_some_and(|q| ways(q) > 1.5))
     }
@@ -109,7 +109,7 @@ impl Contacts {
     }
 
     /// How far the second body has slid over the first at pair `k`.
-    fn slid(&self, k: usize, u: &[f64]) -> Vec3 {
+    pub(super) fn slid(&self, k: usize, u: &[f64]) -> Vec3 {
         let p = &self.pairs[k];
         let d = at(u, p.b) - at(u, p.a);
         d - p.n * d.dot(p.n)

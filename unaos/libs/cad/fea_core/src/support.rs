@@ -212,6 +212,7 @@ impl NodeFrame {
 }
 
 /// The boundary triangles (indices into `Active::faces`) each support and load names.
+#[derive(Default)]
 pub(crate) struct Faces {
     pub loads: Vec<Vec<usize>>,
     /// The fitted cylinder of each Bearing load (None for every other load), by index (VUGFEASUPPORTS).

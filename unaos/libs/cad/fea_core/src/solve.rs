@@ -376,6 +376,16 @@ pub(crate) fn solve(
     base: usize,
     watch: &mut dyn FnMut(Progress) -> bool,
 ) -> Result<Solved, FeaError> {
+    let (k, peak) = assembled(s, a, d, base, watch)?;
+    match s.contacts {
+        // FEA-CONTACT (SR1634): the passes, each one solve of [`on_k`].
+        Some(c) => crate::contact::settle(s, a, fr, c, k, f, base, peak, watch),
+        None => on_k(s, a, fr, k, f, base, peak, &BTreeMap::new(), watch),
+    }
+}
+
+/// [`solve`]'s assembly: the full stiffness, and the figure so far.
+pub(crate) fn assembled(s: &Study, a: &Active, d: &Mats, base: usize, watch: &mut dyn FnMut(Progress) -> bool) -> Result<(SymCsr, usize), FeaError> {
     let elements = a.elements();
     let n = a.dofs();
     let too_large = |bytes: usize| FeaError::TooLarge { elements, dofs: n, bytes, budget: s.budget };
@@ -385,11 +395,7 @@ pub(crate) fn solve(
         e => e,
     })?;
     let peak = base.saturating_add(asm.bytes);
-    match s.contacts {
-        // FEA-CONTACT (SR1634): the passes, each one solve of [`on_k`].
-        Some(c) => crate::contact::settle(s, a, fr, c, asm.k, f, base, peak, watch),
-        None => on_k(s, a, fr, asm.k, f, base, peak, &BTreeMap::new(), watch),
-    }
+    Ok((asm.k, peak))
 }
 
 /// [`solve`] past the assembly, on the stiffness `k` (its own, or a contact's Tᵀ K T, whose `empty` directions at some nodes

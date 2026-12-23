@@ -404,6 +404,7 @@ fn apart(solved: &Solved) -> (BondedMesh, BondedResult) {
         recalled: r.recalled,
         volume: r.volume,
         contacts: Vec::new(),
+        history: None,
     };
     (BondedMesh { bodies, nodes: 0, stats: g.stats.clone(), log: Vec::new() }, whole)
 }
