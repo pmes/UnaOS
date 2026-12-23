@@ -196,6 +196,20 @@ fn the_figure_a_face_shows_bounds_the_heap_result_included() {
     couple.loads = vec![Load::Moment { face: name_where(bar5, |x| x.z == 100.0), moment: Vec3::new(5000.0, 0.0, 0.0) }];
     studies.push(("moment h 5 PCG IC(0)", on(couple, pcg, ic0)));
 
+    // FEA-CONDUCTION (SR1736): the temperatures' own figure on both roads, and a warmed study's, which holds them.
+    let mut warm = Study::new(annulus, steel, T);
+    warm.supports = rollers(annulus);
+    let ring = |r| hole_at(annulus, 0.0, 0.0, r);
+    for road in [env, pcg] {
+        warm.road = road;
+        let heats = [fea_core::Heat::Held { face: ring(10.0), at: 100.0 }, fea_core::Heat::Film { face: ring(20.0), h: 50.0, air: 0.0 }];
+        let (t, heap) = measured(|| fea_core::temperatures(&warm, &heats, &mut |_| true).unwrap());
+        println!("temperatures, {:?}: heap {heap} of {} bytes", t.road, t.bytes);
+        assert!(heap <= t.bytes && t.bytes < 2 * heap, "{heap} against {}", t.bytes);
+        warm.heat = Some(Box::leak(Box::new(t)).whole());
+        studies.push((if road == env { "warmed ring h 5 envelope" } else { "warmed ring h 5 PCG" }, warm.clone()));
+    }
+
     println!("| study | road | DOF | heap peak (bytes) | Cost.bytes | (Cost.bytes - heap) / Cost.bytes |");
     let mut worst: (f64, &str) = (f64::NEG_INFINITY, "");
     let mut largest: (f64, &str) = (0.0, "");
@@ -233,7 +247,7 @@ fn the_figure_a_face_shows_bounds_the_heap_result_included() {
     }
 }
 
-/// The largest measured (Cost.bytes − heap) / Cost.bytes over the 25 studies, pinned with margin: 8.10 % on the T4
+/// The largest measured (Cost.bytes − heap) / Cost.bytes over the 27 studies, pinned with margin: 8.10 % on the T4
 /// cantilever h 10 (165 DOF: the fixed bounds, a patch's scratch and the note lines, weigh most on the smallest study);
 /// 0.57 to 1.48 % on every envelope road; 0.00 % on every PCG road (the figure IS the heap there, measured).
 const PIN_GAP: f64 = 0.09;

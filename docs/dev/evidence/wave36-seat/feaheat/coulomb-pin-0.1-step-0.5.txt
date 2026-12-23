@@ -1,0 +1,18 @@
+   pass 7: corners 0, stick/slip 0, load moved 5.0e-2; pressed 34, stuck 0; 140 it
+   pass 8: corners 0, stick/slip 0, load moved 2.4e-2; pressed 34, stuck 0; 140 it
+   pass 9: corners 0, stick/slip 0, load moved 1.2e-2; pressed 34, stuck 0; 139 it
+   pass 10: corners 0, stick/slip 0, load moved 5.5e-3; pressed 34, stuck 0; 139 it
+   pass 11: corners 0, stick/slip 0, load moved 2.6e-3; pressed 34, stuck 0; 139 it
+   pass 12: corners 0, stick/slip 0, load moved 1.2e-3; pressed 34, stuck 0; 139 it
+   pass 13: corners 0, stick/slip 0, load moved 5.6e-4; pressed 34, stuck 0; 139 it
+   pass 14: corners 0, stick/slip 0, load moved 2.6e-4; pressed 34, stuck 0; 139 it
+   pass 15: corners 0, stick/slip 0, load moved 1.2e-4; pressed 34, stuck 0; 139 it
+   pass 16: corners 0, stick/slip 0, load moved 5.7e-5; pressed 34, stuck 0; 139 it
+   pass 17: corners 0, stick/slip 0, load moved 2.9e-5; pressed 34, stuck 0; 139 it
+   pass 18: corners 0, stick/slip 0, load moved 1.5e-5; pressed 34, stuck 0; 139 it
+   pass 19: corners 0, stick/slip 0, load moved 7.6e-6; pressed 34, stuck 0; 139 it
+   pass 20: corners 0, stick/slip 0, load moved 3.9e-6; pressed 34, stuck 0; 139 it
+   pass 21: corners 0, stick/slip 0, load moved 2.0e-6; pressed 34, stuck 0; 139 it
+   pass 22: corners 0, stick/slip 0, load moved 1.0e-6; pressed 34, stuck 0; 139 it
+   pass 23: corners 0, stick/slip 0, load moved 5.2e-7; pressed 34, stuck 0; 139 it
+  FRICTION mu 0.1: 23 passes, 7 with a new matrix, 16 load only; pressed 34, stuck 0, slid 34; friction carried 206.686 N

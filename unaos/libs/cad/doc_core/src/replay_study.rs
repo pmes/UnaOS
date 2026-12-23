@@ -62,6 +62,7 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     quarter: *quarter,
                     kind: crate::StudyKind::fea(*kind, *modes),
                     cycle: *cycle,
+                    stands: Vec::new(),
                     threads: r.threads.iter().filter(|t| t.on == *of || s.more().contains(&t.on)).map(|t| t.text.clone()).collect(),
                     supports: Vec::new(),
                     loads: Vec::new(),
@@ -70,6 +71,8 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     support_on: Vec::new(),
                     load_on: Vec::new(),
                     contacts: Vec::new(),
+                    heats: Vec::new(),
+                    heat_on: Vec::new(),
                 };
                 match others(r, s.more(), &mats) {
                     Ok(o) => outs.push((StudyOut { sweep: if o.is_empty() { out.sweep.clone() } else { None }, others: o, ..out }, true)),
@@ -110,6 +113,29 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     outs[k].0.support_on.push(on);
                 } else {
                     outs[k].0.load_on.push(on);
+                    outs[k].0.stands.push(matches!(s.plain(), Stmt::Load { stands: true, .. }));
+                }
+            }
+            // FEA-CONDUCTION (SR1736)
+            Stmt::Heat { id, study, kind, face } => {
+                let Some(k) = outs.iter().position(|(o, _)| o.id == *study) else {
+                    fail(r, line, id, Fault::Upstream(study.clone()));
+                    continue;
+                };
+                match face_on(&outs[k].0, face, s.more().first(), i, ids, tol) {
+                    Ok((b, face_ref)) => {
+                        let heat = match *kind {
+                            crate::HeatKind::Held(at) => fea_core::Heat::Held { face: face_ref, at },
+                            crate::HeatKind::Power(watts) => fea_core::Heat::Power { face: face_ref, watts },
+                            crate::HeatKind::Film { film, air } => fea_core::Heat::Film { face: face_ref, h: film, air },
+                        };
+                        outs[k].0.heats.push((StudyItem { id: id.clone(), line, face: Some(face.clone()) }, heat));
+                        outs[k].0.heat_on.push(b);
+                    }
+                    Err(f) => {
+                        fail(r, line, id, f);
+                        outs[k].1 = false;
+                    }
                 }
             }
             // FEA-CONTACT (SR1636): both bodies must be the study's.

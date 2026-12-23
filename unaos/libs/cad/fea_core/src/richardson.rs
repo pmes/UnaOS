@@ -137,6 +137,9 @@ fn differs(a: &Study, b: &Study) -> Option<&'static str> {
     if a.loads != b.loads {
         return Some("loads");
     }
+    if a.heat.map(|h| h.heats) != b.heat.map(|h| h.heats) {
+        return Some("heat");
+    }
     // VUGSTUDYNAMES (SR1364): the face ties below compare body face Ids, which only one body gives meaning to.
     if a.mesh.body != b.mesh.body {
         return Some("body");

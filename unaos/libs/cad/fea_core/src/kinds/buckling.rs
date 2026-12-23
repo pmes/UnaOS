@@ -303,7 +303,7 @@ fn geometric_element(order: Order, coords: &[Vec3], d: &material_core::Voigt6, u
 /// (FEA-KINDS K1); a mode with over [`LOCAL_SHARE`] of its strain energy at a singular support or an inside corner is
 /// LOCAL. `watch` sees the static stages, then `Stage::Buckles { step }`.
 pub fn run_buckling_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progress) -> bool) -> Result<Buckling, FeaError> {
-    asked(modes, crate::thermal::delta(s).is_some())?;
+    asked(modes, crate::thermal::warmed(s))?;
     let r = crate::run_watched(s, watch)?;
     let inside = || crate::peak::inside_edges(s.mesh, 180.0 + crate::peak::INSIDE_CORNER_DEG).iter().flat_map(|c| c.nodes).collect();
     let mut b = pencil(s, modes, &Loaded { displacement: &r.displacement, held: result_bytes(&r), most: r.cost.bytes, inside: &inside }, watch)?;
@@ -554,7 +554,7 @@ pub(crate) fn pencil(s: &Study, modes: usize, on: &Loaded, watch: &mut dyn FnMut
 /// The bytes a static result holds in its vectors (their capacities): the displacement, the Gauss-point stresses, the
 /// nodal stresses and von Mises, the error estimate's recovered field and element errors, the reactions and the
 /// coarse-mesh flags.
-pub(crate) fn result_bytes(r: &crate::StudyResult) -> usize {
+pub fn result_bytes(r: &crate::StudyResult) -> usize {
     let e = &r.estimate;
     r.displacement
         .capacity()

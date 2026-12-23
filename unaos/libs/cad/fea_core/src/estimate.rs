@@ -42,6 +42,7 @@ use crate::element::b_matrix;
 use crate::quad::TET11;
 use crate::shape::{Order, T10_EDGES, shape};
 use crate::study::{Active, Study, active};
+use crate::thermal::Warm;
 
 /// The compliance S (1/MPa, Voigt order, engineering shear) of `m` in the part frame: material_core's
 /// `Material::compliance`, rotated by the build orientation `build` (the rotation taking material-frame vectors to
@@ -315,7 +316,7 @@ pub(crate) fn energy_integral(
     d: &Voigt6,
     s: &Voigt6,
     f: &dyn Fn(Vec3, usize, &[f64; 10]) -> [f64; 6],
-    th: &[f64; 6],
+    th: &Warm,
 ) -> Result<Vec<f64>, FeaError> {
     let m = a.order.nodes();
     let mut out = vec![0.0f64; a.elements()];
@@ -338,7 +339,7 @@ pub(crate) fn energy_integral(
             }
             let fv = f(x, e, &sh.n);
             let mut diff = [0.0f64; 6];
-            let sh = crate::element::stress_of(d, &strain, th);
+            let sh = crate::element::stress_of(d, &strain, &th.strain(e, xi));
             for r in 0..6 {
                 diff[r] = fv[r] - sh[r];
             }
@@ -356,7 +357,7 @@ pub(crate) fn energy_integral(
 }
 
 /// The per-element η_e² of the recovered field `rec` against σ_h.
-pub(crate) fn eta_squared(a: &Active, u: &[Vec3], d: &Voigt6, s: &Voigt6, rec: &[[f64; 6]], th: &[f64; 6]) -> Result<Vec<f64>, FeaError> {
+pub(crate) fn eta_squared(a: &Active, u: &[Vec3], d: &Voigt6, s: &Voigt6, rec: &[[f64; 6]], th: &Warm) -> Result<Vec<f64>, FeaError> {
     let m = a.order.nodes();
     let interp = |_x: Vec3, e: usize, n: &[f64; 10]| -> [f64; 6] {
         let cell = a.cell(e);
@@ -376,6 +377,6 @@ pub fn energy_error(s: &Study, r: &crate::StudyResult, f: &dyn Fn(Vec3) -> [f64;
     }
     let d = crate::assemble::constitutive(s.material, s.build.as_ref())?;
     let c = compliance(s.material, s.build.as_ref())?;
-    let (th, _) = crate::thermal::strain(s)?;
+    let th = Warm::of(s)?;
     energy_integral(&a, &r.displacement, &d.value, &c.value, &|x, _, _| f(x), &th)
 }

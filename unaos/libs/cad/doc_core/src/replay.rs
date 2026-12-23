@@ -215,6 +215,8 @@ pub struct StudyOut {
     pub kind: fea_core::Kind,
     /// FEA-FATIGUE (SR1732): how its loads swing, all together; None: they stand.
     pub cycle: Option<fea_core::Cycle>,
+    /// SR1761: of each of `loads`, whether it stands while the others swing.
+    pub stands: Vec<bool>,
     /// THREAD-CALLOUT (SR1671): the threads the study's bodies carry, each as a drawing writes it: none is modelled ([`crate::thread::study_words`]).
     pub threads: Vec<String>,
     /// Each support and load in document order with the statement it came from; every face named by its durable word.
@@ -230,6 +232,9 @@ pub struct StudyOut {
     pub load_on: Vec<usize>,
     /// FEA-CONTACT (SR1636): the pairs of its bodies that touch without being glued, each with its statement.
     pub contacts: Vec<(StudyItem, fea_core::contact::Contact)>,
+    /// FEA-CONDUCTION (SR1736): what is known of the heat at its faces, each with its statement, and the body each is on.
+    pub heats: Vec<(StudyItem, fea_core::Heat)>,
+    pub heat_on: Vec<usize>,
 }
 
 /// FEA-MULTIMATERIAL (SR1587): one more body of a study: the statement that opened it, its final solid, its own material

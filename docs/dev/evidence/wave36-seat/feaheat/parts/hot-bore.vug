@@ -1,0 +1,23 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point p0 sketch=s1 x=0 y=0
+point p1 sketch=s1 x=40 y=0
+point p2 sketch=s1 x=40 y=40
+point p3 sketch=s1 x=0 y=40
+line l0 sketch=s1 a=p0 b=p1
+line l1 sketch=s1 a=p1 b=p2
+line l2 sketch=s1 a=p2 b=p3
+line l3 sketch=s1 a=p3 b=p0
+point c sketch=s1 x=20 y=20
+circle bore sketch=s1 centre=c r=8
+extrude block sketch=s1 outer=l0 dir=[0 0 1] length=20
+material m1 of=block lib=steel-s235
+study t1 of=block h=4 quarter=6
+support foot study=t1 kind=roller face=[extrude cap_start 0 0]
+support c1 study=t1 kind=point at=[0 0 0] axes=[x y]
+support c2 study=t1 kind=point at=[40 0 0] axes=[y]
+heat steam study=t1 face=[swept extrude bore] held=80
+heat side1 study=t1 face=[swept extrude l0] held=0
+heat side2 study=t1 face=[swept extrude l1] held=0
+heat side3 study=t1 face=[swept extrude l2] held=0
+heat side4 study=t1 face=[swept extrude l3] held=0

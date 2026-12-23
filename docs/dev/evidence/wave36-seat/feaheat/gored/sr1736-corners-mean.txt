@@ -1,0 +1,18 @@
+RED
+unaos/libs/cad/fea_core/src/thermal.rs
+- (1.0 - xi[0] - xi[1] - xi[2]) * t(0) + xi[0] * t(1) + xi[1] * t(2) + xi[2] * t(3)
++ 0.25 * (t(0) + t(1) + t(2) + t(3)) + 0.0 * xi[0]
+cargo test -p fea_core --test heat
+
+test a_slab_is_straight_and_a_film_is_a_resistance_in_series ... ok
+test heat_crosses_a_bond_by_both_metals ... FAILED
+test what_heat_refuses ... ok
+test heat_that_does_not_add_up_is_no_answer ... ok
+test a_free_bar_bends_with_no_stress ... FAILED
+test a_tube_answers_the_logarithm_and_its_stress_settles_as_the_mesh_gets_finer ... FAILED
+thread 'heat_crosses_a_bond_by_both_metals' (15863) panicked at unaos/libs/cad/fea_core/tests/heat.rs:189:5:
+thread 'a_free_bar_bends_with_no_stress' (15860) panicked at unaos/libs/cad/fea_core/tests/heat.rs:152:5:
+thread 'a_tube_answers_the_logarithm_and_its_stress_settles_as_the_mesh_gets_finer' (15862) panicked at unaos/libs/cad/fea_core/tests/heat.rs:131:5:
+test result: FAILED. 3 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 40.46s
+
+restored byte for byte

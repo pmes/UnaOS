@@ -141,3 +141,51 @@ fn glued_bodies_each_have_their_own_and_a_contact_is_refused_in_words() {
     f.key("c");
     assert!(f.status().iter().any(|s| s.contains("how long a part lasts is read from a stress study")), "{:?}", f.status());
 }
+
+/// SR1761: a load marked with the hands to stand while the others swing, and what the screen says of it.
+#[test]
+fn a_load_that_stands_beside_one_that_swings() {
+    let rest = "support lo study=t1 kind=roller face=[extrude cap_start 0 0]\nsupport c1 study=t1 kind=point at=[0 0 0] axes=[x y]\nsupport c2 study=t1 kind=point at=[10 0 0] axes=[y]\n\
+                load push study=t1 face=[extrude cap_end 0 0] force=[0 0 -8000]\nload pull study=t1 face=[extrude cap_end 0 0] force=[0 0 6000]\n";
+    let mut f = open_at(&kind_bar(40.0, 10.0, "", rest), (960, 600));
+    f.key("x");
+    f.row_to("load push");
+    f.key("Right");
+    assert!(f.status().iter().any(|s| s.contains("no load of this study swings")), "{:?}", f.status());
+    f.key("c");
+    f.key("Right");
+    assert!(f.text().contains("load push study=t1 face=[extrude cap_end 0 0] force=[0 0 -8000] swing=no\n"), "{}", f.text());
+    assert!(f.rows().iter().any(|r| r.contains("force [0 0 -8000] N on") && r.ends_with(", stands while the others swing")), "{:?}", f.rows());
+    assert!(f.rows()[0].contains("loads swinging equally both ways, but for what stands;"), "{}", f.rows()[0]);
+    // Edited, it goes on standing.
+    f.key("Return");
+    f.key("Return");
+    f.key("Return");
+    assert!(f.text().contains("force=[0 0 -8000] swing=no\n"), "{}", f.text());
+    f.key("r");
+    f.run_here();
+    assert!(study::is_current(&f.v), "{:?}", f.v.study.status);
+    let s = said(&f);
+    println!("{s:#?}");
+    assert!(s[0].starts_with("fatigue, pull swinging equally both ways, push standing: factor 1.800 ") && s[0].contains(" against 180.0 MPa borne for 1e6 cycles"), "{}", s[0]);
+    assert!(s[1].ends_with("the stress there swings by 60.00 MPa about 80.00 MPa"), "{}", s[1]);
+    assert!(s[2].starts_with("the highest stress of the whole swing is 140.0 MPa at (") && s[2].contains("at the other end of the swing, with the swinging loads turned round: factor 1.679 ") && s[2].ends_with(" against yield"), "{}", s[2]);
+    assert_eq!(s[3], "the lower of the two factors governs: 1.679 against yield, not 1.800 in fatigue");
+    assert_eq!(s[4], "on the coarser mesh the factor in fatigue was 1.800 (0.00 % away)");
+    let all = study::result_lines(&f.v, f.v.study.shown.as_ref().unwrap());
+    let has = |w: &str| all.iter().any(|l| l == w);
+    assert!(has(fatigue::ESTIMATE) && has(fatigue::LESS_BESIDE) && has(fatigue::MORE_BESIDE) && !has(fatigue::LESS), "{all:#?}");
+    assert!(fatigue::MORE_BESIDE.contains("a push is counted here as if it were a pull, one that stands as well as one that swings"));
+    // `c` goes on between the two ways, never to loads that all stand, and runs nothing again.
+    f.key("c");
+    assert!(study::is_current(&f.v) && f.text().contains("cycle=zero-to-max"));
+    let s = said(&f);
+    println!("{s:#?}");
+    assert!(s[2].contains(" is 80.00 MPa at (") && s[2].contains("with only what stands"), "{}", s[2]);
+    f.key("c");
+    assert!(f.text().contains("cycle=reversed"));
+    // Swinging again with the others.
+    f.row_to("load push");
+    f.key("Left");
+    assert!(!f.text().contains("swing=no"));
+}

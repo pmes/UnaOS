@@ -1,0 +1,62 @@
+04-steady-beside-swinging: 1280x800
+keys: x, r on parts/plate-steady-pull.vug (a plate with a hole, pulled all the time and shaken across)
+
+VON MISES STRESS
+(MPA)
+173.7 MPA
+139.0 MPA
+104.4 MPA
+69.71 MPA
+35.04 MPA
+0.3644 MPA
+CIVIDIS: DARK BLUE
+LOW, YELLOW HIGH
+SHAPE: AS DESIGNED
+(V: DEFORMED)
+PEAK 173.7 MPA
+THE RECOVERED AND REPORTED PEAKS AGREE WITHIN 3.21 % ON THE ELEMENTS AROUND THE PEAK
+THE PEAK WAS NOT CHECKED ON A COARSER MESH: THAT MESH WOULD BE PAST THE AUTOMATIC LIMIT OF 20000
+DEGREES OF FREEDOM; ASK FOR THE CHECK
+FACTOR OF SAFETY 1.353 AGAINST YIELD 235 MPA (STEEL-S235, RECALLED): ABOVE 1 BY MORE THAN THE PATCH
+GAP 3.21 % (NO COARSER MESH WAS CHECKED): THE PART DOES NOT YIELD
+FATIGUE, SHAKE SWINGING EQUALLY BOTH WAYS, PULL STANDING: FACTOR 1.529 AGAINST 180.0 MPA BORNE FOR 1E6
+CYCLES (STEEL-S235, DERIVED: HALF THE RECALLED ULTIMATE), BY GOODMAN'S LINE TO THE ULTIMATE 360.0 MPA
+(RECALLED): BEYOND 1E6 CYCLES BY THIS FIGURE
+IT IS READ AT (79.80, 16.00, 4.000) MM: THE STRESS THERE SWINGS BY 61.42 MPA ABOUT 112.6 MPA
+THE HIGHEST STRESS OF THE WHOLE SWING IS 174.0 MPA AT (79.80, 16.00, 4.000) MM, AT THE OTHER END OF
+THE SWING, WITH THE SWINGING LOADS TURNED ROUND: FACTOR 1.350 AGAINST YIELD
+THE LOWER OF THE TWO FACTORS GOVERNS: 1.350 AGAINST YIELD, NOT 1.529 IN FATIGUE
+AN ESTIMATE FROM THE STRESS READ, NOT A LIFE TO EXPECT
+WHAT MAKES A REAL PART LAST LESS, NONE OF IT COUNTED HERE: SURFACE FINISH, SIZE, WELDS, CORROSION
+WHAT MAKES IT LAST MORE: A SHARP NOTCH COUNTS FOR LESS IN FATIGUE THAN ITS FULL STRESS, AND A PUSH IS
+COUNTED HERE AS IF IT WERE A PULL, ONE THAT STANDS AS WELL AS ONE THAT SWINGS
+MESH COARSER THAN ASKED: 1 ELEMENT EDGES ACROSS ON [OPERAND 0 [SWEPT EXTRUDE L4]], [OPERAND 0 [SWEPT
+EXTRUDE L3]], [OPERAND 0 [SWEPT EXTRUDE L1]], [OPERAND 0 [SWEPT EXTRUDE L2]] (2 WANTED)
+53727 DEGREES OF FREEDOM, SOLVED IN 12.52 S
+[panel] STUDY T1 OF PLATE: LOADS SWINGING EQUALLY BOTH WAYS,
+[panel] BUT FOR WHAT STANDS; ELEMENT SIZE H 8 MM, 8 SEGMENTS
+[panel] PER QUARTER TURN OF A CURVE
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA, POISSON 0.3,
+[panel] YIELD 235 MPA, ULTIMATE 360 MPA, RECALLED)
+[panel] SUPPORT ROOT: FIXED ON [SWEPT EXTRUDE L4] (PLANE,
+[panel] 160.0 MM²)
+[panel] LOAD PULL: FORCE [6000 0 0] N ON [SWEPT EXTRUDE L2]
+[panel] (PLANE, 160.0 MM²), STANDS WHILE THE OTHERS SWING
+[panel] LOAD SHAKE: FORCE [0 0 40] N ON [SWEPT EXTRUDE L2]
+[panel] (PLANE, 160.0 MM²)
+[panel] + SUPPORT
+[panel] + LOAD
+
+every line of the result:
+the recovered and reported peaks agree within 3.21 % on the elements around the peak
+the peak was not checked on a coarser mesh: that mesh would be past the automatic limit of 20000 degrees of freedom; ask for the check
+factor of safety 1.353 against yield 235 MPa (steel-s235, recalled): above 1 by more than the patch gap 3.21 % (no coarser mesh was checked): the part does not yield
+fatigue, shake swinging equally both ways, pull standing: factor 1.529 against 180.0 MPa borne for 1e6 cycles (steel-s235, derived: half the recalled ultimate), by Goodman's line to the ultimate 360.0 MPa (recalled): beyond 1e6 cycles by this figure
+it is read at (79.80, 16.00, 4.000) mm: the stress there swings by 61.42 MPa about 112.6 MPa
+the highest stress of the whole swing is 174.0 MPa at (79.80, 16.00, 4.000) mm, at the other end of the swing, with the swinging loads turned round: factor 1.350 against yield
+the lower of the two factors governs: 1.350 against yield, not 1.529 in fatigue
+an estimate from the stress read, not a life to expect
+what makes a real part last less, none of it counted here: surface finish, size, welds, corrosion
+what makes it last more: a sharp notch counts for less in fatigue than its full stress, and a push is counted here as if it were a pull, one that stands as well as one that swings
+mesh coarser than asked: 1 element edges across on [operand 0 [swept extrude l4]], [operand 0 [swept extrude l3]], [operand 0 [swept extrude l1]], [operand 0 [swept extrude l2]] (2 wanted)
+53727 degrees of freedom, solved in 12.52 s

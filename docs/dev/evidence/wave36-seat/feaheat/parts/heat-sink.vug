@@ -1,0 +1,77 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point p0 sketch=s1 x=0 y=0
+point p1 sketch=s1 x=60 y=0
+point p2 sketch=s1 x=60 y=30
+point p3 sketch=s1 x=57 y=30
+point p4 sketch=s1 x=57 y=5
+point p5 sketch=s1 x=48.6 y=5
+point p6 sketch=s1 x=48.6 y=30
+point p7 sketch=s1 x=45.6 y=30
+point p8 sketch=s1 x=45.6 y=5
+point p9 sketch=s1 x=37.2 y=5
+point p10 sketch=s1 x=37.2 y=30
+point p11 sketch=s1 x=34.2 y=30
+point p12 sketch=s1 x=34.2 y=5
+point p13 sketch=s1 x=25.8 y=5
+point p14 sketch=s1 x=25.8 y=30
+point p15 sketch=s1 x=22.8 y=30
+point p16 sketch=s1 x=22.8 y=5
+point p17 sketch=s1 x=14.4 y=5
+point p18 sketch=s1 x=14.4 y=30
+point p19 sketch=s1 x=11.4 y=30
+point p20 sketch=s1 x=11.4 y=5
+point p21 sketch=s1 x=3 y=5
+point p22 sketch=s1 x=3 y=30
+point p23 sketch=s1 x=0 y=30
+line l0 sketch=s1 a=p0 b=p1
+line l1 sketch=s1 a=p1 b=p2
+line l2 sketch=s1 a=p2 b=p3
+line l3 sketch=s1 a=p3 b=p4
+line l4 sketch=s1 a=p4 b=p5
+line l5 sketch=s1 a=p5 b=p6
+line l6 sketch=s1 a=p6 b=p7
+line l7 sketch=s1 a=p7 b=p8
+line l8 sketch=s1 a=p8 b=p9
+line l9 sketch=s1 a=p9 b=p10
+line l10 sketch=s1 a=p10 b=p11
+line l11 sketch=s1 a=p11 b=p12
+line l12 sketch=s1 a=p12 b=p13
+line l13 sketch=s1 a=p13 b=p14
+line l14 sketch=s1 a=p14 b=p15
+line l15 sketch=s1 a=p15 b=p16
+line l16 sketch=s1 a=p16 b=p17
+line l17 sketch=s1 a=p17 b=p18
+line l18 sketch=s1 a=p18 b=p19
+line l19 sketch=s1 a=p19 b=p20
+line l20 sketch=s1 a=p20 b=p21
+line l21 sketch=s1 a=p21 b=p22
+line l22 sketch=s1 a=p22 b=p23
+line l23 sketch=s1 a=p23 b=p0
+extrude sink sketch=s1 outer=l0 dir=[0 0 1] length=40
+material m1 of=sink lib=al-6061-t6
+study t1 of=sink h=3
+heat chip study=t1 face=[swept extrude l0] power=25
+heat air1 study=t1 face=[swept extrude l1] film=25 air=0
+heat air2 study=t1 face=[swept extrude l2] film=25 air=0
+heat air3 study=t1 face=[swept extrude l3] film=25 air=0
+heat air4 study=t1 face=[swept extrude l4] film=25 air=0
+heat air5 study=t1 face=[swept extrude l5] film=25 air=0
+heat air6 study=t1 face=[swept extrude l6] film=25 air=0
+heat air7 study=t1 face=[swept extrude l7] film=25 air=0
+heat air8 study=t1 face=[swept extrude l8] film=25 air=0
+heat air9 study=t1 face=[swept extrude l9] film=25 air=0
+heat air10 study=t1 face=[swept extrude l10] film=25 air=0
+heat air11 study=t1 face=[swept extrude l11] film=25 air=0
+heat air12 study=t1 face=[swept extrude l12] film=25 air=0
+heat air13 study=t1 face=[swept extrude l13] film=25 air=0
+heat air14 study=t1 face=[swept extrude l14] film=25 air=0
+heat air15 study=t1 face=[swept extrude l15] film=25 air=0
+heat air16 study=t1 face=[swept extrude l16] film=25 air=0
+heat air17 study=t1 face=[swept extrude l17] film=25 air=0
+heat air18 study=t1 face=[swept extrude l18] film=25 air=0
+heat air19 study=t1 face=[swept extrude l19] film=25 air=0
+heat air20 study=t1 face=[swept extrude l20] film=25 air=0
+heat air21 study=t1 face=[swept extrude l21] film=25 air=0
+heat air22 study=t1 face=[swept extrude l22] film=25 air=0
+heat air23 study=t1 face=[swept extrude l23] film=25 air=0

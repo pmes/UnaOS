@@ -37,6 +37,7 @@ use crate::solve::Solved;
 use crate::stress::{Principal, principal, von_mises};
 use crate::study::{Active, Road, Study};
 use crate::support::{Frames, centre};
+use crate::thermal::Warm;
 
 /// The node of the highest recovered von Mises stress.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -421,7 +422,7 @@ pub(crate) fn results(
         return Err(FeaError::TooLarge { elements: a.elements(), dofs: 3 * nn, bytes: need, budget: s.budget });
     }
     // Gauss points and the recovered nodal field; FEA-THERMAL (SR1518): every stress D (B u − eps_th).
-    let (th, _) = crate::thermal::strain(s)?;
+    let th = Warm::of(s)?;
     let d = d.at(0);
     let Field1 { gauss, nodal_stress, nodal_von_mises, volume: total_volume, peak_gauss } = field(a, u, d, &th, gauss_count, s.tol)?;
     // Singular-suspect: on a Fixed face, a Point support or a singular roller edge, or in an element touching one.
@@ -483,9 +484,9 @@ pub(crate) struct Field1 {
 /// 0.0024 to 0.0087 (676 MPa read in an element whose Gauss points hold 24), a pressed ball-ended pin 0.0112 (692 against 116).
 pub(crate) const FOLDED: f64 = 0.05;
 
-/// [`Field1`] of the displacement `u` on ONE body `a` of stiffness `d` and free thermal strain `th`. Where det J at a node is
+/// [`Field1`] of the displacement `u` on ONE body `a` of stiffness `d` warmed as `th`. Where det J at a node is
 /// under [`FOLDED`] of the element's mean, that element's mean over its Gauss points is what it gives the node.
-pub(crate) fn field(a: &Active, u: &[f64], d: &Voigt6, th: &[f64; 6], gauss_count: usize, tol: geom_core::Tol) -> Result<Field1, FeaError> {
+pub(crate) fn field(a: &Active, u: &[f64], d: &Voigt6, th: &Warm, gauss_count: usize, tol: geom_core::Tol) -> Result<Field1, FeaError> {
     let nn = a.nodes.len();
     let m = a.order.nodes();
     let mut gauss = Vec::with_capacity(gauss_count);
@@ -513,7 +514,7 @@ pub(crate) fn field(a: &Active, u: &[f64], d: &Voigt6, th: &[f64; 6], gauss_coun
                 let own = &gauss[first..];
                 core::array::from_fn(|r| own.iter().map(|g| g.1.stress[r]).sum::<f64>() / own.len() as f64)
             } else {
-                crate::element::stress_of(d, &strain, th)
+                crate::element::stress_of(d, &strain, &th.strain(e, node_xi(k)))
             };
             for r in 0..6 {
                 sum[node][r] += vol * sk[r];
@@ -685,7 +686,7 @@ pub(crate) fn estimated(
     gauss: &[(u32, GaussStress)],
     displacement: &[Vec3],
     d: &Voigt6,
-    th: &[f64; 6],
+    th: &Warm,
     energy: f64,
     worst: &Worst,
     suspect: &[bool],

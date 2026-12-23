@@ -149,6 +149,13 @@ impl Support {
     }
 }
 
+impl Support {
+    /// Whether it moves what it holds.
+    pub fn moves(&self) -> bool {
+        matches!(self, Support::Moved { .. } | Support::CylinderMoved { .. } | Support::PointMoved { .. })
+    }
+}
+
 /// A load on the body.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Load {
@@ -201,6 +208,8 @@ pub enum Stage {
     Modes { step: usize },
     /// FEA-KINDS (SR1493): LOBPCG's steps for the buckling modes.
     Buckles { step: usize },
+    /// FEA-CONDUCTION (SR1736): the temperatures ([`crate::heat`]).
+    Heating,
 }
 
 impl Stage {
@@ -213,6 +222,7 @@ impl Stage {
             Stage::Recovering => "recovering the stresses and the error estimate",
             Stage::Modes { .. } => "finding the mode shapes",
             Stage::Buckles { .. } => "finding the buckling modes",
+            Stage::Heating => "finding the temperatures",
         }
     }
 }
@@ -320,6 +330,9 @@ pub struct Study<'a> {
     pub(crate) parts: Option<&'a crate::bonded::Parts<'a>>,
     /// FEA-CONTACT (SR1634): the pairs of a study whose bodies touch without being glued; None: no contact.
     pub(crate) contacts: Option<&'a crate::contact::Contacts>,
+    /// FEA-CONDUCTION (SR1736): how warm each place is ([`crate::heat::Temperatures::whole`]), a load beside `loads`; None: one
+    /// temperature all over.
+    pub heat: Option<crate::heat::Temps<'a>>,
 }
 
 impl<'a> Study<'a> {
@@ -352,6 +365,7 @@ impl<'a> Study<'a> {
             linear_displacement: LINEAR_DISPLACEMENT,
             parts: None,
             contacts: None,
+            heat: None,
         }
     }
 
@@ -361,6 +375,14 @@ impl<'a> Study<'a> {
         match self.parts {
             None => support::face_id(self.mesh, r, item, index),
             Some(p) => p.face_id(r, item, index),
+        }
+    }
+
+    /// The face `r` names on body `b`.
+    pub(crate) fn face_on(&self, b: usize, r: &Ref, item: &'static str, index: usize) -> Result<Id, FeaError> {
+        match self.parts {
+            None => support::face_id(self.mesh, r, item, index),
+            Some(p) => p.face_on(b, r, item, index),
         }
     }
 
@@ -581,17 +603,16 @@ fn loads(s: &Study, a: &Active, faces: &support::Faces) -> Result<(Vec<f64>, boo
             }
         }
     }
+    if s.heat.is_some() {
+        thermal_load(s, a, &mut f, &mut recalled)?;
+    }
     Ok((f, recalled))
 }
 
-/// FEA-THERMAL (SR1518): the thermal load of the study's summed temperature change, added once.
+/// FEA-THERMAL (SR1518): the thermal load of all that warms the study, added once.
 fn thermal_load(s: &Study, a: &Active, f: &mut [f64], recalled: &mut bool) -> Result<(), FeaError> {
-    let mut th = Vec::new();
-    for (m, b) in s.materials() {
-        let (t, rec) = crate::thermal::strain_of(m, b.as_ref(), crate::thermal::delta(s))?;
-        *recalled |= rec;
-        th.push(t);
-    }
+    let th = crate::thermal::Warm::each(s)?;
+    *recalled |= th.iter().any(|w| w.recalled());
     let d = s.mats()?;
     for e in 0..a.elements() {
         let fe = crate::thermal::force(a.order, &a.coords(e), d.at(e), &th[s.body_of(e)], e, s.tol)?;
@@ -677,10 +698,10 @@ pub(crate) fn run_with<R>(
     // else is legal: the motion is its load.
     // A press fit is a load too (SR1634).
     let moving = frames.moved.is_some() || s.contacts.is_some_and(|c| c.presses());
-    if s.loads.is_empty() && !moving {
+    if s.loads.is_empty() && !moving && s.heat.is_none() {
         return Err(FeaError::NoLoad);
     }
-    let base = a.bytes().saturating_add(frames.bytes()).saturating_add(a.dofs().saturating_mul(core::mem::size_of::<f64>())).saturating_add(s.parts.map_or(0, |p| p.bytes));
+    let base = a.bytes().saturating_add(frames.bytes()).saturating_add(a.dofs().saturating_mul(core::mem::size_of::<f64>())).saturating_add(s.parts.map_or(0, |p| p.bytes)).saturating_add(s.heat.map_or(0, |h| h.bytes));
     if base > s.budget {
         return Err(FeaError::TooLarge { elements: a.elements(), dofs: a.dofs(), bytes: base, budget: s.budget });
     }

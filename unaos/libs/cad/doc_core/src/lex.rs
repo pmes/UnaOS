@@ -21,7 +21,7 @@ use crate::replay::{Look, read_word, spell_word}; // VUGDOCNAMES (SR1339): THE w
 use crate::{Lib, MachineLib}; // VUGMAKEMACHINELIB (SR544)
 use crate::{BOOL_OPS, COMBINES}; // VUGDOCBOOL (SR1332)
 use crate::Slot; // VUGDOCPARAM (SR1334)
-use crate::{LOAD_KEYS, LoadKind, SupportKind}; // VUGSTUDY (SR1370)
+use crate::{HeatKind, LOAD_KEYS, LoadKind, SupportKind}; // VUGSTUDY (SR1370), FEA-CONDUCTION (SR1736)
 use crate::expr::{self, Bad}; // VUGDOCPARAM (SR1334)
 use alloc::boxed::Box; // VUGMAKEMACHINELIB (SR544)
 
@@ -282,7 +282,7 @@ pub fn read_with(text: &str, lib: &dyn Lib) -> Result<Doc, Refusal> {
 /// expression parsed and resolved, never evaluated, and kept), every later expression reads it. [`crate::replay_with`]'s.
 pub(crate) fn read_in(text: &str, lib: &dyn Lib, overrides: &BTreeMap<String, f64>) -> Result<Doc, Refusal> {
     let mut doc: Option<Doc> = None;
-    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false, bodies: BTreeMap::new(), params: BTreeMap::new(), overrides: overrides.clone(), ents: BTreeMap::new(), at: 0, combining: BTreeMap::new(), lin: 0.0, materials: BTreeMap::new(), kinds: BTreeMap::new(), cycled: Vec::new(), sources: BTreeMap::new() }; // VUGDOCNAMES (SR1339): ents, at // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies; VUGDOCPARAM (SR1334): params
+    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false, bodies: BTreeMap::new(), params: BTreeMap::new(), overrides: overrides.clone(), ents: BTreeMap::new(), at: 0, combining: BTreeMap::new(), lin: 0.0, materials: BTreeMap::new(), kinds: BTreeMap::new(), cycled: Vec::new(), heated: Vec::new(), warmed: BTreeMap::new(), touching: BTreeMap::new(), sources: BTreeMap::new() }; // VUGDOCNAMES (SR1339): ents, at // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies; VUGDOCPARAM (SR1334): params
     for (n, raw) in text.split('\n').enumerate() {
         let line = n as u32 + 1;
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
@@ -365,6 +365,10 @@ struct State {
     kinds: BTreeMap<String, &'static str>,
     /// FEA-FATIGUE (SR1732): the studies with a `cycle=`.
     cycled: Vec<String>,
+    /// FEA-CONDUCTION (SR1736): each study with a `heat`; with a temperature load, and with a contact, and that statement.
+    heated: Vec<String>,
+    warmed: BTreeMap<String, String>,
+    touching: BTreeMap<String, String>,
     sources: BTreeMap<String, Vec<String>>,
 }
 
@@ -1028,18 +1032,35 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                 "bearing" => LoadKind::Bearing(f.nums::<3>("bearing")?),
                 "remote" => LoadKind::Remote { force: f.nums::<3>("remote")?, at: f.nums::<3>("at")? },
                 "moment" => LoadKind::Moment(f.nums::<3>("moment")?),
-                "temperature" => LoadKind::Temperature(f.f64("temperature")?),
+                "temperature" => {
+                    if st.heated.contains(&study) {
+                        return Err(Refusal { line, col: vcol, what: What::HeatAndTemperature { study, load: id.0 } });
+                    }
+                    st.warmed.insert(study.clone(), id.0.clone());
+                    LoadKind::Temperature(f.f64("temperature")?)
+                }
                 _ => LoadKind::Gravity(f.nums::<3>("gravity")?),
             };
             let face = match kind {
                 LoadKind::Gravity(_) | LoadKind::Temperature(_) => None,
                 _ => Some(face_word(&f.req("face")?, "face", line, st)?),
             };
+            let stands = match f.opt("swing") {
+                None => false,
+                Some(v) if matches!(&v.val, Val::Word(w) if w == "no") => {
+                    if !st.cycled.contains(&study) {
+                        return Err(Refusal { line, col: v.col, what: What::SwingOnStill { study, load: id.0 } });
+                    }
+                    true
+                }
+                Some(v) => return Err(bad(&v, "swing", line)),
+            };
             f.done()?;
             let id = st.declare(id, line, Kind::Analysis, None)?;
-            Stmt::Load { id, study, kind, face }
+            Stmt::Load { id, study, kind, face, stands }
         }
         "contact" => words::contact(need_id(tid, line, vcol)?, f, st)?, // FEA-CONTACT (SR1636)
+        "heat" => words::heat(need_id(tid, line, vcol)?, f, st)?, // FEA-CONDUCTION (SR1736)
         "machine" => {
             let id = need_id(tid, line, vcol)?;
             if st.machine {
@@ -1256,7 +1277,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
 }
 
 /// VUGDOCPARAM (SR1334): every verb `statement` types besides the constraints (an unknown one is `UnknownVerb`).
-const VERBS: [&str; 37] = [
+const VERBS: [&str; 38] = [
     "sketch", "point", "line", "circle", "arc", "extrude", "revolve", "boolean", "machine", "axis", "tool", "stock",
     "fixture", "drill", "contour", "pocket", "face", "print_layers", "laser_cut", "slice", "rest", "fillet", "chamfer",
     "scan", "photo", "param", "pattern", "mirror", // VUGPATTERN (SR1351)
@@ -1264,6 +1285,7 @@ const VERBS: [&str; 37] = [
     "shell", // SHELL (SR1552)
     "hole", // VUG-HOLE-FEATURE (SR1560)
     "contact", // FEA-CONTACT (SR1636)
+    "heat", // FEA-CONDUCTION (SR1736)
     "sweep", // SWEEP-PATH (SR1629)
     "thread", // THREAD-CALLOUT (SR1671)
 ];

@@ -162,24 +162,50 @@ fn what_cannot_take_a_temperature_refuses_by_name() {
     }
 }
 
+/// Every source line of fea_core (src/ and the folders in it) without its comment: (the file, the line's number, the line).
+fn code() -> Vec<(String, usize, String)> {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let (mut dirs, mut out) = (vec![src.clone()], Vec::new());
+    while let Some(d) = dirs.pop() {
+        for p in std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) {
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                let name = p.strip_prefix(&src).unwrap().to_string_lossy().into_owned();
+                let text = std::fs::read_to_string(&p).unwrap();
+                out.extend(text.lines().enumerate().map(|(i, l)| (name.clone(), i + 1, l.split("//").next().unwrap().trim().to_string())));
+            }
+        }
+    }
+    out.sort();
+    assert!(out.iter().any(|x| x.0.contains("kinds/")), "the folders are read too");
+    out
+}
+
 /// THE ONE STRESS ROAD: every product of the constitutive matrix with a strain in fea_core's sources is
 /// `element::stress_of`'s own line. GO-RED: the old D strain put back in result.rs's nodal average reds here.
 #[test]
 fn every_stress_is_made_in_one_place() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut found = Vec::new();
-    let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
-    files.sort();
-    for f in files.iter().filter(|p| p.extension().is_some_and(|x| x == "rs")) {
-        for (i, line) in std::fs::read_to_string(f).unwrap().lines().enumerate() {
-            let code = line.split("//").next().unwrap();
-            let squeezed: String = code.chars().filter(|c| !c.is_whitespace()).collect();
-            if squeezed.contains("]*strain[") || squeezed.contains("]*(strain[") {
-                found.push(format!("{}:{}: {}", f.file_name().unwrap().to_string_lossy(), i + 1, line.trim()));
-            }
+    for (f, i, line) in code() {
+        let squeezed: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+        if squeezed.contains("]*strain[") || squeezed.contains("]*(strain[") {
+            found.push(format!("{f}:{i}: {line}"));
         }
     }
     println!("{found:#?}");
     assert_eq!(found.len(), 1, "a stress made from a strain outside stress_of: {found:#?}");
     assert!(found[0].starts_with("element.rs:") && found[0].contains("(strain[m] - thermal[m])"), "{found:?}");
+}
+
+/// FEA-CONDUCTION (SR1736): THE ONE THERMAL STRAIN. `thermal::Warm` alone reads an expansion figure, and every stress asks it.
+#[test]
+fn every_thermal_strain_is_read_from_warm() {
+    let code = code();
+    let figures: Vec<_> = code.iter().filter(|x| x.2.contains("Field::Expansion")).map(|x| x.0.as_str()).collect();
+    assert!(figures.len() == 2 && figures.iter().all(|f| *f == "thermal.rs"), "an expansion figure read elsewhere: {figures:?}");
+    let stresses: Vec<_> = code.iter().filter(|x| x.2.contains("stress_of(") && !x.2.contains("fn stress_of")).collect();
+    println!("{stresses:#?}");
+    assert_eq!(stresses.len(), 3, "the Gauss points, the nodes, the estimate: {stresses:#?}");
+    assert!(stresses.iter().all(|x| x.2.contains(".strain(e")), "a stress that does not ask Warm where it is: {stresses:#?}");
 }

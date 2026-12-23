@@ -1,0 +1,77 @@
+--- /root/unaos-bench/scratch/cloud/wave36/feakinds/proto/unaos/libs/cad/fea_core/src/contact.rs	2026-12-22 21:31:55.852645818 +0000
++++ /root/unaos-bench/scratch/cloud/wave36/feaheat/proto/unaos/libs/cad/fea_core/src/contact.rs	2026-12-23 06:28:51.299747949 +0000
+@@ -362,7 +362,7 @@
+         }
+         let bytes = pairs.capacity() * core::mem::size_of::<Pair>();
+         let mu = std::env::var("PROTO_MU").ok().and_then(|x| x.parse().ok()).unwrap_or(0.0);
+-        let stick = core::cell::RefCell::new(vec![false; pairs.len()]);
++        let stick = core::cell::RefCell::new(vec![std::env::var("PROTO_START").is_ok(); pairs.len()]);
+         Ok(Contacts { mu, stick, list: s.contacts.clone(), pairs, group: Vec::new(), first: Vec::new(), start_open: s.start_open, most_passes: s.most_passes, reuse: s.reuse, width, bytes })
+     }
+ 
+@@ -776,7 +776,7 @@
+     let mut slip: Vec<Vec3> = vec![Vec3::ZERO; c.pairs.len()];
+     let (mut news, mut same) = (1usize, 0usize);
+     let f0 = f;
+-    let mut on_ = false;
++    let mut on_ = std::env::var("PROTO_START").is_ok() && c.mu > 0.0;
+     for pass in 1..=(if c.mu > 0.0 { std::env::var("PROTO_CAP").ok().and_then(|x| x.parse().ok()).unwrap_or(60) } else { c.most_passes }) {
+         let mut ff = f0.to_vec();
+         for (k, t) in slip.iter().enumerate() {
+@@ -843,6 +843,8 @@
+             let nx = turn.next.clone().unwrap_or_else(|| closed.clone());
+             let big = z.force.iter().fold(0.0f64, |a, b| a.max(*b)).max(1e-300);
+             let (mut turned_, mut dt) = (0usize, 0.0f64);
++            let relax: f64 = std::env::var("PROTO_RELAX").ok().and_then(|x| x.parse().ok()).unwrap_or(1.0);
++            let mut who: Vec<(f64, usize, Vec3, Vec3, Vec3, f64)> = Vec::new();
+             let mut st = c.stick.borrow_mut();
+             for k in (0..c.pairs.len()).filter(|&k| c.moves(k) && c.fric(&c.pairs[k])) {
+                 let p = &c.pairs[k];
+@@ -861,17 +863,39 @@
+                     if d.dot(slip[k]) > 0.0 { st[k] = true; turned_ += 1; Vec3::ZERO }
+                     else if d.mag() > 1e-15 { d * (-nn / d.mag()) } else { slip[k] }
+                 };
++                let slid_ = { let d = at(&u, p.b) - at(&u, p.a); d - p.n * d.dot(p.n) };
++                who.push(((new - slip[k]).mag() / big, k, slid_, slip[k], new, z.force[k]));
++                let new = if st[k] { new } else { slip[k] + (new - slip[k]) * relax };
+                 dt = dt.max((new - slip[k]).mag() / big);
+                 slip[k] = new;
+             }
+             let stuck = (0..c.pairs.len()).filter(|&k| c.moves(k) && nx[k] && st[k]).count();
+             let shut = (0..c.pairs.len()).filter(|&k| c.moves(k) && nx[k]).count();
+             let tol: f64 = std::env::var("PROTO_TOL").ok().and_then(|x| x.parse().ok()).unwrap_or(1e-6);
++            if std::env::var("PROTO_WHO").is_ok() {
++                who.sort_by(|a, b| b.0.total_cmp(&a.0));
++                for (m, k, d, o, w, n) in who.iter().take(3) {
++                    let x = at_node(a, c.pairs[*k].a);
++                    let turn = if o.mag() > 0.0 && w.mag() > 0.0 { libm::acos((o.dot(*w) / o.mag() / w.mag()).clamp(-1.0, 1.0)).to_degrees() } else { f64::NAN };
++                    println!("      corner {k} at ({:.2}, {:.2}, {:.2}): moved {m:.1e}; slides {:.3e} mm; presses {n:.2} N of {big:.2}; its friction turned {turn:.1} degrees, size {:.3} -> {:.3} N", x.x, x.y, x.z, d.mag(), o.mag(), w.mag());
++                }
++            }
+             if std::env::var("PROTO_SAY").is_ok() { println!("   pass {pass}: corners {flips}, stick/slip {turned_}, load moved {dt:.1e}; pressed {shut}, stuck {stuck}; {} it", sv.iterations); }
+             if !was || turned_ > 0 { news += 1; } else if dt > tol { same += 1; }
+             if turned_ > 0 || dt > tol { seen.clear(); turn.next = Some(nx); }
+             else if was { let slid = (0..c.pairs.len()).filter(|&k| c.moves(k) && closed[k] && !st[k]).count(); println!("  FRICTION mu {}: {pass} passes, {news} with a new matrix, {same} load only; pressed {shut}, stuck {stuck}, slid {slid}; friction carried {:.3} N", c.mu, slip.iter().zip(&z.tang).enumerate().map(|(k, (a, b))| if st[k] && closed[k] { b.mag() } else { a.mag() }).sum::<f64>()); }
+         }
++        if turn.next.is_none() && std::env::var("PROTO_STATE").is_ok() && c.mu > 0.0 {
++            let st = c.stick.borrow();
++            for k in (0..c.pairs.len()).filter(|&k| c.moves(k) && closed[k]) {
++                let p = &c.pairs[k];
++                let x = at_node(a, p.a);
++                let d = at(&u, p.b) - at(&u, p.a);
++                let d = d - p.n * d.dot(p.n);
++                let t = if st[k] { z.tang[k] } else { slip[k] };
++                println!("      state {k} ({:.2}, {:.2}, {:.2}): {} presses {:.3} N, friction {:.3} N ({:.3} of the most), slides {:.3e} mm, work {:.2e}", x.x, x.y, x.z, if st[k] { "stuck" } else { "slid " }, z.force[k], t.mag(), t.mag() / (c.mu * z.force[k]).max(1e-300), d.mag(), t.dot(d));
++            }
++        }
+         let Some(next) = turn.next else {
+             let apart = near.iter().zip(&u).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+             sv.u = u;
+@@ -1064,3 +1088,7 @@
+     let shaft_hoop = if a > 0.0 { -2.0 * pressure * c * c / (c * c - a * a) } else { -pressure };
+     Some(Lame { pressure, shaft_hoop, sleeve_hoop: pressure * thick, shaft })
+ }
++
++fn at_node(a: &Active, i: usize) -> Vec3 {
++    a.nodes[i]
++}

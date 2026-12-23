@@ -206,6 +206,7 @@ pub(super) fn statement_on<X: Face>(view: &View<X>, k: u32, fid: Id) -> Option<S
             return Some(match doc.stmts[i].plain() {
                 Stmt::Support { kind, .. } => format!("support {id}: {}", support_words(kind)),
                 Stmt::Load { kind, .. } => format!("load {id}: {}", load_words(kind)),
+                Stmt::Heat { kind, .. } => format!("heat {id}: {}", heat_words(kind)),
                 _ => continue,
             });
         }
@@ -242,7 +243,9 @@ pub fn result_reading<X: Face>(view: &View<X>, s: &Shown, m: &Model, tri: u32, p
     let v: f64 = (0..3).map(|j| w[j] * vm.get(ns[j] as usize).copied().unwrap_or(0.0)).sum();
     let d: [f64; 3] = core::array::from_fn(|k| (0..3).map(|j| w[j] * u.get(ns[j] as usize).map(|x| [x.x, x.y, x.z][k]).unwrap_or(0.0)).sum());
     let mag = libm::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-    Reading { at: x0, words: format!("{at}: von Mises {} MPa, displacement {} mm {} mm{on}", num(v), num(mag), vec3n(&d)) }
+    // FEA-CONDUCTION (SR1736)
+    let warm = s.solved.heat.as_ref().map(|h| format!(", {} K", num((0..3).map(|j| w[j] * h.drawn.get(ns[j] as usize).copied().unwrap_or(0.0)).sum()))).unwrap_or_default();
+    Reading { at: x0, words: format!("{at}: von Mises {} MPa{warm}, displacement {} mm {} mm{on}", num(v), num(mag), vec3n(&d)) }
 }
 
 /// Why node `n` of one body's zone carries no figure: at the highest stress of all, why that is no figure; else the places

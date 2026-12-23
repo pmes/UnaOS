@@ -107,3 +107,106 @@ fn what_has_no_figure_is_refused_by_name() {
     assert!(matches!(fatigue(&s235(), Cycle::Reversed, f64::NAN), Err(FeaError::NonFinite { .. })));
     assert_eq!((Cycle::of("reversed"), Cycle::of("zero-to-max"), Cycle::of("sometimes")), (Some(Cycle::Reversed), Some(Cycle::ZeroToMax), None));
 }
+
+// ---- SR1761: some loads stand while the others swing ----
+
+/// The 10 x 10 x 60 bar on rollers at its foot and its two symmetry-free sides, `loads` on its far end, `stands` of them standing.
+fn beside_of(loads: Vec<Load>, stands: &[bool], cycle: Cycle, vm: &fea_core::VolMesh, mat: &material_core::Material, heat: Option<&fea_core::Temperatures>) -> fea_core::Beside {
+    let mut s = Study::new(vm, mat, Tol::DEFAULT);
+    s.supports = vec![
+        Support::Roller { face: name_where(vm, |x| x.z == 0.0) },
+        Support::Point { at: Vec3::ZERO, axes: [true, true, false] },
+        Support::Point { at: Vec3::new(10.0, 0.0, 0.0), axes: [false, true, false] },
+    ];
+    if heat.is_some() {
+        s.supports.push(Support::Roller { face: name_where(vm, |x| x.z == 60.0) });
+    }
+    s.loads = loads;
+    s.heat = heat.map(|h| h.whole());
+    let w = fea_core::swinging(&s, stands).unwrap();
+    let (all, swing) = (fea_core::run(&s).unwrap(), fea_core::run(&w).unwrap());
+    fea_core::beside(mat, cycle, &vm.nodes, (&all, None), (&swing, None)).unwrap().unwrap()
+}
+
+/// A pull of 10 kN that stands (100 MPa) and a bending that swings both ways, M / (b h^2 / 6) = 60 MPa: 1 / (60 / 180 + 100 / 360)
+/// and 235 / 160. The same with the pull turned into a push: the far end of the swing is the higher at the other side.
+#[test]
+fn a_steady_pull_beside_a_swinging_bending() {
+    let vm = mesh(&rect(10.0, 10.0), 60.0, 5.0);
+    let mat = s235();
+    let end = || name_where(&vm, |x| x.z == 60.0);
+    let bend = Load::Moment { face: end(), moment: Vec3::X * 10_000.0 };
+    for f in [10_000.0, -10_000.0] {
+        let b = beside_of(vec![Load::Force { face: end(), total: Vec3::Z * f }, bend.clone()], &[true, false], Cycle::Reversed, &vm, &mat, None);
+        println!("{f} N: {b:?}");
+        assert!((b.fatigue.factor.unwrap() - 1.0 / (60.0 / 180.0 + 100.0 / 360.0)).abs() < 1e-6);
+        assert!((b.fatigue.amplitude - 60.0).abs() < 1e-5 && (b.fatigue.mean - 100.0).abs() < 1e-5);
+        assert!((b.highest - 160.0).abs() < 1e-5 && (b.against_yield.unwrap() - 235.0 / 160.0).abs() < 1e-6);
+    }
+}
+
+/// A standing push of 80 MPa with a pull that swings by 60: all loads as written read 20 MPa, the other end 140.
+#[test]
+fn the_other_end_of_the_swing_can_govern_the_yield() {
+    let vm = mesh(&rect(10.0, 10.0), 60.0, 10.0);
+    let mat = s235();
+    let end = || name_where(&vm, |x| x.z == 60.0);
+    let loads = vec![Load::Force { face: end(), total: Vec3::Z * -8_000.0 }, Load::Force { face: end(), total: Vec3::Z * 6_000.0 }];
+    let b = beside_of(loads.clone(), &[true, false], Cycle::Reversed, &vm, &mat, None);
+    println!("{b:?}");
+    assert!(b.end == fea_core::End::Other && (b.highest - 140.0).abs() < 1e-6 && (b.against_yield.unwrap() - 235.0 / 140.0).abs() < 1e-8);
+    assert!((b.fatigue.factor.unwrap() - 1.0 / (60.0 / 180.0 + 80.0 / 360.0)).abs() < 1e-8);
+    // On and off, the other end is the push alone: 80; about a mean of 50.
+    let b = beside_of(loads, &[true, false], Cycle::ZeroToMax, &vm, &mat, None);
+    println!("{b:?}");
+    assert!(b.end == fea_core::End::Other && (b.highest - 80.0).abs() < 1e-6 && (b.fatigue.factor.unwrap() - 1.0 / (30.0 / 180.0 + 50.0 / 360.0)).abs() < 1e-8);
+}
+
+/// Half a pull standing, half swinging on and off: s / 4 about 3 s / 4. A load of nothing that stands: today's figure.
+#[test]
+fn a_load_split_in_two_and_a_load_of_nothing() {
+    let vm = mesh(&rect(10.0, 10.0), 60.0, 10.0);
+    let mat = s235();
+    let end = || name_where(&vm, |x| x.z == 60.0);
+    let pull = |f: f64| Load::Force { face: end(), total: Vec3::Z * f };
+    let b = beside_of(vec![pull(8_000.0), pull(8_000.0)], &[true, false], Cycle::ZeroToMax, &vm, &mat, None);
+    assert!((b.fatigue.factor.unwrap() - 1.0 / (40.0 / 180.0 + 120.0 / 360.0)).abs() < 1e-8, "{b:?}");
+    for c in [Cycle::Reversed, Cycle::ZeroToMax] {
+        let b = beside_of(vec![pull(0.0), pull(16_000.0)], &[true, false], c, &vm, &mat, None);
+        let one = fatigue(&mat, c, 160.0).unwrap();
+        assert!((b.fatigue.factor.unwrap() - one.factor.unwrap()).abs() < 1e-9 && b.fatigue.life == one.life && b.end == fea_core::End::Loaded, "{b:?} {one:?}");
+    }
+    let mut s = Study::new(&vm, &mat, Tol::DEFAULT);
+    s.loads = vec![pull(1.0)];
+    assert_eq!(fea_core::swinging(&s, &[true]).unwrap_err(), FeaError::NothingSwings);
+    assert_eq!(fea_core::peak::percent(1e-14, true), "0.00 %");
+    // Past yield at either end no life is read.
+    let b = beside_of(vec![pull(-15_000.0), pull(10_000.0)], &[true, false], Cycle::Reversed, &vm, &mat, None);
+    assert_eq!(b.fatigue.life, Life::Yields(235.0));
+}
+
+/// HEAT STANDS: a bar held at both ends, warmed by 40 K on average, presses itself with E alpha 40 = 100.8 MPa; a load between them
+/// swings. The far half's ends are held, so 12 kN at one end of a held bar moves nothing: the swing is a side pressure instead, 50 MPa
+/// both ways on two faces across the bar, which the bar is free to answer (von Mises 50 alone).
+#[test]
+fn heat_beside_a_swinging_load() {
+    let vm = mesh(&rect(10.0, 10.0), 60.0, 10.0);
+    // nu 0: a side pressure asks nothing of the held length.
+    let mut mat = s235();
+    if let material_core::Model::Isotropic(i) = &mut mat.model {
+        i.poisson = bench::iso_nu(210_000.0, 0.0).field(Field::Poisson).ok().cloned();
+    }
+    let s = Study::new(&vm, &mat, Tol::DEFAULT);
+    let on = |z: f64| name_where(&vm, move |x| x.z == z);
+    let t = fea_core::temperatures(&s, &[fea_core::Heat::Held { face: on(0.0), at: 40.0 }, fea_core::Heat::Held { face: on(60.0), at: 40.0 }], &mut |_| true).unwrap();
+    let side = |x0: f64| Load::Pressure { face: name_where(&vm, move |x| x.x == x0), p: 50.0 };
+    let b = beside_of(vec![side(0.0), side(10.0)], &[], Cycle::Reversed, &vm, &mat, Some(&t));
+    let held = 210_000.0 * 12e-6 * 40.0;
+    // Both ends of the swing: the push along the bar with 50 across it, one way and the other: sqrt(a^2 - a b + b^2).
+    let (a, c) = (held, 50.0f64);
+    let high = (a * a + a * c + c * c).sqrt();
+    println!("{b:?}; held {held}, highest by hand {high}");
+    assert!((b.fatigue.mean - held).abs() < 1e-6 && (b.fatigue.amplitude - 50.0).abs() < 1e-6);
+    assert!((b.fatigue.factor.unwrap() - 1.0 / (50.0 / 180.0 + held / 360.0)).abs() < 1e-8);
+    assert!((b.highest - high).abs() < 1e-6 && b.end == fea_core::End::Other);
+}

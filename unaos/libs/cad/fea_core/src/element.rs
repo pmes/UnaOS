@@ -17,6 +17,7 @@ use material_core::Voigt6;
 use crate::FeaError;
 use crate::quad::{Rule, TET1, TET4, TET11};
 use crate::shape::{Order, T10_EDGES, shape};
+use crate::thermal::Warm;
 
 /// J with columns ∂x/∂ξ_j = Σ_k x_k ∂N_k/∂ξ_j (geom_core's column-major `Mat3`).
 pub fn jacobian(coords: &[Vec3], dn: &[[f64; 3]]) -> Mat3 {
@@ -207,16 +208,16 @@ pub fn gauss_stress(
     element: usize,
     tol: Tol,
 ) -> Result<Vec<GaussStress>, FeaError> {
-    gauss_stress_th(order, coords, d, u, &[0.0; 6], element, tol)
+    gauss_stress_th(order, coords, d, u, &Warm::MADE, element, tol)
 }
 
-/// [`gauss_stress`] with the free thermal strain (FEA-THERMAL SR1518): stress = D (B u − thermal).
+/// [`gauss_stress`] with the free thermal strain (FEA-THERMAL SR1518): stress = D (B u − thermal), `element` the body's own.
 pub fn gauss_stress_th(
     order: Order,
     coords: &[Vec3],
     d: &Voigt6,
     u: &[f64],
-    thermal: &[f64; 6],
+    warm: &Warm,
     element: usize,
     tol: Tol,
 ) -> Result<Vec<GaussStress>, FeaError> {
@@ -240,7 +241,7 @@ pub fn gauss_stress_th(
             }
             strain[r] = s;
         }
-        let stress = stress_of(d, &strain, thermal);
+        let stress = stress_of(d, &strain, &warm.strain(element, xi_of(p)));
         let mut point = Vec3::ZERO;
         for (x, nk) in coords.iter().zip(nv.iter()) {
             point += *x * *nk;
