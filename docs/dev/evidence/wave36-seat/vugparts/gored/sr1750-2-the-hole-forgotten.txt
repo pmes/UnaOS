@@ -1,0 +1,7 @@
+unaos/libs/cad/brep_core/src/bool/split.rs, cut_holds
+- let f = b.add_face(name, s.surface, s.reversed, s.uv, &loops);
++ let f = b.add_face(name, s.surface, s.reversed, s.uv, &loops[..1]);
+
+red: a_point_of_a_cut_wall_is_told_from_one_in_its_hole_or_past_its_end
+assertion `left == right` failed: r 17, the hole at 1: angle 0.9049532171590597, height 20.16, place 1
+reverted

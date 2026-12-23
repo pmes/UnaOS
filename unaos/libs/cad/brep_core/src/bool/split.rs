@@ -758,4 +758,51 @@ mod tests {
             }
         }
     }
+
+    /// The wall `want` of a pipe r 14 to 17, 80 long, its seam at angle 0, with a hole r 3 through it at height 22 and angle `at` and all
+    /// above the flat that leans 45 degrees through (0, 0, 50) cut off: the wall as a sub-face, and its working edges.
+    fn cut_wall(at: f64, want: f64) -> (Sub, Vec<WEdge>) {
+        use crate::{extrude, Arc2};
+        use sketch_core::{Edge, EntityId, Loop, Profile};
+        let tol = Tol::DEFAULT;
+        let ring = |r: f64, turn: f64| Loop { edges: vec![Edge::Arc { arc: Arc2 { centre: Vec2::ZERO, radius: r, start: 0.0, sweep: turn }, src: EntityId(r as u32) }], area: turn * 0.5 * r * r };
+        let pipe = extrude(&Profile { outer: ring(17.0, TAU), holes: vec![ring(14.0, -TAU)] }, &Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap(), Vec3::Z, 80.0, tol).unwrap();
+        let d = Vec3::new(libm::cos(at), libm::sin(at), 0.0);
+        let hole = extrude(&Profile { outer: ring(3.0, TAU), holes: vec![] }, &Frame::new(Vec3::Z * 22.0, d, Vec3::Z).unwrap(), d, 40.0, tol).unwrap();
+        let q = [(-90.0, -90.0), (90.0, -90.0), (90.0, 90.0), (-90.0, 90.0)].map(|(x, y)| Vec2::new(x, y));
+        let edges = (0..4).map(|i| Edge::Line { from: q[i], to: q[(i + 1) % 4], src: EntityId(i as u32) }).collect();
+        let f = Frame::new(Vec3::Z * 50.0, Vec3::new(1.0, 0.0, 1.0) * libm::sqrt(0.5), Vec3::Y).unwrap();
+        let top = extrude(&Profile { outer: Loop { edges, area: 32400.0 }, holes: vec![] }, &f, f.z, 120.0, tol).unwrap();
+        let b = difference(&difference(&pipe, &hole, tol).unwrap(), &top, tol).unwrap();
+        let fi = (0..b.faces.len()).find(|&i| matches!(b.faces[i].surface, Surface::Cylinder { r, .. } if r == want)).unwrap();
+        let we = b.edges.iter().map(|e| WEdge { curve: e.curve.clone(), t0: e.t0, t1: e.t1, v: e.v, name: e.name }).collect();
+        let loops = b.face_loops(fi as u32).into_iter().map(|l| b.loops[l as usize].coedges.iter().map(|&c| (b.coedges[c as usize].edge, b.coedges[c as usize].reversed)).collect()).collect();
+        let c = &b.faces[fi];
+        (Sub { k: 0, src: 0, surface: c.surface, reversed: c.reversed, uv: c.uv, loops, sample: Vec3::ZERO, normal: Vec3::Z, parts: Vec::new(), trim: true }, we)
+    }
+
+    /// Step 6b asks which part of a wall an old piece's middle lies in, and takes that piece's answer, kept or dropped, for the whole: a
+    /// wrong yes or no here is a wall kept that should go. So `cut_holds` is asked all over a cut wall, outside and bore, the hole beside
+    /// the seam and on it, and told against the pipe's own sums: under the leaning flat, above the end, and not in the hole's mouth.
+    #[test]
+    fn a_point_of_a_cut_wall_is_told_from_one_in_its_hole_or_past_its_end() {
+        let tol = Tol::DEFAULT;
+        for (at, r) in [(1.0, 17.0), (0.0, 17.0), (1.0, 14.0), (0.0, 14.0)] {
+            let (s, we) = cut_wall(at, r);
+            let mut n = [0; 4];
+            for i in 0..72 {
+                let u = (i as f64 + 0.37) / 72.0 * TAU;
+                for j in 0..50 {
+                    let z = -4.0 + j as f64 * 1.51;
+                    let p = Vec3::new(r * libm::cos(u), r * libm::sin(u), z);
+                    let (out, across) = (r * libm::cos(u - at), r * libm::sin(u - at));
+                    // Which of: the wall, the hole's mouth, below the end, past the flat.
+                    let place = if z < 0.0 { 2 } else if p.x + z > 50.0 { 3 } else if out > 0.0 && libm::hypot(across, z - 22.0) < 3.0 { 1 } else { 0 };
+                    n[place] += 1;
+                    assert_eq!(cut_holds(&s, p, &we, tol).unwrap(), place == 0, "r {r}, the hole at {at}: angle {u}, height {z}, place {place}");
+                }
+            }
+            assert!(n.iter().all(|&n| n >= 8), "every place asked: {n:?}");
+        }
+    }
 }

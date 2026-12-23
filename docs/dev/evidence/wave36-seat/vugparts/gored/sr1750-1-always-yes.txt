@@ -1,0 +1,7 @@
+unaos/libs/cad/brep_core/src/bool/split.rs, cut_holds
+- Ok(in_face(&crate::classify::face_geo(&b, f)?, p, tol)? == Where::Inside)
++ in_face(&crate::classify::face_geo(&b, f)?, p, tol).map(|_| true)
+
+red: a_point_of_a_cut_wall_is_told_from_one_in_its_hole_or_past_its_end
+assertion `left == right` failed: r 17, the hole at 1: angle 0.0322885911618951, height -4, place 2
+reverted
