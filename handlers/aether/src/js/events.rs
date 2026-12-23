@@ -493,6 +493,9 @@ fn handler_value(vm: &mut Vm, t: TargetKey, ty: &str) -> Value {
     let Some(r) = page(|p| p.handlers.get(&(t, ty.to_string())).copied()) else { return Value::Null };
     let v = idl::rooted(vm, r);
     if let Value::String(body) = &v {
+        if matches!(t, TargetKey::Node(n) if !super::window::frames::scripts_allowed(n)) {
+            return Value::Null; // SR1742: a frame's handler would be compiled as the page's
+        }
         // AETHERDEBT SR93 (HTML §8.1.8.1 step 1.3, CSP3 §4.2.3): the attribute's body compiles only when
         // `script-src-attr` admits it; refused, the handler's value is null.
         let el = match t {
@@ -1075,6 +1078,7 @@ fn follow_hyperlink_from(vm: &mut Vm, el: Option<usize>, href: &str) {
     match javascript_url_source(href) {
         // AETHERDEBT SR93 (CSP3 §4.2.4): a `javascript:` navigation runs only when `script-src-elem`
         // admits the URL as inline script.
+        Some(_) if el.is_some_and(|el| !super::window::frames::scripts_allowed(el)) => {} // SR1742
         Some(_) if !crate::security::javascript_url_allowed(el, href.trim()) => {}
         Some(src) => {
             let fp = vm.intr().function_proto;

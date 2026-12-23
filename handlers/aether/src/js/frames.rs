@@ -70,6 +70,8 @@ pub(in crate::js) struct JsCtx {
     last_doc: usize,
     location: Option<Obj>,
     xo: Option<Obj>,
+    /// The document whose script was refused aloud ([`scripts_allowed`] says it once a document).
+    told: Option<usize>,
 }
 
 /// A queued navigation of a child context.
@@ -321,6 +323,43 @@ pub fn window_target_of_document(doc: usize) -> Option<TargetKey> {
     target_key(id)
 }
 
+/// AETHER-FRAME-GATE (SR1742), a stopgap until AETHER-FRAME-REALM: every document's nodes share the page's interface
+/// objects, so script in any frame can run code as the page. Until each origin has its own, only what is certainly of the
+/// page's origin runs. Asked at every road that compiles text found in a document (leaks.txt lists them): may the text of
+/// node `n` run?
+pub(in crate::js) fn scripts_allowed(n: usize) -> bool {
+    // Its node document, and the document it stands in when that is another.
+    [dom::node_document(n), dom::root_document(n)].into_iter().filter(|&d| dom::kind(d) == dom::NK::Document).all(|doc| {
+        if doc == dom::main_doc() {
+            return true;
+        }
+        let Some(id) = tree::by_document(doc) else { return false }; // no window shows it: scripting is disabled (HTML 8.1.3.4)
+        let Some(why) = refusal(id) else { return true };
+        let first = JS.with(|j| j.borrow_mut().get_mut(&id).is_some_and(|c| c.told.replace(doc) != Some(doc)));
+        if first {
+            crate::ledger::record_dom(&format!("frames-scripts-not-run:{why}"));
+            crate::js::host::console_out(1, &format!("Aether does not run the scripts of the frame {}: {why}.", crate::js::clip(&url_of(id), 120)));
+        }
+        false
+    })
+}
+
+/// Why context `id` runs no script. It fails closed: a frame inside a refused one is refused, whatever its own address says,
+/// and an `about:` document has its parent's origin only because the parent passed here too.
+fn refusal(id: ContextId) -> Option<&'static str> {
+    if id == TOP {
+        return None;
+    }
+    let Some(c) = tree::get(id) else { return Some("its window is gone") };
+    if c.sandbox.is_some_and(|s| !s.scripts) {
+        return Some("its sandbox allows none");
+    }
+    if c.sandbox.is_some_and(|s| !s.same_origin) || !same_origin(id, TOP) || c.origin == "file://" && !c.url.starts_with("about:") {
+        return Some("it is not of the page's origin");
+    }
+    refusal(c.parent?)
+}
+
 /// AETHER-FRAME-LEAK (SR1741): element `el` as document `doc` may name it: itself in its own document, for a document around
 /// that one the `<iframe>` it is shown in, else nothing.
 pub fn seen_from(doc: usize, el: usize) -> Option<usize> {
@@ -454,7 +493,7 @@ fn attach_realm(vm: &mut Vm, id: ContextId, doc: usize) {
         p.other_targets.insert(serial, (g, r));
     });
     JS.with(|j| {
-        j.borrow_mut().insert(id, JsCtx { realm, global: g, serial, last_doc: doc, location: None, xo: None });
+        j.borrow_mut().insert(id, JsCtx { realm, global: g, serial, last_doc: doc, location: None, xo: None, told: None });
     });
     define_window_members(vm, id, g);
     let top_g = vm.realms[0].global;
@@ -1278,7 +1317,7 @@ fn navigate_now(vm: &mut Vm, nav: NavRequest) -> bool {
     } else if is_about_blank(&nav.url) {
         (nav.url.clone(), String::new(), "text/html".to_string(), parent_origin)
     } else if let Some(code) = nav.url.strip_prefix("javascript:") {
-        if sandbox.is_some_and(|s| !s.scripts) {
+        if sandbox.is_some_and(|s| !s.scripts) || !scripts_allowed(c.document) {
             return false;
         }
         let Some(realm) = realm_of(nav.ctx) else { return false };
@@ -1334,11 +1373,7 @@ fn navigate_now(vm: &mut Vm, nav: NavRequest) -> bool {
             jc.last_doc = doc;
         }
     });
-    if sandbox.map_or(true, |s| s.scripts) {
-        run_scripts(vm, nav.ctx, doc);
-    } else {
-        crate::ledger::record_dom("frames-sandboxed-scripts-not-run");
-    }
+    run_scripts(vm, nav.ctx, doc);
     // "The end" of the nested document, then the iframe load event steps.
     tree::update(nav.ctx, |c| c.readiness = Readiness::Complete);
     events::fire_simple(vm, TargetKey::Node(doc), "DOMContentLoaded", true, false);
@@ -1392,6 +1427,9 @@ fn run_scripts(vm: &mut Vm, id: ContextId, doc: usize) {
     let scripts: Vec<usize> = with_doc(|d| {
         d.query_all(NodeId(doc), |d, x| d.element(x).is_some_and(|e| e.is_html("script"))).into_iter().map(|x| x.0).collect()
     });
+    if !scripts.iter().any(|&el| script_kind(el).is_some()) || !scripts_allowed(doc) {
+        return;
+    }
     for el in scripts {
         if crate::js::engine_poisoned() {
             break;
@@ -1737,7 +1775,7 @@ pub fn install(vm: &mut Vm) {
     }
     let realm = vm.cur_realm;
     JS.with(|j| {
-        j.borrow_mut().insert(TOP, JsCtx { realm, global: g, serial: 0, last_doc: dom::main_doc(), location: None, xo: None });
+        j.borrow_mut().insert(TOP, JsCtx { realm, global: g, serial: 0, last_doc: dom::main_doc(), location: None, xo: None, told: None });
     });
     if let Some(i) = dom::iface("HTMLIFrameElement") {
         idl::attr(vm, i.proto, "contentDocument", iframe_content_document, None);

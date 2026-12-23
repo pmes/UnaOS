@@ -461,7 +461,8 @@ w.close();
 R.push(w.closed, w[0].closed);
 w2.opener = null;
 R.push(w2.opener, w3.opener === window);
-var kid = window.open('data:text/html,<script>opener.postMessage("hi:" + (opener !== null) + ":" + name + ":" + (parent === window) + ":" + (top === window), "*")<\/script>', 'kid');
+// A blob: address, of this page's origin: a data: one runs no script since SR1742 (AETHER-FRAME-GATE, tests/frame_gate.rs).
+var kid = window.open(URL.createObjectURL(new Blob(['<script>opener.postMessage("hi:" + (opener !== null) + ":" + name + ":" + (parent === window) + ":" + (top === window), "*")<\/script>'], { type: 'text/html' })), 'kid');
 R.push(kid !== null);
 
 navigation.onnavigate = function (e) {

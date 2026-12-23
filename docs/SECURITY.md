@@ -903,6 +903,8 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   frame, a cross-origin or sandboxed one too, can run code as the page around it: every document's nodes share one set of
   interface objects, made in the page's realm, so `document.body.constructor.constructor(...)` compiles there. The page's own
   globals are also copied into a frame's. `parent.document` and `contentDocument` do refuse across origins; that is not isolation.
+  STOPGAP (AETHER-FRAME-GATE, LEDGER SR1742): until it is closed, only a frame certainly of the page's origin runs any script,
+  handler or `javascript:` address; the rest is painted and does nothing. A frame of the page's own origin is as unisolated as before.
 - [x] **What documents tell each other (AETHER-FRAME-LEAK, LEDGER SR1741).** Five smaller leaks beside the open one:
   `document.activeElement` answers the iframe, never the element inside; an event's `relatedTarget` is null across documents and
   its `view` is its own document's window; `getSelection()` in a frame of another origin is null, not the page's;

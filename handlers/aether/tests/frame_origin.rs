@@ -58,9 +58,13 @@ fn each_document_names_its_own() {
     let data = |d: &str| format!("<iframe id=i src=\"data:text/html,{}\"></iframe>", attr(&d.replace('%', "%25").replace('#', "%23")));
     let same = |d: &str| format!("<iframe id=i srcdoc=\"{}\"></iframe>", attr(d));
     let nested = |d: &str| format!("<iframe id=i sandbox=allow-scripts srcdoc=\"{}\"></iframe>", attr(&format!("<iframe srcdoc=\"{}\"></iframe>", attr(d))));
-    for (name, mut e, selection) in [("sandboxed", page(sandboxed), "null"), ("data", page(data), "null"), ("nested", page(nested), "null"), ("same origin", page(same), "page")] {
-        let want = format!("related null; view true; active true; selection {selection}; window selection {selection}");
-        assert_eq!(eval(&mut e, "got.join('|')"), want, "{name}: what the frame is told");
+    let told = "related null; view true; active true; selection page; window selection page";
+    // Not run at all since SR1742 (AETHER-FRAME-GATE): what they were told is `related null; view true; active true` and no selection.
+    for (name, mut e) in [("sandboxed", page(sandboxed)), ("data", page(data)), ("nested", page(nested))] {
+        assert_eq!(eval(&mut e, "got.join('|') + document.activeElement.id"), "t", "{name}");
+    }
+    for (name, mut e) in [("same origin", page(same))] {
+        assert_eq!(eval(&mut e, "got.join('|')"), told, "{name}: what the frame is told");
         assert_eq!(eval(&mut e, "document.activeElement.id"), "i", "{name}: what the page is told");
         assert_eq!(eval(&mut e, "lost.map(String).join()"), "null,true", "{name}: where the page's focus went");
         eval(&mut e, "t.focus()");
