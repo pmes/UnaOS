@@ -104,7 +104,7 @@ pub fn selftest() {
     // `pathwit` logs people in and out; the two must not overlap (native lane n4: another boot task ran it meanwhile)
     let t0 = crate::arch::ms();
     while !crate::fs::pathwit::OVER.load(core::sync::atomic::Ordering::Acquire) {
-        if crate::arch::ms().saturating_sub(t0) > 240_000 {
+        if crate::arch::ms().saturating_sub(t0) > 420_000 { // it may itself wait 180 s for the disk turn
             serial_println!(":: HELDHOME: root={} -> SKIP reason=pathauth-witness-still-running ::", root);
             return;
         }
@@ -113,6 +113,7 @@ pub fn selftest() {
         #[cfg(not(target_arch = "x86_64"))]
         crate::arch::sched::yield_now();
     }
+    let _turn = crate::tests::disk_turn("heldhome"); // F36 (SR10477): its accounts are in the root `replace` spoils; after the wait, never around it
     if crate::fs::users::user_count() == 0 || crate::fs::pathauth::session_principal().is_some() {
         serial_println!(":: HELDHOME: root={} -> SKIP reason=empty-users-store-or-open-session (a test account is never the first user) ::", root);
         return;

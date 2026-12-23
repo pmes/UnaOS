@@ -92,13 +92,14 @@ const DISK: [&str; 11] = ["writeheal", "writepaused", "dongleboot", "linuxhistor
 static DISK_TURN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 const DISK_WAIT_MS: u64 = 180_000;
 
-struct DiskTurn;
+pub struct DiskTurn;
 impl DiskTurn {
     /// `None`: not one of [`DISK`], a turn this task has already, or none came in time (said; the fixture runs all the same).
     fn take(name: &str) -> Option<DiskTurn> {
-        if !DISK.contains(&name) {
-            return None;
-        }
+        if DISK.contains(&name) { DiskTurn::wait(name) } else { None }
+    }
+
+    fn wait(name: &str) -> Option<DiskTurn> {
         let me = crate::arch::sched::current_id().unwrap_or(u64::MAX);
         let t0 = crate::arch::ms();
         loop {
@@ -114,6 +115,11 @@ impl DiskTurn {
         }
     }
 }
+/// The turn, for a fixture that must wait for one of [`DISK`] to end first and so asks from its own body (F36, SR10477).
+pub fn disk_turn(name: &str) -> Option<DiskTurn> {
+    DiskTurn::wait(name)
+}
+
 /// F28 (SR10466): the scheduler reaped `tid`: a fixture that died gives its turn back.
 pub fn task_dead(tid: u64) {
     if DISK_TURN.compare_exchange(tid, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
