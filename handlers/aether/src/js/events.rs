@@ -110,9 +110,32 @@ pub fn target_of(vm: &Vm, v: &Value) -> Option<TargetKey> {
 pub fn target_value(vm: &mut Vm, t: TargetKey) -> Value {
     match t {
         TargetKey::Node(n) => wrap(vm, n),
-        TargetKey::Window => Value::Object(vm.realm().global),
+        // The page's own (SR1741): the running realm is a frame's when a frame's script causes an event of the page.
+        TargetKey::Window => Value::Object(vm.realms[0].global),
         TargetKey::Other(id) => page(|p| p.other_targets.get(&id).map(|(o, _)| Value::Object(*o))).unwrap_or(Value::Null),
     }
+}
+
+/// AETHER-FRAME-LEAK (SR1741): the window of the document node `n` is in: a trusted event's `view`. An event in a nested
+/// document names that document's window, never the page's (null for a document no window shows).
+pub(crate) fn view_of(vm: &mut Vm, n: usize) -> Value {
+    let d = dom::root_document(n);
+    if tree_of_page(d) {
+        return target_value(vm, TargetKey::Window);
+    }
+    super::window::frames::window_target_of_document(d).map_or(Value::Null, |t| target_value(vm, t))
+}
+
+/// The page's document, or a tree no document holds (what an event there named before).
+fn tree_of_page(d: usize) -> bool {
+    d == dom::main_doc() || dom::kind(d) != dom::NK::Document
+}
+
+/// AETHER-FRAME-LEAK (SR1741): whether `r` may be named as the `relatedTarget` of an event at `n`: null when they are in two
+/// documents, as in Chromium: neither page is told of the other's elements.
+fn same_tree(n: usize, r: usize) -> bool {
+    let (a, b) = (dom::root_document(n), dom::root_document(r));
+    a == b || tree_of_page(a) && tree_of_page(b)
 }
 
 fn this_target(vm: &mut Vm, ctx: &CallCtx) -> JsResult<TargetKey> {
@@ -1329,12 +1352,12 @@ pub fn fire_focus(vm: &mut Vm, n: usize, ty: &str, related: Option<usize>) -> bo
         return false;
     }
     let init = vm.new_plain_object();
-    let rel = match related {
+    let rel = match related.filter(|&r| same_tree(n, r)) {
         Some(r) => wrap(vm, r),
         None => Value::Null,
     };
     let _ = vm.create_data_property(init, PropertyKey::from_str("relatedTarget"), rel);
-    let view = target_value(vm, TargetKey::Window);
+    let view = view_of(vm, n);
     let _ = vm.create_data_property(init, PropertyKey::from_str("view"), view);
     let _ = vm.create_data_property(init, PropertyKey::from_str("detail"), num(0.0));
     let bubbles = matches!(ty, "focusin" | "focusout");
@@ -1369,8 +1392,8 @@ pub fn pointer_event(vm: &mut Vm, n: usize, ty: &str, client: (f64, f64), button
     let capture = matches!(ty, "gotpointercapture" | "lostpointercapture");
     let init = vm.new_plain_object();
     let ri = root(vm, Value::Object(init));
-    let g = Value::Object(vm.realm().global);
-    let _ = vm.create_data_property(init, PropertyKey::from_str("view"), g);
+    let view = view_of(vm, n);
+    let _ = vm.create_data_property(init, PropertyKey::from_str("view"), view);
     for (k, v) in [
         ("clientX", client.0),
         ("clientY", client.1),
@@ -1387,7 +1410,7 @@ pub fn pointer_event(vm: &mut Vm, n: usize, ty: &str, client: (f64, f64), button
     }
     let _ = vm.create_data_property(init, PropertyKey::from_str("pointerType"), s("mouse")); if ty == "pointermove" { move_members(vm, init, ty); } // AETHERINPUTCLICKPATH (SR1295): movementX/Y (tail block)
     let _ = vm.create_data_property(init, PropertyKey::from_str("isPrimary"), Value::Bool(true));
-    let rel = match related {
+    let rel = match related.filter(|&r| same_tree(n, r)) {
         Some(r) => target_value(vm, TargetKey::Node(r)),
         None => Value::Null,
     };
@@ -1445,7 +1468,7 @@ pub fn user_mouse(vm: &mut Vm, n: usize, ty: &str, client: (f64, f64), related: 
     move_members(vm, init, ty); for (k, v) in [("clientX", client.0), ("clientY", client.1), ("screenX", client.0), ("screenY", client.1)] { // AETHERINPUTCLICKPATH (SR1295): buttons, movementX/Y (tail block)
         let _ = vm.create_data_property(init, PropertyKey::from_str(k), num(v));
     }
-    let rel = match related {
+    let rel = match related.filter(|&r| same_tree(n, r)) {
         Some(r) => target_value(vm, TargetKey::Node(r)),
         None => Value::Null,
     };
@@ -1510,8 +1533,8 @@ pub fn user_wheel(vm: &mut Vm, n: usize, client: (f64, f64), delta: (f64, f64)) 
     let n = super::toplayer::retarget(n); // AETHERFIT (SR189): AETHERTOP gap 5
     let init = vm.new_plain_object();
     let ri = root(vm, Value::Object(init));
-    let g = Value::Object(vm.realm().global);
-    let _ = vm.create_data_property(init, PropertyKey::from_str("view"), g);
+    let view = view_of(vm, n);
+    let _ = vm.create_data_property(init, PropertyKey::from_str("view"), view);
     for (k, v) in [
         ("clientX", client.0),
         ("clientY", client.1),
@@ -1540,8 +1563,8 @@ fn mouse_button(vm: &mut Vm, n: usize, ty: &str, client: (f64, f64)) -> bool {
     let init = vm.new_plain_object();
     let ri = root(vm, Value::Object(init));
     let buttons = if ty == "mousedown" { 1.0 } else { 0.0 };
-    let g = Value::Object(vm.realm().global);
-    let _ = vm.create_data_property(init, PropertyKey::from_str("view"), g);
+    let view = view_of(vm, n);
+    let _ = vm.create_data_property(init, PropertyKey::from_str("view"), view);
     for (k, v) in [("clientX", client.0), ("clientY", client.1), ("screenX", client.0), ("screenY", client.1), ("button", 0.0), ("buttons", buttons), ("detail", PRESS_DETAIL.with(|d| d.get()) as f64)] { // AETHERINPUTCLICKPATH (SR1295): the press count
         let _ = vm.create_data_property(init, PropertyKey::from_str(k), num(v));
     }
@@ -1569,8 +1592,8 @@ pub fn user_key(vm: &mut Vm, focused: Option<usize>, ty: &str, k: &crate::api::u
     let t = super::toplayer::retarget(t);
     let init = vm.new_plain_object();
     let ri = root(vm, Value::Object(init));
-    let g = Value::Object(vm.realm().global);
-    let _ = vm.create_data_property(init, PropertyKey::from_str("view"), g);
+    let view = view_of(vm, t);
+    let _ = vm.create_data_property(init, PropertyKey::from_str("view"), view);
     let _ = vm.create_data_property(init, PropertyKey::from_str("key"), s(&k.key));
     let _ = vm.create_data_property(init, PropertyKey::from_str("code"), s(&k.code));
     for (m, v) in [("location", k.location as f64), ("keyCode", k.key_code as f64), ("which", k.key_code as f64), ("charCode", if ty == "keypress" { k.key_code as f64 } else { 0.0 }), ("detail", 0.0)] { // AETHERINPUTKEYPATH (SR1296): a keypress carries its char code
@@ -1627,7 +1650,7 @@ fn click_with_activation(vm: &mut Vm, n: usize, trusted: bool) -> (bool, bool) {
         super::toplayer::light_dismiss(vm, hit);
     }
     let init = vm.new_plain_object();
-    click_init(vm, init); // AETHERINPUTCLICKPATH (SR1295): the ONE click init (real, keyboard, el.click(), label-forwarded)
+    click_init(vm, n, init); // AETHERINPUTCLICKPATH (SR1295): the ONE click init (real, keyboard, el.click(), label-forwarded)
     let e = new_event(vm, "PointerEvent", "click", true, true, Some(init)); // AETHERINPUTCLICKPATH (SR1295): a click is a PointerEvent (Chromium 158)
     set_flag(vm, e, F_COMPOSED, true);
     if !trusted {
@@ -2531,11 +2554,11 @@ pub fn click_target(hit: usize) -> Option<usize> {
 /// the release point as clientX/Y = screenX/Y, the press count as `detail`, pointerId 1 and pointerType "mouse"; keyboard
 /// activation, el.click() and a click dispatched inside another carry detail 0, pointerId -1, pointerType "" at 0, 0. All:
 /// view, button 0, buttons 0, width / height 1, pressure 0, isPrimary false.
-fn click_init(vm: &mut Vm, init: Obj) {
+fn click_init(vm: &mut Vm, n: usize, init: Obj) {
     let real = CLICK_POINT.with(|c| c.take());
     let (x, y) = real.unwrap_or((0.0, 0.0));
-    let g = Value::Object(vm.realm().global);
-    let _ = vm.create_data_property(init, PropertyKey::from_str("view"), g);
+    let view = view_of(vm, n);
+    let _ = vm.create_data_property(init, PropertyKey::from_str("view"), view);
     let detail = if real.is_some() { PRESS_DETAIL.with(|d| d.get()) as f64 } else { 0.0 };
     let id = if real.is_some() { super::pointer::MOUSE_ID as f64 } else { -1.0 };
     for (k, v) in [("clientX", x), ("clientY", y), ("screenX", x), ("screenY", y), ("button", 0.0), ("buttons", 0.0), ("detail", detail), ("pointerId", id), ("width", 1.0), ("height", 1.0), ("pressure", 0.0)] {

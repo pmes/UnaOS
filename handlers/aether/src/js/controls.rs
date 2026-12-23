@@ -2701,8 +2701,8 @@ pub fn typing_input_event(vm: &mut Vm, el: usize, ty: &str, input_type: &str, da
     }
     let init = vm.new_plain_object();
     let ri = root(vm, Value::Object(init));
-    let g = Value::Object(vm.realm().global);
-    for (k, v) in [("view", g), ("inputType", s(input_type)), ("data", data.map_or(Value::Null, s)), ("isComposing", Value::Bool(false))] {
+    let view = super::events::view_of(vm, el);
+    for (k, v) in [("view", view), ("inputType", s(input_type)), ("data", data.map_or(Value::Null, s)), ("isComposing", Value::Bool(false))] {
         let _ = vm.create_data_property(init, PropertyKey::from_str(k), v);
     }
     let e = super::events::new_event(vm, "InputEvent", ty, true, ty == "beforeinput", Some(init));

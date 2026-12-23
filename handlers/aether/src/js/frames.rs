@@ -321,6 +321,29 @@ pub fn window_target_of_document(doc: usize) -> Option<TargetKey> {
     target_key(id)
 }
 
+/// AETHER-FRAME-LEAK (SR1741): element `el` as document `doc` may name it: itself in its own document, for a document around
+/// that one the `<iframe>` it is shown in, else nothing.
+pub fn seen_from(doc: usize, el: usize) -> Option<usize> {
+    let mut at = el;
+    loop {
+        let d = dom::root_document(at);
+        if d == doc {
+            return Some(at);
+        }
+        at = tree::get(tree::by_document(d)?)?.container?;
+    }
+}
+
+/// AETHER-FRAME-LEAK (SR1741): whether `getSelection()` may answer with the page's one Selection: the call is for the page's
+/// document or for a context of its origin.
+pub(in crate::js) fn sees_the_pages_selection(vm: &mut Vm, this: &Value) -> bool {
+    let id = match dom::node_of(vm, this) {
+        Some(d) => tree::by_document(d),
+        None => Some(incumbent(vm)),
+    };
+    id.is_some_and(|id| same_origin(id, TOP)) && same_origin(incumbent(vm), TOP)
+}
+
 /// `document.location` of a nested document.
 pub fn location_of_document(vm: &mut Vm, doc: usize) -> Value {
     match tree::by_document(doc) {

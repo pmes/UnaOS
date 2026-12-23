@@ -118,7 +118,10 @@ pub fn bind_get_selection(vm: &mut Vm) {
 }
 
 /// `getSelection()`: the document's Selection object.
-pub fn get_selection(vm: &mut Vm, _ctx: &CallCtx) -> JsResult<Value> {
+pub fn get_selection(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    if !crate::js::window::frames::sees_the_pages_selection(vm, &ctx.this) {
+        return Ok(Value::Null); // SR1741: a frame of another origin has no selection of its own yet
+    }
     if let Some(o) = SEL_OBJ.with(Cell::get) {
         return Ok(Value::Object(o));
     }
