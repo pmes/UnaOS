@@ -79,6 +79,20 @@ pub fn kept() -> ParkScope {
     s
 }
 
+/// SR10528: may the current task start no write or read on `src` any more? It is a Linux program's that is being ended, and the
+/// disk is not the system's: by the time the call gets there the disk may be the next person's.
+pub fn over(src: crate::fs::fat::BlockSource) -> bool {
+    dying() && crate::fs::sysdisk::left_out(src)
+}
+
+/// Is the current task a Linux program's that is being ended?
+pub fn dying() -> bool {
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    return crate::arch::linuxabi::dying();
+    #[cfg(not(all(target_arch = "x86_64", feature = "linuxabi")))]
+    false
+}
+
 /// `lnx-logout-held`: until this `arch::ms` a call in [`pause`] stays there, whatever it is asked; and that one does.
 #[cfg(all(target_arch = "x86_64", feature = "linuxabi", feature = "witness"))]
 pub static HOLD_TO: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);

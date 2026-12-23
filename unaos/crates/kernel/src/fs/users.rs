@@ -413,8 +413,6 @@ pub enum UsersError {
     WeakKdf,
     /// SECLOGIN M2: the user is the open session's and cannot be deleted while logged in.
     InUse,
-    /// SR10515: a program of the last session is still in its last kernel call.
-    Closing,
     /// Review 844881e79, condition 4 (SR10298): the machine's only administrator is not deleted.
     LastAdmin,
 }
@@ -437,7 +435,6 @@ pub fn users_reason(e: UsersError) -> &'static str {
         UsersError::OtherBusy => "another-disk-busy",
         UsersError::WeakKdf => "weak-kdf",
         UsersError::InUse => "in-use",
-        UsersError::Closing => "last-session-still-closing",
         UsersError::LastAdmin => "last-admin",
     }
 }
@@ -899,12 +896,8 @@ pub fn login(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
         serial_println!("[users] login refused");
         return Err(UsersError::Refused);
     }
-    CLOSING_MS.store(0, core::sync::atomic::Ordering::Release);
-    if let Some(ms) = last_session_ms() {
-        serial_println!("[users] login not opened: the last session is still closing ms={}", ms);
-        CLOSING_MS.store(ms + 1, core::sync::atomic::Ordering::Release);
-        return Err(UsersError::Closing);
-    }
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    crate::arch::linuxabi::left_behind(); // SR10528: said, never waited for
     rehash_if_legacy(name, password);
     let id = id_of(name).ok_or(UsersError::Refused)?;
     let was = SESSION_UID.swap(0, core::sync::atomic::Ordering::AcqRel); if !arch_session_login(id, name) {
@@ -1156,7 +1149,6 @@ pub fn shell_verb(verb: &str, args: &[&str], console: &mut crate::console::Conso
             }
             match r {
                 Ok(()) => console.println(&alloc::format!("logged in as {} (user:{})", name, name)),
-                Err(UsersError::Closing) => console.println("login: the last session is still closing. Try again in a moment, or restart."),
                 Err(_) => console.println("login: refused (-EACCES)"),
             }
         }
@@ -4512,30 +4504,6 @@ fn linux_over_for(closing: &str) {
     #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
     crate::arch::linuxabi::session_over(closing);
     let _ = closing;
-}
-
-/// SR10520: for how long the last session had been closing when the last sign-in was refused for it (ms + 1; 0 = it was not).
-static CLOSING_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
-/// The login fixture's stand-in for a session that does not close (ms + 1; 0 = none).
-#[cfg(feature = "loginst")]
-pub static CLOSING_PLANT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
-
-/// Was the last sign-in refused because the last session is still closing, and for how many ms had it been?
-#[allow(dead_code)] // the login screen
-pub fn refused_closing() -> Option<u64> {
-    CLOSING_MS.load(core::sync::atomic::Ordering::Acquire).checked_sub(1)
-}
-
-/// Waits (bounded) for the last session's programs; for how many ms they have been closing when they are still there.
-fn last_session_ms() -> Option<u64> {
-    #[cfg(feature = "loginst")]
-    if let Some(ms) = CLOSING_PLANT.load(core::sync::atomic::Ordering::Acquire).checked_sub(1) {
-        return Some(ms);
-    }
-    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
-    return crate::arch::linuxabi::wait_left();
-    #[cfg(not(all(target_arch = "x86_64", feature = "linuxabi")))]
-    None
 }
 
 fn linux_end_say(n: usize, left: usize) {

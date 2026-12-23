@@ -28,7 +28,7 @@ fs/assoc.rs|stamp_invalidate_for|principal|1|the type registry under /system/fil
 fs/assoc.rs|stamp_selftest|principal|2|a fixture: files it makes itself, and the registry
 fs/assoc.rs|stamp_selftest|table|1|a fixture: files it makes itself, and the registry
 fs/assoc.rs|str_attr|principal|1|reads one attribute: a registry object's, or `una:preferred` of a file `Actor::opener_for` has asked about first
-fs/assoc.rs|view_service|table|1|reads the registry for the File Types pane; the change is made as `Actor::person`
+fs/assoc.rs|view_service|table|2|reads the registry for the File Types pane; the change is made as `Actor::person`
 fs/trash.rs|<module>|principal|2|the import, and the fixtures' short name for it
 fs/trash.rs|mt|table|1|the fixtures' table; the Trash itself goes through `Actor`
 fs/trash.rs|plant_begin|principal|1|a fixture: files it makes itself, and the registry

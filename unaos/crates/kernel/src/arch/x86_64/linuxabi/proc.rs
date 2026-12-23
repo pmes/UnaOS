@@ -158,29 +158,40 @@ pub fn left_add(i: &Arc<ProcInfo>, asked: u64) {
         let mut l = LEFT.lock();
         if !l.iter().any(|e| Arc::ptr_eq(&e.0, i)) {
             l.push((i.clone(), tasks, asked));
+            LEFT_N.store(l.len() as u32, Ordering::Release);
         }
     });
 }
 
-/// `arch::ms` when the oldest of an ended session's that are still there was asked to end, `None` = none is there. The others
-/// are dropped from the list.
-pub fn left_since() -> Option<u64> {
-    let (gone, since) = x86_64::instructions::interrupts::without_interrupts(|| {
+/// How many are in [`LEFT`].
+static LEFT_N: AtomicU32 = AtomicU32::new(0);
+
+pub fn left_any() -> bool {
+    LEFT_N.load(Ordering::Acquire) != 0
+}
+
+/// Is `i` such a process?
+pub fn is_left(i: &Arc<ProcInfo>) -> bool {
+    left_any() && x86_64::instructions::interrupts::without_interrupts(|| LEFT.lock().iter().any(|e| Arc::ptr_eq(&e.0, i)))
+}
+
+/// Drops those that are gone. `true`: there was one.
+pub fn left_settle() -> bool {
+    let gone: Vec<Left> = x86_64::instructions::interrupts::without_interrupts(|| {
         let mut l = LEFT.lock();
         let (gone, left): (Vec<_>, Vec<_>) = l.drain(..).partition(|(i, t, _)| t.gone().unwrap_or(!i.is_live() || i.kill.is_reaped()));
-        let since = left.iter().filter(|(i, _, _)| super::principal_ended(&i.owner)).map(|e| e.2).min();
+        LEFT_N.store(left.len() as u32, Ordering::Release);
         *l = left;
-        (gone, since)
+        gone
     });
-    drop(gone); // outside the lock: a process's last reference frees its files
-    since
+    !gone.is_empty() // dropped outside the lock: a process's last reference frees its files
 }
 
 /// SR10522: the one line that names what is still there, and the call each task hangs in.
 pub fn left_say() {
     let mut out = String::new();
     let left: Vec<_> = x86_64::instructions::interrupts::without_interrupts(|| LEFT.lock().iter().map(|(i, t, a)| (i.clone(), t.clone(), *a)).collect());
-    for (i, t, asked) in left.iter().filter(|(i, _, _)| super::principal_ended(&i.owner)) {
+    for (i, t, asked) in left.iter() {
         out.push_str(&alloc::format!(" | pid={} asked_ms={}", i.pid, crate::arch::ms().saturating_sub(*asked)));
         let n = out.len();
         i.call.say(&mut out);
@@ -189,7 +200,7 @@ pub fn left_say() {
             out.push_str(" call=none");
         }
     }
-    serial_println!("[linuxabi] the last session is still closing:{}", out);
+    serial_println!("[linuxabi] killed at Log Out, a call still finishing:{}", out);
 }
 
 pub fn register(i: Arc<ProcInfo>) {

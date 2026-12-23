@@ -4072,13 +4072,67 @@ impl FatFs {
     /// anything, so a bad chain aborts with nothing freed; freeing low-to-high keeps first-fit reuse
     /// deterministic. The caller MUST have already made the directory entry unreachable (`mark_dir_deleted`) —
     /// freeing a chain a live entry still points at would alias. A 0-length file (`first_cluster == 0`) owns no
-    /// clusters, so this is a no-op returning the empty chain.
+    /// clusters, so this is a no-op returning the empty chain. Answers the clusters freed: all, or fewer when a Linux program
+    /// that is being ended asked (F70, SR10529); the rest stay marked used and named by nothing, as after a cut.
     pub fn free_chain(&self, first_cluster: u32) -> Result<alloc::vec::Vec<u32>, FatError> {
-        crate::fs::openobj::fat_chain_gone(self.source, first_cluster); let chain = self.chain_clusters(first_cluster)?; // PATHAUTH3 R2.5 (SR10269)
-        for &c in &chain {
-            self.set_fat_entry(c, 0)?;
+        crate::fs::openobj::fat_chain_gone(self.source, first_cluster); let mut chain = self.chain_clusters(first_cluster)?; // PATHAUTH3 R2.5 (SR10269)
+        let per = (SECTOR_SIZE / if self.kind == FatKind::Fat32 { 4 } else { 2 }) as u32;
+        let mut done = 0usize;
+        while done < chain.len() {
+            if done > 0 && crate::fs::diskwait::dying() {
+                serial_println!("[fat] free stopped with its program: clusters={} of={}", done, chain.len());
+                break;
+            }
+            let n = chain[done..].iter().take_while(|&&c| c / per == chain[done] / per).count();
+            self.free_in_sector(&chain[done..done + n])?;
+            done += n;
         }
+        chain.truncate(done);
         Ok(chain)
+    }
+
+    /// The FAT entries of `list`, all in one FAT sector, become 0 in every copy with one read and one write each
+    /// (FREECHAINBATCH). As `set_fat_entry`: every copy is read before any is written, and a failed write puts back what was there.
+    fn free_in_sector(&self, list: &[u32]) -> Result<(), FatError> {
+        let wide = self.kind == FatKind::Fat32;
+        let at = |c: u32| c as u64 * if wide { 4 } else { 2 };
+        let sec = at(list[0]) / SECTOR_SIZE as u64;
+        if sec >= self.fat_sz as u64 {
+            return Err(FatError::BadChain);
+        }
+        self.fsinfo_unknown();
+        with_fat_lock_src(self.source, "free_in_sector", || {
+            let mut was: alloc::vec::Vec<[u8; SECTOR_SIZE]> = alloc::vec::Vec::new();
+            for f in 0..self.num_fats as u64 {
+                let mut b = [0u8; SECTOR_SIZE];
+                self.rd_sector(self.fat_start + f * self.fat_sz as u64 + sec, &mut b)?;
+                was.push(b);
+            }
+            for f in 0..was.len() {
+                let mut b = was[f];
+                for &c in list {
+                    let w = (at(c) % SECTOR_SIZE as u64) as usize;
+                    if wide {
+                        let keep = u32le(&b, w) & 0xF000_0000;
+                        b[w..w + 4].copy_from_slice(&keep.to_le_bytes());
+                    } else {
+                        b[w..w + 2].fill(0);
+                    }
+                }
+                if let Err(e) = self.wr_sector(self.fat_start + f as u64 * self.fat_sz as u64 + sec, &b) {
+                    if f == 0 && e == FatError::Busy {
+                        return Err(e); // nothing written: a retry
+                    }
+                    let mut back = true;
+                    for (g, old) in was[..=f].iter().enumerate() {
+                        back &= self.wr_sector(self.fat_start + g as u64 * self.fat_sz as u64 + sec, old).is_ok();
+                    }
+                    return Err(if back { e } else { FatError::Io });
+                }
+                FAT_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed); // SDHCMULTI2
+            }
+            Ok(())
+        })
     }
 
     /// U10: DELETE a file whose directory entry is at (`dir_lba`, `dir_off`) and whose chain head is

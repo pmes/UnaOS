@@ -660,6 +660,8 @@ static VIEW: crate::sync::Mutex<(u32, Vec<TypeRow>)> = crate::sync::Mutex::new((
 static VIEW_OWED: AtomicBool = AtomicBool::new(false);
 /// Row index + 1 whose preferred app the pane asked to advance (0 = none).
 static CYCLE_OWED: AtomicUsize = AtomicUsize::new(0);
+/// The list waits for a person's settings: login generation, since when (`arch::ms`), the machine's apps shown meanwhile.
+static UNREAD: crate::sync::Mutex<(u32, u64, bool)> = crate::sync::Mutex::new((0, 0, false));
 /// The login generation of that press.
 static CYCLE_GEN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
@@ -730,14 +732,25 @@ pub fn view_service() -> bool {
     if c == 0 && !owed {
         return false;
     }
-    let mt = crate::shell::vfs_mount_table();
     let now = crate::fs::pathauth::session_gen();
     let who = crate::fs::pathauth::Actor::person().map_or_else(|_| String::new(), |a| String::from(a.who())); // "": the machine's rows, no change
     if who.starts_with("user:") && !crate::prefs::loaded_now() {
         let _ = CYCLE_OWED.compare_exchange(0, c, Ordering::AcqRel, Ordering::Relaxed); // SR10527: the press waits for the settings
         VIEW_OWED.store(true, Ordering::Release);
-        return false;
+        // F74 (SR10529): asked again each pass at no cost; after 5 s the list shows the machine's apps meanwhile.
+        let mut w = UNREAD.lock();
+        if w.0 != now {
+            *w = (now, crate::arch::ms(), false);
+        }
+        if w.2 || crate::arch::ms().saturating_sub(w.1) < 5_000 {
+            return false;
+        }
+        w.2 = true;
+        drop(w);
+        *VIEW.lock() = (now, rows_in(&crate::shell::vfs_mount_table(), ""));
+        return true;
     }
+    let mt = crate::shell::vfs_mount_table();
     if c != 0 && !who.is_empty() && CYCLE_GEN.load(Ordering::Acquire) == now {
         let mime = VIEW.lock().1.get(c - 1).map(|r| r.mime.clone());
         if let Some(m) = mime {

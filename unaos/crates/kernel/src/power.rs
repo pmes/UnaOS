@@ -335,7 +335,7 @@ static PRE_HDA: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool:
 /// Run the clean prelude for `action` (`"shutdown"` / `"reboot"`). Idempotent enough: a second call finds nothing to do.
 pub fn prelude(action: &str) {
     use core::sync::atomic::Ordering;
-    let _ = action; if hung() { serial_println!("[power] a program hangs in the kernel: nothing more is written to a disk before the {}", action); } #[cfg(all(target_arch = "x86_64", feature = "installdemo"))] crate::install::abimage::note_user_shutdown(action); // ABIMAGE (B683): the user's Restart / Shut Down (shell verbs, crystal menu) arms a staged image — `SHUTDOWN.REC why=user`, before the dirent flush below. LINE-NEUTRAL append, code first
+    let _ = action; if hung() { serial_println!("[power] a program hangs in the kernel: nothing more is written to a disk before the {}", action); } #[cfg(all(target_arch = "x86_64", feature = "installdemo"))] if !hung() { crate::install::abimage::note_user_shutdown(action); } // ABIMAGE (B683): the user's Restart / Shut Down (shell verbs, crystal menu) arms a staged image — `SHUTDOWN.REC why=user`, before the dirent flush below. LINE-NEUTRAL append, code first
     if !hung() {
         crate::fs::pathauth::save_before_power(); // F12 (SR10448): before the flush below
     }
@@ -349,10 +349,11 @@ pub fn prelude(action: &str) {
 }
 
 /// SR10521: a program of the last session hangs in a kernel call. It may hold the locks of a disk, so whatever writes here
-/// could wait for it for ever, and Restart is the person's way out. Nobody is signed in; the Log Out has written what was owed.
+/// waits for it, and Restart is the way out. Only while nobody is signed in, for then the Log Out has written what was owed. A
+/// person who signed in meanwhile has their settings saved: each wait for a disk is bounded (SR10528).
 fn hung() -> bool {
     #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
-    return crate::arch::linuxabi::hung();
+    return crate::arch::linuxabi::hung() && crate::fs::pathauth::session_principal().is_none();
     #[cfg(not(all(target_arch = "x86_64", feature = "linuxabi")))]
     false
 }

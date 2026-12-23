@@ -392,7 +392,7 @@ fn fstat(p: &LinuxProc, fd: u64, buf: u64) -> i64 {
 /// The bytes printed: all, or fewer when the task is being ended (F66). A piece ends between two characters.
 fn console_out(v: &[u8]) -> usize {
     let mut at = 0usize;
-    while at < v.len() && !(at > 0 && crate::fs::diskwait::pause()) {
+    while at < v.len() && !(if at > 0 { crate::fs::diskwait::pause() } else { super::dying() }) {
         let mut end = v.len().min(at + 4096);
         while end < v.len() && v[end] & 0xC0 == 0x80 && end > at + 4092 {
             end -= 1;
@@ -589,13 +589,22 @@ fn getdents(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64) -> i64 {
     let Some(d) = get(p, fd) else { return -EBADF };
     let cnt = cnt.min(65536) as usize;
     let mut out: Vec<u8> = Vec::new();
-    {
+    let mut n = 0u32;
+    loop {
+        // F70 (SR10529): each name is looked up on the disk; the descriptor's lock is not held over the pause.
+        if n > 0 && (crate::arch::sched::current_kill_armed() || (n % 16 == 0 && crate::fs::diskwait::pause())) {
+            break;
+        }
+        n += 1;
         let mut k = fd::lk(&d.k);
         let Kind::Dir { path, ents, pos, .. } = &mut *k else { return -ENOTDIR };
-        while *pos < ents.len() {
+        if *pos < ents.len() {
             let (name, is_dir) = &ents[*pos];
             let reclen = (19 + name.len() + 1 + 7) & !7;
             if out.len() + reclen > cnt {
+                if out.is_empty() {
+                    return -EINVAL; // buffer too small for even one entry
+                }
                 break;
             }
             let ino = ino_of(&join(path, name));
@@ -607,9 +616,8 @@ fn getdents(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64) -> i64 {
             out[at + 18] = if *is_dir { 4 } else { 8 }; // DT_DIR / DT_REG (from the FAT directory attribute)
             out[at + 19..at + 19 + name.len()].copy_from_slice(name.as_bytes());
             *pos += 1;
-        }
-        if out.is_empty() && *pos < ents.len() {
-            return -EINVAL; // buffer too small for even one entry
+        } else {
+            break;
         }
     }
     if !out.is_empty() && !p.asp.copy_out(buf, &out, false) {

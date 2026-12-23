@@ -266,9 +266,10 @@ fn put(pin: &crate::fs::openobj::Pin, at: u64, bytes: &[u8]) -> i64 {
     0
 }
 
-/// A shorter file on a backend that only empties one: the kept part is read whole, then the file is emptied and the part
-/// written back. Being ended stops the reading; the writing goes to its end, for the file's bytes are in it.
+/// A shorter file on a backend that cannot shorten one in place: the kept part is read whole and replaces the file in one step
+/// (F72, SR10529). Being ended, a refusal or a disk error leaves the old file as it was.
 fn rewrite(pin: &crate::fs::openobj::Pin, len: u64) -> i64 {
+    use crate::fs::vfs::{ReplaceOpts, ReplaceOutcome, VfsError};
     let mut keep: Vec<u8> = Vec::new();
     while (keep.len() as u64) < len {
         if crate::fs::diskwait::pause() {
@@ -281,10 +282,12 @@ fn rewrite(pin: &crate::fs::openobj::Pin, len: u64) -> i64 {
             Err(e) => return e,
         }
     }
-    if let Err(e) = sys::pin(|| crate::fs::openobj::truncate_obj(pin, 0)) {
-        return sys::errno(e, -EIO);
-    }
-    put(pin, 0, &keep)
+    let r = sys::pin(|| match crate::fs::bootdisk::live_table().replace(&pin.path, &keep, &pin.who, ReplaceOpts::default()).outcome {
+        ReplaceOutcome::Replaced => Ok(()),
+        ReplaceOutcome::Kept(e) => Err(e),
+        ReplaceOutcome::Unsure(_) => Err(VfsError::Backend("io")),
+    });
+    r.map_or_else(|e| sys::errno(e, -EIO), |_| 0)
 }
 
 fn ftruncate(p: &mut LinuxProc, fdn: u64, len: i64) -> i64 {

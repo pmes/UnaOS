@@ -118,6 +118,8 @@ pub fn selftest() {
     screen(&mut t, &p);
     people(&mut t, &mt, root == "native", &p);
     own_stick(&mut t, &p);
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    long_stick(&mut t, &p);
     lines(&mut t, &p);
     queued(&mut t, &p);
     if root != "native" {
@@ -471,6 +473,56 @@ fn own_stick(t: &mut Tally, p: &Pair) {
         t.probe("stick-last-person", &p.a, &f, word(prog[1]), false);
     }
     t.probe("stick-next-delete", &p.b, &f, word(gone), true);
+}
+
+/// SR10528: `gaa`'s Linux program is in a long write to their own stick when they log out; `gab` signs in at once and writes the same
+/// stick. The second time the call is held in the kernel until `gab` has written: it adds nothing to the disk after that.
+#[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+fn long_stick(t: &mut Tally, p: &Pair) {
+    use crate::arch::{linuxabi, ms};
+    use crate::fs::{pathauth::Actor, sysdisk};
+    let Some(name) = crate::fs::removable::mounted_names().into_iter().find(|n| crate::fs::removable::source_named(n).is_some_and(sysdisk::left_out)) else {
+        return t.skip("stick-long-write", "no-second-stick (UNAOS_USB2=sf)");
+    };
+    let mt = crate::shell::vfs_mount_table;
+    let (big, f) = (alloc::format!("/volumes/{}/LONGONE.BIN", name), alloc::format!("/volumes/{}/NEXTONE.TXT", name));
+    if [&big, &f].iter().any(|n| crate::fs::fixture::taken(&mt(), n)) {
+        return t.skip("stick-long-write", "name-exists-or-not-checked");
+    }
+    let size = || mt().stat(&big).map_or(0, |s| s.size);
+    for hold in [false, true] {
+        let leg = if hold { "stick-long-held" } else { "stick-long-write" };
+        if users::login(A, &p.pw).is_err() {
+            return t.skip(leg, "login");
+        }
+        let (mut signed, mut in_ms, mut put, mut put_ms, mut there, mut had) = (false, 0, false, 0, false, 0);
+        let r = crate::fs::pathwit::long_write(&big, hold, &mut || {
+            let t0 = ms();
+            signed = users::login(B, &p.pw).is_ok();
+            in_ms = ms() - t0;
+            // A disk that is checked again at the sign-in is away for that long.
+            while signed && !put && ms() - t0 < 20_000 {
+                put = Actor::person().map_err(VfsError::from).and_then(|a| a.put_file(&f, b"the next person\n")).is_ok() && mt().read(&f, 0, 64).is_ok_and(|b| b == b"the next person\n");
+                crate::arch::sched::yield_now();
+            }
+            put_ms = ms() - t0 - in_ms;
+            there = linuxabi::hung();
+            had = size();
+        });
+        let now = size();
+        let gone = [&f, &big].map(|n| Actor::person().map_err(VfsError::from).and_then(|a| a.unlink(n)).is_ok());
+        if crate::fs::pathauth::session_principal().is_some() {
+            let _ = users::logout();
+        }
+        let Some(r) = r else { return t.skip(leg, "no-program-file") };
+        serial_println!("[glassauth] {} in-writev={} held={} logout_ms={} still-there={} sign_in_ms={} put_ms={} still-there-then={} size={}->{} gone_ms={} exit={} removed={:?}", leg, r.inside, r.held, r.took, r.left, in_ms, put_ms, there, had, now, r.gone_ms, r.exit, gone);
+        if !r.inside || had == 0 || r.held != hold || (hold && !there) {
+            t.skip(leg, "the-write-was-not-under-way-at-the-logout");
+            continue;
+        }
+        t.probe(leg, &p.b, &f, if signed && put { "served" } else { "refused" }, true);
+        t.probe(if hold { "stick-late-held" } else { "stick-late-write" }, &p.a, &big, if now == had && r.exit.contains("SIG9") { "refused" } else { "served" }, false);
+    }
 }
 
 /// F56 (SR10507): the person's own file `f` on their stick `name` is given a kernel-only name, or another spelling of one, by a

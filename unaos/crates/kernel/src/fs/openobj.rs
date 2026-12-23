@@ -408,6 +408,9 @@ fn fat_bind(vol: u64, source: crate::fs::fat::BlockSource, lba: u64, off: usize,
 /// The pinned FAT object now: `(state, first cluster, size, is_dir)`, after the instance and liveness checks.
 fn fat_now(pin: &Pin) -> Result<(State, u32, u32, bool), VfsError> {
     let ObjKey::Fat { serial, source, lba, off, rec } = pin.key else { return Err(VfsError::Unsupported) };
+    if crate::fs::diskwait::over(source) {
+        return Err(VfsError::Backend(crate::fs::vfs::BUSY)); // SR10528
+    }
     if pin.mk.inst != 0 && crate::fs::volbind::instance_of(crate::fs::volbind::Key::Src(source)) != Some(pin.mk.inst) {
         serial_println!("[openobj] io refused reason=instance-gone path={}", pin.path);
         return Err(VfsError::Backend("gone"));
@@ -464,6 +467,9 @@ fn fat_read(pin: &Pin, off: u64, len: usize) -> Result<Vec<u8>, VfsError> {
         let fs = crate::fs::fat::mount_source(fat_source_of(pin)).map_err(fat_io)?;
         let mut out = Vec::new();
         fs.read_at(cluster, size, off as u32, &mut out, len).map_err(fat_io)?;
+        if crate::fs::diskwait::over(fat_source_of(pin)) {
+            return Err(VfsError::Backend(crate::fs::vfs::BUSY)); // SR10528: bytes read over a Log Out go nowhere
+        }
         Ok(out)
     })
 }

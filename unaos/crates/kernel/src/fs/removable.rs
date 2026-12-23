@@ -191,6 +191,8 @@ pub fn service() {
     resolve_overdue(); // MOVEWIN R2 (REVIEW-R1 condition 5): a dirty stick whose resolve task never started is released
     #[cfg(feature = "tests-at-boot")]
     remtrash_at_mount(); // before the generation check: a registration later than the mount is still served
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    crate::arch::linuxabi::settle_left(); // SR10528: the files of a killed program whose call has returned
     let g = crate::drivers::block::usb_publish_gen();
     if SEEN_GEN.swap(g, Ordering::AcqRel) == g {
         return;
@@ -630,6 +632,9 @@ struct RemFat {
 impl RemFat {
     fn mutate<T>(&self, f: impl FnOnce() -> Result<T, crate::fs::vfs::VfsError>) -> Result<T, crate::fs::vfs::VfsError> {
         use crate::fs::vfs::VfsBackend;
+        if crate::fs::diskwait::over(source_of_ix(self.ix)) {
+            return Err(crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY)); // SR10528: before the mark
+        }
         // F59 (SR10510): the mark and the write are one hold of the volume, so [`flush`] never sets the clean mark between them.
         let _vl = fat::replace::vol_lock("removable", source_of_ix(self.ix)).ok_or(crate::fs::vfs::VfsError::Backend(crate::fs::vfs::BUSY))?;
         if let Some(f1) = self.fat1 {

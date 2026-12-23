@@ -1594,6 +1594,9 @@ impl VfsBackend for FatBackend {
     }
 
     fn authorize_write(&self, _rel: &str, principal: &str, _want: pathauth_core::Want) -> Result<(), VfsError> {
+        if crate::fs::diskwait::over(self.source) {
+            return Err(VfsError::Backend(BUSY)); // SR10528
+        }
         // VFS-3: a non-Default source (the USB stick) is read-only BY
         // CONSTRUCTION — PIUSB-27's `write_sector` refuses it, so no write could
         // ever reach the medium. Refuse here so the caller gets a clean
