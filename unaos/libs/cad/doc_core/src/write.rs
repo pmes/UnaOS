@@ -515,7 +515,7 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             w.w("of", of);
             w.w("lib", lib);
         }
-        Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle } => {
+        Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle, until } => {
             w.head("study", id);
             if w.more.is_empty() {
                 w.w("of", of);
@@ -542,8 +542,14 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             if let Some(c) = cycle {
                 w.w("cycle", c.word()); // FEA-FATIGUE (SR1732)
             }
+            // FEA-WARMING (SR1800)
+            match until {
+                Some(fea_core::heat::warming::Until::Time(t)) => w.f("time", *t),
+                Some(fea_core::heat::warming::Until::Reach(k)) => w.f("reach", *k),
+                None => {}
+            }
         }
-        Stmt::Support { id, study, kind, face } => {
+        Stmt::Support { id, study, kind, face, stands } => {
             use crate::SupportKind as K;
             w.head("support", id);
             w.w("study", study);
@@ -576,6 +582,9 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                         w.arr("by", by);
                     }
                 }
+            }
+            if *stands {
+                w.w("swing", "no"); // SR1799
             }
         }
         Stmt::Load { id, study, kind, face, stands } => {
@@ -616,18 +625,24 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             }
         }
         // FEA-CONTACT (SR1636)
-        Stmt::Contact { id, study, of, slides, interference, clearance } => {
+        Stmt::Contact { id, study, of, slides, mu, interference, clearance, conductance } => {
             w.head("contact", id);
             w.w("study", study);
             w.w("of", &format!("[{}]", of.join(" ")));
             if *slides {
                 w.w("kind", "slide");
             }
+            if let Some(x) = mu {
+                w.f("mu", *x);
+            }
             if let Some(x) = interference {
                 w.f("interference", *x);
             }
             if let Some(x) = clearance {
                 w.f("clearance", *x);
+            }
+            if let Some(x) = conductance {
+                w.f("conductance", *x);
             }
         }
         // FEA-MULTIMATERIAL (SR1587): the study's bodies in its `of=`, a support's or load's body last.

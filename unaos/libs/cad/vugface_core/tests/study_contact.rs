@@ -208,3 +208,58 @@ fn a_grip_says_the_friction_it_needs() {
     let c = &f.v.study.shown.as_ref().unwrap().solved.contacts[0];
     assert!(c.worst.unwrap().0 >= c.answer.need.unwrap() * 0.5);
 }
+
+/// FEA-COULOMB (SR1795): the same blocks with a coefficient: what is used of it, the places, that the loads go on together; past it, why.
+#[test]
+fn a_joint_by_friction_says_what_it_has_in_hand() {
+    let sq = |s: &str, z: f64| rect(s, 10.0, 10.0).replace("o=[0 0 0]", &format!("o=[0 0 {z}]"));
+    let text = |mu: &str| {
+        format!(
+            "{HEAD}{}{}extrude low sketch=s1 outer=s1l1 dir=[0 0 1] length=10\nextrude high sketch=s2 outer=s2l1 dir=[0 0 1] length=4\nmaterial m1 of=low lib=steel-s235\n\
+             material m2 of=high lib=al-6061-t6\nstudy t1 of=[low high] h=5\nsupport foot study=t1 kind=fixed face=[extrude cap_start 0 0] body=low\n\
+             load down study=t1 face=[extrude cap_end 0 0] body=high pressure=7\nload across study=t1 face=[extrude cap_end 0 0] body=high force=[65 0 0]\ncontact c1 study=t1 of=[low high] mu={mu}\n",
+            sq("s1", 0.0),
+            sq("s2", 10.0)
+        )
+    };
+    let (_, l) = lines(&text("0.15"));
+    l.iter().filter(|x| x.contains("c1")).for_each(|x| println!("{x}"));
+    let x = l.iter().find(|x| x.starts_with("contact c1 by friction, coefficient 0.1500: it holds, with ")).expect("the friction's line");
+    // 65 N of 700 needs 0.0929: 38 % in hand.
+    assert!(x.contains("with 38.1 % in hand: the whole face would slide under a coefficient of 0.09"), "{x}");
+    assert!(x.contains(" of what is pressed slides a little and the rest sticks, the furthest ") || x.contains("no place slides, the nearest to it at ("), "{x}");
+    assert!(l.iter().any(|x| x.starts_with("friction carries ") && x.contains(" it could at c1")));
+    assert!(l.iter().any(|x| x == "the loads are put on once and all together: put on in another order, or taken off and on again, c1 may hold differently"));
+    assert!(!l.iter().any(|x| x.contains("slides without friction") || x.contains("grips")));
+}
+
+/// `m` in the entry gives the two friction, its coefficient typed before the fit; `m` again takes it out, `j` goes on past it.
+#[test]
+fn m_gives_a_pair_friction() {
+    let mut f = open_at(&fit(""), (900, 700));
+    f.keys(&["x", "j", "m"]);
+    assert!(status(&f).contains("hold each other by friction where they touch; friction coefficient (over 0, of your own two surfaces: none is held here): _ ; Enter next, j: slide, m: a press fit"), "{}", status(&f));
+    f.key("Return");
+    assert!(status(&f).contains("one number over 0"), "{}", status(&f));
+    f.keys(&["0", ".", "2", "Return", "0", ".", "0", "2", "Return"]);
+    assert_eq!(f.text(), written(&fit("contact c1 study=t1 of=[shaft sleeve] mu=0.2 interference=0.02\n")), "{}", status(&f));
+    // Opened again at its own figures, and left as they are.
+    f.key("j");
+    assert!(status(&f).contains("none is held here): 0.2_"), "{}", status(&f));
+    f.keys(&["Return", "Return"]);
+    assert_eq!(f.text(), written(&fit("contact c1 study=t1 of=[shaft sleeve] mu=0.2 interference=0.02\n")));
+    f.keys(&["j", "m", "Return"]);
+    assert_eq!(f.text(), written(&fit("contact c1 study=t1 of=[shaft sleeve] interference=0.02\n")), "{}", status(&f));
+    f.keys(&["j", "m", "j", "Return"]);
+    assert_eq!(f.text(), written(&fit("contact c1 study=t1 of=[shaft sleeve] kind=slide interference=0.02\n")), "{}", status(&f));
+}
+
+/// HEAT-JOINT (SR1798): the row says what a contact lets across, and that it is not read where there is no heat; `j` keeps it.
+#[test]
+fn a_contact_says_the_heat_it_lets_across() {
+    let mut f = open_at(&fit("contact c1 study=t1 of=[shaft sleeve] interference=0.02 conductance=3000\n"), (900, 700));
+    f.key("x");
+    assert!(f.rows()[0].contains("on the diameter, lets 3000 W/(m² K) of heat across (not read: the study has no heat)"), "{}", f.rows()[0]);
+    f.keys(&["j", "j", "Return"]);
+    assert_eq!(f.text(), written(&fit("contact c1 study=t1 of=[shaft sleeve] kind=slide interference=0.02 conductance=3000\n")));
+}

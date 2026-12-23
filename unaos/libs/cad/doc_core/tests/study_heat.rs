@@ -74,11 +74,12 @@ fn what_heat_does_not_go_with_is_said() {
         assert_eq!(what, What::HeatAndTemperature { study: "t1".into(), load: "w".into() });
         assert!(said.contains("both say how hot the part is"));
     }
+    // HEAT-JOINT (SR1798): beside a contact it is read now, either way round.
     let on = format!("heat h1 study=t1 {FOOT} held=80 body=low\n");
     for rest in [format!("{on}{contact}"), format!("{contact}{on}")] {
-        let (what, said) = refused("of=[low high] h=5", &rest);
-        assert_eq!(what, What::HeatWithContact { study: "t1".into(), contact: "c1".into() });
-        assert!(said.contains("how much heat crosses two faces that only touch is not known here"));
+        let d = read(&two("of=[low high] h=5", &rest)).unwrap();
+        let r = replay(&d, d.tol);
+        assert!(r.failures.is_empty() && r.studies[0].contacts.len() == 1 && r.studies[0].heats.len() == 1);
     }
     assert!(refused("of=low h=5", &format!("heat h1 study=t1 {FOOT}\n")).1.contains("carries 0 of held, power, film; it carries exactly one"));
     assert!(refused("of=low h=5", &format!("heat h1 study=t1 {FOOT} held=1 power=2\n")).1.contains("carries 2 of held, power, film (held, power)"));
@@ -159,4 +160,89 @@ fn a_refusal_names_the_heat() {
     assert!(id == "more" && w.contains("heat more and heat hot are on one face"));
     assert!(said(&format!("heat hot study=t1 {FOOT} power=80\n"), "steel-s235").1.contains("nothing says how hot the part is"));
     assert!(said(&format!("heat hot study=t1 {FOOT} held=80\n"), "steel-a36").1.contains("steel-a36 has no sourced conductivity"));
+}
+
+/// HEAT-REST (SR1797): `face=rest`.
+#[test]
+fn air_on_the_rest_of_the_faces() {
+    let given = format!("heat h1 study=t1 {FOOT} power=2.5 body=low\n");
+    let text = two("of=[low high] h=5", &format!("{given}heat air study=t1 face=rest film=20 air=5\n"));
+    assert_eq!(write(&read(&text).unwrap()), text);
+    let s = studied(&text);
+    assert!(matches!(s.heats[1].1, fea_core::Heat::Rest { h: 20.0, air: 5.0, every: true }));
+    let k = alone(&text);
+    println!("{:#?}", k.lines());
+    // Four sides each, and the top: the foot is named, the glued face is inside.
+    assert!(k.lines().iter().any(|l| l == "heat air is on the 9 faces no other heat names"));
+    assert!(k.lines()[1].contains("heat air takes 2.500 W out of it"));
+    let one = studied(&two("of=[low high] h=5", &format!("{given}heat air study=t1 face=rest film=20 air=5 body=high\n")));
+    assert!(one.heat_on == [0, 1] && matches!(one.heats[1].1, fea_core::Heat::Rest { every: false, .. }));
+    let e = read(&two("of=low h=5", "heat h1 study=t1 face=rest held=5\n")).unwrap_err();
+    println!("{e}");
+    assert!(matches!(&e.what, What::HeatRest { heat } if heat == "h1") && e.to_string().contains("only heat lost to air (film= air=) can be on all of those"));
+    let twice = studied(&two("of=low h=5", "heat h1 study=t1 face=rest film=5 air=0\nheat h2 study=t1 face=rest film=5 air=0\n"));
+    let e = solve_kind_watched(&twice, LIM, TOL, &mut |_| true).map(|_| ()).unwrap_err();
+    println!("{e}");
+    assert!(matches!(&e, StudyFault::Fea { id, said, .. } if id == "h2" && said.contains("heat h1 and heat h2 say the same kind of thing of one face")));
+    let all: String = ["[extrude cap_start 0 0]", "[extrude cap_end 0 0]", "[swept extrude p1]", "[swept extrude p2]", "[swept extrude p3]", "[swept extrude p4]"].iter().enumerate().map(|(i, f)| format!("heat a{i} study=t1 face={f} film=5 air=0\n")).collect();
+    let e = solve_kind_watched(&studied(&two("of=low h=5", &format!("{all}heat r study=t1 face=rest film=5 air=0\n"))), LIM, TOL, &mut |_| true).map(|_| ()).unwrap_err();
+    println!("{e}");
+    assert!(matches!(&e, StudyFault::Fea { id, said, .. } if id == "r" && said.contains("the other heats name every one of them")));
+}
+
+/// The heat sink of 23 statements, and with the rest in one: every temperature the same to the last bit. Its two ends carry no air in the
+/// first, so the second says so of them.
+#[test]
+fn the_heat_sink_in_one_line_is_the_heat_sink_in_twenty_three() {
+    let part = |f: &str| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../docs/dev/evidence/wave36-seat").join(f)).unwrap().replace(" h=3", " h=6");
+    let (long, short) = (part("feaheat/parts/heat-sink.vug"), part("feacoulomb/parts/heat-sink-rest.vug"));
+    let count = |t: &str| t.lines().filter(|l| l.starts_with("heat ")).count();
+    assert_eq!((count(&long), count(&short)), (24, 4));
+    let lim = Limits { check_dofs: 0, ..LIM };
+    let t = [long, short].map(|t| {
+        let k = solve_kind_watched(&studied(&t), lim, TOL, &mut |_| true).unwrap_or_else(|e| panic!("{e}"));
+        let KindAnswer::Heat(h) = k.answer else { panic!("temperatures") };
+        h.temperatures
+    });
+    println!("{} nodes, hottest {} K and {} K; {:?} W", t[0].at.len(), t[0].hottest.value, t[1].hottest.value, t[1].into);
+    assert!(t[0].at.iter().zip(&t[1].at).all(|(a, b)| a.to_bits() == b.to_bits()) && t[0].at.len() == t[1].at.len());
+}
+
+/// HEAT-JOINT (SR1798): `conductance=` on a contact: three resistances in a row; without it a sentence, and each body by itself.
+#[test]
+fn heat_crosses_a_contact() {
+    let ends = format!("heat h1 study=t1 {FOOT} held=90 body=low\nheat h2 study=t1 {TOP} held=0 body=high\n");
+    let text = two("of=[low high] h=5", &format!("contact c1 study=t1 of=[low high] kind=slide conductance=4000\n{ends}"));
+    assert_eq!(write(&read(&text).unwrap()), text);
+    let k = alone(&text);
+    println!("{:#?}", k.lines());
+    let q = 90.0 / (10.0 / 0.0533 + 1.0 / 4e-3 + 10.0 / 0.167);
+    let KindAnswer::Heat(h) = &k.answer else { panic!("temperatures") };
+    assert!((h.temperatures.into[0] - 100.0 * q).abs() < 1e-9);
+    assert!(k.lines().iter().any(|l| l.starts_with("contact c1 lets 18.09 W across from low to high, low the warmer there by 45.23 K on average, at 4000 W/(m² K) over the whole face they share, pressed or open")));
+    assert!(!k.lines().iter().any(|l| l.contains("glued")));
+    let k = alone(&text.replace(" conductance=4000", ""));
+    assert!(k.lines().iter().any(|l| l == "contact c1 is taken as not conducting: nothing says how much heat crosses from low to high there (conductance=)"));
+    let e = solve_kind_watched(&studied(&two("of=[low high] h=5", &format!("contact c1 study=t1 of=[low high]\nheat h1 study=t1 {FOOT} held=90 body=low\n"))), LIM, TOL, &mut |_| true).map(|_| ()).unwrap_err();
+    println!("{e}");
+    assert!(matches!(&e, StudyFault::Fea { said, .. } if said.starts_with("HeatLooseBody: nothing says how hot high is")));
+    assert!(matches!(read(&two("of=[low high] h=5", "contact c1 study=t1 of=[low high] conductance=0\n")).unwrap_err().what, What::BadValue { .. }));
+}
+
+/// A block tipped on the other opens along one side: the stress is of the heat over the whole face, and that is said.
+#[test]
+fn heat_over_a_joint_that_opens_is_said() {
+    let text = |moment: u32| {
+        two("of=[low high] h=5", &format!(
+            "support foot study=t1 kind=fixed {FOOT} body=low\nsupport a study=t1 kind=point at=[0 0 10] axes=[x y]\nsupport b study=t1 kind=point at=[0 10 10] axes=[x]\nload down study=t1 {TOP} pressure=5 body=high\n\
+             load tip study=t1 {TOP} moment=[0 {moment} 0] body=high\ncontact c1 study=t1 of=[low high] conductance=3000\nheat h1 study=t1 {FOOT} held=20 body=low\nheat h2 study=t1 {TOP} held=0 body=high\n"
+        ))
+    };
+    let lim = Limits { check_dofs: 0, ..LIM };
+    let r = solve_study(&studied(&text(1500)), lim, TOL).unwrap_or_else(|e| panic!("{e}"));
+    let said = r.heat_over_gaps();
+    println!("{:.1} of {:.1} mm2 pressed: {said:?}", r.contacts[0].answer.pressed, r.contacts[0].answer.area);
+    assert!(said.len() == 1 && said[0].contains(" of contact c1 has opened, and heat was taken to cross there too"));
+    let r = solve_study(&studied(&text(0)), lim, TOL).unwrap_or_else(|e| panic!("{e}"));
+    assert!(r.contacts[0].answer.pressed < r.contacts[0].answer.area || r.heat_over_gaps().is_empty());
 }

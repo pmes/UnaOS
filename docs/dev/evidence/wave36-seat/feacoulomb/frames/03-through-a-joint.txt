@@ -1,0 +1,52 @@
+03-through-a-joint: 1280x800
+keys: x, r on parts/chip-and-sink.vug (25 W into a copper-like brass plate under an aluminium heat sink, 3000 W/(m2 K) between them, air on the rest)
+
+TEMPERATURE (K FROM
+THE ONE THE PART WAS
+MADE AT)
+96.29 K
+94.50 K
+92.71 K
+90.91 K
+89.12 K
+87.33 K
+CIVIDIS: DARK BLUE
+COLD, YELLOW HOT
+HOTTEST 96.29 K AT (19.675, -3.000, 19.760) MM, COLDEST 87.33 K AT (37.500, 24.000, 0.000) MM, EACH
+COUNTED FROM THE TEMPERATURE THE PART WAS MADE AT
+HEAT CHIP PUTS 25.00 W INTO THE PART; HEAT AIR TAKES 25.00 W OUT OF IT; WHAT GOES IN IS WHAT COMES
+OUT, TO 3E-12 W
+BRASS-C360 CONDUCTS 115 W/(M K) (RECALLED, COPPER DEVELOPMENT ASSOCIATION, C36000 DATA); AL-6061-T6
+CONDUCTS 167 W/(M K) (RECALLED, ASM HANDBOOK VOL. 2 (TYPICAL PROPERTIES, 6061-T6)): TAKEN THE SAME
+HOWEVER HOT IT IS
+THIS IS WHERE THE HEAT SETTLES, NOT HOW LONG THAT TAKES; WHAT A HOT FACE LOSES BY GLOWING IS NOT IN IT
+CONTACT C1 LETS 23.85 W ACROSS FROM PLATE TO SINK, PLATE THE WARMER THERE BY 4.969 K ON AVERAGE, AT
+3000 W/(M² K) OVER THE WHOLE FACE THEY SHARE, PRESSED OR OPEN
+HEAT AIR IS ON THE 25 FACES NO OTHER HEAT NAMES
+HOW FAR THE MESH MOVES THESE FIGURES IS NOT KNOWN: THE COARSER MESH HAS MORE THAN THE 20000 DEGREES OF
+FREEDOM CHECKED BY ITSELF (K CHECKS IT)
+17310 TEMPERATURES, SOLVED IN 1.183 S; A SUPPORT THAT HOLDS THE PART GIVES ITS STRESS TOO
+[panel] STUDY T1 OF PLATE, SINK: ELEMENT SIZE H 4 MM, CURVES
+[panel] AT THE MESHER'S OWN COUNT; CONTACT C1: PLATE AND
+[panel] SINK GRIP EACH OTHER, LETS 3000 W/(M² K) OF HEAT
+[panel] ACROSS
+[panel] MATERIAL M1: BRASS-C360 (E 14000 KSI, POISSON 0.32,
+[panel] RECALLED); SINK HAS M2: AL-6061-T6 (E 68.9 GPA,
+[panel] POISSON 0.33, YIELD 276 MPA, ULTIMATE 310 MPA,
+[panel] RECALLED)
+[panel] HEAT CHIP: 25 W PUT IN, EVENLY ON [SWEPT EXTRUDE
+[panel] PLATEL0] (PLANE, 1600 MM²)
+[panel] HEAT AIR: LOSES 25 W/(M² K) TO AIR AT 0 K ON EVERY
+[panel] FACE NO OTHER HEAT NAMES
+[panel] + SUPPORT
+[panel] + LOAD
+
+every line of the result:
+hottest 96.29 K at (19.675, -3.000, 19.760) mm, coldest 87.33 K at (37.500, 24.000, 0.000) mm, each counted from the temperature the part was made at
+heat chip puts 25.00 W into the part; heat air takes 25.00 W out of it; what goes in is what comes out, to 3e-12 W
+brass-c360 conducts 115 W/(m K) (recalled, Copper Development Association, C36000 data); al-6061-t6 conducts 167 W/(m K) (recalled, ASM Handbook Vol. 2 (typical properties, 6061-T6)): taken the same however hot it is
+this is where the heat settles, not how long that takes; what a hot face loses by glowing is not in it
+contact c1 lets 23.85 W across from plate to sink, plate the warmer there by 4.969 K on average, at 3000 W/(m² K) over the whole face they share, pressed or open
+heat air is on the 25 faces no other heat names
+how far the mesh moves these figures is not known: the coarser mesh has more than the 20000 degrees of freedom checked by itself (k checks it)
+17310 temperatures, solved in 1.183 s; a support that holds the part gives its stress too

@@ -189,3 +189,27 @@ fn a_load_that_stands_beside_one_that_swings() {
     f.key("Left");
     assert!(!f.text().contains("swing=no"));
 }
+
+/// MOVED-STANDS (SR1799): the same key on a support that moves; one that does not has nothing to swing.
+#[test]
+fn a_moved_support_that_stands_by_hand() {
+    let rest = "support lo study=t1 kind=fixed face=[extrude cap_start 0 0]\nsupport hi study=t1 kind=moved face=[extrude cap_end 0 0] by=[0 0 0.02]\nload side study=t1 face=[swept extrude s1l2] pressure=5\n";
+    let mut f = open_at(&kind_bar(40.0, 10.0, "", rest), (960, 600));
+    f.keys(&["x", "c"]);
+    let before = f.text();
+    f.row_to("support lo");
+    f.key("Right");
+    assert_eq!(f.text(), before);
+    f.row_to("support hi");
+    f.key("Right");
+    assert!(f.text().contains("by=[0 0 0.02] swing=no\n"), "{}", f.text());
+    assert!(f.rows().iter().any(|r| r.starts_with("support hi") && r.ends_with(", stands while the others swing")), "{:?}", f.rows());
+    assert!(f.rows()[0].contains("but for what stands;"), "{}", f.rows()[0]);
+    // Edited, it goes on standing.
+    f.keys(&["Return", "Return", "Return"]);
+    assert!(f.text().contains("swing=no\n"), "{}", f.text());
+    f.key("r");
+    f.run_here();
+    let all = study::result_lines(&f.v, f.v.study.shown.as_ref().unwrap());
+    assert!(all.iter().any(|l| l.contains("side swinging equally both ways, the moved support hi standing")), "{all:#?}");
+}

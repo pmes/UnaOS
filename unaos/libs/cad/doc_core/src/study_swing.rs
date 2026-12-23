@@ -50,6 +50,6 @@ impl SwingAnswer {
 impl StudyOut {
     /// The study swings and some of what warms or loads it stands.
     pub fn some_stand(&self) -> bool {
-        self.cycle.is_some() && (self.stands.contains(&true) || !self.heats.is_empty())
+        self.cycle.is_some() && (self.stands.contains(&true) || self.support_stands.contains(&true) || !self.heats.is_empty())
     }
 }

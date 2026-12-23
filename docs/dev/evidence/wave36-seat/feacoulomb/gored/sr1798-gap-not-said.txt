@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/doc_core/src/study_heat.rs
+- opened(c) > 1e-9
++ opened(c) > 2.0
+cargo test -p doc_core --test study_heat opens
+
+test heat_over_a_joint_that_opens_is_said ... FAILED
+thread 'heat_over_a_joint_that_opens_is_said' (27520) panicked at unaos/libs/cad/doc_core/tests/study_heat.rs:245:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.49s
+
+restored byte for byte

@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/warming.rs
+- ends[e] = now + hi;
++ ends[e] = now + h;
+cargo test -p fea_core --test warming small
+
+test a_small_part_in_slow_air ... FAILED
+thread 'a_small_part_in_slow_air' (19190) panicked at unaos/libs/cad/fea_core/tests/warming.rs:72:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.20s
+
+restored byte for byte

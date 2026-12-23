@@ -1,0 +1,315 @@
+--- /home/user/exec/feamulti/unaos/libs/cad/fea_core/src/contact.rs	2026-12-23 02:55:38.518486239 +0000
++++ proto/unaos/libs/cad/fea_core/src/contact.rs	2026-12-23 08:29:56.901059676 +0000
+@@ -19,6 +19,8 @@
+ //!   A pass that would leave a body loose keeps closed the corners that pull least.
+ //! * SMALL SLIDING: a node stays with its partner. Friction is not solved for; what a gripping face needs of it is read (crate::grip).
+ 
++extern crate std;
++use std::println;
+ use alloc::boxed::Box;
+ use alloc::collections::{BTreeMap, BTreeSet};
+ use alloc::vec;
+@@ -38,6 +40,9 @@
+ #[path = "kept.rs"]
+ mod kept; // CONTACT-PASS-COST (SR1635)
+ use kept::Kept;
++#[path = "friction.rs"]
++mod friction;
++use friction::{Slip, Slips};
+ pub use kept::Reuse;
+ 
+ /// The most passes before `ContactNotSettled`. MEASURED: a pin in a hole 3 to 4, a Hertz line of 12 cells a half width 12.
+@@ -57,6 +62,8 @@
+     pub bodies: [usize; 2],
+     /// The faces slide without friction; false: they grip while pressed.
+     pub slides: bool,
++    /// FEA-COULOMB
++    pub mu: Option<f64>,
+     /// The interference on the RADIUS of the round faces they share (mm); negative: a clearance.
+     pub over: f64,
+     /// A further opening of the faces at each place (mm), zero where None: a crowned face's fall-away.
+@@ -460,8 +467,18 @@
+         if self.slides(p) { (outer(n, p.n), n * p.j) } else { (eye(), p.n * p.j) }
+     }
+ 
++    /// [`Contacts::seen`] of the corner `e` where it is not held.
++    fn left(&self, e: usize, n: Vec3, closed: &[bool], slips: &[Option<Slip>]) -> Option<(M3, Vec3)> {
++        let c = &self.pairs[e];
++        if slipping(slips, e) {
++            return Some((carried(c.n, n), Vec3::ZERO));
++        }
++        let rubs = self.list[c.contact].mu.is_some();
++        (!(closed[e] && c.q.is_some() || c.a == c.b)).then(|| if rubs { (plus(&carried(c.n, n), &outer(n, c.n), 1.0), n * c.j) } else { self.seen(c, n) })
++    }
++
+     /// The rigid motions a state leaves free: of one group of glued bodies while the others stand still, else of the whole.
+-    fn loose(&self, a: &Active, fr: &Frames, closed: &[bool], tol: geom_core::Tol) -> Option<FeaError> {
++    fn loose(&self, a: &Active, fr: &Frames, closed: &[bool], slips: &[Option<Slip>], tol: geom_core::Tol) -> Option<FeaError> {
+         let (c, l) = support::centre(a);
+         let ng = self.first.len();
+         let mut rows: Vec<(usize, Option<usize>, Vec3, Vec3)> = Vec::new();
+@@ -476,7 +493,7 @@
+             if g == h {
+                 continue;
+             }
+-            if self.slides(p) {
++            if self.slides(p) || slips.get(k).is_some_and(|x| x.is_some_and(|x| x.soft == 0.0)) {
+                 rows.push((g, Some(h), p.n, a.nodes[p.a]));
+             } else {
+                 rows.extend([Vec3::X, Vec3::Y, Vec3::Z].map(|d| (g, Some(h), d, a.nodes[p.a])));
+@@ -513,6 +530,16 @@
+     }
+ }
+ 
++/// What slides along a face with the normal `a`, carried to where its normal is `b` by the least turn: a twist stays a twist.
++fn carried(a: Vec3, b: Vec3) -> M3 {
++    let along = plus(&eye(), &outer(a, a), -1.0);
++    plus(&along, &outer(a + b, on(&along, b)), -1.0 / (1.0 + a.dot(b)))
++}
++
++fn slipping(slips: &[Option<Slip>], k: usize) -> bool {
++    slips.get(k).is_some_and(|x| x.is_some())
++}
++
+ /// u = T x + g: each following node's row (the nodes it reads and how), what is added, and the directions left empty.
+ #[derive(Default)]
+ struct Ties {
+@@ -543,13 +570,14 @@
+ }
+ 
+ impl Contacts {
+-    fn ties(&self, closed: &[bool]) -> Ties {
++    fn ties(&self, closed: &[bool], slips: &[Option<Slip>]) -> Ties {
+         let mut t = Ties::default();
+         for mids in [false, true] {
+             // A mid node may read a corner that itself follows another pair: the corners' rows are whole before the mids'.
+             let mut new = Ties::default();
+             for (k, p) in self.pairs.iter().enumerate() {
+                 let Some(q) = p.q.filter(|_| p.ends.is_some() == mids && (mids || closed[k])) else { continue };
++                let q = if slipping(slips, k) { outer(p.n, p.n) } else { q };
+                 let s = p.slave();
+                 let row = new.rows.entry(s).or_insert_with(|| vec![(s, eye())]);
+                 row[0].1 = plus(&row[0].1, &q, -1.0);
+@@ -557,10 +585,7 @@
+                 let mut jump = p.n * p.j;
+                 for e in p.ends.into_iter().flatten() {
+                     let c = &self.pairs[e];
+-                    if closed[e] && c.q.is_some() || c.a == c.b {
+-                        continue;
+-                    }
+-                    let (w, j) = self.seen(c, p.n);
++                    let Some((w, j)) = self.left(e, p.n, closed, slips) else { continue };
+                     let h = times(&q, &w);
+                     jump = jump - j * 0.5;
+                     row.push((c.b, plus(&NIL, &h, 0.5 * p.sign())));
+@@ -596,7 +621,7 @@
+     }
+ 
+     /// Tᵀ K T with `mean` on the emptied directions. `room` bytes may be used.
+-    fn reduced(&self, k: &SymCsr, t: &Ties, mean: f64, room: usize, too: &dyn Fn(usize) -> FeaError) -> Result<(SymCsr, usize), FeaError> {
++    fn reduced(&self, k: &SymCsr, t: &Ties, slips: &[Option<Slip>], mean: f64, room: usize, too: &dyn Fn(usize) -> FeaError) -> Result<(SymCsr, usize), FeaError> {
+         const W: usize = core::mem::size_of::<usize>();
+         let n = k.n();
+         let nodes = n / 3;
+@@ -647,6 +672,23 @@
+                 }
+             }
+         }
++        for (i, s) in slips.iter().enumerate() {
++            let Some(s) = s.filter(|s| s.stiff > 0.0 || s.soft > 0.0) else { continue };
++            let p = &self.pairs[i];
++            let spring = s.spring(p.n);
++            let mut c: BTreeMap<usize, M3> = BTreeMap::new();
++            for (node, sign) in [(p.b, 1.0), (p.a, -1.0)] {
++                let own = [(node, one)];
++                for (j, m) in ties(node).map_or(&own[..], |r| r) {
++                    let e = c.entry(*j).or_insert(NIL);
++                    *e = plus(e, m, sign);
++                }
++            }
++            for (i, mi) in &c {
++                let left = times(&turned(mi), &spring);
++                c.range(*i..).for_each(|(j, mj)| give(*i, *j, &times(&left, mj)));
++            }
++        }
+         for (i, q) in &t.empty {
+             give(*i, *i, &plus(&NIL, q, mean));
+         }
+@@ -694,6 +736,8 @@
+     force: Vec<f64>,
+     /// What a gripping corner holds the second body with along the face (N).
+     side: Vec<Vec3>,
++    /// What a stuck corner's own slip would do work against (N).
++    hold: Vec<Vec3>,
+     gap: Vec<f64>,
+ }
+ 
+@@ -710,14 +754,16 @@
+ }
+ 
+ impl Contacts {
+-    fn read(&self, closed: &[bool], u: &[f64], r: &[f64]) -> State {
++    fn read(&self, closed: &[bool], slips: &[Option<Slip>], u: &[f64], r: &[f64]) -> State {
+         let mut push = vec![0.0f64; u.len()];
+         let mut force = vec![0.0f64; self.pairs.len()];
+         let mut side = vec![Vec3::ZERO; self.pairs.len()];
++        let mut hold = vec![Vec3::ZERO; self.pairs.len()];
+         for mids in [true, false] {
+             let mut add: Vec<(usize, Vec3)> = Vec::new();
+             for (k, p) in self.pairs.iter().enumerate() {
+                 let Some(q) = p.q.filter(|_| p.ends.is_some() == mids && (mids || closed[k])) else { continue };
++                let q = if slipping(slips, k) { outer(p.n, p.n) } else { q };
+                 // The mids' forces on this node are in `push` already (a corner reads what is left).
+                 let m = on(&q, at(r, p.slave()) - at(&push, p.slave()));
+                 add.push((p.slave(), m));
+@@ -726,15 +772,15 @@
+                 force[k] += f;
+                 let t = (m - p.n * m.dot(p.n)) * p.sign();
+                 side[k] = side[k] + t;
++                hold[k] = hold[k] + t;
+                 for e in p.ends.into_iter().flatten() {
+                     let c = &self.pairs[e];
+                     force[e] += 0.5 * f;
++                    hold[e] = hold[e] + c.q.map_or(Vec3::ZERO, |q| on(&q, on(&turned(&carried(c.n, p.n)), m))) * (0.5 * p.sign());
+                     // On a round face the corner's own directions are turned from these: carried with the normal, a twist keeps its arm.
+                     side[e] = side[e] + (t - (p.n + c.n) * (t.dot(c.n) / (1.0 + p.n.dot(c.n)))) * 0.5;
+-                    if closed[e] && c.q.is_some() || c.a == c.b {
+-                        continue;
+-                    }
+-                    let h = on(&turned(&self.seen(c, p.n).0), m) * (0.5 * p.sign());
++                    let Some((w, _)) = self.left(e, p.n, closed, slips) else { continue };
++                    let h = on(&turned(&w), m) * (0.5 * p.sign());
+                     add.push((c.b, -h));
+                     add.push((c.a, h));
+                 }
+@@ -749,7 +795,7 @@
+             }
+         }
+         let gap = self.pairs.iter().map(|p| (at(u, p.b) - at(u, p.a)).dot(p.n) - p.j).collect();
+-        State { push, force, side, gap }
++        State { push, force, side, hold, gap }
+     }
+ 
+     /// A corner whose state the passes change.
+@@ -771,12 +817,19 @@
+         return Err(too(held));
+     }
+     let mut closed: Vec<bool> = (0..c.pairs.len()).map(|i| c.pairs[i].q.is_none() || !c.start_open).collect();
+-    if let Some(e) = c.loose(a, fr, &closed, s.tol) {
++    let mut slips: Slips = c.begin();
++    let rubs = !slips.is_empty();
++    if rubs && (friction::env("FR_STICK", 0.0) > 0.0 || c.loose(a, fr, &closed, &slips, s.tol).is_some()) {
++        slips.iter_mut().for_each(|x| *x = None);
++    }
++    let grade: Vec<f64> = c.pairs.iter().map(|p| { let d = |i: usize| (0..3).map(|x| k.row(3 * i + x).1[0]).sum::<f64>() / 3.0; d(p.a) * d(p.b) / (d(p.a) + d(p.b)) * friction::env("FR_R", 1.0) }).collect();
++    let f0 = f;
++    if let Some(e) = c.loose(a, fr, &closed, &slips, s.tol) {
+         if !c.start_open {
+             return Err(e);
+         }
+         closed.iter_mut().for_each(|x| *x = true);
+-        if let Some(e) = c.loose(a, fr, &closed, s.tol) {
++        if let Some(e) = c.loose(a, fr, &closed, &slips, s.tol) {
+             return Err(e);
+         }
+     }
+@@ -786,12 +839,15 @@
+     // CONTACT-PASS-COST (SR1635): the first pass's factor, while the passes after it are answered from it; how many were.
+     let mut kept: Option<Kept> = None;
+     let (mut reused, mut near): (usize, Vec<f64>) = Default::default();
+-    for pass in 1..=c.most_passes {
++    for pass in 1..=(if rubs { friction::env("FR_MOST", 40.0) as usize } else { c.most_passes }) {
++        let mut ff = f0.to_vec();
++        c.rub(&slips, None, &mut ff);
++        let f = &ff[..];
+         if let Some(from) = kept.as_mut().filter(|x| c.reuse == Reuse::Always || x.cheaper(c, &closed)) {
+             let mut go_on = || watch(Progress { stage: crate::Stage::Factoring, fraction: None, work: None });
+             if let Some(u) = from.answer(c, &k, &closed, s.budget - held, &mut go_on)? {
+                 peak = peak.max(held.saturating_add(from.bytes()));
+-                let z = c.read(&closed, &u, &pushed(&k, &u, f)?);
++                let z = c.read(&closed, &[], &u, &pushed(&k, &u, f)?);
+                 let next = c.turn(s, a, fr, &closed, &z, &u, from.scale, pass, &mut seen);
+                 reused += 1;
+                 if let Ok(Turn { next: Some(next), flips: n, round: false }) = next {
+@@ -804,8 +860,8 @@
+         }
+         // Never two factors at once.
+         kept = None;
+-        let t = c.ties(&closed);
+-        let (small, bytes) = c.reduced(&k, &t, mean, s.budget - held, &|b| too(held.saturating_add(b)))?;
++        let t = c.ties(&closed, &slips);
++        let (small, bytes) = c.reduced(&k, &t, &slips, mean, s.budget - held, &|b| too(held.saturating_add(b)))?;
+         let mut g = vec![0.0f64; n];
+         t.add.iter().for_each(|(i, v)| put(&mut g, *i, *v));
+         let mut kg = vec![0.0f64; n];
+@@ -823,7 +879,7 @@
+             // CONDITION 1 (SR1634): an iterative road that cannot answer falls to the direct one, within the same budget.
+             Err(FeaError::Solve(_)) if s.road != Road::Envelope => {
+                 let direct = Study { road: Road::Envelope, ..s.clone() };
+-                let small = c.reduced(&k, &t, mean, s.budget - held, &|b| too(held.saturating_add(b)))?.0;
++                let small = c.reduced(&k, &t, &slips, mean, s.budget - held, &|b| too(held.saturating_add(b)))?.0;
+                 let mut sv = on_road(&direct, small, &mut each)?;
+                 sv.fell_back = true;
+                 sv
+@@ -833,22 +889,33 @@
+         peak = sv.bytes.max(held.saturating_add(bytes));
+         let x = core::mem::take(&mut sv.u);
+         let u = t.whole(&x);
+-        let z = c.read(&closed, &u, &pushed(&k, &u, f)?);
++        let mut fu = f0.to_vec();
++        c.rub(&slips, Some(&u), &mut fu);
++        let z = c.read(&closed, &slips, &u, &pushed(&k, &u, &fu)?);
+         // Nothing pressed at all: a force under the solve's own rounding is no pull.
+         let scale = (0..n / 3).map(|i| at(&rhs, i).mag()).sum::<f64>();
+-        let turn = c.turn(s, a, fr, &closed, &z, &u, scale, pass, &mut seen)?;
++        let turn = if rubs {
++            let x = c.ask(s, a, fr, &closed, &slips, &z, &u, scale, &grade, pass)?;
++            if friction::env("FR_SAY", 0.0) > 0.0 { println!("   {}; {} it", x.note, sv.iterations); }
++            if !x.settled { slips = x.slips; }
++            Turn { next: (!x.settled).then_some(x.closed), flips: 1, round: false }
++        } else { c.turn(s, a, fr, &closed, &z, &u, scale, pass, &mut seen)? };
+         flips = turn.flips;
+         let Some(next) = turn.next else {
+             let apart = near.iter().zip(&u).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
++            let push: Vec<f64> = z.push.iter().zip(fu.iter().zip(f0)).map(|(p, (a, b))| p + a - b).collect();
++            let mut side = z.side;
++            for (i, x) in slips.iter().enumerate() { if let Some(x) = x { side[i] = x.hold(c.pairs[i].n, c.slid(i, &u)); } }
++            if rubs { println!("  FRICTION settled in {pass}"); }
+             sv.u = u;
+             sv.k = k;
+             sv.lift += lift;
+             sv.bytes = peak;
+             sv.factor = None;
+-            sv.contact = Some(Box::new(Settled { push: z.push, force: z.force, side: z.side, gap: z.gap, closed, passes: pass, reused, apart }));
++            sv.contact = Some(Box::new(Settled { push, force: z.force, side, gap: z.gap, closed, passes: pass, reused, apart }));
+             return Ok(sv);
+         };
+-        if let Some(factor) = sv.factor.take().filter(|_| c.reuse != Reuse::Never && pass == 1 && closed.iter().all(|&x| x)) {
++        if let Some(factor) = sv.factor.take().filter(|_| c.reuse != Reuse::Never && !rubs && pass == 1 && closed.iter().all(|&x| x)) {
+             kept = Some(Kept::new(factor, t, x, load, scale)).filter(|x| held.saturating_add(x.bytes()) <= s.budget);
+         }
+         closed = next;
+@@ -895,20 +962,20 @@
+             return Ok(Turn { next: None, flips, round: false });
+         }
+         // A body nothing would press any more is kept by the corners that pull least, so that it can move to where it rests.
+-        if c.loose(a, fr, &next, s.tol).is_some() {
++        if c.loose(a, fr, &next, &[], s.tol).is_some() {
+             opened.sort_by(|&x, &y| z.force[y].total_cmp(&z.force[x]));
+             let (mut from, mut step) = (0, 1);
+             while from < opened.len() {
+                 opened[from..(from + step).min(opened.len())].iter().for_each(|&i| next[i] = true);
+                 from += step;
+                 step *= 2;
+-                if c.loose(a, fr, &next, s.tol).is_none() {
++                if c.loose(a, fr, &next, &[], s.tol).is_none() {
+                     break;
+                 }
+             }
+             if next == closed {
+                 let all: Vec<bool> = (0..c.pairs.len()).map(|i| closed[i] && !opened.contains(&i)).collect();
+-                return Err(match c.loose(a, fr, &all, s.tol) {
++                return Err(match c.loose(a, fr, &all, &[], s.tol) {
+                     Some(FeaError::ContactLoose { body, .. }) => FeaError::ContactLifts { body },
+                     Some(e) => e,
+                     None => FeaError::ContactNotSettled { passes: pass, flips },

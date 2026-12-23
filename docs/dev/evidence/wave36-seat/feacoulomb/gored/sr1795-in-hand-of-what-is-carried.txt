@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/vugface_core/src/study/bonded.rs
+- (1.0 - m / x.mu).max(0.0)
++ (1.0 - x.used / x.most).max(0.0)
+cargo test --release -p vugface_core --test study_contact in_hand
+
+test a_joint_by_friction_says_what_it_has_in_hand ... FAILED
+thread 'a_joint_by_friction_says_what_it_has_in_hand' (27889) panicked at unaos/libs/cad/vugface_core/tests/study_contact.rs:227:107:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.74s
+
+restored byte for byte

@@ -41,7 +41,7 @@ fn factors_match_nist_sp811_appendix_b() {
 /// last bits (measured max rel 4.0e-16, pinned at 2 ulp = 4.5e-16).
 #[test]
 fn factors_are_the_exact_definitions() {
-    let cases: [(Unit, f64); 14] = [
+    let cases: [(Unit, f64); 15] = [
         (Unit::MPa, 1.0),
         (Unit::GPa, 1000.0),
         (Unit::Pa, 1e-6),
@@ -56,6 +56,7 @@ fn factors_are_the_exact_definitions() {
         (Unit::PerDegF, 9.0 / 5.0),
         (Unit::MicroPerK, 1e-6),
         (Unit::WPerMK, 1.0),
+        (Unit::JPerKgK, 1.0e6),
     ];
     let mut worst = 0.0f64;
     for (u, want) in cases {

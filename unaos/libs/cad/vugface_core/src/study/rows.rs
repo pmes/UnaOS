@@ -81,6 +81,7 @@ pub fn rows<X: Face>(view: &View<X>) -> Vec<Row> {
     let kind = match studies(doc).get(view.study.at.min(n.saturating_sub(1))).map(|x| x.0).and_then(|i| doc.stmts.get(i)).map(|s| s.plain()) {
         Some(Stmt::Study { kind: Some(k), modes, .. }) => format!(" {};", doc_core::StudyKind::fea(Some(*k), *modes).words()),
         Some(Stmt::Study { cycle: Some(c), .. }) => format!(" {};", fatigue::row_words(doc, &id, *c)), // FEA-FATIGUE (SR1733)
+        Some(Stmt::Study { until: Some(u), .. }) => format!(" {};", heat::until_words(*u)), // FEA-WARMING (SR1800)
         _ => String::new(),
     };
     out.push(row(RowKind::Study, format!("study {id} of {}:{kind} element size h {} mm, {curves}{others}{}{}", bonded::names(doc, &id, &of), plain(h), bonded::contacts(doc, &id, &failed), study_fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), study_fail.is_some()));
@@ -90,10 +91,10 @@ pub fn rows<X: Face>(view: &View<X>) -> Vec<Row> {
     });
     let (sup, load) = items_of(doc, &id);
     for i in sup {
-        if let Stmt::Support { id: sid, kind, face, .. } = doc.stmts[i].plain() {
+        if let Stmt::Support { id: sid, kind, face, stands, .. } = doc.stmts[i].plain() {
             let on = face.as_ref().map(|f| format!(" on {f}{}{}", bonded::on_body(&doc.stmts[i]), face_note(view, sid))).unwrap_or_default();
             let fail = failed(sid);
-            out.push(row(RowKind::Support(i), format!("support {sid}: {}{on}{}", support_words(kind), fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), fail.is_some()));
+            out.push(row(RowKind::Support(i), format!("support {sid}: {}{on}{}{}", support_words(kind), if *stands { fatigue::STANDS } else { "" }, fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), fail.is_some()));
         }
     }
     for i in load {
@@ -140,7 +141,11 @@ pub fn steps(w: &What) -> Vec<Step> {
             Step::Flags(&["natural frequencies", "buckling"]),
             Step::Number("modes (0: the default, 6 or 1)", ""),
         ],
-        What::Contact { slides, round, .. } => vec![if slides.is_some() && *round { Step::Number(bonded::FIT, "mm") } else { Step::Said }],
+        What::Contact { slides, mu, round, .. } => {
+            let rub = mu.map(|_| Step::Number(bonded::MU, ""));
+            let fit = (slides.is_some() && *round).then_some(Step::Number(bonded::FIT, "mm"));
+            if rub.is_none() && fit.is_none() { vec![Step::Said] } else { rub.into_iter().chain(fit).collect() }
+        }
         What::Support(k) => match k {
             SupportKind::Fixed | SupportKind::Roller => vec![Step::Face],
             SupportKind::Cylinder { .. } => vec![Step::Face, Step::Flags(&["radial", "axial", "tangential"])],
@@ -239,6 +244,8 @@ pub(super) fn value_text(w: &What, step: Step) -> String {
         (What::Load(LoadKind::Remote { force, .. }), Step::Vector(..)) => v(force),
         (What::Load(LoadKind::Pressure(p) | LoadKind::Temperature(p)), Step::Number(..)) => plain(*p),
         (What::Heat(k), Step::Number(n, _)) => plain(heat::value(k, n)),
+        (What::Contact { mu: Some(mu), .. }, Step::Number(bonded::MU, _)) if *mu > 0.0 => plain(*mu),
+        (What::Contact { .. }, Step::Number(bonded::MU, _)) => String::new(),
         (What::Contact { fit, .. }, Step::Number(..)) if *fit != 0.0 => plain(*fit),
         _ => String::new(),
     }
@@ -265,6 +272,15 @@ pub(super) fn apply_value(w: &mut What, step: Step, text: &str) -> Result<(), St
             }
         }
         Step::Number(name, unit) => {
+            if let (What::Contact { mu, .. }, bonded::MU) = (&mut *w, name) {
+                return match n[..] {
+                    [x] if x.is_finite() && x > 0.0 => {
+                        *mu = Some(x);
+                        Ok(())
+                    }
+                    _ => Err("the friction coefficient: one number over 0, for your own two surfaces (none is held here); m takes friction out".into()),
+                };
+            }
             if let (What::Contact { fit, .. }, true) = (&mut *w, n.is_empty()) {
                 *fit = 0.0; // Nothing typed: neither tight nor loose.
                 return Ok(());
@@ -322,7 +338,7 @@ pub fn prompt(d: &Draft) -> String {
     }
     let keep = if d.replaces.is_some() { " (Enter keeps it)" } else { "" };
     match step {
-        Step::Face => format!("click a face for the {}{keep}; Esc cancels", draft_name(&d.what)),
+        Step::Face => format!("click a face for the {}{keep}{}; Esc cancels", draft_name(&d.what), if matches!(d.what, What::Heat(HeatKind::Film { .. })) { ", or r for every face no other heat names" } else { "" }),
         Step::Point => format!("click the point for the {} (it snaps to a corner or an edge's middle within {} px){keep}; Esc cancels", draft_name(&d.what), SNAP_PX as u32),
         Step::Flags(names) => {
             let f = flags_of(&d.what);
@@ -377,7 +393,9 @@ pub(super) fn finish_draft<X: Face>(view: &mut View<X>, d: Draft) -> bool {
     let stmt = match &d.what {
         What::Support(k) => {
             let id = d.replaces.and_then(|i| doc.stmts.get(i)).and_then(|s| s.id().map(String::from)).unwrap_or_else(|| fresh_id(&doc, "support"));
-            Stmt::Support { id, study: sid.clone(), kind: k.clone(), face: if k.on_face() { d.face.clone() } else { None } }
+            // MOVED-STANDS (SR1799): as a load below.
+            let stands = d.replaces.and_then(|i| doc.stmts.get(i)).is_some_and(|s| matches!(s.plain(), Stmt::Support { stands: true, .. })) && k.moves();
+            Stmt::Support { id, study: sid.clone(), kind: k.clone(), face: if k.on_face() { d.face.clone() } else { None }, stands }
         }
         What::Load(k) => {
             let id = d.replaces.and_then(|i| doc.stmts.get(i)).and_then(|s| s.id().map(String::from)).unwrap_or_else(|| fresh_id(&doc, "load"));
@@ -405,9 +423,9 @@ pub(super) fn finish_study<X: Face>(view: &mut View<X>, d: Draft) -> bool {
     let mut stmts = doc.stmts.clone();
     match d.replaces {
         Some(i) => {
-            if let Some(Stmt::Study { id, of, elements, budget, cycle, .. }) = doc.stmts.get(i).map(|s| s.plain().clone()) {
+            if let Some(Stmt::Study { id, of, elements, budget, cycle, until, .. }) = doc.stmts.get(i).map(|s| s.plain().clone()) {
                 // FEA-MULTIMATERIAL (SR1587): the study's other bodies stay.
-                stmts[i] = Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle }.with_more(doc.stmts[i].more().to_vec());
+                stmts[i] = Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle, until }.with_more(doc.stmts[i].more().to_vec());
             }
         }
         None => return false,
@@ -452,7 +470,7 @@ pub(super) fn make_study<X: Face>(view: &mut View<X>, lib: Option<&str>) -> bool
         }
         None => (5.0, false),
     };
-    stmts.push(Stmt::Study { id: fresh_id(&doc, "t"), of: body, h, elements: None, budget: None, quarter: curved.then_some(4), kind: None, modes: None, cycle: None });
+    stmts.push(Stmt::Study { id: fresh_id(&doc, "t"), of: body, h, elements: None, budget: None, quarter: curved.then_some(4), kind: None, modes: None, cycle: None, until: None });
     let r = commit(view, stmts);
     view.study.at = studies(&view.design.journal.doc).len().saturating_sub(1);
     view.study.row = 0;

@@ -1,0 +1,14 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch discs o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point disco sketch=discs x=0 y=0
+circle discb sketch=discs centre=disco r=120
+circle disci sketch=discs centre=disco r=40
+extrude disc sketch=discs outer=discb dir=[0 0 1] length=12
+material m1 of=disc lib=steel-s235
+study t1 of=disc h=12 quarter=6 time=8
+heat pad1 study=t1 face=[extrude cap_start 0 0] power=6000
+heat pad2 study=t1 face=[extrude cap_end 0 0] power=6000
+heat hub study=t1 face=[swept extrude disci] held=0
+support flat study=t1 kind=roller face=[extrude cap_start 0 0]
+support c study=t1 kind=point at=[120 0 0] axes=[x y]
+support d study=t1 kind=point at=[-120 0 0] axes=[y]

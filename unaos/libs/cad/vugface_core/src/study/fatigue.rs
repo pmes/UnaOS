@@ -83,7 +83,7 @@ fn swung(s: Stmt, c: Option<Cycle>) -> Stmt {
     match s {
         Stmt::Driven { stmt, exprs } => Stmt::Driven { stmt: alloc::boxed::Box::new(swung(*stmt, c)), exprs },
         Stmt::Bodies { stmt, more } => Stmt::Bodies { stmt: alloc::boxed::Box::new(swung(*stmt, c)), more },
-        Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, .. } => Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle: c },
+        Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, until, .. } => Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle: c, until },
         s => s,
     }
 }
@@ -98,7 +98,7 @@ pub(super) fn next_swing<X: Face>(view: &mut View<X>) -> bool {
     let mut stmts = view.design.journal.doc.stmts.clone();
     // SR1761: a load marked to stand says so only while the others swing, so the study goes on swinging.
     let id = stmts[i].id().unwrap_or_default().to_string();
-    let some_stand = stmts.iter().any(|s| matches!(s.plain(), Stmt::Load { study, stands: true, .. } if *study == id));
+    let some_stand = stmts.iter().any(|s| matches!(s.plain(), Stmt::Load { study, stands: true, .. } | Stmt::Support { study, stands: true, .. } if *study == id));
     let next = match stmts[i].plain() {
         Stmt::Study { cycle: None, .. } => Some(Cycle::Reversed),
         Stmt::Study { cycle: Some(Cycle::Reversed), .. } => Some(Cycle::ZeroToMax),
@@ -152,7 +152,7 @@ fn line_words(head: &str, figure: &str, f: &fea_core::Fatigue, m: &material_core
 
 /// The study's row: how its loads swing, all of them or all but those that stand.
 pub(super) fn row_words(doc: &Doc, study: &str, c: Cycle) -> String {
-    let stands = |s: &Stmt| matches!(s.plain(), Stmt::Load { study: of, stands: true, .. } | Stmt::Heat { study: of, .. } if of == study);
+    let stands = |s: &Stmt| matches!(s.plain(), Stmt::Load { study: of, stands: true, .. } | Stmt::Support { study: of, stands: true, .. } | Stmt::Heat { study: of, .. } if of == study);
     match (doc.stmts.iter().any(stands), c) {
         (false, c) => swing_words(c).to_string(),
         (true, Cycle::Reversed) => "loads swinging equally both ways, but for what stands".to_string(),
@@ -163,9 +163,9 @@ pub(super) fn row_words(doc: &Doc, study: &str, c: Cycle) -> String {
 /// What swings and what stands, by the statements' ids.
 fn who_swings(st: &StudyOut, c: Cycle) -> String {
     let pick = |stands: bool| -> Vec<String> { st.loads.iter().zip(&st.stands).filter(|x| *x.1 == stands).map(|x| x.0.0.id.clone()).collect() };
-    let moved = st.supports.iter().filter(|x| x.1.moves()).map(|x| format!("the moved support {}", x.0.id));
-    let swing: Vec<String> = pick(false).into_iter().chain(moved).collect();
-    let stand: Vec<String> = pick(true).into_iter().chain((!st.heats.is_empty()).then(|| "the heat".to_string())).collect();
+    let moved = |stands: bool| -> Vec<String> { st.supports.iter().zip(&st.support_stands).filter(|x| x.0.1.moves() && *x.1 == stands).map(|x| format!("the moved support {}", x.0.0.id)).collect() };
+    let swing: Vec<String> = pick(false).into_iter().chain(moved(false)).collect();
+    let stand: Vec<String> = pick(true).into_iter().chain(moved(true)).chain((!st.heats.is_empty()).then(|| "the heat".to_string())).collect();
     let how = match c {
         Cycle::Reversed => "swinging equally both ways",
         Cycle::ZeroToMax => "put on and taken off",
@@ -224,17 +224,18 @@ pub(super) fn checked(s: &mut Solved, coarse: &[[Option<f64>; 2]]) {
     s.swing.iter_mut().zip(coarse).for_each(|(w, c)| w.checked(*c));
 }
 
-/// Left / Right on a load: it stands while the others swing, or swings with them.
+/// Left / Right on a load or a moved support (SR1799): it stands while the others swing, or swings with them.
 pub(super) fn stand<X: Face>(view: &mut View<X>, kind: RowKind) -> bool {
     fn turned(s: Stmt) -> Stmt {
         match s {
             Stmt::Driven { stmt, exprs } => Stmt::Driven { stmt: alloc::boxed::Box::new(turned(*stmt)), exprs },
             Stmt::Bodies { stmt, more } => Stmt::Bodies { stmt: alloc::boxed::Box::new(turned(*stmt)), more },
             Stmt::Load { id, study, kind, face, stands } => Stmt::Load { id, study, kind, face, stands: !stands },
+            Stmt::Support { id, study, kind, face, stands } => Stmt::Support { id, study, kind, face, stands: !stands },
             s => s,
         }
     }
-    let RowKind::Load(i) = kind else { return false };
+    let (RowKind::Load(i) | RowKind::Support(i)) = kind else { return false };
     let mut stmts = view.design.journal.doc.stmts.clone();
     match stmts[i].plain() {
         Stmt::Heat { .. } => {
@@ -242,6 +243,7 @@ pub(super) fn stand<X: Face>(view: &mut View<X>, kind: RowKind) -> bool {
             return true;
         }
         Stmt::Load { .. } => {}
+        Stmt::Support { kind, .. } if kind.moves() => {}
         _ => return false,
     }
     let swings = current(view).and_then(|(k, ..)| stmts.get(k)).is_some_and(|s| matches!(s.plain(), Stmt::Study { cycle: Some(_), .. }));

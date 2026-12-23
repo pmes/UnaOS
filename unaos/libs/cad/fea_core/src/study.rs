@@ -386,6 +386,11 @@ impl<'a> Study<'a> {
         }
     }
 
+    /// Whether the boundary face `id` is of body `b`.
+    pub(crate) fn on_body(&self, b: usize, id: Id) -> bool {
+        self.parts.is_none() || crate::bonded::body_of_face(id) == b
+    }
+
     /// Each body's material and build orientation (one body: the study's own).
     pub(crate) fn materials(&self) -> Vec<(&'a Material, Option<Mat3>)> {
         match self.parts {

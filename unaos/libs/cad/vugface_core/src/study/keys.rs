@@ -111,10 +111,19 @@ pub(super) fn draft_key<X: Face>(view: &mut View<X>, mut d: Draft, k: &str, fk: 
     if k == "j" && matches!(d.what, What::Contact { .. }) {
         return bonded::next_joint(view, d, step);
     }
+    if k == "m" && matches!(d.what, What::Contact { .. }) {
+        return bonded::friction(view, d, step); // FEA-COULOMB (SR1795)
+    }
     match step {
         Step::Said => fk == Some(FieldKey::Enter) && next_step(view),
         Step::Face | Step::Point => {
             if fk == Some(FieldKey::Enter) && d.replaces.is_some() {
+                return next_step(view);
+            }
+            // HEAT-REST (SR1797)
+            if k == "r" && step == Step::Face && matches!(d.what, What::Heat(HeatKind::Film { .. })) {
+                (d.face, d.on) = (Some(doc_core::REST.into()), None);
+                view.study.mode = Mode::Draft(d);
                 return next_step(view);
             }
             false
@@ -193,7 +202,7 @@ pub(super) fn rows_key<X: Face>(view: &mut View<X>, k: &str, fk: Option<FieldKey
             Some(true)
         }
         // SR1761: a load of a study that swings: it stands, or swings with the others.
-        (_, Some(FieldKey::Left | FieldKey::Right)) if matches!(kind, RowKind::Load(_)) => Some(fatigue::stand(view, kind)),
+        (_, Some(FieldKey::Left | FieldKey::Right)) if matches!(kind, RowKind::Load(_) | RowKind::Support(_)) => Some(fatigue::stand(view, kind)),
         (_, Some(FieldKey::Enter)) => Some(enter_row(view, kind)),
         (_, Some(FieldKey::Delete)) | (_, Some(FieldKey::Backspace)) => Some(remove_row(view, kind)),
         ("r", _) => Some(run(view, None)),

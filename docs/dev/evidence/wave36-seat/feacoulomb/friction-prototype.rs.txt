@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! CHARTER: Vug (CODEX §2, 3D) — shared-core: COULOMB'S FRICTION on a contact (FEA-COULOMB, LEDGER SR1737).
+extern crate std;
+use super::*;
+
+/// A pressed corner that slides: friction holds the second body with `most` along `along`; `stiff` (N/mm) is how it turns with the slip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Slip {
+    pub along: Vec3,
+    pub most: f64,
+    pub stiff: f64,
+    /// How it holds back along the push, and from where, in a state nothing else would hold.
+    pub soft: f64,
+    pub from: f64,
+}
+
+impl Slip {
+    pub const NONE: Slip = Slip { along: Vec3::X, most: 0.0, stiff: 0.0, soft: 0.0, from: 0.0 };
+    /// The spring across both the normal and the push.
+    pub fn spring(&self, n: Vec3) -> M3 {
+        if self.stiff == 0.0 && self.soft == 0.0 {
+            return NIL;
+        }
+        let m = plus(&plus(&eye(), &outer(n, n), -1.0), &outer(self.along, self.along), -1.0);
+        plus(&plus(&NIL, &m, self.stiff), &outer(self.along, self.along), self.soft)
+    }
+    /// What holds the second body when it has slid by `d`.
+    pub fn hold(&self, n: Vec3, d: Vec3) -> Vec3 {
+        self.along * (self.most + self.soft * self.from) - on(&self.spring(n), d)
+    }
+}
+
+pub(super) type Slips = Vec<Option<Slip>>;
+
+/// The friction state asked for next.
+pub(super) struct Asked {
+    pub closed: Vec<bool>,
+    pub slips: Slips,
+    pub settled: bool,
+    pub note: std::string::String,
+}
+
+pub(super) fn env(k: &str, d: f64) -> f64 {
+    std::env::var(k).ok().and_then(|x| x.parse().ok()).unwrap_or(d)
+}
+
+impl Contacts {
+    pub(super) fn rubs(&self, k: usize) -> Option<f64> {
+        self.list[self.pairs[k].contact].mu.filter(|_| self.moves(k) && self.pairs[k].q.is_some_and(|q| (q[0][0] + q[1][1] + q[2][2]) > 1.5))
+    }
+
+    pub(super) fn begin(&self) -> Slips {
+        if self.list.iter().all(|c| c.mu.is_none()) { Vec::new() } else { (0..self.pairs.len()).map(|k| self.rubs(k).map(|_| Slip::NONE)).collect() }
+    }
+
+    pub(super) fn slid(&self, k: usize, u: &[f64]) -> Vec3 {
+        let p = &self.pairs[k];
+        let d = at(u, p.b) - at(u, p.a);
+        d - p.n * d.dot(p.n)
+    }
+
+    /// Friction's push on the nodes for the answer `u` (None: its part that is a load).
+    pub(super) fn rub(&self, slips: &Slips, u: Option<&[f64]>, f: &mut [f64]) {
+        for (k, s) in slips.iter().enumerate() {
+            let Some(s) = s else { continue };
+            let p = &self.pairs[k];
+            let t = match u { None => s.along * (s.most + s.soft * s.from), Some(u) => s.hold(p.n, self.slid(k, u)) };
+            put(f, p.b, t);
+            put(f, p.a, -t);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn ask(&self, s: &Study, a: &Active, fr: &Frames, closed: &[bool], slips: &Slips, z: &State, u: &[f64], scale: f64, grade: &[f64], pass: usize) -> Result<Asked, FeaError> {
+        let big = (0..self.pairs.len()).filter(|&i| self.moves(i)).map(|i| z.force[i].abs()).fold(0.0, f64::max);
+        let pulls = -(PULL_REL * big).max(s.pcg_rel_tol * scale);
+        let far = self.pairs.iter().map(|p| at(u, p.a).mag().max(at(u, p.b).mag()).max(p.j.abs())).fold(0.0, f64::max);
+        let crosses = -CROSS_REL * far;
+        let (mut nc, mut ns) = (closed.to_vec(), slips.clone());
+        // (how far over what friction gives, the corner): those that lose a hold.
+        let mut lost: Vec<(f64, usize)> = Vec::new();
+        let (mut op, mut cl, mut to_slip, mut to_stick, mut moved) = (0, 0, 0, 0, 0.0f64);
+        let mut worst = 0;
+        for i in (0..self.pairs.len()).filter(|&i| self.moves(i)) {
+            let mu = self.rubs(i);
+            if closed[i] && z.force[i] < pulls {
+                (nc[i], op) = (false, op + 1);
+                lost.push((f64::INFINITY, i));
+                if mu.is_some() { ns[i] = None; }
+                continue;
+            }
+            if !closed[i] {
+                if z.gap[i] < crosses {
+                    (nc[i], cl) = (true, cl + 1);
+                    if mu.is_some() { ns[i] = Some(Slip::NONE); }
+                }
+                continue;
+            }
+            let Some(mu) = mu else { continue };
+            let most = mu * z.force[i].max(0.0);
+            let (t, d) = match &slips[i] {
+                None => (z.hold[i], Vec3::ZERO),
+                Some(x) => { let d = self.slid(i, u); (x.hold(self.pairs[i].n, d), d) }
+            };
+            let r = grade[i];
+            let tr = t - d * r;
+            let over = tr.mag() - most;
+            if env("FR_SAY", 0.0) > 2.0 && pass > 9 && pass < 14 { std::println!("     {i} at {:?} n {:?} {} t {t:?} d {d:?} r {r:.1e} most {most:.4e} over {over:.2e}", a.nodes[self.pairs[i].a], self.pairs[i].n, if slips[i].is_some() { "slides" } else { "sticks" }); }
+            let slack = 1e-6 * big;
+            let back = slips[i].is_some() && d.dot(t) > 0.0 && most > 0.0;
+            if back || over <= if slips[i].is_none() { slack } else { 0.0 } {
+                if slips[i].is_some() { to_stick += 1; }
+                ns[i] = None;
+                continue;
+            }
+            let along = tr * (1.0 / tr.mag());
+            let new = Slip { along, most, stiff: (most * r / over).min(env("FR_CAP", 1e3) * r), soft: 0.0, from: d.dot(along) };
+            if slips[i].is_none() {
+                to_slip += 1;
+                lost.push((over, i));
+            } else {
+                let m = (along * most - t).mag() / big.max(1e-300);
+                if m > moved { (moved, worst) = (m, i); }
+            }
+            ns[i] = Some(new);
+        }
+        let changes = op + cl + to_slip + to_stick;
+        let mut held = 0;
+        if env("FR_SAY", 0.0) > 1.0 { if let Some(e) = self.loose(a, fr, &nc, &ns, s.tol) { std::println!("      loose: {e:?}; lost {lost:?} at {:?}", lost.iter().map(|x| a.nodes[self.pairs[x.1].a]).collect::<Vec<_>>()); } }
+        if self.loose(a, fr, &nc, &ns, s.tol).is_some() {
+            for x in ns.iter_mut().flatten() { x.soft = x.stiff * env("FR_SOFT", 0.002); }
+            held = 1;
+            if self.loose(a, fr, &nc, &ns, s.tol).is_some() {
+                lost.sort_by(|x, y| x.0.total_cmp(&y.0));
+                let (mut from, mut step) = (0, 1);
+                while from < lost.len() {
+                    for &(_, i) in &lost[from..(from + step).min(lost.len())] {
+                        nc[i] = true;
+                        ns[i] = slips.get(i).copied().flatten();
+                        held += 1;
+                    }
+                    from += step;
+                    step *= 2;
+                    if self.loose(a, fr, &nc, &ns, s.tol).is_none() { break; }
+                }
+            }
+        }
+        if slips.iter().flatten().any(|x| x.soft > 0.0) {
+            for (i, x) in slips.iter().enumerate() {
+                let ci = self.pairs[i].contact;
+                if x.is_some() && self.slid(i, u).mag() > MOST_SLIDE * self.width[ci] {
+                    std::println!("   SLIPS, {note}", note = pass);
+                    return Err(FeaError::ContactSlips { bodies: self.list[ci].bodies });
+                }
+            }
+        }
+        let same = nc == closed && ns.iter().zip(slips).all(|(x, y)| x.is_some() == y.is_some());
+        let tol = env("FR_TOL", 1e-6);
+        let note = std::format!("pass {pass}: open {op} close {cl} slip {to_slip} stick {to_stick} held {held}; off by {moved:.1e} at {worst}; pressed {}, stuck {}", closed.iter().enumerate().filter(|x| *x.1 && self.moves(x.0)).count(), (0..closed.len()).filter(|&i| self.moves(i) && closed[i] && slips.get(i).is_some_and(|x| x.is_none())).count());
+        if same && changes > 0 && moved <= tol {
+            std::println!("   REFUSED, {note}");
+            return Err(FeaError::ContactSlips { bodies: self.list[self.pairs[lost[0].1].contact].bodies });
+        }
+        Ok(Asked { closed: nc, slips: ns, settled: changes == 0 && moved <= tol, note })
+    }
+}

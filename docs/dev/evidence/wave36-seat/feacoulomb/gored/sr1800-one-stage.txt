@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/warming.rs
+- let last = rate(&half)?;
++ let last = rate(at)?;
+cargo test -p fea_core --test warming slab
+
+test a_slab_cooled_on_both_faces ... FAILED
+thread 'a_slab_cooled_on_both_faces' (18877) panicked at unaos/libs/cad/fea_core/tests/warming.rs:88:56:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 2.22s
+
+restored byte for byte

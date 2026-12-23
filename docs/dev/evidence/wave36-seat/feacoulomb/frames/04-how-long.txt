@@ -1,0 +1,65 @@
+04-how-long: 1280x800
+keys: the same with reach=40: how long until every place is 40 K warmer than it was
+
+TEMPERATURE (K FROM
+THE ONE THE PART WAS
+MADE AT)
+47.27 K
+45.82 K
+44.36 K
+42.91 K
+41.45 K
+40.00 K
+CIVIDIS: DARK BLUE
+COLD, YELLOW HOT
+HOTTEST 47.27 K AT (19.675, -3.000, 19.760) MM, COLDEST 40.00 K AT (37.500, 24.000, 0.000) MM, EACH
+COUNTED FROM THE TEMPERATURE THE PART WAS MADE AT
+AFTER 126.5 S (2.109 MIN): HEAT CHIP PUTS 25.00 W INTO THE PART; HEAT AIR TAKES 11.59 W OUT OF IT; THE
+REST WARMS THE PART OR COOLS IT
+BRASS-C360 CONDUCTS 115 W/(M K) (RECALLED, COPPER DEVELOPMENT ASSOCIATION, C36000 DATA); AL-6061-T6
+CONDUCTS 167 W/(M K) (RECALLED, ASM HANDBOOK VOL. 2 (TYPICAL PROPERTIES, 6061-T6)): TAKEN THE SAME
+HOWEVER HOT IT IS
+EVERY HEAT IS TAKEN TO BEGIN AT ONCE, ON A PART AT ONE TEMPERATURE ALL OVER, AND TO STAY AS IT IS;
+WHAT A HOT FACE LOSES BY GLOWING IS NOT IN IT
+CONTACT C1 LETS 20.61 W ACROSS FROM PLATE TO SINK, PLATE THE WARMER THERE BY 4.294 K ON AVERAGE, AT
+3000 W/(M² K) OVER THE WHOLE FACE THEY SHARE, PRESSED OR OPEN
+HEAT AIR IS ON THE 25 FACES NO OTHER HEAT NAMES
+EVERY PLACE HAS PASSED 40.00 K AFTER 126.5 S (2.109 MIN) (WITH STEPS TWICE AS LONG, 0.015 S APART),
+THE LAST AT (37.500, 24.000, 0.000) MM
+WORKED OUT IN 80 STEPS, 0.03089 S LONG AT FIRST AND 7.908 S AT THE END; WITH EVERY STEP TWICE AS LONG
+NO PLACE IS EVER MORE THAN 0.019 K DIFFERENT
+THE PART HAS TAKEN UP 2373 J BY THEN, WHAT WENT IN LESS WHAT CAME OUT
+BRASS-C360 TAKES UP 380 J/(KG K) (RECALLED, COPPER DEVELOPMENT ASSOCIATION, C36000 DATA); AL-6061-T6
+TAKES UP 896 J/(KG K) (RECALLED, ASM HANDBOOK VOL. 2 (TYPICAL PROPERTIES, 6061-T6)): TAKEN THE SAME
+HOWEVER HOT IT IS
+HOW FAR THE MESH MOVES THESE FIGURES IS NOT KNOWN: THE COARSER MESH HAS MORE THAN THE 20000 DEGREES OF
+FREEDOM CHECKED BY ITSELF (K CHECKS IT)
+17310 TEMPERATURES, SOLVED IN 72.68 S; A SUPPORT THAT HOLDS THE PART GIVES ITS STRESS TOO
+[panel] STUDY T1 OF PLATE, SINK: UNTIL EVERY PLACE HAS
+[panel] PASSED 40 K; ELEMENT SIZE H 4 MM, CURVES AT THE
+[panel] MESHER'S OWN COUNT; CONTACT C1: PLATE AND SINK GRIP
+[panel] EACH OTHER, LETS 3000 W/(M² K) OF HEAT ACROSS
+[panel] MATERIAL M1: BRASS-C360 (E 14000 KSI, POISSON 0.32,
+[panel] RECALLED); SINK HAS M2: AL-6061-T6 (E 68.9 GPA,
+[panel] POISSON 0.33, YIELD 276 MPA, ULTIMATE 310 MPA,
+[panel] RECALLED)
+[panel] HEAT CHIP: 25 W PUT IN, EVENLY ON [SWEPT EXTRUDE
+[panel] PLATEL0] (PLANE, 1600 MM²)
+[panel] HEAT AIR: LOSES 25 W/(M² K) TO AIR AT 0 K ON EVERY
+[panel] FACE NO OTHER HEAT NAMES
+[panel] + SUPPORT
+[panel] + LOAD
+
+every line of the result:
+hottest 47.27 K at (19.675, -3.000, 19.760) mm, coldest 40.00 K at (37.500, 24.000, 0.000) mm, each counted from the temperature the part was made at
+after 126.5 s (2.109 min): heat chip puts 25.00 W into the part; heat air takes 11.59 W out of it; the rest warms the part or cools it
+brass-c360 conducts 115 W/(m K) (recalled, Copper Development Association, C36000 data); al-6061-t6 conducts 167 W/(m K) (recalled, ASM Handbook Vol. 2 (typical properties, 6061-T6)): taken the same however hot it is
+every heat is taken to begin at once, on a part at one temperature all over, and to stay as it is; what a hot face loses by glowing is not in it
+contact c1 lets 20.61 W across from plate to sink, plate the warmer there by 4.294 K on average, at 3000 W/(m² K) over the whole face they share, pressed or open
+heat air is on the 25 faces no other heat names
+every place has passed 40.00 K after 126.5 s (2.109 min) (with steps twice as long, 0.015 s apart), the last at (37.500, 24.000, 0.000) mm
+worked out in 80 steps, 0.03089 s long at first and 7.908 s at the end; with every step twice as long no place is ever more than 0.019 K different
+the part has taken up 2373 J by then, what went in less what came out
+brass-c360 takes up 380 J/(kg K) (recalled, Copper Development Association, C36000 data); al-6061-t6 takes up 896 J/(kg K) (recalled, ASM Handbook Vol. 2 (typical properties, 6061-T6)): taken the same however hot it is
+how far the mesh moves these figures is not known: the coarser mesh has more than the 20000 degrees of freedom checked by itself (k checks it)
+17310 temperatures, solved in 72.68 s; a support that holds the part gives its stress too

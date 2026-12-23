@@ -215,7 +215,16 @@ pub enum FeaError {
     /// FEA-CONDUCTION (SR1736): a study warmed by a [`heat`] and by a [`Load::Temperature`].
     HeatAndTemperature,
     /// FEA-CONDUCTION (SR1736): heat in a study whose bodies touch without being glued.
-    HeatWithContact,
+    /// FEA-WARMING (SR1800): a time is asked of a study with no heat.
+    TimeWithoutHeat,
+    /// FEA-WARMING (SR1800): the slowest place settles at `settles` and never passes `to` (K).
+    NeverReaches { to: f64, settles: f64 },
+    /// HEAT-REST (SR1797): two heats of one kind are on one face (or on the rest of one body).
+    HeatTwice { heat: usize, other: usize },
+    /// HEAT-REST (SR1797): a heat on the rest of the faces finds none left.
+    HeatRestNone { heat: usize },
+    /// HEAT-JOINT (SR1798): `body` touches the others without glue, and nothing says how hot it is.
+    HeatLooseBody { body: usize },
     /// FEA-CONDUCTION (SR1736): the watts in and out differ by `apart`, over the `allowed`.
     HeatUnbalanced { into: f64, out: f64, apart: f64, allowed: f64 },
     /// FEA-FATIGUE (SR1761): every load of a study that swings is said to stand.
@@ -237,6 +246,10 @@ pub enum FeaError {
     ContactLifts { body: usize },
     /// FEA-CONTACT (SR1634): after `passes` solves `flips` corners of the contact faces still change between open and closed.
     ContactNotSettled { passes: usize, flips: usize },
+    /// FEA-COULOMB (SR1795): a friction coefficient of `mu` does not hold `bodies`: the whole face slides.
+    ContactSlips { bodies: [usize; 2], mu: f64 },
+    /// FEA-COULOMB (SR1795): after `passes` solves friction on the contact between `bodies` still changes.
+    FrictionNotSettled { bodies: [usize; 2], mu: f64, passes: usize },
     /// FEA-CONTACT (SR1634): the faces of `bodies` slide `by` mm over each other, past [`contact::MOST_SLIDE`] of the narrowest
     /// shared face's `width`.
     ContactSlid { bodies: [usize; 2], by: f64, width: f64 },
@@ -268,6 +281,16 @@ impl FeaError {
             FeaError::ContactLifts { body } => {
                 format!("ContactLifts: the loads pull {} off the faces it rests on and nothing else holds it; add a support, or turn the load", name(*body))
             }
+            FeaError::ContactSlips { bodies: [a, b], mu } => format!(
+                "ContactSlips: a friction coefficient of {mu} does not hold {} and {} together: under these loads the whole face slides; press them harder, load them less, or add a support that stops it",
+                name(*a),
+                name(*b)
+            ),
+            FeaError::FrictionNotSettled { bodies: [a, b], mu, passes } => format!(
+                "FrictionNotSettled: after {passes} solves the friction between {} and {} (coefficient {mu}) still changes, as it does very near the load they slip at; no answer is given; load them a little less, or press them a little harder",
+                name(*a),
+                name(*b)
+            ),
             FeaError::ContactSlid { bodies: [a, b], by, width } => format!(
                 "ContactSlid: {} and {} slide {by:.3} mm over each other, more than {:.0} % of the {width:.3} mm their narrowest shared face is wide; this study is for faces that stay about where they are drawn",
                 name(*a),
@@ -327,9 +350,11 @@ impl fmt::Display for FeaError {
                 "HeatPrinted: {id} is not the same across its layers as along them, and this library holds no figure for how such a part conducts heat"
             ),
             FeaError::HeatAndTemperature => f.write_str("HeatAndTemperature: the study has heat and a temperature load: both say how hot the part is; take one of the two out"),
-            FeaError::HeatWithContact => f.write_str(
-                "HeatWithContact: the study has heat and a contact: how much heat crosses two faces that only touch is not known here; glue the two bodies, or take the heat out"
-            ),
+            FeaError::HeatTwice { heat, other } => write!(f, "HeatTwice: heat {other} and heat {heat} say the same kind of thing of one face, which would count it twice; keep one of the two"),
+            FeaError::TimeWithoutHeat => f.write_str("TimeWithoutHeat: the study has time= or reach= and no heat, so nothing of it changes with time; add a heat, or take time= out"),
+            FeaError::NeverReaches { to, settles } => write!(f, "NeverReaches: not every place ever passes {to} K: the slowest settles at {} K; ask for less, or give the part more heat", kinds::sig4(*settles)),
+            FeaError::HeatRestNone { heat } => write!(f, "HeatRestNone: heat {heat} is on the rest of the faces, and the other heats name every one of them; take it out"),
+            FeaError::HeatLooseBody { body } => write!(f, "HeatLooseBody: {}", heat::loose_words(&alloc::format!("body {}", body + 1))),
             FeaError::HeatUnbalanced { into, out, apart, allowed } => write!(
                 f,
                 "HeatUnbalanced: {into:.6} W go in and {out:.6} W come out, apart by {apart:.1e} W, over the {allowed:.1e} W allowed: no temperature is given"
@@ -348,6 +373,8 @@ impl fmt::Display for FeaError {
             | FeaError::ContactLoose { .. }
             | FeaError::ContactLifts { .. }
             | FeaError::ContactSlid { .. }
+            | FeaError::ContactSlips { .. }
+            | FeaError::FrictionNotSettled { .. }
             | FeaError::ContactNotSettled { .. } => f.write_str(&self.contact_words(&|b| alloc::format!("body {}", b + 1)).unwrap_or_default()),
             FeaError::BondNodes { body, what } => write!(f, "BondNodes: body {}: {what}", body + 1),
             FeaError::Solve(e) => write!(f, "Solve: {:?}", e),

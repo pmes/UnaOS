@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/doc_core/src/replay_study.rs
+- mu: *mu, over
++ mu: None.or(mu.filter(|_| false)), over
+cargo test --release -p doc_core --test study_friction mu_reads
+
+test mu_reads_writes_and_replays ... FAILED
+thread 'mu_reads_writes_and_replays' (27185) panicked at unaos/libs/cad/doc_core/tests/study_friction.rs:46:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+restored byte for byte

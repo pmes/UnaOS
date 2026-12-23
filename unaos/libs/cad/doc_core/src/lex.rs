@@ -282,7 +282,7 @@ pub fn read_with(text: &str, lib: &dyn Lib) -> Result<Doc, Refusal> {
 /// expression parsed and resolved, never evaluated, and kept), every later expression reads it. [`crate::replay_with`]'s.
 pub(crate) fn read_in(text: &str, lib: &dyn Lib, overrides: &BTreeMap<String, f64>) -> Result<Doc, Refusal> {
     let mut doc: Option<Doc> = None;
-    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false, bodies: BTreeMap::new(), params: BTreeMap::new(), overrides: overrides.clone(), ents: BTreeMap::new(), at: 0, combining: BTreeMap::new(), lin: 0.0, materials: BTreeMap::new(), kinds: BTreeMap::new(), cycled: Vec::new(), heated: Vec::new(), warmed: BTreeMap::new(), touching: BTreeMap::new(), sources: BTreeMap::new() }; // VUGDOCNAMES (SR1339): ents, at // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies; VUGDOCPARAM (SR1334): params
+    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false, bodies: BTreeMap::new(), params: BTreeMap::new(), overrides: overrides.clone(), ents: BTreeMap::new(), at: 0, combining: BTreeMap::new(), lin: 0.0, materials: BTreeMap::new(), kinds: BTreeMap::new(), cycled: Vec::new(), heated: Vec::new(), warmed: BTreeMap::new(), sources: BTreeMap::new() }; // VUGDOCNAMES (SR1339): ents, at // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies; VUGDOCPARAM (SR1334): params
     for (n, raw) in text.split('\n').enumerate() {
         let line = n as u32 + 1;
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
@@ -368,7 +368,6 @@ struct State {
     /// FEA-CONDUCTION (SR1736): each study with a `heat`; with a temperature load, and with a contact, and that statement.
     heated: Vec<String>,
     warmed: BTreeMap<String, String>,
-    touching: BTreeMap<String, String>,
     sources: BTreeMap<String, Vec<String>>,
 }
 
@@ -989,6 +988,32 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                     Some(c)
                 }
             };
+            // FEA-WARMING (SR1800)
+            let until = {
+                use fea_core::heat::warming::Until;
+                let (time, reach) = (f.opt("time"), f.opt("reach"));
+                if let (Some(_), Some(v)) = (&time, &reach) {
+                    return Err(Refusal { line, col: v.col, what: What::TimeAndReach { study: id.0.clone() } });
+                }
+                let until = match (&time, &reach) {
+                    (Some(v), _) => Some((v, "time", Until::Time(num(v, "time", line)?), true)),
+                    (_, Some(v)) => Some((v, "reach", Until::Reach(num(v, "reach", line)?), false)),
+                    _ => None,
+                };
+                match until {
+                    None => None,
+                    Some((v, key, until, over)) => {
+                        if !matches!(until, Until::Time(x) | Until::Reach(x) if x.is_finite() && x != 0.0 && (x > 0.0 || !over)) {
+                            return Err(bad(v, key, line));
+                        }
+                        let with = if cycle.is_some() { Some("cycle=".to_string()) } else { kind.map(|k| alloc::format!("kind={}", k.word())) };
+                        if let Some(with) = with {
+                            return Err(Refusal { line, col: v.col, what: What::TimeOnOther { study: id.0.clone(), with } });
+                        }
+                        Some(until)
+                    }
+                }
+            };
             f.done()?;
             let id = st.declare(id, line, Kind::Study, None)?;
             if cycle.is_some() {
@@ -997,7 +1022,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             if let Some(k) = kind {
                 st.kinds.insert(id.clone(), k.word());
             }
-            Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle }
+            Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle, until }
         }
         "support" => {
             let id = need_id(tid, line, vcol)?;
@@ -1015,9 +1040,24 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                 _ => return Err(bad(&kv, "kind", line)),
             };
             let face = if kind.on_face() { Some(face_word(&f.req("face")?, "face", line, st)?) } else { None };
+            // MOVED-STANDS (SR1799)
+            let stands = match f.opt("swing") {
+                None => false,
+                Some(v) if matches!(&v.val, Val::Word(w) if w == "no") => {
+                    let refuse = |what| Err(Refusal { line, col: v.col, what });
+                    if !kind.moves() {
+                        return refuse(What::SwingOnFixed { support: id.0 });
+                    }
+                    if !st.cycled.contains(&study) {
+                        return refuse(What::SwingOnStillSupport { study, support: id.0 });
+                    }
+                    true
+                }
+                Some(v) => return Err(bad(&v, "swing", line)),
+            };
             f.done()?;
             let id = st.declare(id, line, Kind::Analysis, None)?;
-            Stmt::Support { id, study, kind, face }
+            Stmt::Support { id, study, kind, face, stands }
         }
         "load" => {
             let id = need_id(tid, line, vcol)?;

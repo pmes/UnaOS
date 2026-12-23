@@ -41,7 +41,7 @@ fn a_shaft_pulled_through_its_sleeve() {
         if pull != 0.0 {
             s.loads.push((0, Load::Force { face: name_where(&p.mesh[0], |x| x.z == 12.0), total: Vec3::Z * pull }));
         }
-        s.contacts = vec![Contact { bodies: [0, 1], slides: false, over, crown: None }];
+        s.contacts = vec![Contact { bodies: [0, 1], slides: false, mu: None, over, crown: None, conductance: None }];
         run(&s).unwrap()
     };
     // No pull: the sideways forces are the two metals', and add to nothing. A place needs friction, the face does not.
@@ -83,7 +83,7 @@ fn blocks(loads: Vec<Load>) -> BondedResult {
         Load::Moment { moment, .. } => (1, Load::Moment { face: top.clone(), moment }),
         l => (1, l),
     }));
-    s.contacts = vec![Contact { bodies: [0, 1], slides: false, over: 0.0, crown: None }];
+    s.contacts = vec![Contact { bodies: [0, 1], slides: false, mu: None, over: 0.0, crown: None, conductance: None }];
     run(&s).unwrap()
 }
 
@@ -153,7 +153,7 @@ fn a_face_that_slides_or_opens_whole_says_none() {
     }
     s.supports.push((0, Support::Roller { face: name_where(&p.mesh[0], |x| x.z == 0.0) }));
     s.loads = vec![(1, Load::Pressure { face: name_where(&p.mesh[1], |x| x.z == 20.0), p: 7.0 })];
-    s.contacts = vec![Contact { bodies: [0, 1], slides: true, over: 0.0, crown: None }];
+    s.contacts = vec![Contact { bodies: [0, 1], slides: true, mu: None, over: 0.0, crown: None, conductance: None }];
     let c = &run(&s).unwrap().contacts[0];
     assert!(c.need.is_none() && c.worst_need(&|_| true).is_none() && c.corners.iter().all(|k| k.side.is_none()));
 }
@@ -170,7 +170,7 @@ fn a_sliding_the_supports_stop_is_not_counted() {
         held.iter().for_each(|on| s.supports.push((1, Support::Roller { face: name_where(&p.mesh[1], *on) })));
         let top = name_where(&p.mesh[1], |x| x.z == 20.0);
         s.loads = vec![(1, Load::Pressure { face: top.clone(), p: 7.0 }), (1, Load::Force { face: top, total: Vec3::new(60.0, 25.0, 0.0) })];
-        s.contacts = vec![Contact { bodies: [0, 1], slides: false, over: 0.0, crown: None }];
+        s.contacts = vec![Contact { bodies: [0, 1], slides: false, mu: None, over: 0.0, crown: None, conductance: None }];
         run(&s).unwrap().contacts[0].need
     };
     // The upper block free; held from going along x (it may still go along y, and not turn); held both ways.

@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/doc_core/src/study_heat.rs
+- for i in (near + 1).saturating_sub(k)..(near + k).min(n) {
++ for i in near..(near + 1).min(n) {
+cargo test -p doc_core --test study_warming worst
+
+test a_held_part_answers_the_stress_at_its_worst_moment ... FAILED
+thread 'a_held_part_answers_the_stress_at_its_worst_moment' (19637) panicked at unaos/libs/cad/doc_core/tests/study_warming.rs:95:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 4.90s
+
+restored byte for byte

@@ -1,0 +1,59 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch plates o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point platep0 sketch=plates x=0 y=-3
+point platep1 sketch=plates x=40 y=-3
+point platep2 sketch=plates x=40 y=0
+point platep3 sketch=plates x=0 y=0
+line platel0 sketch=plates a=platep0 b=platep1
+line platel1 sketch=plates a=platep1 b=platep2
+line platel2 sketch=plates a=platep2 b=platep3
+line platel3 sketch=plates a=platep3 b=platep0
+extrude plate sketch=plates outer=platel0 dir=[0 0 1] length=40
+sketch sinks o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point sinkp0 sketch=sinks x=0 y=0
+point sinkp1 sketch=sinks x=40 y=0
+point sinkp2 sketch=sinks x=40 y=24
+point sinkp3 sketch=sinks x=37.5 y=24
+point sinkp4 sketch=sinks x=37.5 y=4
+point sinkp5 sketch=sinks x=30.625 y=4
+point sinkp6 sketch=sinks x=30.625 y=24
+point sinkp7 sketch=sinks x=28.125 y=24
+point sinkp8 sketch=sinks x=28.125 y=4
+point sinkp9 sketch=sinks x=21.25 y=4
+point sinkp10 sketch=sinks x=21.25 y=24
+point sinkp11 sketch=sinks x=18.75 y=24
+point sinkp12 sketch=sinks x=18.75 y=4
+point sinkp13 sketch=sinks x=11.875 y=4
+point sinkp14 sketch=sinks x=11.875 y=24
+point sinkp15 sketch=sinks x=9.375 y=24
+point sinkp16 sketch=sinks x=9.375 y=4
+point sinkp17 sketch=sinks x=2.5 y=4
+point sinkp18 sketch=sinks x=2.5 y=24
+point sinkp19 sketch=sinks x=0 y=24
+line sinkl0 sketch=sinks a=sinkp0 b=sinkp1
+line sinkl1 sketch=sinks a=sinkp1 b=sinkp2
+line sinkl2 sketch=sinks a=sinkp2 b=sinkp3
+line sinkl3 sketch=sinks a=sinkp3 b=sinkp4
+line sinkl4 sketch=sinks a=sinkp4 b=sinkp5
+line sinkl5 sketch=sinks a=sinkp5 b=sinkp6
+line sinkl6 sketch=sinks a=sinkp6 b=sinkp7
+line sinkl7 sketch=sinks a=sinkp7 b=sinkp8
+line sinkl8 sketch=sinks a=sinkp8 b=sinkp9
+line sinkl9 sketch=sinks a=sinkp9 b=sinkp10
+line sinkl10 sketch=sinks a=sinkp10 b=sinkp11
+line sinkl11 sketch=sinks a=sinkp11 b=sinkp12
+line sinkl12 sketch=sinks a=sinkp12 b=sinkp13
+line sinkl13 sketch=sinks a=sinkp13 b=sinkp14
+line sinkl14 sketch=sinks a=sinkp14 b=sinkp15
+line sinkl15 sketch=sinks a=sinkp15 b=sinkp16
+line sinkl16 sketch=sinks a=sinkp16 b=sinkp17
+line sinkl17 sketch=sinks a=sinkp17 b=sinkp18
+line sinkl18 sketch=sinks a=sinkp18 b=sinkp19
+line sinkl19 sketch=sinks a=sinkp19 b=sinkp0
+extrude sink sketch=sinks outer=sinkl0 dir=[0 0 1] length=40
+material m1 of=plate lib=brass-c360
+material m2 of=sink lib=al-6061-t6
+study t1 of=[plate sink] h=4
+contact c1 study=t1 of=[plate sink] conductance=3000
+heat chip study=t1 face=[swept extrude platel0] power=25
+heat air study=t1 face=rest film=25 air=0

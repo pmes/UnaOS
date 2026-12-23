@@ -15,7 +15,8 @@ pub(super) fn rows<X: Face>(view: &View<X>, doc: &Doc, study: &str, failed: &dyn
         .filter_map(|i| {
             let Stmt::Heat { id, kind, face, .. } = doc.stmts[i].plain() else { return None };
             let fail = failed(id);
-            let words = format!("heat {id}: {} on {face}{}{}{}", heat_words(kind), bonded::on_body(&doc.stmts[i]), face_note(view, id), fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default());
+            let on = if face == doc_core::REST { "every face no other heat names" } else { face };
+            let words = format!("heat {id}: {} on {on}{}{}{}", heat_words(kind), bonded::on_body(&doc.stmts[i]), face_note(view, id), fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default());
             Some(Row { kind: RowKind::Load(i), words, critical: fail.is_some() })
         })
         .collect()
@@ -95,4 +96,14 @@ pub(super) fn labels(a: &KindAnswer) -> Option<Vec<String>> {
 /// The pointer's reading on a triangle of the drawn surface.
 pub(super) fn reading(h: &HeatAnswer, t: &[u32; 3]) -> String {
     format!("{} K", num(t.iter().map(|&i| h.drawn.get(i as usize).copied().unwrap_or(0.0)).sum::<f64>() / 3.0))
+}
+
+/// FEA-WARMING (SR1800): what the study's row says of its time.
+pub(super) fn until_words(u: fea_core::heat::warming::Until) -> String {
+    use fea_core::heat::warming::Until;
+    match u {
+        Until::Time(t) => format!("as its heat stands after {} s", plain(t)),
+        Until::Reach(k) if k < 0.0 => format!("until every place has cooled past {} K", plain(k)),
+        Until::Reach(k) => format!("until every place has passed {} K", plain(k)),
+    }
 }

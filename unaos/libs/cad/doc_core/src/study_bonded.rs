@@ -161,11 +161,16 @@ fn wall(s: &StudyOut, one: &dyn Fn(usize) -> StudyOut, id: volmesh_core::Id, cor
 
 /// fea_core's refusal in the document's words; a glued face says the body on its other side by its id.
 fn solve_fault(s: &StudyOut, error: FeaError) -> StudyFault {
+    // HEAT-JOINT (SR1798): the body by its id, at the study.
+    if let FeaError::HeatLooseBody { body } = &error {
+        let said = alloc::format!("HeatLooseBody: {}", fea_core::heat::loose_words(&s.bodies().get(*body).cloned().unwrap_or_default()));
+        return StudyFault::Fea { id: s.id.clone(), line: s.line, error, said };
+    }
     // FEA-CONTACT (SR1636): each body by its id, at the contact the refusal is about (the study where it names none).
     let names = s.bodies();
     if let Some(said) = error.contact_words(&|b| names.get(b).cloned().unwrap_or_default()) {
         let about = |x: &&(crate::StudyItem, fea_core::contact::Contact)| match &error {
-            FeaError::Contact { bodies, .. } | FeaError::ContactSlid { bodies, .. } => x.1.bodies == *bodies,
+            FeaError::Contact { bodies, .. } | FeaError::ContactSlid { bodies, .. } | FeaError::ContactSlips { bodies, .. } | FeaError::FrictionNotSettled { bodies, .. } => x.1.bodies == *bodies,
             _ => s.contacts.len() == 1,
         };
         // Of two contacts between the same bodies the second is the one too many.
@@ -253,7 +258,8 @@ fn once_with<R>(s: &StudyOut, h: f64, quarter: Option<u32>, (ecap, ewhose): (u64
     for w in &mut fc.walls {
         w.faces = [0, 1].map(|k| wall(s, &one, w.ids[k], &w.faces[k]));
     }
-    if !tell(StudyStage::Meshing, Some(0.0), forecast_said(&fc, !s.contacts.is_empty(), s.some_stand())) {
+    let holds = (!s.contacts.is_empty()).then(|| if s.contacts.iter().any(|c| c.1.mu.is_some()) { Holds::Rubs } else { Holds::Fast });
+    if !tell(StudyStage::Meshing, Some(0.0), forecast_said(&fc, holds, s.some_stand())) {
         return Err(Level2::Stopped(StudyStage::Meshing));
     }
     let mut mw = |m: volmesh_core::MeshProgress| tell(StudyStage::Meshing, None, alloc::format!("meshing (round {}: {})", m.round, m.step));
@@ -263,7 +269,7 @@ fn once_with<R>(s: &StudyOut, h: f64, quarter: Option<u32>, (ecap, ewhose): (u64
     if held > bcap {
         return Err(too("bytes", held, bcap, bwhose));
     }
-    if !tell(StudyStage::Meshing, Some(1.0), alloc::format!("meshed: {} bodies {}, {} elements", m.bodies.len(), if s.contacts.is_empty() { "glued" } else { "touching" }, m.stats.elements)) {
+    if !tell(StudyStage::Meshing, Some(1.0), alloc::format!("meshed: {} bodies {}, {} elements", m.bodies.len(), if s.contacts.is_empty() { "glued" } else { "touching" }, m.stats.elements) + &super::heat::way_words(s)) {
         return Err(Level2::Stopped(StudyStage::Meshing));
     }
     let n = 3 * m.nodes as u64;
@@ -318,7 +324,7 @@ pub(super) fn solve(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut dyn FnMu
 
 /// SR1761: each body's answer where some loads stand: `w` the bodies' answer to the swinging ones alone.
 fn swings(s: &StudyOut, m: &BondedMesh, r: &BondedResult, w: &BondedResult, tol: Tol) -> Result<Vec<SwingAnswer>, FeaError> {
-    let st = fea_core::swinging_bodies(&study(s, m, 0, tol), &s.stands)?;
+    let st = fea_core::swinging_bodies(&study(s, m, 0, tol), &s.stands, &s.support_stands)?;
     Ok((0..m.bodies.len())
         .map(|b| SwingAnswer::new(st.bodies[b].material, &st.body(b), (&r.bodies[b].result, r.bodies[b].settled.as_ref()), (&w.bodies[b].result, w.bodies[b].settled.as_ref())))
         .collect())
