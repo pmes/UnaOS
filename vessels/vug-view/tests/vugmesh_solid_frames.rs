@@ -90,8 +90,8 @@ fn hollow_ball() -> String {
 }
 
 /// Write the frame and its words (thin_frames.rs's shape); the words as one line in capitals for the checks.
-fn shot(f: &F, name: &str, keys: &str) -> String {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/dev/evidence/wave36-seat/vugmesh/frames");
+fn shot(f: &F, folder: &str, name: &str, keys: &str) -> String {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(folder);
     std::fs::create_dir_all(&dir).expect("the frames folder");
     let fr = f.frame();
     std::fs::write(dir.join(format!("{name}.png")), pixel_core::png::encode::encode_rgba(fr.width, fr.height, &fr.rgba).expect("png")).expect("write png");
@@ -107,13 +107,17 @@ fn shot(f: &F, name: &str, keys: &str) -> String {
 }
 
 fn studied(text: &str, name: &str, keys: &str) -> (F, String) {
+    studied_to("../../docs/dev/evidence/wave36-seat/vugmesh/frames", text, name, keys)
+}
+
+fn studied_to(folder: &str, text: &str, name: &str, keys: &str) -> (F, String) {
     let mut f = open(text);
     f.v.study.limits = vug_view::study::STUDY_LIMITS;
     f.key("x");
     f.key("r");
     let t = std::time::Instant::now();
     f.run_here();
-    let words = shot(&f, name, keys);
+    let words = shot(&f, folder, name, keys);
     println!("{name}: {:.1} s\n{words}", t.elapsed().as_secs_f64());
     (f, words)
 }
@@ -197,4 +201,18 @@ fn frames_the_parts_cut_across_a_cone() {
     // The usual 90 degree one leaves a 45 degree knife edge there.
     let (_, words) = studied(&plate(90), "16-countersink-knife-edge-refused", "x, r (the same with the usual 90 degree countersink: refused, with its angle)");
     assert!(words.contains("45.00 DEGREES"), "{words}");
+}
+
+/// Where the frames of the last arc go (SR1712 on).
+const FIFTH: &str = "../../docs/dev/evidence/wave36-seat/vugmesh5/frames";
+
+/// ELLIPSE-MESH (LEDGER SR1712): a block whose top is rounded all round, held at its foot and pushed down on its flat top: its rounds meet at the
+/// corners, and a study of it was refused.
+#[test]
+#[ignore = "release: about 120,000 degrees of freedom"]
+fn frames_a_block_with_its_top_rounded() {
+    const BLOCK: &str = include_str!("../../../docs/dev/evidence/wave36-seat/cadjoin/parts/block-top.vug");
+    let text = format!("{BLOCK}material m1 of=b lib=steel-s235\nstudy t1 of=b h=6 quarter=4\nsupport root study=t1 kind=fixed face=[extrude cap_start 0 0]\nload push study=t1 face=[extrude cap_end 0 0] force=[0 5000 0]\n");
+    let (f, words) = studied_to(FIFTH, &text, "01-block-top-studied", "x, r (a block, its top rounded 6 mm all round, its top pushed sideways by 5 kN: could be drawn, not studied, before SR1712)");
+    assert!(study::is_current(&f.v) && words.contains("PEAK"), "{words}");
 }

@@ -534,12 +534,6 @@ fn levels(
     Ok(((c, cmesh, cresult), Some((t, tmesh, tresult))))
 }
 
-/// CHAIN-MITRE (SR1690): whether both faces of `edge` are roundings.
-fn between_rounds(b: &brep_core::Brep, edge: brep_core::Id) -> bool {
-    let on = b.coedges.iter().filter(|c| b.edges[c.edge as usize].id == edge).map(|c| &b.faces[b.loops[c.loop_ as usize].face as usize]);
-    on.clone().count() == 2 && on.into_iter().all(|f| f.name.op == brep_core::OpKind::Fillet)
-}
-
 /// volmesh_core's refusal at the study: `MeshTooCoarse` names its sketch entity (or the body edge, by its durable word)
 /// as the document writes it; every other refusal by volmesh_core's own sentence.
 fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
@@ -624,23 +618,13 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
     StudyFault::Mesh { study: s.id.clone(), line: s.line, refusal, said }
 }
 
-/// The edges a cut makes that the mesher does not take yet: (what one is, what of the part and of its study).
+/// The edge a cut makes that the mesher does not take yet: (what it is, what of the part and of its study).
 fn curve_words(s: &StudyOut, id: volmesh_core::Id) -> (&'static str, &'static str) {
     match s.body.edges.iter().find(|e| e.id == id).map(|e| &e.curve) {
-        // CONE-CYL (SR1665): owed with CONIC-MESH (SR1653).
-        Some(brep_core::Curve::ConeCyl(_)) => (
-            "where a round hole and a cone cross",
-            "; a round hole meets a cone there (a countersink into another hole, a hole across a taper): this part can be modelled and exported but not yet studied",
-        ),
         // CUT-TORUS (SR1721): owed RING-EDGE-MESH (SR1725).
         Some(brep_core::Curve::Torus(_)) => (
             "where a cut crosses a rounded edge",
             "; a cut runs across a rounded edge there (a keyway into a shoulder's round, a hole through a foot's round): this part can be modelled and exported but not yet studied; to study it now, leave that rounding out",
-        ),
-        // CHAIN-MITRE (SR1690; owed SR1693): the ellipse where two rounds meet, refused too until it is known to mesh.
-        Some(brep_core::Curve::Ellipse { .. }) if between_rounds(&s.body, id) => (
-            "where two rounded edges meet",
-            "; two rounded edges meet in a corner there: this part can be modelled and exported but not yet studied; to study it now, leave that rounding out",
         ),
         _ => ("a free-form curve", ""),
     }
@@ -1160,9 +1144,10 @@ pub fn forecast_study(s: &StudyOut, tol: Tol) -> Option<Result<volmesh_core::For
 mod bonded;
 pub use bonded::{CheckedBodies, SolvedBody, SolvedContact, Touch, check_bodies, touching};
 
-/// CONIC-MESH (LEDGER SR1673): whether an edge of the body is a flat's across a cone.
+/// CONIC-MESH (LEDGER SR1673): whether an edge of the body is a flat's across a cone, or a round hole's (SR1712): a countersink's knife edge is
+/// half its own angle on both.
 fn on_cone(b: &brep_core::Brep, id: brep_core::Id) -> bool {
-    b.edges.iter().any(|e| e.id == id && matches!(e.curve, brep_core::Curve::Conic(_)))
+    b.edges.iter().any(|e| e.id == id && matches!(e.curve, brep_core::Curve::Conic(_) | brep_core::Curve::ConeCyl(_)))
 }
 
 /// CUT-CURVED (LEDGER SR1559): whether an edge, or a vertex, of the body bounds a cut cylinder face (a keyway's, a

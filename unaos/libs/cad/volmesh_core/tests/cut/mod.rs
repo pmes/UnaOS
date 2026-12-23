@@ -120,3 +120,68 @@ pub fn pointed() -> Vec<(&'static str, Brep)> {
         ("a cone r 5, 9 high", turned(&[(0.0, 0.0), (5.0, 0.0), (0.0, 9.0)])),
     ]
 }
+
+/// The listed edges of `b`: those whose middle is at one of `mids`.
+fn at_mid(b: &Brep, mids: &[Vec3]) -> Vec<volmesh_core::brep_core::Id> {
+    let mid = |e: &volmesh_core::brep_core::Edge| e.curve.point(0.5 * (e.t0 + e.t1));
+    mids.iter().map(|m| b.edges.iter().find(|e| (mid(e) - *m).mag() < 1e-9).unwrap_or_else(|| panic!("an edge at {m:?}")).id).collect()
+}
+
+/// The middles of a rectangle's four sides at height `z`.
+fn four((x0, y0, x1, y1): (f64, f64, f64, f64), z: f64) -> [Vec3; 4] {
+    let (x, y) = (0.5 * (x0 + x1), 0.5 * (y0 + y1));
+    [Vec3::new(x, y0, z), Vec3::new(x1, y, z), Vec3::new(x, y1, z), Vec3::new(x0, y, z)]
+}
+
+const PLAN: (f64, f64, f64, f64) = (0.0, 0.0, 30.0, 20.0);
+const WELL: (f64, f64, f64, f64) = (8.0, 5.0, 22.0, 15.0);
+
+/// ELLIPSE-MESH (LEDGER SR1712): the block 30 x 20 x 10, its top rounded `r` all round (CHAIN-MITRE, SR1690).
+pub fn round_top(r: f64) -> Brep {
+    let b = block((PLAN.0, PLAN.1, 0.0), (PLAN.2, PLAN.3, 10.0));
+    volmesh_core::brep_core::fillet(&b, &at_mid(&b, &four(PLAN, 10.0)), r, T).unwrap()
+}
+
+/// The same block with a pocket 14 x 10 x 6 with square corners.
+fn pocket() -> Brep {
+    difference(&block((PLAN.0, PLAN.1, 0.0), (PLAN.2, PLAN.3, 10.0)), &block((WELL.0, WELL.1, 4.0), (WELL.2, WELL.3, 11.0)), T).unwrap()
+}
+
+/// Bodies whose rounds meet at a corner, each on an ellipse in the plane that halves it, and one of chamfers: (name, body, ellipses).
+pub fn met() -> Vec<(&'static str, Brep, usize)> {
+    use volmesh_core::brep_core::{chamfer, fillet};
+    let (b, p) = (block((PLAN.0, PLAN.1, 0.0), (PLAN.2, PLAN.3, 10.0)), pocket());
+    vec![
+        ("two sides of a block's top rounded r 3", fillet(&b, &at_mid(&b, &four(PLAN, 10.0)[..2]), 3.0, T).unwrap(), 1),
+        ("a block's top rounded r 3", round_top(3.0), 4),
+        ("a block's top rounded r 1", round_top(1.0), 4),
+        ("a pocket's mouth rounded r 2", fillet(&p, &at_mid(&p, &four(WELL, 10.0)), 2.0, T).unwrap(), 4),
+        ("a pocket's floor rounded r 2", fillet(&p, &at_mid(&p, &four(WELL, 4.0)), 2.0, T).unwrap(), 4),
+        ("a block's top chamfered 2 x 2", chamfer(&b, &at_mid(&b, &four(PLAN, 10.0)), 2.0, 2.0, T).unwrap(), 0),
+    ]
+}
+
+/// ELLIPSE-MESH (SR1712): a round hole `r` across the middle of a taper r 10 to 7, 30 long: a cone and a cylinder cross (SR1665).
+pub fn taper_hole(r: f64) -> Brep {
+    let t = turned(&[(0.0, 0.0), (10.0, 0.0), (7.0, 30.0), (0.0, 30.0)]);
+    let ring = Edge::Arc { arc: volmesh_core::brep_core::Arc2 { centre: Vec2::new(0.0, 0.0), radius: r, start: 0.3, sweep: TAU }, src: EntityId(0) };
+    let p = Profile { outer: Loop { edges: vec![ring], area: std::f64::consts::PI * r * r }, holes: vec![] };
+    difference(&t, &sweep(&p, &Frame::new(Vec3::new(-20.0, 0.0, 14.0), Vec3::X, Vec3::Y).unwrap(), Vec3::X, 40.0, T).unwrap(), T).unwrap()
+}
+
+/// A square pyramid, opposite faces `deg` apart at its point, 12 high.
+pub fn pyramid(deg: f64) -> Brep {
+    let w = 12.0 * (0.5 * deg).to_radians().tan();
+    let up = |along: Vec3, x: Vec3| {
+        let y = along.cross(x);
+        sweep(&poly(&[(-w, 0.0), (w, 0.0), (0.0, 12.0)]), &Frame { o: along * -20.0, x, y, z: along }, along, 40.0, T).unwrap()
+    };
+    // (x, y) of each outline are across and up: the two ridges cross at the point.
+    intersection(&up(-Vec3::Y, Vec3::X), &up(Vec3::X, Vec3::Y), T).unwrap()
+}
+
+/// A blade 30 x 1.2 x 10, its top rounded 0.5 all round.
+pub fn blade() -> Brep {
+    let b = block((0.0, 0.0, 0.0), (30.0, 1.2, 10.0));
+    volmesh_core::brep_core::fillet(&b, &at_mid(&b, &four((0.0, 0.0, 30.0, 1.2), 10.0)), 0.5, T).unwrap()
+}

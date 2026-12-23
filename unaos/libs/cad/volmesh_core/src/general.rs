@@ -698,6 +698,12 @@ fn protection(body: &Brep, s: &SurfMesh, balls: &[Ball], grid: &BallGrid, lo: Ve
             if fu == fk || adj.contains(&(fu, fk)) {
                 continue;
             }
+            // ELLIPSE-MESH (LEDGER SR1712): two triangles that share a node are not an opposite wall: two faces may meet in a vertex and
+            // no edge (where two rounds meet at a corner, each round and the wall beside the other), and there the gap is 0 at any size.
+            // The node check above still holds them.
+            if t.iter().any(|v| tu.contains(v)) {
+                continue;
+            }
             let (qa, qb, qc) = (s.pos[tu[0] as usize], s.pos[tu[1] as usize], s.pos[tu[2] as usize]);
             let Ok((q, _)) = geom_core::closest_point_triangle(b.c, qa, qb, qc, tol) else { continue };
             let gap = (q - b.c).mag();
@@ -831,7 +837,9 @@ fn one_round(
     // mesh is the one it was, bit for bit (the seat's condition); applied to every body it moves three of tests/quadric.rs's
     // eleven pinned meshes (the plate minus r 5 at 4 pieces per quarter turn 10,101 -> 9,290 tetrahedra, the plate at 8,
     // the round pocket), each by a tiling restart it no longer needs: owed VOLMESH-NEAR-TIE for the seat to rule.
-    let quadric = body.faces.iter().any(|f| matches!(f.surface, Surface::Cone { .. } | Surface::Sphere { .. } | Surface::Torus { .. }));
+    // ELLIPSE-MESH (SR1712): and to a body two of whose cylinders meet on an ellipse (`SurfMesh::ties`): a block with its top rounded r 2, 4 a
+    // quarter turn, takes 10 rounds without it and 1 with.
+    let quadric = s.ties || body.faces.iter().any(|f| matches!(f.surface, Surface::Cone { .. } | Surface::Sphere { .. } | Surface::Torus { .. }));
     let mut taken = vec![!quadric; s.tris.len()];
     let near = |a: u32, b: u32, c: u32, x: u32| {
         let bl = tri_ball(s.pos[a as usize], s.pos[b as usize], s.pos[c as usize]);

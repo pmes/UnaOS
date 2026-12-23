@@ -34,21 +34,14 @@ fn part(name: &str) -> String {
     std::fs::read_to_string(evidence().join(format!("parts/{name}.vug"))).expect("the part")
 }
 
-/// CHAIN-MITRE (SR1690): a block's top rounded all round, an L-shaped post's foot, and what a study of the block says.
+/// CHAIN-MITRE (SR1690): a block's top rounded all round, an L-shaped post's foot. (The study of the block, refused until ELLIPSE-MESH, SR1712:
+/// tests/vugmesh_solid_frames.rs.)
 #[test]
 #[ignore = "writes frames"]
 fn frames_the_rounds_that_meet() {
     for p in ["block-top", "l-post"] {
         println!("{}", shot(&open_at(&part(p), (960, 640)), p, &format!("parts/{p}.vug")));
     }
-    let study = "material m of=b lib=steel-s235\nstudy t1 of=b h=5\nsupport a study=t1 kind=fixed face=[extrude cap_start 0 0]\nload w study=t1 gravity=[0 0 -9810]\n";
-    let mut f = open_at(&(part("block-top") + study), (960, 640));
-    f.key("x");
-    f.key("r");
-    f.run_here();
-    let said = f.status().join(" ");
-    assert!(said.contains("two rounded edges meet in a corner there") && said.contains("leave that rounding out"), "{said}");
-    println!("{}", shot(&f, "block-top-not-studied", "parts/block-top.vug with a study; x, r"));
 }
 
 /// RIM-AFTER-CUT (SR1691): the ten parts' round handle, its butt rounded after the lanyard hole, seen from the butt.

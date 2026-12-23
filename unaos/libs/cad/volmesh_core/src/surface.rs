@@ -155,13 +155,13 @@ pub(crate) fn section_at(c: &Section, t: f64) -> (Vec3, Vec3, Vec3) {
     match c {
         Section::Cross(c) => c.eval(t),
         Section::Cone(c) => c.eval(t),
-        // CUT-TORUS (SR1721): refused at the body read too (owed RING-EDGE-MESH, SR1725); its second derivative by differences.
+        // CUT-TORUS (SR1721): its edge is refused at the body read (`check_body`; owed RING-EDGE-MESH, SR1725); its second derivative by differences.
         Section::Ring(c) => {
             const E: f64 = 1e-4;
             let (p, d) = c.eval(t);
             (p, d, (c.eval(t + E).1 - c.eval(t - E).1) / (2.0 * E))
         }
-        Section::Taper(c) => c.eval(t), // CONE-CYL (SR1665): its edge is refused at the body read (`check_body`)
+        Section::Taper(c) => c.eval(t),
         Section::Flat(o) => {
             let (x, y) = (o.f.x * o.a, o.f.y * o.b);
             let (cos, sin) = (libm::cos(t), libm::sin(t));
@@ -460,6 +460,11 @@ fn edge_box(c: &Curve, t0: f64, t1: f64) -> (Vec3, Vec3) {
             let dt = (t1 - t0) / n as f64;
             c.bend(t0, t1) * dt * dt / 8.0
         }
+        // CONE-CYL (SR1665; SR1712): the same bound.
+        Curve::ConeCyl(c) => {
+            let dt = (t1 - t0) / n as f64;
+            c.bend(t0, t1) * dt * dt / 8.0
+        }
         _ => 0.0,
     };
     let v = Vec3::new(pad, pad, pad);
@@ -506,7 +511,7 @@ pub(crate) fn solid_hi(b: &Brep, tol: Tol) -> Vec3 {
                 take(f.o + Vec3::new(w(f.z.x), w(f.z.y), w(f.z.z)));
             }
             // CROSS-MESH (SR1604): its sampled box, padded past every chord's sagitta.
-            Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) => take(edge_box(&e.curve, e.t0, e.t1).1),
+            Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) => take(edge_box(&e.curve, e.t0, e.t1).1),
             _ => {}
         }
     }
@@ -546,14 +551,8 @@ pub(crate) fn check_body(b: &Brep, tol: Tol) -> Result<(), Refusal> {
             (s, _) => return Err(Refusal::UnsupportedSurface { face: f.id, kind: s.kind() }),
         }
     }
-    // CHAIN-MITRE (SR1690): the ellipse where two rounds meet is refused until such a corner is known to mesh (owed SR1693).
-    for (e, u) in b.edges.iter().zip(&edge_uses(b)) {
-        if matches!(e.curve, Curve::Ellipse { .. }) && u.len() == 2 && u.iter().all(|&(f, _)| b.faces[f as usize].name.op == brep_core::OpKind::Fillet) {
-            return Err(Refusal::UnsupportedCurve { edge: e.id });
-        }
-    }
     for e in &b.edges {
-        if !matches!(e.curve, Curve::Line { .. } | Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_)) {
+        if !matches!(e.curve, Curve::Line { .. } | Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_)) {
             return Err(Refusal::UnsupportedCurve { edge: e.id });
         }
     }
@@ -1023,6 +1022,12 @@ pub(crate) fn check_corners(b: &Brep, doms: &[FaceDom]) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// ELLIPSE-MESH (LEDGER SR1712): whether two cylinders of `b` meet on an ellipse: two rounds at a corner (CHAIN-MITRE, SR1690), a mitred bend.
+fn mitred(b: &Brep) -> bool {
+    let round = |&(f, _): &(u32, bool)| matches!(b.faces[f as usize].surface, Surface::Cylinder { .. });
+    b.edges.iter().zip(&edge_uses(b)).any(|(e, u)| matches!(e.curve, Curve::Ellipse { .. }) && u.len() == 2 && u.iter().all(round))
+}
+
 /// The surface mesh: every node (brep vertices first, then chain nodes, then face-interior nodes), every face triangle,
 /// the chain segments with their curve parameters.
 pub(crate) struct SurfMesh {
@@ -1035,6 +1040,8 @@ pub(crate) struct SurfMesh {
     pub reconcile: u32,
     /// VOLMESH-LIP (SR1565): the boundary pieces a split was withheld from in the frozen pass (0: it settled).
     pub withheld: u32,
+    /// ELLIPSE-MESH (SR1712): a body whose near ties general.rs takes though it has no cone, sphere or torus.
+    pub ties: bool,
 }
 
 /// The dyadic snap of a 2D parameter cdt.rs produced by halving: its edge parameter (module doc step 4).
@@ -1177,7 +1184,7 @@ pub(crate) fn mesh_surface(b: &Brep, doms: &[FaceDom], f: &Field3, budget: u64, 
         }
         min_angle = min_angle.min(tri.min_angle_deg);
     }
-    Ok(SurfMesh { pos, tris, segs, min_angle, reconcile, withheld })
+    Ok(SurfMesh { pos, tris, segs, min_angle, reconcile, withheld, ties: mitred(b) })
 }
 
 /// MESH-QUADRIC (LEDGER SR1522): a face mesh's interior edges flipped until each triangle's equatorial ball (general.rs

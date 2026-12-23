@@ -85,6 +85,14 @@ fn a_uniform_pressure_is_the_stress_everywhere() {
     }
 }
 
+/// ELLIPSE-MESH (LEDGER SR1712): the same, where two rounds meet at a corner and where a round hole and a cone cross.
+#[test]
+fn a_uniform_pressure_where_rounds_meet() {
+    for (name, b, _) in cut::met().into_iter().chain([("a hole r 3 across a taper", cut::taper_hole(3.0), 0)]) {
+        assert!(squeezed(name, &b, 5.0, 2) < 1e-7, "{name}"); // measured: 2.9e-9 to 1.6e-8
+    }
+}
+
 /// DRILL-POINT (LEDGER SR1675): the same, on cones that come to their tip.
 #[test]
 fn a_uniform_pressure_round_a_drill_s_point() {
@@ -125,17 +133,18 @@ fn pulled(what: &str, b: &Brep, h: f64, q: u32, held: fn(Vec3) -> bool, on: fn(V
 #[test]
 #[ignore = "release: ten solves, the largest 458,000 DOF, one at a time"]
 fn one_load_each_on_two_meshes() {
-    // Measured: the energies 2.1e-4 to 8.8e-4 apart; the peaks 1.1, 0.13 and 1.3 % where the part has no sharp corner at its held end
+    // Measured: the energies 2.1e-4 to 8.8e-4 apart, the taper's 1.8e-3 (SR1712); the peaks 0.13 to 1.3 % where the part has no sharp corner at its held end
     // (the hub's is there: it grows as the mesh is refined, its patch gap 41 % says so, and it is not held).
     for (name, b, h, held, on, force) in [
         ("bolt blank pulled", body(BOLT), 3.0, (|p| p.z.abs() < 1e-9) as fn(Vec3) -> bool, (|p| (p.z - 46.4).abs() < 1e-6) as fn(Vec3) -> bool, Vec3::new(0.0, 0.0, 1000.0)),
         ("hub with its keyway pulled", cut::hub(), 3.0, |p| p.z.abs() < 1e-9, |p| (p.z - 14.0).abs() < 1e-9, Vec3::new(0.0, 0.0, 1000.0)),
         ("housing, its boss pushed sideways", body(HOUSING), 6.0, |p| p.z.abs() < 1e-9, |p| (p.z - 35.0).abs() < 1e-9, Vec3::new(1000.0, 0.0, 0.0)),
         ("block with a 118 degree drilled hole", cut::pointed().remove(0).1, 4.0, |p| (p.x + 12.0).abs() < 1e-9, |p| (p.x - 12.0).abs() < 1e-9, Vec3::new(1000.0, 0.0, 0.0)),
+        ("taper with a hole across it", cut::taper_hole(3.0), 4.0, |p| p.z.abs() < 1e-9, |p| (p.z - 30.0).abs() < 1e-9, Vec3::new(0.0, 0.0, 1000.0)),
         ("plate with a countersink over its edge", cut::sunk(120.0), 4.0, |p| p.y.abs() < 1e-9, |p| (p.y - 24.0).abs() < 1e-9, Vec3::new(0.0, 1000.0, 0.0)),
     ] {
         let [a, c] = [2, 4].map(|q| pulled(name, &b, h, q, held, on, force));
-        assert!((a.0 / c.0 - 1.0).abs() < 1e-3, "{name}");
+        assert!((a.0 / c.0 - 1.0).abs() < if name.starts_with("taper") { 2e-3 } else { 1e-3 }, "{name}");
         assert!(name.starts_with("hub") || (a.1 / c.1 - 1.0).abs() < a.2.max(c.2), "{name}: past the meshes' own patch gaps");
         println!("  {name}: the energy {:.2e} apart, the peak {:.2} %", (a.0 / c.0 - 1.0).abs(), 100.0 * (a.1 / c.1 - 1.0).abs());
     }
@@ -164,13 +173,48 @@ fn what_stays_refused_is_said() {
     assert!(refused(COVER, "cov", 4.0).contains("a 19.80 degree corner"));
 }
 
-/// The mitred elbow: its mitres mesh (the bare pipe in 7 rounds, sr1673.md); what settles slowly is a flange drilled with four holes 4.2 mm from
-/// the pipe and from the rim, the same with no pipe at all (up to 21 rounds). At h 4 it does not in 32, at h 3 it does.
+/// ELLIPSE-MESH (LEDGER SR1712): the stress ON the ellipse two rounds meet in, on two meshes: a block with its top rounded r 3, held at its foot
+/// and pressed by 100 MPa on the four rounds, read at the middle of each of the four corners' ellipses, between the two nodes beside it.
 #[test]
-#[ignore = "release: 32 rounds, then 22, about three minutes"]
-fn the_mitred_elbow_settles_by_its_size() {
-    let said = refused(ELBOW, "pipe", 4.0);
-    assert!(said.contains("NotConforming: the mesh did not conform to the body within 32 rounds"), "{said}");
-    let g = meshed("mitred elbow", &body(ELBOW), 3.0, 2);
-    assert!(g.stats.rounds <= 32 && g.mesh.folded().is_none());
+#[ignore = "release: two solves, about 160,000 DOF the larger"]
+fn the_stress_where_two_rounds_meet_agrees_on_two_meshes() {
+    let b = cut::round_top(3.0);
+    let on: Vec<_> = b.edges.iter().filter(|e| matches!(e.curve, Curve::Ellipse { .. })).collect();
+    assert_eq!(on.len(), 4);
+    let read = [4, 6].map(|q| {
+        let g = meshed("block with its top rounded", &b, 5.0, q);
+        let foot = b.faces.iter().position(|f| matches!(f.surface, brep_core::Surface::Plane { f } if f.z.z.abs() > 0.5 && f.o.z.abs() < 1e-9)).unwrap();
+        let lib = material_core::Library::builtin();
+        let mut s = Study::new(&g.mesh, lib.get("steel-s235").unwrap(), T);
+        s.supports = vec![Support::Fixed { face: word(&b, foot) }];
+        let rounds = (0..b.faces.len()).filter(|&i| matches!(b.faces[i].surface, brep_core::Surface::Cylinder { .. }));
+        s.loads = rounds.map(|i| Load::Pressure { face: word(&b, i), p: 100.0 }).collect();
+        let r = fea_core::run(&s).unwrap();
+        let at = |e: &&brep_core::Edge| {
+            let c = brep_core::section::Section::of(&e.curve).unwrap();
+            let mut l: Vec<(f64, f64)> = (0..g.mesh.nodes.len()).filter(|&i| c.arc_dist(e.t0, e.t1, g.mesh.nodes[i]) < 1e-9).map(|i| (e.t0 - 1e-6 + (c.param(g.mesh.nodes[i]) - e.t0 + 1e-6).rem_euclid(std::f64::consts::TAU), r.nodal_von_mises[i])).collect();
+            l.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let m = 0.5 * (e.t0 + e.t1);
+            let k = l.partition_point(|x| x.0 < m).max(1);
+            let ((ta, a), (tb, b)) = (l[k - 1], l[k]);
+            a + (b - a) * (m - ta) / (tb - ta)
+        };
+        on.iter().map(at).collect::<Vec<f64>>()
+    });
+    println!("  on the ellipses: {:.4?} and {:.4?} MPa", read[0], read[1]);
+    for (a, c) in read[0].iter().zip(&read[1]) {
+        // Measured: 13.8 to 14.7 MPa, at most 0.78 apart: under 1 % of the pressure.
+        assert!((a - c).abs() < 1.0, "{read:?}");
+    }
+}
+
+/// The mitred elbow: a flange drilled with four holes 4.2 mm from the pipe and from the rim settles slowly by itself (sr1673.md: up to 21
+/// rounds). ELLIPSE-MESH (SR1712), old -> new: at h 4 refused after 32 rounds -> meshed; h 3, 22 rounds and 56,032 T10 -> the figures held here.
+#[test]
+#[ignore = "release: two meshes"]
+fn the_mitred_elbow_meshes_at_both_sizes() {
+    for h in [4.0, 3.0] {
+        let g = meshed("mitred elbow", &body(ELBOW), h, 2);
+        assert!(g.stats.rounds <= 20 && g.mesh.folded().is_none(), "{}", g.stats);
+    }
 }
