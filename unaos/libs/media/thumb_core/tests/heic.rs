@@ -434,3 +434,77 @@ fn thumbglance_a_photos_boxes_say_its_size() {
         assert_eq!(scale::fitted(w, h, 40, 40), (pic.w, pic.h));
     }
 }
+
+/// HEIF-STREAM-COLOUR (LEDGER SR1834): a photo with no `colr` whose coded picture states wide or HDR colours is the picture it is
+/// with a `colr` that says the same (Chromium's, measured: stream-colour.txt); any `colr`, even one that says "not said",
+/// comes before it. By every road, and Facet's whole decode the same.
+#[test]
+fn heifstream_the_coded_pictures_own_colours() {
+    let file = |n: &str| std::fs::read(format!("{}/tests/data/{n}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let small_of = |b: &[u8]| match shown(b, &Caps::HOST).0 {
+        Thumb::Still { pic, .. } | Thumb::Stored { pic, .. } => pic,
+        o => panic!("{o:?}"),
+    };
+    let both = |b: &[u8]| {
+        let (t, f) = (small_of(b), decode_heif(b).unwrap());
+        assert_eq!((t.w, t.h), (f.width, f.height), "smaller than the box");
+        assert!(t.rgba == f.rgba, "the thumbnail's road and Facet's");
+        f.rgba
+    };
+    // AV1, its sequence header.
+    for n in ["stream-9-16.avif", "stream-12-13.avif"] {
+        let said = file(n);
+        let i = said.windows(8).position(|w| w == b"colrnclx").unwrap();
+        let with = |f: &dyn Fn(&mut [u8])| { let mut b = said.clone(); f(&mut b[i..]); b };
+        let (alone, unsaid) = (with(&|b| b[..4].copy_from_slice(b"free")), with(&|b| b[8..12].copy_from_slice(&[0, 2, 0, 2])));
+        let srgb = with(&|b| b[8..12].copy_from_slice(&[0, 1, 0, 13]));
+        assert!(both(&alone) == both(&said) && both(&said) != both(&srgb), "{n}");
+        assert!(both(&unsaid) == both(&srgb), "{n}: a box that says nothing is still what counts");
+    }
+    // HEVC, its VUI: the same pictures' bytes, one picture and a grid of them, and a stored small one.
+    let tile = |n: &str, more: Vec<Vec<u8>>| {
+        let b = file(n);
+        let mut at: Vec<usize> = b.windows(3).enumerate().filter(|(_, w)| *w == [0, 0, 1]).map(|(i, _)| i).collect();
+        at.push(b.len());
+        let nals: Vec<&[u8]> = at.windows(2).map(|w| { let n = &b[w[0] + 3..w[1]]; &n[..n.len() - n.iter().rev().take_while(|&&x| x == 0).count()] }).collect();
+        let kind = |n: &[u8]| n[0] >> 1 & 63;
+        let sets: Vec<&[u8]> = nals.iter().copied().filter(|n| (32..=34).contains(&kind(n))).collect();
+        let data = nals.iter().filter(|n| kind(n) < 32).flat_map(|n| [&(n.len() as u32).to_be_bytes()[..], *n].concat()).collect();
+        ItemSpec { kind: *b"hvc1", data, props: [vec![build::hvcc(&build::hvcc_record(&sets)), build::ispe(64, 64)], more].concat(), ..Default::default() }
+    };
+    let one = |n: &str, more| build::still(1, &[tile(n, more)]);
+    let grid = |n: &str, more: Vec<Vec<u8>>| {
+        let g = ItemSpec { kind: *b"grid", data: build::grid_data(1, 2, 120, 64), props: [vec![build::ispe(120, 64)], more].concat(), dimg: vec![2, 3], construction: 1 };
+        build::still(1, &[g, tile(n, vec![]), tile(n, vec![])])
+    };
+    for (n, p, t, m) in [("vui-12-13-6.hevc", 12, 13, 6), ("vui-12-13-1.hevc", 12, 13, 1), ("vui-9-16-9.hevc", 9, 16, 9)] {
+        let nclx = || vec![build::nclx(p, t, m, false)];
+        assert!(both(&one(n, vec![])) == both(&one(n, nclx())), "{n}");
+        assert!(both(&grid(n, vec![])) == both(&grid(n, nclx())), "{n}: a grid");
+        assert!(both(&one(n, vec![])) != both(&one(n, vec![build::nclx(1, 13, m, false)])), "{n}: and it is another picture");
+        assert!(both(&one(n, vec![build::nclx(2, 2, m, false)])) == both(&one(n, vec![build::nclx(1, 13, m, false)])), "{n}: the box comes first");
+        // A profile comes before both.
+        let tagged = one(n, vec![build::prof(&p3())]);
+        let mut want = decode_heif(&one(n, vec![build::nclx(1, 13, m, false)])).unwrap().rgba;
+        assert!(decode_heif(&tagged).unwrap().rgba == want, "{n}: Facet's caller runs the profile");
+        icc_core::apply_icc_to_srgb(&p3(), &mut want).unwrap();
+        assert!(small_of(&tagged).rgba == want, "{n}");
+    }
+    // HEVC's half is by likeness (Chromium shows no HEIC). Before SR1834 a photo with no `colr` had BT.601's matrix whatever its
+    // VUI said, and sRGB's colours; one whose VUI says nothing still has.
+    let silent = both(&one("vui-silent.hevc", vec![]));
+    assert!(silent == both(&one("vui-silent.hevc", vec![build::nclx(2, 2, 2, false)])) && silent == both(&one("vui-silent.hevc", vec![build::nclx(1, 13, 6, false)])));
+    assert!(both(&one("vui-12-13-1.hevc", vec![build::nclx(2, 2, 2, false)])) == silent, "the same samples: what this one was before");
+    assert!(both(&one("vui-12-13-1.hevc", vec![])) != silent, "and is not now");
+    // One that states sRGB, and the stored small picture of a photo that says nothing.
+    assert!(both(&one("vui-1-13-6.hevc", vec![])) == both(&one("vui-1-13-6.hevc", vec![build::nclx(1, 13, 6, false)])));
+    let kept = |n: &str| {
+        let g = ItemSpec { kind: *b"grid", data: build::grid_data(1, 2, 128, 128), props: vec![build::ispe(128, 128)], dimg: vec![2, 3], construction: 1 };
+        build::still_with_small(1, &[g, tile(n, vec![]), tile(n, vec![]), tile(n, vec![])], &[(4, 1)])
+    };
+    let stored = |n: &str| match shown(&kept(n), &SMALL_BOX).0 { Thumb::Stored { pic, .. } => pic.rgba, o => panic!("{o:?}") };
+    let mut want = stored("vui-1-13-6.hevc");
+    let plain = want.clone();
+    icc_core::code_points_to_srgb(12, 13).unwrap().apply_rgba(&mut want);
+    assert!(stored("vui-12-13-6.hevc") == want && want != plain, "the stored small picture");
+}

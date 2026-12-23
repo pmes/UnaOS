@@ -240,6 +240,11 @@ pub trait Host {
     fn still(&mut self, _item: &HeifItem, _colour: Option<Nclx>, _data: &[u8]) -> Option<Rgba> {
         None
     }
+    /// HEIF-STREAM-COLOUR (LEDGER SR1834): the primaries and the transfer (H.273) the coded picture `data` of `item` states in its
+    /// own headers; None: none, or no reader.
+    fn colours(&mut self, _item: &HeifItem, _data: &[u8]) -> Option<(u16, u16)> {
+        None
+    }
     /// THUMB-FIRST-SCREEN (SR1608): what is being made will hold at most `bytes` at once, said before they are taken
     /// (until then it holds its head, [`Caps::head`]). Said again when that changes: the new figure replaces the last,
     /// whose bytes are gone by then. A face that makes several at a time waits here until its one budget has room; a

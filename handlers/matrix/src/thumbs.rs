@@ -278,6 +278,9 @@ impl Host for HostDecoders {
     fn still(&mut self, item: &HeifItem, colour: Option<Nclx>, data: &[u8]) -> Option<Rgba> {
         gneiss_pal::dsp::image::decode_heif_item(item, data, colour).ok().map(|(w, h, rgba)| Rgba { w, h, rgba })
     }
+    fn colours(&mut self, item: &HeifItem, data: &[u8]) -> Option<(u16, u16)> {
+        gneiss_pal::dsp::image::coded_colours(item, data).map(|c| (c.0, c.1))
+    }
     fn bare_audio(&mut self, src: Arc<dyn ReadAt>) -> Box<dyn thumb_core::AudioRead> {
         Box::new(file_at::Reader::new(src, Default::default()))
     }
@@ -301,6 +304,9 @@ impl Host for Maker<'_> {
     }
     fn still(&mut self, item: &HeifItem, colour: Option<Nclx>, data: &[u8]) -> Option<Rgba> {
         self.dec.still(item, colour, data)
+    }
+    fn colours(&mut self, item: &HeifItem, data: &[u8]) -> Option<(u16, u16)> {
+        self.dec.colours(item, data)
     }
     fn hold(&mut self, bytes: u64) {
         self.gate.take(&mut self.held, bytes, &self.flag);

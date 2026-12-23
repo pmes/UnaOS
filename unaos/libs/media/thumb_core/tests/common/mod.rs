@@ -75,6 +75,9 @@ impl Host for TestHost {
         self.decodes.fetch_add(1, Relaxed);
         gneiss_pal::dsp::image::decode_heif_item(item, data, colour).ok().map(|(w, h, rgba)| Rgba { w, h, rgba })
     }
+    fn colours(&mut self, item: &thumb_core::HeifItem, data: &[u8]) -> Option<(u16, u16)> {
+        gneiss_pal::dsp::image::coded_colours(item, data).map(|c| (c.0, c.1))
+    }
     fn hold(&mut self, bytes: u64) {
         self.held = self.held.max(bytes);
     }

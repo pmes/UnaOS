@@ -48,21 +48,21 @@ fn fit(v: &View, caps: &Caps) -> (u32, u32) {
     v.turned(scale::fitted(w, h, caps.box_w, caps.box_h))
 }
 
-/// What a picture says of its colours beside a profile: its code points, and its brightest light in nits.
+/// What a picture says of its colours beside a profile: its code points (primaries, transfer), and its brightest light in nits.
 #[derive(Clone, Copy, Default)]
 struct Says {
-    nclx: Option<Nclx>,
+    codes: Option<(u16, u16)>,
     max_cll: Option<u16>,
 }
 
 fn says(i: &Item) -> Says {
-    Says { nclx: i.nclx, max_cll: i.max_cll }
+    Says { codes: i.nclx.map(|n| (n.colour_primaries, n.transfer_characteristics)), max_cll: i.max_cll }
 }
 
 impl Says {
     /// Its own, and what it leaves out as `of` says it.
     fn or(self, of: Says) -> Says {
-        Says { nclx: self.nclx.or(of.nclx), max_cll: self.max_cll.or(of.max_cll) }
+        Says { codes: self.codes.or(of.codes), max_cll: self.max_cll.or(of.max_cll) }
     }
 }
 
@@ -87,8 +87,7 @@ fn upright(v: &View, p: Rgba, h: &Heif, says: Says, caps: &Caps) -> Result<Rgba,
     };
     match boxed(&img, (v.w, v.h), caps)? {
         Thumb::Still { mut pic, .. } => {
-            if let Some(n) = says.nclx.filter(|_| h.icc.is_none()) {
-                let (primaries, transfer) = (n.colour_primaries, n.transfer_characteristics);
+            if let Some((primaries, transfer)) = says.codes.filter(|_| h.icc.is_none()) {
                 if !icc_core::hdr_to_srgb(primaries, transfer, says.max_cll, &mut pic.rgba) {
                     if let Some(t) = icc_core::code_points_to_srgb(primaries, transfer) {
                         t.apply_rgba(&mut pic.rgba);
@@ -229,11 +228,12 @@ pub(crate) fn make(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Resu
         None => {
             let (w, ht) = of.ispe.ok_or(Why::Unreadable)?;
             room(caps, 0, w, ht, bytes_of(of), host)?;
-            let p = decode(src, &h, of, None, caps, host)?;
+            let mut says = says(of);
+            let p = decode(src, &h, of, None, &mut says, caps, host)?;
             let v = view(p.w, p.h, &of.transforms)?;
             let mut c = Canvas::new(v, caps)?;
             c.add(&p, 0, 0);
-            (upright(&v, c.done(), &h, says(of), caps)?, v.shown())
+            (upright(&v, c.done(), &h, says, caps)?, v.shown())
         }
     };
     Ok(Thumb::Still { pic, length_ns: None, of: Some(shown) })
@@ -248,8 +248,9 @@ fn stored(src: &Arc<Counted>, h: &Heif, v: View, caps: &Caps, host: &mut dyn Hos
     let small = small.min_by_key(|i| i.ispe.map(|s| s.0 as u64 * s.1 as u64))?;
     let (w, ht) = small.ispe?;
     room(caps, 0, w, ht, bytes_of(small), host).ok()?;
-    let p = decode(src, h, small, None, caps, host).ok()?;
-    if does((p.w, p.h)) { upright(&v, p, h, says(small).or(h.item(h.primary).map(|of| stated(h, of)).unwrap_or_default()), caps).ok() } else { None }
+    let mut says = says(small).or(h.item(h.primary).map(|of| stated(h, of)).unwrap_or_default());
+    let p = decode(src, h, small, None, &mut says, caps, host).ok()?;
+    if does((p.w, p.h)) { upright(&v, p, h, says, caps).ok() } else { None }
 }
 
 /// The grid `g` of `of`, tile by tile.
@@ -266,18 +267,19 @@ fn tiles(src: &Arc<Counted>, h: &Heif, of: &Item, g: heif::Grid, caps: &Caps, ho
     }
     let mut c = Canvas::new(v, caps)?;
     room(caps, c.sum.len() as u64 * 32, w, ht, all.iter().map(|i| bytes_of(i)).max().unwrap_or(0), host)?;
+    let mut says = stated(h, of);
     for (i, tile) in all.into_iter().enumerate() {
         let (x, y) = ((i as u64 % g.columns as u64) * w as u64, (i as u64 / g.columns as u64) * ht as u64);
         if c.part(x, y, w, ht).is_none() {
             continue;
         }
-        let p = decode(src, h, tile, of.nclx, caps, host)?;
+        let p = decode(src, h, tile, of.nclx, &mut says, caps, host)?;
         if (p.w, p.h) != (w, ht) {
             return Err(Why::Unreadable);
         }
         c.add(&p, x, y);
     }
-    Ok((upright(&v, c.done(), h, stated(h, of), caps)?, v.shown()))
+    Ok((upright(&v, c.done(), h, says, caps)?, v.shown()))
 }
 
 fn bytes_of(i: &Item) -> u64 {
@@ -294,13 +296,17 @@ fn room(caps: &Caps, more: u64, w: u32, h: u32, len: u64, host: &mut dyn Host) -
     Ok(())
 }
 
-/// One coded picture: its bytes read (stopping if the face said so), then the face's decoder.
-fn decode(src: &Arc<Counted>, h: &Heif, item: &Item, colour: Option<Nclx>, caps: &Caps, host: &mut dyn Host) -> Result<Rgba, Why> {
+/// One coded picture: its bytes read (stopping if the face said so), then the face's decoder. HEIF-STREAM-COLOUR (LEDGER
+/// SR1834): where neither a profile nor a `colr` says the photo's colours, what the coded picture itself states is `says`.
+fn decode(src: &Arc<Counted>, h: &Heif, item: &Item, colour: Option<Nclx>, says: &mut Says, caps: &Caps, host: &mut dyn Host) -> Result<Rgba, Why> {
     if src.cancelled() {
         return Err(Why::Cancelled);
     }
     let data = h.data_at(&**src, item, caps.max_file).map_err(why)?;
     let p = host.still(item, colour, &data).ok_or(Why::NoPicture)?;
+    if says.codes.is_none() && h.icc.is_none() {
+        says.codes = host.colours(item, &data);
+    }
     if src.cancelled() {
         return Err(Why::Cancelled);
     }

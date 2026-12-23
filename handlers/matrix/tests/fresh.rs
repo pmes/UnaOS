@@ -272,6 +272,34 @@ fn freshgrid_the_older_of_two_pictures_of_one_file_is_found() {
     assert_eq!((get(&cell).0, get(&card).0, w.overtaken(&now).len()), (90, 90, 0));
 }
 
+/// A picture kept by the rule before this one is made again; one kept by this one is not (HEIF-STREAM-COLOUR, LEDGER SR1834).
+#[test]
+fn freshgrid_a_picture_made_by_an_older_rule_is_made_again() {
+    let _alone = alone();
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path().join("p.png");
+    std::fs::write(&p, png(64, 48, 40)).unwrap();
+    let now = Config::default().caps.class();
+    for (rule, runs, shows) in [(now.rule - 1, 1, 40), (now.rule, 0, 200)] {
+        let mut kept = Cache::new(1 << 20);
+        let pic = thumb_core::Rgba { w: 64, h: 48, rgba: [200, 200, 200, 255].repeat(64 * 48) };
+        kept.put(&identity(&p), Class { rule, ..now }, Thumb::Still { pic, length_ns: None, of: None });
+        let svc = ThumbService::over(Config { deadline: LONG, ..Config::default() }, Box::new(kept));
+        let mut c = svc.client(t.path().to_path_buf());
+        let ask = Ask { path: "p.png".into(), kind: PreviewKind::Picture, max_w: 96, max_h: 72, max_bytes: 2048, max_lines: 6 };
+        let t0 = Instant::now();
+        let v = loop {
+            c.pass();
+            if let Preview::Still { still, .. } = c.preview(&ask) {
+                break still.rgba[0];
+            }
+            assert!(t0.elapsed() < LONG);
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!((svc.stats().runs, v), (runs, shows), "rule {rule}");
+    }
+}
+
 /// What looking costs a window left alone: the process's processor time over `FRESH_SECS` with 48 pictures on the screen.
 #[test]
 #[ignore = "a measurement: a window left alone"]

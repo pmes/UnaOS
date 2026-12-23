@@ -59,6 +59,9 @@ The window is a real one on a screen that exists only inside this machine. The p
 
 ## Put right on the way
 
+- **Some photos in strong colours or HDR were still shown dull.** A few programs write the colours only inside the picture itself, where we did
+  not look. Now these AVIF photos follow the rule we measured in Chromium. For the iPhone kind (HEIC) we do the same, though Chromium
+  cannot show those, so nothing could be compared.
 - **The window could stay white until you moved the mouse.** Its first picture was sometimes sent before the window was ready for it.
 
 ## Not done
