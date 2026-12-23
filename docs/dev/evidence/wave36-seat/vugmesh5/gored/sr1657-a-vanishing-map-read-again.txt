@@ -1,0 +1,25 @@
+go-red sr1657-a-vanishing-map-read-again: fea_core/src/result.rs
+- pub(crate) const FOLDED: f64 = 0.05;
++ pub(crate) const FOLDED: f64 = -1.0;
+tests: -p fea_core --test lifted -- --include-ignored a_mended_mesh
+rc=101
+test a_mended_mesh_gives_the_answer_it_gave ... FAILED
+thread 'a_mended_mesh_gives_the_answer_it_gave' (28013) panicked at unaos/libs/cad/fea_core/tests/lifted.rs:147:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 37.19s
+error: test failed, to rerun pass `-p fea_core --test lifted`
+error: 1 target failed:
+panicked at unaos/libs/cad/fea_core/tests/lifted.rs:147:5:
+assertion failed: (unmended - neck).abs() < 0.5 && (neck - finer).abs() < 0.5
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_mended_mesh_gives_the_answer_it_gave
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 37.19s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED:
+restored byte for byte by sha256: True

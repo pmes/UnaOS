@@ -136,14 +136,15 @@ fn a_mended_mesh_gives_the_answer_it_gave() {
         );
         assert!((new.2 / old.2 - 1.0).abs() < old.3 && (new.1 / old.1 - 1.0).abs() < 1e-3 && new.3 <= old.3 * 1.01, "{}", c.0);
     }
-    // The thin rod's folded flaps held a false peak: 59.8 MPa halfway down the rod, its own patch gap 50 %. Mended the peak is
-    // at the neck, a sharp inside corner, where the mesh at 4 a quarter turn, which has no folded element, puts it too.
+    // The thin rod's folded flaps held a false peak: 59.8 MPa halfway down the rod (z under -20), its own patch gap 50 %. Two cures, each
+    // enough alone: mending, and FEA-ROUND-FACE-STRESS (SR1657), which reads no stress where an element's map vanishes. Without mending the peak
+    // is 41.873 MPa at the neck too now, a sharp inside corner, where the mesh at 4 a quarter turn puts it.
     let mut fine = cases.into_iter().last().unwrap();
-    let (false_peak, neck) = (solved(&fine, false).6.z, solved(&fine, true).6.z);
+    let (unmended, neck) = (solved(&fine, false).6.z, solved(&fine, true).6.z);
     fine.3 = 4;
     let finer = solved(&fine, true).6.z;
-    println!("ball on a rod r 1: the peak at z {false_peak:.3}, mended {neck:.3}, at 4 a quarter turn {finer:.3}");
-    assert!(false_peak < -20.0 && (neck - finer).abs() < 0.5);
+    println!("ball on a rod r 1: the peak at z {unmended:.3}, mended {neck:.3}, at 4 a quarter turn {finer:.3}");
+    assert!((unmended - neck).abs() < 0.5 && (neck - finer).abs() < 0.5);
 }
 
 /// SEAM-FLAP (LEDGER SR1672): the r 5 boss, 10 long on its plate, at 2 a quarter turn, pushed sideways with 500 N at its top.

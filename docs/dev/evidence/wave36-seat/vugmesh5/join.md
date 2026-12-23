@@ -57,3 +57,16 @@ tessellation; volmesh_core meshes faces by itself.
 Pin old -> new, where SR1659 (every help row whole) and SR1754 (two longer rows) met: vessels/vug-view tests/view.rs, the key table on one page at
 1280x800 -> two there, one from 1280x860. I turned it without asking the seat, which was wrong: a help that no longer fits the window is a
 fault on the screen. It is owed as SR1719, with the pin to go back to 1280x800. Frames: feabond 03 to 05, the key help, more rows in them; every other the same but for seconds.
+
+## A release-only pin that stood red from the trunk join (39f9668ba), passed by the seat
+
+fea_core tests/lifted.rs `a_mended_mesh_gives_the_answer_it_gave`, marked `#[ignore]` for release, so no dev suite showed it. The thin ball-ended rod
+(r 1, 100 N) meshed without mending:
+
+| | old | new |
+|---|---|---|
+| the line | `false_peak < -20.0 && (neck - finer).abs() < 0.5` | `(unmended - neck).abs() < 0.5 && (neck - finer).abs() < 0.5` |
+| the peak without mending | 59.8 MPa halfway down the rod, z < -20 | 41.873 MPa at the neck, z -10.177 |
+
+The false peak was SR1657's to cure and it did. Mended: 41.873 MPa at the same place; at 4 a quarter turn at z -10.046. Go-red: the stress read
+again where the map vanishes, gored/sr1657-a-vanishing-map-read-again.txt. From here on the release-only tests are part of the suites at each join.
