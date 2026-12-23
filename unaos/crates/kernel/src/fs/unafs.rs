@@ -8444,7 +8444,7 @@ pub fn read_beside(handle: block::BlockHandle, path: &str, max: usize) -> Result
     let span = locate_on(handle).map_err(|e| answer_of(&e))?;
     let mut dev = SdSectorDevice::open_on(handle).map_err(|e| answer_of(&e))?;
     dev.ro = true;
-    let mut fs = UnaFS::mount(BlockAdapter::for_partition(dev, &span)).map_err(|e| answer_of(&MountError::Fs(e)))?;
+    let mut fs = UnaFS::mount_view(BlockAdapter::for_partition(dev, &span)).map_err(|e| answer_of(&MountError::Fs(e)))?; // ROVIEW (SR10472)
     let id = match fs.resolve_path(path) {
         Ok(id) => id,
         Err(FileSystemError::NotFound | FileSystemError::RootMissing | FileSystemError::NotADirectory) => return Ok(None),

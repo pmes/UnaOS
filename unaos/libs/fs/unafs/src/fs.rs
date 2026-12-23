@@ -1537,7 +1537,33 @@ impl<D: BlockDevice> UnaFS<D> {
         Ok((Superblock::from_bytes(&sb_block)?, key_slot, ciphered, b0_raw))
     }
 
-    fn mount_keyed(mut device: D, unlock: Option<&crate::keyslot::Unlock<'_>>, key: Option<&crate::keyslot::VolumeKey>) -> Result<Self, FileSystemError> {
+    fn mount_keyed(device: D, unlock: Option<&crate::keyslot::Unlock<'_>>, key: Option<&crate::keyslot::VolumeKey>) -> Result<Self, FileSystemError> {
+        let mut fs = Self::open_committed(device, unlock, key)?;
+
+        // Persistent reclaim queue: v1 drains eagerly on mount (crash-safe —
+        // the drain is one commit; a power cut mid-drain resumes here).
+        // VERSIONSCOMPAT (SR154): a root with ROCOMPAT bits this build does not know mounts READ-ONLY —
+        // nothing is drained (the drain is a commit); the queue waits for a reader that knows them.
+        if fs.standing_gate().is_ok() {
+            fs.reclaim_drain()?;
+        }
+
+        Ok(fs)
+    }
+
+    /// ROVIEW (SR10472): a mount that writes nothing, ever, for a volume somebody else owns (another disk's accounts). A
+    /// reclaim queue a power cut left is read around: its blocks stay counted as used, and the tree is whole without the
+    /// drain. The instance is never Settled, so every change answers `MustRemount`; its read view is the committed root just
+    /// loaded. A keyed volume is refused, as by [`mount`](Self::mount).
+    pub fn mount_view(device: D) -> Result<Self, FileSystemError> {
+        let mut fs = Self::open_committed(device, None, None)?;
+        fs.standing = Standing::Poisoned;
+        fs.read_view = true;
+        Ok(fs)
+    }
+
+    /// The mount without the drain: reads only.
+    fn open_committed(mut device: D, unlock: Option<&crate::keyslot::Unlock<'_>>, key: Option<&crate::keyslot::VolumeKey>) -> Result<Self, FileSystemError> {
         let (superblock, key_slot, ciphered, b0_raw) = Self::read_block0(&mut device)?;
         if let (Some(slot), None) = (&key_slot, key) {
             let Some(u) = unlock else {
@@ -1558,7 +1584,7 @@ impl<D: BlockDevice> UnaFS<D> {
 
         let loaded = Self::load_committed(&mut device, &superblock)?;
 
-        let mut fs = Self {
+        Ok(Self {
             device,
             superblock,
             refmap: loaded.refmap,
@@ -1607,17 +1633,7 @@ impl<D: BlockDevice> UnaFS<D> {
             read_view: false,
             b0: b0_raw, // UNAFSCONTRACT4 (SR10258): block 0 as read, before the v8 stamp is rewritten in RAM
             landed_written: Written::new(),
-        };
-
-        // Persistent reclaim queue: v1 drains eagerly on mount (crash-safe —
-        // the drain is one commit; a power cut mid-drain resumes here).
-        // VERSIONSCOMPAT (SR154): a root with ROCOMPAT bits this build does not know mounts READ-ONLY —
-        // nothing is drained (the drain is a commit); the queue waits for a reader that knows them.
-        if fs.standing_gate().is_ok() {
-            fs.reclaim_drain()?;
-        }
-
-        Ok(fs)
+        })
     }
 
     /// Load the COMMITTED in-RAM state (root record + inode map + refcount

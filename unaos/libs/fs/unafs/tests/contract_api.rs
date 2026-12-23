@@ -63,6 +63,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("mount", Lifecycle),
     ("mount_with_key", Lifecycle),
     ("mount_with", Lifecycle),
+    ("mount_view", Lifecycle), // ROVIEW (SR10472)
     ("set_autocommit", Config),
     ("set_map_cache_budget", Config),
     ("hold_fresh", Config),
@@ -187,7 +188,7 @@ const CLASSES: &[(&str, Class)] = &[
 
 /// Pinned counts per class: a change here is a deliberate classification, never an accident.
 const PINNED: &[(Class, usize)] =
-    &[(Mutate, 42), (Read, 29), (Accessor, 28), (Config, 8), (Lifecycle, 13), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
+    &[(Mutate, 42), (Read, 29), (Accessor, 28), (Config, 8), (Lifecycle, 14), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
 
 /// UNAFSCONTRACT3 (SR10250): names that must not exist on the type — an instance-level doubt or resolve could hand a
 /// caller another commit's fate as its own (D1); `last_commit` was SR10246's.

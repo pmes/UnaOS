@@ -216,6 +216,87 @@ fn reclaim_queue_enqueue_is_durable_and_mount_drains_it() {
     assert!(fs3.fsck(false).unwrap().is_clean());
 }
 
+/// ROVIEW (SR10472): a disk that refuses every write and flush.
+struct Refuses(MemDevice);
+impl BlockDevice for Refuses {
+    fn read_block(&mut self, block: u64, buf: &mut [u8]) -> Result<(), unafs::storage::Error> {
+        self.0.read_block(block, buf)
+    }
+    fn write_block(&mut self, _: u64, _: &[u8]) -> Result<(), unafs::storage::Error> {
+        Err(unafs::storage::Error::Io("read-only".into()))
+    }
+    fn block_count(&self) -> u64 {
+        self.0.block_count()
+    }
+    fn flush(&mut self) -> Result<(), unafs::storage::Error> {
+        Err(unafs::storage::Error::Io("read-only".into()))
+    }
+}
+
+#[test]
+fn a_view_reads_around_a_pending_reclaim_queue_and_writes_nothing() {
+    let mut fs = fresh_fs(5000);
+    let root = fs.superblock().root_inode;
+    let keep = fs.create_file(root, "keep.txt".into()).unwrap();
+    fs.write_data(keep, 0, b"accounts").unwrap();
+    let gone = fs.create_file(root, "gone.bin".into()).unwrap();
+    fs.write_data(gone, 0, &vec![0x5A; 2 * BLOCK_SIZE as usize]).unwrap();
+    let blocks: Vec<u64> = fs.read_inode(gone).unwrap().chunks.iter().flat_map(|e| (0..e.length.div_ceil(BLOCK_SIZE)).map(move |i| e.physical_block + i)).collect();
+    fs.unlink(root, "gone.bin").unwrap();
+    let generation = fs.root_generation();
+    fs.reclaim_enqueue(ReclaimEntry { generation, blocks }).unwrap();
+    let device = fs.test_device_mut().clone();
+    drop(fs);
+
+    assert!(UnaFS::mount(Refuses(device.clone())).is_err(), "an ordinary mount drains, and this disk refuses it");
+    let mut view = UnaFS::mount_view(Refuses(device.clone())).expect("a view needs no write");
+    let id = view.resolve_path("/keep.txt").unwrap();
+    assert_eq!(view.read_data(id, 0, 8).unwrap(), b"accounts");
+    assert_eq!(view.reclaim_queue().unwrap().len(), 1, "the queue is left for its owner");
+    drop(view);
+
+    // on a disk that would take a write: every change is refused and no byte moves
+    let mut view = UnaFS::mount_view(device.clone()).unwrap();
+    let id = view.resolve_path("/keep.txt").unwrap();
+    assert!(view.write_data(id, 0, b"changed!").is_err());
+    assert!(view.create_file(root, "new.txt".into()).is_err());
+    assert!(view.reclaim_drain().is_err() && view.commit().is_err());
+    let after = view.test_device_mut().clone();
+    let (mut a, mut b) = (device, after);
+    assert_eq!(a.block_count(), b.block_count());
+    let (mut x, mut y) = (vec![0u8; BLOCK_SIZE as usize], vec![0u8; BLOCK_SIZE as usize]);
+    for i in 0..a.block_count() {
+        a.read_block(i, &mut x).unwrap();
+        b.read_block(i, &mut y).unwrap();
+        assert_eq!(x, y, "block {i}");
+    }
+}
+
+/// The volume of the ROVIEW boot leg (LEDGER SR10472): the kernel's `/system/USERS.DAT` with the bytes of `$VIEW_USERS`, and a
+/// pending reclaim queue, written raw to `$VIEW_OUT`.
+#[test]
+#[ignore]
+fn make_the_view_volume() {
+    let users = std::fs::read(std::env::var("VIEW_USERS").unwrap()).unwrap();
+    let mut fs = fresh_fs(16384);
+    let root = fs.superblock().root_inode;
+    let sys = fs.mkdir(root, "system".into()).unwrap();
+    let f = fs.create_file(sys, "USERS.DAT".into()).unwrap();
+    fs.write_data(f, 0, &users).unwrap();
+    fs.set_attribute(f, "owner".into(), unafs::AttributeValue::String("kernel".into())).unwrap();
+    let generation = fs.root_generation();
+    let b = fs.read_inode(f).unwrap().chunks[0].physical_block;
+    fs.reclaim_enqueue(ReclaimEntry { generation, blocks: vec![b + 4000] }).unwrap();
+    assert_eq!(fs.reclaim_queue().unwrap().len(), 1);
+    let mut d = fs.test_device_mut().clone();
+    let (mut out, mut buf) = (Vec::new(), vec![0u8; BLOCK_SIZE as usize]);
+    for i in 0..d.block_count() {
+        d.read_block(i, &mut buf).unwrap();
+        out.extend_from_slice(&buf);
+    }
+    std::fs::write(std::env::var("VIEW_OUT").unwrap(), out).unwrap();
+}
+
 #[test]
 fn reclaim_queue_is_empty_on_a_fresh_volume() {
     let mut fs = fresh_fs(5000);
