@@ -98,6 +98,56 @@ pub(super) fn reading(h: &HeatAnswer, t: &[u32; 3]) -> String {
     format!("{} K", num(t.iter().map(|&i| h.drawn.get(i as usize).copied().unwrap_or(0.0)).sum::<f64>() / 3.0))
 }
 
+/// FEA-WARMING-ASKED (SR1847): the study row's last questions, in a study with heat.
+pub(super) const TIME: &str = "how its heat stands after how long (nothing typed: how long it takes comes next)";
+pub(super) const REACH: &str = "how long until every place is so much warmer, under 0 cooler (nothing typed: once the heat has settled)";
+
+/// When the study `i` reads its heat, and whether its row asks: it has heat and nothing a time cannot stand beside, or has a time already.
+pub(super) fn asked(doc: &Doc, i: usize, study: &str) -> (Option<fea_core::heat::warming::Until>, bool) {
+    let Some(Stmt::Study { until, kind, cycle, .. }) = doc.stmts.get(i).map(|s| s.plain()) else { return (None, false) };
+    let heat = doc.stmts.iter().any(|s| matches!(s.plain(), Stmt::Heat { study: of, .. } if of == study));
+    (*until, until.is_some() || heat && kind.is_none() && cycle.is_none())
+}
+
+impl Draft {
+    /// The questions of its time: the second only where the first is answered with nothing.
+    pub(super) fn times(&self) -> Vec<Step> {
+        use fea_core::heat::warming::Until;
+        let natural = matches!(self.what, What::Study { kind: Some(_), .. });
+        match self.until {
+            _ if !self.timed || natural && self.until.is_none() => Vec::new(),
+            Some(Until::Time(_)) => vec![Step::Number(TIME, "s")],
+            _ => vec![Step::Number(TIME, "s"), Step::Number(REACH, "K")],
+        }
+    }
+
+    /// What the question starts from.
+    pub(super) fn time_text(&self, of: &str) -> String {
+        use fea_core::heat::warming::Until;
+        match self.until {
+            Some(Until::Time(t)) if of == TIME => plain(t),
+            Some(Until::Reach(k)) if of == REACH => plain(k),
+            _ => String::new(),
+        }
+    }
+
+    /// The answer typed to it; Err says what is wrong.
+    pub(super) fn take_time(&mut self, of: &str) -> Result<(), String> {
+        use fea_core::heat::warming::Until;
+        let t = self.text.trim();
+        let x = t.parse::<f64>().ok().filter(|x| x.is_finite());
+        self.until = match (of == TIME, x) {
+            (true, _) if t.is_empty() => self.until.filter(|u| matches!(u, Until::Reach(_))),
+            (false, _) if t.is_empty() => None,
+            (true, Some(x)) if x > 0.0 => Some(Until::Time(x)),
+            (false, Some(x)) if x != 0.0 => Some(Until::Reach(x)),
+            (true, _) => return Err("how long: one number of seconds over 0, or nothing".into()),
+            (false, _) => return Err("how much warmer: one number of kelvin, not 0 (under 0: cooler), or nothing".into()),
+        };
+        Ok(())
+    }
+}
+
 /// FEA-WARMING (SR1800): what the study's row says of its time.
 pub(super) fn until_words(u: fea_core::heat::warming::Until) -> String {
     use fea_core::heat::warming::Until;

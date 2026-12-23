@@ -125,3 +125,19 @@ fn frames_a_bracket_that_slides() {
     println!("{w}\n{:?}", f.status());
     assert!(f.v.study.shown.is_none());
 }
+
+/// FEA-WARMING-ASKED (SR1847): the last question of the study's row, on the heat sink of feacoulomb's parts. Nothing is solved.
+#[test]
+#[ignore = "writes a frame"]
+fn frames_the_time_of_a_heat_study_is_asked() {
+    let text = std::fs::read_to_string(evidence().join("../feacoulomb/parts/chip-and-sink.vug")).unwrap();
+    let mut f = open_at(&text, (1280, 800));
+    f.key("x");
+    f.row_to("study");
+    f.keys(&["Return", "Return", "Return", "Return", "Return"]);
+    f.typed("60");
+    let w = shot(&f, "06-the-time-is-asked", "x, Enter on the study's row, Enter past the element size, the segments, the kind and its modes, then 60");
+    assert!(w.contains("HOW ITS HEAT STANDS AFTER"), "{w}");
+    f.key("Return");
+    assert!(f.text().contains(" time=60"));
+}

@@ -29,3 +29,8 @@ Checked against the sum an engineer does by hand for a bolted joint: within 1 pa
 - The bracket's own safety figure is not given: its sharp inside corners need rounding first, and the screen says so.
 - Bolts and heat in one study are refused for now.
 - A drawing where the bolt sits in a wider hole that is closed at both ends cannot be meshed yet. Leave the hole open somewhere.
+
+# A heat study asks how long (frame 06)
+
+Until now you typed `time=` or `reach=` in the document. Now press Enter on the study's row and answer its questions. If the study has heat, the last one is "after how long". Type 60 for "how warm after a minute".
+Type nothing and it asks the other question: how long until every place is so many kelvin warmer. Nothing there either means the settled heat, as before. There is no new key to learn.

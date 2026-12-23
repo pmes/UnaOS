@@ -228,6 +228,9 @@ pub struct Draft {
     pub order: Option<u32>,
     /// It is asked: the study tightens a bolt, or the statement has one already.
     pub ordered: bool,
+    /// FEA-WARMING-ASKED (SR1847): when a study's heat is read, and whether that is asked: the study has heat, or a time already.
+    pub until: Option<fea_core::heat::warming::Until>,
+    pub timed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -426,9 +426,9 @@ pub(super) fn finish_study<X: Face>(view: &mut View<X>, d: Draft) -> bool {
     let mut stmts = doc.stmts.clone();
     match d.replaces {
         Some(i) => {
-            if let Some(Stmt::Study { id, of, elements, budget, cycle, until, .. }) = doc.stmts.get(i).map(|s| s.plain().clone()) {
+            if let Some(Stmt::Study { id, of, elements, budget, cycle, .. }) = doc.stmts.get(i).map(|s| s.plain().clone()) {
                 // FEA-MULTIMATERIAL (SR1587): the study's other bodies stay.
-                stmts[i] = Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle, until }.with_more(doc.stmts[i].more().to_vec());
+                stmts[i] = Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle, until: d.until }.with_more(doc.stmts[i].more().to_vec());
             }
         }
         None => return false,

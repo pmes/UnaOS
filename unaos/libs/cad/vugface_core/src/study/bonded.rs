@@ -206,7 +206,7 @@ pub(super) fn join<X: Face>(view: &mut View<X>) -> bool {
         None => (pair, false, None, 0.0, None),
     };
     view.study.status = None;
-    view.study.mode = Mode::Draft(Draft { what: What::Contact { of, slides: Some(slides), mu, fit, round: t.round }, face: None, on: None, step: 0, text: String::new(), flag: 0, replaces, order: None, ordered: false });
+    view.study.mode = Mode::Draft(Draft { what: What::Contact { of, slides: Some(slides), mu, fit, round: t.round }, face: None, on: None, step: 0, text: String::new(), flag: 0, replaces, order: None, ordered: false, until: None, timed: false });
     enter_step(view);
     true
 }

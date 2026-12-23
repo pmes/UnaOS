@@ -1,0 +1,15 @@
+RED
+unaos/libs/cad/vugface_core/src/study/heat.rs
+- until.is_some() || heat && kind.is_none() && cycle.is_none()
++ until.is_some() || heat || kind.is_none()
+cargo test -p vugface_core --test study_heat
+
+test r_puts_the_air_on_the_rest ... ok
+test the_study_row_asks_when_its_heat_is_read ... FAILED
+test a_heat_is_made_with_the_hands_and_answers_temperatures ... ok
+test a_held_part_says_its_stress_and_its_temperatures ... ok
+test a_study_with_a_time_says_so ... ok
+thread 'the_study_row_asks_when_its_heat_is_read' (6142) panicked at unaos/libs/cad/vugface_core/tests/study_heat.rs:213:9:
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+restored byte for byte

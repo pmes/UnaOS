@@ -1,0 +1,22 @@
+06-the-time-is-asked: 1280x800
+keys: x, Enter on the study's row, Enter past the element size, the segments, the kind and its modes, then 60
+
+[panel] STUDY T1 OF PLATE, SINK: ELEMENT SIZE H 4 MM, CURVES
+[panel] AT THE MESHER'S OWN COUNT; CONTACT C1: PLATE AND
+[panel] SINK GRIP EACH OTHER, LETS 3000 W/(M² K) OF HEAT
+[panel] ACROSS
+[panel] MATERIAL M1: BRASS-C360 (E 14000 KSI, POISSON 0.32,
+[panel] RECALLED); SINK HAS M2: AL-6061-T6 (E 68.9 GPA,
+[panel] POISSON 0.33, YIELD 276 MPA, ULTIMATE 310 MPA,
+[panel] RECALLED)
+[panel] HEAT CHIP: 25 W PUT IN, EVENLY ON [SWEPT EXTRUDE
+[panel] PLATEL0] (PLANE, 1600 MM²)
+[panel] HEAT AIR: LOSES 25 W/(M² K) TO AIR AT 0 K ON EVERY
+[panel] FACE NO OTHER HEAT NAMES
+[panel] + SUPPORT
+[panel] + LOAD
+[panel] HOW ITS HEAT STANDS AFTER HOW LONG (NOTHING TYPED:
+[panel] HOW LONG IT TAKES COMES NEXT) (S): 60_ ; ENTER NEXT,
+[panel] ESC CANCELS
+
+every line of the result:

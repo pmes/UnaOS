@@ -19,9 +19,9 @@ pub const NOT_IN_IT: &str = "not in it: the thread is not drawn, so its notch, w
 pub const SHANK_ONLY: &str = "this is for the bolt's plain shank: the thread, where bolts break, is not in it and no factor was put in for it";
 
 impl Draft {
-    /// The steps of this draft: its kind's, and where the study tightens a bolt the step it goes on in.
+    /// The steps of this draft: its kind's, and where the study tightens a bolt the step it goes on in; where it has heat, when that is read.
     pub fn steps(&self) -> Vec<Step> {
-        steps(&self.what).into_iter().chain(self.ordered.then_some(Step::Number(ORDER, ""))).collect()
+        steps(&self.what).into_iter().chain(self.ordered.then_some(Step::Number(ORDER, ""))).chain(self.times()).collect()
     }
 
     /// Whether this one is asked for its step: a load, or a support that moves, of a study `of` that tightens a bolt, or one that has a step.
