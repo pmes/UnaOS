@@ -15,8 +15,8 @@
 //! * THE CHECK. grad of a constant is zero, so K's rows add to zero whatever the answer: the heat in less the heat out is the
 //!   sum of what the solve left on its free rows. Past the study's tolerance `HeatUnbalanced`, and no temperature is given.
 //!
-//! What a stress study reads of it is [`Temps`], through [`crate::thermal::Warm`]. Not modelled: heat that changes with time,
-//! a conductivity that changes with temperature, radiation, how a joint's conductance hangs on what presses it.
+//! What a stress study reads of it is [`Temps`], through [`crate::thermal::Warm`]. Heat that changes with time is
+//! [`warming`]. Not modelled: a conductivity that changes with temperature, radiation, how a joint's conductance hangs on what presses it.
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -34,6 +34,9 @@ use crate::load::face_quadrature;
 use crate::result::Peak;
 use crate::study::{Active, BALANCE_MARGIN, Progress, Road, Stage, Study, active};
 use crate::{ENVELOPE_FLOPS, FeaError, IC0_SHIFTS};
+
+#[path = "warming.rs"]
+pub mod warming; // FEA-WARMING (SR1800)
 
 /// A watt in N mm/s.
 const WATT: f64 = 1e3;
@@ -119,6 +122,8 @@ pub struct Temperatures {
     /// HEAT-JOINT (SR1798): what crosses each contact, in the study's order; and whether two of its bodies are glued.
     pub joints: Vec<Crossing>,
     pub(crate) glued: bool,
+    /// FEA-WARMING (SR1800): how long (s) after the part was at one temperature all over; None: settled.
+    pub when: Option<f64>,
     /// The hottest and the coldest place.
     pub hottest: Peak,
     pub coldest: Peak,
@@ -192,7 +197,10 @@ impl Temperatures {
             let of = |sign: f64| sig4(rest.iter().map(|x| (sign * x.1).max(0.0)).sum());
             each.push(format!("the other {} heats put {} W in and take {} W out", rest.len(), of(1.0), of(-1.0)));
         }
-        out.push(format!("{}; what goes in is what comes out, to {:.0e} W", each.join("; "), self.apart.max(1e-12)));
+        out.push(match self.when {
+            None => format!("{}; what goes in is what comes out, to {:.0e} W", each.join("; "), self.apart.max(1e-12)),
+            Some(t) => format!("after {}: {}; the rest warms the part or cools it", warming::time_words(t), each.join("; ")),
+        });
         let conducts: Vec<String> = metals
             .iter()
             .filter_map(|(id, m)| {
@@ -204,7 +212,10 @@ impl Temperatures {
         if self.glued {
             out.push(String::from("heat crosses a glued face whole; a real glue line holds some of it back"));
         }
-        out.push(String::from("this is where the heat settles, not how long that takes; what a hot face loses by glowing is not in it"));
+        out.push(String::from(match self.when {
+            None => "this is where the heat settles, not how long that takes; what a hot face loses by glowing is not in it",
+            Some(_) => "every heat is taken to begin at once, on a part at one temperature all over, and to stay as it is; what a hot face loses by glowing is not in it",
+        }));
         out
     }
 
@@ -224,10 +235,11 @@ impl Temperatures {
         let [hot, cold, w, _] = self.values();
         let share = if libm::fabs(w - coarse[2]) > self.allowed && w > 0.0 { format!(" ({})", crate::peak::percent(libm::fabs(w - coarse[2]) / w, true)) } else { String::new() };
         format!(
-            "on the coarser mesh the hottest place is {} K, the coldest {} K and {} W go through: apart from this by {} K, {} K and {} W{share}",
+            "on the coarser mesh the hottest place is {} K, the coldest {} K and {} W go {}: apart from this by {} K, {} K and {} W{share}",
             sig4(coarse[0]),
             sig4(coarse[1]),
             sig4(coarse[2]),
+            if self.when.is_some() { "in" } else { "through" },
             small(hot - coarse[0]),
             small(cold - coarse[1]),
             small(w - coarse[2])
@@ -236,7 +248,7 @@ impl Temperatures {
 
     /// The watts that go through the part: all that goes in.
     pub fn flows(&self) -> f64 {
-        self.into.iter().filter(|w| **w > 0.0).sum()
+        self.into.iter().filter(|w| **w > 0.0).fold(0.0, |a, w| a + w)
     }
 }
 
@@ -249,6 +261,11 @@ fn small(d: f64) -> String {
 /// The temperatures of the one body of `s` (its supports and loads are not read).
 pub fn temperatures(s: &Study, heats: &[Heat], watch: &mut dyn FnMut(Progress) -> bool) -> Result<Temperatures, FeaError> {
     solve(s, heats.iter().map(|h| (0, h.clone())).collect(), &[], watch)
+}
+
+/// FEA-WARMING (SR1800): [`temperatures`] over time, from one temperature all over.
+pub fn warming(s: &Study, heats: &[Heat], until: warming::Until, watch: &mut dyn FnMut(Progress) -> bool) -> Result<warming::Warming, FeaError> {
+    warming::warm(s, heats.iter().map(|h| (0, h.clone())).collect(), &[], until, watch)
 }
 
 /// `m`'s conductivity in N/(s K), and whether it is recalled.
@@ -286,11 +303,40 @@ fn element(a: &Active, e: usize, k: f64, tol: geom_core::Tol, out: &mut Vec<(usi
 
 /// THE road: `heats` each on its body of `s` (a bonded study's whole, or one body), `joints` where its bodies touch without being glued.
 pub(crate) fn solve(s: &Study, heats: Vec<(usize, Heat)>, joints: &[Joint], watch: &mut dyn FnMut(Progress) -> bool) -> Result<Temperatures, FeaError> {
-    let stop = || FeaError::Stopped { stage: Stage::Heating };
     let mut tell = |x: f64| watch(Progress { stage: Stage::Heating, fraction: Some(x), work: None });
     let a = active(s)?;
+    let sys = Sys::new(s, &a, heats, joints, false, &mut tell)?;
+    steady(s, &a, &sys, &mut tell)
+}
+
+/// The study's heat as matrices.
+struct Sys {
+    heats: Vec<(usize, Heat)>,
+    /// Each heat's triangles, and how many faces they are.
+    tris: Vec<Vec<usize>>,
+    faces: Vec<usize>,
+    joints: Vec<Joint>,
+    held: Vec<Option<(f64, usize)>>,
+    mats: Vec<(f64, bool)>,
+    recalled: bool,
+    k: SymCsr,
+    f: Vec<f64>,
+    /// The nodes to find, their numbers in the reduced system, and it.
+    free: Vec<usize>,
+    place: Vec<usize>,
+    kff: SymCsr,
+    /// The held temperatures, nought elsewhere.
+    start: Vec<f64>,
+    building: usize,
+    kept: usize,
+}
+
+impl Sys {
+    /// `warming`: the part may gain heat for ever, so none of the faces need say how hot it is.
+    fn new(s: &Study, a: &Active, heats: Vec<(usize, Heat)>, joints: &[Joint], warming: bool, tell: &mut dyn FnMut(f64) -> bool) -> Result<Sys, FeaError> {
+    let stop = || FeaError::Stopped { stage: Stage::Heating };
     if joints.is_empty() {
-        crate::support::connected(&a)?;
+        crate::support::connected(a)?;
     }
     let nn = a.nodes.len();
     for (i, (_, h)) in heats.iter().enumerate() {
@@ -306,7 +352,7 @@ pub(crate) fn solve(s: &Study, heats: Vec<(usize, Heat)>, joints: &[Joint], watc
             return Err(FeaError::HeatFilm { heat: i });
         }
     }
-    if !heats.iter().any(|h| !matches!(h.1, Heat::Power { .. })) {
+    if !warming && !heats.iter().any(|h| !matches!(h.1, Heat::Power { .. })) {
         return Err(FeaError::HeatLoose);
     }
     // The faces, and the temperature each node is held at, by which item.
@@ -320,7 +366,7 @@ pub(crate) fn solve(s: &Study, heats: Vec<(usize, Heat)>, joints: &[Joint], watc
             continue;
         };
         let id = s.face_on(*b, face, "heat", i)?;
-        let on = crate::support::tris_on(&a, id, face, "heat", i)?;
+        let on = crate::support::tris_on(a, id, face, "heat", i)?;
         if let Heat::Held { at, .. } = h {
             for &n in on.iter().flat_map(|&t| &a.faces[t].1[..a.face_nodes]) {
                 match held[n] {
@@ -362,8 +408,8 @@ pub(crate) fn solve(s: &Study, heats: Vec<(usize, Heat)>, joints: &[Joint], watc
         tris[i] = left.into_values().flatten().collect();
     }
     // HEAT-JOINT (SR1798): a body that no heat reaches, through its glue or a joint that conducts, could be at any temperature.
-    if !joints.is_empty() {
-        let of = crate::support::pieces(&a);
+    if !joints.is_empty() && !warming {
+        let of = crate::support::pieces(a);
         let count = of.iter().filter(|&&p| p != u32::MAX).max().map_or(0, |&p| p as usize + 1);
         let mut known = vec![false; count];
         for (k, _) in held.iter().enumerate().filter(|x| x.1.is_some()) {
@@ -402,7 +448,7 @@ pub(crate) fn solve(s: &Study, heats: Vec<(usize, Heat)>, joints: &[Joint], watc
         if e % 256 == 0 && !tell(0.0) {
             return Err(stop());
         }
-        element(&a, e, mats[s.body_of(e)].0, s.tol, &mut t)?;
+        element(a, e, mats[s.body_of(e)].0, s.tol, &mut t)?;
     }
     let mut f = vec![0.0f64; nn];
     for ((_, h), on) in heats.iter().zip(&tris) {
@@ -452,10 +498,7 @@ pub(crate) fn solve(s: &Study, heats: Vec<(usize, Heat)>, joints: &[Joint], watc
     let k = SymCsr::from_triplets(nn, &t, usize::MAX)?;
     drop(t);
 
-    // K_ff T_f = f_f - K_fc T_c. A node in no element holds nothing and is left at zero.
-    let mut at: Vec<f64> = held.iter().map(|h| h.map_or(0.0, |h| h.0)).collect();
-    let mut flow = vec![0.0f64; nn];
-    k.mul(&at, &mut flow)?;
+    let start: Vec<f64> = held.iter().map(|h| h.map_or(0.0, |h| h.0)).collect();
     let mut place = vec![usize::MAX; nn];
     let mut free = Vec::new();
     for i in 0..nn {
@@ -464,10 +507,97 @@ pub(crate) fn solve(s: &Study, heats: Vec<(usize, Heat)>, joints: &[Joint], watc
             free.push(i);
         }
     }
-    let rhs: Vec<f64> = free.iter().map(|&i| f[i] - flow[i]).collect();
-    let lift: f64 = free.iter().map(|&i| libm::fabs(flow[i])).sum();
+    let kff = of_free(&k, &free, &place)?;
+    // K, K_ff grown by doubling, and four vectors.
+    let kept = base.saturating_add(SymCsr::csr_bytes(nn, k.nnz())).saturating_add(SymCsr::csr_bytes(free.len(), 2 * kff.nnz()));
+    if kept > s.budget {
+        return Err(too_large(kept));
+    }
+    let recalled = mats.iter().any(|m| m.1);
+    Ok(Sys { heats, tris, faces, joints: joints.to_vec(), held, mats, recalled, k, f, free, place, kff, start, building, kept })
+    }
+
+    fn of_free(&self, m: &SymCsr) -> Result<SymCsr, FeaError> {
+        of_free(m, &self.free, &self.place)
+    }
+
+    /// What goes through each item, in W: a held face's by what its nodes must be given (`drawn`), a film's by the rule its matrix took.
+    fn gives(&self, a: &Active, at: &[f64], drawn: &[f64]) -> Result<Vec<f64>, FeaError> {
+        let mut into = vec![0.0f64; self.heats.len()];
+        for (h, d) in self.held.iter().zip(drawn) {
+            if let Some((_, item)) = h {
+                into[*item] += d / WATT;
+            }
+        }
+        for (i, ((_, h), on)) in self.heats.iter().zip(&self.tris).enumerate() {
+            match h {
+                Heat::Held { .. } => {}
+                Heat::Power { watts, .. } => into[i] = *watts,
+                Heat::Film { h, air, .. } | Heat::Rest { h, air, .. } => {
+                    for &q in on {
+                        let nodes = &a.faces[q].1;
+                        face_quadrature(&a.face_coords(nodes), &mut |_, _, w, n| {
+                            into[i] += h * PER_M2 / WATT * w * (air - (0..a.face_nodes).map(|j| n[j] * at[nodes[j]]).sum::<f64>());
+                        })?;
+                    }
+                }
+            }
+        }
+        Ok(into)
+    }
+
+    /// The temperatures `at` as an answer, but for how they were found.
+    fn told(&self, a: &Active, at: Vec<f64>, into: Vec<f64>, recalled: bool) -> Result<Temperatures, FeaError> {
+        let mut crossings = Vec::with_capacity(self.joints.len());
+        for j in &self.joints {
+            let (mut area, mut warmer) = (0.0, 0.0);
+            for [p, q] in &j.tris {
+                face_quadrature(&p.map(|n| a.nodes[n]), &mut |_, _, w, n| {
+                    area += w;
+                    warmer += w * (0..6).map(|i| n[i] * (at[p[i]] - at[q[i]])).sum::<f64>();
+                })?;
+            }
+            crossings.push(Crossing { bodies: j.bodies, h: j.h, watts: j.h.unwrap_or(0.0) * PER_M2 / WATT * warmer, drop: if area > 0.0 { warmer / area } else { 0.0 } });
+        }
+        let nn = at.len();
+        let of = |i: usize| Peak { node: i, point: a.nodes[i], value: at[i] };
+        let used = |i: &usize| self.held[*i].is_some() || self.place[*i] != usize::MAX;
+        let hottest = (0..nn).filter(used).max_by(|&i, &j| at[i].total_cmp(&at[j]).then(j.cmp(&i))).map(of);
+        let coldest = (0..nn).filter(used).min_by(|&i, &j| at[i].total_cmp(&at[j])).map(of);
+        let mut straight = 0.0f64;
+        for c in a.cells.chunks(a.order.nodes()).filter(|c| c.len() == 10) {
+            for (k, &(i, j)) in crate::shape::T10_EDGES.iter().enumerate() {
+                straight = straight.max(libm::fabs(at[c[4 + k]] - 0.5 * (at[c[i]] + at[c[j]])));
+            }
+        }
+        let none = Peak { node: 0, point: Vec3::ZERO, value: 0.0 };
+        Ok(Temperatures {
+            hottest: hottest.unwrap_or(none),
+            coldest: coldest.unwrap_or(none),
+            at,
+            bodies: Vec::new(),
+            heats: self.heats.clone(),
+            into,
+            faces: self.faces.clone(),
+            joints: crossings,
+            glued: false,
+            when: None,
+            apart: 0.0,
+            allowed: 0.0,
+            straight,
+            recalled,
+            road: Road::Envelope,
+            iterations: 0,
+            residual: 0.0,
+            bytes: self.building.max(self.kept),
+        })
+    }
+}
+
+/// The rows and columns of `free` alone.
+fn of_free(k: &SymCsr, free: &[usize], place: &[usize]) -> Result<SymCsr, FeaError> {
     let (mut start, mut col, mut val) = (vec![0usize], Vec::new(), Vec::new());
-    for &i in &free {
+    for &i in free {
         let (c, v) = k.row(i);
         for (&c, &v) in c.iter().zip(v).filter(|x| place[*x.0] != usize::MAX) {
             col.push(place[c]);
@@ -475,62 +605,38 @@ pub(crate) fn solve(s: &Study, heats: Vec<(usize, Heat)>, joints: &[Joint], watc
         }
         start.push(col.len());
     }
-    let kff = SymCsr::from_parts(free.len(), start, col, val)?;
-    // K, K_ff grown by doubling, and four vectors.
-    let kept = base.saturating_add(SymCsr::csr_bytes(nn, k.nnz())).saturating_add(SymCsr::csr_bytes(free.len(), 2 * kff.nnz()));
-    if kept > s.budget {
-        return Err(too_large(kept));
-    }
-    let (mut road, mut bytes, mut floor_abs, mut at_floor) = (Road::Envelope, building.max(kept), 0.0, true);
+    Ok(SymCsr::from_parts(free.len(), start, col, val)?)
+}
+
+/// Where the heat settles: K_ff T_f = f_f − K_fc T_c. A node in no element holds nothing and is left at zero.
+fn steady(s: &Study, a: &Active, sys: &Sys, tell: &mut dyn FnMut(f64) -> bool) -> Result<Temperatures, FeaError> {
+    let Sys { k, f, free, kff, held, heats, kept, .. } = sys;
+    let (nn, kept) = (a.nodes.len(), *kept);
+    let mut at = sys.start.clone();
+    let mut flow = vec![0.0f64; nn];
+    k.mul(&at, &mut flow)?;
+    let rhs: Vec<f64> = free.iter().map(|&i| f[i] - flow[i]).collect();
+    let lift: f64 = free.iter().map(|&i| libm::fabs(flow[i])).sum();
+    let (mut road, mut bytes, mut floor_abs, mut at_floor) = (Road::Envelope, sys.building.max(kept), 0.0, true);
     let (mut iterations, mut residual) = (0, 0.0);
     if !free.is_empty() {
-        let (sol, took) = answer(s, &kff, &rhs, s.budget - kept, &mut tell).map_err(|e| match e {
-            SolveRefusal::Stopped { .. } => stop(),
-            SolveRefusal::TooLarge { bytes, .. } => too_large(kept.saturating_add(bytes)),
+        let (sol, took) = answer(s, kff, &rhs, s.budget - kept, tell).map_err(|e| match e {
+            SolveRefusal::Stopped { .. } => FeaError::Stopped { stage: Stage::Heating },
+            SolveRefusal::TooLarge { bytes, .. } => FeaError::TooLarge { elements: a.elements(), dofs: nn, bytes: kept.saturating_add(bytes), budget: s.budget },
             e => FeaError::Solve(e),
         })?;
         let most = |v: &[f64]| v.iter().fold(0.0f64, |m, x| m.max(libm::fabs(*x)));
-        floor_abs = floor_bound(norm_inf(&kff, &mut vec![0.0; free.len()]), most(&sol.x), most(&rhs));
+        floor_abs = floor_bound(norm_inf(kff, &mut vec![0.0; free.len()]), most(&sol.x), most(&rhs));
         (road, bytes, at_floor) = (took, bytes.max(kept.saturating_add(sol.bytes)), took == Road::Envelope || sol.floor.is_some());
         (iterations, residual) = (sol.iterations, sol.residual);
         free.iter().zip(&sol.x).for_each(|(&i, &x)| at[i] = x);
     }
-
-    // What goes through each item, in W: a held face's by what its nodes must be given, a film's by the rule its matrix took.
     k.mul(&at, &mut flow)?;
-    let mut into = vec![0.0f64; heats.len()];
+    let drawn: Vec<f64> = flow.iter().zip(f).map(|(y, f)| y - f).collect();
     let mut scale = lift + f.iter().map(|x| libm::fabs(*x)).sum::<f64>();
-    for i in 0..nn {
-        if let Some((_, item)) = held[i] {
-            into[item] += (flow[i] - f[i]) / WATT;
-            scale += libm::fabs(flow[i] - f[i]);
-        }
-    }
-    for (i, ((_, h), on)) in heats.iter().zip(&tris).enumerate() {
-        match h {
-            Heat::Held { .. } => {}
-            Heat::Power { watts, .. } => into[i] = *watts,
-            Heat::Film { h, air, .. } | Heat::Rest { h, air, .. } => {
-                for &q in on {
-                    let nodes = &a.faces[q].1;
-                    face_quadrature(&a.face_coords(nodes), &mut |_, _, w, n| {
-                        into[i] += h * PER_M2 / WATT * w * (air - (0..a.face_nodes).map(|j| n[j] * at[nodes[j]]).sum::<f64>());
-                    })?;
-                }
-            }
-        }
-    }
-    let mut crossings = Vec::with_capacity(joints.len());
-    for j in joints {
-        let (mut area, mut warmer) = (0.0, 0.0);
-        for [p, q] in &j.tris {
-            face_quadrature(&p.map(|n| a.nodes[n]), &mut |_, _, w, n| {
-                area += w;
-                warmer += w * (0..6).map(|i| n[i] * (at[p[i]] - at[q[i]])).sum::<f64>();
-            })?;
-        }
-        crossings.push(Crossing { bodies: j.bodies, h: j.h, watts: j.h.unwrap_or(0.0) * PER_M2 / WATT * warmer, drop: if area > 0.0 { warmer / area } else { 0.0 } });
-    }
+    held.iter().zip(&drawn).filter(|x| x.0.is_some()).for_each(|(_, d)| scale += libm::fabs(*d));
+    let into = sys.gives(a, &at, &drawn)?;
+    debug_assert_eq!(into.len(), heats.len());
     let apart = libm::fabs(into.iter().sum::<f64>());
     // The rule crate::result `mechanics` holds a balance to: the study's tolerance of all that moves, or the arithmetic's floor.
     let floor = if at_floor { free.len() as f64 * floor_abs } else { 0.0 };
@@ -539,36 +645,7 @@ pub(crate) fn solve(s: &Study, heats: Vec<(usize, Heat)>, joints: &[Joint], watc
         let part = |sign: f64| into.iter().map(|w| (sign * w).max(0.0)).sum::<f64>();
         return Err(FeaError::HeatUnbalanced { into: part(1.0), out: part(-1.0), apart, allowed });
     }
-    let of = |i: usize| Peak { node: i, point: a.nodes[i], value: at[i] };
-    let used = |i: &usize| held[*i].is_some() || place[*i] != usize::MAX;
-    let hottest = (0..nn).filter(used).max_by(|&i, &j| at[i].total_cmp(&at[j]).then(j.cmp(&i))).map(of);
-    let coldest = (0..nn).filter(used).min_by(|&i, &j| at[i].total_cmp(&at[j])).map(of);
-    let mut straight = 0.0f64;
-    for c in a.cells.chunks(m).filter(|c| c.len() == 10) {
-        for (k, &(i, j)) in crate::shape::T10_EDGES.iter().enumerate() {
-            straight = straight.max(libm::fabs(at[c[4 + k]] - 0.5 * (at[c[i]] + at[c[j]])));
-        }
-    }
-    let none = Peak { node: 0, point: Vec3::ZERO, value: 0.0 };
-    Ok(Temperatures {
-        hottest: hottest.unwrap_or(none),
-        coldest: coldest.unwrap_or(none),
-        at,
-        bodies: Vec::new(),
-        heats,
-        into,
-        faces,
-        joints: crossings,
-        glued: false,
-        apart,
-        allowed,
-        straight,
-        recalled: mats.iter().any(|m| m.1),
-        road,
-        iterations,
-        residual,
-        bytes,
-    })
+    Ok(Temperatures { apart, allowed, road, iterations, residual, bytes, ..sys.told(a, at, into, sys.recalled)? })
 }
 
 /// The free temperatures, by the study's road.

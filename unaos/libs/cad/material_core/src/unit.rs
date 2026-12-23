@@ -3,7 +3,7 @@
 //
 //! Units of the quantities a material carries, and their exact conversion into the internal mm-N-s-tonne system.
 //!
-//! Internal units (plan §3.1): stress MPa (= N/mm²), density t/mm³ (1 N = 1 t·mm/s²), expansion 1/K, conductivity N/(s K),
+//! Internal units (plan §3.1): stress MPa (= N/mm²), density t/mm³ (1 N = 1 t·mm/s²), expansion 1/K, conductivity N/(s K), specific heat mm²/(s² K),
 //! ratios 1.
 //! Lengths are geom_core's millimetres and are not a unit here. Every factor is written as the product of exact
 //! definitions (NIST SP 811 (2008) App. B; the pound and the inch by the 1959 international agreement, the
@@ -17,6 +17,8 @@ pub enum Kind {
     Expansion,
     /// FEA-CONDUCTION (SR1736)
     Conductivity,
+    /// FEA-WARMING (SR1800): the heat a kilogram takes up a kelvin.
+    SpecificHeat,
     Ratio,
 }
 
@@ -47,6 +49,8 @@ pub enum Unit {
     MicroPerK,
     /// W/(m K), the same number in the internal N/(s K).
     WPerMK,
+    /// J/(kg K).
+    JPerKgK,
     /// a dimensionless ratio — internal.
     One,
 }
@@ -62,7 +66,7 @@ const FT_MM: f64 = 12.0 * 25.4;
 
 impl Unit {
     /// Every unit, for tables and tests.
-    pub const ALL: [Unit; 16] = [
+    pub const ALL: [Unit; 17] = [
         Unit::MPa,
         Unit::GPa,
         Unit::Pa,
@@ -78,6 +82,7 @@ impl Unit {
         Unit::PerDegF,
         Unit::MicroPerK,
         Unit::WPerMK,
+        Unit::JPerKgK,
         Unit::One,
     ];
 
@@ -88,6 +93,7 @@ impl Unit {
             Unit::TonnePerMm3 | Unit::KgPerM3 | Unit::GPerCm3 | Unit::LbPerIn3 | Unit::LbPerFt3 => Kind::Density,
             Unit::PerK | Unit::PerDegF | Unit::MicroPerK => Kind::Expansion,
             Unit::WPerMK => Kind::Conductivity,
+            Unit::JPerKgK => Kind::SpecificHeat,
             Unit::One => Kind::Ratio,
         }
     }
@@ -110,6 +116,7 @@ impl Unit {
             Unit::PerDegF => "1/degF",
             Unit::MicroPerK => "1e-6/K",
             Unit::WPerMK => "W/(m K)",
+            Unit::JPerKgK => "J/(kg K)",
             Unit::One => "1",
         }
     }
@@ -136,6 +143,8 @@ impl Unit {
             Unit::MicroPerK => 1.0e-6,
             // 1 W = 1e3 N mm/s and 1 m = 1e3 mm.
             Unit::WPerMK => 1.0,
+            // 1 J/(kg K) = 1 m²/(s² K).
+            Unit::JPerKgK => 1.0e6,
             Unit::One => 1.0,
         }
     }

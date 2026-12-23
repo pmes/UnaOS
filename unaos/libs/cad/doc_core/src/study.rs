@@ -455,7 +455,7 @@ fn mesh_and_run_with<R>(
     if held > bcap {
         return Err(too("bytes", held, bcap, bwhose));
     }
-    if !tell(StudyStage::Meshing, Some(1.0), meshed_words(&mesh)) {
+    if !tell(StudyStage::Meshing, Some(1.0), meshed_words(&mesh) + &heat::way_words(s)) {
         return Err(Level2::Stopped(StudyStage::Meshing));
     }
     let study = s.study(mesh.mesh(), (bcap - held) as usize, tol);

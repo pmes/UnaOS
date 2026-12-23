@@ -1,0 +1,95 @@
+01-held-by-friction: 1280x800
+keys: x, r on parts/shrink-fit-mu.vug (an aluminium hub shrunk on a steel shaft, 15 N m on the shaft, a friction coefficient of 0.15)
+
+VON MISES STRESS
+(MPA)
+ABOVE 91.95 MPA
+79.46 MPA
+66.96 MPA
+54.46 MPA
+41.97 MPA
+29.47 MPA
+PEAK 86.02 MPA AWAY FROM THE PLACES LEFT OUT (BELOW)
+CIVIDIS: DARK BLUE
+LOW, YELLOW HIGH
+THE TOP COLOUR ALSO
+MARKS THE PLACES
+LEFT OUT (BELOW)
+SHAPE: AS DESIGNED
+(V: DEFORMED)
+THE LOWEST FACTOR OF SAFETY IS 2.732 IN SHAFT AWAY FROM THE RIM OF THE CONTACT ON [SWEPT EXTRUDE
+SHAFTB]
+CONTACT C1 BETWEEN SHAFT AND HUB: THE WHOLE FACE IS PRESSED; PRESSURE 26.81 MPA ON AVERAGE, 23.83 TO
+51.58 MPA ALONG THE PRESSED PART, HIGHEST AT (8.000, 0, 0) MM; 18869 N IN ALL
+CONTACT C1 BY FRICTION, COEFFICIENT 0.1500: IT HOLDS, WITH 33.8 % IN HAND: THE WHOLE FACE WOULD SLIDE
+UNDER A COEFFICIENT OF 0.09937; 96.2 % OF WHAT IS PRESSED SLIDES A LITTLE AND THE REST STICKS, THE
+FURTHEST 0.002412 MM AT (-0.9643, 7.942, 14.00) MM
+FRICTION CARRIES 2820 N OF THE 2830 N IT COULD AT C1, EACH PLACE'S OWN ADDED UP
+THE LOADS ARE PUT ON ONCE AND ALL TOGETHER: PUT ON IN ANOTHER ORDER, OR TAKEN OFF AND ON AGAIN, C1 MAY
+HOLD DIFFERENTLY
+TO COMPARE, LAME'S FIGURE FOR THE INTERFERENCE OF C1 ALONE, ENDS FREE AND NO FRICTION: 25.49 MPA
+EVERYWHERE, HOOP STRESS -67.98 MPA IN SHAFT AND 66.28 MPA AT THE INSIDE OF HUB
+NO COARSER MESH WAS CHECKED FOR THE PRESSURE OF C1
+SHAFT: PEAK STRESS 86.02 MPA AWAY FROM THE RIM OF THE CONTACT ON [SWEPT EXTRUDE SHAFTB]
+SHAFT: THE RECOVERED AND REPORTED PEAKS AGREE WITHIN 2.28 % ON THE ELEMENTS AROUND THE PEAK
+SHAFT: THE PEAK COULD NOT BE CHECKED ON A COARSER MESH: A MESH AT 2 TIMES THE ELEMENT SIZE WOULD HAVE
+1 ELEMENT EDGES PER QUARTER TURN OF A CURVE, UNDER 2 (QUARTER=3)
+SHAFT: FACTOR OF SAFETY 2.732 AWAY FROM THE RIM OF THE CONTACT ON [SWEPT EXTRUDE SHAFTB] AGAINST YIELD
+235 MPA (STEEL-S235, RECALLED): ABOVE 1 BY MORE THAN THE PATCH GAP 2.28 % (NO COARSER MESH WAS
+CHECKED): SHAFT, AWAY FROM THOSE PLACES, DOES NOT YIELD
+SHAFT: NO FIGURE IS GIVEN AT THE PLACES NAMED
+SHAFT: LEFT OUT: THE ELEMENTS THAT REACH WITHIN 1.57 MM OF THOSE PLACES (21.4 % OF SHAFT'S VOLUME,
+20.5 % OF ITS STRAIN ENERGY); THE STRESS THERE GROWS AS THE MESH IS REFINED
+SHAFT: MESH COARSER THAN ASKED: 3.075 ELEMENT EDGES PER QUARTER TURN ON [SWEPT EXTRUDE SHAFTB] (4
+WANTED)
+SHAFT: MESH COARSER THAN ASKED: 2.632 ELEMENT EDGES PER QUARTER TURN ON [SWEPT EXTRUDE SHAFTI] (4
+WANTED)
+HUB: PEAK STRESS 91.95 MPA AWAY FROM THE RIM OF THE CONTACT ON [SWEPT EXTRUDE HUBI] AND THE HELD FACE
+[SWEPT EXTRUDE HUBB]
+HUB: THE RECOVERED AND REPORTED PEAKS AGREE WITHIN 8.96 % ON THE ELEMENTS AROUND THE PEAK
+HUB: THE PEAK COULD NOT BE CHECKED ON A COARSER MESH: A MESH AT 2 TIMES THE ELEMENT SIZE WOULD HAVE 1
+ELEMENT EDGES PER QUARTER TURN OF A CURVE, UNDER 2 (QUARTER=3)
+LINES 1-32 OF 41: PAGEDOWN / PAGEUP
+[panel] STUDY T1 OF SHAFT, HUB: ELEMENT SIZE H 4 MM, 3
+[panel] SEGMENTS PER QUARTER TURN OF A CURVE; CONTACT C1:
+[panel] SHAFT AND HUB HOLD EACH OTHER BY FRICTION,
+[panel] COEFFICIENT 0.15, 0.02 MM OF INTERFERENCE ON THE
+[panel] DIAMETER
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA, POISSON 0.3,
+[panel] YIELD 235 MPA, ULTIMATE 360 MPA, RECALLED); HUB HAS
+[panel] M2: AL-6061-T6 (E 68.9 GPA, POISSON 0.33, YIELD 276
+[panel] MPA, ULTIMATE 310 MPA, RECALLED)
+[panel] SUPPORT OUT: CYLINDER (RADIAL NO, AXIAL YES,
+[panel] TANGENTIAL YES) ON [SWEPT EXTRUDE HUBB] (CYLINDER,
+[panel] 1055 MM²)
+[panel] SUPPORT C: POINT AT [12 0 0] MM HOLDING X Y
+[panel] SUPPORT D: POINT AT [-12 0 0] MM HOLDING Y
+[panel] LOAD TWIST: MOMENT [0 0 15000] N MM ON [EXTRUDE
+[panel] CAP_END 0 0] OF SHAFT (PLANE, 150.6 MM²)
+[panel] + SUPPORT
+[panel] + LOAD
+
+every line of the result:
+the lowest factor of safety is 2.732 in shaft away from the rim of the contact on [swept extrude shaftb]
+contact c1 between shaft and hub: the whole face is pressed; pressure 26.81 MPa on average, 23.83 to 51.58 MPa along the pressed part, highest at (8.000, 0, 0) mm; 18869 N in all
+contact c1 by friction, coefficient 0.1500: it holds, with 33.8 % in hand: the whole face would slide under a coefficient of 0.09937; 96.2 % of what is pressed slides a little and the rest sticks, the furthest 0.002412 mm at (-0.9643, 7.942, 14.00) mm
+friction carries 2820 N of the 2830 N it could at c1, each place's own added up
+the loads are put on once and all together: put on in another order, or taken off and on again, c1 may hold differently
+to compare, Lame's figure for the interference of c1 alone, ends free and no friction: 25.49 MPa everywhere, hoop stress -67.98 MPa in shaft and 66.28 MPa at the inside of hub
+no coarser mesh was checked for the pressure of c1
+shaft: peak stress 86.02 MPa away from the rim of the contact on [swept extrude shaftb]
+shaft: the recovered and reported peaks agree within 2.28 % on the elements around the peak
+shaft: the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=3)
+shaft: factor of safety 2.732 away from the rim of the contact on [swept extrude shaftb] against yield 235 MPa (steel-s235, recalled): above 1 by more than the patch gap 2.28 % (no coarser mesh was checked): shaft, away from those places, does not yield
+shaft: no figure is given at the places named
+shaft: left out: the elements that reach within 1.57 mm of those places (21.4 % of shaft's volume, 20.5 % of its strain energy); the stress there grows as the mesh is refined
+shaft: mesh coarser than asked: 3.075 element edges per quarter turn on [swept extrude shaftb] (4 wanted)
+shaft: mesh coarser than asked: 2.632 element edges per quarter turn on [swept extrude shafti] (4 wanted)
+hub: peak stress 91.95 MPa away from the rim of the contact on [swept extrude hubi] and the held face [swept extrude hubb]
+hub: the recovered and reported peaks agree within 8.96 % on the elements around the peak
+hub: the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=3)
+hub: factor of safety 3.002 away from the rim of the contact on [swept extrude hubi] and the held face [swept extrude hubb] against yield 276 MPa (al-6061-t6, recalled): above 1 by more than the patch gap 8.96 % (no coarser mesh was checked): hub, away from those places, does not yield
+hub: no figure is given at the places named
+hub: left out: the elements that reach within 1.56 mm of those places (32.1 % of hub's volume, 34.3 % of its strain energy); the stress there grows as the mesh is refined
+hub: mesh coarser than asked: 3.075 element edges per quarter turn on [swept extrude hubi] (4 wanted)
+23373 degrees of freedom, solved iteratively with multigrid (smoothed aggregation); the contact settled in 7 passes; 10.99 s in all

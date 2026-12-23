@@ -1,0 +1,12 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch rings o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point ringo sketch=rings x=0 y=0
+circle ringb sketch=rings centre=ringo r=45
+circle ringi sketch=rings centre=ringo r=20
+extrude ring sketch=rings outer=ringb dir=[0 0 1] length=20
+material m1 of=ring lib=steel-s235
+study t1 of=ring h=6 quarter=6 time=60
+heat water study=t1 face=rest film=3000 air=-150
+support flat study=t1 kind=roller face=[extrude cap_start 0 0]
+support c study=t1 kind=point at=[20 0 0] axes=[x y]
+support d study=t1 kind=point at=[-20 0 0] axes=[y]

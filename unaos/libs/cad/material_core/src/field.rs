@@ -153,6 +153,8 @@ pub enum Field {
     Endurance,
     /// FEA-CONDUCTION (SR1736): the heat it lets through, at room temperature.
     Conductivity,
+    /// FEA-WARMING (SR1800): the heat a kilogram takes up a kelvin, at room temperature.
+    SpecificHeat,
     YoungXy,
     YoungZ,
     PoissonXy,
@@ -166,8 +168,8 @@ pub enum Field {
 
 impl Field {
     /// The isotropic model's fields, in display order.
-    pub const ISOTROPIC: [Field; 8] =
-        [Field::Density, Field::Young, Field::Poisson, Field::Yield, Field::Ultimate, Field::Expansion, Field::Endurance, Field::Conductivity];
+    pub const ISOTROPIC: [Field; 9] =
+        [Field::Density, Field::Young, Field::Poisson, Field::Yield, Field::Ultimate, Field::Expansion, Field::Endurance, Field::Conductivity, Field::SpecificHeat];
     /// The transversely isotropic model's fields, in display order.
     pub const TRANSVERSE: [Field; 10] = [
         Field::Density,
@@ -193,6 +195,7 @@ impl Field {
             Field::Expansion => "expansion",
             Field::Endurance => "endurance",
             Field::Conductivity => "conductivity",
+            Field::SpecificHeat => "specific heat",
             Field::YoungXy => "young_xy",
             Field::YoungZ => "young_z",
             Field::PoissonXy => "poisson_xy",
@@ -212,6 +215,7 @@ impl Field {
             Field::Poisson | Field::PoissonXy | Field::PoissonXz => Kind::Ratio,
             Field::Expansion | Field::ExpansionXy | Field::ExpansionZ => Kind::Expansion,
             Field::Conductivity => Kind::Conductivity,
+            Field::SpecificHeat => Kind::SpecificHeat,
             _ => Kind::Stress,
         }
     }

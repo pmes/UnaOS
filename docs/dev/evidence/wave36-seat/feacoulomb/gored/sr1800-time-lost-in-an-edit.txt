@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/vugface_core/src/study/rows.rs
+- quarter, kind, modes, cycle, until }.with_more
++ quarter, kind, modes, cycle, until: until.filter(|_| false) }.with_more
+cargo test -p vugface_core --test study_heat time
+
+test a_study_with_a_time_says_so ... FAILED
+thread 'a_study_with_a_time_says_so' (21697) panicked at unaos/libs/cad/vugface_core/tests/study_heat.rs:160:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.19s
+
+restored byte for byte

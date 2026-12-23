@@ -215,6 +215,10 @@ pub enum FeaError {
     /// FEA-CONDUCTION (SR1736): a study warmed by a [`heat`] and by a [`Load::Temperature`].
     HeatAndTemperature,
     /// FEA-CONDUCTION (SR1736): heat in a study whose bodies touch without being glued.
+    /// FEA-WARMING (SR1800): a time is asked of a study with no heat.
+    TimeWithoutHeat,
+    /// FEA-WARMING (SR1800): the slowest place settles at `settles` and never passes `to` (K).
+    NeverReaches { to: f64, settles: f64 },
     /// HEAT-REST (SR1797): two heats of one kind are on one face (or on the rest of one body).
     HeatTwice { heat: usize, other: usize },
     /// HEAT-REST (SR1797): a heat on the rest of the faces finds none left.
@@ -347,6 +351,8 @@ impl fmt::Display for FeaError {
             ),
             FeaError::HeatAndTemperature => f.write_str("HeatAndTemperature: the study has heat and a temperature load: both say how hot the part is; take one of the two out"),
             FeaError::HeatTwice { heat, other } => write!(f, "HeatTwice: heat {other} and heat {heat} say the same kind of thing of one face, which would count it twice; keep one of the two"),
+            FeaError::TimeWithoutHeat => f.write_str("TimeWithoutHeat: the study has time= or reach= and no heat, so nothing of it changes with time; add a heat, or take time= out"),
+            FeaError::NeverReaches { to, settles } => write!(f, "NeverReaches: not every place ever passes {to} K: the slowest settles at {} K; ask for less, or give the part more heat", kinds::sig4(*settles)),
             FeaError::HeatRestNone { heat } => write!(f, "HeatRestNone: heat {heat} is on the rest of the faces, and the other heats name every one of them; take it out"),
             FeaError::HeatLooseBody { body } => write!(f, "HeatLooseBody: {}", heat::loose_words(&alloc::format!("body {}", body + 1))),
             FeaError::HeatUnbalanced { into, out, apart, allowed } => write!(

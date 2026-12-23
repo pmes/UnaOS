@@ -142,3 +142,20 @@ fn r_puts_the_air_on_the_rest() {
     println!("{said:#?}");
     assert!(said.iter().any(|l| l == "heat heat2 is on the 5 faces no other heat names"));
 }
+
+/// FEA-WARMING (SR1800): a study with a time: its row, its lines, and `h`'s edit keeping it.
+#[test]
+fn a_study_with_a_time_says_so() {
+    let mut f = open(&kind_bar(20.0, 5.0, " time=4", "heat heat1 study=t1 face=[extrude cap_start 0 0] held=80\n"));
+    f.key("x");
+    assert!(f.rows()[0].contains(" as its heat stands after 4 s;"), "{}", f.rows()[0]);
+    f.key("r");
+    f.run_here();
+    let said = study::kind_lines(&f.v, f.v.study.kind.as_ref().unwrap());
+    println!("{said:#?}");
+    drawn(&said);
+    assert!(said.iter().any(|l| l.starts_with("after 4.000 s: heat heat1 puts ")));
+    f.row_to("study");
+    f.keys(&["Return", "Return", "Return", "Return", "Return"]);
+    assert!(f.text().contains(" time=4\n"), "{}", f.text());
+}

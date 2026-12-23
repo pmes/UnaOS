@@ -1,0 +1,19 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch shafts o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point shafto sketch=shafts x=0 y=0
+circle shaftb sketch=shafts centre=shafto r=8
+circle shafti sketch=shafts centre=shafto r=4
+extrude shaft sketch=shafts outer=shaftb dir=[0 0 1] length=14
+sketch hubs o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point hubo sketch=hubs x=0 y=0
+circle hubb sketch=hubs centre=hubo r=12
+circle hubi sketch=hubs centre=hubo r=8
+extrude hub sketch=hubs outer=hubb dir=[0 0 1] length=14
+material m1 of=shaft lib=steel-s235
+material m2 of=hub lib=al-6061-t6
+study t1 of=[shaft hub] h=4 quarter=3
+support out study=t1 kind=cylinder face=[swept extrude hubb] radial=no axial=yes tangential=yes
+support c study=t1 kind=point at=[12 0 0] axes=[x y]
+support d study=t1 kind=point at=[-12 0 0] axes=[y]
+contact c1 study=t1 of=[shaft hub] mu=0.15 interference=0.02
+load twist study=t1 face=[extrude cap_end 0 0] moment=[0 0 15000] body=shaft

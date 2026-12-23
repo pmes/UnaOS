@@ -215,6 +215,8 @@ pub struct StudyOut {
     pub kind: fea_core::Kind,
     /// FEA-FATIGUE (SR1732): how its loads swing, all together; None: they stand.
     pub cycle: Option<fea_core::Cycle>,
+    /// FEA-WARMING (SR1800): its heat read after a time, or for how long it takes; None: where it settles.
+    pub until: Option<fea_core::heat::warming::Until>,
     /// SR1761: of each of `loads`, whether it stands while the others swing.
     pub stands: Vec<bool>,
     /// THREAD-CALLOUT (SR1671): the threads the study's bodies carry, each as a drawing writes it: none is modelled ([`crate::thread::study_words`]).

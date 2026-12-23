@@ -988,6 +988,32 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                     Some(c)
                 }
             };
+            // FEA-WARMING (SR1800)
+            let until = {
+                use fea_core::heat::warming::Until;
+                let (time, reach) = (f.opt("time"), f.opt("reach"));
+                if let (Some(_), Some(v)) = (&time, &reach) {
+                    return Err(Refusal { line, col: v.col, what: What::TimeAndReach { study: id.0.clone() } });
+                }
+                let until = match (&time, &reach) {
+                    (Some(v), _) => Some((v, "time", Until::Time(num(v, "time", line)?), true)),
+                    (_, Some(v)) => Some((v, "reach", Until::Reach(num(v, "reach", line)?), false)),
+                    _ => None,
+                };
+                match until {
+                    None => None,
+                    Some((v, key, until, over)) => {
+                        if !matches!(until, Until::Time(x) | Until::Reach(x) if x.is_finite() && x != 0.0 && (x > 0.0 || !over)) {
+                            return Err(bad(v, key, line));
+                        }
+                        let with = if cycle.is_some() { Some("cycle=".to_string()) } else { kind.map(|k| alloc::format!("kind={}", k.word())) };
+                        if let Some(with) = with {
+                            return Err(Refusal { line, col: v.col, what: What::TimeOnOther { study: id.0.clone(), with } });
+                        }
+                        Some(until)
+                    }
+                }
+            };
             f.done()?;
             let id = st.declare(id, line, Kind::Study, None)?;
             if cycle.is_some() {
@@ -996,7 +1022,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             if let Some(k) = kind {
                 st.kinds.insert(id.clone(), k.word());
             }
-            Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle }
+            Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle, until }
         }
         "support" => {
             let id = need_id(tid, line, vcol)?;

@@ -83,7 +83,7 @@ fn swung(s: Stmt, c: Option<Cycle>) -> Stmt {
     match s {
         Stmt::Driven { stmt, exprs } => Stmt::Driven { stmt: alloc::boxed::Box::new(swung(*stmt, c)), exprs },
         Stmt::Bodies { stmt, more } => Stmt::Bodies { stmt: alloc::boxed::Box::new(swung(*stmt, c)), more },
-        Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, .. } => Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle: c },
+        Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, until, .. } => Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle: c, until },
         s => s,
     }
 }

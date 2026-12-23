@@ -97,3 +97,13 @@ pub(super) fn labels(a: &KindAnswer) -> Option<Vec<String>> {
 pub(super) fn reading(h: &HeatAnswer, t: &[u32; 3]) -> String {
     format!("{} K", num(t.iter().map(|&i| h.drawn.get(i as usize).copied().unwrap_or(0.0)).sum::<f64>() / 3.0))
 }
+
+/// FEA-WARMING (SR1800): what the study's row says of its time.
+pub(super) fn until_words(u: fea_core::heat::warming::Until) -> String {
+    use fea_core::heat::warming::Until;
+    match u {
+        Until::Time(t) => format!("as its heat stands after {} s", plain(t)),
+        Until::Reach(k) if k < 0.0 => format!("until every place has cooled past {} K", plain(k)),
+        Until::Reach(k) => format!("until every place has passed {} K", plain(k)),
+    }
+}

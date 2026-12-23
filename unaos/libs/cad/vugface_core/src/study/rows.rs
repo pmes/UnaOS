@@ -81,6 +81,7 @@ pub fn rows<X: Face>(view: &View<X>) -> Vec<Row> {
     let kind = match studies(doc).get(view.study.at.min(n.saturating_sub(1))).map(|x| x.0).and_then(|i| doc.stmts.get(i)).map(|s| s.plain()) {
         Some(Stmt::Study { kind: Some(k), modes, .. }) => format!(" {};", doc_core::StudyKind::fea(Some(*k), *modes).words()),
         Some(Stmt::Study { cycle: Some(c), .. }) => format!(" {};", fatigue::row_words(doc, &id, *c)), // FEA-FATIGUE (SR1733)
+        Some(Stmt::Study { until: Some(u), .. }) => format!(" {};", heat::until_words(*u)), // FEA-WARMING (SR1800)
         _ => String::new(),
     };
     out.push(row(RowKind::Study, format!("study {id} of {}:{kind} element size h {} mm, {curves}{others}{}{}", bonded::names(doc, &id, &of), plain(h), bonded::contacts(doc, &id, &failed), study_fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), study_fail.is_some()));
@@ -422,9 +423,9 @@ pub(super) fn finish_study<X: Face>(view: &mut View<X>, d: Draft) -> bool {
     let mut stmts = doc.stmts.clone();
     match d.replaces {
         Some(i) => {
-            if let Some(Stmt::Study { id, of, elements, budget, cycle, .. }) = doc.stmts.get(i).map(|s| s.plain().clone()) {
+            if let Some(Stmt::Study { id, of, elements, budget, cycle, until, .. }) = doc.stmts.get(i).map(|s| s.plain().clone()) {
                 // FEA-MULTIMATERIAL (SR1587): the study's other bodies stay.
-                stmts[i] = Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle }.with_more(doc.stmts[i].more().to_vec());
+                stmts[i] = Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle, until }.with_more(doc.stmts[i].more().to_vec());
             }
         }
         None => return false,
@@ -469,7 +470,7 @@ pub(super) fn make_study<X: Face>(view: &mut View<X>, lib: Option<&str>) -> bool
         }
         None => (5.0, false),
     };
-    stmts.push(Stmt::Study { id: fresh_id(&doc, "t"), of: body, h, elements: None, budget: None, quarter: curved.then_some(4), kind: None, modes: None, cycle: None });
+    stmts.push(Stmt::Study { id: fresh_id(&doc, "t"), of: body, h, elements: None, budget: None, quarter: curved.then_some(4), kind: None, modes: None, cycle: None, until: None });
     let r = commit(view, stmts);
     view.study.at = studies(&view.design.journal.doc).len().saturating_sub(1);
     view.study.row = 0;

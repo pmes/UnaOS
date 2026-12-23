@@ -381,7 +381,9 @@ pub enum Stmt {
     /// FEA-KINDS (SR1494): `kind=modal` / `kind=buckling` (absent: the static stress study, written as before) and its
     /// `modes=` (1 to 20; absent: fea_core's default, 6 modal, 1 buckling).
     /// FEA-FATIGUE (SR1732): `cycle=reversed` / `cycle=zero-to-max`: all the loads swing together, a stress study's alone; absent: they stand.
-    Study { id: String, of: String, h: f64, elements: Option<u64>, budget: Option<u64>, quarter: Option<u32>, kind: Option<StudyKind>, modes: Option<u32>, cycle: Option<fea_core::Cycle> },
+    /// FEA-WARMING (SR1800): `time=<s>` or `reach=<K>`, `until` here: a study with `heat` read that long after the part was at one temperature
+    /// all over, or when its slowest place has passed that one; absent: where the heat settles.
+    Study { id: String, of: String, h: f64, elements: Option<u64>, budget: Option<u64>, quarter: Option<u32>, kind: Option<StudyKind>, modes: Option<u32>, cycle: Option<fea_core::Cycle>, until: Option<fea_core::heat::warming::Until> },
     /// `support <id> study=<id> kind=<word> ...`: `face` the brep_core face word as stored (canonical, bracketed; None
     /// for the point kinds).
     /// MOVED-STANDS (SR1799): `swing=no`, `stands` here: a moved support that stands while the loads of a study with `cycle=` swing.
@@ -858,6 +860,9 @@ pub enum What {
     /// FEA-CONDUCTION (SR1736): a `heat` in a frequency or buckling study; in one beside a temperature load; beside a contact.
     HeatOnKind { study: String, kind: String },
     HeatAndTemperature { study: String, load: String },
+    /// FEA-WARMING (SR1800): `time=` and `reach=` on one study; either beside a `cycle=` or a kind.
+    TimeAndReach { study: String },
+    TimeOnOther { study: String, with: String },
     /// HEAT-REST (SR1797): `face=rest` on a heat that is not a film.
     HeatRest { heat: String },
     /// MOVED-STANDS (SR1799): `swing=no` on a support that does not move, or in a study with no `cycle=`.
@@ -978,6 +983,8 @@ impl core::fmt::Display for Refusal {
             What::HeatOnKind { study, kind } => write!(f, "HeatOnKind: study {study} has heat and kind={kind}; heat enters a stress study only, so take one of the two out"),
             What::SwingOnStill { study, load } => write!(f, "SwingOnStill: load {load} has swing=no and study {study} has no cycle=: none of its loads swing, so take swing=no out"),
             What::HeatAndTemperature { study, load } => write!(f, "HeatAndTemperature: study {study} has heat and load {load}: both say how hot the part is; take one of the two out"),
+            What::TimeAndReach { study } => write!(f, "TimeAndReach: study {study} has both time= and reach=; one asks how warm the part is after a time, the other how long it takes: keep one"),
+            What::TimeOnOther { study, with } => write!(f, "TimeOnOther: study {study} has {with} and time= or reach=: a part that is still warming is read as a stress or a temperature only; take one of the two out"),
             What::HeatRest { heat } => write!(f, "HeatRest: heat {heat} is on face=rest, every face no other heat names; only heat lost to air (film= air=) can be on all of those, so name one face for it"),
             What::SwingOnFixed { support } => write!(f, "SwingOnFixed: support {support} has swing=no and does not move, so it never swings; take swing=no out"),
             What::SwingOnStillSupport { study, support } => write!(f, "SwingOnStill: support {support} has swing=no and study {study} has no cycle=: nothing of it swings, so take swing=no out"),

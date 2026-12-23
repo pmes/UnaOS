@@ -269,7 +269,7 @@ fn once_with<R>(s: &StudyOut, h: f64, quarter: Option<u32>, (ecap, ewhose): (u64
     if held > bcap {
         return Err(too("bytes", held, bcap, bwhose));
     }
-    if !tell(StudyStage::Meshing, Some(1.0), alloc::format!("meshed: {} bodies {}, {} elements", m.bodies.len(), if s.contacts.is_empty() { "glued" } else { "touching" }, m.stats.elements)) {
+    if !tell(StudyStage::Meshing, Some(1.0), alloc::format!("meshed: {} bodies {}, {} elements", m.bodies.len(), if s.contacts.is_empty() { "glued" } else { "touching" }, m.stats.elements) + &super::heat::way_words(s)) {
         return Err(Level2::Stopped(StudyStage::Meshing));
     }
     let n = 3 * m.nodes as u64;

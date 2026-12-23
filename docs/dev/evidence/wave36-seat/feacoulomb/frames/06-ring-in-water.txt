@@ -1,0 +1,84 @@
+06-ring-in-water: 1280x800
+keys: x, r on parts/ring-in-water.vug (a steel ring 150 K hotter than the water it is dropped in, for 60 s)
+
+VON MISES STRESS
+(MPA)
+97.07 MPA
+79.20 MPA
+61.34 MPA
+PEAK 97.07 MPA
+43.47 MPA
+25.60 MPA
+7.729 MPA
+CIVIDIS: DARK BLUE
+LOW, YELLOW HIGH
+SHAPE: AS DESIGNED
+(V: DEFORMED)
+THE RECOVERED AND REPORTED PEAKS AGREE WITHIN 2.40 % ON THE ELEMENTS AROUND THE PEAK
+THE PEAK CHANGED BY 7.90 % FROM A COARSER MESH WHOSE ELEMENTS ARE ON AVERAGE 2.02 TIMES AS LARGE
+THE PEAK IS ESTIMATED TO BE WITHIN 2.56 % OF THE CONVERGED VALUE
+FACTOR OF SAFETY 2.421 AGAINST YIELD 235 MPA (STEEL-S235, RECALLED): ABOVE 1 BY MORE THAN THE ESTIMATE
+2.56 %: THE PART DOES NOT YIELD
+THE HIGHEST STRESS ON THE WAY IS 97.07 MPA, 1.172 S AFTER THE HEAT BEGAN; AT THE END, 60.00 S, IT IS
+0.06087 MPA. EVERYTHING SAID OF THE STRESS IS OF THE MOMENT IT IS HIGHEST
+LOOKED AT 16 TIMES; IT WAS 95.72 MPA AT 0.9375 S AND 97.05 MPA AT 1.406 S: THE TRUE HIGHEST IS BETWEEN
+THOSE TWO, AND NO MORE IS KNOWN OF WHEN
+WITH EVERY STEP OF THE TIME TWICE AS LONG IT IS 97.10 MPA THERE (0.04 % AWAY)
+HOTTEST -4.739 K AT (-3.919, -31.636, 10.000) MM, COLDEST -60.42 K AT (-33.833, 29.671, 20.000) MM,
+EACH COUNTED FROM THE TEMPERATURE THE PART WAS MADE AT
+AFTER 1.172 S: HEAT WATER TAKES 5940 W OUT OF IT; THE REST WARMS THE PART OR COOLS IT
+STEEL-S235 CONDUCTS 53.3 W/(M K) (RECALLED, EN 1993-1-2 (CARBON STEEL: 54 - 0.0333 T, AT 20 C)): TAKEN
+THE SAME HOWEVER HOT IT IS
+EVERY HEAT IS TAKEN TO BEGIN AT ONCE, ON A PART AT ONE TEMPERATURE ALL OVER, AND TO STAY AS IT IS;
+WHAT A HOT FACE LOSES BY GLOWING IS NOT IN IT
+HEAT WATER IS ON THE 4 FACES NO OTHER HEAT NAMES
+WORKED OUT IN 80 STEPS, 0.01465 S LONG AT FIRST AND 3.750 S AT THE END; WITH EVERY STEP TWICE AS LONG
+NO PLACE IS EVER MORE THAN 0.69 K DIFFERENT
+THE PART HAS GIVEN UP 52852 J BY THEN, WHAT WENT IN LESS WHAT CAME OUT
+THE MESH LETS A PLACE READ UP TO 2.2 K PAST THE COLDEST OR THE HOTTEST THING THERE IS, RIGHT AT THE
+START; A FINER MESH THERE LESSENS IT
+STEEL-S235 TAKES UP 439.8 J/(KG K) (RECALLED, EN 1993-1-2 (CARBON STEEL, 425 + 0.773 T AND ITS TWO
+SMALLER TERMS, AT 20 C)): TAKEN THE SAME HOWEVER HOT IT IS
+THE STRESS IS OF THE TEMPERATURE AT EACH ELEMENT'S CORNERS AND STRAIGHT BETWEEN THEM, AN
+APPROXIMATION: INSIDE AN ELEMENT THAT IS UP TO 6.412 K OFF (UP TO 18.85 K ON THE COARSER MESH: WHAT
+THAT DOES TO THE PEAK IS IN THE DIFFERENCE SAID ABOVE), AND LESS ON A FINER MESH
+ON THE COARSER MESH THE HOTTEST PLACE IS -6.828 K, THE COLDEST -65.80 K AND 0 W GO IN: APART FROM THIS
+BY 2.1 K, 5.4 K AND 0 W
+EACH FACTOR OF SAFETY COMPARES WITH THE STRENGTH AT ROOM TEMPERATURE; A LOWER STRENGTH WHEN HOT IS NOT
+MODELLED
+35505 DEGREES OF FREEDOM, SOLVED IN 38.63 S
+[panel] STUDY T1 OF RING: AS ITS HEAT STANDS AFTER 60 S;
+[panel] ELEMENT SIZE H 6 MM, 6 SEGMENTS PER QUARTER TURN OF
+[panel] A CURVE
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA, POISSON 0.3,
+[panel] YIELD 235 MPA, ULTIMATE 360 MPA, RECALLED)
+[panel] SUPPORT FLAT: ROLLER ON [EXTRUDE CAP_START 0 0]
+[panel] (PLANE, 5103 MM²)
+[panel] SUPPORT C: POINT AT [20 0 0] MM HOLDING X Y
+[panel] SUPPORT D: POINT AT [-20 0 0] MM HOLDING Y
+[panel] HEAT WATER: LOSES 3000 W/(M² K) TO AIR AT -150 K ON
+[panel] EVERY FACE NO OTHER HEAT NAMES
+[panel] + SUPPORT
+[panel] + LOAD
+
+every line of the result:
+the recovered and reported peaks agree within 2.40 % on the elements around the peak
+the peak changed by 7.90 % from a coarser mesh whose elements are on average 2.02 times as large
+the peak is estimated to be within 2.56 % of the converged value
+factor of safety 2.421 against yield 235 MPa (steel-s235, recalled): above 1 by more than the estimate 2.56 %: the part does not yield
+the highest stress on the way is 97.07 MPa, 1.172 s after the heat began; at the end, 60.00 s, it is 0.06087 MPa. Everything said of the stress is of the moment it is highest
+looked at 16 times; it was 95.72 MPa at 0.9375 s and 97.05 MPa at 1.406 s: the true highest is between those two, and no more is known of when
+with every step of the time twice as long it is 97.10 MPa there (0.04 % away)
+hottest -4.739 K at (-3.919, -31.636, 10.000) mm, coldest -60.42 K at (-33.833, 29.671, 20.000) mm, each counted from the temperature the part was made at
+after 1.172 s: heat water takes 5940 W out of it; the rest warms the part or cools it
+steel-s235 conducts 53.3 W/(m K) (recalled, EN 1993-1-2 (carbon steel: 54 - 0.0333 T, at 20 C)): taken the same however hot it is
+every heat is taken to begin at once, on a part at one temperature all over, and to stay as it is; what a hot face loses by glowing is not in it
+heat water is on the 4 faces no other heat names
+worked out in 80 steps, 0.01465 s long at first and 3.750 s at the end; with every step twice as long no place is ever more than 0.69 K different
+the part has given up 52852 J by then, what went in less what came out
+the mesh lets a place read up to 2.2 K past the coldest or the hottest thing there is, right at the start; a finer mesh there lessens it
+steel-s235 takes up 439.8 J/(kg K) (recalled, EN 1993-1-2 (carbon steel, 425 + 0.773 T and its two smaller terms, at 20 C)): taken the same however hot it is
+the stress is of the temperature at each element's corners and straight between them, an approximation: inside an element that is up to 6.412 K off (up to 18.85 K on the coarser mesh: what that does to the peak is in the difference said above), and less on a finer mesh
+on the coarser mesh the hottest place is -6.828 K, the coldest -65.80 K and 0 W go in: apart from this by 2.1 K, 5.4 K and 0 W
+each factor of safety compares with the strength at room temperature; a lower strength when hot is not modelled
+35505 degrees of freedom, solved in 38.63 s
