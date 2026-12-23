@@ -121,3 +121,5 @@ wave36-seat/feaheat/parts/heat-sink.vug failures 0
   sink mass 7202300adc534f6a tess 0a93f8d8b22bbff1
 wave36-seat/feaheat/parts/hot-bore.vug failures 0
   block mass df7db9b7f9874f65 tess 4018766e1c92b366
+wave36-seat/feaheat/parts/plate-steady-pull.vug failures 0
+  plate mass cc3858f52cc90c4f tess a30cf797261e473c

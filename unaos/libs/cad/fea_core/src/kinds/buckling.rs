@@ -554,7 +554,7 @@ pub(crate) fn pencil(s: &Study, modes: usize, on: &Loaded, watch: &mut dyn FnMut
 /// The bytes a static result holds in its vectors (their capacities): the displacement, the Gauss-point stresses, the
 /// nodal stresses and von Mises, the error estimate's recovered field and element errors, the reactions and the
 /// coarse-mesh flags.
-pub(crate) fn result_bytes(r: &crate::StudyResult) -> usize {
+pub fn result_bytes(r: &crate::StudyResult) -> usize {
     let e = &r.estimate;
     r.displacement
         .capacity()

@@ -1045,9 +1045,19 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                 LoadKind::Gravity(_) | LoadKind::Temperature(_) => None,
                 _ => Some(face_word(&f.req("face")?, "face", line, st)?),
             };
+            let stands = match f.opt("swing") {
+                None => false,
+                Some(v) if matches!(&v.val, Val::Word(w) if w == "no") => {
+                    if !st.cycled.contains(&study) {
+                        return Err(Refusal { line, col: v.col, what: What::SwingOnStill { study, load: id.0 } });
+                    }
+                    true
+                }
+                Some(v) => return Err(bad(&v, "swing", line)),
+            };
             f.done()?;
             let id = st.declare(id, line, Kind::Analysis, None)?;
-            Stmt::Load { id, study, kind, face }
+            Stmt::Load { id, study, kind, face, stands }
         }
         "contact" => words::contact(need_id(tid, line, vcol)?, f, st)?, // FEA-CONTACT (SR1636)
         "heat" => words::heat(need_id(tid, line, vcol)?, f, st)?, // FEA-CONDUCTION (SR1736)

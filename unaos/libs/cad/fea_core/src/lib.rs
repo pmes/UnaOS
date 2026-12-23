@@ -90,7 +90,7 @@ pub use study::{
 pub use study::{Progress, Stage, run_watched}; // FEAROUNDHOLE (SR1407)
 pub use kinds::{Buckle, Buckling, Kind, MODES_MAX, Modal, Mode, run_buckling_watched, run_modal_watched}; // FEA-KINDS (SR1492, SR1493)
 pub use heat::{Heat, Temperatures, Temps, temperatures}; // FEA-CONDUCTION (SR1736)
-pub use fatigue::{Cycle, Fatigue, Life, fatigue}; // FEA-FATIGUE (SR1731)
+pub use fatigue::{Beside, Cycle, End, Fatigue, Life, beside, fatigue, swinging, swinging_bodies}; // FEA-FATIGUE (SR1731, SR1761)
 pub use solve::{CONTACT_FLOPS, ENVELOPE_FLOPS, IC0_SHIFTS}; // FEAROUNDHOLE (SR1407)
 pub use result::{
     Balance, Cost, Criterion, FloorStop, floor_words, parts, ErrorEstimate, Exceeds, OutsideLinear, Peak, PinReaction, Reaction, Safety, StudyResult, Tripped,
@@ -218,6 +218,8 @@ pub enum FeaError {
     HeatWithContact,
     /// FEA-CONDUCTION (SR1736): the watts in and out differ by `apart`, over the `allowed`.
     HeatUnbalanced { into: f64, out: f64, apart: f64, allowed: f64 },
+    /// FEA-FATIGUE (SR1761): every load of a study that swings is said to stand.
+    NothingSwings,
     /// FEA-FATIGUE (SR1731): a swinging load on a material whose strength has a direction (a printed part, `id`).
     CyclePrinted { id: String },
     /// FEA-BONDED-KINDS (SR1704): a frequency or buckling study whose bodies touch without being glued.
@@ -307,6 +309,7 @@ impl fmt::Display for FeaError {
                 f,
                 "CyclePrinted: {id} is weaker across its layers than along them, and this library holds no figure for how such a part lasts under a swinging load"
             ),
+            FeaError::NothingSwings => f.write_str("NothingSwings: the study swings its loads (cycle=) and every one of them stands (swing=no): let one swing, or take cycle= out"),
             FeaError::HeatLoose => f.write_str(
                 "HeatLoose: nothing says how hot the part is: keep a face at a temperature (held=), or let one lose heat to air (film= air=)"
             ),

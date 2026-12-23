@@ -192,6 +192,8 @@ pub(super) fn rows_key<X: Face>(view: &mut View<X>, k: &str, fk: Option<FieldKey
             }
             Some(true)
         }
+        // SR1761: a load of a study that swings: it stands, or swings with the others.
+        (_, Some(FieldKey::Left | FieldKey::Right)) if matches!(kind, RowKind::Load(_)) => Some(fatigue::stand(view, kind)),
         (_, Some(FieldKey::Enter)) => Some(enter_row(view, kind)),
         (_, Some(FieldKey::Delete)) | (_, Some(FieldKey::Backspace)) => Some(remove_row(view, kind)),
         ("r", _) => Some(run(view, None)),

@@ -62,3 +62,13 @@ fn frames_heat_through_a_part() {
     f.key("Return");
     shot(&f, "03-heat-in-the-list", "Enter on + load: heat is at the end of the list");
 }
+
+/// SR1761: a plate with a hole pulled all the time and shaken across.
+#[test]
+#[ignore = "release: a plate with a hole, one load standing and one swinging"]
+fn frames_a_steady_load_beside_a_swinging_one() {
+    let f = studied("plate-steady-pull.vug");
+    let w = shot(&f, "04-steady-beside-swinging", "x, r on parts/plate-steady-pull.vug (a plate with a hole, pulled all the time and shaken across)");
+    println!("{w}");
+    assert!(w.contains("fatigue, shake swinging equally both ways, pull standing: factor ") && w.contains("the stress there swings by "));
+}

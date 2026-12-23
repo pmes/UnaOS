@@ -187,16 +187,13 @@ pub(super) fn contact(id: (String, u32), mut f: Fields, st: &mut State) -> Resul
 // ---- FEA-CONDUCTION (SR1736): what is known of the heat at one face ----
 
 /// `heat <id> study= face= <held= | power= | film= air=>` past its id: one kind (`HeatKeys`), a film over zero; refused in words
-/// where the study cannot take it (a kind, `cycle=`, a temperature load, a contact).
+/// where the study cannot take it (a kind, a temperature load, a contact).
 pub(super) fn heat(id: (String, u32), mut f: Fields, st: &mut State) -> Result<Stmt, Refusal> {
     let line = f.line;
     let study = f.target(st, "study", Kind::Study)?;
     let refuse = |what| Err(Refusal { line, col: id.1, what });
     if let Some(kind) = st.kinds.get(&study) {
         return refuse(What::HeatOnKind { study, kind: kind.to_string() });
-    }
-    if st.cycled.contains(&study) {
-        return refuse(What::HeatOnCycle { study });
     }
     if let Some(load) = st.warmed.get(&study).cloned() {
         return refuse(What::HeatAndTemperature { study, load });

@@ -22,7 +22,7 @@ THE SAME HOWEVER HOT IT IS
 THIS IS WHERE THE HEAT SETTLES, NOT HOW LONG THAT TAKES; WHAT A HOT FACE LOSES BY GLOWING IS NOT IN IT
 ON THE COARSER MESH THE HOTTEST PLACE IS 69.61 K, THE COLDEST 66.21 K AND 25.00 W GO THROUGH: APART
 FROM THIS BY 0.023 K, 0.0011 K AND 0 W
-25462 TEMPERATURES, SOLVED IN 0.7793 S; A SUPPORT THAT HOLDS THE PART GIVES ITS STRESS TOO
+25462 TEMPERATURES, SOLVED IN 0.6595 S; A SUPPORT THAT HOLDS THE PART GIVES ITS STRESS TOO
 [panel] STUDY T1 OF SINK: ELEMENT SIZE H 3 MM, CURVES AT THE
 [panel] MESHER'S OWN COUNT
 [panel] MATERIAL M1: AL-6061-T6 (E 68.9 GPA, POISSON 0.33,
@@ -84,4 +84,4 @@ heat chip puts 25.00 W into the part; heat air1 takes 2.019 W out of it; heat ai
 al-6061-t6 conducts 167 W/(m K) (recalled, ASM Handbook Vol. 2 (typical properties, 6061-T6)): taken the same however hot it is
 this is where the heat settles, not how long that takes; what a hot face loses by glowing is not in it
 on the coarser mesh the hottest place is 69.61 K, the coldest 66.21 K and 25.00 W go through: apart from this by 0.023 K, 0.0011 K and 0 W
-25462 temperatures, solved in 0.7793 s; a support that holds the part gives its stress too
+25462 temperatures, solved in 0.6595 s; a support that holds the part gives its stress too

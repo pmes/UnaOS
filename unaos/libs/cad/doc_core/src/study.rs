@@ -161,6 +161,8 @@ pub struct Solved {
     pub glued: bool,
     /// FEA-CONDUCTION (SR1736): how warm each place is, of a study with heat.
     pub heat: Option<HeatAnswer>,
+    /// SR1761: where some loads stand while the others swing, how each body lasts (one body: one).
+    pub swing: Vec<SwingAnswer>,
 }
 
 /// [`Solved::away`]: the settled figures and how far THEIR peak can be trusted.
@@ -278,7 +280,7 @@ pub fn solve_study_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut d
     let stopped = |stage: StudyStage| StudyFault::Stopped { study: s.id.clone(), line: s.line, stage };
     let mut reached = 0.0f64;
     let mut stopped_at: Option<StudyStage> = None;
-    let (mesh, (result, mut heat)) = {
+    let (mesh, (result, heat::With { mut heat, swing })) = {
         let mut tell = |stage: StudyStage, inner: Option<f64>, words: String| -> bool {
             let (a, b) = stage.span();
             reached = reached.max(a + (b - a) * inner.unwrap_or(0.0).clamp(0.0, 1.0));
@@ -304,6 +306,7 @@ pub fn solve_study_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut d
         }
     };
     let settled = fea_core::settle(&s.warmed(mesh.mesh(), tol, heat.as_ref()), &result).map_err(|e| fea_fault(s, e))?;
+    let mut swing = swing.map(|w| swing_of(s, &mesh, heat.as_ref(), (&result, settled.as_ref()), w)).transpose().map_err(|e| fea_fault(s, e))?;
     let levels = if limits.check_dofs == 0 {
         Err(Unchecked::Off)
     } else if stopped_at.is_some() {
@@ -315,9 +318,12 @@ pub fn solve_study_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut d
     if let Some(h) = &mut heat {
         h.coarse = coarse_heat(&levels);
     }
+    if let Some(w) = &mut swing {
+        w.checked(coarse_swing(&levels, tol));
+    }
     let reactions = fea_core::reaction::reactions(&s.study(mesh.mesh(), 0, tol), &result);
     let away = settled.zip(away).map(|(settled, peak)| Away { settled, peak });
-    Ok(Solved { mesh, result, peak, reactions, bodies: Vec::new(), away, contacts: Vec::new(), glued: false, heat })
+    Ok(Solved { mesh, result, peak, reactions, bodies: Vec::new(), away, contacts: Vec::new(), glued: false, heat, swing: swing.into_iter().collect() })
 }
 
 /// FEA-PEAK-ESTIMATE (LEDGER SR1428): THE CHECK OF A SOLVED STUDY'S PEAK, on request: the same study on a mesh at twice
@@ -330,19 +336,37 @@ pub fn check_peak(s: &StudyOut, solved: &Solved, limits: Limits, tol: Tol, third
     // FEA-MULTIMATERIAL (SR1588): over several bodies the one the result shows, the lowest factor of safety's.
     if !s.others.is_empty() {
         let mut all = check_bodies(s, solved, limits, tol, third, watch);
-        return (all.peaks.swap_remove(bonded::shown(&solved.bodies)), None, all.heat);
+        return (all.peaks.swap_remove(bonded::shown(&solved.bodies)), None, all.heat, all.swing);
     }
     let levels = levels(s, &solved.mesh, &solved.result, limits, tol, None, third, watch);
     let (peak, away) = trusts(s, &solved.mesh, &solved.result, solved.heat.as_ref(), solved.away.as_ref().map(|a| &a.settled), tol, &levels);
-    (peak, away, coarse_heat(&levels))
+    let swing = if s.some_stand() { alloc::vec![coarse_swing(&levels, tol)] } else { Vec::new() };
+    (peak, away, coarse_heat(&levels), swing)
 }
 
 /// [`check_peak`]'s answer: the trust in the peak, in the settled peak where one is, and the coarser mesh's temperatures (SR1736:
-/// `Temperatures::values`) of a study with heat.
-pub type PeakCheck = (PeakTrust, Option<PeakTrust>, Option<[f64; 4]>);
+/// `Temperatures::values`) of a study with heat, and (SR1761) each body's fatigue factors there where some loads stand.
+pub type PeakCheck = (PeakTrust, Option<PeakTrust>, Option<[f64; 4]>, Vec<[Option<f64>; 2]>);
 
 fn coarse_heat(levels: &Result<(Solo, Option<Solo>), Unchecked>) -> Option<[f64; 4]> {
-    levels.as_ref().ok()?.0.3.as_ref().map(|h| h.temperatures.values())
+    levels.as_ref().ok()?.0.3.heat.as_ref().map(|h| h.temperatures.values())
+}
+
+/// SR1761: one body's answer where some loads stand: `w` the study's answer to the swinging ones alone.
+fn swing_of(s: &StudyOut, mesh: &BodyMesh, heat: Option<&HeatAnswer>, all: (&StudyResult, Option<&fea_core::Settled>), w: StudyResult) -> Result<SwingAnswer, FeaError> {
+    let x = s.warmed(mesh.mesh(), Tol::DEFAULT, heat);
+    let st = fea_core::swinging(&x, &s.stands)?;
+    let own = fea_core::settle(&st, &w)?;
+    Ok(SwingAnswer::new(&s.material, &st, all, (&w, own.as_ref())))
+}
+
+/// SR1761: the coarser mesh's fatigue factors.
+fn coarse_swing(levels: &Result<(Solo, Option<Solo>), Unchecked>, tol: Tol) -> [Option<f64>; 2] {
+    let one = |l: &Solo| -> Option<[Option<f64>; 2]> {
+        let own = fea_core::settle(&l.0.warmed(l.1.mesh(), tol, l.3.heat.as_ref()), &l.2).ok()?;
+        Some(swing_of(&l.0, &l.1, l.3.heat.as_ref(), (&l.2, own.as_ref()), l.3.swing.clone()?).ok()?.factors())
+    };
+    levels.as_ref().ok().and_then(|x| one(&x.0)).unwrap_or_default()
 }
 
 /// What one mesh-and-solve did not return.
@@ -365,7 +389,7 @@ fn mesh_and_run(
     dof_cap: Option<u64>,
     tol: Tol,
     tell: &mut dyn FnMut(StudyStage, Option<f64>, String) -> bool,
-) -> Result<(BodyMesh, (StudyResult, Option<HeatAnswer>)), Level2> {
+) -> Result<(BodyMesh, (StudyResult, heat::With<StudyResult>)), Level2> {
     mesh_and_run_with(s, h, quarter, ecap, bcap, dof_cap, tol, tell, &mut |st, w| heat::run_one(s, st, w))
 }
 
@@ -410,7 +434,7 @@ fn mesh_and_run_with<R>(
             }
             match volmesh_core::general_forecast(&s.body, &params, &general, tol) {
                 Ok(fc) => {
-                    if !tell(StudyStage::Meshing, Some(0.0), forecast_words(&spelled_forecast(s, fc))) {
+                    if !tell(StudyStage::Meshing, Some(0.0), forecast_said(&spelled_forecast(s, fc), false, s.some_stand())) {
                         return Err(Level2::Stopped(StudyStage::Meshing));
                     }
                 }
@@ -454,8 +478,8 @@ fn mesh_and_run_with<R>(
     }
 }
 
-/// A level the check solved: its study, mesh, result and temperatures.
-type Solo = (StudyOut, BodyMesh, StudyResult, Option<HeatAnswer>);
+/// A level the check solved: its study, mesh, result and what comes with it.
+type Solo = (StudyOut, BodyMesh, StudyResult, heat::With<StudyResult>);
 
 /// fea_core's statement of the study's peak on `levels` (or why there are none): of the raw result, and of the result read
 /// away from `settled`'s places, each level's own by the same rule.
@@ -471,12 +495,12 @@ fn trusts(s: &StudyOut, mesh: &BodyMesh, result: &StudyResult, heat: Option<&Hea
     };
     let on = |l: &'_ Solo| -> StudyResult {
         // A level where no place is named, or whose settled read fails as its own solve would have, is read whole.
-        match fea_core::settle(&l.0.warmed(l.1.mesh(), tol, l.3.as_ref()), &l.2) {
+        match fea_core::settle(&l.0.warmed(l.1.mesh(), tol, l.3.heat.as_ref()), &l.2) {
             Ok(Some(x)) => x.result(&l.2),
             _ => l.2.clone(),
         }
     };
-    let (cs, ts) = (c.0.warmed(c.1.mesh(), tol, c.3.as_ref()), t.map(|t| t.0.warmed(t.1.mesh(), tol, t.3.as_ref())));
+    let (cs, ts) = (c.0.warmed(c.1.mesh(), tol, c.3.heat.as_ref()), t.map(|t| t.0.warmed(t.1.mesh(), tol, t.3.heat.as_ref())));
     let say = |fine: Level, c: &StudyResult, t: Option<&StudyResult>| {
         let third = ts.as_ref().zip(t).map(|(study, result)| Level { study, result });
         peak_trust(fine, Companion::Coarse { coarse: Level { study: &cs, result: c }, third })
@@ -1135,7 +1159,7 @@ pub fn meshed_words(mesh: &BodyMesh) -> String {
 /// VOLMESH-FORECAST (LEDGER SR1542): the forecast in a person's words: "meshing: about N/2 to 2N elements, about A to B MB,
 /// <seconds | minutes | tens of minutes or more>; the thinnest wall <gap> mm between <face> and <face> at (x, y, z)".
 pub fn forecast_words(fc: &volmesh_core::Forecast) -> String {
-    forecast_said(fc, false)
+    forecast_said(fc, false, false)
 }
 
 /// The most the direct solve of a contact study holds (CONTACT-PASS-COST, SR1635), on `n` elements: it is taken up to
@@ -1146,14 +1170,20 @@ fn direct_most(n: u64) -> f64 {
     8.0 * libm::sqrt(dofs * 2.0 * fea_core::CONTACT_FLOPS).min(0.5 * dofs * dofs) + 64.0 * dofs
 }
 
+/// SR1761: how much more time and memory a study takes that is solved again for the loads that swing. MEASURED on five meshes of 23,613 to
+/// 300,105 degrees of freedom, release, a loaded machine: all but the meshing 1.80 to 2.35 times as long, the bytes 1.094 to 1.109 times.
+const SWING_SECONDS: f64 = 2.0;
+const SWING_BYTES: f64 = 1.11;
+
 /// Degrees of freedom to a T10 element. MEASURED: 4.3 (30,060 elements) to 5.2 (675).
 const DOFS_PER_ELEMENT: f64 = 5.2;
 
-/// [`forecast_words`]; `contact`: the study may take the direct road of a contact, whose factor the upper figure then holds.
-fn forecast_said(fc: &volmesh_core::Forecast, contact: bool) -> String {
+/// [`forecast_words`]; `contact`: the study may take the direct road of a contact, whose factor the upper figure then holds;
+/// `twice` (SR1761): the study is solved again for the loads that swing.
+fn forecast_said(fc: &volmesh_core::Forecast, contact: bool, twice: bool) -> String {
     let (lo, hi) = (fc.elements / FORECAST_SPREAD, fc.elements.saturating_mul(FORECAST_SPREAD));
-    let mb = |n: u64| libm::ceil(n as f64 * FORECAST_BYTES_PER_ELEMENT / 1048576.0) as u64;
-    let secs = hi as f64 * FORECAST_SECONDS_PER_ELEMENT;
+    let mb = |n: u64| libm::ceil(n as f64 * FORECAST_BYTES_PER_ELEMENT * if twice { SWING_BYTES } else { 1.0 } / 1048576.0) as u64;
+    let secs = hi as f64 * FORECAST_SECONDS_PER_ELEMENT * if twice { SWING_SECONDS } else { 1.0 };
     let class = if secs <= 10.0 {
         "seconds"
     } else if secs <= 600.0 {
@@ -1164,6 +1194,9 @@ fn forecast_said(fc: &volmesh_core::Forecast, contact: bool) -> String {
     let direct = if contact { libm::ceil(direct_most(hi) / 1048576.0) as u64 } else { 0 };
     let with = if contact { " with the direct solve a contact may take" } else { "" };
     let mut w = alloc::format!("meshing: about {lo} to {hi} elements, about {} to {} MB{with}, {class}", mb(lo), mb(hi) + direct);
+    if twice {
+        w.push_str(", solved a second time for the loads that swing");
+    }
     if let Some(t) = fc.walls.first() {
         w.push_str(&alloc::format!(
             "; the thinnest wall {:.3} mm between {} and {} at ({:.3}, {:.3}, {:.3})",
@@ -1189,6 +1222,9 @@ pub fn forecast_study(s: &StudyOut, tol: Tol) -> Option<Result<volmesh_core::For
 #[path = "study_heat.rs"]
 mod heat;
 pub use heat::HeatAnswer; // FEA-CONDUCTION (SR1736)
+#[path = "study_swing.rs"]
+mod swing;
+pub use swing::SwingAnswer; // SR1761
 #[path = "study_bonded.rs"]
 mod bonded;
 pub use bonded::{CheckedBodies, SolvedBody, SolvedContact, Touch, check_bodies, touching};

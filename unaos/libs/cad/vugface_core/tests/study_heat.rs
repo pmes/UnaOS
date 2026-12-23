@@ -111,9 +111,11 @@ fn a_held_part_says_its_stress_and_its_temperatures() {
     f.key("k");
     f.run_here();
     assert!(f.v.study.shown.as_ref().unwrap().solved.heat.as_ref().unwrap().coarse.is_some());
-    // A swing beside heat is refused in words, and nothing changes.
-    let before = f.text();
+    // SR1761: heat stands beside loads that swing: the result has no answer to the swing alone, so it is to be run again.
     f.key("c");
-    assert!(f.status().iter().any(|s| s.contains("the heat is steady")), "{:?}", f.status());
-    assert_eq!(f.text(), before);
+    assert!(f.text().contains("cycle=reversed") && !study::is_current(&f.v));
+    f.key("r");
+    f.run_here();
+    println!("{:?}", f.status());
+    assert!(f.status().iter().any(|s| s.contains("NothingSwings")), "{:?}", f.status());
 }

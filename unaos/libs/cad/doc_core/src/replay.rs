@@ -215,6 +215,8 @@ pub struct StudyOut {
     pub kind: fea_core::Kind,
     /// FEA-FATIGUE (SR1732): how its loads swing, all together; None: they stand.
     pub cycle: Option<fea_core::Cycle>,
+    /// SR1761: of each of `loads`, whether it stands while the others swing.
+    pub stands: Vec<bool>,
     /// THREAD-CALLOUT (SR1671): the threads the study's bodies carry, each as a drawing writes it: none is modelled ([`crate::thread::study_words`]).
     pub threads: Vec<String>,
     /// Each support and load in document order with the statement it came from; every face named by its durable word.

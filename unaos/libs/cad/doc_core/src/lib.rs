@@ -159,6 +159,7 @@ pub use study::{Limits, Solved, StudyFault, Whose, solve_study}; // VUGSTUDYSOLV
 pub use study::{Progress, STUDY_GENERAL_GRADE, StudyStage, solve_study_watched}; // FEAROUNDHOLE (SR1409)
 pub use study::{FORECAST_BYTES_PER_ELEMENT, FORECAST_SECONDS_PER_ELEMENT, FORECAST_SPREAD, forecast_study, forecast_words}; // VOLMESH-FORECAST (SR1542)
 pub use study::meshed_words; // VOLMESH-LIP (SR1565)
+pub use study::SwingAnswer; // SR1761
 pub use study::{HeatAnswer, PeakCheck}; // FEA-CONDUCTION (SR1736)
 pub use study::{CheckedBodies, SolvedBody, SolvedContact, Touch, check_bodies, touching}; // FEA-MULTIMATERIAL (SR1588), FACE-CONTACT-KEY (SR1658)
 pub use study::{Away, CHECK_DOFS, check_peak}; // FEA-PEAK-ESTIMATE (SR1428); SR1589
@@ -393,8 +394,8 @@ pub enum Stmt {
     /// heat at one face, every temperature counted from the one the part was made at. An older build refuses it `UnknownVerb`.
     Heat { id: String, study: String, kind: HeatKind, face: String },
     /// `load <id> study=<id> [face=<word>] <force= | pressure= | bearing= | remote= at= | moment= | gravity=>`: `face`
-    /// None for gravity.
-    Load { id: String, study: String, kind: LoadKind, face: Option<String> },
+    /// None for gravity. SR1761: `swing=no`, `stands` here: in a study with `cycle=` it does not swing with the others.
+    Load { id: String, study: String, kind: LoadKind, face: Option<String>, stands: bool },
 }
 
 /// FEA-KINDS (SR1494): what a `study` statement computes beside the static stress.
@@ -839,11 +840,12 @@ pub enum What {
     /// FEA-FATIGUE (SR1732): `cycle=` on a frequency or buckling study; a `contact` in a study that has one.
     CycleOnKind { study: String, kind: String },
     ContactOnCycle { study: String, contact: String },
+    /// SR1761: `swing=no` on a load of a study that does not swing.
+    SwingOnStill { study: String, load: String },
     /// FEA-CONDUCTION (SR1736): a heat carries `found` of its value keys: exactly one of held, power, film.
     HeatKeys { heat: String, found: Vec<String> },
-    /// FEA-CONDUCTION (SR1736): a `heat` in a frequency or buckling study; in one with `cycle=`; beside a temperature load; beside a contact.
+    /// FEA-CONDUCTION (SR1736): a `heat` in a frequency or buckling study; in one beside a temperature load; beside a contact.
     HeatOnKind { study: String, kind: String },
-    HeatOnCycle { study: String },
     HeatAndTemperature { study: String, load: String },
     HeatWithContact { study: String, contact: String },
     /// FEA-BONDED-KINDS (SR1706): a `contact` in a frequency or buckling study, which takes glued bodies only.
@@ -956,10 +958,7 @@ impl core::fmt::Display for Refusal {
                 if found.is_empty() { String::new() } else { alloc::format!(" ({})", found.join(", ")) }
             ),
             What::HeatOnKind { study, kind } => write!(f, "HeatOnKind: study {study} has heat and kind={kind}; heat enters a stress study only, so take one of the two out"),
-            What::HeatOnCycle { study } => write!(
-                f,
-                "HeatOnCycle: study {study} swings its loads (cycle=) and has heat: the heat is steady, and a steady load beside a swinging one is not modelled; take one of the two out"
-            ),
+            What::SwingOnStill { study, load } => write!(f, "SwingOnStill: load {load} has swing=no and study {study} has no cycle=: none of its loads swing, so take swing=no out"),
             What::HeatAndTemperature { study, load } => write!(f, "HeatAndTemperature: study {study} has heat and load {load}: both say how hot the part is; take one of the two out"),
             What::HeatWithContact { study, contact } => write!(
                 f,

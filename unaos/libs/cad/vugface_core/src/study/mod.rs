@@ -97,7 +97,7 @@ const ADV: f32 = 8.0;
 pub const KEYS: &[(&str, &str)] = &[
     ("x", "close the study screen (a running study stops)"),
     ("Up / Down", "move between the rows; in a list, between its choices (Tab too)"),
-    ("Left / Right", "on the study row: the other studies; on a yes / no value: toggle it"),
+    ("Left / Right", "on the study row: the other studies; on a load of a study whose loads swing: it stands, or swings; on a yes / no value: toggle it"),
     ("Enter", "edit the row (pick its face again, type its numbers), choose, confirm, make the first study"),
     ("Delete / BackSpace", "remove the row (u brings it back)"),
     ("r", "run the study (one at a time; Esc stops it)"),

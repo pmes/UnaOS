@@ -327,6 +327,7 @@ pub(super) fn checked(s: &mut Solved, ts: doc_core::CheckedBodies) {
     if let Some(h) = &mut s.heat {
         h.coarse = ts.heat.or(h.coarse);
     }
+    fatigue::checked(s, &ts.swing);
     for (c, x) in s.contacts.iter_mut().zip(ts.contacts) {
         c.coarse = x;
     }
@@ -367,7 +368,8 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
     }
     out.extend(s.solved.contacts.iter().flat_map(contact_lines));
     out.extend(r.cost.floor_sentence());
-    for b in &s.solved.bodies {
+    let swing = &s.solved.swing;
+    for (i, b) in s.solved.bodies.iter().enumerate() {
         let q = &b.answer.result;
         let own = |w: String| format!("{}: {w}", b.of);
         let x = b.answer.settled.as_ref();
@@ -383,7 +385,7 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
         // FEA-FATIGUE (SR1733)
         if let Some((st, c)) = study.and_then(|x| Some((x, x.cycle?))) {
             let m = st.others.iter().find(|p| p.of == b.of).map_or(&st.material, |p| &p.material);
-            out.extend(fatigue::lines(&said, m, c).into_iter().map(own));
+            out.extend(fatigue::lines(&said, m, c, st, swing.get(i)).into_iter().map(own));
         }
         if let Some(o) = q.outside_linear.as_ref().filter(|o| matches!(o.tripped, fea_core::Tripped::Strain | fea_core::Tripped::Both)) {
             // The linear model's test reads the whole field, the places left out with it.

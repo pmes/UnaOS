@@ -68,22 +68,48 @@ pub(super) fn of_several(s: &StudyOut, st: &fea_core::bonded::BondedStudy, w: Wa
     fea_core::bonded::temperatures(st, &s.just_heats(), w).map(|t| Some(HeatAnswer::new(s, t)))
 }
 
+/// What comes with a stress result `R`: the temperatures, and where some loads stand (SR1761) the answer to the swinging ones alone.
+pub(super) struct With<R> {
+    pub heat: Option<HeatAnswer>,
+    pub swing: Option<R>,
+}
+
 /// One body's stress study, warmed by its heat first.
-pub(super) fn run_one(s: &StudyOut, st: &Study, w: Watch) -> Result<(StudyResult, Option<HeatAnswer>), FeaError> {
+pub(super) fn run_one(s: &StudyOut, st: &Study, w: Watch) -> Result<(StudyResult, With<StudyResult>), FeaError> {
     let heat = of_one(s, st, w)?;
     let mut x = st.clone();
     x.heat = heat.as_ref().map(|h| h.temperatures.whole());
     let mut r = fea_core::run_watched(&x, w)?;
+    let swing = if s.some_stand() {
+        let mut y = fea_core::swinging(&x, &s.stands)?;
+        let held = fea_core::kinds::result_bytes(&r);
+        y.budget = x.budget.saturating_sub(held);
+        let z = fea_core::run_watched(&y, w)?;
+        r.cost.bytes = r.cost.bytes.max(held.saturating_add(z.cost.bytes));
+        Some(z)
+    } else {
+        None
+    };
     r.cost.bytes = r.cost.bytes.max(heat.as_ref().map_or(0, |h| h.temperatures.bytes));
-    Ok((r, heat))
+    Ok((r, With { heat, swing }))
 }
 
 /// [`run_one`] of the glued bodies.
-pub(super) fn run_several(s: &StudyOut, st: &fea_core::bonded::BondedStudy, w: Watch) -> Result<(fea_core::bonded::BondedResult, Option<HeatAnswer>), FeaError> {
+pub(super) fn run_several(s: &StudyOut, st: &fea_core::bonded::BondedStudy, w: Watch) -> Result<(fea_core::bonded::BondedResult, With<fea_core::bonded::BondedResult>), FeaError> {
     let heat = of_several(s, st, w)?;
     let mut x = st.clone();
     x.heat = heat.as_ref().map(|h| &h.temperatures);
     let mut r = fea_core::bonded::run_watched(&x, w)?;
+    let swing = if s.some_stand() {
+        let mut y = fea_core::swinging_bodies(&x, &s.stands)?;
+        let held = r.bodies.iter().map(|b| fea_core::kinds::result_bytes(&b.result)).sum::<usize>();
+        y.budget = x.budget.saturating_sub(held);
+        let z = fea_core::bonded::run_watched(&y, w)?;
+        r.cost.bytes = r.cost.bytes.max(held.saturating_add(z.cost.bytes));
+        Some(z)
+    } else {
+        None
+    };
     r.cost.bytes = r.cost.bytes.max(heat.as_ref().map_or(0, |h| h.temperatures.bytes));
-    Ok((r, heat))
+    Ok((r, With { heat, swing }))
 }

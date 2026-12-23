@@ -62,6 +62,7 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     quarter: *quarter,
                     kind: crate::StudyKind::fea(*kind, *modes),
                     cycle: *cycle,
+                    stands: Vec::new(),
                     threads: r.threads.iter().filter(|t| t.on == *of || s.more().contains(&t.on)).map(|t| t.text.clone()).collect(),
                     supports: Vec::new(),
                     loads: Vec::new(),
@@ -112,6 +113,7 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     outs[k].0.support_on.push(on);
                 } else {
                     outs[k].0.load_on.push(on);
+                    outs[k].0.stands.push(matches!(s.plain(), Stmt::Load { stands: true, .. }));
                 }
             }
             // FEA-CONDUCTION (SR1736)

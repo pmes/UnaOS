@@ -65,7 +65,9 @@ fn what_heat_does_not_go_with_is_said() {
     let (what, said) = refused("of=low h=5 kind=modal", &hot);
     assert_eq!(what, What::HeatOnKind { study: "t1".into(), kind: "modal".into() });
     assert!(said.contains("heat enters a stress study only"));
-    assert!(refused("of=low h=5 cycle=reversed", &hot).1.contains("a steady load beside a swinging one is not modelled"));
+    // SR1761: beside `cycle=` it is read now, a load that stands.
+    let d = read(&two("of=low h=5 cycle=reversed", &hot)).unwrap();
+    assert!(replay(&d, d.tol).studies[0].some_stand());
     let (load, contact) = ("load w study=t1 temperature=20\n", "contact c1 study=t1 of=[low high]\n");
     for rest in [format!("{hot}{load}"), format!("{load}{hot}")] {
         let (what, said) = refused("of=low h=5", &rest);

@@ -1,0 +1,15 @@
+RED
+unaos/libs/cad/vugface_core/src/study/rows.rs
+- is_some_and(|s| matches!(s.plain(), Stmt::Load { stands: true, .. }))
++ is_some_and(|s| !matches!(s.plain(), Stmt::Load { .. }))
+cargo test -p vugface_core --test study_fatigue
+
+test a_load_that_stands_beside_one_that_swings ... FAILED
+test c_swings_the_loads_and_the_result_says_the_lower_factor ... ok
+test aluminium_says_it_has_no_limit_and_past_yield_there_is_no_life ... ok
+test a_clamp_keeps_its_place_beside_the_figure ... ok
+test glued_bodies_each_have_their_own_and_a_contact_is_refused_in_words ... ok
+thread 'a_load_that_stands_beside_one_that_swings' (21544) panicked at unaos/libs/cad/vugface_core/tests/study_fatigue.rs:163:5:
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.63s
+
+restored byte for byte

@@ -149,6 +149,13 @@ impl Support {
     }
 }
 
+impl Support {
+    /// Whether it moves what it holds.
+    pub fn moves(&self) -> bool {
+        matches!(self, Support::Moved { .. } | Support::CylinderMoved { .. } | Support::PointMoved { .. })
+    }
+}
+
 /// A load on the body.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Load {

@@ -111,6 +111,7 @@ pub fn finish<X: Face>(view: &mut View<X>, job: &Job, out: Outcome, secs: f64) {
                     if let Some(h) = &mut s.solved.heat {
                         h.coarse = pt.2.or(h.coarse);
                     }
+                    fatigue::checked(&mut s.solved, &pt.3);
                 }
             }
         }

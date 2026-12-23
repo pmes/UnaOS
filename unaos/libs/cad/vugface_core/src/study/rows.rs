@@ -80,7 +80,7 @@ pub fn rows<X: Face>(view: &View<X>) -> Vec<Row> {
     // FEA-KINDS (SR1495): the kind said after the body only when the study names one (a stress study's row as before).
     let kind = match studies(doc).get(view.study.at.min(n.saturating_sub(1))).map(|x| x.0).and_then(|i| doc.stmts.get(i)).map(|s| s.plain()) {
         Some(Stmt::Study { kind: Some(k), modes, .. }) => format!(" {};", doc_core::StudyKind::fea(Some(*k), *modes).words()),
-        Some(Stmt::Study { cycle: Some(c), .. }) => format!(" {};", fatigue::swing_words(*c)), // FEA-FATIGUE (SR1733)
+        Some(Stmt::Study { cycle: Some(c), .. }) => format!(" {};", fatigue::row_words(doc, &id, *c)), // FEA-FATIGUE (SR1733)
         _ => String::new(),
     };
     out.push(row(RowKind::Study, format!("study {id} of {}:{kind} element size h {} mm, {curves}{others}{}{}", bonded::names(doc, &id, &of), plain(h), bonded::contacts(doc, &id, &failed), study_fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), study_fail.is_some()));
@@ -97,10 +97,10 @@ pub fn rows<X: Face>(view: &View<X>) -> Vec<Row> {
         }
     }
     for i in load {
-        if let Stmt::Load { id: lid, kind, face, .. } = doc.stmts[i].plain() {
+        if let Stmt::Load { id: lid, kind, face, stands, .. } = doc.stmts[i].plain() {
             let on = face.as_ref().map(|f| format!(" on {f}{}{}", bonded::on_body(&doc.stmts[i]), face_note(view, lid))).unwrap_or_default();
             let fail = failed(lid);
-            out.push(row(RowKind::Load(i), format!("load {lid}: {}{on}{}", load_words(kind), fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), fail.is_some()));
+            out.push(row(RowKind::Load(i), format!("load {lid}: {}{on}{}{}", load_words(kind), if *stands { fatigue::STANDS } else { "" }, fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), fail.is_some()));
         }
     }
     out.extend(heat::rows(view, doc, &id, &failed));
@@ -381,7 +381,9 @@ pub(super) fn finish_draft<X: Face>(view: &mut View<X>, d: Draft) -> bool {
         }
         What::Load(k) => {
             let id = d.replaces.and_then(|i| doc.stmts.get(i)).and_then(|s| s.id().map(String::from)).unwrap_or_else(|| fresh_id(&doc, "load"));
-            Stmt::Load { id, study: sid.clone(), kind: k.clone(), face: if matches!(k, LoadKind::Gravity(_) | LoadKind::Temperature(_)) { None } else { d.face.clone() } }
+            // SR1761: a load that stands goes on standing when it is edited.
+            let stands = d.replaces.and_then(|i| doc.stmts.get(i)).is_some_and(|s| matches!(s.plain(), Stmt::Load { stands: true, .. }));
+            Stmt::Load { id, study: sid.clone(), kind: k.clone(), face: if matches!(k, LoadKind::Gravity(_) | LoadKind::Temperature(_)) { None } else { d.face.clone() }, stands }
         }
         What::Heat(k) => {
             let id = d.replaces.and_then(|i| doc.stmts.get(i)).and_then(|s| s.id().map(String::from)).unwrap_or_else(|| fresh_id(&doc, "heat"));

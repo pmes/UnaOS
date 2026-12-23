@@ -367,7 +367,8 @@ pub fn peak_trust(fine: Level, companion: Companion) -> PeakTrust {
 pub fn percent(x: f64, up: bool) -> String {
     let v = x * 100.0;
     let scale = if v < 10.0 { 100.0 } else { 10.0 };
-    let shown = if up { libm::ceil(v * scale - 1e-9) / scale } else { libm::round(v * scale) / scale };
+    // + 0.0: a rounding's share is "0.00 %", never "-0.00 %".
+    let shown = if up { libm::ceil(v * scale - 1e-9) / scale } else { libm::round(v * scale) / scale } + 0.0;
     if v < 10.0 { format!("{shown:.2} %") } else { format!("{shown:.1} %") }
 }
 

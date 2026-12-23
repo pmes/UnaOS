@@ -1,4 +1,6 @@
-# Heat through a part
+# Heat through a part, and a weight that stays while something shakes
+
+## Heat
 
 You can now say where heat goes into a part and where it leaves, and see how warm every place gets. If the part is held, you also see the stress that heat makes.
 
@@ -18,3 +20,14 @@ Picture 02, `frames/02-hot-bore.png`: a steel block with something 80 degrees ho
 **Still owed**
 - How well each metal conducts heat is from memory, for four metals. Someone has to read the figures against a printed handbook. Structural steel A36 has none, so it is refused.
 - Every face that loses heat to air has to be picked by itself. The heat sink took 23. One line for "all the rest" should come next.
+
+## A weight that stays while something shakes
+Until now either every load on a part swung, or none did. Most real parts carry something all the time and are shaken as well. Now you can say which: on the study screen, put the
+cursor on a load and press Left or Right, and it stands while the others swing. Heat always stands.
+
+Picture 04, `frames/04-steady-beside-swinging.png`: a plate with a hole, pulled all the time with 6 kN and shaken across with 40 N. It lasts: its factor against repeated loading is 1.53. The lower figure is 1.35, against
+bending for good, and it comes at the end of the shake where the small force points the other way from how you drew it. The old screen looked only at the way you drew it.
+
+It is solved twice, so it takes about twice as long.
+
+A support you move goes on swinging with the loads. A word to make it stand can be added.
