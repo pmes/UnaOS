@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use matrix::Finder;
 use matrix::browser::BrowserView;
 use usage_core::browse::{self, DWELL_MS, Mode, ROW_H, View};
-use usage_core::card::{Preview, facts_with};
+use usage_core::card::{Open, Preview, facts_with};
 use usage_core::model::Config;
 use usage_core::treemap::Rect;
 
@@ -136,6 +136,42 @@ fn browsercard_revealed_from_the_by_size_view() {
     assert!(BrowserView::open(&f, "no such", config(), Mode::List, LIST, WINDOW).is_err());
 }
 
+/// BROWSER-CARD-BIG (LEDGER SR1828) over a real tree: `CARD_TREE`'s folder `big`, from the end of the rest to the first
+/// card and to the full one, a frame every 16 ms; the longest frame.
+#[test]
+#[ignore = "rests on CARD_TREE/big and prints how long its card took"]
+fn browsercard_big_measure() {
+    let root = PathBuf::from(std::env::var("CARD_TREE").expect("CARD_TREE: a folder that holds `big`"));
+    let mut v = view(&root);
+    let q = v.pane.row_rect(index(&v, "big"));
+    let start = Instant::now();
+    let ms = |t: Instant| t.elapsed().as_millis() as u64;
+    v.pane.pointer(Some(q.centre()), 0);
+    let (mut first, mut longest, mut said) = (None, Duration::ZERO, Vec::new());
+    loop {
+        v.pane.tick(ms(start));
+        let f = Instant::now();
+        let new = v.frame();
+        longest = longest.max(f.elapsed());
+        if let Some(c) = v.pane.card() {
+            let at = ms(start) - DWELL_MS;
+            if first.is_none() || (new && said.last().is_none_or(|l: &(u64, String)| at > l.0 + 4_000)) {
+                said.push((at, c.layout.facts.join(" / ")));
+            }
+            first.get_or_insert(at);
+            if !v.walking() {
+                println!("MEASURE first_ms={} full_ms={at} longest_frame_us={}", first.unwrap(), longest.as_micros());
+                said.push((at, c.layout.facts.join(" / ")));
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    for (at, s) in said {
+        println!("  {at} ms: {s}");
+    }
+}
+
 struct FontText(font_core::ui::Engine<'static>);
 
 impl usage_core::face::Text for FontText {
@@ -154,6 +190,89 @@ impl usage_core::face::Text for FontText {
     }
 }
 
+/// The repo's Inter as the frames draw their words with it.
+fn inter() -> FontText {
+    let font: &'static [u8] = Box::leak(std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fonts/inter/InterVariable.ttf")).unwrap().into_boxed_slice());
+    let mut e = font_core::ui::Engine::new(8 << 20);
+    e.set_px_per_pt(1.0);
+    e.add_face("Inter", font_core::ui::Role::Sans, false, font_core::Font::parse(font).unwrap());
+    FontText(e)
+}
+
+/// `list` (LIST's size) and the card over it, at twice their size.
+fn frame(out: &Path, name: &str, list: &[u8], c: &Open<usize>, text: &mut FontText) {
+    let (w, h) = (WINDOW.w, WINDOW.h.max(c.rect.y + c.rect.h + 8));
+    let mut px = [236u8, 236, 240, 255].repeat((w * h) as usize);
+    browse::compose(&mut px, w, h, Rect::new(0, 0, LIST.w, LIST.h), list);
+    browse::compose(&mut px, w, h, c.rect, &c.paint(false, Some(text)));
+    let at = |i: i32| ((i / (w * 2) / 2 * w + i % (w * 2) / 2) * 4) as usize;
+    let big: Vec<u8> = (0..w * h * 4).flat_map(|i| px[at(i)..at(i) + 4].to_vec()).collect();
+    std::fs::write(out.join(name), gneiss_pal::dsp::image::encode_rgba(w as u32 * 2, h as u32 * 2, &big).unwrap()).unwrap();
+}
+
+/// BROWSER-CARD-BIG (LEDGER SR1828): one very large folder's card as it opens, while it is counted, once it is, and when
+/// there is too much in it. The folder is made up in memory; the walk and the card are the browser's own.
+#[test]
+#[ignore = "writes the frames for Peter into CARD_FRAMES"]
+fn browsercard_big_frames() {
+    use usage_core::browse::{Known, Pane, Row};
+    use usage_core::held::{Costs, Held, MemHeld};
+    use usage_core::model::{Budget, Count, build_watched};
+    let out = PathBuf::from(std::env::var("CARD_FRAMES").expect("CARD_FRAMES: a folder"));
+    let (now, day) = (1_790_000_000u64, 86_400u64);
+    let mut m = MemHeld::new(Costs { unit: 512, per_file_blocks: 0, write_margin: 0 });
+    for i in 0..300_000u64 {
+        let blocks = 2_000 + (i * 7919) % 9_000;
+        m.counted(&format!("/Home/Camera backup/IMG_{i:06}.jpg"), blocks, blocks * 512, now - day * (3 + i % 900));
+    }
+    m.counted("/Home/Letters/to the bank.txt", 9, 4_000, now - day);
+    m.counted("/Home/plan.pdf", 700, 350_000, now - day * 3);
+    m.facts_mut("/Home/Camera backup").unwrap().mtime = now - 3 * day;
+    let config = Config { now, old_days: None, old_min_blocks: 0, whole_volume: false };
+    let rows: Vec<Row> = [("Camera backup", matrix_core::Kind::Dir), ("Letters", matrix_core::Kind::Dir), ("plan.pdf", matrix_core::Kind::File)]
+        .iter()
+        .map(|(n, kind)| Row { path: format!("/Home/{n}"), name: n.to_string(), kind: *kind, depth: 0 })
+        .collect();
+    let mut text = inter();
+    let list = browse::paint_list(&rows, LIST, Some(0), &|_| None, false, Some(&mut text));
+    struct NoPictures;
+    impl usage_core::card::Previews for NoPictures {
+        fn preview(&mut self, _: &usage_core::card::Ask) -> Preview {
+            Preview::None
+        }
+    }
+    let facts = m.facts("/Home/Camera backup");
+    let mut count = Count::new(m.costs, config);
+    let mut p = Pane::new(rows, Mode::List, LIST, WINDOW);
+    p.pointer(Some((40, 9)), 0);
+    p.tick(DWELL_MS);
+    let mut words = String::from("What a very large folder's card says, from its opening to its end. It never moves.\n");
+    let mut shot = |p: &Pane, name: &str| {
+        let c = p.card().unwrap();
+        frame(&out, name, &list, c, &mut text);
+        words += &format!("\n{name} ({} x {})\n  {}\n", c.rect.w, c.rect.h, c.layout.facts.join("\n  ").trim_end());
+    };
+    p.poll(Known::SoFar(&count), &mut |_| facts.clone(), &mut NoPictures);
+    shot(&p, "6-big-opens.png");
+    let mut said = 0;
+    let u = build_watched(&mut m, "/Home", &Budget::default(), config, &mut |path, t| {
+        count.note(path, t);
+        said += 1;
+        if said == 120 {
+            p.poll(Known::SoFar(&count), &mut |_| None, &mut NoPictures);
+            shot(&p, "7-big-counting.png");
+            count.stopped = true;
+            p.poll(Known::SoFar(&count), &mut |_| None, &mut NoPictures);
+            shot(&p, "9-big-too-much.png");
+            count.stopped = false;
+        }
+    })
+    .unwrap();
+    p.poll(Known::Whole(&u), &mut |_| None, &mut NoPictures);
+    shot(&p, "8-big-whole.png");
+    std::fs::write(out.join("words-big.txt"), words).unwrap();
+}
+
 /// The five cards for Peter, each beside its row at twice its size, and what each says in words.
 #[test]
 #[ignore = "writes the frames for Peter into CARD_FRAMES"]
@@ -168,11 +287,7 @@ fn browsercard_frames() {
     if let Ok(p) = std::env::var("CARD_FILM") {
         std::fs::copy(p, d.path().join("film.mp4")).unwrap();
     }
-    let font: &'static [u8] = Box::leak(std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fonts/inter/InterVariable.ttf")).unwrap().into_boxed_slice());
-    let mut e = font_core::ui::Engine::new(8 << 20);
-    e.set_px_per_pt(1.0);
-    e.add_face("Inter", font_core::ui::Role::Sans, false, font_core::Font::parse(font).unwrap());
-    let mut text = FontText(e);
+    let mut text = inter();
     let mut v = view(d.path());
     let (mut t, mut words) = (1_000, String::from("What each card says (its picture apart).\n"));
     for (k, name) in ["portrait.jpg", "Trip", "notes.txt", "film.mp4", "model.zzz"].into_iter().enumerate() {
@@ -181,14 +296,8 @@ fn browsercard_frames() {
             std::thread::sleep(Duration::from_millis(5));
         }
         let c = v.pane.card().unwrap();
-        let (w, h) = (WINDOW.w, WINDOW.h.max(c.rect.y + c.rect.h + 8));
-        let mut px = [236u8, 236, 240, 255].repeat((w * h) as usize);
         let list = browse::paint_list(v.pane.rows(), LIST, Some(c.item), &|p| v.pane.picture(p).cloned(), false, Some(&mut text));
-        browse::compose(&mut px, w, h, Rect::new(0, 0, LIST.w, LIST.h), &list);
-        browse::compose(&mut px, w, h, c.rect, &c.paint(false, Some(&mut text)));
-        let at = |i: i32| ((i / (w * 2) / 2 * w + i % (w * 2) / 2) * 4) as usize;
-        let big: Vec<u8> = (0..w * h * 4).flat_map(|i| px[at(i)..at(i) + 4].to_vec()).collect();
-        std::fs::write(out.join(format!("{}-{}.png", k + 1, ["picture", "folder", "text", "film", "unknown"][k])), gneiss_pal::dsp::image::encode_rgba(w as u32 * 2, h as u32 * 2, &big).unwrap()).unwrap();
+        frame(&out, &format!("{}-{}.png", k + 1, ["picture", "folder", "text", "film", "unknown"][k]), &list, c, &mut text);
         words += &format!("\n{name}\n  {}\n", says.join("\n  "));
         if let Some(Preview::Lines(l)) = a {
             words += &format!("  {}\n", l.join("\n  "));

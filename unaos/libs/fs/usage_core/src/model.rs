@@ -163,13 +163,14 @@ pub struct Large {
     pub is_trash: bool,
 }
 
-/// Put `name` among `top`, largest first and then by name, if it is one of the [`LARGEST`].
-fn rank(top: &mut Vec<Large>, name: &str, blocks: u64, is_trash: bool) {
+/// Put `name` among `top`, largest first and then by name, if it is one of the [`LARGEST`]: true when it is.
+fn rank(top: &mut Vec<Large>, name: &str, blocks: u64, is_trash: bool) -> bool {
     let at = top.partition_point(|l| l.blocks > blocks || (l.blocks == blocks && l.name.as_str() < name));
     if at < LARGEST {
         top.truncate(LARGEST - 1);
         top.insert(at, Large { name: String::from(name), blocks, is_trash });
     }
+    at < LARGEST
 }
 
 /// A file with kept versions (the plan simulates removals on these).
@@ -323,6 +324,69 @@ struct Sum {
     node: Option<usize>,
 }
 
+/// What a walk has counted of one folder that lies directly in the one it walks (BROWSER-CARD-BIG, LEDGER SR1828). While
+/// it is under way every figure is of what was met so far: none ever goes down, none passes the final one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tally {
+    /// Entries at or below it, itself included.
+    pub items: u64,
+    pub blocks: u64,
+    /// The largest of what is directly in it and wholly counted.
+    pub largest: Vec<Large>,
+    /// The oldest and newest change of a file below it; only once it is done.
+    pub changed: (u64, u64),
+    /// All of it is counted.
+    pub done: bool,
+}
+
+/// How many entries a watched walk visits between two words about the folder it is in.
+pub const SAY_EVERY: u64 = 1024;
+
+/// What a face keeps of a walk under way ([`build_watched`]'s words): the folder being counted and the finished ones, at
+/// most [`Count::most`] of them.
+#[derive(Clone, Debug)]
+pub struct Count {
+    pub costs: Costs,
+    pub config: Config,
+    /// The walk ended before its end (a limit): what is here is all there will be.
+    pub stopped: bool,
+    pub most: usize,
+    under_way: Option<(String, Tally)>,
+    done: BTreeMap<String, Tally>,
+}
+
+impl Count {
+    pub fn new(costs: Costs, config: Config) -> Count {
+        Count { costs, config, stopped: false, most: Budget::default().max_listed, under_way: None, done: BTreeMap::new() }
+    }
+    /// The walk says `t` of the folder at `path`.
+    pub fn note(&mut self, path: &str, t: &Tally) {
+        if !t.done {
+            self.under_way = Some((String::from(path), t.clone()));
+            return;
+        }
+        self.under_way = self.under_way.take().filter(|u| u.0 != path);
+        if self.done.len() < self.most {
+            self.done.insert(String::from(path), t.clone());
+        }
+    }
+    /// Take over all that `newer` holds, leaving it empty.
+    pub fn take(&mut self, newer: &mut Count) {
+        if newer.under_way.is_some() || !newer.done.is_empty() {
+            self.under_way = newer.under_way.take();
+        }
+        for (p, t) in core::mem::take(&mut newer.done) {
+            if self.done.len() < self.most {
+                self.done.insert(p, t);
+            }
+        }
+    }
+    /// What is counted of the folder at `path`.
+    pub fn of(&self, path: &str) -> Option<&Tally> {
+        self.done.get(path).or_else(|| self.under_way.as_ref().filter(|u| u.0 == path).map(|u| &u.1))
+    }
+}
+
 /// What a folder's children past the kept ones come to.
 #[derive(Default)]
 struct Rest {
@@ -352,8 +416,18 @@ fn span(oldest: &mut u64, newest: &mut u64, changed: (u64, u64)) {
     *newest = (*newest).max(changed.1);
 }
 
+/// Who is told, as the walk goes, what is counted of the folder it is in.
+type Watch<'b> = &'b mut dyn FnMut(&str, &Tally);
+
 struct Walker<'b> {
     budget: &'b Budget,
+    watch: Option<Watch<'b>>,
+    /// Watched: the folder directly in the root that the walk is in, its count so far, and the walk's own figures
+    /// (`met`, `held`) when it went in.
+    under: Option<(String, Tally, u64, u64)>,
+    /// Entries read, and the blocks attributed to them.
+    met: u64,
+    held: u64,
     config: Config,
     nodes: Vec<Node>,
     free_slots: Vec<usize>,
@@ -374,6 +448,14 @@ struct Walker<'b> {
 }
 
 impl Walker<'_> {
+    /// Tell the watcher where the folder under way stands.
+    fn say(&mut self) {
+        if let (Some(w), Some((path, t, met, held))) = (&mut self.watch, &mut self.under) {
+            (t.items, t.blocks) = (self.met - *met, self.held - *held);
+            w(path, t);
+        }
+    }
+
     fn alloc(&mut self, n: Node) -> Option<usize> {
         if self.live >= self.budget.max_nodes {
             return None;
@@ -439,7 +521,16 @@ impl Walker<'_> {
         if depth > self.budget.max_walk_depth {
             return Err(Refusal::Budget { what: "folder depth", seen: depth as u64, limit: self.budget.max_walk_depth as u64 });
         }
+        // A watched walk counts up to the limit and stops there (its watcher has the figures so far); an unwatched one is
+        // refused by the listing that would pass it, below.
+        if self.watch.is_some() && self.entries >= self.budget.max_entries {
+            self.say();
+            return Err(Refusal::Budget { what: "entries", seen: self.entries + 1, limit: self.budget.max_entries });
+        }
         self.entries += 1;
+        if self.entries % SAY_EVERY == 0 {
+            self.say();
+        }
         let Some(f) = vol.facts(path) else {
             if depth == 0 {
                 return Err(Refusal::Walk(String::from(path)));
@@ -459,6 +550,11 @@ impl Walker<'_> {
             views.push(VersionView { seq: v.seq, mtime: v.mtime, size: v.size, kept: v.kept, only });
         }
         views.reverse();
+        if self.watch.is_some() && depth == 1 && f.kind == Kind::Dir {
+            self.under = Some((String::from(path), Tally::default(), self.met, self.held));
+        }
+        self.met += 1;
+        self.held += own + vers;
         let kind = match f.kind {
             Kind::Dir => NodeKind::Dir,
             Kind::File => NodeKind::File,
@@ -519,7 +615,7 @@ impl Walker<'_> {
             let mut names = vol.names(path).map_err(|_| ()).unwrap_or_default();
             names.retain(|n| !n.is_empty() && n != "." && n != "..");
             let n = names.len() as u64;
-            if self.entries.saturating_add(n) > self.budget.max_entries {
+            if self.watch.is_none() && self.entries.saturating_add(n) > self.budget.max_entries {
                 return Err(Refusal::Budget { what: "entries", seen: self.entries.saturating_add(n), limit: self.budget.max_entries });
             }
             let mut kept: Vec<(u64, String, usize)> = Vec::new();
@@ -553,8 +649,11 @@ impl Walker<'_> {
                 sum.trash_b += s.trash_b;
                 sum.items += s.items;
                 span(&mut sum.oldest, &mut sum.newest, (s.oldest, s.newest));
-                if node.is_some() {
-                    rank(&mut largest, &name, s.blocks, self.trash_dirs.contains_key(&cp));
+                if node.is_some() || (depth == 1 && self.under.is_some()) {
+                    let new = rank(&mut largest, &name, s.blocks, self.trash_dirs.contains_key(&cp));
+                    if let (true, 1, Some(u)) = (new, depth, &mut self.under) {
+                        u.1.largest.clone_from(&largest);
+                    }
                 }
                 match s.node {
                     Some(i) => {
@@ -620,6 +719,13 @@ impl Walker<'_> {
                 }
                 self.nodes[me].children = children;
                 self.nodes[me].largest = largest;
+            }
+            if depth == 1 {
+                if let Some(u) = &mut self.under {
+                    (u.1.changed, u.1.done) = ((sum.oldest, sum.newest), true);
+                }
+                self.say();
+                self.under = None;
             }
         } else if in_trash {
             sum.trash_b = 0;
@@ -689,6 +795,17 @@ pub fn touches(a: &[(u64, u64)], pinned: &[(u64, u64)]) -> bool {
 
 /// Walk `root` on `vol` and build the model.
 pub fn build<H: Held>(vol: &mut H, root: &str, budget: &Budget, config: Config) -> Result<Usage, Refusal> {
+    built(vol, root, budget, config, None)
+}
+
+/// [`build`], telling `watch` as it goes what is counted of each folder directly in `root` (BROWSER-CARD-BIG SR1828): the
+/// one it is in every [`SAY_EVERY`] entries, each finished one once. The model is the same; past the budget's entries it
+/// counts up to the limit before it is refused.
+pub fn build_watched<H: Held>(vol: &mut H, root: &str, budget: &Budget, config: Config, watch: &mut dyn FnMut(&str, &Tally)) -> Result<Usage, Refusal> {
+    built(vol, root, budget, config, Some(watch))
+}
+
+fn built<'b, H: Held>(vol: &mut H, root: &str, budget: &'b Budget, config: Config, watch: Option<Watch<'b>>) -> Result<Usage, Refusal> {
     let costs = vol.costs();
     let totals = vol.totals();
     if let Some(t) = totals {
@@ -704,6 +821,10 @@ pub fn build<H: Held>(vol: &mut H, root: &str, budget: &Budget, config: Config) 
     }
     let mut w = Walker {
         budget,
+        watch,
+        under: None,
+        met: 0,
+        held: 0,
         config,
         nodes: Vec::new(),
         free_slots: Vec::new(),

@@ -30,9 +30,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::model::touches;
+use crate::model::{Count, Large, touches};
 use crate::class::Class;
 use crate::face::{Item, Target, Text, fill, frame, rgba, tok};
+use crate::held::Facts;
 use crate::model::{NodeKind, Usage};
 use crate::treemap::Rect;
 use crate::words;
@@ -208,11 +209,12 @@ impl Content {
     }
 }
 
-fn parent_words(u: &Usage, path: &str) -> String {
+/// Where the thing at `path` is, in a view of a whole disk or of a folder.
+fn parent_words(whole: bool, path: &str) -> String {
     match path.trim_end_matches('/').rsplit_once('/') {
         Some(("", _)) => String::from("In /"),
         Some((p, _)) => format!("In {p}"),
-        None if u.parts.is_some() => String::from("In /"),
+        None if whole => String::from("In /"),
         None => String::from("In this folder"),
     }
 }
@@ -290,9 +292,30 @@ fn folder_share(u: &Usage, i: usize, level: Option<usize>) -> String {
     }
 }
 
+/// "Largest: a 3 MB (44%), b 1 MB (15%)": `more` is what follows a size. A name keeps at most `cut` letters.
+fn largest_line(head: &str, l: &[Large], unit: u64, cut: usize, more: &dyn Fn(u64) -> String) -> Option<String> {
+    let of = |l: &Large| format!("{} {}{}", if l.is_trash { "Trash".into() } else { words::shorten_middle(&l.name, cut) }, words::blocks(l.blocks, unit), more(l.blocks));
+    (!l.is_empty()).then(|| format!("{head}: {}", l.iter().map(of).collect::<Vec<_>>().join(", ")))
+}
+
+/// When a folder's files changed, from its oldest and newest change (0: not known).
+fn changed_line((oldest, newest): (u64, u64), now: u64) -> Option<String> {
+    let (o, w) = (words::ago(oldest, now), words::ago(newest, now));
+    match (oldest, newest) {
+        (1.., 1..) if o != w => Some(format!("Changed between {o} and {w}")),
+        (_, 1..) => Some(format!("Changed {w}")),
+        _ => None,
+    }
+}
+
 /// What the card says about `item` in a view of the folder `level` (None: a view of no folder) whose items hold
 /// `view_total` blocks: an item drawn inside a folder of the view also says its share of that folder (SR1594).
 pub fn content_at(u: &Usage, item: &Item, view_total: u64, level: Option<usize>) -> Content {
+    content_cut(u, item, view_total, level, usize::MAX)
+}
+
+/// [`content_at`], a folder's largest named with at most `cut` letters each.
+fn content_cut(u: &Usage, item: &Item, view_total: u64, level: Option<usize>, cut: usize) -> Content {
     let unit = u.unit();
     let now = u.config.now;
     let sz = |n: u64| words::blocks(n, unit);
@@ -346,7 +369,7 @@ pub fn content_at(u: &Usage, item: &Item, view_total: u64, level: Option<usize>)
                 };
             }
             let title = if n.is_trash { String::from("Trash") } else if n.name.is_empty() { String::from(if u.parts.is_some() { "This disk" } else { "This folder" }) } else { n.name.clone() };
-            let mut facts = alloc::vec![words::kind_line(&n.name, n.kind), parent_words(u, &n.path)];
+            let mut facts = alloc::vec![words::kind_line(&n.name, n.kind), parent_words(u.parts.is_some(), &n.path)];
             // A file's own sub-cell (its versions drawn beside it) speaks for the whole file.
             let weight = if matches!(item.target, Target::Own(_)) { n.blocks } else { item.weight };
             let mut share = format!("{} \u{00b7} {}{} of this view", sz(n.blocks), folder_share(u, i, level), words::share(weight, view_total));
@@ -355,22 +378,9 @@ pub fn content_at(u: &Usage, item: &Item, view_total: u64, level: Option<usize>)
             }
             facts.push(share);
             if n.kind == NodeKind::Dir {
-                facts.push(if n.items == 2 { String::from("1 item") } else { format!("{} items", n.items.saturating_sub(1)) });
-                let big: Vec<String> = n
-                    .largest
-                    .iter()
-                    .map(|c| format!("{} {} ({})", if c.is_trash { "Trash" } else { c.name.as_str() }, sz(c.blocks), words::share(c.blocks, n.blocks)))
-                    .collect();
-                if !big.is_empty() {
-                    facts.push(format!("Largest: {}", big.join(", ")));
-                }
-                match (n.oldest, n.newest) {
-                    (o, w) if o > 0 && w > 0 && words::ago(o, now) != words::ago(w, now) => {
-                        facts.push(format!("Changed between {} and {}", words::ago(o, now), words::ago(w, now)))
-                    }
-                    (_, w) if w > 0 => facts.push(format!("Changed {}", words::ago(w, now))),
-                    _ => {}
-                }
+                facts.push(words::items(n.items.saturating_sub(1), false));
+                facts.extend(largest_line("Largest", &n.largest, unit, cut, &|b| format!(" ({})", words::share(b, n.blocks))));
+                facts.extend(changed_line((n.oldest, n.newest), now));
                 if n.is_trash {
                     facts.push(String::from("Things you moved to the Trash. They can be put back until the Trash is emptied."));
                 }
@@ -378,7 +388,7 @@ pub fn content_at(u: &Usage, item: &Item, view_total: u64, level: Option<usize>)
                 return Content { title, facts, kind: None, path: None };
             }
             let f = FileFacts { kind: n.kind, mtime: n.mtime, vers: n.vers, versions: n.versions.len(), trashed_at: n.trashed_at, in_trash: n.in_trash };
-            file_lines(u, title, facts, &n.name, &n.path, n.blocks, &f)
+            file_lines(now, unit, removal_of(u, &n.path, n.blocks, n.in_trash), title, facts, &n.name, &n.path, &f)
         }
     }
 }
@@ -396,15 +406,15 @@ pub struct FileFacts {
 }
 
 /// The card's lines for a file, a link or a special file after its title and first lines (`facts`: where it is and
-/// what it holds): the ONE file branch [`content`] and [`content_of_entry`] both say.
-pub fn file_lines(u: &Usage, title: String, mut facts: Vec<String>, name: &str, path: &str, blocks: u64, f: &FileFacts) -> Content {
-    let now = u.config.now;
+/// what it holds), `last` its last: the ONE file branch [`content`], [`content_of_entry`] and [`content_so_far`] say.
+#[allow(clippy::too_many_arguments)]
+fn file_lines(now: u64, unit: u64, last: String, title: String, mut facts: Vec<String>, name: &str, path: &str, f: &FileFacts) -> Content {
     if f.mtime > 0 {
         facts.push(format!("Changed {}", words::ago(f.mtime, now)));
     }
     if f.vers > 0 {
         let k = f.versions;
-        facts.push(format!("+{k} kept version{} holding {}", if k == 1 { "" } else { "s" }, words::blocks(f.vers, u.unit())));
+        facts.push(format!("+{k} kept version{} holding {}", if k == 1 { "" } else { "s" }, words::blocks(f.vers, unit)));
     }
     if let Some(t) = f.trashed_at {
         facts.push(format!("Moved to the Trash {}", words::ago(t, now)));
@@ -415,7 +425,7 @@ pub fn file_lines(u: &Usage, title: String, mut facts: Vec<String>, name: &str, 
         NodeKind::Other => facts.push(String::from("A special file (a device, a pipe or a socket); it is never opened.")),
         _ => {}
     }
-    facts.push(removal_of(u, path, blocks, f.in_trash));
+    facts.push(last);
     let kind = if f.kind == NodeKind::File { kind_of(name) } else { None };
     Content { title, facts, kind, path: kind.map(|_| String::from(path)) }
 }
@@ -435,24 +445,32 @@ pub fn folder_total(u: &Usage, folder: &str) -> u64 {
 /// and the usage model of its folder (built once per folder visit, off the face's thread). A row the model kept is the
 /// SAME card the usage view shows ([`content`]); a row the model folded into "Everything else" (the usual case in a
 /// big folder) says its own facts through the same file branch ([`file_lines`]), its share of the same folder total.
-pub fn content_of_entry(u: &Usage, facts: &crate::held::Facts, path: &str) -> Content {
-    let total = folder_total(u, folder_of(path));
-    if let Some(i) = u.find(path) {
-        let n = &u.nodes[i];
-        let item = Item { target: Target::Node(i), weight: n.blocks, class: n.class, label: n.name.clone(), mtime: n.mtime };
-        return content(u, &item, total);
-    }
-    let name = words::name_of(path);
-    let kind = match facts.kind {
+pub fn content_of_entry(u: &Usage, facts: &Facts, path: &str) -> Content {
+    entry_cut(u, facts, path, usize::MAX)
+}
+
+fn node_kind(k: matrix_core::Kind) -> NodeKind {
+    match k {
         matrix_core::Kind::Dir => NodeKind::Dir,
         matrix_core::Kind::File => NodeKind::File,
         matrix_core::Kind::Symlink => NodeKind::Link,
         matrix_core::Kind::Other => NodeKind::Other,
-    };
+    }
+}
+
+fn entry_cut(u: &Usage, facts: &Facts, path: &str, cut: usize) -> Content {
+    let total = folder_total(u, folder_of(path));
+    if let Some(i) = u.find(path) {
+        let n = &u.nodes[i];
+        let item = Item { target: Target::Node(i), weight: n.blocks, class: n.class, label: n.name.clone(), mtime: n.mtime };
+        return content_cut(u, &item, total, n.parent, cut);
+    }
+    let name = words::name_of(path);
+    let kind = node_kind(facts.kind);
     let vers: u64 = facts.versions.iter().map(|v| v.kept).sum();
     let blocks = facts.own.count().saturating_add(vers);
     let in_trash = u.trash_dirs.iter().any(|t| path.starts_with(t.path.as_str()) && path[t.path.len()..].starts_with('/'));
-    let mut lines = alloc::vec![words::kind_line(name, kind), parent_words(u, path)];
+    let mut lines = alloc::vec![words::kind_line(name, kind), parent_words(u.parts.is_some(), path)];
     let mut share = format!("{} \u{00b7} {} of this view", words::blocks(blocks, u.unit()), words::share(blocks, total));
     if let Some(p) = u.parts {
         share.push_str(&format!(" \u{00b7} {} of the disk", words::share(blocks, p.block_count)));
@@ -464,8 +482,50 @@ pub fn content_of_entry(u: &Usage, facts: &crate::held::Facts, path: &str) -> Co
         return Content { title: String::from(name), facts: lines, kind: None, path: None };
     }
     let f = FileFacts { kind, mtime: facts.mtime, vers, versions: facts.versions.len(), trashed_at: facts.trashed_at, in_trash };
-    file_lines(u, String::from(name), lines, name, path, blocks, &f)
+    file_lines(u.config.now, u.unit(), removal_of(u, path, blocks, in_trash), String::from(name), lines, name, path, &f)
 }
+
+/// BROWSER-CARD-BIG (LEDGER SR1828): the card of a browser row before its folder's sizes are in, from its one `lstat` and
+/// what the walk has counted: every figure that can still grow says so, and the last line says what is being counted.
+pub fn content_so_far(c: &Count, facts: &Facts, path: &str) -> Content {
+    let (now, unit, name, kind) = (c.config.now, c.costs.unit, words::name_of(path), node_kind(facts.kind));
+    let title = String::from(name);
+    let mut lines = alloc::vec![words::kind_line(name, kind), parent_words(c.config.whole_volume, path)];
+    if kind != NodeKind::Dir {
+        let vers: u64 = facts.versions.iter().map(|v| v.kept).sum();
+        let x = words::blocks(facts.own.count().saturating_add(vers), unit);
+        // A file of several names is counted once, wherever the walk meets it first: here it may hold less, never more.
+        lines.push(if facts.link_id.is_some() { format!("At most {x}") } else { x });
+        let last = String::from(if c.stopped { words::STOPPED } else { words::COUNTING_AROUND });
+        let f = FileFacts { kind, mtime: facts.mtime, vers, versions: facts.versions.len(), trashed_at: facts.trashed_at, in_trash: false };
+        return file_lines(now, unit, last, title, lines, name, path, &f);
+    }
+    let t = c.of(path);
+    let done = t.is_some_and(|t| t.done);
+    if let Some(t) = t {
+        let (n, x) = (t.items.saturating_sub(1), words::blocks(t.blocks, unit));
+        let (size, count, head) = match (done, c.stopped) {
+            (true, _) => (x, words::items(n, false), "Largest"),
+            (_, true) => (format!("At least {x}"), format!("More than {}", words::items(n, false)), "Largest of what was counted"),
+            _ => (format!("{x} so far"), words::items(n, true), "Largest so far"),
+        };
+        lines.extend([size, count]);
+        lines.extend(largest_line(head, &t.largest, unit, EARLY_NAME, &|b| if done { format!(" ({})", words::share(b, t.blocks)) } else { String::new() }));
+    }
+    lines.extend(changed_line(if done { t.map_or((0, 0), |t| t.changed) } else { (0, facts.mtime) }, now));
+    lines.push(String::from(match (done, c.stopped) {
+        (_, true) => words::STOPPED,
+        (true, _) => words::COUNTING_AROUND,
+        _ => words::COUNTING,
+    }));
+    Content { title, facts: lines, kind: None, path: None }
+}
+
+/// The letters a name keeps among the largest while they are still being counted.
+const EARLY_NAME: usize = 16;
+
+/// The lines a card opened early keeps for a folder's largest once they are all known.
+const LARGEST_LINES: usize = 3;
 
 /// `s` wrapped to lines of at most `chars` characters, at spaces when it can (a word longer than a line is cut).
 pub fn wrap(s: &str, chars: usize) -> Vec<String> {
@@ -647,6 +707,68 @@ impl<T> Open<T> {
         let layout = layout(&content, view_w);
         let rect = place(anchor, layout.w, layout.h, cell, bounds);
         Open { item, content, layout, rect, cell, answer: None, by_key }
+    }
+
+    /// The card of a browser row before its folder's sizes are in ([`content_so_far`]): it keeps room for what it will say
+    /// once they are, so nothing moves when it fills ([`Open::fill`]).
+    pub fn early(item: T, count: &Count, facts: &Facts, path: &str, view_w: i32, anchor: (i32, i32), cell: Rect, bounds: Rect, by_key: bool) -> Open<T> {
+        let mut content = content_so_far(count, facts, path);
+        let chars = layout(&content, view_w).chars;
+        let tall = |s: &str| wrap(s, chars).len();
+        // The longest each line may become: a size with its shares, a folder's lines, what removing it frees.
+        let share = if count.config.whole_volume { "999.9 MB \u{b7} under 1% of this view \u{b7} under 1% of the disk" } else { "999.9 MB \u{b7} under 1% of this view" };
+        let last = "Frees at most 999.9 MB once the Trash is emptied (a snapshot may keep some).";
+        let mut lines = tall(share) + tall(last);
+        if facts.kind == matrix_core::Kind::Dir {
+            lines += content.facts[..2].iter().map(|l| tall(l)).sum::<usize>();
+            let changed = tall("Changed between 24 months ago and 24 months ago");
+            // One the walk has finished is known but for its share of the folder around it.
+            lines += match count.of(path).filter(|t| t.done) {
+                Some(t) => 1 + if t.largest.is_empty() { 0 } else { LARGEST_LINES } + if t.changed.1 > 0 { changed } else { 0 },
+                None => tall(&words::items(u32::MAX as u64, true)) + LARGEST_LINES + changed,
+            };
+        } else {
+            let own = content.facts.len() - 1;
+            lines += content.facts[..own].iter().enumerate().filter(|(i, _)| *i != 2).map(|(_, l)| tall(l)).sum::<usize>();
+        }
+        let says = core::mem::take(&mut content.facts);
+        content.facts = alloc::vec![String::from("x"); lines];
+        let mut open = Open::new(item, content, view_w, anchor, cell, bounds, by_key);
+        open.content.facts = says;
+        open.relay();
+        open
+    }
+
+    /// Its lines wrapped into the room it has, the rest of it blank.
+    fn relay(&mut self) {
+        let room = self.layout.facts.len();
+        let mut says: Vec<Vec<String>> = self.content.facts.iter().map(|f| wrap(f, self.layout.chars)).collect();
+        // The last line is what a person acts on: it stays, and what does not fit before it goes unsaid, whole.
+        while says.len() > 1 && says.iter().map(Vec::len).sum::<usize>() > room {
+            says.remove(says.len() - 2);
+        }
+        let mut v = says.concat();
+        v.resize(room, String::new());
+        self.layout.facts = v;
+    }
+
+    /// A card opened early says `content` now, where and as large as it is. True when its words changed.
+    pub fn fill(&mut self, content: Content) -> bool {
+        if content == self.content {
+            return false;
+        }
+        self.content = content;
+        self.relay();
+        true
+    }
+
+    /// A card opened early, now that the folder's sizes are in: the words of [`content_of_entry`], the names of a folder's
+    /// largest cut only as far as its room asks.
+    pub fn fill_whole(&mut self, u: &Usage, facts: &Facts, path: &str) -> bool {
+        let fits = |c: &Content| c.facts.iter().map(|f| wrap(f, self.layout.chars).len()).sum::<usize>() <= self.layout.facts.len();
+        let mut cuts = [usize::MAX, 32, 24, 18, EARLY_NAME, 8].into_iter().map(|cut| entry_cut(u, facts, path, cut));
+        let c = cuts.find(|c| fits(c)).unwrap_or_else(|| entry_cut(u, facts, path, 8));
+        self.fill(c)
     }
 
     /// What it asks its face for: a preview at its box's size, if its kind has one.

@@ -8,12 +8,13 @@
 use std::collections::VecDeque;
 
 use matrix_core::Kind;
-use usage_core::browse::{DWELL_MS, Mode, Pane, ROW_H, Row, SETTLE_MS, View};
+use usage_core::browse::{DWELL_MS, Known, Mode, Pane, ROW_H, Row, SETTLE_MS, View};
 use usage_core::card::{self, Ask, Preview, PreviewKind, Previews, Still};
 use usage_core::face::{Face, Input};
 use usage_core::held::{Costs, Facts, Held, MemHeld};
-use usage_core::model::{Budget, Config, Usage, build};
+use usage_core::model::{Budget, Config, Count, Usage, build};
 use usage_core::treemap::Rect;
+use usage_core::words;
 
 const NOW: u64 = 1_790_000_000;
 const NAMES: [(&str, Kind); 7] = [
@@ -81,7 +82,7 @@ fn rest(p: &mut Pane, i: usize, u: &Usage, m: &mut MemHeld, h: &mut Hook, t: &mu
     p.pointer(on(i), *t);
     *t += DWELL_MS;
     p.tick(*t);
-    p.poll(Some(u), &mut |x| m.facts(x), h);
+    p.poll(Known::Whole(u), &mut |x| m.facts(x), h);
     assert_eq!(p.card().map(|c| c.item), Some(i));
 }
 
@@ -119,7 +120,7 @@ fn browsercard_is_the_usage_views_card() {
 }
 
 #[test]
-fn browsercard_opens_after_the_rest_and_the_model_and_closes_at_once() {
+fn browsercard_opens_after_the_rest_and_closes_at_once() {
     let (mut m, mut h) = (volume(), Hook::default());
     let u = model(&mut m);
     let mut p = pane();
@@ -127,13 +128,20 @@ fn browsercard_opens_after_the_rest_and_the_model_and_closes_at_once() {
     p.pointer(on(1), 1_000);
     assert!(p.resting());
     p.tick(1_000 + DWELL_MS - 1);
-    p.poll(Some(&u), &mut |x| m.facts(x), &mut h);
+    p.poll(Known::Whole(&u), &mut |x| m.facts(x), &mut h);
     assert!(p.card().is_none(), "not before the rest");
     p.tick(1_000 + DWELL_MS);
-    p.poll(None, &mut |_| panic!("nothing is looked at before the folder's sizes are in"), &mut h);
-    assert!(p.card().is_none());
-    assert!(p.poll(Some(&u), &mut |x| m.facts(x), &mut h));
-    assert_eq!(p.card().unwrap().item, 1);
+    // Before the folder's sizes are in it opens all the same, with what is known (BROWSER-CARD-BIG SR1828), and is filled where it is.
+    let count = Count::new(m.costs, u.config);
+    let mut looks = 0;
+    assert!(p.poll(Known::SoFar(&count), &mut |x| { looks += 1; m.facts(x) }, &mut h));
+    let early = p.card().unwrap().clone();
+    assert_eq!((early.item, early.content.facts[2].as_str(), early.content.facts.last().unwrap().as_str()), (1, "205 KB", words::COUNTING_AROUND));
+    assert!(!p.poll(Known::SoFar(&count), &mut |_| panic!("looked at once a card"), &mut h));
+    assert!(p.poll(Known::Whole(&u), &mut |_| panic!("looked at once a card"), &mut h));
+    let full = p.card().unwrap().clone();
+    assert_eq!((full.item, full.rect, looks), (1, early.rect, 1), "it does not move");
+    assert_eq!(full.content, card::content_of_entry(&u, &m.facts("/P/beach.jpg").unwrap(), "/P/beach.jpg"));
     // Moving along the same row keeps it, card and answer.
     let was = p.card().unwrap().clone();
     p.pointer(Some((200, ROW_H + 2)), 2_000);
@@ -152,13 +160,13 @@ fn browsercard_opens_after_the_rest_and_the_model_and_closes_at_once() {
     p.pointer(on(4), 20_000);
     p.tick(21_000);
     for _ in 0..3 {
-        p.poll(Some(&u), &mut |_| { looks += 1; None }, &mut h);
+        p.poll(Known::Whole(&u), &mut |_| { looks += 1; None }, &mut h);
     }
     assert_eq!((p.card(), looks), (None, 1));
     // The keyboard's row opens it as the pointer's does; a row that is not there is no row.
     p.focus(Some(2), 30_000);
     p.tick(30_000 + DWELL_MS);
-    p.poll(Some(&u), &mut |x| m.facts(x), &mut h);
+    p.poll(Known::Whole(&u), &mut |x| m.facts(x), &mut h);
     assert_eq!((p.card().map(|c| (c.item, c.by_key)), p.selected()), (Some((2, true)), Some(2)));
     p.focus(Some(70), 40_000);
     assert_eq!((p.card(), p.selected()), (None, None));
@@ -174,13 +182,13 @@ fn browsercard_keeps_a_first_picture_until_the_real_one() {
     let rect = p.card().unwrap().rect;
     let mut seen = vec![p.card().unwrap().answer.clone()];
     for _ in 0..3 {
-        p.poll(Some(&u), &mut |x| m.facts(x), &mut h);
+        p.poll(Known::Whole(&u), &mut |x| m.facts(x), &mut h);
         seen.push(p.card().unwrap().answer.clone());
     }
     assert_eq!(seen, [Some(Preview::Pending), Some(still(9)), Some(still(9)), Some(still(200))]);
     h.more = false;
     for _ in 0..5 {
-        assert!(!p.poll(Some(&u), &mut |x| m.facts(x), &mut h));
+        assert!(!p.poll(Known::Whole(&u), &mut |x| m.facts(x), &mut h));
     }
     assert_eq!(h.cards.len(), 4, "the last one is never asked for again");
     assert_eq!(p.card().unwrap().rect, rect);
@@ -204,13 +212,13 @@ fn browsercard_rows_ask_once_the_list_rests_and_keep_what_is_on_screen() {
     p.scroll_to(0, 1_000);
     let mut none = |_: &str| -> Option<Facts> { None };
     p.tick(1_000 + SETTLE_MS - 1);
-    assert!(!p.poll(Some(&u), &mut none, &mut all) && all.0 == 0, "nothing while it moves");
+    assert!(!p.poll(Known::Whole(&u), &mut none, &mut all) && all.0 == 0, "nothing while it moves");
     p.tick(1_000 + SETTLE_MS);
-    assert!(p.poll(Some(&u), &mut none, &mut all));
-    assert!(!p.poll(Some(&u), &mut none, &mut all));
+    assert!(p.poll(Known::Whole(&u), &mut none, &mut all));
+    assert!(!p.poll(Known::Whole(&u), &mut none, &mut all));
     assert_eq!((all.0, p.picture("/P/beach.jpg").is_some(), p.picture("/P/Trip")), (1, true, None));
     p.scroll_to(3 * ROW_H, 5_000);
     p.tick(6_000);
-    p.poll(Some(&u), &mut none, &mut all);
+    p.poll(Known::Whole(&u), &mut none, &mut all);
     assert!(p.picture("/P/beach.jpg").is_none() && p.picture("/P/film.mp4").is_some(), "only what is on screen is held");
 }

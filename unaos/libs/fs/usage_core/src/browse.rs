@@ -31,7 +31,7 @@ use core::ops::Range;
 use crate::card::{self, Ask, Open, Preview, PreviewKind, Previews, Still, kind_of};
 use crate::face::{Text, blit, fill, rgba, tok};
 use crate::held::Facts;
-use crate::model::Usage;
+use crate::model::{Count, Usage};
 use crate::treemap::Rect;
 
 /// The host's settle: asks wait until the viewport has not moved for this long.
@@ -407,6 +407,15 @@ pub fn row_card(i: usize, u: &Usage, facts: &Facts, path: &str, row: Rect, bound
     Open::new(i, card::content_of_entry(u, facts, path), card::CARD_W + 16, (row.x + row.w, row.y + row.h / 2), row, bounds, by_key)
 }
 
+/// What a face knows of its folder's sizes (BROWSER-CARD-BIG, LEDGER SR1828).
+#[derive(Clone, Copy)]
+pub enum Known<'a> {
+    /// The folder's usage, walked to its end.
+    Whole(&'a Usage),
+    /// The walk is under way, or was given up: what it has counted.
+    SoFar(&'a Count),
+}
+
 /// ONE FOLDER OF THE BROWSER (BROWSER-CARD, LEDGER SR1786): its rows, what they show, and the card. A face hands it the
 /// pointer, the keyboard's row, the scroll and its clock, calls [`Pane::poll`] on its frame pass, and draws.
 pub struct Pane {
@@ -416,6 +425,8 @@ pub struct Pane {
     bounds: Rect,
     browse: Browse,
     card: Option<Open<usize>>,
+    /// The card opened before the folder's sizes were in: its entry's facts, until it is filled with them.
+    early: Option<Facts>,
     /// The visible rows' answers.
     pics: BTreeMap<String, Preview>,
 }
@@ -423,7 +434,7 @@ pub struct Pane {
 impl Pane {
     /// `rows` in `view`; a card may stand anywhere in `bounds` (the view's own coordinates: the window around it).
     pub fn new(rows: Vec<Row>, mode: Mode, view: View, bounds: Rect) -> Pane {
-        Pane { rows, mode, view, bounds, browse: Browse::new(), card: None, pics: BTreeMap::new() }
+        Pane { rows, mode, view, bounds, browse: Browse::new(), card: None, early: None, pics: BTreeMap::new() }
     }
     pub fn rows(&self) -> &[Row] {
         &self.rows
@@ -507,17 +518,35 @@ impl Pane {
     }
 
     /// THE FACE'S ONE CALL A FRAME, as [`crate::Face::poll`] is the usage view's: open the card whose time has come, ask for
-    /// its preview, then for the visible rows' pictures. `model` is the folder's usage once the face has it (a card
-    /// waits for it); `facts` is the platform's look at one entry, never following a link. True when something changed.
-    pub fn poll(&mut self, model: Option<&Usage>, facts: &mut dyn FnMut(&str) -> Option<Facts>, previews: &mut dyn Previews) -> bool {
+    /// its preview, then for the visible rows' pictures. `known` is what the face has of the folder's sizes: a card opens
+    /// with what there is, and is filled as more comes, never moving (BROWSER-CARD-BIG SR1828); `facts` is the platform's
+    /// look at one entry, never following a link, once a card. True when something changed.
+    pub fn poll(&mut self, known: Known, facts: &mut dyn FnMut(&str) -> Option<Facts>, previews: &mut dyn Previews) -> bool {
         let mut changed = false;
-        if let (None, Some((i, by_key)), Some(u)) = (&self.card, self.browse.card(), model) {
+        if let (None, Some((i, by_key))) = (&self.card, self.browse.card()) {
             let path = &self.rows[i].path;
-            match facts(path) {
-                Some(f) => self.card = Some(row_card(i, u, &f, path, self.row_rect(i), self.bounds, by_key)),
-                None => self.browse.escape(), // it is no longer there
+            self.early = None;
+            match (facts(path), known) {
+                (Some(f), Known::Whole(u)) => self.card = Some(row_card(i, u, &f, path, self.row_rect(i), self.bounds, by_key)),
+                (Some(f), Known::SoFar(c)) => {
+                    let row = self.row_rect(i);
+                    self.card = Some(Open::early(i, c, &f, path, card::CARD_W + 16, (row.x + row.w, row.y + row.h / 2), row, self.bounds, by_key));
+                    self.early = Some(f);
+                }
+                (None, _) => self.browse.escape(), // it is no longer there
             }
             changed = self.card.is_some();
+        } else if let (Some(c), Some(f)) = (&mut self.card, &self.early) {
+            let path = &self.rows[c.item].path;
+            match known {
+                Known::Whole(u) => {
+                    changed = c.fill_whole(u, f, path);
+                    self.early = None;
+                }
+                // Figures once shown stay until there are newer ones (a face keeps only so many finished folders).
+                Known::SoFar(n) if n.stopped || f.kind != matrix_core::Kind::Dir || n.of(path).is_some() => changed = c.fill(card::content_so_far(n, f, path)),
+                Known::SoFar(_) => {}
+            }
         }
         previews.pass();
         changed |= self.card.as_mut().is_some_and(|c| c.poll(previews));

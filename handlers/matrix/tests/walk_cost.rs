@@ -7,7 +7,7 @@
 use std::time::Instant;
 
 use matrix::StdVolume;
-use usage_core::model::{Budget, Config, build};
+use usage_core::model::{Budget, Config, build, build_watched};
 
 #[test]
 #[ignore = "walks WALK_TREE and prints what it cost"]
@@ -15,11 +15,17 @@ fn walk_probe() {
     let root = std::env::var("WALK_TREE").expect("WALK_TREE: a folder");
     let b = Budget { max_entries: 4_000_000, ..Budget::default() };
     let t = Instant::now();
-    let u = build(&mut StdVolume::new(root), "", &b, Config { now: 2_000_000_000, old_days: Some(1), old_min_blocks: 1, whole_volume: false }).unwrap();
+    let (cfg, mut said) = (Config { now: 2_000_000_000, old_days: Some(1), old_min_blocks: 1, whole_volume: false }, 0u64);
+    // `WALK_WATCHED`: as the file browser walks, told as it goes (BROWSER-CARD-BIG SR1828).
+    let mut vol = StdVolume::new(root);
+    let u = match std::env::var_os("WALK_WATCHED") {
+        Some(_) => build_watched(&mut vol, "", &b, cfg, &mut |_, _| said += 1).unwrap(),
+        None => build(&mut vol, "", &b, cfg).unwrap(),
+    };
     let secs = t.elapsed().as_secs_f64();
     let r = &u.nodes[u.root];
     let all = digest(&format!("{:?}{:?}", u.nodes, u.old));
-    println!("MEASURE walk entries={} unreadable={} blocks={} items={} nodes={} digest={all:016x} secs={secs:.2} peak_mb={}", u.entries, u.unreadable, r.blocks, r.items, u.nodes.len(), peak_mb());
+    println!("MEASURE walk entries={} unreadable={} blocks={} items={} nodes={} digest={all:016x} secs={secs:.2} peak_mb={} said={said}", u.entries, u.unreadable, r.blocks, r.items, u.nodes.len(), peak_mb());
 }
 
 /// The most this process has held, in MB (0 where the system does not say).
