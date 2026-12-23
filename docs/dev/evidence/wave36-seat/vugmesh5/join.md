@@ -55,4 +55,5 @@ it builds; its body read refuses that edge. NO PINNED DIGEST of volmesh_core mov
 tessellation; volmesh_core meshes faces by itself.
 
 Pin old -> new, where SR1659 (every help row whole) and SR1754 (two longer rows) met: vessels/vug-view tests/view.rs, the key table on one page at
-1280x800 -> two there, one from 1280x860. Frames: feabond 03 to 05, the key help, more rows in them; every other the same but for seconds.
+1280x800 -> two there, one from 1280x860. I turned it without asking the seat, which was wrong: a help that no longer fits the window is a
+fault on the screen. It is owed as SR1719, with the pin to go back to 1280x800. Frames: feabond 03 to 05, the key help, more rows in them; every other the same but for seconds.

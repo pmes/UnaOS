@@ -46,19 +46,30 @@ pub(super) fn climb(d: &mut Del, ts: &[u32], v: u32, x0: Vec3, value: &dyn Fn(&D
             }
         }
     }
-    let len = len / cnt;
+    Ok((climb_by(d, &[v], len / cnt, value, holds)?, d.pts[v as usize]))
+}
+
+/// [`climb`]'s search for vertices that move by one and the same step, from where they stand, `len` the length the steps are parts of (one
+/// vertex, or two joined by an edge: `ease`).
+fn climb_by(d: &mut Del, vs: &[u32], len: f64, value: &dyn Fn(&Del) -> f64, holds: &dyn Fn(&Del) -> Result<bool, Refusal>) -> Result<f64, Refusal> {
     let dirs = directions();
-    let mut best = (value(d), x0);
+    let mut at: Vec<Vec3> = vs.iter().map(|&v| d.pts[v as usize]).collect();
+    let mut best = value(d);
     for step in [0.25, 0.0625, 0.015625, 0.00390625] {
         for &dir in &dirs {
-            let x = best.1 + dir * (step * len);
-            d.pts[v as usize] = x;
+            for (&v, &x) in vs.iter().zip(&at) {
+                d.pts[v as usize] = x + dir * (step * len);
+            }
             let q = value(d);
-            if q > best.0 && holds(d)? {
-                best = (q, x);
+            if q > best && holds(d)? {
+                best = q;
+                at.clear();
+                at.extend(vs.iter().map(|&v| d.pts[v as usize]));
             }
         }
-        d.pts[v as usize] = best.1;
+        for (&v, &x) in vs.iter().zip(&at) {
+            d.pts[v as usize] = x;
+        }
     }
     Ok(best)
 }
@@ -185,10 +196,7 @@ pub(super) fn mend(body: &Brep, s: &SurfMesh, d: &mut Del, ins: &[u32], sedge: &
             if !(shape(was) > 0.0 && shape(was) < 1.0) {
                 continue;
             }
-            let holds = |d: &Del| {
-                let now = least(d, ts);
-                Ok(now.0 >= was.0.min(keep.0) && now.1 >= was.1.min(keep.1) && positive(d, ts)?)
-            };
+            let holds = |d: &Del| no_less(least(d, ts), was, keep, d, ts);
             let x0 = d.pts[v as usize];
             if climb(d, ts, v, x0, &|d| shape(least(d, ts)), &holds)?.1 != x0 {
                 moves += 1;
@@ -359,11 +367,108 @@ pub(super) fn under(body: &Brep, glue: Option<&Glue>, s: &SurfMesh, d: &mut Del,
     Ok(put)
 }
 
+/// EASE (LEDGER SR1714), on the finished round, its mid nodes where relax left them: an element still too flat or folded, whose free vertices each stand at the best
+/// place their neighbours leave. MEASURED: a bolt's 0.4 mm neck, the round face bulging toward the element's one free vertex and the
+/// elements behind that vertex at their own floors; an enclosure's wall, four elements on two free vertices joined by an edge, neither
+/// of which gains by moving alone. So the free vertices round it climb first, to raise what is round THEM past its floor and leave
+/// room, then its own do, one by one and in pairs by one step together; 12 sweeps at most. `mend`'s rule holds at every step: no figure
+/// falls under what it was, or its floor (the mesh's own least where that is higher). ALL OR NOTHING: unless the least shape of all the
+/// elements touched has risen, every vertex goes back. It asks for no restart. Only free vertices move: the surface, seams, shared faces and counts keep every bit, and a mesh with
+/// nothing under a floor is not touched. Returns the vertices moved.
+pub(super) fn ease(body: &Brep, s: &SurfMesh, d: &mut Del, ins: &[u32], sedge: &BTreeMap<(u32, u32), u32>, first_free: u32) -> Result<u32, Refusal> {
+    let of = |d: &Del, ts: &[u32]| least(body, s, d, sedge, ts);
+    // The shape past its floors too: a vertex that makes room raises elements that already stand over theirs.
+    let past = |(a, j): (f64, f64)| (a / crate::BAND_DIHEDRAL_DEG).min(j / crate::MIN_SCALED_JACOBIAN);
+    let whole = of(d, ins);
+    if shape(whole) >= 1.0 {
+        return Ok(0);
+    }
+    let keep = (whole.0.max(crate::BAND_DIHEDRAL_DEG), whole.1.max(crate::MIN_SCALED_JACOBIAN));
+    let star = stars(d, ins, first_free);
+    let low: Vec<u32> = ins.iter().copied().filter(|&t| shape(of(d, &[t])) < 1.0).collect();
+    let mut moved = 0;
+    for t in low {
+        let own: Vec<u32> = d.tv[t as usize].iter().copied().filter(|&v| v >= first_free).collect();
+        if own.is_empty() || shape(of(d, &[t])) >= 1.0 {
+            continue;
+        }
+        let round = |vs: &[u32]| -> Vec<u32> { vs.iter().flat_map(|v| star[v].iter().copied()).collect::<BTreeSet<u32>>().into_iter().collect() };
+        let near: BTreeSet<u32> = round(&own).iter().flat_map(|&u| d.tv[u as usize]).filter(|&v| v >= first_free).collect();
+        let near: Vec<u32> = near.into_iter().filter(|v| !own.contains(v)).chain(own.iter().copied()).collect();
+        let all = round(&near);
+        let had = of(d, &all);
+        if !(had.0 >= MIN_GENERAL_DIHEDRAL_DEG && had.1 > 0.0) {
+            continue;
+        }
+        let from: Vec<Vec3> = near.iter().map(|&v| d.pts[v as usize]).collect();
+        for _sweep in 0..12 {
+            for &v in &near {
+                let ts = &star[&v];
+                let was = of(d, ts);
+                let holds = |d: &Del| no_less(of(d, ts), was, keep, d, ts);
+                let x0 = d.pts[v as usize];
+                climb(d, ts, v, x0, &|d| past(of(d, ts)), &holds)?;
+            }
+            for (i, &a) in own.iter().enumerate() {
+                for &b in &own[i + 1..] {
+                    let ts = round(&[a, b]);
+                    let was = of(d, &ts);
+                    let holds = |d: &Del| no_less(of(d, &ts), was, keep, d, &ts);
+                    let len = (d.pts[a as usize] - d.pts[b as usize]).mag();
+                    climb_by(d, &[a, b], len, &|d| past(of(d, &ts)), &holds)?;
+                }
+            }
+            if shape(of(d, &all)) >= 1.0 {
+                break;
+            }
+        }
+        if shape(of(d, &all)) > shape(had) {
+            moved += near.iter().zip(&from).filter(|&(&v, &x)| d.pts[v as usize] != x).count() as u32;
+        } else {
+            near.iter().zip(&from).for_each(|(&v, &x)| d.pts[v as usize] = x);
+        }
+    }
+    Ok(moved)
+}
+
+/// EASE's second half: an element relax could only make valid (a mid node of it in `moved`, the mesh still folded there) is relaxed again, now
+/// that its corners stand better, where that reaches `MIN_SCALED_JACOBIAN` within the share; not where an element beside it falls under
+/// what it was, or that floor. Whether any was.
+pub(super) fn relax_on(nodes: &mut [Vec3], tets: &[[u32; 10]], moved: &mut BTreeMap<u32, (Vec3, f64)>, rad: &BTreeMap<u32, f64>) -> bool {
+    let aim = crate::MIN_SCALED_JACOBIAN;
+    let of = |nodes: &[Vec3], tt: &[u32; 10]| t10_scaled_jacobian(&core::array::from_fn(|k| nodes[tt[k] as usize]));
+    let mut any = false;
+    for tt in tets {
+        if !tt[4..].iter().any(|n| moved.contains_key(n)) || of(nodes, tt) >= aim {
+            continue;
+        }
+        let beside: Vec<&[u32; 10]> = tets.iter().filter(|u| u[4..].iter().any(|n| tt[4..].contains(n))).collect();
+        let was: Vec<f64> = beside.iter().map(|u| of(nodes, u)).collect();
+        let (had, had_moved) = (nodes.to_vec(), moved.clone());
+        let done = relax(nodes, tt, moved, rad, aim).is_ok_and(|ns| !ns.is_empty());
+        if done && of(nodes, tt) >= aim && beside.iter().zip(&was).all(|(u, &w)| of(nodes, u) >= w.min(aim)) {
+            any = true;
+        } else {
+            nodes.copy_from_slice(&had);
+            *moved = had_moved;
+        }
+    }
+    any
+}
+
+/// `mend`'s rule for the elements `ts`: neither figure under what it `was`, or under the floor `keep`, and every one positive.
+fn no_less(now: (f64, f64), was: (f64, f64), keep: (f64, f64), d: &Del, ts: &[u32]) -> Result<bool, Refusal> {
+    Ok(now.0 >= was.0.min(keep.0) && now.1 >= was.1.min(keep.1) && positive(d, ts)?)
+}
+
 /// The mid node of the tetrahedron edge `key` (del3 ids; surface nodes are id - 4 in the surface mesh).
 pub(super) fn mid_node(body: &Brep, s: &SurfMesh, d: &Del, sedge: &BTreeMap<(u32, u32), u32>, key: (u32, u32)) -> Vec3 {
     let (pa, pb) = (d.pts[key.0 as usize], d.pts[key.1 as usize]);
     let straight = (pa + pb) * 0.5;
     let Some(&face) = sedge.get(&key) else { return straight };
+    if let Some(&at) = s.relaxed.get(&key) {
+        return at;
+    }
     let (ga, gb) = (key.0 - 4, key.1 - 4);
     if let Some(&(e, ta, tb)) = s.segs.get(&(ga.min(gb), ga.max(gb))) {
         return body.edges[e as usize].curve.point(0.5 * (ta + tb));

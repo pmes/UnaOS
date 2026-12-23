@@ -185,7 +185,7 @@ fn the_l_80_mm_long_meshes() {
 /// VOLMESH-PLATE-Q2 (LEDGER SR1567): tests/lift.rs's property on the heavy meshes, against the figures before the lift
 /// (de3e3961e), then MEND (LEDGER SR1618, SR1619) against that (`bodies::mended`). VOLMESH-UNTANGLE-FLOOR is closed for the
 /// shaft and the L 80, 5.0 degrees -> 9; the filleted enclosure reached 6.30 and, with six points put where its own vertices had no
-/// better place (SR1672, call after mend), 8.37 (owed, four elements under 9). A
+/// better place (SR1672, call after mend), 8.38; with its neighbours making room (EASE, SR1714) 9. A
 /// folded flap peeled settles the shaft's round 1: 14 rounds -> 1 at h 4, 5 -> 3 at h 3.
 #[test]
 #[ignore = "release: the shaft three times, the L 80 and the enclosure, each meshed twice"]
@@ -197,7 +197,7 @@ fn the_lift_and_the_mend_keep_every_heavy_mesh() {
         ("shaft h 3 q 4", revolved_shaft(), 3.0, q4, (53_489, 2, 10.023748), 0xce0fcd9bea9786d8, 0xce0fcd9bea9786d8),
         ("L 80", l_fillet(2.0, 1.0, 80.0), 4.0, q2(), (29_528, 10, 5.004258), 0x55787c8df1e798e6, 0x0d17b586823d6cbd),
         ("bar minus r 2 q 4", bodies::bar_hole(), 5.0, SizeField { per_quarter_turn: Some(4), faces: vec![], grade: 1.3 }, (50_923, 1, 5.010500), 0x1afe357e4cf18e5a, 0xbaf57621a0a0aa26),
-        ("filleted enclosure", cup(), 4.0, q2(), (132_610, 11, 5.000182), 0x7e59369166a045fb, 0xa6169028707feb8f),
+        ("filleted enclosure", cup(), 4.0, q2(), (132_610, 11, 5.000182), 0x7e59369166a045fb, 0x8423f29001abf30a),
     ];
     let mut got = Vec::new();
     for (name, b, h, f, (t10, rounds, least), lifted, mended) in cases {
@@ -207,8 +207,9 @@ fn the_lift_and_the_mend_keep_every_heavy_mesh() {
         assert!(old.stats.min_dihedral_deg >= least - 1e-6, "{name}: {} under {least}", old.stats.min_dihedral_deg);
         assert_eq!(bodies::digest(&old.mesh), lifted, "{name}: the lifted mesh, pinned");
         bodies::inside_the_range_said(name, &b, &p, &f, new.stats.elements);
-        assert!(new.stats.min_dihedral_deg >= if name == "filleted enclosure" { 8.37 } else { volmesh_core::BAND_DIHEDRAL_DEG }, "{name}: {}", new.stats.min_dihedral_deg);
+        assert!(new.stats.min_dihedral_deg >= volmesh_core::BAND_DIHEDRAL_DEG, "{name}: {}", new.stats.min_dihedral_deg);
         assert!(new.mesh.folded().is_none(), "{name}: {:?}", new.mesh.folded());
+        assert!(name != "filleted enclosure" || new.stats.elements == 132_633, "{name}: {}", new.stats.elements);
         got.push((name, bodies::digest(&new.mesh), mended));
     }
     println!("{got:#018x?}");

@@ -41,7 +41,8 @@
 //!    free vertex, peeled (`peel_folded`, SR1619) or given one (`under`, SR1672);
 //! 8. T10 nodes (a chain segment's mid node the curve's parametric midpoint, a cylinder face edge's the unrolled
 //!    midpoint on the cylinder, else straight), `t10_check` on every element (an inverted curved element adds a source
-//!    and the round restarts), and every boundary triangle named by the face mesh it came from.
+//!    and the round restarts), and every boundary triangle named by the face mesh it came from;
+//!    in the finished round an element still too flat or folded has its neighbours make room (`ease`, SR1714).
 //! Every loop is bounded (MAX_RECONCILE, the round count, the walk, the budget's cap); `NotConforming` names the last
 //! place a round failed.
 
@@ -754,7 +755,7 @@ fn one_round(
     let max = params.max_elements;
     let cap = usize::try_from(max.saturating_mul(4).saturating_add(4096)).unwrap_or(usize::MAX);
     // 1. The surface.
-    let s = surface::mesh_surface(body, doms, f, max, max_reconcile, round, tol)?;
+    let mut s = surface::mesh_surface(body, doms, f, max, max_reconcile, round, tol)?;
     ask("the surface")?;
     // 2. Protection.
     let balls: Vec<Ball> = s.tris.iter().map(|&(_, t)| tri_ball(s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize])).collect();
@@ -1004,19 +1005,7 @@ fn one_round(
     if ins.len() as u64 > max {
         return Err(Refusal::TooLarge { elements: ins.len() as u64, budget: max });
     }
-    let mut bad_after = 0u32;
-    let (mut dmin, mut dmax, mut worst) = (180.0f64, 0.0f64, (180.0f64, 0usize));
-    for (e, &t) in ins.iter().enumerate() {
-        let qy = quality(pts4(&d, t));
-        if bad(qy) {
-            bad_after += 1;
-        }
-        dmin = dmin.min(qy.1);
-        dmax = dmax.max(qy.2);
-        if qy.1 < worst.0 {
-            worst = (qy.1, e);
-        }
-    }
+    let (mut bad_after, mut dmin, mut dmax, worst) = angles(&d, &ins);
     // Every surface face must still be a Delaunay face (the protected insertions keep it): checked.
     let faces = d.faces();
     for key in surf.keys() {
@@ -1168,6 +1157,40 @@ fn one_round(
     if !inverted.is_empty() {
         return Ok(Round::Again(inverted, "inverted"));
     }
+    // 8b. EASE (SR1714): the round is done; what is still under a floor, its mid nodes where relax left them, has its neighbours make room.
+    // Where relax could only make an element valid, from there it may reach its floor (`relax_on`), and the neighbours are asked once more.
+    let mut eased = 0;
+    for _pass in 0..if mending { 2 } else { 0 } {
+        s.relaxed = mids.iter().filter(|(_, id)| moved.contains_key(id)).map(|(&key, &id)| (key, nodes[id as usize])).collect();
+        eased += ease(body, &s, &mut d, &ins, &sedge, first_free)?;
+        if eased == 0 {
+            break;
+        }
+        cmap.iter().for_each(|(&v, &n)| nodes[n as usize] = d.pts[v as usize]);
+        mids.iter().for_each(|(&key, &id)| nodes[id as usize] = mid_node(body, &s, &d, &sedge, key));
+        if !relax_on(&mut nodes, &tets, &mut moved, &rad) {
+            break;
+        }
+    }
+    if eased > 0 {
+        mended += eased;
+        vlin = 0.0;
+        for (e, tt) in tets.iter().enumerate() {
+            let x: [Vec3; 10] = core::array::from_fn(|k| nodes[tt[k] as usize]);
+            vols[e] = t10_check(e as u32, &x)?;
+            vlin += (x[1] - x[0]).dot((x[2] - x[0]).cross(x[3] - x[0])) / 6.0;
+        }
+        (bad_after, dmin, dmax, _) = angles(&d, &ins);
+    }
+    // Folded still, its four corners on the surface (one element right across a cone just under its tip): too large for the place, and the
+    // round is asked again at half its size there. Only where near ties are taken (`SurfMesh::ties`), and not without end.
+    if mending && s.ties && round < 12 {
+        let x = |tt: &[u32; 10]| -> [Vec3; 10] { core::array::from_fn(|k| nodes[tt[k] as usize]) };
+        let src: Vec<(Vec3, f64)> = tets.iter().map(x).filter(|x| t10_scaled_jacobian(x) < crate::MIN_SCALED_JACOBIAN).map(|x| ((x[0] + x[1] + x[2] + x[3]) / 4.0, 0.5 * longest(x[0], x[1], x[2]).max(longest(x[0], x[1], x[3])))).collect();
+        if !src.is_empty() {
+            return Ok(Round::Again(src, "folded"));
+        }
+    }
     // VOLMESH-LIP (SR1565): a surface settled by freezing its chains is held to the band, never passed below it.
     if s.withheld > 0 && dmin < crate::BAND_DIHEDRAL_DEG {
         let p = pts4(&d, ins[worst.1]);
@@ -1233,6 +1256,23 @@ fn one_round(
     };
     let region = ins.iter().filter_map(|&t| region.get(t as usize).copied()).collect();
     Ok(Round::Done(GeneralMesh { mesh, stats, log: Vec::new() }, region))
+}
+
+/// The elements still bad, the least and the greatest dihedral angle (degrees), and the least one's (angle, place in `ins`).
+fn angles(d: &Del, ins: &[u32]) -> (u32, f64, f64, (f64, usize)) {
+    let (mut bad_after, mut dmin, mut dmax, mut worst) = (0, 180.0f64, 0.0f64, (180.0f64, 0));
+    for (e, &t) in ins.iter().enumerate() {
+        let qy = quality(d.tv[t as usize].map(|v| d.pts[v as usize]));
+        if qy.0 > RADIUS_EDGE || qy.1 < QUALITY_DIHEDRAL_DEG {
+            bad_after += 1;
+        }
+        dmin = dmin.min(qy.1);
+        dmax = dmax.max(qy.2);
+        if qy.1 < worst.0 {
+            worst = (qy.1, e);
+        }
+    }
+    (bad_after, dmin, dmax, worst)
 }
 
 /// THE SLIVER STEP: optimisation-based relocation of free vertices (Freitag & Ollivier-Gooch, IJNME 40 (1997)
@@ -1389,7 +1429,7 @@ mod curved;
 mod forecast_mod;
 pub(crate) use forecast_mod::{estimate_of, forecast, forecast_on};
 use forecast_mod::estimate;
-use curved::{climb, local_radius, mend, mid_node, peel_folded, positive, relax, stars, under, untangle};
+use curved::{climb, ease, local_radius, mend, mid_node, peel_folded, positive, relax, relax_on, stars, under, untangle};
 
 /// VOLMESH-THIN-FILLET (SR1555): the cell of the far field's size a point is in.
 fn cell_of(p: Vec3, cell: f64) -> [i64; 3] {

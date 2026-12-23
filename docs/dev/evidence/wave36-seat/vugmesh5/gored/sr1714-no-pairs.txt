@@ -1,0 +1,26 @@
+go-red sr1714-no-pairs: volmesh_core/src/general_curved.rs
+-                 for &b in &own[i + 1..] {
++                 for &b in &own[own.len().max(i)..] {
+tests: -p volmesh_core --test thin_fillet -- --ignored the_lift_and_the_mend
+rc=101
+test the_lift_and_the_mend_keep_every_heavy_mesh ... FAILED
+thread 'the_lift_and_the_mend_keep_every_heavy_mesh' (23593) panicked at unaos/libs/cad/volmesh_core/tests/thin_fillet.rs:210:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 382.25s
+error: test failed, to rerun pass `-p volmesh_core --test thin_fillet`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/thin_fillet.rs:210:9:
+filleted enclosure: 8.377979532992454
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_lift_and_the_mend_keep_every_heavy_mesh
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 382.25s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |     
+restored byte for byte by sha256: True

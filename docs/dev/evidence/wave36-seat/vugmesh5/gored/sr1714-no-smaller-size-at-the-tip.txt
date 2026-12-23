@@ -1,0 +1,20 @@
+go-red sr1714-no-smaller-size-at-the-tip: volmesh_core/src/general.rs
+-     if mending && s.ties && round < 12 {
++     if false && mending && s.ties && round < 12 {
+tests: -p volmesh_core --test ease
+rc=101
+test an_element_with_no_free_corner_is_meshed_again_smaller ... FAILED
+thread 'an_element_with_no_free_corner_is_meshed_again_smaller' (23003) panicked at unaos/libs/cad/volmesh_core/tests/ease.rs:67:9:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.73s
+error: test failed, to rerun pass `-p volmesh_core --test ease`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/ease.rs:67:9:
+mesh: 1266 nodes (194 corners), 759 T10, dihedral 9.02 .. 159.10 deg, min face angle 20.50 deg, volume 280.468116 mm3 (body 280.715299); 2 round(s), 9 quality insertions, 0 relocations, 0 peeled, 2 untangling moves, 5 bad left
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    an_element_with_no_free_corner_is_meshed_again_smaller
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured;
+restored byte for byte by sha256: True

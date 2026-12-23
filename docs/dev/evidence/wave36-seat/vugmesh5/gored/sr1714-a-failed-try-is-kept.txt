@@ -1,0 +1,29 @@
+go-red sr1714-a-failed-try-is-kept: volmesh_core/src/general_curved.rs
+-         if shape(of(d, &all)) > shape(had) {
++         if true || shape(of(d, &all)) > shape(had) {
+tests: -p volmesh_core --test ease
+rc=101
+test a_try_that_raises_nothing_leaves_no_trace ... FAILED
+thread 'a_try_that_raises_nothing_leaves_no_trace' (8372) panicked at unaos/libs/cad/volmesh_core/tests/ease.rs:77:5:
+  left: 4357714961237333032
+ right: 3122876944969993943
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.43s
+error: test failed, to rerun pass `-p volmesh_core --test ease`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/ease.rs:77:5:
+assertion `left == right` failed
+  left: 4357714961237333032
+ right: 3122876944969993943
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_try_that_raises_nothing_leaves_no_trace
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.43s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | con
+restored byte for byte by sha256: True

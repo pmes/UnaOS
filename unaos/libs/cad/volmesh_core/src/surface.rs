@@ -1056,6 +1056,8 @@ pub(crate) struct SurfMesh {
     pub withheld: u32,
     /// ELLIPSE-MESH (SR1712): a body whose near ties general.rs takes though it has no cone, sphere or torus.
     pub ties: bool,
+    /// EASE (SR1714): the mid nodes relax moved off their face, by their edge (del3 ids): filled by general.rs when a round is done.
+    pub relaxed: BTreeMap<(u32, u32), Vec3>,
 }
 
 /// The dyadic snap of a 2D parameter cdt.rs produced by halving: its edge parameter (module doc step 4).
@@ -1200,7 +1202,7 @@ pub(crate) fn mesh_surface(b: &Brep, doms: &[FaceDom], f: &Field3, budget: u64, 
         }
         min_angle = min_angle.min(tri.min_angle_deg);
     }
-    Ok(SurfMesh { pos, tris, segs, min_angle, reconcile, withheld, ties: mirrored.contains(&true) || mitred(b) })
+    Ok(SurfMesh { pos, tris, segs, min_angle, reconcile, withheld, ties: mirrored.contains(&true) || mitred(b), relaxed: BTreeMap::new() })
 }
 
 /// MESH-QUADRIC (LEDGER SR1522): a face mesh's interior edges flipped until each triangle's equatorial ball (general.rs

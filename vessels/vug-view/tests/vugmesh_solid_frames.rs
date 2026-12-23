@@ -189,6 +189,7 @@ fn frames_the_parts_cut_across_a_cone() {
         let (f, words) = studied(&text, name, keys);
         assert!(study::is_current(&f.v), "{name}: {:?} {:?}", f.v.study.status, f.status());
         assert!(words.contains("PEAK") && words.contains("MPA"), "{words}");
+        assert!(!words.contains("FOLDED"), "{words}"); // EASE (SR1714): the bolt's neck kept one element so before
     }
     // DRILL-POINT (LEDGER SR1675).
     let drilled = format!(

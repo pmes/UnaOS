@@ -1,0 +1,29 @@
+go-red sr1714-no-ease: volmesh_core/src/general.rs
+-         eased += ease(body, &s, &mut d, &ins, &sedge, first_free)?;
++         eased += 0;
+tests: -p volmesh_core --test ease
+rc=101
+test an_element_its_neighbours_held_is_raised ... FAILED
+thread 'an_element_its_neighbours_held_is_raised' (18890) panicked at unaos/libs/cad/volmesh_core/tests/ease.rs:50:9:
+  left: 7718
+ right: 6670
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.99s
+error: test failed, to rerun pass `-p volmesh_core --test ease`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/ease.rs:50:9:
+assertion `left == right` failed: a hole half its shaft
+  left: 7718
+ right: 6670
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    an_element_its_neighbours_held_is_raised
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.99s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_S
+restored byte for byte by sha256: True

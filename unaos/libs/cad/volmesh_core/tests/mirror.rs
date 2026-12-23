@@ -16,7 +16,7 @@ fn field(q: u32, grade: f64) -> SizeField {
     SizeField { per_quarter_turn: Some(q), faces: vec![], grade }
 }
 
-/// What a set of meshes took: how many, their rounds in all, the most of one, those that keep a folded element (VOLMESH-NECK-FOLD, SR1674).
+/// What a set of meshes took: how many, their rounds in all, the most of one, those that keep a folded element (none, since EASE, SR1714).
 #[derive(Default, Debug)]
 struct Took {
     meshes: u32,
@@ -62,7 +62,7 @@ fn a_tapered_plug_settles_at_every_size() {
     let mut took = Took::default();
     survey(&[("plug 60.6".into(), plug(60.6)), ("plug 64".into(), plug(64.0))], &[4.0, 3.0], &mut took);
     println!("{took:?}");
-    assert!(took.meshes == 16 && took.most <= 3, "{took:?}");
+    assert!(took.meshes == 16 && took.most <= 3 && took.folded == 0, "{took:?}");
     let b = plug(60.6);
     let g = mesh_general(&b, &MeshParams { h: 3.0, max_elements: 400_000 }, &field(4, 1.6), T).unwrap();
     verify("plug 60.6", &b, &g);
@@ -74,7 +74,7 @@ fn a_hole_up_to_half_the_shaft_settles_at_every_size() {
     let mut took = Took::default();
     survey(&[("d / D 0.45".into(), cut::cross_drilled(4.5)), ("d / D 0.4999".into(), cut::cross_drilled(4.999))], &[4.0], &mut took);
     println!("{took:?}");
-    assert!(took.meshes == 8 && took.most <= 7, "{took:?}");
+    assert!(took.meshes == 8 && took.most <= 7 && took.folded == 0, "{took:?}");
     let b = cut::cross_drilled(4.5);
     let g = mesh_general(&b, &MeshParams { h: 4.0, max_elements: 400_000 }, &field(4, 1.3), T).unwrap();
     let r = verify("d / D 0.45", &b, &g);
@@ -96,12 +96,12 @@ fn the_survey_of_edges_from_60_to_70_degrees() {
     let mut took = Took::default();
     survey(&plain, &[4.0, 3.0, 2.0], &mut took);
     println!("plain edges: {took:?}");
-    assert_eq!(took.meshes, 288);
+    assert!(took.meshes == 288 && took.folded == 0, "{took:?}");
     let holes: Vec<(String, Brep)> = [4.05, 4.2, 4.35, 4.5, 4.65, 4.8, 4.999].into_iter().map(|r| (format!("r {r} across r 10"), cut::cross_drilled(r))).collect();
     let mut took = Took::default();
     survey(&holes, &[4.0, 3.0], &mut took);
     println!("holes: {took:?}");
-    assert!(took.meshes == 56 && took.most <= 8, "{took:?}");
+    assert!(took.meshes == 56 && took.most <= 8 && took.folded == 0, "{took:?}");
 }
 
 /// A POINTED CONE. Its rim is such an edge, and near its tip a restart asked for sizes the size field held already, so the next round was the same
@@ -128,6 +128,7 @@ fn every_pointed_cone_settles() {
                 for q in [2, 3, 4] {
                     for g in [1.6, 1.3] {
                         let m = mesh_general(&b, &MeshParams { h, max_elements: 400_000 }, &field(q, g), T).unwrap_or_else(|e| panic!("r {r}, {deg} degrees, h {h}, {q} a quarter, grade {g}: {e}"));
+                        assert!(m.mesh.folded().is_none(), "r {r}, {deg} degrees, h {h}, {q} a quarter, grade {g}: folded");
                         meshes += 1;
                         most = most.max(m.stats.rounds);
                     }
