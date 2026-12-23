@@ -36,6 +36,7 @@ fs/trash.rs|selftest|principal|2|a fixture: files it makes itself, and the regis
 fs/trash.rs|trash_at|principal|1|the name written in the item's record when nobody is logged in; no authority
 fs/trash.rs|watching|Actor::upkeep|1|the Dock's count, as the person logged in, the lock screen up or not
 shell.rs|<module>|table|1|a compile-time message that names the function
+shell.rs|settle_reason|fixture-mark|1|test images only (`tests-at-boot`): the late TSTE legs of `fatverb_storage_witness`, after this nested fn (SR10506)
 shell.rs|df_report|Actor::kernel|1|K7: how full a volume is counts every file; only the sum is shown
 shell.rs|df_report|table|1|K7: the mounts, their names and sizes
 shell.rs|dispatch_command|fat-mount|1|K7: `lsusb` prints the stick's volume facts, no file

@@ -219,7 +219,10 @@ fn wait_task(_: usize) {
         }
         crate::arch::sched::sleep_ms(1000);
     }
-    selftest();
+    {
+        let _turn = crate::tests::disk_turn("pathauth"); // SR10505: `whole` returned and gave its turn back; FATREPLACE counts this volume's clusters
+        selftest();
+    }
     crate::arch::sched::exit();
 }
 

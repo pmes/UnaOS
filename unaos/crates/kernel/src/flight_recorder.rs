@@ -360,6 +360,9 @@ fn stamp_reservation(reused: bool) -> Result<usize, crate::fs::fat::FatError> {
 fn reserve_log() -> Result<(u32, u32, bool), crate::fs::fat::FatError> {
     use crate::fs::fat::FatError;
     let fs = crate::fs::sysdisk::LOG.mount()?; // SR10495: the disk the system chose, never whatever is in the global slot
+    if fs.write_veto().is_some() {
+        return Err(FatError::Io); // SR10504: nothing is tried on a disk that takes no writes; `service` says which
+    }
     // FRVOL (GR21): bind the recorder to THIS volume before the first directory byte moves. Every
     // later flush re-derives its disk from `BlockSource::Default`, which a hot-plug can re-point.
     latch_volume(&fs);
@@ -528,11 +531,13 @@ pub fn service() { #[cfg(feature = "unafs")] let Some(_inline) = worker::gate() 
                     // No FAT boot volume here (a raw/non-FAT stick, or no disk) — the aarch64 default `usb.img`
                     // is exactly that; the x86 default is FAT32-backed since DEFAULTMEDIUM, so this is no longer its normal case.
                     FatError::NotFat | FatError::NoDisk => {}
-                    _ => serial_println!(
+                    _ => if let Some(why) = crate::fs::sysdisk::LOG.mount().ok().and_then(|fs| fs.write_veto()) {
+                        serial_println!(":: FR: {} is not kept on disk: the system's disk takes no writes ({}) ::", LOG_NAME, why);
+                    } else { serial_println!(
                         ":: FR: {} reservation failed ({:?}) — boot log not recorded to disk ::",
                         LOG_NAME,
                         e
-                    ),
+                    ) },
                 }
             }
         }

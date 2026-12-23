@@ -9,9 +9,9 @@
 //! instance when `removable::reconcile` mounts it and loses it when the disk leaves (a re-insert is a new instance);
 //! a fixed data disk `bootdisk` mounts under `/volumes` gets one at its first mount and keeps it all boot; the phone
 //! (`PtpFs`) gets one while its session is open. Each instance is `Bound(principal)` when a session is open at attach,
-//! else `Unbound`. Login binds every `Unbound` instance to the new principal. Logout: a removable instance bound to the
-//! closing principal goes `Ended` (refused to everyone but the kernel until it is pulled and re-inserted); a FIXED
-//! disk goes back to `Unbound` (C3: an internal data disk follows whoever logs in next).
+//! else `Unbound`. Login binds every `Unbound` instance to the new principal. Logout: a disk bound to the closing principal,
+//! plugged or fixed, goes back to `Unbound`: nobody's until somebody logs in, and then theirs (C3; SR10503, seat decision
+//! of 2026-12-23). A phone goes `Ended`: refused to everyone but the kernel until it is pulled and re-inserted.
 //!
 //! The verdict is pure (`pathauth_core::vol_bind_verdict`). It is asked first in `authorize_read` / `authorize_write`
 //! of the backends over these media; never on the boot FAT, the users store's volume (R2.0 answer 2), the native root.
@@ -33,7 +33,7 @@ pub enum Key {
     Ptp,
 }
 
-/// Removable media end at logout; fixed data disks go back to unbound (C3).
+/// Is the medium one a person plugs in? (A fixed disk is an administrator's to write.)
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Removable,
@@ -107,7 +107,7 @@ pub fn on_login(principal: &str) {
     login_where(principal, None);
 }
 
-/// Logout of `closing`: its removable instances end; its fixed ones go back to unbound (C3).
+/// Logout of `closing`: its disks go back to unbound (C3, SR10503); its phone ends.
 pub fn on_logout(closing: &str) {
     SESSION_NO.fetch_add(1, Ordering::AcqRel);
     logout_where(closing, None);
@@ -125,7 +125,7 @@ fn logout_where(closing: &str, only: Option<Key>) {
     table(|t| {
         for i in t.iter_mut().filter(|i| only.map_or(true, |k| k == i.key)) {
             if matches!(&i.bind, Bind::Bound(p) if p == closing) {
-                i.bind = if i.kind == Kind::Fixed { Bind::Unbound } else { Bind::Ended };
+                i.bind = if i.key == Key::Ptp { Bind::Ended } else { Bind::Unbound };
             }
         }
     });
@@ -192,9 +192,21 @@ pub fn pathwit_legs() -> Vec<(&'static str, bool, bool)> {
     table(|t| t.push(Inst { key, inst: NEXT.fetch_add(1, Ordering::AcqRel), kind: Kind::Removable, bind: Bind::Bound(String::from(a)), said: 0 }));
     out.push(("card-other-session", check(key, "pawit-card", b).is_some_and(|r| r.is_err()), true));
     out.push(("card-own-session", check(key, "pawit-card", a).is_some_and(|r| r.is_err()), false));
-    // card-ended: A logs out; A and B both refused until a re-insert.
+    // card-ended: A logs out; A and B both refused while nobody is logged in. card-next-person (SR10503): B logs in and has
+    // the card without a re-insert, and A has not.
     logout_where(a, Some(key));
     out.push(("card-ended", check(key, "pawit-card", a).is_some_and(|r| r.is_err()) && check(key, "pawit-card", b).is_some_and(|r| r.is_err()), true));
+    login_where(b, Some(key));
+    out.push(("card-next-person", check(key, "pawit-card", b).is_some_and(|r| r.is_err()), false));
+    out.push(("card-last-person", check(key, "pawit-card", a).is_some_and(|r| r.is_err()), true));
+    // phone-ended: a phone stays refused until it is plugged in again (skipped with a real one there).
+    if instance_of(Key::Ptp).is_none() {
+        table(|t| t.push(Inst { key: Key::Ptp, inst: NEXT.fetch_add(1, Ordering::AcqRel), kind: Kind::Removable, bind: Bind::Bound(String::from(a)), said: 0 }));
+        logout_where(a, Some(Key::Ptp));
+        login_where(b, Some(Key::Ptp));
+        out.push(("phone-ended", check(Key::Ptp, "pawit-phone", b).is_some_and(|r| r.is_err()), true));
+        detach(Key::Ptp);
+    }
     // card-unbound-login: inserted with no session, A logs in, A opens.
     detach(key);
     table(|t| t.push(Inst { key, inst: NEXT.fetch_add(1, Ordering::AcqRel), kind: Kind::Removable, bind: Bind::Unbound, said: 0 }));

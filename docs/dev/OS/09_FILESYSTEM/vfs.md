@@ -200,6 +200,8 @@ right:
 * **Foreign (FAT, volume-level).** Only the volume principal and kernel authority may write.
   The **world-readable** posture does **not** confer write — a stick mounted for reading is not
   thereby writable; a world-*writable* mount would be a separate future flag.
+  One exception (SR10502): a plugged removable disk bound to the signed-in person is writable by
+  that person's own programs, where their desktop may write it. Fixed disks are not.
 
 A newly `create`d **native** object acquires the creating principal as its `owner`, so it is not
 left world-writable — the "acquires a real owner" property §5.2 names as the reason the installer

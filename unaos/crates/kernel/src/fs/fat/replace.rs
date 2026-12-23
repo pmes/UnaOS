@@ -2426,12 +2426,17 @@ pub mod fixture {
                     let a = mt.replace(PATH, &new, K, ReplaceOpts::default());
                     wrhook::disarm();
                     let leaked = f0 - free_now(src);
-                    lostpub = match (&a.outcome, observe(src)) {
+                    let (seen, want) = (observe(src), cl(src, new.len()));
+                    let file = match &seen { Ok(v) if *v == old => "old", Ok(v) if *v == new => "new", Ok(_) => "neither", Err(e) => *e };
+                    serial_println!("[fatreplace] lostpub: outcome={:?} file={} leaked={} want={}", a.outcome, file, leaked, want);
+                    lostpub = match (&a.outcome, file) {
                         _ if LP_DONE.load(Ordering::SeqCst) == 0 => "nocb",
-                        (ReplaceOutcome::Unsure("publish-lost"), Ok(v)) if v == old && leaked == cl(src, new.len()) => "ok",
-                        (_, Err(e)) => e,
-                        (ReplaceOutcome::Replaced, _) => "replaced",
-                        _ => "bad",
+                        (ReplaceOutcome::Unsure("publish-lost"), "old") if leaked == want => "ok",
+                        (ReplaceOutcome::Unsure("publish-lost"), "old") => "count", // SR10505: the file is whole; the free count is not the leg's own
+                        (_, "neither") => "file-lost",
+                        (ReplaceOutcome::Replaced, "old" | "new") => "replaced",
+                        (_, "old" | "new") => "bad",
+                        (_, e) => e,
                     };
                 }
             }

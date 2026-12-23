@@ -4977,6 +4977,11 @@ pub fn fatverb_storage_witness() {
     if FATVERB_WITNESS_DONE.swap(true, Ordering::AcqRel) {
         return;
     }
+    // SR10506: not beside a fixture that spoils the disk, and (a boot fixture's body, on a worker of its own) as the kernel:
+    // the login fixtures leave nobody signed in, and `ls` then answered that instead of its volume.
+    let _turn = crate::tests::disk_turn("fatverb");
+    #[cfg(feature = "tests-at-boot")]
+    let _k = crate::fs::pathauth::FixtureMark::boot();
     // WHY the wait ended, beside HOW LONG it took. `waited=` alone cannot tell a boot whose medium
     // was there from one whose deadline expired on an empty machine, and it certainly cannot tell
     // either from a boot that waited out a bus and then found its disk — which is the whole defect

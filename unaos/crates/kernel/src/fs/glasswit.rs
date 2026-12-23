@@ -388,10 +388,11 @@ fn queued(t: &mut Tally, p: &Pair) {
 }
 
 /// SR10497: a disk that is not the system's, plugged beside a chosen one (the lane's second stick). Nobody signed in: not even the
-/// kernel writes it. A signed-in person writes their own stick, from the desktop and from a program. The stick is bound
-/// afresh inside the session, as one put in then: an earlier session's binding ended with it.
+/// kernel writes it. A signed-in person writes their own stick, from the desktop and from a program (SR10502), and no other
+/// principal does. After their Log Out it is nobody's, and the next person has it by signing in: it is never re-attached here
+/// (SR10503).
 fn own_stick(t: &mut Tally, p: &Pair) {
-    use crate::fs::{heldwit, pathauth::Actor, sysdisk, volbind};
+    use crate::fs::{heldwit, pathauth::Actor, sysdisk};
     let Some((name, src)) = crate::fs::removable::mounted_names().into_iter().find_map(|n| crate::fs::removable::source_named(&n).filter(|s| sysdisk::left_out(*s)).map(|s| (n, s))) else {
         return t.skip("own-stick", "no-second-stick (UNAOS_USB2=sf)");
     };
@@ -408,23 +409,42 @@ fn own_stick(t: &mut Tally, p: &Pair) {
         t.skip("stick-signed-out", "a-person-is-signed-in");
     }
     let r = as_user(A, &p.pw, || {
-        volbind::detach(volbind::Key::Src(src));
-        volbind::attach(volbind::Key::Src(src), volbind::Kind::Removable);
         let put = Actor::person().map_err(VfsError::from).and_then(|a| a.put_file(&f, b"my own stick\n"));
         let back = mt().read(&f, 0, 64).is_ok_and(|b| b == b"my own stick\n");
-        let prog = back && heldwit::writes(&f, &p.a);
+        let prog = [&p.a[..], &p.b[..], "anon"].map(|w| back && heldwit::writes(&f, w));
         let gone = Actor::person().map_err(VfsError::from).and_then(|a| a.unlink(&f)).is_ok() && mt().stat(&f).is_err();
         (put, back, prog, gone)
     });
     serial_println!("[glassauth] own-stick signed-in put, read back, program write, removed = {:?}", r);
-    let r = r.map_or((false, false), |r| (r.1, r.3)); // a program's write is printed, not judged: no person's program writes a FAT mount that is not theirs by name (`FatBackend::authorize_write`, VFS-2)
-    t.probe("stick-own-desk", &p.a, &f, if r.0 { "served" } else { "refused" }, true);
-    t.probe("stick-own-delete", &p.a, &f, if r.1 { "served" } else { "refused" }, true);
+    let word = |b: bool| if b { "served" } else { "refused" };
+    let (back, prog, gone) = r.map_or((false, [false; 3], false), |r| (r.1, r.2, r.3));
+    t.probe("stick-own-desk", &p.a, &f, word(back), true);
+    t.probe("stick-own-program", &p.a, &f, word(prog[0]), true);
+    if back {
+        t.probe("stick-other-program", &p.b, &f, word(prog[1]), false);
+        t.probe("stick-anon-program", "anon", &f, word(prog[2]), false);
+    }
+    t.probe("stick-own-delete", &p.a, &f, word(gone), true);
     if users::session_uid().is_none() {
         let r = mt().put_file(&f, b"kernel\n", KERNEL_PRINCIPAL); // SR10498: closed again
         serial_println!("[glassauth] own-stick after Log Out put={:?}", r);
-        t.probe("stick-after-log-out", "kernel", &f, if mt().stat(&f).is_ok() { "served" } else { "refused" }, false);
+        t.probe("stick-after-log-out", "kernel", &f, word(mt().stat(&f).is_ok()), false);
     }
+    let r = as_user(B, &p.pw, || {
+        let put = Actor::person().map_err(VfsError::from).and_then(|a| a.put_file(&f, b"the next person\n"));
+        let back = mt().read(&f, 0, 64).is_ok_and(|b| b == b"the next person\n");
+        let prog = [&p.b[..], &p.a[..]].map(|w| back && heldwit::writes(&f, w));
+        let gone = Actor::person().map_err(VfsError::from).and_then(|a| a.unlink(&f)).is_ok() && mt().stat(&f).is_err();
+        (put, back, prog, gone)
+    });
+    serial_println!("[glassauth] own-stick next person put, read back, program write (own, the last person's), removed = {:?}", r);
+    let (back, prog, gone) = r.map_or((false, [false; 2], false), |r| (r.1, r.2, r.3));
+    t.probe("stick-next-desk", &p.b, &f, word(back), true);
+    t.probe("stick-next-program", &p.b, &f, word(prog[0]), true);
+    if back {
+        t.probe("stick-last-person", &p.a, &f, word(prog[1]), false);
+    }
+    t.probe("stick-next-delete", &p.b, &f, word(gone), true);
 }
 
 /// The FAT lane keeps the accounts on the SD card and boots from another FAT volume, whose `/home` has no folder for a

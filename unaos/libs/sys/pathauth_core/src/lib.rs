@@ -479,7 +479,7 @@ pub enum VolBind<'a> {
     Unbound,
     /// Bound to the session present at insert (or the login that followed).
     Bound(&'a str),
-    /// Its session logged out: refused until it is pulled and inserted again.
+    /// Its session logged out: refused until it is pulled and inserted again (a phone; a disk goes to `Unbound`, SR10503).
     Ended,
 }
 
@@ -2427,8 +2427,8 @@ pub enum FatDesk {
 }
 
 /// May the person `principal` change (or make) `vol_path` through the desktop's own surfaces? A FAT keeps no owner rows and
-/// its mount writes as the kernel only, so the desktop asks this first and then writes as the kernel. A program is never
-/// asked this: the path door and the descriptors keep their own postures. `exists`: the name is there now.
+/// its mount writes as the kernel only, so the desktop asks this first and then writes as the kernel. A program is asked
+/// this for one volume only, the person's own removable disk (SR10502). `exists`: the name is there now.
 pub fn desk_fat_write(vol: FatDesk, vol_path: &str, principal: &str, session: Option<&str>, row: Row, exists: bool) -> Verdict {
     if !session_only(principal, session) {
         return Verdict::Deny("not-the-session");

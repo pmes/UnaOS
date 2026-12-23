@@ -1611,7 +1611,8 @@ impl VfsBackend for FatBackend {
             foreign_store_refused(&self.volume, &self.on_volume(_rel), principal, "write");
             return Err(VfsError::Denied);
         }
-        if principal == self.principal || principal == KERNEL_PRINCIPAL {
+        // SR10502 (seat decision, 2026-12-23): and the signed-in person whose removable disk it is, from their programs too.
+        if principal == self.principal || principal == KERNEL_PRINCIPAL || self.own_stick(_rel, principal) {
             Ok(())
         } else {
             Err(VfsError::Denied)
@@ -5569,6 +5570,20 @@ impl FatBackend {
         return Some(crate::fs::users::admin_session());
         #[cfg(not(feature = "login"))]
         Some(false)
+    }
+
+    /// SR10502: may a program running as `principal` change `rel` because the disk is that person's own plugged one? Exactly
+    /// what their desktop may change there ([`desk_admits`](Self::desk_admits)). Never a fixed disk, the boot FAT, or the
+    /// disk the accounts are on.
+    fn own_stick(&self, rel: &str, principal: &str) -> bool {
+        if self.boot || self.disk_admin(principal).is_some() {
+            return false;
+        }
+        #[cfg(feature = "login")]
+        if crate::fs::fat::mount_source(self.source).is_ok_and(|fs| crate::fs::users::is_store_volume(&fs)) {
+            return false;
+        }
+        self.desk_admits(rel, principal)
     }
 
     /// `None` = this medium has no instance (the boot FAT, an unbound path) or the store volume (R2.0 answer 2).
