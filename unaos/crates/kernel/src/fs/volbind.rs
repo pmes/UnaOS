@@ -15,13 +15,15 @@
 //!
 //! The verdict is pure (`pathauth_core::vol_bind_verdict`). It is asked first in `authorize_read` / `authorize_write`
 //! of the backends over these media; never on the boot FAT, the users store's volume (R2.0 answer 2), the native root.
-//! The table is taken under `without_interrupts` and never held across I/O.
+//! The table is taken under `without_interrupts` and never held across I/O. It knows who is signed in, so a medium is bound without
+//! asking the users store's lock (F80, SR10536), and a stick is told by its [`DiskId`], never by its index alone (F82, SR10538).
 
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use crate::fs::fat::BlockSource;
+use crate::fs::mountcache::DiskId;
 use crate::fs::vfs::{VfsError, KERNEL_PRINCIPAL};
 
 /// What an instance is of.
@@ -49,6 +51,8 @@ enum Bind {
 
 struct Inst {
     key: Key,
+    /// The very stick, of a removable disk.
+    disk: Option<DiskId>,
     inst: u32,
     kind: Kind,
     bind: Bind,
@@ -56,34 +60,65 @@ struct Inst {
     said: u64,
 }
 
-static INST: crate::sync::Mutex<Vec<Inst>> = crate::sync::Mutex::new(Vec::new());
+/// The instances, and the session principal now (`None` with nobody logged in).
+static INST: crate::sync::Mutex<(Vec<Inst>, Option<String>)> = crate::sync::Mutex::new((Vec::new(), None));
 static NEXT: AtomicU32 = AtomicU32::new(1);
 /// Counts sessions (login and logout each move it): the notice is said once per instance per session.
 static SESSION_NO: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
 
 fn table<R>(f: impl FnOnce(&mut Vec<Inst>) -> R) -> R {
-    crate::arch::without_interrupts(|| f(&mut INST.lock()))
+    crate::arch::without_interrupts(|| f(&mut INST.lock().0))
 }
 
-/// The session principal now (`None` with nobody logged in).
-fn present() -> Option<String> {
-    crate::fs::pathauth::session_principal()
+/// What [`attach_disk`] did, to be said once the caller's locks are let go.
+#[must_use]
+pub struct Attached {
+    pub inst: u32,
+    /// The kind and the binding of a new instance; `None`: it was there already.
+    new: Option<(Kind, Bind)>,
+}
+
+impl Attached {
+    pub fn say(&self) {
+        if let Some((kind, bind)) = &self.new {
+            serial_println!("[volbind] attach inst={} kind={:?} bind={}", self.inst, kind, match bind { Bind::Bound(p) => p.as_str(), _ => "unbound" });
+        }
+    }
 }
 
 /// A medium was mounted: a new instance bound to the session present now. A key already live keeps its instance (a
 /// fixed disk is mounted on every table build).
 pub fn attach(key: Key, kind: Kind) -> u32 {
-    let who = present();
-    table(|t| {
+    let a = put(key, kind, None);
+    a.say();
+    a.inst
+}
+
+/// `removable`'s, in the hold that lists the stick: `disk` is at `src`. What an earlier disk left at that index goes.
+pub fn attach_disk(src: BlockSource, disk: DiskId) -> Attached {
+    put(Key::Src(src), Kind::Removable, Some(disk))
+}
+
+fn put(key: Key, kind: Kind, disk: Option<DiskId>) -> Attached {
+    crate::arch::without_interrupts(|| {
+        let mut g = INST.lock();
+        let (t, now) = &mut *g;
+        if disk.is_some() {
+            t.retain(|i| i.key != key || i.disk == disk);
+        }
         if let Some(i) = t.iter().find(|i| i.key == key) {
-            return i.inst;
+            return Attached { inst: i.inst, new: None };
         }
         let inst = NEXT.fetch_add(1, Ordering::AcqRel);
-        let bind = match who { Some(p) => Bind::Bound(p), None => Bind::Unbound };
-        serial_println!("[volbind] attach inst={} kind={:?} bind={}", inst, kind, match &bind { Bind::Bound(p) => p.as_str(), _ => "unbound" });
-        t.push(Inst { key, inst, kind, bind, said: 0 });
-        inst
+        let bind = match now { Some(p) => Bind::Bound(p.clone()), None => Bind::Unbound };
+        t.push(Inst { key, disk, inst, kind, bind: bind.clone(), said: 0 });
+        Attached { inst, new: Some((kind, bind)) }
     })
+}
+
+/// `disk` left the list: its own instance goes, never that of the disk at its index now.
+pub fn detach_disk(disk: DiskId) {
+    table(|t| t.retain(|i| i.disk != Some(disk)));
 }
 
 /// The medium left: its instance is dropped (a re-insert gets a new one).
@@ -104,12 +139,14 @@ pub fn kind_of(key: Key, principal: &str) -> Option<(Kind, bool)> {
 /// Login: every unbound instance becomes the new principal's.
 pub fn on_login(principal: &str) {
     SESSION_NO.fetch_add(1, Ordering::AcqRel);
+    crate::arch::without_interrupts(|| INST.lock().1 = Some(String::from(principal))); // first: a stick listed from here on is theirs
     login_where(principal, None);
 }
 
 /// Logout of `closing`: its disks go back to unbound (C3, SR10503); its phone ends.
 pub fn on_logout(closing: &str) {
     SESSION_NO.fetch_add(1, Ordering::AcqRel);
+    crate::arch::without_interrupts(|| INST.lock().1 = None); // first: a stick listed from here on is nobody's
     logout_where(closing, None);
 }
 
@@ -189,7 +226,7 @@ pub fn pathwit_legs() -> Vec<(&'static str, bool, bool)> {
     let mut out = Vec::new();
     // card-other-session: A's card, B asks.
     detach(key);
-    table(|t| t.push(Inst { key, inst: NEXT.fetch_add(1, Ordering::AcqRel), kind: Kind::Removable, bind: Bind::Bound(String::from(a)), said: 0 }));
+    table(|t| t.push(Inst { key, disk: None, inst: NEXT.fetch_add(1, Ordering::AcqRel), kind: Kind::Removable, bind: Bind::Bound(String::from(a)), said: 0 }));
     out.push(("card-other-session", check(key, "pawit-card", b).is_some_and(|r| r.is_err()), true));
     out.push(("card-own-session", check(key, "pawit-card", a).is_some_and(|r| r.is_err()), false));
     // card-ended: A logs out; A and B both refused while nobody is logged in. card-next-person (SR10503): B logs in and has
@@ -201,7 +238,7 @@ pub fn pathwit_legs() -> Vec<(&'static str, bool, bool)> {
     out.push(("card-last-person", check(key, "pawit-card", a).is_some_and(|r| r.is_err()), true));
     // phone-ended: a phone stays refused until it is plugged in again (skipped with a real one there).
     if instance_of(Key::Ptp).is_none() {
-        table(|t| t.push(Inst { key: Key::Ptp, inst: NEXT.fetch_add(1, Ordering::AcqRel), kind: Kind::Removable, bind: Bind::Bound(String::from(a)), said: 0 }));
+        table(|t| t.push(Inst { key: Key::Ptp, disk: None, inst: NEXT.fetch_add(1, Ordering::AcqRel), kind: Kind::Removable, bind: Bind::Bound(String::from(a)), said: 0 }));
         logout_where(a, Some(Key::Ptp));
         login_where(b, Some(Key::Ptp));
         out.push(("phone-ended", check(Key::Ptp, "pawit-phone", b).is_some_and(|r| r.is_err()), true));
@@ -209,17 +246,25 @@ pub fn pathwit_legs() -> Vec<(&'static str, bool, bool)> {
     }
     // card-unbound-login: inserted with no session, A logs in, A opens.
     detach(key);
-    table(|t| t.push(Inst { key, inst: NEXT.fetch_add(1, Ordering::AcqRel), kind: Kind::Removable, bind: Bind::Unbound, said: 0 }));
+    table(|t| t.push(Inst { key, disk: None, inst: NEXT.fetch_add(1, Ordering::AcqRel), kind: Kind::Removable, bind: Bind::Unbound, said: 0 }));
     out.push(("card-unbound-anon", check(key, "pawit-card", "anon").is_some_and(|r| r.is_err()), true));
     login_where(a, Some(key));
     out.push(("card-unbound-login", check(key, "pawit-card", a).is_some_and(|r| r.is_err()), false));
     // fixed-follows-login (C3): a fixed disk bound to A goes back to unbound at A's logout and binds to B at B's login.
     detach(key);
-    table(|t| t.push(Inst { key, inst: NEXT.fetch_add(1, Ordering::AcqRel), kind: Kind::Fixed, bind: Bind::Bound(String::from(a)), said: 0 }));
+    table(|t| t.push(Inst { key, disk: None, inst: NEXT.fetch_add(1, Ordering::AcqRel), kind: Kind::Fixed, bind: Bind::Bound(String::from(a)), said: 0 }));
     logout_where(a, Some(key));
     login_where(b, Some(key));
     out.push(("fixed-follows-login", check(key, "pawit-disk", b).is_some_and(|r| r.is_err()), false));
     detach(key);
+    // stick-pulled-late (F82, SR10538): A's stick is pulled, another is at its index before A's leaves the list. The second keeps
+    // its own binding, and the first took nothing over to it.
+    let stick = |attach| DiskId { ix: 250, slot_id: 0, num_blocks: 1, attach };
+    let first = attach_disk(BlockSource::UsbN(250), stick(u64::MAX - 1)).inst;
+    let second = attach_disk(BlockSource::UsbN(250), stick(u64::MAX)).inst;
+    detach_disk(stick(u64::MAX - 1));
+    out.push(("stick-pulled-late", first != second && instance_of(key) == Some(second) && check(key, "pawit-stick", "user:pawitvc#90003").is_some_and(|r| r.is_err()), true));
+    detach_disk(stick(u64::MAX));
     // The pretend logins/logouts touched only this key's instance.
     out
 }

@@ -2015,14 +2015,15 @@ impl<T: ?Sized> Mutex<T> {
 }
 
 /// A value behind a lock that says when it was written: a holder that took it mutably calls `wrote` once it has let go.
+/// Held masked (F83, SR10539): a system call reads these with interrupts masked, so no holder may be switched out.
 pub struct Tracked<T> {
-    value: Mutex<T>,
+    value: crate::drivers::masklock::MaskedMutex<T>,
     wrote: fn(),
 }
 
 /// What [`Tracked::lock`] hands out.
 pub struct TrackedGuard<'a, T> {
-    held: Option<MutexGuard<'a, T>>,
+    held: Option<crate::drivers::masklock::MaskedGuard<'a, T>>,
     wrote: Option<fn()>,
     tell: fn(),
 }
@@ -2030,7 +2031,7 @@ pub struct TrackedGuard<'a, T> {
 impl<T> Tracked<T> {
     #[track_caller] // the lock is named by where it is made
     pub const fn new(value: T, wrote: fn()) -> Self {
-        Tracked { value: Mutex::new(value), wrote }
+        Tracked { value: crate::drivers::masklock::MaskedMutex::new(value), wrote }
     }
 
     #[track_caller]
