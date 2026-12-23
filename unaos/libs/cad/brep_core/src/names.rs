@@ -915,6 +915,8 @@ impl Brep {
         let (hole, r, far) = match &self.edges.get(e as usize)?.curve {
             Curve::CylCyl(c) => (c.f, c.r, c.far),
             Curve::ConeCyl(c) => (c.f, c.r, c.far), // CONE-CYL (SR1665): a round hole's two mouths in a taper
+            // SPOKE (SR1755): through a rounding the same; a hole through a whole ring opens it four times, and none of the four has a word.
+            Curve::Spoke(c) => (c.f, c.r, c.far),
             _ => return None,
         };
         let wall = adj.uses.get(e as usize)?.iter().filter_map(|&u| face_of(self, u)).find_map(|f| match self.faces[f as usize].surface {

@@ -91,7 +91,7 @@ pub fn shell(b: &Brep, open: Id, t: f64, tol: Tol) -> Result<Brep, Refusal> {
             _ => {}
         }
     }
-    if b.edges.iter().any(|e| matches!(e.curve, Curve::Ellipse { .. } | Curve::Nurbs(_) | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_))) {
+    if b.edges.iter().any(|e| matches!(e.curve, Curve::Ellipse { .. } | Curve::Nurbs(_) | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_))) {
         return Err(Refusal::Unsupported("shell of an ellipse or NURBS edge"));
     }
     exact_narrow(b, of, t, tol)?;

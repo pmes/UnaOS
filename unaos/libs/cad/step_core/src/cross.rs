@@ -13,7 +13,7 @@ use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use brep_core::{ConeCyl, Curve, CylCyl, Frame, Intersection, NurbsCurve, Surface, Tol, TorusCut, Vec3, intersect};
+use brep_core::{ConeCyl, Curve, CylCyl, Frame, Intersection, NurbsCurve, Spoke, Surface, Tol, TorusCut, Vec3, intersect};
 
 /// The spline's points per cubic at which its deviation is measured.
 const PROBES: usize = 8;
@@ -112,8 +112,42 @@ pub(crate) fn ring_label(off: f64) -> String {
     format!("section of a torus; the spline is within {off:.1e} mm of it")
 }
 
+/// SPOKE (SR1755): the same of a square round cut's section of a torus.
+pub(crate) fn spoke_spline(c: &Spoke, t0: f64, t1: f64, tol: Tol) -> Result<(NurbsCurve, f64), Refusal> {
+    let n = libm::ceil((t1 - t0) / c.piece() * 4.0).max(1.0) as usize;
+    follow(&|t| c.eval(t), t0, t1, n, tol).map_err(|what| Refusal::Unwritable { what })
+}
+
+/// The exact section a torus and a cylinder square to its axis have along `pts`, or what is wrong with it: on the side of the tube the points
+/// lie on.
+fn spoke(pts: &[Vec3], cs: &dyn Fn([bool; 2]) -> Result<Vec<Curve>, brep_core::Refusal>, g: &Frame, major: f64, tol: Tol) -> Result<Curve, String> {
+    let (x, y, _) = g.local(pts[0]);
+    let outer = libm::hypot(x, y) > major;
+    let cs = cs([outer, !outer]).map_err(|e| format!("INTERSECTION_CURVE of a torus: {}", e.words()))?;
+    let mut best: Option<(f64, Spoke)> = None;
+    for c in cs {
+        let Curve::Spoke(c) = c else { continue };
+        let off = pts.iter().map(|p| c.dist(*p)).fold(0.0, f64::max);
+        if best.map_or(true, |b| off < b.0) {
+            best = Some((off, *c));
+        }
+    }
+    match best {
+        Some((off, c)) if off <= tol.lin => {
+            let along = (pts[1] - pts[0]).dot(c.eval(c.param(pts[0])).1) > 0.0;
+            Ok(Curve::Spoke(Box::new(if along { c } else { c.turned() })))
+        }
+        Some((off, _)) => Err(format!("INTERSECTION_CURVE whose curve is {off:.1e} mm off its torus's section")),
+        None => Err(String::from("INTERSECTION_CURVE of a torus and a surface that do not cross")),
+    }
+}
+
 /// The exact section a torus and a flat or a cylinder have along `pts`, or what is wrong with it.
 fn ring(pts: &[Vec3], s: &[Surface; 2], tol: Tol) -> Result<Curve, String> {
+    let square = |sides| brep_core::square_cuts(&s[0], &s[1], sides, tol);
+    if let (Some(_), [Surface::Torus { f, major, .. }, _] | [_, Surface::Torus { f, major, .. }]) = (square([false; 2]), s) {
+        return spoke(pts, &|sides| square(sides).unwrap_or(Ok(Vec::new())), f, *major, tol);
+    }
     let cs = match intersect(&s[0], &s[1], tol) {
         Ok(Intersection::Curves(cs)) => cs,
         Ok(_) => return Err(String::from("INTERSECTION_CURVE of a torus and a surface that do not cross")),

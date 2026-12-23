@@ -1,0 +1,10 @@
+unaos/libs/cad/brep_core/src/motion.rs
+- g: flip_z(&c.g, r), far: !c.far, ..**c })),
+            // CUT-TORUS (SR1720)
++ g: flip_z(&c.g, r), ..**c })),
+            // CUT-TORUS (SR1720)
+
+red: cut_again_and_mirrored
+panicked at unaos/libs/cad/brep_core/tests/spoke.rs:97:5:
+mirrored: 5192.602566895751 4965.21219777495 4.579670718256525e-2
+reverted, the file the same to the byte

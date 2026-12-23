@@ -52,7 +52,7 @@ fn base_step(b: &Brep, chord: f64) -> Result<f64, Refusal> {
             return Err(Refusal::Unsupported("NURBS edge tessellation"));
         }
         // CUT-TORUS (SR1721): its own pieces too ([`section_nodes`]).
-        if let Curve::Conic(_) | Curve::Torus(_) = e.curve {
+        if let Curve::Conic(_) | Curve::Torus(_) | Curve::Spoke(_) = e.curve {
             continue;
         }
         if let Some(r) = e.curve.max_radius(e.t0, e.t1) {
@@ -107,8 +107,8 @@ fn coedge_nodes(b: &Brep, es: &[Vec<u32>], ce: u32) -> Vec<u32> {
 /// narrow end, and [`unroll`] halves an inside edge until it is narrower than a step, which it never is beside a wider boundary edge.
 fn section_nodes(b: &Brep, ei: u32, n: usize, step: f64, sag: f64) -> Option<Vec<f64>> {
     let e = &b.edges[ei as usize];
-    if let Curve::Torus(c) = &e.curve {
-        return Some(ring_nodes(b, ei, c, n, step, sag));
+    if let (Curve::Torus(_) | Curve::Spoke(_), Some(c)) = (&e.curve, crate::section::Section::of(&e.curve)) {
+        return Some(ring_nodes(b, ei, &c, n, step, sag));
     }
     let cones: Vec<crate::trim::Round> = b
         .coedges
@@ -144,9 +144,9 @@ fn section_nodes(b: &Brep, ei: u32, n: usize, step: f64, sag: f64) -> Option<Vec
     Some(out)
 }
 
-/// CUT-TORUS (SR1721): the same of a section of a torus: `n` even pieces, each halved until its chord leaves the curve by at most `sag` and
+/// CUT-TORUS (SR1721), SPOKE (SR1755): the same of a section of a torus: `n` even pieces, each halved until its chord leaves the curve by at most `sag` and
 /// no two nodes stand more than a step apart about the axis of either face, nor about the tube.
-fn ring_nodes(b: &Brep, ei: u32, c: &crate::torcut::TorusCut, n: usize, step: f64, sag: f64) -> Vec<f64> {
+fn ring_nodes(b: &Brep, ei: u32, c: &crate::section::Section, n: usize, step: f64, sag: f64) -> Vec<f64> {
     let e = &b.edges[ei as usize];
     let faces: Vec<crate::trim::Round> = b
         .coedges
@@ -155,7 +155,7 @@ fn ring_nodes(b: &Brep, ei: u32, c: &crate::torcut::TorusCut, n: usize, step: f6
         .map(|x| &b.faces[b.loops[x.loop_ as usize].face as usize])
         .filter_map(|f| f.uv.and_then(|uv| crate::trim::Round::face(&f.surface, &uv)))
         .collect();
-    let ons: Vec<(f64, crate::torcut::On)> = faces.iter().map(|r| (r.m, c.on(&r.f))).collect();
+    let ons: Vec<(f64, crate::section::On)> = faces.iter().map(|r| (r.m, c.on(&r.f))).collect();
     let coarse = |x: f64, y: f64| {
         let m = c.point((x + y) * 0.5);
         (c.point(x) + c.point(y)).dist(m * 2.0) > 2.0 * sag

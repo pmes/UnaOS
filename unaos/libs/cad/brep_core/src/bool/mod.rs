@@ -516,11 +516,11 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             let apart = || {
                 face_clear(&a.faces[fa], sb, &fbox[1][fb], tol) || face_clear(&b.faces[fb], sa, &fbox[0][fa], tol)
             };
-            let meet = match intersect(sa, sb, tol) {
+            let meet = match near::meet_of(&a.faces[fa], &b.faces[fb], tol) {
                 Err(_) if apart() => continue,
                 // FLANGE-ON-BEND (SR1753): a pipe's bend and the bore of the flange on its end, that share its rim and no more.
                 Err(_) if near::back_to_back((a, fa, &fedges[0]), (b, fb, &fedges[1]), tol) => continue,
-                Err(Refusal::NotClosedForm { .. }) if near::along_bend(sa, sb, tol) => return Err(Refusal::Unsupported(near::OVER_BEND)),
+                Err(_) if near::along_bend(sa, sb, tol) => return Err(Refusal::Unsupported(near::OVER_BEND)),
                 // RIM-OPENED (SR1752): the blend of a ring and the flat or the wall its rim lies in.
                 Err(Refusal::Undecided { .. }) if rests_on(b, fb, &fedges[1], &efaces[1], sa, tol) || rests_on(a, fa, &fedges[0], &efaces[0], sb, tol) => continue,
                 x => x?,
@@ -539,7 +539,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                 Intersection::Curves(cs) => {
                     let ok = |s: &Surface| matches!(s, Surface::Plane { .. } | Surface::Cylinder { .. });
                     for c in cs {
-                        if let Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) = c {
+                        if let Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_) = c {
                             // CUT-CROSS (SR1562): the far plane of a tilted hole's cutter meets the shaft's endless
                             // cylinder, not the shaft: such a section crosses nothing.
                             if misses(&c, &fbox[0][fa], &fbox[1][fb], tol) {
@@ -690,7 +690,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
         let mut spans: Vec<(f64, f64, u32, u32)> = Vec::new();
         let round = match c {
             Curve::Conic(k) => k.closed(), // a parabola or hyperbola is a line to this step: it runs in and out
-            _ => matches!(c, Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::ConeCyl(_) | Curve::Torus(_)),
+            _ => matches!(c, Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_)),
         };
         if round {
             if pts.is_empty() {
@@ -742,6 +742,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                 Curve::Conic(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 Curve::CylCyl(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 Curve::ConeCyl(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
+                Curve::Spoke(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 Curve::Torus(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 Curve::Ellipse { f, a, b } => Oval { f: *f, a: *a, b: *b }.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 _ => (t0, t1),

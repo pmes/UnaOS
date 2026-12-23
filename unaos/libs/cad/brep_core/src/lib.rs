@@ -64,6 +64,7 @@ mod conic2;
 pub mod curve;
 pub mod cylcyl; // CUT-CROSS (SR1562): two cylinders' section
 pub mod conecyl; // CONE-CYL (SR1665)
+pub mod spoke;
 pub mod torcut; // CUT-TORUS (SR1720)
 mod earcut;
 // VUGBREP3 (SR502): fillets and chamfers.
@@ -95,6 +96,7 @@ pub use curve::{Curve, Frame, NurbsCurve};
 pub use cylcyl::CylCyl;
 pub use conecyl::ConeCyl; // CONE-CYL (SR1665)
 pub use torcut::{Cutter, TorusCut}; // CUT-TORUS (SR1720)
+pub use spoke::{Spoke, square_cuts}; // SPOKE (SR1755)
 pub use fillet::{chamfer, fillet, rim_of, rim_pieces};
 pub use mass::{Mass, area, centroid, inertia, properties, volume};
 pub use pattern::{InstanceFault, Layout, PatternRefusal, Patterned, ROW, Step, pattern, unchanged}; // VUGPATTERN (SR1350)
@@ -237,9 +239,9 @@ impl Refusal {
                 mm(*under),
                 libm::ceil(*over * 1e3 - 1e-6) / 1e3
             )),
-            // CUT-TORUS (LEDGER SR1670): a cross hole through a rounded rim, a hole through a bend's side.
+            // CUT-TORUS (LEDGER SR1670), SPOKE (SR1755): a hole at a slant through a rounded rim or a bend's side.
             Refusal::NotClosedForm { a: SurfaceKind::Cylinder, b: SurfaceKind::Torus } | Refusal::NotClosedForm { a: SurfaceKind::Torus, b: SurfaceKind::Cylinder } => {
-                Some(CYL_TORUS.into())
+                Some(spoke::SLANTED.into())
             }
             Refusal::RimBlocked { .. } => Some(RIM_BLOCKED.into()),
             // FLAT-INTO-ROUND (LEDGER SR1751): the boolean's contacts, each with its short name after it.
@@ -324,10 +326,6 @@ fn contact_words(what: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-
-/// CUT-TORUS (SR1670): what a cylinder across a torus says: its edge has no exact curve (torcut.rs).
-pub const CYL_TORUS: &str = "a round hole or boss runs across a rounded edge or a bend and not along its axis: that edge has no exact curve, so it is \
-                             not built; keep it clear of the rounding, or make the rounding smaller";
 
 impl From<geom_core::Degenerate> for Refusal {
     fn from(d: geom_core::Degenerate) -> Self {

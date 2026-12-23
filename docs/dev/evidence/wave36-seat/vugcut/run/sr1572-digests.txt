@@ -140,3 +140,5 @@ wave36-seat/vugparts/parts/12-slotted-hub.vug failures 0
   disc mass 2b1005a4b1d0e090 tess 080472d08cde8caf
 wave36-seat/vugparts/parts/03-pipe-elbow.vug failures 0
   pipe mass 422d80160c189f10 tess 5aa96fe2f9a60e49
+wave36-seat/vugparts/parts/13-cross-drilled-end.vug failures 0
+  sh mass 28f71452ebe702ed tess 04b25128dd75c093

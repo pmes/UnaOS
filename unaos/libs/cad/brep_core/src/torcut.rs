@@ -20,7 +20,8 @@
 //! curve a figure of eight: no parameter is smooth there. An arc that keeps clear of the place is as good as any other; a cut whose
 //! faces hold the place is refused with the figures to stay under or over ([`TorusCut::crossings`]).
 //!
-//! A round cut whose axis is not parallel has four roots of a quartic at each angle and no such form: refused, `surface::intersect`.
+//! A round cut square to the axis is spoke.rs's (SPOKE, LEDGER SR1755). One at a slant has four roots of a quartic at each angle and no such
+//! form: refused, `surface::intersect`.
 
 use crate::Refusal;
 use crate::curve::{Curve, Frame};
