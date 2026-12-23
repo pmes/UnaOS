@@ -72,6 +72,38 @@ impl PreviewKind {
     }
 }
 
+/// MATRIX-VIEW-OPEN (LEDGER SR1833): the program of UnaOS a file opens in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opener {
+    Facet,
+    Stria,
+    Tabula,
+}
+
+impl Opener {
+    /// Its name, and what it opens, as a person reads them.
+    pub fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Opener::Facet => ("Facet", "pictures"),
+            Opener::Stria => ("Stria", "films and sounds"),
+            Opener::Tabula => ("Tabula", "texts"),
+        }
+    }
+}
+
+/// A name's type, by type_core's one table.
+pub use type_core::by_extension as mime_of;
+
+/// THE ONE ANSWER to who opens a file, by the kind its card names ([`kind_of`]); None: nobody yet.
+pub fn opener_of(name: &str) -> Option<Opener> {
+    match kind_of(name)? {
+        PreviewKind::Picture => Some(Opener::Facet),
+        PreviewKind::Film | PreviewKind::Sound => Some(Opener::Stria),
+        PreviewKind::Text => Some(Opener::Tabula),
+        PreviewKind::Page => None,
+    }
+}
+
 /// The ask the face answers.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Ask {
@@ -132,6 +164,14 @@ pub trait Previews {
     fn more(&self, _ask: &Ask) -> bool {
         false
     }
+    /// BROWSER-GRID (LEDGER SR1831): the size the still that will answer `ask` has, where it is known before that is made: a
+    /// view leaves a place of that shape for it. The default: not known.
+    fn size(&self, _ask: &Ask) -> Option<(u32, u32)> {
+        None
+    }
+    /// The asks that follow in this pass are for what is not on the screen yet: a face makes them only while nothing that
+    /// is on it is wanted.
+    fn ahead(&mut self) {}
 }
 
 /// The kind of preview a file named `name` would have, from type_core's one table.
@@ -713,6 +753,8 @@ pub struct Open<T> {
     /// The preview's answer: `None` before the first ask.
     pub answer: Option<Preview>,
     pub by_key: bool,
+    /// Its answer is of what the thing was (BROWSER-FRESH SR1832): asked for again, shown until there is another.
+    pub(crate) stale: bool,
 }
 
 impl<T> Open<T> {
@@ -720,7 +762,7 @@ impl<T> Open<T> {
     pub fn new(item: T, content: Content, view_w: i32, anchor: (i32, i32), cell: Rect, bounds: Rect, by_key: bool) -> Open<T> {
         let layout = layout(&content, view_w);
         let rect = place(anchor, layout.w, layout.h, cell, bounds);
-        Open { item, content, layout, rect, cell, answer: None, by_key }
+        Open { item, content, layout, rect, cell, answer: None, by_key, stale: false }
     }
 
     /// The card of a browser row before its folder's sizes are in ([`content_so_far`]): it keeps room for what it will say
@@ -793,9 +835,17 @@ impl<T> Open<T> {
         Some(Ask::at(path, kind, max_w, max_h))
     }
 
+    /// The thing it describes is drawn at `cell` now: beside it, as large as it was and with the answer it has.
+    pub fn moved(&mut self, anchor: (i32, i32), cell: Rect, bounds: Rect) {
+        (self.rect, self.cell) = (place(anchor, self.rect.w, self.rect.h, cell, bounds), cell);
+    }
+
     /// The frame pass's ask, until the answer is final. True when what it shows changed.
     pub fn poll(&mut self, previews: &mut dyn Previews) -> bool {
-        let Some(a) = self.ask().and_then(|ask| news(&ask, self.answer.as_ref(), previews)) else { return false };
+        let mut stale = self.stale;
+        let new = self.ask().and_then(|ask| news(&ask, self.answer.as_ref(), &mut stale, previews));
+        self.stale = stale;
+        let Some(a) = new else { return false };
         self.answer = Some(a);
         true
     }
@@ -807,13 +857,15 @@ impl<T> Open<T> {
 }
 
 /// Ask for `ask` again unless what was answered, `had`, is final: the new answer, if it is one. A picture shown is kept
-/// while the one to replace it is still being made (THUMB-EXIF-SMALL SR1609).
-pub(crate) fn news(ask: &Ask, had: Option<&Preview>, previews: &mut dyn Previews) -> Option<Preview> {
+/// while the one to replace it is still being made (THUMB-EXIF-SMALL SR1609). `stale`: the file changed since (BROWSER-FRESH
+/// SR1832), so it is asked for whatever was answered, until an answer is in.
+pub(crate) fn news(ask: &Ask, had: Option<&Preview>, stale: &mut bool, previews: &mut dyn Previews) -> Option<Preview> {
     let shown = had.is_some_and(|a| *a != Preview::Pending);
-    if shown && !previews.more(ask) {
+    if shown && !*stale && !previews.more(ask) {
         return None;
     }
     let a = accept(ask, previews.preview(ask));
+    *stale &= a == Preview::Pending;
     (had != Some(&a) && !(shown && a == Preview::Pending)).then_some(a)
 }
 

@@ -37,7 +37,7 @@
 | Facet | Images | `facet` | kernel viewer `unaos/crates/kernel/src/video/facet.rs` (charter Facet); camera raw through `unaos/libs/media/raw_core` (shared-core) in `unaos/crates/kernel/src/video/facet_raw.rs`: the embedded preview FAST, the half-size white-balanced develop when a file has none (B711) through the colour matrix (DNG ColorMatrix2, else dcraw's Sony rows; B724); Canon CR2 (lossless JPEG, slices) and Nikon NEF (Huffman or uncompressed, the maker note's curve) decoded into the same mosaic (B724) |
 | Helm | Control | `helm` | `unaos/libs/sys/helm` (host workspace only) |
 | Holocron | Secrets | `holocron` | `APPS/HOLOCRON.ELF`; login screen charter (`unaos/crates/kernel/src/video/login.rs`) |
-| Matrix | Files | `matrix` | Quarry (`video/quarry*.rs`, charter Matrix); the host's file window is `handlers/matrix/src/face.rs` over `unaos/libs/fs/usage_core/src/window.rs`, one `Window` for both faces (list, by size, the way between: SR1829; the UNA pane owed BROWSER-CARD-UNA) |
+| Matrix | Files | `matrix` | Quarry (`video/quarry*.rs`, charter Matrix); the host's file window is `handlers/matrix/src/face.rs` over `unaos/libs/fs/usage_core/src/window.rs`, one `Window` for both faces (list, by size, the way between: SR1829; as pictures: SR1831, `unaos/libs/fs/usage_core/src/grid.rs`; what changed under it, one question the volume answers: SR1832, `unaos/libs/fs/usage_core/src/fresh.rs`; the UNA pane owed BROWSER-CARD-UNA) |
 | Mica | Data | `mica` | `jobs_core` (`unaos/crates/kernel/src/fs/jobs.rs`) |
 | Midden | Shell | `midden` | `APPS/MIDDEN.ELF`; kernel shell + `midden_core` |
 | Obsidian | Binary | `obsidian` | none found |

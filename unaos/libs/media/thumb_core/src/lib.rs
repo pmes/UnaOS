@@ -240,6 +240,11 @@ pub trait Host {
     fn still(&mut self, _item: &HeifItem, _colour: Option<Nclx>, _data: &[u8]) -> Option<Rgba> {
         None
     }
+    /// HEIF-STREAM-COLOUR (LEDGER SR1834): the primaries and the transfer (H.273) the coded picture `data` of `item` states in its
+    /// own headers; None: none, or no reader.
+    fn colours(&mut self, _item: &HeifItem, _data: &[u8]) -> Option<(u16, u16)> {
+        None
+    }
     /// THUMB-FIRST-SCREEN (SR1608): what is being made will hold at most `bytes` at once, said before they are taken
     /// (until then it holds its head, [`Caps::head`]). Said again when that changes: the new figure replaces the last,
     /// whose bytes are gone by then. A face that makes several at a time waits here until its one budget has room; a
@@ -260,8 +265,27 @@ pub trait Host {
 /// [`Thumb::Still`] whose `of` is the PHOTO's size, the one `make` will say (CARD-SIZE-QUICK, LEDGER SR1825).
 pub fn quick(kind: Kind, src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &Arc<AtomicBool>) -> Option<Thumb> {
     match kind {
-        Kind::Picture => picture::quick(src, caps, at_least, cancel),
+        Kind::Picture => picture::glance(src, caps, at_least, cancel, false).first,
         _ => None,
+    }
+}
+
+/// What a file's head says at once.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Glance {
+    /// A picture's size as it is shown (upright, cropped): [`make`]'s `of`, before it is made. A film's lies in its index
+    /// and is not said.
+    pub size: Option<(u32, u32)>,
+    /// [`quick`]'s first picture.
+    pub first: Option<Thumb>,
+}
+
+/// THUMB-GLANCE (LEDGER SR1831): [`quick`], and the picture's size beside it, from the same one read of the head (an HEIF's
+/// boxes): a face leaves a place of the picture's own shape before there is a picture.
+pub fn glance(kind: Kind, src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &Arc<AtomicBool>) -> Glance {
+    match kind {
+        Kind::Picture => picture::glance(src, caps, at_least, cancel, true),
+        _ => Glance::default(),
     }
 }
 

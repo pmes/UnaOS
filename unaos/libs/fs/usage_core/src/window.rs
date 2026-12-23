@@ -10,9 +10,11 @@
 //! | in the list | |
 //! |---|---|
 //! | click, Up, Down | select |
-//! | double click, Enter | go into a folder |
+//! | double click, Enter | go into a folder; a file is opened by the program for its kind ([`Files::open`]), none by the window |
 //! | Backspace, a click on the top bar | the folder around this one, this one selected |
 //! | `u` | by size; the by-size view it came from, while it still shows what that opened |
+//! | `g`, a click on the mark at the top bar's end | the same folder as a grid of pictures, and back ([`crate::grid`]) |
+//! | Left, Right | in the grid: the thing beside |
 //!
 //! | by size | |
 //! |---|---|
@@ -28,9 +30,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::browse::{DWELL_MS, Known, Mode, Pane, ROW_H, Reveal, Row, View, compose, content_h, paint_list};
+use crate::browse::{CELL, DWELL_MS, Known, Mode, Pane, ROW_H, Reveal, Row, View, compose, content_h, grid_columns, item_rect, paint_list};
 use crate::card::Previews;
 use crate::face::{self, Effect, Face, Input, Key, Panel, Text, fill, tok};
+use crate::fresh::Changes;
+use crate::grid;
 use crate::held::Facts;
 use crate::treemap::Rect;
 use crate::words;
@@ -57,18 +61,33 @@ pub struct NotFound {
     pub gone: bool,
 }
 
-/// The disk, as the window asks for it. Nothing is written through it.
-pub trait Files {
+/// What came of opening something that is no folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opened {
+    /// A link to this folder: go there.
+    Folder(String),
+    /// The line for the foot.
+    Says(String),
+}
+
+/// The disk, as the window asks for it. Nothing is written through it. What changes under the window it says by
+/// [`Changes::since`], asked once a frame.
+pub trait Files: Changes {
     /// What is in `folder`, or why not. It is the folder shown from now on: [`Files::known`] is of it.
     fn list(&mut self, folder: &str) -> Result<Vec<Row>, String>;
-    /// The folder `path` is in, listed for `view`; shown from now on when found.
-    fn reveal(&mut self, path: &str, view: View) -> Result<Found, NotFound>;
+    /// The folder `path` is in, listed for `view` as `mode` shows it; shown from now on when found.
+    fn reveal(&mut self, path: &str, mode: Mode, view: View) -> Result<Found, NotFound>;
     /// The frame pass of the folder's ONE walk, never waited for: begun the first time it is `wanted`.
     fn walk(&mut self, wanted: bool);
     /// What that walk has said.
     fn known(&self) -> Known<'_>;
     /// One look at one entry, never following a link.
     fn facts(&self, path: &str) -> Option<Facts>;
+    /// Open `path`, a file or a link: whoever opens its kind ([`crate::card::opener_of`]) is asked, nothing is started.
+    fn open(&mut self, path: &str) -> Opened;
+    /// What was heard since about the last file opened: the line for the foot, or Some(None) where all is well and the line may
+    /// go. Asked once a frame.
+    fn heard(&mut self) -> Option<Option<String>>;
     /// The by-size view asked for `what`, which this window does not do: the words for it.
     fn refused(&mut self, what: &Effect) -> String;
 }
@@ -99,6 +118,11 @@ fn list_view(w: i32, h: i32, scroll: i32) -> View {
 /// The window around the list, in the list's own coordinates: where a card may stand.
 fn around(w: i32, h: i32) -> Rect {
     Rect::new(0, -BAR_H, w, h)
+}
+
+/// The mark at the top bar's end: the way to the other of list and grid.
+pub fn mark(w: i32) -> Rect {
+    Rect::new(w - 28, 0, 28, BAR_H - 1)
 }
 
 fn parent(folder: &str) -> Option<&str> {
@@ -189,12 +213,17 @@ impl Window {
             return false;
         }
         let v = self.list.view();
-        let end = (content_h(Mode::List, v.w, self.list.rows().len()) - v.h).max(0);
+        let end = (content_h(self.list.mode(), v.w, self.list.rows().len()) - v.h).max(0);
         let to = v.scroll.saturating_add(dy).clamp(0, end);
         if to != v.scroll {
             self.list.scroll_to(to, self.now);
         }
         to != v.scroll
+    }
+
+    /// A mouse's wheel turned by `notches` (down: more than 0): a row of the grid each, three of the list.
+    pub fn wheel(&mut self, notches: i32) -> bool {
+        self.scroll(notches * if self.list.mode() == Mode::Grid { CELL } else { 3 * ROW_H })
     }
 
     /// The pointer has left the window (a surface that can tell says so; else a card's time runs out).
@@ -231,6 +260,7 @@ impl Window {
                 self.list.pointer((y >= BAR_H).then_some((x, y - BAR_H)), self.now);
                 return had != self.list.card().is_some();
             }
+            Input::Press { x, y, .. } if mark(self.w).contains(x, y) => self.switch(),
             Input::Press { y, .. } if y < BAR_H => self.up(files),
             Input::Press { x, y, clicks, .. } => {
                 let Some(row) = self.list.row_at((x, y - BAR_H)) else { return false };
@@ -246,22 +276,29 @@ impl Window {
                     self.enter(row, files);
                 }
             }
-            Input::Key(k @ (Key::Up | Key::Down), _) => {
-                let n = self.list.rows().len();
+            Input::Key(k @ (Key::Up | Key::Down | Key::Left | Key::Right), _) => {
+                let (n, v, mode) = (self.list.rows().len(), self.list.view(), self.list.mode());
+                let line = if mode == Mode::Grid { grid_columns(v.w) as usize } else { 1 };
                 let to = match (k, self.list.selected()) {
-                    (Key::Down, Some(c)) => (c + 1).min(n.saturating_sub(1)),
-                    (_, Some(c)) => c.saturating_sub(1),
-                    _ => 0,
+                    (Key::Left | Key::Right, _) if mode == Mode::List => return false,
+                    (_, None) => 0,
+                    (Key::Right, Some(c)) => (c + 1).min(n.saturating_sub(1)),
+                    (Key::Left, Some(c)) => c.saturating_sub(1),
+                    // A row down; from the last but one, into a last row that is shorter.
+                    (Key::Down, Some(c)) if c / line < n.saturating_sub(1) / line => (c + line).min(n - 1),
+                    (Key::Up, Some(c)) if c >= line => c - line,
+                    (_, Some(c)) => c,
                 };
                 if to < n {
-                    let (v, y) = (self.list.view(), to as i32 * ROW_H);
-                    let scroll = v.scroll.max(y + ROW_H - v.h).min(y);
+                    let r = item_rect(mode, v.w, to);
+                    let scroll = v.scroll.max(r.y + r.h - v.h).min(r.y);
                     if scroll != v.scroll {
                         self.list.scroll_to(scroll, self.now);
                     }
                     self.list.focus(Some(to), self.now);
                 }
             }
+            Input::Key(Key::Char('g'), _) => self.switch(),
             Input::Key(Key::Char('u'), _) => {
                 if self.size.is_some() {
                     self.by_size = true;
@@ -305,9 +342,14 @@ impl Window {
         changed
     }
 
+    /// The same folder as the other of list and grid; what is selected, where the person was and the card stay.
+    fn switch(&mut self) {
+        self.list.switch(if self.list.mode() == Mode::List { Mode::Grid } else { Mode::List });
+    }
+
     /// Show the item the by-size view named in the list; the view waits where it was.
     fn reveal(&mut self, path: &str, files: &mut dyn Files) {
-        match files.reveal(path, list_view(self.w, self.h, 0)) {
+        match files.reveal(path, self.list.mode(), list_view(self.w, self.h, 0)) {
             Ok(found) => {
                 self.show(found);
                 self.by_size = false;
@@ -327,22 +369,32 @@ impl Window {
 
     fn show(&mut self, found: Found) {
         self.folder = found.folder;
-        self.list = Pane::new(found.rows, Mode::List, list_view(self.w, self.h, 0), around(self.w, self.h));
+        self.list = Pane::new(found.rows, self.list.mode(), list_view(self.w, self.h, 0), around(self.w, self.h));
         self.list.reveal(found.at, self.now);
         self.wanted = false;
     }
 
-    /// Row `row`, if it is a folder, is the folder shown.
+    /// Row `row`, if it is a folder or a link to one, is the folder shown; else it is opened.
     fn enter(&mut self, row: usize, files: &mut dyn Files) {
         let r = &self.list.rows()[row];
-        if r.kind != matrix_core::Kind::Dir {
-            self.note = Some(String::from(words::NOT_OPENED));
-            return;
+        let mut folder = r.path.clone();
+        match r.kind {
+            matrix_core::Kind::Dir => {}
+            matrix_core::Kind::Other => {
+                self.note = Some(String::from(words::NEVER_OPENED));
+                return;
+            }
+            _ => match files.open(&folder) {
+                Opened::Folder(to) => folder = to,
+                Opened::Says(line) => {
+                    self.note = Some(line);
+                    return;
+                }
+            },
         }
-        let folder = r.path.clone();
         match files.list(&folder) {
             Ok(rows) => {
-                self.list = Pane::new(rows, Mode::List, list_view(self.w, self.h, 0), around(self.w, self.h));
+                self.list = Pane::new(rows, self.list.mode(), list_view(self.w, self.h, 0), around(self.w, self.h));
                 (self.folder, self.size, self.wanted) = (folder, None, false);
             }
             Err(why) => self.note = Some(why),
@@ -352,7 +404,7 @@ impl Window {
     /// The folder around this one, this one selected.
     fn up(&mut self, files: &mut dyn Files) {
         let Some(me) = parent(&self.folder).map(String::from) else { return };
-        match files.reveal(&me, list_view(self.w, self.h, 0)) {
+        match files.reveal(&me, self.list.mode(), list_view(self.w, self.h, 0)) {
             Ok(found) => {
                 self.size = None;
                 self.show(found);
@@ -364,8 +416,21 @@ impl Window {
     /// THE FACE'S ONE CALL A FRAME: the folder's walk looked at, the card opened, filled and asked for, the pictures on
     /// screen asked for. Never waits. True when the picture changed.
     pub fn frame(&mut self, files: &mut dyn Files, previews: &mut dyn Previews) -> bool {
-        files.walk(self.wanted || (!self.by_size && self.list.resting()));
         let mut changed = false;
+        if let Some(c) = files.since(&self.list.on_screen()) {
+            if let Some(rows) = c.rows {
+                changed = self.list.relist(rows, &c.renamed);
+                if changed && !self.by_size {
+                    self.size = None; // it is of the folder as it was
+                }
+            }
+            self.list.changed(&c.files);
+        }
+        if let Some(line) = files.heard() {
+            changed |= self.note != line;
+            self.note = line;
+        }
+        files.walk(self.wanted || (!self.by_size && self.list.resting()));
         if self.wanted {
             match files.known() {
                 Known::Whole(u) => {
@@ -402,13 +467,19 @@ impl Window {
             None => {
                 let mut px = alloc::vec![0u8; (w as usize) * (h as usize) * 4];
                 let v = self.list.view();
-                let list = paint_list(self.list.rows(), v, self.list.selected(), &|q| self.list.picture(q).cloned(), d, labels.as_mut().map(|t| &mut **t as &mut dyn Text));
+                let words = labels.as_mut().map(|t| &mut **t as &mut dyn Text);
+                let list = match self.list.mode() {
+                    Mode::List => paint_list(self.list.rows(), v, self.list.selected(), &|q| self.list.picture(q).cloned(), d, words),
+                    Mode::Grid => grid::paint(&self.list, d, words),
+                };
                 compose(&mut px, w, h, Rect::new(0, BAR_H, v.w, v.h), &list);
                 fill(&mut px, w, h, Rect::new(0, 0, w, BAR_H), tok(p::SURFACE_SIDEBAR, d));
                 fill(&mut px, w, h, Rect::new(0, BAR_H - 1, w, 1), tok(p::LINE_SUBTLE, d));
+                grid::paint_mark(&mut px, w, h, mark(w), self.list.mode(), d);
                 if let Some(t) = labels.as_mut() {
+                    let keys = if self.list.mode() == Mode::List { words::LIST_KEYS } else { words::GRID_KEYS };
                     let place = if self.folder.is_empty() { String::from("This folder") } else { self.folder.clone() };
-                    t.text(&mut px, w as u32, h as u32, &format!("{place} \u{b7} {}", words::LIST_KEYS), 8, 15, tok(p::TEXT_PRIMARY, d), (8, w - 8));
+                    t.text(&mut px, w as u32, h as u32, &format!("{place} \u{b7} {keys}"), 8, 15, tok(p::TEXT_PRIMARY, d), (8, mark(w).x));
                 }
                 px
             }

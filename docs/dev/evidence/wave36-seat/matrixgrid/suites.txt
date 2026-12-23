@@ -1,0 +1,53 @@
+Whole suites over the tree of each commit, one cargo job at a time, other programs running. matrix-view's is the real window under Xvfb.
+
+SR1831
+usage_core rc=0 passed=88 failed=0 ignored=0 reds: 
+thumb_core rc=0 passed=62 failed=0 ignored=4 reds: 
+matrix rc=0 passed=103 failed=0 ignored=13 reds: 
+matrix-view rc=0 passed=1 failed=0 ignored=0 reds: 
+amber_bytes rc=0 passed=18 failed=0 ignored=0 reds: 
+
+SR1832
+usage_core rc=0 passed=92 failed=0 ignored=0 reds: 
+thumb_core rc=0 passed=62 failed=0 ignored=4 reds: 
+matrix rc=0 passed=107 failed=0 ignored=14 reds: 
+matrix-view rc=0 passed=1 failed=0 ignored=0 reds: 
+amber_bytes rc=0 passed=18 failed=0 ignored=0 reds: 
+
+SR1833 (usage_core, thumb_core and amber_bytes were run before two test lines in matrix and the vessel's loop changed; matrix and matrix-view after)
+usage_core rc=0 passed=94 failed=0 ignored=0 reds: 
+thumb_core rc=0 passed=62 failed=0 ignored=4 reds: 
+amber_bytes rc=0 passed=18 failed=0 ignored=0 reds: 
+matrix rc=0 passed=110 failed=0 ignored=14 reds: 
+matrix-view rc=0 passed=3 failed=0 ignored=0 reds: 
+
+SR1834, the arc's last tree: whole suites (gneiss-codecs: gneiss_pal with av1 and hevc; aether-images: its images:: tests) and the dependents' compiles
+usage_core rc=0 passed=94 failed=0 ignored=0 reds: 
+thumb_core rc=0 passed=63 failed=0 ignored=4 reds: 
+gneiss_pal rc=0 passed=115 failed=0 ignored=0 reds: 
+gneiss-codecs rc=0 passed=137 failed=0 ignored=0 reds: 
+facet rc=0 passed=43 failed=0 ignored=0 reds: 
+matrix rc=0 passed=111 failed=0 ignored=14 reds: 
+matrix-view rc=0 passed=3 failed=0 ignored=0 reds: 
+amber_bytes rc=0 passed=18 failed=0 ignored=0 reds: 
+aether-images rc=0 passed=5 failed=0 ignored=0 reds: 
+aether --no-run rc=0
+aethervideo-check --no-run rc=0
+comscan --no-run rc=0
+elessar --no-run rc=0
+facet-view --no-run rc=0
+foreman --no-run rc=0
+lumen --no-run rc=0
+phonolite --no-run rc=0
+play-check --no-run rc=0
+pulse --no-run rc=0
+quartzite --no-run rc=0
+sentinel --no-run rc=0
+stria --no-run rc=0
+una --no-run rc=0
+una-installer --no-run rc=0
+unafs --no-run rc=0
+vein --no-run rc=0
+vug-view --no-run rc=0
+
+Not compiled here: the kernel and the ring-3 programs. The ignored tests are measurements and frame writers.

@@ -7,22 +7,33 @@
 //! the browser's walk ([`Sizes`]), the pictures by the process's thumbnail service, the words by text_host, a Surface's
 //! messages in and its blits out (R108's pane: a surface, an input stream, a resize). `vessels/matrix-view` is its window.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bandy::state::{FsOutcome, FsVerb};
-use bandy::{MOD_CONTROL, MOD_SHIFT, MOD_SUPER, SMessage};
-use text_host::line::{PixelOrder, TextStyle};
+use bandy::{FacetCommand, MOD_CONTROL, MOD_SHIFT, MOD_SUPER, MatrixEvent, Origin, SMessage, TabulaCommand};
+use thumb_core::Identity;
+use text_host::line::{Line, PixelOrder, TextStyle};
 use usage_core::browse::{Known, Mode, Row, View, visible};
+use usage_core::card::{Opener, opener_of};
 use usage_core::face::{Effect, Input, Key, Mods, Text};
+use usage_core::fresh::{Changed, Changes};
 use usage_core::model::Config;
-use usage_core::window::{Files, Found, NotFound, Window};
-use usage_core::{Facts, Held};
+use usage_core::window::{Files, Found, NotFound, Opened, Window};
+use usage_core::{Facts, Held, words};
 
 use crate::browser::Sizes;
-use crate::finder::{Finder, NotRevealed, rows_of};
+use crate::fresh::Fresh;
+use crate::finder::{FACET_RECEIPT_TAG, Finder, NotRevealed, link_target, open_with, rows_of};
 use crate::thumbs::ThumbClient;
 use crate::volume::StdVolume;
+
+/// One notch of a mouse's wheel, as a Surface puts it on the bus (quartzite's `wire::scroll_wire`; AppKit's the same).
+const NOTCH: f64 = 3.0;
+
+/// The window's own receipts to Facet, apart from those `ignite` counts for the same handler.
+const VIEW_RECEIPTS: u64 = 1 << 55;
 
 /// The window's Surface in its vessel's tree.
 pub const SURFACE: &str = "matrix.files";
@@ -33,33 +44,118 @@ struct Disk {
     config: Config,
     folder: String,
     sizes: Sizes,
+    fresh: Fresh,
+    /// Something changed since the folder's sizes were walked.
+    overtaken: bool,
+    /// What goes on the bus.
+    out: Vec<SMessage>,
+    /// The file being opened, and what was heard of it.
+    asked: Option<Asked>,
+    heard: Option<Option<String>>,
+    receipts: u64,
 }
 
+/// A program asked to open a file: its answer is known by the receipt (Facet's), the path (Tabula's) or the url (Stria's).
+struct Asked {
+    who: Opener,
+    receipt: u64,
+    path: String,
+    since: Instant,
+}
+
+/// How long a program has to answer before it is taken not to be there.
+const ANSWER: Duration = Duration::from_secs(2);
+
 impl Disk {
-    fn shown(&mut self, folder: &str) {
+    /// `rows` of `folder` are shown, as it was `before` they were read.
+    fn shown(&mut self, folder: &str, before: Option<Identity>, rows: &[Row]) {
         if folder != self.folder {
             self.sizes = Sizes::new(self.finder.root().to_path_buf(), folder, self.config);
-            self.folder = folder.to_string();
+            (self.folder, self.overtaken) = (folder.to_string(), false);
         }
+        self.fresh.show(folder, before, rows);
+    }
+}
+
+/// MATRIX-VIEW-OPEN (LEDGER SR1833): opening a file is asking, on the bus, the one program its kind belongs to.
+impl Disk {
+    fn ask(&mut self, path: &str) -> String {
+        let me = Origin::LocalUser(std::env::var("USER").unwrap_or_else(|_| "una".into()));
+        // The Finder's own Open: it says the path is this window's to open and a file, and does nothing to it.
+        let open = MatrixEvent::FileOp { principal: me.clone(), verb: FsVerb::Open, path: path.into(), arg: None, confirmed: false };
+        for ev in self.finder.dispatch(&open) {
+            let refused = match &ev {
+                MatrixEvent::FsOpResult { outcome: FsOutcome::Ok { .. }, .. } => None,
+                MatrixEvent::FsOpResult { outcome, .. } => Some(crate::finder::outcome_words(outcome.clone())),
+                _ => None,
+            };
+            self.out.push(SMessage::Matrix(ev));
+            if let Some(why) = refused {
+                return why;
+            }
+        }
+        let name = words::name_of(path);
+        let Some(who) = opener_of(name) else { return words::NO_OPENER.into() };
+        self.receipts += 1;
+        let receipt = FACET_RECEIPT_TAG | VIEW_RECEIPTS | self.receipts;
+        self.out.push(open_with(who, self.finder.root(), path, &me, receipt));
+        let path = self.finder.root().join(path).to_string_lossy().into_owned();
+        self.asked = Some(Asked { who, receipt, path, since: Instant::now() });
+        words::asked(who, name)
+    }
+
+    /// A message of the bus: the answer to what was asked, if it is.
+    fn hear(&mut self, m: &SMessage) {
+        let Some(a) = &self.asked else { return };
+        let url = |u: &str| u.strip_prefix("file://") == Some(&a.path);
+        let answer = match m {
+            SMessage::Facet(FacetCommand::ImageOpened { receipt_id, .. }) if *receipt_id == a.receipt => None,
+            SMessage::Facet(FacetCommand::ImageError { receipt_id, message, .. }) if *receipt_id == a.receipt => Some(message),
+            SMessage::Tabula(TabulaCommand::EditorLoaded { path, .. }) if *path == a.path => None,
+            SMessage::Tabula(TabulaCommand::EditorError { path, why }) if *path == a.path => Some(why),
+            SMessage::MediaOpened { url: u, .. } if url(u) => None,
+            SMessage::MediaError { url: u, error } if url(u) => Some(error),
+            _ => return,
+        };
+        self.heard = Some(answer.map(|why| words::would_not(a.who, why)));
+        self.asked = None;
+    }
+}
+
+/// BROWSER-FRESH (LEDGER SR1832): what the looker found ([`crate::fresh`]).
+impl Changes for Disk {
+    fn since(&mut self, on_screen: &[&str]) -> Option<Changed> {
+        let c = self.fresh.since(on_screen)?;
+        self.overtaken = true;
+        Some(c)
     }
 }
 
 impl Files for Disk {
     fn list(&mut self, folder: &str) -> Result<Vec<Row>, String> {
+        let before = self.fresh.before(folder);
         let l = self.finder.list(folder).map_err(crate::finder::outcome_words)?;
-        self.shown(&l.path);
-        Ok(rows_of(&l))
+        let rows = rows_of(&l);
+        self.shown(&l.path, before, &rows);
+        Ok(rows)
     }
-    fn reveal(&mut self, path: &str, view: View) -> Result<Found, NotFound> {
-        match self.finder.reveal(path.trim_start_matches('/'), Mode::List, view) {
+    fn reveal(&mut self, path: &str, mode: Mode, view: View) -> Result<Found, NotFound> {
+        let path = path.trim_start_matches('/');
+        let before = self.fresh.before(path.rsplit_once('/').map_or("", |p| p.0));
+        match self.finder.reveal(path, mode, view) {
             Ok(r) => {
-                self.shown(&r.listing.path);
+                self.shown(&r.listing.path, before, &r.rows);
                 Ok(Found { folder: r.listing.path, rows: r.rows, at: r.at })
             }
             Err(n) => Err(NotFound { words: n.words().to_string(), gone: matches!(n, NotRevealed::Gone(_)) }),
         }
     }
     fn walk(&mut self, wanted: bool) {
+        // A walk under way goes on to its end, whatever changes: a busy folder is counted, then counted again.
+        if wanted && self.overtaken && !self.sizes.walking() {
+            self.sizes = Sizes::new(self.finder.root().to_path_buf(), &self.folder, self.config);
+            self.overtaken = false;
+        }
         self.sizes.frame(wanted);
     }
     fn known(&self) -> Known<'_> {
@@ -67,6 +163,26 @@ impl Files for Disk {
     }
     fn facts(&self, path: &str) -> Option<Facts> {
         StdVolume::new(self.finder.root()).facts(path)
+    }
+    fn open(&mut self, path: &str) -> Opened {
+        self.heard = None;
+        self.asked = None;
+        let path = path.trim_start_matches('/');
+        let link = std::fs::symlink_metadata(self.finder.root().join(path)).is_ok_and(|m| m.file_type().is_symlink());
+        if !link {
+            return Opened::Says(self.ask(path));
+        }
+        match link_target(self.finder.root(), path) {
+            Ok(to) if self.finder.root().join(&to).is_dir() => Opened::Folder(to),
+            Ok(to) => Opened::Says(self.ask(&to)),
+            Err(why) => Opened::Says(why.into()),
+        }
+    }
+    fn heard(&mut self) -> Option<Option<String>> {
+        if let Some(a) = self.asked.take_if(|a| a.since.elapsed() >= ANSWER) {
+            self.heard = Some(Some(words::not_running(a.who)));
+        }
+        self.heard.take()
     }
     /// The Finder's own answer to an unconfirmed Delete, which does nothing; this window has no way to confirm one.
     fn refused(&mut self, what: &Effect) -> String {
@@ -82,14 +198,36 @@ impl Files for Disk {
 }
 
 /// The words of the window, drawn by the shared host text stack.
-struct Words(TextStyle);
+struct Words {
+    style: TextStyle,
+    /// The lines of this frame and of the last, as shaped (BROWSER-GRID SR1831: a folder of long names is measured many
+    /// times over, and nearly all of it is there again in the next frame).
+    lines: HashMap<String, (u64, Line)>,
+    frame: u64,
+}
+
+impl Words {
+    fn line(&mut self, s: &str) -> &Line {
+        if !self.lines.contains_key(s) {
+            self.lines.insert(s.into(), (0, self.style.shape(s)));
+        }
+        let l = self.lines.get_mut(s).expect("just put there");
+        l.0 = self.frame;
+        &l.1
+    }
+    /// A frame is drawn: what it and the one before did not use goes.
+    fn drawn(&mut self) {
+        self.lines.retain(|_, l| l.0 + 1 >= self.frame);
+        self.frame += 1;
+    }
+}
 
 impl Text for Words {
     fn text(&mut self, px: &mut [u8], w: u32, h: u32, s: &str, x: i32, baseline: i32, rgba: [u8; 4], clip: (i32, i32)) {
-        self.0.shape(s).paint(px, w, h, w as usize * 4, PixelOrder::Rgba, x as f32, baseline as f32, rgba, clip);
+        self.line(s).paint(px, w, h, w as usize * 4, PixelOrder::Rgba, x as f32, baseline as f32, rgba, clip);
     }
     fn width(&mut self, s: &str) -> Option<i32> {
-        Some(self.0.width(s).ceil() as i32)
+        Some(self.line(s).width.ceil() as i32)
     }
 }
 
@@ -107,25 +245,39 @@ impl FinderFace {
     /// The window on `root`, `w x h`.
     pub fn open(root: PathBuf, config: Config, w: i32, h: i32) -> Result<FinderFace, String> {
         let sizes = Sizes::new(root.clone(), "", config);
-        let mut disk = Disk { finder: Finder::new(root.clone()), config, folder: String::new(), sizes };
+        let thumbs = crate::thumbs::service().client(root.clone());
+        let fresh = Fresh::new(root.clone(), thumbs.watch(), crate::fresh::EVERY);
+        let mut disk = Disk { finder: Finder::new(root), config, folder: String::new(), sizes, fresh, overtaken: false, out: Vec::new(), asked: None, heard: None, receipts: 0 };
         let window = Window::open(&mut disk, "", w, h)?;
         Ok(FinderFace {
             window,
             disk,
-            thumbs: crate::thumbs::service().client(root),
-            words: Words(TextStyle::new(&["Inter", "sans"], 11.0)),
+            thumbs,
+            words: Words { style: TextStyle::new(&["Inter", "sans"], 11.0), lines: HashMap::new(), frame: 0 },
             start: Instant::now(),
             dirty: true,
         })
     }
 
-    /// Something may still come by itself: keep calling [`FinderFace::frame`].
+    /// Something may still come by itself: keep calling [`FinderFace::frame`]. Where nothing is, look again in a second: a
+    /// file on the screen may have changed.
     pub fn waits(&self) -> bool {
-        self.dirty || self.window.waits() || !self.thumbs.idle()
+        self.dirty || self.window.waits() || !self.thumbs.idle() || self.disk.fresh.found() || self.disk.asked.is_some() || self.disk.heard.is_some()
+    }
+
+    /// What the window says on the bus: who is to open what. To be put there after every [`FinderFace::on`].
+    pub fn says(&mut self) -> Vec<SMessage> {
+        std::mem::take(&mut self.disk.out)
+    }
+
+    /// How many things were looked at to keep the folder true ([`Fresh::looks`]).
+    pub fn looks(&self) -> u64 {
+        self.disk.fresh.looks()
     }
 
     /// One message of the bus; what is not this window's is not looked at.
     pub fn on(&mut self, m: &SMessage) {
+        self.disk.hear(m);
         let at = |v: f64| v.round() as i32;
         let ev = match m {
             SMessage::BrowserMouseMove(x, y, 0) => Input::Move { x: at(*x), y: at(*y) },
@@ -141,7 +293,9 @@ impl FinderFace {
             },
             SMessage::BrowserScroll(_, dy, 0) => {
                 self.tick();
-                self.dirty |= self.window.scroll(at(*dy));
+                // A Surface sends a mouse's notch as this and nothing that tells it from three pixels of a touchpad's, which
+                // are hardly ever whole.
+                self.dirty |= if dy.abs() == NOTCH { self.window.wheel(dy.signum() as i32) } else { self.window.scroll(at(*dy)) };
                 return;
             }
             SMessage::SurfaceResend { url } if url == SURFACE => {
@@ -169,6 +323,7 @@ impl FinderFace {
             return None;
         }
         let pixels = self.window.paint(Some(&mut self.words));
+        self.words.drawn();
         Some(SMessage::SurfaceBlit { url: SURFACE.into(), width: w as u32, height: h as u32, pixels, damage: None, scroll: None })
     }
 }
@@ -188,6 +343,8 @@ fn key(name: &str) -> Option<(Key, Mods)> {
         "Escape" => Key::Esc,
         "Up" | "ArrowUp" => Key::Up,
         "Down" | "ArrowDown" => Key::Down,
+        "Left" | "ArrowLeft" => Key::Left,
+        "Right" | "ArrowRight" => Key::Right,
         "Delete" => Key::Delete,
         "space" => Key::Char(' '),
         _ => match (one.next(), one.next()) {

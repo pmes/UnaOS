@@ -56,12 +56,22 @@ fn main() {
 async fn serve(bus: Synapse, mut rx: Receiver<SMessage>, mut face: FinderFace) {
     let mut clock = tokio::time::interval(Duration::from_millis(16));
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let (mut slow, mut young) = (tokio::time::interval(Duration::from_secs(1)), 10);
     loop {
         tokio::select! {
             m = rx.recv() => match m {
-                Ok(m) => face.on(&m),
+                Ok(m) => {
+                    face.on(&m);
+                    face.says().into_iter().for_each(|m| bus.fire(m));
+                }
                 Err(RecvError::Lagged(_)) => {}
                 Err(RecvError::Closed) => return,
+            },
+            // Whether it waits is asked anew: a file on the screen may have changed. And a Surface that began to listen after
+            // the first picture went out has none: it is sent again while the window is young.
+            _ = slow.tick() => if young > 0 {
+                young -= 1;
+                face.on(&SMessage::SurfaceResend { url: SURFACE.into() });
             },
             _ = clock.tick(), if face.waits() => {
                 if let Some(blit) = face.frame() {
@@ -85,4 +95,45 @@ fn window(face: FinderFace, title: &str, size: (i32, i32)) {
 #[cfg(not(any(target_os = "macos", all(target_os = "linux", feature = "gtk"))))]
 fn window(_: FinderFace, _: &str, _: (i32, i32)) {
     die(&format!("this build has no window for {SURFACE}; build it with --features gtk"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bandy::TabulaCommand;
+
+    /// What the window has to say reaches the bus, once (MATRIX-VIEW-OPEN, LEDGER SR1833).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_a_person_opens_is_asked_for_on_the_bus() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("notes.txt"), "x").unwrap();
+        let config = Config { now: 1, old_days: None, old_min_blocks: 0, whole_volume: false };
+        let (bus, face) = (Synapse::new(), FinderFace::open(d.path().to_path_buf(), config, 300, 200).unwrap());
+        let mut hears = bus.subscribe();
+        let loops = tokio::spawn(serve(bus.clone(), bus.subscribe(), face));
+        ["Down", "Return"].iter().for_each(|k| bus.fire(SMessage::BrowserKey((*k).into())));
+        let mut asked = 0;
+        while let Ok(Ok(m)) = tokio::time::timeout(Duration::from_secs(4), hears.recv()).await {
+            asked += matches!(m, SMessage::Tabula(TabulaCommand::EditorOpen { ref path, .. }) if path.ends_with("/notes.txt")) as u32;
+        }
+        loops.abort();
+        assert_eq!(asked, 1);
+    }
+
+    /// A Surface is made after the loop began: it gets the window's picture though nobody touches anything.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_surface_that_listens_late_is_not_left_blank() {
+        let d = tempfile::tempdir().unwrap();
+        let config = Config { now: 1, old_days: None, old_min_blocks: 0, whole_volume: false };
+        let (bus, face) = (Synapse::new(), FinderFace::open(d.path().to_path_buf(), config, 300, 200).unwrap());
+        let mut early = bus.subscribe();
+        let loops = tokio::spawn(serve(bus.clone(), bus.subscribe(), face));
+        let blit = |m: SMessage| matches!(m, SMessage::SurfaceBlit { url, .. } if url == SURFACE);
+        while !blit(early.recv().await.unwrap()) {}
+        while early.try_recv().is_ok() {}
+        let mut late = bus.subscribe();
+        let got = tokio::time::timeout(Duration::from_secs(30), async { while !blit(late.recv().await.unwrap()) {} }).await;
+        loops.abort();
+        assert!(got.is_ok());
+    }
 }

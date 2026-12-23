@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use bandy::SMessage;
 use matrix::face::{FinderFace, SURFACE};
-use usage_core::browse::ROW_H;
+use usage_core::browse::{CELL, Mode, ROW_H};
+use usage_core::grid::Cell;
 use usage_core::model::Config;
 use usage_core::window::BAR_H;
 
@@ -95,7 +96,7 @@ fn filewindow_there_and_back_and_nothing_changed() {
     assert_eq!(f.window.by_size().map(|s| s.selected.iter().next().cloned()), Some(Some(path)), "back where it was");
     // Every other key, a wheel and presses all over, in both views.
     for _ in 0..2 {
-        for k in ["Delete", "Shift+Delete", "c", "space", "Delete", "c", "v", "m", "h", "i", "x", "Escape", "BackSpace", "Down", "Return", "Ctrl+x", "Delete"] {
+        for k in ["g", "Right", "Left", "Down", "g", "Delete", "Shift+Delete", "c", "space", "Delete", "c", "v", "m", "h", "i", "x", "Escape", "BackSpace", "Down", "Return", "Ctrl+x", "Delete"] {
             key(&mut f, k);
             f.frame();
         }
@@ -126,5 +127,35 @@ fn filewindow_walk_probe() {
     if std::env::var_os("BY_SIZE").is_some() {
         key(&mut f, "u");
         until(&mut f, "by size", |f| f.window.by_size().is_some());
+    }
+}
+
+/// BROWSER-GRID (LEDGER SR1831): pictures through the window, at the places kept for them, and a new pass of the wheel.
+#[test]
+fn filewindow_a_folder_as_pictures() {
+    let d = tempfile::tempdir().unwrap();
+    for i in 0..60u32 {
+        let (w, h) = [(300, 200), (200, 300), (260, 260)][i as usize % 3];
+        std::fs::write(d.path().join(format!("p{i:02}.png")), gneiss_pal::dsp::image::encode_rgba(w, h, &[(i * 4) as u8, 90, 160, 255].repeat((w * h) as usize)).unwrap()).unwrap();
+    }
+    std::fs::write(d.path().join("cut.png"), b"\x89PNG\r\n\x1a\n and nothing").unwrap();
+    let mut f = open(d.path());
+    f.on(&SMessage::BrowserKey("g".into()));
+    assert_eq!(f.window.list().mode(), Mode::Grid);
+    let seen = |f: &FinderFace| usage_core::browse::visible(Mode::Grid, f.window.list().view(), 61);
+    let full = |f: &FinderFace| f.window.list().view().w == 700 && seen(f).all(|i| !matches!(f.window.list().cell(i), Cell::Coming(..)));
+    until(&mut f, "the first screen", full);
+    let p = f.window.list();
+    assert!(matches!(p.cell(0), Cell::Glyph(..)), "cut.png shows no picture and is not waited for");
+    let Cell::Picture(s, at) = p.cell(1) else { panic!() };
+    assert_eq!(((s.w, s.h), (at.w, at.h)), ((96, 63), (96, 63)));
+    assert_eq!(s.rgba[..4], [0, 90, 160, 255]);
+    f.on(&SMessage::BrowserScroll(0.0, 3.0 * CELL as f64, 0));
+    assert_eq!(f.window.list().view().scroll, 3 * CELL);
+    until(&mut f, "the next", full);
+    // A notch of a wheel is a row of pictures; a touchpad's pixels are pixels.
+    for (dy, to) in [(-3.0, 2 * CELL), (-20.4, 2 * CELL - 20), (3.0, 3 * CELL - 20)] {
+        f.on(&SMessage::BrowserScroll(0.0, dy, 0));
+        assert_eq!(f.window.list().view().scroll, to);
     }
 }

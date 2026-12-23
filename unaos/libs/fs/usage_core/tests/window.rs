@@ -7,12 +7,12 @@
 //! nothing that would change a file.
 
 use matrix_core::{Kind, Volume};
-use usage_core::browse::{self, DWELL_MS, Known, Mode, ROW_H, Row, View};
+use usage_core::browse::{self, CELL, DWELL_MS, Known, Mode, ROW_H, Row, View};
 use usage_core::card::{Ask, Preview, Previews};
 use usage_core::face::{Effect, Input, Key, Mods};
 use usage_core::held::{Costs, Facts, Held, MemHeld};
 use usage_core::model::{Budget, Config, Count, Usage, build};
-use usage_core::window::{BAR_H, Files, Found, LINGER_MS, NotFound, TWICE_MS, Window};
+use usage_core::window::{BAR_H, Files, Found, LINGER_MS, NotFound, Opened, TWICE_MS, Window, mark};
 use usage_core::words;
 
 const NOW: u64 = 1_790_000_000;
@@ -29,6 +29,9 @@ struct Disk {
     walks: usize,
     gone: Vec<String>,
     refused: Vec<Effect>,
+    news: Option<usage_core::fresh::Changed>,
+    opened: Vec<String>,
+    heard: Option<Option<String>>,
 }
 
 impl Disk {
@@ -41,12 +44,18 @@ impl Disk {
         m.counted("/Letters/one.txt", 8, 3_000, NOW);
         m.counted("/plan.pdf", 700, 350_000, NOW - 86_400 * 3);
         let count = Count::new(m.costs, CFG);
-        Disk { vol: m.into(), folder: "/".into(), model: None, count, slow: false, walks: 0, gone: vec![], refused: vec![] }
+        Disk { vol: m.into(), folder: "/".into(), model: None, count, slow: false, walks: 0, gone: vec![], refused: vec![], news: None, opened: vec![], heard: None }
     }
     fn shown(&mut self, folder: &str) {
         if self.folder != folder {
             (self.folder, self.model, self.count.stopped) = (folder.to_string(), None, false);
         }
+    }
+}
+
+impl usage_core::fresh::Changes for Disk {
+    fn since(&mut self, _: &[&str]) -> Option<usage_core::fresh::Changed> {
+        self.news.take()
     }
 }
 
@@ -57,7 +66,7 @@ impl Files for Disk {
         self.shown(folder);
         Ok(v.into_iter().map(|e| Row { path: matrix_core::join(folder, &e.name), name: e.name, kind: e.kind, depth: 0 }).collect())
     }
-    fn reveal(&mut self, path: &str, view: View) -> Result<Found, NotFound> {
+    fn reveal(&mut self, path: &str, mode: Mode, view: View) -> Result<Found, NotFound> {
         if self.gone.iter().any(|g| g == path) {
             return Err(NotFound { words: words::gone(words::name_of(path)), gone: true });
         }
@@ -66,7 +75,7 @@ impl Files for Disk {
             Some((f, _)) => f,
         };
         let rows = self.list(folder).map_err(|words| NotFound { words, gone: false })?;
-        let at = browse::reveal(&rows, path, Mode::List, view).unwrap();
+        let at = browse::reveal(&rows, path, mode, view).unwrap();
         Ok(Found { folder: folder.into(), rows, at })
     }
     fn walk(&mut self, wanted: bool) {
@@ -80,6 +89,13 @@ impl Files for Disk {
     }
     fn facts(&self, path: &str) -> Option<Facts> {
         self.vol.borrow_mut().facts(path)
+    }
+    fn open(&mut self, path: &str) -> Opened {
+        self.opened.push(path.into());
+        if path.ends_with("way") { Opened::Folder("/Trip/day1".into()) } else { Opened::Says(format!("asked for {path}")) }
+    }
+    fn heard(&mut self) -> Option<Option<String>> {
+        self.heard.take()
     }
     fn refused(&mut self, what: &Effect) -> String {
         self.refused.push(what.clone());
@@ -235,11 +251,11 @@ fn window_there_and_back_by_the_pointer() {
     // The top bar: out of here.
     r.press((300, 5));
     assert_eq!((r.w.folder(), r.chosen()), ("/", Some("Trip")));
-    // A file is not opened here, and says so; the words go with the next thing done.
+    // A file is opened by whoever the disk asks, and it says so; the words go with the next thing done.
     let plan = r.row("plan.pdf");
     r.press(plan);
     r.press(plan);
-    assert_eq!((r.w.folder(), r.w.note()), ("/", Some(words::NOT_OPENED)));
+    assert_eq!((r.w.folder(), r.w.note(), r.d.opened.as_slice()), ("/", Some("asked for /plan.pdf"), &["/plan.pdf".to_string()][..]));
     r.key(Key::Up);
     assert_eq!(r.w.note(), None);
 }
@@ -342,8 +358,194 @@ fn window_long_lists_scroll_with_the_keys_and_the_wheel() {
     }
     assert!(!r.w.scroll(500), "already at the end");
     assert!(r.w.scroll(-10_000) && r.w.list().view().scroll == 0);
+    assert!(r.w.wheel(2) && r.w.list().view().scroll == 6 * ROW_H, "three rows a notch");
     assert_eq!(r.w.paint(None).len(), (300 * (BAR_H + 4 * ROW_H) * 4) as usize);
     // A size of nothing is no trouble.
     r.on(Input::Resize { w: 0, h: 0 });
     assert!(r.w.paint(None).is_empty());
+}
+
+/// BROWSER-GRID (LEDGER SR1831): the grid by its key and by its mark; it stays through folders and the by-size view; the keys
+/// go its ways; a double click goes in as in the list.
+#[test]
+fn window_as_pictures_and_back() {
+    let mut r = Rig::new();
+    assert_eq!(r.w.list().mode(), Mode::List);
+    let list = r.w.paint(None);
+    r.key(Key::Down);
+    r.key(Key::Down);
+    r.key(Key::Char('g'));
+    assert_eq!((r.w.list().mode(), r.chosen()), (Mode::Grid, Some("Trip")));
+    assert!(r.w.paint(None) != list);
+    // Into a folder and out: still pictures, the folder come from selected.
+    let at = |r: &Rig, name: &str| {
+        let i = r.w.list().rows().iter().position(|x| x.name == name).unwrap_or_else(|| panic!("no {name}"));
+        let q = r.w.list().row_rect(i);
+        (q.x + 50, q.y + 40 + BAR_H)
+    };
+    let trip = at(&r, "Trip");
+    r.press(trip);
+    r.press(trip);
+    assert_eq!((r.w.folder(), r.w.list().mode()), ("/Trip", Mode::Grid));
+    r.key(Key::Enter);
+    r.key(Key::Right);
+    assert_eq!(r.chosen(), Some("day0"), "the first key chooses the first");
+    r.key(Key::Enter);
+    assert_eq!((r.w.folder(), r.w.list().rows().len()), ("/Trip/day0", 20));
+    // 900 px hold 8 cells: right and left by one, down and up by a row, into a shorter last row, never past an end.
+    let mut go = |k| {
+        r.key(k);
+        r.w.list().selected().unwrap()
+    };
+    let walk = [Key::Left, Key::Left, Key::Right, Key::Down, Key::Down, Key::Down, Key::Up, Key::Up, Key::Up].map(&mut go);
+    assert_eq!(walk, [0, 0, 1, 9, 17, 17, 9, 1, 1]);
+    let walk = [Key::Right, Key::Right, Key::Right, Key::Right, Key::Down, Key::Down, Key::Right, Key::Left].map(&mut go);
+    assert_eq!(walk, [2, 3, 4, 5, 13, 19, 19, 18], "from the last but one row to the end of the last");
+    // By size and back; the item it shows is selected among the pictures.
+    r.key(Key::Char('u'));
+    r.after(16);
+    assert!(r.w.by_size().is_some());
+    r.key(Key::Down);
+    let path = r.w.by_size().unwrap().selected.iter().next().unwrap().clone();
+    r.key(Key::Char('r'));
+    assert_eq!((r.w.list().mode(), r.chosen()), (Mode::Grid, path.rsplit('/').next()));
+    r.key(Key::Back);
+    assert_eq!((r.w.folder(), r.w.list().mode(), r.chosen()), ("/Trip", Mode::Grid, Some("day0")));
+    // The mark, both ways; the bar beside it still goes out of the folder.
+    let m = mark(900);
+    r.press((m.x + 5, m.y + 5));
+    assert_eq!((r.w.folder(), r.w.list().mode(), r.chosen()), ("/Trip", Mode::List, Some("day0")));
+    r.after(TWICE_MS + 1);
+    r.press((m.x + 5, m.y + 5));
+    assert_eq!((r.w.folder(), r.w.list().mode()), ("/Trip", Mode::Grid));
+    r.press((m.x - 1, 5));
+    assert_eq!((r.w.folder(), r.w.list().mode()), ("/", Mode::Grid));
+    // In the list the keys of the grid's own ways do nothing.
+    r.key(Key::Char('g'));
+    let was = r.chosen().map(String::from);
+    r.key(Key::Right);
+    assert_eq!(r.chosen(), was.as_deref());
+}
+
+#[test]
+fn window_the_bar_says_the_keys_and_the_grid_scrolls_to_what_is_chosen() {
+    struct Says(Vec<String>);
+    impl usage_core::face::Text for Says {
+        fn text(&mut self, _: &mut [u8], _: u32, _: u32, s: &str, _: i32, _: i32, _: [u8; 4], _: (i32, i32)) {
+            self.0.push(s.into());
+        }
+    }
+    let mut r = Rig::new();
+    let mut bar = |r: &Rig| {
+        let mut t = Says(vec![]);
+        r.w.paint(Some(&mut t));
+        t.0.into_iter().find(|s| s.contains("by size")).unwrap()
+    };
+    assert_eq!(bar(&r), "/ \u{b7} g: as pictures \u{b7} u: by size");
+    r.key(Key::Char('g'));
+    assert_eq!(bar(&r), "/ \u{b7} g: as a list \u{b7} u: by size");
+    r.on(Input::Resize { w: 2 * CELL, h: BAR_H + CELL + 30 });
+    for k in [Key::Down, Key::Right, Key::Enter, Key::Down, Key::Enter] {
+        r.key(k);
+    }
+    assert_eq!((r.w.folder(), r.w.list().rows().len()), ("/Trip/day0", 20));
+    for k in [Key::Down; 12].into_iter().chain([Key::Up; 12]) {
+        r.key(k);
+        let q = r.w.list().row_rect(r.w.list().selected().unwrap());
+        assert!(q.y >= 0 && q.y + q.h <= CELL + 30, "{q:?}");
+    }
+    assert!(r.w.scroll(100_000) && r.w.list().view().scroll == 10 * CELL - CELL - 30);
+}
+
+/// BROWSER-FRESH (LEDGER SR1832): what the volume says changed is taken over in the list, also while it is by size, and that
+/// view is not gone back to once it is of a folder that is no longer so.
+#[test]
+fn window_takes_over_what_changed() {
+    let mut r = Rig::new();
+    r.key(Key::Down);
+    r.key(Key::Down);
+    r.key(Key::Char('u'));
+    r.after(16);
+    r.key(Key::Char('u'));
+    let news = |r: &mut Rig, name: &str| {
+        let mut rows = r.w.list().rows().to_vec();
+        rows.insert(0, Row { path: format!("/{name}"), name: name.into(), kind: Kind::File, depth: 0 });
+        r.d.news = Some(usage_core::fresh::Changed { rows: Some(rows), ..Default::default() });
+    };
+    news(&mut r, "a.txt");
+    assert!(r.w.frame(&mut r.d, &mut Pictures(0)), "it is drawn anew");
+    assert_eq!((r.w.list().rows().len(), r.chosen()), (4, Some("Trip")));
+    let walks = r.d.walks;
+    r.d.model = None; // the face counts a folder again that changed
+    r.key(Key::Char('u'));
+    r.after(16);
+    assert_eq!((r.w.by_size().is_some(), r.d.walks), (true, walks + 1), "a new view, of the folder as it is");
+    news(&mut r, "b.txt");
+    r.after(16);
+    assert!(r.w.by_size().is_some(), "the view on the screen is not taken away");
+    r.key(Key::Char('u'));
+    assert_eq!((r.w.list().rows().len(), r.chosen()), (5, Some("Trip")));
+}
+
+/// MATRIX-VIEW-OPEN (LEDGER SR1833): Enter and a double click open, in the list and among the pictures; what is heard later
+/// changes the line at the foot; a link to a folder goes there; what is no file is never asked about.
+#[test]
+fn window_opens_by_asking() {
+    let mut r = Rig::new();
+    let mut rows = r.w.list().rows().to_vec();
+    for (name, kind) in [("a way", Kind::Symlink), ("pipe", Kind::Other)] {
+        rows.push(Row { path: format!("/{name}"), name: name.into(), kind, depth: 0 });
+    }
+    r.d.news = Some(usage_core::fresh::Changed { rows: Some(rows), ..Default::default() });
+    r.after(16);
+    for grid in [false, true] {
+        if grid {
+            r.key(Key::Char('g'));
+        }
+        let i = 2; // plan.pdf
+        while r.w.list().selected() != Some(i) {
+            r.key(if grid { Key::Right } else { Key::Down });
+        }
+        r.key(Key::Enter);
+        assert_eq!(r.w.note(), Some("asked for /plan.pdf"));
+        r.d.heard = Some(Some("it could not".into()));
+        assert!(r.w.frame(&mut r.d, &mut Pictures(0)));
+        assert_eq!(r.w.note(), Some("it could not"));
+        r.d.heard = Some(None);
+        r.after(16);
+        assert_eq!(r.w.note(), None);
+        r.key(Key::Up);
+        r.key(Key::Up);
+        r.key(Key::Left);
+    }
+    assert_eq!(r.d.opened, ["/plan.pdf", "/plan.pdf"]);
+    r.key(Key::Char('g'));
+    let pipe = r.row("pipe");
+    r.press(pipe);
+    r.press(pipe);
+    assert_eq!((r.w.note(), r.d.opened.len()), (Some(words::NEVER_OPENED), 2));
+    r.after(TWICE_MS + 1);
+    let way = r.row("a way");
+    r.press(way);
+    r.press(way);
+    assert_eq!((r.w.folder(), r.d.opened.len()), ("/Trip/day1", 3));
+}
+
+#[test]
+fn window_each_kind_has_one_opener_and_its_words() {
+    use usage_core::card::{Opener, PreviewKind, kind_of, opener_of};
+    for (name, kind, who) in [
+        ("a.jpg", Some(PreviewKind::Picture), Some(Opener::Facet)),
+        ("a.mp4", Some(PreviewKind::Film), Some(Opener::Stria)),
+        ("a.mp3", Some(PreviewKind::Sound), Some(Opener::Stria)),
+        ("a.txt", Some(PreviewKind::Text), Some(Opener::Tabula)),
+        ("a.pdf", Some(PreviewKind::Page), None),
+        ("a.xyzzy", None, None),
+    ] {
+        assert_eq!((kind_of(name), opener_of(name)), (kind, who), "{name}");
+    }
+    let says = |o| (words::asked(o, "x"), words::not_running(o), words::would_not(o, "no"));
+    assert_eq!(says(Opener::Stria), ("Asked Stria to open \u{201c}x\u{201d}.".into(), "Stria opens films and sounds, but it is not running here.".into(), "Stria could not open it: no".into()));
+    assert_eq!(says(Opener::Facet).1, "Facet opens pictures, but it is not running here.");
+    assert_eq!(says(Opener::Tabula).1, "Tabula opens texts, but it is not running here.");
 }

@@ -135,7 +135,8 @@ fn matrixwindow_on_a_screen() {
         .unwrap();
     // The list: a light bar across the top, and a second row under the first.
     let all = (0, 0, 900, 600);
-    let list = me.until("1-list", |s| s.2[(10 * s.0 + 880) * 3] > 200 && s.2[(400 * s.0 + 450) * 3] > 200);
+    // The window's own grey, not the white GTK shows until the first picture is there.
+    let list = me.until("1-list", |s| [(880, 10), (450, 400)].iter().all(|(x, y)| (200..250).contains(&s.2[(y * s.0 + x) * 3])));
     // The pointer rests on the first row: a card beside it, and nothing else on the screen moves but that.
     let row = |i: i32| 22 + i * 27 + 13;
     me.order(&format!("move 90 {}", row(0)));
@@ -158,4 +159,21 @@ fn matrixwindow_on_a_screen() {
     me.order("key u");
     let back = me.until("7-back", |s| differ(s, &shown, all) > 300_000);
     assert!(differ(&back, &size, all) < 20_000, "the by-size view as it was: {}", differ(&back, &size, all));
+    // The list again, and the same folder as pictures (BROWSER-GRID, LEDGER SR1831): by the mark at the bar's end, and back by
+    // the key.
+    me.order("key u");
+    let list = me.until("8-list-again", |s| differ(s, &back, all) > 300_000);
+    me.order("move 886 10");
+    me.order("click");
+    let grid = me.until("9-pictures", |s| differ(s, &list, all) > 5_000);
+    me.order("key g");
+    let again = me.until("10-list", |s| differ(s, &grid, all) > 5_000);
+    assert!(differ(&again, &list, all) < 2_000, "the list as it was left: {}", differ(&again, &list, all));
+    // Nobody touches it for a while, and a file comes: the window shows it by itself (BROWSER-FRESH, LEDGER SR1832).
+    if folder == made.path() {
+        std::thread::sleep(Duration::from_secs(12));
+        let rest = me.shot();
+        std::fs::write(folder.join("another.txt"), "x").unwrap();
+        me.until("11-one-came", |s| differ(s, &rest, all) > 200);
+    }
 }

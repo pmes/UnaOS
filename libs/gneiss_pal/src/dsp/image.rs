@@ -93,8 +93,13 @@ pub fn decode_heif(bytes: &[u8]) -> Result<Image, Error> {
     // HEIF-NCLX-WIDE (LEDGER SR1788): colours stated by code points, where no profile states them (a profile is the
     // caller's to run); the photo's own, else its first tile's.
     let tile = primary.dimg.first().and_then(|&t| h.item(t));
-    let says = primary.nclx.or_else(|| tile?.nclx).filter(|_| h.icc.is_none());
-    if let Some((primaries, transfer)) = says.map(|n| (n.colour_primaries, n.transfer_characteristics)) {
+    let says = primary.nclx.or_else(|| tile?.nclx).map(|n| (n.colour_primaries, n.transfer_characteristics));
+    // HEIF-STREAM-COLOUR (LEDGER SR1834): where no box says anything, what the first coded picture states of itself.
+    let coded = || {
+        let i = if primary.kind == ItemKind::Grid { tile? } else { primary };
+        coded_colours(i, &h.data(bytes, i).ok()?).map(|c| (c.0, c.1))
+    };
+    if let Some((primaries, transfer)) = if h.icc.is_some() { None } else { says.or_else(coded) } {
         // HEIF-HDR-TONE (LEDGER SR1830): PQ and HLG into the screen's range, by the brightest light the photo states.
         if !icc_core::hdr_to_srgb(primaries, transfer, primary.max_cll.or_else(|| tile?.max_cll), &mut rgba) {
             if let Some(t) = icc_core::code_points_to_srgb(primaries, transfer) {
@@ -117,6 +122,36 @@ fn heif_tile(
     fallback: Option<demux_core::heif::Nclx>,
 ) -> Result<(u32, u32, Vec<u8>), Error> {
     decode_heif_item(item, &h.data(bytes, item).map_err(heic_demux_err)?, fallback)
+}
+
+/// HEIF-STREAM-COLOUR (LEDGER SR1834): the (primaries, transfer, matrix) of H.273 the coded picture `data` of `item` states in its
+/// own headers: AV1's sequence header, HEVC's VUI. A `colr` box of any kind comes before it, as in Chromium (measured:
+/// docs/dev/evidence/wave36-seat/matrixgrid/stream-colour.txt). `None`: it states none.
+#[cfg(any(feature = "hevc", feature = "av1"))]
+pub fn coded_colours(item: &demux_core::heif::Item, data: &[u8]) -> Option<(u16, u16, u16)> {
+    use demux_core::heif::ItemKind;
+    let (p, t, m) = match item.kind {
+        #[cfg(feature = "av1")]
+        ItemKind::Av01 => {
+            let ((p, t, m, _), ..) = av1_core::image::stream_codes(item.av1c.as_deref().unwrap_or(&[]), data)?;
+            (p, t, m)
+        }
+        #[cfg(feature = "hevc")]
+        ItemKind::Hvc1 => vui_colours(item.hvcc.as_deref()?)?,
+        _ => return None,
+    };
+    let _ = data;
+    Some((p as u16, t as u16, m as u16))
+}
+
+#[cfg(feature = "hevc")]
+fn vui_colours(hvcc: &[u8]) -> Option<(u8, u8, u8)> {
+    use hevc_core::nal::{SPS_NUT, parse_hvcc, unescape};
+    let c = parse_hvcc(hvcc).ok()?;
+    let sps = c.units().find(|u| u.first().is_some_and(|b| b >> 1 & 0x3f == SPS_NUT))?;
+    let mut rbsp = Vec::new();
+    unescape(sps.get(2..)?, &mut rbsp);
+    hevc_core::ps::parse_sps(&rbsp).ok()?.vui?.colour
 }
 
 /// THUMB-HEIC (SR1680): `item`, an `hvc1` or `av01` one, whose coded bytes are `data`, to straight RGBA: `(width, height,
@@ -191,12 +226,12 @@ fn heic_tile(
     let f = frames.remove(0);
     heic_dims(f.width, f.height)?;
     // COLOURONE (SR328): the colr's code points (H.273 values fit a byte; anything else reads as unspecified), else the
-    // VUI range; an unspecified matrix is BT.601 for a still (the HEIF / JPEG convention, libheif's), not video's size default.
+    // VUI's matrix (SR1834) and range; an unspecified matrix is BT.601 for a still (the HEIF / JPEG convention, libheif's), not video's size default.
     let code = |v: u16| u8::try_from(v).unwrap_or(2);
     let colour = demux_core::colour::Colour {
         primaries: nclx.map_or(2, |n| code(n.colour_primaries)),
         transfer: nclx.map_or(2, |n| code(n.transfer_characteristics)),
-        matrix: match nclx.map_or(2, |n| code(n.matrix_coefficients)) {
+        matrix: match nclx.map_or_else(|| vui_colours(rec).map_or(2, |c| c.2), |n| code(n.matrix_coefficients)) {
             2 => 6,
             m => m,
         },

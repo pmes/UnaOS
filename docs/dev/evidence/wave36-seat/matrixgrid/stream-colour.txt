@@ -1,0 +1,16 @@
+HEIF-STREAM-COLOUR (SR1834): what Chromium 158.0.8127.36 (headless, an sRGB canvas, no network) shows of an AVIF whose CODED PICTURE
+states its colours, with a `colr` box saying the same, without one, and with one saying otherwise. 985 flat patches, lossless 8-bit 4:4:4
+(cardmore/hdr-rig's). The AV1 sequence header was rewritten (ffmpeg's av1_metadata) and read back in every file: a first run, where the
+encoder had put the colours into the box alone, said the opposite and is void. Figures: the largest difference in 0..255 from the picture as
+decoded.
+
+in the picture   colr the same   no colr   colr 1/13   colr 2/2 (not said)
+1/13             0               0         0           0
+12/13            96              96        0           0
+9/13             160             160       0           0
+9/16             224             224       0           0
+12/16            192             192       0           0
+9/18             192             192       0           0
+
+"No colr" is the same picture as "colr the same", patch for patch: the coded picture's colours count where there is no box, and any box,
+even one that says "not said", is what counts beside it. Chromium shows no HEIC: HEVC's VUI follows the same rule by likeness, not measured.

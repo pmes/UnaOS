@@ -110,7 +110,8 @@ fn finderthumbs_two_clients_never_cancel_each_other() {
         Preview::Still { .. } => {}
         p => panic!("the map's picture: {p:?}"),
     }
-    assert_eq!(svc.stats().dropped, 0, "nothing the map wanted was stopped by the browser's pass");
+    // The browser's own may have been begun before it scrolled away.
+    assert_eq!(svc.stats().dropped, browser.stats().dropped, "nothing the map wanted was stopped by the browser's pass");
     assert_eq!(map.stats().dropped, 0);
     // A queued ask likewise: the map's waits while the browser's passes come and go.
     svc.pause(true);
@@ -302,4 +303,96 @@ fn finderthumbs_scroll_5000_photos() {
     assert!(most_asks <= visible, "a frame asks at most the viewport's {visible} rows: {most_asks}");
     assert!(s.max_running as usize <= Config::default().workers);
     assert!(runs_scrolling <= asked_at_rest as u64, "nothing made while moving beyond what the rest asked");
+}
+
+/// BROWSER-GRID (LEDGER SR1831): what no screen shows yet is made while no screen waits, by all makers but one; what is on the
+/// screen, or comes on it, is taken first, however slow the others are.
+#[test]
+fn browsergrid_what_is_ahead_never_delays_the_screen() {
+    let _alone = alone();
+    let t = tempfile::tempdir().unwrap();
+    let slow = noise_png(1400, 1400);
+    (0..6).for_each(|i| std::fs::write(t.path().join(format!("slow{i}.png")), &slow).unwrap());
+    pictures(t.path(), 4);
+    let slows: Vec<Ask> = (0..6).map(|i| ask(&format!("/slow{i}.png"))).collect();
+    let seen: Vec<Ask> = (0..4).map(|i| ask(&format!("/p00{i}.png"))).collect();
+    let pass = |c: &mut ThumbClient, now: &[Ask], next: &[Ask]| {
+        c.pass();
+        now.iter().for_each(|a| drop(c.preview(a)));
+        c.ahead();
+        next.iter().for_each(|a| drop(c.preview(a)));
+    };
+    let order = |s: &ThumbService| -> Vec<String> { s.started().iter().map(|p| name_of(p)).collect() };
+    let service = |workers| ThumbService::new(Config { deadline: LONG, workers, ..Config::default() });
+    let svc = service(3);
+    let mut c = svc.client(t.path().to_path_buf());
+    // Nothing on the screen waits: two of the three makers are at what comes next, the third stays free.
+    pass(&mut c, &[], &slows);
+    assert!(wait(LONG, || svc.started().len() == 2));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(svc.started().len(), 2, "one maker stays free");
+    // The screen asks: all of it is made while the slow ones are still at it or waiting.
+    assert!(wait(LONG, || {
+        pass(&mut c, &seen, &slows);
+        seen.iter().all(|a| c.preview(a) != Preview::Pending)
+    }));
+    assert_eq!(order(&svc)[..2], ["slow0.png", "slow1.png"]);
+    assert_eq!(order(&svc)[2..6].iter().filter(|n| n.starts_with('p')).count(), 4, "{:?}", order(&svc));
+    // Turned away from: those not begun are let go of, and those begun are stopped.
+    c.pass();
+    c.pass();
+    assert_eq!(c.wanted(), 0);
+    assert!(wait(LONG, || svc.idle()) && svc.started().len() < 10, "{:?}", order(&svc));
+    // One that comes on the screen is taken before all that are still ahead, whoever's they are; and with one maker only
+    // what is ahead is made too, after everything else.
+    for workers in [3, 1] {
+        let svc = service(workers);
+        let (mut c, mut d) = (svc.client(t.path().to_path_buf()), svc.client(t.path().to_path_buf()));
+        svc.pause(true);
+        pass(&mut c, &[], &slows);
+        pass(&mut c, &slows[5..], &slows[..5]);
+        pass(&mut d, &seen[..1], &seen[1..]);
+        svc.pause(false);
+        assert!(wait(LONG, || svc.started().len() >= 3));
+        let first: std::collections::BTreeSet<String> = order(&svc)[..2].iter().cloned().collect();
+        assert_eq!(first, ["p000.png".to_string(), "slow5.png".into()].into(), "{workers}");
+    }
+    // Two are being made for what comes next: one that comes on the screen now has the maker that was kept free.
+    let svc = service(3);
+    let mut c = svc.client(t.path().to_path_buf());
+    pass(&mut c, &[], &slows);
+    assert!(wait(LONG, || svc.started().len() == 2) && svc.stats().max_running == 2);
+    pass(&mut c, &slows[5..], &slows[..5]);
+    assert!(wait(LONG, || svc.started().len() == 3));
+    assert_eq!((order(&svc)[2].as_str(), svc.stats().max_running), ("slow5.png", 3));
+}
+
+/// The place left for a picture is the size of the picture that then comes (condition of BROWSER-GRID SR1831), for every road
+/// a photo takes and at any size of ask.
+#[test]
+fn browsergrid_the_size_said_is_the_pictures() {
+    let _alone = alone();
+    let t = tempfile::tempdir().unwrap();
+    let names = photos::folder(t.path(), 8, 640, 427);
+    std::fs::write(t.path().join("tall.png"), png(90, 700, 4)).unwrap();
+    std::fs::write(t.path().join("dot.png"), png(12, 9, 4)).unwrap();
+    let svc = ThumbService::new(Config { deadline: LONG, ..Config::default() });
+    let mut c = svc.client(t.path().to_path_buf());
+    for (w, h) in [(96, 72), (24, 18), (160, 120)] {
+        let asks: Vec<Ask> = names.iter().map(String::as_str).chain(["tall.png", "dot.png"]).map(|n| Ask { max_w: w, max_h: h, ..ask(&format!("/{n}")) }).collect();
+        let mut c2 = ThumbService::new(Config { deadline: LONG, ..Config::default() }).client(t.path().to_path_buf());
+        let mut said = vec![None; asks.len()];
+        assert!(wait(LONG, || {
+            c2.pass();
+            for (a, s) in asks.iter().zip(&mut said) {
+                c2.preview(a);
+                *s = c2.size(a).or(*s);
+            }
+            said.iter().all(Option::is_some)
+        }));
+        for (a, s) in asks.iter().zip(said) {
+            let Preview::Still { still, .. } = answer(&mut c, a) else { panic!("{}", a.path) };
+            assert_eq!(s, Some((still.w, still.h)), "{} {w}x{h}", a.path);
+        }
+    }
 }

@@ -259,3 +259,33 @@ fn cardsize_the_shown_size_of_what_it_was_made_from() {
     let j = |o| write(&Spec { orientation: Some(o), ..Spec::new(1616, 1080, S420, photo) });
     assert_eq!((of(arw(3008, 2000, Some(&j(1)))), of(arw(3008, 2000, Some(&j(6))))), (Some((3008, 2000)), Some((2000, 3008))));
 }
+
+/// THUMB-GLANCE (LEDGER SR1831): the size a head says is the one the picture made from the file has, whatever turns it, with a
+/// small picture inside or without, from the head alone.
+#[test]
+fn thumbglance_says_the_size_before_there_is_a_picture() {
+    let real = write(&Spec::new(1600, 1200, S420, photo));
+    let small = write(&Spec::new(160, 120, S420, photo));
+    let mut files = vec![("a photo", real.clone()), ("a PNG", common::png(700, 300)), ("a RAW", arw(3008, 2000, Some(&write(&Spec::new(1616, 1080, S420, photo)))))];
+    for o in 1..=8u8 {
+        files.push(("turned, nothing inside", exif(&real, o, None)));
+        files.push(("turned, with a small one", exif(&real, o, Some(&small))));
+    }
+    files.push(("a TIFF on its side", std::fs::read(format!("{}/../still_core/tests/fixtures/tiff/orient.tif", env!("CARGO_MANIFEST_DIR"))).unwrap()));
+    for (what, f) in files {
+        let src = probe(f.clone());
+        let g = thumb_core::glance(Kind::Picture, src.clone(), &Caps::HOST, (96, 72), &flag());
+        assert!(src.bytes.load(Relaxed) <= 68 << 10, "{what}: {}", src.bytes.load(Relaxed));
+        assert_eq!(g.first, quick(Kind::Picture, probe(f.clone()), &Caps::HOST, (96, 72), &flag()), "{what}: the same first picture");
+        let Thumb::Still { pic, of, .. } = shown(probe(f), &Caps::HOST) else { panic!("{what}") };
+        assert_eq!((g.size, g.size.is_some()), (of, true), "{what}");
+        let (w, h) = g.size.unwrap();
+        assert_eq!(thumb_core::scale::fitted(w, h, 160, 120), (pic.w, pic.h), "{what}: and the place it takes");
+    }
+    // What says no size: a film, a text, a photo cut short in its head.
+    let none = thumb_core::Glance::default();
+    assert_eq!(thumb_core::glance(Kind::Film, probe(real.clone()), &Caps::HOST, (96, 72), &flag()), none);
+    for f in [b"Thursday\n".to_vec(), real[..100].to_vec(), Vec::new()] {
+        assert_eq!(thumb_core::glance(Kind::Picture, probe(f), &Caps::HOST, (96, 72), &flag()), none);
+    }
+}

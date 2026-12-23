@@ -87,7 +87,7 @@ impl Face {
         let mut changed = false;
         for k in asks {
             let ask = Ask::at(k.path.clone(), k.kind, k.area.w as u32, k.area.h as u32);
-            let Some(a) = crate::card::news(&ask, self.pics.get(&k.path).and_then(|p| p.1.as_ref()), previews) else { continue };
+            let Some(a) = crate::card::news(&ask, self.pics.get(&k.path).and_then(|p| p.1.as_ref()), &mut false, previews) else { continue };
             changed |= a != Preview::Pending;
             self.pics.insert(k.path, (k.area, Some(a)));
         }

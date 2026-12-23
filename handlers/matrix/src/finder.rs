@@ -44,9 +44,9 @@
 use std::path::{Path, PathBuf};
 
 use bandy::state::{BrowseEntry, BrowseKind, BrowseListing, FsOutcome, FsVerb};
-use bandy::MatrixEvent;
-use bandy::Origin;
+use bandy::{MatrixEvent, Origin, SMessage, TabulaCommand};
 use usage_core::browse::{Mode, Reveal, Row, View, reveal};
+use usage_core::card::Opener;
 
 use crate::volume::StdVolume;
 
@@ -510,14 +510,40 @@ pub fn facet_delegation(root: &Path, event: &MatrixEvent, receipt_id: u64) -> Op
         MatrixEvent::FsOpResult { principal, verb: FsVerb::Open, outcome: FsOutcome::Ok { path }, .. }
             if bandy::FacetCommand::image_mime_for(path).is_some() =>
         {
-            Some(bandy::FacetCommand::ImageOpen {
-                receipt_id,
-                principal: principal.clone(),
-                path: root.join(path).to_string_lossy().into_owned(),
-            })
+            Some(facet_open(root, path, principal, receipt_id))
         }
         _ => None,
     }
+}
+
+fn facet_open(root: &Path, path: &str, principal: &Origin, receipt_id: u64) -> bandy::FacetCommand {
+    bandy::FacetCommand::ImageOpen { receipt_id, principal: principal.clone(), path: root.join(path).to_string_lossy().into_owned() }
+}
+
+/// MATRIX-VIEW-OPEN (LEDGER SR1833): the ONE message that asks `who` to open the file `path` under `root`, as each reads it:
+/// Facet the absolute path and answers by the receipt (handlers/facet/src/lib.rs `dispatch`), Tabula the absolute path and
+/// answers by it (handlers/tabula/src/bus.rs `serve_cmd`), Stria a `file://` url and answers by that
+/// (handlers/stria/src/media_bus.rs `local_path`, which takes what follows as it is).
+pub fn open_with(who: Opener, root: &Path, path: &str, principal: &Origin, receipt_id: u64) -> SMessage {
+    let abs = || root.join(path).to_string_lossy().into_owned();
+    match who {
+        Opener::Facet => SMessage::Facet(facet_open(root, path, principal, receipt_id)),
+        Opener::Tabula => SMessage::Tabula(TabulaCommand::EditorOpen { principal: principal.clone(), path: abs() }),
+        Opener::Stria => SMessage::PlayMedia {
+            url: format!("file://{}", abs()),
+            title: usage_core::words::name_of(path).to_string(),
+            mime: usage_core::card::mime_of(path).unwrap_or_default().to_string(),
+        },
+    }
+}
+
+/// Where the link `path` (relative to `root`) leads: the relative path of a thing under `root`, reached by no link, or why it
+/// may not be opened.
+pub fn link_target(root: &Path, path: &str) -> Result<String, &'static str> {
+    let to = std::fs::canonicalize(root.join(path)).map_err(|_| usage_core::words::LINK_NOWHERE)?;
+    let root = std::fs::canonicalize(root).map_err(|_| usage_core::words::LINK_NOWHERE)?;
+    let rel = to.strip_prefix(&root).map_err(|_| usage_core::words::LINK_OUTSIDE)?;
+    Ok(rel.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"))
 }
 
 /// Is `event` a Finder request this handler should service?

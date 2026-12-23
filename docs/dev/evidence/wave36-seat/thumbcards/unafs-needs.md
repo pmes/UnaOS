@@ -12,6 +12,7 @@ A UnaFS filling answers the same calls.
 | 2 | `derived(inode, class)`: the kept picture's bytes, or none, through the same right-to-read check as the file | `class` is three numbers, box width, box height and rule version. A picture kept under another class must read as none. |
 | 3 | `set_derived(inode, seen, class, bytes)`: refused, changing nothing, when the contents number is no longer `seen` | A picture can take a second to make. The file may be saved meanwhile. |
 | 4 | The picture leaves with the contents: replacing the contents takes it away (or into the kept version), deleting the file frees it | Then an old picture cannot stand beside new contents, whoever forgot to check. |
+| 5 | A way to hear that a folder or a file in it changed: the volume's own feed, for a folder a window shows, of "these files' contents number moved" and "this folder's entries moved" (or, short of a feed, number 1 from one stat of the folder and of each file on the screen) | A window keeps what it shows true while files change under it (BROWSER-FRESH, SR1832). A host has to look every 2 seconds; with this the UnaOS face looks at nothing over and over. The question it answers is `usage_core::fresh::Changes::since`. |
 
 The caller may be told "not kept" at any time and carries on; it never needs a write to succeed. It never writes on a volume that is
 not UnaFS.
