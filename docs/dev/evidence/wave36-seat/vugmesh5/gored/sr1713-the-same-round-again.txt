@@ -1,0 +1,22 @@
+go-red sr1713-the-same-round-again: volmesh_core/src/general.rs
+- for &(p, _) in src.iter().filter(|_| !taken) {
++ for &(p, _) in src.iter().filter(|_| false && !taken) {
+tests: -p volmesh_core --test mirror -- repeat
+rc=101
+test a_restart_that_would_repeat_its_round_asks_for_less ... FAILED
+thread 'a_restart_that_would_repeat_its_round_asks_for_less' (4547) panicked at unaos/libs/cad/volmesh_core/tests/mirror.rs:113:115:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.69s
+error: test failed, to rerun pass `-p volmesh_core --test mirror`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/mirror.rs:113:115:
+NotConforming: the mesh did not conform to the body within 32 rounds; it never settled near (-0.219, 0.095, 10.447), where the tiling check failed in 28 of them
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_restart_that_would_repeat_its_round_asks_for_less
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.69s
+
+warning: constant `MAX_STORE
+restored byte for byte by sha256: True

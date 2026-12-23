@@ -421,6 +421,12 @@ fn no_tris(r: &volmesh_core::Ref, item: &'static str, index: usize) -> FeaError 
     FeaError::NoSuchFace { face: r.clone(), item, index, why: volmesh_core::NameRefusal::NoSuch { kind: volmesh_core::RefKind::Face } }
 }
 
+/// The active boundary faces on the body face `id` that `r` names; none is `NoSuchFace`.
+pub(crate) fn tris_on(a: &Active, id: volmesh_core::Id, r: &volmesh_core::Ref, item: &'static str, index: usize) -> Result<Vec<usize>, FeaError> {
+    let on = tris_of(a, id);
+    if on.is_empty() { Err(no_tris(r, item, index)) } else { Ok(on) }
+}
+
 /// The distinct active nodes of the triangles `tris` (indices into `Active::faces`) and their corner triangles, re-indexed.
 fn tri_points(a: &Active, tris: &[usize]) -> (Vec<Vec3>, Vec<[usize; 3]>) {
     let mut ids: Vec<usize> = tris.iter().flat_map(|&t| a.faces[t].1[..a.face_nodes].iter().copied()).collect();

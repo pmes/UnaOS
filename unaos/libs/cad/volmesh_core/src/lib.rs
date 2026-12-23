@@ -61,6 +61,7 @@ mod cdt;
 // VUGVOLGENERAL (SR1341): the 3D Delaunay tetrahedralization the general road builds on.
 mod del3;
 mod general;
+mod mirror; // CROSS-SHARP (SR1713)
 mod profile;
 pub mod quadratic;
 pub mod rule;
@@ -145,13 +146,10 @@ pub const ESTIMATE_SLACK: f64 = 2.0;
 /// one round inside the 9-degree band (least 10.00, 10.16, 10.71); at 55 it never settles (32 rounds) and at 45 its
 /// edge's chain grows past 500 nodes in round 1 (owed VOLMESH-SHARP-45): a keyway's 80.41-degree wall edge is taken.
 pub const MIN_EDGE_DIHEDRAL_DEG: f64 = 60.0;
-/// CROSS-MESH (LEDGER SR1604): from this least angle on, an edge where two round faces cross settled on every mesh tried. The
-/// angle changes along such an edge and is least at the hole's sides, 90 - asin(d / D) degrees on a hole d square across a
-/// shaft D. MEASURED (release, D 20, h 4, 2 and 4 a quarter turn, grades 1.6 and 1.3): d / D 0.1 to 0.4 (84.3 to 66.4 degrees)
-/// all settle; from 0.45 (63.3) to 0.5 (60.0) it is by the size: at h 4 three of ten tried settle, at h 3 both tried
-/// (the same input always gives the same answer: tests/cross.rs asks twice). The road takes them all to
-/// [`MIN_EDGE_DIHEDRAL_DEG`]; under this figure a `NotConforming` is said to be the hole's width (owed VOLMESH-CROSS-SHARP).
-pub const CROSS_SETTLES_DEG: f64 = 66.0;
+/// CROSS-SHARP (LEDGER SR1713): along an edge under this angle both faces are given the same first row of nodes (mirror.rs). MEASURED: plain edges
+/// from 60 to 69 degrees (cones, tapered plugs, sloped ends, prisms: 288 meshes), 58 not settled without it and 0 with; crossings of a hole
+/// 0.425 to 0.495 of its shaft (64.9 to 60.3 degrees), 13 of 32 and 0.
+pub const MIRROR_BELOW_DEG: f64 = 70.0;
 /// VOLMESH-SHARP-KEYWAY (LEDGER SR1570): the sharpest face corner the GENERAL road takes (the swept road and cdt.rs keep
 /// [`MIN_CORNER_DEG`], Ruppert's 2D input bound). MEASURED (release, grade 1.6, a part-way flat's end wall): 36 .. 60
 /// degrees mesh in one or two rounds inside the 9-degree band at h 5 and h 2.5; at 35 an exact predicate cannot decide
@@ -890,12 +888,6 @@ pub fn mesh_general(body: &Brep, params: &MeshParams, field: &SizeField, tol: To
 /// VUGVOLGENERAL (SR1341): the a-priori element estimate the general road refuses `TooLarge` by, before meshing.
 pub fn general_estimate(body: &Brep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<u64, Refusal> {
     general::estimate_of(body, params, field, tol)
-}
-
-/// CROSS-MESH (LEDGER SR1604): the sharpest edge of `body` where two round faces cross (a cross hole's mouth, a keyway's round
-/// end) and its least angle in degrees; None when it has none. A caller says by it why such a part did not settle.
-pub fn sharpest_cross(body: &Brep) -> Option<(Id, f64)> {
-    surface::sharpest_cross(body)
 }
 
 /// VOLMESH-FORECAST (LEDGER SR1542): what a general mesh will cost, said BEFORE its first round ([`general_forecast`]):

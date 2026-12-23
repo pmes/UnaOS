@@ -1,0 +1,24 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1p1 sketch=s1 x=0 y=0
+circle c sketch=s1 centre=s1p1 r=50
+extrude blank sketch=s1 outer=c dir=[0 0 1] length=16
+sketch s2 o=[0 0 16] z=[0 0 1] x=[1 0 0]
+point s2p2 sketch=s2 x=0 y=0
+circle hb sketch=s2 centre=s2p2 r=18
+extrude hub sketch=s2 outer=hb dir=[0 0 1] length=14 as=join into=blank
+hole bore on=blank face=[extrude cap_start 0 0] at=[0 0] d=20 depth=thru
+sketch s3 o=[0 0 -1] z=[0 0 1] x=[1 0 0]
+point s3p3 sketch=s3 x=0 y=-3
+point s3p4 sketch=s3 x=12.8 y=-3
+point s3p5 sketch=s3 x=12.8 y=3
+point s3p6 sketch=s3 x=0 y=3
+line k0 sketch=s3 a=s3p3 b=s3p4
+line k1 sketch=s3 a=s3p4 b=s3p5
+line k2 sketch=s3 a=s3p5 b=s3p6
+line k3 sketch=s3 a=s3p6 b=s3p3
+extrude key sketch=s3 outer=k0 dir=[0 0 1] length=40 as=cut into=blank
+hole light on=blank face=[extrude cap_start 0 0] at=[34 0] d=18 depth=thru
+pattern lights of=light kind=circular axis_o=[0 0 0] axis_d=[0 0 1] angle=full count=6
+fillet foot on=lights edges=[[edge [extrude cap_end 0 0] [operand 1 [swept extrude hb]]]] r=3
+chamfer rims on=foot edges=[[edge [extrude cap_start 0 0] [swept extrude c]] [edge [extrude cap_end 0 0] [swept extrude c]] [edge [operand 1 [extrude cap_end 0 0]] [operand 1 [swept extrude hb]]]] d1=1 d2=1

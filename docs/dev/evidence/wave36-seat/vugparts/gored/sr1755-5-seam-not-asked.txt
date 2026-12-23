@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/bool/meet.rs
+- Meet::Open => near::seam_in(src, ei, &face.surface, tol).map_or(Meet::Open, Meet::At),
++ Meet::Open => Meet::Open,
+
+red: a_cross_hole_through_a_rounded_end
+panicked at unaos/libs/cad/brep_core/tests/spoke.rs:158:65:
+round 8, hole 1.5 at 27 5, turned 1.0: an edge where two round faces cross runs into, or within the tolerance of, a face of the other body; that cut is not built yet: move it clear of the edge, or make that cut first
+reverted, the file the same to the byte

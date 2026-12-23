@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/heat.rs
+- if !(apart <= allowed) {
++ if apart.is_nan() {
+cargo test -p fea_core --test heat add_up
+
+test heat_that_does_not_add_up_is_no_answer ... FAILED
+thread 'heat_that_does_not_add_up_is_no_answer' (17505) panicked at unaos/libs/cad/fea_core/tests/heat.rs:255:30:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.77s
+
+restored byte for byte

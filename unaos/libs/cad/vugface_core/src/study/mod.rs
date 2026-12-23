@@ -29,7 +29,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use brep_core::Id;
-use doc_core::{Doc, KindCheck, KindSolved, Limits, LoadKind, Progress, Solved, Stmt, StudyFault, StudyOut, SupportKind};
+use doc_core::{Doc, HeatKind, KindAnswer, KindCheck, KindSolved, Limits, LoadKind, Progress, Solved, Stmt, StudyFault, StudyOut, SupportKind};
 use alloc::boxed::Box;
 use fea_core::{Check, PeakTrust};
 
@@ -48,6 +48,7 @@ mod paint;
 mod bonded; // FEA-MULTIMATERIAL (SR1588)
 mod kinds;
 pub mod fatigue; // FEA-FATIGUE (SR1733)
+mod heat; // FEA-CONDUCTION (SR1736)
 pub use rows::*;
 pub use keys::*;
 pub use run::*;
@@ -82,6 +83,8 @@ pub fn ramp(t: f64) -> [u8; 3] {
 pub const SUPPORT_KINDS: [&str; 7] = ["fixed", "roller", "cylinder", "moved", "cylinder-moved", "point", "point-moved"];
 /// The load kinds, the chooser's order (doc_core `LoadKind::key`).
 pub const LOAD_KINDS: [&str; 7] = ["force", "pressure", "bearing", "remote", "moment", "gravity", "temperature"];
+/// FEA-CONDUCTION (SR1736): what is known of the heat at a face, after the loads in their chooser (doc_core `HeatKind::key`).
+pub const HEAT_KINDS: [&str; 3] = doc_core::HEAT_KEYS;
 /// A point pick snaps to a body vertex or a straight edge's midpoint within this many surface pixels.
 pub const SNAP_PX: f64 = 8.0;
 /// The limits a face that names none runs under; vug-view sets its own (lib.rs `STUDY_LIMITS`), said in a refusal.
@@ -94,7 +97,7 @@ const ADV: f32 = 8.0;
 pub const KEYS: &[(&str, &str)] = &[
     ("x", "close the study screen (a running study stops)"),
     ("Up / Down", "move between the rows; in a list, between its choices (Tab too)"),
-    ("Left / Right", "on the study row: the other studies; on a yes / no value: toggle it"),
+    ("Left / Right", "on the study row: the other studies; on a load of a study whose loads swing: it stands, or swings; on a yes / no value: toggle it"),
     ("Enter", "edit the row (pick its face again, type its numbers), choose, confirm, make the first study"),
     ("Delete / BackSpace", "remove the row (u brings it back)"),
     ("r", "run the study (one at a time; Esc stops it)"),
@@ -224,6 +227,8 @@ pub struct Draft {
 pub enum What {
     Support(SupportKind),
     Load(LoadKind),
+    /// FEA-CONDUCTION (SR1736)
+    Heat(HeatKind),
     /// The study row: h, then the segments per quarter turn; FEA-KINDS (SR1495): the kind and its modes.
     Study { h: f64, quarter: Option<u32>, kind: Option<doc_core::StudyKind>, modes: Option<u32> },
     /// FACE-CONTACT-KEY (SR1658): how two touching bodies hold each other: glued (`slides` None: no statement), gripping or
@@ -281,7 +286,7 @@ pub enum Work {
 pub enum Outcome {
     Solved(Result<Solved, StudyFault>),
     /// The trust in the peak, and in the peak read away from the places left out (SR1589).
-    Checked((PeakTrust, Option<PeakTrust>)),
+    Checked(doc_core::PeakCheck),
     /// FEA-MULTIMATERIAL (SR1588): each body's, of a study over several.
     CheckedBodies(doc_core::CheckedBodies),
     /// FEA-KINDS (SR1495).
@@ -367,7 +372,7 @@ fn items_of(doc: &Doc, study: &str) -> (Vec<usize>, Vec<usize>) {
     for (i, s) in doc.stmts.iter().enumerate() {
         match s.plain() {
             Stmt::Support { study: st, .. } if st == study => sup.push(i),
-            Stmt::Load { study: st, .. } if st == study => load.push(i),
+            Stmt::Load { study: st, .. } | Stmt::Heat { study: st, .. } if st == study => load.push(i),
             _ => {}
         }
     }
@@ -403,6 +408,7 @@ fn refresh<X: Face>(view: &mut View<X>) {
     for s in &rep.studies {
         // FEA-MULTIMATERIAL (SR1588): each item on its own body of the study.
         let items = s.supports.iter().zip(&s.support_on).map(|((i, x), &b)| (i, x.face(), b)).chain(s.loads.iter().zip(&s.load_on).map(|((i, x), &b)| (i, x.face(), b)));
+        let items = items.chain(s.heats.iter().zip(&s.heat_on).map(|((i, x), &b)| (i, Some(x.face()), b))); // FEA-CONDUCTION (SR1736)
         for (item, r, b) in items {
             let (of, brep) = if b == 0 { (&s.of, &s.body) } else { (&s.others[b - 1].of, &s.others[b - 1].body) };
             let Some(k) = bodies.iter().position(|x| x == of) else { continue };
@@ -501,5 +507,15 @@ pub fn load_words(k: &LoadKind) -> String {
         LoadKind::Moment(m) => format!("moment {} N mm", vec3(m)),
         LoadKind::Gravity(g) => format!("gravity {} mm/s²", vec3(g)),
         LoadKind::Temperature(t) => format!("a uniform temperature change of {} K", plain(*t)),
+    }
+}
+
+/// FEA-CONDUCTION (SR1736): a heat's kind in words, its values with their units.
+pub fn heat_words(k: &HeatKind) -> String {
+    match k {
+        HeatKind::Held(t) => format!("kept at {} K", plain(*t)),
+        HeatKind::Power(p) if *p < 0.0 => format!("{} W taken out, evenly", plain(-p)),
+        HeatKind::Power(p) => format!("{} W put in, evenly", plain(*p)),
+        HeatKind::Film { film, air } => format!("loses {} W/(m² K) to air at {} K", plain(*film), plain(*air)),
     }
 }

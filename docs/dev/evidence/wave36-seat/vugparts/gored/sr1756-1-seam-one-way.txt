@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/trim.rs
+- if on > 0.0 { seam } else { seam + TAU }
++ seam
+
+red: asked_and_cut_again
+panicked at unaos/libs/cad/brep_core/tests/whole_tube.rs:209:76:
+called `Result::unwrap()` on an `Err` value: NotClosed { edge: Id(5) }
+reverted, the file the same to the byte

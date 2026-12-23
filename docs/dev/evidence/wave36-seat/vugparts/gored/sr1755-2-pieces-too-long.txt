@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/spoke.rs
+- FRAC_PI_4.min(1.6 * self.depth())
++ FRAC_PI_4
+
+red: the_curve_is_on_both
+panicked at unaos/libs/cad/brep_core/tests/spoke.rs:157:5:
+3.0487676827561927e-9
+reverted, the file the same to the byte

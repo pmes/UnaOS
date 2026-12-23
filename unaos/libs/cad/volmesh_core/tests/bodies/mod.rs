@@ -250,8 +250,8 @@ pub fn verify(name: &str, b: &Brep, g: &GeneralMesh) -> Report {
                     }
                     (d <= 1e-9 && t <= e.t1 + 1e-9).then_some(t)
                 }
-                // CROSS-MESH (SR1604), CONIC-MESH (SR1673): a cut's curved edge, by the curve's own parameter.
-                Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) => {
+                // CROSS-MESH (SR1604), CONIC-MESH (SR1673), CONE-CYL (SR1665): a cut's curved edge, by the curve's own parameter.
+                Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) => {
                     let c = brep_core::section::Section::of(&e.curve).unwrap();
                     let mut t = c.param(p);
                     while t < e.t0 - 1e-9 {
@@ -356,7 +356,7 @@ pub fn least(m: &VolMesh) -> (f64, f64) {
 }
 
 /// THE PROPERTY of mending (LEDGER SR1618, SR1619): the mesh with it against the mesh without it: no more elements or
-/// rounds, no lower least angle, no lower least scaled Jacobian, and the same mesh bit for bit when nothing was under
+/// rounds (where it saves a whole round the two meshes are of different sizes, and only the rounds are compared: SR1713), no lower least angle, no lower least scaled Jacobian, and the same mesh bit for bit when nothing was under
 /// either floor. Returns (without, with).
 pub fn mended(name: &str, b: &Brep, p: &volmesh_core::MeshParams, f: &volmesh_core::SizeField) -> (GeneralMesh, GeneralMesh) {
     use volmesh_core::{BAND_DIHEDRAL_DEG, GeneralOptions, MIN_SCALED_JACOBIAN, mesh_general_watched};
@@ -368,7 +368,8 @@ pub fn mended(name: &str, b: &Brep, p: &volmesh_core::MeshParams, f: &volmesh_co
         digest(&old.mesh), digest(&new.mesh), old.stats.elements, new.stats.elements, old.stats.rounds, new.stats.rounds, w.0, n.0, w.1, n.1, new.stats.mended
     );
     // SEAM-FLAP (SR1672): the only elements mending may add are those of the points it says it put.
-    assert!(new.stats.elements as i32 <= old.stats.elements as i32 + new.stats.put_elements && new.mesh.corners <= old.mesh.corners + new.stats.put && new.stats.rounds <= old.stats.rounds, "{name}: the counts");
+    let counts = new.stats.elements as i32 <= old.stats.elements as i32 + new.stats.put_elements && new.mesh.corners <= old.mesh.corners + new.stats.put;
+    assert!(new.stats.rounds < old.stats.rounds || new.stats.rounds == old.stats.rounds && counts, "{name}: the counts");
     assert!(n.0 >= w.0 - 1e-9 && n.1 >= w.1 - 1e-12, "{name}: {w:?} -> {n:?}");
     if w.0 >= BAND_DIHEDRAL_DEG && w.1 >= MIN_SCALED_JACOBIAN && old.stats.rounds == 1 {
         assert_eq!(digest(&old.mesh), digest(&new.mesh), "{name}: nothing to mend");

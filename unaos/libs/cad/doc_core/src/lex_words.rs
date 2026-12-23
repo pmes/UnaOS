@@ -98,7 +98,7 @@ pub(super) fn face_word(v: &V, key: &str, line: u32, st: &State) -> Result<Strin
 
 /// FEA-MULTIMATERIAL (SR1587): the words of an assembly, taken off the statement before its own fields are read: a study's
 /// `of=[a b ...]` leaves `of=a` and returns the rest, each a body with its own material (`NoMaterial`), named once
-/// (`SameBody`); `of=[a]` is `of=a`. A support's or face load's `body=<id>` returns
+/// (`SameBody`); `of=[a]` is `of=a`. A support's, a face load's or a heat's `body=<id>` returns
 /// that body (whether it is one of the study's bodies is replay's to say). Nothing for every other statement.
 pub(super) fn several(verb: &str, id: Option<&(String, u32)>, items: &mut Vec<Item>, line: u32, st: &State) -> Result<Vec<String>, Refusal> {
     let at = |k: &str, items: &[Item]| items.iter().position(|i| i.key == k);
@@ -127,7 +127,7 @@ pub(super) fn several(verb: &str, id: Option<&(String, u32)>, items: &mut Vec<It
             items[i].v.val = Val::Word(of.remove(0));
             Ok(more)
         }
-        "support" | "load" if at("face", items).is_some() => match at("body", items) {
+        "support" | "load" | "heat" if at("face", items).is_some() => match at("body", items) {
             None => Ok(Vec::new()),
             Some(i) => {
                 let v = items.remove(i).v;
@@ -153,6 +153,9 @@ pub(super) fn contact(id: (String, u32), mut f: Fields, st: &mut State) -> Resul
     if st.cycled.contains(&study) {
         return Err(Refusal { line, col: id.1, what: What::ContactOnCycle { study, contact: id.0 } });
     }
+    if st.heated.contains(&study) {
+        return Err(Refusal { line, col: id.1, what: What::HeatWithContact { study, contact: id.0 } });
+    }
     let v = f.req("of")?;
     let Val::List(xs) = &v.val else { return Err(Refusal { line, col: v.col, what: What::ContactBodies { contact: id.0, found: 1 } }) };
     let of = xs.iter().map(|x| st.body(x, "of", line)).collect::<Result<Vec<_>, _>>()?;
@@ -177,5 +180,44 @@ pub(super) fn contact(id: (String, u32), mut f: Fields, st: &mut State) -> Resul
     }
     f.done()?;
     let id = st.declare(id, line, Kind::Analysis, None)?;
+    st.touching.insert(study.clone(), id.clone());
     Ok(Stmt::Contact { id, study, of, slides, interference, clearance })
+}
+
+// ---- FEA-CONDUCTION (SR1736): what is known of the heat at one face ----
+
+/// `heat <id> study= face= <held= | power= | film= air=>` past its id: one kind (`HeatKeys`), a film over zero; refused in words
+/// where the study cannot take it (a kind, a temperature load, a contact).
+pub(super) fn heat(id: (String, u32), mut f: Fields, st: &mut State) -> Result<Stmt, Refusal> {
+    let line = f.line;
+    let study = f.target(st, "study", Kind::Study)?;
+    let refuse = |what| Err(Refusal { line, col: id.1, what });
+    if let Some(kind) = st.kinds.get(&study) {
+        return refuse(What::HeatOnKind { study, kind: kind.to_string() });
+    }
+    if let Some(load) = st.warmed.get(&study).cloned() {
+        return refuse(What::HeatAndTemperature { study, load });
+    }
+    if let Some(contact) = st.touching.get(&study).cloned() {
+        return refuse(What::HeatWithContact { study, contact });
+    }
+    let found: Vec<String> = f.items.iter().filter(|it| crate::HEAT_KEYS.contains(&it.key.as_str())).map(|it| it.key.clone()).collect();
+    let [key] = &found[..] else { return refuse(What::HeatKeys { heat: id.0.clone(), found }) };
+    let kind = match key.as_str() {
+        "held" => HeatKind::Held(f.f64("held")?),
+        "power" => HeatKind::Power(f.f64("power")?),
+        _ => {
+            let v = f.req("film")?;
+            let film = num(&v, "film", line)?;
+            if !(film > 0.0) {
+                return Err(bad(&v, "film", line));
+            }
+            HeatKind::Film { film, air: f.f64("air")? }
+        }
+    };
+    let face = face_word(&f.req("face")?, "face", line, st)?;
+    f.done()?;
+    let id = st.declare(id, line, Kind::Analysis, None)?;
+    st.heated.push(study.clone());
+    Ok(Stmt::Heat { id, study, kind, face })
 }

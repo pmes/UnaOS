@@ -194,6 +194,7 @@ fn fault_name(f: &Fault) -> String {
         Fault::NoProfile { .. } => String::from("no-profile"),
         Fault::Upstream(u) => format!("upstream({})", u),
         Fault::Brep(e) => format!("brep {:?}", e),
+        Fault::InTheWay { .. } => String::from("in the way"),
         Fault::Make(e) => format!("make {:?}", e),
         Fault::NoMachine => String::from("no-machine"),
         // VUGFACEFILLET (SR511): an edge name that no longer resolves, or resolves twice.

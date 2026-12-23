@@ -371,7 +371,7 @@ fn replay_names_the_instance_that_touches_misses_or_reaches_a_full_turn() {
     // Instance 1 at x = 105 is off the plate.
     let f = one("pattern p9 of=h1 kind=linear dir=[1 0 0] spacing=40 count=2");
     assert_eq!(f, Fault::Instance { k: 1, fault: Box::new(Fault::Missed) });
-    assert_eq!(format!("{f:?}"), "Instance(1, Missed)");
+    assert_eq!(format!("{f:?}"), "Pattern: number 2 misses the body; have fewer of them, or bring them closer");
     // 60 degrees between instances: six fit, a seventh would reach a full turn; the refusal names six.
     assert_eq!(one("pattern p9 of=h1 kind=circular axis_o=[50 50 0] axis_d=[0 0 1] angle=1.0471975511965976 count=7"), Fault::FullTurn { max: 6 });
     // replay_with past the ceiling: THE reader's refusal.

@@ -812,6 +812,7 @@ impl<'a> Rd<'a> {
             Curve::Conic(c) => c.range(pa, pz, closed, self.tol),
             Curve::ConeCyl(c) => c.range(pa, pz, closed, self.tol),
             Curve::Torus(c) => c.range(pa, pz, closed, self.tol),
+            Curve::Spoke(c) => c.range(pa, pz, closed, self.tol),
             Curve::Nurbs(n) => {
                 let (lo, hi) = n.range();
                 if closed { (lo, hi) } else { (self.project(n, pa, false), self.project(n, pz, true)) }
@@ -1010,7 +1011,7 @@ fn walk(b: &Brep, s: &Surface, lp: &[(u32, bool)], reversed: bool, tol: Tol) -> 
 fn uv_box(b: &Brep, s: &Surface, reversed: bool, loops: &[Vec<(u32, bool)>], tol: Tol) -> Result<UvBox, &'static str> {
     match uv_rect(b, s, reversed, loops, tol) {
         Err("trimmed curved face") if matches!(s, Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Torus { .. }) => {
-            let iso = loops.iter().flatten().all(|&(e, _)| matches!(b.edges[e as usize].curve, Curve::Line { .. } | Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_)));
+            let iso = loops.iter().flatten().all(|&(e, _)| matches!(b.edges[e as usize].curve, Curve::Line { .. } | Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_)));
             let ws: Vec<Walk> = loops.iter().map(|l| walk(b, s, l, reversed, tol)).collect::<Result<_, _>>()?;
             if !iso || ws.iter().any(|w| w.wind != 0) {
                 return Err("trimmed curved face");

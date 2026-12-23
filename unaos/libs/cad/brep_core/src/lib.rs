@@ -64,6 +64,7 @@ mod conic2;
 pub mod curve;
 pub mod cylcyl; // CUT-CROSS (SR1562): two cylinders' section
 pub mod conecyl; // CONE-CYL (SR1665)
+pub mod spoke;
 pub mod torcut; // CUT-TORUS (SR1720)
 mod earcut;
 // VUGBREP3 (SR502): fillets and chamfers.
@@ -95,7 +96,8 @@ pub use curve::{Curve, Frame, NurbsCurve};
 pub use cylcyl::CylCyl;
 pub use conecyl::ConeCyl; // CONE-CYL (SR1665)
 pub use torcut::{Cutter, TorusCut}; // CUT-TORUS (SR1720)
-pub use fillet::{chamfer, fillet};
+pub use spoke::{Spoke, square_cuts}; // SPOKE (SR1755)
+pub use fillet::{chamfer, fillet, rim_of, rim_pieces};
 pub use mass::{Mass, area, centroid, inertia, properties, volume};
 pub use pattern::{InstanceFault, Layout, PatternRefusal, Patterned, ROW, Step, pattern, unchanged}; // VUGPATTERN (SR1350)
 pub use geom_core::{Plane, Quat, Transform}; // VUGPATTERN (SR1350): the motion argument types, geom_core's own
@@ -184,6 +186,9 @@ pub enum Refusal {
     /// CUT-TORUS (LEDGER SR1720): the cut's edge on a torus runs where it crosses itself: the flat, or the side of the round cut, stands
     /// between `under` and `over` from the middle of the ring (torcut.rs).
     CrossesItself { under: f64, over: f64 },
+    /// RIM-OPENED (LEDGER SR1752): the ring that eases the rim of `edge`, which something has cut into arcs, does not meet the corner all
+    /// round: metal stands proud across it, or the air of a pocket lies under it; `by` is a face of what does.
+    RimBlocked { edge: Id, by: Id },
     // SHELL (LEDGER SR1552): what `shell` (src/shell.rs) refuses, each by name; `shell_words` says each as a sentence.
     /// A convex cylinder or torus (a rounded edge) whose radius (a torus: its minor radius) `r` is at most the wall `t`:
     /// its inside copy would close.
@@ -212,7 +217,6 @@ impl Refusal {
     /// The refusal as a sentence that says what to do, for the ones that carry a figure (the `Unsupported` ones of the same
     /// modules are sentences already).
     pub fn sentence(&self) -> Option<alloc::string::String> {
-        let mm = |x: f64| libm::floor(x * 1e3) / 1e3;
         match self {
             Refusal::TaperCloses { what, depth, max } => Some(alloc::format!(
                 "the taper closes {} mm along, where {what}; make the extrude shorter than that, or the taper less than {} degrees",
@@ -235,18 +239,93 @@ impl Refusal {
                 mm(*under),
                 libm::ceil(*over * 1e3 - 1e-6) / 1e3
             )),
-            // CUT-TORUS (LEDGER SR1670): a cross hole through a rounded rim, a hole through a bend's side.
+            // CUT-TORUS (LEDGER SR1670), SPOKE (SR1755): a hole at a slant through a rounded rim or a bend's side.
             Refusal::NotClosedForm { a: SurfaceKind::Cylinder, b: SurfaceKind::Torus } | Refusal::NotClosedForm { a: SurfaceKind::Torus, b: SurfaceKind::Cylinder } => {
-                Some(CYL_TORUS.into())
+                Some(spoke::SLANTED.into())
             }
+            Refusal::RimBlocked { .. } => Some(RIM_BLOCKED.into()),
+            // FLAT-INTO-ROUND (LEDGER SR1751): the boolean's contacts, each with its short name after it.
+            Refusal::Contact { what, .. } if *what == boolean::SLIVER => Some((*what).into()),
+            Refusal::Contact { what, .. } => Some(alloc::format!("{} ({what})", contact_words(what)?)),
+            Refusal::CoEdgeCount { .. } => Some(alloc::format!("{} (more than two faces on one edge)", contact_words("solids meet along an edge")?)),
             _ => None,
+        }
+    }
+
+    /// FLANGE-ON-BEND (LEDGER SR1753): what any refusal says to a person: its sentence, the words it carries, or what it was about. Never the
+    /// program's own dump of it.
+    pub fn words(&self) -> alloc::string::String {
+        use alloc::string::ToString;
+        if let Some(s) = self.sentence() {
+            return s;
+        }
+        match self {
+            Refusal::Unsupported(what) => what.to_string(),
+            Refusal::BadParam(what) => alloc::format!("the {what} given makes no shape; it must be greater than zero"),
+            Refusal::NotClosedForm { a, b } => alloc::format!(
+                "{} and {} cut into each other there along an edge that is not built; keep them apart, or change the size or the place of one",
+                kind_words(*a),
+                kind_words(*b)
+            ),
+            Refusal::Undecided { a, b, .. } => alloc::format!(
+                "{} and {} only touch there, or as good as; move one into the other a little, or clear of it",
+                kind_words(*a),
+                kind_words(*b)
+            ),
+            Refusal::RadiusTooLarge { max, .. } => alloc::format!("the rounding or chamfer runs into another edge there; keep it under {} mm", mm(*max)),
+            Refusal::CornerNotBlended { .. } => "the edges meet at a corner whose rounding is not built; round all three edges there by one size, or leave the corner square".into(),
+            Refusal::Contact { what, .. } => alloc::format!("the two bodies touch there in a way that is not built ({what}); move one of them a little"),
+            Refusal::ObliqueArc => "a round outline is pushed along a slant, which makes no round wall; push it square to its sketch".into(),
+            Refusal::ProfileCrossesAxis => "the outline lies on both sides of the line it is turned about; keep it on one side".into(),
+            Refusal::Degenerate(_) => "a length or a direction there comes to nothing; check the figures".into(),
+            _ => "the shape could not be made there; change its size or its place a little".into(),
         }
     }
 }
 
-/// CUT-TORUS (SR1670): what a cylinder across a torus says: its edge has no exact curve (torcut.rs).
-pub const CYL_TORUS: &str = "a round hole or boss runs across a rounded edge or a bend and not along its axis: that edge has no exact curve, so it is \
-                             not built; keep it clear of the rounding, or make the rounding smaller";
+/// Down to a thousandth of a millimetre.
+fn mm(x: f64) -> f64 {
+    libm::floor(x * 1e3) / 1e3
+}
+
+fn kind_words(k: SurfaceKind) -> &'static str {
+    match k {
+        SurfaceKind::Plane => "a flat face",
+        SurfaceKind::Cylinder => "a round face",
+        SurfaceKind::Cone => "a tapered face",
+        SurfaceKind::Sphere => "a ball face",
+        SurfaceKind::Torus => "a rounded edge or a bend",
+    }
+}
+
+/// RIM-OPENED (LEDGER SR1752): what a rim says that something stands across.
+pub const RIM_BLOCKED: &str = "something stands in the way of that rounding or chamfer: metal that stands proud across the rim (a fin, a key above its \
+                               shaft), or a pocket across the foot; ease the edge before that is added, or keep it clear of the rim";
+
+/// FLAT-INTO-ROUND (LEDGER SR1751): what the boolean met, and what to do about it, by a contact's short name.
+fn contact_words(what: &str) -> Option<&'static str> {
+    Some(match what {
+        "tangent faces" => {
+            "a flat and a round only touch along a line there, and the flat runs on past it (a rod lying on a plate, a hole that grazes a side); \
+             move one into the other a little, or clear of it"
+        }
+        "tangent edges" => "an edge only touches a round edge there and runs on past it; move one of them a little, or make one narrower",
+        "edge tangent to face" => "an edge only touches a round face there and runs on past it; move one of them a little, or change its size a little",
+        "tangent curves meet" => "two edges run into each other there without an angle between them; move one of them a little, or change its size a little",
+        "faces touch at a point" => "two faces only touch at a point there; move one of them a little into the other, or clear of it",
+        "edge meets edge" | "sub-face sample on a boundary" | "section along an edge" => {
+            "two edges lie within a few millionths of a millimetre of each other there and do not meet; draw them at the same place, or further apart"
+        }
+        "solids meet at a vertex" => "the bodies would hang together at one point only; let them overlap, or keep them apart",
+        "solids meet along an edge" => "the bodies would hang together along one edge only; let them overlap, or keep them apart",
+        "partial overlap of coincident cylinder faces" => {
+            "two round faces of one size and axis lie on each other over part of their turn only; make one a little larger, or draw both as one outline"
+        }
+        "coincident cone, sphere or torus faces" => "two tapered or rounded faces lie on each other; make one a little larger, or draw both as one outline",
+        "fillet regions meet" => "two of the roundings or chamfers run into each other; make them smaller, or do one after the other",
+        _ => return None,
+    })
+}
 
 impl From<geom_core::Degenerate> for Refusal {
     fn from(d: geom_core::Degenerate) -> Self {

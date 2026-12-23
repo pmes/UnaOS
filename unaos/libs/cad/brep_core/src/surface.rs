@@ -191,8 +191,8 @@ fn rank(k: SurfaceKind) -> u8 {
 /// nappe is dropped here (a plane past the apex is `Empty`; of a hyperbola the far branch), lines through the apex
 /// are kept whole. CUT-CONE (SR1627): every other flat's section of a cone, ellipse, parabola or hyperbola, is one curve kind
 /// (`Curve::Conic`, conic.rs), its parameter the angle about the cone's axis. CUT-TORUS (SR1720): so is every other flat's, and a parallel
-/// round cut's, section of a torus (`Curve::Torus`, torcut.rs). A tangent contact, or a contact on the common axis beside circles, refuses
-/// `Undecided { a, b, why }`. Every other pair or configuration (a cylinder breaking out through another's side, equal radii crossing, a cylinder across a torus, other non-coaxial
+/// round cut's, section of a torus (`Curve::Torus`, torcut.rs), and SPOKE (SR1755) a round cut's square to it (`Curve::Spoke`, spoke.rs). A tangent contact, or a contact on the common axis beside circles, refuses
+/// `Undecided { a, b, why }`. Every other pair or configuration (a cylinder breaking out through another's side, equal radii crossing, a cylinder at a slant to a torus, other non-coaxial
 /// pairs) is `NotClosedForm` by name (VUG-BREP-SSI owed, marching).
 pub fn intersect(a: &Surface, b: &Surface, tol: Tol) -> Result<Intersection, Refusal> {
     let (a, b) = if rank(a.kind()) <= rank(b.kind()) { (a, b) } else { (b, a) };
@@ -263,6 +263,11 @@ pub fn intersect(a: &Surface, b: &Surface, tol: Tol) -> Result<Intersection, Ref
         // CUT-TORUS (SR1720): a cylinder beside a torus's axis and parallel to it.
         (Surface::Cylinder { f: c, r }, Surface::Torus { f: t, major, minor }) if c.z.cross(t.z).mag() <= tol.ang && !one_axis(c, t, tol) => {
             let cs = torcut::sections(t, *major, *minor, Cutter::Round(*c, *r), tol)?;
+            Ok(if cs.is_empty() { Intersection::Empty } else { Intersection::Curves(cs) })
+        }
+        // SPOKE (SR1755): a cylinder square to a torus's axis, both sides of the tube (bool/near.rs `meet_of` asks only for the side a face has).
+        (Surface::Cylinder { .. }, Surface::Torus { .. }) if crate::spoke::square_cuts(a, b, [false; 2], tol).is_some() => {
+            let cs = crate::spoke::square_cuts(a, b, [true; 2], tol).unwrap_or(Ok(Vec::new()))?;
             Ok(if cs.is_empty() { Intersection::Empty } else { Intersection::Curves(cs) })
         }
         // Every remaining pair has no plane: cylinder, cone, sphere, torus, two at a time, about one axis.

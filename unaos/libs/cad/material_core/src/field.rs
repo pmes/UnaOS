@@ -93,7 +93,7 @@ impl Sourced {
         Ok(Sourced { value, published, unit, basis, source, provenance })
     }
 
-    /// The value in the internal unit of its kind (MPa, t/mm³, 1/K, 1).
+    /// The value in the internal unit of its kind (MPa, t/mm³, 1/K, N/(s K), 1).
     pub fn value(&self) -> f64 {
         self.value
     }
@@ -151,6 +151,8 @@ pub enum Field {
     Expansion,
     /// FEA-FATIGUE (SR1730): the fully reversed stress borne for the cycles its [`crate::Endurance`] names.
     Endurance,
+    /// FEA-CONDUCTION (SR1736): the heat it lets through, at room temperature.
+    Conductivity,
     YoungXy,
     YoungZ,
     PoissonXy,
@@ -164,8 +166,8 @@ pub enum Field {
 
 impl Field {
     /// The isotropic model's fields, in display order.
-    pub const ISOTROPIC: [Field; 7] =
-        [Field::Density, Field::Young, Field::Poisson, Field::Yield, Field::Ultimate, Field::Expansion, Field::Endurance];
+    pub const ISOTROPIC: [Field; 8] =
+        [Field::Density, Field::Young, Field::Poisson, Field::Yield, Field::Ultimate, Field::Expansion, Field::Endurance, Field::Conductivity];
     /// The transversely isotropic model's fields, in display order.
     pub const TRANSVERSE: [Field; 10] = [
         Field::Density,
@@ -190,6 +192,7 @@ impl Field {
             Field::Ultimate => "ultimate",
             Field::Expansion => "expansion",
             Field::Endurance => "endurance",
+            Field::Conductivity => "conductivity",
             Field::YoungXy => "young_xy",
             Field::YoungZ => "young_z",
             Field::PoissonXy => "poisson_xy",
@@ -208,6 +211,7 @@ impl Field {
             Field::Density => Kind::Density,
             Field::Poisson | Field::PoissonXy | Field::PoissonXz => Kind::Ratio,
             Field::Expansion | Field::ExpansionXy | Field::ExpansionZ => Kind::Expansion,
+            Field::Conductivity => Kind::Conductivity,
             _ => Kind::Stress,
         }
     }

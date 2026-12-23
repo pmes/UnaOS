@@ -9,7 +9,7 @@
 mod bodies;
 mod common;
 use bodies::*;
-use volmesh_core::{CROSS_SETTLES_DEG, Frame, MeshParams, Refusal, SizeField, Vec3, mesh_general, sharpest_cross};
+use volmesh_core::{Frame, MeshParams, Refusal, SizeField, Vec3, mesh_general};
 
 fn round(o: Vec3, d: Vec3, r: f64, l: f64) -> brep_core::Brep {
     let f = Frame::new(o, d, if d.x.abs() < 0.9 { Vec3::X } else { Vec3::Y }).unwrap();
@@ -44,7 +44,7 @@ fn hold(name: &str, b: &brep_core::Brep, q: u32, grade: f64) -> u64 {
     let (_, g) = mended(name, b, &p, &f);
     let r = verify(name, b, &g);
     inside_the_range_said(name, b, &p, &f, g.stats.elements);
-    println!("{name}: {} rounds, volume rel {:.1e}, curved area rel {:.1e}, sharpest crossing {:.2} degrees", g.stats.rounds, r.volume_rel, r.curved_area_worst, sharpest_cross(b).unwrap().1);
+    println!("{name}: {} rounds, volume rel {:.1e}, curved area rel {:.1e}", g.stats.rounds, r.volume_rel, r.curved_area_worst);
     assert!(r.volume_rel < 2e-5 && r.curved_area_worst < 2e-4, "{name}: {r:?}");
     assert!(g.mesh.folded().is_none(), "{name}: {:?}", g.mesh.folded());
     digest(&g.mesh)
@@ -60,19 +60,14 @@ fn a_cross_drilled_shaft_and_a_round_ended_keyway_mesh_on_the_exact_curve() {
 /// The angle where a hole breaks through is 90 - asin(d / D), least at its sides; the 60-degree limit of every edge holds there.
 #[test]
 fn a_hole_too_wide_is_refused_by_its_angle() {
-    for r in [2.0f64, 4.0, 5.0] {
-        let d = sharpest_cross(&drilled(r, 0.0, 90.0)).unwrap().1;
-        assert!((d - (90.0 - (r / 10.0).asin().to_degrees())).abs() < 1e-3, "r {r}: {d}");
-        assert_eq!(d >= CROSS_SETTLES_DEG, r <= 4.0);
-    }
-    assert!(sharpest_cross(&plate_hole()).is_none());
     let e = mesh_general(&drilled(5.5, 0.0, 90.0), &MeshParams { h: 4.0, max_elements: 400_000 }, &field(2, 1.6), T).unwrap_err();
     println!("{e}");
     assert!(matches!(e, Refusal::SharpEdge { degrees, .. } if (degrees - 56.634).abs() < 1e-3));
 }
 
 /// Release: the sweep: d / D 0.1 to 0.4 at two curvature rules and two grades, off centre and tilted, all inside the 9-degree
-/// band or named; then 0.45, which settles at two of its three fields, each asked twice for the same answer, and 0.5 at none.
+/// band or named; then 0.45 and 0.5, each asked twice for the same answer. CROSS-SHARP (LEDGER SR1713), old -> new: 0.45 settled at two of the
+/// three fields and 0.5 at none -> both at all three (every size: tests/mirror.rs).
 #[test]
 #[ignore = "release: twenty-two meshes, the largest 125,000 T10, each with mending off and on"]
 fn the_sweep_of_cross_holes() {
@@ -89,14 +84,13 @@ fn the_sweep_of_cross_holes() {
             hold(&format!("{name}, {q} a quarter, grade {g}"), &b, q, g);
         }
     }
-    for (r, settles) in [(4.5, [true, true, false]), (5.0, [false; 3])] {
-        for ((q, g), want) in fields.into_iter().zip(settles) {
+    for r in [4.5, 5.0] {
+        for (q, g) in fields {
             let ask = || mesh_general(&drilled(r, 0.0, 90.0), &MeshParams { h: 4.0, max_elements: 400_000 }, &field(q, g), T).map(|m| digest(&m.mesh));
             let (one, two) = (ask(), ask());
             println!("d / D {}, {q} a quarter, grade {g}: {one:x?}", r / 10.0);
             assert_eq!(one, two, "the same input, the same answer");
-            assert_eq!(one.is_ok(), want);
-            assert!(want || matches!(one, Err(Refusal::NotConforming { .. })));
+            assert!(one.is_ok(), "{one:?}");
         }
     }
 }

@@ -21,6 +21,7 @@ pub struct Isotropic {
     pub ultimate: Option<Sourced>,
     pub expansion: Option<Sourced>,
     pub endurance: Option<Endurance>,
+    pub conductivity: Option<Sourced>,
 }
 
 /// FEA-FATIGUE (SR1730): what a material bears swung equally both ways, on a smooth polished specimen.
@@ -97,6 +98,7 @@ impl Material {
             (Model::Isotropic(m), Field::Yield) => &m.yield_strength,
             (Model::Isotropic(m), Field::Ultimate) => &m.ultimate,
             (Model::Isotropic(m), Field::Expansion) => &m.expansion,
+            (Model::Isotropic(m), Field::Conductivity) => &m.conductivity,
             (Model::Isotropic(m), Field::Endurance) => return Ok(m.endurance.as_ref().map(|e| &e.strength)),
             (Model::Transverse(m), Field::Density) => &m.density,
             (Model::Transverse(m), Field::YoungXy) => &m.young_xy,

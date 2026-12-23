@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/torcut.rs
+- || -(a * a * cv / rho + b * b / self.c.minor) / across
++ || (a * a * cv / rho + b * b / self.c.minor) / across
+
+red: one_arc_is_the_rim, a_shaft_end_eased_last, a_shallow_keyway_and_a_sunk_key, a_keyed_bore_and_a_ribbed_foot, what_stands_in_the_way_is_named
+panicked at unaos/libs/cad/brep_core/tests/rim_opened.rs:153:48:
+called `Result::unwrap()` on an `Err` value: NotClosed { edge: Id(49) }
+reverted, the file the same to the byte

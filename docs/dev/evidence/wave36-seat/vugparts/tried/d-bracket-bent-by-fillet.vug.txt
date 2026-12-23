@@ -1,0 +1,39 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point s1p1 sketch=s1 x=0 y=0
+point s1p2 sketch=s1 x=60 y=0
+point s1p3 sketch=s1 x=60 y=3
+point s1p4 sketch=s1 x=3 y=3
+point s1p5 sketch=s1 x=3 y=50
+point s1p6 sketch=s1 x=0 y=50
+line p0 sketch=s1 a=s1p1 b=s1p2
+line p1 sketch=s1 a=s1p2 b=s1p3
+line p2 sketch=s1 a=s1p3 b=s1p4
+line p3 sketch=s1 a=s1p4 b=s1p5
+line p4 sketch=s1 a=s1p5 b=s1p6
+line p5 sketch=s1 a=s1p6 b=s1p1
+extrude br sketch=s1 outer=p0 dir=[0 1 0] length=40
+fillet inn on=br edges=[[edge [swept extrude p2] [swept extrude p3]]] r=3
+fillet out on=inn edges=[[edge [swept extrude p0] [swept extrude p5]]] r=6
+sketch s2 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s2p7 sketch=s2 x=37 y=6.7
+point s2p8 sketch=s2 x=47 y=6.7
+line f0 sketch=s2 a=s2p7 b=s2p8
+point s2p9 sketch=s2 x=47 y=10
+arc f1 sketch=s2 centre=s2p9 r=3.3 start=-1.570796326795 end=1.570796326795
+point s2p10 sketch=s2 x=47 y=13.3
+point s2p11 sketch=s2 x=37 y=13.3
+line f2 sketch=s2 a=s2p10 b=s2p11
+point s2p12 sketch=s2 x=37 y=10
+arc f3 sketch=s2 centre=s2p12 r=3.3 start=1.570796326795 end=4.712388980385
+extrude sl sketch=s2 outer=f0 dir=[0 0 1] length=3 as=cut into=br
+pattern sls of=sl kind=linear dir=[0 1 0] spacing=20 count=2
+sketch s3 o=[0 18 0] z=[0 -1 0] x=[1 0 0]
+point s3p13 sketch=s3 x=3 y=3
+point s3p14 sketch=s3 x=28 y=3
+point s3p15 sketch=s3 x=3 y=28
+line g0 sketch=s3 a=s3p13 b=s3p14
+line g1 sketch=s3 a=s3p14 b=s3p15
+line g2 sketch=s3 a=s3p15 b=s3p13
+extrude gus sketch=s3 outer=g0 dir=[0 1 0] length=4 as=join into=br
+fillet cor on=gus edges=[[edge [extrude cap_start 0 0] [swept extrude p1]] [edge [extrude cap_start 0 0] [swept extrude p4]] [edge [extrude cap_end 0 0] [swept extrude p1]] [edge [extrude cap_end 0 0] [swept extrude p4]]] r=6

@@ -24,8 +24,8 @@ sentence, with the size to stay under. `frames/edge-tool-too-large.png`
 one outside.
 
 **Still refused, in plain words**
-- A hole drilled across a rounded rim from the side. That edge has no exact shape to work with.
+- (Now built, unless the hole leans: `../vugparts/for-peter.md`.) A hole drilled across a rounded rim from the side.
 - A flat exactly as deep as a round groove in the same shaft. It gives the two depths, a few thousandths either side, that do work.
 - A collar whose end runs across a hole drilled at a slant.
-- A cut across the bend of a pipe, or across the corner where a foot rounded all round comes to a point.
+- (The bend is built now: `../vugparts/for-peter.md`.) A cut across the bend of a pipe, or across the corner where a foot rounded all round comes to a point.
 - A strength study of a part with such a cut. It can be modelled and sent to a shop.

@@ -45,7 +45,8 @@ const SS_HB: &str = "ASM Specialty Handbook: Stainless Steels (304, annealed)";
 
 /// The starting set, in display order.
 ///
-/// An endurance is present for the two steels (derived) and al-6061-t6 (recalled), absent for the rest.
+/// An endurance is present for the two steels (derived) and al-6061-t6 (recalled), absent for the rest. A conductivity
+/// (SR1736, recalled) is present for every metal but steel-a36, for which none is recalled: it is not s235's copied.
 ///
 /// | id | absent (refuses `MaterialField`) |
 /// |---|---|
@@ -68,6 +69,7 @@ pub fn builtin_materials() -> Vec<Material> {
                 ultimate: r(360.0, Unit::MPa, Min, EN1993_T31),
                 expansion: r(12.0, Unit::MicroPerK, Typ, EN1993),
                 endurance: half_ultimate(360.0, Unit::MPa),
+                conductivity: r(53.3, Unit::WPerMK, Typ, "EN 1993-1-2 (carbon steel: 54 - 0.0333 T, at 20 C)"),
             },
         ),
         iso(
@@ -80,6 +82,7 @@ pub fn builtin_materials() -> Vec<Material> {
                 ultimate: r(58.0, Unit::Ksi, Min, "ASTM A36/A36M (tensile 58-80 ksi, the minimum)"),
                 expansion: r(6.5e-6, Unit::PerDegF, Typ, "AISC Steel Construction Manual (coefficient of expansion)"),
                 endurance: half_ultimate(58.0, Unit::Ksi),
+                conductivity: None,
             },
         ),
         iso(
@@ -93,6 +96,7 @@ pub fn builtin_materials() -> Vec<Material> {
                 expansion: r(23.6, Unit::MicroPerK, Typ, "ASM Handbook Vol. 2 (6061-T6, mean 20-100 C)"),
                 endurance: r(96.5, Unit::MPa, Typ, "ASM Handbook Vol. 2 (6061-T6, rotating beam, 500 million cycles)")
                     .map(|strength| Endurance { strength, cycles: 5e8, limit: false }),
+                conductivity: r(167.0, Unit::WPerMK, Typ, ASM_6061),
             },
         ),
         iso(
@@ -105,6 +109,7 @@ pub fn builtin_materials() -> Vec<Material> {
                 ultimate: r(515.0, Unit::MPa, Min, A240),
                 expansion: None,
                 endurance: None,
+                conductivity: r(16.2, Unit::WPerMK, Typ, SS_HB),
             },
         ),
         iso(
@@ -121,6 +126,7 @@ pub fn builtin_materials() -> Vec<Material> {
                     Provenance::Derived { rule: Cow::Borrowed("from the recalled moduli E and G") },
                 )
                 .ok(),
+                conductivity: r(115.0, Unit::WPerMK, Typ, "Copper Development Association, C36000 data"),
                 ..Isotropic::default()
             },
         ),

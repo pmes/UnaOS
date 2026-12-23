@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- Err(Refusal::Undecided { .. }) if rests_on(b
++ Err(Refusal::Undecided { .. }) if false && rests_on(b
+
+red: one_arc_is_the_rim, a_shaft_end_eased_last, what_stands_in_the_way_is_named, a_shallow_keyway_and_a_sunk_key, a_keyed_bore_and_a_ribbed_foot
+panicked at unaos/libs/cad/brep_core/tests/rim_opened.rs:153:48:
+called `Result::unwrap()` on an `Err` value: Undecided { a: Plane, b: Torus, why: Tangent }
+reverted, the file the same to the byte

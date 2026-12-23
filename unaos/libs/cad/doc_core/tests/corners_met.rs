@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The Architect & Una
 
 //! CHAIN-MITRE (LEDGER SR1690) in the document: a block's top rounded all round, an L-shaped post's foot, two of its sides, each typed as a
-//! person would; and what a study of such a part says.
+//! person would; and a study of such a part.
 
 use brep_core::{validate, volume};
 use doc_core::{read, replay};
@@ -53,9 +53,11 @@ fn a_top_and_a_foot() {
     let v = 24000.0 + 10.0 * (20.0 * 8.0 + 8.0 * 10.0);
     close(made(&format!("{post}fillet r on=p edges=[{}] r=2\n", foot(&[0, 1, 2, 3, 4, 5]))), v + s1 * 76.0 + s2 * (5.0 * PI / 4.0 - 1.0));
     close(made(&format!("{post}fillet r on=p edges=[{}] r=2\n", foot(&[0, 1]))), v + s1 * 28.0 + s2 * PI / 4.0);
-    // Not studied yet (SR1693): said in words, at the edge the two rounds share.
-    let d = read(&format!("{round}material m of=b lib=steel-s235\nstudy t1 of=b h=5\nsupport a study=t1 kind=fixed face=[extrude cap_start 0 0]\nload w study=t1 gravity=[0 0 -9810]\n")).unwrap();
+    // ELLIPSE-MESH (SR1712), old -> new: "two rounded edges meet in a corner there: ... not yet studied" -> studied (SR1693).
+    let d = read(&format!("{round}material m of=b lib=steel-s235\nstudy t1 of=b h=5 quarter=2\nsupport a study=t1 kind=fixed face=[extrude cap_start 0 0]\nload w study=t1 gravity=[0 0 -9810]\n")).unwrap();
     let r = replay(&d, d.tol);
-    let e = doc_core::solve_study(&r.studies[0], doc_core::Limits::new(50_000, 1 << 30), d.tol).err().unwrap().to_string();
-    assert!(e.ends_with("; two rounded edges meet in a corner there: this part can be modelled and exported but not yet studied; to study it now, leave that rounding out"), "{e}");
+    let s = doc_core::solve_study(&r.studies[0], doc_core::Limits::new(50_000, 1 << 30), d.tol).unwrap_or_else(|e| panic!("{e}"));
+    let volmesh_core::BodyMesh::General(g) = &s.mesh else { panic!("the general road") };
+    println!("{} T10, {} rounds, least {:.2}, peak {:.5} MPa", g.stats.elements, g.stats.rounds, g.stats.min_dihedral_deg, s.result.worst.von_mises);
+    assert!(g.stats.rounds == 1 && g.mesh.folded().is_none() && g.stats.min_dihedral_deg >= volmesh_core::BAND_DIHEDRAL_DEG);
 }

@@ -1,0 +1,20 @@
+RED
+unaos/libs/cad/fea_core/src/fatigue.rs
+- if other > loaded {
++ if other > loaded && other < 0.0 {
+cargo test -p fea_core --test fatigue
+
+test a_life_on_basquins_line_and_its_two_ends ... ok
+test a_bar_pulled_on_and_off_yields_before_goodman ... ok
+test heat_beside_a_swinging_load ... FAILED
+test the_other_end_of_the_swing_can_govern_the_yield ... FAILED
+test what_has_no_figure_is_refused_by_name ... ok
+test a_load_split_in_two_and_a_load_of_nothing ... FAILED
+test a_steady_pull_beside_a_swinging_bending ... ok
+test a_round_bar_in_rotating_bending ... ok
+thread 'heat_beside_a_swinging_load' (20915) panicked at unaos/libs/cad/fea_core/tests/fatigue.rs:211:5:
+thread 'the_other_end_of_the_swing_can_govern_the_yield' (20916) panicked at unaos/libs/cad/fea_core/tests/fatigue.rs:157:5:
+thread 'a_load_split_in_two_and_a_load_of_nothing' (20912) panicked at unaos/libs/cad/fea_core/tests/fatigue.rs:185:5:
+test result: FAILED. 5 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.62s
+
+restored byte for byte

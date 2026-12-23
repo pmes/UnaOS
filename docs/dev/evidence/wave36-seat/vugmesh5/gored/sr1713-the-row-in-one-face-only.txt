@@ -1,0 +1,9 @@
+go-red sr1713-the-row-in-one-face-only: volmesh_core/src/mirror.rs
+-                 for (fi, p, _) in pair {
++                 for (fi, p, _) in pair.into_iter().take(1) {
+tests: -p volmesh_core --test mirror -- plug half_the_shaft
+rc=101
+error: test failed, to rerun pass `-p volmesh_core --test mirror`
+error: 1 target failed:
+restored byte for byte by sha256: True
+stopped by hand after 33 minutes: the plug's faces, one with the row and one without, ask each other for ever smaller elements

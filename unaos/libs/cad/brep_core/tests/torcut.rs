@@ -237,9 +237,11 @@ fn circles_stay_circles_and_the_rest_is_refused_by_name() {
         assert!(*r == 2.0 && (f.o.dist(g.o) - 8.0).abs() < 1e-14 && f.x.cross(f.y).dist(f.z) < 1e-15);
         assert!((0..16).all(|i| ring.distance(c.point(i as f64)) < 1e-14));
     }
-    // A cross hole through the ring has no such curve.
-    let across = Surface::Cylinder { f: Frame::new(g.o, Vec3::X, Vec3::Y).unwrap(), r: 1.0 };
-    assert_eq!(intersect(&across, &ring, T), Err(Refusal::NotClosedForm { a: SurfaceKind::Cylinder, b: SurfaceKind::Torus }));
+    // A cross hole square to the ring has four curves of its own (SPOKE, SR1755); one that leans has none.
+    let across = |lean: f64| Surface::Cylinder { f: Frame::new(g.o, Vec3::new(lean.cos(), 0.0, lean.sin()), Vec3::Y).unwrap(), r: 1.0 };
+    let four = all(&across(0.0));
+    assert!(four.len() == 4 && four.iter().all(|c| matches!(c, Curve::Spoke(_)) && (0..16).all(|i| [&ring, &across(0.0)].iter().all(|s| s.distance(c.point(i as f64)) < 1e-12))));
+    assert_eq!(intersect(&across(0.1), &ring, T), Err(Refusal::NotClosedForm { a: SurfaceKind::Cylinder, b: SurfaceKind::Torus }));
     // A flat that only touches the ring's outer side.
     for (d, ok) in [(10.0 - 1e-7, false), (10.0 - 1e-5, true)] {
         let got = intersect(&Surface::Plane { f: Frame::new(g.o + Vec3::X * d, Vec3::X, Vec3::Z).unwrap() }, &ring, T);

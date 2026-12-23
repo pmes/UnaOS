@@ -1,0 +1,17 @@
+RED
+unaos/libs/cad/fea_core/src/thermal.rs
+- && self.per_k != other.per_k
++ && self.recalled != other.recalled
+cargo test -p fea_core --test bonded
+
+test one_material_twice_is_one_body ... ok
+test metals_that_differ_in_growth_alone_part_only_when_warmed ... FAILED
+test two_bars_in_series_carry_one_stress_and_move_by_each_modulus ... ok
+test what_a_bonded_study_refuses ... ok
+test a_compound_cylinder_answers_lame ... ok
+test two_bars_side_by_side_share_the_force_by_stiffness_and_a_bond_node_has_two_stresses ... ok
+test the_bimetal_strip_bends_as_timoshenko_says ... ok
+thread 'metals_that_differ_in_growth_alone_part_only_when_warmed' (1280) panicked at unaos/libs/cad/fea_core/tests/bonded.rs:284:5:
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.59s
+
+restored byte for byte

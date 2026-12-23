@@ -116,23 +116,20 @@ pub fn edge_at<X: Face>(view: &View<X>, model: &Model, body: &Body, x: f64, y: f
     Some(Picked { brep: k, edge: ed.id, name: ed.name, pts: edge_points(b, e) })
 }
 
-/// A brep_core refusal as a note: the sentence a document says for one too large (EDGE-TOOL-LETTERS, SR1694), a named contact's or
-/// construction's own words, any other by its name; at the edge, a corner's at its vertex.
+/// A brep_core refusal as a note: the sentence a document says for one too large (EDGE-TOOL-LETTERS, SR1694), any other in brep_core's words; at the edge, a corner's at its vertex.
 fn refusal_note(r: &Refusal, b: &Brep, e: &Picked) -> Note {
     let mid = midpoint(&e.pts);
     match *r {
         Refusal::RadiusTooLarge { max, .. } => Note { text: doc_core::too_large_words(max), at: mid },
-        Refusal::CornerNotBlended { vertex, reason } => {
-            // VUGBREPCORNER (SR512) composed: the corner's reason rides the note.
+        Refusal::CornerNotBlended { vertex, .. } => {
+            // VUGBREPCORNER (SR512) composed: the note stands at the corner.
             let at = match b.find(vertex) {
                 Some(Entity::Vertex(i)) => xyz(b.vertices[i as usize].p),
                 _ => mid,
             };
-            Note { text: format!("CornerNotBlended {reason}"), at }
+            Note { text: r.words(), at }
         }
-        Refusal::Unsupported(what) => Note { text: format!("Unsupported: {what}"), at: mid },
-        Refusal::Contact { what, .. } => Note { text: format!("Contact: {what}"), at: mid },
-        _ => Note { text: refusal_word(&format!("{r:?}")), at: mid },
+        _ => Note { text: r.words(), at: mid },
     }
 }
 
@@ -196,11 +193,13 @@ fn commit<X: Face>(view: &mut View<X>) {
     let Some((d1, d2)) = crate::journal::parse_pair(&tool.buffer) else { return }; // VUGFACETREEEDITR (SR528): THE pair parse
     let vals: Vec<f64> = core::iter::once(d1).chain(d2).collect();
     let mode = tool.mode;
+    let pieces; // RIM-OPENED (SR1752): how many pieces the picked rim is in
     let word: Result<String, String>; // VUGFACECUT (SR1343): minted on the source brep, below
     let outcome: Result<Body, Note> = {
         let Some(body) = view.design.body.as_ref() else { return };
         let Some(src) = body.breps.get(edge.brep as usize) else { return };
         word = source_word(&view.design.journal.doc, src, edge.edge);
+        pieces = brep_core::rim_pieces(src, edge.edge, tol);
         let got = match mode {
             Mode::Fillet => brep_core::fillet(src, &[edge.edge], vals[0], tol),
             Mode::Chamfer => brep_core::chamfer(src, &[edge.edge], vals[0], *vals.get(1).unwrap_or(&vals[0]), tol),
@@ -218,7 +217,7 @@ fn commit<X: Face>(view: &mut View<X>) {
     };
     match outcome {
         Ok(b) => {
-            view.design.body = Some(b); if record(view, mode, &edge, &vals, word) { redraw(view); } // VUGFACETREEFILLET (SR518): the committed edit is a statement; VUGFACECUT (SR1343): its source word, and the body drawn is the document's replay
+            view.design.body = Some(b); if record(view, mode, &edge, &vals, word) { if pieces > 1 { view.design.journal.note = Some(doc_core::rim_words(pieces, mode == Mode::Chamfer)); } redraw(view); } // VUGFACETREEFILLET (SR518): the committed edit is a statement; VUGFACECUT (SR1343): its source word, and the body drawn is the document's replay
             view.picked = None;
             view.fillet = None;
         }
@@ -273,6 +272,10 @@ pub fn overlay<X: Face>(view: &View<X>, fr: &mut Raster) {
 /// entity` when a source names no entity statement of the document).
 pub fn source_word(doc: &doc_core::Doc, b: &Brep, id: Id) -> Result<String, String> {
     let Some(Entity::Edge(e)) = b.find(id) else { return Err(String::from("no edge")) };
+    // RIM-OPENED (SR1752): one arc of a rim something has cut is the rim, and so is its word.
+    if let Some(w) = b.rim_ref(e, geom_core::Tol::DEFAULT).and_then(|r| doc_core::edge_word(doc, &r)) {
+        return Ok(w);
+    }
     let r = b.edge_ref(e).map_err(|n| {
         let t = format!("{n:?}");
         String::from(t.split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or_default())

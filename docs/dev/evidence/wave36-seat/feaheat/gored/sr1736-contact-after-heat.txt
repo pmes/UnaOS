@@ -1,0 +1,15 @@
+RED
+unaos/libs/cad/doc_core/src/lex_words.rs
+-     if st.heated.contains(&study) {
++     if false {
+cargo test -p doc_core --test study_heat
+
+test heat_reads_writes_and_replays ... ok
+test what_heat_does_not_go_with_is_said ... FAILED
+test a_refusal_names_the_heat ... ok
+test heat_alone_answers_temperatures ... ok
+test heat_with_supports_is_a_load ... ok
+thread 'what_heat_does_not_go_with_is_said' (26653) panicked at unaos/libs/cad/doc_core/tests/study_heat.rs:61:41:
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.12s
+
+restored byte for byte

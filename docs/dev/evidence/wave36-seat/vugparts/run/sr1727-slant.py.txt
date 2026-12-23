@@ -1,0 +1,37 @@
+import math,random
+random.seed(1)
+def solve(o,x,y,R):
+    at=lambda t:(o[0]+x[0]*math.cos(t)+y[0]*math.sin(t),o[1]+x[1]*math.cos(t)+y[1]*math.sin(t))
+    def gap(t): p=at(t); m=math.hypot(*p); return (m-R)*(m+R)
+    def slope(t):
+        p=at(t); d=(y[0]*math.cos(t)-x[0]*math.sin(t),y[1]*math.cos(t)-x[1]*math.sin(t)); return 2*(p[0]*d[0]+p[1]*d[1])
+    r=max(math.hypot(*x),math.hypot(*y)); far=math.hypot(*o)+r; l1=2*far*r; l2=2*r*(r+far); r=max(r,1e-9)
+    todo=[(math.tau*i/8,math.tau*(i+1)/8) for i in range(8)]; out=[]; n=0
+    while todo:
+        lo,hi=todo.pop(); n+=1; m=(lo+hi)/2; h=(hi-lo)/2
+        if abs(gap(m))>l1*h: continue
+        if abs(slope(m))>l2*h:
+            up=gap(lo)>0
+            if up!=(gap(hi)>0):
+                a,b=lo,hi
+                for _ in range(60):
+                    k=(a+b)/2
+                    if (gap(k)>0)==up:a=k
+                    else:b=k
+                out.append(((a+b)/2,False))
+        elif h*r<=1e-6:
+            if not any(q[1] and abs(q[0]-m)<=8*h for q in out): out.append((m,True))
+        else: todo+= [(lo,m),(m,hi)]
+    return out,n,at
+from collections import Counter
+C=Counter(); worst=0; most=0; touches=0
+for _ in range(20000):
+    big=random.uniform(5,40); r=big*random.uniform(.05,.9); tilt=random.uniform(math.radians(20),math.radians(89)); off=random.uniform(-1,1)*(big-r)*.99
+    # hole axis d=(sin tilt,0,cos tilt); point (0,off,h); ring at z=0 radius big. frame f.x=(cos,0,-sin), f.y=(0,1,0)
+    h=random.uniform(-1,1)*(big+r)/math.sin(tilt)
+    d=(math.sin(tilt),0,math.cos(tilt)); fx=(math.cos(tilt),0,-math.sin(tilt))
+    o=(-(h*fx[2]),-off); x=(big*fx[0],0.0); y=(0.0,big)
+    s,n,at=solve(o,x,y,r); most=max(most,n); touches+=any(q[1] for q in s); C[len(s)]+=1
+    for t,k in s:
+        if not k: worst=max(worst,abs(math.hypot(*at(t))-r))
+print(C,'worst',worst,'most stretches',most,'touches',touches)

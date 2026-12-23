@@ -144,30 +144,15 @@ impl Journal {
                 doc_core::Fault::Hole(w) => w.to_string(),
                 doc_core::Fault::Thread(w) => w.clone(), // THREAD-CALLOUT (SR1671)
                 doc_core::Fault::NoEffect(w) => w.to_string(), // EDIT-SIDE-BRANCH (SR1654)
-                doc_core::Fault::Brep(r) if r.sentence().is_some() => r.sentence().unwrap_or_default(), // MODEL-KEYS (SR1649)
-                doc_core::Fault::Brep(brep_core::Refusal::Unsupported(w)) => w.to_string(),
-                doc_core::Fault::Instance { k, fault } => instance_words(*k, fault),
+                doc_core::Fault::Brep(brep_core::Refusal::RadiusTooLarge { max, .. }) => doc_core::too_large_words(*max),
+                doc_core::Fault::Brep(r) => r.words(), // MODEL-KEYS (SR1649)
+                doc_core::Fault::Instance { k, fault } => doc_core::instance_words(*k, fault),
                 _ => f.to_string(),
             });
         }
         let r = self.adopt(cand)?;
         self.cursor = at;
         Ok(r)
-    }
-}
-
-/// MODEL-KEYS (SR1649): why instance `k` (1000 row + place, brep_core's numbering) of a pattern was not made, as a sentence.
-fn instance_words(k: u32, fault: &doc_core::Fault) -> String {
-    let (row, place) = (k / 1000 + 1, k % 1000 + 1);
-    let which = if row > 1 { format!("number {place} in row {row}") } else { format!("number {place}") };
-    match fault {
-        doc_core::Fault::Missed => format!("{which} misses the body; have fewer of them, or bring them closer"),
-        doc_core::Fault::MultipleSolids { solids } => format!("{which} leaves the body in {solids} pieces, and a body is one piece"),
-        doc_core::Fault::EmptyBody => format!("{which} takes away the whole body"),
-        doc_core::Fault::Brep(brep_core::Refusal::Contact { .. }) => format!("{which} only just touches another or an edge of the body; change the spacing a little"),
-        doc_core::Fault::Brep(brep_core::Refusal::Unsupported(w)) => format!("{which}: {w}"),
-        doc_core::Fault::Brep(r) if r.sentence().is_some() => format!("{which}: {}", r.sentence().unwrap_or_default()),
-        f => format!("{which} could not be made ({f:?})"),
     }
 }
 

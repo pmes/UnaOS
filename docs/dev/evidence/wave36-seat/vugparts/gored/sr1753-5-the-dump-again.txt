@@ -1,0 +1,10 @@
+unaos/libs/cad/doc_core/src/replay.rs
+- write!(f, "Brep: {}", e.words())
++ write!(f, "Brep({:?})", e)
+
+red: a_contact_is_said_in_words, a_flange_over_a_bend_says_what_to_do
+panicked at unaos/libs/cad/doc_core/tests/ten_more.rs:67:5:
+assertion `left == right` failed
+  left: "line 15, boss: Brep(Contact { what: \"tangent edges\", a: Id(9), b: Id(3) })"
+ right: "line 15, boss: Brep: an edge only touches a round edge there and runs on past it; move one of them a little, or make one narrower (tangent edges)"
+reverted, the file the same to the byte

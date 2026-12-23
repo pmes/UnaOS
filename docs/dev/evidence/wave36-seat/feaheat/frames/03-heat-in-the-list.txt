@@ -1,0 +1,83 @@
+03-heat-in-the-list: 1280x800
+keys: Enter on + load: heat is at the end of the list
+
+VON MISES STRESS
+(MPA)
+203.8 MPA
+163.6 MPA
+123.4 MPA
+83.25 MPA
+43.08 MPA
+2.902 MPA
+CIVIDIS: DARK BLUE
+LOW, YELLOW HIGH
+SHAPE: AS DESIGNED
+(V: DEFORMED)
+PEAK 203.8 MPA
+THE RECOVERED AND REPORTED PEAKS AGREE WITHIN 1.78 % ON THE ELEMENTS AROUND THE PEAK
+THE PEAK CHANGED BY 4.01 % FROM A COARSER MESH WHOSE ELEMENTS ARE ON AVERAGE 1.72 TIMES AS LARGE
+THE PEAK IS ESTIMATED TO BE WITHIN 2.05 % OF THE CONVERGED VALUE
+FACTOR OF SAFETY 1.153 AGAINST YIELD 235 MPA (STEEL-S235, RECALLED): ABOVE 1 BY MORE THAN THE ESTIMATE
+2.05 %: THE PART DOES NOT YIELD
+HOTTEST 80.00 K AT (27.727, 17.929, 0.000) MM, COLDEST 0 K AT (40.000, 16.000, 0.000) MM, EACH COUNTED
+FROM THE TEMPERATURE THE PART WAS MADE AT
+HEAT STEAM PUTS 540.1 W INTO THE PART; HEAT SIDE1 TAKES 135.0 W OUT OF IT; HEAT SIDE2 TAKES 135.0 W
+OUT OF IT; HEAT SIDE3 TAKES 135.0 W OUT OF IT; HEAT SIDE4 TAKES 135.0 W OUT OF IT; WHAT GOES IN IS
+WHAT COMES OUT, TO 7E-11 W
+STEEL-S235 CONDUCTS 53.3 W/(M K) (RECALLED, EN 1993-1-2 (CARBON STEEL: 54 - 0.0333 T, AT 20 C)): TAKEN
+THE SAME HOWEVER HOT IT IS
+THIS IS WHERE THE HEAT SETTLES, NOT HOW LONG THAT TAKES; WHAT A HOT FACE LOSES BY GLOWING IS NOT IN IT
+THE STRESS IS OF THE TEMPERATURE AT EACH ELEMENT'S CORNERS AND STRAIGHT BETWEEN THEM, AN
+APPROXIMATION: INSIDE AN ELEMENT THAT IS UP TO 0.8586 K OFF (UP TO 2.654 K ON THE COARSER MESH: WHAT
+THAT DOES TO THE PEAK IS IN THE DIFFERENCE SAID ABOVE), AND LESS ON A FINER MESH
+ON THE COARSER MESH THE HOTTEST PLACE IS 80.00 K, THE COLDEST 0 K AND 540.2 W GO THROUGH: APART FROM
+THIS BY 0 K, 0 K AND 0.058 W (0.02 %)
+EACH FACTOR OF SAFETY COMPARES WITH THE STRENGTH AT ROOM TEMPERATURE; A LOWER STRENGTH WHEN HOT IS NOT
+MODELLED
+32802 DEGREES OF FREEDOM, SOLVED IN 2.566 S
+[panel] STUDY T1 OF BLOCK: ELEMENT SIZE H 4 MM, 6 SEGMENTS
+[panel] PER QUARTER TURN OF A CURVE
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA, POISSON 0.3,
+[panel] YIELD 235 MPA, ULTIMATE 360 MPA, RECALLED)
+[panel] SUPPORT FOOT: ROLLER ON [EXTRUDE CAP_START 0 0]
+[panel] (PLANE, 1400 MM²)
+[panel] SUPPORT C1: POINT AT [0 0 0] MM HOLDING X Y
+[panel] SUPPORT C2: POINT AT [40 0 0] MM HOLDING Y
+[panel] HEAT STEAM: KEPT AT 80 K ON [SWEPT EXTRUDE BORE]
+[panel] (CYLINDER, 1004 MM²)
+[panel] HEAT SIDE1: KEPT AT 0 K ON [SWEPT EXTRUDE L0]
+[panel] (PLANE, 800.0 MM²)
+[panel] HEAT SIDE2: KEPT AT 0 K ON [SWEPT EXTRUDE L1]
+[panel] (PLANE, 800.0 MM²)
+[panel] HEAT SIDE3: KEPT AT 0 K ON [SWEPT EXTRUDE L2]
+[panel] (PLANE, 800.0 MM²)
+[panel] HEAT SIDE4: KEPT AT 0 K ON [SWEPT EXTRUDE L3]
+[panel] (PLANE, 800.0 MM²)
+[panel] + SUPPORT
+[panel] + LOAD
+[panel] CHOOSE THE LOAD'S KIND (UP / DOWN, ENTER; ESC
+[panel] CANCELS):
+[panel] > FORCE
+[panel] PRESSURE
+[panel] BEARING
+[panel] REMOTE
+[panel] MOMENT
+[panel] GRAVITY
+[panel] TEMPERATURE
+[panel] HEAT: A FACE KEPT AT A TEMPERATURE
+[panel] HEAT: WATTS PUT INTO A FACE
+[panel] HEAT: A FACE THAT LOSES HEAT TO AIR
+
+every line of the result:
+the recovered and reported peaks agree within 1.78 % on the elements around the peak
+the peak changed by 4.01 % from a coarser mesh whose elements are on average 1.72 times as large
+the peak is estimated to be within 2.05 % of the converged value
+factor of safety 1.153 against yield 235 MPa (steel-s235, recalled): above 1 by more than the estimate 2.05 %: the part does not yield
+hottest 80.00 K at (27.727, 17.929, 0.000) mm, coldest 0 K at (40.000, 16.000, 0.000) mm, each counted from the temperature the part was made at
+heat steam puts 540.1 W into the part; heat side1 takes 135.0 W out of it; heat side2 takes 135.0 W out of it; heat side3 takes 135.0 W out of it; heat side4 takes 135.0 W out of it; what goes in is what comes out, to 7e-11 W
+steel-s235 conducts 53.3 W/(m K) (recalled, EN 1993-1-2 (carbon steel: 54 - 0.0333 T, at 20 C)): taken the same however hot it is
+this is where the heat settles, not how long that takes; what a hot face loses by glowing is not in it
+the stress is of the temperature at each element's corners and straight between them, an approximation: inside an element that is up to 0.8586 K off (up to 2.654 K on the coarser mesh: what that does to the peak is in the difference said above), and less on a finer mesh
+on the coarser mesh the hottest place is 80.00 K, the coldest 0 K and 540.2 W go through: apart from this by 0 K, 0 K and 0.058 W (0.02 %)
+each factor of safety compares with the strength at room temperature; a lower strength when hot is not modelled
+32802 degrees of freedom, solved in 2.566 s

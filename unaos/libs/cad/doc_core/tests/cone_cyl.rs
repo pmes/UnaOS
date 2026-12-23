@@ -71,19 +71,18 @@ fn a_row_of_countersinks_into_each_other() {
     assert!((four - (4.0 * one - 3.0 * (2.0 * one - two))).abs() <= 1e-9, "{four}");
 }
 
-/// What such a part cannot do yet: a strength study, said in words (owed with CONIC-MESH, SR1653).
+/// ELLIPSE-MESH (LEDGER SR1712), old -> new: "a round hole meets a cone there ... not yet studied" -> the mesher takes the edge
+/// (volmesh_core tests/mitre.rs, tests/conic.rs here), and this part is refused for what it has besides: the sink meets the hole beside it at 45 degrees, half its own angle.
 #[test]
-fn a_study_of_it_says_it_cannot_be_studied_yet() {
+fn a_countersink_into_a_hole_leaves_a_sharp_edge() {
     let t = format!("{PLATE}hole k on=p face=[extrude cap_end 0 0] at=[23 15] d=6 depth=thru\nhole h on=p face=[extrude cap_end 0 0] at=[30 15] d=6 depth=thru csink=[10 90]\n\
-                     material m of=p lib=steel-s235\nstudy st of=p h=6\nsupport f study=st kind=fixed face=[swept extrude l4]\nload w study=st face=[swept extrude l2] force=[0 0 -10]\n");
+                     material m of=p lib=steel-s235\nstudy st of=p h=6 quarter=2\nsupport f study=st kind=fixed face=[swept extrude l4]\nload w study=st face=[swept extrude l2] force=[0 0 -10]\n");
     let (d, r) = run(&t);
     assert!(r.failures.is_empty(), "{:?}", r.failures);
     let said = match doc_core::solve_study(&r.studies[0], doc_core::Limits::new(100_000, 1 << 30), d.tol) {
         Err(e) => e.to_string(),
         Ok(_) => panic!("solved"),
     };
-    // The mesher's words, then the modeller's (the join of the two lines).
-    let words = "where a round hole and a cone cross; the mesher takes lines, circles and the edge a cut leaves on a cylinder or a cone; a round hole meets a cone there \
-                 (a countersink into another hole, a hole across a taper): this part can be modelled and exported but not yet studied";
-    assert!(said.contains("UnsupportedCurve: ") && said.ends_with(words), "{said}");
+    println!("{said}");
+    assert!(said.contains("SharpEdge") && said.contains("meet at 45.00 degrees") && said.contains("a cut runs out of a cone there and leaves a knife edge"), "{said}");
 }

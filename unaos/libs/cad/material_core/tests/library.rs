@@ -26,6 +26,7 @@ fn expected() -> Vec<(&'static str, Vec<(Field, f64, Unit, Basis)>)> {
                 (Field::Ultimate, 360.0, Unit::MPa, Min),
                 (Field::Expansion, 12.0, Unit::MicroPerK, Typ),
                 (Field::Endurance, 180.0, Unit::MPa, Typ),
+                (Field::Conductivity, 53.3, Unit::WPerMK, Typ),
             ],
         ),
         (
@@ -50,6 +51,7 @@ fn expected() -> Vec<(&'static str, Vec<(Field, f64, Unit, Basis)>)> {
                 (Field::Ultimate, 310.0, Unit::MPa, Typ),
                 (Field::Expansion, 23.6, Unit::MicroPerK, Typ),
                 (Field::Endurance, 96.5, Unit::MPa, Typ),
+                (Field::Conductivity, 167.0, Unit::WPerMK, Typ),
             ],
         ),
         (
@@ -60,9 +62,10 @@ fn expected() -> Vec<(&'static str, Vec<(Field, f64, Unit, Basis)>)> {
                 (Field::Poisson, 0.29, Unit::One, Typ),
                 (Field::Yield, 205.0, Unit::MPa, Min),
                 (Field::Ultimate, 515.0, Unit::MPa, Min),
+                (Field::Conductivity, 16.2, Unit::WPerMK, Typ),
             ],
         ),
-        ("brass-c360", vec![(Field::Density, 0.307, Unit::LbPerIn3, Typ), (Field::Young, 14000.0, Unit::Ksi, Typ), (Field::Poisson, 0.32, Unit::One, Typ)]),
+        ("brass-c360", vec![(Field::Density, 0.307, Unit::LbPerIn3, Typ), (Field::Young, 14000.0, Unit::Ksi, Typ), (Field::Poisson, 0.32, Unit::One, Typ), (Field::Conductivity, 115.0, Unit::WPerMK, Typ)]),
         ("pla", vec![(Field::Density, 1.24, Unit::GPerCm3, Typ)]),
         ("petg", vec![(Field::Density, 1.27, Unit::GPerCm3, Typ)]),
         ("abs", vec![(Field::Density, 1.04, Unit::GPerCm3, Typ)]),
@@ -126,7 +129,7 @@ fn no_builtin_figure_claims_checked() {
             }
         }
     }
-    assert_eq!(n, 33);
+    assert_eq!(n, 37);
     let s235 = Library::builtin().get("steel-s235").unwrap().clone();
     assert!(s235.stiffness().unwrap().recalled);
     assert!(s235.density().unwrap().recalled);

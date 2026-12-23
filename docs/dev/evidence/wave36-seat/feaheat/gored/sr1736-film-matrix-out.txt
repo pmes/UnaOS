@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/heat.rs
+-                         t.extend((i..a.face_nodes)
++                         if false { t.push((0, 0, 0.0)) } else { continue } t.extend((i..a.face_nodes)
+cargo test -p fea_core --test heat slab
+
+test a_slab_is_straight_and_a_film_is_a_resistance_in_series ... FAILED
+thread 'a_slab_is_straight_and_a_film_is_a_resistance_in_series' (17436) panicked at unaos/libs/cad/fea_core/tests/heat.rs:57:71:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.10s
+
+restored byte for byte

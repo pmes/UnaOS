@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/fillet/opened.rs
+- if !matches!(**of, Source::Swept { entity: EntityId(BLEND), .. }) {
++ if false && !matches!(**of, Source::Swept { entity: EntityId(BLEND), .. }) {
+
+red: what_stands_in_the_way_is_named
+panicked at unaos/libs/cad/brep_core/tests/rim_opened.rs:183:18:
+a fin: Ok(Ok(16258.027632470312))
+reverted, the file the same to the byte

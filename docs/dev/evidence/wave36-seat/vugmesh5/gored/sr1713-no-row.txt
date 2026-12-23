@@ -1,0 +1,20 @@
+go-red sr1713-no-row: volmesh_core/src/mirror.rs
+-     if !asked.contains(&true) {
++     if true || !asked.contains(&true) {
+tests: -p volmesh_core --test mirror -- plug
+rc=101
+test a_tapered_plug_settles_at_every_size ... FAILED
+thread 'a_tapered_plug_settles_at_every_size' (29730) panicked at unaos/libs/cad/volmesh_core/tests/mirror.rs:35:123:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 2.32s
+error: test failed, to rerun pass `-p volmesh_core --test mirror`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/mirror.rs:35:123:
+plug 60.6, h 4, 2 a quarter, grade 1.6: NotConforming: the mesh did not conform to the body within 32 rounds; it never settled near (-6.808, -6.626, 0.669), where the protection vertex check failed in 22 of them
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_tapered_plug_settles_at_every_size
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 
+restored byte for byte by sha256: True

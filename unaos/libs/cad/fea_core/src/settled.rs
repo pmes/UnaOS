@@ -318,10 +318,18 @@ pub(crate) fn settle_in(s: &Study, r: &StudyResult, bonds: &Bonds, hard: &dyn Fn
     let recovered_worst = result::worst_of(&a, &est.recovered, &est.recovered_von_mises, &suspect, Some(&skip));
     let recovered_safety = safe(&est.recovered, &est.recovered_von_mises, &recovered_worst);
     // The volume and the strain energy left out: each element's ½ σ : (ε - ε_th) over its own Gauss points.
-    let (th, _) = crate::thermal::strain(s)?;
+    let warm = crate::thermal::Warm::of(s)?;
     let mut dense: Vec<(f64, f64)> = vec![(0.0, 0.0); a.elements()];
+    // The Gauss list is element by element, each in its rule's order: (the element, its rule, the next point).
+    let mut at = (usize::MAX, &crate::quad::TET1, 0usize);
     for (e, g) in &r.gauss {
-        let d = &mut dense[*e as usize];
+        let e = *e as usize;
+        if at.0 != e {
+            at = (e, crate::element::stiffness_rule(a.order, &a.coords(e), s.tol), 0);
+        }
+        let th = warm.strain(e, crate::element::xi_of(&at.1.points[at.2].0));
+        at.2 += 1;
+        let d = &mut dense[e];
         d.0 += 0.5 * (0..6).map(|k| g.stress[k] * (g.strain[k] - th[k])).sum::<f64>();
         d.1 += 1.0;
     }

@@ -35,7 +35,7 @@
 //!    itself on a long face: cdt.rs refines in queue order from scratch each time, one new chain node renumbers what
 //!    follows, and the face asks a new split further along (a 320 mm wall's floor: its splits walk the edge).
 
-use crate::cdt;
+use crate::{cdt, mirror};
 use crate::profile::{Curve as C2, Loops, Piece, Pieces, Seg, Warp};
 use crate::size;
 use crate::{Entity, MAX_ARC_STEP, MAX_PATCH_RHO_RATIO, MIN_EDGE_DIHEDRAL_DEG, MIN_GENERAL_CORNER_DEG, Refusal, SizeField, Tri2};
@@ -155,13 +155,15 @@ pub(crate) fn section_at(c: &Section, t: f64) -> (Vec3, Vec3, Vec3) {
     match c {
         Section::Cross(c) => c.eval(t),
         Section::Cone(c) => c.eval(t),
-        // CUT-TORUS (SR1721): refused at the body read too (owed RING-EDGE-MESH, SR1725); its second derivative by differences.
+        // CUT-TORUS (SR1721), SPOKE (SR1755): their edges are refused at the body read (`check_body`; owed RING-EDGE-MESH, SR1725). The first's
+        // second derivative by differences.
         Section::Ring(c) => {
             const E: f64 = 1e-4;
             let (p, d) = c.eval(t);
             (p, d, (c.eval(t + E).1 - c.eval(t - E).1) / (2.0 * E))
         }
-        Section::Taper(c) => c.eval(t), // CONE-CYL (SR1665): its edge is refused at the body read (`check_body`)
+        Section::Spoke(c) => c.eval(t),
+        Section::Taper(c) => c.eval(t),
         Section::Flat(o) => {
             let (x, y) = (o.f.x * o.a, o.f.y * o.b);
             let (cos, sin) = (libm::cos(t), libm::sin(t));
@@ -297,6 +299,10 @@ impl CoMap {
             Some((start, s)) => start + (te - self.ta) * s,
         }
     }
+    /// Whether the face runs the edge from its start to its end.
+    pub fn forward(&self) -> bool {
+        self.ta < self.tb
+    }
     fn te(&self, t2: f64) -> f64 {
         match self.arc {
             None => self.ta + t2 * (self.tb - self.ta),
@@ -314,6 +320,12 @@ pub(crate) struct FaceDom {
 /// DRILL-POINT (SR1675): the size asked at a cone's tip over its rim's. CHOSEN from four tried (evidence sr1675.md): with none two of the
 /// five cones at 2 a quarter turn needed nodes moved off their rim, at 0.35 one kept a folded element, at 0.25 one did not settle.
 const TIP_SHARE: f64 = 0.5;
+
+/// CROSS-SHARP (LEDGER SR1713): where on a pointed cone whose rim is mirrored (mirror.rs) the curvature rule is asked once more, on the circle
+/// this part of the way from the tip. The restarts such a rim used to take left points there; without them one element spanned 90 degrees of
+/// the cone half way up. CHOSEN from 0.4, 0.5 and 0.6 on a cone r 5, 9 high, 2 a quarter turn, under its own weight: 1.9, 2.3 and 2.1 % off the
+/// finest mesh's energy; 4.6 without, 2.0 before the mirrored row.
+const RING_AT: f64 = 0.4;
 
 /// CONIC-MESH (SR1673): the pieces an ellipse's or a conic's turn is read in (`resolve`).
 const CONIC_PARTS: usize = 8;
@@ -415,15 +427,16 @@ impl Field3 {
         self.src.push((Src::Face { surface, lo, hi }, h));
         self.min = self.min.min(h);
     }
-    /// A restart source: the size `h` at `p`, dropped when the field already asks h or less there.
-    pub fn add_point(&mut self, p: Vec3, h: f64) {
+    /// A restart source: the size `h` at `p`, dropped (false) when the field already asks h or less there.
+    pub fn add_point(&mut self, p: Vec3, h: f64) -> bool {
         if self.at(p) <= h {
-            return;
+            return false;
         }
         let k = self.key(p);
         self.pts.entry(k).or_default().push((p, h));
         self.pts_min = self.pts_min.min(h);
         self.min = self.min.min(h);
+        true
     }
 }
 
@@ -457,6 +470,11 @@ fn edge_box(c: &Curve, t0: f64, t1: f64) -> (Vec3, Vec3) {
             a.max(*b) * dt * dt / 8.0
         }
         Curve::Conic(c) => {
+            let dt = (t1 - t0) / n as f64;
+            c.bend(t0, t1) * dt * dt / 8.0
+        }
+        // CONE-CYL (SR1665; SR1712): the same bound.
+        Curve::ConeCyl(c) => {
             let dt = (t1 - t0) / n as f64;
             c.bend(t0, t1) * dt * dt / 8.0
         }
@@ -506,7 +524,7 @@ pub(crate) fn solid_hi(b: &Brep, tol: Tol) -> Vec3 {
                 take(f.o + Vec3::new(w(f.z.x), w(f.z.y), w(f.z.z)));
             }
             // CROSS-MESH (SR1604): its sampled box, padded past every chord's sagitta.
-            Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) => take(edge_box(&e.curve, e.t0, e.t1).1),
+            Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) => take(edge_box(&e.curve, e.t0, e.t1).1),
             _ => {}
         }
     }
@@ -546,14 +564,8 @@ pub(crate) fn check_body(b: &Brep, tol: Tol) -> Result<(), Refusal> {
             (s, _) => return Err(Refusal::UnsupportedSurface { face: f.id, kind: s.kind() }),
         }
     }
-    // CHAIN-MITRE (SR1690): the ellipse where two rounds meet is refused until such a corner is known to mesh (owed SR1693).
-    for (e, u) in b.edges.iter().zip(&edge_uses(b)) {
-        if matches!(e.curve, Curve::Ellipse { .. }) && u.len() == 2 && u.iter().all(|&(f, _)| b.faces[f as usize].name.op == brep_core::OpKind::Fillet) {
-            return Err(Refusal::UnsupportedCurve { edge: e.id });
-        }
-    }
     for e in &b.edges {
-        if !matches!(e.curve, Curve::Line { .. } | Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_)) {
+        if !matches!(e.curve, Curve::Line { .. } | Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_)) {
             return Err(Refusal::UnsupportedCurve { edge: e.id });
         }
     }
@@ -610,6 +622,11 @@ fn edge_degrees(b: &Brep, e: &brep_core::Edge, u: &[(u32, bool)]) -> Result<f64,
     Ok(degrees)
 }
 
+/// CROSS-SHARP (SR1713): the angle of each edge ([`edge_degrees`]), `None` where it has not two different faces.
+fn edge_angles(b: &Brep) -> Vec<Option<f64>> {
+    b.edges.iter().zip(&edge_uses(b)).map(|(e, u)| if u.len() == 2 && u[0].0 != u[1].0 { edge_degrees(b, e, u).ok() } else { None }).collect()
+}
+
 /// The angle between each edge's two face half-planes (after the face corners: each refusal reachable on its own).
 pub(crate) fn check_edges(b: &Brep, tol: Tol) -> Result<(), Refusal> {
     for (e, u) in b.edges.iter().zip(&edge_uses(b)) {
@@ -622,22 +639,6 @@ pub(crate) fn check_edges(b: &Brep, tol: Tol) -> Result<(), Refusal> {
         }
     }
     Ok(())
-}
-
-/// CROSS-MESH (LEDGER SR1604): the sharpest edge where two round faces cross, and its least angle (degrees).
-pub(crate) fn sharpest_cross(b: &Brep) -> Option<(brep_core::Id, f64)> {
-    let uses = edge_uses(b);
-    let mut out: Option<(brep_core::Id, f64)> = None;
-    for (e, u) in b.edges.iter().zip(&uses) {
-        if let (Curve::CylCyl(_), 2) = (&e.curve, u.len()) {
-            if let Ok(d) = edge_degrees(b, e, u) {
-                if out.is_none_or(|x| d < x.1) {
-                    out = Some((e.id, d));
-                }
-            }
-        }
-    }
-    out
 }
 
 /// The 3D field (module doc step 2). With no curvature rule, a circle edge whose field size is past r x 45 degrees
@@ -702,9 +703,20 @@ pub(crate) fn resolve(b: &Brep, h: f64, field: &SizeField, tol: Tol) -> Result<F
     }
     // DRILL-POINT (SR1675): a cone turns ever tighter toward its tip and no circle there says so: a point source on the tip.
     let mut tips: Vec<(Vec3, f64)> = Vec::new();
-    for (f, uv) in b.faces.iter().filter_map(|f| f.uv.map(|uv| (f, uv))) {
+    let mirrored = mirror::asked(&edge_angles(b));
+    for (fi, f, uv) in b.faces.iter().enumerate().filter_map(|(i, f)| f.uv.map(|uv| (i, f, uv))) {
         if let (Some(n), Some((tip, _, _))) = (field.per_quarter_turn, tip_of(&f.surface, &uv, tol)) {
             tips.push((f.surface.point(0.0, tip), TIP_SHARE * rho_range(&f.surface, &uv).1 * FRAC_PI_2 / n as f64));
+            let rim = b.face_loops(fi as u32).any(|lp| b.loops[lp as usize].coedges.iter().any(|&ce| mirrored[b.coedges[ce as usize].edge as usize]));
+            if rim {
+                let far = if libm::fabs(uv.v0 - tip) > libm::fabs(uv.v1 - tip) { uv.v0 } else { uv.v1 };
+                let v = tip + (far - tip) * RING_AT;
+                let c = Curve::Circle { f: Frame { o: f.surface.frame().o + f.surface.frame().z * v, ..*f.surface.frame() }, r: rho_at(&f.surface, v) };
+                if let Curve::Circle { f, r } = c {
+                    let (lo, hi) = edge_box(&c, 0.0, TAU);
+                    src.push((Src::Circle { f, r, lo, hi }, r * FRAC_PI_2 / n as f64));
+                }
+            }
         }
     }
     let min = src.iter().map(|s| s.1).fold(h, f64::min);
@@ -741,6 +753,7 @@ pub(crate) fn chain(c: &Curve, t0: f64, t1: f64, f: &Field3, tol: Tol) -> Vec<f6
             Section::Cone(x) => x.speed(t0, t1),
             Section::Taper(x) => x.speed(),
             Section::Ring(x) => x.speed(t0, t1),
+            Section::Spoke(x) => x.speed(),
         };
         let cum = size::cumulative(speed * (t1 - t0), 1.0, f.min, t0, t1, &|t| {
             let (p, d, _) = section_at(&x, t);
@@ -1023,6 +1036,12 @@ pub(crate) fn check_corners(b: &Brep, doms: &[FaceDom]) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// ELLIPSE-MESH (LEDGER SR1712): whether two cylinders of `b` meet on an ellipse: two rounds at a corner (CHAIN-MITRE, SR1690), a mitred bend.
+fn mitred(b: &Brep) -> bool {
+    let round = |&(f, _): &(u32, bool)| matches!(b.faces[f as usize].surface, Surface::Cylinder { .. });
+    b.edges.iter().zip(&edge_uses(b)).any(|(e, u)| matches!(e.curve, Curve::Ellipse { .. }) && u.len() == 2 && u.iter().all(round))
+}
+
 /// The surface mesh: every node (brep vertices first, then chain nodes, then face-interior nodes), every face triangle,
 /// the chain segments with their curve parameters.
 pub(crate) struct SurfMesh {
@@ -1035,6 +1054,8 @@ pub(crate) struct SurfMesh {
     pub reconcile: u32,
     /// VOLMESH-LIP (SR1565): the boundary pieces a split was withheld from in the frozen pass (0: it settled).
     pub withheld: u32,
+    /// ELLIPSE-MESH (SR1712): a body whose near ties general.rs takes though it has no cone, sphere or torus.
+    pub ties: bool,
 }
 
 /// The dyadic snap of a 2D parameter cdt.rs produced by halving: its edge parameter (module doc step 4).
@@ -1074,6 +1095,8 @@ fn snap(m: &CoMap, ts: &[f64], t2: f64) -> f64 {
 pub(crate) fn mesh_surface(b: &Brep, doms: &[FaceDom], f: &Field3, budget: u64, max_reconcile: u32, round: u32, tol: Tol) -> Result<SurfMesh, Refusal> {
     let mut chains: Vec<Vec<f64>> = b.edges.iter().map(|e| chain(&e.curve, e.t0, e.t1, f, tol)).collect();
     let mut out: Vec<Tri2> = Vec::new();
+    // CROSS-SHARP (SR1713): the edges whose two faces start from one mirrored row of points.
+    let mirrored = mirror::asked(&edge_angles(b));
     let mut reconcile = 0;
     let mut frozen = false;
     let mut withheld: u32;
@@ -1081,11 +1104,12 @@ pub(crate) fn mesh_surface(b: &Brep, doms: &[FaceDom], f: &Field3, budget: u64, 
         out.clear();
         withheld = 0;
         let mut added: Vec<(u32, f64)> = Vec::new();
+        let rows = mirror::rows(doms, &chains, &mirrored);
         for (fi, fd) in doms.iter().enumerate() {
             let pieces = pieces(fd, &chains);
             let dom = fd.dom;
             let size = |q: Vec2| f.at(dom.lift(q)) * dom.scale(q);
-            let (tri, held) = cdt::refine_held(&fd.loops, &pieces, cdt::Size::Point(&size), budget, 1, frozen, tol)?;
+            let (tri, held) = cdt::refine_held(&fd.loops, &pieces, &rows[fi], cdt::Size::Point(&size), budget, 1, frozen, tol)?;
             withheld += held;
             for be in &tri.boundary {
                 let m = &fd.maps[be.loop_ as usize][be.segment as usize];
@@ -1096,7 +1120,6 @@ pub(crate) fn mesh_surface(b: &Brep, doms: &[FaceDom], f: &Field3, budget: u64, 
                     }
                 }
             }
-            let _ = fi;
             out.push(tri);
         }
         if added.is_empty() {
@@ -1177,7 +1200,7 @@ pub(crate) fn mesh_surface(b: &Brep, doms: &[FaceDom], f: &Field3, budget: u64, 
         }
         min_angle = min_angle.min(tri.min_angle_deg);
     }
-    Ok(SurfMesh { pos, tris, segs, min_angle, reconcile, withheld })
+    Ok(SurfMesh { pos, tris, segs, min_angle, reconcile, withheld, ties: mirrored.contains(&true) || mitred(b) })
 }
 
 /// MESH-QUADRIC (LEDGER SR1522): a face mesh's interior edges flipped until each triangle's equatorial ball (general.rs
@@ -1228,7 +1251,7 @@ fn gabriel(tris: &[[u32; 3]], q: &[Vec2], p: &[Vec3], held: &BTreeSet<(u32, u32)
 }
 
 /// The initial boundary pieces of a face from the chains: every chain node of every co-edge in traversal order.
-fn pieces(fd: &FaceDom, chains: &[Vec<f64>]) -> Pieces {
+pub(crate) fn pieces(fd: &FaceDom, chains: &[Vec<f64>]) -> Pieces {
     if matches!(fd.dom, Dom::Stereo { .. } | Dom::Tip { .. }) {
         return cap_pieces(fd, chains);
     }

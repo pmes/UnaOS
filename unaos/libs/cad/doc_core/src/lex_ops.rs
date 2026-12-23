@@ -199,7 +199,15 @@ pub(super) fn hole_fields(f: &mut Fields) -> Result<crate::hole::Hole, Refusal> 
         Some(_) if depth.is_none() => return Err(keys("a drill's point is the end of a blind hole: give depth=<mm>, or leave tip= out")),
         Some(v) => Some(num(&v, "tip", line)?),
     };
-    Ok(Hole { at, size, depth, tip, head })
+    // SLOT (SR1754).
+    let slot = f.opt("slot").map(|v| nums::<2>(&v, "slot", line)).transpose()?;
+    if slot.is_some() && tip.is_some() {
+        return Err(keys("a drill's point is a round hole's; a slot's floor is flat: leave tip= out"));
+    }
+    if slot.is_some() && matches!(head, Head::Csink { .. }) {
+        return Err(keys("a countersink round a slot is not built; use a counterbore (cbore=[width depth]), or chamfer the slot's edge"));
+    }
+    Ok(Hole { at, size, depth, tip, head, slot })
 }
 
 /// THREAD-CALLOUT (SR1671): a thread's own keys: `std=`, `pitch=`, `length=` with `at=`, `class=`. The numbers are judged at replay.

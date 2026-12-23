@@ -89,7 +89,7 @@ pub fn fillet(b: &Brep, edges: &[Id], r: f64, tol: Tol) -> Result<Brep, Refusal>
     if !(r > 0.0) || !r.is_finite() {
         return Err(Refusal::BadParam("fillet radius"));
     }
-    cut_guard(b, edges)?;
+    cut_guard(b, edges, tol)?;
     edit(b, edges, Kind::Fillet { r }, tol)
 }
 
@@ -100,7 +100,7 @@ pub fn chamfer(b: &Brep, edges: &[Id], d1: f64, d2: f64, tol: Tol) -> Result<Bre
     if !(d1 > 0.0) || !d1.is_finite() || !(d2 > 0.0) || !d2.is_finite() {
         return Err(Refusal::BadParam("chamfer distance"));
     }
-    cut_guard(b, edges)?;
+    cut_guard(b, edges, tol)?;
     edit(b, edges, Kind::Chamfer { d1, d2 }, tol)
 }
 
@@ -108,12 +108,16 @@ pub fn chamfer(b: &Brep, edges: &[Id], d1: f64, d2: f64, tol: Tol) -> Result<Bre
 /// flat's edge on the shaft): the blend roads take a cylinder face only as its whole uv rectangle.
 pub const FILLET_CUT: &str = "fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot";
 
-/// A listed edge one of whose faces is a cut cylinder face refuses [`FILLET_CUT`], but for a rim still whole round (SR1691).
-fn cut_guard(b: &Brep, edges: &[Id]) -> Result<(), Refusal> {
+/// A listed edge one of whose faces is a cut cylinder face refuses [`FILLET_CUT`], but for a rim still whole round (SR1691) or one opened into arcs (SR1752).
+fn cut_guard(b: &Brep, edges: &[Id], tol: Tol) -> Result<(), Refusal> {
     for &id in edges {
         let Some(ei) = b.edges.iter().position(|e| e.id == id) else { continue };
         // RIM-AFTER-CUT (SR1691): a rim that is still a whole circle takes its road, which asks how far its wall is whole from there.
         if matches!(b.edges[ei].curve, Curve::Circle { .. }) && b.edges[ei].v[0] == b.edges[ei].v[1] {
+            continue;
+        }
+        // RIM-OPENED (SR1752): so does one the cut has opened.
+        if rim(b, ei as u32, tol).is_some() {
             continue;
         }
         for c in b.coedges.iter().filter(|c| c.edge as usize == ei) {
@@ -233,6 +237,26 @@ fn edit(b: &Brep, ids: &[Id], kind: Kind, tol: Tol) -> Result<Brep, Refusal> {
         let rest: Vec<Id> = es.iter().filter(|&&e| !run.ces.iter().any(|&c| b.coedges[c as usize].edge == e)).map(|&e| b.edges[e as usize].id).collect();
         let w = fillet_chain(b, run, kind, tol)?;
         return if rest.is_empty() { Ok(w) } else { edit(&w, &rest, kind, tol) };
+    }
+    // RIM-OPENED (SR1752): the rims something has cut into arcs last, one after another, each by its geometry: a boolean mints every Id anew.
+    let mut rims: Vec<Rim> = Vec::new();
+    let mut rest: Vec<Id> = Vec::new();
+    for &e in &es {
+        match rim(b, e, tol) {
+            Some(m) => {
+                if !rims.iter().any(|x| x.same(&m, tol)) {
+                    rims.push(m);
+                }
+            }
+            None => rest.push(b.edges[e as usize].id),
+        }
+    }
+    if !rims.is_empty() {
+        let mut w = if rest.is_empty() { b.clone() } else { edit(b, &rest, kind, tol)? };
+        for m in &rims {
+            w = opened(&w, m, kind, tol).map_err(|e| opened::said_of(b, &w, e))?;
+        }
+        return Ok(w);
     }
     let corner_at = corners(b, &uses, &degree, &es, kind, tol)?;
     let mut plans = Vec::new();
@@ -647,9 +671,12 @@ mod build;
 mod chain; // FILLET-CHAIN (SR1524): the chain road
 mod corner;
 mod lathe; // LATHE-RIM (SR1650): a rim between two faces turned about one axis
+mod opened; // RIM-OPENED (SR1752): a rim something has cut into arcs
 mod ring;
 use build::*;
 use chain::{chain_of, fillet_chain, run_of};
 use corner::*;
 use lathe::{is_lathe, lathe};
+use opened::{Rim, opened, rim};
+pub use opened::{rim_of, rim_pieces};
 use ring::*;

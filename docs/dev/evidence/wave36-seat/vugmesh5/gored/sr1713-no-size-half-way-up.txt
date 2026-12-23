@@ -1,0 +1,20 @@
+go-red sr1713-no-size-half-way-up: volmesh_core/src/surface.rs
+-             if rim {
++             if false && rim {
+tests: -p volmesh_core --test tip
+rc=101
+test a_cone_to_its_tip_meshes_on_its_true_surface ... FAILED
+thread 'a_cone_to_its_tip_meshes_on_its_true_surface' (5037) panicked at unaos/libs/cad/volmesh_core/tests/tip.rs:29:13:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.80s
+error: test failed, to rerun pass `-p volmesh_core --test tip`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/tip.rs:29:13:
+a cone r 5, 9 high, 2 a quarter: Report { jac_min: 0.5101201288112313, flat_area_worst: 4.9317942535946246e-5, curved_area_worst: 0.00692415366284576, volume_rel: 0.00869941351407326, edges_checked: 2 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_cone_to_its_tip_meshes_on_its_true_surface
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.80s
+restored byte for byte by sha256: True

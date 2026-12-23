@@ -479,6 +479,9 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 Head::Cbore { d, h } => w.arr("cbore", &[d, h]),
                 Head::Csink { d, deg } => w.arr("csink", &[d, deg]),
             }
+            if let Some(s) = &hole.slot {
+                w.arr("slot", s); // SLOT (SR1754)
+            }
         }
         // THREAD-CALLOUT (SR1671)
         Stmt::Thread { id, on, face, thread } => {
@@ -575,7 +578,7 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 }
             }
         }
-        Stmt::Load { id, study, kind, face } => {
+        Stmt::Load { id, study, kind, face, stands } => {
             use crate::LoadKind as K;
             w.head("load", id);
             w.w("study", study);
@@ -593,6 +596,23 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 K::Moment(v) => w.arr("moment", v),
                 K::Gravity(v) => w.arr("gravity", v),
                 K::Temperature(t) => w.f("temperature", *t),
+            }
+            if *stands {
+                w.w("swing", "no"); // SR1761
+            }
+        }
+        // FEA-CONDUCTION (SR1736)
+        Stmt::Heat { id, study, kind, face } => {
+            w.head("heat", id);
+            w.w("study", study);
+            w.w("face", face);
+            match kind {
+                crate::HeatKind::Held(t) => w.f("held", *t),
+                crate::HeatKind::Power(p) => w.f("power", *p),
+                crate::HeatKind::Film { film, air } => {
+                    w.f("film", *film);
+                    w.f("air", *air);
+                }
             }
         }
         // FEA-CONTACT (SR1636)

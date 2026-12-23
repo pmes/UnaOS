@@ -1,0 +1,12 @@
+RED
+unaos/libs/cad/vugface_core/src/study/heat.rs
+- ramp((t - lo) / span)
++ ramp((hi - t) / span)
+cargo test -p vugface_core --test study_heat
+
+test a_heat_is_made_with_the_hands_and_answers_temperatures ... FAILED
+test a_held_part_says_its_stress_and_its_temperatures ... ok
+thread 'a_heat_is_made_with_the_hands_and_answers_temperatures' (27178) panicked at unaos/libs/cad/vugface_core/tests/study_heat.rs:58:5:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.51s
+
+restored byte for byte

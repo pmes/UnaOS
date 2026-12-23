@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/trim.rs
+- Curve::Circle { f, .. } if self.whole => {
++ Curve::Circle { f, .. } if self.whole && tb < ta - 100.0 => {
+
+red: asked_and_cut_again
+panicked at unaos/libs/cad/brep_core/tests/whole_tube.rs:209:76:
+called `Result::unwrap()` on an `Err` value: Contact { what: "tangent curves meet", a: Id(4), b: Id(4) }
+reverted, the file the same to the byte

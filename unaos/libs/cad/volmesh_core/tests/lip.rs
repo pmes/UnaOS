@@ -69,8 +69,9 @@ fn the_long_lip_wall_meshes() {
     let g = mesh(320.0, 4.0, MAX_RECONCILE).unwrap();
     holds("lip wall 320", 320.0, &g);
     println!("{:.1} s, {:?}", t0.elapsed().as_secs_f64(), g.log);
-    assert_eq!((g.stats.elements, g.stats.frozen), (62_537, 0), "the measured mesh");
-    // VOLMESH-OCTREE-BOX (SR1577): the same mesh, bit for bit, as when the octree walked the whole 320 mm cube.
-    assert_eq!(digest(&g.mesh), 0x1110846989959483);
+    // SEAM-FLAP (SR1672), old -> new: 62,537 T10 in 18 rounds, 0x1110846989959483 (the mesh with its points off to this day, and the one
+    // VOLMESH-OCTREE-BOX, SR1577, kept bit for bit) -> 61,061 in 9.
+    assert_eq!((g.stats.elements, g.stats.rounds, g.stats.frozen), (61_061, 9, 0), "the measured mesh");
+    assert_eq!(digest(&g.mesh), 0xcd5b77c6cee82a30);
     assert!(g.stats.min_dihedral_deg >= BAND_DIHEDRAL_DEG, "{}", g.stats.min_dihedral_deg);
 }
