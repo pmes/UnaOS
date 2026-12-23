@@ -30,6 +30,7 @@ impl AetherEngine {
     /// moved or blinked), the documents it left and entered are painted again, with those around them (SR1740).
     pub(super) fn paint_frames(&mut self) {
         let order = frames::post_order();
+        self.sweep_views();
         if order.is_empty() {
             if self.frames_painted.take().is_some() {
                 frames::clear_surfaces();
@@ -82,6 +83,7 @@ impl AetherEngine {
             let mut pixels = vec![255u8; (w as usize) * (h as usize) * 4];
             render::css_image_ask_off(|| render::render_frame(&lt, &mut pixels, w, h, 0.0, 0.0, &[(0, 0, w, h)])); // AETHERCSSIMAGELATEFETCH (SR1257): a nested frame's paint never asks for a missed css image
             drop(painting);
+            self.keep_view(id, lt, &map, &doc, bc.document, (w, h));
             frames::set_child_surface(&cnode, frames::ChildSurface { width: w, height: h, pixels: std::rc::Rc::new(pixels) });
         }
         // The nested cascades set their own viewport and @font-face set: the page's come back.
@@ -95,7 +97,9 @@ impl AetherEngine {
     /// changes the box of its `<iframe>` and nothing else of the page.
     pub(super) fn frame_pictures(&mut self) {
         let Some(doc) = self.document.clone() else { return };
-        for id in frames::new_pictures() {
+        let new = frames::new_pictures();
+        self.frame_cursor();
+        for id in new {
             let above: Vec<_> = std::iter::once(id).chain(frames::ancestors(id)).filter_map(|c| frames::get(c)?.container).collect();
             let (Some(own), Some(outer)) = (above.first(), above.last()) else { continue };
             if above.len() == 1 {

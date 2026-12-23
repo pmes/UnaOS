@@ -1,0 +1,4 @@
+same origin (120, 60) to (20, 30) | frame mousedown(20,10),mousemove(-80,-20),mouseup(-80,-20),click(-80,-20) | page 
+same origin (20, 30) to (120, 60) | frame mouseup(20,10) | page mousedown@BODY,mousemove@IFRAME
+sandbox=allow-scripts (120, 60) to (20, 30) | frame mousedown(20,10) | page mousemove@BODY,mouseup@BODY
+sandbox=allow-scripts (20, 30) to (120, 60) | frame mousemove(20,10),mouseup(20,10),click(20,10) | page mousedown@BODY

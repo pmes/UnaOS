@@ -1210,8 +1210,8 @@ fn doc_hidden(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 }
 
 fn doc_has_focus(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_doc(vm, ctx)?;
-    Ok(Value::Bool(true))
+    let d = this_doc(vm, ctx)?;
+    Ok(Value::Bool(frames::has_focus(d)))
 }
 
 fn active_element(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {

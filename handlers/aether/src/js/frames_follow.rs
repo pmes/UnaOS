@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! AETHER-FRAME-POINTER (LEDGER SR1744): what the focus, a link and a form in a frame do, and to whom.
+
+use super::*;
+use crate::remote_frame::Order;
+
+thread_local! {
+    /// The window that has the focus: a context of this engine, or None in a frame's engine while it is elsewhere.
+    static FOCUS: Cell<Option<ContextId>> = const { Cell::new(Some(TOP)) };
+}
+
+pub(super) fn reset() {
+    FOCUS.with(|f| f.set((!crate::frame_identity::is_frame()).then_some(TOP)));
+}
+
+pub(super) fn realm_swap(f: &mut Option<ContextId>) {
+    FOCUS.with(|x| x.set(std::mem::replace(f, x.get())));
+}
+
+fn is_frame_el(el: usize) -> Option<ContextId> {
+    tree::by_container(el).filter(|_| dom::kind(el) == dom::NK::Element)
+}
+
+/// The window that has the focus when element `el` has it: that of its document, or the one an `<iframe>` shows.
+fn window_of(el: Option<usize>) -> ContextId {
+    match el {
+        Some(el) => is_frame_el(el).or_else(|| tree::by_document(dom::root_document(el))).unwrap_or(TOP),
+        None => TOP,
+    }
+}
+
+/// Between the events of the element that lost the focus and those of the one that gets it: the windows' own, `blur` at the one
+/// it leaves and `focus` at the one it comes to (Chromium's order, frame-pointer-chromium.txt).
+pub fn focus_moves(vm: &mut Vm, new: Option<usize>) {
+    window_focus(vm, Some(window_of(new)));
+}
+
+fn window_focus(vm: &mut Vm, to: Option<ContextId>) {
+    let was = FOCUS.with(|f| f.replace(to));
+    if was == to {
+        return;
+    }
+    for (id, ty) in [(was, "blur"), (to, "focus")] {
+        let Some(id) = id else { continue };
+        if tree::remote(id, |r| r.order(Order::Focus(ty == "focus"))).is_none() {
+            if let Some(t) = target_key(id) {
+                events::fire_simple(vm, t, ty, false, false);
+            }
+        }
+    }
+}
+
+/// In a frame's engine: its window has got the focus, or lost it, by what happened around it.
+pub fn frame_focus(vm: &mut Vm, on: bool) {
+    if on {
+        if FOCUS.with(Cell::get).is_none() {
+            let to = window_of(page(|p| p.focused));
+            window_focus(vm, Some(to));
+        }
+    } else {
+        crate::js::html::focus_update(vm, None);
+        window_focus(vm, None);
+    }
+}
+
+/// Whether element `el` hears no focus event because it is an `<iframe>`: the windows do.
+pub fn hears_no_focus(el: usize) -> bool {
+    is_frame_el(el).is_some()
+}
+
+/// `document.hasFocus()`.
+pub fn has_focus(doc: usize) -> bool {
+    let Some(id) = tree::by_document(doc) else { return false };
+    FOCUS.with(Cell::get).is_some_and(|f| f == id || tree::ancestors(f).contains(&id))
+}
+
+/// Where a key goes while `el` has the focus: a frame that has it with nothing in it focused hears it at its body.
+pub fn key_target(el: usize) -> usize {
+    match is_frame_el(el).filter(|id| !tree::is_remote(*id)).and_then(tree::get) {
+        Some(c) => dom::body_of(c.document).or_else(|| dom::document_element_of(c.document)).unwrap_or(el),
+        None => el,
+    }
+}
+
+/// Whether element `el`'s document is in a frame: of this engine, or all of it on a frame's thread. Its links and forms are
+/// followed here and not by the shell.
+pub fn in_frame(el: usize) -> bool {
+    crate::frame_identity::is_frame() || tree::by_document(dom::root_document(el)).is_some_and(|id| id != TOP)
+}
+
+enum To {
+    /// A context here, or the engine's own page.
+    Here(ContextId),
+    Window(crate::frame_mail::Wid),
+    /// Not built, by name.
+    No(&'static str),
+}
+
+/// The rules for choosing a navigable (HTML 7.3.1.7) for a link or a form of context `from`.
+fn choose(vm: &mut Vm, from: ContextId, target: &str) -> To {
+    let lower = target.to_ascii_lowercase();
+    let parent = tree::get(from).and_then(|c| c.parent);
+    let up = crate::frame_identity::is_frame();
+    match lower.as_str() {
+        "" | "_self" => To::Here(from),
+        "_top" if up => To::Window(tree::with_post(|p| p.hub.top)),
+        "_top" => To::Here(TOP),
+        "_parent" if from == TOP && up => tree::with_post(|p| p.hub.parent(p.me)).map_or(To::Here(from), To::Window),
+        "_parent" => To::Here(parent.unwrap_or(from)),
+        "_blank" => To::No("a new window"),
+        _ => {
+            ensure(vm);
+            let named = tree::all().into_iter().filter(|c| c.name == target).map(|c| c.id).next();
+            named.map_or(To::No("a window by that name"), To::Here)
+        }
+    }
+}
+
+/// Sends the window that `target` names to `url`, as a link or a form of element `el` asks.
+fn send(vm: &mut Vm, el: usize, url: &str, target: &str) {
+    let from = tree::by_document(dom::root_document(el)).unwrap_or(TOP);
+    let sandbox = tree::get(from).and_then(|c| c.sandbox);
+    let refuse = |why: &str| {
+        crate::ledger::record_dom("frame-navigation-refused");
+        crate::js::host::console_out(1, &format!("Aether did not follow {} from a frame: {why}.", crate::js::clip(url, 120)));
+    };
+    match choose(vm, from, target) {
+        To::No(what) => refuse(&format!("it would open {what}, which is not built")),
+        To::Window(w) => {
+            if tree::wid_of(from).is_some_and(|f| windows::may_navigate(f, w)) {
+                let _ = windows::go(vm, from, w, url);
+            } else {
+                refuse("the page around it is not the frame's to change");
+            }
+        }
+        // The page around a frame of this engine, and any window that is neither it nor in it, by its sandbox's word alone.
+        To::Here(to) if to != from && !tree::ancestors(to).contains(&from) && sandbox.is_some_and(|s| !s.top_navigation || to != TOP) => refuse("its sandbox does not allow it"),
+        To::Here(TOP) => {
+            let _ = match dom::resolve_url(document_of(from), url) {
+                Some(u) => crate::js::window::navigate_from_link(vm, &u),
+                None => Ok(()),
+            };
+        }
+        To::Here(to) => {
+            let _ = match dom::resolve_url(document_of(from), url) {
+                Some(u) => navigate_ctx(vm, to, &u),
+                None => Ok(()),
+            };
+        }
+    }
+}
+
+/// Follows a link: one of a frame by its frame, any other as ever.
+pub fn follow(vm: &mut Vm, el: Option<usize>, href: &str) {
+    match el.filter(|&el| in_frame(el)) {
+        Some(el) => {
+            let target = dom::attr_value(el, "target").unwrap_or_default();
+            send(vm, el, href, &target);
+        }
+        None => {
+            let _ = crate::js::window::navigate_from_link(vm, href);
+        }
+    }
+}
+
+/// The address of the document form `el` is in (its submission's base).
+pub fn form_base(el: usize) -> Option<String> {
+    tree::by_document(dom::root_document(el)).filter(|id| *id != TOP).map(url_of)
+}
+
+/// Takes the submission of a form in a frame. False: it is the page's own.
+pub fn submit(vm: &mut Vm, form: usize, submitter: Option<usize>, nav: &crate::forms::OpenDocument) -> bool {
+    if !in_frame(form) {
+        return false;
+    }
+    let from = tree::by_document(dom::root_document(form)).unwrap_or(TOP);
+    if tree::get(from).and_then(|c| c.sandbox).is_some_and(|s| !s.forms) {
+        crate::js::host::console_out(2, &format!("Blocked form submission to '{}' because the form's frame is sandboxed and the 'allow-forms' permission is not set.", crate::js::clip(&nav.url, 120)));
+        return true;
+    }
+    if nav.body.is_some() {
+        crate::ledger::record_dom("frame-post-not-sent");
+        crate::js::host::console_out(1, "Aether does not send a POST form from a frame yet.");
+        return true;
+    }
+    let target = submitter.and_then(|s| dom::attr_value(s, "formtarget")).or_else(|| dom::attr_value(form, "target")).unwrap_or_default();
+    send(vm, form, &nav.url, &target);
+    true
+}

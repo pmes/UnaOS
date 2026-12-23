@@ -49,6 +49,8 @@
 //! `removeChild`. (AETHERDEBT SR93: an event path inside a nested document now continues to its
 //! window — [`window_target_of_document`] — and `isConnected` is true in any live context's document.)
 
+#[path = "frames_follow.rs"]
+mod follow;
 #[path = "frames_message.rs"]
 mod message;
 #[path = "frames_open.rs"]
@@ -57,6 +59,7 @@ mod open;
 mod remote;
 #[path = "frames_windows.rs"]
 pub(in crate::js) mod windows;
+pub use follow::{focus_moves, follow, form_base, frame_focus, has_focus, hears_no_focus, in_frame, key_target, submit};
 pub use message::post_message;
 pub use open::{parse_boolean_feature, tokenize_features, window_open};
 
@@ -148,6 +151,7 @@ pub fn reset() {
     SCANNING.with(|b| b.set(false));
     SERVICING.with(|b| b.set(false));
     windows::reset();
+    follow::reset();
     AUX.with(|a| a.borrow_mut().clear());
     CLOSES.with(|c| c.borrow_mut().clear());
     tree::reset(dom::main_doc(), &crate::js::page_url());
@@ -1411,4 +1415,4 @@ pub fn navs_pending() -> bool {
 }
 
 // ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): the browsing-context script state and the frame tree it indexes follow the engine running script (named tail block) ----
-pub(in crate::js) fn realm_swap(r: &mut crate::js::Realm) { crate::js::swap_ref(&JS, &mut r.js_frames); crate::js::swap_ref(&NAVS, &mut r.navs); crate::js::swap_cell(&LAST_SCAN, &mut r.last_scan); crate::js::swap_cell(&HELPERS, &mut r.frames_helpers); windows::realm_swap(&mut r.frame_windows); crate::js::swap_ref(&AUX, &mut r.aux); crate::js::swap_ref(&CLOSES, &mut r.closes); tree::realm_swap(&mut r.frame_tree); }
+pub(in crate::js) fn realm_swap(r: &mut crate::js::Realm) { crate::js::swap_ref(&JS, &mut r.js_frames); crate::js::swap_ref(&NAVS, &mut r.navs); crate::js::swap_cell(&LAST_SCAN, &mut r.last_scan); crate::js::swap_cell(&HELPERS, &mut r.frames_helpers); windows::realm_swap(&mut r.frame_windows); follow::realm_swap(&mut r.frame_focus); crate::js::swap_ref(&AUX, &mut r.aux); crate::js::swap_ref(&CLOSES, &mut r.closes); tree::realm_swap(&mut r.frame_tree); }

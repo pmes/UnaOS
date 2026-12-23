@@ -802,7 +802,7 @@ pub fn dispatch(vm: &mut Vm, e: Obj, t: TargetKey) -> (bool, bool) {
     if let Some(a) = activation {
         if ok {
             let target = if let TargetKey::Node(n) = t { n } else { a };
-            let trusted = flags(vm, e) & F_TRUSTED != 0;
+            let trusted = flags(vm, e) & F_TRUSTED != 0 && !super::label_click::passing(a);
             activation_behavior(vm, a, target, trusted, legacy);
         } else if let Some(l) = legacy {
             legacy_canceled_activation(vm, a, l);
@@ -999,7 +999,7 @@ fn activation_behavior(vm: &mut Vm, a: usize, target: usize, trusted: bool, lega
             // navigates here (fragment navigations stay in the document). A `javascript:` URL is
             // evaluated by the page either way (the shell cannot run it).
             if let Some(href) = dom::attr_value(a, "href") {
-                if javascript_url_source(&href).is_some() || !trusted {
+                if javascript_url_source(&href).is_some() || !trusted || super::window::frames::in_frame(a) { // SR1744: a frame's link is the frame's
                     follow_hyperlink_from(vm, Some(a), &href);
                 }
             }
@@ -1032,7 +1032,7 @@ fn activation_behavior(vm: &mut Vm, a: usize, target: usize, trusted: bool, lega
                 }
                 cur = parent_of(n);
             }
-            if trusted { super::html::focus_update(vm, Some(c)); } synthetic_click(vm, c); // AETHERINPUTCLICKPATH (SR1295): the control focuses before the forwarded click (Chromium 158)
+            if trusted { super::html::focus_update(vm, Some(c)); super::label_click::pass_on(vm, target, c); } else { synthetic_click(vm, c); } // SR1744: a person's click goes on whole; AETHERINPUTCLICKPATH (SR1295): the control focuses before the forwarded click (Chromium 158)
         }
         _ => {}
     }
@@ -1087,7 +1087,7 @@ fn follow_hyperlink_from(vm: &mut Vm, el: Option<usize>, href: &str) {
             page(|p| p.tasks.push_back(super::Task::Callback(r)));
         }
         None => {
-            let _ = super::window::navigate_from_link(vm, href);
+            super::window::frames::follow(vm, el, href);
         }
     }
 }
@@ -1441,7 +1441,7 @@ pub fn user_mouse(vm: &mut Vm, n: usize, ty: &str, client: (f64, f64), related: 
         return false;
     }
     // AETHERFIT (SR189): AETHERTOP gap 5 — an inert target goes to the modal dialog (`toplayer::retarget`).
-    let n = super::toplayer::retarget(n);
+    let n = super::toplayer::retarget(n); let client = crate::frames::client_at(n, client); // SR1744: from the corner of its own document
     // AETHERWPT3 (SR138): Pointer Events §11 — the pointer event first, at the pointer capture target when
     // there is one (boundary events are not fired while captured); a canceled pointerdown suppresses the
     // compatibility mousemove until the release.
@@ -1496,7 +1496,7 @@ pub fn user_button(vm: &mut Vm, n: usize, ty: &str, client: (f64, f64)) -> bool 
         return true;
     }
     let n = if dom::kind(n) == dom::NK::Element { n } else { parent_of(n).unwrap_or(n) };
-    let n = super::toplayer::retarget(n); // AETHERFIT (SR189): AETHERTOP gap 5
+    let n = super::toplayer::retarget(n); let client = crate::frames::client_at(n, client); // AETHERFIT (SR189): AETHERTOP gap 5; SR1744
     // AETHERWPT3 (SR138): Pointer Events §11.1 — pointerdown / pointerup first, at the capture target when
     // captured (the compatibility mouse event follows it there); a canceled pointerdown suppresses the
     // compatibility mousedown / mouseup; after pointerup the capture is implicitly released (§10.3).
@@ -1534,7 +1534,7 @@ pub fn user_wheel(vm: &mut Vm, n: usize, client: (f64, f64), delta: (f64, f64)) 
         return true;
     }
     let n = if dom::kind(n) == dom::NK::Element { n } else { parent_of(n).unwrap_or(n) };
-    let n = super::toplayer::retarget(n); // AETHERFIT (SR189): AETHERTOP gap 5
+    let n = super::toplayer::retarget(n); let client = crate::frames::client_at(n, client); // AETHERFIT (SR189): AETHERTOP gap 5; SR1744
     let init = vm.new_plain_object();
     let ri = root(vm, Value::Object(init));
     let view = view_of(vm, n);
@@ -1633,19 +1633,19 @@ pub fn user_key(vm: &mut Vm, focused: Option<usize>, ty: &str, k: &crate::api::u
 
 /// Fires `click` at `n` with the checkbox/radio legacy-pre-activation behavior and the `input`/`change`
 /// events that follow (HTML §4.10.5.1.15/16). Returns (not canceled, ran).
-fn click_with_activation(vm: &mut Vm, n: usize, trusted: bool) -> (bool, bool) {
+pub(super) fn click_with_activation(vm: &mut Vm, n: usize, trusted: bool) -> (bool, bool) {
     // AETHERTOP (SR146): HTML §6.3 inert / §4.11.4 "blocked by a modal dialog" — a user click that lands on an inert
     // node (outside the topmost modal dialog, i.e. on its `::backdrop`) is not dispatched there and runs no
     // activation behavior: it targets the modal dialog, the backdrop's originating element. Light dismiss still
     // sees where it landed (`hit`), so a `closedby=any` dialog closes on a backdrop click (§6.12.2).
     let hit = n;
-    let n = if trusted { super::toplayer::retarget(n) } else { n };
+    let n = if trusted && !super::label_click::passing(n) { super::toplayer::retarget(n) } else { n };
     // HTMLElement.click(): the "click in progress" flag stops re-entrant clicks.
     if CLICKING.with(|c| c.borrow().contains(&n)) {
         return (true, false);
     }
     CLICKING.with(|c| c.borrow_mut().insert(n));
-    if trusted {
+    if trusted && !super::label_click::passing(n) {
         // AETHERAPIS (SR145): HTML §6.4.3 the activation notification steps (sticky, transient and history-action
         // activation; `crate::media`'s sticky flag for autoplay is set inside), the close watcher manager's notice,
         // and §6.12.2 light dismiss of the open popovers (and `closedby=any` dialogs) the click lands outside.
@@ -2453,17 +2453,16 @@ fn client_coord(vm: &mut Vm, e: Obj, axis: &str) -> JsResult<f64> {
         _ => Ok(0.0),
     }
 }
-
+use super::label_click::scroll_at;
 fn ev_page(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let e = this_event(vm, ctx)?;
     let axis = callee_str(vm, ctx);
     let c = client_coord(vm, e, &axis)?;
-    let (sx, sy) = page(|p| p.scroll);
+    let (sx, sy) = { let t = slot(vm, e, E_TARGET); scroll_at(vm, &t) };
     Ok(num(c + if axis == "x" { sx } else { sy }))
 }
 
-/// `offsetX/Y`: while the dispatch flag is set and the target is an element with a box, the client
-/// coordinate relative to that box's origin; otherwise the page coordinate.
+/// `offsetX/Y`: while the dispatch flag is set and the target is an element with a box, relative to that box; else the page's.
 fn ev_offset(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let e = this_event(vm, ctx)?;
     let axis = callee_str(vm, ctx);
@@ -2471,12 +2470,12 @@ fn ev_offset(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     if flags(vm, e) & F_DISPATCH != 0 {
         let tv = slot(vm, e, E_TARGET);
         if let Some(n) = node_of(vm, &tv).filter(|n| dom::kind(*n) == dom::NK::Element) {
-            if let Some(r) = super::cssom::client_rects(n).first() {
+            if let Some(r) = super::cssom::client_rects(n).first().map(|r| (r.0, r.1)).or_else(|| crate::frames::box_at(n)) {
                 return Ok(num(c - if axis == "x" { r.0 } else { r.1 } - border_inset(n, &axis))); // AETHERINPUTCLICKPATH (SR1295): from the padding edge
             }
         }
     }
-    let (sx, sy) = page(|p| p.scroll);
+    let (sx, sy) = { let t = slot(vm, e, E_TARGET); scroll_at(vm, &t) };
     Ok(num(c + if axis == "x" { sx } else { sy }))
 }
 
@@ -2559,8 +2558,8 @@ pub fn click_target(hit: usize) -> Option<usize> {
 /// activation, el.click() and a click dispatched inside another carry detail 0, pointerId -1, pointerType "" at 0, 0. All:
 /// view, button 0, buttons 0, width / height 1, pressure 0, isPrimary false.
 fn click_init(vm: &mut Vm, n: usize, init: Obj) {
-    let real = CLICK_POINT.with(|c| c.take());
-    let (x, y) = real.unwrap_or((0.0, 0.0));
+    let real = CLICK_POINT.with(|c| c.take()); super::label_click::note_click(n, real);
+    let (x, y) = real.map_or((0.0, 0.0), |p| crate::frames::client_at(n, p));
     let view = view_of(vm, n);
     let _ = vm.create_data_property(init, PropertyKey::from_str("view"), view);
     let detail = if real.is_some() { PRESS_DETAIL.with(|d| d.get()) as f64 } else { 0.0 };
@@ -2578,7 +2577,7 @@ pub fn user_dblclick(vm: &mut Vm, n: usize, client: (f64, f64)) {
     if super::engine_poisoned() {
         return;
     }
-    mouse_button(vm, super::toplayer::retarget(n), "dblclick", client);
+    let n = super::toplayer::retarget(n); mouse_button(vm, n, "dblclick", crate::frames::client_at(n, client));
 }
 
 /// AETHERINPUTCLICKPATH (SR1295): a trusted mouse event's `buttons` (the pointer's pressed state) and a move's

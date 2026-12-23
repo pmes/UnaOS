@@ -343,13 +343,15 @@ pub fn navigate(vm: &mut Vm, form: usize, submitter: Option<usize>) {
     let Some(doc) = page(|p| p.doc.clone()) else { return };
     let form_ref = doc.node_at(NodeId(form));
     let sub_ref = submitter.map(|s| doc.node_at(NodeId(s)));
-    let url = super::page_url();
+    let url = super::window::frames::form_base(form).unwrap_or_else(super::page_url);
     let Some(nav) = core::plan_navigation(&url, &form_ref, sub_ref.as_ref(), entries) else { return };
     // AETHERDEBT SR93: CSP form-action decides whether the submission navigates.
     if !crate::security::form_action_allowed(Some(form), &nav.url) {
         return;
     }
-    stage(nav);
+    if !super::window::frames::submit(vm, form, submitter, &nav) {
+        stage(nav);
+    }
 }
 
 /// The submission a USER starts (a click on a submit button, implicit submission — AETHERDEBT SR93,

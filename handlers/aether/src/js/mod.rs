@@ -77,7 +77,7 @@ pub mod idb;
 pub mod idl;
 pub mod importmap;
 /// AETHERWPT3 (SR138): ElementInternals and form-associated custom elements.
-pub mod internals;
+pub mod internals; mod label_click;
 pub mod loader;
 pub mod locks;
 pub mod mutation;
@@ -1208,7 +1208,7 @@ struct Realm {
     activation_last: Option<f64>, activation_sticky: bool, activation_history: bool,
     surfaces: HashMap<u32, crate::canvas::context::Canvas2D>, canvas_elements: HashMap<usize, u32>, gl: HashMap<u32, crate::canvas::GlSurface>,
     import_map: importmap::ImportMap, resolved: Vec<(String, String, Option<String>)>,
-    js_frames: HashMap<crate::frames::ContextId, window::frames::JsCtx>, navs: Vec<window::frames::NavRequest>, last_scan: (u64, usize), frames_helpers: Option<Obj>, frame_windows: window::frames::windows::Windows, aux: HashMap<crate::frames::ContextId, window::frames::Aux>, closes: Vec<crate::frames::ContextId>, frame_tree: crate::frames::Tree, // AETHERJSREALMSTORESREST2 (SR1232): the frame tree, selection, media and the small stores, one line per store file
+    js_frames: HashMap<crate::frames::ContextId, window::frames::JsCtx>, navs: Vec<window::frames::NavRequest>, last_scan: (u64, usize), frames_helpers: Option<Obj>, frame_windows: window::frames::windows::Windows, frame_focus: Option<crate::frames::ContextId>, aux: HashMap<crate::frames::ContextId, window::frames::Aux>, closes: Vec<crate::frames::ContextId>, frame_tree: crate::frames::Tree, // AETHERJSREALMSTORESREST2 (SR1232): the frame tree, selection, media and the small stores, one line per store file
     sel: Option<crate::selection::Selection>, sel_order: Option<((u64, usize, usize), std::rc::Rc<crate::selection::Order>)>, marks: Vec<(crate::selection::Point, crate::selection::Point)>,
     media: crate::media::Registry,
     clipboard_written: Option<String>,

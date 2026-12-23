@@ -119,6 +119,8 @@ pub struct BrowsingContext {
     /// The container's (`src`, `srcdoc`) as last processed — a change re-runs "process the iframe
     /// attributes" (HTML §4.8.5).
     pub seen_attrs: (Option<String>, Option<String>),
+    /// SR1744: where its content begins in the page's viewport, as the last event for it found it ([`client_at`]).
+    pub corner: (f64, f64),
 }
 
 /// A painted nested document: BGRA rows, `width × height`.
@@ -143,6 +145,8 @@ pub(crate) struct Tree {
     /// AETHER-FRAME-REALM (SR1743): the contexts whose document is in an engine of its own (here it is an empty one), this
     /// engine's mailbox, and the page-wide names of the contexts that have one.
     remotes: HashMap<ContextId, Remote>,
+    /// SR1744: the box trees of this engine's frames as last painted (their owner is the engine's `FrameViews`).
+    views: HashMap<ContextId, Rc<crate::frame_view::View>>,
     post: Option<Post>,
     wids: HashMap<ContextId, Wid>,
 }
@@ -183,6 +187,7 @@ pub fn reset(top_document: usize, url: &str) {
             sandbox: crate::frame_identity::get().and_then(|i| i.sandbox),
             readiness: Readiness::Complete,
             seen_attrs: (None, None),
+            corner: (0.0, 0.0),
         });
         t.next = TOP + 1;
     });
@@ -234,6 +239,7 @@ pub fn create(parent: ContextId, container: usize, document: usize, url: &str, o
             sandbox,
             readiness: Readiness::InitialBlank,
             seen_attrs: (None, None),
+            corner: (0.0, 0.0),
         });
         Some(id)
     })
@@ -271,6 +277,32 @@ pub fn ancestors(id: ContextId) -> Vec<ContextId> {
 /// How many ancestors `id` has (0 for the top).
 pub fn depth(id: ContextId) -> usize {
     ancestors(id).len()
+}
+
+/// AETHER-FRAME-POINTER (SR1744): a point of the page's viewport as the document of node `n` counts it, from its own corner.
+pub fn client_at(n: usize, point: (f64, f64)) -> (f64, f64) {
+    match by_document(crate::js::dom::root_document(n)).filter(|id| *id != TOP).and_then(get) {
+        Some(c) => (point.0 - c.corner.0, point.1 - c.corner.1),
+        None => point,
+    }
+}
+
+pub(crate) fn keep_view(id: ContextId, v: Rc<crate::frame_view::View>) {
+    TREE.with(|t| t.borrow_mut().views.insert(id, v));
+}
+
+pub(crate) fn sweep_views() {
+    TREE.with(|t| {
+        let t = &mut *t.borrow_mut();
+        let live = &t.contexts;
+        t.views.retain(|id, _| live.iter().any(|c| c.id == *id));
+    });
+}
+
+/// Where the box of node `n` of a frame's document begins, as painted, counted from that frame's corner.
+pub fn box_at(n: usize) -> Option<(f64, f64)> {
+    let id = by_document(crate::js::dom::root_document(n)).filter(|id| *id != TOP)?;
+    TREE.with(|t| t.borrow().views.get(&id).cloned())?.origin(n)
 }
 
 /// Discards context `id` and every descendant (HTML "destroy a child navigable"). Returns the ids

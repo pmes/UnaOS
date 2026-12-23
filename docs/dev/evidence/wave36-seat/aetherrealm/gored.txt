@@ -45,3 +45,24 @@ D4 a frame's window made from the page's: RED rc=101 a_frame_of_the_pages_origin
 D5 a frame's handler in the page's realm: RED rc=101 a_frame_of_the_pages_origin_has_a_window_of_its_own | 'assertion `left == right` failed   left: ",undefinedframe,string,undefined"' | reverted, unchanged
 D6 a frame's link in the page's realm: RED rc=101 a_frame_of_the_pages_origin_has_a_window_of_its_own | 'assertion `left == right` failed   left: "undefinedframeb,,undefined,string"' | reverted, unchanged
 D7 an engine for an empty document: RED rc=101 engine_tests::tests::window_load_waits_subresources_failing_iframe_does_not_block | 'assertion `left == right` failed   left: "rs:interactive,dcl,f404"' | reverted, unchanged
+E1 a point counted from the page's corner: RED rc=101 each_document_hears_its_own | '' | reverted, unchanged
+E2 the iframe element hears the focus: RED rc=101 each_document_hears_its_own | '' | reverted, unchanged
+E3 a frame's link goes to the shell: RED rc=101 a_link_in_a_frame_is_the_frames | 'assertion `left == right` failed: own true, : a link   left: ("", Some("/next"))' | reverted, unchanged
+E4 a key goes to the iframe element: RED rc=101 each_document_hears_its_own | '' | reverted, unchanged
+E5 the border and padding are not taken off: RED rc=101 each_document_hears_its_own | '' | reverted, unchanged
+E6 a frame's engine is not told the pointer left: RED rc=101 each_document_hears_its_own | '' | reverted, unchanged
+E8 a POST form of a frame goes as a link: RED rc=101 a_link_in_a_frame_is_the_frames | 'assertion `left == right` failed: own true, : a POST form   left: (("/post", None), 0)' | reverted, unchanged
+E9 allow-forms is not asked: RED rc=101 a_link_in_a_frame_is_the_frames | 'assertion `left == right` failed: own false, sandbox=\'allow-scripts allow-same-origin\': a form   left: ("/find?q=a+b", None)' | reverted, unchanged
+E10 the old document's boxes are asked: RED rc=101 a_frame_removed_under_the_pointer | 'assertion `left == right` failed:    left: ""' | reverted, unchanged
+E11 no box for offsetX: RED rc=101 a_label_passes_the_click_on, the_pages_scroll_is_not_the_frames | 'assertion `left == right` failed:    left: "200 p,35,35,50,35,35"' | reverted, unchanged
+E12 the page's scroll in a frame's event: RED rc=101 the_pages_scroll_is_not_the_frames | 'assertion `left == right` failed:    left: "200 p,35,235,27,12,35"' | reverted, unchanged
+E13 a label passes on a click of nobody's: RED rc=101 a_label_passes_the_click_on | 'assertion `left == right` failed   left: "l,PointerEvent,true,50,50,10,1,0,1,mouse c,PointerEvent,false,50,50,40,1,0,1,mouse"' | reverted, unchanged
+E14 the passed-on click is finished twice: RED rc=101 engine_tests::tests::forms_submit_road_keys_and_label_one_event_each | 'assertion `left == right` failed   left: "by:b,by:b,end"' | reverted, unchanged
+E15 a key without its text: RED rc=101 a_key_and_its_text_stay_together | 'assertion `left == right` failed   left: "keydown,keyup,input,keydown,keyup,input,keydown,keyup,input,keydown,keyup,input,keydown,keyup abcd"' | reverted, unchanged
+E16 the cursor of a frame is not asked: RED rc=101 a_frame_in_a_frame_is_hit_through_both | 'assertion `left == right` failed:  / sandbox=\'allow-scripts allow-forms\'   left: "default"' | reverted, unchanged
+E17 a press is not held: RED rc=101 a_press_is_the_frames_until_it_is_released | 'assertion `left == right` failed:    left: "mousedown(20,10) | mouseup@HTML"' | reverted, unchanged
+E18 a press in another engine is not held: RED rc=101 a_press_is_the_frames_until_it_is_released | 'assertion `left == right` failed: sandbox=\'allow-scripts allow-forms\'   left: "mousedown(20,10) | mouseup@HTML,click@HTML"' | reverted, unchanged
+E19 the caret by the page's boxes: RED rc=101 a_click_in_a_field_puts_the_caret_there | ': 1002 pixels' | reverted, unchanged
+E7b the sandbox does not keep a link from the page (a frame of the page's origin): RED rc=101 a_link_in_a_frame_is_the_frames | 'assertion `left == right` failed: own true, sandbox=\'allow-scripts allow-same-origin allow-forms\': _top   left: ("", Some("/up"))' | reverted, unchanged
+E20 a scroll key looks in the wrong tree: RED rc=101 a_scroll_key_in_a_frame_that_fits | 'assertion `left == right` failed   left: "0 525"' | reverted, unchanged
+E20-control nothing taken out: GREEN rc=0  | '' | reverted, unchanged

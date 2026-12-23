@@ -909,6 +909,10 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   seen open with the wall taken out (`handlers/aether/tests/frame_wall.rs`; `docs/dev/evidence/wave36-seat/aetherrealm/`, whose
   `realm.txt` names every store two engines share). It is a wall between script engines in ONE process: a fault in the engine's own
   code is not held by it. A frame of the page's own origin is not isolated, as in any browser; its global is its own now.
+- [x] **A person's click in a frame is the frame's (AETHER-FRAME-POINTER, LEDGER SR1744).** The page's script hears that its window
+  lost the focus and nothing else; the frame gets the point counted from its own corner. A link or a form in a frame moves the page
+  only by `target=_top` or `_parent`, and from a sandbox only with `allow-top-navigation`; a form in a sandbox needs `allow-forms`.
+  What is not built (a new window, a POST) is refused by name and never sent as the page's.
 - [ ] Open beside it, by name: a font file one page has fetched is there for any other by its address (AETHER-FONT-STORE-SITE).
 - [x] **What documents tell each other (AETHER-FRAME-LEAK, LEDGER SR1741).** Five smaller leaks beside the open one:
   `document.activeElement` answers the iframe, never the element inside; an event's `relatedTarget` is null across documents and

@@ -38,14 +38,19 @@ const NEVER_RENDERED: [&str; 12] = ["head", "script", "style", "template", "titl
 impl Rendering {
     /// The engine's current rendering.
     pub fn of(engine: &AetherEngine) -> Self {
-        let boxed = engine.layout_tree.as_ref().map(|t| {
+        Self::of_tree(engine.layout_tree.as_ref())
+    }
+
+    /// The rendering that box tree `tree` is (a frame's, SR1744).
+    pub fn of_tree(tree: Option<&crate::layout::LayoutTree>) -> Self {
+        let boxed = tree.map(|t| {
             t.node_map
                 .iter()
                 .filter(|(_, n)| n.is_element())
                 .map(|(tid, n)| (n.id(), t.taffy.style(*tid).is_ok_and(|s| s.display == taffy::style::Display::None)))
                 .collect()
         });
-        Rendering { report: engine.layout_tree.as_ref().map(crate::css::computed_report), boxed }
+        Rendering { report: tree.map(crate::css::computed_report), boxed }
     }
 
     /// No layout: the DOM-only rules.

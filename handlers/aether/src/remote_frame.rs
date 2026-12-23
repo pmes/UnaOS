@@ -37,6 +37,14 @@ const CONSOLE_MAX: usize = 500;
 /// What the engine around a frame asks of it.
 #[derive(Clone, Debug)]
 pub enum Order {
+    /// What the person did, its point counted from the frame's own corner (SR1744).
+    Event(crate::api::events::Event),
+    /// A key and the text it makes: one order, or the frame's engine might take a turn between them and send the key's `keyup`.
+    Key(String, Option<String>),
+    /// The pointer went out of the frame, to there.
+    Leave(f64, f64),
+    /// The frame's window has the focus now, or has it no more.
+    Focus(bool),
     /// The content box of its `<iframe>`.
     Size(u32, u32),
     /// Something waits where the engine looks at every turn: a letter, a port's message.
@@ -63,6 +71,8 @@ struct State {
     owed: AtomicUsize,
     /// The newest picture the page has not taken yet: one place, never a queue.
     picture: Mutex<Option<(u32, u32, Vec<u8>)>>,
+    /// The cursor it asks for, when that changed.
+    cursor: Mutex<Option<String>>,
 }
 
 /// A frame's engine, as the engine around it holds it. Dropped, the frame is over.
@@ -76,6 +86,7 @@ pub struct Remote {
     pub size: (u32, u32),
     pub picture: Option<ChildSurface>,
     pub loaded: bool,
+    pub cursor: Option<String>,
     /// Kept for the day the engine fails: the document is then shown without script.
     pub document: Document,
 }
@@ -169,7 +180,7 @@ impl Remote {
         };
         // The stack a page's own thread has room for, and what the cost was measured with.
         std::thread::Builder::new().name("aether-frame".into()).stack_size(16 << 20).spawn(thread).map_err(|e| e.to_string())?;
-        Ok(Remote { wid, engine, orders, state, back: Some(back), size, picture: None, loaded: false, document })
+        Ok(Remote { wid, engine, orders, state, back: Some(back), size, picture: None, loaded: false, cursor: None, document })
     }
 
     pub fn order(&self, o: Order) {
@@ -193,6 +204,9 @@ impl Remote {
 
     /// Takes the picture that came since the last call; true when there was one.
     pub fn take_picture(&mut self) -> bool {
+        if let Some(c) = self.state.cursor.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            self.cursor = Some(c);
+        }
         let Some((width, height, pixels)) = self.state.picture.lock().unwrap_or_else(|e| e.into_inner()).take() else { return false };
         self.picture = Some(ChildSurface { width, height, pixels: Rc::new(pixels) });
         true
@@ -257,6 +271,9 @@ fn live(doc: &Document, size: (u32, u32), inbox: &Receiver<Order>, st: &State, w
             e.render_frame();
             *st.picture.lock().unwrap_or_else(|e| e.into_inner()) = Some((e.width, e.height, e.surface.clone()));
         }
+        if let Some(c) = e.take_cursor_change() {
+            *st.cursor.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
+        }
         if !loaded && crate::js::page(|p| p.ready_state) == "complete" {
             loaded = true;
             say(&e, Mail::Loaded);
@@ -291,6 +308,20 @@ fn carry_out(e: &mut AetherEngine, o: Order) -> bool {
             if let Some(js) = &mut e.js_engine {
                 let _pg = js.scope();
                 crate::js::events::fire_simple(&mut js.vm, crate::js::TargetKey::Window, "resize", false, false);
+            }
+        }
+        Order::Event(ev) => e.handle_event(ev),
+        Order::Key(key, text) => {
+            e.handle_event(crate::api::events::Event::KeyDown(key));
+            if let Some(t) = text {
+                e.handle_event(crate::api::events::Event::Text(t));
+            }
+        }
+        Order::Leave(x, y) => e.pointer_left(x, y),
+        Order::Focus(on) => {
+            if let Some(js) = &mut e.js_engine {
+                let _pg = js.scope();
+                crate::js::window::frames::frame_focus(&mut js.vm, on);
             }
         }
         Order::Look => {}
