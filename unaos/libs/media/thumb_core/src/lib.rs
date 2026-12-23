@@ -5,7 +5,7 @@
 //! everything hovered over could have something pop up to give user context"). CHARTER: Matrix — shared-core.
 //!
 //! What a picture, a film and a sound SHOW, made from a file a face reads through a [`ReadAt`], within the face's
-//! [`Caps`], cancellable at every read, and kept in a memory-only [`Cache`]. Both faces link it: the by-size view's
+//! [`Caps`], cancellable at every read, and kept in a [`Store`] (a memory-only [`Cache`]). Both faces link it: the by-size view's
 //! card and cells (usage_core's `Previews` hook, answered by the host worker in Matrix) and, later, the Finder and the
 //! UnaOS face. A text's first lines and a folder's words stay usage_core's card's: they are words, not pictures.
 //!
@@ -43,10 +43,12 @@ pub mod picture;
 pub mod poster;
 pub mod read;
 pub mod scale;
+pub mod store;
 pub mod strip;
 
-pub use cache::{Cache, Key};
+pub use cache::Cache;
 pub use read::Counted;
+pub use store::{Class, Identity, Store};
 
 /// What a file is, for its picture (the face maps its own kinds to these: usage_core's `kind_of` from type_core).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -184,11 +186,12 @@ pub struct Rgba {
 /// What a file shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Thumb {
-    /// A picture, or a film's poster with the film's length.
-    Still { pic: Rgba, length_ns: Option<u64> },
+    /// A picture, or a film's poster with the film's length. `of`: the size, as it is shown (upright, cropped), of the
+    /// picture or the film it was made from (CARD-SIZE, LEDGER SR1785); None for a page, or where it is not known.
+    Still { pic: Rgba, length_ns: Option<u64>, of: Option<(u32, u32)> },
     /// THUMB-HEIC (LEDGER SR1680): a photo by the small picture its camera stored beside it, which can be older than an
-    /// edited photo; nothing replaces it, and the card says what it is.
-    Stored(Rgba),
+    /// edited photo; nothing replaces it, and the card says what it is. `of`: the photo's own size, as above.
+    Stored { pic: Rgba, of: Option<(u32, u32)> },
     /// A sound's strip (one height 0..=255 per window) and its length.
     Strip { peaks: Vec<u8>, length_ns: Option<u64> },
     /// A sound's length only (no way to seek into it within the cap).
@@ -201,7 +204,7 @@ impl Thumb {
     /// The bytes it holds (the cache's measure).
     pub fn bytes(&self) -> usize {
         match self {
-            Thumb::Still { pic, .. } | Thumb::Stored(pic) => pic.rgba.len(),
+            Thumb::Still { pic, .. } | Thumb::Stored { pic, .. } => pic.rgba.len(),
             Thumb::Strip { peaks, .. } => peaks.len(),
             _ => 0,
         }
@@ -253,8 +256,9 @@ pub trait Host {
 
 /// THUMB-EXIF-SMALL (SR1609): what `src` can show AT ONCE, from its first bytes alone, until [`make`]'s real picture
 /// replaces it (it always must: a camera's own small picture can be older than the photo). Only a photo's embedded
-/// picture that covers `at_least` as it will be shown; None costs one read of the head, which `make` reads too.
-pub fn quick(kind: Kind, src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &Arc<AtomicBool>) -> Option<Rgba> {
+/// picture that covers `at_least` as it will be shown; None costs one read of the head, which `make` reads too. It is a
+/// [`Thumb::Still`] whose `of` is the PHOTO's size, the one `make` will say (CARD-SIZE-QUICK, LEDGER SR1825).
+pub fn quick(kind: Kind, src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &Arc<AtomicBool>) -> Option<Thumb> {
     match kind {
         Kind::Picture => picture::quick(src, caps, at_least, cancel),
         _ => None,

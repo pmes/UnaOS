@@ -198,7 +198,12 @@ fn preview(src: &Arc<Counted>, info: &pixel_core::raw::raw_core::RawInfo, len: u
         let fit = scale::fitted(w, h, caps.box_w, caps.box_h);
         f.width >= fit.0 && f.height >= fit.1 && same_shape((f.width, f.height), (w, h))
     });
-    Ok((boxed(&img, (f.width, f.height), caps)?, does))
+    let mut t = boxed(&img, (f.width, f.height), caps)?;
+    // CARD-SIZE (SR1785): the photo is the sensor's, whatever its preview holds.
+    if let (Thumb::Still { of, .. }, Some((w, h))) = (&mut t, sensor) {
+        *of = Some(if (5..=8).contains(&img.orientation) { (h, w) } else { (w, h) });
+    }
+    Ok((t, does))
 }
 
 /// The same shape within 2 %.
@@ -209,7 +214,8 @@ pub(crate) fn same_shape(a: (u32, u32), b: (u32, u32)) -> bool {
 
 /// THUMB-EXIF-SMALL (SR1609): a photo's embedded picture, upright, when it covers `at_least` (the ask's box) as the
 /// photo is shown there and has the photo's shape. Decoding it is under a millisecond; anything else about it is None.
-pub fn quick(src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &Arc<AtomicBool>) -> Option<Rgba> {
+/// The size it says is the photo's as shown, which its head states (CARD-SIZE-QUICK SR1825).
+pub fn quick(src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &Arc<AtomicBool>) -> Option<Thumb> {
     /// The EXIF block is one segment (64 KiB at most) behind at most a JFIF one; the photo's own size may lie further on.
     const EXIF: u64 = 68 << 10;
     let len = src.len();
@@ -233,12 +239,33 @@ pub fn quick(src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &A
     if has.0 < fit.0 || has.1 < fit.1 || !same_shape((s.width, s.height), (f.width, f.height)) {
         return None;
     }
-    let mut img = pixel_core::jpeg::decode_scaled(small, cover(s.width, s.height, caps), limits(caps)).ok()?.image;
+    // THUMB-EXIF-COLOUR (LEDGER SR1788): stored in the photo's colours, and the profile that says which is the photo's.
+    let mut img = pixel_core::jpeg::decode_scaled(&with_profile(small, &head), cover(s.width, s.height, caps), limits(caps)).ok()?.image;
     img.orientation = e.orientation;
     match boxed(&img, (s.width, s.height), caps) {
-        Ok(Thumb::Still { pic, .. }) => Some(pic),
+        Ok(Thumb::Still { pic, .. }) => Some(Thumb::Still { pic, length_ns: None, of: Some(shown) }),
         _ => None,
     }
+}
+
+/// `small`, a JPEG, with the ICC segments of the photo `head` begins (all of them lie before its frame header) put in
+/// front of its own, unless it has some: pixel_core joins and reads them as any JPEG's.
+fn with_profile(small: &[u8], head: &[u8]) -> Vec<u8> {
+    fn icc(b: &[u8]) -> Vec<u8> {
+        let (mut out, mut i) = (Vec::new(), 2);
+        while let Some(&[0xFF, m, a, l]) = b.get(i..i + 4) {
+            let end = i + 2 + u16::from_be_bytes([a, l]) as usize;
+            // The tables, the application segments and the comments; the frame header or anything else ends the walk.
+            let (true, Some(seg)) = (matches!(m, 0xDB | 0xC4 | 0xDD | 0xE0..=0xEF | 0xFE), b.get(i..end)) else { break };
+            if m == 0xE2 && seg.get(4..).is_some_and(|s| s.starts_with(b"ICC_PROFILE\0")) {
+                out.extend_from_slice(seg);
+            }
+            i = end;
+        }
+        out
+    }
+    let theirs = if icc(small).is_empty() { icc(head) } else { Vec::new() };
+    [&small[..2], &theirs, &small[2..]].concat()
 }
 
 /// `img` (a picture stored `w x h`, decoded whole or at 1/s) made into the box: the size the FULL picture fits it at
@@ -258,5 +285,5 @@ pub(crate) fn boxed(img: &pixel_core::Image, (w, h): (u32, u32), caps: &Caps) ->
     if let Some(p) = &img.icc {
         let _ = icc_core::apply_icc_to_srgb(p, &mut rgba);
     }
-    Ok(Thumb::Still { pic: Rgba { w, h, rgba }, length_ns: None })
+    Ok(Thumb::Still { pic: Rgba { w, h, rgba }, length_ns: None, of: Some((sw, sh)) })
 }

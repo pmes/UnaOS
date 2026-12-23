@@ -32,7 +32,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::candidates::{Candidate, CandidateKind, Plan, offered, plan};
-use crate::card::{self, Ask, Content, Layout, MAX_BYTES, MAX_LINES, Preview, Previews};
+use crate::card::{self, Preview, Previews};
 use crate::class::{Age, Class};
 use crate::model::{NodeKind, Usage};
 use crate::treemap::{Cell, Rect, Show, hit, merge_small, squarify};
@@ -89,21 +89,7 @@ pub enum Input {
 }
 
 /// The card on screen (AMBERHOVER, [`card`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Card {
-    pub item: Item,
-    pub content: Content,
-    pub layout: Layout,
-    /// Where it is (fixed while it shows: an answer only fills it).
-    pub rect: Rect,
-    /// The cell or list row it describes.
-    pub cell: Rect,
-    /// The preview's answer: `None` before the first ask.
-    pub answer: Option<Preview>,
-    /// How many times the preview hook was asked for this card.
-    pub asks: u32,
-    pub by_key: bool,
-}
+pub type Card = card::Open<Item>;
 
 /// What the platform is asked to do. Nothing here has happened yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -765,9 +751,7 @@ impl Face {
             Level::Versions => None,
         };
         let content = card::content_at(&self.usage, &item, self.level_total(), level);
-        let layout = card::layout(&content, self.w);
-        let rect = card::place(anchor, layout.w, layout.h, cell, Rect::new(0, 0, self.w, self.h));
-        self.card = Some(Card { item, content, layout, rect, cell, answer: None, asks: 0, by_key });
+        self.card = Some(Card::new(item, content, self.w, anchor, cell, Rect::new(0, 0, self.w, self.h), by_key));
     }
 
     /// The keyboard's row in the list, while it still is one.
@@ -818,7 +802,7 @@ impl Face {
     /// AMBERTHUMBS SR1484), after [`Previews::pass`] opens the pass. True when the card or a cell changed.
     pub fn poll(&mut self, previews: &mut dyn Previews) -> bool {
         previews.pass();
-        let card = self.poll_card(previews);
+        let card = self.card.as_mut().is_some_and(|c| c.poll(previews));
         let cells = self.poll_cells(previews);
         card || cells
     }
@@ -826,25 +810,6 @@ impl Face {
     /// Where the pointer last was (the pictured cells nearest it are asked first).
     pub fn pointer(&self) -> (i32, i32) {
         self.hover_at
-    }
-
-    fn poll_card(&mut self, previews: &mut dyn Previews) -> bool {
-        let Some(c) = self.card.as_mut() else { return false };
-        let (Some(kind), Some(path)) = (c.content.kind, c.content.path.clone()) else { return false };
-        let (bw, bh) = if c.layout.boxr.w > 0 { (c.layout.boxr.w as u32, c.layout.boxr.h as u32) } else { (card::BOX_W, card::BOX_H) };
-        let ask = Ask { path, kind, max_w: bw, max_h: bh, max_bytes: MAX_BYTES, max_lines: MAX_LINES };
-        let had = matches!(c.answer, Some(ref a) if *a != Preview::Pending);
-        if had && !previews.more(&ask) {
-            return false;
-        }
-        c.asks += 1;
-        let a = card::accept(&ask, previews.preview(&ask));
-        if had && a == Preview::Pending {
-            return false;
-        }
-        let changed = c.answer.as_ref() != Some(&a);
-        c.answer = Some(a);
-        changed
     }
 
     fn single_selected_target(&self) -> Option<Target> {
@@ -1241,10 +1206,9 @@ pub fn paint(f: &Face, mut labels: Option<&mut dyn Text>) -> Vec<u8> {
 }
 
 /// The card: on top of everything, its size fixed (an answer only fills the box and the reserved lines). FINDERTHUMBS
-/// (SR1498): the card is [`card::paint`]'s, the ONE card painter the browser's popover shows too; the face places it.
+/// (SR1498): the ONE card painter's, which the browser's card is drawn by too.
 fn paint_card(f: &Face, c: &Card, px: &mut [u8], w: i32, h: i32, labels: Option<&mut dyn Text>) {
-    let card = card::paint(&c.content, &c.layout, c.answer.as_ref(), f.dark, labels);
-    blit(px, w, h, c.rect, &card);
+    blit(px, w, h, c.rect, &c.paint(f.dark, labels));
 }
 
 /// Copy the `r.w x r.h` RGBA `src` onto `px` at `r`, clipped to the `w x h` picture.

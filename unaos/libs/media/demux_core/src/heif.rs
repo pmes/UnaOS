@@ -186,6 +186,8 @@ pub struct Item {
     /// `ispe` (width, height).
     pub ispe: Option<(u32, u32)>,
     pub nclx: Option<Nclx>,
+    /// `clli`: the light of its brightest pixel in nits, MaxCLL (HEIF-HDR-TONE, LEDGER SR1830).
+    pub max_cll: Option<u16>,
     /// A `colr` of type `prof` / `rICC` is associated (the profile itself: [`Heif::icc`]).
     pub icc: bool,
     /// `clap` / `irot` / `imir` in association order.
@@ -378,6 +380,7 @@ fn parse_meta(bytes: &[u8], at: usize, file_len: usize, brands: Vec<[u8; 4]>) ->
             pixi: None,
             ispe: None,
             nclx: None,
+            max_cll: None,
             icc: false,
             transforms: Vec::new(),
             extents: Err(Error::Invalid("heif: item has no iloc entry")),
@@ -562,6 +565,7 @@ fn associate(bytes: &[u8], p: &BoxHeader, it: &mut Item) -> Result<(), Error> {
             b"prof" | b"rICC" => it.icc = true,
             _ => {}
         },
+        b"clli" => it.max_cll = r.u16().ok(), // one cut short says nothing; the photo is as good as without it
         _ => {}
     }
     Ok(())
@@ -669,6 +673,10 @@ pub mod build {
         }
         b.push(if full_range { 0x80 } else { 0 });
         bx(b"colr", &b)
+    }
+    /// A `clli`: the light of the brightest pixel and of the brightest frame, in nits.
+    pub fn clli(max_cll: u16, max_fall: u16) -> Vec<u8> {
+        bx(b"clli", &[max_cll.to_be_bytes(), max_fall.to_be_bytes()].concat())
     }
     /// A `colr` holding a colour profile (HEIF-ICC SR1699).
     pub fn prof(icc: &[u8]) -> Vec<u8> {

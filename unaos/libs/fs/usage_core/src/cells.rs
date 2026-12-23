@@ -15,7 +15,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::card::{Ask, MAX_BYTES, MAX_LINES, Preview, PreviewKind, Previews, kind_of};
+use crate::card::{Ask, Preview, PreviewKind, Previews, kind_of};
 use crate::face::{Face, Target};
 use crate::model::NodeKind;
 use crate::treemap::Rect;
@@ -86,17 +86,8 @@ impl Face {
         self.pics.retain(|p, (a, _)| asks.iter().any(|k| k.path == *p && k.area == *a));
         let mut changed = false;
         for k in asks {
-            let ask = Ask { path: k.path.clone(), kind: k.kind, max_w: k.area.w as u32, max_h: k.area.h as u32, max_bytes: MAX_BYTES, max_lines: MAX_LINES };
-            let had = self.pics.get(&k.path).and_then(|p| p.1.as_ref()).filter(|a| **a != Preview::Pending);
-            if had.is_some() && !previews.more(&ask) {
-                continue;
-            }
-            // Asked again after a first picture (SR1609): the cell changes when another one comes, and keeps what it
-            // shows while nothing does.
-            let a = crate::card::accept(&ask, previews.preview(&ask));
-            if a == Preview::Pending && had.is_some() || had == Some(&a) {
-                continue;
-            }
+            let ask = Ask::at(k.path.clone(), k.kind, k.area.w as u32, k.area.h as u32);
+            let Some(a) = crate::card::news(&ask, self.pics.get(&k.path).and_then(|p| p.1.as_ref()), previews) else { continue };
             changed |= a != Preview::Pending;
             self.pics.insert(k.path, (k.area, Some(a)));
         }

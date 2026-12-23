@@ -324,6 +324,83 @@ fn amberthumbs_host_changed_and_deleted_files() {
     assert_eq!(th.cache_bytes().0, 0);
 }
 
+// ---- THUMB-STORE-TRAIT (LEDGER SR1787): what is kept is a file's contents, not its path ----
+
+/// A store that counts what it is asked, over the memory one.
+struct Counted(thumb_core::Cache, std::sync::Arc<std::sync::Mutex<(u32, u32)>>);
+impl thumb_core::Store for Counted {
+    fn get(&mut self, id: &thumb_core::Identity, class: thumb_core::Class) -> Option<thumb_core::Thumb> {
+        let t = self.0.get(id, class);
+        self.1.lock().unwrap().0 += t.is_some() as u32;
+        t
+    }
+    fn put(&mut self, id: &thumb_core::Identity, class: thumb_core::Class, t: thumb_core::Thumb) {
+        assert_eq!(class, Caps::HOST.class());
+        self.1.lock().unwrap().1 += 1;
+        self.0.put(id, class, t)
+    }
+    fn holds(&self, id: &thumb_core::Identity) -> bool {
+        self.0.holds(id)
+    }
+    fn forget(&mut self, id: &thumb_core::Identity) {
+        self.0.forget(id)
+    }
+    fn set_cap(&mut self, cap: usize) {
+        self.0.set_cap(cap)
+    }
+    fn used(&self) -> (usize, usize) {
+        self.0.used()
+    }
+}
+
+#[test]
+fn thumbstore_the_service_keeps_contents_not_paths() {
+    let t = tempfile::tempdir().unwrap();
+    let p = |n: &str| t.path().join(n);
+    std::fs::write(p("a.png"), png(300, 600)).unwrap();
+    std::fs::hard_link(p("a.png"), p("b.png")).unwrap();
+    let n = std::sync::Arc::new(std::sync::Mutex::new((0, 0)));
+    let svc = matrix::thumbs::ThumbService::over(Config::default(), Box::new(Counted(thumb_core::Cache::new(1 << 20), n.clone())));
+    let mut th = svc.client(t.path().to_path_buf());
+    let mut size = |name: &str| {
+        th.pass();
+        th.pass(); // the last answers are let go: what comes is the store's or made
+        match answer(&mut th, &ask(&format!("/{name}"), PreviewKind::Picture, 160, 120), LONG) {
+            Preview::Still { still, .. } => ((still.w, still.h), still.of),
+            p => panic!("{p:?}"),
+        }
+    };
+    let tall = ((60, 120), Some((300, 600)));
+    assert_eq!(size("a.png"), tall);
+    assert_eq!(*n.lock().unwrap(), (0, 1), "made once and kept");
+    assert_eq!(size("b.png"), tall);
+    assert_eq!(*n.lock().unwrap(), (1, 1), "another name of the same file: the same picture");
+    // The same path, its contents changed: never the old one.
+    std::thread::sleep(Duration::from_millis(20));
+    std::fs::write(p("a.png"), png(600, 300)).unwrap();
+    assert_eq!(size("a.png"), ((160, 80), Some((600, 300))));
+    assert_eq!(*n.lock().unwrap(), (1, 2));
+    // Renamed: right, and on a host made again (its ctime moved; on UnaFS a rename will not move the contents' number).
+    std::thread::sleep(Duration::from_millis(20));
+    std::fs::rename(p("a.png"), p("c.png")).unwrap();
+    assert_eq!(size("c.png"), ((160, 80), Some((600, 300))));
+    assert_eq!(*n.lock().unwrap(), (1, 3));
+}
+
+/// HEAD-LINES (LEDGER SR1785): a file whose name says text and whose bytes do not shows no lines.
+#[test]
+fn headlines_a_text_by_name_only() {
+    let t = tempfile::tempdir().unwrap();
+    std::fs::write(t.path().join("a.txt"), [b"PK\x03\x04\0\0".as_slice(), &[0xD8; 600]].concat()).unwrap();
+    // 2,048 bytes are read: the last letter is cut in half there.
+    std::fs::write(t.path().join("b.txt"), "\u{e9}".repeat(1_000) + "\n1" + &"\u{e9}".repeat(1_000)).unwrap();
+    let mut th = Thumbs::new(t.path().to_path_buf(), Config::default());
+    th.pass();
+    assert_eq!(answer(&mut th, &ask("/a.txt", PreviewKind::Text, 160, 120), LONG), Preview::None);
+    let want = vec!["\u{e9}".repeat(1_000), "1".to_string() + &"\u{e9}".repeat(23)];
+    assert_eq!(answer(&mut th, &ask("/b.txt", PreviewKind::Text, 160, 120), LONG), Preview::Lines(want));
+}
+
 // ---- the live view ----
 
 #[test]

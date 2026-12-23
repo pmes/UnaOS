@@ -1,0 +1,28 @@
+# =====================================================================
+# CRATE: vessels/matrix-view/Cargo.toml
+# DESCRIPTION: Matrix's file window (BROWSER-CARD-WINDOW, LEDGER SR1829).
+#              A window over matrix::face: one Quartzite Surface on AppKit
+#              and GTK. What it shows and does is usage_core's; it holds
+#              the window, the loop and the command line.
+# =====================================================================
+
+[package]
+name = "matrix-view"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+
+[dependencies]
+matrix = { path = "../../handlers/matrix" }
+usage_core = { path = "../../unaos/libs/fs/usage_core" }
+bandy = { path = "../../libs/bandy" }
+quartzite = { path = "../../libs/quartzite", default-features = false }
+tokio = { version = "1.53", features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }
+
+[features]
+default = []
+gtk = ["quartzite/gtk"]
+macos = ["quartzite/macos"]
+
+[dev-dependencies]
+tempfile = "3"

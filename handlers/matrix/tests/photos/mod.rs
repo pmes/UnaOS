@@ -3,8 +3,8 @@
 
 //! FINDERTHUMBS (SR1499, SR1500): a folder of `n` synthetic photos written inside a FRESH test directory with
 //! pixel_core's in-tree JPEG writer (SR1489's `jpeg_synth`, reused by path). Eight distinct JPEGs, every other name
-//! a hard link to one of them: 5,000 names cost eight files of bytes, and each name is still its own path to the
-//! thumbnail worker (the cache keys a path, its length and its time).
+//! a hard link to one of them: 5,000 names cost eight files of bytes. Since THUMB-STORE-TRAIT (LEDGER SR1787) the names of
+//! one file share its one picture, so at most eight are ever made: what is asked and when is each name's own still.
 
 #[path = "../../../../unaos/libs/media/pixel_core/tests/common/jpeg_synth.rs"]
 #[allow(dead_code)]

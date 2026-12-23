@@ -49,6 +49,95 @@ fn lut16_cmyk_parses_and_maps_white_and_black() {
     assert_eq!(px, [10, 20, 30, 40]);
 }
 
+/// HEIF-NCLX-WIDE (SR1788): what Chromium 158 shows for one AVIF of five flat colours whose `colr` nclx was set to each
+/// pair (docs/dev/evidence/wave36-seat/thumbcards/nclx.txt); the first row is the picture as decoded.
+#[test]
+fn code_points_against_chromium() {
+    let plain = [[200, 100, 50], [59, 181, 90], [39, 71, 200], [128, 128, 128], [90, 30, 30]];
+    for (p, t, want) in [
+        (1u16, 4u16, [[201, 100, 46], [56, 182, 90], [34, 69, 201], [129, 129, 129], [90, 24, 24]]),
+        (1, 5, [[189, 76, 26], [35, 166, 66], [16, 47, 189], [106, 106, 106], [66, 8, 8]]),
+        (1, 8, [[229, 168, 122], [132, 219, 160], [109, 144, 229], [188, 188, 188], [160, 96, 96]]),
+        (4, 13, [[232, 93, 30], [0, 178, 84], [0, 89, 206], [128, 128, 128], [107, 27, 26]]),
+        (5, 13, [[203, 100, 51], [44, 181, 92], [37, 71, 199], [128, 128, 128], [92, 30, 30]]),
+        (6, 13, [[196, 102, 49], [72, 179, 89], [47, 75, 200], [128, 128, 128], [88, 32, 30]]),
+        (8, 13, [[222, 92, 32], [0, 186, 81], [6, 67, 207], [128, 128, 128], [102, 23, 27]]),
+        (9, 1, [[241, 76, 29], [0, 190, 73], [0, 72, 209], [128, 128, 128], [112, 6, 28]]),
+        (9, 14, [[241, 76, 29], [0, 190, 73], [0, 72, 209], [128, 128, 128], [112, 6, 28]]),
+        (11, 13, [[211, 93, 32], [0, 184, 77], [29, 71, 208], [128, 128, 128], [96, 24, 28]]),
+        (12, 13, [[215, 93, 31], [0, 184, 77], [27, 72, 208], [128, 128, 128], [98, 24, 27]]),
+        (12, 2, [[215, 93, 31], [0, 184, 77], [27, 72, 208], [128, 128, 128], [98, 24, 27]]),
+        (22, 13, [[202, 102, 49], [51, 177, 90], [39, 79, 200], [128, 128, 128], [91, 32, 30]]),
+    ] {
+        let mut px: Vec<u8> = plain.iter().flat_map(|c| [c[0], c[1], c[2], 77]).collect();
+        icc_core::code_points_to_srgb(p, t).expect("converted").apply_rgba(&mut px);
+        let most = px.chunks(4).zip(&want).flat_map(|(a, b)| (0..3).map(move |k| a[k].abs_diff(b[k]))).max().unwrap();
+        println!("{p}/{t}: {most} of 255 at most: {px:?}");
+        assert!(most <= 3, "{p}/{t}: {most}");
+        assert!(px.chunks(4).all(|c| c[3] == 77));
+    }
+    // sRGB's own by any of its names, unstated primaries, and what needs tone mapping or is not read: left alone.
+    for (p, t) in [(1, 13), (1, 1), (1, 2), (1, 6), (1, 14), (1, 15), (2, 13), (2, 2), (9, 16), (9, 18), (12, 16), (10, 13), (9, 0), (0, 13), (500, 13)] {
+        assert!(icc_core::code_points_to_srgb(p, t).is_none(), "{p}/{t}");
+    }
+}
+
+/// HEIF-HDR-TONE (LEDGER SR1830): PQ and HLG as Chromium 158 shows them, 985 patches a line (tests/hdr_chromium.txt), with the
+/// photo's stated peak (`100` is under the page's own white) and without one.
+#[test]
+fn hdr_against_chromium() {
+    let mut patches: Vec<[u8; 3]> = (0..=255).map(|v| [v; 3]).collect();
+    let axis = [0u8, 32, 64, 96, 128, 160, 192, 224, 255];
+    for r in axis {
+        for g in axis {
+            patches.extend(axis.map(|b| [r, g, b]));
+        }
+    }
+    let mut lines = 0;
+    for l in include_str!("hdr_chromium.txt").lines().filter(|l| !l.starts_with('#')) {
+        let (what, hex) = l.split_once(' ').unwrap();
+        let v: Vec<Option<u16>> = what.split('/').map(|s| s.parse().ok()).collect();
+        let want: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect();
+        assert_eq!(want.len(), patches.len() * 3);
+        let mut px: Vec<u8> = patches.iter().flat_map(|p| [p[0], p[1], p[2], 77]).collect();
+        assert!(icc_core::hdr_to_srgb(v[0].unwrap(), v[1].unwrap(), v[2], &mut px), "{what}");
+        let off = |i: usize| (0..3).map(|k| px[i * 4 + k].abs_diff(want[i * 3 + k])).max().unwrap();
+        let worst = (0..patches.len()).max_by_key(|&i| off(i)).unwrap();
+        println!("{what}: {} of 255 at most, at {:?}", off(worst), patches[worst]);
+        assert!(off(worst) <= 3, "{what}: {:?}", patches[worst]);
+        assert!(px.chunks(4).all(|c| c[3] == 77), "alpha is left alone");
+        if v[2].is_none() {
+            // A peak of 0 states none, and one of 1000 is what none means; unstated primaries are BT.709's.
+            for (p, c) in [(v[0], Some(0)), (v[0], Some(1000)), (v[0].map(|p| if p == 1 { 2 } else { p }), None)] {
+                let mut again: Vec<u8> = patches.iter().flat_map(|p| [p[0], p[1], p[2], 77]).collect();
+                assert!(icc_core::hdr_to_srgb(p.unwrap(), v[1].unwrap(), c, &mut again) && again == px, "{what} {p:?} {c:?}");
+            }
+        }
+        lines += 1;
+    }
+    assert_eq!(lines, 16);
+    // Any other transfer, and primaries that are not read: nothing is touched.
+    for t in (0..=20).filter(|t| ![16, 18].contains(t)).chain([255, 65535]) {
+        let mut px = [200u8, 100, 50, 9];
+        assert!(!icc_core::hdr_to_srgb(9, t, Some(400), &mut px) && px == [200, 100, 50, 9], "{t}");
+    }
+    for p in [0, 3, 10, 13, 500] {
+        let mut px = [200u8, 100, 50, 9];
+        assert!(!icc_core::hdr_to_srgb(p, 16, None, &mut px) && px == [200, 100, 50, 9], "{p}");
+    }
+}
+
+#[test]
+#[ignore = "a measurement: what it costs"]
+fn hdr_cost() {
+    let mut px: Vec<u8> = (0..4_000_000u32).flat_map(|i| [(i % 256) as u8, (i / 256 % 256) as u8, (i / 65536) as u8, 255]).collect();
+    for t in [16, 18] {
+        let s = std::time::Instant::now();
+        icc_core::hdr_to_srgb(9, t, None, &mut px);
+        println!("MEASURE transfer {t}: {:.0} ms for 4 million pixels", s.elapsed().as_secs_f64() * 1000.0);
+    }
+}
+
 #[test]
 fn srgb_round_trip_is_identity() {
     // The built-in sRGB through the full pipeline (no short-circuit): PCS D50 and back out through Bradford.

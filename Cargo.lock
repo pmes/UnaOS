@@ -1959,6 +1959,7 @@ dependencies = [
  "h264_core",
  "hevc_core",
  "http_core",
+ "icc_core",
  "infer_core",
  "log",
  "pixel_core",
@@ -2771,6 +2772,18 @@ dependencies = [
  "trash_core",
  "una-abi",
  "unafs",
+ "usage_core",
+]
+
+[[package]]
+name = "matrix-view"
+version = "0.1.0"
+dependencies = [
+ "bandy",
+ "matrix",
+ "quartzite",
+ "tempfile",
+ "tokio",
  "usage_core",
 ]
 

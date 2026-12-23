@@ -25,14 +25,15 @@
 //!   a pipe, a device or a socket is refused unopened), then `O_NOFOLLOW | O_NONBLOCK` (a link or a pipe swapped in
 //!   after the `lstat` cannot be followed or block), `O_NOATIME` when the file is ours (the scan must not change the
 //!   volume it measures), then `fstat` must be the same regular file the `lstat` saw (device, inode, length, time).
-//! - **Memory only** (C6): thumb_core's `Cache`, keyed by path, length, modification time and CHANGE time (THUMB-CACHE
-//!   SR1611: the kernel's ctime moves on every write and no program can set it back, so a file rewritten to the same
-//!   length with its old date restored is a new picture); [`Thumbs::rescanned`] forgets what a rescan no longer has; a
-//!   deleted file fails its `lstat` and shows no picture. Nothing is written anywhere.
+//! - **Memory only** (C6): thumb_core's `Cache` behind its `Store` trait (THUMB-STORE-TRAIT, LEDGER SR1787), keyed by the
+//!   file's device, inode, length, modification time and CHANGE time (THUMB-CACHE SR1611: the kernel's ctime moves on
+//!   every write and no program can set it back, so a file rewritten to the same length with its old date restored is a
+//!   new picture; it moves on a rename too, so a renamed file is made again here); [`Thumbs::rescanned`] forgets what a
+//!   rescan no longer has; a deleted file fails its `lstat` and shows no picture. Nothing is written anywhere.
 //! - **ONE per process** (FINDERTHUMBS, LEDGER SR1499): the threads, the budget and the cache are a
 //!   [`ThumbService`] (the process's is [`service`]: Lumen and Una run Matrix in-process, so the by-size view and the
 //!   sidebar's browser share it and no picture crosses the bus); each screen asks through its own [`ThumbClient`]
-//!   (its passes, its wanted asks, at most [`CLIENT_ASKS`]); the cache is keyed by ABSOLUTE path. The order and the
+//!   (its passes, its wanted asks, at most [`CLIENT_ASKS`]); one kept picture serves every screen. The order and the
 //!   fairness between clients are stated on [`ThumbService`].
 
 use std::fs::{File, Metadata};
@@ -47,7 +48,7 @@ use std::time::{Duration, Instant};
 
 use gneiss_pal::dsp::file_at;
 use gneiss_pal::dsp::video::{VideoDecoder, decoder_for};
-use thumb_core::{Cache, Caps, FirstPicture, HeifItem, Host, Key, Kind, Nclx, Packet, ReadAt, ReadFault, Rgba, Thumb, Track, Why};
+use thumb_core::{Cache, Caps, FirstPicture, HeifItem, Host, Identity, Kind, Nclx, Packet, ReadAt, ReadFault, Rgba, Store, Thumb, Track, Why};
 use usage_core::card::{Ask, Preview, PreviewKind, Previews, Still};
 
 /// How the host's threads run.
@@ -358,7 +359,7 @@ struct Want {
     at: usize,
     /// The looker has been at it: it must be made. The file it opened for it (a few are kept open, [`OPEN_FILES`]).
     looked: bool,
-    file: Option<(File, Key)>,
+    file: Option<(File, Identity)>,
     /// Its first picture is on the screen (SR1609): made after those with nothing there.
     first: bool,
 }
@@ -410,7 +411,11 @@ struct Shared {
     last: [u64; 2],
     jobs: Vec<Job>,
     running_now: u32,
-    cache: Cache,
+    store: Box<dyn Store + Send>,
+    /// The path each kept file was last seen at, for a rescan to say which are gone.
+    names: HashMap<Identity, String>,
+    /// `names` is cut back to what the store still holds when it reaches this many.
+    names_most: usize,
     stats: Stats,
     stop: bool,
     paused: bool,
@@ -418,10 +423,24 @@ struct Shared {
     started: Vec<String>,
 }
 
+const NAMES: usize = 1024;
+
+impl Shared {
+    fn keep(&mut self, id: Identity, abs: &Path, class: thumb_core::Class, t: Thumb) {
+        self.store.put(&id, class, t);
+        self.names.insert(id, abs.to_string_lossy().into_owned());
+        if self.names.len() >= self.names_most {
+            let store = &self.store;
+            self.names.retain(|id, _| store.holds(id));
+            self.names_most = (self.names.len() * 2).max(NAMES);
+        }
+    }
+}
+
 type Sh = Arc<(Mutex<Shared>, Condvar)>;
 
 /// THE ONE THUMBNAIL SERVICE of a process (FINDERTHUMBS SR1499): one looker, [`Config::workers`] makers, one budget, one
-/// memory-only cache keyed by ABSOLUTE path; each screen (the by-size view, the sidebar's browser) holds a [`ThumbClient`].
+/// memory-only store; each screen (the by-size view, the sidebar's browser) holds a [`ThumbClient`].
 ///
 /// **Order and fairness.** The threads serve the union of the clients' wanted asks. The looker and the makers each
 /// take the next job from the client after the one they served last that still wants something (round robin over the
@@ -449,6 +468,11 @@ pub fn service() -> Arc<ThumbService> {
 impl ThumbService {
     /// A service of its own (the process's is [`service`]; a test or a bench makes its own).
     pub fn new(cfg: Config) -> Arc<ThumbService> {
+        ThumbService::over(cfg, Box::new(Cache::new(cfg.cache_bytes)))
+    }
+
+    /// The same, keeping its pictures in `store` (THUMB-STORE-TRAIT SR1787).
+    pub fn over(cfg: Config, store: Box<dyn Store + Send>) -> Arc<ThumbService> {
         let sh: Sh = Arc::new((
             Mutex::new(Shared {
                 clients: BTreeMap::new(),
@@ -456,7 +480,9 @@ impl ThumbService {
                 last: [0; 2],
                 jobs: Vec::new(),
                 running_now: 0,
-                cache: Cache::new(cfg.cache_bytes),
+                store,
+                names: HashMap::new(),
+                names_most: NAMES,
                 stats: Stats::default(),
                 stop: false,
                 paused: false,
@@ -559,7 +585,7 @@ impl ThumbClient {
     /// The service's cache: bytes held and its cap.
     pub fn cache_bytes(&self) -> (usize, usize) {
         let g = self.svc.sh.0.lock().unwrap();
-        (g.cache.used(), g.cache.cap())
+        g.store.used()
     }
 
     /// How many of its asks are still wanted and not yet started.
@@ -597,7 +623,7 @@ impl ThumbClient {
         }
         let most = g.clients.values().map(|c| c.room).max().unwrap_or(0);
         let one = cfg.caps.box_w as usize * cfg.caps.box_h as usize * 4;
-        g.cache.set_cap((most * KEEP_SCREENS).saturating_mul(one).min(cfg.cache_max).max(cfg.cache_bytes));
+        g.store.set_cap((most * KEEP_SCREENS).saturating_mul(one).min(cfg.cache_max).max(cfg.cache_bytes));
     }
 
     /// A rescan: forget every picture under this client's root that the new scan does not have (C6).
@@ -605,7 +631,14 @@ impl ThumbClient {
         let mut g = self.svc.sh.0.lock().unwrap();
         let Some(root) = g.clients.get(&self.id).map(|c| c.root.clone()) else { return };
         let kept: BTreeSet<String> = usage.nodes.iter().map(|n| abs_of(&root, &n.path).to_string_lossy().into_owned()).collect();
-        g.cache.retain(|p| !Path::new(p).starts_with(&root) || kept.contains(p));
+        let g = &mut *g;
+        g.names.retain(|id, p| {
+            let stays = !Path::new(p).starts_with(&root) || kept.contains(p);
+            if !stays {
+                g.store.forget(id);
+            }
+            stays
+        });
         if let Some(c) = g.clients.get_mut(&self.id) {
             c.answers.retain(|a, _| usage.find(&a.path).is_some());
         }
@@ -684,7 +717,7 @@ const MAKE: usize = 1;
 
 /// The next job of the looker or of a maker, by the stated order; every other client's ask for the same file (and the
 /// same text limits) at the same step joins it.
-fn next_job(g: &mut Shared, step: usize) -> Option<(Job, Option<(File, Key)>)> {
+fn next_job(g: &mut Shared, step: usize) -> Option<(Job, Option<(File, Identity)>)> {
     let due = |w: &Want| w.looked == (step == MAKE);
     let blank = g.clients.values().any(|c| c.queue.values().any(|w| due(w) && !w.first));
     let due = |w: &Want| due(w) && w.first != blank;
@@ -710,7 +743,7 @@ fn next_job(g: &mut Shared, step: usize) -> Option<(Job, Option<(File, Key)>)> {
 }
 
 /// Wait for a job at `step`; None when the service stops.
-fn wait_for(sh: &Sh, step: usize) -> Option<(u64, PathBuf, Vec<Ask>, Arc<AtomicBool>, Option<(File, Key)>)> {
+fn wait_for(sh: &Sh, step: usize) -> Option<(u64, PathBuf, Vec<Ask>, Arc<AtomicBool>, Option<(File, Identity)>)> {
     let (m, cv) = &**sh;
     let mut g = m.lock().unwrap();
     loop {
@@ -750,12 +783,12 @@ fn kind_of(k: PreviewKind) -> Option<Kind> {
 /// A made thumbnail as the ask wants it: a picture scaled into the ask's box by thumb_core (never enlarged).
 fn answer_of(t: &Thumb, ask: &Ask) -> Preview {
     match t {
-        Thumb::Stored(pic) => match thumb_core::scale::into_box(pic.w, pic.h, &pic.rgba, ask.max_w, ask.max_h) {
-            Some(p) => Preview::Stored(Still { w: p.w, h: p.h, rgba: p.rgba }),
+        Thumb::Stored { pic, of } => match thumb_core::scale::into_box(pic.w, pic.h, &pic.rgba, ask.max_w, ask.max_h) {
+            Some(p) => Preview::Stored(Still { w: p.w, h: p.h, rgba: p.rgba, of: *of }),
             None => Preview::None,
         },
-        Thumb::Still { pic, length_ns } => match thumb_core::scale::into_box(pic.w, pic.h, &pic.rgba, ask.max_w, ask.max_h) {
-            Some(p) => Preview::Still { still: Still { w: p.w, h: p.h, rgba: p.rgba }, length_ns: *length_ns },
+        Thumb::Still { pic, length_ns, of } => match thumb_core::scale::into_box(pic.w, pic.h, &pic.rgba, ask.max_w, ask.max_h) {
+            Some(p) => Preview::Still { still: Still { w: p.w, h: p.h, rgba: p.rgba, of: *of }, length_ns: *length_ns },
             None => Preview::None,
         },
         Thumb::Strip { peaks, length_ns: Some(n) } => Preview::Strip { peaks: peaks.clone(), length_ns: *n },
@@ -785,8 +818,7 @@ fn text_head(abs: &Path, ask: &Ask, n: &mut Stats) -> Made {
     if file.take(ask.max_bytes as u64).read_to_end(&mut head).is_err() {
         return Made::Nothing;
     }
-    let text = String::from_utf8_lossy(&head);
-    Made::Text(Preview::Lines(text.lines().take(ask.max_lines as usize).map(|l| l.replace('\t', "    ")).collect()))
+    Made::Text(usage_core::card::head_lines(&head, ask.max_lines))
 }
 
 /// What a look found.
@@ -794,7 +826,7 @@ enum Looked {
     /// Answered: nothing to make.
     Done(Made),
     /// To be made: the file opened for it, and its own small picture if it has one that will do.
-    Make { file: Option<(File, Key)>, first: Option<Thumb> },
+    Make { file: Option<(File, Identity)>, first: Option<Thumb> },
 }
 
 /// THE LOOKER: every wanted ask once, in the stated order, answering what needs no making.
@@ -838,8 +870,8 @@ fn look_one(abs: &Path, asks: &[Ask], flag: &Arc<AtomicBool>, cfg: &Config, sh: 
         return Looked::Done(Made::Nothing);
     }
     let Some(kind) = asks.first().and_then(|a| kind_of(a.kind)) else { return Looked::Done(text_head(abs, &asks[0], n)) };
-    let key = key_of(abs, &md);
-    if let Some(t) = sh.0.lock().unwrap().cache.get(&key).cloned() {
+    let key = identity_of(&md);
+    if let Some(t) = sh.0.lock().unwrap().store.get(&key, cfg.caps.class()) {
         n.cache_hits += 1;
         return Looked::Done(Made::Thumb(t));
     }
@@ -849,11 +881,11 @@ fn look_one(abs: &Path, asks: &[Ask], flag: &Arc<AtomicBool>, cfg: &Config, sh: 
     let at_least = asks.iter().fold((0, 0), |m, a| (m.0.max(a.max_w), m.1.max(a.max_h)));
     let first = file.try_clone().ok().and_then(|f| file_at::from_file(f).ok()).and_then(|src| thumb_core::quick(kind, src, &cfg.caps, at_least, flag));
     n.firsts += first.is_some() as u64;
-    Looked::Make { file: Some((file, key)), first: first.map(|pic| Thumb::Still { pic, length_ns: None }) }
+    Looked::Make { file: Some((file, key)), first }
 }
 
-fn key_of(abs: &Path, md: &Metadata) -> Key {
-    Key { path: abs.to_string_lossy().into_owned(), len: md.len(), mtime_ns: mtime_ns(md), change: change_of(md) }
+fn identity_of(md: &Metadata) -> Identity {
+    Identity { volume: md.dev(), object: md.ino(), len: md.len(), mtime_ns: mtime_ns(md), change: change_of(md) }
 }
 
 /// Every wanter answered from what was made: the final answer (a first picture's place is taken).
@@ -897,7 +929,7 @@ fn work(cfg: Config, sh: Sh, gate: Arc<Gate>) {
 
 /// Make one: what it shows, and whether it spent its deadline.
 #[allow(clippy::too_many_arguments)]
-fn make_one(abs: &Path, ask: &Ask, file: Option<(File, Key)>, flag: &Arc<AtomicBool>, cfg: &Config, sh: &Sh, host: &mut Maker, n: &mut Stats) -> (Made, bool) {
+fn make_one(abs: &Path, ask: &Ask, file: Option<(File, Identity)>, flag: &Arc<AtomicBool>, cfg: &Config, sh: &Sh, host: &mut Maker, n: &mut Stats) -> (Made, bool) {
     let nothing = (Made::Nothing, false);
     let Some(kind) = kind_of(ask.kind) else { return nothing };
     // Not kept open since the look: the ONE open again, by what is there now.
@@ -906,10 +938,10 @@ fn make_one(abs: &Path, ask: &Ask, file: Option<(File, Key)>, flag: &Arc<AtomicB
         None => {
             let Ok((f, md)) = open_regular(abs) else { return nothing };
             n.opens += 1;
-            (f, key_of(abs, &md))
+            (f, identity_of(&md))
         }
     };
-    if let Some(t) = sh.0.lock().unwrap().cache.get(&key).cloned() {
+    if let Some(t) = sh.0.lock().unwrap().store.get(&key, cfg.caps.class()) {
         n.cache_hits += 1; // made for another ask since the look
         return (Made::Thumb(t), false);
     }
@@ -921,7 +953,7 @@ fn make_one(abs: &Path, ask: &Ask, file: Option<(File, Key)>, flag: &Arc<AtomicB
     // A thumbnail stopped because nobody wants it is not kept (it may be wanted again); one that spent its deadline is
     // kept as no picture (it would cost as much again).
     if src.fired() || !matches!(t, Thumb::Nothing(Why::Cancelled)) {
-        sh.0.lock().unwrap().cache.put(key, t.clone());
+        sh.0.lock().unwrap().keep(key, abs, cfg.caps.class(), t.clone());
     }
     (Made::Thumb(t), src.fired())
 }

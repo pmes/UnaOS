@@ -17,17 +17,21 @@
 //! * **When.** Only once the viewport has rested [`SETTLE_MS`] (a fling shows glyphs and makes nothing); a row's card
 //!   after the pointer (or the keyboard's focus) has rested on it [`DWELL_MS`]; Escape closes it. The clock is the
 //!   HOST's: [`Browse`] is fed its milliseconds and keeps none of its own.
-//! * **The card** is the usage view's ONE card ([`crate::card::content_of_entry`], [`crate::card::paint`]).
+//! * **The card** is the usage view's ONE card ([`crate::card::content_of_entry`], [`crate::card::Open`]).
+//! * **A face holds one [`Pane`]** a folder (BROWSER-CARD, LEDGER SR1786): all of the above behind one call a frame.
 //!
 //! [`paint_list`] draws the same rule as pixels: the frames for Peter, and the UNA tree pane's painter when it links
 //! this rule (owed).
 
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use crate::card::{self, Ask, Content, Layout, MAX_BYTES, MAX_LINES, PreviewKind, Still, kind_of};
+use crate::card::{self, Ask, Open, Preview, PreviewKind, Previews, Still, kind_of};
 use crate::face::{Text, blit, fill, rgba, tok};
+use crate::held::Facts;
+use crate::model::{Count, Usage};
 use crate::treemap::Rect;
 
 /// The host's settle: asks wait until the viewport has not moved for this long.
@@ -287,7 +291,7 @@ pub fn asks(rows: &[Row], mode: Mode, view: View) -> Vec<Ask> {
             let Shows::Picture(kind, _) = shows(&r.name, r.kind) else { return None };
             let (x, y) = item_rect(mode, view.w, i).centre();
             let d = (x - cx) as i64 * (x - cx) as i64 + (y - cy) as i64 * (y - cy) as i64;
-            Some((d, i, Ask { path: r.path.clone(), kind, max_w: w, max_h: h, max_bytes: MAX_BYTES, max_lines: MAX_LINES }))
+            Some((d, i, Ask::at(r.path.clone(), kind, w, h)))
         })
         .collect();
     v.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -396,24 +400,186 @@ impl Browse {
 
 // ---- the card of a row ----
 
-/// The card of the browser row at `path`: its words ([`card::content_of_entry`]) and its layout at the card's full
-/// width (the popover is its own surface, not clipped by the narrow pane).
-pub fn row_card(u: &crate::model::Usage, facts: &crate::held::Facts, path: &str) -> (Content, Layout) {
-    let c = card::content_of_entry(u, facts, path);
-    let l = card::layout(&c, card::CARD_W + 16);
-    (c, l)
+/// The card of the row `row` (its rectangle in the view), number `i`: the usage view's words for the same thing
+/// ([`card::content_of_entry`]) at the card's full width, for it is its own surface over the window, not cut by a narrow
+/// pane. `bounds` is where in the view's coordinates it may stand.
+pub fn row_card(i: usize, u: &Usage, facts: &Facts, path: &str, row: Rect, bounds: Rect, by_key: bool) -> Open<usize> {
+    Open::new(i, card::content_of_entry(u, facts, path), card::CARD_W + 16, (row.x + row.w, row.y + row.h / 2), row, bounds, by_key)
 }
 
-/// The card's own preview ask (its box), as the usage view's card asks.
-pub fn card_ask(c: &Content, l: &Layout) -> Option<Ask> {
-    let (kind, path) = (c.kind?, c.path.clone()?);
-    let (w, h) = if l.boxr.w > 0 { (l.boxr.w as u32, l.boxr.h as u32) } else { (card::BOX_W, card::BOX_H) };
-    Some(Ask { path, kind, max_w: w, max_h: h, max_bytes: MAX_BYTES, max_lines: MAX_LINES })
+/// What a face knows of its folder's sizes (BROWSER-CARD-BIG, LEDGER SR1828).
+#[derive(Clone, Copy)]
+pub enum Known<'a> {
+    /// The folder's usage, walked to its end.
+    Whole(&'a Usage),
+    /// The walk is under way, or was given up: what it has counted.
+    SoFar(&'a Count),
 }
 
-/// Where a `w x h` card opens beside `row` (in the view's coordinates) inside `bounds`: the usage view's one rule.
-pub fn card_rect(row: Rect, w: i32, h: i32, bounds: Rect) -> Rect {
-    card::place((row.x + row.w, row.y + row.h / 2), w, h, row, bounds)
+/// ONE FOLDER OF THE BROWSER (BROWSER-CARD, LEDGER SR1786): its rows, what they show, and the card. A face hands it the
+/// pointer, the keyboard's row, the scroll and its clock, calls [`Pane::poll`] on its frame pass, and draws.
+pub struct Pane {
+    rows: Vec<Row>,
+    mode: Mode,
+    view: View,
+    bounds: Rect,
+    browse: Browse,
+    card: Option<Open<usize>>,
+    /// The card opened before the folder's sizes were in: its entry's facts, until it is filled with them.
+    early: Option<Facts>,
+    /// Where along its row the pointer last was.
+    along: i32,
+    /// The visible rows' answers.
+    pics: BTreeMap<String, Preview>,
+}
+
+impl Pane {
+    /// `rows` in `view`; a card may stand anywhere in `bounds` (the view's own coordinates: the window around it).
+    pub fn new(rows: Vec<Row>, mode: Mode, view: View, bounds: Rect) -> Pane {
+        Pane { rows, mode, view, bounds, browse: Browse::new(), card: None, early: None, along: 0, pics: BTreeMap::new() }
+    }
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+    pub fn view(&self) -> View {
+        self.view
+    }
+    pub fn selected(&self) -> Option<usize> {
+        self.browse.selected()
+    }
+    /// The card on screen.
+    pub fn card(&self) -> Option<&Open<usize>> {
+        self.card.as_ref()
+    }
+    /// The picture that came for the row at `path`.
+    pub fn picture(&self, path: &str) -> Option<&Still> {
+        match self.pics.get(path) {
+            Some(Preview::Still { still, .. } | Preview::Stored(still)) => Some(still),
+            _ => None,
+        }
+    }
+    /// The pointer or the keyboard rests on a row: its card will want the folder's model.
+    pub fn resting(&self) -> bool {
+        self.browse.rest.is_some()
+    }
+    /// Row `i` where the view shows it.
+    pub fn row_rect(&self, i: usize) -> Rect {
+        let r = item_rect(self.mode, self.view.w, i);
+        Rect::new(r.x, r.y - self.view.scroll, r.w, r.h)
+    }
+    /// The row at a point of the view.
+    pub fn row_at(&self, (x, y): (i32, i32)) -> Option<usize> {
+        if !Rect::new(0, 0, self.view.w, self.view.h).contains(x, y) {
+            return None;
+        }
+        visible(self.mode, self.view, self.rows.len()).find(|&i| self.row_rect(i).contains(x, y))
+    }
+
+    /// The pointer is at `at` in the view (None: gone) at `ms`.
+    pub fn pointer(&mut self, at: Option<(i32, i32)>, ms: u64) {
+        let row = at.and_then(|p| self.row_at(p));
+        self.along = at.map_or(self.along, |p| p.0);
+        self.browse.pointer(row, ms);
+        self.close();
+    }
+    /// The keyboard's focus is on `row` at `ms`.
+    pub fn focus(&mut self, row: Option<usize>, ms: u64) {
+        self.browse.focus(row.filter(|&i| i < self.rows.len()), ms);
+        self.close();
+    }
+    /// A press on `row`: it is the selected one. The pointer goes on resting where it is.
+    pub fn select(&mut self, row: usize) {
+        self.browse.selected = Some(row).filter(|&i| i < self.rows.len());
+    }
+    pub fn scroll_to(&mut self, scroll: i32, ms: u64) {
+        self.view.scroll = scroll;
+        self.browse.scrolled(ms);
+        self.close();
+    }
+    /// Another view opened the browser on an item ([`reveal`]).
+    pub fn reveal(&mut self, at: Reveal, ms: u64) {
+        self.view.scroll = at.scroll;
+        self.browse.reveal(at.row, ms);
+        self.close();
+    }
+    pub fn escape(&mut self) {
+        self.browse.escape();
+        self.close();
+    }
+    pub fn resize(&mut self, view: View, bounds: Rect) {
+        (self.view, self.bounds) = (view, bounds);
+        self.browse.scrolled(self.browse.now);
+        self.close();
+    }
+    pub fn tick(&mut self, ms: u64) {
+        self.browse.tick(ms);
+    }
+
+    /// The card goes at once when the rule closed it, or has moved on to another row.
+    fn close(&mut self) {
+        if self.card.as_ref().map(|c| (c.item, c.by_key)) != self.browse.card() {
+            self.card = None;
+        }
+    }
+
+    /// Where the card of the row at `row` opens from: the row's end, over the window beside the list; where the list leaves
+    /// no room there (BROWSER-CARD-WINDOW SR1829), the pointer, or for the keyboard's row a little into the row.
+    fn anchor(&self, row: Rect, by_key: bool) -> (i32, i32) {
+        let end = row.x + row.w;
+        let beside = end + card::OFFSET + card::CARD_W <= self.bounds.x + self.bounds.w;
+        (if beside { end } else if by_key { row.x + card::BOX_W as i32 } else { self.along }, row.y + row.h / 2)
+    }
+
+    /// THE FACE'S ONE CALL A FRAME, as [`crate::Face::poll`] is the usage view's: open the card whose time has come, ask for
+    /// its preview, then for the visible rows' pictures. `known` is what the face has of the folder's sizes: a card opens
+    /// with what there is, and is filled as more comes, never moving (BROWSER-CARD-BIG SR1828); `facts` is the platform's
+    /// look at one entry, never following a link, once a card. True when something changed.
+    pub fn poll(&mut self, known: Known, facts: &mut dyn FnMut(&str) -> Option<Facts>, previews: &mut dyn Previews) -> bool {
+        let mut changed = false;
+        if let (None, Some((i, by_key))) = (&self.card, self.browse.card()) {
+            let path = &self.rows[i].path;
+            self.early = None;
+            match (facts(path), known) {
+                (Some(f), Known::Whole(u)) => {
+                    let row = self.row_rect(i);
+                    self.card = Some(Open::new(i, card::content_of_entry(u, &f, path), card::CARD_W + 16, self.anchor(row, by_key), row, self.bounds, by_key));
+                }
+                (Some(f), Known::SoFar(c)) => {
+                    let row = self.row_rect(i);
+                    self.card = Some(Open::early(i, c, &f, path, card::CARD_W + 16, self.anchor(row, by_key), row, self.bounds, by_key));
+                    self.early = Some(f);
+                }
+                (None, _) => self.browse.escape(), // it is no longer there
+            }
+            changed = self.card.is_some();
+        } else if let (Some(c), Some(f)) = (&mut self.card, &self.early) {
+            let path = &self.rows[c.item].path;
+            match known {
+                Known::Whole(u) => {
+                    changed = c.fill_whole(u, f, path);
+                    self.early = None;
+                }
+                // Figures once shown stay until there are newer ones (a face keeps only so many finished folders).
+                Known::SoFar(n) if n.stopped || f.kind != matrix_core::Kind::Dir || n.of(path).is_some() => changed = c.fill(card::content_so_far(n, f, path)),
+                Known::SoFar(_) => {}
+            }
+        }
+        previews.pass();
+        changed |= self.card.as_mut().is_some_and(|c| c.poll(previews));
+        let seen = &self.rows[visible(self.mode, self.view, self.rows.len())];
+        let seen: BTreeSet<&str> = seen.iter().map(|r| r.path.as_str()).collect();
+        self.pics.retain(|p, _| seen.contains(p.as_str()));
+        for ask in self.browse.asks(&self.rows, self.mode, self.view) {
+            if let Some(a) = card::news(&ask, self.pics.get(&ask.path), previews) {
+                changed |= a != Preview::Pending;
+                self.pics.insert(ask.path, a);
+            }
+        }
+        changed
+    }
 }
 
 /// Copy a `at.w x at.h` RGBA picture (a card) onto `px` (`w x h`) at `at`, clipped.

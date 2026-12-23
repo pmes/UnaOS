@@ -1,0 +1,44 @@
+What each card says (its picture apart).
+
+portrait.jpg
+  Picture (JPG), 1200 × 1600
+  In this folder
+  373 KB · 18% of this view
+  Changed today
+  Frees 373 KB once the Trash is emptied.
+
+Trip
+  Folder
+  In this folder
+  1.6 MB · 78% of this view
+  4 items
+  Largest: beach.jpg 901 KB (56%), hill.jpg 602
+  KB (38%), map.pdf 90 KB (6%)
+  Changed today
+  Frees 1.6 MB once the Trash is emptied.
+
+notes.txt
+  Text (TXT)
+  In this folder
+  4 KB · under 1% of this view
+  Changed today
+  Frees 4 KB once the Trash is emptied.
+  Thursday
+  - call about the tap
+  - book the train for the 14th
+  
+  The holiday photos are in Trip.
+
+film.mp4
+  Film (MP4), 320 × 240
+  In this folder
+  8 KB · under 1% of this view
+  Changed today
+  Frees 8 KB once the Trash is emptied.
+
+model.zzz
+  A kind of file UnaOS does not know (ZZZ)
+  In this folder
+  49 KB · 2% of this view
+  Changed today
+  Frees 49 KB once the Trash is emptied.

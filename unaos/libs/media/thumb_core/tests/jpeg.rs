@@ -31,7 +31,7 @@ fn thumb(bytes: Vec<u8>, caps: &Caps) -> Thumb {
 fn full_road(bytes: &[u8], caps: &Caps) -> Thumb {
     match pixel_core::decode_first_frame(bytes) {
         Ok(img) if (img.width as u64) * (img.height as u64) <= caps.max_pixels => match scale::into_box(img.width, img.height, &img.rgba, caps.box_w, caps.box_h) {
-            Some(pic) => Thumb::Still { pic, length_ns: None },
+            Some(pic) => Thumb::Still { pic, length_ns: None, of: None },
             None => Thumb::Nothing(Why::Unreadable),
         },
         Ok(_) | Err(pixel_core::Error::TooLarge) => Thumb::Nothing(Why::TooLarge),

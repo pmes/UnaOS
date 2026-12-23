@@ -1,0 +1,39 @@
+What a very large folder's card says, from its opening to its end. It never moves.
+
+6-big-opens.png (300 x 170)
+  Folder
+  In /Home
+  Changed 3 days ago
+  Still counting what is in it.
+
+7-big-counting.png (300 x 170)
+  Folder
+  In /Home
+  409 GB so far
+  122877 items so far
+  Largest so far: IMG_004321.jpg 5.6 MB,
+  IMG_013321.jpg 5.6 MB, IMG_022321.jpg 5.6 MB
+  Changed 3 days ago
+  Still counting what is in it.
+
+9-big-too-much.png (300 x 170)
+  Folder
+  In /Home
+  At least 409 GB
+  More than 122877 items
+  Largest of what was counted: IMG_004321.jpg 5.6
+  MB, IMG_013321.jpg 5.6 MB, IMG_022321.jpg 5.6
+  MB
+  Changed 3 days ago
+  There is too much here to count all of it.
+
+8-big-whole.png (300 x 170)
+  Folder
+  In /Home
+  998 GB · 100% of this view
+  300000 items
+  Largest: IMG_004321.jpg 5.6 MB (under 1%),
+  IMG_013321.jpg 5.6 MB (under 1%),
+  IMG_022321.jpg 5.6 MB (under 1%)
+  Changed between 2 years ago and 3 days ago
+  Frees 998 GB once the Trash is emptied.

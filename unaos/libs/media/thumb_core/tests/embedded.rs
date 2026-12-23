@@ -135,7 +135,7 @@ fn thumbtiff_a_plain_one_is_its_picture() {
 // ---- a photo's own small picture ----
 
 fn first(b: Vec<u8>, at_least: (u32, u32)) -> Option<Rgba> {
-    quick(Kind::Picture, probe(b), &Caps::HOST, at_least, &flag())
+    quick(Kind::Picture, probe(b), &Caps::HOST, at_least, &flag()).map(pic)
 }
 
 #[test]
@@ -143,7 +143,9 @@ fn thumbexif_a_covering_one_is_shown_at_once() {
     let small = write(&Spec::new(160, 120, S420, red));
     let f = exif(&write(&Spec::new(1600, 1200, S420, photo)), 1, Some(&small));
     let src = probe(f.clone());
-    let p = quick(Kind::Picture, src.clone(), &Caps::HOST, (160, 120), &flag()).expect("shown at once");
+    let t = quick(Kind::Picture, src.clone(), &Caps::HOST, (160, 120), &flag()).expect("shown at once");
+    assert!(matches!(t, Thumb::Still { of: Some((1600, 1200)), length_ns: None, .. }), "it says the photo's size, not its own");
+    let p = pic(t);
     assert_eq!(p, alone(small), "the embedded picture, not the photo's");
     assert!(src.bytes.load(Relaxed) <= 68 << 10, "{}", src.bytes.load(Relaxed));
     // The real road does not look at it.
@@ -156,11 +158,50 @@ fn thumbexif_stands_upright_as_the_photo_does() {
     let photo = write(&Spec::new(1600, 1200, S420, photo));
     for o in 1..=8u8 {
         let f = exif(&photo, o, Some(&small));
-        let (q, real) = (first(f.clone(), (96, 72)).unwrap(), pic(shown(probe(f), &Caps::HOST)));
+        let (q, real) = (first(f.clone(), (96, 72)).unwrap(), pic(shown(probe(f.clone()), &Caps::HOST)));
         assert_eq!((q.w, q.h), (real.w, real.h), "orientation {o}");
+        // CARD-SIZE-QUICK (SR1825): the size said with it is the one the real picture says.
+        let of = |t: Thumb| if let Thumb::Still { of, .. } = t { of } else { panic!("{t:?}") };
+        let says = of(quick(Kind::Picture, probe(f.clone()), &Caps::HOST, (96, 72), &flag()).unwrap());
+        assert_eq!((says, says), (of(shown(probe(f), &Caps::HOST)), Some(if o > 4 { (1200, 1600) } else { (1600, 1200) })), "orientation {o}");
         let mean = q.rgba.iter().zip(&real.rgba).map(|(a, b)| a.abs_diff(*b) as u64).sum::<u64>() as f64 / q.rgba.len() as f64;
         println!("MEASURE embedded against real, orientation {o}: {}x{} mean difference {mean:.2}", q.w, q.h);
         assert!(mean < 12.0, "orientation {o}: the same scene the same way up: {mean}");
+    }
+}
+
+/// `jpeg` with `icc` in `n` segments straight after its SOI.
+fn tagged(jpeg: &[u8], icc: &[u8], n: usize) -> Vec<u8> {
+    let mut out = jpeg[..2].to_vec();
+    for (k, part) in icc.chunks(icc.len().div_ceil(n)).enumerate() {
+        out.extend([0xFF, 0xE2]);
+        out.extend((part.len() as u16 + 16).to_be_bytes());
+        out.extend(b"ICC_PROFILE\0");
+        out.extend([k as u8 + 1, n as u8]);
+        out.extend(part);
+    }
+    out.extend(&jpeg[2..]);
+    out
+}
+
+/// THUMB-EXIF-COLOUR (LEDGER SR1788): the first quick picture is in the photo's colours, as the real one is.
+#[test]
+fn thumbexifcolour_the_quick_picture_is_converted() {
+    let (wide, srgb) = (icc_core::kat::adobe_rgb_v2(), icc_core::kat::srgb_v2());
+    // Coloured: a grey is the same grey in any profile.
+    let small = write(&Spec::new(160, 120, S420, |c, x, _, _, _| [150, 100, 100 + (x / 2) as u8][c]));
+    let photo = write(&Spec::new(1600, 1200, S420, photo));
+    let plain = first(exif(&photo, 6, Some(&small)), (90, 120)).unwrap();
+    let mut want = plain.clone();
+    icc_core::apply_icc_to_srgb(&wide, &mut want.rgba).unwrap();
+    assert_ne!(want, plain, "the control: the profile moves these colours");
+    let q = |photo: &[u8], small: &[u8]| first(exif(photo, 6, Some(small)), (90, 120)).unwrap();
+    for n in [1, 3] {
+        assert!(q(&tagged(&photo, &wide, n), &small) == want, "in {n} segments");
+    }
+    assert!(q(&tagged(&photo, &srgb, 1), &tagged(&small, &wide, 1)) == want, "its own profile goes before the photo's");
+    for icc in [srgb.clone(), b"not a profile".to_vec()] {
+        assert!(q(&tagged(&photo, &icc, 1), &small) == plain);
     }
 }
 
@@ -199,4 +240,22 @@ fn thumbexif_anything_else_is_none() {
         m[2 + (s >> 9) as usize % 90] = s as u8;
         let _ = first(m, (96, 72));
     }
+}
+
+/// CARD-SIZE (LEDGER SR1785): the size a thumbnail says is the whole picture's, as it is shown.
+#[test]
+fn cardsize_the_shown_size_of_what_it_was_made_from() {
+    let of = |b: Vec<u8>| match shown(probe(b), &Caps::HOST) {
+        Thumb::Still { of, .. } => of,
+        o => panic!("{o:?}"),
+    };
+    let j = write(&Spec::new(400, 300, S420, photo));
+    for o in 1..=8u8 {
+        let want = if o < 5 { (400, 300) } else { (300, 400) };
+        assert_eq!(of(exif(&j, o, None)), Some(want), "orientation {o}");
+    }
+    assert_eq!(of(common::png(64, 48)), Some((64, 48)), "smaller than the box");
+    // A RAW is the sensor's size, not its preview's, turned as it is shown.
+    let j = |o| write(&Spec { orientation: Some(o), ..Spec::new(1616, 1080, S420, photo) });
+    assert_eq!((of(arw(3008, 2000, Some(&j(1)))), of(arw(3008, 2000, Some(&j(6))))), (Some((3008, 2000)), Some((2000, 3008))));
 }

@@ -215,6 +215,11 @@ fn finderthumbs_row_card_is_the_usage_card() {
     assert_eq!(folded.path.as_deref(), Some("/Photos/small07.jpg"));
 }
 
+/// The card of a row somewhere in a window.
+fn row_card(u: &usage_core::Usage, facts: &Facts, path: &str) -> card::Open<usize> {
+    browse::row_card(0, u, facts, path, Rect::new(0, 0, 280, browse::ROW_H), Rect::new(0, 0, 900, 600), false)
+}
+
 #[test]
 fn finderthumbs_row_card_link_and_special_words() {
     let mut m = folder();
@@ -225,11 +230,11 @@ fn finderthumbs_row_card_link_and_special_words() {
         let c = card::content_of_entry(&u, &m.facts(p).unwrap(), p);
         assert!(c.facts.iter().any(|f| f == says), "{p}: {:?}", c.facts);
         assert_eq!(c.kind, None, "{p}: no preview is ever asked");
-        assert_eq!(browse::card_ask(&c, &card::layout(&c, card::CARD_W + 16)), None);
+        assert_eq!(row_card(&u, &m.facts(p).unwrap(), p).ask(), None);
     }
     // A picture's card asks at the card's box.
-    let (c, l) = browse::row_card(&u, &m.facts("/Photos/beach.jpg").unwrap(), "/Photos/beach.jpg");
-    let a = browse::card_ask(&c, &l).unwrap();
+    let o = row_card(&u, &m.facts("/Photos/beach.jpg").unwrap(), "/Photos/beach.jpg");
+    let (a, c, l) = (o.ask().unwrap(), o.content, o.layout);
     assert_eq!((a.max_w, a.max_h), (card::BOX_W, card::BOX_H));
     // Painted alone, at its layout's size; the same size with and without its answer.
     let pending = card::paint(&c, &l, None, false, None);

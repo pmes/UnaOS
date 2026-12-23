@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! BROWSER-CARD-WINDOW (LEDGER SR1829; Peter, R140): the file window on the bus ([`matrix::face::FinderFace`]) over real
+//! files, driven by the messages a Surface sends: to the by-size view and back, from the browser's own walk; and nothing on
+//! the disk is changed, whatever is asked.
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use bandy::SMessage;
+use matrix::face::{FinderFace, SURFACE};
+use usage_core::browse::ROW_H;
+use usage_core::model::Config;
+use usage_core::window::BAR_H;
+
+const LONG: Duration = Duration::from_secs(120);
+
+fn open(d: &Path) -> FinderFace {
+    FinderFace::open(d.to_path_buf(), Config { now: 2_000_000_000, old_days: None, old_min_blocks: 0, whole_volume: true }, 700, 400).unwrap()
+}
+
+/// Frames until `ok`; the last picture that came.
+fn until(f: &mut FinderFace, what: &str, ok: impl Fn(&FinderFace) -> bool) -> Option<SMessage> {
+    let (t, mut last) = (Instant::now(), None);
+    loop {
+        if let Some(b) = f.frame() {
+            last = Some(b);
+        }
+        if ok(f) {
+            return last;
+        }
+        assert!(t.elapsed() < LONG, "{what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn key(f: &mut FinderFace, k: &str) {
+    f.on(&SMessage::BrowserKey(k.into()));
+}
+
+/// Every name, size and time under `d`.
+fn tree(d: &Path) -> Vec<String> {
+    use std::os::unix::fs::MetadataExt;
+    let mut out = Vec::new();
+    let mut todo = vec![d.to_path_buf()];
+    while let Some(p) = todo.pop() {
+        let m = std::fs::symlink_metadata(&p).unwrap();
+        out.push(format!("{} {} {} {} {}", p.display(), m.len(), m.mtime_nsec(), m.ctime(), m.ctime_nsec()));
+        if m.is_dir() {
+            todo.extend(std::fs::read_dir(&p).unwrap().map(|e| e.unwrap().path()));
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn filewindow_there_and_back_and_nothing_changed() {
+    let d = tempfile::tempdir().unwrap();
+    for i in 0..60usize {
+        let dir = d.path().join(format!("Trip/day{}", i % 3));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("p{i:02}.dat")), vec![7u8; 4096 * (1 + i)]).unwrap();
+    }
+    std::fs::write(d.path().join("notes.txt"), "one\ntwo\n").unwrap();
+    let before = tree(d.path());
+    let mut f = open(d.path());
+    let Some(SMessage::SurfaceBlit { url, width: 700, height: 400, pixels, .. }) = f.frame() else { panic!("the first frame") };
+    assert_eq!((url.as_str(), pixels.len()), (SURFACE, 700 * 400 * 4));
+    // The pointer rests on the folder: its card, in the picture.
+    f.on(&SMessage::BrowserMouseMove(80.0, (BAR_H + ROW_H / 2) as f64, 0));
+    let with = until(&mut f, "the folder's card", |f| f.window.list().card().is_some_and(|c| c.content.facts.iter().any(|l| l == "63 items")));
+    assert!(matches!(with, Some(SMessage::SurfaceBlit { pixels: p, .. }) if p != pixels));
+    // Another Surface's pointer is not this one's.
+    f.on(&SMessage::BrowserMouseMove(80.0, 390.0, 3));
+    assert!(f.window.list().card().is_some());
+    // By size, into the folder, and its largest file back in the list.
+    key(&mut f, "u");
+    until(&mut f, "by size", |f| f.window.by_size().is_some());
+    for k in ["Down", "Return", "Down", "Return", "Down"] {
+        key(&mut f, k);
+    }
+    let path = f.window.by_size().unwrap().selected.iter().next().unwrap().clone();
+    assert!(path.starts_with("Trip/day") && path.ends_with(".dat"), "{path}");
+    // Delete is asked and refused in words.
+    key(&mut f, "Delete");
+    let note = f.window.note().unwrap().to_string();
+    assert!(note.starts_with("Nothing was removed"), "{note}");
+    println!("the window says: {note}");
+    key(&mut f, "r");
+    let at = |f: &FinderFace| f.window.list().selected().map(|i| f.window.list().rows()[i].path.clone());
+    assert_eq!((f.window.by_size().is_some(), at(&f)), (false, Some(path.clone())));
+    key(&mut f, "u");
+    assert_eq!(f.window.by_size().map(|s| s.selected.iter().next().cloned()), Some(Some(path)), "back where it was");
+    // Every other key, a wheel and presses all over, in both views.
+    for _ in 0..2 {
+        for k in ["Delete", "Shift+Delete", "c", "space", "Delete", "c", "v", "m", "h", "i", "x", "Escape", "BackSpace", "Down", "Return", "Ctrl+x", "Delete"] {
+            key(&mut f, k);
+            f.frame();
+        }
+        for (x, y) in [(5.0, 5.0), (100.0, 40.0), (650.0, 40.0), (650.0, 60.0), (300.0, 300.0)] {
+            f.on(&SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
+            f.on(&SMessage::BrowserButton { down: false, x, y, mods: 0, surface: 0 });
+            f.on(&SMessage::BrowserScroll(0.0, 40.0, 0));
+            f.frame();
+        }
+        key(&mut f, "u");
+        until(&mut f, "quiet", |f| f.window.by_size().is_some() || f.window.note().is_none());
+    }
+    assert_eq!(tree(d.path()), before, "nothing was removed, moved, renamed or written");
+    // With nothing going on it wants no more frames.
+    until(&mut f, "it comes to rest", |f| !f.waits());
+    f.on(&SMessage::SurfaceResend { url: SURFACE.into() });
+    assert!(f.waits() && matches!(f.frame(), Some(SMessage::SurfaceBlit { .. })), "a surface that lost it gets it whole");
+}
+
+/// One walk for the list's cards and the by-size view: run alone under `strace -c`, the looks at the disk with `BY_SIZE` set
+/// are those without it.
+#[test]
+#[ignore = "opens WALK_TREE, waits for its card's sizes and, with BY_SIZE set, shows it by size"]
+fn filewindow_walk_probe() {
+    let mut f = open(Path::new(&std::env::var("WALK_TREE").expect("WALK_TREE: a folder")));
+    f.on(&SMessage::BrowserMouseMove(80.0, (BAR_H + ROW_H / 2) as f64, 0));
+    until(&mut f, "its card", |f| f.window.list().card().is_some_and(|c| c.content.facts.last().unwrap().starts_with("Frees")));
+    if std::env::var_os("BY_SIZE").is_some() {
+        key(&mut f, "u");
+        until(&mut f, "by size", |f| f.window.by_size().is_some());
+    }
+}

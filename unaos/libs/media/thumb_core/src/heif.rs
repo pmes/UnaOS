@@ -48,9 +48,33 @@ fn fit(v: &View, caps: &Caps) -> (u32, u32) {
     v.turned(scale::fitted(w, h, caps.box_w, caps.box_h))
 }
 
+/// What a picture says of its colours beside a profile: its code points, and its brightest light in nits.
+#[derive(Clone, Copy, Default)]
+struct Says {
+    nclx: Option<Nclx>,
+    max_cll: Option<u16>,
+}
+
+fn says(i: &Item) -> Says {
+    Says { nclx: i.nclx, max_cll: i.max_cll }
+}
+
+impl Says {
+    /// Its own, and what it leaves out as `of` says it.
+    fn or(self, of: Says) -> Says {
+        Says { nclx: self.nclx.or(of.nclx), max_cll: self.max_cll.or(of.max_cll) }
+    }
+}
+
+/// What the photo `of` says of its colours: its own, else its first tile's.
+fn stated(h: &Heif, of: &Item) -> Says {
+    says(of).or(of.dimg.first().and_then(|&t| h.item(t)).map(says).unwrap_or_default())
+}
+
 /// `p`, the whole of `v` at any size and as stored, made into the box upright and in sRGB. The photo's profile is its
-/// stored small picture's too.
-fn upright(v: &View, p: Rgba, h: &Heif, caps: &Caps) -> Result<Rgba, Why> {
+/// stored small picture's too; without one, `says` is what was said of what was decoded (HEIF-NCLX-WIDE SR1788; a PQ or HLG
+/// one is brought into the screen's range, HEIF-HDR-TONE SR1830).
+fn upright(v: &View, p: Rgba, h: &Heif, says: Says, caps: &Caps) -> Result<Rgba, Why> {
     let img = pixel_core::Image {
         width: p.w,
         height: p.h,
@@ -62,7 +86,17 @@ fn upright(v: &View, p: Rgba, h: &Heif, caps: &Caps) -> Result<Rgba, Why> {
         text: Vec::new(),
     };
     match boxed(&img, (v.w, v.h), caps)? {
-        Thumb::Still { pic, .. } => Ok(pic),
+        Thumb::Still { mut pic, .. } => {
+            if let Some(n) = says.nclx.filter(|_| h.icc.is_none()) {
+                let (primaries, transfer) = (n.colour_primaries, n.transfer_characteristics);
+                if !icc_core::hdr_to_srgb(primaries, transfer, says.max_cll, &mut pic.rgba) {
+                    if let Some(t) = icc_core::code_points_to_srgb(primaries, transfer) {
+                        t.apply_rgba(&mut pic.rgba);
+                    }
+                }
+            }
+            Ok(pic)
+        }
         _ => Err(Why::Unreadable),
     }
 }
@@ -166,13 +200,13 @@ pub(crate) fn make(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Resu
     if let Some((w, ht)) = grid.map(|g| (g.width, g.height)).or(of.ispe) {
         let v = view(w, ht, &of.transforms)?;
         if let Some(pic) = stored(src, &h, v, caps, host) {
-            return Ok(Thumb::Stored(pic));
+            return Ok(Thumb::Stored { pic, of: Some(v.shown()) });
         }
     }
     if src.cancelled() {
         return Err(Why::Cancelled);
     }
-    let pic = match grid {
+    let (pic, shown) = match grid {
         Some(g) => tiles(src, &h, of, g, caps, host)?,
         None => {
             let (w, ht) = of.ispe.ok_or(Why::Unreadable)?;
@@ -181,10 +215,10 @@ pub(crate) fn make(src: &Arc<Counted>, caps: &Caps, host: &mut dyn Host) -> Resu
             let v = view(p.w, p.h, &of.transforms)?;
             let mut c = Canvas::new(v, caps)?;
             c.add(&p, 0, 0);
-            upright(&v, c.done(), &h, caps)?
+            (upright(&v, c.done(), &h, says(of), caps)?, v.shown())
         }
     };
-    Ok(Thumb::Still { pic, length_ns: None })
+    Ok(Thumb::Still { pic, length_ns: None, of: Some(shown) })
 }
 
 /// The photo's own small picture, if one will do for `v`: the least of them.
@@ -197,11 +231,11 @@ fn stored(src: &Arc<Counted>, h: &Heif, v: View, caps: &Caps, host: &mut dyn Hos
     let (w, ht) = small.ispe?;
     room(caps, 0, w, ht, bytes_of(small), host).ok()?;
     let p = decode(src, h, small, None, caps, host).ok()?;
-    if does((p.w, p.h)) { upright(&v, p, h, caps).ok() } else { None }
+    if does((p.w, p.h)) { upright(&v, p, h, says(small).or(h.item(h.primary).map(|of| stated(h, of)).unwrap_or_default()), caps).ok() } else { None }
 }
 
 /// The grid `g` of `of`, tile by tile.
-fn tiles(src: &Arc<Counted>, h: &Heif, of: &Item, g: heif::Grid, caps: &Caps, host: &mut dyn Host) -> Result<Rgba, Why> {
+fn tiles(src: &Arc<Counted>, h: &Heif, of: &Item, g: heif::Grid, caps: &Caps, host: &mut dyn Host) -> Result<(Rgba, (u32, u32)), Why> {
     let v = view(g.width, g.height, &of.transforms)?;
     if of.dimg.len() as u64 != g.rows as u64 * g.columns as u64 {
         return Err(Why::Unreadable);
@@ -225,7 +259,7 @@ fn tiles(src: &Arc<Counted>, h: &Heif, of: &Item, g: heif::Grid, caps: &Caps, ho
         }
         c.add(&p, x, y);
     }
-    upright(&v, c.done(), h, caps)
+    Ok((upright(&v, c.done(), h, stated(h, of), caps)?, v.shown()))
 }
 
 fn bytes_of(i: &Item) -> u64 {
@@ -300,7 +334,7 @@ mod tests {
                     c.add(&Rgba { w: 12, h: 8, rgba }, x as u64, y as u64);
                 }
                 let none = Heif { brands: vec![], primary: 1, items: vec![], refs: vec![], icc: None };
-                let got = upright(&v, c.done(), &none, &Caps::HOST).unwrap();
+                let got = upright(&v, c.done(), &none, Says::default(), &Caps::HOST).unwrap();
                 assert_eq!((got.w, got.h, got.rgba), want, "{t:?}");
             }
         }

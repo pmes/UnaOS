@@ -1,0 +1,36 @@
+The suites of the cardmore arc, whole, over the tree of SR1830 (the arc's last code commit), and the dependents' compiles. One cargo job at a
+time, other programs running. The aether line is its images:: tests; matrix-view's is the real window under Xvfb. gneiss_pal is run without and with
+its two still-picture codecs.
+
+icc_core rc=0 passed=25 failed=0 ignored=1
+demux_core rc=0 passed=161 failed=0 ignored=1
+usage_core rc=0 passed=79 failed=0 ignored=0
+gneiss_pal rc=0 passed=115 failed=0 ignored=0
+facet rc=0 passed=43 failed=0 ignored=0
+thumb_core rc=0 passed=60 failed=0 ignored=4
+matrix rc=0 passed=100 failed=0 ignored=12
+amber_bytes rc=0 passed=18 failed=0 ignored=0
+matrix-view rc=0 passed=1 failed=0 ignored=0
+aether-images rc=0 passed=5 failed=0 ignored=0
+audio_core --no-run rc=0
+export_core --no-run rc=0
+timeline_core --no-run rc=0
+trackcolour_core --no-run rc=0
+stria --no-run rc=0
+play-check --no-run rc=0
+pdf_core --no-run rc=0
+pixel_core --no-run rc=0
+still_core --no-run rc=0
+facet-view --no-run rc=0
+quartzite --no-run rc=0
+vein --no-run rc=0
+elessar --no-run rc=0
+comscan --no-run rc=0
+una --no-run rc=0
+lumen --no-run rc=0
+matrix-view --no-run rc=0
+aethervideo-check --no-run rc=0
+aether --no-run rc=0
+gneiss_pal-av1-hevc rc=0 passed=137 failed=0 ignored=0
+
+Not compiled here: the kernel and the ring-3 programs. The ignored tests are measurements and frame writers.

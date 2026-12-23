@@ -67,11 +67,32 @@ pub fn kind_line(name: &str, kind: crate::model::NodeKind) -> String {
     }
 }
 
+/// CARD-SIZE (LEDGER SR1785): a picture's or a film's kind line with its size in pixels, as it is shown.
+pub fn sized(kind_line: &str, (w, h): (u32, u32)) -> String {
+    format!("{kind_line}, {w} \u{d7} {h}")
+}
+
 /// THUMB-HEIC (LEDGER SR1680): a photo's kind line when its picture is the small one its camera stored in it, which an
 /// edit may have left behind.
 pub fn own_small(kind_line: &str) -> String {
     format!("{kind_line}, from the photo\u{2019}s own small picture")
 }
+
+/// BROWSER-CARD-BIG (LEDGER SR1828): a folder's count; `so_far`: it is still being counted.
+pub fn items(n: u64, so_far: bool) -> String {
+    let s = if n == 1 { "" } else { "s" };
+    if so_far { format!("{n} item{s} so far") } else { format!("{n} item{s}") }
+}
+
+/// The last line of a card opened before its folder's sizes were in: what is still being counted, or that it was given up.
+pub const COUNTING: &str = "Still counting what is in it.";
+pub const COUNTING_AROUND: &str = "Still counting the folder it is in.";
+pub const STOPPED: &str = "There is too much here to count all of it.";
+
+/// BROWSER-CARD-WINDOW (LEDGER SR1829): the file window's own words.
+pub const LIST_KEYS: &str = "u: by size";
+pub const BY_SIZE_SOON: &str = "Counting this folder. It is shown by size as soon as that is done.";
+pub const NOT_OPENED: &str = "This window shows files; it does not open them yet.";
 
 /// USAGE-HOVER (SR1594): the words when an item the view shows is no longer where the view saw it.
 pub fn gone(name: &str) -> String {

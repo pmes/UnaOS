@@ -95,11 +95,12 @@ fn all(c: &mut ThumbClient, asks: &[Ask]) -> Vec<Preview> {
     }));
     got
 }
-fn link_many(dir: &Path, from: &str, n: usize) -> Vec<Row> {
+/// `n` files of their own (a hard link would be the same file, and so the same picture: SR1787).
+fn copies(dir: &Path, from: &str, n: usize) -> Vec<Row> {
     (0..n)
         .map(|i| {
             let name = format!("n{i:04}.png");
-            std::fs::hard_link(dir.join(from), dir.join(&name)).unwrap();
+            std::fs::copy(dir.join(from), dir.join(&name)).unwrap();
             Row { path: format!("/{name}"), name, kind: matrix_core::Kind::File, depth: 0 }
         })
         .collect()
@@ -247,7 +248,7 @@ fn thumbexif_first_then_always_the_real_one() {
     assert_eq!(svc.started().len(), 1, "shown while the one maker was still at another file");
     for f in &firsts[..2] {
         let s = still(f.0.clone());
-        assert_eq!((s.w, s.h), (96, 72));
+        assert_eq!((s.w, s.h, s.of), (96, 72, Some((800, 600))), "the photo's size is said already (CARD-SIZE-QUICK SR1825)");
         assert!(s.rgba[0] > 200, "the small picture, not the photo: {}", s.rgba[0]);
     }
     assert_eq!((&firsts[2], &firsts[3]), (&(Preview::Pending, false), &(Preview::Pending, false)), "another shape is never shown; a picture with none waits");
@@ -333,7 +334,7 @@ fn thumbscreen_a_window_of_any_size_fills() {
     let _alone = alone();
     let t = tempfile::tempdir().unwrap();
     std::fs::write(t.path().join("one.png"), flat(64, 48, 120)).unwrap();
-    let rows = link_many(t.path(), "one.png", 700);
+    let rows = copies(t.path(), "one.png", 700);
     for (w, h, cells) in [(1920, 1000, 153), (3840, 2160, 680)] {
         let svc = ThumbService::new(config(3));
         let mut c = svc.client(t.path().to_path_buf());
