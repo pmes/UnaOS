@@ -562,8 +562,34 @@ fn headlines_only_what_is_text() {
             assert_eq!(lines(&[b"ab ", &c.as_bytes()[..cut]].concat()), some(&["ab "]), "{cut} of {n} bytes");
         }
     }
-    // A zero byte; bytes that are no UTF-8, inside or at the very end (0xFF begins no letter); Latin-1; UTF-16.
-    for not in [&b"ab\0cd"[..], b"ab\xffcd", b"ab\xff", b"caf\xe9 au lait", b"\xff\xfea\0b\0"] {
+    // A zero byte; bytes that are no UTF-8, inside or at the very end (0xFF begins no letter); Latin-1; UTF-16 that does not
+    // say so.
+    for not in [&b"ab\0cd"[..], b"ab\xffcd", b"ab\xff", b"caf\xe9 au lait", b"a\0b\0"] {
         assert_eq!(lines(not), None, "{not:?}");
     }
+}
+
+/// HEAD-LINES-UTF16 (LEDGER SR1825): a text in two-byte letters, either way round, by its mark.
+#[test]
+fn headlines_utf16_by_its_mark() {
+    let some = |l: &[&str]| Preview::Lines(l.iter().map(|s| s.to_string()).collect());
+    let wide = |s: &str, big: bool| -> Vec<u8> { s.encode_utf16().flat_map(|u| if big { u.to_be_bytes() } else { u.to_le_bytes() }).collect() };
+    for big in [false, true] {
+        let b = wide("\u{feff}caf\u{e9}\r\n\ttwo\n\n\u{1f600}", big);
+        assert_eq!(card::head_lines(&b, 6), some(&["caf\u{e9}", "    two", "", "\u{1f600}"]));
+        assert_eq!(card::head_lines(&b, 2), some(&["caf\u{e9}", "    two"]));
+        assert_eq!(card::head_lines(&b[..2], 6), some(&[]), "the mark alone");
+        // The last letter is two units, four bytes: cut anywhere it is left out.
+        for cut in 1..=4 {
+            assert_eq!(card::head_lines(&b[..b.len() - cut], 6), some(&["caf\u{e9}", "    two", ""]), "{cut}");
+        }
+        // A zero; half of a pair alone, first or before another letter.
+        let unit = |u: u16| if big { u.to_be_bytes() } else { u.to_le_bytes() };
+        for not in [[0x61, 0], [0xDE00, 0x61], [0xD83D, 0x61]] {
+            let b = [&wide("\u{feff}", big)[..], &unit(not[0]), &unit(not[1])].concat();
+            assert_eq!(card::head_lines(&b, 6), Preview::None, "{not:x?}");
+        }
+    }
+    // UTF-32 begins as UTF-16 does; its zeros say it is not.
+    assert_eq!(card::head_lines(b"\xff\xfe\0\0a\0\0\0", 6), Preview::None);
 }

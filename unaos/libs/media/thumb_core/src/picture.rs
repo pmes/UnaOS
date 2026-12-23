@@ -214,7 +214,8 @@ pub(crate) fn same_shape(a: (u32, u32), b: (u32, u32)) -> bool {
 
 /// THUMB-EXIF-SMALL (SR1609): a photo's embedded picture, upright, when it covers `at_least` (the ask's box) as the
 /// photo is shown there and has the photo's shape. Decoding it is under a millisecond; anything else about it is None.
-pub fn quick(src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &Arc<AtomicBool>) -> Option<Rgba> {
+/// The size it says is the photo's as shown, which its head states (CARD-SIZE-QUICK SR1825).
+pub fn quick(src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &Arc<AtomicBool>) -> Option<Thumb> {
     /// The EXIF block is one segment (64 KiB at most) behind at most a JFIF one; the photo's own size may lie further on.
     const EXIF: u64 = 68 << 10;
     let len = src.len();
@@ -242,7 +243,7 @@ pub fn quick(src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &A
     let mut img = pixel_core::jpeg::decode_scaled(&with_profile(small, &head), cover(s.width, s.height, caps), limits(caps)).ok()?.image;
     img.orientation = e.orientation;
     match boxed(&img, (s.width, s.height), caps) {
-        Ok(Thumb::Still { pic, .. }) => Some(pic),
+        Ok(Thumb::Still { pic, .. }) => Some(Thumb::Still { pic, length_ns: None, of: Some(shown) }),
         _ => None,
     }
 }

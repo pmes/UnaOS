@@ -670,18 +670,32 @@ pub fn facts_with(c: &Content, l: &Layout, answer: Option<&Preview>) -> Vec<Stri
 
 /// HEAD-LINES (LEDGER SR1785): a text's first lines from `head`, its first bytes: what the card shows of it. Nothing for
 /// what is no text whatever its name says: a zero byte, or bytes that are not UTF-8 (a last character cut by the end of
-/// `head` is left out, not held against it).
+/// `head` is left out, not held against it). HEAD-LINES-UTF16 (LEDGER SR1825): a text that begins with UTF-16's byte order
+/// mark is read as that, by the same rules; without the mark it is not guessed at.
 pub fn head_lines(head: &[u8], max_lines: u16) -> Preview {
-    let text = match core::str::from_utf8(head) {
-        Ok(t) => t,
-        Err(e) if e.error_len().is_none() => core::str::from_utf8(&head[..e.valid_up_to()]).unwrap_or(""),
-        Err(_) => return Preview::None,
+    let wide = match head {
+        [0xFF, 0xFE, t @ ..] => Some(utf16(t, u16::from_le_bytes)),
+        [0xFE, 0xFF, t @ ..] => Some(utf16(t, u16::from_be_bytes)),
+        _ => None,
+    };
+    let text = match (&wide, core::str::from_utf8(head)) {
+        (Some(Some(t)), _) => t.as_str(),
+        (None, Ok(t)) => t,
+        (None, Err(e)) if e.error_len().is_none() => core::str::from_utf8(&head[..e.valid_up_to()]).unwrap_or(""),
+        _ => return Preview::None,
     };
     if text.contains('\0') {
         return Preview::None;
     }
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     Preview::Lines(text.lines().take(max_lines as usize).map(|l| l.replace('\t', "    ")).collect())
+}
+
+/// `b` as UTF-16, a character cut by its end left out; None when it holds half of a pair alone.
+fn utf16(b: &[u8], unit: fn([u8; 2]) -> u16) -> Option<String> {
+    let (units, _) = b.as_chunks::<2>();
+    let cut = units.last().is_some_and(|&u| (0xD800..0xDC00).contains(&unit(u)));
+    char::decode_utf16(units[..units.len() - cut as usize].iter().map(|&u| unit(u))).collect::<Result<_, _>>().ok()
 }
 
 /// THE CARD ON SCREEN (BROWSER-CARD, LEDGER SR1786), of whatever a view calls an item: the usage view's cells and rows, the
