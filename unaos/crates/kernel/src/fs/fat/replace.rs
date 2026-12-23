@@ -2090,6 +2090,10 @@ pub mod fixture {
             serial_println!(":: FATREPLACE: no FAT volume on the global block device -> SKIP ::");
             return;
         }
+        if let Some(why) = crate::fs::bootfat::unchosen_veto(src) {
+            serial_println!(":: FATREPLACE: -> SKIP reason={} ::", why);
+            return;
+        }
         let mt = reader_table(src);
         // FIXTURESAFE (SR10275): every name this fixture writes, unlinks or rewrites sits in the volume's root, so it
         // runs only when NONE of them is there: a taken name (a file or folder of the person's, or one a stopped run
