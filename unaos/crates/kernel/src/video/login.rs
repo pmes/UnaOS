@@ -1257,11 +1257,21 @@ fn message_line(px: &mut [u32], hint: &[u8], m: &str) {
     }
 }
 
-/// SR10520, SR10521, on the open headless form with the name typed: both sentences, by the time the session has been closing;
+/// SR10520, SR10521, on the open headless form with the name set: both sentences, by the time the session has been closing;
 /// each fits its line; the password is gone; Restart is reached with Tab and answers. Leaves the form ready for a password.
 #[cfg(feature = "loginst")]
-fn closing_leg(password: &[u8]) -> bool {
+fn closing_leg(name: &[u8], password: &[u8]) -> bool {
     let mut nb = [0u8; users::NAME_MAX];
+    // The keys before this may have gone to a picked user tile: the form is set, not typed.
+    ARMED.store(false, Ordering::Relaxed);
+    PFOCUS.store(0, Ordering::Relaxed);
+    {
+        let mut f = FORM.lock();
+        f.name[..name.len()].copy_from_slice(name);
+        f.name_len = name.len();
+        clear_passwords(&mut f);
+        f.focus = Focus::Password;
+    }
     let mut refused = |ms: u64, words: &str| {
         users::CLOSING_PLANT.store(ms + 1, Ordering::Release);
         for &b in password {
@@ -1813,7 +1823,7 @@ pub fn screen_fixture(
     let _ = consume_key(b'\n');
     let mut nb = [0u8; users::NAME_MAX];
     let wrong_kept = is_open() && users::whoami(&mut nb).is_none() && FORM.lock().message == "Login failed";
-    let closing_ok = closing_leg(password);
+    let closing_ok = closing_leg(name, password);
     feed(password);
     let _ = consume_key(b'\n');
     let opened = !is_open() && matches!(users::whoami(&mut nb), Some(n) if &nb[..n] == name);
