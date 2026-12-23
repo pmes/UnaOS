@@ -1,0 +1,17 @@
+RED
+unaos/libs/cad/fea_core/src/settled.rs
+-     let warm = crate::thermal::Warm::of(s)?;
++     let warm = crate::thermal::Warm::of(s)?; let _ = s.material.field(material_core::Field::Expansion);
+cargo test -p fea_core --test thermal
+
+test every_thermal_strain_is_read_from_warm ... FAILED
+test every_stress_is_made_in_one_place ... ok
+test the_box_on_rollers_is_hydrostatic ... ok
+test what_cannot_take_a_temperature_refuses_by_name ... ok
+test a_transverse_bar_grows_by_its_own_two_figures ... ok
+test the_free_bar_grows_and_holds_no_stress ... ok
+test the_bar_between_rollers_is_pressed_by_e_alpha_dt ... ok
+thread 'every_thermal_strain_is_read_from_warm' (26961) panicked at unaos/libs/cad/fea_core/tests/thermal.rs:206:5:
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.90s
+
+restored byte for byte

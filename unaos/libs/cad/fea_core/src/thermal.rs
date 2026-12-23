@@ -35,19 +35,9 @@ pub fn delta(s: &Study) -> Option<f64> {
     any
 }
 
-/// The free thermal strain of the study in the part frame (all zero, exactly, without a temperature), and whether a
+/// The free thermal strain of `m` in its build orientation under the change `dt` (Voigt, engineering shear), and whether a
 /// figure it used is recalled.
-pub fn strain(s: &Study) -> Result<([f64; 6], bool), FeaError> {
-    strain_of(s.material, s.build.as_ref(), delta(s))
-}
-
-/// FEA-MULTIMATERIAL (SR1586): [`strain`] of one material in its own build orientation under the change `dt`: each body of
-/// a bonded study expands by its own figure.
-pub fn strain_of(m: &Material, build: Option<&Mat3>, dt: Option<f64>) -> Result<([f64; 6], bool), FeaError> {
-    let Some(dt) = dt else { return Ok(([0.0; 6], false)) };
-    if !dt.is_finite() {
-        return Err(FeaError::NonFinite { what: "temperature", index: 0 });
-    }
+fn free(m: &Material, build: Option<&Mat3>, dt: f64) -> Result<([f64; 6], bool), FeaError> {
     match &m.model {
         Model::Isotropic(_) => {
             let a = m.field(Field::Expansion)?;
@@ -67,18 +57,80 @@ pub fn strain_of(m: &Material, build: Option<&Mat3>, dt: Option<f64>) -> Result<
     }
 }
 
+/// How warm a body is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum At {
+    /// Nothing changes its temperature.
+    Made,
+    /// One change all over: its strain, worked out once.
+    Uniform([f64; 6]),
+}
+
+/// FEA-CONDUCTION (SR1736): THE reader of the free thermal strain of ONE body. Its load, its stress (at the Gauss points and at
+/// the nodes), its error estimate, the energy near a corner and whether a bond joins unlike bodies all ask here
+/// (tests/thermal.rs scans the sources for any other).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Warm {
+    /// The strain of one kelvin (not read, and zero, where nothing warms the body).
+    per_k: [f64; 6],
+    recalled: bool,
+    at: At,
+}
+
+impl Warm {
+    /// A body at the temperature it was made at: a strain of zero, exactly.
+    pub const MADE: Warm = Warm { per_k: [0.0; 6], recalled: false, at: At::Made };
+
+    /// The body of `s`.
+    pub fn of(s: &Study) -> Result<Warm, FeaError> {
+        Warm::of_body(s.material, s.build.as_ref(), delta(s))
+    }
+
+    /// FEA-MULTIMATERIAL (SR1586): each body of `s` in its order, by its own figure.
+    pub fn each(s: &Study) -> Result<Vec<Warm>, FeaError> {
+        let dt = delta(s);
+        s.materials().iter().map(|(m, b)| Warm::of_body(m, b.as_ref(), dt)).collect()
+    }
+
+    fn of_body(m: &Material, build: Option<&Mat3>, dt: Option<f64>) -> Result<Warm, FeaError> {
+        let Some(dt) = dt else { return Ok(Warm::MADE) };
+        if !dt.is_finite() {
+            return Err(FeaError::NonFinite { what: "temperature", index: 0 });
+        }
+        let ((per_k, recalled), (strain, _)) = (free(m, build, 1.0)?, free(m, build, dt)?);
+        Ok(Warm { per_k, recalled, at: At::Uniform(strain) })
+    }
+
+    /// The free thermal strain at `xi` of the body's element `e`.
+    pub fn strain(&self, _e: usize, _xi: [f64; 3]) -> [f64; 6] {
+        match self.at {
+            At::Made => [0.0; 6],
+            At::Uniform(strain) => strain,
+        }
+    }
+
+    /// Whether an expansion figure it used is recalled.
+    pub fn recalled(&self) -> bool {
+        self.recalled
+    }
+
+    /// Whether two glued bodies grow by different amounts where they meet.
+    pub fn unlike(&self, other: &Warm) -> bool {
+        let warmed = |w: &Warm| !matches!(w.at, At::Made) && w.at != At::Uniform([0.0; 6]);
+        (warmed(self) || warmed(other)) && self.per_k != other.per_k
+    }
+}
+
 /// One element's thermal load ∫ Bᵀ D eps_th dV (3 x nodes, node-major) on the stiffness rule.
-pub fn force(order: Order, coords: &[Vec3], d: &Voigt6, th: &[f64; 6], element: usize, tol: Tol) -> Result<Vec<f64>, FeaError> {
+pub fn force(order: Order, coords: &[Vec3], d: &Voigt6, warm: &Warm, element: usize, tol: Tol) -> Result<Vec<f64>, FeaError> {
     check_coords(order, coords)?;
     let n = 3 * order.nodes();
-    let mut s = [0.0f64; 6];
-    for (r, sr) in s.iter_mut().enumerate() {
-        *sr = (0..6).map(|c| d[r][c] * th[c]).sum();
-    }
     let rule = stiffness_rule(order, coords, tol);
     let mut fe = vec![0.0f64; n];
     for (q, (p, w)) in rule.points.iter().enumerate() {
         let (bm, _) = b_at(order, coords, xi_of(p), element, q)?;
+        let th = warm.strain(element, xi_of(p));
+        let s: [f64; 6] = core::array::from_fn(|r| (0..6).map(|c| d[r][c] * th[c]).sum());
         let f = w * bm.det_j / 6.0;
         for (c, out) in fe.iter_mut().enumerate() {
             *out += f * (0..6).map(|r| bm.b[r][c] * s[r]).sum::<f64>();

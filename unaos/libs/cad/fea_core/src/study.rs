@@ -586,12 +586,8 @@ fn loads(s: &Study, a: &Active, faces: &support::Faces) -> Result<(Vec<f64>, boo
 
 /// FEA-THERMAL (SR1518): the thermal load of the study's summed temperature change, added once.
 fn thermal_load(s: &Study, a: &Active, f: &mut [f64], recalled: &mut bool) -> Result<(), FeaError> {
-    let mut th = Vec::new();
-    for (m, b) in s.materials() {
-        let (t, rec) = crate::thermal::strain_of(m, b.as_ref(), crate::thermal::delta(s))?;
-        *recalled |= rec;
-        th.push(t);
-    }
+    let th = crate::thermal::Warm::each(s)?;
+    *recalled |= th.iter().any(|w| w.recalled());
     let d = s.mats()?;
     for e in 0..a.elements() {
         let fe = crate::thermal::force(a.order, &a.coords(e), d.at(e), &th[s.body_of(e)], e, s.tol)?;

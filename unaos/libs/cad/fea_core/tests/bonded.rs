@@ -264,6 +264,26 @@ fn one_material_twice_is_one_body() {
     assert!((high(&r.bodies[0].settled) - high(&one)).abs() < 1e-9 * w.worst.von_mises && high(&one) == w.worst.von_mises);
 }
 
+/// FEA-WARM (SR1760): two metals alike in all but how they grow are one until something warms them.
+#[test]
+fn metals_that_differ_in_growth_alone_part_only_when_warmed() {
+    let p = bars(2);
+    let st = lib("steel-s235");
+    let mut grows = st.clone();
+    if let material_core::Model::Isotropic(i) = &mut grows.model {
+        i.expansion = lib("al-6061-t6").field(Field::Expansion).ok().cloned();
+    }
+    let bond = |other: &Material, warmed: Option<f64>| {
+        let mut s = p.study(&[&st, other]);
+        s.supports = vec![(0, Support::Fixed { face: name_where(&p.mesh[0], |x| x.z == 0.0) })];
+        s.loads = vec![(1, Load::Force { face: name_where(&p.mesh[1], |x| x.z == 50.0), total: Vec3::Z * 1000.0 })];
+        s.loads.extend(warmed.map(|delta| (0, Load::Temperature { delta })));
+        let r = fea_core::bonded::run(&s).unwrap();
+        r.bodies.iter().any(|b| b.settled.as_ref().is_some_and(|x| x.places.iter().any(|q| q.kind == fea_core::settled::Kind::Bond)))
+    };
+    assert_eq!([bond(&grows, None), bond(&grows, Some(0.0)), bond(&grows, Some(80.0)), bond(&st, Some(80.0))], [false, false, true, false]);
+}
+
 #[test]
 fn what_a_bonded_study_refuses() {
     let p = bars(1);

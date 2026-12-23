@@ -39,6 +39,7 @@ use crate::result::{self, Balance, Cost, Peak, StudyResult, Work};
 use crate::solve::Solved;
 use crate::study::{Active, Load, Progress, Road, Study, Support, active};
 use crate::support::{Frames, centre};
+use crate::thermal::Warm;
 use crate::{Stage, element};
 
 /// What every bonded result says.
@@ -302,7 +303,7 @@ pub fn run_buckling_watched(s: &BondedStudy, modes: usize, watch: &mut dyn FnMut
         // A sharp inside corner of one body that its bond fills is none; one that two bodies make between them is. The rest of a bond's
         // edge has no zone, between unlike materials either (owed): it runs the whole length of a layered column and says nothing of
         // where the bending is.
-        let bonds = bonds_of(s, &d, &vec![[0.0; 6]; s.bodies.len()]);
+        let bonds = bonds_of(s, &d, &vec![Warm::MADE; s.bodies.len()]);
         let inside = || {
             let mut near = Vec::new();
             for (b, k) in s.bodies.iter().zip(&bonds) {
@@ -415,11 +416,7 @@ fn results(
     let (displacement, peak_displacement) = result::displacement_of(a, &sv.u);
     let (_, diagonal) = centre(a);
     let cost = result::cost_of(&sv, a.nodes.len(), need, m.floor);
-    let dt = crate::thermal::delta(w);
-    let mut th = Vec::with_capacity(studies.len());
-    for b in &s.bodies {
-        th.push(crate::thermal::strain_of(b.material, b.build.as_ref(), dt)?.0);
-    }
+    let th = Warm::each(w)?;
     let bonds = bonds_of(s, d, &th);
     let contacts = match (w.contacts, &sv.contact) {
         (Some(c), Some(z)) => {
@@ -497,10 +494,10 @@ fn results(
 /// What each body's bonds are to crate::settled: its glued faces, those glued to an unlike material (another stiffness or
 /// free thermal strain), and the sharp inside corners two bodies of one material make where their bond meets the surface
 /// (their interior angles there added up).
-fn bonds_of(s: &BondedStudy, d: &Mats, th: &[[f64; 6]]) -> Vec<Bonds> {
+fn bonds_of(s: &BondedStudy, d: &Mats, th: &[Warm]) -> Vec<Bonds> {
     // The rim of a contact is a place of its own whatever the materials (SR1634).
     let touch = |i: usize, j: usize| s.contacts.iter().any(|c| c.bodies == [i, j] || c.bodies == [j, i]);
-    let unlike = |i: usize, j: usize| d.body(i).value != d.body(j).value || th[i] != th[j] || touch(i, j);
+    let unlike = |i: usize, j: usize| d.body(i).value != d.body(j).value || th[i].unlike(&th[j]) || touch(i, j);
     let mut out: Vec<Bonds> = s
         .bodies
         .iter()

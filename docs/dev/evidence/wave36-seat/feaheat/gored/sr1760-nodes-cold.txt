@@ -1,0 +1,18 @@
+RED
+unaos/libs/cad/fea_core/src/result.rs
+- &th.strain(e, node_xi(k))
++ &Warm::MADE.strain(e, node_xi(k))
+cargo test -p fea_core --test thermal
+
+test every_thermal_strain_is_read_from_warm ... ok
+test every_stress_is_made_in_one_place ... ok
+test the_box_on_rollers_is_hydrostatic ... FAILED
+test what_cannot_take_a_temperature_refuses_by_name ... ok
+test a_transverse_bar_grows_by_its_own_two_figures ... ok
+test the_bar_between_rollers_is_pressed_by_e_alpha_dt ... FAILED
+test the_free_bar_grows_and_holds_no_stress ... ok
+thread 'the_box_on_rollers_is_hydrostatic' (26443) panicked at unaos/libs/cad/fea_core/tests/thermal.rs:107:5:
+thread 'the_bar_between_rollers_is_pressed_by_e_alpha_dt' (26442) panicked at unaos/libs/cad/fea_core/tests/thermal.rs:77:5:
+test result: FAILED. 5 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.91s
+
+restored byte for byte
