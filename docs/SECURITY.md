@@ -916,6 +916,16 @@ into the page's ledger at its next request or script (`security::drain`). Proces
 - [x] **A frame cannot scroll the page (AETHER-FRAME-SCROLL, LEDGER SR1772).** What an engine of a frame may say of a wheel step or
   a key is that it did not use it: a number, no amounts. The page does the step it kept, once, within a second, and only if it had
   handed that step to that engine. A frame that answers wrongly, twice, late or never moves nothing and holds up nothing.
+- [x] **How a frame gets its document (AETHER-FRAME-CORS, LEDGER SR1773).** Checked on the page's thread before anything is asked:
+  mixed content and the page's `frame-src`; on the fetching thread at every redirect the same again, and that a page from the
+  internet does not reach this computer or a private network (`security/address.rs`; the address that was checked is the one
+  connected to); on the page's thread when it has come: that the frame still waits for this answer, and that EVERY document around
+  it may show it (`X-Frame-Options`, `frame-ancestors`; `security/frame_load.rs`). Cookies go by the site of the page and of all
+  documents around the frame, `Lax` ones only to a window of its own. The answer's body, status and fields reach no script of the
+  page; refused, failed and foreign look alike to it, but for the time they take. Six documents at once a page, 24 in all, 128
+  frames, 16 deep, 64 MiB each. A frame of the web shows no file of this computer. Still open: a frame of the page's origin is
+  under the page's policies and not its own (AETHER-FRAME-CSP-OWN); a page with a name counts as the internet's even at home, and
+  nobody is asked (AETHER-ADDRESS-SPACE); pictures, stylesheets and sockets send every cookie (AETHER-COOKIE-SITE-MEDIA).
 - [ ] Open beside it, by name: a font file one page has fetched is there for any other by its address (AETHER-FONT-STORE-SITE).
 - [x] **What documents tell each other (AETHER-FRAME-LEAK, LEDGER SR1741).** Five smaller leaks beside the open one:
   `document.activeElement` answers the iframe, never the element inside; an event's `relatedTarget` is null across documents and

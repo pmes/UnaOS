@@ -149,6 +149,9 @@ pub(crate) struct Tree {
     views: HashMap<ContextId, Rc<crate::frame_view::View>>,
     /// SR1772: how far each is scrolled.
     scrolls: crate::frame_scroll::Scrolls,
+    /// SR1773: the documents that are on the way, and whether the page was told that it has too many frames.
+    loads: crate::js::window::frames::Loads,
+    told: bool,
     post: Option<Post>,
     wids: HashMap<ContextId, Wid>,
 }
@@ -218,14 +221,15 @@ pub fn update(id: ContextId, f: impl FnOnce(&mut BrowsingContext)) {
 /// element `container`, showing `document`. None when the page is at its depth or count cap.
 pub fn create(parent: ContextId, container: usize, document: usize, url: &str, origin: &str, name: &str, sandbox: Option<Sandbox>) -> Option<ContextId> {
     if depth(parent) + 1 > MAX_DEPTH {
-        crate::ledger::record_dom("frames-depth-cap");
+        too_many("frames-depth-cap");
+        return None;
+    }
+    if with(|t| t.contexts.len() > MAX_CONTEXTS) {
+        too_many("frames-count-cap");
         return None;
     }
     with(|t| {
-        if t.contexts.len() > MAX_CONTEXTS || !t.contexts.iter().any(|c| c.id == parent) {
-            if t.contexts.len() > MAX_CONTEXTS {
-                crate::ledger::record_dom("frames-count-cap");
-            }
+        if !t.contexts.iter().any(|c| c.id == parent) {
             return None;
         }
         let id = t.next;
@@ -291,6 +295,18 @@ pub fn client_at(n: usize, point: (f64, f64)) -> (f64, f64) {
 
 pub(crate) fn keep_view(id: ContextId, v: Rc<crate::frame_view::View>) {
     TREE.with(|t| t.borrow_mut().views.insert(id, v));
+}
+
+pub(crate) fn loads<R>(f: impl FnOnce(&mut crate::js::window::frames::Loads) -> R) -> R {
+    TREE.with(|t| f(&mut t.borrow_mut().loads))
+}
+
+/// A frame past the caps stays empty; the page's console is told once.
+fn too_many(what: &str) {
+    crate::ledger::record_dom(what);
+    if !with(|t| std::mem::replace(&mut t.told, true)) {
+        crate::js::host::console_out(1, &format!("This page has more frames than Aether shows ({MAX_CONTEXTS}, {MAX_DEPTH} deep); the others stay empty."));
+    }
 }
 
 pub(crate) fn drop_view(id: ContextId) {
@@ -410,12 +426,12 @@ pub fn new_pictures() -> Vec<ContextId> {
 /// Whether a frame's engine, or a letter that came from one, has work outstanding: who waits for the page to be quiet waits on
 /// real time for it.
 pub fn busy() -> bool {
-    with(|t| t.post.as_ref().is_some_and(Post::waiting) || t.remotes.values().any(Remote::busy))
+    with(|t| t.loads.any() || t.post.as_ref().is_some_and(Post::waiting) || t.remotes.values().any(Remote::busy))
 }
 
 /// Whether a frame's engine has not loaded its document yet (the page's `load` waits for it).
 pub fn loading() -> bool {
-    with(|t| t.remotes.values().any(|r| !r.loaded))
+    with(|t| t.loads.any() || t.remotes.values().any(|r| !r.loaded))
 }
 
 /// Every child context, descendants before their ancestors (the order nested surfaces paint in).

@@ -23,7 +23,7 @@ fn load(url: &str, body: &str) -> AetherEngine {
 }
 
 fn page(body: &str) -> AetherEngine {
-    load("http://framerealm.test/", body)
+    load("http://framerealm.localhost/", body)
 }
 
 /// Runs the page as a shell does until neither it nor its frames have anything to do, then paints.
@@ -94,7 +94,7 @@ fn a_frame_shows_what_its_page_shows() {
         let doc = format!("{HEAD}{content}");
         let mut alone = AetherEngine::new();
         aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "frame-realm");
-        alone.load_html("http://framerealm.test/", &doc, true);
+        alone.load_html("http://framerealm.localhost/", &doc, true);
         quiet(&mut alone);
         let alone = alone.surface().to_vec();
         let e = page(&format!("<style>iframe {{ width: 800px; height: 600px }}</style><iframe sandbox=allow-scripts srcdoc=\"{}\"></iframe>", attr(&doc)));
@@ -171,7 +171,7 @@ fn a_frame_that_loops_for_ever_stops_nobody() {
     await_engines(1);
     // A new page ends all of them.
     let hub = frames::with_post(|p| p.hub.clone());
-    e.load_html("http://framerealm.test/2", "<p>x</p>", true);
+    e.load_html("http://framerealm.localhost/2", "<p>x</p>", true);
     let end = Instant::now() + Duration::from_secs(20);
     while hub.engines() != 0 {
         assert!(Instant::now() < end);
@@ -323,7 +323,7 @@ fn messages_go_both_ways() {
     assert_eq!(eval(&mut e, "hit.join('|')"), "echo any,true,true,0|echo right,true,true,0");
     eval(&mut e, "hit.length = 0; var got; onmessage = e => { got = e.data }; w.postMessage({ kind: 1, map: new Map([[1, { a: [undefined, 2n] }]]), view: new Uint16Array([258]) }, '*')");
     quiet(&mut e);
-    assert_eq!(eval(&mut e, "[got.kind, got.own, got.from, got.parent, got.map.get(1).a[1] === 2n, got.map instanceof Map, got.view.join()].join()"), "[object Map],true,http://framerealm.test,true,true,true,2,1");
+    assert_eq!(eval(&mut e, "[got.kind, got.own, got.from, got.parent, got.map.get(1).a[1] === 2n, got.map instanceof Map, got.view.join()].join()"), "[object Map],true,http://framerealm.localhost,true,true,true,2,1");
     // A port goes along, and works both ways after.
     eval(&mut e, "hit.length = 0; onmessage = null; var c = new MessageChannel(); c.port1.onmessage = m => { hit.push('port ' + m.data); if (hit.length === 1) c.port1.postMessage('back') }; w.postMessage({ port: 1 }, '*', [c.port2])");
     quiet(&mut e);
@@ -446,5 +446,5 @@ fn who_may_navigate_whom() {
     assert_eq!(eval(&mut e, "String(i.contentDocument)"), "null");
     eval(&mut e, "i.contentWindow.location = 'about:blank'");
     quiet(&mut e);
-    assert_eq!(eval(&mut e, "i.contentDocument.URL + i.contentWindow.origin"), "about:blankhttp://framerealm.test");
+    assert_eq!(eval(&mut e, "i.contentDocument.URL + i.contentWindow.origin"), "about:blankhttp://framerealm.localhost");
 }

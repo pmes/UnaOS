@@ -160,7 +160,7 @@ fn console(what: &str) -> usize {
 fn a_link_in_a_frame_is_the_frames() {
     let site = serve();
     for (own, kind) in [(true, ""), (true, "sandbox='allow-scripts allow-same-origin allow-forms'"), (false, ""), (false, "sandbox='allow-scripts allow-same-origin allow-forms'"), (false, "sandbox='allow-scripts allow-same-origin'"), (false, "sandbox='allow-scripts allow-same-origin allow-top-navigation'")] {
-        let host = if own { site.clone() } else { "http://framepointer.test".into() };
+        let host = if own { site.clone() } else { "http://localhost:1".into() };
         let frame = |after: &str| {
             aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "frame-pointer");
             let mut e = AetherEngine::new();

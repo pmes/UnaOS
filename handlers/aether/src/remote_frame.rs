@@ -61,6 +61,7 @@ pub struct Document {
     pub url: String,
     pub html: String,
     pub identity: Identity,
+    pub headers: Vec<(String, String)>,
 }
 
 /// What both threads read.
@@ -234,6 +235,9 @@ fn live(doc: &Document, size: (u32, u32), inbox: &Receiver<Order>, st: &State, w
     let mut e = AetherEngine::new();
     (e.width, e.height) = size;
     e.surface = vec![255; size.0 as usize * size.1 as usize * 4];
+    if doc.url.starts_with("http") {
+        crate::security::set_document_headers(&doc.url, &doc.headers); // its own policies, by the address it came from
+    }
     e.load_html(&doc.url, &doc.html, true);
     let say = |e: &AetherEngine, mail: Mail| {
         let _pg = crate::js::scope(&e.js_engine);

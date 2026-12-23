@@ -87,11 +87,11 @@ fn log_edit(id: u64, f: impl FnOnce(&mut LogRow)) {
 
 /// One exchange's handle on its log row: records the head, the bytes and the end; a row its exchange
 /// dropped without an end (the page went away, the reader cancelled) ends as `cancelled`.
-struct LogGuard(Option<u64>);
+pub(super) struct LogGuard(Option<u64>);
 
 impl LogGuard {
     /// Begin a row for a request the page `ctx` made (none for an engine-internal request).
-    fn begin(ctx: &crate::security::RequestContext, method: &str, url: &str, sync: bool) -> LogGuard {
+    pub(super) fn begin(ctx: &crate::security::RequestContext, method: &str, url: &str, sync: bool) -> LogGuard {
         if !ctx.has_page {
             return LogGuard(None);
         }
@@ -121,7 +121,7 @@ impl LogGuard {
     }
 
     /// The head: the status and the visible fields (`(name, value)`, any case).
-    fn head(&self, status: u16, headers: &[(String, String)]) {
+    pub(super) fn head(&self, status: u16, headers: &[(String, String)]) {
         if let Some(id) = self.0 {
             let mime = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.clone());
             log_edit(id, |r| {
@@ -131,14 +131,14 @@ impl LogGuard {
         }
     }
 
-    fn bytes(&self, n: usize) {
+    pub(super) fn bytes(&self, n: usize) {
         if let Some(id) = self.0 {
             log_edit(id, |r| r.req.size += n);
         }
     }
 
     /// The end: answered (`None`) or failed with `error`.
-    fn finish(&mut self, error: Option<&str>) {
+    pub(super) fn finish(&mut self, error: Option<&str>) {
         if let Some(id) = self.0.take() {
             log_edit(id, |r| {
                 r.req.done = true;
@@ -189,12 +189,13 @@ pub struct HttpReq {
 /// The transport for one policed exchange: NO cookie jar (cookies are added and stored per hop under the
 /// hop's SameSite / partition context, [`crate::security::cookie_header`]) and NO automatic redirects (each
 /// hop is re-checked: mixed content, CSP, the CORS check on the redirect, the tainted origin).
-fn client(req: &HttpReq) -> Result<gneiss_pal::api::http::blocking::Client, String> {
+fn client(req: &HttpReq, at: Vec<(String, std::net::SocketAddr)>) -> Result<gneiss_pal::api::http::blocking::Client, String> {
     gneiss_pal::api::http::blocking::ClientBuilder::new()
         .user_agent(crate::js::window::USER_AGENT)
         // A long poll or a server-sent stream over fetch may sit idle for minutes between chunks.
         .timeout(Duration::from_millis(if req.timeout_ms > 0 { req.timeout_ms } else { 300_000 }))
         .max_redirects(0)
+        .resolve(at)
         .build()
         .map_err(|e| e.to_string())
 }
@@ -259,7 +260,7 @@ fn preflight(
 /// CSP checks; on the final answer the CORS check (`cors`), CORP (`opaque`), and the header filter.
 pub fn policed_send(req: &HttpReq, ctx: &crate::security::RequestContext) -> Result<Exchange, String> {
     use crate::security::{cors, origin::FetchSite, origin::Origin, refusal};
-    let c = client(req)?;
+    let mut c = client(req, Vec::new())?;
     let mut url = req.url.clone();
     let mut method = req.method.clone();
     let mut body = req.body.clone();
@@ -271,6 +272,13 @@ pub fn policed_send(req: &HttpReq, ctx: &crate::security::RequestContext) -> Res
     for hop in 0..=20u32 {
         if hop > 0 {
             url = ctx.check_hop(&url, true)?;
+        }
+        // SR1773: a frame of a page from the internet does not reach into the person's own network, by no hop.
+        if ctx.destination == "iframe" {
+            let at = crate::security::address::vet(ctx, &url)?;
+            if !at.is_empty() {
+                c = client(req, at)?;
+            }
         }
         let target = Origin::of(&url);
         let same = !ctx.has_page || ctx.client_origin.same_origin(&target);
@@ -600,7 +608,7 @@ pub fn http_sync(mut req: HttpReq) -> Result<SyncResponse, String> {
     r
 }
 
-pub use super::subdocument::{fetch_subdocument, SubDocument};
+pub use super::subdocument::{fetch_frame, fetch_subdocument, Got, SubDocument};
 #[cfg(test)]
 pub(crate) use super::subdocument::mime_for_path;
 

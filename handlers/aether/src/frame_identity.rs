@@ -35,6 +35,8 @@ pub struct Identity {
     pub charset: String,
     /// The addresses of the documents around it, the nearest first.
     pub ancestors: Vec<String>,
+    /// Their origins.
+    pub ancestor_origins: Vec<String>,
 }
 
 struct Me {
@@ -96,6 +98,18 @@ fn site_beside(id: &Identity) -> String {
 /// The site requests, cookies and storage of this thread's page at `url` are kept by: the page's all the frames are in.
 pub fn top_site(url: &str) -> String {
     me().map_or_else(|| crate::security::origin::site_of(url), |m| site_beside(&m.id))
+}
+
+/// The address of the page all the frames are in, for this thread's page at `url`.
+pub fn top_url(url: &str) -> String {
+    me().map_or_else(|| url.to_string(), |m| m.id.top_url.clone())
+}
+
+/// Whether this thread runs a frame that is of another site than the page, or inside one that is: nothing it asks for is asked
+/// for by the page's site, whatever site it is asked of (Chromium, evidence/wave36-seat/aetherrealm/cors.txt).
+pub fn is_foreign() -> bool {
+    use crate::security::origin::site_of;
+    me().is_some_and(|m| m.id.foreign_between || m.id.origin.as_deref().map(site_of) != Some(site_of(&m.id.top_url)))
 }
 
 /// The storage key of `origin` in this thread's page at `url` (`storage::storage_key`, with the page all the frames are in).

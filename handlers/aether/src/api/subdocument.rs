@@ -29,9 +29,7 @@ pub(crate) fn mime_for_path(path: &str) -> String {
 
 /// Fetches the resource an `<iframe>` navigates to (HTML §7.4.5 "populating a session history
 /// entry", the fetch half): `about:blank` is the empty HTML document, `file:` and `data:` come from
-/// disk / the URL itself (`js::host::fetch_script_text`), `http(s):` is one synchronous GET on
-/// [`http_sync`] (the shared cookie jar; redirects followed). An http(s) body is decoded by HTML §13.2.3
-/// (`dom::charset`: BOM, transport charset, prescan, windows-1252); the others as UTF-8.
+/// disk / the URL itself (`js::host::fetch_script_text`), as UTF-8. `http(s):` is [`fetch_frame`]'s (SR1773).
 pub fn fetch_subdocument(url: &str) -> Result<SubDocument, String> {
     let bare = url.split(['#', '?']).next().unwrap_or(url);
     if bare == "about:blank" || bare == "about:srcdoc" {
@@ -62,31 +60,61 @@ pub fn fetch_subdocument(url: &str) -> Result<SubDocument, String> {
         };
         return Ok(SubDocument { url: url.to_string(), content_type: if ct.is_empty() { "text/plain".into() } else { ct }, status: 200, body, charset });
     }
-    if url.starts_with("http://") || url.starts_with("https://") {
-        let r = http_sync(HttpReq {
-            method: "GET".into(),
-            url: url.to_string(),
-            headers: vec![("Accept".into(), "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8".into())],
-            body: Vec::new(),
-            redirect: "follow".into(),
-            timeout_ms: 30_000,
-        })?;
-        let mut ct = String::new();
-        let mut full_ct = String::new();
-        for kv in r.headers.chunks(2) {
-            if kv.len() == 2 && kv[0].eq_ignore_ascii_case("content-type") {
-                ct = essence(&kv[1]);
-                full_ct = kv[1].clone();
-            }
-        }
-        // AETHERWPT3 (SR138): HTML §13.2.3 — the BOM, the transport's charset, the <meta> prescan, the default.
-        let (body, charset) = if ct.is_empty() || ct.contains("html") {
-            crate::dom::charset::decode_html(&r.body, &full_ct)
-        } else {
-            crate::dom::charset::decode_text(&r.body, &full_ct)
-        };
-        let final_url = if r.url.is_empty() { url.to_string() } else { r.url };
-        return Ok(SubDocument { url: final_url, content_type: ct, status: r.status, body, charset });
-    }
     Err(format!("unsupported URL scheme: {url}"))
+}
+
+/// What came for a frame that asked the web for a document.
+pub struct Got {
+    pub document: SubDocument,
+    /// The answer's fields, lowercase: for the policies, never for script.
+    pub headers: Vec<(String, String)>,
+    /// It is no document to show (204, 205, something to save): the frame keeps the one it has.
+    pub stays: bool,
+}
+
+/// Most bytes of a frame's document.
+const BODY_CAP: usize = 64 * 1024 * 1024;
+
+/// Asks for the document at `url` for a frame, as `asks` says (`security::frame_load`). On a thread of its own; redirects are
+/// followed, each asked of the page's policies first.
+pub fn fetch_frame(url: &str, asks: crate::security::RequestContext) -> Result<Got, String> {
+    let req = HttpReq {
+        method: "GET".into(),
+        url: url.to_string(),
+        headers: vec![
+            ("accept".into(), "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8".into()),
+            ("upgrade-insecure-requests".into(), "1".into()),
+            (":top-level-site".into(), asks.top_url.clone()),
+        ],
+        body: Vec::new(),
+        redirect: "follow".into(),
+        timeout_ms: 30_000,
+    };
+    let mut log = LogGuard::begin(&asks, &req.method, url, true);
+    let r = exchange(&req, &asks, &log);
+    log.finish(r.as_ref().err().map(String::as_str));
+    r
+}
+
+fn exchange(req: &HttpReq, asks: &crate::security::RequestContext, log: &LogGuard) -> Result<Got, String> {
+    let Exchange { mut resp, headers, url, .. } = policed_send(req, asks)?;
+    let status = resp.status().as_u16();
+    log.head(status, &headers);
+    let field = |n: &str| headers.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone()).unwrap_or_default();
+    let full = field("content-type");
+    let ct = essence(&full);
+    let saved = field("content-disposition").trim_start().to_ascii_lowercase().starts_with("attachment") || ct == "application/octet-stream";
+    let stays = matches!(status, 204 | 205) || saved;
+    let mut bytes = Vec::new();
+    while let Some(c) = if stays { None } else { resp.chunk().map_err(|e| e.to_string())? } {
+        bytes.extend_from_slice(&c);
+        log.bytes(c.len());
+        if bytes.len() > BODY_CAP {
+            return Err("the document of a frame is larger than 64 MiB".into());
+        }
+    }
+    // AETHERWPT3 (SR138): HTML 13.2.3: the BOM, the transport's charset, the <meta> prescan, the default.
+    let html = ct.is_empty() || ct.contains("html");
+    let (body, charset) = if html { crate::dom::charset::decode_html(&bytes, &full) } else { crate::dom::charset::decode_text(&bytes, &full) };
+    Ok(Got { document: SubDocument { url, content_type: ct, status, body, charset }, headers, stays })
 }

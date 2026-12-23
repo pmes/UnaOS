@@ -19,6 +19,8 @@ pub(super) struct Given<'a> {
     pub charset: &'static str,
     pub origin: &'a str,
     pub sandbox: Option<Sandbox>,
+    /// The answer's, for one that came by http.
+    pub headers: &'a [(String, String)],
 }
 
 /// Whether a document at `url` of `origin` is of another origin than this engine's page.
@@ -95,6 +97,8 @@ fn identity(c: &tree::BrowsingContext, d: Given) -> Identity {
     let site = crate::security::origin::site_of;
     let mut ancestors: Vec<String> = tree::ancestors(c.id).into_iter().map(url_of).collect();
     ancestors.extend(me.as_ref().map(|i| i.ancestors.clone()).unwrap_or_default());
+    let mut ancestor_origins: Vec<String> = tree::ancestors(c.id).into_iter().map(origin_of).collect();
+    ancestor_origins.extend(me.as_ref().map(|i| i.ancestor_origins.clone()).unwrap_or_default());
     crate::security::sync();
     Identity {
         origin: (!d.origin.starts_with("null") && d.origin != "file://").then(|| d.origin.to_string()),
@@ -106,6 +110,7 @@ fn identity(c: &tree::BrowsingContext, d: Given) -> Identity {
         name: tree::get(c.id).map(|c| c.name).unwrap_or_default(),
         charset: d.charset.to_string(),
         ancestors,
+        ancestor_origins,
     }
 }
 
@@ -119,7 +124,7 @@ fn start(c: &tree::BrowsingContext, d: Given, place: Place) -> Result<Remote, St
     let laid = if c.parent == Some(TOP) { content_box(el) } else { None };
     let size = laid.or_else(|| tree::replaced_size(&dom::node_ref(el))).unwrap_or((300.0, 150.0));
     let size = ((size.0.round() as u32).clamp(1, 4096), (size.1.round() as u32).clamp(1, 4096));
-    Remote::start(&hub, wid, place, size, Document { url: d.url.to_string(), html: d.markup.to_string(), identity: identity(c, d) })
+    Remote::start(&hub, wid, place, size, Document { url: d.url.to_string(), html: d.markup.to_string(), identity: identity(c, d), headers: d.headers.to_vec() })
 }
 
 /// The content box of `<iframe>` `el` of the page as it is now, unless it has none to see.
@@ -191,5 +196,5 @@ fn failed(vm: &mut Vm, id: ContextId, why: &str) {
     JS.with(|j| j.borrow_mut().get_mut(&id).map(|j| j.refused = Some("its engine failed")));
     let d = r.document.clone();
     drop(r);
-    show(vm, id, Given { url: &d.url, markup: &d.html, charset: "UTF-8", origin: &c.origin, sandbox: c.sandbox }, "text/html");
+    show(vm, id, Given { url: &d.url, markup: &d.html, charset: "UTF-8", origin: &c.origin, sandbox: c.sandbox, headers: &d.headers }, "text/html");
 }

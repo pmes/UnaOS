@@ -51,6 +51,8 @@
 
 #[path = "frames_follow.rs"]
 mod follow;
+#[path = "frames_load.rs"]
+mod load;
 #[path = "frames_message.rs"]
 mod message;
 #[path = "frames_open.rs"]
@@ -62,6 +64,7 @@ mod scroll;
 #[path = "frames_windows.rs"]
 pub(in crate::js) mod windows;
 pub use follow::{focus_moves, follow, form_base, frame_focus, has_focus, hears_no_focus, in_frame, key_target, submit};
+pub use load::Loads;
 pub use message::post_message;
 pub use scroll::{root_offset, scroll_args, scroll_root};
 pub use open::{parse_boolean_feature, tokenize_features, window_open};
@@ -897,6 +900,7 @@ fn navigate_ctx(vm: &mut Vm, id: ContextId, input: &str) -> JsResult<()> {
 }
 
 fn queue_nav(ctx: ContextId, url: String, srcdoc: Option<String>) {
+    load::forget(ctx);
     NAVS.with(|q| {
         let mut q = q.borrow_mut();
         q.retain(|n| n.ctx != ctx);
@@ -1012,7 +1016,7 @@ pub fn service(vm: &mut Vm) -> usize {
     if crate::js::engine_poisoned() || SERVICING.with(|b| b.replace(true)) {
         return 0;
     }
-    let mut n = scan(vm) + remote::service(vm);
+    let mut n = scan(vm) + remote::service(vm) + load::service(vm);
     // AETHERWPT3 (SR138): "definitely close" each auxiliary context whose close() ran (HTML §7.3.1.5: prompt to
     // unload, then destroy — `beforeunload`, then `pagehide` / `unload` children first).
     let closes: Vec<ContextId> = CLOSES.with(|c| std::mem::take(&mut *c.borrow_mut()));
@@ -1047,6 +1051,7 @@ fn discard(vm: &mut Vm, id: ContextId) {
     }
     unload_events(vm, id, false);
     tree::remove(id);
+    load::forget(id);
     NAVS.with(|q| q.borrow_mut().retain(|n| n.ctx != id));
 }
 
@@ -1130,10 +1135,25 @@ fn navigate_now(vm: &mut Vm, nav: NavRequest) -> bool {
         }
     }
     let parent_origin = c.parent.map(origin_of).unwrap_or_else(|| c.origin.clone());
-    let sandbox = match container {
-        Some(el) => Sandbox::within(c.parent.and_then(tree::get).and_then(|p| p.sandbox), dom::attr_value(el, "sandbox").map(|v| Sandbox::parse(&v))),
-        None => c.sandbox,
-    };
+    let sandbox = sandbox_of(&c);
+    // SR1773: an address of the web is asked for elsewhere, and the answer comes later (`load::service`).
+    let bare = nav.url.split(':').next().unwrap_or("").to_ascii_lowercase();
+    if matches!(bare.as_str(), "http" | "https") && nav.srcdoc.is_none() {
+        if !load::begin(&c, &nav.url, nav.by.as_deref()) {
+            load::refused(vm, &c);
+        }
+        return true;
+    }
+    load::forget(nav.ctx);
+    if bare == "file" && !crate::js::page_url().starts_with("file:") {
+        crate::ledger::record_dom("frame-file-refused");
+        crate::js::host::console_out(2, &format!("Not allowed to load local resource: {}", crate::js::clip(&nav.url, 120)));
+        return false;
+    }
+    if matches!(bare.as_str(), "data" | "blob") && !load::may_show(&c, &nav.url) {
+        load::refused(vm, &c);
+        return true;
+    }
     // `javascript:` URLs: the script runs in the context's realm; a string result is the new document.
     // AETHERWPT3 (SR138): the encoding the response was decoded from (HTML §13.2.3), for document.characterSet.
     let mut charset: &'static str = "UTF-8";
@@ -1173,21 +1193,34 @@ fn navigate_now(vm: &mut Vm, nav: NavRequest) -> bool {
             }
         }
     };
-    // The document being replaced unloads (one in an engine of its own ends with its engine).
-    if c.readiness != Readiness::InitialBlank && !tree::is_remote(nav.ctx) {
-        unload_events(vm, nav.ctx, true);
-    }
-    let origin = if sandbox.is_some_and(|s| !s.same_origin) || origin == "null" { format!("null#{}", nav.ctx) } else { origin };
-    if remote::offer(vm, &c, remote::Given { url: &url, markup: &markup, charset, origin: &origin, sandbox }) {
-        return true;
-    }
-    show(vm, nav.ctx, remote::Given { url: &url, markup: &markup, charset, origin: &origin, sandbox }, &ctype);
+    enter(vm, &c, remote::Given { url: &url, markup: &markup, charset, origin: &origin, sandbox, headers: &[] }, &ctype);
     true
+}
+
+/// The sandbox a document in context `c` is in, by the attribute as it is now and what is around it.
+fn sandbox_of(c: &tree::BrowsingContext) -> Option<Sandbox> {
+    match c.container {
+        Some(el) => Sandbox::within(c.parent.and_then(tree::get).and_then(|p| p.sandbox), dom::attr_value(el, "sandbox").map(|v| Sandbox::parse(&v))),
+        None => c.sandbox,
+    }
+}
+
+/// Context `c` gets document `d`, in an engine of its own or here.
+fn enter(vm: &mut Vm, c: &tree::BrowsingContext, d: remote::Given, ctype: &str) {
+    // The document being replaced unloads (one in an engine of its own ends with its engine).
+    if c.readiness != Readiness::InitialBlank && !tree::is_remote(c.id) {
+        unload_events(vm, c.id, true);
+    }
+    let origin = if d.sandbox.is_some_and(|s| !s.same_origin) || d.origin == "null" { format!("null#{}", c.id) } else { d.origin.to_string() };
+    let d = remote::Given { origin: &origin, ..d };
+    if !remote::offer(vm, c, d) {
+        show(vm, c.id, d, ctype);
+    }
 }
 
 /// The document that a navigation of context `id` got, shown by this engine: parsed, its scripts run, its events fired.
 fn show(vm: &mut Vm, id: ContextId, d: remote::Given, ctype: &str) {
-    let remote::Given { url, markup, charset, origin, sandbox } = d;
+    let remote::Given { url, markup, charset, origin, sandbox, .. } = d;
     let container = tree::get(id).and_then(|c| c.container);
     if tree::same_origin(origin, &origin_of(TOP)) { windows::make_own(vm, id) } else { windows::make_other(vm, id) }
     // A new Document for the new entry.

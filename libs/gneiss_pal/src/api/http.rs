@@ -1067,7 +1067,7 @@ pub mod blocking {
         pub fn cookie_jar(mut self, jar: Arc<Mutex<CookieJar>>) -> Self {
             self.cfg.cookies = Some(jar);
             self
-        }
+        } pub fn resolve(mut self, at: Vec<(String, std::net::SocketAddr)>) -> Self { self.cfg.resolve = at; self } // SR1773: the addresses names have for this client
         /// Redirects followed at most (0 = never).
         pub fn max_redirects(mut self, n: usize) -> Self {
             self.cfg.max_redirects = n;

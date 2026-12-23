@@ -87,12 +87,11 @@ fn a_frame_not_of_the_pages_origin_runs_nothing_as_the_page() {
         (false, "of the page's origin, but no scripts", in_srcdoc("sandbox=allow-same-origin", &d)),
         (true, "data:", format!("<iframe id=i src=\"data:text/html,{}\"></iframe>", attr(&d.replace('%', "%25").replace('#', "%23")))),
         (true, "another port", format!("<iframe id=i src=\"{other}\"></iframe>")),
-        (false, "a file", format!("<iframe id=i src=\"file://{}\"></iframe>", file.display())),
         (true, "srcdoc in a sandbox", in_srcdoc("sandbox=allow-scripts", &in_srcdoc("", &d))),
         (true, "srcdoc in another origin", format!("<iframe id=i src=\"{}\"></iframe>", serve(in_srcdoc("", &d)))),
         (false, "srcdoc where scripts are not allowed", in_srcdoc("sandbox=allow-same-origin", &in_srcdoc("", &d))),
     ] {
-        let mut e = load("http://framegate.test/", &frame);
+        let mut e = load("http://framegate.localhost/", &frame);
         let here = usize::from(!own);
         assert!(click_in_frames(&mut e, "b") == here && click_in_frames(&mut e, "a") == here, "{name}: the frame's document is there");
         assert_eq!(eval(&mut e, "hit.join('|')"), if own { "ran" } else { "" }, "{name}");
@@ -100,19 +99,23 @@ fn a_frame_not_of_the_pages_origin_runs_nothing_as_the_page() {
         assert_eq!(said, here, "{name}: said once");
         assert_eq!(&e.surface()[(149 * e.width as usize + 299) * 4..][..3], [3, 2, 1], "{name}: it is painted");
     }
+    // A file of this computer is not shown in a page of the web at all (SR1773).
+    let mut e = load("http://framegate.localhost/", &format!("<iframe id=i src=\"file://{}\"></iframe>", file.display()));
+    assert_eq!((eval(&mut e, "hit.join() + i.contentDocument.URL"), click_in_frames(&mut e, "b")), ("about:blank".into(), 0));
+    assert!(aether::js::console_lines().iter().any(|l| l.1.starts_with("Not allowed to load local resource: file:")));
 }
 
 /// A `blob:` address belongs to the page that made it (File API 8.3), and only such a page can make one here.
 #[test]
 fn a_blob_is_its_makers() {
-    let mut e = load("http://framegate.test/", "<iframe id=i></iframe><script>i.src = URL.createObjectURL(new Blob(['<script>top.postMessage(document.defaultView.origin, \"*\")</scr' + 'ipt>'], { type: 'text/html' }))</script>");
-    assert_eq!(eval(&mut e, "hit.join('|')"), "http://framegate.test");
+    let mut e = load("http://framegate.localhost/", "<iframe id=i></iframe><script>i.src = URL.createObjectURL(new Blob(['<script>top.postMessage(document.defaultView.origin, \"*\")</scr' + 'ipt>'], { type: 'text/html' }))</script>");
+    assert_eq!(eval(&mut e, "hit.join('|')"), "http://framegate.localhost");
 }
 
 /// An `about:blank` in a refused frame is no way round it, nor is a `javascript:` address the page gives one.
 #[test]
 fn an_address_is_no_way_round() {
-    let mut e = load("http://framegate.test/", "<iframe id=i sandbox=allow-scripts srcdoc=\"<iframe></iframe>\"></iframe>");
+    let mut e = load("http://framegate.localhost/", "<iframe id=i sandbox=allow-scripts srcdoc=\"<iframe></iframe>\"></iframe>");
     let blank = eval(&mut e, "i.removeAttribute('srcdoc'); i.src = \"javascript:top.postMessage('address', '*')\"; 'ok'");
     settle(&mut e);
     assert_eq!((blank.as_str(), eval(&mut e, "hit.join('|')").as_str()), ("ok", ""));
@@ -128,13 +131,13 @@ fn a_frame_of_the_pages_origin_runs() {
     let ran = "body|native|postMessage|prototype";
     let d = document();
     for (name, frame) in [("srcdoc", format!("<iframe srcdoc=\"{}\"></iframe>", attr(&d))), ("srcdoc in srcdoc", format!("<iframe srcdoc=\"{}\"></iframe>", attr(&format!("<iframe srcdoc=\"{}\"></iframe>", attr(&d)))))] {
-        let mut e = load("http://framegate.test/", &frame);
+        let mut e = load("http://framegate.localhost/", &frame);
         let hit = eval(&mut e, "hit.join('|')");
         assert!(hit.starts_with(ran) && hit.ends_with("ran"), "{name}: {hit}");
         eval(&mut e, "hit.length = 0");
         assert!(click_in_frames(&mut e, "b") == 1 && click_in_frames(&mut e, "a") == 1);
         assert_eq!(eval(&mut e, "hit.length"), "2", "{name}: its handler and its link");
     }
-    let mut e = load("http://framegate.test/", "<iframe src=\"javascript:top.postMessage('address', '*')\"></iframe>");
+    let mut e = load("http://framegate.localhost/", "<iframe src=\"javascript:top.postMessage('address', '*')\"></iframe>");
     assert_eq!(eval(&mut e, "hit.join('|')"), "address");
 }

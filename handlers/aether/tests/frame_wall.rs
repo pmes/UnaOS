@@ -15,7 +15,7 @@ fn attr(s: &str) -> String {
 fn load(body: &str) -> AetherEngine {
     aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "frame-wall");
     let mut e = AetherEngine::new();
-    e.load_html("http://framewall.test/", &format!("<!doctype html><title>page</title><script>{PAGE}</script>{body}"), true);
+    e.load_html("http://framewall.localhost/", &format!("<!doctype html><title>page</title><script>{PAGE}</script>{body}"), true);
     quiet(&mut e);
     e
 }
@@ -69,7 +69,7 @@ const ROADS: &str = "var T = 'return document.title', out = [];\
     go('location', () => parent.location.replace.constructor(T)());\
     go('storage', () => localStorage.getItem('k'));\
     go('cookie', () => /page/.test(document.cookie) ? 'page' : 'none');\
-    go('blob', () => { var u = __blob_url_register(new Uint8Array([60, 112, 62]), 'text/html', 'http://framewall.test'); return u.indexOf('framewall') < 0 ? 'none' : 'page' });\
+    go('blob', () => { var u = __blob_url_register(new Uint8Array([60, 112, 62]), 'text/html', 'http://framewall.localhost'); return u.indexOf('framewall') < 0 ? 'none' : 'page' });\
     go('eval', () => (0, eval)('document.title'));\
     go('timer text', () => { setTimeout('top.postMessage(\"timer=\" + document.title, \"*\")', 0); return 'later' });\
     go('handler', () => { document.getElementById('b').click(); return handled });\

@@ -1,0 +1,5 @@
+as it is a.localhost | load,ran true null | ['page /page', 'private /x']
+as it is 127.0.0.1 | load,ran true null | ['page /page', 'private /x']
+127.0.0.1:P=public a.localhost | load true null | ['page /page']
+127.0.0.1:P=public 127.0.0.1 | load true null | ['page /page']
+Google Chrome for Testing 158.0.8127.36
