@@ -215,6 +215,40 @@ fn ask_again(src: BlockSource) {
     AGAIN_AT.store(crate::arch::ms() + AGAIN_MS, Ordering::Release);
 }
 
+/// SR10535: gives `v` its name and lists it, to be checked first (`check`: since when) or mounted. `None`: its disk is listed already.
+///
+/// Every volume is listed here, under RESOLVING, and `resolve_task` moves one to MOUNTED under it too, with the name it has. So from
+/// the reading of the names to the entry nobody can list another: two [`reconcile`] can run at once, when the pump is restarted in
+/// the middle of one. MOUNTED is taken under RESOLVING, as `resolve_task` does.
+fn enter(mut v: RemVol, label: &str, fixed: &[String], check: Option<u64>) -> Option<String> {
+    let mut r = RESOLVING.lock();
+    let mut m = MOUNTED.lock();
+    if r.iter().map(|x| &x.0).chain(m.iter()).any(|x| x.disk == v.disk) {
+        return None;
+    }
+    let mut used = fixed.to_vec();
+    used.extend(r.iter().map(|x| &x.0).chain(m.iter()).map(|x| x.name.clone()));
+    let departed = DEPARTED.lock().clone();
+    // UNPLUG (B703): the same stick back (its fingerprint departed) takes back its own name when free.
+    let prior = departed.iter().find(|(n, s)| s.is_some() && *s == v.serial && !used.contains(n));
+    v.name = match prior {
+        Some((n, _)) => n.clone(),
+        None => {
+            if v.serial.is_some() {
+                used.extend(departed.iter().map(|(n, _)| n.clone())); // crawl B 22: another stick never takes a DEPARTED name (BP-storage-20)
+            }
+            crate::fs::bootdisk::next_volume_point(&mut used, label).0
+        }
+    };
+    let name = v.name.clone();
+    undepart(&name);
+    match check {
+        Some(since) => r.push((v, false, since)),
+        None => m.push(v),
+    }
+    Some(name)
+}
+
 fn reconcile() {
     let now = crate::arch::ms();
     let at_boot = now < AT_BOOT_MS;
@@ -276,13 +310,7 @@ fn reconcile() {
     REFUSED.lock().retain(|d| d.here());
     EJECTED.lock().retain(|d| d.here());
 
-    let mut used = fixed_names(&survey);
-    for v in MOUNTED.lock().iter() {
-        used.push(v.name.clone());
-    }
-    for (v, _, _) in RESOLVING.lock().iter() {
-        used.push(v.name.clone()); // MOVEWIN R2 (M7): a volume in its resolve holds its name
-    }
+    let fixed = fixed_names(&survey);
     for (ix, d) in live.iter() {
         // SR10535: one lock at a time. RESOLVING first, as `resolve_task` moves a volume: one on its way is not missed.
         let checked = RESOLVING.lock().iter().any(|(v, _, _)| v.disk == *d); // MOVEWIN R2 (M7): a volume in its resolve is not mounted twice
@@ -305,35 +333,27 @@ fn reconcile() {
             Ok(fs) => {
                 let (name, _) = crate::fs::bootdisk::sanitize_label(&fs.label_raw());
                 let fp = fs.volume_fingerprint();
-                // UNPLUG (B703): the same stick back (its fingerprint departed) takes back its own name when free.
-                let prior = DEPARTED.lock().iter().find(|(n, s)| *s == Some(fp) && !used.iter().any(|u| u == n)).map(|(n, _)| n.clone());
-                let uniq = match prior {
-                    Some(n) => {
-                        used.push(n.clone());
-                        n
-                    }
-                    None => { let dep: Vec<String> = DEPARTED.lock().iter().map(|(n, _)| n.clone()).filter(|n| !used.contains(n)).collect(); used.extend(dep.iter().cloned()); let u = crate::fs::bootdisk::next_volume_point(&mut used, &name).0; used.retain(|n| !dep.contains(n)); u } // crawl B 22: another stick never takes a DEPARTED name (BP-storage-20: only the same stick, by fingerprint, takes it back); the departed names are free again for the next stick's own `prior` (LINE-NEUTRAL fold, code first)
-                };
-                undepart(&uniq);
                 let st = Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), came_dirty: AtomicBool::new(came_dirty) });
                 let kind = match fs.kind() {
                     fat::FatKind::Fat16 => "fat16",
                     fat::FatKind::Fat32 => "fat32",
                 };
+                let vol = RemVol { ix: *ix, slot_id: d.slot_id, disk: *d, name: String::new(), fs: kind, serial: Some(fp), fat1, st, mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 };
                 #[cfg(target_arch = "x86_64")]
                 if came_dirty && src.write_veto().is_none() && crate::fs::bootfat::unchosen_veto(src).is_none() {
                     // MOVEWIN R2 (M7): a FAT stick that arrived dirty is resolved BEFORE it enters MOUNTED, in a task (this is
                     // the x86 main loop, which must stay unmasked and lock-free); the task publishes the mount after it.
+                    let Some(uniq) = enter(vol, &name, &fixed, Some(now)) else { continue };
                     serial_println!("[volumes] resolving /volumes/{} source={} slot={} fs={} came_dirty=1 ::", uniq, src.name(), d.slot_id, kind);
-                    RESOLVING.lock().push((RemVol { ix: *ix, slot_id: d.slot_id, disk: *d, name: uniq, fs: kind, serial: Some(fp), fat1, st, mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }, false, now));
                     crate::arch::sched::spawn_stack("fat-resolve", resolve_task, 0, crate::arch::sched::CPU_AUTO, crate::arch::sched::PRIO_NORMAL, RESOLVE_STACK);
                     continue;
                 }
+                let Some(uniq) = enter(vol, &name, &fixed, None) else { continue };
                 serial_println!(
                     "[volumes] mounted /volumes/{} source={} slot={} fs={} removable=1 ::",
                     uniq, src.name(), d.slot_id, kind
                 );
-                crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, disk: *d, name: uniq, fs: kind, serial: Some(fp), fat1, st, mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }); crate::fs::volbind::attach(crate::fs::volbind::Key::Src(src), crate::fs::volbind::Kind::Removable); // NOTIFY (B418): the mount is a notification, `Open` = Quarry at the volume. PATHAUTH3 R2.2: bound to the session present now
+                crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); crate::fs::volbind::attach(crate::fs::volbind::Key::Src(src), crate::fs::volbind::Kind::Removable); // NOTIFY (B418): the mount is a notification, `Open` = Quarry at the volume. PATHAUTH3 R2.2: bound to the session present now
                 changed = true;
             }
             Err(e) => {
@@ -345,13 +365,13 @@ fn reconcile() {
                     continue;
                 }
                 if let Some(Ok(name)) = ex.as_ref() {
-                    let (uniq, _point) = crate::fs::bootdisk::next_volume_point(&mut used, name);
-                    undepart(&uniq); // UNPLUG (B703): the name is live again
+                    let vol = RemVol { ix: *ix, slot_id: d.slot_id, disk: *d, name: String::new(), fs: "exfat", serial: None, fat1: None, st: Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), came_dirty: AtomicBool::new(false) }), mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 };
+                    let Some(uniq) = enter(vol, name, &fixed, None) else { continue };
                     serial_println!(
                         "[volumes] mounted /volumes/{} source={} slot={} fs=exfat removable=1 ::",
                         uniq, src.name(), d.slot_id
                     );
-                    crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); MOUNTED.lock().push(RemVol { ix: *ix, slot_id: d.slot_id, disk: *d, name: uniq, fs: "exfat", serial: None, fat1: None, st: Arc::new(VolState { writes: AtomicU64::new(0), marked: AtomicBool::new(false), came_dirty: AtomicBool::new(false) }), mount_gen: MOUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1 }); crate::fs::volbind::attach(crate::fs::volbind::Key::Src(src), crate::fs::volbind::Kind::Removable); // NOTIFY (B418). PATHAUTH3 R2.2
+                    crate::video::notify(b"quarry", b"Disk mounted", alloc::format!("{} is in Volumes", uniq).as_bytes(), b"Open", 2, alloc::format!("{}/{}", crate::fs::bootdisk::VOLUMES, uniq).as_bytes()); crate::fs::volbind::attach(crate::fs::volbind::Key::Src(src), crate::fs::volbind::Kind::Removable); // NOTIFY (B418). PATHAUTH3 R2.2
                     changed = true;
                     continue;
                 }
