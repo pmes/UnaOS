@@ -17,7 +17,9 @@
 //!
 //! **Budget.** The walk counts every entry (every sum is exact) but RETAINS at most `top_n` children per folder and
 //! `max_depth` levels; the rest of a folder is one "everything else" node whose size is the exact sum. A limit is
-//! refused BEFORE the model allocates past it ([`Refusal::Budget`]).
+//! refused BEFORE the model allocates past it ([`Refusal::Budget`]). Which children are kept does not depend on when the
+//! walk met them: a folder lets go of its smallest as it goes, and its three largest ([`Node::largest`]) are taken over
+//! every child, kept or not (WALK-LARGEST, LEDGER SR1826).
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
@@ -145,7 +147,29 @@ pub struct Node {
     pub trashed_at: Option<u64>,
     pub versions: Vec<VersionView>,
     pub children: Vec<usize>,
+    /// The [`LARGEST`] largest of everything directly in it, whether kept as a node or not.
+    pub largest: Vec<Large>,
     pub parent: Option<usize>,
+}
+
+/// How many of a folder's largest are named.
+pub const LARGEST: usize = 3;
+
+/// One of a folder's largest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Large {
+    pub name: String,
+    pub blocks: u64,
+    pub is_trash: bool,
+}
+
+/// Put `name` among `top`, largest first and then by name, if it is one of the [`LARGEST`].
+fn rank(top: &mut Vec<Large>, name: &str, blocks: u64, is_trash: bool) {
+    let at = top.partition_point(|l| l.blocks > blocks || (l.blocks == blocks && l.name.as_str() < name));
+    if at < LARGEST {
+        top.truncate(LARGEST - 1);
+        top.insert(at, Large { name: String::from(name), blocks, is_trash });
+    }
 }
 
 /// A file with kept versions (the plan simulates removals on these).
@@ -299,6 +323,35 @@ struct Sum {
     node: Option<usize>,
 }
 
+/// What a folder's children past the kept ones come to.
+#[derive(Default)]
+struct Rest {
+    blocks: u64,
+    items: u64,
+    vers: u64,
+    trash_b: u64,
+    oldest: u64,
+    newest: u64,
+}
+
+impl Rest {
+    fn add(&mut self, blocks: u64, items: u64, vers: u64, trash_b: u64, changed: (u64, u64)) {
+        self.blocks += blocks;
+        self.items += items;
+        self.vers += vers;
+        self.trash_b += trash_b;
+        span(&mut self.oldest, &mut self.newest, changed);
+    }
+}
+
+/// Widen `oldest..newest` (0: none known) to take in `changed`.
+fn span(oldest: &mut u64, newest: &mut u64, changed: (u64, u64)) {
+    if changed.0 > 0 && (*oldest == 0 || changed.0 < *oldest) {
+        *oldest = changed.0;
+    }
+    *newest = (*newest).max(changed.1);
+}
+
 struct Walker<'b> {
     budget: &'b Budget,
     config: Config,
@@ -346,8 +399,19 @@ impl Walker<'_> {
         self.nodes[i].name = String::new();
         self.nodes[i].path = String::new();
         self.nodes[i].versions = Vec::new();
+        self.nodes[i].largest = Vec::new();
         self.live -= 1;
         self.free_slots.push(i);
+    }
+
+    /// Keep the `n` largest of `kept` (then by name) and let the others go into `rest`.
+    fn keep(&mut self, kept: &mut Vec<(u64, String, usize)>, n: usize, rest: &mut Rest) {
+        kept.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        for (_, _, i) in kept.drain(n.min(kept.len())..) {
+            let nd = &self.nodes[i];
+            rest.add(nd.blocks, nd.items, nd.vers, nd.trash_b, (nd.oldest, nd.newest));
+            self.release(i);
+        }
     }
 
     /// Attribute `blocks`: how many were not attributed before.
@@ -425,6 +489,7 @@ impl Walker<'_> {
                 trashed_at: f.trashed_at,
                 versions: views,
                 children: Vec::new(),
+                largest: Vec::new(),
                 parent: None,
             })
         } else {
@@ -457,19 +522,8 @@ impl Walker<'_> {
                 return Err(Refusal::Budget { what: "entries", seen: self.entries.saturating_add(n), limit: self.budget.max_entries });
             }
             let mut kept: Vec<(u64, String, usize)> = Vec::new();
-            let mut rest_blocks = 0u64;
-            let mut rest_items = 0u64;
-            let mut rest_vers = 0u64;
-            let mut rest_trash = 0u64;
-            let (mut rest_old, mut rest_new) = (0u64, 0u64);
-            let span = |o: &mut u64, n: &mut u64, so: u64, sn: u64| {
-                if so > 0 && (*o == 0 || so < *o) {
-                    *o = so;
-                }
-                if sn > *n {
-                    *n = sn;
-                }
-            };
+            let mut rest = Rest::default();
+            let mut largest = Vec::new();
             for e in list {
                 if e.name.is_empty() || e.name == "." || e.name == ".." {
                     continue;
@@ -500,16 +554,20 @@ impl Walker<'_> {
                 sum.vers += s.vers;
                 sum.trash_b += s.trash_b;
                 sum.items += s.items;
-                span(&mut sum.oldest, &mut sum.newest, s.oldest, s.newest);
+                span(&mut sum.oldest, &mut sum.newest, (s.oldest, s.newest));
+                if node.is_some() {
+                    rank(&mut largest, &e.name, s.blocks, self.trash_dirs.contains_key(&cp));
+                }
                 match s.node {
-                    Some(i) => kept.push((s.blocks, e.name, i)),
-                    None => {
-                        rest_blocks += s.blocks;
-                        rest_items += s.items;
-                        rest_vers += s.vers;
-                        rest_trash += s.trash_b;
-                        span(&mut rest_old, &mut rest_new, s.oldest, s.newest);
+                    Some(i) => {
+                        kept.push((s.blocks, e.name, i));
+                        // As it goes, not at the end: a folder of any size then holds few nodes at once, and what is
+                        // kept of it is its largest, not what came first.
+                        if kept.len() > 2 * self.budget.top_n {
+                            self.keep(&mut kept, self.budget.top_n, &mut rest);
+                        }
                     }
+                    None => rest.add(s.blocks, s.items, s.vers, s.trash_b, (s.oldest, s.newest)),
                 }
             }
             if is_trash {
@@ -518,44 +576,34 @@ impl Walker<'_> {
                 self.found_trash.push(TrashDir { home, path: String::from(path), blocks: sum.blocks, own: own + vers });
             }
             if let Some(me) = node {
-                kept.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+                self.keep(&mut kept, self.budget.top_n, &mut rest);
                 let mut children = Vec::new();
-                for (k, (_, _, i)) in kept.into_iter().enumerate() {
-                    if k < self.budget.top_n {
-                        self.nodes[i].parent = Some(me);
-                        children.push(i);
-                    } else {
-                        let nd = &self.nodes[i];
-                        rest_blocks += nd.blocks;
-                        rest_items += nd.items;
-                        rest_vers += nd.vers;
-                        rest_trash += nd.trash_b;
-                        let (so, sn) = (nd.oldest, nd.newest);
-                        span(&mut rest_old, &mut rest_new, so, sn);
-                        self.release(i);
-                    }
+                for (_, _, i) in kept {
+                    self.nodes[i].parent = Some(me);
+                    children.push(i);
                 }
-                if rest_items > 0 {
+                if rest.items > 0 {
                     let r = Node {
                         name: String::new(),
                         path: child(path, "\u{2026}"),
-                        kind: NodeKind::Rest { count: rest_items },
+                        kind: NodeKind::Rest { count: rest.items },
                         class: if in_trash { Class::Trash } else { Class::Smaller },
                         id: 0,
                         mtime: 0,
                         size: 0,
                         own: 0,
-                        vers: rest_vers,
-                        trash_b: rest_trash,
-                        blocks: rest_blocks,
-                        items: rest_items,
-                        oldest: rest_old,
-                        newest: rest_new,
+                        vers: rest.vers,
+                        trash_b: rest.trash_b,
+                        blocks: rest.blocks,
+                        items: rest.items,
+                        oldest: rest.oldest,
+                        newest: rest.newest,
                         in_trash,
                         is_trash: false,
                         trashed_at: None,
                         versions: Vec::new(),
                         children: Vec::new(),
+                        largest: Vec::new(),
                         parent: Some(me),
                     };
                     // A Rest node is always allowed (it replaces nodes, never adds detail).
@@ -573,6 +621,7 @@ impl Walker<'_> {
                     children.push(ri);
                 }
                 self.nodes[me].children = children;
+                self.nodes[me].largest = largest;
             }
         } else if in_trash {
             sum.trash_b = 0;
@@ -783,6 +832,7 @@ fn unreachable_node() -> Node {
         trashed_at: None,
         versions: Vec::new(),
         children: Vec::new(),
+        largest: Vec::new(),
         parent: None,
     }
 }
@@ -811,7 +861,7 @@ impl Usage {
     /// An estimate of the model's heap (the retained nodes, their strings and lists).
     pub fn heap_estimate(&self) -> usize {
         let n = self.nodes.capacity() * core::mem::size_of::<Node>()
-            + self.nodes.iter().map(|n| n.name.capacity() + n.path.capacity() + n.children.capacity() * 8 + n.versions.capacity() * core::mem::size_of::<VersionView>()).sum::<usize>();
+            + self.nodes.iter().map(|n| n.name.capacity() + n.path.capacity() + n.children.capacity() * 8 + n.versions.capacity() * core::mem::size_of::<VersionView>() + n.largest.iter().map(|l| l.name.capacity() + core::mem::size_of::<Large>()).sum::<usize>()).sum::<usize>();
         let v = self.vfiles.iter().map(|f| f.path.capacity() + f.live.capacity() * 16 + f.versions.iter().map(|v| v.runs.capacity() * 16 + 48).sum::<usize>()).sum::<usize>();
         n + v + self.trash_items.capacity() * core::mem::size_of::<TrashItem>() + self.old.capacity() * core::mem::size_of::<OldFile>()
     }

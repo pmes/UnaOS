@@ -357,11 +357,8 @@ pub fn content_at(u: &Usage, item: &Item, view_total: u64, level: Option<usize>)
             if n.kind == NodeKind::Dir {
                 facts.push(if n.items == 2 { String::from("1 item") } else { format!("{} items", n.items.saturating_sub(1)) });
                 let big: Vec<String> = n
-                    .children
+                    .largest
                     .iter()
-                    .map(|&c| &u.nodes[c])
-                    .filter(|c| !matches!(c.kind, NodeKind::Rest { .. }))
-                    .take(3)
                     .map(|c| format!("{} {} ({})", if c.is_trash { "Trash" } else { c.name.as_str() }, sz(c.blocks), words::share(c.blocks, n.blocks)))
                     .collect();
                 if !big.is_empty() {
