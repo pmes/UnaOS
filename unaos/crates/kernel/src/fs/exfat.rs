@@ -231,6 +231,9 @@ impl VfsBackend for ExfatBackend {
     }
 
     fn authorize_read(&self, _rel: &str, _principal: &str) -> Result<(), VfsError> {
+        if let Some(v) = crate::fs::volbind::nobody_reads(crate::fs::volbind::Key::Src(self.source), _principal, _rel) {
+            return v; // F30 (SR10474)
+        }
         crate::fs::volbind::check(crate::fs::volbind::Key::Src(self.source), &self.volume, _principal).unwrap_or(Ok(())) // PATHAUTH3 R2.2 (SR10269)
     }
 

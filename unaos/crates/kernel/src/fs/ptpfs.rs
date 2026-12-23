@@ -249,6 +249,9 @@ impl VfsBackend for PtpFs {
     }
 
     fn authorize_read(&self, _rel: &str, _principal: &str) -> Result<(), VfsError> {
+        if let Some(v) = crate::fs::volbind::nobody_reads(crate::fs::volbind::Key::Ptp, _principal, _rel) {
+            return v; // F30 (SR10474)
+        }
         crate::fs::volbind::check(crate::fs::volbind::Key::Ptp, &self.name, _principal).unwrap_or(Ok(())) // PATHAUTH3 R2.2 (SR10269): the session present at plug-in; then world-readable (R130 law 3)
     }
 

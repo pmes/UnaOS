@@ -619,6 +619,7 @@ fn flush(t: &mut Table) -> Result<(), UsersError> {
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))] if FLUSH_FAIL.swap(false, core::sync::atomic::Ordering::AcqRel) { return Err(UsersError::Volume); } // PATHAUTH3 R2.10: the witness's forced flush failure
     let seat = seat_with(t); if seat == SEAT_UNKNOWN { return Err(UsersError::Volume); } if seat == SEAT_UNAFS { if !native_save_ok() { return Err(UsersError::Volume); } return flush_unafs(t); } // BUSYKERNEL (SR10235): an unseated native store (its leaf unreadable) is never written through the FAT body. BOOTFATSEAM (B453, R99): on a native root the store is /system/USERS.DAT; the FAT body below is the FAT-root boot's
     let fs = store_mount_write().map_err(|_| UsersError::Volume)?; // READSIDE4 D1 (SR10256): a FAT save only to the pinned rung's pinned volume (file tail)
+    store_id_ready()?;
     let mut img = [0u8; USERS_IMAGE_MAX];
     t.seq = t.seq.wrapping_add(1);
     let n = serialize_into(t.seq, t.next_uid, &t.rows[..t.count as usize], &mut img);
@@ -3599,6 +3600,10 @@ pub fn admin_authority(action: &str) -> Result<(), &'static str> {
         serial_println!("[auth] refused for={} principal=system reason=no-admin-session (R100: log in as the administrator)", action);
         return Err("no-admin-session");
     }
+    if nobody_desktop() && NOBODY_NEVER.contains(&action) {
+        serial_println!("[auth] refused for={} principal=anon reason=no-accounts (SR10474: this desktop belongs to nobody)", action);
+        return Err("no-accounts");
+    }
     serial_println!("[auth] admin=system for={} (R100: no administrator on this machine yet)", action);
     Ok(())
 }
@@ -3776,6 +3781,7 @@ fn seat_with(t: &mut Table) -> u8 {
 
 /// `flush` on a native root: the same image, published to `/system/USERS.DAT` (temp, read back, swap).
 fn flush_unafs(t: &mut Table) -> Result<(), UsersError> {
+    store_id_ready()?;
     let mut img = [0u8; USERS_IMAGE_MAX];
     t.seq = t.seq.wrapping_add(1);
     let n = serialize_into(t.seq, t.next_uid, &t.rows[..t.count as usize], &mut img);
@@ -4522,6 +4528,7 @@ fn store_id_settle(fs: Option<&FatFs>, header: Option<u64>) {
     let hc = fs.and_then(|fs| fat_dir_fc(fs, 0, pathauth_core::HCRON_DIR, false).ok().flatten().map(|fc| (fs, fc)));
     let mirror = hc.and_then(|(fs, fc)| fat_read_in(fs, fc, STOREID_LEAF, 16).ok().flatten()).filter(|b| b.len() == 8).map(|b| u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]));
     let (id, from) = match header {
+        _ if store_id() != 0 => (store_id(), "settled"),
         Some(h) if h != 0 => (h, "header"),
         Some(_) => match mirror {
             Some(m) if m != 0 => (m, "mirror"),
@@ -4566,6 +4573,27 @@ fn store_settle_owed() {
         let _ = crate::fs::heldhome::move_recover(fs);
     }
     *STORE_OWED.lock() = None;
+}
+
+/// F31 (SR10473): asked by every save before its header is written. A save that comes before the settling settles the id
+/// itself; while the disk that may hold it does not answer, the save is refused. An id of 0 is never written. The accounts
+/// table's lock may be held: nothing here takes it.
+fn store_id_ready() -> Result<(), UsersError> {
+    if store_id() != 0 {
+        return Ok(());
+    }
+    let owed = *STORE_OWED.lock();
+    let fs = match (owed, store_mount()) {
+        (Some(Some(h)), _) if h != 0 => None, // the header has it: no disk is asked
+        (_, Ok(fs)) => Some(fs),
+        (_, Err(FatError::NoDisk | FatError::NotFat)) => None,
+        (_, Err(e)) => {
+            serial_println!("[users] save refused: the store id is not settled reason={:?} (nothing written)", e);
+            return Err(UsersError::Volume);
+        }
+    };
+    store_id_settle(fs.as_ref(), owed.flatten());
+    Ok(())
 }
 
 /// What `delete_user` parked, to put back on a failed flush.
@@ -5701,6 +5729,7 @@ fn seat_adopt(out: &seatm::Out) {
     }
     t.loaded = true;
     let half = img.as_ref().and_then(|b| parse_image(b).ok()).and_then(|p| p.half);
+    *STORE_OWED.lock() = Some(img.as_ref().filter(|b| parse_image(b).is_ok()).map(|b| header_store_id(b))); // before the first save of this seat (SR10473)
     if let seatm::Pin::Fat { rung: pr, vol } = out.pin {
         if Some(pr as usize) == rung { store_pin_at(pr as usize, vol); }
     }
@@ -5732,15 +5761,15 @@ fn seat_adopt(out: &seatm::Out) {
     if let Some(i) = rung.filter(|_| !native) {
         store_place_said(i, matches!(out.pin, seatm::Pin::Fat { .. }) && SEAT_RW.lock()[i]);
     }
-    unread_said(out.unread);
+    let newer = SEAT_RUNGS.lock().iter().enumerate().fold(0u16, |b, (i, a)| b | (newer_volume(i, *a) as u16) << i);
+    unread_said(out.unread, newer);
     if let seatm::Pin::Fat { rung: pr, vol } = out.pin {
         store_src_note(rung_source(pr as usize), vol); // PATHAUTH3 R1c (SR10269): the store's volume, from the pin itself
     }
+    store_settle_owed();
     if let Some(h) = half {
         half_gone(&h, out.pin);
     }
-    *STORE_OWED.lock() = Some(img.as_ref().filter(|b| parse_image(b).is_ok()).map(|b| header_store_id(b)));
-    store_settle_owed();
 }
 
 /// F11 (SR10462): a power loss cut the create-user form between the account and its password. The account was never one: it was
@@ -5808,8 +5837,14 @@ fn disk_words(i: usize) -> alloc::string::String {
     if given.is_empty() { String::from(if i == 0 { "another disk" } else { "the internal disk" }) } else { String::from(given) }
 }
 
+/// F34 (SR10475): a UnaFS volume of a version this build cannot open. It may hold accounts, so it is named.
+fn newer_volume(i: usize, a: wholefile_core::presence::Answer) -> bool {
+    i >= RUNG_VOLS && a == wholefile_core::presence::Answer::Foreign
+}
+
 /// F25 (SR10460): the disks (bit = rung) that never read: the setup goes on without them, and the person is told, once a disk.
-fn unread_said(bits: u16) {
+/// `newer`: those of them that a newer UnaOS made.
+fn unread_said(bits: u16, newer: u16) {
     static TOLD: Mutex<alloc::vec::Vec<crate::drivers::block::BlockHandle>> = Mutex::new(alloc::vec::Vec::new());
     for i in (0..seatm::RUNGS).filter(|i| bits & (1 << i) != 0) {
         let Some(h) = rung_source(i).or_else(|| rung_volume(i)).map(crate::fs::fat::handle_of) else { continue };
@@ -5820,7 +5855,11 @@ fn unread_said(bits: u16) {
             }
             t.push(h);
         }
-        let line = alloc::format!("A disk in this computer cannot be read: {}. Accounts on it are not used.", disk_words(i));
+        let line = if newer & (1 << i) != 0 {
+            alloc::format!("This disk was made by a newer UnaOS and cannot be read here: {}.", disk_words(i))
+        } else {
+            alloc::format!("A disk in this computer cannot be read: {}. Accounts on it are not used.", disk_words(i))
+        };
         serial_println!("[users] accounts rung={} unread ({})", RUNG_NAMES[i], line);
         screen_notice(b"Accounts", line.as_bytes());
     }
@@ -5833,12 +5872,19 @@ fn accounts_elsewhere() -> Result<(), UsersError> {
     use core::sync::atomic::Ordering::Acquire;
     use wholefile_core::presence::{is_absent, Answer};
     let own = (STORE_PIN.load(Acquire) as usize).checked_sub(1);
-    let (mut busy, mut unread) = (false, 0u16);
+    let (mut busy, mut unread, mut newer) = (false, 0u16, 0u16);
     for i in (0..seatm::RUNGS).filter(|i| Some(*i) != own) {
         for turn in 1..=CREATE_TRIES {
+            if turn > 1 && !crate::arch::irqs_masked() && crate::arch::sched::current_id().is_some() {
+                crate::arch::sched::sleep_ticks(CREATE_WAIT_TICKS); // F34 (SR10475): a disk that is starting gets a moment
+            }
             let (r, _) = rung_probe(i);
             let bad = match (r.mount, r.file) {
-                (Answer::Read, seatm::File::Absent | seatm::File::Users(0)) | (Answer::Foreign, _) => break,
+                (Answer::Read, seatm::File::Absent | seatm::File::Users(0)) => break,
+                (Answer::Foreign, _) => {
+                    newer |= (newer_volume(i, r.mount) as u16) << i;
+                    break;
+                }
                 (Answer::Read, seatm::File::Users(_)) => {
                     serial_println!("[users] create REFUSED: rung {} holds accounts (no account is made beside another store)", RUNG_NAMES[i]);
                     screen_notice(b"Accounts", alloc::format!("This computer's accounts are on {}.", disk_words(i)).as_bytes());
@@ -5854,10 +5900,17 @@ fn accounts_elsewhere() -> Result<(), UsersError> {
             }
         }
     }
-    unread_said(unread);
+    unread_said(unread | newer, newer);
     if busy { Err(UsersError::OtherBusy) } else { Ok(()) }
 }
 const CREATE_TRIES: usize = 3;
+/// Between two tries of one disk; the longest the form waits for one is twice this.
+const CREATE_WAIT_TICKS: u64 = 25;
+
+/// SEATDISKS (SR10460): the removable disks that are here, are not the root, and so were not asked.
+fn not_asked() -> alloc::vec::Vec<&'static str> {
+    (0..RUNG_VOLS).filter(|i| rung_source(*i).is_some_and(|s| !rung_asked(*i, s))).map(|i| RUNG_NAMES[i]).collect()
+}
 
 /// `:: CARDACCOUNTS: held=<disks whose store has accounts> native=<n> used=<n> from=<disk> not_asked=<removable disks that are
 /// not the root> unread=<bits> screen=<s> -> PASS|FAIL|SKIP ::` when the boot's
@@ -5867,8 +5920,7 @@ fn cardaccounts_said(imgs: &SeatImgs, used: Option<&[u8]>, out: &seatm::Out) {
     let users = |b: Option<&[u8]>| b.and_then(|b| parse_image(b).ok()).map_or(0, |p| p.count as usize);
     let held: alloc::vec::Vec<&str> = (0..seatm::RUNGS).filter(|i| users(imgs[*i].as_deref()) > 0).map(|i| RUNG_NAMES[i]).collect();
     let (native, used) = (users(imgs[seatm::RUNGS].as_deref()), users(used));
-    // SEATDISKS (SR10460): a removable disk that is not the root is there and was not asked
-    let passed: alloc::vec::Vec<&str> = (0..RUNG_VOLS).filter(|i| rung_source(*i).is_some_and(|s| !rung_asked(*i, s))).map(|i| RUNG_NAMES[i]).collect();
+    let passed = not_asked();
     let from = match out.adopt {
         seatm::Adopt::Rung(i) => RUNG_NAMES[i as usize],
         seatm::Adopt::Native => "native",
@@ -5905,9 +5957,23 @@ fn seat_stage_now() -> BootStage {
     }
 }
 
+/// F30 (SR10474): this boot has no accounts at all: no disk it asks holds any and none can take them. The desktop is nobody's.
+static NOBODY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// What asks for an administrator and would let that desktop past a file's owner: a raw block, and a file's owner itself.
+/// Installing is not here: it is what such a machine is for.
+const NOBODY_NEVER: [&str; 2] = ["dd", "file-owner"];
+
+/// Is this the desktop of a machine with no accounts and nobody signed in? It acts as `anon`, reads a disk that was plugged in
+/// (`volbind::nobody_reads`), and reaches no home and no accounts file.
+pub fn nobody_desktop() -> bool {
+    NOBODY.load(core::sync::atomic::Ordering::Acquire) && session_uid().is_none()
+}
+
 /// R77 with no store anywhere: the Desktop, and the test lane's verdict line.
 fn seat_desktop() {
     use core::sync::atomic::Ordering;
+    NOBODY.store(true, Ordering::Release);
+    serial_println!("[login] nobody's desktop: files as anon, plugged disks read-only, no homes, no accounts files; removable disks not asked for accounts: {:?}", not_asked());
     SERVICED.store(true, Ordering::Relaxed);
     let rungs = *SEAT_RUNGS.lock();
     crate::fs::bootstep::close("users-load", "store=none");

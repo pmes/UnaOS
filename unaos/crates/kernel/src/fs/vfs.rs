@@ -1566,6 +1566,9 @@ impl VfsBackend for FatBackend {
         if self.boot && principal != KERNEL_PRINCIPAL {
             return self.boot_read(_rel, principal); // PATHAUTH (SR10251): the boot FAT's posture, not the mount capability
         }
+        if let Some(v) = crate::fs::volbind::nobody_reads(crate::fs::volbind::Key::Src(self.source), principal, &self.on_volume(_rel)) {
+            return v; // F30 (SR10474)
+        }
         if let Some(r) = self.bind_check(principal) { r?; } if principal != KERNEL_PRINCIPAL && pathauth_core::kernel_only(&self.on_volume(_rel)) { // PATHAUTH3 R2.2 (SR10269): the bind first (C2)
             // PATHAUTH2 (SR10257): the kernel-only set (the accounts file, the ACL store, the HCRON tree) on EVERY FAT
             // mount, not only the six boot mounts: the users store may live on another FAT volume (the QEMU FAT-root

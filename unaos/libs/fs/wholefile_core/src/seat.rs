@@ -819,6 +819,11 @@ impl Seat {
         let n = if mu == 20 { 4 } else { RUNGS }; // M20: only the ladder's four were asked
         for i in (0..n).filter(|i| Some(*i) != root) {
             let d = match self.view(i, &s.rungs[i], mu) {
+                // F34 (SR10475): a UnaFS volume of a version this build cannot open is not waited for, and is named
+                View::Doubt(Answer::Foreign) if s.rungs[i].kind == RungKind::Volume => {
+                    o.unread |= 1 << i;
+                    continue;
+                }
                 View::Absent | View::Doubt(Answer::Foreign) => continue,
                 View::Doubt(Answer::Damaged | Answer::Keyed) => {
                     o.unread |= 1 << i;
@@ -1253,6 +1258,25 @@ mod tests {
                 assert!(!l.to_ascii_lowercase().contains("remove"), "{:?}: {:?}", w, l);
             }
         }
+    }
+
+    /// F34 (SR10475): a UnaFS volume of a newer version does not hold the first setup, and is named; a FAT rung's Foreign is not.
+    #[test]
+    fn a_newer_volume_is_named_and_not_waited_for() {
+        let mut rungs = [Rung::NONE; RUNGS];
+        rungs[AHCI] = Rung { mount: Answer::Foreign, kind: RungKind::InternalBoot, ..Rung::NONE };
+        rungs[5] = Rung { mount: Answer::Foreign, kind: RungKind::Volume, ..Rung::NONE };
+        let s = Store {
+            walk_busy: false,
+            root: RootSeen::NoneCurrent,
+            root_pass: RootPass::Settled,
+            root_rung: None,
+            native_capable: true,
+            readers: [Probe::Got(Answer::NoDevice); 2],
+            rungs,
+            native: Native { bound: true, leaf: File::Absent, writable: true },
+        };
+        assert!(matches!(Seat::new().decide(&s, 0), Decision::Publish { screen: Screen::FirstUser, unread, .. } if unread == 1 << 5));
     }
 
     fn published(screen: Screen, writable: bool) -> Seat {

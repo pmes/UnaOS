@@ -131,6 +131,18 @@ fn logout_where(closing: &str, only: Option<Key>) {
     });
 }
 
+/// F30 (LEDGER SR10474): the desktop of a machine with no accounts reads a removable medium that nobody owns: `Some(Ok)` or, for
+/// a home or an accounts file on it, `Some(Err)`. `None`: not that desktop, not `anon`, or not such a medium; [`check`] decides.
+pub fn nobody_reads(key: Key, principal: &str, vol_path: &str) -> Option<Result<(), VfsError>> {
+    #[cfg(feature = "login")]
+    if principal == "anon" && crate::fs::users::nobody_desktop() && table(|t| t.iter().any(|i| i.key == key && i.kind == Kind::Removable && i.bind == Bind::Unbound)) {
+        let no = pathauth_core::foreign_fat_read(vol_path, principal, None, None).is_some_and(|v| !v.permitted());
+        return Some(if no { Err(VfsError::Denied) } else { Ok(()) });
+    }
+    let _ = (key, principal, vol_path);
+    None
+}
+
 /// The bind verdict for `principal` on the instance of `key`. No instance: `None` (this medium is not bound here).
 pub fn check(key: Key, volume: &str, principal: &str) -> Option<Result<(), VfsError>> {
     if principal == KERNEL_PRINCIPAL {
