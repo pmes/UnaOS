@@ -1673,3 +1673,6 @@ fn start_url(bus: &Synapse) {
         bus.fire(SMessage::OpenDocument { url });
     }
 }
+
+#[cfg(test)]
+mod surface_resend;

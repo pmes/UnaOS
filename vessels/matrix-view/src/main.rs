@@ -56,7 +56,7 @@ fn main() {
 async fn serve(bus: Synapse, mut rx: Receiver<SMessage>, mut face: FinderFace) {
     let mut clock = tokio::time::interval(Duration::from_millis(16));
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let (mut slow, mut young) = (tokio::time::interval(Duration::from_secs(1)), 10);
+    let mut slow = tokio::time::interval(Duration::from_secs(1));
     loop {
         tokio::select! {
             m = rx.recv() => match m {
@@ -67,12 +67,8 @@ async fn serve(bus: Synapse, mut rx: Receiver<SMessage>, mut face: FinderFace) {
                 Err(RecvError::Lagged(_)) => {}
                 Err(RecvError::Closed) => return,
             },
-            // Whether it waits is asked anew: a file on the screen may have changed. And a Surface that began to listen after
-            // the first picture went out has none: it is sent again while the window is young.
-            _ = slow.tick() => if young > 0 {
-                young -= 1;
-                face.on(&SMessage::SurfaceResend { url: SURFACE.into() });
-            },
+            // Whether it waits is asked anew: a file on the screen may have changed.
+            _ = slow.tick() => {}
             _ = clock.tick(), if face.waits() => {
                 if let Some(blit) = face.frame() {
                     bus.fire(blit);
@@ -120,20 +116,27 @@ mod tests {
         assert_eq!(asked, 1);
     }
 
-    /// A Surface is made after the loop began: it gets the window's picture though nobody touches anything.
+    /// A Surface is made after the loop began: it asks, as Quartzite's does when it begins to listen (SURFACE-RESEND, LEDGER
+    /// SR1835), and gets the window's picture, once, though nobody touches anything. Nothing is sent to nobody meanwhile.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_surface_that_listens_late_is_not_left_blank() {
         let d = tempfile::tempdir().unwrap();
         let config = Config { now: 1, old_days: None, old_min_blocks: 0, whole_volume: false };
         let (bus, face) = (Synapse::new(), FinderFace::open(d.path().to_path_buf(), config, 300, 200).unwrap());
-        let mut early = bus.subscribe();
+        let mut hears = bus.subscribe();
         let loops = tokio::spawn(serve(bus.clone(), bus.subscribe(), face));
-        let blit = |m: SMessage| matches!(m, SMessage::SurfaceBlit { url, .. } if url == SURFACE);
-        while !blit(early.recv().await.unwrap()) {}
-        while early.try_recv().is_ok() {}
-        let mut late = bus.subscribe();
-        let got = tokio::time::timeout(Duration::from_secs(30), async { while !blit(late.recv().await.unwrap()) {} }).await;
+        // How many pictures go out until none has for three seconds; more than four are too many already.
+        let mut pictures = async || {
+            let mut n = 0;
+            while n < 5 && let Ok(Ok(m)) = tokio::time::timeout(Duration::from_secs(3), hears.recv()).await {
+                n += matches!(m, SMessage::SurfaceBlit { url, .. } if url == SURFACE) as u32;
+            }
+            n
+        };
+        let first = pictures().await;
+        bus.fire(SMessage::SurfaceResend { url: SURFACE.into() });
+        let late = pictures().await;
         loops.abort();
-        assert!(got.is_ok());
+        assert_eq!((first, late), (1, 1));
     }
 }
