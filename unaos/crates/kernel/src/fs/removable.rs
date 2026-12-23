@@ -284,9 +284,11 @@ fn reconcile() {
         used.push(v.name.clone()); // MOVEWIN R2 (M7): a volume in its resolve holds its name
     }
     for (ix, d) in live.iter() {
-        let held = MOUNTED.lock().iter().any(|v| v.disk == *d) || RESOLVING.lock().iter().any(|(v, _, _)| v.disk == *d); // MOVEWIN R2 (M7): a volume in its resolve is not mounted twice
+        // SR10535: one lock at a time. RESOLVING first, as `resolve_task` moves a volume: one on its way is not missed.
+        let checked = RESOLVING.lock().iter().any(|(v, _, _)| v.disk == *d); // MOVEWIN R2 (M7): a volume in its resolve is not mounted twice
+        let mounted = MOUNTED.lock().iter().any(|v| v.disk == *d);
         let refused = REFUSED.lock().contains(d) || EJECTED.lock().contains(d); // QUARRY3 (B413): an ejected disk stays unmounted until it is replugged
-        if held || refused {
+        if checked || mounted || refused {
             continue;
         }
         let src = source_of_ix(*ix);
