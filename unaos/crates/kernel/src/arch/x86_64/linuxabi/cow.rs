@@ -87,6 +87,9 @@ impl AddrSpace {
                 let mut a = lo;
                 while a < hi && self.populate_wait(a, false).is_ok() {
                     a += PAGE;
+                    if (a - lo) % vm::STEP == 0 && crate::fs::diskwait::pause() {
+                        break; // F66 (SR10523)
+                    }
                 }
             }
         }

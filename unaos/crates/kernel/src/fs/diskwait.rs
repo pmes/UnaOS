@@ -71,6 +71,30 @@ fn call_clock(now: u64) -> u64 {
     now
 }
 
+/// A park scope for a call that holds its process's lock: a task ended while it sleeps here gives the lock back first.
+#[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+pub fn kept() -> ParkScope {
+    let s = ParkScope::open();
+    park_keep();
+    s
+}
+
+/// F66 (LEDGER SR10523): between two pieces of a long kernel call: the other tasks of this core run (a syscall is not
+/// preempted, and the Log Out that ends this task may need the core). `true` = this task is being ended: the call stops here.
+/// The caller may hold its process's lock ([`kept`]) and no other that is spun for.
+#[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+pub fn pause() -> bool {
+    use crate::arch::sched;
+    if sched::current_kill_armed() {
+        return true;
+    }
+    let _s = kept();
+    if !sched::preemptoff::witness().0 && sched::current_id().is_some_and(crate::drivers::block::park_keeps) {
+        sched::yield_now();
+    }
+    sched::current_kill_armed()
+}
+
 /// Ask the disk through `f`; while it answers busy, wait and ask again. `f` changed nothing when it answered busy.
 pub fn run<T>(f: impl FnMut() -> Result<T, VfsError>) -> Result<T, VfsError> {
     run_in(Some(&mut Wait::new()), f)

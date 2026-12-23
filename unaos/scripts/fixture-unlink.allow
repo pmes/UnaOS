@@ -178,6 +178,8 @@ fs/pathwit.rs	fat_reap_other_instance	put_file	1	PATHAUTH self-test (SR10257): f
 fs/pathwit.rs	fat_reap_other_instance	unlink	4	PATHAUTH self-test (SR10257): fixed PAWIT names, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
 fs/pathwit.rs	lnx_logout_threads	put_file	1	PATHAUTH self-test (SR10257): fixed PAWIT names, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
 fs/pathwit.rs	lnx_logout_threads	unlink	2	PATHAUTH self-test (SR10257): fixed PAWIT names, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
+fs/pathwit.rs	lnx_logout_write	put_file	1	PATHAUTH self-test (SR10257): fixed PAWIT names, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
+fs/pathwit.rs	lnx_logout_write	unlink	4	PATHAUTH self-test (SR10257): fixed PAWIT names, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
 fs/pathwit.rs	selftest	put_file	6	PATHAUTH self-test (SR10257): fixed PAWIT names, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
 fs/pathwit.rs	selftest	remove_dir	3	PATHAUTH self-test (SR10257): fixed PAWIT names, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it
 fs/pathwit.rs	selftest	unlink	11	PATHAUTH self-test (SR10257): fixed PAWIT names, compiled only with witness and tests-at-boot (fs/mod.rs), so no shipped image holds it

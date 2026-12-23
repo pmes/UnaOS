@@ -899,14 +899,11 @@ pub fn login(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
         serial_println!("[users] login refused");
         return Err(UsersError::Refused);
     }
-    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
-    {
-        let left = crate::arch::linuxabi::wait_left();
-        if left != 0 {
-            serial_println!("[users] login not opened: linux left={}", left);
-            linux_end_say(left, left);
-            return Err(UsersError::Closing);
-        }
+    CLOSING_MS.store(0, core::sync::atomic::Ordering::Release);
+    if let Some(ms) = last_session_ms() {
+        serial_println!("[users] login not opened: the last session is still closing ms={}", ms);
+        CLOSING_MS.store(ms + 1, core::sync::atomic::Ordering::Release);
+        return Err(UsersError::Closing);
     }
     rehash_if_legacy(name, password);
     let id = id_of(name).ok_or(UsersError::Refused)?;
@@ -1146,8 +1143,20 @@ pub fn shell_verb(verb: &str, args: &[&str], console: &mut crate::console::Conso
             }
             // LOGIN13 M2 (R63): `login` no longer creates the first user on an empty store — `adduser` (root
             // only, password asked for) is the one way a user is made.
-            match login(name.as_bytes(), pw.as_bytes()) {
+            // F68 (LEDGER SR10525): over an open session, that one is logged out first, as from the menu.
+            let mut nb = [0u8; NAME_MAX];
+            let over = (root_session() || whoami(&mut nb).is_some()) && verify(name.as_bytes(), pw.as_bytes());
+            if over && log_out_to_screen(&mut nb).is_err() {
+                return console.println("login: refused (the open session could not be logged out)");
+            }
+            let r = login(name.as_bytes(), pw.as_bytes());
+            #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+            if over {
+                crate::video::crystal::login::after_shell_login(r.is_ok());
+            }
+            match r {
                 Ok(()) => console.println(&alloc::format!("logged in as {} (user:{})", name, name)),
+                Err(UsersError::Closing) => console.println("login: the last session is still closing. Try again in a moment, or restart."),
                 Err(_) => console.println("login: refused (-EACCES)"),
             }
         }
@@ -4503,6 +4512,30 @@ fn linux_over_for(closing: &str) {
     #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
     crate::arch::linuxabi::session_over(closing);
     let _ = closing;
+}
+
+/// SR10520: for how long the last session had been closing when the last sign-in was refused for it (ms + 1; 0 = it was not).
+static CLOSING_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// The login fixture's stand-in for a session that does not close (ms + 1; 0 = none).
+#[cfg(feature = "loginst")]
+pub static CLOSING_PLANT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// Was the last sign-in refused because the last session is still closing, and for how many ms had it been?
+#[allow(dead_code)] // the login screen
+pub fn refused_closing() -> Option<u64> {
+    CLOSING_MS.load(core::sync::atomic::Ordering::Acquire).checked_sub(1)
+}
+
+/// Waits (bounded) for the last session's programs; for how many ms they have been closing when they are still there.
+fn last_session_ms() -> Option<u64> {
+    #[cfg(feature = "loginst")]
+    if let Some(ms) = CLOSING_PLANT.load(core::sync::atomic::Ordering::Acquire).checked_sub(1) {
+        return Some(ms);
+    }
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    return crate::arch::linuxabi::wait_left();
+    #[cfg(not(all(target_arch = "x86_64", feature = "linuxabi")))]
+    None
 }
 
 fn linux_end_say(n: usize, left: usize) {

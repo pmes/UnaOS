@@ -510,10 +510,7 @@ fn repaint() {
         let (bx, by, _, _) = cu_rect(Ctl::Button);
         let _ = (bx, by);
         button(px, Ctl::Button, b"Create", true, false);
-        text(px, LX, gy(186), b"Enter or Create   Tab switches", theme::text_secondary());
-        if !f.message.is_empty() {
-            text(px, LX, gy(212), f.message.as_bytes(), theme::accent());
-        }
+        message_line(px, b"Enter or Create   Tab switches", f.message);
         drop(f);
         let id = WIN.load(Ordering::Relaxed);
         if id != wm::WIN_NONE {
@@ -582,11 +579,9 @@ fn repaint() {
     button(px, Ctl::Button, if locked { b"Unlock" } else { b"Log In" }, true, false);
     power_row(px, f.state == State::Open); // RESOLVEHANG2 (B531): the caller holds FORM — pass the state in, never re-lock
     let hint: &[u8] = b"Enter or Log In   Tab switches";
-    text(px, LX, gy(186), hint, theme::text_secondary());
+    message_line(px, hint, f.message);
     let civil_w = civil_line(px); // CLOCKPAINTERS (B719): the civil clock under the card, right of the footer
-    if !f.message.is_empty() {
-        text(px, LX, gy(212), f.message.as_bytes(), theme::accent());
-    } else if !locked {
+    if f.message.is_empty() && !locked {
         // BRIGHTFLOOR M5 — the safe-mode escape, in small text on the footer (`settings::safe_mode_check`).
         let fy = H().saturating_sub(super::super::metrics::lcell_h(crate::video::text::Face::Chrome) + 4); // UIMETRICS: the chrome cell in logical px
         const LONG: &[u8] = b"hold Shift after login to reset display settings";
@@ -1116,7 +1111,7 @@ fn apply_setpw(n: &[u8], login_after: bool, written: Result<(), &'static str>, s
             serial_println!("[login] password written but the session did not open — storage or slot refusal, NOT a credential refusal");
             let mut f = FORM.lock();
             f.state = State::Open;
-            f.message = "Could not open the session";
+            f.message = no_session_words(users::refused_closing());
             clear_passwords(&mut f);
         }
     }
@@ -1162,7 +1157,7 @@ fn apply_create(n: &[u8], made: Result<(), &'static str>, session: bool) {
         false => {
             serial_println!("[login] installer: user created but the session did not open — storage or slot refusal");
             let mut f = FORM.lock();
-            f.message = "Could not open the session";
+            f.message = no_session_words(users::refused_closing());
             clear_passwords(&mut f);
         }
     }
@@ -1215,6 +1210,85 @@ fn apply_root(ok: bool) {
         serial_println!("[login] session open user=root");
         close_into_session(); session_line(); // CONTINUEREST (rmbp-ledger B1121): the press's ONE `[session] opened` line (file tail). LINE-NEUTRAL, code first
     }
+}
+
+/// SR10520: the password was right and no session opened: what the person is told.
+const CLOSING_WORDS: &str = "The last session is still closing. Try again in a moment.";
+const HUNG_WORDS: &str = "The last session cannot close. Restart this computer to sign in.";
+/// From here on "in a moment" is not true any more.
+const HUNG_MS: u64 = 30_000;
+
+fn no_session_words(closing_ms: Option<u64>) -> &'static str {
+    match closing_ms {
+        None => "Could not open the session",
+        Some(ms) if ms < HUNG_MS => CLOSING_WORDS,
+        Some(_) => HUNG_WORDS,
+    }
+}
+
+/// F68 (SR10525): the shell's `login` logged the open session out, which put this screen up, and signed in or was refused.
+pub fn after_shell_login(ok: bool) {
+    if !is_open() {
+        return;
+    }
+    if ok {
+        LOGINS.fetch_add(1, Ordering::Relaxed);
+        close_into_session();
+        session_line();
+    } else {
+        FORM.lock().message = no_session_words(users::refused_closing());
+        repaint();
+    }
+}
+
+/// The line under the form's button. Two sentences take two lines, the first in the place of `hint`.
+fn message_line(px: &mut [u32], hint: &[u8], m: &str) {
+    match m.split_once(". ") {
+        Some((a, b)) => {
+            text(px, LX, gy(188), a.as_bytes(), theme::accent());
+            text(px, LX, gy(212), b.as_bytes(), theme::accent());
+        }
+        None => {
+            text(px, LX, gy(186), hint, theme::text_secondary());
+            if !m.is_empty() {
+                text(px, LX, gy(212), m.as_bytes(), theme::accent());
+            }
+        }
+    }
+}
+
+/// SR10520, SR10521, on the open headless form with the name typed: both sentences, by the time the session has been closing;
+/// each fits its line; the password is gone; Restart is reached with Tab and answers. Leaves the form ready for a password.
+#[cfg(feature = "loginst")]
+fn closing_leg(password: &[u8]) -> bool {
+    let mut nb = [0u8; users::NAME_MAX];
+    let mut refused = |ms: u64, words: &str| {
+        users::CLOSING_PLANT.store(ms + 1, Ordering::Release);
+        for &b in password {
+            let _ = consume_key(b);
+        }
+        let _ = consume_key(b'\n');
+        users::CLOSING_PLANT.store(0, Ordering::Release);
+        let out = is_open() && users::whoami(&mut nb).is_none();
+        let f = FORM.lock();
+        (out && f.state == State::Open && f.message == words, f.pw_len == 0 && f.pw.iter().all(|&b| b == 0))
+    };
+    let (soon, hung) = (refused(HUNG_MS - 1, CLOSING_WORDS), refused(HUNG_MS, HUNG_WORDS));
+    let words = soon.0 && hung.0;
+    let dropped = soon.1 && hung.1;
+    let fit = [CLOSING_WORDS, HUNG_WORDS].iter().all(|w| {
+        w.split_once(". ").is_some_and(|(a, b)| [a, b].iter().all(|l| super::super::metrics::ladvance(l.as_bytes(), false, FACE) <= W - 2 * LX))
+    });
+    POWER_PICKED.store(0, Ordering::Relaxed);
+    for b in [b'\t', b'\t', b'\n'] {
+        let _ = consume_key(b); // Password -> Sleep -> Restart, pressed
+    }
+    let restart = POWER_PICKED.swap(0, Ordering::Relaxed) == 2;
+    PFOCUS.store(0, Ordering::Relaxed);
+    FORM.lock().focus = Focus::Password;
+    let ok = words && dropped && fit && restart;
+    serial_println!(":: LOGINCLOSING: words={} fit={} password_dropped={} restart={} -> {} ::", words, fit, dropped, restart, if ok { "PASS" } else { "FAIL" });
+    ok
 }
 
 /// INPUTSTALL M5: a user's outcome (`verified`, then `session`), applied on the render task.
@@ -1274,7 +1348,7 @@ fn apply_user(n: &[u8], verified: bool, session: bool) {
             // who typed the right password must not be sent to look for a typo.
             serial_println!("[login] verified but the session did not open — storage or slot refusal, NOT a credential refusal");
             let mut f = FORM.lock();
-            f.message = "Could not open the session";
+            f.message = no_session_words(users::refused_closing());
             for b in f.pw.iter_mut() {
                 *b = 0;
             }
@@ -1739,6 +1813,7 @@ pub fn screen_fixture(
     let _ = consume_key(b'\n');
     let mut nb = [0u8; users::NAME_MAX];
     let wrong_kept = is_open() && users::whoami(&mut nb).is_none() && FORM.lock().message == "Login failed";
+    let closing_ok = closing_leg(password);
     feed(password);
     let _ = consume_key(b'\n');
     let opened = !is_open() && matches!(users::whoami(&mut nb), Some(n) if &nb[..n] == name);
@@ -1771,7 +1846,7 @@ pub fn screen_fixture(
     // And the belt is required exactly where it could run: a harness that had a row must have seen the
     // stranded screen put back by the next key (`reopened`); one that had none has nothing to show.
     let heal_ok = close_route == "no-window" || reopened;
-    let ok = esc_kept && wrong_kept && opened && passes_through && logout_ok && back && second && close_box_refused && heal_ok && ignition_ok && control_ok; #[cfg(feature = "loginst")] notice_fixture(); // NOTICE (same-line fold, own witness)
+    let ok = esc_kept && wrong_kept && closing_ok && opened && passes_through && logout_ok && back && second && close_box_refused && heal_ok && ignition_ok && control_ok; #[cfg(feature = "loginst")] notice_fixture(); // NOTICE (same-line fold, own witness)
     serial_println!(
         ":: LOGIN-SCREEN: window=no esc_kept={} wrong_kept={} opened={} passes_through={} logout={} back_after_logout={} second_login={} logins={} close_box_refused={} close_route={} reopened={} heals={} ignition={} control={} -> {} ::",
         esc_kept, wrong_kept, opened, passes_through, logout_ok, back, second, LOGINS.load(Ordering::Relaxed), close_box_refused, close_route, reopened, HEALS.load(Ordering::Relaxed), ignition_ok, control_ok, if ok { "PASS" } else { "FAIL —" }

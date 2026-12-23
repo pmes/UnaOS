@@ -198,6 +198,9 @@ pub fn load(asp: &mut AddrSpace, img: &Image) -> Result<(), &'static str> {
                 if a >= b {
                     continue;
                 }
+                if crate::arch::sched::current_kill_armed() {
+                    return Err("the program is being ended"); // F66 (SR10523)
+                }
                 let bytes = super::sys::pin(|| crate::fs::openobj::read_obj(&img.pin, s.off + (a - s.vaddr), (b - a) as usize)).map_err(|_| "image read failed")?; // PATHAUTH3 R2.4: the pinned image
                 if bytes.len() as u64 != b - a || !asp.copy_out(a, &bytes, true) {
                     return Err("image read failed");

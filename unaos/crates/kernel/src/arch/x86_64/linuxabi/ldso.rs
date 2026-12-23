@@ -149,6 +149,9 @@ impl Space for KSpace<'_> {
     fn read_file(&mut self, f: &crate::fs::openobj::ObjRef, off: u64, buf: &mut [u8]) -> bool {
         let mut done = 0usize;
         while done < buf.len() {
+            if done > 0 && crate::fs::diskwait::pause() {
+                return false; // F66 (SR10523)
+            }
             let want = (buf.len() - done).min(1 << 20);
             let r = crate::fs::diskwait::run(|| crate::fs::openobj::read_obj(f, off + done as u64, want));
             let Some(b) = self.note(r) else { return false };

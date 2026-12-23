@@ -22,6 +22,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 const ENOENT: i64 = 2;
+const EINTR: i64 = 4;
 const EIO: i64 = 5;
 const EBADF: i64 = 9;
 const EAGAIN: i64 = 11;
@@ -210,43 +211,80 @@ fn statx(p: &mut LinuxProc, a: [u64; 6]) -> i64 {
 // ftruncate / truncate / fallocate
 // ---------------------------------------------------------------------------------------------
 
-/// Set the OPEN object `pin` to `len` bytes as its opener (PATHAUTH3 R2.5: by identity, never by path); `cur` is the
-/// caller's view of the contents (kept in step).
-fn set_len(pin: &crate::fs::openobj::Pin, len: u64, cur: &mut Vec<u8>) -> i64 {
+/// Set the OPEN object `pin` to `len` bytes as its opener (PATHAUTH3 R2.5: by identity, never by path). A file grows by 1 MiB
+/// at a time, and a program that is being ended stops between two (F66, SR10523); a growth the disk refuses is taken back.
+fn set_len(pin: &crate::fs::openobj::Pin, len: u64) -> i64 {
     use crate::fs::vfs::VfsError;
     if len > MAX_FILE {
         return -EFBIG;
     }
-    let _park = crate::drivers::block::ParkScope::open(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
-    match sys::pin(|| crate::fs::openobj::truncate_obj(pin, len)) {
-        Ok(()) => {}
-        Err(VfsError::Denied) => return -EACCES, // PATHAUTH2 (SR10257): the volume refused the person
-        Err(VfsError::Unsupported) => {
-            // No in-place shrink/grow on this backend: rewrite. Shrink = empty the file, write the kept prefix back;
-            // grow = write zeros from the old end.
-            let old = cur.len() as u64;
-            let (from, bytes): (u64, Vec<u8>) = if len < old {
-                if let Err(e) = sys::pin(|| crate::fs::openobj::truncate_obj(pin, 0)) {
-                    return sys::errno(e, -EIO);
-                }
-                (0, cur[..len as usize].to_vec())
-            } else {
-                (old, alloc::vec![0u8; (len - old) as usize])
-            };
-            let mut done = 0usize;
-            while done < bytes.len() {
-                let n = (bytes.len() - done).min(4096);
-                match sys::pin(|| crate::fs::openobj::write_obj(pin, from + done as u64, &bytes[done..done + n])) {
-                    Ok(w) if w > 0 => done += w,
-                    Err(e) => return sys::errno(e, -EIO),
-                    _ => return -EIO,
-                }
-            }
+    let _park = crate::fs::diskwait::kept(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
+    let cut = |to: u64| sys::pin(|| crate::fs::openobj::truncate_obj(pin, to));
+    let mut first = None;
+    loop {
+        if first.is_some() && crate::fs::diskwait::pause() {
+            return -EINTR;
         }
-        Err(e) => return sys::errno(e, -EIO),
+        let now = match sys::obj_size(pin) {
+            Ok(n) => n,
+            Err(e) => return e,
+        };
+        let old = *first.get_or_insert(now);
+        let next = if now >= len { len } else { len.min(now + STEP) };
+        let r = match cut(next) {
+            Ok(()) => 0,
+            Err(VfsError::Denied) => -EACCES, // PATHAUTH2 (SR10257): the volume refused the person
+            Err(VfsError::Unsupported) if next < now => rewrite(pin, next),
+            Err(VfsError::Unsupported) => put(pin, now, &alloc::vec![0u8; (next - now) as usize]),
+            Err(e) => sys::errno(e, -EIO),
+        };
+        if r != 0 {
+            if now > old && sys::obj_size(pin).is_ok_and(|n| n >= now) {
+                let _ = cut(old);
+            }
+            return r;
+        }
+        if next == len {
+            return 0;
+        }
     }
-    cur.resize(len as usize, 0);
+}
+
+const STEP: u64 = 1 << 20;
+
+/// All of `bytes` at `at`, in pieces.
+fn put(pin: &crate::fs::openobj::Pin, at: u64, bytes: &[u8]) -> i64 {
+    let mut done = 0usize;
+    while done < bytes.len() {
+        let n = (bytes.len() - done).min(4096);
+        match sys::pin(|| crate::fs::openobj::write_obj(pin, at + done as u64, &bytes[done..done + n])) {
+            Ok(w) if w > 0 => done += w,
+            Err(e) => return sys::errno(e, -EIO),
+            _ => return -EIO,
+        }
+    }
     0
+}
+
+/// A shorter file on a backend that only empties one: the kept part is read whole, then the file is emptied and the part
+/// written back. Being ended stops the reading; the writing goes to its end, for the file's bytes are in it.
+fn rewrite(pin: &crate::fs::openobj::Pin, len: u64) -> i64 {
+    let mut keep: Vec<u8> = Vec::new();
+    while (keep.len() as u64) < len {
+        if crate::fs::diskwait::pause() {
+            return -EINTR;
+        }
+        let at = keep.len() as u64;
+        match sys::obj_read(pin, at, (len - at).min(STEP) as usize) {
+            Ok(v) if v.is_empty() => return -EIO,
+            Ok(v) => keep.extend_from_slice(&v),
+            Err(e) => return e,
+        }
+    }
+    if let Err(e) = sys::pin(|| crate::fs::openobj::truncate_obj(pin, 0)) {
+        return sys::errno(e, -EIO);
+    }
+    put(pin, 0, &keep)
 }
 
 fn ftruncate(p: &mut LinuxProc, fdn: u64, len: i64) -> i64 {
@@ -259,11 +297,7 @@ fn ftruncate(p: &mut LinuxProc, fdn: u64, len: i64) -> i64 {
         Kind::File { .. } => return -EINVAL, // not open for writing
         _ => return -EINVAL,
     };
-    let mut cur = match prefix(&pin, len as u64) { // SELFBUILD3: no slurped copy — the kept prefix, of the open object
-        Ok(c) => c,
-        Err(e) => return e,
-    };
-    set_len(&pin, len as u64, &mut cur)
+    set_len(&pin, len as u64)
 }
 
 fn truncate_path(p: &mut LinuxProc, path_va: u64, len: i64) -> i64 {
@@ -284,11 +318,7 @@ fn truncate_path(p: &mut LinuxProc, path_va: u64, len: i64) -> i64 {
         Err(crate::fs::vfs::VfsError::NoSuchPath) => return -ENOENT,
         Err(e) => return sys::errno(e, -EACCES),
     };
-    let mut cur = match prefix(&pin, len as u64) {
-        Ok(c) => c,
-        Err(e) => return e,
-    };
-    set_len(&pin, len as u64, &mut cur)
+    set_len(&pin, len as u64)
 }
 
 fn fallocate(p: &mut LinuxProc, fdn: u64, mode: u64, off: i64, len: i64) -> i64 {
@@ -315,11 +345,7 @@ fn fallocate(p: &mut LinuxProc, fdn: u64, mode: u64, off: i64, len: i64) -> i64 
     if end <= size {
         return 0;
     }
-    let mut cur = match prefix(&pin, end) {
-        Ok(c) => c,
-        Err(e) => return e,
-    };
-    set_len(&pin, end, &mut cur)
+    set_len(&pin, end)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -587,16 +613,4 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, nr: u64, a: [u64; 6]) -> 
         40 => sendfile(p, a[0], a[1], a[2], a[3]),
         _ => return None,
     })
-}
-
-/// SELFBUILD3: what `set_len` needs to know of the file — its bytes up to `len` when shrinking (the prefix a rewrite keeps), else a
-/// zero buffer of the current size (only its LENGTH is read on the grow path). `Err`: the file could not be read whole, and
-/// is not rewritten from what was not read.
-fn prefix(pin: &crate::fs::openobj::Pin, len: u64) -> Result<Vec<u8>, i64> {
-    let size = sys::obj_size(pin)?;
-    if len >= size {
-        return Ok(alloc::vec![0u8; size as usize]);
-    }
-    let v = sys::obj_read(pin, 0, size as usize)?;
-    if v.len() as u64 == size { Ok(v) } else { Err(-EIO) }
 }

@@ -49,6 +49,8 @@ pub struct Thr {
     pub exited: AtomicBool,
     /// This thread's nanosleep/poll/epoll deadline + 1 (0 = none), swapped into `LinuxProc::sleep_until` around each syscall.
     sleep: AtomicU64,
+    /// SR10522.
+    pub call: super::proc::InCall,
 }
 
 impl Thr {
@@ -157,6 +159,7 @@ fn ensure_leader(info: &Arc<ProcInfo>) -> Arc<Thr> {
             clear_tid: AtomicU64::new(ctid),
             exited: AtomicBool::new(false),
             sleep: AtomicU64::new(0),
+            call: super::proc::InCall::new(),
         });
         v.push(t.clone());
         t
@@ -294,6 +297,7 @@ pub fn clone_thread(
         clear_tid: AtomicU64::new(if flags & CHILD_CLEARTID != 0 { ctid } else { 0 }),
         exited: AtomicBool::new(false),
         sleep: AtomicU64::new(0),
+        call: super::proc::InCall::new(),
     });
     with(|v| v.push(t.clone()));
     let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
@@ -416,13 +420,54 @@ pub fn all_gone(pid: u32) -> bool {
     tasks_of(pid).gone().unwrap_or(true)
 }
 
+/// F67 (LEDGER SR10524): is any task of `info` still there? Its leader's exit does not say so of its threads.
+pub fn still_there(info: &ProcInfo) -> bool {
+    tasks_of(info.pid).gone().map_or(info.is_live() && !info.kill.is_reaped(), |gone| !gone)
+}
+
+/// SR10522: the current task is in kernel call `nr`.
+pub fn enter(info: &ProcInfo, nr: u64) {
+    match cur(info) {
+        Some(m) => m.call.enter(nr),
+        None => info.call.enter(nr),
+    }
+}
+
+/// SR10522: marks a page fault that waits for the disk, until it is dropped.
+pub struct FaultMark(Option<Arc<ProcInfo>>);
+
+impl FaultMark {
+    pub fn new() -> FaultMark {
+        let i = super::proc::cur_info();
+        if let Some(i) = &i {
+            enter(i, super::proc::PAGE_FAULT);
+        }
+        FaultMark(i)
+    }
+}
+
+impl Drop for FaultMark {
+    fn drop(&mut self) {
+        if let Some(i) = &self.0 {
+            match cur(i) {
+                Some(m) => m.call.leave(),
+                None => i.call.leave(),
+            }
+        }
+    }
+}
+
 /// The threads of a process, held past the table's own reset (SR10515).
+#[derive(Clone)]
 pub struct Tasks(Vec<Arc<Thr>>);
 
 impl Tasks {
     /// `None`: a process without threads, whose own record says it.
     pub fn gone(&self) -> Option<bool> {
         (!self.0.is_empty()).then(|| self.0.iter().all(|t| t.gone()))
+    }
+    pub fn say(&self, out: &mut alloc::string::String) {
+        self.0.iter().filter(|t| !t.gone()).for_each(|t| t.call.say(out));
     }
 }
 

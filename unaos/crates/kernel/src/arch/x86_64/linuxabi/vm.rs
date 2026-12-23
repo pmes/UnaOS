@@ -515,6 +515,9 @@ impl AddrSpace {
     pub(super) fn populate_wait(&self, va: u64, write: bool) -> Result<(u64, u64), Refuse> {
         let mut w = Wait::new();
         loop {
+            if crate::arch::sched::current_kill_armed() {
+                return Err(Refuse::Busy); // F66 (SR10523): a call that touches many pages ends at the next
+            }
             match self.populate(va, write, false) {
                 Err(Refuse::Busy) if w.again() => {}
                 r => return r,
@@ -607,6 +610,9 @@ impl AddrSpace {
         let shared: Vec<Vma> = self.vm.vmas.iter().filter(|v| v.shared && v.end > lo && v.start < hi && v.file.as_ref().is_some_and(|f| only.is_none_or(|k| f.key == *k))).cloned().collect();
         let mut n = 0u64;
         let mut home = Home::default();
+        // F66 (SR10523): a program's own call (`msync`, `munmap`) stops when the program is being ended. The Log Out does not.
+        let own = wait.is_some() && super::proc::cur_info().is_some();
+        let ended = |i: usize| own && (crate::arch::sched::current_kill_armed() || (i % 256 == 255 && crate::fs::diskwait::pause()));
         for v in shared {
             let Some(pin) = v.file.as_ref() else { continue };
             let mut dirty = self.leaf_range(lo.max(v.start), hi.min(v.end));
@@ -635,7 +641,10 @@ impl AddrSpace {
             }
             flush();
             let mut stop = None; // what the pages after this one are told without an ask
-            for (va, e) in dirty {
+            for (i, (va, e)) in dirty.into_iter().enumerate() {
+                if ended(i) {
+                    stop = Some(Miss::Busy); // they stay changed, and the Log Out writes them
+                }
                 let off = v.foff + (va - v.start);
                 if off >= size {
                     continue;
@@ -658,7 +667,7 @@ impl AddrSpace {
             }
         }
         WRITEBACK_PAGES.fetch_add(n, Ordering::Relaxed);
-        if !home.is_all() && (wait.is_some() || !home.busy) {
+        if !home.is_all() && (wait.is_some() || !home.busy) && !(own && crate::arch::sched::current_kill_armed()) {
             serial_println!("[linuxabi] mapped files not saved: kept={} busy={} gone={} files={}", home.kept, home.busy, home.gone, home.files.len()); // SR10516: the boot log is on a disk: a count, no names
         }
         home
@@ -808,6 +817,7 @@ enum Ask {
 /// (a task may sleep in its own fault as in its own syscall: its kernel stack, no lock held), bounded and killable; past
 /// the bound the program ends (SIGBUS). A page the disk did not give is never mapped.
 pub fn fault(cr2: u64, err: u64) -> bool {
+    let mut mark = None; // SR10522
     let mut w = Wait::alone(); // the process's syscall clock belongs to the thread that holds its lock
     loop {
         match ask(cr2, err) {
@@ -817,11 +827,14 @@ pub fn fault(cr2: u64, err: u64) -> bool {
                 if disk { crate::arch::sched::sleep_ticks(1) } else { crate::arch::sched::yield_now() }
                 return true;
             }
-            Ask::Busy if w.again() => {}
+            Ask::Busy if {
+                mark.get_or_insert_with(super::thread::FaultMark::new);
+                w.again()
+            } => {}
             Ask::Busy => break,
         }
     }
-    drop(w);
+    drop((w, mark));
     crate::arch::sched::kill_check_current(); // a program being ended goes here, with nothing held
     if let Some(info) = super::proc::cur_info() {
         disk_gone(info.pid, cr2, err, Refuse::Busy);
@@ -980,10 +993,16 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
         let mut a = base;
         while a < base + len && p.asp.populate_wait(a, false).is_ok() {
             a += PAGE;
+            if (a - base) % STEP == 0 && crate::fs::diskwait::pause() {
+                break;
+            }
         }
     }
     base as i64
 }
+
+/// F66 (SR10523): the bytes of memory filled between two [`crate::fs::diskwait::pause`]s.
+pub(super) const STEP: u64 = 1 << 20;
 
 /// Write back, unmap and forget `[lo, hi)`. `false` = a changed page of a mapped file did not reach the disk but may: NOTHING was
 /// unmapped (LNXZEROPAGE SR10336: the pages are the only copy; the caller answers -EIO and the program may try again).

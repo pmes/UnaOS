@@ -56,8 +56,8 @@
 /// platform resets, or the failure witness prints and the core parks in `hlt_loop`.
 pub fn reboot() -> ! {
     crate::bootlog_println!("[pwrreboot] reboot verb invoked — dispatching the platform mechanism");
-    prelude("reboot"); #[cfg(feature = "selfdiag")] crate::bootwit::flush("reboot"); // POWERMENU M1. SELFDIAG M1 (B324): the boot log reaches the disk before the reset
-    crate::fs::fat::flush_pending_dirent_by("shutdown"); // SDHCMULTI2 M2: a deferred dir entry must not die with the power
+    prelude("reboot"); #[cfg(feature = "selfdiag")] if !hung() { crate::bootwit::flush("reboot"); } // POWERMENU M1. SELFDIAG M1 (B324): the boot log reaches the disk before the reset
+    flush_owed(); // SDHCMULTI2 M2: a deferred dir entry must not die with the power
     platform_reboot()
 }
 
@@ -66,10 +66,10 @@ pub fn reboot() -> ! {
 /// platform cuts power, or the failure witness prints and the core parks in `hlt_loop`.
 pub fn shutdown() -> ! {
     serial_println!("[pwrshutoff] shutdown verb invoked — dispatching the platform mechanism");
-    prelude("shutdown"); #[cfg(feature = "selfdiag")] crate::bootwit::flush("shutdown"); // POWERMENU M1. SELFDIAG M1 (B324): the boot log reaches the disk before S5
+    prelude("shutdown"); #[cfg(feature = "selfdiag")] if !hung() { crate::bootwit::flush("shutdown"); } // POWERMENU M1. SELFDIAG M1 (B324): the boot log reaches the disk before S5
     #[cfg(all(target_arch = "x86_64", feature = "nvidia-kepler-vblank"))]
     crate::drivers::gpu::kepler_vblank::shutdown_census(); // KVBLANK6 — the kept-live vector's last census
-    crate::fs::fat::flush_pending_dirent_by("shutdown"); // SDHCMULTI2 M2
+    flush_owed(); // SDHCMULTI2 M2
     platform_shutdown()
 }
 
@@ -335,15 +335,32 @@ static PRE_HDA: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool:
 /// Run the clean prelude for `action` (`"shutdown"` / `"reboot"`). Idempotent enough: a second call finds nothing to do.
 pub fn prelude(action: &str) {
     use core::sync::atomic::Ordering;
-    let _ = action; #[cfg(all(target_arch = "x86_64", feature = "installdemo"))] crate::install::abimage::note_user_shutdown(action); // ABIMAGE (B683): the user's Restart / Shut Down (shell verbs, crystal menu) arms a staged image — `SHUTDOWN.REC why=user`, before the dirent flush below. LINE-NEUTRAL append, code first
-    crate::fs::pathauth::save_before_power(); // F12 (SR10448): before the flushes below
-    let flushed = crate::fs::fat::dirent_pending();
-    crate::fs::fat::flush_pending_dirent_by("shutdown");
+    let _ = action; if hung() { serial_println!("[power] a program hangs in the kernel: nothing more is written to a disk before the {}", action); } #[cfg(all(target_arch = "x86_64", feature = "installdemo"))] crate::install::abimage::note_user_shutdown(action); // ABIMAGE (B683): the user's Restart / Shut Down (shell verbs, crystal menu) arms a staged image — `SHUTDOWN.REC why=user`, before the dirent flush below. LINE-NEUTRAL append, code first
+    if !hung() {
+        crate::fs::pathauth::save_before_power(); // F12 (SR10448): before the flush below
+    }
+    let flushed = crate::fs::fat::dirent_pending() && !hung();
+    flush_owed();
     PRE_FLUSH.store(flushed, Ordering::Relaxed);
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
     { let (n, _k) = crate::video::wm::close_all_furniture(); PRE_WIN.store(n as u32, Ordering::Relaxed); }
     #[cfg(all(target_arch = "x86_64", feature = "hda"))]
     PRE_HDA.store(crate::drivers::hda::powerdown::stop(), Ordering::Relaxed);
+}
+
+/// SR10521: a program of the last session hangs in a kernel call. It may hold the locks of a disk, so whatever writes here
+/// could wait for it for ever, and Restart is the person's way out. Nobody is signed in; the Log Out has written what was owed.
+fn hung() -> bool {
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    return crate::arch::linuxabi::hung();
+    #[cfg(not(all(target_arch = "x86_64", feature = "linuxabi")))]
+    false
+}
+
+fn flush_owed() {
+    if !hung() {
+        crate::fs::fat::flush_pending_dirent_by("shutdown");
+    }
 }
 
 /// The witness: printed once, right before the firmware call.

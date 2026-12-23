@@ -590,6 +590,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         if traced {
             serial_println!("[linux] sys={} {} pid={} a0={:#x} -> (exit)", nr, sys_name(nr), info.pid, a0);
         }
+        thread::enter(&info, nr);
         thread::on_exit(&info, nr == 231); // SELFBUILD2: a thread's `exit` ends only that task (never returns then)
         proc::exit_current(&info, a0, nr == 231); // never returns
     }
@@ -598,6 +599,8 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
     let lp = info.lp.clone();
     let mut blocked = false;
     let me = thread::cur(&info); // SELFBUILD2: None for a process without threads
+    let call = me.as_ref().map_or(&info.call, |m| &m.call); // SR10522
+    call.enter(nr);
     let rc = loop {
         let rc = {
             let mut p = fd::lk(&lp);
@@ -646,6 +649,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
     if traced || blocked {
         serial_println!("[linux] sys={} {} pid={} a0={:#x} a1={:#x} a2={:#x} -> {}", nr, sys_name(nr), info.pid, a0, a1, a2, rc);
     }
+    call.leave();
     crate::arch::sched::kill_check_current();
     rc
 }
@@ -992,7 +996,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
                     serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back", i.pid);
                 }
             } else {
-                proc::left_add(&i); // leak the space rather than free tables a still-live task may be running on; a sign-in waits for it (SR10515)
+                proc::left_add(&i, crate::arch::ms()); // leak the space rather than free tables a still-live task may be running on; a sign-in waits for it (SR10515)
             }
             fs_tab_clear(i.pml4);
             fpu::release_slot(i.pml4); // LINUXABI3
@@ -1278,8 +1282,8 @@ fn fault_line(i: &proc::ProcInfo, vec: u8, err: u64, cr2: u64) {
 /// next session opens (`session_begin`).
 ///
 /// Every pass asks the leader AND every other thread (review dfa26850e C1: each thread has its own kill switch, and a
-/// threaded program's siblings outlive a reaped leader). A process is left while it is live and `thread::proc_reaped`
-/// does not say every task of it is gone. Whose it is is read outside its `lp` lock, which a syscall may hold for as long
+/// threaded program's siblings outlive a reaped leader). A process is left while any task of it is still there
+/// ([`thread::still_there`]). Whose it is is read outside its `lp` lock, which a syscall may hold for as long
 /// as the disk keeps it waiting (LNXZEROPAGE SR10336).
 /// Returns (distinct processes asked, processes left at the bound).
 pub fn end_for(closing: &str) -> (usize, usize) {
@@ -1289,11 +1293,11 @@ pub fn end_for(closing: &str) -> (usize, usize) {
             g.push((String::from(closing), false));
         }
     });
-    let deadline = crate::arch::ticks() + END_BOUND_MS;
+    let (deadline, t0) = (crate::arch::ticks() + END_BOUND_MS, crate::arch::ms());
     let mut asked: Vec<u32> = Vec::new();
     loop {
         let mut left = 0usize;
-        for i in proc::snapshot().iter().filter(|i| i.is_live() && !thread::proc_reaped(i)) {
+        for i in proc::snapshot().iter().filter(|i| thread::still_there(i)) {
             if !asked.contains(&i.pid) {
                 if i.owner != closing {
                     continue;
@@ -1310,7 +1314,7 @@ pub fn end_for(closing: &str) -> (usize, usize) {
         }
         if crate::arch::ticks() >= deadline {
             for i in proc::snapshot().iter().filter(|i| asked.contains(&i.pid)) {
-                proc::left_add(i);
+                proc::left_add(i, t0);
             }
             serial_println!("[linuxabi] session-end principal={} asked={} left={} reason=bound ms={} (killed: each ends with the call it is in; nobody signs in before)", closing, asked.len(), left, END_BOUND_MS);
             write_home(closing);
@@ -1375,21 +1379,27 @@ fn session_closed(principal: &str) -> bool {
 
 /// SR10515: nothing of a closed session runs in the next one. A killed program never gets back to its own code; what can still
 /// be alive is the one kernel call it is in (a long write to a disk). A sign-in asks here first and waits for it, bounded; the
-/// answer is how many are still there, and above 0 the sign-in is refused.
-pub fn wait_left() -> usize {
+/// answer is `None`, or for how many ms they have been closing: then the sign-in is refused, and the log names the calls.
+pub fn wait_left() -> Option<u64> {
     let deadline = crate::arch::ticks() + LEFT_BOUND_MS;
     loop {
-        for i in proc::snapshot().iter().filter(|i| i.is_live() && !thread::proc_reaped(i) && principal_ended(&i.owner)) {
+        for i in proc::snapshot().iter().filter(|i| principal_ended(&i.owner) && thread::still_there(i)) {
             i.kill.request();
             thread::kill_group(i.pid);
-            proc::left_add(i);
+            proc::left_add(i, crate::arch::ms());
         }
-        let n = proc::left_count();
-        if n == 0 || crate::arch::ticks() >= deadline {
-            return n;
+        let since = proc::left_since()?;
+        if crate::arch::ticks() >= deadline {
+            proc::left_say();
+            return Some(crate::arch::ms().saturating_sub(since));
         }
         crate::arch::sched::yield_now();
     }
+}
+
+/// Is a killed program of a closed session still in a kernel call (SR10521)?
+pub fn hung() -> bool {
+    proc::left_since().is_some()
 }
 
 /// How long a sign-in waits for the last session's programs.

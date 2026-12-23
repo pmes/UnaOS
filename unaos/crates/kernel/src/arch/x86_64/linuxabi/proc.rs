@@ -46,6 +46,47 @@ pub struct ProcInfo {
     /// LNXZEROPAGE (SR10336): `arch::ms` of the first busy disk answer in the syscall that holds `lp` now, 0 = none: all its
     /// waits for the disk share one bound (`diskwait::Wait`). Set back at the start and end of each pass (`dispatch`).
     pub wait_t0: AtomicU64,
+    /// SR10522: the call its task is in; a threaded process keeps one per thread (`Thr::call`).
+    pub call: InCall,
+}
+
+/// SR10522: the kernel call a task is in, for the line that names what a session's end hangs on.
+pub struct InCall {
+    /// The number + 1; 0 = in none.
+    nr: AtomicU64,
+    since: AtomicU64,
+    task: AtomicU64,
+}
+
+/// [`InCall`]'s number for a page fault that waits for the disk.
+pub const PAGE_FAULT: u64 = u64::MAX - 1;
+
+impl InCall {
+    pub const fn new() -> InCall {
+        InCall { nr: AtomicU64::new(0), since: AtomicU64::new(0), task: AtomicU64::new(0) }
+    }
+    pub fn enter(&self, nr: u64) {
+        self.since.store(crate::arch::ms(), Ordering::Relaxed);
+        self.task.store(crate::arch::sched::current_id().unwrap_or(0), Ordering::Relaxed);
+        self.nr.store(nr + 1, Ordering::Release);
+    }
+    pub fn leave(&self) {
+        self.nr.store(0, Ordering::Release);
+    }
+    #[cfg(feature = "witness")]
+    pub fn is(&self, nr: u64) -> bool {
+        self.nr.load(Ordering::Acquire) == nr + 1
+    }
+    /// ` task=linuxabi tid=<n> call=<nr> <name> in_ms=<n>`; nothing when it is in no call.
+    pub fn say(&self, out: &mut String) {
+        let nr = self.nr.load(Ordering::Acquire);
+        if nr == 0 {
+            return;
+        }
+        let name = if nr - 1 == PAGE_FAULT { "page-fault" } else { super::sys_name(nr - 1) };
+        let ms = crate::arch::ms().saturating_sub(self.since.load(Ordering::Relaxed));
+        out.push_str(&alloc::format!(" task={} tid={} call={} {} in_ms={}", super::TASK_NAME, self.task.load(Ordering::Relaxed), (nr - 1) as i64, name, ms));
+    }
 }
 
 impl ProcInfo {
@@ -106,29 +147,49 @@ pub fn reset_session() {
 
 /// SR10515: killed processes that were still there when their run or their Log Out stopped waiting, with their threads. Kept
 /// apart from the table, which the next run clears.
-static LEFT: crate::sync::Mutex<Vec<(Arc<ProcInfo>, super::thread::Tasks)>> = crate::sync::Mutex::new(Vec::new());
+static LEFT: crate::sync::Mutex<Vec<Left>> = crate::sync::Mutex::new(Vec::new());
 
-pub fn left_add(i: &Arc<ProcInfo>) {
+/// The process, its threads, and `arch::ms` when it was asked to end.
+type Left = (Arc<ProcInfo>, super::thread::Tasks, u64);
+
+pub fn left_add(i: &Arc<ProcInfo>, asked: u64) {
     let tasks = super::thread::tasks_of(i.pid);
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut l = LEFT.lock();
         if !l.iter().any(|e| Arc::ptr_eq(&e.0, i)) {
-            l.push((i.clone(), tasks));
+            l.push((i.clone(), tasks, asked));
         }
     });
 }
 
-/// Those of an ended session that are still there; the others are dropped from the list.
-pub fn left_count() -> usize {
-    let (gone, n) = x86_64::instructions::interrupts::without_interrupts(|| {
+/// `arch::ms` when the oldest of an ended session's that are still there was asked to end, `None` = none is there. The others
+/// are dropped from the list.
+pub fn left_since() -> Option<u64> {
+    let (gone, since) = x86_64::instructions::interrupts::without_interrupts(|| {
         let mut l = LEFT.lock();
-        let (gone, left): (Vec<_>, Vec<_>) = l.drain(..).partition(|(i, t)| t.gone().unwrap_or(!i.is_live() || i.kill.is_reaped()));
-        let n = left.iter().filter(|(i, _)| super::principal_ended(&i.owner)).count();
+        let (gone, left): (Vec<_>, Vec<_>) = l.drain(..).partition(|(i, t, _)| t.gone().unwrap_or(!i.is_live() || i.kill.is_reaped()));
+        let since = left.iter().filter(|(i, _, _)| super::principal_ended(&i.owner)).map(|e| e.2).min();
         *l = left;
-        (gone, n)
+        (gone, since)
     });
     drop(gone); // outside the lock: a process's last reference frees its files
-    n
+    since
+}
+
+/// SR10522: the one line that names what is still there, and the call each task hangs in.
+pub fn left_say() {
+    let mut out = String::new();
+    let left: Vec<_> = x86_64::instructions::interrupts::without_interrupts(|| LEFT.lock().iter().map(|(i, t, a)| (i.clone(), t.clone(), *a)).collect());
+    for (i, t, asked) in left.iter().filter(|(i, _, _)| super::principal_ended(&i.owner)) {
+        out.push_str(&alloc::format!(" | pid={} asked_ms={}", i.pid, crate::arch::ms().saturating_sub(*asked)));
+        let n = out.len();
+        i.call.say(&mut out);
+        t.say(&mut out);
+        if out.len() == n {
+            out.push_str(" call=none");
+        }
+    }
+    serial_println!("[linuxabi] the last session is still closing:{}", out);
 }
 
 pub fn register(i: Arc<ProcInfo>) {
@@ -158,6 +219,7 @@ pub fn make_info(
         kill,
         owner: lp.principal.clone(),
         wait_t0: AtomicU64::new(0),
+        call: InCall::new(),
         lp: Arc::new(crate::sync::Mutex::new(lp)),
     })
 }

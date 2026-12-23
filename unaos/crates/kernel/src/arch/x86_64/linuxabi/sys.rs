@@ -19,6 +19,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 /// `handle` result meaning "would block — nothing consumed, call me again after a yield".
 pub const RETRY: i64 = i64::MIN;
 const ENOENT: i64 = 2;
+const EINTR: i64 = 4;
 const EIO: i64 = 5;
 const EBADF: i64 = 9;
 const EAGAIN: i64 = 11;
@@ -286,7 +287,7 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
     };
     let acc = flags & 3;
     let want_write = acc != 0 || flags & O_TRUNC != 0;
-    let _park = (want_write || flags & O_CREAT != 0).then(crate::drivers::block::ParkScope::open); // READSIDE10: this open may change the volume
+    let _park = (want_write || flags & O_CREAT != 0).then(crate::fs::diskwait::kept); // READSIDE10: this open may change the volume
     let fl = (flags as u32) & (fd::O_NONBLOCK | O_APPEND);
     let cloexec = flags & O_CLOEXEC != 0;
     match stat_full(&full, &p.principal) {
@@ -388,9 +389,19 @@ fn fstat(p: &LinuxProc, fd: u64, buf: u64) -> i64 {
     put_stat(p, buf, mode, size, ino)
 }
 
-fn console_out(v: &[u8]) {
-    serial_print!("{}", String::from_utf8_lossy(v));
-    fd::out_push(v);
+/// The bytes printed: all, or fewer when the task is being ended (F66). A piece ends between two characters.
+fn console_out(v: &[u8]) -> usize {
+    let mut at = 0usize;
+    while at < v.len() && !(at > 0 && crate::fs::diskwait::pause()) {
+        let mut end = v.len().min(at + 4096);
+        while end < v.len() && v[end] & 0xC0 == 0x80 && end > at + 4092 {
+            end -= 1;
+        }
+        serial_print!("{}", String::from_utf8_lossy(&v[at..end]));
+        fd::out_push(&v[at..end]);
+        at = end;
+    }
+    at
 }
 
 pub fn do_read(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64, off: Option<u64>) -> i64 {
@@ -475,14 +486,13 @@ pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>, who: &str) -> i64 {
     let mut k = fd::lk(&d.k);
     match &mut *k {
         Kind::Console => {
-            console_out(&v);
-            cnt as i64
+            console_out(v) as i64
         }
         Kind::File { pin, pos, write, .. } => {
             if !*write {
                 return -EBADF;
             }
-            let _park = crate::drivers::block::ParkScope::open(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
+            let _park = crate::fs::diskwait::kept(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
             let at = if append {
                 match obj_size(pin) {
                     Ok(n) => n as usize,
@@ -494,6 +504,10 @@ pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>, who: &str) -> i64 {
             let _ = who; // PATHAUTH3 R2.5: a file write goes as the pin's opener (the principal captured at its open)
             let (mut done, mut why) = (0usize, -EIO);
             while done < v.len() {
+                if crate::arch::sched::current_kill_armed() {
+                    why = -EINTR; // F66 (SR10523): what is written is the answer
+                    break;
+                }
                 let n = (v.len() - done).min(4096);
                 match crate::fs::diskwait::run(|| crate::fs::openobj::write_obj(pin, (at + done) as u64, &v[done..done + n])) { // PATHAUTH3 R2.5: the open object, as its opener
                     Ok(w) if w > 0 => done += w,
@@ -538,8 +552,15 @@ fn iov_io(p: &mut LinuxProc, fd: u64, iov: u64, cnt: u64, write: bool) -> i64 {
     if cnt > 1024 {
         return -EINVAL;
     }
-    let mut total = 0i64;
+    let (mut total, mut breath) = (0i64, 0i64);
     for i in 0..cnt {
+        // F66 (SR10523): 1024 pieces of 1 MiB are one call. Small ones go together, for other writers of a pipe.
+        if total > 0 && (crate::arch::sched::current_kill_armed() || (total - breath >= 1 << 20 && crate::fs::diskwait::pause())) {
+            return total;
+        }
+        if total - breath >= 1 << 20 {
+            breath = total;
+        }
         let mut e = [0u8; 16];
         if !p.asp.copy_in(iov + i * 16, &mut e) {
             return if total > 0 { total } else { -EFAULT };
@@ -833,7 +854,7 @@ fn do_mkdir(p: &LinuxProc, dirfd: i64, path_va: u64) -> i64 {
 /// `mkdir` of the absolute `full` as `who` (the witness's `mkdir-exists-eexist` leg asks it directly).
 pub fn mkdir_as(full: &str, who: &str) -> i64 {
     use crate::fs::vfs::NodeKind;
-    let _park = crate::drivers::block::ParkScope::open(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
+    let _park = crate::fs::diskwait::kept(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
     if let Err(e) = may_write(full, who, crate::fs::pathauth::Intent::Create) {
         return e; // PATHAUTH2 (SR10257): authorized first, as the person
     }
@@ -854,7 +875,7 @@ fn do_unlink(p: &LinuxProc, dirfd: i64, path_va: u64, rmdir: bool) -> i64 {
         Err(e) => return e,
     };
     let who = p.principal.clone();
-    let _park = crate::drivers::block::ParkScope::open(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
+    let _park = crate::fs::diskwait::kept(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
     if let Err(e) = may_write(&full, &who, crate::fs::pathauth::Intent::Object) {
         return e; // PATHAUTH2 (SR10257)
     }
@@ -878,7 +899,7 @@ fn do_rename(p: &LinuxProc, from_va: u64, to_va: u64) -> i64 {
         (Ok(f), Ok(t)) => (f, t),
         (Err(e), _) | (_, Err(e)) => return e,
     };
-    let _park = crate::drivers::block::ParkScope::open(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
+    let _park = crate::fs::diskwait::kept(); // READSIDE10 (SR10256): the wait for a busy device is a sleep
     if let Err(e) = may_write(&f, &who, crate::fs::pathauth::Intent::Object).and_then(|()| may_write(&t, &who, crate::fs::pathauth::Intent::Create)) {
         return e; // PATHAUTH2 (SR10257)
     }
