@@ -1895,7 +1895,7 @@ fn homesoil_selftest() {
     for src in fat::ALL_SOURCES {
         let be = FatBackend::new_source(UNTITLED, KERNEL_PRINCIPAL, true, *src);
         let rw = !be.read_only();
-        if rw != src.write_veto().is_none() {
+        if rw != (src.write_veto().is_none() && crate::fs::bootfat::unchosen_veto(*src).is_none()) {
             leg4 = false;
         }
         if !census.is_empty() {
