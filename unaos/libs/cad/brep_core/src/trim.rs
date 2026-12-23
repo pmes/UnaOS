@@ -534,8 +534,11 @@ pub fn signed_area(cycle: &[Piece], fr: &Frame) -> f64 {
     a
 }
 
+/// No point of a cut round face is clear of its edges by twice the tolerance (LEDGER SR1814): none is taken, so nothing is decided from an edge.
+pub const TOO_THIN: &str = "the cut leaves a strip of a round face thinner than the program can tell from its edge; move the cut a little, one way or the other";
+
 /// CUT-CROSS (SR1562): a point inside the region: the middle of the longest inside stretch over 31 lines of constant u
-/// across its bounding box, clear of the joints.
+/// across its bounding box, clear of the joints and of every edge; [`TOO_THIN`] where there is none.
 pub fn sample(loops: &[Vec<Piece>], s: &Round, tol: Tol) -> Result<(f64, f64), Refusal> {
     let fr = &s.f;
     let bx = bounds(loops, fr);
@@ -548,14 +551,16 @@ pub fn sample(loops: &[Vec<Piece>], s: &Round, tol: Tol) -> Result<(f64, f64), R
             return Err(Refusal::BadRef { what: "cut cylinder loops bound no region" });
         }
         for p in vs.chunks(2) {
-            if best.map_or(true, |b| p[1] - p[0] > b.2) {
-                best = Some((u, (p[0] + p[1]) * 0.5, p[1] - p[0]));
+            // SAWN-IN-HALF (LEDGER SR1814): a line laid on an edge that runs along it steps off its joints and not off the edge: only a point clear of every edge.
+            let v = (p[0] + p[1]) * 0.5;
+            if best.map_or(true, |b| p[1] - p[0] > b.2) && !loops.iter().flatten().any(|q| piece_dist(q, s, u, v) <= 2.0 * tol.lin) {
+                best = Some((u, v, p[1] - p[0]));
             }
         }
     }
     match best {
         Some((u, v, w)) if w * if s.m > 0.0 { s.m } else { 1.0 } > 2.0 * tol.lin => Ok((u, v)),
-        _ => Err(Refusal::Undecidable),
+        _ => Err(Refusal::Unsupported(TOO_THIN)),
     }
 }
 

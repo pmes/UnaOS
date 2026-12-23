@@ -1,0 +1,14 @@
+file: unaos/libs/cad/brep_core/src/trim.rs
+mutation:
+- piece_dist(q, s, u, v) <= 2.0 * tol.lin) {
++ piece_dist(q, s, u, v) < 0.0) {
+run: cargo test --offline -p brep_core --no-fail-fast --test round_specks
+rc 101; RED; reverted, bytes the same
+
+test a_strip_with_no_point_clear_of_its_edges_is_refused ... FAILED
+test half_the_top_sawn_off_through_the_axis ... FAILED
+test two_hundred_meshes_of_cut_roundings ... ok
+thread 'a_strip_with_no_point_clear_of_its_edges_is_refused' (25365) panicked at unaos/libs/cad/brep_core/tests/round_specks.rs:108:42:
+called `Result::unwrap_err()` on an `Ok` value: (3.4375e-9, 2.5)
+thread 'half_the_top_sawn_off_through_the_axis' (25366) panicked at unaos/libs/cad/brep_core/tests/round_specks.rs:87:79:
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 45.96s

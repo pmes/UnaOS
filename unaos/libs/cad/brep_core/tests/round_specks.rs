@@ -6,7 +6,7 @@
 
 mod common;
 
-use brep_core::{Arc2, Brep, Curve, Entity, Frame, Surface, Tol, Vec2, Vec3, area, difference, extrude, fillet, tessellate, volume};
+use brep_core::{Arc2, Brep, Curve, Entity, Frame, Surface, Tol, Vec2, Vec3, area, difference, extrude, fillet, intersection, tessellate, volume};
 use sketch_core::{Edge, EntityId, Loop, Profile};
 use std::f64::consts::{PI, TAU};
 
@@ -69,4 +69,47 @@ fn two_hundred_meshes_of_cut_roundings() {
     assert_eq!(n, 220);
     // Measured: 220,719 triangles, 21,105 of them thin; before SR1759 4,409,493 and 640,769.
     assert!(on_ring < 230_000 && thin < 23_000, "{on_ring} {thin}");
+}
+
+/// SAWN-IN-HALF (LEDGER SR1814): half the top of a rounded shaft end sawn off, the saw exactly through the axis, the shaft turned three ways: what is
+/// left and what comes off are the shaft, and the turn does not matter. With the shaft's seam square to the saw it was refused, "a sliver thinner than
+/// the tolerance": the point asked about lay on the sawn edge.
+#[test]
+fn half_the_top_sawn_off_through_the_axis() {
+    for (big, rr) in [(12.0, 1.0), (12.0, 3.0), (12.0, 6.0), (40.0, 2.0)] {
+        let mut left = Vec::new();
+        for seam in [0.0f64, 0.6, PI / 2.0] {
+            let shaft = rod(big, Vec3::ZERO, Vec3::Z, Vec3::new(seam.cos(), seam.sin(), 0.0), 30.0);
+            let rim = shaft.edges.iter().find(|e| matches!(e.curve, Curve::Circle { f, .. } if f.o.z > 1.0)).unwrap().id;
+            let round = fillet(&shaft, &[rim], rr, T).unwrap();
+            let saw = block(0.0, (-90.0, 90.0), 30.0 - 0.7 * rr);
+            let what = format!("R {big}, round {rr}, seam {seam:.2}");
+            let (rest, off) = (difference(&round, &saw, T).unwrap_or_else(|e| panic!("{what}: {e:?}")), intersection(&round, &saw, T).unwrap_or_else(|e| panic!("{what}, off: {e:?}")));
+            let (v, r, o) = (volume(&round).unwrap(), volume(&rest).unwrap(), volume(&off).unwrap());
+            assert!((r + o - v).abs() <= 1e-12 * v, "{what}: {r} and {o} of {v}");
+            assert_eq!(tessellate(&rest, 0.1, T).unwrap().mesh.boundary_loops().unwrap().len(), 0, "{what}");
+            left.push(r);
+        }
+        assert!(left.iter().all(|x| (x - left[0]).abs() <= 1e-12 * x), "{left:?}");
+    }
+}
+
+/// SAWN-IN-HALF (SR1814): where no point of a strip is clear of its edges, none is taken: it is refused, in a sentence. A strip 5 mm tall on a round of
+/// 10 mm, wider and wider.
+#[test]
+fn a_strip_with_no_point_clear_of_its_edges_is_refused() {
+    use brep_core::trim::{Piece, Round, TOO_THIN, sample};
+    let s = Round::of(&Surface::Cylinder { f: Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap(), r: 10.0 }).unwrap();
+    let strip = |w: f64| {
+        let q = [(0.0, 0.0), (w / 10.0, 0.0), (w / 10.0, 5.0), (0.0, 5.0)];
+        vec![(0..4).map(|i| Piece { ua: q[i].0, va: q[i].1, ub: q[(i + 1) % 4].0, vb: q[(i + 1) % 4].1, bow: None }).collect::<Vec<_>>()]
+    };
+    for w in [1e-7, 1e-6, 2e-6, 3e-6, 3.9e-6] {
+        let e = sample(&strip(w), &s, T).unwrap_err();
+        assert_eq!(e.words(), TOO_THIN, "{w:e} mm wide");
+    }
+    for w in [5e-6, 1e-5, 1e-3, 1.0] {
+        let (u, v) = sample(&strip(w), &s, T).unwrap();
+        assert!(u * 10.0 > 2e-6 && w - u * 10.0 > 2e-6 && v == 2.5, "{w:e} mm wide: {u} {v}");
+    }
 }
