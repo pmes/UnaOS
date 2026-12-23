@@ -147,6 +147,8 @@ pub(crate) struct Tree {
     remotes: HashMap<ContextId, Remote>,
     /// SR1744: the box trees of this engine's frames as last painted (their owner is the engine's `FrameViews`).
     views: HashMap<ContextId, Rc<crate::frame_view::View>>,
+    /// SR1772: how far each is scrolled.
+    scrolls: crate::frame_scroll::Scrolls,
     post: Option<Post>,
     wids: HashMap<ContextId, Wid>,
 }
@@ -291,18 +293,34 @@ pub(crate) fn keep_view(id: ContextId, v: Rc<crate::frame_view::View>) {
     TREE.with(|t| t.borrow_mut().views.insert(id, v));
 }
 
+pub(crate) fn drop_view(id: ContextId) {
+    TREE.with(|t| t.borrow_mut().views.remove(&id));
+}
+
+pub(crate) fn scrolls<R>(f: impl FnOnce(&mut crate::frame_scroll::Scrolls) -> R) -> R {
+    TREE.with(|t| f(&mut t.borrow_mut().scrolls))
+}
+
 pub(crate) fn sweep_views() {
     TREE.with(|t| {
         let t = &mut *t.borrow_mut();
         let live = &t.contexts;
         t.views.retain(|id, _| live.iter().any(|c| c.id == *id));
     });
+    let live: Vec<ContextId> = all().into_iter().map(|c| c.id).collect();
+    crate::frame_scroll::sweep(&live);
 }
 
 /// Where the box of node `n` of a frame's document begins, as painted, counted from that frame's corner.
 pub fn box_at(n: usize) -> Option<(f64, f64)> {
     let id = by_document(crate::js::dom::root_document(n)).filter(|id| *id != TOP)?;
-    TREE.with(|t| t.borrow().views.get(&id).cloned())?.origin(n)
+    TREE.with(|t| t.borrow().views.get(&id).cloned())?.origin(n, crate::frame_scroll::offset(id))
+}
+
+/// How far box `n` of a frame's document is scrolled, as last painted.
+pub fn box_offset(n: usize) -> Option<(f32, f32)> {
+    let id = by_document(crate::js::dom::root_document(n)).filter(|id| *id != TOP)?;
+    TREE.with(|t| t.borrow().views.get(&id).cloned())?.scrolled(n)
 }
 
 /// Discards context `id` and every descendant (HTML "destroy a child navigable"). Returns the ids

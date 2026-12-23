@@ -57,10 +57,13 @@ mod message;
 mod open;
 #[path = "frames_remote.rs"]
 mod remote;
+#[path = "frames_scroll.rs"]
+mod scroll;
 #[path = "frames_windows.rs"]
 pub(in crate::js) mod windows;
 pub use follow::{focus_moves, follow, form_base, frame_focus, has_focus, hears_no_focus, in_frame, key_target, submit};
 pub use message::post_message;
+pub use scroll::{root_offset, scroll_args, scroll_root};
 pub use open::{parse_boolean_feature, tokenize_features, window_open};
 
 use html_core::url;
@@ -558,6 +561,7 @@ fn define_window_members(vm: &mut Vm, id: ContextId, g: Obj) {
     for name in ["stop", "focus", "blur"] {
         member_op(vm, g, id, name, 0, w_noop);
     }
+    scroll::members(vm, id, g);
 }
 
 fn member_accessor(vm: &mut Vm, g: Obj, id: ContextId, name: &str, get: NativeFn, set: Option<NativeFn>, unforgeable: bool) {

@@ -913,6 +913,9 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   lost the focus and nothing else; the frame gets the point counted from its own corner. A link or a form in a frame moves the page
   only by `target=_top` or `_parent`, and from a sandbox only with `allow-top-navigation`; a form in a sandbox needs `allow-forms`.
   What is not built (a new window, a POST) is refused by name and never sent as the page's.
+- [x] **A frame cannot scroll the page (AETHER-FRAME-SCROLL, LEDGER SR1772).** What an engine of a frame may say of a wheel step or
+  a key is that it did not use it: a number, no amounts. The page does the step it kept, once, within a second, and only if it had
+  handed that step to that engine. A frame that answers wrongly, twice, late or never moves nothing and holds up nothing.
 - [ ] Open beside it, by name: a font file one page has fetched is there for any other by its address (AETHER-FONT-STORE-SITE).
 - [x] **What documents tell each other (AETHER-FRAME-LEAK, LEDGER SR1741).** Five smaller leaks beside the open one:
   `document.activeElement` answers the iframe, never the element inside; an event's `relatedTarget` is null across documents and

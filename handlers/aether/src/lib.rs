@@ -24,7 +24,7 @@ pub mod api;
 pub mod media;
 pub mod selection;
 pub mod frames; pub mod frame_identity; pub mod frame_mail; pub mod remote_frame; // SR1743: a frame of another origin in an engine of its own
-mod frame_paint; pub mod frame_view; // SR1744
+mod frame_paint; pub mod frame_view; pub mod frame_scroll; // SR1744, SR1772
 pub mod chrome;
 // AETHERDEVTOOLS (SR112): the developer-tools pane — a std reader of the engine, beside the std-free chrome model.
 pub mod devtools;
@@ -60,7 +60,7 @@ pub struct AetherEngine {
     /// (innermost first). Empty when the pointer is over nothing or has not moved yet.
     pub hover_path: Vec<crate::dom::NodeRef>,
     /// The last pointer position (viewport px) a `MouseMove` delivered.
-    views: frame_view::FrameViews, pub pointer: Option<(f64, f64)>, scroll_events: Vec<usize>, scroll_ending: Vec<usize>, wheel_quiet: bool, // AETHERSCROLLEVENTWHEEL (SR1192): the DOM ids owing a `scroll` at the next frame (the document is `js::dom::main_doc`), `fire_scroll_events`
+    views: frame_view::FrameViews, steps: frame_scroll::Steps, pub pointer: Option<(f64, f64)>, scroll_events: Vec<usize>, scroll_ending: Vec<usize>, wheel_quiet: bool, // AETHERSCROLLEVENTWHEEL (SR1192): the DOM ids owing a `scroll` at the next frame (the document is `js::dom::main_doc`), `fire_scroll_events`
     /// The cursor keyword the shell was last told about, and one it has not been told about yet.
     cursor: String,
     pending_cursor: Option<String>, pending_save: Option<bandy::SMessage>, key_pending: Option<KeyPending>, // PDF4FORMSAVE (SR354): a staged BrowserSave (Ctrl/Cmd+S on a PDF), `take_pending_save`
@@ -156,7 +156,7 @@ impl AetherEngine {
             stylesheets: Vec::new(),
             pending_nav: None,
             hover_path: Vec::new(),
-            views: Default::default(), pointer: None, scroll_events: Vec::new(), scroll_ending: Vec::new(), wheel_quiet: false,
+            views: Default::default(), steps: Default::default(), pointer: None, scroll_events: Vec::new(), scroll_ending: Vec::new(), wheel_quiet: false,
             cursor: "default".to_string(),
             pending_cursor: None, pending_save: None, key_pending: None, // AETHERINPUTKEYPATH (SR1296): the key whose keyup is owed (`key_up_after`)
             button_down: false,
@@ -749,7 +749,7 @@ impl AetherEngine {
         let _pg = js::scope(&self.js_engine); self.adopt_script_focus(); if self.frame_event(&event) { return; } if !matches!(event, api::events::Event::Text(_)) { self.key_up_flush(); } // AETHERINPUTKEYPATH (SR1296): an owed keyup goes out before any other event; AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry; AETHERTEXTCHANGEFOCUSSYNC (SR1261): a script focus() / blur() / removal reaches the engine before the event routes
         match event {
             api::events::Event::Scroll(dx, dy) => {
-                if self.wheel_canceled(dx, dy) { return; } // AETHERWHEELEVENTCANCEL (SR1211): a canceled wheel skips the panel and page scroll
+                let quiet = self.wheel_quiet; if self.wheel_canceled(dx, dy) || self.frame_wheel(dx, dy, quiet) { return; } // AETHERWHEELEVENTCANCEL (SR1211): a canceled wheel skips the panel and page scroll
                 // AETHERSTYLE3 (SR103): the innermost user-scrollable box under the pointer takes the delta
                 // first; what its chain cannot take scrolls the viewport (css-overscroll-1 §2).
                 let dy = match (self.pointer, self.layout_tree.as_mut()) {
@@ -1348,7 +1348,7 @@ impl AetherEngine {
             Key::End => f64::MAX / 4.0,
             _ => return,
         };
-        self.key_scroll_focused(dy, matches!(k, Key::Space | Key::PageDown | Key::PageUp)); // AETHERINPUTKEYPATH (SR1296): the focused scroller first
+        let paged = matches!(k, Key::Space | Key::PageDown | Key::PageUp); if !self.frame_key(dy, paged, k == Key::Space) { self.key_scroll_focused(dy, paged); } // AETHERINPUTKEYPATH (SR1296): the focused scroller first
     }
 
     /// Builds the submission of `control`'s form with no submitter (HTML §4.10.21.3 through
@@ -2603,7 +2603,7 @@ impl AetherEngine {
     /// scroll. When the viewport moved, CSSOM View's scroll steps fire `scroll` at the document (bubbling to the Window)
     /// once for the frame; a request equal to the current offset applies nothing and fires nothing.
     fn apply_script_page_scroll(&mut self) {
-        let Some((x, y)) = layout::take_page_scroll() else { return };
+        self.clamp_frame_page(); let Some((x, y)) = layout::take_page_scroll() else { return };
         let old = (self.scroll_x, self.scroll_y);
         let pointer = self.pointer.take();
         self.handle_event(api::events::Event::Scroll(x - self.scroll_x, y - self.scroll_y));
@@ -2642,7 +2642,7 @@ impl AetherEngine {
     /// A handler's own scroll is a request: it applies at the next tick, never inside this flush. Nothing marked: no work.
     /// AETHERSCROLLENDEVENT (SR1201): a target that fired `scroll` at an earlier flush gets ONE `scrollend` at the first flush that owes it no `scroll` while no scroll of it is in progress (`layout::scroll_in_progress`), after that flush's `scroll` events.
     fn fire_scroll_events(&mut self) {
-        let owed = std::mem::take(&mut self.scroll_events);
+        let owed: Vec<usize> = std::mem::take(&mut self.scroll_events).into_iter().chain(frame_scroll::take_events()).collect(); let whole = |id| js::dom::kind(id) == js::dom::NK::Document; // SR1772: a frame's document too
         if owed.is_empty() && self.scroll_ending.is_empty() {
             return;
         }
@@ -2664,10 +2664,10 @@ impl AetherEngine {
         let Some(js_engine) = &mut self.js_engine else { return };
         js_engine.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
         for id in targets {
-            js::events::fire_simple(&mut js_engine.vm, js::TargetKey::Node(id), "scroll", id == doc, false);
+            js::events::fire_simple(&mut js_engine.vm, js::TargetKey::Node(id), "scroll", whole(id), false);
         }
         for id in ended {
-            js::events::fire_simple(&mut js_engine.vm, js::TargetKey::Node(id), "scrollend", id == doc, false);
+            js::events::fire_simple(&mut js_engine.vm, js::TargetKey::Node(id), "scrollend", whole(id), false);
         }
         if js::take_mutated() {
             self.relayout();

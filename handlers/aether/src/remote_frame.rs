@@ -40,7 +40,9 @@ pub enum Order {
     /// What the person did, its point counted from the frame's own corner (SR1744).
     Event(crate::api::events::Event),
     /// A key and the text it makes: one order, or the frame's engine might take a turn between them and send the key's `keyup`.
-    Key(String, Option<String>),
+    Key { n: u64, key: String, text: Option<String>, fixed: bool },
+    /// The wheel over it, as step `n` (SR1772); `fixed`: its `<iframe>` says `scrolling=no`.
+    Wheel { n: u64, by: (f64, f64), fixed: bool },
     /// The pointer went out of the frame, to there.
     Leave(f64, f64),
     /// The frame's window has the focus now, or has it no more.
@@ -284,7 +286,7 @@ fn live(doc: &Document, size: (u32, u32), inbox: &Receiver<Order>, st: &State, w
         let due = crate::event_loop::next_due(vm).map(|d| d - crate::event_loop::now_ms() as f64);
         let (tasks, frames) = crate::js::page(|p| (!p.tasks.is_empty(), !p.raf.is_empty()));
         // Work that is not on the clock is looked at more often than frames are painted: a page may be waiting for it.
-        let work = !loaded || tasks || crate::js::net::active() || crate::workers::dedicated::busy(crate::js::broadcast::doc()) || crate::frames::busy();
+        let work = !loaded || tasks || crate::js::net::active() || crate::workers::dedicated::busy(crate::js::broadcast::doc()) || crate::frames::busy() || e.owes_scroll();
         st.busy.store(work || frames || due.is_some_and(|d| d <= SOON_MS), Ordering::SeqCst);
         st.owed.fetch_sub(done, Ordering::SeqCst);
         nap = if dirty || work || frames { FRAME_MS } else { (nap * 2).min(IDLE_MS) };
@@ -300,6 +302,13 @@ fn live(doc: &Document, size: (u32, u32), inbox: &Receiver<Order>, st: &State, w
     }
 }
 
+fn step(e: &mut AetherEngine, n: u64, fixed: bool, wheel: Option<(f64, f64)>, key: Option<(String, Option<String>)>) {
+    if !e.take_step(n, fixed, wheel, key) {
+        let _pg = crate::js::scope(&e.js_engine);
+        crate::frames::with_post(|p| p.send(p.me, p.me, Mail::NotUsed(n)));
+    }
+}
+
 /// Carries out one order; true when it was counted as owed.
 fn carry_out(e: &mut AetherEngine, o: Order) -> bool {
     match o {
@@ -311,12 +320,8 @@ fn carry_out(e: &mut AetherEngine, o: Order) -> bool {
             }
         }
         Order::Event(ev) => e.handle_event(ev),
-        Order::Key(key, text) => {
-            e.handle_event(crate::api::events::Event::KeyDown(key));
-            if let Some(t) = text {
-                e.handle_event(crate::api::events::Event::Text(t));
-            }
-        }
+        Order::Key { n, key, text, fixed } => step(e, n, fixed, None, Some((key, text))),
+        Order::Wheel { n, by, fixed } => step(e, n, fixed, Some(by), None),
         Order::Leave(x, y) => e.pointer_left(x, y),
         Order::Focus(on) => {
             if let Some(js) = &mut e.js_engine {

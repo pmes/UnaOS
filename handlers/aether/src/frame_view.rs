@@ -25,17 +25,32 @@ const VIEWS: usize = 32;
 const BOXES: usize = 40_000;
 
 pub(crate) struct View {
-    tree: layout::LayoutTree,
-    size: (u32, u32),
+    pub(crate) tree: layout::LayoutTree,
+    pub(crate) size: (u32, u32),
     document: usize,
+    /// Its elements that keep a scroll in ([`frame_scroll::contains`]), and whether it brings fonts of its own.
+    pub(crate) contain: std::collections::HashSet<usize>,
+    faces: bool,
 }
 
 impl View {
-    /// Where the border box of node `n` begins, counted from the frame's corner.
-    pub(crate) fn origin(&self, n: usize) -> Option<(f64, f64)> {
-        let id = *self.tree.node_map.iter().find(|(_, m)| m.id().0 == n)?.0;
-        let (x, y) = layout_core::scroll::box_origin_painted(&self.tree, id, (0.0, 0.0), (self.size.0 as f32, self.size.1 as f32))?;
-        Some((x as f64, y as f64))
+    /// Where the border box of node `n` begins, counted from the frame's corner, scrolled by `at`.
+    pub(crate) fn origin(&self, n: usize, at: (f64, f64)) -> Option<(f64, f64)> {
+        let vs = (at.0 as i32 as f32, at.1 as i32 as f32);
+        let (x, y) = layout_core::scroll::box_origin_painted(&self.tree, self.box_of(n)?, vs, (self.size.0 as f32, self.size.1 as f32))?;
+        Some((x as f64 - at.0, y as f64 - at.1))
+    }
+
+    pub(crate) fn box_of(&self, n: usize) -> Option<taffy::prelude::NodeId> {
+        self.tree.node_map.iter().find(|(_, m)| m.id().0 == n).map(|(t, _)| *t)
+    }
+
+    pub(crate) fn scrolled(&self, n: usize) -> Option<(f32, f32)> {
+        Some(layout_core::scroll::offset(&self.tree, self.box_of(n)?))
+    }
+
+    pub(crate) fn root_contains(&self) -> bool {
+        js::dom::document_element_of(self.document).is_some_and(|n| self.contain.contains(&n))
     }
 }
 
@@ -54,9 +69,15 @@ pub struct FrameViews {
     key: Option<(ContextId, String)>,
 }
 
+impl FrameViews {
+    pub(super) fn none(&self) -> bool {
+        self.views.is_empty()
+    }
+}
+
 impl AetherEngine {
     /// Keeps the box tree of context `id`'s document, laid out on a copy (`map`: the page's node and the copy's).
-    pub(super) fn keep_view(&mut self, id: ContextId, mut tree: layout::LayoutTree, map: &[(usize, usize)], doc: &NodeRef, document: usize, size: (u32, u32)) {
+    pub(super) fn keep_view(&mut self, id: ContextId, mut tree: layout::LayoutTree, map: &[(usize, usize)], doc: &NodeRef, document: usize, size: (u32, u32), sheets: &[String]) {
         self.views.views.remove(&id);
         let boxes: usize = self.views.views.values().map(|v| v.tree.node_map.len()).sum();
         if self.views.views.len() >= VIEWS || boxes + tree.node_map.len() > BOXES {
@@ -67,7 +88,7 @@ impl AetherEngine {
             // The copy's root is its document.
             *n = doc.node_at(html_core::NodeId(page.get(&n.id().0).copied().unwrap_or(document)));
         }
-        let v = Rc::new(View { tree, size, document });
+        let v = Rc::new(View { tree, size, document, contain: frame_scroll::contains(document, sheets, size), faces: sheets.iter().any(|s| s.contains("@font-face")) });
         frames::keep_view(id, v.clone());
         self.views.views.insert(id, v);
     }
@@ -78,12 +99,32 @@ impl AetherEngine {
         frames::sweep_views();
     }
 
-    fn view(&self, id: ContextId) -> Option<&View> {
+    /// Changes what is kept of context `id`.
+    pub(super) fn with_view<R>(&mut self, id: ContextId, f: impl FnOnce(&mut View) -> R) -> Option<R> {
+        self.view(id)?;
+        frames::drop_view(id);
+        let v = self.views.views.get_mut(&id)?;
+        let r = Rc::get_mut(v).map(f);
+        frames::keep_view(id, v.clone());
+        r
+    }
+
+    /// Paints context `id` again from what is kept of it, for a scroll changes no layout. None: it must be laid out.
+    pub(super) fn paint_view(&self, id: ContextId, size: (u32, u32)) -> Option<frames::ChildSurface> {
+        let v = self.view(id).filter(|v| v.size == size && !v.faces)?;
+        let (w, h) = size;
+        let mut pixels = vec![255u8; w as usize * h as usize * 4];
+        let at = frame_scroll::offset(id);
+        render::css_image_ask_off(|| render::render_frame(&v.tree, &mut pixels, w, h, at.0, at.1, &[(0, 0, w, h)]));
+        Some(frames::ChildSurface { width: w, height: h, pixels: Rc::new(pixels) })
+    }
+
+    pub(super) fn view(&self, id: ContextId) -> Option<&View> {
         self.views.views.get(&id).map(|v| &**v).filter(|v| frames::get(id).is_some_and(|c| c.document == v.document))
     }
 
     /// The context of this engine whose document page node `n` is in, unless that is the page's own.
-    fn frame_of(&self, n: &NodeRef) -> Option<ContextId> {
+    pub(super) fn frame_of(&self, n: &NodeRef) -> Option<ContextId> {
         if !self.focus_of_page(n) {
             return None;
         }
@@ -114,13 +155,13 @@ impl AetherEngine {
         let (tree, id) = self.box_id(node)?;
         let inside = self.frame_of(node);
         let (vs, vp) = match inside {
-            Some(_) => ((0.0, 0.0), self.view(inside?).map(|v| (v.size.0 as f32, v.size.1 as f32))?),
+            Some(c) => ({ let o = frame_scroll::offset(c); (o.0 as i32 as f32, o.1 as i32 as f32) }, self.view(c).map(|v| (v.size.0 as f32, v.size.1 as f32))?),
             None => ((self.scroll_x as i32 as f32, self.scroll_y as i32 as f32), (self.width as f32, self.height as f32)),
         };
         let (x, y) = if painted { layout_core::scroll::box_origin_painted(tree, id, vs, vp)? } else { layout_core::scroll::box_origin(tree, id, vs)? };
         let size = tree.taffy.layout(id).ok()?.size;
         let (cx, cy) = match inside {
-            Some(c) => self.corner(c)?,
+            Some(c) => self.corner(c).map(|p| (p.0 - vs.0, p.1 - vs.1))?,
             None => (0.0, 0.0),
         };
         Some((x + cx, y + cy, size.width, size.height))
@@ -146,7 +187,7 @@ impl AetherEngine {
 
     /// Point (`x`, `y`) of the viewport as context `id` counts it, noted for the events that will carry it; and the size of what
     /// the frame shows there.
-    fn local(&self, id: ContextId, x: f64, y: f64) -> Option<(f64, f64)> {
+    pub(super) fn local(&self, id: ContextId, x: f64, y: f64) -> Option<(f64, f64)> {
         let (cx, cy) = self.corner(id)?;
         let at = (cx as f64 - self.scroll_x, cy as f64 - self.scroll_y);
         frames::update(id, |c| c.corner = at);
@@ -187,7 +228,8 @@ impl AetherEngine {
     /// What is at point `p` of context `id`'s document, `at` in the page's viewport; `n`, its `<iframe>`, when it takes no pointer.
     fn in_view(&self, id: ContextId, n: NodeRef, p: (f64, f64), (x, y): (f64, f64), over_text: bool) -> (NodeRef, bool) {
         let Some(v) = self.view(id) else { return (n, over_text) };
-        let cx = HitCtx { layout: &v.tree, px: p.0 as f32, py: p.1 as f32, sx: 0.0, sy: 0.0, vp: v.size, top: Vec::new() };
+        let off = frame_scroll::offset(id);
+        let cx = HitCtx { layout: &v.tree, px: (p.0 + off.0) as f32, py: (p.1 + off.1) as f32, sx: off.0 as i32 as f32, sy: off.1 as i32 as f32, vp: v.size, top: Vec::new() };
         let all = (f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY);
         let (mut at, text) = hit_context(&cx, v.tree.root_node, (0.0, 0.0), all).unwrap_or((v.tree.root_node, false));
         loop {
@@ -208,7 +250,7 @@ impl AetherEngine {
     }
 
     /// The frame in an engine of its own under the point, and the point in it.
-    fn remote_at(&self, x: f64, y: f64) -> Option<(ContextId, (f64, f64))> {
+    pub(super) fn remote_at(&self, x: f64, y: f64) -> Option<(ContextId, (f64, f64))> {
         let (n, _) = self.hit_test_at(x, y)?;
         self.on_content(&n, x, y).filter(|f| frames::is_remote(f.0))
     }
@@ -216,7 +258,7 @@ impl AetherEngine {
     /// The key that waits for its text goes to its frame, with it or without.
     fn give_key(&mut self, text: Option<String>) {
         if let Some((id, k)) = self.views.key.take() {
-            self.give(id, Order::Key(k, text));
+            self.hand_key(id, k, text);
         }
     }
 
@@ -337,6 +379,11 @@ impl AetherEngine {
             self.views.held = None;
         }
         match e.clone() {
+            Event::Scroll(dx, dy) if !self.wheel_quiet => {
+                let Some((at, (id, _))) = self.pointer.and_then(|at| Some((at, self.remote_at(at.0, at.1)?))) else { return false };
+                self.hand_wheel(id, at, (dx, dy));
+                true
+            }
             Event::MouseDown(x, y) => {
                 self.views.held = self.hit_test_at(x, y).and_then(|(n, _)| self.frame_of(&n)).map(|id| (id, false));
                 let Some((id, p)) = self.remote_at(x, y) else { return false };
@@ -369,6 +416,7 @@ impl AetherEngine {
                 match e {
                     Event::KeyDown(k) if crate::api::uievents::text_follows(k) => self.views.key = Some((id, k.clone())),
                     Event::Text(t) if self.views.key.as_ref().is_some_and(|k| k.0 == id) => self.give_key(Some(t.clone())),
+                    Event::KeyDown(k) => self.hand_key(id, k.clone(), None),
                     _ => self.give(id, Order::Event(e.clone())),
                 }
                 true
@@ -380,11 +428,6 @@ impl AetherEngine {
     /// Whether the point is in a frame of this engine: the page selects no text of its own by it.
     pub(super) fn in_frame(&self, x: f64, y: f64) -> bool {
         self.hit_test_at(x, y).is_some_and(|(n, _)| self.frame_of(&n).is_some())
-    }
-
-    /// The element of the page a key's scroll starts from: the `<iframe>` around the focused one when that is in a frame.
-    pub(super) fn scroll_start(&self, n: NodeRef) -> NodeRef {
-        self.frame_box_of(&n).unwrap_or(n)
     }
 
     /// What a press on `n` that nothing in its frame can take the focus for moves it to: the `<iframe>` around it.

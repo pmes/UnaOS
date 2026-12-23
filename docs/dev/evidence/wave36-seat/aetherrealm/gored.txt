@@ -66,3 +66,23 @@ E19 the caret by the page's boxes: RED rc=101 a_click_in_a_field_puts_the_caret_
 E7b the sandbox does not keep a link from the page (a frame of the page's origin): RED rc=101 a_link_in_a_frame_is_the_frames | 'assertion `left == right` failed: own true, sandbox=\'allow-scripts allow-same-origin allow-forms\': _top   left: ("", Some("/up"))' | reverted, unchanged
 E20 a scroll key looks in the wrong tree: RED rc=101 a_scroll_key_in_a_frame_that_fits | 'assertion `left == right` failed   left: "0 525"' | reverted, unchanged
 E20-control nothing taken out: GREEN rc=0  | '' | reverted, unchanged
+F1 a second answer moves the page again: RED rc=101 frame_scroll::tests::frame_scroll_answers_are_checked | 'assertion `left == right` failed: a second answer   left: 20.0' | reverted, unchanged
+F2 a late answer moves the page: RED rc=101 frame_scroll::tests::frame_scroll_answers_are_checked | 'assertion `left == right` failed: an answer long after   left: 20.0' | reverted, unchanged
+F3 the frame that answers may be gone: RED rc=101 frame_scroll::tests::frame_scroll_answers_are_checked | 'assertion `left == right` failed: a frame that is gone   left: 30.0' | reverted, unchanged
+F4 any engine answers for any frame: RED rc=101 frame_scroll::tests::frame_scroll_answers_are_checked | 'assertion `left == right` failed: the word of another engine   left: 10.0' | reverted, unchanged
+F5 an unused step is lost: RED rc=101 a_step_is_spent_in_the_frame_or_goes_on_whole | "sandbox='allow-scripts'" | reverted, unchanged
+F6 the offset is not clamped after layout (a document of the page's engine): RED rc=101 the_offset_is_clamped_again | 'assertion `left == right` failed: : a bigger frame   left: "0,700,- | "' | reverted, unchanged
+F7 the offset is not clamped after layout (an engine of its own): RED rc=101 the_offset_is_clamped_again | 'assertion `left == right` failed: sandbox=\'allow-scripts\': a bigger frame   left: "0,700,- | "' | reverted, unchanged
+F8 Space goes on to the page (a document of the page's engine): RED rc=101 a_step_is_spent_in_the_frame_or_goes_on_whole | '' | reverted, unchanged
+F9 overscroll-behavior is not asked of the root (a document of the page's engine): RED rc=101 overscroll_behavior_keeps_it_in | '' | reverted, unchanged
+F10 overscroll-behavior is not asked of the root (an engine of its own): RED rc=101 overscroll_behavior_keeps_it_in | "sandbox='allow-scripts'" | reverted, unchanged
+F11 scrolling=no is not asked: RED rc=101 a_frame_that_does_not_scroll_lets_the_page | " scrolling=no  <div style='height:900px'>tall</div>" | reverted, unchanged
+F12 overflow: hidden is not asked: RED rc=101 a_frame_that_does_not_scroll_lets_the_page | "  html{overflow:hidden} <div style='height:900px'>tall</div>" | reverted, unchanged
+F13 what an inner box left over goes on: RED rc=101 the_inner_box_first | "sandbox='allow-scripts'" | reverted, unchanged
+F15 a frame's script scrolls the page: RED rc=101 a_frames_script_scrolls_the_frame | 'assertion `left == right` failed: : scrollTo(0, 100); [scrollX, scrollY, pageXOffset, pageYOffset, document.documentElement.scrollTop].join()   left: "0,100,0,100,0 100 T:scroll"' | reverted, unchanged
+F17 a scrolled frame is hit as if it were not: RED rc=101 a_scrolled_frame_is_painted_and_hit_where_it_is | 'assertion `left == right` failed:    left: "p1,100,437,341"' | reverted, unchanged
+F18 the page waits for the answer: RED rc=101 an_engine_that_is_busy_costs_one_step | 'assertion `left == right` failed: the page beside it   left: "190"' | reverted, unchanged
+F14 the boxes of a frame forget their offsets at a layout: RED rc=101 the_inner_box_first | 'assertion `left == right` failed: : after a layout   left: "0,0,0 | "' | reverted, unchanged
+F16 a scrolled frame is painted at its top: RED rc=101 a_scrolled_frame_is_painted_and_hit_where_it_is | 'assertion `left == right` failed: : pixels   left: 23183' | reverted, unchanged
+F19 a step stops at the first frame: RED rc=101 through_two_frames | 'assertion `left == right` failed: 1 0 by 25   left: "100,60,0"' | reverted, unchanged
+F-control-2 nothing taken out: GREEN rc=0  | '' | reverted, unchanged

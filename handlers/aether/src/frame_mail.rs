@@ -37,6 +37,8 @@ pub enum Mail {
     Navigate { url: String, origin: String },
     /// The frame's document has loaded.
     Loaded,
+    /// Its engine did not use the step of that name: a scroll that moved nothing there (SR1772).
+    NotUsed(u64),
     /// The frame's engine is gone: why.
     Failed(String),
     /// A line of the frame's console.

@@ -558,21 +558,7 @@ fn dialog_stub(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 
 fn window_scroll(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let which = callee_str(vm, ctx);
-    let a = arg(vm, ctx, 0);
-    let (mut x, mut y) = (None, None);
-    if let Value::Object(o) = &a {
-        let l = vm.get(*o, &PropertyKey::from_str("left"))?;
-        let t = vm.get(*o, &PropertyKey::from_str("top"))?;
-        if !l.is_undefined() {
-            x = Some(vm.to_number(&l)?);
-        }
-        if !t.is_undefined() {
-            y = Some(vm.to_number(&t)?);
-        }
-    } else if ctx.argc >= 2 {
-        x = Some(vm.to_number(&a)?);
-        y = Some(vm.to_number(&arg(vm, ctx, 1))?);
-    }
+    let (x, y) = frames::scroll_args(vm, ctx)?;
     super::cssom::page_scroll_to(x, y, which == "scrollBy"); // AETHERWINDOWSCROLLAPPLY (SR1177): requested; the next frame applies it through the wheel's arm
     Ok(Value::Undefined)
 }

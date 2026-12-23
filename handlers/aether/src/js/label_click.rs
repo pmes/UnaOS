@@ -35,10 +35,11 @@ pub(super) fn passing(n: usize) -> bool {
     PASSING.with(Cell::get) == Some(n)
 }
 
-/// How far the document that an event's `target` is in has scrolled: the page, or a frame (none yet: AETHER-FRAME-SCROLL).
+/// How far the document that an event's `target` is in has scrolled: the page, or a frame (SR1772).
 pub(super) fn scroll_at(vm: &Vm, target: &Value) -> (f64, f64) {
-    if dom::node_of(vm, target).is_some_and(|n| crate::frames::by_document(dom::root_document(n)).is_some_and(|id| id != crate::frames::TOP)) {
-        return (0.0, 0.0);
+    let frame = dom::node_of(vm, target).and_then(|n| crate::frames::by_document(dom::root_document(n)));
+    if let Some(id) = frame.filter(|id| *id != crate::frames::TOP) {
+        return crate::frame_scroll::offset(id);
     }
     super::page(|p| p.scroll)
 }

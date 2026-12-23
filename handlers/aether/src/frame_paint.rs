@@ -29,7 +29,7 @@ impl AetherEngine {
     /// when neither the DOM nor the layout changed since the last paint; when only the focus inside a frame did (a caret
     /// moved or blinked), the documents it left and entered are painted again, with those around them (SR1740).
     pub(super) fn paint_frames(&mut self) {
-        let order = frames::post_order();
+        let (order, moved) = (frames::post_order(), frame_scroll::take_moved());
         self.sweep_views();
         if order.is_empty() {
             if self.frames_painted.take().is_some() {
@@ -39,12 +39,13 @@ impl AetherEngine {
         }
         let key = (crate::js::page(|p| p.version), self.layout_epoch);
         let focus = self.frame_focus();
-        if self.frames_painted == Some((key, focus)) {
+        let as_before = self.frames_painted == Some((key, focus));
+        if as_before && moved.is_empty() {
             return;
         }
         let Some(doc) = self.document.clone() else { return };
         let only: Option<Vec<frames::ContextId>> = self.frames_painted.filter(|p| p.0 == key).map(|p| {
-            [p.1, focus].into_iter().flatten().filter_map(|f| frames::by_document(f.0)).flat_map(|c| std::iter::once(c).chain(frames::ancestors(c))).collect()
+            [p.1, focus].into_iter().flatten().filter_map(|f| frames::by_document(f.0)).chain(moved.iter().copied()).flat_map(|c| std::iter::once(c).chain(frames::ancestors(c))).collect()
         });
         if only.is_none() {
             frames::clear_surfaces();
@@ -70,6 +71,11 @@ impl AetherEngine {
                 picture.into_iter().for_each(|p| frames::set_child_surface(&cnode, p));
                 continue;
             }
+            // A scroll changes no layout: what is kept is painted at the new place (SR1772).
+            if let Some(p) = Some(()).filter(|_| as_before).and_then(|_| self.paint_view(id, (w, h))) {
+                frames::set_child_surface(&cnode, p);
+                continue;
+            }
             let (snap, map) = frames::snapshot(&doc, bc.document);
             let painting = frames::alias_surfaces(&doc, &snap, &map);
             let mut sheets: Vec<String> = Vec::new();
@@ -80,10 +86,11 @@ impl AetherEngine {
             }
             let mut lt = layout::build_tree(&snap, w as f32, h as f32);
             render::css_image_ask_off(|| crate::fonts::webfont::css_net_off(|| css::apply_stylesheets(&mut lt, &sheets))); // AETHERFONTFACECSSINSERTEDNET (SR1249): a nested frame's snapshot cascade never fetches a font; AETHERLISTSTYLECONTENTIMAGE (SR1258): nor asks a generated image
+            let at = self.frame_laid(id, &mut lt, &map, (w, h));
             let mut pixels = vec![255u8; (w as usize) * (h as usize) * 4];
-            render::css_image_ask_off(|| render::render_frame(&lt, &mut pixels, w, h, 0.0, 0.0, &[(0, 0, w, h)])); // AETHERCSSIMAGELATEFETCH (SR1257): a nested frame's paint never asks for a missed css image
+            render::css_image_ask_off(|| render::render_frame(&lt, &mut pixels, w, h, at.0, at.1, &[(0, 0, w, h)])); // AETHERCSSIMAGELATEFETCH (SR1257): a nested frame's paint never asks for a missed css image
             drop(painting);
-            self.keep_view(id, lt, &map, &doc, bc.document, (w, h));
+            self.keep_view(id, lt, &map, &doc, bc.document, (w, h), &sheets);
             frames::set_child_surface(&cnode, frames::ChildSurface { width: w, height: h, pixels: std::rc::Rc::new(pixels) });
         }
         // The nested cascades set their own viewport and @font-face set: the page's come back.
@@ -99,6 +106,8 @@ impl AetherEngine {
         let Some(doc) = self.document.clone() else { return };
         let new = frames::new_pictures();
         self.frame_cursor();
+        self.unused_steps();
+        self.show_scrolled();
         for id in new {
             let above: Vec<_> = std::iter::once(id).chain(frames::ancestors(id)).filter_map(|c| frames::get(c)?.container).collect();
             let (Some(own), Some(outer)) = (above.first(), above.last()) else { continue };
