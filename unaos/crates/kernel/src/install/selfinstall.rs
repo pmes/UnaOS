@@ -205,18 +205,19 @@ fn running_source(port: u8, want: Option<&str>) -> Result<(BlockSource, String),
     if !crate::fs::sysdisk::none_chosen() {
         return Err(String::from("running volume not found"));
     }
-    let (from, disks) = attached(port);
+    let (from, disks) = crate::fs::bootdisk::sources_beside(port);
     amber_core::source::choose(&disks, want).map(|i| (from[i], disks[i].name.clone())).map_err(|r| alloc::format!("{}", r))
+}
+
+/// The source's files, whole, from the disk that was named and no other put in its place (F53, SR10500).
+fn read_source(src: BlockSource, want: Option<&str>) -> Result<super::clone::SnapTree, InstallError> {
+    let fs = fat::mount_source(src).map_err(|_| InstallError::Io)?;
+    super::clone::snapshot_capped(&fs, SNAP_MAX_FILE, SNAP_MAX_TOTAL).and_then(|t| crate::fs::bootdisk::still_source(src, want).then_some(t).ok_or(InstallError::Io))
 }
 
 /// The plan's sentence about the source, or why there is none.
 fn from_words(port: u8) -> String {
     running_source(port, None).map_or_else(|why| why, |(_, n)| amber_core::source::copied_from(&n))
-}
-
-fn attached(port: u8) -> (alloc::vec::Vec<BlockSource>, alloc::vec::Vec<amber_core::source::Disk>) {
-    let target = block::ahci_info_port(port);
-    crate::fs::bootdisk::unaos_sources(&|s, d| source_on_port(s, port) || (s == BlockSource::Default && target.as_ref().is_some_and(|t| crate::fs::bootdisk::same_disk(d, t))))
 }
 
 /// The installer window's list, before its confirm: `(token, name)`; the running system's own disk has no token.
@@ -225,7 +226,7 @@ pub fn sources(port: u8) -> Result<alloc::vec::Vec<(Option<String>, String)>, St
     if matches!(crate::fs::bootdisk::locate(), crate::fs::bootdisk::Verdict::Bound(_)) || !crate::fs::sysdisk::none_chosen() {
         return running_source(port, None).map(|(_, n)| alloc::vec![(None, n)]);
     }
-    let (_, disks) = attached(port);
+    let (_, disks) = crate::fs::bootdisk::sources_beside(port);
     amber_core::source::offer(&disks).map(|v| v.iter().map(|&i| (Some(disks[i].token.clone()), disks[i].name.clone())).collect()).map_err(|r| alloc::format!("{}", r))
 }
 
@@ -469,10 +470,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
         stage("snapshot", "fail (already running from the SSD)");
         return oc(false, false, "already running from the SSD");
     }
-    let tree = match fat::mount_source(src_id)
-        .map_err(|_| InstallError::Io)
-        .and_then(|fs| super::clone::snapshot_capped(&fs, SNAP_MAX_FILE, SNAP_MAX_TOTAL))
-    {
+    let tree = match read_source(src_id, want) {
         Ok(t) => t,
         Err(e) => {
             serial_println!("[install] snapshot of {} failed err={:?}", src_id.name(), e);
@@ -1200,7 +1198,7 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     if source_on_port(src, port) {
         return beside_refuse(out, "source-on-target (the running volume is on this disk)");
     }
-    let tree = match fat::mount_source(src).map_err(|_| InstallError::Io).and_then(|fs| super::clone::snapshot_capped(&fs, SNAP_MAX_FILE, SNAP_MAX_TOTAL)) {
+    let tree = match read_source(src, want) {
         Ok(t) if tree_has_boot_files(&t) => t,
         Ok(_) => return beside_refuse(out, "not-bootable (the running volume lacks EFI/BOOT/BOOTX64.EFI or kernel.elf)"),
         Err(_) => return beside_refuse(out, "snapshot-failed (the running volume could not be read whole)"),

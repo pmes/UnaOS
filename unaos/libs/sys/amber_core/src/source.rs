@@ -21,7 +21,8 @@ pub enum Holds {
 /// One attached disk, not the target.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Disk {
-    /// What a person types to choose it: its slot and its volume's serial, so another disk in the same slot does not match.
+    /// What a person types to choose it: its slot, its volume's serial, its size and (USB) which plug-in it is, so another disk
+    /// in the same slot does not match.
     pub token: String,
     /// The slot and the name the disk gives itself.
     pub name: String,
@@ -70,7 +71,7 @@ pub fn copied_from(name: &str) -> String {
 impl core::fmt::Display for Refusal {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Refusal::Unreadable(names) => write!(f, "cannot be read: {}", names.join(", ")),
+            Refusal::Unreadable(names) => write!(f, "cannot be read: {}. Take it out and try again. If it is built in, plug in the UnaOS stick and restart", names.join(", ")),
             Refusal::Nothing => f.write_str("no attached disk carries UnaOS; plug in the UnaOS stick"),
             Refusal::Choose(disks) => {
                 f.write_str("choose the disk UnaOS is copied from:")?;

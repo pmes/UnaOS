@@ -2601,7 +2601,7 @@ fn tegra_early_stop(boot_info: &'static mut BootInfo) -> ! {
             None => serial_println!(
                 ":: UNAFS: probe SKIPPED — no SdMmc block backend published this boot (census did not reach its publish) ::"
             ),
-            Some(dev) => match unafs::mount_on(block::BlockHandle::SdMmc) {
+            Some(dev) => match unafs::view_on(block::BlockHandle::SdMmc) {
                 Ok(fs) => {
                     serial_println!(
                         ":: UNAFS: native unafs volume MOUNTED read-only on SdMmc — card {} sectors, {} committed root flip(s) on the volume ::",
@@ -2933,7 +2933,7 @@ fn jd2_console_pump(_arg: usize) {
     // serial). Installed before the banner so the shell-entry lines head the transcript too.
     console.set_output_sink(jd2_out_sink);
     console.println("UnaOS — Jetson Orin Nano (Tegra234)");
-    console.println("JD2: interactive shell on the inherited scanout. Type 'help'.");
+    console.println("JD2: interactive shell on the inherited scanout. Type 'help'."); #[cfg(feature = "selfup")] if let Some(w) = unaos_kernel::fs::sysdisk::told() { console.println(w); }
     console.draw(shellwin_pick(&mut spal, &mut pal)); // REALDESK-SHELLWIN (A19) — the banner goes to the shell surface (window on the scene, panel otherwise). ⚠ LINE-NEUTRAL fold.
     shellwin_present(&mut spal, shell_id, &mut pal, true); // REALDESK-SHELLWIN (A19) — `pal.render()` verbatim (knob-off identical) + on the scene the window flush and its owner-fenced `wm` present; this first panel flush is the seeded DESKTOP_BG through the occluder walk — the band clear. ⚠ LINE-NEUTRAL fold.
     match first_key {
@@ -8131,7 +8131,7 @@ fn jd2_supstate_phase2(
     // JD11: mirror every command-output line to serial (durable, mbench-able transcript).
     console.set_output_sink(jd2_out_sink);
     console.println("UnaOS — Jetson Orin Nano (Tegra234)");
-    console.println("JD2: interactive shell on the inherited scanout. Type 'help'.");
+    console.println("JD2: interactive shell on the inherited scanout. Type 'help'."); #[cfg(feature = "selfup")] if let Some(w) = unaos_kernel::fs::sysdisk::told() { console.println(w); }
     console.draw(&mut pal);
     pal.render();
     match first_key {

@@ -1,12 +1,13 @@
 //! CHARTER: Kernel — fs-core
 //!
-//! SYSDISK (LEDGER SR10482, SR10494, SR10495) — which disks of this boot are the system's, one disk at a time.
+//! SYSDISK (LEDGER SR10482, SR10494, SR10495, SR10496, SR10498) — which disks of this boot are the system's, one at a time.
 //!
 //! * A login image writes no disk that nobody chose. Chosen: the disk this kernel was found on, and the disk the accounts are
-//!   on. Choosing one opens that one. Every other disk opens when a person is signed in, and stays open until it is taken out,
-//!   so a Log Out does not cut a write in half.
-//! * The kernel's own files (the pairing store, `UNAOS.LOG`) go through [`mount`]: the root's disk, else the accounts' disk,
-//!   else they stay in memory. Never another disk, whoever is signed in.
+//!   on. Choosing one opens that one. Every other disk is open while a person is signed in, and closed again at Log Out, after
+//!   what was written to it is finished ([`signed_out`]).
+//! * The kernel's own files (the pairing store, `UNAOS.LOG`) go to the root's disk, else the accounts' disk, else they stay in
+//!   memory. Never another disk, whoever is signed in. Each writer remembers the disk it is on ([`Follows`]): when the answer
+//!   becomes another disk it starts over there, and never carries on where it was on the first one.
 //! * An install writes its target below the FAT layer, or through `bootfat::fat_unlock`: both pass.
 //!
 //! The rule is `wholefile_core::sysdisk`'s; this file holds what it is asked about. A build without `login` has no such
@@ -37,14 +38,13 @@ struct State {
     accounts: Option<Own>,
     /// The accounts are saved on that disk, as files of its FAT volume.
     saved: bool,
-    /// Disks a person wrote to while signed in: they stay open until they are taken out.
-    opened: [Option<Is>; 16],
-    next: usize,
 }
 
-static STATE: MaskedMutex<State> = MaskedMutex::new(State { root: None, accounts: None, saved: false, opened: [None; 16], next: 0 });
+static STATE: MaskedMutex<State> = MaskedMutex::new(State { root: None, accounts: None, saved: false });
 static DECIDED: AtomicBool = AtomicBool::new(false);
-/// Moves with every disk that is chosen and every sign-in.
+/// A person's disks are open: from the sign-in until the Log Out has finished what was written.
+static OPEN: AtomicBool = AtomicBool::new(false);
+/// Moves with every disk that is chosen, every sign-in and every Log Out.
 static EPOCH: AtomicU64 = AtomicU64::new(0);
 static LOG_HELD: AtomicBool = AtomicBool::new(false);
 static BONDS_HELD: AtomicBool = AtomicBool::new(false);
@@ -89,20 +89,33 @@ pub fn accounts(src: BlockSource, saved: bool) {
     moved();
 }
 
-/// The accounts question is answered: accounts, a first account to make, or nobody's desktop.
+/// The accounts question has a screen: accounts, a first account to make, nobody's desktop, or accounts that cannot be read.
 pub fn decided() {
     DECIDED.store(true, Ordering::Release);
 }
 
 /// A person signed in: every disk in the computer opens to them.
 pub fn signed_in() {
+    OPEN.store(true, Ordering::Release);
     crate::fs::removable::remount_held();
+    moved();
+}
+
+/// The person logged out and their programs have ended. What they wrote to a disk that is not the system's is finished, and the
+/// disk is closed: nothing a person opened stays open for the next (SR10498).
+pub fn signed_out() {
+    crate::fs::removable::settle();
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    if !crate::fs::sysleaf::active() && crate::fs::unafs::mount_bound_handle().is_some_and(|h| !of(h).is_some_and(chosen)) {
+        crate::fs::unafs::force_remount(); // let go; `may_bind` keeps it closed
+    }
+    OPEN.store(false, Ordering::Release);
     moved();
 }
 
 fn session() -> bool {
     #[cfg(feature = "login")]
-    return crate::fs::users::session_uid().is_some();
+    return OPEN.load(Ordering::Acquire) || crate::fs::users::session_uid().is_some();
     #[cfg(not(feature = "login"))]
     false
 }
@@ -112,35 +125,29 @@ fn chosen(d: Is) -> bool {
     [s.root, s.accounts].iter().flatten().any(|o| same(o.is, d))
 }
 
+fn of(h: BlockHandle) -> Option<Is> {
+    fat::ALL_SOURCES.iter().copied().find(|s| fat::handle_of(*s) == h).and_then(disk)
+}
+
 /// Nothing of this boot's disks is known to be the system's.
 pub fn none_chosen() -> bool {
     let s = *STATE.lock();
     cfg!(feature = "login") && s.root.is_none() && s.accounts.is_none()
 }
 
-/// `src` is not the system's, and no person has written to it since it was put in.
+/// `src` is not the system's.
 pub fn left_out(src: BlockSource) -> bool {
-    cfg!(feature = "login") && disk(src).is_some_and(|d| !chosen(d) && !STATE.lock().opened.contains(&Some(d)))
+    cfg!(feature = "login") && disk(src).is_some_and(|d| !chosen(d))
 }
 
-/// Is a FAT write to `src` refused now?
+/// Is a FAT write to `src` refused now? Asking changes nothing.
 pub fn held(src: BlockSource) -> bool {
-    if !left_out(src) {
-        return false;
-    }
-    let person = session();
-    if let (true, Some(d)) = (person, disk(src)) {
-        let mut s = STATE.lock();
-        let i = s.next % s.opened.len();
-        (s.opened[i], s.next) = (Some(d), i + 1);
-    }
-    rule::held(rule::Disk { chosen: false, opened: false, removable: fat::removable(src) }, DECIDED.load(Ordering::Acquire), person)
+    left_out(src) && rule::held(rule::Disk { chosen: false, removable: fat::removable(src) }, DECIDED.load(Ordering::Acquire), session())
 }
 
 /// May the UnaFS volume of `h` be opened now? Opening one may write (a queued reclaim).
 pub fn may_bind(h: BlockHandle) -> bool {
-    let src = || fat::ALL_SOURCES.iter().copied().find(|s| fat::handle_of(*s) == h);
-    !cfg!(feature = "login") || session() || src().and_then(disk).is_some_and(chosen)
+    !cfg!(feature = "login") || session() || of(h).is_some_and(chosen)
 }
 
 /// Changes whenever [`may_bind`] may allow more than before.
@@ -148,24 +155,59 @@ pub fn mark() -> u64 {
     EPOCH.load(Ordering::Acquire)
 }
 
+/// The disk for the kernel's own files, if it is in the computer.
+fn own() -> Option<Own> {
+    let s = *STATE.lock();
+    let slot = || disk(BlockSource::Default).filter(|_| !cfg!(feature = "login")).map(|is| Own { src: BlockSource::Default, is });
+    rule::home(s.root, s.accounts.filter(|_| s.saved)).or_else(slot).filter(|o| disk(o.src) == Some(o.is))
+}
+
 /// Where the kernel's own files go. `None`: nowhere now.
 pub fn source() -> Option<BlockSource> {
-    let s = *STATE.lock();
-    match rule::home(s.root, s.accounts.filter(|_| s.saved)) {
-        Some(o) => Some(o.src).filter(|src| disk(*src) == Some(o.is)),
-        None if cfg!(feature = "login") => None,
-        None => Some(BlockSource::Default),
+    own().map(|o| o.src)
+}
+
+/// The disk one of the kernel's writers is on, and whether the root is a UnaFS one (the pairings are files of that root then).
+pub struct Follows(MaskedMutex<Option<(Own, bool)>>);
+
+/// The pairing store's disk.
+pub static BONDS: Follows = Follows(MaskedMutex::new(None));
+/// `UNAOS.LOG`'s disk.
+pub static LOG: Follows = Follows(MaskedMutex::new(None));
+
+impl Follows {
+    /// Has the answer become another disk than the one this writer is on? The writer starts over: [`Follows::follow`].
+    pub fn moved(&self) -> bool {
+        let at = *self.0.lock();
+        own().is_some_and(|o| at.map(|a| (a.0.is, a.1)) != Some((o.is, crate::fs::sysleaf::active())))
+    }
+
+    /// From here on this writer is on the disk [`source`] names. Is it another one than before (the first is not)?
+    pub fn follow(&self) -> bool {
+        let Some(o) = own().filter(|_| self.moved()) else { return false };
+        let again = self.0.lock().replace((o, crate::fs::sysleaf::active())).is_some();
+        if again {
+            serial_println!("[boot] the system's disk is source={} now: the kernel's own files go on there (SR10496) ::", o.src.name());
+        }
+        again
+    }
+
+    /// The disk this writer is on.
+    pub fn device(&self) -> Option<BlockDeviceInfo> {
+        let (o, _) = (*self.0.lock())?;
+        fat::source_device(o.src).filter(|_| disk(o.src) == Some(o.is))
+    }
+
+    /// Its FAT volume. Never another disk's.
+    pub fn mount(&self) -> Result<FatFs, FatError> {
+        let (o, _) = (*self.0.lock()).filter(|(o, _)| disk(o.src) == Some(o.is)).ok_or(FatError::NoDisk)?;
+        fat::mount_source(o.src)
     }
 }
 
-/// The disk of [`source`].
-pub fn device() -> Option<BlockDeviceInfo> {
-    source().and_then(fat::source_device)
-}
-
-/// The FAT volume the kernel's own files are on.
+/// The FAT volume the pairing store is on.
 pub fn mount() -> Result<FatFs, FatError> {
-    fat::mount_source(source().ok_or(FatError::NoDisk)?)
+    BONDS.mount()
 }
 
 /// Must the flight recorder keep `UNAOS.LOG` in memory now? It asks again on its next pass.
@@ -173,19 +215,30 @@ pub fn log_waits() -> bool {
     waits(&LOG_HELD, "UNAOS.LOG")
 }
 
-/// Must the pairings stay in memory now? The store asks again on its next pass.
+/// Must the pairings stay in memory now? The store asks again on its next pass, and saves once there is a disk for them. On a
+/// UnaFS root they are files of the root. The global slot has no say in it (OWNFILESNOSLOT, SR10496).
 pub fn bonds_wait() -> bool {
-    waits(&BONDS_HELD, "the pairing store")
+    !crate::fs::sysleaf::active() && waits(&BONDS_HELD, "the pairing store")
 }
 
 fn waits(said: &AtomicBool, what: &str) -> bool {
-    if !cfg!(feature = "login") || source().is_some() {
+    if source().is_some() {
         return false;
     }
-    if !said.swap(true, Ordering::AcqRel) {
-        serial_println!("[boot] {} stays in memory: no disk of this boot is known to be the system's (SR10482) ::", what);
+    if cfg!(feature = "login") && !said.swap(true, Ordering::AcqRel) {
+        let why = if none_chosen() { "no disk of this boot is known to be the system's" } else { "the disk for it is not in the computer, or keeps no such file" };
+        serial_println!("[boot] {} stays in memory: {} (SR10482) ::", what, why);
     }
     true
+}
+
+/// What the person at the shell is told about the system's disk (SR10499).
+static TOLD: MaskedMutex<Option<&'static str>> = MaskedMutex::new(None);
+pub fn tell(words: &'static str) {
+    *TOLD.lock() = Some(words);
+}
+pub fn told() -> Option<&'static str> {
+    *TOLD.lock()
 }
 
 /// Did both writers ask, and were they held? The `nobodydesk` witness.

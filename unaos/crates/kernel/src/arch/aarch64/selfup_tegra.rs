@@ -64,6 +64,7 @@ use crate::fs::fat::{self, FatError, FatFs};
 use crate::hash::Sha256;
 use alloc::string::String;
 use alloc::vec::Vec;
+use wholefile_core::sysdisk::Unknown;
 
 /// Staged-payload names in the boot volume root — THE transport seam. Any future transport's job is
 /// to make these two files exist; nothing else in this module is transport-aware.
@@ -107,15 +108,21 @@ pub fn selfup_service() {
     serial_println!(
         ":: [orinselfup] S0 scan — service armed (UNAOS_SELFUP); probing the boot volume for a staged whole-ESP payload ::"
     );
-    // UPDATEOWNDISK (SR10492): the update is taken from, and applied to, the one disk this running system came from. A
-    // plugged disk with an UPDATE.PAK, or with a copy of this kernel, is neither its source nor its target.
-    let root = match crate::fs::bootdisk::survey().root {
-        Some(r) if crate::fs::bootdisk::kernel_disks() == 1 => r.source,
-        r => {
-            serial_println!(
-                ":: [orinselfup] S0 scan — REFUSED: {} (SR10492) — normal boot ::",
-                if r.is_some() { "this kernel is on more than one disk; leave in the one this computer starts from" } else { "this kernel was not found on any disk" }
-            );
+    // UPDATEOWNDISK (SR10492, SR10499): the update is taken from, and applied to, the one disk this running system started
+    // from: of the disks that carry this kernel, the one whose serial the loader reported. No other disk is written.
+    let root = match crate::fs::bootdisk::started_from() {
+        Ok(s) => s,
+        Err(why) => {
+            let words = match why {
+                Unknown::Several => "The update was not installed: this computer has more than one UnaOS disk. Remove one and restart.",
+                Unknown::NotHere => "The update was not installed: the disk this computer started from was not found.",
+            };
+            serial_println!(":: [orinselfup] S0 scan — REFUSED: {} (SR10499) — normal boot ::", words);
+            if fat::live_sources().into_iter().any(|s| fat::mount_source(s).is_ok_and(|f| f.find_in_root(PAK_NAME).is_ok())) {
+                crate::fs::sysdisk::tell(words); // the shell prints it, the desktop shows a dialog
+                #[cfg(feature = "desktop_firmware")]
+                crate::video::dialog::notice(b"Update", words.replace(": ", ":\n").replace(". R", ".\nR").as_bytes());
+            }
             return;
         }
     };

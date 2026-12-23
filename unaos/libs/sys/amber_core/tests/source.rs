@@ -33,7 +33,7 @@ fn an_unreadable_disk_stops_the_install() {
     let v = [d("usb-1", "usb Stick", Holds::UnaOS), d("", "usb1 Mute", Holds::Unreadable)];
     for want in [None, Some("usb-1"), Some("")] {
         let e = choose(&v, want).unwrap_err();
-        assert_eq!(e.to_string(), "cannot be read: usb1 Mute");
+        assert!(e.to_string().starts_with("cannot be read: usb1 Mute. Take it out"), "{e}");
     }
     assert_eq!(choose(&v[1..], None), Err(Refusal::Unreadable(vec!["usb1 Mute".into()])));
 }

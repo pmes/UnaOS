@@ -395,6 +395,12 @@ pub fn mounted_names() -> Vec<String> {
     MOUNTED.lock().iter().map(|v| v.name.clone()).collect()
 }
 
+/// The block source of the disk mounted as `name`.
+#[cfg(feature = "witness")]
+pub fn source_named(name: &str) -> Option<BlockSource> {
+    MOUNTED.lock().iter().find(|v| v.name == name).map(|v| v.source())
+}
+
 /// QUARRYPRINCIPAL review R1 (SR10298): the person at the glass ejects `name`. Their own medium, or an administrator any;
 /// another person's, or one a closed session left, is refused with the reason in a person's words.
 pub fn eject_as_person(name: &str) -> Result<(), &'static str> {
@@ -910,6 +916,19 @@ fn remtrash_at_mount() {
             serial_println!("[tests] remtrash on=inline reason=no-worker-core");
             run(0);
         }
+    }
+}
+
+/// SYSDISK (SR10498): the person logs out. What they wrote to a disk that is not the system's is finished as an Eject finishes
+/// it: the owed directory entry, then the clean mark. The disk stays listed.
+pub fn settle() {
+    if fat::dirent_pending() {
+        fat::flush_pending_dirent_by("logout"); // of any disk
+    }
+    let all: Vec<RemVol> = MOUNTED.lock().clone();
+    for v in all.iter().filter(|v| v.st.writes.load(Ordering::Acquire) > 0 && crate::fs::sysdisk::left_out(v.source())) {
+        let (n, safe) = flush(v);
+        serial_println!("[storage] log out vol={} flushed={} -> {} ::", v.name, n, if safe { "safe" } else { "unsafe" });
     }
 }
 

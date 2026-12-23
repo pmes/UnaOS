@@ -898,6 +898,9 @@ pub fn trashwrite_selftest() {
         serial_println!(":: TRASHWRITE: no FAT volume on the global block device -> SKIP ::");
         return;
     }
+    if let Some(why) = crate::fs::bootfat::unchosen_veto(src) {
+        return serial_println!(":: TRASHWRITE: -> SKIP reason={} ::", why); // SR10494: the rule, not a fault
+    }
     let mut t = MountTable::new();
     t.mount("/", alloc::boxed::Box::new(crate::fs::vfs::FatBackend::new_source("trsw", P, true, src)));
     let path = "/FRPLTR.IDX";

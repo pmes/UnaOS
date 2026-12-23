@@ -3163,6 +3163,9 @@ pub mod blkbusy_fixture {
             crate::drivers::block::busy_census();
             return;
         }
+        if let Some(why) = crate::fs::bootfat::unchosen_veto(src) {
+            return serial_println!(":: BLKBUSY-FX: -> SKIP reason={} ::", why); // SR10494: the rule, not a fault
+        }
         let mt = table();
         if crate::fs::fixture::taken(&mt, PATH) {
             serial_println!(":: BLKBUSY-FX: {} exists or could not be checked, left as it is -> SKIP ::", PATH); // FIXTURESAFE (SR10275)

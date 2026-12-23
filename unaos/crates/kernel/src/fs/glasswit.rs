@@ -117,6 +117,7 @@ pub fn selftest() {
     attr_edit(&mut t, &mt, root == "native", &p);
     screen(&mut t, &p);
     people(&mut t, &mt, root == "native", &p);
+    own_stick(&mut t, &p);
     lines(&mut t, &p);
     queued(&mut t, &p);
     if root != "native" {
@@ -383,6 +384,47 @@ fn queued(t: &mut Tally, p: &Pair) {
             t.probe("queued-after-logout", &g[1], "-", if g[1] == "-" { "refused" } else { "served" }, false);
             t.probe("queued-past-the-sweep", &g[2], "-", if g[2] == "-" { "refused" } else { "served" }, false);
         }
+    }
+}
+
+/// SR10497: a disk that is not the system's, plugged beside a chosen one (the lane's second stick). Nobody signed in: not even the
+/// kernel writes it. A signed-in person writes their own stick, from the desktop and from a program. The stick is bound
+/// afresh inside the session, as one put in then: an earlier session's binding ended with it.
+fn own_stick(t: &mut Tally, p: &Pair) {
+    use crate::fs::{heldwit, pathauth::Actor, sysdisk, volbind};
+    let Some((name, src)) = crate::fs::removable::mounted_names().into_iter().find_map(|n| crate::fs::removable::source_named(&n).filter(|s| sysdisk::left_out(*s)).map(|s| (n, s))) else {
+        return t.skip("own-stick", "no-second-stick (UNAOS_USB2=sf)");
+    };
+    let f = alloc::format!("/volumes/{}/OWNSTICK.TXT", name);
+    let mt = crate::shell::vfs_mount_table;
+    if crate::fs::fixture::taken(&mt(), &f) {
+        return t.skip("own-stick", "name-exists-or-not-checked");
+    }
+    if users::session_uid().is_none() {
+        let r = mt().put_file(&f, b"kernel\n", KERNEL_PRINCIPAL);
+        serial_println!("[glassauth] own-stick signed-out put={:?}", r);
+        t.probe("stick-signed-out", "kernel", &f, if mt().stat(&f).is_ok() { "served" } else { "refused" }, false);
+    } else {
+        t.skip("stick-signed-out", "a-person-is-signed-in");
+    }
+    let r = as_user(A, &p.pw, || {
+        volbind::detach(volbind::Key::Src(src));
+        volbind::attach(volbind::Key::Src(src), volbind::Kind::Removable);
+        let put = Actor::person().map_err(VfsError::from).and_then(|a| a.put_file(&f, b"my own stick\n"));
+        let back = mt().read(&f, 0, 64).is_ok_and(|b| b == b"my own stick\n");
+        let prog = back && heldwit::writes(&f, &p.a);
+        let gone = Actor::person().map_err(VfsError::from).and_then(|a| a.unlink(&f)).is_ok() && mt().stat(&f).is_err();
+        (put, back, prog, gone)
+    });
+    serial_println!("[glassauth] own-stick signed-in put, read back, program write, removed = {:?}", r);
+    let r = r.map_or((false, false, false), |r| (r.1, r.2, r.3));
+    t.probe("stick-own-desk", &p.a, &f, if r.0 { "served" } else { "refused" }, true);
+    t.probe("stick-own-program", &p.a, &f, if r.1 { "served" } else { "refused" }, true);
+    t.probe("stick-own-delete", &p.a, &f, if r.2 { "served" } else { "refused" }, true);
+    if users::session_uid().is_none() {
+        let r = mt().put_file(&f, b"kernel\n", KERNEL_PRINCIPAL); // SR10498: closed again
+        serial_println!("[glassauth] own-stick after Log Out put={:?}", r);
+        t.probe("stick-after-log-out", "kernel", &f, if mt().stat(&f).is_ok() { "served" } else { "refused" }, false);
     }
 }
 

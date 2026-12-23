@@ -8452,15 +8452,20 @@ pub mod writeheal {
     }
 }
 
+/// The UnaFS volume of `handle`, opened to be read only: neither the volume code nor the block layer under it writes.
+pub fn view_on(handle: block::BlockHandle) -> Result<KernelUnaFS, MountError> {
+    let span = locate_on(handle)?;
+    let mut dev = SdSectorDevice::open_on(handle)?;
+    dev.ro = true;
+    UnaFS::mount_view(BlockAdapter::for_partition(dev, &span)).map_err(MountError::Fs) // ROVIEW (SR10472)
+}
+
 /// SEATDISKS (LEDGER SR10460): the whole of the kernel's own file `path` on the UnaFS volume of `handle`, through a view that
 /// writes nothing, for a volume that is NOT the bound one (the caller asked [`mount_bound_handle`]). `Ok(None)`: a volume
 /// without that file, or whose file is not the kernel's. `Err`: what the disk answered ([`answer_of`]).
 pub fn read_beside(handle: block::BlockHandle, path: &str, max: usize) -> Result<Option<Vec<u8>>, wholefile_core::presence::Answer> {
     use wholefile_core::presence::Answer;
-    let span = locate_on(handle).map_err(|e| answer_of(&e))?;
-    let mut dev = SdSectorDevice::open_on(handle).map_err(|e| answer_of(&e))?;
-    dev.ro = true;
-    let mut fs = UnaFS::mount_view(BlockAdapter::for_partition(dev, &span)).map_err(|e| answer_of(&MountError::Fs(e)))?; // ROVIEW (SR10472)
+    let mut fs = view_on(handle).map_err(|e| answer_of(&e))?;
     let id = match fs.resolve_path(path) {
         Ok(id) => id,
         Err(FileSystemError::NotFound | FileSystemError::RootMissing | FileSystemError::NotADirectory) => return Ok(None),

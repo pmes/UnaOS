@@ -3052,7 +3052,8 @@ fn pick_root(disks: &[Disk]) -> Option<usize> {
 
 /// `[bootdisk] root candidates: sdhc=<hit|nohit|absent> ahci=<hit|nohit|absent> usb=<..> chose=<source|none> prefer=<ahci|sdhc|none>`
 fn root_candidates(disks: &[Disk], root_ix: Option<usize>) {
-    KERNEL_DISKS.store(disks.iter().filter(|d| !d.hits.is_empty()).count() as u32, core::sync::atomic::Ordering::Release);
+    let on = disks.iter().filter(|d| !d.hits.is_empty()).map(|d| (d.source, d.id.vol_id)).collect();
+    let _was = core::mem::replace(&mut *KERNELS.lock(), on);
     fn fam(disks: &[Disk], prefix: &str) -> &'static str {
         let mut seen = false;
         for d in disks {
@@ -3390,11 +3391,15 @@ pub fn root_seen() -> (bool, wholefile_core::presence::RootSeen, wholefile_core:
     (LAST_WALK_BUSY.load(Acquire), root, pass, found)
 }
 
-/// UPDATEOWNDISK (SR10492): how many disks carried this kernel at the last walk.
-static KERNEL_DISKS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// UPDATEOWNDISK (SR10492, SR10499): the disks that carried this kernel at the last walk, each with its volume's serial.
+static KERNELS: MaskedMutex<Vec<(BlockSource, u32)>> = MaskedMutex::new(Vec::new());
 
-pub fn kernel_disks() -> u32 {
-    KERNEL_DISKS.load(core::sync::atomic::Ordering::Acquire)
+/// The one disk the running system started from.
+pub fn started_from() -> Result<BlockSource, wholefile_core::sysdisk::Unknown> {
+    survey();
+    let v = KERNELS.lock().clone();
+    let (s, l): (Vec<u32>, u32) = (v.iter().map(|d| d.1).collect(), crate::drivers::block::boot_volume_serial());
+    wholefile_core::sysdisk::started_from(&s, Some(l).filter(|l| crate::fs::mountcache::serial_counts(*l))).map(|i| v[i].0)
 }
 
 // ── INSTALLSOURCE (LEDGER SR10491): the attached disks UnaOS could be copied from. The rule is `amber_core::source`'s ──
@@ -3436,6 +3441,21 @@ fn unaos_serial(s: BlockSource) -> Result<Option<u32>, fat::FatError> {
     Ok(find(&fs.read_dir(boot)?, "BOOTX64.EFI", false).map(|_| serial))
 }
 
+fn source_token(s: BlockSource, serial: u32, blocks: u64) -> String {
+    let plug = fat::source_unit(s).and_then(|u| crate::fs::mountcache::usb_id(u as usize)).map_or(0, |d| d.attach);
+    alloc::format!("{}-{:08x}-{:x}-{}", s.name(), serial, blocks, plug)
+}
+
+/// Asked after the files were read, before the target is written: is `s` still the disk the person named as `want`? With none
+/// named it is the running system's own.
+pub fn still_source(s: BlockSource, want: Option<&str>) -> bool {
+    let ok = want.is_none_or(|w| matches!((unaos_serial(s), fat::source_device(s)), (Ok(Some(n)), Some(d)) if source_token(s, n, d.num_blocks) == w));
+    if !ok {
+        serial_println!("[install] the disk UnaOS is copied from was changed: nothing was written");
+    }
+    ok
+}
+
 /// Every attached disk but those `skip` names (the target), each once: the global slot is asked last, and only when its disk
 /// has no name of its own.
 pub fn unaos_sources(skip: &dyn Fn(BlockSource, &BlockDeviceInfo) -> bool) -> (Vec<BlockSource>, Vec<amber_core::source::Disk>) {
@@ -3458,9 +3478,16 @@ pub fn unaos_sources(skip: &dyn Fn(BlockSource, &BlockDeviceInfo) -> bool) -> (V
             Err(_) => (Holds::Unreadable, 0),
         };
         from.push(s);
-        disks.push(Disk { token: alloc::format!("{}-{:08x}", s.name(), serial), name: source_words(s), holds });
+        disks.push(Disk { token: source_token(s, serial, d.num_blocks), name: source_words(s), holds });
     }
     (from, disks)
+}
+
+/// [`unaos_sources`] without the SATA disk on `port`, the install's target, under any name.
+#[cfg(all(target_arch = "x86_64", feature = "ahci"))]
+pub fn sources_beside(port: u8) -> (Vec<BlockSource>, Vec<amber_core::source::Disk>) {
+    let target = crate::drivers::block::ahci_info_port(port);
+    unaos_sources(&|s, d| s == BlockSource::Ahci(port) || (s == BlockSource::Default && target.as_ref().is_some_and(|t| same_disk(d, t))))
 }
 
 /// One disk under two names: the USB registry's own test, or a disk with no slot in the global slot, by its size.

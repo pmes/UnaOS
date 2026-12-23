@@ -475,11 +475,16 @@ struct Store {
     /// Lines actually EMITTED about deferral this boot. Incremented where the print happens, so the
     /// count is of output and not of intent — [`HCRON_DEFER_NOTES`] is the cap it is checked against.
     defer_notes: u8,
-    /// Keys removed before the file was read (SR10493).
+    /// Keys removed this boot (SR10493).
     gone: holocron_core::held::Gone,
 }
 
 impl Store {
+    /// To be saved. After the store gave up on its disk a new change is tried again, and a new failure is said again (SR10496).
+    fn changed(&mut self) {
+        (self.dirty, self.gave_up, self.flush_fails) = (true, false, 0);
+    }
+
     const fn new() -> Self {
         Self {
             recs: [Record::empty(); HCRON_MAX_RECORDS],
@@ -540,7 +545,7 @@ pub fn put(class: u8, key: &[u8], val: &[u8]) -> Result<(), HcronError> {
     let mut s = STORE.lock();
     if let Some(i) = s.find(class, key) {
         s.recs[i] = rec;
-        s.dirty = true;
+        s.changed();
         return Ok(());
     }
     if s.count >= HCRON_MAX_RECORDS {
@@ -548,8 +553,8 @@ pub fn put(class: u8, key: &[u8], val: &[u8]) -> Result<(), HcronError> {
     }
     let n = s.count;
     s.recs[n] = rec;
-    s.count = n + 1;
-    s.dirty = true;
+    s.count += 1;
+    s.changed();
     Ok(())
 }
 
@@ -624,9 +629,7 @@ pub fn nth_body(class: u8, n: usize, out: &mut [u8]) -> Option<usize> {
 /// after its bond was discarded would outlive the discard that was supposed to end it.
 pub fn remove(class: u8, key: &[u8]) -> bool {
     let mut s = STORE.lock();
-    if !s.loaded {
-        s.gone.add(class, key);
-    }
+    s.gone.add(class, key); // also after the load: another disk's file may be read later (SR10496)
     let Some(i) = s.find(class, key) else {
         return false;
     };
@@ -636,7 +639,7 @@ pub fn remove(class: u8, key: &[u8]) -> bool {
     }
     s.recs[last].wipe();
     s.count = last;
-    s.dirty = true;
+    s.changed();
     true
 }
 
@@ -648,10 +651,8 @@ pub fn clear() {
         r.wipe();
     }
     s.count = 0;
-    s.dirty = true;
-    if !s.loaded {
-        s.gone.add_all();
-    }
+    s.changed();
+    s.gone.add_all();
 }
 
 // =========================================================================================
@@ -927,15 +928,19 @@ pub fn load_once() {
     crate::fs::pathwit::on_bond(pathwit_bond); // PATHWALL (SR10311)
     {
         let s = STORE.lock();
-        if s.load_done {
+        if s.load_done && !sysdisk::BONDS.moved() {
             return;
         }
     }
-    if crate::drivers::block::info().is_none() && !crate::fs::sysleaf::active() { // BOOTFATSEAM (B453): a native root answers without the global slot (the rMBP's card is `sdhc`)
-        return; // storage not up yet — try again next pass, without latching
-    }
-    if !crate::fs::sysleaf::active() && sysdisk::bonds_wait() {
+    if sysdisk::bonds_wait() {
         return; // NOBODYKERNELWRITES (SR10482): a disk nobody chose is not asked for pairings; nothing is latched
+    }
+    if sysdisk::BONDS.follow() {
+        // F50 (SR10496): another disk is the system's now. Its file is read, and what the table holds is laid over it, as what
+        // was made before a load is: never one disk's pairings written over another's unread.
+        let mut s = STORE.lock();
+        s.dirty |= s.count > 0;
+        (s.load_done, s.loaded, s.gave_up) = (false, false, false);
     }
 
     let mut buf: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
@@ -964,7 +969,7 @@ pub fn load_once() {
     if matches!(read, Err(HcronError::Io)) {
         static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
         if !SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
-            serial_println!("[hcron] load: store unreadable ({}) (not latched, nothing quarantined; asked again next pass)", leaf);
+            serial_println!("[hcron] load: store unreadable ({}) (asked again next pass)", leaf);
         }
         for b in buf.iter_mut() {
             *b = 0;
@@ -1020,11 +1025,10 @@ pub fn load_once() {
                     // name. Dirty, so the next flush finishes the swap the crash interrupted.
                     s.dirty = from_temp || over;
                     s.loaded = true;
-                    let n = s.count;
-                    let q = s.seq;
+                    let (n, q) = (s.count, s.seq);
                     drop(s);
                     if over {
-                        serial_println!("[hcron] {} record(s) made before the load merged over the file's, {} removed before it stay removed, {} left out (limit) (SR10493)", held, m.removed, m.left);
+                        serial_println!("[hcron] {} record(s) made before the load merged over the file's, {} stay removed, {} left out (SR10493)", held, m.removed, m.left);
                     }
                     if from_temp {
                         serial_println!(
@@ -1184,14 +1188,11 @@ fn note_defer() {
 pub fn flush_if_dirty() {
     {
         let s = STORE.lock();
-        if !s.dirty || s.gave_up {
+        if !s.dirty || s.gave_up || !s.loaded {
             return;
         }
     }
-    if crate::drivers::block::info().is_none() {
-        return; // no medium to write to yet; stay dirty and retry
-    }
-    if !crate::fs::sysleaf::active() && sysdisk::bonds_wait() {
+    if sysdisk::bonds_wait() || sysdisk::BONDS.moved() {
         return; // NOBODYKERNELWRITES (SR10482): the pairings stay in memory, still dirty
     }
     if ehci_hid_busy() {
