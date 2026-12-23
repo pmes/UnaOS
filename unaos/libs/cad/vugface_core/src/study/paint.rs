@@ -151,7 +151,7 @@ pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
     out.extend(r.cost.floor_sentence());
     out.extend(said.safety_lines());
     if let Some((x, c)) = cache(view).and_then(|x| x.studies.iter().find(|x| x.id == s.id)).and_then(|x| Some((x, x.cycle?))) {
-        out.extend(fatigue::lines(&said, &x.material, c, x, s.solved.swing.first())); // FEA-FATIGUE (SR1733)
+        out.extend(fatigue::lines(&said, &x.material, c, x, s.solved.swing.first(), None)); // FEA-FATIGUE (SR1733)
     }
     // FEA-THERMAL (SR1518): under a temperature the strength compared with is the source's, at room temperature.
     if let Some(out_t) = temperature_line(view, s, &lib) {
@@ -305,7 +305,7 @@ pub fn status_lines<X: Face>(view: &View<X>) -> Vec<(String, bool)> {
             let items: Vec<String> = match what {
                 Choice::Material => material_core::Library::builtin().iter().map(|m| material_line(&m.id)).collect(),
                 Choice::Support => SUPPORT_KINDS.iter().map(|s| s.to_string()).collect(),
-                Choice::Load => LOAD_KINDS.iter().map(|s| s.to_string()).chain((0..HEAT_KINDS.len()).map(|i| heat::name(&heat::kind_default(i)).to_string())).collect(),
+                Choice::Load => LOAD_KINDS.iter().map(|s| s.to_string()).chain([joint::NAME.to_string()]).chain((0..HEAT_KINDS.len()).map(|i| heat::name(&heat::kind_default(i)).to_string())).collect(),
             };
             let name = match what {
                 Choice::Material => "the material",

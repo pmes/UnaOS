@@ -1,0 +1,114 @@
+04-swinging-loose: 1280x800
+keys: the same with the bolt tightened to 400 N only, and no pull along
+
+VON MISES STRESS
+(MPA)
+ABOVE 120.5 MPA
+96.44 MPA
+PEAK 120.5 MPA AWAY FROM THE PLACES LEFT OUT (BELOW)
+72.43 MPA
+48.42 MPA
+24.41 MPA
+0.3961 MPA
+CIVIDIS: DARK BLUE
+LOW, YELLOW HIGH
+THE TOP COLOUR ALSO
+MARKS THE PLACES
+LEFT OUT (BELOW)
+SHAPE: AS DESIGNED
+(V: DEFORMED)
+THE LOWEST FACTOR OF SAFETY IS 1.951 IN STUD AWAY FROM THE SHARP INSIDE CORNERS AT [OPERAND 0 [OPERAND
+0 [SWEPT EXTRUDE HL4]]] AND [OPERAND 1 [SWEPT EXTRUDE NL2]] AND THE RIM OF THE CONTACT ON [OPERAND 0
+[OPERAND 0 [SWEPT EXTRUDE HL2]]], [OPERAND 0 [OPERAND 0 [SWEPT EXTRUDE HL6]]], [OPERAND 1 [SWEPT
+EXTRUDE NL0]] AND [OPERAND 1 [SWEPT EXTRUDE NL4]]; NONE IS GIVEN FOR BRACKET (BELOW)
+PUT ON IN 3 STEPS: 1 TIGHT, THEN 2 SIDE, THEN 3 LIFTNEAR AND LIFTFAR; WITHIN A STEP ALL GOES ON
+TOGETHER
+BOLT STUD (TIGHT): TIGHTENED TO 400.0 N, 400.0 N ASKED FOR
+BOLT STUD PULLS WITH 400.0 N AFTER STEP 2, 3000 N AFTER STEP 3: 2600 N MORE THAN IT WAS TIGHTENED TO
+CONTACT C1: 0 N AND 3000 N OF CLAMP LEFT BETWEEN STUD AND BRACKET AT ITS TWO ENDS, OF THE 400.0 N AND
+400.0 N AFTER STEP 1, THE LEAST OF IT 1.470 MPA AT (10.64, 1.412, 12.00) MM
+CONTACT C1: THE JOINT HAS OPENED AT ONE OF THE TWO ENDS: NOTHING PRESSES THERE NOW, AND THE BOLT
+CARRIES THE WHOLE LOAD
+CONTACT C1 HAS OPENED OVER 63.3 % OF ITS FACE, WHERE 13.3 % WAS OPEN AFTER STEP 1
+CONTACT C1 HAS NOT SLID AS A WHOLE: PLACES CREEP, BY 0.001384 MM AT MOST IN STEP 3; NOTHING PUSHES IT
+ALONG, AND FRICTION COULD CARRY 600.0 N (ITS COEFFICIENT 0.2000 TIMES THE CLAMP)
+STEP 3 WAS PUT ON AND TAKEN BACK 2 TIMES BEFORE THE JOINT CAME BACK TO WHERE IT WAS, WITHIN 1.00 %
+NOT IN IT: THE THREAD IS NOT DRAWN, SO ITS NOTCH, WHERE BOLTS BREAK, IS NOT COUNTED; THE NUT IS ONE
+PIECE WITH THE BOLT; THE TWIST OF TIGHTENING AND WHAT THE PARTS SETTLE AFTERWARDS ARE LEFT OUT, AND
+BOTH TAKE SOME OF THE PULL AWAY
+CONTACT C1 BETWEEN STUD AND BRACKET: 36.7 % OF THE FACE IS PRESSED AND THE REST HAS OPENED, BY 0.01773
+MM AT MOST; PRESSURE 29.19 MPA ON AVERAGE, 1.470 TO 75.28 MPA ALONG THE PRESSED PART, HIGHEST AT
+(7.000, 5.000, 12.00) MM; 3000 N IN ALL
+CONTACT C1 BY FRICTION, COEFFICIENT 0.2000: NOTHING PUSHES OR TWISTS IT ALONG ITS FACE; ALL OF WHAT IS
+PRESSED SLIDES A LITTLE, THE FURTHEST 0.002652 MM AT (-10.01, 5.000, 12.00) MM
+FRICTION CARRIES 600.0 N OF THE 600.0 N IT COULD AT C1, EACH PLACE'S OWN ADDED UP
+NO COARSER MESH WAS CHECKED FOR THE PRESSURE OF C1
+STUD: PEAK STRESS 120.5 MPA AWAY FROM THE SHARP INSIDE CORNERS AT [OPERAND 0 [OPERAND 0 [SWEPT EXTRUDE
+HL4]]] AND [OPERAND 1 [SWEPT EXTRUDE NL2]] AND THE RIM OF THE CONTACT ON [OPERAND 0 [OPERAND 0 [SWEPT
+EXTRUDE HL2]]], [OPERAND 0 [OPERAND 0 [SWEPT EXTRUDE HL6]]], [OPERAND 1 [SWEPT EXTRUDE NL0]] AND
+[OPERAND 1 [SWEPT EXTRUDE NL4]]
+STUD: THE RECOVERED AND REPORTED PEAKS AGREE WITHIN 4.90 % ON THE ELEMENTS AROUND THE PEAK
+STUD: THE PEAK COULD NOT BE CHECKED ON A COARSER MESH: A MESH AT 2 TIMES THE ELEMENT SIZE WOULD HAVE 1
+LINES 1-32 OF 86: PAGEDOWN / PAGEUP
+[panel] STUDY T1 OF STUD, BRACKET: ALL LOADS PUT ON AND
+[panel] TAKEN OFF; ELEMENT SIZE H 12 MM, 3 SEGMENTS PER
+[panel] QUARTER TURN OF A CURVE; CONTACT C1: STUD AND
+[panel] BRACKET HOLD EACH OTHER BY FRICTION, COEFFICIENT 0.2
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA, POISSON 0.3,
+[panel] YIELD 235 MPA, ULTIMATE 360 MPA, RECALLED); BRACKET
+[panel] HAS M2: STEEL-S235 (E 210000 MPA, POISSON 0.3, YIELD
+[panel] 235 MPA, ULTIMATE 360 MPA, RECALLED)
+[panel] SUPPORT FLOOR: FIXED ON [OPERAND 0 [OPERAND 0 [SWEPT
+[panel] EXTRUDE HL0]]] OF STUD (PLANE, 280.0 MM²)
+[panel] LOAD TIGHT: A BOLT TIGHTENED TO 400 N ALONG ON
+[panel] [OPERAND 0 [OPERAND 1 [SWEPT EXTRUDE CC]]] OF STUD
+[panel] LOAD SIDE: FORCE [0 0 -0.001] N ON [OPERAND 0
+[panel] [OPERAND 0 [OPERAND 1 [SWEPT EXTRUDE NEARL6]]]] OF
+[panel] BRACKET (PLANE, 224.0 MM²), IN STEP 2
+[panel] LOAD LIFTNEAR: FORCE [0 0 1500] N ON [OPERAND 0
+[panel] [OPERAND 0 [OPERAND 1 [SWEPT EXTRUDE NEARL6]]]] OF
+[panel] BRACKET (PLANE, 224.0 MM²), IN STEP 3
+[panel] LOAD LIFTFAR: FORCE [0 0 1500] N ON [OPERAND 1
+[panel] [SWEPT EXTRUDE FARL1]] OF BRACKET (PLANE, 224.0
+[panel] MM²), IN STEP 3
+[panel] + SUPPORT
+[panel] + LOAD
+
+every line of the result:
+the lowest factor of safety is 1.951 in stud away from the sharp inside corners at [operand 0 [operand 0 [swept extrude hl4]]] and [operand 1 [swept extrude nl2]] and the rim of the contact on [operand 0 [operand 0 [swept extrude hl2]]], [operand 0 [operand 0 [swept extrude hl6]]], [operand 1 [swept extrude nl0]] and [operand 1 [swept extrude nl4]]; none is given for bracket (below)
+put on in 3 steps: 1 tight, then 2 side, then 3 liftnear and liftfar; within a step all goes on together
+bolt stud (tight): tightened to 400.0 N, 400.0 N asked for
+bolt stud pulls with 400.0 N after step 2, 3000 N after step 3: 2600 N more than it was tightened to
+contact c1: 0 N and 3000 N of clamp left between stud and bracket at its two ends, of the 400.0 N and 400.0 N after step 1, the least of it 1.470 MPa at (10.64, 1.412, 12.00) mm
+contact c1: the joint has OPENED at one of the two ends: nothing presses there now, and the bolt carries the whole load
+contact c1 has opened over 63.3 % of its face, where 13.3 % was open after step 1
+contact c1 has not slid as a whole: places creep, by 0.001384 mm at most in step 3; nothing pushes it along, and friction could carry 600.0 N (its coefficient 0.2000 times the clamp)
+step 3 was put on and taken back 2 times before the joint came back to where it was, within 1.00 %
+not in it: the thread is not drawn, so its notch, where bolts break, is not counted; the nut is one piece with the bolt; the twist of tightening and what the parts settle afterwards are left out, and both take some of the pull away
+contact c1 between stud and bracket: 36.7 % of the face is pressed and the rest has opened, by 0.01773 mm at most; pressure 29.19 MPa on average, 1.470 to 75.28 MPa along the pressed part, highest at (7.000, 5.000, 12.00) mm; 3000 N in all
+contact c1 by friction, coefficient 0.2000: nothing pushes or twists it along its face; all of what is pressed slides a little, the furthest 0.002652 mm at (-10.01, 5.000, 12.00) mm
+friction carries 600.0 N of the 600.0 N it could at c1, each place's own added up
+no coarser mesh was checked for the pressure of c1
+stud: peak stress 120.5 MPa away from the sharp inside corners at [operand 0 [operand 0 [swept extrude hl4]]] and [operand 1 [swept extrude nl2]] and the rim of the contact on [operand 0 [operand 0 [swept extrude hl2]]], [operand 0 [operand 0 [swept extrude hl6]]], [operand 1 [swept extrude nl0]] and [operand 1 [swept extrude nl4]]
+stud: the recovered and reported peaks agree within 4.90 % on the elements around the peak
+stud: the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=3)
+stud: factor of safety 1.951 away from the sharp inside corners at [operand 0 [operand 0 [swept extrude hl4]]] and [operand 1 [swept extrude nl2]] and the rim of the contact on [operand 0 [operand 0 [swept extrude hl2]]], [operand 0 [operand 0 [swept extrude hl6]]], [operand 1 [swept extrude nl0]] and [operand 1 [swept extrude nl4]] against yield 235 MPa (steel-s235, recalled): above 1 by more than the patch gap 4.90 % (no coarser mesh was checked): stud, away from those places, does not yield
+stud: no figure is given at the places named: round the corner and study again to get the part's figure (it can be higher than this one)
+stud: left out: the elements that reach within 1.75 mm of those places (39.9 % of stud's volume, 46.8 % of its strain energy); the stress there grows as the mesh is refined
+stud: fatigue, liftnear and liftfar put on and taken off, tight and side standing: factor 2.098 away from the sharp inside corners at [operand 0 [operand 0 [swept extrude hl4]]] and [operand 1 [swept extrude nl2]] and the rim of the contact on [operand 0 [operand 0 [swept extrude hl2]]], [operand 0 [operand 0 [swept extrude hl6]]], [operand 1 [swept extrude nl0]] and [operand 1 [swept extrude nl4]] against 180.0 MPa borne for 1e6 cycles (steel-s235, derived: half the recalled ultimate), by Goodman's line to the ultimate 360.0 MPa (recalled): beyond 1e6 cycles by this figure
+stud: it is read at (0.2412, 0.05997, 22.00) mm: the stress there swings by 51.11 MPa about 69.35 MPa
+stud: the highest stress of the whole swing is 120.5 MPa at (0.2412, 0.05997, 22.00) mm, with every load as written: factor 1.951 away from the sharp inside corners at [operand 0 [operand 0 [swept extrude hl4]]] and [operand 1 [swept extrude nl2]] and the rim of the contact on [operand 0 [operand 0 [swept extrude hl2]]], [operand 0 [operand 0 [swept extrude hl6]]], [operand 1 [swept extrude nl0]] and [operand 1 [swept extrude nl4]] against yield
+stud: the lower of the two factors governs: 1.951 against yield, not 2.098 in fatigue
+stud: bolt stud feels a swing of 2650 N in its pull, from 350.4 N to 3000 N
+stud: this is for the bolt's plain shank: the thread, where bolts break, is not in it and no factor was put in for it
+stud: an estimate from the stress read, not a life to expect
+stud: what makes a real part last less, none of it counted here: surface finish, size, welds, corrosion
+stud: what makes it last more: a sharp notch counts for less in fatigue than its full stress, and a push is counted here as if it were a pull, one that stands as well as one that swings
+stud: a crack starts at just such places as those named: nothing is said of how long they last
+stud: mesh coarser than asked: 1 element edges across on [operand 0 [operand 0 [swept extrude hl5]]], [operand 0 [operand 0 [swept extrude hl3]]], [operand 1 [swept extrude nl3]], [operand 1 [swept extrude nl1]] (2 wanted)
+stud: mesh coarser than asked: 2.499 element edges per quarter turn on [operand 0 [operand 1 [swept extrude cc]]] (4 wanted)
+bracket: factor of safety: not given: the elements left out near the sharp inside corners at [operand 0 [operand 0 [operand 0 [swept extrude leftl1]]]], [operand 0 [operand 0 [operand 1 [extrude cap_start 0 0]]]], [operand 0 [operand 0 [operand 1 [extrude cap_end 0 0]]]], [operand 0 [operand 0 [operand 1 [swept extrude nearl3]]]], [operand 1 [extrude cap_start 0 0]] and [operand 1 [extrude cap_end 0 0]] and the rim of the contact on [operand 0 [operand 0 [operand 0 [extrude cap_start 0 0]]]], [operand 0 [operand 0 [operand 0 [extrude cap_end 0 0]]]], [operand 0 [operand 1 [extrude cap_start 0 0]]] and [operand 0 [operand 1 [extrude cap_end 0 0]]] carry 77.7 % of the strain energy, over the 50.0 % past which the rest says too little (a finer mesh leaves out less)
+bracket: left out: the elements that reach within 1 to 2.27 mm of those places (34.6 % of bracket's volume, 77.7 % of its strain energy); the stress there grows as the mesh is refined
+bracket: fatigue, liftnear and liftfar put on and taken off, tight and side standing: not given: the stress it would be read from is not a reliable number
+bracket: mesh coarser than asked: 1 element edges across on a face, a face, a face, a face, a face, a face, a face, a face, [operand 1 [swept extrude farl1]], [operand 0 [operand 0 [operand 1 [swept extrude nearl6]]]] (2 wanted)
+29067 degrees of freedom, solved directly once and reduced to the 42 corners of the contact faces; the steps settled in 48 and 16 and 16 sweeps of them; 61.87 s in all

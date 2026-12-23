@@ -54,7 +54,7 @@ pub(super) fn contacts(doc: &Doc, id: &str, failed: &dyn Fn(&str) -> Option<Stri
 
 /// THE LINES of a contact: what presses it, where it is open, how it holds, how far the figures can be trusted, and for a
 /// plain sleeve on a plain shaft Lame's figure beside them.
-fn contact_lines(c: &doc_core::SolvedContact) -> Vec<String> {
+fn contact_lines(c: &doc_core::SolvedContact, in_steps: bool) -> Vec<String> {
     let (r, [a, b], id) = (&c.answer, &c.of, &c.id);
     let share = r.pressed / r.area.max(f64::MIN_POSITIVE);
     let mut out = Vec::new();
@@ -69,7 +69,7 @@ fn contact_lines(c: &doc_core::SolvedContact) -> Vec<String> {
         num(r.mean()), num(lo), num(hi), num(at.x), num(at.y), num(at.z), num(r.force)
     ));
     match r.slides {
-        _ if r.rub.is_some() => out.extend(r.rub.iter().flat_map(|x| friction_lines(c, x))), // FEA-COULOMB (SR1795)
+        _ if r.rub.is_some() => out.extend(r.rub.iter().flat_map(|x| friction_lines(c, x, in_steps))), // FEA-COULOMB (SR1795)
         true => out.push(format!("contact {id} slides without friction, and only by a little: its nodes stay with the ones they are drawn on")),
         false => out.extend(grip_lines(c)), // FEA-GRIP (SR1735)
     }
@@ -206,7 +206,7 @@ pub(super) fn join<X: Face>(view: &mut View<X>) -> bool {
         None => (pair, false, None, 0.0, None),
     };
     view.study.status = None;
-    view.study.mode = Mode::Draft(Draft { what: What::Contact { of, slides: Some(slides), mu, fit, round: t.round }, face: None, on: None, step: 0, text: String::new(), flag: 0, replaces });
+    view.study.mode = Mode::Draft(Draft { what: What::Contact { of, slides: Some(slides), mu, fit, round: t.round }, face: None, on: None, step: 0, text: String::new(), flag: 0, replaces, order: None, ordered: false });
     enter_step(view);
     true
 }
@@ -406,7 +406,9 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
     } else if s.solved.glued {
         out.push(format!("where no contact is named, {}", fea_core::bonded::GLUED));
     }
-    out.extend(s.solved.contacts.iter().flat_map(contact_lines));
+    out.extend(s.solved.joint.iter().flat_map(|j| joint::lines(&s.solved, j))); // FEA-BOLT (SR1843)
+    let shut = |i: usize| s.solved.joint.as_ref().is_none_or(|j| !joint::opened(j, i));
+    out.extend(s.solved.contacts.iter().enumerate().filter(|x| shut(x.0)).flat_map(|(_, c)| contact_lines(c, s.solved.joint.is_some())));
     out.extend(r.cost.floor_sentence());
     let swing = &s.solved.swing;
     for (i, b) in s.solved.bodies.iter().enumerate() {
@@ -425,7 +427,7 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
         // FEA-FATIGUE (SR1733)
         if let Some((st, c)) = study.and_then(|x| Some((x, x.cycle?))) {
             let m = st.others.iter().find(|p| p.of == b.of).map_or(&st.material, |p| &p.material);
-            out.extend(fatigue::lines(&said, m, c, st, swing.get(i)).into_iter().map(own));
+            out.extend(fatigue::lines(&said, m, c, st, swing.get(i), s.solved.joint.as_ref()).into_iter().map(own));
         }
         if let Some(o) = q.outside_linear.as_ref().filter(|o| matches!(o.tripped, fea_core::Tripped::Strain | fea_core::Tripped::Both)) {
             // The linear model's test reads the whole field, the places left out with it.
@@ -448,6 +450,8 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
         out.push(format!("beyond linear: the largest displacement {} mm passes {} mm (a share of the bodies' size); a linear study assumes small ones", num(d.value), num(d.limit)));
     }
     out.push(match s.solved.contacts.first() {
+        // FEA-BOLT (SR1843)
+        Some(_) if s.solved.joint.is_some() => s.solved.joint.as_ref().map(|j| joint::cost(j, r.cost.dofs, s.secs)).unwrap_or_default(),
         // Which road ran, and how many solves it took (SR1637).
         Some(c) => format!("{} degrees of freedom, {}; the contact settled in {} pass{}; {} s in all", r.cost.dofs, r.cost.road_words(), c.answer.passes, if c.answer.passes == 1 { "" } else { "es" }, num(s.secs)),
         None => format!("{} degrees of freedom, solved in {} s", r.cost.dofs, num(s.secs)),
@@ -496,7 +500,7 @@ fn grip_lines(c: &doc_core::SolvedContact) -> Vec<String> {
 
 /// FEA-COULOMB (SR1795): THE LINES of a face held by friction: how much of what would make it slide is used, where it slides already, what
 /// friction carries, and what one loading does not say.
-fn friction_lines(c: &doc_core::SolvedContact, x: &fea_core::contact::Rub) -> Vec<String> {
+fn friction_lines(c: &doc_core::SolvedContact, x: &fea_core::contact::Rub, in_steps: bool) -> Vec<String> {
     let (id, share) = (&c.id, |v: f64| fea_core::peak::percent(v, false));
     let whole = match c.answer.need {
         Some(m) if m < 5e-5 => "nothing pushes or twists it along its face".to_string(),
@@ -511,9 +515,12 @@ fn friction_lines(c: &doc_core::SolvedContact, x: &fea_core::contact::Rub) -> Ve
         Some((at, most)) => format!("no place slides, the nearest to it at ({}, {}, {}) mm with {} of its friction used", num(at.x), num(at.y), num(at.z), share(most)),
         None => "nothing presses it".to_string(),
     };
-    vec![
+    let mut out = vec![
         format!("contact {id} by friction, coefficient {}: {whole}; {place}", num(x.mu)),
         format!("friction carries {} N of the {} N it could at {id}, each place's own added up", num(x.used), num(x.most)),
-        format!("the loads are put on once and all together: put on in another order, or taken off and on again, {id} may hold differently"),
-    ]
+    ];
+    if !in_steps {
+        out.push(format!("the loads are put on once and all together: put on in another order, or taken off and on again, {id} may hold differently"));
+    }
+    out
 }

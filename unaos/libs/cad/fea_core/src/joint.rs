@@ -19,6 +19,7 @@
 
 use super::*;
 use crate::assemble::Mats;
+use geom_core::linalg::BLOCK;
 use crate::thermal::Warm;
 use crate::{Stage, element};
 
@@ -64,13 +65,17 @@ pub struct BoltResult {
     /// tightened yet carries what its place in the joint gives it.
     pub forces: Vec<f64>,
     pub across: Vec<f64>,
+    /// Its pull at the other end of the last step's swing (N); None: nothing swings.
+    pub other: Option<f64>,
 }
 
 /// One contact at one step's end.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StepContact {
-    /// What presses it (N), over how much of it (mm²).
+    /// What presses it (N), over how much of it (mm²); and of that what presses the faces that look back at the first (a sleeve between a
+    /// bolt's head and its nut touches the bolt twice: each end carries the whole clamp).
     pub force: f64,
+    pub back: f64,
     pub pressed: f64,
     /// What friction holds the second body with, all the corners' pushes added as arrows (N).
     pub side: Vec3,
@@ -242,15 +247,44 @@ impl Small {
         x.iter().all(|x| x.is_finite()).then_some(x)
     }
 
-    /// Sweeps the corners from `d` until nothing changes. `start` where each stood when the step began, `most` how far each may slide, `size`
-    /// how far it may open (mm).
+    /// Chains of [`Small::leap`], whole steps, then halves, then quarters: the ways the corners slide turn as it goes, so a whole step can go
+    /// too far, and the first ones may look worse. What came nearest to rest is kept; `change` how near.
     #[allow(clippy::too_many_arguments)]
-    fn sweep(&self, b: &[f64], start: &[f64], most: &dyn Fn(usize) -> f64, size: f64, d: &mut Vec<f64>, l: &mut Vec<f64>, tell: &mut dyn FnMut(usize) -> bool) -> Swept {
+    fn leaps(&self, b: &[f64], start: &[f64], most: &dyn Fn(usize) -> f64, size: f64, d: &mut Vec<f64>, l: &mut Vec<f64>, change: &mut f64, still: &dyn Fn(f64, &[f64]) -> bool) {
+        let (from, before) = ((d.clone(), l.clone()), *change);
+        for part in [1.0, 0.5, 0.25] {
+            let (mut x, mut f) = from.clone();
+            for _ in 0..12 {
+                let Some(to) = self.leap(b, start, &x, &f) else { break };
+                x.iter_mut().zip(&to).for_each(|(x, to)| *x += part * (to - *x));
+                let mut left = self.left(b, &x);
+                // Twice: the first sweep past a leap also sets the forces right.
+                if self.once(start, most, size, &mut x, &mut f, &mut left).is_err() {
+                    break;
+                }
+                let Ok(now) = self.once(start, most, size, &mut x, &mut f, &mut left) else { break };
+                if now < *change {
+                    (*change, *d, *l) = (now, x.clone(), f.clone());
+                }
+                if still(*change, l) {
+                    return;
+                }
+            }
+            if *change < 0.01 * before {
+                return;
+            }
+        }
+    }
+
+    /// Sweeps the corners from `d` until nothing changes. `start` where each stood when the step began, `most` how far each may slide, `size`
+    /// how far it may open (mm); `cap` the most sweeps.
+    #[allow(clippy::too_many_arguments)]
+    fn sweep(&self, b: &[f64], start: &[f64], most: &dyn Fn(usize) -> f64, size: f64, cap: usize, d: &mut Vec<f64>, l: &mut Vec<f64>, tell: &mut dyn FnMut(usize) -> bool) -> Swept {
         // Where a joint has opened nothing presses: what is asked of the corners is the measure then.
         let asked = b.iter().map(|x| libm::fabs(*x)).fold(0.0, f64::max);
         let mut left = self.left(b, d);
         let mut leaps = 16;
-        for sweep in 1..=MOST_SWEEPS {
+        for sweep in 1..=cap {
             let mut change = match self.once(start, most, size, d, l, &mut left) {
                 Ok(x) => x,
                 Err(e) => return e,
@@ -261,20 +295,10 @@ impl Small {
             }
             if sweep == leaps {
                 leaps *= 2;
-                for _ in 0..8 {
-                    let Some(mut x) = self.leap(b, start, d, l) else { break };
-                    let (mut f, mut rest) = (l.clone(), self.left(b, &x));
-                    match self.once(start, most, size, &mut x, &mut f, &mut rest) {
-                        // Twice: the first sweep past a leap also sets the forces right.
-                        Ok(_) => match self.once(start, most, size, &mut x, &mut f, &mut rest) {
-                            Ok(now) if now < 0.5 * change => (change, *d, *l, left) = (now, x, f, rest),
-                            _ => break,
-                        },
-                        _ => break,
-                    }
-                    if still(change, l) {
-                        return Swept::Still(sweep);
-                    }
+                self.leaps(b, start, most, size, d, l, &mut change, &still);
+                left = self.left(b, d);
+                if still(change, l) {
+                    return Swept::Still(sweep);
                 }
             }
             if sweep % 64 == 0 {
@@ -357,8 +381,9 @@ pub(crate) struct Walk<'w> {
     pub steps: &'w [Put],
     pub bolts: &'w [(Bolt, Vec3)],
     pub off: Option<&'w Put>,
-    /// The most corners.
+    /// The most corners, and the most sweeps of a step.
     pub most: usize,
+    pub sweeps: usize,
 }
 
 /// The walk's answer: K, the solve's own figures (its `u` not the answer), the last state and the swing's other end, and how it came there.
@@ -422,7 +447,7 @@ impl Reduced<'_> {
 
     /// What presses each contact and what friction does there, from the small problem.
     fn seen(&self, start: &[f64], d: &[f64], l: &[f64]) -> Vec<StepContact> {
-        let mut out = vec![StepContact { force: 0.0, pressed: 0.0, side: Vec3::ZERO, sliding: 0.0, far: 0.0 }; self.c.list.len()];
+        let mut out = vec![StepContact { force: 0.0, back: 0.0, pressed: 0.0, side: Vec3::ZERO, sliding: 0.0, far: 0.0 }; self.c.list.len()];
         for q in &self.small.blocks {
             let p = &self.c.pairs[q.pair];
             let (x, o) = (&mut out[p.contact], q.first);
@@ -430,6 +455,10 @@ impl Reduced<'_> {
                 continue;
             }
             x.force += l[o];
+            let first = self.c.pairs.iter().find(|y| y.contact == p.contact).map_or(p.n, |y| y.n);
+            if p.n.dot(first) < -0.5 {
+                x.back += l[o];
+            }
             x.pressed += p.area;
             let far = if q.mu.is_some() { (1..q.ways.len()).fold(Vec3::ZERO, |v, c| v + q.ways[c] * (d[o + c] - start[o + c])).mag() } else { 0.0 };
             (1..q.ways.len()).for_each(|c| x.side = x.side + q.ways[c] * l[o + c]);
@@ -520,8 +549,8 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
     if corners.len() > w.most {
         return Err(FeaError::JointTooLarge { corners: corners.len(), most: w.most });
     }
-    // K, and the vectors of a step: about twelve.
-    let held = base.saturating_add(SymCsr::csr_bytes(n, k.nnz())).saturating_add(n.saturating_mul((12 + 2 * w.bolts.len() + w.steps.len()) * F));
+    // K, and the vectors of a step, about twelve, or of a block of back-solves: three each and as much again twice.
+    let held = base.saturating_add(SymCsr::csr_bytes(n, k.nnz())).saturating_add(n.saturating_mul((12.max(5 * BLOCK) + 2 * w.bolts.len() + w.steps.len()) * F));
     let square = 9 * corners.len() * corners.len() * F;
     if held.saturating_add(square) > s.budget {
         return Err(too(held.saturating_add(square)));
@@ -584,53 +613,67 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
         .collect();
     joint.of_parting = joint.cuts.iter().map(|_| Default::default()).collect();
     let mut rows: Vec<Vec<f64>> = Vec::new();
-    let work = 3.0 * corners.len() as f64 * 4.0 * profile as f64;
-    for (done, &i) in corners.iter().enumerate() {
-        if !watch(Progress { stage: Stage::Reducing, fraction: Some(done as f64 / corners.len() as f64), work: Some(work) }) {
-            return Err(stopped);
-        }
+    // Every way every corner parts, what follows it, and its forces; answered a block at a time.
+    let mut ways: Vec<Few> = Vec::new();
+    for &i in &corners {
         let p = &c.pairs[i];
         let mut but = all.clone();
         but[i] = false;
         let t = c.ties(&but, &[]);
-        let first = joint.parts.len();
-        let mut ways = vec![p.n];
+        let mut dirs = vec![p.n];
         if !c.slides(p) {
             for e in [Vec3::X, Vec3::Y, Vec3::Z] {
-                let v = ways.iter().fold(on(&p.q.unwrap_or(NIL), e), |v, o| v - *o * v.dot(*o));
+                let v = dirs.iter().fold(on(&p.q.unwrap_or(NIL), e), |v, o| v - *o * v.dot(*o));
                 if v.mag() > 1e-6 {
-                    ways.push(v * (1.0 / v.mag()));
+                    dirs.push(v * (1.0 / v.mag()));
                 }
             }
         }
-        for way in &ways {
+        joint.small.blocks.push(Block { pair: i, first: ways.len(), ways: dirs.clone(), mu: c.rubs(i) });
+        for way in dirs {
             // The corner's follower moves so, and the mid nodes beside it by half (the gap stays linear).
-            let (follower, by) = (p.slave(), *way * p.sign());
+            let (follower, by) = (p.slave(), way * p.sign());
             let mut part: Few = if t.rows.contains_key(&follower) { Vec::new() } else { vec![(follower, by)] };
             for (j, row) in &t.rows {
                 part.extend(row.iter().filter(|x| x.0 == follower).map(|x| (*j, on(&x.1, by))));
             }
+            ways.push(part);
+        }
+    }
+    let work = 2.0 * ways.len() as f64 * profile as f64;
+    let count = ways.len();
+    let mut ways = ways.into_iter();
+    while joint.parts.len() < count {
+        if !watch(Progress { stage: Stage::Reducing, fraction: Some(joint.parts.len() as f64 / count as f64), work: Some(work) }) {
+            return Err(stopped);
+        }
+        let some: Vec<Few> = ways.by_ref().take(BLOCK).collect();
+        let (mut pushes, mut gathered_in) = (Vec::new(), Vec::new());
+        for part in &some {
             let mut v = vec![0.0f64; n];
             part.iter().for_each(|(j, x)| put(&mut v, *j, *x));
             let mut y = vec![0.0f64; n];
             k.mul(&v, &mut y)?;
             v.copy_from_slice(&y);
             joint.ties.gather(&mut v);
-            let x = joint.factor.solve(&v)?;
-            let pull: Few = (0..n / 3).map(|j| (j, at(&v, j))).filter(|x| x.1 != Vec3::ZERO).collect();
-            let mut row: Vec<f64> = joint.parts.iter().zip(&joint.pulls).map(|(p, q)| along(p, &y) - along(q, &x)).collect();
-            row.push(along(&part, &y) - along(&pull, &x));
+            pushes.push(y);
+            gathered_in.push(v);
+        }
+        let answers = joint.factor.solve_all(&gathered_in)?;
+        for (((part, y), v), x) in some.into_iter().zip(&pushes).zip(&gathered_in).zip(&answers) {
+            let pull: Few = (0..n / 3).map(|j| (j, at(v, j))).filter(|x| x.1 != Vec3::ZERO).collect();
+            let mut row: Vec<f64> = joint.parts.iter().zip(&joint.pulls).map(|(p, q)| along(p, y) - along(q, x)).collect();
+            row.push(along(&part, y) - along(&pull, x));
             rows.push(row);
             for ((m, cut), g) in joint.of_parting.iter_mut().zip(&joint.cuts).zip(&gathered) {
                 for i in 0..3 {
                     let whole: f64 = part.iter().map(|(j, x)| cut.reads[i].binary_search_by_key(j, |r| r.0).map_or(0.0, |r| cut.reads[i][r].1.dot(*x))).sum();
-                    m[i].push(whole - dot(&g[i], &x));
+                    m[i].push(whole - dot(&g[i], x));
                 }
             }
             joint.parts.push(part);
             joint.pulls.push(pull);
         }
-        joint.small.blocks.push(Block { pair: i, first, ways, mu: c.rubs(i) });
     }
     let m = joint.parts.len();
     joint.small.n = m;
@@ -668,12 +711,12 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
         let mut last: Option<(Vec<f64>, Vec<f64>)> = None;
         for _ in 0..MOST_TURNS {
             let b: Vec<f64> = (0..m).map(|i| bare[i] + short.iter().zip(&joint.units).map(|(e, u)| e * u.0[i]).sum::<f64>()).collect();
-            let done = joint.small.sweep(&b, &start, &slide, size, parted, force, &mut |now| watch(Progress { stage: Stage::Stepping { step, of, sweeps: sweeps + now }, fraction: None, work: None }));
+            let done = joint.small.sweep(&b, &start, &slide, size, w.sweeps, parted, force, &mut |now| watch(Progress { stage: Stage::Stepping { step, of, sweeps: sweeps + now }, fraction: None, work: None }));
             let about = |b: usize| c.list[c.pairs[joint.small.blocks[b].pair].contact];
             sweeps += match done {
                 Swept::Still(x) => x,
                 Swept::Stopped => return Err(FeaError::Stopped { stage: Stage::Stepping { step, of, sweeps } }),
-                Swept::Going => return Err(FeaError::JointNotSettled { step, sweeps: MOST_SWEEPS }),
+                Swept::Going => return Err(FeaError::JointNotSettled { step, sweeps: w.sweeps }),
                 Swept::Slid(b) => return Err(FeaError::ContactSlips { bodies: about(b).bodies, mu: about(b).mu.unwrap_or(0.0) }),
                 Swept::Lifted(b) => return Err(FeaError::ContactLifts { body: about(b).bodies[1] }),
             };
@@ -713,11 +756,13 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
     }
     // THE SWING, round after round until both its ends come back to where they were.
     let mut other = None;
+    let mut loose: Vec<[f64; 3]> = Vec::new();
     if let Some(x) = &off {
         let mut before: Option<[Vec<f64>; 2]> = None;
         for round in 1..=MOST_ROUNDS {
             let on_force = force.clone();
             let from = go(of, x, &[], &mut short, &mut parted, &mut force)?;
+            loose.clone_from(&from.reads);
             let (away, off_force) = (parted.clone(), force.clone());
             let back = go(of, &steps[of - 1], &[], &mut short, &mut parted, &mut force)?;
             (start, asked) = (back.start, back.asked);
@@ -740,7 +785,7 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
     history.bolts = (0..count)
         .map(|j| {
             let (b, x) = (&w.bolts[j].0, &joint.cuts[j]);
-            BoltResult { body: b.body, axis: x.axis, asked: b.force, step: b.step, short: short[j], at: x.at, forces: carried.iter().map(|r| r[j][0]).collect(), across: carried.iter().map(|r| libm::hypot(r[j][1], r[j][2])).collect() }
+            BoltResult { body: b.body, axis: x.axis, asked: b.force, step: b.step, short: short[j], at: x.at, forces: carried.iter().map(|r| r[j][0]).collect(), across: carried.iter().map(|r| libm::hypot(r[j][1], r[j][2])).collect(), other: loose.get(j).map(|r| r[0]) }
         })
         .collect();
     let stand = |(set, f): &(Vec<f64>, Vec<f64>), p: &Put, start: &[f64], parted: &[f64], force: &[f64], asked: f64| -> Result<Stand, FeaError> {

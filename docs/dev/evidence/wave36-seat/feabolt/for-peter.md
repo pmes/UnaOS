@@ -1,0 +1,31 @@
+# Vug: tighten a bolt, then load the joint
+
+A bolt works because it is tightened before anything pulls on it. Until now a study put everything on at once, so it could not say whether a bolted joint would open, slide, or wear its bolt out. Now it can.
+Every picture is in frames/, with its words beside it in a .txt; the part is parts/hold-down-bracket.vug and opens in Vug (`x`, then `r` to run).
+
+The part is a steel bracket with two arms, held down by one 6 mm bolt. A steady 300 N pulls it along. Then 3000 N lifts it by its arms.
+
+## What you type
+- In the load list, pick "a bolt tightened to a force", click the bolt's round shank, type the force: `preload=4000`.
+- Each load can say which step it goes on in: `step=2`. Say nothing and the bolt goes first and everything else after it.
+
+## What the screens say
+- **01, tightened, pulled, lifted.** The bolt was tightened to 4000 N. Lifted by 3000 N it pulls with only 154 N more. The rest comes off the clamp under the bracket: 1154 N of it is left. Friction holds the
+  300 N easily.
+- **02, lifted by 5000 N.** Too much: the screen says the joint has opened, and the bolt now carries all 5000 N. By a sum on paper it opens at about 4265 N.
+- **03, the lift comes and goes for ever, bolt tight.** The bolt feels a swing of 199 N out of 3000. Its stress moves by 4 MPa up and down.
+- **04, the same, bolt barely tightened (400 N).** Now it feels 2650 N of the 3000, and its stress moves by 51 MPa. That is why bolts are tightened: same load, a thirteenth of the wear.
+- **05, barely tightened and pulled along by 600 N.** Refused: friction cannot hold it.
+
+The page-2 and page-3 pictures are the rest of the words of 03 and 04.
+
+Checked against the sum an engineer does by hand for a bolted joint: within 1 part in 10,000 on a plain test joint, and all of the load in the bolt once it is open.
+
+## Where to be careful
+- **The thread is not in it, and the thread is where bolts break.** For the smooth shank alone, the safety figure in 03 (1.91) is no better than in 04 (2.10), because a tight bolt is stretched all the time. Put
+  in the usual factor of 3 for a thread by hand and it turns round: 1.76 tight, 0.96 loose, which means it breaks. The screen says the thread is left out; it cannot put the factor in for you yet.
+- The nut is drawn as one piece with the bolt. The twist from the spanner is left out, and so is what the parts settle afterwards. Both take some of the pull away, so tighten for more than you need.
+- When a bolt also bends to stop the parts sliding, the screen says not to count on that. Count on friction.
+- The bracket's own safety figure is not given: its sharp inside corners need rounding first, and the screen says so.
+- Bolts and heat in one study are refused for now.
+- A drawing where the bolt sits in a wider hole that is closed at both ends cannot be meshed yet. Leave the hole open somewhere.

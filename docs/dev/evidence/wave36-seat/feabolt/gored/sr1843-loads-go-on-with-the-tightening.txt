@@ -1,0 +1,16 @@
+RED
+unaos/libs/cad/doc_core/src/replay_study.rs
+- map_or(1, |k| k + 1)
++ map_or(1, |k| k)
+cargo test -p doc_core --test study_joint
+
+test preload_and_step_read_write_and_replay ... FAILED
+test its_last_step_swings ... FAILED
+test what_steps_refuse_in_the_document ... ok
+test a_bolted_joint_is_tightened_loaded_and_opened ... FAILED
+thread 'preload_and_step_read_write_and_replay' (29389) panicked at unaos/libs/cad/doc_core/tests/study_joint.rs:110:5:
+thread 'its_last_step_swings' (29388) panicked at unaos/libs/cad/doc_core/tests/study_joint.rs:160:84:
+thread 'a_bolted_joint_is_tightened_loaded_and_opened' (29387) panicked at unaos/libs/cad/doc_core/tests/study_joint.rs:177:5:
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.57s
+
+restored byte for byte

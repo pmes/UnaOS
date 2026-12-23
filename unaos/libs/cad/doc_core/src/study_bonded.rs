@@ -96,6 +96,8 @@ fn study<'a>(s: &'a StudyOut, m: &'a BondedMesh, budget: usize, tol: Tol) -> Bon
     x.supports = s.support_on.iter().zip(&s.supports).map(|(&b, (_, k))| (b, k.clone())).collect();
     x.loads = s.load_on.iter().zip(&s.loads).map(|(&b, (_, k))| (b, k.clone())).collect();
     x.contacts = s.contacts.iter().map(|c| c.1).collect();
+    x.bolts = s.bolts.iter().map(|b| b.1.clone()).collect();
+    (x.load_steps, x.support_steps) = (s.load_steps.clone(), s.support_steps.clone());
     x.budget = budget;
     x
 }
@@ -171,9 +173,15 @@ fn solve_fault(s: &StudyOut, error: FeaError) -> StudyFault {
     if let Some(said) = error.contact_words(&|b| names.get(b).cloned().unwrap_or_default()) {
         let about = |x: &&(crate::StudyItem, fea_core::contact::Contact)| match &error {
             FeaError::Contact { bodies, .. } | FeaError::ContactSlid { bodies, .. } | FeaError::ContactSlips { bodies, .. } | FeaError::FrictionNotSettled { bodies, .. } => x.1.bodies == *bodies,
-            _ => s.contacts.len() == 1,
+            _ => s.contacts.len() == 1 && !s.stepped(),
         };
         // Of two contacts between the same bodies the second is the one too many.
+        // FEA-BOLT (SR1843): a bolt's at its preload.
+        if let FeaError::Bolt { body, .. } | FeaError::BoltNotReached { body, .. } = &error {
+            if let Some((i, _)) = s.bolts.iter().rfind(|b| b.1.body == *body) {
+                return StudyFault::Fea { id: i.id.clone(), line: i.line, error, said };
+            }
+        }
         let (id, line) = s.contacts.iter().rfind(about).map_or((s.id.clone(), s.line), |(i, _)| (i.id.clone(), i.line));
         return StudyFault::Fea { id, line, error, said };
     }
@@ -258,7 +266,7 @@ fn once_with<R>(s: &StudyOut, h: f64, quarter: Option<u32>, (ecap, ewhose): (u64
     for w in &mut fc.walls {
         w.faces = [0, 1].map(|k| wall(s, &one, w.ids[k], &w.faces[k]));
     }
-    let holds = (!s.contacts.is_empty()).then(|| if s.contacts.iter().any(|c| c.1.mu.is_some()) { Holds::Rubs } else { Holds::Fast });
+    let holds = (!s.contacts.is_empty()).then(|| if s.stepped() { Holds::Steps(s.last_step()) } else if s.contacts.iter().any(|c| c.1.mu.is_some()) { Holds::Rubs } else { Holds::Fast });
     if !tell(StudyStage::Meshing, Some(0.0), forecast_said(&fc, holds, s.some_stand())) {
         return Err(Level2::Stopped(StudyStage::Meshing));
     }
@@ -269,7 +277,7 @@ fn once_with<R>(s: &StudyOut, h: f64, quarter: Option<u32>, (ecap, ewhose): (u64
     if held > bcap {
         return Err(too("bytes", held, bcap, bwhose));
     }
-    if !tell(StudyStage::Meshing, Some(1.0), alloc::format!("meshed: {} bodies {}, {} elements", m.bodies.len(), if s.contacts.is_empty() { "glued" } else { "touching" }, m.stats.elements) + &super::heat::way_words(s)) {
+    if !tell(StudyStage::Meshing, Some(1.0), alloc::format!("meshed: {} bodies {}, {} elements", m.bodies.len(), if s.contacts.is_empty() { "glued" } else { "touching" }, m.stats.elements) + &super::heat::way_words(s) + &super::joint::corners_words(s, &m)) {
         return Err(Level2::Stopped(StudyStage::Meshing));
     }
     let n = 3 * m.nodes as u64;
@@ -298,7 +306,7 @@ pub(super) fn solve(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut dyn FnMu
         going = watch(&Progress { stage, fraction: reached, words });
         going
     };
-    let (m, (r, super::heat::With { mut heat, swing })) = match once(s, s.h, s.quarter, cap(limits.elements, s.elements), cap(limits.bytes as u64, s.budget), None, tol, &mut tell) {
+    let (m, (mut r, super::heat::With { mut heat, swing })) = match once(s, s.h, s.quarter, cap(limits.elements, s.elements), cap(limits.bytes as u64, s.budget), None, tol, &mut tell) {
         Ok(x) => x,
         Err(Level2::Fault(f)) => return Err(f),
         Err(Level2::Stopped(stage)) => return Err(StudyFault::Stopped { study: s.id.clone(), line: s.line, stage }),
@@ -315,18 +323,25 @@ pub(super) fn solve(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut dyn FnMu
     if let Some(h) = &mut heat {
         h.coarse = trusts.heat;
     }
+    let joint = r.history.take().map(|h| SolvedJoint::of(s, *h));
     let mut swing = swing.map(|w| swings(s, &m, &r, &w, tol)).transpose().map_err(|e| solve_fault(s, e))?.unwrap_or_default();
     swing.iter_mut().zip(&trusts.swing).for_each(|(w, c)| w.checked(*c));
     let mut out = assemble(s, m, r, tol, trusts, heat);
     out.swing = swing;
+    out.joint = joint;
     Ok(out)
 }
 
 /// SR1761: each body's answer where some loads stand: `w` the bodies' answer to the swinging ones alone.
 fn swings(s: &StudyOut, m: &BondedMesh, r: &BondedResult, w: &BondedResult, tol: Tol) -> Result<Vec<SwingAnswer>, FeaError> {
-    let st = fea_core::swinging_bodies(&study(s, m, 0, tol), &s.stands, &s.support_stands)?;
+    // FEA-BOLT (SR1842): in steps `w` is half the way, or the whole way, between the swing's two ends.
+    let st = if s.stepped() { study(s, m, 0, tol) } else { fea_core::swinging_bodies(&study(s, m, 0, tol), &s.stands, &s.support_stands)? };
     Ok((0..m.bodies.len())
         .map(|b| SwingAnswer::new(st.bodies[b].material, &st.body(b), (&r.bodies[b].result, r.bodies[b].settled.as_ref()), (&w.bodies[b].result, w.bodies[b].settled.as_ref())))
+        .map(|mut w| {
+            w.only = s.cycle.filter(|_| s.stepped());
+            w
+        })
         .collect())
 }
 
@@ -505,5 +520,5 @@ fn assemble(s: &StudyOut, m: BondedMesh, r: BondedResult, tol: Tol, checked: Che
     out.estimate.eta = libm::sqrt(bodies.iter().map(|b| b.answer.result.estimate.eta * b.answer.result.estimate.eta).sum::<f64>());
     out.unbounded = !out.coarse.is_empty();
     let peak = bodies[at].peak.clone();
-    Solved { mesh: BodyMesh::General(GeneralMesh { mesh, stats, log }), result: out, peak, reactions: Ok(r.reactions), bodies, away: None, contacts, glued: still, heat, swing: Vec::new() }
+    Solved { mesh: BodyMesh::General(GeneralMesh { mesh, stats, log }), result: out, peak, reactions: Ok(r.reactions), bodies, away: None, contacts, glued: still, heat, swing: Vec::new(), joint: None }
 }

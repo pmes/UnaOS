@@ -310,7 +310,7 @@ pub fn hover<X: Face>(view: &mut View<X>, x: f64, y: f64) -> bool {
     let was = (view.study.hover.clone(), view.study.hover_face);
     view.study.hover = reading_at(view, x, y);
     view.study.hover_face = match &view.study.mode {
-        Mode::Draft(d) if steps(&d.what).get(d.step) == Some(&Step::Face) => body_face_at(view, x, y),
+        Mode::Draft(d) if d.steps().get(d.step) == Some(&Step::Face) => body_face_at(view, x, y),
         _ => None,
     };
     was != (view.study.hover.clone(), view.study.hover_face)
@@ -330,7 +330,7 @@ pub fn click<X: Face>(view: &mut View<X>, x: f64, y: f64) -> Option<bool> {
     }
     refresh(view);
     if let Mode::Draft(d) = view.study.mode.clone() {
-        let st = steps(&d.what);
+        let st = d.steps();
         match st.get(d.step) {
             Some(Step::Face) => {
                 let Some((k, fid)) = body_face_at(view, x, y) else { return Some(false) };

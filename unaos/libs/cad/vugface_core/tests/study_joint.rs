@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! FEA-BOLT (SR1843) on the study screen: a bolt among the loads, the step a load goes on in, and what is said of the joint: each figure against
+//! the joint diagram by hand (the share, 0.23139, is this drawing's own, read from doc_core's tests/study_joint.rs).
+
+mod study_common;
+use doc_core::{LoadKind, Stmt};
+use study_common::*;
+use vugface_core::study::{self, BOLT_KIND, Mode, What, joint};
+
+/// doc_core's yoke (tests/study_joint.rs): a head and a nut, a shank between their middles, a post on each side of it.
+const PARTS: &str = "sketch hs o=[0 5 0] z=[0 -1 0] x=[1 0 0]\n\
+point hp0 sketch=hs x=-14 y=-10\n\
+point hp1 sketch=hs x=14 y=-10\n\
+point hp2 sketch=hs x=14 y=0\n\
+point hp3 sketch=hs x=7 y=0\n\
+point hp4 sketch=hs x=7 y=-4\n\
+point hp5 sketch=hs x=-7 y=-4\n\
+point hp6 sketch=hs x=-7 y=0\n\
+point hp7 sketch=hs x=-14 y=0\n\
+line hl0 sketch=hs a=hp0 b=hp1\n\
+line hl1 sketch=hs a=hp1 b=hp2\n\
+line hl2 sketch=hs a=hp2 b=hp3\n\
+line hl3 sketch=hs a=hp3 b=hp4\n\
+line hl4 sketch=hs a=hp4 b=hp5\n\
+line hl5 sketch=hs a=hp5 b=hp6\n\
+line hl6 sketch=hs a=hp6 b=hp7\n\
+line hl7 sketch=hs a=hp7 b=hp0\n\
+extrude head sketch=hs outer=hl0 dir=[0 -1 0] length=10\n\
+sketch ns o=[0 5 0] z=[0 -1 0] x=[1 0 0]\n\
+point np0 sketch=ns x=-14 y=20\n\
+point np1 sketch=ns x=-7 y=20\n\
+point np2 sketch=ns x=-7 y=24\n\
+point np3 sketch=ns x=7 y=24\n\
+point np4 sketch=ns x=7 y=20\n\
+point np5 sketch=ns x=14 y=20\n\
+point np6 sketch=ns x=14 y=30\n\
+point np7 sketch=ns x=-14 y=30\n\
+line nl0 sketch=ns a=np0 b=np1\n\
+line nl1 sketch=ns a=np1 b=np2\n\
+line nl2 sketch=ns a=np2 b=np3\n\
+line nl3 sketch=ns a=np3 b=np4\n\
+line nl4 sketch=ns a=np4 b=np5\n\
+line nl5 sketch=ns a=np5 b=np6\n\
+line nl6 sketch=ns a=np6 b=np7\n\
+line nl7 sketch=ns a=np7 b=np0\n\
+extrude nut sketch=ns outer=nl0 dir=[0 -1 0] length=10\n\
+sketch cs o=[0 0 -7.0] z=[0 0 1] x=[1 0 0]\n\
+point co sketch=cs x=0 y=0\n\
+circle cc sketch=cs centre=co r=3\n\
+extrude shank sketch=cs outer=cc dir=[0 0 1] length=34.0\n\
+boolean half op=union a=head b=shank\n\
+boolean bolt op=union a=half b=nut\n\
+sketch lefts o=[0 0 0] z=[0 0 1] x=[1 0 0]\n\
+point leftp0 sketch=lefts x=-14 y=-5\n\
+point leftp1 sketch=lefts x=-7 y=-5\n\
+point leftp2 sketch=lefts x=-7 y=5\n\
+point leftp3 sketch=lefts x=-14 y=5\n\
+line leftl0 sketch=lefts a=leftp0 b=leftp1\n\
+line leftl1 sketch=lefts a=leftp1 b=leftp2\n\
+line leftl2 sketch=lefts a=leftp2 b=leftp3\n\
+line leftl3 sketch=lefts a=leftp3 b=leftp0\n\
+extrude left sketch=lefts outer=leftl0 dir=[0 0 1] length=20\n\
+sketch rights o=[0 0 0] z=[0 0 1] x=[1 0 0]\n\
+point rightp0 sketch=rights x=7 y=-5\n\
+point rightp1 sketch=rights x=14 y=-5\n\
+point rightp2 sketch=rights x=14 y=5\n\
+point rightp3 sketch=rights x=7 y=5\n\
+line rightl0 sketch=rights a=rightp0 b=rightp1\n\
+line rightl1 sketch=rights a=rightp1 b=rightp2\n\
+line rightl2 sketch=rights a=rightp2 b=rightp3\n\
+line rightl3 sketch=rights a=rightp3 b=rightp0\n\
+extrude right sketch=rights outer=rightl0 dir=[0 0 1] length=20\n\
+material m1 of=bolt lib=steel-s235\n\
+material m2 of=left lib=steel-s235\n\
+material m3 of=right lib=steel-s235\n\n";
+
+const HELD: &str = "support floor study=t1 kind=fixed face=[operand 0 [operand 0 [swept extrude hl0]]] body=bolt\ncontact c1 study=t1 of=[bolt left] mu=0.2\ncontact c2 study=t1 of=[bolt right] mu=0.2\n\
+                    load tight study=t1 face=[operand 0 [operand 1 [swept extrude cc]]] preload=5000 body=bolt\n";
+
+fn doc(study: &str, rest: &str) -> String {
+    format!("{HEAD}{PARTS}study t1 of=[bolt left right] h=14 quarter=2{study}\n{HELD}{rest}")
+}
+
+fn up(n: f64) -> String {
+    format!("load up study=t1 face=[operand 1 [swept extrude nl6]] force=[0 0 {n}] body=bolt\n")
+}
+
+fn lines(text: &str) -> (F, Vec<String>) {
+    let mut f = open_at(text, (900, 700));
+    f.key("x");
+    f.key("r");
+    f.run_here();
+    let s = f.v.study.shown.as_ref().unwrap_or_else(|| panic!("{:?}", f.status()));
+    let l = study::result_lines(&f.v, s);
+    l.iter().for_each(|x| println!("{x}"));
+    println!();
+    (f, l)
+}
+
+/// The number in the line that has all of `with`, behind `lead`.
+fn said(l: &[String], with: &[&str], lead: &str) -> f64 {
+    let x = l.iter().find(|x| with.iter().all(|w| x.contains(w))).unwrap_or_else(|| panic!("no line with {with:?}"));
+    let at = x.find(lead).unwrap_or_else(|| panic!("{lead:?} in {x}")) + lead.len();
+    let n: String = x[at..].chars().take_while(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | 'e')).collect();
+    n.trim_end_matches('.').parse().unwrap_or_else(|_| panic!("a number behind {lead:?} in {x}"))
+}
+
+fn has_in(l: &[String], w: &str) {
+    assert!(l.iter().any(|x| x.contains(w)), "no {w:?}");
+}
+
+#[test]
+fn a_joint_loaded_and_shut_says_its_bolt_and_its_clamp() {
+    let (mut f, l) = lines(&doc("", &up(1000.0)));
+    let has = |w: &str| assert!(l.iter().any(|x| x.contains(w)), "no {w:?}");
+    has("put on in 2 steps: 1 tight, then 2 up; within a step all goes on together");
+    has("bolt bolt (tight): tightened to 5000 N, 5000 N asked for");
+    // By hand: 5000 + 0.23139 x 1000 on the bolt, and that less 1000 on the two posts together at either end.
+    let bolt = said(&l, &["bolt bolt pulls with"], "pulls with ");
+    assert!((bolt - 5231.39).abs() < 1.0, "{bolt}");
+    let more = said(&l, &["bolt bolt pulls with"], "after step 2: ");
+    assert!((more - 231.39).abs() < 0.1, "{more}");
+    let clamp = |c: &str| said(&l, &[c, "of clamp left"], &format!("{c}: "));
+    let (a, b) = (clamp("contact c1"), clamp("contact c2"));
+    assert!((a + b - 4231.39).abs() < 2.0, "{a} and {b}");
+    has("at its two ends, of the ");
+    has(", the least of it ");
+    has("has not opened further: ");
+    has("contact c1 has not slid");
+    has("nothing pushes it along, and friction could carry 846.0 N (its coefficient 0.2000 times the clamp)");
+    // What is always said.
+    has(joint::NOT_IN_IT);
+    has("reduced to the 44 corners of the contact faces; the steps settled in ");
+    assert!(!l.iter().any(|x| x.contains("put on once and all together")), "that is said of a study in one step");
+    // Lifted off at one end only (a bracket under a bolt's head, lifted by its middle), which this drawing cannot do: set here by hand.
+    assert!(!l.iter().any(|x| x.contains("OPENED")));
+    let c = &mut f.v.study.shown.as_mut().unwrap().solved.joint.as_mut().unwrap().steps[1][0];
+    c.force -= c.back;
+    c.back = 0.0;
+    let l = study::result_lines(&f.v, f.v.study.shown.as_ref().unwrap());
+    has_in(&l, "contact c1: the joint has OPENED at one of the two ends: nothing presses there now");
+    has_in(&l, " N and 0 N of clamp left between bolt and ");
+    assert!(!l.iter().any(|x| x.contains("contact c2: the joint has OPENED")));
+}
+
+#[test]
+fn a_joint_opened_and_one_slid_say_so() {
+    // Past 5000 / (1 - 0.23139) = 6505 N it is open, and the bolt has it all.
+    let (_, l) = lines(&doc("", &up(7000.0)));
+    for c in ["c1", "c2"] {
+        assert!(l.iter().any(|x| x.starts_with(&format!("contact {c}: the joint has OPENED between bolt and ")) && x.contains("nothing does now")), "{c}");
+    }
+    assert!((said(&l, &["bolt bolt pulls with"], "pulls with ") - 7000.0).abs() < 1.0);
+    assert!(!l.iter().any(|x| x.contains("MPa on average")), "nothing more is said of a contact that has opened");
+    // A post pushed along: the head leans with it, so its clamp falls to 4,661 N at its two ends together, and 0.2 of that is 932 N.
+    let (mut f, l) = lines(&doc("", "load side study=t1 face=[swept extrude leftl1] force=[-920 0 0] body=left\n"));
+    let most = said(&l, &["contact c1 has not slid as a whole"], "of the ");
+    println!("{most} N at the most");
+    assert!((most - 932.0).abs() < 1.0 && l.iter().any(|x| x.contains("contact c1 has not slid as a whole: places creep, by 0.09") && x.contains("friction carries 920.0 N along it")));
+    assert!(!l.iter().any(|x| x.contains("SLID")));
+    // Between that and the refusal below every place gives all it has; which load does that is a matter of a newton, so it is set here by hand.
+    let shown = f.v.study.shown.as_mut().unwrap();
+    let rub = shown.solved.contacts[0].answer.rub.as_mut().unwrap();
+    rub.used = rub.most;
+    let l = study::result_lines(&f.v, f.v.study.shown.as_ref().unwrap());
+    let x = l.iter().find(|x| x.contains("contact c1 has SLID, all of it, by up to 0.09")).expect("slid");
+    assert!(x.contains("Count on friction alone, and tighten more or load less") && !l.iter().any(|x| x.contains("contact c2 has SLID")));
+    // Past it no answer is given.
+    let mut f = open_at(&doc("", "load side study=t1 face=[swept extrude leftl1] force=[-950 0 0] body=left\n"), (900, 700));
+    f.key("x");
+    f.key("r");
+    f.run_here();
+    println!("{:?}", f.status());
+    assert!(f.v.study.shown.is_none() && f.status().iter().any(|s| s.contains("ContactSlips") || s.contains("JointNotSettled")));
+}
+
+#[test]
+fn a_swinging_joint_says_what_the_bolt_feels() {
+    let (mut f, l) = lines(&doc(" cycle=zero-to-max", &up(1000.0)));
+    let has = |w: &str| assert!(l.iter().any(|x| x.contains(w)), "no {w:?}");
+    has("bolt: fatigue, up put on and taken off, tight standing: factor ");
+    // By hand 0.23139 x 1000, but for what the first round lets the joint settle.
+    let swing = said(&l, &["bolt: bolt bolt feels a swing of"], "feels a swing of ");
+    assert!((swing - 231.39).abs() < 0.02 * 231.39, "{swing}");
+    has(joint::SHANK_ONLY);
+    has("step 2 was put on and taken back ");
+    // It was solved for this one way of swinging: another has to be run.
+    f.key("c");
+    assert!(!study::is_current(&f.v));
+}
+
+#[test]
+fn a_bolt_and_a_step_are_put_in_from_the_loads() {
+    let mut f = open_at(&doc("", &up(1000.0)), (900, 700));
+    f.key("x");
+    let rows = f.rows();
+    println!("{}", rows.join("\n"));
+    let at = |f: &F, w: &str| f.rows().iter().position(|r| r.starts_with(w)).unwrap_or_else(|| panic!("no row {w}"));
+    assert!(rows[at(&f, "load tight")].starts_with("load tight: a bolt tightened to 5000 N along on [operand 0 [operand 1 [swept extrude cc]]] of bolt"));
+    // The bolt's own force, and no step asked of the only bolt there is.
+    let go = |f: &mut F, w: &str| {
+        f.v.study.row = at(f, w);
+        f.key("Return");
+        f.key("Return");
+    };
+    let type_in = |f: &mut F, now: &str| {
+        f.typed(now);
+        f.key("Return");
+    };
+    go(&mut f, "load tight");
+    type_in(&mut f, "6000");
+    assert!(f.text().contains("preload=6000 body=bolt\n"), "{:?}", f.status());
+    // A load beside it is asked for its step; nothing typed is after the bolt.
+    go(&mut f, "load up");
+    f.key("Return");
+    let Mode::Draft(d) = f.v.study.mode.clone() else { panic!("{:?}", f.v.study.mode) };
+    println!("{}", study::prompt(&d));
+    assert!(study::prompt(&d).starts_with("the step it goes on in, from 1 (nothing typed: a bolt first, all else after the last bolt): _"));
+    type_in(&mut f, "0");
+    assert!(f.status().iter().any(|s| s.contains("a whole number from 1")));
+    type_in(&mut f, "2");
+    assert!(f.text().contains("force=[0 0 1000] step=2 body=bolt\n"), "{}", f.text());
+    assert!(f.rows()[at(&f, "load up")].contains(", in step 2"));
+    // Taken out again.
+    go(&mut f, "load up");
+    f.key("Return");
+    type_in(&mut f, "");
+    assert!(f.text().contains("force=[0 0 1000] body=bolt\n"));
+    // In the chooser it stands after the loads and before the heats: three heats are gone past from the end.
+    f.v.study.row = at(&f, "+ load");
+    f.key("Return");
+    f.keys(&["Up", "Up", "Up", "Up"]);
+    assert!(matches!(f.v.study.mode, Mode::Choose { at, .. } if at == BOLT_KIND));
+    f.key("Return");
+    assert!(matches!(&f.v.study.mode, Mode::Draft(d) if matches!(d.what, What::Load(LoadKind::Preload(_))) && study::prompt(d).starts_with("click a face for the preload load")));
+    let bolts = f.v.design.journal.doc.stmts.iter().filter(|s| matches!(s.plain(), Stmt::Load { kind: LoadKind::Preload(_), .. })).count();
+    assert_eq!(bolts, 1);
+}

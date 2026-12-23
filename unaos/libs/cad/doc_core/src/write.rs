@@ -546,7 +546,7 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 None => {}
             }
         }
-        Stmt::Support { id, study, kind, face, stands } => {
+        Stmt::Support { id, study, kind, face, stands, step } => {
             use crate::SupportKind as K;
             w.head("support", id);
             w.w("study", study);
@@ -583,8 +583,11 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             if *stands {
                 w.w("swing", "no"); // SR1799
             }
+            if let Some(n) = step {
+                w.f("step", *n as f64); // SR1843
+            }
         }
-        Stmt::Load { id, study, kind, face, stands } => {
+        Stmt::Load { id, study, kind, face, stands, step } => {
             use crate::LoadKind as K;
             w.head("load", id);
             w.w("study", study);
@@ -602,9 +605,13 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 K::Moment(v) => w.arr("moment", v),
                 K::Gravity(v) => w.arr("gravity", v),
                 K::Temperature(t) => w.f("temperature", *t),
+                K::Preload(n) => w.f("preload", *n),
             }
             if *stands {
                 w.w("swing", "no"); // SR1761
+            }
+            if let Some(n) = step {
+                w.f("step", *n as f64); // SR1843
             }
         }
         // FEA-CONDUCTION (SR1736)

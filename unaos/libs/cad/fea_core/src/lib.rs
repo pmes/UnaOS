@@ -333,7 +333,7 @@ impl FeaError {
                 format!("JointTooLarge: the contact faces have {corners} corners, over the {most} a joint in steps is worked out on; make the mesh coarser there, or put fewer bolts in one study")
             }
             FeaError::JointNotSettled { step, sweeps } => format!(
-                "JointNotSettled: in step {step} the contact faces still change after {sweeps} sweeps, as they do very near the load they slip at; no answer is given; load them a little less, or tighten a little more"
+                "JointNotSettled: in step {step} the contact faces still change after {sweeps} sweeps, as they do close to the load they slip at, or past it; no answer is given; load them a little less, or tighten a little more"
             ),
             FeaError::JointOffLaw { off } => format!("JointOffLaw: the answer breaks the contact's own rule by {off:.1e} of its largest force, so it is not given; a finer mesh at the contact can help"),
             FeaError::SwingNotSettled { rounds, off } => format!(

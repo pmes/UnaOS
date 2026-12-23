@@ -135,3 +135,6 @@ wave36-seat/feaheat/parts/hot-bore.vug failures 0
   block mass df7db9b7f9874f65 tess 4018766e1c92b366
 wave36-seat/feaheat/parts/plate-steady-pull.vug failures 0
   plate mass cc3858f52cc90c4f tess a30cf797261e473c
+wave36-seat/feabolt/parts/hold-down-bracket.vug failures 0
+  stud mass 17c8f2462bd6326b tess 0a822eaf751ff480
+  bracket mass 14c64b01d42add02 tess 7fe59611b0983350

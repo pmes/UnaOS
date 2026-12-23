@@ -42,7 +42,7 @@ pub(super) fn choose_key<X: Face>(view: &mut View<X>, what: Choice, at: usize, k
     let n = match what {
         Choice::Material => material_core::Library::builtin().len(),
         Choice::Support => SUPPORT_KINDS.len(),
-        Choice::Load => LOAD_KINDS.len() + HEAT_KINDS.len(),
+        Choice::Load => BOLT_KIND + 1 + HEAT_KINDS.len(),
     };
     match fk {
         Some(FieldKey::Up) => view.study.mode = Mode::Choose { what, at: (at + n - 1) % n },
@@ -67,7 +67,8 @@ pub(super) fn choose_key<X: Face>(view: &mut View<X>, what: Choice, at: usize, k
             }
             c => {
                 let what = kind_default(c, at);
-                view.study.mode = Mode::Draft(Draft { what, face: None, on: None, step: 0, text: String::new(), flag: 0, replaces: None });
+                view.study.mode = Mode::Draft(Draft { what, face: None, on: None, step: 0, text: String::new(), flag: 0, replaces: None, order: None, ordered: false });
+                ask_order(view);
                 enter_step(view);
             }
         },
@@ -80,11 +81,22 @@ pub(super) fn choose_key<X: Face>(view: &mut View<X>, what: Choice, at: usize, k
 /// Prepare the step the draft is on (a typed step starts from its value).
 pub(super) fn enter_step<X: Face>(view: &mut View<X>) {
     if let Mode::Draft(d) = &mut view.study.mode {
-        let st = steps(&d.what);
+        let st = d.steps();
         if let Some(s) = st.get(d.step) {
-            d.text = value_text(&d.what, *s);
+            d.text = match s {
+                Step::Number(joint::ORDER, _) => d.order.map(|n| n.to_string()).unwrap_or_default(),
+                s => value_text(&d.what, *s),
+            };
             d.flag = 0;
         }
+    }
+}
+
+/// FEA-BOLT (SR1843): whether the draft is asked for the step it goes on in.
+fn ask_order<X: Face>(view: &mut View<X>) {
+    let Some((_, study, ..)) = current(view) else { return };
+    if let Mode::Draft(d) = &view.study.mode {
+        view.study.mode = Mode::Draft(d.clone().in_order(&view.design.journal.doc, &study));
     }
 }
 
@@ -92,7 +104,7 @@ pub(super) fn enter_step<X: Face>(view: &mut View<X>) {
 pub(super) fn next_step<X: Face>(view: &mut View<X>) -> bool {
     let Mode::Draft(mut d) = view.study.mode.clone() else { return false };
     d.step += 1;
-    if d.step >= steps(&d.what).len() {
+    if d.step >= d.steps().len() {
         return finish_draft(view, d);
     }
     view.study.mode = Mode::Draft(d);
@@ -106,7 +118,7 @@ pub(super) fn draft_key<X: Face>(view: &mut View<X>, mut d: Draft, k: &str, fk: 
         view.study.hover_face = None;
         return true;
     }
-    let st = steps(&d.what);
+    let st = d.steps();
     let Some(step) = st.get(d.step).copied() else { return false };
     if k == "j" && matches!(d.what, What::Contact { .. }) {
         return bonded::next_joint(view, d, step);
@@ -144,7 +156,7 @@ pub(super) fn draft_key<X: Face>(view: &mut View<X>, mut d: Draft, k: &str, fk: 
         }
         Step::Vector(..) | Step::Number(..) => {
             match (fk, field_char(k)) {
-                (Some(FieldKey::Enter), _) => match apply_value(&mut d.what, step, &d.text.clone()) {
+                (Some(FieldKey::Enter), _) => match if step == Step::Number(joint::ORDER, "") { d.take_order() } else { apply_value(&mut d.what, step, &d.text.clone()) } {
                     Ok(()) => {
                         view.study.status = None;
                         view.study.mode = Mode::Draft(d);
@@ -245,7 +257,7 @@ pub(super) fn enter_row<X: Face>(view: &mut View<X>, kind: RowKind) -> bool {
                 Some(Stmt::Study { kind, modes, .. }) => (*kind, *modes),
                 _ => (None, None),
             };
-            view.study.mode = Mode::Draft(Draft { what: What::Study { h, quarter, kind, modes }, face: None, on: None, step: 0, text: String::new(), flag: 0, replaces: Some(i) });
+            view.study.mode = Mode::Draft(Draft { what: What::Study { h, quarter, kind, modes }, face: None, on: None, step: 0, text: String::new(), flag: 0, replaces: Some(i), order: None, ordered: false });
             enter_step(view);
             true
         }
@@ -270,7 +282,8 @@ pub(super) fn enter_row<X: Face>(view: &mut View<X>, kind: RowKind) -> bool {
                 _ => return false,
             };
             let on = doc.stmts[i].more().first().cloned();
-            view.study.mode = Mode::Draft(Draft { what, face, on, step: 0, text: String::new(), flag: 0, replaces: Some(i) });
+            view.study.mode = Mode::Draft(Draft { what, face, on, step: 0, text: String::new(), flag: 0, replaces: Some(i), order: None, ordered: false });
+            ask_order(view);
             enter_step(view);
             true
         }

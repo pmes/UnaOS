@@ -160,7 +160,7 @@ fn go(s: &BondedStudy, off: Option<f64>, watch: &mut dyn FnMut(Progress) -> bool
         return Err(FeaError::TooLarge { elements: a.elements(), dofs: a.dofs(), bytes: base, budget: t.budget });
     }
     let (k, peak) = crate::solve::assembled(&w, &a, &d, base, watch)?;
-    let got = contact::walk(&w, &a, &fr, &d, c, k, &Walk { steps: &puts, bolts: &bolts, off: swing.as_ref(), most: t.most_corners }, base, peak, watch)?;
+    let got = contact::walk(&w, &a, &fr, &d, c, k, &Walk { steps: &puts, bolts: &bolts, off: swing.as_ref(), most: t.most_corners, sweeps: t.most_sweeps }, base, peak, watch)?;
     let mut sv = got.solved;
     let mut read = |at: usize, x: Stand, f: &[f64]| -> Result<BondedResult, FeaError> {
         let mut w = as_one(&states[at], &mesh, &parts[at]);

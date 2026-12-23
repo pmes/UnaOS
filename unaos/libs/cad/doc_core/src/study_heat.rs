@@ -253,6 +253,11 @@ pub(super) fn run_several(s: &StudyOut, st: &fea_core::bonded::BondedStudy, w: W
     let heat = of_several(s, st, w)?;
     let mut x = st.clone();
     x.heat = heat.as_ref().map(|h| &h.temperatures);
+    // FEA-BOLT (SR1842): a study in steps swings its last one.
+    if let (Some(c), true) = (s.cycle, s.stepped()) {
+        let (r, z) = super::joint::swung(&x, c, w)?;
+        return Ok((r, With { heat, swing: Some(z) }));
+    }
     let mut r = fea_core::bonded::run_watched(&x, w)?;
     let swing = if s.some_stand() {
         let mut y = fea_core::swinging_bodies(&x, &s.stands, &s.support_stands)?;

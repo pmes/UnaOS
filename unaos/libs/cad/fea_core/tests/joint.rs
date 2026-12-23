@@ -12,8 +12,8 @@ mod bonded_common;
 use bench::{iso_nu, name_where, quarter_annulus};
 use bonded_common::*;
 use fea_core::bonded::{BondedResult, BondedStudy, run, run_swung, run_watched};
-use fea_core::contact::{Bolt, Contact, MOST_SWEEPS};
-use fea_core::{Cycle, FeaError, Load, Stage, Support};
+use fea_core::contact::{Bolt, Contact};
+use fea_core::{Cycle, FeaError, Load, Progress, Stage, Support};
 use geom_core::Vec3;
 use material_core::Material;
 
@@ -92,6 +92,7 @@ fn the_joint_diagram() {
             let b = &h.bolts[0];
             let want = if share < 1.0 { f + SHARE * by } else { by };
             let clamp = h.steps[1][0].force;
+            assert_eq!(h.steps[1][0].back, 0.0);
             println!("heads {times:e}, mu {mu:?}, {share} of {opens:.2} N: {:.6} then {:.6} N, by hand {want:.6} ({:+.1e}); clamp {:.4} then {clamp:.4}; {:?} sweeps", b.forces[0], b.forces[1], b.forces[1] / want - 1.0, h.steps[0][0].force, h.sweeps);
             assert!((b.forces[0] / f - 1.0).abs() < 1e-8 && b.asked == f && (h.steps[0][0].force / f - 1.0).abs() < 1e-6);
             assert!((b.forces[1] / want - 1.0).abs() < if share < 1.0 { off } else { 1e-7 });
@@ -115,6 +116,8 @@ fn a_tight_bolt_feels_its_share_of_the_swing() {
         let want = SHARE * if cycle == Cycle::Reversed { 1200.0 } else { 600.0 };
         println!("mu {mu:?} {cycle:?}: {:.4} to {:.4} N in the shank, a swing of {:.4}, by hand {want:.4}; {} rounds", shank(&off), shank(&on), shank(&on) - shank(&off), on.history.as_ref().unwrap().rounds);
         assert!(((shank(&on) - shank(&off)) / want - 1.0).abs() < 1e-3);
+        let b = &on.history.as_ref().unwrap().bolts[0];
+        assert!(((b.forces[1] - b.other.unwrap()) / want - 1.0).abs() < 1e-4, "{b:?}");
         assert!((2..=8).contains(&on.history.as_ref().unwrap().rounds));
     }
     // Loose, it feels all of it.
@@ -153,7 +156,7 @@ fn two_plates_hold_mu_f() {
     let st = lib("steel-s235");
     let p = plates();
     let (mu, f) = (0.2, 5000.0);
-    for share in [0.5, 0.99] {
+    for share in [0.5, 0.99, 0.999] {
         let r = run(&pressed(&p, &st, mu, f, share * mu * f)).unwrap();
         let h = r.history.unwrap();
         println!("{share} of mu F: held, {:.3} N of friction, slid by {:.2e} mm, {:?} sweeps", h.steps[1][0].side.x, h.steps[1][0].far, h.sweeps);
@@ -161,9 +164,9 @@ fn two_plates_hold_mu_f() {
         // Newton's leap: by sweeps alone 0.99 took 5,798.
         assert!(h.sweeps[1] <= 1024, "{:?}", h.sweeps);
     }
-    let e = run(&pressed(&p, &st, mu, f, 1.01 * mu * f)).unwrap_err();
+    let e = run(&pressed(&p, &st, mu, f, 1.001 * mu * f)).unwrap_err();
     println!("{e}");
-    assert!(matches!(e, FeaError::ContactSlips { bodies: [1, 0], .. } | FeaError::JointNotSettled { step: 2, sweeps: MOST_SWEEPS }), "{e}");
+    assert!(matches!(e, FeaError::ContactSlips { bodies: [1, 0], .. } | FeaError::JointNotSettled { step: 2, .. }), "{e}");
 }
 
 /// A LAP JOINT: two plates of [`plates`], a bolt through them with play all round, heads and all of steel. Friction between the plates and the
@@ -389,17 +392,15 @@ fn what_steps_refuse() {
     // Stopped where it is asked to; still going past what was expected, it says so.
     let q = plates();
     let s = pressed(&q, &st, 0.2, 5000.0, 999.9);
-    let (mut said, mut last) = (Vec::new(), 0);
-    let e = run_watched(&s, &mut |x| {
-        if let Stage::Stepping { sweeps, .. } = x.stage {
-            (last, said) = (sweeps, vec![x.words()]);
-        }
-        last < 3000
-    })
-    .unwrap_err();
-    println!("{e}: {said:?}");
-    assert!(matches!(e, FeaError::Stopped { stage: Stage::Stepping { step: 2, .. } }) && said[0].contains("still going") && said[0].contains("20000"));
-    let e = run(&s).unwrap_err();
+    let e = run_watched(&s, &mut |x| !matches!(x.stage, Stage::Reducing)).unwrap_err();
     println!("{e}");
-    assert!(matches!(e, FeaError::JointNotSettled { step: 2, sweeps: MOST_SWEEPS }) && e.to_string().contains("tighten a little more"));
+    assert!(matches!(e, FeaError::Stopped { stage: Stage::Reducing }));
+    let words = |sweeps| Progress { stage: Stage::Stepping { step: 2, of: 3, sweeps }, fraction: None, work: None }.words();
+    println!("{}\n{}", words(64), words(2048));
+    assert!(words(64).ends_with("step 2 of 3") && words(2048).contains("still going: 2048 sweeps where 2000") && words(2048).contains("20000"));
+    let mut few = s.clone();
+    few.most_sweeps = 5;
+    let e = run(&few).unwrap_err();
+    println!("{e}");
+    assert!(matches!(e, FeaError::JointNotSettled { step: 1, sweeps: 5 }) && e.to_string().contains("tighten a little more"));
 }

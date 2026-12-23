@@ -82,6 +82,8 @@ pub struct BondedStudy<'a> {
     pub reduced: bool,
     /// The contact corners such a study may have before `JointTooLarge` ([`contact::MOST_CORNERS`]).
     pub most_corners: usize,
+    /// The sweeps of one step before `JointNotSettled` ([`contact::MOST_SWEEPS`]).
+    pub most_sweeps: usize,
     /// Start the passes from every contact open instead of closed: the settled answer is the same.
     pub start_open: bool,
     /// FEA-COULOMB (SR1795): start a contact with friction from every corner stuck instead of sliding: the settled answer is the same.
@@ -102,7 +104,7 @@ pub struct BondedStudy<'a> {
 
 impl<'a> BondedStudy<'a> {
     pub fn new(bodies: Vec<BondedBody<'a>>, tol: Tol) -> BondedStudy<'a> {
-        BondedStudy { bodies, supports: Vec::new(), loads: Vec::new(), contacts: Vec::new(), bolts: Vec::new(), load_steps: Vec::new(), support_steps: Vec::new(), reduced: false, most_corners: contact::MOST_CORNERS, start_open: false, start_stuck: false, most_passes: contact::MOST_PASSES, reuse: contact::Reuse::Cheaper, most_iterations: None, road: Road::Auto, precond: Precond::Sa, budget: usize::MAX, tol, heat: None }
+        BondedStudy { bodies, supports: Vec::new(), loads: Vec::new(), contacts: Vec::new(), bolts: Vec::new(), load_steps: Vec::new(), support_steps: Vec::new(), reduced: false, most_corners: contact::MOST_CORNERS, most_sweeps: contact::MOST_SWEEPS, start_open: false, start_stuck: false, most_passes: contact::MOST_PASSES, reuse: contact::Reuse::Cheaper, most_iterations: None, road: Road::Auto, precond: Precond::Sa, budget: usize::MAX, tol, heat: None }
     }
 
     /// Body `i` as a study of its own (its mesh, material, supports and loads; the gravity and the temperature are every

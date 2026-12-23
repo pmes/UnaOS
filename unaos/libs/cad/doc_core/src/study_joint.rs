@@ -1,0 +1,107 @@
+//! A STUDY IN STEPS (FEA-BOLT, LEDGER SR1843): bolts tightened by `preload=`, loads put on by `step=`, as a solved study carries them.
+
+use super::*;
+use fea_core::bonded::{BondedResult, BondedStudy, run_swung};
+use fea_core::contact::{BoltResult, History, StepContact};
+
+/// One bolt, by its preload's statement.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SolvedBolt {
+    pub id: String,
+    pub of: String,
+    pub answer: BoltResult,
+}
+
+/// How a joint came to where it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SolvedJoint {
+    pub bolts: Vec<SolvedBolt>,
+    /// What went on in each step, by the statements' ids; and each contact at its end, in the study's order.
+    pub order: Vec<Vec<String>>,
+    pub steps: Vec<Vec<StepContact>>,
+    pub corners: usize,
+    pub sweeps: Vec<usize>,
+    /// The rounds the last step swung before it repeated (0: it does not swing).
+    pub rounds: usize,
+}
+
+impl SolvedJoint {
+    pub(super) fn of(s: &StudyOut, h: History) -> SolvedJoint {
+        let names = s.bodies();
+        let bolts = s.bolts.iter().zip(h.bolts).map(|((i, _), answer)| SolvedBolt { id: i.id.clone(), of: names[answer.body].clone(), answer }).collect();
+        let order = (1..=h.steps.len())
+            .map(|k| {
+                let bolts = s.bolts.iter().filter(|b| b.1.step == k).map(|b| b.0.id.clone());
+                let moved = s.supports.iter().zip(&s.support_steps).filter(|x| x.0.1.moves() && *x.1 == k).map(|x| x.0.0.id.clone());
+                let loads = s.loads.iter().zip(&s.load_steps).filter(|x| *x.1 == k).map(|x| x.0.0.id.clone());
+                bolts.chain(moved).chain(loads).collect()
+            })
+            .collect();
+        SolvedJoint { bolts, order, steps: h.steps, corners: h.corners, sweeps: h.sweeps, rounds: h.rounds }
+    }
+}
+
+impl StudyOut {
+    /// Some of it is put on in an order.
+    pub fn stepped(&self) -> bool {
+        !self.bolts.is_empty() || self.load_steps.iter().chain(&self.support_steps).any(|&k| k != 1)
+    }
+
+    pub fn last_step(&self) -> usize {
+        let steps = self.load_steps.iter().chain(&self.support_steps).copied();
+        steps.chain(self.bolts.iter().map(|b| b.1.step)).max().unwrap_or(1)
+    }
+
+    /// Refused before a mesh is made: an order in a study with nothing in contact, or with heat. (The rest fea_core refuses.)
+    pub(super) fn in_order(&self) -> Result<(), StudyFault> {
+        let refuse = |error: FeaError| Err(StudyFault::Fea { id: self.id.clone(), line: self.line, said: error.to_string(), error });
+        if !self.stepped() {
+            return Ok(());
+        }
+        if self.contacts.is_empty() {
+            return refuse(FeaError::StepsWithoutContact);
+        }
+        if !self.heats.is_empty() || self.loads.iter().any(|l| matches!(l.1, fea_core::Load::Temperature { .. })) {
+            return refuse(FeaError::HeatInSteps);
+        }
+        let last = self.last_step();
+        let moves = self.supports.iter().zip(&self.support_steps).filter(|x| x.0.1.moves()).map(|x| *x.1);
+        let on: Vec<usize> = self.load_steps.iter().copied().chain(moves).chain(self.bolts.iter().map(|b| b.1.step)).collect();
+        let fit = self.contacts.iter().any(|c| c.1.over != 0.0);
+        match (1..=last).find(|k| !on.contains(k) && !(*k == 1 && fit)) {
+            Some(step) => refuse(FeaError::StepEmpty { step, last }),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The last step swinging as `c` says: the answer with it on, and beside it the swinging part of every stress, which fea_core's `beside` reads:
+/// what taking it off changes, or half of what turning it round does.
+pub(super) fn swung(x: &BondedStudy, c: fea_core::Cycle, w: &mut dyn FnMut(fea_core::Progress) -> bool) -> Result<(BondedResult, BondedResult), FeaError> {
+    let (mut on, mut off) = run_swung(x, c, w)?;
+    let share = if c == fea_core::Cycle::Reversed { 0.5 } else { 1.0 };
+    for (a, b) in on.bodies.iter().zip(&mut off.bodies) {
+        let (a, b) = (&a.result, &mut b.result);
+        b.nodal_stress.iter_mut().zip(&a.nodal_stress).for_each(|(b, a)| *b = core::array::from_fn(|k| share * (a[k] - b[k])));
+        b.nodal_von_mises = b.nodal_stress.iter().map(fea_core::von_mises).collect();
+    }
+    on.cost.bytes = on.cost.bytes.max(off.cost.bytes);
+    Ok((on, off))
+}
+
+/// How many corners the contact faces of `s` have on its mesh `m`, said before they are worked out; nothing of a study without steps.
+pub(super) fn corners_words(s: &StudyOut, m: &volmesh_core::BondedMesh) -> String {
+    if !s.stepped() {
+        return String::new();
+    }
+    let on = |c: &fea_core::contact::Contact| -> usize {
+        let [a, b] = c.bodies;
+        let x = &m.bodies[a];
+        let mut at: Vec<u32> = x.mesh.boundary.iter().filter(|t| x.glued.contains(&(t.face, b))).flat_map(|t| t.nodes[..3].iter().copied()).collect();
+        at.sort_unstable();
+        at.dedup();
+        at.len()
+    };
+    let corners: usize = s.contacts.iter().map(|c| on(&c.1)).sum();
+    alloc::format!("; {corners} corners on the contact faces, {} steps", s.last_step())
+}

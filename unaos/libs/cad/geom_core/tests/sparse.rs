@@ -7,7 +7,7 @@
 //! each test also asserts is named in its comment.
 
 use geom_core::linalg::{
-    EnvelopeFactor, Pcg, Precond, Solution, SolveRefusal, SplitMix64, SymCsr, jacobi_sym, profile, rcm, solve_pcg,
+    BLOCK, EnvelopeFactor, Pcg, Precond, Solution, SolveRefusal, SplitMix64, SymCsr, jacobi_sym, profile, rcm, solve_pcg,
 };
 
 const ANY: usize = usize::MAX;
@@ -490,3 +490,20 @@ const AGREE: f64 = 2e-12;
 const ENV_PIVOT: usize = 2;
 /// The RCM envelope of the k = 10 7-point grid: measured 57,462 (natural 90,909; shuffled 370,595; RCM of the shuffle 57,462).
 const RCM_PROFILE: usize = 57_462;
+
+/// LINALG-BLOCK (SR1844): eight right sides at once give what each gives alone, to rounding.
+#[test]
+fn a_block_of_right_sides_gives_each_ones_answer() {
+    let k = 9;
+    let a = SymCsr::from_triplets(k * k * k, &grid3(k), ANY).unwrap();
+    let n = a.n();
+    let f = EnvelopeFactor::factor(&a, ANY).unwrap();
+    let mut rng = SplitMix64::new(7);
+    let sides: Vec<Vec<f64>> = (0..BLOCK).map(|c| (0..n).map(|_| if c == BLOCK - 1 { 0.0 } else { rng.next_f64() - 0.5 }).collect()).collect();
+    let mut b: Vec<[f64; BLOCK]> = (0..n).map(|i| std::array::from_fn(|c| sides[c][i])).collect();
+    f.solve_block(&mut b).unwrap();
+    let worst = (0..BLOCK - 1).map(|c| rel_err(&b.iter().map(|r| r[c]).collect::<Vec<_>>(), &f.solve(&a, &sides[c], ANY).unwrap().x)).fold(0.0, f64::max);
+    println!("a block of {BLOCK} on {n} unknowns: {worst:.1e} from each alone");
+    assert!(worst < 1e-14 && b.iter().all(|r| r[BLOCK - 1] == 0.0));
+    assert!(matches!(f.solve_block(&mut b[1..]), Err(SolveRefusal::Dimension { expected, got, .. }) if (expected, got) == (n, n - 1)));
+}

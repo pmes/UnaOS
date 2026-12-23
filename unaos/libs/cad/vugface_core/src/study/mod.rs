@@ -49,6 +49,7 @@ mod bonded; // FEA-MULTIMATERIAL (SR1588)
 mod kinds;
 pub mod fatigue; // FEA-FATIGUE (SR1733)
 mod heat; // FEA-CONDUCTION (SR1736)
+pub mod joint; // FEA-BOLT (SR1843)
 pub use rows::*;
 pub use keys::*;
 pub use run::*;
@@ -85,6 +86,8 @@ pub const SUPPORT_KINDS: [&str; 7] = ["fixed", "roller", "cylinder", "moved", "c
 pub const LOAD_KINDS: [&str; 7] = ["force", "pressure", "bearing", "remote", "moment", "gravity", "temperature"];
 /// FEA-CONDUCTION (SR1736): what is known of the heat at a face, after the loads in their chooser (doc_core `HeatKind::key`).
 pub const HEAT_KINDS: [&str; 3] = doc_core::HEAT_KEYS;
+/// FEA-BOLT (SR1843): in that chooser between the loads and what is known of the heat: a body tightened to a force.
+pub const BOLT_KIND: usize = LOAD_KINDS.len();
 /// A point pick snaps to a body vertex or a straight edge's midpoint within this many surface pixels.
 pub const SNAP_PX: f64 = 8.0;
 /// The limits a face that names none runs under; vug-view sets its own (lib.rs `STUDY_LIMITS`), said in a refusal.
@@ -221,6 +224,10 @@ pub struct Draft {
     pub text: String,
     pub flag: usize,
     pub replaces: Option<usize>,
+    /// FEA-BOLT (SR1843): the step a load or a moved support of a study in steps goes on in; None: the document says none, or none is asked.
+    pub order: Option<u32>,
+    /// It is asked: the study tightens a bolt, or the statement has one already.
+    pub ordered: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -508,6 +515,7 @@ pub fn load_words(k: &LoadKind) -> String {
         LoadKind::Moment(m) => format!("moment {} N mm", vec3(m)),
         LoadKind::Gravity(g) => format!("gravity {} mm/s²", vec3(g)),
         LoadKind::Temperature(t) => format!("a uniform temperature change of {} K", plain(*t)),
+        LoadKind::Preload(n) => format!("a bolt tightened to {} N along", plain(*n)),
     }
 }
 

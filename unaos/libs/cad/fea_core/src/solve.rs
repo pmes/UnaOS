@@ -29,7 +29,7 @@ use alloc::vec::Vec;
 
 use geom_core::Vec3;
 use geom_core::linalg::sa::Sa;
-use geom_core::linalg::{EnvelopeFactor, Pcg, Precond, Solution, SolveRefusal, SymCsr, floor_bound, norm_inf, rcm, rcm_bytes, solve_pcg_sa_watched, solve_pcg_watched};
+use geom_core::linalg::{BLOCK, EnvelopeFactor, Pcg, Precond, Solution, SolveRefusal, SymCsr, floor_bound, norm_inf, rcm, rcm_bytes, solve_pcg_sa_watched, solve_pcg_watched};
 
 use crate::FeaError;
 use crate::assemble::{Mats, assemble_mats};
@@ -161,6 +161,37 @@ impl Factored {
             }
         }
         Ok(x)
+    }
+}
+
+impl Factored {
+    /// [`Factored::solve`] of several right sides, [`BLOCK`] at a time.
+    pub fn solve_all(&self, list: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, FeaError> {
+        let get = |v: &[f64], i: usize| Vec3::new(v[3 * i], v[3 * i + 1], v[3 * i + 2]);
+        let mut out = Vec::with_capacity(list.len());
+        for some in list.chunks(BLOCK) {
+            let mut b = vec![[0.0f64; BLOCK]; self.held.len()];
+            for (c, v) in some.iter().enumerate() {
+                for (i, q) in self.qs.iter().enumerate() {
+                    let x = rot_t(q, get(v, i));
+                    for (k, x) in [x.x, x.y, x.z].into_iter().enumerate() {
+                        b[3 * i + k][c] = if self.held[3 * i + k] { 0.0 } else { x };
+                    }
+                }
+            }
+            self.fac.solve_block(&mut b)?;
+            for c in 0..some.len() {
+                let mut x: Vec<f64> = b.iter().map(|r| r[c]).collect();
+                for (i, q) in self.qs.iter().enumerate() {
+                    if let Some(m) = q {
+                        let g = m.mul_vec3(get(&x, i));
+                        (x[3 * i], x[3 * i + 1], x[3 * i + 2]) = (g.x, g.y, g.z);
+                    }
+                }
+                out.push(x);
+            }
+        }
+        Ok(out)
     }
 }
 

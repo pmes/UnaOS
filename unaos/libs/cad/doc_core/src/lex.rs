@@ -282,7 +282,7 @@ pub fn read_with(text: &str, lib: &dyn Lib) -> Result<Doc, Refusal> {
 /// expression parsed and resolved, never evaluated, and kept), every later expression reads it. [`crate::replay_with`]'s.
 pub(crate) fn read_in(text: &str, lib: &dyn Lib, overrides: &BTreeMap<String, f64>) -> Result<Doc, Refusal> {
     let mut doc: Option<Doc> = None;
-    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false, bodies: BTreeMap::new(), params: BTreeMap::new(), overrides: overrides.clone(), ents: BTreeMap::new(), at: 0, combining: BTreeMap::new(), lin: 0.0, materials: BTreeMap::new(), kinds: BTreeMap::new(), cycled: Vec::new(), heated: Vec::new(), warmed: BTreeMap::new(), sources: BTreeMap::new() }; // VUGDOCNAMES (SR1339): ents, at // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies; VUGDOCPARAM (SR1334): params
+    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false, bodies: BTreeMap::new(), params: BTreeMap::new(), overrides: overrides.clone(), ents: BTreeMap::new(), at: 0, combining: BTreeMap::new(), lin: 0.0, materials: BTreeMap::new(), kinds: BTreeMap::new(), cycled: Vec::new(), touching: Vec::new(), ordered: BTreeMap::new(), standing: Vec::new(), heated: Vec::new(), warmed: BTreeMap::new(), sources: BTreeMap::new() }; // VUGDOCNAMES (SR1339): ents, at // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies; VUGDOCPARAM (SR1334): params
     for (n, raw) in text.split('\n').enumerate() {
         let line = n as u32 + 1;
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
@@ -298,6 +298,7 @@ pub(crate) fn read_in(text: &str, lib: &dyn Lib, overrides: &BTreeMap<String, f6
             doc = Some(d);
         }
     }
+    st.settled()?;
     doc.ok_or(Refusal { line: 1, col: 1, what: What::NoHeader })
 }
 
@@ -365,6 +366,11 @@ struct State {
     kinds: BTreeMap<String, &'static str>,
     /// FEA-FATIGUE (SR1732): the studies with a `cycle=`.
     cycled: Vec<String>,
+    /// FEA-BOLT (SR1843): the contacts of those studies, the studies in steps, and what of a study stands while the rest swings: whether
+    /// they go together is known when all is read ([`State::settled`]).
+    touching: Vec<(String, String, u32, u32)>,
+    ordered: BTreeMap<String, (String, u32, u32)>,
+    standing: Vec<(String, String, u32, u32)>,
     /// FEA-CONDUCTION (SR1736): each study with a `heat`; with a temperature load, and with a contact, and that statement.
     heated: Vec<String>,
     warmed: BTreeMap<String, String>,
@@ -372,6 +378,26 @@ struct State {
 }
 
 impl State {
+    /// FEA-BOLT (SR1843): what only the whole text can say: a swinging study with a contact is one in steps, and there nothing is marked to stand.
+    fn settled(&self) -> Result<(), Refusal> {
+        for (study, contact, line, col) in &self.touching {
+            if !self.ordered.contains_key(study) {
+                return Err(Refusal { line: *line, col: *col, what: What::ContactOnCycle { study: study.clone(), contact: contact.clone() } });
+            }
+        }
+        for (study, item, line, col) in &self.standing {
+            if self.ordered.contains_key(study) {
+                return Err(Refusal { line: *line, col: *col, what: What::SwingInSteps { study: study.clone(), item: item.clone() } });
+            }
+        }
+        for (study, (item, line, col)) in &self.ordered {
+            if let Some(kind) = self.kinds.get(study) {
+                return Err(Refusal { line: *line, col: *col, what: What::StepOnKind { study: study.clone(), kind: kind.to_string(), item: item.clone() } });
+            }
+        }
+        Ok(())
+    }
+
     fn declare(&mut self, id: (String, u32), line: u32, kind: Kind, sketch: Option<String>) -> Result<String, Refusal> {
         if self.decls.contains_key(&id.0) {
             return Err(Refusal { line, col: id.1, what: What::DuplicateId(id.0) });
@@ -1055,9 +1081,15 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                 }
                 Some(v) => return Err(bad(&v, "swing", line)),
             };
+            let step = words::step(&mut f, line)?;
+            if let (Some((_, col)), false) = (step, kind.moves()) {
+                return Err(Refusal { line, col, what: What::StepOnFixed { support: id.0 } });
+            }
             f.done()?;
+            let col = id.1;
             let id = st.declare(id, line, Kind::Analysis, None)?;
-            Stmt::Support { id, study, kind, face, stands }
+            st.in_order(&study, &id, stands, step.is_some(), line, col);
+            Stmt::Support { id, study, kind, face, stands, step: step.map(|x| x.0) }
         }
         "load" => {
             let id = need_id(tid, line, vcol)?;
@@ -1079,6 +1111,14 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                     st.warmed.insert(study.clone(), id.0.clone());
                     LoadKind::Temperature(f.f64("temperature")?)
                 }
+                "preload" => {
+                    let v = f.req("preload")?;
+                    let x = num(&v, "preload", line)?;
+                    if !(x > 0.0) {
+                        return Err(bad(&v, "preload", line));
+                    }
+                    LoadKind::Preload(x)
+                }
                 _ => LoadKind::Gravity(f.nums::<3>("gravity")?),
             };
             let face = match kind {
@@ -1095,9 +1135,12 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                 }
                 Some(v) => return Err(bad(&v, "swing", line)),
             };
+            let step = words::step(&mut f, line)?;
             f.done()?;
+            let col = id.1;
             let id = st.declare(id, line, Kind::Analysis, None)?;
-            Stmt::Load { id, study, kind, face, stands }
+            st.in_order(&study, &id, stands, step.is_some() || matches!(kind, LoadKind::Preload(_)), line, col);
+            Stmt::Load { id, study, kind, face, stands, step: step.map(|x| x.0) }
         }
         "contact" => words::contact(need_id(tid, line, vcol)?, f, st)?, // FEA-CONTACT (SR1636)
         "heat" => words::heat(need_id(tid, line, vcol)?, f, st)?, // FEA-CONDUCTION (SR1736)
