@@ -31,3 +31,6 @@ bending for good, and it comes at the end of the shake where the small force poi
 It is solved twice, so it takes about twice as long.
 
 A support you move goes on swinging with the loads. A word to make it stand can be added.
+
+## Parts that slide on each other
+Still without friction. I now know why the trial of it would not settle: one spot that barely slides kept turning its friction from side to side. There is a way to cure that, not tried yet.

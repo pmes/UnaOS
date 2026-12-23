@@ -1,0 +1,58 @@
+   pass 7: corners 0, stick/slip 0, load moved 1.0e-1; pressed 34, stuck 0; 140 it
+   pass 8: corners 0, stick/slip 0, load moved 1.0e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 6.9e-3; slides 1.139e-4 mm; presses 77.01 N of 132.66; its friction turned 6.8 degrees, size 7.687 -> 7.701 N
+   pass 9: corners 0, stick/slip 0, load moved 6.9e-3; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 1.3e-2; slides 1.185e-4 mm; presses 77.02 N of 132.71; its friction turned 12.5 degrees, size 7.701 -> 7.702 N
+   pass 10: corners 0, stick/slip 0, load moved 1.3e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 2.3e-2; slides 1.134e-4 mm; presses 77.00 N of 132.63; its friction turned 23.1 degrees, size 7.702 -> 7.700 N
+   pass 11: corners 0, stick/slip 0, load moved 2.3e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 3.8e-2; slides 1.426e-4 mm; presses 77.02 N of 132.78; its friction turned 38.4 degrees, size 7.700 -> 7.702 N
+   pass 12: corners 0, stick/slip 0, load moved 3.8e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 5.7e-2; slides 1.375e-4 mm; presses 76.95 N of 132.54; its friction turned 58.7 degrees, size 7.702 -> 7.695 N
+   pass 13: corners 0, stick/slip 0, load moved 5.7e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 6.9e-2; slides 2.160e-4 mm; presses 77.01 N of 132.92; its friction turned 72.8 degrees, size 7.695 -> 7.701 N
+   pass 14: corners 0, stick/slip 0, load moved 6.9e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.4e-2; slides 1.721e-4 mm; presses 76.89 N of 132.48; its friction turned 79.2 degrees, size 7.701 -> 7.689 N
+   pass 15: corners 0, stick/slip 0, load moved 7.4e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 2.419e-4 mm; presses 76.99 N of 132.97; its friction turned 81.0 degrees, size 7.689 -> 7.699 N
+   pass 16: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 1.766e-4 mm; presses 76.89 N of 132.47; its friction turned 80.9 degrees, size 7.699 -> 7.689 N
+   pass 17: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 2.416e-4 mm; presses 76.99 N of 132.97; its friction turned 80.9 degrees, size 7.689 -> 7.699 N
+   pass 18: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 1.766e-4 mm; presses 76.89 N of 132.47; its friction turned 80.9 degrees, size 7.699 -> 7.689 N
+   pass 19: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 2.416e-4 mm; presses 76.99 N of 132.97; its friction turned 80.9 degrees, size 7.689 -> 7.699 N
+   pass 20: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 1.766e-4 mm; presses 76.89 N of 132.47; its friction turned 80.9 degrees, size 7.699 -> 7.689 N
+   pass 21: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 2.416e-4 mm; presses 76.99 N of 132.97; its friction turned 80.9 degrees, size 7.689 -> 7.699 N
+   pass 22: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 1.766e-4 mm; presses 76.89 N of 132.47; its friction turned 80.9 degrees, size 7.699 -> 7.689 N
+   pass 23: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 2.416e-4 mm; presses 76.99 N of 132.97; its friction turned 80.9 degrees, size 7.689 -> 7.699 N
+   pass 24: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 1.766e-4 mm; presses 76.89 N of 132.47; its friction turned 80.9 degrees, size 7.699 -> 7.689 N
+   pass 25: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 2.416e-4 mm; presses 76.99 N of 132.97; its friction turned 80.9 degrees, size 7.689 -> 7.699 N
+   pass 26: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 1.766e-4 mm; presses 76.89 N of 132.47; its friction turned 80.9 degrees, size 7.699 -> 7.689 N
+   pass 27: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 2.416e-4 mm; presses 76.99 N of 132.97; its friction turned 80.9 degrees, size 7.689 -> 7.699 N
+   pass 28: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 1.766e-4 mm; presses 76.89 N of 132.47; its friction turned 80.9 degrees, size 7.699 -> 7.689 N
+   pass 29: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 2.416e-4 mm; presses 76.99 N of 132.97; its friction turned 80.9 degrees, size 7.689 -> 7.699 N
+   pass 30: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 1.766e-4 mm; presses 76.89 N of 132.47; its friction turned 80.9 degrees, size 7.699 -> 7.689 N
+   pass 31: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 2.416e-4 mm; presses 76.99 N of 132.97; its friction turned 80.9 degrees, size 7.689 -> 7.699 N
+   pass 32: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 1.766e-4 mm; presses 76.89 N of 132.47; its friction turned 80.9 degrees, size 7.699 -> 7.689 N
+   pass 33: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 2.416e-4 mm; presses 76.99 N of 132.97; its friction turned 80.9 degrees, size 7.689 -> 7.699 N
+   pass 34: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 1.766e-4 mm; presses 76.89 N of 132.47; its friction turned 80.9 degrees, size 7.699 -> 7.689 N
+   pass 35: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
+      corner 137 at (-5.00, -0.04, 2.02): moved 7.5e-2; slides 2.416e-4 mm; presses 76.99 N of 132.97; its friction turned 80.9 degrees, size 7.689 -> 7.699 N
+   pass 36: corners 0, stick/slip 0, load moved 7.5e-2; pressed 34, stuck 0; 139 it
