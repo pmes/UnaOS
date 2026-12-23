@@ -50,3 +50,18 @@ fn across_a_slanted_mouth() {
         }
     }
 }
+
+/// SLANTED-EDGE (LEDGER SR1811): an oil hole drilled at 45 degrees across a shaft's end edge.
+#[test]
+fn a_slanted_hole_across_an_end_edge() {
+    let across = Transform::new(Quat::from_axis_angle(Vec3::X, -core::f64::consts::FRAC_PI_4).unwrap(), 1.0, Vec3::new(0.0, -28.0, 0.0)).unwrap();
+    let b = difference(&rod(12.0, 0.0, 40.0), &cylinder(1.5, 80.0, T).unwrap().transformed(&across).unwrap(), T).unwrap();
+    assert!(b.edges.iter().any(|e| matches!(e.curve, brep_core::Curve::CylCyl(_))) && b.edges.iter().any(|e| matches!(e.curve, brep_core::Curve::Ellipse { .. })), "it leaves the round and the end");
+    let hdr = Header { name: "part", timestamp: "2026-12-23T00:00:00", author: "Vug", organization: "UnaOS", originating_system: "step_core tests", description: "" };
+    let back = read(&write(core::slice::from_ref(&b), &hdr, T).unwrap(), T).unwrap().remove(0);
+    validate(&back, T).unwrap();
+    assert_eq!((back.faces.len(), back.edges.len()), (b.faces.len(), b.edges.len()));
+    for (x, y) in [(volume(&back).unwrap(), volume(&b).unwrap()), (area(&back).unwrap(), area(&b).unwrap())] {
+        assert!((x - y).abs() <= 1e-13 * y, "{x} {y}");
+    }
+}

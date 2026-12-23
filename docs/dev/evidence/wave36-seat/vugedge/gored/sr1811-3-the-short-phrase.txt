@@ -1,0 +1,10 @@
+file: unaos/libs/cad/brep_core/src/lib.rs
+mutation:
+- if STEPS.contains(what) =>
++ if what.is_empty() =>
+run: cargo test --offline -p brep_core --test slanted_edge -- touches
+rc 101; RED; reverted, bytes the same
+
+test one_that_only_touches_the_edge ... FAILED
+thread 'one_that_only_touches_the_edge' (19802) panicked at unaos/libs/cad/brep_core/tests/slanted_edge.rs:117:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.01s

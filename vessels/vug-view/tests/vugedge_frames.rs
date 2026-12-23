@@ -8,6 +8,7 @@
 mod study_common;
 
 use study_common::*;
+use vugface_core::view::{Button, Input};
 
 fn evidence() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/dev/evidence/wave36-seat/vugedge")
@@ -37,4 +38,21 @@ fn frames_a_refusal_in_the_panel() {
     let note = f.v.design.journal.note.clone().expect("a refusal");
     assert!(note.contains("there is no t on an earlier line; check the name, or move its line above this one"), "{note}");
     shot(&f, "note-in-rows");
+}
+
+fn turn(f: &mut F, to: (f64, f64)) {
+    f.v.input(&f.m, Input::Press { button: Button::Middle, mods: 0, x: 480.0, y: 320.0 });
+    f.v.input(&f.m, Input::Move { x: to.0, y: to.1 });
+    f.v.input(&f.m, Input::Release { x: to.0, y: to.1 });
+}
+
+/// SLANTED-EDGE (SR1811): a shaft with an oil hole drilled at a slant across its end edge.
+#[test]
+#[ignore = "writes frames"]
+fn frames_the_oil_hole() {
+    let text = std::fs::read_to_string(evidence().join("parts/shaft-oil-hole.vug")).expect("the part");
+    let mut f = open_at(&text, (960, 640));
+    assert!(f.v.design.journal.faults.is_empty());
+    turn(&mut f, (535.0, 290.0));
+    shot(&f, "shaft-oil-hole");
 }

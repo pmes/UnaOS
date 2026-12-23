@@ -53,8 +53,12 @@ pub(super) fn curve_surface(c: &Curve, s: &Surface, tol: Tol) -> Result<Meet, Re
             if let Some(at) = near::upright(cf, *r, s, tol)? {
                 return Ok(Meet::At(at));
             }
-            if matches!(s, Surface::Cylinder { f, .. } if cf.z.cross(f.z).mag() > tol.ang) {
-                return Ok(Meet::Open);
+            // SLANTED-EDGE (SR1811): a cylinder that leans, by the bracketed wave: a slanted hole across a shaft's end edge, a collar's rim
+            // across a slanted mouth (SR1727).
+            if let Surface::Cylinder { f, r: hole } = s {
+                if cf.z.cross(f.z).mag() > tol.ang {
+                    return Ok(Meet::At(near::ring_in(cf, *r, f, *hole, tol)));
+                }
             }
             let own = Surface::Cylinder { f: *cf, r: *r };
             // VUGBREPSWAP (SR492): each generator's foot on the circle's plane is geom_core's `line_plane`.
@@ -169,9 +173,9 @@ pub(super) fn edge_meets(
     let face = &oth.faces[fo];
     let mut out = Vec::new();
     let meet = curve_surface(&e.curve, &face.surface, tol)?;
-    // SPOKE (SR1755): a rounding's own seam through a hole square to it; SLANTED-MOUTH-RIM (SR1727): a collar's rim through one that leans.
+    // SPOKE (SR1755): a rounding's own seam through a hole square to it.
     let meet = match meet {
-        Meet::Open => near::seam_in(src, ei, &face.surface, tol).or_else(|| near::rim_in(src, ei, &face.surface, oth, tol)).map_or(Meet::Open, Meet::At),
+        Meet::Open => near::seam_in(src, ei, &face.surface, tol).map_or(Meet::Open, Meet::At),
         m => m,
     };
     if let Meet::Open = meet {

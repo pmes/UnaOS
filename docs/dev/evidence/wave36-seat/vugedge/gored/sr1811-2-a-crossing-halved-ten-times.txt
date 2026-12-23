@@ -1,0 +1,13 @@
+file: unaos/libs/cad/brep_core/src/bool/near.rs
+mutation:
+- for _ in 0..60 {
++ for _ in 0..10 {
+run: cargo test --offline -p brep_core --test slanted_edge -- touches chamfered
+rc 101; RED; reverted, bytes the same
+
+test a_chamfered_edge_and_a_rounded_one ... FAILED
+test one_that_only_touches_the_edge ... FAILED
+thread 'a_chamfered_edge_and_a_rounded_one' (9959) panicked at unaos/libs/cad/brep_core/tests/slanted_edge.rs:139:58:
+called `Result::unwrap()` on an `Err` value: Contact { what: "sub-face sample on a boundary", a: Id(14), b: Id(14) }
+thread 'one_that_only_touches_the_edge' (9960) panicked at unaos/libs/cad/brep_core/tests/slanted_edge.rs:120:77:
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.93s

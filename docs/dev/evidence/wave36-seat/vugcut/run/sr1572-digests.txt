@@ -146,3 +146,5 @@ wave36-seat/vugparts/parts/10-hand-wheel.vug failures 0
   rim mass 401d1b75bc3a9ff5 tess 85f180a4717d8b3e
 wave36-seat/vugparts/parts/14-bend-with-drain.vug failures 0
   pipe mass eac43802c6a1ac33 tess a91ad9583c3a8fe3
+wave36-seat/vugedge/parts/shaft-oil-hole.vug failures 0
+  shaft mass ebacf72b43c0eb46 tess ecee04c64fc1beb9

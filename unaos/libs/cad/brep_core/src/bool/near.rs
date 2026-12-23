@@ -162,26 +162,11 @@ pub(super) fn seam_in(b: &Brep, ei: usize, s: &Surface, tol: Tol) -> Option<Vec<
     of.then(|| ring_in(cf, *r, f, *hole, tol))
 }
 
-/// SLANTED-MOUTH-RIM (LEDGER SR1727): where edge `ei` of `b`, the rim of a collar, runs through round hole `s` of `other` at any slant: the
-/// rim lies on a round wall of `other`, the one the hole comes out through. `None` for any other edge: a circle that stands off the
-/// other body's walls (a shaft's own end edge under a slanted cutter) is refused as before.
-pub(super) fn rim_in(b: &Brep, ei: usize, s: &Surface, other: &Brep, tol: Tol) -> Option<Vec<(f64, bool)>> {
-    let (Curve::Circle { f: cf, r }, Surface::Cylinder { f, r: hole }) = (&b.edges[ei].curve, s) else { return None };
-    let on = other.faces.iter().any(|w| match w.surface {
-        Surface::Cylinder { f: g, r: q } => {
-            let (x, y, _) = g.local(cf.o);
-            libm::fabs(q - r) <= tol.lin && libm::hypot(x, y) <= tol.lin && g.z.cross(cf.z).mag() <= tol.ang
-        }
-        _ => false,
-    });
-    on.then(|| ring_in(cf, *r, f, *hole, tol))
-}
-
-/// Where circle (`cf`, `r`) meets the cylinder of axis `f.z` and radius `hole`, whichever way either stands: the zeros of
+/// SLANTED-MOUTH-RIM (LEDGER SR1727), SLANTED-EDGE (SR1811): where circle (`cf`, `r`) meets the cylinder of axis `f.z` and radius `hole`, whichever way either stands: the zeros of
 /// |P(t) off the axis|^2 - hole^2, a wave of two turns (at most four). Over a stretch of half-width h about its middle the wave moves by at most
 /// L1 h and its slope by at most L2 h, so a stretch is empty, or holds one crossing (halved to rounding), or is halved itself; one that comes to
 /// less than Tol.lin undecided is a touch.
-fn ring_in(cf: &Frame, r: f64, f: &Frame, hole: f64, tol: Tol) -> Vec<(f64, bool)> {
+pub(super) fn ring_in(cf: &Frame, r: f64, f: &Frame, hole: f64, tol: Tol) -> Vec<(f64, bool)> {
     let flat = |v: Vec3| Vec2::new(v.dot(f.x), v.dot(f.y));
     let (o, x, y) = (flat(cf.o - f.o), flat(cf.x) * r, flat(cf.y) * r);
     let at = |t: f64| o + x * libm::cos(t) + y * libm::sin(t);
