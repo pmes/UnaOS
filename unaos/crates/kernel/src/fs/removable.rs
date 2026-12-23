@@ -922,7 +922,11 @@ fn remtrash_at_mount() {
     match crate::arch::smp::worker_cpu(0) {
         Some(cpu) => {
             serial_println!("[tests] remtrash on=task cpu={} (REMFAT C7: off the main loop)", cpu);
-            crate::arch::sched::spawn("remtrash", run, 0, cpu, crate::arch::sched::PRIO_NORMAL);
+            fn task(a: usize) {
+                let _turn = crate::tests::disk_turn("remtrash"); // SR10507: a login fixture signed people in and out under it
+                run(a);
+            }
+            crate::arch::sched::spawn_stack("remtrash", task, 0, cpu, crate::arch::sched::PRIO_NORMAL, 32 * 1024); // 16 KiB: 520 bytes were left, then none
         }
         None => {
             serial_println!("[tests] remtrash on=inline reason=no-worker-core");

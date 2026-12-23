@@ -457,7 +457,8 @@ fn kernel_names(t: &mut Tally, p: &Pair, name: &str, f: &str) {
     let mt = crate::shell::vfs_mount_table;
     for leaf in ["OWNSTICK.TWO", "USERS.DAT", "USERS.NEW", "UNAFS.ATR", "HCRON", "users.dat", "USERS~1.DAT", "USERS.DAT.", "HCRON~1"] {
         let to = alloc::format!("/volumes/{}/{}", name, leaf);
-        for (leg, r) in [("stick-rename-program", mt().rename(f, &to, &p.a)), ("stick-rename-desk", Actor::person().map_err(VfsError::from).and_then(|a| a.rename(f, &to)))] {
+        for leg in ["stick-rename-program", "stick-rename-desk"] {
+            let r = if leg == "stick-rename-desk" { Actor::person().map_err(VfsError::from).and_then(|a| a.rename(f, &to)) } else { mt().rename(f, &to, &p.a) };
             let served = r.is_ok();
             if served {
                 let back = mt().rename(&to, f, KERNEL_PRINCIPAL); // the leg's own file, for the next one
