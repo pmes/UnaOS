@@ -1,7 +1,7 @@
 # Every refusal as a sentence (SR1758)
 
 Left: what the program printed, or its own name for it. Right: what a person reads now. The words in the examples (`s1`, `plate`, `5.5`) are whatever
-stands in the document. To change a wording: one line in `unaos/libs/cad/doc_core/src/words.rs`.
+stands in the document. To change a wording: one line in `unaos/libs/cad/doc_core/src/words.rs`, for section D in `vugface_core/src/words.rs`, for E in `brep_core/src`.
 
 ## A. A line that does not read
 
@@ -256,3 +256,12 @@ follows its name. Seen in the sketch: `frames/refused-in-the-sketch.png`: both f
 | M10 HAS NO PITCH OF 1.1 MM / IT HAS 1.5 MM (COARSE) AND 1.25, 1, 0.75 MM (FINE / RECALLED FROM ISO 261, .. | the same words in two rows, not cut at "FINE" |
 | ![was](frames/was/edge-tool-too-large.png) | ![is](../vugtorus/frames/edge-tool-too-large.png) |
 | RADIUSTOOLARGE: THE ROUNDING OR CHAMFER RUNS INTO ANOTHER EDGE THERE / KEEP IT UNDER 10 MM | THE ROUNDING OR CHAMFER RUNS INTO ANOTHER EDGE THERE / KEEP IT UNDER 10 MM |
+
+## E. Two of the shape's own
+
+| was | is |
+|---|---|
+| fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot, of a saddle, a hole's mouth or a sloped flat's edge, where there is no keyway and no slot | a rounding or a chamfer runs along a straight edge or a round one, and this edge is neither; leave it square |
+| `Undecidable`: the shape could not be made there; change its size or its place a little | the cut leaves a strip of a round face thinner than the program can tell from its edge; move the cut a little, one way or the other |
+
+The first still says the old words of a straight edge or a round one: those are the edges a keyway or a slot leaves on a shaft.

@@ -316,7 +316,9 @@ fn what_is_refused_says_so() {
     let cut = difference(&b, &moved(&box_(20.0, 40.0, 50.0, T).unwrap(), v(8.0, -20.0, -10.0)), T).unwrap();
     let edge = cut.edges.iter().find(|e| matches!(e.curve, Curve::Torus(_))).unwrap().id;
     for r in [fillet(&cut, &[edge], 0.2, T), chamfer(&cut, &[edge], 0.2, 0.2, T)] {
-        assert_eq!(words(r), brep_core::fillet::FILLET_CUT);
+        // Through `Refusal::words`, whole.
+        assert_eq!(words(r), "a rounding or a chamfer runs along a straight edge or a round one, and this edge is neither; leave it square");
+        assert_eq!(brep_core::fillet::EDGE_BENDS, "a rounding or a chamfer runs along a straight edge or a round one, and this edge is neither; leave it square");
     }
     let floor = cut.faces.iter().find(|f| matches!(f.surface, Surface::Plane { f } if f.o.z.abs() < 1e-9 && f.z.z.abs() > 0.9)).unwrap().id;
     assert_eq!(words(shell(&cut, floor, 1.0, T)), "shell of a body with a cut cylinder face: shell the body first, then cut the keyway or slot");
