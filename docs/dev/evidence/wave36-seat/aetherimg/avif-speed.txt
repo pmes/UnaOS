@@ -1,0 +1,26 @@
+AVIF-SPEED (SR1703): where the 1.8 to 2.5 s and 182 MB of a 12 MP AVIF went. The photo is thumbheic's (make-heic.sh there): 4032 x 3024, 708 KB,
+one AV1 picture. Release, load 5.6 to 6.2.
+
+What callgrind showed (the same scene at 1008 x 756)     share of all instructions
+  clearing two 16 KB buffers for every transform block    23 %   whatever the block's size: 85,982 blocks in the photo
+  CDEF, each of 12 taps asking whether it is in the frame 35 %
+  the inverse DCT, rows of zeros worked through too       11 %
+  one more 16 KB cleared for every intra block            under the first
+Cures, none of which changes a picture:
+  the buffers belong to the tile and only the block's part is cleared; a row of zeros is not transformed; CDEF works out its tap offsets
+  and shifts once a block and asks about the frame only in a block at its edge; planes move from filter to filter where they were copied,
+  a still's decoder keeps no copy to predict from, and the palettes' 32 bytes a 4 x 4 go once the blocks are decoded.
+
+                                    before                      now
+the planes, median of 5             1,684 ms (1,642-1,733)      751 ms (739-769)
+allocations of a decode             172,033                     60
+most held, planes                   172 MB                      107 MB
+its colour (not touched)            197 ms                      204 ms
+the Finder's thumbnail of it        2,514 ms, 182 MB (heic.txt) 1,053 ms (1,027-1,072), 114 MB
+Films in AV1 gain too: 24 frames of 352 x 288 178 -> 145 ms (libaom), 1 frame of 1500 x 1100 319 -> 234 ms (with restoration).
+
+The same to the bit: 22 streams made here (8, 10, 12 bits; grey to 4:4:4; stills and inter; CDEF, both restorations, super-resolution,
+quantiser matrices, palettes, lossless, grain, segments, tiles) and both photos, against the decoder before. Ten of the streams are committed
+(tests/fixtures/speed, 127 KB, make-av1.sh) with those digests. The crate's public vectors are fetched from the network and were skipped here:
+run them where it is allowed.
+What is left: about 200 ms of the thumbnail is colour at full size before it is made small; the rest is the decoder's own work, not waste.

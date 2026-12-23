@@ -417,7 +417,7 @@ pub struct Page {
     pub sheets: Vec<String>,
     /// AETHERPARSERLINKLIVE (SR1241): each CSP-admitted parser `<link rel=stylesheet>` in document order: (fetched url, arrived); `sheets` holds the arrived texts in the same order.
     pub sheet_urls: Vec<(String, bool)>,
-    pub images: Vec<(String, image::RgbaImage)>,
+    pub images: Vec<(String, crate::images::Raster)>,
     /// Script sources in DOCUMENT ORDER: inline bodies and fetched external
     /// `src` texts interleaved as they appear (execution order matters).
     pub scripts: Vec<String>,
@@ -555,8 +555,7 @@ pub fn favicon_url(base_url: &str, html: &str) -> Option<String> {
 /// error worth a ledger line.
 ///
 /// PNG/JPEG/GIF/BMP/QOI/WebP (lossless and lossy) go through
-/// `images::decode_raster` (UnaOS's own pixel_core + vp8_core); ICO falls back to
-/// the `image` crate behind it (it picks the largest contained image), and an SVG
+/// `images::decode_raster` (UnaOS's own pixel_core + vp8_core; ICO by still_core, SR1700). An SVG
 /// icon falls back to the rasterizer the page images use.
 pub async fn fetch_favicon(url: &str) -> Option<(u32, u32, Vec<u8>)> {
     if url.starts_with("data:") { return crate::images::get(url).map(|i| (i.width(), i.height(), i.as_raw().clone())); } // PDF4 (SR324): the PDF glyph
@@ -1214,37 +1213,23 @@ mod tests {
         assert_eq!(favicon_url("not a url", "<html></html>"), None);
     }
 
-    /// The `image` crate's **ico** decoder must be compiled in: `.ico` is
-    /// still what most origins serve at `/favicon.ico`, and a missing decoder
-    /// would fail silently (`fetch_favicon` returns `None` on any decode
-    /// error). Builds a real single-entry ICO wrapping a PNG and decodes it
-    /// through the same `image::load_from_memory` call the favicon path uses.
+    /// `.ico` is still what most origins serve at `/favicon.ico`: one that wraps a PNG, by the call the favicon road uses
+    /// (AETHER-ICO SR1700: still_core's; the shapes an icon takes are its own tests').
     #[test]
-    fn test_ico_decoder_is_available() {
-        use image::ImageEncoder as _;
-        let mut png = Vec::new();
+    fn a_favicon_ico_decodes() {
         let pixel = [0u8, 0, 255, 255];
-        image::codecs::png::PngEncoder::new(&mut png)
-            .write_image(&pixel, 1, 1, image::ExtendedColorType::Rgba8)
-            .expect("encode png");
-
-        let mut ico = Vec::new();
-        ico.extend_from_slice(&[0, 0]); // reserved
-        ico.extend_from_slice(&[1, 0]); // type: icon
-        ico.extend_from_slice(&[1, 0]); // one entry
-        ico.extend_from_slice(&[1, 1, 0, 0]); // 1x1, no palette, reserved
-        ico.extend_from_slice(&[1, 0]); // color planes
-        ico.extend_from_slice(&[32, 0]); // bits per pixel
-        ico.extend_from_slice(&(png.len() as u32).to_le_bytes());
-        ico.extend_from_slice(&22u32.to_le_bytes()); // offset past the header
-        ico.extend_from_slice(&png);
+        let png = pixel_core::png::encode::encode_rgba(1, 1, &pixel).unwrap();
+        let mut ico = vec![0, 0, 1, 0, 1, 0]; // an icon of one picture
+        ico.extend([1, 1, 0, 0, 1, 0, 32, 0]); // 1x1, 32 bits
+        ico.extend((png.len() as u32).to_le_bytes());
+        ico.extend(22u32.to_le_bytes()); // behind the directory
+        ico.extend(&png);
 
         assert_eq!(sniff_image_kind(&ico), Some("image/x-icon"));
-        let decoded = image::load_from_memory(&ico)
-            .expect("image crate must decode ICO (default `ico` feature)")
-            .to_rgba8();
+        let decoded = crate::images::decode_raster(&ico).expect("an icon decodes");
         assert_eq!(decoded.dimensions(), (1, 1));
         assert_eq!(decoded.into_raw(), pixel);
+        assert!(crate::images::decode_raster(&ico[..40]).is_none(), "a cut one is a miss, not a panic");
     }
 
     #[test]

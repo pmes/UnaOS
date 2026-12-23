@@ -30,13 +30,13 @@ pub use demux_core::heif::is_avif;
 /// is BT.601, the stills convention; a 10-bit picture converts from its 16-bit samples); `av01` through av1_core (`decode_item_planes`, the `av1` feature) and the AV1 face's conversion,
 /// `av1_core::image::planes_to_rgba` with bilinear chroma (the one `dsp::video::av1` uses: any matrix,
 /// range, depth and subsampling; so an AVIF still's pixels are av1_core's own). A `grid` item's tiles are composited
-/// row-major into its canvas and cut to the grid's output size, then the primary item's `clap` and `irot` apply in
-/// association order (`irot` through [`Image::apply_orientation`]). Refused by name: `imir`, a primary item that is not
+/// row-major into its canvas and cut to the grid's output size, then the primary item's `clap`, `irot` and
+/// `imir` apply as `heif::View` reads them (HEIF-IMIR SR1698). Refused by name: a primary item that is not
 /// `hvc1` / `av01` / `grid`, a codec whose feature this build lacks, and whatever the codec core refuses. The returned
 /// image has `orientation` 1.
 #[cfg(any(feature = "hevc", feature = "av1"))]
 pub fn decode_heif(bytes: &[u8]) -> Result<Image, Error> {
-    use demux_core::heif::{self, ItemKind, Transform};
+    use demux_core::heif::{self, ItemKind};
     let h = heif::parse_heif(bytes).map_err(heic_demux_err)?;
     let primary = h.item(h.primary).ok_or(Error::Malformed("heif: primary item missing"))?;
     let (mut w, mut ht, mut rgba) = match primary.kind {
@@ -84,26 +84,15 @@ pub fn decode_heif(bytes: &[u8]) -> Result<Image, Error> {
             }));
         }
     };
-    for t in &primary.transforms {
-        match *t {
-            Transform::Clap(c) => {
-                let (x, y, cw, ch) = c.rect(w, ht).ok_or(Error::Malformed("heif: clap outside the image"))?;
-                let mut out = Vec::with_capacity(cw as usize * ch as usize * 4);
-                for row in y..y + ch {
-                    let o = (row as usize * w as usize + x as usize) * 4;
-                    out.extend_from_slice(&rgba[o..o + cw as usize * 4]);
-                }
-                (w, ht, rgba) = (cw, ch, out);
-            }
-            Transform::Irot(a) => {
-                let mut img = Image { width: w, height: ht, rgba, frames: None, loop_count: None, orientation: [1, 8, 3, 6][a as usize & 3], icc: None, text: Vec::new() };
-                img.apply_orientation();
-                (w, ht, rgba) = (img.width, img.height, img.rgba);
-            }
-            Transform::Imir(_) => return Err(Error::Unsupported("heif: imir mirroring (owed)")),
-        }
+    let v = heif::View::of(w, ht, &primary.transforms).ok_or(Error::Malformed("heif: clap outside the image"))?;
+    if (v.x, v.y, v.w, v.h) != (0, 0, w, ht) {
+        let row = |r: u32| ((r * w + v.x) as usize * 4)..((r * w + v.x + v.w) as usize * 4);
+        rgba = (v.y..v.y + v.h).flat_map(|r| &rgba[row(r)]).copied().collect();
+        (w, ht) = (v.w, v.h);
     }
-    Ok(Image { width: w, height: ht, rgba, frames: None, loop_count: None, orientation: 1, icc: None, text: Vec::new() })
+    let mut img = Image { width: w, height: ht, rgba, frames: None, loop_count: None, orientation: v.orientation(), icc: h.icc, text: Vec::new() };
+    img.apply_orientation(); // back to 1
+    Ok(img)
 }
 
 /// HEIFONE (SR303): one coded image item to straight RGBA through its codec's core — what [`decode_heif`]'s compositor
@@ -473,6 +462,22 @@ mod heic_tests {
         assert_eq!(px(&cr, 0, 55), px(&pcm, 4, 4));
     }
 
+    /// HEIF-IMIR (SR1698): 0 exchanges top and bottom, 1 left and right, as Chromium 158 shows one picture with either.
+    #[test]
+    fn imir_mirrors() {
+        let pcm = decode_heif(&pcm_heic()).unwrap();
+        let of = |props: Vec<Vec<u8>>| decode_heif(&build::still(1, &[tile(true, props)])).unwrap();
+        let (tb, lr) = (of(vec![build::imir(0)]), of(vec![build::imir(1)]));
+        // A mirrored selfie held upright: the turn, then the mirror (associated in that order).
+        let both = of(vec![build::irot(1), build::imir(1)]);
+        assert_eq!((tb.width, tb.height, lr.width, lr.height, both.width, both.height), (64, 48, 64, 48, 48, 64));
+        for (x, y) in [(0, 0), (31, 0), (5, 17), (63, 47)] {
+            assert_eq!(px(&tb, x, 47 - y), px(&pcm, x, y));
+            assert_eq!(px(&lr, 63 - x, y), px(&pcm, x, y));
+            assert_eq!(px(&both, 47 - y, 63 - x), px(&pcm, x, y));
+        }
+    }
+
     #[test]
     fn colr_range_and_matrix() {
         // Full range converts directly (COLOURONE SR328, no remap into limited): Y 128 -> (256 * 128 + 128) >> 8 = 128.
@@ -519,9 +524,6 @@ mod heic_tests {
         // A primary item no core decodes (HEIFONE SR303: av01 decodes now, through av1_core).
         let jpeg = ItemSpec { kind: *b"jpeg", data: vec![0], ..Default::default() };
         assert_eq!(decode_heif(&build::still(1, &[jpeg])), Err(Error::Unsupported("heif: the primary item is jpeg")));
-        // imir is owed.
-        let e = decode_heif(&build::still(1, &[tile(false, vec![build::imir(0)])])).unwrap_err();
-        assert_eq!(e, Error::Unsupported("heif: imir mirroring (owed)"));
         // A grid whose dimg count disagrees with rows x columns.
         let grid = ItemSpec { kind: *b"grid", data: build::grid_data(2, 2, 120, 90), dimg: vec![2], construction: 1, ..Default::default() };
         let e = decode_heif(&build::still(1, &[grid, tile(false, vec![])])).unwrap_err();
@@ -576,6 +578,10 @@ pub mod avif_kat {
     }
     pub fn pixi_avif() -> Vec<u8> {
         build::avif(1, &[tile(true, vec![])])
+    }
+    /// The 4x4 picture with a colour profile beside its `nclx` (HEIF-ICC SR1699).
+    pub fn tagged_avif(icc: &[u8]) -> Vec<u8> {
+        build::avif(1, &[tile(true, vec![build::prof(icc)])])
     }
     /// A 2x2 grid of the 4x4 tile (output 7x6 of the 8x8 canvas, ImageGrid in `idat`).
     pub fn grid_2x2_avif() -> Vec<u8> {
@@ -646,8 +652,11 @@ mod avif_tests {
         for (x, y) in [(0, 0), (3, 0), (1, 2), (3, 3)] {
             assert_eq!(px(&r, y, 3 - x), px(&base, x, y));
         }
-        let e = decode_heif(&build::avif(1, &[tile(true, vec![build::imir(1)])])).unwrap_err();
-        assert_eq!(e, Error::Unsupported("heif: imir mirroring (owed)"));
+        // imir 1: left for right (HEIF-IMIR SR1698; it was refused by name).
+        let m = decode_heif(&build::avif(1, &[tile(true, vec![build::imir(1)])])).unwrap();
+        for (x, y) in [(0, 0), (3, 0), (1, 2), (3, 3)] {
+            assert_eq!(px(&m, 3 - x, y), px(&base, x, y));
+        }
     }
 
     #[test]

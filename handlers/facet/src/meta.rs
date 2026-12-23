@@ -78,6 +78,8 @@ pub fn read(bytes: &[u8], format: Format) -> Meta {
         Format::Qoi => qoi(bytes),
         Format::WebP => webp(bytes),
         Format::Heic | Format::Avif => Meta::default(), // HEVCHEIC (SR220) / HEIFONE (SR303): the HEIF Exif item is owed (handlers.md §5)
+        Format::Ico => Meta::default(), // an icon says nothing but its pictures
+        Format::Tiff => Meta { orientation: exif_orientation(bytes), ..Meta::default() }, // an EXIF block is a TIFF: the same tag
         Format::Svg => Meta::default(), // markup carries no pixel metadata Facet reads; svg_core renders it
     }
 }

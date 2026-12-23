@@ -14,7 +14,6 @@
 //! frames (1.0 = identical); `mismatch` — % of pixels whose largest channel differs by > 40.
 //! `mask` rectangles `[x, y, w, h]` are blanked in both frames before scoring (clocks, cursors).
 
-use image::{Rgba, RgbaImage};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -420,7 +419,7 @@ fn xvfb_subject(c: &Case, out: &Path) -> Result<(), String> {
         // `exec` made the shell BE the app, so this kills the app's own pid.
         let _ = Command::new("kill").arg("-TERM").arg(app.id().to_string()).status();
         let _ = wait_or_kill(&mut app, Duration::from_secs(5)); // SIGKILLs the same pid after 5 s
-        decode_xwd(&grab?)?.save(out).map_err(|e| e.to_string())
+        decode_xwd(&grab?)?.save(out)
     })();
     // Our own Xvfb pid: SIGTERM so it removes its lock and socket; SIGKILL only if it hangs.
     let _ = Command::new("kill").arg("-TERM").arg(xvfb.id().to_string()).status();
@@ -430,7 +429,7 @@ fn xvfb_subject(c: &Case, out: &Path) -> Result<(), String> {
 }
 
 /// Decodes a 32-bpp ZPixmap XWD (what Xvfb -fbdir writes) into RGBA.
-fn decode_xwd(b: &[u8]) -> Result<RgbaImage, String> {
+fn decode_xwd(b: &[u8]) -> Result<Frame, String> {
     if b.len() < 100 {
         return Err("short xwd".into());
     }
@@ -443,7 +442,7 @@ fn decode_xwd(b: &[u8]) -> Result<RgbaImage, String> {
         return Err(format!("unsupported xwd (format {format}, {bpp} bpp)"));
     }
     let data = header + ncolors * 12;
-    let mut img = RgbaImage::new(w, h);
+    let mut img = Frame::filled(w, h, 0);
     for y in 0..h as usize {
         for x in 0..w as usize {
             let o = data + y * bpl + x * 4;
@@ -454,14 +453,42 @@ fn decode_xwd(b: &[u8]) -> Result<RgbaImage, String> {
                 u32::from_be_bytes([p[0], p[1], p[2], p[3]])
             };
             let ch = |m: u32| ((v & m) >> m.trailing_zeros()) as u8;
-            img.put_pixel(x as u32, y as u32, Rgba([ch(rm), ch(gm), ch(bm), 255]));
+            img.put(x as u32, y as u32, [ch(rm), ch(gm), ch(bm), 255]);
         }
     }
     Ok(img)
 }
 
-fn load(p: &Path) -> Option<RgbaImage> {
-    image::open(p).ok().map(|i| i.to_rgba8())
+/// A frame of straight RGBA, read and written as PNG by pixel_core.
+struct Frame {
+    w: u32,
+    h: u32,
+    rgba: Vec<u8>,
+}
+
+impl Frame {
+    fn filled(w: u32, h: u32, v: u8) -> Frame {
+        Frame { w, h, rgba: vec![v; w as usize * h as usize * 4] }
+    }
+
+    fn at(&self, x: u32, y: u32) -> usize {
+        (y as usize * self.w as usize + x as usize) * 4
+    }
+
+    fn put(&mut self, x: u32, y: u32, p: [u8; 4]) {
+        let at = self.at(x, y);
+        self.rgba[at..at + 4].copy_from_slice(&p);
+    }
+
+    fn save(&self, p: impl AsRef<Path>) -> Result<(), String> {
+        let png = pixel_core::png::encode::encode_rgba(self.w, self.h, &self.rgba).map_err(|e| format!("{e:?}"))?;
+        std::fs::write(p, png).map_err(|e| e.to_string())
+    }
+}
+
+fn load(p: &Path) -> Option<Frame> {
+    let i = pixel_core::decode_png(&std::fs::read(p).ok()?).ok()?;
+    Some(Frame { w: i.width, h: i.height, rgba: i.rgba })
 }
 
 fn score(c: &Case, outdir: &Path, mut note: String) -> Score {
@@ -469,7 +496,7 @@ fn score(c: &Case, outdir: &Path, mut note: String) -> Score {
         Some(l) => parse_ledger(Path::new(&c.fill(l))),
         None => (None, Vec::new()),
     };
-    let blank = || RgbaImage::from_pixel(c.w, c.h, Rgba([255, 255, 255, 255]));
+    let blank = || Frame::filled(c.w, c.h, 255);
     let a = load(Path::new(&c.vars["out"])).unwrap_or_else(|| {
         if note.is_empty() {
             note = "no subject frame".into();
@@ -482,20 +509,20 @@ fn score(c: &Case, outdir: &Path, mut note: String) -> Score {
         }
         return Score { ssim: 0.0, mismatch: 100.0, missing, top, note };
     };
-    let (w, h) = (r.width(), r.height());
+    let (w, h) = (r.w, r.h);
     let masked =
         |x: u32, y: u32| c.mask.iter().any(|m| x >= m[0] && x < m[0] + m[2] && y >= m[1] && y < m[1] + m[3]);
     // Compare on the reference's canvas; anything the subject lacks counts as white.
-    let px = |img: &RgbaImage, x: u32, y: u32| -> [u8; 3] {
-        if !masked(x, y) && x < img.width() && y < img.height() {
-            let p = img.get_pixel(x, y).0;
-            [p[0], p[1], p[2]]
+    let px = |img: &Frame, x: u32, y: u32| -> [u8; 3] {
+        if !masked(x, y) && x < img.w && y < img.h {
+            let at = img.at(x, y);
+            [img.rgba[at], img.rgba[at + 1], img.rgba[at + 2]]
         } else {
             [255, 255, 255]
         }
     };
     let lum = |p: [u8; 3]| 0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64;
-    let mut diff = RgbaImage::new(w, h);
+    let mut diff = Frame::filled(w, h, 0);
     let mut bad = 0u64;
     let mut ga = vec![0f64; (w * h) as usize];
     let mut gr = vec![0f64; (w * h) as usize];
@@ -514,11 +541,11 @@ fn score(c: &Case, outdir: &Path, mut note: String) -> Score {
             let t = (d as f64 / 128.0).min(1.0);
             let v = (base * (1.0 - t)) as u8;
             let heat = if masked(x, y) {
-                Rgba([180, 200, 255, 255])
+                [180, 200, 255, 255]
             } else {
-                Rgba([(base * (1.0 - t) + 255.0 * t) as u8, v, v, 255])
+                [(base * (1.0 - t) + 255.0 * t) as u8, v, v, 255]
             };
-            diff.put_pixel(x, y, heat);
+            diff.put(x, y, heat);
         }
     }
     let _ = diff.save(outdir.join(format!("{}.diff.png", c.name)));

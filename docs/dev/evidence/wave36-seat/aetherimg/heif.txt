@@ -1,0 +1,19 @@
+HEIF-IMIR (SR1698): a mirrored photo. It kept its icon, and Facet refused it by name.
+demux_core's `heif::View` is now THE reading of clap, irot and imir, in any order and number, as one rectangle of the stored picture and one
+EXIF orientation. gneiss_pal's decode_heif (Facet's and Aether's) and thumb_core's thumbnail both use it; thumb_core's own copy is gone.
+Which way: the note in demux_core said axis 0 is left for right. It is top for bottom. One 64 x 48 AVIF with either value added:
+                        corner that was top left is now
+  axis 0                bottom left    Chromium 158, and ImageMagick (libheif)
+  axis 1                top right      Chromium 158
+No mirrored photo from a real phone has been read.
+
+HEIF-ICC (SR1699): a photo in Display P3 was shown as if it were sRGB, a little dull, in Facet, in Aether and in the Finder.
+demux_core's Heif now holds the shown picture's profile, once a file; icc_core, THE colour engine, converts it. Facet and Aether already
+converted a tagged PNG, JPEG or WebP and now do an HEIF by the same call. A thumbnail converts its small picture only, at the one door every
+kind leaves by, so a tagged PNG's, JPEG's or RAW preview's thumbnail is right too.
+- Against Chromium 158, one 64 x 48 AVIF, Facet's export: without a profile at most 2 of 255 apart (mean 0.13), with P3 at most 9 (mean 0.14).
+- Small first and then converted, against converted first: at most 8 of 255, on a pattern of hard edges.
+- A profile that is not one, or that icc_core refuses, leaves the picture as decoded, as Facet does.
+Not covered: a wide-gamut picture that says so by `nclx` code points and holds no profile (some AVIFs); and the picture a camera's JPEG shows
+for a moment before its own thumbnail is made (THUMB-EXIF-SMALL), which is not converted. Owed: HEIF-NCLX-WIDE.
+Converting a 160 x 120 thumbnail takes 0.25 ms (release, median of 50), the profile read and its tables built each time.

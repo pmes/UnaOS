@@ -110,8 +110,66 @@ pub enum Transform {
     Clap(Clap),
     /// `irot`: angle x 90 degrees anticlockwise (0..=3).
     Irot(u8),
-    /// `imir`: axis 0 = vertical (left-right flip), 1 = horizontal (top-bottom flip).
+    /// `imir`: 0 exchanges the top and the bottom, 1 the left and the right (ISO/IEC 23008-12:2022 6.5.12, whose first
+    /// edition's words read the other way; Chromium 158 and libheif do this).
     Imir(u8),
+}
+
+/// HEIF-IMIR (SR1698): what a picture's transforms come to: a rectangle of the picture as it is stored, turned upright.
+/// THE one reading of `clap`, `irot` and `imir`, in whatever order and number, for a whole decode and a thumbnail alike.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct View {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+    /// Left and right exchanged, before the turn.
+    pub mirror: bool,
+    /// Quarter turns anticlockwise.
+    pub turn: u8,
+}
+
+impl View {
+    /// The `w x h` picture after `t`, each applied in its turn to what the ones before it show (HEIF 6.5.1); `None` when
+    /// a `clap` leaves the picture or shows nothing of it.
+    pub fn of(w: u32, h: u32, t: &[Transform]) -> Option<View> {
+        let mut v = View { x: 0, y: 0, w, h, mirror: false, turn: 0 };
+        for t in t {
+            match t {
+                Transform::Irot(a) => v.turn = (v.turn + a) & 3,
+                // A mirror after a turn is the same mirror before the opposite one; top for bottom is a half turn more.
+                Transform::Imir(axis) => {
+                    v.mirror = !v.mirror;
+                    v.turn = if *axis == 1 { 4 - v.turn } else { 6 - v.turn } & 3;
+                }
+                Transform::Clap(c) => {
+                    let (sw, sh) = v.shown();
+                    let (x, y, w, h) = c.rect(sw, sh)?;
+                    let (dx, dy) = match v.turn {
+                        0 => (x, y),
+                        1 => (v.w - y - h, x),
+                        2 => (v.w - x - w, v.h - y - h),
+                        _ => (y, v.h - x - w),
+                    };
+                    let (w, h) = v.turned((w, h));
+                    let dx = if v.mirror { v.w - dx - w } else { dx };
+                    v = View { x: v.x + dx, y: v.y + dy, w, h, ..v };
+                }
+            }
+        }
+        (v.w != 0 && v.h != 0).then_some(v)
+    }
+    /// `(a, b)` of the stored picture as it is shown, and back.
+    pub fn turned(&self, (a, b): (u32, u32)) -> (u32, u32) {
+        if self.turn & 1 == 1 { (b, a) } else { (a, b) }
+    }
+    pub fn shown(&self) -> (u32, u32) {
+        self.turned((self.w, self.h))
+    }
+    /// The turn and the mirror as an EXIF orientation (tag 0x0112).
+    pub fn orientation(&self) -> u8 {
+        (if self.mirror { [2, 5, 4, 7] } else { [1, 8, 3, 6] })[self.turn as usize & 3]
+    }
 }
 
 /// One item and everything the file says about it.
@@ -128,7 +186,7 @@ pub struct Item {
     /// `ispe` (width, height).
     pub ispe: Option<(u32, u32)>,
     pub nclx: Option<Nclx>,
-    /// A `colr` of type `prof` / `rICC` is associated (the profile itself is not read).
+    /// A `colr` of type `prof` / `rICC` is associated (the profile itself: [`Heif::icc`]).
     pub icc: bool,
     /// `clap` / `irot` / `imir` in association order.
     pub transforms: Vec<Transform>,
@@ -155,6 +213,9 @@ pub struct Heif {
     pub primary: u32,
     pub items: Vec<Item>,
     pub refs: Vec<Reference>,
+    /// HEIF-ICC (SR1699): the colour profile of the picture shown (a `colr` of type `prof` / `rICC`): the primary item's,
+    /// else its first tile's. Once a file, however many items name it.
+    pub icc: Option<Vec<u8>>,
 }
 
 impl Heif {
@@ -382,6 +443,8 @@ fn parse_meta(bytes: &[u8], at: usize, file_len: usize, brands: Vec<[u8; 4]>) ->
     }
 
     // iprp: ipco properties, ipma associations.
+    let shown = items.iter().find(|i| i.id == primary).and_then(|i| i.dimg.first().copied());
+    let (mut own, mut tiles) = (None, None);
     if let Some(iprp) = child(&mb, b"iprp") {
         let ib = children(bytes, iprp)?;
         let props: Vec<BoxHeader> = match child(&ib, b"ipco") {
@@ -404,6 +467,14 @@ fn parse_meta(bytes: &[u8], at: usize, file_len: usize, brands: Vec<[u8; 4]>) ->
                     if let Some(it) = items.iter_mut().find(|i| i.id == item_id) {
                         associate(bytes, p, it)?;
                     }
+                    let body = &bytes[p.body..p.end];
+                    if &p.kind == b"colr" && (body.starts_with(b"prof") || body.starts_with(b"rICC")) {
+                        if item_id == primary {
+                            own = Some(&body[4..]);
+                        } else if Some(item_id) == shown {
+                            tiles = Some(&body[4..]);
+                        }
+                    }
                 }
             }
         }
@@ -412,7 +483,7 @@ fn parse_meta(bytes: &[u8], at: usize, file_len: usize, brands: Vec<[u8; 4]>) ->
     if !items.iter().any(|i| i.id == primary) {
         return Err(Error::Invalid("heif: primary item missing from iinf"));
     }
-    Ok(Heif { brands, primary, items, refs })
+    Ok(Heif { brands, primary, items, refs, icc: own.or(tiles).map(<[u8]>::to_vec) })
 }
 
 /// Resolve an `iloc` entry to absolute ranges (`len == 0` = to the end of the file / of `idat`).
@@ -597,6 +668,12 @@ pub mod build {
             b.extend_from_slice(&x.to_be_bytes());
         }
         b.push(if full_range { 0x80 } else { 0 });
+        bx(b"colr", &b)
+    }
+    /// A `colr` holding a colour profile (HEIF-ICC SR1699).
+    pub fn prof(icc: &[u8]) -> Vec<u8> {
+        let mut b = b"prof".to_vec();
+        b.extend_from_slice(icc);
         bx(b"colr", &b)
     }
     /// An `ImageGrid` body with 16-bit output dimensions (32-bit when either exceeds 65535).

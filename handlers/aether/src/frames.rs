@@ -119,6 +119,19 @@ pub(crate) struct Tree {
     surfaces: HashMap<(usize, usize), ChildSurface>,
     /// Surfaces re-keyed into a paint snapshot's arena while that snapshot paints (nested frames).
     aliases: HashMap<(usize, usize), ChildSurface>,
+    /// AETHER-FRAME-LIVE-VALUE (SR1740): the copy that is being laid out and painted: its document's address, and the
+    /// page-arena id each of its nodes stands for.
+    copy: Option<(usize, HashMap<usize, usize>)>,
+}
+
+/// AETHER-FRAME-LIVE-VALUE (SR1740): a snapshot is on its way to a surface. Dropped, on whatever way out, the copy stands for
+/// nothing any more: an arena that later takes its address, or an id used again, finds no entry.
+pub struct Painting(());
+
+impl Drop for Painting {
+    fn drop(&mut self) {
+        clear_aliases();
+    }
 }
 
 thread_local! {
@@ -343,13 +356,15 @@ pub fn clear_surfaces() {
     with(|t| {
         t.surfaces.clear();
         t.aliases.clear();
+        t.copy = None;
     });
 }
 
 /// While the snapshot `snap` (a copy of a nested document, `map` pairing page-arena ids with the
 /// snapshot's) paints, its own `<iframe>` elements find the surfaces their page-arena twins
-/// registered.
-pub fn alias_surfaces(page_node: &NodeRef, snap: &NodeRef, map: &[(usize, usize)]) {
+/// registered, and every copied node knows its [`original`].
+#[must_use]
+pub fn alias_surfaces(page_node: &NodeRef, snap: &NodeRef, map: &[(usize, usize)]) -> Painting {
     let src = Rc::as_ptr(page_node.arena()) as usize;
     let dst = Rc::as_ptr(snap.arena()) as usize;
     with(|t| {
@@ -358,12 +373,24 @@ pub fn alias_surfaces(page_node: &NodeRef, snap: &NodeRef, map: &[(usize, usize)
                 t.aliases.insert((dst, b), s);
             }
         }
+        t.copy = Some((snap.arena().as_ptr() as usize, map.iter().map(|&(a, b)| (b, a)).collect()));
     });
+    Painting(())
+}
+
+/// AETHER-FRAME-LIVE-VALUE (SR1740): the page-arena node that node `id` of `doc` is a copy of, while `doc` is the snapshot
+/// being painted. What a person or a script put into a control is kept by the page's own node: the painter and the cascade
+/// ask it here. No script runs while a copy lives, so nothing of this is seen by one.
+pub fn original(doc: *const html_core::Document, id: usize) -> Option<usize> {
+    with(|t| t.copy.as_ref().filter(|c| c.0 == doc as usize)?.1.get(&id).copied())
 }
 
 /// Drops the snapshot aliases (the snapshot is gone after its paint).
-pub fn clear_aliases() {
-    with(|t| t.aliases.clear());
+fn clear_aliases() {
+    with(|t| {
+        t.aliases.clear();
+        t.copy = None;
+    });
 }
 
 /// The painted surface of the nested document `node` (an `<iframe>`) shows, if one is registered —

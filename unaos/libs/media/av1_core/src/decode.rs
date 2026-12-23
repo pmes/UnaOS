@@ -270,6 +270,8 @@ pub struct Dec<'a, 'f> {
     pub palette_colors_u: [u16; 8],
     pub palette_colors_v: [u16; 8],
     pub color_map_y: Vec<u8>,  // 64 x 64 (stride 64)
+    /// AVIF-SPEED (SR1703): one block's prediction (64 x 64 at most); then its coefficients (32 x 32) with its residual behind.
+    pub(crate) block: Vec<i32>,
     pub color_map_uv: Vec<u8>, // 64 x 64 (stride 64)
     pub tx_size: usize,
     pub max_luma_w: usize,
@@ -524,6 +526,7 @@ impl<'a, 'f> Dec<'a, 'f> {
             palette_colors_u: [0; 8],
             palette_colors_v: [0; 8],
             color_map_y: vec![0; 64 * 64],
+            block: vec![0; 32 * 32 + 64 * 64],
             color_map_uv: vec![0; 64 * 64],
             tx_size: 0,
             max_luma_w: 0,

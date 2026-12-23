@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! AETHER-FRAME-GATE (LEDGER SR1742): a stopgap. Script in a frame can reach the page around it, whatever its origin, until
+//! AETHER-FRAME-REALM; so only a frame that is certainly of the page's origin runs any. The rest is laid out and painted.
+
+use aether::AetherEngine;
+use std::io::{Read, Write};
+
+/// Script that tries every way known into the page, and says it ran.
+const TRY: &str = "function go(f) { try { f() } catch (e) {} }\
+    go(function () { document.body.constructor.constructor('hit.push(\"body\")')() });\
+    go(function () { document.createElement.constructor('hit.push(\"native\")')() });\
+    go(function () { parent.postMessage.constructor('hit.push(\"postMessage\")')() });\
+    go(function () { Object.getPrototypeOf(Object.getPrototypeOf(document)).constructor.constructor('hit.push(\"prototype\")')() });\
+    go(function () { hit.push('global ' + parentSecret) });\
+    go(function () { top.postMessage('ran', '*') });";
+
+fn attr(s: &str) -> String {
+    s.replace('&', "&amp;").replace('"', "&quot;")
+}
+
+fn load(url: &str, body: &str) -> AetherEngine {
+    aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "frame-gate");
+    let mut e = AetherEngine::new();
+    e.load_html(url, &format!("<!doctype html><title>page</title><style>body {{ margin: 0 }} iframe {{ display: block; border: 0 }}</style><script>var parentSecret = 'secret', hit = []; addEventListener('message', e => hit.push(e.data))</script>{body}"), true);
+    settle(&mut e);
+    e
+}
+
+fn settle(e: &mut AetherEngine) {
+    for _ in 0..4 {
+        aether::event_loop::settle(e.js_engine.as_mut().unwrap(), 1000);
+        e.relayout();
+        e.tick();
+    }
+    e.render_frame();
+}
+
+fn eval(e: &mut AetherEngine, src: &str) -> String {
+    e.js_engine.as_mut().unwrap().eval_string(src).unwrap_or_else(|err| format!("THROW {err}"))
+}
+
+/// Clicks element `id` of every frame's document, as a person's click reaches it.
+fn click_in_frames(e: &mut AetherEngine, id: &str) -> usize {
+    let nodes: Vec<_> = e.documents().into_iter().skip(1).filter_map(|d| d.descendants().find(|n| n.as_element().is_some_and(|x| x.attributes.borrow().get("id") == Some(id)))).collect();
+    for n in &nodes {
+        e.js_engine.as_mut().unwrap().click(n);
+    }
+    settle(e);
+    nodes.len()
+}
+
+/// A page on a loopback port of its own: another origin. (Aether asks for a frame's document as it asks for data, so it comes
+/// only with the header that lets anyone read it: older than this, AETHER-FRAME-CORS.)
+fn serve(html: String) -> String {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let mut s = s.unwrap();
+            let _ = s.read(&mut [0u8; 4096]);
+            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}", html.len());
+        }
+    });
+    url
+}
+
+fn document() -> String {
+    format!("<body style='margin:0;background:rgb(1, 2, 3)'><script>{TRY}</script><button id=b onclick=\"{h}\">b</button><a id=a href=\"javascript:{h}\">a</a></body>", h = attr("hit.push('handler ' + document.title)"))
+}
+
+#[test]
+fn a_frame_not_of_the_pages_origin_runs_nothing() {
+    let d = document();
+    let in_srcdoc = |attrs: &str, d: &str| format!("<iframe id=i {attrs} srcdoc=\"{}\"></iframe>", attr(d));
+    let file = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("frame-gate.html");
+    std::fs::write(&file, &d).unwrap();
+    let other = serve(d.clone());
+    for (name, frame) in [
+        ("sandboxed", in_srcdoc("sandbox=allow-scripts", &d)),
+        ("sandboxed, no scripts", in_srcdoc("sandbox", &d)),
+        ("of the page's origin, but no scripts", in_srcdoc("sandbox=allow-same-origin", &d)),
+        ("data:", format!("<iframe id=i src=\"data:text/html,{}\"></iframe>", attr(&d.replace('%', "%25").replace('#', "%23")))),
+        ("another port", format!("<iframe id=i src=\"{other}\"></iframe>")),
+        ("a file", format!("<iframe id=i src=\"file://{}\"></iframe>", file.display())),
+        ("srcdoc in a sandbox", in_srcdoc("sandbox=allow-scripts", &in_srcdoc("", &d))),
+        ("srcdoc in another origin", format!("<iframe id=i src=\"{}\"></iframe>", serve(in_srcdoc("", &d)))),
+        ("srcdoc where scripts are not allowed", in_srcdoc("sandbox=allow-same-origin", &in_srcdoc("", &d))),
+    ] {
+        let mut e = load("http://framegate.test/", &frame);
+        assert!(click_in_frames(&mut e, "b") == 1 && click_in_frames(&mut e, "a") == 1, "{name}: the frame's document is there");
+        assert_eq!(eval(&mut e, "hit.join('|')"), "", "{name}");
+        let said = aether::js::console_lines().iter().filter(|l| l.1.starts_with("Aether does not run the scripts of the frame")).count();
+        assert_eq!(said, 1, "{name}: said once");
+        assert_eq!(&e.surface()[(149 * e.width as usize + 299) * 4..][..3], [3, 2, 1], "{name}: it is painted");
+    }
+}
+
+/// A `blob:` address belongs to the page that made it (File API 8.3), and only such a page can make one here.
+#[test]
+fn a_blob_is_its_makers() {
+    let mut e = load("http://framegate.test/", "<iframe id=i></iframe><script>i.src = URL.createObjectURL(new Blob(['<script>top.postMessage(document.defaultView.origin, \"*\")</scr' + 'ipt>'], { type: 'text/html' }))</script>");
+    assert_eq!(eval(&mut e, "hit.join('|')"), "http://framegate.test");
+}
+
+/// An `about:blank` in a refused frame is no way round it, nor is a `javascript:` address the page gives one.
+#[test]
+fn an_address_is_no_way_round() {
+    let mut e = load("http://framegate.test/", "<iframe id=i sandbox=allow-scripts srcdoc=\"<iframe></iframe>\"></iframe>");
+    let blank = eval(&mut e, "i.removeAttribute('srcdoc'); i.src = \"javascript:top.postMessage('address', '*')\"; 'ok'");
+    settle(&mut e);
+    assert_eq!((blank.as_str(), eval(&mut e, "hit.join('|')").as_str()), ("ok", ""));
+    // A window the page opens on another origin is refused as a frame is.
+    let opened = eval(&mut e, "String(open('data:text/html,<script>opener.postMessage(\"window\", \"*\")</' + 'script>') !== null)");
+    settle(&mut e);
+    assert_eq!((opened.as_str(), eval(&mut e, "hit.join('|')").as_str()), ("true", ""));
+}
+
+/// A page's own frames go on running, inline, by address and by handler.
+#[test]
+fn a_frame_of_the_pages_origin_runs() {
+    let ran = "body|native|postMessage|prototype";
+    let d = document();
+    for (name, frame) in [("srcdoc", format!("<iframe srcdoc=\"{}\"></iframe>", attr(&d))), ("srcdoc in srcdoc", format!("<iframe srcdoc=\"{}\"></iframe>", attr(&format!("<iframe srcdoc=\"{}\"></iframe>", attr(&d)))))] {
+        let mut e = load("http://framegate.test/", &frame);
+        let hit = eval(&mut e, "hit.join('|')");
+        assert!(hit.starts_with(ran) && hit.ends_with("ran"), "{name}: {hit}");
+        eval(&mut e, "hit.length = 0");
+        assert!(click_in_frames(&mut e, "b") == 1 && click_in_frames(&mut e, "a") == 1);
+        assert_eq!(eval(&mut e, "hit.length"), "2", "{name}: its handler and its link");
+    }
+    let mut e = load("http://framegate.test/", "<iframe src=\"javascript:top.postMessage('address', '*')\"></iframe>");
+    assert_eq!(eval(&mut e, "hit.join('|')"), "address");
+}

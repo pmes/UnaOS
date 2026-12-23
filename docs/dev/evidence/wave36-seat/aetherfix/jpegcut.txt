@@ -1,0 +1,52 @@
+JPEG-CUT-PROGRESSIVE (SR1745): a progressive JPEG cut short shows what came of it.
+
+The cause: when the data ends inside a scan, pixel_core's bit reader hands out zero bits, and the decoder went on turning them into coefficients for
+every block that was left, over what the earlier scans had made. No scan was dropped. libjpeg stops touching blocks there.
+The cure, src/jpeg.rs, decode_scan and its reader: the reader counts the zero bits it made up (`pad`). In a progressive scan, once one of them has been
+read, the blocks left keep what they have, until a restart marker that is really there. The end-of-file check asks the same counter.
+
+Pixels in a hundred within 6 of the whole picture, the file cut to so many tenths (1008 x 756, 4:2:0, 95,908 bytes; Chromium 158 against its own):
+             3/10  4/10  5/10  6/10  7/10  8/10  9/10
+  before       55    75    68    66    84    77    89
+  now          74    78    79    81    90    95    97
+  image        74    78    79    81    90    94    97
+  Chromium     70    77    76    81    90    95    97
+A file with restart markers (640 x 480, 45,479 bytes, 3,290 markers):
+             3/10  5/10  6/10  9/10
+  before       36    46    73    85
+  now          63    72    73    97
+  image        63    72    73    96
+Four more (4:4:4, 4:2:0, grey, 160 x 120): now as `image`, or 1 to 2 above it, at every cut `image` read. ONE LOSS: a file cut inside its very first scan
+shows less, 13 -> 11 at 1/10 of the 160 x 120 one, which is `image`'s figure too: the zeros used to carry the last colour on, now the rest stays grey.
+Correction: the design named a file with restart markers that had none; ImageMagick 6 ignores `-define jpeg:restart-interval` for a progressive file, and
+it had not been looked at. The first version of the cure did nothing past a restart boundary; the real file showed it. Made with Pillow 13:
+  im.resize((640, 480)).save('prst.jpg', quality=80, progressive=True, subsampling=2, restart_marker_blocks=8)
+  im.resize((160, 120)).save('restart.jpg', quality=70, progressive=True, subsampling=2, restart_marker_blocks=5)     (still_core's fixture)
+
+Asked without an end marker, as the kernel asks: 19,906 cuts of nine files, every byte of the three fixtures and about every thousandth part of six more
+  refused -> accepted    0
+  accepted -> refused  479, every one right after an FF byte: such a cut used to slip through
+  accepted by both      58, where one marker's segment has ended and the next has not begun
+The kernel's decode_jpeg is this decoder. A whole file never runs out: eight whole files give the same bytes.
+
+pixel_core/tests/jpeg_same_pin.rs, "every picture and refusal as before": all 30 digests recorded again, because every file's corpus holds the copy that
+lacks only its last byte and so ends in FF. The same corpus through both decoders (jpegcut/run.sh, same.rs), 9,000 answers:
+  whole files                       120 the same
+  baseline, cut or flipped        6,948 the same    156 a picture -> Truncated, every one ending in FF
+  progressive, cut or flipped     1,644 the same     32 a picture -> Truncated, every one ending in FF
+                                                    100 another picture, all in copies with flipped bits
+  refused -> a picture                0
+
+An error in the block where the data ran out ends that block and not the picture: of 472,867 cuts of 84 small files 116 would have lost all of it
+("AC run past 63", nonsense made of the zeros).
+
+The kernel wall's unit: pixel_core 235,831 -> 235,957 (+126), type_core 9,685 unchanged. The raise the bench needs:
+  raise crate:pixel_core ceiling=235957 ledger=SR1745
+The tests are in still_core/tests/jpeg_cut.rs: the wall counts pixel_core's tests folder too. Speed was not measured.
+
+JPEG-CUT-TABLE (SR1747), Aether's part, outside the wall. A file cut inside a table between two scans, or inside a scan's own header, was refused whole
+although scans had come. Aether now asks once more without the unfinished part, and only once, if a scan's header came before it. Of the 429 places
+between the scans of the 4,710-byte progressive file (tests/data/cutjpeg) 379 were refused with the end marker added; now none is. Every one of its cuts
+from the first scan's data on shows a picture (all 4,710 tried once; the test keeps to the 429, the whole takes 72 s in a debug build). In the 472,867
+cuts of 84 small files such places were 26,193, about 5 in a hundred. In the file's head a cut table is refused as before: nothing has come to show.
+Facet and the Finder do not ask again: they say a cut file is cut.

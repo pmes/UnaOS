@@ -95,8 +95,8 @@ pub struct AetherEngine {
     /// The blink phase the last frame painted.
     caret_on: bool,
     /// AETHERFRAMES (SR83): the (DOM version, layout epoch) the nested documents' surfaces were last
-    /// painted at; None when no surface is registered.
-    frames_painted: Option<(u64, u64)>,
+    /// painted at, and the focus shown in one of them (SR1740); None when no surface is registered.
+    frames_painted: Option<((u64, u64), Option<FrameFocus>)>,
     /// AETHERCHROME (SR84): the tab's session history — the truth `history` / `history_idx` mirror
     /// (their URLs and current index), and what `history.pushState` / `popstate` / Back / Forward move.
     pub session: chrome::history::SessionHistory,
@@ -119,6 +119,10 @@ pub struct AetherEngine {
     /// selects and finds (`pdf::PdfDocument`, the hooks in `pdf/mod.rs`).
     pub pdf: Option<pdf::PdfDocument>,
 }
+
+/// AETHER-FRAME-LIVE-VALUE (SR1740): the focus as a nested document shows it: the document, the element, whether a pointer
+/// moved it there, and a text control's caret, anchor, affinity and blink phase.
+type FrameFocus = (usize, usize, bool, Option<(usize, usize, bool, bool)>);
 
 /// A selection drag (AETHERSELECT).
 #[derive(Clone, Copy, Debug)]
@@ -223,7 +227,8 @@ impl AetherEngine {
     /// for `render::render_frame` to compose. A nested document is copied into a fresh arena for
     /// this (the cascade and layout walk from `Document::ROOT`); its size is its container's content
     /// box in the top layout, else the replaced box's natural size (`frames::replaced_size`). Skipped
-    /// when neither the DOM nor the layout changed since the last paint.
+    /// when neither the DOM nor the layout changed since the last paint; when only the focus inside a frame did (a caret
+    /// moved or blinked), the documents it left and entered are painted again, with those around them (SR1740).
     fn paint_frames(&mut self) {
         let order = frames::post_order();
         if order.is_empty() {
@@ -233,12 +238,21 @@ impl AetherEngine {
             return;
         }
         let key = (crate::js::page(|p| p.version), self.layout_epoch);
-        if self.frames_painted == Some(key) {
+        let focus = self.frame_focus();
+        if self.frames_painted == Some((key, focus)) {
             return;
         }
         let Some(doc) = self.document.clone() else { return };
-        frames::clear_surfaces();
+        let only: Option<Vec<frames::ContextId>> = self.frames_painted.filter(|p| p.0 == key).map(|p| {
+            [p.1, focus].into_iter().flatten().filter_map(|f| frames::by_document(f.0)).flat_map(|c| std::iter::once(c).chain(frames::ancestors(c))).collect()
+        });
+        if only.is_none() {
+            frames::clear_surfaces();
+        }
         for id in order {
+            if only.as_ref().is_some_and(|o| !o.contains(&id)) {
+                continue;
+            }
             let Some(bc) = frames::get(id) else { continue };
             let Some(container) = bc.container else { continue };
             let cnode = doc.node_at(html_core::NodeId(container));
@@ -249,7 +263,7 @@ impl AetherEngine {
                 .unwrap_or((300.0, 150.0));
             let (w, h) = ((w.round() as u32).clamp(1, 4096), (h.round() as u32).clamp(1, 4096));
             let (snap, map) = frames::snapshot(&doc, bc.document);
-            frames::alias_surfaces(&doc, &snap, &map);
+            let painting = frames::alias_surfaces(&doc, &snap, &map);
             let mut sheets: Vec<String> = Vec::new();
             if let Ok(styles) = snap.select("style") {
                 for st in styles {
@@ -260,14 +274,29 @@ impl AetherEngine {
             render::css_image_ask_off(|| crate::fonts::webfont::css_net_off(|| css::apply_stylesheets(&mut lt, &sheets))); // AETHERFONTFACECSSINSERTEDNET (SR1249): a nested frame's snapshot cascade never fetches a font; AETHERLISTSTYLECONTENTIMAGE (SR1258): nor asks a generated image
             let mut pixels = vec![255u8; (w as usize) * (h as usize) * 4];
             render::css_image_ask_off(|| render::render_frame(&lt, &mut pixels, w, h, 0.0, 0.0, &[(0, 0, w, h)])); // AETHERCSSIMAGELATEFETCH (SR1257): a nested frame's paint never asks for a missed css image
-            frames::clear_aliases();
+            drop(painting);
             frames::set_child_surface(&cnode, frames::ChildSurface { width: w, height: h, pixels: std::rc::Rc::new(pixels) });
         }
         // The nested cascades set their own viewport and @font-face set: the page's come back.
         crate::css::set_viewport(self.width as f32, self.height as f32);
         let parsed: Vec<css_core::stylesheet::Stylesheet> = css::with_page_links(self.document.as_ref(), &self.stylesheets).iter().map(|s| css_core::stylesheet::parse_stylesheet(s)).collect();
         crate::fonts::webfont::apply_rules(&parsed, &crate::images::page_base());
-        self.frames_painted = Some(key);
+        self.frames_painted = Some((key, focus));
+    }
+
+    /// The focus, when it is inside a nested document.
+    fn frame_focus(&self) -> Option<FrameFocus> {
+        let el = js::page(|p| p.focused)?;
+        let doc = js::dom::root_document(el);
+        frames::by_document(doc).filter(|&c| c != frames::TOP)?;
+        Some((doc, el, css::pointer_focus(), self.focus_paint().map(|f| (f.caret, f.anchor, f.upstream, f.caret_visible))))
+    }
+
+    /// The `<iframe>` of the page whose box shows `node` of a nested document, however deep.
+    fn frame_box_of(&self, node: &crate::dom::NodeRef) -> Option<crate::dom::NodeRef> {
+        let c = frames::by_document(js::dom::root_document(node.id().0)).filter(|_| self.focus_of_page(node))?;
+        let outer = std::iter::once(c).chain(frames::ancestors(c)).filter_map(frames::get).filter_map(|c| c.container).last()?;
+        Some(node.node_at(html_core::NodeId(outer)))
     }
 
     /// Rebuilds layout from the (possibly script-mutated) DOM and re-applies
@@ -1186,7 +1215,7 @@ impl AetherEngine {
 
     /// Marks `node`'s box damaged for the next frame.
     fn damage_node(&mut self, node: &crate::dom::NodeRef) {
-        if let Some(r) = self.screen_rect_of(node) {
+        if let Some(r) = self.screen_rect_of(node).or_else(|| self.screen_rect_of(&self.frame_box_of(node)?)) { // SR1740: a nested document's box is its frame's
             self.damage_rects.push(r);
         }
         self.needs_repaint = true;
@@ -2044,10 +2073,10 @@ impl AetherEngine {
         let damages = std::mem::take(&mut self.damage_rects);
         // AETHERFRAMES: nested documents paint first (their paint reuses the renderer's per-frame
         // records, which the top document's paint below then owns).
+        render::set_focus(self.focus_paint());
         if !damages.is_empty() && self.layout_tree.is_some() {
             self.paint_frames();
         }
-        render::set_focus(self.focus_paint());
         
         if let Some(layout) = &self.layout_tree {
             render::render_frame(layout, &mut self.surface, self.width, self.height, self.scroll_x, self.scroll_y, &damages);
@@ -3140,7 +3169,7 @@ impl AetherEngine {
     /// whose image is in the store (a miss is asked once through `render::css_image_res`) and at most 128x128 (browsers'
     /// cap). None = the keyword `cursor()` stands. Delivery to the shell is owed (AETHER-CURSOR-URL-DELIVER: the bus
     /// carries a cursor name).
-    pub fn cursor_image(&self) -> Option<(std::rc::Rc<image::RgbaImage>, (u32, u32))> {
+    pub fn cursor_image(&self) -> Option<(std::rc::Rc<crate::images::Raster>, (u32, u32))> {
         let _pg = js::scope(&self.js_engine);
         let tree = self.layout_tree.as_ref()?;
         let set: Vec<(&crate::dom::NodeRef, &[(String, f32, f32)])> =

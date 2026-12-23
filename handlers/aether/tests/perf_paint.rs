@@ -268,3 +268,105 @@ fn wire_line_shape() {
 fn init() {
     aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "perf-paint");
 }
+
+// ---- AETHER-TYPED-RELAYOUT (LEDGER SR1696): a key lays out nothing, unless something reads the value ----
+
+/// Types `text` into `e`'s focused field and paints: the boxes laid out, and the frame.
+fn key(e: &mut AetherEngine, text: &str) -> (u64, Vec<u8>) {
+    perf::reset();
+    e.handle_event(aether::api::events::Event::Text(text.to_string()));
+    e.render_frame();
+    (perf::counters().laid_out, e.surface().to_vec())
+}
+
+/// The field shows every character as it is typed: each frame is the one a whole relayout paints, and not the one before.
+#[test]
+fn typed_text_paints_without_a_relayout() {
+    let frames = |scoped: bool| -> Vec<Vec<u8>> {
+        let mut e = load(&keys_html(), scoped);
+        (0..20u8)
+            .map(|k| {
+                let (laid, frame) = key(&mut e, &char::from(b'a' + k).to_string());
+                assert_eq!(laid == 0, scoped, "key {k}");
+                let want: String = (0..=k).map(|c| char::from(b'a' + c)).collect();
+                assert_eq!(eval(&mut e, "document.getElementById('f').value"), want);
+                frame
+            })
+            .collect()
+    };
+    let (whole, scoped) = (frames(false), frames(true));
+    perf::set_scoped(true);
+    for k in 0..20 {
+        same_frame(&scoped[k], &whole[k], 800, &format!("key {k}"));
+        assert!(k == 0 || scoped[k] != scoped[k - 1], "key {k} shows");
+    }
+}
+
+/// What a page is given, the character typed, and whether the key must lay the page out: each frame is the whole one.
+#[test]
+fn typed_value_read_by_the_page() {
+    let field = r#"<form><input id="f" placeholder="p" autofocus></form><p>after</p>"#;
+    let need = r#"<form><input id="f" required autofocus></form><p>after</p>"#;
+    let number = r#"<form><input id="f" type="number" min="1" max="5" autofocus></form><p>after</p>"#;
+    let auto = r#"<input id="f" dir="auto" autofocus><p>after</p>"#;
+    let shadow = r#"<input id="f" autofocus><div id="h"></div><p>after</p><script>document.getElementById('h').attachShadow({ mode: 'open' }).innerHTML = '<b>s</b>'</script>"#;
+    for (css, body, text, relays) in [
+        ("p { color: red } input:focus { color: green } input:enabled { width: 90px }", field, "a", false),
+        ("input:placeholder-shown { background: red }", field, "a", true),
+        ("p { color: red } body:has(input:placeholder-shown) p { padding-left: 40px }", field, "a", true),
+        ("form:invalid { padding: 20px }", need, "a", true),
+        ("form:valid + p { padding: 20px }", need, "a", true),
+        ("input:not(:invalid) { background: red }", need, "a", true),
+        ("input:out-of-range { background: red }", number, "9", true),
+        ("input:optional { background: red }", need, "a", true),
+        ("input[value='a'] { background: red }", field, "a", true),
+        ("input[value^=x] { background: red }", field, "a", true),
+        ("@container (min-width: 1px) { p { color: red } }", field, "a", true),
+        ("", auto, "\u{5e9}", true),
+        ("", shadow, "a", true),
+    ] {
+        let mut e = load(&format!("<!doctype html><html><head><style>body {{ margin: 0 }} {css}</style></head><body>{body}</body></html>"), true);
+        let (laid, got) = key(&mut e, text);
+        assert_eq!(eval(&mut e, "document.getElementById('f').value"), text, "{css}");
+        assert_eq!(laid > 0, relays, "{css} {body}: {laid} laid out");
+        let whole = whole_frame(&mut e, true);
+        same_frame(&got, &whole, e.width, &format!("{css} {body}"));
+    }
+}
+
+/// A sheet that comes between two keys, by each road a script has, is read by the second.
+#[test]
+fn typed_after_a_sheet_came() {
+    for (js, css) in [
+        ("var s = document.createElement('style'); s.textContent = 'form:invalid { padding: 30px }'; document.head.appendChild(s)", ""),
+        ("document.styleSheets[0].insertRule('form:invalid { padding: 30px }', 0)", ""),
+        ("var s = new CSSStyleSheet(); s.replaceSync('form:invalid { padding: 30px }'); document.adoptedStyleSheets = [s]", ""),
+        ("document.styleSheets[1].disabled = false", "form:invalid { padding: 30px }"),
+    ] {
+        let more = if css.is_empty() { String::new() } else { format!("<style id=\"s\">{css}</style><script>document.styleSheets[1].disabled = true</script>") };
+        let mut e = load(&format!("<!doctype html><html><head><style>body {{ margin: 0 }}</style>{more}</head><body><form><input id=\"f\" maxlength=\"9\" minlength=\"3\" autofocus></form><p>after</p></body></html>"), true);
+        assert_eq!(key(&mut e, "a").0, 0, "{js}");
+        eval(&mut e, &format!("{js}; 'ok'"));
+        for text in ["b", "c"] {
+            let (laid, got) = key(&mut e, text); // no tick between: the sheet has not been cascaded yet
+            assert!(laid > 0, "{js}");
+            let whole = whole_frame(&mut e, true);
+            same_frame(&got, &whole, e.width, js);
+        }
+    }
+}
+
+/// A field in an iframe always lays out: its document is cascaded on its own road, which keeps no record to ask. (What the
+/// frame then shows is held in tests/frame_values.rs.)
+#[test]
+fn typed_in_a_frame() {
+    let mut e = load(r#"<!doctype html><html><body><iframe id="i" srcdoc="<input id='f' placeholder='p'>"></iframe></body></html>"#, true);
+    eval(&mut e, "document.getElementById('i').contentDocument.getElementById('f').focus(); 'ok'");
+    e.tick();
+    e.render_frame();
+    let (laid, got) = key(&mut e, "a");
+    assert_eq!(eval(&mut e, "document.getElementById('i').contentDocument.getElementById('f').value"), "a");
+    assert!(laid > 0);
+    let whole = whole_frame(&mut e, true);
+    same_frame(&got, &whole, e.width, "a frame's field");
+}

@@ -109,6 +109,29 @@ fn thumbraw_preview_stands_upright() {
     assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 30), "orientation 8: the stored top left stands bottom left: {a:?} {b:?}");
 }
 
+/// STILL-TIFF (SR1702): a scan has no camera's preview; it is read whole, within the caps any picture has.
+#[test]
+fn thumbtiff_a_plain_one_is_its_picture() {
+    let of = |n: &str| std::fs::read(format!("{}/../still_core/tests/fixtures/tiff/{n}.tif", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    for name in ["bit-group4", "cmyk", "tiled", "orient", "rgba16"] {
+        let b = of(name);
+        let src = probe(b.clone());
+        let p = pic(shown(src.clone(), &Caps::HOST));
+        let i = still_core::tiff::decode(&b).unwrap();
+        let (w, h, px) = pixel_core::orient_rgba(i.width, i.height, &i.rgba, i.orientation);
+        assert_eq!((p.w, p.h), (w, h), "{name}: smaller than the box, at its own size");
+        assert!(p.rgba == px, "{name}");
+        assert_eq!(src.bytes.load(Relaxed), b.len() as u64, "{name}: read once");
+    }
+    // Over a cap, of a kind not read, cut short: no picture, and no more read than the file.
+    for (caps, why) in [(Caps { max_file: 1000, jpeg_file: 1000, ..Caps::HOST }, Why::TooLarge), (Caps { max_pixels: 1000, ..Caps::HOST }, Why::TooLarge)] {
+        assert_eq!(shown(probe(of("tiled")), &caps), Thumb::Nothing(why));
+    }
+    assert_eq!(shown(probe(of("f32")), &Caps::HOST), Thumb::Nothing(Why::Unreadable));
+    let b = of("tiled");
+    assert_eq!(shown(probe(b[..b.len() / 2].to_vec()), &Caps::HOST), Thumb::Nothing(Why::Unreadable));
+}
+
 // ---- a photo's own small picture ----
 
 fn first(b: Vec<u8>, at_least: (u32, u32)) -> Option<Rgba> {

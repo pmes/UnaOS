@@ -539,15 +539,23 @@ fn is_page_node(p: &PageState, node: &NodeRef) -> bool {
     p.doc.as_ref().is_some_and(|d| d.same_document(node))
 }
 
+/// AETHER-FRAME-LIVE-VALUE (SR1740): the page node whose state `node` shows: itself, or the one it is a painter's copy of
+/// (`frames::original`: a nested document is painted from a copy). For readers; a write is for a page node alone.
+pub(crate) fn state_id(node: &NodeRef) -> Option<usize> {
+    if page(|p| is_page_node(p, node)) { Some(node.id().0) } else { crate::frames::original(node.arena().as_ptr(), node.id().0) }
+}
+
 /// The dirty form-control value of `node`, when script or the user set one (else the `value`
 /// content attribute applies) — what rendering and form submission read.
 pub fn control_value(node: &NodeRef) -> Option<String> {
-    page(|p| if is_page_node(p, node) { p.values.get(&node.id().0).cloned() } else { None })
+    let id = state_id(node)?;
+    page(|p| p.values.get(&id).cloned())
 }
 
 /// Script-set selectedness of an `<option>` (`option.selected`, `select.value`), if any.
 pub fn option_selectedness(node: &NodeRef) -> Option<bool> {
-    page(|p| if is_page_node(p, node) { p.checked.get(&node.id().0).copied() } else { None })
+    let id = state_id(node)?;
+    page(|p| p.checked.get(&id).copied())
 }
 
 /// Records a user edit of a text control's value (sets its dirty value).
@@ -556,7 +564,7 @@ pub fn set_control_value(node: &NodeRef, value: String) {
         if is_page_node(p, node) {
             if let Some(b) = p.change_base.as_mut().filter(|b| b.0 == node.id().0) { b.2 = value.clone(); } p.values.insert(node.id().0, value); cssom::reset(); // AETHERTEXTCHANGEFOCUSSYNC (SR1261): the user's write is what a commit compares; AETHERDIRAUTOINPUTVALUE (SR1199): a keystroke drops the per-version layout snapshot (getComputedStyle direction)
         }
-    }); if page(|p| is_page_node(p, node)) { touch(); crate::css::note_change(page(|p| p.version), crate::css::Change::Attribute { el: node.id().0, name: "value".into(), old: None, new: None }); } // AETHERAUDITJSSMALLFIXES (SR1263): a keystroke takes the road a script value write takes (controls.rs store_value): the restyle reaches `:placeholder-shown` / `[value]` scoped, a validity state whole
+    }); if page(|p| is_page_node(p, node)) { crate::css::typed::wrote(node); } // AETHERAUDITJSSMALLFIXES (SR1263): the restyle reaches `:placeholder-shown` / `[value]` / a validity; AETHER-TYPED-RELAYOUT (SR1696): only on a page where something reads the value
 }
 
 // ---------------------------------------------------------------------------------------------------

@@ -30,6 +30,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use aether::images::Raster;
 use aether::AetherEngine;
 use bandy::{SMessage, Synapse};
 use gneiss_pal::dsp::demux::build::{self, MediaTrack, MkvOptions, SampleSpec, TrackSpec};
@@ -225,14 +226,13 @@ fn render(args: &[String]) {
     for p in rgba.chunks_exact_mut(4) {
         p.swap(0, 2);
     }
-    let img = image::RgbaImage::from_raw(width, height, rgba).unwrap();
-    img.save(out).unwrap_or_else(|e| die(format!("{out}: {e}")));
+    let img = Raster::from_raw(width, height, rgba).unwrap();
+    save(out, &img);
     for m in engine.media_elements() {
         let b = engine.box_of(&m.node).unwrap_or_default();
         let counter = match (m.natural, b) {
             (Some((nw, nh)), (x, y, w, h)) if w.round() as u32 == nw && h.round() as u32 == nh => {
-                let crop = image::imageops::crop_imm(&img, x.round() as u32, y.round() as u32, nw, nh).to_image();
-                TestPattern::read_counter(crop.as_raw(), nw, nh).map(|c| c.to_string()).unwrap_or_else(|| "null".into())
+                TestPattern::read_counter(&crop(&img, x.round() as u32, y.round() as u32, nw, nh), nw, nh).map(|c| c.to_string()).unwrap_or_else(|| "null".into())
             }
             _ => "null".into(),
         };
@@ -243,8 +243,21 @@ fn render(args: &[String]) {
     }
 }
 
-fn load(p: &str) -> image::RgbaImage {
-    image::open(p).unwrap_or_else(|e| die(format!("{p}: {e}"))).to_rgba8()
+fn load(p: &str) -> Raster {
+    let b = std::fs::read(p).unwrap_or_else(|e| die(format!("{p}: {e}")));
+    let i = pixel_core::decode_png(&b).unwrap_or_else(|e| die(format!("{p}: {e}")));
+    Raster::from_raw(i.width, i.height, i.rgba).unwrap()
+}
+
+fn save(p: &str, i: &Raster) {
+    let png = pixel_core::png::encode::encode_rgba(i.width(), i.height(), i.as_raw()).unwrap_or_else(|e| die(format!("{p}: {e:?}")));
+    std::fs::write(p, png).unwrap_or_else(|e| die(format!("{p}: {e}")));
+}
+
+/// The rows of a box of `i`; what lies outside it is black.
+fn crop(i: &Raster, x: u32, y: u32, w: u32, h: u32) -> Vec<u8> {
+    let inside = |x: u32, y: u32| x < i.width() && y < i.height();
+    (y..y + h).flat_map(|yy| (x..x + w).flat_map(move |xx| if inside(xx, yy) { i.get_pixel(xx, yy) } else { [0; 4] })).collect()
 }
 
 fn compare(args: &[String]) -> bool {
@@ -252,18 +265,23 @@ fn compare(args: &[String]) -> bool {
     let b = load(args.get(3).unwrap_or_else(|| die("compare needs <b.png>".into())));
     let r: Vec<u32> = args.get(4).unwrap_or_else(|| die("compare needs <x,y,w,h>".into())).split(',').map(|v| v.trim().parse().unwrap_or_else(|_| die(format!("bad box {v}")))).collect();
     let (x, y, w, h) = (r[0], r[1], r[2], r[3]);
+    for i in [&a, &b] {
+        if x + w > i.width() || y + h > i.height() {
+            die(format!("the box {x},{y},{w},{h} is not inside a picture of {}x{}", i.width(), i.height()));
+        }
+    }
     let s = score(&a, &b, x, y, w, h);
     if let Some(out) = arg(args, "--diff") {
         // Per-pixel max channel difference ×4, grey; the box only.
-        let mut d = image::RgbaImage::new(w, h);
+        let mut d = Vec::with_capacity(w as usize * h as usize * 4);
         for yy in 0..h {
             for xx in 0..w {
-                let (pa, pb) = (a.get_pixel(x + xx, y + yy).0, b.get_pixel(x + xx, y + yy).0);
+                let (pa, pb) = (a.get_pixel(x + xx, y + yy), b.get_pixel(x + xx, y + yy));
                 let m = (0..3).map(|k| pa[k].abs_diff(pb[k])).max().unwrap_or(0).saturating_mul(4);
-                d.put_pixel(xx, yy, image::Rgba([m, m, m, 255]));
+                d.extend([m, m, m, 255]);
             }
         }
-        d.save(out).unwrap_or_else(|e| die(format!("{out}: {e}")));
+        save(out, &Raster::from_raw(w, h, d).unwrap());
     }
     let mut ok = true;
     if let Some(min) = arg(args, "--min-psnr").and_then(|v| v.parse::<f64>().ok()) {
@@ -271,8 +289,8 @@ fn compare(args: &[String]) -> bool {
     }
     let mut counters = String::new();
     if let Some(n) = arg(args, "--counter").and_then(|v| v.parse::<u32>().ok()) {
-        let ca = TestPattern::read_counter(image::imageops::crop_imm(&a, x, y, w, h).to_image().as_raw(), w, h);
-        let cb = TestPattern::read_counter(image::imageops::crop_imm(&b, x, y, w, h).to_image().as_raw(), w, h);
+        let ca = TestPattern::read_counter(&crop(&a, x, y, w, h), w, h);
+        let cb = TestPattern::read_counter(&crop(&b, x, y, w, h), w, h);
         ok &= ca == Some(n) && cb == Some(n);
         counters = format!(",\"counter_a\":{},\"counter_b\":{}", ca.map_or("null".into(), |c| c.to_string()), cb.map_or("null".into(), |c| c.to_string()));
     }
@@ -290,11 +308,11 @@ struct Score {
     exact: f64,
 }
 
-fn score(a: &image::RgbaImage, b: &image::RgbaImage, x: u32, y: u32, w: u32, h: u32) -> Score {
+fn score(a: &Raster, b: &Raster, x: u32, y: u32, w: u32, h: u32) -> Score {
     let (mut se, mut max, mut within, mut exact, mut n) = (0f64, 0u8, 0u64, 0u64, 0u64);
     for yy in y..y + h {
         for xx in x..x + w {
-            let (pa, pb) = (a.get_pixel(xx, yy).0, b.get_pixel(xx, yy).0);
+            let (pa, pb) = (a.get_pixel(xx, yy), b.get_pixel(xx, yy));
             let mut m = 0u8;
             for k in 0..3 {
                 let d = pa[k].abs_diff(pb[k]);
