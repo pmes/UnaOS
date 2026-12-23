@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 // lives in `matrix_core` (unaos/libs/fs/matrix_core, no_std), the bytes UNA.ELF links too. This handler is its
 // host face: the std volume (volume.rs), the walk over host paths, and the bus loop below.
 
+pub mod browser; // BROWSER-CARD (SR1786, R144): one folder of the file browser over usage_core's Pane
 pub mod finder;
 pub mod graft;
 pub mod indexer;

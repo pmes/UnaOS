@@ -147,17 +147,20 @@ impl Shot {
     }
 }
 
-fn model_card(dir: &Path, path: &str) -> (card::Content, card::Layout) {
+/// The card of row `i` of the list at `view`, on a canvas wide enough for both.
+fn model_card(dir: &Path, path: &str, i: usize, view: View) -> card::Open<usize> {
     let mut vol = StdVolume::new(dir.to_path_buf());
     let u = build(&mut vol, "", &Budget::default(), UsageConfig { now: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(), old_days: None, old_min_blocks: 0, whole_volume: false }).unwrap();
     let facts = vol.facts(path).unwrap();
-    browse::row_card(&u, &facts, path)
+    let mut row = browse::item_rect(Mode::List, view.w, i);
+    row.y -= view.scroll;
+    browse::row_card(i, &u, &facts, path, row, Rect::new(0, 0, view.w + card::CARD_W + 24, view.h.max(400)), false)
 }
 
-/// The list at `view` with the card of row `i` beside it, on a canvas wide enough for both.
-fn with_card(rows: &[Row], view: View, i: usize, pics: &Pics, c: &card::Content, l: &card::Layout, a: &Option<Preview>, text: &mut FontText) -> (Vec<u8>, i32, i32) {
-    let (w, h) = (view.w + l.w + 24, view.h.max(l.h + 16));
-    let list = browse::paint_list(rows, view, Some(i), &|p| pics.0.get(p).cloned(), false, Some(text));
+/// The list at `view` with `c` beside its row.
+fn with_card(rows: &[Row], view: View, pics: &Pics, c: &card::Open<usize>, text: &mut FontText) -> (Vec<u8>, i32, i32) {
+    let (w, h) = (view.w + c.rect.w + 24, view.h.max(c.rect.y + c.rect.h + 16));
+    let list = browse::paint_list(rows, view, Some(c.item), &|p| pics.0.get(p).cloned(), false, Some(text));
     let mut px = vec![0u8; (w * h * 4) as usize];
     for y in 0..h {
         for x in 0..w {
@@ -166,11 +169,7 @@ fn with_card(rows: &[Row], view: View, i: usize, pics: &Pics, c: &card::Content,
         }
     }
     browse::compose(&mut px, w, h, Rect::new(0, 0, view.w, view.h), &list);
-    let mut row = browse::item_rect(Mode::List, view.w, i);
-    row.y -= view.scroll;
-    let at = browse::card_rect(row, l.w, l.h, Rect::new(0, 0, w, h));
-    let card_px = card::paint(c, l, a.as_ref(), false, Some(text));
-    browse::compose(&mut px, w, h, at, &card_px);
+    browse::compose(&mut px, w, h, c.rect, &c.paint(false, Some(text)));
     (px, w, h)
 }
 
@@ -221,22 +220,19 @@ fn finderthumbs_frames() {
         // ---- the card over a row (280 only) ----
         if w == 280 {
             let i = rows.iter().position(|r| r.name == "IMG_0003.jpg").unwrap();
-            let (content, layout) = model_card(d, &rows[i].path);
-            let pending = Some(Preview::Pending);
-            let (px, cw, ch) = with_card(&rows, view, i, &pics, &content, &layout, &pending, &mut text);
+            let mut open = model_card(d, &rows[i].path, i, view);
+            let (content, pending) = (open.content.clone(), Some(Preview::Pending));
+            let (px, cw, ch) = with_card(&rows, view, &pics, &open, &mut text);
             shot.write("card-over-row-pending", &px, cw, ch, "rested the pointer on a photo's row for half a second: its card opens beside the row at once, with its words; its picture is on its way, its room kept", &rows, view, &pics, Some((&content, &pending)));
-            let a = browse::card_ask(&content, &layout).unwrap();
             let t0 = Instant::now();
-            let answer = loop {
+            while matches!(open.answer, None | Some(Preview::Pending)) && t0.elapsed() < LONG {
                 c.pass();
-                let p = card::accept(&a, c.preview(&a));
-                if p != Preview::Pending || t0.elapsed() > LONG {
-                    break Some(p);
-                }
+                open.poll(&mut c);
                 std::thread::sleep(Duration::from_millis(5));
-            };
+            }
+            let answer = open.answer.clone();
             assert!(matches!(answer, Some(Preview::Still { .. })));
-            let (px2, cw2, ch2) = with_card(&rows, view, i, &pics, &content, &layout, &answer, &mut text);
+            let (px2, cw2, ch2) = with_card(&rows, view, &pics, &open, &mut text);
             assert_eq!((cw2, ch2), (cw, ch), "the card the same size before and after its picture");
             shot.write("card-over-row", &px2, cw2, ch2, "its picture arrived: the same card, the box filled", &rows, view, &pics, Some((&content, &answer)));
             let _ = px;
@@ -262,15 +258,17 @@ fn finderthumbs_frames() {
     fill(&mut b, &mut c, &rows2, view, &clock, &mut pics);
     assert_eq!(c.stats().unopened + c.stats().opens, 2, "only the two photos were opened");
     let i = rows2.iter().position(|r| r.name == "shortcut-to-photo.jpg").unwrap();
-    let (content, layout) = model_card(d2, &rows2[i].path);
+    let open = model_card(d2, &rows2[i].path, i, view);
+    let content = &open.content;
     assert!(content.facts.iter().any(|f| f.contains("never followed")));
     let none = None;
-    let (px, cw, ch) = with_card(&rows2, view, i, &pics, &content, &layout, &none, &mut text);
-    shot.write("link-and-special", &px, cw, ch, "a folder holding a link named like a photo and a pipe named like a picture: the photos show their pictures; the link and the pipe show their own glyphs and are never opened; resting on the link says so", &rows2, view, &pics, Some((&content, &none)));
+    let (px, cw, ch) = with_card(&rows2, view, &pics, &open, &mut text);
+    shot.write("link-and-special", &px, cw, ch, "a folder holding a link named like a photo and a pipe named like a picture: the photos show their pictures; the link and the pipe show their own glyphs and are never opened; resting on the link says so", &rows2, view, &pics, Some((content, &none)));
     let j = rows2.iter().position(|r| r.name == "printer.png").unwrap();
-    let (content, layout) = model_card(d2, &rows2[j].path);
-    let (px, cw, ch) = with_card(&rows2, view, j, &pics, &content, &layout, &none, &mut text);
-    shot.write("special-file-card", &px, cw, ch, "resting on the pipe: a special file, never opened", &rows2, view, &pics, Some((&content, &none)));
+    let open = model_card(d2, &rows2[j].path, j, view);
+    let content = &open.content;
+    let (px, cw, ch) = with_card(&rows2, view, &pics, &open, &mut text);
+    shot.write("special-file-card", &px, cw, ch, "resting on the pipe: a special file, never opened", &rows2, view, &pics, Some((content, &none)));
 
     // ---- the 5,000-item folder, scrolled half way and stopped ----
     let t3 = tempfile::tempdir().unwrap();
@@ -313,18 +311,15 @@ fn thumbheic_cards() {
     let mut text = FontText::new();
     let mut cards: Vec<(Vec<u8>, i32, i32)> = Vec::new();
     for n in &names {
-        let (content, l) = model_card(&dir, n);
-        let ask = card::Ask { path: n.clone(), kind: content.kind.unwrap(), max_w: card::BOX_W, max_h: card::BOX_H, max_bytes: card::MAX_BYTES, max_lines: card::MAX_LINES };
+        let mut open = model_card(&dir, n, 0, View { w: 280, h: 15 * browse::ROW_H, scroll: 0 });
         let t = Instant::now();
-        let a = loop {
+        while matches!(open.answer, None | Some(Preview::Pending)) && t.elapsed() < LONG {
             c.pass();
-            match c.preview(&ask) {
-                Preview::Pending if t.elapsed() < LONG => std::thread::sleep(Duration::from_millis(5)),
-                a => break a,
-            }
-        };
-        println!("{n}: {}", match &a { Preview::Stored(_) => "its own small picture", Preview::Still { .. } => "made from it", _ => "no picture" });
-        cards.push((card::paint(&content, &l, Some(&a), false, Some(&mut text)), l.w, l.h));
+            open.poll(&mut c);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        println!("{n}: {}", match &open.answer { Some(Preview::Stored(_)) => "its own small picture", Some(Preview::Still { .. }) => "made from it", _ => "no picture" });
+        cards.push((open.paint(false, Some(&mut text)), open.rect.w, open.rect.h));
     }
     let (w, h) = (cards.iter().map(|c| c.1 + 8).sum::<i32>() + 8, cards.iter().map(|c| c.2).max().unwrap() + 16);
     let mut px = vec![225u8; (w * h * 4) as usize];

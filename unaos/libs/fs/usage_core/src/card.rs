@@ -82,6 +82,13 @@ pub struct Ask {
     pub max_lines: u16,
 }
 
+impl Ask {
+    /// The ask for `path`'s preview at `max_w x max_h`, a text's within the core's own limits.
+    pub(crate) fn at(path: String, kind: PreviewKind, max_w: u32, max_h: u32) -> Ask {
+        Ask { path, kind, max_w, max_h, max_bytes: MAX_BYTES, max_lines: MAX_LINES }
+    }
+}
+
 /// A picture: straight RGBA, top row first, `w * h * 4` bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Still {
@@ -618,6 +625,63 @@ pub fn head_lines(head: &[u8], max_lines: u16) -> Preview {
     }
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     Preview::Lines(text.lines().take(max_lines as usize).map(|l| l.replace('\t', "    ")).collect())
+}
+
+/// THE CARD ON SCREEN (BROWSER-CARD, LEDGER SR1786), of whatever a view calls an item: the usage view's cells and rows, the
+/// browser's rows. Every view's card is put together by [`Open::new`], asks and keeps its answer by [`Open::poll`] and
+/// is drawn by [`Open::paint`]; a view only says when it opens and closes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Open<T> {
+    pub item: T,
+    pub content: Content,
+    pub layout: Layout,
+    /// Where it is (fixed while it shows: an answer only fills it).
+    pub rect: Rect,
+    /// The cell or list row it describes.
+    pub cell: Rect,
+    /// The preview's answer: `None` before the first ask.
+    pub answer: Option<Preview>,
+    pub by_key: bool,
+}
+
+impl<T> Open<T> {
+    /// `content`'s card, laid out for a view `view_w` wide, opened near `anchor` beside `cell` inside `bounds`.
+    pub fn new(item: T, content: Content, view_w: i32, anchor: (i32, i32), cell: Rect, bounds: Rect, by_key: bool) -> Open<T> {
+        let layout = layout(&content, view_w);
+        let rect = place(anchor, layout.w, layout.h, cell, bounds);
+        Open { item, content, layout, rect, cell, answer: None, by_key }
+    }
+
+    /// What it asks its face for: a preview at its box's size, if its kind has one.
+    pub fn ask(&self) -> Option<Ask> {
+        let (kind, path) = (self.content.kind?, self.content.path.clone()?);
+        let b = self.layout.boxr;
+        let (max_w, max_h) = if b.w > 0 { (b.w as u32, b.h as u32) } else { (BOX_W, BOX_H) };
+        Some(Ask::at(path, kind, max_w, max_h))
+    }
+
+    /// The frame pass's ask, until the answer is final. True when what it shows changed.
+    pub fn poll(&mut self, previews: &mut dyn Previews) -> bool {
+        let Some(a) = self.ask().and_then(|ask| news(&ask, self.answer.as_ref(), previews)) else { return false };
+        self.answer = Some(a);
+        true
+    }
+
+    /// Its pixels ([`paint`]), `rect.w x rect.h`.
+    pub fn paint(&self, dark: bool, labels: Option<&mut dyn Text>) -> Vec<u8> {
+        paint(&self.content, &self.layout, self.answer.as_ref(), dark, labels)
+    }
+}
+
+/// Ask for `ask` again unless what was answered, `had`, is final: the new answer, if it is one. A picture shown is kept
+/// while the one to replace it is still being made (THUMB-EXIF-SMALL SR1609).
+pub(crate) fn news(ask: &Ask, had: Option<&Preview>, previews: &mut dyn Previews) -> Option<Preview> {
+    let shown = had.is_some_and(|a| *a != Preview::Pending);
+    if shown && !previews.more(ask) {
+        return None;
+    }
+    let a = accept(ask, previews.preview(ask));
+    (had != Some(&a) && !(shown && a == Preview::Pending)).then_some(a)
 }
 
 /// THE ONE CARD PAINTER (FINDERTHUMBS, LEDGER SR1498): the card alone, `layout.w x layout.h` RGBA, top row first. The

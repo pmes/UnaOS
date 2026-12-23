@@ -65,6 +65,17 @@ pub struct Revealed {
     pub at: Reveal,
 }
 
+/// A listing's entries as the browser's rows.
+pub fn rows_of(listing: &BrowseListing) -> Vec<Row> {
+    let kind = |e: &BrowseEntry| match e.kind {
+        BrowseKind::Dir => matrix_core::Kind::Dir,
+        BrowseKind::File => matrix_core::Kind::File,
+        BrowseKind::Other if e.is_symlink => matrix_core::Kind::Symlink,
+        BrowseKind::Other => matrix_core::Kind::Other,
+    };
+    listing.entries.iter().map(|e| Row { path: e.path.clone(), name: e.name.clone(), kind: kind(e), depth: 0 }).collect()
+}
+
 /// Why an item could not be shown in the browser: the words a person reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotRevealed {
@@ -242,21 +253,7 @@ impl Finder {
             return Err(gone());
         }
         let listing = self.list(folder).map_err(|o| NotRevealed::Refused(outcome_words(o)))?;
-        let rows: Vec<Row> = listing
-            .entries
-            .iter()
-            .map(|e| Row {
-                path: e.path.clone(),
-                name: e.name.clone(),
-                kind: match e.kind {
-                    BrowseKind::Dir => matrix_core::Kind::Dir,
-                    BrowseKind::File => matrix_core::Kind::File,
-                    BrowseKind::Other if e.is_symlink => matrix_core::Kind::Symlink,
-                    BrowseKind::Other => matrix_core::Kind::Other,
-                },
-                depth: 0,
-            })
-            .collect();
+        let rows = rows_of(&listing);
         match reveal(&rows, path, mode, view) {
             Some(at) => Ok(Revealed { listing, rows, at }),
             // Listed a moment after it was seen: gone in between, or one of the names the browser leaves out.

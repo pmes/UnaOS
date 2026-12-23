@@ -84,7 +84,8 @@ fn usagereveal_from_the_card_to_a_row_far_down_a_folder_of_5000() {
         b.tick(1_000 + browse::DWELL_MS);
         assert_eq!((b.selected(), b.card()), (Some(4321), Some((4321, true))));
         let facts = matrix::StdVolume::new(d.path()).facts(&path).unwrap();
-        let (c, _) = browse::row_card(&v.face.usage, &facts, &path);
+        let row = browse::item_rect(mode, w.w, 4321);
+        let c = browse::row_card(4321, &v.face.usage, &facts, &path, row, row, true).content;
         assert_eq!((&c.title, &c.facts[0]), (&"item-4321.txt".to_string(), &"Text (TXT)".to_string()));
         assert_eq!(c.path, v.face.card.as_ref().unwrap().content.path);
         // Drawn: the selected row's band is on the screen where the rule put it.
@@ -254,15 +255,16 @@ fn usagereveal_frames() {
     let bv = View { scroll: r.at.scroll, ..LIST };
     let mut th = matrix::thumbs::service().client(d.path().to_path_buf());
     let facts = matrix::StdVolume::new(d.path()).facts(&path).unwrap();
-    let (cc, l) = browse::row_card(&v.face.usage, &facts, &path);
-    let ca = browse::card_ask(&cc, &l).unwrap();
+    let (w, h) = (640, 600);
+    let mut row = browse::item_rect(Mode::List, LIST.w, r.at.row);
+    row.y -= r.at.scroll;
+    let mut open = browse::row_card(r.at.row, &v.face.usage, &facts, &path, row, Rect::new(0, 0, w, h), true);
     let asks = b.asks(&r.rows, Mode::List, bv);
     let mut got = std::collections::BTreeMap::new();
-    let mut answer = Preview::Pending;
     let s = Instant::now();
-    while (got.len() < asks.len() || answer == Preview::Pending) && s.elapsed() < LONG {
+    while (got.len() < asks.len() || matches!(open.answer, None | Some(Preview::Pending))) && s.elapsed() < LONG {
         th.pass();
-        answer = th.preview(&ca);
+        open.poll(&mut th);
         for a in &asks {
             if let Preview::Still { still, .. } = th.preview(a) {
                 got.insert(a.path.clone(), still);
@@ -270,15 +272,11 @@ fn usagereveal_frames() {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    let (w, h) = (640, 600);
     let list = browse::paint_list(&r.rows, bv, b.selected(), &|p| got.get(p).cloned(), false, Some(&mut text));
     let mut px = vec![255u8; (w * h * 4) as usize];
     browse::compose(&mut px, w, h, Rect::new(0, 0, LIST.w, h), &list);
-    let mut row = browse::item_rect(Mode::List, LIST.w, r.at.row);
-    row.y -= r.at.scroll;
-    let at = browse::card_rect(row, l.w, l.h, Rect::new(0, 0, w, h));
-    browse::compose(&mut px, w, h, at, &card::paint(&cc, &l, Some(&answer), false, Some(&mut text)));
-    save(&out, "2-shown-in-the-browser", w, h, &px, &format!("Pressed r: the browser's list opened on Trip, row {} of {}, selected.\n\n{}", r.at.row + 1, r.rows.len(), says(&cc)));
+    browse::compose(&mut px, w, h, open.rect, &open.paint(false, Some(&mut text)));
+    save(&out, "2-shown-in-the-browser", w, h, &px, &format!("Pressed r: the browser's list opened on Trip, row {} of {}, selected.\n\n{}", r.at.row + 1, r.rows.len(), says(&open.content)));
     // 3. A kind the table does not know says so.
     rest_and_reveal(&mut v, &f, "letter.odt", &mut t);
     let c = v.face.card.clone().unwrap();
