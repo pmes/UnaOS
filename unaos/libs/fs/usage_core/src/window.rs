@@ -33,6 +33,7 @@ use alloc::vec::Vec;
 use crate::browse::{CELL, DWELL_MS, Known, Mode, Pane, ROW_H, Reveal, Row, View, compose, content_h, grid_columns, item_rect, paint_list};
 use crate::card::Previews;
 use crate::face::{self, Effect, Face, Input, Key, Panel, Text, fill, tok};
+use crate::fresh::Changes;
 use crate::grid;
 use crate::held::Facts;
 use crate::treemap::Rect;
@@ -60,8 +61,9 @@ pub struct NotFound {
     pub gone: bool,
 }
 
-/// The disk, as the window asks for it. Nothing is written through it.
-pub trait Files {
+/// The disk, as the window asks for it. Nothing is written through it. What changes under the window it says by
+/// [`Changes::since`], asked once a frame.
+pub trait Files: Changes {
     /// What is in `folder`, or why not. It is the folder shown from now on: [`Files::known`] is of it.
     fn list(&mut self, folder: &str) -> Result<Vec<Row>, String>;
     /// The folder `path` is in, listed for `view` as `mode` shows it; shown from now on when found.
@@ -390,8 +392,17 @@ impl Window {
     /// THE FACE'S ONE CALL A FRAME: the folder's walk looked at, the card opened, filled and asked for, the pictures on
     /// screen asked for. Never waits. True when the picture changed.
     pub fn frame(&mut self, files: &mut dyn Files, previews: &mut dyn Previews) -> bool {
-        files.walk(self.wanted || (!self.by_size && self.list.resting()));
         let mut changed = false;
+        if let Some(c) = files.since(&self.list.on_screen()) {
+            if let Some(rows) = c.rows {
+                changed = self.list.relist(rows, &c.renamed);
+                if changed && !self.by_size {
+                    self.size = None; // it is of the folder as it was
+                }
+            }
+            self.list.changed(&c.files);
+        }
+        files.walk(self.wanted || (!self.by_size && self.list.resting()));
         if self.wanted {
             match files.known() {
                 Known::Whole(u) => {

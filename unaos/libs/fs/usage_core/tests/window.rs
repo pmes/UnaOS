@@ -29,6 +29,7 @@ struct Disk {
     walks: usize,
     gone: Vec<String>,
     refused: Vec<Effect>,
+    news: Option<usage_core::fresh::Changed>,
 }
 
 impl Disk {
@@ -41,12 +42,18 @@ impl Disk {
         m.counted("/Letters/one.txt", 8, 3_000, NOW);
         m.counted("/plan.pdf", 700, 350_000, NOW - 86_400 * 3);
         let count = Count::new(m.costs, CFG);
-        Disk { vol: m.into(), folder: "/".into(), model: None, count, slow: false, walks: 0, gone: vec![], refused: vec![] }
+        Disk { vol: m.into(), folder: "/".into(), model: None, count, slow: false, walks: 0, gone: vec![], refused: vec![], news: None }
     }
     fn shown(&mut self, folder: &str) {
         if self.folder != folder {
             (self.folder, self.model, self.count.stopped) = (folder.to_string(), None, false);
         }
+    }
+}
+
+impl usage_core::fresh::Changes for Disk {
+    fn since(&mut self, _: &[&str]) -> Option<usage_core::fresh::Changed> {
+        self.news.take()
     }
 }
 
@@ -439,4 +446,34 @@ fn window_the_bar_says_the_keys_and_the_grid_scrolls_to_what_is_chosen() {
         assert!(q.y >= 0 && q.y + q.h <= CELL + 30, "{q:?}");
     }
     assert!(r.w.scroll(100_000) && r.w.list().view().scroll == 10 * CELL - CELL - 30);
+}
+
+/// BROWSER-FRESH (LEDGER SR1832): what the volume says changed is taken over in the list, also while it is by size, and that
+/// view is not gone back to once it is of a folder that is no longer so.
+#[test]
+fn window_takes_over_what_changed() {
+    let mut r = Rig::new();
+    r.key(Key::Down);
+    r.key(Key::Down);
+    r.key(Key::Char('u'));
+    r.after(16);
+    r.key(Key::Char('u'));
+    let news = |r: &mut Rig, name: &str| {
+        let mut rows = r.w.list().rows().to_vec();
+        rows.insert(0, Row { path: format!("/{name}"), name: name.into(), kind: Kind::File, depth: 0 });
+        r.d.news = Some(usage_core::fresh::Changed { rows: Some(rows), ..Default::default() });
+    };
+    news(&mut r, "a.txt");
+    assert!(r.w.frame(&mut r.d, &mut Pictures(0)), "it is drawn anew");
+    assert_eq!((r.w.list().rows().len(), r.chosen()), (4, Some("Trip")));
+    let walks = r.d.walks;
+    r.d.model = None; // the face counts a folder again that changed
+    r.key(Key::Char('u'));
+    r.after(16);
+    assert_eq!((r.w.by_size().is_some(), r.d.walks), (true, walks + 1), "a new view, of the folder as it is");
+    news(&mut r, "b.txt");
+    r.after(16);
+    assert!(r.w.by_size().is_some(), "the view on the screen is not taken away");
+    r.key(Key::Char('u'));
+    assert_eq!((r.w.list().rows().len(), r.chosen()), (5, Some("Trip")));
 }

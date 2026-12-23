@@ -6,3 +6,10 @@ thumb_core rc=0 passed=62 failed=0 ignored=4 reds:
 matrix rc=0 passed=103 failed=0 ignored=13 reds: 
 matrix-view rc=0 passed=1 failed=0 ignored=0 reds: 
 amber_bytes rc=0 passed=18 failed=0 ignored=0 reds: 
+
+SR1832
+usage_core rc=0 passed=92 failed=0 ignored=0 reds: 
+thumb_core rc=0 passed=62 failed=0 ignored=4 reds: 
+matrix rc=0 passed=107 failed=0 ignored=14 reds: 
+matrix-view rc=0 passed=1 failed=0 ignored=0 reds: 
+amber_bytes rc=0 passed=18 failed=0 ignored=0 reds: 

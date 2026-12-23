@@ -14,6 +14,16 @@ something every OS struggles with. This is the grid, in the window that opened f
 - **It works one screen ahead**, in the direction you scroll, and only when everything on the screen is done.
 - **One step of the mouse wheel moves one row.** Until now it moved the window by 3 dots, which made a long folder useless with a mouse.
 
+## It stays up to date by itself
+
+- **Save a photo over while the window is open, and its picture changes within about two seconds.** Of 5,000 photos exactly one
+  picture is made again. The old one stays until the new one is there.
+- **Files that come, go or get another name** show up the same way. What you had selected stays selected, also under its new name. If
+  you delete it elsewhere, the one after it is selected, and you do not land at the top.
+- **It costs next to nothing:** the window looks at the 48 files on the screen and their folder every two seconds, a fifth of a thousandth
+  of a second of work. On UnaOS it will not have to look at all, because our file system can say so by itself. What that needs is
+  written down for the bench.
+
 ## How fast
 
 A folder of 5,000 photos of 12 megapixels, on this machine while other programs kept it busy.
@@ -40,5 +50,6 @@ The window is a real one on a screen that exists only inside this machine. The p
 
 ## Not done
 
+- **A window behind others or minimised goes on looking.** It is not told that it cannot be seen.
 - **Nobody has used it on a desk yet**, and it is not on UnaOS itself yet.
 - **The first screen of large photos without a small picture inside is no quicker than before.** Two seconds is what making 48 of them costs.

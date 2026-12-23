@@ -56,6 +56,7 @@ fn main() {
 async fn serve(bus: Synapse, mut rx: Receiver<SMessage>, mut face: FinderFace) {
     let mut clock = tokio::time::interval(Duration::from_millis(16));
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut slow = tokio::time::interval(Duration::from_secs(1));
     loop {
         tokio::select! {
             m = rx.recv() => match m {
@@ -63,6 +64,7 @@ async fn serve(bus: Synapse, mut rx: Receiver<SMessage>, mut face: FinderFace) {
                 Err(RecvError::Lagged(_)) => {}
                 Err(RecvError::Closed) => return,
             },
+            _ = slow.tick() => {} // whether it waits is asked anew: a file on the screen may have changed
             _ = clock.tick(), if face.waits() => {
                 if let Some(blit) = face.frame() {
                     bus.fire(blit);

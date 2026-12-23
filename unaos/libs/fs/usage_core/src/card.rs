@@ -721,6 +721,8 @@ pub struct Open<T> {
     /// The preview's answer: `None` before the first ask.
     pub answer: Option<Preview>,
     pub by_key: bool,
+    /// Its answer is of what the thing was (BROWSER-FRESH SR1832): asked for again, shown until there is another.
+    pub(crate) stale: bool,
 }
 
 impl<T> Open<T> {
@@ -728,7 +730,7 @@ impl<T> Open<T> {
     pub fn new(item: T, content: Content, view_w: i32, anchor: (i32, i32), cell: Rect, bounds: Rect, by_key: bool) -> Open<T> {
         let layout = layout(&content, view_w);
         let rect = place(anchor, layout.w, layout.h, cell, bounds);
-        Open { item, content, layout, rect, cell, answer: None, by_key }
+        Open { item, content, layout, rect, cell, answer: None, by_key, stale: false }
     }
 
     /// The card of a browser row before its folder's sizes are in ([`content_so_far`]): it keeps room for what it will say
@@ -808,7 +810,10 @@ impl<T> Open<T> {
 
     /// The frame pass's ask, until the answer is final. True when what it shows changed.
     pub fn poll(&mut self, previews: &mut dyn Previews) -> bool {
-        let Some(a) = self.ask().and_then(|ask| news(&ask, self.answer.as_ref(), previews)) else { return false };
+        let mut stale = self.stale;
+        let new = self.ask().and_then(|ask| news(&ask, self.answer.as_ref(), &mut stale, previews));
+        self.stale = stale;
+        let Some(a) = new else { return false };
         self.answer = Some(a);
         true
     }
@@ -820,13 +825,15 @@ impl<T> Open<T> {
 }
 
 /// Ask for `ask` again unless what was answered, `had`, is final: the new answer, if it is one. A picture shown is kept
-/// while the one to replace it is still being made (THUMB-EXIF-SMALL SR1609).
-pub(crate) fn news(ask: &Ask, had: Option<&Preview>, previews: &mut dyn Previews) -> Option<Preview> {
+/// while the one to replace it is still being made (THUMB-EXIF-SMALL SR1609). `stale`: the file changed since (BROWSER-FRESH
+/// SR1832), so it is asked for whatever was answered, until an answer is in.
+pub(crate) fn news(ask: &Ask, had: Option<&Preview>, stale: &mut bool, previews: &mut dyn Previews) -> Option<Preview> {
     let shown = had.is_some_and(|a| *a != Preview::Pending);
-    if shown && !previews.more(ask) {
+    if shown && !*stale && !previews.more(ask) {
         return None;
     }
     let a = accept(ask, previews.preview(ask));
+    *stale &= a == Preview::Pending;
     (had != Some(&a) && !(shown && a == Preview::Pending)).then_some(a)
 }
 

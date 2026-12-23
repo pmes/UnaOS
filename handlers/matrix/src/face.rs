@@ -13,14 +13,17 @@ use std::time::Instant;
 
 use bandy::state::{FsOutcome, FsVerb};
 use bandy::{MOD_CONTROL, MOD_SHIFT, MOD_SUPER, SMessage};
+use thumb_core::Identity;
 use text_host::line::{Line, PixelOrder, TextStyle};
 use usage_core::browse::{Known, Mode, Row, View, visible};
 use usage_core::face::{Effect, Input, Key, Mods, Text};
+use usage_core::fresh::{Changed, Changes};
 use usage_core::model::Config;
 use usage_core::window::{Files, Found, NotFound, Window};
 use usage_core::{Facts, Held};
 
 use crate::browser::Sizes;
+use crate::fresh::Fresh;
 use crate::finder::{Finder, NotRevealed, rows_of};
 use crate::thumbs::ThumbClient;
 use crate::volume::StdVolume;
@@ -37,33 +40,56 @@ struct Disk {
     config: Config,
     folder: String,
     sizes: Sizes,
+    fresh: Fresh,
+    /// Something changed since the folder's sizes were walked.
+    overtaken: bool,
 }
 
 impl Disk {
-    fn shown(&mut self, folder: &str) {
+    /// `rows` of `folder` are shown, as it was `before` they were read.
+    fn shown(&mut self, folder: &str, before: Option<Identity>, rows: &[Row]) {
         if folder != self.folder {
             self.sizes = Sizes::new(self.finder.root().to_path_buf(), folder, self.config);
-            self.folder = folder.to_string();
+            (self.folder, self.overtaken) = (folder.to_string(), false);
         }
+        self.fresh.show(folder, before, rows);
+    }
+}
+
+/// BROWSER-FRESH (LEDGER SR1832): what the looker found ([`crate::fresh`]).
+impl Changes for Disk {
+    fn since(&mut self, on_screen: &[&str]) -> Option<Changed> {
+        let c = self.fresh.since(on_screen)?;
+        self.overtaken = true;
+        Some(c)
     }
 }
 
 impl Files for Disk {
     fn list(&mut self, folder: &str) -> Result<Vec<Row>, String> {
+        let before = self.fresh.before(folder);
         let l = self.finder.list(folder).map_err(crate::finder::outcome_words)?;
-        self.shown(&l.path);
-        Ok(rows_of(&l))
+        let rows = rows_of(&l);
+        self.shown(&l.path, before, &rows);
+        Ok(rows)
     }
     fn reveal(&mut self, path: &str, mode: Mode, view: View) -> Result<Found, NotFound> {
-        match self.finder.reveal(path.trim_start_matches('/'), mode, view) {
+        let path = path.trim_start_matches('/');
+        let before = self.fresh.before(path.rsplit_once('/').map_or("", |p| p.0));
+        match self.finder.reveal(path, mode, view) {
             Ok(r) => {
-                self.shown(&r.listing.path);
+                self.shown(&r.listing.path, before, &r.rows);
                 Ok(Found { folder: r.listing.path, rows: r.rows, at: r.at })
             }
             Err(n) => Err(NotFound { words: n.words().to_string(), gone: matches!(n, NotRevealed::Gone(_)) }),
         }
     }
     fn walk(&mut self, wanted: bool) {
+        // A walk under way goes on to its end, whatever changes: a busy folder is counted, then counted again.
+        if wanted && self.overtaken && !self.sizes.walking() {
+            self.sizes = Sizes::new(self.finder.root().to_path_buf(), &self.folder, self.config);
+            self.overtaken = false;
+        }
         self.sizes.frame(wanted);
     }
     fn known(&self) -> Known<'_> {
@@ -133,21 +159,29 @@ impl FinderFace {
     /// The window on `root`, `w x h`.
     pub fn open(root: PathBuf, config: Config, w: i32, h: i32) -> Result<FinderFace, String> {
         let sizes = Sizes::new(root.clone(), "", config);
-        let mut disk = Disk { finder: Finder::new(root.clone()), config, folder: String::new(), sizes };
+        let thumbs = crate::thumbs::service().client(root.clone());
+        let fresh = Fresh::new(root.clone(), thumbs.watch(), crate::fresh::EVERY);
+        let mut disk = Disk { finder: Finder::new(root), config, folder: String::new(), sizes, fresh, overtaken: false };
         let window = Window::open(&mut disk, "", w, h)?;
         Ok(FinderFace {
             window,
             disk,
-            thumbs: crate::thumbs::service().client(root),
+            thumbs,
             words: Words { style: TextStyle::new(&["Inter", "sans"], 11.0), lines: HashMap::new(), frame: 0 },
             start: Instant::now(),
             dirty: true,
         })
     }
 
-    /// Something may still come by itself: keep calling [`FinderFace::frame`].
+    /// Something may still come by itself: keep calling [`FinderFace::frame`]. Where nothing is, look again in a second: a
+    /// file on the screen may have changed.
     pub fn waits(&self) -> bool {
-        self.dirty || self.window.waits() || !self.thumbs.idle()
+        self.dirty || self.window.waits() || !self.thumbs.idle() || self.disk.fresh.found()
+    }
+
+    /// How many things were looked at to keep the folder true ([`Fresh::looks`]).
+    pub fn looks(&self) -> u64 {
+        self.disk.fresh.looks()
     }
 
     /// One message of the bus; what is not this window's is not looked at.

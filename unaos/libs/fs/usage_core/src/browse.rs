@@ -401,6 +401,17 @@ impl Browse {
         was != self.card
     }
 
+    /// Row `i` is row `to[i]` now, or gone; `near` it is where what was selected goes then (BROWSER-FRESH SR1832).
+    pub(crate) fn relisted(&mut self, to: &[Option<usize>], near: impl Fn(usize) -> Option<usize>) {
+        self.selected = self.selected.and_then(near);
+        let (now, selected) = (self.now, self.selected);
+        self.rest = self.rest.and_then(|(i, since, by_key)| match to[i] {
+            Some(j) => Some((j, since, by_key)),
+            None => selected.filter(|_| by_key).map(|j| (j, now, true)),
+        });
+        self.card = self.card.and_then(|(i, by_key)| Some((to[i]?, by_key)));
+    }
+
     /// What lies under a pointer that has not moved is another thing now: it rests on nothing until it moves (the
     /// keyboard's row is what it was).
     pub(crate) fn lift(&mut self) {
@@ -444,7 +455,7 @@ pub enum Known<'a> {
 /// ONE FOLDER OF THE BROWSER (BROWSER-CARD, LEDGER SR1786): its rows, what they show, and the card. A face hands it the
 /// pointer, the keyboard's row, the scroll and its clock, calls [`Pane::poll`] on its frame pass, and draws.
 pub struct Pane {
-    rows: Vec<Row>,
+    pub(crate) rows: Vec<Row>,
     pub(crate) mode: Mode,
     pub(crate) view: View,
     pub(crate) bounds: Rect,
@@ -456,6 +467,9 @@ pub struct Pane {
     along: i32,
     /// The answers of the rows in view and of the screen ahead.
     pub(crate) pics: BTreeMap<String, Preview>,
+    /// Those of them whose files changed since (BROWSER-FRESH SR1832), and the answer of a card to be put together again.
+    pub(crate) stale: BTreeSet<String>,
+    pub(crate) again: Option<Preview>,
     /// Each row's picture's size in its cell ((0, 0): not known), for its place until it comes ([`crate::grid`]).
     pub(crate) shapes: Vec<(u16, u16)>,
     /// The way the view last went.
@@ -471,7 +485,7 @@ impl Pane {
     /// `rows` in `view`; a card may stand anywhere in `bounds` (the view's own coordinates: the window around it).
     pub fn new(rows: Vec<Row>, mode: Mode, view: View, bounds: Rect) -> Pane {
         let shapes = alloc::vec![(0, 0); rows.len()];
-        Pane { rows, mode, view, bounds, browse: Browse::new(), card: None, early: None, along: 0, pics: BTreeMap::new(), shapes, down: true, slow: false, pace: (0, 0), back: None }
+        Pane { rows, mode, view, bounds, browse: Browse::new(), card: None, early: None, along: 0, pics: BTreeMap::new(), stale: BTreeSet::new(), again: None, shapes, down: true, slow: false, pace: (0, 0), back: None }
     }
     pub fn rows(&self) -> &[Row] {
         &self.rows
@@ -576,6 +590,7 @@ impl Pane {
     fn close(&mut self) {
         if self.card.as_ref().map(|c| (c.item, c.by_key)) != self.browse.card() {
             self.card = None;
+            self.again = None;
         }
     }
 
@@ -609,6 +624,7 @@ impl Pane {
                 }
                 (None, _) => self.browse.escape(), // it is no longer there
             }
+            self.resume();
             changed = self.card.is_some();
         } else if let (Some(c), Some(f)) = (&mut self.card, &self.early) {
             let path = &self.rows[c.item].path;
@@ -628,6 +644,7 @@ impl Pane {
         let ahead = if self.mode == Mode::Grid { ahead(self.mode, self.view, self.rows.len(), self.down) } else { seen.end..seen.end };
         let held: BTreeSet<&str> = self.rows[seen.start.min(ahead.start)..seen.end.max(ahead.end)].iter().map(|r| r.path.as_str()).collect();
         self.pics.retain(|p, _| held.contains(p.as_str()));
+        self.stale.retain(|p| held.contains(p.as_str()));
         if self.browse.settled() || self.slow {
             let now = asks_of(&self.rows, self.mode, self.view, seen);
             let mut next = asks_of(&self.rows, self.mode, self.view, ahead);
@@ -642,9 +659,13 @@ impl Pane {
     fn ask(&mut self, asks: Vec<(usize, Ask)>, previews: &mut dyn Previews) -> bool {
         let mut changed = false;
         for (i, ask) in asks {
-            if let Some(a) = card::news(&ask, self.pics.get(&ask.path), previews) {
+            let mut stale = self.stale.contains(&ask.path);
+            if let Some(a) = card::news(&ask, self.pics.get(&ask.path), &mut stale, previews) {
                 changed |= a != Preview::Pending;
                 self.pics.insert(ask.path.clone(), a);
+            }
+            if !stale {
+                self.stale.remove(&ask.path);
             }
             if self.mode == Mode::Grid && self.shapes[i] == (0, 0) {
                 if let Some((w, h)) = previews.size(&ask).filter(|s| (1..=ask.max_w).contains(&s.0) && (1..=ask.max_h).contains(&s.1)) {
