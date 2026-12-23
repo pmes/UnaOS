@@ -108,9 +108,23 @@ pub const KERNEL_LEAVES: [&str; 3] = ["USERS.DAT", "USERS.NEW", "UNAFS.ATR"];
 /// The holocron store's tree on a FAT (`fs/holocron.rs` `HCRON_PATH`).
 pub const HCRON_DIR: &str = "HCRON";
 
+/// Does `leaf` name `kernel` on a FAT volume? Any case, dots and spaces at the end (FAT keeps neither), and the short alias
+/// (`USERS~1.DAT`) an entry has when another system gave it one (F56, LEDGER SR10507).
+fn fat_names(leaf: &str, kernel: &str) -> bool {
+    let leaf = leaf.trim_end_matches(['.', ' ']);
+    if leaf.eq_ignore_ascii_case(kernel) {
+        return true;
+    }
+    let split = |s| str::rsplit_once(s, '.').unwrap_or((s, ""));
+    let ((base, ext), (kbase, kext)) = (split(leaf), split(kernel));
+    let Some((stem, n)) = base.split_once('~') else { return false };
+    let keep = kbase.len().min(7usize.saturating_sub(n.len()));
+    (1..=6).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()) && ext.eq_ignore_ascii_case(kext) && stem.eq_ignore_ascii_case(&kbase[..keep])
+}
+
 /// Is `leaf` one of [`KERNEL_LEAVES`]?
 pub fn kernel_leaf(leaf: &str) -> bool {
-    KERNEL_LEAVES.iter().any(|k| k.eq_ignore_ascii_case(leaf))
+    KERNEL_LEAVES.iter().any(|k| fat_names(leaf, k))
 }
 
 /// The principal-independent kernel-only set of a FAT path (volume-relative or EL0-named; see the module note).
@@ -120,7 +134,7 @@ pub fn kernel_only(path: &str) -> bool {
         Some(f) => f,
         None => return false,
     };
-    if first.eq_ignore_ascii_case(HCRON_DIR) {
+    if fat_names(first, HCRON_DIR) {
         return true;
     }
     let leaf = comps(path).last().unwrap_or(first);
@@ -982,6 +996,13 @@ pub const LINUX_LEFT: Notice = Notice {
     surface: Surface::Toast,
     fill: ("<n>", 5),
 };
+/// F59 (SR10510): at Log Out a disk of the person's could not be finished.
+pub const DISK_UNFINISHED: Notice = Notice {
+    title: "Disk still in use",
+    text: "Its last change may be missing. Check its files.",
+    surface: Surface::Toast,
+    fill: ("", 0),
+};
 pub const CARD_IN_USE: Notice = Notice {
     title: "Card in use",
     text: "This card was inserted by another user.\nRemove it and insert it again to use it.",
@@ -1002,7 +1023,8 @@ pub const SHOT_KEPT: Notice = stopped("Screenshot stopped", "You logged out; the
 /// Told to the account a store's load made the administrator (R100), at its next login.
 pub const ADMIN_MADE: Notice = stopped("Administrator", "Your account now manages this computer.");
 
-pub const NOTICES: [&Notice; 17] = [
+pub const NOTICES: [&Notice; 18] = [
+    &DISK_UNFINISHED,
     &HOME_CLOSED, &HOME_CLOSED_STANDING, &HOME_CLOSED_ASIDE, &FILES_ASIDE, &FILES_ADDED, &FILE_CLOSED, &HOME_ASIDE, &LINUX_ENDED, &LINUX_LEFT, &CARD_IN_USE,
     &EXPORT_STOPPED, &EXPORT_REMOVED, &EXPORT_KEPT, &SHOT_STOPPED, &SHOT_REMOVED, &SHOT_KEPT, &ADMIN_MADE,
 ];
@@ -1904,10 +1926,11 @@ mod tests {
 
     #[test]
     fn kernel_only_set() {
-        for p in ["/USERS.DAT", "/users.dat", "/HCRON/BTBOND.DAT", "/hcron", "//HCRON/X", "HCRON/BTBOND.DAT", "/system/USERS.NEW", "/UNAFS.ATR", "/HOME/UNA/USERS.DAT"] {
+        for p in ["/USERS.DAT", "/users.dat", "/HCRON/BTBOND.DAT", "/hcron", "//HCRON/X", "HCRON/BTBOND.DAT", "/system/USERS.NEW", "/UNAFS.ATR", "/HOME/UNA/USERS.DAT",
+            "/USERS~1.DAT", "/users~12.new", "/USER~100.DAT", "/UNAFS~2.ATR", "/HCRON~1", "/HCRON~1/X", "/USERS.DAT.", "/USERS.DAT .", "/hcron. /X"] {
             assert!(kernel_only(p), "{p}");
         }
-        for p in ["/", "/SYSTEM/fonts/x.ttf", "/USERS.TXT", "/HCRONX/A", "/apps/HCRON.ELF"] {
+        for p in ["/", "/SYSTEM/fonts/x.ttf", "/USERS.TXT", "/HCRONX/A", "/apps/HCRON.ELF", "/USERS~1.TXT", "/USERSL~1.DAT", "/USERS~.DAT", "/USERS~x.DAT", "/~1.DAT", "/U~1.DAT", "/USERS~1", "/HCRON~1.ELF", "/USERS~1234567.DAT"] {
             assert!(!kernel_only(p), "{p}");
         }
     }

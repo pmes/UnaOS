@@ -728,7 +728,7 @@ pub fn home_gate(v: pathauth_core::Verdict, principal: &str) -> pathauth_core::V
 /// Has `principal`'s session ended, with no new one since (x86 with `linuxabi`: the only programs that can outlive it)?
 fn session_ended(principal: &str) -> bool {
     #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
-    return crate::arch::linuxabi::principal_ended(principal);
+    return crate::arch::linuxabi::principal_over(principal); // F57 (SR10509): not while its programs still write their pages
     #[cfg(not(all(target_arch = "x86_64", feature = "linuxabi")))]
     {
         let _ = principal;

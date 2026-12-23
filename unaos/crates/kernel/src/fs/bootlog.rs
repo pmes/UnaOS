@@ -65,6 +65,24 @@ fn choose(mt: &crate::fs::vfs::MountTable) -> Option<u32> {
     Some(n)
 }
 
+/// SR10508: is the root a FAT volume, so that the log is `UNAOS.LOG` on it? Asked of the mount table until it has a root, and
+/// then kept; a UnaFS root found later takes the log back. A build without UnaFS has no other place.
+pub fn fat_root() -> bool {
+    static FAT: AtomicBool = AtomicBool::new(false);
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    if !cfg!(feature = "unafs") {
+        return true;
+    }
+    if crate::fs::sysleaf::active() || crate::fs::sysdisk::source().is_none() {
+        return false;
+    }
+    if !FAT.load(Ordering::Acquire) && ASKED.fetch_add(1, Ordering::Relaxed) % (EVERY / 8) == 0 && table().volume_name("/").is_ok_and(|n| n == "boot") {
+        FAT.store(true, Ordering::Release);
+        serial_println!("[boot] the root is a FAT volume: the log is UNAOS.LOG on it (SR10508) ::");
+    }
+    FAT.load(Ordering::Acquire) && !crate::fs::sysleaf::active()
+}
+
 /// `flight_recorder::service`, after the FRGUARD verdict: `true` = this module owns the flush (the caller returns
 /// before its FAT reservation). Every UnaFS build owns it — the FAT reservation is gone (R99).
 pub fn divert(snapshot: fn() -> Option<(Vec<u8>, usize)>) -> bool {
@@ -72,7 +90,7 @@ pub fn divert(snapshot: fn() -> Option<(Vec<u8>, usize)>) -> bool {
         return false;
     }
     if !SAID.swap(true, Ordering::Relaxed) {
-        serial_println!(":: FR: UNAOS.LOG not reserved — R99: the boot FAT is sacred; the boot log goes to /var/log/boot-<n>.log on UnaFS (RAM until the root is bound) ::");
+        serial_println!(":: FR: UNAOS.LOG not reserved — R99: the boot FAT is sacred; the boot log goes to /var/log/boot-<n>.log on UnaFS (RAM until the root is bound; on a FAT root to UNAOS.LOG, SR10508) ::");
     }
     #[cfg(all(feature = "unafs", target_arch = "x86_64"))]
     if off_pump(snapshot) {
@@ -121,9 +139,14 @@ fn flusher(snap: usize) {
     }
 }
 
+/// The mount table, for the log's own questions.
+fn table() -> crate::fs::vfs::MountTable {
+    crate::shell::vfs_mount_table()
+}
+
 /// One flush: the snapshot written over `/var/log/boot-<n>.log` when it grew (`<n>` chosen on the first).
 fn flush(snapshot: fn() -> Option<(Vec<u8>, usize)>) {
-    let mt = crate::shell::vfs_mount_table();
+    let mt = table();
     if !mt.volume_name("/").map(|n| n == "native").unwrap_or(false) {
         return;
     }

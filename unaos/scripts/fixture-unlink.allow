@@ -224,6 +224,7 @@ fs/glasswit.rs	exports	put_file	2	GLASSAUTH (test images only): files in the hom
 fs/glasswit.rs	exports	unlink	2	GLASSAUTH (test images only): files in the home of the run's own account
 fs/glasswit.rs	fat_desk	put_file	1	GLASSAUTH (test images only): a name already there SKIPs the leg; the file unlinked is the one the leg wrote
 fs/glasswit.rs	fat_desk	unlink	1	GLASSAUTH (test images only): a name already there SKIPs the leg; the file unlinked is the one the leg wrote
+fs/glasswit.rs	kernel_names	rename	3	GLASSAUTH (test images only): the file is the one own_stick wrote on the second plugged stick; no name that exists is replaced, and it is put back
 fs/glasswit.rs	own_stick	put_file	4	GLASSAUTH (test images only): a name already there SKIPs the leg; the file is the one the leg wrote on the second plugged stick
 fs/glasswit.rs	own_stick	unlink	2	GLASSAUTH (test images only): a name already there SKIPs the leg; the file is the one the leg wrote on the second plugged stick
 fs/glasswit.rs	people	put_file	2	GLASSAUTH (test images only): files in the homes of the run's own accounts

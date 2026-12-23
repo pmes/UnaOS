@@ -77,6 +77,7 @@ pub fn root(src: BlockSource) {
     let was = STATE.lock().root.replace(Own { src, is });
     if was.map(|o| o.is) != Some(is) {
         moved();
+        crate::fs::removable::look_again(); // SR10512: a boot stick listed before it was known to be the root leaves the list
     }
 }
 
@@ -102,15 +103,18 @@ pub fn signed_in() {
 }
 
 /// The person logged out and their programs have ended. What they wrote to a disk that is not the system's is finished, and the
-/// disk is closed: nothing a person opened stays open for the next (SR10498).
-pub fn signed_out() {
+/// disk is closed: nothing a person opened stays open for the next (SR10498). `false`: a disk could not be finished, and is left
+/// marked for its check.
+pub fn signed_out() -> bool {
     crate::fs::removable::settle();
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
     if !crate::fs::sysleaf::active() && crate::fs::unafs::mount_bound_handle().is_some_and(|h| !of(h).is_some_and(chosen)) {
         crate::fs::unafs::force_remount(); // let go; `may_bind` keeps it closed
     }
     OPEN.store(false, Ordering::Release);
+    let whole = crate::fs::removable::unfinished() == 0;
     moved();
+    whole
 }
 
 fn session() -> bool {
@@ -168,7 +172,9 @@ pub fn source() -> Option<BlockSource> {
 }
 
 /// The disk one of the kernel's writers is on, and whether the root is a UnaFS one (the pairings are files of that root then).
-pub struct Follows(MaskedMutex<Option<(Own, bool)>>);
+/// The last field is the number of the move that put it there (never 0).
+pub struct Follows(MaskedMutex<Option<(Own, bool, u64)>>);
+static MOVES: AtomicU64 = AtomicU64::new(0);
 
 /// The pairing store's disk.
 pub static BONDS: Follows = Follows(MaskedMutex::new(None));
@@ -185,7 +191,7 @@ impl Follows {
     /// From here on this writer is on the disk [`source`] names. Is it another one than before (the first is not)?
     pub fn follow(&self) -> bool {
         let Some(o) = own().filter(|_| self.moved()) else { return false };
-        let again = self.0.lock().replace((o, crate::fs::sysleaf::active())).is_some();
+        let again = self.0.lock().replace((o, crate::fs::sysleaf::active(), MOVES.fetch_add(1, Ordering::AcqRel) + 1)).is_some();
         if again {
             serial_println!("[boot] the system's disk is source={} now: the kernel's own files go on there (SR10496) ::", o.src.name());
         }
@@ -194,14 +200,31 @@ impl Follows {
 
     /// The disk this writer is on.
     pub fn device(&self) -> Option<BlockDeviceInfo> {
-        let (o, _) = (*self.0.lock())?;
+        let (o, ..) = (*self.0.lock())?;
         fat::source_device(o.src).filter(|_| disk(o.src) == Some(o.is))
     }
 
     /// Its FAT volume. Never another disk's.
     pub fn mount(&self) -> Result<FatFs, FatError> {
-        let (o, _) = (*self.0.lock()).filter(|(o, _)| disk(o.src) == Some(o.is)).ok_or(FatError::NoDisk)?;
+        let (o, ..) = (*self.0.lock()).filter(|(o, ..)| disk(o.src) == Some(o.is)).ok_or(FatError::NoDisk)?;
         fat::mount_source(o.src)
+    }
+
+    /// The number of the move that put this writer on its disk. 0: on none.
+    pub fn stamp(&self) -> u64 {
+        self.0.lock().map_or(0, |a| a.2)
+    }
+
+    /// [`Follows::mount`] for a place that was found under `stamp`; `Stale`: the writer has gone to another disk (F61, SR10511).
+    pub fn mount_at(&self, stamp: u64) -> Result<FatFs, FatError> {
+        let fs = self.mount()?;
+        if self.stamp() == stamp { Ok(fs) } else { Err(FatError::Stale) }
+    }
+
+    /// Is `src` this writer's disk?
+    pub fn on(&self, src: BlockSource) -> bool {
+        let at = *self.0.lock();
+        at.is_some_and(|(o, ..)| disk(src).is_some_and(|d| same(d, o.is)))
     }
 }
 

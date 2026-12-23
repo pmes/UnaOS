@@ -796,7 +796,11 @@ fn pump_keys(edit: &mut String, pend: &mut String, out: &mut dyn FnMut(&str)) ->
 
 fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out: &mut dyn FnMut(&str)) -> Result<Report, String> {
     let dynfull = crate::shell::vfs_path(path); // SELFBUILD6: a PT_INTERP program goes through the loader (ldso.rs)
-    let principal = sys::who(); // PATHAUTH3 R1a (SR10269): captured here, once; every door of the session's processes acts as it
+    let principal = sys::who(); // F57 (SR10509): and none starts while the Log Out ends them
+    if closing_now(&principal) {
+        return Err(String::from("the session is ending"));
+    }
+    // PATHAUTH3 R1a (SR10269): captured here, once; every door of the session's processes acts as it
     let mut asp = AddrSpace::new();
     asp.vm.who = principal.clone();
     // PATHAUTH3 R2.4 (SR10269): bind the image object as the captured principal before anything is built from it.
@@ -965,6 +969,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
                     lp.fds.clear();
                     lost.join(lp.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new()))); // the last chance: bounded, then said
                     lp.asp.free_frames();
+                    i.freed.store(true, Ordering::Release); // under its lock: `write_home` takes nothing from it any more
                 } else {
                     serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back", i.pid);
                 }
@@ -1260,8 +1265,8 @@ fn fault_line(i: &proc::ProcInfo, vec: u8, err: u64, cr2: u64) {
 pub fn end_for(closing: &str) -> (usize, usize) {
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut g = ENDED.lock();
-        if !g.iter().any(|e| e == closing) {
-            g.push(String::from(closing));
+        if !g.iter().any(|e| e.0 == closing) {
+            g.push((String::from(closing), false));
         }
     });
     let deadline = crate::arch::ticks() + END_BOUND_MS;
@@ -1280,28 +1285,80 @@ pub fn end_for(closing: &str) -> (usize, usize) {
             thread::kill_group(i.pid);
         }
         if left == 0 {
+            write_home(closing);
             return (asked.len(), 0);
         }
         if crate::arch::ticks() >= deadline {
             serial_println!("[linuxabi] session-end principal={} asked={} left={} reason=bound ms={} (still asked to end; they can make no child)", closing, asked.len(), left, END_BOUND_MS);
+            write_home(closing);
             return (asked.len(), left);
         }
         crate::arch::sched::yield_now();
     }
 }
 
+/// F57 (LEDGER SR10509): the changed pages of the mapped files of `closing`'s ended processes go to their files HERE, while the
+/// session and its disks still stand; the run's own loop, which would write them, may come after the Log Out. A busy disk, or a
+/// process still leaving, is waited for within one bound. What did not get home is told (`Home::tell`).
+fn write_home(closing: &str) {
+    let deadline = crate::arch::ticks() + END_BOUND_MS;
+    let mut lost = vm::Home::default();
+    for i in proc::snapshot().iter().filter(|i| i.owner == closing) {
+        loop {
+            let now = crate::arch::ticks();
+            if i.freed.load(Ordering::Acquire) {
+                break; // its run wrote them, and said what was lost
+            }
+            let over = thread::proc_reaped(i) || (!i.is_live() && now >= i.exit_tick.load(Ordering::Acquire) + 50 && thread::all_gone(i.pid));
+            if over {
+                if let Some(lp) = i.lp.try_lock() {
+                    if i.freed.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let h = lp.asp.writeback(0, CANON_MAX, None);
+                    if !h.is_busy() || now >= deadline {
+                        lost.join(h);
+                        break;
+                    }
+                }
+            }
+            if now >= deadline {
+                serial_println!("[linuxabi] pid={} still leaving at log out: its mapped files are not written yet", i.pid);
+                break; // its run writes them when it ends, and tells
+            }
+            crate::arch::sched::yield_now();
+        }
+    }
+    lost.tell(closing);
+}
+
 /// How long `end_for` waits for the closing principal's processes to go.
 const END_BOUND_MS: u64 = 2_000;
 
-/// Principals whose session ended: their processes may make no child.
-static ENDED: crate::sync::Mutex<Vec<String>> = crate::sync::Mutex::new(Vec::new());
+/// Principals whose session ends (`false`) or is over (`true`): their processes may make no child.
+static ENDED: crate::sync::Mutex<Vec<(String, bool)>> = crate::sync::Mutex::new(Vec::new());
 
 /// Has `principal`'s session ended (its processes may make no child)?
 pub fn principal_ended(principal: &str) -> bool {
-    x86_64::instructions::interrupts::without_interrupts(|| ENDED.lock().iter().any(|e| e == principal))
+    x86_64::instructions::interrupts::without_interrupts(|| ENDED.lock().iter().any(|e| e.0 == principal))
+}
+
+/// Is `principal`'s session being ended just now? Its programs still write their pages (F57).
+fn closing_now(principal: &str) -> bool {
+    x86_64::instructions::interrupts::without_interrupts(|| ENDED.lock().iter().any(|e| e.0 == principal && !e.1))
+}
+
+/// The Log Out is past `principal`'s last write: nothing of the closed session gets its home by name any more.
+pub fn session_over(principal: &str) {
+    x86_64::instructions::interrupts::without_interrupts(|| ENDED.lock().iter_mut().filter(|e| e.0 == principal).for_each(|e| e.1 = true));
+}
+
+/// Is `principal`'s session over, with no new one since?
+pub fn principal_over(principal: &str) -> bool {
+    x86_64::instructions::interrupts::without_interrupts(|| ENDED.lock().iter().any(|e| e.0 == principal && e.1))
 }
 
 /// `principal`'s new session opened: lift its ended mark.
 pub fn session_begin(principal: &str) {
-    x86_64::instructions::interrupts::without_interrupts(|| ENDED.lock().retain(|e| e != principal));
+    x86_64::instructions::interrupts::without_interrupts(|| ENDED.lock().retain(|e| e.0 != principal));
 }

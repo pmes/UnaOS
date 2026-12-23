@@ -153,8 +153,7 @@ const RESERVE_BYTES: usize = RING_CAP + 512;
 static RESERVED: AtomicU8 = AtomicU8::new(0);
 /// The reserved file's chain head + on-disk size, published by the bootstrap and read by every flush.
 /// Both are stable for the boot: `write_at` never changes either.
-static LOG_FIRST: AtomicU32 = AtomicU32::new(0); pub fn log_first() -> u32 { LOG_FIRST.load(Ordering::Acquire) } // FATREPLACE (SR10253): the log's remembered chain head, so a whole-file replace refuses to swap it (LINE-NEUTRAL fold)
-static LOG_SIZE: AtomicU32 = AtomicU32::new(0);
+static LOG_AT: crate::drivers::masklock::MaskedMutex<(u32, u32, u64)> = crate::drivers::masklock::MaskedMutex::new((0, 0, 0)); /* first cluster, size, and the move of [`sysdisk::LOG`] they were found under: one lock, so a flush never takes one disk's place to another (F61, SR10511) */ pub fn holds(src: crate::fs::fat::BlockSource, first: u32) -> bool { let at = LOG_AT.lock().0; at >= 2 && at == first && crate::fs::sysdisk::LOG.on(src) } // FATREPLACE (SR10253): the log's remembered chain head, so a whole-file replace refuses to swap it (LINE-NEUTRAL fold)
 /// Whether the next flush is the FIRST one over the reservation AND that reservation REUSED a file
 /// from a previous boot, so the first flush must pad out to `RESERVE_BYTES` to clear the stale tail.
 /// Later flushes write only their (monotonically longer) prefix, which overwrites the previous
@@ -215,8 +214,6 @@ static LOG_VOL_BLOCKS: AtomicU64 = AtomicU64::new(0);
 /// digest. A digest rather than the 24 raw bytes because this is compared, never displayed, and an
 /// atomic keeps the whole check lock-free on the flush path.
 static LOG_VOL_INQ: AtomicU64 = AtomicU64::new(0);
-/// How many times the log was started on a disk (SR10496): a pass that read the file's place before a move writes nothing.
-static LOG_MOVES: AtomicU32 = AtomicU32::new(0);
 /// One-shot latch for the mismatch witness, so a throttled-but-repeating flush names it once.
 static LOG_VOL_REFUSED: AtomicBool = AtomicBool::new(false);
 
@@ -359,6 +356,7 @@ fn stamp_reservation(reused: bool) -> Result<usize, crate::fs::fat::FatError> {
 /// A directory under the name is a permanent failure (`IsDirectory`) — never delete it.
 fn reserve_log() -> Result<(u32, u32, bool), crate::fs::fat::FatError> {
     use crate::fs::fat::FatError;
+    let _vl = crate::fs::sysdisk::source().map(|s| crate::fs::fat::replace::vol_lock("log", s).ok_or(FatError::Busy)).transpose()?; // SR10508: this may run beside other writers now
     let fs = crate::fs::sysdisk::LOG.mount()?; // SR10495: the disk the system chose, never whatever is in the global slot
     if fs.write_veto().is_some() {
         return Err(FatError::Io); // SR10504: nothing is tried on a disk that takes no writes; `service` says which
@@ -399,22 +397,21 @@ fn reserve_log() -> Result<(u32, u32, bool), crate::fs::fat::FatError> {
 /// already in the chain only; no FAT entry written, no directory sector touched — `fat.rs:1225`), so
 /// this is NOT a FAT mutation and cannot race any other writer. Returns the bytes written.
 fn write_log(data: &[u8]) -> Result<usize, crate::fs::fat::FatError> {
-    let moves = LOG_MOVES.load(Ordering::Acquire);
-    let first = LOG_FIRST.load(Ordering::Acquire);
-    let size = LOG_SIZE.load(Ordering::Acquire);
-    let fs = crate::fs::sysdisk::LOG.mount()?; // read-only: re-reads the BPB, mutates nothing
+    let (first, size, at) = *LOG_AT.lock();
+    if first < 2 {
+        return Err(crate::fs::fat::FatError::Stale); // the log is moving to another disk
+    }
+    let fs = crate::fs::sysdisk::LOG.mount_at(at)?; // read-only: re-reads the BPB, mutates nothing
     // FRVOL (GR21): the mount above resolved `BlockSource::Default` AGAIN. If the global slot changed
     // occupant since the reservation, `first`/`size` now address a stranger's clusters — refuse.
     if !volume_matches(&fs) {
         return Err(refuse_foreign_volume(&fs));
     }
-    if LOG_MOVES.load(Ordering::Acquire) != moves {
-        return Err(crate::fs::fat::FatError::Busy); // the log went to another disk under this pass
-    }
     if data.is_empty() {
         return Ok(0);
     }
-    fs.write_at(first, size, 0, data)
+    let n = fs.write_at(first, size, 0, data)?;
+    if crate::fs::sysdisk::LOG.stamp() == at { Ok(n) } else { Err(crate::fs::fat::FatError::Stale) }
 }
 
 /// Drive the flight recorder from the x86 main loop (call every iteration; cheap when idle). Once a
@@ -435,7 +432,10 @@ pub fn service() { #[cfg(feature = "unafs")] let Some(_inline) = worker::gate() 
     // with no storage would never announce.
     crate::serial_ring::mirror_service(); #[cfg(target_arch = "x86_64")] crate::fs::removable::service(); // USBSTOR (B384): pin the boot medium, then mount/unmount removable disks on a registry change — unmasked, lock-free, ahead of the storage gate (a machine whose only disk is the internal card has no global slot).
 
-    if crate::drivers::block::info().is_none() && (cfg!(feature = "unafs") || crate::fs::sysdisk::source().is_none()) {
+    // SR10508 (OWNFILESNOSLOT): with a FAT root the log is `UNAOS.LOG` on that disk, whatever is in the global slot and whether or
+    // not UnaFS is built in. With a UnaFS root, or none yet, it is `bootlog`'s.
+    let fat_log = crate::fs::bootlog::fat_root();
+    if crate::drivers::block::info().is_none() && (!fat_log || crate::fs::sysdisk::source().is_none()) {
         #[cfg(feature = "unafs")] worker::hand(); #[cfg(feature = "unafs")] worker::card_bootlog(); return; // BOOTLOGCARD (B549): on that same card-only boot the boot log goes to /var/log/boot-<n>.log on the UnaFS root from the `flightrec` worker only (never the pump, never the FAT). PUMPHOLE (B541): hand the body to the `flightrec` worker HERE too — on a machine whose only disk is the internal card the global slot stays empty for the whole boot (flight 32: no FRGUARD slot verdict, no `[flight] service` line, `fr=inline`), so the hand below `divert` never ran and this body (mirror_service + USBSTOR) stayed on the hid pump's core (`usb-pump:flight-recorder` 209 ms). LINE-NEUTRAL fold, code first. Storage not up yet — nothing to flush to
     }
 
@@ -448,8 +448,12 @@ pub fn service() { #[cfg(feature = "unafs")] let Some(_inline) = worker::gate() 
     // and already holding the xHCI loan. Idempotent: one acquire load after the first call, re-armed
     // only when a new device claims the global slot.
     #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
-    crate::drivers::block::evaluate_boot_medium_once(); if crate::fs::bootlog::divert(snapshot) { #[cfg(feature = "unafs")] worker::hand(); return; } // POINTERFEEL (B535): the FRGUARD verdict is derived (above, inline, on this first storage pass), so the body leaves the hid pump's core from here. ROOTDISK2 (B401, R99): no UNAOS.LOG reservation on the sacred boot FAT — the ring flushes to /var/log/boot-<n>.log on UnaFS
+    crate::drivers::block::evaluate_boot_medium_once(); if !fat_log && crate::fs::bootlog::divert(snapshot) { #[cfg(feature = "unafs")] worker::hand(); return; } // POINTERFEEL (B535): the FRGUARD verdict is derived (above, inline, on this first storage pass), so the body leaves the hid pump's core from here. ROOTDISK2 (B401, R99): no UNAOS.LOG reservation on the sacred boot FAT — the ring flushes to /var/log/boot-<n>.log on UnaFS
 
+    #[cfg(feature = "unafs")]
+    if worker::hand() && !worker::here() {
+        return; // the file is written by the worker, never on the hid pump's core
+    }
     if crate::fs::sysdisk::log_waits() {
         return; // NOBODYKERNELWRITES (SR10482): nothing is latched, the next pass asks again
     }
@@ -459,7 +463,7 @@ pub fn service() { #[cfg(feature = "unafs")] let Some(_inline) = worker::gate() 
         if RESERVED.fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| (v != 3).then_some(3)).is_err() {
             return; // another caller is reserving
         }
-        LOG_MOVES.fetch_add(1, Ordering::AcqRel);
+        *LOG_AT.lock() = (0, 0, 0);
         crate::fs::sysdisk::LOG.follow();
         LAST_FLUSHED.store(usize::MAX, Ordering::Relaxed);
         RESERVED.store(0, Ordering::Release);
@@ -502,8 +506,7 @@ pub fn service() { #[cfg(feature = "unafs")] let Some(_inline) = worker::gate() 
     {
         match reserve_log() {
             Ok((first, size, reused)) => {
-                LOG_FIRST.store(first, Ordering::Release);
-                LOG_SIZE.store(size, Ordering::Release);
+                *LOG_AT.lock() = (first, size, crate::fs::sysdisk::LOG.stamp()); // no move while this pass holds the reservation
                 // FRWRITE: pad the first flush ONLY when we reused a previous boot's file — the
                 // create/grow paths just zero-filled it, so padding would rewrite known zeros at a
                 // cost of ~513 READ(10) + ~513 WRITE(10) single-sector BOT transactions
@@ -524,6 +527,7 @@ pub fn service() { #[cfg(feature = "unafs")] let Some(_inline) = worker::gate() 
                     stamp
                 );
             }
+            Err(crate::fs::fat::FatError::Busy) => RESERVED.store(0, Ordering::Release), // the next pass asks again
             Err(e) => {
                 RESERVED.store(2, Ordering::Release);
                 use crate::fs::fat::FatError;
@@ -612,6 +616,7 @@ pub fn service() { #[cfg(feature = "unafs")] let Some(_inline) = worker::gate() 
                 );
             }
         }
+        Err(crate::fs::fat::FatError::Stale) => {} // F61: the log is on another disk now, and starts whole there
         Err(e) => {
             use crate::fs::fat::FatError;
             // Do not spin retrying a broken volume: mark this length flushed so we only retry once the
@@ -695,6 +700,12 @@ mod worker {
 
     pub fn cpu() -> usize {
         CPU.load(Ordering::Acquire)
+    }
+
+    /// Is this the worker's own pass?
+    pub fn here() -> bool {
+        let o = OWNER.load(Ordering::Acquire);
+        o != 0 && crate::arch::sched::current_id() == Some(o)
     }
 
     pub fn worst_ms() -> u64 {

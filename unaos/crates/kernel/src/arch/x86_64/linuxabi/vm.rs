@@ -719,24 +719,32 @@ impl Home {
     }
 
     /// The changes go now, unsaved. `who`, the person whose program it was, is told while their session is the one at the
-    /// screen (nobody else is; Log Out takes the notice away). The notice names what THIS run of a program has lost.
+    /// screen (nobody else is; Log Out takes the notice away). What a Log Out itself lost they are told at their next sign-in
+    /// (F57, SR10509). The notice names what THIS run of a program has lost.
     /// `true` = the notice was posted.
     pub fn tell(&self, who: &str) -> bool {
         if self.files.is_empty() {
             return false;
         }
+        let named = || {
+            let mut t = TOLD.lock();
+            for f in &self.files {
+                if !t.contains(f) {
+                    t.push(f.clone());
+                }
+            }
+            lost_text(&t)
+        };
+        #[cfg(feature = "login")]
+        if super::principal_ended(who) {
+            serial_println!("[linuxabi] changes lost at log out: pages={} files={:?} told=next-sign-in", self.kept + self.gone, self.files);
+            crate::fs::users::lost_later(who, named());
+            return false;
+        }
         let here = || crate::fs::pathauth::session_principal().is_some_and(|p| p == who);
         let mut shown = false;
         if here() {
-            let text = {
-                let mut t = TOLD.lock();
-                for f in &self.files {
-                    if !t.contains(f) {
-                        t.push(f.clone());
-                    }
-                }
-                lost_text(&t)
-            };
+            let text = named();
             shown = crate::fs::pathauth::notice(LOST_TITLE, text.as_bytes());
             if !here() {
                 crate::fs::pathauth::notice_over(LOST_TITLE); // the session closed meanwhile

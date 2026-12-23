@@ -770,6 +770,10 @@ impl MountTable {
         if !same_storage(bf, bt) {
             return Err(VfsError::Unsupported);
         }
+        if principal != KERNEL_PRINCIPAL && pathauth_core::kernel_only(&bt.on_volume(relt)) {
+            foreign_store_refused(bt.volume_name(), &bt.on_volume(relt), principal, "rename"); // F56 (SR10507): on any volume; the receiving folder alone is asked below
+            return Err(VfsError::Denied);
+        }
         // ONE VOLUME IS NOT ONE ADDRESS SPACE (LAYOUT, orin 18 — rmbp 15's finding B66).
         //
         // This block used to rest on the sentence "both remainders are VOLUME-ROOT-relative by
@@ -1744,6 +1748,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn rename(&self, from_rel: &str, to_rel: &str, principal: &str) -> Result<(), VfsError> {
+        self.authorize_write(to_rel, principal, pathauth_core::Want::Enter)?; // F56 (SR10507): the new name too
         self.authorize_write(from_rel, principal, pathauth_core::Want::Modify)?; let _vl = crate::fs::fat::replace::vol_lock("rename", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (sparent, sleaf) = self.parent(&fs, from_rel)?;
@@ -5337,8 +5342,7 @@ impl FatBackend {
         }
         #[cfg(target_arch = "x86_64")]
         {
-            let held = crate::flight_recorder::log_first();
-            if held != 0 && de.first_cluster() == held && self.source == crate::fs::fat::BlockSource::Default {
+            if crate::flight_recorder::holds(self.source, de.first_cluster()) {
                 return kept(VfsError::Backend("held")); // the flight recorder writes this chain by its remembered head
             }
         }
@@ -5579,11 +5583,15 @@ impl FatBackend {
         if self.boot || self.disk_admin(principal).is_some() {
             return false;
         }
+        self.accounts_disk() == Some(false) && self.desk_admits(rel, principal)
+    }
+
+    /// Are the accounts on this volume? `None`: it could not be read now, which is not a no (F58, SR10509).
+    fn accounts_disk(&self) -> Option<bool> {
         #[cfg(feature = "login")]
-        if crate::fs::fat::mount_source(self.source).is_ok_and(|fs| crate::fs::users::is_store_volume(&fs)) {
-            return false;
-        }
-        self.desk_admits(rel, principal)
+        return crate::fs::fat::mount_source(self.source).ok().map(|fs| crate::fs::users::is_store_volume(&fs));
+        #[cfg(not(feature = "login"))]
+        Some(false)
     }
 
     /// `None` = this medium has no instance (the boot FAT, an unbound path) or the store volume (R2.0 answer 2).
@@ -6084,10 +6092,7 @@ impl FatBackend {
     /// `pathauth_core::desk_fat_write` with this volume's facts. A volume bound to no session is not the person's.
     fn desk_admits(&self, rel: &str, principal: &str) -> bool {
         let vol = self.on_volume(rel);
-        #[cfg(feature = "login")]
-        let store = !self.boot && crate::fs::fat::mount_source(self.source).is_ok_and(|fs| crate::fs::users::is_store_volume(&fs));
-        #[cfg(not(feature = "login"))]
-        let store = false;
+        let store = if self.boot { false } else { let Some(s) = self.accounts_disk() else { return false }; s };
         let session = crate::fs::pathauth::session_principal();
         let (kind, row, exists) = if self.boot || store {
             let exists = match self.stat(rel) {

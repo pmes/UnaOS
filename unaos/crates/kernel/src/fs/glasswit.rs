@@ -412,6 +412,9 @@ fn own_stick(t: &mut Tally, p: &Pair) {
         let put = Actor::person().map_err(VfsError::from).and_then(|a| a.put_file(&f, b"my own stick\n"));
         let back = mt().read(&f, 0, 64).is_ok_and(|b| b == b"my own stick\n");
         let prog = [&p.a[..], &p.b[..], "anon"].map(|w| back && heldwit::writes(&f, w));
+        if back {
+            kernel_names(t, p, &name, &f);
+        }
         let gone = Actor::person().map_err(VfsError::from).and_then(|a| a.unlink(&f)).is_ok() && mt().stat(&f).is_err();
         (put, back, prog, gone)
     });
@@ -445,6 +448,27 @@ fn own_stick(t: &mut Tally, p: &Pair) {
         t.probe("stick-last-person", &p.a, &f, word(prog[1]), false);
     }
     t.probe("stick-next-delete", &p.b, &f, word(gone), true);
+}
+
+/// F56 (SR10507): the person's own file `f` on their stick `name` is given a kernel-only name, or another spelling of one, by a
+/// program and by the desktop. The first leg, a plain name, shows that the rename itself is served.
+fn kernel_names(t: &mut Tally, p: &Pair, name: &str, f: &str) {
+    use crate::fs::pathauth::Actor;
+    let mt = crate::shell::vfs_mount_table;
+    for leaf in ["OWNSTICK.TWO", "USERS.DAT", "USERS.NEW", "UNAFS.ATR", "HCRON", "users.dat", "USERS~1.DAT", "USERS.DAT.", "HCRON~1"] {
+        let to = alloc::format!("/volumes/{}/{}", name, leaf);
+        for (leg, r) in [("stick-rename-program", mt().rename(f, &to, &p.a)), ("stick-rename-desk", Actor::person().map_err(VfsError::from).and_then(|a| a.rename(f, &to)))] {
+            let served = r.is_ok();
+            if served {
+                let back = mt().rename(&to, f, KERNEL_PRINCIPAL); // the leg's own file, for the next one
+                if back.is_err() {
+                    serial_println!("[glassauth] {} the file stays at {}: {:?}", leg, to, back);
+                    return;
+                }
+            }
+            t.probe(leg, &p.a, &to, if served { "served" } else { "refused" }, leaf == "OWNSTICK.TWO");
+        }
+    }
 }
 
 /// The FAT lane keeps the accounts on the SD card and boots from another FAT volume, whose `/home` has no folder for a

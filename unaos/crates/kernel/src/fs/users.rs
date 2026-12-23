@@ -1035,7 +1035,7 @@ fn epoch_proof(name: &[u8]) -> &'static str {
 pub fn logout() -> (usize, usize) {
     // SECLOGIN M3: the session's programs are ENDED first (windows closed, then killed through the close
     // box's own path), THEN the stamps — a program cannot outlive the session that started it.
-    stop_jobs(); crate::fs::pathauth::logout_step(crate::fs::pathauth::Logout::Save, &mut |_| ()); /* the settings */ #[cfg(feature = "lumen")] crate::keyring::door_logout(); let root = root_session(); if root { ROOT_LIVE.store(false, core::sync::atomic::Ordering::Release); } let closing = crate::fs::pathauth::session_principal(); let (mut ended, windows) = arch_session_logout(root); SESSION_UID.store(0, core::sync::atomic::Ordering::Release); if let Some(c) = closing.as_deref() { crate::fs::volbind::on_logout(c); ended += linux_end_for(c); } crate::fs::sysdisk::signed_out(); // PATHAUTH3 R2.2 (SR10269): the closing session's media end (fixed disks go back to unbound, C3). LOGIN13 M3 (R63): the ROOT session's Log Out ends ROOT's programs (uid 0, the root epoch) by the same walk, and root does not come back this boot.
+    stop_jobs(); crate::fs::pathauth::logout_step(crate::fs::pathauth::Logout::Save, &mut |_| ()); /* the settings */ #[cfg(feature = "lumen")] crate::keyring::door_logout(); let root = root_session(); if root { ROOT_LIVE.store(false, core::sync::atomic::Ordering::Release); } let closing = crate::fs::pathauth::session_principal(); let (gone, left) = closing.as_deref().map_or((0, 0), linux_end_for); /* F57 (SR10509): while the session and its disks still stand, so their changed mapped pages are written */ let (mut ended, windows) = arch_session_logout(root); SESSION_UID.store(0, core::sync::atomic::Ordering::Release); if let Some(c) = closing.as_deref() { linux_over_for(c); crate::fs::volbind::on_logout(c); } ended += gone - left; linux_end_say(gone, left); if !crate::fs::sysdisk::signed_out() { screen_notice(pathauth_core::DISK_UNFINISHED.title.as_bytes(), pathauth_core::DISK_UNFINISHED.text.as_bytes()); } // PATHAUTH3 R2.2 (SR10269): the closing session's media end (fixed disks go back to unbound, C3). LOGIN13 M3 (R63): the ROOT session's Log Out ends ROOT's programs (uid 0, the root epoch) by the same walk, and root does not come back this boot.
     {
         let mut s = SESSION_LOCAL.lock();
         s.1 = 0;
@@ -4476,20 +4476,41 @@ pub fn pathwit_unpark(uid: u32) -> usize {
 }
 
 /// PATHAUTH3 R2.12 (SR10269): end the closing session's Linux programs (x86 with `linuxabi`); say how many on the wire
-/// (`[users] session-end linux=<n>`) and, when any, on the screen.
-fn linux_end_for(closing: &str) -> usize {
+/// (`[users] session-end linux=<n>`). Returns (asked, left at the bound).
+fn linux_end_for(closing: &str) -> (usize, usize) {
     #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
     let (n, left) = crate::arch::linuxabi::end_for(closing);
     #[cfg(not(all(target_arch = "x86_64", feature = "linuxabi")))]
     let (n, left) = { let _ = closing; (0usize, 0usize) };
     serial_println!("[users] session-end linux={} left={}", n, left);
+    (n, left.min(n))
+}
+
+/// The closing session is over: `linuxabi::session_over`.
+fn linux_over_for(closing: &str) {
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    crate::arch::linuxabi::session_over(closing);
+    let _ = closing;
+}
+
+fn linux_end_say(n: usize, left: usize) {
     if left > 0 {
         let n = &pathauth_core::LINUX_LEFT;
         screen_notice(n.title.as_bytes(), n.text.replace(n.fill.0, &alloc::format!("{}", left)).as_bytes());
     } else if n > 0 {
         screen_notice(pathauth_core::LINUX_ENDED.title.as_bytes(), pathauth_core::LINUX_ENDED.text.as_bytes());
     }
-    n.saturating_sub(left)
+}
+
+/// F57 (SR10509): what the Log Out of `who` could not save, with the words of "File not saved": told at their next sign-in, from
+/// memory, and to nobody else (it names their files).
+static LOST: Mutex<alloc::vec::Vec<(u32, alloc::string::String)>> = Mutex::new(alloc::vec::Vec::new());
+#[allow(dead_code)] // x86 with linuxabi
+pub fn lost_later(who: &str, text: alloc::string::String) {
+    let Some(uid) = who.rsplit('#').next().and_then(|u| u.parse::<u32>().ok()) else { return };
+    let mut t = LOST.lock();
+    t.retain(|r| r.0 != uid);
+    t.push((uid, text));
 }
 
 // =====================================================================================================================
@@ -4874,6 +4895,11 @@ pub fn stopped_say() {
         t.retain(|r| r.0 != uid && r.0 != 0);
         m
     };
+    let lost = { let mut t = LOST.lock(); t.iter().position(|r| r.0 == uid).map(|i| t.remove(i).1) };
+    if let Some(text) = lost {
+        serial_println!("[users] told uid={} \"File not saved\"", uid);
+        crate::fs::pathauth::notice(b"File not saved", text.as_bytes());
+    }
     for n in mine {
         serial_println!("[users] told uid={} \"{}\" \"{}\"", uid, n.title, n.text);
         #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
