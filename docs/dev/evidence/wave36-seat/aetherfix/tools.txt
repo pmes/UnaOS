@@ -1,0 +1,10 @@
+EYES-IMAGE-OUT (SR1746): tools/eyes and tools/aethervideo-check read and write PNG by pixel_core.
+
+The binaries before and after, on the same inputs:
+  eyes, a suite of nine cases made for this (views of Facet's card against each other; a palette, a 16-bit, a grey, a half transparent and a smaller
+    copy; a subject that is not there): scores.json the same file, the nine diff pictures the same pixels
+  aethervideo-check: make writes the same stream; render of a page with a video at frame 3 gives the same line and the same picture; compare of five pairs
+    of pictures the same lines and the same diff pictures, the counter 3 read from the rendered box; a file that is not there the same words
+  Changed on purpose: a box that is not inside a picture is refused by name (exit 2). `image` panicked there.
+What still names the `image` crate in the workspace, all as dev-dependencies, the independent second reader their tests compare with: handlers/facet,
+unaos/libs/media/pixel_core, unaos/libs/media/jpegenc_core. No program that is built links it. Packages in Cargo.lock 573 -> 573: the three keep it there.

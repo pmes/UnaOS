@@ -1,0 +1,52 @@
+AETHER-FRAME-GATE (SR1742): a stopgap. Until AETHER-FRAME-REALM, a frame runs script only when it is certainly of the page's origin.
+
+Why: script in any frame could run code as the page around it (leaks.txt). Tried from a sandboxed frame before the gate, each gave the PAGE's title:
+  document.body.constructor.constructor('return document.title')()        the same by document.createElement.constructor, by
+  parent.postMessage.constructor and by the constructor of Document's prototype; `var parentSecret` of the page was read by its name.
+
+The gate: js/frames.rs `scripts_allowed(node)`. Yes for the page's document. For a frame or a window the page opened: yes only when no sandbox round it
+forbids scripts or gives it an origin of its own, its origin is the page's, and the document around it passes too. No for a document no window
+shows. A refused document says so once on the console and in the ledger. It is laid out and painted as before.
+  kind of address                      answer
+  http(s) of the page's origin         runs
+  http(s) of another, another port     not run
+  srcdoc, about:blank                  what the document around it gets: its origin is taken from there, so it must have passed itself
+  blob:                                by the origin written in the address, which is its maker's (File API); the page's own runs
+  data:                                not run
+  file:                                not run, in a page that is itself a file too
+  sandbox without allow-scripts        not run, with allow-same-origin too
+  sandbox without allow-same-origin    not run
+Known to be stricter than a browser: a frame of the page's origin inside one of another origin.
+
+Every place in handlers/aether that turns text into code (grep for run_script_str, run_script_str_at, run_classic, run_module, function_ctor,
+eval_string and `Function(` over src/js, src/workers, src/lib.rs, src/devtools, src/dom):
+  js/frames.rs run_scripts              a frame's script elements                              GATED
+  js/frames.rs navigate_now             a frame's `javascript:` address: its own src=, location=, window.open           GATED, by the document it shows now
+  js/events.rs handler_value            every on... attribute, SVG's and animations' among them; scoped_handler is called by it alone   GATED
+  js/events.rs follow_hyperlink_from    a `javascript:` link, clicked by a person or a script  GATED
+  js/loader.rs                          script elements and modules put into a document         the page's document only (in_main_document)
+  js/mod.rs run_timer_source            a string timer                                         set by running script only; one the page sets on a
+                                                                                               same-origin frame's window is the page's text
+  forms/mod.rs plan_navigation          a `javascript:` form action                            never run: no such scheme there
+  workers/*, js/sw.rs                   workers and service workers                            started by running script only; a VM of their own
+  a page's Function(), eval()           -                                                      running script only
+  js/frames.rs SETUP, the preludes      our own text, not a document's                         not reachable
+  js/mod.rs eval_string                 the console, testdriver, tests; lib.rs 1978 and 2400   the page's window, never a frame's text
+Two of these were holes of their own: a handler and a `javascript:` link in a frame were compiled in the PAGE's realm and did not ask for `sandbox` at
+all. Both are held by a click in tests/frame_gate.rs. A same-origin frame's handlers and links still run in the page's realm, where `window` and
+`document` are the page's; curing it is not one line and is left to AETHER-FRAME-REALM.
+
+Left to AETHER-FRAME-REALM, by reading:
+- A same-origin frame still gets a copy of the page's globals; Chromium gives a frame a clean one (ReferenceError).
+- navigate_now gives a frame that goes to about:blank its PARENT's origin, whoever sent it there. The standard takes the sender's. No frame of another
+  origin can send itself anywhere while the gate stands, so it cannot be used today.
+- A frame's `localStorage`, `fetch` and the like are the page's own objects, copied; they act with the page's origin.
+
+What stops working: a widget of another site in a page. Less than it sounds: Aether asks for a frame's document as it asks for data (CORS), so another
+site's page has come only when that site sends `Access-Control-Allow-Origin`. Seen in the test and older than this. Owed: AETHER-FRAME-CORS, which must not
+be cured before AETHER-FRAME-REALM.
+
+Pins old -> new: tests/wpt3_gaps.rs o8_auxiliary_contexts_and_navigation_api, the window it opens is a blob: address of the page's origin where it was a
+data: one; what it holds (opener, name, parent, top) is unchanged. tests/frame_origin.rs, the three frames of another origin: what they are told is no
+longer asked, as they no longer run. No other test of Aether's relied on a gated script: every test binary was run with the gate, 3473 of the library's and
+all the rest passing but that one.

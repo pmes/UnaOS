@@ -100,7 +100,7 @@ dependencies = [
  "aether",
  "bandy",
  "gneiss_pal",
- "image",
+ "pixel_core",
  "stria",
  "tokio",
 ]
@@ -1408,7 +1408,7 @@ dependencies = [
 name = "eyes"
 version = "0.1.0"
 dependencies = [
- "image",
+ "pixel_core",
  "serde",
  "serde_json",
  "toml",

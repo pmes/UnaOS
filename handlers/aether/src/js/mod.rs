@@ -539,15 +539,23 @@ fn is_page_node(p: &PageState, node: &NodeRef) -> bool {
     p.doc.as_ref().is_some_and(|d| d.same_document(node))
 }
 
+/// AETHER-FRAME-LIVE-VALUE (SR1740): the page node whose state `node` shows: itself, or the one it is a painter's copy of
+/// (`frames::original`: a nested document is painted from a copy). For readers; a write is for a page node alone.
+pub(crate) fn state_id(node: &NodeRef) -> Option<usize> {
+    if page(|p| is_page_node(p, node)) { Some(node.id().0) } else { crate::frames::original(node.arena().as_ptr(), node.id().0) }
+}
+
 /// The dirty form-control value of `node`, when script or the user set one (else the `value`
 /// content attribute applies) — what rendering and form submission read.
 pub fn control_value(node: &NodeRef) -> Option<String> {
-    page(|p| if is_page_node(p, node) { p.values.get(&node.id().0).cloned() } else { None })
+    let id = state_id(node)?;
+    page(|p| p.values.get(&id).cloned())
 }
 
 /// Script-set selectedness of an `<option>` (`option.selected`, `select.value`), if any.
 pub fn option_selectedness(node: &NodeRef) -> Option<bool> {
-    page(|p| if is_page_node(p, node) { p.checked.get(&node.id().0).copied() } else { None })
+    let id = state_id(node)?;
+    page(|p| p.checked.get(&id).copied())
 }
 
 /// Records a user edit of a text control's value (sets its dirty value).

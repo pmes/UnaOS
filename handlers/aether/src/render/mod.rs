@@ -536,7 +536,12 @@ pub fn set_focus(f: Option<FocusPaint>) {
 }
 
 fn focus_of(node: &crate::dom::NodeRef) -> Option<FocusPaint> {
-    FOCUS.with(|c| c.borrow().as_ref().filter(|f| &f.node == node).cloned())
+    FOCUS.with(|c| {
+        let c = c.borrow();
+        let f = c.as_ref()?;
+        // AETHER-FRAME-LIVE-VALUE (SR1740): in a nested document the painter walks a copy of the focused control.
+        (&f.node == node || crate::frames::original(node.arena().as_ptr(), node.id().0) == Some(f.node.id().0)).then(|| f.clone())
+    })
 }
 
 /// Fills the screen rect [x0, x1) x [y0, y1) with `color` at `alpha`, inside the damage and the clip.

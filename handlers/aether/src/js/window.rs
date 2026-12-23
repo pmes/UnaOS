@@ -1108,13 +1108,9 @@ fn ready_state(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 
 fn current_script_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let d = this_doc(vm, ctx)?;
-    let c = page(|p| p.current_script);
-    if d != dom::main_doc() {
-        // A nested document's own script (AETHERFRAMES runs them with `currentScript` set).
-        let mine = c.filter(|&el| dom::node_document(el) == d && frames::url_of_document(d).is_some());
-        return Ok(dom::wrap_opt(vm, mine));
-    }
-    Ok(dom::wrap_opt(vm, c))
+    // A document's own script: a nested one's (AETHERFRAMES runs them with `currentScript` set) is not the page's (SR1741).
+    let mine = page(|p| p.current_script).filter(|&el| dom::node_document(el) == d && (d == dom::main_doc() || frames::url_of_document(d).is_some()));
+    Ok(dom::wrap_opt(vm, mine))
 }
 
 fn default_view(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
@@ -1220,15 +1216,12 @@ fn doc_has_focus(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 
 fn active_element(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let d = this_doc(vm, ctx)?;
-    if d != dom::main_doc() {
-        // A nested document has no focused area of its own here: its body (else its root element).
-        if frames::url_of_document(d).is_none() {
-            return Ok(Value::Null);
-        }
-        let f = dom::body_of(d).or_else(|| dom::document_element_of(d));
-        return Ok(dom::wrap_opt(vm, f));
+    if d != dom::main_doc() && frames::url_of_document(d).is_none() {
+        return Ok(Value::Null);
     }
-    let f = page(|p| p.focused).filter(|&f| dom::is_connected(f)).or_else(|| dom::body_of(d)).or_else(|| dom::document_element_of(d));
+    // AETHER-FRAME-LEAK (SR1741): each document names an element of its own: the focused one, or the frame it is inside.
+    let f = page(|p| p.focused).filter(|&f| dom::is_connected(f)).and_then(|f| frames::seen_from(d, f));
+    let f = f.or_else(|| dom::body_of(d)).or_else(|| dom::document_element_of(d));
     Ok(dom::wrap_opt(vm, f))
 }
 
@@ -2215,8 +2208,8 @@ pub(crate) fn host_edit(vm: &mut Vm, host: usize, plain: bool, edit: HostEdit<'_
 /// The commands [`exec_command`] performs (lowercase).
 const CE_COMMANDS: [&str; 6] = ["inserttext", "delete", "forwarddelete", "insertlinebreak", "insertparagraph", "selectall"];
 
-fn ce_focused_host() -> Option<(usize, bool)> {
-    page(|p| p.focused).and_then(ce_host_of)
+fn ce_focused_host(d: usize) -> Option<(usize, bool)> {
+    page(|p| p.focused).filter(|&f| dom::root_document(f) == d).and_then(ce_host_of)
 }
 
 /// AETHERCONTENTEDITABLEBLOB (SR1271): `document.execCommand(command, showUI, value)` on the focused editing host through the keys'
@@ -2226,14 +2219,15 @@ fn exec_command(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let name = string(vm, &arg(vm, ctx, 0))?;
     let cmd = name.to_ascii_lowercase();
     let value = match arg(vm, ctx, 2) { Value::Undefined => String::new(), v => string(vm, &v)? };
-    let host = ce_focused_host();
+    let d = this_doc(vm, ctx)?;
+    let host = ce_focused_host(d); // SR1741: a document's command edits that document
     let edit = match cmd.as_str() {
         "inserttext" => HostEdit::Text(&value),
         "delete" => HostEdit::Backward,
         "forwarddelete" => HostEdit::Forward,
         "insertlinebreak" | "insertparagraph" => HostEdit::LineBreak,
         "selectall" => {
-            let Some(r) = host.map(|h| h.0).or_else(|| dom::body_of(dom::main_doc())) else { return Ok(Value::Bool(false)) };
+            let Some(r) = host.map(|h| h.0).or_else(|| dom::body_of(d)) else { return Ok(Value::Bool(false)) };
             let end = crate::selection::Point { node: r, offset: dom::children_of(r).len() as u32 };
             crate::selection::set(Some(crate::selection::Selection { anchor: crate::selection::Point { node: r, offset: 0 }, focus: end }));
             return Ok(Value::Bool(true));
@@ -2252,8 +2246,9 @@ fn query_command_supported(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 }
 
 fn query_command_enabled(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let d = this_doc(vm, ctx)?;
     let cmd = string(vm, &arg(vm, ctx, 0))?.to_ascii_lowercase();
-    Ok(Value::Bool(CE_COMMANDS.contains(&cmd.as_str()) && (cmd == "selectall" || ce_focused_host().is_some())))
+    Ok(Value::Bool(CE_COMMANDS.contains(&cmd.as_str()) && (cmd == "selectall" || ce_focused_host(d).is_some())))
 }
 
 // ---- AETHERAUDITJSSMALLFIXES (LEDGER SR1263): MediaQueryList is a platform EventTarget whose `change` fires on a flip (named tail block) ----

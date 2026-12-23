@@ -2,7 +2,8 @@
 //! THUMB-FIRST-SCREEN (LEDGER SR1616): the JPEG decoder made faster says exactly what it said. Every sampling, restart
 //! intervals, odd sizes, baseline and progressive, the full decode and each scale, whole and then with bits flipped and
 //! cut short: the picture or the refusal of each, folded to one digest a file. The digests are the decoder's at
-//! 49f614e92, recorded by this same file built against that commit's source.
+//! 49f614e92, recorded by this same file built against that commit's source. Recorded again for JPEG-CUT-PROGRESSIVE (LEDGER SR1745):
+//! a copy that ends in an FF byte is refused now, and a progressive one whose data runs out keeps what it had; nothing else moved.
 
 #[path = "common/jpeg_synth.rs"]
 #[allow(dead_code)]
@@ -36,36 +37,36 @@ fn says(d: &[u8], h: &mut u64) -> usize {
 }
 
 const PINS: &[(&str, u64)] = &[
-    ("420-base", 0xc88f197cd485c40d),
-    ("420-odd", 0xbaa2747a5e423603),
-    ("420-rst", 0xdac37713cd80c664),
-    ("420-prog", 0x4582574d526c7b70),
-    ("420-fine", 0x5b34f91407b14cd8),
-    ("422-base", 0xd7b601d465b48a82),
-    ("422-odd", 0xa5e581e9e5a2885f),
-    ("422-rst", 0xc5e517fd00ff372b),
-    ("422-prog", 0xefcd8f9f41beabf5),
-    ("422-fine", 0xd082e0ae1b59e638),
-    ("440-base", 0xd59a4fa4f4984591),
-    ("440-odd", 0x6f616a0d42ea0683),
-    ("440-rst", 0x733702ca3d8e6539),
-    ("440-prog", 0x48a07d4066c9fc52),
-    ("440-fine", 0x29b39ab829c2852a),
-    ("444-base", 0x4e7a70efa7d2330b),
-    ("444-odd", 0xb55d3d95fe634d69),
-    ("444-rst", 0xe96842702d68f887),
-    ("444-prog", 0x52b464265c0f0b24),
-    ("444-fine", 0x4a576ea63ad202dd),
-    ("grey-base", 0xc7303730cbff57fc),
-    ("grey-odd", 0xe3aab5cb5cd50653),
-    ("grey-rst", 0xfca2c8821cfeb8fc),
-    ("grey-prog", 0x9d56ed9fd6c037de),
-    ("grey-fine", 0x812a15b2ecc4d1b9),
-    ("cmyk-base", 0x69663693701cc377),
-    ("cmyk-odd", 0xd1f73a3a29188cdb),
-    ("cmyk-rst", 0x11c92b7a884cbde9),
-    ("cmyk-prog", 0x08061142a03caf27),
-    ("cmyk-fine", 0xbf26109ddc8522a2),
+    ("420-base", 0xb259b74e38bbadec),
+    ("420-odd", 0xd990a08353b466c0),
+    ("420-rst", 0x1304ba74e1e9606e),
+    ("420-prog", 0xbbcded151ec4d035),
+    ("420-fine", 0x90173ab00a230271),
+    ("422-base", 0x2a468075e3cb116a),
+    ("422-odd", 0xf752068d69c3d088),
+    ("422-rst", 0x002f580d8d259961),
+    ("422-prog", 0xfb9bce8866dff50b),
+    ("422-fine", 0xf7fecad451a4f188),
+    ("440-base", 0x985d85a0936d9133),
+    ("440-odd", 0x2952a2835805cfba),
+    ("440-rst", 0x7717922f78fed85e),
+    ("440-prog", 0x61abbc94d106ce1c),
+    ("440-fine", 0xee0c40f25dc76865),
+    ("444-base", 0x55e8e7ae6f8a5fac),
+    ("444-odd", 0x69fba9d90cb59c26),
+    ("444-rst", 0x47367f43dab092be),
+    ("444-prog", 0x33f4497f690eeb8f),
+    ("444-fine", 0xc3bac21e4bd09105),
+    ("grey-base", 0xd2843ad3a1ae8851),
+    ("grey-odd", 0x0efd1c4e7d4b593f),
+    ("grey-rst", 0x56d07304e011eede),
+    ("grey-prog", 0x179e7517e02b99a4),
+    ("grey-fine", 0x05023128af3c8a3a),
+    ("cmyk-base", 0xcef3a8569a1c38dd),
+    ("cmyk-odd", 0xa293d0ffaf27558a),
+    ("cmyk-rst", 0x277140bb89e3db9f),
+    ("cmyk-prog", 0x6a020366dbb246e0),
+    ("cmyk-fine", 0x43eef49eb1bd2a2d),
 ];
 
 #[test]

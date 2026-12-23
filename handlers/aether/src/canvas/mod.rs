@@ -147,11 +147,7 @@ pub fn element_surface(node: usize) -> Option<u32> {
 /// The renderer's question for a `<canvas>` node of the page: its bitmap as (width, height, straight RGBA),
 /// when a 2D context has drawn into it. A canvas without a context paints nothing (transparent black).
 pub fn element_bitmap(node: &crate::dom::NodeRef) -> Option<(usize, usize, std::rc::Rc<Vec<u8>>)> {
-    let ours = crate::js::page(|p| p.doc.as_ref().is_some_and(|d| d.same_document(node)));
-    if !ours {
-        return None;
-    }
-    let id = element_surface(node.id().0)?;
+    let id = element_surface(crate::js::state_id(node)?)?;
     if is_gl(id) {
         sync_gl(id, true);
     }

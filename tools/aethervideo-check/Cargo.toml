@@ -18,6 +18,7 @@ stria = { path = "../../handlers/stria" }
 bandy = { path = "../../libs/bandy" }
 gneiss_pal = { path = "../../libs/gneiss_pal" }
 # PNG read/write for the oracle comparison (a utility; nothing here decodes video).
-image = { version = "0.25.10", default-features = false, features = ["png"] }
+# PNG in and out (EYES-IMAGE-OUT, SR1746).
+pixel_core = { path = "../../unaos/libs/media/pixel_core" }
 # The bus receiver type (bandy's Synapse is a tokio broadcast channel).
 tokio = { version = "1.53.2", features = ["sync"] }

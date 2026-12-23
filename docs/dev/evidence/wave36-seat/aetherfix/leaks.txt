@@ -1,0 +1,34 @@
+AETHER-FRAME-LEAK (SR1741): what one document's script is told of another's. All of it older than this arc.
+
+Found with tests/frame_origin.rs, a page with a frame in it whose script takes the focus:
+  what is asked, and by whom                          before                                now           Chromium 158
+  the page: document.activeElement                    the element inside the frame, its     the iframe    the iframe (*)
+                                                      document with it, whatever the origin
+  the frame: relatedTarget of its focus event         the page's field                      null          null
+  the frame: view of that event                       the page's window itself              its own       its own
+  the page: view of its own field's focusout, when      the frame's window                    its own       not asked
+    the frame's script caused it (read, then held by the test)
+  the frame: getSelection()                           the page's selection and its nodes    null if the   a selection of its own, empty
+                                                                                            origin differs
+  either: execCommand                                 edits the focused element of any      edits its     not asked
+                                                      document                              own only
+  the page: document.currentScript                    not filtered by document              its own only  not asked; no way to see the
+                                                                                                          difference was found
+(*) A sandboxed frame may not take the focus by itself in Chromium (the page keeps it); ours lets it. Owed: AETHER-FRAME-FOCUS-TAKE.
+A frame of the page's own origin still gets the page's selection, as before; Chromium gives each document its own. Owed: AETHER-FRAME-SELECT.
+
+Read, the check each makes for its document, and found clean (none of them tried but parent.document and contentDocument):
+  elementFromPoint, elementsFromPoint, caretPositionFromPoint, caretRangeFromPoint (js/cssom.rs hit_test, caret_hit): the page's document alone,
+    from the page's own boxes; any other document gets null or an empty list
+  fullscreenElement (js/fullscreen.rs line 125): only an element of the document asked
+  event.target, composedPath (js/events.rs event_path): a path ends at its own document's window
+  Selection anchor and focus nodes (js/selection.rs selectable): the selection holds nodes of the page's document only, never a frame's
+  contentDocument, contentWindow (js/frames.rs): by origin; parent.document throws a SecurityError and contentDocument is null in the test's frame
+  a shadow root's activeElement (js/shadow.rs): only within its own root
+`view` of mouse, wheel, key, click and input events is made by the same function as the focus event's; only the focus events were tried. The old
+code named the window of whichever realm was running: right or wrong by luck, for the page's events and the frame's alike.
+
+STILL OPEN, and worse than all of these: AETHER-FRAME-REALM. The interface objects and their prototypes are made once, in the page's realm, and
+every document's nodes use them, so `document.body.constructor.constructor('return document')()` in a sandboxed frame is the PAGE's document. The page's
+own globals (`var secret`) are copied into a frame's global when it is made. In Chromium the first gives the frame's own document and the second a
+ReferenceError (leaks-chromium.py).

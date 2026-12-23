@@ -899,6 +899,17 @@ into the page's ledger at its next request or script (`security::drain`). Proces
 - [x] **Embedding** — `security::may_embed(parent_origin, response)` for AETHERFRAMES: `frame-ancestors`
   decides when present, else `X-Frame-Options` (`DENY`, `SAMEORIGIN`, conflicting lists refuse).
 - [x] **Fetch Metadata**: `Sec-Fetch-Site/-Mode/-Dest` (`-User` on activated navigations) to trustworthy URLs.
+- [ ] **A page inside a page is NOT isolated from it (AETHER-FRAME-REALM, LEDGER SR1741, 2026-12-22): OPEN.** Script in a
+  frame, a cross-origin or sandboxed one too, can run code as the page around it: every document's nodes share one set of
+  interface objects, made in the page's realm, so `document.body.constructor.constructor(...)` compiles there. The page's own
+  globals are also copied into a frame's. `parent.document` and `contentDocument` do refuse across origins; that is not isolation.
+  STOPGAP (AETHER-FRAME-GATE, LEDGER SR1742): until it is closed, only a frame certainly of the page's origin runs any script,
+  handler or `javascript:` address; the rest is painted and does nothing. A frame of the page's own origin is as unisolated as before.
+- [x] **What documents tell each other (AETHER-FRAME-LEAK, LEDGER SR1741).** Five smaller leaks beside the open one:
+  `document.activeElement` answers the iframe, never the element inside; an event's `relatedTarget` is null across documents and
+  its `view` is its own document's window; `getSelection()` in a frame of another origin is null, not the page's;
+  `document.currentScript` and `execCommand` keep to their own document. The readers found clean are in
+  `docs/dev/evidence/wave36-seat/aetherfix/leaks.txt`.
 - [ ] Owed — the sites this arc could not touch (each a named call, the function exists): the navigation code
   (`net/mod.rs` `fetch_document_final` / `post_document_typed`) must call `security::set_document_headers` with
   the final response headers and send `security::navigation_headers`; COOP's `origin::coop_requires_switch`
