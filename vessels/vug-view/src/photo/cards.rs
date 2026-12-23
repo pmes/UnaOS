@@ -70,7 +70,7 @@ pub(super) fn extrude_named(view: &mut View, i: usize, doc: &Doc, p: &Proposal, 
     let ph = view.ext.photo.as_mut()?;
     ph.offers[i].verdict = verdict.clone();
     if let Verdict::Refuse { why } = &verdict {
-        ph.note = Some(format!("refused {}", why.text()));
+        ph.note = Some(format!("refused: {}", why.text()));
         return Some(true);
     }
     let Some(slot) = slot else {
@@ -399,4 +399,36 @@ pub(super) fn no_free_band(view: &View, ph: &Photo, g: &mut ProposalGlyph, turn:
 /// [`no_free_band`] leaves a glyph the free band holds there (a right push keeps y; an untouched glyph has no leader).
 pub(super) fn pushed_down(view: &View, g: &ProposalGlyph) -> bool {
     leader(view, g).is_some_and(|(c, a)| c.1 > a.1 + 0.5)
+}
+
+// ---- DEBUG-NAMES (LEDGER SR1758): why a proposal is refused, whole, at the foot of the sheet (named tail block) ----
+
+/// A refusal on the corner's note that its one row would cut: it goes to the foot ([`refusal_rows`]).
+pub(super) fn too_wide(view: &View, note: &str) -> bool {
+    note.starts_with("refused") && 12 + 8 * note.chars().count() > view.size.0 as usize
+}
+
+/// What stands at the foot: why the focused offer is refused, or, where the focus is on none that is, the first one that is, by its id: moving the focus
+/// (Tab, or the pointer) reads the next. The glyph on the drawing says REFUSED only: a sentence beside each would run off the sheet. Over it, a
+/// refusal the corner's row would cut, unless it is one an offer says already. The words are doc_core's (`Reason::words`), upper-cased and wrapped.
+pub fn refusal_rows(view: &View) -> Vec<String> {
+    let Some(ph) = view.ext.photo.as_ref() else { return Vec::new() };
+    let why = |o: &Offer| match &o.verdict {
+        Verdict::Refuse { why } if o.state == State::Open => Some(why.words()),
+        _ => None,
+    };
+    let said = |o: &Offer| why(o).map(|w| format!("{} refused: {w}", o.proposal.stmt.split_whitespace().nth(1).unwrap_or("it is")));
+    let note = ph.note.clone().filter(|n| too_wide(view, n) && !ph.offers.iter().filter_map(why).any(|w| n.strip_prefix("refused: ") == Some(w.as_str())));
+    let offer = ph.focus.and_then(|i| ph.offers.get(i)).and_then(said).or_else(|| ph.offers.iter().find_map(said));
+    let cols = ((view.size.0 as usize).saturating_sub(12) / 8).max(20);
+    note.iter().chain(&offer).flat_map(|s| vugface_core::study::wrap(&s.to_uppercase(), cols)).collect()
+}
+
+/// [`refusal_rows`] from the foot up, its last row's glyphs 6 px clear of the edge and of an open `:` line.
+pub(super) fn paint_refusal(view: &View, fr: &mut Raster) {
+    let rows = refusal_rows(view);
+    let y0 = fr.height as f32 - 30.0 - CARD_ROW_PX * rows.len() as f32;
+    for (k, r) in rows.iter().enumerate() {
+        raster::text(fr, r, 6.0, y0 + CARD_ROW_PX * k as f32, rgba(REFUSED));
+    }
 }

@@ -173,3 +173,29 @@ sentence, the `zeta=` row.
 | `InfillOutOfRange { density: 1.4 }` | Material: a filling of 1.4 is outside 0 to 1; correct it |
 | `Duplicate { id: "al-x" }` | Material: two materials are called al-x; rename one |
 | `UnknownMaterial { id: "al-x" }` | Material: there is no material called al-x in the library; check the name |
+
+## C. A proposed line that is not taken
+
+Seen on the drawing: `frames/refused-offer.png`. The mark beside the line and the row at the foot of the sheet, before and after:
+
+| | beside the line | at the foot |
+|---|---|---|
+| was | DISTANCE V2 SKETCH=S A=E1 B=E2 D=33 REFUSED RESIDUAL MAX=.. LIMIT=.. TERM=OUTLINE | nothing |
+| is | DISTANCE V2 SKETCH=S A=E1 B=E2 D=33 REFUSED | V2 REFUSED: IT LIES 1.4 MM OFF THE MEASURED OUTLINE, AND 0.9 MM IS ALLOWED; CHANGE ITS FIGURE, OR MEASURE AGAIN |
+
+With more than one refused, the foot speaks of the one in focus: Tab, or the pointer on its mark, reads the next.
+
+| was | is |
+|---|---|
+| `NotOneLine` | a proposal is one line; this is none, or several |
+| `Lex(Refusal { line: 3, col: 7, what: UnknownRef("p0") })` | line 3, column 7: there is no p0 on an earlier line; check the name, or move its line above this one |
+| `Replay([Failure { line: 9, id: "c1", fault: Conflicting }, Failure { line: 12, id: "p1", fault: Upstream("e2") }])` | c1: this cannot hold together with the rules before it; take it away, or change its figure; p1: it waits on e2, which could not be made; mend e2 first |
+| `Redundant` | the sketch holds this already; leave it out |
+| `BadMeasurement` | there is no measurement to judge it by; measure again |
+| `NoGeometry` | there is no closed outline or body to measure yet; draw one first |
+| `Tess(Unsupported("trimmed curved face"))` | the body could not be measured: that cut leaves a round face in a shape that is not built; move one of the bodies a little, or make the cuts in another order |
+| `Residual { max_mm: 0.4, limit_mm: 0.1, term: Outline }` | it lies 0.4 mm off the measured outline, and 0.1 mm is allowed; change its figure, or measure again |
+| `Worse { rms_mm: 0.3, before_mm: 0.1, sigma_mm: 0.05 }` | it fits worse: 0.3 mm off, 0.1 mm before it, and 0.05 mm more is allowed; change its figure |
+| `UnmatchedLoop { replayed: 2, measured: 1 }` | the sketch has 2 outlines and 1 was measured; draw or measure the ones that are missing |
+| `UnmatchedShape { index: 0, kind: "sphere" }` | the measured sphere, number 1, has no face of its kind on the body; draw it first |
+| `UnmatchedShape { index: 0, kind: "thickness" }` | there is no body to hold the measured thickness against; draw it first |

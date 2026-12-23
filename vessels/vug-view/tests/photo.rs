@@ -157,7 +157,7 @@ fn hole_proposals_on_the_photo() {
     assert_eq!(ph(&vw).offers[1].state, State::Open);
     // Refused by name either road: by residual before the first hole was fixed, by the replay (the inferred EqualRadius
     // with the 6 mm hole now makes 9 mm inconsistent: the solver diverges) after it. Both are a refusal, never an apply.
-    assert!(ph(&vw).note.as_deref().unwrap_or("").starts_with("refused "), "{:?}", ph(&vw).note);
+    assert!(ph(&vw).note.as_deref().unwrap_or("").starts_with("refused: "), "{:?}", ph(&vw).note);
     assert!(matches!(ph(&vw).offers[1].verdict, Verdict::Refuse { .. }));
 }
 
@@ -204,6 +204,16 @@ fn dist(sk: &Sketch, a: u32, b: u32) -> f64 {
     (q.x - p.x).hypot(q.y - p.y)
 }
 
+/// Whether the foot's rows are on the frame: the same rows over the same frame change nothing.
+fn shows(fr: &raster::Frame, rows: &[String]) -> bool {
+    let mut again = raster::Frame { width: fr.width, height: fr.height, rgba: fr.rgba.clone(), inv_z: fr.inv_z.clone(), id: fr.id.clone() };
+    let y0 = fr.height as f32 - 30.0 - 12.0 * rows.len() as f32;
+    for (k, r) in rows.iter().enumerate() {
+        raster::text(&mut again, r, 6.0, y0 + 12.0 * k as f32, raster::rgba(vug_view::sketch::REFUSED));
+    }
+    !rows.is_empty() && again.rgba == fr.rgba
+}
+
 #[test]
 fn a_proposal_enters_through_apply_as_and_a_refused_one_never() {
     let mut vw = rectangle();
@@ -220,7 +230,13 @@ fn a_proposal_enters_through_apply_as_and_a_refused_one_never() {
     let gs = photo::glyphs(&vw.view);
     assert_eq!(gs.len(), 2);
     assert!(gs.iter().all(|g| drawn(&fr, g)));
-    assert!(gs[1].text.contains("REFUSED RESIDUAL"), "the refusal by name: {}", gs[1].text);
+    assert!(gs[1].text.ends_with("D=33 REFUSED"), "{}", gs[1].text);
+    // DEBUG-NAMES (SR1758): why, whole, at the foot, wrapped inside the sheet.
+    let foot = photo::refusal_rows(&vw.view);
+    assert!(foot.iter().all(|r| 12 + 8 * r.chars().count() <= vw.view.size.0 as usize), "{foot:?}");
+    let said = foot.join(" ");
+    assert!(said.starts_with("V2 REFUSED: IT LIES ") && said.ends_with("CHANGE ITS FIGURE, OR MEASURE AGAIN"), "{said}");
+    assert!(shows(&fr, &foot), "the foot is painted");
     // Tab cycles the focus over the open offers.
     assert_eq!(ph(&vw).focus, Some(0));
     assert!(key(&mut vw, "Tab"));
@@ -237,7 +253,7 @@ fn a_proposal_enters_through_apply_as_and_a_refused_one_never() {
     assert!(key(&mut vw, "Return"));
     assert_eq!(face(&vw).sketch.params(), &before[..]);
     assert_eq!(ph(&vw).offers[1].state, State::Open);
-    assert!(ph(&vw).note.as_deref().unwrap().starts_with("refused residual"));
+    assert!(ph(&vw).note.as_deref().unwrap().starts_with("refused: it lies "));
     assert!(key(&mut vw, "\r") && ph(&vw).offers[1].state == State::Open, "VUGFACEFIELDKEYSREST (SR605): the one-char Enter reaches the same refusal as Return");
     // Backspace rejects it; no glyph is left.
     assert!(key(&mut vw, "BackSpace"));
@@ -245,6 +261,56 @@ fn a_proposal_enters_through_apply_as_and_a_refused_one_never() {
     assert!(photo::glyphs(&vw.view).is_empty());
     // With nothing focused, Backspace is the sketch face's erase again (the photo does not take it).
     assert_eq!(photo::key(&mut vw.view, "BackSpace"), None);
+}
+
+/// DEBUG-NAMES (SR1758): two refused offers and one that is not, on a sheet 640 wide. The foot says one reason whole, in doc_core's words: the focused
+/// offer's, else the first refused one's; Tab reads the next. Every refused mark ends REFUSED, whichever the foot speaks of.
+#[test]
+fn the_foot_says_why_the_focused_offer_is_refused() {
+    let mut vw = rectangle();
+    assert_eq!(vw.view.size.0, 640);
+    let d = |id: &str, a: u32, d: u32| proposal(format!("distance {id} sketch=s a=e{a} b=e{} d={d}", a + 1));
+    assert!(photo::offer(&mut vw.view, vec![d("v1", 0, 50), d("v2", 1, 33), d("v3", 1, 20)]));
+    let why = |vw: &Viewer, i: usize| match &ph(vw).offers[i].verdict {
+        Verdict::Refuse { why } => why.words().to_uppercase(),
+        v => panic!("{v:?}"),
+    };
+    let (two, three) = (format!("V2 REFUSED: {}", why(&vw, 1)), format!("V3 REFUSED: {}", why(&vw, 2)));
+    assert_ne!(why(&vw, 1), why(&vw, 2));
+    assert!(two.contains("V2 REFUSED: IT LIES ") && two.ends_with(" MM IS ALLOWED; CHANGE ITS FIGURE, OR MEASURE AGAIN"), "{two}");
+    let read = |vw: &Viewer, want: &str| {
+        let (fr, foot) = (raster::render(&vw.model, &vw.view), photo::refusal_rows(&vw.view));
+        assert_eq!(foot.join(" "), want);
+        assert!(foot.len() == 2 && foot.iter().all(|r| 12 + 8 * r.chars().count() <= 640), "{foot:?}");
+        assert!(shows(&fr, &foot), "painted");
+        for (g, no) in photo::glyphs(&vw.view).iter().zip([false, true, true]) {
+            assert!(g.text.ends_with(" REFUSED") == no && drawn(&fr, g), "{}", g.text);
+        }
+    };
+    assert_eq!(ph(&vw).focus, Some(0));
+    read(&vw, &two);
+    assert!(key(&mut vw, "Tab"));
+    read(&vw, &two);
+    // Asked for, it is refused in the corner's note too: the foot still says it once, and still follows the focus.
+    assert!(key(&mut vw, "Return"));
+    read(&vw, &two);
+    assert!(key(&mut vw, "Tab"));
+    assert_eq!(ph(&vw).focus, Some(2));
+    read(&vw, &three);
+    assert!(key(&mut vw, "Tab"));
+    read(&vw, &two);
+}
+
+/// DEBUG-NAMES (SR1758): an offer that is refused, on a sheet 960 wide: REFUSED beside its line, why at the foot.
+#[test]
+#[ignore = "writes frames"]
+fn frames_a_refused_offer() {
+    let mut vw = rectangle();
+    vw.view.resize(960, 640);
+    assert!(photo::offer(&mut vw.view, vec![proposal("distance v1 sketch=s a=e0 b=e1 d=50".into()), proposal("distance v2 sketch=s a=e1 b=e2 d=33".into())]));
+    let fr = raster::render(&vw.model, &vw.view);
+    let png = pixel_core::png::encode::encode_rgba(fr.width, fr.height, &fr.rgba).expect("png");
+    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/dev/evidence/wave36-seat/vugedge/frames/refused-offer.png"), png).expect("write png");
 }
 
 // ---- VUGFACEINTENTSEND (SR514): the ask over the bus and its answer ----
@@ -508,7 +574,7 @@ fn a_wrong_side_photo_refuses_the_extrude_by_its_thickness() {
     assert_eq!(ph(&vw).offers[0].state, State::Open, "never applied");
     assert!(vw.view.design.face.is_some(), "the sketch is still open");
     assert!(vw.view.design.body.is_none(), "no body");
-    assert!(ph(&vw).note.as_deref().unwrap_or("").starts_with("refused residual"), "{:?}", ph(&vw).note);
+    assert!(ph(&vw).note.as_deref().unwrap_or("").starts_with("refused: it lies "), "{:?}", ph(&vw).note);
 }
 
 // ---- VUGINTENTUNDOSET (SR563): an accepted statement set is ONE undo step ----
@@ -686,7 +752,7 @@ fn a_set_verified_before_a_panel_delete_enters_in_the_journal_names() {
     assert_eq!(ph(&vw).focus, Some(2));
     assert!(key(&mut vw, "Return"));
     let note = ph(&vw).note.clone().unwrap_or_default();
-    assert!(note.starts_with("refused lex") && note.contains("e3"), "{note}");
+    assert!(note.starts_with("refused: line ") && note.contains("there is no e3 on an earlier line"), "{note}");
     assert!(ph(&vw).offers[2..].iter().all(|o| o.state == State::Open));
     assert_eq!(vw.view.design.journal.doc, before, "nothing entered");
 }
@@ -1229,15 +1295,18 @@ fn column_and_base() -> (usize, (f32, f32), f32) {
 #[test]
 fn a_wide_anchored_glyph_over_the_column_is_pushed_down_to_its_foot() {
     use vug_view::sketch::INK;
+    // Twelve letters more than v12, 8 px each.
+    let id = "v12aaaaaaaaaaaa";
     let (n, natural, w) = column_and_base();
-    let (_, _, col) = anchored_over_column("v12", n, 0);
-    // The v12 glyph is 408 px at W (its text carries the refusal): it fits at its anchor's x and not after a right
+    let w = w + 96.0;
+    let (_, _, col) = anchored_over_column(id, n, 0);
+    // The glyph is 408 px at W: it fits at its anchor's x and not after a right
     // push only on a sheet W + g with 2 (natural.0 + w - W) <= g < column edge + 6 + w - W (x shifts by g / 2).
     let (lo, hi) = ((2.0 * (natural.0 + w - W as f32)).max(0.0), col.2 + 6.0 + w - W as f32);
     assert!(lo + 2.0 < hi, "a sheet width holds case (a): growth {lo}..{hi} (w {w}, natural {natural:?}, column {col:?})");
     let grow = (0.5 * (lo + hi)).round() as u32;
     let sheet = (W + grow) as f32;
-    let (vw, g, col) = anchored_over_column("v12", n, grow);
+    let (vw, g, col) = anchored_over_column(id, n, grow);
     let (_, (sx, sy)) = left_side(&vw);
     let natural = (sx + 6.0, sy - 14.0);
     let r = photo::glyph_rect(&g);

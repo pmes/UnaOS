@@ -4,7 +4,7 @@
 //! DEBUG-NAMES (LEDGER SR1758): every refusal a document can meet is a sentence. Each variant is said once here; the list below is held to the enum
 //! by a match with no `_` arm, so a new one is added here or this file does not compile.
 
-use doc_core::{Fault, Refusal, Target, What, read};
+use doc_core::{Failure, Fault, Reason, Refusal, Target, Term, What, read};
 
 fn s(x: &str) -> String {
     x.into()
@@ -210,4 +210,30 @@ fn moves_layers_and_places_are_counted_from_one() {
         assert_eq!(Fault::Make(m).words(), want);
     }
     assert!(Fault::Make(M::Unsayable { dialect: make_core::gcode::Dialect::Marlin, at: 6, what: "arc" }).words().contains("move 7"));
+}
+
+// ---- C: a proposed line that is not taken ----
+
+#[test]
+fn every_proposal_that_is_refused_says_what_to_change() {
+    let all = vec![
+        Reason::NotOneLine, Reason::Lex(Refusal { line: 3, col: 7, what: What::UnknownRef(s("p0")) }),
+        Reason::Replay(vec![Failure { line: 9, id: s("c1"), fault: Fault::Conflicting }, Failure { line: 12, id: s("p1"), fault: Fault::Upstream(s("e2")) }]), Reason::Redundant,
+        Reason::BadMeasurement, Reason::NoGeometry, Reason::Tess(brep_core::Refusal::Unsupported("trimmed curved face")),
+        Reason::Residual { max_mm: 0.4, limit_mm: 0.1, term: Term::Outline }, Reason::Worse { rms_mm: 0.3, before_mm: 0.1, sigma_mm: 0.05 },
+        Reason::UnmatchedLoop { replayed: 2, measured: 1 }, Reason::UnmatchedShape { index: 0, kind: "sphere" }, Reason::UnmatchedShape { index: 0, kind: "thickness" },
+    ];
+    let kinds = |r: &Reason| match r {
+        Reason::NotOneLine => 0, Reason::Lex(_) => 1, Reason::Replay(_) => 2, Reason::Redundant => 3, Reason::BadMeasurement => 4, Reason::NoGeometry => 5, Reason::Tess(_) => 6,
+        Reason::Residual { .. } => 7, Reason::Worse { .. } => 8, Reason::UnmatchedLoop { .. } => 9, Reason::UnmatchedShape { .. } => 10,
+    };
+    let mut got: Vec<i32> = all.iter().map(kinds).collect();
+    got.dedup();
+    assert_eq!(got, (0..=10).collect::<Vec<_>>(), "one of each is said");
+    for r in &all {
+        println!("{r:?}\n    -> {}", r.text());
+        plain(&name(&format!("{r:?}")), &r.text());
+    }
+    assert_eq!(all[7].text(), "it lies 0.4 mm off the measured outline, and 0.1 mm is allowed; change its figure, or measure again");
+    assert_eq!(all[10].text(), "the measured sphere, number 1, has no face of its kind on the body; draw it first", "counted from 1");
 }

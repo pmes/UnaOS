@@ -1,0 +1,10 @@
+file: vessels/vug-view/src/photo/cards.rs
+mutation:
+- vugface_core::study::wrap(&s.to_uppercase(), cols)
++ vugface_core::study::wrap(&s.to_uppercase(), 99 * cols)
+run: cargo test --offline -p vug-view --test photo -- the_foot_says
+rc 101; RED; reverted, bytes the same
+
+test the_foot_says_why_the_focused_offer_is_refused ... FAILED
+thread 'the_foot_says_why_the_focused_offer_is_refused' (30835) panicked at vessels/vug-view/tests/photo.rs:284:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.14s

@@ -6,7 +6,7 @@
 //! No match on them has a `_` arm: a new refusal does not compile until it has its sentence (docs/dev/evidence/wave36-seat/vugedge/join-note.md).
 
 use crate::replay::{Fault, instance_words};
-use crate::{What, f64_text};
+use crate::{Reason, What, f64_text};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -376,5 +376,31 @@ fn figure(f: material_core::Field) -> &'static str {
         F::UltimateZ => "breaking strength across its layers",
         F::ExpansionXy => "heat expansion along its layers",
         F::ExpansionZ => "heat expansion across its layers",
+    }
+}
+
+impl Reason {
+    /// Why a proposed line is not taken, as a sentence.
+    pub fn words(&self) -> String {
+        match self {
+            Reason::NotOneLine => "a proposal is one line; this is none, or several".into(),
+            Reason::Lex(r) => format!("{r}"),
+            Reason::Replay(fs) => fs.iter().map(|f| format!("{}: {}", f.id, f.fault.words())).collect::<Vec<_>>().join("; "),
+            Reason::Redundant => "the sketch holds this already; leave it out".into(),
+            Reason::BadMeasurement => "there is no measurement to judge it by; measure again".into(),
+            Reason::NoGeometry => "there is no closed outline or body to measure yet; draw one first".into(),
+            Reason::Tess(r) => format!("the body could not be measured: {}", r.words()),
+            Reason::Residual { max_mm, limit_mm, term } => format!("it lies {} mm off the measured {term}, and {} mm is allowed; change its figure, or measure again", mm(*max_mm), mm(*limit_mm)),
+            Reason::Worse { rms_mm, before_mm, sigma_mm } => {
+                format!("it fits worse: {} mm off, {} mm before it, and {} mm more is allowed; change its figure", mm(*rms_mm), mm(*before_mm), mm(*sigma_mm))
+            }
+            Reason::UnmatchedLoop { replayed, measured } => format!(
+                "the sketch has {replayed} outline{} and {measured} {} measured; draw or measure the ones that are missing",
+                if *replayed == 1 { "" } else { "s" },
+                if *measured == 1 { "was" } else { "were" }
+            ),
+            Reason::UnmatchedShape { kind: "thickness", .. } => "there is no body to hold the measured thickness against; draw it first".into(),
+            Reason::UnmatchedShape { index, kind } => format!("the measured {kind}, number {}, has no face of its kind on the body; draw it first", index + 1),
+        }
     }
 }
