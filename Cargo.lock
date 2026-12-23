@@ -2780,8 +2780,11 @@ name = "matrix-view"
 version = "0.1.0"
 dependencies = [
  "bandy",
+ "facet",
  "matrix",
  "quartzite",
+ "stria",
+ "tabula",
  "tempfile",
  "tokio",
  "usage_core",

@@ -47,7 +47,7 @@ by `ImageError` with the same receipt, never silence. Answers are inert as input
 `gif`, `bmp/dib`, `qoi`, `webp`. A surface that meets such a path delegates:
 
 - **Matrix** — a successful Finder `FsVerb::Open` of an image fires `ImageOpen` for the same
-  principal with the absolute path (`matrix::finder::facet_delegation`; receipts tagged `'M'`
+  principal with the absolute path (`matrix::finder::delegation`; receipts tagged `'M'`
   in the top byte).
 - **Aether** — a navigation to a local `file://` image is handed to Facet instead of being
   fetched as a page (`FacetCommand::open_for_url`).

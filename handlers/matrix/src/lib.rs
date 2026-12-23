@@ -369,12 +369,12 @@ pub async fn ignite(synapse: Synapse, absolute_workspace_root: std::sync::Arc<Pa
                     log::info!("[MATRIX] Finder request from {:?}", principal);
                 }
                 for out in finder.dispatch(ev) {
-                    // SR29: an opened image is Facet's — delegate, after the Finder's own answer.
-                    let delegate = finder::facet_delegation(finder.root(), &out, finder::FACET_RECEIPT_TAG | facet_receipts);
+                    // SR29, SR1838: an opened file is its program's — ask it, after the Finder's own answer.
+                    let delegate = finder::delegation(finder.root(), &out, finder::FACET_RECEIPT_TAG | facet_receipts);
                     synapse.fire_async(SMessage::Matrix(out)).await;
                     if let Some(open) = delegate {
                         facet_receipts += 1;
-                        synapse.fire_async(SMessage::Facet(open)).await;
+                        synapse.fire_async(open).await;
                     }
                 }
             }

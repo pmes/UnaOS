@@ -46,7 +46,7 @@ use std::path::{Path, PathBuf};
 use bandy::state::{BrowseEntry, BrowseKind, BrowseListing, FsOutcome, FsVerb};
 use bandy::{MatrixEvent, Origin, SMessage, TabulaCommand};
 use usage_core::browse::{Mode, Reveal, Row, View, reveal};
-use usage_core::card::Opener;
+use usage_core::card::{Opener, opener_of};
 
 use crate::volume::StdVolume;
 
@@ -496,21 +496,19 @@ impl Finder {
     }
 }
 
-/// Receipts Matrix stamps on the requests it delegates to Facet: `'M'` in the top byte, a counter
+/// Receipts Matrix stamps on what it asks Facet to open: `'M'` in the top byte, a counter
 /// below, so an answer on the shared Synapse is recognisably Matrix's.
 pub const FACET_RECEIPT_TAG: u64 = (b'M' as u64) << 56;
 
-/// The "open image" association (SR29): a successful `FsVerb::Open` of a file Facet claims
-/// ([`bandy::FacetCommand::image_mime_for`]) is DELEGATED to Facet — Matrix answers the Finder
-/// with its `FsOpResult` as always, and asks Facet to open the absolute path for the same
-/// principal: Matrix never OPENS an image for viewing itself (the by-size view's small pictures are thumb_core's,
-/// made in Matrix's own worker: AMBERTHUMBS SR1485, `crate::thumbs`). `None` for every other event.
-pub fn facet_delegation(root: &Path, event: &MatrixEvent, receipt_id: u64) -> Option<bandy::FacetCommand> {
+/// WHO OPENS IT (SR29; MATRIX-IGNITE-OPEN, LEDGER SR1838): a successful `FsVerb::Open` is DELEGATED to the one program
+/// [`usage_core::card::opener_of`] names for the file (a picture Facet, a film or a sound Stria, a text Tabula), for the
+/// same principal: Matrix answers the Finder with its `FsOpResult` as always, and opens nothing itself (the by-size
+/// view's small pictures are thumb_core's, made in Matrix's own worker: AMBERTHUMBS SR1485, `crate::thumbs`). `None` for
+/// a file nobody opens and for every other event.
+pub fn delegation(root: &Path, event: &MatrixEvent, receipt_id: u64) -> Option<SMessage> {
     match event {
-        MatrixEvent::FsOpResult { principal, verb: FsVerb::Open, outcome: FsOutcome::Ok { path }, .. }
-            if bandy::FacetCommand::image_mime_for(path).is_some() =>
-        {
-            Some(facet_open(root, path, principal, receipt_id))
+        MatrixEvent::FsOpResult { principal, verb: FsVerb::Open, outcome: FsOutcome::Ok { path }, .. } => {
+            Some(open_with(opener_of(usage_core::words::name_of(path))?, root, path, principal, receipt_id))
         }
         _ => None,
     }

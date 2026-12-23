@@ -53,7 +53,7 @@ fn main() {
 
 /// The loop: every message in, and while the window waits for something a frame every 16 ms; what changed goes out.
 #[allow(dead_code)]
-async fn serve(bus: Synapse, mut rx: Receiver<SMessage>, mut face: FinderFace) {
+async fn serve(bus: Synapse, rx: &mut Receiver<SMessage>, face: &mut FinderFace) {
     let mut clock = tokio::time::interval(Duration::from_millis(16));
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut slow = tokio::time::interval(Duration::from_secs(1));
@@ -79,10 +79,11 @@ async fn serve(bus: Synapse, mut rx: Receiver<SMessage>, mut face: FinderFace) {
 }
 
 #[cfg(any(target_os = "macos", all(target_os = "linux", feature = "gtk")))]
-fn window(face: FinderFace, title: &str, size: (i32, i32)) {
+fn window(mut face: FinderFace, title: &str, size: (i32, i32)) {
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().expect("tokio runtime");
     let bus = Synapse::new();
-    rt.spawn(serve(bus.clone(), bus.subscribe(), face));
+    let (b, mut rx) = (bus.clone(), bus.subscribe());
+    rt.spawn(async move { serve(b, &mut rx, &mut face).await });
     let tree = quartzite::tetra::TetraNode::Surface { id: SURFACE.into() };
     quartzite::Backend::new_tetra_vessel("org.unaos.matrix", title, (size.0 as f64, size.1 as f64), tree, bus).run();
     rt.shutdown_background();
@@ -104,9 +105,10 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("notes.txt"), "x").unwrap();
         let config = Config { now: 1, old_days: None, old_min_blocks: 0, whole_volume: false };
-        let (bus, face) = (Synapse::new(), FinderFace::open(d.path().to_path_buf(), config, 300, 200).unwrap());
+        let (bus, mut face) = (Synapse::new(), FinderFace::open(d.path().to_path_buf(), config, 300, 200).unwrap());
         let mut hears = bus.subscribe();
-        let loops = tokio::spawn(serve(bus.clone(), bus.subscribe(), face));
+        let (b, mut rx) = (bus.clone(), bus.subscribe());
+        let loops = tokio::spawn(async move { serve(b, &mut rx, &mut face).await });
         ["Down", "Return"].iter().for_each(|k| bus.fire(SMessage::BrowserKey((*k).into())));
         let mut asked = 0;
         while let Ok(Ok(m)) = tokio::time::timeout(Duration::from_secs(4), hears.recv()).await {
@@ -122,9 +124,10 @@ mod tests {
     async fn a_surface_that_listens_late_is_not_left_blank() {
         let d = tempfile::tempdir().unwrap();
         let config = Config { now: 1, old_days: None, old_min_blocks: 0, whole_volume: false };
-        let (bus, face) = (Synapse::new(), FinderFace::open(d.path().to_path_buf(), config, 300, 200).unwrap());
+        let (bus, mut face) = (Synapse::new(), FinderFace::open(d.path().to_path_buf(), config, 300, 200).unwrap());
         let mut hears = bus.subscribe();
-        let loops = tokio::spawn(serve(bus.clone(), bus.subscribe(), face));
+        let (b, mut rx) = (bus.clone(), bus.subscribe());
+        let loops = tokio::spawn(async move { serve(b, &mut rx, &mut face).await });
         // How many pictures go out until none has for three seconds; more than four are too many already.
         let mut pictures = async || {
             let mut n = 0;
@@ -140,3 +143,6 @@ mod tests {
         assert_eq!((first, late), (1, 1));
     }
 }
+
+#[cfg(test)]
+mod programs;
