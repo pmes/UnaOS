@@ -215,6 +215,7 @@ fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[
         s.push(e.v[1]);
         es.push(s);
     }
+    part_twins(b, &mut es, &mut pos);
 
     let mut tris: Vec<[u32; 3]> = Vec::new();
     let mut face_of: Vec<Id> = Vec::new();
@@ -365,6 +366,37 @@ fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[
         }
     }
     Ok(Tessellation { mesh: Mesh { positions: pos, triangles: tris }, face_of, chord })
+}
+
+/// SLANTED-MOUTH-RIM (LEDGER SR1727): two edges between the same two corners, each sampled as one straight piece, are one edge of the mesh with
+/// four triangles on it (a collar's rim a hair under the top of a hole's mouth, square or slanted): the round one of them gets its middle. Where the
+/// two are a face's whole loop, that face has no triangle and the mesh closes as it stands.
+fn part_twins(b: &Brep, es: &mut [Vec<u32>], pos: &mut Vec<Vec3>) {
+    let mut seen: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
+    for i in 0..es.len() {
+        let [p, q] = es[i][..] else { continue };
+        if p == q {
+            continue;
+        }
+        let twins = seen.entry((p.min(q), p.max(q))).or_default();
+        let line = |k: usize| matches!(b.edges[k].curve, Curve::Line { .. });
+        let lens = |j: usize| b.loops.iter().any(|l| l.coedges.len() == 2 && l.coedges.iter().all(|&c| [i, j].contains(&(b.coedges[c as usize].edge as usize))));
+        let Some(&j) = twins.iter().find(|&&j| !lens(j)) else {
+            twins.push(i);
+            continue;
+        };
+        let k = if line(i) { j } else { i };
+        if line(k) {
+            continue;
+        }
+        let e = &b.edges[k];
+        pos.push(e.curve.point((e.t0 + e.t1) * 0.5));
+        es[k].insert(1, (pos.len() - 1) as u32);
+        if k == j {
+            twins.retain(|&x| x != j);
+            twins.push(i);
+        }
+    }
 }
 
 /// CUT-CONE (SR1627), CUT-TORUS (SR1721): whether every boundary node of a whole cone or torus face lies on the uniform grid [`pass`] lays over it.

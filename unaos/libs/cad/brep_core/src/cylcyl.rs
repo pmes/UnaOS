@@ -98,6 +98,12 @@ impl CylCyl {
         wrap(libm::atan2(y, x))
     }
 
+    /// SLANTED-MOUTH-RIM (LEDGER SR1727): whether a point of the shaft's wall that lies on the hole is this branch's and not the other's: P - g.o
+    /// across g.z is q + s p, and its part along p is -+ sin(alpha) sqrt(R^2 - h^2).
+    pub fn mine(&self, p: Vec3) -> bool {
+        ((p - self.g.o).dot(self.fixed().p) > 0.0) == self.far
+    }
+
     /// THE parameter range of the arc from `p0` to `p1` along rising t (the whole curve when `closed`): t0 in (-pi, pi], t1
     /// the next turn of p1's angle past it. One spelling, so an edge a boolean makes and the same edge read back from a
     /// file carry the same bits.

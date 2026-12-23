@@ -1,0 +1,13 @@
+file: unaos/libs/cad/brep_core/src/tess.rs
+mutation:
+-     part_twins(b, &mut es, &mut pos);
++ 
+run: cargo test --offline -p brep_core --test slanted_mouth -- a_sleeve touches sawn
+rc 101; RED; reverted, bytes the same
+
+test a_rim_that_only_touches ... FAILED
+test a_pipe_sawn_square_through_the_mouth ... ok
+test a_sleeve_across_both_mouths ... ok
+thread 'a_rim_that_only_touches' (17849) panicked at unaos/libs/cad/brep_core/tests/slanted_mouth.rs:56:39:
+called `Result::unwrap()` on an `Err` value: NonManifold { edge: [8, 9], uses: 4 }
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 31.87s

@@ -1,0 +1,14 @@
+file: unaos/libs/cad/brep_core/src/bool/meet.rs
+mutation:
+- .or_else(|| near::rim_in(src, ei, &face.surface, oth, tol))
++ 
+run: cargo test --offline -p brep_core --test slanted_mouth -- a_sleeve touches sawn
+rc 101; RED; reverted, bytes the same
+
+test a_sleeve_across_both_mouths ... FAILED
+test a_rim_that_only_touches ... FAILED
+test a_pipe_sawn_square_through_the_mouth ... ok
+thread 'a_sleeve_across_both_mouths' (15654) panicked at unaos/libs/cad/brep_core/tests/slanted_mouth.rs:130:56:
+called `Result::unwrap()` on an `Err` value: Unsupported("an edge where two round faces cross runs into, or within the tolerance of, a face of the other body; that cut is not built yet: move it clear of the edge, or make that cut first")
+thread 'a_rim_that_only_touches' (15653) panicked at unaos/libs/cad/brep_core/tests/slanted_mouth.rs:193:98:
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 1 filtered out; finished in 20.28s

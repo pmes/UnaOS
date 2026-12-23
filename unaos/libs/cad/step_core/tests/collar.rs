@@ -29,3 +29,24 @@ fn out_and_back() {
         }
     }
 }
+
+/// SLANTED-MOUTH-RIM (LEDGER SR1727): the same over a hole that leans 10, 30 and 60 degrees, a rim of the collar across its mouth.
+#[test]
+fn across_a_slanted_mouth() {
+    let less = |a: &Brep, b: &Brep| difference(a, b, T).unwrap();
+    for lean in [10.0f64, 30.0, 60.0] {
+        let up = lean.to_radians();
+        let out = Transform::new(Quat::from_axis_angle(Vec3::X, up - core::f64::consts::FRAC_PI_2).unwrap(), 1.0, Vec3::new(0.0, 0.0, 20.0)).unwrap();
+        let pipe = less(&less(&rod(17.0, 0.0, 80.0), &rod(14.0, -1.0, 81.0)), &cylinder(3.0, 70.0, T).unwrap().transformed(&out).unwrap());
+        // The mouth's middle is 17 tan(lean) up from where the drill starts.
+        let z1 = 20.0 + 17.0 * up.tan() + 0.7;
+        let b = union(&pipe, &less(&rod(32.0, z1 - 10.0, z1), &rod(17.0, z1 - 11.0, z1 + 1.0)), T).unwrap();
+        let hdr = Header { name: "part", timestamp: "2026-12-23T00:00:00", author: "Vug", organization: "UnaOS", originating_system: "step_core tests", description: "" };
+        let back = read(&write(core::slice::from_ref(&b), &hdr, T).unwrap(), T).unwrap().remove(0);
+        validate(&back, T).unwrap();
+        assert_eq!((back.faces.len(), back.edges.len()), (b.faces.len(), b.edges.len()));
+        for (x, y) in [(volume(&back).unwrap(), volume(&b).unwrap()), (area(&back).unwrap(), area(&b).unwrap())] {
+            assert!((x - y).abs() <= 1e-13 * y, "lean {lean}: {x} {y}");
+        }
+    }
+}
