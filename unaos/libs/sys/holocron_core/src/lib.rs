@@ -18,6 +18,7 @@
 //! | [`frame`] | the BANDY v1 frame around a body — the metal transport (HOLOCRON2, B355) |
 //! | [`service`] | the dispatcher: owner-only, rate-limited unlock, the `Store` seam, the session cache (`SessionStore`) |
 //! | [`agent`] | the SSH agent protocol framing over the ring's Ed25519 keys |
+//! | [`held`] | records made or removed in memory before the classed-record file was read, laid over it (SR10493) |
 //! | [`keysource`] | the consumer rule: ask Holocron first, fall back only on NotFound |
 //! | [`root`] | THE store root (`<home>/.holocron`), named once for both rings, and the one-time legacy migration (B448) |
 //! | `pkcs8` (feature `pkcs8`) | PDF-KEYSTORE (SR382): signing keys (ns `sign`, kind `pkcs8`) read by tls_core's ONE key parser, signed with inside the fulfiller |
@@ -56,6 +57,7 @@ pub mod agent;
 pub mod cc;
 pub mod format;
 pub mod frame;
+pub mod held;
 pub mod keysource;
 pub mod name;
 #[cfg(feature = "pkcs8")]

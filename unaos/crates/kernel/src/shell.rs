@@ -7898,7 +7898,7 @@ pub(crate) fn line_admin(verb: &str) -> Result<(), String> {
         return Ok(());
     }
     #[cfg(feature = "login")]
-    crate::fs::users::admin_authority(verb).map_err(|w| alloc::format!("{}: refused ({}): an administrator can do this (-EACCES)", verb, w))?;
+    crate::fs::users::admin_authority(verb).map_err(|w| if w == crate::fs::users::UNREAD { alloc::format!("{}: refused: {} (-EACCES)", verb, w) } else { alloc::format!("{}: refused ({}): an administrator can do this (-EACCES)", verb, w) })?;
     Ok(())
 }
 

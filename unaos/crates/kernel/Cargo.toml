@@ -978,7 +978,7 @@ btdir = ["btc"]
 #
 # DEFAULT OFF => `fs/holocron.rs`, `drivers/ehci/btbond.rs` and every call site vanish, and both
 # arches are byte-identical to a build without the knob. Kept in sync with arroyo.
-holocron = []
+holocron = ["dep:holocron_core"] # HELDMERGE (SR10493): the pairing store's merge is the core's
 # LOGIN (RULINGS R51, 2026-09-12: "keep working on multi-user so i can login, get a home folder and all").
 # UNAOS_LOGIN=1 arms the human-user line: `fs/users.rs` (the `USERS.DAT` record store at the root of
 # the root volume — name, salted SHA-256 credential, home path — and the `login`/`logout` session),

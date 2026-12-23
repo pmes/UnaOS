@@ -3052,6 +3052,7 @@ fn pick_root(disks: &[Disk]) -> Option<usize> {
 
 /// `[bootdisk] root candidates: sdhc=<hit|nohit|absent> ahci=<hit|nohit|absent> usb=<..> chose=<source|none> prefer=<ahci|sdhc|none>`
 fn root_candidates(disks: &[Disk], root_ix: Option<usize>) {
+    KERNEL_DISKS.store(disks.iter().filter(|d| !d.hits.is_empty()).count() as u32, core::sync::atomic::Ordering::Release);
     fn fam(disks: &[Disk], prefix: &str) -> &'static str {
         let mut seen = false;
         for d in disks {
@@ -3387,4 +3388,82 @@ pub fn root_seen() -> (bool, wholefile_core::presence::RootSeen, wholefile_core:
     #[cfg(not(target_arch = "x86_64"))]
     let pass = wholefile_core::seat::RootPass::NoRootPass; // READSIDE4 D4: no kernel root pass on this arch: the seat machine settles "no root found" by its own wall (30 s from the first disk); compile-only, not shown
     (LAST_WALK_BUSY.load(Acquire), root, pass, found)
+}
+
+/// UPDATEOWNDISK (SR10492): how many disks carried this kernel at the last walk.
+static KERNEL_DISKS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+pub fn kernel_disks() -> u32 {
+    KERNEL_DISKS.load(core::sync::atomic::Ordering::Acquire)
+}
+
+// ── INSTALLSOURCE (LEDGER SR10491): the attached disks UnaOS could be copied from. The rule is `amber_core::source`'s ──
+
+/// The disk behind `s` as a person can tell it apart: its slot, and the name the disk gives itself.
+pub fn source_words(s: BlockSource) -> String {
+    match fat::source_product(s).filter(|p| !p.is_empty()) {
+        Some(p) => alloc::format!("{} {}", s.name(), p),
+        None => String::from(s.name()),
+    }
+}
+
+/// Does the volume on `s` hold both boot files (the card's ESP shape)? Any error of the disk is `Unreadable`.
+pub fn unaos_on(s: BlockSource) -> amber_core::source::Holds {
+    use amber_core::source::Holds;
+    match unaos_serial(s) {
+        Ok(Some(_)) => Holds::UnaOS,
+        Ok(None) => Holds::Other,
+        Err(_) => Holds::Unreadable,
+    }
+}
+
+fn unaos_serial(s: BlockSource) -> Result<Option<u32>, fat::FatError> {
+    if fat::source_device(s).is_some_and(|d| d.block_size != 512) {
+        return Err(fat::FatError::Unsupported);
+    }
+    let Some(&serial) = fat::volume_serials(s)?.first() else { return Ok(None) };
+    let fs = match fat::mount_source(s) {
+        Err(fat::FatError::NotFat) => return Ok(None),
+        r => r?,
+    };
+    let find = |v: &[DirEntry], name: &str, dir: bool| v.iter().find(|e| e.is_dir == dir && e.name().eq_ignore_ascii_case(name)).map(|e| e.first_cluster());
+    let root = fs.read_root()?;
+    if find(&root, "kernel.elf", false).is_none() {
+        return Ok(None);
+    }
+    let Some(efi) = find(&root, "EFI", true) else { return Ok(None) };
+    let Some(boot) = find(&fs.read_dir(efi)?, "BOOT", true) else { return Ok(None) };
+    Ok(find(&fs.read_dir(boot)?, "BOOTX64.EFI", false).map(|_| serial))
+}
+
+/// Every attached disk but those `skip` names (the target), each once: the global slot is asked last, and only when its disk
+/// has no name of its own.
+pub fn unaos_sources(skip: &dyn Fn(BlockSource, &BlockDeviceInfo) -> bool) -> (Vec<BlockSource>, Vec<amber_core::source::Disk>) {
+    use amber_core::source::{Disk, Holds};
+    let mut all = fat::live_sources();
+    all.sort_by_key(|s| *s == BlockSource::Default);
+    let (mut from, mut disks, mut seen) = (Vec::new(), Vec::new(), Vec::<BlockDeviceInfo>::new());
+    for s in all {
+        let Some(d) = fat::source_device(s).filter(|d| d.num_blocks > 0) else { continue };
+        if s == BlockSource::Default && seen.iter().any(|e| same_disk(&d, e)) {
+            continue;
+        }
+        seen.push(d);
+        if skip(s, &d) {
+            continue;
+        }
+        let (holds, serial) = match unaos_serial(s) {
+            Ok(Some(n)) => (Holds::UnaOS, n),
+            Ok(None) => (Holds::Other, 0),
+            Err(_) => (Holds::Unreadable, 0),
+        };
+        from.push(s);
+        disks.push(Disk { token: alloc::format!("{}-{:08x}", s.name(), serial), name: source_words(s), holds });
+    }
+    (from, disks)
+}
+
+/// One disk under two names: the USB registry's own test, or a disk with no slot in the global slot, by its size.
+pub fn same_disk(a: &BlockDeviceInfo, b: &BlockDeviceInfo) -> bool {
+    fat::same_device(a, b) || (a.slot_id == 0 && b.slot_id == 0 && a.num_blocks == b.num_blocks)
 }

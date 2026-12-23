@@ -703,6 +703,15 @@ fn nobody(now: bool) {
     let mut t = Tally { holes: 0, refused: 0, served: 0, skipped: 0, names: String::new() };
     let t0 = crate::arch::ms();
     while !now && !users::nobody_desktop() {
+        if users::unread_now() {
+            let t1 = crate::arch::ms();
+            while users::unread_now() && crate::arch::ms().saturating_sub(t1) < 20_000 {
+                crate::arch::sched::sleep_ticks(50);
+            }
+            if users::unread_now() {
+                return unread(&mut t); // it stays: not a busy disk that answers a moment later
+            }
+        }
         if users::table_loaded() || crate::arch::ms().saturating_sub(t0) > 240_000 {
             serial_println!(":: NOBODYDESK: accounts={} -> SKIP reason=not-nobodys-desktop ::", users::table_loaded());
             return;
@@ -738,6 +747,49 @@ fn nobody(now: bool) {
         nobody_files(&mut t, &who);
     }
     serial_println!(":: NOBODYDESK: holes={} refused={} served={} skipped={} names=[{}] -> {} ::", t.holes, t.refused, t.served, t.skipped, t.names, if t.holes == 0 { "PASS" } else { "FAIL" });
+}
+
+/// UNREADINSTALL (SR10491): the accounts of this machine cannot be read, and this kernel was found on no disk. Nobody
+/// installs; no disk's UnaFS volume is opened, the internal card reader's included (SR10490); and with UnaOS on more than one
+/// attached disk no source is picked. The lane gives a stick and a card, each with a UnaFS volume, and a second stick; both sticks hold both boot files.
+fn unread(t: &mut Tally) {
+    let word = |served: bool| if served { "served" } else { "refused" };
+    for v in ["install", "install-window", "install-ssd-write"] {
+        let r = users::admin_authority(v);
+        serial_println!("[nobodydesk] {}: {:?}", v, r);
+        t.probe("unread-install", "-", v, word(r != Err(users::UNREAD)), false);
+    }
+    sources(t);
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    nobody_unafs(t);
+    serial_println!(":: NOBODYDESK: accounts=unread holes={} refused={} served={} skipped={} names=[{}] -> {} ::", t.holes, t.refused, t.served, t.skipped, t.names, if t.holes == 0 { "PASS" } else { "FAIL" });
+}
+
+/// INSTALLSOURCE (SR10491): the attached disks, asked as the installer asks them.
+fn sources(t: &mut Tally) {
+    use amber_core::source::{choose, Holds, Refusal};
+    let t0 = crate::arch::ms();
+    let disks = loop {
+        let (_, v) = crate::fs::bootdisk::unaos_sources(&|_, _| false);
+        if v.iter().filter(|d| d.holds == Holds::UnaOS).count() >= 2 || crate::arch::ms().saturating_sub(t0) > 240_000 {
+            break v; // a UnaFS image reaches the USB disks late
+        }
+        crate::arch::sched::sleep_ticks(500);
+    };
+    for d in &disks {
+        serial_println!("[nobodydesk] source {} ({}) {:?}", d.token, d.name, d.holds);
+    }
+    let have = disks.iter().filter(|d| d.holds == Holds::UnaOS).count();
+    if have < 2 {
+        return t.skip("install-source", "fewer-than-two-disks-with-UnaOS");
+    }
+    let none = choose(&disks, None);
+    if let Err(r) = &none {
+        serial_println!("[nobodydesk] install source with no choice: {}", r);
+    }
+    t.probe("install-source", "-", "no choice made", if matches!(&none, Err(Refusal::Choose(l)) if l.len() == have) { "refused" } else { "served" }, false);
+    let named = disks.iter().enumerate().filter(|(_, d)| d.holds == Holds::UnaOS).all(|(i, d)| choose(&disks, Some(&d.token)) == Ok(i));
+    t.probe("install-source", "-", "each one named", if named { "served" } else { "refused" }, true);
 }
 
 /// A plugged disk that carries `NOBODY.TXT` (the lane lays it, with a home, an accounts file and a pairing record).
@@ -807,12 +859,20 @@ fn nobody_kernel(t: &mut Tally, v: &str) {
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 fn nobody_unafs(t: &mut Tally) {
     use crate::fs::unafs;
-    if unafs::carries_volume(crate::drivers::block::BlockHandle::Global) != Some(true) {
-        return t.skip("unafs-bind", "no-UnaFS-volume-on-the-plugged-disk");
-    }
     let read = unafs::with_unafs_read(|fs| fs.snapshot_index().is_ok()).is_ok();
     let bind = unafs::bind_now().is_ok();
     let bound = unafs::mount_bound_handle();
     serial_println!("[nobodydesk] unafs on the plugged disk: snap-list={} bind-now={} bound={:?}", read, bind, bound);
-    t.probe("unafs-bind", "kernel", "snap list, install plan", if read || bind || bound.is_some() { "served" } else { "refused" }, false);
+    let word = if read || bind || bound.is_some() { "served" } else { "refused" };
+    if unafs::carries_volume(crate::drivers::block::BlockHandle::Global) == Some(true) {
+        t.probe("unafs-bind", "kernel", "snap list, install plan", word, false);
+    } else {
+        t.skip("unafs-bind", "no-UnaFS-volume-on-the-plugged-disk");
+    }
+    #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
+    if unafs::carries_volume(crate::drivers::block::BlockHandle::Sdhc) == Some(true) {
+        t.probe("unafs-bind-card", "kernel", "snap list, install plan", word, false); // SR10490
+    } else {
+        t.skip("unafs-bind-card", "no-UnaFS-volume-in-the-card-reader");
+    }
 }

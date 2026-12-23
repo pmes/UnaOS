@@ -24,7 +24,7 @@
 // (`drivers/ehci/mod.rs`, the Link Key Notification arm), extended to the store.
 
 use super::bt_name::{bt_addr_eq, bt_addr_render_msb, BT_L3_PEER_ADDR_BYTES};
-use crate::fs::holocron::{self, HCRON_CLASS_BTBOND};
+use crate::fs::holocron::{self, is_loaded, BTBOND_LIMIT, HCRON_CLASS_BTBOND};
 
 // =========================================================================================
 // SCHEMA v1
@@ -54,7 +54,7 @@ pub const BTBOND_ADDR_RANDOM: u8 = 0x01;
 /// Bonds the store keeps. One speaker today; headroom without unbounded growth. A re-pair of a known
 /// `bd_addr` REPLACES its record (holocron's `put` is keyed on the address), so the store cannot
 /// accumulate one entry per boot the way the RAM-only session key's predecessor could.
-pub const BTBOND_MAX: usize = 4;
+pub const BTBOND_MAX: usize = BTBOND_LIMIT;
 
 /// The Link Key Notification event assembly the SSP dispatch loop parses: `evt_code(1) | plen(1) |
 /// bd_addr(6) | link_key(16) | key_type(1)`.
@@ -265,7 +265,7 @@ pub fn stage_remove(addr: &[u8; 6]) -> bool {
         if gone {
             "staged for removal; the record leaves the medium at the next flush"
         } else {
-            "no such bond; nothing staged"
+            if is_loaded() { "no such bond; nothing staged" } else { "remembered; the file's copy is not taken when it is read" }
         }
     );
     gone

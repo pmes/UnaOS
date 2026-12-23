@@ -3601,7 +3601,7 @@ pub fn admin_authority(action: &str) -> Result<(), &'static str> {
         return Err("no-admin-session");
     }
     if nobody_refuses(action) {
-        return Err("no-accounts");
+        return Err(if accounts_unread(action) { UNREAD } else { "no-accounts" });
     }
     serial_println!("[auth] admin=system for={} (R100: no administrator on this machine yet)", action);
     Ok(())
@@ -5971,11 +5971,37 @@ pub fn table_loaded() -> bool {
 /// a store that cannot be read; the Pi's desktop never asks), and `action` is not in [`NOBODY_MAY`]. Said on the wire. A test
 /// image's fixture, on its own marked task, is the kernel and passes.
 pub fn nobody_refuses(action: &str) -> bool {
-    if session_uid().is_some() || table_loaded() || crate::fs::pathauth::fixture_now() || NOBODY_MAY.contains(&action) {
+    if session_uid().is_some() || table_loaded() || crate::fs::pathauth::fixture_now() || (NOBODY_MAY.contains(&action) && !accounts_unread(action)) {
         return false;
+    }
+    if accounts_unread(action) {
+        serial_println!("[auth] refused for={} principal=anon reason=accounts-unread: {} (SR10491)", action, UNREAD);
+        return true;
     }
     serial_println!("[auth] refused for={} principal=anon reason=no-accounts (SR10480: nobody may install, read or eject a plugged disk, and look)", action);
     true
+}
+
+/// What the install doors say while the accounts of this machine are not read.
+pub const UNREAD: &str = "This computer's accounts cannot be read. An administrator can install UnaOS.";
+
+/// UNREADINSTALL (SR10491): the accounts are there, or may be, and are not read: nobody installs. The seat has asked and has
+/// no answer (1) or a refusal (2); a boot FAT write waits only for the second, as the kernel makes some before the first.
+fn accounts_unread(action: &str) -> bool {
+    use core::sync::atomic::Ordering::Acquire;
+    let s = ACCT_STATE.load(Acquire);
+    !NOBODY.load(Acquire) && ((action.starts_with("install") && matches!(s, 1 | 2)) || (action == "boot-fat-write" && s == 2))
+}
+
+/// The refusal of an install door, for the person at it.
+pub fn install_words(why: &'static str) -> &'static str {
+    if why == UNREAD { why } else { "an administrator can install UnaOS" }
+}
+
+/// The accounts screen is up because the store cannot be read (the witness's question).
+#[cfg(feature = "witness")]
+pub fn unread_now() -> bool {
+    ACCT_STATE.load(core::sync::atomic::Ordering::Acquire) == 2 && !NOBODY.load(core::sync::atomic::Ordering::Acquire)
 }
 
 /// Is this the desktop of a machine with no accounts and nobody signed in? It acts as `anon`, reads a disk that was plugged in

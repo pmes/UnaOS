@@ -19,7 +19,7 @@
 
 use super::{partition, InstallError, InstallTarget};
 use crate::drivers::block::{self, BlockDeviceId, BlockHandle};
-use crate::fs::fat::{self, BlockSource};
+use crate::fs::{bootdisk::source_words, fat::{self, BlockSource}};
 use alloc::string::String;
 
 /// The ESP the self-install lays: 512 MiB of 512-byte sectors.
@@ -100,26 +100,9 @@ fn is_boot_disk(id: BlockDeviceId) -> bool {
     super::selfguard::refuses(id)
 }
 
-fn has(entries: &[crate::fs::fat::DirEntry], name: &str, dir: bool) -> bool {
-    entries.iter().any(|e| e.is_dir == dir && e.name().eq_ignore_ascii_case(name))
-}
-
 /// Does the FAT volume on this AHCI port carry UnaOS (the card's ESP shape)?
 fn port_carries_unaos(port: u8) -> bool {
-    carries_unaos(BlockSource::Ahci(port))
-}
-
-fn carries_unaos(src: BlockSource) -> bool {
-    let Ok(fs) = fat::mount_source(src) else { return false };
-    let Ok(root) = fs.read_root() else { return false };
-    if !has(&root, "kernel.elf", false) {
-        return false;
-    }
-    let Some(efi) = root.iter().find(|e| e.is_dir && e.name().eq_ignore_ascii_case("EFI")) else { return false };
-    let Ok(efi_rows) = fs.read_dir(efi.first_cluster()) else { return false };
-    let Some(boot) = efi_rows.iter().find(|e| e.is_dir && e.name().eq_ignore_ascii_case("BOOT")) else { return false };
-    let Ok(boot_rows) = fs.read_dir(boot.first_cluster()) else { return false };
-    has(&boot_rows, "BOOTX64.EFI", false)
+    crate::fs::bootdisk::unaos_on(BlockSource::Ahci(port)) == amber_core::source::Holds::UnaOS
 }
 
 /// M1 core: READ-ONLY classification of the AHCI disk. Writes nothing, mints nothing.
@@ -212,57 +195,38 @@ fn tree_size(fs: &fat::FatFs, rows: &[crate::fs::fat::DirEntry], depth: u32, fil
     }
 }
 
-/// Where the clone would come from: the running card's volume, found by CONTENT (bootdisk).
-fn running_source(port: u8) -> Result<BlockSource, String> {
-    match crate::fs::bootdisk::locate() {
-        crate::fs::bootdisk::Verdict::Bound(f) => Ok(f.source),
-        _ if crate::fs::bootfat::none_chosen() => nobodys_source(port),
-        _ => Err(String::from("running volume not found")),
+/// Where the clone comes from, and its name: the running system's own disk, found by CONTENT (bootdisk). INSTALLSOURCE
+/// (SR10491): with none found (nobody's desktop) it is the attached disk a person named (`want`), and never another.
+fn running_source(port: u8, want: Option<&str>) -> Result<(BlockSource, String), String> {
+    if let crate::fs::bootdisk::Verdict::Bound(f) = crate::fs::bootdisk::locate() {
+        let name = source_words(f.source);
+        return if want.is_some() { Err(alloc::format!("this computer runs from {}; UnaOS is copied from there", name)) } else { Ok((f.source, name)) };
     }
+    if !crate::fs::bootfat::none_chosen() {
+        return Err(String::from("running volume not found"));
+    }
+    let (from, disks) = attached(port);
+    amber_core::source::choose(&disks, want).map(|i| (from[i], disks[i].name.clone())).map_err(|r| alloc::format!("{}", r))
 }
 
-/// NOBODYINSTALL (SR10486): on nobody's desktop this kernel was not found on any disk, and to install is what that desktop is
-/// for. The source is the ONE attached disk, not the target, whose FAT volume holds both boot files; a disk that can be pulled
-/// goes before a fixed one. None, or more than one: refused, and the person is told which. The copy may be another build than
-/// the one that runs, so the source is named ([`source_words`]).
-fn nobodys_source(port: u8) -> Result<BlockSource, String> {
-    // One disk under two names: the USB registry's own test, or a disk with no slot in the global slot, by its size.
-    let one = |a: &block::BlockDeviceInfo, b: &block::BlockDeviceInfo| fat::same_device(a, b) || (a.slot_id == 0 && b.slot_id == 0 && a.num_blocks == b.num_blocks);
+/// The plan's sentence about the source, or why there is none.
+fn from_words(port: u8) -> String {
+    running_source(port, None).map_or_else(|why| why, |(_, n)| amber_core::source::copied_from(&n))
+}
+
+fn attached(port: u8) -> (alloc::vec::Vec<BlockSource>, alloc::vec::Vec<amber_core::source::Disk>) {
     let target = block::ahci_info_port(port);
-    let mut found: alloc::vec::Vec<(BlockSource, block::BlockDeviceInfo)> = alloc::vec::Vec::new();
-    for s in fat::live_sources() {
-        let Some(d) = fat::source_device(s) else { continue };
-        let global = |x: BlockSource| x == BlockSource::Default;
-        if source_on_port(s, port) || (global(s) && target.as_ref().is_some_and(|t| one(&d, t))) {
-            continue;
-        }
-        if found.iter().any(|(f, e)| if global(s) || global(*f) { one(&d, e) } else { fat::same_device(&d, e) }) || !carries_unaos(s) {
-            continue;
-        }
-        found.push((s, d));
-    }
-    if found.iter().any(|(s, _)| fat::removable(*s)) {
-        found.retain(|(s, _)| fat::removable(*s));
-    }
-    match found.as_slice() {
-        [(s, _)] => {
-            serial_println!("[install] source={} (nobody's desktop: the one attached disk with kernel.elf and EFI/BOOT/BOOTX64.EFI; SR10486)", source_words(*s));
-            Ok(*s)
-        }
-        [] => Err(String::from("no attached disk carries UnaOS; plug in the UnaOS stick")),
-        many => {
-            let names: alloc::vec::Vec<String> = many.iter().map(|(s, _)| source_words(*s)).collect();
-            Err(alloc::format!("more than one attached disk carries UnaOS ({}); leave one in", names.join(", ")))
-        }
-    }
+    crate::fs::bootdisk::unaos_sources(&|s, d| source_on_port(s, port) || (s == BlockSource::Default && target.as_ref().is_some_and(|t| crate::fs::bootdisk::same_disk(d, t))))
 }
 
-/// The source as a person can tell it apart: its name here, and the name the disk gives itself.
-fn source_words(s: BlockSource) -> String {
-    match fat::source_product(s).filter(|p| !p.is_empty()) {
-        Some(p) => alloc::format!("{} {}", s.name(), p),
-        None => String::from(s.name()),
+/// The installer window's list, before its confirm: `(token, name)`; the running system's own disk has no token.
+#[cfg(feature = "ahciroot")]
+pub fn sources(port: u8) -> Result<alloc::vec::Vec<(Option<String>, String)>, String> {
+    if matches!(crate::fs::bootdisk::locate(), crate::fs::bootdisk::Verdict::Bound(_)) || !crate::fs::bootfat::none_chosen() {
+        return running_source(port, None).map(|(_, n)| alloc::vec![(None, n)]);
     }
+    let (_, disks) = attached(port);
+    amber_core::source::offer(&disks).map(|v| v.iter().map(|&i| (Some(disks[i].token.clone()), disks[i].name.clone())).collect()).map_err(|r| alloc::format!("{}", r))
 }
 
 /// INSTALL4 (B619): is the running volume on the TARGET disk? Only that is refused: a system booted from
@@ -278,7 +242,7 @@ fn plan_text(p: &Probe) -> String {
     if !p.verdict.writable() {
         return String::from("REFUSE(stranger: R20, no destructive work on a disk that is not ours)");
     }
-    let src = match running_source(p.port) {
+    let (src, name) = match running_source(p.port, None) {
         Ok(s) => s,
         Err(why) => return alloc::format!("NO-SOURCE({})", why),
     };
@@ -291,7 +255,7 @@ fn plan_text(p: &Probe) -> String {
             tree_size(&fs, &rows, 0, &mut files, &mut bytes);
         }
     }
-    alloc::format!("gpt+esp512M+clone(src={} files={} bytes={}) then --write", src.name(), files, bytes)
+    alloc::format!("gpt+esp512M+clone(src={} files={} bytes={}) then --write; {}", src.name(), files, bytes, amber_core::source::copied_from(&name))
 }
 
 /// M1: print the `[install] target=…` plan line. Returns the probe so a fixture can assert on it.
@@ -381,22 +345,22 @@ fn fail(out: &mut dyn FnMut(&str), why: &str) {
 
 /// M2: `install ssd --write`.
 #[cfg(feature = "ahci-write")]
-pub fn write_ssd(out: &mut dyn FnMut(&str), force: bool) {
-    write_ssd_confirmed(out, force, None)
+pub fn write_ssd(out: &mut dyn FnMut(&str), force: bool, want: Option<&str>) {
+    write_ssd_confirmed(out, force, None, want)
 }
 
 /// AHCIROOT (B332): `install ssd --write [--force] [--erase-stranger <token>]` — `confirm` is the token
 /// the operator typed; it clears a Stranger verdict only when it equals [`stranger_token`] for THIS disk.
 #[cfg(feature = "ahci-write")]
-pub fn write_ssd_confirmed(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str>) {
-    let _ = write_ssd_inner(out, force, _confirm, None);
+pub fn write_ssd_confirmed(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str>, want: Option<&str>) {
+    let _ = write_ssd_inner(out, force, _confirm, want, None);
 }
 
 /// The one body behind `install ssd --write` (glass = `None`) and the installer window's confirm screen
 /// (INSTALL3, B342: glass = `Some`, naming the operator's disk, layout and dry-run choice and receiving
 /// the stage lines). Every refusal, the grant and the write are this function's for both callers.
 #[cfg(feature = "ahci-write")]
-fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str>, mut glass: Option<Glass<'_>>) -> GlassOutcome {
+fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str>, want: Option<&str>, mut glass: Option<Glass<'_>>) -> GlassOutcome {
     let (gport, glayout, dry) = match &glass {
         Some(g) => (Some(g.port), g.layout, g.dry_run),
         None => (None, None, false),
@@ -491,7 +455,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
     }
     let t0 = crate::arch::ticks();
     // Source: the running card's volume, buffered whole BEFORE any destructive write.
-    let src_id = match running_source(port) {
+    let (src_id, src_name) = match running_source(port, want) {
         Ok(s) => s,
         Err(why) => {
             fail(out, &why);
@@ -499,9 +463,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
             return oc(false, false, &why);
         }
     };
-    if crate::fs::bootfat::none_chosen() {
-        out(&alloc::format!("install ssd: copying the UnaOS of {}", source_words(src_id)));
-    }
+    out(&alloc::format!("install ssd: {}", amber_core::source::copied_from(&src_name)));
     if source_on_port(src_id, port) {
         fail(out, "already running from the SSD; boot the card to clone");
         stage("snapshot", "fail (already running from the SSD)");
@@ -525,7 +487,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
         return oc(false, false, "the card volume is not bootable");
     }
     serial_println!("[install] snapshot src={} files={} bytes={}", src_id.name(), tree.file_count, tree.total_bytes);
-    let from = if crate::fs::bootfat::none_chosen() { alloc::format!(" from {}", source_words(src_id)) } else { String::new() };
+    let from = if crate::fs::bootfat::none_chosen() { alloc::format!(" from {}", src_name) } else { String::new() };
     stage("snapshot", &alloc::format!("ok files={} bytes={}{}", tree.file_count, tree.total_bytes, from));
     let mut disk = match AhciDisk::new(sel, &p.verdict) {
         Ok(d) => d,
@@ -610,7 +572,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
 }
 
 #[cfg(not(feature = "ahci-write"))]
-pub fn write_ssd(out: &mut dyn FnMut(&str), _force: bool) {
+pub fn write_ssd(out: &mut dyn FnMut(&str), _force: bool, _want: Option<&str>) {
     serial_println!("[install] --write REFUSED reason=transport-write-disabled transport=ahci knob=UNAOS_AHCI_WRITE");
     out("install ssd --write: this build has no SATA write path (rebuild with UNAOS_AHCI_WRITE=1)");
 }
@@ -618,22 +580,27 @@ pub fn write_ssd(out: &mut dyn FnMut(&str), _force: bool) {
 /// The shell arm: `install ssd [--dry-run|--write]` (`args` is what follows `ssd`).
 pub fn verb(out: &mut dyn FnMut(&str), args: &[&str]) {
     #[cfg(feature = "login")]
-    if args.first().copied() == Some("--write") && crate::fs::users::admin_authority("install-ssd-write").is_err() {
-        return out("install ssd --write: an administrator's session is required (R100: log in as the administrator)"); // FIRSTUSER (B409)
+    if let (Some("--write"), Err(w)) = (args.first().copied(), crate::fs::users::admin_authority("install-ssd-write")) {
+        return out(&alloc::format!("install ssd --write: {}", crate::fs::users::install_words(w))); // FIRSTUSER (B409)
     }
+    // SR10491: `--from <token>`, last, names the disk UnaOS is copied from when this computer runs from none of its disks
+    let (args, want) = match args {
+        [rest @ .., "--from", t] => (rest, Some(*t)),
+        _ => (args, None),
+    };
     match args.first().copied() {
         Some("--dry-run") if args.len() == 1 => {
             let _ = dry_run(out);
         }
-        Some("--write") if args.len() == 1 => write_ssd(out, false),
-        Some("--write") if args.len() == 2 && args[1] == "--force" => write_ssd(out, true),
+        Some("--write") if args.len() == 1 => write_ssd(out, false, want),
+        Some("--write") if args.len() == 2 && args[1] == "--force" => write_ssd(out, true, want),
         #[cfg(feature = "ahciroot")]
-        Some("--write") if args.len() == 3 && args[1] == "--erase-stranger" => write_ssd_confirmed(out, false, Some(args[2])),
+        Some("--write") if args.len() == 3 && args[1] == "--erase-stranger" => write_ssd_confirmed(out, false, Some(args[2]), want),
         #[cfg(feature = "ahciroot")]
-        Some("--write") if args.len() == 3 && args[1] == "--beside" => write_beside(out, args[2]), // INSTALL4 (B619)
+        Some("--write") if args.len() == 3 && args[1] == "--beside" => write_beside(out, args[2], want), // INSTALL4 (B619)
         #[cfg(not(feature = "ahciroot"))]
         Some("--write") if args.len() == 3 && args[1] == "--beside" => out("install ssd --write --beside: this build has no beside install (rebuild with UNAOS_AHCIROOT=1)"),
-        _ => out("usage: install ssd --dry-run | install ssd --write [--force] | install ssd --write --beside <token>   (the SSD install: ESP + UnaFS; --write needs UNAOS_AHCI_WRITE=1, refuses a stranger's disk — the dry run prints the beside plan and its token — and needs --force over an existing UnaFS volume)"),
+        _ => out("usage: install ssd --dry-run | install ssd --write [--force] | install ssd --write --beside <token>; --from <token> names the disk to copy from   (the SSD install: ESP + UnaFS; --write needs UNAOS_AHCI_WRITE=1, refuses a stranger's disk — the dry run prints the beside plan and its token — and needs --force over an existing UnaFS volume)"),
     }
 }
 
@@ -701,6 +668,7 @@ pub fn plan_lines() -> Option<alloc::vec::Vec<String>> {
             lines.push(alloc::format!("  then: mirror the ESP files, {}", cp));
         }
     }
+    lines.push(alloc::format!("  {}", from_words(p.port)));
     lines.push(alloc::format!("  verdict={} — `install ssd --write` lays it", p.verdict.tag()));
     Some(lines)
 }
@@ -871,6 +839,8 @@ pub struct Glass<'a> {
     pub port: u8,
     pub layout: Option<(u64, Option<u64>)>,
     pub dry_run: bool,
+    /// The source the confirm screen named and the person confirmed (SR10491); `None`: the running system's own disk.
+    pub from: Option<String>,
     pub stage: &'a mut dyn FnMut(&str, &str),
 }
 
@@ -888,7 +858,8 @@ pub struct GlassOutcome {
 /// consent `--force` stands for, so an existing UnaFS volume on an ours disk is replaced.
 #[cfg(feature = "ahci-write")]
 pub fn write_ssd_glass(out: &mut dyn FnMut(&str), confirm: Option<&str>, glass: Glass<'_>) -> GlassOutcome {
-    write_ssd_inner(out, true, confirm, Some(glass))
+    let want = glass.from.clone();
+    write_ssd_inner(out, true, confirm, want.as_deref(), Some(glass))
 }
 
 /// The smallest p2 the plan accepts: the volume it will carry (the running one mirrored, or the fresh
@@ -1051,10 +1022,10 @@ fn beside_reason(why: &str) -> &str {
 fn beside_text(p: &Probe) -> String {
     match beside_for(p) {
         Ok(b) => alloc::format!(
-            "beside(free={}..{} {} MiB: esp {} MiB + unafs {} MiB in empty slots {},{}; the {} existing partitions untouched) then --write --beside {}",
+            "beside(free={}..{} {} MiB: esp {} MiB + unafs {} MiB in empty slots {},{}; the {} existing partitions untouched) then --write --beside {}; {}",
             b.free.0, b.free.1, amber_core::sectors_mib(b.free.1 - b.free.0 + 1),
             amber_core::sectors_mib(b.plan.parts[0].sectors()), amber_core::sectors_mib(b.plan.parts[1].sectors()),
-            b.slots[0], b.slots[1], b.existing, beside_token(p.port, p.sectors)
+            b.slots[0], b.slots[1], b.existing, beside_token(p.port, p.sectors), from_words(p.port)
         ),
         Err(why) => alloc::format!("REFUSE(stranger: {} — never a wipe)", why),
     }
@@ -1069,6 +1040,7 @@ fn print_beside(p: &Probe, out: &mut dyn FnMut(&str)) {
                 b.free.0, b.free.1, amber_core::sectors_mib(b.free.1 - b.free.0 + 1), b.slots[0], b.slots[1], b.existing
             );
             out(&alloc::format!("  beside: the {} existing partitions stay as they are; UnaOS goes in the free space", b.existing));
+            out(&alloc::format!("  {}", from_words(p.port)));
             for line in b.plan.lines() {
                 serial_println!("[install] {}", line);
                 out(&alloc::format!("  {}", line));
@@ -1179,7 +1151,7 @@ fn beside_refuse(out: &mut dyn FnMut(&str), why: &str) {
 /// `install ssd --write --beside <token>`: every refusal before the first write, then table → ESP →
 /// UnaFS → the neighbours read back. The verb's `login` gate (R100) runs before this.
 #[cfg(feature = "ahciroot")]
-pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str) {
+pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) {
     let Some((port, sel)) = first_ahci() else { return beside_refuse(out, "no-disk (no AHCI disk is registered)") };
     let p = match probe(sel, port) {
         Ok(p) => p,
@@ -1220,13 +1192,11 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str) {
     }
     let Some(before) = part_heads(&rd, &rt) else { return beside_refuse(out, "unreadable (a partition head could not be read)") };
     // The payload, buffered whole BEFORE the first write.
-    let src = match running_source(port) {
+    let (src, src_name) = match running_source(port, want) {
         Ok(s) => s,
         Err(why) => return beside_refuse(out, &alloc::format!("no-source ({})", why)),
     };
-    if crate::fs::bootfat::none_chosen() {
-        out(&alloc::format!("install ssd: copying the UnaOS of {}", source_words(src)));
-    }
+    out(&alloc::format!("install ssd: {}", amber_core::source::copied_from(&src_name)));
     if source_on_port(src, port) {
         return beside_refuse(out, "source-on-target (the running volume is on this disk)");
     }

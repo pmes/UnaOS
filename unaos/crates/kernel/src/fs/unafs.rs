@@ -7667,21 +7667,17 @@ fn bind_try(h: block::BlockHandle) -> Result<KernelUnaFS, MountError> {
     })
 }
 
-/// NOBODYUNAFSSTICK (SR10485): [`bind_try`], but while nothing of this boot is known to be the system's a disk that can be
-/// pulled is not opened: a mount may write (a queued reclaim). It answers "no volume", which [`disks_mark`] lets stand only
-/// until a disk is chosen; the walk goes on to the machine's own disks.
+/// NOBODYUNAFSSTICK (SR10485, SR10490): [`bind_try`], but while nothing of this boot is known to be the system's NO disk of
+/// the walk is opened, the internal card reader's included: a mount may write (a queued reclaim). It answers "no volume",
+/// which [`disks_mark`] lets stand only until a disk is chosen. A SATA or NVMe disk that holds the root grant is this boot's
+/// system and is asked before the walk.
 fn bind_unheld(h: block::BlockHandle) -> Result<KernelUnaFS, MountError> {
-    let pulled = match h {
-        block::BlockHandle::Usb => true,
-        block::BlockHandle::Global => crate::fs::fat::removable(crate::fs::fat::BlockSource::Default),
-        _ => false,
-    };
-    if !(pulled && crate::fs::bootfat::none_chosen()) {
+    if !crate::fs::bootfat::none_chosen() {
         return bind_try(h);
     }
-    static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-    if handle_info(h).is_some() && !SAID.swap(true, Ordering::AcqRel) {
-        serial_println!("[unafsbind] handle={} not opened: no disk of this boot is known to be the system's (SR10485) ::", handle_kind_name(h));
+    static SAID: crate::sync::Mutex<Option<block::BlockHandle>> = crate::sync::Mutex::new(None);
+    if handle_info(h).is_some() && SAID.lock().replace(h) != Some(h) {
+        serial_println!("[unafsbind] handle={} not opened: no disk of this boot is known to be the system's (SR10490) ::", handle_kind_name(h));
     }
     bind_seen(h, answer_of(&MountError::NoVolume));
     Err(MountError::NoVolume)

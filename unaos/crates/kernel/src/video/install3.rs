@@ -139,6 +139,13 @@ struct Model {
     /// The running UnaFS volume's sectors when there is one to mirror.
     mirror: Option<u64>,
     typed: String,
+    /// INSTALLSOURCE (SR10491): the disks UnaOS can be copied from (`(token, name)`), or why there is none; asked afresh each
+    /// time the confirm opens.
+    sources: Result<Vec<(Option<String>, String)>, String>,
+    /// The one highlighted, then the one chosen. `None`: nobody chose; nothing is chosen for them.
+    from: Option<usize>,
+    /// More than one, and the person is still choosing.
+    asking: bool,
     note: Option<&'static str>,
     stages: Vec<(String, String)>,
     /// `(grant issued, pass, reason)` once the confirm ran.
@@ -352,6 +359,25 @@ impl Model {
             }
         }
     }
+    /// The confirm opens: ask which disks can be the source. One is shown; more than one, the person picks.
+    fn ask_source(&mut self) {
+        let port = self.disk().and_then(|d| d.port).unwrap_or(0xFF);
+        self.sources = selfinstall::sources(port);
+        let n = self.sources.as_ref().map_or(0, |v| v.len());
+        self.asking = n > 1 && !TEST.load(Ordering::Relaxed);
+        self.from = if n > 0 && !self.asking { Some(0) } else { None };
+        match &self.sources {
+            Ok(v) => v.iter().for_each(|(_, n)| serial_println!("[install3] source {}{}", n, if self.asking { " (to choose from)" } else { "" })),
+            Err(why) => serial_println!("[install3] no source: {}", why),
+        }
+    }
+    fn source(&self) -> Result<&(Option<String>, String), &str> {
+        match (&self.sources, self.from) {
+            (Err(why), _) => Err(why),
+            (Ok(v), Some(i)) if i < v.len() => Ok(&v[i]),
+            _ => Err("choose the disk UnaOS is copied from"),
+        }
+    }
     fn go(&mut self, s: Screen) {
         self.screen = s;
         self.visited |= s.bit();
@@ -379,6 +405,9 @@ fn enter(dry: bool) {
         ufs_ix: 0,
         mirror: selfinstall::mirror_source_sectors(),
         typed: String::new(),
+        sources: Ok(Vec::new()),
+        from: None,
+        asking: false,
         note: None,
         stages: Vec::new(),
         outcome: None,
@@ -409,7 +438,7 @@ pub(super) fn leave_silent() {
 /// token the typed name became (foreign disks), the layout, and the dry-run choice. Runs with the model
 /// UNLOCKED: the stage callback takes the lock to append, then repaints.
 fn confirm() {
-    let (port, token, layout, dry) = {
+    let (port, token, layout, dry, from) = {
         let mut g = M.lock();
         let Some(m) = g.as_mut() else { return };
         let Some(d) = m.disk() else { return };
@@ -417,16 +446,17 @@ fn confirm() {
         let token = d.kind.typed().then(|| selfinstall::stranger_token(port, d.sectors));
         let layout = m.layout();
         let dry = m.dry || TEST.load(Ordering::Relaxed);
+        let from = m.source().ok().and_then(|s| s.0.clone());
         m.stages.clear();
         m.outcome = None;
         m.go(Screen::Progress);
-        (port, token, layout, dry)
+        (port, token, layout, dry, from)
     };
     super::repaint();
     #[cfg(feature = "login")]
-    if !dry && crate::fs::users::admin_authority("install-window").is_err() { // QUARRYPRINCIPAL review R1 (SR10298)
+    if let (false, Err(w)) = (dry, crate::fs::users::admin_authority("install-window")) { // QUARRYPRINCIPAL review R1 (SR10298)
         if let Some(m) = M.lock().as_mut() {
-            m.outcome = Some((false, false, String::from("an administrator can install UnaOS")));
+            m.outcome = Some((false, false, String::from(crate::fs::users::install_words(w))));
             m.go(Screen::Result);
         }
         return super::repaint();
@@ -452,7 +482,7 @@ fn confirm() {
     let o = selfinstall::write_ssd_glass(
         &mut out,
         token.as_deref(),
-        selfinstall::Glass { port, layout: Some(layout), dry_run: dry, stage: &mut on_stage },
+        selfinstall::Glass { port, layout: Some(layout), dry_run: dry, from, stage: &mut on_stage },
     );
     if let Some(m) = M.lock().as_mut() {
         m.outcome = Some((o.grant, o.pass, o.reason));
@@ -480,7 +510,8 @@ pub(super) fn key(st: super::State, c: u8) -> bool {
             return false;
         }
     };
-    let typing = screen == Screen::Confirm && M.lock().as_ref().and_then(|m| m.disk().map(|d| d.kind.typed())).unwrap_or(false);
+    let asking = M.lock().as_ref().is_some_and(|m| m.asking);
+    let typing = screen == Screen::Confirm && !asking && M.lock().as_ref().and_then(|m| m.disk().map(|d| d.kind.typed())).unwrap_or(false);
     if c == b'q' && !typing && screen != Screen::Progress {
         leave();
         return false; // the dialog's own `q`: halt
@@ -511,12 +542,22 @@ pub(super) fn key(st: super::State, c: u8) -> bool {
                 if m.plan().is_ok() {
                     m.typed.clear();
                     m.note = None;
+                    m.ask_source();
                     m.go(Screen::Confirm);
                 } else {
                     m.note = Some("the disk cannot hold this layout");
                 }
             }
             (Screen::Layout, 0x1b) => m.go(Screen::Census),
+            (Screen::Confirm, b'w' | b'A') if asking => m.from = Some(m.from.map_or(0, |i| i.saturating_sub(1))),
+            (Screen::Confirm, b's' | b'B') if asking => {
+                let last = m.sources.as_ref().map_or(0, |v| v.len().saturating_sub(1));
+                m.from = Some(m.from.map_or(0, |i| (i + 1).min(last)));
+            }
+            (Screen::Confirm, b'\r' | b'\n') if asking => {
+                m.asking = m.from.is_none();
+                m.note = m.asking.then_some("choose a disk first (w/s)");
+            }
             (Screen::Confirm, 0x1b) => {
                 m.note = None;
                 m.go(Screen::Layout);
@@ -527,7 +568,10 @@ pub(super) fn key(st: super::State, c: u8) -> bool {
                     Some(_) => true,
                     None => false,
                 };
-                if ok {
+                let test = m.dry || TEST.load(Ordering::Relaxed); // a dry run writes nothing and may go on without a source
+                if ok && m.source().is_err() && !test {
+                    m.note = Some("nothing was written: there is no disk to copy UnaOS from");
+                } else if ok {
                     run_confirm = true;
                 } else {
                     m.note = Some("the name does not match — nothing was issued");
@@ -660,31 +704,42 @@ pub(super) fn paint(px: &mut [u32]) -> bool {
         }
         Screen::Confirm => {
             title(px, if m.dry { "Confirm (dry run - nothing is written)" } else { "Confirm - this erases the disk" });
-            fill(px, LX, 54, W - 2 * LX, 7 * STEP, theme::surface_sunken());
-            rect(px, LX + 2, 56, W - 2 * LX - 4, 7 * STEP - 4, theme::accent());
-            if let Some(d) = m.disk() {
-                line(px, 62, &alloc::format!("  {}  {}  {} MiB", d.name, d.model, mib(d.sectors)), ink);
-                line(px, 62 + STEP, &alloc::format!("  {}", d.words), ink);
+            fill(px, LX, 54, W - 2 * LX, 8 * STEP, theme::surface_sunken());
+            rect(px, LX + 2, 56, W - 2 * LX - 4, 8 * STEP - 4, theme::accent());
+            if m.asking {
+                line(px, 62, "  Which disk is UnaOS copied from?", ink);
+                for (i, (_, n)) in m.sources.iter().flatten().enumerate().take(5) {
+                    line(px, 62 + (i + 1) * STEP, &alloc::format!(" {} {}", if m.from == Some(i) { ">" } else { " " }, n), ink);
+                }
+                hint(px, "w/s pick   Enter choose   Esc back");
+            } else if let Some(d) = m.disk() {
+                match m.source() {
+                    Ok((_, n)) => line(px, 62, &alloc::format!("  {}", amber_core::source::copied_from(n)), ink),
+                    Err(why) => line(px, 62, &alloc::format!("  {}", why), ink),
+                }
+                let lost = if d.kind.refused() { "" } else { "Will be erased: " };
+                line(px, 62 + STEP, &alloc::format!("  {}{}  {}  {} MiB", lost, d.name, d.model, mib(d.sectors)), ink);
+                line(px, 62 + 2 * STEP, &alloc::format!("  {}", d.words), ink);
                 if d.kind.refused() {
-                    line(px, 62 + 2 * STEP, "  UnaOS will not erase this disk.", ink);
-                    line(px, 62 + 3 * STEP, "  Enter asks the guard again; it refuses.", dim);
+                    line(px, 62 + 3 * STEP, "  UnaOS will not erase this disk.", ink);
+                    line(px, 62 + 4 * STEP, "  Enter asks the guard again; it refuses.", dim);
                     hint(px, "Enter  Esc back");
                 } else if d.kind.typed() {
-                    line(px, 62 + 2 * STEP, "  EVERYTHING ON IT IS LOST. To erase it, type", ink);
-                    line(px, 62 + 3 * STEP, &alloc::format!("  the disk's name:  {}", d.confirm_name()), ink);
-                    fill(px, LX + 12, 62 + 4 * STEP + 2, W - 2 * LX - 24, CELL_H + 6, theme::surface_content());
-                    rect(px, LX + 12, 62 + 4 * STEP + 2, W - 2 * LX - 24, CELL_H + 6, theme::accent());
+                    line(px, 62 + 3 * STEP, "  EVERYTHING ON IT IS LOST. To erase it, type", ink);
+                    line(px, 62 + 4 * STEP, &alloc::format!("  the disk's name:  {}", d.confirm_name()), ink);
+                    fill(px, LX + 12, 62 + 5 * STEP + 2, W - 2 * LX - 24, CELL_H + 6, theme::surface_content());
+                    rect(px, LX + 12, 62 + 5 * STEP + 2, W - 2 * LX - 24, CELL_H + 6, theme::accent());
                     let shown = alloc::format!("{}_", m.typed);
-                    text(px, LX + 18, 62 + 4 * STEP + 5, shown.as_bytes(), ink);
+                    text(px, LX + 18, 62 + 5 * STEP + 5, shown.as_bytes(), ink);
                     hint(px, "type the name   Enter erase   Esc back");
                 } else {
-                    line(px, 62 + 2 * STEP, "  One press lays ESP + UnaFS on it.", ink);
+                    line(px, 62 + 3 * STEP, "  One press lays ESP + UnaFS on it.", ink);
                     hint(px, "Enter install   Esc back   q halt");
                     button(px, W - 190, H - 92, 160, b"Install", true);
                 }
             }
             if let Some(n) = m.note {
-                line(px, 62 + 6 * STEP, n, ink);
+                line(px, 62 + 7 * STEP - 2, n, ink);
             }
         }
         Screen::Progress | Screen::Result => {

@@ -130,6 +130,8 @@ pub const HCRON_REC_OVERHEAD: usize = 6;
 ///
 /// Class 0x01 — a Bluetooth bond (`drivers/ehci/btbond.rs` owns the body schema).
 pub const HCRON_CLASS_BTBOND: u8 = 0x01;
+/// How many pairings the store keeps: the merge's own rule (SR10493).
+pub const BTBOND_LIMIT: usize = holocron_core::held::rule(HCRON_CLASS_BTBOND).limit;
 
 /// Records the in-RAM table holds, across all classes. Small on purpose: this is a bond store on a
 /// laptop, not a database, and a fixed table means no allocation on the `put` path (which runs under
@@ -472,6 +474,8 @@ struct Store {
     /// Lines actually EMITTED about deferral this boot. Incremented where the print happens, so the
     /// count is of output and not of intent — [`HCRON_DEFER_NOTES`] is the cap it is checked against.
     defer_notes: u8,
+    /// Keys removed before the file was read (SR10493).
+    gone: holocron_core::held::Gone,
 }
 
 impl Store {
@@ -487,6 +491,7 @@ impl Store {
             gave_up: false,
             defers: 0,
             defer_notes: 0,
+            gone: holocron_core::held::Gone::new(),
         }
     }
 
@@ -618,6 +623,9 @@ pub fn nth_body(class: u8, n: usize, out: &mut [u8]) -> Option<usize> {
 /// after its bond was discarded would outlive the discard that was supposed to end it.
 pub fn remove(class: u8, key: &[u8]) -> bool {
     let mut s = STORE.lock();
+    if !s.loaded {
+        s.gone.add(class, key);
+    }
     let Some(i) = s.find(class, key) else {
         return false;
     };
@@ -640,6 +648,9 @@ pub fn clear() {
     }
     s.count = 0;
     s.dirty = true;
+    if !s.loaded {
+        s.gone.add_all();
+    }
 }
 
 // =========================================================================================
@@ -994,17 +1005,25 @@ pub fn load_once() {
                     s.count = img.count;
                     s.recs = img.recs;
                     s.seq = img.seq;
-                    let left = { let t = &mut *s; merge_held(&mut t.recs, &mut t.count, &mine[..held]) };
-                    mine.iter_mut().for_each(Record::wipe);
+                    let mut m = holocron_core::held::merge(img.records(), &mine[..held], &s.gone, img.seq, HCRON_MAX_RECORDS);
+                    let over = held > 0 || m.removed > 0;
+                    if over {
+                        s.recs.iter_mut().for_each(Record::wipe);
+                        s.count = m.recs.len();
+                        for (to, r) in s.recs.iter_mut().zip(&m.recs) {
+                            *to = *r;
+                        }
+                    }
+                    m.recs.iter_mut().chain(mine.iter_mut()).for_each(Record::wipe);
                     // A store recovered from the STAGING leaf is not yet published under the live
                     // name. Dirty, so the next flush finishes the swap the crash interrupted.
-                    s.dirty = from_temp || held > 0;
+                    s.dirty = from_temp || over;
                     s.loaded = true;
                     let n = s.count;
                     let q = s.seq;
                     drop(s);
-                    if held > 0 {
-                        serial_println!("[hcron] {} record(s) made before the load merged over the file's, {} left out (table full) (SR10488)", held - left, left);
+                    if over {
+                        serial_println!("[hcron] {} record(s) made before the load merged over the file's, {} removed before it stay removed, {} left out (limit) (SR10493)", held, m.removed, m.left);
                     }
                     if from_temp {
                         serial_println!(
@@ -1040,21 +1059,19 @@ pub fn load_once() {
     }
 }
 
-/// SR10488: records made in memory before the file was read go over the file's, per class and key: the later one wins. A new
-/// one takes a free place; with none free it is left out, as [`put`] refuses it. Answers how many were left out.
-fn merge_held(recs: &mut [Record; HCRON_MAX_RECORDS], count: &mut usize, held: &[Record]) -> usize {
-    let mut left = 0;
-    for h in held {
-        if let Some(i) = (0..*count).find(|&i| recs[i].class == h.class && recs[i].key() == h.key()) {
-            recs[i] = *h;
-        } else if *count < HCRON_MAX_RECORDS {
-            recs[*count] = *h;
-            *count += 1;
-        } else {
-            left += 1;
-        }
+impl holocron_core::held::Rec for Record {
+    fn class(&self) -> u8 {
+        self.class
     }
-    left
+    fn key(&self) -> &[u8] {
+        Record::key(self).unwrap_or(&[])
+    }
+    fn body(&self) -> &[u8] {
+        Record::body(self)
+    }
+    fn body_mut(&mut self) -> &mut [u8] {
+        &mut self.body[..self.len as usize]
+    }
 }
 
 /// The file was refused: nothing of it is taken. What the table holds was made in memory since the boot, and stays (SR10488).
@@ -1495,26 +1512,6 @@ pub fn framing_fixture() -> bool {
                 ":: [hcron] framing fixture leg=pristine-after-damage -> FAIL (the untouched image stopped parsing) == witness ::"
             );
         }
-    }
-
-    // Leg 9 (SR10488) — a pairing made before the load wins over the file's for the same key; another one is added; a full
-    // table leaves out the one it cannot take and keeps the rest.
-    legs += 1;
-    let (mut newer, mut third) = (a, a);
-    newer[11] ^= 0xFF; // outside the key span
-    third[2] ^= 0xFF; // another key
-    if let (Ok(p), Ok(n), Ok(t)) = (parse_image(&img[..len]), Record::new(HCRON_CLASS_BTBOND, &newer), Record::new(HCRON_CLASS_BTBOND, &third)) {
-        let (mut recs, mut count) = (p.recs, p.count);
-        let left = merge_held(&mut recs, &mut count, &[n, t]);
-        let merged = left == 0 && count == 3 && recs[0].body() == newer && recs[1].body() == b && recs[2].body() == third;
-        let mut full = HCRON_MAX_RECORDS;
-        let mut all = [recs[1]; HCRON_MAX_RECORDS];
-        if !merged || merge_held(&mut all, &mut full, &[t]) != 1 || full != HCRON_MAX_RECORDS {
-            fails += 1;
-            serial_println!(":: [hcron] framing fixture leg=merge-held -> FAIL (left={} count={}) == witness ::", left, count);
-        }
-    } else {
-        fails += 1;
     }
 
     // Wipe both buffers: they carried record bodies, and a fixture is not an exception to hygiene.

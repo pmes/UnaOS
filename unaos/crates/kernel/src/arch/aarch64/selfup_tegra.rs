@@ -107,7 +107,19 @@ pub fn selfup_service() {
     serial_println!(
         ":: [orinselfup] S0 scan — service armed (UNAOS_SELFUP); probing the boot volume for a staged whole-ESP payload ::"
     );
-    let fs = match fat::mount() {
+    // UPDATEOWNDISK (SR10492): the update is taken from, and applied to, the one disk this running system came from. A
+    // plugged disk with an UPDATE.PAK, or with a copy of this kernel, is neither its source nor its target.
+    let root = match crate::fs::bootdisk::survey().root {
+        Some(r) if crate::fs::bootdisk::kernel_disks() == 1 => r.source,
+        r => {
+            serial_println!(
+                ":: [orinselfup] S0 scan — REFUSED: {} (SR10492) — normal boot ::",
+                if r.is_some() { "this kernel is on more than one disk; leave in the one this computer starts from" } else { "this kernel was not found on any disk" }
+            );
+            return;
+        }
+    };
+    let fs = match fat::mount_source(root) {
         Ok(f) => f,
         Err(e) => {
             serial_println!(
@@ -117,12 +129,6 @@ pub fn selfup_service() {
             return;
         }
     };
-    // SR10484: this runs before anything asked where this kernel came from, and on a login image a disk that can be pulled is
-    // read-only until that is known (SR10482). Ask first; the root is found on the disk that booted this image.
-    #[cfg(feature = "login")]
-    if crate::fs::bootdisk::survey().root.is_none() {
-        serial_println!("[orinselfup] this kernel was not found on any disk; the veto below decides (SR10484)");
-    }
     if let Some(reason) = fs.write_veto() {
         serial_println!(
             ":: [orinselfup] S0 scan — REFUSED: the mounted boot volume vetoes writes ({}) ::",

@@ -280,7 +280,7 @@ fn a_view_reads_around_a_pending_reclaim_queue_and_writes_nothing() {
 }
 
 /// The volume of the ROVIEW boot leg (LEDGER SR10472): the kernel's `/system/USERS.DAT` with the bytes of `$VIEW_USERS`, and a
-/// pending reclaim queue, written raw to `$VIEW_OUT`.
+/// pending reclaim queue, written raw to `$VIEW_OUT`. `$VIEW_OWNER` other than the kernel makes a volume with no accounts.
 #[test]
 #[ignore]
 fn make_the_view_volume() {
@@ -290,7 +290,7 @@ fn make_the_view_volume() {
     let sys = fs.mkdir(root, "system".into()).unwrap();
     let f = fs.create_file(sys, "USERS.DAT".into()).unwrap();
     fs.write_data(f, 0, &users).unwrap();
-    fs.set_attribute(f, "owner".into(), unafs::AttributeValue::String("kernel".into())).unwrap();
+    fs.set_attribute(f, "owner".into(), unafs::AttributeValue::String(std::env::var("VIEW_OWNER").unwrap_or("kernel".into()))).unwrap();
     let generation = fs.root_generation();
     let b = fs.read_inode(f).unwrap().chunks[0].physical_block;
     fs.reclaim_enqueue(ReclaimEntry { generation, blocks: vec![b + 4000] }).unwrap();
