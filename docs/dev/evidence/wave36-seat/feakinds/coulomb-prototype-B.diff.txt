@@ -1,0 +1,222 @@
+--- contact.rs
++++ prototype-B
+@@ -19,6 +19,8 @@
+ //!   A pass that would leave a body loose keeps closed the corners that pull least.
+ //! * SMALL SLIDING: a node stays with its partner. Friction is not modelled.
+ 
++extern crate std;
++use std::println;
+ use alloc::boxed::Box;
+ use alloc::collections::{BTreeMap, BTreeSet};
+ use alloc::vec;
+@@ -202,6 +204,8 @@
+     /// Each contact's narrowest shared face (mm).
+     width: Vec<f64>,
+     pub bytes: usize,
++    mu: f64,
++    stick: core::cell::RefCell<Vec<bool>>,
+ }
+ 
+ /// The whole's numbering with each contact face's nodes twice: each body's node list, renumbered. Two bodies keep a node in
+@@ -357,7 +361,9 @@
+             }
+         }
+         let bytes = pairs.capacity() * core::mem::size_of::<Pair>();
+-        Ok(Contacts { list: s.contacts.clone(), pairs, group: Vec::new(), first: Vec::new(), start_open: s.start_open, most_passes: s.most_passes, reuse: s.reuse, width, bytes })
++        let mu = std::env::var("PROTO_MU").ok().and_then(|x| x.parse().ok()).unwrap_or(0.0);
++        let stick = core::cell::RefCell::new(vec![false; pairs.len()]);
++        Ok(Contacts { mu, stick, list: s.contacts.clone(), pairs, group: Vec::new(), first: Vec::new(), start_open: s.start_open, most_passes: s.most_passes, reuse: s.reuse, width, bytes })
+     }
+ 
+     /// Which side follows at each pair, and in which directions, from the supports' frames; the groups of glued bodies.
+@@ -377,7 +383,7 @@
+                 continue; // Joined through a third body they are both glued to: nothing to tie.
+             }
+             let (fa, fb) = (&fr.nodes[p.a], &fr.nodes[p.b]);
+-            if self.list[p.contact].slides {
++            if self.list[p.contact].slides && self.mu == 0.0 {
+                 let share = |f: &NodeFrame| within(f, p.n).mag();
+                 let (sa, sb) = (share(fa), share(fb));
+                 let (free, whole) = (|s: f64| s <= tol.ang.max(1e-9), |s: f64| s >= 1.0 - 1e-9);
+@@ -401,7 +407,7 @@
+             if p.q.is_none() {
+                 continue;
+             }
+-            let slides = self.list[p.contact].slides;
++            let slides = self.list[p.contact].slides && self.mu == 0.0;
+             let old = follows.entry(p.slave()).or_default();
+             if old.iter().any(|m| !slides || m.dot(p.n).abs() > 1e-6) {
+                 return Err(refuse(bodies, "two contact faces meet at an edge that is not square, or three bodies meet there"));
+@@ -429,6 +435,26 @@
+         if self.slides(p) { (outer(n, p.n), n * p.j) } else { (eye(), p.n * p.j) }
+     }
+ 
++    fn fric(&self, p: &Pair) -> bool {
++        self.mu > 0.0 && self.slides(p)
++    }
++    fn tie(&self, k: usize) -> Option<M3> {
++        let p = &self.pairs[k];
++        if p.ends.is_none() && self.fric(p) && !self.stick.borrow()[k] { p.q.map(|_| outer(p.n, p.n)) } else { p.q }
++    }
++    /// The corner's directions still free, or None when it is held whole.
++    fn left(&self, e: usize, n: Vec3, closed: &[bool]) -> Option<(M3, Vec3)> {
++        let c = &self.pairs[e];
++        let shut = closed[e] && c.q.is_some() || c.a == c.b;
++        if !self.fric(c) {
++            return (!shut).then(|| self.seen(c, n));
++        }
++        if !shut {
++            return Some((eye(), c.n * c.j));
++        }
++        (c.a != c.b && !self.stick.borrow()[e]).then(|| (plus(&eye(), &outer(c.n, c.n), -1.0), Vec3::ZERO))
++    }
++
+     /// The rigid motions a state leaves free: of one group of glued bodies while the others stand still, else of the whole.
+     fn loose(&self, a: &Active, fr: &Frames, closed: &[bool], tol: geom_core::Tol) -> Option<FeaError> {
+         let (c, l) = support::centre(a);
+@@ -518,7 +544,7 @@
+             // A mid node may read a corner that itself follows another pair: the corners' rows are whole before the mids'.
+             let mut new = Ties::default();
+             for (k, p) in self.pairs.iter().enumerate() {
+-                let Some(q) = p.q.filter(|_| p.ends.is_some() == mids && (mids || closed[k])) else { continue };
++                let Some(q) = self.tie(k).filter(|_| p.ends.is_some() == mids && (mids || closed[k])) else { continue };
+                 let s = p.slave();
+                 let row = new.rows.entry(s).or_insert_with(|| vec![(s, eye())]);
+                 row[0].1 = plus(&row[0].1, &q, -1.0);
+@@ -526,10 +552,7 @@
+                 let mut jump = p.n * p.j;
+                 for e in p.ends.into_iter().flatten() {
+                     let c = &self.pairs[e];
+-                    if closed[e] && c.q.is_some() || c.a == c.b {
+-                        continue;
+-                    }
+-                    let (w, j) = self.seen(c, p.n);
++                    let Some((w, j)) = self.left(e, p.n, closed) else { continue };
+                     let h = times(&q, &w);
+                     jump = jump - j * 0.5;
+                     row.push((c.b, plus(&NIL, &h, 0.5 * p.sign())));
+@@ -662,6 +685,7 @@
+     push: Vec<f64>,
+     force: Vec<f64>,
+     gap: Vec<f64>,
++    tang: Vec<Vec3>,
+ }
+ 
+ /// What `Solved` carries of a settled contact.
+@@ -679,23 +703,26 @@
+     fn read(&self, closed: &[bool], u: &[f64], r: &[f64]) -> State {
+         let mut push = vec![0.0f64; u.len()];
+         let mut force = vec![0.0f64; self.pairs.len()];
++        let mut tang = vec![Vec3::ZERO; self.pairs.len()];
+         for mids in [true, false] {
+             let mut add: Vec<(usize, Vec3)> = Vec::new();
+             for (k, p) in self.pairs.iter().enumerate() {
+-                let Some(q) = p.q.filter(|_| p.ends.is_some() == mids && (mids || closed[k])) else { continue };
++                let Some(q) = self.tie(k).filter(|_| p.ends.is_some() == mids && (mids || closed[k])) else { continue };
+                 // The mids' forces on this node are in `push` already (a corner reads what is left).
+                 let m = on(&q, at(r, p.slave()) - at(&push, p.slave()));
+                 add.push((p.slave(), m));
+                 add.push((p.master(), -m));
+                 let f = p.sign() * m.dot(p.n);
+                 force[k] += f;
++                if !mids {
++                    tang[k] = tang[k] + (m - p.n * m.dot(p.n)) * p.sign();
++                }
+                 for e in p.ends.into_iter().flatten() {
+                     let c = &self.pairs[e];
+                     force[e] += 0.5 * f;
+-                    if closed[e] && c.q.is_some() || c.a == c.b {
+-                        continue;
+-                    }
+-                    let h = on(&turned(&self.seen(c, p.n).0), m) * (0.5 * p.sign());
++                    tang[e] = tang[e] + (m - p.n * m.dot(p.n)) * (0.5 * p.sign());
++                    let Some((w, _)) = self.left(e, p.n, closed) else { continue };
++                    let h = on(&turned(&w), m) * (0.5 * p.sign());
+                     add.push((c.b, -h));
+                     add.push((c.a, h));
+                 }
+@@ -709,7 +736,7 @@
+             }
+         }
+         let gap = self.pairs.iter().map(|p| (at(u, p.b) - at(u, p.a)).dot(p.n) - p.j).collect();
+-        State { push, force, gap }
++        State { push, force, gap, tang }
+     }
+ 
+     /// A corner whose state the passes change.
+@@ -746,7 +773,17 @@
+     // CONTACT-PASS-COST (SR1635): the first pass's factor, while the passes after it are answered from it; how many were.
+     let mut kept: Option<Kept> = None;
+     let (mut reused, mut near): (usize, Vec<f64>) = Default::default();
+-    for pass in 1..=c.most_passes {
++    let mut slip: Vec<Vec3> = vec![Vec3::ZERO; c.pairs.len()];
++    let (mut news, mut same) = (1usize, 0usize);
++    let f0 = f;
++    let mut on_ = false;
++    for pass in 1..=(if c.mu > 0.0 { std::env::var("PROTO_CAP").ok().and_then(|x| x.parse().ok()).unwrap_or(60) } else { c.most_passes }) {
++        let mut ff = f0.to_vec();
++        for (k, t) in slip.iter().enumerate() {
++            put(&mut ff, c.pairs[k].b, *t);
++            put(&mut ff, c.pairs[k].a, -*t);
++        }
++        let f = &ff[..];
+         if let Some(from) = kept.as_mut().filter(|x| c.reuse == Reuse::Always || x.cheaper(c, &closed)) {
+             let mut go_on = || watch(Progress { stage: crate::Stage::Factoring, fraction: None, work: None });
+             if let Some(u) = from.answer(c, &k, &closed, s.budget - held, &mut go_on)? {
+@@ -798,6 +835,43 @@
+         let scale = (0..n / 3).map(|i| at(&rhs, i).mag()).sum::<f64>();
+         let turn = c.turn(s, a, fr, &closed, &z, &u, scale, pass, &mut seen)?;
+         flips = turn.flips;
++        let mut turn = turn;
++        if c.mu > 0.0 && turn.next.is_none() { on_ = true; }
++        if c.mu > 0.0 && !on_ { news += 1; }
++        if on_ {
++            let was = turn.next.is_none();
++            let nx = turn.next.clone().unwrap_or_else(|| closed.clone());
++            let big = z.force.iter().fold(0.0f64, |a, b| a.max(*b)).max(1e-300);
++            let (mut turned_, mut dt) = (0usize, 0.0f64);
++            let mut st = c.stick.borrow_mut();
++            for k in (0..c.pairs.len()).filter(|&k| c.moves(k) && c.fric(&c.pairs[k])) {
++                let p = &c.pairs[k];
++                if !closed[k] || !nx[k] {
++                    st[k] = false;
++                    slip[k] = Vec3::ZERO;
++                    continue;
++                }
++                let nn = z.force[k].max(0.0) * c.mu;
++                let new = if st[k] {
++                    let t = z.tang[k];
++                    if t.mag() > nn * (1.0 + 1e-6) + 1e-9 * big { st[k] = false; turned_ += 1; t * (nn / t.mag()) } else { Vec3::ZERO }
++                } else {
++                    let d = at(&u, p.b) - at(&u, p.a);
++                    let d = d - p.n * d.dot(p.n);
++                    if d.dot(slip[k]) > 0.0 { st[k] = true; turned_ += 1; Vec3::ZERO }
++                    else if d.mag() > 1e-15 { d * (-nn / d.mag()) } else { slip[k] }
++                };
++                dt = dt.max((new - slip[k]).mag() / big);
++                slip[k] = new;
++            }
++            let stuck = (0..c.pairs.len()).filter(|&k| c.moves(k) && nx[k] && st[k]).count();
++            let shut = (0..c.pairs.len()).filter(|&k| c.moves(k) && nx[k]).count();
++            let tol: f64 = std::env::var("PROTO_TOL").ok().and_then(|x| x.parse().ok()).unwrap_or(1e-6);
++            if std::env::var("PROTO_SAY").is_ok() { println!("   pass {pass}: corners {flips}, stick/slip {turned_}, load moved {dt:.1e}; pressed {shut}, stuck {stuck}; {} it", sv.iterations); }
++            if !was || turned_ > 0 { news += 1; } else if dt > tol { same += 1; }
++            if turned_ > 0 || dt > tol { seen.clear(); turn.next = Some(nx); }
++            else if was { let slid = (0..c.pairs.len()).filter(|&k| c.moves(k) && closed[k] && !st[k]).count(); println!("  FRICTION mu {}: {pass} passes, {news} with a new matrix, {same} load only; pressed {shut}, stuck {stuck}, slid {slid}; friction carried {:.3} N", c.mu, slip.iter().zip(&z.tang).enumerate().map(|(k, (a, b))| if st[k] && closed[k] { b.mag() } else { a.mag() }).sum::<f64>()); }
++        }
+         let Some(next) = turn.next else {
+             let apart = near.iter().zip(&u).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+             sv.u = u;
+@@ -805,10 +879,10 @@
+             sv.lift += lift;
+             sv.bytes = peak;
+             sv.factor = None;
+-            sv.contact = Some(Box::new(Settled { push: z.push, force: z.force, gap: z.gap, closed, passes: pass, reused, apart }));
++            sv.contact = Some(Box::new(Settled { push: z.push.iter().zip(f.iter().zip(f0)).map(|(p, (a, b))| p + a - b).collect(), force: z.force, gap: z.gap, closed, passes: pass, reused, apart }));
+             return Ok(sv);
+         };
+-        if let Some(factor) = sv.factor.take().filter(|_| c.reuse != Reuse::Never && pass == 1 && closed.iter().all(|&x| x)) {
++        if let Some(factor) = sv.factor.take().filter(|_| c.mu == 0.0 && c.reuse != Reuse::Never && pass == 1 && closed.iter().all(|&x| x)) {
+             kept = Some(Kept::new(factor, t, x, load, scale)).filter(|x| held.saturating_add(x.bytes()) <= s.budget);
+         }
+         closed = next;

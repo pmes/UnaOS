@@ -39,6 +39,9 @@ pub struct SolvedContact {
     pub coarse: Option<[f64; 2]>,
     /// A plain sleeve on a plain shaft: what Lame's equations say of its interference alone, ends free, no friction.
     pub lame: Option<Lame>,
+    /// FEA-GRIP (SR1735): the friction coefficient the worst place of a gripping face needs not to slip, and where, away from the places
+    /// whose stress does not settle; None where none is left (the whole face's is `answer.need`).
+    pub worst: Option<(f64, brep_core::geom_core::Vec3)>,
 }
 
 /// [`check_bodies`]'s answer: every body's trust in the study's order, and each contact's [`SolvedContact::coarse`].
@@ -414,7 +417,9 @@ fn assemble(s: &StudyOut, m: BondedMesh, r: BondedResult, tol: Tol, checked: Che
         .map(|(((i, c), answer), coarse)| {
             let [a, b] = c.bodies;
             let lame = if c.over > 0.0 { lame([part(a).0, part(b).0], [part(a).1, part(b).1], c.over, tol) } else { None };
-            SolvedContact { id: i.id.clone(), of: [names[a].clone(), names[b].clone()], answer, coarse, lame }
+            let skipped = |b: usize, n: u32| bodies[b].answer.settled.as_ref().is_some_and(|x| x.skip.get(n as usize).copied().unwrap_or(false));
+            let worst = answer.worst_need(&|n| !skipped(a, n[0]) && !skipped(b, n[1]));
+            SolvedContact { id: i.id.clone(), of: [names[a].clone(), names[b].clone()], answer, coarse, lame, worst }
         })
         .collect();
     let mesh = side_by_side(s, &bodies.iter().zip(glued).map(|(b, g)| (&b.mesh, g)).collect::<Vec<_>>());

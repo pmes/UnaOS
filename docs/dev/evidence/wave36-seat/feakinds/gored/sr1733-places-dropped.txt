@@ -1,0 +1,14 @@
+RED
+unaos/libs/cad/vugface_core/src/study/fatigue.rs
+- places.map_or_else(|| num(n), |x| x.away_words(&num(n), s.face))
++ num(n)
+cargo test -p vugface_core --test study_fatigue
+
+test c_swings_the_loads_and_the_result_says_the_lower_factor ... ok
+test aluminium_says_it_has_no_limit_and_past_yield_there_is_no_life ... ok
+test glued_bodies_each_have_their_own_and_a_contact_is_refused_in_words ... ok
+test a_clamp_keeps_its_place_beside_the_figure ... FAILED
+thread 'a_clamp_keeps_its_place_beside_the_figure' (5418) panicked at unaos/libs/cad/vugface_core/tests/study_fatigue.rs:101:5:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.66s
+
+restored byte for byte

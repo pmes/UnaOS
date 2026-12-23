@@ -133,7 +133,11 @@ fn refusals_by_name() {
         Err(FeaError::Dimension { what: "nodes", expected: 10, got: 4 })
     );
     // A material lacking Poisson's ratio: material_core's refusal passes through whole.
-    let a36 = Library::builtin().get("steel-a36").unwrap().clone();
+    let mut a36 = Library::builtin().get("steel-a36").unwrap().clone();
+    // Every metal of the library has its ratio now (SR1738): this one without.
+    if let material_core::Model::Isotropic(i) = &mut a36.model {
+        i.poisson = None;
+    }
     assert_eq!(
         constitutive(&a36, None),
         Err(FeaError::Material(MaterialError::MaterialField { id: "steel-a36".into(), field: Field::Poisson }))

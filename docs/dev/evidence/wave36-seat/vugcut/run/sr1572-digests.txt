@@ -124,3 +124,8 @@ wave36-seat/vugtorus/parts/keyway-into-shoulder.vug failures 0
   collar mass 8ceba49ae431e606 tess 5871fac71e235ebc
 wave36-seat/vugtorus/parts/knob-as-first-drawn.vug failures 0
   knob mass 8f5224fa9e6036e1 tess 591eab3aecd1c960
+wave36-seat/feakinds/parts/plate-swinging.vug failures 0
+  plate mass cc3858f52cc90c4f tess a30cf797261e473c
+wave36-seat/feakinds/parts/press-fit-twisted.vug failures 0
+  shaft mass 3caf5967fb75befc tess 427dc9edde190221
+  sleeve mass c126db06fd04be6f tess 650e5cee093a91f5

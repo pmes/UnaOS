@@ -1,0 +1,15 @@
+RED
+unaos/libs/cad/fea_core/src/grip.rs
+- for _ in 0..500 {
++ for _ in 0..1 {
+cargo test -p fea_core --test grip
+
+test a_face_that_slides_or_opens_whole_says_none ... ok
+test a_block_pushed_sideways_needs_the_push_over_the_press ... ok
+test a_sliding_the_supports_stop_is_not_counted ... ok
+test a_block_twisted_needs_the_least_of_all_slidings ... FAILED
+test a_shaft_pulled_through_its_sleeve ... ok
+thread 'a_block_twisted_needs_the_least_of_all_slidings' (25431) panicked at unaos/libs/cad/fea_core/tests/grip.rs:137:9:
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.83s
+
+restored byte for byte

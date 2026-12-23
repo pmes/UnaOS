@@ -201,6 +201,7 @@ pub(super) fn rows_key<X: Face>(view: &mut View<X>, k: &str, fk: Option<FieldKey
         ("g", _) => Some(bonded::glue_next(view)), // FEA-MULTIMATERIAL (SR1588)
         ("j", _) => Some(bonded::join(view)), // FACE-CONTACT-KEY (SR1658)
         ("n", _) => Some(toggle_forces(view)),
+        ("c", _) => Some(fatigue::next_swing(view)), // FEA-FATIGUE (SR1733)
         // FEA-KINDS (SR1495): the previous / next mode of a natural-frequency or buckling result.
         ("[", _) | ("]", _) if kind_current(view) => {
             let (at, n) = view.study.kind.as_ref().map_or((0, 0), |k| (k.at, k.solved.answer.count()));

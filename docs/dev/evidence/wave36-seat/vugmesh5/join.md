@@ -31,3 +31,18 @@ takes an ellipse but did not settle at such a corner, so volmesh_core's body rea
 | feamulti 09 and 10 (against f2d01bd29's) | one folded element said; the shaft's change 0.84 % | none; 1.77 %, SR1672's points |
 
 All ten heavy frame tests ran again in release; the others are the same but for seconds.
+
+# The joins of 982bf99df (cuts across a rounded edge) and 322bba15e (fatigue, a grip's friction)
+
+Two merge commits. brep_core, step_core and volmesh_core ran on the first, which the second does not touch; fea_core ran on both; doc_core,
+vugface_core, vug-view whole, material_core and every heavy frame test ran on the second.
+
+COULD THE CONIC ROAD TAKE THE CUT OF A ROUNDED EDGE LATER (SR1725)? In parts. In the flat or the cylinder that cuts, yes: the curve is one more of
+brep_core's `Section`, its point and tangent exact. In the torus face the segment needs the unrolled torus's own speed (surface.rs `ds_of`
+answers a cylinder and a cone only) and its v taken round the tube; both are written down for a torus already (`s_of`). Not tried.
+
+| frame | old | new |
+|---|---|---|
+| feamulti 05, 09, 10 | one folded element said; the shaft's change 0.84 % | none; 1.77 % (SR1672) |
+| feakinds 03, the twisted press fit | 6.24 %, 0.70 % | 6.26 %, 0.69 % (the coarser mesh, SR1672) |
+| feabond 05, the study's keys | | the line of key `c` (SR1733) |

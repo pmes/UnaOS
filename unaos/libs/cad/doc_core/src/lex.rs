@@ -282,7 +282,7 @@ pub fn read_with(text: &str, lib: &dyn Lib) -> Result<Doc, Refusal> {
 /// expression parsed and resolved, never evaluated, and kept), every later expression reads it. [`crate::replay_with`]'s.
 pub(crate) fn read_in(text: &str, lib: &dyn Lib, overrides: &BTreeMap<String, f64>) -> Result<Doc, Refusal> {
     let mut doc: Option<Doc> = None;
-    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false, bodies: BTreeMap::new(), params: BTreeMap::new(), overrides: overrides.clone(), ents: BTreeMap::new(), at: 0, combining: BTreeMap::new(), lin: 0.0, materials: BTreeMap::new(), kinds: BTreeMap::new(), sources: BTreeMap::new() }; // VUGDOCNAMES (SR1339): ents, at // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies; VUGDOCPARAM (SR1334): params
+    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false, bodies: BTreeMap::new(), params: BTreeMap::new(), overrides: overrides.clone(), ents: BTreeMap::new(), at: 0, combining: BTreeMap::new(), lin: 0.0, materials: BTreeMap::new(), kinds: BTreeMap::new(), cycled: Vec::new(), sources: BTreeMap::new() }; // VUGDOCNAMES (SR1339): ents, at // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies; VUGDOCPARAM (SR1334): params
     for (n, raw) in text.split('\n').enumerate() {
         let line = n as u32 + 1;
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
@@ -363,6 +363,8 @@ struct State {
     materials: BTreeMap<String, (String, String)>,
     /// FEA-BONDED-KINDS (SR1706): each frequency or buckling study and its kind's word (what a `contact` of it is refused by).
     kinds: BTreeMap<String, &'static str>,
+    /// FEA-FATIGUE (SR1732): the studies with a `cycle=`.
+    cycled: Vec<String>,
     sources: BTreeMap<String, Vec<String>>,
 }
 
@@ -972,12 +974,26 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                     Some(n as u32)
                 }
             };
+            // FEA-FATIGUE (SR1732)
+            let cycle = match f.opt("cycle") {
+                None => None,
+                Some(cv) => {
+                    let Some(c) = (if let Val::Word(w) = &cv.val { fea_core::Cycle::of(w) } else { None }) else { return Err(bad(&cv, "cycle", line)) };
+                    if let Some(k) = kind {
+                        return Err(Refusal { line, col: cv.col, what: What::CycleOnKind { study: id.0.clone(), kind: k.word().into() } });
+                    }
+                    Some(c)
+                }
+            };
             f.done()?;
             let id = st.declare(id, line, Kind::Study, None)?;
+            if cycle.is_some() {
+                st.cycled.push(id.clone());
+            }
             if let Some(k) = kind {
                 st.kinds.insert(id.clone(), k.word());
             }
-            Stmt::Study { id, of, h, elements, budget, quarter, kind, modes }
+            Stmt::Study { id, of, h, elements, budget, quarter, kind, modes, cycle }
         }
         "support" => {
             let id = need_id(tid, line, vcol)?;

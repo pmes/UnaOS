@@ -1,0 +1,12 @@
+RED
+unaos/libs/cad/doc_core/src/lex_words.rs
+- if st.cycled.contains(&study)
++ if false && st.cycled.contains(&study)
+cargo test -p doc_core --test study_fatigue
+
+test what_a_swing_does_not_go_with_is_said ... FAILED
+test a_swing_reads_writes_and_replays ... ok
+thread 'what_a_swing_does_not_go_with_is_said' (5219) panicked at unaos/libs/cad/doc_core/tests/study_fatigue.rs:51:41:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+restored byte for byte

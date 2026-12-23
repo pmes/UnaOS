@@ -1,0 +1,14 @@
+RED
+unaos/libs/cad/vugface_core/src/study/fatigue.rs
+- let limit = if f.limit
++ let limit = if true
+cargo test -p vugface_core --test study_fatigue
+
+test aluminium_says_it_has_no_limit_and_past_yield_there_is_no_life ... FAILED
+test c_swings_the_loads_and_the_result_says_the_lower_factor ... ok
+test a_clamp_keeps_its_place_beside_the_figure ... ok
+test glued_bodies_each_have_their_own_and_a_contact_is_refused_in_words ... ok
+thread 'aluminium_says_it_has_no_limit_and_past_yield_there_is_no_life' (5696) panicked at unaos/libs/cad/vugface_core/tests/study_fatigue.rs:87:5:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.12s
+
+restored byte for byte

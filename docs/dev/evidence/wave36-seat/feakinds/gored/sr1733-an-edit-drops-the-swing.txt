@@ -1,0 +1,14 @@
+RED
+unaos/libs/cad/vugface_core/src/study/rows.rs
+- quarter, kind, modes, cycle }.with_more(
++ quarter, kind, modes, cycle: cycle.filter(|_| false) }.with_more(
+cargo test -p vugface_core --test study_fatigue
+
+test aluminium_says_it_has_no_limit_and_past_yield_there_is_no_life ... ok
+test c_swings_the_loads_and_the_result_says_the_lower_factor ... FAILED
+test a_clamp_keeps_its_place_beside_the_figure ... ok
+test glued_bodies_each_have_their_own_and_a_contact_is_refused_in_words ... ok
+thread 'c_swings_the_loads_and_the_result_says_the_lower_factor' (6308) panicked at unaos/libs/cad/vugface_core/tests/study_fatigue.rs:79:5:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+
+restored byte for byte
