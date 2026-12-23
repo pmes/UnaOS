@@ -1257,11 +1257,22 @@ fn message_line(px: &mut [u32], hint: &[u8], m: &str) {
     }
 }
 
+/// A pressed button's sign-in runs on a worker, and the form takes no key until its outcome is applied: waited for, 5 s at most.
+#[cfg(feature = "loginst")]
+fn submit_settle() {
+    let t0 = crate::arch::ms();
+    while submit_busy() && crate::arch::ms().saturating_sub(t0) < 5_000 {
+        submit_drain();
+        crate::arch::sched::yield_now();
+    }
+}
+
 /// SR10520, SR10521, on the open headless form with the name set: both sentences, by the time the session has been closing;
 /// each fits its line; the password is gone; Restart is reached with Tab and answers. Leaves the form ready for a password.
 #[cfg(feature = "loginst")]
 fn closing_leg(name: &[u8], password: &[u8]) -> bool {
     let mut nb = [0u8; users::NAME_MAX];
+    submit_settle(); // the button the control leg pressed
     // The keys before this may have gone to a picked user tile: the form is set, not typed.
     ARMED.store(false, Ordering::Relaxed);
     PFOCUS.store(0, Ordering::Relaxed);
@@ -1737,6 +1748,7 @@ fn control_leg(
         None => false,
     };
     let mut nb = [0u8; users::NAME_MAX];
+    submit_settle();
     let opened = !is_open() && matches!(users::whoami(&mut nb), Some(n) if &nb[..n] == name);
     // 6 — the way out, and the screen owning the pointer again on the other side of it.
     let logout_ok = logout();

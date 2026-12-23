@@ -1439,7 +1439,7 @@ fn lnx_logout_write(t: &mut Tally, mt: &MountTable, me: &str, pw: &[u8], hold: b
     let _ = mt.unlink(&big, KERNEL_PRINCIPAL);
     let _ = mt.unlink(f, KERNEL_PRINCIPAL);
     let exit = rep.map_or_else(|e| e, |r| r.exit);
-    let ok = inside && ended == 1 && again && if hold { HELD.load(Acquire) && left && refused && closing.is_some() } else { !left && exit.contains("SIG9") };
+    let ok = inside && ended == usize::from(!hold) && again && if hold { HELD.load(Acquire) && left && refused && closing.is_some() } else { !left && exit.contains("SIG9") };
     serial_println!("[pathauth] probe={} as={} in-writev={} logout-ended={} logout_ms={} still-there={} exit={} wrote={} of=1073741824 refused-as-closing={} closing_ms={:?} next-sign-in={} sign_in_ms={} -> {}", name, me, inside, if ended == usize::MAX { 0 } else { ended }, took, left, exit, wrote, refused, closing, again, sign_in_ms, if ok { "refused (the write ended with the session)" } else { "SERVED" });
     if ok { t.refused += 1 } else if inside && !hold && (left || !again) { t.hole(name) } else { control(t, name, false, "op=logout") }
 }
