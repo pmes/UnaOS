@@ -370,7 +370,9 @@ static BONDS_HELD: AtomicBool = AtomicBool::new(false);
 
 /// A root was found (`bootdisk::survey`), or the accounts are published (`users::seat_published`).
 pub fn chosen() {
-    CHOSEN.store(true, Ordering::Release);
+    if !CHOSEN.swap(true, Ordering::AcqRel) {
+        crate::fs::mountcache::changed(); // SR10485: a mount table built while plugged disks were left out is built again
+    }
 }
 
 /// The seat decided: no accounts, and no disk that can take them.

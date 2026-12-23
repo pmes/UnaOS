@@ -117,6 +117,12 @@ pub fn selfup_service() {
             return;
         }
     };
+    // SR10484: this runs before anything asked where this kernel came from, and on a login image a disk that can be pulled is
+    // read-only until that is known (SR10482). Ask first; the root is found on the disk that booted this image.
+    #[cfg(feature = "login")]
+    if crate::fs::bootdisk::survey().root.is_none() {
+        serial_println!("[orinselfup] this kernel was not found on any disk; the veto below decides (SR10484)");
+    }
     if let Some(reason) = fs.write_veto() {
         serial_println!(
             ":: [orinselfup] S0 scan — REFUSED: the mounted boot volume vetoes writes ({}) ::",

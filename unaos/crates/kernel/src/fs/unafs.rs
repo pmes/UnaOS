@@ -683,7 +683,7 @@ pub fn mount_bound_handle() -> Option<block::BlockHandle> { #[cfg(all(target_arc
 /// name of record — vfs.rs mounts `NativeBackend::new("native")`), `handle=` the disk it rode.
 fn bind_mount() -> Result<BoundMount, MountError> { bind_count(); bind_seen_reset(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] debug_assert!(crate::arch::sched::current_id().map_or(true, |t| !crate::lockowner::held_by(crate::lockowner::UNAFS, t)), "MOUNTSTACK (B846): bind_mount under the MOUNT hold"); // POISON2 (B846) MOUNTSTACK: with the ticket the bind runs BEFORE the masked hold (`prebind`, file tail); a bind under it is a bug. LINE-NEUTRAL append
     #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::root_port() { if let Ok(fs) = bind_try(block::BlockHandle::Ahci { port }) { return Ok(BoundMount { handle: block::BlockHandle::Ahci { port }, fs, stale: false, _edge: crate::fs::mountcache::Edge::new() }); } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if block::nvme_root_grant().is_some() { if let Ok(fs) = bind_try(block::BlockHandle::Nvme) { return Ok(BoundMount { handle: block::BlockHandle::Nvme, fs, stale: false, _edge: crate::fs::mountcache::Edge::new() }); } } // AHCIROOT (B332) M4: the root-granted SSD binds FIRST — SSD root over card root; silent (the UNAFSX86 line names it)
-    let global_err = match bind_try(block::BlockHandle::Global) {
+    let global_err = match bind_unheld(block::BlockHandle::Global) {
         Ok(fs) => {
             serial_println!(
                 ":: [unafsbind] mount=native handle={} ::",
@@ -712,7 +712,7 @@ fn bind_mount() -> Result<BoundMount, MountError> { bind_count(); bind_seen_rese
         if !bind_probe_admitted(handle) {
             continue;
         }
-        match bind_try(handle) {
+        match bind_unheld(handle) {
             Ok(fs) => {
                 serial_println!(
                     ":: [unafsbind] mount=native handle={} ::",
@@ -764,7 +764,7 @@ fn disks_mark() -> u64 {
     eat(crate::install::ahciroot::root_port().and_then(block::ahci_info_port));
     #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
     eat(block::nvme_info());
-    h
+    h ^ crate::fs::bootfat::none_chosen() as u64 // SR10485: a verdict reached while plugged disks were left out ends with that state
 }
 
 /// Record a bind's failure. A busy disk is no verdict; a volume that refused the mount for another reason leaves none
@@ -7665,6 +7665,26 @@ fn bind_try(h: block::BlockHandle) -> Result<KernelUnaFS, MountError> {
         bind_seen(h, answer_of(&e));
         e
     })
+}
+
+/// NOBODYUNAFSSTICK (SR10485): [`bind_try`], but while nothing of this boot is known to be the system's a disk that can be
+/// pulled is not opened: a mount may write (a queued reclaim). It answers "no volume", which [`disks_mark`] lets stand only
+/// until a disk is chosen; the walk goes on to the machine's own disks.
+fn bind_unheld(h: block::BlockHandle) -> Result<KernelUnaFS, MountError> {
+    let pulled = match h {
+        block::BlockHandle::Usb => true,
+        block::BlockHandle::Global => crate::fs::fat::removable(crate::fs::fat::BlockSource::Default),
+        _ => false,
+    };
+    if !(pulled && crate::fs::bootfat::none_chosen()) {
+        return bind_try(h);
+    }
+    static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    if handle_info(h).is_some() && !SAID.swap(true, Ordering::AcqRel) {
+        serial_println!("[unafsbind] handle={} not opened: no disk of this boot is known to be the system's (SR10485) ::", handle_kind_name(h));
+    }
+    bind_seen(h, answer_of(&MountError::NoVolume));
+    Err(MountError::NoVolume)
 }
 
 /// READSIDEFIX (SR10249): the boot disk `h` carries a UnaFS volume (`locate_on(h)` read it) and the bind bound nothing

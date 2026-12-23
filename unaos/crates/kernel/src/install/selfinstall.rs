@@ -106,7 +106,11 @@ fn has(entries: &[crate::fs::fat::DirEntry], name: &str, dir: bool) -> bool {
 
 /// Does the FAT volume on this AHCI port carry UnaOS (the card's ESP shape)?
 fn port_carries_unaos(port: u8) -> bool {
-    let Ok(fs) = fat::mount_source(BlockSource::Ahci(port)) else { return false };
+    carries_unaos(BlockSource::Ahci(port))
+}
+
+fn carries_unaos(src: BlockSource) -> bool {
+    let Ok(fs) = fat::mount_source(src) else { return false };
     let Ok(root) = fs.read_root() else { return false };
     if !has(&root, "kernel.elf", false) {
         return false;
@@ -209,10 +213,55 @@ fn tree_size(fs: &fat::FatFs, rows: &[crate::fs::fat::DirEntry], depth: u32, fil
 }
 
 /// Where the clone would come from: the running card's volume, found by CONTENT (bootdisk).
-fn running_source() -> Option<BlockSource> {
+fn running_source(port: u8) -> Result<BlockSource, String> {
     match crate::fs::bootdisk::locate() {
-        crate::fs::bootdisk::Verdict::Bound(f) => Some(f.source),
-        _ => None,
+        crate::fs::bootdisk::Verdict::Bound(f) => Ok(f.source),
+        _ if crate::fs::bootfat::none_chosen() => nobodys_source(port),
+        _ => Err(String::from("running volume not found")),
+    }
+}
+
+/// NOBODYINSTALL (SR10486): on nobody's desktop this kernel was not found on any disk, and to install is what that desktop is
+/// for. The source is the ONE attached disk, not the target, whose FAT volume holds both boot files; a disk that can be pulled
+/// goes before a fixed one. None, or more than one: refused, and the person is told which. The copy may be another build than
+/// the one that runs, so the source is named ([`source_words`]).
+fn nobodys_source(port: u8) -> Result<BlockSource, String> {
+    // One disk under two names: the USB registry's own test, or a disk with no slot in the global slot, by its size.
+    let one = |a: &block::BlockDeviceInfo, b: &block::BlockDeviceInfo| fat::same_device(a, b) || (a.slot_id == 0 && b.slot_id == 0 && a.num_blocks == b.num_blocks);
+    let target = block::ahci_info_port(port);
+    let mut found: alloc::vec::Vec<(BlockSource, block::BlockDeviceInfo)> = alloc::vec::Vec::new();
+    for s in fat::live_sources() {
+        let Some(d) = fat::source_device(s) else { continue };
+        let global = |x: BlockSource| x == BlockSource::Default;
+        if source_on_port(s, port) || (global(s) && target.as_ref().is_some_and(|t| one(&d, t))) {
+            continue;
+        }
+        if found.iter().any(|(f, e)| if global(s) || global(*f) { one(&d, e) } else { fat::same_device(&d, e) }) || !carries_unaos(s) {
+            continue;
+        }
+        found.push((s, d));
+    }
+    if found.iter().any(|(s, _)| fat::removable(*s)) {
+        found.retain(|(s, _)| fat::removable(*s));
+    }
+    match found.as_slice() {
+        [(s, _)] => {
+            serial_println!("[install] source={} (nobody's desktop: the one attached disk with kernel.elf and EFI/BOOT/BOOTX64.EFI; SR10486)", source_words(*s));
+            Ok(*s)
+        }
+        [] => Err(String::from("no attached disk carries UnaOS; plug in the UnaOS stick")),
+        many => {
+            let names: alloc::vec::Vec<String> = many.iter().map(|(s, _)| source_words(*s)).collect();
+            Err(alloc::format!("more than one attached disk carries UnaOS ({}); leave one in", names.join(", ")))
+        }
+    }
+}
+
+/// The source as a person can tell it apart: its name here, and the name the disk gives itself.
+fn source_words(s: BlockSource) -> String {
+    match fat::source_product(s).filter(|p| !p.is_empty()) {
+        Some(p) => alloc::format!("{} {}", s.name(), p),
+        None => String::from(s.name()),
     }
 }
 
@@ -229,7 +278,10 @@ fn plan_text(p: &Probe) -> String {
     if !p.verdict.writable() {
         return String::from("REFUSE(stranger: R20, no destructive work on a disk that is not ours)");
     }
-    let Some(src) = running_source() else { return String::from("NO-SOURCE(running volume not found)") };
+    let src = match running_source(p.port) {
+        Ok(s) => s,
+        Err(why) => return alloc::format!("NO-SOURCE({})", why),
+    };
     if source_on_port(src, p.port) {
         return String::from("NO-SOURCE(already running from the SSD)");
     }
@@ -439,7 +491,17 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
     }
     let t0 = crate::arch::ticks();
     // Source: the running card's volume, buffered whole BEFORE any destructive write.
-    let Some(src_id) = running_source() else { fail(out, "running volume not found"); stage("snapshot", "fail (running volume not found)"); return oc(false, false, "running volume not found") };
+    let src_id = match running_source(port) {
+        Ok(s) => s,
+        Err(why) => {
+            fail(out, &why);
+            stage("snapshot", &alloc::format!("fail ({})", why));
+            return oc(false, false, &why);
+        }
+    };
+    if crate::fs::bootfat::none_chosen() {
+        out(&alloc::format!("install ssd: copying the UnaOS of {}", source_words(src_id)));
+    }
     if source_on_port(src_id, port) {
         fail(out, "already running from the SSD; boot the card to clone");
         stage("snapshot", "fail (already running from the SSD)");
@@ -463,7 +525,8 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
         return oc(false, false, "the card volume is not bootable");
     }
     serial_println!("[install] snapshot src={} files={} bytes={}", src_id.name(), tree.file_count, tree.total_bytes);
-    stage("snapshot", &alloc::format!("ok files={} bytes={}", tree.file_count, tree.total_bytes));
+    let from = if crate::fs::bootfat::none_chosen() { alloc::format!(" from {}", source_words(src_id)) } else { String::new() };
+    stage("snapshot", &alloc::format!("ok files={} bytes={}{}", tree.file_count, tree.total_bytes, from));
     let mut disk = match AhciDisk::new(sel, &p.verdict) {
         Ok(d) => d,
         Err(e) => {
@@ -1157,7 +1220,13 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str) {
     }
     let Some(before) = part_heads(&rd, &rt) else { return beside_refuse(out, "unreadable (a partition head could not be read)") };
     // The payload, buffered whole BEFORE the first write.
-    let Some(src) = running_source() else { return beside_refuse(out, "no-source (the running volume was not found)") };
+    let src = match running_source(port) {
+        Ok(s) => s,
+        Err(why) => return beside_refuse(out, &alloc::format!("no-source ({})", why)),
+    };
+    if crate::fs::bootfat::none_chosen() {
+        out(&alloc::format!("install ssd: copying the UnaOS of {}", source_words(src)));
+    }
     if source_on_port(src, port) {
         return beside_refuse(out, "source-on-target (the running volume is on this disk)");
     }

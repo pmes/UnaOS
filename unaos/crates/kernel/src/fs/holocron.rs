@@ -977,7 +977,7 @@ pub fn load_once() {
             // publishes a fresh empty store, and it must not publish it over the only copy of
             // whatever the user's bonds were. One generation is kept, as /HCRON/BTBOND.BAD.
             let q = quarantine_store_file(leaf);
-            clear();
+            start_empty();
             serial_println!(
                 ":: [hcron] load: {} ({}) -> store starts EMPTY, fail-closed (nothing partially adopted); refused bytes {} == witness ::",
                 hcron_reason(e),
@@ -990,16 +990,22 @@ pub fn load_once() {
             match parse_image(&buf) {
                 Ok(img) => {
                     let mut s = STORE.lock();
+                    let (held, mut mine) = (s.count, s.recs);
                     s.count = img.count;
                     s.recs = img.recs;
                     s.seq = img.seq;
+                    let left = { let t = &mut *s; merge_held(&mut t.recs, &mut t.count, &mine[..held]) };
+                    mine.iter_mut().for_each(Record::wipe);
                     // A store recovered from the STAGING leaf is not yet published under the live
                     // name. Dirty, so the next flush finishes the swap the crash interrupted.
-                    s.dirty = from_temp;
+                    s.dirty = from_temp || held > 0;
                     s.loaded = true;
                     let n = s.count;
                     let q = s.seq;
                     drop(s);
+                    if held > 0 {
+                        serial_println!("[hcron] {} record(s) made before the load merged over the file's, {} left out (table full) (SR10488)", held - left, left);
+                    }
                     if from_temp {
                         serial_println!(
                             ":: [hcron] loaded n={} from /{}/{} (seq={}) — the LIVE leaf was absent and the staging leaf parsed, so a previous boot died inside the publish swap; adopted and marked dirty so the next flush finishes it == witness ::",
@@ -1017,7 +1023,7 @@ pub fn load_once() {
                     s.loaded = true;
                     drop(s);
                     let q = quarantine_store_file(leaf);
-                    clear();
+                    start_empty();
                     serial_println!(
                         ":: [hcron] load: {} ({}) -> store starts EMPTY, fail-closed (nothing partially adopted); refused bytes {} == witness ::",
                         hcron_reason(e),
@@ -1032,6 +1038,28 @@ pub fn load_once() {
     for b in buf.iter_mut() {
         *b = 0;
     }
+}
+
+/// SR10488: records made in memory before the file was read go over the file's, per class and key: the later one wins. A new
+/// one takes a free place; with none free it is left out, as [`put`] refuses it. Answers how many were left out.
+fn merge_held(recs: &mut [Record; HCRON_MAX_RECORDS], count: &mut usize, held: &[Record]) -> usize {
+    let mut left = 0;
+    for h in held {
+        if let Some(i) = (0..*count).find(|&i| recs[i].class == h.class && recs[i].key() == h.key()) {
+            recs[i] = *h;
+        } else if *count < HCRON_MAX_RECORDS {
+            recs[*count] = *h;
+            *count += 1;
+        } else {
+            left += 1;
+        }
+    }
+    left
+}
+
+/// The file was refused: nothing of it is taken. What the table holds was made in memory since the boot, and stays (SR10488).
+fn start_empty() {
+    STORE.lock().dirty = true;
 }
 
 /// One phrase for what became of a refused image — the quarantine either happened or it is named why
@@ -1467,6 +1495,26 @@ pub fn framing_fixture() -> bool {
                 ":: [hcron] framing fixture leg=pristine-after-damage -> FAIL (the untouched image stopped parsing) == witness ::"
             );
         }
+    }
+
+    // Leg 9 (SR10488) — a pairing made before the load wins over the file's for the same key; another one is added; a full
+    // table leaves out the one it cannot take and keeps the rest.
+    legs += 1;
+    let (mut newer, mut third) = (a, a);
+    newer[11] ^= 0xFF; // outside the key span
+    third[2] ^= 0xFF; // another key
+    if let (Ok(p), Ok(n), Ok(t)) = (parse_image(&img[..len]), Record::new(HCRON_CLASS_BTBOND, &newer), Record::new(HCRON_CLASS_BTBOND, &third)) {
+        let (mut recs, mut count) = (p.recs, p.count);
+        let left = merge_held(&mut recs, &mut count, &[n, t]);
+        let merged = left == 0 && count == 3 && recs[0].body() == newer && recs[1].body() == b && recs[2].body() == third;
+        let mut full = HCRON_MAX_RECORDS;
+        let mut all = [recs[1]; HCRON_MAX_RECORDS];
+        if !merged || merge_held(&mut all, &mut full, &[t]) != 1 || full != HCRON_MAX_RECORDS {
+            fails += 1;
+            serial_println!(":: [hcron] framing fixture leg=merge-held -> FAIL (left={} count={}) == witness ::", left, count);
+        }
+    } else {
+        fails += 1;
     }
 
     // Wipe both buffers: they carried record bodies, and a fixture is not an exception to hygiene.

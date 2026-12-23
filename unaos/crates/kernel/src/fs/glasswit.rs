@@ -747,7 +747,7 @@ fn nobody_files(t: &mut Tally, who: &str) {
     let found = loop {
         let mt = crate::shell::vfs_mount_table();
         let at = crate::fs::removable::mounted_names().into_iter().map(|n| alloc::format!("/volumes/{}", n)).find(|v| mt.stat(&alloc::format!("{}/NOBODY.TXT", v)).is_ok());
-        if at.is_some() || crate::arch::ms().saturating_sub(t0) > 60_000 {
+        if at.is_some() || crate::arch::ms().saturating_sub(t0) > 240_000 { // a UnaFS image reaches the USB disks over a minute after the desktop
             break at;
         }
         crate::arch::sched::sleep_ticks(50);
@@ -784,6 +784,7 @@ fn nobody_kernel(t: &mut Tally, v: &str) {
     let t0 = crate::arch::ms();
     let (log, bonds) = loop {
         let w = crate::fs::bootfat::both_waited();
+        let w = (w.0 || cfg!(feature = "unafs"), w.1); // SR10487: a UnaFS build never writes this file on a FAT disk (R99), so only its absence is judged
         if (w.0 && w.1) || crate::arch::ms().saturating_sub(t0) > 30_000 {
             break w;
         }
@@ -797,4 +798,21 @@ fn nobody_kernel(t: &mut Tally, v: &str) {
     t.probe("kernel-log", "kernel", "UNAOS.LOG", if log && gone("UNAOS.LOG") { "refused" } else { "served" }, false);
     t.probe("kernel-pairings", "kernel", "HCRON", if bonds && bond && gone("HCRON/BTBOND.BAD") && gone("HCRON/BTBOND.NEW") { "refused" } else { "served" }, false);
     t.probe("kernel-write", "kernel", "KERNEL.NEW", if laid { "served" } else { "refused" }, false);
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    nobody_unafs(t);
+}
+
+/// NOBODYUNAFSSTICK (SR10485): the plugged disk also holds a UnaFS volume with a queued reclaim, which a mount would drain. The
+/// two binds a person can cause here: `snap list` (a read of the native volume), and the installer's plan (`bind_now`).
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn nobody_unafs(t: &mut Tally) {
+    use crate::fs::unafs;
+    if unafs::carries_volume(crate::drivers::block::BlockHandle::Global) != Some(true) {
+        return t.skip("unafs-bind", "no-UnaFS-volume-on-the-plugged-disk");
+    }
+    let read = unafs::with_unafs_read(|fs| fs.snapshot_index().is_ok()).is_ok();
+    let bind = unafs::bind_now().is_ok();
+    let bound = unafs::mount_bound_handle();
+    serial_println!("[nobodydesk] unafs on the plugged disk: snap-list={} bind-now={} bound={:?}", read, bind, bound);
+    t.probe("unafs-bind", "kernel", "snap list, install plan", if read || bind || bound.is_some() { "served" } else { "refused" }, false);
 }
