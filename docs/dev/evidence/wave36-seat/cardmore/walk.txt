@@ -1,0 +1,9 @@
+WALK-STAT-ONCE (SR1827): the usage walk before (bf1a4e69f) and after, tests/walk_cost.rs `walk_probe`, test build, this machine with other programs running.
+
+A made tree of 10,301 entries (100 folders of 99 files, links, hard links), under `strace -f -c`:
+  before  statx 20,318   blocks 126320  items 10301  nodes 4226  digest aa8546ef6ca74704
+  after   statx 10,318   blocks 126320  items 10301  nodes 4226  digest aa8546ef6ca74704
+2,000,000 hard links in one folder (2,000,003 entries), two runs each, turn about:
+  before  29.0 s, 23.8 s  peak 140 MB   digest 23ff638e95eff9ab
+  after   21.6 s, 20.8 s  peak 110 MB   digest 23ff638e95eff9ab
+The digest is over every kept node and every large old file, all their fields.

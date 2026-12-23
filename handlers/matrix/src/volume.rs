@@ -75,6 +75,11 @@ impl Volume for StdVolume {
 /// is invisible to std, a hard link is counted once (by device and inode). The host's free space is not read (std
 /// has no statvfs and no dependency is added for it: the seat's S2), so the folder's view states only the folder.
 impl usage_core::Held for StdVolume {
+    /// The directory alone (WALK-STAT-ONCE, LEDGER SR1827): no file is looked at.
+    fn names(&mut self, dir: &str) -> std::io::Result<Vec<String>> {
+        Ok(std::fs::read_dir(self.abs(dir))?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+    }
+
     fn facts(&mut self, path: &str) -> Option<usage_core::Facts> {
         let m = std::fs::symlink_metadata(self.abs(path)).ok()?;
         let kind = kind_of(m.file_type());

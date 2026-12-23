@@ -97,6 +97,12 @@ pub struct SnapReach {
 
 /// THE WALK SEAM: matrix_core's [`Volume`] plus what a usage view needs.
 pub trait Held: Volume {
+    /// The names in `dir`, in [`Volume::list`]'s order: all the walk wants of a listing, for it asks each entry's
+    /// [`Held::facts`] itself. A volume whose listing looks at every entry for its size says only the names here, so
+    /// nothing is looked at twice (WALK-STAT-ONCE, LEDGER SR1827).
+    fn names(&mut self, dir: &str) -> Result<Vec<String>, Self::Error> {
+        Ok(self.list(dir)?.into_iter().map(|e| e.name).collect())
+    }
     /// `path`'s facts, without following a link; `None` when it cannot be read.
     fn facts(&mut self, path: &str) -> Option<Facts>;
     /// The volume's totals, when the platform can read them (`None`: "This computer's free space was not read").

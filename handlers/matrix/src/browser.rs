@@ -138,6 +138,9 @@ impl matrix_core::Volume for Stoppable {
 }
 
 impl Held for Stoppable {
+    fn names(&mut self, dir: &str) -> std::io::Result<Vec<String>> {
+        self.vol.names(dir)
+    }
     fn facts(&mut self, path: &str) -> Option<Facts> {
         if self.stop.load(Relaxed) { None } else { self.vol.facts(path) }
     }

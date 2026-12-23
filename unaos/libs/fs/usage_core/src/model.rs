@@ -516,20 +516,18 @@ impl Walker<'_> {
             self.consider_old(path, &f, own + vers);
         }
         if f.kind == Kind::Dir {
-            let list = vol.list(path).map_err(|_| ()).unwrap_or_default();
-            let n = list.iter().filter(|e| !e.name.is_empty() && e.name != "." && e.name != "..").count() as u64;
+            let mut names = vol.names(path).map_err(|_| ()).unwrap_or_default();
+            names.retain(|n| !n.is_empty() && n != "." && n != "..");
+            let n = names.len() as u64;
             if self.entries.saturating_add(n) > self.budget.max_entries {
                 return Err(Refusal::Budget { what: "entries", seen: self.entries.saturating_add(n), limit: self.budget.max_entries });
             }
             let mut kept: Vec<(u64, String, usize)> = Vec::new();
             let mut rest = Rest::default();
             let mut largest = Vec::new();
-            for e in list {
-                if e.name.is_empty() || e.name == "." || e.name == ".." {
-                    continue;
-                }
-                let cp = child(path, &e.name);
-                let Some(s) = self.walk(vol, &cp, &e.name, depth + 1, in_trash)? else { continue };
+            for name in names {
+                let cp = child(path, &name);
+                let Some(s) = self.walk(vol, &cp, &name, depth + 1, in_trash)? else { continue };
                 if is_trash {
                     if self.trash_items.len() < self.budget.max_listed {
                         let (ta, mt) = match s.node {
@@ -556,11 +554,11 @@ impl Walker<'_> {
                 sum.items += s.items;
                 span(&mut sum.oldest, &mut sum.newest, (s.oldest, s.newest));
                 if node.is_some() {
-                    rank(&mut largest, &e.name, s.blocks, self.trash_dirs.contains_key(&cp));
+                    rank(&mut largest, &name, s.blocks, self.trash_dirs.contains_key(&cp));
                 }
                 match s.node {
                     Some(i) => {
-                        kept.push((s.blocks, e.name, i));
+                        kept.push((s.blocks, name, i));
                         // As it goes, not at the end: a folder of any size then holds few nodes at once, and what is
                         // kept of it is its largest, not what came first.
                         if kept.len() > 2 * self.budget.top_n {
