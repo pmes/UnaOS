@@ -1,0 +1,26 @@
+go-red sr1712-no-protection-check: volmesh_core/src/general.rs
+-     if !again.is_empty() || !walls.is_empty() {
++     if false && (!again.is_empty() || !walls.is_empty()) {
+tests: -p volmesh_core --test mitre -- blade
+rc=101
+test a_thin_blade_with_met_rounds_is_still_seen_as_a_wall ... FAILED
+thread 'a_thin_blade_with_met_rounds_is_still_seen_as_a_wall' (23676) panicked at unaos/libs/cad/volmesh_core/tests/mitre.rs:82:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.84s
+error: test failed, to rerun pass `-p volmesh_core --test mitre`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/mitre.rs:82:5:
+[("", 2, 1.7999999999999998)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_thin_blade_with_met_rounds_is_still_seen_as_a_wall
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.84s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^
+restored byte for byte by sha256: True

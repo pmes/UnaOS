@@ -511,11 +511,21 @@ pub(crate) fn road(
                         inverted_at.insert(cell_of(p, cell));
                     }
                 }
-                for (p, s) in src {
+                let mut taken = false;
+                for &(p, s) in &src {
                     if !(s > tol.lin) {
                         return Err(Refusal::NotConforming { rounds: round, at: p, check: why, times: 1 });
                     }
-                    f.add_point(p, s);
+                    taken |= f.add_point(p, s);
+                }
+                // CROSS-SHARP (LEDGER SR1713): where the field already asked every size this restart asks, the next round would be this
+                // one again, bit for bit, to the last (a pointed cone: a triangle at its tip, its centre inside the cone, where the
+                // field is the finer). Half of what the field asks there, then.
+                for &(p, _) in src.iter().filter(|_| !taken) {
+                    let s = 0.5 * f.at(p);
+                    if s > tol.lin {
+                        f.add_point(p, s);
+                    }
                 }
             }
         }

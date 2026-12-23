@@ -1,0 +1,24 @@
+go-red sr1712-a-shared-vertex-taken-for-a-wall: volmesh_core/src/general.rs
+-             if t.iter().any(|v| tu.contains(v)) {
++             if false && t.iter().any(|v| tu.contains(v)) {
+tests: -p volmesh_core --test mitre -- rounds_that_meet
+rc=101
+test rounds_that_meet_at_a_corner_mesh_on_their_ellipse ... FAILED
+thread 'rounds_that_meet_at_a_corner_mesh_on_their_ellipse' (17343) panicked at unaos/libs/cad/volmesh_core/tests/bodies/mod.rs:340:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 150.52s
+error: test failed, to rerun pass `-p volmesh_core --test mitre`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/bodies/mod.rs:340:5:
+two sides of a block's top rounded r 3, 2 a quarter: 15155 made, 1875 to 7500 said
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rounds_that_meet_at_a_corner_mesh_on_their_ellipse
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 150.52s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+ 
+restored byte for byte by sha256: True

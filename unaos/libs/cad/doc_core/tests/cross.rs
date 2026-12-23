@@ -433,16 +433,9 @@ fn the_factor_of_a_small_cross_hole_goes_to_three() {
 #[test]
 #[ignore = "release: five studies of the SR1520 shaft"]
 fn the_cross_parts_study() {
-    // A hole nearly half the shaft wide says why it did not settle.
-    let wide = doc(&bar_text(40.0, 10.0, 9.6, 4.0, 2));
-    let r = replay(&wide, wide.tol);
-    assert!(r.failures.is_empty(), "{:?}", r.failures);
-    let said = match doc_core::solve_study(&r.studies[0], doc_core::Limits::new(100_000, 1 << 30), wide.tol) {
-        Err(e) => e.to_string(),
-        Ok(_) => panic!("at h 4 it does not settle"),
-    };
-    println!("{said}");
-    assert!(said.contains("did not mesh: NotConforming: ") && said.contains("; the hole is too wide for the shaft to study: where its wall breaks through") && said.contains("the two round faces meet at 61.31 degrees, and the mesher is sure of such an edge only from 66 degrees"), "{said}");
+    // CROSS-SHARP (LEDGER SR1713), old -> new: a hole nearly half the shaft wide, "the hole is too wide for the shaft to study" -> studied.
+    let s = solved("d / D 0.48", &bar_text(40.0, 10.0, 9.6, 4.0, 2));
+    assert!(s.mesh.mesh().folded().is_none());
     let study = "material m1 of=sh lib=steel-s235\nstudy t1 of=sh h=4 quarter=2\nsupport root study=t1 kind=fixed face=[swept revolve l6]\nload tip study=t1 face=[swept revolve l2] force=[1000 0 0]\n";
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../docs/dev/evidence/wave36-seat/vugnext/sr1520-measure");
     let keyway = std::fs::read_to_string(root.join("shaft-keyway-round.vug")).unwrap();

@@ -185,3 +185,13 @@ pub fn blade() -> Brep {
     let b = block((0.0, 0.0, 0.0), (30.0, 1.2, 10.0));
     volmesh_core::brep_core::fillet(&b, &at_mid(&b, &four((0.0, 0.0, 30.0, 1.2), 10.0)), 0.5, T).unwrap()
 }
+
+/// CROSS-SHARP (LEDGER SR1713): a shaft r 10, 40 long about z, with a hole `r` square across its middle.
+pub fn cross_drilled(r: f64) -> Brep {
+    let disc = |r: f64, start: f64| {
+        let ring = Edge::Arc { arc: volmesh_core::brep_core::Arc2 { centre: Vec2::new(0.0, 0.0), radius: r, start, sweep: TAU }, src: EntityId(0) };
+        Profile { outer: Loop { edges: vec![ring], area: std::f64::consts::PI * r * r }, holes: vec![] }
+    };
+    let shaft = sweep(&disc(10.0, 0.3), &Frame::WORLD, Vec3::Z, 40.0, T).unwrap();
+    difference(&shaft, &sweep(&disc(r, 0.3), &Frame::new(Vec3::new(-30.0, 0.0, 20.0), Vec3::X, Vec3::Y).unwrap(), Vec3::X, 60.0, T).unwrap(), T).unwrap()
+}

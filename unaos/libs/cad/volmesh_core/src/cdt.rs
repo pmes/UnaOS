@@ -113,12 +113,14 @@ pub(crate) enum Size<'f> {
 /// Triangulate and refine. `budget` / `factor` is the number of inside triangles allowed (`factor` = 3 x layers for
 /// a sweep, 1 for a plain triangulation); past it the refinement refuses TooLarge with `inside x factor`.
 pub(crate) fn refine(loops: &Loops, pieces: &Pieces, h: Size<'_>, budget: u64, factor: u64, tol: Tol) -> Result<Tri2, Refusal> {
-    Ok(refine_held(loops, pieces, h, budget, factor, false, tol)?.0)
+    Ok(refine_held(loops, pieces, &[], h, budget, factor, false, tol)?.0)
 }
 
 /// VOLMESH-LIP (SR1565): [`refine`], `frozen` withholding every subsegment split (module doc); with it the count of
-/// subsegments a split was withheld from. Unfrozen it is [`refine`] and the count 0.
-pub(crate) fn refine_held(loops: &Loops, pieces: &Pieces, h: Size<'_>, budget: u64, factor: u64, frozen: bool, _tol: Tol) -> Result<(Tri2, u32), Refusal> {
+/// subsegments a split was withheld from. Unfrozen it is [`refine`] and the count 0. CROSS-SHARP (SR1713): `given`, points put in before
+/// the refinement starts (mirror.rs); one that is outside, or on another point, is left out.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn refine_held(loops: &Loops, pieces: &Pieces, given: &[Vec2], h: Size<'_>, budget: u64, factor: u64, frozen: bool, _tol: Tol) -> Result<(Tri2, u32), Refusal> {
     let cap_inside = budget / factor.max(1);
     let p0 = pieces.nodes.len();
     let cap_tris = (cap_inside as usize).saturating_mul(2).saturating_add(8 * p0 + 64);
@@ -153,6 +155,7 @@ pub(crate) fn refine_held(loops: &Loops, pieces: &Pieces, h: Size<'_>, budget: u
     if c.inside_count > c.cap_inside {
         return Err(c.too_large());
     }
+    c.give(given)?;
     c.ruppert(h)?;
     Ok((c.output(), c.withheld.len() as u32))
 }
@@ -676,6 +679,18 @@ impl<'a> Cdt<'a> {
         self.mark_sub(Sub { a: pid, t0: tm, live: true, ..sub })?;
         self.fresh = fresh;
         self.queue_fresh(segq, triq);
+        Ok(())
+    }
+
+    /// CROSS-SHARP (SR1713): `given` inserted, each looked for from the one before it.
+    fn give(&mut self, given: &[Vec2]) -> Result<(), Refusal> {
+        for &p in given {
+            let Loc::In(t) = self.locate(p, self.last, false)? else { continue };
+            if self.inside[t as usize] && !self.tv[t as usize].iter().any(|&v| self.pts[v as usize] == p) {
+                let cav = self.cavity(p, t)?;
+                self.insert_with(p, &cav)?;
+            }
+        }
         Ok(())
     }
 

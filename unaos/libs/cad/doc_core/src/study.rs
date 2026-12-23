@@ -602,17 +602,6 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
             let r = MeshRefusal::ThinWall { faces, ids: *ids, gap: *gap, at: *at, h: *h, elements: *elements, budget: *budget };
             alloc::format!("study {} (line {}) did not mesh: {r}", s.id, s.line)
         }
-        // CROSS-MESH (LEDGER SR1604): a hole so wide that its mouth is sharper than the mesher settles.
-        MeshRefusal::NotConforming { .. } => {
-            let wide = match volmesh_core::sharpest_cross(&s.body) {
-                Some((_, degrees)) if degrees < volmesh_core::CROSS_SETTLES_DEG => alloc::format!(
-                    "; the hole is too wide for the shaft to study: where its wall breaks through, the two round faces meet at {degrees:.2} degrees, and the mesher is sure of such an edge only from {} degrees (a hole up to about 0.4 of the shaft's width): make it narrower or try another h; the part can still be modelled and exported",
-                    volmesh_core::CROSS_SETTLES_DEG
-                ),
-                _ => String::new(),
-            };
-            alloc::format!("study {} (line {}) did not mesh: {refusal}{wide}", s.id, s.line)
-        }
         other => alloc::format!("study {} (line {}) did not mesh: {other}", s.id, s.line),
     };
     StudyFault::Mesh { study: s.id.clone(), line: s.line, refusal, said }
