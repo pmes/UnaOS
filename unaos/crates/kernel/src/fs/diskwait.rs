@@ -79,6 +79,12 @@ pub fn kept() -> ParkScope {
     s
 }
 
+/// `lnx-logout-held`: until this `arch::ms` a call in [`pause`] stays there, whatever it is asked; and that one does.
+#[cfg(all(target_arch = "x86_64", feature = "linuxabi", feature = "witness"))]
+pub static HOLD_TO: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+#[cfg(all(target_arch = "x86_64", feature = "linuxabi", feature = "witness"))]
+pub static HELD: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 /// F66 (LEDGER SR10523): between two pieces of a long kernel call: the other tasks of this core run (a syscall is not
 /// preempted, and the Log Out that ends this task may need the core). `true` = this task is being ended: the call stops here.
 /// The caller may hold its process's lock ([`kept`]) and no other that is spun for.
@@ -89,7 +95,13 @@ pub fn pause() -> bool {
         return true;
     }
     let _s = kept();
-    if !sched::preemptoff::witness().0 && sched::current_id().is_some_and(crate::drivers::block::park_keeps) {
+    let may = !sched::preemptoff::witness().0 && sched::current_id().is_some_and(crate::drivers::block::park_keeps);
+    if may {
+        sched::yield_now();
+    }
+    #[cfg(feature = "witness")]
+    while may && crate::arch::ms() < HOLD_TO.load(core::sync::atomic::Ordering::Acquire) {
+        HELD.store(true, core::sync::atomic::Ordering::Release);
         sched::yield_now();
     }
     sched::current_kill_armed()

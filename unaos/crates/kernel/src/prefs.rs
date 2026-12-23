@@ -699,6 +699,21 @@ pub fn loaded_now() -> bool {
     LOADED_GEN.load(Ordering::Acquire) == crate::fs::pathauth::session_gen() as u64 && LOADED_FOR.lock().as_deref() == Some(u)
 }
 
+/// APPOWNEARLY (LEDGER SR10527): [`loaded_now`], waited for (2 s at most) where the caller may sleep.
+pub fn loaded_soon() -> bool {
+    let t0 = crate::arch::ms();
+    loop {
+        ensure_loaded();
+        if loaded_now() {
+            return true;
+        }
+        if crate::arch::ms().saturating_sub(t0) >= 2_000 || crate::arch::sched::current_id().is_none() || crate::arch::irqs_masked() {
+            return false;
+        }
+        crate::arch::sched::sleep_ticks(1);
+    }
+}
+
 /// The value of `ns`/`key`, or `None`. Never does I/O.
 pub fn get(ns: &str, k: &str) -> Option<PrefValue> {
     TREE.lock().get(ns, k).cloned()

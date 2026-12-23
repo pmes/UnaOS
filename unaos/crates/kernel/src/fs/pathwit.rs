@@ -1273,7 +1273,11 @@ fn session_legs(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
                 }
             }
             #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
-            { lnx_logout_threads(t, mt, &me, &made.pw); lnx_logout_write(t, mt, &me, &made.pw); }
+            {
+                lnx_logout_threads(t, mt, &me, &made.pw);
+                lnx_logout_write(t, mt, &me, &made.pw, false);
+                lnx_logout_write(t, mt, &me, &made.pw, true);
+            }
             #[cfg(not(all(target_arch = "x86_64", feature = "linuxabi")))]
             let _ = crate::fs::users::logout();
         } else {
@@ -1378,19 +1382,26 @@ const BIGWRITE_ELF: [u8; 336] = [
 
 /// F66 (SR10523) lnx-logout-write: the session logs out while its program is in that `writev`. The Log Out finds the program
 /// gone within its bound, the program never gets back to its own code, and the same person signs in again.
+/// lnx-logout-held (SR10520): the same with the call held for 14 s. The sign-in is refused as `Closing`, not as anything else,
+/// and is served once the call has ended.
 #[cfg(all(target_arch = "x86_64", feature = "linuxabi", feature = "login", feature = "witness", feature = "tests-at-boot"))]
-fn lnx_logout_write(t: &mut Tally, mt: &MountTable, me: &str, pw: &[u8]) {
-    use crate::arch::{linuxabi, ms};
-    const NAME: &str = "lnx-logout-write";
+fn lnx_logout_write(t: &mut Tally, mt: &MountTable, me: &str, pw: &[u8], hold: bool) {
+    use crate::arch::{linuxabi, ms, sched::yield_now};
+    use crate::fs::diskwait::{HELD, HOLD_TO};
+    use crate::fs::users;
+    use core::sync::atomic::Ordering::{Acquire, Release};
+    let name = if hold { "lnx-logout-held" } else { "lnx-logout-write" };
     let f = "/apps/PAWBIG.LNX";
     let big = alloc::format!("/home/{}/PAWBIG.BIN", core::str::from_utf8(WIT_USER).unwrap_or("?"));
     let _ = mt.unlink(f, KERNEL_PRINCIPAL);
-    if mt.put_file(f, &BIGWRITE_ELF, KERNEL_PRINCIPAL).is_err() || crate::fs::users::pathwit_sign_in(WIT_USER, pw).is_err() {
-        serial_println!("[pathauth] probe={} skip (no program file, or no sign-in)", NAME);
+    if mt.put_file(f, &BIGWRITE_ELF, KERNEL_PRINCIPAL).is_err() || users::pathwit_sign_in(WIT_USER, pw).is_err() {
+        serial_println!("[pathauth] probe={} skip (no program file, or no sign-in)", name);
         let _ = mt.unlink(f, KERNEL_PRINCIPAL);
         return;
     }
+    HELD.store(false, Release);
     let (mut inside, mut ended, mut took, mut left) = (false, usize::MAX, 0, true);
+    let (mut refused, mut closing) = (false, None);
     let mut out = |l: &str| {
         if ended != usize::MAX || !l.contains("ready") {
             return;
@@ -1398,28 +1409,39 @@ fn lnx_logout_write(t: &mut Tally, mt: &MountTable, me: &str, pw: &[u8]) {
         let t0 = ms();
         while !inside && ms() - t0 < 3_000 {
             inside = linuxabi::proc::snapshot().iter().any(|i| i.call.is(20));
-            crate::arch::sched::yield_now();
+            yield_now();
+        }
+        if hold && inside {
+            HOLD_TO.store(ms() + 14_000, Release);
+            while !HELD.load(Acquire) && ms() - t0 < 6_000 {
+                yield_now();
+            }
         }
         let t0 = ms();
-        ended = crate::fs::users::logout().0;
+        ended = users::logout().0;
         took = ms() - t0;
         left = linuxabi::hung();
+        if hold {
+            refused = matches!(users::pathwit_sign_in(WIT_USER, pw), Err(users::UsersError::Closing));
+            closing = users::refused_closing();
+        }
     };
-    let rep = linuxabi::run_path(f, &["pawbig", &big], 20_000, false, &mut out);
+    let rep = linuxabi::run_path(f, &["pawbig", &big], 30_000, false, &mut out);
+    HOLD_TO.store(0, Release);
     if ended == usize::MAX {
-        let _ = crate::fs::users::logout();
+        let _ = users::logout();
     }
     let t0 = ms();
-    let again = crate::fs::users::pathwit_sign_in(WIT_USER, pw).is_ok();
+    let again = users::pathwit_sign_in(WIT_USER, pw).is_ok();
     let sign_in_ms = ms() - t0;
-    let _ = crate::fs::users::logout();
+    let _ = users::logout();
     let wrote = mt.stat(&big).map_or(0, |s| s.size);
     let _ = mt.unlink(&big, KERNEL_PRINCIPAL);
     let _ = mt.unlink(f, KERNEL_PRINCIPAL);
     let exit = rep.map_or_else(|e| e, |r| r.exit);
-    let ok = inside && ended == 1 && !left && again && exit.contains("SIG9");
-    serial_println!("[pathauth] probe={} as={} in-writev={} logout-ended={} logout_ms={} still-there={} exit={} wrote={} of=1073741824 next-sign-in={} sign_in_ms={} -> {}", NAME, me, inside, if inside { ended } else { 0 }, took, left, exit, wrote, again, sign_in_ms, if ok { "refused (the write stopped with the session)" } else { "SERVED" });
-    if ok { t.refused += 1 } else if inside && (left || !again) { t.hole(NAME) } else { control(t, NAME, false, "op=logout") }
+    let ok = inside && ended == 1 && again && if hold { HELD.load(Acquire) && left && refused && closing.is_some() } else { !left && exit.contains("SIG9") };
+    serial_println!("[pathauth] probe={} as={} in-writev={} logout-ended={} logout_ms={} still-there={} exit={} wrote={} of=1073741824 refused-as-closing={} closing_ms={:?} next-sign-in={} sign_in_ms={} -> {}", name, me, inside, if ended == usize::MAX { 0 } else { ended }, took, left, exit, wrote, refused, closing, again, sign_in_ms, if ok { "refused (the write ended with the session)" } else { "SERVED" });
+    if ok { t.refused += 1 } else if inside && !hold && (left || !again) { t.hole(name) } else { control(t, name, false, "op=logout") }
 }
 
 /// Review dfa26850e C6: see the call site.

@@ -155,6 +155,10 @@ pub fn opener_as(mt: &MountTable, who: &str, path: &str, mime: &str) -> (String,
 
 /// The person logged in opens `mime` with `app` from now on (`None`: with the machine's default again).
 fn choose_in(mt: &MountTable, mime: &str, app: Option<&str>) -> Result<String, &'static str> {
+    // APPOWNEARLY (LEDGER SR10527): just after a sign-in the settings may still be the last session's.
+    if !crate::prefs::loaded_soon() {
+        return Err("your settings are not read yet, try again in a moment");
+    }
     let key = choice_key(mime);
     let Some(app) = app else {
         return crate::prefs::unset(crate::prefs::NS, &key).map(|_| String::from("default")).map_err(|_| "your settings could not be saved");
@@ -729,6 +733,11 @@ pub fn view_service() -> bool {
     let mt = crate::shell::vfs_mount_table();
     let now = crate::fs::pathauth::session_gen();
     let who = crate::fs::pathauth::Actor::person().map_or_else(|_| String::new(), |a| String::from(a.who())); // "": the machine's rows, no change
+    if who.starts_with("user:") && !crate::prefs::loaded_now() {
+        let _ = CYCLE_OWED.compare_exchange(0, c, Ordering::AcqRel, Ordering::Relaxed); // SR10527: the press waits for the settings
+        VIEW_OWED.store(true, Ordering::Release);
+        return false;
+    }
     if c != 0 && !who.is_empty() && CYCLE_GEN.load(Ordering::Acquire) == now {
         let mime = VIEW.lock().1.get(c - 1).map(|r| r.mime.clone());
         if let Some(m) = mime {
