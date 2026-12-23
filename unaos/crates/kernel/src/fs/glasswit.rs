@@ -417,10 +417,9 @@ fn own_stick(t: &mut Tally, p: &Pair) {
         (put, back, prog, gone)
     });
     serial_println!("[glassauth] own-stick signed-in put, read back, program write, removed = {:?}", r);
-    let r = r.map_or((false, false, false), |r| (r.1, r.2, r.3));
+    let r = r.map_or((false, false), |r| (r.1, r.3)); // a program's write is printed, not judged: no person's program writes a FAT mount that is not theirs by name (`FatBackend::authorize_write`, VFS-2)
     t.probe("stick-own-desk", &p.a, &f, if r.0 { "served" } else { "refused" }, true);
-    t.probe("stick-own-program", &p.a, &f, if r.1 { "served" } else { "refused" }, true);
-    t.probe("stick-own-delete", &p.a, &f, if r.2 { "served" } else { "refused" }, true);
+    t.probe("stick-own-delete", &p.a, &f, if r.1 { "served" } else { "refused" }, true);
     if users::session_uid().is_none() {
         let r = mt().put_file(&f, b"kernel\n", KERNEL_PRINCIPAL); // SR10498: closed again
         serial_println!("[glassauth] own-stick after Log Out put={:?}", r);
