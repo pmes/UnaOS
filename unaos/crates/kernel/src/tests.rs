@@ -87,7 +87,7 @@ fn names_now(t: &crate::fs::vfs::MountTable) -> alloc::collections::BTreeSet<all
 
 /// Fixtures that make the disk refuse, wedge or be mounted anew, and those that fail when it does meanwhile (SR10443). Two boot
 /// tasks run fixtures side by side: these take turns. DONGLEBOOT's wedged port inside WRITEHEAL's last leg was one red.
-const DISK: [&str; 12] = ["writeheal", "writepaused", "dongleboot", "linuxhistory", "selfbuild3", "selfbuild4", "maphome", "filewait", "prefscap", "replace", "pathauth", "blkbusy"]; // the last three (FATREPLACE, PATHAUTH, BLKBUSY-FX) write one stick's root (SR10469)
+const DISK: [&str; 15] = ["writeheal", "writepaused", "dongleboot", "linuxhistory", "selfbuild3", "selfbuild4", "maphome", "filewait", "prefscap", "replace", "pathauth", "blkbusy", "autolock", "softydots", "aging"]; // SR10540: whoever signs in or locks the screen takes the turn (`login`, `heldhome` and `remtrash` ask from their bodies); the last three (FATREPLACE, PATHAUTH, BLKBUSY-FX) write one stick's root (SR10469)
 /// The task whose turn it is (0 = nobody's).
 static DISK_TURN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 const DISK_WAIT_MS: u64 = 180_000;
@@ -9110,20 +9110,64 @@ pub fn register_root(name: &'static str, f: fn()) {
 pub fn root_release(verdict: &str) {
     #[cfg(target_arch = "x86_64")]
     {
-        let held = core::mem::take(&mut *ROOT_HELD.lock());
-        if held.is_empty() {
+        let mut names = alloc::string::String::new();
+        let n = { let h = ROOT_HELD.lock(); for (n, _) in h.iter() { if !names.is_empty() { names.push(','); } names.push_str(n); } h.len() };
+        if n == 0 {
             return;
         }
-        let mut names = alloc::string::String::new();
-        for (n, _) in held.iter() { if !names.is_empty() { names.push(','); } names.push_str(n); }
-        serial_println!("[tests] release n={} verdict={} at={}ms held={} :: ROOTHOLD: the root pass has its verdict; the fixtures that read the root run now ::", held.len(), verdict, crate::arch::ms(), names);
-        for (n, f) in held {
-            AT_BOOT.fetch_add(1, Ordering::Relaxed);
-            { let _k = crate::fs::pathauth::FixtureMark::boot(); call(n, f); }
-        }
+        serial_println!("[tests] release n={} verdict={} at={}ms held={} :: ROOTHOLD: the root pass has its verdict; the fixtures that read the root run now ::", n, verdict, crate::arch::ms(), names);
+        off_pump("root-fixtures", run_held);
     }
     #[cfg(not(target_arch = "x86_64"))]
     let _ = verdict;
+}
+
+#[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
+fn run_held() {
+    let held = core::mem::take(&mut *ROOT_HELD.lock());
+    for (n, f) in held {
+        AT_BOOT.fetch_add(1, Ordering::Relaxed);
+        { let _k = crate::fs::pathauth::FixtureMark::boot(); call(n, f); }
+    }
+}
+
+/// PUMPFIXTURES (LEDGER SR10540): the boot's batteries that the usb-pump comes to (the login battery, the fixtures held for the
+/// root) run on one task of their own, in the order they were posted. The pump used to run them: it was silent for more than its
+/// bound, a second pump was started beside it, and the two ran two batteries at once, one signing people in and out under the
+/// other's legs. With no core for the task they run here, as before.
+#[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
+static JOBS: crate::drivers::masklock::MaskedMutex<(alloc::collections::VecDeque<(&'static str, fn())>, bool)> = crate::drivers::masklock::MaskedMutex::new((alloc::collections::VecDeque::new(), false));
+
+#[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
+pub fn off_pump(name: &'static str, f: fn()) {
+    /// `tests` typed at the shell has the same: the render task's.
+    const STACK: usize = 96 * 1024;
+    fn task(_: usize) {
+        loop {
+            let (name, f) = {
+                let mut j = JOBS.lock();
+                let Some(next) = j.0.pop_front() else {
+                    j.1 = false;
+                    return;
+                };
+                next
+            };
+            let t0 = crate::arch::ms();
+            f();
+            let (_, high, of) = crate::arch::sched::current_stack_high().unwrap_or_default();
+            serial_println!("[tests] battery={} over ms={} stack high={} of={}", name, crate::arch::ms().saturating_sub(t0), high, of);
+        }
+    }
+    let Some(cpu) = crate::arch::smp::xhci_worker_cpu(0).or_else(|| crate::arch::smp::worker_cpu(0)) else { return f() };
+    serial_println!("[tests] battery={} on=task cpu={} at={}ms (SR10540: never on the pump)", name, cpu, crate::arch::ms());
+    let start = {
+        let mut j = JOBS.lock();
+        j.0.push_back((name, f));
+        !core::mem::replace(&mut j.1, true)
+    };
+    if start {
+        crate::arch::sched::spawn_stack("boot-fixtures", task, 0, cpu, crate::arch::sched::PRIO_NORMAL, STACK);
+    }
 }
 
 /// PATHWALL (SR10311): the app stores `tests pathauth` drives (`fs/pathwit.rs` is a kernel file and names no app).

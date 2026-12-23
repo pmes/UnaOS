@@ -1070,7 +1070,7 @@ pub fn whoami(out: &mut [u8; NAME_MAX]) -> Option<usize> {
 
 /// The open session as THIS module records it: (name, name_len, id; len 0 = no session). The
 /// login screen and `whoami` read here; the arch mirror below is the principal machinery's copy.
-static SESSION_LOCAL: Mutex<([u8; NAME_MAX], u8, u32)> = Mutex::new(([0u8; NAME_MAX], 0, 0));
+static SESSION_LOCAL: crate::drivers::masklock::MaskedMutex<([u8; NAME_MAX], u8, u32)> = crate::drivers::masklock::MaskedMutex::new(([0u8; NAME_MAX], 0, 0));
 
 /// Mirror the session into the SESSION PRINCIPAL where the syscall layer exists: x86 always,
 /// aarch64 under `aarch64_el0` (the cfg on `arch/aarch64/mod.rs`'s `pub mod syscall` — the Pi's
@@ -6081,8 +6081,18 @@ fn seat_published() {
     acct_on_known(); crate::fs::bootstep::close("users-load", &alloc::format!("store={} via={} users={}", seat_word(), store_via(), count())); // BUSYACCOUNTS (SR10241): known — a store that was unreadable recovers here (screen down, stage from the real store)
     #[cfg(all(feature = "loginst", feature = "tests-at-boot"))]
     LOGINST_LIVE.store(true, Ordering::Release); // LOGINORDER (B206): the chain is live from here to the end of this arm — the desktop press battery waits for it
-    SERVICED.store(true, Ordering::Relaxed); #[cfg(all(feature = "tests-at-boot", feature = "login", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] { crate::video::crystal::loginwindow::register(); crate::video::crystal::login::acct_ring_register(); } // READSIDE7: `tests acctring` beside it. READSIDE5 (item 5): LOGINWINDOW judges the store the seat published, not the empty table of the first screen open
+    SERVICED.store(true, Ordering::Relaxed); // READSIDE7: `tests acctring` beside it. READSIDE5 (item 5): LOGINWINDOW judges the store the seat published, not the empty table of the first screen open
     root_credential_ignition(); boot80_root_and_seed(); // BOOT80 (B350): root-mount + assoc-seed, each a named step. FILETYPE (B307): the type database is written on the first boot of an attribute-bearing root (idempotent; FAT says source=builtin). LOGIN14 (R65): root's row, and the set-password screen if its password is not chosen yet
+    #[cfg(all(feature = "loginst", feature = "tests-at-boot", target_arch = "x86_64"))]
+    crate::tests::off_pump("login", || { let _turn = crate::tests::disk_turn("login"); seat_stage() }); // SR10540: it signs people in and out: one battery at a time, never on the pump
+    #[cfg(not(all(feature = "loginst", feature = "tests-at-boot", target_arch = "x86_64")))]
+    seat_stage();
+}
+
+/// [`seat_published`]'s second half: the login fixtures of a test image, then the boot's screen.
+fn seat_stage() {
+    use core::sync::atomic::Ordering;
+    #[cfg(all(feature = "tests-at-boot", feature = "login", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] { crate::video::crystal::loginwindow::register(); crate::video::crystal::login::acct_ring_register(); }
     #[cfg(feature = "loginst")]
     { login_rootpw_fixture(); login_bootroot_fixture(); login_adduser_fixture(); login_usermgmt_root_fixture(); login_rootout_fixture(); login_usermgmt_fixture(); login_fixture(); login_hard_fixture(); login_ident_fixture(); login_end_fixture(); login_kown_fixture(); login_rand_fixture(); } // SECLOGIN M1/M2/M3/M4/M5 — PWHARD's own leg, chained here because it needs `una` in the store and the session CLOSED (login_fixture leaves it closed). ONE braced block, because the `#[cfg]` above governs exactly one statement (x86-mix-2, the loginst-off leg, caught the unbraced form).
     #[cfg(all(feature = "loginst", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]

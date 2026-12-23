@@ -75,6 +75,9 @@ pub fn ensure() {
     static DONE: AtomicBool = AtomicBool::new(false);
     if boot_held() { return; } // AETHERBOOTROOT (SR9781): under tests-at-boot, not before the root pass's verdict (tail block)
     if !DONE.swap(true, Ordering::AcqRel) {
+        #[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
+        crate::tests::off_pump("aether", || crate::tests::register("aether", selftest)); // SR10540: the pump asks here
+        #[cfg(not(all(feature = "tests-at-boot", target_arch = "x86_64")))]
         crate::tests::register("aether", selftest);
     }
 }
