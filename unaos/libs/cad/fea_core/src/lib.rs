@@ -66,6 +66,7 @@ pub mod peak;
 pub mod kinds;
 pub mod reaction; // FEA-REACTIONS (SR1517)
 pub mod thermal; // FEA-THERMAL (SR1518)
+pub mod heat; // FEA-CONDUCTION (SR1736)
 mod grip; // FEA-GRIP (SR1735)
 pub mod fatigue; // FEA-FATIGUE (SR1731)
 
@@ -88,6 +89,7 @@ pub use study::{
 };
 pub use study::{Progress, Stage, run_watched}; // FEAROUNDHOLE (SR1407)
 pub use kinds::{Buckle, Buckling, Kind, MODES_MAX, Modal, Mode, run_buckling_watched, run_modal_watched}; // FEA-KINDS (SR1492, SR1493)
+pub use heat::{Heat, Temperatures, Temps, temperatures}; // FEA-CONDUCTION (SR1736)
 pub use fatigue::{Cycle, Fatigue, Life, fatigue}; // FEA-FATIGUE (SR1731)
 pub use solve::{CONTACT_FLOPS, ENVELOPE_FLOPS, IC0_SHIFTS}; // FEAROUNDHOLE (SR1407)
 pub use result::{
@@ -184,7 +186,7 @@ pub enum FeaError {
     /// No patch around vertex `node` (three rings grown, full degree and degree 1) gave a well-conditioned fit: the
     /// recovered stress there cannot be formed.
     Recovery { node: usize },
-    /// Two Richardson levels differ in `what`: "material", "order", "build", "process", "supports" or "loads".
+    /// Two Richardson levels differ in `what`: "material", "order", "build", "process", "supports", "loads" or "heat".
     NotSameStudy { what: &'static str },
     /// A Richardson level is refined by `ratio` (h_coarse / h_fine from the meshes), below `richardson::MIN_RATIO`.
     NotRefined { ratio: f64 },
@@ -200,6 +202,22 @@ pub enum FeaError {
     EigenNotSettled { iterations: usize, worst: f64 },
     /// FEA-THERMAL (SR1518): a temperature load in a frequency or buckling study (`kind` names it): not modelled there.
     TemperatureInKind { kind: &'static str },
+    /// FEA-CONDUCTION (SR1736): no face is held at a temperature and none loses heat to air.
+    HeatLoose,
+    /// FEA-CONDUCTION (SR1736): `heat` (its index) loses heat to air at a rate that is not over zero.
+    HeatFilm { heat: usize },
+    /// FEA-CONDUCTION (SR1736): `heat` and `other` (first) hold two faces that meet at different temperatures.
+    HeatConflict { heat: usize, other: usize },
+    /// FEA-CONDUCTION (SR1736): `heat` and `other` (first) are on one face and one of them holds its temperature.
+    HeatOnHeld { heat: usize, other: usize },
+    /// FEA-CONDUCTION (SR1736): heat through a material whose strength has a direction (a printed part, `id`).
+    HeatPrinted { id: String },
+    /// FEA-CONDUCTION (SR1736): a study warmed by a [`heat`] and by a [`Load::Temperature`].
+    HeatAndTemperature,
+    /// FEA-CONDUCTION (SR1736): heat in a study whose bodies touch without being glued.
+    HeatWithContact,
+    /// FEA-CONDUCTION (SR1736): the watts in and out differ by `apart`, over the `allowed`.
+    HeatUnbalanced { into: f64, out: f64, apart: f64, allowed: f64 },
     /// FEA-FATIGUE (SR1731): a swinging load on a material whose strength has a direction (a printed part, `id`).
     CyclePrinted { id: String },
     /// FEA-BONDED-KINDS (SR1704): a frequency or buckling study whose bodies touch without being glued.
@@ -288,6 +306,30 @@ impl fmt::Display for FeaError {
             FeaError::CyclePrinted { id } => write!(
                 f,
                 "CyclePrinted: {id} is weaker across its layers than along them, and this library holds no figure for how such a part lasts under a swinging load"
+            ),
+            FeaError::HeatLoose => f.write_str(
+                "HeatLoose: nothing says how hot the part is: keep a face at a temperature (held=), or let one lose heat to air (film= air=)"
+            ),
+            FeaError::HeatFilm { heat } => write!(f, "HeatFilm: heat {heat}: how much heat a face loses to air (film=) is over zero"),
+            FeaError::HeatConflict { heat, other } => write!(
+                f,
+                "HeatConflict: heat {heat} and heat {other} keep two faces that meet at different temperatures, and their shared edge cannot be both"
+            ),
+            FeaError::HeatOnHeld { heat, other } => write!(
+                f,
+                "HeatOnHeld: heat {heat} and heat {other} are on one face; a face kept at a temperature takes what heat that needs, so keep one of the two"
+            ),
+            FeaError::HeatPrinted { id } => write!(
+                f,
+                "HeatPrinted: {id} is not the same across its layers as along them, and this library holds no figure for how such a part conducts heat"
+            ),
+            FeaError::HeatAndTemperature => f.write_str("HeatAndTemperature: the study has heat and a temperature load: both say how hot the part is; take one of the two out"),
+            FeaError::HeatWithContact => f.write_str(
+                "HeatWithContact: the study has heat and a contact: how much heat crosses two faces that only touch is not known here; glue the two bodies, or take the heat out"
+            ),
+            FeaError::HeatUnbalanced { into, out, apart, allowed } => write!(
+                f,
+                "HeatUnbalanced: {into:.6} W go in and {out:.6} W come out, apart by {apart:.1e} W, over the {allowed:.1e} W allowed: no temperature is given"
             ),
             FeaError::TemperatureInKind { kind } => write!(
                 f,

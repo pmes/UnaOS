@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/heat.rs
+- mats[s.body_of(e)].0
++ mats[0].0
+cargo test -p fea_core --test heat bond
+
+test heat_crosses_a_bond_by_both_metals ... FAILED
+thread 'heat_crosses_a_bond_by_both_metals' (17365) panicked at unaos/libs/cad/fea_core/tests/heat.rs:169:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.16s
+
+restored byte for byte

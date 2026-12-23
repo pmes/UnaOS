@@ -3,7 +3,8 @@
 //
 //! Units of the quantities a material carries, and their exact conversion into the internal mm-N-s-tonne system.
 //!
-//! Internal units (plan §3.1): stress MPa (= N/mm²), density t/mm³ (1 N = 1 t·mm/s²), expansion 1/K, ratios 1.
+//! Internal units (plan §3.1): stress MPa (= N/mm²), density t/mm³ (1 N = 1 t·mm/s²), expansion 1/K, conductivity N/(s K),
+//! ratios 1.
 //! Lengths are geom_core's millimetres and are not a unit here. Every factor is written as the product of exact
 //! definitions (NIST SP 811 (2008) App. B; the pound and the inch by the 1959 international agreement, the
 //! pound-force by the standard gravity 9.80665 m/s²), never as a rounded constant.
@@ -14,6 +15,8 @@ pub enum Kind {
     Stress,
     Density,
     Expansion,
+    /// FEA-CONDUCTION (SR1736)
+    Conductivity,
     Ratio,
 }
 
@@ -42,6 +45,8 @@ pub enum Unit {
     PerDegF,
     /// 10^-6 per kelvin (µm/m·K).
     MicroPerK,
+    /// W/(m K), the same number in the internal N/(s K).
+    WPerMK,
     /// a dimensionless ratio — internal.
     One,
 }
@@ -57,7 +62,7 @@ const FT_MM: f64 = 12.0 * 25.4;
 
 impl Unit {
     /// Every unit, for tables and tests.
-    pub const ALL: [Unit; 15] = [
+    pub const ALL: [Unit; 16] = [
         Unit::MPa,
         Unit::GPa,
         Unit::Pa,
@@ -72,6 +77,7 @@ impl Unit {
         Unit::PerK,
         Unit::PerDegF,
         Unit::MicroPerK,
+        Unit::WPerMK,
         Unit::One,
     ];
 
@@ -81,6 +87,7 @@ impl Unit {
             Unit::MPa | Unit::GPa | Unit::Pa | Unit::Psi | Unit::Ksi | Unit::Msi => Kind::Stress,
             Unit::TonnePerMm3 | Unit::KgPerM3 | Unit::GPerCm3 | Unit::LbPerIn3 | Unit::LbPerFt3 => Kind::Density,
             Unit::PerK | Unit::PerDegF | Unit::MicroPerK => Kind::Expansion,
+            Unit::WPerMK => Kind::Conductivity,
             Unit::One => Kind::Ratio,
         }
     }
@@ -102,6 +109,7 @@ impl Unit {
             Unit::PerK => "1/K",
             Unit::PerDegF => "1/degF",
             Unit::MicroPerK => "1e-6/K",
+            Unit::WPerMK => "W/(m K)",
             Unit::One => "1",
         }
     }
@@ -126,6 +134,8 @@ impl Unit {
             // A strain per °F is 9/5 of the strain per K (one °F interval is 5/9 K).
             Unit::PerDegF => 1.8,
             Unit::MicroPerK => 1.0e-6,
+            // 1 W = 1e3 N mm/s and 1 m = 1e3 mm.
+            Unit::WPerMK => 1.0,
             Unit::One => 1.0,
         }
     }

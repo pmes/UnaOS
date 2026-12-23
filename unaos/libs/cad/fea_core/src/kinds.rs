@@ -514,7 +514,7 @@ pub fn run_modal_watched(s: &Study, modes: usize, watch: &mut dyn FnMut(Progress
     if modes == 0 || modes > MODES_MAX {
         return Err(FeaError::Modes { asked: modes, max: MODES_MAX });
     }
-    if crate::thermal::delta(s).is_some() {
+    if crate::thermal::warmed(s) {
         return Err(FeaError::TemperatureInKind { kind: "a frequency study" });
     }
     let (a, frames) = crate::study::resolved(s)?;

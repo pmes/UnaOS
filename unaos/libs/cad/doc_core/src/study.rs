@@ -49,6 +49,8 @@ pub enum StudyStage {
     Buckles,
     /// FEA-KINDS (SR1494): a natural-frequency or buckling study on a coarser mesh, after the study's own is whole.
     CheckingKind,
+    /// FEA-CONDUCTION (SR1736): the temperatures, before the stress.
+    Heating,
 }
 
 impl StudyStage {
@@ -64,6 +66,7 @@ impl StudyStage {
             StudyStage::Modes => "finding the mode shapes",
             StudyStage::Buckles => "finding the buckling modes",
             StudyStage::CheckingKind => "checking on a coarser mesh",
+            StudyStage::Heating => "finding the temperatures",
         }
     }
     fn of(s: fea_core::Stage) -> StudyStage {
@@ -74,6 +77,7 @@ impl StudyStage {
             fea_core::Stage::Recovering => StudyStage::Recovering,
             fea_core::Stage::Modes { .. } => StudyStage::Modes,
             fea_core::Stage::Buckles { .. } => StudyStage::Buckles,
+            fea_core::Stage::Heating => StudyStage::Heating,
         }
     }
     /// The share of the whole study a stage spans (a face's one bar): meshing 0..0.1, assembling 0.1..0.2, the solve
@@ -82,6 +86,7 @@ impl StudyStage {
     fn span(&self) -> (f64, f64) {
         match self {
             StudyStage::Meshing => (0.0, 0.1),
+            StudyStage::Heating => (0.1, 0.1),
             StudyStage::Assembling => (0.1, 0.2),
             StudyStage::Factoring | StudyStage::Iterating | StudyStage::Modes | StudyStage::Buckles => (0.2, 0.9),
             StudyStage::Recovering => (0.9, 1.0),

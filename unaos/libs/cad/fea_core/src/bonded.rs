@@ -37,6 +37,7 @@ use crate::reaction::Reactions;
 use crate::settled::{Bonds, Settled};
 use crate::result::{self, Balance, Cost, Peak, StudyResult, Work};
 use crate::solve::Solved;
+use crate::heat::{Heat, Temperatures};
 use crate::study::{Active, Load, Progress, Road, Study, Support, active};
 use crate::support::{Frames, centre};
 use crate::thermal::Warm;
@@ -79,11 +80,13 @@ pub struct BondedStudy<'a> {
     pub precond: Precond,
     pub budget: usize,
     pub tol: Tol,
+    /// FEA-CONDUCTION (SR1736): how warm each place is ([`temperatures`]).
+    pub heat: Option<&'a Temperatures>,
 }
 
 impl<'a> BondedStudy<'a> {
     pub fn new(bodies: Vec<BondedBody<'a>>, tol: Tol) -> BondedStudy<'a> {
-        BondedStudy { bodies, supports: Vec::new(), loads: Vec::new(), contacts: Vec::new(), start_open: false, most_passes: contact::MOST_PASSES, reuse: contact::Reuse::Cheaper, most_iterations: None, road: Road::Auto, precond: Precond::Sa, budget: usize::MAX, tol }
+        BondedStudy { bodies, supports: Vec::new(), loads: Vec::new(), contacts: Vec::new(), start_open: false, most_passes: contact::MOST_PASSES, reuse: contact::Reuse::Cheaper, most_iterations: None, road: Road::Auto, precond: Precond::Sa, budget: usize::MAX, tol, heat: None }
     }
 
     /// Body `i` as a study of its own (its mesh, material, supports and loads; the gravity and the temperature are every
@@ -96,6 +99,7 @@ impl<'a> BondedStudy<'a> {
         s.supports = self.supports.iter().filter(|x| x.0 == i).map(|x| x.1.clone()).collect();
         s.loads = self.loads.iter().filter(|x| x.0 == i || x.1.face().is_none()).map(|x| x.1.clone()).collect();
         s.budget = self.budget;
+        s.heat = self.heat.map(|h| h.body(i));
         s
     }
 }
@@ -126,7 +130,11 @@ impl Parts<'_> {
 
     pub fn face_id(&self, r: &Ref, item: &'static str, index: usize) -> Result<Id, FeaError> {
         let on = if item == "load" { &self.on_load } else { &self.on_support };
-        let b = on[index];
+        self.face_on(on[index], r, item, index)
+    }
+
+    /// The face `r` names on body `b`.
+    pub fn face_on(&self, b: usize, r: &Ref, item: &'static str, index: usize) -> Result<Id, FeaError> {
         let id = crate::support::face_id(self.bodies[b].mesh, r, item, index)?;
         if let Some(&(_, to)) = self.bodies[b].glued.iter().find(|g| g.0 == id) {
             return Err(FeaError::GluedFace { face: r.clone(), item, index, to });
@@ -252,6 +260,9 @@ pub fn run_watched(s: &BondedStudy, watch: &mut dyn FnMut(Progress) -> bool) -> 
     if s.contacts.is_empty() {
         return run_on(s, None, watch);
     }
+    if s.heat.is_some() {
+        return Err(FeaError::HeatWithContact);
+    }
     // FEA-CONTACT (SR1634): each body its own nodes on a contact face, then the pairs, then the same road.
     let nodes = contact::split(s)?;
     let mut t = s.clone();
@@ -265,6 +276,22 @@ pub fn run_watched(s: &BondedStudy, watch: &mut dyn FnMut(Progress) -> bool) -> 
         c.place(&a, &crate::support::frames(&w, &a)?, &parts.of, t.tol)?;
     }
     run_on(&t, Some(&c), watch)
+}
+
+/// FEA-CONDUCTION (SR1736): the temperatures of bodies glued where they touch, each heat on its body, each body its own
+/// conductivity. Glued bodies share their nodes, so heat crosses a bond whole; one that only touches is `HeatWithContact`.
+pub fn temperatures(s: &BondedStudy, heats: &[(usize, Heat)], watch: &mut dyn FnMut(Progress) -> bool) -> Result<Temperatures, FeaError> {
+    if !s.contacts.is_empty() {
+        return Err(FeaError::HeatWithContact);
+    }
+    if heats.iter().any(|h| h.0 >= s.bodies.len()) {
+        return Err(FeaError::BondNodes { body: s.bodies.len(), what: "a heat is on a body past the list" });
+    }
+    let (mesh, of) = whole(s)?;
+    let parts = parts_of(s, &mesh, of);
+    let mut t = crate::heat::solve(&as_one(s, &mesh, &parts), heats.to_vec(), watch)?;
+    t.bodies = s.bodies.iter().map(|b| b.nodes.iter().map(|&g| t.at[g as usize]).collect()).collect();
+    Ok(t)
 }
 
 /// FEA-BONDED-KINDS (LEDGER SR1704): the bodies as the one study a frequency or a buckling reads, given to `f`. Glued bodies only
@@ -294,7 +321,7 @@ pub fn run_buckling_watched(s: &BondedStudy, modes: usize, watch: &mut dyn FnMut
     if !s.contacts.is_empty() {
         return Err(FeaError::ContactInKind { kind: KIND });
     }
-    kinds::asked(modes, s.loads.iter().any(|l| matches!(l.1, Load::Temperature { .. })))?;
+    kinds::asked(modes, s.loads.iter().any(|l| matches!(l.1, Load::Temperature { .. })) || s.heat.is_some())?;
     let r = run_watched(s, watch)?;
     let held = r.bodies.iter().map(|b| kinds::result_bytes(&b.result) + b.settled.as_ref().map_or(0, |x| x.skip.capacity())).sum::<usize>();
     let held = held.saturating_add(r.displacement.capacity().saturating_mul(core::mem::size_of::<Vec3>()));
@@ -352,6 +379,7 @@ fn as_one<'a>(s: &BondedStudy<'a>, mesh: &'a VolMesh, parts: &'a Parts<'a>) -> S
     }
     w.budget = s.budget;
     w.parts = Some(parts);
+    w.heat = s.heat.map(|h| h.whole());
     w
 }
 
@@ -416,7 +444,8 @@ fn results(
     let (displacement, peak_displacement) = result::displacement_of(a, &sv.u);
     let (_, diagonal) = centre(a);
     let cost = result::cost_of(&sv, a.nodes.len(), need, m.floor);
-    let th = Warm::each(w)?;
+    // Each on its body's own elements.
+    let th = studies.iter().map(Warm::of).collect::<Result<Vec<_>, _>>()?;
     let bonds = bonds_of(s, d, &th);
     let contacts = match (w.contacts, &sv.contact) {
         (Some(c), Some(z)) => {
