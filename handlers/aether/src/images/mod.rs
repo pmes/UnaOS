@@ -542,7 +542,7 @@ mod cut_jpeg_tests {
             // Before its first line of picture there is nothing to show, and once more is all that is tried.
             assert_eq!(part(40), None);
         }
-        let want = [("baseline", [55, 92]), ("progressive", [50, 80]), ("cmyk", [52, 92]), ("photo-o5", [25, 79]), ("photo-o6", [25, 79])];
+        let want = [("baseline", [55, 92]), ("progressive", [50, 93]), ("cmyk", [52, 92]), ("photo-o5", [25, 79]), ("photo-o6", [25, 79])];
         assert_eq!(got, want.map(|(n, p)| (n, p.map(Some), Some(100))));
     }
 }

@@ -149,11 +149,14 @@ struct Bits<'a> {
     buf: u64,
     n: u32,
     at_marker: bool,
+    /// Zero bits made up past the data since the last restart. With fewer bits than that in hand (`n < pad`), some have been
+    /// read: the data ran out.
+    pad: u32,
 }
 
 impl<'a> Bits<'a> {
     fn new(d: &'a [u8], pos: usize) -> Self {
-        Bits { d, pos, buf: 0, n: 0, at_marker: false }
+        Bits { d, pos, buf: 0, n: 0, at_marker: false, pad: 0 }
     }
 
     #[inline]
@@ -195,8 +198,10 @@ impl<'a> Bits<'a> {
             }
             self.buf |= (b as u64) << (56 - self.n);
             self.n += 8;
+            self.pad += 8 * self.at_marker as u32;
         }
     }
+
 
     #[inline]
     fn bits(&mut self, k: u32) -> u32 {
@@ -256,6 +261,7 @@ impl<'a> Bits<'a> {
         self.buf = 0;
         self.n = 0;
         self.at_marker = false;
+        self.pad = 0;
     }
 }
 
@@ -777,6 +783,8 @@ fn decode_scan<const COMPACT: bool>(
             }
             if p + 1 < data.len() && data[p] == 0xFF && (0xD0..=0xD7).contains(&data[p + 1]) {
                 p += 2;
+            } else {
+                br.pad = 1; // no such marker: the data has not come back
             }
             br.pos = p;
             eobrun = 0;
@@ -785,8 +793,10 @@ fn decode_scan<const COMPACT: bool>(
             }
         }
         let (ux, uy) = (done % units_x, done / units_x);
-        if single {
-            decode_block(&mut f.comps[sc[0]], &mut br, &mut eobrun, ux, uy)?;
+        if progressive && br.n < br.pad {
+            // Cut short: what the scans before made of these blocks stands, as in libjpeg.
+        } else if single {
+            decode_block(&mut f.comps[sc[0]], &mut br, &mut eobrun, ux, uy).or_else(|e| if br.n < br.pad { Ok(()) } else { Err(e) })?;
         } else {
             for &ci in &sc {
                 let (h, v) = (f.comps[ci].h, f.comps[ci].v);
@@ -800,7 +810,7 @@ fn decode_scan<const COMPACT: bool>(
         done += 1;
     }
     let p = next_marker(data, br.pos);
-    if p + 1 >= data.len() && br.at_marker && br.pos >= data.len() {
+    if p + 1 >= data.len() && br.pad > 0 {
         // Ran off the end of the file inside the scan.
         return Err(Error::Truncated);
     }
