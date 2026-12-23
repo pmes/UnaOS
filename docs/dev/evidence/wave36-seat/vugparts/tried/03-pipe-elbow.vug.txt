@@ -1,0 +1,33 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1p1 sketch=s1 x=0 y=0
+circle od sketch=s1 centre=s1p1 r=17
+point s1p2 sketch=s1 x=0 y=0
+circle id sketch=s1 centre=s1p2 r=14
+sketch s2 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point s2p3 sketch=s2 x=50 y=0
+arc w0 sketch=s2 centre=s2p3 r=50 start=1.570796326795 end=3.14159265359
+sweep pipe sketch=s1 outer=od path=s2
+sketch s3 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s3p4 sketch=s3 x=0 y=0
+circle f1 sketch=s3 centre=s3p4 r=32
+point s3p5 sketch=s3 x=0 y=0
+circle g1 sketch=s3 centre=s3p5 r=14
+extrude fa sketch=s3 outer=f1 dir=[0 0 1] length=8 as=join into=pipe
+sketch s4 o=[50 0 50] z=[-1 0 0] x=[0 1 0]
+point s4p6 sketch=s4 x=0 y=0
+circle f2 sketch=s4 centre=s4p6 r=32
+point s4p7 sketch=s4 x=0 y=0
+circle g2 sketch=s4 centre=s4p7 r=14
+extrude fb sketch=s4 outer=f2 dir=[-1 0 0] length=8 as=join into=pipe
+# the bolt holes
+sketch s5 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s5p8 sketch=s5 x=24.5 y=0
+circle h1 sketch=s5 centre=s5p8 r=3.3
+extrude ba sketch=s5 outer=h1 dir=[0 0 1] length=8 as=cut into=pipe
+pattern pa of=ba kind=circular axis_o=[0 0 0] axis_d=[0 0 1] angle=full count=4
+sketch s6 o=[50 0 50] z=[-1 0 0] x=[0 1 0]
+point s6p9 sketch=s6 x=24.5 y=0
+circle h2 sketch=s6 centre=s6p9 r=3.3
+extrude bb sketch=s6 outer=h2 dir=[-1 0 0] length=8 as=cut into=pipe
+pattern pb of=bb kind=circular axis_o=[50 0 50] axis_d=[-1 0 0] angle=full count=4

@@ -373,6 +373,15 @@ pub(super) fn cell_loop(s: Surface, uv: UvBox, cell: UvBox, reversed: bool, cand
 /// all the way along they are one edge to every other test here, and an order read off them would be an order of rounding.
 const PARTED: f64 = 1.0;
 
+/// How far an edge gets from its start: its chord, an arc past half a turn its diameter (FLAT-INTO-ROUND, LEDGER SR1751: a whole circle
+/// comes back to its start, and its chord of nothing had it taken for the line it touches there).
+fn reach(s: &Seg2) -> f64 {
+    match s {
+        Seg2::Arc(a) if libm::fabs(a.sweep) > PI => 2.0 * a.radius,
+        _ => (s.end() - s.start()).mag(),
+    }
+}
+
 /// THE dart arrangement (lifted unchanged out of `split_planar` by CUT-CURVED, LEDGER SR1559, so the cut cylinder road
 /// uses the same one): dart 2i runs piece i forward, 2i + 1 backward; `segs[d]` gives each dart's start direction and
 /// `from[d]` its start vertex; the result is the face cycles, each region on its darts' left.
@@ -405,7 +414,7 @@ fn arrange(segs: &[Seg2], from: &[u32], k: usize, id: Id, tol: Tol) -> Result<Ve
                 for o in &outd[x..y] {
                     let s = &segs[o.2];
                     let bend = start_bend(s).ok_or(contact("tangent curves meet", k, id, id))?;
-                    run.push((bend, (s.end() - s.start()).mag(), o.2));
+                    run.push((bend, reach(s), o.2));
                 }
                 run.sort_by(|p, q| p.0.partial_cmp(&q.0).unwrap_or(Ordering::Equal));
                 for w in run.windows(2) {

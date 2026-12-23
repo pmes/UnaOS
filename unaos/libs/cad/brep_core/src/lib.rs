@@ -239,9 +239,38 @@ impl Refusal {
             Refusal::NotClosedForm { a: SurfaceKind::Cylinder, b: SurfaceKind::Torus } | Refusal::NotClosedForm { a: SurfaceKind::Torus, b: SurfaceKind::Cylinder } => {
                 Some(CYL_TORUS.into())
             }
+            // FLAT-INTO-ROUND (LEDGER SR1751): the boolean's contacts, each with its short name after it.
+            Refusal::Contact { what, .. } if *what == boolean::SLIVER => Some((*what).into()),
+            Refusal::Contact { what, .. } => Some(alloc::format!("{} ({what})", contact_words(what)?)),
+            Refusal::CoEdgeCount { .. } => Some(alloc::format!("{} (more than two faces on one edge)", contact_words("solids meet along an edge")?)),
             _ => None,
         }
     }
+}
+
+/// FLAT-INTO-ROUND (LEDGER SR1751): what the boolean met, and what to do about it, by a contact's short name.
+fn contact_words(what: &str) -> Option<&'static str> {
+    Some(match what {
+        "tangent faces" => {
+            "a flat and a round only touch along a line there, and the flat runs on past it (a rod lying on a plate, a hole that grazes a side); \
+             move one into the other a little, or clear of it"
+        }
+        "tangent edges" => "an edge only touches a round edge there and runs on past it; move one of them a little, or make one narrower",
+        "edge tangent to face" => "an edge only touches a round face there and runs on past it; move one of them a little, or change its size a little",
+        "tangent curves meet" => "two edges run into each other there without an angle between them; move one of them a little, or change its size a little",
+        "faces touch at a point" => "two faces only touch at a point there; move one of them a little into the other, or clear of it",
+        "edge meets edge" | "sub-face sample on a boundary" | "section along an edge" => {
+            "two edges lie within a few millionths of a millimetre of each other there and do not meet; draw them at the same place, or further apart"
+        }
+        "solids meet at a vertex" => "the bodies would hang together at one point only; let them overlap, or keep them apart",
+        "solids meet along an edge" => "the bodies would hang together along one edge only; let them overlap, or keep them apart",
+        "partial overlap of coincident cylinder faces" => {
+            "two round faces of one size and axis lie on each other over part of their turn only; make one a little larger, or draw both as one outline"
+        }
+        "coincident cone, sphere or torus faces" => "two tapered or rounded faces lie on each other; make one a little larger, or draw both as one outline",
+        "fillet regions meet" => "two of the roundings or chamfers run into each other; make them smaller, or do one after the other",
+        _ => return None,
+    })
 }
 
 /// CUT-TORUS (SR1670): what a cylinder across a torus says: its edge has no exact curve (torcut.rs).

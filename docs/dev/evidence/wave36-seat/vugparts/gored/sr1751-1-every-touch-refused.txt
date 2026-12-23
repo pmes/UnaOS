@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- w == Where::Boundary && flat.surface
++ false && w == Where::Boundary && flat.surface
+
+red: a_bar_with_a_disc_on_each_end, a_slot_cut_as_a_box_and_two_holes, an_ear_drawn_as_a_round_on_a_box, a_bar_a_little_too_wide_or_narrow, the_wall_left_is_one_face
+panicked at unaos/libs/cad/brep_core/tests/flat_round.rs:60:66:
+discs 8 thick, seam 0.00, bar first true: Contact { what: "tangent faces", a: Id(25), b: Id(8) }
+reverted, the file the same to the byte

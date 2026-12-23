@@ -1,0 +1,15 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1p1 sketch=s1 x=0 y=0
+circle c sketch=s1 centre=s1p1 r=20
+extrude cap sketch=s1 outer=c dir=[0 0 1] length=18
+sketch s2 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s2p2 sketch=s2 x=19.2 y=0
+point s2p3 sketch=s2 x=20.6 y=-1.4
+point s2p4 sketch=s2 x=20.6 y=1.4
+line g0 sketch=s2 a=s2p2 b=s2p3
+line g1 sketch=s2 a=s2p3 b=s2p4
+line g2 sketch=s2 a=s2p4 b=s2p2
+extrude kn sketch=s2 outer=g0 dir=[0 0 1] length=18 as=cut into=cap
+pattern kns of=kn kind=circular axis_o=[0 0 0] axis_d=[0 0 1] angle=full count=12
+chamfer top on=kns edges=[[edge [extrude cap_end 0 0] [swept extrude c]]] d1=1 d2=1

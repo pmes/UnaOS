@@ -1,0 +1,103 @@
+use std::f64::consts::PI;
+fn h(a: f64, b: f64) -> f64 { a.hypot(b) }
+/// Concave corner at (a, b), quadrant (sa, sb) of the air, filled by a round r.
+fn fill(p: f64, q: f64, a: f64, b: f64, sa: f64, sb: f64, r: f64) -> bool {
+    let (x, y) = ((p - a) * sa, (q - b) * sb);
+    x >= 0.0 && y >= 0.0 && x < r && y < r && h(x - r, y - r) > r
+}
+fn nut(x: f64, y: f64, z: f64) -> bool {
+    let c = 3f64.sqrt() * 0.5; let rho = h(x, y); let t30 = (PI / 6.0).tan(); let w = z.min(8.4 - z);
+    w > 0.0 && y.abs() < 8.0 && (c * x + 0.5 * y).abs() < 8.0 && (c * x - 0.5 * y).abs() < 8.0 && rho < 7.6 + w / t30 && rho > 4.25 && rho > 5.15 - w
+}
+fn pulley(x: f64, y: f64, z: f64) -> bool {
+    let rho = h(x, y); if rho < 8.0 || (x > 0.0 && x < 10.3 && y.abs() < 2.5) { return false }
+    let w = if z > 16.0 { 32.0 - z } else { z }; if w < 0.0 { return false }
+    if rho < 16.0 { return true }
+    if w < 6.0 { return fill(rho, w, 16.0, 6.0, 1.0, -1.0, 3.0) }
+    if rho > 40.0 || (rho - 39.0) + (7.0 - w) > 1.0 { return false }
+    let (t, s, c) = { let a = 19f64.to_radians(); (a.tan(), a.sin(), a.cos()) };
+    if rho > 29.0 && w > 9.5 + (40.0 - rho) * t { return false }
+    // The lip: centre 1 in from the rim and 1 off the wall.
+    let (cr, cz) = (39.0, 9.5 + t - 1.0 / c); let (a, b) = (rho - cr, w - cz);
+    let beta = b / c; let alpha = a - beta * s;
+    !(alpha > 0.0 && beta > 0.0 && h(a, b) > 1.0)
+}
+fn elbow(x: f64, y: f64, z: f64) -> bool {
+    let leg = |rho: f64, a: f64, b: f64, along: f64| -> bool { along > 0.0 && ((rho > 14.0 && rho < 17.0 && along < 20.0) || (along < 8.0 && rho > 14.0 && rho < 32.0 && h(a.abs() - 24.5, b) > 3.3 && h(a, b.abs() - 24.5) > 3.3)) };
+    if leg(h(x, y), x, y, z) || leg(h(y, z - 70.0), y, z - 70.0, 70.0 - x) { return true }
+    if x < 50.0 && z > 20.0 { let q = h(50.0 - x, z - 20.0) - 50.0; let r = h(q, y); return r > 14.0 && r < 17.0 }
+    false
+}
+fn hinge(x: f64, y: f64, z: f64) -> bool {
+    if !(y > 0.0 && y < 60.0) { return false }
+    if x > -6.0 && x < 5.5 && ((y > 12.0 && y < 24.0) || (y > 36.0 && y < 48.0)) { return false }
+    let r = h(x, z - 4.5); let a = (z - 4.5).atan2(x);
+    let roll = r > 2.5 && r < 4.5 && !(a > -PI / 2.0 && a < 0.35);
+    let leaf = x > 0.0 && x < 30.0 && z > 0.0 && z < 2.0;
+    if !(roll || leaf) { return false }
+    // csink 8 at the inside face (z 2) or outside: face w2 is z = 2
+    ![10.0, 30.0, 50.0].iter().any(|c| { let d = h(x - 12.0, y - c); x > 5.0 && (d < 2.25 || d < 4.0 - (2.0 - z)) })
+}
+fn pillow(x: f64, y: f64, z: f64) -> bool {
+    let k = 30.0 * (PI / 8.0).tan();
+    let q = 0.5f64.sqrt(); let m = (30.0 + k) / 2.0; let (dx, dz) = (x - m, z - 40.0 - m);
+    let up = (dx + dz) * q; let off = h((dx - dz) * q, y - 8.0);
+    if off < 2.5 && up < 5.0 && up > -15.0 { return false }
+    if off < 6.0 && up >= 0.0 && up < 5.0 { return true }
+    if !(y > 0.0 && y < 40.0 && z > 0.0) { return false }
+    let s = h(x, z - 40.0); if s < 15.0 || (s < 21.0 && y < 15.0) { return false }
+    if z < 14.0 { let sx = (x.abs() - 52.0).abs(); return x.abs() < 70.0 && !(h((sx - 4.0).max(0.0), y - 20.0) < 5.5) }
+    let body = if x < 0.0 { if z > 40.0 { s < 30.0 } else { x > -30.0 } } else { x < 30.0 && z < 70.0 && (x + z - 40.0) * q < 30.0 };
+    body || fill(x.abs(), z, 30.0, 14.0, 1.0, 1.0, 4.0)
+}
+fn cap(x: f64, y: f64, z: f64) -> bool {
+    let rho = h(x, y); if rho > 20.0 || z < 0.0 || z > 18.0 || (rho < 13.25 && z < 14.0) { return false }
+    if rho > 18.0 && z > 16.0 && h(rho - 18.0, z - 16.0) > 2.0 { return false }
+    let st = PI / 24.0; let a = y.atan2(x); let a = a - st * (a / st).round(); let (u, v) = (rho * a.cos(), rho * a.sin());
+    !(u - 19.2 > v.abs())
+}
+fn clevis(x: f64, y: f64, z: f64) -> bool {
+    let rho = h(x, y);
+    if z < 0.0 { return z > -35.0 && ((rho < 10.0 && rho < 10.0 - 2.0 + (z + 35.0)) || fill(rho, z, 10.0, 0.0, 1.0, -1.0, 2.0)) }
+    if y.abs() >= 15.0 || h(x, z - 40.0) < 6.0 { return false }
+    if y.abs() < 7.0 && (z > 20.0 || h(y, z - 20.0) < 7.0) { return false }
+    let s = if z < 40.0 { 15.0 - x.abs() } else { 15.0 - h(x, z - 40.0) };
+    s > 0.0 && !(s < 2.0 && y.abs() > 13.0 && h(2.0 - s, y.abs() - 13.0) > 2.0)
+}
+fn gear(x: f64, y: f64, z: f64) -> bool {
+    let rho = h(x, y); if rho < 10.0 || (x > 0.0 && x < 12.8 && y.abs() < 3.0) || z < 0.0 || z > 30.0 { return false }
+    if z > 16.0 { return (rho < 18.0 && rho < 17.0 + 30.0 - z) || fill(rho, z, 18.0, 16.0, 1.0, 1.0, 3.0) && !hole(x, y) }
+    rho < 50.0 && rho < 49.0 + z.min(16.0 - z) && !hole(x, y)
+}
+fn hole(x: f64, y: f64) -> bool { let st = PI / 3.0; let a = y.atan2(x); let a = a - st * (a / st).round(); let r = h(x, y); h(r * a.cos() - 34.0, r * a.sin()) < 9.0 }
+fn bracket(x: f64, y: f64, z: f64) -> bool {
+    if !(y > 0.0 && y < 40.0 && x > 0.0 && z > 0.0) { return false }
+    let yy = y.min(40.0 - y);
+    if y > 18.0 && y < 22.0 && x > 3.0 && z > 3.0 && x + z < 31.0 { return true }
+    if x < 6.0 && z < 6.0 { let r = h(6.0 - x, 6.0 - z); return r > 3.0 && r < 6.0 }
+    if z < 3.0 { return x < 60.0 && !(x > 54.0 && yy < 6.0 && h(x - 54.0, 6.0 - yy) > 6.0) && h(((x - 42.0).abs() - 5.0).max(0.0), y - 10.0) >= 3.3 }
+    x < 3.0 && z < 50.0 && !(z > 44.0 && yy < 6.0 && h(z - 44.0, 6.0 - yy) > 6.0) && h(((y - 10.0).abs() - 5.0).max(0.0), z - 34.0) >= 3.3
+}
+fn main() {
+    let n: u64 = 40_000_000;
+    let g = 1.2207440846057596f64; let (a1, a2, a3) = (1.0 / g, 1.0 / (g * g), 1.0 / (g * g * g));
+    let parts: [(&str, fn(f64, f64, f64) -> bool, [f64; 6]); 9] = [
+        ("01-hex-nut", nut, [-9.3, 9.3, -8.0, 8.0, 0.0, 8.4]), ("02-v-pulley-bore-chamfer-left-out", pulley, [-40.0, 40.0, -40.0, 40.0, 0.0, 32.0]),
+        ("03-pipe-elbow-with-legs", elbow, [-32.0, 70.0, -32.0, 32.0, 0.0, 102.0]), ("04-hinge-leaf", hinge, [-4.5, 30.0, 0.0, 60.0, 0.0, 9.0]),
+        ("05-pillow-block", pillow, [-70.0, 70.0, 0.0, 40.0, 0.0, 74.0]), ("06-screw-cap", cap, [-20.0, 20.0, -20.0, 20.0, 0.0, 18.0]),
+        ("07-clevis-fork", clevis, [-15.0, 15.0, -15.0, 15.0, -35.0, 55.0]), ("08-gear-blank", gear, [-50.0, 50.0, -50.0, 50.0, 0.0, 30.0]),
+        ("09-sheet-bracket", bracket, [0.0, 60.0, 0.0, 40.0, 0.0, 50.0])];
+    let dir = std::env::args().nth(1).unwrap();
+    for (name, f, b) in parts {
+        let mut c = 0u64;
+        for i in 1..=n { let i = i as f64; let (p, q, r) = ((0.5 + i * a1).fract(), (0.5 + i * a2).fract(), (0.5 + i * a3).fract());
+            if f(b[0] + (b[1] - b[0]) * p, b[2] + (b[3] - b[2]) * q, b[4] + (b[5] - b[4]) * r) { c += 1 } }
+        let v = c as f64 / n as f64 * (b[1] - b[0]) * (b[3] - b[2]) * (b[5] - b[4]);
+        let d = doc_core::read(&std::fs::read_to_string(format!("{dir}/{name}.vug")).unwrap()).unwrap();
+        let r = doc_core::replay(&d, d.tol);
+        let got = brep_core::volume(&r.bodies[0].brep).unwrap();
+        println!("{name}: built {got:.3}, counted {v:.3}, apart {:.1e}", (got - v) / v);
+    }
+    let e = PI * (289.0 - 196.0) * (40.0 + 25.0 * PI) + 2.0 * 8.0 * PI * (1024.0 - 289.0 - 4.0 * 3.3 * 3.3);
+    println!("elbow, closed form {e}");
+}

@@ -375,6 +375,15 @@ fn flows_on(s: &Brep, k: usize, fi: usize, fo: usize, efaces: &[Vec<u32>], cosur
     })
 }
 
+/// FLAT-INTO-ROUND (LEDGER SR1751): whether a flat and a round that touch along a line do so on the flat's OWN edge: a bar as wide as the
+/// disc at its end, the box of a slot and its round ends, a hinge's leaf and its knuckle. The flat stops there, so the two bodies part
+/// on the line: it is the flat's edge printed on the round, whose two sides are then told apart as any two pieces are. A flat that runs on
+/// past the line (a rod lying on a plate, a hole that grazes a side) is refused as before, by its edges mostly, before this is asked; so is, when it is sewn, a rod that rests on
+/// an edge, where four faces meet.
+fn ends_on(flat: &Face, w: Where, round: &Face) -> bool {
+    w == Where::Boundary && flat.surface.kind() == SurfaceKind::Plane && round.surface.kind() == SurfaceKind::Cylinder
+}
+
 /// The boundary pieces (working edges) of a face, from its edges' piece rows.
 fn bound_of(fedges: &[u32], pieces: &[Vec<(u32, bool)>]) -> Vec<u32> {
     fedges.iter().flat_map(|&e| pieces[e as usize].iter().map(|p| p.0)).collect()
@@ -687,7 +696,8 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                 continue;
             }
             let flows = (wa == Where::Boundary && flows_on(a, 0, fa, fb, &efaces[0], &cosurf, m, tol)) || (wb == Where::Boundary && flows_on(b, 1, fb, fa, &efaces[1], &cosurf, m, tol));
-            if !flows && outward(&a.faces[fa], m)?.cross(outward(&b.faces[fb], m)?).mag() <= tol.ang {
+            let ends = ends_on(&a.faces[fa], wa, &b.faces[fb]) || ends_on(&b.faces[fb], wb, &a.faces[fa]);
+            if !flows && !ends && outward(&a.faces[fa], m)?.cross(outward(&b.faces[fb], m)?).mag() <= tol.ang {
                 return Err(contact("tangent faces", 0, ida, idb));
             }
             if wa == Where::Boundary || wb == Where::Boundary {

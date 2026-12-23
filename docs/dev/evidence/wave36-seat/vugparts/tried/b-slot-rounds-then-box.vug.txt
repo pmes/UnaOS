@@ -1,0 +1,28 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1p1 sketch=s1 x=-30 y=-15
+point s1p2 sketch=s1 x=30 y=-15
+point s1p3 sketch=s1 x=30 y=15
+point s1p4 sketch=s1 x=-30 y=15
+line b0 sketch=s1 a=s1p1 b=s1p2
+line b1 sketch=s1 a=s1p2 b=s1p3
+line b2 sketch=s1 a=s1p3 b=s1p4
+line b3 sketch=s1 a=s1p4 b=s1p1
+extrude pl sketch=s1 outer=b0 dir=[0 0 1] length=6
+sketch s3 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s3p5 sketch=s3 x=-8 y=0
+circle c1 sketch=s3 centre=s3p5 r=4
+point s3p6 sketch=s3 x=8 y=0
+circle c2 sketch=s3 centre=s3p6 r=4
+extrude l sketch=s3 outer=c1 dir=[0 0 1] length=6 as=cut into=pl
+extrude r sketch=s3 outer=c2 dir=[0 0 1] length=6 as=cut into=pl
+sketch s2 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s2p7 sketch=s2 x=-8 y=-4
+point s2p8 sketch=s2 x=8 y=-4
+point s2p9 sketch=s2 x=8 y=4
+point s2p10 sketch=s2 x=-8 y=4
+line q0 sketch=s2 a=s2p7 b=s2p8
+line q1 sketch=s2 a=s2p8 b=s2p9
+line q2 sketch=s2 a=s2p9 b=s2p10
+line q3 sketch=s2 a=s2p10 b=s2p7
+extrude mid sketch=s2 outer=q0 dir=[0 0 1] length=6 as=cut into=pl

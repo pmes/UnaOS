@@ -1,0 +1,10 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1p1 sketch=s1 x=0 y=0
+circle c sketch=s1 centre=s1p1 r=10
+extrude sh sketch=s1 outer=c dir=[0 0 1] length=50
+fillet nose on=sh edges=[[edge [extrude cap_end 0 0] [swept extrude c]]] r=4
+sketch s2 o=[0 -20 47] z=[0 1 0] x=[1 0 0]
+point s2p2 sketch=s2 x=0 y=0
+circle q sketch=s2 centre=s2p2 r=2
+extrude x sketch=s2 outer=q dir=[0 1 0] length=40 as=cut into=sh

@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! VUGPARTS (LEDGER SR1751 on): the parts of docs/dev/evidence/wave36-seat/vugparts/parts, as a person would first draw them, to figures got
+//! without the program: hand sums where there is one, else a count of 40 million points against the drawing (run/counted.txt there), which
+//! tells 3e-5.
+
+use brep_core::{Tol, tessellate, validate, volume};
+use doc_core::{read, replay};
+
+/// The one body of a kept part, sound and watertight; its volume.
+fn part(name: &str) -> f64 {
+    let p = format!("{}/../../../../docs/dev/evidence/wave36-seat/vugparts/parts/{name}.vug", env!("CARGO_MANIFEST_DIR"));
+    let d = read(&std::fs::read_to_string(&p).unwrap()).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let r = replay(&d, d.tol);
+    assert!(r.failures.is_empty(), "{name}: {}", r.failures[0]);
+    assert_eq!(r.bodies.len(), 1, "{name}");
+    let b = &r.bodies[0].brep;
+    validate(b, Tol::DEFAULT).unwrap();
+    assert_eq!(b.solids.len(), 1, "{name}");
+    assert_eq!(tessellate(b, 0.1, Tol::DEFAULT).unwrap().mesh.boundary_loops().unwrap().len(), 0, "{name}");
+    volume(b).unwrap()
+}
+
+#[test]
+fn each_part_is_the_part_drawn() {
+    let pi = std::f64::consts::PI;
+    for (name, want) in [
+        ("01-hex-nut", 1339.495), ("04-hinge-leaf-rolled", 4258.065), ("05-pillow-block", 155885.190), ("06-screw-cap", 14279.455),
+        ("07-clevis-fork", 39855.031), ("08-gear-blank", 105387.323), ("09-sheet-bracket", 13156.590),
+    ] {
+        let got = part(name);
+        assert!(((got - want) / want).abs() < 3e-5, "{name}: {got} and counted {want}");
+    }
+    // The leaf; three knuckles less what the leaf already holds of them; the pin's hole; three countersunk holes.
+    let x = (4.5f64 * 4.5 - 2.5 * 2.5).sqrt();
+    let shared = x * 2.0 - 4.5 * x + (x * 2.5 + 4.5 * 4.5 * (x / 4.5).asin()) / 2.0;
+    let screw = pi * 2.25 * 2.25 * 0.25 + pi / 3.0 * (64.0 - 2.25f64.powi(3));
+    let hinge = 3600.0 + 36.0 * (pi * 20.25 - shared) - 36.0 * pi * 6.25 - 3.0 * screw;
+    let link = 9600.0 + 2.0 * (50.0 * pi * 12.0 + 50.0 * pi * 4.0) - 16.0 * pi * 12.0;
+    for (name, want) in [("04-hinge-leaf", hinge), ("11-link", link)] {
+        let got = part(name);
+        assert!(((got - want) / want).abs() < 1e-12, "{name}: {got} and {want}");
+    }
+}
+
+/// A person reads what is wrong and what to do, not the program's own names for it.
+#[test]
+fn a_contact_is_said_in_words() {
+    let text = "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint a sketch=s x=0 y=-10\npoint b sketch=s x=60 y=-10\npoint c sketch=s x=60 y=10\npoint d sketch=s x=0 y=10\n\
+line l0 sketch=s a=a b=b\nline l1 sketch=s a=b b=c\nline l2 sketch=s a=c b=d\nline l3 sketch=s a=d b=a\nextrude bar sketch=s outer=l0 dir=[0 0 1] length=8\nsketch t o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint m sketch=t x=30 y=0\ncircle k sketch=t centre=m r=10\n\
+extrude boss sketch=t outer=k dir=[0 0 1] length=12 as=join into=bar\n";
+    let d = read(text).unwrap();
+    let r = replay(&d, d.tol);
+    let said = r.failures[0].to_string();
+    assert_eq!(said, "line 15, boss: Brep: an edge only touches a round edge there and runs on past it; move one of them a little, or make one narrower (tangent edges)");
+}

@@ -1,0 +1,19 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1p1 sketch=s1 x=0 y=-10
+point s1p2 sketch=s1 x=60 y=-10
+point s1p3 sketch=s1 x=60 y=10
+point s1p4 sketch=s1 x=0 y=10
+line b0 sketch=s1 a=s1p1 b=s1p2
+line b1 sketch=s1 a=s1p2 b=s1p3
+line b2 sketch=s1 a=s1p3 b=s1p4
+line b3 sketch=s1 a=s1p4 b=s1p1
+extrude bar sketch=s1 outer=b0 dir=[0 0 1] length=8
+sketch s2 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s2p5 sketch=s2 x=0 y=0
+circle e1 sketch=s2 centre=s2p5 r=10
+extrude end1 sketch=s2 outer=e1 dir=[0 0 1] length=12 as=join into=bar
+point s2p6 sketch=s2 x=60 y=0
+circle e2 sketch=s2 centre=s2p6 r=10
+extrude end2 sketch=s2 outer=e2 dir=[0 0 1] length=12 as=join into=bar
+hole h on=bar face=[extrude cap_start 0 0] at=[0 0] d=8 depth=thru

@@ -1,0 +1,109 @@
+01-hex-nut-no-bore-chamfer.vug: 0 failure(s)
+   body nut at b: vol Ok(1362.65080324395) faces 11 valid Ok("ok") step Ok((Ok(1362.6508032439503), Ok("ok")))
+      mesh [Ok((0, 240, 1369.8817099043272)), Ok((0, 440, 1365.1755292599676)), Ok((0, 832, 1363.4322334167393))]
+01-hex-nut.vug: 0 failure(s)
+   body nut at in: vol Ok(1339.4941237943408) faces 13 valid Ok("ok") step Ok((Ok(1339.4941237943412), Ok("ok")))
+      mesh [Ok((0, 312, 1347.1924356162547)), Ok((0, 564, 1342.177072690576)), Ok((0, 1056, 1340.3241091227212))]
+02-v-pulley-bore-chamfer-left-out.vug: 0 failure(s)
+   body pul at lips: vol Ok(81020.63967202968) faces 21 valid Ok("ok") step Ok((Ok(81020.63967202968), Ok("ok")))
+      mesh [Ok((0, 3696, 80632.2131401265)), Ok((0, 9060, 80886.50908212463)), Ok((0, 27108, 80980.37589305411))]
+02-v-pulley.vug: 1 failure(s)
+   FAIL line 42, mouth: line 42, mouth: Brep(Unsupported("fillet of a partial circle edge"))
+03-pipe-elbow-with-legs.vug: 0 failure(s)
+   body pipe at pb: vol Ok(69389.12009425768) faces 20 valid Ok("ok") step Ok((Ok(69389.12009425726), Ok("ok")))
+      mesh [Ok((0, 4732, 69117.34167283315)), Ok((0, 11184, 69299.8685913259)), Ok((0, 30428, 69362.02450667047))]
+03-pipe-elbow.vug: 6 failure(s)
+   FAIL line 16, fa: line 16, fa: Brep: a round hole or boss runs across a rounded edge or a bend and not along its axis: that edge has no exact curve, so it is not built; keep it clear of the rounding, or make the rounding smaller
+   FAIL line 22, fb: line 22, fb: Upstream: waits on fa, which did not replay
+   FAIL line 27, ba: line 27, ba: Upstream: waits on fa, which did not replay
+   FAIL line 28, pa: line 28, pa: Upstream: waits on ba, which did not replay
+   FAIL line 32, bb: line 32, bb: Upstream: waits on fa, which did not replay
+   FAIL line 33, pb: line 33, pb: Upstream: waits on bb, which did not replay
+04-hinge-leaf-tubes-on-a-plate.vug: 5 failure(s)
+   FAIL line 15, kn1: line 15, kn1: Brep(Contact { what: "tangent faces", a: Id(26), b: Id(8) })
+   FAIL line 16, kns: line 16, kns: Upstream: waits on kn1, which did not replay
+   FAIL line 20, pin: line 20, pin: Upstream: waits on kn1, which did not replay
+   FAIL line 21, sc: line 21, sc: Upstream: waits on kn1, which did not replay
+   FAIL line 22, scs: line 22, scs: Upstream: waits on sc, which did not replay
+04-hinge-leaf.vug: 0 failure(s)
+   body leaf at scs: vol Ok(4258.116562440391) faces 26 valid Ok("ok") step Ok((Ok(4258.116562440409), Ok("ok")))
+      mesh [Ok((0, 506, 4222.392024772235)), Ok((0, 812, 4245.084453976787)), Ok((0, 1406, 4254.10544534987))]
+05-pillow-block-boss-at-28.vug: 1 failure(s)
+   FAIL line 52, grease: line 52, grease: Hole: the hole only just touches another face of the body (edge tangent to face); move it or change its size a little
+05-pillow-block.vug: 0 failure(s)
+   body body at grease: vol Ok(155884.2432200887) faces 28 valid Ok("ok") step Ok((Ok(155884.24322008793), Ok("ok")))
+      mesh [Ok((0, 928, 155965.84042809712)), Ok((0, 1566, 155913.73522295945)), Ok((0, 2764, 155892.73247024135))]
+06-screw-cap-round-grooves.vug: 0 failure(s)
+   body cap at knurls: vol Ok(14198.426850866474) faces 101 valid Ok("ok") step Ok((Ok(14198.426850866477), Ok("ok")))
+      mesh [Ok((0, 6486, 14272.353782374705)), Ok((0, 25152, 14221.330382488051)), Ok((0, 126564, 14203.351012456544))]
+06-screw-cap-stopped-short.vug: 0 failure(s)
+   body cap at knurls: vol Ok(14367.85409166251) faces 150 valid Ok("ok") step Ok((Ok(14367.854091662512), Ok("ok")))
+      mesh [Ok((0, 1094, 14402.04688119202)), Ok((0, 1924, 14376.565246809592)), Ok((0, 4604, 14368.094557602062))]
+06-screw-cap.vug: 0 failure(s)
+   body cap at knurls: vol Ok(14279.511171163731) faces 149 valid Ok("ok") step Ok((Ok(14279.511171163756), Ok("ok")))
+      mesh [Ok((0, 2530, 14346.986068676624)), Ok((0, 8898, 14299.228633105782)), Ok((0, 37856, 14282.713957686681))]
+07-clevis-fork-ears-not-eased.vug: 0 failure(s)
+   body fork at tip: vol Ok(40070.87177814481) faces 16 valid Ok("ok") step Ok((Ok(40070.87177814457), Ok("ok")))
+      mesh [Ok((0, 766, 39922.08868880043)), Ok((0, 1590, 40018.57247647714)), Ok((0, 4006, 40054.98929064067))]
+07-clevis-fork.vug: 0 failure(s)
+   body fork at ears: vol Ok(39855.033100764456) faces 22 valid Ok("ok") step Ok((Ok(39855.03310076435), Ok("ok")))
+      mesh [Ok((0, 1126, 39698.25111233834)), Ok((0, 2510, 39799.839302833076)), Ok((0, 6814, 39838.255455190905))]
+08-gear-blank.vug: 0 failure(s)
+   body blank at rims: vol Ok(105387.79496131468) faces 19 valid Ok("ok") step Ok((Ok(105387.79496131468), Ok("ok")))
+      mesh [Ok((0, 2644, 104973.031024688)), Ok((0, 5546, 105249.51997237699)), Ok((0, 13916, 105345.90726202395))]
+09-sheet-bracket.vug: 0 failure(s)
+   body br at gus: vol Ok(13156.52469295344) faces 26 valid Ok("ok") step Ok((Ok(13156.52469295356), Ok("ok")))
+      mesh [Ok((0, 296, 13130.751622836418)), Ok((0, 460, 13148.338908616175)), Ok((0, 760, 13153.693309745031))]
+10-hand-wheel.vug: 4 failure(s)
+   FAIL line 9, spoke: line 9, spoke: Brep: a round hole or boss runs across a rounded edge or a bend and not along its axis: that edge has no exact curve, so it is not built; keep it clear of the rounding, or make the rounding smaller
+   FAIL line 10, spokes: line 10, spokes: Upstream: waits on spoke, which did not replay
+   FAIL line 14, hub: line 14, hub: Upstream: waits on spoke, which did not replay
+   FAIL line 24, bore: line 24, bore: Upstream: waits on spoke, which did not replay
+a-link-same-thickness.vug: 3 failure(s)
+   FAIL line 15, end1: line 15, end1: Brep(Contact { what: "tangent faces", a: Id(23), b: Id(8) })
+   FAIL line 18, end2: line 18, end2: Upstream: waits on end1, which did not replay
+   FAIL line 19, h: line 19, h: Upstream: waits on end1, which did not replay
+a-link-thicker-ends.vug: 3 failure(s)
+   FAIL line 15, end1: line 15, end1: Brep(Contact { what: "tangent faces", a: Id(23), b: Id(8) })
+   FAIL line 18, end2: line 18, end2: Upstream: waits on end1, which did not replay
+   FAIL line 19, h: line 19, h: Upstream: waits on end1, which did not replay
+b-slot-box-then-rounds.vug: 2 failure(s)
+   FAIL line 27, l: line 27, l: Brep(Contact { what: "tangent faces", a: Id(45), b: Id(8) })
+   FAIL line 28, r: line 28, r: Upstream: waits on l, which did not replay
+b-slot-rounds-then-box.vug: 1 failure(s)
+   FAIL line 28, mid: line 28, mid: Brep(Contact { what: "tangent faces", a: Id(36), b: Id(23) })
+c-clevis-ears-as-a-round.vug: 1 failure(s)
+   FAIL line 14, ears: line 14, ears: Brep(Contact { what: "tangent faces", a: Id(23), b: Id(8) })
+c-clevis-ears-by-fillet-14.vug: 0 failure(s)
+   body fork at ears: vol Ok(33476.282401553995) faces 8 valid Ok("ok") step Ok((Ok(33476.282401553995), Ok("ok")))
+c-clevis-ears-by-fillet-full.vug: 1 failure(s)
+   FAIL line 12, ears: line 12, ears: RadiusTooLarge: the rounding or chamfer runs into another edge there; keep it under 15 mm
+d-bracket-bent-by-fillet.vug: 0 failure(s)
+   body br at cor: vol Ok(13156.5246929536) faces 26 valid Ok("ok") step Ok((Ok(13156.524692953573), Ok("ok")))
+e-cap-rim-after-knurl.vug: 1 failure(s)
+   FAIL line 15, top: line 15, top: AmbiguousEdge("edge [extrude cap_end 0 0] [swept extrude c]")
+e-shaft-end-after-flat-chamfer.vug: 1 failure(s)
+   FAIL line 16, end: line 16, end: Brep(Unsupported("fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot"))
+e-shaft-end-after-flat-fillet.vug: 1 failure(s)
+   FAIL line 16, end: line 16, end: Brep(Unsupported("fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot"))
+e-shaft-end-after-keyway-chamfer.vug: 1 failure(s)
+   FAIL line 16, end: line 16, end: Brep(Unsupported("fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot"))
+e-shaft-end-after-keyway-fillet.vug: 1 failure(s)
+   FAIL line 16, end: line 16, end: Brep(Unsupported("fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot"))
+f-boss-foot-after-rib.vug: 1 failure(s)
+   FAIL line 24, foot: line 24, foot: Brep(Unsupported("fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot"))
+g-wheel-flat-spokes.vug: 2 failure(s)
+   FAIL line 15, sp: line 15, sp: Brep(Unsupported("a cut across the bend of a pipe or a whole ring: that is not built yet; cut the straight part beside the bend, or, for a leg or a flange on a bend, sweep the legs and the bend as one path"))
+   FAIL line 16, sps: line 16, sps: Upstream: waits on sp, which did not replay
+g-wheel-handle-hole.vug: 1 failure(s)
+   FAIL line 9, sp: line 9, sp: Brep(Unsupported("a cut across the bend of a pipe or a whole ring: that is not built yet; cut the straight part beside the bend, or, for a leg or a flange on a bend, sweep the legs and the bend as one path"))
+g-wheel-with-a-web.vug: 1 failure(s)
+   FAIL line 9, web: line 9, web: Brep(Unsupported("a cut across the bend of a pipe or a whole ring: that is not built yet; cut the straight part beside the bend, or, for a leg or a flange on a bend, sweep the legs and the bend as one path"))
+h-cross-hole-through-rounded-end.vug: 1 failure(s)
+   FAIL line 10, x: line 10, x: Brep: a round hole or boss runs across a rounded edge or a bend and not along its axis: that edge has no exact curve, so it is not built; keep it clear of the rounding, or make the rounding smaller
+i-bare-bend-square-flange.vug: 1 failure(s)
+   FAIL line 22, hh: line 22, hh: Brep: a round hole or boss runs across a rounded edge or a bend and not along its axis: that edge has no exact curve, so it is not built; keep it clear of the rounding, or make the rounding smaller
+i-bend-round-flange-solid-bar.vug: 0 failure(s)
+   body pipe at hh: vol Ok(97043.81881608203) faces 5 valid Ok("ok") step Ok((Ok(97043.81881608206), Ok("ok")))
+i-bend-with-side-hole.vug: 1 failure(s)
+   FAIL line 14, hh: line 14, hh: Brep(Unsupported("a cut across the bend of a pipe or a whole ring: that is not built yet; cut the straight part beside the bend, or, for a leg or a flange on a bend, sweep the legs and the bend as one path"))

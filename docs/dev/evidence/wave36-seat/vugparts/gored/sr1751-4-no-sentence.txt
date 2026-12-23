@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/lib.rs
+- "tangent edges" => "an edge only
++ "tangent edge" => "an edge only
+
+red: what_only_touches_is_refused_in_words
+panicked at unaos/libs/cad/brep_core/tests/flat_round.rs:44:36:
+no sentence: Contact { what: "tangent edges", a: Id(11), b: Id(3) }
+reverted, the file the same to the byte

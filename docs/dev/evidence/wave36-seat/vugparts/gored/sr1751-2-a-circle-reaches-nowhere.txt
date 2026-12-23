@@ -1,0 +1,8 @@
+unaos/libs/cad/brep_core/src/bool/split.rs
+- Seg2::Arc(a) if libm::fabs(a.sweep) > PI => 2.0 * a.radius,
++ (nothing)
+
+red: knuckles_on_a_leaf
+panicked at unaos/libs/cad/brep_core/tests/flat_round.rs:28:34:
+and the pin's hole: Contact { what: "tangent curves meet", a: Id(57), b: Id(57) }
+reverted, the file the same to the byte

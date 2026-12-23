@@ -1,0 +1,22 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1p1 sketch=s1 x=0 y=0
+circle od sketch=s1 centre=s1p1 r=17
+point s1p2 sketch=s1 x=0 y=0
+circle id sketch=s1 centre=s1p2 r=14
+sketch s2 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point s2p3 sketch=s2 x=50 y=0
+arc w0 sketch=s2 centre=s2p3 r=50 start=1.570796326795 end=3.14159265359
+sweep pipe sketch=s1 outer=od path=s2
+sketch s3 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s3p4 sketch=s3 x=-30 y=-30
+point s3p5 sketch=s3 x=30 y=-30
+point s3p6 sketch=s3 x=30 y=30
+point s3p7 sketch=s3 x=-30 y=30
+line h0 sketch=s3 a=s3p4 b=s3p5
+line h1 sketch=s3 a=s3p5 b=s3p6
+line h2 sketch=s3 a=s3p6 b=s3p7
+line h3 sketch=s3 a=s3p7 b=s3p4
+point s3p8 sketch=s3 x=0 y=0
+circle hi sketch=s3 centre=s3p8 r=14
+extrude hh sketch=s3 outer=h0 dir=[0 0 1] length=8 as=join into=pipe

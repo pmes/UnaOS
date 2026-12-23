@@ -1,0 +1,36 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 -15 0] z=[0 -1 0] x=[1 0 0]
+point s1p1 sketch=s1 x=-15 y=0
+point s1p2 sketch=s1 x=15 y=0
+line p0 sketch=s1 a=s1p1 b=s1p2
+point s1p3 sketch=s1 x=15 y=0
+point s1p4 sketch=s1 x=15 y=40
+line p1 sketch=s1 a=s1p3 b=s1p4
+point s1p5 sketch=s1 x=0 y=40
+arc p2 sketch=s1 centre=s1p5 r=15 start=0 end=3.14159265359
+point s1p6 sketch=s1 x=-15 y=40
+point s1p7 sketch=s1 x=-15 y=0
+line p3 sketch=s1 a=s1p6 b=s1p7
+extrude fork sketch=s1 outer=p0 dir=[0 1 0] length=30
+sketch s2 o=[-20 0 0] z=[1 0 0] x=[0 1 0]
+point s2p8 sketch=s2 x=7 y=60
+point s2p9 sketch=s2 x=-7 y=60
+line j0 sketch=s2 a=s2p8 b=s2p9
+point s2p10 sketch=s2 x=-7 y=60
+point s2p11 sketch=s2 x=-7 y=20
+line j1 sketch=s2 a=s2p10 b=s2p11
+point s2p12 sketch=s2 x=0 y=20
+arc j2 sketch=s2 centre=s2p12 r=7 start=3.14159265359 end=6.28318530718
+point s2p13 sketch=s2 x=7 y=20
+point s2p14 sketch=s2 x=7 y=60
+line j3 sketch=s2 a=s2p13 b=s2p14
+extrude gap sketch=s2 outer=j0 dir=[1 0 0] length=40 as=cut into=fork
+hole pin on=fork face=[extrude cap_start 0 0] at=[0 40] d=12 depth=thru
+sketch s3 o=[0 0 0] z=[0 0 -1] x=[1 0 0]
+point s3p15 sketch=s3 x=0 y=0
+circle sh sketch=s3 centre=s3p15 r=10
+extrude shank sketch=s3 outer=sh dir=[0 0 -1] length=35 as=join into=fork
+fillet neck on=shank edges=[[edge [swept extrude p0] [operand 1 [swept extrude sh]]]] r=2
+chamfer tip on=neck edges=[[edge [operand 1 [extrude cap_end 0 0]] [operand 1 [swept extrude sh]]]] d1=2 d2=2
+thread th on=fork face=[operand 1 [swept extrude sh]] std=M20 class=6g
+fillet ears on=tip edges=[[edge [extrude cap_start 0 0] [swept extrude p1]] [edge [extrude cap_start 0 0] [swept extrude p2]] [edge [extrude cap_start 0 0] [swept extrude p3]] [edge [extrude cap_end 0 0] [swept extrude p1]] [edge [extrude cap_end 0 0] [swept extrude p2]] [edge [extrude cap_end 0 0] [swept extrude p3]]] r=2

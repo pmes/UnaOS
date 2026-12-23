@@ -464,14 +464,27 @@ fn a_cut_that_splits_the_plate_is_refused_at_the_pull() {
     refused_at_the_pull(f, [20.0, 15.0, -5.0], "MultipleSolids(2)");
 }
 
-/// brep_core's own refusal, by its own name: a box cut 5 deep into a rod's end cap across its cylinder wall.
+/// brep_core's own refusal, in its own sentence: a box as wide as a rod and running on past the lines it touches it along.
 #[test]
-fn a_brep_core_refusal_is_shown_at_the_pull_by_its_own_name() {
-    let rod = format!("{HEAD}sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint s1p sketch=s1 x=20 y=15\ncircle s1o sketch=s1 centre=s1p r=5\nextrude rod sketch=s1 outer=s1o dir=[0 0 1] length=20\n");
-    let mut f = open(&rod);
+fn a_brep_core_refusal_is_shown_at_the_pull_in_its_own_words() {
+    let mut f = open(&rod_r5());
+    let z = 20.0;
+    f.rect([20.0, 15.0, z], [[10.0, 10.0, z], [25.0, 10.0, z], [25.0, 20.0, z], [10.0, 20.0, z]]);
+    refused_at_the_pull(f, [20.0, 15.0, 15.0], "an edge only touches a round");
+}
+
+fn rod_r5() -> String {
+    format!("{HEAD}sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint s1p sketch=s1 x=20 y=15\ncircle s1o sketch=s1 centre=s1p r=5\nextrude rod sketch=s1 outer=s1o dir=[0 0 1] length=20\n")
+}
+
+/// Old -> new (FLAT-INTO-ROUND, SR1751): refused, "tangent faces"; a box exactly as wide as the rod, from its middle out, takes half of it.
+#[test]
+fn a_box_as_wide_as_the_rod_takes_half_its_end() {
+    let mut f = open(&rod_r5());
     let z = 20.0;
     f.rect([20.0, 15.0, z], [[20.0, 10.0, z], [30.0, 10.0, z], [30.0, 20.0, z], [20.0, 20.0, z]]);
-    refused_at_the_pull(f, [20.0, 15.0, 15.0], "Brep(");
+    pull_typed(&mut f, "-5");
+    assert!(rel(f.volume(), PI * 25.0 * 20.0 - PI * 25.0 / 2.0 * 5.0) <= PIN, "{}", f.volume());
 }
 
 // ---- TREE ----
