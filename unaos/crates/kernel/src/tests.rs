@@ -9154,7 +9154,10 @@ pub fn off_pump(name: &'static str, f: fn()) {
             };
             let t0 = crate::arch::ms();
             f();
+            #[cfg(feature = "witness")]
             let (_, high, of) = crate::arch::sched::current_stack_high().unwrap_or_default();
+            #[cfg(not(feature = "witness"))] // no stack paint in this build: 0 = not measured
+            let (high, of) = (0usize, STACK);
             serial_println!("[tests] battery={} over ms={} stack high={} of={}", name, crate::arch::ms().saturating_sub(t0), high, of);
         }
     }
