@@ -25,6 +25,8 @@
 //! * [`card`] — the hover card (AMBERHOVER): context for whatever the pointer rests on, and the preview hook.
 //! * [`face`] — the interactive view: a state machine driven by input events, painted into RGBA.
 //! * [`window`] — the file window: the browser and the by-size view in one, the way between them, its keys and pixels.
+//! * [`grid`] — a folder as a grid of pictures (BROWSER-GRID): what a cell shows, its painter, the step to it and back.
+//! * [`fresh`] — keeping a folder on the screen true while its files change (BROWSER-FRESH).
 //! * [`browse`] — the file browser's rule (FINDERTHUMBS): pictures and glyphs in its rows, its asks, its card.
 //!
 //! Nothing in this crate removes, writes or moves anything: the answers are data a face shows and a person acts on.
@@ -41,9 +43,12 @@ pub mod cells; // AMBERTHUMBS (SR1484): which cells show a picture, where, and a
 pub mod class;
 pub mod face;
 pub mod fit;
+pub mod fresh; // BROWSER-FRESH (SR1832): what changed since, asked of the volume, and what a view does with it
 pub mod fullsave;
+pub mod grid; // BROWSER-GRID (SR1831): the browser's rows as a grid of pictures, and the way between it and the list
 pub mod held;
 pub mod model;
+pub mod trash;
 pub mod treemap;
 #[cfg(feature = "unafs")]
 pub mod unafs_walk;

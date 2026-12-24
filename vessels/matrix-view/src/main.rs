@@ -6,7 +6,8 @@
 //!
 //! Like every vessel this binary is wiring and lifecycle only: the window (ONE Quartzite Surface, on AppKit and, with
 //! `--features gtk`, on GTK), the loop between it and [`matrix::face::FinderFace`], and the command line. Everything the
-//! window shows and does is usage_core's `Window`. It changes no file.
+//! window shows and does is usage_core's `Window`. It changes no file but one: Delete moves what is selected to the Trash, and
+//! Ctrl+Z puts it back (MATRIX-VIEW-TRASH, LEDGER SR1855). It can remove nothing.
 //!
 //! ```text
 //! matrix-view [<folder>] [--size WxH]
@@ -15,6 +16,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bandy::{SMessage, Synapse};
+use matrix::bin::HostTrash;
 use matrix::face::{FinderFace, SURFACE};
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 use usage_core::model::Config;
@@ -47,22 +49,29 @@ fn main() {
     let root = std::fs::canonicalize(&folder).unwrap_or_else(|e| die(&format!("{folder}: {e}")));
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let config = Config { now, old_days: Some(365), old_min_blocks: 2048, whole_volume: false };
-    let face = FinderFace::open(root.clone(), config, size.0, size.1).unwrap_or_else(|e| die(&format!("{folder}: {e}")));
+    let mut face = FinderFace::open(root.clone(), config, size.0, size.1).unwrap_or_else(|e| die(&format!("{folder}: {e}")));
+    face.trash_in(Box::new(HostTrash::of_person(root.clone())));
     window(face, &root.display().to_string(), size);
 }
 
 /// The loop: every message in, and while the window waits for something a frame every 16 ms; what changed goes out.
 #[allow(dead_code)]
-async fn serve(bus: Synapse, mut rx: Receiver<SMessage>, mut face: FinderFace) {
+async fn serve(bus: Synapse, rx: &mut Receiver<SMessage>, face: &mut FinderFace) {
     let mut clock = tokio::time::interval(Duration::from_millis(16));
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut slow = tokio::time::interval(Duration::from_secs(1));
     loop {
         tokio::select! {
             m = rx.recv() => match m {
-                Ok(m) => face.on(&m),
+                Ok(m) => {
+                    face.on(&m);
+                    face.says().into_iter().for_each(|m| bus.fire(m));
+                }
                 Err(RecvError::Lagged(_)) => {}
                 Err(RecvError::Closed) => return,
             },
+            // Whether it waits is asked anew: a file on the screen may have changed.
+            _ = slow.tick() => {}
             _ = clock.tick(), if face.waits() => {
                 if let Some(blit) = face.frame() {
                     bus.fire(blit);
@@ -73,10 +82,11 @@ async fn serve(bus: Synapse, mut rx: Receiver<SMessage>, mut face: FinderFace) {
 }
 
 #[cfg(any(target_os = "macos", all(target_os = "linux", feature = "gtk")))]
-fn window(face: FinderFace, title: &str, size: (i32, i32)) {
+fn window(mut face: FinderFace, title: &str, size: (i32, i32)) {
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().expect("tokio runtime");
     let bus = Synapse::new();
-    rt.spawn(serve(bus.clone(), bus.subscribe(), face));
+    let (b, mut rx) = (bus.clone(), bus.subscribe());
+    rt.spawn(async move { serve(b, &mut rx, &mut face).await });
     let tree = quartzite::tetra::TetraNode::Surface { id: SURFACE.into() };
     quartzite::Backend::new_tetra_vessel("org.unaos.matrix", title, (size.0 as f64, size.1 as f64), tree, bus).run();
     rt.shutdown_background();
@@ -86,3 +96,56 @@ fn window(face: FinderFace, title: &str, size: (i32, i32)) {
 fn window(_: FinderFace, _: &str, _: (i32, i32)) {
     die(&format!("this build has no window for {SURFACE}; build it with --features gtk"));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bandy::TabulaCommand;
+
+    /// What the window has to say reaches the bus, once (MATRIX-VIEW-OPEN, LEDGER SR1833).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_a_person_opens_is_asked_for_on_the_bus() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("notes.txt"), "x").unwrap();
+        let config = Config { now: 1, old_days: None, old_min_blocks: 0, whole_volume: false };
+        let (bus, mut face) = (Synapse::new(), FinderFace::open(d.path().to_path_buf(), config, 300, 200).unwrap());
+        let mut hears = bus.subscribe();
+        let (b, mut rx) = (bus.clone(), bus.subscribe());
+        let loops = tokio::spawn(async move { serve(b, &mut rx, &mut face).await });
+        ["Down", "Return"].iter().for_each(|k| bus.fire(SMessage::BrowserKey((*k).into())));
+        let mut asked = 0;
+        while let Ok(Ok(m)) = tokio::time::timeout(Duration::from_secs(4), hears.recv()).await {
+            asked += matches!(m, SMessage::Tabula(TabulaCommand::EditorOpen { ref path, .. }) if path.ends_with("/notes.txt")) as u32;
+        }
+        loops.abort();
+        assert_eq!(asked, 1);
+    }
+
+    /// A Surface is made after the loop began: it asks, as Quartzite's does when it begins to listen (SURFACE-RESEND, LEDGER
+    /// SR1835), and gets the window's picture, once, though nobody touches anything. Nothing is sent to nobody meanwhile.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_surface_that_listens_late_is_not_left_blank() {
+        let d = tempfile::tempdir().unwrap();
+        let config = Config { now: 1, old_days: None, old_min_blocks: 0, whole_volume: false };
+        let (bus, mut face) = (Synapse::new(), FinderFace::open(d.path().to_path_buf(), config, 300, 200).unwrap());
+        let mut hears = bus.subscribe();
+        let (b, mut rx) = (bus.clone(), bus.subscribe());
+        let loops = tokio::spawn(async move { serve(b, &mut rx, &mut face).await });
+        // How many pictures go out until none has for three seconds; more than four are too many already.
+        let mut pictures = async || {
+            let mut n = 0;
+            while n < 5 && let Ok(Ok(m)) = tokio::time::timeout(Duration::from_secs(3), hears.recv()).await {
+                n += matches!(m, SMessage::SurfaceBlit { url, .. } if url == SURFACE) as u32;
+            }
+            n
+        };
+        let first = pictures().await;
+        bus.fire(SMessage::SurfaceResend { url: SURFACE.into() });
+        let late = pictures().await;
+        loops.abort();
+        assert_eq!((first, late), (1, 1));
+    }
+}
+
+#[cfg(test)]
+mod programs;

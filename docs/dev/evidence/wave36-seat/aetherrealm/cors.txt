@@ -1,0 +1,78 @@
+THE DOCUMENT OF A FRAME: what is asked and what script is told (Chromium 158, cors.py; everything on loopback, a.localhost is the page's site, b.localhost another).
+After "||" for each iframe: contentDocument's address, contentWindow.location.href, contentWindow.length. P: the server's port.
+
+== cookies: a frame of the same site and one of another
+   load 0 | ran http://a.localhost:P/x | load 1 | ran http://b.localhost:P/x || http://a.localhost:P/x http://a.localhost:P/x 0 ; null SecurityError 0
+   > a.localhost /x {"upgrade-insecure-requests": "1", "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/page?p", "cookie": "strict=1; lax=1; none=1; plain=1"}
+   > b.localhost /x {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/", "cookie": "none=1"}
+== cookies: through a redirect to the other site and back
+   load 0 | ran http://b.localhost:P/x | load 1 | ran http://a.localhost:P/x || null SecurityError 0 ; http://a.localhost:P/x http://a.localhost:P/x 0
+   > a.localhost /go?http://b.localhost:P/x {"upgrade-insecure-requests": "1", "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/page?p", "cookie": "strict=1; lax=1; none=1; plain=1"}
+   > b.localhost /x {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/", "cookie": "none=1"}
+   > b.localhost /go?http://a.localhost:P/x {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/", "cookie": "none=1"}
+   > a.localhost /x {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/", "cookie": "strict=1; lax=1; none=1; plain=1"}
+== cookies: a frame of the page's site in one of another
+   ran http://a.localhost:P/x | load 0 || null SecurityError 1
+   > b.localhost /hop?x {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/", "cookie": "none=1"}
+   > a.localhost /x {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://b.localhost:P/", "cookie": "none=1"}
+== cookies set in a frame of another site
+   ran http://b.localhost:P/set | load 0 || null SecurityError 0
+   > b.localhost /set {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/", "cookie": "none=1"}
+== a partitioned cookie: set in the frame
+   load 0 | ran http://b.localhost:P/setpart || null SecurityError 0
+   > b.localhost /setpart {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/", "cookie": "none=1"}
+==   and then
+   load 0 | ran http://b.localhost:P/x || null SecurityError 0
+   > b.localhost /x {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/", "cookie": "none=1; part=1"}
+  at the top of b: {"upgrade-insecure-requests": "1", "sec-fetch-site": "none", "sec-fetch-mode": "navigate", "sec-fetch-user": "?1", "sec-fetch-dest": "document", "cookie": "strict=1; lax=1; none=1; plain=1"}
+== X-Frame-Options and frame-ancestors, from another site
+   load 3 | ran http://b.localhost:P/x | load 1 | load 2 | load 0 || null SecurityError 0 ; null SecurityError 0 ; null SecurityError 0 ; null SecurityError 0
+   > b.localhost /deny {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/", "cookie": "none=1; part=1"}
+   > b.localhost /same {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/", "cookie": "none=1; part=1"}
+   > b.localhost /anc {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/", "cookie": "none=1; part=1"}
+   > b.localhost /x {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/", "cookie": "none=1; part=1"}
+==   from the page's own
+   load 1 | load 2 | load 3 | ran http://a.localhost:P/same | ran http://a.localhost:P/anc | ran http://a.localhost:P/x | load 0 || null SecurityError 0 ; http://a.localhost:P/same http://a.localhost:P/same 0 ; http://a.localhost:P/anc http://a.localhost:P/anc 0 ; http://a.localhost:P/x http://a.localhost:P/x 0
+   > a.localhost /deny {"upgrade-insecure-requests": "1", "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/page?p", "cookie": "strict=1; lax=1; none=1; plain=1"}
+   > a.localhost /same {"upgrade-insecure-requests": "1", "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/page?p", "cookie": "strict=1; lax=1; none=1; plain=1"}
+   > a.localhost /anc {"upgrade-insecure-requests": "1", "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/page?p", "cookie": "strict=1; lax=1; none=1; plain=1"}
+   > a.localhost /x {"upgrade-insecure-requests": "1", "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/page?p", "cookie": "strict=1; lax=1; none=1; plain=1"}
+==   SAMEORIGIN and self, own site in another's frame
+   load 0 | load 1 || null SecurityError 1 ; null SecurityError 1
+   > b.localhost /hop?same {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/", "cookie": "none=1; part=1"}
+   > b.localhost /hop?anc {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/", "cookie": "none=1; part=1"}
+   > a.localhost /same {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://b.localhost:P/", "cookie": "none=1"}
+   > a.localhost /anc {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://b.localhost:P/", "cookie": "none=1"}
+== frame-src self
+   load 1 | ran http://a.localhost:P/x | load 0 | load 3 | load 2 || null SecurityError 0 ; http://a.localhost:P/x http://a.localhost:P/x 0 ; null SecurityError 0 ; null SecurityError 0
+   > a.localhost /x {"upgrade-insecure-requests": "1", "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/page?p", "cookie": "strict=1; lax=1; none=1; plain=1"}
+   > a.localhost /go?http://b.localhost:P/x {"upgrade-insecure-requests": "1", "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/page?p", "cookie": "strict=1; lax=1; none=1; plain=1"}
+== kinds of answer
+   load 6 | load 0 | ran http://b.localhost:P/404 | load 2 | data ran | load 4 || null SecurityError 0 ; about:blank about:blank 0 ; null SecurityError 0 ; about:blank about:blank 0 ; null SecurityError 0 ; about:blank about:blank 0 ; null SecurityError 0
+   > b.localhost /404 {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/", "cookie": "none=1; part=1"}
+   > b.localhost /204 {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/", "cookie": "none=1; part=1"}
+   > b.localhost /text {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/", "cookie": "none=1; part=1"}
+   > b.localhost /dl {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/", "cookie": "none=1; part=1"}
+== images in a frame of another site: of the page's site and of its own
+   load 0 || null SecurityError 0
+   > b.localhost /hopimg {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/", "cookie": "none=1; part=1"}
+   > a.localhost /x?img {"sec-fetch-site": "cross-site", "sec-fetch-mode": "no-cors", "sec-fetch-dest": "image", "referer": "http://b.localhost:P/", "cookie": "none=1"}
+   > b.localhost /x?img {"sec-fetch-site": "same-origin", "sec-fetch-mode": "no-cors", "sec-fetch-dest": "image", "referer": "http://b.localhost:P/hopimg", "cookie": "none=1; part=1"}
+== a link in a frame of another site, to its own
+   load 0 | ran http://b.localhost:P/x || null SecurityError 0
+   > b.localhost /hoplink {"upgrade-insecure-requests": "1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://a.localhost:P/", "cookie": "none=1; part=1"}
+   > b.localhost /x {"upgrade-insecure-requests": "1", "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", "referer": "http://b.localhost:P/hoplink", "cookie": "none=1; part=1"}
+
+IN AETHER (tests/frame_cors.rs, src/security/address.rs)
+  Asked as a navigation is: mode navigate, destination iframe, the target's own cookies by the site of the page and of every document around the frame.
+  Shown only if every document around it may (X-Frame-Options, frame-ancestors) and the page's frame-src allows each hop. A frame in an engine of its own keeps
+  the policies its answer brought; one of the page's origin is still under the page's alone (owed: AETHER-FRAME-CSP-OWN).
+  data: and blob: frames as they were, but frame-src is asked of them now; javascript: runs in the frame's realm as before; file: only in a page that is a file.
+  Six documents under way for a page, 24 for the program; 128 frames a page, 16 deep, past which a frame stays empty and the console says so once; 64 MiB a document.
+  A refusal, a failure and a page of another site are one to script. Not alike is the time: what is refused here is refused without a connection, so `load` comes
+  within a turn of the loop where a loaded page takes a round trip. For an address the page wrote itself that says nothing it did not know. For a NAME it says that the
+  name led into the person's network (after the lookup). Chromium differs in the same way.
+FOUND AND NOT BUILT
+  Pictures, stylesheets and sockets still send every cookie to every site, in every page: SameSite is asked of fetch, scripts and frames only (AETHER-COOKIE-SITE-MEDIA).
+  The page's own address is not kept, so a page with a name counts as the internet's, and one on a home network may not frame another site there
+  (AETHER-ADDRESS-SPACE; Chromium asks the person, which is owed with it).

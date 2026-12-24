@@ -2765,7 +2765,7 @@ fn interactive_validation(vm: &mut Vm, form: usize) -> bool {
         }
         ok &= valid;
     }
-    if let Some(f) = first.filter(|f| dom::is_connected(*f) && !super::toplayer::is_inert(*f)) {
+    if let Some(f) = first.filter(|f| super::window::frames::script_may_focus() && dom::is_connected(*f) && !super::toplayer::is_inert(*f)) {
         super::html::focus_update(vm, Some(f));
     }
     ok

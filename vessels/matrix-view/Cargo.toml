@@ -25,4 +25,8 @@ gtk = ["quartzite/gtk"]
 macos = ["quartzite/macos"]
 
 [dev-dependencies]
+# MATRIX-VIEW-BUS (LEDGER SR1838): the real programs beside the window on one bus, in the tests only.
+facet = { path = "../../handlers/facet" }
+stria = { path = "../../handlers/stria" }
+tabula = { path = "../../handlers/tabula" }
 tempfile = "3"

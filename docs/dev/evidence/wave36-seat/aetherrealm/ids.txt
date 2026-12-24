@@ -1,0 +1,34 @@
+AETHER-ID-OWNER (SR1770): what script could reach through the engine's hidden natives, and what guards each now.
+
+Why before the realm: the seat's condition 3 of AETHER-FRAME-REALM says the mailbox is the only road between two engines. The natives below
+are properties of every page's global (`__port`, `__worker`, ...), writable and in script's reach, and what they name lives in stores of the
+whole process. So they were a road from any document to any other, tabs included, and older than frames with engines of their own.
+
+FOUND AND CURED (each tried from a second document on a second thread by naming every id from 1 to 399; tests/id_owner.rs)
+  native                what script could do                                                              now
+  __blob_url_register   make a `blob:` address of ANY origin: the origin was an argument. A frame that     the origin is the engine's to
+                        loads itself from such an address is of the page's origin, and runs in the         say; an opaque one is nobody
+                        page's engine.                                                                     else's ("null" was shared by all)
+  __blob_url_resolve    read any blob whose address is known, by naming its origin                         the same
+  __blob_url_revoke     take it away                                                                       the same
+  __port post           speak as any MessagePort of the process                                            only the realm that has the port
+  __port ship, close,   take a port out of its realm, close it                                             the same
+    collected
+  __port adopt          take a port in flight to someone else, with the messages waiting in it             only the realm its message is for,
+                                                                                                           or the one that shipped it
+  port ids in a         name ports the sender does not have                                                ids it did not ship are left out
+    message
+  __worker post,        speak to any worker, end it                                                        only the realm that made it
+    terminate, shared
+  __bc post, close      speak through, and close, any BroadcastChannel whatever its origin                  only the document that has it
+  __locks release,      let go of anyone's lock                                                            only the document that asked
+    abort
+  __idb schema, close,  any operation on anyone's open database connection or transaction                   only the document that opened it
+    begin, read, ...
+  __sc_de               a message is text; made by hand it could name any global as the constructor of a    a list of the views and errors
+                        "view" or an "error": `Function`, so code of the sender's choice became a
+                        function of the reader's realm inside its data
+
+READ AND FOUND CLEAN
+  __net_*, __cache, __storage, __storage_manager, __sw, __mse, __fonts, __canvas_*, __ei, __anim, __ric, __obs, __tt, __clipboard, __td_queue:
+  what they name is per engine, or the key is made by the engine from the page's own address.

@@ -539,7 +539,7 @@ fn global_frames_length(vm: &mut Vm, _ctx: &CallCtx) -> JsResult<Value> {
 
 fn global_origin(_vm: &mut Vm, _ctx: &CallCtx) -> JsResult<Value> {
     let u = super::page_url();
-    Ok(s(&url::Url::parse(&u).map(|u| super::html::url_part(&u, "origin")).unwrap_or_else(|_| "null".into())))
+    Ok(s(&crate::frame_identity::serialized().unwrap_or_else(|| url::Url::parse(&u).map(|u| super::html::url_part(&u, "origin")).unwrap_or_else(|_| "null".into()))))
 }
 
 fn window_open(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
@@ -558,21 +558,7 @@ fn dialog_stub(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 
 fn window_scroll(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let which = callee_str(vm, ctx);
-    let a = arg(vm, ctx, 0);
-    let (mut x, mut y) = (None, None);
-    if let Value::Object(o) = &a {
-        let l = vm.get(*o, &PropertyKey::from_str("left"))?;
-        let t = vm.get(*o, &PropertyKey::from_str("top"))?;
-        if !l.is_undefined() {
-            x = Some(vm.to_number(&l)?);
-        }
-        if !t.is_undefined() {
-            y = Some(vm.to_number(&t)?);
-        }
-    } else if ctx.argc >= 2 {
-        x = Some(vm.to_number(&a)?);
-        y = Some(vm.to_number(&arg(vm, ctx, 1))?);
-    }
+    let (x, y) = frames::scroll_args(vm, ctx)?;
     super::cssom::page_scroll_to(x, y, which == "scrollBy"); // AETHERWINDOWSCROLLAPPLY (SR1177): requested; the next frame applies it through the wheel's arm
     Ok(Value::Undefined)
 }
@@ -1123,19 +1109,19 @@ fn default_view(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 }
 
 fn cookie_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    let d = this_doc(vm, ctx)?;
+    let d = this_doc(vm, ctx)?; if crate::frame_identity::is_opaque() { return throw_dom(vm, "SecurityError", "The document is sandboxed and lacks the 'allow-same-origin' flag."); } // SR1743
     if d != dom::main_doc() {
         return Ok(s(""));
     }
     crate::ledger::record_dom("document.cookie:get");
-    Ok(s(&crate::net::cookies_for(&super::page_url())))
+    Ok(s(&crate::net::page_cookies(&super::page_url())))
 }
 
 fn cookie_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    let d = this_doc(vm, ctx)?;
+    let d = this_doc(vm, ctx)?; if crate::frame_identity::is_opaque() { return throw_dom(vm, "SecurityError", "The document is sandboxed and lacks the 'allow-same-origin' flag."); } // SR1743
     let v = string(vm, &arg(vm, ctx, 0))?;
     if d == dom::main_doc() && !v.trim().is_empty() {
-        crate::net::set_cookie(&super::page_url(), &v);
+        crate::net::page_set_cookie(&super::page_url(), &v);
         crate::ledger::record_dom("document.cookie:set");
     }
     Ok(Value::Undefined)
@@ -1210,8 +1196,8 @@ fn doc_hidden(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 }
 
 fn doc_has_focus(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_doc(vm, ctx)?;
-    Ok(Value::Bool(true))
+    let d = this_doc(vm, ctx)?;
+    Ok(Value::Bool(frames::has_focus(d)))
 }
 
 fn active_element(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
@@ -1455,9 +1441,9 @@ pub fn install(vm: &mut Vm) {
     global_accessor(vm, "window", global_self, None, None, true);
     global_accessor(vm, "document", global_document, None, None, true);
     global_accessor(vm, "location", location_get, Some(location_put), None, true);
-    global_accessor(vm, "top", global_self, None, None, true);
+    global_accessor(vm, "top", frames::windows::global_top, None, None, true);
     for name in ["self", "frames", "parent"] {
-        global_accessor(vm, name, global_self, Some(replaceable_set), Some(name), false);
+        global_accessor(vm, name, if name == "parent" { frames::windows::global_parent } else { global_self }, Some(replaceable_set), Some(name), false);
     }
     for name in ["innerWidth", "innerHeight", "outerWidth", "outerHeight", "scrollX", "scrollY", "pageXOffset", "pageYOffset", "devicePixelRatio", "screenX", "screenY", "screenLeft", "screenTop"] {
         global_accessor(vm, name, global_number, Some(replaceable_set), Some(name), false);
@@ -1471,7 +1457,7 @@ pub fn install(vm: &mut Vm) {
     global_accessor(vm, "history", history_get, None, None, false);
     global_accessor(vm, "navigator", navigator_get, None, None, false);
     global_accessor(vm, "screen", screen_get, Some(replaceable_set), Some("screen"), false);
-    data(vm, g, "name", s(""), WEC);
+    data(vm, g, "name", s(&crate::frame_identity::name()), WEC);
     data(vm, g, "status", s(""), WEC);
 
     global_op(vm, "setTimeout", 1, set_timeout, None);
@@ -1490,7 +1476,7 @@ pub fn install(vm: &mut Vm) {
     // `getSelection` is the Selection API's (js/selection.rs installs it on the global): the old stub that
     // shadowed it returned an object with no `collapse`/`modify` (AETHERWPT3 fold, SR138).
     for name in ["alert", "confirm", "prompt", "print", "stop", "focus", "blur", "close"] {
-        global_op(vm, name, 0, dialog_stub, Some(name));
+        global_op(vm, name, 0, if name == "focus" { frames::top_focus } else { dialog_stub }, Some(name));
     }
     // AETHERWPT3 (SR138): the window open steps (HTML §7.2.2.1), auxiliary contexts in js/frames.rs.
     global_op(vm, "open", 0, window_open, None);

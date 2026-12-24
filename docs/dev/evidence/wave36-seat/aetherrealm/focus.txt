@@ -1,0 +1,84 @@
+== same origin
+  load || T  | BODY true sel= || F  | BODY false sel= r=0
+  script in the frame: x2.focus(), nobody has touched anything || T  | BODY true sel= || F w:focus +x2 | x2 true sel= r=undefined
+    after || T w:blur | f true sel= || F  | x2 true sel= r=0
+  click a || T w:focus +a | a true sel= || F -x2 w:blur | BODY false sel= r=0
+  script in the frame: x2.focus(), the person is in the page || T  | a true sel= || F w:focus +x2 | x2 true sel= r=undefined
+    after || T -a w:blur | f true sel= || F  | x2 true sel= r=0
+  click a || T w:focus +a | a true sel= || F -x2 w:blur | BODY false sel= r=0
+  the page: f.focus() || T -a w:blur +f | f true sel= || F w:focus | BODY true sel= r=0
+  the page: f.blur() || T w:focus -f | BODY true sel= || F w:blur | BODY false sel= r=0
+  the page: f.contentWindow.focus() || T +a -a w:blur | f true sel= || F w:focus | BODY true sel= r=0
+  the page: a.focus() || T w:focus +a | a true sel= || F w:blur | BODY false sel= r=0
+  script in the frame: window.focus() || T  | a true sel= || F w:focus | BODY true sel= r=undefined
+    after || T -a w:blur | f true sel= || F  | BODY true sel= r=0
+  script in the frame: parent.focus() || T  | f true sel= || F w:blur | BODY false sel= r=undefined
+    after || T w:focus | BODY true sel= || F  | BODY false sel= r=0
+  a.focus() || T +a | a true sel= || F  | BODY false sel= r=0
+  Tab || T -a w:blur | f true sel= || F w:focus +x1 | x1 true sel= r=0
+  Tab || T  | f true sel= || F -x1 +x2 | x2 true sel=field r=0
+  Tab || T  | f true sel= || F -x2 +x3 | x3 true sel=field r=0
+  Tab || T w:focus +b | b true sel= || F -x3 w:blur | BODY false sel=field r=0
+  Tab || T -b w:blur w:focus w:focus | BODY false sel= || F  | BODY false sel=field r=0
+  Tab || T +a | a true sel= || F  | BODY false sel=field r=0
+  Shift+Tab || T -a w:blur w:focus +b | b true sel= || F  | BODY false sel=field r=0
+  Shift+Tab || T -b w:blur | f true sel= || F w:focus +x3 | x3 true sel=field r=0
+  Shift+Tab || T  | f true sel= || F -x3 +x2 | x2 true sel=field r=0
+  Shift+Tab || T  | f true sel= || F -x2 +x1 | x1 true sel=field r=0
+  Shift+Tab || T w:focus +a | a true sel= || F -x1 w:blur | BODY false sel=field r=0
+  Shift+Tab || T -a w:blur w:focus w:focus | BODY false sel= || F  | BODY false sel=field r=0
+  drag over the page's words || T  | BODY true sel=page words he || F  | BODY false sel=field r=0
+  drag over the frame's words || T w:blur | f true sel=page words he || F w:focus | BODY true sel=frame words he r=0
+  drag from the page into the frame || T w:focus | BODY true sel=page words he || F w:blur | BODY false sel=frame words he r=0
+  drag from the frame out || T w:blur | f true sel=page words he || F w:focus | BODY true sel=frame words he r=0
+  Ctrl+A with the frame || T  | f true sel=page words he || F  | BODY true sel=1
+frame words here
+
+l r=0
+  click a || T w:focus +a | a true sel=page words he || F w:blur | BODY false sel=1
+frame words here
+
+l r=0
+== sandbox=allow-scripts
+  load || T  | BODY true sel= || F  | BODY false sel= r=0
+  script in the frame: x2.focus(), nobody has touched anything || T  | BODY true sel= || F  | BODY false sel= r=undefined
+    after || T  | BODY true sel= || F  | BODY false sel= r=0
+  click a || T +a | a true sel= || F  | BODY false sel= r=0
+  script in the frame: x2.focus(), the person is in the page || T  | a true sel= || F  | BODY false sel= r=undefined
+    after || T  | a true sel= || F  | BODY false sel= r=0
+  click a || T  | a true sel= || F  | BODY false sel= r=0
+  the page: f.focus() || T -a w:blur +f | f true sel= || F w:focus | BODY true sel= r=0
+  the page: f.blur() || T w:focus -f | BODY true sel= || F w:blur | BODY false sel= r=0
+  the page: f.contentWindow.focus() || T +a -a w:blur | f true sel= || F w:focus | BODY true sel= r=0
+  the page: a.focus() || T w:focus +a | a true sel= || F w:blur | BODY false sel= r=0
+  script in the frame: window.focus() || T  | a true sel= || F  | BODY false sel= r=undefined
+    after || T  | a true sel= || F  | BODY false sel= r=0
+  script in the frame: parent.focus() || T  | a true sel= || F  | BODY false sel= r=undefined
+    after || T  | a true sel= || F  | BODY false sel= r=0
+  a.focus() || T  | a true sel= || F  | BODY false sel= r=0
+  Tab || T -a w:blur | f true sel= || F w:focus +x1 | x1 true sel= r=0
+  Tab || T  | f true sel= || F -x1 +x2 | x2 true sel=field r=0
+  Tab || T  | f true sel= || F -x2 +x3 | x3 true sel=field r=0
+  Tab || T w:focus +b | b true sel= || F -x3 w:blur | BODY false sel=field r=0
+  Tab || T -b w:blur w:focus w:focus | BODY false sel= || F  | BODY false sel=field r=0
+  Tab || T +a | a true sel= || F  | BODY false sel=field r=0
+  Shift+Tab || T -a w:blur w:focus +b | b true sel= || F  | BODY false sel=field r=0
+  Shift+Tab || T -b w:blur | f true sel= || F w:focus +x3 | x3 true sel=field r=0
+  Shift+Tab || T  | f true sel= || F -x3 +x2 | x2 true sel=field r=0
+  Shift+Tab || T  | f true sel= || F -x2 +x1 | x1 true sel=field r=0
+  Shift+Tab || T w:focus +a | a true sel= || F -x1 w:blur | BODY false sel=field r=0
+  Shift+Tab || T -a w:blur w:focus w:focus | BODY false sel= || F  | BODY false sel=field r=0
+  drag over the page's words || T  | BODY true sel=page words he || F  | BODY false sel=field r=0
+  drag over the frame's words || T w:blur | f true sel=page words he || F w:focus | BODY true sel=frame words he r=0
+  drag from the page into the frame || T w:focus | BODY true sel=page words he || F w:blur | BODY false sel=frame words he r=0
+  drag from the frame out || T w:blur | f true sel=page words he || F w:focus | BODY true sel=frame words he r=0
+  Ctrl+A with the frame || T  | f true sel=page words he || F  | BODY true sel=frame words he r=0
+  click a || T w:focus +a | a true sel=page words he || F w:blur | BODY false sel=frame words he r=0
+== autofocus in a frame of another origin
+  load || T  | BODY true sel= || F  | BODY false sel= r=0
+
+WHAT IS OURS AND NOT CHROMIUM'S (tests/frame_focus.rs)
+  Tab past the page's last stop leaves the page's window its focus here (SR1296); Chromium gives it to its own bars.
+  On the way past a frame of another origin with nothing to stop at, the page's window and the frame's hear a blur and a focus; Chromium knows beforehand.
+  A frame two or more levels down that has the focus gives it to the document around it or a frame beside it, not to the page (AETHER-FRAME-FOCUS-FAR).
+  A frame whose engine has not looked at its last Tab for a second is left behind by the next one.

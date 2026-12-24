@@ -1,0 +1,105 @@
+Chromium 158, real wheel and key events over its debugging port (scroll.py). A page of 3000 px with a frame of 300 by 200 at (100, 50), 900 px of content in it.
+Each line: what was done | the page's offset, the frame's, an inner box's | who heard what (F: the frame, T: the page).
+
+sandboxed
+  load | 0,0,- |  
+  wheel 120 | 0,120,- |  F:wheel! F:scroll
+  wheel 5000 | 0,700,- |  F:wheel! F:scroll
+  wheel 100 more | 100,700,- | T:scroll F:wheel!
+  wheel -60 | 100,640,- |  F:wheel! F:scroll
+  page to 0 | 0,640,- | T:scroll 
+  click in it | 0,640,- |  
+  key 'Home' | 0,0,- |  F:scroll
+  key 'ArrowDown' | 0,40,- |  F:scroll
+  key 'PageDown' | 0,215,- |  F:scroll
+  key ' ' | 0,390,- |  F:scroll
+  key 'End' | 0,700,- |  F:scroll
+  key 'ArrowDown' | 40,700,- | T:scroll 
+  key 'PageDown' | 390,700,- | T:scroll 
+  key 'ArrowUp' | 390,700,- |  
+  key 'Home' | 390,700,- |  
+  key 'ArrowUp' | 350,700,- | T:scroll 
+same origin
+  load | 0,0,- |  
+  wheel 120 | 0,120,- |  F:wheel! F:scroll
+  wheel 5000 | 0,700,- |  F:wheel! F:scroll
+  wheel 100 more | 100,700,- | T:scroll F:wheel!
+  wheel -60 | 100,640,- |  F:wheel! F:scroll
+  page to 0 | 0,640,- | T:scroll 
+  click in it | 0,640,- |  
+  key 'Home' | 0,0,- |  F:scroll
+  key 'ArrowDown' | 0,40,- |  F:scroll
+  key 'PageDown' | 0,215,- |  F:scroll
+  key ' ' | 0,390,- |  F:scroll
+  key 'End' | 0,700,- |  F:scroll
+  key 'ArrowDown' | 40,700,- | T:scroll 
+  key 'PageDown' | 390,700,- | T:scroll 
+  key 'ArrowUp' | 390,660,- |  F:scroll
+  key 'Home' | 390,0,- |  F:scroll
+  key 'ArrowUp' | 350,0,- | T:scroll 
+overscroll-behavior:contain on its html
+  load | 0,0,- |  
+  wheel 120 | 0,120,- |  F:wheel! F:scroll
+  wheel 5000 | 0,700,- |  F:wheel! F:scroll
+  wheel 100 more | 0,700,- |  F:wheel!
+  wheel -60 | 0,640,- |  F:wheel! F:scroll
+overflow:hidden on its html
+  load | 0,0,- |  
+  wheel 120 | 120,0,- | T:scroll F:wheel!
+  wheel 5000 | 2600,0,- | T:wheel T:scroll 
+  wheel 100 more | 2600,0,- | T:wheel 
+  wheel -60 | 2540,0,- | T:wheel T:scroll 
+  page to 0 | 0,0,- | T:scroll 
+  click in it | 0,0,- |  
+  key 'Home' | 0,0,- |  
+  key 'ArrowDown' | 40,0,- | T:scroll 
+  key 'PageDown' | 390,0,- | T:scroll 
+  key ' ' | 390,0,- |  
+  key 'End' | 2600,0,- | T:scroll 
+  key 'ArrowDown' | 2600,0,- |  
+  key 'PageDown' | 2600,0,- |  
+  key 'ArrowUp' | 2560,0,- | T:scroll 
+  key 'Home' | 0,0,- | T:scroll 
+  key 'ArrowUp' | 0,0,- |  
+scrolling=no
+  load | 0,0,- |  
+  wheel 120 | 120,0,- | T:scroll F:wheel!
+  wheel 5000 | 2600,0,- | T:wheel T:scroll 
+  wheel 100 more | 2600,0,- | T:wheel 
+  wheel -60 | 2540,0,- | T:wheel T:scroll 
+a short document
+  load | 0,0,- |  
+  wheel 120 | 120,0,- | T:scroll F:wheel!
+  wheel 5000 | 2600,0,- | T:wheel T:scroll 
+  wheel 100 more | 2600,0,- | T:wheel 
+  wheel -60 | 2540,0,- | T:wheel T:scroll 
+  page to 0 | 0,0,- | T:scroll 
+  click in it | 0,0,- |  
+  key 'Home' | 0,0,- |  
+  key 'ArrowDown' | 40,0,- | T:scroll 
+  key 'PageDown' | 390,0,- | T:scroll 
+  key ' ' | 390,0,- |  
+  key 'End' | 2600,0,- | T:scroll 
+  key 'ArrowDown' | 2600,0,- |  
+  key 'PageDown' | 2600,0,- |  
+  key 'ArrowUp' | 2560,0,- | T:scroll 
+  key 'Home' | 0,0,- | T:scroll 
+  key 'ArrowUp' | 0,0,- |  
+a scrolling box in it
+  load | 0,0,0 |  
+  wheel 120 | 0,0,120 |  F:wheel!
+  wheel 5000 | 0,0,150 |  F:wheel!
+  wheel 100 more | 0,100,150 |  F:wheel! F:scroll
+  wheel -60 | 0,40,150 |  F:wheel! F:scroll
+
+WHAT IS OURS AND NOT CHROMIUM'S (tests/frame_scroll.rs)
+  After a key of a sandboxed frame went on to the page, Chromium gives the next keys to nobody or to the page (the last three lines of "sandboxed"); here they are the
+  frame's again, as in the frame of the page's own origin.
+  A wheel over a frame that does not scroll is heard by the frame each time; Chromium gives the later ones of a row to the page.
+  An answer that takes longer than a second costs the step: the page does not move by what the person did a while ago.
+
+FOUND ON THE WAY AND NOT MINE, IN THE TOP PAGE
+  A script's scrollTo while the page loads is dropped (AETHER-SCROLL-AT-LOAD).
+  A page that gets shorter, or a window that gets taller, leaves it scrolled past its end (AETHER-PAGE-CLAMP; in a frame it is cured).
+  `overflow: hidden` on the root does not stop the person's wheel (AETHER-PAGE-OVERFLOW-HIDDEN, read from the code; in a frame it does).
+  What a box could not take of a wheel step goes on to the page; Chromium spends the step in the box (AETHER-WHEEL-SPENT; in a frame it is spent).

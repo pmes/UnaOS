@@ -313,7 +313,7 @@ pub const PRELUDE: &str = r#"
             terminate(s);
             s.method = method; s.reqURL = u.href; s.async = isAsync; s.reqHeaders = []; s.send = false;
             // AETHERWPT3 (SR138): parsing a blob: URL attaches its entry (File API §8.3.4).
-            s.blobEntry = /^blob:/i.test(u.href) && typeof __blob_url_resolve === 'function' ? __blob_url_resolve(u.href, __here_origin()) : null;
+            s.blobEntry = /^blob:/i.test(u.href) && typeof __blob_url_resolve === 'function' ? __blob_url_resolve(u.href) : null;
             fresh(s);
             if (s.readyState !== 1) {
                 s.readyState = 1;

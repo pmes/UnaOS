@@ -20051,16 +20051,16 @@ hello!</pre>
     #[test]
     fn window_load_waits_subresources_http_iframe() {
         let (port, _) = img_complete_pending_server();
-        let e = window_load_waits_page(port, "<iframe src=\"/cp-slow-wls2.html\" onload=\"L('fl')\"></iframe>", true);
-        assert_eq!(live_loop_log(&e), "rs:interactive,dcl,fl,rs:complete,wl:complete");
+        let mut e = window_load_waits_page(port, "<iframe src=\"/cp-slow-wls2.html\" onload=\"L('fl')\"></iframe>", true); let want = "rs:interactive,dcl,fl,rs:complete,wl:complete"; // SR1773: it comes on a thread of its own, as an img does (SR1223)
+        assert_eq!((live_loop_log(&e).as_str(), live_loop_frames(&mut e, want, 500).as_str()), ("rs:interactive,dcl", want));
     }
 
     /// AETHERWINDOWLOADWAITSSUBRESOURCES (SR1236): a 404 iframe and a refused one each fire their `load` and hold nothing.
     #[test]
     fn window_load_waits_subresources_failing_iframe_does_not_block() {
         let (port, _) = img_complete_pending_server();
-        let e = window_load_waits_page(port, "<iframe src=\"/cp-missing-wls3.html\" onload=\"L('f404')\"></iframe><iframe src=\"http://127.0.0.1:1/wls3\" onload=\"L('fref')\"></iframe>", true);
-        assert_eq!(live_loop_log(&e), "rs:interactive,dcl,f404,fref,rs:complete,wl:complete");
+        let mut e = window_load_waits_page(port, "<iframe src=\"/cp-missing-wls3.html\" onload=\"L('f404')\"></iframe><iframe src=\"http://127.0.0.1:1/wls3\" onload=\"L('fref')\"></iframe>", true); let want = "rs:interactive,dcl,f404,fref,rs:complete,wl:complete"; // SR1773: each on its own thread, in either order
+        assert_eq!(live_loop_frames(&mut e, want, 200).replace("fref,f404", "f404,fref"), want);
     }
 
     /// AETHERWINDOWLOADWAITSSUBRESOURCES (SR1236): an iframe a timer inserts while the load is owed (the eager img re-pointed

@@ -87,11 +87,11 @@ fn log_edit(id: u64, f: impl FnOnce(&mut LogRow)) {
 
 /// One exchange's handle on its log row: records the head, the bytes and the end; a row its exchange
 /// dropped without an end (the page went away, the reader cancelled) ends as `cancelled`.
-struct LogGuard(Option<u64>);
+pub(super) struct LogGuard(Option<u64>);
 
 impl LogGuard {
     /// Begin a row for a request the page `ctx` made (none for an engine-internal request).
-    fn begin(ctx: &crate::security::RequestContext, method: &str, url: &str, sync: bool) -> LogGuard {
+    pub(super) fn begin(ctx: &crate::security::RequestContext, method: &str, url: &str, sync: bool) -> LogGuard {
         if !ctx.has_page {
             return LogGuard(None);
         }
@@ -121,7 +121,7 @@ impl LogGuard {
     }
 
     /// The head: the status and the visible fields (`(name, value)`, any case).
-    fn head(&self, status: u16, headers: &[(String, String)]) {
+    pub(super) fn head(&self, status: u16, headers: &[(String, String)]) {
         if let Some(id) = self.0 {
             let mime = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.clone());
             log_edit(id, |r| {
@@ -131,14 +131,14 @@ impl LogGuard {
         }
     }
 
-    fn bytes(&self, n: usize) {
+    pub(super) fn bytes(&self, n: usize) {
         if let Some(id) = self.0 {
             log_edit(id, |r| r.req.size += n);
         }
     }
 
     /// The end: answered (`None`) or failed with `error`.
-    fn finish(&mut self, error: Option<&str>) {
+    pub(super) fn finish(&mut self, error: Option<&str>) {
         if let Some(id) = self.0.take() {
             log_edit(id, |r| {
                 r.req.done = true;
@@ -189,12 +189,13 @@ pub struct HttpReq {
 /// The transport for one policed exchange: NO cookie jar (cookies are added and stored per hop under the
 /// hop's SameSite / partition context, [`crate::security::cookie_header`]) and NO automatic redirects (each
 /// hop is re-checked: mixed content, CSP, the CORS check on the redirect, the tainted origin).
-fn client(req: &HttpReq) -> Result<gneiss_pal::api::http::blocking::Client, String> {
+fn client(req: &HttpReq, at: Vec<(String, std::net::SocketAddr)>) -> Result<gneiss_pal::api::http::blocking::Client, String> {
     gneiss_pal::api::http::blocking::ClientBuilder::new()
         .user_agent(crate::js::window::USER_AGENT)
         // A long poll or a server-sent stream over fetch may sit idle for minutes between chunks.
         .timeout(Duration::from_millis(if req.timeout_ms > 0 { req.timeout_ms } else { 300_000 }))
         .max_redirects(0)
+        .resolve(at)
         .build()
         .map_err(|e| e.to_string())
 }
@@ -259,7 +260,7 @@ fn preflight(
 /// CSP checks; on the final answer the CORS check (`cors`), CORP (`opaque`), and the header filter.
 pub fn policed_send(req: &HttpReq, ctx: &crate::security::RequestContext) -> Result<Exchange, String> {
     use crate::security::{cors, origin::FetchSite, origin::Origin, refusal};
-    let c = client(req)?;
+    let mut c = client(req, Vec::new())?;
     let mut url = req.url.clone();
     let mut method = req.method.clone();
     let mut body = req.body.clone();
@@ -271,6 +272,13 @@ pub fn policed_send(req: &HttpReq, ctx: &crate::security::RequestContext) -> Res
     for hop in 0..=20u32 {
         if hop > 0 {
             url = ctx.check_hop(&url, true)?;
+        }
+        // SR1773: a frame of a page from the internet does not reach into the person's own network, by no hop.
+        if ctx.destination == "iframe" {
+            let at = crate::security::address::vet(ctx, &url)?;
+            if !at.is_empty() {
+                c = client(req, at)?;
+            }
         }
         let target = Origin::of(&url);
         let same = !ctx.has_page || ctx.client_origin.same_origin(&target);
@@ -600,91 +608,9 @@ pub fn http_sync(mut req: HttpReq) -> Result<SyncResponse, String> {
     r
 }
 
-/// AETHERFRAMES (SR83): a nested document's response — what "navigate" fetches for an `<iframe>`.
-pub struct SubDocument {
-    /// The response URL (after redirects).
-    pub url: String,
-    /// The MIME type essence (lowercase, no parameters); empty when the response named none.
-    pub content_type: String,
-    pub status: u16,
-    pub body: String,
-    /// AETHERWPT3 (SR138): the encoding the body was decoded from (HTML §13.2.3; `document.characterSet`).
-    pub charset: &'static str,
-}
-
-/// The MIME essence of a `Content-Type` value.
-fn essence(v: &str) -> String {
-    v.split(';').next().unwrap_or("").trim().to_ascii_lowercase()
-}
-
-/// A local file's type from its extension (what a file server would send).
-pub(crate) fn mime_for_path(path: &str) -> String {
-    type_core::by_extension(path.split(['?', '#']).next().unwrap_or(path)).unwrap_or(type_core::TEXT_HTML).to_string() // MIMEONE (SR409): TYPECORE's one table, the text/html fallback kept
-}
-
-/// Fetches the resource an `<iframe>` navigates to (HTML §7.4.5 "populating a session history
-/// entry", the fetch half): `about:blank` is the empty HTML document, `file:` and `data:` come from
-/// disk / the URL itself (`js::host::fetch_script_text`), `http(s):` is one synchronous GET on
-/// [`http_sync`] (the shared cookie jar; redirects followed). An http(s) body is decoded by HTML §13.2.3
-/// (`dom::charset`: BOM, transport charset, prescan, windows-1252); the others as UTF-8.
-pub fn fetch_subdocument(url: &str) -> Result<SubDocument, String> {
-    let bare = url.split(['#', '?']).next().unwrap_or(url);
-    if bare == "about:blank" || bare == "about:srcdoc" {
-        return Ok(SubDocument { url: url.to_string(), content_type: "text/html".into(), status: 200, body: String::new(), charset: "UTF-8" });
-    }
-    if url.starts_with("about:") {
-        return Err(format!("unsupported about: URL {url}"));
-    }
-    if let Some(rest) = url.strip_prefix("data:") {
-        let meta = rest.split(',').next().unwrap_or("");
-        let ct = essence(meta.trim_end_matches(";base64"));
-        let body = crate::js::host::fetch_script_text(url)?;
-        return Ok(SubDocument { url: url.to_string(), content_type: if ct.is_empty() { "text/plain".into() } else { ct }, status: 200, body, charset: "UTF-8" });
-    }
-    if url.starts_with("file://") {
-        let body = crate::js::host::fetch_script_text(url)?;
-        return Ok(SubDocument { url: url.to_string(), content_type: mime_for_path(url), status: 200, body, charset: "UTF-8" });
-    }
-    // AETHERWPT3 (SR138): a navigation to a blob: URL (Fetch §4.3 blob; navigations resolve across the origin
-    // partition) — the Blob's bytes under its type, decoded as a response of that type.
-    if url.starts_with("blob:") {
-        let e = crate::api::blobstore::resolve(url, None).ok_or_else(|| format!("revoked or unknown blob URL {url}"))?;
-        let ct = essence(&e.mime);
-        let (body, charset) = if ct.is_empty() || ct.contains("html") {
-            crate::dom::charset::decode_html(&e.bytes, &e.mime)
-        } else {
-            crate::dom::charset::decode_text(&e.bytes, &e.mime)
-        };
-        return Ok(SubDocument { url: url.to_string(), content_type: if ct.is_empty() { "text/plain".into() } else { ct }, status: 200, body, charset });
-    }
-    if url.starts_with("http://") || url.starts_with("https://") {
-        let r = http_sync(HttpReq {
-            method: "GET".into(),
-            url: url.to_string(),
-            headers: vec![("Accept".into(), "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8".into())],
-            body: Vec::new(),
-            redirect: "follow".into(),
-            timeout_ms: 30_000,
-        })?;
-        let mut ct = String::new();
-        let mut full_ct = String::new();
-        for kv in r.headers.chunks(2) {
-            if kv.len() == 2 && kv[0].eq_ignore_ascii_case("content-type") {
-                ct = essence(&kv[1]);
-                full_ct = kv[1].clone();
-            }
-        }
-        // AETHERWPT3 (SR138): HTML §13.2.3 — the BOM, the transport's charset, the <meta> prescan, the default.
-        let (body, charset) = if ct.is_empty() || ct.contains("html") {
-            crate::dom::charset::decode_html(&r.body, &full_ct)
-        } else {
-            crate::dom::charset::decode_text(&r.body, &full_ct)
-        };
-        let final_url = if r.url.is_empty() { url.to_string() } else { r.url };
-        return Ok(SubDocument { url: final_url, content_type: ct, status: r.status, body, charset });
-    }
-    Err(format!("unsupported URL scheme: {url}"))
-}
+pub use super::subdocument::{fetch_frame, fetch_subdocument, Got, SubDocument};
+#[cfg(test)]
+pub(crate) use super::subdocument::mime_for_path;
 
 /// The WHATWG shapes: AbortSignal/AbortController, Blob, Headers, the Streams Standard's default
 /// ReadableStream, Request, Response and `fetch`.
@@ -1236,7 +1162,7 @@ pub const PRELUDE: &str = r#"
             var integrity = init.integrity !== undefined ? String(init.integrity) : (src ? src.integrity : '');
             // AETHERWPT3 (SR138): URL parsing attaches a blob: URL's entry (File API §8.3.4), so a Request keeps
             // its Blob even after the URL is revoked.
-            var blobEntry = src ? src.blobEntry : (/^blob:/i.test(url) && typeof __blob_url_resolve === 'function' ? __blob_url_resolve(url, hereOrigin()) : undefined);
+            var blobEntry = src ? src.blobEntry : (/^blob:/i.test(url) && typeof __blob_url_resolve === 'function' ? __blob_url_resolve(url) : undefined);
             if (mode === 'no-cors' && ['GET', 'HEAD', 'POST'].indexOf(m) < 0) { throw new TypeError("Failed to construct 'Request': '" + m + "' is unsupported in no-cors mode."); }
             ST.set(this, {
                 url: url, method: m, headers: headers, body: body, bytes: bytes, signal: own, redirect: redirect,
@@ -1448,7 +1374,7 @@ pub const PRELUDE: &str = r#"
                 return;
             }
             if (/^blob:/i.test(url)) {
-                var entry = rs.blobEntry !== undefined ? rs.blobEntry : (typeof __blob_url_resolve === 'function' ? __blob_url_resolve(url, hereOrigin()) : null);
+                var entry = rs.blobEntry !== undefined ? rs.blobEntry : (typeof __blob_url_resolve === 'function' ? __blob_url_resolve(url) : null);
                 var br = blobResponse(url, rs.method, entry, rs.headers.get('range'));
                 if (!br) { reject(new TypeError('Failed to fetch')); return; }
                 creatingResponse = { type: 'basic', url: url.replace(/#.*$/, ''), redirected: false, status: br[0], statusText: br[1], headers: headersFrom(br[2], 'immutable'), body: streamOf(br[3]) };

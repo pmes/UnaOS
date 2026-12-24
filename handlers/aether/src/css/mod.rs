@@ -2360,7 +2360,7 @@ pub fn take_script_links_settled() -> usize {
         if link_target(el) != Some((url.clone(), preload)) {
             continue;
         }
-        let eligible = crate::security::origin::Origin::of(&crate::js::page_url()).same_origin(&crate::security::origin::Origin::of(&url)) || crate::js::dom::attr_value(el, "crossorigin").is_some();
+        let eligible = crate::frame_identity::origin_of(&crate::js::page_url()).same_origin(&crate::security::origin::Origin::of(&url)) || crate::js::dom::attr_value(el, "crossorigin").is_some();
         let text = text.filter(|t| crate::js::dom::attr_value(el, "integrity").is_none_or(|i| i.trim().is_empty()) || crate::security::stylesheet_integrity_ok(el, &url, t, eligible));
         let ok = text.is_some();
         match text {
@@ -2809,7 +2809,7 @@ pub(crate) fn link_sheet_info(el: usize) -> Option<(String, String, bool)> {
         Some(rest) if page.starts_with("https://") => format!("https://{rest}"),
         _ => url.clone(),
     };
-    let clean = url.starts_with("data:") || url.starts_with("blob:") || (Origin::of(&page).same_origin(&Origin::of(&req)) && !LINK_CROSS_REDIRECTS.lock().unwrap().iter().any(|e| *e == req || *e == url));
+    let clean = url.starts_with("data:") || url.starts_with("blob:") || (crate::frame_identity::origin_of(&page).same_origin(&Origin::of(&req)) && !LINK_CROSS_REDIRECTS.lock().unwrap().iter().any(|e| *e == req || *e == url));
     if let Some(arena) = crate::js::page(|p| p.doc.clone()).map(|d| d.arena().clone()) {
         LINK_READ.with(|r| {
             let mut r = r.borrow_mut();

@@ -129,6 +129,9 @@ pub fn bootstrap_image_surface_held(id: &str, synapse: Synapse) -> (NativeView, 
     let resend = synapse.clone();
     
     let target_id = id.to_string();
+    // SURFACE-RESEND (SR1835): what was sent before this Surface listened is lost to it, so it asks for its picture; a sender
+    // that begins later sends its first to a Surface that hears it.
+    resend.fire(SMessage::SurfaceResend { url: target_id.clone() });
     let task = gtk4::glib::spawn_future_local(async move {
         loop {
             match rx.recv().await {

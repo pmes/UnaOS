@@ -90,15 +90,14 @@ async fn browse_and_file_op_reach_the_bus() {
     handle.abort();
 }
 
-/// SR29 — the "open image" association: opening a picture in the Finder delegates it to Facet
-/// (an `ImageOpen` for the same principal, absolute path, Matrix-tagged receipt); opening a text
-/// file does not.
+/// SR29, and MATRIX-IGNITE-OPEN (SR1838): a file opened in the Finder is asked of its one program, for the same principal:
+/// every type Facet claims of Facet as before (absolute path, Matrix-tagged receipt), a text of Tabula, a sound of Stria.
 #[tokio::test(flavor = "current_thread")]
-async fn opening_an_image_delegates_to_facet() {
+async fn opening_a_file_asks_the_one_program_for_its_kind() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().to_path_buf();
-    touch(&root.join("notes.txt"));
-    touch(&root.join("Holiday.JPG"));
+    let names = ["notes.txt", "Holiday.JPG", "a.png", "b.gif", "c.bmp", "d.qoi", "e.webp", "f.jpeg", "song.mp3", "plan.pdf", "README"];
+    names.iter().for_each(|n| touch(&root.join(n)));
 
     let synapse = Synapse::new();
     let mut rx = synapse.subscribe();
@@ -107,7 +106,7 @@ async fn opening_an_image_delegates_to_facet() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     let who = Origin::LocalUser("peter".to_string());
 
-    for name in ["notes.txt", "Holiday.JPG"] {
+    for name in names {
         synapse.fire(SMessage::Matrix(MatrixEvent::FileOp {
             principal: who.clone(),
             verb: FsVerb::Open,
@@ -116,26 +115,30 @@ async fn opening_an_image_delegates_to_facet() {
             confirmed: false,
         }));
     }
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    let mut opened = Vec::new();
-    let mut facet = Vec::new();
-    while opened.len() < 2 || facet.is_empty() {
-        let msg = tokio::time::timeout_at(deadline, rx.recv()).await.expect("timed out").expect("closed");
-        match msg {
+    // Everything that is said until nothing has been for half a second.
+    let (mut opened, mut asked) = (Vec::new(), Vec::new());
+    while let Ok(msg) = tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
+        match msg.expect("closed") {
             SMessage::Matrix(MatrixEvent::FsOpResult { verb: FsVerb::Open, path, .. }) => opened.push(path),
-            SMessage::Facet(c) => facet.push(c),
+            SMessage::Facet(bandy::FacetCommand::ImageOpen { receipt_id, principal, path }) => {
+                assert_eq!((&principal, receipt_id >> 56), (&who, b'M' as u64));
+                asked.push(("Facet", path));
+            }
+            SMessage::Tabula(bandy::TabulaCommand::EditorOpen { principal, path }) => {
+                assert_eq!(principal, who);
+                asked.push(("Tabula", path));
+            }
+            SMessage::PlayMedia { url, .. } => asked.push(("Stria", url)),
+            SMessage::Facet(m) => panic!("{m:?}"),
             _ => {}
         }
     }
-    assert_eq!(opened, ["notes.txt", "Holiday.JPG"]);
-    assert_eq!(facet.len(), 1, "only the image is delegated: {facet:?}");
-    match &facet[0] {
-        bandy::FacetCommand::ImageOpen { receipt_id, principal, path } => {
-            assert_eq!(principal, &who);
-            assert_eq!(std::path::Path::new(path), root.join("Holiday.JPG"));
-            assert_eq!(receipt_id >> 56, b'M' as u64);
-        }
-        other => panic!("expected ImageOpen, got {other:?}"),
-    }
+    assert_eq!(opened, names);
+    let at = |n: &str| root.join(n).to_string_lossy().into_owned();
+    let mut want = vec![("Tabula", at("notes.txt"))];
+    want.extend(names[1..8].iter().map(|n| ("Facet", at(n))));
+    want.push(("Stria", format!("file://{}", at("song.mp3"))));
+    // A PDF and a file of no kind are answered by the Finder and nobody else is asked.
+    assert_eq!(asked, want);
     handle.abort();
 }

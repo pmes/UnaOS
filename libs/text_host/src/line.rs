@@ -10,6 +10,9 @@
 //!   baselines, Skia's A8 pre-blend for the ink) composited source-over into a premultiplied buffer.
 //! - Caret geometry over grapheme-cluster boundaries (UAX #29) for editing.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use crate::db::{Slant, Style};
 use crate::Face;
 use font_core::bidi::Direction;
@@ -67,34 +70,75 @@ impl TextStyle {
 
     /// (ascent, descent, line gap) of the primary face in whole px; a size-proportional guess without faces.
     pub fn metrics(&self) -> (f32, f32, f32) {
-        match self.primary() {
+        self.metrics_of(self.primary())
+    }
+
+    fn metrics_of(&self, primary: Option<&'static Face>) -> (f32, f32, f32) {
+        match primary {
             Some(f) => crate::line_metrics(f, self.size),
             None => ((self.size * 0.8).round(), (self.size * 0.2).round(), 0.0),
         }
     }
 
+    /// The style with its faces and its height found, for many lines ([`Resolved`]).
+    pub fn resolved(&self) -> Resolved {
+        let stack = self.stack();
+        let metrics = self.metrics_of(stack.first().copied());
+        Resolved { size: self.size, want: self.want(), stack, metrics, others: RefCell::default() }
+    }
+
     /// The faces `text` is shaped over: the stack, then a platform face per character it does not cover.
     pub fn run_faces(&self, text: &str) -> Vec<&'static Face> {
-        let mut faces = self.stack();
-        let n = faces.len();
         let want = self.want();
-        for c in text.chars() {
-            if !crate::needs_glyph(c) || faces.iter().any(|f| f.font.glyph_index(c) != 0) {
-                continue;
-            }
-            if let Some(f) = crate::platform_fallback(c, want) {
-                if !faces[n..].iter().any(|x| x.id == f.id) {
-                    faces.push(f);
-                }
-            }
-        }
-        faces
+        run_faces_from(self.stack(), text, |c| crate::platform_fallback(c, want))
     }
 
     /// Shapes `text` as one line.
     pub fn shape(&self, text: &str) -> Line {
-        let (ascent, descent, gap) = self.metrics();
-        let faces = self.run_faces(text);
+        self.resolved().shape(text)
+    }
+
+    /// The advance of `text` in px.
+    pub fn width(&self, text: &str) -> f32 {
+        self.shape(text).width
+    }
+}
+
+/// `faces`, then the platform's face for each character of `text` none of them covers.
+fn run_faces_from(mut faces: Vec<&'static Face>, text: &str, mut fallback: impl FnMut(char) -> Option<&'static Face>) -> Vec<&'static Face> {
+    let n = faces.len();
+    for c in text.chars() {
+        if !crate::needs_glyph(c) || faces.iter().any(|f| f.font.glyph_index(c) != 0) {
+            continue;
+        }
+        if let Some(f) = fallback(c) {
+            if !faces[n..].iter().any(|x| x.id == f.id) {
+                faces.push(f);
+            }
+        }
+    }
+    faces
+}
+
+/// GRID-FLING (LEDGER SR1839): a style whose faces and height were found once. Finding them costs more than shaping a short
+/// line, and they are the same for every line of the style.
+#[derive(Clone)]
+pub struct Resolved {
+    size: f32,
+    want: Style,
+    stack: Vec<&'static Face>,
+    metrics: (f32, f32, f32),
+    /// The platform's face for each character met that the stack does not cover.
+    others: RefCell<HashMap<char, Option<&'static Face>>>,
+}
+
+impl Resolved {
+    /// Shapes `text` as one line ([`TextStyle::shape`], which is this).
+    pub fn shape(&self, text: &str) -> Line {
+        let (ascent, descent, gap) = self.metrics;
+        let size = self.size;
+        let mut others = self.others.borrow_mut();
+        let faces = run_faces_from(self.stack.clone(), text, |c| *others.entry(c).or_insert_with(|| crate::platform_fallback(c, self.want)));
         let fonts: Vec<&font_core::Font> = faces.iter().map(|f| &f.font).collect();
         let mut glyphs = Vec::new();
         let mut pen = 0.0f32;
@@ -102,7 +146,7 @@ impl TextStyle {
             let opts = ShapeOptions { kerning: true, ligatures: true };
             for (fi, g) in shape_fallback(&fonts, text, &opts, Direction::Auto) {
                 let face = faces[fi];
-                let k = self.size / face.font.units_per_em.max(1) as f32;
+                let k = size / face.font.units_per_em.max(1) as f32;
                 let adv = g.x_advance as f32 * k;
                 glyphs.push(Glyph {
                     face,
@@ -116,12 +160,7 @@ impl TextStyle {
                 pen += adv;
             }
         }
-        Line { glyphs, width: pen, size: self.size, ascent, descent, gap, len: text.len() }
-    }
-
-    /// The advance of `text` in px.
-    pub fn width(&self, text: &str) -> f32 {
-        self.shape(text).width
+        Line { glyphs, width: pen, size, ascent, descent, gap, len: text.len() }
     }
 }
 
@@ -273,6 +312,32 @@ mod tests {
         assert!((a - 13.0 * 1401.0 / 2048.0).abs() < 1e-3, "{a}");
         let (asc, desc, gap) = st.metrics();
         assert_eq!((asc, desc, gap), (12.0, 3.0, 0.0), "DejaVu Sans hhea 1901/-483/0 at 13px, rounded");
+    }
+
+    /// GRID-FLING (SR1839): a style resolved once shapes what one resolved for every line shapes, to the bit; each line here is
+    /// put together from `metrics` and `run_faces`, which find the faces anew.
+    #[test]
+    fn resolved_shapes_the_same_to_the_bit() {
+        for families in [&["DejaVu Sans"][..], &["Inter", "sans"], &["no such family"]] {
+            let st = TextStyle::new(families, 11.0);
+            let once = st.resolved();
+            for t in ["IMG_0001.jpg", "AV fi", "a\u{05D0}\u{05D1}b", "\u{65E5}\u{672C} 1", "", " "] {
+                once.shape(t);
+                let l = once.shape(t); // what it remembers changes nothing
+                assert_eq!((l.ascent, l.descent, l.gap), st.metrics(), "{t}");
+                let faces = st.run_faces(t);
+                let fonts: Vec<&font_core::Font> = faces.iter().map(|f| &f.font).collect();
+                let mut pen = 0.0f32;
+                let mut want = Vec::new();
+                for (fi, g) in shape_fallback(&fonts, t, &ShapeOptions { kerning: true, ligatures: true }, Direction::Auto) {
+                    let k = st.size / faces[fi].font.units_per_em.max(1) as f32;
+                    want.push((faces[fi].id, g.glyph, g.cluster, (pen + g.x_offset as f32 * k).to_bits(), (-(g.y_offset as f32) * k).to_bits()));
+                    pen += g.x_advance as f32 * k;
+                }
+                let got: Vec<_> = l.glyphs.iter().map(|g| (g.face.id, g.gid, g.cluster, g.x.to_bits(), g.dy.to_bits())).collect();
+                assert_eq!((got, l.width.to_bits()), (want, pen.to_bits()), "{families:?} {t}");
+            }
+        }
     }
 
     #[test]

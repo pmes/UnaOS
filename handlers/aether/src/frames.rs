@@ -22,6 +22,8 @@
 
 use html_core::url;
 use crate::dom::NodeRef;
+use crate::frame_mail::{Post, Wid};
+use crate::remote_frame::Remote;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -68,6 +70,22 @@ impl Sandbox {
         }
         s
     }
+
+    /// The flags of a frame with the `sandbox` attribute `own` in a document under `around` (HTML 7.1.5: what is forbidden
+    /// around a frame is forbidden in it).
+    pub fn within(around: Option<Sandbox>, own: Option<Sandbox>) -> Option<Sandbox> {
+        match (around, own) {
+            (Some(a), Some(b)) => Some(Sandbox {
+                scripts: a.scripts && b.scripts,
+                same_origin: a.same_origin && b.same_origin,
+                forms: a.forms && b.forms,
+                popups: a.popups && b.popups,
+                modals: a.modals && b.modals,
+                top_navigation: a.top_navigation && b.top_navigation,
+            }),
+            (a, b) => a.or(b),
+        }
+    }
 }
 
 /// Where a context's active document is in its life.
@@ -101,6 +119,8 @@ pub struct BrowsingContext {
     /// The container's (`src`, `srcdoc`) as last processed — a change re-runs "process the iframe
     /// attributes" (HTML §4.8.5).
     pub seen_attrs: (Option<String>, Option<String>),
+    /// SR1744: where its content begins in the page's viewport, as the last event for it found it ([`client_at`]).
+    pub corner: (f64, f64),
 }
 
 /// A painted nested document: BGRA rows, `width × height`.
@@ -122,6 +142,18 @@ pub(crate) struct Tree {
     /// AETHER-FRAME-LIVE-VALUE (SR1740): the copy that is being laid out and painted: its document's address, and the
     /// page-arena id each of its nodes stands for.
     copy: Option<(usize, HashMap<usize, usize>)>,
+    /// AETHER-FRAME-REALM (SR1743): the contexts whose document is in an engine of its own (here it is an empty one), this
+    /// engine's mailbox, and the page-wide names of the contexts that have one.
+    remotes: HashMap<ContextId, Remote>,
+    /// SR1744: the box trees of this engine's frames as last painted (their owner is the engine's `FrameViews`).
+    views: HashMap<ContextId, Rc<crate::frame_view::View>>,
+    /// SR1772: how far each is scrolled.
+    scrolls: crate::frame_scroll::Scrolls,
+    /// SR1773: the documents that are on the way, and whether the page was told that it has too many frames.
+    loads: crate::js::window::frames::Loads,
+    told: bool,
+    post: Option<Post>,
+    wids: HashMap<ContextId, Wid>,
 }
 
 /// AETHER-FRAME-LIVE-VALUE (SR1740): a snapshot is on its way to a surface. Dropped, on whatever way out, the copy stands for
@@ -146,17 +178,21 @@ fn with<R>(f: impl FnOnce(&mut Tree) -> R) -> R {
 pub fn reset(top_document: usize, url: &str) {
     with(|t| {
         *t = Tree::default();
+        // On a frame's own thread this engine is a part of a page: its window has a name there, and an origin and a sandbox.
+        t.post = crate::remote_frame::take_post();
+        t.wids.extend(t.post.as_ref().map(|p| (TOP, p.me)));
         t.contexts.push(BrowsingContext {
             id: TOP,
             parent: None,
             container: None,
             document: top_document,
             url: url.to_string(),
-            origin: url_origin(url),
-            name: String::new(),
-            sandbox: None,
+            origin: crate::frame_identity::context_origin().unwrap_or_else(|| url_origin(url)),
+            name: crate::frame_identity::name(),
+            sandbox: crate::frame_identity::get().and_then(|i| i.sandbox),
             readiness: Readiness::Complete,
             seen_attrs: (None, None),
+            corner: (0.0, 0.0),
         });
         t.next = TOP + 1;
     });
@@ -185,14 +221,15 @@ pub fn update(id: ContextId, f: impl FnOnce(&mut BrowsingContext)) {
 /// element `container`, showing `document`. None when the page is at its depth or count cap.
 pub fn create(parent: ContextId, container: usize, document: usize, url: &str, origin: &str, name: &str, sandbox: Option<Sandbox>) -> Option<ContextId> {
     if depth(parent) + 1 > MAX_DEPTH {
-        crate::ledger::record_dom("frames-depth-cap");
+        too_many("frames-depth-cap");
+        return None;
+    }
+    if with(|t| t.contexts.len() > MAX_CONTEXTS) {
+        too_many("frames-count-cap");
         return None;
     }
     with(|t| {
-        if t.contexts.len() > MAX_CONTEXTS || !t.contexts.iter().any(|c| c.id == parent) {
-            if t.contexts.len() > MAX_CONTEXTS {
-                crate::ledger::record_dom("frames-count-cap");
-            }
+        if !t.contexts.iter().any(|c| c.id == parent) {
             return None;
         }
         let id = t.next;
@@ -208,6 +245,7 @@ pub fn create(parent: ContextId, container: usize, document: usize, url: &str, o
             sandbox,
             readiness: Readiness::InitialBlank,
             seen_attrs: (None, None),
+            corner: (0.0, 0.0),
         });
         Some(id)
     })
@@ -247,6 +285,60 @@ pub fn depth(id: ContextId) -> usize {
     ancestors(id).len()
 }
 
+/// AETHER-FRAME-POINTER (SR1744): a point of the page's viewport as the document of node `n` counts it, from its own corner.
+pub fn client_at(n: usize, point: (f64, f64)) -> (f64, f64) {
+    match by_document(crate::js::dom::root_document(n)).filter(|id| *id != TOP).and_then(get) {
+        Some(c) => (point.0 - c.corner.0, point.1 - c.corner.1),
+        None => point,
+    }
+}
+
+pub(crate) fn keep_view(id: ContextId, v: Rc<crate::frame_view::View>) {
+    TREE.with(|t| t.borrow_mut().views.insert(id, v));
+}
+
+pub(crate) fn loads<R>(f: impl FnOnce(&mut crate::js::window::frames::Loads) -> R) -> R {
+    TREE.with(|t| f(&mut t.borrow_mut().loads))
+}
+
+/// A frame past the caps stays empty; the page's console is told once.
+fn too_many(what: &str) {
+    crate::ledger::record_dom(what);
+    if !with(|t| std::mem::replace(&mut t.told, true)) {
+        crate::js::host::console_out(1, &format!("This page has more frames than Aether shows ({MAX_CONTEXTS}, {MAX_DEPTH} deep); the others stay empty."));
+    }
+}
+
+pub(crate) fn drop_view(id: ContextId) {
+    TREE.with(|t| t.borrow_mut().views.remove(&id));
+}
+
+pub(crate) fn scrolls<R>(f: impl FnOnce(&mut crate::frame_scroll::Scrolls) -> R) -> R {
+    TREE.with(|t| f(&mut t.borrow_mut().scrolls))
+}
+
+pub(crate) fn sweep_views() {
+    TREE.with(|t| {
+        let t = &mut *t.borrow_mut();
+        let live = &t.contexts;
+        t.views.retain(|id, _| live.iter().any(|c| c.id == *id));
+    });
+    let live: Vec<ContextId> = all().into_iter().map(|c| c.id).collect();
+    crate::frame_scroll::sweep(&live);
+}
+
+/// Where the box of node `n` of a frame's document begins, as painted, counted from that frame's corner.
+pub fn box_at(n: usize) -> Option<(f64, f64)> {
+    let id = by_document(crate::js::dom::root_document(n)).filter(|id| *id != TOP)?;
+    TREE.with(|t| t.borrow().views.get(&id).cloned())?.origin(n, crate::frame_scroll::offset(id))
+}
+
+/// How far box `n` of a frame's document is scrolled, as last painted.
+pub fn box_offset(n: usize) -> Option<(f32, f32)> {
+    let id = by_document(crate::js::dom::root_document(n)).filter(|id| *id != TOP)?;
+    TREE.with(|t| t.borrow().views.get(&id).cloned())?.scrolled(n)
+}
+
 /// Discards context `id` and every descendant (HTML "destroy a child navigable"). Returns the ids
 /// removed, descendants before their ancestors.
 pub fn remove(id: ContextId) -> Vec<ContextId> {
@@ -263,10 +355,83 @@ pub fn remove(id: ContextId) -> Vec<ContextId> {
                 t.surfaces.retain(|k, _| k.1 != el);
             }
         }
+        t.remotes.remove(&id); // its engine ends
+        if let (Some(w), Some(p)) = (t.wids.remove(&id), &t.post) {
+            p.hub.remove(w);
+        }
         t.contexts.retain(|c| c.id != id);
     });
     out.push(id);
     out
+}
+
+/// AETHER-FRAME-REALM (SR1743): this engine's mailbox, the page's made when it is first wanted. `f` does not touch the tree.
+pub fn with_post<R>(f: impl FnOnce(&Post) -> R) -> R {
+    with(|t| {
+        if t.post.is_none() {
+            let p = Post::of_page();
+            t.wids.insert(TOP, p.me);
+            t.post = Some(p);
+        }
+        f(t.post.as_ref().expect("made above"))
+    })
+}
+
+/// Whether this engine is part of a page of several.
+pub fn has_post() -> bool {
+    with(|t| t.post.is_some())
+}
+
+/// The page-wide name of context `id`'s window.
+pub fn wid_of(id: ContextId) -> Option<Wid> {
+    if let Some(w) = with(|t| t.wids.get(&id).copied()) {
+        return Some(w);
+    }
+    let parent = match get(id)?.parent {
+        Some(p) => Some(wid_of(p)?),
+        None if id == TOP => return Some(with_post(|p| p.me)),
+        None => None,
+    };
+    let w = with_post(|p| p.hub.add(parent, &p.address));
+    with(|t| t.wids.insert(id, w));
+    Some(w)
+}
+
+/// The context of this engine whose window is `w`.
+pub fn by_wid(w: Wid) -> Option<ContextId> {
+    with(|t| t.wids.iter().find(|(_, x)| **x == w).map(|(id, _)| *id))
+}
+
+/// Context `id` is shown by `r` from now on, or by this engine; the one it was shown by is handed out.
+pub fn set_remote(id: ContextId, r: Option<Remote>) -> Option<Remote> {
+    with(|t| match r {
+        Some(r) => t.remotes.insert(id, r),
+        None => t.remotes.remove(&id),
+    })
+}
+
+pub fn remote<R>(id: ContextId, f: impl FnOnce(&mut Remote) -> R) -> Option<R> {
+    with(|t| t.remotes.get_mut(&id).map(f))
+}
+
+pub fn is_remote(id: ContextId) -> bool {
+    with(|t| t.remotes.contains_key(&id))
+}
+
+/// The contexts whose engine painted since the last call.
+pub fn new_pictures() -> Vec<ContextId> {
+    with(|t| t.remotes.iter_mut().filter_map(|(id, r)| r.take_picture().then_some(*id)).collect())
+}
+
+/// Whether a frame's engine, or a letter that came from one, has work outstanding: who waits for the page to be quiet waits on
+/// real time for it.
+pub fn busy() -> bool {
+    with(|t| t.loads.any() || t.post.as_ref().is_some_and(Post::waiting) || t.remotes.values().any(Remote::busy))
+}
+
+/// Whether a frame's engine has not loaded its document yet (the page's `load` waits for it).
+pub fn loading() -> bool {
+    with(|t| t.loads.any() || t.remotes.values().any(|r| !r.loaded))
 }
 
 /// Every child context, descendants before their ancestors (the order nested surfaces paint in).

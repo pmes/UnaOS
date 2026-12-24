@@ -25,6 +25,7 @@
 
 use trash_core::{Attr, Ctx, Node, TrashFs};
 use unafs::{AttributeValue, BlockDevice, FileKind, UnaFS};
+use usage_core::trash::{Bin, Taken};
 
 /// One trashed object, as the query finds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,6 +198,18 @@ impl<D: BlockDevice + Send> TrashStore for VaultTrash<D> {
     }
 }
 
+/// MATRIX-VIEW-TRASH (LEDGER SR1855): the same Trash as the file window asks for it, by absolute path.
+impl<D: BlockDevice> Bin for VaultTrash<D> {
+    fn take(&mut self, path: &str) -> Result<Taken, String> {
+        let home = self.home();
+        let cx = Ctx { home: &home, user: &self.user, now: now_secs() };
+        usage_core::trash::take(&mut Vault(&mut self.fs), &cx, path, path)
+    }
+    fn put_back(&mut self, t: &Taken) -> Result<(), String> {
+        usage_core::trash::put_back(&mut Vault(&mut self.fs), t)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,5 +276,23 @@ mod tests {
         assert!(v.trash("/home/una/missing").is_err());
         assert!(v.restore("nothing").is_err());
         assert_eq!(v.empty().unwrap(), 0);
+    }
+
+    /// MATRIX-VIEW-TRASH (SR1855): the file window's two verbs over a UnaFS volume: the same object comes back with its bytes, over nothing.
+    #[test]
+    fn filewindow_takes_and_puts_back_on_unafs() {
+        let mut v = vault();
+        let id = v.fs().resolve_path("/home/una/note.txt").unwrap();
+        let t = v.take("/home/una/note.txt").unwrap();
+        assert_eq!((t.home.as_str(), t.name.as_str(), t.path.as_str()), ("/home/una", "note.txt", "/home/una/note.txt"));
+        assert_eq!(v.fs().resolve_path("/home/una/.Trash/note.txt").unwrap(), id);
+        let u = v.fs().resolve_path("/home/una").unwrap();
+        v.fs().create_file(u, "note.txt".into()).unwrap();
+        assert_eq!(v.put_back(&t).unwrap_err(), "something else has its name there now");
+        v.fs().rename(u, "note.txt", u, "other.txt").unwrap();
+        v.put_back(&t).unwrap();
+        assert_eq!(v.fs().resolve_path("/home/una/note.txt").unwrap(), id);
+        assert_eq!(v.fs().read_data(id, 0, 7).unwrap(), b"keep me");
+        assert!(v.take("/etc/passwd").is_err() && v.take("/home/una/.index").unwrap_err().contains("own notes"));
     }
 }

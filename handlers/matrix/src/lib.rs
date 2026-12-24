@@ -24,8 +24,10 @@ use std::path::{Path, PathBuf};
 // lives in `matrix_core` (unaos/libs/fs/matrix_core, no_std), the bytes UNA.ELF links too. This handler is its
 // host face: the std volume (volume.rs), the walk over host paths, and the bus loop below.
 
+pub mod bin; // MATRIX-VIEW-TRASH (SR1855): the host's disk under trash_core, for the file window's Delete and undo
 pub mod browser; // BROWSER-CARD (SR1786, R144): one folder of the file browser over usage_core's Pane
-pub mod face; // BROWSER-CARD-WINDOW (SR1829, R140): the file window on the bus, over usage_core's one Window
+pub mod face;
+pub mod fresh; // BROWSER-CARD-WINDOW (SR1829, R140): the file window on the bus, over usage_core's one Window
 pub mod finder;
 pub mod graft;
 pub mod indexer;
@@ -368,12 +370,12 @@ pub async fn ignite(synapse: Synapse, absolute_workspace_root: std::sync::Arc<Pa
                     log::info!("[MATRIX] Finder request from {:?}", principal);
                 }
                 for out in finder.dispatch(ev) {
-                    // SR29: an opened image is Facet's — delegate, after the Finder's own answer.
-                    let delegate = finder::facet_delegation(finder.root(), &out, finder::FACET_RECEIPT_TAG | facet_receipts);
+                    // SR29, SR1838: an opened file is its program's — ask it, after the Finder's own answer.
+                    let delegate = finder::delegation(finder.root(), &out, finder::FACET_RECEIPT_TAG | facet_receipts);
                     synapse.fire_async(SMessage::Matrix(out)).await;
                     if let Some(open) = delegate {
                         facet_receipts += 1;
-                        synapse.fire_async(SMessage::Facet(open)).await;
+                        synapse.fire_async(open).await;
                     }
                 }
             }

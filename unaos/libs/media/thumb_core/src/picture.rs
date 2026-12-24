@@ -25,7 +25,7 @@ use demux_core::ReadAt;
 use demux_core::at::read_exact;
 
 use crate::read::Counted;
-use crate::{Caps, Host, Rgba, Thumb, Why, heif, scale};
+use crate::{Caps, Glance, Host, Rgba, Thumb, Why, heif, scale};
 
 /// The picture `src` shows, within `caps`.
 pub fn make(src: Arc<dyn ReadAt>, caps: &Caps, cancel: &Arc<AtomicBool>, host: &mut dyn Host) -> Thumb {
@@ -212,35 +212,45 @@ pub(crate) fn same_shape(a: (u32, u32), b: (u32, u32)) -> bool {
     x.abs_diff(y) * 50 <= x.max(y)
 }
 
-/// THUMB-EXIF-SMALL (SR1609): a photo's embedded picture, upright, when it covers `at_least` (the ask's box) as the
-/// photo is shown there and has the photo's shape. Decoding it is under a millisecond; anything else about it is None.
-/// The size it says is the photo's as shown, which its head states (CARD-SIZE-QUICK SR1825).
-pub fn quick(src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &Arc<AtomicBool>) -> Option<Thumb> {
+/// THUMB-GLANCE (LEDGER SR1831): what a photo's head says at once: its size as shown, and its own small picture. An
+/// HEIF never has one to show at once, so its boxes are read only where its size is asked for.
+pub fn glance(src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &Arc<AtomicBool>, sized: bool) -> Glance {
     /// The EXIF block is one segment (64 KiB at most) behind at most a JFIF one; the photo's own size may lie further on.
     const EXIF: u64 = 68 << 10;
     let len = src.len();
     let src = Counted::new(src, caps.head.saturating_mul(2), cancel.clone());
-    let head = read(&src, 0, len.min(caps.head).min(heif::FTYP)).ok()?;
+    let Ok(head) = read(&src, 0, len.min(caps.head).min(heif::FTYP)) else { return Glance::default() };
     if heif::is(&head) {
-        return None; // its small picture is the final one, and `make`'s (SR1680)
+        return Glance { size: if sized { heif::size(&src, caps) } else { None }, first: None }; // its small picture is the final one, and `make`'s (SR1680)
     }
-    let mut head = rest(&src, 0, head, len.min(caps.head).min(EXIF)).ok()?;
-    let e = pixel_core::jpeg::embedded(&head)?;
-    if pixel_core::facts_of(&head).is_none() {
-        head = rest(&src, 0, head, len.min(caps.head)).ok()?;
+    let Ok(mut head) = rest(&src, 0, head, len.min(caps.head).min(EXIF)) else { return Glance::default() };
+    let jpeg = pixel_core::sniff(&head) == Some(pixel_core::Format::Jpeg);
+    if jpeg && pixel_core::facts_of(&head).is_none() {
+        let Ok(more) = rest(&src, 0, head, len.min(caps.head)) else { return Glance::default() };
+        head = more;
     }
-    let f = pixel_core::facts_of(&head)?;
+    let Some(f) = pixel_core::facts_of(&head).filter(|f| f.width > 0 && f.height > 0) else { return Glance::default() };
+    let turn = if jpeg { exif(&head) } else { Some(&head[..]).filter(|h| pixel_core::raw::is_raw(h)) };
+    let turn = turn.and_then(|t| pixel_core::raw::raw_core::parse(t).ok()).map_or(1, |i| i.orientation);
+    let shown = if (5..=8).contains(&turn) { (f.height, f.width) } else { (f.width, f.height) };
+    Glance { size: Some(shown), first: embedded(&head, &f, shown, caps, at_least) }
+}
+
+/// THUMB-EXIF-SMALL (SR1609): the embedded picture of the photo `head` begins, upright, when it covers `at_least` (the
+/// ask's box) as the photo is `shown` there and has the photo's shape. Decoding it is under a millisecond; anything else
+/// about it is None. The size it says is the photo's as shown (CARD-SIZE-QUICK SR1825).
+fn embedded(head: &[u8], f: &pixel_core::ImageFacts, shown: (u32, u32), caps: &Caps, at_least: (u32, u32)) -> Option<Thumb> {
+    let e = pixel_core::jpeg::embedded(head)?;
     let small = head.get(e.at..e.at + e.len)?;
     let s = pixel_core::facts_of(small)?;
     let turned = (5..=8).contains(&e.orientation);
-    let shown = if turned { (f.height, f.width) } else { (f.width, f.height) };
     let fit = scale::fitted(shown.0, shown.1, at_least.0, at_least.1);
     let has = if turned { (s.height, s.width) } else { (s.width, s.height) };
     if has.0 < fit.0 || has.1 < fit.1 || !same_shape((s.width, s.height), (f.width, f.height)) {
         return None;
     }
     // THUMB-EXIF-COLOUR (LEDGER SR1788): stored in the photo's colours, and the profile that says which is the photo's.
-    let mut img = pixel_core::jpeg::decode_scaled(&with_profile(small, &head), cover(s.width, s.height, caps), limits(caps)).ok()?.image;
+    let mut img = pixel_core::jpeg::decode_scaled(&with_profile(small, head), cover(s.width, s.height, caps), limits(caps)).ok()?.image;
     img.orientation = e.orientation;
     match boxed(&img, (s.width, s.height), caps) {
         Ok(Thumb::Still { pic, .. }) => Some(Thumb::Still { pic, length_ns: None, of: Some(shown) }),
@@ -252,20 +262,28 @@ pub fn quick(src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32), cancel: &A
 /// front of its own, unless it has some: pixel_core joins and reads them as any JPEG's.
 fn with_profile(small: &[u8], head: &[u8]) -> Vec<u8> {
     fn icc(b: &[u8]) -> Vec<u8> {
-        let (mut out, mut i) = (Vec::new(), 2);
-        while let Some(&[0xFF, m, a, l]) = b.get(i..i + 4) {
-            let end = i + 2 + u16::from_be_bytes([a, l]) as usize;
-            // The tables, the application segments and the comments; the frame header or anything else ends the walk.
-            let (true, Some(seg)) = (matches!(m, 0xDB | 0xC4 | 0xDD | 0xE0..=0xEF | 0xFE), b.get(i..end)) else { break };
-            if m == 0xE2 && seg.get(4..).is_some_and(|s| s.starts_with(b"ICC_PROFILE\0")) {
-                out.extend_from_slice(seg);
-            }
-            i = end;
-        }
-        out
+        segments(b).filter(|(m, seg)| *m == 0xE2 && seg.get(4..).is_some_and(|s| s.starts_with(b"ICC_PROFILE\0"))).flat_map(|(_, seg)| seg).copied().collect()
     }
     let theirs = if icc(small).is_empty() { icc(head) } else { Vec::new() };
     [&small[..2], &theirs, &small[2..]].concat()
+}
+
+/// A JPEG's segments (its marker, and the segment from its `FF`) before its frame header: the tables, the application
+/// segments and the comments; anything else, or one cut short, ends the walk.
+fn segments(b: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
+    let mut i = 2;
+    core::iter::from_fn(move || {
+        let &[0xFF, m, a, l] = b.get(i..i + 4)? else { return None };
+        let end = i + 2 + u16::from_be_bytes([a, l]) as usize;
+        let seg = b.get(i..end).filter(|_| matches!(m, 0xDB | 0xC4 | 0xDD | 0xE0..=0xEF | 0xFE))?;
+        i = end;
+        Some((m, seg))
+    })
+}
+
+/// The TIFF block of a JPEG's EXIF segment.
+fn exif(head: &[u8]) -> Option<&[u8]> {
+    segments(head).find_map(|(m, seg)| seg.get(4..)?.strip_prefix(b"Exif\0\0").filter(|_| m == 0xE1))
 }
 
 /// `img` (a picture stored `w x h`, decoded whole or at 1/s) made into the box: the size the FULL picture fits it at

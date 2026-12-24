@@ -70,7 +70,11 @@ pub enum Key {
     Esc,
     Up,
     Down,
+    Left,
+    Right,
     Delete,
+    /// Take the last step back (Ctrl+Z).
+    Undo,
     Char(char),
 }
 
@@ -112,6 +116,11 @@ pub trait Text {
     /// [`words::CHAR_PX`] a character).
     fn width(&mut self, _s: &str) -> Option<i32> {
         None
+    }
+    /// GRID-FLING (LEDGER SR1839): whether there is time to draw `s` in this frame. False: its place stays empty, and the face
+    /// draws another frame, in which it is asked again. A face whose words cost nothing always has it.
+    fn ready(&mut self, _s: &str) -> bool {
+        true
     }
 }
 
@@ -674,6 +683,7 @@ impl Face {
                         }
                     }
                 }
+                Key::Left | Key::Right | Key::Undo => {} // the grid's (SR1831), the window's (SR1855)
                 Key::Delete => match self.panel {
                     Panel::Candidates => {
                         if !self.picked.is_empty() {
@@ -1044,9 +1054,8 @@ pub(crate) fn fill(px: &mut [u8], w: i32, h: i32, r: Rect, c: [u8; 4]) {
     let (x0, y0) = (r.x.max(0), r.y.max(0));
     let (x1, y1) = ((r.x + r.w).min(w), (r.y + r.h).min(h));
     for y in y0..y1 {
-        for x in x0..x1 {
-            let o = ((y * w + x) * 4) as usize;
-            px[o..o + 4].copy_from_slice(&c);
+        if x0 < x1 {
+            px[((y * w + x0) * 4) as usize..((y * w + x1) * 4) as usize].as_chunks_mut::<4>().0.fill(c);
         }
     }
 }
@@ -1218,13 +1227,10 @@ pub(crate) fn blit(px: &mut [u8], w: i32, h: i32, r: Rect, src: &[u8]) {
         if qy < 0 || qy >= h {
             continue;
         }
-        for xx in 0..r.w {
-            let qx = r.x + xx;
-            if qx < 0 || qx >= w {
-                continue;
-            }
-            let (s, o) = (((yy * r.w + xx) * 4) as usize, ((qy * w + qx) * 4) as usize);
-            px[o..o + 4].copy_from_slice(&src[s..s + 4]);
+        let (from, to) = ((-r.x).max(0), (w - r.x).min(r.w));
+        if from < to {
+            let (s, o, n) = (((yy * r.w + from) * 4) as usize, ((qy * w + r.x + from) * 4) as usize, ((to - from) * 4) as usize);
+            px[o..o + n].copy_from_slice(&src[s..s + n]);
         }
     }
 }

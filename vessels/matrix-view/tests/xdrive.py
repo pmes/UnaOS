@@ -2,7 +2,7 @@
 # Copyright (C) 2026 The Architect & Una
 """A person at an X display (BROWSER-CARD-WINDOW, LEDGER SR1829), for tests/window.rs: reads one order a line, answers one line.
 
-move X Y | key KEYSYM | click | shot FILE   ("shot" writes the whole screen as a binary PPM)
+move X Y | key KEYSYM (or Control_L+KEYSYM) | click | wheel NOTCHES (down: more than 0) | shot FILE   ("shot" writes the whole screen as a binary PPM)
 Xlib and XTest through ctypes; exit 3 when this machine has neither."""
 import ctypes as c
 import ctypes.util
@@ -51,11 +51,17 @@ for order in sys.stdin:
     elif a[0] == "click":
         for down in (1, 0):
             t.XTestFakeButtonEvent(d, 1, down, 0)
+    elif a[0] == "wheel":
+        for _ in range(abs(int(a[1]))):
+            for down in (1, 0):
+                t.XTestFakeButtonEvent(d, 5 if int(a[1]) > 0 else 4, down, 0)
     elif a[0] == "key":
-        code = x.XKeysymToKeycode(d, x.XStringToKeysym(a[1].encode()))
+        codes = [x.XKeysymToKeycode(d, x.XStringToKeysym(k.encode())) for k in a[1].split("+")]
         x.XSetInputFocus(d, 1, 1, 0)  # PointerRoot: there is no window manager to give the window the keyboard
-        for down in (1, 0):
-            t.XTestFakeKeyEvent(d, code, down, 0)
+        for code in codes:
+            t.XTestFakeKeyEvent(d, code, 1, 0)
+        for code in reversed(codes):
+            t.XTestFakeKeyEvent(d, code, 0, 0)
     elif a[0] == "shot":
         i = x.XGetImage(d, root, 0, 0, w, h, 0xFFFFFFFF, 2).contents
         raw = c.string_at(i.data, i.line * i.height)
