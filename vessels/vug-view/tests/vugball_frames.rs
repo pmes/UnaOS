@@ -34,7 +34,7 @@ fn picture(name: &str, to: (f64, f64)) {
     shot(&f, name);
 }
 
-/// CUT-BALL-FACE (SR1930): the valve body of the fourth ten, without its last line.
+/// CUT-BALL-FACE (SR1930), ROOT-ON-BALL (SR1932): the valve body of the fourth ten, as drawn.
 #[test]
 #[ignore = "writes frames"]
 fn frames_the_valve_body() {

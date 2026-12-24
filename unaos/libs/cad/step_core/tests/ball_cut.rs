@@ -37,6 +37,12 @@ fn barrel() -> Brep {
     let f = Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).unwrap();
     revolve(&Profile { outer: Loop { edges, area: 1.0 }, holes: vec![] }, &f, Vec2::ZERO, Vec2::new(0.0, 1.0), 2.0 * PI, T).unwrap()
 }
+/// The rim of radius `a` where a neck along x leaves the ball, rounded by `r`.
+fn rounded(b: &Brep, a: f64, r: f64) -> Brep {
+    let on = |c: &Curve| matches!(c, Curve::Circle { f, r } if (r - a).abs() < 1e-9 && (f.o.x - (676.0 - a * a).sqrt()).abs() < 1e-9);
+    let e: Vec<_> = b.edges.iter().filter(|e| on(&e.curve)).map(|e| e.id).collect();
+    brep_core::fillet(b, &e, r, T).unwrap()
+}
 fn balls(b: &Brep) -> usize {
     (0..b.faces.len()).filter(|&i| b.faces[i].surface.kind() == SurfaceKind::Sphere && is_cut(b, i as u32)).count()
 }
@@ -53,6 +59,8 @@ fn out_and_back() {
         ("a neck", neck.clone()),
         ("a flat over the hole", difference(&hole, &flat, T).unwrap()),
         ("what the flat takes", intersection(&hole, &flat, T).unwrap()),
+        // Its root rounded (ROOT-ON-BALL, SR1932): a torus between the neck and the ball, a circle on each.
+        ("a neck with its root rounded", rounded(&neck, 12.0, 2.5)),
         // A whole cap: its box is the slanted circle's own reach, and no sample stands at its highest place.
         ("a cap alone", intersection(&barrel(), &turned(&flat, Vec3::new(0.3, 1.0, -0.5), 0.23), T).unwrap()),
         ("a neck, turned over", turned(&neck, Vec3::new(1.0, 2.0, -0.5), 2.0)),

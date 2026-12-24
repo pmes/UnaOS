@@ -1,4 +1,5 @@
-// The valve body of the fourth ten without its last line (the root's rounding), counted from the drawing alone: rustc -O, no crate of ours.
+// The valve body of the fourth ten, counted from the drawing alone, without its last line (the root's rounding, SR1930) and with it (SR1932): rustc -O, no
+// crate of ours.
 // 40 million points of a Kronecker sequence in the box x +-50, y and z +-32 and up to 40; and a hand sum, its one integral by 4,096 even steps
 // of an angle (the integrand is periodic, so the steps settle to rounding).
 fn main() {
@@ -14,13 +15,22 @@ fn main() {
         let bolt = x > 42.0 && [(24.0, 0.0), (0.0, 24.0), (-24.0, 0.0), (0.0, -24.0)].iter().any(|(a, b)| (y - a).powi(2) + (z - b).powi(2) < 3.3 * 3.3);
         (turned || neck) && !way && !stem && !bolt
     };
+    // The root: outside ball and neck, outside the 3 mm ball that rolls between them, on the neck's side of where that touches the big one.
+    let (mid, cz) = (17.0f64, (29.0f64 * 29.0 - 17.0 * 17.0).sqrt());
+    let root = |x: f64, y: f64, z: f64| {
+        let q = (x * x + y * y).sqrt();
+        z > 0.0 && z < cz && q >= 14.0 && q < mid && q * q + z * z >= rs * rs && (q - mid).powi(2) + (z - cz).powi(2) > 9.0 && q * cz < mid * z
+    };
     let n = 40_000_000u64;
     let (g1, g2, g3) = (0.8191725133961645f64, 0.6710436067037893f64, 0.5497004779019703f64);
-    let hits = (0..n).filter(|&i| {
+    let hits = |rooted: bool| (0..n).filter(|&i| {
         let at = |g: f64| (0.5 + i as f64 * g).fract();
-        solid(at(g1) * 100.0 - 50.0, at(g2) * 64.0 - 32.0, at(g3) * 72.0 - 32.0)
+        let (x, y, z) = (at(g1) * 100.0 - 50.0, at(g2) * 64.0 - 32.0, at(g3) * 72.0 - 32.0);
+        solid(x, y, z) || rooted && root(x, y, z)
     }).count();
-    println!("counted {:.3}", 100.0 * 64.0 * 72.0 * hits as f64 / n as f64);
+    for rooted in [false, true] {
+        println!("counted {:.3}, the root rounded: {rooted}", 100.0 * 64.0 * 72.0 * hits(rooted) as f64 / n as f64);
+    }
 
     let pi = std::f64::consts::PI;
     let ball = 2.0 * pi * (rs * rs * h - h * h * h / 3.0);
@@ -36,5 +46,14 @@ fn main() {
     }).sum::<f64>() * 2.0 * pi / m as f64;
     let stem = pi * 64.0 * 40.0 - shared;
     let bolts = 4.0 * pi * 3.3 * 3.3 * 8.0;
-    println!("by hand {:.9}", ball + pipes + neck - way - stem - bolts);
+    let bare = ball + pipes + neck - way - stem - bolts;
+    println!("by hand {bare:.9}");
+    // The corner round the neck: x times the height between the big ball and the rolling one, integrated in closed form.
+    let big = |x: f64| -(rs * rs - x * x).powf(1.5) / 3.0;
+    let roll = |x: f64| {
+        let (t, w) = (x - mid, (9.0 - (x - mid) * (x - mid)).max(0.0).sqrt());
+        cz * x * x / 2.0 + w.powi(3) / 3.0 - mid * (t * w + 9.0 * (t / 3.0).asin()) / 2.0
+    };
+    let q = mid * rs / 29.0;
+    println!("by hand, the root rounded {:.9}", bare + 2.0 * pi * ((roll(q) - roll(14.0)) - (big(q) - big(14.0))));
 }

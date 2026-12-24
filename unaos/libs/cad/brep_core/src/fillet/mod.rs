@@ -89,7 +89,7 @@ pub fn fillet(b: &Brep, edges: &[Id], r: f64, tol: Tol) -> Result<Brep, Refusal>
     if !(r > 0.0) || !r.is_finite() {
         return Err(Refusal::BadParam("fillet radius"));
     }
-    cut_guard(b, edges, tol)?;
+    cut_guard(b, edges, true, tol)?;
     edit(b, edges, Kind::Fillet { r }, tol)
 }
 
@@ -100,7 +100,7 @@ pub fn chamfer(b: &Brep, edges: &[Id], d1: f64, d2: f64, tol: Tol) -> Result<Bre
     if !(d1 > 0.0) || !d1.is_finite() || !(d2 > 0.0) || !d2.is_finite() {
         return Err(Refusal::BadParam("chamfer distance"));
     }
-    cut_guard(b, edges, tol)?;
+    cut_guard(b, edges, false, tol)?;
     edit(b, edges, Kind::Chamfer { d1, d2 }, tol)
 }
 
@@ -111,8 +111,9 @@ pub const FILLET_CUT: &str = "the edge runs along a round face that has been cut
 /// Where neither the keyway nor the slot is to blame (LEDGER SR1817): a branch's saddle on a pipe, a cross hole's mouth, a flat's edge on a ring.
 pub const EDGE_BENDS: &str = "a rounding or a chamfer runs along a straight edge or a round one, and this edge is neither; leave it square";
 
-/// A listed edge one of whose faces is a cut cylinder face refuses [`FILLET_CUT`] or [`EDGE_BENDS`], but for a rim still whole round (SR1691) or one opened into arcs (SR1752).
-fn cut_guard(b: &Brep, edges: &[Id], tol: Tol) -> Result<(), Refusal> {
+/// A listed edge one of whose faces is a cut cylinder face refuses [`FILLET_CUT`] or [`EDGE_BENDS`], but for a rim still whole round (SR1691) or one opened into arcs (SR1752), or a ball's round to be
+/// rounded (SR1932).
+fn cut_guard(b: &Brep, edges: &[Id], round: bool, tol: Tol) -> Result<(), Refusal> {
     for &id in edges {
         let Some(ei) = b.edges.iter().position(|e| e.id == id) else { continue };
         // RIM-AFTER-CUT (SR1691): a rim that is still a whole circle takes its road, which asks how far its wall is whole from there.
@@ -120,7 +121,7 @@ fn cut_guard(b: &Brep, edges: &[Id], tol: Tol) -> Result<(), Refusal> {
             continue;
         }
         // RIM-OPENED (SR1752): so does one the cut has opened.
-        if rim(b, ei as u32, tol).is_some() {
+        if rim(b, ei as u32, tol).is_some() || round && ball::root(b, ei as u32, tol).is_some() {
             continue;
         }
         for c in b.coedges.iter().filter(|c| c.edge as usize == ei) {
@@ -219,6 +220,25 @@ fn edit(b: &Brep, ids: &[Id], kind: Kind, tol: Tol) -> Result<Brep, Refusal> {
         }
     }
 
+    // ROOT-ON-BALL (SR1932): the rims between a ball and a round wall about a line through its middle, each by its geometry.
+    if let Kind::Fillet { r } = kind {
+        let mut roots: Vec<ball::Root> = Vec::new();
+        let mut rest: Vec<Id> = Vec::new();
+        for &e in &es {
+            match ball::root(b, e, tol) {
+                Some(m) if roots.iter().any(|x| x.same(&m, tol)) => {}
+                Some(m) => roots.push(m),
+                None => rest.push(b.edges[e as usize].id),
+            }
+        }
+        if !roots.is_empty() {
+            let mut w = if rest.is_empty() { b.clone() } else { edit(b, &rest, kind, tol)? };
+            for m in &roots {
+                w = ball::rounded(&w, m, r, tol)?;
+            }
+            return Ok(w);
+        }
+    }
     // LATHE-RIM (SR1650): the rims between two faces turned about one axis first, one after another; the rest as before (the edges
     // an operation does not touch keep their Ids).
     let (turned, rest): (Vec<Id>, Vec<Id>) = es.iter().map(|&e| b.edges[e as usize].id).partition(|id| match b.find(*id) {
@@ -671,6 +691,7 @@ fn chain(w: &Brep, mut rest: Vec<(u32, bool)>) -> Result<Vec<(u32, bool)>, Refus
 }
 
 // FILLET-FILE-CAP SR1524: the fillet in files by what each part is; every item reachable as before.
+mod ball; // ROOT-ON-BALL (SR1932): the root of a neck on a ball, the mouth of a hole through one
 mod build;
 mod chain; // FILLET-CHAIN (SR1524): the chain road
 mod corner;

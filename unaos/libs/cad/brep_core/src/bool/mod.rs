@@ -362,6 +362,12 @@ fn cosurface(fa: &Face, fb: &Face, cut: [bool; 2], tol: Tol) -> Result<(), Refus
                 refuse("partial overlap of coincident cylinder faces")
             }
         }
+        // ROOT-ON-BALL (SR1932): two parts of one ball, each clear of its poles, are printed on each other as two flats are: neither's box is asked.
+        (Surface::Sphere { f, r }, Surface::Sphere { f: g, r: q }) if [fa, fb].iter().all(|f| f.uv.and_then(|uv| crate::trim::Round::face(&f.surface, &uv).map(|s| s.slim(&uv) > tol.lin)) == Some(true)) => {
+            // One ball: to a thousandth of the tolerance (SR1816). An edge of one that crosses an edge of the other at a shallow angle would else stand
+            // off the place where they meet by many times what the two balls are apart.
+            if f.o.dist(g.o) + libm::fabs(r - q) <= crate::surface::EVEN * tol.lin { Ok(()) } else { Err(Refusal::Unsupported(NEARLY_ONE_BALL)) }
+        }
         _ if cut[0] || cut[1] => refuse(COSURFACE_CUT),
         _ => refuse("coincident cone, sphere or torus faces"),
     }
@@ -1128,6 +1134,9 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
 /// face, a second keyway's wall on the first's); the road records only whole uv rectangles as co-surface.
 pub const COSURFACE_CUT: &str = "coincident cut cylinder faces: a cut cylinder face lies on another body's cylinder face; \
                                  move one body off the other's surface by more than the tolerance, or cut before joining";
+
+/// ROOT-ON-BALL (LEDGER SR1932): two ball faces between that and the tolerance.
+pub const NEARLY_ONE_BALL: &str = "two ball faces there are of nearly one size and place, and not quite: give them the same middle and radius, or make one clearly larger";
 
 /// The sliver refusal's `what` (SR1337): the name and what to do.
 pub const SLIVER: &str = "sliver thinner than the tolerance: make the offset zero or more than twice the tolerance";

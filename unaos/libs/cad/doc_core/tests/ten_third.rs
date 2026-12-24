@@ -88,7 +88,7 @@ fn a_relief_hole_round_an_inside_corner() {
 
 /// The four that do not: the line that refuses and the shape's own refusal under it. The other way named in its ledger row builds.
 #[test]
-fn four_of_the_third_ten_stop_and_the_other_way() {
+fn three_of_the_third_ten_stop_and_the_other_way() {
     use doc_core::Fault;
     fn under(f: &Fault) -> String {
         match f {
@@ -102,9 +102,8 @@ fn four_of_the_third_ten_stop_and_the_other_way() {
         ("02-reducing-tee", "saddle", "Unsupported(\"a rounding or a chamfer runs", "02-other-no-rounding"),
         ("04-knob-blank", "scallop", "NotClosedForm { a: Cylinder, b: Sphere }", "04-other-flat-top"),
         ("06-corner-bracket", "relief", "NotClosedForm { a: Cylinder, b: Cylinder }", "06-other-relief-beside"),
-        // Old -> new: stopped at `neck`, "section on a cone, sphere or torus face" (CUT-BALL-FACE, SR1930); then at its last line by the name, which fitted two
-        // edges (SEAM-SPLIT-RIM, SR1931); now there by the rounding.
-        ("08-valve-body", "root", "Unsupported(\"the edge runs along a round face", "08-other-no-neck"),
+        // Old -> new: 08-valve-body stopped at `neck`, "section on a cone, sphere or torus face" (CUT-BALL-FACE, SR1930), then at its last line; it builds as
+        // drawn (ROOT-ON-BALL, SR1932; tests/ball.rs).
     ] {
         let r = tried(name);
         assert_eq!(r.failures[0].id, id, "{name}");

@@ -94,9 +94,8 @@ fn what_stops_and_where() {
         ("drawn/06-connecting-rod.vug.txt", 9, "the body would be in 2 pieces"),
         ("tried/06-web-first-with-roots.vug.txt", 41, "the edge runs along a round face that has been cut or joined to"),
         ("tried/06-roots-in-outline.vug.txt", 26, "only touch along a line there"),
-        // Old -> new: line 36, "that cut leaves a round face in a shape that is not built" (CUT-BALL-FACE, SR1930); line 41, "fits 2 edges of the body"
-        // (SEAM-SPLIT-RIM, SR1931); now by the rounding.
-        ("drawn/10-valve-body.vug.txt", 41, "the edge runs along a round face that has been cut or joined to"),
+        // Old -> new: drawn/10-valve-body stopped at line 36, "that cut leaves a round face in a shape that is not built" (CUT-BALL-FACE, SR1930), then at
+        // line 41; it builds as drawn (ROOT-ON-BALL, SR1932; tests/ball.rs).
     ] {
         let r = open(sub);
         let f = r.failures.first().unwrap_or_else(|| panic!("{sub} builds"));

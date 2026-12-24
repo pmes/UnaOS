@@ -273,7 +273,9 @@ pub fn intersect(a: &Surface, b: &Surface, tol: Tol) -> Result<Intersection, Ref
         // Every remaining pair has no plane: cylinder, cone, sphere, torus, two at a time, about one axis.
         _ => {
             let meet = lift(coaxial(&revolution(a)?, &revolution(b)?, tol).map_err(refuse)?, a.frame(), a, b)?;
-            through_middle(a, b, &meet, tol)?;
+            if let Intersection::Curves(cs) = &meet {
+                through_middle(a, b, &cs.iter().map(|c| c.point(0.0)).collect::<Vec<_>>(), tol)?;
+            }
             Ok(meet)
         }
     }
@@ -308,7 +310,7 @@ fn cross_cylinders(c1: &Frame, r1: f64, c2: &Frame, r2: f64, tol: Tol) -> Result
 /// EQUAL-ROUNDS (LEDGER SR1816): how nearly of one width, and how nearly meeting, two rounds are to be cut as [`equal_rounds`], as a part of Tol.lin.
 /// Not the whole of it: axes that miss by d leave the ellipse by d r / s at a distance s from the points where the rounds touch, so at d = Tol.lin a
 /// seam a third of the radius away already runs three times Tol past it. Drawn on one axis they miss by rounding, a ten-thousandth of this.
-const EVEN: f64 = 1e-3;
+pub(crate) const EVEN: f64 = 1e-3;
 
 /// EQUAL-ROUNDS (SR1816): what two rounds between that and the tolerance say.
 pub const NEARLY_EVEN: &str = "two rounds that cross there are of nearly one width, or their axes nearly meet, and not quite: make them the same width and \
@@ -339,16 +341,15 @@ pub const NEARLY_MIDDLE: &str = "a round or tapered face there runs nearly throu
 /// CUT-BALL-FACE (LEDGER SR1930): a round face about a line that passes a ball's middle by d meets it in a circle only at d = 0. Else each point of the
 /// edge stands as much as d / s from that circle, s the sine between the two faces there: so d within Tol is not enough where they meet at a
 /// shallow angle, and the edge itself is asked to keep to a thousandth of the tolerance, as [`EVEN`] has it. Drawn through the middle, d is rounding.
-fn through_middle(a: &Surface, b: &Surface, meet: &Intersection, tol: Tol) -> Result<(), Refusal> {
+/// `at`: a point of each circle.
+pub(crate) fn through_middle(a: &Surface, b: &Surface, at: &[Vec3], tol: Tol) -> Result<(), Refusal> {
     let (ball, other) = match (a, b) {
         (Surface::Sphere { f, .. }, o) | (o, Surface::Sphere { f, .. }) => (f, o),
         _ => return Ok(()),
     };
-    let Intersection::Curves(cs) = meet else { return Ok(()) };
     let (x, y, _) = other.frame().local(ball.o);
     let d = libm::hypot(x, y);
-    for c in cs {
-        let p = c.point(0.0);
+    for &p in at {
         let (u, v) = other.uv_raw(p);
         // The ball's own normal there: read so, it stands at the ball's poles too.
         if d > EVEN * tol.lin * other.normal(u, v)?.cross((p - ball.o).normalize()?).mag() {

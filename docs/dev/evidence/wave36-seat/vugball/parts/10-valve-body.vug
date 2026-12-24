@@ -38,3 +38,4 @@ hole way on=body face=[swept revolve v1] at=[0 0] d=20 depth=thru
 hole stem on=body face=[operand 1 [extrude cap_end 0 0]] at=[0 0] d=16 depth=40
 hole bolt on=body face=[swept revolve v1] at=[24 0] d=6.6 depth=8
 pattern bolts of=bolt kind=circular axis_o=[0 0 0] axis_d=[1 0 0] angle=full count=4
+fillet root on=bolts edges=[[edge [operand 0 [swept revolve v5]] [operand 1 [swept extrude nk]]]] r=3

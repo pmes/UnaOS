@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 
-//! CUT-BALL-FACE (LEDGER SR1930): a ball with a neck, a cross hole or a flat on its side, from the document: the valve body of the fourth ten to its last
-//! line, and what a person reads where a ball is still not cut or not studied.
+//! CUT-BALL-FACE (LEDGER SR1930): a ball with a neck, a cross hole or a flat on its side, from the document: the valve body of the fourth ten as
+//! drawn, and what a person reads where a ball is still not cut or not studied.
 
 use brep_core::{Tol, tessellate, validate, volume};
 use doc_core::{Limits, Replay, forecast_study, read, replay, solve_study};
@@ -27,22 +27,52 @@ fn knob(top: Option<f64>, y: f64) -> String {
     )
 }
 
-/// The drawing of vugcross/drawn/10-valve-body.vug.txt without its last line, a rounding; to a hand sum and to 40 million points
+/// The valve body as drawn before any of the ten was tried, its neck's root rounded (ROOT-ON-BALL, SR1932); to a hand sum and to 40 million points
 /// (docs/dev/evidence/wave36-seat/vugball/run/sr1930-valve-count.rs.txt).
 #[test]
-fn a_valve_body_by_hand() {
+fn a_valve_body_as_drawn() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../docs/dev/evidence/wave36-seat");
     let (kept, drawn) = [format!("{root}/vugball/parts/10-valve-body.vug"), format!("{root}/vugcross/drawn/10-valve-body.vug.txt")].map(|p| std::fs::read_to_string(p).unwrap()).into();
-    assert!(drawn.starts_with(&kept) && drawn[kept.len()..].starts_with("fillet root ") && drawn[kept.len()..].lines().count() == 1, "the drawing but for its last line");
-    let r = doc(&kept);
-    assert!(r.failures.is_empty(), "{}", r.failures[0]);
-    let b = &r.bodies[0].brep;
-    validate(b, Tol::DEFAULT).unwrap();
-    assert!(tessellate(b, 0.1, Tol::DEFAULT).unwrap().mesh.boundary_loops().unwrap().is_empty());
-    let got = volume(b).unwrap();
-    println!("valve body {got:.9}");
-    assert!((got / 126_207.666_711_587 - 1.0).abs() < 1e-12, "{got}");
-    assert!((got / 126_206.646 - 1.0).abs() < 2e-5, "{got} against the count");
+    assert_eq!(kept, drawn, "the drawing, to the letter");
+    let figure = |text: &str| {
+        let r = doc(text);
+        assert!(r.failures.is_empty(), "{}", r.failures[0]);
+        let b = &r.bodies[0].brep;
+        validate(b, Tol::DEFAULT).unwrap();
+        assert!(tessellate(b, 0.1, Tol::DEFAULT).unwrap().mesh.boundary_loops().unwrap().is_empty());
+        volume(b).unwrap()
+    };
+    let bare: String = drawn.lines().filter(|l| !l.starts_with("fillet root ")).map(|l| format!("{l}\n")).collect();
+    for (text, hand, counted) in [(&drawn, 126_240.751_929_700, 126_239.869), (&bare, 126_207.666_711_587, 126_206.646)] {
+        let got = figure(text);
+        println!("valve body {got:.9}");
+        assert!((got / hand - 1.0).abs() < 1e-12, "{got} by hand {hand}");
+        assert!((got / counted - 1.0).abs() < 2e-5, "{got} against the count {counted}");
+    }
+}
+
+/// SEAM-SPLIT-RIM (LEDGER SR1931): the neck's rim is in two pieces no name tells apart, and the drawing's one word, its two faces, is the whole of it. Written
+/// again and read again the word stays, and it still finds the rim when the sizes under it change.
+#[test]
+fn one_name_for_a_rim_the_seam_parts() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../docs/dev/evidence/wave36-seat");
+    let drawn = std::fs::read_to_string(format!("{root}/vugcross/drawn/10-valve-body.vug.txt")).unwrap();
+    let d = read(&drawn).unwrap();
+    let again = doc_core::write(&d);
+    assert_eq!(doc_core::write(&read(&again).unwrap()), again);
+    let vol = |t: &str| {
+        let r = doc(t);
+        assert!(r.failures.is_empty(), "{}", r.failures[0]);
+        volume(&r.bodies[0].brep).unwrap()
+    };
+    assert_eq!(vol(&again), vol(&drawn));
+    let wider = drawn.replace("circle nk sketch=s2 centre=s2p20 r=14", "circle nk sketch=s2 centre=s2p20 r=15");
+    assert!(wider != drawn && vol(&wider) > vol(&drawn));
+    // A chamfer there stays refused, by the chamfer and not by the name.
+    let cham = drawn.replace("fillet root on=bolts", "chamfer root on=bolts").replace("] r=3\n", "] d1=2 d2=2\n");
+    let said = doc(&cham).failures[0].to_string();
+    println!("{said}");
+    assert!(said.contains("line 41, root: the edge runs along a round face that has been cut or joined to"), "{said}");
 }
 
 /// What the sentences tell a person to do is done, and builds.

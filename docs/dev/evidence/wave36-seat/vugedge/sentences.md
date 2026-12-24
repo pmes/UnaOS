@@ -334,3 +334,11 @@ A name that fits no face still lists the body's faces, as before.
 | on the screen: kept by its number, as its name fits more than one edge; a change to the sketch may move it to another edge | nothing: it has a name |
 
 Where a piece of the rim is missing the old sentence stands.
+
+## K. A rounding on a ball (SR1932)
+
+| was | is |
+|---|---|
+| the edge runs along a round face that has been cut or joined to, and a rounding or a chamfer does not follow it there; ..: the root of a neck on a ball, a hole's mouth in one | a rounding builds; a chamfer says it still |
+| two tapered or rounded faces lie on each other; make one a little larger, or draw both as one outline: two parts of one ball, each clear of the ball's poles | it builds; a part that holds a pole says it still |
+| nothing said | two ball faces there are of nearly one size and place, and not quite: give them the same middle and radius, or make one clearly larger |
