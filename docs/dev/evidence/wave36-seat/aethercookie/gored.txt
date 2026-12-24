@@ -1,0 +1,7 @@
+Go-reds of aethercookie. Each change was made alone, seen, taken back and the files compared.
+I0a and I0b held the tick before its drain asks for the font, which is no race: that is why I0a stayed green. I0d and I0e hold it between the asking and the taking in.
+I0a the answer always lands in the tick that asked, the old test: GREEN (WANTED RED) rc=0  | '' | reverted, unchanged
+I0b the same, the new test: GREEN rc=0  | '' | reverted, unchanged
+I0c the settle does not wake the page: RED rc=101 engine_tests::tests::fontface_css_inserted_net_idle_swap_paints | 'no swap within two frames of the settle' | reverted, unchanged
+I0d the answer always lands in the tick that asked, the old test: RED rc=101 engine_tests::tests::fontface_css_inserted_net_idle_swap_paints | 'the fetch never settled (None)' | reverted, unchanged
+I0e the same, the new test: GREEN rc=0  | '' | reverted, unchanged

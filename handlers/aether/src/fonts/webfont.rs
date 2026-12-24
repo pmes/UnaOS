@@ -66,6 +66,13 @@ pub fn store_bytes(url: &str, bytes: Vec<u8>) {
     }
 }
 
+/// SR1895: the bytes of `url` have arrived (a test's sight of a settle: a fetch may be asked for and drained in one tick, so
+/// [`net_pending`] looked at between two ticks can miss it).
+#[cfg(test)]
+pub(crate) fn has_bytes(url: &str) -> bool {
+    reg().lock().is_ok_and(|r| r.bytes.contains_key(url))
+}
+
 /// Drops every author face (a new document).
 pub fn clear() {
     FACES.with(|f| {
