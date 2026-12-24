@@ -80,3 +80,23 @@ environment (`SR_SHAPE`, `THIN_T`, `KINDS_CASE`) and stop at once without it. Th
 prints the one variable it wants and passes, and with its variables set does what it did.
 Two frames, made again, take the key words feamulti's SR1795 and SR1799 wrote: feabond/05-keys-study ("on a load or a moved support ...", "M: they hold
 by friction, its coefficient typed") and feamulti/08-press-fit-typed ("M: friction"). Every other frame moved by seconds only.
+
+## The join of cadjoin df5d2f915, feamulti 460bf622c and the trunk 769371795 (739a7e4f4, 071385ebb, 1d7330481)
+
+Dev, whole: brep_core 299, step_core 44, volmesh_core 100, fea_core 243, doc_core 323, vugface_core 168, material_core 19, vug-view 173; none red, no pin
+turned. Every release-only test: volmesh_core 10, fea_core 28, doc_core 24, vug-view 49; none red.
+
+Where the branches met: feamulti's fifteen refusals of heat, swing, friction and steps, and three figures of a material, had no sentence in cadjoin's
+words.rs; they are said there in feamulti's own words, without the short name before them (../vugedge/sentences.md).
+
+Frames made again that show what the join brought:
+
+| frame | old -> new | why |
+|---|---|---|
+| feabolt/07-shoulder-held | 6,201 -> 6,234 degrees of freedom; highest pressure 224.3 -> 224.1 MPa, in hand 28.6 -> 28.5 %, 451.3 -> 450.0 MPa at the top of the scale | the shaft is meshed by this line's mesher (SR1712 to SR1715) |
+| feabolt/08-shoulder-slips | "7.26 % more" -> "7.36 % more" | the same |
+| feaheat/03-heat-in-the-list | the list has the bolt's row | SR1843 |
+| feabond/04-keys-modeller-2 | the key's words | SR1843 |
+| vugparts/13-cross-drilled-end, vugtorus/holes-in-foot-round, keyway-into-shoulder, knob-as-first-drawn | the shading of the roundings | SR1759, their drawn mesh |
+
+Every other frame moved by seconds only.
