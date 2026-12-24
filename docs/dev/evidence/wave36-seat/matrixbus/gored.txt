@@ -25,3 +25,4 @@ G21 usage_core window.rs: every step is kept for ever -> the same RED.
 G22 usage_core window.rs: the folder is not listed again after a Delete -> matrix trashwindow_delete_and_back_changes_nothing RED.
 G23 usage_core window.rs: a thing inside a folder that has just gone is asked for too -> stayed GREEN: nothing showed that it can happen, so
     that rule was taken out.
+G24 usage_core window.rs: one more thing required of every face -> tests/una_face.rs does not compile (E0046).
