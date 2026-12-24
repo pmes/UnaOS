@@ -1,0 +1,9 @@
+go-red sr1679-part-crossing-read: volmesh_core/src/surface.rs
+- if part || !matches!(e.curve
++ if part && false || !matches!(e.curve
+tests: -p volmesh_core --test quadric a_part_crossing
+rc=101
+error: test failed, to rerun pass `-p volmesh_core --test quadric`
+error: 1 target failed:
+restored byte for byte by sha256: True
+The test never answered: it ran in a circle before the first round and was stopped by hand after 9 minutes. Refused, it answers in a tenth of a second.
