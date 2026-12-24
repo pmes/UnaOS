@@ -13,7 +13,7 @@ use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use brep_core::{ConeCyl, Curve, CylCyl, Frame, Intersection, NurbsCurve, Spoke, Surface, Tol, TorusCut, Vec3, intersect};
+use brep_core::{ConeCyl, Curve, CylCyl, Frame, Intersection, Lean, NurbsCurve, Spoke, Surface, Tol, TorusCut, Vec3, intersect};
 
 /// The spline's points per cubic at which its deviation is measured.
 const PROBES: usize = 8;
@@ -142,8 +142,27 @@ fn spoke(pts: &[Vec3], cs: &dyn Fn([bool; 2]) -> Result<Vec<Curve>, brep_core::R
     }
 }
 
+/// SLANTED-ROUND (SR1813): the same of a slanted round cut's section of a torus.
+pub(crate) fn lean_spline(c: &Lean, t0: f64, t1: f64, tol: Tol) -> Result<(NurbsCurve, f64), Refusal> {
+    follow(&|t| c.eval(t), t0, t1, c.pieces(t0, t1).len() * 4, tol).map_err(|what| Refusal::Unwritable { what })
+}
+
+/// The exact section a torus and a cylinder that leans to its axis have along `pts`, or what is wrong with it.
+fn lean(pts: &[Vec3], s: &[Surface; 2], tol: Tol) -> Result<Curve, String> {
+    let Some(c) = Lean::through(&s[0], &s[1], pts) else { return Err(String::from("INTERSECTION_CURVE of a torus and a cylinder that has no such section")) };
+    let off = pts.iter().map(|p| c.dist(*p)).fold(0.0, f64::max);
+    if !(off <= tol.lin) {
+        return Err(format!("INTERSECTION_CURVE whose curve is {off:.1e} mm off its torus's section"));
+    }
+    let along = (pts[1] - pts[0]).dot(c.eval(c.param(pts[0])).1) > 0.0;
+    Ok(Curve::Lean(Box::new(if along { c } else { c.turned() })))
+}
+
 /// The exact section a torus and a flat or a cylinder have along `pts`, or what is wrong with it.
 fn ring(pts: &[Vec3], s: &[Surface; 2], tol: Tol) -> Result<Curve, String> {
+    if brep_core::lean::leans(&s[0], &s[1], tol) {
+        return lean(pts, s, tol);
+    }
     let square = |sides| brep_core::square_cuts(&s[0], &s[1], sides, tol);
     if let (Some(_), [Surface::Torus { f, major, .. }, _] | [_, Surface::Torus { f, major, .. }]) = (square([false; 2]), s) {
         return spoke(pts, &|sides| square(sides).unwrap_or(Ok(Vec::new())), f, *major, tol);

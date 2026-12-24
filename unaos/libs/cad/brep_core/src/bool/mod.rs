@@ -579,7 +579,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                         }
                     }
                     for c in cs {
-                        if let Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_) = c {
+                        if let Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_) | Curve::Lean(_) = c {
                             // CUT-CROSS (SR1562): the far plane of a tilted hole's cutter meets the shaft's endless
                             // cylinder, not the shaft: such a section crosses nothing.
                             if misses(&c, &fbox[0][fa], &fbox[1][fb], tol) {
@@ -752,6 +752,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
         pts.sort_by(by_first);
         let mut spans: Vec<(f64, f64, u32, u32)> = Vec::new();
         let round = match c {
+            Curve::Lean(k) => k.closed(), // SLANTED-ROUND (SR1813): or a stretch past both ends of the face
             Curve::Conic(k) => k.closed(), // a parabola or hyperbola is a line to this step: it runs in and out
             _ => matches!(c, Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_)),
         };
@@ -808,6 +809,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                 Curve::Conic(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 Curve::CylCyl(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 Curve::ConeCyl(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
+                Curve::Lean(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 Curve::Spoke(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 Curve::Torus(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 Curve::Ellipse { f, a, b } => Oval { f: *f, a: *a, b: *b }.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),

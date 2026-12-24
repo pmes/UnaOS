@@ -1,0 +1,15 @@
+file: unaos/libs/cad/brep_core/src/lean.rs
+mutation:
+- const LEFT_OUT: f64 = 1e-13;
++ const LEFT_OUT: f64 = 1e13;
+run: cargo test --offline -p brep_core --lib lean
+rc 101; RED; reverted, bytes the same
+
+test boolean::split::tests::a_tube_with_no_seam_is_refused_by_name ... ok
+test boolean::split::tests::edges_that_part_by_less_than_the_tolerance_are_not_ordered ... ok
+test boolean::split::tests::a_point_of_a_cut_wall_is_told_from_one_in_its_hole_or_past_its_end ... ok
+test lean::tests::a_jump_from_root_to_root_is_seen ... FAILED
+thread 'lean::tests::a_jump_from_root_to_root_is_seen' (26665) panicked at unaos/libs/cad/brep_core/src/lean.rs:665:13:
+assertion `left == right` failed: 0.2 before it and 0.17 after
+  left: Some(true)
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 3.15s

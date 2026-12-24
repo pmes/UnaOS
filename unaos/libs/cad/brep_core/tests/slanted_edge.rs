@@ -159,6 +159,10 @@ fn a_chamfered_edge_and_a_rounded_one() {
     }
     let round = brep_core::fillet(&shaft, &[edge], 2.0, T).unwrap();
     let d = Vec3::new(0.5, 0.0, 0.75f64.sqrt());
-    let said = difference(&round, &rod(2.0, Vec3::new(R, 0.0, H) - d * 60.0, d, Vec3::Y, 120.0), T).map(|b| volume(&b).unwrap()).unwrap_err().words();
-    assert!(said.contains("runs at a slant across a rounded edge") && said.contains("make it square, or keep it clear of the rounding") && !said.contains("::"), "{said}");
+    // Old -> new (SLANTED-ROUND, SR1813): the rounded one was refused, "runs at a slant across a rounded edge ..". What is left and what comes off are the
+    // shaft (tests/lean.rs has the rulings).
+    let drill = rod(2.0, Vec3::new(R, 0.0, H) - d * 60.0, d, Vec3::Y, 120.0);
+    let (rest, gone) = (difference(&round, &drill, T).unwrap(), brep_core::intersection(&round, &drill, T).unwrap());
+    let v = volume(&round).unwrap();
+    assert!((volume(&rest).unwrap() + volume(&gone).unwrap() - v).abs() <= 1e-12 * v);
 }

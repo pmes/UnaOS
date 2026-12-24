@@ -1,0 +1,10 @@
+file: unaos/libs/cad/brep_core/src/lean.rs
+mutation:
+- Some(a + way * (of.clear(a, at) * 0.25).min(step * PAST))
++ Some(a - way * (of.clear(a, at) * 0.25).min(step * PAST))
+run: cargo test --offline -p brep_core --test lean a_slanted
+rc 101; RED; reverted, bytes the same
+
+test a_slanted_hole_across_a_rounded_edge ... FAILED
+thread 'a_slanted_hole_across_a_rounded_edge' (3737) panicked at unaos/libs/cad/brep_core/tests/lean.rs:93:77:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 4.28s

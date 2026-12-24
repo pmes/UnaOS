@@ -23,6 +23,7 @@ pub(super) fn curve_surface(c: &Curve, s: &Surface, tol: Tol) -> Result<Meet, Re
         (Curve::Torus(k), _) => told(crate::torcut::meets(k, s, tol)?),
         // SPOKE (SR1755): spoke.rs for an edge where a round cut meets a ring squarely.
         (Curve::Spoke(k), _) => told(crate::spoke::meets(k, s, tol)?),
+        (Curve::Lean(k), _) => Ok(if crate::lean::lies_on(k, s, tol) { Meet::On } else { Meet::Open }), // SLANTED-ROUND (SR1813)
         (_, Surface::Torus { .. }) => told(crate::torcut::pierces(c, s, tol)?),
         // VUGBREPSWAP (SR492): geom_core's `line_plane` (the edge's `dir` is unit, so its `t` is the curve parameter).
         (Curve::Line { o, dir }, Surface::Plane { f }) => {
@@ -186,7 +187,7 @@ pub(super) fn edge_meets(
     };
     if let Meet::Open = meet {
         let why = match (&face.surface, &e.curve) {
-            (_, Curve::Torus(_) | Curve::Spoke(_)) | (Surface::Torus { .. }, _) => near::RING_NEAR, // CUT-TORUS (SR1721)
+            (_, Curve::Torus(_) | Curve::Spoke(_) | Curve::Lean(_)) | (Surface::Torus { .. }, _) => near::RING_NEAR, // CUT-TORUS (SR1721)
             (_, Curve::ConeCyl(_)) => TAPER_NEAR,
             (Surface::Cone { .. }, _) => ON_CONE,
             (_, Curve::Ellipse { .. }) => SLOPE_NEAR,
@@ -239,6 +240,7 @@ pub(super) fn curve_dist(c: &Curve, p: Vec3) -> f64 {
         Curve::ConeCyl(c) => c.dist(p),
         Curve::Torus(c) => c.dist(p),
         Curve::Spoke(c) => c.dist(p),
+        Curve::Lean(c) => c.dist(p),
         Curve::Ellipse { f, a, b } => Oval { f: *f, a: *a, b: *b }.dist(p),
         Curve::Nurbs(_) => f64::INFINITY,
     }
@@ -256,6 +258,7 @@ pub(super) fn curve_param(c: &Curve, p: Vec3) -> f64 {
         Curve::ConeCyl(c) => c.param(p),
         Curve::Torus(c) => c.param(p),
         Curve::Spoke(c) => c.param(p),
+        Curve::Lean(c) => c.param(p),
         Curve::Ellipse { f, a, b } => Oval { f: *f, a: *a, b: *b }.param(p),
         Curve::Nurbs(_) => 0.0,
     }
@@ -264,7 +267,7 @@ pub(super) fn curve_param(c: &Curve, p: Vec3) -> f64 {
 /// The parameter of a point on an edge's curve, in the edge's own range (a circle's angle unwrapped from t0).
 pub(super) fn edge_param(c: &Curve, t0: f64, p: Vec3) -> f64 {
     match c {
-        Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_) => t0 + wrap(curve_param(c, p) - t0),
+        Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_) | Curve::Lean(_) => t0 + wrap(curve_param(c, p) - t0),
         _ => curve_param(c, p),
     }
 }
@@ -275,6 +278,7 @@ pub(super) fn param_tol(c: &Curve, tol: Tol) -> f64 {
         Curve::CylCyl(c) => tol.lin / c.r,
         Curve::ConeCyl(c) => tol.lin / c.r,
         Curve::Spoke(c) => tol.lin / c.r,
+        Curve::Lean(c) => tol.lin / c.r,
         Curve::Ellipse { a, b, .. } => tol.lin / a.min(*b),
         _ => tol.lin,
     }

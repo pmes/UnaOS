@@ -1,0 +1,11 @@
+file: unaos/libs/cad/brep_core/src/lean.rs
+mutation:
+- pub const SLOPE: f64 = 0.05;
++ pub const SLOPE: f64 = 0.04;
+run: cargo test --offline -p brep_core --test lean in_and
+rc 101; RED; reverted, bytes the same
+
+test in_and_out_of_one_rounding ... FAILED
+thread 'in_and_out_of_one_rounding' (27769) panicked at unaos/libs/cad/brep_core/tests/lean.rs:191:30:
+called `Result::unwrap_err()` on an `Ok` value: Brep { vertices: [Vertex { id: Id(1), name: Name { op: Extrude, role: CapStart, a: 0, b: 0 }, p: Vec3 { x: 9.178106247413861, y: 7.730612246852292, z: 0.0 } }, Vertex { id: Id(4), name: Name { op: Fillet, role: Trim, a: 4, b: 0 }, p: Vec3 { x: 5.35389531099142, y: 4.509523810663837, z: 30.0 } }, Vertex { id: Id(7), name: Name { op: Fillet, role: Trim
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 23.81s

@@ -41,3 +41,11 @@ gallery's middle also leaves one face whose edge comes to such a point twice.
 
 What brep_core's own mesher (src/tess.rs) gives there, at 0.3 and 0.05 mm: closed, no triangle of no area and none turned over within a chord of the point (tests/equal_rounds.rs
 `unfolded`). volmesh_core has not been tried on such a part here: the tee is the one to try first, then the manifold.
+
+# For the mesh executor: a new curve kind (SR1813)
+
+`Curve::Lean` (brep_core src/lean.rs) is the edge of a slanted hole across a rounding or a bend, between a cylinder and a torus. volmesh_core and fea_core name no brep curve kind and
+compile as they are; doc_core's study says such a part can be modelled and exported and not yet studied. `Curve::point`, `tangent` and `section::Section` answer for it as for `Curve::Spoke`.
+Outside its own stretch (`Lean::lo` to `Lean::hi`) it has no point: `point` is infinitely far away there. brep_core's mesher gives its nodes on the exact curve, divided as a Spoke's.
+
+`tessellate` never hands on a mesh with an edge of more than two triangles now: it goes finer, by as much as 64 times, or refuses (src/tess.rs `THINNER`). No kept part was one.

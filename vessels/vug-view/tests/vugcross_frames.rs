@@ -48,3 +48,10 @@ fn frames_the_tee_and_the_manifold() {
 fn frames_the_half_round_flat() {
     picture("half-round-flat", (380.0, 300.0));
 }
+
+/// SLANTED-ROUND (SR1813): an oil hole drilled at a slant across a shaft's rounded end edge.
+#[test]
+#[ignore = "writes frames"]
+fn frames_the_oil_hole_across_a_round() {
+    picture("oil-hole-rounded", (535.0, 290.0));
+}

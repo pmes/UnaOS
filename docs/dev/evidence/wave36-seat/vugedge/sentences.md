@@ -266,7 +266,7 @@ follows its name. Seen in the sketch: `frames/refused-in-the-sketch.png`: both f
 
 The first still says the old words of a straight edge or a round one: those are the edges a keyway or a slot leaves on a shaft.
 
-## F. Since: two rounds of one width (SR1816), a point in the middle (SR1815)
+## F. Since: two rounds of one width (SR1816), a point in the middle (SR1815), a slanted hole (SR1813)
 
 | was | is |
 |---|---|
@@ -274,3 +274,5 @@ The first still says the old words of a straight edge or a round one: those are 
 | the same, for a hole as wide as its shaft | what is left would hang together at points only, as where a hole is as wide as the shaft or the hole it crosses; make it narrower |
 | a cross hole that leaves a wall thinner than a thousandth of the shaft's radius: make it narrower or move it toward the axis, for two rounds a millionth of a millimetre apart in width | two rounds that cross there are of nearly one width, or their axes nearly meet, and not quite: make them the same width and let their axes meet, or make one clearly narrower |
 | a flat face and a rounded edge or a bend only touch there, or as good as; move one into the other a little, or clear of it: where the face comes to a point | a rounded or tapered face comes to a point in its middle, and the other body's face runs through that point; move the cut so that it takes the point right away, or blunt the point by a small flat first |
+| a round hole or bar runs at a slant across a rounded edge or a bend: only one square to the ring, or along its axis, leaves an edge with an exact curve, so this one is not built; make it square, or keep it clear of the rounding | it builds; within 3 degrees of running along the rounding: a round hole or bar runs nearly along the rounded edge or the bend it crosses, within 3 degrees of it: give it a steeper slant, make it square, or keep it clear of the rounding |
+| a mesh with four triangles on one edge, nothing said | the metal left beside a cut is thinner than the mesh can be made, so its two sides run together: ask for a finer mesh, or move the cut to leave more metal, or none |

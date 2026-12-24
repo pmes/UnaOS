@@ -66,3 +66,31 @@ fn a_flat_down_to_the_foot_of_half_a_round() {
     println!("half-round-flat {got:.3}, by hand {:.3}", whole - off);
     assert!((got - (whole - off)).abs() < 1e-7, "{got} and {}", whole - off);
 }
+
+/// SLANTED-ROUND (SR1813): a 24 mm shaft end rounded 2 mm, an oil hole 5 mm wide drilled out at 45 degrees from the axis across the rounding. The hole ruling
+/// by ruling, from its flat start to where it leaves the drawing.
+#[test]
+fn an_oil_hole_across_a_rounded_edge() {
+    let inside = |x: f64, y: f64, z: f64| {
+        let rho = x.hypot(y);
+        z < 50.0 && rho < 12.0 && !(rho > 10.0 && z > 48.0 && (rho - 10.0).hypot(z - 48.0) > 2.0)
+    };
+    let (n, q, mut hole) = (400, 0.5f64.sqrt(), 0.0);
+    for i in 0..n {
+        let r = 2.5 * (i as f64 + 0.5) / n as f64;
+        for j in 0..n {
+            let t = 2.0 * PI * (j as f64 + 0.5) / n as f64;
+            let (h, k) = (r * t.cos(), r * t.sin());
+            let (mut a, mut b) = (0.0, 30.0);
+            for _ in 0..50 {
+                let m = (a + b) * 0.5;
+                if inside(h, -k * q - m * q, 38.0 - k * q + m * q) { a = m } else { b = m }
+            }
+            hole += a * r * (2.5 / n as f64) * (2.0 * PI / n as f64);
+        }
+    }
+    let whole = PI * 144.0 * 48.0 + PI * 100.0 * 2.0 + 2.0 * PI * (10.0 + 8.0 / (3.0 * PI)) * PI;
+    let got = part("oil-hole-rounded");
+    println!("oil-hole-rounded {got:.4}, rulings {:.4}", whole - hole);
+    assert!((got - (whole - hole)).abs() < 1e-3, "{got} and {}", whole - hole);
+}

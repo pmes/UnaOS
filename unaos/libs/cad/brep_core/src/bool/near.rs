@@ -114,6 +114,10 @@ pub(super) fn ring_pair(a: &Surface, b: &Surface) -> bool {
 /// SPOKE (LEDGER SR1755): two faces' surfaces through the closed-form table, a round cut square to a ring asked for only on the side of the
 /// tube the ring's face has: a hole through a shaft's rounded end is wider than the ring's inner side, which is no part of the shaft.
 pub(super) fn meet_of(a: &Face, b: &Face, tol: Tol) -> Result<Intersection, Refusal> {
+    // SLANTED-ROUND (SR1813): a cylinder that leans to the ring, by the two faces themselves.
+    if crate::lean::leans(&a.surface, &b.surface, tol) {
+        return crate::lean::sections(a, b, tol).map(|cs| if cs.is_empty() { Intersection::Empty } else { Intersection::Curves(cs) });
+    }
     let sides = |f: &Face| match (f.surface, f.uv) {
         // Whether the box reaches past the tube's top or bottom to the side whose middle is at angle `at`.
         (Surface::Torus { .. }, Some(uv)) => Some([0.0, PI].map(|at| {
@@ -256,6 +260,7 @@ fn speed(c: &Curve, t0: f64, t1: f64) -> Option<f64> {
         Curve::ConeCyl(c) => Some(c.speed()),
         Curve::Torus(c) => Some(c.speed(t0, t1)),
         Curve::Spoke(c) => Some(c.speed()),
+        Curve::Lean(c) => Some(c.speed()),
         Curve::Nurbs(_) => None,
     }
 }
@@ -290,6 +295,7 @@ pub(super) fn misses(c: &Curve, a: &Bx, b: &Bx, tol: Tol) -> bool {
                 None => return true,
             }
         }
+        Curve::Lean(k) => (k.lo, k.hi),
         _ => (0.0, TAU),
     };
     let Some(mut l) = speed(c, whole.0, whole.1) else { return false };
