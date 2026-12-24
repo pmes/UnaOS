@@ -147,6 +147,11 @@ pub fn has_focus(doc: usize) -> bool {
     FOCUS.with(Cell::get).is_some_and(|f| f == id || tree::ancestors(f).contains(&id))
 }
 
+/// Whether it is `doc` itself that has the focus, and not a document in it.
+pub fn focus_is_of(doc: usize) -> bool {
+    tree::by_document(doc).is_some_and(|id| FOCUS.with(Cell::get) == Some(id))
+}
+
 /// Where a key goes while `el` has the focus: a frame that has it with nothing in it focused hears it at its body.
 pub fn key_target(el: usize) -> usize {
     match is_frame_el(el).filter(|id| !tree::is_remote(*id)).and_then(tree::get) {

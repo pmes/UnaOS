@@ -1,0 +1,9 @@
+select() alone                                             | f true | abcdef
+setSelectionRange() alone                                  | b true | before
+selectionStart and End set alone                           | b true | before
+g focused, then setSelectionRange() on f                   | g true | second
+select() of f, then text picked outside it                 | f true | picked words
+text picked, then select() of f                            | f true | abcdef
+select() of f, then blur()                                 | BODY true | abcdef
+select() with no click before                              | f false | before
+contenteditable focused, part of it picked                 | h true | edit me

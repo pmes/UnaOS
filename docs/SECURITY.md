@@ -970,6 +970,8 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   click or a key, while its document has the focus and its tab is in front, 1 MB of plain text at most; so a page can replace what
   the person copied before, as in Chromium. A frame of another origin may only with `allow=clipboard-write`, read when its document
   loads; the page's side checks its engine's word against its own record. What a page wrote it cannot read back.
+- [x] **A frame the person just pressed in may put text on the clipboard by its copy command (AETHER-EXECCOMMAND-COPY, LEDGER SR1945)**,
+  `allow` or not, as in Chromium; the page's side holds it to its own record: a press or key in that frame, the focus, the front, 1 MB.
 - [x] **What the person pastes is the document's that has the focus (AETHER-PASTE-EVENT, LEDGER SR1890).** It gets the `paste` event with
   the text, which is there until the event has ended and nowhere after it. A frame of another origin gets a paste only when the
   page's record says it has the focus, through its own engine; the page around it hears nothing, nor does a frame of what is

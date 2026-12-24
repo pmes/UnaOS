@@ -1,0 +1,9 @@
+the page, 1 s after its click, the focus in its own origin's frame since | true true | picked words
+the page, 1 s after its click, the focus in another origin's frame since | true true | picked words
+the page alone, never clicked, the click in another origin's frame | true true | picked words
+a page copies in its frame after focus()                   | true true | of the frame
+a page copies in its frame, a field of it focused          | true true | field there
+a frame copies in the page around it, click in the frame   | true true | picked words
+1 s after the click, another tab in front since            | hidden false false | before
+in a promise of the click, after a fetch                   | true | picked words
+3 MB selected                                              | true | 3145728 characters

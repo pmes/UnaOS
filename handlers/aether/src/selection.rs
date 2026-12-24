@@ -142,6 +142,9 @@ pub fn set_of(doc: usize, sel: Option<Selection>) -> bool {
         s.extend(sel.map(|sel| (doc, Held { sel, epoch })));
     });
     crate::js::dom::selection::queue_selectionchange(doc);
+    if sel.is_some_and(|s| !s.is_collapsed()) {
+        crate::js::page(|p| p.picked_over = p.focused); // SR1945
+    }
     if doc != PAGE {
         crate::frames::by_document(doc).into_iter().for_each(crate::frame_scroll::paint_again);
     }

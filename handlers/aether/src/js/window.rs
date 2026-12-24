@@ -2071,7 +2071,7 @@ fn ce_index(n: usize) -> u32 {
     dom::parent_of(n).map_or(0, |p| dom::children_of(p).iter().position(|&c| c == n).unwrap_or(0) as u32)
 }
 
-fn ce_host_of(n: usize) -> Option<(usize, bool)> {
+pub(super) fn ce_host_of(n: usize) -> Option<(usize, bool)> {
     crate::dom::a11y::focus::editing_host_of(&dom::node_ref(n)).map(|(h, p)| (h.id().0, p))
 }
 
@@ -2196,7 +2196,7 @@ pub(crate) fn host_edit(vm: &mut Vm, host: usize, plain: bool, edit: HostEdit<'_
 }
 
 /// The commands [`exec_command`] performs (lowercase).
-const CE_COMMANDS: [&str; 6] = ["inserttext", "delete", "forwarddelete", "insertlinebreak", "insertparagraph", "selectall"];
+const CE_COMMANDS: [&str; 7] = ["copy", "inserttext", "delete", "forwarddelete", "insertlinebreak", "insertparagraph", "selectall"];
 
 fn ce_focused_host(d: usize) -> Option<(usize, bool)> {
     page(|p| p.focused).filter(|&f| dom::root_document(f) == d).and_then(ce_host_of)
@@ -2212,7 +2212,7 @@ fn exec_command(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let d = this_doc(vm, ctx)?;
     let host = ce_focused_host(d); // SR1741: a document's command edits that document
     let edit = match cmd.as_str() {
-        "inserttext" => HostEdit::Text(&value),
+        "copy" => return Ok(Value::Bool(super::copy_command::run(vm, d))), "inserttext" => HostEdit::Text(&value),
         "delete" => HostEdit::Backward,
         "forwarddelete" => HostEdit::Forward,
         "insertlinebreak" | "insertparagraph" => HostEdit::LineBreak,
@@ -2238,7 +2238,7 @@ fn query_command_supported(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 fn query_command_enabled(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let d = this_doc(vm, ctx)?;
     let cmd = string(vm, &arg(vm, ctx, 0))?.to_ascii_lowercase();
-    Ok(Value::Bool(CE_COMMANDS.contains(&cmd.as_str()) && (cmd == "selectall" || ce_focused_host(d).is_some())))
+    if cmd == "copy" { return Ok(Value::Bool(super::copy_command::enabled(d))); } Ok(Value::Bool(CE_COMMANDS.contains(&cmd.as_str()) && (cmd == "selectall" || ce_focused_host(d).is_some())))
 }
 
 // ---- AETHERAUDITJSSMALLFIXES (LEDGER SR1263): MediaQueryList is a platform EventTarget whose `change` fires on a flip (named tail block) ----

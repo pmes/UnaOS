@@ -49,7 +49,7 @@ pub mod activation;
 // AETHERSTYLE3B (SR115): the Web Animations API and the typed transition / animation events.
 pub mod animations;
 /// AETHERAPIS (SR145): the Clipboard API over the shell's clipboard seam.
-pub mod clipboard; pub mod clip_event;
+pub mod clipboard; pub mod clip_event; pub(crate) mod copy_command;
 /// AETHERAPIS (SR145): close watchers (HTML §6.6.5) and the CloseWatcher interface.
 pub mod closewatcher;
 /// AETHERAPIS (SR145): the Fullscreen API.
@@ -289,6 +289,8 @@ pub(crate) struct PageState {
     pub came: Option<std::rc::Rc<crate::security::Came>>,
     /// Another tab is in front of this page (SR1889).
     pub behind: bool,
+    /// The field that had the focus when text was picked elsewhere: that text is what is selected now (SR1945).
+    pub picked_over: Option<usize>,
     pub external_css: Vec<String>,
     pub scroll: (f64, f64),
     /// Laid-out tree cache keyed by `version`.

@@ -197,7 +197,7 @@ fn no_road_to_a_copy() {
     quiet(&mut e);
     eval(&mut e, &format!("i.contentWindow.postMessage(1, '*'); {tries} i.contentWindow.focus(); 0"));
     quiet(&mut e);
-    assert_eq!(eval(&mut e, "told.join('|')"), "tried c,copy", "the frame heard itself and nobody else");
+    assert_eq!(eval(&mut e, "told.join('|')"), "tried c,copy,copy", "the frame heard itself, its own command too (SR1945), and nobody else");
     assert!(e.take_copied().is_none(), "no copy came of it");
     // The person's own: the text goes to the shell, and the page hears of no key and no copy.
     eval(&mut e, "seen.length = told.length = 0");

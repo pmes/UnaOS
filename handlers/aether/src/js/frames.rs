@@ -63,7 +63,7 @@ mod remote;
 mod scroll;
 #[path = "frames_windows.rs"]
 pub(in crate::js) mod windows;
-pub use follow::{element_hears, focus_is_in, pressing, script_focuses, script_may_focus, top_focus, focus_moves, follow, form_base, frame_focus, has_focus, hears_no_focus, in_frame, key_target, submit};
+pub use follow::{element_hears, focus_is_in, focus_is_of, pressing, script_focuses, script_may_focus, top_focus, focus_moves, follow, form_base, frame_focus, has_focus, hears_no_focus, in_frame, key_target, submit};
 pub use load::Loads;
 pub use message::post_message;
 pub use scroll::{root_offset, scroll_args, scroll_root};

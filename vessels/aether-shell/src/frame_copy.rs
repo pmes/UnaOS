@@ -73,3 +73,35 @@ async fn clipboardwrite_from_the_tab_in_front() {
     }
     assert_eq!(seen, [(7, "written".to_string()), (7, "written".to_string())]);
 }
+
+/// AETHER-EXECCOMMAND-COPY (LEDGER SR1945): what a copy button of a page puts on the clipboard, by the press alone, from the tab in front.
+#[tokio::test]
+async fn copycommand_from_the_tab_in_front() {
+    aether::storage::init_root(std::env::temp_dir(), "framecopy");
+    let front = Arc::new(AtomicU64::new(7));
+    let bus = Synapse::new();
+    let mut hears = bus.subscribe();
+    let (reports, _r) = tokio::sync::mpsc::unbounded_channel();
+    let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut tab = Tab::new(7, bus, front.clone(), reports, rx);
+    tab.engine.load_html("http://copies.test/", "<body style='margin:0'><button style='position:absolute;left:0;top:0;width:100px;height:50px' onmousedown=\"var t = document.createElement('textarea'); t.value = 'copied'; document.body.appendChild(t); t.select(); said.push(document.execCommand('copy')); t.remove()\">b</button><script>var said = []</script>", true);
+    let mut seen = Vec::new();
+    for (at, want) in [(7u64, "true"), (8, "false"), (7, "true")] {
+        front.store(at, Ordering::Relaxed);
+        for turn in 0..12 {
+            if turn == 2 {
+                tab.engine.handle_event(aether::api::events::Event::MouseDown(20.0, 20.0));
+            }
+            aether::event_loop::settle(tab.engine.js_engine.as_mut().unwrap(), 50);
+            tab.frame();
+        }
+        tab.engine.handle_event(aether::api::events::Event::MouseUp(20.0, 20.0));
+        while let Ok(m) = hears.try_recv() {
+            if let SMessage::BrowserClipboardSet(t) = m {
+                seen.push((at, t));
+            }
+        }
+        assert_eq!(tab.engine.js_engine.as_mut().unwrap().eval_string("'' + said.pop()").unwrap(), want);
+    }
+    assert_eq!(seen, [(7, "copied".to_string()), (7, "copied".to_string())]);
+}
