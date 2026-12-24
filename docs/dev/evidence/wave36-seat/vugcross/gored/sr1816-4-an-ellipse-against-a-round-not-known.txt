@@ -1,0 +1,27 @@
+file: unaos/libs/cad/brep_core/src/bool/meet.rs
+mutation:
+- Surface::Cylinder { f, r } => Meet::At(near::oval_in(cf, *a, *b, f, *r, tol)),
++ Surface::Cylinder { .. } => Meet::Open,
+run: cargo test --offline -p brep_core --no-fail-fast --test equal_rounds --test slope
+rc 101; RED; reverted, bytes the same
+
+test a_floor_a_hair_from_the_middle ... ok
+test the_section_is_two_ellipses ... ok
+test three_bores_through_one_point ... FAILED
+test beside_each_other_or_a_hair_apart ... ok
+test two_bores_of_one_drill ... ok
+test a_pipe_tee_bored_through ... ok
+test two_bars_right_through_each_other ... ok
+test a_branch_as_wide_as_its_run ... ok
+thread 'three_bores_through_one_point' (6840) panicked at unaos/libs/cad/brep_core/tests/equal_rounds.rs:214:37:
+called `Result::unwrap()` on an `Err` value: Unsupported("the edge of a sloped cut across a round face runs into, or within the tolerance of, a round face of the other body; that cut is not built yet: move it clear of the edge, or make that cut first")
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 53.61s
+test a_chisel_tip_and_a_flat_cross_the_ellipse ... ok
+test the_ellipse_is_read_on_its_cylinder_exactly ... ok
+test what_a_sloped_edge_still_refuses ... FAILED
+test a_rib_runs_up_to_a_boss_and_goes_round_it ... ok
+test a_cylindrical_wedge_is_the_ungula ... ok
+test a_mitred_rod_and_tube_are_area_times_mean_height ... ok
+thread 'what_a_sloped_edge_still_refuses' (7562) panicked at unaos/libs/cad/brep_core/tests/slope.rs:187:46:
+called `Result::unwrap()` on an `Err` value: Unsupported("the edge of a sloped cut across a round face runs into, or within the tolerance of, a round face of the other body; that cut is not built yet: move it clear of the edge, or make that cut first")
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.66s

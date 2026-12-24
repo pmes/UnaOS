@@ -1,0 +1,25 @@
+go-red sr1718-any-circle-read: volmesh_core/src/surface.rs
+-                         ref c if matches!(surf, Surface::Sphere { .. }) && !straight_on_ball(c, &f, tol) => {
++                         ref c if false && matches!(surf, Surface::Sphere { .. }) && !straight_on_ball(c, &f, tol) => {
+tests: -p volmesh_core --test sphere -- a_tilted
+rc=101
+test a_tilted_circle_on_a_ball_is_refused_by_name ... FAILED
+thread 'a_tilted_circle_on_a_ball_is_refused_by_name' (21659) panicked at unaos/libs/cad/volmesh_core/tests/sphere.rs:184:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.21s
+error: test failed, to rerun pass `-p volmesh_core --test sphere`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/sphere.rs:184:9:
+3: Untagged: boundary triangle 10 resolves to no single face
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_tilted_circle_on_a_ball_is_refused_by_name
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.21s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize =
+restored byte for byte by sha256: True

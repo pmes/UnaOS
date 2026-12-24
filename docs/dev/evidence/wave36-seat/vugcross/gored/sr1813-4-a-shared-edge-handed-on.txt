@@ -1,0 +1,10 @@
+file: unaos/libs/cad/brep_core/src/tess.rs
+mutation:
+- Ok(t) if !shares_an_edge(&t.mesh) => return Ok(t),
++ Ok(t) if true || !shares_an_edge(&t.mesh) => return Ok(t),
+run: cargo test --offline -p brep_core --test lean in_and
+rc 101; RED; reverted, bytes the same
+
+test in_and_out_of_one_rounding ... FAILED
+thread 'in_and_out_of_one_rounding' (3074) panicked at unaos/libs/cad/brep_core/tests/lean.rs:166:99:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 6.37s

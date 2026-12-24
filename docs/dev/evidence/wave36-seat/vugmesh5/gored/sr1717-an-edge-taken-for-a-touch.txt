@@ -1,0 +1,20 @@
+go-red sr1717-an-edge-taken-for-a-touch: volmesh_core/src/bonded.rs
+- (Ok(Where::Inside), Ok(Where::Inside | Where::Boundary)) |
++ (_, Ok(Where::Inside | Where::Boundary)) |
+tests: -p volmesh_core --test bonded -- rings_fitted
+rc=101
+test rings_fitted_into_each_other_are_one_touch_at_every_ratio ... FAILED
+thread 'rings_fitted_into_each_other_are_one_touch_at_every_ratio' (20977) panicked at unaos/libs/cad/volmesh_core/tests/bonded.rs:200:83:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.25s
+error: test failed, to rerun pass `-p volmesh_core --test bonded`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/bonded.rs:200:83:
+shared radius 8, ratio 2: PartContact: body 1 and body 2 touch on only part of a face; a glued face needs the same outline on both: split the larger body there, or make the two faces match
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rings_fitted_into_each_other_are_one_touch_at_every_ratio
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.
+restored byte for byte by sha256: True

@@ -1,0 +1,28 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point s1p1 sketch=s1 x=0 y=0
+point s1p2 sketch=s1 x=12 y=0
+point s1p3 sketch=s1 x=12 y=20
+point s1p4 sketch=s1 x=10 y=20
+point s1p5 sketch=s1 x=7.5 y=60
+point s1p6 sketch=s1 x=5 y=60
+point s1p7 sketch=s1 x=5 y=63
+point s1p8 sketch=s1 x=6 y=63
+point s1p9 sketch=s1 x=6 y=80
+point s1p10 sketch=s1 x=0 y=80
+line p0 sketch=s1 a=s1p1 b=s1p2
+line p1 sketch=s1 a=s1p2 b=s1p3
+line p2 sketch=s1 a=s1p3 b=s1p4
+line p3 sketch=s1 a=s1p4 b=s1p5
+line p4 sketch=s1 a=s1p5 b=s1p6
+line p5 sketch=s1 a=s1p6 b=s1p7
+line p6 sketch=s1 a=s1p7 b=s1p8
+line p7 sketch=s1 a=s1p8 b=s1p9
+line p8 sketch=s1 a=s1p9 b=s1p10
+line p9 sketch=s1 a=s1p10 b=s1p1
+revolve shaft sketch=s1 outer=p0 axis_o=[0 0] axis_d=[0 1] angle=6.283185307179586
+sketch s2 o=[-2.5 12.75 40] z=[1 0 0] x=[0 1 0]
+point s2p11 sketch=s2 x=0 y=0
+circle ck sketch=s2 centre=s2p11 r=9.5
+chamfer ends on=shaft edges=[[edge [swept revolve p0] [swept revolve p1]] [edge [swept revolve p7] [swept revolve p8]]] d1=1 d2=1
+thread m12 on=shaft face=[swept revolve p7] std=M12 length=15 at=[0 0 80] class=6g

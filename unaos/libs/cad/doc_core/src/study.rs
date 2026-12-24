@@ -665,7 +665,7 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
 fn curve_words(s: &StudyOut, id: volmesh_core::Id) -> (&'static str, &'static str) {
     match s.body.edges.iter().find(|e| e.id == id).map(|e| &e.curve) {
         // SPOKE (SR1755): owed RING-EDGE-MESH (SR1725).
-        Some(brep_core::Curve::Spoke(_)) => (
+        Some(brep_core::Curve::Spoke(_) | brep_core::Curve::Lean(_)) => (
             "where a round hole or bar meets a ring or a rounded edge",
             "; a round hole or bar meets a ring or a rounded edge there (a hand wheel's spoke, a cross hole in a shaft's rounded end): this part can be modelled and exported but not yet studied",
         ),

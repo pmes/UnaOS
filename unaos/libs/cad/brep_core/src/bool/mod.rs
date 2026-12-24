@@ -92,12 +92,12 @@ use crate::classify::{
 use crate::curve::{Curve, Frame};
 use crate::section::Oval;
 use geom_core::{
-    Circle2, CircleCircle, CirclePlane, Line, Line2, LineCircle, LineCylinder, LinePlane, LineRevolution, Plane, Tol, Vec2, Vec3,
+    Circle2, CircleCircle, CirclePlane, Line, Line2, LineCircle, LineCylinder, LinePlane, LineRevolution, Plane, Tol, Undecided, Vec2, Vec3,
     circle_circle2, circle_plane, line_circle2, line_cylinder, line_plane, line_revolution,
 };
 use crate::mass::shell_volume;
 use crate::names::Source;
-use crate::surface::{Intersection, Surface, SurfaceKind, intersect};
+use crate::surface::{Intersection, Surface, SurfaceKind, circles_and_points, intersect};
 use crate::topo::{Brep, Face, Id, Name, OpKind, Role, UvBox};
 use crate::validate::validate;
 use alloc::boxed::Box;
@@ -526,6 +526,8 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
     let mut sects: Vec<(usize, usize, Curve)> = Vec::new();
     let mut cosurf: Vec<(usize, usize)> = Vec::new();
     let mut met = vec![vec![false; nb]; na];
+    // EQUAL-ROUNDS (LEDGER SR1816): where two rounds of one width touch as they cross, both their ellipses running through it.
+    let mut kiss: Vec<(Vec3, Name)> = Vec::new();
     for fa in 0..na {
         for fb in 0..nb {
             if !overlap(&fbox[0][fa], &fbox[1][fb]) {
@@ -544,6 +546,16 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                 Err(_) if near::along_bend(sa, sb, tol) => return Err(Refusal::Unsupported(near::OVER_BEND)),
                 // RIM-OPENED (SR1752): the blend of a ring and the flat or the wall its rim lies in.
                 Err(Refusal::Undecided { .. }) if rests_on(b, fb, &fedges[1], &efaces[1], sa, tol) || rests_on(a, fa, &fedges[0], &efaces[0], sb, tol) => continue,
+                // HALF-ROUND-FOOT (SR1815): a ring whose tube reaches the axis meets a flat in a circle and a point there. A point that is on neither
+                // face, or on one alone, is no meeting of the two.
+                Err(e @ Refusal::Undecided { why: Undecided::OnAxis, .. }) => {
+                    let (cs, points) = circles_and_points(sa, sb, tol)?;
+                    let off = |g: &FaceGeo, p: Vec3| matches!(in_face(g, p, tol), Ok(Where::Outside));
+                    if points.iter().any(|&p| !off(&geo[0][fa], p) && !off(&geo[1][fb], p)) {
+                        return Err(e);
+                    }
+                    if cs.is_empty() { Intersection::Empty } else { Intersection::Curves(cs) }
+                }
                 x => x?,
             };
             match meet {
@@ -559,8 +571,15 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                 }
                 Intersection::Curves(cs) => {
                     let ok = |s: &Surface| matches!(s, Surface::Plane { .. } | Surface::Cylinder { .. });
+                    if let (Surface::Cylinder { .. }, Surface::Cylinder { .. }, [c @ Curve::Ellipse { .. }, _]) = (sa, sb, &cs[..]) {
+                        for p in [c.point(PI * 0.5), c.point(-PI * 0.5)] {
+                            if in_face(&geo[0][fa], p, tol)? != Where::Outside && in_face(&geo[1][fb], p, tol)? != Where::Outside {
+                                kiss.push((p, section_name(ida, idb)?));
+                            }
+                        }
+                    }
                     for c in cs {
-                        if let Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_) = c {
+                        if let Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_) | Curve::Lean(_) = c {
                             // CUT-CROSS (SR1562): the far plane of a tilted hole's cutter meets the shaft's endless
                             // cylinder, not the shaft: such a section crosses nothing.
                             if misses(&c, &fbox[0][fa], &fbox[1][fb], tol) {
@@ -651,6 +670,23 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             }
         }
     }
+    // EQUAL-ROUNDS (SR1816): those points are vertices before any edge or section is cut, and split the edges that run through them: the branch's
+    // end rim, a seam. What touches there touches nothing else, so no edge is asked about it again.
+    for &(p, name) in &kiss {
+        let v = wv.iter().position(|w| w.p.dist(p) <= tol.lin).unwrap_or_else(|| {
+            wv.push(WVert { p, name, ids: [None, None] });
+            wv.len() - 1
+        }) as u32;
+        for k in 0..2 {
+            for ei in 0..ops[k].edges.len() {
+                if let (true, Some(t)) = (contains(&ebox[k][ei], p), interior(k, ei, p)) {
+                    if !splits.iter().any(|s| s.k == k && s.edge == ei as u32 && s.v == v) {
+                        splits.push(Split { k, edge: ei as u32, t, v });
+                    }
+                }
+            }
+        }
+    }
     for ea in 0..a.edges.len() {
         for eb in 0..b.edges.len() {
             if !overlap(&ebox[0][ea], &ebox[1][eb]) {
@@ -658,6 +694,9 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             }
             for (p, tangent) in edge_cross(&a.edges[ea].curve, &b.edges[eb].curve, tol)? {
                 let (Some(ta), Some(tb)) = (interior(0, ea, p), interior(1, eb, p)) else { continue };
+                if kiss.iter().any(|q| q.0.dist(p) <= tol.lin) {
+                    continue;
+                }
                 let (ida, idb) = (a.edges[ea].id, b.edges[eb].id);
                 if tangent && !(op == Op::Union && lies_in(a, &efaces[0][ea], b, &efaces[1][eb], p, tol)?) {
                     return Err(contact("tangent edges", 0, ida, idb));
@@ -713,6 +752,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
         pts.sort_by(by_first);
         let mut spans: Vec<(f64, f64, u32, u32)> = Vec::new();
         let round = match c {
+            Curve::Lean(k) => k.closed(), // SLANTED-ROUND (SR1813): or a stretch past both ends of the face
             Curve::Conic(k) => k.closed(), // a parabola or hyperbola is a line to this step: it runs in and out
             _ => matches!(c, Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_)),
         };
@@ -769,6 +809,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                 Curve::Conic(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 Curve::CylCyl(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 Curve::ConeCyl(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
+                Curve::Lean(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 Curve::Spoke(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 Curve::Torus(c) => c.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),
                 Curve::Ellipse { f, a, b } => Oval { f: *f, a: *a, b: *b }.range(wv[v0 as usize].p, wv[v1 as usize].p, v0 == v1, tol),

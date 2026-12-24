@@ -59,8 +59,8 @@ pub enum Fault {
     NoSuchEdge { name: String, edges: Vec<String> },
     /// More than one edge of the `on` solid carries this name (its four words); `edges` as for `NoSuchEdge`.
     /// VUGDOCNAMES (SR1339): `count` how many edges it names (index form: `Brep::edges_named`'s; source form:
-    /// `Brep::resolve_edge`'s); for a source word `name` and `edges` are source words without their outer brackets.
-    AmbiguousEdge { name: String, edges: Vec<String>, count: u32 },
+    /// `Brep::resolve_edge`'s); `fits` the whole name of each of them, None where no name tells it apart (SR1872); for a source word `name` and `edges` are source words without their outer brackets.
+    AmbiguousEdge { name: String, edges: Vec<String>, count: u32, fits: Vec<Option<String>> },
     // VUGDOCBOOL (SR1332): a combine or boolean whose result is no one body.
     /// The result holds no solid (a cut that removes everything).
     EmptyBody,
@@ -693,7 +693,11 @@ fn edit_step(r: &mut Replay, built: &mut BTreeSet<String>, s: &Stmt, (line, at):
         match src.resolve_edge(&rf) {
             Ok(e) => hits.push(src.edges[e as usize].id),
             Err(e) => {
-                let f = name_fault(e, name, index, &src, &gone, &|k| ids.name(k, usize::MAX));
+                let spell = |k: u32| ids.name(k, usize::MAX);
+                let mut f = name_fault(e, name, index, &src, &gone, &spell);
+                if let Fault::AmbiguousEdge { fits, .. } = &mut f {
+                    *fits = of.iter().map(|&e| src.edge_ref(e).ok().and_then(|r| spell_word(&r, &[], &spell)).map(|w| unbracket(&w))).collect();
+                }
                 fail(r, line, id, f);
                 return true;
             }
@@ -911,7 +915,7 @@ fn name_fault(e: brep_core::NameRefusal, name: String, index: bool, src: &Brep, 
         N::NoSuch { kind: brep_core::RefKind::Face } => Fault::NoSuchFace { name, faces: minted_faces(src, spell), unsplit: None }, // VUGSTUDY (SR1370)
         N::Ambiguous { kind: brep_core::RefKind::Face, count } => Fault::AmbiguousFace { name, faces: minted_faces(src, spell), count, choices: Vec::new() },
         N::NoSuch { .. } => Fault::NoSuchEdge { name, edges: cands() },
-        N::Ambiguous { count, .. } => Fault::AmbiguousEdge { name, edges: cands(), count },
+        N::Ambiguous { count, .. } => Fault::AmbiguousEdge { name, edges: cands(), count, fits: Vec::new() },
         N::SourceGone { src: s } => {
             let source = spell_word(&brep_core::Ref::Face(s.clone()), gone, spell).map(|w| unbracket(&w)).unwrap_or_default();
             let entity = entity_of(&s).and_then(|e| {

@@ -1,0 +1,25 @@
+go-red sr1845-in-no-body-undecided: volmesh_core/src/bonded.rs
+- matches!(w, Ok(Where::Outside))).then_some(0))
++ matches!(w, Ok(Where::Outside))).then_some(0).filter(|_| false))
+tests: -p volmesh_core --test bonded -- a_hollow
+rc=101
+test a_hollow_closed_between_two_bodies_is_left_empty ... FAILED
+thread 'a_hollow_closed_between_two_bodies_is_left_empty' (21516) panicked at unaos/libs/cad/volmesh_core/tests/bonded.rs:22:70:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
+error: test failed, to rerun pass `-p volmesh_core --test bonded`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/bonded.rs:22:70:
+a box and its lid: Undecidable: an exact predicate could not decide a configuration
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_hollow_closed_between_two_bodies_is_left_empty
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 
+restored byte for byte by sha256: True

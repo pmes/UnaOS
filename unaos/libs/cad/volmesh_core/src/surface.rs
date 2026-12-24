@@ -163,6 +163,7 @@ pub(crate) fn section_at(c: &Section, t: f64) -> (Vec3, Vec3, Vec3) {
             (p, d, (c.eval(t + E).1 - c.eval(t - E).1) / (2.0 * E))
         }
         Section::Spoke(c) => c.eval(t),
+        Section::Lean(c) => c.eval(t), // SLANTED-ROUND (SR1813): refused with them.
         Section::Taper(c) => c.eval(t),
         Section::Flat(o) => {
             let (x, y) = (o.f.x * o.a, o.f.y * o.b);
@@ -622,9 +623,14 @@ fn edge_degrees(b: &Brep, e: &brep_core::Edge, u: &[(u32, bool)]) -> Result<f64,
     Ok(degrees)
 }
 
-/// CROSS-SHARP (SR1713): the angle of each edge ([`edge_degrees`]), `None` where it has not two different faces.
+/// CROSS-SHARP (SR1713): the angle of each edge ([`edge_degrees`]), `None` where it has not two different faces. MESH-SLOPE (SR1849): where two glued
+/// bodies share a face three meet at its edge, and the least angle of any two counts.
 fn edge_angles(b: &Brep) -> Vec<Option<f64>> {
-    b.edges.iter().zip(&edge_uses(b)).map(|(e, u)| if u.len() == 2 && u[0].0 != u[1].0 { edge_degrees(b, e, u).ok() } else { None }).collect()
+    let least = |e: &brep_core::Edge, u: &[(u32, bool)]| {
+        let two = (0..u.len()).flat_map(|i| (i + 1..u.len()).map(move |j| (i, j))).filter(|&(i, j)| u[i].0 != u[j].0);
+        two.filter_map(|(i, j)| edge_degrees(b, e, &[u[i], u[j]]).ok()).min_by(f64::total_cmp)
+    };
+    b.edges.iter().zip(&edge_uses(b)).map(|(e, u)| least(e, u)).collect()
 }
 
 /// The angle between each edge's two face half-planes (after the face corners: each refusal reachable on its own).
@@ -754,6 +760,7 @@ pub(crate) fn chain(c: &Curve, t0: f64, t1: f64, f: &Field3, tol: Tol) -> Vec<f6
             Section::Taper(x) => x.speed(),
             Section::Ring(x) => x.speed(t0, t1),
             Section::Spoke(x) => x.speed(),
+            Section::Lean(x) => x.speed(),
         };
         let cum = size::cumulative(speed * (t1 - t0), 1.0, f.min, t0, t1, &|t| {
             let (p, d, _) = section_at(&x, t);
@@ -780,6 +787,13 @@ fn wrap_near(u: f64, lo: f64, hi: f64, tu: f64) -> Vec<f64> {
         }
     }
     out
+}
+
+/// Whether `c` is a parallel or a meridian of the ball whose frame is `f`.
+fn straight_on_ball(c: &Curve, f: &Frame, tol: Tol) -> bool {
+    let Curve::Circle { f: cf, .. } = c else { return false };
+    let along = libm::fabs(cf.z.dot(f.z));
+    along > 1.0 - tol.ang || along < tol.ang && (cf.o - f.o).mag() <= tol.lin
 }
 
 /// A face's 2D domain and loops (module doc step 4).
@@ -928,6 +942,11 @@ pub(crate) fn face_dom(b: &Brep, fi: usize, tol: Tol) -> Result<FaceDom, Refusal
                     let (ta, tb) = b.coedge_range(ce);
                     let (va, vb) = b.coedge_ends(ce);
                     let (du, dv) = match e.curve {
+                        // BALL-CUT (LEDGER SR1718): on a ball only a parallel and a meridian are straight in (u, v); any other circle, or a cut's own
+                        // curve, is refused as the picture from the pole above refuses it.
+                        ref c if matches!(surf, Surface::Sphere { .. }) && !straight_on_ball(c, &f, tol) => {
+                            return Err(Refusal::UnsupportedSurface { face: face.id, kind: surf.kind() });
+                        }
                         Curve::Circle { f: cf, .. } if libm::fabs(cf.z.dot(f.z)) < 0.5 => {
                             // A meridian: v advances with the edge's own angle, its sense read a step along it.
                             let v0 = surf.uv_raw(e.curve.point(ta)).1;

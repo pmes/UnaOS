@@ -1,0 +1,96 @@
+use std::f64::consts::PI;
+fn h(a: f64, b: f64) -> f64 { a.hypot(b) }
+fn fold(x: f64, y: f64, n: f64) -> (f64, f64) { let st = 2.0 * PI / n; let a = y.atan2(x); let a = a - st * (a / st).round(); let r = h(x, y); (r * a.cos(), r * a.sin()) }
+fn fill(p: f64, q: f64, r: f64) -> bool { p >= 0.0 && q >= 0.0 && p < r && q < r && h(p - r, q - r) > r }
+/// A hexagon with corners on the x axis, `a` across half its flats: the distance in from the nearest flat.
+fn hex(x: f64, y: f64, a: f64) -> bool { let (u, _) = fold2(x, y); u < a }
+fn fold2(x: f64, y: f64) -> (f64, f64) { let (c, s) = ((PI / 6.0).cos(), (PI / 6.0).sin()); fold(x * c + y * s, y * c - x * s, 6.0) }
+fn cross(x: f64, y: f64, z: f64) -> bool {
+    let rod = |a: f64, r: f64| { let a = a.abs(); a < 30.0 && r < 8.0 && r + a < 37.0 };
+    (rod(x, h(y, z)) || rod(y, h(x, z))) && h(y, z) >= 2.5 && h(x, z) >= 2.5
+}
+fn eye(x: f64, y: f64, z: f64, root: bool) -> bool {
+    let ring = h(h(x, z) - 25.0, y) < 7.0; let r = h(x, y);
+    let stem = (r < 8.0 && z > -42.0 && z < -25.0) || (r < 13.0 && z > -48.0 && z < -42.0) || (r < 6.0 && z > -70.0 && z < -48.0 && r < 5.0 + (z + 70.0));
+    let _ = root; ring || stem
+}
+fn eye0(x: f64, y: f64, z: f64) -> bool { eye(x, y, z, false) }
+fn barb(x: f64, y: f64, z: f64) -> bool {
+    let r = h(x, y); if r < 2.75 { return false }
+    let p = if z < 0.0 { 0.0 } else if z < 10.0 { 5.0f64.min(4.0 + z) } else if z < 19.0 { 4.0 } else if z < 37.0 { 5.0 - (z - 19.0).rem_euclid(6.0) / 6.0 } else { 0.0 };
+    r < p || (z > 10.0 && z < 16.0 && hex(x, y, 7.0))
+}
+fn key(x: f64, y: f64, z: f64) -> bool {
+    let r = h(x, y);
+    let p = if z < 0.0 { 0.0 } else if z < 20.0 { 12.0f64.min(11.0 + z) } else if z < 60.0 { 10.0 - (z - 20.0) / 16.0 } else if z < 63.0 { 5.0 } else if z < 80.0 { 6.0f64.min(85.0 - z) } else { 0.0 };
+    r < p && !(x.abs() < 2.5 && h(y - 12.75, z - 40.0) < 9.5)
+}
+fn piston(x: f64, y: f64, z: f64) -> bool {
+    let r = h(x, y); if z < 0.0 || r > 37.0 { return false }
+    let zc = 60.0 + (3600.0f64 - 324.0).sqrt(); if z > 60.0 || (r < 18.0 && h(r, z - zc) < 60.0) { return false }
+    if r > 33.5 && [38.0, 43.0, 48.0].iter().any(|g| z > *g && z < g + 2.0) { return false }
+    if h(y, z - 22.0) < 9.0 { return false }
+    let cup = z < 52.0 && r < 31.0 && !(z > 46.0 && r > 25.0 && h(r - 25.0, z - 46.0) > 6.0);
+    !cup || (x.abs() > 15.0 && x.abs() < 33.0 && h(y, z - 22.0) < 14.0)
+}
+fn rod(x: f64, y: f64, z: f64) -> bool {
+    let (a, b) = (h(x, y), h(x - 100.0, y)); let az = z.abs(); let ya = y.abs();
+    if a < 16.0 || b < 8.0 || az > 10.0 { return false }
+    let eye = |r: f64, big: f64| r < big && !(r > big - 1.0 && az > 9.0 && h(r - big + 1.0, az - 9.0) > 1.0);
+    let l = h(100.0, 5.0); let n = (5.0 / l, 100.0 / l); let c0 = n.1 * 14.0;
+    let out = x * n.0 + ya * n.1 - c0; // out from the web's side
+    let web = az < 6.0 && x > 0.0 && x < 100.0 && out < 0.0;
+    // The root: a circle of 6 touching the web's side and the eye.
+    let (d, s) = (c0 + 6.0, ((28.0f64).powi(2) - (c0 + 6.0).powi(2)).sqrt()); let (cx, cy) = (n.0 * d + n.1 * s, n.1 * d - n.0 * s);
+    let along = x * n.1 - ya * n.0; // along the web's side from the eye's middle
+    let root = az < 6.0 && out >= 0.0 && a >= 22.0 && h(x - cx, ya - cy) > 6.0 && along < s && (x * cy - ya * cx) < 0.0 + 1e-12 + { 0.0 } || false;
+    let root = root && x * cx + ya * cy > 0.0;
+    if !(eye(a, 22.0) || eye(b, 13.0) || web || root) { return false }
+    if az > 2.0 && x > 34.0 && x < 78.0 {
+        let m = h(44.0, 2.5); let side = (8.0 - 2.5 / 44.0 * (x - 34.0) - ya) * 44.0 / m; // in from the pocket's side
+        if side > 0.0 {
+            // Corners of 2: its centre 2 from the end and from the side.
+            let t = |e: f64, s0: f64, ex: f64| -> bool { let _ = s0; let cx = 34.0 + ex; let cx = if e > 0.0 { cx } else { 78.0 - ex }; let cy = 8.0 - 2.5 / 44.0 * (cx - 34.0) - 2.0 * m / 44.0;
+                // Past the corner's centre both ways, and further than 2 from it.
+                let (dx, dy) = (x - cx, ya - cy); let (sx, sy) = (2.5 / m, 44.0 / m); let up = dx * sx + dy * sy; let to = dx * -e; let on = dx * sy - dy * sx; let _ = up;
+                to > 0.0 && (if e > 0.0 { on < 0.0 } else { on > 0.0 }) && dy > 0.0 && h(dx, dy) > 2.0 };
+            if !(t(1.0, 0.0, 2.0) || t(-1.0, 0.0, 2.0)) { return false }
+        }
+    }
+    let q = 0.5f64.sqrt(); let (px, pz) = (x + 24.0, z - 14.0); let s = q * (px - pz); !(s > 0.0 && s < 14.0 && h(y, q * (px + pz)) < 1.5)
+}
+fn nose(x: f64, y: f64, z: f64) -> bool {
+    let r = h(x, y); if r < 8.0 || z < -60.0 || z > 42.0 { return false }
+    let p = if z < 0.0 { 20.0 } else if z < 12.0 { 40.0f64.min(40.0 - (z - 11.0)) } else { 22.0 - (z - 12.0) / 8.0 };
+    if !(r < p || (z < 0.0 && fill(r - 20.0, -z, 4.0))) { return false }
+    let (a, b) = fold(x, y, 6.0); let e = h(a - 31.0, b); if z > 0.0 && z < 12.0 && (e < 3.3 || (e < 5.5 && z > 5.6)) { return false }
+    if y > 16.5 && y < 26.5 && ((x.abs() < 3.0 && z < -40.0) || h(x, z + 40.0) < 3.0) { return false }
+    let q = 0.5f64.sqrt(); let (py, pz) = (y + 29.2, z + 9.2); let s = q * (py + pz); !(s > 0.0 && s < 33.0 && h(x, q * (py - pz)) < 1.5)
+}
+fn belt(x: f64, y: f64, z: f64) -> bool {
+    let r = h(x, y); if z < 0.0 || r < 4.0 { return false }
+    if z > 14.0 { return z < 24.0 && r < 12.0 && r + z < 35.0 && !(x > 0.0 && h(y, z - 19.0) < 2.0) }
+    if z < 1.5 || z > 12.5 { return r < 23.0 }
+    let (a, b) = fold(x, y, 16.0); r < 20.0 && h(a - 20.0, b) >= 1.9
+}
+fn banjo(x: f64, y: f64, z: f64) -> bool {
+    let r = h(x, y); if z < 0.0 { return false } if z < 7.0 { return hex(x, y, 8.5) }
+    if !(r < 6.0f64.min(40.0 - z) || fill(r - 6.0, z - 7.0, 0.6)) || (z > 16.0 && z < 24.0 && r > 5.0) { return false }
+    let t = 59f64.to_radians().tan(); if r < 3.0 && z > 13.0 - (3.0 - r) / t { return false }
+    h(y, z - 20.0) >= 3.0 && h(x, z - 20.0) >= 3.0
+}
+fn main() {
+    let n: u64 = std::env::args().nth(2).map_or(40_000_000, |s| s.parse().unwrap()); let g = 1.2207440846057596f64; let (a1, a2, a3) = (1.0 / g, 1.0 / (g * g), 1.0 / (g * g * g));
+    let parts: [(&str, fn(f64, f64, f64) -> bool, [f64; 6]); 9] = [("01-joint-cross", cross, [-30.0, 30.0, -30.0, 30.0, -8.0, 8.0]), ("02-lifting-eye", eye0, [-32.0, 32.0, -13.0, 13.0, -70.0, 32.0]),
+        ("03-hose-barb", barb, [-9.0, 9.0, -9.0, 9.0, 0.0, 37.0]), ("04-half-round-key", key, [-12.0, 12.0, -12.0, 12.0, 0.0, 80.0]), ("05-piston", piston, [-37.0, 37.0, -37.0, 37.0, 0.0, 60.0]),
+        ("06-connecting-rod", rod, [-22.0, 113.0, -22.0, 22.0, -10.0, 10.0]), ("07-spindle-nose", nose, [-40.0, 40.0, -40.0, 40.0, -60.0, 42.0]), ("08-belt-pulley", belt, [-23.0, 23.0, -23.0, 23.0, 0.0, 24.0]),
+        ("09-banjo-bolt", banjo, [-10.0, 10.0, -10.0, 10.0, 0.0, 35.0])];
+    let want = std::env::args().nth(1);
+    for (name, f, b) in parts {
+        if want.as_deref().is_some_and(|w| !name.contains(w)) { continue }
+        let mut c = 0u64;
+        for i in 1..=n { let i = i as f64; let (p, q, r) = ((0.5 + i * a1).fract(), (0.5 + i * a2).fract(), (0.5 + i * a3).fract());
+            if f(b[0] + (b[1] - b[0]) * p, b[2] + (b[3] - b[2]) * q, b[4] + (b[5] - b[4]) * r) { c += 1 } }
+        println!("{name}: counted {:.3}", c as f64 / n as f64 * (b[1] - b[0]) * (b[3] - b[2]) * (b[5] - b[4]));
+    }
+}

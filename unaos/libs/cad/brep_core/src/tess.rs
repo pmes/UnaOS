@@ -52,7 +52,7 @@ fn base_step(b: &Brep, chord: f64) -> Result<f64, Refusal> {
             return Err(Refusal::Unsupported("NURBS edge tessellation"));
         }
         // CUT-TORUS (SR1721): its own pieces too ([`section_nodes`]).
-        if let Curve::Conic(_) | Curve::Torus(_) | Curve::Spoke(_) = e.curve {
+        if let Curve::Conic(_) | Curve::Torus(_) | Curve::Spoke(_) | Curve::Lean(_) = e.curve {
             continue;
         }
         if let Some(r) = e.curve.max_radius(e.t0, e.t1) {
@@ -107,7 +107,7 @@ fn coedge_nodes(b: &Brep, es: &[Vec<u32>], ce: u32) -> Vec<u32> {
 /// narrow end, and [`unroll`] halves an inside edge until it is narrower than a step, which it never is beside a wider boundary edge.
 fn section_nodes(b: &Brep, ei: u32, n: usize, step: f64, sag: f64) -> Option<Vec<f64>> {
     let e = &b.edges[ei as usize];
-    if let (Curve::Torus(_) | Curve::Spoke(_), Some(c)) = (&e.curve, crate::section::Section::of(&e.curve)) {
+    if let (Curve::Torus(_) | Curve::Spoke(_) | Curve::Lean(_), Some(c)) = (&e.curve, crate::section::Section::of(&e.curve)) {
         return Some(ring_nodes(b, ei, &c, n, step, sag));
     }
     let cones: Vec<crate::trim::Round> = b
@@ -812,16 +812,27 @@ pub fn tessellate(b: &Brep, chord: f64, tol: Tol) -> Result<Tessellation, Refusa
     let mut fine = 1.0;
     for _ in 0..7 {
         match pass(b, step, fine, chord, &extra, &cuts, tol) {
-            Ok(t) => return Ok(t),
+            Ok(t) if !shares_an_edge(&t.mesh) => return Ok(t),
+            // SLANTED-ROUND (SR1813): never handed on; finer, as a pass that does not close.
+            Ok(_) => last = None,
             Err(PassErr::Refuse(r)) => return Err(r),
-            Err(PassErr::Retry(id)) => {
-                last = Some(id);
-                step *= 0.5;
-                fine *= 0.25;
-            }
+            Err(PassErr::Retry(id)) => last = Some(id),
         }
+        step *= 0.5;
+        fine *= 0.25;
     }
-    Err(Refusal::ChordUnreachable { face: last.unwrap_or(Id(0)) })
+    Err(last.map_or(Refusal::Unsupported(THINNER), |face| Refusal::ChordUnreachable { face }))
+}
+
+/// SLANTED-ROUND (LEDGER SR1813): metal left thinner than the finest mesh tried (over a hole that all but breaks out).
+pub const THINNER: &str = "the metal left beside a cut is thinner than the mesh can be made, so its two sides run together: ask for a finer mesh, or move the cut to \
+                           leave more metal, or none";
+
+/// Whether an edge of the mesh has more than two triangles: the two sides of metal thinner than the chord, drawn as one.
+fn shares_an_edge(m: &Mesh) -> bool {
+    let mut es: Vec<(u32, u32)> = m.triangles.iter().flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]).map(|(a, b)| (a.min(b), a.max(b))).collect();
+    es.sort_unstable();
+    es.windows(3).any(|w| w[0] == w[2])
 }
 
 /// CUT-CURVED (LEDGER SR1559): each cut cylinder face's cells, their breaks closer than Tol merged (a sliver between

@@ -109,7 +109,8 @@ fn every_fault() -> Vec<Fault> {
         Fault::BadRef { id: s("p1"), kind: doc_core::RefKind::Line }, Fault::Conflicting, Fault::Diverged, Fault::NoProfile { loops: vec![] },
         Fault::NoProfile { loops: vec![s("l1"), s("c2")] }, Fault::Upstream(s("f1")), Fault::Brep(B::RadiusTooLarge { edge: brep_core::Id(3), max: 9.9995 }),
         Fault::Brep(B::Unsupported("trimmed curved face")), Fault::InTheWay { by: Some(s("extrude cap_end 0 0")) }, Fault::Make(make_core::Refusal::DepthAboveTop),
-        Fault::NoMachine, Fault::NoSuchEdge { name: s("extrude side 0 9"), edges: vec![] }, Fault::AmbiguousEdge { name: s("extrude side 0 1"), edges: vec![], count: 2 },
+        Fault::NoMachine, Fault::NoSuchEdge { name: s("extrude side 0 9"), edges: vec![] }, Fault::AmbiguousEdge { name: s("extrude side 0 1"), edges: vec![], count: 2, fits: vec![] },
+        Fault::AmbiguousEdge { name: s("extrude side 0 1"), edges: vec![], count: 2, fits: vec![Some(s("edge [..]")), None] },
         Fault::EmptyBody, Fault::MultipleSolids { solids: 2 }, Fault::EditPast { on: s("plate"), now: s("hole") },
         Fault::NoEffect(doc_core::NoEffect { op: brep_core::Op::Difference, body: s("plate") }), Fault::NotSweep,
         Fault::SourceGone { name: s("swept extrude l2"), source: s("swept extrude l2"), entity: Some(s("l2")) },
@@ -159,6 +160,20 @@ fn every_line_that_cannot_be_made_says_what_to_change() {
         println!("{f:?}\n    -> {}", f.words());
         plain(&name(&format!("{f:?}")), &unworded(&f.words()));
     }
+}
+
+/// A name that fits several (SR1872): two are both named, five are the first four and one more; a face's choices keep their areas and what they touch.
+#[test]
+fn a_name_that_fits_several_names_them() {
+    let five = |n: usize| (1..=n).map(|k| Some(format!("edge [e{k}]"))).collect::<Vec<_>>();
+    let edge = |n: usize| Fault::AmbiguousEdge { name: "edge [a]".into(), edges: vec![], count: n as u32, fits: five(n) }.words();
+    assert_eq!(edge(2), "the edge name [edge [a]] fits 2 edges of the body: [edge [e1]] and [edge [e2]]; write the whole name of the one you mean");
+    assert_eq!(edge(4), "the edge name [edge [a]] fits 4 edges of the body: [edge [e1]], [edge [e2]], [edge [e3]] and [edge [e4]]; write the whole name of the one you mean");
+    assert_eq!(edge(6), "the edge name [edge [a]] fits 6 edges of the body: [edge [e1]], [edge [e2]], [edge [e3]], [edge [e4]] and 2 more; write the whole name of the one you mean");
+    let one = |k: u32| doc_core::FaceChoice { word: Some(format!("piece {k}")), area: 10.0 * k as f64, touches: vec![format!("side {k}")] };
+    assert_eq!(Fault::AmbiguousFace { name: "a".into(), faces: vec!["other".into()], count: 5, choices: (1..=5).map(one).collect() }.words(),
+        "the face [a] is 5 faces of the body: [piece 1] (10.0 mm^2, touches [side 1]), [piece 2] (20.0 mm^2, touches [side 2]), [piece 3] (30.0 mm^2, touches [side 3]), \
+         [piece 4] (40.0 mm^2, touches [side 4]) and 1 more; write the whole name of the one you mean");
 }
 
 /// The 25 of make_core, moves, places and layers counted from 1, lengths in mm.

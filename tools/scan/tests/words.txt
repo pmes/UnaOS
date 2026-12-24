@@ -1,0 +1,41 @@
+Io	a.prb: No such file; check the name
+InputKind	a.txt is no kind of scan that is read here; give a .prb, a .csv or a .raw
+Recording	the recording is empty; record it again
+NoDepthFrames	the file holds no picture of distances; record the probe's depth stream
+FrameIndex	there is no picture 9 in the file; give --frame from 0 to 2
+NoDepthUnits	part 1 of the recording does not say how long its unit of distance is; give it as --units-um 1000
+UnitsZero	the unit of distance is given as 0; give --units-um above 0, as 1000
+PartialIntrinsics	some of the lens figures are given and some are not; give all of --fx --fy --ppx --ppy, or none
+NoIntrinsics	picture 1 has no lens figures; give them as --fx --fy --ppx --ppy
+CsvEmpty	the file has no rows; save it again
+CsvNumber	row 1, column 5 is not a number; save the file again
+CsvRagged	row 2 has 3 columns and the first has 4; save the file again
+CsvDepthRange	the distance in row 1, column 5 is below 0 or too far to hold; check --units-um, or whether the file needs --csv-raw
+RawNoGeometry	a .raw file does not say how large it is; give --meta with the file saved beside it, or --width and --height
+RawSize	the file is 100 bytes long, which does not make 7 rows of distances; give the --meta or the --height that goes with it
+Meta	the --meta file does not give "Bytes per pixel", or not as a number; use the one saved beside the .raw
+MetaFormat	the .raw is saved as RGB8 with 3 bytes a dot; save it as Z16, which has 2
+Frame	the picture has no width or no height; record it again
+ManyFramesNoPose	the file has 3 pictures and nothing says where each was taken from; give --track, --poses or --turntable, or pick one with --frame
+PoseFlags	--turntable, --poses and --track each say where the pictures were taken from, and --frame picks one; give only one of the four
+TurntableNoRadius	--turntable needs how far the probe is from the table's middle; give --radius in mm
+PoseLine	line 2 of the --poses file has something that is not a number; write 12 numbers on it
+PoseLine	line 2 of the --poses file has 11 numbers; write 12 on it
+PoseLine	line 2 of the --poses file has a number that is not finite; write 12 plain numbers on it
+PoseCount	the --poses file has 2 places and the scan 3 pictures; give one place for each picture
+PoseNotRigid	line 2 of the --poses file stretches or mirrors the part; write a turn and a move only
+Volume	the scan's grid is given as 0 mm; give more than 0, as 4
+Integrate	picture 1: the picture holds no distance at all; aim the probe at the part, neither too near nor too far
+Track	picture 2: there is no first picture to follow from; begin with one that shows the part
+Extract	no surface came out of the pictures; move closer, and take the part from more sides
+DesignRead	the design does not read: line 1, column 1: the document does not begin with its header; make the first line vug-doc version=1 lin=1e-6 ang=1e-9
+Design	the design does not build: line 3, f: the shape could not be made there; change its size or its place a little
+DesignEmpty	the design has no body to measure against; draw one first
+Tessellate	body box cannot be measured against: the shape could not be made there; change its size or its place a little
+DesignFaceId	a face of body box was lost in its mesh; change the design a little
+Deviation	the scan has no points; scan again
+GdtFace	the design has no face called lid; give a name as the report lists it
+GdtKind	lid is not a round shaft or hole, so it has no position; name one that is
+GdtWithoutAgainst	--gdt, --datum and --vugreport are read against a design; give it with --against
+GdtDatumFace	datum B: the design has no face called lid; give a name as the report lists it
+GdtDatum	lid: datum B has 3 scanned points well inside it, too few to stand on; scan that face, or name a larger one

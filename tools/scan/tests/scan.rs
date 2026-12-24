@@ -126,7 +126,7 @@ fn an_rs_convert_csv_meshes_with_the_intrinsics_flags() {
     // Without the flags the CSV has no intrinsics.
     let o = scan(&[inp.to_str().unwrap(), "-o", ply.to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("NoIntrinsics"));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("scan: picture 1 has no lens figures; give them as --fx --fy --ppx --ppy\n"));
 }
 
 #[test]
@@ -140,7 +140,7 @@ fn refusals_are_named() {
     prb(&many, 3, true);
     let o = scan(&[many.to_str().unwrap(), "-o", ply]);
     assert_eq!(o.status.code(), Some(1));
-    assert!(stderr(&o).contains("ManyFramesNoPose"), "{}", stderr(&o));
+    assert!(stderr(&o).contains("scan: the file has 3 pictures and nothing says where each was taken from; give --track, --poses or --turntable, or pick one with --frame\n"), "{}", stderr(&o));
     // ... unless one is picked.
     assert!(scan(&[many.to_str().unwrap(), "-o", ply, "--frame", "2"]).status.success());
     // A truncated recording.
@@ -149,17 +149,17 @@ fn refusals_are_named() {
     std::fs::write(&cut, &bytes[..bytes.len() - 7]).unwrap();
     let o = scan(&[cut.to_str().unwrap(), "-o", ply]);
     assert_eq!(o.status.code(), Some(1));
-    assert!(stderr(&o).contains("Truncated"), "{}", stderr(&o));
+    assert!(stderr(&o).contains("; record it again\n") && stderr(&o).starts_with("scan: the recording is cut short in its part "), "{}", stderr(&o));
     // A kernel-shaped record (no intrinsics) and no flags; a partial flag set.
     let bare = d.join("bare.prb");
     prb(&bare, 1, false);
     let o = scan(&[bare.to_str().unwrap(), "-o", ply]);
-    assert!(stderr(&o).contains("NoIntrinsics"), "{}", stderr(&o));
+    assert!(stderr(&o).contains("scan: picture 1 has no lens figures; "), "{}", stderr(&o));
     let o = scan(&[bare.to_str().unwrap(), "-o", ply, "--fx", "212"]);
-    assert!(stderr(&o).contains("PartialIntrinsics"), "{}", stderr(&o));
+    assert!(stderr(&o).contains("scan: some of the lens figures are given and some are not; give all of --fx --fy --ppx --ppy, or none\n"), "{}", stderr(&o));
     // A turntable without its radius.
     let o = scan(&[many.to_str().unwrap(), "-o", ply, "--turntable", "10"]);
-    assert!(stderr(&o).contains("TurntableNoRadius"), "{}", stderr(&o));
+    assert!(stderr(&o).contains("scan: --turntable needs how far the probe is from the table's middle; give --radius in mm\n"), "{}", stderr(&o));
 }
 
 /// VUGSCANTRACK (LEDGER SR493): a recording with no pose source fused through `--track` (scan_core's frame-to-model
@@ -253,7 +253,7 @@ fn a_tracked_prb_recording_fuses_without_poses() {
     // The three pose roads are exclusive.
     let o = scan(&[inp.to_str().unwrap(), "-o", ply.to_str().unwrap(), "--track", "--poses", "x.txt"]);
     assert_eq!(o.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("PoseFlags"));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("scan: --turntable, --poses and --track each say where the pictures were taken from, "));
 }
 
 /// VUGSCANDEVIATION (SR510): a world-posed 12-frame orbit `--against` a design document built to the fixture's box and
@@ -447,7 +447,7 @@ fn the_intent_sigma_deg_is_the_largest_shape_spread() {
 /// VUGSCANGDT (SR542): the SR510 world-posed orbit `--against` its design document (its own copy of that test's
 /// setup), read as ISO 1101 tolerances: every design face gets a `gdt:` line and no verdict when no tolerance is
 /// named; the box top's flatness named just over its value reads PASS, the post's position at half its value FAIL; an unknown face is refused
-/// `GdtFace` (exit 1) and a malformed callout is usage (exit 2).
+/// in words (exit 1) and a malformed callout is usage (exit 2).
 #[test]
 fn a_gdt_against_design_reads_each_face_and_the_named_verdicts() {
     const DOC: &str = r#"vug-doc version=1 lin=1e-6 ang=1e-9
@@ -557,7 +557,7 @@ extrude post sketch=s2 outer=c1 dir=[0 0 1] length=150
     // An unknown face is refused by name; a malformed callout is usage.
     let o = run(&["--gdt", "nosuch=flatness:1"]);
     assert_eq!(o.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("GdtFace"), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("scan: the design has no face called nosuch; give a name as the report lists it\n"), "{}", String::from_utf8_lossy(&o.stderr));
     let o = run(&["--gdt", "nosuch=roundness:1"]);
     assert_eq!(o.status.code(), Some(2));
 }
@@ -600,13 +600,13 @@ tool number=1 kind=flat_end dc=6 lf=40 apmx=2 nof=2 sig=0
     let run = |doc: &PathBuf| scan(&[inp.to_str().unwrap(), "-o", ply.to_str().unwrap(), "--against", doc.to_str().unwrap()]);
     let (a, b) = (run(&inline), run(&lib));
     let err = String::from_utf8_lossy(&b.stderr).into_owned();
-    assert!(!err.contains("DesignRead"), "the library resolves beside the design: {err}");
+    assert!(!err.contains("the design does not read"), "the library resolves beside the design: {err}");
     assert_eq!(b.status.code(), a.status.code(), "stderr: {err}");
     assert_eq!(String::from_utf8_lossy(&b.stdout), String::from_utf8_lossy(&a.stdout), "the library machine runs as the inline one");
     let o = run(&lost);
     assert_eq!(o.status.code(), Some(1));
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
-    assert!(err.contains("DesignRead") && err.contains("UnknownLib(\"nosuch\")"), "{err}");
+    assert!(err.starts_with("scan: the design does not read: line ") && err.contains("there is no machine library called nosuch; check the name, or put its file beside the document"), "{err}");
 }
 
 /// VUGFACEGDTREPORT (SR571): the SR542 world-posed orbit `--against` its design with two `--gdt` callouts (the box top's
@@ -615,7 +615,7 @@ tool number=1 kind=flat_end dc=6 lf=40 apmx=2 nof=2 sig=0
 /// here on the binary's road (the recording read back, each pose from the columns the poses file carries through
 /// `fixture::from_axes` as `load_poses` builds it, a 4 mm / 12 mm volume, `--against`'s design, `measure` at `--band 1`,
 /// `gdt` and `frame_of` at the truncation, `in_frame`), byte for byte; stdout's frame line is the file's after `gdt: `;
-/// `--vugreport` without `--against` is refused `GdtWithoutAgainst` and writes nothing.
+/// `--vugreport` without `--against` is refused in words and writes nothing.
 #[test]
 fn a_vugreport_is_the_face_format() {
     const DOC: &str = r#"vug-doc version=1 lin=1e-6 ang=1e-9
@@ -721,7 +721,7 @@ extrude post sketch=s2 outer=c1 dir=[0 0 1] length=150
 
     let o = scan(&[&base[..], &["--vugreport", rep_none.to_str().unwrap()][..]].concat());
     assert_eq!(o.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("GdtWithoutAgainst"), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("scan: --gdt, --datum and --vugreport are read against a design; give it with --against\n"), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(!rep_none.exists(), "a refusal writes nothing");
 }
 
@@ -783,4 +783,23 @@ extrude post sketch=s2 outer=c1 dir=[0 0 1] length=150
     assert!(!err.contains("deviation: refused"), "{err}");
     assert!(!err.contains("deviation: road"), "the stderr road line is retired: {err}");
     assert!(ply.exists(), "an aligned run writes its PLY");
+}
+
+// ---- FILE-NOTE-NAMES (LEDGER SR1812): a report that found nothing says why, and still reads by its first words and its last line's fields ----
+
+/// A picture of 3 by 3 dots, 10 mm across, makes four points and no plane: the line keeps its first words and says why, and the last line still splits on
+/// spaces into its fields, none of them a sentence. Exit 0, as before. (`shapes:` and `intent:` refused, src/main.rs `a_refused_fit_is_said_in_words`.)
+#[test]
+fn a_report_that_found_no_plane_says_why() {
+    let d = dir("noplane");
+    let (inp, ply) = (d.join("tiny.csv"), d.join("tiny.ply"));
+    std::fs::write(&inp, "0.5,0.5,0.5\n0.5,0.5,0.5\n0.5,0.5,0.5\n").unwrap();
+    let o = scan(&[inp.to_str().unwrap(), "-o", ply.to_str().unwrap(), "--fx", "150", "--fy", "150", "--ppx", "1", "--ppy", "1"]);
+    let report = String::from_utf8_lossy(&o.stdout).into_owned();
+    println!("{report}{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(o.status.code(), Some(0));
+    assert!(report.lines().any(|l| l == "plane: refused: no plain shape fits enough of the points; scan more of it, or closer"), "{report}");
+    let last = report.lines().last().unwrap();
+    let words: Vec<&str> = last.split(' ').collect();
+    assert_eq!(words, ["scan:", "frames=1", "verts=4", "tris=2", "loops=1", "plane", "rms=refused", "cyl", "r=none"], "{last}");
 }

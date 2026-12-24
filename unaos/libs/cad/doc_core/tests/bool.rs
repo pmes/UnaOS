@@ -201,7 +201,8 @@ fn a_partial_cut_across_a_cylinder_is_the_closed_form() {
 
 /// A failed cut HOLDS its body: a later cut into it waits as `Upstream`, and the held body is not drawn. The check SR1559's
 /// rewrite of this test dropped with the partial cut's refusal, put back (SR1572) on a body still refused today: a hole
-/// drilled ACROSS the r 5 rod and as wide as it (two ellipses that cross). It was r 2 until CUT-CROSS (SR1562) built that.
+/// drilled ACROSS the r 5 rod and as wide as it. It was r 2 until CUT-CROSS (SR1562) built that. Old -> new (EQUAL-ROUNDS, SR1816): `NotClosedForm`; the cut is known
+/// now, and what it leaves hangs together at two points.
 #[test]
 fn a_cut_brep_core_does_not_support_holds_the_body_for_later_cuts() {
     let across = "sketch s2 o=[-10 0 10] z=[1 0 0] x=[0 1 0]\npoint s2p sketch=s2 x=0 y=0\ncircle s2o sketch=s2 centre=s2p r=5\n\
@@ -218,8 +219,7 @@ fn a_cut_brep_core_does_not_support_holds_the_body_for_later_cuts() {
     let line = |id: &str| (d.stmts.iter().position(|s| s.id() == Some(id)).unwrap() + 2) as u32;
     assert_eq!(r.failures.len(), 2, "{:?}", r.failures);
     assert_eq!((r.failures[0].line, r.failures[0].id.as_str()), (line("top"), "top"));
-    let kind = brep_core::SurfaceKind::Cylinder;
-    assert_eq!(r.failures[0].fault, Fault::Brep(brep_core::Refusal::NotClosedForm { a: kind, b: kind }));
+    assert!(matches!(r.failures[0].fault, Fault::Brep(brep_core::Refusal::Contact { what: "solids meet at a vertex", .. })), "{:?}", r.failures[0].fault);
     assert_eq!(r.failures[1], doc_core::Failure { line: line("again"), id: "again".into(), fault: Fault::Upstream("top".into()) });
     assert!(r.bodies.is_empty(), "the held body is not drawn");
 }

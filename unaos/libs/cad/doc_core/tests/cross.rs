@@ -202,7 +202,8 @@ fn what_a_round_face_refuses() {
         ("at=[15 0] d=16 depth=3", "the hole is 3 mm deep, and across its 16 mm the round face falls away 3.06 mm; make it deeper"),
         ("at=[15 0] d=6 depth=thru cbore=[30 5]", "the counterbore is 30 mm wide and the round face 24 mm; make it narrower"),
         ("at=[13 0] d=23.98 depth=thru", "a cross hole that leaves a wall thinner than a thousandth of the shaft's radius: make it narrower or move it toward the axis"),
-        ("at=[15 0] d=24 depth=thru", "the hole meets another round face in a way that is not built: as wide as the shaft"),
+        // Old -> new (EQUAL-ROUNDS, SR1816): "the hole meets another round face in a way that is not built: as wide as the shaft or the hole it crosses, ..".
+        ("at=[15 0] d=24 depth=thru", "what is left would hang together at points only, as where a hole is as wide as the shaft or the hole it crosses; make it narrower"),
     ] {
         let s = says(rest);
         println!("{s}");

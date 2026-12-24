@@ -182,8 +182,26 @@ fn what_a_sloped_edge_still_refuses() {
         let f = Frame::new(Vec3::new(-20.0, 0.0, z), Vec3::Y, Vec3::X).unwrap();
         revolve(&poly(&[(0.0, 0.0), (40.0, 0.0), (40.0, 3.0), (0.0, 3.0)]), &f, Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), TAU, T).unwrap()
     };
-    let near = difference(&b, &across(49.0), T).err();
-    println!("{near:?}");
-    assert_eq!(near, Some(Refusal::Unsupported(brep_core::boolean::SLOPE_NEAR)));
+    // Old -> new (EQUAL-ROUNDS, SR1816): it was refused `SLOPE_NEAR`; where an ellipse's edge meets a round is known now. Along the hole, from the
+    // slope z = 60 + x or the shaft, whichever it comes to first, to the shaft's far side.
+    let c = difference(&b, &across(49.0), T).unwrap();
+    validate(&c, T).unwrap();
+    let n = 4000;
+    let want: f64 = (0..n)
+        .map(|i| {
+            let t = PI * ((i as f64 + 0.5) / n as f64 - 0.5);
+            let (y, half) = (3.0 * t.sin(), 3.0 * t.cos());
+            let r = (144.0 - y * y).sqrt();
+            // Over z in 49 -+ half: r + min(r, 60 - z).
+            let from = (60.0 - r).clamp(49.0 - half, 49.0 + half);
+            let short = |a: f64, b: f64| (60.0 - (a + b) * 0.5) * (b - a);
+            (2.0 * half * r + r * (from - 49.0 + half) + short(from, 49.0 + half)) * half
+        })
+        .sum::<f64>()
+        * PI
+        / n as f64;
+    let got = volume(&b).unwrap() - volume(&c).unwrap();
+    assert!((got - want).abs() < 1e-8, "{got} and {want}"); // its own step error 1e-10; of the hole 640.114, counted 640.112
+    assert_eq!(tessellate(&c, 0.05, T).unwrap().mesh.boundary_loops().unwrap().len(), 0);
     validate(&difference(&b, &across(20.0), T).unwrap(), T).unwrap();
 }

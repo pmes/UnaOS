@@ -164,3 +164,23 @@ fn a_ball_reaching_its_far_pole_is_refused() {
     assert!(matches!(e, Refusal::UnsupportedSurface { kind: SurfaceKind::Sphere, .. }), "{e}");
     assert!(MAX_CAP_DEG < 178.0 && e.to_string().contains("cut a whole ball in two with a plane"), "{e}");
 }
+
+/// BALL-CUT (LEDGER SR1718): a circle on a ball that is neither a parallel nor a meridian (a neck on a ball, cut across) has no straight line in the
+/// ball's own angles; it was read as one. Refused by name until such a face is meshed. No body made here has one, so an edge is tilted by hand.
+#[test]
+fn a_tilted_circle_on_a_ball_is_refused_by_name() {
+    let mesh = |b: &brep_core::Brep| mesh_general(b, &MeshParams { h: 3.0, max_elements: 400_000 }, &SizeField { per_quarter_turn: Some(2), faces: vec![], grade: 1.6 }, T);
+    let (b, _) = band();
+    assert!(mesh(&b).is_ok(), "a band between two parallels is meshed");
+    let rim = b.edges.iter().position(|e| matches!(e.curve, brep_core::Curve::Circle { f, r } if f.o.z > 1.0 && r > 5.0)).unwrap();
+    for deg in [3.0f64, 40.0, 70.0] {
+        let mut cut = b.clone();
+        let brep_core::Curve::Circle { f, r } = cut.edges[rim].curve.clone() else { unreachable!() };
+        let (s, c) = deg.to_radians().sin_cos();
+        let z = f.z * c + f.y * s;
+        cut.edges[rim].curve = brep_core::Curve::Circle { f: brep_core::Frame { z, y: f.y * c - f.z * s, ..f }, r };
+        let e = mesh(&cut).unwrap_err();
+        println!("{deg} degrees: {e}");
+        assert!(matches!(e, Refusal::UnsupportedSurface { kind: SurfaceKind::Sphere, .. }), "{deg}: {e}");
+    }
+}

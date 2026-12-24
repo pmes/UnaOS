@@ -1,0 +1,26 @@
+go-red sr1849-three-faces-get-no-row: volmesh_core/src/mirror.rs
+-         if two.len() < 2 {
++         if two.len() != 2 {
+tests: -p volmesh_core --test bonded -- a_sloping
+rc=101
+test a_sloping_shared_face_settles ... FAILED
+thread 'a_sloping_shared_face_settles' (21281) panicked at unaos/libs/cad/volmesh_core/tests/bonded.rs:30:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.20s
+error: test failed, to rerun pass `-p volmesh_core --test bonded`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/bonded.rs:30:5:
+shared from 10 to 14, h 4: 1441 made, forecast 717
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_sloping_shared_face_settles
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.20s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^
+restored byte for byte by sha256: True

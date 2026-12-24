@@ -73,3 +73,51 @@ fn a_file_that_lies_is_refused() {
         x => panic!("{x:?}"),
     }
 }
+
+/// HALF-ROUND-FOOT (LEDGER SR1815): a shaft end rounded by exactly half its radius and sawn half away at the height where the rounding begins, out and back.
+#[test]
+fn sawn_where_half_a_round_begins() {
+    let shaft = rounded(&cylinder(12.0, 30.0, T).unwrap(), 12.0, 30.0, 6.0);
+    let b = difference(&shaft, &at(&box_(40.0, 40.0, 20.0, T).unwrap(), 0.0, -20.0, 24.0), T).unwrap();
+    let back = read(&text(&b), T).unwrap().remove(0);
+    validate(&back, T).unwrap();
+    assert_eq!((back.vertices.len(), back.edges.len(), back.faces.len()), (b.vertices.len(), b.edges.len(), b.faces.len()));
+    for (x, y) in [(volume(&back).unwrap(), volume(&b).unwrap()), (area(&back).unwrap(), area(&b).unwrap())] {
+        assert!((x - y).abs() <= 1e-13 * y, "{x} {y}");
+    }
+}
+
+/// SLANTED-ROUND (LEDGER SR1813): holes drilled at a slant across a rounded edge, one narrower than the rounding and one wider: each edge an
+/// INTERSECTION_CURVE beside its cylinder and its ring, a spline with its distance in the name; read back it is the two surfaces' own section again.
+#[test]
+fn slanted_across_a_rounded_edge() {
+    let up = core::f64::consts::FRAC_PI_4;
+    let across = Transform::new(Quat::from_axis_angle(Vec3::X, -up).unwrap(), 1.0, Vec3::new(0.0, -28.0, 0.0)).unwrap();
+    for (m, r) in [(3.0, 1.5), (1.0, 2.5)] {
+        let shaft = rounded(&cylinder(12.0, 40.0, T).unwrap(), 12.0, 40.0, m);
+        let b = difference(&shaft, &cylinder(r, 80.0, T).unwrap().transformed(&across).unwrap(), T).unwrap();
+        let n = |b: &Brep| b.edges.iter().filter(|e| matches!(e.curve, Curve::Lean(_))).count();
+        assert!(n(&b) > 0, "round {m}, hole {r}");
+        let t = text(&b);
+        let said: Vec<f64> = t.match_indices("section of a torus; the spline is within ").map(|(i, w)| t[i + w.len()..].split(' ').next().unwrap().parse().unwrap()).collect();
+        assert_eq!(said.len(), n(&b));
+        assert!(said.iter().all(|x| *x <= 1e-7), "{said:?}");
+        println!("round {m}, hole {r}: splines within {said:?} mm");
+        let back = read(&t, T).unwrap_or_else(|e| panic!("round {m}, hole {r}: {e:?}")).remove(0);
+        validate(&back, T).unwrap();
+        assert_eq!((back.vertices.len(), back.edges.len(), back.faces.len(), n(&back)), (b.vertices.len(), b.edges.len(), b.faces.len(), n(&b)));
+        for (x, y) in [(volume(&back).unwrap(), volume(&b).unwrap()), (area(&back).unwrap(), area(&b).unwrap())] {
+            assert!((x - y).abs() <= 1e-13 * y, "round {m}, hole {r}: {x} {y}");
+        }
+        assert!(brep_core::tessellate(&back, 0.1, T).unwrap().mesh.boundary_loops().unwrap().is_empty());
+        // The two surfaces are the mark: the edge names a cylinder, a torus and a cubic spline, and a spline that is not on their section is refused.
+        let edge = t.lines().find(|l| l.contains("INTERSECTION_CURVE('section of a torus; the spline is within ")).unwrap();
+        let ids: Vec<&str> = edge.split('#').skip(2).map(|x| x.split(|c: char| !c.is_ascii_digit()).next().unwrap()).collect();
+        let named = |id: &str| t.lines().find(|l| l.starts_with(&format!("#{id}="))).unwrap();
+        assert!(named(ids[0]).contains("B_SPLINE_CURVE") && named(ids[1]).contains("CYLINDRICAL_SURFACE") && named(ids[2]).contains("TOROIDAL_SURFACE"), "{edge}");
+        let torus = named(ids[2]);
+        let lie = torus.replace(&format!(",{m:?});"), &format!(",{:?});", m + 0.1));
+        assert_ne!(lie, torus);
+        assert!(read(&t.replace(torus, &lie), T).is_err(), "a ring a tenth of a millimetre thicker than the spline says");
+    }
+}

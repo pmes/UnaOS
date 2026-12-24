@@ -1,0 +1,77 @@
+Empty	the picture has no width or no height; record it again
+StrideTooShort { stride: 3, row: 4 }	a row of the picture is shorter than its width says; record it again
+OddWidth	the picture is an odd number of dots wide, and this kind holds them in pairs; record it with an even width
+Short { have: 3, need: 4 }	the picture is cut short; record it again
+Empty	the recording is empty; record it again
+Header { index: 0, offset: 0, error: Magic }	part 1 of the recording does not read, so the file is no recording or is damaged; record it again
+Truncated { index: 2, offset: 9, need: 8, have: 1 }	the recording is cut short in its part 3; record it again
+Frame { index: 1, offset: 9, error: OddWidth }	part 2 of the recording: the picture is an odd number of dots wide, and this kind holds them in pairs; record it with an even width
+Encode { index: 1, error: Magic }	part 2 cannot be written as a recording; record it again
+IndexOutOfRange { tri: 1, index: 9 }	a triangle names a point that is not there; scan again
+NonManifold { edge: [1, 2], uses: 3 }	3 triangles meet on one edge of the surface, where two is the most; scan with a coarser grid
+Inconsistent { edge: [1, 2] }	two triangles side by side face opposite ways; scan with a coarser grid
+NonManifoldVertex { v: 4 }	two edges of the surface touch at one point; scan with a coarser grid
+NotClosed { boundary_edges: 7 }	the surface is open along 7 edges; scan the part from more sides
+NotDepth { format: Z16 }	the picture is not one of distances; use the probe's depth stream
+SizeMismatch { frame: (640, 480), intrinsics: (848, 480) }	the picture is 640 by 480 dots and the lens figures are for 848 by 480; use those that go with it
+NoFocal	the lens figures have no focal length; give fx and fy
+IntrinsicsChanged	the lens figures change from one picture to the next; scan with one setting
+NoDepth	the picture holds no distance at all; aim the probe at the part, neither too near nor too far
+NoOverlap	the picture shows nothing the scan already has; move the probe less between pictures
+VoxelTooFine { need_blocks: 9, budget: 4 }	the scan's grid is too fine for all it covers; make the grid coarser, or scan less at once
+BadVoxel { voxel_mm: 0.0 }	the scan's grid is given as 0 mm; give more than 0, as 4
+BadTrunc { trunc_mm: 5.0, voxel_mm: 4.0 }	the scan's band is 5 mm and its grid 4 mm; make the band twice the grid or more
+NoFrames	there is no picture to make a surface from; record some
+NoSurface	no surface came out of the pictures; move closer, and take the part from more sides
+NoModel	there is no first picture to follow from; begin with one that shows the part
+Lost { inliers: 40, residual_mm: 6.2517 }	the probe's place was lost: the picture lies 6.252 mm off the scan; go back to where it was last good, and move slower
+Lost { inliers: 0, residual_mm: inf }	the probe's place was lost: nothing in the picture is on the scan; go back to where it was last good, and move slower
+GravityDisagrees { deg: 12.34 }	the probe's place and its own sense of down are 12.3 degrees apart; go back to where it was last good, and move slower
+Scan(NoDepth)	the picture holds no distance at all; aim the probe at the part, neither too near nor too far
+Lost { inliers: 40, residual_mm: 6.2517 }	the two pictures lie 6.252 mm apart when laid together; pass the start again, slower
+Lost { inliers: 0, residual_mm: inf }	the two pictures show nothing in common; pass the start again, slower
+Gate { frac: 0.314, rms_mm: 8.0 }	only 31 % of the picture lies on the other, 8 mm off; pass the start again, from nearer the same place
+Slid { deg: 12.0, mm: 140.0 }	laying the two together moves the picture 140 mm and 12.0 degrees, too far to be the same place; pass the start again, slower
+NoFrame { frame: 3 }	there is no picture 4; give every picture of the way round
+Scan(NoOverlap)	the picture shows nothing the scan already has; move the probe less between pictures
+EmptyScan	the scan has no points; scan again
+EmptyDesign	the design has no body to measure against; draw one first
+FaceCount { triangles: 3, face_of: 2 }	the design's faces and its mesh do not go together; change the design a little
+FaceIndex { tri: 1, face: 9, faces: 6 }	the design's faces and its mesh do not go together; change the design a little
+NoAlignment { rms_mm: 19.1444, pairs: 812 }	the scan does not lie on the design: 19.144 mm off where the two were matched; check that it is this part, or start with the two nearer each other
+NoAlignment { rms_mm: inf, pairs: 0 }	the scan is nowhere near the design; check that it is this part, or start with the two nearer each other
+Unconstrained { level: 2 }	the scan could slide along the design, as it shows too few of its sides; scan more sides of the part
+Tessellate { solid: "box", error: Undecidable }	body box cannot be measured against: the shape could not be made there; change its size or its place a little
+FaceId { solid: "box", id: 7 }	a face of body box was lost in its mesh; change the design a little
+Design(EmptyDesign)	the design has no body to measure against; draw one first
+TooFewPoints { have: 2, need: 3 }	there are 2 points and 3 are needed; scan more of it
+NormalsMismatch { points: 3, normals: 2 }	the points and the directions they face do not go together; scan again
+NoConsensus	no plain shape fits enough of the points; scan more of it, or closer
+TooManyNodes { nodes: 900, max: 512 }	the way round has 900 stops, and 512 is the most; scan it in two parts
+Singular	the pictures do not say where all the others stand; scan with more overlap
+Volume(NoFocal)	the lens figures have no focal length; give fx and fy
+Integrate { frame: 0, error: NoDepth }	picture 1: the picture holds no distance at all; aim the probe at the part, neither too near nor too far
+Track { frame: 4, error: NoModel }	picture 5: there is no first picture to follow from; begin with one that shows the part
+NoFrame { frame: 4 }	there is no picture 5; give as many places as pictures
+Recording(Empty)	the recording is empty; record it again
+NoDepthFrames	the recording holds no picture of distances; record the probe's depth stream
+NoDepthUnits { index: 0 }	part 1 of the recording does not say how long its unit of distance is; record it again
+NoIntrinsics { index: 0 }	part 1 of the recording has no lens figures; record it again
+Fuse(Volume(NoFocal))	the lens figures have no focal length; give fx and fy
+Extract(NoSurface)	no surface came out of the pictures; move closer, and take the part from more sides
+NoFace { label: 'B', face: 9 }	datum B names a face that is not on the design; name another
+DatumSurface { label: 'A', face: 1, surface: "cylinder" }	datum A is a flat face, and this is not one; name a flat
+DatumSurface { label: 'C', face: 1, surface: "other" }	datum C is a flat face, or a round one along datum A; name one of those
+DatumFit { label: 'B', face: 1, n: 3 }	datum B has 3 scanned points well inside it, too few to stand on; scan that face, or name a larger one
+Degenerate { label: 'C' }	datum C runs the way of the ones before it, and so fixes nothing; name a face that stands across them
+GdtFace	a tolerance is written <face>=<kind>:<mm>, as top=flatness:0.2; this has no face before an =
+GdtKind { kind: "" }	a tolerance is written <face>=<kind>:<mm>, as top=flatness:0.2; this has no kind
+GdtKind { kind: "roundness" }	there is no tolerance called roundness; there are flatness, cylindricity, position and profile
+BadTol { tol: "0" }	a tolerance is a length above 0 mm, and this is 0; write one, as 0.2
+BadUz { uz: "x" }	@x moves the zone of a profile and is a length in mm; write it after a profile only, as profile:0.4@0.1
+no face	the design has no face called lid; give a name as the report lists it
+no datum face	datum B: the design has no face called lid; give a name as the report lists it
+other kind	lid takes no profile; name another face
+flatness	lid is not flat, so it has no flatness; name a flat face
+cylindricity	lid is not a round shaft or hole, so it has no cylindricity; name one that is
+position	lid is not a round shaft or hole, so it has no position; name one that is

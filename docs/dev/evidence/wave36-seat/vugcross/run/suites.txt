@@ -1,0 +1,9 @@
+The whole suites on 3b66d6bea, each once; no red.
+brep_core 316, step_core 47, doc_core 292, vugface_core 143, vug-view 176, scan_core 53, photo_core 33, scan 18, photo 4: 1082 passed, 0 failed.
+Ignored tests, in release: doc_core 14, vug-view 36: 50 passed, 0 failed.
+Dependents compiled with their tests (--no-run): doc_host, make_core, volmesh_core.
+The first run and the release run each reached the 3000 s limit of the load gate and were finished in further runs by name; scan_core's tests/scan_loop.rs, cut
+off in the first, ran whole in the second.
+The release run draws every arc's frames again. Seven pictures or texts of earlier arcs differ from the kept ones and were put back: feamulti 05 and 06, vugcut
+plate-hole-tension and vugmesh 08 by the seconds they print; vugparts 13-cross-drilled-end and vugtorus's three, whose mesh vugedge/join-note.md lists as
+moved for a reason of its own before this arc, and whose frames were not drawn again then. No digest moved.
