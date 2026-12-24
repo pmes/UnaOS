@@ -100,3 +100,34 @@ Frames made again that show what the join brought:
 | vugparts/13-cross-drilled-end, vugtorus/holes-in-foot-round, keyway-into-shoulder, knob-as-first-drawn | the shading of the roundings | SR1759, their drawn mesh |
 
 Every other frame moved by seconds only.
+
+## The join of cadjoin d47874392 and the trunk 6b99fe2b8 (9398d3d91, e29f9f9f1)
+
+Release with every release-only test: volmesh_core 114, fea_core 271, doc_core 359. Dev: geom_core 81, brep_core 316, step_core 47, scan_core 53, photo_core
+33, vugface_core 168, material_core 19, vug-view 176. None red, no pin turned. brep_core's new edge kind `Curve::Lean` has its point and its speed in
+volmesh_core and is refused there with the Spoke's, by name.
+
+## The join of feamulti 3e58464c5 and the trunk abeda4434 (2e6ebf088, 8f9272493)
+
+Its two new refusals (`HeatSteps`, `AtWithoutConductance`) are said in words.rs in its own words. Then thumbmore 6f2a5580a (675c7eba8): `SecondSetup`, and 40
+sentences for the list. Release with every release-only test: geom_core 81, brep_core 316, step_core 47, material_core 19, volmesh_core 115, fea_core 292,
+make_core 66, vugface_core 173, doc_core 392, vug-view 237; none red. Turned, passed by the seat: study_thread.rs, a note of M6 with pitch 0.5, which the
+trunk refuses -> 0.75; the refusal is held there now.
+
+Its four release reds: three measuring tools and the lifted.rs line, both cured on this line (SR1714's commits); gone in the join.
+
+## Its question: a bolt in a clear hole closed all round
+
+Not refused any more since SR1845. Tried in a scratch copy: a base with a threaded hole, a sleeve with a clear hole (5.5 against the shank's 4.8) and
+a bolt whose head covers it, a 0.5 mm relief at each end so that the touching faces have one outline: four touches, one closed gap.
+
+| h, a quarter turn | elements | rounds | least angle | time, on a loaded machine |
+|---|---|---|---|---|
+| 3, 3 | 139,875 | 20 | 9.13 | 59 s |
+| 4, 2 | 261,892 | 13 | 9.00 | 142 s |
+
+It is the gap that costs: 0.5 to 0.7 mm wide, it makes everything beside it that fine, though nothing is in it. A flange of eight bolts would be
+far past what a study takes. Owed: SR1678.
+
+Frames made again at 675c7eba8 that show what the join brought: feabolt/01, 02 and 05 (the bolt judged in its thread, SR1902: 266.1 MPa and factor 0.8831 in
+01), feabond/04 and 05 (the keys' words). Every other frame moved by seconds only.
