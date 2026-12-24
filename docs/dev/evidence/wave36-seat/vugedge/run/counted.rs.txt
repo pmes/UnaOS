@@ -1,0 +1,85 @@
+use std::f64::consts::PI;
+fn h(a: f64, b: f64) -> f64 { a.hypot(b) }
+fn fold(x: f64, y: f64, n: f64) -> (f64, f64) { let st = 2.0 * PI / n; let a = y.atan2(x); let a = a - st * (a / st).round(); let r = h(x, y); (r * a.cos(), r * a.sin()) }
+/// A concave corner's fill of radius r: p and q the distances out from its two walls.
+fn fill(p: f64, q: f64, r: f64) -> bool { p >= 0.0 && q >= 0.0 && p < r && q < r && h(p - r, q - r) > r }
+fn tee(x: f64, y: f64, z: f64) -> bool {
+    let run = |r: f64| h(y, z) < r && x.abs() < 60.0; let leg = |r: f64| h(x, y) < r && z > 0.0 && z < 60.0;
+    (run(17.0) || leg(17.0)) && !(h(y, z) < 14.0) && !(h(x, y) < 14.0 && z > 0.0)
+}
+fn manifold(x: f64, y: f64, z: f64) -> bool {
+    if !(x > 0.0 && x < 90.0 && y > 0.0 && y < 50.0 && z > 0.0 && z < 40.0) { return false }
+    let t = 59f64.to_radians().tan();
+    let g = h(y - 25.0, z - 20.0); if g < 5.0 && x < 80.0 + (5.0 - g) / t { return false }
+    for cx in [20.0, 60.0] { let r = h(x - cx, y - 25.0); if (r < 5.0 && z > 20.0) || (r < 10.0 && z > 38.5) { return false } }
+    if h(x - 40.0, z - 20.0) < 3.0 && y < 25.0 { return false }
+    for cx in [8.0, 82.0] { for cy in [8.0, 42.0] { let r = h(x - cx, y - cy); if r < 3.3 || (r < 5.5 && z > 33.6) { return false } } }
+    true
+}
+fn knob(x: f64, y: f64, z: f64) -> bool {
+    let r = h(x, y); if r > 20.0 || z < 0.0 { return false }
+    let c = 16.0 - (3600.0f64 - 400.0).sqrt(); if z > 16.0 && h(r, z - c) > 60.0 { return false }
+    let (u, v) = fold(x, y, 8.0); if h(u - 25.0, v) < 8.0 { return false }
+    !(r < 3.4 && z < 12.0 + (3.4 - r) / 59f64.to_radians().tan())
+}
+fn cap(x: f64, y: f64, z: f64) -> bool {
+    if !(y > 0.0 && y < 36.0 && z > 45.0) { return false }
+    let r = h(x, z - 45.0); if r > 40.0 || r < 26.0 || (r < 28.0 && y > 4.0 && y < 8.0) { return false }
+    h(x.abs() - 33.0, y - 18.0) >= 3.3
+}
+fn corner(x: f64, y: f64, z: f64) -> bool {
+    let sheet = |a: f64, top: f64, end: f64| -> bool { if a < 5.0 && z < 5.0 { let r = h(5.0 - a, 5.0 - z); r > 3.0 && r < 5.0 && a > 0.0 && z > 0.0 } else { (a > 0.0 && a < 2.0 && z >= 5.0 && z < top) || (z > 0.0 && z < 2.0 && a >= 5.0 && a < end) } };
+    let one = y > 8.0 && y < 50.0 && sheet(x, 30.0, 60.0); let two = x > 8.0 && x < 60.0 && sheet(y, 20.0, 50.0);
+    (one || two) && !(z < 2.0 && (h(x - 8.0, y - 8.0) < 3.0 || h(x - 40.0, y - 30.0) < 2.75))
+}
+fn cam(x: f64, y: f64, z: f64) -> bool {
+    let r = h(x, y); if z < 0.0 || z > 22.0 || r < 8.0 || (x > 0.0 && x < 10.3 && y.abs() < 2.5) { return false }
+    if z > 12.0 && (r < 14.0 || fill(r - 14.0, z - 12.0, 2.0)) { return true }
+    if z > 12.0 { return false }
+    // How far inside the outline: the round from base to nose is the hull of two discs.
+    let (b, n, l) = (20.0, 8.0, 24.0); let t = ((b - n) / l as f64).acos(); let (c, s) = (t.cos(), t.sin()); let ya = y.abs();
+    let along = -x * s + ya * c; // along the tangent from the base's touch
+    let d = if along <= 0.0 && (x * c + ya * s) > 0.0 && { let q = l * -s; along <= q } { n - h(x - l, ya) } else if along >= 0.0 { b - r } else { b - (x * c + ya * s) };
+    let w = z.min(12.0 - z); d > 0.0 && !(d < 1.0 && w < 1.0 && h(1.0 - d, 1.0 - w) > 1.0)
+}
+fn crank(x: f64, y: f64, z: f64) -> bool {
+    let slab = { let q = y.clamp(0.0, 30.0); h(x, y - q) < 18.0 };
+    let web = slab && ((z > 0.0 && z < 12.0) || (z > 32.0 && z < 44.0));
+    let r = h(x, y); let p = h(x, y - 30.0);
+    let main = r < 13.0 && ((z > -25.0 && z <= 0.0) || (z >= 44.0 && z < 69.0)); let pin = p < 11.0 && z >= 12.0 && z <= 32.0;
+    let eased = (z < 0.0 && fill(r - 13.0, -z, 1.5)) || (z > 12.0 && z < 32.0 && fill(p - 11.0, z - 12.0, 1.5));
+    if !(web || main || pin || eased) { return false }
+    let m = h(54.0, 34.0); let (uy, uz) = (54.0 / m, 34.0 / m); let (oy, oz) = (y + 13.0 + 6.0 * uy, z + 12.0 + 6.0 * uz);
+    let s = oy * uy + oz * uz; !(s > 0.0 && s < m + 12.0 && h(x, oy * uz - oz * uy) < 2.0)
+}
+fn spur(x: f64, y: f64, z: f64) -> bool {
+    let r = h(x, y); if z < 0.0 || z > 12.0 || r < 6.0 || (x > 0.0 && x < 7.8 && y.abs() < 2.0) || r > 26.0 { return false }
+    let (u, v) = fold(x, y, 24.0); if u > 21.5 && v.abs() < 1.0 + (u - 21.5) * 1.4 / 5.5 { return false }
+    if z > 8.0 && r < 17.0 && r > 10.0 { return false }
+    r < 25.2 + z.min(12.0 - z)
+}
+fn valve(x: f64, y: f64, z: f64) -> bool {
+    let q = h(y, z); let ax = x.abs();
+    let body = ax < 50.0 && (q < 16.0 || (q < 32.0 && ax > 42.0)) || h(x, q) < 26.0;
+    let n = h(x, y); let neck = n < 14.0 && z > 0.0 && z < 40.0;
+    // The round where the neck leaves the ball: a ball-and-pillar fillet, its centre ring 17 out and 29 from the middle.
+    let zc = (29.0f64 * 29.0 - 17.0 * 17.0).sqrt(); let rim = z > 0.0 && n >= 14.0 && n < 17.0 && h(x, h(y, z)) >= 26.0 && z < zc && h(n - 17.0, z - zc) > 3.0 && n * zc - z * 17.0 < 0.0;
+    if !(body || neck || rim) { return false }
+    if q < 10.0 || (n < 8.0 && z > 0.0) { return false }
+    let (a, b) = fold(y, z, 4.0); !(ax > 42.0 && x > 0.0 && h(a - 24.0, b) < 3.3)
+}
+fn main() {
+    let n: u64 = 40_000_000; let g = 1.2207440846057596f64; let (a1, a2, a3) = (1.0 / g, 1.0 / (g * g), 1.0 / (g * g * g));
+    let parts: [(&str, fn(f64, f64, f64) -> bool, [f64; 6]); 9] = [("01-pipe-tee", tee, [-60.0, 60.0, -17.0, 17.0, -17.0, 60.0]), ("03-manifold-block", manifold, [0.0, 90.0, 0.0, 50.0, 0.0, 40.0]),
+        ("04-knob-blank", knob, [-20.0, 20.0, -20.0, 20.0, 0.0, 20.0]), ("05-bearing-cap", cap, [-40.0, 40.0, 0.0, 36.0, 45.0, 85.0]), ("06-corner-bracket", corner, [0.0, 60.0, 0.0, 50.0, 0.0, 30.0]),
+        ("07-cam", cam, [-20.0, 32.0, -20.0, 20.0, 0.0, 22.0]), ("08-valve-body", valve, [-50.0, 50.0, -32.0, 32.0, -32.0, 40.0]), ("09-crank-throw", crank, [-18.0, 18.0, -18.0, 48.0, -25.0, 69.0]),
+        ("10-spur-gear", spur, [-26.0, 26.0, -26.0, 26.0, 0.0, 12.0])];
+    let want = std::env::args().nth(1);
+    for (name, f, b) in parts {
+        if want.as_deref().is_some_and(|w| !name.contains(w)) { continue }
+        let mut c = 0u64;
+        for i in 1..=n { let i = i as f64; let (p, q, r) = ((0.5 + i * a1).fract(), (0.5 + i * a2).fract(), (0.5 + i * a3).fract());
+            if f(b[0] + (b[1] - b[0]) * p, b[2] + (b[3] - b[2]) * q, b[4] + (b[5] - b[4]) * r) { c += 1 } }
+        println!("{name}: counted {:.3}", c as f64 / n as f64 * (b[1] - b[0]) * (b[3] - b[2]) * (b[5] - b[4]));
+    }
+}

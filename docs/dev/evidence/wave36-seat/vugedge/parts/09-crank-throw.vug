@@ -1,0 +1,42 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1p1 sketch=s1 x=-18 y=0
+point s1p2 sketch=s1 x=-18 y=30
+line w0 sketch=s1 a=s1p1 b=s1p2
+point s1p3 sketch=s1 x=0 y=30
+arc w1 sketch=s1 centre=s1p3 r=18 start=0 end=3.14159265359
+point s1p4 sketch=s1 x=18 y=30
+point s1p5 sketch=s1 x=18 y=0
+line w2 sketch=s1 a=s1p4 b=s1p5
+point s1p6 sketch=s1 x=0 y=0
+arc w3 sketch=s1 centre=s1p6 r=18 start=3.14159265359 end=6.28318530718
+extrude crank sketch=s1 outer=w0 dir=[0 0 1] length=12
+sketch s2 o=[0 0 12] z=[0 0 1] x=[1 0 0]
+point s2p7 sketch=s2 x=0 y=30
+circle pin sketch=s2 centre=s2p7 r=11
+extrude throw sketch=s2 outer=pin dir=[0 0 1] length=20 as=join into=crank
+sketch s3 o=[0 0 32] z=[0 0 1] x=[1 0 0]
+point s3p8 sketch=s3 x=-18 y=0
+point s3p9 sketch=s3 x=-18 y=30
+line u0 sketch=s3 a=s3p8 b=s3p9
+point s3p10 sketch=s3 x=0 y=30
+arc u1 sketch=s3 centre=s3p10 r=18 start=0 end=3.14159265359
+point s3p11 sketch=s3 x=18 y=30
+point s3p12 sketch=s3 x=18 y=0
+line u2 sketch=s3 a=s3p11 b=s3p12
+point s3p13 sketch=s3 x=0 y=0
+arc u3 sketch=s3 centre=s3p13 r=18 start=3.14159265359 end=6.28318530718
+extrude web2 sketch=s3 outer=u0 dir=[0 0 1] length=12 as=join into=crank
+sketch s4 o=[0 0 0] z=[0 0 -1] x=[1 0 0]
+point s4p14 sketch=s4 x=0 y=0
+circle m1 sketch=s4 centre=s4p14 r=13
+extrude main1 sketch=s4 outer=m1 dir=[0 0 -1] length=25 as=join into=crank
+sketch s5 o=[0 0 44] z=[0 0 1] x=[1 0 0]
+point s5p15 sketch=s5 x=0 y=0
+circle m2 sketch=s5 centre=s5p15 r=13
+extrude main2 sketch=s5 outer=m2 dir=[0 0 1] length=25 as=join into=crank
+fillet roots on=main2 edges=[[edge [extrude cap_start 0 0] [operand 1 [swept extrude m1]]] [edge [extrude cap_end 0 0] [operand 1 [swept extrude pin]]]] r=1.5
+sketch s6 o=[0 -18.077397040539 -15.196879618117] z=[0 0.84623284009 0.532813269686] x=[1 0 0]
+point s6p16 sketch=s6 x=0 y=0
+circle oil sketch=s6 centre=s6p16 r=2
+extrude way sketch=s6 outer=oil dir=[0 0.84623284009 0.532813269686] length=75.812224534175 as=cut into=crank

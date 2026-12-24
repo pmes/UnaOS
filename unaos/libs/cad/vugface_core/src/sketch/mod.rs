@@ -161,6 +161,8 @@ pub struct SketchFace {
     pub dims: Vec<Dimension>,
     pub edit: Option<DimEdit>,
     pub pick: Option<PointRef>,
+    /// DEBUG-NAMES (SR1758): the constraints the last refused one could not hold together with; empty after any other end.
+    pub clash: Vec<ConstraintId>,
 }
 
 /// The design the view carries: the open sketch, the body, the pull in progress, the last refusal (named).
@@ -286,6 +288,7 @@ impl SketchFace {
             dims: Vec::new(),
             edit: None,
             pick: None,
+            clash: Vec::new(),
         };
         f.settle();
         f
@@ -312,8 +315,9 @@ impl SketchFace {
 
     /// VUGFACEDIMENSION (SR494): `apply`'s one road, returning the ids kept. With `refuse_redundant` (a typed
     /// dimension) a redundant one among the added is a refusal like a conflict: exactly the added ids are removed
-    /// again and `Redundant([..])` is returned by name; without it (inference) the redundant ones are dropped.
+    /// again and the refusal is returned as a sentence; without it (inference) the redundant ones are dropped.
     fn apply_as(&mut self, cs: Vec<Constraint>, refuse_redundant: bool) -> Result<Vec<ConstraintId>, String> {
+        self.clash.clear();
         let mut ids: Vec<ConstraintId> = Vec::new();
         for c in cs {
             if let Ok(id) = self.sketch.add(c) {
@@ -340,7 +344,10 @@ impl SketchFace {
                     self.sketch.remove(*id);
                 }
                 let _ = sketch_core::solve(&mut self.sketch, Tol::DEFAULT);
-                Err(format!("{e:?}"))
+                if let sketch_core::Refusal::Conflicting(with) = &e {
+                    self.clash = with.iter().copied().filter(|id| !ids.contains(id)).collect();
+                }
+                Err(crate::words::sketch(&e))
             }
         };
         self.settle();
@@ -635,7 +642,7 @@ impl Design {
             face.selection = None;
         }
         face.hover = None;
-        let r = face.solve().map(|_| ()).map_err(|e| format!("{e:?}"));
+        let r = face.solve().map(|_| ()).map_err(|e| crate::words::sketch(&e));
         self.note(r);
         self.record_face(None); // VUGFACETREE (SR513): an erase commits; VUGFACEBODIES (SR1340): through the driven check
         Some(true)
@@ -970,6 +977,7 @@ pub fn overlay<X: Face>(view: &View<X>, fr: &mut Raster) {
     dimension_overlay(view, face, fr); // VUGFACEDIMENSION (SR494): the dimensions and the typed pull
     let label = if view.design.refusal.is_some() { rgba(REFUSED) } else { ink };
     raster::text(fr, &format!("dof {}", face.dof), 6.0, 6.0, label);
+    crate::shell::sentence(fr, view.design.refusal.as_deref()); // DEBUG-NAMES (SR1758): why the label is red, whole
 }
 
 /// `f64::rem_euclid` (std's own body: `self % rhs`, plus `rhs.abs()` when negative) over `libm::fmod`, which is exact,

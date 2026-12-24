@@ -216,14 +216,14 @@ pub struct Regen {
 }
 
 /// Regenerate the design from `doc` through doc_core's `replay`: a failure on a statement a solid reads (SR565's ONE rule,
-/// deviation.rs `split_faults` over [`solid_stmts`]) is `Err("line N: <fault> <id>")` and nothing is built; every other
+/// deviation.rs `split_faults` over [`solid_stmts`]) is `Err("line N, <id>: <what is wrong and what to change>")` and nothing is built; every other
 /// failure is carried in `Regen::faults` (VUGFACEJOURNALSOLIDFAULT, SR572); else the solids become the Body and the open sketch a SketchFace (its plane by `Frame::new`, its
 /// origin the point fixed at (0, 0), its dimensions re-placed beside their feet).
 pub fn regenerate(doc: &Doc) -> Result<Regen, String> {
     let rep = doc_core::replay(doc, doc.tol);
     let (on_solid, faults) = hold(split_faults(doc, rep.failures.clone())); // VUGFACEJOURNALSOLIDFAULT (SR572): only a solid's failure refuses; VUGFACEJOURNALSOLIDFAULTFIX (SR598): ONE held solid fault joins the carried
     if let Some(f) = on_solid.first() {
-        return Err(format!("line {}: {:?} {}", f.line, f.fault, f.id));
+        return Err(f.to_string());
     }
     let breps: Vec<brep_core::Brep> = live_bodies(doc, &faults, Some(&rep)).into_iter().map(|b| b.brep).collect(); // VUGFACEBODIES (SR1340): doc_core's body table (a cut draws cut, a driven feature draws); VUGFACEJOURNALSOLIDFAULTFIX (SR598): the held chain dropped
     let body = if breps.is_empty() { None } else { Some(Body::from_breps(breps, doc.tol)?) };
@@ -232,8 +232,8 @@ pub fn regenerate(doc: &Doc) -> Result<Regen, String> {
     };
     let Stmt::Sketch { id, o, z, x } = bare(&doc.stmts[j]) else { return Err(format!("line {}: not a sketch", doc.line(j))) }; // VUGFACEBODIES (SR1340)
     let v = |a: &[f64; 3]| brep_core::Vec3::new(a[0], a[1], a[2]);
-    let plane = Frame::new(v(o), v(z), v(x)).map_err(|e| format!("line {}: {e:?} {id}", doc.line(j)))?;
-    let sk = rep.sketches.iter().find(|s| s.id == *id).map(|s| s.sketch.clone()).ok_or_else(|| format!("line {}: Diverged {id}", doc.line(j)))?;
+    let plane = Frame::new(v(o), v(z), v(x)).map_err(|e| format!("line {}, {id}: {}", doc.line(j), e.words()))?;
+    let sk = rep.sketches.iter().find(|s| s.id == *id).map(|s| s.sketch.clone()).ok_or_else(|| format!("line {}, {id}: {}", doc.line(j), Fault::Diverged.words()))?;
     let (mut ents, mut kons, mut origin) = (Vec::new(), Vec::new(), None);
     for s in &doc.stmts[j + 1..] {
         match bare(s) { // VUGFACEBODIES (SR1340): a driven entity is a slot too
@@ -592,7 +592,7 @@ impl Journal {
                     cand.stmts.remove((r.line - 2) as usize);
                     continue;
                 }
-                Err(r) => return Err(format!("line {}: {:?}", r.line, r.what)),
+                Err(r) => return Err(format!("line {}: {}", r.line, r.what.words())),
                 Ok(_) => {}
             }
             let rep = doc_core::replay(&cand, cand.tol);
@@ -629,8 +629,10 @@ impl Journal {
         let t = match typed(&buf) {
             Ok(t) => t,
             Err((col, what)) => {
-                self.refused = Some((i, format!("{what:?}")));
-                return Err(format!("line {}: {what:?} at col {col}", self.doc.line(i)));
+                // DEBUG-NAMES (SR1758): the place as the field counts it, in characters.
+                let at = buf.get(..(col as usize).saturating_sub(1)).map_or(col, |s| s.chars().count() as u32 + 1);
+                self.refused = Some((i, what.words()));
+                return Err(format!("line {}: {}, at character {at}", self.doc.line(i), what.words()));
             }
         };
         let line = self.edit_line(i, &t)?;
@@ -744,9 +746,23 @@ pub fn overlay<X: Face>(view: &View<X>, fr: &mut Raster) {
         }
         (text, col, i == j.cursor)
     });
-    fix_overlay(j, fr, x0, h, &clip); // VUGFACEJOURNALFAULTFIX (SR578): the offered fix above the note
-    if let Some(n) = &j.note_row() { // VUGFACEJOURNALHOLDNOFIXWORD (SR630): the note row's one sayer (`held=<ids> no fix` when no held root has a fix)
-        let col = if n.starts_with("line ") { rgba(REFUSED) } else { rgba(INK) };
-        raster::text(fr, &clip(&n.to_uppercase()), x0 + 4.0, h - ROW_PX, col);
+    // DEBUG-NAMES (SR1758): a refusal is a sentence that says what to change, so it is shown whole, its lines from the foot up.
+    let note = j.note_row().map(|n| n.to_uppercase());
+    let lines = match &note {
+        Some(n) if n.starts_with("LINE ") => crate::study::paint::wrap(n, cols),
+        Some(n) => vec![clip(n)],
+        None => Vec::new(),
+    };
+    let more = lines.len().saturating_sub(1) as f32 * ROW_PX;
+    if more > 0.0 {
+        let (w, top) = (fr.width as f32, h - more - ROW_PX - 2.0);
+        raster::tint(fr, &[vec![(x0 + 1.0, top), (w, top), (w, h), (x0 + 1.0, h)]], rgba(raster::BACKGROUND), 1.0);
+    }
+    fix_overlay(j, fr, x0, h - more, &clip); // VUGFACEJOURNALFAULTFIX (SR578): the offered fix above the note
+    if let Some(n) = &note { // VUGFACEJOURNALHOLDNOFIXWORD (SR630): the note row's one sayer (`held=<ids> no fix` when no held root has a fix)
+        let col = if n.starts_with("LINE ") { rgba(REFUSED) } else { rgba(INK) };
+        for (k, line) in lines.iter().enumerate() {
+            raster::text(fr, line, x0 + 4.0, h - more - ROW_PX + k as f32 * ROW_PX, col);
+        }
     }
 }

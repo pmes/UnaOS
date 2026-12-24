@@ -1,0 +1,13 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point p1 sketch=s1 x=0 y=0
+circle c1 sketch=s1 centre=p1 r=20
+extrude shaft sketch=s1 outer=c1 dir=[0 0 1] length=30
+sketch s2 o=[0 0 30] z=[0 0 1] x=[1 0 0]
+point p2 sketch=s2 x=0 y=0
+circle c2 sketch=s2 centre=p2 r=12
+extrude neck sketch=s2 outer=c2 dir=[0 0 1] length=40 as=join into=shaft
+sketch s3 o=[0 0 58] z=[0 -0.7071067811865476 0.7071067811865476] x=[1 0 0]
+point p3 sketch=s3 x=0 y=0
+circle c3 sketch=s3 centre=p3 r=2.5
+extrude oil sketch=s3 outer=c3 dir=[0 -0.7071067811865476 0.7071067811865476] length=30 as=cut into=shaft

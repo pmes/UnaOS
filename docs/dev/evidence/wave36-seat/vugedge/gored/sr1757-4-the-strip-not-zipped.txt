@@ -1,0 +1,16 @@
+file: unaos/libs/cad/brep_core/src/tess.rs
+mutation:
+- if bc.len() == 2 && tc.len() == 2 && !(left
++ if bc.len() == 2 && tc.len() == 0 && !(left
+run: cargo test --offline -p brep_core --no-fail-fast --test wide_boss
+rc 101; RED; reverted, bytes the same
+
+test a_disc_inside_its_bar ... ok
+test the_other_touches_stay_refused ... ok
+test a_strip_a_hair_wide ... FAILED
+test a_boss_as_wide_as_its_bar ... ok
+test a_boss_nearly_as_wide ... FAILED
+thread 'a_strip_a_hair_wide' (29128) panicked at unaos/libs/cad/brep_core/tests/wide_boss.rs:107:61:
+thread 'a_boss_nearly_as_wide' (29126) panicked at unaos/libs/cad/brep_core/tests/wide_boss.rs:84:59:
+called `Result::unwrap()` on an `Err` value: ChordUnreachable { face: Id(56) }
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.75s

@@ -73,7 +73,7 @@ impl Body {
         let mut tris: Vec<[u32; 3]> = Vec::new();
         let mut face_of = Vec::new();
         for (k, b) in breps.iter().enumerate() {
-            let t = brep_core::tessellate(b, chord_for(b), tol).map_err(|r| format!("tessellate: {r:?}"))?;
+            let t = brep_core::tessellate(b, chord_for(b), tol).map_err(|r| format!("the body cannot be drawn: {}", r.words()))?;
             let base = pos.len() as u32;
             pos.extend(t.mesh.positions.iter().map(|p| [p.x, p.y, p.z]));
             tris.extend(t.mesh.triangles.iter().map(|tr| [tr[0] + base, tr[1] + base, tr[2] + base]));

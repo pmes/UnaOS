@@ -80,7 +80,7 @@ fn what_stands_in_the_way_is_said_by_its_word() {
     let fin = format!("{SHAFT}{}fillet e on=nx edges=[{RIM}] r=2\n", block("n", (5.0, 14.0), 1.5, 25.0, "join"));
     let r = run(&fin);
     let said = r.failures[0].to_string();
-    assert!(said.contains(": InTheWay: something stands in the way of that rounding or chamfer: metal that stands proud across the rim"), "{said}");
+    assert!(said.contains(": something stands in the way of that rounding or chamfer: metal that stands proud across the rim"), "{said}");
     assert!(said.ends_with("; it is there: [operand 1 [swept extrude na]]") || said.ends_with("; it is there: [operand 1 [swept extrude nc]]"), "{said}");
     assert!((volume(&run(SHAFT).bodies[0].brep).unwrap() - 5000.0 * PI).abs() < 1e-9);
 }

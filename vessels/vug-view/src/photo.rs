@@ -345,7 +345,7 @@ fn enter(face: &mut SketchFace, doc: &Doc, p: &Proposal) -> Result<(), String> {
     };
     let rep = doc_core::replay(&cand, doc.tol);
     if let Some(f) = rep.failures.first() {
-        return Err(format!("replay {:?} {}", f.fault, f.id));
+        return Err(format!("{}: {}", f.id, f.fault.words()));
     }
     let sk = &rep.sketches.iter().find(|s| s.id == SKETCH_ID).ok_or("no sketch")?.sketch;
     let ordinal = cand.stmts[..idx].iter().filter(|s| matches!(s, Stmt::Constraint { .. })).count();
@@ -444,7 +444,7 @@ fn accept(view: &mut View, i: usize) -> bool {
     let verdict = judged(&doc, &p, &ph.measurement(), ph.thickness.as_ref()); // VUGINTENTTHICKNESS (SR557): outline and thickness
     ph.offers[i].verdict = verdict.clone();
     if let Verdict::Refuse { why } = &verdict {
-        ph.note = Some(format!("refused {}", why.text()));
+        ph.note = Some(format!("refused: {}", why.text()));
         return true;
     }
     if let Some(x) = extruded(&doc, &p) { return enter_extrude(view, i, x); } // VUGFACEPHOTOSIDE (SR547): an extrude enters by the journal's pull road
@@ -456,7 +456,7 @@ fn accept(view: &mut View, i: usize) -> bool {
             true
         }
         Err(e) => {
-            ph.note = Some(format!("refused by the sketch {e}"));
+            ph.note = Some(format!("refused by the sketch: {e}"));
             false
         }
     };
@@ -502,7 +502,7 @@ fn num(v: f64) -> String {
 }
 
 /// The glyph of every open offer: at its anchor (else listed down the left under the corner note), the statement and
-/// the residual and confidence (accepted) or the refusal's name (refused), upper-cased for the bitmap font.
+/// the residual and confidence (accepted) or REFUSED, upper-cased for the bitmap font.
 pub fn glyphs(view: &View) -> Vec<ProposalGlyph> {
     let (Some(face), Some(ph)) = (view.design.face.as_ref(), view.ext.photo.as_ref()) else { return Vec::new() };
     let mut out = Vec::new();
@@ -514,7 +514,7 @@ pub fn glyphs(view: &View) -> Vec<ProposalGlyph> {
         let stmt = o.proposal.stmt.trim();
         let (mut text, refused) = match &o.verdict {
             Verdict::Accept { residual_mm, .. } => (format!("{stmt} R={} C={}", num(*residual_mm), num(o.proposal.confidence)), false),
-            Verdict::Refuse { why } => (format!("{stmt} REFUSED {}", why.text()), true),
+            Verdict::Refuse { .. } => (format!("{stmt} REFUSED"), true), // DEBUG-NAMES (SR1758): why stands whole at the foot (`refusal_rows`)
         };
         if o.streaming.is_some() {
             text.push_str(" STREAMING"); // VUGFACESTREAM (SR535): the preview's mark
@@ -569,7 +569,8 @@ pub fn overlay(view: &View, fr: &mut Raster) {
         raster::line(fr, (x - 3.0, y + 3.0), (x + 3.0, y - 3.0), col);
         raster::text(fr, &g.text, g.at.0, g.at.1, col); card_lines(fr, &g, col); more_cue(view, fr, &g); // VUGINTENTSETFACEANCHOREDOVERLAP (SR596): the more line INK, ACTIVE under the cursor; VUGINTENTSETFACE (SR570): the card's member lines under its head
     }
-    if let Some(note) = &ph.note {
+    paint_refusal(view, fr); // DEBUG-NAMES (SR1758): why, whole, at the foot
+    if let Some(note) = ph.note.as_ref().filter(|n| !too_wide(view, n)) {
         let col = if note.starts_with("refused") || note.starts_with("Vein refused") { REFUSED } else { INK };
         raster::text(fr, &note.to_uppercase(), 6.0, 18.0, rgba(col));
     }
@@ -802,7 +803,7 @@ fn side_proposal(view: &View, bytes: &[u8], name: &str, camera_mm: Option<f64>) 
         .max_by(|a, b| a.outer.area.abs().total_cmp(&b.outer.area.abs()))
         .and_then(|p| p.outer.edges.first())
         .map(|e| PlainNames.entity(e.src()))
-        .ok_or("NoProfile")?;
+        .ok_or("the outline does not close; join its ends")?;
     let mut doc = doc_of(face);
     let id = (0u32..).map(|n| format!("x{n}")).find(|id| !doc.stmts.iter().any(|st| st.id() == Some(id.as_str()))).unwrap_or_default();
     let z = face.plane.z;
@@ -843,7 +844,7 @@ fn enter_extrude(view: &mut View, i: usize, x: (String, [f64; 3], f64)) -> bool 
             view.design.pull = None;
             view.design.refusal = None;
         }
-        Err(e) => ph.note = Some(format!("refused by the sketch {e}")),
+        Err(e) => ph.note = Some(format!("refused by the sketch: {e}")),
     }
     true
 }
@@ -925,8 +926,8 @@ fn set_road(view: &mut View, i: usize) -> Option<bool> {
     let (verdict, _, cand) = judge_set(&doc, &set, &ph.measurement(), ph.thickness.as_ref())?;
     let f = face.clone();
     let entered = match &verdict {
-        Verdict::Refuse { why } => Err(format!("refused {}", why.text())),
-        Verdict::Accept { .. } => enter_set(&mut view.design, &f, &doc, cand).map_err(|e| format!("refused by the sketch {e}")),
+        Verdict::Refuse { why } => Err(format!("refused: {}", why.text())),
+        Verdict::Accept { .. } => enter_set(&mut view.design, &f, &doc, cand).map_err(|e| format!("refused by the sketch: {e}")),
     };
     let ph = view.ext.photo.as_mut()?;
     for o in &mut ph.offers[lo..=hi] {
@@ -1142,7 +1143,7 @@ fn card_of(ph: &Photo, i: usize) -> Option<Card> {
     Some(Card { first: ph.offers[i].page, fit: lines.len(), lines, term, verdict: ph.offers[i].verdict.clone() }) // VUGINTENTSETFACESCROLL (SR583): first / fit
 }
 
-/// The card's head line: `SET N=<n> <why> R=<rms> C=<least confidence> TERM=<term>`, or `... REFUSED <reason> TERM=`.
+/// The card's head line: `SET N=<n> <why> R=<rms> C=<least confidence> TERM=<term>`, or `... REFUSED TERM=`, its reason at the foot ([`refusal_rows`]).
 fn card_head(ph: &Photo, i: usize, c: &Card) -> String {
     let (lo, hi) = card_run(ph, i).unwrap_or((i, i));
     let why = ph.offers[i].proposal.why.trim();
@@ -1152,7 +1153,7 @@ fn card_head(ph: &Photo, i: usize, c: &Card) -> String {
             let conf = ph.offers[lo..=hi].iter().map(|o| o.proposal.confidence).fold(f64::INFINITY, f64::min);
             format!("SET N={n} {why} R={} C={} TERM={}", num(*residual_mm), num(conf), c.term)
         }
-        Verdict::Refuse { why: r } => format!("SET N={n} {why} REFUSED {} TERM={}", r.text(), c.term),
+        Verdict::Refuse { .. } => format!("SET N={n} {why} REFUSED TERM={}", c.term),
     }
 }
 
@@ -1203,11 +1204,11 @@ fn single_road(view: &mut View, i: usize) -> Option<bool> {
     let verdict = judged(&doc, &p, &ph.measurement(), ph.thickness.as_ref());
     let f = face.clone();
     let entered = match &verdict {
-        Verdict::Refuse { why } => Err(format!("refused {}", why.text())),
+        Verdict::Refuse { why } => Err(format!("refused: {}", why.text())),
         Verdict::Accept { .. } => doc_core::apply(&doc, &p)
             .map_err(|r| r.text())
             .and_then(|cand| enter_set(&mut view.design, &f, &doc, cand))
-            .map_err(|e| format!("refused by the sketch {e}")),
+            .map_err(|e| format!("refused by the sketch: {e}")),
     };
     let ph = view.ext.photo.as_mut()?;
     ph.offers[i].verdict = verdict;

@@ -187,6 +187,12 @@ fn the_refusals_say_what_to_do() {
     });
     let long = b.edges[b.coedges[long.expect("a long edge") as usize].edge as usize].id;
     assert_eq!(fillet(&b, &[long], 0.5, T), Err(Refusal::Unsupported(brep_core::fillet::FILLET_CUT)));
+    // SADDLE-ROUND (SR1817): told apart by the edge. A keyway or a slot leaves straight and round edges on a shaft, so of those the words blame the keyway
+    // or the slot. Where two round faces cross, or a flat a ring, the edge is neither, and there may be no keyway at all (torus_cut.rs; doc_core cross.rs).
+    assert!(matches!(b.edges.iter().find(|e| e.id == long).unwrap().curve, Curve::Line { .. }));
+    let said = fillet(&b, &[long], 0.5, T).unwrap_err().words();
+    assert_eq!(said, "fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot");
+    assert_ne!(said, brep_core::fillet::EDGE_BENDS);
     let top = b.faces.iter().find(|x| matches!(x.surface, Surface::Plane { f } if (f.o.z - 60.0).abs() < 1e-9)).expect("top").id;
     assert_eq!(shell(&b, top, 1.0, T), Err(Refusal::Unsupported(brep_core::shell::SHELL_CUT)));
     assert!(brep_core::shell::SHELL_CUT.contains("shell the body first"));

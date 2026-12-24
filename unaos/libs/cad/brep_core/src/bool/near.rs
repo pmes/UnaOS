@@ -151,21 +151,24 @@ pub(super) fn upright(cf: &Frame, r: f64, s: &Surface, tol: Tol) -> Result<Optio
     Ok(Some(out))
 }
 
-/// SPOKE (LEDGER SR1755): where a rounding's own seam (a circle about its tube) runs through a round cut square to the ring, at any angle to it:
-/// the zeros of |P(t) off the axis|^2 - r^2, a wave of two turns. `None` for any other edge or surface. Over a stretch of half-width h about its middle
-/// the wave moves by at most L1 h and its slope by at most L2 h, so a stretch is empty, or holds one crossing (halved to rounding), or is halved
-/// itself; one that comes to less than Tol.lin undecided is a touch.
+/// SPOKE (LEDGER SR1755): where a rounding's own seam (a circle about its tube) runs through a round cut square to the ring, at any angle to it
+/// ([`ring_in`]). `None` for any other edge or surface.
 pub(super) fn seam_in(b: &Brep, ei: usize, s: &Surface, tol: Tol) -> Option<Vec<(f64, bool)>> {
     let (Curve::Circle { f: cf, r }, Surface::Cylinder { f, r: hole }) = (&b.edges[ei].curve, s) else { return None };
     let of = b.coedges.iter().filter(|c| c.edge == ei as u32).any(|c| match b.faces[b.loops[c.loop_ as usize].face as usize].surface {
         Surface::Torus { f: g, .. } => libm::fabs(g.z.dot(cf.z)) <= tol.ang && libm::fabs(g.z.dot(f.z)) <= tol.ang,
         _ => false,
     });
-    if !of {
-        return None;
-    }
+    of.then(|| ring_in(cf, *r, f, *hole, tol))
+}
+
+/// SLANTED-MOUTH-RIM (LEDGER SR1727), SLANTED-EDGE (SR1811): where circle (`cf`, `r`) meets the cylinder of axis `f.z` and radius `hole`, whichever way either stands: the zeros of
+/// |P(t) off the axis|^2 - hole^2, a wave of two turns (at most four). Over a stretch of half-width h about its middle the wave moves by at most
+/// L1 h and its slope by at most L2 h, so a stretch is empty, or holds one crossing (halved to rounding), or is halved itself; one that comes to
+/// less than Tol.lin undecided is a touch.
+pub(super) fn ring_in(cf: &Frame, r: f64, f: &Frame, hole: f64, tol: Tol) -> Vec<(f64, bool)> {
     let flat = |v: Vec3| Vec2::new(v.dot(f.x), v.dot(f.y));
-    let (o, x, y) = (flat(cf.o - f.o), flat(cf.x) * *r, flat(cf.y) * *r);
+    let (o, x, y) = (flat(cf.o - f.o), flat(cf.x) * r, flat(cf.y) * r);
     let at = |t: f64| o + x * libm::cos(t) + y * libm::sin(t);
     let gap = |t: f64| (at(t).mag() - hole) * (at(t).mag() + hole);
     let slope = |t: f64| 2.0 * at(t).dot(y * libm::cos(t) - x * libm::sin(t));
@@ -196,19 +199,22 @@ pub(super) fn seam_in(b: &Brep, ei: usize, s: &Surface, tol: Tol) -> Option<Vec<
             todo.extend([(lo, m), (m, hi)]);
         }
     }
-    Some(out)
+    out
 }
 
-/// COLLAR-OVER-CUT (LEDGER SR1726): where a flat square to the wall `x.g` crosses the mouth `x` of a hole square to that wall: on the ring
-/// the flat has on the wall. `None` for a hole at a slant: no closed form.
+/// COLLAR-OVER-CUT (LEDGER SR1726): where a flat square to the wall `x.g` crosses the mouth `x` of a hole in that wall: on the ring
+/// the flat has on the wall. A hole square to the wall answers in closed form, one at a slant by [`ring_in`] (SLANTED-MOUTH-RIM, SR1727).
+/// `None` for a flat that leans.
 pub(super) fn mouth_at(x: &crate::cylcyl::CylCyl, flat: &Frame, tol: Tol) -> Result<Option<Vec<(f64, bool)>>, Refusal> {
     if flat.z.cross(x.g.z).mag() > tol.ang {
         return Ok(None);
     }
     let ring = Frame { o: x.g.o + x.g.z * ((flat.o - x.g.o).dot(flat.z) / x.g.z.dot(flat.z)), ..x.g };
-    let Some(at) = upright(&ring, x.big, &Surface::Cylinder { f: x.f, r: x.r }, tol)? else { return Ok(None) };
     let on = Curve::Circle { f: ring, r: x.big };
     // The hole comes out on the wall's far side too: that is the other mouth.
+    let Some(at) = upright(&ring, x.big, &Surface::Cylinder { f: x.f, r: x.r }, tol)? else {
+        return Ok(Some(ring_in(&ring, x.big, &x.f, x.r, tol).into_iter().map(|(t, touch)| (on.point(t), touch)).filter(|p| x.mine(p.0)).map(|(p, touch)| (x.param(p), touch)).collect()));
+    };
     Ok(Some(at.into_iter().map(|(t, touch)| (on.point(t), touch)).filter(|p| x.dist(p.0) <= tol.lin).map(|(p, touch)| (x.param(p), touch)).collect()))
 }
 

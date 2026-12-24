@@ -285,10 +285,10 @@ fn a_held_root_keeps_the_other_bodies_and_names_its_dependants() {
     );
     let f = open(&text);
     let j = &f.v.design.journal;
-    let words: Vec<String> = j.faults.iter().map(|x| format!("{:?} {}", x.fault, x.id)).collect();
+    let words: Vec<String> = j.faults.iter().map(|x| x.to_string()).collect();
     println!("{words:?}");
-    assert!(words.iter().any(|w| w.starts_with("NoSuchEdge") && w.ends_with(" f1")), "{words:?}");
-    assert!(words.iter().any(|w| w == "Upstream(\"f1\") c1"), "{words:?}");
+    assert!(words.iter().any(|w| w.contains(", f1: the edge [extrude side 0 9] is not on the body; pick the edge again")), "{words:?}");
+    assert!(words.iter().any(|w| w.ends_with(", c1: it waits on f1, which could not be made; mend f1 first")), "{words:?}");
     let at = |id: &str| j.doc.stmts.iter().position(|s| s.id() == Some(id)).unwrap();
     assert!(j.faulted(at("f1")) && j.faulted(at("c1")), "the held root and its dependant are painted");
     assert!(!j.faulted(at("x")) && !j.faulted(at("y")));
@@ -381,9 +381,9 @@ fn refused(text: &str, row: &str, typed: &str, name: &str, at: &str) {
 
 #[test]
 fn a_bad_expression_or_a_refusing_dependant_changes_nothing() {
-    refused(PLATE, "extrude plate ", "t*", "BadExpr", "plate");
-    refused(PLATE, "extrude plate ", "q+1", "UnknownRef(\"q\")", "plate");
-    refused(&format!("{PLATE}param g value=(t/(w-50))\n"), "param w ", "50", "DivisionByZero", "g");
+    refused(PLATE, "extrude plate ", "t*", "the sum does not read from here; check its signs, its names and its parentheses", "plate");
+    refused(PLATE, "extrude plate ", "q+1", "there is no q on an earlier line; check the name, or move its line above this one", "plate");
+    refused(&format!("{PLATE}param g value=(t/(w-50))\n"), "param w ", "50", "this divides by zero; change what stands after the /", "g");
 }
 
 /// A revolve of the rectangle [5, 10] x [0, 20] about the sketch's y axis by `angle` (the writer's token).
@@ -570,10 +570,10 @@ fn a_flush_cut_commits_one_line_and_draws_the_same_through_hole() {
 fn an_empty_or_split_cut_refuses_its_open_by_line_and_name() {
     let empty = try_open(&plate_cut_by(-5.0, -5.0, 45.0, 35.0)).err().expect("refused");
     println!("{empty}");
-    assert_eq!(empty, "line 21: EmptyBody cut");
+    assert_eq!(empty, "line 21, cut: nothing is left of the body; make the cut smaller, or move it");
     let split = try_open(&plate_cut_by(15.0, -5.0, 25.0, 35.0)).err().expect("refused");
     println!("{split}");
-    assert_eq!(split, "line 21: MultipleSolids(2) cut");
+    assert_eq!(split, "line 21, cut: the body would be in 2 pieces, and a body is one piece; change it so that it holds together");
 }
 
 // ---- VUGFLUSHFOLD (SR1344): the through hole a person writes ----
@@ -621,4 +621,32 @@ fn the_flush_through_hole_a_person_writes_draws_the_hole() {
     let h = fnv(&fr.rgba);
     println!("flush through hole top FNV {h:#018x}");
     assert_eq!(h, HOLE_TOP_FNV, "the top frame's FNV-1a is {h:#018x}");
+}
+
+/// DEBUG-NAMES (LEDGER SR1758): a refusal in the design panel is shown whole. A note of one row is drawn as it always was, to the pixel: the same
+/// text at the same place on the same frame; a longer one takes rows upward from the foot, and nothing of the frame outside them moves.
+#[test]
+fn a_long_note_is_shown_whole_and_a_short_one_as_before() {
+    use vugface_core::journal::{ROW_PX, panel_x0};
+    let mut f = open(PLATE);
+    assert!(f.key("t"));
+    let bare = raster::render(&f.m, &f.v);
+    let (x0, h, w) = (panel_x0(bare.width), bare.height as f32, bare.width as usize);
+    for short in ["line 9: no", "saved"] {
+        f.v.design.journal.note = Some(short.into());
+        let mut want = raster::render(&f.m, &{ f.v.design.journal.note = None; f.v.clone() });
+        let col = raster::rgba(if short.starts_with("line ") { vugface_core::sketch::REFUSED } else { vugface_core::sketch::INK });
+        raster::text(&mut want, &short.to_uppercase(), x0 + 4.0, h - ROW_PX, col);
+        f.v.design.journal.note = Some(short.into());
+        assert!(raster::render(&f.m, &f.v).rgba == want.rgba, "{short}: one row is as before");
+    }
+    let long = "line 9: there is no q on an earlier line; check the name, or move its line above this one";
+    f.v.design.journal.note = Some(long.into());
+    let got = raster::render(&f.m, &f.v);
+    let cols = ((w as f32 - x0 - 8.0) / 8.0).floor() as usize;
+    let rows = long.len().div_ceil(cols);
+    assert!(rows > 1);
+    let moved: Vec<usize> = (0..got.rgba.len() / 4).filter(|i| got.rgba[i * 4..i * 4 + 4] != bare.rgba[i * 4..i * 4 + 4]).collect();
+    let (top, left) = (moved.iter().map(|i| i / w).min().unwrap() as f32, moved.iter().map(|i| i % w).min().unwrap() as f32);
+    assert!(left >= x0 && top <= h - rows as f32 * ROW_PX + 2.0, "{rows} rows of {cols}, from {top} of {h}");
 }

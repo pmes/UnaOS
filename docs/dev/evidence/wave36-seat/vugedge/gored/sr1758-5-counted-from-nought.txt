@@ -1,0 +1,17 @@
+file: unaos/libs/cad/doc_core/src/words.rs
+mutation:
+- machine", at + 1, mm(*x)
++ machine", at, mm(*x)
+run: cargo test --offline -p doc_core --test words
+rc 101; RED; reverted, bytes the same
+
+test every_machining_step_that_gives_no_program_says_what_to_change ... ok
+test every_material_that_is_refused_says_what_to_change ... ok
+test moves_layers_and_places_are_counted_from_one ... FAILED
+test a_line_as_typed_and_what_is_said ... ok
+test every_line_that_cannot_be_made_says_what_to_change ... ok
+test every_line_that_does_not_read_says_what_to_change ... ok
+thread 'moves_layers_and_places_are_counted_from_one' (12042) panicked at unaos/libs/cad/doc_core/tests/words.rs:210:9:
+assertion `left == right` failed
+  left: "the tool leaves the machine's reach at move 0, at 210 40.125 -5 mm; move the part, or use a larger machine"
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

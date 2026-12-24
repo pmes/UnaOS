@@ -286,14 +286,16 @@ pub(crate) fn read_in(text: &str, lib: &dyn Lib, overrides: &BTreeMap<String, f6
     for (n, raw) in text.split('\n').enumerate() {
         let line = n as u32 + 1;
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
-        let Some(t) = lex_line(raw, line)? else { continue };
+        // DEBUG-NAMES (SR1758): the reader counts bytes; a person's editor counts characters.
+        let seen = |r: Refusal| Refusal { col: raw.get(..(r.col as usize).saturating_sub(1)).map_or(r.col, |s| s.chars().count() as u32 + 1), ..r };
+        let Some(t) = lex_line(raw, line).map_err(seen)? else { continue };
         if let Some(d) = doc.as_mut() {
             st.at = d.stmts.len() as u32; // VUGDOCNAMES (SR1339): this statement's index
-            let s = statement(t, line, &mut st, lib)?;
+            let s = statement(t, line, &mut st, lib).map_err(seen)?;
             d.stmts.push(s);
             d.lines.push(line);
         } else {
-            let d = header(t, line)?;
+            let d = header(t, line).map_err(seen)?;
             st.lin = d.tol.lin; // VUGPATTERN (SR1351): the whole-number band of an integer slot's expression
             doc = Some(d);
         }
@@ -335,6 +337,25 @@ enum Kind {
     Material,
     Study,
     Analysis,
+}
+
+impl Kind {
+    /// DEBUG-NAMES (SR1758): what a person calls it.
+    fn words(self) -> &'static str {
+        match self {
+            Kind::Sketch => "a sketch",
+            Kind::Entity => "a point, a line, a circle or an arc",
+            Kind::Constraint => "a sketch's rule",
+            Kind::Feature => "a body or a step on one",
+            Kind::Machine => "a machine",
+            Kind::Op => "a machining step",
+            Kind::Scan => "a scan",
+            Kind::Param => "a param",
+            Kind::Material => "a material",
+            Kind::Study => "a study",
+            Kind::Analysis => "a support, a load, a contact or a thread",
+        }
+    }
 }
 
 struct State {
@@ -380,12 +401,24 @@ impl State {
         Ok(id.0)
     }
 
+    /// DEBUG-NAMES (SR1758): the refusal of `name`, declared as something else than `want`.
+    fn wrong(&self, name: &str, want: &'static str) -> What {
+        // A step on a body is not one: a cut, a fillet, a body a mirror joined in.
+        let is = match self.decls.get(name) {
+            Some((Kind::Feature, _)) if self.bodies.contains_key(name) => "a body",
+            Some((Kind::Feature, _)) => "a step on a body",
+            Some((k, _)) => k.words(),
+            None => "something else",
+        };
+        What::WrongTarget(crate::Target { id: name.to_string(), is, want })
+    }
+
     /// A reference to an earlier statement of kind `want` (`sketch=`, `on=`).
     fn target(&self, v: &V, key: &str, line: u32, want: Kind) -> Result<String, Refusal> {
         let name = ref_word(v, key, line)?;
         match self.decls.get(name) {
             None => Err(Refusal { line, col: v.col, what: What::UnknownRef(name.to_string()) }),
-            Some((k, _)) if *k != want => Err(Refusal { line, col: v.col, what: What::WrongTarget(name.to_string()) }),
+            Some((k, _)) if *k != want => Err(Refusal { line, col: v.col, what: self.wrong(name, want.words()) }),
             Some(_) => Ok(name.to_string()),
         }
     }
@@ -396,7 +429,7 @@ impl State {
             None => Err(Refusal { line, col, what: What::UnknownRef(name.to_string()) }),
             Some((Kind::Entity, Some(s))) if s == sk => Ok(name.to_string()),
             Some((Kind::Entity, _)) => Err(Refusal { line, col, what: What::CrossSketch(name.to_string()) }),
-            Some(_) => Err(Refusal { line, col, what: What::WrongTarget(name.to_string()) }),
+            Some(_) => Err(Refusal { line, col, what: self.wrong(name, Kind::Entity.words()) }),
         }
     }
 
@@ -407,7 +440,7 @@ impl State {
         let at = |what| Err(Refusal { line, col: v.col, what });
         match (self.decls.contains_key(name), self.bodies.get(name)) {
             (false, _) => at(What::UnknownRef(name.to_string())),
-            (true, None) => at(What::WrongTarget(name.to_string())),
+            (true, None) => at(self.wrong(name, "a body")),
             (true, Some(Some(by))) => at(What::Consumed { body: name.to_string(), by: by.clone() }),
             (true, Some(None)) => Ok(name.to_string()),
         }
@@ -419,7 +452,7 @@ impl State {
         match self.decls.get(name) {
             None => Err((col, What::UnknownRef(name.to_string()))),
             Some((Kind::Param, _)) => Ok(self.params.get(name).copied().unwrap_or(0.0)),
-            Some(_) => Err((col, What::WrongTarget(name.to_string()))),
+            Some(_) => Err((col, self.wrong(name, Kind::Param.words()))),
         }
     }
 
@@ -437,7 +470,7 @@ impl State {
                     _ => Ok(name.to_string()),
                 },
             },
-            Some(_) => at(What::WrongTarget(name.to_string())),
+            Some(_) => at(self.wrong(name, "a cut, a join or a hole")),
         }
     }
 

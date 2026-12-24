@@ -161,8 +161,8 @@ fn what_only_touches_is_refused_in_words() {
         ("a rod on the plate's edge", union(&plate, &lying(0.0), T), along),
         ("a hole that grazes the end", difference(&plate, &rod(&f, 5.0, 4.0, 4.0, 24.0), T), face),
         ("a hole that grazes a side", difference(&plate, &rod(&up(), 30.0, 5.0, 5.0, 8.0), T), edge),
-        ("a disc of the bar's width part way along", union(&plate, &disc(0.0, 8.0), T), edge),
-        ("a boss of the bar's width on it", union(&plate, &disc(8.0, 4.0), T), edge),
+        ("a hole of the bar's width part way along", difference(&plate, &disc(-1.0, 10.0), T), face),
+        ("a pocket of the bar's width", difference(&plate, &disc(4.0, 5.0), T), face),
     ] {
         let said = says(r);
         assert!(said.starts_with(words) && said.contains("; "), "{what}: {said}");

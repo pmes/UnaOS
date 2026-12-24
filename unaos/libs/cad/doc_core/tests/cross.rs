@@ -150,7 +150,7 @@ fn each_mouth_of_a_through_hole_has_its_word() {
                 let t = format!("{}{later}fillet rt on={on} edges=[{w}] r=0.5\n", hole("thru"));
                 let x = doc(&t);
                 let r = replay(&x, x.tol);
-                assert!(r.failures[0].to_string().contains(brep_core::fillet::FILLET_CUT), "{}", r.failures[0]);
+                assert!(r.failures[0].to_string().contains(brep_core::fillet::EDGE_BENDS), "{}", r.failures[0]);
             }
         }
     }

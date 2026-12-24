@@ -367,19 +367,19 @@ const PIN_MESH: &str = r#"study t1 (line 21) did not mesh: SharpFaceCorner: the 
 study t1 (line 23) did not mesh: SharpEdge: the faces at the edge [edge [operand 0 [extrude cap_start 0 0]] [operand 0 [swept extrude s5l4]]] meet at 39.00 degrees; the general mesher takes edges of at least 40 degrees
 "#;
 
-const PIN_READ: &str = r#"line 13, column 16: SecondMaterial: body plate already has its material from m1; a body has one material (edit m1 instead)
-line 14, column 1: LoadKind: load l carries 0 of the load keys; a load carries exactly one of force, pressure, bearing, remote, moment, gravity
-line 14, column 1: LoadKind: load l carries 2 of the load keys (force, pressure); a load carries exactly one of force, pressure, bearing, remote, moment, gravity
-line 14, column 1: MissingKey("face")
-line 14, column 51: UnknownKey("face")
-line 14, column 25: BadValue { key: "kind" }
-line 14, column 50: BadValue { key: "axes" }
-line 14, column 17: WrongTarget("m1")
-line 12, column 13: NoMaterial: study t1 is of body plate, which has no material, and no body it was made from has one; write `material <id> of=plate lib=<library id>` before the study
-line 25, column 13: NoMaterial: study t1 is of body u, which has no material (a has steel-s235, b has al-6061-t6; a joined, cut or mirrored body takes none of theirs); write `material <id> of=u lib=<library id>` before the study
+const PIN_READ: &str = r#"line 13, column 16: body plate already has its material from m1; a body has one material (edit m1 instead)
+line 14, column 1: load l carries 0 of the load keys; a load carries exactly one of force, pressure, bearing, remote, moment, gravity
+line 14, column 1: load l carries 2 of the load keys (force, pressure); a load carries exactly one of force, pressure, bearing, remote, moment, gravity
+line 14, column 1: face= is missing; add it
+line 14, column 51: this statement takes no face=; check its spelling, or take it away
+line 14, column 25: kind= takes one word: a pattern linear or circular; a study modal or buckling; a contact slide; a support fixed, roller, cylinder, moved or point
+line 14, column 50: axes= takes one to three of x, y and z in brackets, each once, as [x z]
+line 14, column 17: m1 is a material, and a study goes here; name one
+line 12, column 13: study t1 is of body plate, which has no material, and no body it was made from has one; write `material <id> of=plate lib=<library id>` before the study
+line 25, column 13: study t1 is of body u, which has no material (a has steel-s235, b has al-6061-t6; a joined, cut or mirrored body takes none of theirs); write `material <id> of=u lib=<library id>` before the study
 "#;
-const PIN_FIX: &str = r#"line 24, hold: AmbiguousFace: the face [operand 0 [extrude cap_end 0 0]] is 2 faces of the body; choose one: [piece [operand 0 [extrude cap_end 0 0]] [touch [operand 0 [swept extrude s1l1]] [operand 0 [swept extrude s1l3]] [operand 0 [swept extrude s1l4]] [operand 1 [swept extrude s3l4]]]] (800.0 mm^2, touches [operand 0 [swept extrude s1l4]], [operand 1 [swept extrude s3l4]]) or [piece [operand 0 [extrude cap_end 0 0]] [touch [operand 0 [swept extrude s1l1]] [operand 0 [swept extrude s1l2]] [operand 0 [swept extrude s1l3]] [operand 1 [swept extrude s3l2]]]] (800.0 mm^2, touches [operand 0 [swept extrude s1l2]], [operand 1 [swept extrude s3l2]]); the body's other faces are [operand 0 [extrude cap_start 0 0]], [operand 0 [swept extrude s1l1]], [operand 0 [swept extrude s1l2]], [operand 0 [swept extrude s1l3]], [operand 0 [swept extrude s1l4]], [operand 1 [extrude cap_start 0 0]], [operand 1 [swept extrude s3l2]], [operand 1 [swept extrude s3l4]]
-line 24, hold: SourceGone: the word [operand 0 [swept extrude s1l2]] (entity s1l2) is on no face of the body (a later edit removed it, or its entity is gone)
-line 14, hold: SourceGone: the word [swept extrude s1l9] (entity s1l9) is on no face of the body (a later edit removed it, or its entity is gone)
-line 20, hold: SourceGone: the word [operand 1 [instance 2 [swept extrude s2o]]] (entity s2o) is on no face of the body (a later edit removed it, or its entity is gone)
+const PIN_FIX: &str = r#"line 24, hold: the face [operand 0 [extrude cap_end 0 0]] is 2 faces of the body; choose one: [piece [operand 0 [extrude cap_end 0 0]] [touch [operand 0 [swept extrude s1l1]] [operand 0 [swept extrude s1l3]] [operand 0 [swept extrude s1l4]] [operand 1 [swept extrude s3l4]]]] (800.0 mm^2, touches [operand 0 [swept extrude s1l4]], [operand 1 [swept extrude s3l4]]) or [piece [operand 0 [extrude cap_end 0 0]] [touch [operand 0 [swept extrude s1l1]] [operand 0 [swept extrude s1l2]] [operand 0 [swept extrude s1l3]] [operand 1 [swept extrude s3l2]]]] (800.0 mm^2, touches [operand 0 [swept extrude s1l2]], [operand 1 [swept extrude s3l2]]); the body's other faces are [operand 0 [extrude cap_start 0 0]], [operand 0 [swept extrude s1l1]], [operand 0 [swept extrude s1l2]], [operand 0 [swept extrude s1l3]], [operand 0 [swept extrude s1l4]], [operand 1 [extrude cap_start 0 0]], [operand 1 [swept extrude s3l2]], [operand 1 [swept extrude s3l4]]
+line 24, hold: the word [operand 0 [swept extrude s1l2]] (entity s1l2) is on no face of the body (a later edit removed it, or its entity is gone); pick it again
+line 14, hold: the word [swept extrude s1l9] (entity s1l9) is on no face of the body (a later edit removed it, or its entity is gone); pick it again
+line 20, hold: the word [operand 1 [instance 2 [swept extrude s2o]]] (entity s2o) is on no face of the body (a later edit removed it, or its entity is gone); pick it again
 "#;

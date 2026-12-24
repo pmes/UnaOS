@@ -1,0 +1,17 @@
+file: unaos/libs/cad/brep_core/src/bool/mod.rs
+mutation:
+- if tangent && !(op == Op::Union && lies_in(
++ if tangent && !(op == Op::Difference && lies_in(
+run: cargo test --offline -p brep_core --no-fail-fast --test wide_boss
+rc 101; RED; reverted, bytes the same
+
+test a_boss_nearly_as_wide ... FAILED
+test a_disc_inside_its_bar ... FAILED
+test a_boss_as_wide_as_its_bar ... FAILED
+test the_other_touches_stay_refused ... ok
+test a_strip_a_hair_wide ... ok
+thread 'a_boss_nearly_as_wide' (3687) panicked at unaos/libs/cad/brep_core/tests/wide_boss.rs:92:25:
+thread 'a_disc_inside_its_bar' (3688) panicked at unaos/libs/cad/brep_core/tests/wide_boss.rs:63:70:
+called `Result::unwrap()` on an `Err` value: Contact { what: "tangent edges", a: Id(9), b: Id(3) }
+thread 'a_boss_as_wide_as_its_bar' (3686) panicked at unaos/libs/cad/brep_core/tests/wide_boss.rs:47:50:
+test result: FAILED. 2 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s

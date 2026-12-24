@@ -1,0 +1,30 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1p1 sketch=s1 x=10 y=-17.320508075689
+point s1p2 sketch=s1 x=28 y=-6.928203230276
+line c0 sketch=s1 a=s1p1 b=s1p2
+point s1p3 sketch=s1 x=24 y=0
+arc c1 sketch=s1 centre=s1p3 r=8 start=-1.047197551197 end=1.047197551197
+point s1p4 sketch=s1 x=28 y=6.928203230276
+point s1p5 sketch=s1 x=10 y=17.320508075689
+line c2 sketch=s1 a=s1p4 b=s1p5
+point s1p6 sketch=s1 x=0 y=0
+arc c3 sketch=s1 centre=s1p6 r=20 start=1.047197551197 end=5.235987755983
+extrude cam sketch=s1 outer=c0 dir=[0 0 1] length=12
+sketch s2 o=[0 0 12] z=[0 0 1] x=[1 0 0]
+point s2p7 sketch=s2 x=0 y=0
+circle hb sketch=s2 centre=s2p7 r=14
+extrude hub sketch=s2 outer=hb dir=[0 0 1] length=10 as=join into=cam
+hole bore on=cam face=[extrude cap_start 0 0] at=[0 0] d=16 depth=thru
+sketch s3 o=[0 0 -1] z=[0 0 1] x=[1 0 0]
+point s3p8 sketch=s3 x=0 y=-2.5
+point s3p9 sketch=s3 x=10.3 y=-2.5
+point s3p10 sketch=s3 x=10.3 y=2.5
+point s3p11 sketch=s3 x=0 y=2.5
+line k0 sketch=s3 a=s3p8 b=s3p9
+line k1 sketch=s3 a=s3p9 b=s3p10
+line k2 sketch=s3 a=s3p10 b=s3p11
+line k3 sketch=s3 a=s3p11 b=s3p8
+extrude key sketch=s3 outer=k0 dir=[0 0 1] length=30 as=cut into=cam
+fillet ease on=key edges=[[edge [extrude cap_start 0 0] [swept extrude c0]] [edge [extrude cap_start 0 0] [swept extrude c1]] [edge [extrude cap_start 0 0] [swept extrude c2]] [edge [extrude cap_start 0 0] [swept extrude c3]] [edge [extrude cap_end 0 0] [swept extrude c0]] [edge [extrude cap_end 0 0] [swept extrude c1]] [edge [extrude cap_end 0 0] [swept extrude c2]] [edge [extrude cap_end 0 0] [swept extrude c3]]] r=1
+fillet foot on=ease edges=[[edge [extrude cap_end 0 0] [operand 1 [swept extrude hb]]]] r=2

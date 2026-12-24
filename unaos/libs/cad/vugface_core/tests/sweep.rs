@@ -33,5 +33,5 @@ fn a_path_feeds_the_solid_and_a_tight_bend_is_refused_by_its_line() {
     let said = f.v.design.journal.load(doc_core::read(&tight).unwrap()).err();
     let said = said.expect("refused");
     println!("{said}");
-    assert!(said.starts_with("line 16:") && said.contains("a bend of radius 16 mm in the path is tighter than the profile"), "{said}");
+    assert!(said.starts_with("line 16, pipe:") && said.contains("a bend of radius 16 mm in the path is tighter than the profile"), "{said}");
 }

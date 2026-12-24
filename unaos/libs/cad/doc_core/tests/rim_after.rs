@@ -30,5 +30,5 @@ fn a_handle_s_end_after_its_lanyard_hole() {
         )
     };
     assert!(made(&shaft("r=8.9")).is_ok());
-    assert_eq!(made(&shaft("r=9.5")).unwrap_err(), "line 7, e: RadiusTooLarge: the rounding or chamfer runs into another edge there; keep it under 9 mm");
+    assert_eq!(made(&shaft("r=9.5")).unwrap_err(), "line 7, e: the rounding or chamfer runs into another edge there; keep it under 9 mm");
 }

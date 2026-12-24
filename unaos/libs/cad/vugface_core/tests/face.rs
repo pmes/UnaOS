@@ -392,6 +392,6 @@ fn a_radius_too_large_is_refused_by_name() {
     picked(&mut f, "f", Mode::Fillet);
     assert!(f.typed("12"));
     assert!(f.key("Return"));
-    assert_eq!(f.v.fillet.as_ref().expect("the tool stays open").note.as_ref().expect("a note").text, "RadiusTooLarge: the rounding or chamfer runs into another edge there; keep it under 10 mm");
+    assert_eq!(f.v.fillet.as_ref().expect("the tool stays open").note.as_ref().expect("a note").text, "the rounding or chamfer runs into another edge there; keep it under 10 mm");
     assert!((f.volume() - 1000.0).abs() < 1e-9);
 }

@@ -48,9 +48,9 @@ impl core::fmt::Display for Refusal {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Refusal::Extension { path } => write!(f, "export {path}: the name must end .step, .stp or .stl"),
-            Refusal::NoBody => write!(f, "export: the design has no body"),
+            Refusal::NoBody => write!(f, "export: the design has no body; draw one first"),
             Refusal::NothingSelected { bodies } => write!(f, "export: nothing selected: click one of the {bodies} bodies first"),
-            Refusal::Invalid { why } => write!(f, "export: the body is not a closed valid solid: {why}"),
+            Refusal::Invalid { why } => write!(f, "export: the body cannot be written: {why}"),
         }
     }
 }
@@ -87,17 +87,17 @@ pub fn chosen(body: Option<&Body>, picked: Option<u32>) -> Result<&Brep, Refusal
 /// `brep` as `format`'s bytes: `name` the STEP product name, `stamp` its ISO 8601 time stamp (the caller's clock).
 pub fn export(brep: &Brep, format: Format, name: &str, stamp: &str, tol: Tol) -> Result<Exported, Refusal> {
     let invalid = |why: String| Refusal::Invalid { why };
-    brep_core::validate(brep, tol).map_err(|e| invalid(format!("{e:?}")))?;
+    brep_core::validate(brep, tol).map_err(|e| invalid(e.words()))?;
     match format {
         Format::Step => {
             let h = step_core::Header { name, timestamp: stamp, author: "", organization: "", originating_system: "UnaOS Vug", description: "" };
-            let text = step_core::write(core::slice::from_ref(brep), &h, tol).map_err(|e| invalid(format!("{e:?}")))?;
+            let text = step_core::write(core::slice::from_ref(brep), &h, tol).map_err(|e| invalid(crate::words::step(&e)))?;
             let words = format!("STEP AP214, millimetres, one solid, {} bytes", text.len());
             Ok(Exported { bytes: text.into_bytes(), words })
         }
         Format::Stl => {
             let chord = crate::extrude::chord_for(brep);
-            let t = brep_core::tessellate(brep, chord, tol).map_err(|e| invalid(format!("{e:?}")))?;
+            let t = brep_core::tessellate(brep, chord, tol).map_err(|e| invalid(e.words()))?;
             let m = &t.mesh;
             let p = |i: u32| m.positions[i as usize];
             let facets: Vec<mesh_core::stl::Facet> = m

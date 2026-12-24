@@ -103,7 +103,7 @@ fn a_radius_too_large_is_named_at_the_edge_and_the_body_is_unchanged() {
     assert!(typed(&mut vw, "12"));
     assert!(key(&mut vw, "Return"));
     let tool = vw.view.fillet.as_ref().expect("a refusal leaves the tool open");
-    assert_eq!(tool.note.as_ref().expect("a note").text, "RadiusTooLarge: the rounding or chamfer runs into another edge there; keep it under 10 mm");
+    assert_eq!(tool.note.as_ref().expect("a note").text, "the rounding or chamfer runs into another edge there; keep it under 10 mm");
     let b = body(&vw);
     assert_eq!(b.breps[0].faces.len(), 6);
     assert!((b.volume().unwrap() - 1000.0).abs() < 1e-9, "the body is unchanged");
@@ -314,8 +314,8 @@ fn editing_the_fillet_row_to_twelve_is_refused_by_line_and_the_body_kept() {
     let i = edit_row(&mut vw, is_fillet, "12");
     assert!(key(&mut vw, "Return"));
     let note = vw.view.design.journal.note.clone().expect("refused");
-    assert!(note.starts_with(&format!("line {}:", i + 2)), "the fillet's line named: {note}");
-    assert!(note.contains("the rounding or chamfer runs into another edge there; keep it under 9.999 mm") && !note.contains("RadiusTooLarge"), "{note}");
+    assert!(note.starts_with(&format!("line {}, f0:", i + 2)), "the fillet's line named: {note}");
+    assert!(note.contains("the rounding or chamfer runs into another edge there; keep it under 10 mm") && !note.contains("RadiusTooLarge"), "{note}");
     assert_eq!(vw.view.design.journal.doc, before, "the document is unchanged");
     let v = body(&vw).volume().expect("volume");
     assert!((v - FILLETED).abs() <= 1e-6 * FILLETED, "the r 2 body is kept: volume {v}");

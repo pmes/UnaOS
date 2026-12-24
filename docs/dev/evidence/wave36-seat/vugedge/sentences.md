@@ -1,0 +1,279 @@
+# Every refusal as a sentence (SR1758)
+
+Left: what the program printed, or its own name for it. Right: what a person reads now. The words in the examples (`s1`, `plate`, `5.5`) are whatever
+stands in the document. To change a wording: one line in `unaos/libs/cad/doc_core/src/words.rs`, for section D in `vugface_core/src/words.rs`, for E in `brep_core/src`.
+
+## A. A line that does not read
+
+| was | is |
+|---|---|
+| `NoHeader` | the document does not begin with its header; make the first line vug-doc version=1 lin=1e-6 ang=1e-9 |
+| `Version(2)` | this document is version 2, and this program reads version 1; open it with a newer program |
+| `BadVerb` | a line begins with a statement's word in small letters, such as sketch, line or hole; check the first word here |
+| `UnknownVerb("frob")` | there is no statement called frob; check its spelling |
+| `BadId` | the name after the first word is missing, or holds something other than letters, digits, - and _, or stands where none goes; write one, or take it away |
+| `DuplicateId("a")` | the name a is taken by an earlier line; give this one another |
+| `UnknownRef("p0")` | there is no p0 on an earlier line; check the name, or move its line above this one |
+| `CrossSketch("p1")` | p1 belongs to another sketch; name one of this sketch |
+| `WrongTarget("s1")` | s1 is a sketch, and a body goes here; name one |
+| `Unterminated` | a quote, a bracket or a parenthesis opened here is not closed on this line; close it |
+| `BadEscape` | in quoted text a \ must be followed by \, ", n, r, t or u{..}; for a plain \ write it twice |
+| `BadNumber` | this is not a number that goes here; write one like 12.5, and a count as a whole number from 0 up |
+| `NonFinite` | nan and inf are not sizes; write a figure |
+| `BadValue { key: "at" }` | at= takes two numbers in brackets, as [40 25]; a thread's and a point support's takes three |
+| `BadValue { key: "zeta" }` | zeta= does not take this; check its words, and how many numbers it takes |
+| `UnknownKey("zz")` | this statement takes no zz=; check its spelling, or take it away |
+| `DuplicateKey("x")` | x= stands twice on this line; keep one |
+| `MissingKey("y")` | y= is missing; add it |
+| `SecondMachine` | a document has one machine; take one of the two lines away |
+| `SecondStock` | a machine has one piece of stock; take one of the two lines away |
+| `Orphan` | an axis, a tool, stock or a fixture belongs to a machine; put the machine's line above this one |
+| `Trailing` | a key=value goes here, with a space before it; check what stands here, or take it away |
+| `UnknownLib("shop")` | there is no machine library called shop; check the name, or put its file beside the document |
+| `BadLib { name: "shop", at: Refusal { line: 3, col: 7, what: UnknownKey("dq") } }` | the machine library shop does not read: line 3, column 7: this statement takes no dq=; check its spelling, or take it away |
+| `NotLibrary` | a machine library holds one machine, first and without loaded=, then its axes and tools; take the rest away |
+| `SecondPhoto` | a document has one photo; take one of the two lines away |
+| `IntoOnNew` | a new body goes into nothing; take into= away, or write as=join, as=cut or as=common |
+| `SameBody("plate")` | body plate is named twice; name each body once |
+| `Consumed { body: "pin", by: "b1" }` | the body pin was used up by b1 on an earlier line; name b1 instead |
+| `DivisionByZero` | this divides by zero; change what stands after the / |
+| `Domain("sqrt")` | sqrt takes 0 or more; change the figure inside it |
+| `Domain("asin")` | asin takes -1 to 1; change the figure inside it |
+| `Domain("acos")` | acos takes -1 to 1; change the figure inside it |
+| `BadExpr` | the sum does not read from here; check its signs, its names and its parentheses |
+| `UnknownFunction("foo")` | there is no function called foo; there are sqrt, abs, min, max, sin, cos, tan, asin, acos, atan2, pi and deg |
+| `ArgCount { func: "min", want: 2, got: 1 }` | min takes 2 figures, and has 1 here |
+| `NotPatternable("f0")` | a pattern repeats a cut, a join or a hole, and f0 is none of these; name one |
+| `NotAnInteger { key: "count", value: 5.5 }` | count= is a whole number, and this comes to 5.5; change the sum |
+| `TooManyInstances { count: 6000, max: 100 }` | a pattern makes 100 at most, and this asks for 6000; make it fewer, or split it in two |
+| `SecondMaterial { body: "plate", first: "m1" }` | body plate already has its material from m1; a body has one material (edit m1 instead) |
+| `NoMaterial { study: "t1", body: "plate", near: [] }` | study t1 is of body plate, which has no material, and no body it was made from has one; write `material <id> of=plate lib=<library id>` before the study |
+| `NoMaterial { study: "t1", body: "u", near: [("plate", "steel")] }` | study t1 is of body u, which has no material (plate has steel; a joined, cut or mirrored body takes none of theirs); write `material <id> of=u lib=<library id>` before the study |
+| `LoadKind { load: "l", found: ["force", "pressure"] }` | load l carries 2 of the load keys (force, pressure); a load carries exactly one of force, pressure, bearing, remote, moment, gravity |
+| `Modes { study: "t1", asked: 40 }` | study t1 asks for 40 modes; a study takes 1 to 20 |
+| `UnknownStd("M7")` | no size M7 in the table (ISO 273, M1.6 to M30); write the diameter as d=<mm> |
+| `HoleKeys("a hole takes a counterbore or a countersink, not both")` | a hole takes a counterbore or a countersink, not both |
+| `ThreadKeys("no such size in the table")` | no such size in the table |
+| `ModesOnStatic { study: "t1" }` | study t1 has modes= but no kind=; modes are for kind=modal or kind=buckling |
+| `KindOfSeveral { study: "t1", kind: "modal", contact: "c1" }` | contact c1 is in study t1, which is kind=modal: how much of a contact is pressed changes with the load, so there is no one stiffness for a frequency or a buckling; without the contact the two bodies are glued, and that is answered |
+| `ContactBodies { contact: "c1", found: 3 }` | contact c1 is between two bodies, and of= names 3; write of=[<body> <body>] |
+| `ContactFit { contact: "c1" }` | contact c1 has both interference= and clearance=; a fit is tight or loose, so keep one |
+| `CycleOnKind { study: "t1", kind: "modal" }` | study t1 has cycle= and kind=modal; how long a part lasts is read from a stress study, so take one of the two out |
+| `ContactOnCycle { study: "t1", contact: "c1" }` | study t1 swings its loads (cycle=) and contact c1 is in it: how much of a contact is pressed changes as the load swings, so the stress does not swing with it; glue the two bodies, or take cycle= out |
+| `SwingOnStill { study: "t1", load: "l" }` | load l has swing=no and study t1 has no cycle=: none of its loads swing, so take swing=no out |
+| `HeatKeys { heat: "w", found: ["held", "power"] }` | heat w carries 2 of held, power, film (held, power); it carries exactly one, and film= goes with air= |
+| `HeatOnKind { study: "t1", kind: "modal" }` | study t1 has heat and kind=modal; heat enters a stress study only, so take one of the two out |
+| `HeatAndTemperature { study: "t1", load: "l" }` | study t1 has heat and load l: both say how hot the part is; take one of the two out |
+| `TimeAndReach { study: "t1" }` | study t1 has both time= and reach=; one asks how warm the part is after a time, the other how long it takes: keep one |
+| `TimeOnOther { study: "t1", with: "cycle=" }` | study t1 has cycle= and time= or reach=: a part that is still warming is read as a stress or a temperature only; take one of the two out |
+| `HeatRest { heat: "w" }` | heat w is on face=rest, every face no other heat names; only heat lost to air (film= air=) can be on all of those, so name one face for it |
+| `SwingOnFixed { support: "f" }` | support f has swing=no and does not move, so it never swings; take swing=no out |
+| `SwingOnStillSupport { study: "t1", support: "f" }` | support f has swing=no and study t1 has no cycle=: nothing of it swings, so take swing=no out |
+| `SlidesWithFriction { contact: "c1" }` | contact c1 has both kind=slide, which is without friction, and mu=; keep mu= for faces that slide with friction, kind=slide for faces that slide freely |
+
+`at= takes ..` stands for every key that takes one thing: the document says what, for each (`takes` in the same file). A key it has no words for gets the general
+sentence, the `zeta=` row.
+
+## B. A line that reads and cannot be made
+
+`Brep: ..` in the left column is how the shape's own refusals were printed; their sentences are brep_core's and only lost that word. `Hole:`, `Thread:`, `Pattern:` and `Material:` stay: they say what kind of line it is.
+
+| was | is |
+|---|---|
+| `BadRef("p1")` | p1 is not a line, and a line goes here; name one |
+| `Conflicting` | this cannot hold together with the rules before it; take it away, or change its figure |
+| `Diverged` | the sketch does not settle; take away the rule added last, or draw its points nearer to where they belong |
+| `NoProfile` | the outline named does not close; join its ends |
+| `NoProfile` | the outline named does not close; join its ends, or name an edge of one that does (l1, c2) |
+| `Upstream("f1")` | it waits on f1, which could not be made; mend f1 first |
+| `Brep: the rounding or chamfer runs into another edge there; keep it under 9.999 mm` | the rounding or chamfer runs into another edge there; keep it under 9.9995 mm |
+| `Brep: that cut leaves a round face in a shape that is not built; move one of the bodies a little, or make the cuts in another order` | that cut leaves a round face in a shape that is not built; move one of the bodies a little, or make the cuts in another order |
+| `InTheWay: something stands in the way of that rounding or chamfer: metal that stands proud across the rim (a fin, a key above its shaft), or` | something stands in the way of that rounding or chamfer: metal that stands proud across the rim (a fin, a key above its shaft), or a pocket across the foot; ease the edge before that is added, or keep it clear of the rim; it is there: [extrude cap_end 0 0] |
+| `Make(DepthAboveTop)` | the cut's floor is not below its top; give a depth greater than 0 mm |
+| `NoMachine` | there is no machine in the document; add a machine line above this one |
+| `NoSuchEdge("extrude side 0 9")` | the edge [extrude side 0 9] is not on the body; pick the edge again |
+| `AmbiguousEdge("extrude side 0 1")` | the edge name [extrude side 0 1] fits 2 edges of the body; pick the one you mean again |
+| `EmptyBody` | nothing is left of the body; make the cut smaller, or move it |
+| `MultipleSolids(2)` | the body would be in 2 pieces, and a body is one piece; change it so that it holds together |
+| `EditPast: on=plate is the body as it was before hole, so this edit would be left out; write on=hole` | on=plate is the body as it was before hole, so this edit would be left out; write on=hole |
+| `NoEffect: it takes nothing off plate: the shape taken away does not reach into plate` | it takes nothing off plate: the shape taken away does not reach into plate |
+| `NotSweep` | only an extrude, a revolve or a sweep joins, cuts or keeps; name one |
+| `SourceGone("swept extrude l2")` | the word [swept extrude l2] (entity l2) is on no face of the body (a later edit removed it, or its entity is gone); pick it again |
+| `WrongKind("vertex [..]")` | [vertex [..]] names a corner, and an edge goes here; pick an edge |
+| `NotManifold("edge [..]")` | the faces round a corner of [edge [..]] do not close, so it cannot be told apart; name another edge |
+| `BadEdgeWord("rim 0": arity)` | the edge name [rim 0] does not read; pick the edge again |
+| `Pattern: number 2 misses the body; have fewer of them, or bring them closer` | Pattern: number 2 misses the body; have fewer of them, or bring them closer |
+| `Pattern: number 3 could not be made: there is no machine in the document; add a machine line above this one` | Pattern: number 3 could not be made: there is no machine in the document; add a machine line above this one |
+| `Missed` | it misses the body; move it onto the body |
+| `FullTurn(max 7)` | those steps come to a full turn or more; have 7 at most, or make the angle smaller |
+| `Material(UnknownMaterial { id: "steel-x" })` | Material: there is no material called steel-x in the library; check the name |
+| `NoSuchFace("extrude cap_end 0 0")` | the face [extrude cap_end 0 0] is no face of the body; its faces are [extrude cap_start 0 0] |
+| `NoSuchFace("piece [..]")` | the piece [piece [..]] is not split off any more: its face is one face again, [extrude cap_start 0 0]; its faces are  |
+| `AmbiguousFace("extrude cap_end 0 0")` | the face [extrude cap_end 0 0] is 2 faces of the body; name one by its source word:  |
+| `AmbiguousFace("extrude cap_end 0 0")` | the face [extrude cap_end 0 0] is 2 faces of the body; choose one: [piece [..]] (12.0 mm^2, touches [swept extrude l1]) or a face no word tells apart (12.0 mm^2, touches [swept extrude l1]); the body's other faces are  |
+| `BadFaceWord("cap": arity)` | the face name [cap] does not read; pick the face again |
+| `Hole: the hole does not cut the face [extrude cap_end 0 0] it is on: it lies off it, or covers all of it; check at= and the diameter` | Hole: the hole does not cut the face [extrude cap_end 0 0] it is on: it lies off it, or covers all of it; check at= and the diameter |
+| `FaceOnSeveral("extrude cap_end 0 0")` | the face [extrude cap_end 0 0] is a face of more than one of the study's bodies (a, b); add body=<id> to say which |
+| `FaceOnNone("extrude cap_end 0 0")` | the face [extrude cap_end 0 0] is a face of none of the study's bodies (a); pick the face again |
+| `NotInStudy("pin")` | body pin is not one of study t1's bodies; add it to the study's of=[...] |
+| `Thread: M10 has no pitch of 1.1 mm; it has 1.5, 1.25, 1 and 0.75` | Thread: M10 has no pitch of 1.1 mm; it has 1.5, 1.25, 1 and 0.75 |
+
+### A machining step that gives no program
+
+| was | is |
+|---|---|
+| `OutsideEnvelope { at: 11, x: 210.0, y: 40.0, z: -5.00001 }` | the tool leaves the machine's reach at move 12, at 210 40 -5 mm; move the part, or use a larger machine |
+| `FeedAboveMax { at: 0, feed: 9000.0, max: 5000.0 }` | move 1 asks for 9000 mm/min, and the machine does 5000 at most; lower the feed |
+| `BadFeed { at: 2, feed: 0.0 }` | move 3 has no feed; give a feed greater than 0 mm/min |
+| `RapidIntoStock { at: 4 }` | the fast move 5 runs through the stock; raise the safe height, or start the cut higher |
+| `FixtureCollision { at: 5, fixture: "vise" }` | move 6 runs into the fixture vise; move the fixture, or the part |
+| `UnknownTool { at: 0, tool: 3 }` | there is no tool 3 on the machine; add it, or name one that is there |
+| `UnitsMismatch { program: Mm, machine: Mm }` | the program and the machine are not in the same units; set both to mm, or both to inch |
+| `MachineInvalid { what: "safe_z outside envelope" }` | the safe height is outside the machine's reach; lower it |
+| `OpOwed { op: "LaserCut", owed: "VUG-MAKE-LASER" }` | that step is not built yet; use drill, contour, pocket, face, rest or slice |
+| `ContourDegenerate { what: "zero area" }` | the contour holds no area; draw it round something |
+| `ContourSelfIntersects` | the contour crosses itself; draw it so that it does not |
+| `ToolTooLarge { tool: 2 }` | tool 2 is too wide for this cut; use a narrower one |
+| `DepthAboveTop` | the cut's floor is not below its top; give a depth greater than 0 mm |
+| `Unsayable { dialect: Marlin, at: 6, what: "arc" }` | the machine's controller has no way to say move 7; choose another controller, or change that step |
+| `Unsupported { line: 4, word: "G5" }` | line 4 of the machine's program holds a word that is not taken; take it out |
+| `Parse { line: 4, what: "R arc with equal ends" }` | line 4 of the machine's program does not read; check it |
+| `IslandOutsideOutline { island: 0 }` | island 1 is not wholly inside the outline; move it in |
+| `OutlineSelfIntersects` | the pocket's outlines cross themselves or each other; draw them so that they do not |
+| `NoRings` | no closed path could be laid in the pocket; make it wider, or use a narrower tool |
+| `NoEntry { tool: 1 }` | tool 1 has no way into the cut: there is no room to wind down, and it does not cut at its centre; use a narrower tool, or one with cc=yes |
+| `BadParameter { what: "chord not positive" }` | chord= takes more than 0 mm; change it |
+| `OpenLoop { layer: 0, gap: 0.25 }` | the body is open at layer 1: its outline has a gap of 0.25 mm; mend the body there |
+| `SliceInvalid { what: "part thinner than the first layer" }` | the part is thinner than the first layer; make that layer thinner |
+| `StepoverLeavesCore { tool: 1 }` | tool 1 leaves uncut metal between its passes; make stepover= smaller than the tool is wide |
+| `RestNoEntry { region: 0, tool: 2 }` | tool 2 has no way into what is left at place 1; use a narrower tool, or one with cc=yes |
+| `BadParameter { what: "stock size not positive" }` | the stock has a side of 0 mm or less; give each a size |
+| `BadParameter { what: "stepover outside (0, DC]" }` | stepover= takes more than 0 mm and at most the tool's width; change it |
+| `BadParameter { what: "stepover not positive" }` | stepover= takes more than 0 mm; change it |
+| `BadParameter { what: "tool radius not positive" }` | the tool is 0 mm wide; give it a width with dc= |
+| `BadParameter { what: "rest tool not smaller than the first" }` | the second tool is not narrower than the first; use a narrower one |
+| `BadParameter { what: "ramp angle outside (0, 90) degrees" }` | ramp= takes an angle between 0 and 90 degrees; change it |
+| `BadParameter { what: "face rectangle min above max" }` | the two corners of the face are the wrong way round; swap lo= and hi= |
+| `BadParameter { what: "cell not positive" }` | the step the cut is worked out in is too small; make it larger |
+| `BadParameter { what: "non-finite vertex" }` | a corner of the body is no figure; mend the body |
+| `BadParameter { what: "machine is not an FDM printer" }` | a slice is printed, and this machine is no printer; use a printer |
+| `BadParameter { what: "empty triangle soup" }` | there is nothing to slice; give a body |
+| `BadParameter { what: "tool number repeated" }` | two tools have one number; give each its own |
+| `BadParameter { what: "envelope outside axis travel" }` | the machine's reach is larger than its axes travel; make it smaller |
+| `BadParameter { what: "envelope min above max" }` | the two corners of the machine's reach are the wrong way round; swap them |
+| `BadParameter { what: "axis min above max" }` | an axis ends before it begins; swap min= and max= |
+| `BadParameter { what: "axis limit not positive" }` | an axis has a speed limit of 0 or less; give it one |
+| `BadParameter { what: "fewer than 3 points" }` | the contour needs 3 points or more; add some |
+| `BadParameter { what: "edge reverses" }` | the contour turns back on itself; take that point out |
+| `BadParameter { what: "something new" }` | a figure of this step or of the machine is out of its range; check them |
+
+### A material
+
+| was | is |
+|---|---|
+| `MaterialField { id: "al-x", field: YoungXy }` | Material: al-x has no stiffness along its layers from a named source; choose another material, or add the figure with its source |
+| `FieldNotInModel { id: "al-x", field: UltimateZ }` | Material: al-x has no such figure as breaking strength across its layers; choose another material |
+| `NonPhysical { id: "al-x", field: Density, value: -1.0 }` | Material: al-x's density is given as -1, and it is greater than 0 in any material; correct it |
+| `PoissonBounds { id: "al-x", field: Poisson, value: 0.7 }` | Material: al-x's Poisson's ratio is given as 0.7, and it lies between -1 and 0.5; correct it |
+| `UltimateBelowYield { id: "al-x", yield_mpa: 200.0, ultimate_mpa: 100.0 }` | Material: al-x breaks at 100 MPa, below the 200 MPa it yields at; correct one of the two |
+| `NotPositiveDefinite { id: "al-x", min_eigen: -1.0 }` | Material: al-x's stiffness figures do not go together; correct them |
+| `NotReciprocal { id: "al-x", i: 0, j: 1 }` | Material: al-x's stiffness figures differ one way and the other; correct them |
+| `UnitKind { id: "al-x", field: Density, unit: MPa }` | Material: al-x's density is given in MPa, which is no unit for it; correct the unit |
+| `EmptySource { what: "by" }` | Material: a figure has no source named; name it |
+| `NonFinite { value: NaN }` | Material: a figure of the material is no number; correct it |
+| `InfillBelowSolid { density: 0.4 }` | Material: a printed part filled to 0.4 is not studied; print it solid, or study it as solid |
+| `InfillOutOfRange { density: 1.4 }` | Material: a filling of 1.4 is outside 0 to 1; correct it |
+| `Duplicate { id: "al-x" }` | Material: two materials are called al-x; rename one |
+| `UnknownMaterial { id: "al-x" }` | Material: there is no material called al-x in the library; check the name |
+
+## C. A proposed line that is not taken
+
+Seen on the drawing: `frames/refused-offer.png`. The mark beside the line and the row at the foot of the sheet, before and after:
+
+| | beside the line | at the foot |
+|---|---|---|
+| was | DISTANCE V2 SKETCH=S A=E1 B=E2 D=33 REFUSED RESIDUAL MAX=.. LIMIT=.. TERM=OUTLINE | nothing |
+| is | DISTANCE V2 SKETCH=S A=E1 B=E2 D=33 REFUSED | V2 REFUSED: IT LIES 1.4 MM OFF THE MEASURED OUTLINE, AND 0.9 MM IS ALLOWED; CHANGE ITS FIGURE, OR MEASURE AGAIN |
+
+With more than one refused, the foot speaks of the one in focus: Tab, or the pointer on its mark, reads the next.
+
+| was | is |
+|---|---|
+| `NotOneLine` | a proposal is one line; this is none, or several |
+| `Lex(Refusal { line: 3, col: 7, what: UnknownRef("p0") })` | line 3, column 7: there is no p0 on an earlier line; check the name, or move its line above this one |
+| `Replay([Failure { line: 9, id: "c1", fault: Conflicting }, Failure { line: 12, id: "p1", fault: Upstream("e2") }])` | c1: this cannot hold together with the rules before it; take it away, or change its figure; p1: it waits on e2, which could not be made; mend e2 first |
+| `Redundant` | the sketch holds this already; leave it out |
+| `BadMeasurement` | there is no measurement to judge it by; measure again |
+| `NoGeometry` | there is no closed outline or body to measure yet; draw one first |
+| `Tess(Unsupported("trimmed curved face"))` | the body could not be measured: that cut leaves a round face in a shape that is not built; move one of the bodies a little, or make the cuts in another order |
+| `Residual { max_mm: 0.4, limit_mm: 0.1, term: Outline }` | it lies 0.4 mm off the measured outline, and 0.1 mm is allowed; change its figure, or measure again |
+| `Worse { rms_mm: 0.3, before_mm: 0.1, sigma_mm: 0.05 }` | it fits worse: 0.3 mm off, 0.1 mm before it, and 0.05 mm more is allowed; change its figure |
+| `UnmatchedLoop { replayed: 2, measured: 1 }` | the sketch has 2 outlines and 1 was measured; draw or measure the ones that are missing |
+| `UnmatchedShape { index: 0, kind: "sphere" }` | the measured sphere, number 1, has no face of its kind on the body; draw it first |
+| `UnmatchedShape { index: 0, kind: "thickness" }` | there is no body to hold the measured thickness against; draw it first |
+
+## D. What the screen refuses itself
+
+The sketch, a figure typed in it, an edge that is kept by its number, a mesh file that does not read, and a body that no STEP file holds, in that order. A mesh file's sentence
+follows its name. Seen in the sketch: `frames/refused-in-the-sketch.png`: both figures that contradict are red, and why stands at the top left.
+
+| was | is |
+|---|---|
+| `Conflicting([ConstraintId(3)])` | that cannot hold together with the rules before it; take one away, or change a figure |
+| `Redundant([ConstraintId(3)])` | the sketch holds that already; leave it out |
+| `Diverged` | the sketch does not settle; take away the rule added last |
+| `Invalid` | a length is greater than 0; type one, as 12.5 |
+| `Invalid` | that is no figure; type one, as 12.5 |
+| `Invalid` | there is nothing there to measure; pick the lines or the points again |
+| `Ambiguous { kind: Edge, count: 2 }` | kept by its number, as its name fits more than one edge; a change to the sketch may move it to another edge |
+| `NotManifold { vertex: Id(3) }` | kept by its number, as the faces round one of its corners do not close; a change to the sketch may move it to another edge |
+| `NoSuch { kind: Edge }` | kept by its number, as it has no name in the document; a change to the sketch may move it to another edge |
+| `WrongKind { want: Edge, got: Face }` | kept by its number, as it has no name in the document; a change to the sketch may move it to another edge |
+| `TooShort { len: 3 }` | the file is cut short, or is no STL file; export it again |
+| `CountMismatch { count: 9, len: 84 }` | the file is cut short, or is no STL file; export it again |
+| `Ascii { line: 4, expected: "facet" }` | line 4 does not read as STL, where facet goes; export the file again |
+| `Number { line: 4 }` | line 4 holds something that is no number; export the file again |
+| `NotStl` | the file begins as an STL file and is not one; export it again |
+| `NotPly` | the file is no PLY file; export it again |
+| `Header { line: 2 }` | line 2 of the file's header does not read; export it again |
+| `Format("binary middle")` | the file is written in the form binary middle, which is not read; export it as ascii or binary |
+| `Type("half")` | the file holds figures of the kind half, which are not read; export it with plain numbers |
+| `NoVertexXyz` | the file has no points with x, y and z; export the mesh with its points |
+| `NoFaceList` | the file has points and no faces; export the mesh with its faces |
+| `Truncated { element: "face", index: 3 }` | the file is cut short; export it again |
+| `Number { line: 9 }` | line 9 holds something that is no number; export the file again |
+| `IndexOutOfRange { face: 0, index: -1 }` | face 1 names a point that is not in the file; export it again |
+| `ShortFace { face: 0 }` | face 1 has fewer than three corners; mend the mesh and export it again |
+| `Number { line: 3 }` | line 3 lacks a number, or holds something that is none; export the file again |
+| `ZeroIndex { line: 3 }` | line 3 names a point that is not in the file; export it again |
+| `IndexOutOfRange { line: 3, index: 8 }` | line 3 names a point that is not in the file; export it again |
+| `ShortFace { line: 3, corners: 2 }` | the face on line 3 has fewer than three corners; mend the mesh and export it again |
+| `Utf8` | the file is no text, so no OBJ file; export it again |
+| `Unwritable { what: "solid with a void shell" }` | the body has a hollow with no way in, which this STEP writer cannot say; open the hollow, or save an STL file |
+| `Unwritable { what: "edge out of range" }` | the body holds something this STEP writer cannot say; save an STL file, or change the shape a little |
+| `NoShape` | the STEP file could not be made; save an STL file, or change the shape a little |
+| `Units { instance: 3, what: "length" }` | the STEP file could not be made; save an STL file, or change the shape a little |
+| `line 5: Invalid`, two figures typed in a row that takes one | line 5: this row takes one figure, and two are typed; keep one |
+| `tessellate: ..` | the body cannot be drawn: and the shape's sentence |
+| `export: the body is not a closed valid solid: ..` | export: the body cannot be written: and the shape's sentence |
+| `export: the design has no body` | export: the design has no body; draw one first |
+| `refused by the sketch Conflicting([..])`, on a photo | refused by the sketch: and its sentence |
+| `refused by the sketch outer a names no face slot`, on a photo | refused by the sketch: there is no outline a in it; pick the outline again |
+
+## Two pictures taken again
+
+| was | is |
+|---|---|
+| ![was](frames/was/pitch-refused.png) | ![is](../cadjoin/frames/pitch-refused.png) |
+| M10 HAS NO PITCH OF 1.1 MM / IT HAS 1.5 MM (COARSE) AND 1.25, 1, 0.75 MM (FINE / RECALLED FROM ISO 261, .. | the same words in two rows, not cut at "FINE" |
+| ![was](frames/was/edge-tool-too-large.png) | ![is](../vugtorus/frames/edge-tool-too-large.png) |
+| RADIUSTOOLARGE: THE ROUNDING OR CHAMFER RUNS INTO ANOTHER EDGE THERE / KEEP IT UNDER 10 MM | THE ROUNDING OR CHAMFER RUNS INTO ANOTHER EDGE THERE / KEEP IT UNDER 10 MM |
+
+## E. Two of the shape's own
+
+| was | is |
+|---|---|
+| fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot, of a saddle, a hole's mouth or a sloped flat's edge, where there is no keyway and no slot | a rounding or a chamfer runs along a straight edge or a round one, and this edge is neither; leave it square |
+| `Undecidable`: the shape could not be made there; change its size or its place a little | the cut leaves a strip of a round face thinner than the program can tell from its edge; move the cut a little, one way or the other |
+
+The first still says the old words of a straight edge or a round one: those are the edges a keyway or a slot leaves on a shaft.
