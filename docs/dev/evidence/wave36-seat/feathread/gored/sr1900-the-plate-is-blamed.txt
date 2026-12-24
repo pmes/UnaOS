@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/joint.rs
+- return Err(match &last {
++ return Err(match &last.as_ref().filter(|_| false) {
+cargo test --release -p fea_core --test joint a_stud
+
+test a_stud_without_a_head_is_never_tight ... FAILED
+thread 'a_stud_without_a_head_is_never_tight' (23255) panicked at unaos/libs/cad/fea_core/tests/joint.rs:452:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.07s
+
+restored byte for byte

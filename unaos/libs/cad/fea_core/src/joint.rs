@@ -882,7 +882,13 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
                     });
                 }
                 Swept::Slid(b) => return Err(FeaError::ContactSlips { bodies: about(b).bodies, mu: about(b).mu.unwrap_or(0.0), by: None }),
-                Swept::Lifted(b) => return Err(FeaError::ContactLifts { body: about(b).bodies[1] }),
+                // Shortened again and again without a pull, a bolt draws its faces apart: it is the bolt that fails, not what it left.
+                Swept::Lifted(b) => {
+                    return Err(match &last {
+                        Some((_, got)) => FeaError::BoltNotReached { body: w.bolts[live[0]].0.body, asked: w.bolts[live[0]].0.force, got: got[0] },
+                        None => FeaError::ContactLifts { body: about(b).bodies[1] },
+                    });
+                }
             };
             let reads: Vec<[f64; 3]> = (0..count)
                 .map(|j| core::array::from_fn(|w| fixed[j][w] + dot(&joint.of_parting[j][w], parted) + short.iter().zip(&joint.of_short[j]).map(|(e, r)| e * r[w]).sum::<f64>()))

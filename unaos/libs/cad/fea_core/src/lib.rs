@@ -332,8 +332,9 @@ impl FeaError {
             ),
             FeaError::Bolt { body, what } => format!("Bolt: {}: {what}", name(*body)),
             FeaError::BoltNotReached { body, asked, got } => format!(
-                "BoltNotReached: {} cannot be tightened to {asked} N: it pulls with {got:.4e} N at the last try; see that its head and its nut press on what it clamps, and that nothing else holds it",
-                name(*body)
+                "BoltNotReached: {} cannot be tightened to {asked} N: however far it is drawn up it pulls with {:.1} N; see that its head and its nut each press on what it clamps, and that nothing else keeps them apart",
+                name(*body),
+                got.abs()
             ),
             FeaError::StepEmpty { step: 0, .. } => String::from("StepEmpty: steps are counted from 1; give step=1 or a higher whole number"),
             FeaError::StepEmpty { step, last } => format!("StepEmpty: nothing is put on in step {step} of {last}; number the steps 1, 2, 3 with none left out"),
@@ -347,7 +348,7 @@ impl FeaError {
             FeaError::JointNotSettled { step, sweeps } => format!(
                 "JointNotSettled: in step {step} the contact faces still change after {sweeps} sweeps, as they do close to the load they slip at, or past it; no answer is given; load them a little less, or tighten a little more"
             ),
-            FeaError::JointOffLaw { off } => format!("JointOffLaw: the answer breaks the contact's own rule by {off:.1e} of its largest force, so it is not given; a finer mesh at the contact can help"),
+            FeaError::JointOffLaw { off } => format!("JointOffLaw: the answer breaks the contact's own rule by {off:.1e} of its largest force, so it is not given; it happens where one part is some thousand million times as stiff as the one it touches: give a part that stands for a rigid one a hundred thousand times the other's stiffness, no more. Else a finer mesh at the contact can help"),
             FeaError::SwingNotSettled { rounds, on: Some((b, mm)), steady: true, by, .. } => format!(
                 "SwingNotSettled: the joint works itself loose: each time the load comes and goes {} slides on over {}, by {} mm{}, the same in round {rounds} as in the rounds before it, and it does not stop. Tighten it more, let the load swing less, or stop it with a shoulder or a pin; a push along the face that stands all the time makes it worse",
                 name(b[1]), name(b[0]), kinds::sig4(*mm), if *by > 0.0 { " or so" } else { "" }
