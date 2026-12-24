@@ -72,6 +72,11 @@ pub enum Key {
     Down,
     Left,
     Right,
+    /// KEY-PAGES (LEDGER SR1862): a screen up or down less one row, the first, the last.
+    PageUp,
+    PageDown,
+    Home,
+    End,
     Delete,
     /// Take the last step back (Ctrl+Z).
     Undo,
@@ -441,6 +446,11 @@ impl Face {
         hit(&cells, x, y)
     }
 
+    /// The side pane's rows on the screen.
+    fn page(&self) -> usize {
+        (self.pane_rect().h.max(0) / ROW) as usize
+    }
+
     /// The level-0 cell containing a point (what a double click goes into).
     fn top_cell_at(&self, x: i32, y: i32) -> Option<usize> {
         self.cells.iter().position(|c| c.cell.depth == 0 && c.cell.rect.contains(x, y))
@@ -516,7 +526,7 @@ impl Face {
     pub fn input(&mut self, ev: Input) -> Vec<Effect> {
         let mut fx = Vec::new();
         // USAGE-HOVER (SR1594): a card opened by the key follows the keyboard's row.
-        let follow = matches!(ev, Input::Key(Key::Up | Key::Down, _)) && self.card.as_ref().is_some_and(|c| c.by_key);
+        let follow = matches!(ev, Input::Key(Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End, _)) && self.card.as_ref().is_some_and(|c| c.by_key);
         // Anything but a pointer move, the clock or the card's own keys closes the card and restarts the rest.
         match ev {
             Input::Move { .. } | Input::Tick { .. } | Input::Key(Key::Char('i' | 'r'), _) | Input::Key(Key::Esc, _) => {}
@@ -619,12 +629,15 @@ impl Face {
             }
             // USAGE-CANDIDATES-KEYS (SR1615): while the outdated list shows, its keys are its own (they moved the hidden
             // list's selection, and Enter went into a folder nobody saw). Only rows on the screen are reached.
-            Input::Key(k @ (Key::Up | Key::Down | Key::Enter | Key::Char(' ')), _) if self.panel == Panel::Candidates => {
-                let n = self.cands.len().min((self.pane_rect().h.max(0) / ROW) as usize);
+            Input::Key(k @ (Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End | Key::Enter | Key::Char(' ')), _) if self.panel == Panel::Candidates => {
+                let n = self.cands.len().min(self.page());
                 let at = self.cand_at.map(|c| c.0).filter(|&r| r < n);
                 let to = match (k, at) {
                     (Key::Down, Some(r)) => Some((r + 1).min(n - 1)),
                     (Key::Up, Some(r)) => Some(r.saturating_sub(1)),
+                    // The list ends with the screen: a page is all of it.
+                    (Key::Home | Key::PageUp, _) => (n > 0).then_some(0),
+                    (Key::End | Key::PageDown, _) => n.checked_sub(1),
                     (Key::Up | Key::Down, None) => (n > 0).then_some(0),
                     (_, Some(r)) => {
                         self.pick(r);
@@ -657,11 +670,15 @@ impl Face {
                         self.up();
                     }
                 }
-                Key::Up | Key::Down => {
+                Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End => {
                     if !self.rows.is_empty() {
                         let cur = self.key_row().or_else(|| self.rows.iter().position(|r| self.path_of(r.target).is_some_and(|p| self.selected.contains(p))));
-                        let n = self.rows.len();
+                        let (n, page) = (self.rows.len(), self.page().saturating_sub(1).max(1));
                         let next = match (k, cur) {
+                            (Key::Home, _) => 0,
+                            (Key::End, _) => n - 1,
+                            (Key::PageDown, Some(c)) => (c + page).min(n - 1),
+                            (Key::PageUp, Some(c)) => c.saturating_sub(page),
                             (Key::Down, Some(c)) => (c + 1).min(n - 1),
                             (Key::Up, Some(c)) => c.saturating_sub(1),
                             _ => 0,

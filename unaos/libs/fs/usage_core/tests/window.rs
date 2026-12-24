@@ -735,3 +735,82 @@ fn bysize_a_delete_looks_at_nothing_but_where_it_was() {
     r.key(Key::Char('u'));
     assert!(total(&r).0 < all.0 && r.w.by_size().unwrap().usage.find(&gone).is_none() && r.d.walks == walks);
 }
+
+/// KEY-PAGES (LEDGER SR1862): where each key goes, in the list and in the grid, from every place and in windows of every size: always a thing that is
+/// there; a page is the screen less one row; what a page goes down it comes up again but for the ends.
+#[test]
+fn keypages_where_each_key_goes() {
+    use browse::step;
+    let view = |w, h| View { w, h, scroll: 0 };
+    // Ten rows on the screen: nine down. In the grid 4 across and 3 rows: two rows down, in the same column.
+    let list = |k, at| step(k, at, 100, Mode::List, view(300, 10 * ROW_H + 5));
+    assert_eq!([Key::Home, Key::End, Key::PageUp, Key::PageDown, Key::Down].map(|k| list(k, Some(50))), [0, 99, 41, 59, 51].map(Some));
+    assert_eq!([Key::Home, Key::End, Key::PageUp, Key::PageDown, Key::Down].map(|k| list(k, None)), [0, 99, 0, 0, 0].map(Some), "nothing chosen yet");
+    assert_eq!((list(Key::PageDown, Some(95)), list(Key::PageUp, Some(3)), list(Key::Left, Some(3))), (Some(99), Some(0), None));
+    let grid = |k, at| step(k, Some(at), 42, Mode::Grid, view(4 * CELL + 9, 3 * CELL)).unwrap();
+    assert_eq!([Key::Home, Key::End, Key::PageUp, Key::PageDown].map(|k| grid(k, 21)), [0, 41, 13, 29]);
+    // Into the last row, which has two: the same column, else its last; from it no further; from the first row no higher.
+    assert_eq!((grid(Key::PageDown, 33), grid(Key::PageDown, 35), grid(Key::PageDown, 40), grid(Key::PageUp, 2)), (41, 41, 40, 2));
+    let keys = [Key::Up, Key::Down, Key::Left, Key::Right, Key::PageUp, Key::PageDown, Key::Home, Key::End];
+    for mode in [Mode::List, Mode::Grid] {
+        for (w, h) in [(1, 1), (50, 20), (300, 170), (900, 578), (1920, 978)] {
+            for n in [0, 1, 2, 7, 300] {
+                for at in (0..n).map(Some).chain([None]) {
+                    for k in keys {
+                        let to = step(k, at, n, mode, view(w, h));
+                        assert!(to.is_none_or(|t| t < n) && (n > 0 || to.is_none()), "{mode:?} {w}x{h} {n} {at:?} {k:?}: {to:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// In the window: what is chosen is whole on the screen after every key, by all four ways of showing things, and the bar names the keys
+/// where there is more than the screen holds and room to say so.
+#[test]
+fn keypages_in_every_view() {
+    struct Bar(String);
+    impl usage_core::face::Text for Bar {
+        fn text(&mut self, _: &mut [u8], _: u32, _: u32, s: &str, _: i32, baseline: i32, _: [u8; 4], _: (i32, i32)) {
+            if baseline == 15 && self.0.is_empty() {
+                self.0 = s.into();
+            }
+        }
+    }
+    let bar = |r: &Rig| {
+        let mut t = Bar(String::new());
+        r.w.paint(Some(&mut t));
+        t.0
+    };
+    let mut r = Rig::new();
+    [Key::Down, Key::Down, Key::Enter, Key::Down, Key::Enter].map(|k| r.key(k));
+    let n = r.w.list().rows().len();
+    assert!(n == 20 && !bar(&r).contains("Page Down"), "all of it is on the screen: {}", bar(&r));
+    r.on(Input::Resize { w: 700, h: BAR_H + 6 * ROW_H });
+    assert!(bar(&r).ends_with(words::FAR_KEYS));
+    r.on(Input::Resize { w: 300, h: BAR_H + 6 * ROW_H });
+    assert!(!bar(&r).contains("Page"), "said whole or not at all: {}", bar(&r));
+    let whole = |r: &Rig| {
+        let c = r.w.list().selected().unwrap();
+        let (q, v) = (r.w.list().row_rect(c), r.w.list().view());
+        assert!(q.y >= 0 && q.y + q.h <= v.h, "{q:?} in {v:?}");
+        c
+    };
+    let all = [Key::PageDown, Key::PageDown, Key::PageDown, Key::PageUp, Key::End, Key::PageDown, Key::PageUp, Key::Home];
+    assert_eq!(all.map(|k| { r.key(k); whole(&r) }), [0, 5, 10, 5, 19, 19, 14, 0]);
+    r.key(Key::Char('g'));
+    r.on(Input::Resize { w: 3 * CELL, h: BAR_H + 3 * CELL });
+    assert_eq!(all.map(|k| { r.key(k); whole(&r) }), [6, 12, 18, 12, 19, 19, 13, 0]);
+    r.key(Key::Char('g'));
+    // By size: the pane's rows. `/Trip` has two folders of pictures and a film; one of them, 20.
+    r.on(Input::Resize { w: 700, h: 200 });
+    r.key(Key::Char('u'));
+    r.after(16);
+    let at = |r: &Rig| {
+        let f = r.w.by_size().unwrap();
+        f.rows().iter().position(|q| f.path_of(q.target).is_some_and(|p| f.selected.contains(p))).unwrap()
+    };
+    // (200 - 42) / 18: eight rows, seven down.
+    assert_eq!(all.map(|k| { r.key(k); at(&r) }), [0, 7, 14, 7, 19, 19, 12, 0]);
+}

@@ -7,7 +7,7 @@
 //!
 //! | here | |
 //! |---|---|
-//! | click, Up, Down | select |
+//! | click, Up, Down, Page Up, Page Down, Home, End | select |
 //! | double click, Enter | the thing goes back to where it was |
 //! | `e`, a click on "Empty" | the question; `t`, Esc, Backspace, a click on the bar: back to the window |
 //!
@@ -21,13 +21,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::browse::{Known, Mode, Pane, ROW_H, Row, View, content_h, item_rect, list_name_x, paint_list_on, visible};
+use crate::browse::{Known, Mode, Pane, ROW_H, Row, View, content_h, list_name_x, paint_list_on, scroll_to_show, step, visible};
 use crate::card::{Previews, wrap};
 use crate::face::{Input, Key, SEP, Text, fill, frame, rgba, tok};
 use crate::grid;
 use crate::trash::{self, Agreed, Frees, Question, Thing, Weight, Weights};
 use crate::treemap::Rect;
-use crate::window::{BAR_H, trash_mark};
+use crate::window::{BAR_H, far_keys, trash_mark};
 use crate::words;
 
 /// The question's buttons.
@@ -148,15 +148,10 @@ impl Place {
             }
             Input::Key(Key::Char('e'), _) => return self.ask(),
             Input::Key(Key::Delete, _) if self.pane.selected().is_some() => return Does::Says(trash::ALREADY),
-            Input::Key(k @ (Key::Up | Key::Down), _) if !self.things.is_empty() => {
-                let last = self.things.len() - 1;
-                let to = match (k, self.pane.selected()) {
-                    (Key::Down, Some(c)) => (c + 1).min(last),
-                    (_, Some(c)) => c.saturating_sub(1),
-                    _ => 0,
-                };
-                let (v, r) = (self.pane.view(), item_rect(Mode::List, self.pane.view().w, to));
-                self.scroll(v.scroll.max(r.y + r.h - v.h).min(r.y) - v.scroll, ms);
+            Input::Key(k @ (Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End), _) if !self.things.is_empty() => {
+                let v = self.pane.view();
+                let Some(to) = step(k, self.pane.selected(), self.things.len(), Mode::List, v) else { return Does::Here(false) };
+                self.scroll(scroll_to_show(Mode::List, v, to) - v.scroll, ms);
                 self.pane.focus(Some(to), ms);
             }
             _ => return Does::Here(false),
@@ -272,7 +267,9 @@ impl Place {
             } else {
                 s = format!("{s}{SEP}empty");
             }
-            t.text(px, w as u32, h as u32, &format!("{s}{SEP}t: leave"), 8, 15, tok(p::TEXT_PRIMARY, d), (8, b.x - 4));
+            s = format!("{s}{SEP}t: leave");
+            s.push_str(far_keys(&s, b.x - 12, n as i32 * ROW_H > v.h, t));
+            t.text(px, w as u32, h as u32, &s, 8, 15, tok(p::TEXT_PRIMARY, d), (8, b.x - 4));
         }
         if let Some(q) = &self.question {
             let (keep, remove) = buttons(q, w, h);

@@ -30,3 +30,8 @@ G27 matrix thumbs.rs: what a stopped search has is kept -> fresh films_a_search_
     GREEN: every stop fell into the first picture. The stops are spread over the film's whole time now.)
 G28 thumb_core store.rs: a film's rule number as before -> fresh films_only_a_films_kept_picture_is_made_again RED.
 G29 gneiss_pal image.rs: the coded picture's peak is read -> heic heifpeak_only_the_box_counts RED.
+G30 usage_core browse.rs: a page is the whole screen -> window keypages_where_each_key_goes RED, and keypages_in_every_view.
+G31 browse.rs: what is chosen is not brought onto the screen -> keypages_in_every_view RED, and three older ones.
+G32 window.rs: the far keys are named without room for them -> keypages_in_every_view RED, and a window digest.
+G33 matrix face.rs: End is not known by its name -> keyboard_every_road_without_a_pointer RED, and keyboard_what_the_bar_says_is_true.
+G34 usage_core window.rs: the folder is listed twice after a Delete -> bysize_a_delete_looks_at_nothing_but_where_it_was RED.

@@ -435,6 +435,10 @@ fn key(name: &str) -> Option<(Key, Mods)> {
         "Down" | "ArrowDown" => Key::Down,
         "Left" | "ArrowLeft" => Key::Left,
         "Right" | "ArrowRight" => Key::Right,
+        "Page_Up" | "PageUp" | "KP_Page_Up" => Key::PageUp,
+        "Page_Down" | "PageDown" | "KP_Page_Down" => Key::PageDown,
+        "Home" | "KP_Home" => Key::Home,
+        "End" | "KP_End" => Key::End,
         "Delete" => Key::Delete,
         "space" => Key::Char(' '),
         "z" if mods.cmd && !mods.shift => Key::Undo,
@@ -458,6 +462,10 @@ mod tests {
         assert_eq!(k("u"), Some((Key::Char('u'), false, false)));
         assert_eq!((k("Ctrl+z"), k("Meta+z")), (Some((Key::Undo, false, true)), Some((Key::Undo, false, true))));
         assert_eq!((k("Ctrl+Shift+z"), k("z")), (None, Some((Key::Char('z'), false, false))));
+        // KEY-PAGES (LEDGER SR1862), as GTK names them, those of the number block too.
+        for (n, key) in [("Page_Up", Key::PageUp), ("Page_Down", Key::PageDown), ("Home", Key::Home), ("End", Key::End)] {
+            assert_eq!((k(n), k(&format!("KP_{n}"))), (Some((key, false, false)), Some((key, false, false))));
+        }
         assert_eq!((k("Ctrl+u"), k("F5"), k("Shift_L"), k("+")), (None, None, None, Some((Key::Char('+'), false, false))));
     }
 

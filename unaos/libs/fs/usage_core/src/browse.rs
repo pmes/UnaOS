@@ -31,7 +31,7 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use crate::card::{self, Ask, Open, Preview, PreviewKind, Previews, Still, kind_of};
-use crate::face::{Text, blit, fill, rgba, tok};
+use crate::face::{Key, Text, blit, fill, rgba, tok};
 use crate::held::Facts;
 use crate::model::{Count, Usage};
 use crate::treemap::Rect;
@@ -248,6 +248,35 @@ pub fn ahead(mode: Mode, view: View, n: usize, down: bool) -> Range<usize> {
         let next = visible(mode, View { h: view.h.min(view.scroll.max(0)), scroll: (view.scroll - view.h).max(0), ..view }, n);
         next.start.min(seen.start)..seen.start
     }
+}
+
+/// KEY-PAGES (LEDGER SR1862): the item a key goes to from `at`, of `n`; None: the key goes nowhere here. A page is what is on the screen
+/// less one row; in the grid the column stays as far as the last row has it.
+pub fn step(k: Key, at: Option<usize>, n: usize, mode: Mode, view: View) -> Option<usize> {
+    let last = n.checked_sub(1)?;
+    let (per, row) = if mode == Mode::Grid { (grid_columns(view.w) as usize, CELL) } else { (1, ROW_H) };
+    let page = ((view.h / row).max(0) as usize).saturating_sub(1).max(1);
+    let down = |c: usize, by: usize| ((c / per + by).min(last / per) * per + c % per).min(last);
+    Some(match (k, at) {
+        (Key::Left | Key::Right, _) if mode == Mode::List => return None,
+        (Key::Home, _) => 0,
+        (Key::End, _) => last,
+        (Key::Up | Key::Down | Key::Left | Key::Right | Key::PageUp | Key::PageDown, None) => 0,
+        (Key::Right, Some(c)) => (c + 1).min(last),
+        (Key::Left, Some(c)) => c.saturating_sub(1),
+        // From the last but one row, into a last row that is shorter; from the last, nowhere.
+        (Key::Down, Some(c)) => if c / per < last / per { down(c, 1) } else { c },
+        (Key::PageDown, Some(c)) => if c / per < last / per { down(c, page) } else { c },
+        (Key::Up, Some(c)) => if c >= per { c - per } else { c },
+        (Key::PageUp, Some(c)) => c - (c / per).min(page) * per,
+        _ => return None,
+    })
+}
+
+/// The scroll that shows item `i` whole, moved from `view`'s as little as it takes.
+pub fn scroll_to_show(mode: Mode, view: View, i: usize) -> i32 {
+    let r = item_rect(mode, view.w, i);
+    view.scroll.max(r.y + r.h - view.h).min(r.y)
 }
 
 /// How tall `n` items are, unscrolled.

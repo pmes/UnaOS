@@ -54,6 +54,22 @@ fn newwindow_measure() {
                     f.on(&SMessage::SurfaceResend { url: matrix::face::SURFACE.into() });
                 }
             }
+            // KEY-PAGES (LEDGER SR1862): to the last of the 5,000 and back, a screen's worth of names never seen each time.
+            let mut f = FinderFace::open(d.path().to_path_buf(), config, w, h).unwrap();
+            if grid {
+                f.on(&SMessage::BrowserKey("g".into()));
+            }
+            (0..6).for_each(|_| drop(f.frame()));
+            let mut longest = 0.0f64;
+            for k in ["End", "Page_Up", "Page_Up", "Home", "Page_Down", "End", "Home"] {
+                f.on(&SMessage::BrowserKey(k.into()));
+                for _ in 0..8 {
+                    let c = cpu();
+                    f.frame();
+                    longest = longest.max((cpu() - c).as_secs_f64() * 1e3);
+                }
+            }
+            println!("MEASURE {} {w}x{h}, End, Page Up, Home and so on in 5,000: the longest frame {longest:.1} ms", if grid { "grid" } else { "list" });
             for (k, v) in all.iter_mut().enumerate() {
                 print!("MEASURE {} {w}x{h} frame {}: the process's first window {:.1} ms, {} pages;", if grid { "grid" } else { "list" }, k + 1, v[0].0, v[0].1);
                 let mut v = v.split_off(1);

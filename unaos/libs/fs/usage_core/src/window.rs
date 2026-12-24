@@ -13,6 +13,7 @@
 //! | double click, Enter | go into a folder; a file is opened by the program for its kind ([`Files::open`]), none by the window |
 //! | Backspace, a click on the top bar | the folder around this one, this one selected |
 //! | `u` | by size; the by-size view it came from, while it still shows what that opened |
+//! | Page Up, Page Down, Home, End | a screen less one row, the first, the last; here, by size and in the Trash |
 //! | `g`, a click on the mark at the top bar's end | the same folder as a grid of pictures, and back ([`crate::grid`]) |
 //! | Left, Right | in the grid: the thing beside |
 //! | Delete | what is selected goes to the Trash ([`crate::trash`]), here and by size |
@@ -35,7 +36,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::browse::{CELL, DWELL_MS, Known, Mode, Pane, ROW_H, Reveal, Row, View, compose, content_h, grid_columns, item_rect, paint_list_on};
+use crate::browse::{CELL, DWELL_MS, Known, Mode, Pane, ROW_H, Reveal, Row, View, compose, content_h, paint_list_on, scroll_to_show, step};
 use crate::card::Previews;
 use crate::face::{self, Effect, Face, Input, Key, Panel, Text, fill, tok};
 use crate::fresh::Changes;
@@ -150,6 +151,13 @@ pub fn mark(w: i32) -> Rect {
 /// The mark of the Trash, beside it.
 pub fn trash_mark(w: i32) -> Rect {
     Rect::new(w - 56, 0, 28, BAR_H - 1)
+}
+
+/// The keys that go far, for a bar that says `bar` in `room` pixels: where there is `more` than the screen holds, and room for all of it.
+pub(crate) fn far_keys(bar: &str, room: i32, more: bool, t: &mut dyn Text) -> &'static str {
+    let whole = String::from(bar) + words::FAR_KEYS;
+    let wide = |t: &mut dyn Text| t.width(&whole).unwrap_or(whole.chars().count() as i32 * words::CHAR_PX);
+    if more && wide(t) <= room { words::FAR_KEYS } else { "" }
 }
 
 fn parent(folder: &str) -> Option<&str> {
@@ -437,21 +445,11 @@ impl Window {
                     self.enter(row, files);
                 }
             }
-            Input::Key(k @ (Key::Up | Key::Down | Key::Left | Key::Right), _) => {
-                let (n, v, mode) = (self.list.rows().len(), self.list.view(), self.list.mode());
-                let line = if mode == Mode::Grid { grid_columns(v.w) as usize } else { 1 };
-                let to = match (k, self.list.selected()) {
-                    (Key::Left | Key::Right, _) if mode == Mode::List => return false,
-                    (_, None) => 0,
-                    (Key::Right, Some(c)) => (c + 1).min(n.saturating_sub(1)),
-                    (Key::Left, Some(c)) => c.saturating_sub(1),
-                    // A row down; from the last but one, into a last row that is shorter.
-                    (Key::Down, Some(c)) if c / line < n.saturating_sub(1) / line => (c + line).min(n - 1),
-                    (Key::Up, Some(c)) if c >= line => c - line,
-                    (_, Some(c)) => c,
-                };
-                if to < n {
-                    self.go_to(to);
+            Input::Key(k @ (Key::Up | Key::Down | Key::Left | Key::Right | Key::PageUp | Key::PageDown | Key::Home | Key::End), _) => {
+                let (mode, v, n) = (self.list.mode(), self.list.view(), self.list.rows().len());
+                match step(k, self.list.selected(), n, mode, v) {
+                    Some(to) => self.go_to(to),
+                    None => return mode == Mode::Grid || matches!(k, Key::Up | Key::Down),
                 }
             }
             Input::Key(Key::Delete, _) => {
@@ -509,8 +507,7 @@ impl Window {
 
     /// Row `to` selected, and whole on the screen.
     fn go_to(&mut self, to: usize) {
-        let (v, r) = (self.list.view(), item_rect(self.list.mode(), self.list.view().w, to));
-        let scroll = v.scroll.max(r.y + r.h - v.h).min(r.y);
+        let (v, scroll) = (self.list.view(), scroll_to_show(self.list.mode(), self.list.view(), to));
         if scroll != v.scroll {
             self.list.scroll_to(scroll, self.now);
         }
@@ -822,7 +819,9 @@ impl Window {
                 if let Some(t) = labels.as_mut() {
                     let keys = if self.list.mode() == Mode::List { words::LIST_KEYS } else { words::GRID_KEYS };
                     let place = if self.folder.is_empty() { String::from("This folder") } else { self.folder.clone() };
-                    t.text(&mut px, w as u32, h as u32, &format!("{place} \u{b7} {keys}{}", if self.binned { words::TRASH_KEY } else { "" }), 8, 15, tok(p::TEXT_PRIMARY, d), (8, end));
+let mut bar = format!("{place} \u{b7} {keys}{}", if self.binned { words::TRASH_KEY } else { "" });
+                    bar.push_str(far_keys(&bar, end - 8, content_h(self.list.mode(), v.w, self.list.rows().len()) > v.h, *t));
+                    t.text(&mut px, w as u32, h as u32, &bar, 8, 15, tok(p::TEXT_PRIMARY, d), (8, end));
                 }
                 px
             }

@@ -93,6 +93,7 @@ pub const STOPPED: &str = "There is too much here to count all of it.";
 pub const LIST_KEYS: &str = "g: as pictures \u{b7} u: by size";
 pub const GRID_KEYS: &str = "g: as a list \u{b7} u: by size";
 pub const TRASH_KEY: &str = " \u{b7} t: Trash";
+pub const FAR_KEYS: &str = " \u{b7} Page Up, Page Down, Home, End";
 pub const BY_SIZE_SOON: &str = "Counting this folder. It is shown by size as soon as that is done.";
 /// MATRIX-TRASH-BYSIZE (LEDGER SR1857): after a line about the Trash, when the sizes shown cannot follow by themselves.
 pub const COUNTING_AGAIN: &str = "The sizes are being counted again.";
