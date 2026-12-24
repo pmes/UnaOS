@@ -158,12 +158,74 @@ fn half_a_ring_pressed_reads_half() {
 fn a_corner_with_no_area_is_not_read_as_open() {
     let st = lib("steel-s235");
     let p = across(8.0, 12.0, 3, 8);
-    for reduced in [false, true] {
-        let mut s = evenly(&p, &st, 12.0, false, Some(MU));
+    for ((kind, slides, mu), reduced) in KINDS.into_iter().flat_map(|k| [(k, false), (k, true)]) {
+        let mut s = evenly(&p, &st, 12.0, slides, mu);
         s.reduced = reduced;
         let c = run(&s).unwrap().contacts.remove(0);
+        print!("{kind}: ");
         let theirs: f64 = c.force - c.corners.iter().filter_map(|x| Some(x.pressure? * x.area)).sum::<f64>();
         println!("{} thin corners carry {:.2e} of the force; {:.3} to {:.3} MPa on the rest, {:.6} of it pressed", c.thin, theirs / c.force, c.lowest().unwrap().0, c.highest().unwrap().0, c.pressed / c.area);
         assert!(c.thin > 0 && c.pressed == c.area && theirs.abs() < 0.01 * c.force);
     }
+}
+
+/// The upper ring held at three points of its top and moved 0.2 off the lower one, straight, or tilted besides by 0.01 rad.
+fn lifted<'a>(p: &'a Pieces, m: &'a Material, b: f64, tilt: f64) -> BondedStudy<'a> {
+    let mut s = p.study(&[m, m]);
+    s.supports = vec![(0, Support::Fixed { face: name_where(&p.mesh[0], |x| x.z == 0.0) })];
+    for (x, y, axes) in [(b, 0.0, [true, true, true]), (-b, 0.0, [false, true, true]), (0.0, b, [false, false, true])] {
+        s.supports.push((1, Support::PointMoved { at: Vec3::new(x, y, 8.0), axes, by: Vec3::Z * (0.2 + tilt * x) }));
+    }
+    s
+}
+
+/// FEA-RIM-OPEN (SR1850): a face that is off its seat pulls on nothing. The tie of the rim's mid nodes to the mean of their corners pulled across
+/// the gap of a tilted ring: 36.2 MPa where it grips, 34.8 where it slides. On cells too thin for the rim as well.
+#[test]
+fn a_ring_off_its_seat_carries_nothing() {
+    let st = lib("steel-s235");
+    for (p, b) in [(rings(6.0, 9.0, 12), 9.0), (across(8.0, 12.0, 3, 8), 12.0)] {
+        for (kind, slides, mu) in KINDS {
+            for tilt in [0.0, 0.01] {
+                for reduced in [false, true] {
+                    let mut s = lifted(&p, &st, b, tilt);
+                    s.contacts = vec![Contact { bodies: [0, 1], slides, mu, over: 0.0, crown: None, conductance: None }];
+                    s.reduced = reduced;
+                    let r = run(&s).unwrap();
+                    let worst = r.bodies.iter().map(|x| x.result.worst.von_mises).fold(0.0, f64::max);
+                    println!("to {b}, {kind}, tilted by {tilt}: {worst:.1e} MPa, {} pressed", r.contacts[0].pressed);
+                    assert!(worst < 1e-7 && r.contacts[0].pressed == 0.0 && r.contacts[0].force == 0.0);
+                }
+            }
+        }
+    }
+}
+
+/// A FLANGE clamped by 12,000 N and tipped. All pressed, the reading of its rim makes no difference; half open, the old one had it at 115 MPa on
+/// this mesh, and the gap pulled.
+#[test]
+fn a_flange_tipped_until_it_opens() {
+    let st = lib("steel-s235");
+    let tipped = |n: usize, tip: f64| {
+        let p = rings(6.0, 16.0, n);
+        let mut s = p.study(&[&st, &st]);
+        s.supports = vec![(0, Support::Fixed { face: name_where(&p.mesh[0], |x| x.z == 0.0) })];
+        for (x, axes) in [(16.0, [true, true, false]), (-16.0, [false, true, false])] {
+            s.supports.push((1, Support::Point { at: Vec3::new(x, 0.0, 8.0), axes }));
+        }
+        let top = || name_where(&p.mesh[1], |x: Vec3| x.z == 8.0);
+        s.loads = vec![(1, Load::Force { face: top(), total: Vec3::Z * -12000.0 }), (1, Load::Moment { face: top(), moment: Vec3::Y * tip })];
+        s.contacts = vec![Contact { bodies: [0, 1], slides: false, mu: None, over: 0.0, crown: None, conductance: None }];
+        let r = run(&s).unwrap();
+        let c = &r.contacts[0];
+        println!("{n} steps round, tipped by {tip}: {:.4} of it pressed, highest {:.2} MPa, stress {:.2} MPa", c.pressed / c.area, c.highest().unwrap().0, r.bodies[1].result.worst.von_mises);
+        assert!((c.force - 12000.0).abs() < 1e-3 && c.thin == 0);
+        (c.pressed / c.area, c.highest().unwrap().0, r.bodies[1].result.worst.von_mises)
+    };
+    // Before SR1850: 32.42 and 30.75 MPa.
+    let (pressed, highest, stress) = tipped(12, 60_000.0);
+    assert!(pressed == 1.0 && (highest / 32.42 - 1.0).abs() < 2.5e-3 && (stress / 30.75 - 1.0).abs() < 1e-3);
+    // Before: 114.95 MPa with 0.444 pressed.
+    let (pressed, _, stress) = tipped(12, 120_000.0);
+    assert!((pressed - 0.42).abs() < 0.01 && (stress / 158.8 - 1.0).abs() < 0.01);
 }

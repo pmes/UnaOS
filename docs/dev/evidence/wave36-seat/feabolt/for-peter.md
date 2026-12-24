@@ -48,3 +48,9 @@ Where to be careful: the edge has to be square. Where three faces meet at one po
 
 If you ran a study of a flat ring, a washer or a flange held by friction and turned it, and it said "it holds", run it again. It could say so at one and a half times what friction can hold. That is right now: checked
 against the sum by hand, it holds at 99 % and is refused at 101 %. Shafts in hubs, and parts with straight-sided faces, were not touched by it. No picture you have been given shows a wrong figure from this.
+
+# Another wrong answer put right: flat round joints that open
+
+If you ran a study of two parts touching on a flat face with a round edge, a flange for one, and part of the face opened, run it again. The gap still pulled a little where it should carry nothing, and the stress could
+read about a quarter too low. In a test flange tipped until over half of it opens, 115 MPa became 159 on the same mesh. Joints that stay shut were right. No picture you have been given shows a wrong figure from this.
+A joint that opens like that needs a fine mesh too: the study tells you when its figure is still moving, so read that line.

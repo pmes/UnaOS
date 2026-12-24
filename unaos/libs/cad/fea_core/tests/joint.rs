@@ -34,10 +34,15 @@ fn touch(bodies: [usize; 2], mu: Option<f64>) -> Contact {
 
 /// A quarter of a joint: a shank of radii 5 to 7 and 22 long between two stiff heads, a sleeve of 8 to 12 and 20 long under them on stiff pads.
 fn sleeve() -> Pieces {
+    sleeve_of(4)
+}
+
+/// `n` steps round the quarter.
+fn sleeve_of(n: usize) -> Pieces {
     let zs: Vec<f64> = [-5.0, -1.0].into_iter().chain(steps(0.0, 20.0, 2)).chain([21.0, 25.0]).collect();
     pieces(
         vec![ring(5.0, 7.0, -1.0, 21.0), ring(5.0, 12.0, 21.0, 25.0), ring(5.0, 12.0, -5.0, -1.0), ring(8.0, 12.0, 0.0, 20.0), ring(8.0, 12.0, 20.0, 21.0), ring(8.0, 12.0, -1.0, 0.0)],
-        [&[5.0, 7.0, 8.0, 12.0], &steps(0.0, HALF / 2.0, 2), &zs],
+        [&[5.0, 7.0, 8.0, 12.0], &steps(0.0, HALF / 2.0, n), &zs],
         |c| if c.z > 21.0 { 1 } else if c.z < -1.0 { 2 } else if c.x < 7.0 { 0 } else if c.x < 8.0 { NONE } else if c.z > 20.0 { 4 } else if c.z < 0.0 { 5 } else { 3 },
         polar,
     )
@@ -57,6 +62,21 @@ fn tightened<'a>(p: &'a Pieces, m: &'a Material, stiff: &'a Material, mu: Option
     s.contacts = vec![touch([4, 3], mu), touch([5, 3], mu)];
     s.bolts = vec![Bolt { body: 0, face: name_where(&p.mesh[0], |x| (x.x.hypot(x.y) - 7.0).abs() < 1e-9), force, step: 1 }];
     s
+}
+
+/// The drawing the diagram had, two steps round the quarter: a corner of its rim has next to no area, and the answer says how many such there are.
+#[test]
+fn a_ring_drawn_too_coarse_says_so() {
+    let m = iso_nu(200_000.0, 0.0);
+    let p = sleeve_of(2);
+    for (kind, slides, mu) in [("grips", false, None), ("slides", true, None), ("friction", false, Some(0.2))] {
+        let mut s = tightened(&p, &m, &m, mu, 1000.0);
+        s.contacts.iter_mut().for_each(|c| c.slides = slides);
+        let r = run(&s).unwrap();
+        let thin: Vec<usize> = r.contacts.iter().map(|c| c.thin).collect();
+        println!("{kind}: {thin:?} corners without area, {:?} pressed", r.contacts.iter().map(|c| c.pressed / c.area).collect::<Vec<_>>());
+        assert!(thin.iter().all(|&n| n > 0), "{kind}");
+    }
 }
 
 fn pulled(s: &mut BondedStudy, p: &Pieces, by: f64) {
@@ -334,7 +354,7 @@ fn the_second_bolt_lets_the_first_off() {
     let zs: Vec<f64> = [-5.0, -1.0].into_iter().chain(steps(0.0, 20.0, 2)).chain([21.0, 25.0]).collect();
     let p = pieces(
         vec![ring(5.0, 7.0, -1.0, 21.0), ring(5.0, 15.0, 21.0, 25.0), ring(5.0, 15.0, -5.0, -1.0), ring(8.0, 12.0, 0.0, 20.0), ring(8.0, 12.0, 20.0, 21.0), ring(8.0, 12.0, -1.0, 0.0), ring(13.0, 15.0, -1.0, 21.0)],
-        [&[5.0, 7.0, 8.0, 12.0, 13.0, 15.0], &steps(0.0, HALF / 2.0, 2), &zs],
+        [&[5.0, 7.0, 8.0, 12.0, 13.0, 15.0], &steps(0.0, HALF / 2.0, 4), &zs],
         |c| if c.z > 21.0 { 1 } else if c.z < -1.0 { 2 } else if c.x < 7.0 { 0 } else if c.x > 13.0 { 6 } else if c.x < 8.0 || c.x > 12.0 { NONE } else if c.z > 20.0 { 4 } else if c.z < 0.0 { 5 } else { 3 },
         polar,
     );

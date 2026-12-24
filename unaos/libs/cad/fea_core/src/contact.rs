@@ -215,7 +215,7 @@ struct Pair {
     area: f64,
     /// FEA-COULOMB-EDGE: with friction, the normal of the second face where two meet square at this node, and the corner's hat on it.
     edge: Option<(Vec3, f64)>,
-    /// FEA-RIM-TIE (SR1848), with friction: a mid node on a flat face's curved rim lies off the middle of its two corners, and a turn about the
+    /// FEA-RIM-TIE (SR1848, SR1850): a mid node on a flat face's curved rim lies off the middle of its two corners, and a turn about the
     /// normal takes it elsewhere than their mean: how much it reads of each of them and of its triangle's third corner, by where it is.
     rim: Option<[(usize, f64); 3]>,
     /// FEA-RIM-AREA (SR1852): what its triangles leave a corner of its face, of the second one too, is too little to read a pressure on ([`THIN`]).
@@ -335,14 +335,11 @@ fn within(f: &NodeFrame, v: Vec3) -> Vec3 {
     f.d[..f.n].iter().fold(Vec3::ZERO, |s, d| s + *d * v.dot(*d))
 }
 
-/// Each mid node on the curved rim of a flat face ([`Pair::rim`]), in the contacts held by friction (FEA-RIM-TIE, SR1848).
+/// Each mid node on the curved rim of a flat face ([`Pair::rim`]), (FEA-RIM-TIE, SR1848; without friction SR1850: a face that is off pulls on nothing).
 fn rims(s: &BondedStudy, pairs: &mut [Pair]) -> Result<(), FeaError> {
     for (ci, c) in s.contacts.iter().enumerate() {
         let a = &s.bodies[c.bodies[0]];
         let normals: Vec<Vec3> = pairs.iter().map(|p| p.n).collect();
-        if c.mu.is_none() {
-            continue;
-        }
         // Without friction a node on an edge has a pair a face.
         let mut at: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         pairs.iter().enumerate().filter(|x| x.1.contact == ci).for_each(|(i, p)| at.entry(p.a).or_default().push(i));
