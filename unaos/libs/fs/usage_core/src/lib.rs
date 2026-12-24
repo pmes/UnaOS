@@ -27,11 +27,12 @@
 //! * [`window`] — the file window: the browser and the by-size view in one, the way between them, its keys and pixels.
 //! * [`grid`] — a folder as a grid of pictures (BROWSER-GRID): what a cell shows, its painter, the step to it and back.
 //! * [`choose`] — what is chosen and where the keys are, one rule for every view; [`keys`] — the window's one key table and its sheet.
+//! * [`name`] — a name written where its thing is, and the names refused; [`undo`] — the window's steps back.
 //! * [`fresh`] — keeping a folder on the screen true while its files change (BROWSER-FRESH).
 //! * [`browse`] — the file browser's rule (FINDERTHUMBS): pictures and glyphs in its rows, its asks, its card.
 //!
 //! Nothing in this crate removes, writes or moves anything by itself: the answers are data a face shows and a person acts on; what the
-//! window asks of the Trash is behind [`trash::Bin`].
+//! window asks of the Trash is behind [`trash::Bin`], and of a thing's name and a new folder behind [`name::Hands`].
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -53,9 +54,11 @@ pub mod held;
 pub mod keys; // KEY-TOGGLE (SR1916): the one table of the window's keys, and the sheet drawn from it
 pub mod mend; // MATRIX-TRASH-BYSIZE (SR1857): the counted tree kept true after a thing went to the Trash or came back
 pub mod model;
+pub mod name; // MATRIX-RENAME (SR1917): a name written in its place, and which names are refused
 pub mod place; // MATRIX-TRASH-EMPTY (SR1858): the Trash as a place in the window, and the question before it is emptied
 pub mod trash;
 pub mod treemap;
+pub mod undo; // MATRIX-RENAME (SR1917): the window's one journal of steps back
 #[cfg(feature = "unafs")]
 pub mod unafs_walk;
 pub mod window; // BROWSER-CARD-WINDOW (SR1829): one window over the browser's list and the by-size view

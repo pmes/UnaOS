@@ -95,10 +95,14 @@ impl Files for Disk {
     fn bin(&mut self) -> Option<&mut dyn Bin> {
         Some(self)
     }
+    fn hands(&mut self) -> Option<&mut dyn usage_core::name::Hands> {
+        Some(self)
+    }
     fn refused(&mut self, _: &Effect) -> String {
         "no".into()
     }
 }
+impl usage_core::name::Hands for Disk {}
 impl Bin for Disk {
     fn take(&mut self, path: &str) -> Result<Taken, String> {
         if self.no.contains(&path) {
@@ -414,7 +418,7 @@ fn keytoggle_the_sheet_has_every_key() {
 /// THE TABLE IS TRUE BOTH WAYS. A key that is not in it for the place does nothing at all; each that is in it does something there.
 #[test]
 fn keytoggle_no_key_is_heard_that_is_not_in_the_table() {
-    let mut all: Vec<Key> = vec![Key::Enter, Key::Back, Key::Esc, Key::Up, Key::Down, Key::Left, Key::Right, Key::PageUp, Key::PageDown, Key::Home, Key::End, Key::Delete, Key::Undo, Key::All, Key::Help];
+    let mut all: Vec<Key> = vec![Key::Enter, Key::Back, Key::Esc, Key::Up, Key::Down, Key::Left, Key::Right, Key::PageUp, Key::PageDown, Key::Home, Key::End, Key::Delete, Key::Undo, Key::All, Key::Help, Key::Rename, Key::NewFolder];
     all.extend((' '..='~').map(Key::Char));
     let at = |on: On| {
         let mut r = Rig::new();
@@ -431,6 +435,13 @@ fn keytoggle_no_key_is_heard_that_is_not_in_the_table() {
                 (0..4).for_each(|_| r.key(Key::Delete, NO));
                 r.key(Key::Char('t'), NO);
             }
+            On::Writing => {
+                r.key(Key::End, NO);
+                r.key(Key::Rename, NO);
+                r.key(Key::Right, NO);
+                r.key(Key::Left, NO);
+                return r;
+            }
         }
         if !matches!(on, On::Folder | On::Everywhere) {
             r.key(Key::Home, NO);
@@ -440,7 +451,7 @@ fn keytoggle_no_key_is_heard_that_is_not_in_the_table() {
     };
     let looks = |r: &Rig| {
         let mut t = Says(vec![]);
-        (r.w.paint(Some(&mut t)), t.0, r.w.folder().to_string(), r.w.helped())
+        (r.w.paint(Some(&mut t)), t.0, r.w.folder().to_string(), r.w.helped(), r.w.writing().cloned())
     };
     for (on, _) in PARTS {
         let here: &[On] = match on {

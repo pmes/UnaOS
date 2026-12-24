@@ -20,7 +20,8 @@
 //! | Left, Right | in the grid: the thing beside |
 //! | Delete | everything chosen goes to the Trash, one step of undo ([`crate::trash`]), here and by size |
 //! | `t`, a click on the bin in the top bar | the Trash as a place ([`crate::place`]), here and by size |
-//! | Ctrl+Z ([`Key::Undo`]) | the last thing that went there comes back, up to [`trash::UNDO`] of them, here and by size |
+//! | F2, Ctrl+Shift+N | another name, a new folder ([`crate::name`]) |
+//! | Ctrl+Z ([`Key::Undo`]) | the last of these is taken back, up to [`trash::UNDO`] of them, here and by size |
 //!
 //! | by size | |
 //! |---|---|
@@ -51,7 +52,11 @@ use crate::model::Usage;
 use crate::place::{Does, Place, paint_trash_mark};
 use crate::trash::{self, Bin, Emptied, Taken};
 use crate::treemap::Rect;
+use crate::name::{Hands, Writing};
+use crate::undo::{Journal, Step};
 use crate::words;
+
+mod writing; // MATRIX-RENAME (SR1917): F2 and Ctrl+Shift+N
 
 /// The top bar (where this is), and the line at the foot when there is something to say.
 pub const BAR_H: i32 = 22;
@@ -110,6 +115,10 @@ pub trait Files: Changes {
     fn bin(&mut self) -> Option<&mut dyn Bin> {
         None
     }
+    /// Another name for a thing, a new folder ([`crate::name`]), where this face may do so.
+    fn hands(&mut self) -> Option<&mut dyn Hands> {
+        None
+    }
     /// `what` was asked for, which this window does not do: the words for it.
     fn refused(&mut self, what: &Effect) -> String;
 }
@@ -131,8 +140,8 @@ pub struct Window {
     /// When something was last done, or last new in the card.
     quiet: u64,
     pressed: Option<(u64, i32, i32)>,
-    /// What each Delete took, the last one last, and what the by-size view had counted of it.
-    undo: Vec<Vec<(Taken, Option<Part>)>>,
+    undo: Journal,
+    writing: Option<Writing>,
     /// The Trash's place, while it is what is on the screen; and whether there is one to go to.
     place: Option<Place>,
     binned: bool,
@@ -193,7 +202,8 @@ impl Window {
             now: 0,
             quiet: 0,
             pressed: None,
-            undo: Vec::new(),
+            undo: Journal::default(),
+            writing: None,
             place: None,
             binned: files.bin().is_some(),
             help: None,
@@ -265,6 +275,9 @@ impl Window {
         if self.help.is_some() {
             return self.help_input(ev);
         }
+        if self.writing.is_some() {
+            return self.write_input(ev, files);
+        }
         let said = self.note.is_some();
         if !matches!(ev, Input::Move { .. } | Input::Release { .. }) {
             self.note = None;
@@ -290,6 +303,14 @@ impl Window {
         if self.binned && (marked || matches!(ev, Input::Key(Key::Char('t'), _))) {
             self.go_to_trash(files);
             return true;
+        }
+        match ev {
+            Input::Key(Key::Rename, _) => return self.write_name(files),
+            Input::Key(Key::NewFolder, _) => {
+                self.make_folder(files);
+                return true;
+            }
+            _ => {}
         }
         if self.by_size { self.size_input(ev, files) } else { self.list_input(ev, files) }
     }
@@ -389,10 +410,7 @@ impl Window {
         }
         let stays = |t: &Taken| self.place.as_ref().is_some_and(|p| p.things().iter().any(|x| (&x.taken.home, &x.taken.name) == (&t.home, &t.name)));
         let gone: Vec<Taken> = had.into_iter().filter(|t| !stays(t)).collect();
-        for step in &mut self.undo {
-            step.retain(|(t, _)| !gone.iter().any(|g| (&g.home, &g.name) == (&t.home, &t.name)));
-        }
-        self.undo.retain(|s| !s.is_empty());
+        self.undo.forget(|t| gone.iter().any(|g| (&g.home, &g.name) == (&t.home, &t.name)));
         let mut dirs: Vec<&str> = gone.iter().filter_map(|t| t.now.as_deref()).map(crate::card::folder_of).collect();
         dirs.sort();
         dirs.dedup();
@@ -615,10 +633,7 @@ impl Window {
         let step: Vec<(Taken, Option<Part>)> = taken.into_iter().zip(parts).collect();
         let gone: Vec<&str> = step.iter().map(|s| s.0.path.as_str()).collect();
         self.list_again(&gone, &[], files);
-        self.undo.push(step);
-        if self.undo.len() > trash::UNDO {
-            self.undo.remove(0);
-        }
+        self.undo.push(Step::ToTrash(step));
     }
 
     /// Each of these, `from`, `to`, is at `to` now: the by-size view and the folder's sizes follow, by a look at each place they touched and no
@@ -680,10 +695,12 @@ impl Window {
         }
     }
 
-    /// What the last Delete took comes back, and is selected.
+    /// The last step the other way; what it was about is selected.
     fn put_back(&mut self, files: &mut dyn Files) {
         match self.undo.pop() {
-            Some(step) => self.bring_back(step, files),
+            Some(Step::ToTrash(step)) => self.bring_back(step, files),
+            Some(Step::Renamed { from, to, id }) => self.call_again(&from, &to, id, files),
+            Some(Step::Made { path, id }) => self.unmake(&path, id, files),
             None => self.note = Some(String::from(trash::NOTHING)),
         }
     }
@@ -714,10 +731,7 @@ impl Window {
         if self.place.is_some() {
             // The person stays in the Trash; what is behind it is true when they leave.
             // It may be a thing whose step is still to be undone.
-            for s in &mut self.undo {
-                s.retain(|(t, _)| !back.iter().any(|b| (&b.home, &b.name) == (&t.home, &t.name)));
-            }
-            self.undo.retain(|s| !s.is_empty());
+            self.undo.forget(|t| back.iter().any(|b| (&b.home, &b.name) == (&t.home, &t.name)));
             if let ([one], None) = (&back[..], line) {
                 self.note = Some(trash::back_in(one));
             }
@@ -750,11 +764,16 @@ impl Window {
     /// The folder shown changed by this window's own doing: `gone` and `back` are what it did. What else is different somebody
     /// else did meanwhile, and the sizes know nothing of that.
     fn list_again(&mut self, gone: &[&str], back: &[&str], files: &mut dyn Files) {
+        self.list_as(gone, back, &[], files);
+    }
+
+    /// The same, `names` being what has another name now.
+    fn list_as(&mut self, gone: &[&str], back: &[&str], names: &[(String, String)], files: &mut dyn Files) {
         let Ok(rows) = files.list(&self.folder) else { return };
         let ours = |r: &&Row, what: &[&str]| what.contains(&r.path.as_str()) || r.name == trash_core::TRASH_DIR_NAME;
         let was = self.list.rows().iter().filter(|r| !ours(r, gone));
         let same = was.map(|r| &r.path).eq(rows.iter().filter(|r| !ours(r, back)).map(|r| &r.path));
-        self.list.relist(rows, &[]);
+        self.list.relist(rows, names);
         if !same {
             self.count_again(files);
         }
@@ -848,6 +867,7 @@ impl Window {
             }
             self.list.changed(&c.files);
         }
+        changed |= self.still_written();
         if let Some(line) = files.heard() {
             changed |= self.note != line;
             self.note = line;
@@ -939,6 +959,7 @@ impl Window {
                 t.text(&mut px, w as u32, h as u32, n, 8, h - 6, tok(p::TEXT_PRIMARY, d), (8, w - 8));
             }
         }
+        self.paint_writing(&mut px, labels.as_mut().map(|t| &mut **t as &mut dyn Text));
         let card = match (&self.place, self.by_size()) {
             (Some(p), _) => p.pane().card(),
             (_, Some(_)) => None,

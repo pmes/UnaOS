@@ -91,19 +91,6 @@ impl HostTrash {
         HostTrash::new(root, std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute()))
     }
 
-    /// The thing itself, no link followed on the way to it or at it.
-    fn abs(&self, path: &str) -> Result<PathBuf, String> {
-        let path = path.trim_matches('/');
-        let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
-        // As it is: a name may begin or end with a space.
-        if matches!(name, "" | "." | "..") {
-            return Err("it is the folder this window was opened on".into());
-        }
-        let mut vol = StdVolume::new(self.root.clone());
-        let folder = matrix_core::resolve(&mut vol, folder)?;
-        Ok(vol.abs(&folder).join(name))
-    }
-
     /// What is called `name` in the Trash of `home`, as the window names it, if it is under the window's root.
     fn named(&self, home: &str, name: &str) -> Option<String> {
         let at = Path::new(home).join(trash_core::TRASH_DIR_NAME).join(name);
@@ -148,6 +135,19 @@ impl HostTrash {
     }
 }
 
+/// The thing `path` in a window on `root`, itself: no link followed on the way to it or at it.
+pub(crate) fn inside(root: &Path, path: &str) -> Result<PathBuf, String> {
+    let path = path.trim_matches('/');
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+    // As it is: a name may begin or end with a space.
+    if matches!(name, "" | "." | "..") {
+        return Err("it is the folder this window was opened on".into());
+    }
+    let mut vol = StdVolume::new(root);
+    let folder = matrix_core::resolve(&mut vol, folder)?;
+    Ok(vol.abs(&folder).join(name))
+}
+
 /// Alone at the Trash of `home`, until it is let go of.
 pub(crate) fn turn(home: &Path) -> Result<File, String> {
     let f = File::open(home).map_err(words)?;
@@ -180,7 +180,7 @@ impl HostTrash {
         if self.job.is_some() {
             return Err(trash::BUSY.into());
         }
-        let abs = self.abs(path)?;
+        let abs = inside(&self.root, path)?;
         let home = self.home_of(&abs)?;
         let (Some(at), Some(home)) = (abs.to_str(), home.to_str()) else { return Err("its name is not text".into()) };
         if !turns.contains_key(Path::new(home)) {

@@ -20,6 +20,7 @@ use usage_core::card::{Ask, Opener, Preview, Previews, opener_of};
 use usage_core::face::{Effect, Input, Key, Mods, Text};
 use usage_core::fresh::{Changed, Changes};
 use usage_core::model::{Config, Usage};
+use usage_core::name::Hands;
 use usage_core::trash::Bin;
 use usage_core::window::{Files, Found, NotFound, Opened, Window};
 use usage_core::{Facts, Held, words};
@@ -59,6 +60,7 @@ struct Disk {
     heard: Option<Option<String>>,
     receipts: u64,
     trash: Option<Box<dyn Bin + Send>>,
+    hands: Option<Box<dyn Hands + Send>>,
 }
 
 /// A program asked to open a file: its answer is known by the receipt (Facet's), the path (Tabula's) or the url (Stria's).
@@ -68,6 +70,9 @@ struct Asked {
     path: String,
     since: Instant,
 }
+
+/// The most letters taken from one text into a name: more than any disk holds.
+const NAME: usize = 1000;
 
 /// How long a program has to answer before it is taken not to be there.
 const ANSWER: Duration = Duration::from_secs(2);
@@ -202,6 +207,9 @@ impl Files for Disk {
     fn bin(&mut self) -> Option<&mut dyn Bin> {
         self.trash.as_deref_mut().map(|b| b as _)
     }
+    fn hands(&mut self) -> Option<&mut dyn Hands> {
+        self.hands.as_deref_mut().map(|h| h as _)
+    }
     /// The Finder's own answer to an unconfirmed Delete, which does nothing: a window that was given no Trash.
     fn refused(&mut self, what: &Effect) -> String {
         let why = match what {
@@ -326,7 +334,7 @@ impl FinderFace {
         let sizes = Sizes::new(root.clone(), "", config);
         let thumbs = crate::thumbs::service().client(root.clone());
         let fresh = Fresh::new(root.clone(), thumbs.watch(), crate::fresh::EVERY);
-        let mut disk = Disk { finder: Finder::new(root), config, folder: String::new(), sizes, fresh, walks: 0, overtaken: false, lost: false, out: Vec::new(), asked: None, heard: None, receipts: 0, trash: None };
+        let mut disk = Disk { finder: Finder::new(root), config, folder: String::new(), sizes, fresh, walks: 0, overtaken: false, lost: false, out: Vec::new(), asked: None, heard: None, receipts: 0, trash: None, hands: None };
         let window = Window::open(&mut disk, "", w, h)?;
         Ok(FinderFace {
             window,
@@ -342,6 +350,11 @@ impl FinderFace {
     /// told how.
     pub fn trash_in(&mut self, trash: Box<dyn Bin + Send>) {
         self.disk.trash = Some(trash);
+    }
+
+    /// What gives things other names and makes folders. Without it that is refused in words, as above.
+    pub fn hands_in(&mut self, hands: Box<dyn Hands + Send>) {
+        self.disk.hands = Some(hands);
     }
 
     /// Something may still come by itself: keep calling [`FinderFace::frame`]. Where nothing is, look again in a second: a
@@ -368,6 +381,19 @@ impl FinderFace {
     /// One message of the bus; what is not this window's is not looked at.
     pub fn on(&mut self, m: &SMessage) {
         self.disk.hear(m);
+        // While a name is written a person's letters come as text: every key is named, but only these say which letter it is.
+        if self.window.writing().is_some() {
+            match m {
+                SMessage::BrowserText(s) | SMessage::BrowserPaste(s) => {
+                    for c in s.chars().filter(|c| !c.is_control()).take(NAME) {
+                        self.dirty |= self.window.input(Input::Key(Key::Char(c), Mods::default()), &mut self.disk);
+                    }
+                    return;
+                }
+                SMessage::BrowserKey(k) if matches!(key(k), Some((Key::Char(_), _))) => return,
+                _ => {}
+            }
+        }
         let at = |v: f64| v.round() as i32;
         let ev = match m {
             SMessage::BrowserMouseMove(x, y, 0) => Input::Move { x: at(*x), y: at(*y) },
@@ -443,6 +469,8 @@ fn key(name: &str) -> Option<(Key, Mods)> {
         "End" | "KP_End" => Key::End,
         "Delete" => Key::Delete,
         "F1" => Key::Help,
+        "F2" => Key::Rename,
+        "n" | "N" if mods.cmd && mods.shift => Key::NewFolder,
         "space" => Key::Char(' '),
         "question" => Key::Char('?'),
         "a" if mods.cmd && !mods.shift => Key::All,
@@ -467,6 +495,8 @@ mod tests {
         assert_eq!(k("u"), Some((Key::Char('u'), false, false)));
         assert_eq!((k("Ctrl+z"), k("Meta+z")), (Some((Key::Undo, false, true)), Some((Key::Undo, false, true))));
         // KEY-TOGGLE (LEDGER SR1916).
+        // MATRIX-RENAME (LEDGER SR1917).
+        assert_eq!((k("F2"), k("Ctrl+Shift+N"), k("Ctrl+n")), (Some((Key::Rename, false, false)), Some((Key::NewFolder, true, true)), None));
         assert_eq!((k("Ctrl+space"), k("Ctrl+Shift+End")), (Some((Key::Char(' '), false, true)), Some((Key::End, true, true))));
         assert_eq!((k("Shift+question"), k("F1"), k("Ctrl+a"), k("a")), (Some((Key::Char('?'), true, false)), Some((Key::Help, false, false)), Some((Key::All, false, true)), Some((Key::Char('a'), false, false))));
         assert_eq!((k("Ctrl+Shift+z"), k("z")), (None, Some((Key::Char('z'), false, false))));

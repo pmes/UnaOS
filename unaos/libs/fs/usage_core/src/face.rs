@@ -84,6 +84,9 @@ pub enum Key {
     /// Choose everything (Ctrl+A), and the sheet of the keys (F1; `?` too).
     All,
     Help,
+    /// Another name for what the keys are on (F2), and a new folder (Ctrl+Shift+N): the window's (MATRIX-RENAME, LEDGER SR1917).
+    Rename,
+    NewFolder,
     Char(char),
 }
 
@@ -712,7 +715,7 @@ impl Face {
                         }
                     }
                 }
-                Key::Left | Key::Right | Key::Undo | Key::Help => {} // the grid's (SR1831), the window's (SR1855, SR1916)
+                Key::Left | Key::Right | Key::Undo | Key::Help | Key::Rename | Key::NewFolder => {} // the grid's (SR1831), the window's (SR1855, SR1916)
                 Key::Delete => match self.panel {
                     Panel::Candidates => {
                         if !self.picked.is_empty() {
@@ -838,6 +841,27 @@ impl Face {
     fn row_rect(&self, i: usize) -> Rect {
         let pr = self.pane_rect();
         Rect::new(pr.x, pr.y + i as i32 * ROW, pr.w, ROW)
+    }
+
+    /// What Enter and F2 act on, where it is a thing on the disk, and whether it is a folder.
+    pub(crate) fn key_path(&self) -> Option<(&str, bool)> {
+        let t = self.key_target()?;
+        let Target::Node(i) = t else { return None };
+        self.path_of(t).map(|p| (p, self.usage.nodes[i].kind == NodeKind::Dir))
+    }
+
+    /// The line of the thing at `path` in the side pane, where it is on the screen.
+    pub(crate) fn line_of(&self, path: &str) -> Option<Rect> {
+        let r = self.rows.iter().position(|r| self.path_of(r.target) == Some(path)).filter(|&r| r < self.page() && self.panel == Panel::List)?;
+        Some(self.row_rect(r)).filter(|r| r.w > 0)
+    }
+
+    /// The folder whose level is shown.
+    pub(crate) fn level_path(&self) -> Option<&str> {
+        match self.level() {
+            Level::Node(i) => Some(&self.usage.nodes[i].path),
+            Level::Versions => None,
+        }
     }
 
     /// The card of [`Face::key_target`], at its cell in the map, else at its row.

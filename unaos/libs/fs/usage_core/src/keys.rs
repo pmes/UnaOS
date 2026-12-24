@@ -24,6 +24,8 @@ pub enum On {
     /// By size, the list of what could go.
     Outdated,
     Trash,
+    /// While a name is written, and then nothing else is heard.
+    Writing,
     Everywhere,
 }
 
@@ -57,6 +59,9 @@ const FAR_SAYS: &str = "Page Up, Page Down, Home, End";
 const FAR_DOES: &str = "a screen up or down, the first, the last";
 const ALONE: &str = "choose the one before or after";
 const SPACE: &str = "choose what the keys are on too, or no longer";
+const F2_SAYS: &str = "F2";
+const F2: &str = "give what the keys are on another name";
+const FOLDER: &str = "make a folder here, and write its name";
 const HELD_SAYS: &str = "Ctrl, Shift with any of these";
 const HELD_DOES: &str = "as in a folder";
 const BARE: &[With] = &[With::Nothing];
@@ -77,6 +82,8 @@ pub const KEYS: &[Row] = &[
     row(On::Folder, "Backspace", "the folder around this one", BARE, &[Key::Back]),
     row(On::Folder, "Esc", "close the card, then choose nothing", BARE, &[Key::Esc]),
     row(On::Folder, "Delete", "move everything chosen to the Trash", BARE, &[Key::Delete]),
+    row(On::Folder, F2_SAYS, F2, BARE, &[Key::Rename]),
+    row(On::Folder, "Ctrl+Shift+N", FOLDER, BARE, &[Key::NewFolder]),
     row(On::Folder, "g", "as pictures, or as a list", BARE, &[Key::Char('g')]),
     row(On::Folder, "u", "by size", BARE, &[Key::Char('u')]),
     row(On::Pictures, "Left, Right", "choose the one beside; with Ctrl and Shift as above", &[With::Nothing, With::Ctrl, With::Shift, With::CtrlShift], SIDES),
@@ -88,6 +95,8 @@ pub const KEYS: &[Row] = &[
     row(On::Size, "Enter", "go into a folder", BARE, &[Key::Enter]),
     row(On::Size, "Backspace, Esc", "close what is open, choose nothing, then go back out", BARE, &[Key::Back, Key::Esc]),
     row(On::Size, "Delete", "move everything chosen to the Trash", BARE, &[Key::Delete]),
+    row(On::Size, F2_SAYS, F2, BARE, &[Key::Rename]),
+    row(On::Size, "Ctrl+Shift+N", FOLDER, BARE, &[Key::NewFolder]),
     row(On::Size, "i", "the card of what the keys are on", BARE, &[Key::Char('i')]),
     row(On::Size, "r", "show it in the list", BARE, &[Key::Char('r')]),
     row(On::Size, "v", "a file\u{2019}s kept versions", BARE, &[Key::Char('v')]),
@@ -97,6 +106,11 @@ pub const KEYS: &[Row] = &[
     row(On::Size, "u", "back to the list", BARE, &[Key::Char('u')]),
     row(On::Outdated, "Up, Down, Page Up, Page Down, Home, End", "go through them", BARE, GOES),
     row(On::Outdated, "Space, Enter", "pick one, or put it back", BARE, &[Key::Char(' '), Key::Enter]),
+    row(On::Writing, "Enter", "give the name", BARE, &[Key::Enter]),
+    row(On::Writing, "Esc", "leave the old one", BARE, &[Key::Esc]),
+    row(On::Writing, "Left, Right, Home, End", "go there; with Shift, mark what is between", &[With::Nothing, With::Shift], &[Key::Left, Key::Right, Key::Home, Key::End]),
+    row(On::Writing, "Backspace, Delete", "take away what is marked, or the letter before or after", BARE, &[Key::Back, Key::Delete]),
+    row(On::Writing, "Ctrl+A", "mark all of it", BARE, &[Key::All]),
     row(On::Trash, "Up, Down", ALONE, BARE, UP_DOWN),
     row(On::Trash, FAR_SAYS, FAR_DOES, BARE, FAR),
     row(On::Trash, HELD_SAYS, HELD_DOES, HELD, GOES),
@@ -109,13 +123,14 @@ pub const KEYS: &[Row] = &[
 ];
 
 /// The table's parts in the sheet's order.
-pub const PARTS: [(On, &str); 6] = [
+pub const PARTS: [(On, &str); 7] = [
     (On::Everywhere, "Everywhere"),
     (On::Folder, "In a folder"),
     (On::Pictures, "Among the pictures, besides"),
     (On::Size, "By size"),
     (On::Outdated, "By size, what is old and could go"),
     (On::Trash, "In the Trash"),
+    (On::Writing, "While a name is written"),
 ];
 
 /// The window hears `k` where the person is.
@@ -126,7 +141,9 @@ pub fn heard(on: &[On], k: Key, m: Mods) -> bool {
         (true, false, true) => With::Shift,
         _ => With::Nothing,
     };
-    KEYS.iter().any(|r| (r.on == On::Everywhere || on.contains(&r.on)) && r.with.contains(&with) && r.hears.contains(&k))
+    let writing = on.contains(&On::Writing);
+    // Every letter is one of the name.
+    (writing && matches!(k, Key::Char(_))) || KEYS.iter().any(|r| ((r.on == On::Everywhere && !writing) || on.contains(&r.on)) && r.with.contains(&with) && r.hears.contains(&k))
 }
 
 /// The sheet's lines are this high.

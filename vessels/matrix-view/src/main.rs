@@ -8,7 +8,8 @@
 //! `--features gtk`, on GTK), the loop between it and [`matrix::face::FinderFace`], and the command line. Everything the
 //! window shows and does is usage_core's `Window`. What it can do to a file: Delete moves what is selected to the Trash, Ctrl+Z puts it
 //! back (MATRIX-VIEW-TRASH, LEDGER SR1855), and in the Trash's own place (`t`) a person can put things back or have them removed for
-//! good, after a question that says how many and how much (MATRIX-TRASH-EMPTY, SR1858). Nothing else in it removes anything.
+//! good, after a question that says how many and how much (MATRIX-TRASH-EMPTY, SR1858). F2 gives a thing another name and Ctrl+Shift+N makes a
+//! folder (MATRIX-RENAME, SR1917), over nothing. Nothing else in it removes anything.
 //!
 //! ```text
 //! matrix-view [<folder>] [--size WxH]
@@ -19,6 +20,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use bandy::{SMessage, Synapse};
 use matrix::bin::HostTrash;
 use matrix::face::{FinderFace, SURFACE};
+use matrix::hands::HostHands;
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 use usage_core::model::Config;
 
@@ -52,6 +54,7 @@ fn main() {
     let config = Config { now, old_days: Some(365), old_min_blocks: 2048, whole_volume: false };
     let mut face = FinderFace::open(root.clone(), config, size.0, size.1).unwrap_or_else(|e| die(&format!("{folder}: {e}")));
     face.trash_in(Box::new(HostTrash::of_person(root.clone())));
+    face.hands_in(Box::new(HostHands::new(root.clone())));
     window(face, &root.display().to_string(), size);
 }
 

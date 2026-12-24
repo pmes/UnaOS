@@ -31,6 +31,7 @@ pub mod face;
 pub mod fresh; // BROWSER-CARD-WINDOW (SR1829, R140): the file window on the bus, over usage_core's one Window
 pub mod finder;
 pub mod graft;
+pub mod hands;
 pub mod indexer;
 pub mod trash; // TRASHTIME M3 (B308): the Trash on a UnaFS vault, by attributes
 pub mod volume; // MATRIXCORE (SR99): the core's Volume over std::fs

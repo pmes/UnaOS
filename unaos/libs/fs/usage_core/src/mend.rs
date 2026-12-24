@@ -76,6 +76,11 @@ impl Part {
         Part { nodes: alloc::vec![n], vfiles: Vec::new(), old: Vec::new() }
     }
 
+    /// One thing that has nothing in it, or is no folder, by one look at it: for one that is new here.
+    pub fn one(path: &str, f: &Facts) -> Part {
+        Part::of(path, f)
+    }
+
     /// The thing at `path` of another tree (the Trash's own, counted): a copy.
     pub fn from_tree(u: &Usage, path: &str) -> Option<Part> {
         let order = u.below(u.find(path)?);
@@ -136,7 +141,7 @@ fn renumber(nodes: &mut [Node], order: &[usize]) {
 }
 
 /// `path` is `folder` or lies in it.
-fn within(path: &str, folder: &str) -> bool {
+pub(crate) fn within(path: &str, folder: &str) -> bool {
     let f = folder.trim_end_matches('/');
     if f.is_empty() {
         // The top of a volume, or of a window that names things from its own folder on.
