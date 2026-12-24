@@ -188,3 +188,5 @@ wave36-seat/vugball/parts/04-knob-blank.vug failures 0
   knob mass f004b4723c1e82c7 tess 1018cdfcbcae6123
 wave36-seat/vugball/parts/04-seat-on-straight.vug failures 0
   shaft mass 41006b8da125795a tess f049e2f331b8ebf9
+wave36-seat/vugball/parts/04-half-round-key.vug failures 0
+  shaft mass 165f8e62c763b94c tess a625452a8f596fc0

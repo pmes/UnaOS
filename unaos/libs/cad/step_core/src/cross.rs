@@ -66,7 +66,7 @@ pub(crate) fn label(off: f64) -> String {
 
 /// CONE-CYL (SR1665): the same of a cylinder's section of a cone.
 pub(crate) fn taper_spline(c: &ConeCyl, t0: f64, t1: f64, tol: Tol) -> Result<(NurbsCurve, f64), Refusal> {
-    let n = libm::ceil((t1 - t0) / c.piece() * 4.0).max(1.0) as usize;
+    let n = if c.span.is_some() { c.pieces(t0, t1).len() * 4 } else { libm::ceil((t1 - t0) / c.piece() * 4.0).max(1.0) as usize }; // HALF-ROUND-KEY (SR1936)
     follow(&|t| c.eval(t), t0, t1, n, tol).map_err(|what| Refusal::Unwritable { what })
 }
 
@@ -79,7 +79,13 @@ fn taper(pts: &[Vec3], s: &[Surface; 2], tol: Tol) -> Result<Curve, String> {
     let cs = match intersect(&s[0], &s[1], tol) {
         Ok(Intersection::Curves(cs)) => cs,
         Ok(_) => return Err(String::from("INTERSECTION_CURVE of a cylinder and a cone that do not cross")),
-        Err(e) => return Err(format!("INTERSECTION_CURVE of a cylinder and a cone: {e:?}")),
+        // HALF-ROUND-KEY (SR1936): a disc set into a taper.
+        Err(e) => match s {
+            [Surface::Cylinder { f, r }, Surface::Cone { f: g, r0, k }] | [Surface::Cone { f: g, r0, k }, Surface::Cylinder { f, r }] if !brep_core::conewalk::sided(f, *r, g, *r0, *k).is_empty() => {
+                brep_core::conewalk::sided(f, *r, g, *r0, *k).into_iter().map(|c| Curve::ConeCyl(Box::new(c))).collect()
+            }
+            _ => return Err(format!("INTERSECTION_CURVE of a cylinder and a cone: {e:?}")),
+        },
     };
     let off = |c: &ConeCyl| pts.iter().map(|p| c.dist(*p)).fold(0.0, f64::max);
     let best = cs

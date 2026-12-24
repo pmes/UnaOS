@@ -133,6 +133,8 @@ pub(super) fn curve_surface(c: &Curve, s: &Surface, tol: Tol) -> Result<Meet, Re
                 _ => Meet::At(Vec::new()),
             })
         }
+        // HALF-ROUND-KEY (SR1936): one that leans to it.
+        (Curve::Circle { f: cf, r }, Surface::Cone { f, r0, k }) => Ok(Meet::At(near::ring_on_cone(cf, *r, f, *r0, *k, tol))),
         (Curve::Conic(c), Surface::Plane { f }) => Ok(c.meets(f, tol).map_or(Meet::On, Meet::At)),
         // Where its radius is the cylinder's (a bore reamed out through a keyed chamfer).
         (Curve::Conic(k), Surface::Cylinder { f, r }) if k.f.z.cross(f.z).mag() <= tol.ang && libm::hypot(f.local(k.f.o).0, f.local(k.f.o).1) <= tol.lin => {

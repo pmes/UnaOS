@@ -53,4 +53,5 @@ fn frames_the_knob() {
 #[ignore = "writes frames"]
 fn frames_the_seat() {
     picture("04-seat-on-straight", (900.0, 300.0));
+    picture("04-half-round-key", (900.0, 300.0)); // SR1936: on the taper, as drawn
 }

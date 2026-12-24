@@ -53,6 +53,17 @@ fn a_seat_on_a_straight_shaft() {
     figure(&wide.replace("o=[-9.4 14 40]", "o=[-8.925 14 40]").replace("length=11.9", "length=11.425"));
 }
 
+/// SR1936: the shaft as drawn, its seat on the taper, to a hand sum and to 40 million points (vugball/run/sr1936-key-count.rs.txt).
+#[test]
+fn a_seat_on_a_taper_as_drawn() {
+    let text = file("vugball/parts/04-half-round-key.vug");
+    assert_eq!(text, file("vugcross/drawn/04-half-round-key.vug.txt"), "the drawing, to the letter");
+    let got = figure(&text);
+    println!("{got:.9}");
+    assert!((got / 20_507.446_364_734 - 1.0).abs() < 1e-12, "{got}");
+    assert!((got / 20_507.539 - 1.0).abs() < 1e-5, "{got}");
+}
+
 /// SR1820: 6 mm, the hole reaches the very line where each bend begins. Its axis stands on the sheet's inside corner, so it takes three quarters of its circle.
 #[test]
 fn a_relief_hole_just_at_two_bends() {
@@ -82,15 +93,17 @@ fn a_relief_hole_just_at_two_bends() {
     }
 }
 
-/// The mesher reads the crossing of two rounds as a whole turn: a study of a part with a seat stops before it, and so does the forecast.
+/// The mesher reads the crossing of two rounds as a whole turn, and of a round and a cone not at all: a study of a part with a seat stops before it, and so does the forecast.
 #[test]
 fn a_shaft_with_a_seat_is_not_studied() {
-    let text = format!("{}material m1 of=shaft lib=steel-s235\nstudy t1 of=shaft h=5\nsupport root study=t1 kind=fixed face=[swept revolve p0]\nload tip study=t1 face=[swept revolve p8] force=[0 0 -100]\n", file("vugball/parts/04-seat-on-straight.vug"));
+    for part in ["04-seat-on-straight", "04-half-round-key"] {
+    let text = format!("{}material m1 of=shaft lib=steel-s235\nstudy t1 of=shaft h=5\nsupport root study=t1 kind=fixed face=[swept revolve p0]\nload tip study=t1 face=[swept revolve p8] force=[0 0 -100]\n", file(&format!("vugball/parts/{part}.vug")));
     let r = doc(&text);
     assert!(r.failures.is_empty(), "{}", r.failures[0]);
-    assert!(r.bodies[0].brep.edges.iter().any(|e| matches!(&e.curve, Curve::CylCyl(c) if c.open().is_some())));
+    assert!(r.bodies[0].brep.edges.iter().any(|e| matches!(&e.curve, Curve::CylCyl(c) if c.open().is_some()) || matches!(&e.curve, Curve::ConeCyl(c) if c.span.is_some())));
     assert!(matches!(forecast_study(&r.studies[0], Tol::DEFAULT), Some(Err(_))), "the forecast too");
     let said = solve_study(&r.studies[0], Limits::new(100_000, 1 << 30), Tol::DEFAULT).err().expect("refused").to_string();
     println!("{said}");
-    assert!(said.contains("a round cut is set part way into a round face there (the seat of a half-round key): this part can be modelled and exported but not yet studied"), "{said}");
+    assert!(said.contains("this part can be modelled and exported but not yet studied") && said.contains("half-round key"), "{said}");
+    }
 }

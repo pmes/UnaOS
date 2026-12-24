@@ -64,6 +64,7 @@ mod conic2;
 pub mod curve;
 pub mod cylcyl; // CUT-CROSS (SR1562): two cylinders' section
 pub mod conecyl; // CONE-CYL (SR1665)
+pub mod conewalk; // HALF-ROUND-KEY (SR1936)
 pub mod spoke;
 pub mod lean; // SLANTED-ROUND (SR1813)
 pub mod torcut; // CUT-TORUS (SR1720)

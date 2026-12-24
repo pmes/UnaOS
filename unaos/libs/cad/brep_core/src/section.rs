@@ -168,7 +168,7 @@ impl Section {
             Section::Cross(c) => c.pieces(ta, tb),
             Section::Flat(_) => quad::pieces(ta, tb, FRAC_PI_4).collect(),
             Section::Cone(c) => c.pieces(ta, tb),
-            Section::Taper(c) => quad::pieces(ta, tb, c.piece()).collect(),
+            Section::Taper(c) => c.pieces(ta, tb),
             Section::Ring(c) => c.pieces(ta, tb),
             Section::Spoke(c) => quad::pieces(ta, tb, c.piece()).collect(),
             Section::Lean(c) => c.pieces(ta, tb),

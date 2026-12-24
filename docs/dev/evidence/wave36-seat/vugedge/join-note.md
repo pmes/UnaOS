@@ -88,3 +88,5 @@ What brep_core's own mesher gives: the face laid out as a cut rounding is, nodes
   src/general_curved.rs 343.
 - doc_core's `unread` (src/study.rs) stops the study and the forecast of a part with such an edge, one body or several. A direct call of volmesh_core is not guarded.
 - brep_core's own mesher divides such an edge as it does a ring's section (src/tess.rs `ring_nodes`).
+- **On a taper (SR1936)** the edge is `Curve::ConeCyl(c)` with `c.span` `Some((lo, hi))`: t is then the angle about the CONE's axis (c.g), not the cylinder's, and `eval` gives no number outside the span. ConeCyl is refused by the
+  mesher as it is (UnsupportedCurve), and doc_core's `unread` stops this one before it with its own words. The field is new: ConeCyl is named nowhere in volmesh_core or fea_core, and both compile.

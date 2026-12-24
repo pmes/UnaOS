@@ -584,6 +584,7 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
                 Some(brep_core::Curve::Ellipse { .. }) => "; a flat slopes across a round face there (a rib up to a boss, a mitred end): this part can be modelled and exported but not yet studied",
                 // HALF-ROUND-KEY (SR1935).
                 Some(brep_core::Curve::CylCyl(_)) => " that runs right round; a round cut is set part way into a round face there (the seat of a half-round key): this part can be modelled and exported but not yet studied",
+                Some(brep_core::Curve::ConeCyl(c)) if c.span.is_some() => "; a round cut is set part way into a taper there (the seat of a half-round key): this part can be modelled and exported but not yet studied",
                 // CONE-CYL (SR1665): owed with CONIC-MESH (SR1653).
                 Some(brep_core::Curve::ConeCyl(_)) => "; a round hole meets a cone there (a countersink into another hole, a hole across a taper): this part can be modelled and exported but not yet studied",
                 // CUT-CONE (SR1627): owed CONIC-MESH.
@@ -1085,7 +1086,7 @@ pub use bonded::{CheckedBodies, SolvedBody, SolvedContact, check_bodies};
 /// reads every circle on a ball as one about its axis or through its poles, and would mesh another shape.
 /// HALF-ROUND-KEY (LEDGER SR1935): and the first edge where two rounds cross and neither passes through the other: volmesh_core reads that curve as a whole turn.
 fn unread(b: &brep_core::Brep) -> Option<MeshRefusal> {
-    let part = |e: &&brep_core::Edge| matches!(&e.curve, brep_core::Curve::CylCyl(c) if c.open().is_some());
+    let part = |e: &&brep_core::Edge| matches!(&e.curve, brep_core::Curve::CylCyl(c) if c.open().is_some()) || matches!(&e.curve, brep_core::Curve::ConeCyl(c) if c.span.is_some());
     cut_ball(b).or_else(|| b.edges.iter().find(part).map(|e| MeshRefusal::UnsupportedCurve { edge: e.id }))
 }
 

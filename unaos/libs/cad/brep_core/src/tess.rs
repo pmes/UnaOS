@@ -56,7 +56,7 @@ fn base_step(b: &Brep, chord: f64) -> Result<f64, Refusal> {
             continue;
         }
         // HALF-ROUND-KEY (SR1935): it turns sharply by its ends, and the rest of the body has nothing of that.
-        if matches!(&e.curve, Curve::CylCyl(c) if c.open().is_some()) {
+        if matches!(&e.curve, Curve::CylCyl(c) if c.open().is_some()) || matches!(&e.curve, Curve::ConeCyl(c) if c.span.is_some()) {
             continue;
         }
         if let Some(r) = e.curve.max_radius(e.t0, e.t1) {
@@ -125,6 +125,11 @@ fn section_nodes(b: &Brep, ei: u32, n: usize, step: f64, sag: f64) -> Option<Vec
     }
     if let (Curve::CylCyl(k), Some(c)) = (&e.curve, crate::section::Section::of(&e.curve)) {
         return k.open().map(|_| ring_nodes(b, ei, &c, n, step, sag)); // HALF-ROUND-KEY (SR1935)
+    }
+    if let (Curve::ConeCyl(k), Some(c)) = (&e.curve, crate::section::Section::of(&e.curve)) {
+        if k.span.is_some() {
+            return Some(ring_nodes(b, ei, &c, n, step, sag)); // HALF-ROUND-KEY (SR1936)
+        }
     }
     let cones: Vec<crate::trim::Round> = b
         .coedges
@@ -580,7 +585,6 @@ fn delaunay(tri: &mut [[u32; 3]], at: &[(u32, Vec2)], fixed: &BTreeSet<(u32, u32
 /// triangles are narrow about the axis ([`narrow`]), then every INTERIOR edge wider in u than the
 /// step halved, its middle lifted to the cylinder, until none is. Both triangles at an edge see the same edge, and no
 /// boundary edge is ever split, so the face stays sewn to its neighbours node for node. The chord witness is the grid's.
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: &mut Vec<Vec3>, step: f64, chord: f64, poles: &[(u32, f64)]) -> Result<Vec<[u32; 3]>, PassErr> {
     let id = b.faces[fi as usize].id;

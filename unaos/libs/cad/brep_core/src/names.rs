@@ -914,7 +914,7 @@ impl Brep {
     fn mouth_of(&self, adj: &Adj, e: u32) -> Option<u32> {
         let (hole, r, far) = match &self.edges.get(e as usize)?.curve {
             Curve::CylCyl(c) => (c.f, c.r, c.far),
-            Curve::ConeCyl(c) => (c.f, c.r, c.far), // CONE-CYL (SR1665): a round hole's two mouths in a taper
+            Curve::ConeCyl(c) if c.span.is_none() => (c.f, c.r, c.far), // CONE-CYL (SR1665): a round hole's two mouths in a taper
             // SPOKE (SR1755): through a rounding the same; a hole through a whole ring opens it four times, and none of the four has a word.
             Curve::Spoke(c) => (c.f, c.r, c.far),
             Curve::Lean(c) => (c.f, c.r, !c.enters), // SLANTED-ROUND (SR1813): in at one mouth and out at the other

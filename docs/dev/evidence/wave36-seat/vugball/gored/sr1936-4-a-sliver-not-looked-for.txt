@@ -1,0 +1,14 @@
+sr1936-4-a-sliver-not-looked-for
+unaos/libs/cad/brep_core/src/conewalk.rs
+-     if !settled(&c) {
++     if false && !settled(&c) {
+cargo test -p brep_core --test half_round_taper a_sliver
+rc=101 RED; undone, bytes the same (sha256 5f22443e6d18feab)
+
+test a_sliver_between_two_tries_is_not_passed_over ... FAILED
+thread 'a_sliver_between_two_tries_is_not_passed_over' (25125) panicked at unaos/libs/cad/brep_core/tests/half_round_taper.rs:115:9:
+assertion `left == right` failed: 0.00001
+  left: 2
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p brep_core --test half_round_taper`
+error: 1 target failed:

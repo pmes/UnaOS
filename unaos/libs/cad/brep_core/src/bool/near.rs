@@ -139,6 +139,11 @@ pub(super) fn meet_of(a: &Face, b: &Face, tol: Tol) -> Result<Intersection, Refu
                 Ok(cs) => Ok(Intersection::Curves(cs)),
                 Err(by) => Err(by.map_or(e, crate::cylcyl::past_side)),
             },
+            // HALF-ROUND-KEY (SR1936): the same of a taper, walked round it.
+            Err(e @ Refusal::Unsupported(crate::conecyl::BREAKS_OUT)) => match crate::conewalk::faced(a, b, tol) {
+                Ok(cs) => Ok(Intersection::Curves(cs)),
+                Err(by) => Err(by.map_or(e, crate::cylcyl::past_side)),
+            },
             x => x,
         },
     }
@@ -183,6 +188,55 @@ pub(super) fn seam_in(b: &Brep, ei: usize, s: &Surface, tol: Tol) -> Option<Vec<
 /// less than Tol.lin undecided is a touch.
 pub(super) fn ring_in(cf: &Frame, r: f64, f: &Frame, hole: f64, tol: Tol) -> Vec<(f64, bool)> {
     oval_in(cf, r, r, f, hole, tol)
+}
+
+/// HALF-ROUND-KEY (LEDGER SR1936): where a circle that leans to a cone's axis meets the cone: the rim of a disc set across a taper. The zeros of
+/// x^2 + y^2 - (r0 + k h)^2 along it, a wave of two turns, bracketed as [`oval_in`]'s; those on the other nappe are on no face.
+pub(super) fn ring_on_cone(cf: &Frame, r: f64, f: &Frame, r0: f64, k: f64, tol: Tol) -> Vec<(f64, bool)> {
+    let wide = |t: f64| {
+        let (x, y, h) = f.local(cf.o + (cf.x * libm::cos(t) + cf.y * libm::sin(t)) * r);
+        (libm::hypot(x, y), r0 + k * h)
+    };
+    let gap = |t: f64| {
+        let (a, b) = wide(t);
+        (a - b) * (a + b)
+    };
+    // Its terms, off five samples, and so its slope and the most its slope and its bend can be.
+    let at: Vec<f64> = (0..5).map(|i| gap(TAU * i as f64 / 5.0)).collect();
+    let term = |n: usize| {
+        let on = |g: fn(f64) -> f64| at.iter().enumerate().map(|(i, v)| v * g(TAU * (n * i % 5) as f64 / 5.0)).sum::<f64>() * 0.4;
+        (on(libm::cos), on(libm::sin))
+    };
+    let (p, q) = (term(1), term(2));
+    let slope = |t: f64| p.1 * libm::cos(t) - p.0 * libm::sin(t) + 2.0 * (q.1 * libm::cos(2.0 * t) - q.0 * libm::sin(2.0 * t));
+    let (l1, l2) = (libm::hypot(p.0, p.1) + 2.0 * libm::hypot(q.0, q.1), libm::hypot(p.0, p.1) + 4.0 * libm::hypot(q.0, q.1));
+    let mut todo: Vec<(f64, f64)> = (0..8).map(|i| (TAU * i as f64 / 8.0, TAU * (i + 1) as f64 / 8.0)).collect();
+    let mut out: Vec<(f64, bool)> = Vec::new();
+    while let Some((lo, hi)) = todo.pop() {
+        let (m, h) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+        if libm::fabs(gap(m)) > l1 * h {
+            continue;
+        }
+        if libm::fabs(slope(m)) > l2 * h {
+            let up = gap(lo) > 0.0;
+            if up != (gap(hi) > 0.0) {
+                let (mut a, mut b) = (lo, hi);
+                for _ in 0..60 {
+                    let m = (a + b) * 0.5;
+                    if (gap(m) > 0.0) == up { a = m } else { b = m }
+                }
+                out.push(((a + b) * 0.5, false));
+            }
+        } else if h * r <= tol.lin {
+            if !out.iter().any(|x| x.1 && libm::fabs(libm::remainder(x.0 - m, TAU)) <= 16.0 * h) {
+                out.push((m, true));
+            }
+        } else {
+            todo.extend([(lo, m), (m, hi)]);
+        }
+    }
+    out.retain(|x| wide(x.0).1 > 0.0);
+    out
 }
 
 /// EQUAL-ROUNDS (LEDGER SR1816): the same of an ellipse, its half-axes `a` along the frame's x and `b` along its y: a third bore through two that cross.
@@ -268,7 +322,7 @@ fn speed(c: &Curve, t0: f64, t1: f64) -> Option<f64> {
         Curve::Ellipse { a, b, .. } => Some(a.max(*b)),
         Curve::CylCyl(c) => Some(c.speed_on(t0, t1)),
         Curve::Conic(c) => Some(c.speed(t0, t1)),
-        Curve::ConeCyl(c) => Some(c.speed()),
+        Curve::ConeCyl(c) => Some(c.speed_on(t0, t1)),
         Curve::Torus(c) => Some(c.speed(t0, t1)),
         Curve::Spoke(c) => Some(c.speed()),
         Curve::Lean(c) => Some(c.speed()),
@@ -283,6 +337,7 @@ fn tighter(c: &Curve, t0: f64, t1: f64, l: f64) -> f64 {
         Curve::Conic(c) => c.speed(t0, t1),
         Curve::Torus(c) => c.speed(t0, t1),
         Curve::CylCyl(c) if c.open().is_some() => c.speed_on(t0, t1),
+        Curve::ConeCyl(c) if c.span.is_some() => c.speed_on(t0, t1),
         _ => l,
     }
 }
@@ -309,6 +364,7 @@ pub(super) fn misses(c: &Curve, a: &Bx, b: &Bx, tol: Tol) -> bool {
         }
         Curve::Lean(k) => (k.lo, k.hi),
         Curve::CylCyl(k) => k.open().unwrap_or((0.0, TAU)), // HALF-ROUND-KEY (SR1935)
+        Curve::ConeCyl(k) => k.span.unwrap_or((0.0, TAU)), // HALF-ROUND-KEY (SR1936)
         _ => (0.0, TAU),
     };
     let Some(mut l) = speed(c, whole.0, whole.1) else { return false };
