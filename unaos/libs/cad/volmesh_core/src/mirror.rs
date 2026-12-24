@@ -32,7 +32,8 @@ const SEAMS_BELOW_DEG: f64 = 60.0 - 1e-6;
 /// How many of a seam's nodes, from the edge.
 const SEAM_NODES: usize = 2;
 
-/// Per edge, whether its two faces get the row: their angle (`None` where the edge has not two faces) under [`MIRROR_BELOW_DEG`].
+/// Per edge, whether its faces get the row: the least angle of two of them (`None` where the edge has not two) under [`MIRROR_BELOW_DEG`]. MESH-SLOPE
+/// (LEDGER SR1849): at the edge of a face two glued bodies share, all three, for the row answers itself turned by any angle.
 pub(crate) fn asked(degrees: &[Option<f64>]) -> Vec<bool> {
     degrees.iter().map(|d| d.is_some_and(|d| d < MIRROR_BELOW_DEG)).collect()
 }
@@ -117,7 +118,9 @@ pub(crate) fn rows(doms: &[FaceDom], chains: &[Vec<f64>], asked: &[bool], seamed
     }
     seams(doms, chains, seamed, &uses, &all, &mut out);
     for (ts, two) in chains.iter().zip(&uses) {
-        let [a, b] = two[..] else { continue };
+        if two.len() < 2 {
+            continue;
+        }
         for w in ts.windows(2) {
             let at = |(fi, li, si): (usize, usize, usize)| {
                 let (m, seg) = (&doms[fi].maps[li][si], &doms[fi].loops[li][si]);
@@ -126,7 +129,7 @@ pub(crate) fn rows(doms: &[FaceDom], chains: &[Vec<f64>], asked: &[bool], seamed
                 // The material is on a loop's left.
                 (fi, (p + q) * 0.5 + Vec2::new(-d.y, d.x) * ROW_HEIGHT, d.mag())
             };
-            let pair = [at(a), at(b)];
+            let pair: Vec<(usize, Vec2, f64)> = two.iter().map(|&u| at(u)).collect();
             let clear = |&(fi, p, len): &(usize, Vec2, f64)| {
                 let (nodes, list) = (&all[fi].nodes, &all[fi].list);
                 let far = |n: &Vec2| (*n - p).mag() > ROW_APART * len;

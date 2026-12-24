@@ -622,9 +622,14 @@ fn edge_degrees(b: &Brep, e: &brep_core::Edge, u: &[(u32, bool)]) -> Result<f64,
     Ok(degrees)
 }
 
-/// CROSS-SHARP (SR1713): the angle of each edge ([`edge_degrees`]), `None` where it has not two different faces.
+/// CROSS-SHARP (SR1713): the angle of each edge ([`edge_degrees`]), `None` where it has not two different faces. MESH-SLOPE (SR1849): where two glued
+/// bodies share a face three meet at its edge, and the least angle of any two counts.
 fn edge_angles(b: &Brep) -> Vec<Option<f64>> {
-    b.edges.iter().zip(&edge_uses(b)).map(|(e, u)| if u.len() == 2 && u[0].0 != u[1].0 { edge_degrees(b, e, u).ok() } else { None }).collect()
+    let least = |e: &brep_core::Edge, u: &[(u32, bool)]| {
+        let two = (0..u.len()).flat_map(|i| (i + 1..u.len()).map(move |j| (i, j))).filter(|&(i, j)| u[i].0 != u[j].0);
+        two.filter_map(|(i, j)| edge_degrees(b, e, &[u[i], u[j]]).ok()).min_by(f64::total_cmp)
+    };
+    b.edges.iter().zip(&edge_uses(b)).map(|(e, u)| least(e, u)).collect()
 }
 
 /// The angle between each edge's two face half-planes (after the face corners: each refusal reachable on its own).

@@ -90,7 +90,7 @@ pub mod validate;
 
 pub use boolean::{Op, Regularised, combine, difference, faces_named, intersection, select, union};
 pub use build::{extrude, revolve};
-pub use classify::{Class, Where, point_in_solid};
+pub use classify::{Class, Where, in_face_of, point_in_solid};
 pub use conic::ConeFlat;
 pub use curve::{Curve, Frame, NurbsCurve};
 pub use cylcyl::CylCyl;

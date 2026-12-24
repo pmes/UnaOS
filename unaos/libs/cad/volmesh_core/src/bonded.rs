@@ -27,7 +27,7 @@ use crate::{BoundaryTri, GeneralMesh, GeneralStats, MeshParams, OffSurface, Refu
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec;
 use alloc::vec::Vec;
-use brep_core::{Brep, CoEdge, Edge, Id, Loop, Surface, Vertex, Where, point_in_solid};
+use brep_core::{Brep, CoEdge, Edge, Id, Loop, Surface, Vertex, Where, in_face_of, point_in_solid};
 use core::fmt;
 use geom_core::{Tol, Vec3};
 
@@ -323,7 +323,7 @@ impl<'a> Glue<'a> {
     }
 
     /// Two free faces of two bodies that lie on each other: `TurnedSeam` when both are whole turns of one cylinder between
-    /// the same ends, else `PartContact` where a triangle of one lies on the other body's surface.
+    /// the same ends, else `PartContact` where they share some area (`laps`).
     fn contacts(&self, tol: Tol) -> Result<(), BondRefusal> {
         let g = &self.arena;
         let free: Vec<usize> = (0..g.faces.len()).filter(|&k| self.sides[k].1.is_none()).collect();
@@ -363,11 +363,8 @@ impl<'a> Glue<'a> {
                         return Err(BondRefusal::TurnedSeam { bodies: [a, b], faces, degrees });
                     }
                 }
-                for (k, other) in [(sa, b), (sb, a)] {
-                    let me = if other == b { a } else { b };
-                    if on_surface(self.parts[me], k, self.parts[other], tol) {
-                        return Err(BondRefusal::PartContact { bodies: [a, b], faces });
-                    }
+                if [((a, sa), (b, sb)), ((b, sb), (a, sa))].iter().any(|&(x, y)| laps((self.parts[x.0], x.1), (self.parts[y.0], y.1), tol)) {
+                    return Err(BondRefusal::PartContact { bodies: [a, b], faces });
                 }
             }
         }
@@ -375,7 +372,7 @@ impl<'a> Glue<'a> {
     }
 
     /// Each tetrahedron's body (its place + 1; 0 outside): every piece the surface closes off lies in the one body that
-    /// holds a point of it, and across every surface face lie exactly the two sides that face has (`Undecidable` otherwise).
+    /// holds a point of it, or in a hollow between them, and across every surface face lie exactly the two sides that face has (`Undecidable` otherwise).
     pub fn regions(&self, d: &Del, surf: &BTreeMap<[u32; 3], u32>, faces: &BTreeMap<[u32; 3], [u32; 2]>, tol: Tol) -> Result<Vec<u32>, Refusal> {
         const UNSEEN: u32 = u32::MAX;
         let mut of = vec![UNSEEN; d.tv.len()];
@@ -416,12 +413,16 @@ impl<'a> Glue<'a> {
                 };
                 let mut big = piece.clone();
                 big.sort_by(|&a, &b| size(b).total_cmp(&size(a)).then(a.cmp(&b)));
+                // MESH-HOLLOW (LEDGER SR1845): a piece may lie in no body, a hollow the bodies close between them; 0, as outside, once a point of it
+                // is outside every one.
                 let hit = big.iter().take(64).find_map(|&t| {
                     let p = at(t);
                     let c = (p[0] + p[1] + p[2] + p[3]) / 4.0;
-                    self.parts.iter().position(|b| matches!(point_in_solid(b, c, tol), Ok(Where::Inside)))
+                    let of: Vec<_> = self.parts.iter().map(|b| point_in_solid(b, c, tol)).collect();
+                    let inside = of.iter().position(|w| matches!(w, Ok(Where::Inside))).map(|k| k as u32 + 1);
+                    inside.or(of.iter().all(|w| matches!(w, Ok(Where::Outside))).then_some(0))
                 });
-                hit.ok_or(Refusal::Undecidable)? as u32 + 1
+                hit.ok_or(Refusal::Undecidable)?
             };
             for t in piece {
                 of[t as usize] = r;
@@ -458,24 +459,35 @@ impl<'a> Glue<'a> {
     }
 }
 
-/// Whether a triangle of `a`'s face `slot` lies on `b`'s boundary: the tessellation's centroids, at a chord fine enough
-/// that a curved one is still told from a gap (`point_in_solid`'s own band is `Tol.lin`, so a chord's middle is put back on
-/// the surface first).
-fn on_surface(a: &Brep, slot: u32, b: &Brep, tol: Tol) -> bool {
-    let surface = a.faces[slot as usize].surface;
-    let Ok(t) = brep_core::tessellate(a, 0.05, tol) else { return true };
-    let id = a.faces[slot as usize].id;
-    let mut near = false;
-    for (k, tri) in t.mesh.triangles.iter().enumerate() {
-        if t.face_of[k] != id {
-            continue;
-        }
+/// Whether face `m` (a body, its slot) and face `n` of another, on one surface, share some AREA, asked from `m`'s side (RING-TOUCH, SR1717): a
+/// point strictly inside one of them and in the other or on its edge is proof, for the first holds all round it; a point on an edge of
+/// both is none, and faces that share only a curve or a corner have no other. Asked at `m`'s triangles' middles, put back on the surface
+/// (one can fall on the face's own edge or past it, a chord standing in for an arc), and along `m`'s edges, at least two points to `n`'s shortest edge. A body that cannot be
+/// tessellated is taken to touch.
+fn laps(m: (&Brep, u32), n: (&Brep, u32), tol: Tol) -> bool {
+    let face = &m.0.faces[m.1 as usize];
+    let Ok(t) = brep_core::tessellate(m.0, 0.05, tol) else { return true };
+    let (Ok(on_m), Ok(on_n)) = (in_face_of(m.0, m.1, tol), in_face_of(n.0, n.1, tol)) else { return false };
+    let middles = t.mesh.triangles.iter().zip(&t.face_of).filter(|x| *x.1 == face.id).map(|(tri, _)| {
         let p = tri.map(|i| t.mesh.positions[i as usize]);
-        let c = (p[0] + p[1] + p[2]) / 3.0;
-        let (u, v) = surface.uv_raw(c);
-        near |= matches!(point_in_solid(b, surface.point(u, v), tol), Ok(Where::Boundary));
+        let (u, v) = face.surface.uv_raw((p[0] + p[1] + p[2]) / 3.0);
+        face.surface.point(u, v)
+    });
+    if middles.into_iter().any(|p| matches!((on_m(p), on_n(p)), (Ok(Where::Inside), Ok(Where::Inside | Where::Boundary)) | (Ok(Where::Boundary), Ok(Where::Inside)))) {
+        return true;
     }
-    near
+    fn edges<'a>((b, slot): (&'a Brep, u32)) -> impl Iterator<Item = &'a Edge> {
+        b.face_loops(slot).flat_map(|l| b.loops[l as usize].coedges.iter()).map(|&c| &b.edges[b.coedges[c as usize].edge as usize])
+    }
+    let long = |e: &Edge| {
+        let ([a, b, c], x) = (quarters(e), |t: f64| e.curve.point(t));
+        (a - x(e.t0)).mag() + (b - a).mag() + (c - b).mag() + (x(e.t1) - c).mag()
+    };
+    let short = edges(n).map(long).fold(f64::INFINITY, f64::min);
+    edges(m).any(|e| {
+        let k = ((2.0 * long(e) / short) as usize).clamp(64, 4096);
+        (0..k).any(|i| matches!(on_n(e.curve.point(e.t0 + (e.t1 - e.t0) * (i as f64 + 0.5) / k as f64)), Ok(Where::Inside)))
+    })
 }
 
 /// Mesh `bodies` as one under `params` and `field` (its `faces` sizes are not taken: a word names a face of one body).

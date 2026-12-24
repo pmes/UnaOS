@@ -154,6 +154,61 @@ fn refused(bodies: &[&Brep]) -> BondRefusal {
     e
 }
 
+/// MESH-SLOPE (LEDGER SR1849): two bodies that share a sloping face. Three faces meet at its edge, and under 70 degrees none was given the mirrored row
+/// (src/mirror.rs): of 30 such meshes eight ran on without end, one at (10, 10) to (14, 20) past 60,000 elements.
+#[test]
+fn a_sloping_shared_face_settles() {
+    for (x0, x1) in [(10.0, 14.0), (10.0, 20.0), (10.0, 17.3), (10.0, 18.0), (10.0, 12.0)] {
+        let left = extrude(&poly(&[(0.0, 10.0), (x0, 10.0), (x1, 20.0), (0.0, 20.0)]), 0.0, 10.0);
+        let right = extrude(&poly(&[(x0, 10.0), (30.0, 10.0), (30.0, 20.0), (x1, 20.0)]), 0.0, 10.0);
+        for h in [5.0, 4.0, 3.0] {
+            let name = format!("shared from {x0} to {x1}, h {h}");
+            let m = meshed(&name, &[&left, &right], h, None);
+            check(&name, &[&left, &right], &m);
+            let half = 50.0 * (x0 + x1);
+            fills(&name, &m, &[half, 3000.0 - half], 1e-12);
+            assert!(m.stats.rounds <= 2 && m.stats.min_dihedral_deg >= volmesh_core::BAND_DIHEDRAL_DEG, "{name}: {}", m.stats);
+        }
+    }
+}
+
+/// MESH-HOLLOW (LEDGER SR1845): two parts that close a hollow between them: a box and its lid, each with a pocket, and a round cup and
+/// its cover. Refused `Undecidable` before; the hollow is in neither.
+#[test]
+fn a_hollow_closed_between_two_bodies_is_left_empty() {
+    let low = difference(&boxb(0., 0., 0., 20., 20., 10.), &boxb(5., 5., 5., 15., 15., 11.), T).unwrap();
+    let lid = difference(&boxb(0., 0., 10., 20., 20., 14.), &boxb(5., 5., 9., 15., 15., 12.), T).unwrap();
+    let m = meshed("a box and its lid", &[&low, &lid], 5.0, None);
+    check("a box and its lid", &[&low, &lid], &m);
+    fills("a box and its lid", &m, &[3500.0, 1400.0], 1e-12);
+    let cup = |z0: f64, z1: f64, a: f64, b: f64| difference(&cyl(0., 0., 10., z0, z1), &cyl(0., 0., 6., a, b), T).unwrap();
+    let (cup, cover) = (cup(0., 12., 4., 13.), cup(12., 20., 11., 16.));
+    let m = meshed("a round cup and its cover", &[&cup, &cover], 4.0, Some(3));
+    check("a round cup and its cover", &[&cup, &cover], &m);
+    let pi = std::f64::consts::PI;
+    fills("a round cup and its cover", &m, &[(1200.0 - 288.0) * pi, (800.0 - 144.0) * pi], 1e-3);
+}
+
+/// RING-TOUCH (LEDGER SR1717): two plain rings fitted into each other are one touch, whatever their radii. Their flat ends share only a
+/// circle; an outer ring twice the shared radius was refused as touching on part of them, a triangle's middle falling on that circle.
+#[test]
+fn rings_fitted_into_each_other_are_one_touch_at_every_ratio() {
+    let ring = |inside: f64, outside: f64| difference(&cyl(0.0, 0.0, outside, 0.0, 14.0), &cyl(0.0, 0.0, inside, -1.0, 15.0), T).unwrap();
+    for r in [8.0f64, 10.0] {
+        let a = ring(0.5 * r, r);
+        for k in (0..=60).map(|k| 1.5 + 0.025 * k as f64).chain([1.999, 1.9999999, 2.0000001, 2.001]) {
+            let t = bonded_touching(&[&a, &ring(r, r * k)], T).unwrap_or_else(|e| panic!("shared radius {r}, ratio {k}: {e}"));
+            assert_eq!(t.len(), 1, "shared radius {r}, ratio {k}: {t:?}");
+        }
+    }
+    // The same rings, the outer one standing on the inner one's end by 1 mm all round: that IS part of a face.
+    let on = |z: f64| difference(&cyl(0.0, 0.0, 16.0, z, z + 14.0), &cyl(0.0, 0.0, 7.0, z - 1.0, z + 15.0), T).unwrap();
+    assert!(matches!(bonded_touching(&[&ring(4.0, 8.0), &on(14.0)], T), Err(BondRefusal::PartContact { bodies: [0, 1], .. })));
+    // Long bars laid across each other near one end: no triangle's middle lies in the 1 mm square they share.
+    let (x, y) = (boxb(0.0, 0.0, 0.0, 200.0, 1.0, 1.0), boxb(3.0, -4.0, 1.0, 4.0, 196.0, 2.0));
+    assert!(matches!(bonded_touching(&[&x, &y], T), Err(BondRefusal::PartContact { bodies: [0, 1], .. })));
+}
+
 #[test]
 fn what_is_no_bond_is_refused_in_words() {
     let a = boxb(0., 0., 0., 10., 10., 25.);

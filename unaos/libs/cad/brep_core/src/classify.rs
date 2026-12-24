@@ -508,6 +508,12 @@ fn in_rev_box(s: &Surface, uv: &UvBox, p: Vec3, tol: Tol) -> Result<Where, Refus
     })
 }
 
+/// Face `slot`'s own test for a point already on its surface: inside its outline, on an edge of it, or outside (RING-TOUCH, SR1717).
+pub fn in_face_of(b: &Brep, slot: u32, tol: Tol) -> Result<impl Fn(Vec3) -> Result<Where, Refusal>, Refusal> {
+    let g = face_geo(b, slot)?;
+    Ok(move |p| in_face(&g, p, tol))
+}
+
 /// A point already on a face's surface (within Tol) against the face.
 pub(crate) fn in_face(g: &FaceGeo, p: Vec3, tol: Tol) -> Result<Where, Refusal> {
     match g {

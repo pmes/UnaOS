@@ -1,0 +1,24 @@
+go-red sr1717-only-the-middles-asked: volmesh_core/src/bonded.rs
+-         (0..k).any(|i| matches!(on_n(
++         (0..k).any(|i| false && matches!(on_n(
+tests: -p volmesh_core --test bonded -- rings_fitted
+rc=101
+test rings_fitted_into_each_other_are_one_touch_at_every_ratio ... FAILED
+thread 'rings_fitted_into_each_other_are_one_touch_at_every_ratio' (21099) panicked at unaos/libs/cad/volmesh_core/tests/bonded.rs:209:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1.20s
+error: test failed, to rerun pass `-p volmesh_core --test bonded`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/bonded.rs:209:5:
+assertion failed: matches!(bonded_touching(&[&x, &y], T),
+    Err(BondRefusal::PartContact { bodies: [0, 1], .. }))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rings_fitted_into_each_other_are_one_touch_at_every_ratio
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1.20s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/p
+restored byte for byte by sha256: True
