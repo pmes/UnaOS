@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/doc_core/src/study_heat.rs
+- if !follows(s) || s.heat_alone()
++ if true || s.heat_alone()
+cargo test --release -p doc_core --test study_heat heat_across
+
+test heat_across_a_contact_follows_what_presses_it ... FAILED
+thread 'heat_across_a_contact_follows_what_presses_it' (31572) panicked at unaos/libs/cad/doc_core/tests/study_heat.rs:276:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.41s
+
+restored byte for byte

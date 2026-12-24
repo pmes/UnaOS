@@ -263,6 +263,10 @@ pub enum FeaError {
     StepEmpty { step: usize, last: usize },
     /// FEA-BOLT (SR1840): steps in a study none of whose bodies are in contact.
     StepsWithoutContact,
+    /// FEA-JOINT-HEAT (SR1904): after `turns` turns the temperatures still moved by `warmth` of their range and the pressures by `press` of the highest.
+    HeatTurns { turns: usize, warmth: f64, press: f64 },
+    /// FEA-JOINT-HEAT (SR1904): the heat across this contact follows what presses it, and nothing says what does: heat alone, or heat over time.
+    HeatNotPressed { bodies: [usize; 2] },
     /// FEA-BOLT (SR1840): heat, or a temperature, in a study with a bolt or steps.
     HeatInSteps,
     /// FEA-BOLT (SR1840): the contact faces have `corners` corners, over the `most` a joint is reduced to.
@@ -339,6 +343,14 @@ impl FeaError {
             ),
             FeaError::StepEmpty { step: 0, .. } => String::from("StepEmpty: steps are counted from 1; give step=1 or a higher whole number"),
             FeaError::StepEmpty { step, last } => format!("StepEmpty: nothing is put on in step {step} of {last}; number the steps 1, 2, 3 with none left out"),
+            FeaError::HeatTurns { turns, warmth, press } => format!(
+                "HeatTurns: after {turns} turns of working out the temperatures by what presses the joint and what presses it by the temperatures they still do not agree: the last moved a temperature by {:.2} % of their range and a pressure by {:.2} % of the highest. Such a joint can have no state it settles in; press it harder, or give its conductance without at=",
+                100.0 * warmth, 100.0 * press
+            ),
+            FeaError::HeatNotPressed { bodies: [a, b] } => format!(
+                "HeatNotPressed: the heat from {} to {} is said to follow what presses them (at=), and nothing here works that out: the study has heat alone, or reads it over time (time=, reach=); give it supports and loads and let the heat settle, or take at= out",
+                name(*a), name(*b)
+            ),
             FeaError::StepsWithoutContact => String::from(
                 "StepsWithoutContact: a bolt or an order of loads needs two parts that touch: where everything is glued the order makes no difference; add a contact, or take the preload and the steps out",
             ),
@@ -446,6 +458,8 @@ impl fmt::Display for FeaError {
             | FeaError::StepEmpty { .. }
             | FeaError::StepsWithoutContact
             | FeaError::HeatInSteps
+            | FeaError::HeatTurns { .. }
+            | FeaError::HeatNotPressed { .. }
             | FeaError::JointTooLarge { .. }
             | FeaError::JointNotSettled { .. }
             | FeaError::JointOffLaw { .. }

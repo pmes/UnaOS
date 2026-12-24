@@ -77,6 +77,7 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     support_steps: Vec::new(),
                     load_on: Vec::new(),
                     contacts: Vec::new(),
+                    follows: Vec::new(),
                     heats: Vec::new(),
                     heat_on: Vec::new(),
                 };
@@ -182,7 +183,7 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                 }
             }
             // FEA-CONTACT (SR1636): both bodies must be the study's.
-            Stmt::Contact { id, study, of, slides, mu, interference, clearance, conductance } => {
+            Stmt::Contact { id, study, of, slides, mu, interference, clearance, conductance, at: follows } => {
                 let Some(k) = outs.iter().position(|(o, _)| o.id == *study) else {
                     fail(r, line, id, Fault::Upstream(study.clone()));
                     continue;
@@ -199,6 +200,7 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                 let over = 0.5 * (interference.unwrap_or(0.0) - clearance.unwrap_or(0.0));
                 let c = fea_core::contact::Contact { bodies: [a, b], slides: *slides, mu: *mu, over, crown: None, conductance: *conductance };
                 outs[k].0.contacts.push((StudyItem { id: id.clone(), line, face: None }, c));
+                outs[k].0.follows.push(*follows);
             }
             _ => {}
         }

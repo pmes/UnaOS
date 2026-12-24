@@ -108,3 +108,40 @@ fn frames_a_bracket_whose_load_swings() {
     println!("{w}");
     assert!(f.v.study.shown.is_none() && w.contains("LOOSE: EACH TIME THE LOAD COMES AND GOES"));
 }
+
+/// FEA-JOINT-HEAT (SR1904): a hot plate under a block that is tipped: the heat goes through where it presses, and nowhere else.
+#[test]
+#[ignore = "seconds: writes two frames"]
+fn frames_heat_through_a_joint_that_half_opens() {
+    let sq = |s: &str, z: f64| {
+        format!(
+            "sketch {s} o=[0 0 {z}] z=[0 0 1] x=[1 0 0]\npoint {s}a sketch={s} x=0 y=0\npoint {s}b sketch={s} x=20 y=0\npoint {s}c sketch={s} x=20 y=10\n\
+             point {s}d sketch={s} x=0 y=10\nline {s}1 sketch={s} a={s}a b={s}b\nline {s}2 sketch={s} a={s}b b={s}c\nline {s}3 sketch={s} a={s}c b={s}d\nline {s}4 sketch={s} a={s}d b={s}a\n"
+        )
+    };
+    let text = |tip: f64| {
+        format!(
+            "vug-doc version=1 lin=1e-6 ang=1e-9\n{}{}extrude plate sketch=p outer=p1 dir=[0 0 1] length=6\nextrude block sketch=q outer=q1 dir=[0 0 1] length=14\n\
+             material m1 of=plate lib=steel-s235\nmaterial m2 of=block lib=al-6061-t6\nstudy t1 of=[plate block] h=3\nsupport foot study=t1 kind=fixed face=[extrude cap_start 0 0] body=plate\n\
+             support a study=t1 kind=point at=[0 0 20] axes=[x y]\nsupport b study=t1 kind=point at=[0 10 20] axes=[x]\n\
+             load down study=t1 face=[extrude cap_end 0 0] force=[0 0 -2000] body=block\nload tip study=t1 face=[extrude cap_end 0 0] moment=[0 {tip} 0] body=block\n\
+             contact c1 study=t1 of=[plate block] kind=slide conductance=5000 at=10\nheat hot study=t1 face=[extrude cap_start 0 0] held=60 body=plate\nheat cool study=t1 face=[extrude cap_end 0 0] film=2000 air=0 body=block\n",
+            sq("p", 0.0),
+            sq("q", 6.0)
+        )
+    };
+    let mut watts = Vec::new();
+    for (name, tip) in [("05-heat-through-a-pressed-joint", 0.0), ("06-heat-through-a-half-open-joint", 13000.0)] {
+        let mut f = open_at(&text(tip), (1280, 800));
+        f.v.study.limits = vug_view::study::STUDY_LIMITS;
+        f.keys(&["x", "r"]);
+        f.run_here();
+        let w = shot(&f, name, "x, r on a steel plate kept 60 K warm under an aluminium block pressed on it by 2000 N, tipped by 0 or 13 N m");
+        println!("{w}");
+        let s = &f.v.study.shown.as_ref().unwrap_or_else(|| panic!("{:?}", f.status())).solved;
+        let j = &s.heat.as_ref().unwrap().temperatures.joints[0];
+        watts.push((j.watts, j.follows.unwrap()));
+    }
+    println!("{watts:?}");
+    assert!(watts[1].0 < watts[0].0 && (12.5..13.39).contains(&watts[0].0) && watts[0].1[2] < 0.1 && watts[1].1[2] > 0.4);
+}

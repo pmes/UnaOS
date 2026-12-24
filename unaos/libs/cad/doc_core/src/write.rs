@@ -637,7 +637,7 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             }
         }
         // FEA-CONTACT (SR1636)
-        Stmt::Contact { id, study, of, slides, mu, interference, clearance, conductance } => {
+        Stmt::Contact { id, study, of, slides, mu, interference, clearance, conductance, at } => {
             w.head("contact", id);
             w.w("study", study);
             w.w("of", &format!("[{}]", of.join(" ")));
@@ -655,6 +655,9 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             }
             if let Some(x) = conductance {
                 w.f("conductance", *x);
+            }
+            if let Some(x) = at {
+                w.f("at", *x); // SR1904
             }
         }
         // FEA-MULTIMATERIAL (SR1587): the study's bodies in its `of=`, a support's or load's body last.

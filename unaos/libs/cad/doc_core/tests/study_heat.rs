@@ -246,3 +246,54 @@ fn heat_over_a_joint_that_opens_is_said() {
     let r = solve_study(&studied(&text(0)), lim, TOL).unwrap_or_else(|e| panic!("{e}"));
     assert!(r.contacts[0].answer.pressed < r.contacts[0].answer.area || r.heat_over_gaps().is_empty());
 }
+
+/// FEA-JOINT-HEAT (SR1904): `at=` beside `conductance=`: the heat across follows what presses the faces; both are worked out in turns.
+#[test]
+fn heat_across_a_contact_follows_what_presses_it() {
+    let text = |press: f64, tip: u32, more: &str| {
+        two(&format!("of=[low high] h=5{more}"), &format!(
+            "support foot study=t1 kind=roller {FOOT} body=low\nsupport a study=t1 kind=point at=[0 0 0] axes=[x y]\nsupport b study=t1 kind=point at=[0 10 0] axes=[x]\nsupport c study=t1 kind=point at=[0 0 20] axes=[x y]\n\
+             support d study=t1 kind=point at=[0 10 20] axes=[x]\nload down study=t1 {TOP} pressure={press} body=high\nload tip study=t1 {TOP} moment=[0 {tip} 0] body=high\n\
+             contact c1 study=t1 of=[low high] kind=slide conductance=3000 at=5\nheat h1 study=t1 {FOOT} held=30 body=low\nheat h2 study=t1 {TOP} held=0 body=high\n"
+        ))
+    };
+    let d = read(&text(5.0, 0, "")).unwrap();
+    assert!(write(&d).contains("contact c1 study=t1 of=[low high] kind=slide conductance=3000 at=5\n") && read(&write(&d)).unwrap() == d);
+    assert_eq!(studied(&text(5.0, 0, "")).follows, vec![Some(5.0)]);
+    let lim = Limits { check_dofs: 0, ..LIM };
+    let go = |text: &str| {
+        let mut said = String::new();
+        let r = doc_core::solve_study_watched(&studied(text), lim, TOL, &mut |p| {
+            said += &p.words;
+            true
+        });
+        (r, said)
+    };
+    let mut watts = Vec::new();
+    for (press, tip) in [(5.0, 0), (20.0, 0), (5.0, 1500)] {
+        let (r, said) = go(&text(press, tip, ""));
+        let r = r.unwrap_or_else(|e| panic!("{e}"));
+        assert!(said.contains("temperatures and stress worked out in turns until they agree, 2 turns at the least and 12 at the most, else it is refused"));
+        let h = r.heat.as_ref().unwrap();
+        let j = &h.temperatures.joints[0];
+        // By hand for an even pressure: three resistances in a row. (The two swell a little unevenly, which is in the turns.)
+        let hand = 30.0 * 100.0 / (10.0 / 53.3 + 1e3 / (3000.0 * (press / 5.0f64).powf(0.95)) + 10.0 / 167.0) / 1e3;
+        println!("{press} MPa, tipped by {tip}: {:.4} W, by hand pressed evenly {hand:.4}; {}", j.watts, h.lines.join("\n    "));
+        assert!(tip > 0 || (j.watts / hand - 1.0).abs() < 0.02);
+        assert!(h.lines.iter().any(|l| l.contains("worked out in turns, ") && l.contains("no pressure by more than 0.10 % of the highest")));
+        assert!(h.lines.iter().any(|l| l.contains("3000 where it is pressed by 5 MPa, and as the 0.95th power")));
+        assert_eq!(h.lines.iter().any(|l| l.contains("they are apart and nothing crosses")), tip > 0);
+        assert!(r.heat_over_gaps().is_empty(), "nothing was taken to cross the gap");
+        watts.push(j.watts);
+    }
+    assert!(watts[1] > watts[0] && watts[2] < watts[0]);
+    // Heat alone, and heat over time, have nothing that says what presses the faces; and at= alone says nothing.
+    let (e, _) = go(&text(5.0, 0, " time=60"));
+    let e = e.map(|_| ()).unwrap_err();
+    println!("{e}");
+    assert!(matches!(&e, StudyFault::Fea { id, said, .. } if id == "c1" && said.starts_with("HeatNotPressed: the heat from low to high is said to follow what presses them (at=)")));
+    let bare = two("of=[low high] h=5", &format!("contact c1 study=t1 of=[low high] conductance=3000 at=5\nheat h1 study=t1 {FOOT} held=30 body=low\nheat h2 study=t1 {TOP} held=0 body=high\n"));
+    let e = solve_kind_watched(&studied(&bare), LIM, TOL, &mut |_| true).map(|_| ()).unwrap_err();
+    assert!(e.to_string().starts_with("HeatNotPressed"), "{e}");
+    assert_eq!(read(&bare.replace(" conductance=3000", "")).unwrap_err().what, What::AtWithoutConductance { contact: "c1".into() });
+}

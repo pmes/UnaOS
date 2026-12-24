@@ -96,6 +96,7 @@ fn study<'a>(s: &'a StudyOut, m: &'a BondedMesh, budget: usize, tol: Tol) -> Bon
     x.supports = s.support_on.iter().zip(&s.supports).map(|(&b, (_, k))| (b, k.clone())).collect();
     x.loads = s.load_on.iter().zip(&s.loads).map(|(&b, (_, k))| (b, k.clone())).collect();
     x.contacts = s.contacts.iter().map(|c| c.1).collect();
+    x.follows = s.follows.clone();
     x.bolts = s.bolts.iter().map(|b| b.1.clone()).collect();
     (x.load_steps, x.support_steps) = (s.load_steps.clone(), s.support_steps.clone());
     x.budget = budget;
@@ -172,7 +173,7 @@ fn solve_fault(s: &StudyOut, error: FeaError) -> StudyFault {
     let names = s.bodies();
     if let Some(said) = error.contact_words(&|b| names.get(b).cloned().unwrap_or_default()) {
         let about = |x: &&(crate::StudyItem, fea_core::contact::Contact)| match &error {
-            FeaError::Contact { bodies, .. } | FeaError::ContactSlid { bodies, .. } | FeaError::ContactSlips { bodies, .. } | FeaError::FrictionNotSettled { bodies, .. } => x.1.bodies == *bodies,
+            FeaError::Contact { bodies, .. } | FeaError::ContactSlid { bodies, .. } | FeaError::HeatNotPressed { bodies } | FeaError::ContactSlips { bodies, .. } | FeaError::FrictionNotSettled { bodies, .. } => x.1.bodies == *bodies,
             FeaError::SwingNotSettled { on: Some((bodies, _)), .. } => x.1.bodies == *bodies,
             _ => s.contacts.len() == 1 && !s.stepped(),
         };
@@ -278,7 +279,7 @@ fn once_with<R>(s: &StudyOut, h: f64, quarter: Option<u32>, (ecap, ewhose): (u64
     if held > bcap {
         return Err(too("bytes", held, bcap, bwhose));
     }
-    if !tell(StudyStage::Meshing, Some(1.0), alloc::format!("meshed: {} bodies {}, {} elements", m.bodies.len(), if s.contacts.is_empty() { "glued" } else { "touching" }, m.stats.elements) + &super::heat::way_words(s) + &super::joint::corners_words(s, &m)) {
+    if !tell(StudyStage::Meshing, Some(1.0), alloc::format!("meshed: {} bodies {}, {} elements", m.bodies.len(), if s.contacts.is_empty() { "glued" } else { "touching" }, m.stats.elements) + &super::heat::way_words(s) + &super::heat::turn_words(s) + &super::joint::corners_words(s, &m)) {
         return Err(Level2::Stopped(StudyStage::Meshing));
     }
     let n = 3 * m.nodes as u64;

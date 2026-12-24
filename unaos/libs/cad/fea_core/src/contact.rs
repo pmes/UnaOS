@@ -97,6 +97,8 @@ pub struct Corner {
     /// FEA-GRIP (SR1735): what a face that grips holds the second body with there, along the face (N; zero where open); None where the faces
     /// slide or supports hold both sides (they carry their own part of it).
     pub side: Option<Vec3>,
+    /// The face's normal there, out of the first body: a corner on an edge is here once a face.
+    pub normal: Vec3,
 }
 
 /// What a contact carries.
@@ -1203,7 +1205,7 @@ pub(crate) fn results(c: &Contacts, z: &Settled, a: &Active, u: &[f64], tol: geo
                     out.pressed += if press > 0.0 && !thin { area } else { 0.0 };
                     out.force += press;
                     let nodes = [local(x.bodies[0], p.a), local(x.bodies[1], p.b)];
-                    out.corners.push(Corner { at: a.nodes[p.a], nodes, pressure: (!thin).then_some(press / area), gap: if press > 0.0 { 0.0 } else { gap }, closed: press > 0.0, area, side: Some(Vec3::ZERO) });
+                    out.corners.push(Corner { at: a.nodes[p.a], nodes, pressure: (!thin).then_some(press / area), gap: if press > 0.0 { 0.0 } else { gap }, closed: press > 0.0, area, side: Some(Vec3::ZERO), normal: p.edge.map_or(p.n, |e| e.0) });
                 }
                 out.thin += p.thin[0] as usize;
                 if !p.thin[0] {
@@ -1226,7 +1228,7 @@ pub(crate) fn results(c: &Contacts, z: &Settled, a: &Active, u: &[f64], tol: geo
                     }
                 }
                 let pressure = (live && !p.thin[0]).then(|| if closed { z.force[i] / p.area } else { 0.0 });
-                out.corners.push(Corner { at: a.nodes[p.a], nodes: [local(x.bodies[0], p.a), local(x.bodies[1], p.b)], pressure, gap: if closed { 0.0 } else { z.gap[i] }, closed, area: p.area, side });
+                out.corners.push(Corner { at: a.nodes[p.a], nodes: [local(x.bodies[0], p.a), local(x.bodies[1], p.b)], pressure, gap: if closed { 0.0 } else { z.gap[i] }, closed, area: p.area, side, normal: p.n });
             }
             out.need = crate::grip::whole_need(&held, &c.open[ci], tol);
             Ok(out)

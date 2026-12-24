@@ -398,7 +398,8 @@ pub enum Stmt {
     /// bodies of the study that touch. An older build refuses it `UnknownVerb`; without one, touching bodies are glued.
     /// FEA-COULOMB (SR1795): `mu=<coefficient>` in place of `kind=slide`; an older build refuses it `UnknownKey`.
     /// HEAT-JOINT (SR1798): `conductance=<W/(m2 K)>`: the heat it lets across, read where the study has `heat`; without it none is taken to cross.
-    Contact { id: String, study: String, of: [String; 2], slides: bool, mu: Option<f64>, interference: Option<f64>, clearance: Option<f64>, conductance: Option<f64> },
+    /// FEA-JOINT-HEAT (SR1904): `at=<MPa>` beside it: it is that much where the faces are pressed so hard, more where harder, none where they are apart.
+    Contact { id: String, study: String, of: [String; 2], slides: bool, mu: Option<f64>, interference: Option<f64>, clearance: Option<f64>, conductance: Option<f64>, at: Option<f64> },
     /// FEA-CONDUCTION (SR1736): `heat <id> study=<id> face=<word> <held=<K> | power=<W> | film=<W/(m2 K)> air=<K>>`: what is known of the
     /// heat at one face, every temperature counted from the one the part was made at. An older build refuses it `UnknownVerb`.
     /// HEAT-REST (SR1797): `face=rest` ([`REST`]) with `film=`: every outside face no other heat of the study names, of every body or of `body=`.
@@ -882,6 +883,8 @@ pub enum What {
     /// FEA-FATIGUE (SR1732): `cycle=` on a frequency or buckling study; a `contact` in a study that has one.
     CycleOnKind { study: String, kind: String },
     ContactOnCycle { study: String, contact: String },
+    /// FEA-JOINT-HEAT (SR1904): `at=` on a contact that says no conductance.
+    AtWithoutConductance { contact: String },
     /// FEA-BOLT (SR1843): `step=` on a support that does not move; `swing=no` in a study in steps; `step=` or `preload=` in a frequency or
     /// buckling study.
     StepOnFixed { support: String },
@@ -1022,6 +1025,7 @@ impl core::fmt::Display for Refusal {
             What::HeatRest { heat } => write!(f, "HeatRest: heat {heat} is on face=rest, every face no other heat names; only heat lost to air (film= air=) can be on all of those, so name one face for it"),
             What::StepOnFixed { support } => write!(f, "StepOnFixed: support {support} has step= and does not move: it holds from the start, so take step= out"),
             What::SwingInSteps { study, item } => write!(f, "SwingInSteps: {item} has swing=no and study {study} is in steps, whose last step swings while all before it stands; take swing=no out and give {item} an earlier step"),
+            What::AtWithoutConductance { contact } => write!(f, "AtWithoutConductance: contact {contact} says at= and no conductance=; at= is the pressure in MPa its conductance is for"),
             What::StepOnKind { study, kind, item } => write!(f, "StepOnKind: {item} is put on in an order and study {study} is kind={kind}, which reads one state only; take step= and preload= out"),
             What::SwingOnFixed { support } => write!(f, "SwingOnFixed: support {support} has swing=no and does not move, so it never swings; take swing=no out"),
             What::SwingOnStillSupport { study, support } => write!(f, "SwingOnStill: support {support} has swing=no and study {study} has no cycle=: nothing of it swings, so take swing=no out"),
