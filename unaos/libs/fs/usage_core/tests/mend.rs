@@ -59,6 +59,9 @@ impl Disk {
         f.versions.push(v);
     }
     fn walked(&self, root: &str) -> Usage {
+        self.walked_with(root, &Budget::default())
+    }
+    fn walked_with(&self, root: &str, b: &Budget) -> Usage {
         let mut m = MemHeld::new(Costs { unit: 512, per_file_blocks: 0, write_margin: 0 });
         for (p, f) in &self.all {
             m.put(p, f.clone());
@@ -72,7 +75,7 @@ impl Disk {
             m.totals = Some(Totals { block_count: 100_000, free: 100_000 - 100 - 30_000 - runs.len() as u64, reserve: 100 });
             m.home_list = vec![self.home.into()];
         }
-        build(&mut m, root, &Budget::default(), Config { now: NOW, old_days: Some(365), old_min_blocks: 20, whole_volume: self.whole && root == "/" }).unwrap()
+        build(&mut m, root, b, Config { now: NOW, old_days: Some(365), old_min_blocks: 20, whole_volume: self.whole && root == "/" }).unwrap()
     }
     /// One rename, and what the folders' own records become.
     fn rename(&mut self, from: &str, to: &str, trashed: Option<u64>) {
@@ -400,4 +403,62 @@ fn mend_a_lot_is_what_a_walk_says() {
         }
     }
     assert!(moved > 2_000, "{moved}");
+}
+
+/// BYSIZE-NODES-EVEN (LEDGER SR1923): the same where the tree had more parts than are kept, and its smaller folders are closed: after Deletes and
+/// put-backs every folder kept says what a walk says, or the tree says that it cannot follow.
+#[test]
+fn mend_after_the_evening_out() {
+    let (mut moves, mut lost, mut closed) = (0, 0, 0);
+    let b = Budget { max_nodes: 150, top_n: 8, ..Budget::default() };
+    for seed in 1..=60u64 {
+        let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let mut d = Disk::new("/home/u", false);
+        for i in 0..400u64 {
+            let (a, c) = (dice.roll(9), dice.roll(6));
+            d.put(&format!("/home/u/a{a}/c{c}/f{i}"), Kind::File, 1 + dice.roll(300) as u64 * (1 + a as u64), NOW - (1 + i) * DAY);
+        }
+        let mut u = d.walked_with("/home/u", &b);
+        closed += u.nodes.iter().filter(|n| n.kind == NodeKind::Dir && n.children.len() == 1).count();
+        let mut gone: Vec<(String, String, Option<Part>)> = vec![];
+        for step in 0..12 {
+            let back = !gone.is_empty() && dice.roll(3) == 0;
+            // What a person can choose: a thing with a line of its own, not in the Trash.
+            let (from, to, kept, made) = if back {
+                let (orig, now, kept) = gone.remove(dice.roll(gone.len()));
+                if d.all.contains_key(&orig) || !d.all.contains_key(parent(&orig)) {
+                    continue;
+                }
+                d.rename(&now, &orig, None);
+                d.notes();
+                (now, orig, kept, false)
+            } else {
+                let may: Vec<String> = u.nodes.iter().filter(|n| n.parent.is_some() && !matches!(n.kind, NodeKind::Rest { .. }) && !n.path.contains("/.Trash")).map(|n| n.path.clone()).collect();
+                let p = may[dice.roll(may.len())].clone();
+                let (now, made) = d.delete(&p);
+                (p, now, None, made)
+            };
+            let looked = d.looked(&[parent(&from), parent(&to), "/home/u/.Trash/.index", &to]);
+            match u.moved(Move { from: Some(&from), to: Some(&to), when: d.clock - 10, made }, kept.as_ref(), &looked) {
+                Ok(part) => {
+                    moves += 1;
+                    if !back {
+                        gone.push((from.clone(), to.clone(), part));
+                    }
+                }
+                Err(Lost) => {
+                    lost += 1;
+                    u = d.walked_with("/home/u", &b);
+                }
+            }
+            let w = d.walked_with("/home/u", &Budget { max_nodes: usize::MAX, top_n: usize::MAX / 4, ..b });
+            for n in u.nodes.iter().filter(|n| n.kind == NodeKind::Dir && (n.parent.is_some() || n.path == "/home/u")) {
+                let x = &w.nodes[w.find(&n.path).unwrap_or_else(|| panic!("seed {seed}, step {step}: {} is not there", n.path))];
+                // Of a folder closed inside another its own record is not known, one block here ([`mend_a_lot_is_what_a_walk_says`]).
+                assert!(n.items == x.items && n.blocks.abs_diff(x.blocks) <= 2 * (step + 1) as u64, "seed {seed}, step {step}, {from} -> {to}: {} says {} in {}, a walk {} in {}", n.path, n.blocks, n.items, x.blocks, x.items);
+            }
+            assert_eq!(u.entries, w.entries);
+        }
+    }
+    assert!(moves > 400 && closed > 200 && lost * 10 < moves, "{moves} moves, {lost} lost, {closed} closed");
 }

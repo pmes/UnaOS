@@ -39,3 +39,9 @@ F32 carrying.rs: what is half written is listed -> RED carry_what_is_half_writte
 F33 carrying.rs: undo sends whatever is there to the Trash -> RED carry_back_in_part; put back same bytes
 F35 face.rs: another text on the clipboard pastes the window's list -> RED carry_and_the_clipboard; put back same bytes
 F36 face.rs: nothing is put on the clipboard -> RED carry_and_the_clipboard, carry_back_in_part, carry_by_size, carry_copy_and_back, carry_move_and_back, carry_not_the_trash_and_not_without_hands, carry_one_question_for_the_lot, carry_to_another_disk_and_back; put back same bytes
+== item 6, SR1923 ==
+F37 model.rs: first come, first kept, as it was -> RED even_a_million_entries_every_top_folder_is_open, even_the_largest_folders_are_open_and_no_figure_moves; put back same bytes
+F38 model.rs: no evening-out at the end of the walk -> RED even_the_largest_folders_are_open_and_no_figure_moves; put back same bytes
+F39 model.rs: the largest are closed first -> RED even_a_million_entries_every_top_folder_is_open; put back same bytes
+F40 model.rs: what is closed counts as one entry each -> RED even_the_largest_folders_are_open_and_no_figure_moves; put back same bytes
+F41 model.rs: the dates of what is closed are forgotten -> RED even_the_largest_folders_are_open_and_no_figure_moves; put back same bytes

@@ -7,3 +7,22 @@ SR1915, freshgrid_the_last_contents_win, three processes at once, load 6 to 7:
 SR1916, many things at once, by keys alone over real files (release, the face's own thread, load 6):
   5,000 files, Ctrl+A Delete          0.19 to 0.61 s; Ctrl+Z 0.12 to 0.33 s (a debug build that looked through the Trash's notes once a thing: 22.9 s)
   2,000 files with their sizes counted 2.76 s and 3.22 s when the tree followed one thing at a time; 0.28 s and 0.43 s as one lot
+
+SR1921, a first screen by 1 to 4 makers (tests/makers_cost.rs, release, files in memory, by turns, middle of 5; films.sh; load 6.6 to 7.5 from other programs, 4 cores of a shared machine):
+  48 films of 1080p, 1 makers: 4.81 s (of 5: 4.62 to 6.99), 4.83 s of processor, 25 MB held at most, 63 MB said; a spare core gave 0.94; load 6.72
+  48 films of 1080p, 2 makers: 4.12 s (of 5: 2.43 to 6.26), 4.68 s of processor, 44 MB held at most, 126 MB said; a spare core gave 1.00; load 6.72
+  48 films of 1080p, 3 makers: 4.34 s (of 5: 2.39 to 5.45), 4.90 s of processor, 61 MB held at most, 190 MB said; a spare core gave 1.00; load 6.72
+  48 films of 1080p, 4 makers: 3.47 s (of 5: 2.33 to 5.81), 4.82 s of processor, 82 MB held at most, 253 MB said; a spare core gave 0.98; load 6.72
+  48 films, one in five of them 4K, 1 makers: 6.94 s (of 5: 6.47 to 9.21), 6.56 s of processor, 89 MB held at most, 205 MB said; a spare core gave 0.98; load 6.69
+  48 films, one in five of them 4K, 2 makers: 6.58 s (of 5: 3.44 to 8.11), 6.18 s of processor, 110 MB held at most, 269 MB said; a spare core gave 0.98; load 6.63
+  48 films, one in five of them 4K, 3 makers: 6.73 s (of 5: 3.47 to 9.41), 6.81 s of processor, 111 MB held at most, 285 MB said; a spare core gave 0.99; load 6.63
+  48 films, one in five of them 4K, 4 makers: 6.56 s (of 5: 4.46 to 8.87), 6.24 s of processor, 111 MB held at most, 301 MB said; a spare core gave 0.98; load 6.63
+  153 photos of 12 megapixels, 1 makers: 4.39 s (of 5: 3.85 to 5.54), 4.38 s of processor, 19 MB held at most, 72 MB said; a spare core gave 0.87; load 7.52
+  153 photos of 12 megapixels, 2 makers: 3.10 s (of 5: 2.75 to 3.39), 4.35 s of processor, 23 MB held at most, 145 MB said; a spare core gave 0.95; load 7.52
+  153 photos of 12 megapixels, 3 makers: 3.16 s (of 5: 2.67 to 3.67), 4.04 s of processor, 27 MB held at most, 218 MB said; a spare core gave 1.00; load 7.52
+  153 photos of 12 megapixels, 4 makers: 3.30 s (of 5: 2.55 to 3.67), 4.37 s of processor, 30 MB held at most, 291 MB said; a spare core gave 1.00; load 7.52
+  From 1 to 2 it is faster (best of 5: films 4.6 to 2.4 s, photos 3.9 to 2.8), from 2 on it is not, and never slower by more than the runs differ. The processor's time is the same by any number. SR1608, on a quieter day: 3 makers 2.6 to 3.2 times one.
+
+SR1923 BYSIZE-NODES-EVEN. 100 folders of 100 folders of 100 files (1,010,101 entries, nothing stored), debug build, three runs each, one after the other:
+  before: 2.53, 2.06, 2.50 s; 20,003 parts kept, about 5,467 KB; at the top 4 folders with a line of their own, the other 96 in one "everything else"
+  after:  3.27, 3.76, 3.12 s;  8,322 parts kept, about 2,754 KB; at the top the 64 largest, each with the 64 largest in it
