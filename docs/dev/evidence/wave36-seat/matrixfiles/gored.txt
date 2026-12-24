@@ -25,3 +25,17 @@ F20 writing.rs: the by-size tree is not told -> RED rename_by_size; put back sam
 F21 face.rs: a letter counts as its key and as its text -> RED rename_a_new_folder_and_its_name, rename_back_only_what_is_still_it, rename_by_size, rename_in_the_list_and_among_the_pictures, rename_refused_before_anything_is_touched, rename_what_is_gone_and_what_is_not_shown; put back same bytes
 F22 window.rs: nobody sees that its thing is gone -> RED rename_what_is_gone_and_what_is_not_shown; put back same bytes
 F23 window.rs: a question mark in a name opens the sheet of the keys -> RED rename_in_the_list_and_among_the_pictures; put back same bytes
+F24 to F36, MATRIX-CARRY (SR1918):
+F24 carry.rs: what is half written is known by its name alone -> RED carry::tests::carry_stopped_takes_away_only_its_own; put back same bytes
+F25 carry.rs: a file that changed meanwhile is copied all the same -> RED carry::tests::carry_what_changed_is_not_copied_half_old; put back same bytes
+F26 carry.rs: the name is taken by a rename that goes over -> RED carry::tests::carry_goes_over_nothing_that_comes_late; put back same bytes
+F27 carry.rs: nobody asks for the room -> RED carry::tests::carry_to_another_disk_and_only_if_there_is_room; put back same bytes
+F28 carry.rs: holes are written out -> RED carry::tests::carry_a_copy_is_the_thing; put back same bytes
+F29 carry.rs: a folder's time is not kept -> RED carry::tests::carry_a_copy_is_the_thing; put back same bytes
+F30 carry.rs: a stop leaves what was begun -> RED carry::tests::carry_goes_over_nothing_that_comes_late, carry::tests::carry_stopped_takes_away_only_its_own, carry::tests::carry_what_changed_is_not_copied_half_old; put back same bytes
+F31 carry.rs: a taken name is not asked about -> RED carry_copy_and_back, carry_one_question_for_the_lot; put back same bytes
+F34 carry.rs: a copy brings no figures of itself -> RED carry_by_size; put back same bytes
+F32 carrying.rs: what is half written is listed -> RED carry_what_is_half_written_is_on_no_list, keytoggle_no_key_is_heard_that_is_not_in_the_table; put back same bytes
+F33 carrying.rs: undo sends whatever is there to the Trash -> RED carry_back_in_part; put back same bytes
+F35 face.rs: another text on the clipboard pastes the window's list -> RED carry_and_the_clipboard; put back same bytes
+F36 face.rs: nothing is put on the clipboard -> RED carry_and_the_clipboard, carry_back_in_part, carry_by_size, carry_copy_and_back, carry_move_and_back, carry_not_the_trash_and_not_without_hands, carry_one_question_for_the_lot, carry_to_another_disk_and_back; put back same bytes

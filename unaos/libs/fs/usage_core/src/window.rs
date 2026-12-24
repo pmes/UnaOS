@@ -20,6 +20,7 @@
 //! | Left, Right | in the grid: the thing beside |
 //! | Delete | everything chosen goes to the Trash, one step of undo ([`crate::trash`]), here and by size |
 //! | `t`, a click on the bin in the top bar | the Trash as a place ([`crate::place`]), here and by size |
+//! | Ctrl+C, Ctrl+X, Ctrl+V | copy and move, within this window ([`crate::carry`]) |
 //! | F2, Ctrl+Shift+N | another name, a new folder ([`crate::name`]) |
 //! | Ctrl+Z ([`Key::Undo`]) | the last of these is taken back, up to [`trash::UNDO`] of them, here and by size |
 //!
@@ -41,6 +42,7 @@ use alloc::vec::Vec;
 
 use crate::browse::{CELL, DWELL_MS, Known, Mode, Pane, ROW_H, Reveal, Row, View, compose, content_h, paint_list_on, scroll_to_show, step};
 use crate::card::Previews;
+use crate::carry::{Asks, Held};
 use crate::choose::{How, outermost};
 use crate::face::{self, Effect, Face, Input, Key, Panel, Text, fill, tok};
 use crate::fresh::Changes;
@@ -56,6 +58,7 @@ use crate::name::{Hands, Writing};
 use crate::undo::{Journal, Step};
 use crate::words;
 
+mod carrying; // MATRIX-CARRY (SR1918): Ctrl+C, Ctrl+X and Ctrl+V
 mod writing; // MATRIX-RENAME (SR1917): F2 and Ctrl+Shift+N
 
 /// The top bar (where this is), and the line at the foot when there is something to say.
@@ -142,6 +145,11 @@ pub struct Window {
     pressed: Option<(u64, i32, i32)>,
     undo: Journal,
     writing: Option<Writing>,
+    /// What was copied or cut, the question about names that are taken, and what is under way.
+    held: Option<Held>,
+    new_held: bool,
+    asks: Option<Asks>,
+    busy: Option<carrying::Busy>,
     /// The Trash's place, while it is what is on the screen; and whether there is one to go to.
     place: Option<Place>,
     binned: bool,
@@ -204,6 +212,10 @@ impl Window {
             pressed: None,
             undo: Journal::default(),
             writing: None,
+            held: None,
+            new_held: false,
+            asks: None,
+            busy: None,
             place: None,
             binned: files.bin().is_some(),
             help: None,
@@ -245,7 +257,7 @@ impl Window {
     }
     /// The window needs its clock and its frames; false: until the next input nothing changes by itself.
     pub fn waits(&self) -> bool {
-        self.wanted || self.place.as_ref().is_some_and(Place::waits) || self.carded() || self.now.saturating_sub(self.quiet) <= DWELL_MS * 2
+        self.wanted || self.busy() || self.place.as_ref().is_some_and(Place::waits) || self.carded() || self.now.saturating_sub(self.quiet) <= DWELL_MS * 2
     }
 
     /// One event. True when the picture may have changed.
@@ -278,6 +290,9 @@ impl Window {
         if self.writing.is_some() {
             return self.write_input(ev, files);
         }
+        if self.asks.is_some() {
+            return self.ask_input(ev, files);
+        }
         let said = self.note.is_some();
         if !matches!(ev, Input::Move { .. } | Input::Release { .. }) {
             self.note = None;
@@ -285,6 +300,10 @@ impl Window {
         if let Input::Key(k, m) = ev {
             if !keys::heard(self.on(), k, m) {
                 return said;
+            }
+            if k == Key::Esc && self.busy() && !self.carded() {
+                self.stop_carrying(files);
+                return true;
             }
             if matches!(k, Key::Help | Key::Char('?')) {
                 self.left();
@@ -306,6 +325,12 @@ impl Window {
         }
         match ev {
             Input::Key(Key::Rename, _) => return self.write_name(files),
+            Input::Key(Key::Copy, _) => return self.hold(false, files),
+            Input::Key(Key::Cut, _) => return self.hold(true, files),
+            Input::Key(Key::Paste, _) => {
+                self.paste(files);
+                return true;
+            }
             Input::Key(Key::NewFolder, _) => {
                 self.make_folder(files);
                 return true;
@@ -697,9 +722,14 @@ impl Window {
 
     /// The last step the other way; what it was about is selected.
     fn put_back(&mut self, files: &mut dyn Files) {
+        if self.busy() {
+            self.note = Some(crate::carry::STILL.into());
+            return;
+        }
         match self.undo.pop() {
             Some(Step::ToTrash(step)) => self.bring_back(step, files),
             Some(Step::Renamed { from, to, id }) => self.call_again(&from, &to, id, files),
+            Some(Step::Carried { moved, copied, originals }) => self.uncarry(moved, copied, originals, files),
             Some(Step::Made { path, id }) => self.unmake(&path, id, files),
             None => self.note = Some(String::from(trash::NOTHING)),
         }
@@ -770,6 +800,7 @@ impl Window {
     /// The same, `names` being what has another name now.
     fn list_as(&mut self, gone: &[&str], back: &[&str], names: &[(String, String)], files: &mut dyn Files) {
         let Ok(rows) = files.list(&self.folder) else { return };
+        let rows = self.whole(rows);
         let ours = |r: &&Row, what: &[&str]| what.contains(&r.path.as_str()) || r.name == trash_core::TRASH_DIR_NAME;
         let was = self.list.rows().iter().filter(|r| !ours(r, gone));
         let same = was.map(|r| &r.path).eq(rows.iter().filter(|r| !ours(r, back)).map(|r| &r.path));
@@ -806,7 +837,7 @@ impl Window {
 
     fn show(&mut self, found: Found) {
         self.folder = found.folder;
-        self.list = Pane::new(found.rows, self.list.mode(), list_view(self.w, self.h, 0), around(self.w, self.h));
+        self.list = Pane::new(self.whole(found.rows), self.list.mode(), list_view(self.w, self.h, 0), around(self.w, self.h));
         self.list.reveal(found.at, self.now);
         self.wanted = false;
     }
@@ -831,7 +862,7 @@ impl Window {
         }
         match files.list(&folder) {
             Ok(rows) => {
-                self.list = Pane::new(rows, self.list.mode(), list_view(self.w, self.h, 0), around(self.w, self.h));
+                self.list = Pane::new(self.whole(rows), self.list.mode(), list_view(self.w, self.h, 0), around(self.w, self.h));
                 (self.folder, self.size, self.wanted) = (folder, None, false);
             }
             Err(why) => self.note = Some(why),
@@ -860,6 +891,7 @@ impl Window {
         }
         if let Some(c) = files.since(&self.list.on_screen()) {
             if let Some(rows) = c.rows {
+                let rows = self.whole(rows);
                 changed = self.list.relist(rows, &c.renamed);
                 if changed && !self.by_size {
                     self.size = None; // it is of the folder as it was
@@ -868,6 +900,7 @@ impl Window {
             self.list.changed(&c.files);
         }
         changed |= self.still_written();
+        changed |= self.carried(files);
         if let Some(line) = files.heard() {
             changed |= self.note != line;
             self.note = line;
@@ -913,7 +946,7 @@ impl Window {
     pub fn paint(&self, mut labels: Option<&mut dyn Text>) -> Vec<u8> {
         use palette_core as p;
         let (w, h, d) = (self.w, self.h, self.dark);
-        let asks = self.place.as_ref().is_some_and(|p| p.question().is_some());
+        let asks = self.asks.is_some() || self.place.as_ref().is_some_and(|p| p.question().is_some());
         if let Some(at) = self.help.filter(|_| !asks) {
             return keys::paint(w, h, BAR_H, at, d, labels);
         }
@@ -952,13 +985,14 @@ impl Window {
                 px
             }
         };
-        if let Some(n) = self.note.as_ref().filter(|_| !asks) {
+        if let Some(n) = self.note.as_ref().or(self.busy_line()).filter(|_| !asks) {
             fill(&mut px, w, h, Rect::new(0, h - NOTE_H, w, NOTE_H), tok(p::SURFACE_SIDEBAR, d));
             fill(&mut px, w, h, Rect::new(0, h - NOTE_H, w, 1), tok(p::LINE_SUBTLE, d));
             if let Some(t) = labels.as_mut() {
                 t.text(&mut px, w as u32, h as u32, n, 8, h - 6, tok(p::TEXT_PRIMARY, d), (8, w - 8));
             }
         }
+        self.paint_asks(&mut px, labels.as_mut().map(|t| &mut **t as &mut dyn Text));
         self.paint_writing(&mut px, labels.as_mut().map(|t| &mut **t as &mut dyn Text));
         let card = match (&self.place, self.by_size()) {
             (Some(p), _) => p.pane().card(),

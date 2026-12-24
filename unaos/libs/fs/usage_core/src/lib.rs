@@ -27,12 +27,12 @@
 //! * [`window`] — the file window: the browser and the by-size view in one, the way between them, its keys and pixels.
 //! * [`grid`] — a folder as a grid of pictures (BROWSER-GRID): what a cell shows, its painter, the step to it and back.
 //! * [`choose`] — what is chosen and where the keys are, one rule for every view; [`keys`] — the window's one key table and its sheet.
-//! * [`name`] — a name written where its thing is, and the names refused; [`undo`] — the window's steps back.
+//! * [`name`] — a name written where its thing is, and the names refused; [`carry`] — copying and moving; [`undo`] — the window's steps back.
 //! * [`fresh`] — keeping a folder on the screen true while its files change (BROWSER-FRESH).
 //! * [`browse`] — the file browser's rule (FINDERTHUMBS): pictures and glyphs in its rows, its asks, its card.
 //!
 //! Nothing in this crate removes, writes or moves anything by itself: the answers are data a face shows and a person acts on; what the
-//! window asks of the Trash is behind [`trash::Bin`], and of a thing's name and a new folder behind [`name::Hands`].
+//! window asks of the Trash is behind [`trash::Bin`], and of a thing's name a new folder, and copying and moving behind [`name::Hands`].
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -43,6 +43,7 @@ pub mod browse; // FINDERTHUMBS (SR1498): the browser's rule: what a row shows, 
 pub mod candidates;
 pub mod card;
 pub mod cells; // AMBERTHUMBS (SR1484): which cells show a picture, where, and asking for them
+pub mod carry; // MATRIX-CARRY (SR1918): what was copied or cut, the plan for names that are taken, and what is said of it
 pub mod choose; // KEY-TOGGLE (SR1916): what is chosen, apart from where the keys are; one rule for every view
 pub mod class;
 pub mod face;

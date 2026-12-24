@@ -26,6 +26,8 @@ pub enum On {
     Trash,
     /// While a name is written, and then nothing else is heard.
     Writing,
+    /// While it asks about names that are taken, likewise.
+    Asking,
     Everywhere,
 }
 
@@ -59,6 +61,8 @@ const FAR_SAYS: &str = "Page Up, Page Down, Home, End";
 const FAR_DOES: &str = "a screen up or down, the first, the last";
 const ALONE: &str = "choose the one before or after";
 const SPACE: &str = "choose what the keys are on too, or no longer";
+const HOLD: &str = "copy, or cut, everything chosen, for this window";
+const PASTE: &str = "put it into the folder shown";
 const F2_SAYS: &str = "F2";
 const F2: &str = "give what the keys are on another name";
 const FOLDER: &str = "make a folder here, and write its name";
@@ -71,6 +75,7 @@ pub const KEYS: &[Row] = &[
     row(On::Everywhere, "?, F1", "this sheet, and away again", BARE, &[Key::Char('?'), Key::Help]),
     row(On::Everywhere, "t", "the Trash, and back", BARE, &[Key::Char('t')]),
     row(On::Everywhere, "Ctrl+Z", "take the last step back", BARE, &[Key::Undo]),
+    row(On::Everywhere, "Esc, while something is copied", "stop that; what is whole stays", BARE, &[Key::Esc]),
     row(On::Folder, "Up, Down", ALONE, BARE, UP_DOWN),
     row(On::Folder, FAR_SAYS, FAR_DOES, BARE, FAR),
     row(On::Folder, "Ctrl with any of these", "go there, and leave what is chosen as it is", &[With::Ctrl], GOES),
@@ -82,6 +87,8 @@ pub const KEYS: &[Row] = &[
     row(On::Folder, "Backspace", "the folder around this one", BARE, &[Key::Back]),
     row(On::Folder, "Esc", "close the card, then choose nothing", BARE, &[Key::Esc]),
     row(On::Folder, "Delete", "move everything chosen to the Trash", BARE, &[Key::Delete]),
+    row(On::Folder, "Ctrl+C, Ctrl+X", HOLD, BARE, &[Key::Copy, Key::Cut]),
+    row(On::Folder, "Ctrl+V, Shift+Insert", PASTE, BARE, &[Key::Paste]),
     row(On::Folder, F2_SAYS, F2, BARE, &[Key::Rename]),
     row(On::Folder, "Ctrl+Shift+N", FOLDER, BARE, &[Key::NewFolder]),
     row(On::Folder, "g", "as pictures, or as a list", BARE, &[Key::Char('g')]),
@@ -95,6 +102,8 @@ pub const KEYS: &[Row] = &[
     row(On::Size, "Enter", "go into a folder", BARE, &[Key::Enter]),
     row(On::Size, "Backspace, Esc", "close what is open, choose nothing, then go back out", BARE, &[Key::Back, Key::Esc]),
     row(On::Size, "Delete", "move everything chosen to the Trash", BARE, &[Key::Delete]),
+    row(On::Size, "Ctrl+C, Ctrl+X", HOLD, BARE, &[Key::Copy, Key::Cut]),
+    row(On::Size, "Ctrl+V, Shift+Insert", PASTE, BARE, &[Key::Paste]),
     row(On::Size, F2_SAYS, F2, BARE, &[Key::Rename]),
     row(On::Size, "Ctrl+Shift+N", FOLDER, BARE, &[Key::NewFolder]),
     row(On::Size, "i", "the card of what the keys are on", BARE, &[Key::Char('i')]),
@@ -111,6 +120,9 @@ pub const KEYS: &[Row] = &[
     row(On::Writing, "Left, Right, Home, End", "go there; with Shift, mark what is between", &[With::Nothing, With::Shift], &[Key::Left, Key::Right, Key::Home, Key::End]),
     row(On::Writing, "Backspace, Delete", "take away what is marked, or the letter before or after", BARE, &[Key::Back, Key::Delete]),
     row(On::Writing, "Ctrl+A", "mark all of it", BARE, &[Key::All]),
+    row(On::Asking, "Left, Right", "one answer or the other", &[With::Nothing, With::Ctrl, With::Shift, With::CtrlShift], SIDES),
+    row(On::Asking, "Enter", "give that answer", BARE, &[Key::Enter]),
+    row(On::Asking, "Esc", "do nothing at all", BARE, &[Key::Esc]),
     row(On::Trash, "Up, Down", ALONE, BARE, UP_DOWN),
     row(On::Trash, FAR_SAYS, FAR_DOES, BARE, FAR),
     row(On::Trash, HELD_SAYS, HELD_DOES, HELD, GOES),
@@ -123,7 +135,7 @@ pub const KEYS: &[Row] = &[
 ];
 
 /// The table's parts in the sheet's order.
-pub const PARTS: [(On, &str); 7] = [
+pub const PARTS: [(On, &str); 8] = [
     (On::Everywhere, "Everywhere"),
     (On::Folder, "In a folder"),
     (On::Pictures, "Among the pictures, besides"),
@@ -131,6 +143,7 @@ pub const PARTS: [(On, &str); 7] = [
     (On::Outdated, "By size, what is old and could go"),
     (On::Trash, "In the Trash"),
     (On::Writing, "While a name is written"),
+    (On::Asking, "While it asks about names that are taken"),
 ];
 
 /// The window hears `k` where the person is.
@@ -141,9 +154,9 @@ pub fn heard(on: &[On], k: Key, m: Mods) -> bool {
         (true, false, true) => With::Shift,
         _ => With::Nothing,
     };
-    let writing = on.contains(&On::Writing);
+    let (writing, asking) = (on.contains(&On::Writing), on.contains(&On::Asking));
     // Every letter is one of the name.
-    (writing && matches!(k, Key::Char(_))) || KEYS.iter().any(|r| ((r.on == On::Everywhere && !writing) || on.contains(&r.on)) && r.with.contains(&with) && r.hears.contains(&k))
+    (writing && matches!(k, Key::Char(_))) || KEYS.iter().any(|r| ((r.on == On::Everywhere && !writing && !asking) || on.contains(&r.on)) && r.with.contains(&with) && r.hears.contains(&k))
 }
 
 /// The sheet's lines are this high.

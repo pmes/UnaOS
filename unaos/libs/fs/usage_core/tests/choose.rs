@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use matrix_core::{Kind, Volume};
 use usage_core::browse::{self, Known, Mode, ROW_H, Row, View};
 use usage_core::card::{Ask, Preview, Previews};
+use usage_core::carry::{Carrying, Ended, Give, HALF, Went};
 use usage_core::choose::outermost;
 use usage_core::face::{Effect, Input, Key, Mods, Text};
 use usage_core::fresh::{Changed, Changes};
@@ -36,6 +37,8 @@ struct Disk {
     no: Vec<&'static str>,
     news: Option<Changed>,
     lots: Vec<usize>,
+    /// A lot under way, until it has an end.
+    job: Option<Option<Ended>>,
 }
 impl Disk {
     fn new() -> Disk {
@@ -45,8 +48,9 @@ impl Disk {
         }
         m.counted("/z/one", 40, 9, 1_700_000_000);
         m.counted("/z/two", 30, 9, 1_700_000_000);
+        m.counted("/z/a.txt", 20, 9, 1_700_000_000); // a name that is there twice
         let count = Count::new(m.costs, CFG);
-        Disk { vol: m.into(), folder: "/".into(), model: None, count, trash: vec![], no: vec![], news: None, lots: vec![] }
+        Disk { vol: m.into(), folder: "/".into(), model: None, count, trash: vec![], no: vec![], news: None, lots: vec![], job: None }
     }
 }
 impl Changes for Disk {
@@ -102,7 +106,19 @@ impl Files for Disk {
         "no".into()
     }
 }
-impl usage_core::name::Hands for Disk {}
+impl usage_core::name::Hands for Disk {
+    fn carry(&mut self, _: Vec<Give>) -> Result<(), String> {
+        self.job = Some(None);
+        Ok(())
+    }
+    fn carried(&mut self) -> Option<Carrying> {
+        let e = self.job.as_mut()?.take();
+        if e.is_some() {
+            self.job = None;
+        }
+        Some(e.map_or(Carrying::Going { things: 1, of: 3, bytes: 2_000, of_bytes: 9_000 }, Carrying::Ended))
+    }
+}
 impl Bin for Disk {
     fn take(&mut self, path: &str) -> Result<Taken, String> {
         if self.no.contains(&path) {
@@ -343,6 +359,32 @@ fn keytoggle_the_choice_stays_with_its_things() {
     assert_eq!(some(&mut r, &["a.txt", "b.txt"]), "[]");
 }
 
+/// MATRIX-CARRY (LEDGER SR1918): while a lot is under way what is half written is on no list, the foot says how far it is, and a note is over
+/// that until the next key; Ctrl+Z waits; the end is taken over once.
+#[test]
+fn carry_what_is_half_written_is_on_no_list() {
+    let mut r = Rig::new();
+    [Key::End, Key::Copy, Key::Paste].iter().for_each(|&k| r.key(k, NO));
+    let foot = |r: &Rig| says(r).into_iter().find(|s| s.2 == 594).map(|s| s.0);
+    assert!(r.w.busy() && r.w.waits());
+    assert_eq!(foot(&r).unwrap(), "Copying: 1 of 3 things, 2 KB of 9 KB. Esc stops it.");
+    let row = |name: &str| Row { path: format!("/{name}"), name: name.into(), kind: Kind::File, depth: 0 };
+    let had: Vec<Row> = r.w.list().rows().to_vec();
+    let mut rows = had.clone();
+    rows.insert(1, row(&format!("{HALF}77-0")));
+    r.d.news = Some(Changed { rows: Some(rows), ..Changed::default() });
+    r.after(16);
+    assert_eq!(r.w.list().rows(), had);
+    r.key(Key::Undo, NO);
+    assert_eq!(foot(&r).unwrap(), usage_core::carry::STILL);
+    r.d.vol.borrow_mut().counted("/i 2.txt", 9, 9, 1_700_000_000);
+    r.d.job = Some(Some(Ended { went: vec![Went { from: "/i.txt".into(), to: "/i 2.txt".into(), id: 0, itself: false, leaves: false, bytes: 9, part: None }], ..Ended::default() }));
+    r.after(16);
+    assert_eq!((r.w.busy(), foot(&r).unwrap().as_str()), (false, "\u{201c}i 2.txt\u{201d} is copied to \u{201c}\u{201d}. Ctrl+Z takes that back."));
+    let i = r.w.list().selected().unwrap();
+    assert_eq!(r.w.list().rows()[i].name, "i 2.txt");
+}
+
 /// Words, and where: the bar's, the sheet's.
 struct Says(Vec<(String, i32, i32)>);
 impl Text for Says {
@@ -418,7 +460,7 @@ fn keytoggle_the_sheet_has_every_key() {
 /// THE TABLE IS TRUE BOTH WAYS. A key that is not in it for the place does nothing at all; each that is in it does something there.
 #[test]
 fn keytoggle_no_key_is_heard_that_is_not_in_the_table() {
-    let mut all: Vec<Key> = vec![Key::Enter, Key::Back, Key::Esc, Key::Up, Key::Down, Key::Left, Key::Right, Key::PageUp, Key::PageDown, Key::Home, Key::End, Key::Delete, Key::Undo, Key::All, Key::Help, Key::Rename, Key::NewFolder];
+    let mut all: Vec<Key> = vec![Key::Enter, Key::Back, Key::Esc, Key::Up, Key::Down, Key::Left, Key::Right, Key::PageUp, Key::PageDown, Key::Home, Key::End, Key::Delete, Key::Undo, Key::All, Key::Help, Key::Rename, Key::NewFolder, Key::Copy, Key::Cut, Key::Paste];
     all.extend((' '..='~').map(Key::Char));
     let at = |on: On| {
         let mut r = Rig::new();
@@ -434,6 +476,11 @@ fn keytoggle_no_key_is_heard_that_is_not_in_the_table() {
                 r.key(Key::End, NO);
                 (0..4).for_each(|_| r.key(Key::Delete, NO));
                 r.key(Key::Char('t'), NO);
+            }
+            On::Asking => {
+                [(Key::Home, NO), (Key::Enter, NO), (Key::Home, NO), (Key::Copy, NO), (Key::Back, NO), (Key::Paste, NO), (Key::Right, NO), (Key::Left, NO)].map(|(k, m)| r.key(k, m));
+                assert!(r.w.asks().is_some());
+                return r;
             }
             On::Writing => {
                 r.key(Key::End, NO);
@@ -451,7 +498,7 @@ fn keytoggle_no_key_is_heard_that_is_not_in_the_table() {
     };
     let looks = |r: &Rig| {
         let mut t = Says(vec![]);
-        (r.w.paint(Some(&mut t)), t.0, r.w.folder().to_string(), r.w.helped(), r.w.writing().cloned())
+        (r.w.paint(Some(&mut t)), t.0, r.w.folder().to_string(), r.w.helped(), r.w.writing().cloned(), r.w.asks().cloned())
     };
     for (on, _) in PARTS {
         let here: &[On] = match on {
@@ -481,12 +528,13 @@ fn keytoggle_no_key_is_heard_that_is_not_in_the_table() {
                         With::CtrlShift => BOTH,
                     };
                     // From one place or another it does something: some do nothing at an end of the list, or without a card.
-                    let moves = (0..5).any(|start| {
+                    let moves = (0..6).any(|start| {
                         let mut r = at(on);
                         match start {
                             1 => r.key(Key::End, NO),
                             2 => r.after(2_000),
                             3 => r.key(Key::Home, NO),
+                            5 => r.key(Key::Right, NO),
                             4 => [Key::Home, Key::Enter].iter().for_each(|&k| r.key(k, NO)),
                             _ => {}
                         }

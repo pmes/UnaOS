@@ -61,6 +61,8 @@ struct Disk {
     receipts: u64,
     trash: Option<Box<dyn Bin + Send>>,
     hands: Option<Box<dyn Hands + Send>>,
+    /// The text this window put on the clipboard for what it holds.
+    put: Option<String>,
 }
 
 /// A program asked to open a file: its answer is known by the receipt (Facet's), the path (Tabula's) or the url (Stria's).
@@ -334,7 +336,7 @@ impl FinderFace {
         let sizes = Sizes::new(root.clone(), "", config);
         let thumbs = crate::thumbs::service().client(root.clone());
         let fresh = Fresh::new(root.clone(), thumbs.watch(), crate::fresh::EVERY);
-        let mut disk = Disk { finder: Finder::new(root), config, folder: String::new(), sizes, fresh, walks: 0, overtaken: false, lost: false, out: Vec::new(), asked: None, heard: None, receipts: 0, trash: None, hands: None };
+        let mut disk = Disk { finder: Finder::new(root), config, folder: String::new(), sizes, fresh, walks: 0, overtaken: false, lost: false, out: Vec::new(), asked: None, heard: None, receipts: 0, trash: None, hands: None, put: None };
         let window = Window::open(&mut disk, "", w, h)?;
         Ok(FinderFace {
             window,
@@ -408,6 +410,13 @@ impl FinderFace {
                 None => return,
             },
             // A Surface says these two so, whatever window it is in.
+            SMessage::BrowserCopy => Input::Key(Key::Copy, Mods { shift: false, cmd: true }),
+            // The clipboard has another text than this window put there: the person has copied something else since.
+            SMessage::BrowserPaste(t) if self.disk.put.as_ref() != Some(t) && self.window.held_no_more() => {
+                (self.dirty, self.disk.put) = (true, None);
+                return;
+            }
+            SMessage::BrowserPaste(_) => Input::Key(Key::Paste, Mods { shift: false, cmd: true }),
             SMessage::BrowserSelectAll => Input::Key(Key::All, Mods { shift: false, cmd: true }),
             SMessage::BrowserScroll(_, dy, 0) => {
                 self.tick();
@@ -424,6 +433,20 @@ impl FinderFace {
         };
         self.tick();
         self.dirty |= self.window.input(ev, &mut self.disk);
+        if matches!(ev, Input::Key(Key::Copy | Key::Cut, _)) {
+            self.offer();
+        }
+    }
+
+    /// MATRIX-CARRY (LEDGER SR1918): what the window holds is on the clipboard too, as its whole paths, one a line. So other programs can have
+    /// them as text; GTK, which says nothing of a Ctrl+V while the clipboard has no text, says it; and the window hears by the text whether it
+    /// is still its own.
+    fn offer(&mut self) {
+        let Some(h) = self.window.just_held() else { return };
+        let root = self.disk.finder.root();
+        let text = h.things.iter().map(|(p, _)| root.join(p.trim_start_matches('/')).to_string_lossy().into_owned()).collect::<Vec<_>>().join("\n");
+        self.disk.put = Some(text.clone());
+        self.disk.out.push(SMessage::BrowserClipboardSet(text));
     }
 
     fn tick(&mut self) {
@@ -470,6 +493,10 @@ fn key(name: &str) -> Option<(Key, Mods)> {
         "Delete" => Key::Delete,
         "F1" => Key::Help,
         "F2" => Key::Rename,
+        "c" if mods.cmd && !mods.shift => Key::Copy,
+        "x" if mods.cmd && !mods.shift => Key::Cut,
+        "v" if mods.cmd && !mods.shift => Key::Paste,
+        "Insert" | "KP_Insert" if mods.shift => Key::Paste,
         "n" | "N" if mods.cmd && mods.shift => Key::NewFolder,
         "space" => Key::Char(' '),
         "question" => Key::Char('?'),
@@ -495,6 +522,8 @@ mod tests {
         assert_eq!(k("u"), Some((Key::Char('u'), false, false)));
         assert_eq!((k("Ctrl+z"), k("Meta+z")), (Some((Key::Undo, false, true)), Some((Key::Undo, false, true))));
         // KEY-TOGGLE (LEDGER SR1916).
+        // MATRIX-CARRY (LEDGER SR1918).
+        assert_eq!((["Ctrl+c", "Meta+x", "Ctrl+v", "Shift+Insert"].map(|n| k(n).unwrap().0), k("Insert")), ([Key::Copy, Key::Cut, Key::Paste, Key::Paste], None));
         // MATRIX-RENAME (LEDGER SR1917).
         assert_eq!((k("F2"), k("Ctrl+Shift+N"), k("Ctrl+n")), (Some((Key::Rename, false, false)), Some((Key::NewFolder, true, true)), None));
         assert_eq!((k("Ctrl+space"), k("Ctrl+Shift+End")), (Some((Key::Char(' '), false, true)), Some((Key::End, true, true))));

@@ -87,6 +87,10 @@ pub enum Key {
     /// Another name for what the keys are on (F2), and a new folder (Ctrl+Shift+N): the window's (MATRIX-RENAME, LEDGER SR1917).
     Rename,
     NewFolder,
+    /// Ctrl+C, Ctrl+X, Ctrl+V (MATRIX-CARRY, LEDGER SR1918): the window's own list, no other program's.
+    Copy,
+    Cut,
+    Paste,
     Char(char),
 }
 
@@ -715,7 +719,7 @@ impl Face {
                         }
                     }
                 }
-                Key::Left | Key::Right | Key::Undo | Key::Help | Key::Rename | Key::NewFolder => {} // the grid's (SR1831), the window's (SR1855, SR1916)
+                Key::Left | Key::Right | Key::Undo | Key::Help | Key::Rename | Key::NewFolder | Key::Copy | Key::Cut | Key::Paste => {} // the grid's (SR1831), the window's (SR1855, SR1916)
                 Key::Delete => match self.panel {
                     Panel::Candidates => {
                         if !self.picked.is_empty() {

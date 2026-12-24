@@ -9,6 +9,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::carry::{Carrying, Give};
 use crate::face::{Key, Mods, Text, fill, frame, rgba, tok};
 use crate::treemap::Rect;
 use crate::words;
@@ -24,6 +25,16 @@ pub trait Hands {
     fn new_folder(&mut self, _folder: &str) -> Result<String, String> {
         Err(NOT_HERE.into())
     }
+    /// Copy or move all of these, as [`crate::carry`] says: begun here, and never waited for. One lot at a time.
+    fn carry(&mut self, _what: Vec<Give>) -> Result<(), String> {
+        Err(NOT_HERE.into())
+    }
+    /// How far that is, asked once a frame; its end is said once.
+    fn carried(&mut self) -> Option<Carrying> {
+        None
+    }
+    /// Stop it: what is whole stays, of what is not nothing is left.
+    fn stop(&mut self) {}
 }
 
 pub const NOT_HERE: &str = "this window changes nothing";

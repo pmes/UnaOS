@@ -44,7 +44,7 @@ fn number(s: &Stat) -> u64 {
 }
 
 /// The folder `name` in `at`, on the same disk and no link.
-fn folder(at: impl AsFd, name: &CStr, dev: Option<u64>) -> Result<OwnedFd, Errno> {
+pub(crate) fn folder(at: impl AsFd, name: &CStr, dev: Option<u64>) -> Result<OwnedFd, Errno> {
     #[cfg(target_os = "linux")]
     let fd = {
         use rustix::fs::{ResolveFlags, openat2};

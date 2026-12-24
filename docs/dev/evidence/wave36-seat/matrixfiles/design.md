@@ -70,3 +70,6 @@ survives a stop; what a crash leaves is not swept, not silently. C accepted for 
 E yes: from the ONE key table, scrolls, Escape or ? closes; a key in the table is on the sheet, pinned.
 Conditions: 1 the Finder's cure a commit of its own, a go-red on the race by a hook, who else calls it. 2 room first on the target's device; a file that changed is said, not copied half old; a folder into itself refused; names the target cannot
 hold refused before anything is written. 3 one undo step a lot; a partial undo says what it did and did not. 4 Shift shrinking by size is the one rule. 5 una_face.rs compiles with Hands None.
+
+Later, item 3. D (GTK's Ctrl+V on an empty clipboard) WITHDRAWN: the key "Ctrl+v" is a paste in Stria's editor and a keydown in an Aether page, so it was not "nothing new". In its place, asked for by the seat: the window puts what it holds
+on the clipboard as text, the whole paths, one a line, by SMessage::BrowserClipboardSet, which both surfaces of quartzite already obey; so GTK has a text to say Ctrl+V with, and the window hears by it whether what it holds is still meant.

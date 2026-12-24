@@ -285,23 +285,7 @@ impl Place {
             t.text(px, w as u32, h as u32, &s, 8, 15, tok(p::TEXT_PRIMARY, d), (8, b.x - 4));
         }
         if let Some(q) = &self.question {
-            let (keep, remove) = buttons(q, w, h);
-            let top = keep.y - 8 - LINE * lines(q, w).len() as i32;
-            fill(px, w, h, Rect::new(0, top, w, h - top), tok(p::SURFACE_OVERLAY, d));
-            fill(px, w, h, Rect::new(0, top, w, 2), rgba(p::STATUS_CRITICAL));
-            for (r, on) in [(keep, !q.remove), (remove, q.remove)] {
-                fill(px, w, h, r, tok(p::SURFACE_CONTENT, d));
-                frame(px, w, h, r, if on { 2 } else { 1 }, if on { rgba(p::ACCENTS[0]) } else { tok(p::LINE_CONTROL, d) });
-            }
-            if let Some(t) = labels.as_deref_mut() {
-                let ink = tok(p::TEXT_PRIMARY, d);
-                for (k, s) in lines(q, w).iter().enumerate() {
-                    t.text(px, w as u32, h as u32, s, 8, top + 14 + k as i32 * LINE, ink, (8, w - 8));
-                }
-                for (r, s) in [(keep, trash::KEEP), (remove, trash::REMOVE)] {
-                    t.text(px, w as u32, h as u32, s, r.x + 10, r.y + 14, ink, (r.x, r.x + r.w));
-                }
-            }
+            paint_question(px, w, h, d, &q.words, [trash::KEEP, trash::REMOVE], q.remove, rgba(p::STATUS_CRITICAL), labels);
         }
     }
 }
@@ -312,13 +296,37 @@ fn sort(things: &mut [Thing]) {
     things.sort_by(|a, b| b.taken.when.cmp(&a.taken.when).then_with(|| a.name().cmp(b.name())).then_with(|| a.at.cmp(&b.at)));
 }
 
-/// The question's sentence, whole, in a window `w` wide.
-fn lines(q: &Question, w: i32) -> Vec<String> {
-    wrap(&q.words, ((w - 16) / words::CHAR_PX).max(12) as usize)
+/// A question across the foot of a window `w x h`: its sentence, whole, under a line of `edge`; its two answers, the one chosen framed.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_question(px: &mut [u8], w: i32, h: i32, d: bool, says: &str, answer: [&str; 2], second: bool, edge: [u8; 4], t: Option<&mut dyn Text>) {
+    use palette_core as p;
+    let lines = wrap(says, ((w - 16) / words::CHAR_PX).max(12) as usize);
+    let (a, b) = answers(h);
+    let top = a.y - 8 - LINE * lines.len() as i32;
+    fill(px, w, h, Rect::new(0, top, w, h - top), tok(p::SURFACE_OVERLAY, d));
+    fill(px, w, h, Rect::new(0, top, w, 2), edge);
+    for (r, on) in [(a, !second), (b, second)] {
+        fill(px, w, h, r, tok(p::SURFACE_CONTENT, d));
+        frame(px, w, h, r, if on { 2 } else { 1 }, if on { rgba(p::ACCENTS[0]) } else { tok(p::LINE_CONTROL, d) });
+    }
+    if let Some(t) = t {
+        let ink = tok(p::TEXT_PRIMARY, d);
+        for (k, s) in lines.iter().enumerate() {
+            t.text(px, w as u32, h as u32, s, 8, top + 14 + k as i32 * LINE, ink, (8, w - 8));
+        }
+        for (r, s) in [(a, answer[0]), (b, answer[1])] {
+            t.text(px, w as u32, h as u32, s, r.x + 10, r.y + 14, ink, (r.x, r.x + r.w));
+        }
+    }
 }
 
 /// Where "Keep them" and "Remove them" are, in a window `w x h`.
 pub fn buttons(_: &Question, _w: i32, h: i32) -> (Rect, Rect) {
+    answers(h)
+}
+
+/// The two answers of a question, in a window `h` high.
+pub fn answers(h: i32) -> (Rect, Rect) {
     let y = h - BUTTON_H - 6;
     (Rect::new(8, y, 84, BUTTON_H), Rect::new(104, y, 96, BUTTON_H))
 }

@@ -17,6 +17,8 @@ pub enum Step {
     ToTrash(Vec<(Taken, Option<Part>)>),
     /// What was at `from` is at `to`, in the same folder.
     Renamed { from: String, to: String, id: u64 },
+    /// These went to another folder: moved (from, to, number), copied (to, number), and the originals of what is on another disk now.
+    Carried { moved: Vec<(String, String, u64)>, copied: Vec<(String, u64)>, originals: Vec<(Taken, Option<Part>)> },
     /// A folder that was not there before.
     Made { path: String, id: u64 },
 }
@@ -37,7 +39,7 @@ impl Journal {
     /// What `is` in the Trash no longer: no step brings it back.
     pub fn forget(&mut self, is: impl Fn(&Taken) -> bool) {
         for s in &mut self.0 {
-            if let Step::ToTrash(v) = s {
+            if let Step::ToTrash(v) | Step::Carried { originals: v, .. } = s {
                 v.retain(|(t, _)| !is(t));
             }
         }

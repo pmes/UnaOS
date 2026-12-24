@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use bandy::{SMessage, TabulaCommand};
 use matrix::bin::HostTrash;
 use matrix::face::FinderFace;
+use matrix::hands::HostHands;
 use usage_core::Panel;
 use usage_core::browse::Mode;
 use usage_core::model::Config;
@@ -21,12 +22,22 @@ impl Person {
         let config = Config { now: 4_000_000_000, old_days: Some(365), old_min_blocks: 1, whole_volume: false };
         let mut f = FinderFace::open(d.to_path_buf(), config, 900, 400).unwrap();
         f.trash_in(Box::new(HostTrash::new(d.to_path_buf(), Some(d.to_path_buf()))));
+        f.hands_in(Box::new(HostHands::new(d.to_path_buf())));
         Person(f)
     }
     /// THE ONLY WAY anything is said to the window here. What the line at the foot says then.
     fn keys(&mut self, keys: &str) -> String {
         for k in keys.split(' ') {
-            self.0.on(&SMessage::BrowserKey(k.into()));
+            self.0.on(&match k {
+                // As GTK says these.
+                "Ctrl+c" => SMessage::BrowserCopy,
+                "Ctrl+a" => SMessage::BrowserSelectAll,
+                k => SMessage::BrowserKey(k.into()),
+            });
+            let mut c = k.chars();
+            if let (Some(l), None) = (c.next(), c.next()) {
+                self.0.on(&SMessage::BrowserText(l.into()));
+            }
             self.0.frame();
         }
         self.0.window.note().unwrap_or_default().to_string()
@@ -205,4 +216,52 @@ fn keyboard_a_lot_and_the_sizes() {
     let (t, said) = (Instant::now(), p.keys("Ctrl+z"));
     println!("MEASURE 2,000 with their sizes counted: to the Trash {went:?}, back {:?}", t.elapsed());
     assert_eq!((said.as_str(), p.0.walks()), ("2000 things are back.", walks));
+}
+
+/// MATRIX-RENAME and MATRIX-CARRY (LEDGER SR1917, SR1918) without a pointer: a folder made and named, things moved into it and copied back, the question
+/// about a taken name both ways, a name given and taken back, all of it undone; in the list, among the pictures and by size.
+#[test]
+fn keyboard_names_and_copies_without_a_pointer() {
+    let d = folder();
+    let mut p = Person::at(d.path());
+    let was: Vec<_> = p.0.window.list().rows().to_vec();
+    let done = |p: &mut Person| {
+        p.until("it is done", |f| !f.window.busy());
+        p.0.window.note().unwrap_or_default().to_string()
+    };
+    p.keys("Ctrl+Shift+N N e w Return");
+    assert_eq!(p.chosen(), "New");
+    p.keys("End Shift+Up Ctrl+x");
+    while p.chosen() != "New" {
+        p.keys("Up");
+    }
+    p.keys("Return Shift+Insert");
+    assert_eq!(done(&mut p), "2 things are moved to \u{201c}New\u{201d}. Ctrl+Z takes that back.");
+    // Among the pictures: one copied beside itself, then into the folder around, where nothing has its name.
+    p.keys("g Home Ctrl+c Shift+Insert");
+    assert!(done(&mut p).contains("file58 2.txt"));
+    p.keys("Ctrl+c BackSpace Shift+Insert");
+    assert!(done(&mut p).contains("\u{201c}file58 2.txt\u{201d} is copied"));
+    // Again: its name is taken. Escape, then the one answer, then the other.
+    p.keys("Shift+Insert Escape");
+    assert_eq!(p.0.window.note(), Some(usage_core::carry::NOTHING_DONE));
+    p.keys("Shift+Insert Right Return");
+    assert_eq!(p.0.window.note(), Some(usage_core::carry::NOTHING_DONE));
+    p.keys("Shift+Insert Return");
+    assert!(done(&mut p).contains("\u{201c}file58 2 2.txt\u{201d} is copied"));
+    // Its name, by size.
+    p.keys("g u");
+    p.until("by size", |f| f.window.by_size().is_some());
+    p.keys("Home F2 Ctrl+a B i g Return");
+    assert!(p.0.window.note().unwrap().contains("is called \u{201c}Big\u{201d} now"));
+    // All of it back, the last first.
+    let mut steps = 0;
+    while { p.keys("Ctrl+z"); done(&mut p) != trash::NOTHING } {
+        steps += 1;
+        assert!(steps < 20);
+    }
+    assert_eq!(steps, 7);
+    p.keys("Escape Escape");
+    let now: Vec<_> = p.0.window.list().rows().iter().filter(|r| r.name != ".Trash").cloned().collect();
+    assert_eq!(now, was);
 }

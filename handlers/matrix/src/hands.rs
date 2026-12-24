@@ -2,15 +2,17 @@
 // Copyright (C) 2026 The Architect & Una
 
 //! CHARTER: Matrix — shared-core's host face. MATRIX-RENAME (LEDGER SR1917): the host's disk under the file window's [`Hands`]: another name, a new
-//! folder. Every one is a single call that finds a place taken and says so ([`rename_new`]); no link is followed on the way to a thing or at it;
-//! nothing here removes anything.
+//! folder, and a lot to copy or move (MATRIX-CARRY, SR1918), which a thread does ([`crate::carry`]). Every one is a single call that finds a place taken and says so ([`rename_new`]); no link is followed on the way to a thing or at it;
+//! nothing here removes anything of a person's.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use usage_core::carry::{Carrying, Give};
 use usage_core::name::{self, Hands, Holds, NEW_FOLDER, nth, refused};
 
 use crate::bin::{inside, rename_new, words};
+use crate::carry::Job;
 
 /// How many names a new folder tries.
 const TRIES: usize = 10_000;
@@ -18,11 +20,12 @@ const TRIES: usize = 10_000;
 /// The hands of a window on `root`.
 pub struct HostHands {
     root: PathBuf,
+    job: Option<Job>,
 }
 
 impl HostHands {
     pub fn new(root: PathBuf) -> HostHands {
-        HostHands { root: std::fs::canonicalize(&root).unwrap_or(root) }
+        HostHands { root: std::fs::canonicalize(&root).unwrap_or(root), job: None }
     }
 }
 
@@ -72,6 +75,26 @@ impl Hands for HostHands {
             }
         }
         Err("there are too many new folders here already".into())
+    }
+
+    fn carry(&mut self, what: Vec<Give>) -> Result<(), String> {
+        if self.job.is_some() {
+            return Err("one lot is still on its way".into());
+        }
+        self.job = Some(Job::begin(self.root.clone(), what, None)?);
+        Ok(())
+    }
+    fn carried(&mut self) -> Option<Carrying> {
+        let far = self.job.as_ref()?.far();
+        if matches!(far, Carrying::Ended(_)) {
+            self.job = None;
+        }
+        Some(far)
+    }
+    fn stop(&mut self) {
+        if let Some(j) = &self.job {
+            j.stop();
+        }
     }
 }
 
