@@ -108,3 +108,5 @@ H3 only the nearest document is asked: RED rc=101 script_is_told_nothing_of_a_re
 H19 a frame refused for its address stays a readable about:blank: RED rc=101 a_frame_does_not_reach_into_the_persons_network | 'assertion `left == right` failed: http://8.8.8.8/   left: ["about:blank about:blank 0 0", "about:blank about:blank 0 0"]' | reverted, unchanged
 H-control nothing taken out: GREEN rc=0  | '' | reverted, unchanged
 H20 a refusal is said by whichever page comes first: RED rc=101 a_refusal_is_said_where_it_belongs | 'assertion `left == right` failed: 0   left: 0' | reverted, unchanged
+J9 a frame's realm stays behind: RED rc=101 the_page_stays_the_page | 'assertion `left == right` failed   left: "message: page page; click: frame frame; key: frame frame"' | reverted, unchanged
+J9-control nothing taken out: GREEN rc=0  | '' | reverted, unchanged

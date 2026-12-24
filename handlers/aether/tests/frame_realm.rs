@@ -448,3 +448,29 @@ fn who_may_navigate_whom() {
     quiet(&mut e);
     assert_eq!(eval(&mut e, "i.contentDocument.URL + i.contentWindow.origin"), "about:blankhttp://framerealm.localhost");
 }
+
+/// AETHER-REALM-LEFT (LEDGER SR1775): a listener of a frame of the page's origin has run, last of all: by a message, a click, a
+/// key. The page's next script is the page's.
+#[test]
+fn the_page_stays_the_page() {
+    use aether::api::events::Event;
+    let mut out = Vec::new();
+    for road in ["message", "click", "key"] {
+        let mut e = page("<iframe id=i srcdoc=\"<title>frame</title><body style='margin:0'><input style='height:20px'><script>for (const t of ['message', 'mousedown', 'mouseup', 'click', 'keydown', 'keyup']) addEventListener(t, () => 0)</script>\"></iframe>");
+        if road != "message" {
+            for ev in [Event::MouseMove(9.0, 9.0), Event::MouseDown(9.0, 9.0), Event::MouseUp(9.0, 9.0)] {
+                e.handle_event(ev);
+            }
+        }
+        if road == "key" {
+            quiet(&mut e);
+            e.handle_event(Event::KeyDown("Down".into()));
+        }
+        if road == "message" {
+            eval(&mut e, "i.contentWindow.postMessage(1, '*')");
+            quiet(&mut e);
+        }
+        out.push(format!("{road}: {} {}", eval(&mut e, "document.title"), eval(&mut e, "document.title")));
+    }
+    assert_eq!(out.join("; "), "message: page page; click: page page; key: page page");
+}

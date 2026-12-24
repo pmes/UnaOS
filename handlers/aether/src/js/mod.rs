@@ -585,7 +585,7 @@ pub(crate) fn enter<T>(vm: &mut Vm, label: &str, f: impl FnOnce(&mut Vm) -> T) -
         vm.budget = Some(BUDGET.with(Cell::get));
         vm.terminated = false;
     }
-    let r = guarded(label, || f(vm));
+    let realm = vm.cur_realm; let r = guarded(label, || f(vm)); vm.cur_realm = realm; // SR1775: a function called with nothing on the stack leaves its own realm the running one
     page(|p| p.depth = p.depth.saturating_sub(1));
     if outer {
         if vm.terminated {
