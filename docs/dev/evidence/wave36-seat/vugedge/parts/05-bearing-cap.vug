@@ -1,0 +1,53 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point s1p1 sketch=s1 x=-60 y=0
+point s1p2 sketch=s1 x=60 y=0
+line h0 sketch=s1 a=s1p1 b=s1p2
+point s1p3 sketch=s1 x=60 y=0
+point s1p4 sketch=s1 x=60 y=14
+line h1 sketch=s1 a=s1p3 b=s1p4
+point s1p5 sketch=s1 x=60 y=14
+point s1p6 sketch=s1 x=40 y=14
+line h2 sketch=s1 a=s1p5 b=s1p6
+point s1p7 sketch=s1 x=40 y=14
+point s1p8 sketch=s1 x=40 y=45
+line h3 sketch=s1 a=s1p7 b=s1p8
+point s1p9 sketch=s1 x=0 y=45
+arc h4 sketch=s1 centre=s1p9 r=40 start=0 end=3.14159265359
+point s1p10 sketch=s1 x=-40 y=45
+point s1p11 sketch=s1 x=-40 y=14
+line h5 sketch=s1 a=s1p10 b=s1p11
+point s1p12 sketch=s1 x=-40 y=14
+point s1p13 sketch=s1 x=-60 y=14
+line h6 sketch=s1 a=s1p12 b=s1p13
+point s1p14 sketch=s1 x=-60 y=14
+point s1p15 sketch=s1 x=-60 y=0
+line h7 sketch=s1 a=s1p14 b=s1p15
+extrude housing sketch=s1 outer=h0 dir=[0 1 0] length=36
+hole seat on=housing face=[extrude cap_start 0 0] at=[0 45] d=52 depth=thru
+sketch s2 o=[0 0 45] z=[1 0 0] x=[0 1 0]
+point s2p16 sketch=s2 x=4 y=20
+point s2p17 sketch=s2 x=8 y=20
+point s2p18 sketch=s2 x=8 y=28
+point s2p19 sketch=s2 x=4 y=28
+line r0 sketch=s2 a=s2p16 b=s2p17
+line r1 sketch=s2 a=s2p17 b=s2p18
+line r2 sketch=s2 a=s2p18 b=s2p19
+line r3 sketch=s2 a=s2p19 b=s2p16
+revolve ring sketch=s2 outer=r0 axis_o=[0 0] axis_d=[1 0] angle=6.283185307179586 as=cut into=housing
+sketch s3 o=[0 18 0] z=[0 0 1] x=[1 0 0]
+point s3p20 sketch=s3 x=33 y=0
+circle sc sketch=s3 centre=s3p20 r=3.3
+extrude screw sketch=s3 outer=sc dir=[0 0 1] length=90 as=cut into=housing
+pattern screws of=screw kind=linear dir=[-1 0 0] spacing=66 count=2
+fillet feet on=screws edges=[[edge [swept extrude h2] [swept extrude h3]] [edge [swept extrude h5] [swept extrude h6]]] r=5
+sketch s4 o=[0 0 45] z=[0 0 -1] x=[1 0 0]
+point s4p21 sketch=s4 x=-80 y=-60
+point s4p22 sketch=s4 x=80 y=-60
+point s4p23 sketch=s4 x=80 y=60
+point s4p24 sketch=s4 x=-80 y=60
+line w0 sketch=s4 a=s4p21 b=s4p22
+line w1 sketch=s4 a=s4p22 b=s4p23
+line w2 sketch=s4 a=s4p23 b=s4p24
+line w3 sketch=s4 a=s4p24 b=s4p21
+extrude split sketch=s4 outer=w0 dir=[0 0 -1] length=60 as=cut into=housing

@@ -51,3 +51,61 @@ fn a_bar_with_a_boss_of_its_own_width() {
     let got = part("wide-boss");
     assert!(((got - want) / want).abs() < 1e-12, "{got} and {want}");
 }
+
+/// The third ten parts, the four that build as first drawn, to counts of 40 million points in the drawing (run/counted.rs.txt, run/counted.txt); the
+/// wide-boss and the oil-hole shaft above have hand sums of their own.
+#[test]
+fn four_of_the_third_ten() {
+    for (name, counted) in [("05-bearing-cap", 50_038.854), ("07-cam", 19_324.981), ("09-crank-throw", 83_772.091), ("10-spur-gear", 17_579.833)] {
+        let got = part(name);
+        println!("{name}: {got:.3}, counted {counted:.3}");
+        assert!(((got - counted) / counted).abs() < 1e-5, "{name}: {got} and {counted}");
+    }
+}
+
+fn tried(name: &str) -> doc_core::Replay {
+    let p = format!("{}/../../../../docs/dev/evidence/wave36-seat/vugedge/tried/{name}.vug.txt", env!("CARGO_MANIFEST_DIR"));
+    let d = read(&std::fs::read_to_string(&p).unwrap()).unwrap_or_else(|e| panic!("{name}: {e}"));
+    replay(&d, d.tol)
+}
+
+/// RELIEF-AT-BENDS (SR1820): a suspected false refusal, kept with its two inputs: the relief hole 5 and 5.8 mm wide is said only to touch a face, 0.5
+/// and 0.1 mm clear of the bends. Whoever cures it turns this.
+#[test]
+fn a_relief_hole_said_only_to_touch() {
+    for name in ["06-false-touch-5", "06-false-touch-5.8"] {
+        let r = tried(name);
+        assert_eq!(r.failures[0].id, "relief");
+        assert!(r.failures[0].to_string().contains("only just touches another face of the body (sub-face sample on a boundary)"), "{}", r.failures[0]);
+    }
+}
+
+/// The six that do not: the line that refuses and the shape's own refusal under it. The other way named in its ledger row builds.
+#[test]
+fn six_of_the_third_ten_and_the_other_way() {
+    use doc_core::Fault;
+    fn under(f: &Fault) -> String {
+        match f {
+            Fault::Hole(doc_core::hole::HoleFault::Cut { fault, .. }) => under(fault),
+            Fault::Brep(r) => format!("{r:?}").split(", a: Id").next().unwrap().into(),
+            f => format!("{f:?}"),
+        }
+    }
+    for (name, id, step, other) in [
+        ("01-pipe-tee", "branch", "NotClosedForm { a: Cylinder, b: Cylinder }", "01-other-branch-16.9"),
+        ("02-reducing-tee", "saddle", "Unsupported(\"a rounding or a chamfer runs", "02-other-no-rounding"),
+        ("03-manifold-block", "a", "NotClosedForm { a: Cylinder, b: Cylinder }", "03-other-drillings-9"),
+        ("04-knob-blank", "scallop", "NotClosedForm { a: Cylinder, b: Sphere }", "04-other-flat-top"),
+        ("06-corner-bracket", "relief", "NotClosedForm { a: Cylinder, b: Cylinder }", "06-other-relief-beside"),
+        ("08-valve-body", "neck", "Unsupported(\"section on a cone, sphere or torus face", "08-other-no-neck"),
+    ] {
+        let r = tried(name);
+        assert_eq!(r.failures[0].id, id, "{name}");
+        let got = under(&r.failures[0].fault);
+        assert!(got.starts_with(step), "{name}: {got}");
+        let o = tried(other);
+        assert!(o.failures.is_empty() && o.bodies.len() == 1, "{other}");
+        validate(&o.bodies[0].brep, Tol::DEFAULT).unwrap();
+        println!("{other}: {:.3}", volume(&o.bodies[0].brep).unwrap());
+    }
+}

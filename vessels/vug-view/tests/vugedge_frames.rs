@@ -108,3 +108,16 @@ fn frames_the_wide_boss() {
     assert!(f.v.design.journal.faults.is_empty());
     shot(&f, "wide-boss");
 }
+
+/// The four of the third ten parts that build as first drawn.
+#[test]
+#[ignore = "writes frames"]
+fn frames_the_third_ten() {
+    for (name, to) in [("05-bearing-cap", (430.0, 300.0)), ("07-cam", (480.0, 320.0)), ("09-crank-throw", (520.0, 290.0)), ("10-spur-gear", (480.0, 340.0))] {
+        let text = std::fs::read_to_string(evidence().join(format!("parts/{name}.vug"))).expect("the part");
+        let mut f = open_at(&text, (960, 640));
+        assert!(f.v.design.journal.faults.is_empty(), "{name}");
+        turn(&mut f, to);
+        shot(&f, name);
+    }
+}

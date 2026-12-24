@@ -150,3 +150,11 @@ wave36-seat/vugedge/parts/shaft-oil-hole.vug failures 0
   shaft mass ebacf72b43c0eb46 tess ecee04c64fc1beb9
 wave36-seat/vugedge/parts/wide-boss.vug failures 0
   bar mass a87bf25b8b4fc895 tess 72febfcbf2d9810b
+wave36-seat/vugedge/parts/05-bearing-cap.vug failures 0
+  housing mass c6de7f43802839f5 tess 343e1b058759d204
+wave36-seat/vugedge/parts/07-cam.vug failures 0
+  cam mass ef54c089f05d7a57 tess 07a1d693ec1c1dba
+wave36-seat/vugedge/parts/09-crank-throw.vug failures 0
+  crank mass 46d4e85eff634f5f tess 0559565dae938b1e
+wave36-seat/vugedge/parts/10-spur-gear.vug failures 0
+  gear mass 64cc1553641d2e28 tess e02f85d0086fc573

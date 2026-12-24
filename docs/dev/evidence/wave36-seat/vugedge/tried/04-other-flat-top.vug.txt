@@ -1,0 +1,20 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point s1p1 sketch=s1 x=0 y=0
+point s1p2 sketch=s1 x=20 y=0
+line g0 sketch=s1 a=s1p1 b=s1p2
+point s1p3 sketch=s1 x=20 y=0
+point s1p4 sketch=s1 x=20 y=16
+line g1 sketch=s1 a=s1p3 b=s1p4
+point s1p5 sketch=s1 x=20 y=16
+point s1p6 sketch=s1 x=0 y=16
+line g2 sketch=s1 a=s1p5 b=s1p6
+point s1p7 sketch=s1 x=0 y=0
+line g3 sketch=s1 a=s1p6 b=s1p7
+revolve knob sketch=s1 outer=g0 axis_o=[0 0] axis_d=[0 1] angle=6.283185307179586
+sketch s2 o=[0 0 -1] z=[0 0 1] x=[1 0 0]
+point s2p8 sketch=s2 x=25 y=0
+circle s sketch=s2 centre=s2p8 r=8
+extrude scallop sketch=s2 outer=s dir=[0 0 1] length=30 as=cut into=knob
+pattern grip of=scallop kind=circular axis_o=[0 0 0] axis_d=[0 0 1] angle=full count=8
+hole nut on=knob face=[swept revolve g0] at=[0 0] d=6.8 depth=12 tip=118

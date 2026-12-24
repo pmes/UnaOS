@@ -1,0 +1,15 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[-60 0 0] z=[1 0 0] x=[0 1 0]
+point s1p1 sketch=s1 x=0 y=0
+circle ro sketch=s1 centre=s1p1 r=17
+extrude tee sketch=s1 outer=ro dir=[1 0 0] length=120
+sketch s2 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s2p2 sketch=s2 x=0 y=0
+circle bo sketch=s2 centre=s2p2 r=12
+extrude branch sketch=s2 outer=bo dir=[0 0 1] length=50 as=join into=tee
+hole run on=tee face=[extrude cap_start 0 0] at=[0 0] d=28 depth=thru
+sketch s3 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s3p3 sketch=s3 x=0 y=0
+circle bi sketch=s3 centre=s3p3 r=9
+extrude leg sketch=s3 outer=bi dir=[0 0 1] length=51 as=cut into=tee
+fillet saddle on=leg edges=[[edge [operand 0 [swept extrude ro]] [operand 1 [swept extrude bo]]]] r=3
