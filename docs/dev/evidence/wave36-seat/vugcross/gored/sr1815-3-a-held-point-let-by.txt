@@ -1,0 +1,12 @@
+file: unaos/libs/cad/brep_core/src/bool/mod.rs
+mutation:
+- if points.iter().any(|&p| !off(&geo[0][fa], p) && !off(&geo[1][fb], p)) {
++ if false && points.iter().any(|&p| !off(&geo[0][fa], p) && !off(&geo[1][fb], p)) {
+run: cargo test --offline -p brep_core --test round_specks a_floor
+rc 101; RED; reverted, bytes the same
+
+test a_floor_through_the_point_in_the_middle ... FAILED
+thread 'a_floor_through_the_point_in_the_middle' (21000) panicked at unaos/libs/cad/brep_core/tests/round_specks.rs:165:5:
+assertion `left == right` failed
+  left: "the shape could not be made there; change its size or its place a little"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.01s

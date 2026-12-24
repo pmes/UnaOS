@@ -373,6 +373,16 @@ fn revolution(s: &Surface) -> Result<Revolution, Refusal> {
     })
 }
 
+/// HALF-ROUND-FOOT (LEDGER SR1815): what two surfaces about one axis meet in where [`intersect`] says `Undecided::OnAxis`: their circles, and the points of
+/// the axis both hold, for the caller to ask its two faces about.
+pub(crate) fn circles_and_points(a: &Surface, b: &Surface, tol: Tol) -> Result<(Vec<Curve>, Vec<Vec3>), Refusal> {
+    let undecided = |_| Refusal::Undecided { a: a.kind(), b: b.kind(), why: geom_core::Undecided::OnAxis };
+    let (rings, points) = geom_core::coaxial_apart(&revolution(a)?, &revolution(b)?, tol).map_err(undecided)?;
+    let hint = if a.kind() == SurfaceKind::Plane { b.frame() } else { a.frame() };
+    let Intersection::Curves(cs) = lift(SurfaceMeet::Curves(rings.into_iter().map(Conic::Circle).collect()), hint, a, b)? else { return Ok((Vec::new(), points)) };
+    Ok((cs, points))
+}
+
 /// Whether `p` lies on the nappe a brep surface's faces use (only a cone has two: radius r0 + k v >= 0).
 fn on_face_nappe(s: &Surface, p: Vec3) -> bool {
     match s {

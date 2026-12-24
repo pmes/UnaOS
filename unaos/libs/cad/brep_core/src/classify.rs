@@ -477,9 +477,11 @@ fn in_rev_box(s: &Surface, uv: &UvBox, p: Vec3, tol: Tol) -> Result<Where, Refus
         _ => return Err(Refusal::Unsupported("a uv box on a plane")),
     };
     if rho <= tol.lin {
-        // CSINK-TIP (SR1625): a cone face that stops short of its apex does not hold it, whatever its u.
+        // CSINK-TIP (SR1625): a cone face that stops short of its apex does not hold it, whatever its u. HALF-ROUND-FOOT (LEDGER SR1815): nor a ball
+        // face its pole, nor a ring's face the place where its tube reaches the axis. Within Tol of the face's end it is still not known.
         let v = s.uv_raw(p).1;
-        if matches!(s, Surface::Cone { .. }) && (v < uv.v0 - tv || v > uv.v1 + tv) {
+        let v = if matches!(s, Surface::Torus { .. }) { v + TAU * libm::round(((uv.v0 + uv.v1) * 0.5 - v) / TAU) } else { v };
+        if v < uv.v0 - tv || v > uv.v1 + tv {
             return Ok(Where::Outside);
         }
         return Err(Refusal::Undecidable);
@@ -734,4 +736,32 @@ pub fn point_in_solid(b: &Brep, p: Vec3, tol: Tol) -> Result<Where, Refusal> {
         Located::Out => Where::Outside,
         Located::On(_) => Where::Boundary,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// HALF-ROUND-FOOT (SR1815): a place on the axis against a face that ends near it: in by more than the tolerance, out by more, and at the end, where it is
+    /// not known. The same rule for a ball (a pole), a ring whose tube reaches the axis, and a cone (its tip).
+    #[test]
+    fn a_place_on_the_axis_is_told_from_the_faces_end() {
+        let f = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap();
+        let at = |z: f64| Vec3::Z * z;
+        // Each surface, the point, its v, and the length on the face of a unit of v.
+        let all = [
+            (Surface::Sphere { f, r: 5.0 }, at(5.0), core::f64::consts::PI / 2.0, 5.0),
+            (Surface::Torus { f, major: 6.0, minor: 6.0 }, at(0.0), core::f64::consts::PI, 6.0),
+            (Surface::Cone { f, r0: 4.0, k: -1.0 }, at(4.0), 4.0, 1.0),
+        ];
+        for (s, p, v, unit) in all {
+            let told = |short: f64| in_rev_box(&s, &UvBox { u0: 0.0, u1: core::f64::consts::TAU, v0: v - 1.0, v1: v - short / unit }, p, Tol::DEFAULT);
+            for short in [1.1e-6, 1e-3, 1.0] {
+                assert_eq!(told(short), Ok(Where::Outside), "{s:?}, {short} mm short");
+            }
+            for short in [0.9e-6, 0.0, -0.9e-6, -1.1e-6, -0.5] {
+                assert_eq!(told(short), Err(Refusal::Undecidable), "{s:?}, {short} mm short");
+            }
+        }
+    }
 }

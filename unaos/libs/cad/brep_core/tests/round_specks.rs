@@ -113,3 +113,58 @@ fn a_strip_with_no_point_clear_of_its_edges_is_refused() {
         assert!(u * 10.0 > 2e-6 && w - u * 10.0 > 2e-6 && v == 2.5, "{w:e} mm wide: {u} {v}");
     }
 }
+
+/// HALF-ROUND-FOOT (LEDGER SR1815): a shaft end rounded by half its radius, cut at the very height where the rounding begins: sawn off, sawn half away,
+/// turned down to a pin. The ring's tube just reaches the shaft's axis there, so the flat meets the whole ring in a circle and a point, and the rounding
+/// holds the circle only. Refused, "a flat face and a rounded edge or a bend only touch there".
+#[test]
+fn cut_where_half_a_round_begins() {
+    let big = 12.0;
+    // Half, and a hair to either side: a thousandth of the tolerance, the tolerance, ten of it, a thousandth of a millimetre.
+    for hair in [0.0, 1e-9, -1e-9, 1e-6, -1e-6, 1e-5, -1e-5, 1e-3, -1e-3, 1.0, -1.0] {
+        let rr = 6.0 + hair;
+        for seam in [0.0f64, 0.6, PI / 2.0, 3.0] {
+            let shaft = rod(big, Vec3::ZERO, Vec3::Z, Vec3::new(seam.cos(), seam.sin(), 0.0), 30.0);
+            let rim = shaft.edges.iter().find(|e| matches!(e.curve, Curve::Circle { f, .. } if f.o.z > 1.0)).unwrap().id;
+            let round = fillet(&shaft, &[rim], rr, T).unwrap();
+            // Above the foot: the flat's own disc and a quarter round turned about the axis (Pappus: its area and its middle).
+            let (d, foot) = (big - rr, 30.0 - rr);
+            let cap = PI * d * d * rr + TAU * (d + 4.0 * rr / (3.0 * PI)) * PI * rr * rr / 4.0;
+            let all = (-90.0, 90.0);
+            let pin = rod(3.0, Vec3::Z * foot, Vec3::Z, Vec3::X, 40.0);
+            let ring = difference(&rod(50.0, Vec3::Z * foot, Vec3::Z, Vec3::X, 40.0), &pin, T).unwrap();
+            for (what, tool, off) in [("sawn off", block(-90.0, all, foot), cap), ("sawn half away", block(0.0, all, foot), cap / 2.0), ("turned down", ring, cap - PI * 9.0 * rr)] {
+                let what = format!("round {rr}, seam {seam:.1}, {what}");
+                let (rest, gone) = (difference(&round, &tool, T).unwrap_or_else(|e| panic!("{what}: {e:?}")), intersection(&round, &tool, T).unwrap_or_else(|e| panic!("{what}, off: {e:?}")));
+                let (v, r, o) = (PI * big * big * foot + cap, volume(&rest).unwrap(), volume(&gone).unwrap());
+                assert!((o - off).abs() <= 1e-12 * v && (r - (v - off)).abs() <= 1e-12 * v, "{what}: {o} and {off}, {r} of {v}");
+                for chord in [0.3, 0.05] {
+                    for b in [&rest, &gone] {
+                        assert_eq!(tessellate(b, chord, T).unwrap().mesh.boundary_loops().unwrap().len(), 0, "{what}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// HALF-ROUND-FOOT (SR1815): a turned cup whose round wall does come down to a point in its middle, and a cutter whose flat floor runs through that point:
+/// refused, saying what to do; a tenth of a millimetre lower it takes the point away, and cuts.
+#[test]
+fn a_floor_through_the_point_in_the_middle() {
+    // The wall: a quarter of a ring's tube, from the axis at height 0 up and out to 6 mm at height 6.
+    let line = |a: (f64, f64), b: (f64, f64), i: u32| Edge::Line { from: Vec2::new(a.0, a.1), to: Vec2::new(b.0, b.1), src: EntityId(i) };
+    let edges = vec![
+        line((0.0, -10.0), (10.0, -10.0), 0), line((10.0, -10.0), (10.0, 6.0), 1), line((10.0, 6.0), (6.0, 6.0), 2),
+        Edge::Arc { arc: Arc2 { centre: Vec2::new(6.0, 0.0), radius: 6.0, start: PI / 2.0, sweep: PI / 2.0 }, src: EntityId(3) }, line((0.0, 0.0), (0.0, -10.0), 4),
+    ];
+    let area = 160.0 - (36.0 - 9.0 * PI);
+    let cup = brep_core::revolve(&Profile { outer: Loop { edges, area }, holes: vec![] }, &Frame::new(Vec3::ZERO, Vec3::new(0.0, -1.0, 0.0), Vec3::X).unwrap(), Vec2::ZERO, Vec2::new(0.0, 1.0), TAU, T).unwrap();
+    let cutter = |z: f64| rod(20.0, Vec3::Z * z, Vec3::Z, Vec3::X, 40.0);
+    let e = difference(&cup, &cutter(0.0), T).unwrap_err();
+    assert_eq!(e.words(), "a rounded or tapered face comes to a point in its middle, and the other body's face runs through that point; move the cut so that it takes the point right away, or blunt the point by a small flat first");
+    let below = difference(&cup, &cutter(-0.1), T).unwrap();
+    assert!((volume(&below).unwrap() - PI * 100.0 * 9.9).abs() < 1e-9);
+    // A tenth up the point stays, and a cut across a face that comes to one is refused for that (SR1724).
+    assert_eq!(difference(&cup, &cutter(0.1), T).unwrap_err().words(), brep_core::trim::ON_AXIS);
+}

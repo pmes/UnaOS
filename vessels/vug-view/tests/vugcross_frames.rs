@@ -41,3 +41,10 @@ fn frames_the_tee_and_the_manifold() {
     picture("01-pipe-tee", (560.0, 330.0));
     picture("03-manifold-block", (430.0, 300.0));
 }
+
+/// HALF-ROUND-FOOT (SR1815): a shaft end rounded by half its radius, a flat milled to the foot of the rounding.
+#[test]
+#[ignore = "writes frames"]
+fn frames_the_half_round_flat() {
+    picture("half-round-flat", (380.0, 300.0));
+}

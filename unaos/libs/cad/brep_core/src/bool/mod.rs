@@ -92,12 +92,12 @@ use crate::classify::{
 use crate::curve::{Curve, Frame};
 use crate::section::Oval;
 use geom_core::{
-    Circle2, CircleCircle, CirclePlane, Line, Line2, LineCircle, LineCylinder, LinePlane, LineRevolution, Plane, Tol, Vec2, Vec3,
+    Circle2, CircleCircle, CirclePlane, Line, Line2, LineCircle, LineCylinder, LinePlane, LineRevolution, Plane, Tol, Undecided, Vec2, Vec3,
     circle_circle2, circle_plane, line_circle2, line_cylinder, line_plane, line_revolution,
 };
 use crate::mass::shell_volume;
 use crate::names::Source;
-use crate::surface::{Intersection, Surface, SurfaceKind, intersect};
+use crate::surface::{Intersection, Surface, SurfaceKind, circles_and_points, intersect};
 use crate::topo::{Brep, Face, Id, Name, OpKind, Role, UvBox};
 use crate::validate::validate;
 use alloc::boxed::Box;
@@ -546,6 +546,16 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                 Err(_) if near::along_bend(sa, sb, tol) => return Err(Refusal::Unsupported(near::OVER_BEND)),
                 // RIM-OPENED (SR1752): the blend of a ring and the flat or the wall its rim lies in.
                 Err(Refusal::Undecided { .. }) if rests_on(b, fb, &fedges[1], &efaces[1], sa, tol) || rests_on(a, fa, &fedges[0], &efaces[0], sb, tol) => continue,
+                // HALF-ROUND-FOOT (SR1815): a ring whose tube reaches the axis meets a flat in a circle and a point there. A point that is on neither
+                // face, or on one alone, is no meeting of the two.
+                Err(e @ Refusal::Undecided { why: Undecided::OnAxis, .. }) => {
+                    let (cs, points) = circles_and_points(sa, sb, tol)?;
+                    let off = |g: &FaceGeo, p: Vec3| matches!(in_face(g, p, tol), Ok(Where::Outside));
+                    if points.iter().any(|&p| !off(&geo[0][fa], p) && !off(&geo[1][fb], p)) {
+                        return Err(e);
+                    }
+                    if cs.is_empty() { Intersection::Empty } else { Intersection::Curves(cs) }
+                }
                 x => x?,
             };
             match meet {

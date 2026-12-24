@@ -73,3 +73,16 @@ fn a_file_that_lies_is_refused() {
         x => panic!("{x:?}"),
     }
 }
+
+/// HALF-ROUND-FOOT (LEDGER SR1815): a shaft end rounded by exactly half its radius and sawn half away at the height where the rounding begins, out and back.
+#[test]
+fn sawn_where_half_a_round_begins() {
+    let shaft = rounded(&cylinder(12.0, 30.0, T).unwrap(), 12.0, 30.0, 6.0);
+    let b = difference(&shaft, &at(&box_(40.0, 40.0, 20.0, T).unwrap(), 0.0, -20.0, 24.0), T).unwrap();
+    let back = read(&text(&b), T).unwrap().remove(0);
+    validate(&back, T).unwrap();
+    assert_eq!((back.vertices.len(), back.edges.len(), back.faces.len()), (b.vertices.len(), b.edges.len(), b.faces.len()));
+    for (x, y) in [(volume(&back).unwrap(), volume(&b).unwrap()), (area(&back).unwrap(), area(&b).unwrap())] {
+        assert!((x - y).abs() <= 1e-13 * y, "{x} {y}");
+    }
+}

@@ -1,0 +1,19 @@
+file: unaos/libs/cad/brep_core/src/classify.rs
+mutation:
+- if v < uv.v0 - tv || v > uv.v1 + tv {
++ if matches!(s, Surface::Cone { .. }) && (v < uv.v0 - tv || v > uv.v1 + tv) {
+run: cargo test --offline -p brep_core --no-fail-fast --lib --test round_specks a_
+rc 101; RED; reverted, bytes the same
+
+test classify::tests::a_place_on_the_axis_is_told_from_the_faces_end ... FAILED
+test boolean::split::tests::a_tube_with_no_seam_is_refused_by_name ... ok
+test boolean::split::tests::a_point_of_a_cut_wall_is_told_from_one_in_its_hole_or_past_its_end ... ok
+thread 'classify::tests::a_place_on_the_axis_is_told_from_the_faces_end' (20886) panicked at unaos/libs/cad/brep_core/src/classify.rs:760:17:
+assertion `left == right` failed: Sphere { f: Frame { o: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 } }, r: 5.0 }, 0.0000011 mm short
+  left: Err(Undecidable)
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.62s
+test a_strip_with_no_point_clear_of_its_edges_is_refused ... ok
+test a_floor_through_the_point_in_the_middle ... ok
+test cut_where_half_a_round_begins ... FAILED
+thread 'cut_where_half_a_round_begins' (20892) panicked at unaos/libs/cad/brep_core/tests/round_specks.rs:138:85:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.02s

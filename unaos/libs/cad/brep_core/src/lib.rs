@@ -274,6 +274,11 @@ impl Refusal {
                 kind_words(*a),
                 kind_words(*b)
             ),
+            // HALF-ROUND-FOOT (LEDGER SR1815): both faces do come to the point on the axis.
+            Refusal::Undecided { why: geom_core::Undecided::OnAxis, .. } => {
+                "a rounded or tapered face comes to a point in its middle, and the other body's face runs through that point; move the cut so that it \
+                 takes the point right away, or blunt the point by a small flat first".into()
+            }
             Refusal::Undecided { a, b, .. } => alloc::format!(
                 "{} and {} only touch there, or as good as; move one into the other a little, or clear of it",
                 kind_words(*a),

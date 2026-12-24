@@ -51,3 +51,18 @@ fn a_manifold_block() {
     assert!(((got - want) / want).abs() < 1e-12, "{got} and {want}");
     assert!((got / 162_853.191 - 1.0).abs() < 1e-5, "the count");
 }
+
+/// HALF-ROUND-FOOT (SR1815): a 24 mm shaft end rounded 6 mm, with a flat milled 3 mm beside its middle, down to the height where the rounding begins. What
+/// comes off, height by height: past the line x = 3 of a disc as wide as the shaft is there.
+#[test]
+fn a_flat_down_to_the_foot_of_half_a_round() {
+    let n = 200_000;
+    let off: f64 = (0..n).map(|i| FRAC_PI_2 * (i as f64 + 0.5) / n as f64).map(|t| {
+        let r = 6.0 + 6.0 * t.cos();
+        (r * r * (3.0 / r).acos() - 3.0 * (r * r - 9.0).sqrt()) * 6.0 * t.cos()
+    }).sum::<f64>() * FRAC_PI_2 / n as f64;
+    let whole = PI * 144.0 * 44.0 + PI * 36.0 * 6.0 + 2.0 * PI * (6.0 + 8.0 / PI) * PI * 9.0;
+    let got = part("half-round-flat");
+    println!("half-round-flat {got:.3}, by hand {:.3}", whole - off);
+    assert!((got - (whole - off)).abs() < 1e-7, "{got} and {}", whole - off);
+}
