@@ -45,6 +45,10 @@ impl View {
         self.tree.node_map.iter().find(|(_, m)| m.id().0 == n).map(|(t, _)| *t)
     }
 
+    pub(crate) fn height(&self, n: usize) -> Option<f64> {
+        Some(self.tree.taffy.layout(self.box_of(n)?).ok()?.size.height as f64)
+    }
+
     pub(crate) fn scrolled(&self, n: usize) -> Option<(f32, f32)> {
         Some(layout_core::scroll::offset(&self.tree, self.box_of(n)?))
     }
@@ -414,6 +418,7 @@ impl AetherEngine {
                 let Some(id) = self.focused_node.as_ref().and_then(|n| frames::by_container(n.id().0)).filter(|id| frames::is_remote(*id)) else { return false };
                 frames::with_post(|post| post.hub.clone()).use_it(frames::wid_of(id).unwrap_or(0));
                 match e {
+                    Event::KeyDown(k) if crate::frame_tab::is_tab(k).is_some() && self.tab_is_stuck(id) => self.tab_on(id, crate::frame_tab::is_tab(k) == Some(true)),
                     Event::KeyDown(k) if crate::api::uievents::text_follows(k) => self.views.key = Some((id, k.clone())),
                     Event::Text(t) if self.views.key.as_ref().is_some_and(|k| k.0 == id) => self.give_key(Some(t.clone())),
                     Event::KeyDown(k) => self.hand_key(id, k.clone(), None),

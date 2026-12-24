@@ -4,7 +4,7 @@
 //! AETHER-FRAME-REALM (LEDGER SR1743), the wall: every road known from a frame of another origin into the page, and from the page
 //! into it. Each road tries to run code or read a name on the other side and says the title of the document it came out in.
 
-use aether::{frames, AetherEngine};
+use aether::{api::events::Event, frames, AetherEngine};
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
@@ -74,6 +74,7 @@ const ROADS: &str = "var T = 'return document.title', out = [];\
     go('timer text', () => { setTimeout('top.postMessage(\"timer=\" + document.title, \"*\")', 0); return 'later' });\
     go('handler', () => { document.getElementById('b').click(); return handled });\
     go('link', () => { document.getElementById('a').click(); return 'later' });\
+    go('keys', () => { document.getElementById('b').focus(); window.focus(); parent.focus(); top.focus(); return document.hasFocus() ? 'page' : 'none' });\
     top.postMessage(out.join('; '), '*');\
     addEventListener('message', e => {\
         out = [];\
@@ -90,7 +91,7 @@ fn frame() -> String {
 }
 
 const FIRST: &str = "body=frame; native=frame; postMessage=frame; prototype=frame; global=ReferenceError; document=SecurityError; top document=SecurityError; frameElement=TypeError; refusal=frame; location=frame; ";
-const LAST: &str = "eval=frame; timer text=later; handler=frameundefined; link=later";
+const LAST: &str = "eval=frame; timer text=later; handler=frameundefined; link=later; keys=none";
 
 #[test]
 fn no_road_out_of_a_frame() {
@@ -111,7 +112,7 @@ fn no_road_out_of_a_frame() {
             quiet(&mut e);
             assert_eq!(eval(&mut e, "told.join('|')"), "source=SecurityError; source function=frame; data=frame; port=frame; view=none", "{name}");
         }
-        assert_eq!(eval(&mut e, "hit.length + stolen.length + localStorage.getItem('k') + document.cookie"), "0pagek=page", "{name}");
+        assert_eq!(eval(&mut e, "hit.length + stolen.length + localStorage.getItem('k') + document.cookie + document.activeElement.nodeName + document.hasFocus()"), "0pagek=pageBODYtrue", "{name}");
     }
 }
 
@@ -157,10 +158,18 @@ fn no_leak_beside_the_wall() {
         f.focus();\
         say('selection', () => { var s = getSelection(); return s && s.anchorNode && s.anchorNode.ownerDocument.title });\
         say('current', () => document.currentScript.ownerDocument.title);\
-        top.postMessage(out.join('; '), '*')</script>";
+        top.postMessage(out.join('; '), '*'); onclick = () => top.postMessage(out.slice(3).join('; '), '*')</script>";
     let mut e = load(&format!("<div id=h contenteditable>ab</div><p id=p>text</p><script>getSelection().setBaseAndExtent(p, 0, p, 1); h.focus()</script><iframe id=i sandbox=allow-scripts srcdoc=\"{}\"></iframe>", attr(inner)));
-    assert_eq!(eval(&mut e, "told.join('|')"), "command false; related null; view true; active true; selection null; current frame");
+    assert_eq!(eval(&mut e, "told.join('|')"), "command false; selection null; current frame", "its own focus() is nothing while the page has the focus (SR1774)");
     assert_eq!(eval(&mut e, "h.textContent + document.activeElement.id"), "abh");
+    // The person gives it the focus.
+    let at: Vec<f64> = eval(&mut e, "var r = i.getBoundingClientRect(); [r.left + 20, r.top + 20].join()").split(',').map(|v| v.parse().unwrap()).collect();
+    for ev in [Event::MouseMove(at[0], at[1]), Event::MouseDown(at[0], at[1]), Event::MouseUp(at[0], at[1])] {
+        e.handle_event(ev);
+    }
+    quiet(&mut e);
+    assert_eq!(eval(&mut e, "told[1]"), "related null; view true; active true");
+    assert_eq!(eval(&mut e, "h.textContent + document.activeElement.id"), "abi");
 }
 
 /// A frame of the page's own origin gets the platform and not what the page made of its window; what is written in it runs in it.

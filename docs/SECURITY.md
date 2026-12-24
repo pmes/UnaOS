@@ -926,6 +926,10 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   frames, 16 deep, 64 MiB each. A frame of the web shows no file of this computer. Still open: a frame of the page's origin is
   under the page's policies and not its own (AETHER-FRAME-CSP-OWN); a page with a name counts as the internet's even at home, and
   nobody is asked (AETHER-ADDRESS-SPACE); pictures, stylesheets and sockets send every cookie (AETHER-COOKIE-SITE-MEDIA).
+- [x] **Who has the person's keys (AETHER-FRAME-FOCUS-TAKE, -TAB, LEDGER SR1774).** The page's own record, never a frame's word. A
+  hostile frame cannot take the focus by script, hear a key typed anywhere else, or learn that it was refused; it cannot move the
+  focus by an answer to a Tab it was not given, twice, or late. It can keep the keys once the person has clicked or tabbed into it,
+  until the next click; a frame the person clicked in may hand the keys to another frame or the page, as in Chromium.
 - [ ] Open beside it, by name: a font file one page has fetched is there for any other by its address (AETHER-FONT-STORE-SITE).
 - [x] **What documents tell each other (AETHER-FRAME-LEAK, LEDGER SR1741).** Five smaller leaks beside the open one:
   `document.activeElement` answers the iframe, never the element inside; an event's `relatedTarget` is null across documents and

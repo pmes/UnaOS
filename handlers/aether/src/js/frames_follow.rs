@@ -9,6 +9,11 @@ use crate::remote_frame::Order;
 thread_local! {
     /// The window that has the focus: a context of this engine, or None in a frame's engine while it is elsewhere.
     static FOCUS: Cell<Option<ContextId>> = const { Cell::new(Some(TOP)) };
+    /// In a frame's engine: the person is pressing on its page.
+    static PRESSING: Cell<bool> = const { Cell::new(false) };
+    /// The `<iframe>` a script calls `focus()` on, and the one that has the focus by that: it alone hears of it itself.
+    static ASKED: Cell<Option<usize>> = const { Cell::new(None) };
+    static BY_SCRIPT: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 pub(super) fn reset() {
@@ -35,6 +40,72 @@ fn window_of(el: Option<usize>) -> ContextId {
 /// it leaves and `focus` at the one it comes to (Chromium's order, frame-pointer-chromium.txt).
 pub fn focus_moves(vm: &mut Vm, new: Option<usize>) {
     window_focus(vm, Some(window_of(new)));
+    if let Some(old) = BY_SCRIPT.with(Cell::take) {
+        for ty in ["blur", "focusout"] {
+            events::fire_focus(vm, old, ty, new);
+        }
+    }
+}
+
+/// `<iframe>` `n` has the focus now: by its own `focus()` it hears so (Chromium, focus.txt), else only the window in it does.
+pub fn element_hears(vm: &mut Vm, n: usize) {
+    if ASKED.with(Cell::take) == Some(n) {
+        BY_SCRIPT.with(|b| b.set(Some(n)));
+        for ty in ["focus", "focusin"] {
+            events::fire_focus(vm, n, ty, None);
+        }
+    }
+}
+
+/// Whether a script here may move the focus: in a frame of another origin only while that has it, or the person presses on it.
+/// Else nothing happens at all, and the page is not told.
+pub fn script_may_focus() -> bool {
+    !crate::frame_identity::is_frame() || FOCUS.with(Cell::get).is_some() || PRESSING.with(Cell::get)
+}
+
+/// The same, asked by `focus()` of element `el`.
+pub fn script_focuses(el: usize) -> bool {
+    ASKED.with(|a| a.set(is_frame_el(el).map(|_| el)));
+    script_may_focus()
+}
+
+/// Whether `<iframe>` `el` shows a document of this engine that the focus is in, however deep.
+pub fn focus_is_in(el: usize) -> bool {
+    is_frame_el(el).zip(focused_window()).is_some_and(|(id, f)| f == id || tree::ancestors(f).contains(&id))
+}
+
+pub fn pressing(on: bool) {
+    PRESSING.with(|p| p.set(on));
+}
+
+pub(super) fn focused_window() -> Option<ContextId> {
+    FOCUS.with(Cell::get)
+}
+
+/// Window `id` of this engine gets the focus, and nothing in it.
+pub(super) fn focus_window(vm: &mut Vm, id: ContextId) {
+    if focused_window() != Some(id) {
+        ASKED.with(|a| a.set(None));
+        let el = tree::get(id).and_then(|c| c.container);
+        if id == TOP || el.is_some() {
+            crate::js::html::focus_update(vm, el);
+        }
+    }
+}
+
+/// `focus()` of the window of a frame of the page's origin, and of the page's.
+pub(super) fn w_focus(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    if script_may_focus() {
+        focus_window(vm, slot_id(vm, ctx));
+    }
+    Ok(Value::Undefined)
+}
+
+pub fn top_focus(vm: &mut Vm, _ctx: &CallCtx) -> JsResult<Value> {
+    if script_may_focus() {
+        focus_window(vm, TOP);
+    }
+    Ok(Value::Undefined)
 }
 
 fn window_focus(vm: &mut Vm, to: Option<ContextId>) {

@@ -110,3 +110,13 @@ H-control nothing taken out: GREEN rc=0  | '' | reverted, unchanged
 H20 a refusal is said by whichever page comes first: RED rc=101 a_refusal_is_said_where_it_belongs | 'assertion `left == right` failed: 0   left: 0' | reverted, unchanged
 J9 a frame's realm stays behind: RED rc=101 the_page_stays_the_page | 'assertion `left == right` failed   left: "message: page page; click: frame frame; key: frame frame"' | reverted, unchanged
 J9-control nothing taken out: GREEN rc=0  | '' | reverted, unchanged
+J1 a frame of another origin takes the focus by script: RED rc=101 a_frame_takes_the_focus_only_from_its_own | 'another' | reverted, unchanged
+J2 autofocus takes it: RED rc=101 a_frame_takes_the_focus_only_from_its_own | 'assertion `left == right` failed   left: "T:  | BODY true || F: w:focus +x | x true"' | reverted, unchanged
+J3 a frame gives the focus by its own word: RED rc=101 a_frame_takes_the_focus_only_from_its_own | 'another' | reverted, unchanged
+J4 the frame's word alone, the page's record holds: GREEN rc=0  | '' | reverted, unchanged
+J5 keys go to a frame that had the focus: RED rc=101 the_page_says_who_hears_the_keys | 'sandbox=allow-scripts a.focus()' | reverted, unchanged
+J6 Tab does not go into a frame: RED rc=101 tab_goes_through_a_frame_and_on | ' / ' | reverted, unchanged
+J7 past its end a frame says nothing: RED rc=101 tab_goes_through_a_frame_and_on | ' / sandbox=allow-scripts' | reverted, unchanged
+J8 a frame too busy to look keeps the person: RED rc=101 tab_is_the_persons | 'assertion `left == right` failed   left: "f"' | reverted, unchanged
+J10 f.blur() does nothing for what is in the frame: RED rc=101 the_page_says_who_hears_the_keys | ' f.blur()' | reverted, unchanged
+J11 the focus goes farther than one step: RED rc=101 the_focus_goes_no_farther | 'from a frame in a frame' | reverted, unchanged

@@ -149,7 +149,7 @@ fn subset(vm: &mut Vm, id: Wid, me: Obj) -> Option<ObjectData> {
     let w = vm.new_object(None);
     let kept = root(vm, Value::Object(w));
     let fp = vm.intr().function_proto;
-    for (name, len, f) in [("postMessage", 1, wid_post as NativeFn), ("focus", 0, w_noop), ("blur", 0, w_noop), ("close", 0, w_noop), ("replace", 1, wid_replace)] {
+    for (name, len, f) in [("postMessage", 1, wid_post as NativeFn), ("focus", 0, wid_focus), ("blur", 0, w_noop), ("close", 0, w_noop), ("replace", 1, wid_replace)] {
         let f = vm.make_native_with(name, len, f, false, Some(fp), vec![num(id as f64)]);
         vm.heap.get_mut(w).props.insert(PropertyKey::from_str(name), Prop::data(Value::Object(f), WEC));
     }
@@ -356,6 +356,19 @@ pub(super) fn may_navigate(from: Wid, to: Wid) -> bool {
         Some(s) => to == hub.top && s.top_navigation,
         None => to == hub.top && hub.used(from) || hub.around_is_of(to, from),
     }
+}
+
+/// `focus()` of a window of another origin: of a frame here, or, from a frame that has the focus, of a window elsewhere.
+fn wid_focus(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let to = wid_slot(vm, ctx);
+    if follow::script_may_focus() {
+        match tree::by_wid(to) {
+            Some(id) => follow::focus_window(vm, id),
+            None if crate::frame_identity::is_frame() => tree::with_post(|p| p.send(p.me, to, Mail::Focus)),
+            None => {}
+        }
+    }
+    Ok(Value::Undefined)
 }
 
 fn wid_post(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {

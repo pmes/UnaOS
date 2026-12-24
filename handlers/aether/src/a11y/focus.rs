@@ -119,7 +119,7 @@ pub fn radio_group(n: &NodeRef) -> Option<Vec<NodeRef>> {
     let name = attr(n, "name").filter(|v| !v.is_empty())?;
     let owner = crate::forms::form_owner(n);
     Some(
-        n.document_node()
+        n.ancestors().last().unwrap_or_else(|| n.document_node()) // SR1774: of its own document, a frame's too
             .descendants()
             .filter(|o| {
                 tag(o) == "input"
@@ -221,6 +221,9 @@ pub fn position(engine: &AetherEngine) -> Option<NodeRef> {
 
 /// Tab (`backward`: Shift+Tab): focus moves to the next stop. Returns the element focused.
 pub fn tab(engine: &mut AetherEngine, backward: bool) -> Option<NodeRef> {
+    if engine.tabs_through_frames() {
+        return engine.tab_through(backward); // SR1774
+    }
     let doc = engine.document.as_ref()?.document_node();
     let r = Rendering::of(engine);
     let cur = position(engine);

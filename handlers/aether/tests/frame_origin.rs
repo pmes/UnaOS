@@ -4,6 +4,7 @@
 //! AETHER-FRAME-LEAK (LEDGER SR1741): what the script of one document is told of another's. A page and a page inside it name
 //! elements, windows and a selection of their own; across the border there is the `<iframe>` and nothing else (Chromium 158).
 
+use aether::api::events::Event;
 use aether::AetherEngine;
 
 fn load(html: &str) -> AetherEngine {
@@ -40,7 +41,7 @@ fn page(frame: impl Fn(&str) -> String) -> AetherEngine {
         f.focus();\
         say('selection', () => { var s = document.getSelection(); return s && s.anchorNode && s.anchorNode.ownerDocument.title });\
         say('window selection', () => { var s = getSelection(); return s && s.anchorNode && s.anchorNode.ownerDocument.title });\
-        top.postMessage(out.join('; '), '*');\
+        top.postMessage(out.join('; '), '*'); onclick = () => { if (document.hasFocus()) top.postMessage('clicked: ' + out.slice(-3).join('; '), '*') };\
         </script>";
     load(&format!(
         "<!doctype html><title>page</title><input id=t><p id=p>text</p><script>\
@@ -61,7 +62,19 @@ fn each_document_names_its_own() {
     let told = "related null; view true; active true; selection page; window selection page";
     // Of another origin, each in an engine of its own (SR1743; SR1742 ran none of them): the page keeps its field, its own focus.
     for (name, mut e) in [("sandboxed", page(sandboxed)), ("data", page(data)), ("nested", page(nested))] {
-        assert_eq!(eval(&mut e, "got.join('|') + document.activeElement.id"), "related null; view true; active true; selection null; window selection nullt", "{name}");
+        assert_eq!(eval(&mut e, "got.join('|') + document.activeElement.id"), "selection null; window selection nullt", "{name}: its own focus() is nothing while the page has the focus (SR1774)");
+        // The person's click gives it the focus, and its field tells the same three things.
+        let at: Vec<f64> = eval(&mut e, "var r = i.getBoundingClientRect(); [r.left + 25, r.top + 25].join()").split(',').map(|v| v.parse().unwrap()).collect();
+        for ev in [Event::MouseMove(at[0], at[1]), Event::MouseDown(at[0], at[1]), Event::MouseUp(at[0], at[1])] {
+            e.handle_event(ev);
+        }
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while eval(&mut e, "got.length") == "1" && std::time::Instant::now() < end {
+            aether::event_loop::settle(e.js_engine.as_mut().unwrap(), 200);
+            e.tick();
+            e.render_frame();
+        }
+        assert_eq!(eval(&mut e, "got[1] + document.activeElement.id"), "clicked: related null; view true; active truei", "{name}");
     }
     for (name, mut e) in [("same origin", page(same))] {
         assert_eq!(eval(&mut e, "got.join('|')"), told, "{name}: what the frame is told");

@@ -1,0 +1,118 @@
+== two frames side by side, same origin
+  click F1 || T: w:blur | f true || F: w:focus +F1 | F1 true || G:  | BODY false
+  F, which has the focus: F2.focus() || T:  | f true || F: -F1 +F2 | F2 true || G:  | BODY false
+  G, which has not: G2.focus() || T:  | g true || F: -F2 w:blur | BODY false || G: w:focus +G2 | G2 true
+  F: parent.frames[1].focus() || T:  | g true || F:  | BODY false || G:  | G2 true
+  click F1; F: parent.focus() || T: w:focus | BODY true || F: w:focus +F1 -F1 w:blur | BODY false || G: -G2 w:blur | BODY false
+  click F1; the page: a.focus() || T: w:blur w:focus +a | a true || F: w:focus +F1 -F1 w:blur | BODY false || G:  | BODY false
+  key q || T: key q | a true || F:  | BODY false || G:  | BODY false
+  the page: a made-up Tab || T: key Tab key Tab | a true || F:  | BODY false || G:  | BODY false
+== two frames side by side, sandbox=allow-scripts
+  click F1 || T: w:blur | f true || F: w:focus +F1 | F1 true || G:  | BODY false
+  F, which has the focus: F2.focus() || T:  | f true || F: -F1 +F2 | F2 true || G:  | BODY false
+  G, which has not: G2.focus() || T:  | f true || F:  | F2 true || G:  | BODY false
+  F: parent.frames[1].focus() || T:  | g true || F: -F2 w:blur | BODY false || G: w:focus | BODY true
+  click F1; F: parent.focus() || T: w:focus | BODY true || F: w:focus +F1 -F1 w:blur | BODY false || G: w:blur | BODY false
+  click F1; the page: a.focus() || T: w:blur w:focus +a | a true || F: w:focus +F1 -F1 w:blur | BODY false || G:  | BODY false
+  key q || T: key q | a true || F:  | BODY false || G:  | BODY false
+  the page: a made-up Tab || T: key Tab key Tab | a true || F:  | BODY false || G:  | BODY false
+== a frame in a frame: same origin / same origin
+  click a || T: +a | a true || M:  | BODY false || N:  | BODY false
+  Tab || T: key Tab -a w:blur | m true || M: w:focus +M1 | M1 true || N:  | BODY false
+  Tab || T:  | m true || M: key Tab -M1 w:blur | n true || N: w:focus +N1 | N1 true
+  Tab || T:  | m true || M:  | n true || N: key Tab -N1 +N2 | N2 true
+  Tab || T:  | m true || M: w:focus +M2 | M2 true || N: key Tab -N2 w:blur | BODY false
+  Tab || T: w:focus +b | b true || M: key Tab -M2 w:blur | BODY false || N:  | BODY false
+  Tab || T: key Tab -b w:blur w:focus w:focus | BODY false || M:  | BODY false || N:  | BODY false
+  Shift+Tab || T: key Tab +b | b true || M:  | BODY false || N:  | BODY false
+  Shift+Tab || T: key Tab -b w:blur | m true || M: w:focus +M2 | M2 true || N:  | BODY false
+  Shift+Tab || T:  | m true || M: key Tab -M2 w:blur | n true || N: w:focus +N2 | N2 true
+  Shift+Tab || T:  | m true || M:  | n true || N: key Tab -N2 +N1 | N1 true
+  Shift+Tab || T:  | m true || M: w:focus +M1 | M1 true || N: key Tab -N1 w:blur | BODY false
+  Shift+Tab || T: w:focus +a | a true || M: key Tab -M1 w:blur | BODY false || N:  | BODY false
+  click M1; M: n.focus() || T: -a w:blur | m true || M: w:focus +M1 -M1 w:blur +n | n true || N: w:focus | BODY true
+  M: M1.focus() || T:  | m true || M: w:focus -n +M1 | M1 true || N: w:blur | BODY false
+  N: N1.focus() || T:  | m true || M: -M1 w:blur | n true || N: w:focus +N1 | N1 true
+== a frame in a frame: same origin / sandbox=allow-scripts
+  click a || T: +a | a true || M:  | BODY false || N:  | BODY false
+  Tab || T: key Tab -a w:blur | m true || M: w:focus +M1 | M1 true || N:  | BODY false
+  Tab || T:  | m true || M: key Tab -M1 w:blur | n true || N: w:focus +N1 | N1 true
+  Tab || T:  | m true || M:  | n true || N: key Tab -N1 +N2 | N2 true
+  Tab || T:  | m true || M: w:focus +M2 | M2 true || N: key Tab -N2 w:blur | BODY false
+  Tab || T: w:focus +b | b true || M: key Tab -M2 w:blur | BODY false || N:  | BODY false
+  Tab || T: key Tab -b w:blur w:focus w:focus | BODY false || M:  | BODY false || N:  | BODY false
+  Shift+Tab || T: key Tab +b | b true || M:  | BODY false || N:  | BODY false
+  Shift+Tab || T: key Tab -b w:blur | m true || M: w:focus +M2 | M2 true || N:  | BODY false
+  Shift+Tab || T:  | m true || M: key Tab -M2 w:blur | n true || N: w:focus +N2 | N2 true
+  Shift+Tab || T:  | m true || M:  | n true || N: key Tab -N2 +N1 | N1 true
+  Shift+Tab || T:  | m true || M: w:focus +M1 | M1 true || N: key Tab -N1 w:blur | BODY false
+  Shift+Tab || T: w:focus +a | a true || M: key Tab -M1 w:blur | BODY false || N:  | BODY false
+  click M1; M: n.focus() || T: -a w:blur | m true || M: w:focus +M1 -M1 w:blur +n | n true || N: w:focus | BODY true
+  M: M1.focus() || T:  | m true || M: w:focus -n +M1 | M1 true || N: w:blur | BODY false
+  N: N1.focus() || T:  | m true || M: -M1 w:blur | n true || N: w:focus +N1 | N1 true
+== a frame in a frame: sandbox=allow-scripts / same origin
+  click a || T: +a | a true || M:  | BODY false || N:  | BODY false
+  Tab || T: key Tab -a w:blur | m true || M: w:focus +M1 | M1 true || N:  | BODY false
+  Tab || T:  | m true || M: key Tab -M1 w:blur | n true || N: w:focus +N1 | N1 true
+  Tab || T:  | m true || M:  | n true || N: key Tab -N1 +N2 | N2 true
+  Tab || T:  | m true || M: w:focus +M2 | M2 true || N: key Tab -N2 w:blur | BODY false
+  Tab || T: w:focus +b | b true || M: key Tab -M2 w:blur | BODY false || N:  | BODY false
+  Tab || T: key Tab -b w:blur w:focus w:focus | BODY false || M:  | BODY false || N:  | BODY false
+  Shift+Tab || T: key Tab +b | b true || M:  | BODY false || N:  | BODY false
+  Shift+Tab || T: key Tab -b w:blur | m true || M: w:focus +M2 | M2 true || N:  | BODY false
+  Shift+Tab || T:  | m true || M: key Tab -M2 w:blur | n true || N: w:focus +N2 | N2 true
+  Shift+Tab || T:  | m true || M:  | n true || N: key Tab -N2 +N1 | N1 true
+  Shift+Tab || T:  | m true || M: w:focus +M1 | M1 true || N: key Tab -N1 w:blur | BODY false
+  Shift+Tab || T: w:focus +a | a true || M: key Tab -M1 w:blur | BODY false || N:  | BODY false
+  click M1; M: n.focus() || T: -a w:blur | m true || M: w:focus +M1 -M1 w:blur +n | n true || N: w:focus | BODY true
+  M: M1.focus() || T:  | m true || M: w:focus -n +M1 | M1 true || N: w:blur | BODY false
+  N: N1.focus() || T:  | m true || M: -M1 w:blur | n true || N: w:focus +N1 | N1 true
+== a frame in a frame: sandbox=allow-scripts / sandbox=allow-scripts
+  click a || T: +a | a true || M:  | BODY false || N:  | BODY false
+  Tab || T: key Tab -a w:blur | m true || M: w:focus +M1 | M1 true || N:  | BODY false
+  Tab || T:  | m true || M: key Tab -M1 w:blur | n true || N: w:focus +N1 | N1 true
+  Tab || T:  | m true || M:  | n true || N: key Tab -N1 +N2 | N2 true
+  Tab || T:  | m true || M: w:focus +M2 | M2 true || N: key Tab -N2 w:blur | BODY false
+  Tab || T: w:focus +b | b true || M: key Tab -M2 w:blur | BODY false || N:  | BODY false
+  Tab || T: key Tab -b w:blur w:focus w:focus | BODY false || M:  | BODY false || N:  | BODY false
+  Shift+Tab || T: key Tab +b | b true || M:  | BODY false || N:  | BODY false
+  Shift+Tab || T: key Tab -b w:blur | m true || M: w:focus +M2 | M2 true || N:  | BODY false
+  Shift+Tab || T:  | m true || M: key Tab -M2 w:blur | n true || N: w:focus +N2 | N2 true
+  Shift+Tab || T:  | m true || M:  | n true || N: key Tab -N2 +N1 | N1 true
+  Shift+Tab || T:  | m true || M: w:focus +M1 | M1 true || N: key Tab -N1 w:blur | BODY false
+  Shift+Tab || T: w:focus +a | a true || M: key Tab -M1 w:blur | BODY false || N:  | BODY false
+  click M1; M: n.focus() || T: -a w:blur | m true || M: w:focus +M1 -M1 w:blur +n | n true || N: w:focus | BODY true
+  M: M1.focus() || T:  | m true || M: w:focus -n +M1 | M1 true || N: w:blur | BODY false
+  N: N1.focus() || T:  | m true || M: -M1 w:blur | n true || N: w:focus +N1 | N1 true
+== a frame with no stops
+  click a || T: +a | a true || F:  | BODY false
+  Tab || T: key Tab -a w:blur | f true || F: w:focus | BODY true
+  Tab || T: w:focus +b | b true || F: key Tab w:blur | BODY false
+  Tab || T: key Tab -b w:blur w:focus w:focus | BODY false || F:  | BODY false
+  Shift+Tab || T: key Tab +b | b true || F:  | BODY false
+  Shift+Tab || T: key Tab -b w:blur | f true || F: w:focus | BODY true
+  Shift+Tab || T: w:focus +a | a true || F: key Tab w:blur | BODY false
+== a frame with no stops, sandboxed
+  click a || T: +a | a true || F:  | BODY false
+  Tab || T: key Tab -a +b | b true || F:  | BODY false
+  Tab || T: key Tab -b w:blur w:focus w:focus | BODY false || F:  | BODY false
+  Tab || T: key Tab +a | a true || F:  | BODY false
+  Shift+Tab || T: key Tab -a w:blur w:focus +b | b true || F:  | BODY false
+  Shift+Tab || T: key Tab -b +a | a true || F:  | BODY false
+  Shift+Tab || T: key Tab -a w:blur w:focus w:focus | BODY true || F:  | BODY false
+== a frame with only tabindex=-1
+  click a || T: +a | a true || F:  | BODY false
+  Tab || T: key Tab -a w:blur | f true || F: w:focus | BODY true
+  Tab || T: w:focus +b | b true || F: key Tab w:blur | BODY false
+  Tab || T: key Tab -b w:blur w:focus w:focus | BODY false || F:  | BODY false
+  Shift+Tab || T: key Tab +b | b true || F:  | BODY false
+  Shift+Tab || T: key Tab -b w:blur | f true || F: w:focus | BODY true
+  Shift+Tab || T: w:focus +a | a true || F: key Tab w:blur | BODY false
+== a frame with tabindex=2 in it
+  click a || T: +a | a true || F:  | BODY false
+  Tab || T: key Tab -a w:blur | f true || F: w:focus +t | t true
+  Tab || T:  | f true || F: key Tab -t +z | z true
+  Tab || T: w:focus +b | b true || F: key Tab -z w:blur | BODY false
+  Shift+Tab || T: key Tab -b w:blur | f true || F: w:focus +z | z true
+  Shift+Tab || T:  | f true || F: key Tab -z +t | t true
+  Shift+Tab || T: w:focus +a | a true || F: key Tab -t w:blur | BODY false

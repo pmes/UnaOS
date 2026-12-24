@@ -39,6 +39,8 @@ pub enum Mail {
     Loaded,
     /// Its engine did not use the step of that name: a scroll that moved nothing there (SR1772).
     NotUsed(u64),
+    /// The window is to have the focus, asked by a frame that has it (SR1774).
+    Focus,
     /// The frame's engine is gone: why.
     Failed(String),
     /// A line of the frame's console.

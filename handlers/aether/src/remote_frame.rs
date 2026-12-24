@@ -41,6 +41,8 @@ pub enum Order {
     Event(crate::api::events::Event),
     /// A key and the text it makes: one order, or the frame's engine might take a turn between them and send the key's `keyup`.
     Key { n: u64, key: String, text: Option<String>, fixed: bool },
+    /// Tab comes into it, as step `n` (SR1774).
+    Tab { n: u64, backward: bool },
     /// The wheel over it, as step `n` (SR1772); `fixed`: its `<iframe>` says `scrolling=no`.
     Wheel { n: u64, by: (f64, f64), fixed: bool },
     /// The pointer went out of the frame, to there.
@@ -201,6 +203,11 @@ impl Remote {
         }
     }
 
+    /// Whether it has not carried out all it was asked.
+    pub fn behind(&self) -> bool {
+        self.state.owed.load(Ordering::SeqCst) > 0
+    }
+
     pub fn busy(&self) -> bool {
         self.state.busy.load(Ordering::SeqCst) || self.state.owed.load(Ordering::SeqCst) > 0
     }
@@ -307,7 +314,12 @@ fn live(doc: &Document, size: (u32, u32), inbox: &Receiver<Order>, st: &State, w
 }
 
 fn step(e: &mut AetherEngine, n: u64, fixed: bool, wheel: Option<(f64, f64)>, key: Option<(String, Option<String>)>) {
-    if !e.take_step(n, fixed, wheel, key) {
+    let used = e.take_step(n, fixed, wheel, key);
+    answer(e, n, used);
+}
+
+fn answer(e: &AetherEngine, n: u64, used: bool) {
+    if !used {
         let _pg = crate::js::scope(&e.js_engine);
         crate::frames::with_post(|p| p.send(p.me, p.me, Mail::NotUsed(n)));
     }
@@ -323,7 +335,16 @@ fn carry_out(e: &mut AetherEngine, o: Order) -> bool {
                 crate::js::events::fire_simple(&mut js.vm, crate::js::TargetKey::Window, "resize", false, false);
             }
         }
-        Order::Event(ev) => e.handle_event(ev),
+        Order::Event(ev) => {
+            // A script may take the focus while the person presses on its page, as it could a moment later.
+            crate::js::window::frames::pressing(matches!(ev, crate::api::events::Event::MouseDown(..)));
+            e.handle_event(ev);
+            crate::js::window::frames::pressing(false);
+        }
+        Order::Tab { n, backward } => {
+            let used = e.take_tab(n, backward);
+            answer(e, n, used);
+        }
         Order::Key { n, key, text, fixed } => step(e, n, fixed, None, Some((key, text))),
         Order::Wheel { n, by, fixed } => step(e, n, fixed, Some(by), None),
         Order::Leave(x, y) => e.pointer_left(x, y),

@@ -120,32 +120,40 @@ pub(crate) fn not_used(id: ContextId, engine: u64, n: u64) {
 }
 
 /// What the person did, as the page did not do it yet.
-enum What {
+pub(super) enum What {
     Wheel { at: (f64, f64), by: (f64, f64) },
     Key(String),
 }
 
-struct Step {
-    frame: ContextId,
+pub(super) struct Step {
+    pub(super) frame: ContextId,
     engine: u64,
     n: u64,
-    when: Instant,
+    pub(super) when: Instant,
     what: What,
     /// The step of the engine around this one that it is.
     up: Option<u64>,
 }
 
+impl Step {
+    pub(super) fn is_tab(&self) -> bool {
+        matches!(&self.what, What::Key(k) if frame_tab::is_tab(k).is_some())
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Steps {
-    waiting: Vec<Step>,
+    pub(super) waiting: Vec<Step>,
     last: u64,
     /// In a frame's engine, while it carries out a step: the step's name there, and whether it was handed on.
-    now: Option<u64>,
+    pub(super) now: Option<u64>,
     handed: bool,
     /// `scrolling=no` on the `<iframe>` this engine shows its document in.
     fixed: bool,
     /// The key that is being carried out asked for a scroll that could go on to the page.
     asked: bool,
+    /// The Tab that is being carried out went past the end of this engine's page (SR1774).
+    pub(super) past: bool,
 }
 
 impl AetherEngine {
@@ -334,7 +342,7 @@ impl AetherEngine {
     }
 
     /// Hands a step to the engine of frame `id`, and keeps it.
-    fn hand(&mut self, id: ContextId, what: What, order: impl FnOnce(u64, bool) -> Order) {
+    pub(super) fn hand(&mut self, id: ContextId, what: What, order: impl FnOnce(u64, bool) -> Order) {
         self.steps.last += 1;
         self.steps.handed = true;
         let (n, fixed) = (self.steps.last, Self::fixed(id));
@@ -367,6 +375,7 @@ impl AetherEngine {
     pub(crate) fn take_step(&mut self, n: u64, fixed: bool, wheel: Option<(f64, f64)>, key: Option<(String, Option<String>)>) -> bool {
         let _pg = js::scope(&self.js_engine);
         (self.steps.now, self.steps.handed, self.steps.fixed, self.steps.asked) = (Some(n), false, fixed, wheel.is_some());
+        self.steps.past = false;
         let before = self.scrolled_so_far();
         let mut spent = false;
         if let Some((dx, dy)) = wheel {
@@ -384,6 +393,9 @@ impl AetherEngine {
             text.into_iter().for_each(|t| self.handle_event(api::events::Event::Text(t)));
         }
         self.steps.now = None;
+        if std::mem::take(&mut self.steps.past) {
+            return false;
+        }
         spent || self.steps.handed || !self.steps.asked || self.scrolled_so_far() != before || self.held_here(wheel.is_some())
     }
 
@@ -409,6 +421,13 @@ impl AetherEngine {
             let Some(i) = self.steps.waiting.iter().position(|s| (s.frame, s.engine, s.n) == (frame, engine, n)) else { continue };
             let s = self.steps.waiting.remove(i);
             if s.when.elapsed() >= ANSWER_IN || !frames::is_remote(frame) {
+                continue;
+            }
+            if let (What::Key(k), true) = (&s.what, s.is_tab()) {
+                self.tab_on(frame, frame_tab::is_tab(k) == Some(true));
+                if let Some(up) = s.up.filter(|_| std::mem::take(&mut self.steps.past)) {
+                    frames::with_post(|p| p.send(p.me, p.me, frame_mail::Mail::NotUsed(up)));
+                }
                 continue;
             }
             let (before, wheel) = (self.scrolled_so_far(), matches!(s.what, What::Wheel { .. }));

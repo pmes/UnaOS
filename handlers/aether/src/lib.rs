@@ -24,7 +24,7 @@ pub mod api;
 pub mod media;
 pub mod selection;
 pub mod frames; pub mod frame_identity; pub mod frame_mail; pub mod remote_frame; // SR1743: a frame of another origin in an engine of its own
-mod frame_paint; pub mod frame_view; pub mod frame_scroll; // SR1744, SR1772
+mod frame_paint; pub mod frame_view; pub mod frame_scroll; mod frame_tab; // SR1744, SR1772, SR1774
 pub mod chrome;
 // AETHERDEVTOOLS (SR112): the developer-tools pane — a std reader of the engine, beside the std-free chrome model.
 pub mod devtools;
@@ -1899,7 +1899,7 @@ impl AetherEngine {
                     && forms::input_type(n) != "hidden"
             })
         });
-        { let _pg = js::scope(&self.js_engine); if js::page(|p| p.focused).is_none() { self.set_focus(autofocus); } } // AETHERTEXTCHANGEFOCUSSYNC (SR1261): HTML §6.6.8 — no autofocus once a script moved focus
+        { let _pg = js::scope(&self.js_engine); if js::page(|p| p.focused).is_none() && js::window::frames::script_may_focus() { self.set_focus(autofocus); } } // AETHERTEXTCHANGEFOCUSSYNC (SR1261): HTML §6.6.8 — no autofocus once a script moved focus
         // Scripts that ran during the load may already have pushed or replaced entries (a router's
         // boot `replaceState`).
         self.drain_history_ops();

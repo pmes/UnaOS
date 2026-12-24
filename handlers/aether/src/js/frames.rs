@@ -63,7 +63,7 @@ mod remote;
 mod scroll;
 #[path = "frames_windows.rs"]
 pub(in crate::js) mod windows;
-pub use follow::{focus_moves, follow, form_base, frame_focus, has_focus, hears_no_focus, in_frame, key_target, submit};
+pub use follow::{element_hears, focus_is_in, pressing, script_focuses, script_may_focus, top_focus, focus_moves, follow, form_base, frame_focus, has_focus, hears_no_focus, in_frame, key_target, submit};
 pub use load::Loads;
 pub use message::post_message;
 pub use scroll::{root_offset, scroll_args, scroll_root};
@@ -561,9 +561,10 @@ fn define_window_members(vm: &mut Vm, id: ContextId, g: Obj) {
     member_op(vm, g, id, "postMessage", 1, w_post_message);
     member_op(vm, g, id, "open", 0, w_open);
     member_op(vm, g, id, "close", 0, w_close);
-    for name in ["stop", "focus", "blur"] {
+    for name in ["stop", "blur"] {
         member_op(vm, g, id, name, 0, w_noop);
     }
+    member_op(vm, g, id, "focus", 0, follow::w_focus);
     scroll::members(vm, id, g);
 }
 

@@ -1476,7 +1476,7 @@ pub fn install(vm: &mut Vm) {
     // `getSelection` is the Selection API's (js/selection.rs installs it on the global): the old stub that
     // shadowed it returned an object with no `collapse`/`modify` (AETHERWPT3 fold, SR138).
     for name in ["alert", "confirm", "prompt", "print", "stop", "focus", "blur", "close"] {
-        global_op(vm, name, 0, dialog_stub, Some(name));
+        global_op(vm, name, 0, if name == "focus" { frames::top_focus } else { dialog_stub }, Some(name));
     }
     // AETHERWPT3 (SR138): the window open steps (HTML §7.2.2.1), auxiliary contexts in js/frames.rs.
     global_op(vm, "open", 0, window_open, None);

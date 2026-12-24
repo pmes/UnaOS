@@ -155,6 +155,7 @@ pub(super) fn service(vm: &mut Vm) -> usize {
         match l.mail {
             Mail::Console(level, text) => crate::js::host::console_out(level, &text),
             Mail::Loaded if current => loaded(vm, id),
+            Mail::Focus => give_focus(vm, &l, id),
             Mail::NotUsed(n) if current => crate::frame_scroll::not_used(id, l.engine, n),
             Mail::Failed(why) if current => failed(vm, id, &why),
             Mail::Navigate { url, origin } => navigate(l.from, l.to, id, url, origin, current),
@@ -163,6 +164,18 @@ pub(super) fn service(vm: &mut Vm) -> usize {
         }
     }
     n
+}
+
+/// A frame gives the focus to window `id` (Chromium, focus2.txt): one that has it by this page's own record when the letter comes,
+/// not by its word; to the document around it or to a frame beside it, and to the window alone, nothing in it. Any other letter is
+/// dropped, and nobody is told.
+fn give_focus(vm: &mut Vm, l: &crate::frame_mail::Letter, id: ContextId) {
+    let holds = tree::by_wid(l.from).is_some_and(|f| follow::focused_window() == Some(f) && tree::remote(f, |r| r.engine == l.engine) == Some(true));
+    let up = tree::by_wid(l.from).and_then(tree::get).and_then(|c| c.parent);
+    let near = up.is_some() && (up == Some(id) || tree::get(id).and_then(|c| c.parent) == up);
+    if holds && near {
+        follow::focus_window(vm, id);
+    }
 }
 
 /// Window `to`, context `id` here, is asked by one of window `from` to show `url`.

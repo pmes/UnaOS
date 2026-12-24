@@ -634,13 +634,13 @@ fn focus_op(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     if !dom::is_connected(el) || super::toplayer::is_inert(el) {
         return Ok(Value::Undefined);
     }
-    focus_update(vm, Some(el)); // AETHERTEXTCHANGEFOCUSSYNC (SR1261): the ONE owner of the focus update steps (tail block); the engine adopts the move
+    if !super::window::frames::script_focuses(el) { return Ok(Value::Undefined); } focus_update(vm, Some(el)); // SR1774: a frame of another site that has not the focus does not take it; AETHERTEXTCHANGEFOCUSSYNC (SR1261): the ONE owner of the focus update steps (tail block); the engine adopts the move
     Ok(Value::Undefined)
 }
 
 fn blur_op(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_html(vm, ctx)?;
-    if page(|p| p.focused) == Some(el) {
+    if page(|p| p.focused) == Some(el) || super::window::frames::focus_is_in(el) {
         focus_update(vm, None); // AETHERTEXTCHANGEFOCUSSYNC (SR1261): commit, then blur / focusout (tail block)
     }
     Ok(Value::Undefined)
@@ -2416,7 +2416,7 @@ pub(crate) fn focus_update(vm: &mut Vm, new: Option<usize>) -> bool {
         p.focused = Some(n);
         p.change_base = base.map(|v| (n, v.clone(), v));
     });
-    if super::window::frames::hears_no_focus(n) { return true; } super::events::fire_focus(vm, n, "focus", old);
+    if super::window::frames::hears_no_focus(n) { super::window::frames::element_hears(vm, n); return true; } super::events::fire_focus(vm, n, "focus", old);
     if page(|p| p.focused) == Some(n) {
         super::events::fire_focus(vm, n, "focusin", old);
     }
