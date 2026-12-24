@@ -169,6 +169,10 @@ pub(crate) fn emit(p: &mut Program, ring: &[El], z: f64, feed: f64) {
     }
 }
 
+/// The most a contour's ramp stands off a round of its ring while it goes down, as a share of the tool's radius; the ring itself is
+/// then cut exact (CONTOUR-RAMP SR1955).
+const RAMP_CHORD: f64 = 2e-2;
+
 /// The closed profile cut along the rings at the tool radius on `side` ([`crate::offset::rings`] over
 /// [`crate::offset::side_loop`]): the corners that turn away from the tool get an exact arc about the vertex
 /// (outside: convex corners), the others the offset lines' intersection; each ring run counter-clockwise from the
@@ -190,6 +194,9 @@ fn contour(
         return Err(Refusal::DepthAboveTop);
     }
     let t = *m.tool(tool).ok_or(Refusal::UnknownTool { at: 0, tool })?;
+    if t.ramp_deg.is_some_and(|a| !(a > 0.0 && a < 90.0)) {
+        return Err(Refusal::BadParameter { what: "ramp angle outside (0, 90) degrees" });
+    }
     let r = t.radius();
     let outside = side == Side::Outside;
     let lps = crate::offset::side_loop(profile, outside, tol)?;
@@ -218,9 +225,18 @@ fn contour(
     for ring in &rs {
         let start = ring[0].start();
         p.moves.push(Move::Rapid { to: Vec3::new(start.x, start.y, m.safe_z) });
+        let mut floor = top;
         for k in 1..=n {
             let z = top - depth * (k as f64) / (n as f64);
-            p.moves.push(Move::Linear { to: Vec3::new(start.x, start.y, z), feed: f.plunge });
+            // CONTOUR-RAMP (SR1955): where the start stands in the stock, a tool that does not cut at its centre goes down along the ring.
+            let metal = !centre_cutting(&t) && m.stock.is_some_and(|st| crate::verify::in_stock(&st, start, r, z, tol));
+            p.moves.push(Move::Linear { to: Vec3::new(start.x, start.y, if metal { floor } else { z }), feed: f.plunge });
+            if metal {
+                let slope = t.ramp_deg.map_or(HELIX_SLOPE, |a| libm::tan(a * (core::f64::consts::PI / 180.0)));
+                let poly = crate::offset::flatten(ring, RAMP_CHORD * r, tol);
+                ramp_emit(&mut p, &poly, floor, z, (floor - z) / slope, f, tol);
+            }
+            floor = z;
             emit(&mut p, ring, z, f.feed);
             p.moves.push(Move::Rapid { to: Vec3::new(start.x, start.y, m.safe_z) });
         }

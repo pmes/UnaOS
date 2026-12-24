@@ -282,7 +282,7 @@ pub fn read_with(text: &str, lib: &dyn Lib) -> Result<Doc, Refusal> {
 /// expression parsed and resolved, never evaluated, and kept), every later expression reads it. [`crate::replay_with`]'s.
 pub(crate) fn read_in(text: &str, lib: &dyn Lib, overrides: &BTreeMap<String, f64>) -> Result<Doc, Refusal> {
     let mut doc: Option<Doc> = None;
-    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false, bodies: BTreeMap::new(), params: BTreeMap::new(), overrides: overrides.clone(), ents: BTreeMap::new(), at: 0, combining: BTreeMap::new(), lin: 0.0, materials: BTreeMap::new(), kinds: BTreeMap::new(), cycled: Vec::new(), touching: Vec::new(), ordered: BTreeMap::new(), standing: Vec::new(), heated: Vec::new(), warmed: BTreeMap::new(), sources: BTreeMap::new() }; // VUGDOCNAMES (SR1339): ents, at // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies; VUGDOCPARAM (SR1334): params
+    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, setup: false, photo: false, bodies: BTreeMap::new(), params: BTreeMap::new(), overrides: overrides.clone(), ents: BTreeMap::new(), at: 0, combining: BTreeMap::new(), lin: 0.0, materials: BTreeMap::new(), kinds: BTreeMap::new(), cycled: Vec::new(), touching: Vec::new(), ordered: BTreeMap::new(), standing: Vec::new(), heated: Vec::new(), warmed: BTreeMap::new(), sources: BTreeMap::new() }; // VUGDOCNAMES (SR1339): ents, at // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies; VUGDOCPARAM (SR1334): params
     for (n, raw) in text.split('\n').enumerate() {
         let line = n as u32 + 1;
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
@@ -364,6 +364,7 @@ struct State {
     decls: BTreeMap<String, (Kind, Option<String>)>,
     machine: bool,
     stock: bool,
+    setup: bool,
     /// VUGDOCPHOTOREF (SR652): a `photo` statement was read (one per document).
     photo: bool,
     /// VUGDOCBOOL (SR1332): every body (opened by an extrude / revolve with `as=new`, or a boolean) and the boolean that
@@ -1221,7 +1222,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                 lib: None, // VUGMAKEMACHINELIB (SR544)
             })
         }
-        "axis" | "tool" | "stock" | "fixture" => {
+        "axis" | "tool" | "stock" | "fixture" | "setup" => {
             no_id(&tid, line)?;
             if !st.machine {
                 return Err(Refusal { line, col: vcol, what: What::Orphan });
@@ -1235,6 +1236,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                     max_accel: f.f64("max_accel")?,
                     rapid: f.f64("rapid")?,
                 }),
+                "setup" => setup_stmt(&mut f, st, vcol)?, // MAKE-VERIFY (SR1955)
                 "tool" => {
                     let number = f.u32("number")?;
                     let kind = f.pick("kind", &TOOL_KINDS)?;
@@ -1393,7 +1395,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
 }
 
 /// VUGDOCPARAM (SR1334): every verb `statement` types besides the constraints (an unknown one is `UnknownVerb`).
-const VERBS: [&str; 38] = [
+const VERBS: [&str; 39] = [
     "sketch", "point", "line", "circle", "arc", "extrude", "revolve", "boolean", "machine", "axis", "tool", "stock",
     "fixture", "drill", "contour", "pocket", "face", "print_layers", "laser_cut", "slice", "rest", "fillet", "chamfer",
     "scan", "photo", "param", "pattern", "mirror", // VUGPATTERN (SR1351)
@@ -1404,6 +1406,7 @@ const VERBS: [&str; 38] = [
     "heat", // FEA-CONDUCTION (SR1736)
     "sweep", // SWEEP-PATH (SR1629)
     "thread", // THREAD-CALLOUT (SR1671)
+    "setup", // MAKE-VERIFY (SR1955)
 ];
 
 /// VUGDOCPARAM (SR1334): the pre-pass — each `(<expr>)` leaf of every item, left to right, parsed at its column,
@@ -1483,7 +1486,7 @@ fn axes(v: &V, line: u32) -> Result<[bool; 3], Refusal> {
 // VUGCUT (SR1560): the constraint / Op statements and the machine library live in lex_ops.rs and lex_lib.rs (pure moves).
 #[path = "lex_ops.rs"]
 mod ops;
-use ops::{CONS_VERBS, constraint, hole_fields, op_stmt, thread_fields};
+use ops::{CONS_VERBS, constraint, hole_fields, op_stmt, setup_stmt, thread_fields};
 #[path = "lex_lib.rs"]
 mod library;
 pub use library::HeldLib;

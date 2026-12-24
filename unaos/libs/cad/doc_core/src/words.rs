@@ -131,6 +131,7 @@ impl What {
             What::DuplicateKey(k) => format!("{k}= stands twice on this line; keep one"),
             What::MissingKey(k) => format!("{k}= is missing; add it"),
             What::SecondMachine => "a document has one machine; take one of the two lines away".into(),
+            What::SecondSetup => "a machine has one setup; put both figures on one line".into(),
             What::SecondStock => "a machine has one piece of stock; take one of the two lines away".into(),
             What::SecondPhoto => "a document has one photo; take one of the two lines away".into(),
             What::Orphan => "an axis, a tool, stock or a fixture belongs to a machine; put the machine's line above this one".into(),
@@ -294,7 +295,7 @@ impl Fault {
 }
 
 /// Why a machining step gives no program. Moves, regions and layers are counted from 1.
-fn make_words(e: &make_core::Refusal) -> String {
+pub(crate) fn make_words(e: &make_core::Refusal) -> String {
     use make_core::Refusal as M;
     match e {
         M::OutsideEnvelope { at, x, y, z } => format!("the tool leaves the machine's reach at move {}, at {} {} {} mm; move the part, or use a larger machine", at + 1, mm(*x), mm(*y), mm(*z)),
@@ -321,6 +322,24 @@ fn make_words(e: &make_core::Refusal) -> String {
         M::OpenLoop { layer, gap } => format!("the body is open at layer {}: its outline has a gap of {} mm; mend the body there", layer + 1, mm(*gap)),
         M::SliceInvalid { what } => shop(what).into(),
         M::StepoverLeavesCore { tool } => format!("tool {tool} leaves uncut metal between its passes; make stepover= smaller than the tool is wide"),
+        // MAKE-VERIFY (SR1955)
+        M::BelowFloor { at, past, under } if *under > 0.0 => format!("move {} goes {} mm below the stock, and under= says {} mm is free there; raise the cut, use thicker stock, or put more room under it and say so with under=", at + 1, up(*past), mm(*under)),
+        M::BelowFloor { at, past, .. } => format!("move {} goes {} mm below the stock, and nothing is said to be free there; say what lies under the stock with setup under=<mm> (a spoil board, the gap between parallels), or use thicker stock", at + 1, up(*past)),
+        M::BesideStock { at, past } => format!("move {} goes {} mm below the stock's underside beside the stock, and only what is right under it is said to be free; keep the tool over the stock there, or raise the cut", at + 1, up(*past)),
+        M::TooDeepForTool { at, tool, deep, lf } => format!("move {} cuts {} mm deep, and tool {tool} is {} mm long; use a longer tool, or cut less deep", at + 1, up(*deep), mm(*lf)),
+        M::PlungeInMetal { at, tool } => format!("move {} feeds tool {tool} straight down into solid stock, and it is not said to cut at its centre; use one that does (cc=yes), drill there first, or start the cut outside the stock", at + 1),
+        M::RapidCuts { at, tool } => format!("the fast move {} runs tool {tool} through material that is still there; cut it away first, or raise the safe height", at + 1),
+        M::Gouge { at, deep, x, y, z } => format!("move {} cuts {} mm or more into the finished part, near {} {} {}; make the cut smaller, move it, or use a narrower tool", at + 1, up(*deep), mm(*x), mm(*y), mm(*z)),
+        M::PartOutsideStock { by } => format!("the part stands {} mm outside its stock; use larger stock, or move it with origin=", up(*by)),
+        M::CheckTooLarge { .. } => "this program is too long or its stock too large to check here with a tool this small, so it is not checked; split it into documents, or check it on a larger machine".into(),
+        M::Stopped => "the check was stopped; nothing is known of this program yet".into(),
+        M::NotCheckable { what } => match *what {
+            "no stock" => "there is no stock in the document, so the program cannot be checked against it; add a stock line",
+            "no program" => "there is no program to check; add an operation, or mend the ones that failed",
+            "several parts" => "the operations cut more than one body, and one is checked at a time; keep one body a document",
+            "part not closed" | "part not meshed" | "no part" => "the finished part cannot be laid out to check against; change its shape a little",
+            _ => "the program holds a step that cannot be checked by cutting, so it is not checked",
+        }.into(),
         M::RestNoEntry { region, tool } => format!("tool {tool} has no way into what is left at place {}; use a narrower tool, or one with cc=yes", region + 1),
     }
 }
@@ -424,4 +443,9 @@ impl Reason {
             Reason::UnmatchedShape { index, kind } => format!("the measured {kind}, number {}, has no face of its kind on the body; draw it first", index + 1),
         }
     }
+}
+
+/// A length that asks for room, in mm to the hundredth, never said smaller than it is (MAKE-VERIFY SR1955).
+fn up(v: f64) -> String {
+    mm(libm::ceil(v * 100.0 - 1e-6) / 100.0)
 }

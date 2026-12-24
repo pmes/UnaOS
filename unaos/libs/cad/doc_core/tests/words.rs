@@ -45,7 +45,7 @@ fn every_what() -> Vec<What> {
         What::HeatAndTemperature { study: s("t1"), load: s("l") }, What::TimeAndReach { study: s("t1") }, What::TimeOnOther { study: s("t1"), with: s("cycle=") },
         What::HeatRest { heat: s("w") }, What::SwingOnFixed { support: s("f") }, What::SwingOnStillSupport { study: s("t1"), support: s("f") },
         What::SlidesWithFriction { contact: s("c1") }, What::StepOnFixed { support: s("f") }, What::SwingInSteps { study: s("t1"), item: s("load l") },
-        What::StepOnKind { study: s("t1"), kind: s("modal"), item: s("load l") },
+        What::StepOnKind { study: s("t1"), kind: s("modal"), item: s("load l") }, What::SecondSetup,
     ];
     // One of each: a variant that is not in the list above does not get past this match, or past the count.
     let kinds = |w: &What| match w {
@@ -60,11 +60,12 @@ fn every_what() -> Vec<What> {
         What::CycleOnKind { .. } => 47, What::ContactOnCycle { .. } => 48, What::SwingOnStill { .. } => 49, What::HeatKeys { .. } => 50, What::HeatOnKind { .. } => 51,
         What::HeatAndTemperature { .. } => 52, What::TimeAndReach { .. } => 53, What::TimeOnOther { .. } => 54, What::HeatRest { .. } => 55, What::SwingOnFixed { .. } => 56,
         What::SwingOnStillSupport { .. } => 57, What::SlidesWithFriction { .. } => 58, What::StepOnFixed { .. } => 59, What::SwingInSteps { .. } => 60, What::StepOnKind { .. } => 61,
+        What::SecondSetup => 62,
     };
     let mut got: Vec<i32> = all.iter().map(kinds).collect();
     got.sort();
     got.dedup();
-    assert_eq!(got, (0..=61).collect::<Vec<_>>(), "one of each is said");
+    assert_eq!(got, (0..=62).collect::<Vec<_>>(), "one of each is said");
     all
 }
 
@@ -173,6 +174,10 @@ fn every_machining_step_that_gives_no_program_says_what_to_change() {
         M::Unsayable { dialect: make_core::gcode::Dialect::Marlin, at: 6, what: "arc" }, M::Unsupported { line: 4, word: s("G5") }, M::Parse { line: 4, what: "R arc with equal ends" },
         M::IslandOutsideOutline { island: 0 }, M::OutlineSelfIntersects, M::NoRings, M::NoEntry { tool: 1 }, M::BadParameter { what: "chord not positive" }, M::OpenLoop { layer: 0, gap: 0.25 },
         M::SliceInvalid { what: "part thinner than the first layer" }, M::StepoverLeavesCore { tool: 1 }, M::RestNoEntry { region: 0, tool: 2 },
+        M::BelowFloor { at: 3, past: 1.8026, under: 0.0 }, M::BelowFloor { at: 3, past: 1.8026, under: 1.0 }, M::BesideStock { at: 3, past: 0.5 }, M::TooDeepForTool { at: 3, tool: 2, deep: 41.0, lf: 40.0 },
+        M::PlungeInMetal { at: 3, tool: 1 }, M::RapidCuts { at: 3, tool: 1 }, M::Gouge { at: 3, deep: 0.2, x: 1.0, y: 2.0, z: 3.0 }, M::PartOutsideStock { by: 0.5 },
+        M::CheckTooLarge { needs: 9, max: 8 }, M::Stopped, M::NotCheckable { what: "no stock" }, M::NotCheckable { what: "no program" }, M::NotCheckable { what: "several parts" },
+        M::NotCheckable { what: "part not closed" }, M::NotCheckable { what: "a move that cuts nothing" },
     ];
     let n = all.len();
     for w in ["stock size not positive", "stepover outside (0, DC]", "stepover not positive", "tool radius not positive", "rest tool not smaller than the first", "ramp angle outside (0, 90) degrees",

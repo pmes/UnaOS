@@ -234,3 +234,19 @@ pub(super) fn thread_fields(f: &mut Fields) -> Result<crate::thread::Callout, Re
     };
     Ok(crate::thread::Callout { std, pitch, length, class })
 }
+
+/// MAKE-VERIFY (SR1955): `setup [under=<mm>]`, one a document.
+pub(super) fn setup_stmt(f: &mut Fields, st: &mut State, col: u32) -> Result<Stmt, Refusal> {
+    let line = f.line;
+    if core::mem::replace(&mut st.setup, true) {
+        return Err(Refusal { line, col, what: What::SecondSetup });
+    }
+    let under = match f.opt("under") {
+        None => 0.0,
+        Some(v) => match num(&v, "under", line)? {
+            u if u >= 0.0 => u,
+            _ => return Err(bad(&v, "under", line)),
+        },
+    };
+    Ok(Stmt::Setup(make_core::Setup { under }))
+}

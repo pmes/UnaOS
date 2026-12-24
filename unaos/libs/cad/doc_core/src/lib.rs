@@ -126,6 +126,7 @@ use alloc::vec::Vec;
 
 mod diff;
 pub mod expr; // VUGDOCPARAM (SR1334)
+pub mod make; // MAKE-VERIFY (SR1955)
 pub mod hole; // VUG-HOLE-FEATURE (SR1560)
 mod from_sketch; // VUGDOCFROMSKETCH (SR516)
 mod intent;
@@ -317,6 +318,9 @@ pub enum Stmt {
     Tool(Tool),
     Stock(Stock),
     Fixture(Fixture),
+    /// MAKE-VERIFY (SR1955): `setup [under=<mm>]`, one a document, how the stock stands on the machine ([`make`]). An older build refuses it
+    /// `UnknownVerb`.
+    Setup(make_core::Setup),
     /// An Op on a feature (BP-vug-3); the refused variants are data like the rest.
     Op { id: String, on: String, op: Op },
     Scan { id: String, path: String, pose: Pose, confidence: f64 },
@@ -649,7 +653,7 @@ impl Stmt {
             Stmt::Contact { id, .. } => Some(id), // FEA-CONTACT (SR1636)
             Stmt::Thread { id, .. } => Some(id), // THREAD-CALLOUT (SR1671)
             Stmt::Material { id, .. } | Stmt::Study { id, .. } | Stmt::Support { id, .. } | Stmt::Load { id, .. } | Stmt::Heat { id, .. } => Some(id), // VUGSTUDY (SR1370)
-            Stmt::Axis(_) | Stmt::Tool(_) | Stmt::Stock(_) | Stmt::Fixture(_) | Stmt::Photo { .. } => None, // VUGDOCPHOTOREF (SR652)
+            Stmt::Axis(_) | Stmt::Tool(_) | Stmt::Stock(_) | Stmt::Fixture(_) | Stmt::Setup(_) | Stmt::Photo { .. } => None, // VUGDOCPHOTOREF (SR652)
         }
     }
 
@@ -728,6 +732,7 @@ impl Stmt {
             | Stmt::Tool(_)
             | Stmt::Stock(_)
             | Stmt::Fixture(_)
+            | Stmt::Setup(_)
             | Stmt::Scan { .. } | Stmt::Photo { .. } => Vec::new(), // VUGDOCPHOTOREF (SR652)
         }
     }
@@ -803,6 +808,7 @@ pub enum What {
     SecondMachine,
     /// A second stock for the one machine.
     SecondStock,
+    SecondSetup,
     /// An axis / tool / stock / fixture before the machine it belongs to.
     Orphan,
     /// A token where `key=value` is expected.

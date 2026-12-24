@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! CHARTER: Vug — shared-core (the face core) — the make view (MAKE-VERIFY, LEDGER SR1955): the document's program drawn over the part,
+//! what the check of it said, and what was not checked. Holds no geometry and no figure of its own: doc_core's `make` checks, make_core's
+//! program is drawn as it stands.
+//!
+//! `k` opens it on the document's program and leaves one [`Job`], the check, which the face runs off its input path as it runs a study;
+//! `k` again or Esc closes it and stops the check. A line down the left says how it stands; under it, a sentence each, what a passed
+//! check did not look at. The model may be turned meanwhile. A document changed since says so instead of its old answer.
+//!
+//! The path: fast moves pale, cutting moves in the active colour, where the part hides them darker.
+
+use crate::raster::{self, Frame as Raster, rgba};
+use crate::sketch::{ACTIVE, FieldKey, INK, REFUSED};
+use crate::study::paint::wrap;
+use crate::view::{Face, View};
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use doc_core::make::{MakeFault, check_make_watched, limits};
+use doc_core::{Doc, replay};
+use doc_core::make::make_core::{self, Checked, Move, Refusal, Vec3};
+
+/// The check to run: the document as it was when `k` was pressed, and how much it may take (node distances).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Job {
+    pub doc: Doc,
+    pub work: u64,
+}
+
+/// How the program stands.
+#[derive(Clone, Debug)]
+pub enum Said {
+    /// Being checked; the share done.
+    Checking(f64),
+    Checked(Checked),
+    Refused(String),
+}
+
+/// The open make view.
+#[derive(Clone, Debug)]
+pub struct Shown {
+    pub doc: Doc,
+    pub moves: Vec<Move>,
+    /// Where a job's program is not what it was, in the document's own sentences.
+    pub notes: Vec<String>,
+    pub said: Said,
+}
+
+/// The make view's place in the [`View`]: what is shown, the job it left, and what the face allows a check (node distances; set by the
+/// host, [`WORK`] without one).
+#[derive(Clone, Debug)]
+pub struct Make {
+    pub shown: Option<Shown>,
+    job: Option<Job>,
+    pub work: u64,
+}
+
+/// A check's allowance where the host sets none: about 15 ns each on the machine it was measured on, so half a minute.
+pub const WORK: u64 = 1 << 31;
+
+impl Default for Make {
+    fn default() -> Make {
+        Make { shown: None, job: None, work: WORK }
+    }
+}
+
+impl Make {
+    /// The check the view left, taken by the face that runs it.
+    pub fn take_job(&mut self) -> Option<Job> {
+        self.job.take()
+    }
+
+    /// Whether `job`'s answer is still waited for: the face stops a check nobody waits for.
+    pub fn wants(&self, job: &Job) -> bool {
+        self.shown.as_ref().is_some_and(|s| matches!(s.said, Said::Checking(_)) && s.doc == job.doc)
+    }
+
+    /// The share of the running check done.
+    pub fn progress(&mut self, done: f64) {
+        if let Some(Shown { said: Said::Checking(f), .. }) = &mut self.shown {
+            *f = done;
+        }
+    }
+
+    /// What `job` gave.
+    pub fn finish(&mut self, job: &Job, out: Result<Checked, MakeFault>) {
+        if !self.wants(job) {
+            return;
+        }
+        if let Some(s) = &mut self.shown {
+            s.said = match out {
+                Ok(c) => Said::Checked(c),
+                Err(e) => Said::Refused(e.words()),
+            };
+        }
+    }
+}
+
+/// THE CHECK, run wherever the face runs its jobs; `watch` hears the share done and stops it by saying no.
+pub fn execute(job: &Job, watch: &mut dyn FnMut(f64) -> bool) -> Result<Checked, MakeFault> {
+    let r = replay(&job.doc, job.doc.tol);
+    check_make_watched(&job.doc, &r, &limits(job.work), watch)
+}
+
+/// The view's keys: `k` opens the view (with no tool, pull, sketch or study open) or closes it; Esc closes it.
+pub fn key<X: Face>(view: &mut View<X>, k: &str) -> Option<bool> {
+    if view.make.shown.is_some() {
+        if k == "k" || FieldKey::of(k) == Some(FieldKey::Escape) {
+            view.make.shown = None;
+            view.make.job = None;
+            return Some(true);
+        }
+        return None;
+    }
+    let d = &view.design;
+    if k != "k" || d.pull.is_some() || d.face.is_some() || view.shell.is_some() || view.fillet.is_some() || view.hole.is_some() || view.grid.is_some() || view.thread.is_some() || view.study.open {
+        return None;
+    }
+    let doc = d.journal.doc.clone();
+    let r = replay(&doc, doc.tol);
+    let ops = |id: &str| doc.stmts.iter().any(|s| matches!(s.plain(), doc_core::Stmt::Op { id: o, .. } if o == id));
+    let notes = r.notes.iter().filter(|n| ops(&n.1)).map(|n| format!("{}: {}", n.1, n.2)).collect();
+    let (moves, said) = match r.program {
+        Some(p) => {
+            view.make.job = Some(Job { doc: doc.clone(), work: view.make.work });
+            (p.moves, Said::Checking(0.0))
+        }
+        None => {
+            let why = r.failures.iter().find(|f| ops(&f.id)).map(|f| format!("{}: {}", f.id, f.fault.words()));
+            let none = MakeFault { line: 0, id: String::new(), refusal: Refusal::NotCheckable { what: "no program" } };
+            (Vec::new(), Said::Refused(why.unwrap_or_else(|| none.words())))
+        }
+    };
+    view.make.shown = Some(Shown { doc, moves, notes, said });
+    Some(true)
+}
+
+/// The lines down the left: (the sentence, whether it is a refusal).
+pub fn lines<X: Face>(view: &View<X>) -> Vec<(String, bool)> {
+    let Some(s) = &view.make.shown else { return Vec::new() };
+    if s.doc != view.design.journal.doc {
+        return alloc::vec![("the document has changed since; k twice makes the program again".to_string(), true)];
+    }
+    let mut out = Vec::new();
+    match &s.said {
+        Said::Checking(f) => out.push((format!("making: checking the program against the stock and the part, {} percent", (f * 100.0) as u32), false)),
+        Said::Refused(w) => out.push((format!("no program: {w}"), true)),
+        Said::Checked(c) => {
+            let mm3 = |v: f64| doc_core::f64_text(libm::round(v));
+            let min = libm::ceil(c.stats().time_s / 60.0).max(1.0);
+            out.push((format!("checked: {} moves, at most {min} min of moving, {} mm3 off, {} mm3 left on beyond the part", s.moves.len(), mm3(c.removed()), mm3(c.left())), false));
+            out.push(("not checked:".to_string(), false));
+            out.extend(c.unchecked().iter().map(|w| (format!("- {w}"), false)));
+        }
+    }
+    out.extend(s.notes.iter().map(|n| (n.clone(), false)));
+    out
+}
+
+/// The path over the part, then the lines.
+pub fn overlay<X: Face>(view: &View<X>, fr: &mut Raster) {
+    let Some(s) = &view.make.shown else { return };
+    path(view, fr, &s.moves);
+    let cols = (fr.width as usize * 2 / 3 / 8).max(24);
+    let mut y = 20.0;
+    for (w, bad) in lines(view) {
+        for l in wrap(&w.to_uppercase(), cols) {
+            raster::text(fr, &l, 6.0, y, rgba(if bad { REFUSED } else { INK }));
+            y += 12.0;
+        }
+    }
+}
+
+fn path<X: Face>(view: &View<X>, fr: &mut Raster, moves: &[Move]) {
+    let eye = [view.camera.eye.x as f64, view.camera.eye.y as f64, view.camera.eye.z as f64];
+    let dim = |c: [u8; 4], n: u16, d: u16| [(c[0] as u16 * n / d) as u8, (c[1] as u16 * n / d) as u8, (c[2] as u16 * n / d) as u8, 255];
+    let (feed, fast) = (rgba(ACTIVE), dim(rgba(INK), 2, 3));
+    // One pixel's answer: whether the part is before the point there.
+    let at = |p: Vec3| -> Option<((f32, f32), bool)> {
+        let (x, y) = view.project_f64([p.x, p.y, p.z])?;
+        if !(x >= 0.0 && y >= 0.0 && x < fr.width as f64 && y < fr.height as f64) {
+            return Some(((x as f32, y as f32), false));
+        }
+        let (r, u) = (view.ray_f64(x, y).1, fr.inv_z[y as usize * fr.width as usize + x as usize] as f64);
+        let v = [p.x - eye[0], p.y - eye[1], p.z - eye[2]];
+        let depth = (v[0] * r[0] + v[1] * r[1] + v[2] * r[2]) / (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
+        Some(((x as f32, y as f32), u > 0.0 && depth > 1.0 / u + 1e-3 * depth))
+    };
+    let mut segs: Vec<((f32, f32), (f32, f32), [u8; 4])> = Vec::new();
+    let mut from: Option<Vec3> = None;
+    for mv in moves {
+        let (to, col) = match mv {
+            Move::Rapid { to } => (*to, fast),
+            Move::Linear { to, .. } | Move::Arc { to, .. } | Move::Extrude { to, .. } => (*to, feed),
+            Move::Home => {
+                from = None;
+                continue;
+            }
+            _ => continue,
+        };
+        let Some(a) = from.replace(to) else { continue };
+        let pts = points(mv, a, to);
+        let mut last = at(pts[0]);
+        for q in &pts[1..] {
+            let next = at(*q);
+            if let (Some((p, h0)), Some((q, h1))) = (last, next) {
+                segs.push((p, q, if h0 && h1 { dim(col, 2, 5) } else { col }));
+            }
+            last = next;
+        }
+    }
+    // What is hidden first, so that what is seen lies over it.
+    for hidden in [true, false] {
+        for (a, b, c) in &segs {
+            if (*c == dim(feed, 2, 5) || *c == dim(fast, 2, 5)) == hidden {
+                raster::line(fr, *a, *b, *c);
+            }
+        }
+    }
+}
+
+/// The points a move is drawn through: a straight one in eighths, so that it is hidden where the part hides it; an arc every 7.5 degrees.
+fn points(mv: &Move, a: Vec3, b: Vec3) -> Vec<Vec3> {
+    if let Move::Arc { centre, cw, .. } = mv {
+        let (dx, dy) = (a.x - centre.x, a.y - centre.y);
+        let r = libm::hypot(dx, dy);
+        let sweep = make_core::plan::arc_sweep(make_core::Vec2::new(a.x, a.y), make_core::Vec2::new(b.x, b.y), *centre, *cw, make_core::Tol::DEFAULT);
+        let n = libm::ceil(sweep / 0.1309).max(1.0) as usize;
+        let a0 = libm::atan2(dy, dx);
+        let dir = if *cw { -1.0 } else { 1.0 };
+        return (0..=n)
+            .map(|k| {
+                let t = k as f64 / n as f64;
+                let (s, c) = libm::sincos(a0 + dir * sweep * t);
+                Vec3::new(centre.x + r * c, centre.y + r * s, a.z + (b.z - a.z) * t)
+            })
+            .collect();
+    }
+    (0..=8).map(|k| a.lerp(b, k as f64 / 8.0)).collect()
+}

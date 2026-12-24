@@ -191,6 +191,7 @@ fn keys(doc: &Doc) -> Vec<String> {
                     format!("fixture:{}", fixtures)
                 }
                 Stmt::Photo { .. } => "photo".to_string(), // VUGDOCPHOTOREF (SR652): its own pseudo-id, never `stock`
+                Stmt::Setup(_) => "setup".to_string(),
                 _ => "stock".to_string(),
             },
         };

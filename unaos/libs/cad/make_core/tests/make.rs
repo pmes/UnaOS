@@ -128,7 +128,8 @@ fn contour_outside_square_is_a_larger_square_with_four_ccw_arcs() {
 
 #[test]
 fn contour_inside_square_is_the_smaller_square_and_a_clockwise_profile_is_normalised() {
-    let m = mill();
+    let mut m = mill();
+    m.tools[1].centre_cutting = Some(true); // CONTOUR-RAMP (SR1955): the start is in the stock; this test is about the ring
     let mut cw = square();
     cw.reverse();
     let op = Op::Contour { profile: cw, top: 0.0, depth: 4.0, side: Side::Inside, tool: 2, feeds: feeds() };

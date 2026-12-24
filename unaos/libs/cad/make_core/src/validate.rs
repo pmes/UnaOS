@@ -57,6 +57,27 @@ pub enum Refusal {
     // the tool is not centre-cutting), by its index in `rest::regions`.
     StepoverLeavesCore { tool: u32 },
     RestNoEntry { region: usize, tool: u32 },
+    // MAKE-VERIFY (SR1955): a program held against its setup and its finished part ([`crate::verify`]).
+    /// The tip goes `past` below the stock's floor, where `under` is free beneath it.
+    BelowFloor { at: usize, past: f64, under: f64 },
+    /// The tip goes below the stock's floor beside the stock, where nothing is said to be free.
+    BesideStock { at: usize, past: f64 },
+    /// The cut is `deep` below the stock's top and the tool is `lf` long.
+    TooDeepForTool { at: usize, tool: u32, deep: f64, lf: f64 },
+    /// A tool that does not cut at its centre fed straight down into material.
+    PlungeInMetal { at: usize, tool: u32 },
+    /// A fast move that cuts.
+    RapidCuts { at: usize, tool: u32 },
+    /// The move cuts at least `deep` into the finished part, near `x y z`.
+    Gouge { at: usize, deep: f64, x: f64, y: f64, z: f64 },
+    /// The part stands `by` outside its stock.
+    PartOutsideStock { by: f64 },
+    /// The check would need more than the caller allows: node distances, or nodes.
+    CheckTooLarge { needs: u64, max: u64 },
+    /// The caller stopped the check.
+    Stopped,
+    /// The program cannot be held against the part, by name.
+    NotCheckable { what: &'static str },
 }
 
 /// The planner's numbers for a program.
@@ -201,6 +222,29 @@ impl Program {
         match v.into_iter().next() {
             Some(r) => Err(r),
             None => Ok(s),
+        }
+    }
+}
+
+impl Refusal {
+    /// The move the refusal names, to be counted again from another start (a document's operation: MAKE-VERIFY SR1955); None where it
+    /// names none.
+    pub fn at_mut(&mut self) -> Option<&mut usize> {
+        match self {
+            Refusal::OutsideEnvelope { at, .. }
+            | Refusal::FeedAboveMax { at, .. }
+            | Refusal::BadFeed { at, .. }
+            | Refusal::RapidIntoStock { at }
+            | Refusal::FixtureCollision { at, .. }
+            | Refusal::UnknownTool { at, .. }
+            | Refusal::Unsayable { at, .. }
+            | Refusal::BelowFloor { at, .. }
+            | Refusal::BesideStock { at, .. }
+            | Refusal::TooDeepForTool { at, .. }
+            | Refusal::PlungeInMetal { at, .. }
+            | Refusal::RapidCuts { at, .. }
+            | Refusal::Gouge { at, .. } => Some(at),
+            _ => None,
         }
     }
 }

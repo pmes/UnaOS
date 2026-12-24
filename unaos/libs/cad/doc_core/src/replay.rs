@@ -163,6 +163,8 @@ pub struct Replay {
     /// Some only when the document has a machine, at least one Op, and EVERY Op generated (a Program missing an Op is
     /// not the design's Make; the failures name each).
     pub program: Option<Program>,
+    /// MAKE-VERIFY (SR1955): each operation's own moves in `program`, in order.
+    pub op_moves: Vec<crate::make::OpMoves>,
     pub failures: Vec<Failure>,
     /// RIM-OPENED (SR1752): what a statement did beyond what it names, in words: (line, id, sentence).
     pub notes: Vec<(u32, String, String)>,
@@ -594,6 +596,7 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
     let mut program: Option<Program> = None;
     let mut all = true;
     let mut cur = machine.clone();
+    let setup = crate::make::setup_of(doc);
     for (i, s) in doc.stmts.iter().enumerate() {
         let Stmt::Op { id, on, op } = s else { continue };
         let line = doc.line(i);
@@ -609,12 +612,26 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
         }
         match make_core::generate(op, m, mt) {
             Ok(p) => {
+                // MAKE-VERIFY (SR1955): held against the machine and the setup by arithmetic, here at every edit.
+                let mut bad = Vec::new();
+                make_core::setup_check(&p, m, &setup, mt, &mut bad);
+                if let Some(e) = bad.into_iter().next() {
+                    fail(&mut r, line, id, Fault::Make(e));
+                    all = false;
+                    continue;
+                }
+                if let Some(w) = crate::make::ramp_note(op, m, &p, mt) {
+                    r.notes.push((line, id.clone(), w));
+                }
                 for mv in &p.moves {
                     if let Move::ToolChange { tool } = mv {
                         m.loaded = Some(*tool);
                     }
                 }
-                program.get_or_insert_with(|| Program::new(m.units)).moves.extend(p.moves);
+                let whole = program.get_or_insert_with(|| Program::new(m.units));
+                let from = whole.moves.len();
+                whole.moves.extend(p.moves);
+                r.op_moves.push(crate::make::OpMoves { line, id: id.clone(), on: on.clone(), from, to: whole.moves.len() });
             }
             Err(e) => {
                 fail(&mut r, line, id, Fault::Make(e));

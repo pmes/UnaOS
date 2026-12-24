@@ -1,0 +1,18 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point a sketch=s x=0 y=0
+point b sketch=s x=40 y=0
+point c sketch=s x=40 y=20
+point e sketch=s x=0 y=20
+line l1 sketch=s a=a b=b
+line l2 sketch=s a=b b=c
+line l3 sketch=s a=c b=e
+line l4 sketch=s a=e b=a
+extrude p sketch=s outer=l1 dir=[0 0 1] length=10
+hole h on=p face=[extrude cap_end 0 0] at=[20 10] d=6 depth=thru
+machine pr name="pr" kind=fdm3 kinematics=cartesian units=mm envelope=[[-10 -10 0] [200 200 200]] safe_z=5 power=extruder power_max=300 ask_above=280 loaded=1
+axis axis=x min=-10 max=200 max_feed=9000 max_accel=1000 rapid=9000
+axis axis=y min=-10 max=200 max_feed=9000 max_accel=1000 rapid=9000
+axis axis=z min=0 max=200 max_feed=900 max_accel=100 rapid=900
+tool number=1 kind=nozzle dc=0.4 lf=10 apmx=0.3 nof=1 sig=0
+slice o on=p triangles=[[[0 0 0] [0 10 0] [10 10 0]] [[0 0 0] [10 10 0] [10 0 0]] [[0 0 5] [10 0 5] [10 10 5]] [[0 0 5] [10 10 5] [0 10 5]] [[0 0 0] [10 0 0] [10 0 5]] [[0 0 0] [10 0 5] [0 0 5]] [[0 10 0] [0 10 5] [10 10 5]] [[0 10 0] [10 10 5] [10 10 0]] [[0 0 0] [0 0 5] [0 10 5]] [[0 0 0] [0 10 5] [0 10 0]] [[10 0 0] [10 10 0] [10 10 5]] [[10 0 0] [10 10 5] [10 0 5]]] tool=1 layer_h=0.2 first_layer=0.2 width=0.4 perimeters=2 density=0.2 top_layers=4 bottom_layers=3 filament=1.75 print_feed=2400 first_layer_feed=1200 retract=0.8 retract_feed=2100 retract_min_travel=2 z_hop=0.2 hotend_c=210 bed_c=60

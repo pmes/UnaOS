@@ -103,3 +103,15 @@ pub fn seg_dist2(p: Vec2, a: Vec2, b: Vec2) -> f64 {
     let (c, _) = geom_core::closest_point_segment(q, &s);
     (q - c).magnitude()
 }
+
+// ---- MAKE-VERIFY (LEDGER SR1955): the finished part on the lattice. ----
+
+/// The distance from `p` to the triangle `t` (geom_core's `closest_point_triangle`); one too thin for it answers the distance to its
+/// nearest side.
+pub fn tri_dist(p: Vec3, t: &[Vec3; 3], tol: Tol) -> f64 {
+    if let Ok((q, _)) = geom_core::closest_point_triangle(p, t[0], t[1], t[2], tol) {
+        return (p - q).magnitude();
+    }
+    let side = |a: Vec3, b: Vec3| (geom_core::closest_point_segment(p, &geom_core::Segment { a, b }).0 - p).magnitude();
+    side(t[0], t[1]).min(side(t[1], t[2])).min(side(t[2], t[0]))
+}

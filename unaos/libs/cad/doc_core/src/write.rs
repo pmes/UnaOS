@@ -359,6 +359,12 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             }
             w.out.push(']');
         }
+        Stmt::Setup(u) => {
+            w.out.push_str("setup");
+            if u.under != 0.0 {
+                w.f("under", u.under);
+            }
+        }
         Stmt::Op { id, on, op } => write_op(w, id, on, op),
         // VUGFACEFILLET (SR511): the edge edits.
         Stmt::Fillet { id, on, edges, r } => write_edit(w, "fillet", id, on, &index_words(edges), &[("r", *r)]),
