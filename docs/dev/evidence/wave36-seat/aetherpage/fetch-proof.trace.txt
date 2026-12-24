@@ -1,0 +1,214 @@
+== aia_e2e
+9157  execve("SCRATCH/tgt-aetherpage/debug/build/http_core/7f334156f8ebcbb1/out/aia_e2e-7f334156f8ebcbb1", ["SCRATCH/tgt-aetherpage/debug/build/http_core/7f334156f8ebcbb1/out/aia_e2e-7f334156f8ebcbb1", "--nocapture", "--test-threads=1"], 0x7ffee96d5280 /* 190 
+9159  execve("/usr/bin/openssl", ["openssl", "version"], 0x7ffd2b08cfb8 /* 190 vars */) = 0
+9160  execve("/usr/bin/sh", ["sh", "/home/user/exec/aetherimg/unaos/libs/net/http_core/../../sys/tls_core/tests/oracle/gen_certs_openssl.sh", "SCRATCH/tmp/httpcore-aia-9157"], 0x7ffd2b08cfb8 /* 190 vars */) = 0
+9161  execve("/usr/bin/cat", ["cat"], 0x556ba5f3fb28 /* 190 vars */) = 0
+9162  execve("/usr/bin/cat", ["cat"], 0x556ba5f3fb28 /* 190 vars */) = 0
+9163  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "root.key"], 0x556ba5f40158 /* 190 vars */) = 0
+9164  execve("/usr/bin/openssl", ["openssl", "req", "-x509", "-new", "-key", "root.key", "-subj", "/CN=TLSCORE Oracle Root", "-days", "30", "-sha256", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-out", "
+9165  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "inter.key"], 0x556ba5f3ff78 /* 190 vars */) = 0
+9166  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "inter.key", "-subj", "/CN=TLSCORE Oracle Intermediate", "-out", "inter.csr"], 0x556ba5f3ff78 /* 190 vars */) = 0
+9167  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "inter.csr", "-CA", "root.pem", "-CAkey", "root.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "inter.ext", "-out", "inter.pem"], 0x556ba5f3ff78 /* 190 vars */) = 0
+9168  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "p256.key"], 0x556ba5f40808 /* 190 vars */) = 0
+9169  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "p256.key", "-subj", "/CN=tlscore.test", "-out", "p256.csr"], 0x556ba5f40808 /* 190 vars */) = 0
+9170  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "p256.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "p256.pem"], 0x556ba5f40a18 /* 190 vars */) = 0
+9171  execve("/usr/bin/cat", ["cat", "p256.pem", "inter.pem"], 0x556ba5f40a18 /* 190 vars */) = 0
+9172  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "ED25519", "-out", "ed25519.key"], 0x556ba5f40a18 /* 190 vars */) = 0
+9173  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "ed25519.key", "-subj", "/CN=tlscore.test", "-out", "ed25519.csr"], 0x556ba5f40808 /* 190 vars */) = 0
+9174  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "ed25519.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "ed25519.pem"], 0x556ba5f40a18 /* 190 vars */) = 0
+9175  execve("/usr/bin/cat", ["cat", "ed25519.pem", "inter.pem"], 0x556ba5f40a18 /* 190 vars */) = 0
+9176  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", "rsa.key"], 0x556ba5f40808 /* 190 vars */) = 0
+9179  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "rsa.key", "-subj", "/CN=tlscore.test", "-out", "rsa.csr"], 0x556ba5f40808 /* 190 vars */) = 0
+9180  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "rsa.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "rsa.pem"], 0x556ba5f40a18 /* 190 vars */) = 0
+9181  execve("/usr/bin/cat", ["cat", "rsa.pem", "inter.pem"], 0x556ba5f40a18 /* 190 vars */) = 0
+9183  execve("/usr/bin/sh", ["sh", "-c", "openssl crl2pkcs7 -nocrl -certfile inter.pem -outform DER -out inter.p7c"], 0x7ffd2b08cfb8 /* 190 vars */) = 0
+9184  execve("/usr/bin/openssl", ["openssl", "crl2pkcs7", "-nocrl", "-certfile", "inter.pem", "-outform", "DER", "-out", "inter.p7c"], 0x559217615a88 /* 190 vars */) = 0
+9185  execve("/usr/bin/sh", ["sh", "-c", "printf 'basicConstraints=critical,CA:FALSE\\nkeyUsage=critical,digitalSignature\\nextendedKeyUsage=serverAuth\\nsubjectAltName=DNS:tlscore.test\\nauthorityInfoAccess=caIssuers;URI:http://127.0.0.1:45515/i"...], 0x7ffd2
+9186  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "aia.key"], 0x562ac7b97348 /* 190 vars */) = 0
+9187  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "aia.key", "-subj", "/CN=tlscore.test", "-out", "aia.csr"], 0x562ac7b97348 /* 190 vars */) = 0
+9188  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "aia.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "5", "-sha256", "-extfile", "aia.ext", "-out", "aia.pem"], 0x562ac7b97558 /* 190 vars */) = 0
+9190  execve("/usr/bin/openssl", ["openssl", "s_server", "-accept", "127.0.0.1:34849", "-cert", "aia.pem", "-key", "aia.key", "-www", "-tls1_3"], 0x7ffd2b08cfb8 /* 190 vars */) = 0
+9192  connect(4, {sa_family=AF_INET, sin_port=htons(34849), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+9193  connect(4, {sa_family=AF_INET, sin_port=htons(34849), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+9194  connect(7, {sa_family=AF_INET, sin_port=htons(45515), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+== cookies_http_state
+9202  execve("SCRATCH/tgt-aetherpage/debug/build/http_core/f504cb7478072adc/out/cookies_http_state-f504cb7478072adc", ["SCRATCH/tgt-aetherpage/debug/build/http_core/f504cb7478072adc/out/cookies_http_state-f504cb7478072adc", "--nocapture", "--test-threads=1"], 
+== h1_kats
+9211  execve("SCRATCH/tgt-aetherpage/debug/build/http_core/d55732ba9d28c23c/out/h1_kats-d55732ba9d28c23c", ["SCRATCH/tgt-aetherpage/debug/build/http_core/d55732ba9d28c23c/out/h1_kats-d55732ba9d28c23c", "--nocapture", "--test-threads=1"], 0x7ffe2a892d40 /* 190 
+== h2_e2e
+9228  execve("SCRATCH/tgt-aetherpage/debug/build/http_core/6801ef239116d94a/out/h2_e2e-6801ef239116d94a", ["SCRATCH/tgt-aetherpage/debug/build/http_core/6801ef239116d94a/out/h2_e2e-6801ef239116d94a", "--nocapture", "--test-threads=1"], 0x7fff26b650b0 /* 190 va
+9230  execve("/opt/node22/bin/node", ["node", "--version"], 0x7ffdefbda578 /* 190 vars */) = 0
+9231  execve("/usr/bin/openssl", ["openssl", "version"], 0x7ffdefbda578 /* 190 vars */) = 0
+9232  execve("/usr/bin/sh", ["sh", "/home/user/exec/aetherimg/unaos/libs/net/http_core/../../sys/tls_core/tests/oracle/gen_certs_openssl.sh", "SCRATCH/tmp/httpcore-h2-9228"], 0x7ffdefbda578 /* 190 vars */) = 0
+9233  execve("/usr/bin/cat", ["cat"], 0x55cf456ecb28 /* 190 vars */) = 0
+9234  execve("/usr/bin/cat", ["cat"], 0x55cf456ecb28 /* 190 vars */) = 0
+9235  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "root.key"], 0x55cf456ed158 /* 190 vars */) = 0
+9236  execve("/usr/bin/openssl", ["openssl", "req", "-x509", "-new", "-key", "root.key", "-subj", "/CN=TLSCORE Oracle Root", "-days", "30", "-sha256", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-out", "
+9237  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "inter.key"], 0x55cf456ecf78 /* 190 vars */) = 0
+9238  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "inter.key", "-subj", "/CN=TLSCORE Oracle Intermediate", "-out", "inter.csr"], 0x55cf456ecf78 /* 190 vars */) = 0
+9240  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "inter.csr", "-CA", "root.pem", "-CAkey", "root.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "inter.ext", "-out", "inter.pem"], 0x55cf456ecf78 /* 190 vars */) = 0
+9241  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "p256.key"], 0x55cf456ed808 /* 190 vars */) = 0
+9242  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "p256.key", "-subj", "/CN=tlscore.test", "-out", "p256.csr"], 0x55cf456ed808 /* 190 vars */) = 0
+9243  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "p256.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "p256.pem"], 0x55cf456eda18 /* 190 vars */) = 0
+9244  execve("/usr/bin/cat", ["cat", "p256.pem", "inter.pem"], 0x55cf456eda18 /* 190 vars */) = 0
+9245  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "ED25519", "-out", "ed25519.key"], 0x55cf456eda18 /* 190 vars */) = 0
+9246  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "ed25519.key", "-subj", "/CN=tlscore.test", "-out", "ed25519.csr"], 0x55cf456ed808 /* 190 vars */) = 0
+9247  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "ed25519.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "ed25519.pem"], 0x55cf456eda18 /* 190 vars */) = 0
+9248  execve("/usr/bin/cat", ["cat", "ed25519.pem", "inter.pem"], 0x55cf456eda18 /* 190 vars */) = 0
+9249  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", "rsa.key"], 0x55cf456ed808 /* 190 vars */) = 0
+9252  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "rsa.key", "-subj", "/CN=tlscore.test", "-out", "rsa.csr"], 0x55cf456ed808 /* 190 vars */) = 0
+9253  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "rsa.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "rsa.pem"], 0x55cf456eda18 /* 190 vars */) = 0
+9254  execve("/usr/bin/cat", ["cat", "rsa.pem", "inter.pem"], 0x55cf456eda18 /* 190 vars */) = 0
+9255  execve("/opt/node22/bin/node", ["node", "/home/user/exec/aetherimg/unaos/libs/net/http_core/tests/oracle/h2_server.js", "SCRATCH/tmp/httpcore-h2-9228"], 0x7ffdefbda578 /* 190 vars */) = 0
+9263  connect(3, {sa_family=AF_INET, sin_port=htons(35079), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+9265  execve("/usr/bin/sha256sum", ["sha256sum", "SCRATCH/tmp/h2e2e-9228.bin"], 0x7ffdefbda578 /* 190 vars */) = 0
+== h2_kats
+9274  execve("SCRATCH/tgt-aetherpage/debug/build/http_core/554ee24442e39844/out/h2_kats-554ee24442e39844", ["SCRATCH/tgt-aetherpage/debug/build/http_core/554ee24442e39844/out/h2_kats-554ee24442e39844", "--nocapture", "--test-threads=1"], 0x7ffe05e952a0 /* 190 
+== host_e2e
+9285  execve("SCRATCH/tgt-aetherpage/debug/build/http_core/5f4df4a6df55fbe8/out/host_e2e-5f4df4a6df55fbe8", ["SCRATCH/tgt-aetherpage/debug/build/http_core/5f4df4a6df55fbe8/out/host_e2e-5f4df4a6df55fbe8", "--nocapture", "--test-threads=1"], 0x7ffd0888f250 /* 19
+9287  execve("/opt/node22/bin/node", ["node", "--version"], 0x7ffc34fff778 /* 190 vars */) = 0
+9288  execve("/usr/local/bin/python3", ["python3", "/home/user/exec/aetherimg/unaos/libs/net/http_core/tests/oracle/http_server.py", "-"], 0x7ffc34fff778 /* 190 vars */) = 0
+9289  execve("/opt/node22/bin/node", ["node", "/home/user/exec/aetherimg/unaos/libs/net/http_core/tests/oracle/chromium_fetch.js", "SCRATCH/tmp/httpcore-chromium-9285", "http://127.0.0.1:43187/page", "http://127.0.0.1:43187/gzip", "http://127.0.0.1:43187/defla
+9300  execve("/opt/pw-browsers/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell", ["/opt/pw-browsers/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell", "--disable-field-trial-config", "--disable-b
+9302  execve("/usr/bin/stat", ["/usr/bin/stat", "-f", "-c", "%a", "/dev/shm"], 0x55b6d5ce1708 /* 190 vars */) = 0
+9304  execve("/usr/bin/stat", ["/usr/bin/stat", "-f", "-c", "%a", "SCRATCH/tmp"], 0x55b6d5ce4708 /* 190 vars */) = 0
+9300  execve("/opt/pw-browsers/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell.real", ["/opt/pw-browsers/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell.real", "--font-render-hinting=none", "--d
+9308  execve("/opt/pw-browsers/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell.real", ["/opt/pw-browsers/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell.real", "--type=zygote", "--no-sandbox", "
+9307  execve("/opt/pw-browsers/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell.real", ["/opt/pw-browsers/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell.real", "--type=zygote", "--no-zygote-sand
+9334  execve("/opt/pw-browsers/network-process-on-tmp.sh", ["/opt/pw-browsers/network-process-on-tmp.sh", "/opt/pw-browsers/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell.real", "--type=utility", "--utility-sub-type=network.mo
+9334  execve("/opt/pw-browsers/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell.real", ["/opt/pw-browsers/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell.real", "--type=utility", "--utility-sub-t
+9365  connect(19, {sa_family=AF_INET, sin_port=htons(43187), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+9372  connect(3, {sa_family=AF_INET, sin_port=htons(43187), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+9375  execve("/usr/local/bin/python3", ["python3", "--version"], 0x7ffc34fff778 /* 190 vars */) = 0
+9376  execve("/usr/bin/openssl", ["openssl", "version"], 0x7ffc34fff778 /* 190 vars */) = 0
+9377  execve("/usr/bin/sh", ["sh", "/home/user/exec/aetherimg/unaos/libs/net/http_core/../../sys/tls_core/tests/oracle/gen_certs_openssl.sh", "SCRATCH/tmp/httpcore-9285-e2e"], 0x7ffc34fff778 /* 190 vars */) = 0
+9378  execve("/usr/bin/cat", ["cat"], 0x557361402b28 /* 190 vars */) = 0
+9379  execve("/usr/bin/cat", ["cat"], 0x557361402b28 /* 190 vars */) = 0
+9380  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "root.key"], 0x557361403158 /* 190 vars */) = 0
+9381  execve("/usr/bin/openssl", ["openssl", "req", "-x509", "-new", "-key", "root.key", "-subj", "/CN=TLSCORE Oracle Root", "-days", "30", "-sha256", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-out", "
+9382  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "inter.key"], 0x557361402f78 /* 190 vars */) = 0
+9384  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "inter.key", "-subj", "/CN=TLSCORE Oracle Intermediate", "-out", "inter.csr"], 0x557361402f78 /* 190 vars */) = 0
+9385  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "inter.csr", "-CA", "root.pem", "-CAkey", "root.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "inter.ext", "-out", "inter.pem"], 0x557361402f78 /* 190 vars */) = 0
+9386  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "p256.key"], 0x557361403808 /* 190 vars */) = 0
+9387  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "p256.key", "-subj", "/CN=tlscore.test", "-out", "p256.csr"], 0x557361403808 /* 190 vars */) = 0
+9388  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "p256.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "p256.pem"], 0x557361403a18 /* 190 vars */) = 0
+9389  execve("/usr/bin/cat", ["cat", "p256.pem", "inter.pem"], 0x557361403a18 /* 190 vars */) = 0
+9390  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "ED25519", "-out", "ed25519.key"], 0x557361403a18 /* 190 vars */) = 0
+9391  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "ed25519.key", "-subj", "/CN=tlscore.test", "-out", "ed25519.csr"], 0x557361403808 /* 190 vars */) = 0
+9392  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "ed25519.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "ed25519.pem"], 0x557361403a18 /* 190 vars */) = 0
+9393  execve("/usr/bin/cat", ["cat", "ed25519.pem", "inter.pem"], 0x557361403a18 /* 190 vars */) = 0
+9394  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", "rsa.key"], 0x557361403808 /* 190 vars */) = 0
+9396  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "rsa.key", "-subj", "/CN=tlscore.test", "-out", "rsa.csr"], 0x557361403808 /* 190 vars */) = 0
+9397  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "rsa.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "rsa.pem"], 0x557361403a18 /* 190 vars */) = 0
+9398  execve("/usr/bin/cat", ["cat", "rsa.pem", "inter.pem"], 0x557361403a18 /* 190 vars */) = 0
+9399  execve("/usr/local/bin/python3", ["python3", "/home/user/exec/aetherimg/unaos/libs/net/http_core/tests/oracle/http_server.py", "SCRATCH/tmp/httpcore-9285-e2e", "p256", "tls13"], 0x7ffc34fff778 /* 190 vars */) = 0
+9400  connect(4, {sa_family=AF_INET, sin_port=htons(43887), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+9405  connect(6, {sa_family=AF_INET, sin_port=htons(43887), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+9408  execve("/usr/local/bin/python3", ["python3", "--version"], 0x7ffc34fff778 /* 190 vars */) = 0
+9409  execve("/usr/bin/openssl", ["openssl", "version"], 0x7ffc34fff778 /* 190 vars */) = 0
+9411  execve("/usr/bin/sh", ["sh", "/home/user/exec/aetherimg/unaos/libs/net/http_core/../../sys/tls_core/tests/oracle/gen_certs_openssl.sh", "SCRATCH/tmp/httpcore-9285-e2e12"], 0x7ffc34fff778 /* 190 vars */) = 0
+9412  execve("/usr/bin/cat", ["cat"], 0x564e6da65b28 /* 190 vars */) = 0
+9413  execve("/usr/bin/cat", ["cat"], 0x564e6da65b28 /* 190 vars */) = 0
+9414  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "root.key"], 0x564e6da66158 /* 190 vars */) = 0
+9417  execve("/usr/bin/openssl", ["openssl", "req", "-x509", "-new", "-key", "root.key", "-subj", "/CN=TLSCORE Oracle Root", "-days", "30", "-sha256", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-out", "
+9418  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "inter.key"], 0x564e6da65f78 /* 190 vars */) = 0
+9419  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "inter.key", "-subj", "/CN=TLSCORE Oracle Intermediate", "-out", "inter.csr"], 0x564e6da65f78 /* 190 vars */) = 0
+9420  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "inter.csr", "-CA", "root.pem", "-CAkey", "root.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "inter.ext", "-out", "inter.pem"], 0x564e6da65f78 /* 190 vars */) = 0
+9421  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "p256.key"], 0x564e6da66808 /* 190 vars */) = 0
+9422  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "p256.key", "-subj", "/CN=tlscore.test", "-out", "p256.csr"], 0x564e6da66808 /* 190 vars */) = 0
+9424  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "p256.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "p256.pem"], 0x564e6da66a18 /* 190 vars */) = 0
+9425  execve("/usr/bin/cat", ["cat", "p256.pem", "inter.pem"], 0x564e6da66a18 /* 190 vars */) = 0
+9426  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "ED25519", "-out", "ed25519.key"], 0x564e6da66a18 /* 190 vars */) = 0
+9427  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "ed25519.key", "-subj", "/CN=tlscore.test", "-out", "ed25519.csr"], 0x564e6da66808 /* 190 vars */) = 0
+9428  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "ed25519.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "ed25519.pem"], 0x564e6da66a18 /* 190 vars */) = 0
+9429  execve("/usr/bin/cat", ["cat", "ed25519.pem", "inter.pem"], 0x564e6da66a18 /* 190 vars */) = 0
+9430  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", "rsa.key"], 0x564e6da66808 /* 190 vars */) = 0
+9431  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "rsa.key", "-subj", "/CN=tlscore.test", "-out", "rsa.csr"], 0x564e6da66808 /* 190 vars */) = 0
+9432  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "rsa.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "rsa.pem"], 0x564e6da66a18 /* 190 vars */) = 0
+9433  execve("/usr/bin/cat", ["cat", "rsa.pem", "inter.pem"], 0x564e6da66a18 /* 190 vars */) = 0
+9434  execve("/usr/local/bin/python3", ["python3", "/home/user/exec/aetherimg/unaos/libs/net/http_core/tests/oracle/http_server.py", "SCRATCH/tmp/httpcore-9285-e2e12", "p256", "tls12"], 0x7ffc34fff778 /* 190 vars */) = 0
+9435  connect(6, {sa_family=AF_INET, sin_port=htons(40285), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+9443  execve("/usr/local/bin/python3", ["python3", "--version"], 0x7ffc34fff778 /* 190 vars */) = 0
+9444  execve("/usr/local/bin/python3", ["python3", "/home/user/exec/aetherimg/unaos/libs/net/http_core/tests/oracle/http_server.py", "-"], 0x7ffc34fff778 /* 190 vars */) = 0
+9446  connect(8, {sa_family=AF_INET, sin_port=htons(37101), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+9451  execve("/usr/local/bin/python3", ["python3", "--version"], 0x7ffc34fff778 /* 190 vars */) = 0
+9452  execve("/usr/bin/openssl", ["openssl", "version"], 0x7ffc34fff778 /* 190 vars */) = 0
+9453  execve("/usr/bin/sh", ["sh", "/home/user/exec/aetherimg/unaos/libs/net/http_core/../../sys/tls_core/tests/oracle/gen_certs_openssl.sh", "SCRATCH/tmp/httpcore-9285-refuse"], 0x7ffc34fff778 /* 190 vars */) = 0
+9454  execve("/usr/bin/cat", ["cat"], 0x558703434b28 /* 190 vars */) = 0
+9455  execve("/usr/bin/cat", ["cat"], 0x558703434b28 /* 190 vars */) = 0
+9456  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "root.key"], 0x558703435158 /* 190 vars */) = 0
+9457  execve("/usr/bin/openssl", ["openssl", "req", "-x509", "-new", "-key", "root.key", "-subj", "/CN=TLSCORE Oracle Root", "-days", "30", "-sha256", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-out", "
+9458  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "inter.key"], 0x558703434f78 /* 190 vars */) = 0
+9459  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "inter.key", "-subj", "/CN=TLSCORE Oracle Intermediate", "-out", "inter.csr"], 0x558703434f78 /* 190 vars */) = 0
+9461  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "inter.csr", "-CA", "root.pem", "-CAkey", "root.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "inter.ext", "-out", "inter.pem"], 0x558703434f78 /* 190 vars */) = 0
+9462  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "p256.key"], 0x558703435808 /* 190 vars */) = 0
+9463  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "p256.key", "-subj", "/CN=tlscore.test", "-out", "p256.csr"], 0x558703435808 /* 190 vars */) = 0
+9464  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "p256.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "p256.pem"], 0x558703435a18 /* 190 vars */) = 0
+9465  execve("/usr/bin/cat", ["cat", "p256.pem", "inter.pem"], 0x558703435a18 /* 190 vars */) = 0
+9466  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "ED25519", "-out", "ed25519.key"], 0x558703435a18 /* 190 vars */) = 0
+9467  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "ed25519.key", "-subj", "/CN=tlscore.test", "-out", "ed25519.csr"], 0x558703435808 /* 190 vars */) = 0
+9468  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "ed25519.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "ed25519.pem"], 0x558703435a18 /* 190 vars */) = 0
+9469  execve("/usr/bin/cat", ["cat", "ed25519.pem", "inter.pem"], 0x558703435a18 /* 190 vars */) = 0
+9470  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", "rsa.key"], 0x558703435808 /* 190 vars */) = 0
+9471  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "rsa.key", "-subj", "/CN=tlscore.test", "-out", "rsa.csr"], 0x558703435808 /* 190 vars */) = 0
+9472  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "rsa.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "rsa.pem"], 0x558703435a18 /* 190 vars */) = 0
+9473  execve("/usr/bin/cat", ["cat", "rsa.pem", "inter.pem"], 0x558703435a18 /* 190 vars */) = 0
+9474  execve("/usr/local/bin/python3", ["python3", "--version"], 0x7ffc34fff778 /* 190 vars */) = 0
+9475  execve("/usr/bin/openssl", ["openssl", "version"], 0x7ffc34fff778 /* 190 vars */) = 0
+9476  execve("/usr/bin/sh", ["sh", "/home/user/exec/aetherimg/unaos/libs/net/http_core/../../sys/tls_core/tests/oracle/gen_certs_openssl.sh", "SCRATCH/tmp/httpcore-9285-refuse-other"], 0x7ffc34fff778 /* 190 vars */) = 0
+9477  execve("/usr/bin/cat", ["cat"], 0x5557f31aab38 /* 190 vars */) = 0
+9478  execve("/usr/bin/cat", ["cat"], 0x5557f31aab38 /* 190 vars */) = 0
+9479  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "root.key"], 0x5557f31ab168 /* 190 vars */) = 0
+9480  execve("/usr/bin/openssl", ["openssl", "req", "-x509", "-new", "-key", "root.key", "-subj", "/CN=TLSCORE Oracle Root", "-days", "30", "-sha256", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-out", "
+9481  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "inter.key"], 0x5557f31aaf88 /* 190 vars */) = 0
+9482  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "inter.key", "-subj", "/CN=TLSCORE Oracle Intermediate", "-out", "inter.csr"], 0x5557f31aaf88 /* 190 vars */) = 0
+9483  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "inter.csr", "-CA", "root.pem", "-CAkey", "root.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "inter.ext", "-out", "inter.pem"], 0x5557f31aaf88 /* 190 vars */) = 0
+9484  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "p256.key"], 0x5557f31ab818 /* 190 vars */) = 0
+9485  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "p256.key", "-subj", "/CN=tlscore.test", "-out", "p256.csr"], 0x5557f31ab818 /* 190 vars */) = 0
+9486  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "p256.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "p256.pem"], 0x5557f31aba28 /* 190 vars */) = 0
+9487  execve("/usr/bin/cat", ["cat", "p256.pem", "inter.pem"], 0x5557f31aba28 /* 190 vars */) = 0
+9488  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "ED25519", "-out", "ed25519.key"], 0x5557f31aba28 /* 190 vars */) = 0
+9489  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "ed25519.key", "-subj", "/CN=tlscore.test", "-out", "ed25519.csr"], 0x5557f31ab818 /* 190 vars */) = 0
+9490  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "ed25519.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "ed25519.pem"], 0x5557f31aba28 /* 190 vars */) = 0
+9492  execve("/usr/bin/cat", ["cat", "ed25519.pem", "inter.pem"], 0x5557f31aba28 /* 190 vars */) = 0
+9493  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", "rsa.key"], 0x5557f31ab818 /* 190 vars */) = 0
+9495  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "rsa.key", "-subj", "/CN=tlscore.test", "-out", "rsa.csr"], 0x5557f31ab818 /* 190 vars */) = 0
+9496  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "rsa.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "rsa.pem"], 0x5557f31aba28 /* 190 vars */) = 0
+9497  execve("/usr/bin/cat", ["cat", "rsa.pem", "inter.pem"], 0x5557f31aba28 /* 190 vars */) = 0
+9498  execve("/usr/local/bin/python3", ["python3", "/home/user/exec/aetherimg/unaos/libs/net/http_core/tests/oracle/http_server.py", "SCRATCH/tmp/httpcore-9285-refuse", "p256", "tls13"], 0x7ffc34fff778 /* 190 vars */) = 0
+9499  connect(9, {sa_family=AF_INET, sin_port=htons(41233), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+9500  connect(9, {sa_family=AF_INET, sin_port=htons(41233), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+9501  connect(9, {sa_family=AF_INET, sin_port=htons(41233), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+9504  connect(9, {sa_family=AF_INET, sin_port=htons(41233), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+9506  execve("/usr/local/bin/python3", ["python3", "--version"], 0x7ffc34fff778 /* 190 vars */) = 0
+9507  execve("/usr/bin/openssl", ["openssl", "version"], 0x7ffc34fff778 /* 190 vars */) = 0
+9508  execve("/usr/bin/sh", ["sh", "/home/user/exec/aetherimg/unaos/libs/net/http_core/../../sys/tls_core/tests/oracle/gen_certs_openssl.sh", "SCRATCH/tmp/httpcore-9285-resume"], 0x7ffc34fff778 /* 190 vars */) = 0
+9509  execve("/usr/bin/cat", ["cat"], 0x55e81eacbb28 /* 190 vars */) = 0
+9510  execve("/usr/bin/cat", ["cat"], 0x55e81eacbb28 /* 190 vars */) = 0
+9511  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "root.key"], 0x55e81eacc158 /* 190 vars */) = 0
+9512  execve("/usr/bin/openssl", ["openssl", "req", "-x509", "-new", "-key", "root.key", "-subj", "/CN=TLSCORE Oracle Root", "-days", "30", "-sha256", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-out", "
+9513  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "inter.key"], 0x55e81eacbf78 /* 190 vars */) = 0
+9514  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "inter.key", "-subj", "/CN=TLSCORE Oracle Intermediate", "-out", "inter.csr"], 0x55e81eacbf78 /* 190 vars */) = 0
+9515  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "inter.csr", "-CA", "root.pem", "-CAkey", "root.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "inter.ext", "-out", "inter.pem"], 0x55e81eacbf78 /* 190 vars */) = 0
+9516  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", "p256.key"], 0x55e81eacc808 /* 190 vars */) = 0
+9517  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "p256.key", "-subj", "/CN=tlscore.test", "-out", "p256.csr"], 0x55e81eacc808 /* 190 vars */) = 0
+9518  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "p256.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "p256.pem"], 0x55e81eacca18 /* 190 vars */) = 0
+9519  execve("/usr/bin/cat", ["cat", "p256.pem", "inter.pem"], 0x55e81eacca18 /* 190 vars */) = 0
+9520  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "ED25519", "-out", "ed25519.key"], 0x55e81eacca18 /* 190 vars */) = 0
+9521  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "ed25519.key", "-subj", "/CN=tlscore.test", "-out", "ed25519.csr"], 0x55e81eacc808 /* 190 vars */) = 0
+9522  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "ed25519.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "ed25519.pem"], 0x55e81eacca18 /* 190 vars */) = 0
+9523  execve("/usr/bin/cat", ["cat", "ed25519.pem", "inter.pem"], 0x55e81eacca18 /* 190 vars */) = 0
+9524  execve("/usr/bin/openssl", ["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", "rsa.key"], 0x55e81eacc808 /* 190 vars */) = 0
+9526  execve("/usr/bin/openssl", ["openssl", "req", "-new", "-key", "rsa.key", "-subj", "/CN=tlscore.test", "-out", "rsa.csr"], 0x55e81eacc808 /* 190 vars */) = 0
+9527  execve("/usr/bin/openssl", ["openssl", "x509", "-req", "-in", "rsa.csr", "-CA", "inter.pem", "-CAkey", "inter.key", "-CAcreateserial", "-days", "30", "-sha256", "-extfile", "leaf.ext", "-out", "rsa.pem"], 0x55e81eacca18 /* 190 vars */) = 0
+9528  execve("/usr/bin/cat", ["cat", "rsa.pem", "inter.pem"], 0x55e81eacca18 /* 190 vars */) = 0
+9529  execve("/usr/local/bin/python3", ["python3", "/home/user/exec/aetherimg/unaos/libs/net/http_core/tests/oracle/http_server.py", "SCRATCH/tmp/httpcore-9285-resume", "p256", "tls13"], 0x7ffc34fff778 /* 190 vars */) = 0
+9534  connect(9, {sa_family=AF_INET, sin_port=htons(40989), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+9536  connect(9, {sa_family=AF_INET, sin_port=htons(40989), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+9538  connect(9, {sa_family=AF_INET, sin_port=htons(40989), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+== http_core
+9121  execve("SCRATCH/tgt-aetherpage/debug/build/http_core/0a0464bffa9013cf/out/http_core-0a0464bffa9013cf", ["SCRATCH/tgt-aetherpage/debug/build/http_core/0a0464bffa9013cf/out/http_core-0a0464bffa9013cf", "--nocapture", "--test-threads=1"], 0x7ffd653dea60 /* 
+9144  connect(4, {sa_family=AF_INET, sin_port=htons(37871), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+9146  connect(4, {sa_family=AF_INET, sin_port=htons(46113), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+== url_wpt
+9548  execve("SCRATCH/tgt-aetherpage/debug/build/http_core/3144a29fd4de5353/out/url_wpt-3144a29fd4de5353", ["SCRATCH/tgt-aetherpage/debug/build/http_core/3144a29fd4de5353/out/url_wpt-3144a29fd4de5353", "--nocapture", "--test-threads=1"], 0x7ffe80e1ac00 /* 190 

@@ -6,10 +6,12 @@
 //!   followed with the cookie sent back, 307 keeping a POST body, a paced SSE stream arriving in pieces,
 //!   keep-alive reuse (one TCP connection for many requests), HEAD, and the refusals (foreign root, wrong name).
 //! * The same server in plain HTTP.
-//! * ONLINE (skipped offline): the real api.anthropic.com — through the egress CA bundle it verifies and the
+//! * ONLINE (only with AETHER_TEST_FETCH=1, and skipped offline): the real api.anthropic.com — through the egress CA bundle it verifies and the
 //!   Messages API answers 401 without a key; against the Mozilla bundle the egress gateway's re-terminated
 //!   chain is refused `cert-unknown-issuer` (or, on a clean path, verified and 401). And a CONNECT tunnel through
 //!   the session's HTTPS proxy to a public host.
+
+mod common;
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -17,6 +19,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use common::may_fetch;
 use http_core::cookie::CookieJar;
 use http_core::host::{Agent, AgentConfig, ProxyMode, Request, Trust};
 use http_core::url::Url;
@@ -283,6 +286,9 @@ fn online_target() -> Option<()> {
 
 #[test]
 fn online_api_anthropic_com() {
+    if !may_fetch("an answer of api.anthropic.com") {
+        return;
+    }
     if online_target().is_none() {
         println!("ONLINE SKIPPED: no DNS for api.anthropic.com");
         return;
@@ -325,6 +331,9 @@ fn online_api_anthropic_com() {
 
 #[test]
 fn online_connect_proxy() {
+    if !may_fetch("a file of raw.githubusercontent.com by way of HTTPS_PROXY") {
+        return;
+    }
     let Ok(proxy) = std::env::var("HTTPS_PROXY") else {
         println!("PROXY SKIPPED: no HTTPS_PROXY");
         return;
