@@ -152,6 +152,28 @@ enum Place {
 }
 
 impl Usage {
+    /// KEY-TOGGLE (LEDGER SR1916): several things moved, by `f`; the folders around them are put in order once, after all of them, and
+    /// `looked` are looks at places they share.
+    pub fn moved_all<R>(&mut self, looked: &[(String, Facts)], f: impl FnOnce(&mut Usage) -> R) -> R {
+        self.late = Some(alloc::collections::BTreeSet::new());
+        let r = f(self);
+        for (path, f) in looked {
+            self.look(path, f);
+        }
+        let late = self.late.take().unwrap_or_default();
+        self.settle(late.into_iter().filter(|&i| self.nodes[i].kind == NodeKind::Dir && (i == self.root || self.nodes[i].parent.is_some())).collect());
+        self.trash_again();
+        r
+    }
+
+    /// These folders in order, what is in a folder before the folder.
+    fn settle(&mut self, mut late: Vec<usize>) {
+        late.sort_by_key(|&i| core::cmp::Reverse(self.nodes[i].path.matches('/').count() + (i != self.root) as usize));
+        for i in late {
+            self.order(i);
+        }
+    }
+
     /// The thing at `m.from` is at `m.to` now. `kept` is what the tree said of it when it left, for one that comes from where the
     /// tree does not reach; `looked` are looks taken after the move at the places it touches: both folders, the Trash's own notes,
     /// the thing itself, and the folder a Trash was made in, as far as they are there. Answers what the thing was, to be kept for its way back.
@@ -165,6 +187,11 @@ impl Usage {
         }
         // What it is, and that both ends can follow, before anything is touched.
         let node = from.as_deref().and_then(|p| self.find(p));
+        if let (Some(i), Some(late)) = (node, self.late.as_ref().filter(|l| !l.is_empty())) {
+            // Something left it, or came, in the same lot: it goes as it is now.
+            let mine: Vec<usize> = self.below(i).into_iter().filter(|k| late.contains(k)).collect();
+            self.settle(mine);
+        }
         let mut part = kept.cloned().or_else(|| node.map(|i| self.lift(i)));
         let itself = m.to.or(m.from).and_then(|p| facts(p).map(|f| (p, f)));
         if part.is_none() {
@@ -420,7 +447,12 @@ impl Usage {
             }
             at = n.parent;
             if n.kind == NodeKind::Dir {
-                self.order(i);
+                match &mut self.late {
+                    Some(l) => {
+                        l.insert(i);
+                    }
+                    None => self.order(i),
+                }
             }
         }
     }

@@ -3,3 +3,7 @@ All of it in the cloud container (4 cores, other programs building), 2026-12-24.
 SR1915, freshgrid_the_last_contents_win, three processes at once, load 6 to 7:
   the code of e9ad1a224   200 runs, 3 red (runs 66, 167, 186); each "left: None", each in an even round, where the picture is asked for between two writes
   with the cure           500 runs, 0 red
+
+SR1916, many things at once, by keys alone over real files (release, the face's own thread, load 6):
+  5,000 files, Ctrl+A Delete          0.19 to 0.61 s; Ctrl+Z 0.12 to 0.33 s (a debug build that looked through the Trash's notes once a thing: 22.9 s)
+  2,000 files with their sizes counted 2.76 s and 3.22 s when the tree followed one thing at a time; 0.28 s and 0.43 s as one lot

@@ -68,8 +68,8 @@ impl Pane {
         }
     }
 
-    /// The folder's rows are `rows` now. Each thing is known by its path, or by the name it has now; what was selected and is
-    /// gone gives way to the thing after it, else before it. The first thing on the screen keeps its height (at the top of the
+    /// The folder's rows are `rows` now. Each thing is known by its path, or by the name it has now; what was chosen and is
+    /// gone is no longer; if that was all of it, the thing after what the keys were on is, else the one before it. The first thing on the screen keeps its height (at the top of the
     /// folder the view stays at the top). True when anything is different.
     pub fn relist(&mut self, rows: Vec<Row>, renamed: &[(String, String)]) -> bool {
         if rows == self.rows() {
@@ -101,7 +101,13 @@ impl Pane {
         // The card: with its thing, or closed; one with another name says so.
         let named = self.card.as_ref().and_then(|c| to[c.item]).map(|t| rows[t].path.clone());
         let same = self.card.as_ref().is_some_and(|c| Some(&self.rows()[c.item].path) == named.as_ref());
+        let had = !self.chosen.is_empty();
+        self.chosen = self.rows().iter().zip(&to).filter(|(r, _)| self.chosen.contains(&r.path)).filter_map(|(_, t)| Some(rows[(*t)?].path.clone())).collect();
+        self.from = self.from.and_then(near);
         self.browse.relisted(&to, near);
+        if had && self.chosen.is_empty() {
+            self.chosen.extend(self.browse.selected().map(|i| rows[i].path.clone()));
+        }
         let first = first.and_then(|(i, y)| Some((near(i)?, y)));
         (self.shapes, self.back) = (shapes, None);
         let card = self.card.take();

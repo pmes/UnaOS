@@ -286,6 +286,8 @@ pub struct Usage {
     pub config: Config,
     /// Slots of `nodes` that what has left the tree left ([`crate::mend`]).
     pub(crate) free: Vec<usize>,
+    /// The folders to be put in order once several things have moved ([`Usage::moved_all`]).
+    pub(crate) late: Option<BTreeSet<usize>>,
 }
 
 /// A growable block bitmap with a byte limit.
@@ -943,6 +945,7 @@ fn built<'b, H: Held>(vol: &mut H, root: &str, budget: &'b Budget, config: Confi
         listed_truncated: w.truncated,
         config,
         free: Vec::new(),
+        late: None,
     })
 }
 
@@ -982,7 +985,15 @@ impl Usage {
         if self.nodes[self.root].path == path {
             return Some(self.root);
         }
-        self.nodes.iter().position(|n| n.path == path && n.parent.is_some() && !matches!(n.kind, NodeKind::Rest { .. }))
+        // From folder to folder, not through every node: a lot asks this many times (KEY-TOGGLE, LEDGER SR1916).
+        let mut at = self.root;
+        loop {
+            let holds = |n: &Node| !matches!(n.kind, NodeKind::Rest { .. }) && path.strip_prefix(n.path.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('/'));
+            at = self.nodes[at].children.iter().copied().find(|&c| holds(&self.nodes[c]))?;
+            if self.nodes[at].path == path {
+                return Some(at);
+            }
+        }
     }
 
     /// The volume has snapshots (every exact figure is then at most, or pinned).

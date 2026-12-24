@@ -9,7 +9,7 @@
 //! state into RGBA bytes. Every behaviour lives here and is tested through events on a core-only face:
 //!
 //! * point at a part: the status line says what it is, how much it holds and its share;
-//! * click selects (Cmd/Ctrl toggles; Shift extends a range in the list); a double click or Enter goes into a
+//! * click, the arrows, Space, Ctrl+A choose by [`choose`]'s one rule (Cmd/Ctrl toggles; Shift stretches in the list); a double click or Enter goes into a
 //!   folder, Back / Esc / a click on the top bar comes back out;
 //! * the FILE LIST beside the map lists the same level by size; the map and the list share ONE selection, so
 //!   selecting in one selects in the other (the pairing of the by-size tools Peter named in R140 — WinDirStat, Disk
@@ -33,6 +33,7 @@ use alloc::vec::Vec;
 
 use crate::candidates::{Candidate, CandidateKind, Plan, offered, plan};
 use crate::card::{self, Preview, Previews};
+use crate::choose::{How, choose};
 use crate::class::{Age, Class};
 use crate::model::{NodeKind, Usage};
 use crate::treemap::{Cell, Rect, Show, hit, merge_small, squarify};
@@ -80,6 +81,9 @@ pub enum Key {
     Delete,
     /// Take the last step back (Ctrl+Z).
     Undo,
+    /// Choose everything (Ctrl+A), and the sheet of the keys (F1; `?` too).
+    All,
+    Help,
     Char(char),
 }
 
@@ -187,6 +191,16 @@ const MIN_PX: i32 = 6;
 /// Levels drawn inside a cell (each needs 24 px to nest; a folder shows its contents down to here).
 const NEST: u8 = 5;
 
+fn path_in(u: &Usage, t: Target) -> Option<&str> {
+    match t {
+        Target::Node(i) | Target::Own(i) | Target::Versions(Some(i)) => {
+            let n = &u.nodes[i];
+            if matches!(n.kind, NodeKind::Rest { .. }) { None } else { Some(n.path.as_str()) }
+        }
+        _ => None,
+    }
+}
+
 /// The view.
 pub struct Face {
     pub usage: Usage,
@@ -199,7 +213,11 @@ pub struct Face {
     pub stack: Vec<Level>,
     /// The ONE selection (paths), shared by the map and the list.
     pub selected: BTreeSet<String>,
+    /// The list's row the keys are on, chosen or not (KEY-TOGGLE, LEDGER SR1916), and the one a stretch begins at.
     anchor: Option<usize>,
+    from: Option<usize>,
+    /// A key was the last to say so: then it is drawn, as in the outdated list.
+    keyed: bool,
     pub hover: Option<Item>,
     cells: Vec<VCell>,
     rows: Vec<Item>,
@@ -238,6 +256,8 @@ impl Face {
             stack: alloc::vec![Level::Node(root)],
             selected: BTreeSet::new(),
             anchor: None,
+            from: None,
+            keyed: false,
             hover: None,
             cells: Vec::new(),
             rows: Vec::new(),
@@ -287,13 +307,7 @@ impl Face {
 
     /// The path of a target, when it has one a person can select.
     pub fn path_of(&self, t: Target) -> Option<&str> {
-        match t {
-            Target::Node(i) | Target::Own(i) | Target::Versions(Some(i)) => {
-                let n = &self.usage.nodes[i];
-                if matches!(n.kind, NodeKind::Rest { .. }) { None } else { Some(n.path.as_str()) }
-            }
-            _ => None,
-        }
+        path_in(&self.usage, t)
     }
 
     fn top_level(&self) -> bool {
@@ -503,7 +517,7 @@ impl Face {
             Some(l) => {
                 self.stack.push(l);
                 self.panel = Panel::List;
-                self.anchor = None;
+                (self.anchor, self.from) = (None, None);
                 self.relayout();
                 true
             }
@@ -514,7 +528,7 @@ impl Face {
     fn up(&mut self) -> bool {
         if self.stack.len() > 1 {
             self.stack.pop();
-            self.anchor = None;
+            (self.anchor, self.from) = (None, None);
             self.relayout();
             true
         } else {
@@ -590,7 +604,7 @@ impl Face {
                     } else {
                         let p = self.cell_at(x, y).and_then(|i| self.path_of(self.cells[i].item.target).map(String::from));
                         self.select(p, mods);
-                        self.anchor = None;
+                        (self.anchor, self.from) = (None, None);
                     }
                 } else if self.pane_rect().contains(x, y) {
                     match self.panel {
@@ -599,21 +613,8 @@ impl Face {
                                 if clicks >= 2 {
                                     let t = self.rows[r].target;
                                     self.drill(t);
-                                } else if mods.shift {
-                                    let a = self.anchor.unwrap_or(r);
-                                    let (lo, hi) = if a <= r { (a, r) } else { (r, a) };
-                                    if !mods.cmd {
-                                        self.selected.clear();
-                                    }
-                                    for k in lo..=hi {
-                                        if let Some(p) = self.path_of(self.rows[k].target) {
-                                            self.selected.insert(String::from(p));
-                                        }
-                                    }
                                 } else {
-                                    let p = self.path_of(self.rows[r].target).map(String::from);
-                                    self.select(p, mods);
-                                    self.anchor = Some(r);
+                                    self.go(r, How::click(mods), false);
                                 }
                             }
                         }
@@ -663,9 +664,21 @@ impl Face {
                         self.show_key_card();
                     }
                 }
+                Key::All => {
+                    self.selected = self.rows.iter().filter_map(|r| self.path_of(r.target)).filter(|p| words::name_of(p) != trash_core::TRASH_DIR_NAME).map(String::from).collect();
+                    (self.anchor, self.keyed) = (self.key_row().or((!self.rows.is_empty()).then_some(0)), true);
+                }
+                Key::Char(' ') => {
+                    if let Some(r) = self.key_row() {
+                        self.go(r, How::Toggle, true);
+                    }
+                }
                 Key::Back | Key::Esc => {
                     if self.panel != Panel::List {
                         self.panel = Panel::List;
+                    } else if k == Key::Esc && self.more_chosen() {
+                        self.selected.clear();
+                        self.keyed = true;
                     } else {
                         self.up();
                     }
@@ -683,7 +696,8 @@ impl Face {
                             (Key::Up, Some(c)) => c.saturating_sub(1),
                             _ => 0,
                         };
-                        let p = self.path_of(self.rows[next].target).map(String::from);
+                        self.go(next, How::key(mods), true);
+                        let p = self.path_of(self.rows[next].target);
                         // USAGE-HOVER (SR1594): a row with no path (a part of the disk, a file's kept versions) cannot be
                         // selected; the keyboard rests on it as the pointer would, so the status line and the card say it.
                         if p.is_none() {
@@ -693,14 +707,12 @@ impl Face {
                         } else if self.hover.as_ref().is_some_and(|h| self.path_of(h.target).is_none()) {
                             self.hover = None;
                         }
-                        self.select(p, Mods { shift: mods.shift, cmd: false });
-                        self.anchor = Some(next);
                         if follow {
                             self.show_key_card();
                         }
                     }
                 }
-                Key::Left | Key::Right | Key::Undo => {} // the grid's (SR1831), the window's (SR1855)
+                Key::Left | Key::Right | Key::Undo | Key::Help => {} // the grid's (SR1831), the window's (SR1855, SR1916)
                 Key::Delete => match self.panel {
                     Panel::Candidates => {
                         if !self.picked.is_empty() {
@@ -727,7 +739,7 @@ impl Face {
                         Show::Separate => Show::Off,
                         Show::Off => Show::Inline,
                     };
-                    self.anchor = None;
+                    (self.anchor, self.from) = (None, None);
                     self.relayout();
                 }
                 Key::Char('r') => {
@@ -735,8 +747,8 @@ impl Face {
                     // selection.
                     let p = match &self.card {
                         Some(c) => self.place_of(c.item.target).map(String::from),
-                        None => match self.key_row() {
-                            Some(r) if self.selected.is_empty() => self.place_of(self.rows[r].target).map(String::from),
+                        None => match self.framed().or(self.key_row().filter(|_| self.selected.is_empty())) {
+                            Some(r) => self.place_of(self.rows[r].target).map(String::from),
                             _ => self.selected.iter().next().cloned(),
                         },
                     };
@@ -783,12 +795,44 @@ impl Face {
 
     /// The keyboard's row in the list, while it still is one.
     fn key_row(&self) -> Option<usize> {
-        self.anchor.filter(|&r| r < self.rows.len() && self.path_of(self.rows[r].target).is_none_or(|p| self.selected.contains(p)))
+        self.anchor.filter(|&r| r < self.rows.len())
     }
 
-    /// What Enter, `i` and `r` act on: the one selected item, else the keyboard's row when it has no path to select.
+    /// The row the keys are on, by a key, where that has to be drawn: it is not the one thing chosen.
+    pub fn framed(&self) -> Option<usize> {
+        self.apart().filter(|_| self.keyed)
+    }
+
+    /// The keys are on something that can be chosen.
+    pub(crate) fn on_a_thing(&self) -> bool {
+        self.apart().is_some()
+    }
+
+    fn apart(&self) -> Option<usize> {
+        self.key_row().filter(|&r| self.path_of(self.rows[r].target).is_some_and(|p| !(self.selected.len() == 1 && self.selected.contains(p))))
+    }
+
+    /// More is chosen than what the keys are on: Escape lets go of that before it does anything else.
+    pub fn more_chosen(&self) -> bool {
+        self.selected.len() > 1 || (!self.selected.is_empty() && self.apart().is_some())
+    }
+
+    /// The person went to row `r` of the list, by a key or a press.
+    fn go(&mut self, r: usize, how: How, key: bool) {
+        let (rows, u) = (&self.rows, &self.usage);
+        let path = |i: usize| rows.get(i).and_then(|r| path_in(u, r.target));
+        self.keyed = key;
+        choose(&mut self.selected, &mut self.from, self.anchor, r, how, path);
+        self.anchor = Some(r);
+    }
+
+    /// What Enter, `i` and `r` act on: the row the keys were moved to, else the one selected item, else the keyboard's row when it has no
+    /// path to select.
     fn key_target(&self) -> Option<Target> {
-        if self.selected.is_empty() { self.key_row().map(|r| self.rows[r].target) } else { self.single_selected_target() }
+        match self.framed().or(self.key_row().filter(|_| self.selected.is_empty())) {
+            Some(r) => Some(self.rows[r].target),
+            None => self.single_selected_target(),
+        }
     }
 
     fn row_rect(&self, i: usize) -> Rect {
@@ -847,7 +891,7 @@ impl Face {
         self.picked = picked.iter().filter_map(|p| self.cands.iter().position(|c| (core::mem::discriminant(&c.kind), &c.path, c.when) == (p.0, &p.1, p.2))).collect();
         self.cand_at = None;
         self.selected.retain(|p| u.find(p).is_some());
-        (self.card, self.hover, self.anchor) = (None, None, None);
+        (self.card, self.hover, self.anchor, self.from) = (None, None, None, None);
         self.relayout();
         if let (true, Some(at)) = (self.selected.is_empty(), row) {
             let there = |p: &&String| self.usage.find(p).is_some();
@@ -861,9 +905,15 @@ impl Face {
     /// The thing at `path` is the selected one, if the level shown has it.
     pub fn choose(&mut self, path: &str) {
         if let Some(at) = self.rows.iter().position(|r| self.path_of(r.target) == Some(path)) {
-            self.select(Some(path.into()), Mods::default());
-            self.anchor = Some(at);
+            self.go(at, How::Alone, true);
         }
+    }
+
+    /// These too, where the level shown has them.
+    pub(crate) fn choose_also(&mut self, paths: &[&str]) {
+        let these: BTreeSet<&str> = paths.iter().copied().collect();
+        let here: Vec<String> = self.rows.iter().filter_map(|r| self.path_of(r.target)).filter(|p| these.contains(p)).map(String::from).collect();
+        self.selected.extend(here);
     }
 
     /// The face's frame pass: ask the preview hook for the card on screen, until it answers (Pending asks again
@@ -1192,6 +1242,9 @@ pub fn paint(f: &Face, mut labels: Option<&mut dyn Text>) -> Vec<u8> {
                     if sel {
                         fill(&mut px, w, h, Rect::new(pr.x + 1, y, pr.w - 1, ROW), tok(p::SURFACE_SUNKEN, d));
                         fill(&mut px, w, h, Rect::new(pr.x + 1, y, 3, ROW), accent);
+                    }
+                    if f.framed() == Some(k) {
+                        frame(&mut px, w, h, Rect::new(pr.x + 1, y, pr.w - 1, ROW), 1, tok(p::TEXT_PRIMARY, d));
                     }
                     let bw = ((pr.w - 12) as u128 * r.weight as u128 / max as u128) as i32;
                     fill(&mut px, w, h, Rect::new(pr.x + 6, y + ROW - 5, bw.max(1), 3), item_colour(f, r));

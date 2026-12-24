@@ -26,6 +26,7 @@
 //! * [`face`] — the interactive view: a state machine driven by input events, painted into RGBA.
 //! * [`window`] — the file window: the browser and the by-size view in one, the way between them, its keys and pixels.
 //! * [`grid`] — a folder as a grid of pictures (BROWSER-GRID): what a cell shows, its painter, the step to it and back.
+//! * [`choose`] — what is chosen and where the keys are, one rule for every view; [`keys`] — the window's one key table and its sheet.
 //! * [`fresh`] — keeping a folder on the screen true while its files change (BROWSER-FRESH).
 //! * [`browse`] — the file browser's rule (FINDERTHUMBS): pictures and glyphs in its rows, its asks, its card.
 //!
@@ -41,6 +42,7 @@ pub mod browse; // FINDERTHUMBS (SR1498): the browser's rule: what a row shows, 
 pub mod candidates;
 pub mod card;
 pub mod cells; // AMBERTHUMBS (SR1484): which cells show a picture, where, and asking for them
+pub mod choose; // KEY-TOGGLE (SR1916): what is chosen, apart from where the keys are; one rule for every view
 pub mod class;
 pub mod face;
 pub mod fit;
@@ -48,6 +50,7 @@ pub mod fresh; // BROWSER-FRESH (SR1832): what changed since, asked of the volum
 pub mod fullsave;
 pub mod grid; // BROWSER-GRID (SR1831): the browser's rows as a grid of pictures, and the way between it and the list
 pub mod held;
+pub mod keys; // KEY-TOGGLE (SR1916): the one table of the window's keys, and the sheet drawn from it
 pub mod mend; // MATRIX-TRASH-BYSIZE (SR1857): the counted tree kept true after a thing went to the Trash or came back
 pub mod model;
 pub mod place; // MATRIX-TRASH-EMPTY (SR1858): the Trash as a place in the window, and the question before it is emptied

@@ -381,6 +381,8 @@ impl FinderFace {
                 Some((k, mods)) => Input::Key(k, mods),
                 None => return,
             },
+            // A Surface says these two so, whatever window it is in.
+            SMessage::BrowserSelectAll => Input::Key(Key::All, Mods { shift: false, cmd: true }),
             SMessage::BrowserScroll(_, dy, 0) => {
                 self.tick();
                 // A Surface sends a mouse's notch as this and nothing that tells it from three pixels of a touchpad's, which
@@ -440,7 +442,10 @@ fn key(name: &str) -> Option<(Key, Mods)> {
         "Home" | "KP_Home" => Key::Home,
         "End" | "KP_End" => Key::End,
         "Delete" => Key::Delete,
+        "F1" => Key::Help,
         "space" => Key::Char(' '),
+        "question" => Key::Char('?'),
+        "a" if mods.cmd && !mods.shift => Key::All,
         "z" if mods.cmd && !mods.shift => Key::Undo,
         _ => match (one.next(), one.next()) {
             (Some(c), None) if !mods.cmd => Key::Char(c),
@@ -461,6 +466,9 @@ mod tests {
         assert_eq!(k("Shift+Up"), Some((Key::Up, true, false)));
         assert_eq!(k("u"), Some((Key::Char('u'), false, false)));
         assert_eq!((k("Ctrl+z"), k("Meta+z")), (Some((Key::Undo, false, true)), Some((Key::Undo, false, true))));
+        // KEY-TOGGLE (LEDGER SR1916).
+        assert_eq!((k("Ctrl+space"), k("Ctrl+Shift+End")), (Some((Key::Char(' '), false, true)), Some((Key::End, true, true))));
+        assert_eq!((k("Shift+question"), k("F1"), k("Ctrl+a"), k("a")), (Some((Key::Char('?'), true, false)), Some((Key::Help, false, false)), Some((Key::All, false, true)), Some((Key::Char('a'), false, false))));
         assert_eq!((k("Ctrl+Shift+z"), k("z")), (None, Some((Key::Char('z'), false, false))));
         // KEY-PAGES (LEDGER SR1862), as GTK names them, those of the number block too.
         for (n, key) in [("Page_Up", Key::PageUp), ("Page_Down", Key::PageDown), ("Home", Key::Home), ("End", Key::End)] {

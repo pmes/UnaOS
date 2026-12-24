@@ -1,2 +1,15 @@
 Every one applied alone, seen red, put back, the file's bytes compared.
 F1 matrix thumbs.rs as it was at e9ad1a224 -> fresh freshgrid_no_picture_is_not_for_ever RED (left [], right ["p.png"]: a file that is there now is not looked at again).
+F2 to F13, KEY-TOGGLE (SR1916):
+F2 choose.rs: Ctrl and an arrow choose too -> RED keytoggle_by_the_pointer, keytoggle_delete_and_back_as_one, keytoggle_one_rule_in_every_view; put back same bytes
+F3 choose.rs: a stretch only ever adds, as by size before -> RED keytoggle_by_the_pointer, keytoggle_one_rule_in_every_view; put back same bytes
+F4 browse.rs: where the keys are is not drawn -> RED keytoggle_by_the_pointer, keytoggle_delete_and_back_as_one, keytoggle_no_key_is_heard_that_is_not_in_the_table, keytoggle_one_rule_in_every_view, keytoggle_the_choice_stays_with_its_things; put back same bytes
+F5 face.rs: by size it is drawn after a click too -> RED a_person_explores_the_volume; put back same bytes
+F7 keys.rs: a line of the table is not on the sheet -> RED keytoggle_the_sheet_has_every_key; put back same bytes
+F6 window.rs: a key is given something to do and the table does not have it, nor is the table asked -> RED keytoggle_no_key_is_heard_that_is_not_in_the_table; put back same bytes
+F8 window.rs: the bar says ?: keys without the room for it -> RED keytoggle_the_bar_names_the_sheet; put back same bytes
+F9 fresh.rs: what is chosen is not followed to its new name -> RED keytoggle_the_choice_stays_with_its_things; put back same bytes
+F10 window.rs: what did not go in a lot is not counted -> RED keytoggle_delete_and_back_as_one; put back same bytes
+F11 mend.rs: after a lot the folders are not put in order -> RED mend_a_lot_is_what_a_walk_says; put back same bytes
+F12 bin.rs: a lot that goes back leaves its notes -> RED bin::tests::hosttrash_a_lot_is_as_one_by_one; put back same bytes
+F13 browse.rs: everything is the Trash too -> RED keyboard_a_lot_and_the_sizes, keyboard_five_thousand_at_once; put back same bytes

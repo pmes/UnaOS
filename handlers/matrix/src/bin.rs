@@ -10,7 +10,7 @@
 //! So a thing only ever changes its folder, by ONE rename on its own disk: nothing is copied, and [`HostFs`] cannot remove a
 //! file: emptying is [`crate::empty`]'s alone, on a thread (SR1858). A rename goes over nothing ([`rename_new`]). Two windows take turns by a lock on the folder that holds the Trash, so neither loses the other's note.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
@@ -174,20 +174,41 @@ pub(crate) fn forget_what_is_gone(home: &str) -> Result<(), String> {
     if es.len() < n { HostFs.write_file(&index, trash_core::render_index(&es).as_bytes()) } else { Ok(()) }
 }
 
-impl Bin for HostTrash {
-    fn take(&mut self, path: &str) -> Result<Taken, String> {
+impl HostTrash {
+    /// One thing, at the Trashes whose `turns` are held already, or taken for it.
+    fn take_at(&mut self, path: &str, turns: &mut BTreeMap<PathBuf, File>) -> Result<Taken, String> {
         if self.job.is_some() {
             return Err(trash::BUSY.into());
         }
         let abs = self.abs(path)?;
         let home = self.home_of(&abs)?;
         let (Some(at), Some(home)) = (abs.to_str(), home.to_str()) else { return Err("its name is not text".into()) };
-        let _turn = turn(Path::new(home))?;
-        forget_what_is_gone(home)?;
+        if !turns.contains_key(Path::new(home)) {
+            let mine = turn(Path::new(home))?;
+            forget_what_is_gone(home)?;
+            turns.insert(home.into(), mine);
+        }
         let user = std::env::var("USER").unwrap_or_default();
         let t = trash::take(&mut HostFs, &Ctx { home, user: &user, now: now() }, at, path)?;
         self.used.insert(home.into());
         Ok(Taken { now: self.named(home, &t.name), ..t })
+    }
+}
+
+impl Bin for HostTrash {
+    fn take(&mut self, path: &str) -> Result<Taken, String> {
+        self.take_at(path, &mut BTreeMap::new())
+    }
+    /// The Trash's notes are looked through once, not once a thing (KEY-TOGGLE, LEDGER SR1916: 5,000 at once).
+    fn take_all(&mut self, paths: &[String]) -> (Vec<Taken>, Option<String>) {
+        let (mut turns, mut v) = (BTreeMap::new(), Vec::new());
+        for p in paths {
+            match self.take_at(p, &mut turns) {
+                Ok(t) => v.push(t),
+                Err(why) => return (v, Some(why)),
+            }
+        }
+        (v, None)
     }
     fn put_back(&mut self, t: &Taken) -> Result<(), String> {
         if self.job.is_some() {
@@ -195,6 +216,27 @@ impl Bin for HostTrash {
         }
         let _turn = turn(Path::new(&t.home))?;
         trash::put_back(&mut HostFs, t)
+    }
+
+    /// trash_core puts each back; the notes are read once and written once (KEY-TOGGLE, LEDGER SR1916: 5,000 took 23 s, a reading and a writing
+    /// of all of them each). Broken off in between, they say more than is there, and [`forget_what_is_gone`] clears that.
+    fn put_all(&mut self, things: &[Taken]) -> Vec<Option<String>> {
+        if self.job.is_some() {
+            return things.iter().map(|_| Some(trash::BUSY.into())).collect();
+        }
+        let mut lots: BTreeMap<&str, Result<(File, Lot), String>> = BTreeMap::new();
+        let not = things.iter().map(|t| {
+            let lot = lots.entry(&t.home).or_insert_with(|| turn(Path::new(&t.home)).map(|mine| (mine, Lot::of(&t.home))));
+            match lot {
+                Ok((_, lot)) => lot.back(t).err(),
+                Err(why) => Some(why.clone()),
+            }
+        });
+        let not = not.collect();
+        for (_, lot) in lots.into_values().flatten() {
+            let _ = lot.done(); // those that are back stay back; what is said of them too much is cleared by the next
+        }
+        not
     }
 
     fn things(&mut self) -> Result<Vec<Thing>, String> {
@@ -298,6 +340,79 @@ fn rename_new(src: &str, dst: &str) -> std::io::Result<()> {
         return Err(ErrorKind::AlreadyExists.into());
     }
     std::fs::rename(src, dst)
+}
+
+/// The disk for one lot that goes back: `trash_core` sees of the notes those of the thing at hand.
+struct Lot {
+    index: String,
+    notes: Vec<Option<trash_core::Entry>>,
+    /// The notes of each name, the first first.
+    of: std::collections::HashMap<String, std::collections::VecDeque<usize>>,
+    at: Option<usize>,
+}
+
+impl Lot {
+    fn of(home: &str) -> Lot {
+        let notes: Vec<_> = trash_core::entries(&mut HostFs, home).into_iter().map(Some).collect();
+        let mut of: std::collections::HashMap<String, std::collections::VecDeque<usize>> = std::collections::HashMap::new();
+        notes.iter().flatten().enumerate().for_each(|(i, e)| of.entry(e.name.clone()).or_default().push_back(i));
+        Lot { index: join(&trash_dir(home), INDEX), notes, of, at: None }
+    }
+    fn back(&mut self, t: &Taken) -> Result<(), String> {
+        self.at = self.of.get(&t.name).and_then(|v| v.front()).copied();
+        trash::put_back(self, t)
+    }
+    fn done(self) -> Result<(), String> {
+        let left: Vec<trash_core::Entry> = self.notes.into_iter().flatten().collect();
+        HostFs.write_file(&self.index, trash_core::render_index(&left).as_bytes())
+    }
+}
+
+impl TrashFs for Lot {
+    fn stat(&mut self, path: &str) -> Option<Node> {
+        HostFs.stat(path)
+    }
+    fn rename(&mut self, src: &str, dst: &str) -> Result<(), String> {
+        HostFs.rename(src, dst)
+    }
+    fn read_file(&mut self, path: &str) -> Option<Vec<u8>> {
+        let e = self.notes.get(self.at.filter(|_| path == self.index)?)?.clone()?;
+        Some(trash_core::render_index(&[e]).into_bytes())
+    }
+    /// The thing is back: what is left of the notes it saw is none.
+    fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        let i = self.at.filter(|_| path == self.index && bytes.is_empty()).ok_or(NEVER)?;
+        let e = self.notes[i].take();
+        if let Some(v) = e.and_then(|e| self.of.get_mut(&e.name)) {
+            v.pop_front();
+        }
+        Ok(())
+    }
+    fn mkdir(&mut self, _: &str) -> Result<(), String> {
+        Err(NEVER.into())
+    }
+    fn set_attr(&mut self, _: &str, _: &str, _: Attr) -> Result<(), String> {
+        Err(NEVER.into())
+    }
+    fn get_attr(&mut self, _: &str, _: &str) -> Option<Attr> {
+        None
+    }
+    fn remove_attr(&mut self, _: &str, _: &str) {}
+    fn query(&mut self, _: &str) -> Vec<(u64, String)> {
+        Vec::new()
+    }
+    fn list(&mut self, _: &str) -> Result<Vec<String>, String> {
+        Err(NEVER.into())
+    }
+    fn unlink(&mut self, _: &str) -> Result<(), String> {
+        Err(NEVER.into())
+    }
+    fn rmdir(&mut self, _: &str) -> Result<(), String> {
+        Err(NEVER.into())
+    }
+    fn append_file(&mut self, _: &str, _: &[u8]) -> Result<(), String> {
+        Err(NEVER.into())
+    }
 }
 
 /// The host's disk for `trash_core`, by absolute path. It has no identity to write a record on, so the Trash keeps its index.
@@ -476,6 +591,33 @@ mod tests {
         left.iter().for_each(|x| t.put_back(x).unwrap());
         assert!((0..80).all(|i| std::fs::read_to_string(p.top.join(format!("home/f{i}"))).unwrap() == i.to_string()));
         assert_eq!(std::fs::read_dir(p.top.join("home/.Trash")).unwrap().count(), 1, "its notes alone");
+    }
+
+    /// KEY-TOGGLE (LEDGER SR1916): a lot goes back as its things would one by one, and the notes after it are the same.
+    #[test]
+    fn hosttrash_a_lot_is_as_one_by_one() {
+        let run = |lot: bool| {
+            let (p, mut t) = place();
+            for d in ["home", "home/sub"] {
+                for f in ["x", "y", "z"] {
+                    std::fs::write(p.top.join(d).join(f), format!("{d}/{f}")).unwrap();
+                }
+            }
+            let paths = ["home/x", "home/sub/x", "disk2/b.txt", "home/y", "home/sub/y", "home/z"].map(String::from);
+            let (all, not) = t.take_all(&paths);
+            assert_eq!((all.len(), not), (6, None));
+            // One's name is taken, one's folder has another's note besides, one is gone by hand, one stays.
+            std::fs::write(p.top.join("home/x"), "new").unwrap();
+            std::fs::remove_file(p.top.join("home/.Trash/z")).unwrap();
+            let some: Vec<Taken> = [1, 0, 2, 5, 4].map(|i| all[i].clone()).into();
+            let not: Vec<Option<String>> = if lot { t.put_all(&some) } else { some.iter().map(|x| t.put_back(x).err()).collect() };
+            let mut left: Vec<String> = [("home"), ("disk2")].iter().flat_map(|h| trash_core::entries(&mut HostFs, p.top.join(h).to_str().unwrap())).map(|e| e.name).collect();
+            left.sort();
+            (not, left, std::fs::read_to_string(p.top.join("home/sub/x")).unwrap(), std::fs::read_to_string(p.top.join("home/x")).unwrap())
+        };
+        let (a, b) = (run(true), run(false));
+        assert_eq!(a, b);
+        assert_eq!((a.0.iter().map(Option::is_some).collect::<Vec<_>>(), a.1, a.3.as_str()), (vec![false, true, false, true, false], vec!["x".into(), "y".into(), "z".into()], "new"));
     }
 
     /// The Trash was cleared by hand and its notes were not: what comes now goes back where IT was.

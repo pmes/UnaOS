@@ -31,7 +31,8 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use crate::card::{self, Ask, Open, Preview, PreviewKind, Previews, Still, kind_of};
-use crate::face::{Key, Text, blit, fill, rgba, tok};
+use crate::choose::{How, choose};
+use crate::face::{Key, Text, blit, fill, frame, rgba, tok};
 use crate::held::Facts;
 use crate::model::{Count, Usage};
 use crate::treemap::Rect;
@@ -510,13 +511,18 @@ pub struct Pane {
     pace: (u64, i32),
     /// The view the last step between list and grid left.
     pub(crate) back: Option<crate::grid::Left>,
+    /// What is chosen, by path (KEY-TOGGLE, LEDGER SR1916), and the row a stretch of it begins at. Where the keys are is [`Pane::selected`].
+    pub(crate) chosen: BTreeSet<String>,
+    pub(crate) from: Option<usize>,
+    /// A key was the last to say where the keys are: then that is drawn. After a press a person knows where they are.
+    keyed: bool,
 }
 
 impl Pane {
     /// `rows` in `view`; a card may stand anywhere in `bounds` (the view's own coordinates: the window around it).
     pub fn new(rows: Vec<Row>, mode: Mode, view: View, bounds: Rect) -> Pane {
         let shapes = alloc::vec![(0, 0); rows.len()];
-        Pane { rows, mode, view, bounds, browse: Browse::new(), card: None, early: None, along: 0, pics: BTreeMap::new(), stale: BTreeSet::new(), again: None, shapes, down: true, slow: false, pace: (0, 0), back: None }
+        Pane { rows, mode, view, bounds, browse: Browse::new(), card: None, early: None, along: 0, pics: BTreeMap::new(), stale: BTreeSet::new(), again: None, shapes, down: true, slow: false, pace: (0, 0), back: None, chosen: BTreeSet::new(), from: None, keyed: false }
     }
     pub fn rows(&self) -> &[Row] {
         &self.rows
@@ -527,8 +533,68 @@ impl Pane {
     pub fn view(&self) -> View {
         self.view
     }
+    /// The row the keys are on.
     pub fn selected(&self) -> Option<usize> {
         self.browse.selected()
+    }
+    /// Row `i` is chosen.
+    pub fn is_chosen(&self, i: usize) -> bool {
+        self.chosen.contains(&self.rows[i].path)
+    }
+    /// The rows chosen, in their order.
+    pub fn chosen(&self) -> Vec<usize> {
+        if self.chosen.is_empty() { Vec::new() } else { (0..self.rows.len()).filter(|&i| self.is_chosen(i)).collect() }
+    }
+    /// How many are.
+    pub fn how_many(&self) -> usize {
+        self.chosen.len()
+    }
+    /// The keys are on row `i`, by a key, and that has to be drawn: it is not the one thing chosen.
+    pub fn framed(&self, i: usize) -> bool {
+        self.keyed && self.selected() == Some(i) && !(self.chosen.len() == 1 && self.is_chosen(i))
+    }
+    /// A person went to row `to`: by the keys, which are on it then, or by a press, and the pointer rests where it is.
+    pub fn go(&mut self, to: usize, how: How, key: Option<u64>) {
+        self.keyed = false;
+        let rows = &self.rows;
+        choose(&mut self.chosen, &mut self.from, self.browse.selected, to, how, |i| rows.get(i).map(|r| r.path.as_str()));
+        match key {
+            Some(ms) => {
+                self.keyed = true;
+                self.browse.focus(Some(to), ms);
+                self.close();
+            }
+            None => self.browse.selected = Some(to),
+        }
+    }
+    /// What the keys are on is chosen too, or no longer. False: they are on nothing.
+    pub fn toggle(&mut self) -> bool {
+        let is = self.selected().map(|at| self.go(at, How::Toggle, None)).is_some();
+        self.keyed = is;
+        is
+    }
+    /// Everything but the Trash itself, with which nothing that is done to things can be done.
+    pub fn choose_all(&mut self) {
+        self.chosen = self.rows.iter().filter(|r| r.name != trash_core::TRASH_DIR_NAME).map(|r| r.path.clone()).collect();
+        self.browse.selected = self.browse.selected.or((!self.rows.is_empty()).then_some(0));
+        self.keyed = true;
+    }
+    /// These too, where they are rows.
+    pub(crate) fn choose_also(&mut self, paths: &[&str]) {
+        let these: BTreeSet<&str> = paths.iter().map(|p| p.trim_matches('/')).collect();
+        self.chosen.extend(self.rows.iter().filter(|r| these.contains(r.path.trim_matches('/'))).map(|r| r.path.clone()));
+    }
+    /// Nothing is chosen. False: it was no more than the one thing the keys are on.
+    pub fn let_go(&mut self) -> bool {
+        let more = self.chosen.len() > 1 || (!self.chosen.is_empty() && self.selected().is_none_or(|i| !self.is_chosen(i)));
+        self.keyed = true;
+        self.chosen.clear();
+        more
+    }
+    /// Row `i` alone, or nothing.
+    fn alone(&mut self, i: Option<usize>) {
+        self.chosen = i.map(|i| self.rows[i].path.clone()).into_iter().collect();
+        self.from = i;
     }
     /// The card on screen.
     pub fn card(&self) -> Option<&Open<usize>> {
@@ -567,12 +633,15 @@ impl Pane {
     }
     /// The keyboard's focus is on `row` at `ms`.
     pub fn focus(&mut self, row: Option<usize>, ms: u64) {
-        self.browse.focus(row.filter(|&i| i < self.rows.len()), ms);
+        let row = row.filter(|&i| i < self.rows.len());
+        self.alone(row);
+        self.browse.focus(row, ms);
         self.close();
     }
     /// A press on `row`: it is the selected one. The pointer goes on resting where it is.
     pub fn select(&mut self, row: usize) {
         self.browse.selected = Some(row).filter(|&i| i < self.rows.len());
+        self.alone(self.browse.selected);
     }
     pub fn scroll_to(&mut self, scroll: i32, ms: u64) {
         let was = self.view.scroll;
@@ -598,6 +667,7 @@ impl Pane {
     pub fn reveal(&mut self, at: Reveal, ms: u64) {
         self.view.scroll = at.scroll;
         self.browse.reveal(at.row, ms);
+        self.alone(self.browse.selected.filter(|&i| i < self.rows.len()));
         self.close();
     }
     pub fn escape(&mut self) {
@@ -727,13 +797,13 @@ pub fn compose(px: &mut [u8], w: i32, h: i32, at: Rect, src: &[u8]) {
 pub fn paint_list(rows: &[Row], view: View, selected: Option<usize>, pic: &dyn Fn(&str) -> Option<Still>, dark: bool, labels: Option<&mut dyn Text>) -> Vec<u8> {
     let (w, h) = (view.w.max(0), view.h.max(0));
     let mut px = alloc::vec![0u8; (w as usize) * (h as usize) * 4];
-    paint_list_on(rows, view, &mut px, h, 0, selected, pic, dark, labels);
+    paint_list_on(rows, view, &mut px, h, 0, &|i| (selected == Some(i), false), pic, dark, labels);
     px
 }
 
-/// The same straight into a larger picture, as [`crate::grid`]'s `paint_on` (SR1859).
+/// The same straight into a larger picture, as [`crate::grid`]'s `paint_on` (SR1859). `is`: a row is chosen, and the keys' frame is on it.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn paint_list_on(rows: &[Row], view: View, px: &mut [u8], h: i32, down: i32, selected: Option<usize>, pic: &dyn Fn(&str) -> Option<Still>, dark: bool, mut labels: Option<&mut dyn Text>) {
+pub(crate) fn paint_list_on(rows: &[Row], view: View, px: &mut [u8], h: i32, down: i32, is: &dyn Fn(usize) -> (bool, bool), pic: &dyn Fn(&str) -> Option<Still>, dark: bool, mut labels: Option<&mut dyn Text>) {
     use palette_core as p;
     let w = view.w.max(0);
     fill(px, w, h, Rect::new(0, down, w, view.h), tok(p::SURFACE_SIDEBAR, dark));
@@ -742,9 +812,13 @@ pub(crate) fn paint_list_on(rows: &[Row], view: View, px: &mut [u8], h: i32, dow
         let r = &rows[i];
         let mut rr = item_rect(Mode::List, w, i);
         rr.y += down - view.scroll;
-        if selected == Some(i) {
+        let (chosen, framed) = is(i);
+        if chosen {
             fill(px, w, h, rr, tok(p::SURFACE_SUNKEN, dark));
             fill(px, w, h, Rect::new(rr.x, rr.y, 3, rr.h), rgba(p::ACCENTS[0]));
+        }
+        if framed {
+            frame(px, w, h, rr, 1, tok(p::TEXT_PRIMARY, dark));
         }
         let mut b = list_picture(r.depth);
         b.x += rr.x;

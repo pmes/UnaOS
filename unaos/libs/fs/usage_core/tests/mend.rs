@@ -311,3 +311,93 @@ fn mend_refuses_what_only_a_walk_can_say() {
     u.moved(Move { to: Some("/x/f99"), ..gone("/home/u/f99") }, None, &[("/x/f99".into(), f99[0].1.clone())]).unwrap();
     assert!(u.nodes[u.root].undated);
 }
+
+/// KEY-TOGGLE (LEDGER SR1916): several things at once, in any order and out of folders that hold more than is kept one by one, then back, some or
+/// all: the tree is the one a walk makes now. (Not looked at: a thing out of a folder that is itself under "everything else"; what that folder's own
+/// record holds then is not known, one at a time neither.)
+#[test]
+fn mend_a_lot_is_what_a_walk_says() {
+    let mut moved = 0;
+    for (root, home, whole, many) in [("/", "/home/u", false, false), ("/home/u", "/home/u", false, false), ("/home/u/docs", "/home/u", false, false), ("/", "/home/u", true, false), ("/home/u", "/home/u", false, true)] {
+        for seed in 1..=40u64 {
+            let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+            let mut d = filled(home, whole);
+            if many {
+                (0..90u64).for_each(|i| d.put(&format!("/home/u/pics/m{i:02}"), Kind::File, 200 + i, NOW - i * DAY));
+            }
+            let mut u = d.walked(root);
+            let mut gone: Vec<(String, String, Option<Part>)> = vec![];
+            for step in 0..6 {
+                let trash = d.trash();
+                let back = step % 2 == 1;
+                let mut lot: Vec<(String, String, Option<Part>, bool, u64)> = vec![];
+                for _ in 0..1 + dice.roll(if many { 40 } else { 6 }) {
+                    if back {
+                        if gone.is_empty() {
+                            break;
+                        }
+                        let (orig, now, kept) = gone.remove(dice.roll(gone.len()));
+                        if d.all.contains_key(&orig) || !d.all.contains_key(parent(&orig)) {
+                            continue;
+                        }
+                        d.rename(&now, &orig, None);
+                        d.notes();
+                        lot.push((now, orig, kept, false, 0));
+                    } else {
+                        let may: Vec<String> = d.all.keys().filter(|p| p.starts_with(root) && *p != root && !p.starts_with(&trash) && !home.starts_with(p.as_str()) && !p.starts_with("/elsewhere") && !(many && (p.ends_with("/pics") || p.contains("/pics/b"))) && !lot.iter().any(|l| l.0.starts_with(&format!("{p}/")))).cloned().collect(); // as the window: no folder with a thing out of it
+                        if may.is_empty() {
+                            break;
+                        }
+                        let p = may[dice.roll(may.len())].clone();
+                        let (now, made) = d.delete(&p);
+                        lot.push((p, now, None, made, d.clock - 10));
+                    }
+                }
+                let mut shared: Vec<String> = lot.iter().flat_map(|l| [parent(&l.0).to_string(), parent(&l.1).to_string()]).chain([format!("{trash}/.index")]).collect();
+                shared.sort();
+                shared.dedup();
+                let shared = d.looked(&shared.iter().map(String::as_str).collect::<Vec<_>>());
+                let mut sure = true;
+                let parts: Vec<Option<Part>> = u.moved_all(&shared, |u| {
+                    lot.iter()
+                        .map(|(from, to, kept, made, when)| {
+                            let own = d.looked(&if *made { vec![to.as_str(), trash.as_str(), home] } else { vec![to.as_str()] });
+                            let r = u.moved(Move { from: Some(from), to: Some(to), when: *when, made: *made }, kept.as_ref(), &own);
+                            sure &= r.is_ok();
+                            r.unwrap_or(None)
+                        })
+                        .collect()
+                });
+                if !sure {
+                    // `many`: a folder that was under "everything else".
+                    assert!((whole && back) || many, "root {root}, seed {seed}, step {step}");
+                    u = d.walked(root);
+                } else {
+                    moved += lot.len();
+                }
+                let what = format!("root {root}, whole {whole}, many {many}, seed {seed}, step {step}: {} at once, back {back}", lot.len());
+                if !back {
+                    gone.extend(lot.into_iter().zip(parts).map(|(l, p)| (l.0, l.1, p)));
+                }
+                if many {
+                    // What is kept one by one differs from a new walk's; the figures of every folder do not.
+                    let w = d.walked(root);
+                    let folders = |u: &Usage| {
+                        let mut v: Vec<_> = u.nodes.iter().enumerate().filter(|(i, n)| n.kind == NodeKind::Dir && (n.parent.is_some() || *i == u.root)).map(|(_, n)| (n.path.clone(), n.blocks, n.items, n.own, n.largest.first().map(|l| l.name.clone()))).collect();
+                        v.sort();
+                        v
+                    };
+                    let (mut a, mut b) = (folders(&u), folders(&w));
+                    let both: Vec<String> = a.iter().map(|f| f.0.clone()).filter(|p| b.iter().any(|f| f.0 == *p)).collect();
+                    a.retain(|f| both.contains(&f.0));
+                    b.retain(|f| both.contains(&f.0));
+                    assert!(both.len() > 3, "{what}");
+                    assert_eq!((a, u.entries), (b, w.entries), "{what}");
+                } else {
+                    same(&u, &d.walked(root), &what);
+                }
+            }
+        }
+    }
+    assert!(moved > 2_000, "{moved}");
+}

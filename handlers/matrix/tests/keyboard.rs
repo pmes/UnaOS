@@ -2,8 +2,7 @@
 // Copyright (C) 2026 The Architect & Una
 
 //! KEYBOARD-ONLY (LEDGER SR1863): every road of the file window walked by keys alone, over real files in a temporary folder with a home and a Trash
-//! of its own. Nothing here moves a pointer. What a person cannot do without one is in the ledger by name: KEY-TOGGLE (by size, choosing
-//! things that do not lie next to each other).
+//! of its own. Nothing here moves a pointer.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -126,6 +125,49 @@ fn keyboard_every_road_without_a_pointer() {
     assert_eq!(p.keys("e"), trash::EMPTY);
     p.keys("t");
     assert!(p.0.window.place().is_none() && p.0.window.list().rows().iter().filter(|r| r.name.ends_with(".txt")).count() == 59);
+    // KEY-TOGGLE (LEDGER SR1916): things that do not lie next to each other, in the list, among the pictures, by size and in the Trash.
+    let texts = |p: &Person| p.0.window.list().rows().iter().filter(|r| r.name.ends_with(".txt")).count();
+    for view in ["End", "g End"] {
+        let up = if view == "End" { "Ctrl+Up" } else { "Ctrl+Left" };
+        p.keys(&format!("{view} {up} {up} space {up} {up} space space space"));
+        assert_eq!(p.0.window.list().chosen().len(), 3);
+        assert_eq!(p.keys("Delete"), "3 things are in the Trash. Ctrl+Z puts them back.");
+        assert_eq!((texts(&p), p.keys("Ctrl+z").as_str()), (56, "3 things are back."));
+    }
+    p.keys("g u");
+    p.until("by size", |f| f.window.by_size().is_some());
+    p.keys("Home Ctrl+Down Ctrl+Down space Ctrl+Down Ctrl+Down space");
+    assert_eq!(p.0.window.by_size().unwrap().selected.len(), 3);
+    assert_eq!(p.keys("Delete"), "3 things are in the Trash. Ctrl+Z puts them back.");
+    p.keys("t Home Ctrl+Down Ctrl+Down space");
+    assert_eq!(p.keys("Return"), "2 things are back.");
+    assert_eq!(p.0.window.place().unwrap().things().len(), 1);
+    p.keys("Ctrl+a Return t Escape Escape");
+    assert!(p.0.window.by_size().is_none() && texts(&p) == 59);
+    // THE SHEET: down, up, to its end, away; by its other key; nothing else is done meanwhile.
+    p.keys("Shift+question Down Page_Down End Up Home Delete e");
+    assert!(p.0.window.helped());
+    p.keys("Escape F1 F1");
+    assert!(!p.0.window.helped() && texts(&p) == 59);
+}
+
+/// KEY-TOGGLE (LEDGER SR1916): 5,000 chosen by one key, to the Trash and back.
+#[test]
+fn keyboard_five_thousand_at_once() {
+    let d = tempfile::tempdir().unwrap();
+    (0..5000).for_each(|i| std::fs::write(d.path().join(format!("f{i:04}")), "x").unwrap());
+    let mut p = Person::at(d.path());
+    let (t, said) = (Instant::now(), p.keys("Ctrl+a Delete"));
+    let went = t.elapsed();
+    assert_eq!(said, "5000 things are in the Trash. Ctrl+Z puts them back.");
+    assert_eq!(p.0.window.list().rows().iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), [".Trash"]);
+    let (t, said) = (Instant::now(), p.keys("Ctrl+z"));
+    let back = t.elapsed();
+    println!("MEASURE 5,000 things: to the Trash {went:?}, back {back:?}");
+    assert_eq!(said, "5000 things are back.");
+    assert_eq!(p.0.window.list().chosen().len(), 5000);
+    // The Trash itself is not one of them.
+    assert_eq!((p.keys("Ctrl+a Delete").as_str(), p.0.window.list().rows().len()), ("5000 things are in the Trash. Ctrl+Z puts them back.", 1));
 }
 
 /// Every key the window's own help names does something, wherever it is named.
@@ -143,4 +185,24 @@ fn keyboard_what_the_bar_says_is_true() {
         p.keys(if key == "End" { "Home" } else { "Page_Up" });
         assert!(p.0.window.list().selected() == Some(0));
     }
+}
+
+/// By size what has a line of its own is chosen; and a counted tree follows a lot from the list without a stop a person sees.
+#[test]
+fn keyboard_a_lot_and_the_sizes() {
+    let d = tempfile::tempdir().unwrap();
+    (0..2000).for_each(|i| std::fs::write(d.path().join(format!("f{i:04}")), vec![b'x'; 5000 + i]).unwrap());
+    let mut p = Person::at(d.path());
+    p.keys("Down u");
+    p.until("by size", |f| f.window.by_size().is_some());
+    assert_eq!(p.keys("Ctrl+a Delete"), "64 things are in the Trash. Ctrl+Z puts them back.");
+    assert_eq!((p.keys("Ctrl+z").as_str(), p.0.window.by_size().unwrap().selected.len()), ("64 things are back.", 64));
+    let walks = p.0.walks();
+    p.keys("u");
+    let (t, said) = (Instant::now(), p.keys("Ctrl+a Delete"));
+    let went = t.elapsed();
+    assert_eq!(said, "2000 things are in the Trash. Ctrl+Z puts them back.");
+    let (t, said) = (Instant::now(), p.keys("Ctrl+z"));
+    println!("MEASURE 2,000 with their sizes counted: to the Trash {went:?}, back {:?}", t.elapsed());
+    assert_eq!((said.as_str(), p.0.walks()), ("2000 things are back.", walks));
 }
