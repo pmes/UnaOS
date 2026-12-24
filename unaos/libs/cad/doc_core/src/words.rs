@@ -353,6 +353,7 @@ pub(crate) fn make_words(e: &make_core::Refusal) -> String {
         M::Gouge { at, deep, x, y, z } => format!("move {} cuts {} mm or more into the finished part, near {} {} {}; make the cut smaller, move it, or use a narrower tool", at + 1, up(*deep), mm(*x), mm(*y), mm(*z)),
         M::PartOutsideStock { by } => format!("the part stands {} mm outside its stock; use larger stock, or move it with origin=", up(*by)),
         M::CheckTooLarge { .. } => "this program is too long or its stock too large to check here with a tool this small, so it is not checked; split it into documents, or check it on a larger machine".into(),
+        M::CheckStale => "the document changed since the check; check it again".into(), // HELM-CHECKED (SR1962)
         M::Stopped => "the check was stopped; nothing is known of this program yet".into(),
         // MAKE-TURN (SR1959)
         M::NotThisMachine { lathe: true, .. } => "the machine is a lathe, and this program is not a lathe's; use turn on=<revolve>, or another machine".into(),

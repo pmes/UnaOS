@@ -78,6 +78,8 @@ pub enum Refusal {
     CheckTooLarge { needs: u64, max: u64 },
     /// The caller stopped the check.
     Stopped,
+    /// HELM-CHECKED (SR1962): the check was made for the document as it was, and it has changed since, or none was named.
+    CheckStale,
     // MAKE-TURN (SR1959): a lathe's.
     /// A lathe's program on another machine (`lathe` false), or a program for another machine on a lathe.
     NotThisMachine { at: usize, lathe: bool },

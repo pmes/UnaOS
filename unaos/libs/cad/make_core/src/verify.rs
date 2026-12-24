@@ -23,6 +23,7 @@ use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 use crate::geom::{Length, Tol, Vec2, Vec3, Xy};
 use crate::machine::{Machine, MachineKind, Stock, StockShape};
 use crate::program::{Move, Program};
+use crate::review::{Ask, Review, review};
 use crate::sim::{self, SimParams, SimRefusal, StockSdf};
 use crate::validate::{Refusal, Stats, check};
 
@@ -51,6 +52,9 @@ pub struct Limits {
     /// The most node distances worked out, both runs together ([`Forecast::work`]).
     pub max_work: u64,
     pub part_err: f64,
+    /// HELM-CHECKED (SR1962): the digest of the document the program and the part were made from ([`crate::program::digest_of`]), kept by
+    /// the [`Checked`]. None: a check that names no document, which Helm never passes.
+    pub of: Option<u64>,
 }
 
 /// What a check would take, before it is made.
@@ -67,7 +71,8 @@ pub struct Forecast {
 ///
 /// ```compile_fail,E0451
 /// fn forge(p: make_core::Program, stats: make_core::Stats) -> make_core::Checked {
-///     make_core::Checked { program: p, stats, removed: 0.0, left: 0.0, laid: 0.0, cell: 1.0, sees_face: 0.0, sees_edge: 0.0, unchecked: Vec::new() }
+///     let review = make_core::Review { stats: stats.clone(), refusals: Vec::new(), asks: Vec::new(), machine: 0 };
+///     make_core::Checked { program: p, stats, removed: 0.0, left: 0.0, laid: 0.0, cell: 1.0, sees_face: 0.0, sees_edge: 0.0, unchecked: Vec::new(), review, of: None }
 /// }
 /// ```
 #[derive(Clone, Debug)]
@@ -82,9 +87,37 @@ pub struct Checked {
     /// The part of a cell a nick at an edge must be deeper than: `SEES_EDGE`, 0 where the part is held by its own surface.
     sees_edge: f64,
     unchecked: Vec<String>,
+    review: Review,
+    of: Option<u64>,
+}
+
+/// What a check measured, before it is a [`Checked`].
+#[derive(Default)]
+struct Found {
+    removed: f64,
+    left: f64,
+    laid: f64,
+    cell: f64,
+    sees_face: f64,
+    sees_edge: f64,
 }
 
 impl Checked {
+    /// The one place a [`Checked`] is made, at the end of [`verify`]: the review of the program on the machine it was held against goes
+    /// with it, what was not checked among what is asked.
+    fn new(p: &Program, m: &Machine, stats: Stats, f: Found, unchecked: Vec<String>, of: Option<u64>, tol: Tol) -> Checked {
+        let mut review = review(p, m, tol);
+        review.asks.push(Ask::not_checked(p.digest(), &unchecked));
+        Checked { program: p.clone(), stats, removed: f.removed, left: f.left, laid: f.laid, cell: f.cell, sees_face: f.sees_face, sees_edge: f.sees_edge, unchecked, review, of }
+    }
+    /// What Helm's gate reads: the program's review on the machine it was checked on.
+    pub fn review(&self) -> &Review {
+        &self.review
+    }
+    /// The document it was checked for ([`Limits::of`]).
+    pub fn of(&self) -> Option<u64> {
+        self.of
+    }
     pub fn program(&self) -> &Program {
         &self.program
     }
@@ -258,7 +291,8 @@ pub fn verify_watched(
         }
         let h = crate::print::hold(p, &print, part, tol, watch)?;
         let unchecked = crate::print::unchecked(&print);
-        return Ok(Checked { program: p.clone(), stats, removed: 0.0, left: 0.0, laid: h.laid, cell: fc.cell, sees_face: print.params.width, sees_edge: 0.0, unchecked });
+        let f = Found { laid: h.laid, cell: fc.cell, sees_face: print.params.width, ..Found::default() };
+        return Ok(Checked::new(p, m, stats, f, unchecked, limits.of, tol));
     }
     let st = m.stock.ok_or(Refusal::NotCheckable { what: "no stock" })?;
     let by = part.iter().flatten().map(|q| outside(&st, *q, tol)).fold(0.0, f64::max);
@@ -272,7 +306,8 @@ pub fn verify_watched(
         }
         let h = crate::lathe::hold(p, m, part, limits, fc.cell, tol, watch)?;
         let unchecked = crate::lathe::unchecked(h.sees, fc.cell);
-        return Ok(Checked { program: p.clone(), stats, removed: h.removed, left: h.left, laid: 0.0, cell: fc.cell, sees_face: h.sees, sees_edge: 0.0, unchecked });
+        let f = Found { removed: h.removed, left: h.left, cell: fc.cell, sees_face: h.sees, ..Found::default() };
+        return Ok(Checked::new(p, m, stats, f, unchecked, limits.of, tol));
     }
     let (f, fc, params) = frame(p, m, part, limits, tol)?;
     if fc.work > limits.max_work {
@@ -322,9 +357,9 @@ pub fn verify_watched(
         return Err(Refusal::Gouge { at: spoiled.per_move[k].at, deep: b.deep, x: b.at.x, y: b.at.y, z: b.at.z });
     }
     let left = (cut.remaining_mm3() - part_volume).max(0.0);
-    let mut c = Checked { program: p.clone(), stats, removed: cut.removed_mm3, left, laid: 0.0, cell: fc.cell, sees_face, sees_edge: SEES_EDGE, unchecked: Vec::new() };
-    c.unchecked = unchecked(&c, m);
-    Ok(c)
+    let f = Found { removed: cut.removed_mm3, left, laid: 0.0, cell: fc.cell, sees_face, sees_edge: SEES_EDGE };
+    let unchecked = unchecked(&f, m);
+    Ok(Checked::new(p, m, stats, f, unchecked, limits.of, tol))
 }
 
 /// Whether every side of every triangle is run once each way (corners compared bit for bit: one body's mesh shares them).
@@ -352,14 +387,14 @@ fn tool_at(p: &Program, m: &Machine, at: usize) -> u32 {
     last.or(m.loaded).unwrap_or(0)
 }
 
-fn unchecked(c: &Checked, m: &Machine) -> Vec<String> {
+fn unchecked(f: &Found, m: &Machine) -> Vec<String> {
     let mm = |v: f64| {
         let mut s = String::new();
         crate::gcode::num(&mut s, if v < 0.001 { 0.001 } else { libm::ceil(v * 1000.0) / 1000.0 });
         s
     };
     let mut out = alloc::vec![
-        format!("a gouge into a face under {} mm, or a nick at an edge under {} mm, is not seen", mm(c.sees_face()), mm(c.sees())),
+        format!("a gouge into a face under {} mm, or a nick at an edge under {} mm, is not seen", mm(f.sees_face), mm(f.sees_face.max(f.sees_edge * f.cell))),
         String::from("the tool's holder and the spindle's nose are not checked: only the tool itself, as long as its lf="),
         String::from("whether the clamping holds, whether the tool bends, and whether the feed and the speed suit the metal are not checked"),
     ];

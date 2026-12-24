@@ -50,9 +50,83 @@ impl MakeFault {
     }
 }
 
+/// What a person is asked before the program is run, in sentences: the face that arms a program shows them (HELM-CHECKED SR1962).
+pub fn ask_words(a: &make_core::Ask) -> Vec<String> {
+    use make_core::Ask;
+    let n = crate::follow::mm;
+    match a {
+        Ask::FirstRun { .. } => alloc::vec!["this program has not been run before; run it once in the air, above the work".into()],
+        Ask::ToolChange { at, tool } => alloc::vec![alloc::format!("move {} changes to tool {tool}; have it ready, and its length measured", at + 1)],
+        Ask::PowerAbove { at, value, threshold } => alloc::vec![alloc::format!("move {} asks for {}, above the {} this machine asks about; see that it can", at + 1, n(*value), n(*threshold))],
+        Ask::NotChecked { what, .. } => core::iter::once("these were not checked, and are for you to see to:".into()).chain(what.iter().cloned()).collect(),
+    }
+}
+
 /// The limits a check runs under when a caller has no reason for others: 16 million nodes (64 MB a lattice) and `work` node distances.
 pub fn limits(work: u64) -> Limits {
-    Limits { cell: None, max_cells: 1 << 24, max_work: work, part_err: MAKE_CHORD }
+    Limits { cell: None, max_cells: 1 << 24, max_work: work, part_err: MAKE_CHORD, of: None }
+}
+
+/// The document as Helm is asked about it (HELM-CHECKED, LEDGER SR1962): a digest of its whole text as [`crate::write`] gives it, every
+/// statement, what cuts and what does not, of the lines the statements stand on, and of a machine library's own statements, which the
+/// text only names. Any difference is another document, also one that changes no move. A comment at the end of a line is not in a document
+/// once it is read, so it is not in this either.
+pub fn source(doc: &Doc) -> u64 {
+    let mut t = crate::write(doc);
+    for l in &doc.lines {
+        t.push_str(&alloc::format!(" {l}"));
+    }
+    for s in &doc.stmts {
+        if let Stmt::Machine(m) = s.plain() {
+            for l in m.lib.iter().flat_map(|l| l.stmts.iter()) {
+                t.push_str(&crate::write::stmt_text(l));
+                t.push('\n');
+            }
+        }
+    }
+    make_core::program::digest_of(t.as_bytes())
+}
+
+/// What makes a check take more than two seconds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Long {
+    /// Laying the part out in triangles, which hears no stop once begun.
+    pub meshing: bool,
+    /// The cutting, which does.
+    pub cutting: bool,
+}
+
+/// About 15 ns each on the machine it was measured on: two seconds of node distances.
+const TWO_SECONDS: u64 = 130_000_000;
+/// The places on a face round both ways past which a cut across it takes brep_core seconds: 8064 took 30 s and 14256 34 s, 2268 a tenth
+/// of one, and without a cut across it 8064 took 1.4 (tests/make_check.rs, `measure_the_meshing_of_every_kept_part`).
+const CUT_ACROSS: usize = 3000;
+
+/// Whether the check will take more than two seconds, said before it is begun: read off the body's faces and the program's moves, with
+/// neither meshing nor cutting done.
+pub fn long(doc: &Doc, r: &Replay, limits: &Limits) -> Long {
+    use brep_core::{Curve, Surface};
+    let n = |r: f64, span: f64| libm::ceil(libm::fabs(span) / (2.0 * libm::acos(1.0 - (0.5 * MAKE_CHORD / r).min(1.0)))) as usize;
+    let slow = |b: &brep_core::Brep| {
+        b.faces.iter().any(|f| {
+            let Some(uv) = f.uv else { return false };
+            let plain = |ce: &u32| matches!(b.edges[b.coedges[*ce as usize].edge as usize].curve, Curve::Line { .. } | Curve::Circle { .. });
+            let crossed = core::iter::once(&f.outer).chain(&f.inner).any(|l| !b.loops[*l as usize].coedges.iter().all(plain));
+            let (u, v) = (uv.u1 - uv.u0, uv.v1 - uv.v0);
+            let places = match f.surface {
+                Surface::Torus { major, minor, .. } => n(major + minor, u) * n(minor, v),
+                Surface::Sphere { r, .. } => n(r, u) * n(r, v),
+                _ => 0,
+            };
+            crossed && places > CUT_ACROSS
+        })
+    };
+    let homes: Vec<&str> = r.op_moves.iter().map(|o| body_of(doc, &o.on)).collect();
+    let cutting = match (&r.program, crate::machine_of(doc)) {
+        (Some(p), Some(m)) => make_core::forecast(p, &m, &[], limits, doc.tol).is_ok_and(|f| f.work > TWO_SECONDS),
+        _ => false,
+    };
+    Long { meshing: r.bodies.iter().any(|b| homes.contains(&b.id.as_str()) && slow(&b.brep)), cutting }
 }
 
 /// The document's `setup` (all of it absent: nothing free under the stock).
@@ -128,6 +202,7 @@ pub fn check_make(doc: &Doc, r: &Replay, limits: &Limits) -> Result<Checked, Mak
 /// [`check_make`], its share done told to `watch`, which stops it by saying no (`Refusal::Stopped`).
 pub fn check_make_watched(doc: &Doc, r: &Replay, limits: &Limits, watch: &mut dyn FnMut(f64) -> bool) -> Result<Checked, MakeFault> {
     let (m, p, part) = taken(doc, r)?;
+    let limits = &Limits { of: Some(source(doc)), ..*limits };
     make_core::verify_watched(&p, &m, &setup_of(doc), &part, limits, doc.tol, watch).map_err(|e| blame(r, e))
 }
 

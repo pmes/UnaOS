@@ -74,7 +74,7 @@ fn metal(outline: &[Vec2], lo: f64) -> f64 {
 
 const SETUP: Setup = Setup { under: 0.0, chuck: 20.0, print: None };
 fn limits() -> Limits {
-    Limits { cell: None, max_cells: 1 << 22, max_work: 1 << 40, part_err: 0.02 }
+    Limits { cell: None, max_cells: 1 << 22, max_work: 1 << 40, part_err: 0.02, of: None }
 }
 
 /// How deep the tool goes into the outline, by points of its nose and its edges at places along every move, and how near its nose comes to

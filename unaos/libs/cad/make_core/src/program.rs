@@ -155,6 +155,13 @@ impl Program {
 
 /// FNV-1a 64 over bytes: make_core's one hasher (`Program::digest`, `Machine::digest`; VUGHELMBINDMACHINE SR498 made
 /// it crate-visible so the machine identity shares it).
+/// The same hash over a caller's own bytes: how a document names itself to a check and to Helm (HELM-CHECKED, LEDGER SR1962).
+pub fn digest_of(bytes: &[u8]) -> u64 {
+    let mut h = Fnv::new();
+    h.bytes(bytes);
+    h.0
+}
+
 pub(crate) struct Fnv(pub(crate) u64);
 
 impl Fnv {

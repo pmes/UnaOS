@@ -18,7 +18,7 @@ use crate::view::{Face, View};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use doc_core::make::{MakeFault, check_make_watched, limits};
+use doc_core::make::{Long, MakeFault, check_make_watched, limits, long};
 use doc_core::{Doc, replay};
 use doc_core::make::make_core::{self, Checked, Move, Refusal, Vec3};
 
@@ -45,6 +45,8 @@ pub struct Shown {
     pub moves: Vec<Move>,
     /// Where a job's program is not what it was, in the document's own sentences.
     pub notes: Vec<String>,
+    /// What of its check takes more than two seconds, said before it is begun (HELM-CHECKED SR1962).
+    pub long: Long,
     pub said: Said,
 }
 
@@ -122,6 +124,7 @@ pub fn key<X: Face>(view: &mut View<X>, k: &str) -> Option<bool> {
     let r = replay(&doc, doc.tol);
     let ops = |id: &str| doc.stmts.iter().any(|s| matches!(s.plain(), doc_core::Stmt::Op { id: o, .. } | doc_core::Stmt::From { id: o, .. } if o == id));
     let mut notes: Vec<String> = r.notes.iter().filter(|n| ops(&n.1)).map(|n| format!("{}: {}", n.1, n.2)).collect();
+    let long = long(&doc, &r, &limits(view.make.work));
     let (moves, said) = match r.program {
         Some(p) => {
             view.make.job = Some(Job { doc: doc.clone(), work: view.make.work });
@@ -142,7 +145,7 @@ pub fn key<X: Face>(view: &mut View<X>, k: &str) -> Option<bool> {
             (Vec::new(), Said::Refused(why.unwrap_or_else(|| none.words())))
         }
     };
-    view.make.shown = Some(Shown { doc, moves, notes, said });
+    view.make.shown = Some(Shown { doc, moves, notes, long, said });
     Some(true)
 }
 
@@ -193,7 +196,15 @@ pub fn lines<X: Face>(view: &View<X>) -> Vec<(String, bool)> {
     }
     let mut out = Vec::new();
     match &s.said {
-        Said::Checking(f) => out.push((format!("making: checking the program against the stock and the part, {} percent", (f * 100.0) as u32), false)),
+        Said::Checking(f) => {
+            out.push((format!("making: checking the program against the stock and the part, {} percent", (f * 100.0) as u32), false));
+            if s.long.cutting {
+                out.push(("this check takes more than two seconds; Esc stops it".to_string(), false));
+            }
+            if s.long.meshing {
+                out.push(("laying this part out takes more than two seconds, and that stretch cannot be stopped once begun: Esc closes this view at once, and the next check waits for it".to_string(), false));
+            }
+        }
         Said::Refused(w) => out.push((format!("no program: {w}"), true)),
         Said::Checked(c) => {
             let mm3 = |v: f64| doc_core::f64_text(libm::round(v));

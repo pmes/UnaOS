@@ -40,7 +40,7 @@ fn block(lo: Vec3, hi: Vec3) -> Vec<[Vec3; 3]> {
 }
 
 fn limits() -> Limits {
-    Limits { cell: Some(0.75), max_cells: 1 << 24, max_work: 1 << 34, part_err: 0.0 }
+    Limits { cell: Some(0.75), max_cells: 1 << 24, max_work: 1 << 34, part_err: 0.0, of: None }
 }
 
 fn prog(moves: Vec<Move>) -> Program {

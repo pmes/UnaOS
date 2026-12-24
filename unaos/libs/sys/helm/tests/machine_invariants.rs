@@ -13,15 +13,14 @@
 
 //! The gate-invariant test battery for the machine gate (VUGHELM, LEDGER SR475).
 //!
-//! Every invariant G1–G9 from `helm::machine`'s module doc gets its own named test below. Every review is make_core's
-//! real `review` of a program on a mill in make_core's own test fixture shape — never a hand-built `Review`; G8's
-//! unbound leg derives one from a real review by removing its `FirstRun` ask (VUG-HELM-BIND, LEDGER SR489).
+//! Every invariant G1–G10 from `helm::machine`'s module doc gets its own named test below. Every job is a program make_core's real
+//! `verify` passed (HELM-CHECKED, LEDGER SR1962), on a mill in make_core's own test fixture shape: there is no other way to have one.
 //! G9 reviews one program on two machines (VUG-HELM-BIND-MACHINE, LEDGER SR498).
 
-use helm::machine::{Approved, Level, Policy, Verdict, approve, gate};
+use helm::machine::{Approved, Checked, Level, Policy, Verdict, approve, gate};
 use make_core::{
-    Aabb3, Ask, Axis, AxisId, Fixture, Kinematics, Machine, MachineKind, Move, Power, PowerKind, Program, Review,
-    Spin, Stock, StockShape, Tol, Tool, ToolKind, Units, Vec3, review,
+    Aabb3, Ask, Axis, AxisId, Fixture, Kinematics, Limits, Machine, MachineKind, Move, Power, PowerKind, Program, Refusal,
+    Setup, Spin, Stock, StockShape, Tol, Tool, ToolKind, Units, Vec3, review, verify,
 };
 
 const T: Tol = Tol::DEFAULT;
@@ -43,7 +42,7 @@ fn mill() -> Machine {
         units: Units::Mm,
         tools: vec![
             Tool { number: 1, kind: ToolKind::Drill, dc: 3.0, lf: 30.0, apmx: 3.0, nof: 2, sig: 2.0944, ramp_deg: None, centre_cutting: None },
-            Tool { number: 2, kind: ToolKind::FlatEnd, dc: 4.0, lf: 20.0, apmx: 2.0, nof: 3, sig: 0.0, ramp_deg: None, centre_cutting: None },
+            Tool { number: 2, kind: ToolKind::FlatEnd, dc: 4.0, lf: 20.0, apmx: 2.0, nof: 3, sig: 0.0, ramp_deg: None, centre_cutting: Some(true) },
         ],
         stock: Some(Stock { shape: StockShape::Box { size: Vec3::new(50.0, 50.0, 10.0) }, origin: Vec3::new(0.0, 0.0, -10.0) }),
         fixtures: vec![Fixture {
@@ -84,8 +83,38 @@ fn bad() -> Program {
     prog(vec![Move::Rapid { to: Vec3::new(150.0, 0.0, 20.0) }])
 }
 
-fn rev(p: &Program) -> Review {
-    review(p, &mill(), T)
+/// The document every program here is made for.
+const OF: u64 = 7;
+
+/// The finished part under every slot here: the stock from 2 under its top down.
+fn part() -> Vec<[Vec3; 3]> {
+    let v = |i: usize| Vec3::new(if i & 1 == 0 { 0.0 } else { 50.0 }, if i & 2 == 0 { 0.0 } else { 50.0 }, if i & 4 == 0 { -10.0 } else { -2.0 });
+    let q = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+    q.iter().flat_map(|f| [[v(f[0]), v(f[1]), v(f[2])], [v(f[0]), v(f[2]), v(f[3])]]).collect()
+}
+
+fn checked_for(p: &Program, m: &Machine, of: Option<u64>) -> Result<Checked, Refusal> {
+    verify(p, m, &Setup::default(), &part(), &Limits { cell: Some(1.0), max_cells: 1 << 24, max_work: 1 << 34, part_err: 0.0, of }, T)
+}
+
+fn checked(p: &Program) -> Checked {
+    checked_for(p, &mill(), Some(OF)).expect("checked")
+}
+
+/// What the check of `p` did not look at, as it is asked.
+fn not(p: &Program) -> Ask {
+    checked(p).review().asks.last().cloned().expect("asked")
+}
+
+/// `p`'s own digest and its list's, approved.
+fn agreed(ps: &[&Program]) -> Approved {
+    let mut a = Approved::default();
+    for p in ps {
+        approve(&mut a, p.digest(), "peter", 1);
+        let Ask::NotChecked { digest, .. } = not(p) else { panic!("the last ask is what was not checked") };
+        approve(&mut a, digest, "peter", 1);
+    }
+    a
 }
 
 fn every_policy() -> Vec<Policy> {
@@ -101,25 +130,33 @@ fn every_policy() -> Vec<Policy> {
 }
 
 // ---------------------------------------------------------------------------
-// G1 — refusal-wins: any refusal is Refuse under every policy, approved or not.
+// G1 — refusal-wins: a check that is not of this document is Refuse under every policy, approved or not; and what the machine cannot
+// do never comes as far as the gate.
 // ---------------------------------------------------------------------------
 #[test]
 fn g1_a_refusal_cannot_be_passed_by_any_policy() {
+    // The program that leaves the machine's reach: `verify` does not make a `Checked` of it, and the gate takes nothing else.
     let p = bad();
-    let r = rev(&p);
-    assert_eq!(r.refusals.len(), 1, "the fixture refuses once: {:?}", r.refusals);
-    let mut approved = Approved::default();
-    approve(&mut approved, p.digest(), "peter", 1);
+    assert!(matches!(review(&p, &mill(), T).refusals[..], [Refusal::OutsideEnvelope { at: 0, .. }]));
+    assert!(matches!(checked_for(&p, &mill(), Some(OF)), Err(Refusal::OutsideEnvelope { at: 0, .. })));
+    // A good one checked for the document as it was, for another, or for none.
+    let p = safe(30.0);
+    let approved = agreed(&[&p]);
     let policies = every_policy();
     assert_eq!(policies.len(), 27);
+    let none = checked_for(&p, &mill(), None).expect("checked");
+    let was = checked(&p);
     for pol in &policies {
         for a in [&Approved::default(), &approved] {
-            match gate(&r, pol, a) {
-                Verdict::Refuse { refusals, .. } => assert_eq!(refusals, r.refusals),
-                v => panic!("{pol:?} let a refusal through as {v:?}"),
+            for (job, of) in [(&was, OF + 1), (&none, OF), (&none, 0)] {
+                match gate(job, of, pol, a) {
+                    Verdict::Refuse { refusals, .. } => assert_eq!(refusals, vec![Refusal::CheckStale]),
+                    v => panic!("{pol:?} let a refusal through as {v:?}"),
+                }
             }
         }
     }
+    assert!(gate(&was, OF, &Policy::default(), &approved).is_pass(), "for its own document it passes");
 }
 
 // ---------------------------------------------------------------------------
@@ -130,16 +167,18 @@ fn g2_an_approved_digest_passes_and_a_changed_program_does_not() {
     let pol = Policy::default();
     let mut approved = Approved::default();
     let p = safe(30.0);
-    let r = rev(&p);
-    assert_eq!(gate(&r, &pol, &approved), Verdict::Ask(vec![Ask::FirstRun { digest: p.digest() }]));
+    let r = checked(&p);
+    assert_eq!(gate(&r, OF, &pol, &approved), Verdict::Ask(vec![Ask::FirstRun { digest: p.digest() }, not(&p)]));
     assert!(approve(&mut approved, p.digest(), "peter", 1_000));
-    assert_eq!(gate(&r, &pol, &approved), Verdict::Pass { digest: p.digest(), machine: mill().digest() });
+    assert_eq!(gate(&r, OF, &pol, &approved), Verdict::Ask(vec![not(&p)]), "the program approved, the list is still asked");
+    let approved = agreed(&[&p]);
+    assert_eq!(gate(&r, OF, &pol, &approved), Verdict::Pass { digest: p.digest(), machine: mill().digest() });
     // The same program reviewed again still passes.
-    assert!(gate(&rev(&safe(30.0)), &pol, &approved).is_pass());
+    assert!(gate(&checked(&safe(30.0)), OF, &pol, &approved).is_pass());
     // One move changed: a new digest, asked again.
     let q = safe(31.0);
     assert_ne!(p.digest(), q.digest());
-    assert_eq!(gate(&rev(&q), &pol, &approved), Verdict::Ask(vec![Ask::FirstRun { digest: q.digest() }]));
+    assert_eq!(gate(&checked(&q), OF, &pol, &approved), Verdict::Ask(vec![Ask::FirstRun { digest: q.digest() }, not(&q)]));
 }
 
 // ---------------------------------------------------------------------------
@@ -149,23 +188,18 @@ fn g2_an_approved_digest_passes_and_a_changed_program_does_not() {
 fn g3_never_refuses_the_ask_by_name() {
     let pol = Policy { tool_change: Level::Never, ..Policy::default() };
     let p = busy();
-    let r = rev(&p);
-    assert_eq!(r.refusals, vec![]);
+    let r = checked(&p);
     assert_eq!(
-        gate(&r, &pol, &Approved::default()),
+        gate(&r, OF, &pol, &Approved::default()),
         Verdict::Refuse { refusals: vec![], never: vec![Ask::ToolChange { at: 0, tool: 2 }] }
     );
-    // Approval of the digest does not lift a Never.
-    let mut approved = Approved::default();
-    approve(&mut approved, p.digest(), "peter", 1);
-    assert!(matches!(gate(&r, &pol, &approved), Verdict::Refuse { .. }));
-    // Beside a machine refusal, both are named.
-    let b = bad();
+    // Approval of the digests does not lift a Never.
+    assert!(matches!(gate(&r, OF, &pol, &agreed(&[&p])), Verdict::Refuse { .. }));
+    // Beside a refusal, both are named.
     let pol = Policy { first_run: Level::Never, ..Policy::default() };
-    let rb = rev(&b);
     assert_eq!(
-        gate(&rb, &pol, &Approved::default()),
-        Verdict::Refuse { refusals: rb.refusals.clone(), never: vec![Ask::FirstRun { digest: b.digest() }] }
+        gate(&r, OF + 1, &pol, &Approved::default()),
+        Verdict::Refuse { refusals: vec![Refusal::CheckStale], never: vec![Ask::FirstRun { digest: p.digest() }] }
     );
 }
 
@@ -175,14 +209,16 @@ fn g3_never_refuses_the_ask_by_name() {
 #[test]
 fn g4_pass_level_drops_the_ask() {
     let pol = Policy { first_run: Level::Pass, tool_change: Level::Pass, power_above: Level::Pass };
-    assert_eq!(gate(&rev(&busy()), &pol, &Approved::default()), Verdict::Pass { digest: busy().digest(), machine: mill().digest() });
+    assert_eq!(gate(&checked(&busy()), OF, &pol, &Approved::default()), Verdict::Ask(vec![not(&busy())]), "and what was not checked still is");
+    assert_eq!(gate(&checked(&busy()), OF, &pol, &agreed(&[&busy()])), Verdict::Pass { digest: busy().digest(), machine: mill().digest() });
     let pol = Policy { tool_change: Level::Pass, ..Policy::default() };
     let p = busy();
     assert_eq!(
-        gate(&rev(&p), &pol, &Approved::default()),
+        gate(&checked(&p), OF, &pol, &Approved::default()),
         Verdict::Ask(vec![
             Ask::FirstRun { digest: p.digest() },
             Ask::PowerAbove { at: 1, value: 20000.0, threshold: 18000.0 },
+            not(&p),
         ])
     );
 }
@@ -193,14 +229,14 @@ fn g4_pass_level_drops_the_ask() {
 #[test]
 fn g5_the_default_policy_asks_every_ask_in_order() {
     let p = busy();
-    let r = rev(&p);
-    assert_eq!(r.refusals, vec![]);
+    let r = checked(&p);
     assert_eq!(
-        gate(&r, &Policy::default(), &Approved::default()),
+        gate(&r, OF, &Policy::default(), &Approved::default()),
         Verdict::Ask(vec![
             Ask::FirstRun { digest: p.digest() },
             Ask::ToolChange { at: 0, tool: 2 },
             Ask::PowerAbove { at: 1, value: 20000.0, threshold: 18000.0 },
+            not(&p),
         ])
     );
 }
@@ -211,10 +247,9 @@ fn g5_the_default_policy_asks_every_ask_in_order() {
 #[test]
 fn g6_an_approval_never_drops_a_tool_change_or_a_power_ask() {
     let p = busy();
-    let mut approved = Approved::default();
-    approve(&mut approved, p.digest(), "peter", 1);
+    let approved = agreed(&[&p]);
     assert_eq!(
-        gate(&rev(&p), &Policy::default(), &approved),
+        gate(&checked(&p), OF, &Policy::default(), &approved),
         Verdict::Ask(vec![
             Ask::ToolChange { at: 0, tool: 2 },
             Ask::PowerAbove { at: 1, value: 20000.0, threshold: 18000.0 },
@@ -239,33 +274,23 @@ fn g7_approve_is_idempotent() {
 }
 
 // ---------------------------------------------------------------------------
-// G8 — a pass names its program (VUG-HELM-BIND, SR489): the digest of the program reviewed; no program, no pass.
+// G8 — a pass names its program (VUG-HELM-BIND, SR489): the digest of the program reviewed; the digest of the program reviewed.
 // ---------------------------------------------------------------------------
 #[test]
 fn g8_a_pass_names_the_program_it_passed() {
     let pol = Policy::default();
     let (p, q) = (safe(30.0), safe(31.0));
     assert_ne!(p.digest(), q.digest());
-    let mut approved = Approved::default();
-    approve(&mut approved, p.digest(), "peter", 1);
-    approve(&mut approved, q.digest(), "peter", 2);
+    let approved = agreed(&[&p, &q]);
     // The same asks on two programs: each pass names its own program, and the two passes differ.
-    let (vp, vq) = (gate(&rev(&p), &pol, &approved), gate(&rev(&q), &pol, &approved));
+    let (vp, vq) = (gate(&checked(&p), OF, &pol, &approved), gate(&checked(&q), OF, &pol, &approved));
     assert_eq!(vp, Verdict::Pass { digest: p.digest(), machine: mill().digest() });
     assert_eq!(vq, Verdict::Pass { digest: q.digest(), machine: mill().digest() });
     assert_ne!(vp, vq, "a pass for one program is not a pass for another");
     // A pass at the all-Pass levels still names the program it was issued for.
     let all = Policy { first_run: Level::Pass, tool_change: Level::Pass, power_above: Level::Pass };
     let b = busy();
-    assert_eq!(gate(&rev(&b), &all, &Approved::default()), Verdict::Pass { digest: b.digest(), machine: mill().digest() });
-    // A review that names no program (its FirstRun removed) is Unbound, never a Pass, under every policy.
-    let mut r = rev(&b);
-    r.asks.retain(|a| !matches!(a, Ask::FirstRun { .. }));
-    assert_eq!(gate(&r, &all, &Approved::default()), Verdict::Unbound);
-    for pol in &every_policy() {
-        let v = gate(&r, pol, &approved);
-        assert!(!v.is_pass(), "{pol:?} passed a review that names no program as {v:?}");
-    }
+    assert_eq!(gate(&checked(&b), OF, &all, &agreed(&[&b])), Verdict::Pass { digest: b.digest(), machine: mill().digest() });
 }
 
 // ---------------------------------------------------------------------------
@@ -287,13 +312,12 @@ fn g9_a_pass_names_the_machine_it_passed() {
     let (a, b) = (mill(), router());
     assert_ne!(a.digest(), b.digest(), "two machines, two identities");
     let p = safe(30.0);
-    let mut approved = Approved::default();
-    approve(&mut approved, p.digest(), "peter", 1);
-    let (ra, rb) = (review(&p, &a, T), review(&p, &b, T));
-    assert_eq!((ra.refusals.len(), rb.refusals.len()), (0, 0), "{:?} {:?}", ra.refusals, rb.refusals);
-    assert_eq!((ra.machine, rb.machine), (a.digest(), b.digest()), "the review names the machine it was made for");
+    let approved = agreed(&[&p]);
+    let on = |m: &Machine| checked_for(&p, m, Some(OF)).expect("checked");
+    let (ra, rb) = (on(&a), on(&b));
+    assert_eq!((ra.review().machine, rb.review().machine), (a.digest(), b.digest()), "the review names the machine it was made for");
     let pol = Policy::default();
-    let (va, vb) = (gate(&ra, &pol, &approved), gate(&rb, &pol, &approved));
+    let (va, vb) = (gate(&ra, OF, &pol, &approved), gate(&rb, OF, &pol, &approved));
     assert_eq!(va, Verdict::Pass { digest: p.digest(), machine: a.digest() });
     assert_eq!(vb, Verdict::Pass { digest: p.digest(), machine: b.digest() });
     assert_ne!(va, vb, "a pass for one machine is not a pass for another");
@@ -316,4 +340,49 @@ fn g9_a_pass_names_the_machine_it_passed() {
     let mut power = mill();
     power.power.kind = PowerKind::Laser;
     assert_ne!(power.digest(), a.digest());
+}
+
+// ---------------------------------------------------------------------------
+// G10 — what was not checked is asked (HELM-CHECKED, SR1962): no policy drops it, and only that very list approved for that very
+// program does.
+// ---------------------------------------------------------------------------
+#[test]
+fn g10_what_was_not_checked_is_asked_until_that_very_list_is_approved() {
+    let p = safe(30.0);
+    let job = checked(&p);
+    let Ask::NotChecked { digest, what } = not(&p) else { panic!("asked") };
+    assert_eq!(what, job.unchecked());
+    assert!(what.len() >= 4 && what.iter().any(|w| w.contains("clamping holds")), "{what:?}");
+    let mut program = Approved::default();
+    approve(&mut program, p.digest(), "peter", 1);
+    for pol in &every_policy() {
+        let v = gate(&job, OF, pol, &program);
+        assert!(!v.is_pass(), "{pol:?}");
+        if let Verdict::Ask(asks) = v {
+            assert!(asks.contains(&not(&p)), "{pol:?}");
+        }
+    }
+    // The clamp taken out of the document: the same moves, one sentence more that nothing was checked against it.
+    let mut bare = mill();
+    bare.fixtures.clear();
+    let longer = checked_for(&p, &bare, Some(OF)).expect("checked");
+    assert_eq!(longer.program().digest(), p.digest());
+    assert_eq!(longer.unchecked().len(), what.len() + 1);
+    let approved = agreed(&[&p]);
+    assert!(approved.covers(digest) && gate(&job, OF, &Policy::default(), &approved).is_pass());
+    match gate(&longer, OF, &Policy::default(), &approved) {
+        Verdict::Ask(asks) => assert!(matches!(&asks[..], [Ask::NotChecked { what, .. }] if what == longer.unchecked()), "{asks:?}"),
+        v => panic!("an approval of the shorter list let the longer one by: {v:?}"),
+    }
+    // The same list for another program is another approval.
+    let q = safe(31.0);
+    assert_eq!(checked(&q).unchecked(), job.unchecked());
+    let mut other = approved.clone();
+    approve(&mut other, q.digest(), "peter", 2);
+    assert_eq!(gate(&checked(&q), OF, &Policy::default(), &other), Verdict::Ask(vec![not(&q)]));
+    // A list as long, letter for letter, with other figures in it: a check on a lattice half as fine.
+    let fine = verify(&p, &mill(), &Setup::default(), &part(), &Limits { cell: Some(0.5), max_cells: 1 << 24, max_work: 1 << 34, part_err: 0.0, of: Some(OF) }, T).expect("checked");
+    let sizes = |c: &Checked| c.unchecked().iter().map(String::len).collect::<Vec<_>>();
+    assert!(sizes(&fine) == sizes(&job) && fine.unchecked() != job.unchecked(), "{:?}", fine.unchecked());
+    assert!(!gate(&fine, OF, &Policy::default(), &approved).is_pass());
 }

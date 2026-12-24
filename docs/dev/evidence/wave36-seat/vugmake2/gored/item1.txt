@@ -1,0 +1,11 @@
+1 a stale check is let by: RED g3_never_refuses_the_ask_by_name, g1_a_refusal_cannot_be_passed_by_any_policy | assertion `left == right` failed; assertion `left == right` failed |  put back True
+2 a check for no document is let by: RED g1_a_refusal_cannot_be_passed_by_any_policy | assertion `left == right` failed |  put back True
+3 a policy drops what was not checked: RED g3_never_refuses_the_ask_by_name, g4_pass_level_drops_the_ask, g10_what_was_not_checked_is_asked_until_that_very_list_is_approved | assertion `left == right` failed; assertion `left == right` failed: and what was not checked still is |  put back True
+4 any approval covers any list: RED g10_what_was_not_checked_is_asked_until_that_very_list_is_approved, g2_an_approved_digest_passes_and_a_changed_program_does_not | Policy { first_run: Ask, tool_change: Never, power_above: Never }; assertion `left == right` failed: the program approved, the list is still asked |  put back True
+6 the document's digest forgets the lines: RED a_check_names_the_very_document_it_was_made_for | assertion `left != right` failed: a line of its own that is only a comment |  put back True
+7 the document's digest forgets a library's tools: RED a_check_names_the_very_document_it_was_made_for | assertion `left != right` failed |  put back True
+8 the check does not say whose it is: RED a_check_names_the_very_document_it_was_made_for | assertion `left == right` failed |  put back True
+9 a long meshing is not foreseen: RED a_long_check_is_known_before_it_is_begun | assertion failed: on("10-hand-wheel.vug") && on("14-bend-with-drain.vug") |  put back True
+10 the window does not say it: RED a_long_check_says_so_before_it_is_begun | making: checking the program against the stock and the part, 0 percent |  put back True
+5 only the lengths of the sentences are in the list's digest: RED g10_what_was_not_checked_is_asked_until_that_very_list_is_approved | assertion failed: !gate(&fine, OF, &Policy::default(), &approved).is_pass() |  put back True
+5b the list is not in its digest at all: RED g10_what_was_not_checked_is_asked_until_that_very_list_is_approved | an approval of the shorter list let the longer one by: Pass { digest: 13210265713304289129, machine: 10164931001643700349 } |  put back True

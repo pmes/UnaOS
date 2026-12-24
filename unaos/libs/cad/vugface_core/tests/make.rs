@@ -94,3 +94,17 @@ fn a_printed_part_is_drawn_one_layer_in_several() {
     assert_eq!((z.len(), z[0], z[24]), (25, 2000, 50000));
     assert!(beads.iter().all(|q| q.x > 0.0 && q.x < 60.0 && q.y > 0.0 && q.y < 40.0));
 }
+
+/// HELM-CHECKED (SR1962): a check of more than two seconds says so before any of it is done; a short one does not.
+#[test]
+fn a_long_check_says_so_before_it_is_begun() {
+    let mut f = open(&doc("contour-metal"));
+    assert!(f.key("q"));
+    assert_eq!(lines(&f.v).len(), 2, "{}", said(&f)); // the line of the check, and the document's own note
+    let wheel = std::fs::read_to_string(format!("{}/../../../../docs/dev/evidence/wave36-seat/vugmake2/parts/01-hand-wheel-boss.vug", env!("CARGO_MANIFEST_DIR"))).expect("the document");
+    let mut f = open(&wheel);
+    assert!(f.key("q"));
+    let t = said(&f);
+    assert!(t.starts_with("making: checking the program against the stock and the part, 0 percent\nlaying this part out takes more than two seconds, and that stretch cannot be stopped once begun"), "{t}");
+    assert!(f.v.make.take_job().is_some(), "left, not begun");
+}
