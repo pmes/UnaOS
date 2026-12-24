@@ -69,14 +69,20 @@ fn tried(name: &str) -> doc_core::Replay {
     replay(&d, d.tol)
 }
 
-/// RELIEF-AT-BENDS (SR1820): a suspected false refusal, kept with its two inputs: the relief hole 5 and 5.8 mm wide is said only to touch a face, 0.5
-/// and 0.1 mm clear of the bends. Whoever cures it turns this.
+/// CORNER-HOLE (SR1871): the bracket's relief hole at 5 and 5.8 mm, clear of both bends, was said only to touch a face (SR1820). Its axis stands on the
+/// inside corner of the folded sheet, so it takes three quarters of its own circle out of 2 mm of it.
 #[test]
-fn a_relief_hole_said_only_to_touch() {
-    for name in ["06-false-touch-5", "06-false-touch-5.8"] {
-        let r = tried(name);
-        assert_eq!(r.failures[0].id, "relief");
-        assert!(r.failures[0].to_string().contains("only just touches another face of the body (sub-face sample on a boundary)"), "{}", r.failures[0]);
+fn a_relief_hole_round_an_inside_corner() {
+    for (name, r) in [("06-false-touch-5", 2.5), ("06-false-touch-5.8", 2.9)] {
+        let got = tried(name);
+        assert!(got.failures.is_empty(), "{name}: {}", got.failures[0]);
+        let text = std::fs::read_to_string(format!("{}/../../../../docs/dev/evidence/wave36-seat/vugedge/tried/{name}.vug.txt", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let bare: String = text.lines().filter(|l| !l.starts_with("hole relief")).map(|l| format!("{}\n", l.replace("on=relief", "on=br"))).collect();
+        let bare = replay(&read(&bare).unwrap(), Tol::DEFAULT);
+        assert!(bare.failures.is_empty(), "{}", bare.failures[0]);
+        let (with, without) = (volume(&got.bodies[0].brep).unwrap(), volume(&bare.bodies[0].brep).unwrap());
+        assert!((without - with - 0.75 * PI * r * r * 2.0).abs() < 1e-9, "{name}: {}", without - with);
+        assert_eq!(tessellate(&got.bodies[0].brep, 0.1, Tol::DEFAULT).unwrap().mesh.boundary_loops().unwrap().len(), 0, "{name}");
     }
 }
 

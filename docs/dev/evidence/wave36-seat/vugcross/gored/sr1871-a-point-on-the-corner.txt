@@ -1,0 +1,14 @@
+file: unaos/libs/cad/brep_core/src/classify.rs
+mutation:
+- let clear = !segs.iter()
++ let clear = true || !segs.iter()
+run: cargo test --offline -p doc_core --test ten_third
+rc 101; RED; reverted, bytes the same
+
+test a_relief_hole_round_an_inside_corner ... FAILED
+test a_bar_with_a_boss_of_its_own_width ... ok
+test a_shaft_with_an_oil_hole_across_its_end_edge ... ok
+test six_of_the_third_ten_and_the_other_way ... ok
+test four_of_the_third_ten ... ok
+thread 'a_relief_hole_round_an_inside_corner' (3411) panicked at unaos/libs/cad/doc_core/tests/ten_third.rs:78:9:
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.25s

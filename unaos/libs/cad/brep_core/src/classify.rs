@@ -328,8 +328,9 @@ pub(crate) fn where2(segs: &[Seg2], q: Vec2, tol: Tol) -> Result<Where, Refusal>
 
 /// A point strictly inside the region the pieces bound: from a point of a piece, half way along its inward normal to
 /// the nearest boundary hit. The longest piece's midpoint first; a ray that is ambiguous (through a vertex) moves to
-/// the next fixed fraction along the piece, then to the next piece by length, and only when every ray is ambiguous is
-/// the first one with a hit taken.
+/// the next fixed fraction along the piece, then to the next piece by length; so does one whose point is not clear of every
+/// piece by twice Tol.lin (SR1871). Only when every ray is ambiguous is the first with a clear point taken, and only when no
+/// point is clear the first there was, which the callers refuse.
 pub(crate) fn inner_point(segs: &[Seg2], tol: Tol) -> Result<Vec2, Refusal> {
     const FRACS: [f64; 5] = [0.5, 0.381966, 0.618034, 0.271, 0.729];
     let len = |s: &Seg2| match s {
@@ -341,7 +342,7 @@ pub(crate) fn inner_point(segs: &[Seg2], tol: Tol) -> Result<Vec2, Refusal> {
     };
     let mut order: Vec<usize> = (0..segs.len()).filter(|&i| len(&segs[i]) > tol.lin).collect();
     order.sort_by(|&x, &y| len(&segs[y]).partial_cmp(&len(&segs[x])).unwrap_or(core::cmp::Ordering::Equal));
-    let mut fallback: Option<Vec2> = None;
+    let (mut fallback, mut close, mut closer): (Option<Vec2>, Option<Vec2>, Option<Vec2>) = (None, None, None);
     let mut hits = Vec::new();
     for &i in &order {
         for &fr in &FRACS {
@@ -385,15 +386,17 @@ pub(crate) fn inner_point(segs: &[Seg2], tol: Tol) -> Result<Vec2, Refusal> {
                 continue;
             }
             let p = m + n * (near * 0.5);
-            if clean {
+            // CORNER-HOLE (LEDGER SR1871): a ray by a joint, told to one side of it by rounding, meets neither edge there, and the middle of what it
+            // crossed may be the joint itself: only a point clear of every edge (SR1814's rule for a round face) and inside by where2's own rays.
+            let clear = !segs.iter().any(|s| seg_dist(s, p) <= 2.0 * tol.lin) && where2(segs, p, tol) == Ok(Where::Inside);
+            if clean && clear {
                 return Ok(p);
             }
-            if fallback.is_none() {
-                fallback = Some(p);
-            }
+            let place = if clear { &mut fallback } else if clean { &mut close } else { &mut closer };
+            place.get_or_insert(p);
         }
     }
-    fallback.ok_or(Refusal::BadRef { what: "boolean region without a far side" })
+    fallback.or(close).or(closer).ok_or(Refusal::BadRef { what: "boolean region without a far side" })
 }
 
 /// The signed area of a cycle of pieces (build.rs's term).
