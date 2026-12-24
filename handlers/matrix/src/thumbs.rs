@@ -157,7 +157,7 @@ pub struct Meter {
     fired: AtomicBool,
 }
 
-fn thread_cpu() -> Duration {
+pub(crate) fn thread_cpu() -> Duration {
     let t = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
     Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
 }
@@ -445,11 +445,21 @@ struct Shared {
     paused: bool,
     /// The absolute paths in the order their making started (tests; the last 4096).
     started: Vec<String>,
+    /// How many makers there are.
+    makers: usize,
 }
 
 const NAMES: usize = 1024;
 
 impl Shared {
+    /// GRID-ONE-MAKER (LEDGER SR1839): the screen waits for a picture. Where several make, one was kept free for it; a single
+    /// maker at something no screen shows yet is told to stop, and that goes back behind the screen's ([`work`]). It is heard at the
+    /// next look at the flag: within a film's or a document's next read, while a photo's decode goes on to its end.
+    fn make_way(&mut self) {
+        if self.makers == 1 {
+            self.jobs.iter().filter(|j| j.making && j.ahead).for_each(|j| j.flag.store(true, Relaxed));
+        }
+    }
     fn keep(&mut self, id: Identity, abs: &Path, class: thumb_core::Class, t: Thumb) {
         self.store.put(&id, class, t);
         self.names.insert(id, abs.to_string_lossy().into_owned());
@@ -514,6 +524,7 @@ impl ThumbService {
                 stop: false,
                 paused: false,
                 started: Vec::new(),
+                makers: cfg.workers.max(1),
             }),
             [Condvar::new(), Condvar::new()],
         ));
@@ -715,8 +726,15 @@ impl Previews for ThumbClient {
         let id = self.id;
         let (m, cv) = &*self.svc.sh;
         let mut g = m.lock().unwrap();
-        let running = g.jobs.iter().any(|j| j.wanters.iter().any(|w| w.client == id && w.ask == *ask));
+        let g = &mut *g;
+        let job = g.jobs.iter_mut().find(|j| j.wanters.iter().any(|w| w.client == id && w.ask == *ask));
+        let running = job.is_some();
         let Some(c) = g.clients.get_mut(&id) else { return Preview::None };
+        // What the single maker is at came on the screen itself: no longer to be stopped for it.
+        if let Some(j) = job.filter(|j| g.makers == 1 && j.ahead && !c.ahead && !j.flag.load(Relaxed)) {
+            j.ahead = false;
+        }
+        let mut waits = false;
         if !c.this_pass.contains(ask) {
             c.this_pass.insert(ask.clone());
         }
@@ -725,6 +743,7 @@ impl Previews for ThumbClient {
             // It came on the screen: it is as new there as what is asked for the first time.
             if w.ahead && !ahead {
                 (w.pass, w.at) = (pass, at);
+                waits = w.looked;
                 cv[if w.looked { MAKE } else { LOOK }].notify_one();
             }
             w.ahead = ahead;
@@ -732,7 +751,11 @@ impl Previews for ThumbClient {
             c.queue.insert(ask.clone(), Want { pass, at, looked: false, file: None, first: false, ahead });
             cv[LOOK].notify_one();
         }
-        c.answers.get(ask).map_or(Preview::Pending, |a| a.is.clone())
+        let is = c.answers.get(ask).map_or(Preview::Pending, |a| a.is.clone());
+        if waits {
+            g.make_way();
+        }
+        is
     }
     fn more(&self, ask: &Ask) -> bool {
         let g = self.svc.sh.0.lock().unwrap();
@@ -992,6 +1015,9 @@ fn look(cfg: Config, sh: Sh) {
                     c.queue.insert(ask, Want { pass, at, looked: true, file: file.take(), first: shown, ahead: job.ahead });
                     cv[MAKE].notify_one();
                 }
+                if !job.ahead {
+                    g.make_way();
+                }
             }
         }
     }
@@ -1055,6 +1081,13 @@ fn work(cfg: Config, sh: Sh, gate: Arc<Gate>) {
             // Stopped because no pass wants it any more: thrown away, asked again if it is wanted again.
             if let Some(c) = job.dropped_by.and_then(|i| g.clients.get_mut(&i)) {
                 c.stats.add(&n);
+            }
+            // Stopped to make way: still wanted, after what is on the screen.
+            for Wanter { client, ask, pass, at } in job.wanters {
+                if let Some(c) = g.clients.get_mut(&client) {
+                    let first = c.answers.contains_key(&ask);
+                    c.queue.entry(ask).or_insert(Want { pass, at, looked: true, file: None, first, ahead: true });
+                }
             }
         } else {
             answer_all(&mut g, job.wanters, is, from, &n);

@@ -367,6 +367,45 @@ fn browsergrid_what_is_ahead_never_delays_the_screen() {
     assert_eq!((order(&svc)[2].as_str(), svc.stats().max_running), ("slow5.png", 3));
 }
 
+/// GRID-ONE-MAKER (LEDGER SR1839): a single maker at something no screen shows yet leaves it for what is on the screen, and comes
+/// back to it. What it is at that comes on the screen itself is not left.
+#[test]
+fn onemaker_the_screen_is_not_kept_waiting_by_what_is_ahead() {
+    let _alone = alone();
+    let t = tempfile::tempdir().unwrap();
+    let slow = noise_png(800, 800);
+    (0..2).for_each(|i| std::fs::write(t.path().join(format!("slow{i}.png")), &slow).unwrap());
+    pictures(t.path(), 1);
+    let (slow, seen) = ([ask("/slow0.png"), ask("/slow1.png")], ask("/p000.png"));
+    let order = |s: &ThumbService| -> Vec<String> { s.started().iter().map(|p| name_of(p)).collect() };
+    let service = || ThumbService::new(Config { deadline: LONG, workers: 1, ..Config::default() });
+    let pass = |c: &mut ThumbClient, now: &[&Ask]| {
+        c.pass();
+        now.iter().for_each(|a| drop(c.preview(a)));
+        c.ahead();
+        slow.iter().filter(|a| !now.contains(a)).for_each(|a| drop(c.preview(a)));
+    };
+    let svc = service();
+    let mut c = svc.client(t.path().to_path_buf());
+    pass(&mut c, &[]);
+    assert!(wait(LONG, || svc.started().len() == 1));
+    pass(&mut c, &[&seen]);
+    // Nobody asks again: what was stopped comes back by itself.
+    assert!(wait(LONG, || svc.idle()));
+    assert_eq!(order(&svc), ["slow0.png", "p000.png", "slow0.png", "slow1.png"]);
+    assert!([&slow[0], &slow[1], &seen].iter().all(|a| matches!(c.preview(a), Preview::Still { .. })));
+    assert_eq!(svc.stats().dropped, 0);
+    // It came on the screen while it was being made, and then another did.
+    let svc = service();
+    let mut c = svc.client(t.path().to_path_buf());
+    pass(&mut c, &[]);
+    assert!(wait(LONG, || svc.started().len() == 1));
+    pass(&mut c, &[&slow[0]]);
+    pass(&mut c, &[&slow[0], &seen]);
+    assert!(wait(LONG, || svc.idle()));
+    assert_eq!(order(&svc), ["slow0.png", "p000.png", "slow1.png"]);
+}
+
 /// The place left for a picture is the size of the picture that then comes (condition of BROWSER-GRID SR1831), for every road
 /// a photo takes and at any size of ask.
 #[test]

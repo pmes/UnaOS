@@ -7,3 +7,10 @@ G3 aether-shell: the page sent twice for one ask -> surfaceresend_one_whole_fram
 G4 matrix finder.rs: only what is Facet's is delegated, as before -> finder_bus opening_a_file_asks_the_one_program_for_its_kind RED.
 G5 matrix face.rs: every program asked twice -> matrix-view programs_on_the_bus_open_what_the_window_asks RED.
 G6 matrix face.rs: Stria's answer not heard -> the same test RED at the film.
+G7 text_host line.rs: a character's fallback face remembered under another character -> resolved_shapes_the_same_to_the_bit RED.
+G8 usage_core grid.rs: the first cut that fits is taken -> gridfling_a_cut_is_the_longest_that_fits_in_few_tries RED.
+G9 usage_core grid.rs: the face is not asked for its time -> gridfling_names_there_is_no_time_for_come_later_and_move_nothing RED.
+G10 matrix face.rs: always time -> gridfling_a_frame_leaves_new_names_to_the_next RED.
+G11 matrix thumbs.rs: the one maker is not told to make way -> onemaker_the_screen_is_not_kept_waiting_by_what_is_ahead RED.
+G12 matrix thumbs.rs: what was stopped does not come back -> the same RED.
+G13 matrix thumbs.rs: what came on the screen itself is stopped too -> the same RED.

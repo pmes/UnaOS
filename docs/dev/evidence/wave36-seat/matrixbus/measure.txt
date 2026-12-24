@@ -1,0 +1,58 @@
+GRID-FLING and GRID-ONE-MAKER (SR1839). Release, 4 cores shared with other programs, processor time of the face's own thread.
+
+WHERE A FRAME WENT, at f23f25560: a fling at 1920 x 1000 shows 153 names never seen in every frame. For ONE name:
+  IMG_0001.jpg          finding the face for its height 0.035 ms, finding the same faces again 0.037, shaping 0.023: 0.095 in all; drawing it 0.004
+  a name of 48 letters  0.034, 0.037, 0.082: 0.155 in all; drawing it 0.012
+  and a name too long for its cell was shaped up to 7 times to find where to cut it.
+
+A FLING, every frame all new names (fling-rig/fling.rs; 5,000 files without pictures; the window shown once before it):
+names                                               window     before: middle, longest, over 16 ms   after                 frames until all named
+IMG_0001.jpg                                        1920x1000  23.8, 33.7, 31                        8.1, 9.2, 0           1
+IMG_0001.jpg                                        900x600    8.0, 12.0, 0                          3.9, 4.6, 0           1
+Holiday at the lake house 0001 (edited copy).jpg    1920x1000  31.5, 51.4, 32                        8.5, 9.3, 0           3
+Holiday at the lake house 0001 (edited copy).jpg    900x600    10.2, 14.8, 0                         5.0, 7.6, 0           1
+a number at both ends, cut names all different      1920x1000  139.6, 209.9, 32                      8.4, 9.0, 0           7
+a number at both ends, cut names all different      900x600    37.4, 59.3, 124                       7.0, 7.8, 0           2
+the same in Japanese                                1920x1000  167.8, 240.9, 32                      8.5, 9.0, 0           6
+the same in Japanese                                900x600    44.0, 66.6, 124                       7.0, 8.7, 0           2
+Old and new were run by turns, one after the other. The old one alone, an hour before and with less beside it: 17.5 and 23.0 for the first kind
+at 1920 x 1000, 27.5 and 33.5 for the second; so "before" moves by a third with the machine's load, "after" was 8 to 9 in every run.
+Other runs of the same: 2 to 5 frames for the first two kinds, up to 11 for the third, 12 for the fourth (18 before a character's fallback
+face was remembered). A frame is 16 ms: at worst a name is there a fifth of a second after its cell.
+The first two frames of a NEW window at 1920 x 1000 take 14 to 24 ms and 7 to 16: they touch some 3,700 pages of memory each for the
+first time, for two pictures of 7.6 MB. Before: 46 to 205 ms. That is opening the window and no fling; it is left.
+
+THE SAME WITH PHOTOS (handlers/matrix/tests/grid_cost.rs, 5,000 of 12 megapixels). Before is ../matrixgrid/measure.txt, "As committed":
+the fling at 1920 x 1000: processor longest 24.8 ms, 6 of 299 over 16; steady: 26.7 ms, 1 of 1,158 over. Now:
+MEASURE a detailed photo is 2284 KB
+MEASURE first screen, nothing inside, 900x600: 48 pictures; cold: the first 0.08 s (0.08-0.16), all 1.30 s (1.30-1.45); opened again: all 0.02 s (0.02-0.02); load 6.34
+MEASURE first screen, nothing inside, 1920x1000: 153 pictures; cold: the first 0.15 s (0.09-0.18), all 4.49 s (4.34-4.74); opened again: all 0.09 s (0.07-0.09); load 6.22
+MEASURE first screen, a small one inside, 900x600: 48 pictures; cold: the first 0.02 s (0.01-0.02), all 0.13 s (0.13-0.14); opened again: all 0.02 s (0.02-0.02); load 6.20
+MEASURE first screen, a small one inside, 1920x1000: 153 pictures; cold: the first 0.05 s (0.05-0.06), all 0.54 s (0.49-0.65); opened again: all 0.06 s (0.06-0.11); load 6.15
+MEASURE a plain photo is 209 KB
+MEASURE scroll 900x600, steady, 500 px a second for 20 s: 1194 frames drawn: by the clock middle 0.9 longest 19.7 ms, 6 over 16; processor middle 0.8 longest 4.1 ms, 0 over 16; 40 pictures made a second; 1% of cells without theirs while it moved; the most memory held 52 MB; load 6.27
+MEASURE scroll 900x600, a fling, 6000 px a second, resting half a second every 2 s, to the end: 787 frames drawn: by the clock middle 1.0 longest 19.7 ms, 1 over 16; processor middle 1.0 longest 3.0 ms, 0 over 16; 33 pictures made a second; 94% of cells without theirs while it moved; the most memory held 53 MB; load 5.61
+MEASURE scroll 1920x1000, steady, 500 px a second for 20 s: 1126 frames drawn: by the clock middle 3.1 longest 39.7 ms, 47 over 16; processor middle 3.0 longest 11.5 ms, 0 over 16; 89 pictures made a second; 2% of cells without theirs while it moved; the most memory held 101 MB; load 5.72
+MEASURE scroll 1920x1000, a fling, 6000 px a second, resting half a second every 2 s, to the end: 372 frames drawn: by the clock middle 3.0 longest 75.7 ms, 3 over 16; processor middle 3.0 longest 13.2 ms, 0 over 16; 14 pictures made a second; 99% of cells without theirs while it moved; the most memory held 96 MB; load 5.30
+MEASURE a full screen 900x600 without its words: 0.4 ms of processor
+MEASURE a full screen 1920x1000 without its words: 1.8 ms of processor
+MEASURE all 5,000, a screen after another: 5035 made in 52.2 s, 97 a second; the most memory held 54 MB; load 5.47
+
+HOW SOON A PICTURE BEING MADE STOPS WHEN TOLD TO (fling-rig/one.rs; one maker, a photo of 12 megapixels, told at a part of its time):
+baseline 2284 KB, progressive 2319 KB
+baseline 12 MP: made in 34 ms
+  stopped at 10%: idle 28.7 ms after
+  stopped at 30%: idle 28.1 ms after
+  stopped at 50%: idle 17.6 ms after
+  stopped at 70%: idle 14.8 ms after
+  stopped at 90%: idle 3.8 ms after
+progressive 12 MP: made in 21 ms
+  stopped at 10%: idle 18.2 ms after
+  stopped at 30%: idle 11.0 ms after
+  stopped at 50%: idle 9.7 ms after
+  stopped at 70%: idle 1.7 ms after
+  stopped at 90%: idle 0.8 ms after
+So a photo's decode does not look at the flag once it has the file: it goes on to its end, 34 ms at most here. thumb_core looks at
+it at every read, so what reads as it goes (a film, a document) stops at its next read; no film was measured. The decoders were not
+touched and no thread is ended. The limit with one maker is therefore one photo's decode, where it was the whole picture ahead of the screen,
+up to the 2 s a film may spend.

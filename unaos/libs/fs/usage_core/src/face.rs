@@ -115,6 +115,11 @@ pub trait Text {
     fn width(&mut self, _s: &str) -> Option<i32> {
         None
     }
+    /// GRID-FLING (LEDGER SR1839): whether there is time to draw `s` in this frame. False: its place stays empty, and the face
+    /// draws another frame, in which it is asked again. A face whose words cost nothing always has it.
+    fn ready(&mut self, _s: &str) -> bool {
+        true
+    }
 }
 
 /// A row as labelled parts: `(text, fixed)`; a fixed part (a size) is never shortened (see [`words::fit_parts`]).

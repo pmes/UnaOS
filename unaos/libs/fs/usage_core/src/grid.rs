@@ -16,6 +16,9 @@
 //! glyph alone says what is coming. A film's place is its plate, whatever shape its poster has.
 //!
 //! **A long name** is cut in its middle, letters counted, so its end stays; the card has all of it.
+//!
+//! **A name never seen costs time to shape**, and a fling can show 150 of them at once: a face may say it has none left in this
+//! frame ([`Text::ready`]). The first ones from the top are drawn, the others have their place and come with the next frames.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -168,7 +171,7 @@ pub fn paint(p: &Pane, dark: bool, mut labels: Option<&mut dyn Text>) -> Vec<u8>
                 }
             }
         }
-        if let Some(t) = labels.as_deref_mut() {
+        if let Some(t) = labels.as_deref_mut() && t.ready(&p.rows()[i].name) {
             let n = grid_name();
             let name = cut(&p.rows()[i].name, n.w, &mut |s| t.width(s).unwrap_or(s.chars().count() as i32 * words::CHAR_PX));
             let x = at.x + n.x;
@@ -181,14 +184,26 @@ pub fn paint(p: &Pane, dark: bool, mut labels: Option<&mut dyn Text>) -> Vec<u8>
 
 /// `name` in at most `max` pixels as `measure` has them: whole, or with as few letters as need be gone from its middle.
 pub fn cut(name: &str, max: i32, measure: &mut dyn FnMut(&str) -> i32) -> String {
-    if measure(name) <= max {
+    let wide = measure(name);
+    if wide <= max {
         return String::from(name);
     }
-    // No name has more letters in `max` pixels than one of the narrowest kind.
-    let (mut lo, mut hi) = (1, name.chars().count().min(max.max(1) as usize));
+    // No name has more letters in `max` pixels than one of the narrowest kind. Each try is a string to shape, so the first is
+    // near the answer by the name's own width, and the next ones step away from it by 1, 2, 4 letters until it is passed.
+    let n = name.chars().count();
+    let (mut lo, mut hi) = (1, n.min(max.max(1) as usize));
+    let mut step = 1;
+    let mut at = (n as i64 * max.max(0) as i64 / wide.max(1) as i64) as usize;
     while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        if measure(&words::shorten_middle(name, mid)) <= max { lo = mid } else { hi = mid - 1 }
+        at = at.clamp(lo + 1, hi);
+        if measure(&words::shorten_middle(name, at)) <= max { lo = at } else { hi = at - 1 }
+        // Between two tries that disagree, the middle; else a step on.
+        at = match (lo > 1, hi < n.min(max.max(1) as usize)) {
+            (true, true) => (lo + hi).div_ceil(2),
+            (true, false) => lo + step,
+            _ => (hi + 1).saturating_sub(step),
+        };
+        step *= 2;
     }
     words::shorten_middle(name, lo)
 }

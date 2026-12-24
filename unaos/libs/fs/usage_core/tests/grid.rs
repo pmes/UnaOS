@@ -314,3 +314,73 @@ fn grid_a_long_name_is_cut_by_letters_in_its_middle() {
     }
     assert!(t.0[0].0.ends_with(".jpeg") && t.0[0].0.contains('\u{2026}'));
 }
+
+/// GRID-FLING (LEDGER SR1839): the cut found by a few tries is the one a search through every length finds, whatever the letters
+/// are wide; a try is a string to shape.
+#[test]
+fn gridfling_a_cut_is_the_longest_that_fits_in_few_tries() {
+    // Narrow, middling and wide letters, and an ellipsis of its own width.
+    let wide = |s: &str| -> i32 { s.chars().map(|c| match c { 'i' | 'l' | '.' | '1' => 3, 'm' | 'W' | '\u{2026}' => 10, c if c > '\u{3000}' => 12, _ => 6 }).sum() };
+    let names = ["IMG_0001_edited_copy.jpeg", "iiiiiiiiiiiiiiiiiiiiiiiiiiWWWWWWWWWWWWWW", "WWWWWWWWiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiil.jpg", "\u{590f}\u{4f11}\u{307f}\u{306e}\u{6d77}\u{8fba}\u{306e}\u{5199}\u{771f}\u{305d}\u{306e}\u{4e00}\u{4e8c}.jpg", "ab"];
+    let mut most = 0;
+    for name in names {
+        for max in 1..260 {
+            let mut tries = 0;
+            let got = grid::cut(name, max, &mut |s| { tries += 1; wide(s) });
+            let n = name.chars().count();
+            let want = if wide(name) <= max { name.to_string() } else {
+                let k = (1..=n.min(max as usize)).rev().find(|&k| wide(&words::shorten_middle(name, k)) <= max).unwrap_or(1);
+                words::shorten_middle(name, k)
+            };
+            assert_eq!(got, want, "{name} in {max}");
+            most = most.max(tries);
+        }
+    }
+    // The worst is a name of narrow letters and then wide ones, whose own width says least about a part of it.
+    assert!(most <= 9, "{most} tries");
+    // A name of letters much alike: itself, and two or three more.
+    let mut tries = 0;
+    grid::cut("Holiday at the lake house 0001 (edited copy).jpg", 104, &mut |s| { tries += 1; wide(s) });
+    assert!(tries <= 4, "{tries}");
+}
+
+/// A face with time for `left` names a frame.
+struct Slow {
+    known: BTreeSet<String>,
+    left: usize,
+    drawn: Vec<(String, i32, i32)>,
+}
+impl Text for Slow {
+    fn text(&mut self, _: &mut [u8], _: u32, _: u32, s: &str, x: i32, y: i32, _: [u8; 4], _: (i32, i32)) {
+        self.drawn.push((s.into(), x, y));
+    }
+    fn width(&mut self, s: &str) -> Option<i32> {
+        Some(s.chars().count() as i32 * CHAR_PX)
+    }
+    fn ready(&mut self, s: &str) -> bool {
+        if !self.known.contains(s) && self.left > 0 {
+            self.left -= 1;
+            self.known.insert(s.into());
+        }
+        self.known.contains(s)
+    }
+}
+
+/// Names a frame has no time for come with the next ones, from the top down; nothing on the screen moves when they do.
+#[test]
+fn gridfling_names_there_is_no_time_for_come_later_and_move_nothing() {
+    let p = grid(photos(200));
+    let all = visible(Mode::Grid, V, 200).len();
+    let mut whole = Slow { known: BTreeSet::new(), left: all, drawn: vec![] };
+    let done = grid::paint(&p, false, Some(&mut whole));
+    let mut t = Slow { known: BTreeSet::new(), left: 0, drawn: vec![] };
+    let mut frames = 0;
+    while t.drawn.len() < all {
+        frames += 1;
+        t.left = 20;
+        t.drawn.clear();
+        assert_eq!(grid::paint(&p, false, Some(&mut t)), done, "every place is there, named or not");
+        assert_eq!(t.drawn[..], whole.drawn[..(frames * 20).min(all)]);
+    }
+    assert_eq!(frames, all.div_ceil(20));
+}

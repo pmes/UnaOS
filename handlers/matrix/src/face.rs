@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use bandy::state::{FsOutcome, FsVerb};
 use bandy::{FacetCommand, MOD_CONTROL, MOD_SHIFT, MOD_SUPER, MatrixEvent, Origin, SMessage, TabulaCommand};
 use thumb_core::Identity;
-use text_host::line::{Line, PixelOrder, TextStyle};
+use text_host::line::{Line, PixelOrder, Resolved, TextStyle};
 use usage_core::browse::{Known, Mode, Row, View, visible};
 use usage_core::card::{Opener, opener_of};
 use usage_core::face::{Effect, Input, Key, Mods, Text};
@@ -26,7 +26,7 @@ use usage_core::{Facts, Held, words};
 use crate::browser::Sizes;
 use crate::fresh::Fresh;
 use crate::finder::{FACET_RECEIPT_TAG, Finder, NotRevealed, link_target, open_with, rows_of};
-use crate::thumbs::ThumbClient;
+use crate::thumbs::{ThumbClient, thread_cpu};
 use crate::volume::StdVolume;
 
 /// One notch of a mouse's wheel, as a Surface puts it on the bus (quartzite's `wire::scroll_wire`; AppKit's the same).
@@ -199,26 +199,37 @@ impl Files for Disk {
 
 /// The words of the window, drawn by the shared host text stack.
 struct Words {
-    style: TextStyle,
+    style: Resolved,
     /// The lines of this frame and of the last, as shaped (BROWSER-GRID SR1831: a folder of long names is measured many
     /// times over, and nearly all of it is there again in the next frame).
     lines: HashMap<String, (u64, Line)>,
     frame: u64,
+    /// The processor time this frame has spent shaping, and whether a name was left for the next one.
+    spent: Duration,
+    left: bool,
 }
+
+/// GRID-FLING (LEDGER SR1839): the most a frame spends shaping names it has not seen, but for the one it is at. A person who
+/// scrolls meets a row or two of new names a frame, far under it; a fling over long names can meet 150.
+pub const SHAPING: Duration = Duration::from_millis(6);
 
 impl Words {
     fn line(&mut self, s: &str) -> &Line {
         if !self.lines.contains_key(s) {
+            let t = thread_cpu();
             self.lines.insert(s.into(), (0, self.style.shape(s)));
+            self.spent += thread_cpu() - t;
         }
         let l = self.lines.get_mut(s).expect("just put there");
         l.0 = self.frame;
         &l.1
     }
-    /// A frame is drawn: what it and the one before did not use goes.
-    fn drawn(&mut self) {
+    /// A frame is drawn: what it and the one before did not use goes. True: some names are still to come.
+    fn drawn(&mut self) -> bool {
         self.lines.retain(|_, l| l.0 + 1 >= self.frame);
         self.frame += 1;
+        self.spent = Duration::ZERO;
+        std::mem::take(&mut self.left)
     }
 }
 
@@ -228,6 +239,11 @@ impl Text for Words {
     }
     fn width(&mut self, s: &str) -> Option<i32> {
         Some(self.line(s).width.ceil() as i32)
+    }
+    fn ready(&mut self, s: &str) -> bool {
+        let yes = self.spent < SHAPING || self.lines.contains_key(s);
+        self.left |= !yes;
+        yes
     }
 }
 
@@ -253,7 +269,7 @@ impl FinderFace {
             window,
             disk,
             thumbs,
-            words: Words { style: TextStyle::new(&["Inter", "sans"], 11.0), lines: HashMap::new(), frame: 0 },
+            words: Words { style: TextStyle::new(&["Inter", "sans"], 11.0).resolved(), lines: HashMap::new(), frame: 0, spent: Duration::ZERO, left: false },
             start: Instant::now(),
             dirty: true,
         })
@@ -323,7 +339,7 @@ impl FinderFace {
             return None;
         }
         let pixels = self.window.paint(Some(&mut self.words));
-        self.words.drawn();
+        self.dirty = self.words.drawn();
         Some(SMessage::SurfaceBlit { url: SURFACE.into(), width: w as u32, height: h as u32, pixels, damage: None, scroll: None })
     }
 }
@@ -366,5 +382,18 @@ mod tests {
         assert_eq!(k("Shift+Up"), Some((Key::Up, true, false)));
         assert_eq!(k("u"), Some((Key::Char('u'), false, false)));
         assert_eq!((k("Ctrl+u"), k("F5"), k("Shift_L"), k("+")), (None, None, None, Some((Key::Char('+'), false, false))));
+    }
+
+    /// GRID-FLING (LEDGER SR1839): a frame that has spent its time leaves the names it has not seen, says so, and the next has its own.
+    #[test]
+    fn gridfling_a_frame_leaves_new_names_to_the_next() {
+        let mut w = Words { style: TextStyle::new(&["Inter", "sans"], 11.0).resolved(), lines: HashMap::new(), frame: 0, spent: Duration::ZERO, left: false };
+        assert!(w.ready("a.jpg"));
+        w.width("a.jpg");
+        assert!(w.spent > Duration::ZERO && !w.left);
+        w.spent = SHAPING;
+        assert!(w.ready("a.jpg") && !w.ready("b.jpg"), "what is shaped costs nothing");
+        assert!(w.drawn() && w.spent.is_zero() && w.ready("b.jpg"));
+        assert!(!w.drawn(), "nothing was left this time");
     }
 }
