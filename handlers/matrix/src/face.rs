@@ -20,6 +20,7 @@ use usage_core::card::{Opener, opener_of};
 use usage_core::face::{Effect, Input, Key, Mods, Text};
 use usage_core::fresh::{Changed, Changes};
 use usage_core::model::Config;
+use usage_core::trash::Bin;
 use usage_core::window::{Files, Found, NotFound, Opened, Window};
 use usage_core::{Facts, Held, words};
 
@@ -53,6 +54,7 @@ struct Disk {
     asked: Option<Asked>,
     heard: Option<Option<String>>,
     receipts: u64,
+    trash: Option<Box<dyn Bin + Send>>,
 }
 
 /// A program asked to open a file: its answer is known by the receipt (Facet's), the path (Tabula's) or the url (Stria's).
@@ -184,7 +186,12 @@ impl Files for Disk {
         }
         self.heard.take()
     }
-    /// The Finder's own answer to an unconfirmed Delete, which does nothing; this window has no way to confirm one.
+    fn bin(&mut self) -> Option<&mut dyn Bin> {
+        let b = self.trash.as_deref_mut()?;
+        self.overtaken = true;
+        Some(b)
+    }
+    /// The Finder's own answer to an unconfirmed Delete, which does nothing: a window that was given no Trash.
     fn refused(&mut self, what: &Effect) -> String {
         let why = match what {
             Effect::Trash(paths) => paths.first().map(|p| self.finder.run_verb(FsVerb::Delete, p.trim_start_matches('/'), None, false)),
@@ -263,7 +270,7 @@ impl FinderFace {
         let sizes = Sizes::new(root.clone(), "", config);
         let thumbs = crate::thumbs::service().client(root.clone());
         let fresh = Fresh::new(root.clone(), thumbs.watch(), crate::fresh::EVERY);
-        let mut disk = Disk { finder: Finder::new(root), config, folder: String::new(), sizes, fresh, overtaken: false, out: Vec::new(), asked: None, heard: None, receipts: 0 };
+        let mut disk = Disk { finder: Finder::new(root), config, folder: String::new(), sizes, fresh, overtaken: false, out: Vec::new(), asked: None, heard: None, receipts: 0, trash: None };
         let window = Window::open(&mut disk, "", w, h)?;
         Ok(FinderFace {
             window,
@@ -273,6 +280,12 @@ impl FinderFace {
             start: Instant::now(),
             dirty: true,
         })
+    }
+
+    /// Delete moves things to `trash`. Without one it only says no: a window that shows a folder may not touch it unless it is
+    /// told how.
+    pub fn trash_in(&mut self, trash: Box<dyn Bin + Send>) {
+        self.disk.trash = Some(trash);
     }
 
     /// Something may still come by itself: keep calling [`FinderFace::frame`]. Where nothing is, look again in a second: a
@@ -363,6 +376,7 @@ fn key(name: &str) -> Option<(Key, Mods)> {
         "Right" | "ArrowRight" => Key::Right,
         "Delete" => Key::Delete,
         "space" => Key::Char(' '),
+        "z" if mods.cmd && !mods.shift => Key::Undo,
         _ => match (one.next(), one.next()) {
             (Some(c), None) if !mods.cmd => Key::Char(c),
             _ => return None,
@@ -381,6 +395,8 @@ mod tests {
         assert_eq!(k("Down"), Some((Key::Down, false, false)));
         assert_eq!(k("Shift+Up"), Some((Key::Up, true, false)));
         assert_eq!(k("u"), Some((Key::Char('u'), false, false)));
+        assert_eq!((k("Ctrl+z"), k("Meta+z")), (Some((Key::Undo, false, true)), Some((Key::Undo, false, true))));
+        assert_eq!((k("Ctrl+Shift+z"), k("z")), (None, Some((Key::Char('z'), false, false))));
         assert_eq!((k("Ctrl+u"), k("F5"), k("Shift_L"), k("+")), (None, None, None, Some((Key::Char('+'), false, false))));
     }
 

@@ -6,7 +6,8 @@
 //!
 //! Like every vessel this binary is wiring and lifecycle only: the window (ONE Quartzite Surface, on AppKit and, with
 //! `--features gtk`, on GTK), the loop between it and [`matrix::face::FinderFace`], and the command line. Everything the
-//! window shows and does is usage_core's `Window`. It changes no file.
+//! window shows and does is usage_core's `Window`. It changes no file but one: Delete moves what is selected to the Trash, and
+//! Ctrl+Z puts it back (MATRIX-VIEW-TRASH, LEDGER SR1855). It can remove nothing.
 //!
 //! ```text
 //! matrix-view [<folder>] [--size WxH]
@@ -15,6 +16,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bandy::{SMessage, Synapse};
+use matrix::bin::HostTrash;
 use matrix::face::{FinderFace, SURFACE};
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 use usage_core::model::Config;
@@ -47,7 +49,8 @@ fn main() {
     let root = std::fs::canonicalize(&folder).unwrap_or_else(|e| die(&format!("{folder}: {e}")));
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let config = Config { now, old_days: Some(365), old_min_blocks: 2048, whole_volume: false };
-    let face = FinderFace::open(root.clone(), config, size.0, size.1).unwrap_or_else(|e| die(&format!("{folder}: {e}")));
+    let mut face = FinderFace::open(root.clone(), config, size.0, size.1).unwrap_or_else(|e| die(&format!("{folder}: {e}")));
+    face.trash_in(Box::new(HostTrash::of_person(root.clone())));
     window(face, &root.display().to_string(), size);
 }
 

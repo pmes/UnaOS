@@ -15,13 +15,16 @@
 //! | `u` | by size; the by-size view it came from, while it still shows what that opened |
 //! | `g`, a click on the mark at the top bar's end | the same folder as a grid of pictures, and back ([`crate::grid`]) |
 //! | Left, Right | in the grid: the thing beside |
+//! | Delete | what is selected goes to the Trash ([`crate::trash`]), here and by size |
+//! | Ctrl+Z ([`Key::Undo`]) | the last thing that went there comes back, up to [`trash::UNDO`] of them, here and by size |
 //!
 //! | by size | |
 //! |---|---|
 //! | the by-size view's own keys | ([`crate::face`]); `r` shows the item in the list, selected |
 //! | `u`; Esc or Backspace with nothing left to close | the list, as it was left |
 //!
-//! **Nothing here changes a file.** What the by-size view asks to remove goes to [`Files::refused`], which answers in words.
+//! **Nothing here removes a file.** Delete moves one to the Trash of [`Files::bin`], which can only take and put back; a face
+//! without one answers in words ([`Files::refused`]), and so does everything else the by-size view asks to remove.
 //!
 //! **A card does not stay for ever.** A surface may not say that the pointer has left it, so a card goes [`LINGER_MS`] after
 //! the last thing a person did and the last news in it. Moving the pointer again brings it back.
@@ -36,6 +39,7 @@ use crate::face::{self, Effect, Face, Input, Key, Panel, Text, fill, tok};
 use crate::fresh::Changes;
 use crate::grid;
 use crate::held::Facts;
+use crate::trash::{self, Bin, Taken};
 use crate::treemap::Rect;
 use crate::words;
 
@@ -70,7 +74,7 @@ pub enum Opened {
     Says(String),
 }
 
-/// The disk, as the window asks for it. Nothing is written through it. What changes under the window it says by
+/// The disk, as the window asks for it. Nothing is written through it but by [`Files::bin`]. What changes under the window it says by
 /// [`Changes::since`], asked once a frame.
 pub trait Files: Changes {
     /// What is in `folder`, or why not. It is the folder shown from now on: [`Files::known`] is of it.
@@ -88,7 +92,11 @@ pub trait Files: Changes {
     /// What was heard since about the last file opened: the line for the foot, or Some(None) where all is well and the line may
     /// go. Asked once a frame.
     fn heard(&mut self) -> Option<Option<String>>;
-    /// The by-size view asked for `what`, which this window does not do: the words for it.
+    /// The Trash, where this face has one.
+    fn bin(&mut self) -> Option<&mut dyn Bin> {
+        None
+    }
+    /// `what` was asked for, which this window does not do: the words for it.
     fn refused(&mut self, what: &Effect) -> String;
 }
 
@@ -109,6 +117,8 @@ pub struct Window {
     /// When something was last done, or last new in the card.
     quiet: u64,
     pressed: Option<(u64, i32, i32)>,
+    /// What each Delete took, the last one last.
+    undo: Vec<Vec<Taken>>,
 }
 
 fn list_view(w: i32, h: i32, scroll: i32) -> View {
@@ -147,6 +157,7 @@ impl Window {
             now: 0,
             quiet: 0,
             pressed: None,
+            undo: Vec::new(),
         })
     }
     pub fn size(&self) -> (i32, i32) {
@@ -194,6 +205,10 @@ impl Window {
         let ev = self.counted(ev);
         if !matches!(ev, Input::Move { .. } | Input::Release { .. }) {
             self.note = None;
+        }
+        if let Input::Key(Key::Undo, _) = ev {
+            self.put_back(files);
+            return true;
         }
         if self.by_size { self.size_input(ev, files) } else { self.list_input(ev, files) }
     }
@@ -290,13 +305,13 @@ impl Window {
                     (_, Some(c)) => c,
                 };
                 if to < n {
-                    let r = item_rect(mode, v.w, to);
-                    let scroll = v.scroll.max(r.y + r.h - v.h).min(r.y);
-                    if scroll != v.scroll {
-                        self.list.scroll_to(scroll, self.now);
-                    }
-                    self.list.focus(Some(to), self.now);
+                    self.go_to(to);
                 }
+            }
+            Input::Key(Key::Delete, _) => {
+                let Some(row) = self.list.selected() else { return false };
+                let path = self.list.rows()[row].path.clone();
+                self.trash(alloc::vec![path], files);
             }
             Input::Key(Key::Char('g'), _) => self.switch(),
             Input::Key(Key::Char('u'), _) => {
@@ -336,10 +351,98 @@ impl Window {
             match a {
                 Effect::Reveal(path) => self.reveal(&path, files),
                 Effect::Versions(_) => {} // the view shows them itself
+                Effect::Trash(paths) => self.trash(paths, files),
                 a => self.note = Some(files.refused(&a)),
             }
         }
         changed
+    }
+
+    /// Row `to` selected, and whole on the screen.
+    fn go_to(&mut self, to: usize) {
+        let (v, r) = (self.list.view(), item_rect(self.list.mode(), self.list.view().w, to));
+        let scroll = v.scroll.max(r.y + r.h - v.h).min(r.y);
+        if scroll != v.scroll {
+            self.list.scroll_to(scroll, self.now);
+        }
+        self.list.focus(Some(to), self.now);
+    }
+
+    /// `paths` go to the Trash, up to the first that cannot; what was selected gives way to the thing beside it.
+    fn trash(&mut self, paths: Vec<String>, files: &mut dyn Files) {
+        let Some(bin) = files.bin() else {
+            self.note = Some(files.refused(&Effect::Trash(paths)));
+            return;
+        };
+        let (mut taken, mut line) = (Vec::new(), None);
+        for p in &paths {
+            match bin.take(p) {
+                Ok(t) => taken.push(t),
+                Err(why) => {
+                    line = Some(trash::not_taken(p, &why));
+                    break;
+                }
+            }
+        }
+        self.note = line.or_else(|| Some(trash::taken(&taken)));
+        let Some(first) = taken.first() else { return };
+        if let Some(f) = self.size.as_mut().filter(|_| self.by_size) {
+            f.mark_stale(&first.path);
+        }
+        self.undo.push(taken);
+        if self.undo.len() > trash::UNDO {
+            self.undo.remove(0);
+        }
+        self.list_again(files);
+    }
+
+    /// What the last Delete took comes back, and is selected. What cannot stays in the Trash, and the line says where.
+    fn put_back(&mut self, files: &mut dyn Files) {
+        let Some(mut taken) = self.undo.pop() else {
+            self.note = Some(String::from(trash::NOTHING));
+            return;
+        };
+        let (mut line, mut last) = (None, None);
+        taken.reverse();
+        taken.retain(|t| match files.bin().map_or(Err(String::from("there is no Trash here")), |b| b.put_back(t)) {
+            Ok(()) => {
+                last = Some(t.path.clone());
+                true
+            }
+            Err(why) => {
+                line = Some(trash::not_back(t, &why));
+                false
+            }
+        });
+        self.note = line.or_else(|| Some(trash::back(&taken)));
+        let Some(path) = last else { return };
+        if self.by_size {
+            if let Some(f) = &mut self.size {
+                f.stale = f.stale.take().filter(|w| taken.iter().all(|t| *w != words::gone(words::name_of(&t.path))));
+            }
+            self.list_again(files);
+            return;
+        }
+        let whole = path.trim_matches('/');
+        if whole.rsplit_once('/').map_or("", |p| p.0) != self.folder.trim_matches('/') {
+            let note = self.note.take();
+            self.reveal(&path, files);
+            self.note = self.note.take().or(note);
+            return;
+        }
+        self.list_again(files);
+        if let Some(row) = self.list.rows().iter().position(|r| r.path.trim_matches('/') == whole) {
+            self.go_to(row);
+        }
+    }
+
+    /// The folder shown changed by this window's own doing.
+    fn list_again(&mut self, files: &mut dyn Files) {
+        if let Ok(rows) = files.list(&self.folder) {
+            if self.list.relist(rows, &[]) && !self.by_size {
+                self.size = None; // it is of the folder as it was
+            }
+        }
     }
 
     /// The same folder as the other of list and grid; what is selected, where the person was and the card stay.

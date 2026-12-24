@@ -79,15 +79,17 @@ fn matrixwindow_on_a_screen() {
         println!("skipped: this machine has no Xvfb (or no python3) to show the window on");
         return;
     }
-    let made = tempfile::tempdir().unwrap();
+    // The folder is in the person's home of this test, so that is where its Trash is.
     let home = tempfile::tempdir().unwrap();
+    let made = home.path().join("Pictures");
+    std::fs::create_dir(&made).unwrap();
     let folder = std::env::var_os("MATRIX_FOLDER").map(PathBuf::from).unwrap_or_else(|| {
-        std::fs::create_dir(made.path().join("Trip")).unwrap();
+        std::fs::create_dir(made.join("Trip")).unwrap();
         for i in 0..5usize {
-            std::fs::write(made.path().join(format!("Trip/p{i}.dat")), vec![1u8; 40_000 * (i + 1)]).unwrap();
+            std::fs::write(made.join(format!("Trip/p{i}.dat")), vec![1u8; 40_000 * (i + 1)]).unwrap();
         }
-        std::fs::write(made.path().join("notes.txt"), "Thursday\n- call about the tap\n").unwrap();
-        made.path().to_path_buf()
+        std::fs::write(made.join("notes.txt"), "Thursday\n- call about the tap\n").unwrap();
+        made.clone()
     });
     let mut x = Command::new("Xvfb")
         .args(["-displayfd", "1", "-screen", "0", "900x600x24", "-nolisten", "tcp"])
@@ -170,10 +172,21 @@ fn matrixwindow_on_a_screen() {
     let again = me.until("10-list", |s| differ(s, &grid, all) > 5_000);
     assert!(differ(&again, &list, all) < 2_000, "the list as it was left: {}", differ(&again, &list, all));
     // Nobody touches it for a while, and a file comes: the window shows it by itself (BROWSER-FRESH, LEDGER SR1832).
-    if folder == made.path() {
+    if folder == made {
         std::thread::sleep(Duration::from_secs(12));
         let rest = me.shot();
         std::fs::write(folder.join("another.txt"), "x").unwrap();
         me.until("11-one-came", |s| differ(s, &rest, all) > 200);
+        // The last one goes to the Trash by the key and comes back by the other (MATRIX-VIEW-TRASH, LEDGER SR1855).
+        let before = me.shot();
+        (0..9).for_each(|_| me.order("key Down"));
+        me.order("key Delete");
+        let trash = home.path().join(".Trash");
+        let gone = me.until("12-in-the-trash", |s| differ(s, &before, all) > 200);
+        assert!(!folder.join("notes.txt").exists() && trash.join("notes.txt").exists());
+        me.order("key Control_L+z");
+        me.until("13-back", |s| differ(s, &gone, all) > 200);
+        assert_eq!(std::fs::read_to_string(folder.join("notes.txt")).unwrap(), "Thursday\n- call about the tap\n");
+        assert_eq!(std::fs::read_dir(trash).unwrap().count(), 1, "its notes alone");
     }
 }

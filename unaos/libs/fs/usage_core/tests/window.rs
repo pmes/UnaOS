@@ -12,6 +12,7 @@ use usage_core::card::{Ask, Preview, Previews};
 use usage_core::face::{Effect, Input, Key, Mods};
 use usage_core::held::{Costs, Facts, Held, MemHeld};
 use usage_core::model::{Budget, Config, Count, Usage, build};
+use usage_core::trash::{self, Taken};
 use usage_core::window::{BAR_H, Files, Found, LINGER_MS, NotFound, Opened, TWICE_MS, Window, mark};
 use usage_core::words;
 
@@ -32,6 +33,24 @@ struct Disk {
     news: Option<usage_core::fresh::Changed>,
     opened: Vec<String>,
     heard: Option<Option<String>>,
+    bin: Option<Bin>,
+}
+
+/// A Trash that writes down what it is asked; `no`: what it refuses.
+#[derive(Default)]
+struct Bin {
+    said: Vec<String>,
+    no: Vec<&'static str>,
+}
+impl trash::Bin for Bin {
+    fn take(&mut self, path: &str) -> Result<Taken, String> {
+        self.said.push(format!("take {path}"));
+        if self.no.contains(&path) { Err("not this one".into()) } else { Ok(Taken { path: path.into(), home: "/home".into(), name: words::name_of(path).into() }) }
+    }
+    fn put_back(&mut self, t: &Taken) -> Result<(), String> {
+        self.said.push(format!("back {}", t.path));
+        if self.no.contains(&t.path.as_str()) { Err("not this one".into()) } else { Ok(()) }
+    }
 }
 
 impl Disk {
@@ -44,7 +63,7 @@ impl Disk {
         m.counted("/Letters/one.txt", 8, 3_000, NOW);
         m.counted("/plan.pdf", 700, 350_000, NOW - 86_400 * 3);
         let count = Count::new(m.costs, CFG);
-        Disk { vol: m.into(), folder: "/".into(), model: None, count, slow: false, walks: 0, gone: vec![], refused: vec![], news: None, opened: vec![], heard: None }
+        Disk { vol: m.into(), folder: "/".into(), model: None, count, slow: false, walks: 0, gone: vec![], refused: vec![], news: None, opened: vec![], heard: None, bin: None }
     }
     fn shown(&mut self, folder: &str) {
         if self.folder != folder {
@@ -96,6 +115,9 @@ impl Files for Disk {
     }
     fn heard(&mut self) -> Option<Option<String>> {
         self.heard.take()
+    }
+    fn bin(&mut self) -> Option<&mut dyn trash::Bin> {
+        self.bin.as_mut().map(|b| b as _)
     }
     fn refused(&mut self, what: &Effect) -> String {
         self.refused.push(what.clone());
@@ -548,4 +570,52 @@ fn window_each_kind_has_one_opener_and_its_words() {
     assert_eq!(says(Opener::Stria), ("Asked Stria to open \u{201c}x\u{201d}.".into(), "Stria opens films and sounds, but it is not running here.".into(), "Stria could not open it: no".into()));
     assert_eq!(says(Opener::Facet).1, "Facet opens pictures, but it is not running here.");
     assert_eq!(says(Opener::Tabula).1, "Tabula opens texts, but it is not running here.");
+}
+
+/// MATRIX-VIEW-TRASH (LEDGER SR1855): Delete asks for exactly what is selected, and undo for what went, the last first, in its order
+/// turned round. Without a Trash it is words.
+#[test]
+fn windowtrash_what_is_asked_and_what_is_said() {
+    let mut r = Rig::new();
+    r.key(Key::Delete);
+    assert!(r.w.note().is_none() && r.d.refused.is_empty(), "nothing is selected");
+    r.key(Key::Down);
+    r.key(Key::Delete);
+    assert_eq!((r.w.note(), r.d.refused.len()), (Some("Nothing was removed."), 1));
+    r.d.bin = Some(Bin::default());
+    r.key(Key::Undo);
+    assert_eq!(r.w.note(), Some(trash::NOTHING));
+    let name = r.w.list().rows()[r.w.list().selected().unwrap()].path.clone();
+    r.key(Key::Delete);
+    r.key(Key::Undo);
+    assert_eq!(r.d.bin.as_ref().unwrap().said, [format!("take {name}"), format!("back {name}")]);
+    // Refused: words, nothing to undo, and the next key takes the words away.
+    r.d.bin.as_mut().unwrap().no = vec!["/Letters"];
+    assert_eq!(name, "/Letters");
+    r.key(Key::Delete);
+    assert_eq!(r.w.note(), Some("\u{201c}Letters\u{201d} stays where it is: not this one."));
+    r.key(Key::Undo);
+    assert_eq!(r.w.note(), Some(trash::NOTHING));
+    // By size, several at once: up to the first that cannot go; one Ctrl+Z for all of them.
+    r.d.bin = Some(Bin::default());
+    r.key(Key::Char('u'));
+    r.after(16);
+    let shift = Mods { shift: true, cmd: false };
+    r.key(Key::Down);
+    r.on(Input::Key(Key::Down, shift));
+    r.on(Input::Key(Key::Down, shift));
+    r.key(Key::Delete);
+    assert_eq!(r.w.note(), Some("3 things are in the Trash. Ctrl+Z puts them back."));
+    let took = r.d.bin.as_ref().unwrap().said.clone();
+    r.key(Key::Undo);
+    assert_eq!(r.w.note(), Some("3 things are back."));
+    let back: Vec<String> = took.iter().rev().map(|s| s.replace("take", "back")).collect();
+    assert_eq!(r.d.bin.as_ref().unwrap().said[3..], back);
+    // No more than so many steps are kept.
+    for _ in 0..trash::UNDO + 3 {
+        r.key(Key::Delete);
+    }
+    r.d.bin.as_mut().unwrap().said.clear();
+    (0..trash::UNDO + 3).for_each(|_| r.key(Key::Undo));
+    assert_eq!((r.w.note(), r.d.bin.as_ref().unwrap().said.len()), (Some(trash::NOTHING), 3 * trash::UNDO));
 }

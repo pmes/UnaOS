@@ -73,6 +73,8 @@ pub enum Key {
     Left,
     Right,
     Delete,
+    /// Take the last step back (Ctrl+Z).
+    Undo,
     Char(char),
 }
 
@@ -681,7 +683,7 @@ impl Face {
                         }
                     }
                 }
-                Key::Left | Key::Right => {} // the grid's (SR1831)
+                Key::Left | Key::Right | Key::Undo => {} // the grid's (SR1831), the window's (SR1855)
                 Key::Delete => match self.panel {
                     Panel::Candidates => {
                         if !self.picked.is_empty() {

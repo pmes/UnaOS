@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! CHARTER: Matrix — shared-core's host face. MATRIX-VIEW-TRASH (LEDGER SR1855): the disk under `trash_core`, the ONE Trash (BP-storage-14),
+//! for the file window's [`Bin`]. Which Trash:
+//!
+//! - a thing under the person's home folder and on its disk: `<home>/.Trash`, where trash_core has it on UnaOS too;
+//! - any other: `.Trash` at the root of the volume it is on; where that cannot be made, it is refused and stays.
+//!
+//! So a thing only ever changes its folder, by ONE rename on its own disk: nothing is copied, and [`HostFs`] cannot remove a
+//! file (trash_core asks it to only when the Trash is emptied, which this window never does). A rename goes over nothing
+//! ([`rename_new`]). Two windows take turns by a lock on the folder that holds the Trash, so neither loses the other's note.
+
+use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
+use std::io::{ErrorKind, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use trash_core::{Attr, Ctx, INDEX, Node, TrashFs, join, trash_dir};
+use usage_core::trash::{self, Bin, Taken};
+
+use crate::volume::StdVolume;
+
+/// How long one window waits for another at the same Trash.
+const TURN: Duration = Duration::from_secs(2);
+
+/// The Trash for what is under `root`, as the file window names it.
+pub struct HostTrash {
+    root: PathBuf,
+    home: Option<PathBuf>,
+    /// The disk a thing is on ([`dev`]; a test says its own).
+    dev: fn(&Path) -> Result<u64, String>,
+}
+
+fn words(e: std::io::Error) -> String {
+    match e.kind() {
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => "this may not be changed here".into(),
+        ErrorKind::CrossesDevices => "it is on another disk than the Trash".into(),
+        ErrorKind::StorageFull => "the disk is full".into(),
+        ErrorKind::ResourceBusy => "it is in use as the place of another disk".into(),
+        _ => e.to_string(),
+    }
+}
+
+fn dev(p: &Path) -> Result<u64, String> {
+    std::fs::symlink_metadata(p).map(|m| m.dev()).map_err(words)
+}
+
+impl HostTrash {
+    /// The window's `root`, and the person's home folder if there is one.
+    pub fn new(root: PathBuf, home: Option<PathBuf>) -> HostTrash {
+        let whole = |p: PathBuf| std::fs::canonicalize(&p).unwrap_or(p);
+        HostTrash { root: whole(root), home: home.map(whole), dev }
+    }
+
+    /// This process's person's.
+    pub fn of_person(root: PathBuf) -> HostTrash {
+        HostTrash::new(root, std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute()))
+    }
+
+    /// The thing itself, no link followed on the way to it or at it.
+    fn abs(&self, path: &str) -> Result<PathBuf, String> {
+        let path = path.trim_matches('/');
+        let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+        // As it is: a name may begin or end with a space.
+        if matches!(name, "" | "." | "..") {
+            return Err("it is the folder this window was opened on".into());
+        }
+        let mut vol = StdVolume::new(self.root.clone());
+        let folder = matrix_core::resolve(&mut vol, folder)?;
+        Ok(vol.abs(&folder).join(name))
+    }
+
+    /// The folder whose Trash takes `abs`, by the rule above.
+    fn home_of(&self, abs: &Path) -> Result<PathBuf, String> {
+        let dev = self.dev;
+        let folder = abs.parent().ok_or("it is the disk itself")?;
+        let on = dev(folder)?;
+        if dev(abs).map_err(|_| String::from("it is no longer there"))? != on {
+            return Err("it is the place of another disk".into());
+        }
+        if let Some(h) = self.home.as_ref().filter(|h| abs.starts_with(h) && abs != h.as_path() && dev(h) == Ok(on)) {
+            return Ok(h.clone());
+        }
+        let mut top = folder;
+        while let Some(up) = top.parent().filter(|up| dev(up) == Ok(on)) {
+            top = up;
+        }
+        Ok(top.to_path_buf())
+    }
+}
+
+/// Alone at the Trash of `home`, until it is let go of.
+fn turn(home: &Path) -> Result<File, String> {
+    let f = File::open(home).map_err(words)?;
+    let began = Instant::now();
+    loop {
+        match f.try_lock() {
+            Ok(()) => return Ok(f),
+            Err(TryLockError::WouldBlock) if began.elapsed() < TURN => std::thread::sleep(Duration::from_millis(5)),
+            Err(TryLockError::WouldBlock) => return Err("another window is busy with the Trash".into()),
+            Err(TryLockError::Error(e)) => return Err(words(e)),
+        }
+    }
+}
+
+/// Notes about what is no longer in the Trash (somebody cleared it by hand) go, so that a thing of the same name that comes now is
+/// not later put back where that one was.
+fn forget_what_is_gone(home: &str) -> Result<(), String> {
+    let index = join(&trash_dir(home), INDEX);
+    let Some(b) = HostFs.read_file(&index) else { return Ok(()) };
+    let text = String::from_utf8(b).map_err(|_| "the Trash's notes cannot be read")?;
+    let mut es = trash_core::parse_index(&text);
+    let n = es.len();
+    es.retain(|e| HostFs.stat(&join(&trash_dir(home), &e.name)).is_some());
+    if es.len() < n { HostFs.write_file(&index, trash_core::render_index(&es).as_bytes()) } else { Ok(()) }
+}
+
+impl Bin for HostTrash {
+    fn take(&mut self, path: &str) -> Result<Taken, String> {
+        let abs = self.abs(path)?;
+        let home = self.home_of(&abs)?;
+        let (Some(at), Some(home)) = (abs.to_str(), home.to_str()) else { return Err("its name is not text".into()) };
+        let _turn = turn(Path::new(home))?;
+        forget_what_is_gone(home)?;
+        let user = std::env::var("USER").unwrap_or_default();
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        trash::take(&mut HostFs, &Ctx { home, user: &user, now }, at, path)
+    }
+    fn put_back(&mut self, t: &Taken) -> Result<(), String> {
+        let _turn = turn(Path::new(&t.home))?;
+        trash::put_back(&mut HostFs, t)
+    }
+}
+
+/// `src` becomes `dst`, never in place of something: in one step where the system can, else after a look.
+fn rename_new(src: &str, dst: &str) -> std::io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        use rustix::io::Errno;
+        match renameat_with(CWD, src, CWD, dst, RenameFlags::NOREPLACE) {
+            Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => {} // not on this kernel or file system
+            r => return r.map_err(Into::into),
+        }
+    }
+    if std::fs::symlink_metadata(dst).is_ok() {
+        return Err(ErrorKind::AlreadyExists.into());
+    }
+    std::fs::rename(src, dst)
+}
+
+/// The host's disk for `trash_core`, by absolute path. It has no identity to write a record on, so the Trash keeps its index.
+struct HostFs;
+
+const NEVER: &str = "this window removes nothing";
+
+impl TrashFs for HostFs {
+    /// The thing itself: a link in the Trash's place is no folder.
+    fn stat(&mut self, path: &str) -> Option<Node> {
+        std::fs::symlink_metadata(path).ok().map(|m| Node { dir: m.is_dir(), id: None })
+    }
+    /// The Trash is its person's alone.
+    fn mkdir(&mut self, path: &str) -> Result<(), String> {
+        DirBuilder::new().mode(0o700).create(path).map_err(|e| format!("no Trash can be made on its disk ({})", words(e)))
+    }
+    fn rename(&mut self, src: &str, dst: &str) -> Result<(), String> {
+        rename_new(src, dst).map_err(|e| if e.kind() == ErrorKind::AlreadyExists { format!("{dst} already exists") } else { words(e) })
+    }
+    fn set_attr(&mut self, _: &str, _: &str, _: Attr) -> Result<(), String> {
+        Err("no attributes".into())
+    }
+    fn get_attr(&mut self, _: &str, _: &str) -> Option<Attr> {
+        None
+    }
+    fn remove_attr(&mut self, _: &str, _: &str) {}
+    fn query(&mut self, _: &str) -> Vec<(u64, String)> {
+        Vec::new()
+    }
+    fn list(&mut self, _: &str) -> Result<Vec<String>, String> {
+        Err(NEVER.into())
+    }
+    fn unlink(&mut self, _: &str) -> Result<(), String> {
+        Err(NEVER.into())
+    }
+    fn rmdir(&mut self, _: &str) -> Result<(), String> {
+        Err(NEVER.into())
+    }
+    fn read_file(&mut self, path: &str) -> Option<Vec<u8>> {
+        std::fs::read(path).ok()
+    }
+    /// The Trash's own index, whole or not at all: written beside it under a name nothing has, then put in its place.
+    fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        let (new, f) = (0..100)
+            .map(|n| format!("{path}.new{n}"))
+            .find_map(|new| match OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new) {
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => None, // somebody's file, or one left by a crash
+                r => Some((new, r)),
+            })
+            .ok_or("the Trash's notes cannot be written")?;
+        f.map_err(words)?.write_all(bytes).map_err(words)?;
+        std::fs::rename(&new, path).map_err(words)
+    }
+    fn append_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        let mut f = OpenOptions::new().append(true).create(true).mode(0o600).custom_flags(NOFOLLOW).open(path).map_err(words)?;
+        f.write_all(bytes).map_err(words)
+    }
+}
+
+const NOFOLLOW: i32 = rustix::fs::OFlags::NOFOLLOW.bits() as i32;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// In a test everything under a folder named `disk2` is on another disk than the rest.
+    fn two_disks(p: &Path) -> Result<u64, String> {
+        dev(p).map(|_| p.components().any(|c| c.as_os_str() == "disk2") as u64)
+    }
+    struct Place {
+        _d: tempfile::TempDir,
+        top: PathBuf,
+    }
+    /// `home/a.txt`, `home/sub/`, `disk2/b.txt`, `disk2/deep/er/c.txt`.
+    fn place() -> (Place, HostTrash) {
+        let d = tempfile::tempdir().unwrap();
+        let top = std::fs::canonicalize(d.path()).unwrap();
+        for f in ["home/sub", "disk2/deep/er"] {
+            std::fs::create_dir_all(top.join(f)).unwrap();
+        }
+        for f in ["home/a.txt", "disk2/b.txt", "disk2/deep/er/c.txt"] {
+            std::fs::write(top.join(f), f).unwrap();
+        }
+        let t = HostTrash { dev: two_disks, ..HostTrash::new(top.clone(), Some(top.join("home"))) };
+        (Place { _d: d, top }, t)
+    }
+
+    #[test]
+    fn hosttrash_the_persons_own_on_their_disk_else_the_volumes() {
+        let (p, mut t) = place();
+        let a = t.take("home/a.txt").unwrap();
+        assert_eq!((Path::new(&a.home), a.name.as_str()), (p.top.join("home").as_path(), "a.txt"));
+        assert_eq!(std::fs::read(p.top.join("home/.Trash/a.txt")).unwrap(), b"home/a.txt");
+        assert_eq!(std::fs::metadata(p.top.join("home/.Trash")).unwrap().mode() & 0o777, 0o700);
+        for f in ["disk2/b.txt", "disk2/deep/er/c.txt"] {
+            let b = t.take(f).unwrap();
+            assert_eq!(Path::new(&b.home), p.top.join("disk2"), "{f}");
+            assert!(!p.top.join(f).exists() && p.top.join("disk2/.Trash").join(&b.name).exists());
+            t.put_back(&b).unwrap();
+            assert_eq!(std::fs::read(p.top.join(f)).unwrap(), f.as_bytes());
+        }
+        t.put_back(&a).unwrap();
+        assert!(p.top.join("home/a.txt").exists());
+        // The home folder is on another disk than what is in it: that disk's.
+        let mut t = HostTrash { home: Some(p.top.join("home")), root: p.top.clone(), dev: |p| dev(p).map(|_| !p.ends_with("home") as u64) };
+        assert_eq!(t.home_of(&p.top.join("home/sub")).unwrap_err(), "it is the place of another disk");
+        t.dev = |p| dev(p).map(|_| p.components().any(|c| c.as_os_str() == "sub") as u64);
+        std::fs::write(p.top.join("home/sub/x"), "x").unwrap();
+        assert_eq!(t.home_of(&p.top.join("home/sub/x")).unwrap(), p.top.join("home/sub"));
+    }
+
+    #[test]
+    fn hosttrash_what_cannot_go_stays_as_it_was() {
+        let (p, mut t) = place();
+        let refused = |t: &mut HostTrash, f: &str, why: &str| {
+            let e = t.take(f).unwrap_err();
+            assert!(e.contains(why), "{f}: {e}");
+        };
+        // No Trash can be made there: something else has its name; a link is no Trash either, wherever it leads.
+        std::fs::write(p.top.join("disk2/.Trash"), "mine").unwrap();
+        refused(&mut t, "disk2/b.txt", ".Trash is a file");
+        std::os::unix::fs::symlink(p.top.join("home/sub"), p.top.join("home/.Trash")).unwrap();
+        refused(&mut t, "home/a.txt", ".Trash is a file");
+        std::fs::remove_file(p.top.join("home/.Trash")).unwrap();
+        // The Trash's own notes' name, in a Trash that has none yet.
+        std::fs::write(p.top.join("home/.index"), "a person's").unwrap();
+        refused(&mut t, "home/.index", "keeps its own notes");
+        refused(&mut t, "home/nothing.txt", "no longer there");
+        refused(&mut t, "", "the folder this window was opened on");
+        refused(&mut t, "home/../home/a.txt", "escapes the workspace root");
+        // The rename fails: the second of a name as long as a name can be has none left in the Trash.
+        let long = "n".repeat(255);
+        for d in ["home", "home/sub"] {
+            std::fs::write(p.top.join(d).join(&long), d).unwrap();
+        }
+        let first = t.take(&format!("home/{long}")).unwrap();
+        refused(&mut t, &format!("home/sub/{long}"), "too long");
+        // It did not go, and the Trash says nothing of it.
+        for (f, is) in [("home/a.txt", "home/a.txt"), ("home/.index", "a person's"), ("disk2/b.txt", "disk2/b.txt"), ("disk2/.Trash", "mine"), (&format!("home/sub/{long}"), "home/sub")] {
+            assert_eq!(std::fs::read_to_string(p.top.join(f)).unwrap(), is, "{f}");
+        }
+        assert_eq!(trash_core::entries(&mut HostFs, &first.home).len(), 1);
+    }
+
+    #[test]
+    fn hosttrash_a_link_goes_itself_and_comes_back() {
+        let (p, mut t) = place();
+        std::os::unix::fs::symlink("a.txt", p.top.join("home/way")).unwrap();
+        let l = t.take("home/way").unwrap();
+        assert!(p.top.join("home/a.txt").exists() && std::fs::symlink_metadata(p.top.join("home/way")).is_err());
+        t.put_back(&l).unwrap();
+        assert_eq!(std::fs::read_link(p.top.join("home/way")).unwrap(), Path::new("a.txt"));
+    }
+
+    /// Two windows at one Trash: every note is kept, and everything comes back.
+    #[test]
+    fn hosttrash_two_windows_lose_no_note() {
+        let (p, _) = place();
+        for i in 0..80 {
+            std::fs::write(p.top.join(format!("home/f{i}")), i.to_string()).unwrap();
+        }
+        let window = |who: usize| {
+            let top = p.top.clone();
+            std::thread::spawn(move || {
+                let mut t = HostTrash::new(top.clone(), Some(top.join("home")));
+                let all: Vec<Taken> = (0..40).map(|i| t.take(&format!("home/f{}", 2 * i + who)).unwrap()).collect();
+                // Half of them come back while the other window goes on.
+                all.iter().step_by(2).for_each(|x| t.put_back(x).unwrap());
+                all.into_iter().skip(1).step_by(2).collect::<Vec<_>>()
+            })
+        };
+        let left: Vec<Taken> = [window(0), window(1)].into_iter().flat_map(|w| w.join().unwrap()).collect();
+        let home = p.top.join("home").to_string_lossy().into_owned();
+        assert_eq!((left.len(), trash_core::entries(&mut HostFs, &home).len()), (40, 40));
+        let mut t = HostTrash::new(p.top.clone(), Some(p.top.join("home")));
+        left.iter().for_each(|x| t.put_back(x).unwrap());
+        assert!((0..80).all(|i| std::fs::read_to_string(p.top.join(format!("home/f{i}"))).unwrap() == i.to_string()));
+        assert_eq!(std::fs::read_dir(p.top.join("home/.Trash")).unwrap().count(), 1, "its notes alone");
+    }
+
+    /// The Trash was cleared by hand and its notes were not: what comes now goes back where IT was.
+    #[test]
+    fn hosttrash_old_notes_are_not_believed() {
+        let (p, mut t) = place();
+        t.take("home/a.txt").unwrap();
+        std::fs::remove_file(p.top.join("home/.Trash/a.txt")).unwrap();
+        std::fs::write(p.top.join("home/sub/a.txt"), "another").unwrap();
+        let b = t.take("home/sub/a.txt").unwrap();
+        t.put_back(&b).unwrap();
+        assert_eq!(std::fs::read_to_string(p.top.join("home/sub/a.txt")).unwrap(), "another");
+        assert!(!p.top.join("home/a.txt").exists());
+    }
+
+    /// trash_core's own "empty", over this disk: refused, and everything is still there.
+    #[test]
+    fn hosttrash_this_disk_can_remove_nothing() {
+        let (p, mut t) = place();
+        let a = t.take("home/a.txt").unwrap();
+        assert_eq!(trash_core::empty(&mut HostFs, &a.home).unwrap_err(), NEVER);
+        let file = p.top.join("home/.Trash/a.txt");
+        assert_eq!((HostFs.unlink(file.to_str().unwrap()), HostFs.rmdir(p.top.join("home/sub").to_str().unwrap())), (Err(NEVER.into()), Err(NEVER.into())));
+        assert!(file.exists() && p.top.join("home/sub").exists());
+        t.put_back(&a).unwrap();
+    }
+
+    /// Somebody else took the name in the same moment: what is there stays.
+    #[test]
+    fn hosttrash_a_rename_goes_over_nothing() {
+        let (p, _) = place();
+        let (a, b) = (p.top.join("home/a.txt"), p.top.join("home/b.txt"));
+        std::fs::write(&b, "theirs").unwrap();
+        assert_eq!(rename_new(a.to_str().unwrap(), b.to_str().unwrap()).unwrap_err().kind(), ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "theirs");
+        assert!(a.exists());
+    }
+}

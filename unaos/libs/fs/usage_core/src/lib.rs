@@ -48,6 +48,7 @@ pub mod fullsave;
 pub mod grid; // BROWSER-GRID (SR1831): the browser's rows as a grid of pictures, and the way between it and the list
 pub mod held;
 pub mod model;
+pub mod trash;
 pub mod treemap;
 #[cfg(feature = "unafs")]
 pub mod unafs_walk;
