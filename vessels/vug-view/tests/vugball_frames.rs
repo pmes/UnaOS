@@ -47,3 +47,10 @@ fn frames_the_valve_body() {
 fn frames_the_knob() {
     picture("04-knob-blank", (560.0, 250.0));
 }
+
+/// HALF-ROUND-KEY (SR1935): the seat of a half-round key on a straight shaft.
+#[test]
+#[ignore = "writes frames"]
+fn frames_the_seat() {
+    picture("04-seat-on-straight", (900.0, 300.0));
+}

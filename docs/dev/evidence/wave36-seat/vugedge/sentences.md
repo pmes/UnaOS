@@ -353,3 +353,12 @@ Where a piece of the rim is missing the old sentence stands.
 | nothing said | the edge of a cut runs through the point a ball face was turned about (the top of a dome, the end of a knob), or within the tolerance of it: move the cut a little to one side, or let a flat hold the whole line the ball was turned about |
 | nothing said | a round cut down the side of a ball just reaches the ball's widest place there, where its edge crosses itself: make the cut narrower or wider, or move it in or out, by a thousandth of the ball's radius at least |
 | a face from another program that holds a pole and has no edge to it (a STEP file so written is refused where it is read, by the face) | a cut across a ball face that holds the point it was turned about, and no edge of the face runs to that point: that is not built; draw the ball as an outline turned right round |
+
+## M. Two rounds that cross, neither through the other (SR1935)
+
+| was said | is said now |
+|---|---|
+| a round face and a round face cut into each other there along an edge that is not built; ..: a disc cutter set into a shaft, a relief hole that reaches a bend | it builds, where one of the two faces ends before the side of the other |
+| the same, where neither does | a round cut set across a round face reaches the side of it there, or nearly, where its edge turns too sharply to be followed: end the cut 0.301 mm sooner on that side, or on both if it stands evenly |
+| the same, for a hole that runs right past both sides | a round face and a round face cut into each other there along an edge that is not built; .., as before |
+| a study of such a part: no part, so no sentence | study t1 (line 31) did not mesh: UnsupportedCurve: the edge [..] is neither a line, a circle nor a crossing of two round faces that runs right round; a round cut is set part way into a round face there (the seat of a half-round key): this part can be modelled and exported but not yet studied |

@@ -175,7 +175,7 @@ fn once(s: &StudyOut, h: f64, quarter: Option<u32>, (ecap, ewhose): (u64, Whose)
     if !tell(StudyStage::Meshing, Some(0.0), String::from("meshing: reading the walls")) {
         return Err(Level2::Stopped(StudyStage::Meshing));
     }
-    if let Some((body, refusal)) = bodies.iter().enumerate().find_map(|(i, b)| Some((i, super::cut_ball(b)?))) {
+    if let Some((body, refusal)) = bodies.iter().enumerate().find_map(|(i, b)| Some((i, super::unread(b)?))) {
         return Err(refuse(BondRefusal::Body { body, refusal }));
     }
     let mut fc = bonded_forecast(&bodies, &params, &field, tol).map_err(refuse)?;

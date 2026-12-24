@@ -165,7 +165,7 @@ impl Section {
     /// a turn).
     pub(crate) fn pieces(&self, ta: f64, tb: f64) -> Vec<(f64, f64)> {
         match self {
-            Section::Cross(c) => quad::pieces(ta, tb, c.piece()).collect(),
+            Section::Cross(c) => c.pieces(ta, tb),
             Section::Flat(_) => quad::pieces(ta, tb, FRAC_PI_4).collect(),
             Section::Cone(c) => c.pieces(ta, tb),
             Section::Taper(c) => quad::pieces(ta, tb, c.piece()).collect(),

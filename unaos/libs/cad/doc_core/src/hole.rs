@@ -192,8 +192,8 @@ impl core::fmt::Display for HoleFault {
                             brep_core::trim::WHOLE_TUBE, brep_core::trim::ON_AXIS, brep_core::boolean::RING_NEAR,
                             brep_core::spoke::OVER_TOP, brep_core::spoke::PAST_SIDE, brep_core::lean::GRAZES,
                             // CUT-BALL-FACE (SR1930): and across a ball.
-                            brep_core::trim::ON_POLE, brep_core::boolean::BALL_NEAR, brep_core::surface::NEARLY_MIDDLE].contains(why) => f.write_str(why),
-                    Fault::Brep(r @ brep_core::Refusal::CrossesItself { .. }) => f.write_str(&r.sentence().unwrap_or_default()),
+                            brep_core::trim::ON_POLE, brep_core::trim::BY_POLE, brep_core::torcut::WIDEST, brep_core::boolean::BALL_NEAR, brep_core::surface::NEARLY_MIDDLE].contains(why) => f.write_str(why),
+                    Fault::Brep(r @ (brep_core::Refusal::CrossesItself { .. } | brep_core::Refusal::PastSide { .. })) => f.write_str(&r.sentence().unwrap_or_default()),
                     _ if sink => write!(
                         f,
                         "the countersink runs into a rounded edge or another face in a way that is not built yet; keep it clear of it, or use a counterbore"

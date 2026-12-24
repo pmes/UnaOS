@@ -787,6 +787,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
         pts.sort_by(by_first);
         let mut spans: Vec<(f64, f64, u32, u32)> = Vec::new();
         let round = match c {
+            Curve::CylCyl(k) => k.open().is_none(), // HALF-ROUND-KEY (SR1935)
             Curve::Lean(k) => k.closed(), // SLANTED-ROUND (SR1813): or a stretch past both ends of the face
             Curve::Conic(k) => k.closed(), // a parabola or hyperbola is a line to this step: it runs in and out
             _ => matches!(c, Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_)),

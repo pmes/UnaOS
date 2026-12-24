@@ -382,7 +382,7 @@ fn mesh_and_run_with<R>(
             if !tell(StudyStage::Meshing, Some(0.0), String::from("meshing: reading the walls")) {
                 return Err(Level2::Stopped(StudyStage::Meshing));
             }
-            if let Some(refusal) = cut_ball(&s.body) {
+            if let Some(refusal) = unread(&s.body) {
                 return Err(Level2::Fault(mesh_fault(s, refusal)));
             }
             match volmesh_core::general_forecast(&s.body, &params, &general, tol) {
@@ -582,6 +582,8 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
                     "; two rounded edges meet in a corner there: this part can be modelled and exported but not yet studied; to study it now, leave that rounding out"
                 }
                 Some(brep_core::Curve::Ellipse { .. }) => "; a flat slopes across a round face there (a rib up to a boss, a mitred end): this part can be modelled and exported but not yet studied",
+                // HALF-ROUND-KEY (SR1935).
+                Some(brep_core::Curve::CylCyl(_)) => " that runs right round; a round cut is set part way into a round face there (the seat of a half-round key): this part can be modelled and exported but not yet studied",
                 // CONE-CYL (SR1665): owed with CONIC-MESH (SR1653).
                 Some(brep_core::Curve::ConeCyl(_)) => "; a round hole meets a cone there (a countersink into another hole, a hole across a taper): this part can be modelled and exported but not yet studied",
                 // CUT-CONE (SR1627): owed CONIC-MESH.
@@ -1066,7 +1068,7 @@ pub fn forecast_study(s: &StudyOut, tol: Tol) -> Option<Result<volmesh_core::For
     if s.sweep.is_some() || !s.others.is_empty() {
         return None;
     }
-    if let Some(r) = cut_ball(&s.body) {
+    if let Some(r) = unread(&s.body) {
         return Some(Err(r));
     }
     let params = MeshParams { h: s.h, max_elements: u64::MAX };
@@ -1081,6 +1083,12 @@ pub use bonded::{CheckedBodies, SolvedBody, SolvedContact, check_bodies};
 
 /// CUT-BALL-FACE (LEDGER SR1930): the first ball face of `b` with a cut in it, as the mesher's own refusal, asked before it is called: volmesh_core
 /// reads every circle on a ball as one about its axis or through its poles, and would mesh another shape.
+/// HALF-ROUND-KEY (LEDGER SR1935): and the first edge where two rounds cross and neither passes through the other: volmesh_core reads that curve as a whole turn.
+fn unread(b: &brep_core::Brep) -> Option<MeshRefusal> {
+    let part = |e: &&brep_core::Edge| matches!(&e.curve, brep_core::Curve::CylCyl(c) if c.open().is_some());
+    cut_ball(b).or_else(|| b.edges.iter().find(part).map(|e| MeshRefusal::UnsupportedCurve { edge: e.id }))
+}
+
 fn cut_ball(b: &brep_core::Brep) -> Option<MeshRefusal> {
     let kind = brep_core::SurfaceKind::Sphere;
     (0..b.faces.len()).find(|&i| b.faces[i].surface.kind() == kind && brep_core::trim::is_cut(b, i as u32)).map(|i| MeshRefusal::UnsupportedSurface { face: b.faces[i].id, kind })

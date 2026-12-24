@@ -189,6 +189,9 @@ pub enum Refusal {
     /// CUT-TORUS (LEDGER SR1720): the cut's edge on a torus runs where it crosses itself: the flat, or the side of the round cut, stands
     /// between `under` and `over` from the middle of the ring (torcut.rs).
     CrossesItself { under: f64, over: f64 },
+    /// HALF-ROUND-KEY (LEDGER SR1935): a round cut that reaches the side of the round it is set into, where the edge turns too sharply to be followed: it would
+    /// have to end `by` mm sooner there (cylcyl.rs `faced`).
+    PastSide { by: f64 },
     /// RIM-OPENED (LEDGER SR1752): the ring that eases the rim of `edge`, which something has cut into arcs, does not meet the corner all
     /// round: metal stands proud across it, or the air of a pocket lies under it; `by` is a face of what does.
     RimBlocked { edge: Id, by: Id },
@@ -241,6 +244,11 @@ impl Refusal {
                  {} mm or more than {} mm from the middle of the ring that rounds it",
                 mm(*under),
                 libm::ceil(*over * 1e3 - 1e-6) / 1e3
+            )),
+            Refusal::PastSide { by } => Some(alloc::format!(
+                "a round cut set across a round face reaches the side of it there, or nearly, where its edge turns too sharply to be followed: end the cut {} mm sooner on that side, \
+                 or on both if it stands evenly",
+                libm::ceil(*by * 1e3 - 1e-6) / 1e3
             )),
             // CUT-TORUS (LEDGER SR1670), SPOKE (SR1755): a hole at a slant through a rounded rim or a bend's side.
             Refusal::NotClosedForm { a: SurfaceKind::Cylinder, b: SurfaceKind::Torus } | Refusal::NotClosedForm { a: SurfaceKind::Torus, b: SurfaceKind::Cylinder } => {

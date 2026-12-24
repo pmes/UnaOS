@@ -90,7 +90,8 @@ fn what_stops_and_where() {
         // Old -> new (SEAM-SPLIT-RIM, SR1931): "fits 2 edges of the body, and no name tells them apart"; the name is the whole edge's now.
         ("tried/02-neck-6-with-root.vug.txt", 19, "a rounding or a chamfer runs along a straight edge or a round one, and this edge is neither"),
         ("drawn/04-half-round-key.vug.txt", 27, "must pass wholly inside it"),
-        ("tried/04-seat-on-straight.vug.txt", 27, "a round face and a round face cut into each other there along an edge that is not built"),
+        // Old -> new: tried/04-seat-on-straight stopped at line 27, "a round face and a round face cut into each other there along an edge that is not built";
+        // it builds (HALF-ROUND-KEY, SR1935; tests/half_round.rs).
         ("drawn/06-connecting-rod.vug.txt", 9, "the body would be in 2 pieces"),
         ("tried/06-web-first-with-roots.vug.txt", 41, "the edge runs along a round face that has been cut or joined to"),
         ("tried/06-roots-in-outline.vug.txt", 26, "only touch along a line there"),

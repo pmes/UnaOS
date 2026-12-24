@@ -1,0 +1,16 @@
+sr1935-2-one-branch-twice
+unaos/libs/cad/brep_core/src/cylcyl.rs
+- Some((_, c)) => Ok(alloc::vec![Curve::CylCyl(Box::new(c)), Curve::CylCyl(Box::new(CylCyl { far: !c.far, ..c }))])
++ Some((_, c)) => Ok(alloc::vec![Curve::CylCyl(Box::new(c)), Curve::CylCyl(Box::new(CylCyl { far: c.far, ..c }))])
+cargo test -p brep_core --test half_round a_seat
+rc=101 RED; undone, bytes the same (sha256 da6f02f4eeb1a82f)
+
+test the_edges_of_a_seat ... FAILED
+test a_seat_builds ... FAILED
+thread 'the_edges_of_a_seat' (21942) panicked at unaos/libs/cad/brep_core/tests/half_round.rs:116:103:
+called `Result::unwrap()` on an `Err` value: Contact { what: "tangent curves meet", a: Id(8), b: Id(8) }
+thread 'a_seat_builds' (21941) panicked at unaos/libs/cad/brep_core/tests/half_round.rs:90:68:
+as drawn, seams 0 0, false: Contact { what: "tangent curves meet", a: Id(8), b: Id(8) } two edges run into each other there without an angle between them; move one of them a little, or change its size a little (tangent curves meet)
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p brep_core --test half_round`
+error: 1 target failed:

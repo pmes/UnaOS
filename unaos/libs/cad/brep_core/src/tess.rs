@@ -55,6 +55,10 @@ fn base_step(b: &Brep, chord: f64) -> Result<f64, Refusal> {
         if let Curve::Conic(_) | Curve::Torus(_) | Curve::Spoke(_) | Curve::Lean(_) = e.curve {
             continue;
         }
+        // HALF-ROUND-KEY (SR1935): it turns sharply by its ends, and the rest of the body has nothing of that.
+        if matches!(&e.curve, Curve::CylCyl(c) if c.open().is_some()) {
+            continue;
+        }
         if let Some(r) = e.curve.max_radius(e.t0, e.t1) {
             d = d.min(step_for(r, chord));
         }
@@ -118,6 +122,9 @@ fn section_nodes(b: &Brep, ei: u32, n: usize, step: f64, sag: f64) -> Option<Vec
     }
     if let (Curve::Torus(_) | Curve::Spoke(_) | Curve::Lean(_), Some(c)) = (&e.curve, crate::section::Section::of(&e.curve)) {
         return Some(ring_nodes(b, ei, &c, n, step, sag));
+    }
+    if let (Curve::CylCyl(k), Some(c)) = (&e.curve, crate::section::Section::of(&e.curve)) {
+        return k.open().map(|_| ring_nodes(b, ei, &c, n, step, sag)); // HALF-ROUND-KEY (SR1935)
     }
     let cones: Vec<crate::trim::Round> = b
         .coedges

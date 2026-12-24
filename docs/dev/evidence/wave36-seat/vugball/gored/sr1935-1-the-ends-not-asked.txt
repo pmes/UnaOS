@@ -1,0 +1,13 @@
+sr1935-1-the-ends-not-asked
+unaos/libs/cad/brep_core/src/cylcyl.rs
+-             if gap > 0.0 {
++             if gap > 0.0 || true {
+cargo test -p brep_core --test half_round the_bounds
+rc=101 RED; undone, bytes the same (sha256 da6f02f4eeb1a82f)
+
+test the_bounds_hold ... FAILED
+thread 'the_bounds_hold' (21824) panicked at unaos/libs/cad/brep_core/tests/half_round.rs:163:31:
+called `Result::unwrap_err()` on an `Ok` value: Brep { vertices: [Vertex { id: Id(1), name: Name { op: Extrude, role: CapStart, a: 0, b: 0 }, p: Vec3 { x: 10.0, y: 0.0, z: -40.0 } }, Vertex { id: Id(4), name: Name { op: Extrude, role: CapEnd, a: 0, b: 0 }, p: Vec3 { x: 10.0, y: 0.0, z: 40.0 } }, Vertex { id: Id(8), name: Name { op: Boolean, role: Section, a: 3, b: 8 }, p: Vec3 { x: -2.5, y: 9.6824
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.04s
+error: test failed, to rerun pass `-p brep_core --test half_round`
+error: 1 target failed:

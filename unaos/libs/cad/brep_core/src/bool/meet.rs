@@ -153,7 +153,7 @@ pub(super) fn curve_surface(c: &Curve, s: &Surface, tol: Tol) -> Result<Meet, Re
             Ok(if on { Meet::On } else { Meet::Open })
         }
         // COLLAR-OVER-CUT (SR1726): an edge that lies on the cylinder, and a flat square to the wall across it.
-        (Curve::CylCyl(_), Surface::Cylinder { .. }) if (0..9).all(|i| s.distance(c.point(TAU * i as f64 / 9.0)) <= tol.lin) => Ok(Meet::On),
+        (Curve::CylCyl(k), Surface::Cylinder { .. }) if { let (lo, hi) = k.open().unwrap_or((0.0, TAU)); (0..9).all(|i| s.distance(c.point(lo + (hi - lo) * i as f64 / 9.0)) <= tol.lin) } => Ok(Meet::On),
         (Curve::CylCyl(x), Surface::Plane { f }) => Ok(near::mouth_at(x, f, tol)?.map_or(Meet::Open, Meet::At)),
         (Curve::CylCyl(_) | Curve::Conic(_) | Curve::ConeCyl(_), _) | (_, Surface::Cone { .. }) => Ok(Meet::Open),
         // CUT-SLOPE (SR1626): a flat meets an ellipse as it does a circle (its half-axes for the radius); a cylinder either holds the

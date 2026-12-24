@@ -38,7 +38,8 @@ fn hermite(c: &dyn Fn(f64) -> (Vec3, Vec3, Vec3), t0: f64, t1: f64, n: usize) ->
 
 /// The spline over [t0, t1] and the largest distance measured from it to the exact curve at the same parameter.
 pub(crate) fn spline(c: &CylCyl, t0: f64, t1: f64, tol: Tol) -> Result<(NurbsCurve, f64), Refusal> {
-    let n = libm::ceil((t1 - t0) / c.piece() * 4.0).max(1.0) as usize;
+    // HALF-ROUND-KEY (SR1935): an open stretch as often as its own pieces.
+    let n = if c.open().is_some() { c.pieces(t0, t1).len() * 4 } else { libm::ceil((t1 - t0) / c.piece() * 4.0).max(1.0) as usize };
     follow(&|t| c.eval(t), t0, t1, n, tol).map_err(|what| Refusal::Unwritable { what })
 }
 
@@ -223,7 +224,13 @@ pub(crate) fn exact(pts: &[Vec3], s: &[Surface; 2], tol: Tol) -> Result<Curve, S
     let cs = match intersect(&s[0], &s[1], tol) {
         Ok(Intersection::Curves(cs)) => cs,
         Ok(_) => return Err(String::from("INTERSECTION_CURVE of two cylinders that do not cross")),
-        Err(e) => return Err(format!("INTERSECTION_CURVE of two cylinders: {e:?}")),
+        // HALF-ROUND-KEY (SR1935): neither passes through the other; the edge's own points choose among the branches on their open stretches.
+        Err(e) => match s {
+            [Surface::Cylinder { f: f1, r: r1 }, Surface::Cylinder { f: f2, r: r2 }] if !brep_core::cylcyl::sided(f1, *r1, f2, *r2).is_empty() => {
+                brep_core::cylcyl::sided(f1, *r1, f2, *r2).into_iter().map(|c| Curve::CylCyl(Box::new(c))).collect()
+            }
+            _ => return Err(format!("INTERSECTION_CURVE of two cylinders: {e:?}")),
+        },
     };
     let mut best: Option<(f64, CylCyl)> = None;
     for c in cs {

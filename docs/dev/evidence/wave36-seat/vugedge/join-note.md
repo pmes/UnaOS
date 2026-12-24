@@ -78,3 +78,13 @@ What brep_core's own mesher gives: the face laid out as a cut rounding is, nodes
 - volmesh_core was not touched and compiles. doc_core's `cut_ball` stops the study and the forecast of these as of the others.
 - **What brep_core's own mesher gives.** The pole is cut off by a level ring of own nodes at half the way to the nearest other edge, a step at most, and a fan of triangles runs from it to the pole's vertex. The edges that run to the pole
   have a node at that height, so the faces beside them have it too. Each edge has two triangles, no triangle is without area, none is turned over (0.3 and 0.05 mm).
+
+# For the mesh executor: two rounds that cross, neither through the other (SR1935)
+
+- **What is handed over.** An edge `Curve::CylCyl(c)` as before, but `c.open()` is `Some((lo, hi))`: the curve is no whole turn. Here c.r + |c.offset()| >= c.big, c.f is the round that is walked (it may be the wider one) and c.big is the
+  other. The edge's own t0..t1 lies within lo..hi; outside that `eval` has a root of nothing and gives no number. For every other CylCyl `open()` is `None`.
+- **What must not be asked of it.** `c.bend()`, `c.speed()` and `c.piece()` are of the whole turn: use `bend_on(t0, t1)`, `speed_on(t0, t1)` and `pieces(t0, t1)`, which give the old figures where the curve is whole.
+- **Where volmesh_core reads it as a whole turn** (read, not run): src/surface.rs `cross_radius` and the arms on `Curve::CylCyl` at 377 (`c.bend()`), 427, 516, 543, 592, 610 (`c.r` taken as the narrower round), 628, 774 and 817; src/profile.rs `Warp::Cross`;
+  src/general_curved.rs 343.
+- doc_core's `unread` (src/study.rs) stops the study and the forecast of a part with such an edge, one body or several. A direct call of volmesh_core is not guarded.
+- brep_core's own mesher divides such an edge as it does a ring's section (src/tess.rs `ring_nodes`).

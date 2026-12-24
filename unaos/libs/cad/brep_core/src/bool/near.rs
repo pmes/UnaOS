@@ -133,7 +133,14 @@ pub(super) fn meet_of(a: &Face, b: &Face, tol: Tol) -> Result<Intersection, Refu
     let asked = sides(a).or(sides(b)).and_then(|s| crate::spoke::square_cuts(&a.surface, &b.surface, s, tol));
     match asked {
         Some(cs) => cs.map(|cs| if cs.is_empty() { Intersection::Empty } else { Intersection::Curves(cs) }),
-        None => intersect(&a.surface, &b.surface, tol),
+        // HALF-ROUND-KEY (SR1935): two rounds neither of which passes through the other, by the two faces themselves.
+        None => match intersect(&a.surface, &b.surface, tol) {
+            Err(e @ Refusal::NotClosedForm { .. }) if crate::cylcyl::two_rounds(&a.surface, &b.surface) => match crate::cylcyl::faced(a, b, tol) {
+                Ok(cs) => Ok(Intersection::Curves(cs)),
+                Err(by) => Err(by.map_or(e, crate::cylcyl::past_side)),
+            },
+            x => x,
+        },
     }
 }
 
@@ -259,7 +266,7 @@ fn speed(c: &Curve, t0: f64, t1: f64) -> Option<f64> {
         Curve::Line { .. } => Some(1.0),
         Curve::Circle { r, .. } => Some(*r),
         Curve::Ellipse { a, b, .. } => Some(a.max(*b)),
-        Curve::CylCyl(c) => Some(c.speed()),
+        Curve::CylCyl(c) => Some(c.speed_on(t0, t1)),
         Curve::Conic(c) => Some(c.speed(t0, t1)),
         Curve::ConeCyl(c) => Some(c.speed()),
         Curve::Torus(c) => Some(c.speed(t0, t1)),
@@ -275,6 +282,7 @@ fn tighter(c: &Curve, t0: f64, t1: f64, l: f64) -> f64 {
     match c {
         Curve::Conic(c) => c.speed(t0, t1),
         Curve::Torus(c) => c.speed(t0, t1),
+        Curve::CylCyl(c) if c.open().is_some() => c.speed_on(t0, t1),
         _ => l,
     }
 }
@@ -300,6 +308,7 @@ pub(super) fn misses(c: &Curve, a: &Bx, b: &Bx, tol: Tol) -> bool {
             }
         }
         Curve::Lean(k) => (k.lo, k.hi),
+        Curve::CylCyl(k) => k.open().unwrap_or((0.0, TAU)), // HALF-ROUND-KEY (SR1935)
         _ => (0.0, TAU),
     };
     let Some(mut l) = speed(c, whole.0, whole.1) else { return false };
