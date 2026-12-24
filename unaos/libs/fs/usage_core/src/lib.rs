@@ -39,6 +39,7 @@
 
 extern crate alloc;
 
+pub mod about; // MATRIX-CARD-MEDIA (SR1922): what a film's and a sound's card says beside the length
 pub mod browse; // FINDERTHUMBS (SR1498): the browser's rule: what a row shows, where, what it asks and when
 pub mod candidates;
 pub mod card;
@@ -66,6 +67,7 @@ pub mod window; // BROWSER-CARD-WINDOW (SR1829): one window over the browser's l
 pub mod words;
 
 pub use candidates::{Candidate, CandidateKind, Plan, Returns, Undo, candidates, freed, offered, plan};
+pub use about::About;
 pub use card::{Ask, Preview, PreviewKind, Previews, Still};
 pub use class::{Age, Class};
 pub use face::{Card, Effect, Face, Input, Key, Mode, Mods, Panel, Text};

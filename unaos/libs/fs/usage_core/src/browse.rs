@@ -501,7 +501,7 @@ pub struct Pane {
     pub(crate) pics: BTreeMap<String, Preview>,
     /// Those of them whose files changed since (BROWSER-FRESH SR1832), and the answer of a card to be put together again.
     pub(crate) stale: BTreeSet<String>,
-    pub(crate) again: Option<Preview>,
+    pub(crate) again: Option<(Preview, crate::about::About)>,
     /// Each row's picture's size in its cell ((0, 0): not known), for its place until it comes ([`crate::grid`]).
     pub(crate) shapes: Vec<(u16, u16)>,
     /// The way the view last went.

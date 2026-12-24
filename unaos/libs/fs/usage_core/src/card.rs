@@ -30,6 +30,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::about::About;
 use crate::model::{Count, Large, touches};
 use crate::class::Class;
 use crate::face::{Item, Target, Text, fill, frame, rgba, tok};
@@ -168,6 +169,11 @@ pub trait Previews {
     /// view leaves a place of that shape for it. The default: not known.
     fn size(&self, _ask: &Ask) -> Option<(u32, u32)> {
         None
+    }
+    /// MATRIX-CARD-MEDIA (LEDGER SR1922): what the film or the sound of a card's `ask` says of itself; None: not known yet, ask again. It is
+    /// asked for a card only, never for a row or a cell. The default: nothing.
+    fn about(&mut self, _ask: &Ask) -> Option<About> {
+        Some(About::default())
     }
     /// The asks that follow in this pass are for what is not on the screen yet: a face makes them only while nothing that
     /// is on it is wanted.
@@ -755,6 +761,9 @@ pub struct Open<T> {
     pub by_key: bool,
     /// Its answer is of what the thing was (BROWSER-FRESH SR1832): asked for again, shown until there is another.
     pub(crate) stale: bool,
+    /// What its film or sound says of itself (MATRIX-CARD-MEDIA SR1922), and that it was all said.
+    pub about: About,
+    told: bool,
 }
 
 impl<T> Open<T> {
@@ -762,7 +771,7 @@ impl<T> Open<T> {
     pub fn new(item: T, content: Content, view_w: i32, anchor: (i32, i32), cell: Rect, bounds: Rect, by_key: bool) -> Open<T> {
         let layout = layout(&content, view_w);
         let rect = place(anchor, layout.w, layout.h, cell, bounds);
-        Open { item, content, layout, rect, cell, answer: None, by_key, stale: false }
+        Open { item, content, layout, rect, cell, answer: None, by_key, stale: false, about: About::default(), told: false }
     }
 
     /// The card of a browser row before its folder's sizes are in ([`content_so_far`]): it keeps room for what it will say
@@ -845,14 +854,21 @@ impl<T> Open<T> {
         let mut stale = self.stale;
         let new = self.ask().and_then(|ask| news(&ask, self.answer.as_ref(), &mut stale, previews));
         self.stale = stale;
-        let Some(a) = new else { return false };
+        let mut changed = false;
+        if !self.told && matches!(self.content.kind, Some(PreviewKind::Film | PreviewKind::Sound)) {
+            if let Some(a) = self.ask().and_then(|ask| previews.about(&ask)) {
+                changed = a != self.about;
+                (self.about, self.told) = (a, true);
+            }
+        }
+        let Some(a) = new else { return changed };
         self.answer = Some(a);
         true
     }
 
     /// Its pixels ([`paint`]), `rect.w x rect.h`.
     pub fn paint(&self, dark: bool, labels: Option<&mut dyn Text>) -> Vec<u8> {
-        paint(&self.content, &self.layout, self.answer.as_ref(), dark, labels)
+        paint(&self.content, &self.layout, self.answer.as_ref(), &self.about, dark, labels)
     }
 }
 
@@ -873,7 +889,7 @@ pub(crate) fn news(ask: &Ask, had: Option<&Preview>, stale: &mut bool, previews:
 /// usage face places it over its map (`face::paint`); the browser shows it in its popover. Its size is the layout's
 /// (fixed before any answer: an answer only fills the box, the strip and the reserved lines). `labels` draws the
 /// words; without it the card has no text and does not depend on a font.
-pub fn paint(c: &Content, l: &Layout, answer: Option<&Preview>, dark: bool, labels: Option<&mut dyn Text>) -> Vec<u8> {
+pub fn paint(c: &Content, l: &Layout, answer: Option<&Preview>, about: &About, dark: bool, labels: Option<&mut dyn Text>) -> Vec<u8> {
     use palette_core as p;
     let (w, h) = (l.w.max(0), l.h.max(0));
     let mut px = alloc::vec![0u8; (w as usize) * (h as usize) * 4];
@@ -928,16 +944,23 @@ pub fn paint(c: &Content, l: &Layout, answer: Option<&Preview>, dark: bool, labe
         t.text(&mut px, w as u32, h as u32, line, PAD, y + 11, ink, clip);
         y += LINE;
     }
-    for line in &facts_with(c, l, answer) {
+    let mut facts = facts_with(c, l, answer);
+    // The title goes behind the kind, on its one line.
+    if let (Some(k), Some(line)) = (c.facts.first(), facts.first_mut()) {
+        if let Some(t) = about.titled(k, l.chars).filter(|_| line == k) {
+            *line = t;
+        }
+    }
+    for line in &facts {
         t.text(&mut px, w as u32, h as u32, line, PAD, y + 11, ink2, clip);
         y += LINE;
     }
     let mut y = l.reserved_y;
     let more: Vec<String> = match (answer, c.kind) {
-        (Some(Preview::Still { length_ns: Some(n), .. }) | Some(Preview::Length(n)) | Some(Preview::Strip { length_ns: n, .. }), _) => alloc::vec![format!("Length {}", length(*n))],
+        (Some(Preview::Still { length_ns: Some(n), .. }) | Some(Preview::Length(n)) | Some(Preview::Strip { length_ns: n, .. }), _) => about.beside(Some(format!("Length {}", length(*n))), l.chars).into_iter().collect(),
         (Some(Preview::Lines(ls)), _) => ls.iter().map(|s| words::shorten_end(s, l.chars)).collect(),
-        (None | Some(Preview::Pending), Some(PreviewKind::Film | PreviewKind::Sound)) => alloc::vec![String::from("Length \u{2026}")],
-        _ => Vec::new(),
+        (None | Some(Preview::Pending), Some(PreviewKind::Film | PreviewKind::Sound)) => about.beside(Some(String::from("Length \u{2026}")), l.chars).into_iter().collect(),
+        _ => about.beside(None, l.chars).into_iter().collect(),
     };
     for line in more.iter().take(l.reserved) {
         t.text(&mut px, w as u32, h as u32, line, PAD, y + 11, ink2, clip);

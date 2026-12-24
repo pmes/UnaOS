@@ -314,6 +314,12 @@ impl Previews for Pictures {
     fn size(&self, ask: &Ask) -> Option<(u32, u32)> {
         if ask.path.starts_with('/') { None } else { self.here.size(ask) }
     }
+    fn about(&mut self, ask: &Ask) -> Option<usage_core::About> {
+        match self.of(ask) {
+            Some((c, a)) => c.about(&a),
+            None => Some(usage_core::About::default()),
+        }
+    }
     fn ahead(&mut self) {
         self.here.ahead();
         self.trash.values_mut().for_each(Previews::ahead);

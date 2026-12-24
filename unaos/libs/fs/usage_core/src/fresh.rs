@@ -58,7 +58,7 @@ impl Pane {
 
     /// The card is put together again from what its thing is now, the answer it has shown until there is another.
     fn reopen(&mut self) {
-        self.again = self.card.take().and_then(|c| c.answer);
+        self.again = self.card.take().and_then(|c| Some((c.answer?, c.about)));
     }
 
     /// The answer a card put together again had, asked for anew.
@@ -133,7 +133,8 @@ impl Pane {
 
 impl<T> Open<T> {
     /// The answer it had before it was put together again, until the one asked for now is in.
-    pub(crate) fn resume(&mut self, had: Preview) {
+    pub(crate) fn resume(&mut self, (had, about): (Preview, crate::About)) {
+        self.about = about;
         if had != Preview::Pending {
             (self.answer, self.stale) = (Some(had), true);
         }

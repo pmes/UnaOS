@@ -500,6 +500,8 @@ pub struct ThumbService {
     cfg: Config,
     gate: Arc<Gate>,
     threads: Vec<JoinHandle<()>>,
+    /// What a card's film or sound says of itself (MATRIX-CARD-MEDIA SR1922).
+    teller: crate::about::Teller,
 }
 
 static SERVICE: OnceLock<Arc<ThumbService>> = OnceLock::new();
@@ -545,7 +547,7 @@ impl ThumbService {
             let (s2, g2) = (sh.clone(), gate.clone());
             threads.push(std::thread::Builder::new().name("matrix-thumbs".into()).spawn(move || work(cfg, s2, g2)).expect("a thumbnail maker"));
         }
-        Arc::new(ThumbService { sh, cfg, gate, threads })
+        Arc::new(ThumbService { sh, cfg, gate, threads, teller: crate::about::Teller::new(cfg.caps) })
     }
 
     /// A screen's client: its asks' paths are relative to `root`.
@@ -641,6 +643,9 @@ impl ThumbClient {
 
     /// True while this client wants nothing queued or running.
     pub fn idle(&self) -> bool {
+        if self.svc.teller.waits(self.id) {
+            return false;
+        }
         let g = self.svc.sh.0.lock().unwrap();
         g.clients.get(&self.id).is_none_or(|c| c.queue.is_empty()) && !g.jobs.iter().any(|j| j.wanters.iter().any(|w| w.client == self.id))
     }
@@ -771,6 +776,11 @@ impl Previews for ThumbClient {
     fn size(&self, ask: &Ask) -> Option<(u32, u32)> {
         let g = self.svc.sh.0.lock().unwrap();
         g.clients.get(&self.id)?.sizes.get(ask).copied()
+    }
+    fn about(&mut self, ask: &Ask) -> Option<usage_core::About> {
+        let root = self.svc.sh.0.lock().unwrap().clients.get(&self.id)?.root.clone();
+        let Some(kind) = kind_of(ask.kind) else { return Some(usage_core::About::default()) };
+        self.svc.teller.ask(self.id, abs_of(&root, &ask.path), kind)
     }
     fn ahead(&mut self) {
         if let Some(c) = self.svc.sh.0.lock().unwrap().clients.get_mut(&self.id) {

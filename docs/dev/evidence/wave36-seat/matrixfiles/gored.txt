@@ -48,3 +48,15 @@ F41 model.rs: the dates of what is closed are forgotten -> RED even_the_largest_
 == item 4, SR1921 ==
 F42 thumbs.rs: as many makers as cores -> RED makers_by_the_cores_and_one_of_them_free; put back same bytes
 F43 thumbs.rs: no maker kept free -> RED makers_by_the_cores_and_one_of_them_free; put back same bytes
+== item 5, SR1922 ==
+F44 about.rs: a line's end in a title is left in -> RED about_a_title_is_text_and_short; put back same bytes
+F45 about.rs: a title may turn the reading order round -> RED about_a_title_is_text_and_short; put back same bytes
+F46 about.rs: a line longer than its room -> RED about_what_has_no_room_goes_unsaid; put back same bytes
+F47 card.rs: asked again at every frame -> RED about_the_words_on_the_lines_there_are; put back same bytes
+F48 about.rs: half the rate of a slow AAC is said -> RED about_what_has_no_room_goes_unsaid; put back same bytes
+F49 about.rs: a sound behind a long tag is not found -> RED about_a_cover_in_the_tag; put back same bytes
+F50 about.rs: a title cut by the head goes on into the sound -> RED about_a_cover_in_the_tag; put back same bytes
+F51 about.rs: no cap on what is read -> RED about_cut_short_and_let_go_of; put back same bytes
+F52 about.rs: what was said once is said again -> RED about_in_the_window_by_keys_alone, about_over_real_files; put back same bytes
+F53 face.rs: the window does not pass the question on -> RED about_in_the_window_by_keys_alone; put back same bytes
+F54 thumbs.rs: a window whose card waits goes to sleep -> RED about_over_real_files; put back same bytes
