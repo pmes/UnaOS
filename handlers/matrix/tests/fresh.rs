@@ -300,6 +300,104 @@ fn freshgrid_a_picture_made_by_an_older_rule_is_made_again() {
     }
 }
 
+/// FILMS (LEDGER SR1860): the rule of films moved and that of photos did not. A photo kept before it is served as it is, to the byte; a film kept
+/// before it is made again, once; a black film was looked through once and is not looked through again.
+#[test]
+fn films_only_a_films_kept_picture_is_made_again() {
+    let _alone = alone();
+    let t = tempfile::tempdir().unwrap();
+    std::fs::write(t.path().join("p.png"), png(64, 48, 40)).unwrap();
+    let film = concat!(env!("CARGO_MANIFEST_DIR"), "/../../unaos/libs/media/demux_core/tests/data/wpt/vp9.mp4");
+    std::fs::copy(film, t.path().join("f.mp4")).unwrap();
+    let mut kept = Cache::new(1 << 20);
+    let pic: Vec<u8> = (0..64 * 48).flat_map(|i| [i as u8, 1, 2, 255]).collect();
+    // As 44651ab56 kept both: by rule 3.
+    let old = Class { box_w: 160, box_h: 120, rule: 3 };
+    for f in ["p.png", "f.mp4"] {
+        let pic = thumb_core::Rgba { w: 64, h: 48, rgba: pic.clone() };
+        kept.put(&identity(&t.path().join(f)), old, Thumb::Still { pic, length_ns: None, of: None });
+    }
+    let svc = ThumbService::over(Config { deadline: LONG, ..Config::default() }, Box::new(kept));
+    let get = |f: &str| {
+        // Another window each time: nothing but the store remembers.
+        let mut c = svc.client(t.path().to_path_buf());
+        let ask = Ask { path: f.into(), kind: usage_core::card::kind_of(f).unwrap(), max_w: 160, max_h: 120, max_bytes: 0, max_lines: 0 };
+        let t0 = Instant::now();
+        loop {
+            c.pass();
+            if let Preview::Still { still, .. } = c.preview(&ask) {
+                break still.rgba;
+            }
+            assert!(t0.elapsed() < LONG);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    assert!(get("p.png") == pic && get("p.png") == pic);
+    assert_eq!(svc.stats().runs, 0, "the photo is not made again");
+    let made = get("f.mp4");
+    assert!(made != pic && get("f.mp4") == made);
+    assert_eq!(svc.stats().runs, 1, "the film once");
+    // A black film: `BLACK`'s every picture is dark.
+    std::fs::write(t.path().join("dark.mp4"), black()).unwrap();
+    let dark = get("dark.mp4");
+    assert!(dark.iter().enumerate().all(|(i, &v)| i % 4 == 3 || v <= 32) && get("dark.mp4") == dark);
+    assert_eq!(svc.stats().runs, 2, "looked through once, and that is kept");
+}
+
+/// A dark film that is let go of while it is being looked through is not kept as its dark first picture: asked again, it is made whole.
+#[test]
+fn films_a_search_broken_off_is_not_kept() {
+    let _alone = alone();
+    let t = tempfile::tempdir().unwrap();
+    // 4 seconds, 640 x 480, black up to its half, a keyframe twice a second (ffmpeg's testsrc2, as `black.mp4`).
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/dark-then-light.mp4"), t.path().join("f.mp4")).unwrap();
+    let ask = Ask { path: "f.mp4".into(), kind: PreviewKind::Film, max_w: 160, max_h: 120, max_bytes: 0, max_lines: 0 };
+    // Let go of at every 30th part of the time it takes whole (measured by the first).
+    let (mut stopped, mut whole) = (0, Duration::ZERO);
+    for step in 0..=30u32 {
+        let svc = ThumbService::new(Config { workers: 1, deadline: LONG, ..Config::default() });
+        let mut c = svc.client(t.path().to_path_buf());
+        c.pass();
+        c.preview(&ask);
+        while svc.started().is_empty() {
+            std::thread::yield_now();
+        }
+        if whole.is_zero() {
+            let t0 = Instant::now();
+            while !svc.idle() {
+                c.pass();
+                c.preview(&ask);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            whole = t0.elapsed();
+            continue;
+        }
+        std::thread::sleep(whole * step / 30);
+        c.pass();
+        c.pass(); // nobody wants it
+        while !svc.idle() {
+            std::thread::yield_now();
+        }
+        stopped += svc.stats().dropped.min(1);
+        let t0 = Instant::now();
+        let light = loop {
+            c.pass();
+            if let Preview::Still { still, .. } = c.preview(&ask) {
+                break still.rgba.iter().map(|&v| v as u64).sum::<u64>() / still.rgba.len() as u64;
+            }
+            assert!(t0.elapsed() < LONG);
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert!(light > 100, "let go of at {step} of 30: light {light}");
+    }
+    assert!(stopped >= 10, "{stopped} were still being made");
+}
+
+/// 2 seconds of black, 64 x 48, a keyframe twice a second (made with ffmpeg: `-f lavfi -i color=black:s=64x48:r=10:d=2 -c:v libx264 -g 5`).
+fn black() -> Vec<u8> {
+    std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/black.mp4")).unwrap()
+}
+
 /// What looking costs a window left alone: the process's processor time over `FRESH_SECS` with 48 pictures on the screen.
 #[test]
 #[ignore = "a measurement: a window left alone"]

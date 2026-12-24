@@ -31,7 +31,7 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use crate::card::{self, Ask, Open, Preview, PreviewKind, Previews, Still, kind_of};
-use crate::face::{Text, blit, fill, rgba, tok};
+use crate::face::{Key, Text, blit, fill, rgba, tok};
 use crate::held::Facts;
 use crate::model::{Count, Usage};
 use crate::treemap::Rect;
@@ -250,6 +250,35 @@ pub fn ahead(mode: Mode, view: View, n: usize, down: bool) -> Range<usize> {
     }
 }
 
+/// KEY-PAGES (LEDGER SR1862): the item a key goes to from `at`, of `n`; None: the key goes nowhere here. A page is what is on the screen
+/// less one row; in the grid the column stays as far as the last row has it.
+pub fn step(k: Key, at: Option<usize>, n: usize, mode: Mode, view: View) -> Option<usize> {
+    let last = n.checked_sub(1)?;
+    let (per, row) = if mode == Mode::Grid { (grid_columns(view.w) as usize, CELL) } else { (1, ROW_H) };
+    let page = ((view.h / row).max(0) as usize).saturating_sub(1).max(1);
+    let down = |c: usize, by: usize| ((c / per + by).min(last / per) * per + c % per).min(last);
+    Some(match (k, at) {
+        (Key::Left | Key::Right, _) if mode == Mode::List => return None,
+        (Key::Home, _) => 0,
+        (Key::End, _) => last,
+        (Key::Up | Key::Down | Key::Left | Key::Right | Key::PageUp | Key::PageDown, None) => 0,
+        (Key::Right, Some(c)) => (c + 1).min(last),
+        (Key::Left, Some(c)) => c.saturating_sub(1),
+        // From the last but one row, into a last row that is shorter; from the last, nowhere.
+        (Key::Down, Some(c)) => if c / per < last / per { down(c, 1) } else { c },
+        (Key::PageDown, Some(c)) => if c / per < last / per { down(c, page) } else { c },
+        (Key::Up, Some(c)) => if c >= per { c - per } else { c },
+        (Key::PageUp, Some(c)) => c - (c / per).min(page) * per,
+        _ => return None,
+    })
+}
+
+/// The scroll that shows item `i` whole, moved from `view`'s as little as it takes.
+pub fn scroll_to_show(mode: Mode, view: View, i: usize) -> i32 {
+    let r = item_rect(mode, view.w, i);
+    view.scroll.max(r.y + r.h - view.h).min(r.y)
+}
+
 /// How tall `n` items are, unscrolled.
 pub fn content_h(mode: Mode, w: i32, n: usize) -> i32 {
     match mode {
@@ -450,6 +479,8 @@ pub enum Known<'a> {
     Whole(&'a Usage),
     /// The walk is under way, or was given up: what it has counted.
     SoFar(&'a Count),
+    /// The face's own words for the thing at a path (the Trash's place, MATRIX-TRASH-EMPTY SR1858).
+    Says(&'a dyn Fn(&str) -> card::Content),
 }
 
 /// ONE FOLDER OF THE BROWSER (BROWSER-CARD, LEDGER SR1786): its rows, what they show, and the card. A face hands it the
@@ -622,6 +653,10 @@ impl Pane {
                     self.card = Some(Open::early(i, c, &f, path, card::CARD_W + 16, self.anchor(row, by_key), row, self.bounds, by_key));
                     self.early = Some(f);
                 }
+                (Some(_), Known::Says(says)) => {
+                    let row = self.row_rect(i);
+                    self.card = Some(Open::new(i, says(path), card::CARD_W + 16, self.anchor(row, by_key), row, self.bounds, by_key));
+                }
                 (None, _) => self.browse.escape(), // it is no longer there
             }
             self.resume();
@@ -635,8 +670,10 @@ impl Pane {
                 }
                 // Figures once shown stay until there are newer ones (a face keeps only so many finished folders).
                 Known::SoFar(n) if n.stopped || f.kind != matrix_core::Kind::Dir || n.of(path).is_some() => changed = c.fill(card::content_so_far(n, f, path)),
-                Known::SoFar(_) => {}
+                Known::SoFar(_) | Known::Says(_) => {}
             }
+        } else if let (Some(c), Known::Says(says)) = (&mut self.card, known) {
+            changed = c.fill(says(&self.rows[c.item].path));
         }
         previews.pass();
         changed |= self.card.as_mut().is_some_and(|c| c.poll(previews));
@@ -687,19 +724,27 @@ pub fn compose(px: &mut [u8], w: i32, h: i32, at: Rect, src: &[u8]) {
 
 /// Draw the list in `view` (`view.w x view.h` RGBA): each visible row's picture (`pic(path)`, centred, never
 /// enlarged) or its glyph, its name, the selected row's band. `labels` draws the names.
-pub fn paint_list(rows: &[Row], view: View, selected: Option<usize>, pic: &dyn Fn(&str) -> Option<Still>, dark: bool, mut labels: Option<&mut dyn Text>) -> Vec<u8> {
-    use palette_core as p;
+pub fn paint_list(rows: &[Row], view: View, selected: Option<usize>, pic: &dyn Fn(&str) -> Option<Still>, dark: bool, labels: Option<&mut dyn Text>) -> Vec<u8> {
     let (w, h) = (view.w.max(0), view.h.max(0));
     let mut px = alloc::vec![0u8; (w as usize) * (h as usize) * 4];
-    fill(&mut px, w, h, Rect::new(0, 0, w, h), tok(p::SURFACE_SIDEBAR, dark));
+    paint_list_on(rows, view, &mut px, h, 0, selected, pic, dark, labels);
+    px
+}
+
+/// The same straight into a larger picture, as [`crate::grid`]'s `paint_on` (SR1859).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_list_on(rows: &[Row], view: View, px: &mut [u8], h: i32, down: i32, selected: Option<usize>, pic: &dyn Fn(&str) -> Option<Still>, dark: bool, mut labels: Option<&mut dyn Text>) {
+    use palette_core as p;
+    let w = view.w.max(0);
+    fill(px, w, h, Rect::new(0, down, w, view.h), tok(p::SURFACE_SIDEBAR, dark));
     let ink = glyph_ink(dark);
     for i in visible(Mode::List, view, rows.len()) {
         let r = &rows[i];
         let mut rr = item_rect(Mode::List, w, i);
-        rr.y -= view.scroll;
+        rr.y += down - view.scroll;
         if selected == Some(i) {
-            fill(&mut px, w, h, rr, tok(p::SURFACE_SUNKEN, dark));
-            fill(&mut px, w, h, Rect::new(rr.x, rr.y, 3, rr.h), rgba(p::ACCENTS[0]));
+            fill(px, w, h, rr, tok(p::SURFACE_SUNKEN, dark));
+            fill(px, w, h, Rect::new(rr.x, rr.y, 3, rr.h), rgba(p::ACCENTS[0]));
         }
         let mut b = list_picture(r.depth);
         b.x += rr.x;
@@ -711,7 +756,7 @@ pub fn paint_list(rows: &[Row], view: View, selected: Option<usize>, pic: &dyn F
         match shown {
             Some(s) => {
                 let at = Rect::new(b.x + (b.w - s.w as i32) / 2, b.y + (b.h - s.h as i32) / 2, s.w as i32, s.h as i32);
-                blit(&mut px, w, h, at, &s.rgba);
+                blit(px, w, h, at, &s.rgba);
             }
             None => {
                 let g = match shows(&r.name, r.kind) {
@@ -735,8 +780,7 @@ pub fn paint_list(rows: &[Row], view: View, selected: Option<usize>, pic: &dyn F
         }
         if let Some(t) = labels.as_deref_mut() {
             let x = rr.x + list_name_x(r.depth);
-            t.text(&mut px, w as u32, h as u32, &r.name, x, rr.y + 18, tok(p::TEXT_PRIMARY, dark), (x, w - 4));
+            t.text(px, w as u32, h as u32, &r.name, x, rr.y + 18, tok(p::TEXT_PRIMARY, dark), (x, w - 4));
         }
     }
-    px
 }

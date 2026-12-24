@@ -1034,7 +1034,7 @@ fn look_one(abs: &Path, asks: &[Ask], flag: &Arc<AtomicBool>, cfg: &Config, sh: 
         return Looked::Done(made, id);
     };
     let key = identity_of(&md);
-    if let Some(t) = sh.0.lock().unwrap().store.get(&key, cfg.caps.class()) {
+    if let Some(t) = sh.0.lock().unwrap().store.get(&key, cfg.caps.class_of(kind)) {
         n.cache_hits += 1;
         return Looked::Done(Made::Thumb(t), Some(key));
     }
@@ -1110,7 +1110,7 @@ fn make_one(abs: &Path, ask: &Ask, file: Option<(File, Identity)>, flag: &Arc<At
             (f, identity_of(&md))
         }
     };
-    if let Some(t) = sh.0.lock().unwrap().store.get(&key, cfg.caps.class()) {
+    if let Some(t) = sh.0.lock().unwrap().store.get(&key, cfg.caps.class_of(kind)) {
         n.cache_hits += 1; // made for another ask since the look
         return (Made::Thumb(t), Some(key), false);
     }
@@ -1119,10 +1119,10 @@ fn make_one(abs: &Path, ask: &Ask, file: Option<(File, Identity)>, flag: &Arc<At
     let t = thumb_core::make(kind, src.clone(), &cfg.caps, flag, host);
     n.runs += 1;
     n.timed_out += src.fired() as u64;
-    // A thumbnail stopped because nobody wants it is not kept (it may be wanted again); one that spent its deadline is
-    // kept as no picture (it would cost as much again).
-    if (src.fired() || !matches!(t, Thumb::Nothing(Why::Cancelled))) && still_is(abs, &key) {
-        sh.0.lock().unwrap().keep(key, abs, cfg.caps.class(), t.clone());
+    // A thumbnail stopped because nobody wants it is not kept (it may be wanted again, and what there is of it may not be all: a
+    // dark film's first picture, SR1860); one that spent its deadline is kept as it is (it would cost as much again).
+    if (src.fired() || !flag.load(Relaxed)) && still_is(abs, &key) {
+        sh.0.lock().unwrap().keep(key, abs, cfg.caps.class_of(kind), t.clone());
     }
     (Made::Thumb(t), Some(key), src.fired())
 }

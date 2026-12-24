@@ -187,6 +187,24 @@ fn matrixwindow_on_a_screen() {
         me.order("key Control_L+z");
         me.until("13-back", |s| differ(s, &gone, all) > 200);
         assert_eq!(std::fs::read_to_string(folder.join("notes.txt")).unwrap(), "Thursday\n- call about the tap\n");
-        assert_eq!(std::fs::read_dir(trash).unwrap().count(), 1, "its notes alone");
+        assert_eq!(std::fs::read_dir(&trash).unwrap().count(), 1, "its notes alone");
+        // The Trash as a place, the question, and "Remove them" (MATRIX-TRASH-EMPTY, LEDGER SR1858).
+        me.order("key Delete");
+        let gone = me.until("14-in-the-trash-again", |s| differ(s, &before, all) > 200);
+        me.order("key t");
+        let place = me.until("15-the-trash", |s| differ(s, &gone, all) > 2_000);
+        me.order("key e");
+        let asks = me.until("16-it-asks", |s| differ(s, &place, (0, 500, 900, 100)) > 2_000);
+        // Enter keeps; Right and then Enter does not.
+        me.order("key Return");
+        me.until("17-kept", |s| differ(s, &place, (0, 500, 900, 100)) < 200);
+        assert!(trash.join("notes.txt").exists());
+        me.order("key e");
+        me.until("18-it-asks-again", |s| differ(s, &asks, all) < 200);
+        me.order("key Right");
+        me.order("key Return");
+        me.until("19-removed", |s| differ(s, &asks, all) > 2_000 && !trash.join("notes.txt").exists());
+        assert_eq!(std::fs::read_dir(&trash).unwrap().count(), 1, "its notes alone");
+        assert!(folder.join("another.txt").exists() && folder.join("Trip/p4.dat").exists());
     }
 }

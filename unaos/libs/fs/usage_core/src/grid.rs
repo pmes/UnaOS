@@ -130,18 +130,29 @@ impl Pane {
 }
 
 /// The grid in the pane's view (`view.w x view.h` RGBA).
-pub fn paint(p: &Pane, dark: bool, mut labels: Option<&mut dyn Text>) -> Vec<u8> {
-    use palette_core as c;
+pub fn paint(p: &Pane, dark: bool, labels: Option<&mut dyn Text>) -> Vec<u8> {
     let (w, h) = (p.view().w.max(0), p.view().h.max(0));
-    let mut px = tok(c::SURFACE_SIDEBAR, dark).repeat(w as usize * h as usize);
+    let mut px = alloc::vec![0u8; w as usize * h as usize * 4];
+    paint_on(p, &mut px, h, 0, dark, labels);
+    px
+}
+
+/// The same straight into a larger picture (`view.w x h` RGBA), its view beginning `down` rows from the top (NEW-WINDOW FRAMES, LEDGER
+/// SR1859: a picture of its own, copied, is as much memory again to touch). A cell that begins above the view is drawn over the
+/// rows above it too: the caller draws those afterwards.
+pub(crate) fn paint_on(p: &Pane, px: &mut [u8], h: i32, down: i32, dark: bool, mut labels: Option<&mut dyn Text>) {
+    use palette_core as c;
+    let w = p.view().w.max(0);
+    fill(px, w, h, Rect::new(0, down, w, p.view().h), tok(c::SURFACE_SIDEBAR, dark));
+    let on = |r: Rect| Rect::new(r.x, r.y + down, r.w, r.h);
     let (ink, plate) = (glyph_ink(dark), tok(c::LINE_SUBTLE, dark));
     let mut large: Vec<(Glyph, Vec<u8>)> = Vec::new();
     for i in visible(Mode::Grid, p.view(), p.rows().len()) {
-        let at = p.row_rect(i);
+        let at = on(p.row_rect(i));
         if p.selected() == Some(i) {
             let r = Rect::new(at.x + 2, at.y + 2, at.w - 4, at.h - 4);
-            fill(&mut px, w, h, r, tok(c::SURFACE_SUNKEN, dark));
-            frame(&mut px, w, h, r, 2, rgba(c::ACCENTS[0]));
+            fill(px, w, h, r, tok(c::SURFACE_SUNKEN, dark));
+            frame(px, w, h, r, 2, rgba(c::ACCENTS[0]));
         }
         let film = matches!(shows(&p.rows()[i].name, p.rows()[i].kind), Shows::Picture(PreviewKind::Film, _));
         match p.cell(i) {
@@ -150,24 +161,25 @@ pub fn paint(p: &Pane, dark: bool, mut labels: Option<&mut dyn Text>) -> Vec<u8>
                     large.push((g, glyph_rgba(g, LARGE, ink)));
                     large.len() - 1
                 });
-                stamp(&mut px, w, h, r, &large[k].1);
+                stamp(px, w, h, on(r), &large[k].1);
             }
             Cell::Coming(kept, g) => {
                 if let Some(r) = kept {
-                    fill(&mut px, w, h, r, plate);
+                    fill(px, w, h, on(r), plate);
                 }
                 let q = grid_picture();
-                stamp(&mut px, w, h, centred(Rect::new(at.x + q.x, at.y + q.y, q.w, q.h), GLYPH, GLYPH), &glyph_rgba(g, GLYPH, ink));
+                stamp(px, w, h, centred(Rect::new(at.x + q.x, at.y + q.y, q.w, q.h), GLYPH, GLYPH), &glyph_rgba(g, GLYPH, ink));
             }
             Cell::Picture(s, r) => {
+                let r = on(r);
                 if film {
-                    fill(&mut px, w, h, r, plate);
+                    fill(px, w, h, r, plate);
                 }
-                compose(&mut px, w, h, centred(r, s.w as i32, s.h as i32), &s.rgba);
+                compose(px, w, h, centred(r, s.w as i32, s.h as i32), &s.rgba);
                 if film {
                     let m = Rect::new(r.x, r.y + r.h - GLYPH - 4, GLYPH + 4, GLYPH + 4);
-                    fill(&mut px, w, h, m, plate);
-                    stamp(&mut px, w, h, centred(m, GLYPH, GLYPH), &glyph_rgba(Glyph::Film, GLYPH, ink));
+                    fill(px, w, h, m, plate);
+                    stamp(px, w, h, centred(m, GLYPH, GLYPH), &glyph_rgba(Glyph::Film, GLYPH, ink));
                 }
             }
         }
@@ -176,10 +188,9 @@ pub fn paint(p: &Pane, dark: bool, mut labels: Option<&mut dyn Text>) -> Vec<u8>
             let name = cut(&p.rows()[i].name, n.w, &mut |s| t.width(s).unwrap_or(s.chars().count() as i32 * words::CHAR_PX));
             let x = at.x + n.x;
             let wide = t.width(&name).unwrap_or(n.w).min(n.w);
-            t.text(&mut px, w as u32, h as u32, &name, x + (n.w - wide) / 2, at.y + n.y + 13, tok(c::TEXT_PRIMARY, dark), (x, (x + n.w).min(w)));
+            t.text(px, w as u32, h as u32, &name, x + (n.w - wide) / 2, at.y + n.y + 13, tok(c::TEXT_PRIMARY, dark), (x, (x + n.w).min(w)));
         }
     }
-    px
 }
 
 /// `name` in at most `max` pixels as `measure` has them: whole, or with as few letters as need be gone from its middle.

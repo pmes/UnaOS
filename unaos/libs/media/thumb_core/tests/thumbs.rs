@@ -123,11 +123,11 @@ fn hevcspeed_the_picture_held_back_is_the_poster() {
     impl FirstPicture for Late {
         fn decode(&mut self, _: &Packet) -> Result<Option<Rgba>, ()> {
             let n = self.0[0].fetch_add(1, Relaxed) + 1;
-            Ok((n == 3).then(|| Rgba { w: 4, h: 4, rgba: vec![7; 64] }))
+            Ok((n == 3).then(|| Rgba { w: 4, h: 4, rgba: vec![207; 64] }))
         }
         fn held(&mut self) -> Option<Rgba> {
             self.0[1].fetch_add(1, Relaxed);
-            self.1.then(|| Rgba { w: 4, h: 4, rgba: vec![9; 64] })
+            self.1.then(|| Rgba { w: 4, h: 4, rgba: vec![209; 64] })
         }
     }
     struct LateHost(Arc<[std::sync::atomic::AtomicU64; 2]>, bool);
@@ -141,7 +141,7 @@ fn hevcspeed_the_picture_held_back_is_the_poster() {
     }
     let films: [Arc<dyn ReadAt>; 2] = [film_7gb(), demux_core::testkit::Webm::new(8)];
     for film in films {
-        for (holds, want) in [(true, (9, 1, 1)), (false, (7, 3, 1))] {
+        for (holds, want) in [(true, (209, 1, 1)), (false, (207, 3, 1))] {
             let mut h = LateHost(Default::default(), holds);
             let Thumb::Still { pic, .. } = make(Kind::Film, film.clone(), &Caps::HOST, &flag(), &mut h) else { panic!() };
             assert_eq!((pic.rgba[0], h.0[0].load(Relaxed), h.0[1].load(Relaxed)), want);
@@ -169,7 +169,7 @@ impl FirstPicture for FirstOne {
     fn decode(&mut self, pkt: &Packet) -> Result<Option<Rgba>, ()> {
         self.decodes.fetch_add(1, Relaxed);
         self.track.store(pkt.track as u64, Relaxed);
-        Ok(Some(Rgba { w: 4, h: 4, rgba: vec![9; 64] }))
+        Ok(Some(Rgba { w: 4, h: 4, rgba: vec![209; 64] }))
     }
 }
 struct OneHost(FirstOne);

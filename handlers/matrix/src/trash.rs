@@ -25,7 +25,10 @@
 
 use trash_core::{Attr, Ctx, Node, TrashFs};
 use unafs::{AttributeValue, BlockDevice, FileKind, UnaFS};
-use usage_core::trash::{Bin, Taken};
+use usage_core::Held;
+use usage_core::model::{Budget, Config, Usage, build};
+use usage_core::trash::{Agreed, Bin, Emptied, Frees, Taken, Thing, Weight, Weights};
+use usage_core::unafs_walk::UnaFsHeld;
 
 /// One trashed object, as the query finds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +56,10 @@ pub trait TrashStore: Send {
 pub struct VaultTrash<D: BlockDevice> {
     fs: UnaFS<D>,
     user: String,
+    /// What was last said to be in it, and how it was counted; how the last emptying ended.
+    shown: Vec<Thing>,
+    counted: Option<Usage>,
+    ended: Option<Emptied>,
 }
 
 fn e<E: core::fmt::Debug>(x: E) -> String {
@@ -155,7 +162,7 @@ impl<D: BlockDevice> TrashFs for Vault<'_, D> {
 
 impl<D: BlockDevice> VaultTrash<D> {
     pub fn new(fs: UnaFS<D>, user: &str) -> Self {
-        Self { fs, user: user.to_string() }
+        Self { fs, user: user.to_string(), shown: Vec::new(), counted: None, ended: None }
     }
 
     /// The vault, for callers (and tests) that need the filesystem itself.
@@ -207,6 +214,61 @@ impl<D: BlockDevice> Bin for VaultTrash<D> {
     }
     fn put_back(&mut self, t: &Taken) -> Result<(), String> {
         usage_core::trash::put_back(&mut Vault(&mut self.fs), t)
+    }
+
+    /// MATRIX-TRASH-EMPTY (LEDGER SR1858): the vault is this one's alone while it is asked, so all is done when it answers.
+    fn things(&mut self) -> Result<Vec<Thing>, String> {
+        let (home, dir) = (self.home(), self.trash_dir());
+        (self.shown, self.counted) = (Vec::new(), None);
+        let mut v = Vault(&mut self.fs);
+        if v.stat(&dir).is_none() {
+            return Ok(Vec::new());
+        }
+        let notes = trash_core::entries(&mut v, &home);
+        for name in v.list(&dir)?.into_iter().filter(|n| n != "." && n != "..") {
+            let at = trash_core::join(&dir, &name);
+            let Some(facts) = UnaFsHeld::new(&mut self.fs).facts(&at) else { continue };
+            let e = notes.iter().find(|e| e.name == name);
+            let taken = Taken { path: e.map_or(String::new(), |e| e.orig.clone()), now: Some(at.clone()), when: e.map_or(0, |e| e.when), home: home.clone(), name, made: false };
+            self.shown.push(Thing { taken, at, facts, order: self.shown.len() });
+        }
+        let config = Config { now: now_secs(), old_days: None, old_min_blocks: 0, whole_volume: false };
+        self.counted = build(&mut UnaFsHeld::new(&mut self.fs), &dir, &Budget::default(), config).ok();
+        Ok(self.shown.clone())
+    }
+
+    fn sizes(&mut self) -> Weights<'_> {
+        let Some(u) = &self.counted else { return Weights { unit: 4096, now: now_secs(), each: vec![None; self.shown.len()], all: None, trees: Vec::new() } };
+        let top = &u.nodes[u.root];
+        let each = self.shown.iter().map(|t| u.find(&t.at).map(|i| Weight { blocks: u.nodes[i].blocks, items: u.nodes[i].items, done: true })).collect();
+        let all = top.blocks.saturating_sub(top.own);
+        let all = if u.has_snapshots() { Frees::AtMost(all) } else { Frees::Exactly(all) };
+        Weights { unit: u.unit(), now: u.config.now, each, all: Some(all), trees: vec![u] }
+    }
+
+    fn empty(&mut self, yes: Agreed) -> Result<(), String> {
+        let home = self.home();
+        // What it is now, against what was agreed to: by name and by the object itself.
+        let mut now: Vec<(String, u64)> = self.things()?.into_iter().map(|t| (t.taken.name, t.facts.id)).collect();
+        let mut said: Vec<(String, u64)> = yes.things().iter().map(|t| (t.name.clone(), t.id)).collect();
+        now.sort();
+        said.sort();
+        self.ended = Some(if now != said {
+            Emptied::Changed
+        } else {
+            match trash_core::empty(&mut Vault(&mut self.fs), &home) {
+                Ok(n) => Emptied::Done(n),
+                Err(why) => {
+                    let left = self.things()?.len();
+                    Emptied::Stopped { removed: said.len().saturating_sub(left), left, why }
+                }
+            }
+        });
+        Ok(())
+    }
+
+    fn emptied(&mut self) -> Option<Emptied> {
+        self.ended.take()
     }
 }
 
@@ -263,7 +325,7 @@ mod tests {
         v.fs().create_file(u, "note.txt".into()).unwrap();
         assert_eq!(v.trash("/home/una/note.txt").unwrap(), "note.txt~1");
         assert_eq!(v.items().unwrap().len(), 2);
-        assert_eq!(v.empty().unwrap(), 2);
+        assert_eq!(TrashStore::empty(&mut v).unwrap(), 2);
         assert!(v.items().unwrap().is_empty());
         assert!(v.fs().query(TRASH_QUERY).unwrap().is_empty());
     }
@@ -275,7 +337,7 @@ mod tests {
         assert!(v.trash("/home/una/../x").is_err());
         assert!(v.trash("/home/una/missing").is_err());
         assert!(v.restore("nothing").is_err());
-        assert_eq!(v.empty().unwrap(), 0);
+        assert_eq!(TrashStore::empty(&mut v).unwrap(), 0);
     }
 
     /// MATRIX-VIEW-TRASH (SR1855): the file window's two verbs over a UnaFS volume: the same object comes back with its bytes, over nothing.

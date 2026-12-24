@@ -16,10 +16,10 @@ use bandy::{FacetCommand, MOD_CONTROL, MOD_SHIFT, MOD_SUPER, MatrixEvent, Origin
 use thumb_core::Identity;
 use text_host::line::{Line, PixelOrder, Resolved, TextStyle};
 use usage_core::browse::{Known, Mode, Row, View, visible};
-use usage_core::card::{Opener, opener_of};
+use usage_core::card::{Ask, Opener, Preview, Previews, opener_of};
 use usage_core::face::{Effect, Input, Key, Mods, Text};
 use usage_core::fresh::{Changed, Changes};
-use usage_core::model::Config;
+use usage_core::model::{Config, Usage};
 use usage_core::trash::Bin;
 use usage_core::window::{Files, Found, NotFound, Opened, Window};
 use usage_core::{Facts, Held, words};
@@ -46,8 +46,12 @@ struct Disk {
     folder: String,
     sizes: Sizes,
     fresh: Fresh,
+    /// How many walks of a folder were begun.
+    walks: u64,
     /// Something changed since the folder's sizes were walked.
     overtaken: bool,
+    /// This window moved something and what was counted, or is being counted, could not follow.
+    lost: bool,
     /// What goes on the bus.
     out: Vec<SMessage>,
     /// The file being opened, and what was heard of it.
@@ -73,7 +77,7 @@ impl Disk {
     fn shown(&mut self, folder: &str, before: Option<Identity>, rows: &[Row]) {
         if folder != self.folder {
             self.sizes = Sizes::new(self.finder.root().to_path_buf(), folder, self.config);
-            (self.folder, self.overtaken) = (folder.to_string(), false);
+            (self.folder, self.overtaken, self.lost) = (folder.to_string(), false, false);
         }
         self.fresh.show(folder, before, rows);
     }
@@ -154,14 +158,23 @@ impl Files for Disk {
     }
     fn walk(&mut self, wanted: bool) {
         // A walk under way goes on to its end, whatever changes: a busy folder is counted, then counted again.
-        if wanted && self.overtaken && !self.sizes.walking() {
-            self.sizes = Sizes::new(self.finder.root().to_path_buf(), &self.folder, self.config);
-            self.overtaken = false;
+        if self.lost {
+            // Whatever that walk finds, it is not what is there now.
+            self.sizes.frame(false);
         }
+        if wanted && (self.overtaken || self.lost) && !self.sizes.walking() {
+            self.sizes = Sizes::new(self.finder.root().to_path_buf(), &self.folder, self.config);
+            (self.overtaken, self.lost) = (false, false);
+        }
+        let under_way = self.sizes.walking();
         self.sizes.frame(wanted);
+        self.walks += (self.sizes.walking() && !under_way) as u64;
     }
     fn known(&self) -> Known<'_> {
         self.sizes.known()
+    }
+    fn mend(&mut self, f: &mut dyn FnMut(&mut Usage) -> bool) {
+        self.lost |= !self.sizes.mend(f);
     }
     fn facts(&self, path: &str) -> Option<Facts> {
         StdVolume::new(self.finder.root()).facts(path)
@@ -187,9 +200,7 @@ impl Files for Disk {
         self.heard.take()
     }
     fn bin(&mut self) -> Option<&mut dyn Bin> {
-        let b = self.trash.as_deref_mut()?;
-        self.overtaken = true;
-        Some(b)
+        self.trash.as_deref_mut().map(|b| b as _)
     }
     /// The Finder's own answer to an unconfirmed Delete, which does nothing: a window that was given no Trash.
     fn refused(&mut self, what: &Effect) -> String {
@@ -254,11 +265,56 @@ impl Text for Words {
     }
 }
 
+/// The pictures of the folder shown, and of what is in the Trash (MATRIX-TRASH-EMPTY, LEDGER SR1858), which a face names by its whole path: a
+/// client of the same service for each Trash, that reaches nothing outside it.
+struct Pictures {
+    here: ThumbClient,
+    trash: HashMap<String, ThumbClient>,
+}
+
+impl Pictures {
+    /// The client for `ask`, and the ask as it knows it. None: a whole path of nothing in a Trash.
+    fn of(&mut self, ask: &Ask) -> Option<(&mut ThumbClient, Ask)> {
+        if !ask.path.starts_with('/') {
+            return Some((&mut self.here, ask.clone()));
+        }
+        let (dir, name) = ask.path.rsplit_once('/').filter(|(d, _)| d.ends_with("/.Trash"))?;
+        let c = self.trash.entry(dir.into()).or_insert_with(|| self.here.service().client(dir.into()));
+        Some((c, Ask { path: name.into(), ..ask.clone() }))
+    }
+    fn idle(&self) -> bool {
+        self.here.idle() && self.trash.values().all(ThumbClient::idle)
+    }
+}
+
+impl Previews for Pictures {
+    fn preview(&mut self, ask: &Ask) -> Preview {
+        self.of(ask).map_or(Preview::None, |(c, a)| c.preview(&a))
+    }
+    fn pass(&mut self) {
+        self.here.pass();
+        self.trash.values_mut().for_each(Previews::pass);
+    }
+    fn more(&self, ask: &Ask) -> bool {
+        match ask.path.rsplit_once('/').filter(|_| ask.path.starts_with('/')) {
+            None => self.here.more(ask),
+            Some((dir, name)) => self.trash.get(dir).is_some_and(|c| c.more(&Ask { path: name.into(), ..ask.clone() })),
+        }
+    }
+    fn size(&self, ask: &Ask) -> Option<(u32, u32)> {
+        if ask.path.starts_with('/') { None } else { self.here.size(ask) }
+    }
+    fn ahead(&mut self) {
+        self.here.ahead();
+        self.trash.values_mut().for_each(Previews::ahead);
+    }
+}
+
 /// The window on the bus: [`FinderFace::on`] each message, [`FinderFace::frame`] while it [`FinderFace::waits`].
 pub struct FinderFace {
     pub window: Window,
     disk: Disk,
-    thumbs: ThumbClient,
+    thumbs: Pictures,
     words: Words,
     start: Instant,
     dirty: bool,
@@ -270,12 +326,12 @@ impl FinderFace {
         let sizes = Sizes::new(root.clone(), "", config);
         let thumbs = crate::thumbs::service().client(root.clone());
         let fresh = Fresh::new(root.clone(), thumbs.watch(), crate::fresh::EVERY);
-        let mut disk = Disk { finder: Finder::new(root), config, folder: String::new(), sizes, fresh, overtaken: false, out: Vec::new(), asked: None, heard: None, receipts: 0, trash: None };
+        let mut disk = Disk { finder: Finder::new(root), config, folder: String::new(), sizes, fresh, walks: 0, overtaken: false, lost: false, out: Vec::new(), asked: None, heard: None, receipts: 0, trash: None };
         let window = Window::open(&mut disk, "", w, h)?;
         Ok(FinderFace {
             window,
             disk,
-            thumbs,
+            thumbs: Pictures { here: thumbs, trash: HashMap::new() },
             words: Words { style: TextStyle::new(&["Inter", "sans"], 11.0).resolved(), lines: HashMap::new(), frame: 0, spent: Duration::ZERO, left: false },
             start: Instant::now(),
             dirty: true,
@@ -302,6 +358,11 @@ impl FinderFace {
     /// How many things were looked at to keep the folder true ([`Fresh::looks`]).
     pub fn looks(&self) -> u64 {
         self.disk.fresh.looks()
+    }
+
+    /// How many times a folder was walked for its sizes.
+    pub fn walks(&self) -> u64 {
+        self.disk.walks
     }
 
     /// One message of the bus; what is not this window's is not looked at.
@@ -345,7 +406,7 @@ impl FinderFace {
     pub fn frame(&mut self) -> Option<SMessage> {
         self.tick();
         let p = self.window.list();
-        self.thumbs.room(visible(p.mode(), p.view(), p.rows().len()).len());
+        self.thumbs.here.room(visible(p.mode(), p.view(), p.rows().len()).len());
         self.dirty |= self.window.frame(&mut self.disk, &mut self.thumbs);
         let (w, h) = self.window.size();
         if !std::mem::take(&mut self.dirty) || w == 0 || h == 0 {
@@ -374,6 +435,10 @@ fn key(name: &str) -> Option<(Key, Mods)> {
         "Down" | "ArrowDown" => Key::Down,
         "Left" | "ArrowLeft" => Key::Left,
         "Right" | "ArrowRight" => Key::Right,
+        "Page_Up" | "PageUp" | "KP_Page_Up" => Key::PageUp,
+        "Page_Down" | "PageDown" | "KP_Page_Down" => Key::PageDown,
+        "Home" | "KP_Home" => Key::Home,
+        "End" | "KP_End" => Key::End,
         "Delete" => Key::Delete,
         "space" => Key::Char(' '),
         "z" if mods.cmd && !mods.shift => Key::Undo,
@@ -397,6 +462,10 @@ mod tests {
         assert_eq!(k("u"), Some((Key::Char('u'), false, false)));
         assert_eq!((k("Ctrl+z"), k("Meta+z")), (Some((Key::Undo, false, true)), Some((Key::Undo, false, true))));
         assert_eq!((k("Ctrl+Shift+z"), k("z")), (None, Some((Key::Char('z'), false, false))));
+        // KEY-PAGES (LEDGER SR1862), as GTK names them, those of the number block too.
+        for (n, key) in [("Page_Up", Key::PageUp), ("Page_Down", Key::PageDown), ("Home", Key::Home), ("End", Key::End)] {
+            assert_eq!((k(n), k(&format!("KP_{n}"))), (Some((key, false, false)), Some((key, false, false))));
+        }
         assert_eq!((k("Ctrl+u"), k("F5"), k("Shift_L"), k("+")), (None, None, None, Some((Key::Char('+'), false, false))));
     }
 
