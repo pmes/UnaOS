@@ -174,7 +174,7 @@ fn every_machining_step_that_gives_no_program_says_what_to_change() {
         M::OpOwed { op: "LaserCut", owed: "VUG-MAKE-LASER" }, M::ContourDegenerate { what: "zero area" }, M::ContourSelfIntersects, M::ToolTooLarge { tool: 2 }, M::DepthAboveTop,
         M::Unsayable { dialect: make_core::gcode::Dialect::Marlin, at: 6, what: "arc" }, M::Unsupported { line: 4, word: s("G5") }, M::Parse { line: 4, what: "R arc with equal ends" },
         M::IslandOutsideOutline { island: 0 }, M::OutlineSelfIntersects, M::NoRings, M::NoEntry { tool: 1 }, M::BadParameter { what: "chord not positive" }, M::OpenLoop { layer: 0, gap: 0.25 },
-        M::SliceInvalid { what: "part thinner than the first layer" }, M::StepoverLeavesCore { tool: 1 }, M::RestNoEntry { region: 0, tool: 2 },
+        M::SliceInvalid { what: "part thinner than the first layer" }, M::LayerNotFilled { z: 12.4 }, M::StepoverLeavesCore { tool: 1 }, M::RestNoEntry { region: 0, tool: 2 },
         M::BelowFloor { at: 3, past: 1.8026, under: 0.0 }, M::BelowFloor { at: 3, past: 1.8026, under: 1.0 }, M::BesideStock { at: 3, past: 0.5 }, M::TooDeepForTool { at: 3, tool: 2, deep: 41.0, lf: 40.0 },
         M::PlungeInMetal { at: 3, tool: 1 }, M::RapidCuts { at: 3, tool: 1 }, M::Gouge { at: 3, deep: 0.2, x: 1.0, y: 2.0, z: 3.0 }, M::PartOutsideStock { by: 0.5 },
         M::CheckTooLarge { needs: 9, max: 8 }, M::Stopped, M::NotCheckable { what: "no stock" }, M::NotCheckable { what: "no program" }, M::NotCheckable { what: "several parts" },

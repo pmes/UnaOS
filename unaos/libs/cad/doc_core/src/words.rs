@@ -322,6 +322,7 @@ pub(crate) fn make_words(e: &make_core::Refusal) -> String {
         M::BadParameter { what } => shop(what).into(),
         M::OpenLoop { layer, gap } => format!("the body is open at layer {}: its outline has a gap of {} mm; mend the body there", layer + 1, mm(*gap)),
         M::SliceInvalid { what } => shop(what).into(),
+        M::LayerNotFilled { z } => format!("the walls of the layer at {} mm cannot be laid out, so nothing is sliced; the body may cross itself there: mend it, or change its shape a little", mm(*z)),
         M::StepoverLeavesCore { tool } => format!("tool {tool} leaves uncut metal between its passes; make stepover= smaller than the tool is wide"),
         // MAKE-VERIFY (SR1955)
         M::BelowFloor { at, past, under } if *under > 0.0 => format!("move {} goes {} mm below the stock, and under= says {} mm is free there; raise the cut, use thicker stock, or put more room under it and say so with under=", at + 1, up(*past), mm(*under)),

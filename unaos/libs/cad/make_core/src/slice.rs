@@ -343,32 +343,35 @@ struct Walls {
     collapsed: bool,
 }
 
-fn walls(isl: &Island, p: &SliceParams, tol: Tol) -> Walls {
+/// Refused where an offset is (LEDGER SR1960): an outline whose walls cannot be laid out is not one too thin for them, and its plastic would
+/// be left out with nothing said. One of no area is too thin.
+fn walls(isl: &Island, z: f64, p: &SliceParams, tol: Tol) -> Result<Walls, Refusal> {
     // VUGMAKEARCFIT (SR490): the perimeters are the one offset's rings at (k - 1/2)·width, flattened at SLICE_CHORD
-    // (the slice says no arcs: Extrude moves only); an island the offset refuses, or an empty set, is collapsed.
+    // (the slice says no arcs: Extrude moves only); an empty set is collapsed.
     let collapsed_walls = Walls { perimeters: Vec::new(), boundary: Vec::new(), collapsed: true };
-    let Ok(lps) = crate::offset::loops(&isl.outer, &isl.holes, tol) else { return collapsed_walls };
+    let lps = match crate::offset::loops(&isl.outer, &isl.holes, tol) {
+        Ok(l) => l,
+        Err(Refusal::ContourDegenerate { .. }) => return Ok(collapsed_walls),
+        Err(_) => return Err(Refusal::LayerNotFilled { z }),
+    };
     let chord = p.width * SLICE_CHORD;
-    let inset_all = |d: f64| -> Option<Vec<Vec<Vec2>>> {
-        match crate::offset::rings(&lps, d, tol) {
-            Ok(rs) if !rs.is_empty() => Some(rs.iter().map(|r| crate::offset::flatten(r, chord, tol)).collect()),
-            _ => None,
-        }
+    let inset_all = |d: f64| -> Result<Vec<Vec<Vec2>>, Refusal> {
+        let rs = crate::offset::rings(&lps, d, tol).map_err(|_| Refusal::LayerNotFilled { z })?;
+        Ok(rs.iter().map(|r| crate::offset::flatten(r, chord, tol)).collect())
     };
     let mut rings: Vec<Vec<Vec<Vec2>>> = Vec::new();
     let mut collapsed = false;
     for k in 1..=p.perimeters {
-        match inset_all((k as f64 - 0.5) * p.width) {
-            Some(r) => rings.push(r),
-            None => {
-                collapsed = true;
-                break;
-            }
+        let r = inset_all((k as f64 - 0.5) * p.width)?;
+        if r.is_empty() {
+            collapsed = true;
+            break;
         }
+        rings.push(r);
     }
-    let boundary = if collapsed { Vec::new() } else { inset_all(p.perimeters as f64 * p.width).unwrap_or_default() };
+    let boundary = if collapsed { Vec::new() } else { inset_all(p.perimeters as f64 * p.width)? };
     let perimeters = rings.into_iter().rev().flatten().collect();
-    Walls { perimeters, boundary, collapsed }
+    Ok(Walls { perimeters, boundary, collapsed })
 }
 
 /// The most a flattened perimeter corner arc bulges past the arc, as a fraction of the bead width (VUGMAKEARCFIT SR490).
@@ -400,7 +403,8 @@ pub fn layers(tris: &[[Vec3; 3]], p: &SliceParams, tol: Tol) -> Result<Vec<Layer
         let h = if k == 0 { p.first_layer } else { p.layer_h };
         let isl = islands(section(tris, top - h * 0.5, k)?);
         let mut degenerate = if isl.is_empty() { Some("empty layer") } else { None };
-        if isl.iter().any(|i| walls(i, p, tol).collapsed) {
+        let w: Vec<Walls> = isl.iter().map(|i| walls(i, top, p, tol)).collect::<Result<_, _>>()?;
+        if w.iter().any(|w| w.collapsed) {
             degenerate = Some("perimeter collapsed");
         }
         out.push(Layer { index: k, z: top, height: h, islands: isl, degenerate });
@@ -495,7 +499,7 @@ pub fn slice(tris: &[[Vec3; 3]], p: &SliceParams, m: &Machine, tol: Tol) -> Resu
         let density = if solid { 1.0 } else { p.density };
         let angle = if l.index % 2 == 0 { PI * 0.25 } else { PI * 0.75 };
         for isl in &l.islands {
-            let wl = walls(isl, p, tol);
+            let wl = walls(isl, l.z, p, tol)?;
             for lp in &wl.perimeters {
                 w.travel(lp[0], l.z);
                 for i in 1..=lp.len() {
