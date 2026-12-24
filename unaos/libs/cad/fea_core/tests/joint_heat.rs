@@ -143,6 +143,7 @@ fn polar(x: Vec3) -> Vec3 {
 
 /// A curved rim: 6 to 16. Half of it off (tipped a little beside the corners of the mesh, which would else lie on the line it lifts at), p = c x where x > 0: P = c 2/3 (R^3 - r^3), M = c pi / 8 (R^4 - r^4).
 #[test]
+#[ignore = "release: 10,725 DOF, four cases with their turns"]
 fn a_ring_pressed_evenly_and_then_tipped() {
     let (a, b) = (6.0f64, 16.0f64);
     let ring = || Profile { outer: bench::circle(0.0, 0.0, b, 2.0 * PI, 0), holes: vec![bench::circle(0.0, 0.0, a, -2.0 * PI, 1)] };

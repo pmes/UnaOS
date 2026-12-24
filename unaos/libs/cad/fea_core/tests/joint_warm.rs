@@ -206,6 +206,7 @@ fn the_order_tells() {
 /// rim's own line, so on a mesh the rim lifts late: by 3.4 % with two cells in
 /// the wall and 2.1 % with four.
 #[test]
+#[ignore = "release: 16,170 and 23,814 DOF, four solves of each"]
 fn the_warmth_that_lets_a_tipped_rim_lift() {
     let f = 8000.0;
     let m = metals(MORE, LESS);
