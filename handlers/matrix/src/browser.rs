@@ -67,6 +67,11 @@ impl Sizes {
         self.model.as_ref().map_or(Known::SoFar(&self.count), Known::Whole)
     }
 
+    /// MATRIX-TRASH-BYSIZE (LEDGER SR1857): `f` keeps the model true. False: it could not, or a walk is under way, which cannot know.
+    pub fn mend(&mut self, f: &mut dyn FnMut(&mut Usage) -> bool) -> bool {
+        self.model.as_mut().map_or(self.walk.is_none() && !self.count.stopped, f)
+    }
+
     /// The frame pass, never waiting: the walk begun if it is `wanted` and never was, and what it has said since taken over.
     pub fn frame(&mut self, wanted: bool) {
         if self.model.is_some() || self.count.stopped {

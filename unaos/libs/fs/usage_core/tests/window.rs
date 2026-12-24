@@ -34,6 +34,8 @@ struct Disk {
     opened: Vec<String>,
     heard: Option<Option<String>>,
     bin: Option<Bin>,
+    /// Entries looked at, one by one.
+    looks: std::cell::Cell<usize>,
 }
 
 /// A Trash that writes down what it is asked; `no`: what it refuses.
@@ -41,14 +43,22 @@ struct Disk {
 struct Bin {
     said: Vec<String>,
     no: Vec<&'static str>,
+    /// What it took and has not put back is out of the listing.
+    away: Option<Vec<String>>,
 }
 impl trash::Bin for Bin {
     fn take(&mut self, path: &str) -> Result<Taken, String> {
         self.said.push(format!("take {path}"));
-        if self.no.contains(&path) { Err("not this one".into()) } else { Ok(Taken { path: path.into(), home: "/home".into(), name: words::name_of(path).into() }) }
+        if let Some(a) = &mut self.away {
+            a.push(path.into());
+        }
+        if self.no.contains(&path) { Err("not this one".into()) } else { Ok(Taken { path: path.into(), home: "/home".into(), name: words::name_of(path).into(), ..Taken::default() }) }
     }
     fn put_back(&mut self, t: &Taken) -> Result<(), String> {
         self.said.push(format!("back {}", t.path));
+        if let Some(a) = &mut self.away {
+            a.retain(|p| *p != t.path);
+        }
         if self.no.contains(&t.path.as_str()) { Err("not this one".into()) } else { Ok(()) }
     }
 }
@@ -63,7 +73,7 @@ impl Disk {
         m.counted("/Letters/one.txt", 8, 3_000, NOW);
         m.counted("/plan.pdf", 700, 350_000, NOW - 86_400 * 3);
         let count = Count::new(m.costs, CFG);
-        Disk { vol: m.into(), folder: "/".into(), model: None, count, slow: false, walks: 0, gone: vec![], refused: vec![], news: None, opened: vec![], heard: None, bin: None }
+        Disk { vol: m.into(), folder: "/".into(), model: None, count, slow: false, walks: 0, gone: vec![], refused: vec![], news: None, opened: vec![], heard: None, bin: None, looks: 0.into() }
     }
     fn shown(&mut self, folder: &str) {
         if self.folder != folder {
@@ -83,6 +93,9 @@ impl Files for Disk {
         let mut v = self.vol.borrow_mut().list(folder).map_err(|_| String::from("not a folder"))?;
         v.sort_by_key(|e| (e.kind != Kind::Dir, e.name.clone()));
         self.shown(folder);
+        if let Some(away) = self.bin.as_ref().and_then(|b| b.away.as_ref()) {
+            v.retain(|e| !away.contains(&matrix_core::join(folder, &e.name)));
+        }
         Ok(v.into_iter().map(|e| Row { path: matrix_core::join(folder, &e.name), name: e.name, kind: e.kind, depth: 0 }).collect())
     }
     fn reveal(&mut self, path: &str, mode: Mode, view: View) -> Result<Found, NotFound> {
@@ -106,7 +119,13 @@ impl Files for Disk {
     fn known(&self) -> Known<'_> {
         self.model.as_ref().map_or(Known::SoFar(&self.count), Known::Whole)
     }
+    fn mend(&mut self, f: &mut dyn FnMut(&mut Usage) -> bool) {
+        if self.model.as_mut().is_some_and(|u| !f(u)) {
+            self.model = None;
+        }
+    }
     fn facts(&self, path: &str) -> Option<Facts> {
+        self.looks.set(self.looks.get() + 1);
         self.vol.borrow_mut().facts(path)
     }
     fn open(&mut self, path: &str) -> Opened {
@@ -611,13 +630,14 @@ fn windowtrash_what_is_asked_and_what_is_said() {
     assert_eq!(r.w.note(), Some("3 things are back."));
     let back: Vec<String> = took.iter().rev().map(|s| s.replace("take", "back")).collect();
     assert_eq!(r.d.bin.as_ref().unwrap().said[3..], back);
-    // No more than so many steps are kept.
+    // No more than so many steps are kept. (In the list, which this Trash leaves as it is: by size what is deleted leaves the view.)
+    r.key(Key::Char('u'));
     for _ in 0..trash::UNDO + 3 {
         r.key(Key::Delete);
     }
     r.d.bin.as_mut().unwrap().said.clear();
     (0..trash::UNDO + 3).for_each(|_| r.key(Key::Undo));
-    assert_eq!((r.w.note(), r.d.bin.as_ref().unwrap().said.len()), (Some(trash::NOTHING), 3 * trash::UNDO));
+    assert_eq!((r.w.note(), r.d.bin.as_ref().unwrap().said.len()), (Some(trash::NOTHING), trash::UNDO));
 }
 
 /// Words as bars, as long as the text, cut at their columns and at the picture's edges as the shaped ones are.
@@ -677,4 +697,41 @@ fn newwindow_the_same_pictures_as_by_the_longer_road() {
     };
     let all = [digest(Mode::List, false), digest(Mode::List, true), digest(Mode::Grid, false), digest(Mode::Grid, true)];
     assert_eq!(all.map(|d| format!("{d:016x}")), ["b82244e9ab97c7b0", "f1ba0f0fc1b56d79", "52b7bc2d07045c53", "f16e6792ba3eae0a"]);
+}
+
+/// MATRIX-TRASH-BYSIZE (LEDGER SR1857): a Delete and its way back look at no more than the places a rename touches, whatever the thing
+/// holds, and nothing is walked; both copies of the counted tree follow, so the list's card is right too.
+#[test]
+fn bysize_a_delete_looks_at_nothing_but_where_it_was() {
+    let mut r = Rig::new();
+    r.d.bin = Some(Bin { away: Some(vec![]), ..Bin::default() });
+    r.key(Key::Char('u'));
+    r.after(16);
+    let total = |r: &Rig| {
+        let u = &r.w.by_size().unwrap().usage;
+        (u.nodes[u.root].blocks, u.nodes[u.root].items)
+    };
+    let (walks, all) = (r.d.walks, total(&r));
+    r.key(Key::Down);
+    assert_eq!(r.w.by_size().unwrap().selected.iter().next().unwrap(), "/Trip", "41 files and two folders");
+    r.d.looks.set(0);
+    r.key(Key::Delete);
+    // The folder it left; it went to a Trash this window does not show.
+    assert_eq!((r.d.looks.get(), r.d.walks), (1, walks));
+    let trip = 9_000 + (100..140).sum::<u64>();
+    assert_eq!(total(&r), (all.0 - trip, all.1 - 44));
+    assert!(r.w.by_size().unwrap().stale.is_none() && !r.w.by_size().unwrap().crumbs().contains(words::OUT_OF_DATE));
+    assert_eq!(r.w.by_size().unwrap().selected.iter().next().unwrap(), "/plan.pdf", "the one after it");
+    let Known::Whole(u) = r.d.known() else { panic!("the list's cards count anew") };
+    assert_eq!(u.nodes[u.root].blocks, all.0 - trip);
+    r.key(Key::Undo);
+    assert_eq!((total(&r), r.d.walks), (all, walks));
+    assert_eq!(r.w.by_size().unwrap().selected.iter().next().unwrap(), "/Trip");
+    // In the list the same, and the view it came from is there, true, at once.
+    r.key(Key::Char('u'));
+    r.key(Key::Down);
+    let gone = r.w.list().rows()[r.w.list().selected().unwrap()].path.clone();
+    r.key(Key::Delete);
+    r.key(Key::Char('u'));
+    assert!(total(&r).0 < all.0 && r.w.by_size().unwrap().usage.find(&gone).is_none() && r.d.walks == walks);
 }

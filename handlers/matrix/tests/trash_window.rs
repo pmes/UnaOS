@@ -127,7 +127,7 @@ fn trashwindow_nothing_is_ever_written_over() {
     assert!(key(&mut f, "Ctrl+z").contains("the folder it was in is gone"));
 }
 
-/// By size as well: what is selected goes, the view says that it is of the folder as it was, and takes that back.
+/// By size as well: what is selected goes, and the view is true at once (trash_bysize.rs has the figures).
 #[test]
 fn trashwindow_by_size() {
     let d = folder();
@@ -143,9 +143,9 @@ fn trashwindow_by_size() {
     }
     key(&mut f, "Down");
     assert_eq!(key(&mut f, "Delete"), "\u{201c}big.bin\u{201d} is in the Trash. Ctrl+Z puts it back.");
-    assert!(!d.path().join("big.bin").exists() && f.window.by_size().unwrap().stale.is_some());
+    assert!(!d.path().join("big.bin").exists() && f.window.by_size().unwrap().stale.is_none());
     assert_eq!(key(&mut f, "Ctrl+z"), "\u{201c}big.bin\u{201d} is back.");
-    assert!(f.window.by_size().unwrap().stale.is_none());
+    assert!(f.window.by_size().unwrap().selected.contains("big.bin"));
     assert_eq!(all(d.path()), before);
 }
 

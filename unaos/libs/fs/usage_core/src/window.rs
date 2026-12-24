@@ -39,6 +39,8 @@ use crate::face::{self, Effect, Face, Input, Key, Panel, Text, fill, tok};
 use crate::fresh::Changes;
 use crate::grid;
 use crate::held::Facts;
+use crate::mend::{Move, Part};
+use crate::model::Usage;
 use crate::trash::{self, Bin, Taken};
 use crate::treemap::Rect;
 use crate::words;
@@ -85,6 +87,10 @@ pub trait Files: Changes {
     fn walk(&mut self, wanted: bool);
     /// What that walk has said.
     fn known(&self) -> Known<'_>;
+    /// MATRIX-TRASH-BYSIZE (LEDGER SR1857): `f` keeps true what [`Files::known`] has of the folder's sizes, if it has them whole; false: it
+    /// could not, and they are counted anew the next time they are `wanted`. A count under way when this is called did not see
+    /// what happened and is not the answer either. The default, for a face that keeps none.
+    fn mend(&mut self, _f: &mut dyn FnMut(&mut Usage) -> bool) {}
     /// One look at one entry, never following a link.
     fn facts(&self, path: &str) -> Option<Facts>;
     /// Open `path`, a file or a link: whoever opens its kind ([`crate::card::opener_of`]) is asked, nothing is started.
@@ -117,8 +123,8 @@ pub struct Window {
     /// When something was last done, or last new in the card.
     quiet: u64,
     pressed: Option<(u64, i32, i32)>,
-    /// What each Delete took, the last one last.
-    undo: Vec<Vec<Taken>>,
+    /// What each Delete took, the last one last, and what the by-size view had counted of it.
+    undo: Vec<Vec<(Taken, Option<Part>)>>,
 }
 
 fn list_view(w: i32, h: i32, scroll: i32) -> View {
@@ -341,6 +347,9 @@ impl Window {
             f.input(Input::Move { x: -1, y: -1 });
             f.card = None;
             self.by_size = false;
+            if core::mem::take(&mut self.wanted) {
+                self.size = None; // it was being counted again
+            }
             return true;
         }
         let was = (f.hover.as_ref().map(|i| i.target), f.card.is_some());
@@ -385,63 +394,118 @@ impl Window {
             }
         }
         self.note = line.or_else(|| Some(trash::taken(&taken)));
-        let Some(first) = taken.first() else { return };
-        if let Some(f) = self.size.as_mut().filter(|_| self.by_size) {
-            f.mark_stale(&first.path);
+        if taken.is_empty() {
+            return;
         }
-        self.undo.push(taken);
+        let step: Vec<(Taken, Option<Part>)> = taken
+            .into_iter()
+            .map(|t| {
+                let part = self.follow(Some(&t.path), t.now.as_deref(), &t, None, files);
+                (t, part)
+            })
+            .collect();
+        let gone: Vec<&str> = step.iter().map(|s| s.0.path.as_str()).collect();
+        self.list_again(&gone, &[], files);
+        self.undo.push(step);
         if self.undo.len() > trash::UNDO {
             self.undo.remove(0);
         }
-        self.list_again(files);
     }
 
-    /// What the last Delete took comes back, and is selected. What cannot stays in the Trash, and the line says where.
-    fn put_back(&mut self, files: &mut dyn Files) {
-        let Some(mut taken) = self.undo.pop() else {
-            self.note = Some(String::from(trash::NOTHING));
-            return;
-        };
-        let (mut line, mut last) = (None, None);
-        taken.reverse();
-        taken.retain(|t| match files.bin().map_or(Err(String::from("there is no Trash here")), |b| b.put_back(t)) {
-            Ok(()) => {
-                last = Some(t.path.clone());
+    /// `from` is at `to` now: the by-size view and the folder's sizes follow, by a look at each place it touched and no walk; where
+    /// they cannot, they are counted anew, and what is on the screen stays until that is done. What was counted of it.
+    fn follow(&mut self, from: Option<&str>, to: Option<&str>, t: &Taken, kept: Option<&Part>, files: &mut dyn Files) -> Option<Part> {
+        if self.size.is_none() && matches!(files.known(), Known::SoFar(_)) {
+            files.mend(&mut |_| false);
+            return None;
+        }
+        let trash = t.now.as_deref().map(crate::card::folder_of);
+        let notes = trash.map(|d| matrix_core::join(d, trash_core::INDEX));
+        let places = [from.map(crate::card::folder_of), to.map(crate::card::folder_of), notes.as_deref(), to, trash.filter(|_| t.made).map(crate::card::folder_of)];
+        let looked: Vec<(String, Facts)> = places.into_iter().flatten().filter_map(|p| Some((p.into(), files.facts(p)?))).collect();
+        let (m, mut part) = (Move { from, to, when: t.when, made: t.made && from == Some(t.path.as_str()) }, None);
+        let mut follows = |u: &mut Usage| match u.moved(m, kept, &looked) {
+            Ok(p) => {
+                part = part.take().or(p);
                 true
             }
+            Err(_) => false,
+        };
+        let sure = self.size.as_mut().is_none_or(|f| f.mended(&mut follows));
+        files.mend(&mut follows);
+        if !sure {
+            self.count_again(files);
+        }
+        part
+    }
+
+    /// The sizes shown are no longer sure: they are counted again, those on the screen staying until then.
+    fn count_again(&mut self, files: &mut dyn Files) {
+        files.mend(&mut |_| false);
+        if !self.by_size {
+            self.size = None;
+        } else if !core::mem::replace(&mut self.wanted, true) {
+            self.note = Some(self.note.take().map_or(String::from(words::COUNTING_AGAIN), |n| n + " " + words::COUNTING_AGAIN));
+        }
+    }
+
+    /// What the last Delete took comes back, and is selected.
+    fn put_back(&mut self, files: &mut dyn Files) {
+        match self.undo.pop() {
+            Some(step) => self.bring_back(step, files),
+            None => self.note = Some(String::from(trash::NOTHING)),
+        }
+    }
+
+    /// The one way out of the Trash: `step`, the last thing first; the first of them is selected then. What cannot come stays in the
+    /// Trash, and the line says where.
+    fn bring_back(&mut self, mut step: Vec<(Taken, Option<Part>)>, files: &mut dyn Files) {
+        let mut line = None;
+        step.reverse();
+        step.retain(|(t, _)| match files.bin().map_or(Err(String::from("there is no Trash here")), |b| b.put_back(t)) {
+            Ok(()) => true,
             Err(why) => {
                 line = Some(trash::not_back(t, &why));
                 false
             }
         });
-        self.note = line.or_else(|| Some(trash::back(&taken)));
-        let Some(path) = last else { return };
+        let back: Vec<Taken> = step.iter().map(|s| s.0.clone()).collect();
+        self.note = line.or_else(|| Some(trash::back(&back)));
+        for (t, part) in &step {
+            self.follow(t.now.as_deref(), Some(&t.path), t, part.as_ref(), files);
+        }
+        let Some(path) = back.last().map(|t| t.path.clone()) else { return };
+        let paths: Vec<&str> = back.iter().map(|t| t.path.as_str()).collect();
+        let whole = path.trim_matches('/');
         if self.by_size {
+            self.list_again(&[], &paths, files);
             if let Some(f) = &mut self.size {
-                f.stale = f.stale.take().filter(|w| taken.iter().all(|t| *w != words::gone(words::name_of(&t.path))));
+                f.choose(&path);
             }
-            self.list_again(files);
             return;
         }
-        let whole = path.trim_matches('/');
         if whole.rsplit_once('/').map_or("", |p| p.0) != self.folder.trim_matches('/') {
             let note = self.note.take();
             self.reveal(&path, files);
             self.note = self.note.take().or(note);
             return;
         }
-        self.list_again(files);
+        self.list_again(&[], &paths, files);
         if let Some(row) = self.list.rows().iter().position(|r| r.path.trim_matches('/') == whole) {
             self.go_to(row);
         }
     }
 
-    /// The folder shown changed by this window's own doing.
-    fn list_again(&mut self, files: &mut dyn Files) {
-        if let Ok(rows) = files.list(&self.folder) {
-            if self.list.relist(rows, &[]) && !self.by_size {
-                self.size = None; // it is of the folder as it was
-            }
+    /// The folder shown changed by this window's own doing: `gone` and `back` are what it did. What else is different somebody
+    /// else did meanwhile, and the sizes know nothing of that.
+    fn list_again(&mut self, gone: &[&str], back: &[&str], files: &mut dyn Files) {
+        let Ok(rows) = files.list(&self.folder) else { return };
+        let ours = |r: &&Row, what: &[&str]| what.contains(&r.path.as_str()) || r.name == trash_core::TRASH_DIR_NAME;
+        let was = self.list.rows().iter().filter(|r| !ours(r, gone));
+        let same = was.map(|r| &r.path).eq(rows.iter().filter(|r| !ours(r, back)).map(|r| &r.path));
+        self.list.relist(rows, &[]);
+        if !same {
+            self.count_again(files);
         }
     }
 
@@ -536,6 +600,14 @@ impl Window {
         files.walk(self.wanted || (!self.by_size && self.list.resting()));
         if self.wanted {
             match files.known() {
+                Known::Whole(u) if self.by_size => {
+                    if let Some(f) = &mut self.size {
+                        f.mended(|old| *old = u.clone());
+                        f.stale = None;
+                    }
+                    (self.wanted, changed) = (false, true);
+                    self.note = self.note.take().map(|n| n.replace(words::COUNTING_AGAIN, "").trim_end().into()).filter(|n: &String| !n.is_empty());
+                }
                 Known::Whole(u) => {
                     let mut f = Face::new(u.clone(), self.w, self.h);
                     f.dark = self.dark;

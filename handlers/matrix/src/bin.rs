@@ -72,6 +72,12 @@ impl HostTrash {
         Ok(vol.abs(&folder).join(name))
     }
 
+    /// What is called `name` in the Trash of `home`, as the window names it, if it is under the window's root.
+    fn named(&self, home: &str, name: &str) -> Option<String> {
+        let at = Path::new(home).join(trash_core::TRASH_DIR_NAME).join(name);
+        at.strip_prefix(&self.root).ok()?.to_str().map(String::from)
+    }
+
     /// The folder whose Trash takes `abs`, by the rule above.
     fn home_of(&self, abs: &Path) -> Result<PathBuf, String> {
         let dev = self.dev;
@@ -126,7 +132,8 @@ impl Bin for HostTrash {
         forget_what_is_gone(home)?;
         let user = std::env::var("USER").unwrap_or_default();
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        trash::take(&mut HostFs, &Ctx { home, user: &user, now }, at, path)
+        let t = trash::take(&mut HostFs, &Ctx { home, user: &user, now }, at, path)?;
+        Ok(Taken { now: self.named(home, &t.name), ..t })
     }
     fn put_back(&mut self, t: &Taken) -> Result<(), String> {
         let _turn = turn(Path::new(&t.home))?;

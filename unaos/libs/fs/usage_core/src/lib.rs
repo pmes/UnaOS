@@ -47,6 +47,7 @@ pub mod fresh; // BROWSER-FRESH (SR1832): what changed since, asked of the volum
 pub mod fullsave;
 pub mod grid; // BROWSER-GRID (SR1831): the browser's rows as a grid of pictures, and the way between it and the list
 pub mod held;
+pub mod mend; // MATRIX-TRASH-BYSIZE (SR1857): the counted tree kept true after a thing went to the Trash or came back
 pub mod model;
 pub mod trash;
 pub mod treemap;

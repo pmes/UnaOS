@@ -149,6 +149,10 @@ pub struct Node {
     pub children: Vec<usize>,
     /// The [`LARGEST`] largest of everything directly in it, whether kept as a node or not.
     pub largest: Vec<Large>,
+    /// It is a file of several names, or has one in it: what goes with one of them only a walk can say (MATRIX-TRASH-BYSIZE, LEDGER SR1857).
+    pub linked: bool,
+    /// `oldest` or `newest` may be of something that has left "everything else" since: not to be said.
+    pub undated: bool,
     pub parent: Option<usize>,
 }
 
@@ -164,7 +168,7 @@ pub struct Large {
 }
 
 /// Put `name` among `top`, largest first and then by name, if it is one of the [`LARGEST`]: true when it is.
-fn rank(top: &mut Vec<Large>, name: &str, blocks: u64, is_trash: bool) -> bool {
+pub(crate) fn rank(top: &mut Vec<Large>, name: &str, blocks: u64, is_trash: bool) -> bool {
     let at = top.partition_point(|l| l.blocks > blocks || (l.blocks == blocks && l.name.as_str() < name));
     if at < LARGEST {
         top.truncate(LARGEST - 1);
@@ -280,6 +284,8 @@ pub struct Usage {
     /// Remembered lists that hit `max_listed` (the candidates then say they are not the whole list).
     pub listed_truncated: bool,
     pub config: Config,
+    /// Slots of `nodes` that what has left the tree left ([`crate::mend`]).
+    pub(crate) free: Vec<usize>,
 }
 
 /// A growable block bitmap with a byte limit.
@@ -321,6 +327,7 @@ struct Sum {
     vers: u64,
     trash_b: u64,
     items: u64,
+    linked: bool,
     node: Option<usize>,
 }
 
@@ -396,10 +403,12 @@ struct Rest {
     trash_b: u64,
     oldest: u64,
     newest: u64,
+    linked: bool,
 }
 
 impl Rest {
-    fn add(&mut self, blocks: u64, items: u64, vers: u64, trash_b: u64, changed: (u64, u64)) {
+    fn add(&mut self, blocks: u64, items: u64, vers: u64, trash_b: u64, changed: (u64, u64), linked: bool) {
+        self.linked |= linked;
         self.blocks += blocks;
         self.items += items;
         self.vers += vers;
@@ -409,7 +418,7 @@ impl Rest {
 }
 
 /// Widen `oldest..newest` (0: none known) to take in `changed`.
-fn span(oldest: &mut u64, newest: &mut u64, changed: (u64, u64)) {
+pub(crate) fn span(oldest: &mut u64, newest: &mut u64, changed: (u64, u64)) {
     if changed.0 > 0 && (*oldest == 0 || changed.0 < *oldest) {
         *oldest = changed.0;
     }
@@ -491,7 +500,7 @@ impl Walker<'_> {
         kept.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
         for (_, _, i) in kept.drain(n.min(kept.len())..) {
             let nd = &self.nodes[i];
-            rest.add(nd.blocks, nd.items, nd.vers, nd.trash_b, (nd.oldest, nd.newest));
+            rest.add(nd.blocks, nd.items, nd.vers, nd.trash_b, (nd.oldest, nd.newest), nd.linked);
             self.release(i);
         }
     }
@@ -562,7 +571,7 @@ impl Walker<'_> {
             Kind::Other => NodeKind::Other,
         };
         let known = f.kind == Kind::File && f.mtime > 0;
-        let mut sum = Sum { oldest: if known { f.mtime } else { 0 }, newest: if known { f.mtime } else { 0 }, blocks: own + vers, vers: if in_trash { 0 } else { vers }, trash_b: 0, items: 1, node: None };
+        let mut sum = Sum { oldest: if known { f.mtime } else { 0 }, newest: if known { f.mtime } else { 0 }, blocks: own + vers, vers: if in_trash { 0 } else { vers }, trash_b: 0, items: 1, linked: f.link_id.is_some(), node: None };
         let retained_here = depth <= self.budget.max_depth;
         let node = if retained_here {
             self.alloc(Node {
@@ -586,6 +595,8 @@ impl Walker<'_> {
                 versions: views,
                 children: Vec::new(),
                 largest: Vec::new(),
+                linked: false,
+                undated: false,
                 parent: None,
             })
         } else {
@@ -648,6 +659,7 @@ impl Walker<'_> {
                 sum.vers += s.vers;
                 sum.trash_b += s.trash_b;
                 sum.items += s.items;
+                sum.linked |= s.linked;
                 span(&mut sum.oldest, &mut sum.newest, (s.oldest, s.newest));
                 if node.is_some() || (depth == 1 && self.under.is_some()) {
                     let new = rank(&mut largest, &name, s.blocks, self.trash_dirs.contains_key(&cp));
@@ -664,7 +676,7 @@ impl Walker<'_> {
                             self.keep(&mut kept, self.budget.top_n, &mut rest);
                         }
                     }
-                    None => rest.add(s.blocks, s.items, s.vers, s.trash_b, (s.oldest, s.newest)),
+                    None => rest.add(s.blocks, s.items, s.vers, s.trash_b, (s.oldest, s.newest), s.linked),
                 }
             }
             if is_trash {
@@ -701,6 +713,8 @@ impl Walker<'_> {
                         versions: Vec::new(),
                         children: Vec::new(),
                         largest: Vec::new(),
+                        linked: rest.linked,
+                        undated: false,
                         parent: Some(me),
                     };
                     // A Rest node is always allowed (it replaces nodes, never adds detail).
@@ -738,6 +752,7 @@ impl Walker<'_> {
             nd.items = sum.items;
             nd.oldest = sum.oldest;
             nd.newest = sum.newest;
+            nd.linked = sum.linked;
         }
         sum.node = node;
         Ok(Some(sum))
@@ -927,10 +942,12 @@ fn built<'b, H: Held>(vol: &mut H, root: &str, budget: &'b Budget, config: Confi
         unreadable: w.unreadable,
         listed_truncated: w.truncated,
         config,
+        free: Vec::new(),
     })
 }
 
-fn unreachable_node() -> Node {
+/// A slot of the tree nothing is in.
+pub(crate) fn unreachable_node() -> Node {
     Node {
         name: String::new(),
         path: String::new(),
@@ -952,6 +969,8 @@ fn unreachable_node() -> Node {
         versions: Vec::new(),
         children: Vec::new(),
         largest: Vec::new(),
+        linked: false,
+        undated: false,
         parent: None,
     }
 }
@@ -959,7 +978,11 @@ fn unreachable_node() -> Node {
 impl Usage {
     /// The retained node at `path`.
     pub fn find(&self, path: &str) -> Option<usize> {
-        self.nodes.iter().position(|n| n.path == path && !matches!(n.kind, NodeKind::Rest { .. }))
+        // An empty slot has the empty path, as the root of a relative walk has.
+        if self.nodes[self.root].path == path {
+            return Some(self.root);
+        }
+        self.nodes.iter().position(|n| n.path == path && n.parent.is_some() && !matches!(n.kind, NodeKind::Rest { .. }))
     }
 
     /// The volume has snapshots (every exact figure is then at most, or pinned).

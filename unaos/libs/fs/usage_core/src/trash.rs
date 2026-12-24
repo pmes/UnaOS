@@ -20,13 +20,18 @@ use crate::words;
 pub const UNDO: usize = 64;
 
 /// A thing in the Trash that this window put there.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Taken {
     /// Where it was, as the window names it.
     pub path: String,
     /// The folder whose Trash it is in, and its name there.
     pub home: String,
     pub name: String,
+    /// Where it is now, as the window names it, if what the window shows holds that Trash.
+    pub now: Option<String>,
+    /// When it went (unix seconds), and whether the Trash was made for it.
+    pub when: u64,
+    pub made: bool,
 }
 
 /// The Trash, as the window asks for it. Refusals are words for a person, and then nothing has changed.
@@ -43,8 +48,12 @@ pub fn take(fs: &mut impl TrashFs, cx: &Ctx, at: &str, path: &str) -> Result<Tak
     if trash_core::leaf(at).eq_ignore_ascii_case(trash_core::INDEX) {
         return Err(String::from("the Trash keeps its own notes under this name"));
     }
+    let dir = trash_core::trash_dir(cx.home);
+    let made = fs.stat(&dir).is_none();
     let name = trash_core::trash(fs, cx, at).map_err(|why| said(&why))?;
-    Ok(Taken { path: path.into(), home: cx.home.into(), name })
+    // A window that names things by their absolute paths names the Trash so too.
+    let now = (at == path).then(|| trash_core::join(&dir, &name));
+    Ok(Taken { path: path.into(), home: cx.home.into(), name, now, when: cx.now, made })
 }
 
 /// `trash_core` puts it back.

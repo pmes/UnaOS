@@ -1,3 +1,12 @@
 Every one applied alone, seen red, put back, the file's bytes compared.
 G1 usage_core grid.rs: a large glyph where it was in a picture of its own -> window newwindow_the_same_pictures_as_by_the_longer_road RED.
 G2 usage_core browse.rs: the list's rows likewise -> the same RED.
+G3 usage_core mend.rs: a folder's largest are not filled up again -> mend_any_order_is_what_a_walk_says RED, and two more.
+G4 mend.rs: a file of several names is followed -> mend_refuses_what_only_a_walk_can_say RED.
+G5 mend.rs: a date that may be gone is still said -> the same RED.
+G6 mend.rs: no look at the folders' own records after a move -> mend_any_order_is_what_a_walk_says RED, and one more.
+G7 usage_core window.rs: the folder's own sizes are thrown away at every Delete -> window bysize_a_delete_looks_at_nothing_but_where_it_was RED.
+G8 window.rs: what cannot be followed is not counted again -> matrix trashbysize_counts_again_only_where_it_must RED.
+G9 window.rs: what somebody else did meanwhile is not noticed -> trashbysize_what_others_did_is_counted RED.
+G10 window.rs: the folder a Trash was made in is not looked at -> trashbysize_is_what_the_disk_says RED.
+G11 matrix bin.rs: the window is not told where the thing is now -> the same RED.

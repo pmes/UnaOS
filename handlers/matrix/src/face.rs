@@ -19,7 +19,7 @@ use usage_core::browse::{Known, Mode, Row, View, visible};
 use usage_core::card::{Opener, opener_of};
 use usage_core::face::{Effect, Input, Key, Mods, Text};
 use usage_core::fresh::{Changed, Changes};
-use usage_core::model::Config;
+use usage_core::model::{Config, Usage};
 use usage_core::trash::Bin;
 use usage_core::window::{Files, Found, NotFound, Opened, Window};
 use usage_core::{Facts, Held, words};
@@ -46,8 +46,12 @@ struct Disk {
     folder: String,
     sizes: Sizes,
     fresh: Fresh,
+    /// How many walks of a folder were begun.
+    walks: u64,
     /// Something changed since the folder's sizes were walked.
     overtaken: bool,
+    /// This window moved something and what was counted, or is being counted, could not follow.
+    lost: bool,
     /// What goes on the bus.
     out: Vec<SMessage>,
     /// The file being opened, and what was heard of it.
@@ -73,7 +77,7 @@ impl Disk {
     fn shown(&mut self, folder: &str, before: Option<Identity>, rows: &[Row]) {
         if folder != self.folder {
             self.sizes = Sizes::new(self.finder.root().to_path_buf(), folder, self.config);
-            (self.folder, self.overtaken) = (folder.to_string(), false);
+            (self.folder, self.overtaken, self.lost) = (folder.to_string(), false, false);
         }
         self.fresh.show(folder, before, rows);
     }
@@ -154,14 +158,23 @@ impl Files for Disk {
     }
     fn walk(&mut self, wanted: bool) {
         // A walk under way goes on to its end, whatever changes: a busy folder is counted, then counted again.
-        if wanted && self.overtaken && !self.sizes.walking() {
-            self.sizes = Sizes::new(self.finder.root().to_path_buf(), &self.folder, self.config);
-            self.overtaken = false;
+        if self.lost {
+            // Whatever that walk finds, it is not what is there now.
+            self.sizes.frame(false);
         }
+        if wanted && (self.overtaken || self.lost) && !self.sizes.walking() {
+            self.sizes = Sizes::new(self.finder.root().to_path_buf(), &self.folder, self.config);
+            (self.overtaken, self.lost) = (false, false);
+        }
+        let under_way = self.sizes.walking();
         self.sizes.frame(wanted);
+        self.walks += (self.sizes.walking() && !under_way) as u64;
     }
     fn known(&self) -> Known<'_> {
         self.sizes.known()
+    }
+    fn mend(&mut self, f: &mut dyn FnMut(&mut Usage) -> bool) {
+        self.lost |= !self.sizes.mend(f);
     }
     fn facts(&self, path: &str) -> Option<Facts> {
         StdVolume::new(self.finder.root()).facts(path)
@@ -187,9 +200,7 @@ impl Files for Disk {
         self.heard.take()
     }
     fn bin(&mut self) -> Option<&mut dyn Bin> {
-        let b = self.trash.as_deref_mut()?;
-        self.overtaken = true;
-        Some(b)
+        self.trash.as_deref_mut().map(|b| b as _)
     }
     /// The Finder's own answer to an unconfirmed Delete, which does nothing: a window that was given no Trash.
     fn refused(&mut self, what: &Effect) -> String {
@@ -270,7 +281,7 @@ impl FinderFace {
         let sizes = Sizes::new(root.clone(), "", config);
         let thumbs = crate::thumbs::service().client(root.clone());
         let fresh = Fresh::new(root.clone(), thumbs.watch(), crate::fresh::EVERY);
-        let mut disk = Disk { finder: Finder::new(root), config, folder: String::new(), sizes, fresh, overtaken: false, out: Vec::new(), asked: None, heard: None, receipts: 0, trash: None };
+        let mut disk = Disk { finder: Finder::new(root), config, folder: String::new(), sizes, fresh, walks: 0, overtaken: false, lost: false, out: Vec::new(), asked: None, heard: None, receipts: 0, trash: None };
         let window = Window::open(&mut disk, "", w, h)?;
         Ok(FinderFace {
             window,
@@ -302,6 +313,11 @@ impl FinderFace {
     /// How many things were looked at to keep the folder true ([`Fresh::looks`]).
     pub fn looks(&self) -> u64 {
         self.disk.fresh.looks()
+    }
+
+    /// How many times a folder was walked for its sizes.
+    pub fn walks(&self) -> u64 {
+        self.disk.walks
     }
 
     /// One message of the bus; what is not this window's is not looked at.

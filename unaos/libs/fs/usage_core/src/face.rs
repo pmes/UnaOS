@@ -807,6 +807,48 @@ impl Face {
         self.hover = None;
     }
 
+    /// MATRIX-TRASH-BYSIZE (LEDGER SR1857): `f` changes the counted tree, or puts another in its place; the person stays where they
+    /// are: the same levels as far as they are still there, the same panel, the same things selected and picked. What was
+    /// selected and is gone gives way to the row that was after it, else before it.
+    pub fn mended<R>(&mut self, f: impl FnOnce(&mut Usage) -> R) -> R {
+        let path = |u: &Usage, i: usize| u.nodes[i].path.clone();
+        let levels: Vec<Option<String>> = self.stack.iter().map(|l| if let Level::Node(i) = l { Some(path(&self.usage, *i)) } else { None }).collect();
+        let versions = if let Panel::Versions(i) = self.panel { Some(path(&self.usage, i)) } else { None };
+        let picked: Vec<(core::mem::Discriminant<CandidateKind>, String, u64)> = self.picked.iter().map(|&k| &self.cands[k]).map(|c| (core::mem::discriminant(&c.kind), c.path.clone(), c.when)).collect();
+        let rows: Vec<Option<String>> = self.rows.iter().map(|r| self.path_of(r.target).map(String::from)).collect();
+        let row = rows.iter().position(|p| p.as_ref().is_some_and(|p| self.selected.contains(p)));
+        let r = f(&mut self.usage);
+        let u = &self.usage;
+        self.stack = levels.iter().map_while(|l| l.as_ref().map_or(Some(Level::Versions), |p| u.find(p).map(Level::Node))).collect();
+        if self.stack.is_empty() {
+            self.stack.push(Level::Node(u.root));
+        }
+        if let Some(p) = versions {
+            self.panel = u.find(&p).map_or(Panel::List, Panel::Versions);
+        }
+        self.cands = offered(u);
+        self.picked = picked.iter().filter_map(|p| self.cands.iter().position(|c| (core::mem::discriminant(&c.kind), &c.path, c.when) == (p.0, &p.1, p.2))).collect();
+        self.cand_at = None;
+        self.selected.retain(|p| u.find(p).is_some());
+        (self.card, self.hover, self.anchor) = (None, None, None);
+        self.relayout();
+        if let (true, Some(at)) = (self.selected.is_empty(), row) {
+            let there = |p: &&String| self.usage.find(p).is_some();
+            if let Some(p) = rows[at..].iter().flatten().find(there).or_else(|| rows[..at].iter().flatten().rfind(there)).cloned() {
+                self.choose(&p);
+            }
+        }
+        r
+    }
+
+    /// The thing at `path` is the selected one, if the level shown has it.
+    pub fn choose(&mut self, path: &str) {
+        if let Some(at) = self.rows.iter().position(|r| self.path_of(r.target) == Some(path)) {
+            self.select(Some(path.into()), Mods::default());
+            self.anchor = Some(at);
+        }
+    }
+
     /// The face's frame pass: ask the preview hook for the card on screen, until it answers (Pending asks again
     /// next pass; any other answer is kept and never asked again), then for the pictured cells on screen (cells.rs,
     /// AMBERTHUMBS SR1484), after [`Previews::pass`] opens the pass. True when the card or a cell changed.
