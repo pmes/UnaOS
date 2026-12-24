@@ -26,11 +26,14 @@ use std::path::{Path, PathBuf};
 
 pub mod bin;
 mod empty; // MATRIX-VIEW-TRASH (SR1855): the host's disk under trash_core, for the file window's Delete and undo
+mod about; // MATRIX-CARD-MEDIA (SR1922): the thread that reads what a card's film or sound says of itself
 pub mod browser; // BROWSER-CARD (SR1786, R144): one folder of the file browser over usage_core's Pane
+mod carry; // MATRIX-CARRY (SR1918): the thread that copies and moves for the file window
 pub mod face;
 pub mod fresh; // BROWSER-CARD-WINDOW (SR1829, R140): the file window on the bus, over usage_core's one Window
 pub mod finder;
 pub mod graft;
+pub mod hands;
 pub mod indexer;
 pub mod trash; // TRASHTIME M3 (B308): the Trash on a UnaFS vault, by attributes
 pub mod volume; // MATRIXCORE (SR99): the core's Volume over std::fs

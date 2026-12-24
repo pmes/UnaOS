@@ -149,10 +149,13 @@ pub(crate) fn paint_on(p: &Pane, px: &mut [u8], h: i32, down: i32, dark: bool, m
     let mut large: Vec<(Glyph, Vec<u8>)> = Vec::new();
     for i in visible(Mode::Grid, p.view(), p.rows().len()) {
         let at = on(p.row_rect(i));
-        if p.selected() == Some(i) {
-            let r = Rect::new(at.x + 2, at.y + 2, at.w - 4, at.h - 4);
+        let r = Rect::new(at.x + 2, at.y + 2, at.w - 4, at.h - 4);
+        if p.is_chosen(i) {
             fill(px, w, h, r, tok(c::SURFACE_SUNKEN, dark));
             frame(px, w, h, r, 2, rgba(c::ACCENTS[0]));
+        }
+        if p.framed(i) {
+            frame(px, w, h, r.inset(if p.is_chosen(i) { 3 } else { 0 }), 1, tok(c::TEXT_PRIMARY, dark));
         }
         let film = matches!(shows(&p.rows()[i].name, p.rows()[i].kind), Shows::Picture(PreviewKind::Film, _));
         match p.cell(i) {

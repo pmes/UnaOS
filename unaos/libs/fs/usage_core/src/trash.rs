@@ -163,8 +163,24 @@ const NOT_HERE: &str = "this face cannot show its Trash yet";
 pub trait Bin {
     /// Move `path` (never what a link points to) to the Trash.
     fn take(&mut self, path: &str) -> Result<Taken, String>;
+    /// Move them there in this order, up to the first that cannot go: those that went, and why that one did not. A face whose Trash has
+    /// notes to read for each does it for all of them at once.
+    fn take_all(&mut self, paths: &[String]) -> (Vec<Taken>, Option<String>) {
+        let mut v = Vec::new();
+        for p in paths {
+            match self.take(p) {
+                Ok(t) => v.push(t),
+                Err(why) => return (v, Some(why)),
+            }
+        }
+        (v, None)
+    }
     /// Move it back to where it was, over nothing that is there now.
     fn put_back(&mut self, t: &Taken) -> Result<(), String>;
+    /// Move them back in this order, each where it can: for each, why it could not. As [`Bin::take_all`], one look at the notes for all.
+    fn put_all(&mut self, things: &[Taken]) -> Vec<Option<String>> {
+        things.iter().map(|t| self.put_back(t).err()).collect()
+    }
     /// What is in it. It is counted from now on ([`Bin::sizes`]).
     fn things(&mut self) -> Result<Vec<Thing>, String> {
         Err(NOT_HERE.into())
@@ -244,6 +260,15 @@ pub fn back(t: &[Taken]) -> String {
 pub fn not_back(t: &Taken, why: &str) -> String {
     format!("\u{201c}{}\u{201d} is not put back: {why}. Its Trash is {}.", words::name_of(&t.path), trash_core::trash_dir(&t.home))
 }
+/// Some went (or came back), some did not: what is known of the first that did not, and how many more there are.
+pub fn partly(done: &str, not: &str, more: usize) -> String {
+    let more = match more {
+        0 => String::new(),
+        1 => String::from(" 1 more thing stays as well."),
+        n => format!(" {n} more things stay as well."),
+    };
+    if done.is_empty() { format!("{not}{more}") } else { format!("{done} {not}{more}") }
+}
 pub const NOTHING: &str = "There is nothing to put back.";
 pub const BUSY: &str = "the Trash is being emptied";
 
@@ -252,6 +277,10 @@ pub const EMPTY: &str = "The Trash is empty.";
 pub const COUNTING: &str = "Counting what is in the Trash. Then it asks.";
 pub const ALREADY: &str = "It is in the Trash already. Enter puts it back; e empties the Trash.";
 pub const NOWHERE: &str = "Nobody wrote down where this was, so it cannot be put back from here.";
+/// The same of `n` of those that were to go back.
+pub fn nowhere(n: usize) -> String {
+    if n == 1 { String::from(NOWHERE) } else { format!("Nobody wrote down where {n} of them were, so those cannot be put back from here.") }
+}
 pub const EMPTYING: &str = "The Trash is being emptied.";
 pub const KEEP: &str = "Keep them";
 pub const REMOVE: &str = "Remove them";

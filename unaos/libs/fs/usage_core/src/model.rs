@@ -286,6 +286,8 @@ pub struct Usage {
     pub config: Config,
     /// Slots of `nodes` that what has left the tree left ([`crate::mend`]).
     pub(crate) free: Vec<usize>,
+    /// The folders to be put in order once several things have moved ([`Usage::moved_all`]).
+    pub(crate) late: Option<BTreeSet<usize>>,
 }
 
 /// A growable block bitmap with a byte limit.
@@ -441,6 +443,9 @@ struct Walker<'b> {
     nodes: Vec<Node>,
     free_slots: Vec<usize>,
     live: usize,
+    /// The largest folder that was closed for want of room, and when to look for others again.
+    bar: Option<u64>,
+    thin_again: u64,
     bits: Bits,
     links: BTreeSet<u64>,
     trash_dirs: BTreeMap<String, String>,
@@ -466,11 +471,20 @@ impl Walker<'_> {
     }
 
     fn alloc(&mut self, n: Node) -> Option<usize> {
+        if self.live >= self.budget.max_nodes && self.entries >= self.thin_again {
+            self.close_smallest(self.budget.max_nodes / 2);
+            // Where nothing was left to close, it is not looked for at every entry.
+            self.thin_again = self.entries + if self.live >= self.budget.max_nodes { self.budget.max_nodes as u64 / 4 } else { 0 };
+        }
         if self.live >= self.budget.max_nodes {
             return None;
         }
+        Some(self.slot(n))
+    }
+
+    fn slot(&mut self, n: Node) -> usize {
         self.live += 1;
-        Some(match self.free_slots.pop() {
+        match self.free_slots.pop() {
             Some(i) => {
                 self.nodes[i] = n;
                 i
@@ -479,7 +493,71 @@ impl Walker<'_> {
                 self.nodes.push(n);
                 self.nodes.len() - 1
             }
+        }
+    }
+
+    /// The "everything else" of the folder `me` at `path`. Always allowed: it stands for nodes, never adds detail.
+    fn rest_node(&mut self, path: &str, in_trash: bool, me: usize, rest: Rest) -> usize {
+        self.slot(Node {
+            path: child(path, "\u{2026}"),
+            kind: NodeKind::Rest { count: rest.items },
+            class: if in_trash { Class::Trash } else { Class::Smaller },
+            vers: rest.vers,
+            trash_b: rest.trash_b,
+            blocks: rest.blocks,
+            items: rest.items,
+            oldest: rest.oldest,
+            newest: rest.newest,
+            in_trash,
+            linked: rest.linked,
+            parent: Some(me),
+            ..unreachable_node()
         })
+    }
+
+    /// BYSIZE-NODES-EVEN (LEDGER SR1923): the limit of kept parts is reached. What is inside the smallest finished folders goes under their
+    /// "everything else", until no more than `to` are kept. [`Walker::bar`] is then the largest folder closed so.
+    fn close_smallest(&mut self, to: usize) {
+        // A folder has its children only once it is finished. What is in a folder is no larger, and goes before it.
+        let mut dirs: Vec<(u64, core::cmp::Reverse<usize>, usize)> = (0..self.nodes.len()).filter(|&i| self.opened(i)).map(|i| (self.nodes[i].blocks, core::cmp::Reverse(self.nodes[i].path.len()), i)).collect();
+        dirs.sort();
+        for (blocks, _, i) in dirs {
+            if self.live <= to {
+                break;
+            }
+            self.close(i);
+            self.bar = self.bar.max(Some(blocks));
+        }
+    }
+
+    /// Something in folder `i` is kept one by one.
+    fn opened(&self, i: usize) -> bool {
+        self.nodes[i].children.iter().any(|&c| !matches!(self.nodes[c].kind, NodeKind::Rest { .. }))
+    }
+
+    /// All that is in folder `i` under its "everything else"; its own figures, its largest among them, stay.
+    fn close(&mut self, i: usize) {
+        let mut rest = Rest::default();
+        for c in core::mem::take(&mut self.nodes[i].children) {
+            let n = &self.nodes[c];
+            rest.add(n.blocks, n.items, n.vers, n.trash_b, (n.oldest, n.newest), n.linked);
+            self.release(c);
+        }
+        let (path, in_trash) = (self.nodes[i].path.clone(), self.nodes[i].in_trash);
+        let r = self.rest_node(&path, in_trash, i, rest);
+        self.nodes[i].children = alloc::vec![r];
+    }
+
+    /// The walk is over: one bound for all of the tree. No folder that is not larger than one that was closed stays open, but the `root`.
+    fn even(&mut self, root: usize) {
+        let Some(bar) = self.bar else { return };
+        let mut small: Vec<(core::cmp::Reverse<usize>, usize)> = (0..self.nodes.len()).filter(|&i| i != root && self.nodes[i].blocks <= bar && self.opened(i)).map(|i| (core::cmp::Reverse(self.nodes[i].path.len()), i)).collect();
+        small.sort();
+        for (_, i) in small {
+            if self.opened(i) {
+                self.close(i);
+            }
+        }
     }
 
     fn release(&mut self, i: usize) {
@@ -692,43 +770,7 @@ impl Walker<'_> {
                     children.push(i);
                 }
                 if rest.items > 0 {
-                    let r = Node {
-                        name: String::new(),
-                        path: child(path, "\u{2026}"),
-                        kind: NodeKind::Rest { count: rest.items },
-                        class: if in_trash { Class::Trash } else { Class::Smaller },
-                        id: 0,
-                        mtime: 0,
-                        size: 0,
-                        own: 0,
-                        vers: rest.vers,
-                        trash_b: rest.trash_b,
-                        blocks: rest.blocks,
-                        items: rest.items,
-                        oldest: rest.oldest,
-                        newest: rest.newest,
-                        in_trash,
-                        is_trash: false,
-                        trashed_at: None,
-                        versions: Vec::new(),
-                        children: Vec::new(),
-                        largest: Vec::new(),
-                        linked: rest.linked,
-                        undated: false,
-                        parent: Some(me),
-                    };
-                    // A Rest node is always allowed (it replaces nodes, never adds detail).
-                    self.live += 1;
-                    let ri = match self.free_slots.pop() {
-                        Some(i) => {
-                            self.nodes[i] = r;
-                            i
-                        }
-                        None => {
-                            self.nodes.push(r);
-                            self.nodes.len() - 1
-                        }
-                    };
+                    let ri = self.rest_node(path, in_trash, me, rest);
                     children.push(ri);
                 }
                 self.nodes[me].children = children;
@@ -844,6 +886,8 @@ fn built<'b, H: Held>(vol: &mut H, root: &str, budget: &'b Budget, config: Confi
         nodes: Vec::new(),
         free_slots: Vec::new(),
         live: 0,
+        bar: None,
+        thin_again: 0,
         bits: Bits::new(budget.max_bitmap_bytes),
         links: BTreeSet::new(),
         trash_dirs,
@@ -864,6 +908,7 @@ fn built<'b, H: Held>(vol: &mut H, root: &str, budget: &'b Budget, config: Confi
         Some(i) => i,
         None => return Err(Refusal::Budget { what: "nodes", seen: 0, limit: budget.max_nodes as u64 }),
     };
+    w.even(root_i);
     // Snapshots: their data reach, attributed after every live holder, lowest generation first.
     let mut snaps_in = vol.snapshots();
     snaps_in.sort_by_key(|s| s.generation);
@@ -943,6 +988,7 @@ fn built<'b, H: Held>(vol: &mut H, root: &str, budget: &'b Budget, config: Confi
         listed_truncated: w.truncated,
         config,
         free: Vec::new(),
+        late: None,
     })
 }
 
@@ -982,7 +1028,15 @@ impl Usage {
         if self.nodes[self.root].path == path {
             return Some(self.root);
         }
-        self.nodes.iter().position(|n| n.path == path && n.parent.is_some() && !matches!(n.kind, NodeKind::Rest { .. }))
+        // From folder to folder, not through every node: a lot asks this many times (KEY-TOGGLE, LEDGER SR1916).
+        let mut at = self.root;
+        loop {
+            let holds = |n: &Node| !matches!(n.kind, NodeKind::Rest { .. }) && path.strip_prefix(n.path.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('/'));
+            at = self.nodes[at].children.iter().copied().find(|&c| holds(&self.nodes[c]))?;
+            if self.nodes[at].path == path {
+                return Some(at);
+            }
+        }
     }
 
     /// The volume has snapshots (every exact figure is then at most, or pinned).

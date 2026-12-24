@@ -41,6 +41,7 @@
 //! `trash_core` bin, SMALLFIX4 / TRASHCORE B449) — never a hard delete, and never a second bin
 //! (the workspace `.una-trash/` this file kept is retired).
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use bandy::state::{BrowseEntry, BrowseKind, BrowseListing, FsOutcome, FsVerb};
@@ -48,6 +49,7 @@ use bandy::{MatrixEvent, Origin, SMessage, TabulaCommand};
 use usage_core::browse::{Mode, Reveal, Row, View, reveal};
 use usage_core::card::{Opener, opener_of};
 
+use crate::bin::rename_new;
 use crate::volume::StdVolume;
 
 // MATRIXCORE (SR99): the listing (exclusion, classification, order), the sandboxed resolver, the listing frame and
@@ -292,11 +294,10 @@ impl Finder {
             Err(o) => return o,
         };
         let target = parent.join(name);
-        if target.exists() {
-            return deny(format!("already exists: {name}"));
-        }
+        crate::bin::just_before(&target);
         match std::fs::create_dir(&target) {
             Ok(()) => FsOutcome::Ok { path: self.rel_of(&target) },
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => deny(format!("already exists: {name}")),
             Err(e) => io_outcome(&e, "new_folder"),
         }
     }
@@ -321,11 +322,10 @@ impl Finder {
             return deny("cannot rename the workspace root");
         };
         let dst = parent.join(name);
-        if dst.exists() {
-            return deny(format!("target already exists: {name}"));
-        }
-        match std::fs::rename(&src, &dst) {
+        // FINDER-NOT-OVER (LEDGER SR1919): the look and the rename are one step, so nothing that came in between is lost, nor a link to nowhere.
+        match rename_new(&src, &dst) {
             Ok(()) => FsOutcome::Ok { path: self.rel_of(&dst) },
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => deny(format!("target already exists: {name}")),
             Err(e) => io_outcome(&e, "rename"),
         }
     }
@@ -357,16 +357,10 @@ impl Finder {
             return deny("source has no file name");
         };
         let dst = dst_dir.join(name);
-        if dst.exists() {
-            return deny(format!("target already exists: {}", name.to_string_lossy()));
-        }
-        let res = if src.is_dir() {
-            copy_dir_recursive(&src, &dst)
-        } else {
-            std::fs::copy(&src, &dst).map(|_| ())
-        };
+        let res = if src.is_dir() { copy_dir_new(&src, &dst) } else { copy_new(&src, &dst) };
         match res {
             Ok(()) => FsOutcome::Ok { path: self.rel_of(&dst) },
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => deny(format!("target already exists: {}", name.to_string_lossy())),
             Err(e) => io_outcome(&e, "copy"),
         }
     }
@@ -397,11 +391,9 @@ impl Finder {
             return deny("source has no file name");
         };
         let dst = dst_dir.join(name);
-        if dst.exists() {
-            return deny(format!("target already exists: {}", name.to_string_lossy()));
-        }
-        match std::fs::rename(&src, &dst) {
+        match rename_new(&src, &dst) {
             Ok(()) => FsOutcome::Ok { path: self.rel_of(&dst) },
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => deny(format!("target already exists: {}", name.to_string_lossy())),
             Err(e) => io_outcome(&e, "move"),
         }
     }
@@ -567,8 +559,9 @@ fn parent_rel(rel: &str) -> String {
 
 /// Recursively copy `src` dir to `dst` (created fresh). Symlinks encountered
 /// inside are skipped (never followed), consistent with the Finder's law.
-fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dst)?;
+fn copy_dir_new(src: &Path, dst: &Path) -> std::io::Result<()> {
+    crate::bin::just_before(dst);
+    std::fs::create_dir(dst)?;
     for entry in std::fs::read_dir(src)? {
         let entry = entry?;
         let ft = entry.file_type()?;
@@ -578,10 +571,69 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
         let from = entry.path();
         let to = dst.join(entry.file_name());
         if ft.is_dir() {
-            copy_dir_recursive(&from, &to)?;
+            copy_dir_new(&from, &to)?;
         } else if ft.is_file() {
-            std::fs::copy(&from, &to)?;
+            copy_new(&from, &to)?;
         }
     }
     Ok(())
+}
+
+/// A file copied into a new one: never into something that is there, nor through a link that is.
+fn copy_new(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let mut from = std::fs::File::open(src)?;
+    let mode = from.metadata()?.permissions();
+    crate::bin::just_before(dst);
+    let mut to = std::fs::OpenOptions::new().write(true).create_new(true).open(dst)?;
+    std::io::copy(&mut from, &mut to)?;
+    to.set_permissions(mode)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bin::JUST_BEFORE;
+
+    /// FINDER-NOT-OVER (LEDGER SR1919): what comes to the place in the last moment, or is a link to nowhere, is there afterwards as it was, and the
+    /// verb says no.
+    #[test]
+    fn findernotover_nothing_is_lost_to_a_verb() {
+        type Verb = fn(&Finder) -> FsOutcome;
+        let verbs: [(&str, Verb); 5] = [
+            ("to.txt", |f| f.rename("from.txt", "to.txt")),
+            ("dir/from.txt", |f| f.mv("from.txt", "dir")),
+            ("dir/from.txt", |f| f.copy("from.txt", "dir")),
+            ("dir/deep", |f| f.copy("deep", "dir")),
+            ("new", |f| f.new_folder("", "new")),
+        ];
+        for (place, verb) in verbs {
+            for link in [false, true] {
+                let d = tempfile::tempdir().unwrap();
+                let top = std::fs::canonicalize(d.path()).unwrap();
+                for p in ["dir", "deep"] {
+                    std::fs::create_dir(top.join(p)).unwrap();
+                }
+                std::fs::write(top.join("from.txt"), "mine").unwrap();
+                std::fs::write(top.join("deep/x"), "mine").unwrap();
+                let (at, outside) = (top.join(place), top.join("nowhere"));
+                if link {
+                    std::os::unix::fs::symlink(&outside, &at).unwrap();
+                } else {
+                    let at = at.clone();
+                    JUST_BEFORE.set(Some(Box::new(move |p| if p == at { std::fs::write(p, "theirs").unwrap() })));
+                }
+                let said = verb(&Finder::new(top.clone()));
+                JUST_BEFORE.set(None);
+                assert!(matches!(&said, FsOutcome::Denied { reason } if reason.contains("already exists")), "{place}, a link {link}: {said:?}");
+                if link {
+                    assert_eq!(std::fs::read_link(&at).unwrap(), outside, "{place}");
+                    assert!(!outside.exists(), "{place}: written through the link");
+                } else {
+                    assert_eq!(std::fs::read_to_string(&at).unwrap(), "theirs", "{place}");
+                }
+                assert_eq!(std::fs::read_to_string(top.join("from.txt")).unwrap(), "mine", "{place}");
+                assert_eq!(std::fs::read_to_string(top.join("deep/x")).unwrap(), "mine", "{place}");
+            }
+        }
+    }
 }

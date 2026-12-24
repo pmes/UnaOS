@@ -425,3 +425,59 @@ fn freshgrid_idle_measure() {
     let (c, n) = (cpu() - c, f.looks() - n);
     println!("MEASURE left alone for {secs} s with 48 pictures of 5,000 on the screen: {:.1} lstat every 2 s, {:.2} ms of processor every 2 s, {:.4} % of one core", n as f64 * 2.0 / secs, c * 2000.0 / secs, c / secs * 100.0);
 }
+
+/// FRESH-NO-PICTURE (LEDGER SR1915): "no picture" is an answer of something too. A file that was not there, or was being saved at the very
+/// moment it was opened, is looked at again because it is another now; before, that answer was of nothing and stood for ever.
+#[test]
+fn freshgrid_no_picture_is_not_for_ever() {
+    let _alone = alone();
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path().join("p.png");
+    let svc = ThumbService::new(Config { deadline: LONG, ..Config::default() });
+    let mut c = svc.client(t.path().to_path_buf());
+    let w = c.watch();
+    let ask = Ask { path: "p.png".into(), kind: PreviewKind::Picture, max_w: 96, max_h: 72, max_bytes: 2048, max_lines: 6 };
+    let answer = |c: &mut matrix::thumbs::ThumbClient| {
+        let t = Instant::now();
+        loop {
+            c.pass();
+            match c.preview(&ask) {
+                Preview::Pending => assert!(t.elapsed() < LONG),
+                Preview::Still { still, .. } => return Some(still.rgba[0]),
+                _ => return None,
+            }
+            std::thread::yield_now();
+        }
+    };
+    let now = || {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::symlink_metadata(&p).unwrap(); // as the window's looker does: [`identity`] opens it, and may be refused in the middle of a save
+        vec![("p.png".to_string(), Identity { volume: m.dev(), object: m.ino(), len: m.len(), mtime_ns: matrix::thumbs::mtime_ns(&m), change: matrix::thumbs::change_of(&m) })]
+    };
+    assert_eq!(answer(&mut c), None, "it is not there");
+    std::fs::write(&p, png(64, 48, 40)).unwrap();
+    assert_eq!(w.overtaken(&now()), ["p.png"], "it is there now");
+    assert_eq!((answer(&mut c), w.overtaken(&now()).len()), (Some(40), 0));
+    // Saved without a pause while it is asked for: whatever the answer, it is known of what.
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let known = std::thread::scope(|s| {
+        s.spawn(|| {
+            let (a, b) = (png(64, 48, 50), png(65, 48, 60));
+            for _ in 0..400 {
+                std::fs::write(&p, &a).unwrap();
+                std::fs::write(&p, &b).unwrap();
+            }
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        let mut known = true;
+        while !done.load(std::sync::atomic::Ordering::Relaxed) {
+            answer(&mut c);
+            known &= w.identity("p.png").is_some();
+            w.overtaken(&now());
+        }
+        known
+    });
+    assert!(known, "an answer of nothing");
+    while { answer(&mut c); !w.overtaken(&now()).is_empty() } {}
+    assert_eq!(answer(&mut c), Some(60));
+}

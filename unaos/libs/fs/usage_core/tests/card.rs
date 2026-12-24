@@ -512,7 +512,7 @@ fn thumbheic_the_card_says_whose_picture_it_is() {
     let l = card::layout(&c, W);
     let said = |answer: Option<Preview>| {
         let mut t = Said(Vec::new());
-        let px = card::paint(&c, &l, answer.as_ref(), false, Some(&mut t));
+        let px = card::paint(&c, &l, answer.as_ref(), &Default::default(), false, Some(&mut t));
         assert_eq!(px.len() as i32, l.w * l.h * 4);
         assert!(t.0.iter().all(|x| x.1 < l.h - card::PAD), "inside the card");
         (t.0.into_iter().map(|x| x.0).collect::<Vec<_>>(), px)

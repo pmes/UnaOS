@@ -36,6 +36,7 @@ pub use demux_core::{Packet, ReadAt, ReadFault, Track};
 /// The bare-audio byte source a face's [`Host`] hands back (audio_core's, named here so a face need not link audio_core).
 pub use audio_core::io::Read as AudioRead;
 
+pub mod about; // MATRIX-CARD-MEDIA (SR1922): what a film or a sound says of itself, beside its picture
 pub mod cache;
 pub mod heif;
 pub mod page;
@@ -75,6 +76,8 @@ pub struct Caps {
     /// A film's bytes at most per poster (index and samples), and the largest header element it may read whole.
     pub film_bytes: u64,
     pub film_head: u64,
+    /// What is read at most for [`about::about`], of a film or a sound.
+    pub about_bytes: u64,
     /// A sound's bytes at most per strip, and its windows.
     pub sound_bytes: u64,
     pub windows: u32,
@@ -103,6 +106,7 @@ impl Caps {
         head: 256 << 10,
         film_bytes: 16 << 20,
         film_head: 16 << 20,
+        about_bytes: 4 << 20,
         sound_bytes: 4 << 20,
         windows: 40,
         window_ms: 250,
