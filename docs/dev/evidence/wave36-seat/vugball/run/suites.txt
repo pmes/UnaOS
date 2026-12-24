@@ -1,0 +1,6 @@
+The whole suites on 8f5c64c51, each once; no red.
+geom_core 79, brep_core 365, step_core 55, doc_core 303, vugface_core 144, vug-view 176, scan_core 53, photo_core 33, scan 18, photo 4: 1230 passed, 0 failed.
+Ignored tests, in release: doc_core 14, vug-view 40: 54 passed, 0 failed.
+Dependents compiled with their tests (--no-run): volmesh_core, fea_core.
+The release run draws every arc's frames again. Seven pictures or texts of earlier arcs differ from the kept ones and were put back, the same seven as in vugcross/run/suites.txt.
+The kept knob's mesh, at 0.3 mm 966 triangles and at 0.05 mm 5792: every edge has two triangles, none is without area, none is turned over.
