@@ -1021,6 +1021,11 @@ fn report(shape: &str, dof: usize, name: &str, setup: f64, iter_s: f64, it: usiz
 #[test]
 #[ignore]
 fn sr1469_precond() {
+    // A measuring tool, not a check: without what it reads it says so and stops, so that a run of every ignored test shows true reds only.
+    if let Some(v) = ["SR_SHAPE", "SR_H"].into_iter().find(|v| std::env::var(v).is_err()) {
+        println!("sr1469_precond: nothing measured, {v} is not set");
+        return;
+    }
     let name = std::env::var("SR_SHAPE").unwrap();
     let hs: Vec<f64> = std::env::var("SR_H").unwrap().split(',').map(|s| s.parse().unwrap()).collect();
     let only: Vec<String> = std::env::var("SR_ONLY").unwrap_or("today,ic0rcm,ic0nat,ic0f32,ic1,sa".into()).split(',').map(String::from).collect();

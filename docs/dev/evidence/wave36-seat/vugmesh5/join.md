@@ -76,6 +76,7 @@ again where the map vanishes, gored/sr1657-a-vanishing-map-read-again.txt. From 
 Dev, whole: volmesh_core 98, fea_core 218, doc_core 300, vugface_core 160, material_core 19, vug-view 171; none red, no pin turned.
 Every release-only test of the four crates, on de816d9ca: volmesh_core 9 of 9, fea_core 25 of 28, doc_core 20 of 20, vug-view 36 of 36. The three red
 in fea_core are no checks: sr1469_precond.rs, sr1470_thin.rs and sr1491_kinds.rs are measuring tools that take their part and size from the
-environment (`SR_SHAPE`, `THIN_T`, `KINDS_CASE`) and stop at once without it. They were so before this arc and are left as they are.
+environment (`SR_SHAPE`, `THIN_T`, `KINDS_CASE`) and stop at once without it. They were so before this arc; since the commit after SR1715 each
+prints the one variable it wants and passes, and with its variables set does what it did.
 Two frames, made again, take the key words feamulti's SR1795 and SR1799 wrote: feabond/05-keys-study ("on a load or a moved support ...", "M: they hold
 by friction, its coefficient typed") and feamulti/08-press-fit-typed ("M: friction"). Every other frame moved by seconds only.
