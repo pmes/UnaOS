@@ -201,6 +201,8 @@ pub struct View<X = ()> {
     pub grid: Option<crate::grid::GridTool>,
     /// THREAD-CALLOUT (SR1671): the open thread tool.
     pub thread: Option<crate::thread::ThreadTool>,
+    /// MAKE-VERIFY (SR1955): the make view (`q`).
+    pub make: crate::make::Make,
     /// The face's own state, reached through `Deref` (`view.photo` on the host face): the host's photo
     /// (VUGFACEPHOTO SR506), deviation map (VUGFACEDEVIATION SR525), report sheet and `:` line (VUGFACEGDTREPORTOPEN
     /// SR581), until those roads move into this core; `()` on the UnaOS face.
@@ -215,7 +217,7 @@ impl<X: Face> View<X> {
     /// A view at Home over `model`.
     pub fn new(model: &Model, size: (u32, u32), preset: Preset) -> View<X> {
         let camera = Camera { eye: Vec3::zero(), yaw: 0.0, pitch: 0.0, fov_y: 30f32.to_radians() };
-        let mut v = View { camera, preset, size: (size.0.max(1), size.1.max(1)), picked: None, cursor: (0.0, 0.0), drag: None, design: Default::default(), fillet: None, shell: None, hole: None, grid: None, thread: None, ext: X::default(), help: None, study: Default::default() }; // VUGFACEGDTREPORTOPEN (SR581): sheet, entry; VUGFACEFILLET (SR511): fillet; VUGFACEDEVIATION (SR525): deviation
+        let mut v = View { camera, preset, size: (size.0.max(1), size.1.max(1)), picked: None, cursor: (0.0, 0.0), drag: None, design: Default::default(), fillet: None, shell: None, hole: None, grid: None, thread: None, make: Default::default(), ext: X::default(), help: None, study: Default::default() }; // VUGFACEGDTREPORTOPEN (SR581): sheet, entry; VUGFACEFILLET (SR511): fillet; VUGFACEDEVIATION (SR525): deviation
         v.home(model);
         v
     }
@@ -292,6 +294,7 @@ impl<X: Face> View<X> {
         crate::grid::overlay(self, fr); // MODEL-KEYS (SR1649)
         crate::sweep::overlay(self, fr);
         // VUGFACEPHOTO (SR506): the proposal glyphs and the corner note over the sketch.
+        crate::make::overlay(self, fr); // MAKE-VERIFY (SR1955): the program over the part
         X::overlay_mid(self, fr); // VUGFACEDEVIATION (SR525): the map's corner, top-right
         // VUGFACETREE (SR513): the tree panel over everything.
         crate::journal::overlay(self, fr); crate::study::overlay(self, fr); X::overlay_top(self, fr); self.help_overlay(fr); // VUGSTUDYFACE (SR1443): the study screen over the model (the tree panel is not drawn while it is open) // VUGFACEGDTREPORTOPEN (SR581): the report sheet and the `:` line over the panel
@@ -354,6 +357,7 @@ impl<X: Face> View<X> {
         if let Some(r) = crate::hole::key(self, model, k) { return r; } // VUG-HOLE-FEATURE (SR1560): the hole tool's keys
         if let Some(r) = crate::grid::key(self, model, k) { return r; } // MODEL-KEYS (SR1649): `g`
         if let Some(r) = crate::thread::key(self, model, k) { return r; } // THREAD-CALLOUT (SR1671): `m`
+        if let Some(r) = crate::make::key(self, k) { return r; } // MAKE-VERIFY (SR1955): `q`
         if let Some(r) = crate::study::key(self, k) { return r; } // VUGSTUDYFACE (SR1443): the open study screen's keys (it yields to a sketch, a pull, an open edit, the edge tool, Save As)
         // VUGFACEPHOTO (SR506): the proposal keys (i, Tab, Enter / Backspace on the focused one) before the sketch's.
         if let Some(r) = X::key_first(self, k) {

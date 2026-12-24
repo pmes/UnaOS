@@ -123,10 +123,18 @@ fn a_thread_reads_writes_and_replays() {
         assert_eq!((t.made, t.said, t.pitch, t.size), (made, said, Some(pitch), Some("M6")), "{words}");
     }
     // A note on the shank says its pitch; the line itself says it louder.
-    let note = "thread n1 on=bolt face=[operand 0 [operand 1 [swept extrude cc]]] std=M6 pitch=0.5\n";
-    let with = |more: &str| study(&format!("{}{note}study t1 of=[bolt left right] h=14 quarter=2\n{HELD}{TOUCH}{}", PARTS, tight(5000.0, more))).bolt_threads[0];
-    assert_eq!((with("").pitch, with("").text()), (Some((0.5, PitchFrom::Note)), "M6 x 0.5".to_string()));
-    assert_eq!(with(" pitch=0.75").pitch, Some((0.75, PitchFrom::Line)));
+    let noted = |pitch: &str, more: &str| {
+        let note = format!("thread n1 on=bolt face=[operand 0 [operand 1 [swept extrude cc]]] std=M6 pitch={pitch}\n");
+        format!("{PARTS}{note}study t1 of=[bolt left right] h=14 quarter=2\n{HELD}{TOUCH}{}", tight(5000.0, more))
+    };
+    let with = |more: &str| study(&noted("0.75", more)).bolt_threads[0];
+    assert_eq!((with("").pitch, with("").text()), (Some((0.75, PitchFrom::Note)), "M6 x 0.75".to_string()));
+    assert_eq!(with(" pitch=1").pitch, Some((1.0, PitchFrom::Line)));
+    // A pitch the size has not, where this and the thread's own rules meet (old -> new: a note of 0.5 was read here): refused at the note.
+    let d = read(&noted("0.5", "")).unwrap();
+    let said = replay(&d, d.tol).failures[0].to_string();
+    println!("{said}");
+    assert!(said.contains("M6 has no pitch of 0.5 mm; it has 1 mm (coarse) and 0.75 mm (fine"), "{said}");
     for bad in [" thread=welded", " thread=none pitch=1", " pitch=0", " thread=2"] {
         let e = read(&doc("", &format!("{HELD}{TOUCH}{}", tight(5000.0, bad)))).unwrap_err();
         println!("{e}");

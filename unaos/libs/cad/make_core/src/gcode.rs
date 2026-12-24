@@ -75,6 +75,17 @@ pub fn num(o: &mut String, v: f64) {
     if t == "-0" { o.push('0') } else { o.push_str(t) }
 }
 
+/// `v` as the programs say it.
+pub(crate) fn said(v: f64) -> String {
+    let mut s = String::new();
+    num(&mut s, v);
+    s
+}
+
+/// The first line of a lathe's program (MAKE-TURN SR1959): the X-Z plane, X a radius, feeds a turn, the spindle's speed held, no nose
+/// compensation by the controller (the path has it already).
+const LATHE: &str = " G90 G18 G8 G95 G97 G40\n";
+
 fn word(o: &mut String, c: char, v: f64) {
     o.push(' ');
     o.push(c);
@@ -102,11 +113,41 @@ pub fn write(p: &Program, d: Dialect) -> Result<String, Refusal> {
         Units::Inch => "G20",
     });
     // Marlin takes one command per line.
-    o.push_str(if marlin { "\nG90\nM82\n" } else { " G90 G17 G94\n" });
+    let lathe = p.moves.first() == Some(&Move::Lathe);
+    if lathe && d != Dialect::LinuxCnc {
+        return Err(Refusal::Unsayable { dialect: d, at: 0, what: "turning (a lathe is driven through LinuxCNC only)" });
+    }
+    o.push_str(if marlin { "\nG90\nM82\n" } else if lathe { LATHE } else { " G90 G17 G94\n" });
     let mut pos: Option<Vec3> = None;
+    let mut turns = 0.0f64;
     for (i, mv) in p.moves.iter().enumerate() {
         let no = |what: &'static str| Refusal::Unsayable { dialect: d, at: i, what };
+        if lathe {
+            match mv {
+                Move::Rapid { to } | Move::Linear { to, .. } => {
+                    if to.y != 0.0 {
+                        return Err(no("a lathe has no Y"));
+                    }
+                    o.push_str(if matches!(mv, Move::Rapid { .. }) { "G0" } else { "G1" });
+                    word(&mut o, 'X', to.x);
+                    word(&mut o, 'Z', to.z);
+                    if let Move::Linear { feed, .. } = mv {
+                        if !(turns > 0.0) {
+                            return Err(no("a feed a turn with the spindle still"));
+                        }
+                        word(&mut o, 'F', *feed / turns);
+                    }
+                    o.push('\n');
+                    continue;
+                }
+                Move::Lathe if i == 0 => continue,
+                Move::Spindle(s) => turns = if let Spin::Cw(r) | Spin::Ccw(r) = s { *r } else { 0.0 },
+                Move::Arc { .. } | Move::Extrude { .. } | Move::Power { .. } => return Err(no("that move on a lathe")),
+                _ => {}
+            }
+        }
         match mv {
+            Move::Lathe => return Err(no("the lathe's mode after a move")),
             Move::Rapid { to } => {
                 o.push_str("G0");
                 xyz(&mut o, *to);
@@ -277,6 +318,7 @@ pub fn read(text: &str, d: Dialect) -> Result<Program, Refusal> {
     let mut tsel: Option<u32> = None;
     let mut spin: Option<bool> = None;
     let mut s_val: Option<f64> = None;
+    let mut lathe = false;
 
     for (ln0, raw) in text.lines().enumerate() {
         let line = ln0 + 1;
@@ -376,7 +418,16 @@ pub fn read(text: &str, d: Dialect) -> Result<Program, Refusal> {
         for (v, s) in &gs {
             match int(*v) {
                 g @ 0..=3 => motion = Some(g),
+                17 | 94 if lathe => return Err(unsup(format!("G{} (after a lathe's first line)", s))),
                 17 | 94 | 54 => {}
+                // MAKE-TURN (SR1959): a lathe's first line, whole or not at all.
+                18 if d == Dialect::LinuxCnc && moves.iter().all(|m| matches!(m, Move::Comment(_))) && [8, 95].iter().all(|k| gs.iter().any(|g| int(g.0) == *k)) => {
+                    lathe = true;
+                    pos[1] = Some(0.0);
+                    moves.insert(0, Move::Lathe);
+                }
+                8 | 95 if d == Dialect::LinuxCnc && gs.iter().any(|g| int(g.0) == 18) => {}
+                40 | 97 if lathe => {}
                 20 | 21 => {
                     let u = if int(*v) == 20 { Units::Inch } else { Units::Mm };
                     if units.is_some_and(|u0| u0 != u) {
@@ -507,7 +558,12 @@ pub fn read(text: &str, d: Dialect) -> Result<Program, Refusal> {
                     Move::Extrude { to, e: e_word.unwrap_or(0.0), feed: f }
                 }
                 0 => Move::Rapid { to },
+                1 if lathe => {
+                    let turns = s_val.filter(|_| spin.is_some()).ok_or(parse("a feed a turn with the spindle still"))?;
+                    Move::Linear { to, feed: feed.ok_or(parse("feed unset"))? * turns }
+                }
                 1 => Move::Linear { to, feed: feed.ok_or(parse("feed unset"))? },
+                _ if lathe => return Err(unsup("an arc on a lathe".to_string())),
                 _ => {
                     let cw = mode == 2;
                     let (sx, sy) = match (start[0], start[1]) {

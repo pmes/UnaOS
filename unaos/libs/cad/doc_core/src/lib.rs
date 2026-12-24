@@ -126,6 +126,9 @@ use alloc::vec::Vec;
 
 mod diff;
 pub mod expr; // VUGDOCPARAM (SR1334)
+pub mod follow; // MAKE-FOLLOW (SR1957)
+pub mod turning; // MAKE-TURN (SR1959)
+pub mod make; // MAKE-VERIFY (SR1955)
 pub mod hole; // VUG-HOLE-FEATURE (SR1560)
 mod from_sketch; // VUGDOCFROMSKETCH (SR516)
 mod intent;
@@ -317,8 +320,14 @@ pub enum Stmt {
     Tool(Tool),
     Stock(Stock),
     Fixture(Fixture),
+    /// MAKE-VERIFY (SR1955): `setup [under=<mm>] [chuck=<mm>]`, one a document, how the stock stands on the machine ([`make`]). An older build refuses it
+    /// `UnknownVerb`.
+    Setup(make_core::Setup),
     /// An Op on a feature (BP-vug-3); the refused variants are data like the rest.
     Op { id: String, on: String, op: Op },
+    /// MAKE-FOLLOW (SR1957): an operation that takes its places, outline and depth from the feature `on` at replay ([`follow`]). An older
+    /// build refuses it by its missing key.
+    From { id: String, on: String, op: follow::FromOp },
     Scan { id: String, path: String, pose: Pose, confidence: f64 },
     // VUGFACEFILLET (SR511): a fillet / chamfer of the feature `on`'s edges, each edge named by its persistent brep_core
     // `Name` (written as four words `[op role a b]`), resolved by replay against the feature's replayed solid.
@@ -662,6 +671,7 @@ impl Stmt {
             | Stmt::Revolve { id, .. }
             | Stmt::Sweep { id, .. }
             | Stmt::Op { id, .. }
+            | Stmt::From { id, .. }
             | Stmt::Scan { id, .. } | Stmt::Fillet { id, .. } | Stmt::Chamfer { id, .. } => Some(id), // VUGFACEFILLET (SR511)
             Stmt::Machine(m) => Some(&m.id),
             Stmt::Combined { feature, .. } => feature.id(), // VUGDOCBOOL (SR1332)
@@ -675,7 +685,7 @@ impl Stmt {
             Stmt::Contact { id, .. } => Some(id), // FEA-CONTACT (SR1636)
             Stmt::Thread { id, .. } => Some(id), // THREAD-CALLOUT (SR1671)
             Stmt::Material { id, .. } | Stmt::Study { id, .. } | Stmt::Support { id, .. } | Stmt::Load { id, .. } | Stmt::Heat { id, .. } => Some(id), // VUGSTUDY (SR1370)
-            Stmt::Axis(_) | Stmt::Tool(_) | Stmt::Stock(_) | Stmt::Fixture(_) | Stmt::Photo { .. } => None, // VUGDOCPHOTOREF (SR652)
+            Stmt::Axis(_) | Stmt::Tool(_) | Stmt::Stock(_) | Stmt::Fixture(_) | Stmt::Setup(_) | Stmt::Photo { .. } => None, // VUGDOCPHOTOREF (SR652)
         }
     }
 
@@ -722,7 +732,7 @@ impl Stmt {
                 }
                 v
             }
-            Stmt::Op { on, .. } | Stmt::Fillet { on, .. } | Stmt::Chamfer { on, .. } => alloc::vec![on.as_str()],
+            Stmt::Op { on, .. } | Stmt::From { on, .. } | Stmt::Fillet { on, .. } | Stmt::Chamfer { on, .. } => alloc::vec![on.as_str()],
             // VUGDOCBOOL (SR1332): the feature's references, then its body; a boolean's two bodies.
             Stmt::Combined { feature, into, .. } => {
                 let mut v = feature.refs();
@@ -754,6 +764,7 @@ impl Stmt {
             | Stmt::Tool(_)
             | Stmt::Stock(_)
             | Stmt::Fixture(_)
+            | Stmt::Setup(_)
             | Stmt::Scan { .. } | Stmt::Photo { .. } => Vec::new(), // VUGDOCPHOTOREF (SR652)
         }
     }
@@ -829,6 +840,7 @@ pub enum What {
     SecondMachine,
     /// A second stock for the one machine.
     SecondStock,
+    SecondSetup,
     /// An axis / tool / stock / fixture before the machine it belongs to.
     Orphan,
     /// A token where `key=value` is expected.
@@ -947,13 +959,14 @@ pub(crate) const AXES: [(&str, AxisId); 6] = [
     ("b", AxisId::B),
     ("c", AxisId::C),
 ];
-pub(crate) const TOOL_KINDS: [(&str, ToolKind); 6] = [
+pub(crate) const TOOL_KINDS: [(&str, ToolKind); 7] = [
     ("flat_end", ToolKind::FlatEnd),
     ("ball_end", ToolKind::BallEnd),
     ("drill", ToolKind::Drill),
     ("nozzle", ToolKind::Nozzle),
     ("beam", ToolKind::Beam),
     ("torch", ToolKind::Torch),
+    ("turning", ToolKind::Turning), // MAKE-TURN (SR1959)
 ];
 pub(crate) const SIDES: [(&str, Side); 2] = [("outside", Side::Outside), ("inside", Side::Inside)];
 /// The fold composed SR479 / SR483 onto the document: a pocket's `climb=` and a face's `along=` words.

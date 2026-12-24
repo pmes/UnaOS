@@ -57,6 +57,8 @@ pub enum SimRefusal {
     /// The lattice would hold more than `max` nodes (the memory bound: 4 bytes a node).
     TooLarge { cells: u64, max: u64 },
     BadParameter { what: &'static str },
+    /// The caller's watch said no (MAKE-VERIFY SR1955): nothing is held.
+    Stopped,
 }
 
 /// The simulation's knobs. `cell` defaults to DC / 8 of the smallest milling tool the program uses; `chord` (the most
@@ -134,6 +136,9 @@ impl Sim {
 pub struct StockSdf {
     h: f64,
     band: f64,
+    /// Where node 0 stands: the world's origin for [`simulate`]; for a check, half a cell off the stock's low corner, so that a cut that
+    /// ends exactly on a face of the stock leaves no sheet of half a cell there (MAKE-VERIFY SR1955).
+    o: Vec3,
     g0: [i32; 3],
     n: [usize; 3],
     data: Vec<f32>,
@@ -142,6 +147,27 @@ pub struct StockSdf {
 impl StockSdf {
     /// The stock at node spacing `h`, its box grown by two nodes; refused above `max_cells` nodes.
     pub fn new(stock: &Stock, h: f64, max_cells: u64) -> Result<StockSdf, SimRefusal> {
+        StockSdf::frame(stock, h, max_cells, false).map(|f| f.filled(stock))
+    }
+
+    /// The stock's distances on this frame.
+    pub(crate) fn filled(mut self, stock: &Stock) -> StockSdf {
+        let f = &mut self;
+        let (n, band) = (f.n, f.band);
+        f.data.reserve(n[0] * n[1] * n[2]);
+        for k in 0..n[2] {
+            for j in 0..n[1] {
+                for i in 0..n[0] {
+                    let s = stock_sdf(stock, f.pos(i, j, k));
+                    f.data.push(s.clamp(-band, band) as f32);
+                }
+            }
+        }
+        self
+    }
+
+    /// The lattice [`StockSdf::new`] fills, with no values yet: what a forecast reads.
+    pub(crate) fn frame(stock: &Stock, h: f64, max_cells: u64, straddle: bool) -> Result<StockSdf, SimRefusal> {
         if !(h.is_finite() && h > 0.0) {
             return Err(SimRefusal::BadParameter { what: "cell not positive" });
         }
@@ -155,7 +181,11 @@ impl StockSdf {
             }
             _ => {}
         }
-        let b = stock.aabb();
+        let mut b = stock.aabb();
+        let o = if straddle { b.min + Vec3::new(0.5 * h, 0.5 * h, 0.5 * h) } else { Vec3::ZERO };
+        if straddle {
+            b = Aabb3 { min: b.min - o, max: b.max - o };
+        }
         let lo = [floor((b.min.x - 2.0 * h) / h), floor((b.min.y - 2.0 * h) / h), floor((b.min.z - 2.0 * h) / h)];
         let hi = [ceil((b.max.x + 2.0 * h) / h), ceil((b.max.y + 2.0 * h) / h), ceil((b.max.z + 2.0 * h) / h)];
         let mut cells: u64 = 1;
@@ -172,17 +202,114 @@ impl StockSdf {
             return Err(SimRefusal::TooLarge { cells, max: max_cells });
         }
         let band = 2.0 * h;
-        let mut f = StockSdf { h, band, g0: [lo[0] as i32, lo[1] as i32, lo[2] as i32], n, data: Vec::new() };
-        f.data.reserve(cells as usize);
-        for k in 0..n[2] {
-            for j in 0..n[1] {
-                for i in 0..n[0] {
-                    let s = stock_sdf(stock, f.pos(i, j, k));
-                    f.data.push(s.clamp(-band, band) as f32);
+        Ok(StockSdf { h, band, o, g0: [lo[0] as i32, lo[1] as i32, lo[2] as i32], n, data: Vec::new() })
+    }
+
+    /// How many node distances carving `sw` asks for: the nodes of its box, an oblique piece's each worked out `GOLDEN_ITERS` + 4 times.
+    fn work(&self, sw: &Swept, tol: Tol) -> u64 {
+        let (b, g) = (sw.bounds(), self.band);
+        let (Some(rx), Some(ry), Some(rz)) = (
+            self.range(0, b.min.x - g, b.max.x + g),
+            self.range(1, b.min.y - g, b.max.y + g),
+            self.range(2, b.min.z - g, b.max.z + g),
+        ) else {
+            return 0;
+        };
+        let nodes = ((rx.1 - rx.0 + 1) * (ry.1 - ry.0 + 1) * (rz.1 - rz.0 + 1)) as u64;
+        match sw.path {
+            Path::Line { a, b } if (b.xy() - a.xy()).length() > tol.lin && fabs(b.z - a.z) > tol.lin => nodes * (GOLDEN_ITERS as u64 + 4),
+            _ => nodes,
+        }
+    }
+
+    /// The closed `part` (triangles facing out) on this lattice's own nodes: the same band-clamped distance, its sign by the
+    /// crossings of a line straight up beside each column of nodes (beside it, so no line runs in a wall that lies on the lattice).
+    /// None when a line crosses an odd number of triangles: the part is not closed.
+    /// `watch` hears the share of the triangles laid and stops the work by saying no.
+    pub(crate) fn of_part(&self, part: &[[Vec3; 3]], tol: Tol, watch: &mut dyn FnMut(f64) -> bool) -> Result<Option<StockSdf>, SimRefusal> {
+        let (h, n) = (self.h, self.n);
+        let mut data = alloc::vec![self.band; n[0] * n[1] * n[2]];
+        let mut cross: Vec<Vec<f64>> = alloc::vec![Vec::new(); n[0] * n[1]];
+        let (jx, jy) = (h * 1.6180339887e-4, h * 2.7182818284e-4);
+        for (nth, t) in part.iter().enumerate() {
+            if nth % 256 == 0 && !watch(nth as f64 / part.len() as f64) {
+                return Err(SimRefusal::Stopped);
+            }
+            let (lo, hi) = corners(t);
+            // A node farther from the triangle's plane than from another triangle need not be measured to this one.
+            let nn = (t[1] - t[0]).cross(t[2] - t[0]);
+            let nl = nn.magnitude();
+            let unit = if nl > tol.lin * tol.lin { nn * (1.0 / nl) } else { Vec3::ZERO };
+            let g = self.band;
+            if let (Some(rx), Some(ry), Some(rz)) =
+                (self.range(0, lo.x - g, hi.x + g), self.range(1, lo.y - g, hi.y + g), self.range(2, lo.z - g, hi.z + g))
+            {
+                for k in rz.0..=rz.1 {
+                    for j in ry.0..=ry.1 {
+                        for i in rx.0..=rx.1 {
+                            let id = self.idx(i, j, k);
+                            let q = self.pos(i, j, k);
+                            if fabs(unit.dot(q - t[0])) >= data[id] {
+                                continue;
+                            }
+                            let d = crate::geom::tri_dist(q, t, tol);
+                            if d < data[id] {
+                                data[id] = d;
+                            }
+                        }
+                    }
+                }
+            }
+            // The line through (x, y): on the same side of all three edges, each edge read from its lesser end, so that the two
+            // triangles of an edge agree.
+            if let (Some(rx), Some(ry)) = (self.range(0, lo.x - h, hi.x + h), self.range(1, lo.y - h, hi.y + h)) {
+                for j in ry.0..=ry.1 {
+                    for i in rx.0..=rx.1 {
+                        let c = self.pos(i, j, 0);
+                        let q = Vec2::new(c.x + jx, c.y + jy);
+                        let side = |a: Vec2, b: Vec2| -> f64 {
+                            if (a.x, a.y) <= (b.x, b.y) { (b - a).cross(q - a) } else { -(a - b).cross(q - b) }
+                        };
+                        let w = [side(t[1].xy(), t[2].xy()), side(t[2].xy(), t[0].xy()), side(t[0].xy(), t[1].xy())];
+                        if w.iter().all(|v| *v > 0.0) || w.iter().all(|v| *v < 0.0) {
+                            let s = w[0] + w[1] + w[2];
+                            cross[i + n[0] * j].push((t[0].z * w[0] + t[1].z * w[1] + t[2].z * w[2]) / s);
+                        }
+                    }
                 }
             }
         }
-        Ok(f)
+        if cross.iter().any(|c| c.len() % 2 != 0) {
+            return Ok(None);
+        }
+        let mut out = StockSdf { h, band: self.band, o: self.o, g0: self.g0, n, data: Vec::with_capacity(data.len()) };
+        for k in 0..n[2] {
+            for j in 0..n[1] {
+                for i in 0..n[0] {
+                    let z = self.pos(i, j, k).z;
+                    let inside = cross[i + n[0] * j].iter().filter(|c| **c < z).count() % 2 == 1;
+                    let d = data[self.idx(i, j, k)];
+                    out.data.push(if inside { -d } else { d } as f32);
+                }
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// How many node distances laying `part` on this lattice asks for at the most.
+    pub(crate) fn part_work(&self, part: &[[Vec3; 3]]) -> u64 {
+        let g = self.band;
+        let one = |t: &[Vec3; 3]| {
+            let (lo, hi) = corners(t);
+            let r = [self.range(0, lo.x - g, hi.x + g), self.range(1, lo.y - g, hi.y + g), self.range(2, lo.z - g, hi.z + g)];
+            r.iter().map(|r| r.map_or(0, |(a, b)| (b - a + 1) as u64)).product::<u64>()
+        };
+        part.iter().map(one).fold(0, u64::saturating_add)
+    }
+
+    /// The volume of material on the lattice (the linear rule of the module doc).
+    pub(crate) fn volume(&self) -> f64 {
+        self.volume_where(|_| true)
     }
 
     /// The node spacing.
@@ -201,7 +328,7 @@ impl StockSdf {
             (self.g0[0] + i as i32) as f64 * h,
             (self.g0[1] + j as i32) as f64 * h,
             (self.g0[2] + k as i32) as f64 * h,
-        )
+        ) + self.o
     }
 
     fn idx(&self, i: usize, j: usize, k: usize) -> usize {
@@ -219,6 +346,7 @@ impl StockSdf {
 
     /// The trilinear sample at `p`; outside the lattice, air (the band).
     pub fn sample(&self, p: Vec3) -> f64 {
+        let p = p - self.o;
         let f = [p.x / self.h - self.g0[0] as f64, p.y / self.h - self.g0[1] as f64, p.z / self.h - self.g0[2] as f64];
         let mut i0 = [0usize; 3];
         let mut t = [0f64; 3];
@@ -263,13 +391,15 @@ impl StockSdf {
     /// The node index range covering `[lo, hi]` along axis `a`, clipped to the lattice (`None` when disjoint).
     fn range(&self, a: usize, lo: f64, hi: f64) -> Option<(usize, usize)> {
         let g0 = self.g0[a] as f64;
+        let o = [self.o.x, self.o.y, self.o.z][a];
+        let (lo, hi) = (lo - o, hi - o);
         let i0 = (ceil(lo / self.h) - g0).max(0.0);
         let i1 = (floor(hi / self.h) - g0).min((self.n[a] - 1) as f64);
         if i0 > i1 { None } else { Some((i0 as usize, i1 as usize)) }
     }
 
-    /// Subtract one swept piece; the volume it removed.
-    fn carve(&mut self, sw: &Swept, tol: Tol) -> f64 {
+    /// Subtract one swept piece: the volume it removed, and where it raised a node's distance the most ([`Bite`]).
+    fn carve(&mut self, sw: &Swept, tol: Tol) -> Bite {
         let b = sw.bounds();
         let g = self.band;
         let (Some(rx), Some(ry), Some(rz)) = (
@@ -277,10 +407,11 @@ impl StockSdf {
             self.range(1, b.min.y - g, b.max.y + g),
             self.range(2, b.min.z - g, b.max.z + g),
         ) else {
-            return 0.0;
+            return Bite::default();
         };
         let h3 = self.h * self.h * self.h;
         let mut removed = 0.0;
+        let mut bite = Bite::default();
         for k in rz.0..=rz.1 {
             for j in ry.0..=ry.1 {
                 for i in rx.0..=rx.1 {
@@ -294,12 +425,17 @@ impl StockSdf {
                     if new > s {
                         let stored = new as f32;
                         removed += self.occ(s) - self.occ(stored as f64);
+                        if new - s > bite.deep {
+                            bite.deep = new - s;
+                            bite.at = self.pos(i, j, k);
+                        }
                         self.data[id] = stored;
                     }
                 }
             }
         }
-        removed * h3
+        bite.removed = removed * h3;
+        bite
     }
 
     /// The surface through scan_core's marching cubes (every node observed, weight 1).
@@ -311,8 +447,27 @@ impl StockSdf {
             })
         });
         let s = scan_core::mc::march_cells(origins, |g| self.value(g).map(|v| (v, 1.0f32)), self.h);
-        (s.positions, s.triangles)
+        (s.positions.into_iter().map(|p| p + self.o).collect(), s.triangles)
     }
+}
+
+/// The least and the greatest corner of a triangle's box.
+fn corners(t: &[Vec3; 3]) -> (Vec3, Vec3) {
+    (
+        Vec3::new(t[0].x.min(t[1].x).min(t[2].x), t[0].y.min(t[1].y).min(t[2].y), t[0].z.min(t[1].z).min(t[2].z)),
+        Vec3::new(t[0].x.max(t[1].x).max(t[2].x), t[0].y.max(t[1].y).max(t[2].y), t[0].z.max(t[1].z).max(t[2].z)),
+    )
+}
+
+/// What one swept piece did to the lattice (MAKE-VERIFY, LEDGER SR1955): the volume it removed, and `deep`, the most it raised a
+/// node's distance, at `at`. On an exact field a node `a` inside the surface whose distance to the tool is `e` rises by a - e, and
+/// a - e is above 0 only where the tool is inside the body: `deep` is never more than the true depth of the cut, and on a flat face it
+/// is that depth, whatever the cell.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Bite {
+    pub removed: f64,
+    pub deep: f64,
+    pub at: Vec3,
 }
 
 /// The exact signed distance of the stock (negative inside).
@@ -356,7 +511,7 @@ impl Profile {
                 Some(Profile::Poly { r, hc, top: t.lf.max(hc + tol.lin) })
             }
             ToolKind::BallEnd => Some(Profile::Capsule { r, top: t.lf.max(r) }),
-            ToolKind::Nozzle | ToolKind::Beam | ToolKind::Torch => None,
+            ToolKind::Nozzle | ToolKind::Beam | ToolKind::Torch | ToolKind::Turning => None,
         }
     }
 
@@ -656,10 +811,16 @@ pub fn simulate(
     params: SimParams,
     tol: Tol,
 ) -> Result<Sim, SimRefusal> {
-    // The cell: DC / 8 of the smallest milling tool the program uses, unless given.
-    let h = match params.cell {
-        Some(c) if c.is_finite() && c > tol.lin => c,
-        Some(_) => return Err(SimRefusal::BadParameter { what: "cell not above tol.lin" }),
+    let h = cell_of(p, m, params.cell, tol)?;
+    let field = StockSdf::new(stock, h, params.max_cells)?;
+    run(p, m, field, fixtures, params, tol, &mut |_| true).map(|(s, _)| s)
+}
+
+/// The cell: DC / 8 of the smallest milling tool the program uses, unless given.
+pub(crate) fn cell_of(p: &Program, m: &Machine, cell: Option<f64>, tol: Tol) -> Result<f64, SimRefusal> {
+    match cell {
+        Some(c) if c.is_finite() && c > tol.lin => Ok(c),
+        Some(_) => Err(SimRefusal::BadParameter { what: "cell not above tol.lin" }),
         None => {
             let used = m.loaded.into_iter().chain(p.moves.iter().filter_map(|mv| match mv {
                 Move::ToolChange { tool } => Some(*tool),
@@ -674,25 +835,73 @@ pub fn simulate(
             if !dc.is_finite() {
                 return Err(SimRefusal::NoMillingTool);
             }
-            dc / 8.0
+            Ok(dc / 8.0)
         }
-    };
+    }
+}
+
+/// What simulating `p` on `frame`'s lattice asks for, in node distances, without carving: [`crate::verify::forecast`].
+pub(crate) fn work(p: &Program, m: &Machine, frame: &StockSdf, params: SimParams, tol: Tol) -> Result<u64, SimRefusal> {
+    let chord = params.chord.unwrap_or(frame.h / 4.0);
+    let (mut tool, mut pos, mut sum) = (m.loaded.and_then(|n| m.tool(n)), None::<Vec3>, 0u64);
+    for (i, mv) in p.moves.iter().enumerate() {
+        let to = match mv {
+            Move::Rapid { to } | Move::Linear { to, .. } | Move::Arc { to, .. } => *to,
+            Move::ToolChange { tool: n } => {
+                tool = Some(m.tool(*n).ok_or(SimRefusal::UnknownTool { at: i, tool: *n })?);
+                continue;
+            }
+            Move::Home => {
+                pos = None;
+                continue;
+            }
+            Move::Extrude { .. } => return Err(SimRefusal::NotSimulated { at: i, what: "Extrude" }),
+            _ => continue,
+        };
+        let t = tool.ok_or(SimRefusal::NoTool { at: i })?;
+        let prof = Profile::of(t, tol).ok_or(SimRefusal::ToolNotSimulated { at: i, tool: t.number })?;
+        let (s, placed) = match pos {
+            Some(s) => (s, mv.clone()),
+            None => (to, Move::Linear { to, feed: 0.0 }),
+        };
+        for path in pieces(&placed, s, chord, tol) {
+            sum = sum.saturating_add(frame.work(&Swept { path, tool: prof, tol }, tol));
+        }
+        pos = Some(to);
+    }
+    Ok(sum)
+}
+
+/// [`simulate`] on a lattice already made (the stock, or the finished part: [`crate::verify`]), and each motion move's deepest
+/// [`Bite`] beside [`Sim::per_move`], in its order. `watch` hears the share of the moves done before each and stops the run by saying no.
+pub(crate) fn run(
+    p: &Program,
+    m: &Machine,
+    mut field: StockSdf,
+    fixtures: &[Fixture],
+    params: SimParams,
+    tol: Tol,
+    watch: &mut dyn FnMut(f64) -> bool,
+) -> Result<(Sim, Vec<Bite>), SimRefusal> {
+    let h = field.h;
     let chord = match params.chord {
         Some(c) if c.is_finite() && c > 0.0 => c,
         Some(_) => return Err(SimRefusal::BadParameter { what: "chord not positive" }),
         None => h / 4.0,
     };
     let rapid_mm3 = params.rapid_mm3.unwrap_or(0.5 * h * h * h);
-    let mut field = StockSdf::new(stock, h, params.max_cells)?;
-
     let mut tool: Option<&Tool> = m.loaded.and_then(|n| m.tool(n));
     let mut pos: Option<Vec3> = None;
     let mut per_move = Vec::new();
+    let mut bites: Vec<Bite> = Vec::new();
     let mut gouges: Vec<Gouge> = Vec::new();
     let mut rapid_cuts = Vec::new();
     let (mut removed_mm3, mut max_engagement) = (0.0f64, 0.0f64);
 
     for (i, mv) in p.moves.iter().enumerate() {
+        if !watch(i as f64 / p.moves.len() as f64) {
+            return Err(SimRefusal::Stopped);
+        }
         let to = match mv {
             Move::Rapid { to } | Move::Linear { to, .. } | Move::Arc { to, .. } => *to,
             Move::ToolChange { tool: n } => {
@@ -715,6 +924,7 @@ pub fn simulate(
         };
         let eng = engagement(&field, &placed, s, prof.r(), tol);
         let mut removed = 0.0;
+        let mut bite = Bite::default();
         for path in pieces(&placed, s, chord, tol) {
             let sw = Swept { path, tool: prof, tol };
             for fx in fixtures {
@@ -725,17 +935,23 @@ pub fn simulate(
                     gouges.push(Gouge { at: i, fixture: fx.name.clone() });
                 }
             }
-            removed += field.carve(&sw, tol);
+            let b = field.carve(&sw, tol);
+            removed += b.removed;
+            if b.deep > bite.deep {
+                bite = b;
+            }
         }
         if matches!(mv, Move::Rapid { .. }) && removed > rapid_mm3 {
             rapid_cuts.push(RapidCut { at: i, removed_mm3: removed });
         }
         removed_mm3 += removed;
         max_engagement = max_engagement.max(eng);
+        bite.removed = removed;
+        bites.push(bite);
         per_move.push(MoveSim { at: i, removed_mm3: removed, engagement: eng });
         pos = Some(to);
     }
 
     let mesh = if params.mesh { Some(field.mesh()) } else { None };
-    Ok(Sim { removed_mm3, per_move, gouges, rapid_cuts, max_engagement, mesh, field })
+    Ok((Sim { removed_mm3, per_move, gouges, rapid_cuts, max_engagement, mesh, field }, bites))
 }

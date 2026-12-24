@@ -23,6 +23,7 @@ pub mod keys; // VUGFACE-KEYNAMES (SR1468): the host edge, host spellings and ba
 pub mod fillet;
 pub mod export; // EXPORT (SR1523): `export <path>` on the `:` line, the core's bytes through gneiss_pal's one writer
 pub mod deviation; // VUGFACEDEVIATION (SR525): a scan against its design document, in the band's colours
+pub mod make; // MAKE-VERIFY (SR1955): the make view's worker thread
 pub mod study; // VUGSTUDYFACE (SR1444): the study screen's worker thread
 
 use bandy::SMessage;
@@ -60,6 +61,8 @@ pub struct Viewer {
     /// VUGSTUDYFACE (SR1444): the study screen's job running on its own thread (one at a time), and what wakes the
     /// window's controller when it sends a message (None headless: `run_pending_here` runs a job on this thread).
     pub worker: Option<study::Worker>,
+    /// MAKE-VERIFY (SR1955): the check of a program, running on its own thread.
+    pub maker: Option<make::Worker>,
     pub wake: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
 }
 
@@ -67,7 +70,7 @@ impl Viewer {
     pub fn new(model: Model, title: &str, size: (u32, u32), preset: Preset) -> Viewer {
         let mut view = View::new(&model, size, preset);
         view.study.limits = study::STUDY_LIMITS; // VUGSTUDYFACE (SR1444): the machine's limits, set once
-        Viewer { model, view, title: title.to_string(), save_to: None, claimed: false, export_armed: None, name: title.to_string(), photo_doc: None, photo_frame: None, worker: None, wake: None } // VUGDOCPHOTOREF (SR652): photo_doc; VUGDOCPHOTOREFCROP (SR660): photo_frame
+        Viewer { model, view, title: title.to_string(), save_to: None, claimed: false, export_armed: None, name: title.to_string(), photo_doc: None, photo_frame: None, worker: None, maker: None, wake: None } // VUGDOCPHOTOREF (SR652): photo_doc; VUGDOCPHOTOREFCROP (SR660): photo_frame
     }
 
     /// VUGFACEPHOTO (SR506): THE open road — a .png / .jpg / .jpeg (else any file pixel_core recognises that is not a
@@ -160,7 +163,7 @@ impl Viewer {
             self.view.key(&self.model, k)
         };
         deviation::follow(self); photo::follow(self); self.retitle(); // VUGFACEDEVIATIONJOURNAL (SR550): a journal map re-measures when the document moved; VUGFACEPHOTOCROPSAVE (SR640): a saved crop re-opens through the open road
-        self.pump() | r // VUGSTUDYFACE (SR1444)
+        self.pump() | self.pump_make() | r // VUGSTUDYFACE (SR1444)
     }
 
     /// One window message; true when the frame must be redrawn (or resent).
@@ -193,7 +196,7 @@ impl Viewer {
             _ => false,
         };
         deviation::follow(self); self.retitle(); // VUGFACEDEVIATIONJOURNAL (SR550): follow the journal; VUGFACESAVE (SR534): a release commits a stroke; the title's mark follows the document
-        self.pump() | r // VUGSTUDYFACE (SR1444): the study worker's messages, a stop asked, a job left
+        self.pump() | self.pump_make() | r // VUGSTUDYFACE (SR1444): the study worker's messages, a stop asked, a job left
     }
 
     /// VUGSTUDYFACE (SR1444): THE WORKER'S PUMP, after every input: the stop the screen asked is passed to the thread;
@@ -231,7 +234,7 @@ impl Viewer {
     /// `--keys "xr"` shows the result in the PNG).
     pub fn run_pending_here(&mut self) -> bool {
         let t = std::time::Instant::now();
-        vugface_core::study::run_here(&mut self.view, &mut || t.elapsed().as_secs_f64(), &mut |_| true)
+        self.run_make_here() | vugface_core::study::run_here(&mut self.view, &mut || t.elapsed().as_secs_f64(), &mut |_| true)
     }
 
     /// Render the current view as the surface's whole frame.

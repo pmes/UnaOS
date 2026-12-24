@@ -318,6 +318,15 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             w.out.push_str("tool");
             w.u("number", t.number as u64);
             w.w("kind", word_of(&TOOL_KINDS, t.kind));
+            if t.kind == make_core::ToolKind::Turning {
+                // MAKE-TURN (SR1959): its own words.
+                w.f("re", 0.5 * t.dc);
+                w.f("lead", t.sig);
+                w.f("back", t.ramp_deg.unwrap_or(0.0));
+                w.f("lf", t.lf);
+                w.f("apmx", t.apmx);
+                return;
+            }
             w.f("dc", t.dc);
             w.f("lf", t.lf);
             w.f("apmx", t.apmx);
@@ -359,7 +368,80 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             }
             w.out.push(']');
         }
+        Stmt::Setup(u) => {
+            w.out.push_str("setup");
+            if u.under != 0.0 {
+                w.f("under", u.under);
+            }
+            if u.chuck != 0.0 {
+                w.f("chuck", u.chuck);
+            }
+        }
         Stmt::Op { id, on, op } => write_op(w, id, on, op),
+        // MAKE-FOLLOW (SR1957): the short form, its keys in the typed form's order.
+        Stmt::From { id, on, op } => {
+            use crate::follow::FromOp;
+            if let FromOp::Slice { chord, up, print } = op {
+                w.head("slice", id);
+                w.w("on", on);
+                write_slice(w, &print.params);
+                w.f("chord", *chord);
+                if print.overhang != crate::follow::OVERHANG {
+                    w.f("overhang", print.overhang);
+                }
+                if print.air != crate::follow::AIR {
+                    w.f("air", print.air);
+                }
+                if *up != [0.0, 0.0, 1.0] {
+                    w.v3("up", make_core::Vec3::new(up[0], up[1], up[2]));
+                }
+                return;
+            }
+            if let FromOp::Turn { step, leave, chord, from, to, flip, tool, feed, finish, rpm } = op {
+                w.head("turn", id);
+                w.w("on", on);
+                w.f("step", *step);
+                w.f("leave", *leave);
+                w.f("chord", *chord);
+                for (k, v) in [("from", from), ("to", to)] {
+                    if let Some(v) = v {
+                        w.f(k, *v);
+                    }
+                }
+                if *flip {
+                    w.w("flip", "yes");
+                }
+                w.u("tool", *tool as u64);
+                w.f("feed", *feed);
+                w.f("finish", *finish);
+                w.f("rpm", *rpm);
+                return;
+            }
+            let (verb, chord, tool, feeds) = match op {
+                FromOp::Drill { tool, feeds, .. } => ("drill", None, tool, feeds),
+                FromOp::Pocket { chord, tool, feeds, .. } => ("pocket", Some(chord), tool, feeds),
+                FromOp::Contour { chord, tool, feeds } => ("contour", Some(chord), tool, feeds),
+                FromOp::Turn { .. } | FromOp::Slice { .. } => return,
+            };
+            w.head(verb, id);
+            w.w("on", on);
+            if let FromOp::Drill { peck, .. } = op {
+                w.f("peck", *peck);
+            }
+            if let FromOp::Pocket { stepover, .. } = op {
+                w.f("stepover", *stepover);
+            }
+            if let Some(c) = chord {
+                w.f("chord", *c);
+            }
+            if let FromOp::Pocket { climb, .. } = op {
+                w.w("climb", word_of(&YESNO, *climb));
+            }
+            w.u("tool", *tool as u64);
+            w.f("feed", feeds.feed);
+            w.f("plunge", feeds.plunge);
+            w.f("rpm", feeds.rpm);
+        }
         // VUGFACEFILLET (SR511): the edge edits.
         Stmt::Fillet { id, on, edges, r } => write_edit(w, "fillet", id, on, &index_words(edges), &[("r", *r)]),
         Stmt::Chamfer { id, on, edges, d1, d2 } => {
@@ -824,23 +906,7 @@ fn write_op(w: &mut W, id: &str, on: &str, op: &Op) {
                 w.out.push(']');
             }
             w.out.push(']');
-            w.u("tool", params.tool as u64);
-            w.f("layer_h", params.layer_h);
-            w.f("first_layer", params.first_layer);
-            w.f("width", params.width);
-            w.u("perimeters", params.perimeters as u64);
-            w.f("density", params.density);
-            w.u("top_layers", params.top_layers as u64);
-            w.u("bottom_layers", params.bottom_layers as u64);
-            w.f("filament", params.filament);
-            w.f("print_feed", params.print_feed);
-            w.f("first_layer_feed", params.first_layer_feed);
-            w.f("retract", params.retract);
-            w.f("retract_feed", params.retract_feed);
-            w.f("retract_min_travel", params.retract_min_travel);
-            w.f("z_hop", params.z_hop);
-            w.f("hotend_c", params.hotend_c);
-            w.f("bed_c", params.bed_c);
+            write_slice(w, params);
         }
         Op::PrintLayers { slices, tool } => {
             w.head("print_layers", id);
@@ -915,4 +981,25 @@ fn write_edit(w: &mut W, verb: &str, id: &str, on: &str, edges: &[String], vals:
     for (k, x) in vals {
         w.f(k, *x);
     }
+}
+
+/// A slice's figures, both forms'.
+fn write_slice(w: &mut W, params: &make_core::SliceParams) {
+    w.u("tool", params.tool as u64);
+    w.f("layer_h", params.layer_h);
+    w.f("first_layer", params.first_layer);
+    w.f("width", params.width);
+    w.u("perimeters", params.perimeters as u64);
+    w.f("density", params.density);
+    w.u("top_layers", params.top_layers as u64);
+    w.u("bottom_layers", params.bottom_layers as u64);
+    w.f("filament", params.filament);
+    w.f("print_feed", params.print_feed);
+    w.f("first_layer_feed", params.first_layer_feed);
+    w.f("retract", params.retract);
+    w.f("retract_feed", params.retract_feed);
+    w.f("retract_min_travel", params.retract_min_travel);
+    w.f("z_hop", params.z_hop);
+    w.f("hotend_c", params.hotend_c);
+    w.f("bed_c", params.bed_c);
 }

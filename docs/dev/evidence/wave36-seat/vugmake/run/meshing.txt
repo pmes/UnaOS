@@ -1,0 +1,12 @@
+MESH 10-hand-wheel replay 0.09 s
+MESH 10-hand-wheel chord 0.01: 229136 triangles 23.52 s
+MESH 10-hand-wheel chord 0.02: 99496 triangles 8.32 s
+MESH 10-hand-wheel chord 0.05: 46730 triangles 2.18 s
+MESH 14-bend-with-drain replay 0.02 s
+MESH 14-bend-with-drain chord 0.01: 150090 triangles 17.30 s
+MESH 14-bend-with-drain chord 0.02: 97138 triangles 7.71 s
+MESH 14-bend-with-drain chord 0.05: 32374 triangles 1.84 s
+MESH 08-gear-blank replay 0.06 s
+MESH 08-gear-blank chord 0.01: 34290 triangles 0.61 s
+MESH 08-gear-blank chord 0.02: 19248 triangles 0.25 s
+MESH 08-gear-blank chord 0.05: 9196 triangles 0.10 s

@@ -1,0 +1,48 @@
+A ring of holes runs the other way
+  unaos/libs/cad/doc_core/src/follow.rs: `libm::sincos(step * k as f64)` -> `libm::sincos(-step * k as f64)`
+  red: a_ring_of_holes_and_one_a_later_step_took_away, the_kept_parts_are_made
+  put back, byte for byte: True
+A grid is drilled column by column
+  unaos/libs/cad/doc_core/src/follow.rs: `let t = d * i as f64 + e * j as f64;` -> `let t = d * ((i + j * count) / n) as f64 + e * ((i + j * count) % n) as f64;`
+  red: the_holes_follow_the_design
+  put back, byte for byte: True
+The drill's point stops inside a through hole
+  unaos/libs/cad/doc_core/src/follow.rs: `None => floor - point(t.sig),` -> `None => floor,`
+  red: the_holes_follow_the_design, the_kept_parts_are_made, what_does_not_open_upwards_is_a_second_setup
+  put back, byte for byte: True
+Any drill for any hole
+  unaos/libs/cad/doc_core/src/follow.rs: `if libm::fabs(t.dc - d) > tol.lin {` -> `if false {`
+  red: the_holes_follow_the_design
+  put back, byte for byte: True
+A round in the metal is cut short
+  unaos/libs/cad/doc_core/src/follow.rs: `let far = r / libm::cos(0.5 * step);` -> `let far = r;`
+  red: a_round_made_of_straight_sides_leaves_metal
+  put back, byte for byte: True
+A pocket goes below the body
+  unaos/libs/cad/doc_core/src/follow.rs: `let floor = a.max(lo);` -> `let floor = a;`
+  red: the_pocket_follows_the_cut
+  put back, byte for byte: True
+A cut from below is not noticed
+  unaos/libs/cad/doc_core/src/follow.rs: `if b < hi - tol.lin && covered(` -> `if false && covered(`
+  red: what_does_not_open_upwards_is_a_second_setup
+  put back, byte for byte: True
+A hub in a dish is a second outline
+  unaos/libs/cad/doc_core/src/follow.rs: `any(|(j, b)| i != j && holds(` -> `any(|(j, b)| i == usize::MAX && i != j && holds(`
+  red: the_kept_parts_are_made
+  put back, byte for byte: True
+The contour runs on the mesh, not outside the round
+  unaos/libs/cad/make_core/src/op.rs: `&lean, true, tol)?, by, tol)?;` -> `&lean, true, tol)?, 0.01 * by, tol)?;`
+  red: a_contour_round_a_disc_never_comes_nearer_than_the_tool, the_kept_parts_are_made
+  put back, byte for byte: True
+What stands out past the outline is not noticed
+  unaos/libs/cad/doc_core/src/follow.rs: `if m.positions.iter().any(|p| !holds(` -> `if false && m.positions.iter().any(|p| !holds(`
+  red: the_contour_follows_the_body
+  put back, byte for byte: True
+Half typed is taken for the short form
+  unaos/libs/cad/doc_core/src/lex_ops.rs: `!typed(&["points", "top", "depth"])` -> `!typed(&["points", "depth"])`
+  red: the_holes_follow_the_design
+  put back, byte for byte: True
+A hole whose wall is gone is drilled
+  unaos/libs/cad/doc_core/src/follow.rs: `let Some((floor, _)) = bore(body, q, d, tol) else {` -> `let Some((floor, _)) = bore(body, q, d, tol).or(Some((lo, hi))) else {`
+  red: a_ring_of_holes_and_one_a_later_step_took_away
+  put back, byte for byte: True

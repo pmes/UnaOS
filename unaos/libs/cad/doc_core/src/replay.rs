@@ -51,6 +51,8 @@ pub enum Fault {
     /// RIM-OPENED (SR1752): something stands across the rim to be eased; `by` is the word of a face of it.
     InTheWay { by: Option<String> },
     Make(make_core::Refusal),
+    /// MAKE-FOLLOW (SR1957): why an operation cannot take its figures from its feature, as a sentence.
+    Follow(String),
     /// An Op in a document with no machine.
     NoMachine,
     // VUGFACEFILLET (SR511): an edge name of a fillet / chamfer that does not resolve on the replayed solid.
@@ -163,6 +165,11 @@ pub struct Replay {
     /// Some only when the document has a machine, at least one Op, and EVERY Op generated (a Program missing an Op is
     /// not the design's Make; the failures name each).
     pub program: Option<Program>,
+    /// MAKE-VERIFY (SR1955): each operation's own moves in `program`, in order.
+    pub op_moves: Vec<crate::make::OpMoves>,
+    /// MAKE-TURN (SR1959): where the program's own frame stands in the design, where that is not the design's (a lathe's: Z the axis of
+    /// the shaft, 0 at its free end).
+    pub make_at: Option<Frame>,
     pub failures: Vec<Failure>,
     /// RIM-OPENED (SR1752): what a statement did beyond what it names, in words: (line, id, sentence).
     pub notes: Vec<(u32, String, String)>,
@@ -600,8 +607,12 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
     let mut program: Option<Program> = None;
     let mut all = true;
     let mut cur = machine.clone();
+    let setup = crate::make::setup_of(doc);
     for (i, s) in doc.stmts.iter().enumerate() {
-        let Stmt::Op { id, on, op } = s else { continue };
+        let (id, on) = match s {
+            Stmt::Op { id, on, .. } | Stmt::From { id, on, .. } => (id, on),
+            _ => continue,
+        };
         let line = doc.line(i);
         let Some(m) = cur.as_mut() else {
             fail(&mut r, line, id, Fault::NoMachine);
@@ -613,17 +624,50 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
             all = false;
             continue;
         }
-        match make_core::generate(op, m, mt) {
+        // MAKE-FOLLOW (SR1957): a short form's figures are the design's, as it stands now.
+        let made: Result<(Program, Vec<String>, Option<Frame>), Fault> = match s {
+            Stmt::Op { op, .. } => make_core::generate(op, m, mt).map(|p| (p, Vec::new(), None)).map_err(Fault::Make),
+            Stmt::From { op, .. } => {
+                let lent = crate::follow::Lent { doc, bodies: &r.bodies, holes: &holes, profile: &|f| swept(f, &by_id, &work, bt, &ids) };
+                crate::follow::made(&lent, op, on, m, bt)
+            }
+            _ => continue,
+        };
+        // MAKE-TURN (SR1959): one side of one shaft a document.
+        let made = made.and_then(|(p, n, at)| match (&r.make_at, &at) {
+            (Some(a), Some(b)) if (a.o - b.o).mag() > bt.lin || (a.z - b.z).mag() > bt.ang => Err(Fault::Follow(String::from(crate::turning::ONE_SIDE))),
+            _ => {
+                r.make_at = r.make_at.or(at);
+                r.notes.extend(n.into_iter().map(|w| (line, id.clone(), w)));
+                Ok(p)
+            }
+        });
+        match made {
             Ok(p) => {
+                // MAKE-VERIFY (SR1955): held against the machine and the setup by arithmetic, here at every edit.
+                let mut bad = Vec::new();
+                make_core::setup_check(&p, m, &setup, mt, &mut bad);
+                if let Some(e) = bad.into_iter().next() {
+                    fail(&mut r, line, id, Fault::Make(e));
+                    all = false;
+                    continue;
+                }
+                if let Some(w) = if let Stmt::Op { op, .. } = s { crate::make::ramp_note(op, m, &p, mt) } else { None } {
+                    r.notes.push((line, id.clone(), w));
+                }
                 for mv in &p.moves {
                     if let Move::ToolChange { tool } = mv {
                         m.loaded = Some(*tool);
                     }
                 }
-                program.get_or_insert_with(|| Program::new(m.units)).moves.extend(p.moves);
+                let whole = program.get_or_insert_with(|| Program::new(m.units));
+                let from = whole.moves.len();
+                // A lathe's mode is said once, first (MAKE-TURN SR1959).
+                whole.moves.extend(p.moves.into_iter().filter(|mv| from == 0 || *mv != make_core::Move::Lathe));
+                r.op_moves.push(crate::make::OpMoves { line, id: id.clone(), on: on.clone(), from, to: whole.moves.len() });
             }
             Err(e) => {
-                fail(&mut r, line, id, Fault::Make(e));
+                fail(&mut r, line, id, e);
                 all = false;
             }
         }
@@ -1212,6 +1256,7 @@ impl core::fmt::Debug for Fault {
             Fault::Missed => f.write_str("Missed"),
             Fault::FullTurn { max } => write!(f, "FullTurn(max {})", max),
             Fault::Hole(w) => write!(f, "Hole: {w}"), // VUG-HOLE-FEATURE (SR1560)
+            Fault::Follow(w) => write!(f, "Follow: {w}"),
             Fault::Thread(w) => write!(f, "Thread: {w}"), // THREAD-CALLOUT (SR1671)
             Fault::Material(e) => write!(f, "Material({:?})", e), // VUGSTUDY (SR1370)
             Fault::NoSuchFace { name, .. } => write!(f, "NoSuchFace({:?})", name),

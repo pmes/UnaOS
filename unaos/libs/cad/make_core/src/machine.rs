@@ -81,6 +81,9 @@ pub enum ToolKind {
     Nozzle,
     Beam,
     Torch,
+    /// MAKE-TURN (SR1959): a lathe's tool for the outside. Its fields then say: `dc` twice the nose's radius (RE), `sig` the leading
+    /// edge's angle in DEGREES (KAPR), `ramp_deg` the trailing edge's, the steepest it can go down behind a crest; [`Tool::turning`].
+    Turning,
 }
 
 /// A tool, its fields named by ISO 13399's property symbols.
@@ -257,6 +260,10 @@ impl Machine {
             h.f(t.apmx);
             h.byte(t.nof);
             h.f(t.sig);
+            // A turning tool's second angle is its shape (MAKE-TURN SR1959); no other tool's digest is changed.
+            if t.kind == ToolKind::Turning {
+                h.f(t.ramp_deg.unwrap_or(0.0));
+            }
         }
         h.0
     }

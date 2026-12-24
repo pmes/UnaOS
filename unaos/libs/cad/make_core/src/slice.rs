@@ -343,32 +343,35 @@ struct Walls {
     collapsed: bool,
 }
 
-fn walls(isl: &Island, p: &SliceParams, tol: Tol) -> Walls {
+/// Refused where an offset is (LEDGER SR1960): an outline whose walls cannot be laid out is not one too thin for them, and its plastic would
+/// be left out with nothing said. One of no area is too thin.
+fn walls(isl: &Island, z: f64, p: &SliceParams, tol: Tol) -> Result<Walls, Refusal> {
     // VUGMAKEARCFIT (SR490): the perimeters are the one offset's rings at (k - 1/2)·width, flattened at SLICE_CHORD
-    // (the slice says no arcs: Extrude moves only); an island the offset refuses, or an empty set, is collapsed.
+    // (the slice says no arcs: Extrude moves only); an empty set is collapsed.
     let collapsed_walls = Walls { perimeters: Vec::new(), boundary: Vec::new(), collapsed: true };
-    let Ok(lps) = crate::offset::loops(&isl.outer, &isl.holes, tol) else { return collapsed_walls };
+    let lps = match crate::offset::loops(&isl.outer, &isl.holes, tol) {
+        Ok(l) => l,
+        Err(Refusal::ContourDegenerate { .. }) => return Ok(collapsed_walls),
+        Err(_) => return Err(Refusal::LayerNotFilled { z }),
+    };
     let chord = p.width * SLICE_CHORD;
-    let inset_all = |d: f64| -> Option<Vec<Vec<Vec2>>> {
-        match crate::offset::rings(&lps, d, tol) {
-            Ok(rs) if !rs.is_empty() => Some(rs.iter().map(|r| crate::offset::flatten(r, chord, tol)).collect()),
-            _ => None,
-        }
+    let inset_all = |d: f64| -> Result<Vec<Vec<Vec2>>, Refusal> {
+        let rs = crate::offset::rings(&lps, d, tol).map_err(|_| Refusal::LayerNotFilled { z })?;
+        Ok(rs.iter().map(|r| crate::offset::flatten(r, chord, tol)).collect())
     };
     let mut rings: Vec<Vec<Vec<Vec2>>> = Vec::new();
     let mut collapsed = false;
     for k in 1..=p.perimeters {
-        match inset_all((k as f64 - 0.5) * p.width) {
-            Some(r) => rings.push(r),
-            None => {
-                collapsed = true;
-                break;
-            }
+        let r = inset_all((k as f64 - 0.5) * p.width)?;
+        if r.is_empty() {
+            collapsed = true;
+            break;
         }
+        rings.push(r);
     }
-    let boundary = if collapsed { Vec::new() } else { inset_all(p.perimeters as f64 * p.width).unwrap_or_default() };
+    let boundary = if collapsed { Vec::new() } else { inset_all(p.perimeters as f64 * p.width)? };
     let perimeters = rings.into_iter().rev().flatten().collect();
-    Walls { perimeters, boundary, collapsed }
+    Ok(Walls { perimeters, boundary, collapsed })
 }
 
 /// The most a flattened perimeter corner arc bulges past the arc, as a fraction of the bead width (VUGMAKEARCFIT SR490).
@@ -376,6 +379,11 @@ const SLICE_CHORD: f64 = 0.05;
 
 /// The soup's layers with their islands and named degenerates.
 pub fn layers(tris: &[[Vec3; 3]], p: &SliceParams, tol: Tol) -> Result<Vec<Layer>, Refusal> {
+    cut(tris, p, tol).map(|c| c.0)
+}
+
+/// The layers, and each one's walls, island by island.
+fn cut(tris: &[[Vec3; 3]], p: &SliceParams, tol: Tol) -> Result<(Vec<Layer>, Vec<Vec<Walls>>), Refusal> {
     p.check(tol)?;
     if tris.is_empty() {
         return Err(Refusal::SliceInvalid { what: "empty triangle soup" });
@@ -390,7 +398,7 @@ pub fn layers(tris: &[[Vec3; 3]], p: &SliceParams, tol: Tol) -> Result<Vec<Layer
             zmax = zmax.max(v.z);
         }
     }
-    let mut out = Vec::new();
+    let (mut out, mut all) = (Vec::new(), Vec::new());
     let mut k = 0usize;
     loop {
         let top = zmin + p.first_layer + (k as f64) * p.layer_h;
@@ -400,16 +408,18 @@ pub fn layers(tris: &[[Vec3; 3]], p: &SliceParams, tol: Tol) -> Result<Vec<Layer
         let h = if k == 0 { p.first_layer } else { p.layer_h };
         let isl = islands(section(tris, top - h * 0.5, k)?);
         let mut degenerate = if isl.is_empty() { Some("empty layer") } else { None };
-        if isl.iter().any(|i| walls(i, p, tol).collapsed) {
+        let w: Vec<Walls> = isl.iter().map(|i| walls(i, top, p, tol)).collect::<Result<_, _>>()?;
+        if w.iter().any(|w| w.collapsed) {
             degenerate = Some("perimeter collapsed");
         }
         out.push(Layer { index: k, z: top, height: h, islands: isl, degenerate });
+        all.push(w);
         k += 1;
     }
     if out.is_empty() {
         return Err(Refusal::SliceInvalid { what: "part thinner than the first layer" });
     }
-    Ok(out)
+    Ok((out, all))
 }
 
 /// The move list under construction: the position, the absolute E.
@@ -477,7 +487,24 @@ pub fn slice(tris: &[[Vec3; 3]], p: &SliceParams, m: &Machine, tol: Tol) -> Resu
         return Err(Refusal::SliceInvalid { what: "machine is not an FDM printer" });
     }
     m.tool(p.tool).ok_or(Refusal::UnknownTool { at: 0, tool: p.tool })?;
-    let ls = layers(tris, p, tol)?;
+    let (ls, all) = cut(tris, p, tol)?;
+    Ok(lay(&ls, &all, p, m))
+}
+
+/// [`slice`], and what it is held to (MAKE-PRINT SR1961): refused where a layer would start in the air; the layers with it.
+pub fn slice_standing(tris: &[[Vec3; 3]], q: &crate::print::Print, m: &Machine, tol: Tol) -> Result<(Program, Vec<Layer>), Refusal> {
+    let p = &q.params;
+    if m.kind != MachineKind::Fdm3 {
+        return Err(Refusal::SliceInvalid { what: "machine is not an FDM printer" });
+    }
+    m.tool(p.tool).ok_or(Refusal::UnknownTool { at: 0, tool: p.tool })?;
+    let (ls, all) = cut(tris, p, tol)?;
+    crate::print::standing(&ls, q)?;
+    Ok((lay(&ls, &all, p, m), ls))
+}
+
+/// The moves that lay the layers.
+fn lay(ls: &[Layer], all: &[Vec<Walls>], p: &SliceParams, m: &Machine) -> Program {
     let mut w = Writer { moves: Vec::new(), pos: None, e: 0.0, p: *p };
     w.moves.push(Move::Comment(format!("VUGMAKESLICE: {} layers", ls.len())));
     if m.loaded != Some(p.tool) {
@@ -488,14 +515,13 @@ pub fn slice(tris: &[[Vec3; 3]], p: &SliceParams, m: &Machine, tol: Tol) -> Resu
     w.moves.push(Move::Home);
     w.moves.push(Move::SetE { e: 0.0 });
     let n = ls.len();
-    for l in &ls {
+    for (l, all) in ls.iter().zip(all) {
         w.moves.push(Move::Comment(format!("layer {} z={:.4}", l.index, l.z)));
         let feed = if l.index == 0 { p.first_layer_feed } else { p.print_feed };
         let solid = l.index < p.bottom_layers as usize || l.index + p.top_layers as usize >= n;
         let density = if solid { 1.0 } else { p.density };
         let angle = if l.index % 2 == 0 { PI * 0.25 } else { PI * 0.75 };
-        for isl in &l.islands {
-            let wl = walls(isl, p, tol);
+        for wl in all {
             for lp in &wl.perimeters {
                 w.travel(lp[0], l.z);
                 for i in 1..=lp.len() {
@@ -519,5 +545,12 @@ pub fn slice(tris: &[[Vec3; 3]], p: &SliceParams, m: &Machine, tol: Tol) -> Resu
     w.moves.push(Move::Heat { heater: Heater::Bed, celsius: 0.0, wait: false });
     let mut prog = Program::new(m.units);
     prog.moves = w.moves;
-    Ok(prog)
+    prog
+}
+
+/// The layers, and the area inside each one's walls: what the infill fills (MAKE-PRINT SR1961).
+pub(crate) fn layers_inside(tris: &[[Vec3; 3]], p: &SliceParams, tol: Tol) -> Result<(Vec<Layer>, Vec<f64>), Refusal> {
+    let (ls, all) = cut(tris, p, tol)?;
+    let inside = all.iter().map(|w| w.iter().flat_map(|w| &w.boundary).map(|l| signed_area2(l)).sum::<f64>().max(0.0)).collect();
+    Ok((ls, inside))
 }

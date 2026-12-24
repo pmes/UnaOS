@@ -1,0 +1,20 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point a sketch=s x=0 y=0
+point b sketch=s x=40 y=0
+point c sketch=s x=40 y=20
+point e sketch=s x=0 y=20
+line l1 sketch=s a=a b=b
+line l2 sketch=s a=b b=c
+line l3 sketch=s a=c b=e
+line l4 sketch=s a=e b=a
+extrude p sketch=s outer=l1 dir=[0 0 1] length=10
+hole h on=p face=[extrude cap_end 0 0] at=[20 10] d=6 depth=thru
+machine mill name="mill" kind=mill3 kinematics=cartesian units=mm envelope=[[-50 -50 -60] [100 100 50]] safe_z=20 power=spindle power_max=24000 ask_above=20000 loaded=1
+axis axis=x min=-50 max=100 max_feed=5000 max_accel=500 rapid=8000
+axis axis=y min=-50 max=100 max_feed=5000 max_accel=500 rapid=8000
+axis axis=z min=-60 max=50 max_feed=2000 max_accel=300 rapid=4000
+tool number=1 kind=flat_end dc=6 lf=40 apmx=3 nof=2 sig=0
+tool number=2 kind=drill dc=6 lf=50 apmx=10 nof=2 sig=2.0594885173533086
+stock shape=box size=[60 40 10] origin=[-10 -10 0]
+face o on=p lo=[-10 -10] hi=[50 30] top=10 depth=1 stepover=4 along=x tool=1 feed=600 plunge=200 rpm=12000
