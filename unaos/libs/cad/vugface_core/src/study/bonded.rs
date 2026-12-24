@@ -68,6 +68,10 @@ fn contact_lines(c: &doc_core::SolvedContact, in_steps: bool) -> Vec<String> {
         "contact {id} between {a} and {b}: {part}; pressure {} MPa on average, {} to {} MPa along the pressed part, highest at ({}, {}, {}) mm; {} N in all",
         num(r.mean()), num(lo), num(hi), num(at.x), num(at.y), num(at.z), num(r.force)
     ));
+    // FEA-RIM-AREA (SR1852)
+    if r.thin > 0 {
+        out.push(format!("{} of the face at {id} {} too thin to show a pressure; refine the face (a smaller element size, or more segments per quarter turn)", if r.thin == 1 { "1 corner".to_string() } else { format!("{} corners", r.thin) }, if r.thin == 1 { "is" } else { "are" }));
+    }
     match r.slides {
         _ if r.rub.is_some() => out.extend(r.rub.iter().flat_map(|x| friction_lines(c, x, in_steps))), // FEA-COULOMB (SR1795)
         true => out.push(format!("contact {id} slides without friction, and only by a little: its nodes stay with the ones they are drawn on")),

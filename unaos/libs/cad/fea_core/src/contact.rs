@@ -77,13 +77,17 @@ pub struct Contact {
     pub conductance: Option<f64>,
 }
 
+/// A corner of a round-rimmed face with less than this share of the face's mean corner area shows no pressure: it has next to none to press.
+const THIN: f64 = 0.05;
+
 /// One corner of a contact face in the answer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Corner {
     pub at: Vec3,
     /// The node on each body's own mesh.
     pub nodes: [u32; 2],
-    /// The pressure (MPa), zero where open; None where supports hold both sides (they carry what is there).
+    /// The pressure (MPa), zero where open; None where supports hold both sides (they carry what is there), or where the
+    /// corner has no area to speak of ([`ContactResult::thin`]).
     pub pressure: Option<f64>,
     /// How far the faces have opened (mm).
     pub gap: f64,
@@ -107,6 +111,8 @@ pub struct ContactResult {
     /// The face's area, and how much of it is pressed (mm²).
     pub area: f64,
     pub pressed: f64,
+    /// FEA-RIM-AREA (SR1852): the corners on a round rim too thin to show a pressure: in neither figure, what they carry in `force` all the same.
+    pub thin: usize,
     /// The solves it took, all contacts together.
     pub passes: usize,
     /// CONTACT-PASS-COST (SR1635): of them, those answered from the first one's factor; and how far (mm, any part of any node) the last
@@ -212,6 +218,8 @@ struct Pair {
     /// FEA-RIM-TIE (SR1848), with friction: a mid node on a flat face's curved rim lies off the middle of its two corners, and a turn about the
     /// normal takes it elsewhere than their mean: how much it reads of each of them and of its triangle's third corner, by where it is.
     rim: Option<[(usize, f64); 3]>,
+    /// FEA-RIM-AREA (SR1852): what its triangles leave a corner of its face, of the second one too, is too little to read a pressure on ([`THIN`]).
+    thin: [bool; 2],
 }
 
 impl Pair {
@@ -330,22 +338,26 @@ fn within(f: &NodeFrame, v: Vec3) -> Vec3 {
 /// Each mid node on the curved rim of a flat face ([`Pair::rim`]), in the contacts held by friction (FEA-RIM-TIE, SR1848).
 fn rims(s: &BondedStudy, pairs: &mut [Pair]) -> Result<(), FeaError> {
     for (ci, c) in s.contacts.iter().enumerate() {
+        let a = &s.bodies[c.bodies[0]];
+        let normals: Vec<Vec3> = pairs.iter().map(|p| p.n).collect();
         if c.mu.is_none() {
             continue;
         }
-        let a = &s.bodies[c.bodies[0]];
-        let at: BTreeMap<usize, usize> = pairs.iter().enumerate().filter(|x| x.1.contact == ci).map(|(i, p)| (p.a, i)).collect();
+        // Without friction a node on an edge has a pair a face.
+        let mut at: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        pairs.iter().enumerate().filter(|x| x.1.contact == ci).for_each(|(i, p)| at.entry(p.a).or_default().push(i));
         for t in a.mesh.boundary.iter().filter(|t| a.glued.contains(&(t.face, c.bodies[1]))) {
             if !a.mesh.body.faces.iter().any(|f| f.id == t.face && f.surface.kind() == SurfaceKind::Plane) {
                 continue;
             }
             let x = t.nodes.map(|k| a.mesh.nodes[k as usize]);
-            let pair = |k: usize| at.get(&(a.nodes[t.nodes[k] as usize] as usize)).copied();
             let n = (x[1] - x[0]).cross(x[2] - x[0]);
+            let along = |i: usize| normals[i].cross(n).mag() <= 1e-6 * n.mag();
+            let pair = |k: usize| at.get(&(a.nodes[t.nodes[k] as usize] as usize)).and_then(|l| l.iter().copied().find(|&i| along(i)).or(l.first().copied().filter(|_| !c.slides)));
             for k in 3..6 {
                 let Some(i) = pair(k) else { continue };
                 // One on the edge itself is read round the other face, which is right for both.
-                let flat = pairs[i].n.cross(n).mag() <= 1e-6 * n.mag();
+                let flat = along(i);
                 let share = |p: usize, q: usize| (x[p] - x[k]).cross(x[q] - x[k]).dot(n) / n.dot(n);
                 let by = [share(1, 2), share(2, 0), share(0, 1)];
                 if flat && (x[k] - (x[k - 3] + x[(k - 2) % 3]) * 0.5).mag() > s.tol.lin {
@@ -364,6 +376,8 @@ impl Contacts {
         let refuse = |bodies: [usize; 2], what: &'static str| FeaError::Contact { bodies, what };
         let mut pairs: Vec<Pair> = Vec::new();
         let mut width: Vec<f64> = Vec::new();
+        // Each triangle of the faces: its nodes' pairs, what each node carries of an even pressure of one, the normal at its corners.
+        let mut hats: Vec<([usize; 6], [f64; 6], [Vec3; 3])> = Vec::new();
         for (ci, c) in s.contacts.iter().enumerate() {
             let [i, j] = c.bodies;
             if i == j || i >= s.bodies.len() || j >= s.bodies.len() {
@@ -441,25 +455,48 @@ impl Contacts {
                             let ends = mids.then(|| [of[&t.nodes[k - 3]], of[&t.nodes[(k - 2) % 3]]]);
                             let (ga, gb) = (a.nodes[ka as usize] as usize, b.nodes[kb as usize] as usize);
                             of.insert(ka, pairs.len());
-                            pairs.push(Pair { contact: ci, a: ga, b: gb, n, j, ends, second: true, q: None, area: 0.0, edge: None, rim: None });
+                            pairs.push(Pair { contact: ci, a: ga, b: gb, n, j, ends, second: true, q: None, area: 0.0, edge: None, rim: None, thin: [false; 2] });
                         }
                     }
                 }
                 for t in &tris {
                     let x: Vec<Vec3> = t.nodes.iter().map(|&k| a.mesh.nodes[k as usize]).collect();
                     let w = face_traction_field(&x, &|_, _| Vec3::X)?;
-                    for k in 0..3 {
-                        let hat = w[3 * k] + 0.5 * (w[3 * (3 + k)] + w[3 * (3 + (k + 2) % 3)]);
-                        let p = &mut pairs[of[&t.nodes[k]]];
-                        match &mut p.edge {
-                            Some((m, area)) if normal(x[k])?.dot(*m) > 0.5 => *area += hat,
-                            _ => p.area += hat,
-                        }
-                    }
+                    hats.push((t.nodes.map(|k| of[&k]), core::array::from_fn(|k| w[3 * k]), [normal(x[0])?, normal(x[1])?, normal(x[2])?]));
                 }
             }
         }
         rims(s, &mut pairs)?;
+        // A corner's area is shared out as the force is: what a mid node carries goes to the corners it reads, as much to each.
+        let rimless: Vec<bool> = pairs.iter().map(|p| p.rim.is_none()).collect();
+        let reads: Vec<Vec<(usize, f64)>> = pairs.iter().map(|p| p.reads().collect()).collect();
+        for (i, w, normal) in hats {
+            let mut give = |to: usize, hat: f64, along: Vec3| {
+                let p = &mut pairs[to];
+                match &mut p.edge {
+                    Some((m, area)) if along.dot(*m) > 0.5 => *area += hat,
+                    _ => p.area += hat,
+                }
+            };
+            if i[3..].iter().all(|&m| rimless[m]) {
+                (0..3).for_each(|k| give(i[k], w[k] + 0.5 * (w[3 + k] + w[3 + (k + 2) % 3]), normal[k]));
+                continue;
+            }
+            (0..3).for_each(|k| give(i[k], w[k], normal[k]));
+            for m in 3..6 {
+                reads[i[m]].iter().for_each(|&(e, half)| give(e, w[m] * half, normal[m - 3]));
+            }
+        }
+        for ci in 0..s.contacts.len() {
+            let mine = |p: &Pair| p.contact == ci && p.ends.is_none();
+            if !pairs.iter().any(|p| p.contact == ci && p.rim.is_some()) {
+                continue;
+            }
+            let of = |p: &Pair| [Some(p.area), p.edge.map(|e| e.1)];
+            let all: Vec<f64> = pairs.iter().filter(|p| mine(p)).flat_map(|p| of(p)).flatten().collect();
+            let least = THIN * all.iter().sum::<f64>() / all.len() as f64;
+            pairs.iter_mut().filter(|p| mine(p)).for_each(|p| p.thin = of(p).map(|a| a.is_some_and(|a| a < least)));
+        }
         let slips = if s.contacts.iter().any(|c| c.mu.is_some()) { pairs.len() * (2 * core::mem::size_of::<Option<Slip>>() + core::mem::size_of::<f64>()) } else { 0 };
         let bytes = pairs.capacity() * core::mem::size_of::<Pair>() + slips;
         Ok(Contacts { list: s.contacts.clone(), pairs, group: Vec::new(), first: Vec::new(), start_open: s.start_open, start_stuck: s.start_stuck, most_passes: s.most_passes, reuse: s.reuse, width, open: Vec::new(), bytes })
@@ -1122,7 +1159,7 @@ pub(crate) fn results(c: &Contacts, z: &Settled, a: &Active, u: &[f64], tol: geo
         .iter()
         .enumerate()
         .map(|(ci, x)| {
-            let mut out = ContactResult { bodies: x.bodies, slides: x.slides, over: x.over, corners: Vec::new(), force: 0.0, area: 0.0, pressed: 0.0, passes: z.passes, reused: z.reused, apart: z.apart, pull: 0.0, cross: 0.0, need: None, rub: c.rub(ci, z, a, u) };
+            let mut out = ContactResult { bodies: x.bodies, slides: x.slides, over: x.over, corners: Vec::new(), force: 0.0, area: 0.0, pressed: 0.0, thin: 0, passes: z.passes, reused: z.reused, apart: z.apart, pull: 0.0, cross: 0.0, need: None, rub: c.rub(ci, z, a, u) };
             let mut held = Vec::new();
             for (i, p) in c.pairs.iter().enumerate().filter(|(_, p)| p.contact == ci && p.ends.is_none()) {
                 let live = c.moves(i);
@@ -1138,15 +1175,18 @@ pub(crate) fn results(c: &Contacts, z: &Settled, a: &Active, u: &[f64], tol: geo
                 let two = p.edge.zip(z.second.get(&i));
                 let closed = closed && two.is_none_or(|_| z.force[i] > 0.0);
                 if let Some(((_, area), &(press, gap))) = two {
-                    out.area += area;
-                    out.pressed += if press > 0.0 { area } else { 0.0 };
+                    let thin = p.thin[1];
+                    out.thin += thin as usize;
+                    out.area += if thin { 0.0 } else { area };
+                    out.pressed += if press > 0.0 && !thin { area } else { 0.0 };
                     out.force += press;
                     let nodes = [local(x.bodies[0], p.a), local(x.bodies[1], p.b)];
-                    out.corners.push(Corner { at: a.nodes[p.a], nodes, pressure: Some(press / area), gap: if press > 0.0 { 0.0 } else { gap }, closed: press > 0.0, area, side: Some(Vec3::ZERO) });
+                    out.corners.push(Corner { at: a.nodes[p.a], nodes, pressure: (!thin).then_some(press / area), gap: if press > 0.0 { 0.0 } else { gap }, closed: press > 0.0, area, side: Some(Vec3::ZERO) });
                 }
-                out.area += p.area;
-                if closed {
-                    out.pressed += p.area;
+                out.thin += p.thin[0] as usize;
+                if !p.thin[0] {
+                    out.area += p.area;
+                    out.pressed += if closed { p.area } else { 0.0 };
                 }
                 if live {
                     out.force += z.force[i];
@@ -1163,7 +1203,7 @@ pub(crate) fn results(c: &Contacts, z: &Settled, a: &Active, u: &[f64], tol: geo
                         held.push(crate::grip::Held { at: a.nodes[p.a], n, press: *press, side: Vec3::ZERO });
                     }
                 }
-                let pressure = live.then(|| if closed { z.force[i] / p.area } else { 0.0 });
+                let pressure = (live && !p.thin[0]).then(|| if closed { z.force[i] / p.area } else { 0.0 });
                 out.corners.push(Corner { at: a.nodes[p.a], nodes: [local(x.bodies[0], p.a), local(x.bodies[1], p.b)], pressure, gap: if closed { 0.0 } else { z.gap[i] }, closed, area: p.area, side });
             }
             out.need = crate::grip::whole_need(&held, &c.open[ci], tol);

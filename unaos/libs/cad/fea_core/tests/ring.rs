@@ -7,7 +7,7 @@
 
 mod bench;
 mod bonded_common;
-use bench::name_where;
+use bench::{iso_nu, name_where};
 use bonded_common::*;
 use fea_core::bonded::{BondedResult, BondedStudy, run};
 use fea_core::contact::Contact;
@@ -26,8 +26,12 @@ fn polar(x: Vec3) -> Vec3 {
 
 /// Two rings of `a` to `b`, 4 thick, one on the other, `n` steps round.
 fn rings(a: f64, b: f64, n: usize) -> Pieces {
+    across(a, b, 2, n)
+}
+
+fn across(a: f64, b: f64, cells: usize, n: usize) -> Pieces {
     let ring = || Profile { outer: bench::circle(0.0, 0.0, b, 2.0 * PI, 0), holes: vec![bench::circle(0.0, 0.0, a, -2.0 * PI, 1)] };
-    pieces(vec![body(&ring(), 0.0, 4.0), body(&ring(), 4.0, 8.0)], [&steps(a, b, 2), &steps(0.0, 2.0 * PI, n), &steps(0.0, 8.0, 2)], |c| (c.z > 4.0) as usize, polar)
+    pieces(vec![body(&ring(), 0.0, 4.0), body(&ring(), 4.0, 8.0)], [&steps(a, b, cells), &steps(0.0, 2.0 * PI, n), &steps(0.0, 8.0, 2)], |c| (c.z > 4.0) as usize, polar)
 }
 
 /// Pressed by 12,000 N and turned by `moment`; about its own middle, or about a pin that holds the upper ring's top at `pin`.
@@ -90,5 +94,76 @@ fn a_ring_turned_past_its_friction_is_not_held() {
     let by_hand = MU * 12000.0 * 2.0 / 3.0 * (729.0 - 125.0) / (81.0 - 25.0);
     for reduced in [false, true] {
         assert!(run(&turned(&p, &st, 1.2 * by_hand, None, reduced)).is_err(), "held at 1.2 of {by_hand:.0} N mm");
+    }
+}
+
+/// The lower ring on rollers, the upper pressed by 10 MPa, neither free to wander.
+fn evenly<'a>(p: &'a Pieces, m: &'a Material, b: f64, slides: bool, mu: Option<f64>) -> BondedStudy<'a> {
+    let mut s = p.study(&[m, m]);
+    s.supports = vec![(0, Support::Roller { face: name_where(&p.mesh[0], |x| x.z == 0.0) })];
+    for (x, axes) in [(b, [true, true, false]), (-b, [false, true, false])] {
+        s.supports.push((0, Support::Point { at: Vec3::new(x, 0.0, 0.0), axes }));
+        s.supports.push((1, Support::Point { at: Vec3::new(x, 0.0, 8.0), axes }));
+    }
+    s.loads = vec![(1, Load::Pressure { face: name_where(&p.mesh[1], |x| x.z == 8.0), p: 10.0 })];
+    s.contacts = vec![Contact { bodies: [0, 1], slides, mu, over: 0.0, crown: None, conductance: None }];
+    s
+}
+
+/// Every kind of contact: it grips, slides freely, is held by friction.
+const KINDS: [(&str, bool, Option<f64>); 3] = [("grips", false, None), ("slides", true, None), ("friction", false, Some(MU))];
+
+/// Pressed evenly the pressure is the same at every corner, on the rims too, whatever the contact: a corner's area is shared out as the force is.
+/// (Between SR1848 and SR1852 under friction the force went by the new shares and the area by the old, and 10 MPa read as 6.0 to 13.8.)
+#[test]
+fn an_even_pressure_reads_even() {
+    let st = lib("steel-s235");
+    for (a, b, n) in [(5.0, 9.0, 12), (6.0, 16.0, 12), (6.0, 16.0, 24)] {
+        let p = rings(a, b, n);
+        for (kind, slides, mu) in KINDS {
+            for reduced in [false, true] {
+                let mut s = evenly(&p, &st, b, slides, mu);
+                s.reduced = reduced;
+                let c = run(&s).unwrap().contacts.remove(0);
+                let off = c.corners.iter().map(|x| (x.pressure.unwrap() / 10.0 - 1.0).abs()).fold(0.0, f64::max);
+                println!("{a} to {b}, {n} steps round, {kind}: 10 MPa to {off:.1e} at every corner, over {:.3} mm2", c.area);
+                assert!(off < 1e-9 && c.thin == 0 && (c.pressed - c.area).abs() < 1e-9 * c.area && (c.area / (PI * (b * b - a * a)) - 1.0).abs() < 1e-3);
+            }
+        }
+    }
+}
+
+/// Part of it open: a stiff ring tilted about its own middle on a soft one is off on one side and on on the other. By hand it presses half.
+#[test]
+fn half_a_ring_pressed_reads_half() {
+    let (soft, stiff) = (iso_nu(1000.0, 0.0), iso_nu(1e8, 0.0));
+    let p = rings(6.0, 16.0, 24);
+    for reduced in [false, true] {
+        let mut s = p.study(&[&soft, &stiff]);
+        s.supports = vec![(0, Support::Fixed { face: name_where(&p.mesh[0], |x| x.z == 0.0) })];
+        for (x, y, axes) in [(16.0, 0.0, [true, true, true]), (-16.0, 0.0, [false, true, true]), (0.0, 16.0, [false, false, true])] {
+            s.supports.push((1, Support::PointMoved { at: Vec3::new(x, y, 8.0), axes, by: Vec3::Z * (1e-4 * x) }));
+        }
+        s.contacts = vec![Contact { bodies: [0, 1], slides: false, mu: Some(MU), over: 0.0, crown: None, conductance: None }];
+        s.reduced = reduced;
+        let c = run(&s).unwrap().contacts.remove(0);
+        println!("tilted: {:.4} of the ring is pressed, by hand 0.5 (a corner's width is {:.3} of it)", c.pressed / c.area, 2.0 / 24.0);
+        assert!((c.pressed / c.area - 0.5).abs() < 0.5 * 2.0 / 24.0 + 1e-6 && c.thin == 0);
+        assert!(c.corners.iter().all(|x| x.closed == (x.at.x < 1e-9) || x.at.x.abs() < 1.0));
+    }
+}
+
+/// Cells thin against 45 degree steps leave some corners of a rim no area: they are counted, not read as open, and carry next to nothing.
+#[test]
+fn a_corner_with_no_area_is_not_read_as_open() {
+    let st = lib("steel-s235");
+    let p = across(8.0, 12.0, 3, 8);
+    for reduced in [false, true] {
+        let mut s = evenly(&p, &st, 12.0, false, Some(MU));
+        s.reduced = reduced;
+        let c = run(&s).unwrap().contacts.remove(0);
+        let theirs: f64 = c.force - c.corners.iter().filter_map(|x| Some(x.pressure? * x.area)).sum::<f64>();
+        println!("{} thin corners carry {:.2e} of the force; {:.3} to {:.3} MPa on the rest, {:.6} of it pressed", c.thin, theirs / c.force, c.lowest().unwrap().0, c.highest().unwrap().0, c.pressed / c.area);
+        assert!(c.thin > 0 && c.pressed == c.area && theirs.abs() < 0.01 * c.force);
     }
 }

@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/contact.rs
+- if i[3..].iter().all(|&m| rimless[m]) {
++ if i[3..].iter().all(|&m| rimless[m] || m < usize::MAX) {
+cargo test -p fea_core --test ring even
+
+test an_even_pressure_reads_even ... FAILED
+thread 'an_even_pressure_reads_even' (31673) panicked at unaos/libs/cad/fea_core/tests/ring.rs:130:17:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.63s
+
+restored byte for byte

@@ -216,7 +216,7 @@ impl Contacts {
             let share = if most > 0.0 { (t / most).min(1.0) } else { 0.0 };
             let d = self.slid(i, u).mag();
             if z.slides[i] {
-                out.sliding += p.area;
+                out.sliding += if p.thin[0] { 0.0 } else { p.area };
                 if d >= out.far {
                     (out.far, out.worst) = (d, Some((a.nodes[p.a], 1.0)));
                 }

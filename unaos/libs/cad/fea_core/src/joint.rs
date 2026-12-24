@@ -554,7 +554,7 @@ impl Reduced<'_> {
                 }
                 let x = &mut out[p.contact];
                 let first = self.c.pairs.iter().find(|y| y.contact == p.contact).map_or(p.n, |y| y.n);
-                let areas = [p.area, p.edge.map_or(0.0, |e| e.1)];
+                let areas = [if p.thin[0] { 0.0 } else { p.area }, p.edge.filter(|_| !p.thin[1]).map_or(0.0, |e| e.1)];
                 for c in (0..2).filter(|&c| on[c]) {
                     x.force += l[o + c];
                     x.back += if q.ways[c].dot(first) < -0.5 { l[o + c] } else { 0.0 };
@@ -582,11 +582,11 @@ impl Reduced<'_> {
             if p.n.dot(first) < -0.5 {
                 x.back += l[o];
             }
-            x.pressed += p.area;
+            x.pressed += if p.thin[0] { 0.0 } else { p.area };
             let far = if q.mu.is_some() { (1..q.ways.len()).fold(Vec3::ZERO, |v, c| v + q.ways[c] * (d[o + c] - start[o + c])).mag() } else { 0.0 };
             (1..q.ways.len()).for_each(|c| x.side = x.side + q.ways[c] * l[o + c]);
             if far > 0.0 {
-                x.sliding += p.area;
+                x.sliding += if p.thin[0] { 0.0 } else { p.area };
                 x.far = x.far.max(far);
             }
         }

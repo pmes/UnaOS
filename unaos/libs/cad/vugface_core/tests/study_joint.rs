@@ -134,6 +134,10 @@ fn a_joint_loaded_and_shut_says_its_bolt_and_its_clamp() {
     has(joint::NOT_IN_IT);
     has("reduced to the 44 corners of the contact faces; the steps settled in ");
     assert!(!l.iter().any(|x| x.contains("put on once and all together")), "that is said of a study in one step");
+    // FEA-RIM-AREA (SR1852): corners of a round rim that show no pressure are said, never silently left out. This drawing has none: set by hand.
+    assert!(!l.iter().any(|x| x.contains("too thin")));
+    f.v.study.shown.as_mut().unwrap().solved.contacts[0].answer.thin = 2;
+    has_in(&study::result_lines(&f.v, f.v.study.shown.as_ref().unwrap()), "2 corners of the face at c1 are too thin to show a pressure; refine the face");
     // Lifted off at one end only (a bracket under a bolt's head, lifted by its middle), which this drawing cannot do: set here by hand.
     assert!(!l.iter().any(|x| x.contains("OPENED")));
     let c = &mut f.v.study.shown.as_mut().unwrap().solved.joint.as_mut().unwrap().steps[1][0];
