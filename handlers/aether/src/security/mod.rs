@@ -207,13 +207,37 @@ pub fn set_document_headers(url: &str, headers: &[(String, String)]) {
     }
 }
 
-/// Whether the headers the navigation code left for `url` take its document's origin away.
-fn header_sandboxed(url: &str) -> bool {
-    pending_headers().lock().is_ok_and(|m| m.get(url.split('#').next().unwrap_or(url)).is_some_and(|h| h.sandboxed))
+/// AETHER-POLICY-STAYS (SR1897): what one document came with. Taken when the engine loads it, and its own from then on: its
+/// address it can change (`pushState`), and a state found by the address was an empty one from then on.
+#[derive(Debug, Default)]
+pub struct Came {
+    id: u64,
+    headers: DocHeaders,
+}
+
+impl Came {
+    /// The document now loaded from `url`: the headers the navigation code left for it.
+    pub(crate) fn of(url: &str) -> Came {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let headers = pending_headers().lock().ok().and_then(|m| m.get(url.split('#').next().unwrap_or(url)).cloned()).unwrap_or_default();
+        Came { id: N.fetch_add(1, std::sync::atomic::Ordering::Relaxed), headers }
+    }
+}
+
+/// This thread's document (number 0: no script engine has one).
+fn came() -> std::rc::Rc<Came> {
+    crate::js::page(|p| p.came.clone()).unwrap_or_default()
+}
+
+/// Whether the page's own policy leaves it without an origin.
+pub(crate) fn page_sandboxed() -> bool {
+    came().headers.sandboxed
 }
 
 #[derive(Default)]
 struct DocState {
+    /// Which document's it is ([`Came`]).
+    id: u64,
     url: String,
     headers: DocHeaders,
     meta_csp: Vec<String>,
@@ -262,21 +286,23 @@ fn scan_head() -> (Vec<String>, Option<String>) {
     })
 }
 
-/// Brings this thread's document state up to date: a new document URL resets it (taking the headers the
-/// navigation code left for that URL); `<meta>` policies only ever ADD (CSP3 §4.2: removing the element does
+/// Brings this thread's document state up to date: a new document resets it (to what it came with, [`Came`]), a new
+/// address of the same one does not; `<meta>` policies only ever ADD (CSP3 §4.2: removing the element does
 /// not remove its policy).
 pub fn sync() {
     PAGE_THREAD.with(|p| p.set(true));
     let url = crate::js::page_url();
     let (csp_metas, referrer_meta) = scan_head();
+    let came = came();
     DOC.with(|d| {
         let mut d = d.borrow_mut();
         let mut rebuild = false;
-        if d.url != url {
-            let key = url.split('#').next().unwrap_or(&url).to_string();
-            let headers = pending_headers().lock().ok().and_then(|m| m.get(&key).cloned()).unwrap_or_default();
-            *d = DocState { url: url.clone(), endpoints: headers.endpoints.clone(), headers, ..Default::default() };
+        if d.id != came.id || came.id == 0 && d.url != url {
+            let headers = came.headers.clone();
+            *d = DocState { id: came.id, url: url.clone(), endpoints: headers.endpoints.clone(), headers, ..Default::default() };
             rebuild = true;
+        } else if d.url != url {
+            d.url = url.clone();
         }
         for m in csp_metas {
             if !d.meta_csp.contains(&m) {
@@ -417,11 +443,12 @@ impl RequestContext {
     /// only read, as the last [`sync`] left it. Without a page there is no origin, never the engine's own request.
     pub fn for_subresource(destination: &str, everywhere: bool) -> RequestContext {
         let url = Some(crate::js::page_url()).filter(|u| !u.is_empty()).unwrap_or_else(crate::images::page_base);
+        let came = came();
         let (policies, sandboxed, referrer_policy) = DOC.with(|d| {
             let d = d.borrow();
-            if d.url == url { (d.policies.clone(), d.headers.sandboxed, d.meta_referrer.unwrap_or(d.headers.referrer_policy)) } else { Default::default() }
+            if d.id == came.id { (d.policies.clone(), d.headers.sandboxed, d.meta_referrer.unwrap_or(d.headers.referrer_policy)) } else { Default::default() }
         });
-        let sandboxed = sandboxed || header_sandboxed(&url);
+        let sandboxed = sandboxed || came.headers.sandboxed;
         RequestContext {
             has_page: true,
             client_origin: if sandboxed || url.is_empty() { Origin::opaque() } else { crate::frame_identity::origin_of(&url) },

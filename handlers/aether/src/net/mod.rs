@@ -371,6 +371,9 @@ pub async fn post_document_typed(url: &str, content_type: &str, body: &str) -> R
         anyhow::bail!("HTTP Error: {}", response.status());
     }
     let final_url = response.url().to_string();
+    // SR1897: the answer to a form is a document like any other.
+    let doc_headers: Vec<(String, String)> = response.headers().iter().map(|(k, v)| (k.to_ascii_lowercase(), v.to_string())).collect();
+    crate::security::set_document_headers(&final_url, &doc_headers);
     let bytes = response.bytes().await.context("Failed to read body")?;
     if bytes.len() > 10 * 1024 * 1024 {
         anyhow::bail!("Response body exceeds size limit");

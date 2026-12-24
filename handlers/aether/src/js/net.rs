@@ -498,12 +498,19 @@ fn net_cancel(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     Ok(Value::Undefined)
 }
 
+/// Whether the page's policies let script open `url`, and at what address (`connect-src`, mixed content; SR1897: nobody asked).
+fn asks(url: &str, destination: &str) -> Option<String> {
+    crate::security::sync();
+    crate::security::subresource_url(url, destination)
+}
+
 /// `__net_ws_open(url, [protocols])` → id (0 = refused). Posts `open(protocol, extensions)`,
 /// `text(s)` / `binary(ArrayBuffer)`, `sent(n)`, `error`, and finally `close(wasClean, code, reason)`.
 fn net_ws_open(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let url = str_arg(vm, ctx, 0)?;
     let pv = arg(vm, ctx, 1);
     let protocols = list_arg(vm, &pv)?;
+    let Some(url) = asks(&url, "websocket") else { return Ok(num(0.0)) };
     let (tx, rx) = channel();
     let Some(p) = start_op(Some(tx)) else { return Ok(num(0.0)) };
     let id = p.id();
@@ -571,6 +578,7 @@ fn net_ws_close(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 /// `error(reconnecting)` — and `error(false)` as its last message when the connection fails for good.
 fn net_es_open(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let url = str_arg(vm, ctx, 0)?;
+    let Some(url) = asks(&url, "eventsource") else { return Ok(num(0.0)) };
     let Some(p) = start_op(None) else { return Ok(num(0.0)) };
     let id = p.id();
     let credentials = matches!(arg(vm, ctx, 1), Value::Bool(true));

@@ -876,6 +876,10 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   `cors` filtered response exposes only the safelisted names plus `Access-Control-Expose-Headers`; `no-cors`
   answers are opaque (status 0, no headers, no body) and pass `Cross-Origin-Resource-Policy`. A page can never
   set a forbidden request-header (`Origin`, `Referer`, `Cookie`, `Sec-*`, `Proxy-*`, …) nor read `Set-Cookie`.
+- [x] **A page keeps the policies it came with** (SR1897). From 2026-10-13 a page shed its header's CSP, sandbox, referrer policy
+  and report endpoints by `history.pushState`: they were found by the address, and the address is the page's to change. They are
+  the document's now, from its load to the next. A WebSocket and an EventSource are held to `connect-src` and mixed content (they
+  were not), and the page that answers a POST form comes with its own policies (it did not).
 - [x] **CSP Level 3**: header (`set_document_headers`) and `<meta http-equiv>` (additive; `frame-ancestors`,
   `report-uri`, `sandbox` ignored there); the fallback lists; source lists (`*`, `'self'`, schemes, wildcard
   hosts, ports, paths ignored after redirects); inline scripts (nonce, sha256/384/512 hashes,

@@ -1,0 +1,16 @@
+0 | at /page | asked: [] | in a sandboxed page: done null
+history.pushState(null,'','/moved') | at /moved | asked: [] | in a sandboxed page: done null
+history.replaceState(null,'','/moved?q') | at /moved | asked: [] | in a sandboxed page: done null
+location.hash='x' | at /page#x | asked: [] | in a sandboxed page: done null
+history.pushState(null,'','/a');history.pushState(null,'','/b');history.back() | at /a | asked: [] | in a sandboxed page: done null
+== what a document has from whom: asked (fetch, EventSource, WebSocket, picture) under connect-src and img-src none
+the page itself: nothing
+a page without a policy: ['/es', '/fetch', '/img', '/ws']
+document.open() and written anew: nothing
+a frame about:blank, written to: nothing
+a frame srcdoc: nothing
+a frame srcdoc after pushState: nothing
+a frame blob:: nothing
+a frame of a page without a policy, in one with: ['/es', '/fetch', '/img', '/ws']
+a frame of a page with a policy, in one without: nothing
+the same address loaded again, now without a policy: ['/es', '/fetch', '/img', '/ws']

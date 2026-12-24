@@ -16,3 +16,9 @@ C8 the same: fetch: RED rc=101 a_page_its_own_policy_sandboxes | 'assertion `lef
 C9 what an answer sets is kept whoever asked: RED rc=101 what_is_kept_from_the_answer | 'img of http://localhost:39293: kept "lax none plain strict", not "none"' | reverted, unchanged
 C10 a road of its own: RED rc=101 a_page_its_own_policy_sandboxes, a_redirect_is_asked_anew, frames_that_are_not_the_pages_site, no_road_without_the_rule, what_is_kept_from_the_answer, what_script_and_the_cascade_ask_for_later | 'assertion `left == right` failed: img-l   left: "lax none plain strict"' | reverted, unchanged
 C11 Save As asks as a person does: RED rc=101 save_as | 'assertion `left == right` failed   left: ("lax none plain strict", "lax none plain strict")' | reverted, unchanged
+P1 an address is a document: RED rc=101 a_page_does_not_leave_its_sandbox, a_page_does_not_shed_its_policies, what_a_page_makes_has_its_policies | '"history.pushState(null, \'\', \'/moved\')", fetch' | reverted, unchanged
+P2 a new document is the old one: RED rc=101 a_page_does_not_shed_its_policies, the_answer_to_a_form, what_a_page_makes_has_its_policies | 'assertion `left == right` failed: /plain   left: ""' | reverted, unchanged
+P3 a WebSocket is not asked about: RED rc=101 a_page_does_not_shed_its_policies, the_answer_to_a_form, what_a_page_makes_has_its_policies | 'assertion `left == right` failed: /answer   left: "ws"' | reverted, unchanged
+P4 an EventSource is not asked about: RED rc=101 a_page_does_not_shed_its_policies, the_answer_to_a_form, what_a_page_makes_has_its_policies | 'assertion `left == right` failed: /answer   left: "es"' | reverted, unchanged
+P5 the answer to a form comes without its policies: RED rc=101 the_answer_to_a_form | 'assertion `left == right` failed: /answer   left: "es fetch img ws xhr"' | reverted, unchanged
+P6 a picture of a moved sandboxed page: RED rc=101 a_page_does_not_leave_its_sandbox | '"", a picture' | reverted, unchanged

@@ -285,6 +285,8 @@ pub(crate) struct PageState {
     pub viewport: (f32, f32),
     /// How the engine makes and empties a DataTransfer of its own (js/clip_event.rs).
     pub transfer: Option<Value>,
+    /// What the document came with, for as long as it is there, whatever address it gives itself (SR1897).
+    pub came: Option<std::rc::Rc<crate::security::Came>>,
     /// Another tab is in front of this page (SR1889).
     pub behind: bool,
     pub external_css: Vec<String>,
@@ -942,7 +944,9 @@ impl Engine {
     /// Points `location` and `document.URL` at `url` and the cookie accessor at its origin.
     pub fn set_location(&mut self, url: &str) {
         let _pg = self.scope();
+        let came = std::rc::Rc::new(crate::security::Came::of(url));
         page(|p| {
+            p.came = Some(came);
             p.url = url.to_string();
             let root = p.doc.as_ref().map(|d| d.id().0).unwrap_or(0);
             p.docs.insert(root, DocMeta { html: true, content_type: "text/html".into(), url: url.to_string(), quirks: false, charset: crate::frame_identity::charset() });
