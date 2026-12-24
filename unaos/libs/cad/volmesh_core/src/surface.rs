@@ -787,6 +787,13 @@ fn wrap_near(u: f64, lo: f64, hi: f64, tu: f64) -> Vec<f64> {
     out
 }
 
+/// Whether `c` is a parallel or a meridian of the ball whose frame is `f`.
+fn straight_on_ball(c: &Curve, f: &Frame, tol: Tol) -> bool {
+    let Curve::Circle { f: cf, .. } = c else { return false };
+    let along = libm::fabs(cf.z.dot(f.z));
+    along > 1.0 - tol.ang || along < tol.ang && (cf.o - f.o).mag() <= tol.lin
+}
+
 /// A face's 2D domain and loops (module doc step 4).
 pub(crate) fn face_dom(b: &Brep, fi: usize, tol: Tol) -> Result<FaceDom, Refusal> {
     let face = &b.faces[fi];
@@ -933,6 +940,11 @@ pub(crate) fn face_dom(b: &Brep, fi: usize, tol: Tol) -> Result<FaceDom, Refusal
                     let (ta, tb) = b.coedge_range(ce);
                     let (va, vb) = b.coedge_ends(ce);
                     let (du, dv) = match e.curve {
+                        // BALL-CUT (LEDGER SR1718): on a ball only a parallel and a meridian are straight in (u, v); any other circle, or a cut's own
+                        // curve, is refused as the picture from the pole above refuses it.
+                        ref c if matches!(surf, Surface::Sphere { .. }) && !straight_on_ball(c, &f, tol) => {
+                            return Err(Refusal::UnsupportedSurface { face: face.id, kind: surf.kind() });
+                        }
                         Curve::Circle { f: cf, .. } if libm::fabs(cf.z.dot(f.z)) < 0.5 => {
                             // A meridian: v advances with the edge's own angle, its sense read a step along it.
                             let v0 = surf.uv_raw(e.curve.point(ta)).1;
