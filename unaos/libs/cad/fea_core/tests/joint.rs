@@ -170,8 +170,8 @@ fn two_plates_hold_mu_f() {
 }
 
 /// A LAP JOINT: two plates of [`plates`], a bolt through them with play all round, heads and all of steel. Friction between the plates and the
-/// bolt's own bending carry the load between them: the plates slide whole between 1.06 and 1.065 of mu F here (measured), where friction
-/// alone lets go at mu F. What the bolt carries is read at its cut.
+/// bolt's own bending carry the load between them: the plates slide whole between 1.00 and 1.01 of mu F here (measured), where friction
+/// alone lets go at mu times the clamp that is left, 0.988 of mu F. (1.06 to 1.065 while the rims' ties carried some of it, SR1848.) What the bolt carries is read at its cut.
 #[test]
 fn a_bolt_carries_a_lap_joint_by_bending_too() {
     let st = lib("steel-s235");
@@ -192,7 +192,7 @@ fn a_bolt_carries_a_lap_joint_by_bending_too() {
     s.contacts = [[5, 4], [4, 3], [3, 6]].map(|b| touch(b, Some(mu))).to_vec();
     s.bolts = vec![Bolt { body: 0, face: round(0, 6.0), force: f, step: 1 }];
     s.load_steps = vec![2];
-    for (share, whole) in [(1.055, false), (1.07, true)] {
+    for (share, whole) in [(1.0, false), (1.07, true)] {
         s.loads = vec![(4, Load::Force { face: round(4, 12.0), total: Vec3::X * (share * mu * f) })];
         let r = run(&s).unwrap();
         let h = r.history.as_deref().unwrap();

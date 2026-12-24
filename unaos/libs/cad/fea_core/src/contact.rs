@@ -209,8 +209,8 @@ struct Pair {
     area: f64,
     /// FEA-COULOMB-EDGE: with friction, the normal of the second face where two meet square at this node, and the corner's hat on it.
     edge: Option<(Vec3, f64)>,
-    /// FEA-COULOMB-EDGE: a mid node on a flat face's curved rim lies off the middle of its two corners, and a turn about the normal takes it
-    /// elsewhere than their mean: how much it reads of each of them and of its triangle's third corner, by where it is.
+    /// FEA-RIM-TIE (SR1848), with friction: a mid node on a flat face's curved rim lies off the middle of its two corners, and a turn about the
+    /// normal takes it elsewhere than their mean: how much it reads of each of them and of its triangle's third corner, by where it is.
     rim: Option<[(usize, f64); 3]>,
 }
 
@@ -327,10 +327,10 @@ fn within(f: &NodeFrame, v: Vec3) -> Vec3 {
     f.d[..f.n].iter().fold(Vec3::ZERO, |s, d| s + *d * v.dot(*d))
 }
 
-/// Each mid node on the curved rim of a flat face ([`Pair::rim`]), in the contacts whose friction reaches an edge.
+/// Each mid node on the curved rim of a flat face ([`Pair::rim`]), in the contacts held by friction (FEA-RIM-TIE, SR1848).
 fn rims(s: &BondedStudy, pairs: &mut [Pair]) -> Result<(), FeaError> {
     for (ci, c) in s.contacts.iter().enumerate() {
-        if !pairs.iter().any(|p| p.contact == ci && p.edge.is_some()) {
+        if c.mu.is_none() {
             continue;
         }
         let a = &s.bodies[c.bodies[0]];

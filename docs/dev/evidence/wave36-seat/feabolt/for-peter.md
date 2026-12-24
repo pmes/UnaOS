@@ -15,7 +15,7 @@ The part is a steel bracket with two arms, held down by one 6 mm bolt. A steady 
 - **02, lifted by 5000 N.** Too much: the screen says the joint has opened, and the bolt now carries all 5000 N. By a sum on paper it opens at about 4265 N.
 - **03, the lift comes and goes for ever, bolt tight.** The bolt feels a swing of 199 N out of 3000. Its stress moves by 4 MPa up and down.
 - **04, the same, bolt barely tightened (400 N).** Now it feels 2650 N of the 3000, and its stress moves by 51 MPa. That is why bolts are tightened: same load, a thirteenth of the wear.
-- **05, barely tightened and pulled along by 600 N.** Refused: friction cannot hold it.
+- **05, barely tightened and pulled along by 600 N.** Refused: friction there can hold 160 N, and the screen says the load asks about 274 % too much.
 
 The page-2 and page-3 pictures are the rest of the words of 03 and 04.
 
@@ -43,3 +43,8 @@ shoulder against the hub's end.
 - **08, turned by 30 N m.** Refused, and it says why: the load asks about 7 % more than friction has.
 
 Where to be careful: the edge has to be square. Where three faces meet at one point, like a block in the corner of a box, it is still refused.
+
+# A wrong answer found and put right: a flange that was turned
+
+If you ran a study of a flat ring, a washer or a flange held by friction and turned it, and it said "it holds", run it again. It could say so at one and a half times what friction can hold. That is right now: checked
+against the sum by hand, it holds at 99 % and is refused at 101 %. Shafts in hubs, and parts with straight-sided faces, were not touched by it. No picture you have been given shows a wrong figure from this.
