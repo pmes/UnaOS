@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/bonded.rs
+- settle_in(st, &result, &bonds[i], &th[i], &|n|
++ settle_in(st, &result, &bonds[i], &Warm::of(st)?, &|n|
+cargo test --release -p fea_core --test joint_warm is_its_share
+
+test what_is_left_out_of_a_bolt_is_its_share ... FAILED
+thread 'what_is_left_out_of_a_bolt_is_its_share' (19642) panicked at unaos/libs/cad/fea_core/tests/joint_warm.rs:317:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.12s
+
+restored byte for byte

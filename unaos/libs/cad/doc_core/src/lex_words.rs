@@ -235,7 +235,7 @@ pub(super) fn contact(id: (String, u32), mut f: Fields, st: &mut State) -> Resul
 
 // ---- FEA-CONDUCTION (SR1736): what is known of the heat at one face ----
 
-/// `heat <id> study= face= <held= | power= | film= air=>` past its id: one kind (`HeatKeys`), a film over zero; refused in words
+/// `heat <id> study= face= <held= | power= | film= air=> [step=]` past its id: one kind (`HeatKeys`), a film over zero; refused in words
 /// where the study cannot take it (a kind, a temperature load). HEAT-REST (SR1797): `face=rest`, a film's alone.
 pub(super) fn heat(id: (String, u32), mut f: Fields, st: &mut State) -> Result<Stmt, Refusal> {
     let line = f.line;
@@ -271,8 +271,19 @@ pub(super) fn heat(id: (String, u32), mut f: Fields, st: &mut State) -> Result<S
         }
         _ => face_word(&on, "face", line, st)?,
     };
+    // FEA-BOLT-HEAT (SR1905)
+    let step = step(&mut f, line)?;
+    if let Some((n, col)) = step {
+        let other = *st.heat_steps.entry(study.clone()).or_insert(n);
+        if other != n {
+            return Err(Refusal { line, col, what: What::HeatSteps { heat: id.0, step: n, other } });
+        }
+    }
     f.done()?;
     let id = st.declare(id, line, Kind::Analysis, None)?;
     st.heated.push(study.clone());
-    Ok(Stmt::Heat { id, study, kind, face })
+    if let Some((_, col)) = step {
+        st.in_order(&study, &id, false, true, line, col);
+    }
+    Ok(Stmt::Heat { id, study, kind, face, step: step.map(|s| s.0) })
 }

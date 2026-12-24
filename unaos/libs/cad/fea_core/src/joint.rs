@@ -130,9 +130,11 @@ pub struct History {
 }
 
 /// What is on at a step's end: the loads as node forces, where moved supports have moved their nodes, and the bolts tightened in it.
-pub(crate) struct Put {
+pub(crate) struct Put<'t> {
     pub f: Vec<f64>,
     pub moved: Option<Vec<f64>>,
+    /// SR1905: how warm each body is.
+    pub warm: Vec<Warm<'t>>,
 }
 
 /// A state of the whole joint.
@@ -164,6 +166,32 @@ struct Cut {
     unit: Vec<f64>,
     reads: [Few; 3],
     own: [f64; 3],
+    height: f64,
+}
+
+impl Cut {
+    /// What the free strain `warm` of bolt `body` alone gives its reads (SR1905): its own part of what the cut's elements hold, as `own` is the
+    /// shortening's.
+    fn warmth(&self, s: &Study, a: &Active, d: &Mats, body: usize, warm: &Warm) -> Result<[f64; 3], FeaError> {
+        let mut sum = Vec3::ZERO;
+        for e in (0..a.elements()).filter(|&e| s.body_of(e) == body) {
+            let up: Vec<bool> = a.cell(e).iter().map(|&n| a.nodes[n].dot(self.axis) >= self.height).collect();
+            if up.iter().all(|&x| x == up[0]) {
+                continue;
+            }
+            let fe = crate::thermal::force(a.order, &a.coords(e), d.at(e), warm, e, s.tol)?;
+            (0..up.len()).filter(|&k| up[k]).for_each(|k| sum = sum + at(&fe, k));
+        }
+        Ok(ways(self.axis).map(|w| w.dot(sum)))
+    }
+}
+
+/// A bolt's axis and the two ways across it its cut is read in.
+fn ways(axis: Vec3) -> [Vec3; 3] {
+    let e = if libm::fabs(axis.x) < 0.6 { Vec3::X } else { Vec3::Y };
+    let v = e - axis * e.dot(axis);
+    let side = v * (1.0 / v.mag());
+    [axis, side, axis.cross(side)]
 }
 
 /// One corner of the small problem: its pair, its first unknown, the ways it parts (the normal first).
@@ -509,9 +537,9 @@ struct Went {
 
 /// What a walk is asked: every step's [`Put`], the bolts, and (a swing) what is on at its other end.
 pub(crate) struct Walk<'w> {
-    pub steps: &'w [Put],
+    pub steps: &'w [Put<'w>],
     pub bolts: &'w [(Bolt, Vec3)],
-    pub off: Option<&'w Put>,
+    pub off: Option<&'w Put<'w>>,
     /// The most corners, and the most sweeps of a step.
     pub most: usize,
     pub sweeps: usize,
@@ -659,12 +687,7 @@ fn cut(s: &Study, a: &Active, d: &Mats, body: usize, axis: Vec3, on_axis: Vec3, 
     let level: Vec<f64> = sums.iter().filter(|x| x.1 >= most * (1.0 - 1e-6)).map(|x| x.0).collect();
     let height = level[level.len() / 2] - s.tol.lin;
     let above = |n: usize| a.nodes[n].dot(axis) >= height;
-    let side = {
-        let e = if libm::fabs(axis.x) < 0.6 { Vec3::X } else { Vec3::Y };
-        let v = e - axis * e.dot(axis);
-        v * (1.0 / v.mag())
-    };
-    let ways = [axis, side, axis.cross(side)];
+    let ways = ways(axis);
     let mut reads: [BTreeMap<usize, Vec3>; 3] = Default::default();
     for e in mine() {
         let cell = a.cell(e);
@@ -683,7 +706,7 @@ fn cut(s: &Study, a: &Active, d: &Mats, body: usize, axis: Vec3, on_axis: Vec3, 
         }
     }
     let own = ways.map(|w| pull.keys().filter(|&&n| above(n)).map(|&n| at(&unit, n).dot(w)).sum::<f64>());
-    Ok(Cut { axis, at: on_axis + axis * (height - on_axis.dot(axis)), unit, reads: reads.map(|r| r.into_iter().collect()), own })
+    Ok(Cut { axis, at: on_axis + axis * (height - on_axis.dot(axis)), unit, reads: reads.map(|r| r.into_iter().collect()), own, height })
 }
 
 /// FEA-THREAD (SR1902): bolt `body`'s shank, its round face `face`: its diameter, whether it is one whole solid round bar (between its ends a cut goes
@@ -915,9 +938,13 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
     let of = steps.len();
     // What a step's end asks of each corner, and what each cut reads of it, everything pressed and no bolt shortened.
     type Ask = (Vec<f64>, Vec<[f64; 3]>);
-    let ask = |(set, f): &(Vec<f64>, Vec<f64>)| -> Result<Ask, FeaError> {
+    let ask = |(set, f): &(Vec<f64>, Vec<f64>), put: &Put| -> Result<Ask, FeaError> {
         let (bare, x) = joint.under(f)?;
-        let fixed = (0..count).map(|j| core::array::from_fn(|w| dot(&gathered[j][w], &x) + along(&joint.cuts[j].reads[w], set))).collect();
+        let mut fixed: Vec<[f64; 3]> = (0..count).map(|j| core::array::from_fn(|w| dot(&gathered[j][w], &x) + along(&joint.cuts[j].reads[w], set))).collect();
+        for ((r, cut), (b, _)) in fixed.iter_mut().zip(&joint.cuts).zip(w.bolts).filter(|x| put.warm[x.1.0.body] != Warm::MADE) {
+            let own = cut.warmth(s, a, d, b.body, &put.warm[b.body])?;
+            r.iter_mut().zip(own).for_each(|(r, o)| *r -= o);
+        }
         Ok((bare, fixed))
     };
     // One step from where the joint stands: `live` the bolts tightened in it. Where it began, the forces it ended with.
@@ -978,7 +1005,7 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
     let (mut start, mut asked) = (Vec::new(), 0.0f64);
     for (i, x) in steps.iter().enumerate() {
         let live: Vec<usize> = (0..count).filter(|&j| w.bolts[j].0.step == i + 1).collect();
-        let x = go(i + 1, (w.sweeps, FIRST_LEAP), &ask(x)?, &live, &mut short, &mut parted, &mut force)?;
+        let x = go(i + 1, (w.sweeps, FIRST_LEAP), &ask(x, &w.steps[i])?, &live, &mut short, &mut parted, &mut force)?;
         history.steps.push(joint.seen(&x.start, &parted, &force));
         history.sweeps.push(x.sweeps);
         carried.push(x.reads);
@@ -994,7 +1021,7 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
         rounds: usize,
         gone: Vec<usize>,
     }
-    if let Some(x) = &off {
+    if let (Some(x), Some(put)) = (&off, w.off) {
         // How far the furthest of the corners pressed at one end of the swing went from round to round there, along the face and off it, as a
         // force; its contact, and how far in mm.
         let about = |q: &Block| c.pairs[q.pair].contact;
@@ -1009,7 +1036,7 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
             }
             most
         };
-        let ends = [ask(&steps[of - 1])?, ask(x)?];
+        let ends = [ask(&steps[of - 1], &w.steps[of - 1])?, ask(x, put)?];
         // From one end to the other, in `parts`; the last part's own.
         let mut stroke = |to: usize, parts: usize, parted: &mut Vec<f64>, force: &mut Vec<f64>| -> Result<Went, FeaError> {
             // A small part is a small change: where it leads is soon seen.

@@ -403,7 +403,9 @@ pub enum Stmt {
     /// FEA-CONDUCTION (SR1736): `heat <id> study=<id> face=<word> <held=<K> | power=<W> | film=<W/(m2 K)> air=<K>>`: what is known of the
     /// heat at one face, every temperature counted from the one the part was made at. An older build refuses it `UnknownVerb`.
     /// HEAT-REST (SR1797): `face=rest` ([`REST`]) with `film=`: every outside face no other heat of the study names, of every body or of `body=`.
-    Heat { id: String, study: String, kind: HeatKind, face: String },
+    /// FEA-BOLT-HEAT (SR1905): `step=<n>`: in a study put on in steps the warmth goes on in step n, all of the study's heat in the one; absent:
+    /// [`Stmt::Load`]'s rule. An older build refuses it `UnknownKey`.
+    Heat { id: String, study: String, kind: HeatKind, face: String, step: Option<u32> },
     /// `load <id> study=<id> [face=<word>] <force= | pressure= | bearing= | remote= at= | moment= | gravity=>`: `face`
     /// None for gravity. SR1761: `swing=no`, `stands` here: in a study with `cycle=` it does not swing with the others.
     /// FEA-BOLT (SR1843): `step=<n>`, from 1: it is put on in step n, on what the steps before left. Absent: a preload in step 1, any other in
@@ -888,6 +890,8 @@ pub enum What {
     /// FEA-BOLT (SR1843): `step=` on a support that does not move; `swing=no` in a study in steps; `step=` or `preload=` in a frequency or
     /// buckling study.
     StepOnFixed { support: String },
+    /// FEA-BOLT-HEAT (SR1905): two heats of a study in two steps.
+    HeatSteps { heat: String, step: u32, other: u32 },
     SwingInSteps { study: String, item: String },
     StepOnKind { study: String, kind: String, item: String },
     /// SR1761: `swing=no` on a load of a study that does not swing.
@@ -1023,6 +1027,7 @@ impl core::fmt::Display for Refusal {
             What::TimeAndReach { study } => write!(f, "TimeAndReach: study {study} has both time= and reach=; one asks how warm the part is after a time, the other how long it takes: keep one"),
             What::TimeOnOther { study, with } => write!(f, "TimeOnOther: study {study} has {with} and time= or reach=: a part that is still warming is read as a stress or a temperature only; take one of the two out"),
             What::HeatRest { heat } => write!(f, "HeatRest: heat {heat} is on face=rest, every face no other heat names; only heat lost to air (film= air=) can be on all of those, so name one face for it"),
+            What::HeatSteps { heat, step, other } => write!(f, "HeatSteps: heat {heat} goes on in step {step} and another of this study's in step {other}: what warms and cools the parts settles as one; give every heat the same step="),
             What::StepOnFixed { support } => write!(f, "StepOnFixed: support {support} has step= and does not move: it holds from the start, so take step= out"),
             What::SwingInSteps { study, item } => write!(f, "SwingInSteps: {item} has swing=no and study {study} is in steps, whose last step swings while all before it stands; take swing=no out and give {item} an earlier step"),
             What::AtWithoutConductance { contact } => write!(f, "AtWithoutConductance: contact {contact} says at= and no conductance=; at= is the pressure in MPa its conductance is for"),

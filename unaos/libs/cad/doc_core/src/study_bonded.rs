@@ -99,6 +99,7 @@ fn study<'a>(s: &'a StudyOut, m: &'a BondedMesh, budget: usize, tol: Tol) -> Bon
     x.follows = s.follows.clone();
     x.bolts = s.bolts.iter().map(|b| b.1.clone()).collect();
     (x.load_steps, x.support_steps) = (s.load_steps.clone(), s.support_steps.clone());
+    x.heat_step = (!s.heats.is_empty()).then_some(s.heat_step);
     x.budget = budget;
     x
 }

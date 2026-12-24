@@ -259,6 +259,21 @@ fn a_bolt_and_a_step_are_put_in_from_the_loads() {
     f.key("Return");
     type_in(&mut f, "");
     assert!(f.text().contains("force=[0 0 1000] body=bolt\n"));
+    // FEA-BOLT-HEAT (SR1905): warmth has a step too, and all of a study's heat the same one: the others follow.
+    let mut h = open_at(&doc("", "heat in study=t1 face=[operand 0 [operand 0 [swept extrude hl0]]] held=80 body=bolt\nheat out study=t1 face=[operand 1 [swept extrude nl6]] held=0 step=2 body=bolt\n"), (900, 700));
+    h.key("x");
+    go(&mut h, "heat out");
+    h.key("Return");
+    let Mode::Draft(d) = h.v.study.mode.clone() else { panic!("{:?}", h.v.study.mode) };
+    assert!(study::prompt(&d).starts_with("the step it goes on in, from 1 "), "{}", study::prompt(&d));
+    type_in(&mut h, "3");
+    assert!(h.text().contains("held=80 step=3 body=bolt\n") && h.text().contains("held=0 step=3 body=bolt\n"), "{:?} {}", h.status(), h.text());
+    assert!(h.rows()[at(&h, "heat in")].contains(", in step 3"), "{}", h.rows().join("\n"));
+    let mut h = open_at(&doc("", "load cold study=t1 temperature=-20\n"), (900, 700));
+    h.key("x");
+    go(&mut h, "load cold");
+    type_in(&mut h, "2");
+    assert!(h.text().contains("temperature=-20 step=2\n") && h.rows()[at(&h, "load cold")].contains(", in step 2"), "{:?}", h.status());
     // In the chooser it stands after the loads and before the heats: three heats are gone past from the end.
     f.v.study.row = at(&f, "+ load");
     f.key("Return");
@@ -268,4 +283,27 @@ fn a_bolt_and_a_step_are_put_in_from_the_loads() {
     assert!(matches!(&f.v.study.mode, Mode::Draft(d) if matches!(d.what, What::Load(LoadKind::Preload { .. })) && study::prompt(d).starts_with("click a face for the preload load")));
     let bolts = f.v.design.journal.doc.stmts.iter().filter(|s| matches!(s.plain(), Stmt::Load { kind: LoadKind::Preload { .. }, .. })).count();
     assert_eq!(bolts, 1);
+}
+
+/// FEA-BOLT-HEAT (SR1905): aluminium posts on a steel bolt lose their clamp in the cold, and at last all of it: tightened to 800 N, held free to shrink, they
+/// are loose 37.3 K colder (doc_core's tests/study_joint.rs has the hand's sum).
+#[test]
+fn a_joint_that_the_cold_lets_go() {
+    let cold = |t: f64| {
+        doc("", &format!("support a study=t1 kind=point at=[-14 5 -10] axes=[x y]\nsupport b study=t1 kind=point at=[14 5 -10] axes=[y]\nload cold study=t1 temperature={t}\n"))
+            .replace("kind=fixed", "kind=roller")
+            .replace("preload=5000", "preload=800")
+            .replace("m2 of=left lib=steel-s235", "m2 of=left lib=al-6061-t6")
+            .replace("m3 of=right lib=steel-s235", "m3 of=right lib=al-6061-t6")
+    };
+    let (_, l) = lines(&cold(-20.0));
+    has_in(&l, "put on in 2 steps: 1 tight, then 2 cold; ");
+    let left = said(&l, &["bolt bolt pulls with"], "pulls with ");
+    assert!((left / (800.0 * (1.0 - 20.0 / 37.336)) - 1.0).abs() < 0.12, "{left}");
+    has_in(&l, "less than it was tightened to");
+    has_in(&l, "a uniform temperature change of -20 K in step 2, -20 K in all, bolt expanding 0.000012 per K (steel-s235, EN 1993-1-1 ");
+    has_in(&l, "left expanding 0.0000236 per K (al-6061-t6, ASM Handbook Vol. 2 (6061-T6, mean 20-100 C), recalled)");
+    let (_, l) = lines(&cold(-45.0));
+    has_in(&l, "contact c1: the joint has OPENED between bolt and left");
+    has_in(&l, "contact c2: the joint has OPENED between bolt and right");
 }

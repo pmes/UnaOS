@@ -623,7 +623,7 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             }
         }
         // FEA-CONDUCTION (SR1736)
-        Stmt::Heat { id, study, kind, face } => {
+        Stmt::Heat { id, study, kind, face, step } => {
             w.head("heat", id);
             w.w("study", study);
             w.w("face", face);
@@ -634,6 +634,9 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                     w.f("film", *film);
                     w.f("air", *air);
                 }
+            }
+            if let Some(n) = step {
+                w.f("step", *n as f64); // SR1905
             }
         }
         // FEA-CONTACT (SR1636)

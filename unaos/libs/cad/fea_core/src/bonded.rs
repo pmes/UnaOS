@@ -106,11 +106,13 @@ pub struct BondedStudy<'a> {
     pub tol: Tol,
     /// FEA-CONDUCTION (SR1736): how warm each place is ([`temperatures`]).
     pub heat: Option<&'a Temperatures>,
+    /// FEA-BOLT-HEAT (SR1905): the step that warmth goes on in, said also while the temperatures are not worked out yet; None: step 1.
+    pub heat_step: Option<usize>,
 }
 
 impl<'a> BondedStudy<'a> {
     pub fn new(bodies: Vec<BondedBody<'a>>, tol: Tol) -> BondedStudy<'a> {
-        BondedStudy { bodies, supports: Vec::new(), loads: Vec::new(), contacts: Vec::new(), follows: Vec::new(), bolts: Vec::new(), load_steps: Vec::new(), support_steps: Vec::new(), reduced: false, most_corners: contact::MOST_CORNERS, most_sweeps: contact::MOST_SWEEPS, start_open: false, start_stuck: false, most_passes: contact::MOST_PASSES, reuse: contact::Reuse::Cheaper, most_iterations: None, road: Road::Auto, precond: Precond::Sa, budget: usize::MAX, tol, heat: None }
+        BondedStudy { bodies, supports: Vec::new(), loads: Vec::new(), contacts: Vec::new(), follows: Vec::new(), bolts: Vec::new(), load_steps: Vec::new(), support_steps: Vec::new(), reduced: false, most_corners: contact::MOST_CORNERS, most_sweeps: contact::MOST_SWEEPS, start_open: false, start_stuck: false, most_passes: contact::MOST_PASSES, reuse: contact::Reuse::Cheaper, most_iterations: None, road: Road::Auto, precond: Precond::Sa, budget: usize::MAX, tol, heat: None, heat_step: None }
     }
 
     /// Body `i` as a study of its own (its mesh, material, supports and loads; the gravity and the temperature are every
@@ -616,7 +618,7 @@ fn results(
             unbounded: !coarse.is_empty(),
             coarse,
         };
-        let settled = crate::settled::settle_in(st, &result, &bonds[i], &|n| fr.singular_suspect(g(n)))?;
+        let settled = crate::settled::settle_in(st, &result, &bonds[i], &th[i], &|n| fr.singular_suspect(g(n)))?;
         if let Some(x) = &settled {
             x.apply(&mut result);
         }

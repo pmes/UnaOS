@@ -408,7 +408,10 @@ pub(super) fn finish_draft<X: Face>(view: &mut View<X>, d: Draft) -> bool {
         }
         What::Heat(k) => {
             let id = d.replaces.and_then(|i| doc.stmts.get(i)).and_then(|s| s.id().map(String::from)).unwrap_or_else(|| fresh_id(&doc, "heat"));
-            Stmt::Heat { id, study: sid.clone(), kind: k.clone(), face: d.face.clone().unwrap_or_default() }
+            if d.ordered {
+                stmts = stmts.into_iter().map(|s| joint::heat_in(s, &sid, d.order)).collect();
+            }
+            Stmt::Heat { id, study: sid.clone(), kind: k.clone(), face: d.face.clone().unwrap_or_default(), step: d.order }
         }
         What::Study { .. } | What::Contact { .. } => return false,
     };

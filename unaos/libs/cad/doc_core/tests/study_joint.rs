@@ -148,8 +148,19 @@ fn what_steps_refuse_in_the_document() {
     };
     let is = |e: &StudyFault, word: &str| matches!(e, StudyFault::Fea { said, .. } if said.starts_with(word));
     assert!(is(&run(&format!("{HELD}{tight}{up}")), "StepsWithoutContact"));
-    assert!(is(&run(&format!("{HELD}{TOUCH}{tight}{up}load t study=t1 temperature=20\n")), "HeatInSteps"));
-    assert!(is(&run(&format!("{HELD}{TOUCH}{tight}heat q study=t1 face=[operand 1 [swept extrude nl6]] power=5 body=bolt\n")), "HeatInSteps"));
+    // FEA-BOLT-HEAT (SR1905): warmth goes on in a step; not over time, not in the one that swings, all of a study's in one.
+    let hot = |tail: &str| format!("heat q{} study=t1 face=[operand 1 [swept extrude nl6]] held=5{tail} body=bolt\n", tail.len());
+    let faulted = |head: &str, rest: &str| {
+        let e = solve_study(&study(&doc(head, rest)), LIMITS, Tol::DEFAULT).unwrap_err();
+        println!("{e}");
+        e
+    };
+    assert!(is(&faulted(" time=60", &format!("{HELD}{TOUCH}{tight}{}", hot(""))), "HeatInSteps"));
+    for warm in ["load t study=t1 temperature=20\n".to_string(), hot("")] {
+        assert!(is(&faulted(" cycle=zero-to-max", &format!("{HELD}{TOUCH}{tight}{up}{warm}")), "HeatSwings"), "{warm}");
+    }
+    assert_eq!(refused("", &format!("{HELD}{TOUCH}{tight}{}{}", hot(" step=2"), hot(" step=3 "))), What::HeatSteps { heat: "q8".into(), step: 3, other: 2 });
+    assert!(is(&run(&format!("{HELD}{TOUCH}{tight}{}", hot(" step=3"))), "StepEmpty: nothing is put on in step 2 of 3"));
     assert!(is(&run(&format!("{HELD}{TOUCH}{tight}{}", up.replace(" body", " step=4 body"))), "StepEmpty: nothing is put on in step 2 of 4"));
     // At the bolt's own statement.
     let e = run(&format!("{HELD}{TOUCH}{tight}{}", tight.replace("tight", "again")));
@@ -224,4 +235,73 @@ fn its_last_step_swings() {
     assert!(swings[0].0 < 450.0 && swings[1].0 > 750.0 && swings[0].1 < 0.6 * swings[1].1, "{swings:?}");
     // Turned round and not only taken off, the load goes twice as far: twice the pull's swing, and twice the stress to either side of the middle.
     assert!((swings[2].0 / swings[0].0 - 2.0).abs() < 0.1 && (swings[2].1 / swings[0].1 - 2.0).abs() < 0.1, "{swings:?}");
+}
+
+/// FEA-BOLT-HEAT (SR1905): steel round aluminium posts. A bolt is tightened by an even shortening along it, and what the posts grow by past it is one more:
+/// tightened to F by a strain e, warmed by t it pulls with F (1 + (a_c - a_b) t / e), and at t = -e / (a_c - a_b) it is loose.
+#[test]
+fn a_bolted_joint_is_warmed_and_cooled() {
+    // Held so that it is free to grow: a foot that is fixed all over keeps the head from it, and bends it.
+    let held = HELD.replace("fixed", "roller") + "support a study=t1 kind=point at=[-14 5 -10] axes=[x y]\nsupport b study=t1 kind=point at=[14 5 -10] axes=[y]\n";
+    let warm = |head: &str, rest: &str| {
+        let text = doc(head, &format!("{held}{TOUCH}load tight study=t1 face=[operand 0 [operand 1 [swept extrude cc]]] preload=5000 body=bolt\n{rest}")).replace("m2 of=left lib=steel-s235", "m2 of=left lib=al-6061-t6").replace("m3 of=right lib=steel-s235", "m3 of=right lib=al-6061-t6");
+        solve_study(&study(&text), LIMITS, Tol::DEFAULT).unwrap_or_else(|e| panic!("{e}"))
+    };
+    let grows = |s: &Solved, b: usize| material_core::Library::builtin().get(&s.bodies[b].lib).unwrap().field(material_core::Field::Expansion).unwrap().value();
+    let cold = warm("", "");
+    let e = cold.joint.as_ref().unwrap().bolts[0].answer.short;
+    let more = grows(&cold, 1) - grows(&cold, 0);
+    println!("drawn up by {e:.4e}; aluminium grows by {more:.3e} a kelvin more; loose at {:.2} K", -e / more);
+    assert!((more - 11.6e-6).abs() < 1e-12);
+    for t in [40.0, -0.5 * e / more, -0.95 * e / more, -1.05 * e / more] {
+        let s = warm("", &format!("load cold study=t1 temperature={t}\n"));
+        let j = s.joint.as_ref().unwrap();
+        let (got, hand) = (j.bolts[0].answer.forces[1], f64::max(5000.0 * (1.0 + more * t / e), 0.0));
+        println!("{t:.2} K: {got:.2} N, by hand {hand:.2}; {:?}", j.order);
+        assert_eq!(j.order, vec![vec!["tight".to_string()], vec!["cold".into()]]);
+        // The posts swell sideways against their friction, and a looser joint lets go at its edges first: up to a twentieth of the change.
+        assert!((got - hand).abs() < 0.05 * (hand - 5000.0f64).abs() + 1e-6 && (hand > 0.0 || got.abs() < 1e-6 * 5000.0), "{got} {hand}");
+    }
+    // What the thread is judged by: the swing of the cold joint about the mean of the warm one.
+    let up = "load up study=t1 face=[operand 1 [swept extrude nl6]] force=[0 0 1000] body=bolt";
+    let read = |s: &Solved| {
+        let b = &s.joint.as_ref().unwrap().bolts[0];
+        let n = &b.notches.as_ref().unwrap()[0];
+        // What the thread is judged by is what the bolt pulls with, at both ends of the swing.
+        let [on, off] = b.answer.shank.as_ref().unwrap();
+        assert!((on[2].pull / b.answer.forces.last().unwrap() - 1.0).abs() < 1e-3 && (off[2].pull / b.answer.other.unwrap() - 1.0).abs() < 1e-3, "{} {}", on[2].pull, off[2].pull);
+        println!("{:.2} to {:.2} N; in the thread {:.3} MPa about {:.3}, factor {:?}", b.answer.other.unwrap(), b.answer.forces.last().unwrap(), n.amplitude, n.mean, n.fatigue.as_ref().unwrap().as_ref().unwrap().factor);
+        (n.amplitude, n.mean, n.fatigue.as_ref().unwrap().as_ref().unwrap().factor.unwrap())
+    };
+    let c = read(&warm(" cycle=zero-to-max", &format!("{up}\n")));
+    let h = read(&warm(" cycle=zero-to-max", &format!("load hot study=t1 temperature=40\n{up} step=3\n")));
+    assert!((h.0 / c.0 - 1.0).abs() < 0.06 && h.1 > 1.15 * c.1 && h.2 < c.2, "{c:?} {h:?}");
+}
+
+/// Heat in at the head and out at the nut, across the posts as they are pressed: the turns run the whole history each time.
+#[test]
+fn a_bolted_joint_lets_heat_across_as_it_is_pressed() {
+    let text = |tight: f64| {
+        doc("", &format!(
+            "{HELD}contact c1 study=t1 of=[bolt left] mu=0.2 conductance=4000 at=20\ncontact c2 study=t1 of=[bolt right] mu=0.2 conductance=4000 at=20\n\
+             load tight study=t1 face=[operand 0 [operand 1 [swept extrude cc]]] preload={tight} body=bolt\n\
+             heat in study=t1 face=[operand 0 [operand 0 [swept extrude hl0]]] held=80 step=2 body=bolt\nheat out study=t1 face=[operand 1 [swept extrude nl6]] held=0 step=2 body=bolt\n"
+        ))
+    };
+    let d = read(&text(5000.0)).unwrap();
+    let again = write(&d);
+    assert!(again.contains("held=80 step=2 body=bolt\n") && read(&again).unwrap() == d, "{again}");
+    let watts: Vec<f64> = [2500.0, 5000.0]
+        .map(|tight| {
+            let s = solve_study(&study(&text(tight)), LIMITS, Tol::DEFAULT).unwrap_or_else(|e| panic!("{e}"));
+            let h = s.heat.as_ref().unwrap();
+            let lines = h.stress_lines();
+            println!("{}", lines.join("\n"));
+            assert!(lines.iter().any(|l| l.contains("until they agreed") && l.ends_with("; what presses them is as it is with every step on")));
+            assert_eq!(s.joint.as_ref().unwrap().order[1], ["in", "out"]);
+            h.temperatures.into[0]
+        })
+        .to_vec();
+    println!("{watts:?} W");
+    assert!(watts[1] > 1.1 * watts[0]);
 }

@@ -471,17 +471,25 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
 /// The line a temperature adds: each body's own expansion, and that strengths are at room temperature.
 fn temperature<X: Face>(view: &View<X>, s: &Shown) -> Option<String> {
     let st = cache(view)?.studies.iter().find(|x| x.id == s.id)?;
-    let dt: f64 = st.loads.iter().filter_map(|(_, l)| if let fea_core::Load::Temperature { delta } = l { Some(*delta) } else { None }).reduce(|a, b| a + b)?;
+    let changes: Vec<(f64, usize)> = st.loads.iter().zip(&st.load_steps).filter_map(|((_, l), k)| if let fea_core::Load::Temperature { delta } = l { Some((*delta, *k)) } else { None }).collect();
+    let dt = changes.iter().map(|x| x.0).sum::<f64>();
+    // FEA-BOLT-HEAT (SR1905): in steps, each with its own; and beside a bolt the heat's own warmth makes them grow too.
+    let what = match (changes.is_empty(), st.stepped()) {
+        (true, true) if !st.heats.is_empty() => String::from("each part grows as warm as it is"),
+        (true, _) => return None,
+        (false, false) => format!("a uniform temperature change of {} K", plain(dt)),
+        (false, true) => format!("a uniform temperature change of {}, {} K in all", changes.iter().map(|(d, k)| format!("{} K in step {k}", plain(*d))).collect::<Vec<_>>().join(" and "), plain(dt)),
+    };
+    let from = |a: &material_core::Sourced| if st.stepped() { format!(", {}", a.source()) } else { String::new() };
     let each: Vec<String> = core::iter::once((&st.of, &st.material, &st.lib))
         .chain(st.others.iter().map(|p| (&p.of, &p.material, &p.lib)))
         .map(|(of, m, lib)| match m.field(material_core::Field::Expansion) {
-            Ok(a) => format!("{of} expanding {} per K ({lib}{})", a.value(), if a.is_recalled() { ", recalled" } else { "" }),
+            Ok(a) => format!("{of} expanding {} per K ({lib}{}{})", a.value(), from(a), if a.is_recalled() { ", recalled" } else { "" }),
             Err(_) => format!("{of} by its expansions across and along its build axis ({lib})"),
         })
         .collect();
     Some(format!(
-        "a uniform temperature change of {} K, {}: each factor of safety compares with the strength at room temperature; a lower strength when hot is not modelled",
-        plain(dt),
+        "{what}, {}: each factor of safety compares with the strength at room temperature; a lower strength when hot is not modelled",
         each.join(", ")
     ))
 }

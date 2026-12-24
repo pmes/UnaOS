@@ -112,7 +112,8 @@ impl SolvedJoint {
                 let bolts = s.bolts.iter().filter(|b| b.1.step == k).map(|b| b.0.id.clone());
                 let moved = s.supports.iter().zip(&s.support_steps).filter(|x| x.0.1.moves() && *x.1 == k).map(|x| x.0.0.id.clone());
                 let loads = s.loads.iter().zip(&s.load_steps).filter(|x| *x.1 == k).map(|x| x.0.0.id.clone());
-                bolts.chain(moved).chain(loads).collect()
+                let heats = s.heats.iter().filter(|_| s.heat_step == k).map(|x| x.0.id.clone());
+                bolts.chain(moved).chain(loads).chain(heats).collect()
             })
             .collect();
         SolvedJoint { bolts, order, steps: h.steps, corners: h.corners, sweeps: h.sweeps, rounds: h.rounds, let_go: h.let_go, parts: h.parts }
@@ -122,15 +123,15 @@ impl SolvedJoint {
 impl StudyOut {
     /// Some of it is put on in an order.
     pub fn stepped(&self) -> bool {
-        !self.bolts.is_empty() || self.load_steps.iter().chain(&self.support_steps).any(|&k| k != 1)
+        !self.bolts.is_empty() || self.load_steps.iter().chain(&self.support_steps).chain([&self.heat_step]).any(|&k| k != 1)
     }
 
     pub fn last_step(&self) -> usize {
-        let steps = self.load_steps.iter().chain(&self.support_steps).copied();
+        let steps = self.load_steps.iter().chain(&self.support_steps).chain([&self.heat_step]).copied();
         steps.chain(self.bolts.iter().map(|b| b.1.step)).max().unwrap_or(1)
     }
 
-    /// Refused before a mesh is made: an order in a study with nothing in contact, or with heat. (The rest fea_core refuses.)
+    /// Refused before a mesh is made: an order in a study with nothing in contact, or with heat over time, or whose warmth swings. (The rest fea_core refuses.)
     pub(super) fn in_order(&self) -> Result<(), StudyFault> {
         let refuse = |error: FeaError| Err(StudyFault::Fea { id: self.id.clone(), line: self.line, said: error.to_string(), error });
         if !self.stepped() {
@@ -148,12 +149,17 @@ impl StudyOut {
                 return Err(StudyFault::Fea { id: i.id.clone(), line: i.line, said, error });
             }
         }
-        if !self.heats.is_empty() || self.loads.iter().any(|l| matches!(l.1, fea_core::Load::Temperature { .. })) {
+        // FEA-BOLT-HEAT (SR1905)
+        if !self.heats.is_empty() && self.until.is_some() {
             return refuse(FeaError::HeatInSteps);
         }
         let last = self.last_step();
+        let mut warm = self.loads.iter().zip(&self.load_steps).filter(|l| matches!(l.0.1, fea_core::Load::Temperature { .. })).map(|l| *l.1).chain((!self.heats.is_empty()).then_some(self.heat_step));
+        if self.cycle.is_some() && warm.any(|k| k == last) {
+            return refuse(FeaError::HeatSwings);
+        }
         let moves = self.supports.iter().zip(&self.support_steps).filter(|x| x.0.1.moves()).map(|x| *x.1);
-        let on: Vec<usize> = self.load_steps.iter().copied().chain(moves).chain(self.bolts.iter().map(|b| b.1.step)).collect();
+        let on: Vec<usize> = self.load_steps.iter().copied().chain(moves).chain(self.bolts.iter().map(|b| b.1.step)).chain((!self.heats.is_empty()).then_some(self.heat_step)).collect();
         let fit = self.contacts.iter().any(|c| c.1.over != 0.0);
         match (1..=last).find(|k| !on.contains(k) && !(*k == 1 && fit)) {
             Some(step) => refuse(FeaError::StepEmpty { step, last }),

@@ -74,6 +74,7 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     bolts: Vec::new(),
                     bolt_threads: Vec::new(),
                     load_steps: Vec::new(),
+                    heat_step: 0,
                     support_steps: Vec::new(),
                     load_on: Vec::new(),
                     contacts: Vec::new(),
@@ -141,11 +142,13 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                 }
             }
             // FEA-CONDUCTION (SR1736)
-            Stmt::Heat { id, study, kind, face } => {
+            Stmt::Heat { id, study, kind, face, step } => {
                 let Some(k) = outs.iter().position(|(o, _)| o.id == *study) else {
                     fail(r, line, id, Fault::Upstream(study.clone()));
                     continue;
                 };
+                // One step for them all: the reader saw to it.
+                outs[k].0.heat_step = outs[k].0.heat_step.max(step.unwrap_or(0) as usize);
                 // HEAT-REST (SR1797): no face of its own.
                 let on = if face == crate::REST {
                     let body = s.more().first();
@@ -215,6 +218,9 @@ fn order(o: &mut StudyOut) {
     let moves = o.supports.iter().map(|x| x.1.moves());
     o.support_steps.iter_mut().zip(moves).filter(|x| *x.0 == 0).for_each(|(k, moves)| *k = if moves { after } else { 1 });
     o.load_steps.iter_mut().filter(|k| **k == 0).for_each(|k| *k = after);
+    if o.heat_step == 0 {
+        o.heat_step = if o.heats.is_empty() { 1 } else { after };
+    }
 }
 
 /// FEA-MULTIMATERIAL (SR1587): a study's bodies after its first, each live with its material; `Err(w)` waits on `w`.

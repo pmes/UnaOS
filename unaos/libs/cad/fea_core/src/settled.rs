@@ -189,11 +189,11 @@ fn distance(x: Vec3, p: Vec3, q: Vec3) -> f64 {
 /// THE RULE on `r`, `s`'s own static result (T10): None when no place is named and the peak has settled.
 pub fn settle(s: &Study, r: &StudyResult) -> Result<Option<Settled>, FeaError> {
     let fr = crate::support::frames(s, &active(s)?)?;
-    settle_in(s, r, &Bonds::default(), &|i| fr.singular_suspect(i))
+    settle_in(s, r, &Bonds::default(), &crate::thermal::Warm::of(s)?, &|i| fr.singular_suspect(i))
 }
 
 /// `hard`: the node is held as SR1335's flag reads it (a held face or point, a roller edge that is singular).
-pub(crate) fn settle_in(s: &Study, r: &StudyResult, bonds: &Bonds, hard: &dyn Fn(usize) -> bool) -> Result<Option<Settled>, FeaError> {
+pub(crate) fn settle_in(s: &Study, r: &StudyResult, bonds: &Bonds, warm: &crate::thermal::Warm, hard: &dyn Fn(usize) -> bool) -> Result<Option<Settled>, FeaError> {
     let a = active(s)?;
     let m = s.mesh;
     let x = |i: u32| m.nodes[i as usize];
@@ -318,7 +318,6 @@ pub(crate) fn settle_in(s: &Study, r: &StudyResult, bonds: &Bonds, hard: &dyn Fn
     let recovered_worst = result::worst_of(&a, &est.recovered, &est.recovered_von_mises, &suspect, Some(&skip));
     let recovered_safety = safe(&est.recovered, &est.recovered_von_mises, &recovered_worst);
     // The volume and the strain energy left out: each element's ½ σ : (ε - ε_th) over its own Gauss points.
-    let warm = crate::thermal::Warm::of(s)?;
     let mut dense: Vec<(f64, f64)> = vec![(0.0, 0.0); a.elements()];
     // The Gauss list is element by element, each in its rule's order: (the element, its rule, the next point).
     let mut at = (usize::MAX, &crate::quad::TET1, 0usize);

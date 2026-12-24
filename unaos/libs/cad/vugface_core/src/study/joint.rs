@@ -29,14 +29,20 @@ impl Draft {
     /// Whether this one is asked for its step: a load, or a support that moves, of a study `of` that tightens a bolt, or one that has a step.
     pub(super) fn in_order(mut self, doc: &Doc, of: &str) -> Draft {
         let goes = match &self.what {
-            What::Load(k) => !matches!(k, LoadKind::Temperature(_)),
+            What::Load(_) | What::Heat(_) => true,
             What::Support(k) => k.moves(),
             _ => false,
         };
         let was = self.replaces.and_then(|i| doc.stmts.get(i)).and_then(|s| match s.plain() {
-            Stmt::Load { step, .. } | Stmt::Support { step, .. } => *step,
+            Stmt::Load { step, .. } | Stmt::Support { step, .. } | Stmt::Heat { step, .. } => *step,
             _ => None,
         });
+        // SR1905: one more heat goes on with the others.
+        let with = doc.stmts.iter().filter(|_| matches!(self.what, What::Heat(_)) && self.replaces.is_none()).find_map(|s| match s.plain() {
+            Stmt::Heat { study, step, .. } if study == of => *step,
+            _ => None,
+        });
+        let was = was.or(with);
         let bolts = doc.stmts.iter().enumerate().any(|(i, s)| Some(i) != self.replaces && matches!(s.plain(), Stmt::Load { study, kind: LoadKind::Preload { .. }, .. } if study == of));
         self.order = was.filter(|_| goes);
         self.ordered = goes && (bolts || was.is_some());
@@ -52,6 +58,16 @@ impl Draft {
             _ => return Err("the step: a whole number from 1, or nothing".into()),
         };
         Ok(())
+    }
+}
+
+/// FEA-BOLT-HEAT (SR1905): `s` with its heat in `step`, where it is one of `of`'s: what warms the parts goes on in one step.
+pub(super) fn heat_in(s: Stmt, of: &str, step: Option<u32>) -> Stmt {
+    match s {
+        Stmt::Driven { stmt, exprs } => Stmt::Driven { stmt: alloc::boxed::Box::new(heat_in(*stmt, of, step)), exprs },
+        Stmt::Bodies { stmt, more } => Stmt::Bodies { stmt: alloc::boxed::Box::new(heat_in(*stmt, of, step)), more },
+        Stmt::Heat { id, study, kind, face, .. } if study == of => Stmt::Heat { id, study, kind, face, step },
+        s => s,
     }
 }
 

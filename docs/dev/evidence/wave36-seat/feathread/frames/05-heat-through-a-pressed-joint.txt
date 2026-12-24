@@ -98,4 +98,4 @@ the temperatures and what presses the contacts were worked out in turns, 4 of th
 the stress is of the temperature at each element's corners and straight between them, an approximation: inside an element that is up to 0.3673 K off (up to 0.7662 K on the coarser mesh: what that does to the peak is in the difference said above), and less on a finer mesh
 on the coarser mesh the hottest place is 60.00 K, the coldest 32.99 K and 13.20 W go through: apart from this by 0 K, 0.20 K and 0.081 W (0.62 %)
 each factor of safety compares with the strength at room temperature; a lower strength when hot is not modelled
-16398 degrees of freedom, solved iteratively with multigrid (smoothed aggregation); the contact settled in 3 passes; 18.21 s in all
+16398 degrees of freedom, solved iteratively with multigrid (smoothed aggregation); the contact settled in 3 passes; 27.47 s in all

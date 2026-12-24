@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/doc_core/src/lex_words.rs
+- if other != n {
++ if false {
+cargo test --release -p doc_core --test study_joint refuse
+
+test what_steps_refuse_in_the_document ... FAILED
+thread 'what_steps_refuse_in_the_document' (12949) panicked at unaos/libs/cad/doc_core/tests/study_joint.rs:126:40:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.02s
+
+restored byte for byte

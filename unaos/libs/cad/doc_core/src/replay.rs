@@ -239,6 +239,8 @@ pub struct StudyOut {
     /// FEA-THREAD (SR1902): of each of `bolts`, its thread.
     pub bolt_threads: Vec<crate::ThreadOf>,
     pub load_steps: Vec<usize>,
+    /// FEA-BOLT-HEAT (SR1905): the step the study's heat goes on in (1 where it has none).
+    pub heat_step: usize,
     pub support_steps: Vec<usize>,
     pub load_on: Vec<usize>,
     /// FEA-CONTACT (SR1636): the pairs of its bodies that touch without being glued, each with its statement.

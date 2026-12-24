@@ -28,7 +28,7 @@ AND [OPERAND 1 [SWEPT EXTRUDE NL4]] AGAINST YIELD 235 MPA (STEEL-S235, RECALLED)
 THE PATCH GAP 4.57 % (NO COARSER MESH WAS CHECKED): STUD, AWAY FROM THOSE PLACES, DOES NOT YIELD
 STUD: NO FIGURE IS GIVEN AT THE PLACES NAMED: ROUND THE CORNER AND STUDY AGAIN TO GET THE PART'S
 FIGURE (IT CAN BE HIGHER THAN THIS ONE)
-STUD: LEFT OUT: THE ELEMENTS THAT REACH WITHIN 1.75 MM OF THOSE PLACES (39.9 % OF STUD'S VOLUME, 0.00
+STUD: LEFT OUT: THE ELEMENTS THAT REACH WITHIN 1.75 MM OF THOSE PLACES (39.9 % OF STUD'S VOLUME, 37.1
 % OF ITS STRAIN ENERGY); THE STRESS THERE GROWS AS THE MESH IS REFINED
 STUD: FATIGUE, LIFTNEAR AND LIFTFAR PUT ON AND TAKEN OFF, TIGHT AND SIDE STANDING: FACTOR 1.558 IN THE
 THREAD, WHICH GOVERNS: 1.558 IN THE THREAD, 2.261 UNDER THE HEAD, 1.991 IN THE PLAIN SHANK
@@ -97,7 +97,7 @@ stud: the recovered and reported peaks agree within 4.57 % on the elements aroun
 stud: the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=3)
 stud: factor of safety 1.336 away from the sharp inside corners at [operand 0 [operand 0 [swept extrude hl4]]] and [operand 1 [swept extrude nl2]] and the rim of the contact on [operand 0 [operand 0 [swept extrude hl2]]], [operand 0 [operand 0 [swept extrude hl6]]], [operand 1 [swept extrude nl0]] and [operand 1 [swept extrude nl4]] against yield 235 MPa (steel-s235, recalled): above 1 by more than the patch gap 4.57 % (no coarser mesh was checked): stud, away from those places, does not yield
 stud: no figure is given at the places named: round the corner and study again to get the part's figure (it can be higher than this one)
-stud: left out: the elements that reach within 1.75 mm of those places (39.9 % of stud's volume, 0.00 % of its strain energy); the stress there grows as the mesh is refined
+stud: left out: the elements that reach within 1.75 mm of those places (39.9 % of stud's volume, 37.1 % of its strain energy); the stress there grows as the mesh is refined
 stud: fatigue, liftnear and liftfar put on and taken off, tight and side standing: factor 1.558 in the thread, which governs: 1.558 in the thread, 2.261 under the head, 1.991 in the plain shank
 stud: in the thread: factor 1.558 against 180.0 MPa borne for 1e6 cycles (steel-s235, derived: half the recalled ultimate), by Goodman's line to the ultimate 360.0 MPa (recalled): beyond 1e6 cycles by this figure
 stud: in the thread the stress swings by 5.024 MPa about 203.0 MPa, and what swings counts 2.800 times (cut thread)
@@ -120,4 +120,4 @@ bracket: factor of safety: not given: the elements left out near the sharp insid
 bracket: left out: the elements that reach within 1 to 2.27 mm of those places (34.6 % of bracket's volume, 78.8 % of its strain energy); the stress there grows as the mesh is refined
 bracket: fatigue, liftnear and liftfar put on and taken off, tight and side standing: not given: the stress it would be read from is not a reliable number
 bracket: mesh coarser than asked: 1 element edges across on a face, a face, a face, a face, a face, a face, a face, a face, [operand 1 [swept extrude farl1]], [operand 0 [operand 0 [operand 1 [swept extrude nearl6]]]] (2 wanted)
-29067 degrees of freedom, solved directly once and reduced to the 42 corners of the contact faces; the steps settled in 48 and 16 and 16 sweeps of them; 29.63 s in all
+29067 degrees of freedom, solved directly once and reduced to the 42 corners of the contact faces; the steps settled in 48 and 16 and 16 sweeps of them; 42.69 s in all

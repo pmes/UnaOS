@@ -402,7 +402,8 @@ fn what_steps_refuse() {
     assert!(matches!(made(&|s| { let b = s.bolts[0].clone(); s.bolts.push(b) }), FeaError::Bolt { body: 0, what } if what.contains("twice")));
     assert!(matches!(made(&|s| s.most_corners = 5), FeaError::JointTooLarge { corners: 12.., most: 5 }));
     assert!(matches!(made(&|s| s.contacts.clear()), FeaError::StepsWithoutContact));
-    assert!(matches!(made(&|s| { s.loads.push((0, Load::Temperature { delta: 5.0 })); s.load_steps.push(1) }), FeaError::HeatInSteps));
+    assert!(matches!(made(&|s| s.heat_step = Some(4)), FeaError::StepEmpty { step: 3, last: 4 }));
+    assert!(matches!(made(&|s| s.heat_step = Some(0)), FeaError::StepEmpty { step: 0, .. }));
     let flat = name_where(&p.mesh[0], |x| x.y == 0.0);
     assert!(matches!(made(&|s| s.bolts[0].face = flat.clone()), FeaError::NotCylindrical { .. }));
     // The clamped sleeve pulls on nothing: it is no bolt.

@@ -74,7 +74,11 @@ impl HeatAnswer {
         let mut lines = t.lines(&names, &metals);
         let bodies = s.bodies();
         lines.extend(s.contacts.iter().zip(&t.joints).map(|((i, _), x)| x.words(&i.id, &x.bodies.map(|b| bodies[b].clone()))));
-        lines.extend(t.turns.map(|u| alloc::format!("the temperatures and what presses the contacts were worked out in turns, {} of them, until they agreed: the last moved no temperature by more than {} of their range and no pressure by more than {} of the highest", u.count, fea_core::peak::percent(fea_core::bonded::TURN_REL, false), fea_core::peak::percent(fea_core::bonded::TURN_REL, false))));
+        lines.extend(t.turns.map(|u| alloc::format!("the temperatures and what presses the contacts were worked out in turns, {} of them, until they agreed: the last moved no temperature by more than {} of their range and no pressure by more than {} of the highest", u.count, fea_core::peak::percent(fea_core::bonded::TURN_REL, false), fea_core::peak::percent(fea_core::bonded::TURN_REL, false)) + match (s.stepped(), s.cycle) {
+            (false, _) => "",
+            (true, None) => "; what presses them is as it is with every step on",
+            (true, Some(_)) => "; what presses them is as it is with every step on, and at the swing's other end the parts are taken to be as warm",
+        }));
         lines.extend(s.heats.iter().zip(&t.faces).filter(|(h, _)| matches!(h.1, fea_core::Heat::Rest { .. })).map(|(h, n)| alloc::format!("heat {} is on the {n} faces no other heat names", h.0.id)));
         HeatAnswer { drawn: t.side_by_side(), lines, temperatures: t, coarse: None, warming: None }
     }
@@ -266,9 +270,14 @@ pub(super) fn run_several(s: &StudyOut, st: &fea_core::bonded::BondedStudy, w: W
         return Ok((r, With { heat: Some(heat), swing: None }));
     }
     // FEA-JOINT-HEAT (SR1904)
-    if follows(s) && !s.stepped() {
+    if follows(s) {
         let (mut r, t) = fea_core::bonded::run_warmed(st, &s.just_heats(), w)?;
         r.cost.bytes = r.cost.bytes.max(t.bytes);
+        // SR1905: as warm at both ends of the swing as with its last step on.
+        if let (Some(c), true) = (s.cycle, s.stepped()) {
+            let (r, z) = super::joint::swung(&fea_core::bonded::BondedStudy { heat: Some(&t), ..st.clone() }, c, w)?;
+            return Ok((r, With { heat: Some(HeatAnswer::new(s, t)), swing: Some(z) }));
+        }
         return Ok((r, With { heat: Some(HeatAnswer::new(s, t)), swing: None }));
     }
     let heat = of_several(s, st, w)?;

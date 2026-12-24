@@ -145,3 +145,31 @@ fn frames_heat_through_a_joint_that_half_opens() {
     println!("{watts:?}");
     assert!(watts[1].0 < watts[0].0 && (12.5..13.39).contains(&watts[0].0) && watts[0].1[2] < 0.1 && watts[1].1[2] > 0.4);
 }
+
+/// FEA-BOLT-HEAT (SR1905): feabolt's bracket made of aluminium on its steel bolt, lifted and let down for ever: as it was tightened, and 60 K colder.
+#[test]
+#[ignore = "about two minutes: the bracket's lift coming and going, twice"]
+fn frames_an_aluminium_bracket_in_the_cold() {
+    let side = "load side study=t1 face=[operand 0 [operand 0 [operand 1 [swept extrude nearl6]]]] force=[0 300 0] step=2 body=bracket";
+    // Free to shrink on its floor: a foot fixed all over holds the cold bolt out of its own size and stresses it.
+    let foot = "support floor study=t1 kind=fixed face=[operand 0 [operand 0 [swept extrude hl0]]] body=stud";
+    let free = foot.replace("fixed", "roller") + "\nsupport a study=t1 kind=point at=[-14 5 -10] axes=[x y]\nsupport b study=t1 kind=point at=[14 5 -10] axes=[y]";
+    let light = [(foot, &free[..]), ("study t1 of=[stud bracket] h=12 quarter=3", "study t1 of=[stud bracket] h=12 quarter=3 cycle=zero-to-max"), ("material m2 of=bracket lib=steel-s235", "material m2 of=bracket lib=al-6061-t6")];
+    let mut got = Vec::new();
+    for (name, change, keys) in [
+        ("07-aluminium-on-a-steel-bolt", [(side, ""), ("step=3", "step=2")], "the bracket of aluminium, no pull along, the lift put on and taken off for ever"),
+        ("08-the-same-60-K-colder", [(side, "load cold study=t1 temperature=-60 step=2"), ("step=3", "step=3")], "the same, and everything 60 K colder before the lift comes"),
+    ] {
+        let mut f = studied(&[&light[..], &change[..]].concat());
+        println!("{}", shot(&f, name, &format!("x, r on {PART}, {keys}")));
+        let (n, off) = bolt(&f);
+        got.push((n, off.unwrap(), factors(&f)));
+        for i in 2..4 {
+            f.key("Page_Down");
+            shot(&f, &format!("{name}-page-{i}"), "PageDown");
+        }
+    }
+    println!("the bolt after each step, with the lift off, and its factors: {got:?}");
+    // The cold takes some of the clamp away.
+    assert!(got[1].0[1] < 0.95 * got[0].0[0]);
+}

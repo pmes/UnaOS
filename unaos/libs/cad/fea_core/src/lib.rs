@@ -267,8 +267,10 @@ pub enum FeaError {
     HeatTurns { turns: usize, warmth: f64, press: f64 },
     /// FEA-JOINT-HEAT (SR1904): the heat across this contact follows what presses it, and nothing says what does: heat alone, or heat over time.
     HeatNotPressed { bodies: [usize; 2] },
-    /// FEA-BOLT (SR1840): heat, or a temperature, in a study with a bolt or steps.
+    /// FEA-BOLT-HEAT (SR1905): heat that goes on changing, in a study with a bolt or steps.
     HeatInSteps,
+    /// FEA-BOLT-HEAT (SR1905): the step that swings is the one the warmth goes on in.
+    HeatSwings,
     /// FEA-BOLT (SR1840): the contact faces have `corners` corners, over the `most` a joint is reduced to.
     JointTooLarge { corners: usize, most: usize },
     /// FEA-BOLT (SR1840): step `step` still changed after `sweeps` sweeps.
@@ -354,7 +356,8 @@ impl FeaError {
             FeaError::StepsWithoutContact => String::from(
                 "StepsWithoutContact: a bolt or an order of loads needs two parts that touch: where everything is glued the order makes no difference; add a contact, or take the preload and the steps out",
             ),
-            FeaError::HeatInSteps => String::from("HeatInSteps: heat or a temperature beside a bolt, steps, or friction on two faces that meet at an edge is not worked out; take the heat out, or the preload, the steps or the friction"),
+            FeaError::HeatInSteps => String::from("HeatInSteps: heat over time (time=, reach=) beside a bolt or steps is not worked out: what presses the joint would change with it all the way; take time= or reach= out, and the heat goes on in a step as it settles"),
+            FeaError::HeatSwings => String::from("HeatSwings: the last step swings, and it is the one the heat or the temperature goes on in: a part does not warm and cool as fast as a load comes and goes; give the loads that swing a later step= than the heat"),
             FeaError::JointTooLarge { corners, most } => {
                 format!("JointTooLarge: the contact faces have {corners} corners, over the {most} a joint in steps is worked out on; make the mesh coarser there, or put fewer bolts in one study")
             }
@@ -458,6 +461,7 @@ impl fmt::Display for FeaError {
             | FeaError::StepEmpty { .. }
             | FeaError::StepsWithoutContact
             | FeaError::HeatInSteps
+            | FeaError::HeatSwings
             | FeaError::HeatTurns { .. }
             | FeaError::HeatNotPressed { .. }
             | FeaError::JointTooLarge { .. }
