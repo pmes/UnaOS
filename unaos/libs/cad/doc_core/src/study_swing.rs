@@ -15,6 +15,8 @@ pub struct SwingAnswer {
     pub singular: bool,
     /// The factor on the coarser mesh, when one was checked.
     coarse: [Option<f64>; 2],
+    /// FEA-BOLT (SR1842): the one way of swinging it was solved for; None: read both ways.
+    pub only: Option<Cycle>,
 }
 
 fn way(c: Cycle) -> usize {
@@ -43,13 +45,13 @@ impl SwingAnswer {
         let read = [Cycle::Reversed, Cycle::ZeroToMax].map(|c| fea_core::beside(m, c, &st.mesh.nodes, all, swing));
         let own = swing.1.map(|x| x.result(swing.0));
         let singular = fea_core::singular_static(st, own.as_ref().unwrap_or(swing.0)).is_some();
-        SwingAnswer { read, settled: swing.1.cloned(), singular, coarse: [None; 2] }
+        SwingAnswer { read, settled: swing.1.cloned(), singular, coarse: [None; 2], only: None }
     }
 }
 
 impl StudyOut {
     /// The study swings and some of what warms or loads it stands.
     pub fn some_stand(&self) -> bool {
-        self.cycle.is_some() && (self.stands.contains(&true) || self.support_stands.contains(&true) || !self.heats.is_empty())
+        self.cycle.is_some() && !self.stepped() && (self.stands.contains(&true) || self.support_stands.contains(&true) || !self.heats.is_empty())
     }
 }

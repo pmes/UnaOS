@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/bonded.rs
+- if c.edged() {
++ if c.edged() && s.stepped() {
+cargo test -p fea_core --test friction refus
+
+test what_friction_refuses ... FAILED
+thread 'what_friction_refuses' (21700) panicked at unaos/libs/cad/fea_core/tests/friction.rs:293:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
+
+restored byte for byte

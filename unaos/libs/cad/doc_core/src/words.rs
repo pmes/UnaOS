@@ -167,7 +167,7 @@ impl What {
             What::ContactBodies { contact, found } => format!("contact {contact} is between two bodies, and of= names {found}; write of=[<body> <body>]"),
             What::ContactFit { contact } => format!("contact {contact} has both interference= and clearance=; a fit is tight or loose, so keep one"),
             What::CycleOnKind { study, kind } => format!("study {study} has cycle= and kind={kind}; how long a part lasts is read from a stress study, so take one of the two out"),
-            What::ContactOnCycle { study, contact } => format!("study {study} swings its loads (cycle=) and contact {contact} is in it: how much of a contact is pressed changes as the load swings, so the stress does not swing with it; glue the two bodies, or take cycle= out"),
+            What::ContactOnCycle { study, contact } => format!("study {study} swings its loads (cycle=) and contact {contact} is in it: how much of a contact is pressed changes as the load swings, so the stress does not swing with it; glue the two bodies, take cycle= out, or put the loads on in steps (step=, or a bolt's preload=): then the last step's loads swing"),
             What::SwingOnStill { study, load } => format!("load {load} has swing=no and study {study} has no cycle=: none of its loads swing, so take swing=no out"),
             What::HeatKeys { heat, found } => {
                 let had = if found.is_empty() { String::new() } else { format!(" ({})", found.join(", ")) };
@@ -180,6 +180,9 @@ impl What {
             What::HeatRest { heat } => format!("heat {heat} is on face=rest, every face no other heat names; only heat lost to air (film= air=) can be on all of those, so name one face for it"),
             What::SwingOnFixed { support } => format!("support {support} has swing=no and does not move, so it never swings; take swing=no out"),
             What::SwingOnStillSupport { study, support } => format!("support {support} has swing=no and study {study} has no cycle=: nothing of it swings, so take swing=no out"),
+            What::StepOnFixed { support } => format!("support {support} has step= and does not move: it holds from the start, so take step= out"),
+            What::SwingInSteps { study, item } => format!("{item} has swing=no and study {study} is in steps, whose last step swings while all before it stands; take swing=no out and give {item} an earlier step"),
+            What::StepOnKind { study, kind, item } => format!("{item} is put on in an order and study {study} is kind={kind}, which reads one state only; take step= and preload= out"),
             What::SlidesWithFriction { contact } => format!("contact {contact} has both kind=slide, which is without friction, and mu=; keep mu= for faces that slide with friction, kind=slide for faces that slide freely"),
         }
     }

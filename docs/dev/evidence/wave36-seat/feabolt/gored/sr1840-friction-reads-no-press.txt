@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/joint.rs
+- let to = mu * f[0].max(0.0);
++ let to = g;
+cargo test -p fea_core --test joint roads_agree
+
+test the_two_roads_agree ... FAILED
+thread 'the_two_roads_agree' (3558) panicked at unaos/libs/cad/fea_core/tests/joint.rs:210:40:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 17.92s
+
+restored byte for byte

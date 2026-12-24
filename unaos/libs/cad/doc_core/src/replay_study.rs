@@ -71,6 +71,9 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     others: Vec::new(),
                     support_on: Vec::new(),
                     support_stands: Vec::new(),
+                    bolts: Vec::new(),
+                    load_steps: Vec::new(),
+                    support_steps: Vec::new(),
                     load_on: Vec::new(),
                     contacts: Vec::new(),
                     heats: Vec::new(),
@@ -102,6 +105,15 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     },
                 };
                 let item = StudyItem { id: id.clone(), line, face: face.clone() };
+                // FEA-BOLT (SR1843): 0 until every load is read ([`order`]).
+                let step = match s.plain() {
+                    Stmt::Load { step, .. } | Stmt::Support { step, .. } => step.unwrap_or(0) as usize,
+                    _ => 0,
+                };
+                if let (Stmt::Load { kind: crate::LoadKind::Preload(force), .. }, Some(face)) = (s.plain(), &rf) {
+                    outs[k].0.bolts.push((item, fea_core::contact::Bolt { body: on, face: face.clone(), force: *force, step: step.max(1) }));
+                    continue;
+                }
                 let built = match s.plain() {
                     Stmt::Support { kind, .. } => fea_support(kind, rf).map(|x| outs[k].0.supports.push((item, x))),
                     Stmt::Load { kind, .. } => fea_load(kind, rf).map(|x| outs[k].0.loads.push((item, x))),
@@ -113,9 +125,11 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     outs[k].1 = false;
                 } else if matches!(s.plain(), Stmt::Support { .. }) {
                     outs[k].0.support_on.push(on);
+                    outs[k].0.support_steps.push(step);
                     outs[k].0.support_stands.push(matches!(s.plain(), Stmt::Support { stands: true, .. }));
                 } else {
                     outs[k].0.load_on.push(on);
+                    outs[k].0.load_steps.push(step);
                     outs[k].0.stands.push(matches!(s.plain(), Stmt::Load { stands: true, .. }));
                 }
             }
@@ -183,7 +197,16 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
             _ => {}
         }
     }
+    outs.iter_mut().for_each(|(o, _)| order(o));
     r.studies = outs.into_iter().filter(|(_, ok)| *ok).map(|(o, _)| o).collect();
+}
+
+/// FEA-BOLT (SR1843): what is given no step goes on in the one after the last tightening.
+fn order(o: &mut StudyOut) {
+    let after = o.bolts.iter().map(|b| b.1.step).max().map_or(1, |k| k + 1);
+    let moves = o.supports.iter().map(|x| x.1.moves());
+    o.support_steps.iter_mut().zip(moves).filter(|x| *x.0 == 0).for_each(|(k, moves)| *k = if moves { after } else { 1 });
+    o.load_steps.iter_mut().filter(|k| **k == 0).for_each(|k| *k = after);
 }
 
 /// FEA-MULTIMATERIAL (SR1587): a study's bodies after its first, each live with its material; `Err(w)` waits on `w`.
@@ -326,7 +349,7 @@ fn fea_load(k: &crate::LoadKind, face: Option<brep_core::Ref>) -> Option<fea_cor
     Some(match (k, face) {
         (K::Gravity(v), _) => L::Gravity { g: bv3(*v) },
         (K::Temperature(t), _) => L::Temperature { delta: *t },
-        (_, None) => return None,
+        (_, None) | (K::Preload(_), _) => return None, // A preload is no load of fea_core's: its body is a bolt.
         (K::Force(v), Some(face)) => L::Force { face, total: bv3(*v) },
         (K::Pressure(p), Some(face)) => L::Pressure { face, p: *p },
         (K::Bearing(v), Some(face)) => L::Bearing { face, total: bv3(*v) },

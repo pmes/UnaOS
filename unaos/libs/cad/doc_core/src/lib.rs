@@ -167,7 +167,7 @@ pub use study::SwingAnswer; // SR1761
 pub use study::{HeatAnswer, PeakCheck}; // FEA-CONDUCTION (SR1736)
 /// HEAT-REST (SR1797): the face word of a heat on every face no other heat names.
 pub const REST: &str = "rest";
-pub use study::{CheckedBodies, SolvedBody, SolvedContact, Touch, check_bodies, touching}; // FEA-MULTIMATERIAL (SR1588), FACE-CONTACT-KEY (SR1658)
+pub use study::{CheckedBodies, SolvedBody, SolvedBolt, SolvedContact, SolvedJoint, Touch, check_bodies, touching}; // FEA-MULTIMATERIAL (SR1588), FACE-CONTACT-KEY (SR1658)
 pub use study::{Away, CHECK_DOFS, check_peak}; // FEA-PEAK-ESTIMATE (SR1428); SR1589
 pub use study::{KIND_CHECK_SHARE, KindAnswer, KindCheck, KindSolved, check_kind, kind_trust_lines, solve_kind_watched}; // FEA-KINDS (SR1494)
 pub use expr::{BinOp, Expr, Func}; // VUGDOCPARAM (SR1334)
@@ -391,7 +391,8 @@ pub enum Stmt {
     /// `support <id> study=<id> kind=<word> ...`: `face` the brep_core face word as stored (canonical, bracketed; None
     /// for the point kinds).
     /// MOVED-STANDS (SR1799): `swing=no`, `stands` here: a moved support that stands while the loads of a study with `cycle=` swing.
-    Support { id: String, study: String, kind: SupportKind, face: Option<String>, stands: bool },
+    /// FEA-BOLT (SR1843): `step=<n>`: a moved support moves in step n; absent: [`Stmt::Load`]'s rule. An older build refuses it `UnknownKey`.
+    Support { id: String, study: String, kind: SupportKind, face: Option<String>, stands: bool, step: Option<u32> },
     /// FEA-MULTIMATERIAL (SR1587): the study words of an assembly glued where its bodies touch. Over a `study`: `of=[a b
     /// ...]`, `more` the bodies after the first (never empty). Over a `support` or `load`: `body=<id>`, `more` that ONE
     /// body, needed when the face word names a face on more than one of the study's bodies. Every other field is the
@@ -408,7 +409,9 @@ pub enum Stmt {
     Heat { id: String, study: String, kind: HeatKind, face: String },
     /// `load <id> study=<id> [face=<word>] <force= | pressure= | bearing= | remote= at= | moment= | gravity=>`: `face`
     /// None for gravity. SR1761: `swing=no`, `stands` here: in a study with `cycle=` it does not swing with the others.
-    Load { id: String, study: String, kind: LoadKind, face: Option<String>, stands: bool },
+    /// FEA-BOLT (SR1843): `step=<n>`, from 1: it is put on in step n, on what the steps before left. Absent: a preload in step 1, any other in
+    /// the step after the last tightening (1 where nothing is tightened).
+    Load { id: String, study: String, kind: LoadKind, face: Option<String>, stands: bool, step: Option<u32> },
 }
 
 /// FEA-KINDS (SR1494): what a `study` statement computes beside the static stress.
@@ -498,6 +501,8 @@ pub enum LoadKind {
     /// FEA-THERMAL (SR1518): `temperature=<K>`: a uniform temperature change from the temperature the part was made at
     /// (no face; a stress study only).
     Temperature(f64),
+    /// FEA-BOLT (SR1843): `preload=<N>`: the body the round `face` is on is a bolt, tightened along that face's axis until it pulls so hard.
+    Preload(f64),
 }
 
 impl LoadKind {
@@ -511,6 +516,7 @@ impl LoadKind {
             LoadKind::Moment(_) => "moment",
             LoadKind::Gravity(_) => "gravity",
             LoadKind::Temperature(_) => "temperature",
+            LoadKind::Preload(_) => "preload",
         }
     }
 }
@@ -541,7 +547,7 @@ impl HeatKind {
 pub const HEAT_KEYS: [&str; 3] = ["held", "power", "film"];
 
 /// VUGSTUDY (SR1370): the value keys of a load, exactly one of which a load statement carries.
-pub const LOAD_KEYS: [&str; 7] = ["force", "pressure", "bearing", "remote", "moment", "gravity", "temperature"];
+pub const LOAD_KEYS: [&str; 8] = ["force", "pressure", "bearing", "remote", "moment", "gravity", "temperature", "preload"];
 
 /// VUGPATTERN (SR1351): where a pattern's instances go.
 #[derive(Clone, Debug, PartialEq)]
@@ -857,6 +863,11 @@ pub enum What {
     /// FEA-FATIGUE (SR1732): `cycle=` on a frequency or buckling study; a `contact` in a study that has one.
     CycleOnKind { study: String, kind: String },
     ContactOnCycle { study: String, contact: String },
+    /// FEA-BOLT (SR1843): `step=` on a support that does not move; `swing=no` in a study in steps; `step=` or `preload=` in a frequency or
+    /// buckling study.
+    StepOnFixed { support: String },
+    SwingInSteps { study: String, item: String },
+    StepOnKind { study: String, kind: String, item: String },
     /// SR1761: `swing=no` on a load of a study that does not swing.
     SwingOnStill { study: String, load: String },
     /// FEA-CONDUCTION (SR1736): a heat carries `found` of its value keys: exactly one of held, power, film.

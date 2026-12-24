@@ -1,0 +1,283 @@
+load-gate: load 5.97 avail 15118 MB disk 14 GB at 15:17:00
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+   Compiling fea_core v0.1.0 (/root/unaos-bench/scratch/cloud/wave36/feabolt/proto/unaos/libs/cad/fea_core)
+warning: variable does not need to be mutable
+   --> unaos/libs/cad/fea_core/src/solve.rs:620:17
+    |
+620 |             let mut run = || -> Result<(Solution, usize), FeaError> {
+    |                 ----^^^
+    |                 |
+    |                 help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `fea_core` (lib) generated 1 warning (run `cargo fix --lib -p fea_core` to apply 1 suggestion)
+    Finished `test` profile [optimized] target(s) in 41.74s
+     Running tests/lap.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-feabolt/debug/deps/lap-95394bd14f7d39b0)
+
+running 1 test
+7 bodies, 4752 DOF
+pulled bolted 0
+pulled bolted 1.05
+  joint: 45 corners, 117 unknowns, 5157 DOF, factor 2.76e8
+    step 0: 2 turns, 324 sweeps, off 3.4e-15
+  step 0: tension [4999.999999999983] moves 1.2177e-2 [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.33e-3 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 149 open 0 of 149 by 8.78e-4 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.49e-3 net 1.18]
+    step 1: 1 turns, 322 sweeps, off 0.0e0
+  step 1: tension [4929.25153669787] moves 1.3411e-2 [press 4929.25 rub 971.5/985.9 slides 92 open 44 of 149 by 4.86e-4 net -122.17] [press 4929.25 rub 980.9/985.9 slides 139 open 7 of 149 by 3.39e-3 net 927.83] [press 4929.25 rub 892.7/985.9 slides 10 open 44 of 149 by 8.67e-5 net -122.17]
+Ok(())
+pulled bolted 1.1
+  joint: 45 corners, 117 unknowns, 5157 DOF, factor 2.76e8
+    step 0: 2 turns, 324 sweeps, off 3.4e-15
+  step 0: tension [4999.999999999983] moves 1.2177e-2 [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.33e-3 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 149 open 0 of 149 by 8.78e-4 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.49e-3 net 1.18]
+    step 1: 1 turns, 641 sweeps, off 0.0e0
+  step 1: tension [4923.031225595877] moves 1.3698e-2 [press 4923.03 rub 969.0/984.6 slides 100 open 44 of 149 by 5.84e-4 net -150.89] [press 4923.03 rub 984.6/984.6 slides 142 open 7 of 149 by 4.09e-3 net 949.11] [press 4923.03 rub 897.0/984.6 slides 34 open 44 of 149 by 1.09e-4 net -150.89]
+Ok(())
+pulled bolted 1.15
+  joint: 45 corners, 117 unknowns, 5157 DOF, factor 2.76e8
+    step 0: 2 turns, 324 sweeps, off 3.4e-15
+  step 0: tension [4999.999999999983] moves 1.2177e-2 [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.33e-3 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 149 open 0 of 149 by 8.78e-4 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.49e-3 net 1.18]
+    step 1: 1 turns, 811 sweeps, off 0.0e0
+  step 1: tension [4915.0707937857405] moves 1.4117e-2 [press 4915.07 rub 965.4/983.0 slides 100 open 44 of 149 by 7.66e-4 net -189.76] [press 4915.07 rub 983.0/983.0 slides 131 open 18 of 149 by 5.06e-3 net 960.24] [press 4915.07 rub 903.3/983.0 slides 60 open 44 of 149 by 1.61e-4 net -189.76]
+Ok(())
+pulled bolted 1.2
+  joint: 45 corners, 117 unknowns, 5157 DOF, factor 2.76e8
+    step 0: 2 turns, 324 sweeps, off 3.4e-15
+  step 0: tension [4999.999999999983] moves 1.2177e-2 [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.33e-3 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 149 open 0 of 149 by 8.78e-4 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.49e-3 net 1.18]
+    step 1: 1 turns, 948 sweeps, off 0.0e0
+  step 1: tension [4905.699426362827] moves 1.4649e-2 [press 4905.70 rub 960.3/981.1 slides 100 open 44 of 149 by 9.89e-4 net -234.02] [press 4905.70 rub 981.1/981.1 slides 131 open 18 of 149 by 6.21e-3 net 965.98] [press 4905.70 rub 907.1/981.1 slides 79 open 44 of 149 by 2.42e-4 net -234.02]
+Ok(())
+pulled bolted 1.25
+  joint: 45 corners, 117 unknowns, 5157 DOF, factor 2.76e8
+    step 0: 2 turns, 324 sweeps, off 3.4e-15
+  step 0: tension [4999.999999999983] moves 1.2177e-2 [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.33e-3 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 149 open 0 of 149 by 8.78e-4 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.49e-3 net 1.18]
+    step 1: 1 turns, 1063 sweeps, off 0.0e0
+  step 1: tension [4894.667922475254] moves 1.5289e-2 [press 4894.67 rub 953.7/978.9 slides 100 open 44 of 149 by 1.25e-3 net -281.56] [press 4894.67 rub 978.9/978.9 slides 131 open 18 of 149 by 7.52e-3 net 968.44] [press 4894.67 rub 895.8/978.9 slides 76 open 54 of 149 by 3.65e-4 net -281.56]
+Ok(())
+pulled bolted 1.3
+  joint: 45 corners, 117 unknowns, 5157 DOF, factor 2.76e8
+    step 0: 2 turns, 324 sweeps, off 3.4e-15
+  step 0: tension [4999.999999999983] moves 1.2177e-2 [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.33e-3 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 149 open 0 of 149 by 8.78e-4 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.49e-3 net 1.18]
+    step 1: 1 turns, 1159 sweeps, off 0.0e0
+  step 1: tension [4881.925613062874] moves 1.6024e-2 [press 4881.93 rub 945.4/976.4 slides 100 open 44 of 149 by 1.54e-3 net -331.19] [press 4881.93 rub 976.4/976.4 slides 131 open 18 of 149 by 8.93e-3 net 968.81] [press 4881.93 rub 878.4/976.4 slides 76 open 54 of 149 by 5.16e-4 net -331.19]
+Ok(())
+pulled bolted 1.35
+test a_clamped_lap_slips_at_mu_f has been running for over 60 seconds
+  joint: 45 corners, 117 unknowns, 5157 DOF, factor 2.76e8
+    step 0: 2 turns, 324 sweeps, off 3.4e-15
+  step 0: tension [4999.999999999983] moves 1.2177e-2 [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.33e-3 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 149 open 0 of 149 by 8.78e-4 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.49e-3 net 1.18]
+    step 1: 1 turns, 1251 sweeps, off 0.0e0
+  step 1: tension [4867.62811905636] moves 1.6847e-2 [press 4867.63 rub 935.3/973.5 slides 100 open 44 of 149 by 1.89e-3 net -382.15] [press 4867.63 rub 973.5/973.5 slides 131 open 18 of 149 by 1.05e-2 net 967.85] [press 4867.63 rub 879.2/973.5 slides 76 open 54 of 149 by 6.93e-4 net -382.15]
+Ok(())
+pulled bolted 1.4
+  joint: 45 corners, 117 unknowns, 5157 DOF, factor 2.76e8
+    step 0: 2 turns, 324 sweeps, off 3.4e-15
+  step 0: tension [4999.999999999983] moves 1.2177e-2 [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.33e-3 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 149 open 0 of 149 by 8.78e-4 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.49e-3 net 1.18]
+    step 1: 1 turns, 1346 sweeps, off 0.0e0
+  step 1: tension [4851.662860169873] moves 1.7755e-2 [press 4851.66 rub 923.3/970.3 slides 100 open 44 of 149 by 2.28e-3 net -434.06] [press 4851.66 rub 970.3/970.3 slides 131 open 18 of 149 by 1.21e-2 net 965.94] [press 4851.66 rub 883.8/970.3 slides 76 open 54 of 149 by 8.97e-4 net -434.06]
+Ok(())
+pulled slippery-heads 0.9
+Err(ContactLoose { body: 0, modes: [Slide { along: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }] })
+pulled slippery-heads 0.98
+Err(ContactLoose { body: 0, modes: [Slide { along: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }] })
+pulled slippery-heads 0.99
+Err(ContactLoose { body: 0, modes: [Slide { along: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }] })
+pulled slippery-heads 1.01
+Err(ContactLoose { body: 0, modes: [Slide { along: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }] })
+pulled slippery-heads 1.02
+Err(ContactLoose { body: 0, modes: [Slide { along: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }] })
+2 bodies, 1215 DOF
+pulled plates-alone 0.9
+  joint: 15 corners, 39 unknowns, 1350 DOF, factor 1.16e7
+    step 0: 1 turns, 8 sweeps, off 0.0e0
+  step 0: tension [] moves 1.2062e-3 [press 5000.00 rub 645.4/1000.0 slides 44 open 0 of 149 by 2.07e-4 net 0.00]
+    step 1: 1 turns, 251 sweeps, off 0.0e0
+  step 1: tension [] moves 2.2320e-3 [press 5000.00 rub 953.5/1000.0 slides 138 open 0 of 149 by 1.18e-3 net 900.00]
+Ok(())
+pulled plates-alone 0.98
+  joint: 15 corners, 39 unknowns, 1350 DOF, factor 1.16e7
+    step 0: 1 turns, 8 sweeps, off 0.0e0
+  step 0: tension [] moves 1.2062e-3 [press 5000.00 rub 645.4/1000.0 slides 44 open 0 of 149 by 2.07e-4 net 0.00]
+    step 1: 1 turns, 2015 sweeps, off 0.0e0
+  step 1: tension [] moves 3.1556e-3 [press 5000.00 rub 1000.0/1000.0 slides 149 open 0 of 149 by 2.26e-3 net 980.00]
+Ok(())
+pulled plates-alone 0.99
+  joint: 15 corners, 39 unknowns, 1350 DOF, factor 1.16e7
+    step 0: 1 turns, 8 sweeps, off 0.0e0
+  step 0: tension [] moves 1.2062e-3 [press 5000.00 rub 645.4/1000.0 slides 44 open 0 of 149 by 2.07e-4 net 0.00]
+    step 1: 1 turns, 5847 sweeps, off 0.0e0
+  step 1: tension [] moves 4.1364e-3 [press 5000.00 rub 1000.0/1000.0 slides 149 open 0 of 149 by 3.31e-3 net 990.00]
+Ok(())
+pulled plates-alone 0.995
+  joint: 15 corners, 39 unknowns, 1350 DOF, factor 1.16e7
+    step 0: 1 turns, 8 sweeps, off 0.0e0
+  step 0: tension [] moves 1.2062e-3 [press 5000.00 rub 645.4/1000.0 slides 44 open 0 of 149 by 2.07e-4 net 0.00]
+    step 1: 1 turns, 8888 sweeps, off 0.0e0
+  step 1: tension [] moves 5.6338e-3 [press 5000.00 rub 1000.0/1000.0 slides 149 open 0 of 149 by 4.87e-3 net 994.99]
+Ok(())
+pulled plates-alone 1.005
+  joint: 15 corners, 39 unknowns, 1350 DOF, factor 1.16e7
+    step 0: 1 turns, 8 sweeps, off 0.0e0
+  step 0: tension [] moves 1.2062e-3 [press 5000.00 rub 645.4/1000.0 slides 44 open 0 of 149 by 2.07e-4 net 0.00]
+    step 1: 1 turns, 8888 sweeps, off 0.0e0
+  step 1: tension [] moves 2.3677e-2 [press 5000.02 rub 1000.0/1000.0 slides 149 open 0 of 149 by 2.31e-2 net 999.72]
+Ok(())
+pulled plates-alone 1.01
+  joint: 15 corners, 39 unknowns, 1350 DOF, factor 1.16e7
+    step 0: 1 turns, 8 sweeps, off 0.0e0
+  step 0: tension [] moves 1.2062e-3 [press 5000.00 rub 645.4/1000.0 slides 44 open 0 of 149 by 2.07e-4 net 0.00]
+    step 1: 1 turns, 8888 sweeps, off 0.0e0
+  step 1: tension [] moves 3.8248e-2 [press 5000.04 rub 1000.0/1000.0 slides 149 open 0 of 149 by 3.77e-2 net 999.90]
+Ok(())
+pulled plates-alone 1.02
+  joint: 15 corners, 39 unknowns, 1350 DOF, factor 1.16e7
+    step 0: 1 turns, 8 sweeps, off 0.0e0
+  step 0: tension [] moves 1.2062e-3 [press 5000.00 rub 645.4/1000.0 slides 44 open 0 of 149 by 2.07e-4 net 0.00]
+    step 1: 1 turns, 8888 sweeps, off 0.0e0
+  step 1: tension [] moves 6.9221e-2 [press 5000.09 rub 1000.0/1000.0 slides 149 open 0 of 149 by 6.87e-2 net 999.98]
+Ok(())
+test a_clamped_lap_slips_at_mu_f ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 161.20s
+
+load-gate: load 5.79 avail 14473 MB disk 13 GB at 15:21:51
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `pixel_core` (lib) generated 1 warning
+warning: variable does not need to be mutable
+   --> unaos/libs/cad/fea_core/src/solve.rs:620:17
+    |
+620 |             let mut run = || -> Result<(Solution, usize), FeaError> {
+    |                 ----^^^
+    |                 |
+    |                 help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `fea_core` (lib) generated 1 warning (run `cargo fix --lib -p fea_core` to apply 1 suggestion)
+    Finished `test` profile [optimized] target(s) in 0.10s
+     Running tests/lap.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-feabolt/debug/deps/lap-95394bd14f7d39b0)
+
+running 1 test
+7 bodies, 4752 DOF
+pulled bolted 0
+pulled bolted 1.055
+  joint: 45 corners, 117 unknowns, 5157 DOF, factor 2.76e8
+    step 0: 2 turns, 324 sweeps, off 3.4e-15
+  step 0: tension [4999.999999999983] moves 1.2177e-2 [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.33e-3 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 149 open 0 of 149 by 8.78e-4 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.49e-3 net 1.18]
+    step 1: 1 turns, 325 sweeps, off 0.0e0
+  step 1: tension [4928.695486912085] moves 1.3430e-2 [press 4928.70 rub 971.3/985.7 slides 92 open 44 of 149 by 4.93e-4 net -124.01] [press 4928.70 rub 982.6/985.7 slides 139 open 7 of 149 by 3.43e-3 net 930.99] [press 4928.70 rub 892.6/985.7 slides 10 open 44 of 149 by 8.78e-5 net -124.01]
+Ok(())
+pulled bolted 1.06
+  joint: 45 corners, 117 unknowns, 5157 DOF, factor 2.76e8
+    step 0: 2 turns, 324 sweeps, off 3.4e-15
+  step 0: tension [4999.999999999983] moves 1.2177e-2 [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.33e-3 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 149 open 0 of 149 by 8.78e-4 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.49e-3 net 1.18]
+    step 1: 1 turns, 329 sweeps, off 0.0e0
+  step 1: tension [4928.1369509128735] moves 1.3448e-2 [press 4928.14 rub 971.1/985.6 slides 100 open 44 of 149 by 5.00e-4 net -125.86] [press 4928.14 rub 984.4/985.6 slides 139 open 7 of 149 by 3.48e-3 net 934.14] [press 4928.14 rub 892.5/985.6 slides 10 open 44 of 149 by 8.88e-5 net -125.86]
+Ok(())
+pulled bolted 1.065
+  joint: 45 corners, 117 unknowns, 5157 DOF, factor 2.76e8
+    step 0: 2 turns, 324 sweeps, off 3.4e-15
+  step 0: tension [4999.999999999983] moves 1.2177e-2 [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.33e-3 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 149 open 0 of 149 by 8.78e-4 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.49e-3 net 1.18]
+    step 1: 1 turns, 501 sweeps, off 0.0e0
+  step 1: tension [4927.554839969508] moves 1.3471e-2 [press 4927.55 rub 970.9/985.5 slides 100 open 44 of 149 by 5.08e-4 net -128.13] [press 4927.55 rub 985.5/985.5 slides 142 open 7 of 149 by 3.54e-3 net 936.87] [press 4927.55 rub 892.7/985.5 slides 10 open 44 of 149 by 9.00e-5 net -128.13]
+Ok(())
+pulled bolted 1.07
+  joint: 45 corners, 117 unknowns, 5157 DOF, factor 2.76e8
+    step 0: 2 turns, 324 sweeps, off 3.4e-15
+  step 0: tension [4999.999999999983] moves 1.2177e-2 [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.33e-3 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 149 open 0 of 149 by 8.78e-4 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.49e-3 net 1.18]
+    step 1: 1 turns, 529 sweeps, off 0.0e0
+  step 1: tension [4926.931847777049] moves 1.3500e-2 [press 4926.93 rub 970.6/985.4 slides 100 open 44 of 149 by 5.16e-4 net -131.14] [press 4926.93 rub 985.4/985.4 slides 142 open 7 of 149 by 3.61e-3 net 938.86] [press 4926.93 rub 893.1/985.4 slides 15 open 44 of 149 by 9.23e-5 net -131.14]
+Ok(())
+pulled bolted 1.08
+  joint: 45 corners, 117 unknowns, 5157 DOF, factor 2.76e8
+    step 0: 2 turns, 324 sweeps, off 3.4e-15
+  step 0: tension [4999.999999999983] moves 1.2177e-2 [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.33e-3 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 149 open 0 of 149 by 8.78e-4 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.49e-3 net 1.18]
+    step 1: 1 turns, 570 sweeps, off 0.0e0
+  step 1: tension [4925.664697395216] moves 1.3562e-2 [press 4925.66 rub 970.1/985.1 slides 100 open 44 of 149 by 5.35e-4 net -137.40] [press 4925.66 rub 985.1/985.1 slides 142 open 7 of 149 by 3.76e-3 net 942.60] [press 4925.66 rub 894.2/985.1 slides 15 open 44 of 149 by 9.75e-5 net -137.40]
+Ok(())
+pulled bolted 1.09
+  joint: 45 corners, 117 unknowns, 5157 DOF, factor 2.76e8
+    step 0: 2 turns, 324 sweeps, off 3.4e-15
+  step 0: tension [4999.999999999983] moves 1.2177e-2 [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.33e-3 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 149 open 0 of 149 by 8.78e-4 net 1.18] [press 5000.00 rub 1000.0/1000.0 slides 105 open 44 of 149 by 2.49e-3 net 1.18]
+    step 1: 1 turns, 606 sweeps, off 0.0e0
+  step 1: tension [4924.377251951407] moves 1.3628e-2 [press 4924.38 rub 969.6/984.9 slides 100 open 44 of 149 by 5.54e-4 net -143.99] [press 4924.38 rub 984.9/984.9 slides 142 open 7 of 149 by 3.92e-3 net 946.01] [press 4924.38 rub 895.5/984.9 slides 15 open 44 of 149 by 1.03e-4 net -143.99]
+Ok(())
+pulled slippery-heads 0.9
+Err(ContactLoose { body: 0, modes: [Slide { along: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }] })
+pulled slippery-heads 0.98
+Err(ContactLoose { body: 0, modes: [Slide { along: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }] })
+pulled slippery-heads 0.99
+Err(ContactLoose { body: 0, modes: [Slide { along: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }] })
+pulled slippery-heads 1.01
+Err(ContactLoose { body: 0, modes: [Slide { along: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }] })
+pulled slippery-heads 1.02
+Err(ContactLoose { body: 0, modes: [Slide { along: Vec3 { x: 1.0, y: 0.0, z: 0.0 } }] })
+2 bodies, 1215 DOF
+pulled plates-alone 0.9
+  joint: 15 corners, 39 unknowns, 1350 DOF, factor 1.16e7
+    step 0: 1 turns, 8 sweeps, off 0.0e0
+  step 0: tension [] moves 1.2062e-3 [press 5000.00 rub 645.4/1000.0 slides 44 open 0 of 149 by 2.07e-4 net 0.00]
+    step 1: 1 turns, 251 sweeps, off 0.0e0
+  step 1: tension [] moves 2.2320e-3 [press 5000.00 rub 953.5/1000.0 slides 138 open 0 of 149 by 1.18e-3 net 900.00]
+Ok(())
+pulled plates-alone 0.98
+  joint: 15 corners, 39 unknowns, 1350 DOF, factor 1.16e7
+    step 0: 1 turns, 8 sweeps, off 0.0e0
+  step 0: tension [] moves 1.2062e-3 [press 5000.00 rub 645.4/1000.0 slides 44 open 0 of 149 by 2.07e-4 net 0.00]
+    step 1: 1 turns, 2015 sweeps, off 0.0e0
+  step 1: tension [] moves 3.1556e-3 [press 5000.00 rub 1000.0/1000.0 slides 149 open 0 of 149 by 2.26e-3 net 980.00]
+Ok(())
+pulled plates-alone 0.99
+  joint: 15 corners, 39 unknowns, 1350 DOF, factor 1.16e7
+    step 0: 1 turns, 8 sweeps, off 0.0e0
+  step 0: tension [] moves 1.2062e-3 [press 5000.00 rub 645.4/1000.0 slides 44 open 0 of 149 by 2.07e-4 net 0.00]
+test a_clamped_lap_slips_at_mu_f has been running for over 60 seconds
+    step 1: 1 turns, 5847 sweeps, off 0.0e0
+  step 1: tension [] moves 4.1364e-3 [press 5000.00 rub 1000.0/1000.0 slides 149 open 0 of 149 by 3.31e-3 net 990.00]
+Ok(())
+pulled plates-alone 0.995
+  joint: 15 corners, 39 unknowns, 1350 DOF, factor 1.16e7
+    step 0: 1 turns, 8 sweeps, off 0.0e0
+  step 0: tension [] moves 1.2062e-3 [press 5000.00 rub 645.4/1000.0 slides 44 open 0 of 149 by 2.07e-4 net 0.00]
+    step 1: 1 turns, 8888 sweeps, off 0.0e0
+  step 1: tension [] moves 5.6338e-3 [press 5000.00 rub 1000.0/1000.0 slides 149 open 0 of 149 by 4.87e-3 net 994.99]
+Ok(())
+pulled plates-alone 1.005
+  joint: 15 corners, 39 unknowns, 1350 DOF, factor 1.16e7
+    step 0: 1 turns, 8 sweeps, off 0.0e0
+  step 0: tension [] moves 1.2062e-3 [press 5000.00 rub 645.4/1000.0 slides 44 open 0 of 149 by 2.07e-4 net 0.00]
+    step 1: 1 turns, 8888 sweeps, off 0.0e0
+  step 1: tension [] moves 2.3677e-2 [press 5000.02 rub 1000.0/1000.0 slides 149 open 0 of 149 by 2.31e-2 net 999.72]
+Ok(())
+pulled plates-alone 1.01
+  joint: 15 corners, 39 unknowns, 1350 DOF, factor 1.16e7
+    step 0: 1 turns, 8 sweeps, off 0.0e0
+  step 0: tension [] moves 1.2062e-3 [press 5000.00 rub 645.4/1000.0 slides 44 open 0 of 149 by 2.07e-4 net 0.00]
+    step 1: 1 turns, 8888 sweeps, off 0.0e0
+  step 1: tension [] moves 3.8248e-2 [press 5000.04 rub 1000.0/1000.0 slides 149 open 0 of 149 by 3.77e-2 net 999.90]
+Ok(())
+pulled plates-alone 1.02
+  joint: 15 corners, 39 unknowns, 1350 DOF, factor 1.16e7
+    step 0: 1 turns, 8 sweeps, off 0.0e0
+  step 0: tension [] moves 1.2062e-3 [press 5000.00 rub 645.4/1000.0 slides 44 open 0 of 149 by 2.07e-4 net 0.00]
+    step 1: 1 turns, 8888 sweeps, off 0.0e0
+  step 1: tension [] moves 6.9221e-2 [press 5000.09 rub 1000.0/1000.0 slides 149 open 0 of 149 by 6.87e-2 net 999.98]
+Ok(())
+test a_clamped_lap_slips_at_mu_f ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 116.36s
+

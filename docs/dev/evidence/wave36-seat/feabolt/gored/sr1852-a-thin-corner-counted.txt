@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/contact.rs
+- const THIN: f64 = 0.05;
++ const THIN: f64 = -9.0;
+cargo test -p fea_core --test ring no_area
+
+test a_corner_with_no_area_is_not_read_as_open ... FAILED
+thread 'a_corner_with_no_area_is_not_read_as_open' (2269) panicked at unaos/libs/cad/fea_core/tests/ring.rs:167:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.78s
+
+restored byte for byte

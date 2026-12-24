@@ -59,7 +59,7 @@ stands in the document. To change a wording: one line in `unaos/libs/cad/doc_cor
 | `ContactBodies { contact: "c1", found: 3 }` | contact c1 is between two bodies, and of= names 3; write of=[<body> <body>] |
 | `ContactFit { contact: "c1" }` | contact c1 has both interference= and clearance=; a fit is tight or loose, so keep one |
 | `CycleOnKind { study: "t1", kind: "modal" }` | study t1 has cycle= and kind=modal; how long a part lasts is read from a stress study, so take one of the two out |
-| `ContactOnCycle { study: "t1", contact: "c1" }` | study t1 swings its loads (cycle=) and contact c1 is in it: how much of a contact is pressed changes as the load swings, so the stress does not swing with it; glue the two bodies, or take cycle= out |
+| `ContactOnCycle { study: "t1", contact: "c1" }` | study t1 swings its loads (cycle=) and contact c1 is in it: how much of a contact is pressed changes as the load swings, so the stress does not swing with it; glue the two bodies, take cycle= out, or put the loads on in steps (step=, or a bolt's preload=): then the last step's loads swing |
 | `SwingOnStill { study: "t1", load: "l" }` | load l has swing=no and study t1 has no cycle=: none of its loads swing, so take swing=no out |
 | `HeatKeys { heat: "w", found: ["held", "power"] }` | heat w carries 2 of held, power, film (held, power); it carries exactly one, and film= goes with air= |
 | `HeatOnKind { study: "t1", kind: "modal" }` | study t1 has heat and kind=modal; heat enters a stress study only, so take one of the two out |
@@ -70,6 +70,9 @@ stands in the document. To change a wording: one line in `unaos/libs/cad/doc_cor
 | `SwingOnFixed { support: "f" }` | support f has swing=no and does not move, so it never swings; take swing=no out |
 | `SwingOnStillSupport { study: "t1", support: "f" }` | support f has swing=no and study t1 has no cycle=: nothing of it swings, so take swing=no out |
 | `SlidesWithFriction { contact: "c1" }` | contact c1 has both kind=slide, which is without friction, and mu=; keep mu= for faces that slide with friction, kind=slide for faces that slide freely |
+| `StepOnFixed { support: "f" }` | support f has step= and does not move: it holds from the start, so take step= out |
+| `SwingInSteps { study: "t1", item: "load l" }` | load l has swing=no and study t1 is in steps, whose last step swings while all before it stands; take swing=no out and give load l an earlier step |
+| `StepOnKind { study: "t1", kind: "modal", item: "load l" }` | load l is put on in an order and study t1 is kind=modal, which reads one state only; take step= and preload= out |
 
 `at= takes ..` stands for every key that takes one thing: the document says what, for each (`takes` in the same file). A key it has no words for gets the general
 sentence, the `zeta=` row.

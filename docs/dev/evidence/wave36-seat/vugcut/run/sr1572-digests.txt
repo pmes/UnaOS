@@ -189,3 +189,9 @@ wave36-seat/vugedge/parts/09-crank-throw.vug failures 0
   crank mass 46d4e85eff634f5f tess 0559565dae938b1e
 wave36-seat/vugedge/parts/10-spur-gear.vug failures 0
   gear mass 64cc1553641d2e28 tess e02f85d0086fc573
+wave36-seat/feabolt/parts/hold-down-bracket.vug failures 0
+  stud mass 17c8f2462bd6326b tess 0a822eaf751ff480
+  bracket mass 14c64b01d42add02 tess 7fe59611b0983350
+wave36-seat/feabolt/parts/shouldered-shaft.vug failures 0
+  shaft mass 0f36dbb953d3c2de tess 09b946cf138c0f03
+  sleeve mass 3d884d3bb9ba23ee tess 207d35ae69650525

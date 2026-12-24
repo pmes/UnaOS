@@ -237,6 +237,11 @@ pub struct StudyOut {
     pub support_on: Vec<usize>,
     /// MOVED-STANDS (SR1799): of each of `supports`, whether it stands while the loads swing.
     pub support_stands: Vec<bool>,
+    /// FEA-BOLT (SR1843): the bodies tightened to a force, each with its statement; and the step (from 1) each of `loads` and of `supports` is
+    /// put on in, worked out where the document says none.
+    pub bolts: Vec<(StudyItem, fea_core::contact::Bolt)>,
+    pub load_steps: Vec<usize>,
+    pub support_steps: Vec<usize>,
     pub load_on: Vec<usize>,
     /// FEA-CONTACT (SR1636): the pairs of its bodies that touch without being glued, each with its statement.
     pub contacts: Vec<(StudyItem, fea_core::contact::Contact)>,

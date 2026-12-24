@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/joint.rs
+- for part in [1.0, 0.5, 0.25] {
++ for part in [1.0] {
+cargo test -p doc_core --test study_joint a_bolted -- --nocapture
+
+test a_bolted_joint_is_tightened_loaded_and_opened ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 28.41s
+thread 'a_bolted_joint_is_tightened_loaded_and_opened' (13106) panicked at unaos/libs/cad/doc_core/tests/study_joint.rs:200:5:
+
+restored byte for byte

@@ -1,0 +1,14 @@
+RED
+unaos/libs/cad/vugface_core/src/study/joint.rs
+- if now.force <= 1e-6 * was.force {
++ if now.force < 0.0 {
+cargo test -p vugface_core --test study_joint
+
+test a_bolt_and_a_step_are_put_in_from_the_loads ... ok
+test a_joint_opened_and_one_slid_say_so ... FAILED
+test a_joint_loaded_and_shut_says_its_bolt_and_its_clamp ... ok
+test a_swinging_joint_says_what_the_bolt_feels ... ok
+thread 'a_joint_opened_and_one_slid_say_so' (30970) panicked at unaos/libs/cad/vugface_core/tests/study_joint.rs:140:9:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.13s
+
+restored byte for byte

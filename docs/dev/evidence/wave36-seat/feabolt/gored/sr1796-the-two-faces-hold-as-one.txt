@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/joint.rs
+- way * mu * (r[0] + r[1])
++ way * mu * r[0].max(r[1])
+cargo test -p fea_core --test edge block
+
+test a_block_in_a_corner_holds_mu_p_and_mu_q ... FAILED
+thread 'a_block_in_a_corner_holds_mu_p_and_mu_q' (21084) panicked at unaos/libs/cad/fea_core/tests/edge.rs:59:60:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 28.26s
+
+restored byte for byte

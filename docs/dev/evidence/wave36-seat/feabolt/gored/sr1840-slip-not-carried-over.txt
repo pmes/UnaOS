@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/joint.rs
+- let start = parted.clone();
++ let start = vec![0.0f64; parted.len()];
+cargo test -p fea_core --test joint hertz
+
+test hertz_let_back_keeps_what_mindlin_says ... FAILED
+thread 'hertz_let_back_keeps_what_mindlin_says' (2596) panicked at unaos/libs/cad/fea_core/tests/joint.rs:314:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 30.28s
+
+restored byte for byte

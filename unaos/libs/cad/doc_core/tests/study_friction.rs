@@ -73,21 +73,97 @@ fn what_mu_refuses() {
     assert!(matches!(e.what, What::SwingOnStill { .. }));
 }
 
-/// A shaft with a shoulder on its sleeve's end: two faces that meet at an edge.
-#[test]
-fn a_shaft_with_a_shoulder_is_refused_in_the_documents_names() {
-    let text = format!(
+/// The shaft with a shoulder on its sleeve's end, and `rest`.
+fn shouldered(rest: &str) -> String {
+    format!(
         "vug-doc version=1 lin=1e-6 ang=1e-9\n{}{}sketch heads o=[0 0 6] z=[0 0 1] x=[1 0 0]\npoint heado sketch=heads x=0.0 y=0.0\ncircle headb sketch=heads centre=heado r=12.0\ncircle headi sketch=heads centre=heado r=4.0\n\
          extrude head sketch=heads outer=headb dir=[0 0 1] length=3.0 as=join into=shaft\n\
-         material m1 of=shaft lib=steel-s235\nmaterial m2 of=sleeve lib=al-6061-t6\nstudy t1 of=[shaft sleeve] h=6 quarter=2\nsupport b study=t1 kind=fixed face=[extrude cap_start 0 0] body=sleeve\n\
-         load f study=t1 face=[swept head headi] pressure=1\ncontact c1 study=t1 of=[shaft sleeve] mu=0.2\n",
+         material m1 of=shaft lib=steel-s235\nmaterial m2 of=sleeve lib=al-6061-t6\nstudy t1 of=[shaft sleeve] h=6 quarter=2\n{rest}",
         ring("shaft", 4.0, 8.0, 6.0),
         ring("sleeve", 8.0, 12.0, 6.0)
-    );
-    let text = text.replace("[swept head headi]", "[swept extrude shafti]");
-    let e = solve_study(&study(&text), LIMITS, Tol::DEFAULT).unwrap_err();
+    )
+}
+
+/// FEA-COULOMB-EDGE (SR1796): a shaft with a shoulder, shrunk in its sleeve and TWISTED: both faces hold, each place by mu times what presses it
+/// and its radius; and before it is solved what a load too great would cost.
+#[test]
+fn a_shaft_with_a_shoulder_is_twisted() {
+    let turned = |moment: f64| {
+        let mut said = String::new();
+        let rest = format!("support b study=t1 kind=fixed face=[extrude cap_start 0 0] body=sleeve\nload f study=t1 face=[extrude cap_start 0 0] body=shaft moment=[0 0 {moment:?}]\ncontact c1 study=t1 of=[shaft sleeve] mu=0.15 interference=0.02\n");
+        let r = solve_study_watched(&study(&shouldered(&rest)), LIMITS, Tol::DEFAULT, &mut |p| {
+            if p.words.starts_with("meshed") {
+                said = p.words.clone();
+            }
+            true
+        });
+        (r, said)
+    };
+    let hand = |s: &Solved| 0.15 * s.contacts[0].answer.corners.iter().map(|c| c.pressure.unwrap() * c.area * c.at.x.hypot(c.at.y)).sum::<f64>();
+    let (s, said) = turned(4000.0);
+    println!("{said}");
+    assert!(said.contains(" corners on the contact faces, worked out by themselves for the edge where two of them meet; a load past what friction holds is refused after 20000 sweeps of them at most, about "));
+    let s = s.unwrap_or_else(|e| panic!("{e}"));
+    assert!(s.joint.is_none(), "there is no order to tell");
+    let near = turned(0.95 * hand(&s)).0.unwrap_or_else(|e| panic!("{e}"));
+    let most = hand(&near);
+    let last = turned(0.98 * most).0.unwrap_or_else(|e| panic!("{e}"));
+    println!("{} DOF: {:.1} N mm is held, {:.4} of what both faces hold by hand", last.result.cost.dofs, 0.98 * most, 0.98 * most / hand(&last));
+    assert!((0.98 * most / hand(&last) - 0.98).abs() < 0.01);
+    let e = turned(1.02 * hand(&last)).0.unwrap_err();
     println!("{e}");
-    assert!(matches!(&e, StudyFault::Fea { id, said, .. } if id == "c1" && said.contains("between shaft and sleeve: two of the faces they share meet at an edge, a shaft and its shoulder")), "{e}");
+    assert!(matches!(&e, StudyFault::Fea { id, said, .. } if id == "c1" && said.contains("does not hold shaft and sleeve together: these loads ask about ") && said.contains(" % more of it than it has")), "{e}");
+}
+
+/// Two bodies cut to fit, friction 0.2 between them, held and loaded by `rest`.
+fn seated(bodies: &str, rest: &str) -> Result<Solved, StudyFault> {
+    solve_study(&study(&format!("vug-doc version=1 lin=1e-6 ang=1e-9\n{bodies}material m1 of=seat lib=steel-s235\nmaterial m2 of=block lib=steel-s235\nstudy t1 of=[seat block] h=8 quarter=2\n{rest}contact c1 study=t1 of=[seat block] mu=0.2\n")), LIMITS, Tol::DEFAULT)
+}
+
+fn slab(id: &str, pts: &[(f64, f64)], z: f64, l: f64) -> String {
+    let mut s = format!("sketch {id}s o=[0 0 {z}] z=[0 0 1] x=[1 0 0]\n");
+    pts.iter().enumerate().for_each(|(i, (x, y))| s += &format!("point {id}p{i} sketch={id}s x={x} y={y}\n"));
+    (0..pts.len()).for_each(|i| s += &format!("line {id}l{i} sketch={id}s a={id}p{i} b={id}p{}\n", (i + 1) % pts.len()));
+    s + &format!("extrude {id} sketch={id}s outer={id}l0 dir=[0 0 1] length={l}\n")
+}
+
+/// What stays refused, in the document's names: an edge that is not square, and three faces that meet at one point.
+#[test]
+fn a_slanted_corner_and_a_box_corner_are_refused_in_the_documents_names() {
+    let on = "support f study=t1 kind=fixed face=[extrude cap_start 0 0] body=seat\nload p study=t1 face=[extrude cap_end 0 0] body=block pressure=1\n";
+    let slant = slab("seat", &[(-10.0, 0.0), (20.0, 0.0), (20.0, 10.0), (10.0, 10.0), (5.0, 15.0), (-10.0, 15.0)], 0.0, 10.0) + &slab("block", &[(10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (5.0, 20.0), (5.0, 15.0)], 0.0, 10.0);
+    let e = seated(&slant, on).unwrap_err();
+    println!("{e}");
+    assert!(matches!(&e, StudyFault::Fea { id, said, .. } if id == "c1" && said.contains("between seat and block: two of the faces they share meet at an edge that is not square")), "{e}");
+    let (sq, corner) = ([(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)], [(10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0)]);
+    let boxed = slab("whole", &sq, 0.0, 20.0) + &slab("tool", &corner, 10.0, 10.0) + "boolean seat op=difference a=whole b=tool\n" + &slab("block", &corner, 10.0, 10.0);
+    let on = "support f study=t1 kind=fixed face=[operand 0 [extrude cap_start 0 0]] body=seat\nload p study=t1 face=[extrude cap_end 0 0] body=block pressure=1\n";
+    let e = seated(&boxed, on).unwrap_err();
+    println!("{e}");
+    assert!(matches!(&e, StudyFault::Fea { id, said, .. } if id == "c1" && said.contains("between seat and block: three of the faces they share meet at one point")), "{e}");
+}
+
+/// A groove cut free of the edge, and a fillet both parts follow, into which the faces run on smoothly: there is no edge, and friction goes its
+/// old way.
+#[test]
+fn a_groove_or_a_fillet_between_the_faces_is_no_edge() {
+    let shape = |id: &str, pts: &[(f64, f64)], round: usize| {
+        let mut s = format!("sketch {id}s o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint {id}c sketch={id}s x=14 y=14\n");
+        pts.iter().enumerate().for_each(|(i, (x, y))| s += &format!("point {id}p{i} sketch={id}s x={x} y={y}\n"));
+        (0..pts.len()).filter(|&i| i != round).for_each(|i| s += &format!("line {id}l{i} sketch={id}s a={id}p{i} b={id}p{}\n", (i + 1) % pts.len()));
+        s + &format!("arc {id}f sketch={id}s centre={id}c r=4 start=3.141592653589793 end=4.71238898038469\nextrude {id} sketch={id}s outer={id}l0 dir=[0 0 1] length=10\n")
+    };
+    let bodies = shape("seat", &[(0.0, 0.0), (24.0, 0.0), (24.0, 10.0), (14.0, 10.0), (10.0, 14.0), (10.0, 24.0), (0.0, 24.0)], 3) + &shape("block", &[(14.0, 10.0), (24.0, 10.0), (24.0, 24.0), (10.0, 24.0), (10.0, 14.0)], 4);
+    let on = "support f study=t1 kind=fixed face=[swept extrude seatl0]\nload p study=t1 face=[swept extrude blockl2] body=block pressure=5\nload q study=t1 face=[swept extrude blockl1] body=block pressure=5\nload z study=t1 face=[extrude cap_end 0 0] body=block force=[0 0 100]\n";
+    let s = seated(&bodies, on).unwrap_or_else(|e| panic!("{e}"));
+    let c = &s.contacts[0].answer;
+    println!("a fillet: {} passes, {:?}", c.passes, c.rub);
+    assert!(c.rub.unwrap().edge.is_none() && c.passes > 1);
+    let bodies = slab("seat", &[(0.0, 0.0), (24.0, 0.0), (24.0, 10.0), (14.0, 10.0), (14.0, 6.0), (6.0, 6.0), (6.0, 14.0), (10.0, 14.0), (10.0, 24.0), (0.0, 24.0)], 0.0, 10.0) + &slab("block", &[(14.0, 10.0), (24.0, 10.0), (24.0, 24.0), (10.0, 24.0), (10.0, 14.0), (14.0, 14.0)], 0.0, 10.0);
+    let s = seated(&bodies, on).unwrap_or_else(|e| panic!("{e}"));
+    let c = &s.contacts[0].answer;
+    println!("a groove: {} passes, {:?}", c.passes, c.rub);
+    assert!(c.rub.unwrap().edge.is_none() && c.passes > 1);
 }
 
 /// Before anything is meshed: that friction is solved over and over, how many times, and what that does to the time.

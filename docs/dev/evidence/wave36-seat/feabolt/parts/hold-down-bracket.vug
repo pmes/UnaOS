@@ -1,0 +1,111 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch hs o=[0 5 0] z=[0 -1 0] x=[1 0 0]
+point hp0 sketch=hs x=-14 y=-10
+point hp1 sketch=hs x=14 y=-10
+point hp2 sketch=hs x=14 y=0
+point hp3 sketch=hs x=7 y=0
+point hp4 sketch=hs x=7 y=-4
+point hp5 sketch=hs x=-7 y=-4
+point hp6 sketch=hs x=-7 y=0
+point hp7 sketch=hs x=-14 y=0
+line hl0 sketch=hs a=hp0 b=hp1
+line hl1 sketch=hs a=hp1 b=hp2
+line hl2 sketch=hs a=hp2 b=hp3
+line hl3 sketch=hs a=hp3 b=hp4
+line hl4 sketch=hs a=hp4 b=hp5
+line hl5 sketch=hs a=hp5 b=hp6
+line hl6 sketch=hs a=hp6 b=hp7
+line hl7 sketch=hs a=hp7 b=hp0
+extrude foot sketch=hs outer=hl0 dir=[0 -1 0] length=10
+sketch ns o=[0 5 0] z=[0 -1 0] x=[1 0 0]
+point np0 sketch=ns x=-14 y=12
+point np1 sketch=ns x=-7 y=12
+point np2 sketch=ns x=-7 y=16
+point np3 sketch=ns x=7 y=16
+point np4 sketch=ns x=7 y=12
+point np5 sketch=ns x=14 y=12
+point np6 sketch=ns x=14 y=22
+point np7 sketch=ns x=-14 y=22
+line nl0 sketch=ns a=np0 b=np1
+line nl1 sketch=ns a=np1 b=np2
+line nl2 sketch=ns a=np2 b=np3
+line nl3 sketch=ns a=np3 b=np4
+line nl4 sketch=ns a=np4 b=np5
+line nl5 sketch=ns a=np5 b=np6
+line nl6 sketch=ns a=np6 b=np7
+line nl7 sketch=ns a=np7 b=np0
+extrude bar sketch=ns outer=nl0 dir=[0 -1 0] length=10
+sketch cs o=[0 0 -7.0] z=[0 0 1] x=[1 0 0]
+point co sketch=cs x=0 y=0
+circle cc sketch=cs centre=co r=3
+extrude shank sketch=cs outer=cc dir=[0 0 1] length=26.0
+boolean half op=union a=foot b=shank
+boolean stud op=union a=half b=bar
+sketch lefts o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point leftp0 sketch=lefts x=-14 y=-5
+point leftp1 sketch=lefts x=-7 y=-5
+point leftp2 sketch=lefts x=-7 y=5
+point leftp3 sketch=lefts x=-14 y=5
+line leftl0 sketch=lefts a=leftp0 b=leftp1
+line leftl1 sketch=lefts a=leftp1 b=leftp2
+line leftl2 sketch=lefts a=leftp2 b=leftp3
+line leftl3 sketch=lefts a=leftp3 b=leftp0
+extrude left sketch=lefts outer=leftl0 dir=[0 0 1] length=12
+sketch rights o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point rightp0 sketch=rights x=7 y=-5
+point rightp1 sketch=rights x=14 y=-5
+point rightp2 sketch=rights x=14 y=5
+point rightp3 sketch=rights x=7 y=5
+line rightl0 sketch=rights a=rightp0 b=rightp1
+line rightl1 sketch=rights a=rightp1 b=rightp2
+line rightl2 sketch=rights a=rightp2 b=rightp3
+line rightl3 sketch=rights a=rightp3 b=rightp0
+extrude right sketch=rights outer=rightl0 dir=[0 0 1] length=12
+sketch nears o=[0 0 2] z=[0 0 1] x=[1 0 0]
+point nearp0 sketch=nears x=-14 y=3
+point nearp1 sketch=nears x=-7 y=3
+point nearp2 sketch=nears x=-7 y=5
+point nearp3 sketch=nears x=7 y=5
+point nearp4 sketch=nears x=7 y=3
+point nearp5 sketch=nears x=14 y=3
+point nearp6 sketch=nears x=14 y=20
+point nearp7 sketch=nears x=-14 y=20
+line nearl0 sketch=nears a=nearp0 b=nearp1
+line nearl1 sketch=nears a=nearp1 b=nearp2
+line nearl2 sketch=nears a=nearp2 b=nearp3
+line nearl3 sketch=nears a=nearp3 b=nearp4
+line nearl4 sketch=nears a=nearp4 b=nearp5
+line nearl5 sketch=nears a=nearp5 b=nearp6
+line nearl6 sketch=nears a=nearp6 b=nearp7
+line nearl7 sketch=nears a=nearp7 b=nearp0
+extrude near sketch=nears outer=nearl0 dir=[0 0 1] length=8
+sketch fars o=[0 0 2] z=[0 0 1] x=[1 0 0]
+point farp0 sketch=fars x=-14 y=-3
+point farp1 sketch=fars x=-14 y=-20
+point farp2 sketch=fars x=14 y=-20
+point farp3 sketch=fars x=14 y=-3
+point farp4 sketch=fars x=7 y=-3
+point farp5 sketch=fars x=7 y=-5
+point farp6 sketch=fars x=-7 y=-5
+point farp7 sketch=fars x=-7 y=-3
+line farl0 sketch=fars a=farp0 b=farp1
+line farl1 sketch=fars a=farp1 b=farp2
+line farl2 sketch=fars a=farp2 b=farp3
+line farl3 sketch=fars a=farp3 b=farp4
+line farl4 sketch=fars a=farp4 b=farp5
+line farl5 sketch=fars a=farp5 b=farp6
+line farl6 sketch=fars a=farp6 b=farp7
+line farl7 sketch=fars a=farp7 b=farp0
+extrude far sketch=fars outer=farl0 dir=[0 0 1] length=8
+boolean two op=union a=left b=near
+boolean three op=union a=two b=right
+boolean bracket op=union a=three b=far
+material m1 of=stud lib=steel-s235
+material m2 of=bracket lib=steel-s235
+study t1 of=[stud bracket] h=12 quarter=3
+support floor study=t1 kind=fixed face=[operand 0 [operand 0 [swept extrude hl0]]] body=stud
+contact c1 study=t1 of=[stud bracket] mu=0.2
+load tight study=t1 face=[operand 0 [operand 1 [swept extrude cc]]] preload=4000 body=stud
+load side study=t1 face=[operand 0 [operand 0 [operand 1 [swept extrude nearl6]]]] force=[0 300 0] step=2 body=bracket
+load liftnear study=t1 face=[operand 0 [operand 0 [operand 1 [swept extrude nearl6]]]] force=[0 0 1500] step=3 body=bracket
+load liftfar study=t1 face=[operand 1 [swept extrude farl1]] force=[0 0 1500] step=3 body=bracket

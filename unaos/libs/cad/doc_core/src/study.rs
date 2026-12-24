@@ -78,6 +78,7 @@ impl StudyStage {
             fea_core::Stage::Modes { .. } => StudyStage::Modes,
             fea_core::Stage::Buckles { .. } => StudyStage::Buckles,
             fea_core::Stage::Heating => StudyStage::Heating,
+            fea_core::Stage::Reducing | fea_core::Stage::Stepping { .. } => StudyStage::Factoring, // FEA-BOLT (SR1840)
         }
     }
     /// The share of the whole study a stage spans (a face's one bar): meshing 0..0.1, assembling 0.1..0.2, the solve
@@ -163,6 +164,8 @@ pub struct Solved {
     pub heat: Option<HeatAnswer>,
     /// SR1761: where some loads stand while the others swing, how each body lasts (one body: one).
     pub swing: Vec<SwingAnswer>,
+    /// FEA-BOLT (SR1843): how a study in steps came to its answer.
+    pub joint: Option<SolvedJoint>,
 }
 
 /// [`Solved::away`]: the settled figures and how far THEIR peak can be trusted.
@@ -274,6 +277,7 @@ pub fn solve_study(s: &StudyOut, limits: Limits, tol: Tol) -> Result<Solved, Stu
 /// estimate), through the same watch as stage `CheckingPeak`; otherwise `Solved::peak` says why it did not run. A stop,
 /// a refusal or a larger mesh in the check never changes the study's result and is never a fault of the study.
 pub fn solve_study_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut dyn FnMut(&Progress) -> bool) -> Result<Solved, StudyFault> {
+    s.in_order()?; // FEA-BOLT (SR1843)
     if !s.others.is_empty() {
         return bonded::solve(s, limits, tol, watch); // FEA-MULTIMATERIAL (SR1588)
     }
@@ -323,7 +327,7 @@ pub fn solve_study_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut d
     }
     let reactions = fea_core::reaction::reactions(&s.study(mesh.mesh(), 0, tol), &result);
     let away = settled.zip(away).map(|(settled, peak)| Away { settled, peak });
-    Ok(Solved { mesh, result, peak, reactions, bodies: Vec::new(), away, contacts: Vec::new(), glued: false, heat, swing: swing.into_iter().collect() })
+    Ok(Solved { mesh, result, peak, reactions, bodies: Vec::new(), away, contacts: Vec::new(), glued: false, heat, swing: swing.into_iter().collect(), joint: None })
 }
 
 /// FEA-PEAK-ESTIMATE (LEDGER SR1428): THE CHECK OF A SOLVED STUDY'S PEAK, on request: the same study on a mesh at twice
@@ -991,6 +995,7 @@ fn kind_fault(s: &StudyOut, f: StudyFault) -> StudyFault {
 /// ITSELF when that mesh has at most `limits.check_dofs` / [`KIND_CHECK_SHARE`] degrees of freedom, else on request
 /// ([`check_kind`]).
 pub fn solve_kind_watched(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut dyn FnMut(&Progress) -> bool) -> Result<KindSolved, StudyFault> {
+    s.in_order()?; // FEA-BOLT (SR1843)
     let stopped = |stage: StudyStage| StudyFault::Stopped { study: s.id.clone(), line: s.line, stage };
     let mut reached = 0.0f64;
     let mut was_stopped = false;
@@ -1182,10 +1187,15 @@ enum Holds {
     Fast,
     /// By friction, with a coefficient.
     Rubs,
+    /// FEA-BOLT (SR1843): in this many steps, reduced to its corners.
+    Steps(usize),
 }
 
 /// The solves friction takes. MEASURED: 5 to 25 on the tests' joints and a document's of 28,188 degrees of freedom.
 const FRICTION_SOLVES: (usize, usize) = (5, 25);
+
+/// FEA-BOLT (SR1843): how much longer a study in steps takes than one glued: its joint is reduced to its corners first.
+const STEPS_SECONDS: f64 = 12.0;
 
 /// Degrees of freedom to a T10 element. MEASURED: 4.3 (30,060 elements) to 5.2 (675).
 const DOFS_PER_ELEMENT: f64 = 5.2;
@@ -1196,7 +1206,7 @@ fn forecast_said(fc: &volmesh_core::Forecast, contact: Option<Holds>, twice: boo
     let (lo, hi) = (fc.elements / FORECAST_SPREAD, fc.elements.saturating_mul(FORECAST_SPREAD));
     let mb = |n: u64| libm::ceil(n as f64 * FORECAST_BYTES_PER_ELEMENT * if twice { SWING_BYTES } else { 1.0 } / 1048576.0) as u64;
     let rubs = contact == Some(Holds::Rubs);
-    let secs = hi as f64 * FORECAST_SECONDS_PER_ELEMENT * if twice { SWING_SECONDS } else { 1.0 } * if rubs { FRICTION_SOLVES.1 as f64 } else { 1.0 };
+    let secs = hi as f64 * FORECAST_SECONDS_PER_ELEMENT * if twice { SWING_SECONDS } else { 1.0 } * if rubs { FRICTION_SOLVES.1 as f64 } else if let Some(Holds::Steps(_)) = contact { STEPS_SECONDS } else { 1.0 };
     let class = if secs <= 10.0 {
         "seconds"
     } else if secs <= 600.0 {
@@ -1212,6 +1222,9 @@ fn forecast_said(fc: &volmesh_core::Forecast, contact: Option<Holds>, twice: boo
     }
     if rubs {
         w.push_str(&alloc::format!(", solved {} to {} times over for the friction", FRICTION_SOLVES.0, FRICTION_SOLVES.1));
+    }
+    if let Some(Holds::Steps(n)) = contact {
+        w.push_str(&alloc::format!(", its contact faces worked out by themselves for the {n} steps"));
     }
     if let Some(t) = fc.walls.first() {
         w.push_str(&alloc::format!(
@@ -1243,6 +1256,9 @@ mod swing;
 pub use swing::SwingAnswer; // SR1761
 #[path = "study_bonded.rs"]
 mod bonded;
+#[path = "study_joint.rs"]
+mod joint;
+pub use joint::{SolvedBolt, SolvedJoint}; // FEA-BOLT (SR1843)
 pub use bonded::{CheckedBodies, SolvedBody, SolvedContact, Touch, check_bodies, touching};
 
 /// CONIC-MESH (LEDGER SR1673): whether an edge of the body is a flat's across a cone, or a round hole's (SR1712): a countersink's knife edge is
