@@ -59,7 +59,7 @@ fn each_document_names_its_own() {
     let data = |d: &str| format!("<iframe id=i src=\"data:text/html,{}\"></iframe>", attr(&d.replace('%', "%25").replace('#', "%23")));
     let same = |d: &str| format!("<iframe id=i srcdoc=\"{}\"></iframe>", attr(d));
     let nested = |d: &str| format!("<iframe id=i sandbox=allow-scripts srcdoc=\"{}\"></iframe>", attr(&format!("<iframe srcdoc=\"{}\"></iframe>", attr(d))));
-    let told = "related null; view true; active true; selection page; window selection page";
+    let told = "related null; view true; active true; selection null; window selection null"; // SR1886: a selection of its own, empty
     // Of another origin, each in an engine of its own (SR1743; SR1742 ran none of them): the page keeps its field, its own focus.
     for (name, mut e) in [("sandboxed", page(sandboxed)), ("data", page(data)), ("nested", page(nested))] {
         assert_eq!(eval(&mut e, "got.join('|') + document.activeElement.id"), "selection null; window selection nullt", "{name}: its own focus() is nothing while the page has the focus (SR1774)");
@@ -111,3 +111,5 @@ fn a_command_edits_its_own_document() {
     );
     assert_eq!(r, "false,ab,true,abY");
 }
+
+mod loopback; // SR1885: no request leaves this computer

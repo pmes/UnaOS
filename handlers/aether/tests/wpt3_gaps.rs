@@ -587,3 +587,5 @@ R.push(sel.getComposedRanges().length);
 fn init() {
     aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "wpt3-gaps");
 }
+
+mod loopback; // SR1885: no request leaves this computer

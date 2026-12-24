@@ -1,11 +1,11 @@
 //! AETHERDEVTOOLS (SR112): one test per developer-tools panel over a fixture page, plus the chrome's
-//! toggle and dock. No network: the fixture is loaded with `load_html_styled`, whose references
+//! toggle and dock. No network (the page's host is a closed port here, SR1885): the fixture is loaded with `load_html_styled`, whose references
 //! (stylesheet, image) are listed by the Network panel without being fetched.
 
 use aether::chrome::devtools::{self, console::Level, network::Initiator, Panel};
 use aether::chrome::{is_devtools_toggle, DevtoolsChrome, DevtoolsDock};
 
-const FIXTURE_URL: &str = "https://devtools.test/app/index.html";
+const FIXTURE_URL: &str = "https://localhost:1/app/index.html";
 
 const FIXTURE: &str = r#"<!doctype html>
 <html><head><title>fixture</title>
@@ -111,11 +111,11 @@ fn network_panel_lists_the_documents_requests() {
     let find = |url: &str| reqs.iter().find(|r| r.url == url).unwrap_or_else(|| panic!("no {url} in {reqs:?}"));
     let doc = find(FIXTURE_URL);
     assert_eq!((doc.method, doc.initiator), ("GET", Initiator::Document));
-    assert_eq!(find("https://devtools.test/app/site.css").initiator, Initiator::Stylesheet);
-    assert_eq!(find("https://devtools.test/app/img/logo.png").initiator, Initiator::Image);
-    assert_eq!(find("https://devtools.test/app/img/logo2x.png").initiator, Initiator::Image);
+    assert_eq!(find("https://localhost:1/app/site.css").initiator, Initiator::Stylesheet);
+    assert_eq!(find("https://localhost:1/app/img/logo.png").initiator, Initiator::Image);
+    assert_eq!(find("https://localhost:1/app/img/logo2x.png").initiator, Initiator::Image);
     // Nothing was fetched, so the cache holds no record: the columns say so instead of guessing.
-    let css = find("https://devtools.test/app/site.css");
+    let css = find("https://localhost:1/app/site.css");
     assert_eq!((css.status, css.size, css.time_ms), (None, None, None));
     assert!(css.row().contains("stylesheet"));
 }
@@ -188,3 +188,5 @@ fn the_chrome_toggles_and_docks_the_pane() {
     assert!(lines.is_none());
     assert_eq!(engine.device_size(), (1000, 800));
 }
+
+mod loopback; // SR1885: no request leaves this computer

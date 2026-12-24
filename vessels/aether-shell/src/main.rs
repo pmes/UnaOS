@@ -277,7 +277,7 @@ impl Tab {
     /// through the Performance recorder, then the pane's text, sent to the face when it changed);
     /// otherwise the engine's own `tick` + `render_frame`.
     fn frame(&mut self) {
-        if !self.devtools_chrome.open {
+        self.engine.set_shown(self.is_active()); if let Some(set) = self.engine.take_copied().or_else(|| self.engine.clipboard_written()) { self.show(set); } if !self.devtools_chrome.open { // SR1888: what a frame answered the person's copy with
             if self.engine.tick() {
                 let damages = self.engine.render_frame();
                 if !damages.is_empty() {
@@ -1675,4 +1675,4 @@ fn start_url(bus: &Synapse) {
 }
 
 #[cfg(test)]
-mod surface_resend;
+mod surface_resend; #[cfg(test)] mod frame_copy; // SR1888

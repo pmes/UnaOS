@@ -31,6 +31,8 @@ pub(crate) struct View {
     /// Its elements that keep a scroll in ([`frame_scroll::contains`]), and whether it brings fonts of its own.
     pub(crate) contain: std::collections::HashSet<usize>,
     faces: bool,
+    /// Its text as it was last painted: what a pointer is hit-tested against.
+    text: std::cell::RefCell<Vec<render::TextBox>>,
 }
 
 impl View {
@@ -71,6 +73,8 @@ pub struct FrameViews {
     held: Option<(ContextId, bool)>,
     /// A key for such a frame whose text the shell sends next (`uievents::text_follows`).
     key: Option<(ContextId, String)>,
+    /// The frame of this engine whose text the last press was in (SR1886).
+    pressed: Option<ContextId>,
 }
 
 impl FrameViews {
@@ -92,7 +96,7 @@ impl AetherEngine {
             // The copy's root is its document.
             *n = doc.node_at(html_core::NodeId(page.get(&n.id().0).copied().unwrap_or(document)));
         }
-        let v = Rc::new(View { tree, size, document, contain: frame_scroll::contains(document, sheets, size), faces: sheets.iter().any(|s| s.contains("@font-face")) });
+        let v = Rc::new(View { tree, size, document, contain: frame_scroll::contains(document, sheets, size), faces: sheets.iter().any(|s| s.contains("@font-face")), text: render::text_boxes().into() });
         frames::keep_view(id, v.clone());
         self.views.views.insert(id, v);
     }
@@ -115,11 +119,18 @@ impl AetherEngine {
 
     /// Paints context `id` again from what is kept of it, for a scroll changes no layout. None: it must be laid out.
     pub(super) fn paint_view(&self, id: ContextId, size: (u32, u32)) -> Option<frames::ChildSurface> {
-        let v = self.view(id).filter(|v| v.size == size && !v.faces)?;
-        let (w, h) = size;
+        self.view(id).filter(|v| v.size == size && !v.faces)?;
+        self.paint_kept(id)
+    }
+
+    /// Paints context `id` from what is kept of it.
+    pub(super) fn paint_kept(&self, id: ContextId) -> Option<frames::ChildSurface> {
+        let v = self.view(id)?;
+        let (w, h) = v.size;
         let mut pixels = vec![255u8; w as usize * h as usize * 4];
         let at = frame_scroll::offset(id);
         render::css_image_ask_off(|| render::render_frame(&v.tree, &mut pixels, w, h, at.0, at.1, &[(0, 0, w, h)]));
+        *v.text.borrow_mut() = render::text_boxes();
         Some(frames::ChildSurface { width: w, height: h, pixels: Rc::new(pixels) })
     }
 
@@ -393,12 +404,11 @@ impl AetherEngine {
                 let Some((id, p)) = self.remote_at(x, y) else { return false };
                 self.views.grab = Some(id);
                 frames::with_post(|post| post.hub.clone()).use_it(frames::wid_of(id).unwrap_or(0));
+                frames::remote(id, |r| r.given = Some(std::time::Instant::now()));
                 // The frame's engine moves the focus there; here it goes to the `<iframe>`.
                 self.give(id, Order::Event(Event::MouseDown(p.0, p.1)));
                 let el = frames::get(id).and_then(|c| c.container).zip(self.document.clone()).map(|(el, d)| d.node_at(html_core::NodeId(el)));
-                selection::set(None);
-                self.sel_drag = None;
-                self.sel_changed();
+                self.sel_drag = None; // what the page has selected stays (Chromium, focus.txt)
                 css::note_focus_modality(true);
                 self.set_focus(el);
                 true
@@ -417,6 +427,7 @@ impl AetherEngine {
             Event::KeyDown(_) | Event::Text(_) => {
                 let Some(id) = self.focused_node.as_ref().and_then(|n| frames::by_container(n.id().0)).filter(|id| frames::is_remote(*id)) else { return false };
                 frames::with_post(|post| post.hub.clone()).use_it(frames::wid_of(id).unwrap_or(0));
+                frames::remote(id, |r| r.given = Some(std::time::Instant::now()));
                 match e {
                     Event::KeyDown(k) if crate::frame_tab::is_tab(k).is_some() && self.tab_is_stuck(id) => self.tab_on(id, crate::frame_tab::is_tab(k) == Some(true)),
                     Event::KeyDown(k) if crate::api::uievents::text_follows(k) => self.views.key = Some((id, k.clone())),
@@ -430,13 +441,68 @@ impl AetherEngine {
         }
     }
 
-    /// Whether the point is in a frame of this engine: the page selects no text of its own by it.
-    pub(super) fn in_frame(&self, x: f64, y: f64) -> bool {
-        self.hit_test_at(x, y).is_some_and(|(n, _)| self.frame_of(&n).is_some())
+    /// A press at the point begins in the text of the frame of this engine that is there, or of the page: until the next one a
+    /// drag selects in that document, wherever the pointer goes (Chromium, focus.txt).
+    pub(super) fn press_in(&mut self, x: f64, y: f64) {
+        self.views.pressed = self.hit_test_at(x, y).and_then(|(n, _)| self.frame_of(&n));
+    }
+
+    /// The document that press was in.
+    pub(super) fn pressed_document(&self) -> usize {
+        self.views.pressed.and_then(frames::get).map_or(selection::PAGE, |c| c.document)
+    }
+
+    /// The text of that document at the point.
+    pub(super) fn hit_text(&mut self, x: f64, y: f64) -> Option<selection::Hit> {
+        self.ensure_painted();
+        let Some(id) = self.views.pressed else {
+            return selection::hit(self.layout_tree.as_ref()?, &render::text_boxes(), (self.scroll_x, self.scroll_y), x, y);
+        };
+        let p = self.local(id, x, y)?;
+        let v = self.view(id)?;
+        let text = v.text.borrow();
+        selection::hit(&v.tree, &text, frame_scroll::offset(id), p.0, p.1)
+    }
+
+    /// The document of this engine that has the focus, and its boxes: what Ctrl+A selects and Ctrl+C copies. None: a frame in an
+    /// engine of its own has it.
+    pub(super) fn focused_document(&self) -> Option<(NodeRef, &layout::LayoutTree)> {
+        let doc = self.document.as_ref()?;
+        let inside = self.focused_node.as_ref().and_then(|n| frames::by_container(n.id().0).or_else(|| self.frame_of(n)));
+        match inside {
+            Some(id) if frames::is_remote(id) => None, // what the page has selected is not what the person looks at
+            Some(id) => Some((doc.node_at(html_core::NodeId(frames::get(id)?.document)), &self.view(id)?.tree)),
+            None => Some((doc.clone(), self.layout_tree.as_ref()?)),
+        }
     }
 
     /// What a press on `n` that nothing in its frame can take the focus for moves it to: the `<iframe>` around it.
     pub(super) fn focus_of_press(&self, n: &NodeRef, to: Option<NodeRef>) -> Option<NodeRef> {
         to.or_else(|| Some(n.node_at(html_core::NodeId(frames::get(self.frame_of(n)?)?.container?))))
     }
+}
+
+/// Document `document` of a frame of this engine laid out by itself, its boxes named by the page's nodes, for script that asks
+/// between two frames. None: no frame shows it.
+pub(crate) fn lay_out(document: usize) -> Option<layout::LayoutTree> {
+    let c = frames::get(frames::by_document(document)?)?;
+    let (w, h) = frames::view_size(c.id).or_else(|| frames::replaced_size(&js::dom::node_ref(c.container?)).map(|s| (s.0 as u32, s.1 as u32))).unwrap_or((300, 150));
+    let any = js::dom::node_ref(document);
+    let (snap, map) = frames::snapshot(&any, document);
+    let sheets: Vec<String> = snap.select("style").map(|l| l.map(|s| s.as_node().text_contents()).collect()).unwrap_or_default();
+    let mut tree = layout::build_tree(&snap, w as f32, h as f32);
+    render::css_image_ask_off(|| crate::fonts::webfont::css_net_off(|| css::apply_stylesheets(&mut tree, &sheets)));
+    let page: HashMap<usize, usize> = map.iter().map(|&(a, b)| (b, a)).collect();
+    for n in tree.node_map.values_mut() {
+        *n = any.node_at(html_core::NodeId(page.get(&n.id().0).copied().unwrap_or(document)));
+    }
+    // That cascade set its own viewport and @font-face set: the page's come back.
+    let (vw, vh) = js::page(|p| p.viewport);
+    css::set_viewport(vw, vh);
+    let top = js::dom::node_ref(selection::PAGE);
+    let mut own: Vec<String> = js::dom::with_doc(|d| d.descendants(html_core::NodeId(selection::PAGE)).filter(|i| d.element(*i).is_some_and(|e| e.is_html("style"))).map(|i| d.text_content(i)).collect());
+    own.extend(js::page(|p| p.external_css.clone()));
+    let parsed: Vec<css_core::stylesheet::Stylesheet> = css::with_page_links(Some(&top), &own).iter().map(|s| css_core::stylesheet::parse_stylesheet(s)).collect();
+    crate::fonts::webfont::apply_rules(&parsed, &crate::images::page_base());
+    Some(tree)
 }

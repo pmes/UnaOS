@@ -1,0 +1,20 @@
+Ctrl+A then Ctrl+C in a field, words beside it
+     keydown@f, state |0-3|abc, keydown@f, copy@f[||truetruetrue]
+     clipboard: abc
+Ctrl+A then Ctrl+C in a password field, words beside it
+     keydown@f, state |0-3|•••, keydown@f
+     clipboard: kept
+Ctrl+A then Ctrl+C in a read-only field, words beside it
+     keydown@f, state |0-3|abc, keydown@f, copy@f[||truetruetrue]
+     clipboard: abc
+Ctrl+A then Ctrl+C in a disabled field, words beside it
+     keydown@BODY, state |0-0|abc, keydown@BODY, copy@f[||truetruetrue]
+     clipboard: abc
+in a textarea
+     keydown@f, state |0-7|one
+two, keydown@f, copy@f[||truetruetrue]
+     clipboard: one
+two
+a preventDefault with setData in a field
+     keydown@f, keydown@f, copy@f[||truetruetrue]
+     clipboard: mine

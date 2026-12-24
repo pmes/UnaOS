@@ -485,9 +485,9 @@ fn window_the_bar_says_the_keys_and_the_grid_scrolls_to_what_is_chosen() {
         r.w.paint(Some(&mut t));
         t.0.into_iter().find(|s| s.contains("by size")).unwrap()
     };
-    assert_eq!(bar(&r), "/ \u{b7} g: as pictures \u{b7} u: by size");
+    assert_eq!(bar(&r), "/ \u{b7} g: as pictures \u{b7} u: by size \u{b7} ?: keys");
     r.key(Key::Char('g'));
-    assert_eq!(bar(&r), "/ \u{b7} g: as a list \u{b7} u: by size");
+    assert_eq!(bar(&r), "/ \u{b7} g: as a list \u{b7} u: by size \u{b7} ?: keys");
     r.on(Input::Resize { w: 2 * CELL, h: BAR_H + CELL + 30 });
     for k in [Key::Down, Key::Right, Key::Enter, Key::Down, Key::Enter] {
         r.key(k);
@@ -647,6 +647,7 @@ fn windowtrash_what_is_asked_and_what_is_said() {
 struct Bars;
 impl usage_core::face::Text for Bars {
     fn text(&mut self, px: &mut [u8], w: u32, h: u32, s: &str, x: i32, baseline: i32, rgba: [u8; 4], clip: (i32, i32)) {
+        let s = &s.replacen(words::HELP_KEY, "", 1); // SR1916's words in the bar: they are pinned by keytoggle_the_bar_names_the_sheet
         let end = (x + 6 * s.chars().count() as i32).min(clip.1).min(w as i32);
         for y in (baseline - 9).max(0)..(baseline + 3).min(h as i32) {
             for x in x.max(clip.0).max(0)..end {

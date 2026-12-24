@@ -206,3 +206,5 @@ fn intl_in_a_page() {
 fn init() {
     aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "js2026");
 }
+
+mod loopback; // SR1885: no request leaves this computer

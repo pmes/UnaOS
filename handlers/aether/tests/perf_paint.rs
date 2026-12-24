@@ -370,3 +370,5 @@ fn typed_in_a_frame() {
     let whole = whole_frame(&mut e, true);
     same_frame(&got, &whole, e.width, "a frame's field");
 }
+
+mod loopback; // SR1885: no request leaves this computer

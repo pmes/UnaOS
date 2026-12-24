@@ -205,3 +205,5 @@ fn elements_panel_draws_the_selected_nodes_box_model() {
     let text = tools.render(&engine);
     assert!(text.iter().any(|l| l.contains(" 100 x 40 ")), "the pane draws the box model under the inspection: {text:?}");
 }
+
+mod loopback; // SR1885: no request leaves this computer

@@ -265,3 +265,5 @@ R.push(t(b).responseXML.documentElement.localName);
 fn init() {
     aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "wpt4-gaps");
 }
+
+mod loopback; // SR1885: no request leaves this computer

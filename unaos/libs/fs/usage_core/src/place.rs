@@ -7,8 +7,8 @@
 //!
 //! | here | |
 //! |---|---|
-//! | click, Up, Down, Page Up, Page Down, Home, End | select |
-//! | double click, Enter | the thing goes back to where it was |
+//! | click, Up, Down, Page Up, Page Down, Home, End, Space, Ctrl+A | choose, by [`crate::choose`]'s rule |
+//! | double click, Enter | everything chosen goes back to where it was |
 //! | `e`, a click on "Empty" | the question; `t`, Esc, Backspace, a click on the bar: back to the window |
 //!
 //! | while it asks | |
@@ -23,11 +23,12 @@ use alloc::vec::Vec;
 
 use crate::browse::{Known, Mode, Pane, ROW_H, Row, View, content_h, list_name_x, paint_list_on, scroll_to_show, step, visible};
 use crate::card::{Previews, wrap};
+use crate::choose::How;
 use crate::face::{Input, Key, SEP, Text, fill, frame, rgba, tok};
 use crate::grid;
 use crate::trash::{self, Agreed, Frees, Question, Thing, Weight, Weights};
 use crate::treemap::Rect;
-use crate::window::{BAR_H, far_keys, trash_mark};
+use crate::window::{BAR_H, far_keys, more_keys, trash_mark};
 use crate::words;
 
 /// The question's buttons.
@@ -52,8 +53,8 @@ pub(crate) enum Does {
     /// `true`: the picture may have changed.
     Here(bool),
     Leave,
-    /// Thing so-and-so goes back.
-    Back(usize),
+    /// These go back.
+    Back(Vec<usize>),
     Empty(Agreed),
     Says(&'static str),
 }
@@ -132,27 +133,34 @@ impl Place {
             }
             Input::Press { x, y, .. } if empty_button(w).contains(x, y) => return self.ask(),
             Input::Press { y, .. } if y < BAR_H => return Does::Leave,
-            Input::Press { x, y, clicks, .. } => {
+            Input::Press { x, y, clicks, mods } => {
                 let Some(row) = self.pane.row_at((x, y - BAR_H)) else { return Does::Here(false) };
-                self.pane.select(row);
+                self.pane.go(row, How::click(mods), None);
                 if clicks >= 2 {
-                    return Does::Back(row);
+                    return Does::Back(alloc::vec![row]);
                 }
             }
             Input::Key(Key::Esc, _) if self.pane.card().is_some() => self.pane.escape(),
+            Input::Key(Key::Esc, _) if self.pane.let_go() => {}
             Input::Key(Key::Esc | Key::Back | Key::Char('t'), _) => return Does::Leave,
             Input::Key(Key::Enter, _) => {
-                if let Some(row) = self.pane.selected() {
-                    return Does::Back(row);
+                let chosen = self.pane.chosen();
+                if !chosen.is_empty() {
+                    return Does::Back(chosen);
+                }
+                if self.pane.selected().is_some() {
+                    return Does::Says(words::NOTHING_CHOSEN);
                 }
             }
+            Input::Key(Key::All, _) => self.pane.choose_all(),
+            Input::Key(Key::Char(' '), _) => return Does::Here(self.pane.toggle()),
             Input::Key(Key::Char('e'), _) => return self.ask(),
             Input::Key(Key::Delete, _) if self.pane.selected().is_some() => return Does::Says(trash::ALREADY),
-            Input::Key(k @ (Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End), _) if !self.things.is_empty() => {
+            Input::Key(k @ (Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End), mods) if !self.things.is_empty() => {
                 let v = self.pane.view();
                 let Some(to) = step(k, self.pane.selected(), self.things.len(), Mode::List, v) else { return Does::Here(false) };
                 self.scroll(scroll_to_show(Mode::List, v, to) - v.scroll, ms);
-                self.pane.focus(Some(to), ms);
+                self.pane.go(to, How::key(mods), Some(ms));
             }
             _ => return Does::Here(false),
         }
@@ -223,7 +231,7 @@ impl Place {
     pub(crate) fn paint(&self, px: &mut [u8], w: i32, h: i32, d: bool, mut labels: Option<&mut dyn Text>) {
         use palette_core as p;
         let v = self.pane.view();
-        paint_list_on(self.pane.rows(), v, px, h, BAR_H, self.pane.selected(), &|q| self.pane.picture(q).cloned(), d, None);
+        paint_list_on(self.pane.rows(), v, px, h, BAR_H, &|i| (self.pane.is_chosen(i), self.pane.framed(i)), &|q| self.pane.picture(q).cloned(), d, None);
         if let Some(t) = labels.as_deref_mut() {
             let (ink, soft) = (tok(p::TEXT_PRIMARY, d), tok(p::TEXT_SECONDARY, d));
             let x = list_name_x(0);
@@ -262,33 +270,22 @@ impl Place {
                 if let Some(Frees::Exactly(b) | Frees::AtMost(b)) = self.all {
                     s = format!("{s}{SEP}{}", words::blocks(b, self.unit));
                 }
+                let chosen = self.pane.how_many();
+                if chosen > 1 {
+                    s = format!("{s}{SEP}{}", words::chosen(chosen));
+                }
                 s = format!("{s}{SEP}Enter: put back{SEP}e: empty");
                 t.text(px, w as u32, h as u32, "Empty", b.x + 9, 15, tok(p::TEXT_PRIMARY, d), (b.x, b.x + b.w));
             } else {
                 s = format!("{s}{SEP}empty");
             }
             s = format!("{s}{SEP}t: leave");
+            s.push_str(more_keys(&s, b.x - 12, words::HELP_KEY, t));
             s.push_str(far_keys(&s, b.x - 12, n as i32 * ROW_H > v.h, t));
             t.text(px, w as u32, h as u32, &s, 8, 15, tok(p::TEXT_PRIMARY, d), (8, b.x - 4));
         }
         if let Some(q) = &self.question {
-            let (keep, remove) = buttons(q, w, h);
-            let top = keep.y - 8 - LINE * lines(q, w).len() as i32;
-            fill(px, w, h, Rect::new(0, top, w, h - top), tok(p::SURFACE_OVERLAY, d));
-            fill(px, w, h, Rect::new(0, top, w, 2), rgba(p::STATUS_CRITICAL));
-            for (r, on) in [(keep, !q.remove), (remove, q.remove)] {
-                fill(px, w, h, r, tok(p::SURFACE_CONTENT, d));
-                frame(px, w, h, r, if on { 2 } else { 1 }, if on { rgba(p::ACCENTS[0]) } else { tok(p::LINE_CONTROL, d) });
-            }
-            if let Some(t) = labels.as_deref_mut() {
-                let ink = tok(p::TEXT_PRIMARY, d);
-                for (k, s) in lines(q, w).iter().enumerate() {
-                    t.text(px, w as u32, h as u32, s, 8, top + 14 + k as i32 * LINE, ink, (8, w - 8));
-                }
-                for (r, s) in [(keep, trash::KEEP), (remove, trash::REMOVE)] {
-                    t.text(px, w as u32, h as u32, s, r.x + 10, r.y + 14, ink, (r.x, r.x + r.w));
-                }
-            }
+            paint_question(px, w, h, d, &q.words, [trash::KEEP, trash::REMOVE], q.remove, rgba(p::STATUS_CRITICAL), labels);
         }
     }
 }
@@ -299,13 +296,37 @@ fn sort(things: &mut [Thing]) {
     things.sort_by(|a, b| b.taken.when.cmp(&a.taken.when).then_with(|| a.name().cmp(b.name())).then_with(|| a.at.cmp(&b.at)));
 }
 
-/// The question's sentence, whole, in a window `w` wide.
-fn lines(q: &Question, w: i32) -> Vec<String> {
-    wrap(&q.words, ((w - 16) / words::CHAR_PX).max(12) as usize)
+/// A question across the foot of a window `w x h`: its sentence, whole, under a line of `edge`; its two answers, the one chosen framed.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_question(px: &mut [u8], w: i32, h: i32, d: bool, says: &str, answer: [&str; 2], second: bool, edge: [u8; 4], t: Option<&mut dyn Text>) {
+    use palette_core as p;
+    let lines = wrap(says, ((w - 16) / words::CHAR_PX).max(12) as usize);
+    let (a, b) = answers(h);
+    let top = a.y - 8 - LINE * lines.len() as i32;
+    fill(px, w, h, Rect::new(0, top, w, h - top), tok(p::SURFACE_OVERLAY, d));
+    fill(px, w, h, Rect::new(0, top, w, 2), edge);
+    for (r, on) in [(a, !second), (b, second)] {
+        fill(px, w, h, r, tok(p::SURFACE_CONTENT, d));
+        frame(px, w, h, r, if on { 2 } else { 1 }, if on { rgba(p::ACCENTS[0]) } else { tok(p::LINE_CONTROL, d) });
+    }
+    if let Some(t) = t {
+        let ink = tok(p::TEXT_PRIMARY, d);
+        for (k, s) in lines.iter().enumerate() {
+            t.text(px, w as u32, h as u32, s, 8, top + 14 + k as i32 * LINE, ink, (8, w - 8));
+        }
+        for (r, s) in [(a, answer[0]), (b, answer[1])] {
+            t.text(px, w as u32, h as u32, s, r.x + 10, r.y + 14, ink, (r.x, r.x + r.w));
+        }
+    }
 }
 
 /// Where "Keep them" and "Remove them" are, in a window `w x h`.
 pub fn buttons(_: &Question, _w: i32, h: i32) -> (Rect, Rect) {
+    answers(h)
+}
+
+/// The two answers of a question, in a window `h` high.
+pub fn answers(h: i32) -> (Rect, Rect) {
     let y = h - BUTTON_H - 6;
     (Rect::new(8, y, 84, BUTTON_H), Rect::new(104, y, 96, BUTTON_H))
 }

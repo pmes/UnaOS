@@ -268,6 +268,79 @@ fn thumbexif_first_then_always_the_real_one() {
     assert_eq!(d.stats().firsts, 0);
 }
 
+/// FIRST-NEVER-LAST (LEDGER SR1925): what a view hears is of what it was GIVEN. The maker finishes while nobody asks, as between two frames of a
+/// window: the first picture is still known to be a first one, and the window is told that something waits for it.
+#[test]
+fn firstneverlast_done_between_two_frames() {
+    let _alone = alone();
+    let t = tempfile::tempdir().unwrap();
+    let small = write(&Spec::new(160, 120, S420, |_, _, _, _, _| 220));
+    let real = write(&Spec::new(800, 600, S420, photo));
+    let whole = embed::exif(&real, 1, Some(&small));
+    std::fs::write(t.path().join("photo.jpg"), &whole).unwrap();
+    std::fs::write(t.path().join("cut.jpg"), &whole[..whole.len() - real.len() / 2]).unwrap();
+    std::fs::write(t.path().join("blank.png"), flat(320, 240, 30)).unwrap();
+    let (svc, _other, _) = busy(t.path());
+    let mut c = svc.client(t.path().to_path_buf());
+    let a: Vec<Ask> = ["/photo.jpg", "/cut.jpg", "/blank.png"].iter().map(|p| ask(p, 96, 72)).collect();
+    // The slow one holds the only maker: two first pictures, and one with nothing yet.
+    let mut got = Vec::new();
+    assert!(wait(|| {
+        c.pass();
+        got = a.iter().map(|a| c.preview(a)).collect();
+        matches!((&got[0], &got[1]), (Preview::Still { .. }, Preview::Still { .. }))
+    }));
+    assert_eq!((got[2].clone(), c.waits(), c.firsts()), (Preview::Pending, true, 2));
+    // All of it is made, and nobody comes.
+    assert!(c.settle(LONG));
+    assert!(c.more(&a[0]) && c.more(&a[1]) && !c.more(&a[2]), "what was given were first ones");
+    assert!(c.waits(), "a frame is wanted for what is there now");
+    // The view moves meanwhile and asks nothing: it still shows them.
+    let mut moving = svc.client(t.path().to_path_buf());
+    moving.pass();
+    moving.preview(&a[0]);
+    assert!(wait(|| moving.idle()));
+    c.pass();
+    c.pass();
+    assert!(c.more(&a[0]) && !c.waits(), "nothing asked for: no frame is wanted");
+    // Asked at the next frame, each is what it is, and that was the last of it.
+    let last = all(&mut c, &a);
+    assert!(last[0] != got[0] && last[1] == Preview::None && matches!(last[2], Preview::Still { .. }));
+    assert!(!a.iter().any(|a| c.more(a)) && !c.waits() && c.firsts() == 0);
+}
+
+/// What is remembered of it is what two passes ask for at most, over a fling through 5,000 photos, and nothing once they are left.
+#[test]
+fn firstneverlast_a_fling_leaves_nothing_behind() {
+    let _alone = alone();
+    let t = tempfile::tempdir().unwrap();
+    let small = write(&Spec::new(160, 120, S420, |_, _, _, _, _| 220));
+    let one = embed::exif(&write(&Spec::new(320, 240, S420, photo)), 1, Some(&small));
+    (0..5000).for_each(|i| std::fs::write(t.path().join(format!("p{i:04}.jpg")), &one).unwrap());
+    let (svc, _other, _) = busy(t.path());
+    let mut c = svc.client(t.path().to_path_buf());
+    let (screen, mut most, mut seen) = (40, 0, 0);
+    for top in (0..5000 - screen).step_by(20) {
+        c.pass();
+        let asks: Vec<Ask> = (top..top + screen).map(|i| ask(&format!("/p{i:04}.jpg"), 96, 72)).collect();
+        asks.iter().for_each(|a| drop(c.preview(a)));
+        // Some screens are looked at for as long as the first pictures take.
+        if top % 400 == 0 {
+            assert!(wait(|| asks.iter().all(|a| c.preview(a) != Preview::Pending)));
+            seen += 1;
+        }
+        most = most.max(c.firsts());
+    }
+    assert!(seen > 10 && most >= screen && most <= 2 * screen, "{most} remembered at most, {screen} on a screen");
+    // Another folder is shown: all of it is forgotten.
+    let other = [ask("/none.jpg", 96, 72)];
+    c.pass();
+    c.preview(&other[0]);
+    c.pass();
+    assert_eq!(c.firsts(), 0);
+    println!("MEASURE a fling through 5,000 photos, {screen} on a screen: {most} remembered at most");
+}
+
 // ---- the cache ----
 
 #[test]

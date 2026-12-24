@@ -1,0 +1,68 @@
+Every one applied alone, seen red, put back, the file's bytes compared.
+F1 matrix thumbs.rs as it was at e9ad1a224 -> fresh freshgrid_no_picture_is_not_for_ever RED (left [], right ["p.png"]: a file that is there now is not looked at again).
+F2 to F13, KEY-TOGGLE (SR1916):
+F2 choose.rs: Ctrl and an arrow choose too -> RED keytoggle_by_the_pointer, keytoggle_delete_and_back_as_one, keytoggle_one_rule_in_every_view; put back same bytes
+F3 choose.rs: a stretch only ever adds, as by size before -> RED keytoggle_by_the_pointer, keytoggle_one_rule_in_every_view; put back same bytes
+F4 browse.rs: where the keys are is not drawn -> RED keytoggle_by_the_pointer, keytoggle_delete_and_back_as_one, keytoggle_no_key_is_heard_that_is_not_in_the_table, keytoggle_one_rule_in_every_view, keytoggle_the_choice_stays_with_its_things; put back same bytes
+F5 face.rs: by size it is drawn after a click too -> RED a_person_explores_the_volume; put back same bytes
+F7 keys.rs: a line of the table is not on the sheet -> RED keytoggle_the_sheet_has_every_key; put back same bytes
+F6 window.rs: a key is given something to do and the table does not have it, nor is the table asked -> RED keytoggle_no_key_is_heard_that_is_not_in_the_table; put back same bytes
+F8 window.rs: the bar says ?: keys without the room for it -> RED keytoggle_the_bar_names_the_sheet; put back same bytes
+F9 fresh.rs: what is chosen is not followed to its new name -> RED keytoggle_the_choice_stays_with_its_things; put back same bytes
+F10 window.rs: what did not go in a lot is not counted -> RED keytoggle_delete_and_back_as_one; put back same bytes
+F11 mend.rs: after a lot the folders are not put in order -> RED mend_a_lot_is_what_a_walk_says; put back same bytes
+F12 bin.rs: a lot that goes back leaves its notes -> RED bin::tests::hosttrash_a_lot_is_as_one_by_one; put back same bytes
+F13 browse.rs: everything is the Trash too -> RED keyboard_a_lot_and_the_sizes, keyboard_five_thousand_at_once; put back same bytes
+F14, F15, FINDER-NOT-OVER (SR1919):
+F14 finder.rs: rename looks and then renames, as before -> RED finder::tests::findernotover_nothing_is_lost_to_a_verb; put back same bytes
+F15 finder.rs: a copy goes into whatever is there -> RED finder::tests::findernotover_nothing_is_lost_to_a_verb; put back same bytes
+F16 to F23, MATRIX-RENAME (SR1917):
+F16 name.rs: the ending is marked too -> RED rename_the_ending_stays_unless_a_person_changes_it; put back same bytes
+F17 hands.rs: a rename goes over what is there -> RED rename_back_only_what_is_still_it, rename_refused_before_anything_is_touched; put back same bytes
+F18 writing.rs: a refused name closes the line -> RED rename_refused_before_anything_is_touched; put back same bytes
+F19 writing.rs: undo does not ask whether it is still the thing -> RED rename_back_only_what_is_still_it; put back same bytes
+F20 writing.rs: the by-size tree is not told -> RED rename_by_size; put back same bytes
+F21 face.rs: a letter counts as its key and as its text -> RED rename_a_new_folder_and_its_name, rename_back_only_what_is_still_it, rename_by_size, rename_in_the_list_and_among_the_pictures, rename_refused_before_anything_is_touched, rename_what_is_gone_and_what_is_not_shown; put back same bytes
+F22 window.rs: nobody sees that its thing is gone -> RED rename_what_is_gone_and_what_is_not_shown; put back same bytes
+F23 window.rs: a question mark in a name opens the sheet of the keys -> RED rename_in_the_list_and_among_the_pictures; put back same bytes
+F24 to F36, MATRIX-CARRY (SR1918):
+F24 carry.rs: what is half written is known by its name alone -> RED carry::tests::carry_stopped_takes_away_only_its_own; put back same bytes
+F25 carry.rs: a file that changed meanwhile is copied all the same -> RED carry::tests::carry_what_changed_is_not_copied_half_old; put back same bytes
+F26 carry.rs: the name is taken by a rename that goes over -> RED carry::tests::carry_goes_over_nothing_that_comes_late; put back same bytes
+F27 carry.rs: nobody asks for the room -> RED carry::tests::carry_to_another_disk_and_only_if_there_is_room; put back same bytes
+F28 carry.rs: holes are written out -> RED carry::tests::carry_a_copy_is_the_thing; put back same bytes
+F29 carry.rs: a folder's time is not kept -> RED carry::tests::carry_a_copy_is_the_thing; put back same bytes
+F30 carry.rs: a stop leaves what was begun -> RED carry::tests::carry_goes_over_nothing_that_comes_late, carry::tests::carry_stopped_takes_away_only_its_own, carry::tests::carry_what_changed_is_not_copied_half_old; put back same bytes
+F31 carry.rs: a taken name is not asked about -> RED carry_copy_and_back, carry_one_question_for_the_lot; put back same bytes
+F34 carry.rs: a copy brings no figures of itself -> RED carry_by_size; put back same bytes
+F32 carrying.rs: what is half written is listed -> RED carry_what_is_half_written_is_on_no_list, keytoggle_no_key_is_heard_that_is_not_in_the_table; put back same bytes
+F33 carrying.rs: undo sends whatever is there to the Trash -> RED carry_back_in_part; put back same bytes
+F35 face.rs: another text on the clipboard pastes the window's list -> RED carry_and_the_clipboard; put back same bytes
+F36 face.rs: nothing is put on the clipboard -> RED carry_and_the_clipboard, carry_back_in_part, carry_by_size, carry_copy_and_back, carry_move_and_back, carry_not_the_trash_and_not_without_hands, carry_one_question_for_the_lot, carry_to_another_disk_and_back; put back same bytes
+== item 6, SR1923 ==
+F37 model.rs: first come, first kept, as it was -> RED even_a_million_entries_every_top_folder_is_open, even_the_largest_folders_are_open_and_no_figure_moves; put back same bytes
+F38 model.rs: no evening-out at the end of the walk -> RED even_the_largest_folders_are_open_and_no_figure_moves; put back same bytes
+F39 model.rs: the largest are closed first -> RED even_a_million_entries_every_top_folder_is_open; put back same bytes
+F40 model.rs: what is closed counts as one entry each -> RED even_the_largest_folders_are_open_and_no_figure_moves; put back same bytes
+F41 model.rs: the dates of what is closed are forgotten -> RED even_the_largest_folders_are_open_and_no_figure_moves; put back same bytes
+== item 4, SR1921 ==
+F42 thumbs.rs: as many makers as cores -> RED makers_by_the_cores_and_one_of_them_free; put back same bytes
+F43 thumbs.rs: no maker kept free -> RED makers_by_the_cores_and_one_of_them_free; put back same bytes
+== item 5, SR1922 ==
+F44 about.rs: a line's end in a title is left in -> RED about_a_title_is_text_and_short; put back same bytes
+F45 about.rs: a title may turn the reading order round -> RED about_a_title_is_text_and_short; put back same bytes
+F46 about.rs: a line longer than its room -> RED about_what_has_no_room_goes_unsaid; put back same bytes
+F47 card.rs: asked again at every frame -> RED about_the_words_on_the_lines_there_are; put back same bytes
+F48 about.rs: half the rate of a slow AAC is said -> RED about_what_has_no_room_goes_unsaid; put back same bytes
+F49 about.rs: a sound behind a long tag is not found -> RED about_a_cover_in_the_tag; put back same bytes
+F50 about.rs: a title cut by the head goes on into the sound -> RED about_a_cover_in_the_tag; put back same bytes
+F51 about.rs: no cap on what is read -> RED about_cut_short_and_let_go_of; put back same bytes
+F52 about.rs: what was said once is said again -> RED about_in_the_window_by_keys_alone, about_over_real_files; put back same bytes
+F53 face.rs: the window does not pass the question on -> RED about_in_the_window_by_keys_alone; put back same bytes
+F54 thumbs.rs: a window whose card waits goes to sleep -> RED about_over_real_files; put back same bytes
+== SR1925 ==
+F55 thumbs.rs: more says what there is by now, as it was -> RED firstneverlast_done_between_two_frames; put back same bytes
+F56 thumbs.rs: a window sleeps as soon as all is made, as it was -> RED firstneverlast_done_between_two_frames; put back same bytes
+F57 thumbs.rs: nothing is forgotten -> RED firstneverlast_a_fling_leaves_nothing_behind; put back same bytes
+F58 thumbs.rs: forgotten while the view moves -> RED firstneverlast_done_between_two_frames; put back same bytes
+F59 thumbs.rs: an answer come for counts as waiting still -> RED filewindow_left_alone_draws_nothing; put back same bytes

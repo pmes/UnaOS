@@ -59,6 +59,9 @@ impl Disk {
         f.versions.push(v);
     }
     fn walked(&self, root: &str) -> Usage {
+        self.walked_with(root, &Budget::default())
+    }
+    fn walked_with(&self, root: &str, b: &Budget) -> Usage {
         let mut m = MemHeld::new(Costs { unit: 512, per_file_blocks: 0, write_margin: 0 });
         for (p, f) in &self.all {
             m.put(p, f.clone());
@@ -72,7 +75,7 @@ impl Disk {
             m.totals = Some(Totals { block_count: 100_000, free: 100_000 - 100 - 30_000 - runs.len() as u64, reserve: 100 });
             m.home_list = vec![self.home.into()];
         }
-        build(&mut m, root, &Budget::default(), Config { now: NOW, old_days: Some(365), old_min_blocks: 20, whole_volume: self.whole && root == "/" }).unwrap()
+        build(&mut m, root, b, Config { now: NOW, old_days: Some(365), old_min_blocks: 20, whole_volume: self.whole && root == "/" }).unwrap()
     }
     /// One rename, and what the folders' own records become.
     fn rename(&mut self, from: &str, to: &str, trashed: Option<u64>) {
@@ -310,4 +313,152 @@ fn mend_refuses_what_only_a_walk_can_say() {
     let f99 = d.looked(&["/home/u/f99"]);
     u.moved(Move { to: Some("/x/f99"), ..gone("/home/u/f99") }, None, &[("/x/f99".into(), f99[0].1.clone())]).unwrap();
     assert!(u.nodes[u.root].undated);
+}
+
+/// KEY-TOGGLE (LEDGER SR1916): several things at once, in any order and out of folders that hold more than is kept one by one, then back, some or
+/// all: the tree is the one a walk makes now. (Not looked at: a thing out of a folder that is itself under "everything else"; what that folder's own
+/// record holds then is not known, one at a time neither.)
+#[test]
+fn mend_a_lot_is_what_a_walk_says() {
+    let mut moved = 0;
+    for (root, home, whole, many) in [("/", "/home/u", false, false), ("/home/u", "/home/u", false, false), ("/home/u/docs", "/home/u", false, false), ("/", "/home/u", true, false), ("/home/u", "/home/u", false, true)] {
+        for seed in 1..=40u64 {
+            let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+            let mut d = filled(home, whole);
+            if many {
+                (0..90u64).for_each(|i| d.put(&format!("/home/u/pics/m{i:02}"), Kind::File, 200 + i, NOW - i * DAY));
+            }
+            let mut u = d.walked(root);
+            let mut gone: Vec<(String, String, Option<Part>)> = vec![];
+            for step in 0..6 {
+                let trash = d.trash();
+                let back = step % 2 == 1;
+                let mut lot: Vec<(String, String, Option<Part>, bool, u64)> = vec![];
+                for _ in 0..1 + dice.roll(if many { 40 } else { 6 }) {
+                    if back {
+                        if gone.is_empty() {
+                            break;
+                        }
+                        let (orig, now, kept) = gone.remove(dice.roll(gone.len()));
+                        if d.all.contains_key(&orig) || !d.all.contains_key(parent(&orig)) {
+                            continue;
+                        }
+                        d.rename(&now, &orig, None);
+                        d.notes();
+                        lot.push((now, orig, kept, false, 0));
+                    } else {
+                        let may: Vec<String> = d.all.keys().filter(|p| p.starts_with(root) && *p != root && !p.starts_with(&trash) && !home.starts_with(p.as_str()) && !p.starts_with("/elsewhere") && !(many && (p.ends_with("/pics") || p.contains("/pics/b"))) && !lot.iter().any(|l| l.0.starts_with(&format!("{p}/")))).cloned().collect(); // as the window: no folder with a thing out of it
+                        if may.is_empty() {
+                            break;
+                        }
+                        let p = may[dice.roll(may.len())].clone();
+                        let (now, made) = d.delete(&p);
+                        lot.push((p, now, None, made, d.clock - 10));
+                    }
+                }
+                let mut shared: Vec<String> = lot.iter().flat_map(|l| [parent(&l.0).to_string(), parent(&l.1).to_string()]).chain([format!("{trash}/.index")]).collect();
+                shared.sort();
+                shared.dedup();
+                let shared = d.looked(&shared.iter().map(String::as_str).collect::<Vec<_>>());
+                let mut sure = true;
+                let parts: Vec<Option<Part>> = u.moved_all(&shared, |u| {
+                    lot.iter()
+                        .map(|(from, to, kept, made, when)| {
+                            let own = d.looked(&if *made { vec![to.as_str(), trash.as_str(), home] } else { vec![to.as_str()] });
+                            let r = u.moved(Move { from: Some(from), to: Some(to), when: *when, made: *made }, kept.as_ref(), &own);
+                            sure &= r.is_ok();
+                            r.unwrap_or(None)
+                        })
+                        .collect()
+                });
+                if !sure {
+                    // `many`: a folder that was under "everything else".
+                    assert!((whole && back) || many, "root {root}, seed {seed}, step {step}");
+                    u = d.walked(root);
+                } else {
+                    moved += lot.len();
+                }
+                let what = format!("root {root}, whole {whole}, many {many}, seed {seed}, step {step}: {} at once, back {back}", lot.len());
+                if !back {
+                    gone.extend(lot.into_iter().zip(parts).map(|(l, p)| (l.0, l.1, p)));
+                }
+                if many {
+                    // What is kept one by one differs from a new walk's; the figures of every folder do not.
+                    let w = d.walked(root);
+                    let folders = |u: &Usage| {
+                        let mut v: Vec<_> = u.nodes.iter().enumerate().filter(|(i, n)| n.kind == NodeKind::Dir && (n.parent.is_some() || *i == u.root)).map(|(_, n)| (n.path.clone(), n.blocks, n.items, n.own, n.largest.first().map(|l| l.name.clone()))).collect();
+                        v.sort();
+                        v
+                    };
+                    let (mut a, mut b) = (folders(&u), folders(&w));
+                    let both: Vec<String> = a.iter().map(|f| f.0.clone()).filter(|p| b.iter().any(|f| f.0 == *p)).collect();
+                    a.retain(|f| both.contains(&f.0));
+                    b.retain(|f| both.contains(&f.0));
+                    assert!(both.len() > 3, "{what}");
+                    assert_eq!((a, u.entries), (b, w.entries), "{what}");
+                } else {
+                    same(&u, &d.walked(root), &what);
+                }
+            }
+        }
+    }
+    assert!(moved > 2_000, "{moved}");
+}
+
+/// BYSIZE-NODES-EVEN (LEDGER SR1923): the same where the tree had more parts than are kept, and its smaller folders are closed: after Deletes and
+/// put-backs every folder kept says what a walk says, or the tree says that it cannot follow.
+#[test]
+fn mend_after_the_evening_out() {
+    let (mut moves, mut lost, mut closed) = (0, 0, 0);
+    let b = Budget { max_nodes: 150, top_n: 8, ..Budget::default() };
+    for seed in 1..=60u64 {
+        let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let mut d = Disk::new("/home/u", false);
+        for i in 0..400u64 {
+            let (a, c) = (dice.roll(9), dice.roll(6));
+            d.put(&format!("/home/u/a{a}/c{c}/f{i}"), Kind::File, 1 + dice.roll(300) as u64 * (1 + a as u64), NOW - (1 + i) * DAY);
+        }
+        let mut u = d.walked_with("/home/u", &b);
+        closed += u.nodes.iter().filter(|n| n.kind == NodeKind::Dir && n.children.len() == 1).count();
+        let mut gone: Vec<(String, String, Option<Part>)> = vec![];
+        for step in 0..12 {
+            let back = !gone.is_empty() && dice.roll(3) == 0;
+            // What a person can choose: a thing with a line of its own, not in the Trash.
+            let (from, to, kept, made) = if back {
+                let (orig, now, kept) = gone.remove(dice.roll(gone.len()));
+                if d.all.contains_key(&orig) || !d.all.contains_key(parent(&orig)) {
+                    continue;
+                }
+                d.rename(&now, &orig, None);
+                d.notes();
+                (now, orig, kept, false)
+            } else {
+                let may: Vec<String> = u.nodes.iter().filter(|n| n.parent.is_some() && !matches!(n.kind, NodeKind::Rest { .. }) && !n.path.contains("/.Trash")).map(|n| n.path.clone()).collect();
+                let p = may[dice.roll(may.len())].clone();
+                let (now, made) = d.delete(&p);
+                (p, now, None, made)
+            };
+            let looked = d.looked(&[parent(&from), parent(&to), "/home/u/.Trash/.index", &to]);
+            match u.moved(Move { from: Some(&from), to: Some(&to), when: d.clock - 10, made }, kept.as_ref(), &looked) {
+                Ok(part) => {
+                    moves += 1;
+                    if !back {
+                        gone.push((from.clone(), to.clone(), part));
+                    }
+                }
+                Err(Lost) => {
+                    lost += 1;
+                    u = d.walked_with("/home/u", &b);
+                }
+            }
+            let w = d.walked_with("/home/u", &Budget { max_nodes: usize::MAX, top_n: usize::MAX / 4, ..b });
+            for n in u.nodes.iter().filter(|n| n.kind == NodeKind::Dir && (n.parent.is_some() || n.path == "/home/u")) {
+                let x = &w.nodes[w.find(&n.path).unwrap_or_else(|| panic!("seed {seed}, step {step}: {} is not there", n.path))];
+                // Of a folder closed inside another its own record is not known, one block here ([`mend_a_lot_is_what_a_walk_says`]).
+                assert!(n.items == x.items && n.blocks.abs_diff(x.blocks) <= 2 * (step + 1) as u64, "seed {seed}, step {step}, {from} -> {to}: {} says {} in {}, a walk {} in {}", n.path, n.blocks, n.items, x.blocks, x.items);
+            }
+            assert_eq!(u.entries, w.entries);
+        }
+    }
+    assert!(moves > 400 && closed > 200 && lost * 10 < moves, "{moves} moves, {lost} lost, {closed} closed");
 }

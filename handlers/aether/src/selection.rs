@@ -1,4 +1,4 @@
-//! AETHERSELECT (LEDGER SR69): the page's selection — one (anchor, focus) pair of DOM boundary points
+//! AETHERSELECT (LEDGER SR69): a document's selection — one (anchor, focus) pair of DOM boundary points
 //! (a node + an offset: a UTF-16 code-unit offset into a Text node, a child index into an element, per
 //! the DOM Standard §5 "boundary point"), shared by the user's pointer (lib.rs MouseDown and the drag
 //! the engine extends while its button is held), the painter (render: inverse video behind the glyphs of
@@ -46,11 +46,25 @@ impl Selection {
     }
 }
 
+/// AETHER-FRAME-SELECT (SR1886): what one document has selected, and the change that made it so.
+#[derive(Clone, Copy, Debug)]
+pub struct Held {
+    sel: Selection,
+    epoch: u64,
+}
+
+/// The selections of this engine's documents, by document node: the page's own and one for each frame that has one (Chromium: each
+/// keeps its own, whatever another does).
+pub type OfDocument = (usize, Held);
+
+/// The page's own document in its arena.
+pub const PAGE: usize = Document::ROOT.0;
+
 thread_local! {
-    static SEL: Cell<Option<Selection>> = const { Cell::new(None) };
+    static SEL: RefCell<Vec<OfDocument>> = const { RefCell::new(Vec::new()) };
     /// Bumped on every change: the engine repaints when it moves.
     static GEN: Cell<u64> = const { Cell::new(0) };
-    static ORDER: RefCell<Option<((u64, usize, usize), Rc<Order>)>> = const { RefCell::new(None) };
+    static ORDER: RefCell<Option<((u64, usize, usize, usize), Rc<Order>)>> = const { RefCell::new(None) };
     /// Find-in-page marks (AETHERDEBT SR93): every match of the find bar's query, painted behind the
     /// text in [`FIND_MARK`] (the active one is also the selection).
     static MARKS: RefCell<Vec<(Point, Point)>> = const { RefCell::new(Vec::new()) };
@@ -80,26 +94,63 @@ pub fn set_find_marks(marks: Vec<(Point, Point)>) {
     }
 }
 
-/// The current selection, if any.
+/// The page's own selection, if any.
 pub fn get() -> Option<Selection> {
-    SEL.with(Cell::get)
+    get_of(PAGE)
 }
 
-/// Changes the selection; a change bumps the generation and queues `selectionchange` on the document
-/// (Selection API §3: a task, coalesced). Returns whether it changed.
+/// What document `doc` has selected.
+pub fn get_of(doc: usize) -> Option<Selection> {
+    SEL.with(|s| s.borrow().iter().find(|h| h.0 == doc).map(|h| h.1.sel))
+}
+
+/// The change that made `doc`'s selection what it is (0: it has none).
+pub fn epoch_of(doc: usize) -> u64 {
+    SEL.with(|s| s.borrow().iter().find(|h| h.0 == doc).map_or(0, |h| h.1.epoch))
+}
+
+/// The documents that have a selection.
+pub fn documents() -> Vec<usize> {
+    SEL.with(|s| s.borrow().iter().map(|h| h.0).collect())
+}
+
+/// The document whose selection holds node `n`: its frame's, else the page's.
+pub fn home(n: usize) -> usize {
+    let d = crate::js::dom::root_document(n);
+    if d != PAGE && crate::frames::by_document(d).is_some() { d } else { PAGE }
+}
+
+/// Changes the selection of the document `sel` is in; None: takes away the page's own.
 pub fn set(sel: Option<Selection>) -> bool {
-    if get() == sel {
+    set_of(sel.map_or(PAGE, |s| home(s.anchor.node)), sel)
+}
+
+/// Changes `doc`'s selection; a change bumps the generation and queues `selectionchange` on that document
+/// (Selection API §3: a task, coalesced). Returns whether it changed.
+pub fn set_of(doc: usize, sel: Option<Selection>) -> bool {
+    if get_of(doc) == sel {
         return false;
     }
-    SEL.with(|s| s.set(sel));
-    GEN.with(|g| g.set(g.get().wrapping_add(1)));
-    crate::js::dom::selection::queue_selectionchange();
+    let epoch = GEN.with(|g| {
+        g.set(g.get().wrapping_add(1));
+        g.get()
+    });
+    SEL.with(|s| {
+        let mut s = s.borrow_mut();
+        // A frame's document that is gone takes its selection with it.
+        s.retain(|h| h.0 != doc && (h.0 == PAGE || crate::frames::by_document(h.0).is_some()));
+        s.extend(sel.map(|sel| (doc, Held { sel, epoch })));
+    });
+    crate::js::dom::selection::queue_selectionchange(doc);
+    if doc != PAGE {
+        crate::frames::by_document(doc).into_iter().for_each(crate::frame_scroll::paint_again);
+    }
     true
 }
 
 /// Clears the selection without an event (a new document).
 pub fn reset() {
-    SEL.with(|s| s.set(None));
+    SEL.with(|s| s.borrow_mut().clear());
     MARKS.with(|m| m.borrow_mut().clear());
     GEN.with(|g| g.set(g.get().wrapping_add(1)));
 }
@@ -132,12 +183,12 @@ pub struct Order {
 pub type Key = (u32, i64);
 
 impl Order {
-    pub fn build(d: &Document) -> Order {
+    pub fn build(d: &Document, root: NodeId) -> Order {
         let mut pre = HashMap::with_capacity(d.nodes.len());
         let mut end = HashMap::with_capacity(d.nodes.len());
         let mut n = 0u32;
         // (node, children visited)
-        let mut stack: Vec<(NodeId, bool)> = vec![(Document::ROOT, false)];
+        let mut stack: Vec<(NodeId, bool)> = vec![(root, false)];
         while let Some((id, done)) = stack.pop() {
             if done {
                 end.insert(id.0, n);
@@ -178,16 +229,16 @@ impl Order {
     }
 }
 
-/// The document order of `doc`'s arena, cached until the DOM changes.
+/// The document order of document `doc` (the page's, or a frame's in the same arena), cached until the DOM changes.
 pub fn order(doc: &NodeRef) -> Rc<Order> {
     let version = crate::js::page(|p| p.version);
     let ptr = Rc::as_ptr(doc.arena()) as usize;
     let len = doc.with_doc(|d, _| d.nodes.len());
-    let k = (version, ptr, len);
+    let k = (version, ptr, len, doc.id().0);
     if let Some(o) = ORDER.with(|c| c.borrow().as_ref().filter(|(ck, _)| *ck == k).map(|(_, o)| o.clone())) {
         return o;
     }
-    let o = Rc::new(doc.with_doc(|d, _| Order::build(d)));
+    let o = Rc::new(doc.with_doc(|d, id| Order::build(d, id)));
     ORDER.with(|c| *c.borrow_mut() = Some((k, o.clone())));
     o
 }
@@ -295,7 +346,10 @@ fn collapses_at(layout: &LayoutTree, tid: taffy::NodeId) -> bool {
 /// For every text fragment of the IFC rooted at `root`, the selected part (indexed like `il.frags`).
 /// Empty when nothing is selected.
 pub fn plan_ifc(layout: &LayoutTree, root: taffy::NodeId) -> HashMap<usize, FragSel> {
-    let Some(sel) = get() else { return HashMap::new() };
+    // A copy of a frame's document, laid out to be painted, has numbers of its own: the frame is painted again from what is
+    // kept of it when it has a selection (`frame_view::paint_view`).
+    let Some(any) = layout.node_map.values().next().filter(|n| crate::js::page(|p| p.doc.as_ref().is_none_or(|d| Rc::ptr_eq(d.arena(), n.arena())))) else { return HashMap::new() };
+    let Some(sel) = get_of(layout.node_map.get(&layout.root_node).map_or(PAGE, |n| home_in(any, n.id().0))) else { return HashMap::new() };
     if sel.is_collapsed() {
         return HashMap::new();
     }
@@ -320,11 +374,17 @@ pub fn plan_marks(layout: &LayoutTree, root: taffy::NodeId) -> HashMap<usize, Ve
     out
 }
 
+/// [`home`], for a tree that may belong to no engine's page.
+fn home_in(any: &NodeRef, n: usize) -> usize {
+    let same = crate::js::page(|p| p.doc.as_ref().is_some_and(|d| Rc::ptr_eq(d.arena(), any.arena())));
+    if same { home(n) } else { PAGE }
+}
+
 /// The part of each text fragment of the IFC at `root` that the range `sel` covers.
 pub(crate) fn plan_range(layout: &LayoutTree, root: taffy::NodeId, sel: Selection) -> HashMap<usize, FragSel> {
     let mut out = HashMap::new();
     let Some(il) = layout.inline.get(&root) else { return out };
-    let Some(doc) = layout.node_map.values().next().map(|n| n.document_node()) else { return out };
+    let Some(doc) = layout.node_map.values().next().map(|n| n.node_at(NodeId(home_in(n, sel.anchor.node)))) else { return out };
     let Some(((ks, _), (ke, _))) = ordered(&doc, sel) else { return out };
     let ord = order(&doc);
     use crate::layout::inline::Frag;
@@ -661,7 +721,7 @@ pub fn range_text_keys(layout: &LayoutTree, doc: &NodeRef, ks: Key, ke: Key) -> 
     let ord = order(doc);
     let boxes: HashMap<usize, taffy::NodeId> = layout.node_map.iter().map(|(t, n)| (n.id().0, *t)).collect();
     let mut c = Collector { layout, boxes, order: &ord, ks, ke, items: Vec::new(), pending: false, line_start: true };
-    doc.with_doc(|d, _| c.node(d, Document::ROOT.0, 0, 0));
+    doc.with_doc(|d, id| c.node(d, id.0, 0, 0));
     // Remove empty strings, leading/trailing break runs; collapse each run of breaks to its maximum.
     let items: Vec<Item> = c.items.into_iter().filter(|i| !matches!(i, Item::Text(t) if t.is_empty())).collect();
     let first = items.iter().position(|i| matches!(i, Item::Text(_)));
@@ -695,9 +755,9 @@ pub fn range_text(layout: &LayoutTree, doc: &NodeRef, start: Point, end: Point) 
     }
 }
 
-/// The text the current selection copies (`Selection.toString()`).
+/// The text the selection of `doc` copies (`Selection.toString()`).
 pub fn selection_text(layout: &LayoutTree, doc: &NodeRef) -> String {
-    match get() {
+    match get_of(doc.id().0) {
         Some(s) => range_text(layout, doc, s.anchor, s.focus),
         None => String::new(),
     }
@@ -751,7 +811,7 @@ mod tests {
 }
 
 // ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): the selection, its order cache and the find marks follow the engine running script (GEN stays: a monotonic repaint cue) (named tail block) ----
-pub(crate) fn realm_swap(sel: &mut Option<Selection>, order: &mut Option<((u64, usize, usize), Rc<Order>)>, marks: &mut Vec<(Point, Point)>) { crate::js::swap_cell(&SEL, sel); crate::js::swap_ref(&ORDER, order); crate::js::swap_ref(&MARKS, marks); }
+pub(crate) fn realm_swap(sel: &mut Vec<OfDocument>, order: &mut Option<((u64, usize, usize, usize), Rc<Order>)>, marks: &mut Vec<(Point, Point)>) { crate::js::swap_ref(&SEL, sel); crate::js::swap_ref(&ORDER, order); crate::js::swap_ref(&MARKS, marks); }
 
 // ---- AETHERRANGERECTSCARETPOINT (LEDGER SR1284): the x extent of a fragment's selected bytes, shared by the highlight and Range rects (named tail block) ----
 

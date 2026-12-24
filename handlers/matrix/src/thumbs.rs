@@ -72,12 +72,19 @@ pub struct Config {
 /// cache-sweep.txt).
 pub const KEEP_SCREENS: usize = 8;
 
+/// MAKERS (LEDGER SR1921): how many thumbnails are made at once on a machine of `cores`: one less than the cores, for the face has one, at
+/// least one, and four at the most. Three filled a screen 2.6 to 3.2 times as fast as one on 4 cores with other programs running (SR1608); measured
+/// again on the same cores with four builds beside it, two were faster than one, and three and four no faster than two and no slower
+/// (docs/dev/evidence/wave36-seat/matrixfiles/measure.txt). What they hold is the one budget's, however many they are.
+pub fn makers(cores: usize) -> usize {
+    cores.saturating_sub(1).clamp(1, 4)
+}
+
 impl Default for Config {
-    /// Measured on 4 cores with other programs running (SR1608): three makers fill a screen 2.6 to 3.2 times as fast as
-    /// one, a fourth no faster; so one core is left to the face, and four makers are the most.
+    /// The host's: [`makers`] for the cores it has.
     fn default() -> Config {
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-        Config { caps: Caps::HOST, deadline: Duration::from_secs(2), cache_bytes: 32 << 20, cache_max: 64 << 20, workers: cores.saturating_sub(1).clamp(1, 4), hold_bytes: Caps::HOST.peak_bytes() }
+        Config { caps: Caps::HOST, deadline: Duration::from_secs(2), cache_bytes: 32 << 20, cache_max: 64 << 20, workers: makers(cores), hold_bytes: Caps::HOST.peak_bytes() }
     }
 }
 
@@ -387,6 +394,8 @@ const OPEN_FILES: usize = 64;
 struct Answer {
     is: Preview,
     first: bool,
+    /// The client has come for it ([`ThumbClient::waits`]).
+    given: bool,
 }
 
 /// A screen's state in the service: its root, its passes, what it still wants and what it was answered.
@@ -402,6 +411,8 @@ struct Client {
     sizes: HashMap<Ask, (u32, u32)>,
     queue: HashMap<Ask, Want>,
     answers: HashMap<Ask, Answer>,
+    /// The asks whose last answer GIVEN was a first picture (FIRST-NEVER-LAST SR1925): at most the asks of two passes.
+    firsts: HashSet<Ask>,
     stats: Stats,
     room: usize,
 }
@@ -493,6 +504,8 @@ pub struct ThumbService {
     cfg: Config,
     gate: Arc<Gate>,
     threads: Vec<JoinHandle<()>>,
+    /// What a card's film or sound says of itself (MATRIX-CARD-MEDIA SR1922).
+    teller: crate::about::Teller,
 }
 
 static SERVICE: OnceLock<Arc<ThumbService>> = OnceLock::new();
@@ -538,7 +551,7 @@ impl ThumbService {
             let (s2, g2) = (sh.clone(), gate.clone());
             threads.push(std::thread::Builder::new().name("matrix-thumbs".into()).spawn(move || work(cfg, s2, g2)).expect("a thumbnail maker"));
         }
-        Arc::new(ThumbService { sh, cfg, gate, threads })
+        Arc::new(ThumbService { sh, cfg, gate, threads, teller: crate::about::Teller::new(cfg.caps) })
     }
 
     /// A screen's client: its asks' paths are relative to `root`.
@@ -546,7 +559,7 @@ impl ThumbService {
         let mut g = self.sh.0.lock().unwrap();
         let id = g.next_id;
         g.next_id += 1;
-        g.clients.insert(id, Client { root, pass: 0, this_pass: HashSet::new(), ahead: false, made_from: HashMap::new(), sizes: HashMap::new(), queue: HashMap::new(), answers: HashMap::new(), stats: Stats::default(), room: 0 });
+        g.clients.insert(id, Client { root, pass: 0, this_pass: HashSet::new(), ahead: false, made_from: HashMap::new(), sizes: HashMap::new(), queue: HashMap::new(), answers: HashMap::new(), firsts: HashSet::new(), stats: Stats::default(), room: 0 });
         ThumbClient { svc: self.clone(), id }
     }
 
@@ -634,8 +647,22 @@ impl ThumbClient {
 
     /// True while this client wants nothing queued or running.
     pub fn idle(&self) -> bool {
+        if self.svc.teller.waits(self.id) {
+            return false;
+        }
         let g = self.svc.sh.0.lock().unwrap();
         g.clients.get(&self.id).is_none_or(|c| c.queue.is_empty()) && !g.jobs.iter().any(|j| j.wanters.iter().any(|w| w.client == self.id))
+    }
+
+    /// True while a window on this client needs another frame: something is not done, or an answer to what its last frame asked for is there
+    /// and was not come for (FIRST-NEVER-LAST, LEDGER SR1925). A frame comes for it, or no longer asks; so a window left alone comes to rest.
+    pub fn waits(&self) -> bool {
+        !self.idle() || self.svc.sh.0.lock().unwrap().clients.get(&self.id).is_some_and(|c| c.answers.iter().any(|(a, x)| !x.given && c.this_pass.contains(a)))
+    }
+
+    /// How many asks it remembers a first picture of (a test's).
+    pub fn firsts(&self) -> usize {
+        self.svc.sh.0.lock().unwrap().clients.get(&self.id).map_or(0, |c| c.firsts.len())
     }
 
     /// Wait (a test's, a bench's: never the face's) until idle or `max` passes; true when idle.
@@ -710,6 +737,10 @@ impl Previews for ThumbClient {
         c.queue.retain(|a, _| last.contains(a));
         c.answers.retain(|a, _| last.contains(a));
         c.sizes.retain(|a, _| last.contains(a));
+        // What a pass that asks leaves out is off the screen. While a view moves it asks nothing, and keeps what it shows.
+        if !last.is_empty() {
+            c.firsts.retain(|a| last.contains(a));
+        }
         // Only this client's own stale asks go; a running job stops only when nobody wants it.
         for j in g.jobs.iter_mut() {
             let before = j.wanters.len();
@@ -751,19 +782,35 @@ impl Previews for ThumbClient {
             c.queue.insert(ask.clone(), Want { pass, at, looked: false, file: None, first: false, ahead });
             cv[LOOK].notify_one();
         }
-        let is = c.answers.get(ask).map_or(Preview::Pending, |a| a.is.clone());
+        let is = match c.answers.get_mut(ask) {
+            Some(a) => {
+                a.given = true;
+                if a.first {
+                    c.firsts.insert(ask.clone());
+                } else {
+                    c.firsts.remove(ask);
+                }
+                a.is.clone()
+            }
+            None => Preview::Pending,
+        };
         if waits {
             g.make_way();
         }
         is
     }
     fn more(&self, ask: &Ask) -> bool {
-        let g = self.svc.sh.0.lock().unwrap();
-        g.clients.get(&self.id).and_then(|c| c.answers.get(ask)).is_some_and(|a| a.first)
+        // Of the answer given, not of what there is by now: the real one may have come since (FIRST-NEVER-LAST SR1925).
+        self.svc.sh.0.lock().unwrap().clients.get(&self.id).is_some_and(|c| c.firsts.contains(ask))
     }
     fn size(&self, ask: &Ask) -> Option<(u32, u32)> {
         let g = self.svc.sh.0.lock().unwrap();
         g.clients.get(&self.id)?.sizes.get(ask).copied()
+    }
+    fn about(&mut self, ask: &Ask) -> Option<usage_core::About> {
+        let root = self.svc.sh.0.lock().unwrap().clients.get(&self.id)?.root.clone();
+        let Some(kind) = kind_of(ask.kind) else { return Some(usage_core::About::default()) };
+        self.svc.teller.ask(self.id, abs_of(&root, &ask.path), kind)
     }
     fn ahead(&mut self) {
         if let Some(c) = self.svc.sh.0.lock().unwrap().clients.get_mut(&self.id) {
@@ -958,22 +1005,22 @@ impl Made {
 }
 
 /// A text's first lines (at most the ask's bytes and lines), through the ONE open, and what they are of.
-fn text_head(abs: &Path, ask: &Ask, n: &mut Stats) -> (Made, Option<Identity>) {
-    let Ok((file, md)) = open_regular(abs) else { return (Made::Nothing, None) };
+fn text_head(abs: &Path, md: &Metadata, ask: &Ask, n: &mut Stats) -> (Made, Identity) {
+    let id = identity_of(md);
+    let Ok(file) = open_checked(abs, md) else { return (Made::Nothing, id) };
     n.opens += 1;
-    let id = identity_of(&md);
     std::thread::sleep(unsettled(&id));
     let mut head = Vec::new();
     if file.take(ask.max_bytes as u64).read_to_end(&mut head).is_err() {
-        return (Made::Nothing, Some(id));
+        return (Made::Nothing, id);
     }
-    (Made::Text(usage_core::card::head_lines(&head, ask.max_lines)), Some(id))
+    (Made::Text(usage_core::card::head_lines(&head, ask.max_lines)), id)
 }
 
 /// What a look found.
 enum Looked {
-    /// Answered: nothing to make; what it was answered from, where that is a file.
-    Done(Made, Option<Identity>),
+    /// Answered: nothing to make; what it was answered from.
+    Done(Made, Identity),
     /// To be made: the file opened for it, and what its head says: its size, its own small picture if one will do.
     Make { file: Option<(File, Identity)>, says: Glance },
 }
@@ -1010,7 +1057,7 @@ fn look(cfg: Config, sh: Sh) {
                     }
                     if let Some((_, p)) = is.iter().find(|(a, p)| *a == ask && *p != Preview::None) {
                         shown = true;
-                        c.answers.insert(ask.clone(), Answer { is: p.clone(), first: true });
+                        c.answers.insert(ask.clone(), Answer { is: p.clone(), first: true, given: false });
                     }
                     c.queue.insert(ask, Want { pass, at, looked: true, file: file.take(), first: shown, ahead: job.ahead });
                     cv[MAKE].notify_one();
@@ -1024,21 +1071,21 @@ fn look(cfg: Config, sh: Sh) {
 }
 
 fn look_one(abs: &Path, asks: &[Ask], flag: &Arc<AtomicBool>, cfg: &Config, sh: &Sh, n: &mut Stats) -> Looked {
-    let Ok(md) = std::fs::symlink_metadata(abs) else { return Looked::Done(Made::Nothing, None) };
+    let Ok(md) = std::fs::symlink_metadata(abs) else { return Looked::Done(Made::Nothing, NOT_THERE) };
     if !md.file_type().is_file() {
         n.unopened += 1;
-        return Looked::Done(Made::Nothing, None);
+        return Looked::Done(Made::Nothing, identity_of(&md));
     }
     let Some(kind) = asks.first().and_then(|a| kind_of(a.kind)) else {
-        let (made, id) = text_head(abs, &asks[0], n);
+        let (made, id) = text_head(abs, &md, &asks[0], n);
         return Looked::Done(made, id);
     };
     let key = identity_of(&md);
     if let Some(t) = sh.0.lock().unwrap().store.get(&key, cfg.caps.class_of(kind)) {
         n.cache_hits += 1;
-        return Looked::Done(Made::Thumb(t), Some(key));
+        return Looked::Done(Made::Thumb(t), key);
     }
-    let Ok(file) = open_checked(abs, &md) else { return Looked::Done(Made::Nothing, None) };
+    let Ok(file) = open_checked(abs, &md) else { return Looked::Done(Made::Nothing, key) };
     n.opens += 1;
     // SR1609: it must cover the largest ask for it.
     let at_least = asks.iter().fold((0, 0), |m, a| (m.0.max(a.max_w), m.1.max(a.max_h)));
@@ -1047,20 +1094,23 @@ fn look_one(abs: &Path, asks: &[Ask], flag: &Arc<AtomicBool>, cfg: &Config, sh: 
     Looked::Make { file: Some((file, key)), says }
 }
 
+/// What a path with nothing at it is answered from: no file is this.
+const NOT_THERE: Identity = Identity { volume: 0, object: 0, len: 0, mtime_ns: 0, change: 0 };
+
 fn identity_of(md: &Metadata) -> Identity {
     Identity { volume: md.dev(), object: md.ino(), len: md.len(), mtime_ns: mtime_ns(md), change: change_of(md) }
 }
 
-/// Every wanter answered from what was made: the final answer (a first picture's place is taken).
-fn answer_all(g: &mut Shared, wanters: Vec<Wanter>, is: Vec<(Ask, Preview)>, from: Option<Identity>, n: &Stats) {
+/// Every wanter answered from what was made: the final answer (a first picture's place is taken). It is always noted what it is
+/// `from`, "no picture" too: a file that could not be opened because it was being saved at that moment is looked at again only
+/// because it is another now ([`Watch::overtaken`], SR1915).
+fn answer_all(g: &mut Shared, wanters: Vec<Wanter>, is: Vec<(Ask, Preview)>, from: Identity, n: &Stats) {
     for w in wanters {
         let Some(c) = g.clients.get_mut(&w.client) else { continue };
         c.stats.add(n);
         let is = is.iter().find(|e| e.0 == w.ask).map_or(Preview::None, |e| e.1.clone());
-        if let Some(id) = from {
-            c.note(&w.ask.path, id);
-        }
-        c.answers.insert(w.ask, Answer { is, first: false });
+        c.note(&w.ask.path, from);
+        c.answers.insert(w.ask, Answer { is, first: false, given: false });
     }
 }
 
@@ -1098,23 +1148,24 @@ fn work(cfg: Config, sh: Sh, gate: Arc<Gate>) {
 /// Make one: what it shows, what it was made from, and whether it spent its deadline. A picture of a file that changed while
 /// it was being made is shown and not kept: the store holds nothing but what a file whole and still says (BROWSER-FRESH SR1832).
 #[allow(clippy::too_many_arguments)]
-fn make_one(abs: &Path, ask: &Ask, file: Option<(File, Identity)>, flag: &Arc<AtomicBool>, cfg: &Config, sh: &Sh, host: &mut Maker, n: &mut Stats) -> (Made, Option<Identity>, bool) {
-    let nothing = (Made::Nothing, None, false);
-    let Some(kind) = kind_of(ask.kind) else { return nothing };
+fn make_one(abs: &Path, ask: &Ask, file: Option<(File, Identity)>, flag: &Arc<AtomicBool>, cfg: &Config, sh: &Sh, host: &mut Maker, n: &mut Stats) -> (Made, Identity, bool) {
+    let nothing = |from| (Made::Nothing, from, false);
+    let Some(kind) = kind_of(ask.kind) else { return nothing(NOT_THERE) };
     // Not kept open since the look: the ONE open again, by what is there now.
     let (file, key) = match file {
         Some(f) => f,
         None => {
-            let Ok((f, md)) = open_regular(abs) else { return nothing };
+            let seen = identity_at(abs).unwrap_or(NOT_THERE); // before it is opened: if it changes in between, this is not what is there
+            let Ok((f, md)) = open_regular(abs) else { return nothing(seen) };
             n.opens += 1;
             (f, identity_of(&md))
         }
     };
     if let Some(t) = sh.0.lock().unwrap().store.get(&key, cfg.caps.class_of(kind)) {
         n.cache_hits += 1; // made for another ask since the look
-        return (Made::Thumb(t), Some(key), false);
+        return (Made::Thumb(t), key, false);
     }
-    let Ok(src) = file_at::from_file(file) else { return nothing };
+    let Ok(src) = file_at::from_file(file) else { return nothing(key) };
     let src = metered(src, flag.clone(), cfg.deadline);
     let t = thumb_core::make(kind, src.clone(), &cfg.caps, flag, host);
     n.runs += 1;
@@ -1124,5 +1175,5 @@ fn make_one(abs: &Path, ask: &Ask, file: Option<(File, Identity)>, flag: &Arc<At
     if (src.fired() || !flag.load(Relaxed)) && still_is(abs, &key) {
         sh.0.lock().unwrap().keep(key, abs, cfg.caps.class_of(kind), t.clone());
     }
-    (Made::Thumb(t), Some(key), src.fired())
+    (Made::Thumb(t), key, src.fired())
 }

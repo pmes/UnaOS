@@ -537,3 +537,5 @@ fn policy_refuses_opaque_answers_to_navigations_and_cors_requests() {
     assert!(refusals.iter().any(|r| r.starts_with("security-sw-opaque-response")), "{refusals:?}");
     assert!(refusals.iter().any(|r| r.starts_with("security-sw-cors")), "{refusals:?}");
 }
+
+mod loopback; // SR1885: no request leaves this computer

@@ -163,3 +163,5 @@ fn aether_computed_values_vs_chromium() {
     let floor = std::env::var("STYLE_ORACLE_FLOOR").ok().and_then(|s| s.parse().ok()).unwrap_or(6627usize);
     assert!(ok_all >= floor, "Aether's computed values regressed: {ok_all}/{cells_all} < floor {floor}");
 }
+
+mod loopback; // SR1885: no request leaves this computer

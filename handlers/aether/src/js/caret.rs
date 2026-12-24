@@ -14,7 +14,7 @@
 //! before the next going backward, never inside a break). Words are runs of non-whitespace (symbols included,
 //! as Chromium moves); `line` and `lineboundary` follow the hard lines (see WPT.md: soft wraps are not read).
 
-use super::dom::{main_doc, node_ref, with_doc};
+use super::dom::{node_ref, with_doc};
 use crate::selection::{self as model, Key, Point, Selection};
 use html_core::{Document, NodeData, NodeId};
 use std::collections::HashMap;
@@ -69,9 +69,8 @@ impl Unit {
     }
 }
 
-/// (display, white-space) of every element of the page's document.
-fn styles() -> HashMap<usize, (String, String)> {
-    let doc = main_doc();
+/// (display, white-space) of every element of document `doc`.
+fn styles(doc: usize) -> HashMap<usize, (String, String)> {
     let els: Vec<usize> = with_doc(|d| d.descendants(NodeId(doc)).filter(|i| d.element(*i).is_some()).map(|i| i.0).collect());
     els.into_iter()
         .map(|el| (el, (super::cssom::computed_value(el, "display"), super::cssom::computed_value(el, "white-space"))))
@@ -200,14 +199,14 @@ impl Walk<'_> {
     }
 }
 
-/// The page's visible units, in order.
-fn units() -> Vec<Unit> {
-    let st = styles();
-    let doc = node_ref(main_doc());
+/// The visible units of document `root`, in order.
+fn units(root: usize) -> Vec<Unit> {
+    let st = styles(root);
+    let doc = node_ref(root);
     let o = model::order(&doc);
     with_doc(|d| {
         let mut w = Walk { d, o: &o, styles: &st, units: Vec::new(), line_start: true, pending: None };
-        w.walk(main_doc(), Ws::Collapse);
+        w.walk(root, Ws::Collapse);
         w.trim_trailing();
         w.units
     })
@@ -215,7 +214,7 @@ fn units() -> Vec<Unit> {
 
 /// The gap a boundary point is in: the number of units wholly before it.
 fn gap_of(units: &[Unit], p: Point) -> Option<usize> {
-    let doc = node_ref(main_doc());
+    let doc = node_ref(model::home(p.node));
     let o = model::order(&doc);
     let k = with_doc(|d| o.key(d, p))?;
     Some(units.iter().take_while(|u| u.after <= k).count())
@@ -394,11 +393,11 @@ pub fn modify(x: Selection, alter: &str, direction: &str, granularity: &str) -> 
     }
     // Moving a range by a character collapses it to the end it moves toward.
     if !extend && !x.is_collapsed() && granularity == "character" {
-        let doc = node_ref(main_doc());
+        let doc = node_ref(model::home(x.focus.node));
         let ((_, s), (_, e)) = model::ordered(&doc, x)?;
         return Some(Selection::collapsed(if forward { e } else { s }));
     }
-    let u = units();
+    let u = units(model::home(x.focus.node));
     let g = gap_of(&u, x.focus)?;
     let t = step(&u, g, forward, &granularity);
     let p = if forward { forward_point(&u, t) } else { backward_point(&u, t) }?;

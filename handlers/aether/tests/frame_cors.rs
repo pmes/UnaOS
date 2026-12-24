@@ -419,3 +419,5 @@ fn the_page_loads_after_its_frames() {
     }
     assert_eq!(eval(&mut e, "L.slice(3).join()"), "load 3,page");
 }
+
+mod loopback; // SR1885: no request leaves this computer

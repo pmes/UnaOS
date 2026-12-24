@@ -116,6 +116,46 @@ fn filewindow_there_and_back_and_nothing_changed() {
     assert!(f.waits() && matches!(f.frame(), Some(SMessage::SurfaceBlit { .. })), "a surface that lost it gets it whole");
 }
 
+/// FIRST-NEVER-LAST (LEDGER SR1925): left alone in any view, with a card open or not, the window comes to rest, and then wants no frame at all while its
+/// folder is looked at again and again.
+#[test]
+fn filewindow_left_alone_draws_nothing() {
+    let d = tempfile::tempdir().unwrap();
+    for i in 0..30u8 {
+        std::fs::write(d.path().join(format!("p{i:02}.png")), gneiss_pal::dsp::image::encode_rgba(64, 48, &[i, i, i, 255].repeat(64 * 48)).unwrap()).unwrap();
+    }
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../unaos/libs/media/demux_core/tests/data/wpt/vp9.mp4"), d.path().join("a film.mp4")).unwrap();
+    std::thread::sleep(Duration::from_millis(50)); // a folder written to this very moment is listed once more
+    let mut f = open(d.path());
+    f.trash_in(Box::new(matrix::bin::HostTrash::new(d.path().to_path_buf(), Some(d.path().to_path_buf()))));
+    for (what, keys) in [("the list", "Down"), ("the pictures", "g"), ("by size", "u Home i"), ("the Trash", "u Home Delete t Home")] {
+        for k in keys.split(' ') {
+            key(&mut f, k);
+            f.frame();
+            if k == "u" {
+                until(&mut f, "by size, or back", |f| !f.waits());
+            }
+        }
+        // Its card comes by resting, and what the card says; then there is nothing left to wait for.
+        let t = Instant::now();
+        let mut still = 0;
+        while still < 100 {
+            still = if f.waits() { f.frame(); 0 } else { still + 1 };
+            assert!(t.elapsed() < Duration::from_secs(60), "{what} never comes to rest");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (looks, t, mut frames) = (f.looks(), Instant::now(), 0);
+        while f.looks() < looks + 70 && t.elapsed() < Duration::from_secs(8) {
+            if f.waits() {
+                frames += 1;
+                f.frame();
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(frames, 0, "{what}: frames for nothing");
+    }
+}
+
 /// One walk for the list's cards and the by-size view: run alone under `strace -c`, the looks at the disk with `BY_SIZE` set
 /// are those without it.
 #[test]

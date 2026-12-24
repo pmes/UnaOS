@@ -358,3 +358,5 @@ fn stria_media_waiting_fires_waiting_then_playing_once() {
 fn init() {
     aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "media2");
 }
+
+mod loopback; // SR1885: no request leaves this computer

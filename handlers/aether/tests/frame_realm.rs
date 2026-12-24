@@ -474,3 +474,5 @@ fn the_page_stays_the_page() {
     }
     assert_eq!(out.join("; "), "message: page page; click: page page; key: page page");
 }
+
+mod loopback; // SR1885: no request leaves this computer

@@ -905,7 +905,7 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   with their ports, navigations, sizes, the person's events. A window of another origin shows the names HTML 7.2.3.3 gives it and
   no more. The frame asks, stores and keeps cookies as the site it is, apart by the page's site; a sandboxed one as nobody.
   At most eight engines a page. It fails closed: a frame that gets no engine (one too many, no thread, a panic) is painted and
-  runs nothing, by the one predicate `scripts_allowed` (SR1742). Tested by seventeen roads out of a frame and twelve into it, each
+  runs nothing, by the one predicate `scripts_allowed` (SR1742). Tested by twenty-one roads out of a frame and sixteen into it (four each way are the clipboard's: SR1888 to SR1890), each
   seen open with the wall taken out (`handlers/aether/tests/frame_wall.rs`; `docs/dev/evidence/wave36-seat/aetherrealm/`, whose
   `realm.txt` names every store two engines share). It is a wall between script engines in ONE process: a fault in the engine's own
   code is not held by it. A frame of the page's own origin is not isolated, as in any browser; its global is its own now.
@@ -933,9 +933,27 @@ into the page's ledger at its next request or script (`security::drain`). Proces
 - [ ] Open beside it, by name: a font file one page has fetched is there for any other by its address (AETHER-FONT-STORE-SITE).
 - [x] **What documents tell each other (AETHER-FRAME-LEAK, LEDGER SR1741).** Five smaller leaks beside the open one:
   `document.activeElement` answers the iframe, never the element inside; an event's `relatedTarget` is null across documents and
-  its `view` is its own document's window; `getSelection()` in a frame of another origin is null, not the page's;
+  its `view` is its own document's window; each document has a selection of its own and no script gets one
+  of another origin's (SR1886; before it there was one, and a foreign frame got null);
   `document.currentScript` and `execCommand` keep to their own document. The readers found clean are in
   `docs/dev/evidence/wave36-seat/aetherfix/leaks.txt`.
+- [x] **Copying in a frame is the person's (AETHER-FRAME-SELECT, LEDGER SR1886, SR1888).** Ctrl+C takes the selection of the document
+  that has the focus. A frame of another origin is asked for it by the page's engine, only for the shell's copy: no key, event or
+  command that a script makes, in the page or in the frame, asks. Its answer counts for the one copy that is outstanding, from the
+  engine it was handed to, once, within a second, as plain text of 1 MB at most; the shell gets it and no script sees it. A
+  hostile frame the person clicked in can choose what its own selection is, and so what that Ctrl+C copies, as in any browser.
+- [x] **No script reads the clipboard (AETHER-CLIPBOARD-READ, LEDGER SR1887): cured, unflown.** From 5bf8da250 (2026-10-13) until this,
+  any page's script could read the text the person had last pasted, with no action of theirs, also when it was pasted into another
+  page of the same thread: the native behind `navigator.clipboard` answered whoever called it. The engine keeps no pasted text
+  now; it goes into the field and nowhere else. `readText()` and `read()` are refused always. AETHER.ELF never had this native.
+- [x] **A page the person just acted in may put text on the clipboard (AETHER-CLIPBOARD-WRITE, LEDGER SR1889).** Within five seconds of a
+  click or a key, while its document has the focus and its tab is in front, 1 MB of plain text at most; so a page can replace what
+  the person copied before, as in Chromium. A frame of another origin may only with `allow=clipboard-write`, read when its document
+  loads; the page's side checks its engine's word against its own record. What a page wrote it cannot read back.
+- [x] **What the person pastes is the document's that has the focus (AETHER-PASTE-EVENT, LEDGER SR1890).** It gets the `paste` event with
+  the text, which is there until the event has ended and nowhere after it. A frame of another origin gets a paste only when the
+  page's record says it has the focus, through its own engine; the page around it hears nothing, nor does a frame of what is
+  pasted in the page. No script causes a paste, and an event a script makes up holds what the script put in. 1 MB at most.
 - [x] **A number is no key (AETHER-ID-OWNER, LEDGER SR1770).** The natives behind message ports, workers, channels, locks,
   IndexedDB and blob URLs are in script's reach and name process-wide things by counted ids; each asks whose the thing is, and a
   blob URL's origin is the engine's to say, never an argument. A structured message is text from anywhere: its reader makes data

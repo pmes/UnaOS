@@ -84,3 +84,5 @@ fn css_transition_pause_play_and_ready() {
 fn init() {
     aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "animations");
 }
+
+mod loopback; // SR1885: no request leaves this computer

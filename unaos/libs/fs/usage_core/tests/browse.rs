@@ -237,8 +237,8 @@ fn finderthumbs_row_card_link_and_special_words() {
     let (a, c, l) = (o.ask().unwrap(), o.content, o.layout);
     assert_eq!((a.max_w, a.max_h), (card::BOX_W, card::BOX_H));
     // Painted alone, at its layout's size; the same size with and without its answer.
-    let pending = card::paint(&c, &l, None, false, None);
-    let none = card::paint(&c, &l, Some(&card::Preview::None), false, None);
+    let pending = card::paint(&c, &l, None, &Default::default(), false, None);
+    let none = card::paint(&c, &l, Some(&card::Preview::None), &Default::default(), false, None);
     assert_eq!(pending.len(), (l.w * l.h * 4) as usize);
     assert_eq!(pending.len(), none.len());
     let _: &Facts = &m.facts("/Photos/beach.jpg").unwrap();

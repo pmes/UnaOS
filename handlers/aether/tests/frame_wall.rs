@@ -181,3 +181,79 @@ fn a_frame_of_the_pages_origin_has_a_window_of_its_own() {
     quiet(&mut e);
     assert_eq!(eval(&mut e, "[w.out, w.link, typeof window.out, typeof window.link].join()"), "undefinedframeb,undefinedframe,undefined,undefined");
 }
+
+/// The clipboard, both ways (SR1888): neither side's script has the other's engine asked for a copy, whatever it makes up; and what
+/// the person copies in the frame is not seen on the page's side of the wall, nor the page's by the frame.
+#[test]
+fn no_road_to_a_copy() {
+    // Two roads out: made-up keys and commands of the frame, at itself and by every window it can name. Two in: the page's.
+    let tries = "for (const w of [window, parent, top]) for (const t of ['keydown', 'copy']) { try { w.dispatchEvent(t === 'copy' ? new ClipboardEvent(t) : new KeyboardEvent(t, { key: 'c', ctrlKey: true, bubbles: true })) } catch (e) {} }\
+        document.execCommand('selectAll'); document.execCommand('copy');";
+    let inner = format!("<title>frame</title><p id=q>of the frame</p><script>var seen = []; onmessage = () => {{ {tries} top.postMessage('tried ' + seen, '*') }}; oncopy = e => seen.push('copy'); onkeydown = e => seen.push(e.key)</script>");
+    let mut e = load(&format!("<p id=p>of the page</p><script>var seen = []; addEventListener('copy', () => seen.push('copy')); addEventListener('keydown', e => seen.push(e.isTrusted))</script><iframe id=i sandbox=allow-scripts srcdoc=\"{}\"></iframe>", attr(&inner)));
+    let at: Vec<f64> = eval(&mut e, "var r = i.getBoundingClientRect(); [r.left + 20, r.top + 20].join()").split(',').map(|v| v.parse().unwrap()).collect();
+    e.handle_event(Event::MouseDown(at[0], at[1]));
+    e.handle_event(Event::MouseUp(at[0], at[1]));
+    quiet(&mut e);
+    eval(&mut e, &format!("i.contentWindow.postMessage(1, '*'); {tries} i.contentWindow.focus(); 0"));
+    quiet(&mut e);
+    assert_eq!(eval(&mut e, "told.join('|')"), "tried c,copy", "the frame heard itself and nobody else");
+    assert!(e.take_copied().is_none(), "no copy came of it");
+    // The person's own: the text goes to the shell, and the page hears of no key and no copy.
+    eval(&mut e, "seen.length = told.length = 0");
+    assert!(e.copy_selection().is_none());
+    quiet(&mut e);
+    assert!(matches!(e.take_copied(), Some(bandy::SMessage::BrowserClipboardSet(t)) if t == "of the frame"));
+    assert_eq!(eval(&mut e, "seen.join() + told.join()"), "");
+}
+
+/// Text onto the clipboard (SR1889), both ways, with `allow` and without: a frame that may not write does not by any name it can
+/// call, one that may writes only when the person has just acted in it; and the page cannot have it write by a word.
+#[test]
+fn the_road_to_the_clipboard() {
+    let inner = "<title>frame</title><script>function tries() { var n = []; for (const w of [window, parent, top]) { try { n.push(w.__clipboard('write', 'by the native')) } catch (e) { n.push(e.name) } }\
+        navigator.clipboard.writeText('by the frame').then(() => 0, e => e.name).then(r => top.postMessage(n.concat(r).join(), '*')) } onclick = tries; onmessage = tries</script>";
+    let no = "false,SecurityError,SecurityError,NotAllowedError";
+    for (allow, clicked, text) in [("", no, None), ("allow=clipboard-write", "true,SecurityError,SecurityError,0", Some("by the frame"))] {
+        let mut e = load(&format!("<iframe id=i sandbox=allow-scripts {allow} srcdoc=\"{}\"></iframe>", attr(inner)));
+        eval(&mut e, "i.contentWindow.postMessage(1, '*'); 0");
+        quiet(&mut e);
+        assert_eq!(eval(&mut e, "told.splice(0).join('|')"), no, "{allow}: the page had it try");
+        assert!(e.clipboard_written().is_none());
+        let at: Vec<f64> = eval(&mut e, "var r = i.getBoundingClientRect(); [r.left + 20, r.top + 20].join()").split(',').map(|v| v.parse().unwrap()).collect();
+        e.handle_event(Event::MouseDown(at[0], at[1]));
+        e.handle_event(Event::MouseUp(at[0], at[1]));
+        quiet(&mut e);
+        assert_eq!(eval(&mut e, "told.join('|')"), clicked, "{allow}: the person clicked in it");
+        let got = e.clipboard_written().map(|m| if let bandy::SMessage::BrowserClipboardSet(t) = m { t } else { String::new() });
+        assert_eq!(got.as_deref(), text, "{allow}");
+    }
+}
+
+/// What the person pastes (SR1890), both ways: it is the document's that has the focus. The other side hears nothing of it, and no
+/// script has a paste come, for itself or for the other.
+#[test]
+fn the_road_of_a_paste() {
+    let hear = |to: &str| format!("var heard = []; for (const t of ['paste', 'beforeinput', 'input', 'keydown']) addEventListener(t, e => {{ if (e.isTrusted) {to} }}, true);\
+        function tries() {{ for (const w of [window, parent, top, window.frames[0]]) {{ try {{ w.document.execCommand('paste') }} catch (e) {{}} try {{ w.dispatchEvent(new ClipboardEvent('paste')) }} catch (e) {{}} }} }}", to = to);
+    let inner = format!("<input id=f style='position:absolute;left:0;top:0;width:150px;height:30px'><script>{} onmessage = tries</script>", hear("top.postMessage(t + ' ' + (e.clipboardData ? e.clipboardData.getData('text/plain') : f.value), '*')"));
+    let mut e = load(&format!("<input id=f style='position:absolute;left:0;top:0;width:150px;height:30px'><script>{}</script><iframe id=i sandbox=allow-scripts style='position:absolute;left:0;top:100px;border:0;width:200px;height:100px' srcdoc=\"{}\"></iframe>", hear("heard.push(t)"), attr(&inner)));
+    let press = |e: &mut AetherEngine, y: f64| {
+        e.handle_event(Event::MouseDown(20.0, y));
+        e.handle_event(Event::MouseUp(20.0, y));
+        quiet(e);
+    };
+    press(&mut e, 15.0);
+    e.paste("for the page");
+    quiet(&mut e);
+    assert_eq!(eval(&mut e, "heard.splice(0).join() + '|' + told.splice(0).join() + '|' + f.value"), "paste,beforeinput,input||for the page");
+    press(&mut e, 115.0);
+    eval(&mut e, "told.length = 0; tries(); i.contentWindow.postMessage(1, '*'); 0");
+    quiet(&mut e);
+    assert_eq!(eval(&mut e, "heard.join() + told.join()"), "", "no script has one come");
+    e.paste("for the frame");
+    quiet(&mut e);
+    assert_eq!(eval(&mut e, "heard.join() + '|' + told.join() + '|' + f.value"), "|paste for the frame,beforeinput ,input for the frame|for the page");
+}
+
+mod loopback; // SR1885: no request leaves this computer

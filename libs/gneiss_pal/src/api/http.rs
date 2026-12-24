@@ -531,7 +531,7 @@ fn body_chunks(body: Vec<u8>) -> VecDeque<Vec<u8>> {
 fn revalidate_detached(agent: Agent, wire: host::Request, hc: HopCache) {
     let _ = std::thread::Builder::new().name("http-revalidate".into()).spawn(move || {
         let (tx, rx) = std::sync::mpsc::sync_channel::<Event>(16);
-        agent.dispatch(&wire, Box::new(tx));
+        super::dial::asked(&wire.url, &agent.config().resolve); agent.dispatch(&wire, Box::new(tx));
         let Ok(Event::Head(head)) = rx.recv() else { return };
         if let AfterHead::Net(Some(mut tee)) = hop_head(Some(hc), &wire, &head) {
             while let Ok(ev) = rx.recv() {
@@ -775,7 +775,7 @@ impl RequestBuilder {
                 HopStart::Net(wire, hc) => {
                     let (tx, mut rx) = tokio::sync::mpsc::channel::<Event>(16);
                     let peer: PeerSlot = Arc::new(Mutex::new(None));
-                    agent.dispatch(&wire, Box::new(WithPeer::new(TokioSink(tx), peer.clone())));
+                    super::dial::asked(&wire.url, &agent.config().resolve); agent.dispatch(&wire, Box::new(WithPeer::new(TokioSink(tx), peer.clone())));
                     let head = match rx.recv().await {
                         Some(Event::Head(h)) => h,
                         Some(Event::End(Err(e))) => return Err(e.into()),
@@ -1192,7 +1192,7 @@ pub mod blocking {
                     HopStart::Net(wire, hc) => {
                         let (tx, rx) = sync_channel::<Event>(16);
                         let peer: PeerSlot = Arc::new(Mutex::new(None));
-                        agent.dispatch(&wire, Box::new(WithPeer::new(tx, peer.clone())));
+                        crate::api::dial::asked(&wire.url, &agent.config().resolve); agent.dispatch(&wire, Box::new(WithPeer::new(tx, peer.clone())));
                         let head = match rx.recv() {
                             Ok(Event::Head(h)) => h,
                             Ok(Event::End(Err(e))) => return Err(e.into()),
@@ -1859,7 +1859,7 @@ pub mod ws {
         }
         let host = u.hostname();
         let host = host.trim_start_matches('[').trim_end_matches(']').to_string();
-        let port = u.port_or_default().unwrap_or(80);
+        let port = u.port_or_default().unwrap_or(80); crate::api::dial::asked(&u, &[]);
         let addrs: Vec<_> = (host.as_str(), port).to_socket_addrs().map_err(|e| Error::new(format!("resolve {host}: {e}")))?.collect();
         let mut last = Error::new(format!("no address for {host}"));
         let mut stream = None;
@@ -1899,7 +1899,7 @@ pub mod ws {
         if !matches!(u.scheme(), "ws" | "wss") {
             return Err(Error::new(format!("not a WebSocket URL scheme: {}", u.scheme())));
         }
-        let http_form = Url::parse(&u.href().replacen("ws", "http", 1))?;
+        let http_form = Url::parse(&u.href().replacen("ws", "http", 1))?; crate::api::dial::asked(&u, &agent.config().resolve);
         let (headers, key) = handshake_headers(&cfg.protocols, &handshake_extra(&u, cfg))?;
         let mut req = host::Request::new("GET", http_form);
         req.headers = headers;

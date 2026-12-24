@@ -1,4 +1,4 @@
-//! AETHERSELECT (LEDGER SR69): the Selection API (W3C Selection API §2–§4) over the engine's one
+//! AETHERSELECT (LEDGER SR69): the Selection API (W3C Selection API §2–§4) over the engine's one a document (SR1886),
 //! selection (`crate::selection`), which the user's pointer and script share.
 //!
 //! - `document.getSelection()` / `window.getSelection()`: the document's one `Selection` object (the
@@ -45,19 +45,22 @@ struct Assoc {
 }
 
 thread_local! {
-    /// This page's Selection object (rooted; one per realm).
-    static SEL_OBJ: Cell<Option<Obj>> = const { Cell::new(None) };
+    /// The Selection object of each document (rooted; slot 0 its Range object, slot 1 the document).
+    static SEL_OBJ: RefCell<Vec<(usize, Obj)>> = const { RefCell::new(Vec::new()) };
     static SEL_PROTO: Cell<Option<Obj>> = const { Cell::new(None) };
-    static ASSOC: Cell<Option<Assoc>> = const { Cell::new(None) };
-    /// A layout of the document for `toString`, by DOM version.
-    static LAYOUT: RefCell<Option<(u64, crate::layout::LayoutTree)>> = const { RefCell::new(None) };
+    /// The live range each document's selection is.
+    static ASSOC: RefCell<Vec<(usize, Assoc)>> = const { RefCell::new(Vec::new()) };
+    /// A layout of a document for `toString`, by DOM version.
+    static LAYOUT: RefCell<Option<(u64, usize, crate::layout::LayoutTree)>> = const { RefCell::new(None) };
 }
 
-/// Queues `selectionchange` at the document unless one is already queued (the "has scheduled
+/// Queues `selectionchange` at document `doc` unless one is already queued (the "has scheduled
 /// selectionchange event" flag, Selection API §3).
-pub fn queue_selectionchange() {
+pub fn queue_selectionchange(doc: usize) {
     page(|p| {
-        let Some(doc) = p.doc.as_ref().map(|d| d.id().0) else { return };
+        if p.doc.is_none() {
+            return;
+        }
         let queued = p.tasks.iter().any(|t| matches!(t, Task::Event(TargetKey::Node(n), ty, _) if *n == doc && ty == "selectionchange"));
         if !queued {
             p.tasks.push_back(Task::Event(TargetKey::Node(doc), "selectionchange".into(), false));
@@ -101,8 +104,8 @@ pub fn install(vm: &mut Vm) {
     op(vm, sp, "modify", 0, modify);
     op(vm, sp, "getComposedRanges", 0, get_composed_ranges);
 
-    SEL_OBJ.with(|c| c.set(None));
-    ASSOC.with(|c| c.set(None));
+    SEL_OBJ.with(|c| c.borrow_mut().clear());
+    ASSOC.with(|c| c.borrow_mut().clear());
     LAYOUT.with(|c| *c.borrow_mut() = None);
 }
 
@@ -117,19 +120,24 @@ pub fn bind_get_selection(vm: &mut Vm) {
     }
 }
 
-/// `getSelection()`: the document's Selection object.
+/// `getSelection()`: the Selection object of the document it is asked of, or of the calling window's; null to another origin.
 pub fn get_selection(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    if !crate::js::window::frames::sees_the_pages_selection(vm, &ctx.this) {
-        return Ok(Value::Null); // SR1741: a frame of another origin has no selection of its own yet
+    match crate::js::window::frames::selection_document(vm, &ctx.this) {
+        Some(doc) => Ok(selection_of(vm, doc)),
+        None => Ok(Value::Null),
     }
-    if let Some(o) = SEL_OBJ.with(Cell::get) {
-        return Ok(Value::Object(o));
+}
+
+/// The Selection object of document `doc`.
+pub(in crate::js) fn selection_of(vm: &mut Vm, doc: usize) -> Value {
+    if let Some(o) = SEL_OBJ.with(|c| c.borrow().iter().find(|o| o.0 == doc).map(|o| o.1)) {
+        return Value::Object(o);
     }
-    let Some(proto) = SEL_PROTO.with(Cell::get) else { return Ok(Value::Null) };
-    let o = host_obj(vm, proto, T_SELECTION, vec![Value::Undefined]);
+    let Some(proto) = SEL_PROTO.with(Cell::get) else { return Value::Null };
+    let o = host_obj(vm, proto, T_SELECTION, vec![Value::Undefined, num(doc as f64)]);
     root(vm, Value::Object(o));
-    SEL_OBJ.with(|c| c.set(Some(o)));
-    Ok(Value::Object(o))
+    SEL_OBJ.with(|c| c.borrow_mut().push((doc, o)));
+    Value::Object(o)
 }
 
 // =================================================================================================
@@ -155,67 +163,83 @@ fn start_end(x: Selection) -> (Bp, Bp, bool) {
     }
 }
 
-/// The association if it is still the selection's (its generation is the current one). A stale one is
+fn associate(doc: usize, a: Option<Assoc>) {
+    ASSOC.with(|c| {
+        let mut c = c.borrow_mut();
+        c.retain(|x| x.0 != doc);
+        c.extend(a.map(|a| (doc, a)));
+    });
+}
+
+/// The association if it is still the selection's (its change is the current one). A stale one is
 /// dropped, its live range retired unless script holds its object.
-fn current() -> Option<Assoc> {
-    let a = ASSOC.with(Cell::get)?;
-    if a.epoch == model::generation() && model::get().is_some() && range::points(a.id).is_some() {
+fn current(doc: usize) -> Option<Assoc> {
+    let a = ASSOC.with(|c| c.borrow().iter().find(|x| x.0 == doc).map(|x| x.1))?;
+    if a.epoch == model::epoch_of(doc) && model::get_of(doc).is_some() && range::points(a.id).is_some() {
         return Some(a);
     }
     if !a.has_obj {
         range::retire(a.id);
     }
-    ASSOC.with(|c| c.set(None));
+    associate(doc, None);
     None
 }
 
-/// Makes the engine's selection (if any) a live range, so the coming DOM mutation moves it by the §5.5
+/// Makes the engine's selections live ranges, so the coming DOM mutation moves them by the §5.5
 /// steps. range.rs calls this first in every mutation hook; it is idempotent.
 pub fn track() {
-    if current().is_some() {
-        return;
-    }
-    let Some(x) = model::get() else { return };
-    let (s, e, backward) = start_end(x);
-    let id = range::new_live(s, e);
-    ASSOC.with(|c| c.set(Some(Assoc { id, epoch: model::generation(), backward, has_obj: false })));
+    model::documents().into_iter().for_each(track_of);
 }
 
-/// range.rs calls this after every boundary-point write: when the associated range moved, the engine's
+fn track_of(doc: usize) {
+    if current(doc).is_some() {
+        return;
+    }
+    let Some(x) = model::get_of(doc) else { return };
+    let (s, e, backward) = start_end(x);
+    let id = range::new_live(s, e);
+    associate(doc, Some(Assoc { id, epoch: model::epoch_of(doc), backward, has_obj: false }));
+}
+
+/// range.rs calls this after every boundary-point write: when an associated range moved, that
 /// selection follows it (anchor/focus by the association's direction); a range moved out of the
 /// document leaves no selection (Chromium; Selection API: the range's root must be the document).
 pub fn range_changed() {
-    let Some(a) = current() else { return };
+    model::documents().into_iter().for_each(range_changed_in);
+}
+
+fn range_changed_in(doc: usize) {
+    let Some(a) = current(doc) else { return };
     let Some((s, e)) = range::points(a.id) else { return };
     let sel = if a.backward {
         Selection { anchor: point(e), focus: point(s) }
     } else {
         Selection { anchor: point(s), focus: point(e) }
     };
-    if model::get() == Some(sel) {
+    if model::get_of(doc) == Some(sel) {
         return;
     }
-    if !selectable(s.node, e.node) {
-        model::set(None);
-        current();
+    if !selectable(doc, s.node, e.node) {
+        model::set_of(doc, None);
+        current(doc);
         return;
     }
-    if model::set(Some(sel)) {
-        ASSOC.with(|c| c.set(Some(Assoc { epoch: model::generation(), ..a })));
+    if model::set_of(doc, Some(sel)) {
+        associate(doc, Some(Assoc { epoch: model::epoch_of(doc), ..a }));
     }
 }
 
 /// The selection's Range object (made, and associated, on first sight): `getRangeAt(0)`.
-fn range_object(vm: &mut Vm, sel: Obj) -> Option<Value> {
-    model::get()?;
-    track();
-    let a = current()?;
+fn range_object(vm: &mut Vm, sel: Obj, doc: usize) -> Option<Value> {
+    model::get_of(doc)?;
+    track_of(doc);
+    let a = current(doc)?;
     if a.has_obj {
         return Some(slot(vm, sel, 0));
     }
     let r = range::wrap_live(vm, a.id);
     set_slot(vm, sel, 0, r.clone());
-    ASSOC.with(|c| c.set(Some(Assoc { has_obj: true, ..a })));
+    associate(doc, Some(Assoc { has_obj: true, ..a }));
     Some(r)
 }
 
@@ -223,9 +247,13 @@ fn range_object(vm: &mut Vm, sel: Obj) -> Option<Value> {
 // Helpers
 // =================================================================================================
 
-fn this_sel(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Obj> {
+/// The Selection object that is called, and the document whose it is.
+fn this_sel(vm: &mut Vm, ctx: &CallCtx) -> JsResult<(Obj, usize)> {
     match this_tagged(vm, &ctx.this, T_SELECTION) {
-        Some(o) => Ok(o),
+        Some(o) => match slot(vm, o, 1) {
+            Value::Number(d) => Ok((o, d as usize)),
+            _ => Ok((o, model::PAGE)),
+        },
         None => vm.throw_type("Illegal invocation"),
     }
 }
@@ -234,17 +262,17 @@ fn node_len(id: usize) -> u32 {
     with_doc(|d| model::node_length(d, id))
 }
 
-/// Whether `id` is in the document's tree (selections only hold such points).
-fn in_document(id: usize) -> bool {
-    root_of(id) == main_doc()
+/// Whether `id` is in `doc`'s tree (its selection only holds such points).
+fn in_document(doc: usize, id: usize) -> bool {
+    root_of(id) == doc
 }
 
 /// AETHERWPT3 (SR138): whether a selection may hold `a` and `b` — both in one tree whose shadow-including root is
 /// the document (the document tree, or one shadow tree in it: Selection API §2, the composed selection's
 /// "shadow-including root is the document" check; a selection spanning two trees is not held).
-fn selectable(a: usize, b: usize) -> bool {
+fn selectable(doc: usize, a: usize, b: usize) -> bool {
     let (ra, rb) = (root_of(a), root_of(b));
-    ra == rb && (ra == main_doc() || with_doc(|d| crate::dom::shadow::shadow_including_root(d, html_core::NodeId(ra)).0) == main_doc())
+    ra == rb && (ra == doc || with_doc(|d| crate::dom::shadow::shadow_including_root(d, html_core::NodeId(ra)).0) == doc)
 }
 
 /// Validates a boundary point for the Selection/Range setters (DOM §5.2 "set the start or end").
@@ -264,14 +292,14 @@ fn offset_arg(vm: &mut Vm, ctx: &CallCtx, i: usize) -> JsResult<u32> {
     unsigned_long(vm, &v)
 }
 
-fn key_of(p: Point) -> Option<model::Key> {
-    let doc = node_ref(main_doc());
+fn key_of(doc: usize, p: Point) -> Option<model::Key> {
+    let doc = node_ref(doc);
     let o = model::order(&doc);
     with_doc(|d| o.key(d, p))
 }
 
-fn ordered_points(a: Point, b: Point) -> (Point, Point) {
-    match (key_of(a), key_of(b)) {
+fn ordered_points(doc: usize, a: Point, b: Point) -> (Point, Point) {
+    match (key_of(doc, a), key_of(doc, b)) {
         (Some(ka), Some(kb)) if kb < ka => (b, a),
         _ => (a, b),
     }
@@ -285,12 +313,13 @@ fn index_in_parent(id: usize) -> Option<(usize, u32)> {
     })
 }
 
-/// A fresh layout of the page for text serialization (cached by DOM version).
-fn with_page_layout<R>(f: impl FnOnce(&crate::layout::LayoutTree) -> R) -> R {
+/// A fresh layout of document `doc` for text serialization (cached by DOM version). None: a frame that shows nothing.
+fn with_layout_of<R>(doc: usize, f: impl FnOnce(&crate::layout::LayoutTree) -> R) -> Option<R> {
     let version = page(|p| p.version);
-    let cached = LAYOUT.with(|c| c.borrow_mut().take()).filter(|(v, _)| *v == version);
+    let cached = LAYOUT.with(|c| c.borrow_mut().take()).filter(|(v, d, _)| *v == version && *d == doc);
     let tree = match cached {
-        Some((_, t)) => t,
+        Some((_, _, t)) => t,
+        None if doc != main_doc() => crate::frame_view::lay_out(doc)?,
         None => {
             let (w, h) = page(|p| p.viewport);
             let doc = node_ref(main_doc());
@@ -307,8 +336,8 @@ fn with_page_layout<R>(f: impl FnOnce(&crate::layout::LayoutTree) -> R) -> R {
         }
     };
     let r = f(&tree);
-    LAYOUT.with(|c| *c.borrow_mut() = Some((version, tree)));
-    r
+    LAYOUT.with(|c| *c.borrow_mut() = Some((version, doc, tree)));
+    Some(r)
 }
 
 // =================================================================================================
@@ -316,38 +345,38 @@ fn with_page_layout<R>(f: impl FnOnce(&crate::layout::LayoutTree) -> R) -> R {
 // =================================================================================================
 
 fn anchor_node(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_sel(vm, ctx)?;
-    Ok(wrap_opt(vm, model::get().map(|s| s.anchor.node)))
+    let (_, doc) = this_sel(vm, ctx)?;
+    Ok(wrap_opt(vm, model::get_of(doc).map(|s| s.anchor.node)))
 }
 
 fn anchor_offset(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_sel(vm, ctx)?;
-    Ok(num(model::get().map(|s| s.anchor.offset).unwrap_or(0) as f64))
+    let (_, doc) = this_sel(vm, ctx)?;
+    Ok(num(model::get_of(doc).map(|s| s.anchor.offset).unwrap_or(0) as f64))
 }
 
 fn focus_node(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_sel(vm, ctx)?;
-    Ok(wrap_opt(vm, model::get().map(|s| s.focus.node)))
+    let (_, doc) = this_sel(vm, ctx)?;
+    Ok(wrap_opt(vm, model::get_of(doc).map(|s| s.focus.node)))
 }
 
 fn focus_offset(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_sel(vm, ctx)?;
-    Ok(num(model::get().map(|s| s.focus.offset).unwrap_or(0) as f64))
+    let (_, doc) = this_sel(vm, ctx)?;
+    Ok(num(model::get_of(doc).map(|s| s.focus.offset).unwrap_or(0) as f64))
 }
 
 fn is_collapsed(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_sel(vm, ctx)?;
-    Ok(Value::Bool(model::get().is_none_or(|s| s.is_collapsed())))
+    let (_, doc) = this_sel(vm, ctx)?;
+    Ok(Value::Bool(model::get_of(doc).is_none_or(|s| s.is_collapsed())))
 }
 
 fn range_count(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_sel(vm, ctx)?;
-    Ok(num(if model::get().is_some() { 1.0 } else { 0.0 }))
+    let (_, doc) = this_sel(vm, ctx)?;
+    Ok(num(if model::get_of(doc).is_some() { 1.0 } else { 0.0 }))
 }
 
 fn sel_type(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_sel(vm, ctx)?;
-    Ok(s(match model::get() {
+    let (_, doc) = this_sel(vm, ctx)?;
+    Ok(s(match model::get_of(doc) {
         None => "None",
         Some(x) if x.is_collapsed() => "Caret",
         Some(_) => "Range",
@@ -355,9 +384,9 @@ fn sel_type(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 }
 
 fn direction(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_sel(vm, ctx)?;
-    Ok(s(match model::get() {
-        Some(x) if !x.is_collapsed() => match (key_of(x.anchor), key_of(x.focus)) {
+    let (_, doc) = this_sel(vm, ctx)?;
+    Ok(s(match model::get_of(doc) {
+        Some(x) if !x.is_collapsed() => match (key_of(doc, x.anchor), key_of(doc, x.focus)) {
             (Some(a), Some(f)) if f < a => "backward",
             _ => "forward",
         },
@@ -366,9 +395,9 @@ fn direction(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 }
 
 fn get_range_at(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    let o = this_sel(vm, ctx)?;
+    let (o, doc) = this_sel(vm, ctx)?;
     let i = offset_arg(vm, ctx, 0)?;
-    match range_object(vm, o) {
+    match range_object(vm, o, doc) {
         Some(r) if i == 0 => Ok(r),
         _ => throw_dom(vm, "IndexSizeError", &format!("The index provided ({i}) is greater than or equal to the maximum bound.")),
     }
@@ -377,37 +406,37 @@ fn get_range_at(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 /// `addRange(range)`: with no range yet and `range` in the document, `range` (that object, by
 /// reference) becomes the selection's range, forwards. Chromium keeps an existing range (one at most).
 fn add_range(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    let o = this_sel(vm, ctx)?;
+    let (o, doc) = this_sel(vm, ctx)?;
     need(vm, ctx, 1, "Selection", "addRange")?;
     let v = arg(vm, ctx, 0);
     let Some(id) = range::live_id(vm, &v) else {
         return vm.throw_type("Failed to execute 'addRange' on 'Selection': parameter 1 is not of type 'Range'.");
     };
-    if model::get().is_some() {
+    if model::get_of(doc).is_some() {
         return Ok(Value::Undefined);
     }
     let Some((s, e)) = range::points(id) else { return Ok(Value::Undefined) };
-    if !(in_document(s.node) && in_document(e.node)) {
+    if !(in_document(doc, s.node) && in_document(doc, e.node)) {
         return Ok(Value::Undefined);
     }
-    current();
-    model::set(Some(Selection { anchor: point(s), focus: point(e) }));
+    current(doc);
+    model::set_of(doc, Some(Selection { anchor: point(s), focus: point(e) }));
     set_slot(vm, o, 0, v);
-    ASSOC.with(|c| c.set(Some(Assoc { id, epoch: model::generation(), backward: false, has_obj: true })));
+    associate(doc, Some(Assoc { id, epoch: model::epoch_of(doc), backward: false, has_obj: true }));
     Ok(Value::Undefined)
 }
 
 /// `removeRange(range)`: only the selection's own range object (by identity) can be removed.
 fn remove_range(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    let o = this_sel(vm, ctx)?;
+    let (o, doc) = this_sel(vm, ctx)?;
     let v = arg(vm, ctx, 0);
     let Some(id) = range::live_id(vm, &v) else {
         return vm.throw_type("Failed to execute 'removeRange' on 'Selection': parameter 1 is not of type 'Range'.");
     };
-    match current() {
+    match current(doc) {
         Some(a) if a.id == id && a.has_obj => {
-            model::set(None);
-            current();
+            model::set_of(doc, None);
+            current(doc);
             set_slot(vm, o, 0, Value::Undefined);
             Ok(Value::Undefined)
         }
@@ -416,63 +445,63 @@ fn remove_range(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 }
 
 fn remove_all_ranges(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_sel(vm, ctx)?;
-    model::set(None);
+    let (_, doc) = this_sel(vm, ctx)?;
+    model::set_of(doc, None);
     Ok(Value::Undefined)
 }
 
 fn collapse(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_sel(vm, ctx)?;
+    let (_, doc) = this_sel(vm, ctx)?;
     let v = arg(vm, ctx, 0);
     if v.is_nullish() {
-        model::set(None);
+        model::set_of(doc, None);
         return Ok(Value::Undefined);
     }
     let n = node_arg(vm, ctx, 0, "Selection", "collapse")?;
     let off = offset_arg(vm, ctx, 1)?;
     check_point(vm, n, off)?;
-    if selectable(n, n) {
-        model::set(Some(Selection::collapsed(Point { node: n, offset: off })));
+    if selectable(doc, n, n) {
+        model::set_of(doc, Some(Selection::collapsed(Point { node: n, offset: off })));
     }
     Ok(Value::Undefined)
 }
 
 fn collapse_to_start(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_sel(vm, ctx)?;
-    let Some(x) = model::get() else {
+    let (_, doc) = this_sel(vm, ctx)?;
+    let Some(x) = model::get_of(doc) else {
         return throw_dom(vm, "InvalidStateError", "There is no selection to collapse.");
     };
-    let (a, _) = ordered_points(x.anchor, x.focus);
-    model::set(Some(Selection::collapsed(a)));
+    let (a, _) = ordered_points(doc, x.anchor, x.focus);
+    model::set_of(doc, Some(Selection::collapsed(a)));
     Ok(Value::Undefined)
 }
 
 fn collapse_to_end(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_sel(vm, ctx)?;
-    let Some(x) = model::get() else {
+    let (_, doc) = this_sel(vm, ctx)?;
+    let Some(x) = model::get_of(doc) else {
         return throw_dom(vm, "InvalidStateError", "There is no selection to collapse.");
     };
-    let (_, b) = ordered_points(x.anchor, x.focus);
-    model::set(Some(Selection::collapsed(b)));
+    let (_, b) = ordered_points(doc, x.anchor, x.focus);
+    model::set_of(doc, Some(Selection::collapsed(b)));
     Ok(Value::Undefined)
 }
 
 fn extend(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_sel(vm, ctx)?;
+    let (_, doc) = this_sel(vm, ctx)?;
     let n = node_arg(vm, ctx, 0, "Selection", "extend")?;
     let off = offset_arg(vm, ctx, 1)?;
-    let Some(x) = model::get() else {
+    let Some(x) = model::get_of(doc) else {
         return throw_dom(vm, "InvalidStateError", "This Selection object doesn't have any Ranges.");
     };
     check_point(vm, n, off)?;
-    if selectable(x.anchor.node, n) {
-        model::set(Some(Selection { anchor: x.anchor, focus: Point { node: n, offset: off } }));
+    if selectable(doc, x.anchor.node, n) {
+        model::set_of(doc, Some(Selection { anchor: x.anchor, focus: Point { node: n, offset: off } }));
     }
     Ok(Value::Undefined)
 }
 
 fn set_base_and_extent(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_sel(vm, ctx)?;
+    let (_, doc) = this_sel(vm, ctx)?;
     need(vm, ctx, 4, "Selection", "setBaseAndExtent")?;
     let a = node_arg(vm, ctx, 0, "Selection", "setBaseAndExtent")?;
     let ao = offset_arg(vm, ctx, 1)?;
@@ -480,35 +509,35 @@ fn set_base_and_extent(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let fo = offset_arg(vm, ctx, 3)?;
     check_point(vm, a, ao)?;
     check_point(vm, f, fo)?;
-    if selectable(a, f) {
-        model::set(Some(Selection { anchor: Point { node: a, offset: ao }, focus: Point { node: f, offset: fo } }));
+    if selectable(doc, a, f) {
+        model::set_of(doc, Some(Selection { anchor: Point { node: a, offset: ao }, focus: Point { node: f, offset: fo } }));
     }
     Ok(Value::Undefined)
 }
 
 fn select_all_children(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_sel(vm, ctx)?;
+    let (_, doc) = this_sel(vm, ctx)?;
     let n = node_arg(vm, ctx, 0, "Selection", "selectAllChildren")?;
     if kind(n) == NK::Doctype {
         return throw_dom(vm, "InvalidNodeTypeError", "The node provided is of type 'DocumentType'.");
     }
-    if selectable(n, n) {
+    if selectable(doc, n, n) {
         let len = node_len(n);
-        model::set(Some(Selection { anchor: Point { node: n, offset: 0 }, focus: Point { node: n, offset: len } }));
+        model::set_of(doc, Some(Selection { anchor: Point { node: n, offset: 0 }, focus: Point { node: n, offset: len } }));
     }
     Ok(Value::Undefined)
 }
 
 fn contains_node(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_sel(vm, ctx)?;
+    let (_, doc) = this_sel(vm, ctx)?;
     let n = node_arg(vm, ctx, 0, "Selection", "containsNode")?;
     let partial = boolean(vm, &arg(vm, ctx, 1));
-    let Some(x) = model::get() else { return Ok(Value::Bool(false)) };
+    let Some(x) = model::get_of(doc) else { return Ok(Value::Bool(false)) };
     let Some((p, i)) = index_in_parent(n) else { return Ok(Value::Bool(false)) };
-    let (a, b) = ordered_points(x.anchor, x.focus);
-    let (ka, kb) = (key_of(a), key_of(b));
-    let before = key_of(Point { node: p, offset: i });
-    let after = key_of(Point { node: p, offset: i + 1 });
+    let (a, b) = ordered_points(doc, x.anchor, x.focus);
+    let (ka, kb) = (key_of(doc, a), key_of(doc, b));
+    let before = key_of(doc, Point { node: p, offset: i });
+    let after = key_of(doc, Point { node: p, offset: i + 1 });
     let r = match (ka, kb, before, after) {
         (Some(ka), Some(kb), Some(s), Some(e)) => {
             if partial {
@@ -526,25 +555,25 @@ fn contains_node(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 /// `deleteFromDocument()`: `deleteContents()` on the selection's range (Selection API §2); the live
 /// range collapses and the selection follows it.
 fn delete_from_document(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_sel(vm, ctx)?;
-    if model::get().is_none() {
+    let (_, doc) = this_sel(vm, ctx)?;
+    if model::get_of(doc).is_none() {
         return Ok(Value::Undefined);
     }
-    track();
-    if let Some(a) = current() {
+    track_of(doc);
+    if let Some(a) = current(doc) {
         range::delete_contents_impl(vm, a.id)?;
     }
     Ok(Value::Undefined)
 }
 
 fn sel_to_string(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_sel(vm, ctx)?;
-    let Some(x) = model::get() else { return Ok(s("")) };
+    let (_, doc) = this_sel(vm, ctx)?;
+    let Some(x) = model::get_of(doc) else { return Ok(s("")) };
     if x.is_collapsed() {
         return Ok(s(""));
     }
-    let doc = node_ref(main_doc());
-    let text = with_page_layout(|l| model::range_text(l, &doc, x.anchor, x.focus));
+    let node = node_ref(doc);
+    let text = with_layout_of(doc, |l| model::range_text(l, &node, x.anchor, x.focus)).unwrap_or_default();
     Ok(s(&text))
 }
 
@@ -562,17 +591,17 @@ fn opt_str(vm: &mut Vm, ctx: &CallCtx, i: usize) -> JsResult<String> {
 
 /// Selection API §3 `modify(alter, direction, granularity)` (js/caret.rs: the caret over the rendered text).
 fn modify(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_sel(vm, ctx)?;
+    let (_, doc) = this_sel(vm, ctx)?;
     let alter = opt_str(vm, ctx, 0)?;
     let direction = opt_str(vm, ctx, 1)?;
     let granularity = opt_str(vm, ctx, 2)?;
-    let Some(x) = model::get() else { return Ok(Value::Undefined) };
-    if !in_document(x.focus.node) {
+    let Some(x) = model::get_of(doc) else { return Ok(Value::Undefined) };
+    if !in_document(doc, x.focus.node) {
         // The caret model reads the document tree's rendered text; a selection inside a shadow tree stays.
         return Ok(Value::Undefined);
     }
     if let Some(sel) = super::super::caret::modify(x, &alter, &direction, &granularity) {
-        model::set(Some(sel));
+        model::set_of(doc, Some(sel));
     }
     Ok(Value::Undefined)
 }
@@ -591,7 +620,7 @@ fn shadow_root_arg(vm: &mut Vm, v: &Value, what: &str) -> JsResult<usize> {
 /// of the given shadow roots — an end inside such a tree moves to its host (before it for the start, after it
 /// for the end), repeatedly.
 fn get_composed_ranges(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_sel(vm, ctx)?;
+    let (_, doc) = this_sel(vm, ctx)?;
     let mut roots: Vec<usize> = Vec::new();
     let first = arg(vm, ctx, 0);
     let first_is_root = super::node_of(vm, &first).is_some_and(|n| with_doc(|d| crate::dom::shadow::is_shadow_root(d, html_core::NodeId(n))));
@@ -619,7 +648,7 @@ fn get_composed_ranges(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     } else if !first.is_nullish() {
         return vm.throw_type("Failed to execute 'getComposedRanges' on 'Selection': The provided value is not of type 'GetComposedRangesOptions'.");
     }
-    let Some(x) = model::get() else { return Ok(Value::Object(vm.new_array(Vec::new()))) };
+    let Some(x) = model::get_of(doc) else { return Ok(Value::Object(vm.new_array(Vec::new()))) };
     let (s, e, _) = start_end(x);
     let rescope = |mut p: Bp, after: bool| -> Bp {
         loop {

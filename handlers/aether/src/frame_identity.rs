@@ -37,6 +37,8 @@ pub struct Identity {
     pub ancestors: Vec<String>,
     /// Their origins.
     pub ancestor_origins: Vec<String>,
+    /// Its scripts may put text on the clipboard: `allow` of its `<iframe>` when its document was loaded (SR1889).
+    pub clipboard: bool,
 }
 
 struct Me {

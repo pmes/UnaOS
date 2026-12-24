@@ -976,6 +976,27 @@ const DATA_TRANSFER_PRELUDE: &str = r#"(function () {
   [["DataTransfer", DataTransfer], ["DataTransferItemList", DataTransferItemList], ["DataTransferItem", DataTransferItem]].forEach(function (p) {
     Object.defineProperty(globalThis, p[0], { value: p[1], writable: true, configurable: true, enumerable: false });
   });
+  // For the engine alone (js/clip_event.rs): [an object holding `text`, or nothing; the text it holds, and it is empty from now on].
+  return [function (text) {
+    var o = new DataTransfer(), dt = state.get(o);
+    if (text !== null) {
+      var entry = { kind: "string", type: "text/plain", data: text };
+      entry.item = new DataTransferItem(KEY, entry);
+      dt.entries[0] = entry;
+      dt.changed();
+    }
+    return o;
+  }, function (o) {
+    var dt = state.get(o), text = "";
+    for (var i = 0; i < dt.entries.length; i++) {
+      var e = dt.entries[i];
+      if (e.kind === "string" && e.type === "text/plain") text = e.data;
+      e.removed = true; e.data = "";
+    }
+    dt.entries.length = 0;
+    dt.changed();
+    return text;
+  }];
 })();"#;
 
 /// Installs DataTransfer after the forms prelude (File exists): the two natives it calls, then the
@@ -986,10 +1007,13 @@ pub fn install_data_transfer(vm: &mut Vm) {
         let fo = vm.make_native(name, len, f, false);
         vm.heap.get_mut(g).props.insert(PropertyKey::from_str(name), Prop::data(Value::Object(fo), WC));
     }
-    if let Err(e) = vm.run_script_str(DATA_TRANSFER_PRELUDE) {
-        let m = vm.error_string(&e);
-        crate::ledger::record_js(&format!("datatransfer-prelude-failed:{}", super::clip(&m, 64)));
-        eprintln!("[aether] DataTransfer prelude failed: {m}");
+    match vm.run_script_str(DATA_TRANSFER_PRELUDE) {
+        Ok(two) => super::clip_event::keep(vm, two),
+        Err(e) => {
+            let m = vm.error_string(&e);
+            crate::ledger::record_js(&format!("datatransfer-prelude-failed:{}", super::clip(&m, 64)));
+            eprintln!("[aether] DataTransfer prelude failed: {m}");
+        }
     }
 }
 

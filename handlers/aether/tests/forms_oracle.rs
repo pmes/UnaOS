@@ -101,3 +101,5 @@ fn submissions_match_chromium_byte_for_byte() {
 fn init() {
     aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "forms-oracle");
 }
+
+mod loopback; // SR1885: no request leaves this computer
