@@ -96,7 +96,10 @@ static ONE: Mutex<()> = Mutex::new(());
 fn alone() -> std::sync::MutexGuard<'static, ()> {
     let g = ONE.lock().unwrap_or_else(|e| e.into_inner());
     aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "cookie-site");
-    aether::media::set_cache_dir(&std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cookie-site-media"));
+    // Films are kept by address, and a port comes round again: what an earlier run kept would not be asked for.
+    let films = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cookie-site-media");
+    let _ = std::fs::remove_dir_all(&films);
+    aether::media::set_cache_dir(&films);
     *net::cookie_jar().lock().unwrap() = gneiss_pal::api::http::CookieJar::new();
     g
 }

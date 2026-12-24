@@ -40,7 +40,9 @@ impl Hops for Rule {
     fn before(&self, url: &Url, method: &str) -> Result<Carry, String> {
         let url = url.href();
         let cookie = if self.credentials(&url) { cookie_header(&self.ctx, &url, method) } else { None };
-        Ok(Carry { cookie })
+        // SR1893: a document's name is looked up here, and what is found is what is dialled.
+        let at = if self.ctx.mode == "navigate" { super::address::vet(&self.ctx, &url)? } else { Vec::new() };
+        Ok(Carry { cookie, at })
     }
 
     /// What is not kept is not said: a page's console need not list what each picture of another site tried to leave.

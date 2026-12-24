@@ -231,7 +231,7 @@ fn read_upgrade_head<T: Transport>(t: &mut T, request: &[u8]) -> Result<(Respons
 /// The socket for `key`: dialled (through the proxy when one is selected) and, through a proxy, tunnelled.
 fn open(cfg: &AgentConfig, key: &PoolKey) -> Result<Tcp, Error> {
     let (dial_host, dial_port) = key.proxy.clone().unwrap_or((key.host.clone(), key.port));
-    let s = tcp_connect(&dial_host, dial_port, cfg.connect_timeout, &cfg.resolve)?;
+    let s = tcp_connect(&dial_host, dial_port, cfg.connect_timeout, &key.pins(cfg))?;
     let _ = s.set_read_timeout(cfg.timeout);
     let _ = s.set_write_timeout(cfg.timeout);
     let mut t = Tcp { s, last: None, rec: None };
@@ -341,7 +341,7 @@ impl Agent {
         let head = h1::encode_request_head(&req.method, &req.url.request_target(), &req.url.host_str(), &headers, has_body.then_some(body.len()))?;
         let mut request = head;
         request.extend_from_slice(&body);
-        let key = pool_key(&req.url, &cfg.proxy)?;
+        let key = pool_key(&req.url, &cfg.proxy)?.at(&req.at);
 
         let (head, rest, io) = if key.scheme == "https" {
             let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(ResponseHead, Vec<u8>), Error>>(1);

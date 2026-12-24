@@ -22,6 +22,14 @@ pub fn set_guard(g: Guard) -> bool {
     GUARD.set(g).is_ok()
 }
 
+/// The same for a request that says where it goes.
+pub(crate) fn asked_for(req: &http_core::host::Request, pinned: &[(String, SocketAddr)]) {
+    match GUARD.get() {
+        Some(g) if !req.at.is_empty() => g(&req.url, &req.at),
+        _ => asked(&req.url, pinned),
+    }
+}
+
 pub(crate) fn asked(url: &Url, pinned: &[(String, SocketAddr)]) {
     let Some(g) = GUARD.get() else { return };
     let host = url.hostname();

@@ -1757,7 +1757,7 @@ impl AetherEngine {
 
     /// Who caused the navigation the entry shown, or gone to by Back or Forward, came of (SR1896).
     pub fn entry_initiator(&self) -> Initiator {
-        self.trail.at(self.session.index())
+        self.trail.at(self.session.index()).again()
     }
 
     /// Says, before a load that makes a new entry, who caused it: without this it was a person (SR1896).
@@ -1821,6 +1821,7 @@ impl AetherEngine {
         // new navigation drops the forward entries and appends one of a new document; a traversal or
         // reload (`add_history = false`) re-commits the current entry with the document it now holds.
         let from = std::mem::take(&mut self.arriving);
+        crate::security::address::arriving(from.found(url)); // SR1893
         if add_history {
             self.session.push_document(url);
             self.trail.arrived(self.session.index(), from);

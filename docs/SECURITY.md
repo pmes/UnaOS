@@ -938,8 +938,10 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   documents around the frame, `Lax` ones only to a window of its own. The answer's body, status and fields reach no script of the
   page; refused, failed and foreign look alike to it, but for the time they take. Six documents at once a page, 24 in all, 128
   frames, 16 deep, 64 MiB each. A frame of the web shows no file of this computer. Still open: a frame of the page's origin is
-  under the page's policies and not its own (AETHER-FRAME-CSP-OWN); a page with a name counts as the internet's even at home, and
-  nobody is asked (AETHER-ADDRESS-SPACE).
+  under the page's policies and not its own (AETHER-FRAME-CSP-OWN).
+- [x] **A page is where it was fetched from** (SR1893, `security/address.rs`). This computer, a private network or the internet: the
+  class of the address the connection was made to, looked up once and dialled as found, kept with the document and never asked for
+  by its name again. A name that points somewhere else the next time changes nothing for the page, and gives it no way there.
 - [x] **Who has the person's keys (AETHER-FRAME-FOCUS-TAKE, -TAB, LEDGER SR1774).** The page's own record, never a frame's word. A
   hostile frame cannot take the focus by script, hear a key typed anywhere else, or learn that it was refused; it cannot move the
   focus by an answer to a Tab it was not given, twice, or late. It can keep the keys once the person has clicked or tabbed into it,

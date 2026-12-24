@@ -12,12 +12,15 @@
 
 use super::http::{Error, Url};
 use http_core::{h1::ResponseHead, host::Request};
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 /// What one hop carries.
 #[derive(Clone, Debug, Default)]
 pub struct Carry {
     pub cookie: Option<String>,
+    /// The addresses to connect to, and to no other; empty: the host is looked up (SR1893).
+    pub at: Vec<SocketAddr>,
 }
 
 /// Asked on the thread that sends, once a hop.
@@ -33,10 +36,25 @@ pub(crate) type Hook = Option<Arc<dyn Hops>>;
 pub(crate) fn before(hook: &Hook, wire: &mut Request) -> Result<(), Error> {
     let Some(h) = hook else { return Ok(()) };
     let carry = h.before(&wire.url, &wire.method).map_err(Error::new)?;
+    wire.at = carry.at;
     if let Some(c) = carry.cookie.filter(|_| !wire.headers.contains("cookie")) {
         let _ = wire.headers.set("Cookie", &c);
     }
     Ok(())
+}
+
+/// The same off the caller's thread, which may be the one that draws: a rule may look a name up.
+pub(crate) async fn before_elsewhere(hook: &Hook, mut wire: Request) -> Result<Request, Error> {
+    if hook.is_none() {
+        return Ok(wire);
+    }
+    let (hook, (tx, rx)) = (hook.clone(), tokio::sync::oneshot::channel());
+    let t = std::thread::Builder::new().name("http-before".into()).spawn(move || {
+        let r = before(&hook, &mut wire).map(|()| wire);
+        let _ = tx.send(r);
+    });
+    t.map_err(|e| Error::new(e.to_string()))?;
+    rx.await.map_err(|_| Error::new("the rule of a request failed"))?
 }
 
 pub(crate) fn after(hook: &Hook, req: &Request, head: &ResponseHead) {
@@ -65,7 +83,7 @@ mod tests {
             if url.pathname() == "/no" {
                 return Err("not this one".into());
             }
-            Ok(Carry { cookie: Some(format!("for={}", &url.pathname()[1..])) })
+            Ok(Carry { at: Vec::new(), cookie: Some(format!("for={}", &url.pathname()[1..])) })
         }
         fn after(&self, url: &Url, _: &str, set: &[&str]) {
             self.0.lock().unwrap().push(format!("{} set {}", url.pathname(), set.join(",")));
@@ -145,5 +163,43 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!((drain(&told.0), drain(&seen)), (vec!["GET /old".to_string(), "/old set from=old".into()], vec!["/old for=old".to_string()]));
+    }
+
+    /// SR1893: the addresses a rule gives are the ones connected to, and a connection that is kept open for one of them serves no
+    /// request that was given another.
+    #[test]
+    fn the_address_given_is_the_one_dialled() {
+        struct To(Mutex<Vec<std::net::SocketAddr>>);
+        impl Hops for To {
+            fn before(&self, _: &Url, _: &str) -> Result<Carry, String> {
+                Ok(Carry { cookie: None, at: vec![self.0.lock().unwrap()[0]] })
+            }
+            fn after(&self, _: &Url, _: &str, _: &[&str]) {}
+        }
+        let one = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = one.local_addr().unwrap().port();
+        let two = std::net::TcpListener::bind(("127.0.0.2", port)).unwrap();
+        for l in [one, two] {
+            let me = l.local_addr().unwrap().ip().to_string();
+            std::thread::spawn(move || {
+                for mut c in l.incoming().flatten() {
+                    let me = me.clone();
+                    std::thread::spawn(move || {
+                        let mut b = [0u8; 4096];
+                        while c.read(&mut b).is_ok_and(|n| n > 0) {
+                            let _ = write!(c, "HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nContent-Length: {}\r\n\r\n{me}", me.len());
+                        }
+                    });
+                }
+            });
+        }
+        let to = Arc::new(To(Mutex::new(Vec::new())));
+        let (rt, url) = (tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap(), format!("http://name.test:{port}/"));
+        let (c, d) = (blocking::ClientBuilder::new().hops(to.clone()).build().unwrap(), Client::builder().no_proxy().hops(to.clone()).build().unwrap());
+        for at in ["127.0.0.1", "127.0.0.2", "127.0.0.2", "127.0.0.1"] {
+            *to.0.lock().unwrap() = vec![std::net::SocketAddr::new(at.parse().unwrap(), port)];
+            assert_eq!(c.get(&url).send().unwrap().text().unwrap(), at);
+            assert_eq!(rt.block_on(async { d.get(&url).send().await.unwrap().text().await.unwrap() }), at);
+        }
     }
 }

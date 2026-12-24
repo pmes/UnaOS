@@ -11,10 +11,12 @@
 //! records the [`Initiator`] when a navigation is staged, keeps it with the entry of the session history that came of it, and hands
 //! it to the shell with the navigation. Script has no say in it: nothing outside this crate makes one but [`Initiator::person`].
 
-use super::{origin::{site_of, Origin}, page_sandboxed, RequestContext};
+use super::{address::Found, origin::{site_of, Origin}, page_sandboxed, RequestContext};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Initiator(Who);
+/// `Found`: where the document it leads to is, once that is asked for; it goes with the navigation from the shell's fetch to the
+/// engine's load (SR1893).
+#[derive(Clone, Debug, Default)]
+pub struct Initiator(Who, Found);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 enum Who {
@@ -37,18 +39,34 @@ impl Initiator {
         if url.is_empty() {
             return Initiator::person();
         }
-        Initiator(if page_sandboxed() { Who::NoOrigin } else { Who::Document(url.to_string()) })
+        Initiator(if page_sandboxed() { Who::NoOrigin } else { Who::Document(url.to_string()) }, Found::default())
     }
 
     /// A frame's document, by its origin as its own engine says it.
     pub(crate) fn frame(origin: &str) -> Initiator {
-        Initiator(if origin.starts_with("http") { Who::Document(origin.to_string()) } else { Who::NoOrigin })
+        Initiator(if origin.starts_with("http") { Who::Document(origin.to_string()) } else { Who::NoOrigin }, Found::default())
+    }
+
+    /// Where the document it led to was found.
+    pub(crate) fn found(&self, url: &str) -> Option<super::address::Space> {
+        self.1.of(url)
+    }
+
+    /// Before it is asked for: what was found by an earlier request is not known of this one.
+    pub(crate) fn forget(&self) {
+        self.1.set("", None);
+    }
+
+    /// The same cause, for another request: what is found for one is not known of the other.
+    pub(crate) fn again(&self) -> Initiator {
+        Initiator(self.0.clone(), Found::default())
     }
 
     /// The request of the navigation.
     pub fn context(&self) -> RequestContext {
         let (url, origin) = match &self.0 {
-            Who::Person => return RequestContext::none(),
+            // An address typed is asked for with everything; it is a navigation all the same.
+            Who::Person => return RequestContext { mode: "navigate".into(), destination: "document".into(), found: self.1.clone(), ..RequestContext::none() },
             Who::Document(u) => (u.clone(), Origin::of(u)),
             Who::NoOrigin => (String::new(), Origin::opaque()),
         };
@@ -61,6 +79,7 @@ impl Initiator {
             client_origin: origin,
             mode: "navigate".into(),
             destination: "document".into(),
+            found: self.1.clone(),
             ..RequestContext::none()
         }
     }
@@ -74,7 +93,7 @@ pub(crate) struct Trail(Vec<Initiator>);
 impl Trail {
     /// A new entry at `index`; what was after the one before it is gone.
     pub(crate) fn arrived(&mut self, index: usize, from: Initiator) {
-        self.0.resize(index, Initiator(Who::NoOrigin));
+        self.0.resize(index, Initiator(Who::NoOrigin, Found::default()));
         self.0.push(from);
     }
 
@@ -86,6 +105,6 @@ impl Trail {
 
     /// An entry nothing is known of is nobody's, never a person's.
     pub(crate) fn at(&self, index: usize) -> Initiator {
-        self.0.get(index).cloned().unwrap_or(Initiator(Who::NoOrigin))
+        self.0.get(index).cloned().unwrap_or(Initiator(Who::NoOrigin, Found::default()))
     }
 }

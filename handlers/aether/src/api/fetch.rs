@@ -275,7 +275,8 @@ pub fn policed_send(req: &HttpReq, ctx: &crate::security::RequestContext) -> Res
         }
         // SR1773: a frame of a page from the internet does not reach into the person's own network, by no hop.
         if ctx.destination == "iframe" {
-            let at = crate::security::address::vet(ctx, &url)?;
+            let host = url::Url::parse(&url).map(|u| u.hostname()).unwrap_or_default();
+            let at: Vec<_> = crate::security::address::vet(ctx, &url)?.into_iter().map(|a| (host.clone(), a)).collect();
             if !at.is_empty() {
                 c = client(req, at)?;
             }

@@ -213,6 +213,8 @@ pub fn set_document_headers(url: &str, headers: &[(String, String)]) {
 pub struct Came {
     id: u64,
     headers: DocHeaders,
+    /// The class of the address it was fetched from (SR1893).
+    space: Option<address::Space>,
 }
 
 impl Came {
@@ -220,13 +222,19 @@ impl Came {
     pub(crate) fn of(url: &str) -> Came {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let headers = pending_headers().lock().ok().and_then(|m| m.get(url.split('#').next().unwrap_or(url)).cloned()).unwrap_or_default();
-        Came { id: N.fetch_add(1, std::sync::atomic::Ordering::Relaxed), headers }
+        let space = address::arrived().or_else(|| crate::frame_identity::get().and_then(|i| i.space));
+        Came { id: N.fetch_add(1, std::sync::atomic::Ordering::Relaxed), headers, space }
     }
 }
 
 /// This thread's document (number 0: no script engine has one).
 fn came() -> std::rc::Rc<Came> {
     crate::js::page(|p| p.came.clone()).unwrap_or_default()
+}
+
+/// Where this thread's document came from, when that is known.
+pub(crate) fn page_space() -> Option<address::Space> {
+    came().space
 }
 
 /// Whether the page's own policy leaves it without an origin.
@@ -392,6 +400,10 @@ pub struct RequestContext {
     pub referrer_policy: ReferrerPolicy,
     pub integrity: String,
     pub policies: Arc<csp::PolicyList>,
+    /// Where the client's document came from, when that is known (SR1893).
+    pub space: Option<address::Space>,
+    /// For a request for a document: where it is found.
+    pub found: address::Found,
 }
 
 impl RequestContext {
@@ -409,6 +421,8 @@ impl RequestContext {
             referrer_policy: ReferrerPolicy::Empty,
             integrity: String::new(),
             policies: Arc::new(csp::PolicyList::default()),
+            space: None,
+            found: Default::default(),
         }
     }
 
@@ -434,6 +448,8 @@ impl RequestContext {
             referrer_policy: document_referrer_policy(),
             integrity: String::new(),
             policies,
+            space: page_space(),
+            found: Default::default(),
             client_url: url,
         }
     }
@@ -462,6 +478,8 @@ impl RequestContext {
             referrer_policy,
             integrity: String::new(),
             policies,
+            space: page_space(),
+            found: Default::default(),
             client_url: url,
         }
     }

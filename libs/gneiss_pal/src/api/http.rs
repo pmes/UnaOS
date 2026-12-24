@@ -46,7 +46,7 @@ use http_core::cache::{self as hcache, Decision, Entry};
 use http_core::h1::ResponseHead;
 use http_core::host::{self, Agent, AgentConfig, Event, EventSink, Next, PeerSlot, WithPeer};
 pub use http_core::cache::CacheMode;
-use super::hops::{after as hop_after, before as hop_before, Hook, Hops};
+use super::hops::{after as hop_after, before as hop_before, before_elsewhere, Hook, Hops};
 /// NETDEBT (SR97): the answering connection's TLS peer ([`Response::peer_chain`]).
 pub use http_core::host::PeerChain;
 pub use http_core::cookie::{CookieContext, CookieJar};
@@ -533,7 +533,7 @@ fn revalidate_detached(agent: Agent, mut wire: host::Request, hc: HopCache, hops
     let _ = std::thread::Builder::new().name("http-revalidate".into()).spawn(move || {
         let (tx, rx) = std::sync::mpsc::sync_channel::<Event>(16);
         if hop_before(&hops, &mut wire).is_err() { return; } // SR1892
-        super::dial::asked(&wire.url, &agent.config().resolve); agent.dispatch(&wire, Box::new(tx));
+        super::dial::asked_for(&wire, &agent.config().resolve); agent.dispatch(&wire, Box::new(tx));
         let Ok(Event::Head(head)) = rx.recv() else { return };
         hop_after(&hops, &wire, &head);
         if let AfterHead::Net(Some(mut tee)) = hop_head(Some(hc), &wire, &head) {
@@ -772,7 +772,7 @@ impl RequestBuilder {
             mode: self.cache_mode,
             partition: self.partition.unwrap_or_else(|| hcache::site_of(&url)),
         });
-        Ok((self.client.agent, host::Request { method: self.method, url, headers: self.headers, body: self.body }, ctx, self.client.hops))
+        Ok((self.client.agent, host::Request { method: self.method, url, headers: self.headers, body: self.body, at: Vec::new() }, ctx, self.client.hops))
     }
 
     /// Send, following redirects (RFC 9110 §15.4 / Fetch rules), keeping cookies, and consulting the cache
@@ -790,11 +790,11 @@ impl RequestBuilder {
                     }
                     e
                 }
-                HopStart::Net(mut wire, hc) => {
-                    hop_before(&hook, &mut wire)?;
+                HopStart::Net(wire, hc) => {
+                    let wire = before_elsewhere(&hook, wire).await?;
                     let (tx, mut rx) = tokio::sync::mpsc::channel::<Event>(16);
                     let peer: PeerSlot = Arc::new(Mutex::new(None));
-                    super::dial::asked(&wire.url, &agent.config().resolve); agent.dispatch(&wire, Box::new(WithPeer::new(TokioSink(tx), peer.clone())));
+                    super::dial::asked_for(&wire, &agent.config().resolve); agent.dispatch(&wire, Box::new(WithPeer::new(TokioSink(tx), peer.clone())));
                     let head = match rx.recv().await {
                         Some(Event::Head(h)) => h,
                         Some(Event::End(Err(e))) => return Err(e.into()),
@@ -1210,7 +1210,7 @@ pub mod blocking {
                 partition: self.partition.unwrap_or_else(|| hcache::site_of(&url)),
             });
             let (agent, hook) = (self.agent, self.hops);
-            let mut req = host::Request { method: self.method, url, headers: self.headers, body: Arc::new(self.body) };
+            let mut req = host::Request { method: self.method, url, headers: self.headers, body: Arc::new(self.body), at: Vec::new() };
             let mut hops = 0;
             let mut mode_override = None;
             loop {
@@ -1226,7 +1226,7 @@ pub mod blocking {
                         hop_before(&hook, &mut wire)?;
                         let (tx, rx) = sync_channel::<Event>(16);
                         let peer: PeerSlot = Arc::new(Mutex::new(None));
-                        crate::api::dial::asked(&wire.url, &agent.config().resolve); agent.dispatch(&wire, Box::new(WithPeer::new(tx, peer.clone())));
+                        crate::api::dial::asked_for(&wire, &agent.config().resolve); agent.dispatch(&wire, Box::new(WithPeer::new(tx, peer.clone())));
                         let head = match rx.recv() {
                             Ok(Event::Head(h)) => h,
                             Ok(Event::End(Err(e))) => return Err(e.into()),

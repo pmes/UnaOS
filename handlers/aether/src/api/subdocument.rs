@@ -97,7 +97,10 @@ pub fn fetch_frame(url: &str, asks: crate::security::RequestContext) -> Result<G
 }
 
 fn exchange(req: &HttpReq, asks: &crate::security::RequestContext, log: &LogGuard) -> Result<Got, String> {
-    let Exchange { mut resp, headers, url, .. } = policed_send(req, asks)?;
+    let Exchange { mut resp, mut headers, url, .. } = policed_send(req, asks)?;
+    // SR1893: where it was found goes with its fields, under a name no answer can have.
+    headers.retain(|(k, _)| !k.starts_with(':'));
+    headers.extend(asks.found.of(&url).map(|s| (crate::security::address::FIELD.to_string(), s.name().to_string())));
     let status = resp.status().as_u16();
     log.head(status, &headers);
     let field = |n: &str| headers.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone()).unwrap_or_default();

@@ -174,6 +174,7 @@ pub async fn fetch_document_any(input: &str) -> Result<(Doc, String)> {
 
 /// The same, caused by `from` (SR1896).
 async fn fetch_document_from(input: &str, from: &Initiator) -> Result<(Doc, String)> {
+    from.forget();
     if input.starts_with("file://") {
         if let Some(opened) = crate::chrome::host::open_archive(input) { return opened.map(|(html, url)| (Doc::Text(html), url)); } // PAGESAVECOMPLETE (SR398): a .mhtml / .mht file URL opens as its archive (chrome::host); every other file stays refused
         if let Some(opened) = crate::chrome::host::open_local(input) { return opened; } // SAVERECENTOPEN (SR403): a .html / .htm file URL opens under the archive's sandbox CSP (chrome::host); OPENANYTYPE (SR408): a text, image, media or PDF file too; any other file is named on the console and refused below
@@ -371,6 +372,7 @@ pub async fn post_document_typed(url: &str, content_type: &str, body: &str) -> R
 
 /// The same, caused by `from`: a form of another site posts without the person's Strict and Lax cookies (SR1896).
 pub async fn post_document_from(url: &str, content_type: &str, body: &str, from: &Initiator) -> Result<(String, String)> {
+    from.forget();
     let response = client(from.context())
         .post(url)
         .header("Content-Type", content_type)
