@@ -207,4 +207,27 @@ fn no_road_to_a_copy() {
     assert_eq!(eval(&mut e, "seen.join() + told.join()"), "");
 }
 
+/// Text onto the clipboard (SR1889), both ways, with `allow` and without: a frame that may not write does not by any name it can
+/// call, one that may writes only when the person has just acted in it; and the page cannot have it write by a word.
+#[test]
+fn the_road_to_the_clipboard() {
+    let inner = "<title>frame</title><script>function tries() { var n = []; for (const w of [window, parent, top]) { try { n.push(w.__clipboard('write', 'by the native')) } catch (e) { n.push(e.name) } }\
+        navigator.clipboard.writeText('by the frame').then(() => 0, e => e.name).then(r => top.postMessage(n.concat(r).join(), '*')) } onclick = tries; onmessage = tries</script>";
+    let no = "false,SecurityError,SecurityError,NotAllowedError";
+    for (allow, clicked, text) in [("", no, None), ("allow=clipboard-write", "true,SecurityError,SecurityError,0", Some("by the frame"))] {
+        let mut e = load(&format!("<iframe id=i sandbox=allow-scripts {allow} srcdoc=\"{}\"></iframe>", attr(inner)));
+        eval(&mut e, "i.contentWindow.postMessage(1, '*'); 0");
+        quiet(&mut e);
+        assert_eq!(eval(&mut e, "told.splice(0).join('|')"), no, "{allow}: the page had it try");
+        assert!(e.clipboard_written().is_none());
+        let at: Vec<f64> = eval(&mut e, "var r = i.getBoundingClientRect(); [r.left + 20, r.top + 20].join()").split(',').map(|v| v.parse().unwrap()).collect();
+        e.handle_event(Event::MouseDown(at[0], at[1]));
+        e.handle_event(Event::MouseUp(at[0], at[1]));
+        quiet(&mut e);
+        assert_eq!(eval(&mut e, "told.join('|')"), clicked, "{allow}: the person clicked in it");
+        let got = e.clipboard_written().map(|m| if let bandy::SMessage::BrowserClipboardSet(t) = m { t } else { String::new() });
+        assert_eq!(got.as_deref(), text, "{allow}");
+    }
+}
+
 mod loopback; // SR1885: no request leaves this computer

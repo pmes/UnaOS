@@ -80,6 +80,12 @@ impl AetherEngine {
         }
     }
 
+    /// Whether this page is the one the person sees: one behind another tab writes nothing to the clipboard (SR1889).
+    pub fn set_shown(&mut self, shown: bool) {
+        let _pg = js::scope(&self.js_engine);
+        js::page(|p| p.behind = !shown);
+    }
+
     /// The text a frame answered the person's last copy with, for the shell's clipboard; once.
     pub fn take_copied(&mut self) -> Option<bandy::SMessage> {
         self.steps.copied.take().map(bandy::SMessage::BrowserClipboardSet)

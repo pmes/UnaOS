@@ -22,3 +22,15 @@ N6 no cap at all: RED rc=101 a_foreign_copy_has_a_cap | 'assertion `left == righ
 N8 the answer does not go up: RED rc=101 a_foreign_frame_in_a_foreign_frame | 'assertion `left == right` failed   left: None' | reverted, unchanged
 N9 Ctrl+A stays with the page: RED rc=101 a_foreign_frame_selects_and_copies | 'assertion `left == right` failed: Ctrl+A with the focus in it   left: Some("frame words here")' | reverted, unchanged
 N1 again, the test asks for it now: RED rc=101 frame_copy::tests::frame_copy_answers_are_checked | 'assertion `left == right` failed: another number, while that copy is outstanding   left: 3' | reverted, unchanged
+N7 again, the test asks for it now: RED rc=101 script_copies_nothing | "a script's text does not pass for the person's copy" | reverted, unchanged
+P1 no action is needed: RED rc=101 a_page_writes_when_the_person_acted_in_it | 'assertion `left == right` failed: the native asks too   left: "true"' | reverted, unchanged
+P2 the action holds for ten seconds: RED rc=101 a_page_writes_when_the_person_acted_in_it | 'assertion `left == right` failed   left: "4500 ok undefined; 5500 ok undefined"' | reverted, unchanged
+P3 no focus is needed: RED rc=101 a_frame_without_the_focus_writes_nothing | 'assertion `left == right` failed:    left: "page ok undefined,told ok"' | reverted, unchanged
+P4 allow is not looked at in the frame: RED rc=101 a_foreign_frame_writes_only_when_allowed, allow_is_read_when_the_frame_loads | 'assertion `left == right` failed: sandbox=allow-scripts   left: "f ok"' | reverted, unchanged
+P5 a page behind writes: RED rc=101 a_page_writes_when_the_person_acted_in_it | 'assertion `left == right` failed   left: "behind ok undefined"' | reverted, unchanged
+P6 no cap: RED rc=101 a_write_has_a_cap | 'assertion `left == right` failed   left: "w ok undefined"' | reverted, unchanged
+P7 a key counts after its listeners: RED rc=101 a_page_writes_when_the_person_acted_in_it | 'assertion `left == right` failed: a key is an action   left: ("a NotAllowedError", None)' | reverted, unchanged
+P8 the page's side takes the frame's word: allow: RED rc=101 js::clipboard::tests::frame_wrote_is_checked | 'assertion `left == right` failed: allowed: false   left: Some(1)' | reverted, unchanged
+P9 the page's side takes the frame's word: focus: RED rc=101 js::clipboard::tests::frame_wrote_is_checked | 'assertion `left == right` failed: the focus has gone elsewhere   left: Some(1)' | reverted, unchanged
+P10 the page's side takes the frame's word: the action: RED rc=101 js::clipboard::tests::frame_wrote_is_checked | 'assertion `left == right` failed: it has the focus and no click   left: Some(1)' | reverted, unchanged
+P11 the page's side has no cap: RED rc=101 js::clipboard::tests::frame_wrote_is_checked | 'assertion `left == right` failed: one over   left: Some(1048577)' | reverted, unchanged

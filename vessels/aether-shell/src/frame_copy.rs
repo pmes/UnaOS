@@ -40,3 +40,36 @@ async fn framecopy_reaches_the_clipboard_once() {
         assert!(tab.engine.take_copied().is_none());
     }
 }
+
+/// AETHER-CLIPBOARD-WRITE (LEDGER SR1889): what a page writes in a click reaches the clipboard from the tab in front; behind another
+/// one the page is refused, and nothing waits for it to come forward.
+#[tokio::test]
+async fn clipboardwrite_from_the_tab_in_front() {
+    aether::storage::init_root(std::env::temp_dir(), "framecopy");
+    let front = Arc::new(AtomicU64::new(7));
+    let bus = Synapse::new();
+    let mut hears = bus.subscribe();
+    let (reports, _r) = tokio::sync::mpsc::unbounded_channel();
+    let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut tab = Tab::new(7, bus, front.clone(), reports, rx);
+    tab.engine.load_html("http://writes.test/", "<body style='margin:0'><button style='position:absolute;left:0;top:0;width:100px;height:50px' onclick=\"navigator.clipboard.writeText('written').then(() => said.push('ok'), e => said.push(e.name))\">b</button><script>var said = []</script>", true);
+    let mut seen = Vec::new();
+    for (at, want) in [(7u64, "ok"), (8, "NotAllowedError"), (7, "ok")] {
+        front.store(at, Ordering::Relaxed);
+        for turn in 0..12 {
+            if turn == 2 {
+                tab.engine.handle_event(aether::api::events::Event::MouseDown(20.0, 20.0));
+                tab.engine.handle_event(aether::api::events::Event::MouseUp(20.0, 20.0));
+            }
+            aether::event_loop::settle(tab.engine.js_engine.as_mut().unwrap(), 50);
+            tab.frame();
+        }
+        while let Ok(m) = hears.try_recv() {
+            if let SMessage::BrowserClipboardSet(t) = m {
+                seen.push((at, t));
+            }
+        }
+        assert_eq!(tab.engine.js_engine.as_mut().unwrap().eval_string("said.pop()").unwrap(), want);
+    }
+    assert_eq!(seen, [(7, "written".to_string()), (7, "written".to_string())]);
+}

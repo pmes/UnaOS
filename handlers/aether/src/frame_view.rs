@@ -404,6 +404,7 @@ impl AetherEngine {
                 let Some((id, p)) = self.remote_at(x, y) else { return false };
                 self.views.grab = Some(id);
                 frames::with_post(|post| post.hub.clone()).use_it(frames::wid_of(id).unwrap_or(0));
+                frames::remote(id, |r| r.given = Some(std::time::Instant::now()));
                 // The frame's engine moves the focus there; here it goes to the `<iframe>`.
                 self.give(id, Order::Event(Event::MouseDown(p.0, p.1)));
                 let el = frames::get(id).and_then(|c| c.container).zip(self.document.clone()).map(|(el, d)| d.node_at(html_core::NodeId(el)));
@@ -426,6 +427,7 @@ impl AetherEngine {
             Event::KeyDown(_) | Event::Text(_) => {
                 let Some(id) = self.focused_node.as_ref().and_then(|n| frames::by_container(n.id().0)).filter(|id| frames::is_remote(*id)) else { return false };
                 frames::with_post(|post| post.hub.clone()).use_it(frames::wid_of(id).unwrap_or(0));
+                frames::remote(id, |r| r.given = Some(std::time::Instant::now()));
                 match e {
                     Event::KeyDown(k) if crate::frame_tab::is_tab(k).is_some() && self.tab_is_stuck(id) => self.tab_on(id, crate::frame_tab::is_tab(k) == Some(true)),
                     Event::KeyDown(k) if crate::api::uievents::text_follows(k) => self.views.key = Some((id, k.clone())),

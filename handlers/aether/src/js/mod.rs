@@ -283,6 +283,8 @@ pub(crate) struct PageState {
     pub media_muted: HashMap<usize, bool>,
     /// The viewport layout reads (width, height) and the page's external stylesheets.
     pub viewport: (f32, f32),
+    /// Another tab is in front of this page (SR1889).
+    pub behind: bool,
     pub external_css: Vec<String>,
     pub scroll: (f64, f64),
     /// Laid-out tree cache keyed by `version`.

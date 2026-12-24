@@ -96,6 +96,8 @@ pub struct Remote {
     pub picture: Option<ChildSurface>,
     pub loaded: bool,
     pub cursor: Option<String>,
+    /// When the person last pressed or typed in it, by what this engine gave it.
+    pub given: Option<std::time::Instant>,
     /// Kept for the day the engine fails: the document is then shown without script.
     pub document: Document,
 }
@@ -189,7 +191,7 @@ impl Remote {
         };
         // The stack a page's own thread has room for, and what the cost was measured with.
         std::thread::Builder::new().name("aether-frame".into()).stack_size(16 << 20).spawn(thread).map_err(|e| e.to_string())?;
-        Ok(Remote { wid, engine, orders, state, back: Some(back), size, picture: None, loaded: false, cursor: None, document })
+        Ok(Remote { wid, engine, orders, state, back: Some(back), size, picture: None, loaded: false, cursor: None, given: None, document })
     }
 
     pub fn order(&self, o: Order) {

@@ -2377,7 +2377,7 @@ const PLATFORM_DENIALS: &str = r#"
         query(d) {
             return new Promise(function (res, rej) {
                 var n = d && typeof d === 'object' && d.name !== undefined ? String(d.name) : undefined;
-                var st = GRANTED.indexOf(n) >= 0 ? 'granted' : DENIED.indexOf(n) >= 0 ? 'denied' : null;
+                var st = n === 'clipboard-write' && !__clipboard('may') ? 'denied' : GRANTED.indexOf(n) >= 0 ? 'granted' : DENIED.indexOf(n) >= 0 ? 'denied' : null;
                 if (st === null) { rej(new TypeError("Failed to execute 'query' on 'Permissions': The provided value '" + n + "' is not a valid enum value of type PermissionName.")); return; }
                 gap('permissions-denied-by-engine');
                 res(new PermissionStatus(TOKEN, n, st));

@@ -184,6 +184,11 @@ pub fn realm_of_node(n: usize) -> u32 {
     tree::by_document(dom::node_document(n)).and_then(realm_of).unwrap_or(0)
 }
 
+/// The document of realm `r`'s window.
+pub(in crate::js) fn document_of_realm(r: u32) -> usize {
+    document_of(ctx_of_realm(r))
+}
+
 /// Runs `f` with realm `r` the running one.
 pub fn in_realm<R>(vm: &mut Vm, r: u32, f: impl FnOnce(&mut Vm) -> R) -> R {
     let saved = std::mem::replace(&mut vm.cur_realm, r);

@@ -1612,6 +1612,10 @@ pub fn user_key(vm: &mut Vm, focused: Option<usize>, ty: &str, k: &crate::api::u
     let e = new_event(vm, "KeyboardEvent", ty, true, true, Some(init));
     set_flag(vm, e, F_COMPOSED, true);
     let r = root(vm, Value::Object(e));
+    let acts = ty == "keydown" && !matches!(k.key.as_str(), "Escape" | "Shift" | "Control" | "Alt" | "Meta" | "AltGraph" | "CapsLock" | "Fn" | "NumLock" | "ScrollLock" | "Symbol");
+    if acts {
+        super::activation::note(); // before the event is dispatched (HTML 6.4.3): its listener acts for the person (SR1889)
+    }
     let (ok, _) = dispatch(vm, e, TargetKey::Node(t));
     unroot(vm, r);
     unroot(vm, ri);
@@ -1623,8 +1627,7 @@ pub fn user_key(vm: &mut Vm, focused: Option<usize>, ty: &str, k: &crate::api::u
             if ok {
                 super::closewatcher::close_request(vm);
             }
-        } else if !matches!(k.key.as_str(), "Shift" | "Control" | "Alt" | "Meta" | "AltGraph" | "CapsLock" | "Fn" | "NumLock" | "ScrollLock" | "Symbol") {
-            super::activation::note();
+        } else if acts {
             super::closewatcher::note_user_activation(vm);
         }
     }
