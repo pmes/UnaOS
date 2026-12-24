@@ -508,3 +508,49 @@ fn heifstream_the_coded_pictures_own_colours() {
     icc_core::code_points_to_srgb(12, 13).unwrap().apply_rgba(&mut want);
     assert!(stored("vui-12-13-6.hevc") == want && want != plain, "the stored small picture");
 }
+
+/// HEIF-STREAM-PEAK (LEDGER SR1861): a photo's brightest light stated only in its coded picture (AV1's HDR_CLL metadata) changes nothing,
+/// as in Chromium (measured: docs/dev/evidence/wave36-seat/matrixtrash/peak-rig/peak.txt); a `clli` box is what counts, and alone. By the
+/// thumbnail's road and by Facet's.
+#[test]
+fn heifpeak_only_the_box_counts() {
+    let b = std::fs::read(format!("{}/tests/data/stream-9-16.avif", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let h = demux_core::heif::parse_heif(&b).unwrap();
+    let of = h.item(h.primary).unwrap();
+    let (av1c, data, (w, ht)) = (of.av1c.clone().unwrap(), h.data(&b, of).unwrap(), of.ispe.unwrap());
+    // Behind the sequence header (OBU type 1), before the picture.
+    let coded = |cll: u16| {
+        let obu = |at: usize| {
+            assert_eq!(data[at] & 6, 2, "it says its size and has no extension");
+            let n = data[at + 1..].iter().position(|b| b & 128 == 0).unwrap() + 1;
+            let len = data[at + 1..at + 1 + n].iter().rev().fold(0usize, |v, b| v << 7 | (b & 127) as usize);
+            (data[at] >> 3 & 15, at + 1 + n + len)
+        };
+        let (mut t, mut end) = obu(0);
+        while t != 1 {
+            (t, end) = obu(end);
+        }
+        let [a, b] = cll.to_be_bytes();
+        [&data[..end], &[0x2a, 6, 1, a, b, a, b, 0x80], &data[end..]].concat()
+    };
+    let file = |data: &[u8], more: Vec<Vec<u8>>| {
+        let props = [vec![build::av1c(&av1c), build::ispe(w, ht)], more].concat();
+        build::avif(1, &[ItemSpec { kind: *b"av01", data: data.to_vec(), props, ..Default::default() }])
+    };
+    let both = |b: Vec<u8>| {
+        let Thumb::Still { pic, .. } = shown(&b, &Caps::HOST).0 else { panic!() };
+        assert!(pic.rgba == decode_heif(&b).unwrap().rgba, "the thumbnail's road and Facet's");
+        pic.rgba
+    };
+    for colr in [vec![], vec![build::nclx(9, 16, 0, true)]] {
+        let with = |data: &[u8], cll: Option<u16>| both(file(data, [colr.clone(), cll.map(|c| build::clli(c, 90)).into_iter().collect()].concat()));
+        let none = with(&data, None);
+        for c in [250, 400, 1000] {
+            assert!(with(&coded(c), None) == none, "{c} nits in the picture alone");
+        }
+        for (boxed, other) in [(250, 1000), (400, 250)] {
+            assert!(with(&data, Some(boxed)) != none, "a box counts");
+            assert!(with(&coded(other), Some(boxed)) == with(&data, Some(boxed)), "and alone: {boxed} beside {other} in the picture");
+        }
+    }
+}
