@@ -619,3 +619,62 @@ fn windowtrash_what_is_asked_and_what_is_said() {
     (0..trash::UNDO + 3).for_each(|_| r.key(Key::Undo));
     assert_eq!((r.w.note(), r.d.bin.as_ref().unwrap().said.len()), (Some(trash::NOTHING), 3 * trash::UNDO));
 }
+
+/// Words as bars, as long as the text, cut at their columns and at the picture's edges as the shaped ones are.
+struct Bars;
+impl usage_core::face::Text for Bars {
+    fn text(&mut self, px: &mut [u8], w: u32, h: u32, s: &str, x: i32, baseline: i32, rgba: [u8; 4], clip: (i32, i32)) {
+        let end = (x + 6 * s.chars().count() as i32).min(clip.1).min(w as i32);
+        for y in (baseline - 9).max(0)..(baseline + 3).min(h as i32) {
+            for x in x.max(clip.0).max(0)..end {
+                px[((y * w as i32 + x) * 4) as usize..][..4].copy_from_slice(&rgba);
+            }
+        }
+    }
+}
+/// A picture for everything that shows one, in the box asked for.
+struct Stills;
+impl Previews for Stills {
+    fn preview(&mut self, a: &Ask) -> Preview {
+        let (w, h) = (a.max_w, a.max_h * 3 / 4);
+        let rgba = (0..w * h).flat_map(|i| [i as u8, (i / w) as u8 * 3, a.path.len() as u8 * 9, 255]).collect();
+        Preview::Still { still: usage_core::card::Still { w, h, rgba, of: None }, length_ns: None }
+    }
+}
+
+/// NEW-WINDOW FRAMES (LEDGER SR1859): the list and the grid are painted straight into the window's picture. The digests are of the
+/// pictures the road over a picture of their own made (9f84c34d1): every scroll, with and without a selection, a card and a line at the foot.
+#[test]
+fn newwindow_the_same_pictures_as_by_the_longer_road() {
+    let digest = |mode: Mode, dark: bool| {
+        let (mut r, mut sum) = (Rig::new(), 0xcbf2_9ce4_8422_2325u64);
+        r.w.dark = dark;
+        r.key(Key::Down);
+        r.key(Key::Down);
+        r.key(Key::Enter);
+        r.key(Key::Down);
+        r.key(Key::Enter);
+        if mode == Mode::Grid {
+            r.key(Key::Char('g'));
+        }
+        for (w, h) in [(900, 600), (333, 170), (90, 60), (300, BAR_H), (300, 5)] {
+            r.on(Input::Resize { w, h });
+            for step in 0..14 {
+                match step {
+                    3 => r.key(Key::Down),
+                    6 => r.after(2 * DWELL_MS),
+                    9 => r.key(Key::Delete), // refused: the line at the foot
+                    _ => drop(r.w.scroll([7, 13, -5, 90][step % 4])),
+                }
+                r.after(browse::SETTLE_MS);
+                r.w.frame(&mut r.d, &mut Stills);
+                for b in r.w.paint(Some(&mut Bars)) {
+                    sum = (sum ^ b as u64).wrapping_mul(0x100_0000_01b3);
+                }
+            }
+        }
+        sum
+    };
+    let all = [digest(Mode::List, false), digest(Mode::List, true), digest(Mode::Grid, false), digest(Mode::Grid, true)];
+    assert_eq!(all.map(|d| format!("{d:016x}")), ["b82244e9ab97c7b0", "f1ba0f0fc1b56d79", "52b7bc2d07045c53", "f16e6792ba3eae0a"]);
+}

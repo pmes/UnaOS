@@ -1,0 +1,12 @@
+NEW-WINDOW FRAMES (SR1859). Release, 1920 x 1000, 5,000 long names, a fresh process each time (OPEN_ONE=list|grid, handlers/matrix/tests/open_cost.rs), processor
+time of the face's own thread, 8 processes each, load 6. A page is 4 KB touched for the first time.
+                     before (9f84c34d1)                       after
+list frame 1         13.0 to 18.9 ms, middle 13.6, 3,716 pages   8.8 to 14.3 ms, middle 9.4, 1,885 pages
+list frame 2          6.3 to  8.6 ms, middle  7.2, 3,667 pages   3.2 to  4.5 ms, middle 3.4, 1,833 pages
+grid frame 1         16.2 to 18.7 ms, middle 17.3, 3,716 pages  11.3 to 13.0 ms, middle 11.6, 1,883 pages
+grid frame 2         14.6 to 17.9 ms, middle 15.4, 3,735 pages  10.5 to 12.1 ms, middle 10.9, 1,890 pages
+grid frame 3          6.5 to 13.6 ms                              6.9 to 12.4 ms
+a frame after that   list 2.0, grid 3.2 ms                       list 1.2, grid 2.6 ms
+What is left of frame 1: 6 ms of names never seen (SHAPING), one picture of 7.6 MB touched for the first time (it goes out with the message).
+No window digest was in the tree. tests/window.rs `newwindow_the_same_pictures_as_by_the_longer_road` holds four, taken from the painting code
+of 9f84c34d1 put back for that one run: b82244e9ab97c7b0 (list), f1ba0f0fc1b56d79 (list, dark), 52b7bc2d07045c53 (grid), f16e6792ba3eae0a (grid, dark).

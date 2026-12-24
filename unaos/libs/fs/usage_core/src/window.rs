@@ -33,7 +33,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::browse::{CELL, DWELL_MS, Known, Mode, Pane, ROW_H, Reveal, Row, View, compose, content_h, grid_columns, item_rect, paint_list};
+use crate::browse::{CELL, DWELL_MS, Known, Mode, Pane, ROW_H, Reveal, Row, View, compose, content_h, grid_columns, item_rect, paint_list_on};
 use crate::card::Previews;
 use crate::face::{self, Effect, Face, Input, Key, Panel, Text, fill, tok};
 use crate::fresh::Changes;
@@ -571,11 +571,10 @@ impl Window {
                 let mut px = alloc::vec![0u8; (w as usize) * (h as usize) * 4];
                 let v = self.list.view();
                 let words = labels.as_mut().map(|t| &mut **t as &mut dyn Text);
-                let list = match self.list.mode() {
-                    Mode::List => paint_list(self.list.rows(), v, self.list.selected(), &|q| self.list.picture(q).cloned(), d, words),
-                    Mode::Grid => grid::paint(&self.list, d, words),
-                };
-                compose(&mut px, w, h, Rect::new(0, BAR_H, v.w, v.h), &list);
+                match self.list.mode() {
+                    Mode::List => paint_list_on(self.list.rows(), v, &mut px, h, BAR_H, self.list.selected(), &|q| self.list.picture(q).cloned(), d, words),
+                    Mode::Grid => grid::paint_on(&self.list, &mut px, h, BAR_H, d, words),
+                }
                 fill(&mut px, w, h, Rect::new(0, 0, w, BAR_H), tok(p::SURFACE_SIDEBAR, d));
                 fill(&mut px, w, h, Rect::new(0, BAR_H - 1, w, 1), tok(p::LINE_SUBTLE, d));
                 grid::paint_mark(&mut px, w, h, mark(w), self.list.mode(), d);
