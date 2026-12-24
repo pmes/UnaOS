@@ -125,7 +125,16 @@ pub fn key<X: Face>(view: &mut View<X>, k: &str) -> Option<bool> {
     let (moves, said) = match r.program {
         Some(p) => {
             view.make.job = Some(Job { doc: doc.clone(), work: view.make.work });
-            (p.moves, Said::Checking(0.0))
+            // Drawn where the part stands.
+            let mut moves = p.moves;
+            if let Some(f) = r.make_at {
+                for mv in &mut moves {
+                    if let Move::Rapid { to } | Move::Linear { to, .. } = mv {
+                        *to = f.at(to.x, to.y, to.z);
+                    }
+                }
+            }
+            (moves, Said::Checking(0.0))
         }
         None => {
             let why = r.failures.iter().find(|f| ops(&f.id)).map(|f| format!("{}: {}", f.id, f.fault.words()));

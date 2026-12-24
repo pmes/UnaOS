@@ -13,6 +13,8 @@
 //! None of these has `points=`, `outline=`, `profile=`, `top=` or `depth=`; with any of them the statement is the typed form, which is
 //! read, written and made as ever. An older build refuses the short form by its missing key.
 //!
+//! `turn` ([`crate::turning`]) is the lathe's, and says its own rules.
+//!
 //! What is up is up: the machine's Z is the design's. A feature that does not open upwards is refused, as is one that no longer stands
 //! on the body. A pattern's places are taken in its own order: number 1 first, a grid row by row; nothing is sorted, so a count that
 //! grows adds at the end. Every cut starts at the stock's top. A round outline becomes short straight sides that lie, by at most `chord`,
@@ -34,6 +36,8 @@ pub enum FromOp {
     Drill { peck: f64, tool: u32, feeds: Feeds },
     Pocket { stepover: f64, chord: f64, climb: bool, tool: u32, feeds: Feeds },
     Contour { chord: f64, tool: u32, feeds: Feeds },
+    /// MAKE-TURN (SR1959): [`crate::turning`]. Feeds are mm a turn.
+    Turn { step: f64, leave: f64, chord: f64, from: Option<f64>, to: Option<f64>, flip: bool, tool: u32, feed: f64, finish: f64, rpm: f64 },
 }
 
 /// What replay lends: the document, the body as it stands, the holes as placed, and an extrude's solved profile with its frame.
@@ -44,11 +48,11 @@ pub(crate) struct Lent<'a> {
     pub profile: &'a dyn Fn(&Stmt) -> Result<(Profile, Frame), Fault>,
 }
 
-fn no(s: String) -> Fault {
+pub(crate) fn no(s: String) -> Fault {
     Fault::Follow(s)
 }
 
-fn mm(v: f64) -> String {
+pub(crate) fn mm(v: f64) -> String {
     f64_text(libm::round(v * 1e4) / 1e4 + 0.0)
 }
 
@@ -309,6 +313,7 @@ pub(crate) fn follow(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol)
             }
             Ok((ops, Vec::new()))
         }
+        FromOp::Turn { .. } => Err(Fault::NotSweep),
         FromOp::Contour { chord, tool, feeds } => {
             if !(*chord > tol.lin) {
                 return Err(Fault::Make(make_core::Refusal::BadParameter { what: "chord not positive" }));
@@ -325,4 +330,14 @@ fn covered(b: &Brep, l: &[Vec3], g: &dyn Fn(Vec3) -> Vec3, z: f64, tol: Tol) -> 
     let (m, e) = ((p + q) * 0.5, q - p);
     let n = Vec3::new(-e.y, e.x, 0.0) * (1e-2 / e.mag());
     [m + n, m - n].iter().all(|q| matches!(brep_core::point_in_solid(b, Vec3::new(q.x, q.y, z + 1e-3), tol), Ok(brep_core::Where::Inside)))
+}
+
+/// The program of a short form, what a person should know of it, and where its frame stands where that is not the design's.
+pub(crate) fn made(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol) -> Result<(make_core::Program, Vec<String>, Option<Frame>), Fault> {
+    if let FromOp::Turn { .. } = how {
+        return crate::turning::turned(lent, how, on, m, tol).map(|(p, n, at)| (p, n, Some(at)));
+    }
+    let (ops, notes) = follow(lent, how, on, m, tol)?;
+    let p = crate::make::generate_all(&ops, m, make_core::Tol { lin: tol.lin, ang: tol.ang }).map_err(Fault::Make)?;
+    Ok((p, notes, None))
 }

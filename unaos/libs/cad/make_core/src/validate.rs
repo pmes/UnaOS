@@ -76,6 +76,24 @@ pub enum Refusal {
     CheckTooLarge { needs: u64, max: u64 },
     /// The caller stopped the check.
     Stopped,
+    // MAKE-TURN (SR1959): a lathe's.
+    /// A lathe's program on another machine (`lathe` false), or a program for another machine on a lathe.
+    NotThisMachine { at: usize, lathe: bool },
+    /// Nothing says how much of the bar the chuck holds.
+    ChuckNotSaid,
+    /// The tool comes `past` into the length the chuck holds.
+    InChuck { at: usize, past: f64 },
+    /// The tool cuts `past` the centre line.
+    PastCentre { at: usize, past: f64 },
+    /// The outline's wall at `z` stands at `wall` degrees to the axis and the tool's edge clears `edge`; `back`: it faces the chuck.
+    WallTooSteep { z: f64, wall: f64, edge: f64, back: bool },
+    /// The tool's nose does not go into the outline at `z`.
+    GrooveTooNarrow { z: f64, nose: f64 },
+    /// The bar is thinner than the part, on the radius; the bar ends short of the part's end.
+    BarTooThin { by: f64 },
+    BarTooShort { by: f64 },
+    /// One move cuts metal that lay `deep` under the surface, and the tool takes `max` at a pass.
+    CutTooDeep { at: usize, tool: u32, deep: f64, max: f64 },
     /// The program cannot be held against the part, by name.
     NotCheckable { what: &'static str },
 }
@@ -108,6 +126,12 @@ pub fn check(p: &Program, m: &Machine, tol: Tol, out: &mut Vec<Refusal>) -> Stat
     let mut bbox: Option<Aabb3> = None;
     let mut max_feed = 0.0f64;
     let mut pos: Option<Vec3> = None;
+    // MAKE-TURN (SR1959): a lathe takes a lathe's program and nothing else does.
+    let lathe = m.kind == crate::machine::MachineKind::Lathe2;
+    let turned = p.moves.first() == Some(&Move::Lathe);
+    if lathe != turned && !p.moves.is_empty() {
+        out.push(Refusal::NotThisMachine { at: 0, lathe });
+    }
 
     for (i, mv) in p.moves.iter().enumerate() {
         let (to, sweep_box, feed, rapid) = match mv {
@@ -174,7 +198,11 @@ pub fn check(p: &Program, m: &Machine, tol: Tol, out: &mut Vec<Refusal>) -> Stat
         }
 
         // A rapid below the safe Z over the stock.
-        if rapid {
+        if rapid && lathe {
+            if !crate::lathe::rapid_clear(m, tool.and_then(|t| t.turning()), from, to, tol) {
+                out.push(Refusal::RapidIntoStock { at: i });
+            }
+        } else if rapid {
             if let Some(st) = stock {
                 let low = from.z.min(to.z);
                 let retract = fabs(to.x - from.x) <= tol.lin && fabs(to.y - from.y) <= tol.lin && to.z > from.z;
@@ -194,10 +222,15 @@ pub fn check(p: &Program, m: &Machine, tol: Tol, out: &mut Vec<Refusal>) -> Stat
         let (r, lf) = tool.map(|t| (t.radius(), t.lf)).unwrap_or((0.0, 0.0));
         'fx: for fx in &m.fixtures {
             for b in &fx.keepout {
-                let grown = Aabb3 {
+                let mut grown = Aabb3 {
                     min: Vec3::new(b.min.x - r, b.min.y - r, b.min.z - lf),
                     max: Vec3::new(b.max.x + r, b.max.y + r, b.max.z),
                 };
+                if lathe {
+                    // The tool reaches out from its point, away from the axis: whatever stands further out than its point is hit.
+                    grown.min = Vec3::new(-1e9, -1e9, b.min.z - 2.0 * r);
+                    grown.max = Vec3::new(b.max.x, 1e9, b.max.z);
+                }
                 let hit = match sweep_box {
                     Some(sb) => sb.intersect(grown).is_some(),
                     None => seg_aabb3(from, to, &grown),
@@ -243,6 +276,10 @@ impl Refusal {
             | Refusal::TooDeepForTool { at, .. }
             | Refusal::PlungeInMetal { at, .. }
             | Refusal::RapidCuts { at, .. }
+            | Refusal::NotThisMachine { at, .. }
+            | Refusal::InChuck { at, .. }
+            | Refusal::PastCentre { at, .. }
+            | Refusal::CutTooDeep { at, .. }
             | Refusal::Gouge { at, .. } => Some(at),
             _ => None,
         }

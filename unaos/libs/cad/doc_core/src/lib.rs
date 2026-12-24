@@ -127,6 +127,7 @@ use alloc::vec::Vec;
 mod diff;
 pub mod expr; // VUGDOCPARAM (SR1334)
 pub mod follow; // MAKE-FOLLOW (SR1957)
+pub mod turning; // MAKE-TURN (SR1959)
 pub mod make; // MAKE-VERIFY (SR1955)
 pub mod hole; // VUG-HOLE-FEATURE (SR1560)
 mod from_sketch; // VUGDOCFROMSKETCH (SR516)
@@ -319,7 +320,7 @@ pub enum Stmt {
     Tool(Tool),
     Stock(Stock),
     Fixture(Fixture),
-    /// MAKE-VERIFY (SR1955): `setup [under=<mm>]`, one a document, how the stock stands on the machine ([`make`]). An older build refuses it
+    /// MAKE-VERIFY (SR1955): `setup [under=<mm>] [chuck=<mm>]`, one a document, how the stock stands on the machine ([`make`]). An older build refuses it
     /// `UnknownVerb`.
     Setup(make_core::Setup),
     /// An Op on a feature (BP-vug-3); the refused variants are data like the rest.
@@ -928,13 +929,14 @@ pub(crate) const AXES: [(&str, AxisId); 6] = [
     ("b", AxisId::B),
     ("c", AxisId::C),
 ];
-pub(crate) const TOOL_KINDS: [(&str, ToolKind); 6] = [
+pub(crate) const TOOL_KINDS: [(&str, ToolKind); 7] = [
     ("flat_end", ToolKind::FlatEnd),
     ("ball_end", ToolKind::BallEnd),
     ("drill", ToolKind::Drill),
     ("nozzle", ToolKind::Nozzle),
     ("beam", ToolKind::Beam),
     ("torch", ToolKind::Torch),
+    ("turning", ToolKind::Turning), // MAKE-TURN (SR1959)
 ];
 pub(crate) const SIDES: [(&str, Side); 2] = [("outside", Side::Outside), ("inside", Side::Inside)];
 /// The fold composed SR479 / SR483 onto the document: a pocket's `climb=` and a face's `along=` words.

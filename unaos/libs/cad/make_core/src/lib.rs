@@ -35,6 +35,7 @@ extern crate alloc;
 
 pub mod gcode;
 pub mod geom;
+pub mod lathe; // MAKE-TURN (SR1959)
 pub mod machine;
 mod offset;
 pub mod op;

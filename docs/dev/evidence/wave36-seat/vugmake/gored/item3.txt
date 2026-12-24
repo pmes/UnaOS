@@ -1,0 +1,78 @@
+The nose's radius is not wholly allowed for
+  unaos/libs/cad/make_core/src/lathe.rs: `&crate::offset::side_loop(&poly, true, tol)?, d, tol)?;` -> `&crate::offset::side_loop(&poly, true, tol)?, 0.9 * d, tol)?;`
+  red: a_program_that_would_spoil_the_part_or_the_lathe_is_refused, a_taper_a_round_and_a_groove_come_out_as_drawn, the_stepped_shaft_is_turned_from_bar
+  put back, byte for byte: True
+A wall that faces the chuck is cut
+  unaos/libs/cad/make_core/src/lathe.rs: `if fabs(rise) > tol.lin && a > can + 1e-6 {` -> `if fabs(rise) > tol.lin && a > can + 1e6 {`
+  red: a_taper_a_round_and_a_groove_come_out_as_drawn, what_a_lathe_cannot_do_is_refused
+  put back, byte for byte: True
+The chuck is not looked at
+  unaos/libs/cad/make_core/src/lathe.rs: `if to.z < jaws - tol.lin {` -> `if to.z < jaws - 1e6 {`
+  red: a_program_that_would_spoil_the_part_or_the_lathe_is_refused
+  put back, byte for byte: True
+Past the centre line is allowed
+  unaos/libs/cad/make_core/src/lathe.rs: `if to.x < -nose - tol.lin {` -> `if to.x < -nose - 1e6 {`
+  red: a_program_that_would_spoil_the_part_or_the_lathe_is_refused
+  put back, byte for byte: True
+A fast move into the bar passes the arithmetic
+  unaos/libs/cad/make_core/src/lathe.rs: `(beside(from) && beside(to)) ||` -> `true || (beside(from) && beside(to)) ||`
+  red: a_program_that_would_spoil_the_part_or_the_lathe_is_refused
+  put back, byte for byte: True
+A fast move that cuts is not seen
+  unaos/libs/cad/make_core/src/lathe.rs: `if *fast && deep >` -> `if false && *fast && deep >`
+  red: a_program_that_would_spoil_the_part_or_the_lathe_is_refused
+  put back, byte for byte: True
+The finished part is not looked at
+  unaos/libs/cad/make_core/src/lathe.rs: `filter(|w| w.0 > sees)` -> `filter(|w| w.0 > 1e9)`
+  red: a_program_that_would_spoil_the_part_or_the_lathe_is_refused, a_taper_a_round_and_a_groove_come_out_as_drawn
+  put back, byte for byte: True
+A pass too deep for the tool is not seen
+  unaos/libs/cad/make_core/src/lathe.rs: `if bite > max + cell {` -> `if bite > max + 1e6 {`
+  red: NONE 
+  put back, byte for byte: True
+The edges are not looked at, the nose alone
+  unaos/libs/cad/make_core/src/lathe.rs: `if s <= 0.0 {
+            return s - self.nose;
+        }
+        let mut d = to_segment(p, self.a, self.b);
+        for q in [self.a, self.b] {` -> `let _ = s;
+        let mut d = to_segment(p, self.a, self.b);
+        for q in [self.a; 0] {`
+  red: a_program_that_would_spoil_the_part_or_the_lathe_is_refused, a_taper_a_round_and_a_groove_come_out_as_drawn, the_stepped_shaft_is_turned_from_bar
+  put back, byte for byte: True
+The controller is told diameters
+  unaos/libs/cad/make_core/src/gcode.rs: `" G90 G18 G8 G95 G97 G40\n"` -> `" G90 G18 G7 G95 G97 G40\n"`
+  red: only_linuxcnc_is_told_and_it_is_told_aloud
+  put back, byte for byte: True
+A feed a minute is said as one a turn
+  unaos/libs/cad/make_core/src/gcode.rs: `word(&mut o, 'F', *feed / turns);` -> `word(&mut o, 'F', *feed);`
+  red: only_linuxcnc_is_told_and_it_is_told_aloud
+  put back, byte for byte: True
+A round takes metal
+  unaos/libs/cad/doc_core/src/turning.rs: `(a, if turn { sweep } else { -sweep })` -> `(a, if turn { -sweep } else { sweep })`
+  red: a_bolt_blank_and_a_pulley, rounds_leave_metal
+  put back, byte for byte: True
+The free end is always the axis's
+  unaos/libs/cad/doc_core/src/turning.rs: `(if flip { -1.0 } else { 1.0 })` -> `(if flip { 1.0 } else { 1.0 })`
+  red: a_bolt_blank_and_a_pulley, the_kept_shaft_is_turned_and_follows_the_design
+  put back, byte for byte: True
+What is not round is taken for round
+  unaos/libs/cad/doc_core/src/turning.rs: `if hi > a + near || lo < e - near {` -> `if false && (hi > a + near || lo < e - near) {`
+  red: what_is_not_round_is_not_turned
+  put back, byte for byte: True
+Two sides in one program
+  unaos/libs/cad/doc_core/src/replay.rs: `(Some(a), Some(b)) if (a.o - b.o).mag() > bt.lin ||` -> `(Some(a), Some(b)) if false && (a.o - b.o).mag() > bt.lin ||`
+  red: NONE 
+  put back, byte for byte: True
+
+Two were green the first time. The pass too deep: the plant's own way back ran fast through the metal, and that was refused in its place; the plant is mended and only this refusal is taken for an answer. The two sides: only half of the guard was taken out. Both again:
+
+A pass too deep for the tool is not seen
+  unaos/libs/cad/make_core/src/lathe.rs: `if bite > max + cell {` -> `if bite > max + 1e6 {`
+  red: a_program_that_would_spoil_the_part_or_the_lathe_is_refused
+  put back, byte for byte: True
+
+Two sides in one program
+  unaos/libs/cad/doc_core/src/replay.rs: `(Some(a), Some(b)) if (a.o - b.o).mag() > bt.lin || (a.z - b.z).mag() > bt.ang` -> `(Some(a), Some(b)) if false && ((a.o - b.o).mag() > bt.lin || (a.z - b.z).mag() > bt.ang)`
+  red: a_bolt_blank_and_a_pulley
+  put back, byte for byte: True

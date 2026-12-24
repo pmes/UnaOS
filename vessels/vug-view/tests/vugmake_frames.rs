@@ -53,3 +53,10 @@ fn frames_of_item_2() {
     shot("02-three-holes", (700.0, 470.0), Dialect::LinuxCnc);
     shot("02-five-holes", (700.0, 470.0), Dialect::LinuxCnc);
 }
+
+#[test]
+#[ignore = "writes frames"]
+fn frames_of_item_3() {
+    shot("03-shaft-turned", (640.0, 430.0), Dialect::LinuxCnc);
+    shot("03-shaft-wrong-way-round", (640.0, 430.0), Dialect::LinuxCnc);
+}

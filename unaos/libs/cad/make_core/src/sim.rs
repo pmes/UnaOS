@@ -511,7 +511,7 @@ impl Profile {
                 Some(Profile::Poly { r, hc, top: t.lf.max(hc + tol.lin) })
             }
             ToolKind::BallEnd => Some(Profile::Capsule { r, top: t.lf.max(r) }),
-            ToolKind::Nozzle | ToolKind::Beam | ToolKind::Torch => None,
+            ToolKind::Nozzle | ToolKind::Beam | ToolKind::Torch | ToolKind::Turning => None,
         }
     }
 

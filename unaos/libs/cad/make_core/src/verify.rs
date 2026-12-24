@@ -21,7 +21,7 @@
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 
 use crate::geom::{Length, Tol, Vec2, Vec3, Xy};
-use crate::machine::{Machine, Stock, StockShape};
+use crate::machine::{Machine, MachineKind, Stock, StockShape};
 use crate::program::{Move, Program};
 use crate::sim::{self, SimParams, SimRefusal, StockSdf};
 use crate::validate::{Refusal, Stats, check};
@@ -36,6 +36,8 @@ pub struct Setup {
     /// How far below the stock's floor a tip may go under the stock: a spoil board's thickness to spare, the gap between parallels.
     /// 0: not at all.
     pub under: f64,
+    /// MAKE-TURN (SR1959): how much of the bar a lathe's chuck holds, from the bar's own end; 0: not said, and nothing is turned.
+    pub chuck: f64,
 }
 
 /// What the caller allows a check to use. `cell` defaults to DC / 8 of the smallest tool. `part_err` is how far the part's triangles
@@ -63,7 +65,7 @@ pub struct Forecast {
 ///
 /// ```compile_fail,E0451
 /// fn forge(p: make_core::Program, stats: make_core::Stats) -> make_core::Checked {
-///     make_core::Checked { program: p, stats, removed: 0.0, left: 0.0, cell: 1.0, sees_face: 0.0, unchecked: Vec::new() }
+///     make_core::Checked { program: p, stats, removed: 0.0, left: 0.0, cell: 1.0, sees_face: 0.0, sees_edge: 0.0, unchecked: Vec::new() }
 /// }
 /// ```
 #[derive(Clone, Debug)]
@@ -74,6 +76,8 @@ pub struct Checked {
     left: f64,
     cell: f64,
     sees_face: f64,
+    /// The part of a cell a nick at an edge must be deeper than: `SEES_EDGE`, 0 where the part is held by its own surface.
+    sees_edge: f64,
     unchecked: Vec<String>,
 }
 
@@ -100,7 +104,7 @@ impl Checked {
     }
     /// A nick at an edge or a corner deeper than this is seen.
     pub fn sees(&self) -> f64 {
-        self.sees_face.max(SEES_EDGE * self.cell)
+        self.sees_face.max(self.sees_edge * self.cell)
     }
     /// What was NOT checked, a sentence each. A face that shows the program shows these.
     pub fn unchecked(&self) -> &[String] {
@@ -136,6 +140,10 @@ pub(crate) fn in_stock(st: &Stock, c: Vec2, r: f64, z: f64, tol: Tol) -> bool {
 pub fn setup_check(p: &Program, m: &Machine, setup: &Setup, tol: Tol, out: &mut Vec<Refusal>) -> Stats {
     let stats = check(p, m, tol, out);
     let Some(st) = m.stock else { return stats };
+    if m.kind == MachineKind::Lathe2 {
+        crate::lathe::setup_check(p, m, setup, tol, out);
+        return stats;
+    }
     let (floor, top) = (st.aabb().min.z, st.aabb().max.z);
     let mut tool = m.loaded.and_then(|n| m.tool(n));
     let mut from: Option<Vec3> = None;
@@ -198,6 +206,9 @@ fn frame(p: &Program, m: &Machine, part: &[[Vec3; 3]], limits: &Limits, tol: Tol
 
 /// What [`verify`] would take. Refused where the lattice alone passes `limits.max_cells`; `limits.max_work` is only read by [`verify`].
 pub fn forecast(p: &Program, m: &Machine, part: &[[Vec3; 3]], limits: &Limits, tol: Tol) -> Result<Forecast, Refusal> {
+    if m.kind == MachineKind::Lathe2 {
+        return crate::lathe::frame(p, m, part, limits, tol);
+    }
     frame(p, m, part, limits, tol).map(|f| f.1)
 }
 
@@ -232,6 +243,15 @@ pub fn verify_watched(
     let by = part.iter().flatten().map(|q| outside(&st, *q, tol)).fold(0.0, f64::max);
     if by > limits.part_err + tol.lin {
         return Err(Refusal::PartOutsideStock { by });
+    }
+    if m.kind == MachineKind::Lathe2 {
+        let fc = crate::lathe::frame(p, m, part, limits, tol)?;
+        if fc.work > limits.max_work {
+            return Err(Refusal::CheckTooLarge { needs: fc.work, max: limits.max_work });
+        }
+        let h = crate::lathe::hold(p, m, part, limits, fc.cell, tol, watch)?;
+        let unchecked = crate::lathe::unchecked(h.sees, fc.cell);
+        return Ok(Checked { program: p.clone(), stats, removed: h.removed, left: h.left, cell: fc.cell, sees_face: h.sees, sees_edge: 0.0, unchecked });
     }
     let (f, fc, params) = frame(p, m, part, limits, tol)?;
     if fc.work > limits.max_work {
@@ -281,7 +301,7 @@ pub fn verify_watched(
         return Err(Refusal::Gouge { at: spoiled.per_move[k].at, deep: b.deep, x: b.at.x, y: b.at.y, z: b.at.z });
     }
     let left = (cut.remaining_mm3() - part_volume).max(0.0);
-    let mut c = Checked { program: p.clone(), stats, removed: cut.removed_mm3, left, cell: fc.cell, sees_face, unchecked: Vec::new() };
+    let mut c = Checked { program: p.clone(), stats, removed: cut.removed_mm3, left, cell: fc.cell, sees_face, sees_edge: SEES_EDGE, unchecked: Vec::new() };
     c.unchecked = unchecked(&c, m);
     Ok(c)
 }

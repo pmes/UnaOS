@@ -318,6 +318,15 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             w.out.push_str("tool");
             w.u("number", t.number as u64);
             w.w("kind", word_of(&TOOL_KINDS, t.kind));
+            if t.kind == make_core::ToolKind::Turning {
+                // MAKE-TURN (SR1959): its own words.
+                w.f("re", 0.5 * t.dc);
+                w.f("lead", t.sig);
+                w.f("back", t.ramp_deg.unwrap_or(0.0));
+                w.f("lf", t.lf);
+                w.f("apmx", t.apmx);
+                return;
+            }
             w.f("dc", t.dc);
             w.f("lf", t.lf);
             w.f("apmx", t.apmx);
@@ -364,15 +373,39 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             if u.under != 0.0 {
                 w.f("under", u.under);
             }
+            if u.chuck != 0.0 {
+                w.f("chuck", u.chuck);
+            }
         }
         Stmt::Op { id, on, op } => write_op(w, id, on, op),
         // MAKE-FOLLOW (SR1957): the short form, its keys in the typed form's order.
         Stmt::From { id, on, op } => {
             use crate::follow::FromOp;
+            if let FromOp::Turn { step, leave, chord, from, to, flip, tool, feed, finish, rpm } = op {
+                w.head("turn", id);
+                w.w("on", on);
+                w.f("step", *step);
+                w.f("leave", *leave);
+                w.f("chord", *chord);
+                for (k, v) in [("from", from), ("to", to)] {
+                    if let Some(v) = v {
+                        w.f(k, *v);
+                    }
+                }
+                if *flip {
+                    w.w("flip", "yes");
+                }
+                w.u("tool", *tool as u64);
+                w.f("feed", *feed);
+                w.f("finish", *finish);
+                w.f("rpm", *rpm);
+                return;
+            }
             let (verb, chord, tool, feeds) = match op {
                 FromOp::Drill { tool, feeds, .. } => ("drill", None, tool, feeds),
                 FromOp::Pocket { chord, tool, feeds, .. } => ("pocket", Some(chord), tool, feeds),
                 FromOp::Contour { chord, tool, feeds } => ("contour", Some(chord), tool, feeds),
+                FromOp::Turn { .. } => return,
             };
             w.head(verb, id);
             w.w("on", on);

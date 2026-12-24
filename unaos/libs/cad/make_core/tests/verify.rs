@@ -247,7 +247,7 @@ fn the_length_and_the_time_by_a_second_sum() {
 #[test]
 fn the_setup_is_refused_by_arithmetic() {
     let (_, m, part) = cut_out();
-    let set = |u: f64| Setup { under: u };
+    let set = |u: f64| Setup { under: u, chuck: 0.0 };
     let hole = |x: f64, z: f64| prog(vec![Move::ToolChange { tool: 3 }, Move::Rapid { to: Vec3::new(x, 10.0, 50.0) }, Move::Linear { to: Vec3::new(x, 10.0, z), feed: 60.0 }]);
     let first = |p: &Program, s: Setup| {
         let mut v = Vec::new();

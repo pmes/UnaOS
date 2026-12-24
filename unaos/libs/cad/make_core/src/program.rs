@@ -51,6 +51,9 @@ pub enum Move {
     Extrude { to: Vec3, e: f64, feed: f64 },
     /// Marlin's G92 E.
     SetE { e: f64 },
+    /// MAKE-TURN (SR1959): this is a lathe's program: X is a RADIUS, Z runs along the bar, there is no Y, and a feed is the units a minute it
+    /// comes to at the spindle's speed. It stands first, before any move.
+    Lathe,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -143,6 +146,7 @@ impl Program {
                     h.byte(13);
                     h.f(*e);
                 }
+                Move::Lathe => h.byte(14),
             }
         }
         h.0

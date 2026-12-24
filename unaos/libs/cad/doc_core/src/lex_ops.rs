@@ -63,6 +63,7 @@ pub(super) fn op_stmt(verb: &str, f: &mut Fields) -> Result<Read, Refusal> {
         "drill" => !typed(&["points", "top", "depth"]),
         "contour" => !typed(&["profile", "top", "depth", "side"]),
         "pocket" => !typed(&["outline", "islands", "top", "depth"]),
+        "turn" => true, // MAKE-TURN (SR1959): it has no typed form
         _ => false,
     };
     Ok(if short { Read::Short(from_op(verb, f)?) } else { Read::Typed(typed_op(verb, f)?) })
@@ -85,6 +86,22 @@ impl Read {
 
 fn from_op(verb: &str, f: &mut Fields) -> Result<crate::follow::FromOp, Refusal> {
     use crate::follow::FromOp;
+    if verb == "turn" {
+        let line = f.line;
+        let far = |f: &mut Fields, k: &'static str| f.opt(k).map(|v| num(&v, k, line)).transpose();
+        return Ok(FromOp::Turn {
+            step: f.f64("step")?,
+            leave: f.f64("leave")?,
+            chord: f.f64("chord")?,
+            from: far(f, "from")?,
+            to: far(f, "to")?,
+            flip: f.opt("flip").map(|v| pick(&v, "flip", line, &YESNO)).transpose()?.unwrap_or(false),
+            tool: f.u32("tool")?,
+            feed: f.f64("feed")?,
+            finish: f.f64("finish")?,
+            rpm: f.f64("rpm")?,
+        });
+    }
     let peck = if verb == "drill" { f.f64("peck")? } else { 0.0 };
     let stepover = if verb == "pocket" { f.f64("stepover")? } else { 0.0 };
     let chord = if verb == "drill" { 0.0 } else { f.f64("chord")? };
@@ -283,12 +300,49 @@ pub(super) fn setup_stmt(f: &mut Fields, st: &mut State, col: u32) -> Result<Stm
     if core::mem::replace(&mut st.setup, true) {
         return Err(Refusal { line, col, what: What::SecondSetup });
     }
-    let under = match f.opt("under") {
-        None => 0.0,
-        Some(v) => match num(&v, "under", line)? {
-            u if u >= 0.0 => u,
-            _ => return Err(bad(&v, "under", line)),
+    let mut length = |k: &'static str| match f.opt(k) {
+        None => Ok(0.0),
+        Some(v) => match num(&v, k, line)? {
+            u if u >= 0.0 => Ok(u),
+            _ => Err(bad(&v, k, line)),
         },
     };
-    Ok(Stmt::Setup(make_core::Setup { under }))
+    let (under, chuck) = (length("under")?, length("chuck")?);
+    Ok(Stmt::Setup(make_core::Setup { under, chuck }))
+}
+
+/// MAKE-TURN (SR1959): `tool number= kind=turning re=<nose radius> lead=<deg> back=<deg> lf= apmx=`: a lathe's tool, its two edges' angles in
+/// degrees (`make_core::lathe`).
+fn turning_tool(f: &mut Fields, number: u32) -> Result<Stmt, Refusal> {
+    let (re, lead, back) = (f.f64("re")?, f.f64("lead")?, f.f64("back")?);
+    let (lf, apmx) = (f.f64("lf")?, f.f64("apmx")?);
+    Ok(Stmt::Tool(Tool { number, kind: make_core::ToolKind::Turning, dc: 2.0 * re, lf, apmx, nof: 1, sig: lead, ramp_deg: Some(back), centre_cutting: None }))
+}
+
+/// `tool number= kind= ..`: a turning tool in its own words, any other by ISO 13399's.
+pub(super) fn tool_stmt(f: &mut Fields) -> Result<Stmt, Refusal> {
+    let line = f.line;
+    let number = f.u32("number")?;
+    let kind = f.pick("kind", &TOOL_KINDS)?;
+    if kind == make_core::ToolKind::Turning {
+        turning_tool(f, number) // MAKE-TURN (SR1959)
+    } else {
+        let dc = f.f64("dc")?;
+        let lf = f.f64("lf")?;
+        let apmx = f.f64("apmx")?;
+        let nv = f.req("nof")?;
+        let nof = int_max(&nv, "nof", line, u8::MAX as u64, f.lin)? as u8;
+        let sig = f.f64("sig")?;
+        // VUGMAKETOOLCC (SR538): `ramp=<deg>` and `cc=yes|no`, each absent = None (VUG-MAKE-RAMP-DOC); a ramp
+        // outside (0, 90) is kept as data, the pocket refusing it by name.
+        let ramp_deg = match f.opt("ramp") {
+            Some(v) => Some(num(&v, "ramp", line)?),
+            None => None,
+        };
+        let centre_cutting = match f.opt("cc") {
+            Some(v) => Some(pick(&v, "cc", line, &YESNO)?),
+            None => None,
+        };
+        Ok(Stmt::Tool(Tool { number, kind, dc, lf, apmx, nof, sig, ramp_deg, centre_cutting }))
+    }
 }

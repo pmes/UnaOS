@@ -167,6 +167,9 @@ pub struct Replay {
     pub program: Option<Program>,
     /// MAKE-VERIFY (SR1955): each operation's own moves in `program`, in order.
     pub op_moves: Vec<crate::make::OpMoves>,
+    /// MAKE-TURN (SR1959): where the program's own frame stands in the design, where that is not the design's (a lathe's: Z the axis of
+    /// the shaft, 0 at its free end).
+    pub make_at: Option<Frame>,
     pub failures: Vec<Failure>,
     /// RIM-OPENED (SR1752): what a statement did beyond what it names, in words: (line, id, sentence).
     pub notes: Vec<(u32, String, String)>,
@@ -616,26 +619,24 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
             continue;
         }
         // MAKE-FOLLOW (SR1957): a short form's figures are the design's, as it stands now.
-        let ops: Result<(Vec<make_core::Op>, Vec<String>), Fault> = match s {
-            Stmt::Op { op, .. } => Ok((alloc::vec![op.clone()], Vec::new())),
+        let made: Result<(Program, Vec<String>, Option<Frame>), Fault> = match s {
+            Stmt::Op { op, .. } => make_core::generate(op, m, mt).map(|p| (p, Vec::new(), None)).map_err(Fault::Make),
             Stmt::From { op, .. } => {
                 let lent = crate::follow::Lent { doc, bodies: &r.bodies, holes: &holes, profile: &|f| swept(f, &by_id, &work, bt, &ids) };
-                crate::follow::follow(&lent, op, on, m, bt)
+                crate::follow::made(&lent, op, on, m, bt)
             }
             _ => continue,
         };
-        let ops = match ops {
-            Ok((ops, notes)) => {
-                r.notes.extend(notes.into_iter().map(|w| (line, id.clone(), w)));
-                ops
+        // MAKE-TURN (SR1959): one side of one shaft a document.
+        let made = made.and_then(|(p, n, at)| match (&r.make_at, &at) {
+            (Some(a), Some(b)) if (a.o - b.o).mag() > bt.lin || (a.z - b.z).mag() > bt.ang => Err(Fault::Follow(String::from(crate::turning::ONE_SIDE))),
+            _ => {
+                r.make_at = r.make_at.or(at);
+                r.notes.extend(n.into_iter().map(|w| (line, id.clone(), w)));
+                Ok(p)
             }
-            Err(f) => {
-                fail(&mut r, line, id, f);
-                all = false;
-                continue;
-            }
-        };
-        match crate::make::generate_all(&ops, m, mt) {
+        });
+        match made {
             Ok(p) => {
                 // MAKE-VERIFY (SR1955): held against the machine and the setup by arithmetic, here at every edit.
                 let mut bad = Vec::new();
@@ -645,7 +646,7 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
                     all = false;
                     continue;
                 }
-                if let Some(w) = ops.first().filter(|_| matches!(s, Stmt::Op { .. })).and_then(|op| crate::make::ramp_note(op, m, &p, mt)) {
+                if let Some(w) = if let Stmt::Op { op, .. } = s { crate::make::ramp_note(op, m, &p, mt) } else { None } {
                     r.notes.push((line, id.clone(), w));
                 }
                 for mv in &p.moves {
@@ -655,11 +656,12 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
                 }
                 let whole = program.get_or_insert_with(|| Program::new(m.units));
                 let from = whole.moves.len();
-                whole.moves.extend(p.moves);
+                // A lathe's mode is said once, first (MAKE-TURN SR1959).
+                whole.moves.extend(p.moves.into_iter().filter(|mv| from == 0 || *mv != make_core::Move::Lathe));
                 r.op_moves.push(crate::make::OpMoves { line, id: id.clone(), on: on.clone(), from, to: whole.moves.len() });
             }
             Err(e) => {
-                fail(&mut r, line, id, Fault::Make(e));
+                fail(&mut r, line, id, e);
                 all = false;
             }
         }

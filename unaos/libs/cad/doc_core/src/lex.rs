@@ -1237,27 +1237,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                     rapid: f.f64("rapid")?,
                 }),
                 "setup" => setup_stmt(&mut f, st, vcol)?, // MAKE-VERIFY (SR1955)
-                "tool" => {
-                    let number = f.u32("number")?;
-                    let kind = f.pick("kind", &TOOL_KINDS)?;
-                    let dc = f.f64("dc")?;
-                    let lf = f.f64("lf")?;
-                    let apmx = f.f64("apmx")?;
-                    let nv = f.req("nof")?;
-                    let nof = int_max(&nv, "nof", line, u8::MAX as u64, f.lin)? as u8;
-                    let sig = f.f64("sig")?;
-                    // VUGMAKETOOLCC (SR538): `ramp=<deg>` and `cc=yes|no`, each absent = None (VUG-MAKE-RAMP-DOC); a ramp
-                    // outside (0, 90) is kept as data, the pocket refusing it by name.
-                    let ramp_deg = match f.opt("ramp") {
-                        Some(v) => Some(num(&v, "ramp", line)?),
-                        None => None,
-                    };
-                    let centre_cutting = match f.opt("cc") {
-                        Some(v) => Some(pick(&v, "cc", line, &YESNO)?),
-                        None => None,
-                    };
-                    Stmt::Tool(Tool { number, kind, dc, lf, apmx, nof, sig, ramp_deg, centre_cutting })
-                }
+                "tool" => tool_stmt(&mut f)?,
                 "stock" => {
                     if st.stock {
                         return Err(Refusal { line, col: vcol, what: What::SecondStock });
@@ -1287,7 +1267,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             f.done()?;
             s
         }
-        "drill" | "contour" | "pocket" | "face" | "print_layers" | "laser_cut" | "slice" | "rest" => {
+        "drill" | "contour" | "pocket" | "face" | "print_layers" | "laser_cut" | "slice" | "rest" | "turn" => {
             let id = need_id(tid, line, vcol)?;
             let on = f.target(st, "on", Kind::Feature)?;
             let op = op_stmt(&verb, &mut f)?;
@@ -1395,9 +1375,9 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
 }
 
 /// VUGDOCPARAM (SR1334): every verb `statement` types besides the constraints (an unknown one is `UnknownVerb`).
-const VERBS: [&str; 39] = [
+const VERBS: [&str; 40] = [
     "sketch", "point", "line", "circle", "arc", "extrude", "revolve", "boolean", "machine", "axis", "tool", "stock",
-    "fixture", "drill", "contour", "pocket", "face", "print_layers", "laser_cut", "slice", "rest", "fillet", "chamfer",
+    "fixture", "drill", "contour", "pocket", "face", "print_layers", "laser_cut", "slice", "rest", "turn", "fillet", "chamfer",
     "scan", "photo", "param", "pattern", "mirror", // VUGPATTERN (SR1351)
     "material", "study", "support", "load", // VUGSTUDY (SR1370)
     "shell", // SHELL (SR1552)
@@ -1486,7 +1466,7 @@ fn axes(v: &V, line: u32) -> Result<[bool; 3], Refusal> {
 // VUGCUT (SR1560): the constraint / Op statements and the machine library live in lex_ops.rs and lex_lib.rs (pure moves).
 #[path = "lex_ops.rs"]
 mod ops;
-use ops::{CONS_VERBS, constraint, hole_fields, op_stmt, setup_stmt, thread_fields};
+use ops::{CONS_VERBS, constraint, hole_fields, op_stmt, setup_stmt, tool_stmt, thread_fields};
 #[path = "lex_lib.rs"]
 mod library;
 pub use library::HeldLib;

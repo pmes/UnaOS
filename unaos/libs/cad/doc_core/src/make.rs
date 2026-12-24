@@ -99,7 +99,14 @@ fn taken(doc: &Doc, r: &Replay) -> Result<(Machine, Program, Vec<[make_core::Vec
     let [one] = bodies[..] else { return Err(none("several parts")) };
     let b = r.bodies.iter().find(|b| b.id == one).ok_or(none("no part"))?;
     let t = brep_core::tessellate(&b.brep, MAKE_CHORD, doc.tol).map_err(|_| none("part not meshed"))?;
-    let at = |i: u32| t.mesh.positions[i as usize];
+    // In the program's own frame, where it has one.
+    let at = |i: u32| {
+        let q = t.mesh.positions[i as usize];
+        r.make_at.map_or(q, |f| {
+            let (x, y, z) = f.local(q);
+            brep_core::Vec3::new(x, y, z)
+        })
+    };
     Ok((m, p, t.mesh.triangles.iter().map(|t| [at(t[0]), at(t[1]), at(t[2])]).collect()))
 }
 
