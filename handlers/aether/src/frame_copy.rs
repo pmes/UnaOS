@@ -53,14 +53,59 @@ impl AetherEngine {
         true
     }
 
+    /// The element a `paste` or a `copy` is for: the one with the focus, else the one the caret or the selection is in, else the body.
+    fn clipboard_target(&self) -> Option<usize> {
+        let focused = self.focused_node.as_ref().map(|n| js::window::frames::key_target(n.id().0));
+        let (doc, _) = self.focused_document()?;
+        let at = || {
+            let mut n = selection::get_of(doc.id().0)?.focus.node;
+            while js::dom::kind(n) != js::dom::NK::Element {
+                n = js::dom::parent_of(n)?;
+            }
+            Some(n)
+        };
+        focused.or_else(at).or_else(|| js::dom::body_of(doc.id().0)).or_else(|| js::dom::document_element_of(doc.id().0))
+    }
+
+    /// The page hears of the person's paste or copy. Whether nothing canceled it, and what `clipboardData` held at the end.
+    fn clipboard_event(&mut self, ty: &str, text: Option<&str>) -> (bool, String) {
+        let (Some(t), Some(js_engine)) = (self.clipboard_target(), &mut self.js_engine) else { return (true, String::new()) };
+        js_engine.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
+        let r = js::clip_event::fire(&mut js_engine.vm, t, ty, text);
+        if js::take_mutated() {
+            self.relayout();
+        }
+        r
+    }
+
+    /// The person pasted `text`: whether it goes into the field that has the focus here. A frame in an engine of its own that has the
+    /// focus gets it, and nobody else hears; one without the focus never does.
+    pub(super) fn paste_goes_in(&mut self, text: &str) -> bool {
+        if text.len() > MOST {
+            crate::js::host::console_out(1, "Aether does not paste more than 1 MB of text.");
+            return false;
+        }
+        if let Some(id) = self.focused_engine() {
+            frames::remote(id, |r| r.order(Order::Paste(text.to_string())));
+            return false;
+        }
+        self.pdf.is_some() || self.clipboard_event("paste", Some(text)).0
+    }
+
+    /// What the person's copy puts on the clipboard here: the page's own text if it canceled `copy` and set one, else the selection.
+    pub(super) fn text_to_copy(&mut self) -> Option<String> {
+        let (go, set) = if self.pdf.is_some() { (true, String::new()) } else { self.clipboard_event("copy", None) };
+        let text = if go { self.selected_text() } else { set };
+        (!text.is_empty() && (go || text.len() <= MOST)).then_some(text)
+    }
+
     /// Carries out copy step `n` of the engine around this one.
     pub(crate) fn copy_step(&mut self, n: u64) {
         let _pg = js::scope(&self.js_engine);
         self.steps.now = Some(n);
         let deeper = self.copy_in_frame();
         self.steps.now = None;
-        let text = if deeper { String::new() } else { self.selected_text() };
-        if !text.is_empty() && text.len() <= MOST {
+        if let Some(text) = (!deeper).then(|| self.text_to_copy()).flatten().filter(|t| t.len() <= MOST) {
             frames::with_post(|p| p.send(p.me, p.me, Mail::Copied(n, text)));
         }
     }

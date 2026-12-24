@@ -230,4 +230,30 @@ fn the_road_to_the_clipboard() {
     }
 }
 
+/// What the person pastes (SR1890), both ways: it is the document's that has the focus. The other side hears nothing of it, and no
+/// script has a paste come, for itself or for the other.
+#[test]
+fn the_road_of_a_paste() {
+    let hear = |to: &str| format!("var heard = []; for (const t of ['paste', 'beforeinput', 'input', 'keydown']) addEventListener(t, e => {{ if (e.isTrusted) {to} }}, true);\
+        function tries() {{ for (const w of [window, parent, top, window.frames[0]]) {{ try {{ w.document.execCommand('paste') }} catch (e) {{}} try {{ w.dispatchEvent(new ClipboardEvent('paste')) }} catch (e) {{}} }} }}", to = to);
+    let inner = format!("<input id=f style='position:absolute;left:0;top:0;width:150px;height:30px'><script>{} onmessage = tries</script>", hear("top.postMessage(t + ' ' + (e.clipboardData ? e.clipboardData.getData('text/plain') : f.value), '*')"));
+    let mut e = load(&format!("<input id=f style='position:absolute;left:0;top:0;width:150px;height:30px'><script>{}</script><iframe id=i sandbox=allow-scripts style='position:absolute;left:0;top:100px;border:0;width:200px;height:100px' srcdoc=\"{}\"></iframe>", hear("heard.push(t)"), attr(&inner)));
+    let press = |e: &mut AetherEngine, y: f64| {
+        e.handle_event(Event::MouseDown(20.0, y));
+        e.handle_event(Event::MouseUp(20.0, y));
+        quiet(e);
+    };
+    press(&mut e, 15.0);
+    e.paste("for the page");
+    quiet(&mut e);
+    assert_eq!(eval(&mut e, "heard.splice(0).join() + '|' + told.splice(0).join() + '|' + f.value"), "paste,beforeinput,input||for the page");
+    press(&mut e, 115.0);
+    eval(&mut e, "told.length = 0; tries(); i.contentWindow.postMessage(1, '*'); 0");
+    quiet(&mut e);
+    assert_eq!(eval(&mut e, "heard.join() + told.join()"), "", "no script has one come");
+    e.paste("for the frame");
+    quiet(&mut e);
+    assert_eq!(eval(&mut e, "heard.join() + '|' + told.join() + '|' + f.value"), "|paste for the frame,beforeinput ,input for the frame|for the page");
+}
+
 mod loopback; // SR1885: no request leaves this computer

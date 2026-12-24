@@ -831,8 +831,9 @@ pub(crate) fn navigate_from_link(vm: &mut Vm, href: &str) -> JsResult<()> {
 }
 
 /// `window.event` ([Replaceable]): the current event while a listener runs.
-fn window_event_get(_vm: &mut Vm, _ctx: &CallCtx) -> JsResult<Value> {
-    Ok(super::events::current_event())
+fn window_event_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let realm = frames::realm_of_window(vm, &ctx.this);
+    Ok(super::events::current_event(realm))
 }
 
 fn window_event_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
@@ -2038,6 +2039,8 @@ pub fn device_pixel_ratio() -> f64 {
 #[derive(Clone, Copy)]
 pub(crate) enum HostEdit<'a> {
     Text(&'a str),
+    /// The person's paste: text like any other but for the events' `inputType` (SR1890).
+    Paste(&'a str),
     Backward,
     Forward,
     LineBreak,
@@ -2105,9 +2108,9 @@ fn ce_plan(host: usize, plain: bool, edit: HostEdit<'_>) -> Option<CePlan> {
     let tlen = tpos.map_or(0, |(t, _)| ce_u16(&ce_text(t).unwrap_or_default()));
     let edit = match edit { HostEdit::LineBreak if plain => HostEdit::Text("\n"), e => e };
     match (edit, tpos) {
-        (HostEdit::Text(s), _) if s.replace('\r', "").is_empty() => None,
-        (HostEdit::Text(s), Some((t, o))) => Some(CePlan::Splice(t, o, 0, s.replace('\r', ""))),
-        (HostEdit::Text(s), None) => Some(CePlan::NewText(ep, kids.get(ei).copied(), s.replace('\r', ""))),
+        (HostEdit::Text(s) | HostEdit::Paste(s), _) if s.replace('\r', "").is_empty() => None,
+        (HostEdit::Text(s) | HostEdit::Paste(s), Some((t, o))) => Some(CePlan::Splice(t, o, 0, s.replace('\r', ""))),
+        (HostEdit::Text(s) | HostEdit::Paste(s), None) => Some(CePlan::NewText(ep, kids.get(ei).copied(), s.replace('\r', ""))),
         (HostEdit::LineBreak, Some((t, 0))) => Some(CePlan::Br(dom::parent_of(t)?, Some(t), None)),
         (HostEdit::LineBreak, Some((t, o))) if o >= tlen => Some(CePlan::Br(dom::parent_of(t)?, ce_sib(t, true), None)),
         (HostEdit::LineBreak, Some((t, o))) => Some(CePlan::Br(dom::parent_of(t)?, None, Some((t, o)))),
@@ -2177,6 +2180,7 @@ pub(crate) fn host_edit(vm: &mut Vm, host: usize, plain: bool, edit: HostEdit<'_
     }
     let (it, data) = match edit {
         HostEdit::Text(t) => ("insertText", Some(t)),
+        HostEdit::Paste(t) => ("insertFromPaste", Some(t)),
         HostEdit::LineBreak => ("insertLineBreak", None),
         HostEdit::Backward => ("deleteContentBackward", None),
         HostEdit::Forward => ("deleteContentForward", None),

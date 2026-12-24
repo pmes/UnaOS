@@ -49,7 +49,7 @@ pub mod activation;
 // AETHERSTYLE3B (SR115): the Web Animations API and the typed transition / animation events.
 pub mod animations;
 /// AETHERAPIS (SR145): the Clipboard API over the shell's clipboard seam.
-pub mod clipboard;
+pub mod clipboard; pub mod clip_event;
 /// AETHERAPIS (SR145): close watchers (HTML §6.6.5) and the CloseWatcher interface.
 pub mod closewatcher;
 /// AETHERAPIS (SR145): the Fullscreen API.
@@ -283,6 +283,8 @@ pub(crate) struct PageState {
     pub media_muted: HashMap<usize, bool>,
     /// The viewport layout reads (width, height) and the page's external stylesheets.
     pub viewport: (f32, f32),
+    /// How the engine makes and empties a DataTransfer of its own (js/clip_event.rs).
+    pub transfer: Option<Value>,
     /// Another tab is in front of this page (SR1889).
     pub behind: bool,
     pub external_css: Vec<String>,

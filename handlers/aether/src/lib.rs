@@ -443,8 +443,7 @@ impl AetherEngine {
     /// nothing is selected. A frame of another origin answers a moment later, to [`AetherEngine::take_copied`] (SR1888).
     pub fn copy_selection(&mut self) -> Option<bandy::SMessage> {
         let _pg = js::scope(&self.js_engine); if self.copy_in_frame() { return None; } // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
-        let t = self.selected_text();
-        (!t.is_empty()).then_some(bandy::SMessage::BrowserClipboardSet(t))
+        self.text_to_copy().map(bandy::SMessage::BrowserClipboardSet)
     }
 
     /// Requests for Stria queued by the page's media elements (posters on layout, play/pause
@@ -1121,8 +1120,10 @@ impl AetherEngine {
 
     /// Inserts `text` at the focused text control's caret (replacing its selection): line breaks are
     /// stripped in a single-line field and normalized to LF in a textarea; `maxlength` is honored.
-    fn insert_text(&mut self, text: &str) {
-        if self.pdf.is_some() { return self.pdf_insert(text); } if self.editable_insert(text) { return; } let Some(node) = self.editing_node() else { return }; // AETHERCONTENTEDITABLEBLOB (SR1271): typed text into a focused editing host at the document caret
+    fn insert_text(&mut self, text: &str) { self.insert_as(text, "insertText") }
+
+    fn insert_as(&mut self, text: &str, it: &'static str) {
+        if self.pdf.is_some() { return self.pdf_insert(text); } if self.editable_insert(text, it) { return; } let Some(node) = self.editing_node() else { return }; // AETHERCONTENTEDITABLEBLOB (SR1271): typed text into a focused editing host at the document caret
         let multiline = Self::is_textarea(&node);
         let mut ins = forms::edit::sanitize_insert(text, multiline);
         let mut value = forms::control_value(&node); self.typing_sync_in(&node, &value); // AETHERINPUTTYPINGFACTS (SR1279): the realm's selection (the owner) into the engine caret
@@ -1149,16 +1150,16 @@ impl AetherEngine {
         if ins.is_empty() && !self.edit.has_selection() {
             return;
         }
-        if self.typing_before(&node, "insertText", Some(&ins), self.edit).is_none() { return; } self.edit.insert(&mut value, &ins); // AETHERINPUTTYPINGFACTS (SR1279): beforeinput ahead of the insertion; canceled drops it
+        if self.typing_before(&node, it, Some(&ins), self.edit).is_none() { return; } self.edit.insert(&mut value, &ins); // AETHERINPUTTYPINGFACTS (SR1279): beforeinput ahead of the insertion; canceled drops it
         js::set_control_value(&node, value);
-        self.after_typing(&node, "insertText", Some(&ins)); // AETHERINPUTTYPINGFACTS (SR1279): the InputEvent `input`
+        self.after_typing(&node, it, Some(&ins)); // AETHERINPUTTYPINGFACTS (SR1279): the InputEvent `input`
     }
 
     /// Pastes `text` (the shell's `BrowserPaste`, from the platform clipboard) into the focused text
     /// control at its caret: the same insertion as typing, line breaks kept only in a textarea.
     pub fn paste(&mut self, text: &str) {
         let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
-        self.insert_text(text);
+        if self.paste_goes_in(text) { self.insert_as(text, "insertFromPaste"); } // SR1890: the page hears of it first
     }
 
     /// AETHERAPIS (SR145): text a page wrote through `navigator.clipboard.writeText` since the last call, as the
@@ -3056,9 +3057,9 @@ impl AetherEngine {
     }
 
     /// AETHERCONTENTEDITABLEBLOB (SR1271): typed (or IME-committed) text into the focused editing host. False: no host has focus.
-    fn editable_insert(&mut self, text: &str) -> bool {
+    fn editable_insert(&mut self, text: &str, it: &str) -> bool {
         let Some((host, plain)) = self.editable_host() else { return false };
-        self.editable_run(&host, plain, js::window::HostEdit::Text(text));
+        self.editable_run(&host, plain, if it == "insertFromPaste" { js::window::HostEdit::Paste(text) } else { js::window::HostEdit::Text(text) });
         true
     }
 

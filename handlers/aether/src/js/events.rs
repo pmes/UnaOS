@@ -1205,7 +1205,9 @@ fn inner_invoke(vm: &mut Vm, e: Obj, t: TargetKey, ty: &str, capturing: bool, cu
 
 #[allow(clippy::too_many_arguments)]
 fn call_listener(vm: &mut Vm, e: Obj, this: &Value, cb: &Value, passive: bool, t: TargetKey, ty: &str, is_handler: bool) {
-    let saved = CURRENT_EVENT.with(|c| c.replace(Some(e)));
+    // DOM 2.10 "inner invoke": the event is the current one of the window whose function is called, and of no other (SR1890).
+    let realm = if let Value::Object(f) = cb { vm.function_realm(*f).unwrap_or(0) } else { 0 };
+    let saved = CURRENT_EVENT.with(|c| c.replace(Some((e, realm))));
     call_listener_inner(vm, e, this, cb, passive, t, ty, is_handler);
     CURRENT_EVENT.with(|c| c.set(saved));
 }
@@ -1674,12 +1676,12 @@ pub(super) fn click_with_activation(vm: &mut Vm, n: usize, trusted: bool) -> (bo
 thread_local! {
     static CLICKING: std::cell::RefCell<std::collections::HashSet<usize>> = std::cell::RefCell::new(std::collections::HashSet::new());
     /// The Window's "current event" (HTML `window.event`).
-    static CURRENT_EVENT: std::cell::Cell<Option<Obj>> = const { std::cell::Cell::new(None) };
+    static CURRENT_EVENT: std::cell::Cell<Option<(Obj, u32)>> = const { std::cell::Cell::new(None) };
 }
 
-/// `window.event`: the event whose listener is running, else undefined.
-pub fn current_event() -> Value {
-    CURRENT_EVENT.with(|c| c.get()).map(Value::Object).unwrap_or(Value::Undefined)
+/// `window.event` of the window of realm `realm`: the event whose listener of that window is running, else undefined.
+pub fn current_event(realm: u32) -> Value {
+    CURRENT_EVENT.with(|c| c.get()).filter(|c| c.1 == realm).map(|c| Value::Object(c.0)).unwrap_or(Value::Undefined)
 }
 
 // =================================================================================================

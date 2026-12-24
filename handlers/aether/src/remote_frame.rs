@@ -49,6 +49,8 @@ pub enum Order {
     SelectAll,
     /// Ctrl+C with the focus in it, as step `n` (SR1888).
     Copy { n: u64 },
+    /// The person pasted this with the focus in it (SR1890).
+    Paste(String),
     /// The pointer went out of the frame, to there.
     Leave(f64, f64),
     /// The frame's window has the focus now, or has it no more.
@@ -355,6 +357,7 @@ fn carry_out(e: &mut AetherEngine, o: Order) -> bool {
         Order::Wheel { n, by, fixed } => step(e, n, fixed, Some(by), None),
         Order::SelectAll => e.select_all(),
         Order::Copy { n } => e.copy_step(n),
+        Order::Paste(text) => e.paste(&text),
         Order::Leave(x, y) => e.pointer_left(x, y),
         Order::Focus(on) => {
             if let Some(js) = &mut e.js_engine {

@@ -196,3 +196,138 @@ fn a_frame_without_the_focus_writes_nothing() {
         assert_eq!(written(&e).as_deref(), Some("the page"), "{attrs}");
     }
 }
+
+/// AETHER-PASTE-EVENT (SR1890): a page that notes every clipboard and input event.
+fn noting(body: &str) -> AetherEngine {
+    load("http://paste.test/", &format!("<input id=f style='position:absolute;left:0;top:0;width:200px;height:30px' value=ab><script>
+        var kept, item; const held = () => kept.getData('text/plain') + '/' + [...kept.types] + '/' + kept.items.length;
+        for (const t of ['beforeinput', 'paste', 'copy', 'input']) document.addEventListener(t, e => {{ if (e.clipboardData) kept = e.clipboardData; out.push(t + '@' + (e.target.id || e.target.nodeName) + (e.clipboardData ? '[' + held() + '|' + e.isTrusted + e.cancelable + e.bubbles + ']' : '') + (e.inputType || '')) }}, true)
+        </script>{body}"))
+}
+
+fn take(e: &mut AetherEngine) -> String {
+    quiet(e);
+    eval(e, "out.splice(0).join(', ')")
+}
+
+const IN: &str = "beforeinput@finsertFromPaste, input@finsertFromPaste";
+
+/// The rows of paste.txt.
+#[test]
+fn a_paste_is_heard_and_can_be_stopped() {
+    let mut e = noting("");
+    click(&mut e, 190.0, 15.0);
+    quiet(&mut e);
+    e.paste("from\nelsewhere");
+    assert_eq!(take(&mut e), format!("paste@f[from\nelsewhere/text/plain/1|truetruetrue], {IN}"));
+    assert_eq!(eval(&mut e, "f.value + ' ' + held()"), "abfromelsewhere //0");
+    eval(&mut e, "document.addEventListener('paste', e => e.preventDefault(), { once: true })");
+    e.paste("no");
+    assert_eq!(take(&mut e), "paste@f[no/text/plain/1|truetruetrue]", "canceled: nothing goes in");
+    eval(&mut e, "f.readOnly = true");
+    e.paste("no");
+    assert_eq!(take(&mut e), "paste@f[no/text/plain/1|truetruetrue]", "read-only: heard, and nothing goes in");
+    assert_eq!(eval(&mut e, "f.value"), "abfromelsewhere");
+    // Nothing has the focus: where the person last pressed.
+    let mut e = noting("<p id=p style='margin-top:100px'>text</p><div id=h contenteditable style='position:absolute;left:0;top:200px;width:200px;height:40px'>x</div>");
+    click(&mut e, 10.0, 110.0);
+    e.paste("a");
+    assert_eq!(take(&mut e), "paste@p[a/text/plain/1|truetruetrue]");
+    click(&mut e, 100.0, 215.0);
+    quiet(&mut e);
+    eval(&mut e, "out.length = 0");
+    e.paste("a");
+    assert_eq!(take(&mut e), "paste@h[a/text/plain/1|truetruetrue], beforeinput@hinsertFromPaste, input@hinsertFromPaste");
+    assert_eq!(eval(&mut e, "h.textContent"), "xa");
+}
+
+/// The text is there until the event has ended, its microtasks included, and nowhere afterwards (paste2.txt).
+#[test]
+fn the_text_is_gone_when_the_event_is() {
+    let mut e = noting("<iframe id=i style='position:absolute;top:100px' srcdoc=\"<script>for (const t of ['paste', 'copy', 'input']) addEventListener(t, () => parent.out.push('FRAME ' + t), true)</script>\"></iframe><script>
+        const r = n => out.push(n + ' ' + held());
+        document.addEventListener('paste', () => { item = kept.items[0]; item.getAsString(t => out.push('asked in it ' + t)); Promise.resolve().then(() => r('microtask')); setTimeout(() => { r('timer'); item.getAsString(t => out.push('ASKED LATER ' + t)); out.push('frame.event ' + frameEvent) }, 0); var frameEvent = i.contentWindow.event });
+        addEventListener('paste', () => r('window')); f.addEventListener('beforeinput', () => r('beforeinput')); 0</script>");
+    click(&mut e, 190.0, 15.0);
+    quiet(&mut e);
+    eval(&mut e, "out.length = 0");
+    e.paste("secret");
+    let mut said: Vec<String> = take(&mut e).split(", ").map(str::to_string).collect();
+    said.sort();
+    assert_eq!(said.join(", "), "asked in it secret, beforeinput //0, beforeinput@finsertFromPaste, frame.event undefined, input@finsertFromPaste, microtask secret/text/plain/1, paste@f[secret/text/plain/1|truetruetrue], timer //0, window secret/text/plain/1");
+    // What a script makes up has what it put in, and nothing goes anywhere.
+    eval(&mut e, "f.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, clipboardData: (() => { var d = new DataTransfer(); d.setData('text/plain', 'mine'); return d })() })); out.push('exec ' + document.execCommand('paste') + ' ' + f.value)");
+    let mut said: Vec<String> = take(&mut e).split(", ").map(str::to_string).collect();
+    said.sort();
+    assert_eq!(said.join(", "), "ASKED LATER mine, asked in it mine, exec false absecret, frame.event undefined, microtask mine/text/plain/1, paste@f[mine/text/plain/1|falsefalsetrue], timer mine/text/plain/1, window mine/text/plain/1");
+}
+
+/// 1 MB goes in; one byte over there is no event and no text.
+#[test]
+fn a_paste_has_a_cap() {
+    let mut e = load("http://paste.test/", "<textarea id=f style='position:absolute;left:0;top:0;width:200px;height:30px'></textarea><script>addEventListener('paste', e => { out.push(e.clipboardData.getData('text/plain').length); e.preventDefault() })</script>");
+    click(&mut e, 20.0, 15.0);
+    e.paste(&"x".repeat((1 << 20) + 1));
+    e.paste(&"x".repeat(1 << 20));
+    assert_eq!(take(&mut e), "1048576");
+}
+
+/// A frame of another origin hears a paste when it has the focus, the page around it never does; and the other way round.
+#[test]
+fn a_foreign_frame_hears_its_own_paste() {
+    let doc = "<style>body{margin:0}</style><input id=f style='position:absolute;left:0;top:0;width:150px;height:30px'><script>for (const t of ['paste', 'input']) addEventListener(t, e => top.postMessage('frame ' + t + ' ' + (e.clipboardData ? e.clipboardData.getData('text/plain') : f.value), '*'))</script>";
+    let mut e = noting(&format!("<iframe id=i sandbox=allow-scripts style='position:absolute;left:0;top:100px;border:0;width:200px;height:100px' srcdoc=\"{doc}\"></iframe><script>onmessage = e => out.push(e.data)</script>"));
+    click(&mut e, 190.0, 15.0);
+    quiet(&mut e);
+    e.paste("one");
+    assert_eq!(take(&mut e), format!("paste@f[one/text/plain/1|truetruetrue], {IN}"), "the focus in the page: the frame hears nothing");
+    click(&mut e, 20.0, 115.0);
+    quiet(&mut e);
+    e.paste("two");
+    assert_eq!(take(&mut e), "frame paste two, frame input two");
+    assert_eq!(eval(&mut e, "f.value"), "abone");
+}
+
+fn copied(e: &mut AetherEngine) -> Option<String> {
+    match e.copy_selection() {
+        Some(bandy::SMessage::BrowserClipboardSet(t)) => Some(t),
+        _ => None,
+    }
+}
+
+/// `copy`: a page that cancels it says what is copied, one that does not is not asked; a made-up one copies nothing.
+#[test]
+fn a_copy_is_heard_and_can_be_changed() {
+    let mut e = noting("<p id=p style='margin-top:100px'>picked words</p>");
+    assert_eq!(copied(&mut e), None);
+    assert_eq!(take(&mut e), "copy@BODY[//0|truetruetrue]", "heard with nothing selected");
+    eval(&mut e, "getSelection().selectAllChildren(p)");
+    let mut row = |js: &str| {
+        eval(&mut e, &format!("var k; document.addEventListener('copy', e => {{ k = e.clipboardData; {js} }}, {{ once: true }})"));
+        let got = copied(&mut e);
+        assert_eq!(take(&mut e), "copy@p[//0|truetruetrue]", "{js}");
+        assert_eq!(eval(&mut e, "k.getData('text/plain') + k.types.length"), "0", "{js}: empty afterwards");
+        got.map(|t| if t.len() > 40 { t.len().to_string() } else { t })
+    };
+    assert_eq!(row("").as_deref(), Some("picked words"));
+    assert_eq!(row("k.setData('text/plain', 'mine')").as_deref(), Some("picked words"), "set and not canceled");
+    assert_eq!(row("k.setData('text/plain', 'mine'); e.preventDefault()").as_deref(), Some("mine"));
+    assert_eq!(row("e.preventDefault()"), None);
+    assert_eq!(row("k.setData('text/plain', 'x'.repeat(1 << 20)); e.preventDefault()").as_deref(), Some("1048576"));
+    assert_eq!(row("k.setData('text/plain', 'x'.repeat((1 << 20) + 1)); e.preventDefault()"), None, "one byte over");
+    eval(&mut e, "document.addEventListener('copy', e => { e.clipboardData && e.clipboardData.setData('text/plain', 'made up'); e.preventDefault() }); p.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData: new DataTransfer() }))");
+    quiet(&mut e);
+    assert!(e.clipboard_written().is_none() && e.take_copied().is_none(), "a made-up copy writes nothing");
+}
+
+/// The same in a frame of another origin, inside its copy step.
+#[test]
+fn a_foreign_frame_says_what_its_copy_is() {
+    let mut e = noting("<iframe id=i sandbox=allow-scripts style='position:absolute;left:0;top:100px;border:0;width:200px;height:100px' srcdoc=\"<p>words</p><script>oncopy = null; document.addEventListener('copy', e => { e.clipboardData.setData('text/plain', 'the frame says'); e.preventDefault() })</script>\"></iframe>");
+    click(&mut e, 20.0, 130.0);
+    quiet(&mut e);
+    eval(&mut e, "out.length = 0");
+    assert_eq!(copied(&mut e), None);
+    assert_eq!(take(&mut e), "", "the page hears nothing");
+    assert!(matches!(e.take_copied(), Some(bandy::SMessage::BrowserClipboardSet(t)) if t == "the frame says"));
+}
