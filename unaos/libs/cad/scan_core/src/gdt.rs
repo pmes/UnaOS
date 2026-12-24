@@ -79,6 +79,9 @@ pub enum Kind {
     Profile,
 }
 
+/// Every [`Kind`], as a sentence lists them.
+pub const KINDS: &str = "flatness, cylindricity, position and profile";
+
 impl Kind {
     pub fn parse(s: &str) -> Option<Kind> {
         match s {

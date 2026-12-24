@@ -213,7 +213,7 @@ fn a_camera_flag_line_sets_the_side_and_clear_returns_it_to_the_lattice() {
     eprintln!("photo: pref-clear {stored} | {set} | {cleared} | {lattice}");
     assert!(lattice.contains("camera=") && lattice.ends_with("mm lattice"), "{lattice}");
     let e = photo::side(&mut vw.view, &square, "square.png").expect_err("a square camera with the height cleared");
-    assert!(e.contains("NoCamera"), "{e}");
+    assert!(e.contains("refused side: how high the camera was cannot be told from this picture; give its height in mm"), "{e}");
 
     assert_eq!(photo::command_in(&mut vw.view, &dir, "camera clear"), Ok(false));
     assert_eq!(ph(&vw).note.as_deref(), Some("pref camera cleared (was unset)"));

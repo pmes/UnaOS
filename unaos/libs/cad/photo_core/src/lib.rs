@@ -52,6 +52,7 @@ pub mod grid;
 pub mod homography;
 pub mod silhouette;
 pub mod sketch;
+pub mod words;
 
 pub use fit::{Outline, Prim};
 

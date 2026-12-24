@@ -49,3 +49,9 @@ compile as they are; doc_core's study says such a part can be modelled and expor
 Outside its own stretch (`Lean::lo` to `Lean::hi`) it has no point: `point` is infinitely far away there. brep_core's mesher gives its nodes on the exact curve, divided as a Spoke's.
 
 `tessellate` never hands on a mesh with an edge of more than two triangles now: it goes finer, by as much as 64 times, or refuses (src/tess.rs `THINNER`). No kept part was one.
+
+# For whoever adds a refusal to pixel_core or probe_core (SR1812)
+
+Their refusals are said to a person by photo_core src/words.rs (`image`, `png`) and scan_core src/words.rs (`frame`, `recording`), and mesh_core's `Topo` by scan_core's `topo`. Neither
+pixel_core nor probe_core was edited: pixel_core is linked by the kernel. The matches have no `_` arm, so a new variant in `pixel_core::Error`, `PngError`, `FrameError`, `RecordingError`
+or `Topo` does not compile in photo_core or scan_core until it has its sentence there: on purpose. Add the arm and a line in that crate's tests/words.txt.

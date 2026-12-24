@@ -1,0 +1,14 @@
+file: vessels/vug-view/src/photo.rs
+mutation:
+- Tol::DEFAULT).map_err(|e| e.words())?;
+    let outer
++ Tol::DEFAULT).map_err(|e| e.name().to_string())?;
+    let outer
+run: cargo test --offline --locked -p vug-view --test said papers
+rc 101; RED; reverted, bytes the same
+
+test a_side_photo_without_the_papers_lines_says_so_whole ... FAILED
+thread 'a_side_photo_without_the_papers_lines_says_so_whole' (1565) panicked at vessels/vug-view/tests/said.rs:60:5:
+assertion `left == right` failed
+  left: ("refused side: NoGrid", Some("refused side: NoGrid"))
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 8.70s

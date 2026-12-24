@@ -98,7 +98,7 @@ fn a_half_scan_fragment_refuses_coarse() {
     assert!(rms > scan_core::AlignParams::DEFAULT.gate(2), "the floor: {rms}");
     assert!(matches!(map.result, Err(DeviationError::NoAlignment { pairs: 0, .. })), "{:?}", map.result.as_ref().err());
     assert!(!map.on && map.vertex.is_empty());
-    assert!(lines[0].starts_with("refused NoAlignment"), "{lines:?}");
+    assert_eq!(lines[0], "refused: the scan is nowhere near the design; check that it is this part, or start with the two nearer each other");
     assert!(lines.contains(&format!("align=coarse refused rms={rms:.3}")), "{lines:?}");
 }
 

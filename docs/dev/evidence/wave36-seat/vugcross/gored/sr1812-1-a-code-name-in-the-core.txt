@@ -1,0 +1,11 @@
+file: unaos/libs/cad/scan_core/src/words.rs
+mutation:
+- ScanError::NoFocal => "the lens figures have no focal length; give fx and fy".into()
++ ScanError::NoFocal => format!("{self:?}")
+run: cargo test --offline --locked -p scan_core --test words
+rc 101; RED; reverted, bytes the same
+
+test the_kinds_listed_are_the_kinds_read ... ok
+test every_refusal_is_said_in_words ... FAILED
+thread 'every_refusal_is_said_in_words' (807) panicked at unaos/libs/cad/scan_core/tests/words.rs:15:5:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

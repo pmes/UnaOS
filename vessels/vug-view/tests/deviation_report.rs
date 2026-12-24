@@ -254,7 +254,7 @@ fn a_typed_command_line_runs_the_map_command() {
     assert!(v.input(&bandy::SMessage::BrowserText("gdt nosuch=flatness:1".to_string())));
     assert!(v.key("Return"));
     assert!(v.view.entry.open, "a refused line stays open");
-    assert_eq!(v.view.entry.refused.as_deref(), Some("GdtFace nosuch"), "named by map_command's refusal");
+    assert_eq!(v.view.entry.refused.as_deref(), Some("the design has no face called nosuch; give a name as the report lists it"), "named by map_command's refusal");
     assert!(v.key("x"));
     assert!(v.view.entry.refused.is_none(), "an edit clears the refusal");
     assert!(v.key("Escape"), "Escape closes the line");
@@ -555,10 +555,10 @@ fn a_held_document_opens_the_map_held_and_its_fix_re_measures() {
     let rms1 = map.result.as_ref().expect("both solids align").stats.rms_mm;
     println!("deviationheld held=post solids=1->2 gen=1 rms0={rms0:?} rms1={rms1}");
 
-    // Two roots: the box's outer on a point too; VUGFACEJOURNALHOLDMANY (SR609): both are held, no solid stands, so the map refuses DesignEmpty.
+    // Two roots: the box's outer on a point too; VUGFACEJOURNALHOLDMANY (SR609): both are held, no solid stands, so the map says there is no body.
     let two = doc_core::read(&text.replace("extrude body sketch=s1 outer=l1 ", "extrude body sketch=s1 outer=p1 ")).expect("reads");
     let e = Viewer::open_deviation(scan().clone(), &two, "fixture", SIZE, Preset::Una, None).err().expect("nothing stands to measure");
-    assert_eq!(e, "DesignEmpty", "{e}");
+    assert_eq!(e, "the design has no body to measure against; draw one first", "{e}");
 }
 
 // ---- VUGFACEJOURNALHOLDMANY (LEDGER SR609): two held roots are named together and the first fix re-measures ----

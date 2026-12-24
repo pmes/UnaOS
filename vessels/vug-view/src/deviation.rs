@@ -111,10 +111,10 @@ pub fn design(doc: &Doc) -> Result<(Design, Vec<String>, Vec<doc_core::Failure>,
         return Err(fault_text(f));
     }
     if rp.solids.is_empty() {
-        return Err("DesignEmpty".into());
+        return Err(scan_core::words::no_body());
     }
     let bodies = crate::journal::live_bodies(doc, &faults, Some(&rp)); // VUGFACEBODIES (SR1340): doc_core's body table, the face's one road
-    let (design, names) = design_of(bodies.iter().map(|b| (b.at.as_str(), &b.brep)), doc.tol).map_err(|e| format!("{e:?}"))?; // VUGFACEDEVIATIONLIVE (SR558): the live solids only, never a fillet's on solid beside it; VUGFACEDEVIATIONHELD (SR600): over the standing document
+    let (design, names) = design_of(bodies.iter().map(|b| (b.at.as_str(), &b.brep)), doc.tol).map_err(|e| e.words())?; // VUGFACEDEVIATIONLIVE (SR558): the live solids only, never a fillet's on solid beside it; VUGFACEDEVIATIONHELD (SR600): over the standing document
     Ok((design, names, faults, held, bodies.len()))
 }
 
@@ -173,9 +173,7 @@ fn measured(map: &Map) -> Vec<String> {
             }
             out.extend(report_lines(map)); out.extend(lost_lines(map)); out.extend(reported_line(map)); out // VUGFACEGDTREPORTKEY (SR575): `report <path>` after the lost lines; VUGFACEGDTREPORT (SR571): the frame and callout lines the .vugreport writes; VUGFACEGDT (SR553): a line per callout after the faces; VUGFACEGDTREMEASURE (SR560): the frame line first
         }
-        Err(DeviationError::NoAlignment { rms_mm, pairs }) => vec![format!("refused NoAlignment rms={rms_mm:.3} pairs={pairs}")],
-        Err(DeviationError::Unconstrained { level }) => vec![format!("refused Unconstrained level={level}")],
-        Err(e) => vec![format!("refused {e:?}")],
+        Err(e) => vec![format!("refused: {}", e.words())], // FILE-NOTE-NAMES (SR1812): scan_core's words
     }
 }
 
@@ -434,7 +432,7 @@ pub fn gdt_of(scan: &ScanMesh, design: &Design, result: &Result<Deviation, Devia
 /// One command on the map: `gdt <face>=<kind>:<tol>` names a tolerance (the face as the corner names it; the grammar
 /// is scan_core's ONE `gdt::Callout::parse`, VUGSCANGDTSPEC SR559: flatness, cylindricity, position or profile, the
 /// tolerance finite and above 0), replacing the face's callout of the same kind; `gdt clear` removes every callout. A
-/// FAIL face is tinted ([`retint`]). Refused by name, nothing changed: no map, a refused map, `GdtFace` (no such face),
+/// FAIL face is tinted ([`retint`]). Refused in words, nothing changed: no map, a refused map, `GdtFace` (no such face),
 /// `GdtKind` (its surface does not take the kind), anything else the usage. True when the map changed.
 pub fn command(view: &mut View, model: &Model, line: &str) -> Result<bool, String> {
     const USAGE: &str = "usage: gdt <face>=<kind>:<tol> | gdt clear";
@@ -442,7 +440,7 @@ pub fn command(view: &mut View, model: &Model, line: &str) -> Result<bool, Strin
     let rest = line.trim().strip_prefix("gdt ").map(str::trim).ok_or(USAGE)?;
     let m = view.ext.deviation.as_mut().ok_or("gdt: no map")?;
     if let Err(e) = &m.result {
-        return Err(format!("gdt: refused map {e:?}"));
+        return Err(format!("gdt: refused map: {}", e.words()));
     }
     if rest == "clear" {
         let changed = !m.callouts.is_empty();
@@ -450,11 +448,11 @@ pub fn command(view: &mut View, model: &Model, line: &str) -> Result<bool, Strin
         retint(m, model);
         return Ok(changed);
     }
-    let spec = scan_core::gdt::Callout::parse(rest).ok().filter(|s| s.off_mm.is_none()).ok_or(USAGE)?; // VUGSCANGDTPROFILEDATUM (SR567): an unequal zone is the usage (VUG-SCAN-GDT-PROFILE-UZ-WIRE owed); VUGSCANGDTSPEC (SR559): the ONE parse; a refusal is the usage
+    let spec = scan_core::gdt::Callout::parse(rest).map_err(|e| format!("{USAGE}; {}", e.words()))?; let spec = Some(spec).filter(|s| s.off_mm.is_none()).ok_or(USAGE)?; // VUGSCANGDTPROFILEDATUM (SR567): an unequal zone is the usage (VUG-SCAN-GDT-PROFILE-UZ-WIRE owed); VUGSCANGDTSPEC (SR559): the ONE parse; a refusal is the usage
     let (face, kind, tol_mm) = (spec.face.as_str(), spec.kind, spec.tol_mm);
-    let i = m.names.iter().position(|n| n == face).ok_or_else(|| format!("GdtFace {face}"))? as u32;
+    let i = m.names.iter().position(|n| n == face).ok_or_else(|| scan_core::words::no_face(face))? as u32;
     if !m.gdt.get(i as usize).is_some_and(|f| f.accepts(kind)) {
-        return Err(format!("GdtKind {face} {}", kind.name()));
+        return Err(scan_core::words::not_that_kind(face, kind.name()));
     }
     let c = Callout { face: i, kind, tol_mm };
     match m.callouts.iter_mut().find(|x| x.face == i && x.kind == kind) {
@@ -545,7 +543,7 @@ fn frame(map: &Map, faces: [u32; 3]) -> Result<scan_core::gdt::DatumFrame, Strin
     scan_core::gdt::frame_of(scan, design, d, faces, map.margin_mm, Tol::DEFAULT).map_err(|e| {
         let k = scan_core::gdt::DATUM_LABELS.iter().position(|&l| l == e.label()).unwrap_or(0);
         let name = map.names.get(faces[k] as usize).map(String::as_str).unwrap_or("?");
-        format!("GdtDatum {name} {e:?}")
+        format!("{name}: {}", e.words())
     })
 }
 
@@ -579,7 +577,7 @@ fn carry(old: &Map, new: &mut Map, model: &Model) {
             match name(d[k]).as_deref().and_then(at) {
                 Some(i) => faces[k] = i,
                 None => {
-                    lost.get_or_insert(format!("GdtDatumFace {} {}", scan_core::gdt::DATUM_LABELS[k], name(d[k]).unwrap_or_default()));
+                    lost.get_or_insert(scan_core::words::no_datum_face(scan_core::gdt::DATUM_LABELS[k], &name(d[k]).unwrap_or_default()));
                 }
             }
         }
@@ -611,7 +609,7 @@ fn datum(view: &mut View, model: &Model, rest: &str) -> Result<bool, String> {
     const USAGE: &str = "usage: datum A=<face> B=<face> C=<face> | datum clear";
     let m = view.ext.deviation.as_mut().ok_or("datum: no map")?;
     if let Err(e) = &m.result {
-        return Err(format!("datum: refused map {e:?}"));
+        return Err(format!("datum: refused map: {}", e.words()));
     }
     if rest == "clear" {
         let changed = m.datums.is_some() || m.frame.is_some();
@@ -627,7 +625,7 @@ fn datum(view: &mut View, model: &Model, rest: &str) -> Result<bool, String> {
     let mut faces = [0u32; 3];
     for (k, label) in ["A=", "B=", "C="].iter().enumerate() {
         let face = args[k].strip_prefix(*label).filter(|f| !f.is_empty()).ok_or(USAGE)?;
-        faces[k] = m.names.iter().position(|n| n == face).ok_or_else(|| format!("GdtDatumFace {} {face}", scan_core::gdt::DATUM_LABELS[k]))? as u32;
+        faces[k] = m.names.iter().position(|n| n == face).ok_or_else(|| scan_core::words::no_datum_face(scan_core::gdt::DATUM_LABELS[k], face))? as u32;
     }
     frame(m, faces)?;
     m.datums = Some(faces);
@@ -636,12 +634,12 @@ fn datum(view: &mut View, model: &Model, rest: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-/// The corner's frame line: `frame A=<face> B=<face> C=<face> residual=<mm>`, or `frame refused <why>`; none without datums.
+/// The corner's frame line: `frame A=<face> B=<face> C=<face> residual=<mm>`, or `frame refused: <why>`; none without datums.
 fn frame_line(map: &Map) -> Option<String> {
     let name = |f: u32| map.names.get(f as usize).map(String::as_str).unwrap_or("?");
     match (&map.frame, map.datums) {
         (Some(Ok(fr)), Some(d)) => Some(scan_core::gdt::frame_line([name(d[0]), name(d[1]), name(d[2])], fr.residual_mm)), // VUGFACEGDTREPORT (SR571): the one formatter
-        (Some(Err(why)), _) => Some(format!("frame refused {why}")),
+        (Some(Err(why)), _) => Some(format!("frame refused: {why}")),
         _ => chosen_line(map), // VUGFACEGDTDATUMSPICK (SR564): the datums picked so far
     }
 }
@@ -655,7 +653,7 @@ fn frame_line(map: &Map) -> Option<String> {
 // reads `callout lost <face>` until the next command. BP-vug-5: a printed verdict, nothing changes.
 
 /// The datum keys: `A` / `B` / `C` set that datum to the held pick's face (a set datum replaced; the frame built by
-/// [`datum`] once all three are named, a refusal named on the corner as `frame refused <why>`), `D` clears them. None
+/// [`datum`] once all three are named, a refusal named on the corner as `frame refused: <why>`), `D` clears them. None
 /// (the key falls through unchanged) unless the map is live, no sketch is open and the pick names a face.
 pub fn datum_key(view: &mut View, model: &Model, k: &str) -> Option<bool> {
     let slot = match k {
@@ -781,13 +779,13 @@ pub fn line_at(width: u32, text: &str, i: usize) -> (f32, f32) {
     (x.max(0.0), 6.0 + LINE_PX * i as f32)
 }
 
-/// DEBUG-NAMES (LEDGER SR1758): the corner's rows as drawn, each with the line it is of: a fault says what to change, so one wider than the frame
+/// DEBUG-NAMES (LEDGER SR1758): the corner's rows as drawn, each with the line it is of: a fault or a refusal (SR1812) says what to change, so one wider than the frame
 /// leaves room for is wrapped; every other line is one row, as before. The paint and the hit read this.
 pub fn corner_rows(lines: &[String], width: u32) -> Vec<(usize, String)> {
     let cols = (width.saturating_sub(12) / 8).max(1) as usize;
     lines.iter().enumerate().flat_map(|(i, l)| {
         let text = l.to_uppercase();
-        let rows = if l.starts_with("fault line ") && text.chars().count() > cols { vugface_core::study::wrap(&text, cols) } else { vec![text] };
+        let rows = if (l.starts_with("fault line ") || l.contains("refused: ")) && text.chars().count() > cols { vugface_core::study::wrap(&text, cols) } else { vec![text] };
         rows.into_iter().map(move |r| (i, r))
     }).collect()
 }
@@ -822,7 +820,7 @@ pub fn fault_click(view: &mut View, x: f64, y: f64) -> bool {
 /// The extension the report takes beside the part.
 pub const REPORT_EXT: &str = "vugreport";
 /// The refusal when the map has no part to write beside.
-pub const REPORT_NO_PATH: &str = "ReportNoPath";
+pub const REPORT_NO_PATH: &str = "the design has not been saved, so there is no place beside it for the report; save it first";
 
 /// The report's lines: the corner's frame line (if any) and one line per callout, in the order named.
 pub fn report_lines(map: &Map) -> Vec<String> {
@@ -838,7 +836,7 @@ impl Viewer {
     pub fn report(&self) -> Result<std::path::PathBuf, String> {
         let m = self.view.ext.deviation.as_ref().ok_or("report: no map")?;
         if let Err(e) = &m.result {
-            return Err(format!("report: refused map {e:?}"));
+            return Err(format!("report: refused map: {}", e.words()));
         }
         let Some((path, name, generation)) = report_target(self, m) else { return Err(REPORT_NO_PATH.to_string()) }; // VUGFACEGDTREPORTKEY (SR575): a path map writes beside its design
         let text = scan_core::gdt::report_text(&name, generation, &scan_label(m), &report_lines(m)); // VUGFACEGDTREPORTKEY (SR575): the scan's file name when held
@@ -966,7 +964,7 @@ impl Viewer {
         forget(&mut self.view);
         let m = self.view.ext.deviation.as_ref().ok_or("report open: no map")?;
         if let Err(e) = &m.result {
-            return Err(format!("report open: refused map {e:?}"));
+            return Err(format!("report open: refused map: {}", e.words()));
         }
         let Some((path, _, _)) = report_target(self, m) else { return Err(REPORT_NO_PATH.to_string()) };
         self.report_open_path(&path) // VUGFACECOMMANDCARET (SR587): the one sheet road
@@ -1071,9 +1069,10 @@ pub fn line_overlay(view: &View, fr: &mut Frame) {
     if let Some(r) = &e.refused {
         let (w, h) = (fr.width as f32, fr.height as f32);
         let cols = ((w - 12.0) / 8.0).floor().max(1.0) as usize;
-        let text: String = r.to_uppercase().chars().take(cols).collect();
         let y = h - 3.0 * crate::journal::ROW_PX - if panel { crate::journal::ROW_PX } else { 0.0 };
-        raster::text(fr, &text, 6.0, y, rgba(palette_core::STATUS_CRITICAL));
+        for (k, row) in vugface_core::study::wrap(&r.to_uppercase(), cols).iter().rev().enumerate() { // FILE-NOTE-NAMES (SR1812): whole, the last row where the one row was
+            raster::text(fr, row, 6.0, y - crate::journal::ROW_PX * k as f32, rgba(palette_core::STATUS_CRITICAL));
+        }
     }
 }
 
@@ -1135,7 +1134,7 @@ fn conf_command(view: &mut View, model: &Model, line: &str) -> Option<Result<boo
     let rest = rest.trim();
     let Some(m) = view.ext.deviation.as_mut() else { return Some(Err("conf: no map".to_string())) };
     if let Err(e) = &m.result {
-        return Some(Err(format!("conf: refused map {e:?}")));
+        return Some(Err(format!("conf: refused map: {}", e.words())));
     }
     let floor = if rest == "off" {
         None

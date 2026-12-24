@@ -1,0 +1,10 @@
+file: unaos/libs/cad/photo_core/src/words.rs
+mutation:
+- E::Truncated => "the picture file is cut short; copy it again".into()
++ E::Truncated => format!("{e:?}")
+run: cargo test --offline --locked -p photo_core --test words
+rc 101; RED; reverted, bytes the same
+
+test every_refusal_is_said_in_words ... FAILED
+thread 'every_refusal_is_said_in_words' (873) panicked at unaos/libs/cad/photo_core/tests/words.rs:12:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

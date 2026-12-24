@@ -100,7 +100,7 @@ fn a_scan_with_no_alignment_shows_no_alignment() {
     assert!(matches!(map.result, Err(DeviationError::NoAlignment { .. })), "{:?}", map.result.as_ref().err());
     assert!(!map.on && map.vertex.is_empty() && map.tri.is_empty());
     let lines = corner(map);
-    assert!(lines[0].starts_with("refused NoAlignment"), "{lines:?}");
+    assert!(lines[0].starts_with("refused: the scan "), "{lines:?}");
     let _ = v.frame();
 }
 
@@ -301,9 +301,9 @@ fn gdt_clear_removes_the_callouts_and_the_tint() {
 
     // Refusals by name change nothing.
     let e = vug_view::deviation::command(&mut v.view, &v.model, "gdt nosuch=flatness:1").unwrap_err();
-    assert!(e.starts_with("GdtFace"), "{e}");
+    assert!(e == "the design has no face called nosuch; give a name as the report lists it", "{e}");
     let e = vug_view::deviation::command(&mut v.view, &v.model, &format!("gdt {name}=cylindricity:1")).unwrap_err();
-    assert!(e.starts_with("GdtKind"), "{e}");
+    assert!(e == format!("{name} is not a round shaft or hole, so it has no cylindricity; name one that is"), "{e}");
     let e = vug_view::deviation::command(&mut v.view, &v.model, &format!("gdt {name}=flatness:0")).unwrap_err();
     assert!(e.starts_with("usage"), "{e}");
     let m = v.view.deviation.as_ref().unwrap();
@@ -682,7 +682,7 @@ fn a_datum_frame_changes_the_post_position_line() {
 
     // Refusals by name change nothing.
     let e = vug_view::deviation::command(&mut v.view, &v.model, &format!("datum A=nosuch B={b} C={c}")).unwrap_err();
-    assert!(e.starts_with("GdtDatumFace A"), "{e}");
+    assert!(e == "datum A: the design has no face called nosuch; give a name as the report lists it", "{e}");
     let e = vug_view::deviation::command(&mut v.view, &v.model, &format!("datum A={a} B={b}")).unwrap_err();
     assert!(e.starts_with("usage"), "{e}");
     let e = vug_view::deviation::command(&mut v.view, &v.model, &format!("datum B={a} A={b} C={c}")).unwrap_err();

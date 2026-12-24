@@ -1,0 +1,27 @@
+Truncated	the picture file is cut short; copy it again
+UnknownFormat	the file is no picture that is read here; save it as a PNG or a JPEG
+Unsupported("x")	the picture is saved in a way that is not read here; save it as a plain PNG or JPEG
+Malformed("x")	the picture file is damaged; copy it again, or save it anew
+Inflate(TruncatedInput)	the picture file is damaged; copy it again, or save it anew
+Checksum("x")	the picture file is damaged; copy it again, or save it anew
+TooLarge	the picture is too large; save it smaller
+OutOfMemory	there is not enough memory for the picture; save it smaller, or close something
+EmptyImage	the picture is empty, so there is nothing to write; make the window larger
+TooLarge	the picture is too large to write; make it smaller
+OutOfMemory	there is not enough memory to write the picture; make it smaller, or close something
+BadRowLength	the picture is not as large as it says; open it again
+RowCountMismatch	the picture is not as large as it says; open it again
+BadText	the note to be written with the picture has letters a PNG cannot hold; name it in plain letters
+BadImage { width: 4, height: 4, len: 3 }	the picture is empty, or not as large as it says; take it again
+BadPitch	the paper's squares are more than 0 mm wide; give their width, as 5
+NoGrid { a: 0, b: 2 }	the paper's lines were not found; lay the part on squared paper, with its lines showing on every side, in even light
+TooFewIntersections { have: 5, need: 12 }	5 crossings of the paper's lines were found and 12 are needed; show more of the paper round the part
+GridUnsquare { deg: 31.4 }	the camera leans 31 degrees; hold it straight above the paper
+Degenerate(Singular)	the paper's lines do not make squares in the picture; take it again from straight above
+NoPart	no part was found on the paper; lay a dark part on light paper, two squares wide or more
+PartClipped	the part runs off the picture or off the paper; show all of it, with paper on every side
+Uncertain	the part's outline does not close; take the picture again in even light, with no hard shadow
+Sketch(Diverged)	the outline does not settle as a sketch; take the picture again from straight above
+NoSideMatch { length_mm: 81.257, nearest_mm: 60.0, band_mm: 0.4 }	the part is 81.26 mm long in this picture and 60 mm in the first; use a picture of the same part, stood on its edge
+NoCamera { tilt_deg: 1.0 }	how high the camera was cannot be told from this picture; give its height in mm, or take the picture leaning 6 degrees or more
+Parallax { height_mm: 40.0, standing_mm: 60.0 }	the camera is given as 40 mm high, and the part stands 60 mm; give the height from the paper to the lens

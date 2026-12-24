@@ -171,7 +171,7 @@ fn main() {
         let png = match pixel_core::png::encode::encode_rgba(width, height, &pixels) {
             Ok(p) => p,
             Err(e) => {
-                eprintln!("vug-view: png: {e:?}");
+                eprintln!("vug-view: {}", photo_core::words::png(&e));
                 std::process::exit(1);
             }
         };

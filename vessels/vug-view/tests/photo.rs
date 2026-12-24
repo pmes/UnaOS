@@ -472,9 +472,9 @@ fn a_side_photo_with_no_first_photo_refuses_by_name() {
     use photo_core::fixture::{PART_T, PART_W, Spec, side_png};
     let mut vw = rectangle();
     let e = photo::side(&mut vw.view, &side_png(&Spec::side(), PART_W, PART_T), "side.png").expect_err("no first photo");
-    assert!(e.contains("NoFirstPhoto"), "{e}");
+    assert!(e == "refused side: no photo is open to set a side photo against; open the one from above first", "{e}");
     assert!(ph(&vw).offers.is_empty());
-    assert!(ph(&vw).note.as_deref().unwrap_or("").starts_with("refused side NoFirstPhoto"), "{:?}", ph(&vw).note);
+    assert!(ph(&vw).note.as_deref().unwrap_or("").starts_with("refused side: no photo is open to set a side photo against"), "{:?}", ph(&vw).note);
 }
 
 // ---- VUGINTENTTHICKNESS (SR557): the extrude judged by the side photo's thickness ----
@@ -580,9 +580,9 @@ fn a_raised_side_photo_reads_its_thickness_and_names_the_camera() {
 
     let mut vw = opened();
     let e = photo::side(&mut vw.view, &square, "square.png").expect_err("a square camera with no camera_mm");
-    assert!(e.contains("NoCamera"), "{e}");
+    assert!(e.contains("refused side: how high the camera was cannot be told from this picture; give its height in mm"), "{e}");
     assert!(ph(&vw).offers.is_empty(), "nothing offered");
-    assert!(ph(&vw).note.as_deref().unwrap_or("").starts_with("refused side NoCamera"), "{:?}", ph(&vw).note);
+    assert!(ph(&vw).note.as_deref().unwrap_or("").starts_with("refused side: how high the camera was cannot be told"), "{:?}", ph(&vw).note);
 }
 
 /// The rectangle face: a point and a distance naming it share one why (doc_core's one set) and are painted as ONE card
@@ -757,7 +757,7 @@ fn a_stored_camera_height_sets_the_side_camera_with_no_argument() {
 
     let mut vw = opened();
     let e = photo::side(&mut vw.view, &square, "square.png").expect_err("no stored camera height");
-    assert!(e.contains("NoCamera"), "{e}");
+    assert!(e.contains("refused side: how high the camera was cannot be told from this picture; give its height in mm"), "{e}");
 }
 
 // ---- VUGPHOTOCROPMETA (SR582): the photo's command road writes the camera's datum ----

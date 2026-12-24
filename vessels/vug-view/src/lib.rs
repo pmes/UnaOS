@@ -445,7 +445,7 @@ fn read_scan(scan: &str) -> Result<(String, scan_core::ScanMesh, bool, Option<f6
     let title = p.file_name().and_then(|s| s.to_str()).unwrap_or("vug").to_string();
     if p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("prb")) {
         let b = std::fs::read(scan).map_err(|e| format!("{scan}: {e}"))?;
-        return scan_core::fuse::fuse_prb_volume(&b, scan_core::tsdf::Knobs::OFF).map(|(m, tracked, trunc)| (title, m, tracked, Some(trunc))).map_err(|e| format!("{scan}: {e:?}"));
+        return scan_core::fuse::fuse_prb_volume(&b, scan_core::tsdf::Knobs::OFF).map(|(m, tracked, trunc)| (title, m, tracked, Some(trunc))).map_err(|e| format!("{scan}: {}", e.words()));
     }
     Ok((title, deviation::scan_mesh(model::read_mesh(scan)?), false, None))
 }
@@ -471,7 +471,7 @@ impl Viewer {
     /// the crop. Nothing changes on an error, which names the file.
     pub fn swap_photo(&mut self, path: &std::path::Path, at: (u32, u32)) -> Result<(), String> {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let image = pixel_core::decode(&bytes).map_err(|e| format!("{}: image {e:?}", path.display()))?;
+        let image = pixel_core::decode(&bytes).map_err(|e| format!("{}: {}", path.display(), photo_core::words::image(&e)))?;
         let ph = self.view.ext.photo.as_mut().ok_or("no photo is open")?;
         photo::slid(ph, image, at, path.to_path_buf()); let h = ph.h; self.refer_crop(path, h); // VUGDOCPHOTOREFCROP (SR660): the document names the crop in its slid frame
         self.name = path.file_name().and_then(|s| s.to_str()).unwrap_or("vug").to_string();
