@@ -111,7 +111,7 @@ mod near;
 mod regularise;
 mod seam; // SEAM-TURN (SR1652)
 mod split;
-pub use near::{CONE_NEAR, CROSS_NEAR, OVER_BEND, RING_NEAR, SLOPE_NEAR, TAPER_NEAR};
+pub use near::{BALL_NEAR, CONE_NEAR, CROSS_NEAR, OVER_BEND, RING_NEAR, SLOPE_NEAR, TAPER_NEAR};
 use meet::{Meet, by_first, curve_dist, curve_param, curve_surface, edge_cross, edge_meets, edge_param, line_circle3, param_tol, wrap};
 use near::{face_clear, misses};
 use regularise::regularise;
@@ -632,7 +632,9 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                             }
                             // CSINK-TIP (SR1625): a whole ring of a cone face (a countersink deeper than its plate).
                             let ring = |f: &Face, o: &Surface| ok(o) && whole_ring(f, &c, tol);
-                            if !flat && !ring(&a.faces[fa], sb) && !ring(&b.faces[fb], sa) {
+                            // CUT-BALL-FACE (SR1930): any circle on a ball, which both faces' roads split by.
+                            let ball = [sa, sb].iter().any(|s| s.kind() == SurfaceKind::Sphere);
+                            if !ball && !flat && !ring(&a.faces[fa], sb) && !ring(&b.faces[fb], sa) {
                                 return Err(Refusal::Unsupported(ON_CONE));
                             }
                         }

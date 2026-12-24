@@ -314,3 +314,14 @@ Two as the screen shows them: `../vugcross/frames/scan-apart.png`, `../vugcross/
 | fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot | the edge runs along a round face that has been cut or joined to, and a rounding or a chamfer does not follow it there; leave it square, or, where the edge is already there before that cut, ease it first |
 
 A name that fits no face still lists the body's faces, as before.
+
+## I. A ball that is cut (SR1930)
+
+| was | is |
+|---|---|
+| that cut leaves a round face in a shape that is not built; move one of the bodies a little, or make the cuts in another order: a neck, a cross hole or a flat on a ball | it builds, clear of the two points on the line the ball was turned about |
+| the same, for a dome or a knob's end | a cut across a ball face that holds the point it was turned about (the top of a dome, the end of a knob): that is not built yet; draw the ball turned about another line, so that a flat or a neck stands at both ends of that line, or take the point away first by a small flat |
+| a round face and a ball face cut into each other there along an edge that is not built; keep them apart, or change the size or the place of one | a round hole or bar passes beside the middle of a ball face, and its edge there is no circle, which is not built yet; let its line run through the ball's middle, or keep it clear of the ball |
+| nothing said | a round or tapered face there runs nearly through the middle of a ball and not quite, so that its edge is not quite a circle: let its line run through the ball's middle |
+| that cut leaves a round face in a shape that is not built: an edge that is neither straight nor round against a ball | the edge of a cut runs into, or within the tolerance of, a ball face of the other body, where no exact point is known: that cut is not built yet: move it clear of the ball, or make that cut first |
+| a study of such a part: no part, so no sentence | study t1 (line 18) did not mesh: the face [..] is a ball face with a cut in it (a neck on a ball, a cross hole through it, a flat on its side): this part can be modelled and exported but not yet studied |

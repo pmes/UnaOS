@@ -55,3 +55,16 @@ Outside its own stretch (`Lean::lo` to `Lean::hi`) it has no point: `point` is i
 Their refusals are said to a person by photo_core src/words.rs (`image`, `png`) and scan_core src/words.rs (`frame`, `recording`), and mesh_core's `Topo` by scan_core's `topo`. Neither
 pixel_core nor probe_core was edited: pixel_core is linked by the kernel. The matches have no `_` arm, so a new variant in `pixel_core::Error`, `PngError`, `FrameError`, `RecordingError`
 or `Topo` does not compile in photo_core or scan_core until it has its sentence there: on purpose. Add the arm and a line in that crate's tests/words.txt.
+
+# For the mesh executor: a ball face with a cut in it (SR1930)
+
+`Surface::Sphere` faces may be cut now: `brep_core::trim::is_cut` says which. Their edges are `Curve::Circle` as before, and there lies the trap: a circle there may be neither a parallel nor a
+meridian of the face's own frame (a neck's mouth, a cross hole's). volmesh_core src/surface.rs, the band road's match on `e.curve`, reads |cf.z . f.z| < 0.5 as a meridian and every other circle as a parallel, so it would
+take such a face and mesh another shape. Read in the code, not run.
+
+- **Refuse for now**, `UnsupportedSurface`: any sphere face for which `is_cut` is true.
+- **Accept as today**: a sphere face for which it is false. Those are what they were: a uv box, parallels and meridians only.
+- doc_core stops a study, and its forecast, before the mesher for the first kind (src/study.rs `cut_ball`), so no document reaches it. A direct call of volmesh_core is not guarded.
+- **To take one later:** `Section::on_face(&curve, &Round::face(..))` gives the circle in the face's (u, v) as it does for a rounding's edges. The box is the bound of the loops, not the face. A cut face keeps clear of its poles.
+
+What brep_core's own mesher gives: the face laid out as a cut rounding is, nodes on the exact circle, divided further where it runs close by a pole. Closed at 0.3 and 0.05 mm (tests/ball_cut.rs `meshes`).

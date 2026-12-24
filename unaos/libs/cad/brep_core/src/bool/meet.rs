@@ -82,6 +82,30 @@ pub(super) fn curve_surface(c: &Curve, s: &Surface, tol: Tol) -> Result<Meet, Re
                 _ => Meet::At(Vec::new()),
             })
         }
+        // CUT-BALL-FACE (SR1930): a line against a ball is geom_core's; a circle meets it where it meets the circle its own flat cuts from the ball.
+        (Curve::Line { o, dir }, Surface::Sphere { .. }) => {
+            let rev = s.revolution().ok_or(Refusal::BadRef { what: "a ball with no radius" })?;
+            Ok(match line_revolution(&Line::new(*o, *dir)?, &rev, tol) {
+                LineRevolution::On => Meet::On,
+                LineRevolution::Hits(h) => Meet::At(h),
+            })
+        }
+        (Curve::Circle { f: cf, r }, Surface::Sphere { .. }) => Ok(match intersect(&Surface::Plane { f: *cf }, s, tol)? {
+            Intersection::Curves(cs) => {
+                let Some(Curve::Circle { f: g, r: q }) = cs.first() else { return Ok(Meet::Open) };
+                let (x, y, _) = cf.local(g.o);
+                let ang = |q: Vec2| libm::atan2(q.y, q.x);
+                match circle_circle2(&Circle2::new(Vec2::new(0.0, 0.0), *r)?, &Circle2::new(Vec2::new(x, y), *q)?, tol) {
+                    CircleCircle::Coincident => Meet::On,
+                    CircleCircle::Two(p, q) => Meet::At(vec![(ang(p), false), (ang(q), false)]),
+                    CircleCircle::Tangent(p) => Meet::At(vec![(ang(p), true)]),
+                    _ => Meet::At(Vec::new()),
+                }
+            }
+            // Its flat only touches the ball: a circle through that place touches it there.
+            Intersection::Point(p) if curve_dist(c, p) <= tol.lin => Meet::At(vec![(curve_param(c, p), true)]),
+            _ => Meet::At(Vec::new()),
+        }),
         // CUT-CONE (SR1627): a line against a cone is geom_core's (its double cone: a hit on the other nappe is outside every
         // face); a circle square to the cone's axis is two circles; a flat's section holds or meets another flat in closed form.
         (Curve::Line { o, dir }, Surface::Cone { .. }) => {
@@ -188,6 +212,7 @@ pub(super) fn edge_meets(
     if let Meet::Open = meet {
         let why = match (&face.surface, &e.curve) {
             (_, Curve::Torus(_) | Curve::Spoke(_) | Curve::Lean(_)) | (Surface::Torus { .. }, _) => near::RING_NEAR, // CUT-TORUS (SR1721)
+            (Surface::Sphere { .. }, _) => BALL_NEAR,
             (_, Curve::ConeCyl(_)) => TAPER_NEAR,
             (Surface::Cone { .. }, _) => ON_CONE,
             (_, Curve::Ellipse { .. }) => SLOPE_NEAR,

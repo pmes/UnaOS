@@ -190,7 +190,9 @@ impl core::fmt::Display for HoleFault {
                         if [brep_core::conecyl::THROUGH_TIP, brep_core::conecyl::BREAKS_OUT, brep_core::conecyl::ALONG_SIDE, brep_core::conecyl::TWO_SLOPES, brep_core::boolean::TAPER_NEAR,
                             // CUT-TORUS (SR1721): and what a cut across a rounding says.
                             brep_core::trim::WHOLE_TUBE, brep_core::trim::ON_AXIS, brep_core::boolean::RING_NEAR,
-                            brep_core::spoke::OVER_TOP, brep_core::spoke::PAST_SIDE, brep_core::lean::GRAZES].contains(why) => f.write_str(why),
+                            brep_core::spoke::OVER_TOP, brep_core::spoke::PAST_SIDE, brep_core::lean::GRAZES,
+                            // CUT-BALL-FACE (SR1930): and across a ball.
+                            brep_core::trim::ON_POLE, brep_core::boolean::BALL_NEAR, brep_core::surface::NEARLY_MIDDLE].contains(why) => f.write_str(why),
                     Fault::Brep(r @ brep_core::Refusal::CrossesItself { .. }) => f.write_str(&r.sentence().unwrap_or_default()),
                     _ if sink => write!(
                         f,
@@ -206,6 +208,10 @@ impl core::fmt::Display for HoleFault {
                     ),
                     Fault::Brep(brep_core::Refusal::Contact { what, .. }) => {
                         write!(f, "the hole only just touches another face of the body ({what}); move it or change its size a little")
+                    }
+                    // CUT-BALL-FACE (SR1930): beside the middle of a ball.
+                    Fault::Brep(brep_core::Refusal::NotClosedForm { a: SurfaceKind::Cylinder, b: SurfaceKind::Sphere } | brep_core::Refusal::NotClosedForm { a: SurfaceKind::Sphere, b: SurfaceKind::Cylinder }) => {
+                        f.write_str(brep_core::BESIDE_MIDDLE)
                     }
                     Fault::Brep(brep_core::Refusal::NotClosedForm { .. }) => {
                         write!(f, "the hole meets another round face in a way that is not built: breaking out through its side, or meeting a cone or a rounded edge; change its width or move it")

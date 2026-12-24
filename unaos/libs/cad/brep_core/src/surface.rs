@@ -271,7 +271,11 @@ pub fn intersect(a: &Surface, b: &Surface, tol: Tol) -> Result<Intersection, Ref
             Ok(if cs.is_empty() { Intersection::Empty } else { Intersection::Curves(cs) })
         }
         // Every remaining pair has no plane: cylinder, cone, sphere, torus, two at a time, about one axis.
-        _ => lift(coaxial(&revolution(a)?, &revolution(b)?, tol).map_err(refuse)?, a.frame(), a, b),
+        _ => {
+            let meet = lift(coaxial(&revolution(a)?, &revolution(b)?, tol).map_err(refuse)?, a.frame(), a, b)?;
+            through_middle(a, b, &meet, tol)?;
+            Ok(meet)
+        }
     }
 }
 
@@ -326,6 +330,32 @@ fn equal_rounds(c1: &Frame, c2: &Frame, r: f64) -> Result<Intersection, Refusal>
         out.push(Curve::Ellipse { f, a: r / f.x.cross(a).mag(), b: r });
     }
     Ok(Intersection::Curves(out))
+}
+
+/// CUT-BALL-FACE (LEDGER SR1930): what a round face says whose line passes near a ball's middle and not through it.
+pub const NEARLY_MIDDLE: &str = "a round or tapered face there runs nearly through the middle of a ball and not quite, so that its edge is not quite a circle: \
+                                 let its line run through the ball's middle";
+
+/// CUT-BALL-FACE (LEDGER SR1930): a round face about a line that passes a ball's middle by d meets it in a circle only at d = 0. Else each point of the
+/// edge stands as much as d / s from that circle, s the sine between the two faces there: so d within Tol is not enough where they meet at a
+/// shallow angle, and the edge itself is asked to keep to a thousandth of the tolerance, as [`EVEN`] has it. Drawn through the middle, d is rounding.
+fn through_middle(a: &Surface, b: &Surface, meet: &Intersection, tol: Tol) -> Result<(), Refusal> {
+    let (ball, other) = match (a, b) {
+        (Surface::Sphere { f, .. }, o) | (o, Surface::Sphere { f, .. }) => (f, o),
+        _ => return Ok(()),
+    };
+    let Intersection::Curves(cs) = meet else { return Ok(()) };
+    let (x, y, _) = other.frame().local(ball.o);
+    let d = libm::hypot(x, y);
+    for c in cs {
+        let p = c.point(0.0);
+        let (u, v) = other.uv_raw(p);
+        // The ball's own normal there: read so, it stands at the ball's poles too.
+        if d > EVEN * tol.lin * other.normal(u, v)?.cross((p - ball.o).normalize()?).mag() {
+            return Err(Refusal::Unsupported(NEARLY_MIDDLE));
+        }
+    }
+    Ok(())
 }
 
 /// Whether two frames' axes are one line.

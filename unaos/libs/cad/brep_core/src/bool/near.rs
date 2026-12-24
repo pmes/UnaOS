@@ -34,6 +34,10 @@ pub const TAPER_NEAR: &str = "the edge where a round hole meets a countersink or
 pub const RING_NEAR: &str = "an edge runs into, or within the tolerance of, a rounded edge of the other body, where no exact point is known: \
                              that cut is not built yet: move it clear of the rounding, or round after the cut";
 
+/// CUT-BALL-FACE (LEDGER SR1930): the same of an edge that is neither straight nor round against a ball face.
+pub const BALL_NEAR: &str = "the edge of a cut runs into, or within the tolerance of, a ball face of the other body, where no exact point is known: that \
+                             cut is not built yet: move it clear of the ball, or make that cut first";
+
 /// FLANGE-ON-BEND (LEDGER SR1753): what a straight pipe wall laid over a bend's own says.
 pub const OVER_BEND: &str = "a straight round wall runs along the bend of a pipe, and the two part a little more with every millimetre: \
                              draw the flange or the collar outward from the end of the bend, or give the bend a straight end, a line before \

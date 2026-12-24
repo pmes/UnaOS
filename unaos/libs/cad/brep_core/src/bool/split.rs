@@ -75,7 +75,7 @@ pub(super) fn face_subs(
             split_cut(src, k, fi, &bound, &extra, we, g, tol, &mut subs)?
         }
         (Surface::Cone { .. }, Some(uv)) => split_cone(face, k, fi, uv, &bound, &extra, we, tol, &mut subs)?,
-        (Surface::Torus { .. }, Some(_)) => split_cut(src, k, fi, &bound, &extra, we, g, tol, &mut subs)?, // CUT-TORUS (SR1721)
+        (Surface::Torus { .. } | Surface::Sphere { .. }, Some(_)) => split_cut(src, k, fi, &bound, &extra, we, g, tol, &mut subs)?, // CUT-TORUS (SR1721), CUT-BALL-FACE (SR1930)
         _ => return Err(Refusal::Unsupported("split of a cone or sphere face")),
     }
     Ok(subs)
@@ -476,7 +476,7 @@ fn arrange(segs: &[Seg2], from: &[u32], k: usize, id: Id, tol: Tol) -> Result<Ve
 /// (conic.rs) beside the others, U = r (u - u0) at the face's largest radius r: no isometry now, but one stretch of the plane for
 /// every dart at a vertex, which keeps their order; areas are compared, never quoted. Refused where it reaches the tip.
 /// CUT-TORUS (SR1721): a torus face the same again (trim.rs), U at its largest radius, v the angle about the tube. CUT-WHOLE-TUBE (LEDGER SR1756): one right
-/// round its tube too; a cycle there that climbs a whole turn is refused [`crate::trim::WHOLE_TUBE`].
+/// round its tube too; CUT-BALL-FACE (SR1930): and a ball's, a torus's whose ring has no radius, clear of its poles; a cycle there that climbs a whole turn is refused [`crate::trim::WHOLE_TUBE`].
 #[allow(clippy::too_many_arguments)]
 fn split_cut(
     src: &Brep,
@@ -494,7 +494,7 @@ fn split_cut(
         return Err(Refusal::BadRef { what: "cylinder split of another face" });
     };
     if rd.slim(&uv) <= tol.lin {
-        return Err(Refusal::Unsupported(if rd.m > 0.0 { crate::trim::ON_AXIS } else { crate::trim::ON_TIP }));
+        return Err(Refusal::Unsupported(if rd.is_ball() { crate::trim::ON_POLE } else if rd.m > 0.0 { crate::trim::ON_AXIS } else { crate::trim::ON_TIP }));
     }
     let (f, r) = (rd.f, rd.wide(&uv));
     let s = face.surface;
@@ -523,19 +523,19 @@ fn split_cut(
                 let (va, vb) = rd.rung_v(c, e.t0, e.t1);
                 info.push((0.0, va, vb, None, 0.0, None));
             }
-            Curve::Circle { f: cf, .. } if rd.m > 0.0 => {
+            c @ Curve::Circle { f: cf, r: cr } if rd.m > 0.0 && Section::on_face(c, &rd).is_none() => {
                 let adv = (e.t1 - e.t0) * if cf.z.dot(f.z) > 0.0 { 1.0 } else { -1.0 };
-                let (tm, v) = ((e.t0 + e.t1) * 0.5, z(e.t0));
+                let (tm, v) = ((e.t0 + e.t1) * 0.5, if rd.is_ball() { rd.level_v(cf, *cr) } else { z(e.t0) });
                 info.push((adv, v, v, Some(u_of(e.curve.point(tm))), adv * 0.5, None));
             }
             Curve::Line { dir, .. } if if rd.k == 0.0 { dir.cross(f.z).mag() <= tol.ang } else { [e.t0, e.t1].iter().all(|&t| s.distance(e.curve.point(t)) <= tol.lin) } => info.push((0.0, z(e.t0), z(e.t1), None, 0.0, None)),
-            Curve::Circle { f: cf, r: cr } if cf.z.cross(f.z).mag() <= tol.ang && libm::fabs(*cr - rd.at((cf.o - f.o).dot(f.z))) <= tol.lin => {
+            Curve::Circle { f: cf, r: cr } if rd.m == 0.0 && cf.z.cross(f.z).mag() <= tol.ang && libm::fabs(*cr - rd.at((cf.o - f.o).dot(f.z))) <= tol.lin => {
                 let adv = (e.t1 - e.t0) * if cf.z.dot(f.z) > 0.0 { 1.0 } else { -1.0 };
                 let v = (cf.o - f.o).dot(f.z);
                 info.push((adv, v, v, Some(u_of(e.curve.point((e.t0 + e.t1) * 0.5))), adv * 0.5, None));
             }
             c => {
-                let c = Section::of(c).ok_or(Refusal::Unsupported("oblique cut on a curved face"))?;
+                let c = Section::on_face(c, &rd).ok_or(Refusal::Unsupported("oblique cut on a curved face"))?;
                 let w = c.own(&rd, e.t0, e.t1);
                 let (on, tm) = (w.c.on(&f), (w.ta + w.tb) * 0.5);
                 let (va, vb) = if rd.whole { (rd.bow_v(&w, w.ta), rd.bow_v(&w, w.tb)) } else { (z(e.t0), z(e.t1)) };

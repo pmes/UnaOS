@@ -107,6 +107,15 @@ fn coedge_nodes(b: &Brep, es: &[Vec<u32>], ce: u32) -> Vec<u32> {
 /// narrow end, and [`unroll`] halves an inside edge until it is narrower than a step, which it never is beside a wider boundary edge.
 fn section_nodes(b: &Brep, ei: u32, n: usize, step: f64, sag: f64) -> Option<Vec<f64>> {
     let e = &b.edges[ei as usize];
+    // CUT-BALL-FACE (SR1930): a circle across a ball face, whose even steps are wide ones about the ball's axis near a pole.
+    if let Curve::Circle { .. } = e.curve {
+        let ball = b.coedges.iter().filter(|c| c.edge == ei).find_map(|c| {
+            let f = &b.faces[b.loops[c.loop_ as usize].face as usize];
+            let s = f.uv.and_then(|uv| crate::trim::Round::face(&f.surface, &uv)).filter(crate::trim::Round::is_ball)?;
+            crate::section::Section::on_face(&e.curve, &s)
+        })?;
+        return Some(ring_nodes(b, ei, &ball, n, step, sag));
+    }
     if let (Curve::Torus(_) | Curve::Spoke(_) | Curve::Lean(_), Some(c)) = (&e.curve, crate::section::Section::of(&e.curve)) {
         return Some(ring_nodes(b, ei, &c, n, step, sag));
     }
@@ -280,8 +289,8 @@ fn pass(b: &Brep, step: f64, fine: f64, chord: f64, extra: &[Vec<f64>], cuts: &[
                     face_of.push(f.id);
                 }
             }
-            // CUT-TORUS (SR1721): the same of a whole rounding beside a cut that ends on its rim (refused before: its grid has no such node).
-            (s @ Surface::Torus { .. }, Some(uv)) if crate::trim::Round::face(&s, &uv).is_some_and(|r| r.slim(&uv) > tol.lin) && !on_grid(b, fi, &s, &uv, &es, &pos, step, tol)? => {
+            // CUT-TORUS (SR1721), CUT-BALL-FACE (SR1930): the same of a whole rounding or ball face beside a cut that ends on its rim (refused before: its grid has no such node).
+            (s @ (Surface::Torus { .. } | Surface::Sphere { .. }), Some(uv)) if crate::trim::Round::face(&s, &uv).is_some_and(|r| r.slim(&uv) > tol.lin) && !on_grid(b, fi, &s, &uv, &es, &pos, step, tol)? => {
                 for t in unroll(b, fi, &s, f.reversed, &es, &mut pos, step, chord)? {
                     tris.push(t);
                     face_of.push(f.id);
@@ -404,7 +413,7 @@ fn part_twins(b: &Brep, es: &mut [Vec<u32>], pos: &mut Vec<Vec3>) {
 fn on_grid(b: &Brep, fi: u32, s: &Surface, uv: &UvBox, es: &[Vec<u32>], pos: &[Vec3], step: f64, tol: Tol) -> Result<bool, Refusal> {
     let nu = pieces(uv.u1 - uv.u0, step)?;
     let mut grid: Vec<Vec3> = (0..=nu).flat_map(|i| [uv.v0, uv.v1].map(|v| s.point(uv.u0 + (uv.u1 - uv.u0) * i as f64 / nu as f64, v))).collect();
-    if let Surface::Torus { .. } = s {
+    if let Surface::Torus { .. } | Surface::Sphere { .. } = s {
         let nv = pieces(uv.v1 - uv.v0, step)?;
         grid.extend((1..nv).flat_map(|j| [uv.u0, uv.u1].map(|u| s.point(u, uv.v0 + (uv.v1 - uv.v0) * j as f64 / nv as f64))));
     }

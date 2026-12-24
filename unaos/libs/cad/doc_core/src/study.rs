@@ -382,6 +382,9 @@ fn mesh_and_run_with<R>(
             if !tell(StudyStage::Meshing, Some(0.0), String::from("meshing: reading the walls")) {
                 return Err(Level2::Stopped(StudyStage::Meshing));
             }
+            if let Some(refusal) = cut_ball(&s.body) {
+                return Err(Level2::Fault(mesh_fault(s, refusal)));
+            }
             match volmesh_core::general_forecast(&s.body, &params, &general, tol) {
                 Ok(fc) => {
                     if !tell(StudyStage::Meshing, Some(0.0), forecast_words(&spelled_forecast(s, fc))) {
@@ -561,6 +564,10 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
         }
         // VUGSTUDYLIFT (SR1387): every other refusal that names an entity of the body by its brep Id names it by its
         // durable word as the document writes it (a face by its source word, else its piece word).
+        MeshRefusal::UnsupportedSurface { face, .. } if cut_ball(&s.body) == Some(refusal.clone()) => alloc::format!(
+            "study {} (line {}) did not mesh: {} is a ball face with a cut in it (a neck on a ball, a cross hole through it, a flat on its side): this part can be modelled and exported but not yet studied",
+            s.id, s.line, word_of(s, *face, "face")
+        ),
         MeshRefusal::UnsupportedSurface { face, kind } => alloc::format!(
             "study {} (line {}) did not mesh: UnsupportedSurface: {} is a {kind:?}; {}",
             s.id, s.line, word_of(s, *face, "face"), volmesh_core::surfaces_taken(*kind)
@@ -1059,6 +1066,9 @@ pub fn forecast_study(s: &StudyOut, tol: Tol) -> Option<Result<volmesh_core::For
     if s.sweep.is_some() || !s.others.is_empty() {
         return None;
     }
+    if let Some(r) = cut_ball(&s.body) {
+        return Some(Err(r));
+    }
     let params = MeshParams { h: s.h, max_elements: u64::MAX };
     let field = SizeField { per_quarter_turn: s.quarter, faces: Vec::new(), grade: STUDY_GENERAL_GRADE };
     Some(volmesh_core::general_forecast(&s.body, &params, &field, tol).map(|fc| spelled_forecast(s, fc)))
@@ -1068,6 +1078,13 @@ pub fn forecast_study(s: &StudyOut, tol: Tol) -> Option<Result<volmesh_core::For
 #[path = "study_bonded.rs"]
 mod bonded;
 pub use bonded::{CheckedBodies, SolvedBody, SolvedContact, check_bodies};
+
+/// CUT-BALL-FACE (LEDGER SR1930): the first ball face of `b` with a cut in it, as the mesher's own refusal, asked before it is called: volmesh_core
+/// reads every circle on a ball as one about its axis or through its poles, and would mesh another shape.
+fn cut_ball(b: &brep_core::Brep) -> Option<MeshRefusal> {
+    let kind = brep_core::SurfaceKind::Sphere;
+    (0..b.faces.len()).find(|&i| b.faces[i].surface.kind() == kind && brep_core::trim::is_cut(b, i as u32)).map(|i| MeshRefusal::UnsupportedSurface { face: b.faces[i].id, kind })
+}
 
 /// CUT-CURVED (LEDGER SR1559): whether an edge, or a vertex, of the body bounds a cut cylinder face (a keyway's, a
 /// slot's, a part-way flat's), so a mesher refusal there is said as what it means for the part today.

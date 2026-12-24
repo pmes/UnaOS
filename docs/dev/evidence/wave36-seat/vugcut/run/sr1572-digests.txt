@@ -182,3 +182,5 @@ wave36-seat/vugcross/parts/half-round-flat.vug failures 0
   sh mass d39648f6a8b371e7 tess f9aa48a0cd945b2f
 wave36-seat/vugcross/parts/oil-hole-rounded.vug failures 0
   sh mass 4423c67d89cf6739 tess 34a3617348295f43
+wave36-seat/vugball/parts/10-valve-body.vug failures 0
+  body mass 7ce53f54c4113a27 tess aa293b1f036f5100

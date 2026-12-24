@@ -1,0 +1,13 @@
+sr1930-4-the-reader-s-extremes-left-out
+unaos/libs/cad/step_core/src/read.rs
+- rd.and_then(|rd| brep_core::section::Section::on_face(&e.curve, &rd))
++ brep_core::section::Section::of(&e.curve)
+cargo test -p step_core --test ball_cut
+rc=101 RED; undone, bytes the same (sha256 c2bce33700a55028)
+
+test out_and_back ... FAILED
+thread 'out_and_back' (28503) panicked at unaos/libs/cad/step_core/tests/ball_cut.rs:74:9:
+a cap alone: (-0.8776364192181428, 0.6567914855325729) (-0.8776364192181432, 0.6568936613087812)
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
+error: test failed, to rerun pass `-p step_core --test ball_cut`
+error: 1 target failed:

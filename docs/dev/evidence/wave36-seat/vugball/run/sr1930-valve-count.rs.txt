@@ -1,0 +1,40 @@
+// The valve body of the fourth ten without its last line (the root's rounding), counted from the drawing alone: rustc -O, no crate of ours.
+// 40 million points of a Kronecker sequence in the box x +-50, y and z +-32 and up to 40; and a hand sum, its one integral by 4,096 even steps
+// of an angle (the integrand is periodic, so the steps settle to rounding).
+fn main() {
+    let (rs, h) = (26.0f64, (26.0f64 * 26.0 - 256.0).sqrt());
+    let solid = |x: f64, y: f64, z: f64| {
+        let (ax, p2) = (x.abs(), y * y + z * z);
+        let turned = if ax > 50.0 { false } else if ax >= 42.0 { p2 < 1024.0 } else if ax >= h { p2 < 256.0 } else { p2 + x * x < rs * rs };
+        let q2 = x * x + y * y;
+        let neck = z > 0.0 && z < 40.0 && q2 < 196.0;
+        let way = p2 < 100.0;
+        let stem = z > 0.0 && q2 < 64.0;
+        // Four holes 6.6 wide, 24 out, 8 deep from the face x = 50.
+        let bolt = x > 42.0 && [(24.0, 0.0), (0.0, 24.0), (-24.0, 0.0), (0.0, -24.0)].iter().any(|(a, b)| (y - a).powi(2) + (z - b).powi(2) < 3.3 * 3.3);
+        (turned || neck) && !way && !stem && !bolt
+    };
+    let n = 40_000_000u64;
+    let (g1, g2, g3) = (0.8191725133961645f64, 0.6710436067037893f64, 0.5497004779019703f64);
+    let hits = (0..n).filter(|&i| {
+        let at = |g: f64| (0.5 + i as f64 * g).fract();
+        solid(at(g1) * 100.0 - 50.0, at(g2) * 64.0 - 32.0, at(g3) * 72.0 - 32.0)
+    }).count();
+    println!("counted {:.3}", 100.0 * 64.0 * 72.0 * hits as f64 / n as f64);
+
+    let pi = std::f64::consts::PI;
+    let ball = 2.0 * pi * (rs * rs * h - h * h * h / 3.0);
+    let pipes = 2.0 * pi * (1024.0 * 8.0 + 256.0 * (42.0 - h));
+    let c = (rs * rs - 196.0).sqrt();
+    let neck = pi * 196.0 * (40.0 - c) - pi * (rs - c).powi(2) * (2.0 * rs + c) / 3.0;
+    let way = pi * 100.0 * 100.0;
+    // The stem from the way's wall to the neck's top: over its disc, 40 - sqrt(100 - y^2), y = 8 sin t.
+    let m = 4096;
+    let shared: f64 = (0..m).map(|i| {
+        let t = 2.0 * pi * i as f64 / m as f64;
+        64.0 * t.cos().powi(2) * (100.0 - 64.0 * t.sin().powi(2)).sqrt()
+    }).sum::<f64>() * 2.0 * pi / m as f64;
+    let stem = pi * 64.0 * 40.0 - shared;
+    let bolts = 4.0 * pi * 3.3 * 3.3 * 8.0;
+    println!("by hand {:.9}", ball + pipes + neck - way - stem - bolts);
+}

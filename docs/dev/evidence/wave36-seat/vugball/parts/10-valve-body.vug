@@ -1,0 +1,40 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point s1p1 sketch=s1 x=-50 y=0
+point s1p2 sketch=s1 x=50 y=0
+line v0 sketch=s1 a=s1p1 b=s1p2
+point s1p3 sketch=s1 x=50 y=0
+point s1p4 sketch=s1 x=50 y=32
+line v1 sketch=s1 a=s1p3 b=s1p4
+point s1p5 sketch=s1 x=50 y=32
+point s1p6 sketch=s1 x=42 y=32
+line v2 sketch=s1 a=s1p5 b=s1p6
+point s1p7 sketch=s1 x=42 y=32
+point s1p8 sketch=s1 x=42 y=16
+line v3 sketch=s1 a=s1p7 b=s1p8
+point s1p9 sketch=s1 x=42 y=16
+point s1p10 sketch=s1 x=20.493901531919 y=16
+line v4 sketch=s1 a=s1p9 b=s1p10
+point s1p11 sketch=s1 x=0 y=0
+arc v5 sketch=s1 centre=s1p11 r=26 start=0.66287382365 end=2.47871882994
+point s1p12 sketch=s1 x=-20.493901531919 y=16
+point s1p13 sketch=s1 x=-42 y=16
+line v6 sketch=s1 a=s1p12 b=s1p13
+point s1p14 sketch=s1 x=-42 y=16
+point s1p15 sketch=s1 x=-42 y=32
+line v7 sketch=s1 a=s1p14 b=s1p15
+point s1p16 sketch=s1 x=-42 y=32
+point s1p17 sketch=s1 x=-50 y=32
+line v8 sketch=s1 a=s1p16 b=s1p17
+point s1p18 sketch=s1 x=-50 y=32
+point s1p19 sketch=s1 x=-50 y=0
+line v9 sketch=s1 a=s1p18 b=s1p19
+revolve body sketch=s1 outer=v0 axis_o=[0 0] axis_d=[1 0] angle=6.283185307179586
+sketch s2 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s2p20 sketch=s2 x=0 y=0
+circle nk sketch=s2 centre=s2p20 r=14
+extrude neck sketch=s2 outer=nk dir=[0 0 1] length=40 as=join into=body
+hole way on=body face=[swept revolve v1] at=[0 0] d=20 depth=thru
+hole stem on=body face=[operand 1 [extrude cap_end 0 0]] at=[0 0] d=16 depth=40
+hole bolt on=body face=[swept revolve v1] at=[24 0] d=6.6 depth=8
+pattern bolts of=bolt kind=circular axis_o=[0 0 0] axis_d=[1 0 0] angle=full count=4

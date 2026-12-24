@@ -102,7 +102,8 @@ fn four_of_the_third_ten_stop_and_the_other_way() {
         ("02-reducing-tee", "saddle", "Unsupported(\"a rounding or a chamfer runs", "02-other-no-rounding"),
         ("04-knob-blank", "scallop", "NotClosedForm { a: Cylinder, b: Sphere }", "04-other-flat-top"),
         ("06-corner-bracket", "relief", "NotClosedForm { a: Cylinder, b: Cylinder }", "06-other-relief-beside"),
-        ("08-valve-body", "neck", "Unsupported(\"section on a cone, sphere or torus face", "08-other-no-neck"),
+        // Old -> new (CUT-BALL-FACE, SR1930): stopped at `neck`, "section on a cone, sphere or torus face"; now at its last line, the root's rounding.
+        ("08-valve-body", "root", "AmbiguousEdge", "08-other-no-neck"),
     ] {
         let r = tried(name);
         assert_eq!(r.failures[0].id, id, "{name}");

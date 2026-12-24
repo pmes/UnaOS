@@ -67,6 +67,7 @@ pub mod conecyl; // CONE-CYL (SR1665)
 pub mod spoke;
 pub mod lean; // SLANTED-ROUND (SR1813)
 pub mod torcut; // CUT-TORUS (SR1720)
+pub mod ballcut; // CUT-BALL-FACE (SR1930)
 mod earcut;
 // VUGBREP3 (SR502): fillets and chamfers.
 pub mod fillet;
@@ -245,6 +246,10 @@ impl Refusal {
             Refusal::NotClosedForm { a: SurfaceKind::Cylinder, b: SurfaceKind::Torus } | Refusal::NotClosedForm { a: SurfaceKind::Torus, b: SurfaceKind::Cylinder } => {
                 Some(spoke::SLANTED.into())
             }
+            // CUT-BALL-FACE (LEDGER SR1930): a hole or a bar beside the middle of a ball.
+            Refusal::NotClosedForm { a: SurfaceKind::Cylinder, b: SurfaceKind::Sphere } | Refusal::NotClosedForm { a: SurfaceKind::Sphere, b: SurfaceKind::Cylinder } => {
+                Some(BESIDE_MIDDLE.into())
+            }
             Refusal::RimBlocked { .. } => Some(RIM_BLOCKED.into()),
             // FLAT-INTO-ROUND (LEDGER SR1751): the boolean's contacts, each with its short name after it.
             Refusal::Contact { what, .. } if *what == boolean::SLIVER => Some((*what).into()),
@@ -324,6 +329,10 @@ fn kind_words(k: SurfaceKind) -> &'static str {
         SurfaceKind::Torus => "a rounded edge or a bend",
     }
 }
+
+/// CUT-BALL-FACE (LEDGER SR1930): what a round hole or bar says that passes beside a ball's middle.
+pub const BESIDE_MIDDLE: &str = "a round hole or bar passes beside the middle of a ball face, and its edge there is no circle, which is not built yet; let its line run \
+                                 through the ball's middle, or keep it clear of the ball";
 
 /// RIM-OPENED (LEDGER SR1752): what a rim says that something stands across.
 pub const RIM_BLOCKED: &str = "something stands in the way of that rounding or chamfer: metal that stands proud across the rim (a fin, a key above its \
