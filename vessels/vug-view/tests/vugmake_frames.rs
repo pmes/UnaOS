@@ -22,7 +22,7 @@ fn shot(name: &str, to: (f64, f64), d: Dialect) {
     f.v.input(&f.m, Input::Press { button: Button::Middle, mods: 0, x: 640.0, y: 430.0 });
     f.v.input(&f.m, Input::Move { x: to.0, y: to.1 });
     f.v.input(&f.m, Input::Release { x: to.0, y: to.1 });
-    assert!(f.key("k"));
+    assert!(f.key("q"));
     if let Some(job) = f.v.make.take_job() {
         let out = vugface_core::make::execute(&job, &mut |_| true);
         f.v.make.finish(&job, out);

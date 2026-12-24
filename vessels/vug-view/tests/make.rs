@@ -16,7 +16,7 @@ fn open() -> Viewer {
 fn a_program_is_checked_off_the_input_path() {
     let mut v = open();
     let end = Instant::now() + Duration::from_secs(120);
-    assert!(v.key("k"));
+    assert!(v.key("q"));
     v.pump_make();
     while matches!(v.view.make.shown.as_ref().unwrap().said, Said::Checking(_)) {
         assert!(Instant::now() < end, "the check ends");
@@ -26,11 +26,11 @@ fn a_program_is_checked_off_the_input_path() {
     assert!(matches!(v.view.make.shown.as_ref().unwrap().said, Said::Checked(_)));
     assert!(v.maker.is_none());
     // Closed while it runs: nothing waits, nothing is shown, and the worker is collected.
-    v.key("k");
-    v.key("k");
+    v.key("q");
+    v.key("q");
     v.pump_make();
     assert!(v.maker.is_some());
-    v.key("k");
+    v.key("q");
     v.pump_make();
     while v.maker.is_some() {
         assert!(Instant::now() < end, "the worker ends");

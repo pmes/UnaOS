@@ -31,7 +31,7 @@ steps, and one finishing pass goes along the outline. The keyway and the cross h
 
 ## What it stops
 
-Press `k`. The program is drawn over the part, and it is cut on the computer: first into the block, then into the finished part. Anything
+Press `q`. The program is drawn over the part, and it is cut on the computer: first into the block, then into the finished part. Anything
 it would take off the finished part is refused, with the step, the move and the place.
 
 ![A pocket too wide for the plate](frames/01-pocket-too-wide.png)
@@ -43,6 +43,11 @@ cannot reach, and a layer that would be printed on air. Each refusal says what t
 ![A cap that would be printed on air](frames/04-cap-in-the-air.png)
 
 When a program passes, the window lists what was not checked. Those lines are part of the answer.
+
+## The key
+
+`q` shows the program over the part, and nothing else in Vug uses `q`. (`m` is the thread tool, and `k` stays "check the peak" on the study
+screen.) It works in the modeller: close the study screen, a sketch or an open tool first.
 
 ## What a person still does by hand
 

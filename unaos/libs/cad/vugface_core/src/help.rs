@@ -49,7 +49,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("s / Cmd+S", "save the document: the opened .vug, else <file stem>.vug beside the opened file (a sibling .tmp renamed over it); the title shows * while unsaved; a write error is named in the corner"), // VUGFACESAVE (SR534)
     ("Cmd+Shift+S", "save as: type a path (relative: beside the opened file; no extension: .vug), Enter; an existing file is refused once, Enter again overwrites; Esc or Cmd+Shift+S cancels"), // VUGFACESAVEAS (SR539)
     ("d (outside a sketch)", "the deviation map on / off (a scan opened with --against <design.vugdoc>; the corner names the worst faces)"), // VUGFACEDEVIATION (SR525)
-    ("k", "make: the document's program over the part, and whether it passed the check (k or Esc closes)"), // MAKE-VERIFY (SR1955)
+    ("q", "make: the document's program over the part, and whether it passed the check (q or Esc closes)"), // MAKE-VERIFY (SR1955)
     ("x", "the study screen: set up, run and read a stress study of the body (its own keys while open; ? lists them then)"), // VUGSTUDYFACE (SR1443)
     ("?", "these keys over the face (again: the next page; Esc closes)"), // VUGFACEHELPOVERLAY (SR650): SHORTCUTS' in-face reader
 ];

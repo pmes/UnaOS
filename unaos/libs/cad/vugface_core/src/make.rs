@@ -5,8 +5,8 @@
 //! what the check of it said, and what was not checked. Holds no geometry and no figure of its own: doc_core's `make` checks, make_core's
 //! program is drawn as it stands.
 //!
-//! `k` opens it on the document's program and leaves one [`Job`], the check, which the face runs off its input path as it runs a study;
-//! `k` again or Esc closes it and stops the check. A line down the left says how it stands; under it, a sentence each, what a passed
+//! `q` opens it on the document's program and leaves one [`Job`], the check, which the face runs off its input path as it runs a study;
+//! `q` again or Esc closes it and stops the check. A line down the left says how it stands; under it, a sentence each, what a passed
 //! check did not look at. The model may be turned meanwhile. A document changed since says so instead of its old answer.
 //!
 //! The path: fast moves pale, cutting moves in the active colour, where the part hides them darker.
@@ -22,7 +22,7 @@ use doc_core::make::{MakeFault, check_make_watched, limits};
 use doc_core::{Doc, replay};
 use doc_core::make::make_core::{self, Checked, Move, Refusal, Vec3};
 
-/// The check to run: the document as it was when `k` was pressed, and how much it may take (node distances).
+/// The check to run: the document as it was when `q` was pressed, and how much it may take (node distances).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Job {
     pub doc: Doc,
@@ -104,10 +104,10 @@ pub fn execute(job: &Job, watch: &mut dyn FnMut(f64) -> bool) -> Result<Checked,
     check_make_watched(&job.doc, &r, &limits(job.work), watch)
 }
 
-/// The view's keys: `k` opens the view (with no tool, pull, sketch or study open) or closes it; Esc closes it.
+/// The view's keys: `q` opens the view (with no tool, pull, sketch or study open) or closes it; Esc closes it.
 pub fn key<X: Face>(view: &mut View<X>, k: &str) -> Option<bool> {
     if view.make.shown.is_some() {
-        if k == "k" || FieldKey::of(k) == Some(FieldKey::Escape) {
+        if k == "q" || FieldKey::of(k) == Some(FieldKey::Escape) {
             view.make.shown = None;
             view.make.job = None;
             return Some(true);
@@ -115,7 +115,7 @@ pub fn key<X: Face>(view: &mut View<X>, k: &str) -> Option<bool> {
         return None;
     }
     let d = &view.design;
-    if k != "k" || d.pull.is_some() || d.face.is_some() || view.shell.is_some() || view.fillet.is_some() || view.hole.is_some() || view.grid.is_some() || view.thread.is_some() || view.study.open {
+    if k != "q" || d.pull.is_some() || d.face.is_some() || view.shell.is_some() || view.fillet.is_some() || view.hole.is_some() || view.grid.is_some() || view.thread.is_some() || view.study.open {
         return None;
     }
     let doc = d.journal.doc.clone();
@@ -189,7 +189,7 @@ fn few_layers(moves: Vec<Move>, notes: &mut Vec<String>) -> Vec<Move> {
 pub fn lines<X: Face>(view: &View<X>) -> Vec<(String, bool)> {
     let Some(s) = &view.make.shown else { return Vec::new() };
     if s.doc != view.design.journal.doc {
-        return alloc::vec![("the document has changed since; k twice makes the program again".to_string(), true)];
+        return alloc::vec![("the document has changed since; q twice makes the program again".to_string(), true)];
     }
     let mut out = Vec::new();
     match &s.said {

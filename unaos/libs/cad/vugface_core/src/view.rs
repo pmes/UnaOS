@@ -201,7 +201,7 @@ pub struct View<X = ()> {
     pub grid: Option<crate::grid::GridTool>,
     /// THREAD-CALLOUT (SR1671): the open thread tool.
     pub thread: Option<crate::thread::ThreadTool>,
-    /// MAKE-VERIFY (SR1955): the make view (`k`).
+    /// MAKE-VERIFY (SR1955): the make view (`q`).
     pub make: crate::make::Make,
     /// The face's own state, reached through `Deref` (`view.photo` on the host face): the host's photo
     /// (VUGFACEPHOTO SR506), deviation map (VUGFACEDEVIATION SR525), report sheet and `:` line (VUGFACEGDTREPORTOPEN
@@ -357,7 +357,7 @@ impl<X: Face> View<X> {
         if let Some(r) = crate::hole::key(self, model, k) { return r; } // VUG-HOLE-FEATURE (SR1560): the hole tool's keys
         if let Some(r) = crate::grid::key(self, model, k) { return r; } // MODEL-KEYS (SR1649): `g`
         if let Some(r) = crate::thread::key(self, model, k) { return r; } // THREAD-CALLOUT (SR1671): `m`
-        if let Some(r) = crate::make::key(self, k) { return r; } // MAKE-VERIFY (SR1955): `k`
+        if let Some(r) = crate::make::key(self, k) { return r; } // MAKE-VERIFY (SR1955): `q`
         if let Some(r) = crate::study::key(self, k) { return r; } // VUGSTUDYFACE (SR1443): the open study screen's keys (it yields to a sketch, a pull, an open edit, the edge tool, Save As)
         // VUGFACEPHOTO (SR506): the proposal keys (i, Tab, Enter / Backspace on the focused one) before the sketch's.
         if let Some(r) = X::key_first(self, k) {

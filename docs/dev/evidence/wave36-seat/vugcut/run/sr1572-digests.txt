@@ -195,3 +195,21 @@ wave36-seat/feabolt/parts/hold-down-bracket.vug failures 0
 wave36-seat/feabolt/parts/shouldered-shaft.vug failures 0
   shaft mass 0f36dbb953d3c2de tess 09b946cf138c0f03
   sleeve mass 3d884d3bb9ba23ee tess 207d35ae69650525
+wave36-seat/vugmake/parts/01-plate-cut-out.vug failures 0
+  p mass 3ab63bd6d24195a2 tess ef92cdc30b2a4165
+wave36-seat/vugmake/parts/01-pocket-too-wide.vug failures 0
+  p mass 3ab63bd6d24195a2 tess ef92cdc30b2a4165
+wave36-seat/vugmake/parts/02-five-holes.vug failures 0
+  p mass c63ebc521de6e231 tess 9c01854ac66c9d27
+wave36-seat/vugmake/parts/02-three-holes.vug failures 0
+  p mass 8629466f757671e0 tess e751258076905ace
+wave36-seat/vugmake/parts/03-shaft-turned.vug failures 0
+  part mass 4855eae1102d01ac tess 0dc314738f122150
+wave36-seat/vugmake/parts/03-shaft-wrong-way-round.vug failures 1
+  part mass 4855eae1102d01ac tess 0dc314738f122150
+wave36-seat/vugmake/parts/04-bracket-printed.vug failures 0
+  ang mass 43c151fddc2856e8 tess bf59928d3c378ca1
+wave36-seat/vugmake/parts/04-cap-in-the-air.vug failures 1
+  cap mass 2574a7ab746b21ae tess b513ef76db0e64ba
+wave36-seat/vugmake/parts/04-cap-printed.vug failures 0
+  cap mass 2574a7ab746b21ae tess b513ef76db0e64ba
