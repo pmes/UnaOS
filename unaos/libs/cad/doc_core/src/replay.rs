@@ -236,6 +236,8 @@ pub struct StudyOut {
     /// FEA-BOLT (SR1843): the bodies tightened to a force, each with its statement; and the step (from 1) each of `loads` and of `supports` is
     /// put on in, worked out where the document says none.
     pub bolts: Vec<(StudyItem, fea_core::contact::Bolt)>,
+    /// FEA-THREAD (SR1902): of each of `bolts`, its thread.
+    pub bolt_threads: Vec<crate::ThreadOf>,
     pub load_steps: Vec<usize>,
     pub support_steps: Vec<usize>,
     pub load_on: Vec<usize>,

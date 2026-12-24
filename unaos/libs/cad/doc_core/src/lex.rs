@@ -1111,14 +1111,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                     st.warmed.insert(study.clone(), id.0.clone());
                     LoadKind::Temperature(f.f64("temperature")?)
                 }
-                "preload" => {
-                    let v = f.req("preload")?;
-                    let x = num(&v, "preload", line)?;
-                    if !(x > 0.0) {
-                        return Err(bad(&v, "preload", line));
-                    }
-                    LoadKind::Preload(x)
-                }
+                "preload" => words::preload(&mut f, line)?,
                 _ => LoadKind::Gravity(f.nums::<3>("gravity")?),
             };
             let face = match kind {
@@ -1139,7 +1132,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             f.done()?;
             let col = id.1;
             let id = st.declare(id, line, Kind::Analysis, None)?;
-            st.in_order(&study, &id, stands, step.is_some() || matches!(kind, LoadKind::Preload(_)), line, col);
+            st.in_order(&study, &id, stands, step.is_some() || matches!(kind, LoadKind::Preload { .. }), line, col);
             Stmt::Load { id, study, kind, face, stands, step: step.map(|x| x.0) }
         }
         "contact" => words::contact(need_id(tid, line, vcol)?, f, st)?, // FEA-CONTACT (SR1636)

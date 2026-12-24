@@ -161,13 +161,21 @@ fn go(s: &BondedStudy, off: Option<f64>, watch: &mut dyn FnMut(Progress) -> bool
     }
     let (k, peak) = crate::solve::assembled(&w, &a, &d, base, watch)?;
     let got = contact::walk(&w, &a, &fr, &d, c, k, &Walk { steps: &puts, bolts: &bolts, off: swing.as_ref(), most: t.most_corners, sweeps: t.most_sweeps }, base, peak, watch)?;
+    // FEA-THREAD (SR1902): what each bolt's shank carries, at both ends of the swing.
+    let mut history = got.history;
+    for (b, (bolt, axis)) in history.bolts.iter_mut().zip(&bolts) {
+        let warm = Warm::MADE.pulled(contact::shorter(*axis).map(|x| x * b.short));
+        let (wide, on) = contact::shank(&w, &a, &d, bolt.body, &bolt.face, &warm, &got.last.u)?;
+        let off = got.off.as_ref().map(|x| contact::shank(&w, &a, &d, bolt.body, &bolt.face, &warm, &x.u)).transpose()?.and_then(|x| x.1).unwrap_or_default();
+        (b.d, b.shank) = (wide, on.map(|on| [on, off]));
+    }
     let mut sv = got.solved;
     let mut read = |at: usize, x: Stand, f: &[f64]| -> Result<BondedResult, FeaError> {
         let mut w = as_one(&states[at], &mesh, &parts[at]);
         w.contacts = Some(c);
         let (a, fr) = resolved(&w)?;
         (sv.u, sv.contact) = (x.u, Some(alloc::boxed::Box::new(x.settled)));
-        results(&states[at], &w, &a, &fr, &d, f, &sv, Some(&got.history), recalled, base, watch)
+        results(&states[at], &w, &a, &fr, &d, f, &sv, Some(&history), recalled, base, watch)
     };
     let on = read(end, got.last, &puts[end].f)?;
     let off = match (got.off, &swing) {

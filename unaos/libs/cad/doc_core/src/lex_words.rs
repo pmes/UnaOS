@@ -163,6 +163,27 @@ impl State {
 
 // ---- FEA-CONTACT (SR1636): two bodies that touch without being glued ----
 
+/// FEA-BOLT (SR1843), FEA-THREAD (SR1902): `preload= [thread=] [pitch=]`; a rod with no thread has no pitch.
+pub(super) fn preload(f: &mut Fields, line: u32) -> Result<LoadKind, Refusal> {
+    let over = |v: V, key: &'static str| match num(&v, key, line)? {
+        x if x > 0.0 => Ok(x),
+        _ => Err(bad(&v, key, line)),
+    };
+    let force = over(f.req("preload")?, "preload")?;
+    let thread = match f.opt("thread") {
+        None => None,
+        Some(v) => match &v.val {
+            Val::Word(w) => Some(crate::BoltThread::of(w).ok_or_else(|| bad(&v, "thread", line))?),
+            _ => return Err(bad(&v, "thread", line)),
+        },
+    };
+    let pitch = match f.opt("pitch") {
+        Some(v) if thread == Some(crate::BoltThread::None) => return Err(bad(&v, "pitch", line)),
+        v => v.map(|v| over(v, "pitch")).transpose()?,
+    };
+    Ok(LoadKind::Preload { force, thread, pitch })
+}
+
 /// `contact <id> study= of=[a b] [kind=slide | mu=] [interference= | clearance=] [conductance=]` past its id: two bodies, different (`SameBody`,
 /// `ContactBodies`); the fit one of the two and over zero (`ContactFit`, `BadValue`). Whether the study holds the bodies is
 /// replay's to say.

@@ -1,0 +1,123 @@
+04-swinging-tight-not-pushed-page-2: 1280x800
+keys: PageDown
+
+VON MISES STRESS
+(MPA)
+ABOVE 175.9 MPA
+141.0 MPA
+PEAK 175.9 MPA AWAY FROM THE PLACES LEFT OUT (BELOW)
+106.1 MPA
+71.18 MPA
+36.28 MPA
+1.379 MPA
+CIVIDIS: DARK BLUE
+LOW, YELLOW HIGH
+THE TOP COLOUR ALSO
+MARKS THE PLACES
+LEFT OUT (BELOW)
+SHAPE: AS DESIGNED
+(V: DEFORMED)
+[OPERAND 1 [SWEPT EXTRUDE NL4]]
+STUD: THE RECOVERED AND REPORTED PEAKS AGREE WITHIN 4.57 % ON THE ELEMENTS AROUND THE PEAK
+STUD: THE PEAK COULD NOT BE CHECKED ON A COARSER MESH: A MESH AT 2 TIMES THE ELEMENT SIZE WOULD HAVE 1
+ELEMENT EDGES PER QUARTER TURN OF A CURVE, UNDER 2 (QUARTER=3)
+STUD: FACTOR OF SAFETY 1.336 AWAY FROM THE SHARP INSIDE CORNERS AT [OPERAND 0 [OPERAND 0 [SWEPT
+EXTRUDE HL4]]] AND [OPERAND 1 [SWEPT EXTRUDE NL2]] AND THE RIM OF THE CONTACT ON [OPERAND 0 [OPERAND 0
+[SWEPT EXTRUDE HL2]]], [OPERAND 0 [OPERAND 0 [SWEPT EXTRUDE HL6]]], [OPERAND 1 [SWEPT EXTRUDE NL0]]
+AND [OPERAND 1 [SWEPT EXTRUDE NL4]] AGAINST YIELD 235 MPA (STEEL-S235, RECALLED): ABOVE 1 BY MORE THAN
+THE PATCH GAP 4.57 % (NO COARSER MESH WAS CHECKED): STUD, AWAY FROM THOSE PLACES, DOES NOT YIELD
+STUD: NO FIGURE IS GIVEN AT THE PLACES NAMED: ROUND THE CORNER AND STUDY AGAIN TO GET THE PART'S
+FIGURE (IT CAN BE HIGHER THAN THIS ONE)
+STUD: LEFT OUT: THE ELEMENTS THAT REACH WITHIN 1.75 MM OF THOSE PLACES (39.9 % OF STUD'S VOLUME, 0.00
+% OF ITS STRAIN ENERGY); THE STRESS THERE GROWS AS THE MESH IS REFINED
+STUD: FATIGUE, LIFTNEAR AND LIFTFAR PUT ON AND TAKEN OFF, TIGHT AND SIDE STANDING: FACTOR 1.558 IN THE
+THREAD, WHICH GOVERNS: 1.558 IN THE THREAD, 2.261 UNDER THE HEAD, 1.991 IN THE PLAIN SHANK
+STUD: IN THE THREAD: FACTOR 1.558 AGAINST 180.0 MPA BORNE FOR 1E6 CYCLES (STEEL-S235, DERIVED: HALF
+THE RECALLED ULTIMATE), BY GOODMAN'S LINE TO THE ULTIMATE 360.0 MPA (RECALLED): BEYOND 1E6 CYCLES BY
+THIS FIGURE
+STUD: IN THE THREAD THE STRESS SWINGS BY 5.024 MPA ABOUT 203.0 MPA, AND WHAT SWINGS COUNTS 2.800 TIMES
+(CUT THREAD)
+STUD: UNDER THE HEAD: FACTOR 2.261 AGAINST 180.0 MPA BORNE FOR 1E6 CYCLES (STEEL-S235, DERIVED: HALF
+THE RECALLED ULTIMATE), BY GOODMAN'S LINE TO THE ULTIMATE 360.0 MPA (RECALLED): BEYOND 1E6 CYCLES BY
+THIS FIGURE
+STUD: UNDER THE HEAD THE STRESS SWINGS BY 3.569 MPA ABOUT 144.2 MPA, AND WHAT SWINGS COUNTS 2.100
+TIMES
+STUD: IN THE PLAIN SHANK: FACTOR 1.991 AWAY FROM THE SHARP INSIDE CORNERS AT [OPERAND 0 [OPERAND 0
+[SWEPT EXTRUDE HL4]]] AND [OPERAND 1 [SWEPT EXTRUDE NL2]] AND THE RIM OF THE CONTACT ON [OPERAND 0
+[OPERAND 0 [SWEPT EXTRUDE HL2]]], [OPERAND 0 [OPERAND 0 [SWEPT EXTRUDE HL6]]], [OPERAND 1 [SWEPT
+EXTRUDE NL0]] AND [OPERAND 1 [SWEPT EXTRUDE NL4]] AGAINST 180.0 MPA BORNE FOR 1E6 CYCLES (STEEL-S235,
+DERIVED: HALF THE RECALLED ULTIMATE), BY GOODMAN'S LINE TO THE ULTIMATE 360.0 MPA (RECALLED): BEYOND
+1E6 CYCLES BY THIS FIGURE
+STUD: IT IS READ AT (0.2412, 0.05997, 22.00) MM: THE STRESS THERE SWINGS BY 4.908 MPA ABOUT 171.0 MPA
+LINES 33-64 OF 104: PAGEDOWN / PAGEUP
+[panel] STUDY T1 OF STUD, BRACKET: ALL LOADS PUT ON AND
+[panel] TAKEN OFF; ELEMENT SIZE H 12 MM, 3 SEGMENTS PER
+[panel] QUARTER TURN OF A CURVE; CONTACT C1: STUD AND
+[panel] BRACKET HOLD EACH OTHER BY FRICTION, COEFFICIENT 0.2
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA, POISSON 0.3,
+[panel] YIELD 235 MPA, ULTIMATE 360 MPA, RECALLED); BRACKET
+[panel] HAS M2: STEEL-S235 (E 210000 MPA, POISSON 0.3, YIELD
+[panel] 235 MPA, ULTIMATE 360 MPA, RECALLED)
+[panel] SUPPORT FLOOR: FIXED ON [OPERAND 0 [OPERAND 0 [SWEPT
+[panel] EXTRUDE HL0]]] OF STUD (PLANE, 280.0 MM²)
+[panel] LOAD TIGHT: A BOLT TIGHTENED TO 4000 N ALONG ON
+[panel] [OPERAND 0 [OPERAND 1 [SWEPT EXTRUDE CC]]] OF STUD,
+[panel] ITS THREAD TAKEN AS CUT (LEFT / RIGHT: ROLLED, OR
+[panel] NONE)
+[panel] LOAD SIDE: FORCE [0 0 -0.001] N ON [OPERAND 0
+[panel] [OPERAND 0 [OPERAND 1 [SWEPT EXTRUDE NEARL6]]]] OF
+[panel] BRACKET (PLANE, 224.0 MM²), IN STEP 2
+[panel] LOAD LIFTNEAR: FORCE [0 0 1500] N ON [OPERAND 0
+[panel] [OPERAND 0 [OPERAND 1 [SWEPT EXTRUDE NEARL6]]]] OF
+[panel] BRACKET (PLANE, 224.0 MM²), IN STEP 3
+[panel] LOAD LIFTFAR: FORCE [0 0 1500] N ON [OPERAND 1
+[panel] [SWEPT EXTRUDE FARL1]] OF BRACKET (PLANE, 224.0
+[panel] MM²), IN STEP 3
+[panel] + SUPPORT
+[panel] + LOAD
+
+every line of the result:
+the lowest factor of safety is 1.336 in stud away from the sharp inside corners at [operand 0 [operand 0 [swept extrude hl4]]] and [operand 1 [swept extrude nl2]] and the rim of the contact on [operand 0 [operand 0 [swept extrude hl2]]], [operand 0 [operand 0 [swept extrude hl6]]], [operand 1 [swept extrude nl0]] and [operand 1 [swept extrude nl4]]; none is given for bracket (below)
+lower still in the thread of bolt stud, which is not drawn: 1.130 against yield (below)
+put on in 3 steps: 1 tight, then 2 side, then 3 liftnear and liftfar; within a step all goes on together
+bolt stud (tight): tightened to 4000 N, 4000 N asked for
+bolt stud pulls with 4000 N after step 2, 4145 N after step 3: 144.7 N more than it was tightened to
+bolt stud in its thread, M6 x 1, cut; nothing on it says how it was made, so the worse is taken, the coarse pitch of its size (recalled): 20.12 mm² there, and the most it is stressed to by its pull, its push and its bending is 207.9 MPa: factor 1.130 against yield
+contact c1: 1145 N and 4145 N of clamp left between stud and bracket at its two ends, of the 4000 N and 4000 N after step 1, the least of it 2.217 MPa at (-7.000, -5.000, 0) mm
+contact c1 has not opened further: 13.3 % of its face is not pressed, as after step 1
+contact c1 has not slid as a whole: places creep, by 0.000796 mm at most in step 3; nothing pushes it along, and friction could carry 1058 N (its coefficient 0.2000 times the clamp)
+the figures here are of the joint bedded in: step 3 was put on and taken back 159 times before nothing in it slid on any more and its forces came back within 1.00 %
+not in it: the thread is not drawn, and what is said of it is worked out from what the shank carries; the nut is one piece with the bolt; the twist of tightening and what the parts settle afterwards are left out, and both take some of the pull away
+contact c1 between stud and bracket: 86.7 % of the face is pressed and the rest has opened, by 0.002983 mm at most; pressure 21.79 MPa on average, 2.217 to 103.6 MPa along the pressed part, highest at (7.000, 5.000, 12.00) mm; 5289 N in all
+contact c1 by friction, coefficient 0.2000: nothing pushes or twists it along its face; 63.0 % of what is pressed slides a little and the rest sticks, the furthest 0.006733 mm at (10.01, 5.000, 12.00) mm
+friction carries 1027 N of the 1058 N it could at c1, each place's own added up
+no coarser mesh was checked for the pressure of c1
+stud: peak stress 175.9 MPa away from the sharp inside corners at [operand 0 [operand 0 [swept extrude hl4]]] and [operand 1 [swept extrude nl2]] and the rim of the contact on [operand 0 [operand 0 [swept extrude hl2]]], [operand 0 [operand 0 [swept extrude hl6]]], [operand 1 [swept extrude nl0]] and [operand 1 [swept extrude nl4]]
+stud: the recovered and reported peaks agree within 4.57 % on the elements around the peak
+stud: the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=3)
+stud: factor of safety 1.336 away from the sharp inside corners at [operand 0 [operand 0 [swept extrude hl4]]] and [operand 1 [swept extrude nl2]] and the rim of the contact on [operand 0 [operand 0 [swept extrude hl2]]], [operand 0 [operand 0 [swept extrude hl6]]], [operand 1 [swept extrude nl0]] and [operand 1 [swept extrude nl4]] against yield 235 MPa (steel-s235, recalled): above 1 by more than the patch gap 4.57 % (no coarser mesh was checked): stud, away from those places, does not yield
+stud: no figure is given at the places named: round the corner and study again to get the part's figure (it can be higher than this one)
+stud: left out: the elements that reach within 1.75 mm of those places (39.9 % of stud's volume, 0.00 % of its strain energy); the stress there grows as the mesh is refined
+stud: fatigue, liftnear and liftfar put on and taken off, tight and side standing: factor 1.558 in the thread, which governs: 1.558 in the thread, 2.261 under the head, 1.991 in the plain shank
+stud: in the thread: factor 1.558 against 180.0 MPa borne for 1e6 cycles (steel-s235, derived: half the recalled ultimate), by Goodman's line to the ultimate 360.0 MPa (recalled): beyond 1e6 cycles by this figure
+stud: in the thread the stress swings by 5.024 MPa about 203.0 MPa, and what swings counts 2.800 times (cut thread)
+stud: under the head: factor 2.261 against 180.0 MPa borne for 1e6 cycles (steel-s235, derived: half the recalled ultimate), by Goodman's line to the ultimate 360.0 MPa (recalled): beyond 1e6 cycles by this figure
+stud: under the head the stress swings by 3.569 MPa about 144.2 MPa, and what swings counts 2.100 times
+stud: in the plain shank: factor 1.991 away from the sharp inside corners at [operand 0 [operand 0 [swept extrude hl4]]] and [operand 1 [swept extrude nl2]] and the rim of the contact on [operand 0 [operand 0 [swept extrude hl2]]], [operand 0 [operand 0 [swept extrude hl6]]], [operand 1 [swept extrude nl0]] and [operand 1 [swept extrude nl4]] against 180.0 MPa borne for 1e6 cycles (steel-s235, derived: half the recalled ultimate), by Goodman's line to the ultimate 360.0 MPa (recalled): beyond 1e6 cycles by this figure
+stud: it is read at (0.2412, 0.05997, 22.00) mm: the stress there swings by 4.908 MPa about 171.0 MPa
+stud: the highest stress of the whole swing is 175.9 MPa at (0.2412, 0.05997, 22.00) mm, with every load as written: factor 1.336 away from the sharp inside corners at [operand 0 [operand 0 [swept extrude hl4]]] and [operand 1 [swept extrude nl2]] and the rim of the contact on [operand 0 [operand 0 [swept extrude hl2]]], [operand 0 [operand 0 [swept extrude hl6]]], [operand 1 [swept extrude nl0]] and [operand 1 [swept extrude nl4]] against yield
+stud: the lower of the two factors governs: 1.130 against yield in the thread, not 1.558 in fatigue
+stud: bolt stud feels a swing of 199.8 N in its pull, from 3945 N to 4145 N
+stud: what swings in the thread and under the head is counted as many times as the table of threaded parts in Shigley's Mechanical Engineering Design says, and what stands is not (recalled, not checked against the book); a thread rolled is better than one cut
+stud: an estimate from the stress read, not a life to expect
+stud: what makes a real part last less, none of it counted here: surface finish, size, welds, corrosion
+stud: what makes it last more: a sharp notch counts for less in fatigue than its full stress, and a push is counted here as if it were a pull, one that stands as well as one that swings
+stud: a crack starts at just such places as those named: nothing is said of how long they last
+stud: beyond linear: the stress passes this body's yield strength at a place left out; a linear study says nothing past yield
+stud: mesh coarser than asked: 1 element edges across on [operand 0 [operand 0 [swept extrude hl5]]], [operand 0 [operand 0 [swept extrude hl3]]], [operand 1 [swept extrude nl3]], [operand 1 [swept extrude nl1]] (2 wanted)
+stud: mesh coarser than asked: 2.499 element edges per quarter turn on [operand 0 [operand 1 [swept extrude cc]]] (4 wanted)
+bracket: factor of safety: not given: the elements left out near the sharp inside corners at [operand 0 [operand 0 [operand 0 [swept extrude leftl1]]]], [operand 0 [operand 0 [operand 1 [extrude cap_start 0 0]]]], [operand 0 [operand 0 [operand 1 [extrude cap_end 0 0]]]], [operand 0 [operand 0 [operand 1 [swept extrude nearl3]]]], [operand 1 [extrude cap_start 0 0]] and [operand 1 [extrude cap_end 0 0]] and the rim of the contact on [operand 0 [operand 0 [operand 0 [extrude cap_start 0 0]]]], [operand 0 [operand 0 [operand 0 [extrude cap_end 0 0]]]], [operand 0 [operand 1 [extrude cap_start 0 0]]] and [operand 0 [operand 1 [extrude cap_end 0 0]]] carry 78.8 % of the strain energy, over the 50.0 % past which the rest says too little (a finer mesh leaves out less)
+bracket: left out: the elements that reach within 1 to 2.27 mm of those places (34.6 % of bracket's volume, 78.8 % of its strain energy); the stress there grows as the mesh is refined
+bracket: fatigue, liftnear and liftfar put on and taken off, tight and side standing: not given: the stress it would be read from is not a reliable number
+bracket: mesh coarser than asked: 1 element edges across on a face, a face, a face, a face, a face, a face, a face, a face, [operand 1 [swept extrude farl1]], [operand 0 [operand 0 [operand 1 [swept extrude nearl6]]]] (2 wanted)
+29067 degrees of freedom, solved directly once and reduced to the 42 corners of the contact faces; the steps settled in 48 and 16 and 16 sweeps of them; 29.63 s in all

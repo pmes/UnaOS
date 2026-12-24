@@ -76,6 +76,9 @@ fn a_ring_drawn_too_coarse_says_so() {
         let thin: Vec<usize> = r.contacts.iter().map(|c| c.thin).collect();
         println!("{kind}: {thin:?} corners without area, {:?} pressed", r.contacts.iter().map(|c| c.pressed / c.area).collect::<Vec<_>>());
         assert!(thin.iter().all(|&n| n > 0), "{kind}");
+        // FEA-THREAD (SR1902): a quarter of a hollow bolt is no whole round bar: nothing is said of a thread on it.
+        let b = &r.history.unwrap().bolts[0];
+        assert!((b.d - 14.0).abs() < 1e-9 && b.shank.is_none(), "{} mm", b.d);
     }
 }
 

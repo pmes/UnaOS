@@ -65,6 +65,16 @@ fn stress_swing(f: &F) -> f64 {
     w.read(w.only.unwrap()).as_ref().unwrap().as_ref().unwrap().fatigue.amplitude
 }
 
+/// Goodman's factor in the bolt's thread, under its head and in its plain shank; and its thread's against yield.
+fn factors(f: &F) -> [f64; 4] {
+    let s = &f.v.study.shown.as_ref().unwrap().solved;
+    let i = s.bodies.iter().position(|b| b.of == "stud").unwrap();
+    let n = s.joint.as_ref().unwrap().bolts[0].notches.as_ref().unwrap();
+    let of = |i: usize| n[i].fatigue.as_ref().unwrap().as_ref().unwrap().factor.unwrap();
+    let w = &s.swing[i];
+    [of(0), of(1), w.read(w.only.unwrap()).as_ref().unwrap().as_ref().unwrap().fatigue.factor.unwrap(), n[0].against_yield.unwrap()]
+}
+
 const PART: &str = "feabolt's hold-down-bracket.vug (a steel bracket under one 6 mm bolt tightened to 4000 N, pulled along by 300 N, then lifted by 3000 N, friction 0.2)";
 
 #[test]
@@ -72,18 +82,26 @@ const PART: &str = "feabolt's hold-down-bracket.vug (a steel bracket under one 6
 fn frames_a_bracket_whose_load_swings() {
     let swings = ("study t1 of=[stud bracket] h=12 quarter=3", "study t1 of=[stud bracket] h=12 quarter=3 cycle=zero-to-max");
     let loose = [swings, ("preload=4000", "preload=1500"), ("force=[0 300 0] step=2", "force=[0 0 -0.001] step=2")];
+    let quiet = [swings, ("force=[0 300 0] step=2", "force=[0 0 -0.001] step=2")];
     let mut got = Vec::new();
-    for (name, change, keys) in [("01-swinging-tight", &loose[..1], "with the lift put on and taken off for ever (cycle=zero-to-max)"), ("02-swinging-loose", &loose[..], "the same, the bolt tightened to 1500 N only, and no pull along")] {
+    for (name, change, keys) in [
+        ("01-swinging-tight", &loose[..1], "with the lift put on and taken off for ever (cycle=zero-to-max)"),
+        ("02-swinging-loose", &loose[..], "the same, the bolt tightened to 1500 N only, and no pull along"),
+        ("04-swinging-tight-not-pushed", &quiet[..], "the same as 01 and no pull along"),
+    ] {
         let mut f = studied(change);
         println!("{}", shot(&f, name, &format!("x, r on {PART}, {keys}")));
         let (n, off) = bolt(&f);
-        got.push((n[2], off.unwrap(), stress_swing(&f)));
+        got.push((n[2], off.unwrap(), stress_swing(&f), factors(&f)));
         for i in 2..4 {
             f.key("Page_Down");
             shot(&f, &format!("{name}-page-{i}"), "PageDown");
         }
     }
-    println!("the bolt from and to, and its shank's swing: {got:?}");
+    println!("the bolt from and to, its shank's swing, and its factors in fatigue: thread, head, shank; and its thread against yield: {got:?}");
+    // Why bolts are tightened (SR1902): nothing pushing either, the tight thread outlasts the loose one, though its plain shank says the opposite.
+    let (loose, tight) = (&got[1].3, &got[2].3);
+    assert!(tight[0] > 1.3 * loose[0] && tight[2] < loose[2], "{tight:?} {loose:?}");
     // At 400 N, as feabolt had it, the bracket creeps on over the stud each time the lift comes and goes: no life is given (SR1901).
     let f = studied(&[swings, ("preload=4000", "preload=400"), ("force=[0 300 0] step=2", "force=[0 0 -0.001] step=2")]);
     let w = shot(&f, "03-works-itself-loose", &format!("x, r on {PART}, the lift put on and taken off for ever, the bolt tightened to 400 N only, and no pull along"));

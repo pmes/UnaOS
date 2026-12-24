@@ -197,7 +197,29 @@ fn beside_lines(s: &Said, m: &material_core::Material, c: Cycle, st: &StudyOut, 
     });
     let away = |x: String| if places.is_empty() { x } else { format!("{x} away from {}", places.join(", and from ")) };
     let at = |p: &geom_core::Vec3| format!("({}, {}, {}) mm", num(p.x), num(p.y), num(p.z));
-    let mut out = vec![line_words(&head, &away(num(n)), f, m, s.lib)];
+    // FEA-THREAD (SR1902): a bolt lasts as long as the weakest of its shank, its thread and the fillet under its head.
+    let bolt = joint.and_then(|j| j.bolts.iter().find(|b| b.of == s.who));
+    let notches = bolt.and_then(|b| b.notches.as_ref()).zip(bolt.and_then(|b| b.thread.made));
+    let of = |i: usize| notches.and_then(|(x, _)| x[i].fatigue.as_ref()?.as_ref().ok());
+    let (thread, fillet) = (of(0).and_then(|f| f.factor), of(1).and_then(|f| f.factor));
+    let mut out = Vec::new();
+    let plain_n = n;
+    let (mut n, mut lowest_yield) = (n, b.against_yield);
+    if let (Some(t), Some(h), Some((x, made))) = (thread, fillet, notches) {
+        let (low, place) = [(t, "in the thread"), (h, "under the head")].into_iter().fold((n, "in the plain shank"), |a, b| if b.0 < a.0 { b } else { a });
+        out.push(format!("{head}: factor {} {place}, which governs: {} in the thread, {} under the head, {} in the plain shank", num(low), num(t), num(h), num(plain_n)));
+        for (i, place, made) in [(0, "in the thread", format!(" ({} thread)", made.word())), (1, "under the head", String::new())] {
+            if let Some(f) = of(i) {
+                out.push(line_words(place, &num(f.factor.unwrap_or(f64::INFINITY)), f, m, s.lib));
+                out.push(format!("{place} the stress swings by {} MPa about {} MPa, and what swings counts {} times{made}", num(x[i].amplitude), num(x[i].mean), num(x[i].kf)));
+            }
+        }
+        n = low;
+        lowest_yield = [x[0].against_yield, x[1].against_yield].into_iter().flatten().chain(lowest_yield).reduce(f64::min);
+        out.push(line_words("in the plain shank", &away(num(plain_n)), f, m, s.lib));
+    } else {
+        out.push(line_words(&head, &away(num(plain_n)), f, m, s.lib));
+    }
     out.push(format!("it is read at {}: the stress there swings by {} MPa about {} MPa", at(&b.at), num(f.amplitude), num(f.mean)));
     if let Some(y) = b.against_yield {
         let end = match (b.end, c) {
@@ -206,12 +228,14 @@ fn beside_lines(s: &Said, m: &material_core::Material, c: Cycle, st: &StudyOut, 
             (End::Other, Cycle::ZeroToMax) => "at the other end of the swing, with only what stands",
         };
         out.push(format!("the highest stress of the whole swing is {} MPa at {}, {end}: factor {} against yield", num(b.highest), at(&b.highest_at), away(num(y))));
+        let y = lowest_yield.unwrap_or(y);
+        let y_in = if notches.is_some() && y < b.against_yield.unwrap_or(y) { " in the thread" } else { "" };
         out.push(match y < n {
-            true => format!("the lower of the two factors governs: {} against yield, not {} in fatigue", num(y), num(n)),
-            false => format!("the lower of the two factors governs: {} in fatigue, not {} against yield", num(n), num(y)),
+            true => format!("the lower of the two factors governs: {} against yield{y_in}, not {} in fatigue", num(y), num(n)),
+            false => format!("the lower of the two factors governs: {} in fatigue, not {} against yield{y_in}", num(n), num(y)),
         });
     }
-    out.extend(w.coarse(c).map(|x| format!("on the coarser mesh the factor in fatigue was {} ({} away)", num(x), fea_core::peak::percent(((x - n) / n).abs(), true))));
+    out.extend(w.coarse(c).map(|x| format!("on the coarser mesh the {}factor in fatigue was {} ({} away)", if notches.is_some() { "plain shank's " } else { "" }, num(x), fea_core::peak::percent(((x - plain_n) / plain_n).abs(), true))));
     out.extend(joint.iter().flat_map(|j| joint::bolt_life(j, s.who)));
     out.push(ESTIMATE.to_string());
     out.push(LESS_BESIDE.to_string());

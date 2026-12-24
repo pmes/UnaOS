@@ -605,7 +605,15 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 K::Moment(v) => w.arr("moment", v),
                 K::Gravity(v) => w.arr("gravity", v),
                 K::Temperature(t) => w.f("temperature", *t),
-                K::Preload(n) => w.f("preload", *n),
+                K::Preload { force, thread, pitch } => {
+                    w.f("preload", *force);
+                    if let Some(t) = thread {
+                        w.w("thread", t.word()); // SR1902
+                    }
+                    if let Some(p) = pitch {
+                        w.f("pitch", *p);
+                    }
+                }
             }
             if *stands {
                 w.w("swing", "no"); // SR1761

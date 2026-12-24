@@ -1257,7 +1257,7 @@ pub use swing::SwingAnswer; // SR1761
 mod bonded;
 #[path = "study_joint.rs"]
 mod joint;
-pub use joint::{SolvedBolt, SolvedJoint}; // FEA-BOLT (SR1843)
+pub use joint::{PitchFrom, SolvedBolt, SolvedJoint, ThreadOf}; // FEA-BOLT (SR1843)
 pub use bonded::{CheckedBodies, SolvedBody, SolvedContact, Touch, check_bodies, touching};
 
 /// CUT-CURVED (LEDGER SR1559): whether an edge, or a vertex, of the body bounds a cut cylinder face (a keyway's, a

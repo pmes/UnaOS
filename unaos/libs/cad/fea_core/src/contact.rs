@@ -47,7 +47,7 @@ pub use kept::Reuse;
 #[path = "joint.rs"]
 mod joint; // FEA-BOLT (SR1840)
 pub use joint::{Bolt, BoltResult, EXPECTED_SWEEPS, History, MOST_CORNERS, MOST_ROUNDS, MOST_SWEEPS, MOST_PARTS, PARTS, PARTS_TELL, REPEATS, STANDS, StepContact};
-pub(crate) use joint::{Put, Stand, Walk, shorter, walk};
+pub(crate) use joint::{Put, Stand, Walk, shank, shorter, walk};
 
 /// The most passes before `ContactNotSettled`. MEASURED: a pin in a hole 3 to 4, a Hertz line of 12 cells a half width 12.
 pub const MOST_PASSES: usize = 40;

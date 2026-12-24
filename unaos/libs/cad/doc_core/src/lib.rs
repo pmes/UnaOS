@@ -164,7 +164,7 @@ pub use study::SwingAnswer; // SR1761
 pub use study::{HeatAnswer, PeakCheck}; // FEA-CONDUCTION (SR1736)
 /// HEAT-REST (SR1797): the face word of a heat on every face no other heat names.
 pub const REST: &str = "rest";
-pub use study::{CheckedBodies, SolvedBody, SolvedBolt, SolvedContact, SolvedJoint, Touch, check_bodies, touching}; // FEA-MULTIMATERIAL (SR1588), FACE-CONTACT-KEY (SR1658)
+pub use study::{CheckedBodies, SolvedBody, SolvedBolt, SolvedContact, SolvedJoint, PitchFrom, ThreadOf, Touch, check_bodies, touching}; // FEA-MULTIMATERIAL (SR1588), FACE-CONTACT-KEY (SR1658)
 pub use study::{Away, CHECK_DOFS, check_peak}; // FEA-PEAK-ESTIMATE (SR1428); SR1589
 pub use study::{KIND_CHECK_SHARE, KindAnswer, KindCheck, KindSolved, check_kind, kind_trust_lines, solve_kind_watched}; // FEA-KINDS (SR1494)
 pub use expr::{BinOp, Expr, Func}; // VUGDOCPARAM (SR1334)
@@ -498,7 +498,30 @@ pub enum LoadKind {
     /// (no face; a stress study only).
     Temperature(f64),
     /// FEA-BOLT (SR1843): `preload=<N>`: the body the round `face` is on is a bolt, tightened along that face's axis until it pulls so hard.
-    Preload(f64),
+    /// FEA-THREAD (SR1902): `[thread=<cut | rolled | none>] [pitch=<mm>]`: how its thread, which is not drawn, was made, and its pitch. Absent: a
+    /// cut one; the pitch of a `thread` note on the shank, else the coarse one of its size.
+    Preload { force: f64, thread: Option<BoltThread>, pitch: Option<f64> },
+}
+
+/// FEA-THREAD (SR1902): the document's word for a bolt's thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoltThread {
+    Made(fea_core::root::Made),
+    /// A plain rod: nothing is threaded.
+    None,
+}
+
+impl BoltThread {
+    pub fn word(&self) -> &'static str {
+        match self {
+            BoltThread::Made(m) => m.word(),
+            BoltThread::None => "none",
+        }
+    }
+    pub fn of(word: &str) -> Option<BoltThread> {
+        use fea_core::root::Made;
+        [BoltThread::Made(Made::Cut), BoltThread::Made(Made::Rolled), BoltThread::None].into_iter().find(|t| t.word() == word)
+    }
 }
 
 impl LoadKind {
@@ -512,7 +535,7 @@ impl LoadKind {
             LoadKind::Moment(_) => "moment",
             LoadKind::Gravity(_) => "gravity",
             LoadKind::Temperature(_) => "temperature",
-            LoadKind::Preload(_) => "preload",
+            LoadKind::Preload { .. } => "preload",
         }
     }
 }

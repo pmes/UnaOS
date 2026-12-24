@@ -72,6 +72,7 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     support_on: Vec::new(),
                     support_stands: Vec::new(),
                     bolts: Vec::new(),
+                    bolt_threads: Vec::new(),
                     load_steps: Vec::new(),
                     support_steps: Vec::new(),
                     load_on: Vec::new(),
@@ -110,7 +111,12 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     Stmt::Load { step, .. } | Stmt::Support { step, .. } => step.unwrap_or(0) as usize,
                     _ => 0,
                 };
-                if let (Stmt::Load { kind: crate::LoadKind::Preload(force), .. }, Some(face)) = (s.plain(), &rf) {
+                if let (Stmt::Load { kind: crate::LoadKind::Preload { force, thread, pitch }, .. }, Some(face)) = (s.plain(), &rf) {
+                    let (name, brep) = core::iter::once((&outs[k].0.of, &outs[k].0.body)).chain(outs[k].0.others.iter().map(|p| (&p.of, &p.body))).nth(on).unwrap_or((&outs[k].0.of, &outs[k].0.body));
+                    let shank = brep.resolve_face(face).ok().map(|f| &brep.faces[f as usize]);
+                    let note = shank.and_then(|f| r.threads.iter().find(|t| t.on == *name && t.face == f.id)).map(|t| t.pitch);
+                    let of = crate::ThreadOf::new(*thread, *pitch, note, shank, tol);
+                    outs[k].0.bolt_threads.push(of);
                     outs[k].0.bolts.push((item, fea_core::contact::Bolt { body: on, face: face.clone(), force: *force, step: step.max(1) }));
                     continue;
                 }
@@ -349,7 +355,7 @@ fn fea_load(k: &crate::LoadKind, face: Option<brep_core::Ref>) -> Option<fea_cor
     Some(match (k, face) {
         (K::Gravity(v), _) => L::Gravity { g: bv3(*v) },
         (K::Temperature(t), _) => L::Temperature { delta: *t },
-        (_, None) | (K::Preload(_), _) => return None, // A preload is no load of fea_core's: its body is a bolt.
+        (_, None) | (K::Preload { .. }, _) => return None, // A preload is no load of fea_core's: its body is a bolt.
         (K::Force(v), Some(face)) => L::Force { face, total: bv3(*v) },
         (K::Pressure(p), Some(face)) => L::Pressure { face, p: *p },
         (K::Bearing(v), Some(face)) => L::Bearing { face, total: bv3(*v) },

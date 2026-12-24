@@ -91,6 +91,10 @@ pub struct BoltResult {
     pub across: Vec<f64>,
     /// Its pull at the other end of the last step's swing (N); None: nothing swings.
     pub other: Option<f64>,
+    /// FEA-THREAD (SR1902): its shank's diameter (mm), and what it carries just under its head, just over its nut and at three places between, at
+    /// the last step's end and at the other end of its swing (empty: nothing swings); None: it is not one whole solid round bar there.
+    pub d: f64,
+    pub shank: Option<[Vec<crate::root::Section>; 2]>,
 }
 
 /// One contact at one step's end.
@@ -682,6 +686,62 @@ fn cut(s: &Study, a: &Active, d: &Mats, body: usize, axis: Vec3, on_axis: Vec3, 
     Ok(Cut { axis, at: on_axis + axis * (height - on_axis.dot(axis)), unit, reads: reads.map(|r| r.into_iter().collect()), own })
 }
 
+/// FEA-THREAD (SR1902): bolt `body`'s shank, its round face `face`: its diameter, whether it is one whole solid round bar (between its ends a cut goes
+/// through that face's cylinder and nothing else), and what it carries at five heights in the answer `u`, `warm` its free strain.
+pub(crate) fn shank(s: &Study, a: &Active, d: &Mats, body: usize, face: &volmesh_core::Ref, warm: &Warm, u: &[f64]) -> Result<(f64, Option<Vec<crate::root::Section>>), FeaError> {
+    use volmesh_core::brep_core::Surface;
+    let own = s.parts.map_or(s.mesh, |p| p.bodies[body].mesh);
+    let c = crate::cylinder::cylinder(own, face, s.tol)?;
+    let height = |x: Vec3| (x - c.point).dot(c.axis);
+    let same = |id: volmesh_core::Id| {
+        own.body.faces.iter().any(|f| match f.surface {
+            Surface::Cylinder { f: g, r } => f.id == id && libm::fabs(r - c.radius) <= s.tol.lin && g.z.cross(c.axis).mag() <= 1e-9 && (g.o - c.point - c.axis * height(g.o)).mag() <= s.tol.lin,
+            _ => false,
+        })
+    };
+    let id = own.body.faces[own.face(face).map_err(|why| FeaError::NoSuchFace { face: face.clone(), item: "load", index: 0, why })? as usize].id;
+    let on = own.boundary.iter().filter(|t| t.face == id).flat_map(|t| t.nodes.iter().map(|&n| height(own.nodes[n as usize])));
+    let (lo, hi) = on.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), x| (l.min(x), h.max(x)));
+    let part = |w: f64| lo + w * (hi - lo);
+    // The shank's own: a head or a nut may reach past its ends outside it.
+    let inside = |x: Vec3| (x - c.point - c.axis * height(x)).mag() <= c.radius + s.tol.lin;
+    let whole = [0.25, 0.5, 0.75].iter().all(|&w| {
+        own.boundary.iter().filter(|t| t.nodes[..3].iter().all(|&n| inside(own.nodes[n as usize]))).all(|t| {
+            let up = t.nodes[..3].iter().filter(|&&n| height(own.nodes[n as usize]) >= part(w)).count();
+            up == 0 || up == 3 || same(t.face)
+        })
+    });
+    if !whole {
+        return Ok((2.0 * c.radius, None));
+    }
+    // Above each: at the top the face's own rim, at the foot all but the rim.
+    let tol = s.tol.lin;
+    let from = [hi - tol, part(0.75), part(0.5), part(0.25), lo + tol];
+    let mut out: Vec<crate::root::Section> = [hi, part(0.75), part(0.5), part(0.25), lo].iter().map(|&h| crate::root::Section { at: c.point + c.axis * h, pull: 0.0, across: Vec3::ZERO, bend: Vec3::ZERO }).collect();
+    for e in (0..a.elements()).filter(|&e| s.body_of(e) == body) {
+        let cell = a.cell(e);
+        let h: Vec<f64> = cell.iter().map(|&n| height(a.nodes[n])).collect();
+        let (low, high) = h.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, k), x| (l.min(*x), k.max(*x)));
+        if !from.iter().any(|&f| low < f && high >= f) || !cell.iter().all(|&n| inside(a.nodes[n])) {
+            continue;
+        }
+        let ke = element::stiffness(a.order, &a.coords(e), d.at(e), e, s.tol)?;
+        let free = crate::thermal::force(a.order, &a.coords(e), d.at(e), warm, e, s.tol)?;
+        let x: Vec<f64> = cell.iter().flat_map(|&n| arr(at(u, n))).collect();
+        for (k, &n) in cell.iter().enumerate() {
+            let v: [f64; 3] = core::array::from_fn(|i| dot(&ke.k[(3 * k + i) * ke.n..(3 * k + i + 1) * ke.n], &x) - free[3 * k + i]);
+            let v = Vec3::new(v[0], v[1], v[2]);
+            for (sec, &f) in out.iter_mut().zip(&from).filter(|(_, f)| low < **f && high >= **f && h[k] >= **f) {
+                sec.pull += v.dot(c.axis);
+                sec.across = sec.across + (v - c.axis * v.dot(c.axis));
+                let turn = (a.nodes[n] - sec.at).cross(v);
+                sec.bend = sec.bend + (turn - c.axis * turn.dot(c.axis));
+            }
+        }
+    }
+    Ok((2.0 * c.radius, Some(out)))
+}
+
 /// THE WALK over the steps: `k` the whole's stiffness, assembled, `fr` the study's frames (what its moved supports move is each [`Put`]'s).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k: SymCsr, w: &Walk, base: usize, peak: usize, watch: &mut dyn FnMut(Progress) -> bool) -> Result<Walked, FeaError> {
@@ -1070,7 +1130,7 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
     history.bolts = (0..count)
         .map(|j| {
             let (b, x) = (&w.bolts[j].0, &joint.cuts[j]);
-            BoltResult { body: b.body, axis: x.axis, asked: b.force, step: b.step, short: short[j], at: x.at, forces: carried.iter().map(|r| r[j][0]).collect(), across: carried.iter().map(|r| libm::hypot(r[j][1], r[j][2])).collect(), other: loose.get(j).map(|r| r[0]) }
+            BoltResult { body: b.body, axis: x.axis, asked: b.force, step: b.step, short: short[j], at: x.at, forces: carried.iter().map(|r| r[j][0]).collect(), across: carried.iter().map(|r| libm::hypot(r[j][1], r[j][2])).collect(), other: loose.get(j).map(|r| r[0]), d: 0.0, shank: None }
         })
         .collect();
     let stand = |(set, f): &(Vec<f64>, Vec<f64>), p: &Put, start: &[f64], parted: &[f64], force: &[f64], asked: f64| -> Result<Stand, FeaError> {

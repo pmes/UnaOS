@@ -14,9 +14,11 @@ pub(super) const NAME: &str = "a bolt tightened to a force (pick its round face)
 pub(super) const ORDER: &str = "the step it goes on in, from 1 (nothing typed: a bolt first, all else after the last bolt)";
 
 /// Said of every joint: what no figure here has in it.
-pub const NOT_IN_IT: &str = "not in it: the thread is not drawn, so its notch, where bolts break, is not counted; the nut is one piece with the bolt; the twist of tightening and what the parts settle afterwards are left out, and both take some of the pull away";
-/// Said of a bolt's life.
-pub const SHANK_ONLY: &str = "this is for the bolt's plain shank: the thread, where bolts break, is not in it and no factor was put in for it";
+pub const NOT_IN_IT: &str = "not in it: the thread is not drawn, and what is said of it is worked out from what the shank carries; the nut is one piece with the bolt; the twist of tightening and what the parts settle afterwards are left out, and both take some of the pull away";
+/// Said of a bolt whose thread no figure can be given for (SR1902).
+pub const SHANK_ONLY: &str = "this is for the bolt's plain shank: the thread, where bolts break, is not in it";
+/// Said with every figure of a thread that swings.
+pub const NOTCHED: &str = "what swings in the thread and under the head is counted as many times as the table of threaded parts in Shigley's Mechanical Engineering Design says, and what stands is not (recalled, not checked against the book); a thread rolled is better than one cut";
 
 impl Draft {
     /// The steps of this draft: its kind's, and where the study tightens a bolt the step it goes on in; where it has heat, when that is read.
@@ -35,7 +37,7 @@ impl Draft {
             Stmt::Load { step, .. } | Stmt::Support { step, .. } => *step,
             _ => None,
         });
-        let bolts = doc.stmts.iter().enumerate().any(|(i, s)| Some(i) != self.replaces && matches!(s.plain(), Stmt::Load { study, kind: LoadKind::Preload(_), .. } if study == of));
+        let bolts = doc.stmts.iter().enumerate().any(|(i, s)| Some(i) != self.replaces && matches!(s.plain(), Stmt::Load { study, kind: LoadKind::Preload { .. }, .. } if study == of));
         self.order = was.filter(|_| goes);
         self.ordered = goes && (bolts || was.is_some());
         self
@@ -56,6 +58,73 @@ impl Draft {
 /// The tail of a row whose statement says its step.
 pub(super) fn step_words(step: Option<u32>) -> String {
     step.map(|n| format!(", in step {n}")).unwrap_or_default()
+}
+
+/// FEA-THREAD (SR1902): the tail of a bolt's row: its thread as the document says it.
+pub(super) fn thread_words(k: &LoadKind) -> String {
+    let LoadKind::Preload { thread, pitch, .. } = k else { return String::new() };
+    let made = match thread {
+        None => ", its thread taken as cut (Left / Right: rolled, or none)".to_string(),
+        Some(doc_core::BoltThread::None) => ", with no thread".to_string(),
+        Some(t) => format!(", its thread {}", t.word()),
+    };
+    made + &pitch.map(|p| format!(", its pitch {} mm", plain(p))).unwrap_or_default()
+}
+
+pub(super) fn is_bolt<X: Face>(view: &View<X>, kind: RowKind) -> bool {
+    let RowKind::Load(i) = kind else { return false };
+    view.design.journal.doc.stmts.get(i).is_some_and(|s| matches!(s.plain(), Stmt::Load { kind: LoadKind::Preload { .. }, .. }))
+}
+
+/// Left / Right on a bolt: as it is taken (cut), cut, rolled, none, and round again.
+pub(super) fn next_thread<X: Face>(view: &mut View<X>, kind: RowKind, on: bool) -> bool {
+    use doc_core::BoltThread;
+    use fea_core::root::Made;
+    const ALL: [Option<BoltThread>; 4] = [None, Some(BoltThread::Made(Made::Rolled)), Some(BoltThread::None), Some(BoltThread::Made(Made::Cut))];
+    fn turned(s: Stmt, by: usize) -> Stmt {
+        match s {
+            Stmt::Driven { stmt, exprs } => Stmt::Driven { stmt: alloc::boxed::Box::new(turned(*stmt, by)), exprs },
+            Stmt::Bodies { stmt, more } => Stmt::Bodies { stmt: alloc::boxed::Box::new(turned(*stmt, by)), more },
+            Stmt::Load { id, study, kind: LoadKind::Preload { force, thread, pitch }, face, stands, step } => {
+                let at = ALL.iter().position(|t| *t == thread).unwrap_or(0);
+                let thread = ALL[(at + by) % ALL.len()];
+                Stmt::Load { id, study, kind: LoadKind::Preload { force, thread, pitch: pitch.filter(|_| thread != Some(BoltThread::None)) }, face, stands, step }
+            }
+            s => s,
+        }
+    }
+    let RowKind::Load(i) = kind else { return false };
+    let mut stmts = view.design.journal.doc.stmts.clone();
+    stmts[i] = turned(stmts[i].clone(), if on { 1 } else { ALL.len() - 1 });
+    let r = commit(view, stmts);
+    after_commit(view, r)
+}
+
+/// The lowest factor against yield of a bolt's two notches; None where nothing is read of them.
+pub(super) fn notch_yield(b: &doc_core::SolvedBolt) -> Option<f64> {
+    b.notches.as_ref()?.iter().filter_map(|n| n.against_yield).reduce(f64::min)
+}
+
+/// What is said of a bolt's thread whether or not anything swings.
+fn thread_lines(b: &doc_core::SolvedBolt) -> String {
+    use doc_core::PitchFrom;
+    let (of, t) = (&b.of, &b.thread);
+    let Some(made) = t.made else { return format!("bolt {of} is a plain rod (thread=none): nothing is said of a thread") };
+    let none = |why: &str| format!("bolt {of}: no figure for its thread, where bolts break: {why}");
+    let Some((_, from)) = t.pitch else {
+        return none(&format!("its shank, {} mm, is no size of the table (M1.6 to M30); write pitch= on it", plain(t.d)));
+    };
+    let Some([n, _]) = &b.notches else {
+        return none("its shank is not one whole solid round bar: half of one at a plane of symmetry, or a hollow one; draw it whole");
+    };
+    let pitch = match from {
+        PitchFrom::Line => "",
+        PitchFrom::Note => ", the pitch as its note says",
+        PitchFrom::Coarse => ", the coarse pitch of its size (recalled)",
+    };
+    let taken = if t.said { "" } else { "; nothing on it says how it was made, so the worse is taken" };
+    let y = n.against_yield.map(|y| format!(": factor {} against yield", num(y))).unwrap_or_default();
+    format!("bolt {of} in its thread, {}, {}{taken}{pitch}: {} mm² there, and the most it is stressed to by its pull, its push and its bending is {} MPa{y}", t.text(), made.word(), num(n.area), num(n.highest))
 }
 
 fn newtons(x: f64) -> String {
@@ -85,6 +154,7 @@ pub(super) fn lines(s: &Solved, j: &SolvedJoint) -> Vec<String> {
         if a.across[last - 1] > 1e-3 * a.asked {
             out.push(format!("bolt {of} is pushed sideways too, with {}: it bends to carry that, which is not to be counted on in a real joint", newtons(a.across[last - 1])));
         }
+        out.push(thread_lines(b));
     }
     let tight = j.bolts.iter().map(|b| b.answer.step).max().unwrap_or(1);
     for (i, c) in s.contacts.iter().enumerate() {
@@ -177,6 +247,6 @@ pub(super) fn bolt_life(j: &SolvedJoint, of: &str) -> Vec<String> {
         let on = b.answer.forces[j.steps.len() - 1];
         out.push(format!("bolt {of} feels a swing of {} in its pull, from {} to {}", newtons(libm::fabs(on - off)), newtons(on.min(off)), newtons(on.max(off))));
     }
-    out.push(SHANK_ONLY.to_string());
+    out.push(if b.notches.is_some() { NOTCHED } else { SHANK_ONLY }.to_string());
     out
 }

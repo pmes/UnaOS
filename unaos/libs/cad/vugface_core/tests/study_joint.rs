@@ -132,6 +132,11 @@ fn a_joint_loaded_and_shut_says_its_bolt_and_its_clamp() {
     has("nothing pushes it along, and friction could carry 846.0 N (its coefficient 0.2000 times the clamp)");
     // What is always said.
     has(joint::NOT_IN_IT);
+    // FEA-THREAD (SR1902): the thread, by hand: 5231.39 N over 20.12 mm2 is 260 MPa and the bending comes on top, so it yields where the shank does not.
+    has("bolt bolt in its thread, M6 x 1, cut; nothing on it says how it was made, so the worse is taken, the coarse pitch of its size (recalled): 20.12 mm² there, and the most it is stressed to");
+    let y = said(&l, &["bolt bolt in its thread"], ": factor ");
+    assert!(y < 235.0 / (5231.39 / 20.123) && y > 0.8, "{y}");
+    assert!(l[1].starts_with("lower still in the thread of bolt bolt, which is not drawn: ") && l[1].ends_with(" against yield (below)"), "{}", l[1]);
     has("reduced to the 44 corners of the contact faces; the steps settled in ");
     assert!(!l.iter().any(|x| x.contains("put on once and all together")), "that is said of a study in one step");
     // FEA-RIM-AREA (SR1852): corners of a round rim that show no pressure are said, never silently left out. This drawing has none: set by hand.
@@ -188,7 +193,17 @@ fn a_swinging_joint_says_what_the_bolt_feels() {
     // By hand 0.23139 x 1000, but for what the first round lets the joint settle.
     let swing = said(&l, &["bolt: bolt bolt feels a swing of"], "feels a swing of ");
     assert!((swing - 231.39).abs() < 0.02 * 231.39, "{swing}");
-    has(joint::SHANK_ONLY);
+    // FEA-THREAD (SR1902): the lowest of three governs and is said first, with where; each has its own line.
+    let x = l.iter().find(|x| x.contains("which governs: ")).expect("which governs");
+    assert!(x.starts_with("bolt: fatigue, up put on and taken off, tight standing: factor ") && x.contains(" in the thread, which governs: ") && x.contains(" under the head, ") && x.ends_with(" in the plain shank"), "{x}");
+    has("bolt: in the thread: factor ");
+    has("MPa, and what swings counts 2.800 times (cut thread)");
+    has("bolt: under the head: factor ");
+    has("MPa, and what swings counts 2.100 times");
+    has("bolt: in the plain shank: factor ");
+    has(joint::NOTCHED);
+    assert!(!l.iter().any(|x| x.contains(joint::SHANK_ONLY)));
+    has("against yield in the thread, not ");
     has("the figures here are of the joint bedded in: step 2 was put on and taken back 2 times before nothing in it slid on any more and its forces came back within 1.00 %");
     assert!(!l.iter().any(|x| x.contains("lets go altogether")));
     // It was solved for this one way of swinging: another has to be run.
@@ -221,6 +236,13 @@ fn a_bolt_and_a_step_are_put_in_from_the_loads() {
     go(&mut f, "load tight");
     type_in(&mut f, "6000");
     assert!(f.text().contains("preload=6000 body=bolt\n"), "{:?}", f.status());
+    // FEA-THREAD (SR1902): Left / Right say how its thread was made; nothing said is a cut one, and the row says so.
+    assert!(f.rows()[at(&f, "load tight")].contains(", its thread taken as cut (Left / Right: rolled, or none)"));
+    f.v.study.row = at(&f, "load tight");
+    for (key, text, row) in [("Right", "preload=6000 thread=rolled body=bolt\n", ", its thread rolled"), ("Right", "preload=6000 thread=none body=bolt\n", ", with no thread"), ("Right", "preload=6000 thread=cut body=bolt\n", ", its thread cut"), ("Left", "preload=6000 thread=none body=bolt\n", ", with no thread"), ("Left", "preload=6000 thread=rolled body=bolt\n", ", its thread rolled"), ("Left", "preload=6000 body=bolt\n", ", its thread taken as cut")] {
+        f.key(key);
+        assert!(f.text().contains(text) && f.rows()[at(&f, "load tight")].contains(row), "{key}: {text}: {:?}", f.status());
+    }
     // A load beside it is asked for its step; nothing typed is after the bolt.
     go(&mut f, "load up");
     f.key("Return");
@@ -243,7 +265,7 @@ fn a_bolt_and_a_step_are_put_in_from_the_loads() {
     f.keys(&["Up", "Up", "Up", "Up"]);
     assert!(matches!(f.v.study.mode, Mode::Choose { at, .. } if at == BOLT_KIND));
     f.key("Return");
-    assert!(matches!(&f.v.study.mode, Mode::Draft(d) if matches!(d.what, What::Load(LoadKind::Preload(_))) && study::prompt(d).starts_with("click a face for the preload load")));
-    let bolts = f.v.design.journal.doc.stmts.iter().filter(|s| matches!(s.plain(), Stmt::Load { kind: LoadKind::Preload(_), .. })).count();
+    assert!(matches!(&f.v.study.mode, Mode::Draft(d) if matches!(d.what, What::Load(LoadKind::Preload { .. })) && study::prompt(d).starts_with("click a face for the preload load")));
+    let bolts = f.v.design.journal.doc.stmts.iter().filter(|s| matches!(s.plain(), Stmt::Load { kind: LoadKind::Preload { .. }, .. })).count();
     assert_eq!(bolts, 1);
 }

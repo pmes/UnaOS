@@ -69,6 +69,7 @@ pub mod thermal; // FEA-THERMAL (SR1518)
 pub mod heat; // FEA-CONDUCTION (SR1736)
 mod grip; // FEA-GRIP (SR1735)
 pub mod fatigue; // FEA-FATIGUE (SR1731)
+pub mod root; // FEA-THREAD (SR1902)
 
 mod result;
 mod solve;

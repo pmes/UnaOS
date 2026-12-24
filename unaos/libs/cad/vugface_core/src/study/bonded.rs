@@ -405,6 +405,11 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
         }
         None => "no body has a factor of safety that can be given (below)".to_string(),
     });
+    // FEA-THREAD (SR1902): no drawing has a thread, so no body's own figure knows of it.
+    let threads = s.solved.joint.iter().flat_map(|j| &j.bolts).filter_map(|b| joint::notch_yield(b).map(|y| (b, y)));
+    if let Some((b, y)) = threads.min_by(|a, b| a.1.total_cmp(&b.1)).filter(|x| low.is_none_or(|l| x.1 < l.1)) {
+        out.push(format!("lower still in the thread of bolt {}, which is not drawn: {} against yield (below)", b.of, num(y)));
+    }
     if s.solved.contacts.is_empty() {
         out.push(fea_core::bonded::GLUED.to_string());
     } else if s.solved.glued {
