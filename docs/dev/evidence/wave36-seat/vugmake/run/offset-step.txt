@@ -1,0 +1,7 @@
+The bracket sliced (typed slice, 125684 moves), and the typed digests' test, with the boxes skipped and with every pair worked out:
+skipped:
+DIGEST bracket 125684 moves 8aa3c74c45a3c178, 0.58 s
+test a_typed_operation_gives_the_moves_it_always_gave ... ok
+every pair:
+DIGEST bracket 125684 moves 8aa3c74c45a3c178, 4.44 s
+test a_typed_operation_gives_the_moves_it_always_gave ... ok

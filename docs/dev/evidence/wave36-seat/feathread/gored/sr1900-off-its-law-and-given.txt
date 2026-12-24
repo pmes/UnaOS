@@ -1,0 +1,16 @@
+RED
+unaos/libs/cad/fea_core/src/joint.rs
+-             if off > friction::OFF_REL * big {
+                return Err(FeaError::JointOffLaw { off: off / big });
+            }
+        }
+        // With friction
++         }
+        // With friction
+cargo test --release -p fea_core --test joint a_part_too
+
+test a_part_too_stiff_for_the_other_is_not_answered ... FAILED
+thread 'a_part_too_stiff_for_the_other_is_not_answered' (27811) panicked at unaos/libs/cad/fea_core/tests/joint.rs:478:22:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.10s
+
+restored byte for byte

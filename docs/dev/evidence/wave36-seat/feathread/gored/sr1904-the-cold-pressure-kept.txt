@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/turns.rs
+-         r = run_watched(&warm, watch)?;
++         r = run_watched(&cold, watch)?;
+cargo test --release -p fea_core --test joint_heat warm_bars
+
+test warm_bars_take_their_turns ... FAILED
+thread 'warm_bars_take_their_turns' (29715) panicked at unaos/libs/cad/fea_core/tests/joint_heat.rs:195:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.42s
+
+restored byte for byte

@@ -52,11 +52,59 @@ pub enum Refusal {
     // bridged), and slice parameters or a machine the slicer cannot take.
     OpenLoop { layer: usize, gap: f64 },
     SliceInvalid { what: &'static str },
+    /// The walls of the layer whose top is at `z` cannot be laid out (LEDGER SR1960).
+    LayerNotFilled { z: f64 },
     // VUGMAKEREST (SR517): a stepover past the first tool's diameter leaves a core between every pair of rings; a rest
     // region the smaller tool has no way into (no ring reaches it, or every start of a closed path is in material and
     // the tool is not centre-cutting), by its index in `rest::regions`.
     StepoverLeavesCore { tool: u32 },
     RestNoEntry { region: usize, tool: u32 },
+    // MAKE-VERIFY (SR1955): a program held against its setup and its finished part ([`crate::verify`]).
+    /// The tip goes `past` below the stock's floor, where `under` is free beneath it.
+    BelowFloor { at: usize, past: f64, under: f64 },
+    /// The tip goes below the stock's floor beside the stock, where nothing is said to be free.
+    BesideStock { at: usize, past: f64 },
+    /// The cut is `deep` below the stock's top and the tool is `lf` long.
+    TooDeepForTool { at: usize, tool: u32, deep: f64, lf: f64 },
+    /// A tool that does not cut at its centre fed straight down into material.
+    PlungeInMetal { at: usize, tool: u32 },
+    /// A fast move that cuts.
+    RapidCuts { at: usize, tool: u32 },
+    /// The move cuts at least `deep` into the finished part, near `x y z`.
+    Gouge { at: usize, deep: f64, x: f64, y: f64, z: f64 },
+    /// The part stands `by` outside its stock.
+    PartOutsideStock { by: f64 },
+    /// The check would need more than the caller allows: node distances, or nodes.
+    CheckTooLarge { needs: u64, max: u64 },
+    /// The caller stopped the check.
+    Stopped,
+    // MAKE-TURN (SR1959): a lathe's.
+    /// A lathe's program on another machine (`lathe` false), or a program for another machine on a lathe.
+    NotThisMachine { at: usize, lathe: bool },
+    /// Nothing says how much of the bar the chuck holds.
+    ChuckNotSaid,
+    /// The tool comes `past` into the length the chuck holds.
+    InChuck { at: usize, past: f64 },
+    /// The tool cuts `past` the centre line.
+    PastCentre { at: usize, past: f64 },
+    /// The outline's wall at `z` stands at `wall` degrees to the axis and the tool's edge clears `edge`; `back`: it faces the chuck.
+    WallTooSteep { z: f64, wall: f64, edge: f64, back: bool },
+    /// The tool's nose does not go into the outline at `z`.
+    GrooveTooNarrow { z: f64, nose: f64 },
+    /// The bar is thinner than the part, on the radius; the bar ends short of the part's end.
+    BarTooThin { by: f64 },
+    BarTooShort { by: f64 },
+    /// One move cuts metal that lay `deep` under the surface, and the tool takes `max` at a pass.
+    CutTooDeep { at: usize, tool: u32, deep: f64, max: f64 },
+    // MAKE-PRINT (SR1961): a printed part's.
+    /// The layer whose underside is at `z` hangs over `area` of its `of`.
+    Hangs { z: f64, area: f64, of: f64 },
+    /// The layer whose underside is at `z` is laid `laid` of plastic and holds `holds`.
+    PlasticOff { z: f64, laid: f64, holds: f64 },
+    /// The nozzle lays plastic outside the body, at the height `z`.
+    PlasticOutside { at: usize, z: f64 },
+    /// The program cannot be held against the part, by name.
+    NotCheckable { what: &'static str },
 }
 
 /// The planner's numbers for a program.
@@ -87,6 +135,12 @@ pub fn check(p: &Program, m: &Machine, tol: Tol, out: &mut Vec<Refusal>) -> Stat
     let mut bbox: Option<Aabb3> = None;
     let mut max_feed = 0.0f64;
     let mut pos: Option<Vec3> = None;
+    // MAKE-TURN (SR1959): a lathe takes a lathe's program and nothing else does.
+    let lathe = m.kind == crate::machine::MachineKind::Lathe2;
+    let turned = p.moves.first() == Some(&Move::Lathe);
+    if lathe != turned && !p.moves.is_empty() {
+        out.push(Refusal::NotThisMachine { at: 0, lathe });
+    }
 
     for (i, mv) in p.moves.iter().enumerate() {
         let (to, sweep_box, feed, rapid) = match mv {
@@ -153,7 +207,11 @@ pub fn check(p: &Program, m: &Machine, tol: Tol, out: &mut Vec<Refusal>) -> Stat
         }
 
         // A rapid below the safe Z over the stock.
-        if rapid {
+        if rapid && lathe {
+            if !crate::lathe::rapid_clear(m, tool.and_then(|t| t.turning()), from, to, tol) {
+                out.push(Refusal::RapidIntoStock { at: i });
+            }
+        } else if rapid {
             if let Some(st) = stock {
                 let low = from.z.min(to.z);
                 let retract = fabs(to.x - from.x) <= tol.lin && fabs(to.y - from.y) <= tol.lin && to.z > from.z;
@@ -173,10 +231,15 @@ pub fn check(p: &Program, m: &Machine, tol: Tol, out: &mut Vec<Refusal>) -> Stat
         let (r, lf) = tool.map(|t| (t.radius(), t.lf)).unwrap_or((0.0, 0.0));
         'fx: for fx in &m.fixtures {
             for b in &fx.keepout {
-                let grown = Aabb3 {
+                let mut grown = Aabb3 {
                     min: Vec3::new(b.min.x - r, b.min.y - r, b.min.z - lf),
                     max: Vec3::new(b.max.x + r, b.max.y + r, b.max.z),
                 };
+                if lathe {
+                    // The tool reaches out from its point, away from the axis: whatever stands further out than its point is hit.
+                    grown.min = Vec3::new(-1e9, -1e9, b.min.z - 2.0 * r);
+                    grown.max = Vec3::new(b.max.x, 1e9, b.max.z);
+                }
                 let hit = match sweep_box {
                     Some(sb) => sb.intersect(grown).is_some(),
                     None => seg_aabb3(from, to, &grown),
@@ -201,6 +264,34 @@ impl Program {
         match v.into_iter().next() {
             Some(r) => Err(r),
             None => Ok(s),
+        }
+    }
+}
+
+impl Refusal {
+    /// The move the refusal names, to be counted again from another start (a document's operation: MAKE-VERIFY SR1955); None where it
+    /// names none.
+    pub fn at_mut(&mut self) -> Option<&mut usize> {
+        match self {
+            Refusal::OutsideEnvelope { at, .. }
+            | Refusal::FeedAboveMax { at, .. }
+            | Refusal::BadFeed { at, .. }
+            | Refusal::RapidIntoStock { at }
+            | Refusal::FixtureCollision { at, .. }
+            | Refusal::UnknownTool { at, .. }
+            | Refusal::Unsayable { at, .. }
+            | Refusal::BelowFloor { at, .. }
+            | Refusal::BesideStock { at, .. }
+            | Refusal::TooDeepForTool { at, .. }
+            | Refusal::PlungeInMetal { at, .. }
+            | Refusal::RapidCuts { at, .. }
+            | Refusal::NotThisMachine { at, .. }
+            | Refusal::PlasticOutside { at, .. }
+            | Refusal::InChuck { at, .. }
+            | Refusal::PastCentre { at, .. }
+            | Refusal::CutTooDeep { at, .. }
+            | Refusal::Gouge { at, .. } => Some(at),
+            _ => None,
         }
     }
 }

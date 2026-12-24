@@ -58,18 +58,6 @@ fn edge(lp: &[Vec2], i: usize) -> (Vec2, Vec2) {
     (lp[i], lp[(i + 1) % lp.len()])
 }
 
-/// The distance from `p` to the nearest boundary edge.
-fn dist(p: Vec2, lps: &[Vec<Vec2>]) -> f64 {
-    let mut m = f64::INFINITY;
-    for lp in lps {
-        for i in 0..lp.len() {
-            let (a, b) = edge(lp, i);
-            m = m.min(pt_seg(p, a, b));
-        }
-    }
-    m
-}
-
 /// The loop without repeats or a closing duplicate, oriented counter-clockwise when `ccw`, else clockwise.
 fn normalise(pts: &[Vec2], ccw: bool, tol: Tol) -> Result<Vec<Vec2>, Refusal> {
     let mut p: Vec<Vec2> = Vec::with_capacity(pts.len());
@@ -101,6 +89,13 @@ fn normalise(pts: &[Vec2], ccw: bool, tol: Tol) -> Result<Vec<Vec2>, Refusal> {
     Ok(p)
 }
 
+/// [`seg_seg2`], not worked out where the two segments' boxes stand apart.
+fn meet(a: Vec2, b: Vec2, c: Vec2, d: Vec2, tol: Tol) -> bool {
+    let g = 10.0 * tol.lin;
+    let apart = a.x.min(b.x) > c.x.max(d.x) + g || c.x.min(d.x) > a.x.max(b.x) + g || a.y.min(b.y) > c.y.max(d.y) + g || c.y.min(d.y) > a.y.max(b.y) + g;
+    !apart && seg_seg2(a, b, c, d, tol)
+}
+
 fn self_crosses(lp: &[Vec2], tol: Tol) -> bool {
     let n = lp.len();
     for a in 0..n {
@@ -109,7 +104,7 @@ fn self_crosses(lp: &[Vec2], tol: Tol) -> bool {
                 continue; // the closing pair is adjacent
             }
             let ((p1, p2), (p3, p4)) = (edge(lp, a), edge(lp, b));
-            if seg_seg2(p1, p2, p3, p4, tol) {
+            if meet(p1, p2, p3, p4, tol) {
                 return true;
             }
         }
@@ -118,10 +113,15 @@ fn self_crosses(lp: &[Vec2], tol: Tol) -> bool {
 }
 
 fn loops_cross(x: &[Vec2], y: &[Vec2], tol: Tol) -> bool {
+    let size = |l: &[Vec2]| l.iter().fold([f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY], |a, q| [a[0].min(q.x), a[1].max(q.x), a[2].min(q.y), a[3].max(q.y)]);
+    let (p, q, g) = (size(x), size(y), 10.0 * tol.lin);
+    if p[0] > q[1] + g || q[0] > p[1] + g || p[2] > q[3] + g || q[2] > p[3] + g {
+        return false;
+    }
     for a in 0..x.len() {
         for b in 0..y.len() {
             let ((p1, p2), (p3, p4)) = (edge(x, a), edge(y, b));
-            if seg_seg2(p1, p2, p3, p4, tol) {
+            if meet(p1, p2, p3, p4, tol) {
                 return true;
             }
         }
@@ -296,7 +296,7 @@ impl El {
 
 /// The raw offset of one loop to its left by `d`, as a closed chain of pieces: per edge `i` the segment from vertex
 /// i's exit to vertex i+1's entry, then vertex i+1's corner arc when it turns away from the offset (edge 0 first).
-fn raw(lp: &[Vec2], d: f64, tol: Tol) -> Vec<El> {
+fn raw(lp: &[Vec2], d: f64, whole: bool, tol: Tol) -> Vec<El> {
     let n = lp.len();
     let dir: Vec<Vec2> = (0..n)
         .map(|i| {
@@ -334,10 +334,28 @@ fn raw(lp: &[Vec2], d: f64, tol: Tol) -> Vec<El> {
             arc[j] = true;
         }
     }
+    // OFFSET-STEP (SR1960): an edge the two trims turn round has lost its corners: the sides next to it were cut back past where the curve
+    // leaves them. There each side runs its whole length and the crossings are `split`'s to find.
+    let mut open = alloc::vec![false; n];
+    if whole {
+        for i in 0..n {
+            let j = (i + 1) % n;
+            if (entry[j] - exit[i]).dot(dir[i]) <= tol.lin {
+                (open[i], open[j]) = (!arc[i], !arc[j]);
+            }
+        }
+        for j in (0..n).filter(|&j| open[j]) {
+            entry[j] = lp[j] + nor((j + n - 1) % n);
+            exit[j] = lp[j] + nor(j);
+        }
+    }
     let mut out = Vec::with_capacity(2 * n);
     for i in 0..n {
         let j = (i + 1) % n;
         out.push(El::Line { from: exit[i], to: entry[j] });
+        if open[j] {
+            continue;
+        }
         if arc[j] {
             out.push(El::Arc { from: entry[j], to: exit[j], centre: lp[j], cw: true });
         } else if len(exit[j] - entry[j]) > 0.0 {
@@ -385,18 +403,78 @@ pub(crate) fn measure(ring: &[El], tol: Tol) -> (f64, f64) {
 
 /// The rings at distance `d` from the boundary `lps` (from [`loops`] or [`side_loop`]), each closed, of segments and
 /// exact arcs, with the domain on its left; empty when nothing of the domain is that far from its boundary.
+///
+/// OFFSET-STEP (SR1960): where the pieces do not close, once more with the sides beside a collapsed edge whole (a step in the outline
+/// shallower than `d`, which was refused), in the loops that do not close by themselves; then in all. What closed before is not touched.
 pub(crate) fn rings(lps: &[Vec<Vec2>], d: f64, tol: Tol) -> Result<Vec<Vec<El>>, Refusal> {
+    let all = |v| alloc::vec![v; lps.len()];
+    rings_of(lps, d, &all(false), tol)
+        .or_else(|_| {
+            let open: Vec<bool> = lps.iter().map(|l| rings_of(core::slice::from_ref(l), d, &[false], tol).is_err()).collect();
+            rings_of(lps, d, &open, tol)
+        })
+        .or_else(|_| rings_of(lps, d, &all(true), tol))
+}
+
+fn rings_of(lps: &[Vec<Vec2>], d: f64, whole: &[bool], tol: Tol) -> Result<Vec<Vec<El>>, Refusal> {
     let mut segs: Vec<El> = Vec::new();
-    for lp in lps {
-        for e in raw(lp, d, tol) {
+    for (lp, w) in lps.iter().zip(whole) {
+        for e in raw(lp, d, *w, tol) {
             if len(e.end() - e.start()) > tol.lin {
                 segs.push(e);
             }
         }
     }
+    let near = Strips::new(lps, d - tol.lin);
     let pieces: Vec<El> =
-        split(&segs, tol).into_iter().map(|(_, e)| e).filter(|e| dist(e.mid(tol), lps) >= d - tol.lin).collect();
+        split(&segs, tol).into_iter().map(|(_, e)| e).filter(|e| near.clear(e.mid(tol))).collect();
     chain(&pieces, tol)
+}
+
+/// The boundary's edges by strips of x, each edge in every strip it comes within `d` of: whether a point is `d` off the boundary, without
+/// measuring the edges that are further.
+struct Strips {
+    lo: f64,
+    wide: f64,
+    d: f64,
+    of: Vec<Vec<(Vec2, Vec2)>>,
+}
+
+impl Strips {
+    fn new(lps: &[Vec<Vec2>], d: f64) -> Strips {
+        let (lo, hi) = lps.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |a, q| (a.0.min(q.x), a.1.max(q.x)));
+        let n = (lps.iter().map(|l| l.len()).sum::<usize>() / 8).clamp(1, 512);
+        let wide = ((hi - lo) / n as f64).max(1e-300);
+        let mut of = alloc::vec![Vec::new(); n];
+        let at = |x: f64| (((x - lo) / wide) as usize).min(n - 1);
+        for lp in lps {
+            for i in 0..lp.len() {
+                let (a, b) = edge(lp, i);
+                for s in &mut of[at(a.x.min(b.x) - d - 1e-6 * wide)..=at(a.x.max(b.x) + d + 1e-6 * wide)] {
+                    s.push((a, b));
+                }
+            }
+        }
+        Strips { lo, wide, d, of }
+    }
+
+    /// Whether every edge is at least `d` from `p`.
+    fn clear(&self, p: Vec2) -> bool {
+        let k = (((p.x - self.lo) / self.wide) as usize).min(self.of.len() - 1);
+        self.of[k].iter().all(|&(a, b)| a.y.min(b.y) - p.y > self.d || p.y - a.y.max(b.y) > self.d || pt_seg(p, a, b) >= self.d)
+    }
+}
+
+/// A box an offset element does not leave.
+fn boxed(e: &El, tol: Tol) -> [f64; 4] {
+    let g = 10.0 * tol.lin;
+    match *e {
+        El::Line { from, to } => [from.x.min(to.x) - g, from.x.max(to.x) + g, from.y.min(to.y) - g, from.y.max(to.y) + g],
+        El::Arc { from, centre, .. } => {
+            let r = len(from - centre) + g;
+            [centre.x - r, centre.x + r, centre.y - r, centre.y + r]
+        }
+    }
 }
 
 /// Every piece of `segs` split at every crossing with every other one (segment / segment, segment / circle and circle /
@@ -405,17 +483,28 @@ pub(crate) fn rings(lps: &[Vec<Vec2>], d: f64, tol: Tol) -> Result<Vec<Vec<El>>,
 pub(crate) fn split(segs: &[El], tol: Tol) -> Vec<(usize, El)> {
     let k = segs.len();
     let mut cuts: Vec<Vec<(f64, Vec2)>> = alloc::vec![Vec::new(); k];
-    for a in 0..k {
-        for b in (a + 1)..k {
-            let (pts, m) = crossings(segs[a], segs[b], tol);
-            for &q in &pts[..m] {
-                let (Some(ta), Some(tb)) = (segs[a].param(q, tol), segs[b].param(q, tol)) else { continue };
-                if segs[a].interior(q, tol) {
-                    cuts[a].push((ta, q));
-                }
-                if segs[b].interior(q, tol) {
-                    cuts[b].push((tb, q));
-                }
+    let boxes: Vec<[f64; 4]> = segs.iter().map(|e| boxed(e, tol)).collect();
+    // Every pair whose boxes meet, in the order of the pairs themselves.
+    let mut by_x: Vec<usize> = (0..k).collect();
+    by_x.sort_by(|&a, &b| boxes[a][0].total_cmp(&boxes[b][0]));
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    for (i, &a) in by_x.iter().enumerate() {
+        for &b in by_x[i + 1..].iter().take_while(|&&b| boxes[b][0] <= boxes[a][1]) {
+            if boxes[a][2] <= boxes[b][3] && boxes[b][2] <= boxes[a][3] {
+                pairs.push((a.min(b), a.max(b)));
+            }
+        }
+    }
+    pairs.sort_unstable();
+    for (a, b) in pairs {
+        let (pts, m) = crossings(segs[a], segs[b], tol);
+        for &q in &pts[..m] {
+            let (Some(ta), Some(tb)) = (segs[a].param(q, tol), segs[b].param(q, tol)) else { continue };
+            if segs[a].interior(q, tol) {
+                cuts[a].push((ta, q));
+            }
+            if segs[b].interior(q, tol) {
+                cuts[b].push((tb, q));
             }
         }
     }
@@ -440,6 +529,14 @@ pub(crate) fn split(segs: &[El], tol: Tol) -> Vec<(usize, El)> {
 pub(crate) fn chain(pieces: &[El], tol: Tol) -> Result<Vec<Vec<El>>, Refusal> {
     let mut used = alloc::vec![false; pieces.len()];
     let mut out = Vec::new();
+    // The starts by x: the first free one of all that lie where a piece ends, found among those abreast of it.
+    let mut by_x: Vec<(f64, usize)> = pieces.iter().enumerate().map(|(i, p)| (p.start().x, i)).collect();
+    by_x.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let next = |used: &[bool], at: Vec2| {
+        let g = 4.0 * tol.lin;
+        let from = by_x.partition_point(|q| q.0 < at.x - g);
+        by_x[from..].iter().take_while(|q| q.0 <= at.x + g).map(|q| q.1).filter(|&c| !used[c] && near(pieces[c].start(), at, tol)).min()
+    };
     for s in 0..pieces.len() {
         if used[s] {
             continue;
@@ -449,7 +546,7 @@ pub(crate) fn chain(pieces: &[El], tol: Tol) -> Result<Vec<Vec<El>>, Refusal> {
         let mut ring = alloc::vec![pieces[s]];
         let mut at = pieces[s].end();
         while !near(at, start, tol) {
-            let Some(nx) = (0..pieces.len()).find(|&c| !used[c] && near(pieces[c].start(), at, tol)) else {
+            let Some(nx) = next(&used, at) else {
                 return Err(Refusal::NoRings);
             };
             used[nx] = true;

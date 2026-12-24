@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/vugface_core/src/study/joint.rs
+- let taken = if t.said {
++ let taken = if true {
+cargo test --release -p vugface_core --test study_joint a_joint_loaded
+
+test a_joint_loaded_and_shut_says_its_bolt_and_its_clamp ... FAILED
+thread 'a_joint_loaded_and_shut_says_its_bolt_and_its_clamp' (17673) panicked at unaos/libs/cad/vugface_core/tests/study_joint.rs:117:25:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 4.07s
+
+restored byte for byte

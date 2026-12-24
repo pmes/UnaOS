@@ -98,3 +98,24 @@ fn the_sweep_of_cross_holes() {
         }
     }
 }
+
+/// PINCH (LEDGER SR1677): a pipe tee as wide in its branch as in its run, 34 outside and 28 inside. The two rounds touch at two points, and the seams of the
+/// outer and the inner run, on the x side here, go through one: each face's outline comes to that corner twice. `Undecidable` before, in round 1.
+#[test]
+fn a_tee_of_two_equal_rounds_meshes() {
+    // The circles start on the x axis (`round`'s start 0.3 round it, clear of the points): the seams are the lines through (r, 0, 0).
+    let bar = |o: Vec3, d: Vec3, r: f64, l: f64| {
+        let f = Frame::new(o, d, Vec3::X).unwrap();
+        brep_core::extrude(&disc(0.0, 0.0, r, 0.0), &f, f.z, l, T).unwrap()
+    };
+    let half = |r: f64, over: f64| (bar(Vec3::new(0.0, 0.0, -60.0 - over), Vec3::Z, r, 120.0 + 2.0 * over), bar(Vec3::ZERO, Vec3::Y, r, 60.0 + over));
+    let ((run, branch), (bore, side)) = (half(17.0, 0.0), half(14.0, 1.0));
+    let tee = brep_core::union(&run, &branch, T).unwrap();
+    let tee = brep_core::difference(&brep_core::difference(&tee, &bore, T).unwrap(), &side, T).unwrap();
+    for (h, q) in [(6.0, 2), (4.0, 3)] {
+        let g = mesh_general(&tee, &MeshParams { h, max_elements: 400_000 }, &field(q, 1.6), T).unwrap_or_else(|e| panic!("h {h}: {e}"));
+        println!("tee, h {h}, {q} a quarter: {}", g.stats);
+        verify("tee", &tee, &g);
+        assert!(g.stats.min_dihedral_deg >= volmesh_core::BAND_DIHEDRAL_DEG && g.mesh.folded().is_none() && g.stats.rounds <= 4, "{}", g.stats);
+    }
+}

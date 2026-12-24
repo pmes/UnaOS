@@ -14,7 +14,7 @@ use crate::study::{loads, resolved};
 impl BondedStudy<'_> {
     /// Some of it is put on in an order.
     pub fn stepped(&self) -> bool {
-        self.reduced || !self.bolts.is_empty() || self.load_steps.iter().chain(&self.support_steps).any(|&k| k != 1)
+        self.reduced || !self.bolts.is_empty() || self.load_steps.iter().chain(&self.support_steps).any(|&k| k != 1) || self.warms().is_some_and(|k| k != 1)
     }
 
     fn load_step(&self, i: usize) -> usize {
@@ -25,17 +25,19 @@ impl BondedStudy<'_> {
         self.support_steps.get(i).copied().unwrap_or(1)
     }
 
+    /// FEA-BOLT-HEAT (SR1905): the step the parts' own temperatures go on in.
+    fn warms(&self) -> Option<usize> {
+        self.heat_step.or(self.heat.map(|_| 1))
+    }
+
     /// The last step's number.
     pub fn last_step(&self) -> usize {
         let loads = (0..self.loads.len()).map(|i| self.load_step(i));
         let moves = (0..self.supports.len()).filter(|&i| self.supports[i].1.moves()).map(|i| self.support_step(i));
-        loads.chain(moves).chain(self.bolts.iter().map(|b| b.step)).max().unwrap_or(1)
+        loads.chain(moves).chain(self.bolts.iter().map(|b| b.step)).chain(self.warms()).max().unwrap_or(1)
     }
 
     fn checked(&self) -> Result<(), FeaError> {
-        if self.heat.is_some() || self.loads.iter().any(|l| matches!(l.1, Load::Temperature { .. })) {
-            return Err(FeaError::HeatInSteps);
-        }
         if self.contacts.is_empty() {
             return Err(FeaError::StepsWithoutContact);
         }
@@ -52,14 +54,14 @@ impl BondedStudy<'_> {
             }
         }
         let last = self.last_step();
-        if (0..self.loads.len()).any(|i| self.load_step(i) == 0) || (0..self.supports.len()).any(|i| self.support_step(i) == 0) || self.bolts.iter().any(|b| b.step == 0) {
+        if (0..self.loads.len()).any(|i| self.load_step(i) == 0) || (0..self.supports.len()).any(|i| self.support_step(i) == 0) || self.bolts.iter().any(|b| b.step == 0) || self.warms() == Some(0) {
             return Err(FeaError::StepEmpty { step: 0, last });
         }
         for k in 1..=last {
             let loads = (0..self.loads.len()).any(|i| self.load_step(i) == k);
             let moves = (0..self.supports.len()).any(|i| self.supports[i].1.moves() && self.support_step(i) == k);
             // An interference is there from the start.
-            if !(loads || moves || self.bolts.iter().any(|b| b.step == k) || k == 1 && self.contacts.iter().any(|c| c.over != 0.0 || c.crown.is_some())) {
+            if !(loads || moves || self.warms() == Some(k) || self.bolts.iter().any(|b| b.step == k) || k == 1 && self.contacts.iter().any(|c| c.over != 0.0 || c.crown.is_some())) {
                 return Err(FeaError::StepEmpty { step: k, last });
             }
         }
@@ -78,6 +80,7 @@ impl BondedStudy<'_> {
                 *by = if w == 0.0 { Vec3::ZERO } else { *by * w };
             }
         }
+        x.heat = self.heat.filter(|_| self.warms().is_some_and(|w| w <= k));
         x
     }
 }
@@ -103,6 +106,9 @@ pub fn run_swung(s: &BondedStudy, cycle: Cycle, watch: &mut dyn FnMut(Progress) 
     let swings = (0..s.loads.len()).any(|i| s.load_step(i) == k) || (0..s.supports.len()).any(|i| s.supports[i].1.moves() && s.support_step(i) == k);
     if !swings || k == 1 || s.bolts.iter().any(|b| b.step == k) {
         return Err(FeaError::NothingSwings);
+    }
+    if s.heat.is_some() && s.warms() == Some(k) || (0..s.loads.len()).any(|i| s.load_step(i) == k && matches!(s.loads[i].1, Load::Temperature { .. })) {
+        return Err(FeaError::HeatSwings);
     }
     let (on, off) = go(s, Some(if cycle == Cycle::Reversed { -1.0 } else { 0.0 }), watch)?;
     Ok((on, off.ok_or(FeaError::NothingSwings)?))
@@ -146,7 +152,7 @@ fn go(s: &BondedStudy, off: Option<f64>, watch: &mut dyn FnMut(Progress) -> bool
         let (f, rho) = loads(&w, &a, &fr.faces)?;
         recalled |= rho;
         let moved = fr.moved.is_some().then(|| (0..a.nodes.len()).flat_map(|i| { let v = fr.moved_at(i); [v.x, v.y, v.z] }).collect());
-        puts.push(Put { f, moved });
+        puts.push(Put { f, moved, warm: Warm::each(&w)? });
     }
     let swing = off.is_some().then(|| puts.remove(last));
     let mut w = as_one(&states[end], &mesh, &parts[end]);
@@ -161,13 +167,22 @@ fn go(s: &BondedStudy, off: Option<f64>, watch: &mut dyn FnMut(Progress) -> bool
     }
     let (k, peak) = crate::solve::assembled(&w, &a, &d, base, watch)?;
     let got = contact::walk(&w, &a, &fr, &d, c, k, &Walk { steps: &puts, bolts: &bolts, off: swing.as_ref(), most: t.most_corners, sweeps: t.most_sweeps }, base, peak, watch)?;
+    // FEA-THREAD (SR1902): what each bolt's shank carries, at both ends of the swing.
+    let mut history = got.history;
+    for (b, (bolt, axis)) in history.bolts.iter_mut().zip(&bolts) {
+        // Nothing warm swings: both ends are as warm.
+        let warm = puts[end].warm[bolt.body].pulled(contact::shorter(*axis).map(|x| x * b.short));
+        let (wide, on) = contact::shank(&w, &a, &d, bolt.body, &bolt.face, &warm, &got.last.u)?;
+        let off = got.off.as_ref().map(|x| contact::shank(&w, &a, &d, bolt.body, &bolt.face, &warm, &x.u)).transpose()?.and_then(|x| x.1).unwrap_or_default();
+        (b.d, b.shank) = (wide, on.map(|on| [on, off]));
+    }
     let mut sv = got.solved;
     let mut read = |at: usize, x: Stand, f: &[f64]| -> Result<BondedResult, FeaError> {
         let mut w = as_one(&states[at], &mesh, &parts[at]);
         w.contacts = Some(c);
         let (a, fr) = resolved(&w)?;
         (sv.u, sv.contact) = (x.u, Some(alloc::boxed::Box::new(x.settled)));
-        results(&states[at], &w, &a, &fr, &d, f, &sv, Some(&got.history), recalled, base, watch)
+        results(&states[at], &w, &a, &fr, &d, f, &sv, Some(&history), recalled, base, watch)
     };
     let on = read(end, got.last, &puts[end].f)?;
     let off = match (got.off, &swing) {

@@ -1,0 +1,15 @@
+RED
+unaos/libs/cad/fea_core/src/joint.rs
+- if moved <= REPEATS * swing && !walks {
++ if moved <= REPEATS * swing {
+cargo test --release -p fea_core --test walk
+
+test a_block_that_beds_in_is_answered ... FAILED
+test a_block_that_rocks_under_a_steady_push_walks ... FAILED
+test a_bar_on_two_pads_stands_up_to_twice_what_the_light_one_holds ... FAILED
+thread 'a_block_that_beds_in_is_answered' (8129) panicked at unaos/libs/cad/fea_core/tests/walk.rs:150:9:
+thread 'a_block_that_rocks_under_a_steady_push_walks' (8130) panicked at unaos/libs/cad/fea_core/tests/walk.rs:121:95:
+thread 'a_bar_on_two_pads_stands_up_to_twice_what_the_light_one_holds' (8128) panicked at unaos/libs/cad/fea_core/tests/walk.rs:79:39:
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+
+restored byte for byte

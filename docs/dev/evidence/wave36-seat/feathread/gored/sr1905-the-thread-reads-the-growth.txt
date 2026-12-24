@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/steps.rs
+- let warm = puts[end].warm[bolt.body].pulled(
++ let warm = Warm::MADE.pulled(
+cargo test --release -p doc_core --test study_joint warmed
+
+test a_bolted_joint_is_warmed_and_cooled ... FAILED
+thread 'a_bolted_joint_is_warmed_and_cooled' (9859) panicked at unaos/libs/cad/doc_core/tests/study_joint.rs:272:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 30.73s
+
+restored byte for byte

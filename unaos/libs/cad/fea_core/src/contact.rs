@@ -46,8 +46,8 @@ use friction::{Slip, Slips};
 pub use kept::Reuse;
 #[path = "joint.rs"]
 mod joint; // FEA-BOLT (SR1840)
-pub use joint::{Bolt, BoltResult, EXPECTED_SWEEPS, History, MOST_CORNERS, MOST_ROUNDS, MOST_SWEEPS, REPEATS, StepContact};
-pub(crate) use joint::{Put, Stand, Walk, shorter, walk};
+pub use joint::{Bolt, BoltResult, EXPECTED_SWEEPS, History, MOST_CORNERS, MOST_ROUNDS, MOST_SWEEPS, MOST_PARTS, PARTS, PARTS_TELL, REPEATS, STANDS, StepContact};
+pub(crate) use joint::{Put, Stand, Walk, shank, shorter, walk};
 
 /// The most passes before `ContactNotSettled`. MEASURED: a pin in a hole 3 to 4, a Hertz line of 12 cells a half width 12.
 pub const MOST_PASSES: usize = 40;
@@ -97,6 +97,8 @@ pub struct Corner {
     /// FEA-GRIP (SR1735): what a face that grips holds the second body with there, along the face (N; zero where open); None where the faces
     /// slide or supports hold both sides (they carry their own part of it).
     pub side: Option<Vec3>,
+    /// The face's normal there, out of the first body: a corner on an edge is here once a face.
+    pub normal: Vec3,
 }
 
 /// What a contact carries.
@@ -256,6 +258,8 @@ pub(crate) struct Contacts {
     start_stuck: bool,
     most_passes: usize,
     reuse: Reuse,
+    /// FEA-EDGE-BOLT (SR1903): of each contact, whether one of its two bodies is a tightened bolt.
+    bolted: Vec<bool>,
     /// Each contact's narrowest shared face (mm).
     width: Vec<f64>,
     /// FEA-GRIP (SR1735): how each contact's bodies may move against each other under their own supports (crate::grip).
@@ -496,7 +500,8 @@ impl Contacts {
         }
         let slips = if s.contacts.iter().any(|c| c.mu.is_some()) { pairs.len() * (2 * core::mem::size_of::<Option<Slip>>() + core::mem::size_of::<f64>()) } else { 0 };
         let bytes = pairs.capacity() * core::mem::size_of::<Pair>() + slips;
-        Ok(Contacts { list: s.contacts.clone(), pairs, group: Vec::new(), first: Vec::new(), start_open: s.start_open, start_stuck: s.start_stuck, most_passes: s.most_passes, reuse: s.reuse, width, open: Vec::new(), bytes })
+        let bolted = s.contacts.iter().map(|c| s.bolts.iter().any(|b| c.bodies.contains(&b.body))).collect();
+        Ok(Contacts { list: s.contacts.clone(), bolted, pairs, group: Vec::new(), first: Vec::new(), start_open: s.start_open, start_stuck: s.start_stuck, most_passes: s.most_passes, reuse: s.reuse, width, open: Vec::new(), bytes })
     }
 
     /// Which side follows at each pair, and in which directions, from the supports' frames; the groups of glued bodies.
@@ -559,6 +564,26 @@ impl Contacts {
             }
             old.push(p.n);
             leads.insert(p.master());
+        }
+        // FEA-EDGE-BOLT (SR1903): of a tightened bolt a mid node beside an edge, off it, goes free the way the edge's OTHER face presses. Tied to the
+        // edge's corner there it held the bodies together across a face that may be open, and what it held was read as that other face's
+        // pressure, which nothing caps: a bolt's ends pressed with 4 % less than it pulled on a coarse mesh. The friction it stands for is the
+        // corners', by what presses them, and stays theirs. Of other bodies it stays tied: both come to the same as the mesh gets finer, and on a
+        // coarse one a press fit is nearer with it (MEASURED: 25.7 % in hand; tied 28.6 on the coarse mesh, free 29.8).
+        let beside: Vec<(usize, Vec3)> = (0..self.pairs.len())
+            .filter_map(|i| {
+                let p = &self.pairs[i];
+                let [a, b] = p.ends.filter(|_| p.edge.is_none() && p.q.is_some() && self.bolted[p.contact])?.map(|e| &self.pairs[e]);
+                let c = if a.edge.is_some() { a } else { b };
+                let (n, (m, _)) = (c.n, c.edge?);
+                let other = if m.dot(p.n) > n.dot(p.n) { n } else { m };
+                let way = other - p.n * other.dot(p.n);
+                (way.mag() > 0.5).then(|| (i, way * (1.0 / way.mag())))
+            })
+            .collect();
+        for (i, way) in beside {
+            let q = self.pairs[i].q.map(|q| plus(&q, &outer(on(&q, way), on(&q, way)), -1.0));
+            self.pairs[i].q = q;
         }
         if let Some(p) = self.pairs.iter().find(|p| p.q.is_some() && leads.contains(&p.slave())) {
             return Err(refuse(self.list[p.contact].bodies, "the edge of this contact meets another contact, or a support on one side only"));
@@ -1180,7 +1205,7 @@ pub(crate) fn results(c: &Contacts, z: &Settled, a: &Active, u: &[f64], tol: geo
                     out.pressed += if press > 0.0 && !thin { area } else { 0.0 };
                     out.force += press;
                     let nodes = [local(x.bodies[0], p.a), local(x.bodies[1], p.b)];
-                    out.corners.push(Corner { at: a.nodes[p.a], nodes, pressure: (!thin).then_some(press / area), gap: if press > 0.0 { 0.0 } else { gap }, closed: press > 0.0, area, side: Some(Vec3::ZERO) });
+                    out.corners.push(Corner { at: a.nodes[p.a], nodes, pressure: (!thin).then_some(press / area), gap: if press > 0.0 { 0.0 } else { gap }, closed: press > 0.0, area, side: Some(Vec3::ZERO), normal: p.edge.map_or(p.n, |e| e.0) });
                 }
                 out.thin += p.thin[0] as usize;
                 if !p.thin[0] {
@@ -1203,7 +1228,7 @@ pub(crate) fn results(c: &Contacts, z: &Settled, a: &Active, u: &[f64], tol: geo
                     }
                 }
                 let pressure = (live && !p.thin[0]).then(|| if closed { z.force[i] / p.area } else { 0.0 });
-                out.corners.push(Corner { at: a.nodes[p.a], nodes: [local(x.bodies[0], p.a), local(x.bodies[1], p.b)], pressure, gap: if closed { 0.0 } else { z.gap[i] }, closed, area: p.area, side });
+                out.corners.push(Corner { at: a.nodes[p.a], nodes: [local(x.bodies[0], p.a), local(x.bodies[1], p.b)], pressure, gap: if closed { 0.0 } else { z.gap[i] }, closed, area: p.area, side, normal: p.n });
             }
             out.need = crate::grip::whole_need(&held, &c.open[ci], tol);
             Ok(out)

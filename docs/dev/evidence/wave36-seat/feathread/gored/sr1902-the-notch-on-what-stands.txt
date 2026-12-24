@@ -1,0 +1,12 @@
+RED
+unaos/libs/cad/fea_core/src/root.rs
+- kf * amplitude, mean)
++ kf * amplitude, kf * mean)
+cargo test --release -p fea_core --test root
+
+test a_notch_by_the_sum_on_paper ... FAILED
+test the_factors_are_the_tables ... ok
+thread 'a_notch_by_the_sum_on_paper' (5072) panicked at unaos/libs/cad/fea_core/tests/root.rs:31:5:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+restored byte for byte

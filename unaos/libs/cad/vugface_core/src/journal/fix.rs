@@ -102,7 +102,7 @@ impl Journal {
                 if held.is_empty() {
                     return None;
                 }
-                let at = self.doc.stmts.iter().position(|s| matches!(bare(s), Stmt::Op { .. }))?; // VUGFACEBODIES (SR1340)
+                let at = self.doc.stmts.iter().position(|s| matches!(bare(s), Stmt::Op { .. } | Stmt::From { .. }))?; // VUGFACEBODIES (SR1340)
                 Some(held.into_iter().map(|m| Fix { line, text: stmt_text(&m), road: FixRoad::Insert(at, m) }).collect())
             }
             Fault::Conflicting => {

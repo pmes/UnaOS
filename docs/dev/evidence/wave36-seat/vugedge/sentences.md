@@ -73,6 +73,8 @@ stands in the document. To change a wording: one line in `unaos/libs/cad/doc_cor
 | `StepOnFixed { support: "f" }` | support f has step= and does not move: it holds from the start, so take step= out |
 | `SwingInSteps { study: "t1", item: "load l" }` | load l has swing=no and study t1 is in steps, whose last step swings while all before it stands; take swing=no out and give load l an earlier step |
 | `StepOnKind { study: "t1", kind: "modal", item: "load l" }` | load l is put on in an order and study t1 is kind=modal, which reads one state only; take step= and preload= out |
+| `HeatSteps { heat: "w", step: 1, other: 2 }` | heat w goes on in step 1 and another of this study's in step 2: what warms and cools the parts settles as one; give every heat the same step= |
+| `AtWithoutConductance { contact: "c1" }` | contact c1 says at= and no conductance=; at= is the pressure in MPa its conductance is for |
 
 `at= takes ..` stands for every key that takes one thing: the document says what, for each (`takes` in the same file). A key it has no words for gets the general
 sentence, the `zeta=` row.
@@ -329,3 +331,48 @@ Two as the screen shows them: `../vugcross/frames/scan-apart.png`, `../vugcross/
 | fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot | the edge runs along a round face that has been cut or joined to, and a rounding or a chamfer does not follow it there; leave it square, or, where the edge is already there before that cut, ease it first |
 
 A name that fits no face still lists the body's faces, as before.
+
+## I. Since: checking, turning and printing a part (SR1955 to SR1961)
+
+| the program's own | is |
+|---|---|
+| `Follow: h is not a hole; drill a hole or a pattern of one` | h is not a hole; drill a hole or a pattern of one |
+| `SecondSetup` | a machine has one setup; put both figures on one line |
+| `LayerNotFilled { z: 12.4 }` | the walls of the layer at 12.4 mm cannot be laid out, so nothing is sliced; the body may cross itself there: mend it, or change its shape a little |
+| `BelowFloor { at: 3, past: 1.8026, under: 0.0 }` | move 4 goes 1.81 mm below the stock, and nothing is said to be free there; say what lies under the stock with setup under=<mm> (a spoil board, the gap between parallels), or use thicker stock |
+| `BelowFloor { at: 3, past: 1.8026, under: 1.0 }` | move 4 goes 1.81 mm below the stock, and under= says 1 mm is free there; raise the cut, use thicker stock, or put more room under it and say so with under= |
+| `BesideStock { at: 3, past: 0.5 }` | move 4 goes 0.5 mm below the stock's underside beside the stock, and only what is right under it is said to be free; keep the tool over the stock there, or raise the cut |
+| `TooDeepForTool { at: 3, tool: 2, deep: 41.0, lf: 40.0 }` | move 4 cuts 41 mm deep, and tool 2 is 40 mm long; use a longer tool, or cut less deep |
+| `PlungeInMetal { at: 3, tool: 1 }` | move 4 feeds tool 1 straight down into solid stock, and it is not said to cut at its centre; use one that does (cc=yes), drill there first, or start the cut outside the stock |
+| `RapidCuts { at: 3, tool: 1 }` | the fast move 4 runs tool 1 through material that is still there; cut it away first, or raise the safe height |
+| `Gouge { at: 3, deep: 0.2, x: 1.0, y: 2.0, z: 3.0 }` | move 4 cuts 0.2 mm or more into the finished part, near 1 2 3; make the cut smaller, move it, or use a narrower tool |
+| `PartOutsideStock { by: 0.5 }` | the part stands 0.5 mm outside its stock; use larger stock, or move it with origin= |
+| `CheckTooLarge { needs: 9, max: 8 }` | this program is too long or its stock too large to check here with a tool this small, so it is not checked; split it into documents, or check it on a larger machine |
+| `Stopped` | the check was stopped; nothing is known of this program yet |
+| `NotCheckable { what: "no stock" }` | there is no stock in the document, so the program cannot be checked against it; add a stock line |
+| `NotCheckable { what: "no program" }` | there is no program to check; add an operation, or mend the ones that failed |
+| `NotCheckable { what: "several parts" }` | the operations cut more than one body, and one is checked at a time; keep one body a document |
+| `NotCheckable { what: "part not closed" }` | the finished part cannot be laid out to check against; change its shape a little |
+| `NotCheckable { what: "a move that cuts nothing" }` | the program holds a step that cannot be checked by cutting, so it is not checked |
+| `NotThisMachine { at: 0, lathe: true }` | the machine is a lathe, and this program is not a lathe's; use turn on=<revolve>, or another machine |
+| `NotThisMachine { at: 0, lathe: false }` | this is a lathe's program, and the machine is not a lathe; write kind=lathe2 on the machine's line |
+| `ChuckNotSaid` | nothing says how much of the bar the chuck holds, so no tool may come near it; say so with setup chuck=<mm> |
+| `InChuck { at: 3, past: 0.5 }` | move 4 brings the tool 0.5 mm into the length the chuck holds; use a longer bar, hold less of it, or turn less far with to= |
+| `PastCentre { at: 3, past: 0.5 }` | move 4 goes 0.5 mm past the centre line, where the metal comes up behind the tool; stop at the centre |
+| `WallTooSteep { z: -20.0, wall: 90.0, edge: 32.0, back: true }` | the outline goes down toward the chuck at 90 degrees, 20 mm from the free end, and the back of this tool clears 32; turn the part round for it (flip=, a second setup in a document of its own) and stop here before it with to=, or use a more pointed tool |
+| `WallTooSteep { z: -20.0, wall: 90.0, edge: 72.5, back: false }` | the wall 20 mm from the free end stands at 90 degrees, and this tool's leading edge clears 72.5; use a tool with a larger lead= |
+| `GrooveTooNarrow { z: -20.0, nose: 0.4 }` | the groove 20 mm from the free end is narrower than the tool's nose, 0.4 mm in radius; use a tool with a smaller nose, or stop before it with to= |
+| `BarTooThin { by: 0.5 }` | the bar is 0.5 mm too thin, on the radius, for the part; use a thicker bar |
+| `BarTooShort { by: 0.5 }` | the bar ends 0.5 mm short of the part's free end; move it out with origin=, or use a longer one |
+| `CutTooDeep { at: 3, tool: 1, deep: 3.0, max: 2.0 }` | move 4 takes a cut 3 mm deep, and tool 1 takes 2 mm; cut in more steps, or start where the metal is already away |
+| `Hangs { z: 12.4, area: 35.0, of: 210.0 }` | at 12.4 mm above the bed 35 mm2 of a layer's 210 start in the air, and supports are not made here; turn the body with up=, change it, or say what may hang with air=<mm2> and overhang=<degrees> |
+| `PlasticOff { z: 12.4, laid: 3.0, holds: 9.0 }` | the layer 12.4 mm above the bed is laid 3 mm3 of plastic, and the body holds 9 there: walls thinner than their beads are not laid right; use fewer perimeters= or a smaller width=, or make the wall thicker |
+| `PlasticOutside { at: 3, z: 12.4 }` | move 4 lays plastic outside the body, 12.4 mm above the bed; slice the body again |
+| `NotCheckable { what: "no printing figures" }` | nothing in the document says how the part is to be printed; use slice on=<body> |
+| `BadParameter { what: "no round bar" }` | a lathe turns a round bar; write stock shape=cylinder with its radius, its length and where its end in the chuck is |
+| `BadParameter { what: "not a turning tool" }` | that tool is no turning tool; name one with kind=turning, its lead= and back= angles above 0 and together under 180 |
+| `BadParameter { what: "the stretch to turn" }` | from= and to= are distances from the free end, from= the smaller, to= within the part; change them |
+| `BadParameter { what: "where the stretch starts" }` | a stretch that starts past the free end starts where the part is widest; move from= |
+| `BadParameter { what: "feed or speed not positive" }` | feed=, finish= and rpm= take more than 0; change them |
+| `BadParameter { what: "overhang outside [0, 90)" }` | overhang= takes 0 to less than 90 degrees from upright; change it |
+| `BadParameter { what: "air negative" }` | air= takes 0 mm2 or more; change it |

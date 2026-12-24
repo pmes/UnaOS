@@ -114,6 +114,16 @@ fn a_uniform_pressure_on_the_whole_parts() {
     }
 }
 
+/// PINCH (LEDGER SR1677): the pipe tee of vugcross as drawn, its branch as wide as its run, and the shaft with a slanted oil hole.
+#[test]
+fn a_uniform_pressure_on_a_tee_and_a_slanted_hole() {
+    const TEE: &str = include_str!("../../../../../docs/dev/evidence/wave36-seat/vugcross/parts/01-pipe-tee.vug");
+    const OIL: &str = include_str!("../../../../../docs/dev/evidence/wave36-seat/vugedge/parts/shaft-oil-hole.vug");
+    for (name, text) in [("pipe tee", TEE), ("shaft with a slanted hole", OIL)] {
+        assert!(squeezed(name, &body(text), 6.0, 2) < 1e-6, "{name}");
+    }
+}
+
 /// The study of `b` held on the faces `held` finds and pulled by `force` on those `on` finds: (energy, peak, patch gap, where).
 fn pulled(what: &str, b: &Brep, h: f64, q: u32, held: fn(Vec3) -> bool, on: fn(Vec3) -> bool, force: Vec3) -> (f64, f64, f64, Vec3) {
     let g = meshed(what, b, h, q);

@@ -76,6 +76,9 @@ fn a_ring_drawn_too_coarse_says_so() {
         let thin: Vec<usize> = r.contacts.iter().map(|c| c.thin).collect();
         println!("{kind}: {thin:?} corners without area, {:?} pressed", r.contacts.iter().map(|c| c.pressed / c.area).collect::<Vec<_>>());
         assert!(thin.iter().all(|&n| n > 0), "{kind}");
+        // FEA-THREAD (SR1902): a quarter of a hollow bolt is no whole round bar: nothing is said of a thread on it.
+        let b = &r.history.unwrap().bolts[0];
+        assert!((b.d - 14.0).abs() < 1e-9 && b.shank.is_none(), "{} mm", b.d);
     }
 }
 
@@ -399,7 +402,8 @@ fn what_steps_refuse() {
     assert!(matches!(made(&|s| { let b = s.bolts[0].clone(); s.bolts.push(b) }), FeaError::Bolt { body: 0, what } if what.contains("twice")));
     assert!(matches!(made(&|s| s.most_corners = 5), FeaError::JointTooLarge { corners: 12.., most: 5 }));
     assert!(matches!(made(&|s| s.contacts.clear()), FeaError::StepsWithoutContact));
-    assert!(matches!(made(&|s| { s.loads.push((0, Load::Temperature { delta: 5.0 })); s.load_steps.push(1) }), FeaError::HeatInSteps));
+    assert!(matches!(made(&|s| s.heat_step = Some(4)), FeaError::StepEmpty { step: 3, last: 4 }));
+    assert!(matches!(made(&|s| s.heat_step = Some(0)), FeaError::StepEmpty { step: 0, .. }));
     let flat = name_where(&p.mesh[0], |x| x.y == 0.0);
     assert!(matches!(made(&|s| s.bolts[0].face = flat.clone()), FeaError::NotCylindrical { .. }));
     // The clamped sleeve pulls on nothing: it is no bolt.
@@ -423,4 +427,64 @@ fn what_steps_refuse() {
     let e = run(&few).unwrap_err();
     println!("{e}");
     assert!(matches!(e, FeaError::JointNotSettled { step: 1, sweeps: 5 }) && e.to_string().contains("tighten a little more"));
+}
+
+/// A STUD WITH NO HEAD, glued to a plate and only butting on the one above it: drawing it up takes it off that plate, and it never pulls. (That was said
+/// of the plate, "the loads pull body 3 off the faces it rests on", until SR1900.)
+#[test]
+fn a_stud_without_a_head_is_never_tight() {
+    let st = lib("steel-s235");
+    let p = pieces(
+        vec![ring(5.0, 7.0, 4.0, 24.0), ring(5.0, 12.0, 0.0, 4.0), ring(5.0, 12.0, 24.0, 28.0)],
+        [&[5.0, 7.0, 12.0], &steps(0.0, HALF / 2.0, 4), &[0.0, 4.0, 14.0, 24.0, 28.0]],
+        |c| if c.z < 4.0 { 1 } else if c.z > 24.0 { 2 } else if c.x < 7.0 { 0 } else { NONE },
+        polar,
+    );
+    for mu in [None, Some(0.2)] {
+        let mut s = p.study(&[&st; 3]);
+        for b in 0..3 {
+            for on in [(|x: Vec3| x.x == 0.0) as fn(Vec3) -> bool, |x| x.y == 0.0] {
+                s.supports.push((b, Support::Roller { face: name_where(&p.mesh[b], on) }));
+            }
+        }
+        s.supports.push((1, Support::Fixed { face: name_where(&p.mesh[1], |x| x.z == 0.0) }));
+        s.supports.push((2, Support::Fixed { face: name_where(&p.mesh[2], |x| x.z == 28.0) }));
+        s.contacts = vec![touch([0, 2], mu)];
+        s.bolts = vec![Bolt { body: 0, face: name_where(&p.mesh[0], |x| (x.x.hypot(x.y) - 7.0).abs() < 1e-9), force: 1000.0, step: 1 }];
+        let e = run(&s).unwrap_err();
+        println!("{e}");
+        assert!(matches!(e, FeaError::BoltNotReached { body: 0, asked: 1000.0, got } if got.abs() < 1e-6), "{e}");
+        assert_eq!(e.to_string(), "BoltNotReached: body 1 cannot be tightened to 1000 N: however far it is drawn up it pulls with 0.0 N; see that its head and its nut each press on what it clamps, and that nothing else keeps them apart");
+    }
+}
+
+/// A STAND-IN FOR A RIGID PART, too stiff: a block 1e11 times as stiff as the pad under it (it begins at 1e9). What presses is lost in its rounding,
+/// and no figure is given. A hundred thousand times is as good as rigid and is answered.
+#[test]
+fn a_part_too_stiff_for_the_other_is_not_answered() {
+    let p = pieces(vec![boxb([0.0, 0.0, 0.0], [20.0, 4.0, 6.0]), boxb([0.0, 0.0, 6.0], [20.0, 4.0, 12.0])], [&steps(0.0, 20.0, 8), &[0.0, 4.0], &steps(0.0, 12.0, 4)], |c| (c.z > 6.0) as usize, |x| x);
+    let pad = iso_nu(100.0, 0.3);
+    for (times, fine) in [(1e5, true), (1e11, false)] {
+        let block = iso_nu(100.0 * times, 0.3);
+        let mut s = p.study(&[&pad, &block]);
+        for b in 0..2 {
+            for y in [0.0, 4.0] {
+                s.supports.push((b, Support::Roller { face: name_where(&p.mesh[b], |x| x.y == y) }));
+            }
+        }
+        s.supports.push((0, Support::Fixed { face: name_where(&p.mesh[0], |x| x.z == 0.0) }));
+        let top = name_where(&p.mesh[1], |x| x.z == 12.0);
+        s.contacts = vec![touch([0, 1], Some(0.2))];
+        // Pressed, pushed along by half of what friction holds, and tipped by a moment: its far end is all but off.
+        s.loads = vec![(1, Load::Force { face: top.clone(), total: Vec3::Z * -1.0 }), (1, Load::Force { face: top.clone(), total: Vec3::X * 0.1 }), (1, Load::Moment { face: top, moment: Vec3::Y * 3.0 })];
+        s.load_steps = vec![1, 2, 3];
+        match run(&s) {
+            Ok(r) => assert!(fine && (r.contacts[0].force - 1.0).abs() < 1e-7, "{times:e}: {}", r.contacts[0].force),
+            Err(e) => {
+                println!("{times:e}: {e}");
+                assert!(!fine && matches!(e, FeaError::JointOffLaw { off } if off > 1e-5 && off < 1e-2), "{e}");
+                assert!(e.to_string().starts_with("JointOffLaw: the answer breaks the contact's own rule by ") && e.to_string().contains("a hundred thousand times the other's stiffness, no more"));
+            }
+        }
+    }
 }

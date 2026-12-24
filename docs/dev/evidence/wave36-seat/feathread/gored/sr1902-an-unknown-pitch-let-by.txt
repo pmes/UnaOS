@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/doc_core/src/study_joint.rs
+- let (Some(_), true) = (self.made, self.said)
++ let (Some(_), true) = (self.made, false)
+cargo test --release -p doc_core --test study_thread a_pitch_nobody
+
+test a_pitch_nobody_knows_is_refused_where_a_thread_is_asked_for ... FAILED
+thread 'a_pitch_nobody_knows_is_refused_where_a_thread_is_asked_for' (16610) panicked at unaos/libs/cad/doc_core/tests/study_thread.rs:141:68:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 8.48s
+
+restored byte for byte

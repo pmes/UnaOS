@@ -142,7 +142,7 @@ impl Journal {
         if let Some(f) = doc_core::replay(&cand, cand.tol).failures.iter().find(|f| f.id == id) {
             return Err(match &f.fault {
                 doc_core::Fault::Hole(w) => w.to_string(),
-                doc_core::Fault::Thread(w) => w.clone(), // THREAD-CALLOUT (SR1671)
+                doc_core::Fault::Thread(w) | doc_core::Fault::Follow(w) => w.clone(), // THREAD-CALLOUT (SR1671)
                 doc_core::Fault::NoEffect(w) => w.to_string(), // EDIT-SIDE-BRANCH (SR1654)
                 doc_core::Fault::Brep(brep_core::Refusal::RadiusTooLarge { max, .. }) => doc_core::too_large_words(*max),
                 doc_core::Fault::Brep(r) => r.words(), // MODEL-KEYS (SR1649)

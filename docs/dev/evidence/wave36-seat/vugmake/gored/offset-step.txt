@@ -1,0 +1,22 @@
+No second attempt
+  unaos/libs/cad/make_core/src/offset.rs: `rings_of(lps, d, &open, tol)
+        })
+        .or_else(|_| rings_of(lps, d, &all(true), tol))` -> `let _ = &open;
+            Err(Refusal::NoRings)
+        })`
+  red: a_contour_past_a_shallow_step_passes_verify, a_pocket_past_a_shallow_step_passes_verify, a_step_shallower_than_the_offset_is_offset
+  put back, byte for byte: True
+The second attempt runs too near
+  unaos/libs/cad/make_core/src/offset.rs: `rings_of(lps, d, &open, tol)
+        })
+        .or_else(|_| rings_of(lps, d, &all(true), tol))` -> `rings_of(lps, 0.95 * d, &open, tol)
+        })
+        .or_else(|_| rings_of(lps, 0.95 * d, &all(true), tol))`
+  red: a_contour_past_a_shallow_step_passes_verify, a_pocket_past_a_shallow_step_passes_verify, a_step_shallower_than_the_offset_is_offset
+  put back, byte for byte: True
+The slicer takes a refused outline for nothing to fill
+  unaos/libs/cad/make_core/src/slice.rs: `Err(_) => return Err(Refusal::LayerNotFilled { z }),` -> `Err(_) => return Ok(collapsed_walls),`
+  red: a_layer_whose_walls_are_refused_stops_the_slice
+  put back, byte for byte: True
+The offset itself refused, not the outline: with no second attempt the bracket's slice stops at the layer it once left empty:
+called `Result::unwrap()` on an `Err` value: LayerNotFilled { z: 45.400000000000006 }

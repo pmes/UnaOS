@@ -50,6 +50,7 @@ pub mod thread; // THREAD-CALLOUT (SR1671): a metric thread noted on a shaft or 
 pub mod help;
 pub mod journal;
 pub mod keys; // VUGFACE-KEYNAMES (SR1467): the key names and bits are keyname_core's
+pub mod make; // MAKE-VERIFY (SR1955)
 pub mod math;
 pub mod model;
 pub mod raster;

@@ -69,6 +69,7 @@ pub mod thermal; // FEA-THERMAL (SR1518)
 pub mod heat; // FEA-CONDUCTION (SR1736)
 mod grip; // FEA-GRIP (SR1735)
 pub mod fatigue; // FEA-FATIGUE (SR1731)
+pub mod root; // FEA-THREAD (SR1902)
 
 mod result;
 mod solve;
@@ -262,16 +263,27 @@ pub enum FeaError {
     StepEmpty { step: usize, last: usize },
     /// FEA-BOLT (SR1840): steps in a study none of whose bodies are in contact.
     StepsWithoutContact,
-    /// FEA-BOLT (SR1840): heat, or a temperature, in a study with a bolt or steps.
+    /// FEA-JOINT-HEAT (SR1904): after `turns` turns the temperatures still moved by `warmth` of their range and the pressures by `press` of the highest.
+    HeatTurns { turns: usize, warmth: f64, press: f64 },
+    /// FEA-JOINT-HEAT (SR1904): the heat across this contact follows what presses it, and nothing says what does: heat alone, or heat over time.
+    HeatNotPressed { bodies: [usize; 2] },
+    /// FEA-BOLT-HEAT (SR1905): heat that goes on changing, in a study with a bolt or steps.
     HeatInSteps,
+    /// FEA-BOLT-HEAT (SR1905): the step that swings is the one the warmth goes on in.
+    HeatSwings,
     /// FEA-BOLT (SR1840): the contact faces have `corners` corners, over the `most` a joint is reduced to.
     JointTooLarge { corners: usize, most: usize },
     /// FEA-BOLT (SR1840): step `step` still changed after `sweeps` sweeps.
     JointNotSettled { step: usize, sweeps: usize },
     /// FEA-BOLT (SR1840): the answer, read on itself, is off the contact's law by `off` of the largest corner force.
     JointOffLaw { off: f64 },
-    /// FEA-BOLT (SR1842): after `rounds` rounds a swing's ends still move, by `off` of the swing.
-    SwingNotSettled { rounds: usize, off: f64 },
+    /// FEA-BOLT (SR1842): after `rounds` rounds a swing's ends still move, by `off` of the swing; FEA-WALK (SR1901): or two bodies still slide on
+    /// over each other, by so many mm in the last round; `steady`: as much as in the rounds before it; `by`: the share that
+    /// figure still moves by when the load's way is gone through more finely (0: under 1 %).
+    SwingNotSettled { rounds: usize, off: f64, on: Option<([usize; 2], f64)>, steady: bool, by: f64 },
+    /// FEA-WALK (SR1901): with its strokes in `parts` a swing's outcome is still `by` (a share) off the one with half as many; infinite: one comes
+    /// to rest and the other does not.
+    SwingPartsTell { parts: usize, by: f64 },
 }
 
 impl From<MaterialError> for FeaError {
@@ -327,26 +339,48 @@ impl FeaError {
             ),
             FeaError::Bolt { body, what } => format!("Bolt: {}: {what}", name(*body)),
             FeaError::BoltNotReached { body, asked, got } => format!(
-                "BoltNotReached: {} cannot be tightened to {asked} N: it pulls with {got:.4e} N at the last try; see that its head and its nut press on what it clamps, and that nothing else holds it",
-                name(*body)
+                "BoltNotReached: {} cannot be tightened to {asked} N: however far it is drawn up it pulls with {:.1} N; see that its head and its nut each press on what it clamps, and that nothing else keeps them apart",
+                name(*body),
+                got.abs()
             ),
             FeaError::StepEmpty { step: 0, .. } => String::from("StepEmpty: steps are counted from 1; give step=1 or a higher whole number"),
             FeaError::StepEmpty { step, last } => format!("StepEmpty: nothing is put on in step {step} of {last}; number the steps 1, 2, 3 with none left out"),
+            FeaError::HeatTurns { turns, warmth, press } => format!(
+                "HeatTurns: after {turns} turns of working out the temperatures by what presses the joint and what presses it by the temperatures they still do not agree: the last moved a temperature by {:.2} % of their range and a pressure by {:.2} % of the highest. Such a joint can have no state it settles in; press it harder, or give its conductance without at=",
+                100.0 * warmth, 100.0 * press
+            ),
+            FeaError::HeatNotPressed { bodies: [a, b] } => format!(
+                "HeatNotPressed: the heat from {} to {} is said to follow what presses them (at=), and nothing here works that out: the study has heat alone, or reads it over time (time=, reach=); give it supports and loads and let the heat settle, or take at= out",
+                name(*a), name(*b)
+            ),
             FeaError::StepsWithoutContact => String::from(
                 "StepsWithoutContact: a bolt or an order of loads needs two parts that touch: where everything is glued the order makes no difference; add a contact, or take the preload and the steps out",
             ),
-            FeaError::HeatInSteps => String::from("HeatInSteps: heat or a temperature beside a bolt, steps, or friction on two faces that meet at an edge is not worked out; take the heat out, or the preload, the steps or the friction"),
+            FeaError::HeatInSteps => String::from("HeatInSteps: heat over time (time=, reach=) beside a bolt or steps is not worked out: what presses the joint would change with it all the way; take time= or reach= out, and the heat goes on in a step as it settles"),
+            FeaError::HeatSwings => String::from("HeatSwings: the last step swings, and it is the one the heat or the temperature goes on in: a part does not warm and cool as fast as a load comes and goes; give the loads that swing a later step= than the heat"),
             FeaError::JointTooLarge { corners, most } => {
                 format!("JointTooLarge: the contact faces have {corners} corners, over the {most} a joint in steps is worked out on; make the mesh coarser there, or put fewer bolts in one study")
             }
             FeaError::JointNotSettled { step, sweeps } => format!(
                 "JointNotSettled: in step {step} the contact faces still change after {sweeps} sweeps, as they do close to the load they slip at, or past it; no answer is given; load them a little less, or tighten a little more"
             ),
-            FeaError::JointOffLaw { off } => format!("JointOffLaw: the answer breaks the contact's own rule by {off:.1e} of its largest force, so it is not given; a finer mesh at the contact can help"),
-            FeaError::SwingNotSettled { rounds, off } => format!(
-                "SwingNotSettled: after {rounds} rounds of the swinging load the joint still creeps, by {:.1} % of the swing from one round to the next; it may be shaking loose; tighten it more, or let the load swing less",
+            FeaError::JointOffLaw { off } => format!("JointOffLaw: the answer breaks the contact's own rule by {off:.1e} of its largest force, so it is not given; it happens where one part is some thousand million times as stiff as the one it touches: give a part that stands for a rigid one a hundred thousand times the other's stiffness, no more. Else a finer mesh at the contact can help"),
+            FeaError::SwingNotSettled { rounds, on: Some((b, mm)), steady: true, by, .. } => format!(
+                "SwingNotSettled: the joint works itself loose: each time the load comes and goes {} slides on over {}, by {} mm{}, the same in round {rounds} as in the rounds before it, and it does not stop. Tighten it more, let the load swing less, or stop it with a shoulder or a pin; a push along the face that stands all the time makes it worse",
+                name(b[1]), name(b[0]), kinds::sig4(*mm), if *by > 0.0 { " or so" } else { "" }
+            ),
+            FeaError::SwingNotSettled { rounds, on: Some((b, by)), .. } => format!(
+                "SwingNotSettled: after {rounds} rounds of the swinging load the joint has not come to rest: {} still slides on over {}, by {} mm in the last; it may be working itself loose; tighten it more, or let the load swing less",
+                name(b[1]), name(b[0]), kinds::sig4(*by)
+            ),
+            FeaError::SwingNotSettled { rounds, off, .. } => format!(
+                "SwingNotSettled: after {rounds} rounds of the swinging load the joint still creeps, by {:.1} % of the swing from one round to the next; it may be working itself loose; tighten it more, or let the load swing less",
                 100.0 * off
             ),
+            FeaError::SwingPartsTell { parts, by } => match by.is_finite() {
+                true => format!("SwingPartsTell: what the joint comes to under its swinging load still changes by {:.1} % when the load's way is gone through in {parts} steps instead of half as many, so no answer is given; tighten it more, or let the load swing less, so that fewer places lift and land", 100.0 * by),
+                false => format!("SwingPartsTell: whether the joint comes to rest or works itself loose still depends on how finely the load's way is gone through ({parts} steps at the most), so no answer is given; tighten it more, or let the load swing less"),
+            },
             _ => return None,
         })
     }
@@ -427,10 +461,14 @@ impl fmt::Display for FeaError {
             | FeaError::StepEmpty { .. }
             | FeaError::StepsWithoutContact
             | FeaError::HeatInSteps
+            | FeaError::HeatSwings
+            | FeaError::HeatTurns { .. }
+            | FeaError::HeatNotPressed { .. }
             | FeaError::JointTooLarge { .. }
             | FeaError::JointNotSettled { .. }
             | FeaError::JointOffLaw { .. }
             | FeaError::SwingNotSettled { .. }
+            | FeaError::SwingPartsTell { .. }
             | FeaError::ContactNotSettled { .. } => f.write_str(&self.contact_words(&|b| alloc::format!("body {}", b + 1)).unwrap_or_default()),
             FeaError::BondNodes { body, what } => write!(f, "BondNodes: body {}: {what}", body + 1),
             FeaError::Solve(e) => write!(f, "Solve: {:?}", e),

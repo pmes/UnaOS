@@ -56,7 +56,76 @@ pub(super) fn constraint(verb: &str, f: &mut Fields, st: &State) -> Result<Optio
 }
 
 /// One Op by its verb (the compose site for VUGMAKEPOCKET / VUGMAKESLICE: a new field is a new key).
-pub(super) fn op_stmt(verb: &str, f: &mut Fields) -> Result<Op, Refusal> {
+/// MAKE-FOLLOW (SR1957): an operation none of whose figures of the feature are typed is the short form.
+pub(super) fn op_stmt(verb: &str, f: &mut Fields) -> Result<Read, Refusal> {
+    let typed = |ks: &[&str]| f.items.iter().any(|it| ks.contains(&it.key.as_str()));
+    let short = match verb {
+        "drill" => !typed(&["points", "top", "depth"]),
+        "contour" => !typed(&["profile", "top", "depth", "side"]),
+        "pocket" => !typed(&["outline", "islands", "top", "depth"]),
+        "slice" => !typed(&["triangles"]), // MAKE-PRINT (SR1961)
+        "turn" => true, // MAKE-TURN (SR1959): it has no typed form
+        _ => false,
+    };
+    Ok(if short { Read::Short(from_op(verb, f)?) } else { Read::Typed(typed_op(verb, f)?) })
+}
+
+/// An operation as read: with its figures, or without those its feature has.
+pub(super) enum Read {
+    Typed(Op),
+    Short(crate::follow::FromOp),
+}
+
+impl Read {
+    pub(super) fn stmt(self, id: String, on: String) -> Stmt {
+        match self {
+            Read::Typed(op) => Stmt::Op { id, on, op },
+            Read::Short(op) => Stmt::From { id, on, op },
+        }
+    }
+}
+
+fn from_op(verb: &str, f: &mut Fields) -> Result<crate::follow::FromOp, Refusal> {
+    use crate::follow::FromOp;
+    if verb == "turn" {
+        let line = f.line;
+        let far = |f: &mut Fields, k: &'static str| f.opt(k).map(|v| num(&v, k, line)).transpose();
+        return Ok(FromOp::Turn {
+            step: f.f64("step")?,
+            leave: f.f64("leave")?,
+            chord: f.f64("chord")?,
+            from: far(f, "from")?,
+            to: far(f, "to")?,
+            flip: f.opt("flip").map(|v| pick(&v, "flip", line, &YESNO)).transpose()?.unwrap_or(false),
+            tool: f.u32("tool")?,
+            feed: f.f64("feed")?,
+            finish: f.f64("finish")?,
+            rpm: f.f64("rpm")?,
+        });
+    }
+    if verb == "slice" {
+        let line = f.line;
+        let far = |f: &mut Fields, k: &'static str, or: f64| f.opt(k).map(|v| num(&v, k, line)).transpose().map(|v| v.unwrap_or(or));
+        let params = slice_params(f)?;
+        let chord = f.f64("chord")?;
+        let (overhang, air) = (far(f, "overhang", crate::follow::OVERHANG)?, far(f, "air", crate::follow::AIR)?);
+        let up = f.opt("up").map(|v| nums::<3>(&v, "up", line)).transpose()?.unwrap_or([0.0, 0.0, 1.0]);
+        return Ok(FromOp::Slice { chord, up, print: make_core::print::Print { params, overhang, air } });
+    }
+    let peck = if verb == "drill" { f.f64("peck")? } else { 0.0 };
+    let stepover = if verb == "pocket" { f.f64("stepover")? } else { 0.0 };
+    let chord = if verb == "drill" { 0.0 } else { f.f64("chord")? };
+    let climb = verb == "pocket" && f.pick("climb", &YESNO)?;
+    let tool = f.u32("tool")?;
+    let feeds = Feeds { feed: f.f64("feed")?, plunge: f.f64("plunge")?, rpm: f.f64("rpm")? };
+    Ok(match verb {
+        "drill" => FromOp::Drill { peck, tool, feeds },
+        "pocket" => FromOp::Pocket { stepover, chord, climb, tool, feeds },
+        _ => FromOp::Contour { chord, tool, feeds },
+    })
+}
+
+fn typed_op(verb: &str, f: &mut Fields) -> Result<Op, Refusal> {
     let line = f.line;
     Ok(match verb {
         "drill" => Op::Drill {
@@ -112,25 +181,7 @@ pub(super) fn op_stmt(verb: &str, f: &mut Fields) -> Result<Op, Refusal> {
                     vec3(&parts[2], "triangles", line)?,
                 ]);
             }
-            let params = SliceParams {
-                tool: f.u32("tool")?,
-                layer_h: f.f64("layer_h")?,
-                first_layer: f.f64("first_layer")?,
-                width: f.f64("width")?,
-                perimeters: f.u32("perimeters")?,
-                density: f.f64("density")?,
-                top_layers: f.u32("top_layers")?,
-                bottom_layers: f.u32("bottom_layers")?,
-                filament: f.f64("filament")?,
-                print_feed: f.f64("print_feed")?,
-                first_layer_feed: f.f64("first_layer_feed")?,
-                retract: f.f64("retract")?,
-                retract_feed: f.f64("retract_feed")?,
-                retract_min_travel: f.f64("retract_min_travel")?,
-                z_hop: f.f64("z_hop")?,
-                hotend_c: f.f64("hotend_c")?,
-                bed_c: f.f64("bed_c")?,
-            };
+            let params = slice_params(f)?;
             Op::Slice { triangles, params }
         }
         "print_layers" => {
@@ -233,4 +284,80 @@ pub(super) fn thread_fields(f: &mut Fields) -> Result<crate::thread::Callout, Re
         },
     };
     Ok(crate::thread::Callout { std, pitch, length, class })
+}
+
+/// MAKE-VERIFY (SR1955): `setup [under=<mm>]`, one a document.
+pub(super) fn setup_stmt(f: &mut Fields, st: &mut State, col: u32) -> Result<Stmt, Refusal> {
+    let line = f.line;
+    if core::mem::replace(&mut st.setup, true) {
+        return Err(Refusal { line, col, what: What::SecondSetup });
+    }
+    let mut length = |k: &'static str| match f.opt(k) {
+        None => Ok(0.0),
+        Some(v) => match num(&v, k, line)? {
+            u if u >= 0.0 => Ok(u),
+            _ => Err(bad(&v, k, line)),
+        },
+    };
+    let (under, chuck) = (length("under")?, length("chuck")?);
+    Ok(Stmt::Setup(make_core::Setup { under, chuck, print: None }))
+}
+
+/// MAKE-TURN (SR1959): `tool number= kind=turning re=<nose radius> lead=<deg> back=<deg> lf= apmx=`: a lathe's tool, its two edges' angles in
+/// degrees (`make_core::lathe`).
+fn turning_tool(f: &mut Fields, number: u32) -> Result<Stmt, Refusal> {
+    let (re, lead, back) = (f.f64("re")?, f.f64("lead")?, f.f64("back")?);
+    let (lf, apmx) = (f.f64("lf")?, f.f64("apmx")?);
+    Ok(Stmt::Tool(Tool { number, kind: make_core::ToolKind::Turning, dc: 2.0 * re, lf, apmx, nof: 1, sig: lead, ramp_deg: Some(back), centre_cutting: None }))
+}
+
+/// `tool number= kind= ..`: a turning tool in its own words, any other by ISO 13399's.
+pub(super) fn tool_stmt(f: &mut Fields) -> Result<Stmt, Refusal> {
+    let line = f.line;
+    let number = f.u32("number")?;
+    let kind = f.pick("kind", &TOOL_KINDS)?;
+    if kind == make_core::ToolKind::Turning {
+        turning_tool(f, number) // MAKE-TURN (SR1959)
+    } else {
+        let dc = f.f64("dc")?;
+        let lf = f.f64("lf")?;
+        let apmx = f.f64("apmx")?;
+        let nv = f.req("nof")?;
+        let nof = int_max(&nv, "nof", line, u8::MAX as u64, f.lin)? as u8;
+        let sig = f.f64("sig")?;
+        // VUGMAKETOOLCC (SR538): `ramp=<deg>` and `cc=yes|no`, each absent = None (VUG-MAKE-RAMP-DOC); a ramp
+        // outside (0, 90) is kept as data, the pocket refusing it by name.
+        let ramp_deg = match f.opt("ramp") {
+            Some(v) => Some(num(&v, "ramp", line)?),
+            None => None,
+        };
+        let centre_cutting = match f.opt("cc") {
+            Some(v) => Some(pick(&v, "cc", line, &YESNO)?),
+            None => None,
+        };
+        Ok(Stmt::Tool(Tool { number, kind, dc, lf, apmx, nof, sig, ramp_deg, centre_cutting }))
+    }
+}
+
+/// A slice's figures, both forms'.
+fn slice_params(f: &mut Fields) -> Result<SliceParams, Refusal> {
+    Ok(SliceParams {
+        tool: f.u32("tool")?,
+        layer_h: f.f64("layer_h")?,
+        first_layer: f.f64("first_layer")?,
+        width: f.f64("width")?,
+        perimeters: f.u32("perimeters")?,
+        density: f.f64("density")?,
+        top_layers: f.u32("top_layers")?,
+        bottom_layers: f.u32("bottom_layers")?,
+        filament: f.f64("filament")?,
+        print_feed: f.f64("print_feed")?,
+        first_layer_feed: f.f64("first_layer_feed")?,
+        retract: f.f64("retract")?,
+        retract_feed: f.f64("retract_feed")?,
+        retract_min_travel: f.f64("retract_min_travel")?,
+        z_hop: f.f64("z_hop")?,
+        hotend_c: f.f64("hotend_c")?,
+        bed_c: f.f64("bed_c")?,
+    })
 }

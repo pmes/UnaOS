@@ -27,7 +27,7 @@ pub(super) fn names(doc: &Doc, id: &str, of: &str) -> String {
 /// The contact statements of study `id` (FEA-CONTACT, SR1637): each's id, its bodies and its words.
 fn contact_of<'d>(doc: &'d Doc, id: &'d str) -> impl Iterator<Item = (&'d str, String)> + 'd {
     doc.stmts.iter().filter_map(move |s| match s.plain() {
-        Stmt::Contact { id: c, study, of: [a, b], slides, mu, interference, clearance, conductance } if study == id => {
+        Stmt::Contact { id: c, study, of: [a, b], slides, mu, interference, clearance, conductance, at } if study == id => {
             let fit = match (interference, clearance) {
                 (Some(x), _) => format!(", {} mm of interference on the diameter", plain(*x)),
                 (_, Some(x)) => format!(", {} mm of clearance on the diameter", plain(*x)),
@@ -40,7 +40,7 @@ fn contact_of<'d>(doc: &'d Doc, id: &'d str) -> impl Iterator<Item = (&'d str, S
             };
             // HEAT-JOINT (SR1798)
             let hot = doc.stmts.iter().any(|s| matches!(s.plain(), Stmt::Heat { study, .. } if study == id));
-            let across = conductance.map(|h| format!(", lets {} W/(m² K) of heat across{}", plain(h), if hot { "" } else { " (not read: the study has no heat)" })).unwrap_or_default();
+            let across = conductance.map(|h| format!(", lets {} W/(m² K) of heat across{}{}", plain(h), at.map(|p| format!(" where {} MPa presses, more where more does", plain(p))).unwrap_or_default(), if hot { "" } else { " (not read: the study has no heat)" })).unwrap_or_default();
             Some((c.as_str(), format!("contact {c}: {a} and {b} {how}{fit}{across}")))
         }
         _ => None,
@@ -313,8 +313,8 @@ pub(super) fn finish_joint<X: Face>(view: &mut View<X>, d: Draft) -> bool {
         return after_commit(view, Ok(()));
     };
     let id = was.as_ref().and_then(|(_, s)| s.id().map(String::from)).unwrap_or_else(|| fresh_id(&doc, "c"));
-    let conductance = was.as_ref().and_then(|(_, s)| if let Stmt::Contact { conductance, .. } = s.plain() { *conductance } else { None });
-    let new = Stmt::Contact { id, study, of, slides, mu, interference: (fit > 0.0).then_some(fit), clearance: (fit < 0.0).then_some(-fit), conductance };
+    let (conductance, at) = was.as_ref().map_or((None, None), |(_, s)| if let Stmt::Contact { conductance, at, .. } = s.plain() { (*conductance, *at) } else { (None, None) });
+    let new = Stmt::Contact { id, study, of, slides, mu, interference: (fit > 0.0).then_some(fit), clearance: (fit < 0.0).then_some(-fit), conductance, at };
     match was {
         Some((i, Stmt::Driven { stmt, exprs })) if matches!((&*stmt, &new), (Stmt::Contact { mu: m, interference: a, clearance: b, .. }, Stmt::Contact { mu: n, interference: c, clearance: e, .. }) if m == n && a == c && b == e) => {
             stmts[i] = Stmt::Driven { stmt: alloc::boxed::Box::new(new), exprs };
@@ -405,6 +405,11 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
         }
         None => "no body has a factor of safety that can be given (below)".to_string(),
     });
+    // FEA-THREAD (SR1902): no drawing has a thread, so no body's own figure knows of it.
+    let threads = s.solved.joint.iter().flat_map(|j| &j.bolts).filter_map(|b| joint::notch_yield(b).map(|y| (b, y)));
+    if let Some((b, y)) = threads.min_by(|a, b| a.1.total_cmp(&b.1)).filter(|x| low.is_none_or(|l| x.1 < l.1)) {
+        out.push(format!("lower still in the thread of bolt {}, which is not drawn: {} against yield (below)", b.of, num(y)));
+    }
     if s.solved.contacts.is_empty() {
         out.push(fea_core::bonded::GLUED.to_string());
     } else if s.solved.glued {
@@ -466,17 +471,25 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
 /// The line a temperature adds: each body's own expansion, and that strengths are at room temperature.
 fn temperature<X: Face>(view: &View<X>, s: &Shown) -> Option<String> {
     let st = cache(view)?.studies.iter().find(|x| x.id == s.id)?;
-    let dt: f64 = st.loads.iter().filter_map(|(_, l)| if let fea_core::Load::Temperature { delta } = l { Some(*delta) } else { None }).reduce(|a, b| a + b)?;
+    let changes: Vec<(f64, usize)> = st.loads.iter().zip(&st.load_steps).filter_map(|((_, l), k)| if let fea_core::Load::Temperature { delta } = l { Some((*delta, *k)) } else { None }).collect();
+    let dt = changes.iter().map(|x| x.0).sum::<f64>();
+    // FEA-BOLT-HEAT (SR1905): in steps, each with its own; and beside a bolt the heat's own warmth makes them grow too.
+    let what = match (changes.is_empty(), st.stepped()) {
+        (true, true) if !st.heats.is_empty() => String::from("each part grows as warm as it is"),
+        (true, _) => return None,
+        (false, false) => format!("a uniform temperature change of {} K", plain(dt)),
+        (false, true) => format!("a uniform temperature change of {}, {} K in all", changes.iter().map(|(d, k)| format!("{} K in step {k}", plain(*d))).collect::<Vec<_>>().join(" and "), plain(dt)),
+    };
+    let from = |a: &material_core::Sourced| if st.stepped() { format!(", {}", a.source()) } else { String::new() };
     let each: Vec<String> = core::iter::once((&st.of, &st.material, &st.lib))
         .chain(st.others.iter().map(|p| (&p.of, &p.material, &p.lib)))
         .map(|(of, m, lib)| match m.field(material_core::Field::Expansion) {
-            Ok(a) => format!("{of} expanding {} per K ({lib}{})", a.value(), if a.is_recalled() { ", recalled" } else { "" }),
+            Ok(a) => format!("{of} expanding {} per K ({lib}{}{})", a.value(), from(a), if a.is_recalled() { ", recalled" } else { "" }),
             Err(_) => format!("{of} by its expansions across and along its build axis ({lib})"),
         })
         .collect();
     Some(format!(
-        "a uniform temperature change of {} K, {}: each factor of safety compares with the strength at room temperature; a lower strength when hot is not modelled",
-        plain(dt),
+        "{what}, {}: each factor of safety compares with the strength at room temperature; a lower strength when hot is not modelled",
         each.join(", ")
     ))
 }

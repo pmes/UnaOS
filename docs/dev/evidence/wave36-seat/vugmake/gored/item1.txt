@@ -1,0 +1,53 @@
+The finished part is not looked at
+  unaos/libs/cad/make_core/src/verify.rs: `b.deep > sees_face` -> `b.deep > 1e9`
+  red: a_gouge_just_over_the_figure_is_seen_and_one_just_under_is_not
+  put back, byte for byte: True
+The figure said is smaller than what is seen
+  unaos/libs/cad/make_core/src/verify.rs: `pub const SEES_EDGE: f64 = 0.6;` -> `pub const SEES_EDGE: f64 = 0.4;`
+  red: a_gouge_just_over_the_figure_is_seen_and_one_just_under_is_not
+  put back, byte for byte: True
+A flat end may be fed straight down
+  unaos/libs/cad/make_core/src/verify.rs: `if m.tool(n).is_some_and(|t| !crate::op::centre_cutting(t))` -> `if m.tool(n).is_some_and(|_| false)`
+  red: a_contour_that_starts_in_the_stock_goes_down_along_its_ring
+  put back, byte for byte: True
+The stock's floor is not a floor
+  unaos/libs/cad/make_core/src/verify.rs: `if past > setup.under + tol.lin {` -> `if past > setup.under + 1000.0 {`
+  red: the_setup_is_refused_by_arithmetic
+  put back, byte for byte: True
+Beside the stock counts as under it
+  unaos/libs/cad/make_core/src/verify.rs: `footprint(&st, q.xy(), t.radius(), tol).0 > tol.lin)` -> `footprint(&st, q.xy(), t.radius(), tol).0 > 1000.0)`
+  red: the_setup_is_refused_by_arithmetic
+  put back, byte for byte: True
+An open part passes
+  unaos/libs/cad/make_core/src/verify.rs: `open.values().all(|n| *n == 0)` -> `open.values().all(|_| true)`
+  red: what_cannot_be_checked_is_refused_never_passed
+  put back, byte for byte: True
+The caller's limit is not held
+  unaos/libs/cad/make_core/src/verify.rs: `if fc.work > limits.max_work {` -> `if false && fc.work > limits.max_work {`
+  red: what_cannot_be_checked_is_refused_never_passed
+  put back, byte for byte: True
+The lattice stands on the stock's faces
+  unaos/libs/cad/make_core/src/verify.rs: `limits.max_cells, true)` -> `limits.max_cells, false)`
+  red: a_contour_that_starts_in_the_stock_goes_down_along_its_ring, what_cannot_be_checked_is_refused_never_passed
+  put back, byte for byte: True
+A contour is fed straight down
+  unaos/libs/cad/make_core/src/op.rs: `let metal = !centre_cutting(&t) &&` -> `let metal = false && !centre_cutting(&t) &&`
+  red: a_contour_that_starts_in_the_stock_goes_down_along_its_ring, the_length_and_the_time_by_a_second_sum, what_cannot_be_checked_is_refused_never_passed
+  put back, byte for byte: True
+A kept contour changes in silence
+  unaos/libs/cad/doc_core/src/make.rs: `return None;
+    }
+    Some(alloc::format!(` -> `return None;
+    }
+    if true { return None; }
+    Some(alloc::format!(`
+  red: a_kept_contour_that_ramps_now_says_so, a_typed_operation_gives_the_moves_it_always_gave
+  put back, byte for byte: True
+Replay does not hold the setup
+  unaos/libs/cad/doc_core/src/replay.rs: `if let Some(e) = bad.into_iter().next() {` -> `if let Some(e) = bad.into_iter().next().filter(|_| false) {`
+  red: what_spoilt_the_part_in_silence_is_refused
+  put back, byte for byte: True
+The window leaves out what was not checked
+  unaos/libs/cad/vugface_core/src/make.rs: `out.extend(c.unchecked().iter().map(|w| (format!("- {w}"), false)));` -> ``
+  red: a_checked_program_is_drawn_with_what_was_not_checked
+  put back, byte for byte: True

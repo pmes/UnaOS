@@ -131,6 +131,7 @@ impl What {
             What::DuplicateKey(k) => format!("{k}= stands twice on this line; keep one"),
             What::MissingKey(k) => format!("{k}= is missing; add it"),
             What::SecondMachine => "a document has one machine; take one of the two lines away".into(),
+            What::SecondSetup => "a machine has one setup; put both figures on one line".into(),
             What::SecondStock => "a machine has one piece of stock; take one of the two lines away".into(),
             What::SecondPhoto => "a document has one photo; take one of the two lines away".into(),
             What::Orphan => "an axis, a tool, stock or a fixture belongs to a machine; put the machine's line above this one".into(),
@@ -183,6 +184,8 @@ impl What {
             What::StepOnFixed { support } => format!("support {support} has step= and does not move: it holds from the start, so take step= out"),
             What::SwingInSteps { study, item } => format!("{item} has swing=no and study {study} is in steps, whose last step swings while all before it stands; take swing=no out and give {item} an earlier step"),
             What::StepOnKind { study, kind, item } => format!("{item} is put on in an order and study {study} is kind={kind}, which reads one state only; take step= and preload= out"),
+            What::HeatSteps { heat, step, other } => format!("heat {heat} goes on in step {step} and another of this study's in step {other}: what warms and cools the parts settles as one; give every heat the same step="),
+            What::AtWithoutConductance { contact } => format!("contact {contact} says at= and no conductance=; at= is the pressure in MPa its conductance is for"),
             What::SlidesWithFriction { contact } => format!("contact {contact} has both kind=slide, which is without friction, and mu=; keep mu= for faces that slide with friction, kind=slide for faces that slide freely"),
         }
     }
@@ -305,13 +308,14 @@ impl Fault {
             Fault::FaceOnSeveral { name, bodies } => format!("the face [{name}] is a face of more than one of the study's bodies ({}); add body=<id> to say which", bodies.join(", ")),
             Fault::FaceOnNone { name, bodies } => format!("the face [{name}] is a face of none of the study's bodies ({}); pick the face again", bodies.join(", ")),
             Fault::NotInStudy { body, study } => format!("body {body} is not one of study {study}'s bodies; add it to the study's of=[...]"),
+            Fault::Follow(w) => w.clone(),
             Fault::Thread(w) => format!("Thread: {w}"),
         }
     }
 }
 
 /// Why a machining step gives no program. Moves, regions and layers are counted from 1.
-fn make_words(e: &make_core::Refusal) -> String {
+pub(crate) fn make_words(e: &make_core::Refusal) -> String {
     use make_core::Refusal as M;
     match e {
         M::OutsideEnvelope { at, x, y, z } => format!("the tool leaves the machine's reach at move {}, at {} {} {} mm; move the part, or use a larger machine", at + 1, mm(*x), mm(*y), mm(*z)),
@@ -337,7 +341,43 @@ fn make_words(e: &make_core::Refusal) -> String {
         M::BadParameter { what } => shop(what).into(),
         M::OpenLoop { layer, gap } => format!("the body is open at layer {}: its outline has a gap of {} mm; mend the body there", layer + 1, mm(*gap)),
         M::SliceInvalid { what } => shop(what).into(),
+        M::LayerNotFilled { z } => format!("the walls of the layer at {} mm cannot be laid out, so nothing is sliced; the body may cross itself there: mend it, or change its shape a little", mm(*z)),
         M::StepoverLeavesCore { tool } => format!("tool {tool} leaves uncut metal between its passes; make stepover= smaller than the tool is wide"),
+        // MAKE-VERIFY (SR1955)
+        M::BelowFloor { at, past, under } if *under > 0.0 => format!("move {} goes {} mm below the stock, and under= says {} mm is free there; raise the cut, use thicker stock, or put more room under it and say so with under=", at + 1, up(*past), mm(*under)),
+        M::BelowFloor { at, past, .. } => format!("move {} goes {} mm below the stock, and nothing is said to be free there; say what lies under the stock with setup under=<mm> (a spoil board, the gap between parallels), or use thicker stock", at + 1, up(*past)),
+        M::BesideStock { at, past } => format!("move {} goes {} mm below the stock's underside beside the stock, and only what is right under it is said to be free; keep the tool over the stock there, or raise the cut", at + 1, up(*past)),
+        M::TooDeepForTool { at, tool, deep, lf } => format!("move {} cuts {} mm deep, and tool {tool} is {} mm long; use a longer tool, or cut less deep", at + 1, up(*deep), mm(*lf)),
+        M::PlungeInMetal { at, tool } => format!("move {} feeds tool {tool} straight down into solid stock, and it is not said to cut at its centre; use one that does (cc=yes), drill there first, or start the cut outside the stock", at + 1),
+        M::RapidCuts { at, tool } => format!("the fast move {} runs tool {tool} through material that is still there; cut it away first, or raise the safe height", at + 1),
+        M::Gouge { at, deep, x, y, z } => format!("move {} cuts {} mm or more into the finished part, near {} {} {}; make the cut smaller, move it, or use a narrower tool", at + 1, up(*deep), mm(*x), mm(*y), mm(*z)),
+        M::PartOutsideStock { by } => format!("the part stands {} mm outside its stock; use larger stock, or move it with origin=", up(*by)),
+        M::CheckTooLarge { .. } => "this program is too long or its stock too large to check here with a tool this small, so it is not checked; split it into documents, or check it on a larger machine".into(),
+        M::Stopped => "the check was stopped; nothing is known of this program yet".into(),
+        // MAKE-TURN (SR1959)
+        M::NotThisMachine { lathe: true, .. } => "the machine is a lathe, and this program is not a lathe's; use turn on=<revolve>, or another machine".into(),
+        M::NotThisMachine { .. } => "this is a lathe's program, and the machine is not a lathe; write kind=lathe2 on the machine's line".into(),
+        M::ChuckNotSaid => "nothing says how much of the bar the chuck holds, so no tool may come near it; say so with setup chuck=<mm>".into(),
+        M::InChuck { at, past } => format!("move {} brings the tool {} mm into the length the chuck holds; use a longer bar, hold less of it, or turn less far with to=", at + 1, up(*past)),
+        M::PastCentre { at, past } => format!("move {} goes {} mm past the centre line, where the metal comes up behind the tool; stop at the centre", at + 1, up(*past)),
+        M::WallTooSteep { z, wall, edge, back: true } => format!("the outline goes down toward the chuck at {} degrees, {} mm from the free end, and the back of this tool clears {}; turn the part round for it (flip=, a second setup in a document of its own) and stop here before it with to=, or use a more pointed tool", mm(*wall), mm(-z), mm(*edge)),
+        M::WallTooSteep { z, wall, edge, .. } => format!("the wall {} mm from the free end stands at {} degrees, and this tool's leading edge clears {}; use a tool with a larger lead=", mm(-z), mm(*wall), mm(*edge)),
+        M::GrooveTooNarrow { z, nose } => format!("the groove {} mm from the free end is narrower than the tool's nose, {} mm in radius; use a tool with a smaller nose, or stop before it with to=", mm(-z), mm(*nose)),
+        M::BarTooThin { by } => format!("the bar is {} mm too thin, on the radius, for the part; use a thicker bar", up(*by)),
+        M::BarTooShort { by } => format!("the bar ends {} mm short of the part's free end; move it out with origin=, or use a longer one", up(*by)),
+        M::CutTooDeep { at, tool, deep, max } => format!("move {} takes a cut {} mm deep, and tool {tool} takes {} mm; cut in more steps, or start where the metal is already away", at + 1, up(*deep), mm(*max)),
+        // MAKE-PRINT (SR1961)
+        M::Hangs { z, area, of } => format!("at {} mm above the bed {} mm2 of a layer's {} start in the air, and supports are not made here; turn the body with up=, change it, or say what may hang with air=<mm2> and overhang=<degrees>", mm(*z), up(*area), mm(*of)),
+        M::PlasticOff { z, laid, holds } => format!("the layer {} mm above the bed is laid {} mm3 of plastic, and the body holds {} there: walls thinner than their beads are not laid right; use fewer perimeters= or a smaller width=, or make the wall thicker", mm(*z), mm(*laid), mm(*holds)),
+        M::PlasticOutside { at, z } => format!("move {} lays plastic outside the body, {} mm above the bed; slice the body again", at + 1, mm(*z)),
+        M::NotCheckable { what } => match *what {
+            "no stock" => "there is no stock in the document, so the program cannot be checked against it; add a stock line",
+            "no program" => "there is no program to check; add an operation, or mend the ones that failed",
+            "no printing figures" => "nothing in the document says how the part is to be printed; use slice on=<body>",
+            "several parts" => "the operations cut more than one body, and one is checked at a time; keep one body a document",
+            "part not closed" | "part not meshed" | "no part" => "the finished part cannot be laid out to check against; change its shape a little",
+            _ => "the program holds a step that cannot be checked by cutting, so it is not checked",
+        }.into(),
         M::RestNoEntry { region, tool } => format!("tool {tool} has no way into what is left at place {}; use a narrower tool, or one with cc=yes", region + 1),
     }
 }
@@ -353,7 +393,16 @@ fn shop(what: &str) -> &'static str {
         "rest tool not smaller than the first" => "the second tool is not narrower than the first; use a narrower one",
         "ramp angle outside (0, 90) degrees" => "ramp= takes an angle between 0 and 90 degrees; change it",
         "face rectangle min above max" => "the two corners of the face are the wrong way round; swap lo= and hi=",
+        "no round bar" => "a lathe turns a round bar; write stock shape=cylinder with its radius, its length and where its end in the chuck is",
+        "not a turning tool" => "that tool is no turning tool; name one with kind=turning, its lead= and back= angles above 0 and together under 180",
+        "step" => "step= takes more than 0 mm and at most the depth the tool cuts, its apmx=; change it",
+        "leave" => "leave= takes more than 0 mm and at most step=; change it",
+        "the stretch to turn" => "from= and to= are distances from the free end, from= the smaller, to= within the part; change them",
+        "where the stretch starts" => "a stretch that starts past the free end starts where the part is widest; move from=",
+        "feed or speed not positive" => "feed=, finish= and rpm= take more than 0; change them",
         "cell not positive" | "cell not above tol.lin" => "the step the cut is worked out in is too small; make it larger",
+        "overhang outside [0, 90)" => "overhang= takes 0 to less than 90 degrees from upright; change it",
+        "air negative" => "air= takes 0 mm2 or more; change it",
         "part thinner than the first layer" => "the part is thinner than the first layer; make that layer thinner",
         "non-finite vertex" => "a corner of the body is no figure; mend the body",
         "machine is not an FDM printer" => "a slice is printed, and this machine is no printer; use a printer",
@@ -441,4 +490,9 @@ impl Reason {
             Reason::UnmatchedShape { index, kind } => format!("the measured {kind}, number {}, has no face of its kind on the body; draw it first", index + 1),
         }
     }
+}
+
+/// A length that asks for room, in mm to the hundredth, never said smaller than it is (MAKE-VERIFY SR1955).
+fn up(v: f64) -> String {
+    mm(libm::ceil(v * 100.0 - 1e-6) / 100.0)
 }

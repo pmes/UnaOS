@@ -1,0 +1,3 @@
+What the check sees, by the shape of the cut, as a share of the cell, the worst over 25 or 125 places of the part in the lattice
+(make_core tests/verify.rs measure_what_is_seen; the face and the wall are seen from 0.001: 0.006 is the search's last step):
+face 0.006, wall 0.006, edge 0.475, ball end on a face 0.029, drill point on a face 0.234, corner 0.521

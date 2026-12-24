@@ -1271,16 +1271,22 @@ fn gabriel(tris: &[[u32; 3]], q: &[Vec2], p: &[Vec3], held: &BTreeSet<(u32, u32)
     t
 }
 
-/// The initial boundary pieces of a face from the chains: every chain node of every co-edge in traversal order.
+/// How near (mm, in the picture) two visits of one corner are one place: rounding, far under any size.
+const PINCH: f64 = 1e-9;
+
+/// The initial boundary pieces of a face from the chains: every chain node of every co-edge in traversal order. PINCH (LEDGER SR1677): a face's
+/// outline may come to one corner twice (a pipe tee as wide in its branch as in its run, its seam through a point where the two rounds touch);
+/// where it does, in one place of the picture, both visits have the one node.
 pub(crate) fn pieces(fd: &FaceDom, chains: &[Vec<f64>]) -> Pieces {
     if matches!(fd.dom, Dom::Stereo { .. } | Dom::Tip { .. }) {
         return cap_pieces(fd, chains);
     }
-    let mut nodes = Vec::new();
+    let mut nodes: Vec<Vec2> = Vec::new();
     let mut list = Vec::new();
+    let mut corners: Vec<(u32, u32)> = Vec::new();
     for (li, l) in fd.loops.iter().enumerate() {
-        let first = nodes.len() as u32;
-        let mut row: Vec<(u32, f64, f64)> = Vec::new();
+        // A node, and the parameters of the piece it starts.
+        let mut row: Vec<(u32, u32, f64, f64)> = Vec::new();
         for (si, seg) in l.iter().enumerate() {
             let m = &fd.maps[li][si];
             let mut ts: Vec<f64> = chains[m.edge as usize].clone();
@@ -1289,14 +1295,19 @@ pub(crate) fn pieces(fd: &FaceDom, chains: &[Vec<f64>]) -> Pieces {
             }
             for w in ts.windows(2) {
                 let (a2, b2) = (m.t2(w[0]), m.t2(w[1]));
-                nodes.push(seg.at(a2));
-                row.push((si as u32, a2, b2));
+                let p = seg.at(a2);
+                let corner = (w[0] == ts[0]).then_some(m.v.0);
+                let met = corners.iter().find(|&&(v, k)| Some(v) == corner && (nodes[k as usize] - p).mag() <= PINCH).map(|x| x.1);
+                let k = met.unwrap_or(nodes.len() as u32);
+                if met.is_none() {
+                    nodes.push(p);
+                    corners.extend(corner.map(|v| (v, k)));
+                }
+                row.push((k, si as u32, a2, b2));
             }
         }
-        let n = row.len() as u32;
-        for (j, &(si, a2, b2)) in row.iter().enumerate() {
-            let j = j as u32;
-            list.push(Piece { a: first + j, b: first + (j + 1) % n, li: li as u32, si, t0: a2, t1: b2, slit: false });
+        for (j, &(a, si, a2, b2)) in row.iter().enumerate() {
+            list.push(Piece { a, b: row[(j + 1) % row.len()].0, li: li as u32, si, t0: a2, t1: b2, slit: false });
         }
     }
     Pieces { nodes, list }

@@ -1,0 +1,23 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1p1 sketch=s1 x=0 y=0
+circle c sketch=s1 centre=s1p1 r=20
+extrude cap sketch=s1 outer=c dir=[0 0 1] length=18
+fillet top on=cap edges=[[edge [extrude cap_end 0 0] [swept extrude c]]] r=2
+hole in on=cap face=[extrude cap_start 0 0] at=[0 0] d=26.5 depth=14
+thread th on=cap face=[operand 1 [swept revolve in.bore]] std=M30 class=6H
+sketch s2 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s2p2 sketch=s2 x=19.2 y=0
+point s2p3 sketch=s2 x=20.6 y=-1.4
+point s2p4 sketch=s2 x=20.6 y=1.4
+line g0 sketch=s2 a=s2p2 b=s2p3
+line g1 sketch=s2 a=s2p3 b=s2p4
+line g2 sketch=s2 a=s2p4 b=s2p2
+extrude knurl sketch=s2 outer=g0 dir=[0 0 1] length=18 as=cut into=cap
+pattern knurls of=knurl kind=circular axis_o=[0 0 0] axis_d=[0 0 1] angle=full count=48
+machine printer name="printer" kind=fdm3 kinematics=cartesian units=mm envelope=[[0 0 0] [200 200 180]] safe_z=20 power=extruder power_max=260 ask_above=240 loaded=1
+axis axis=x min=0 max=200 max_feed=12000 max_accel=1500 rapid=12000
+axis axis=y min=0 max=200 max_feed=12000 max_accel=1500 rapid=12000
+axis axis=z min=0 max=180 max_feed=600 max_accel=200 rapid=600
+tool number=1 kind=nozzle dc=0.4 lf=10 apmx=0.3 nof=1 sig=0
+slice shell on=cap tool=1 layer_h=0.2 first_layer=0.2 width=0.4 perimeters=2 density=0.2 top_layers=4 bottom_layers=3 filament=1.75 print_feed=2400 first_layer_feed=1200 retract=0.8 retract_feed=2100 retract_min_travel=2 z_hop=0.2 hotend_c=210 bed_c=60 chord=0.02 overhang=65 air=20 up=[0 0 -1]

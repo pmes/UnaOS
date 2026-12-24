@@ -36,9 +36,33 @@ const STILL: f64 = 1e-10;
 const REACHED: f64 = 1e-9;
 /// The turns of finding the shortenings.
 const MOST_TURNS: usize = 60;
-/// The most rounds of a swing, and how near two of them must be, of the largest swing of any corner's force, for it to repeat.
-pub const MOST_ROUNDS: usize = 8;
+/// The sweeps before the first of [`Small::leaps`].
+const FIRST_LEAP: usize = 16;
+/// The most rounds of a swing; how near two of them must be, of the largest swing of any corner's force, for it to repeat; and (SR1901) how
+/// little a pressed corner's place may still move from round to round, as a force by the corner's own stiffness, of the largest force there is:
+/// a joint that WALKS, a little further each round for ever, has forces that repeat from the second round on. The rounds are gone through one by one:
+/// friction lets a joint rest in many places, and one moved on to where it seems to be heading rests in another (MEASURED: a bolt pushed sideways by
+/// 229 N after 311 rounds, by 244 to 282 N where some were left out).
+pub const MOST_ROUNDS: usize = 1000;
 pub const REPEATS: f64 = 0.01;
+pub const STANDS: f64 = 1e-4;
+/// As much further as the round before, within this share, so many times running: it walks, and more rounds would show nothing else.
+const SAME: f64 = 1e-3;
+const ALIKE: usize = 3;
+/// A steady walk is looked for down to this, where the reckoning's own rounding begins.
+const ROUNDING: f64 = 1e-7;
+/// A contact pressed at one end of the swing by less than this share of what presses it at the other lets go there: what it held hangs loose for
+/// that moment, and where it lands again is nothing friction decides. Such a joint goes from end to end in one part.
+const LETS_GO: f64 = 1e-3;
+/// The parts each stroke of a swing goes in where a rubbing face opens and lands again: gone in one, a corner is held where it hovered and not where
+/// it touched. The whole swing is gone through again with twice as many until what it ends in, the forces and the bolts' pulls or how far it walks a
+/// round, moves by no more than [`PARTS_TELL`]. MEASURED on a rocking block, mm a round: 1.62e-3 in one part, 3.60e-3 in 8, 3.76e-3 in 32.
+pub const PARTS: usize = 8;
+pub const MOST_PARTS: usize = 128;
+pub const PARTS_TELL: f64 = 0.01;
+/// The sweeps a part on the way may take: one that does not settle in them (a body that hangs loose for a moment) is gone past, from where the joint
+/// stood before it. The swing's own ends are never gone past.
+const ON_THE_WAY: usize = 512;
 
 /// A bolt tightened to a force.
 #[derive(Clone, Debug, PartialEq)]
@@ -67,6 +91,10 @@ pub struct BoltResult {
     pub across: Vec<f64>,
     /// Its pull at the other end of the last step's swing (N); None: nothing swings.
     pub other: Option<f64>,
+    /// FEA-THREAD (SR1902): its shank's diameter (mm), and what it carries just under its head, just over its nut and at three places between, at
+    /// the last step's end and at the other end of its swing (empty: nothing swings); None: it is not one whole solid round bar there.
+    pub d: f64,
+    pub shank: Option<[Vec<crate::root::Section>; 2]>,
 }
 
 /// One contact at one step's end.
@@ -95,12 +123,18 @@ pub struct History {
     pub sweeps: Vec<usize>,
     /// The rounds of a swing before it repeated (0: none was asked).
     pub rounds: usize,
+    /// FEA-WALK (SR1901): the contacts that let go altogether at one end of the swing: whether the joint creeps along then is not known.
+    pub let_go: Vec<usize>,
+    /// The parts each of its strokes went in ([`PARTS`]).
+    pub parts: usize,
 }
 
 /// What is on at a step's end: the loads as node forces, where moved supports have moved their nodes, and the bolts tightened in it.
-pub(crate) struct Put {
+pub(crate) struct Put<'t> {
     pub f: Vec<f64>,
     pub moved: Option<Vec<f64>>,
+    /// SR1905: how warm each body is.
+    pub warm: Vec<Warm<'t>>,
 }
 
 /// A state of the whole joint.
@@ -132,6 +166,32 @@ struct Cut {
     unit: Vec<f64>,
     reads: [Few; 3],
     own: [f64; 3],
+    height: f64,
+}
+
+impl Cut {
+    /// What the free strain `warm` of bolt `body` alone gives its reads (SR1905): its own part of what the cut's elements hold, as `own` is the
+    /// shortening's.
+    fn warmth(&self, s: &Study, a: &Active, d: &Mats, body: usize, warm: &Warm) -> Result<[f64; 3], FeaError> {
+        let mut sum = Vec3::ZERO;
+        for e in (0..a.elements()).filter(|&e| s.body_of(e) == body) {
+            let up: Vec<bool> = a.cell(e).iter().map(|&n| a.nodes[n].dot(self.axis) >= self.height).collect();
+            if up.iter().all(|&x| x == up[0]) {
+                continue;
+            }
+            let fe = crate::thermal::force(a.order, &a.coords(e), d.at(e), warm, e, s.tol)?;
+            (0..up.len()).filter(|&k| up[k]).for_each(|k| sum = sum + at(&fe, k));
+        }
+        Ok(ways(self.axis).map(|w| w.dot(sum)))
+    }
+}
+
+/// A bolt's axis and the two ways across it its cut is read in.
+fn ways(axis: Vec3) -> [Vec3; 3] {
+    let e = if libm::fabs(axis.x) < 0.6 { Vec3::X } else { Vec3::Y };
+    let v = e - axis * e.dot(axis);
+    let side = v * (1.0 / v.mag());
+    [axis, side, axis.cross(side)]
 }
 
 /// One corner of the small problem: its pair, its first unknown, the ways it parts (the normal first).
@@ -306,13 +366,13 @@ impl Small {
     }
 
     /// Sweeps the corners from `d` until nothing changes. `start` where each stood when the step began, `most` how far each may slide, `size`
-    /// how far it may open (mm); `cap` the most sweeps.
+    /// how far it may open (mm); `cap` the most sweeps, `leap` after how many the first [`Small::leaps`].
     #[allow(clippy::too_many_arguments)]
-    fn sweep(&self, b: &[f64], start: &[f64], most: &dyn Fn(usize) -> f64, size: f64, cap: usize, d: &mut Vec<f64>, l: &mut Vec<f64>, tell: &mut dyn FnMut(usize) -> bool) -> Swept {
+    fn sweep(&self, b: &[f64], start: &[f64], most: &dyn Fn(usize) -> f64, size: f64, cap: usize, leap: usize, d: &mut Vec<f64>, l: &mut Vec<f64>, tell: &mut dyn FnMut(usize) -> bool) -> Swept {
         // Where a joint has opened nothing presses: what is asked of the corners is the measure then.
         let asked = b.iter().map(|x| libm::fabs(*x)).fold(0.0, f64::max);
         let mut left = self.left(b, d);
-        let mut leaps = 16;
+        let mut leaps = leap;
         let mut before = d.clone();
         for sweep in 1..=cap {
             if sweep + 64 == cap {
@@ -477,9 +537,9 @@ struct Went {
 
 /// What a walk is asked: every step's [`Put`], the bolts, and (a swing) what is on at its other end.
 pub(crate) struct Walk<'w> {
-    pub steps: &'w [Put],
+    pub steps: &'w [Put<'w>],
     pub bolts: &'w [(Bolt, Vec3)],
-    pub off: Option<&'w Put>,
+    pub off: Option<&'w Put<'w>>,
     /// The most corners, and the most sweeps of a step.
     pub most: usize,
     pub sweeps: usize,
@@ -627,12 +687,7 @@ fn cut(s: &Study, a: &Active, d: &Mats, body: usize, axis: Vec3, on_axis: Vec3, 
     let level: Vec<f64> = sums.iter().filter(|x| x.1 >= most * (1.0 - 1e-6)).map(|x| x.0).collect();
     let height = level[level.len() / 2] - s.tol.lin;
     let above = |n: usize| a.nodes[n].dot(axis) >= height;
-    let side = {
-        let e = if libm::fabs(axis.x) < 0.6 { Vec3::X } else { Vec3::Y };
-        let v = e - axis * e.dot(axis);
-        v * (1.0 / v.mag())
-    };
-    let ways = [axis, side, axis.cross(side)];
+    let ways = ways(axis);
     let mut reads: [BTreeMap<usize, Vec3>; 3] = Default::default();
     for e in mine() {
         let cell = a.cell(e);
@@ -651,7 +706,63 @@ fn cut(s: &Study, a: &Active, d: &Mats, body: usize, axis: Vec3, on_axis: Vec3, 
         }
     }
     let own = ways.map(|w| pull.keys().filter(|&&n| above(n)).map(|&n| at(&unit, n).dot(w)).sum::<f64>());
-    Ok(Cut { axis, at: on_axis + axis * (height - on_axis.dot(axis)), unit, reads: reads.map(|r| r.into_iter().collect()), own })
+    Ok(Cut { axis, at: on_axis + axis * (height - on_axis.dot(axis)), unit, reads: reads.map(|r| r.into_iter().collect()), own, height })
+}
+
+/// FEA-THREAD (SR1902): bolt `body`'s shank, its round face `face`: its diameter, whether it is one whole solid round bar (between its ends a cut goes
+/// through that face's cylinder and nothing else), and what it carries at five heights in the answer `u`, `warm` its free strain.
+pub(crate) fn shank(s: &Study, a: &Active, d: &Mats, body: usize, face: &volmesh_core::Ref, warm: &Warm, u: &[f64]) -> Result<(f64, Option<Vec<crate::root::Section>>), FeaError> {
+    use volmesh_core::brep_core::Surface;
+    let own = s.parts.map_or(s.mesh, |p| p.bodies[body].mesh);
+    let c = crate::cylinder::cylinder(own, face, s.tol)?;
+    let height = |x: Vec3| (x - c.point).dot(c.axis);
+    let same = |id: volmesh_core::Id| {
+        own.body.faces.iter().any(|f| match f.surface {
+            Surface::Cylinder { f: g, r } => f.id == id && libm::fabs(r - c.radius) <= s.tol.lin && g.z.cross(c.axis).mag() <= 1e-9 && (g.o - c.point - c.axis * height(g.o)).mag() <= s.tol.lin,
+            _ => false,
+        })
+    };
+    let id = own.body.faces[own.face(face).map_err(|why| FeaError::NoSuchFace { face: face.clone(), item: "load", index: 0, why })? as usize].id;
+    let on = own.boundary.iter().filter(|t| t.face == id).flat_map(|t| t.nodes.iter().map(|&n| height(own.nodes[n as usize])));
+    let (lo, hi) = on.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), x| (l.min(x), h.max(x)));
+    let part = |w: f64| lo + w * (hi - lo);
+    // The shank's own: a head or a nut may reach past its ends outside it.
+    let inside = |x: Vec3| (x - c.point - c.axis * height(x)).mag() <= c.radius + s.tol.lin;
+    let whole = [0.25, 0.5, 0.75].iter().all(|&w| {
+        own.boundary.iter().filter(|t| t.nodes[..3].iter().all(|&n| inside(own.nodes[n as usize]))).all(|t| {
+            let up = t.nodes[..3].iter().filter(|&&n| height(own.nodes[n as usize]) >= part(w)).count();
+            up == 0 || up == 3 || same(t.face)
+        })
+    });
+    if !whole {
+        return Ok((2.0 * c.radius, None));
+    }
+    // Above each: at the top the face's own rim, at the foot all but the rim.
+    let tol = s.tol.lin;
+    let from = [hi - tol, part(0.75), part(0.5), part(0.25), lo + tol];
+    let mut out: Vec<crate::root::Section> = [hi, part(0.75), part(0.5), part(0.25), lo].iter().map(|&h| crate::root::Section { at: c.point + c.axis * h, pull: 0.0, across: Vec3::ZERO, bend: Vec3::ZERO }).collect();
+    for e in (0..a.elements()).filter(|&e| s.body_of(e) == body) {
+        let cell = a.cell(e);
+        let h: Vec<f64> = cell.iter().map(|&n| height(a.nodes[n])).collect();
+        let (low, high) = h.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, k), x| (l.min(*x), k.max(*x)));
+        if !from.iter().any(|&f| low < f && high >= f) || !cell.iter().all(|&n| inside(a.nodes[n])) {
+            continue;
+        }
+        let ke = element::stiffness(a.order, &a.coords(e), d.at(e), e, s.tol)?;
+        let free = crate::thermal::force(a.order, &a.coords(e), d.at(e), warm, e, s.tol)?;
+        let x: Vec<f64> = cell.iter().flat_map(|&n| arr(at(u, n))).collect();
+        for (k, &n) in cell.iter().enumerate() {
+            let v: [f64; 3] = core::array::from_fn(|i| dot(&ke.k[(3 * k + i) * ke.n..(3 * k + i + 1) * ke.n], &x) - free[3 * k + i]);
+            let v = Vec3::new(v[0], v[1], v[2]);
+            for (sec, _) in out.iter_mut().zip(&from).filter(|(_, f)| low < **f && high >= **f && h[k] >= **f) {
+                sec.pull += v.dot(c.axis);
+                sec.across = sec.across + (v - c.axis * v.dot(c.axis));
+                let turn = (a.nodes[n] - sec.at).cross(v);
+                sec.bend = sec.bend + (turn - c.axis * turn.dot(c.axis));
+            }
+        }
+    }
+    Ok((2.0 * c.radius, Some(out)))
 }
 
 /// THE WALK over the steps: `k` the whole's stiffness, assembled, `fr` the study's frames (what its moved supports move is each [`Put`]'s).
@@ -822,14 +933,23 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
     let size = support::centre(a).1;
     let mut short = vec![0.0f64; count];
     let (mut parted, mut force) = (vec![0.0f64; m], vec![0.0f64; m]);
-    let mut history = History { bolts: Vec::new(), steps: Vec::new(), corners: corners.len(), sweeps: Vec::new(), rounds: 0 };
+    let mut history = History { bolts: Vec::new(), steps: Vec::new(), corners: corners.len(), sweeps: Vec::new(), rounds: 0, let_go: Vec::new(), parts: 1 };
     let mut carried: Vec<Vec<[f64; 3]>> = Vec::new();
     let of = steps.len();
-    // One step from where the joint stands: `live` the bolts tightened in it. Where it began, the forces it ended with.
-    let mut go = |step: usize, (set, f): &(Vec<f64>, Vec<f64>), live: &[usize], short: &mut [f64], parted: &mut Vec<f64>, force: &mut Vec<f64>| -> Result<Went, FeaError> {
-        let start = parted.clone();
+    // What a step's end asks of each corner, and what each cut reads of it, everything pressed and no bolt shortened.
+    type Ask = (Vec<f64>, Vec<[f64; 3]>);
+    let ask = |(set, f): &(Vec<f64>, Vec<f64>), put: &Put| -> Result<Ask, FeaError> {
         let (bare, x) = joint.under(f)?;
-        let fixed: Vec<[f64; 3]> = (0..count).map(|j| core::array::from_fn(|w| dot(&gathered[j][w], &x) + along(&joint.cuts[j].reads[w], set))).collect();
+        let mut fixed: Vec<[f64; 3]> = (0..count).map(|j| core::array::from_fn(|w| dot(&gathered[j][w], &x) + along(&joint.cuts[j].reads[w], set))).collect();
+        for ((r, cut), (b, _)) in fixed.iter_mut().zip(&joint.cuts).zip(w.bolts).filter(|x| put.warm[x.1.0.body] != Warm::MADE) {
+            let own = cut.warmth(s, a, d, b.body, &put.warm[b.body])?;
+            r.iter_mut().zip(own).for_each(|(r, o)| *r -= o);
+        }
+        Ok((bare, fixed))
+    };
+    // One step from where the joint stands: `live` the bolts tightened in it. Where it began, the forces it ended with.
+    let mut go = |step: usize, (cap, leap): (usize, usize), (bare, fixed): &Ask, live: &[usize], short: &mut [f64], parted: &mut Vec<f64>, force: &mut Vec<f64>| -> Result<Went, FeaError> {
+        let start = parted.clone();
         let mut sweeps = 0;
         // The shortenings by Broyden's rule: on the corners as they stand the pull is straight in them.
         live.iter().for_each(|&j| short[j] = w.bolts[j].0.force / joint.of_short[j][j][0].max(f64::MIN_POSITIVE));
@@ -837,7 +957,7 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
         let mut last: Option<(Vec<f64>, Vec<f64>)> = None;
         for _ in 0..MOST_TURNS {
             let b: Vec<f64> = (0..m).map(|i| bare[i] + short.iter().zip(&joint.units).map(|(e, u)| e * u.0[i]).sum::<f64>()).collect();
-            let done = joint.small.sweep(&b, &start, &slide, size, w.sweeps, parted, force, &mut |now| watch(Progress { stage: Stage::Stepping { step, of, sweeps: sweeps + now }, fraction: None, work: None }));
+            let done = joint.small.sweep(&b, &start, &slide, size, cap, leap, parted, force, &mut |now| watch(Progress { stage: Stage::Stepping { step, of, sweeps: sweeps + now }, fraction: None, work: None }));
             let about = |b: usize| c.list[c.pairs[joint.small.blocks[b].pair].contact];
             sweeps += match done {
                 Swept::Still(x) => x,
@@ -845,11 +965,17 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
                 Swept::Going(over) => {
                     return Err(match over {
                         Some((b, by)) => FeaError::ContactSlips { bodies: about(b).bodies, mu: about(b).mu.unwrap_or(0.0), by: Some(by) },
-                        None => FeaError::JointNotSettled { step, sweeps: w.sweeps },
+                        None => FeaError::JointNotSettled { step, sweeps: cap },
                     });
                 }
                 Swept::Slid(b) => return Err(FeaError::ContactSlips { bodies: about(b).bodies, mu: about(b).mu.unwrap_or(0.0), by: None }),
-                Swept::Lifted(b) => return Err(FeaError::ContactLifts { body: about(b).bodies[1] }),
+                // Shortened again and again without a pull, a bolt draws its faces apart: it is the bolt that fails, not what it left.
+                Swept::Lifted(b) => {
+                    return Err(match &last {
+                        Some((_, got)) => FeaError::BoltNotReached { body: w.bolts[live[0]].0.body, asked: w.bolts[live[0]].0.force, got: got[0] },
+                        None => FeaError::ContactLifts { body: about(b).bodies[1] },
+                    });
+                }
             };
             let reads: Vec<[f64; 3]> = (0..count)
                 .map(|j| core::array::from_fn(|w| fixed[j][w] + dot(&joint.of_parting[j][w], parted) + short.iter().zip(&joint.of_short[j]).map(|(e, r)| e * r[w]).sum::<f64>()))
@@ -879,7 +1005,7 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
     let (mut start, mut asked) = (Vec::new(), 0.0f64);
     for (i, x) in steps.iter().enumerate() {
         let live: Vec<usize> = (0..count).filter(|&j| w.bolts[j].0.step == i + 1).collect();
-        let x = go(i + 1, x, &live, &mut short, &mut parted, &mut force)?;
+        let x = go(i + 1, (w.sweeps, FIRST_LEAP), &ask(x, &w.steps[i])?, &live, &mut short, &mut parted, &mut force)?;
         history.steps.push(joint.seen(&x.start, &parted, &force));
         history.sweeps.push(x.sweeps);
         carried.push(x.reads);
@@ -888,35 +1014,150 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
     // THE SWING, round after round until both its ends come back to where they were.
     let mut other = None;
     let mut loose: Vec<[f64; 3]> = Vec::new();
-    if let Some(x) = &off {
-        let mut before: Option<[Vec<f64>; 2]> = None;
-        for round in 1..=MOST_ROUNDS {
-            let on_force = force.clone();
-            let from = go(of, x, &[], &mut short, &mut parted, &mut force)?;
-            loose.clone_from(&from.reads);
-            let (away, off_force) = (parted.clone(), force.clone());
-            let back = go(of, &steps[of - 1], &[], &mut short, &mut parted, &mut force)?;
-            (start, asked) = (back.start, back.asked);
-            let apart = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| libm::fabs(x - y)).fold(0.0, f64::max);
-            let swing = apart(&force, &off_force);
-            let moved = before.as_ref().map_or(f64::INFINITY, |b| apart(&b[1], &off_force).max(apart(&on_force, &force)));
-            before = Some([on_force, off_force.clone()]);
-            if moved <= REPEATS * swing {
-                history.rounds = round;
-                history.steps[of - 1] = joint.seen(&start, &parted, &force);
-                carried[of - 1] = back.reads;
-                other = Some((from.start, away, off_force, from.asked));
-                break;
+    // What a swing comes to rest in: both its ends, and the rounds and the parts it took.
+    struct Rest {
+        on: (Went, Vec<f64>, Vec<f64>),
+        off: (Went, Vec<f64>, Vec<f64>),
+        rounds: usize,
+        gone: Vec<usize>,
+    }
+    if let (Some(x), Some(put)) = (&off, w.off) {
+        // How far the furthest of the corners pressed at one end of the swing went from round to round there, along the face and off it, as a
+        // force; its contact, and how far in mm.
+        let about = |q: &Block| c.pairs[q.pair].contact;
+        let walked = |was: &[f64], now: &[f64], force: &[f64], gone: &[usize]| -> (f64, usize, f64) {
+            let mut most = (0.0f64, 0, 0.0);
+            for (k, q) in joint.small.blocks.iter().enumerate().filter(|(_, q)| q.mu.is_some() && !gone.contains(&about(q)) && q.pressed(now, force).1 > 0.0) {
+                let far = libm::sqrt((q.first..q.first + q.ways.len()).map(|i| (now[i] - was[i]) * (now[i] - was[i])).sum::<f64>());
+                let stiff = joint.small.row(q.first)[q.first];
+                if far * stiff > most.0 {
+                    most = (far * stiff, k, far);
+                }
             }
-            if round == MOST_ROUNDS {
-                return Err(FeaError::SwingNotSettled { rounds: MOST_ROUNDS, off: moved / swing });
+            most
+        };
+        let ends = [ask(&steps[of - 1], &w.steps[of - 1])?, ask(x, put)?];
+        // From one end to the other, in `parts`; the last part's own.
+        let mut stroke = |to: usize, parts: usize, parted: &mut Vec<f64>, force: &mut Vec<f64>| -> Result<Went, FeaError> {
+            // A small part is a small change: where it leads is soon seen.
+            let leap = if parts > 1 { 2 } else { FIRST_LEAP };
+            for k in 1..parts {
+                let share = k as f64 / parts as f64;
+                let mix = |a: f64, b: f64| a + share * (b - a);
+                let (a, b) = (&ends[1 - to], &ends[to]);
+                let bare = a.0.iter().zip(&b.0).map(|(a, b)| mix(*a, *b)).collect();
+                let fixed = a.1.iter().zip(&b.1).map(|(a, b)| core::array::from_fn(|i| mix(a[i], b[i]))).collect();
+                let stood = (parted.clone(), force.clone());
+                match go(of, (w.sweeps.min(ON_THE_WAY), leap), &(bare, fixed), &[], &mut short, parted, force) {
+                    Ok(_) => {}
+                    Err(e @ FeaError::Stopped { .. }) => return Err(e),
+                    Err(_) => (*parted, *force) = stood,
+                }
             }
-        }
+            go(of, (w.sweeps, leap), &ends[to], &[], &mut short, parted, force)
+        };
+        // A rubbing corner pressed at one end and not at the other.
+        let lands = |d: [&[f64]; 2], l: [&[f64]; 2]| joint.small.blocks.iter().any(|q| q.mu.is_some() && (q.pressed(d[0], l[0]).1 > 0.0) != (q.pressed(d[1], l[1]).1 > 0.0));
+        let apart = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| libm::fabs(x - y)).fold(0.0, f64::max);
+        // The whole swing from where the last step left the joint, in so many parts; None: in one part, where faces land.
+        let mut swung = |parts: usize, mut parted: Vec<f64>, mut force: Vec<f64>| -> Result<Option<Rest>, FeaError> {
+            let mut before: Option<[Vec<f64>; 3]> = None;
+            let (mut went, mut alike) = (0.0f64, 0usize);
+            for round in 1..=MOST_ROUNDS {
+                let (on_force, on_place) = (force.clone(), parted.clone());
+                let from = stroke(1, parts, &mut parted, &mut force)?;
+                let (away, off_force) = (parted.clone(), force.clone());
+                let back = stroke(0, parts, &mut parted, &mut force)?;
+                let swing = apart(&force, &off_force);
+                let moved = before.as_ref().map_or(f64::INFINITY, |b| apart(&b[1], &off_force).max(apart(&on_force, &force)));
+                let held = |ci: usize, d: &[f64], l: &[f64]| joint.small.blocks.iter().filter(|q| about(q) == ci).map(|q| q.pressed(d, l).1).sum::<f64>();
+                let gone: Vec<usize> = (0..c.list.len())
+                    .filter(|&i| c.list[i].mu.is_some())
+                    .filter(|&i| {
+                        let (a, b) = (held(i, &parted, &force), held(i, &away, &off_force));
+                        a.min(b) <= LETS_GO * a.max(b)
+                    })
+                    .collect();
+                // Where a contact lets go whole there is no way to follow: what hangs loose is held by nothing on it, and the ends are all there is.
+                if parts == 1 && gone.is_empty() && lands([&away, &parted], [&off_force, &force]) {
+                    return Ok(None);
+                }
+                let there = before.as_ref().map(|b| walked(&b[2], &away, &off_force, &gone));
+                let here = walked(&on_place, &parted, &force, &gone);
+                let on = there.filter(|x| x.0 > here.0).unwrap_or(here);
+                let big = force.iter().chain(&off_force).map(|x| libm::fabs(*x)).fold(back.asked.max(from.asked), f64::max);
+                before = Some([on_force, off_force.clone(), away.clone()]);
+                alike = if there.is_some() && on.0 > ROUNDING * big && libm::fabs(on.0 - went) <= SAME * on.0 { alike + 1 } else { 0 };
+                went = on.0;
+                let walks = there.is_some() && (on.0 > STANDS * big || alike > 0);
+                if moved <= REPEATS * swing && !walks {
+                    return Ok(Some(Rest { on: (back, parted, force), off: (from, away, off_force), rounds: round, gone }));
+                }
+                if round == MOST_ROUNDS || alike == ALIKE {
+                    let on = walks.then(|| (c.list[c.pairs[joint.small.blocks[on.1].pair].contact].bodies, on.2));
+                    return Err(FeaError::SwingNotSettled { rounds: round, off: moved / swing, on, steady: alike == ALIKE, by: 0.0 });
+                }
+            }
+            Err(FeaError::SwingNotSettled { rounds: MOST_ROUNDS, off: 0.0, on: None, steady: false, by: 0.0 })
+        };
+        // How far two goes of the swing are apart, as a share of what they say.
+        let tells = |a: &Result<Rest, FeaError>, b: &Result<Rest, FeaError>| -> f64 {
+            let share = |x: f64, y: f64, least: f64| if x == y { 0.0 } else { libm::fabs(x - y) / libm::fabs(y).max(least) };
+            match (a, b) {
+                (Ok(a), Ok(b)) => {
+                    let mut most = 0.0f64;
+                    for (a, b) in [(&a.on, &b.on), (&a.off, &b.off)] {
+                        most = most.max(apart(&a.2, &b.2) / b.2.iter().map(|x| libm::fabs(*x)).fold(f64::MIN_POSITIVE, f64::max));
+                        for (j, (x, y)) in a.0.reads.iter().zip(&b.0.reads).enumerate() {
+                            let least = 0.01 * w.bolts[j].0.force;
+                            most = most.max(share(x[0], y[0], least)).max(share(libm::hypot(x[1], x[2]), libm::hypot(y[1], y[2]), least));
+                        }
+                    }
+                    most
+                }
+                (Err(FeaError::SwingNotSettled { on: Some((_, x)), .. }), Err(FeaError::SwingNotSettled { on: Some((_, y)), .. })) => share(*x, *y, f64::MIN_POSITIVE),
+                _ => f64::INFINITY,
+            }
+        };
+        let mut parts = 1;
+        let rest = match swung(1, parted.clone(), force.clone())? {
+            Some(x) => x,
+            None => {
+                let mut last: Option<Result<Rest, FeaError>> = None;
+                parts = PARTS;
+                loop {
+                    let now = match swung(parts, parted.clone(), force.clone()) {
+                        Err(e) if !matches!(e, FeaError::SwingNotSettled { steady: true, .. }) => return Err(e),
+                        x => x.map(|x| x.expect("only one part is too few")),
+                    };
+                    let by = last.as_ref().map_or(f64::INFINITY, |x| tells(x, &now));
+                    if by <= PARTS_TELL {
+                        break now?;
+                    }
+                    if parts == MOST_PARTS {
+                        // It walks whichever way it is gone through, and only how far is not known so closely.
+                        return Err(match now {
+                            Err(FeaError::SwingNotSettled { rounds, off, on, steady, .. }) if by.is_finite() => FeaError::SwingNotSettled { rounds, off, on, steady, by },
+                            _ => FeaError::SwingPartsTell { parts, by },
+                        });
+                    }
+                    last = Some(now);
+                    parts *= 2;
+                }
+            }
+        };
+        (history.rounds, history.let_go, history.parts) = (rest.rounds, rest.gone, parts);
+        loose.clone_from(&rest.off.0.reads);
+        (parted, force) = (rest.on.1, rest.on.2);
+        (start, asked) = (rest.on.0.start, rest.on.0.asked);
+        history.steps[of - 1] = joint.seen(&start, &parted, &force);
+        carried[of - 1] = rest.on.0.reads;
+        other = Some((rest.off.0.start, rest.off.1, rest.off.2, rest.off.0.asked));
     }
     history.bolts = (0..count)
         .map(|j| {
             let (b, x) = (&w.bolts[j].0, &joint.cuts[j]);
-            BoltResult { body: b.body, axis: x.axis, asked: b.force, step: b.step, short: short[j], at: x.at, forces: carried.iter().map(|r| r[j][0]).collect(), across: carried.iter().map(|r| libm::hypot(r[j][1], r[j][2])).collect(), other: loose.get(j).map(|r| r[0]) }
+            BoltResult { body: b.body, axis: x.axis, asked: b.force, step: b.step, short: short[j], at: x.at, forces: carried.iter().map(|r| r[j][0]).collect(), across: carried.iter().map(|r| libm::hypot(r[j][1], r[j][2])).collect(), other: loose.get(j).map(|r| r[0]), d: 0.0, shank: None }
         })
         .collect();
     let stand = |(set, f): &(Vec<f64>, Vec<f64>), p: &Put, start: &[f64], parted: &[f64], force: &[f64], asked: f64| -> Result<Stand, FeaError> {
