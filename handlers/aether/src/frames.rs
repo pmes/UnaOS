@@ -309,6 +309,11 @@ fn too_many(what: &str) {
     }
 }
 
+/// The size context `id` was last laid out at.
+pub(crate) fn view_size(id: ContextId) -> Option<(u32, u32)> {
+    TREE.with(|t| t.borrow().views.get(&id).map(|v| v.size))
+}
+
 pub(crate) fn drop_view(id: ContextId) {
     TREE.with(|t| t.borrow_mut().views.remove(&id));
 }

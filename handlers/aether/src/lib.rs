@@ -270,12 +270,6 @@ impl AetherEngine {
         }
     }
 
-    fn hit_text(&mut self, x: f64, y: f64) -> Option<selection::Hit> {
-        self.ensure_painted();
-        let layout = self.layout_tree.as_ref()?;
-        selection::hit(layout, &render::text_boxes(), (self.scroll_x, self.scroll_y), x, y)
-    }
-
     /// The whole block a triple click selects: its first and last boundary points.
     fn block_range(&self, block: usize) -> Option<(selection::Point, selection::Point)> {
         let doc = self.document.as_ref()?;
@@ -291,19 +285,21 @@ impl AetherEngine {
         let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         self.button_down = true;
         if self.pdf.is_some() { return self.pdf_press(x, y, clicks, shift); } // PDF4 (SR324)
+        self.press_in(x, y);
+        let home = self.pressed_document();
         // AETHERSTYLE3 (SR103): a press on a scroll container's scrollbar drags its thumb, or pages the
         // track toward the press; it starts no selection.
         if self.scrollbar_press(x, y) {
             return;
         }
         let Some(hit) = self.hit_text(x, y) else {
-            selection::set(None);
+            selection::set_of(home, None);
             self.sel_drag = None;
             self.sel_changed();
             return;
         };
         if shift {
-            if let Some(cur) = selection::get() {
+            if let Some(cur) = selection::get_of(home) {
                 selection::set(Some(selection::Selection { anchor: cur.anchor, focus: hit.point }));
                 self.sel_drag = Some(SelDrag { granularity: 1, lo: cur.anchor, hi: cur.anchor });
                 self.sel_changed();
@@ -331,7 +327,7 @@ impl AetherEngine {
             _ => 1,
         };
         self.last_press = Some((now, x, y, clicks));
-        if !self.in_frame(x, y) { self.press_at(x, y, clicks, self.shift_held); }
+        self.press_at(x, y, clicks, self.shift_held);
     }
 
     /// Pointer motion (viewport px). While the button is held, extends the selection's focus to the
@@ -347,7 +343,7 @@ impl AetherEngine {
         }
         let Some(drag) = self.sel_drag else { return };
         let Some(hit) = self.hit_text(x, y) else { return };
-        let Some(doc) = self.document.clone() else { return };
+        let Some(doc) = self.document.as_ref().map(|d| d.node_at(html_core::NodeId(self.pressed_document()))) else { return };
         let ord = selection::order(&doc);
         let before = doc.with_doc(|d, _| match (ord.key(d, hit.point), ord.key(d, drag.lo)) {
             (Some(a), Some(b)) => a < b,
@@ -423,8 +419,8 @@ impl AetherEngine {
     pub fn select_all(&mut self) {
         let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         if self.pdf.is_some() { return self.pdf_select_all(); } // PDF4 (SR324)
-        let Some(doc) = self.document.clone() else { return };
-        let root = doc.select_first("body").map(|b| b.as_node().clone()).ok().or_else(|| doc.first_child());
+        let Some((doc, _)) = self.focused_document() else { return };
+        let root = js::dom::body_of(doc.id().0).map(|b| doc.node_at(html_core::NodeId(b))).or_else(|| doc.first_child());
         let Some(root) = root else { return };
         let len = root.with_doc(|d, id| selection::node_length(d, id.0));
         let id = root.id().0;
@@ -440,10 +436,7 @@ impl AetherEngine {
     pub fn selected_text(&self) -> String {
         let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         if let Some(p) = &self.pdf { return p.selected_text(); } // PDF4 (SR324)
-        match (&self.layout_tree, &self.document) {
-            (Some(l), Some(d)) => selection::selection_text(l, d),
-            _ => String::new(),
-        }
+        self.focused_document().map(|(d, l)| selection::selection_text(l, &d)).unwrap_or_default()
     }
 
     /// `BrowserCopy`: the selected text for the shell's clipboard, as `BrowserClipboardSet`; None when

@@ -933,7 +933,8 @@ into the page's ledger at its next request or script (`security::drain`). Proces
 - [ ] Open beside it, by name: a font file one page has fetched is there for any other by its address (AETHER-FONT-STORE-SITE).
 - [x] **What documents tell each other (AETHER-FRAME-LEAK, LEDGER SR1741).** Five smaller leaks beside the open one:
   `document.activeElement` answers the iframe, never the element inside; an event's `relatedTarget` is null across documents and
-  its `view` is its own document's window; `getSelection()` in a frame of another origin is null, not the page's;
+  its `view` is its own document's window; each document has a selection of its own and no script gets one
+  of another origin's (SR1886; before it there was one, and a foreign frame got null);
   `document.currentScript` and `execCommand` keep to their own document. The readers found clean are in
   `docs/dev/evidence/wave36-seat/aetherfix/leaks.txt`.
 - [x] **A number is no key (AETHER-ID-OWNER, LEDGER SR1770).** The natives behind message ports, workers, channels, locks,

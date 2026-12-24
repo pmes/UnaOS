@@ -37,6 +37,7 @@ pub(super) fn members(vm: &mut Vm, id: ContextId, g: Obj) {
     for name in ["scroll", "scrollTo", "scrollBy"] {
         member_op(vm, g, id, name, 0, w_scroll);
     }
+    member_op(vm, g, id, "getSelection", 0, w_get_selection);
     for name in ["scrollX", "scrollY", "pageXOffset", "pageYOffset"] {
         member_accessor(vm, g, id, name, w_offset, Some(w_replace), false);
     }
@@ -51,6 +52,15 @@ fn w_scroll(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 fn w_offset(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let at = offset(slot_id(vm, ctx));
     Ok(num(if matches!(slot_str(vm, ctx, 1).as_str(), "scrollX" | "pageXOffset") { at.0 } else { at.1 }))
+}
+
+/// `getSelection()` of a frame's window (SR1886): its own document's.
+fn w_get_selection(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let id = slot_id(vm, ctx);
+    if !same_origin(incumbent(vm), id) || tree::get(id).is_none() {
+        return Ok(Value::Null);
+    }
+    Ok(dom::selection::selection_of(vm, document_of(id)))
 }
 
 /// The frame of this engine that `el` is the document element of.

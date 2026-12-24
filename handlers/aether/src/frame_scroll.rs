@@ -90,6 +90,15 @@ fn laid(id: ContextId, reach: (f64, f64)) {
     });
 }
 
+/// Context `id`'s box is painted again; its layout is as it was.
+pub(crate) fn paint_again(id: ContextId) {
+    frames::scrolls(|s| {
+        if !s.moved.contains(&id) {
+            s.moved.push(id);
+        }
+    });
+}
+
 fn reach(id: ContextId) -> (f64, f64) {
     frames::scrolls(|s| s.at.get(&id).and_then(|a| a.reach).map_or((0.0, 0.0), |r| r.0))
 }
