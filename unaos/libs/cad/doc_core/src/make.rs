@@ -308,21 +308,27 @@ pub(crate) fn ramp_note(op: &Op, m: &Machine, p: &Program, tol: make_core::Tol) 
 /// The moves of `ops` one after another, each with the tool the one before left in the spindle; where one tool does several, the spindle
 /// runs through (MAKE-FOLLOW SR1957). One operation: make_core's own program of it.
 pub(crate) fn generate_all(ops: &[Op], m: &Machine, tol: make_core::Tol) -> Result<Program, Refusal> {
-    use make_core::{Move, Spin};
+    use make_core::Move;
     let mut whole = Program::new(m.units);
     let mut m = m.clone();
     for op in ops {
-        let mut p = make_core::generate(op, &m, tol)?;
+        let p = make_core::generate(op, &m, tol)?;
         for mv in &p.moves {
             if let Move::ToolChange { tool } = mv {
                 m.loaded = Some(*tool);
             }
         }
-        if whole.moves.last() == Some(&Move::Spindle(Spin::Off)) && matches!(p.moves.first(), Some(Move::Spindle(_))) {
-            whole.moves.pop();
-            p.moves.remove(0);
-        }
-        whole.moves.append(&mut p.moves);
+        append(&mut whole, p);
     }
     Ok(whole)
+}
+
+/// `p` after `whole`; where one tool does both, the spindle runs through.
+pub(crate) fn append(whole: &mut Program, mut p: Program) {
+    use make_core::{Move, Spin};
+    if whole.moves.last() == Some(&Move::Spindle(Spin::Off)) && matches!(p.moves.first(), Some(Move::Spindle(_))) {
+        whole.moves.pop();
+        p.moves.remove(0);
+    }
+    whole.moves.append(&mut p.moves);
 }

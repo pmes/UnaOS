@@ -1,0 +1,29 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point a sketch=s x=0 y=0
+point b sketch=s x=80 y=0
+point c sketch=s x=80 y=50
+point e sketch=s x=0 y=50
+line l1 sketch=s a=a b=b
+line l2 sketch=s a=b b=c
+line l3 sketch=s a=c b=e
+line l4 sketch=s a=e b=a
+extrude plate sketch=s outer=l1 dir=[0 0 1] length=12
+chamfer ease on=plate edges=[[edge [extrude cap_end 0 0] [swept extrude l1]] [edge [extrude cap_end 0 0] [swept extrude l3]]] d1=1.5 d2=1.5
+hole sunk on=plate face=[extrude cap_end 0 0] at=[20 15] d=6.6 depth=thru csink=[12.6 90]
+pattern row of=sunk kind=linear dir=[1 0 0] spacing=20 count=3
+hole seat on=plate face=[extrude cap_end 0 0] at=[40 35] d=6.6 depth=thru cbore=[11 6]
+machine mill name="mill" kind=mill3 kinematics=cartesian units=mm envelope=[[-100 -100 -60] [150 150 80]] safe_z=30 power=spindle power_max=24000 ask_above=20000 loaded=1
+axis axis=x min=-100 max=150 max_feed=5000 max_accel=500 rapid=8000
+axis axis=y min=-100 max=150 max_feed=5000 max_accel=500 rapid=8000
+axis axis=z min=-60 max=80 max_feed=2000 max_accel=300 rapid=4000
+tool number=1 kind=drill dc=6.6 lf=60 apmx=10 nof=2 sig=2.0594885173533086
+tool number=2 kind=chamfer dc=16 tip=2 angle=90 lf=30 apmx=4 nof=3
+tool number=3 kind=flat_end dc=11 lf=40 apmx=6 nof=4 sig=0 cc=yes
+stock shape=box size=[80 50 12] origin=[0 0 0]
+setup under=3
+drill bores on=row peck=4 tool=1 feed=300 plunge=120 rpm=3000
+drill bore on=seat peck=4 tool=1 feed=300 plunge=120 rpm=3000
+countersink heads on=row tool=2 feed=200 plunge=80 rpm=1500
+bevel edges on=ease tool=2 feed=500 plunge=150 rpm=4000
+counterbore well on=seat tool=3 feed=200 plunge=60 rpm=1200

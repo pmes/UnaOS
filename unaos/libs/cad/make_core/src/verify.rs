@@ -349,7 +349,7 @@ pub fn verify_after(
     // The stock, cut.
     let stock = if later { f.clone().left(after.before, 0.25 * fc.cell, tol, &mut |s| watch(0.1 * s)).map_err(cannot)? } else { f.clone().filled(&st) };
     let from = if later { 0.1 } else { 0.0 };
-    let (cut, _, touch) = sim::run(p, m, stock, &[], setup, params, tol, &mut |f| watch(from + (0.4 - from) * f)).map_err(cannot)?;
+    let (cut, taken_by, touch) = sim::run(p, m, stock, &[], setup, params, tol, &mut |f| watch(from + (0.4 - from) * f)).map_err(cannot)?;
     if let Some(t) = touch {
         // Whose metal it is: the finished part's, where that lies as near.
         let near = crate::holder::near(fc.cell);
@@ -363,6 +363,14 @@ pub fn verify_after(
     let cell3 = fc.cell * fc.cell * fc.cell;
     let mut from: Option<Vec3> = None;
     let mut taken = cut.per_move.iter().peekable();
+    // A cone fed down on a hole's mouth cuts with its side; what may not be under it is metal at its middle (MAKE-SINK-BEVEL SR1965).
+    if let Some(k) = taken_by.iter().position(|b| b.core) {
+        let at = cut.per_move[k].at;
+        let n = tool_at(p, m, at);
+        if m.tool(n).is_some_and(|t| t.centre_cutting != Some(true)) {
+            return Err(Refusal::PlungeInMetal { at, tool: n });
+        }
+    }
     for (at, mv) in p.moves.iter().enumerate() {
         let took = match taken.peek() {
             Some(t) if t.at == at => taken.next().map_or(0.0, |t| t.removed_mm3),
@@ -379,7 +387,7 @@ pub fn verify_after(
         let straight_down = from.is_some_and(|a| (to.xy() - a.xy()).length() <= tol.lin && to.z < a.z - tol.lin);
         if straight_down && matches!(mv, Move::Linear { .. }) && took > cell3 {
             let n = tool_at(p, m, at);
-            if m.tool(n).is_some_and(|t| !crate::op::centre_cutting(t)) {
+            if m.tool(n).is_some_and(|t| t.kind != crate::ToolKind::Chamfer && !crate::op::centre_cutting(t)) {
                 return Err(Refusal::PlungeInMetal { at, tool: n });
             }
         }

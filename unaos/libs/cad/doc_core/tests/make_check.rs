@@ -302,6 +302,10 @@ fn a_check_names_the_very_document_it_was_made_for() {
         assert_ne!(t, text, "{what}");
         assert_ne!(other(t), source(&d), "{what}");
     }
+    // A comment at a line's end is dropped by the reader and changes nothing that is made: it alone does not make a check stale.
+    let end = text.replace("setup under=3", "setup under=3 # on two strips");
+    assert_ne!(end, text);
+    assert_eq!(other(end), source(&d));
     // A machine out of a library: the text says only its name.
     struct Shelf(&'static str);
     impl doc_core::Lib for Shelf {

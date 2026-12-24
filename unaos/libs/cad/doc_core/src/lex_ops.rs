@@ -64,6 +64,7 @@ pub(super) fn op_stmt(verb: &str, f: &mut Fields) -> Result<Read, Refusal> {
         "contour" => !typed(&["profile", "top", "depth", "side"]),
         "pocket" => !typed(&["outline", "islands", "top", "depth"]),
         "slice" => !typed(&["triangles"]), // MAKE-PRINT (SR1961)
+        "countersink" | "counterbore" | "bevel" => true, // MAKE-SINK-BEVEL (SR1965)
         "turn" => true, // MAKE-TURN (SR1959): it has no typed form
         _ => false,
     };
@@ -111,6 +112,12 @@ fn from_op(verb: &str, f: &mut Fields) -> Result<crate::follow::FromOp, Refusal>
         let (overhang, air) = (far(f, "overhang", crate::follow::OVERHANG)?, far(f, "air", crate::follow::AIR)?);
         let up = f.opt("up").map(|v| nums::<3>(&v, "up", line)).transpose()?.unwrap_or([0.0, 0.0, 1.0]);
         return Ok(FromOp::Slice { chord, up, print: make_core::print::Print { params, overhang, air } });
+    }
+    // MAKE-SINK-BEVEL (SR1965)
+    if matches!(verb, "countersink" | "counterbore" | "bevel") {
+        let tool = f.u32("tool")?;
+        let feeds = Feeds { feed: f.f64("feed")?, plunge: f.f64("plunge")?, rpm: f.f64("rpm")? };
+        return Ok(if verb == "bevel" { FromOp::Bevel { tool, feeds } } else { FromOp::Sink { bore: verb == "counterbore", tool, feeds } });
     }
     let peck = if verb == "drill" { f.f64("peck")? } else { 0.0 };
     let stepover = if verb == "pocket" { f.f64("stepover")? } else { 0.0 };
@@ -321,6 +328,12 @@ pub(super) fn tool_stmt(f: &mut Fields) -> Result<Stmt, Refusal> {
     let kind = f.pick("kind", &TOOL_KINDS)?;
     if kind == make_core::ToolKind::Turning {
         turning_tool(f, number) // MAKE-TURN (SR1959)
+    } else if kind == make_core::ToolKind::Chamfer {
+        // MAKE-SINK-BEVEL (SR1965): `kind=chamfer dc= tip=<how wide its flat point is> angle=<its cone's whole angle, degrees> lf= apmx= nof= [cc=]`.
+        let (dc, tip, angle, lf, apmx) = (f.f64("dc")?, f.f64("tip")?, f.f64("angle")?, f.f64("lf")?, f.f64("apmx")?);
+        let nof = int_max(&f.req("nof")?, "nof", line, u8::MAX as u64, f.lin)? as u8;
+        let centre_cutting = f.opt("cc").map(|v| pick(&v, "cc", line, &YESNO)).transpose()?;
+        Ok(Stmt::Tool(Tool { number, kind, dc, lf, apmx, nof, sig: angle.to_radians(), ramp_deg: Some(tip), centre_cutting }))
     } else {
         let dc = f.f64("dc")?;
         let lf = f.f64("lf")?;

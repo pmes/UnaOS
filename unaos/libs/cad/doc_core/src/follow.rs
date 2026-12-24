@@ -36,6 +36,9 @@ pub enum FromOp {
     Drill { peck: f64, tool: u32, feeds: Feeds },
     Pocket { stepover: f64, chord: f64, climb: bool, tool: u32, feeds: Feeds },
     Contour { chord: f64, tool: u32, feeds: Feeds },
+    /// MAKE-SINK-BEVEL (SR1965): [`crate::rims`]; `bore`: the counterbore, else the countersink.
+    Sink { bore: bool, tool: u32, feeds: Feeds },
+    Bevel { tool: u32, feeds: Feeds },
     /// MAKE-PRINT (SR1961): `slice <id> on=<body> <a slice's figures> chord= [overhang=<deg>] [air=<mm2>] [up=[x y z]]`: the body meshed
     /// within `chord`, `up` of the design upwards, its lowest point on the bed and its box in the bed's middle.
     Slice { chord: f64, up: [f64; 3], print: make_core::print::Print },
@@ -66,7 +69,7 @@ impl Lent<'_> {
         self.turn.map_or(p, |t| t.apply_point(p))
     }
     /// How a hole stands on this side: its mouth, the way into the body and the way a slot points.
-    fn stands<'p>(&self, p: &'p crate::hole::Placed) -> (Vec3, Vec3, Vec3, &'p crate::hole::Hole) {
+    pub(crate) fn stands<'p>(&self, p: &'p crate::hole::Placed) -> (Vec3, Vec3, Vec3, &'p crate::hole::Hole) {
         let (mouth, into, way, h) = p.stands();
         (self.point(mouth), self.way(into), self.way(way), h)
     }
@@ -255,10 +258,14 @@ pub(crate) fn follow(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol)
                 tips.push((Vec2::new(q.x, q.y), tip));
             }
             let mut notes = Vec::new();
+            // A step of its own on the same feature cuts the head.
+            let cut = |bored: bool| lent.doc.stmts.iter().any(|s| matches!(s.evaluated(), Stmt::From { on: o, op: FromOp::Sink { bore, .. }, .. } if o == on && *bore == bored));
             match h.head {
                 Head::Plain => {}
+                Head::Cbore { .. } if cut(true) => {}
+                Head::Csink { .. } if cut(false) => {}
                 Head::Cbore { .. } => notes.push(alloc::format!("only the bore of {name} is drilled; its counterbore is still to cut, with pocket on={on}")),
-                Head::Csink { .. } => notes.push(alloc::format!("only the bore of {name} is drilled; its countersink is still to cut by hand, for no countersinking tool can be named here")),
+                Head::Csink { .. } => notes.push(alloc::format!("only the bore of {name} is drilled; its countersink is still to cut, with countersink on={on} and a tool of kind=chamfer")),
             }
             if h.depth.is_some() && h.tip.is_none() && point(t.sig) > tol.lin {
                 notes.push(alloc::format!("{name} has a flat floor and the drill a point, so metal is left round its floor; the drill goes no deeper than the floor"));
@@ -284,7 +291,7 @@ pub(crate) fn follow(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol)
                 let (d, deep) = match h.head {
                     Head::Plain => (h.size.mm(), h.depth),
                     Head::Cbore { d, h } => (d, Some(h)),
-                    Head::Csink { .. } => return Err(no(alloc::format!("{name} has a countersink, and an end mill cuts no sloped wall; drill its bore with drill on={on}, and cut the countersink by hand"))),
+                    Head::Csink { .. } => return Err(no(alloc::format!("{name} has a countersink, and an end mill cuts no sloped wall; drill its bore with drill on={on}, and cut the countersink with countersink on={on}"))),
                 };
                 let across = into.cross(way);
                 let r = 0.5 * d;
@@ -342,7 +349,8 @@ pub(crate) fn follow(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol)
             }
             Ok((ops, Vec::new()))
         }
-        FromOp::Turn { .. } | FromOp::Slice { .. } => Err(Fault::NotSweep),
+        FromOp::Sink { bore, tool, feeds } => crate::rims::sink(lent, name, &at, *bore, *tool, feeds, m, top, tol),
+        FromOp::Turn { .. } | FromOp::Slice { .. } | FromOp::Bevel { .. } => Err(Fault::NotSweep),
         FromOp::Contour { chord, tool, feeds } => {
             if !(*chord > tol.lin) {
                 return Err(Fault::Make(make_core::Refusal::BadParameter { what: "chord not positive" }));
@@ -365,6 +373,9 @@ fn covered(b: &Brep, l: &[Vec3], g: &dyn Fn(Vec3) -> Vec3, z: f64, tol: Tol) -> 
 pub(crate) fn made(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol) -> Result<(make_core::Program, Vec<String>, Option<Frame>), Fault> {
     if let FromOp::Turn { .. } = how {
         return crate::turning::turned(lent, how, on, m, tol).map(|(p, n, at)| (p, n, Some(at)));
+    }
+    if let FromOp::Bevel { tool, feeds } = how {
+        return crate::rims::bevel(lent, on, *tool, feeds, m, tol).map(|(p, n)| (p, n, None));
     }
     if let FromOp::Slice { chord, up, print } = how {
         return printed(lent, on, *chord, *up, print, m, tol).map(|(p, n, at)| (p, n, Some(at)));

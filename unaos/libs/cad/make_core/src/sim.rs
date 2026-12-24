@@ -597,6 +597,8 @@ pub(crate) struct Bite {
     pub removed: f64,
     pub deep: f64,
     pub at: Vec3,
+    /// MAKE-SINK-BEVEL (SR1965): a move straight down whose tool's own middle met metal.
+    pub core: bool,
 }
 
 /// The exact signed distance of the stock (negative inside).
@@ -625,7 +627,8 @@ fn box2(dx: f64, dz: f64) -> f64 {
 #[derive(Clone, Copy, Debug)]
 enum Profile {
     /// The rectangle (hc = 0) or the pentagon with the point at the tip (hc > 0), radius `r`, top at `top`.
-    Poly { r: f64, hc: f64, top: f64 },
+    /// `t`: the point is flat, this far from the axis (MAKE-SINK-BEVEL SR1965).
+    Poly { r: f64, hc: f64, top: f64, t: f64 },
     /// The 2D capsule of (0, r)–(0, top), radius `r`.
     Capsule { r: f64, top: f64 },
     /// MAKE-HOLDER (SR1963): a section of a holder, radius `r0` at `z0` above the tip and `r1` at `z1`: convex, and nothing below `z0`.
@@ -636,11 +639,12 @@ impl Profile {
     fn of(t: &Tool, tol: Tol) -> Option<Profile> {
         let r = t.radius();
         match t.kind {
-            ToolKind::FlatEnd => Some(Profile::Poly { r, hc: 0.0, top: t.lf.max(tol.lin) }),
+            ToolKind::FlatEnd => Some(Profile::Poly { r, hc: 0.0, top: t.lf.max(tol.lin), t: r }),
             ToolKind::Drill => {
                 let hc = if t.sig > tol.ang && t.sig < PI - tol.ang { r / tan(0.5 * t.sig) } else { 0.0 };
-                Some(Profile::Poly { r, hc, top: t.lf.max(hc + tol.lin) })
+                Some(Profile::Poly { r, hc, top: t.lf.max(hc + tol.lin), t: 0.0 })
             }
+            ToolKind::Chamfer => t.tip().map(|tip| Profile::Poly { r, hc: t.cone(), top: t.lf.max(t.cone() + tol.lin), t: if tip > 2.0 * tol.lin { 0.5 * tip } else { 0.0 } }),
             ToolKind::BallEnd => Some(Profile::Capsule { r, top: t.lf.max(r) }),
             ToolKind::Nozzle | ToolKind::Beam | ToolKind::Torch | ToolKind::Turning => None,
         }
@@ -672,7 +676,7 @@ impl Profile {
     /// The same profile with its constant-radius top raised by `dz` (the vertical sweep).
     fn stretched(self, dz: f64) -> Profile {
         match self {
-            Profile::Poly { r, hc, top } => Profile::Poly { r, hc, top: top + dz },
+            Profile::Poly { r, hc, top, t } => Profile::Poly { r, hc, top: top + dz, t },
             Profile::Capsule { r, top } => Profile::Capsule { r, top: top + dz },
             // Never asked: a section is swept straight up or down as along any slope ([`Swept::distance`]).
             Profile::Section { .. } => self,
@@ -683,8 +687,9 @@ impl Profile {
     fn sdf(&self, rho: f64, z: f64) -> f64 {
         let rho = fabs(rho);
         match *self {
-            Profile::Poly { r, hc, top } if hc <= 0.0 => box2(rho - r, (-z).max(z - top)),
-            Profile::Poly { r, hc, top } => poly_sdf((rho, z), &[(0.0, 0.0), (r, hc), (r, top), (-r, top), (-r, hc)]),
+            Profile::Poly { r, hc, top, .. } if hc <= 0.0 => box2(rho - r, (-z).max(z - top)),
+            Profile::Poly { r, hc, top, t } if t > 0.0 => poly_sdf((rho, z), &[(-t, 0.0), (t, 0.0), (r, hc), (r, top), (-r, top), (-r, hc)]),
+            Profile::Poly { r, hc, top, .. } => poly_sdf((rho, z), &[(0.0, 0.0), (r, hc), (r, top), (-r, top), (-r, hc)]),
             Profile::Capsule { r, top } => hypot(rho, z - z.clamp(r, top)) - r,
             Profile::Section { r0, r1, z0, z1 } => poly_sdf((rho, z), &[(-r0, z0), (r0, z0), (r1, z1), (-r1, z1)]),
         }
@@ -1023,8 +1028,9 @@ pub(crate) fn cell_of(p: &Program, m: &Machine, cell: Option<f64>, tol: Tol) -> 
             }));
             let dc = used
                 .filter_map(|n| m.tool(n))
-                .filter(|t| matches!(t.kind, ToolKind::FlatEnd | ToolKind::BallEnd | ToolKind::Drill))
-                .map(|t| t.dc)
+                .filter(|t| matches!(t.kind, ToolKind::FlatEnd | ToolKind::BallEnd | ToolKind::Drill | ToolKind::Chamfer))
+                // A chamfer is a fraction of its tool's width.
+                .map(|t| if t.kind == ToolKind::Chamfer { 0.5 * t.dc } else { t.dc })
                 .filter(|d| d.is_finite() && *d > tol.lin)
                 .fold(f64::INFINITY, f64::min);
             if !dc.is_finite() {
@@ -1133,6 +1139,13 @@ pub(crate) fn run(
             }
         }
         let eng = engagement(&field, &placed, s, prof.r(), tol);
+        let core = t.kind == ToolKind::Chamfer && matches!(mv, Move::Linear { .. }) && (to.xy() - s.xy()).length() <= tol.lin && to.z < s.z - tol.lin && {
+            let (n, c) = (ceil((s.z - to.z) / (0.5 * h)) as usize, 0.5 * t.tip().unwrap_or(0.0));
+            (0..=n).any(|k| {
+                let z = to.z + (s.z - to.z) * k as f64 / n as f64;
+                [(0.0, 0.0), (c, 0.0), (-c, 0.0), (0.0, c), (0.0, -c)].iter().any(|(x, y)| field.sample(Vec3::new(to.x + x, to.y + y, z)) < -1e-3 * h)
+            })
+        };
         let mut removed = 0.0;
         let mut bite = Bite::default();
         for path in pieces(&placed, s, chord, tol) {
@@ -1157,6 +1170,7 @@ pub(crate) fn run(
         removed_mm3 += removed;
         max_engagement = max_engagement.max(eng);
         bite.removed = removed;
+        bite.core = core;
         bites.push(bite);
         per_move.push(MoveSim { at: i, removed_mm3: removed, engagement: eng });
         pos = Some(to);

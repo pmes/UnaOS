@@ -139,6 +139,7 @@ mod study; // VUGSTUDYSOLVE (SR1371)
 mod suggest;
 pub mod sweep; // SWEEP-PATH (SR1629)
 pub mod thread; // THREAD-CALLOUT (SR1671)
+pub mod rims; // MAKE-SINK-BEVEL (SR1965)
 pub mod sides; // MAKE-SIDES (SR1964)
 mod words; // DEBUG-NAMES (SR1758)
 mod write;
@@ -970,7 +971,7 @@ pub(crate) const AXES: [(&str, AxisId); 6] = [
     ("b", AxisId::B),
     ("c", AxisId::C),
 ];
-pub(crate) const TOOL_KINDS: [(&str, ToolKind); 7] = [
+pub(crate) const TOOL_KINDS: [(&str, ToolKind); 8] = [
     ("flat_end", ToolKind::FlatEnd),
     ("ball_end", ToolKind::BallEnd),
     ("drill", ToolKind::Drill),
@@ -978,6 +979,7 @@ pub(crate) const TOOL_KINDS: [(&str, ToolKind); 7] = [
     ("beam", ToolKind::Beam),
     ("torch", ToolKind::Torch),
     ("turning", ToolKind::Turning), // MAKE-TURN (SR1959)
+    ("chamfer", ToolKind::Chamfer), // MAKE-SINK-BEVEL (SR1965)
 ];
 pub(crate) const SIDES: [(&str, Side); 2] = [("outside", Side::Outside), ("inside", Side::Inside)];
 /// The fold composed SR479 / SR483 onto the document: a pocket's `climb=` and a face's `along=` words.

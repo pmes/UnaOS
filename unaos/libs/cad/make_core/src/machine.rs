@@ -84,6 +84,9 @@ pub enum ToolKind {
     /// MAKE-TURN (SR1959): a lathe's tool for the outside. Its fields then say: `dc` twice the nose's radius (RE), `sig` the leading
     /// edge's angle in DEGREES (KAPR), `ramp_deg` the trailing edge's, the steepest it can go down behind a crest; [`Tool::turning`].
     Turning,
+    /// MAKE-SINK-BEVEL (SR1965): a tool with a cone at its end, for a countersink or a chamfer. `sig` is the cone's whole angle, `dc` its widest,
+    /// and `ramp_deg` says how wide its flat point is ([`Tool::tip`]).
+    Chamfer,
 }
 
 /// A tool, its fields named by ISO 13399's property symbols.
@@ -261,7 +264,8 @@ impl Machine {
             h.byte(t.nof);
             h.f(t.sig);
             // A turning tool's second angle is its shape (MAKE-TURN SR1959); no other tool's digest is changed.
-            if t.kind == ToolKind::Turning {
+            // Nor is a chamfering tool's flat point (MAKE-SINK-BEVEL SR1965).
+            if matches!(t.kind, ToolKind::Turning | ToolKind::Chamfer) {
                 h.f(t.ramp_deg.unwrap_or(0.0));
             }
         }

@@ -74,3 +74,10 @@ fn frames_of_item_3() {
     shot("03-flange-two-sides", (700.0, 470.0), Dialect::LinuxCnc);
     shot("03-shaft-and-keyway", (700.0, 470.0), Dialect::LinuxCnc);
 }
+
+#[test]
+#[ignore = "writes frames"]
+fn frames_of_item_4() {
+    shot("04-plate-rims", (700.0, 470.0), Dialect::LinuxCnc);
+    shot("04-ring-rims", (700.0, 470.0), Dialect::LinuxCnc);
+}

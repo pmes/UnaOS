@@ -339,6 +339,18 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 return;
             }
             w.f("dc", t.dc);
+            if t.kind == make_core::ToolKind::Chamfer {
+                // MAKE-SINK-BEVEL (SR1965): the angle in degrees as it was written, to the last figure that a turn keeps.
+                w.f("tip", t.ramp_deg.unwrap_or(0.0));
+                w.f("angle", crate::rims::written(t.sig));
+                w.f("lf", t.lf);
+                w.f("apmx", t.apmx);
+                w.u("nof", t.nof as u64);
+                if let Some(c) = t.centre_cutting {
+                    w.w("cc", word_of(&YESNO, c));
+                }
+                return;
+            }
             w.f("lf", t.lf);
             w.f("apmx", t.apmx);
             w.u("nof", t.nof as u64);
@@ -462,11 +474,21 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 w.f("rpm", *rpm);
                 return;
             }
+            // MAKE-SINK-BEVEL (SR1965)
+            if let FromOp::Sink { tool, feeds, .. } | FromOp::Bevel { tool, feeds } = op {
+                w.head(match op { FromOp::Sink { bore: true, .. } => "counterbore", FromOp::Sink { .. } => "countersink", _ => "bevel" }, id);
+                w.w("on", on);
+                w.u("tool", *tool as u64);
+                w.f("feed", feeds.feed);
+                w.f("plunge", feeds.plunge);
+                w.f("rpm", feeds.rpm);
+                return;
+            }
             let (verb, chord, tool, feeds) = match op {
                 FromOp::Drill { tool, feeds, .. } => ("drill", None, tool, feeds),
                 FromOp::Pocket { chord, tool, feeds, .. } => ("pocket", Some(chord), tool, feeds),
                 FromOp::Contour { chord, tool, feeds } => ("contour", Some(chord), tool, feeds),
-                FromOp::Turn { .. } | FromOp::Slice { .. } => return,
+                FromOp::Turn { .. } | FromOp::Slice { .. } | FromOp::Sink { .. } | FromOp::Bevel { .. } => return,
             };
             w.head(verb, id);
             w.w("on", on);

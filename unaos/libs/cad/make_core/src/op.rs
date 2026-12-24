@@ -74,6 +74,12 @@ pub enum Op {
 
 /// The toolpath for `op` on `m`, or the refusal by name.
 pub fn generate(op: &Op, m: &Machine, tol: Tol) -> Result<Program, Refusal> {
+    // A cone leaves no upright wall and no flat floor, and its own figures are not an end mill's (MAKE-SINK-BEVEL SR1965).
+    if let Op::Contour { tool, .. } | Op::Pocket2_5D { tool, .. } | Op::Face { tool, .. } | Op::Rest { tool, .. } = op {
+        if m.tool(*tool).is_some_and(|t| t.kind == crate::ToolKind::Chamfer) {
+            return Err(Refusal::BadParameter { what: "a chamfering tool for an upright wall" });
+        }
+    }
     match op {
         Op::Drill { points, top, depth, peck, tool, feeds } => drill(m, points, *top, *depth, *peck, *tool, feeds, tol),
         Op::Contour { profile, top, depth, side, tool, feeds } => {
