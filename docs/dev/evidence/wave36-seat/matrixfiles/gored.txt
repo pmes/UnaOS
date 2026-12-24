@@ -13,3 +13,6 @@ F10 window.rs: what did not go in a lot is not counted -> RED keytoggle_delete_a
 F11 mend.rs: after a lot the folders are not put in order -> RED mend_a_lot_is_what_a_walk_says; put back same bytes
 F12 bin.rs: a lot that goes back leaves its notes -> RED bin::tests::hosttrash_a_lot_is_as_one_by_one; put back same bytes
 F13 browse.rs: everything is the Trash too -> RED keyboard_a_lot_and_the_sizes, keyboard_five_thousand_at_once; put back same bytes
+F14, F15, FINDER-NOT-OVER (SR1919):
+F14 finder.rs: rename looks and then renames, as before -> RED finder::tests::findernotover_nothing_is_lost_to_a_verb; put back same bytes
+F15 finder.rs: a copy goes into whatever is there -> RED finder::tests::findernotover_nothing_is_lost_to_a_verb; put back same bytes

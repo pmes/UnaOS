@@ -325,8 +325,20 @@ impl Bin for HostTrash {
     }
 }
 
-/// `src` becomes `dst`, never in place of something: in one step where the system can, else after a look.
-fn rename_new(src: &str, dst: &str) -> std::io::Result<()> {
+#[cfg(test)]
+thread_local! {
+    /// A test's: told of the place something is about to be put at, after everything that is looked at before.
+    pub(crate) static JUST_BEFORE: std::cell::RefCell<Option<Box<dyn FnMut(&Path)>>> = const { std::cell::RefCell::new(None) };
+}
+/// Called with the place right before it is taken.
+pub(crate) fn just_before(_dst: &Path) {
+    #[cfg(test)]
+    JUST_BEFORE.with_borrow_mut(|h| h.iter_mut().for_each(|h| h(_dst)));
+}
+
+/// `src` becomes `dst`, never in place of something, a link to nowhere included: in one step where the system can, else after a look.
+pub(crate) fn rename_new(src: &Path, dst: &Path) -> std::io::Result<()> {
+    just_before(dst);
     #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
     {
         use rustix::fs::{CWD, RenameFlags, renameat_with};
@@ -430,7 +442,7 @@ impl TrashFs for HostFs {
         DirBuilder::new().mode(0o700).create(path).map_err(|e| format!("no Trash can be made on its disk ({})", words(e)))
     }
     fn rename(&mut self, src: &str, dst: &str) -> Result<(), String> {
-        rename_new(src, dst).map_err(|e| if e.kind() == ErrorKind::AlreadyExists { format!("{dst} already exists") } else { words(e) })
+        rename_new(Path::new(src), Path::new(dst)).map_err(|e| if e.kind() == ErrorKind::AlreadyExists { format!("{dst} already exists") } else { words(e) })
     }
     fn set_attr(&mut self, _: &str, _: &str, _: Attr) -> Result<(), String> {
         Err("no attributes".into())
@@ -651,7 +663,7 @@ mod tests {
         let (p, _) = place();
         let (a, b) = (p.top.join("home/a.txt"), p.top.join("home/b.txt"));
         std::fs::write(&b, "theirs").unwrap();
-        assert_eq!(rename_new(a.to_str().unwrap(), b.to_str().unwrap()).unwrap_err().kind(), ErrorKind::AlreadyExists);
+        assert_eq!(rename_new(&a, &b).unwrap_err().kind(), ErrorKind::AlreadyExists);
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "theirs");
         assert!(a.exists());
     }
