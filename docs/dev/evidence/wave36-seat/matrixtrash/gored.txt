@@ -23,3 +23,10 @@ G20 window.rs: the by-size tree does not follow an emptying -> the same RED.
 G21 trash.rs: `Agreed` with an open field and a Default -> two of its three doc tests RED: they compile, and must not.
 G22 window.rs: what a folder held is not taken from the counted Trash -> trashplace_the_by_size_view_follows_a_put_back RED.
 G23 face.rs: no client for the Trash's pictures -> trashplace_has_pictures_from_outside_the_window RED.
+G24 thumb_core poster.rs: a dark first picture is not noticed -> films films_what_is_shown RED, and three more.
+G25 poster.rs: one step darker counts as seen -> films_what_is_shown RED (its last but two case).
+G26 poster.rs: a keyframe is looked at twice -> the same RED (its count of pictures decoded).
+G27 matrix thumbs.rs: what a stopped search has is kept -> fresh films_a_search_broken_off_is_not_kept RED: the black picture would have stayed. (It had stayed
+    GREEN: every stop fell into the first picture. The stops are spread over the film's whole time now.)
+G28 thumb_core store.rs: a film's rule number as before -> fresh films_only_a_films_kept_picture_is_made_again RED.
+G29 gneiss_pal image.rs: the coded picture's peak is read -> heic heifpeak_only_the_box_counts RED.

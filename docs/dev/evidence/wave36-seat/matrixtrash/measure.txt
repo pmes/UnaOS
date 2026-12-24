@@ -20,3 +20,22 @@ MEASURE blocks and entries mended 4040824 1010103, walked 4040824 1010103
 The 17 MB between are mostly the window's own pictures (7.6 MB each); on a tree of 20,301 entries, after a frame had been drawn, 20 Deletes added 52 KB.
 A Delete looks at 4 entries, 5 when it makes the Trash, whatever the thing holds; the rename's own are beside that. Counting anew was 3.3 to 6.3 s in the
 runs here. A Ctrl+Z right after is within one frame, too.
+
+FILMS (SR1860). Release, films made up with ffmpeg (films.sh's commands are in films.txt), load 7 to 8: four other programs were building, and this process gets
+about one core whatever it asks. Processor time, the middle of 5, three runs: handlers/matrix/tests/film_cost.rs.
+A 4K HEVC film, 12 s, a keyframe a second     processor           against light    decoded   read
+  light from the start                        258 to 260 ms       1                1         187 KB, 14 reads (as before this rule)
+  fading in at its start (the usual one)      547 to 553          2.1              2         279 KB, 24
+  dark to its half                            953 to 964          3.7              4         286 KB, 32
+  dark throughout                             1155 to 1173        4.5: THE BOUND   4         274 KB, 31
+One budget for all of it: 16 MB read, 2 s spent, one flag. A film with one keyframe that begins dark: 0.9 (one picture; owed FILM-DARK-ONE-KEY).
+A two-hour WebM of 8 Mb/s without Cues, dark: 558 reads, 11.5 MB (light: 6 and 102 KB). It is paid once: what was found is kept.
+TOLD TO STOP, one maker, at 10 to 90 % of a film's time, by the clock, at most: 4K HEVC 307 to 369 ms, light or dark alike; 1080p AV1 191 to 255, VP9 116 to 184,
+  H.264 106 to 164, HEVC 80 to 170. It is one picture's decode: STATED, not cured. No decoder was touched and no thread is ended.
+THE FIRST SCREEN, 900 x 600, 48 films of 720p and 1080p: 6.9 and 7.8 s in two runs, by three makers (the default here). By makers alone, without the window: one 4.17 and
+  4.55 s, two 3.98 and 4.14, three 4.55 and 4.27; the processor time is 3.8 to 4.4 s in all in each. So two would give the same HERE, for the machine was full;
+  on an idle one it was not measured. The default is not changed. With 4K HEVC among them 10.2 s, of 4K alone 15.6: such a film says it may hold 215 of the
+  320 MB, so they are made one at a time, where it held 86 to 96. Owed: FILM-4K-HOLD. Longest frame of the face 5.0 and 12.9 ms, the most memory 59 and 73 MB (125 with 4K).
+RULE NUMBERS are per kind now: films 4, everything else stays 3. The 5,000 photos keep their pictures and cost nothing; and today nothing is kept from one run of a
+  program to the next anyway (memory only).
+HEIF-STREAM-PEAK (SR1861): peak-rig/peak.py, its table peak-rig/peak.txt.
