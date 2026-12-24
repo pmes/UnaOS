@@ -179,6 +179,18 @@ pub(super) fn curve_surface(c: &Curve, s: &Surface, tol: Tol) -> Result<Meet, Re
     }
 }
 
+/// BALL-FACE-POLE (SR1933): how a line or a circle meets a ball, answered as torcut.rs `pierces` answers of a ring.
+pub(crate) fn on_ball(c: &Curve, s: &Surface, tol: Tol) -> Result<Option<Option<Vec<(f64, bool)>>>, Refusal> {
+    Ok(match c {
+        Curve::Line { .. } | Curve::Circle { .. } => match curve_surface(c, s, tol)? {
+            Meet::On => Some(None),
+            Meet::At(ts) => Some(Some(ts)),
+            Meet::Open => None,
+        },
+        _ => None,
+    })
+}
+
 pub(super) fn wrap(a: f64) -> f64 {
     let r = libm::fmod(a, TAU);
     if r < 0.0 { r + TAU } else { r }
@@ -211,8 +223,9 @@ pub(super) fn edge_meets(
     };
     if let Meet::Open = meet {
         let why = match (&face.surface, &e.curve) {
-            (_, Curve::Torus(_) | Curve::Spoke(_) | Curve::Lean(_)) | (Surface::Torus { .. }, _) => near::RING_NEAR, // CUT-TORUS (SR1721)
             (Surface::Sphere { .. }, _) => BALL_NEAR,
+            (_, Curve::Torus(k)) if k.major == 0.0 => BALL_NEAR, // BALL-FACE-POLE (SR1933): a scallop's edge on a ball
+            (_, Curve::Torus(_) | Curve::Spoke(_) | Curve::Lean(_)) | (Surface::Torus { .. }, _) => near::RING_NEAR, // CUT-TORUS (SR1721)
             (_, Curve::ConeCyl(_)) => TAPER_NEAR,
             (Surface::Cone { .. }, _) => ON_CONE,
             (_, Curve::Ellipse { .. }) => SLOPE_NEAR,

@@ -112,6 +112,11 @@ pub(crate) fn ring_label(off: f64) -> String {
     format!("section of a torus; the spline is within {off:.1e} mm of it")
 }
 
+/// BALL-FACE-POLE (SR1933): the same of a round cut beside a ball's middle.
+pub(crate) fn ball_label(off: f64) -> String {
+    format!("section of a ball and a cylinder; the spline is within {off:.1e} mm of it")
+}
+
 /// SPOKE (SR1755): the same of a square round cut's section of a torus.
 pub(crate) fn spoke_spline(c: &Spoke, t0: f64, t1: f64, tol: Tol) -> Result<(NurbsCurve, f64), Refusal> {
     let n = libm::ceil((t1 - t0) / c.piece() * 4.0).max(1.0) as usize;
@@ -208,7 +213,8 @@ pub(crate) fn exact(pts: &[Vec3], s: &[Surface; 2], tol: Tol) -> Result<Curve, S
         return taper(pts, s, tol);
     }
     // CUT-TORUS (SR1722)
-    if matches!(s, [Surface::Torus { .. }, Surface::Plane { .. } | Surface::Cylinder { .. }] | [Surface::Plane { .. } | Surface::Cylinder { .. }, Surface::Torus { .. }]) {
+    // BALL-FACE-POLE (SR1933): or a ball and a cylinder beside its middle.
+    if matches!(s, [Surface::Torus { .. }, Surface::Plane { .. } | Surface::Cylinder { .. }] | [Surface::Plane { .. } | Surface::Cylinder { .. }, Surface::Torus { .. }] | [Surface::Sphere { .. }, Surface::Cylinder { .. }] | [Surface::Cylinder { .. }, Surface::Sphere { .. }]) {
         return ring(pts, s, tol);
     }
     if !s.iter().all(|x| matches!(x, Surface::Cylinder { .. })) {

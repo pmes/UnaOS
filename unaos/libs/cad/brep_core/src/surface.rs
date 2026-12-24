@@ -265,6 +265,18 @@ pub fn intersect(a: &Surface, b: &Surface, tol: Tol) -> Result<Intersection, Ref
             let cs = torcut::sections(t, *major, *minor, Cutter::Round(*c, *r), tol)?;
             Ok(if cs.is_empty() { Intersection::Empty } else { Intersection::Curves(cs) })
         }
+        // BALL-FACE-POLE (SR1933): a cylinder beside a ball's middle, parallel to the line the ball was turned about. How nearly parallel: over the ball's own
+        // radius the two lines part by a thousandth of the tolerance at most ([`EVEN`]), or the edge would stand off the curve by many times that where the
+        // two meet at a shallow angle.
+        (Surface::Cylinder { f: c, r }, Surface::Sphere { f: s, r: big }) if c.z.cross(s.z).mag() * big <= EVEN * tol.lin && !through(c, s, tol) => {
+            // So near the middle that the edge's height all but stands still: no touch, as the ring's words would have it.
+            let (x, y, _) = c.local(s.o);
+            let cs = torcut::sections(s, 0.0, *big, Cutter::Round(*c, *r), tol).map_err(|e| match e {
+                Refusal::Undecided { .. } if libm::hypot(x, y) < 0.5 * libm::fabs(big - r) => Refusal::Unsupported(NEARLY_MIDDLE),
+                e => e,
+            })?;
+            Ok(if cs.is_empty() { Intersection::Empty } else { Intersection::Curves(cs) })
+        }
         // SPOKE (SR1755): a cylinder square to a torus's axis, both sides of the tube (bool/near.rs `meet_of` asks only for the side a face has).
         (Surface::Cylinder { .. }, Surface::Torus { .. }) if crate::spoke::square_cuts(a, b, [false; 2], tol).is_some() => {
             let cs = crate::spoke::square_cuts(a, b, [true; 2], tol).unwrap_or(Ok(Vec::new()))?;
@@ -357,6 +369,12 @@ pub(crate) fn through_middle(a: &Surface, b: &Surface, at: &[Vec3], tol: Tol) ->
         }
     }
     Ok(())
+}
+
+/// Whether a cylinder's line runs through a ball's middle, to the tolerance: then [`coaxial`] answers, and [`through_middle`] judges how nearly.
+fn through(c: &Frame, ball: &Frame, tol: Tol) -> bool {
+    let (x, y, _) = c.local(ball.o);
+    libm::hypot(x, y) <= tol.lin
 }
 
 /// Whether two frames' axes are one line.

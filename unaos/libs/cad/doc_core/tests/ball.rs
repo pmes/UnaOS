@@ -51,6 +51,32 @@ fn a_valve_body_as_drawn() {
     }
 }
 
+fn drawn_knob() -> String {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../docs/dev/evidence/wave36-seat");
+    let [kept, drawn] = [format!("{root}/vugball/parts/04-knob-blank.vug"), format!("{root}/vugedge/tried/04-knob-blank.vug.txt")].map(|p| std::fs::read_to_string(p).unwrap());
+    assert_eq!(kept, drawn, "the drawing, to the letter");
+    kept
+}
+
+/// BALL-FACE-POLE (LEDGER SR1933): the knob of the third ten as drawn, a domed top with eight scallops down its side; to a hand sum and to 40 million points
+/// (docs/dev/evidence/wave36-seat/vugball/run/sr1933-knob-count.rs.txt). And without its scallops, to its closed sum.
+#[test]
+fn a_knob_as_drawn() {
+    let text = drawn_knob();
+    let bare: String = text.lines().filter(|l| !l.starts_with("extrude scallop") && !l.starts_with("pattern grip")).map(|l| format!("{l}\n")).collect();
+    for (text, hand, counted) in [(&text, 18_848.527_952_983, Some(18_848.557)), (&bare, 21_822.864_779_822, None)] {
+        let r = doc(text);
+        assert!(r.failures.is_empty(), "{}", r.failures[0]);
+        let b = &r.bodies[0].brep;
+        validate(b, Tol::DEFAULT).unwrap();
+        assert!(tessellate(b, 0.1, Tol::DEFAULT).unwrap().mesh.boundary_loops().unwrap().is_empty());
+        let got = volume(b).unwrap();
+        println!("knob {got:.9}");
+        assert!((got / hand - 1.0).abs() < 1e-12, "{got} by hand {hand}");
+        assert!(counted.is_none_or(|c: f64| (got / c - 1.0).abs() < 1e-5), "{got} against the count");
+    }
+}
+
 /// SEAM-SPLIT-RIM (LEDGER SR1931): the neck's rim is in two pieces no name tells apart, and the drawing's one word, its two faces, is the whole of it. Written
 /// again and read again the word stays, and it still finds the rim when the sizes under it change.
 #[test]
@@ -80,18 +106,17 @@ fn one_name_for_a_rim_the_seam_parts() {
 fn what_is_refused_says_what_to_do() {
     let segment = |lo: f64, hi: f64| PI * (400.0 * (hi - lo) - (hi * hi * hi - lo * lo * lo) / 3.0);
     let through = 4.0 * PI / 3.0 * (8000.0 - 375f64.powf(1.5));
-    // Left: a dome keeps its top. A small flat takes the point away.
-    let said = doc(&knob(None, 0.0)).failures[0].to_string();
-    println!("{said}");
-    assert!(said.contains("line 14, way: a cut across a ball face that holds the point it was turned about") && said.contains("take the point away first by a small flat"), "{said}");
-    let r = doc(&knob(Some(19.99), 0.0));
-    assert!(r.failures.is_empty(), "{}", r.failures[0]);
-    let got = volume(&r.bodies[0].brep).unwrap();
-    assert!((got / (segment(-12.0, 19.99) - through) - 1.0).abs() < 1e-12, "{got}");
-    // A hole beside the middle; through it, above.
+    // Old -> new (BALL-FACE-POLE, SR1933): the dome that keeps its top was refused, "a cut across a ball face that holds the point it was turned about"; it builds, as with a small flat there.
+    for (top, z) in [(None, 20.0), (Some(19.99), 19.99)] {
+        let r = doc(&knob(top, 0.0));
+        assert!(r.failures.is_empty(), "{}", r.failures[0]);
+        let got = volume(&r.bodies[0].brep).unwrap();
+        assert!((got / (segment(-12.0, z) - through) - 1.0).abs() < 1e-12, "{got}");
+    }
+    // A hole beside the middle, across the line the ball was turned about; through the middle, above; along that line, `a_knob_as_drawn`.
     let said = doc(&knob(Some(19.0), 4.0)).failures[0].to_string();
     println!("{said}");
-    assert!(said.contains("passes beside the middle of a ball face, and its edge there is no circle") && said.contains("let its line run through the ball's middle"), "{said}");
+    assert!(said.contains("passes beside the middle of a ball face at a slant to the line the ball was turned about") && said.contains("let its line run through the ball's middle, or along the line the ball was turned about"), "{said}");
 }
 
 /// A study of a cut ball stops before the mesher, which would read its slanted edges as others; an uncut one goes on as it did.
@@ -104,6 +129,14 @@ fn a_cut_ball_is_not_studied() {
     let said = solve_study(&cut.studies[0], Limits::new(100_000, 1 << 30), Tol::DEFAULT).err().expect("refused").to_string();
     println!("{said}");
     assert!(said.contains("is a ball face with a cut in it (a neck on a ball, a cross hole through it, a flat on its side): this part can be modelled and exported but not yet studied"), "{said}");
+    // The same of a dome that keeps its top, and of a knob with scallops (BALL-FACE-POLE, SR1933).
+    let tops = [doc(&format!("{}{}", knob(None, 0.0), study.replace("face=[swept revolve top]", "face=[swept revolve foot]"))), doc(&format!("{}material m1 of=knob lib=steel-s235\nstudy t1 of=knob h=5\nsupport root study=t1 kind=fixed face=[swept revolve g0]\nload tip study=t1 face=[swept revolve g0] force=[0 0 -100]\n", drawn_knob()))];
+    for r in tops {
+        assert!(r.failures.is_empty(), "{}", r.failures[0]);
+        assert!(matches!(forecast_study(&r.studies[0], Tol::DEFAULT), Some(Err(_))), "the forecast too");
+        let said = solve_study(&r.studies[0], Limits::new(100_000, 1 << 30), Tol::DEFAULT).err().expect("refused").to_string();
+        assert!(said.contains("is a ball face with a cut in it"), "{said}");
+    }
     let whole: String = knob(Some(16.0), 0.0).lines().filter(|l| !["sketch h", "point c ", "circle w", "extrude "].iter().any(|p| l.starts_with(p))).map(|l| format!("{l}\n")).collect();
     let whole = doc(&format!("{whole}{study}"));
     assert!(whole.failures.is_empty(), "{}", whole.failures[0]);

@@ -112,6 +112,7 @@ mod regularise;
 mod seam; // SEAM-TURN (SR1652)
 mod split;
 pub use near::{BALL_NEAR, CONE_NEAR, CROSS_NEAR, OVER_BEND, RING_NEAR, SLOPE_NEAR, TAPER_NEAR};
+pub(crate) use meet::on_ball; // BALL-FACE-POLE (SR1933)
 pub(crate) use meet::curve_dist; // SEAM-SPLIT-RIM (SR1931): fillet/opened.rs asks whether two edges are of one curve
 use meet::{Meet, by_first, curve_param, curve_surface, edge_cross, edge_meets, edge_param, line_circle3, param_tol, wrap};
 use near::{face_clear, misses};
@@ -641,6 +642,31 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                             let ring = |f: &Face, o: &Surface| ok(o) && whole_ring(f, &c, tol);
                             // CUT-BALL-FACE (SR1930): any circle on a ball, which both faces' roads split by.
                             let ball = [sa, sb].iter().any(|s| s.kind() == SurfaceKind::Sphere);
+                            // BALL-FACE-POLE (SR1933): an edge through a pole both faces hold is known here, before the point is asked about as a crossing.
+                            for (k, i, own, other, g) in [(a, fa, &geo[0][fa], sb, &geo[1][fb]), (b, fb, &geo[1][fb], sa, &geo[0][fa])] {
+                                let f = &k.faces[i];
+                                let Some((rd, uv)) = f.uv.and_then(|uv| crate::trim::Round::face(&f.surface, &uv).map(|s| (s, uv))).filter(|x| x.0.is_ball()) else { continue };
+                                let ends: Vec<Vec3> = k.face_loops(i as u32).flat_map(|l| &k.loops[l as usize].coedges).map(|&c| k.vertices[k.coedge_ends(c).0 as usize].p).collect();
+                                if !crate::trim::poles_held(&rd, &uv, &ends, tol) {
+                                    return Err(Refusal::Unsupported(crate::trim::ON_POLE));
+                                }
+                                for v in [uv.v0, uv.v1].into_iter().filter(|&v| rd.at(v) <= tol.lin) {
+                                    let p = rd.f.o + rd.f.z * (rd.m * v.signum());
+                                    // A scallop's wall is square to the ball there, and its edge as far off as the wall.
+                                    let off = if let Curve::Torus(_) = c { other.distance(p) } else { curve_dist(&c, p) };
+                                    if !rd.rung(&c) && off <= tol.lin && in_face(own, p, tol)? != Where::Outside && in_face(g, p, tol)? != Where::Outside {
+                                        return Err(Refusal::Unsupported(crate::trim::BY_POLE));
+                                    }
+                                }
+                            }
+                            // And where a scallop's edge crosses itself on the ball.
+                            if let (true, Curve::Torus(k)) = (ball, &c) {
+                                for (t, said) in k.crossings() {
+                                    if in_face(&geo[0][fa], k.point(t), tol)? != Where::Outside && in_face(&geo[1][fb], k.point(t), tol)? != Where::Outside {
+                                        return Err(said);
+                                    }
+                                }
+                            }
                             if !ball && !flat && !ring(&a.faces[fa], sb) && !ring(&b.faces[fb], sa) {
                                 return Err(Refusal::Unsupported(ON_CONE));
                             }

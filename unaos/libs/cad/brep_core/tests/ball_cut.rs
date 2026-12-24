@@ -169,7 +169,8 @@ fn a_ball_read_as_a_ring_of_no_radius() {
 fn near_a_pole_the_margin_is_stated() {
     let neck = bar(Vec3::ZERO, Vec3::X, 6.0, 40.0, 0.0);
     // The flat at the top leaves a disc of radius rho round the pole.
-    for (rho, ok) in [(1e-2, true), (1.2e-6, true), (0.8e-6, false)] {
+    // Old -> new (BALL-FACE-POLE, SR1933): the dome itself, last here, was refused by `trim::ON_POLE`; it builds, its pole a corner of the face.
+    for (rho, ok) in [(1e-2, true), (1.2e-6, true), (0.0, false)] {
         let hi = (R * R - rho * rho as f64).sqrt();
         // A disc smaller than the tolerance is no profile to turn: the face is made by hand from the wider one's.
         let b = if ok { barrel(-H, hi, 0.0) } else { whole_top() };
@@ -177,7 +178,7 @@ fn near_a_pole_the_margin_is_stated() {
         if ok {
             near(volume(&got.unwrap()).unwrap(), segment(-H, hi) - through(6.0) / 2.0, 1e-11, &format!("{rho}"));
         } else {
-            assert_eq!(got, Err(Refusal::Unsupported(trim::ON_POLE)));
+            near(volume(&got.unwrap()).unwrap(), segment(-H, R) - through(6.0) / 2.0, 1e-11, "the dome");
         }
     }
 }

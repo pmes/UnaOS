@@ -40,3 +40,10 @@ fn picture(name: &str, to: (f64, f64)) {
 fn frames_the_valve_body() {
     picture("10-valve-body", (560.0, 330.0));
 }
+
+/// BALL-FACE-POLE (SR1933): the knob of the third ten, as drawn.
+#[test]
+#[ignore = "writes frames"]
+fn frames_the_knob() {
+    picture("04-knob-blank", (560.0, 250.0));
+}

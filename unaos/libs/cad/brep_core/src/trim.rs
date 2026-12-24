@@ -33,7 +33,12 @@
 //!
 //! CUT-BALL-FACE (LEDGER SR1930): a SPHERE face is walked as a torus whose ring has no radius: r0 = 0 and m the ball's radius, so v is the latitude
 //! and the distance from the axis m cos v, which is nothing at the two poles only. A circle through both poles stands where a cylinder's line does,
-//! one about the axis where its rim does, and any other is a [`Bow`] (ballcut.rs). Always `Traced`. Refused: one that comes to a pole ([`ON_POLE`]).
+//! one about the axis where its rim does, and any other is a [`Bow`] (ballcut.rs). Always `Traced`.
+//!
+//! BALL-FACE-POLE (LEDGER SR1933): a pole the face holds is a vertex its seam runs to, and in (u, v) the whole side v = +-pi / 2: no edge runs along it, so the
+//! loop's u would not come back. [`unrolled`] lays a level [`Piece`] there ([`Piece::pole`]), from the meridian the loop comes up to the one it leaves by, with the
+//! region on its left ([`Round::round_pole`]). Its distance from the axis is nothing, so it has no length, area or volume; it closes the walk. Refused: an
+//! edge that passes a pole the face holds and is no meridian ([`BY_POLE`]), and a face that holds a pole no edge runs to ([`ON_POLE`]).
 
 use crate::Refusal;
 use crate::curve::{Curve, Frame};
@@ -43,7 +48,7 @@ use crate::surface::Surface;
 use crate::topo::{Brep, UvBox};
 use alloc::vec::Vec;
 use core::cmp::Ordering;
-use core::f64::consts::{PI, TAU};
+use core::f64::consts::{FRAC_PI_2, PI, TAU};
 use geom_core::{Tol, Vec3};
 
 /// The sentence for a cut whose region goes all the way round the axis with no seam to bound it.
@@ -62,8 +67,12 @@ pub const ON_AXIS: &str = "a cut across a rounding that comes to a point (the co
 pub const WHOLE_TUBE: &str = "a cut takes a whole ring out of a pipe's bend or a round bar's: make it in two steps, or draw what is left as pieces";
 
 /// CUT-BALL-FACE (LEDGER SR1930): the sentence for a cut of a ball face that holds one of its poles.
-pub const ON_POLE: &str = "a cut across a ball face that holds the point it was turned about (the top of a dome, the end of a knob): that is not built yet; \
-                           draw the ball turned about another line, so that a flat or a neck stands at both ends of that line, or take the point away first by a small flat";
+pub const ON_POLE: &str = "a cut across a ball face that holds the point it was turned about, and no edge of the face runs to that point: that is not built; draw the ball as \
+                           an outline turned right round";
+
+/// BALL-FACE-POLE (LEDGER SR1933): the sentence for a cut whose edge runs through that point, or as near it as cannot be told apart.
+pub const BY_POLE: &str = "the edge of a cut runs through the point a ball face was turned about (the top of a dome, the end of a knob), or within the tolerance of it: \
+                           move the cut a little to one side, or let a flat hold the whole line the ball was turned about";
 
 /// CUT-BALL-FACE (SR1930): how far, in millimetres, a circle on a ball may stray from one about the axis, or from one through the poles, and be read
 /// as that: a thousandth of the tolerance, as two rounds of one width (SR1816). Past it the exact reading takes over, and agrees there.
@@ -165,6 +174,25 @@ impl Round {
     pub(crate) fn level_v(&self, f: &Frame, r: f64) -> f64 {
         libm::atan2((f.o - self.f.o).dot(self.f.z), r)
     }
+    /// BALL-FACE-POLE (SR1933): the pole of a ball, +pi / 2 or -pi / 2, that `p` is; None for any other point, or surface.
+    pub fn pole(&self, p: Vec3) -> Option<f64> {
+        let (x, y, z) = self.f.local(p);
+        (self.is_ball() && libm::hypot(x, y) <= NEARLY).then_some(if z > 0.0 { FRAC_PI_2 } else { -FRAC_PI_2 })
+    }
+    /// BALL-FACE-POLE (SR1933): the u gained along the pole `v` by a loop that comes to it at angle `from` and leaves at `to`, the region on its left: back
+    /// round the upper pole, on round the lower one, by more than nothing and at most a whole turn (a seam, met and left at one angle).
+    pub(crate) fn round_pole(&self, v: f64, from: f64, to: f64) -> f64 {
+        let up = v > 0.0;
+        let d = if up { from - to } else { to - from };
+        let d = libm::fmod(libm::fmod(d, TAU) + TAU, TAU);
+        let d = if d <= 1e-9 { d + TAU } else { d };
+        if up { -d } else { d }
+    }
+    /// The angle about the axis an edge at one u stands at: read off its middle, which is no pole.
+    pub(crate) fn rung_u(&self, c: &Curve, ta: f64, tb: f64) -> f64 {
+        let (x, y, _) = self.f.local(c.point((ta + tb) * 0.5));
+        libm::atan2(y, x)
+    }
     /// Whether an edge of the face stands at one u: a line, a torus's circle about its tube, or a ball's through both its poles.
     pub fn rung(&self, c: &Curve) -> bool {
         match c {
@@ -231,6 +259,13 @@ pub struct Piece {
     pub ub: f64,
     pub vb: f64,
     pub bow: Option<Bow>,
+}
+
+impl Piece {
+    /// BALL-FACE-POLE (SR1933): whether this is a pole of a ball face, no edge's.
+    pub fn pole(&self, s: &Round) -> bool {
+        s.is_ball() && self.bow.is_none() && self.va == self.vb && libm::fabs(self.va) == FRAC_PI_2
+    }
 }
 
 fn arc_advance(cf_z_dot: f64, ta: f64, tb: f64) -> f64 {
@@ -326,7 +361,25 @@ pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
             let z = |t: f64| if rd.m > 0.0 { rd.v_of(e.curve.point(t)) } else { (e.curve.point(t) - fr.o).dot(fr.z) };
             let (vs, _) = b.coedge_ends(ce);
             let (sx, sy, _) = fr.local(b.vertices[vs as usize].p);
-            let ang = libm::atan2(sy, sx);
+            let mut ang = libm::atan2(sy, sx);
+            // BALL-FACE-POLE (SR1933): between the edge that comes to a pole and the one that leaves it, the pole itself.
+            if let Some(v) = rd.pole(b.vertices[vs as usize].p) {
+                let k = ces.iter().position(|&x| x == ce).unwrap_or(0);
+                let before = ces[(k + ces.len() - 1) % ces.len()];
+                let at = |c: u32| {
+                    let e = &b.edges[b.coedges[c as usize].edge as usize];
+                    let (ta, tb) = b.coedge_range(c);
+                    rd.rung(&e.curve).then(|| rd.rung_u(&e.curve, ta, tb))
+                };
+                let (Some(from), Some(to)) = (at(before), at(ce)) else { return Err(Refusal::Unsupported(BY_POLE)) };
+                // A reversed face's loops run back, the region on their right.
+                let adv = if f.reversed { -rd.round_pole(v, to, from) } else { rd.round_pole(v, from, to) };
+                let um = uv.u0 + libm::fmod(libm::fmod(from + adv * 0.5 - uv.u0, TAU) + TAU, TAU);
+                info.push((true, adv, v, v, um, from, adv * 0.5, None));
+            }
+            if rd.is_ball() && rd.rung(&e.curve) {
+                ang = rd.rung_u(&e.curve, ta, tb);
+            }
             match e.curve {
                 ref c if rd.rung(c) => {
                     let (va, vb) = if rd.m > 0.0 { rd.rung_v(c, ta, tb) } else { (z(ta), z(tb)) };
@@ -473,6 +526,11 @@ pub fn whole_along(b: &Brep, fi: u32, u: f64, v0: f64, v1: f64, tol: Tol) -> boo
     !joint && vs.iter().all(|v| *v <= v0 + tol.lin || *v >= v1 - tol.lin) && vs.iter().filter(|v| **v > mid).count() % 2 == 1
 }
 
+/// BALL-FACE-POLE (SR1933): whether ball face box `uv` may be walked: at each end it keeps Tol.lin clear of the pole there, or a vertex among `ends` is that pole.
+pub fn poles_held(s: &Round, uv: &UvBox, ends: &[Vec3], tol: Tol) -> bool {
+    [uv.v0, uv.v1].iter().all(|&v| s.at(v) > tol.lin || ends.iter().any(|&p| s.pole(p).is_some_and(|w| w * v > 0.0)))
+}
+
 /// The bounding box of unrolled loops on a face of frame `fr`.
 pub fn bounds(loops: &[Vec<Piece>], fr: &Frame) -> UvBox {
     let mut bx = UvBox { u0: f64::INFINITY, u1: f64::NEG_INFINITY, v0: f64::INFINITY, v1: f64::NEG_INFINITY };
@@ -579,7 +637,9 @@ pub const TOO_THIN: &str = "the cut leaves a strip of a round face thinner than 
 pub fn sample(loops: &[Vec<Piece>], s: &Round, tol: Tol) -> Result<(f64, f64), Refusal> {
     let fr = &s.f;
     let bx = bounds(loops, fr);
-    let r = s.slim(&bx);
+    // BALL-FACE-POLE (SR1933): a face that comes to its pole has no least radius: a thousandth of its largest is asked instead, and each point is
+    // held clear of every edge below.
+    let r = if s.is_ball() { s.slim(&bx).max(1e-3 * s.wide(&bx)) } else { s.slim(&bx) };
     let mut best: Option<(f64, f64, f64)> = None;
     for i in 1..32 {
         let Some(u) = clear_u(loops, fr, bx.u0 + (bx.u1 - bx.u0) * i as f64 / 32.0, tol.lin / r) else { continue };

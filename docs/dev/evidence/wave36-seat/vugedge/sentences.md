@@ -342,3 +342,14 @@ Where a piece of the rim is missing the old sentence stands.
 | the edge runs along a round face that has been cut or joined to, and a rounding or a chamfer does not follow it there; ..: the root of a neck on a ball, a hole's mouth in one | a rounding builds; a chamfer says it still |
 | two tapered or rounded faces lie on each other; make one a little larger, or draw both as one outline: two parts of one ball, each clear of the ball's poles | it builds; a part that holds a pole says it still |
 | nothing said | two ball faces there are of nearly one size and place, and not quite: give them the same middle and radius, or make one clearly larger |
+
+## L. A ball that keeps its poles (SR1933)
+
+| was said | is said now |
+|---|---|
+| a cut across a ball face that holds the point it was turned about (the top of a dome, the end of a knob): that is not built yet; .. (section I) | it builds |
+| a round hole or bar passes beside the middle of a ball face, and its edge there is no circle, ..: a scallop down the side of a knob, a hole down a dome beside its middle | it builds, where its line runs along the line the ball was turned about |
+| the same, at any other angle | a round hole or bar passes beside the middle of a ball face at a slant to the line the ball was turned about, and that edge is not built yet; let its line run through the ball's middle, or along the line the ball was turned about, or keep it clear of the ball |
+| nothing said | the edge of a cut runs through the point a ball face was turned about (the top of a dome, the end of a knob), or within the tolerance of it: move the cut a little to one side, or let a flat hold the whole line the ball was turned about |
+| nothing said | a round cut down the side of a ball just reaches the ball's widest place there, where its edge crosses itself: make the cut narrower or wider, or move it in or out, by a thousandth of the ball's radius at least |
+| a face from another program that holds a pole and has no edge to it (a STEP file so written is refused where it is read, by the face) | a cut across a ball face that holds the point it was turned about, and no edge of the face runs to that point: that is not built; draw the ball as an outline turned right round |

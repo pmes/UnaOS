@@ -1057,8 +1057,10 @@ fn uv_box(b: &Brep, s: &Surface, reversed: bool, loops: &[Vec<(u32, bool)>], tol
                 return Err("trimmed curved face");
             }
             let uv = UvBox { u0, u1, v0, v1 };
-            if brep_core::trim::Round::face(s, &uv).is_some_and(|rd| rd.is_ball() && rd.slim(&uv) <= tol.lin) {
-                return Err("cut ball face that comes to its pole");
+            // BALL-FACE-POLE (SR1933): a pole is taken where an edge of the face runs to it.
+            let ends: Vec<Vec3> = loops.iter().flatten().flat_map(|&(e, _)| b.edges[e as usize].v).map(|v| b.vertices[v as usize].p).collect();
+            if brep_core::trim::Round::face(s, &uv).is_some_and(|rd| rd.is_ball() && !brep_core::trim::poles_held(&rd, &uv, &ends, tol)) {
+                return Err("cut ball face that holds its pole, and no edge runs there");
             }
             Ok(uv)
         }

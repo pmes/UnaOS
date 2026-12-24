@@ -331,8 +331,8 @@ fn kind_words(k: SurfaceKind) -> &'static str {
 }
 
 /// CUT-BALL-FACE (LEDGER SR1930): what a round hole or bar says that passes beside a ball's middle.
-pub const BESIDE_MIDDLE: &str = "a round hole or bar passes beside the middle of a ball face, and its edge there is no circle, which is not built yet; let its line run \
-                                 through the ball's middle, or keep it clear of the ball";
+pub const BESIDE_MIDDLE: &str = "a round hole or bar passes beside the middle of a ball face at a slant to the line the ball was turned about, and that edge is not built yet; let its \
+                                 line run through the ball's middle, or along the line the ball was turned about, or keep it clear of the ball";
 
 /// RIM-OPENED (LEDGER SR1752): what a rim says that something stands across.
 pub const RIM_BLOCKED: &str = "something stands in the way of that rounding or chamfer: metal that stands proud across the rim (a fin, a key above its \

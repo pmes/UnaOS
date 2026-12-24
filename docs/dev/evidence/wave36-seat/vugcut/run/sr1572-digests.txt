@@ -184,3 +184,5 @@ wave36-seat/vugcross/parts/oil-hole-rounded.vug failures 0
   sh mass 4423c67d89cf6739 tess 34a3617348295f43
 wave36-seat/vugball/parts/10-valve-body.vug failures 0
   body mass 43c76b35fab047f5 tess 8f24d35e83fcb6fb
+wave36-seat/vugball/parts/04-knob-blank.vug failures 0
+  knob mass f004b4723c1e82c7 tess 1018cdfcbcae6123

@@ -68,3 +68,13 @@ take such a face and mesh another shape. Read in the code, not run.
 - **To take one later:** `Section::on_face(&curve, &Round::face(..))` gives the circle in the face's (u, v) as it does for a rounding's edges. The box is the bound of the loops, not the face. A cut face keeps clear of its poles.
 
 What brep_core's own mesher gives: the face laid out as a cut rounding is, nodes on the exact circle, divided further where it runs close by a pole. Closed at 0.3 and 0.05 mm (tests/ball_cut.rs `meshes`).
+
+## The same where the face holds a pole (SR1933)
+
+- **What is handed over.** A Sphere face whose box ends at v = +-pi / 2 and which is cut (`trim::is_cut`). The pole is a vertex; two edges of the face, great circles, end there, as in a turned dome. No vertex loop and no edge of no
+  length. A face split along the two is an ordinary one: only in (u, v) does the pole open into a whole side of the box, and `trim::unrolled` gives a level piece there that belongs to no edge (`Piece::pole`), so a row can be longer
+  than its loop has edges.
+- **A new edge kind on a ball.** A scallop's edge is `Curve::Torus`, a `TorusCut` with `major` 0: `TorusCut::surfaces` says a Sphere and a Cylinder. It closes on itself, or runs from a wall to a wall.
+- volmesh_core was not touched and compiles. doc_core's `cut_ball` stops the study and the forecast of these as of the others.
+- **What brep_core's own mesher gives.** The pole is cut off by a level ring of own nodes at half the way to the nearest other edge, a step at most, and a fan of triangles runs from it to the pole's vertex. The edges that run to the pole
+  have a node at that height, so the faces beside them have it too. Each edge has two triangles, no triangle is without area, none is turned over (0.3 and 0.05 mm).

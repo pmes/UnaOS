@@ -484,6 +484,10 @@ fn in_rev_box(s: &Surface, uv: &UvBox, p: Vec3, tol: Tol) -> Result<Where, Refus
         if v < uv.v0 - tv || v > uv.v1 + tv {
             return Ok(Where::Outside);
         }
+        // BALL-FACE-POLE (SR1933): a ball face that reaches its pole has it for a corner, whatever its u.
+        if matches!(s, Surface::Sphere { .. }) {
+            return Ok(Where::Boundary);
+        }
         return Err(Refusal::Undecidable);
     }
     let tu = tol.lin / rho;
@@ -530,6 +534,10 @@ fn in_cut(rd: &crate::trim::Round, pieces: &[Vec<crate::trim::Piece>], cells: &[
     let (a, b, _) = rd.f.local(p);
     let v = rd.v_of(p);
     if rd.at(v) <= tol.lin {
+        // BALL-FACE-POLE (SR1933): a pole the face holds is a corner of it.
+        if pieces.iter().flatten().any(|q| q.pole(rd) && q.va * v > 0.0) {
+            return Ok(Where::Boundary);
+        }
         return Ok(Where::Outside); // the cone's tip, or its other nappe: no cut face reaches it (trim.rs ON_TIP)
     }
     let u = libm::atan2(b, a);
@@ -564,7 +572,9 @@ pub(crate) fn outward(face: &Face, p: Vec3) -> Result<Vec3, Refusal> {
             let d = p - f.o;
             Ok((d - f.z * d.dot(f.z)).normalize()? * s)
         }
-        // MESH-QUADRIC (SR1522): the surface normal at the point's (u, v) (refused at a pole or an apex).
+        // BALL-FACE-POLE (SR1933): a ball's is the way out from its middle, at its poles too.
+        Surface::Sphere { f, .. } => Ok((p - f.o).normalize()? * s),
+        // MESH-QUADRIC (SR1522): the surface normal at the point's (u, v) (refused at an apex).
         s3 => {
             let (u, v) = s3.uv_raw(p);
             Ok(s3.normal(u, v)? * s)
@@ -760,7 +770,9 @@ mod tests {
                 assert_eq!(told(short), Ok(Where::Outside), "{s:?}, {short} mm short");
             }
             for short in [0.9e-6, 0.0, -0.9e-6, -1.1e-6, -0.5] {
-                assert_eq!(told(short), Err(Refusal::Undecidable), "{s:?}, {short} mm short");
+                // Old -> new for the ball's row (BALL-FACE-POLE, SR1933): Undecidable; its pole is a corner of the face.
+                let want = if matches!(s, Surface::Sphere { .. }) { Ok(Where::Boundary) } else { Err(Refusal::Undecidable) };
+                assert_eq!(told(short), want, "{s:?}, {short} mm short");
             }
         }
     }

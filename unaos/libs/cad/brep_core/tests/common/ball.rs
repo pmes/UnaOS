@@ -93,3 +93,39 @@ pub fn meshes(b: &Brep, what: &str) {
         }
     }
 }
+/// The ball from the flat z = lo up to its pole, turned about z from the direction `u`.
+pub fn dome(lo: f64, u: f64) -> Brep {
+    let rho = (R * R - lo * lo).sqrt();
+    let a = lo.atan2(rho);
+    let edges = vec![
+        Edge::Line { from: Vec2::new(0.0, lo), to: Vec2::new(rho, lo), src: EntityId(1) },
+        Edge::Arc { arc: Arc2 { centre: Vec2::ZERO, radius: R, start: a, sweep: PI / 2.0 - a }, src: EntityId(2) },
+        Edge::Line { from: Vec2::new(0.0, R), to: Vec2::new(0.0, lo), src: EntityId(4) },
+    ];
+    let x = v(u.cos(), u.sin(), 0.0);
+    revolve(&Profile { outer: Loop { edges, area: 1.0 }, holes: vec![] }, &Frame { o: Vec3::ZERO, x, y: Vec3::Z, z: x.cross(Vec3::Z) }, Vec2::ZERO, Vec2::new(0.0, 1.0), TAU, T).unwrap()
+}
+/// The whole ball, its poles on z.
+pub fn whole() -> Brep {
+    primitives::sphere(R, T).unwrap()
+}
+pub const BALL: f64 = 4.0 / 3.0 * PI * R * R * R;
+/// What a round of radius s whose line is parallel to z, l off it, takes from the ball above z = lo: its angle at each distance from z by the height there,
+/// summed on each stretch between the places where either changes its form, by steps that crowd to the stretch's ends (tanh-sinh), where the roots are.
+pub fn scallop(l: f64, s: f64, lo: f64) -> f64 {
+    let f = |rho: f64| {
+        let open = ((rho * rho + l * l - s * s) / (2.0 * rho * l).max(1e-300)).clamp(-1.0, 1.0).acos();
+        let h = (R * R - rho * rho).max(0.0).sqrt();
+        2.0 * open * rho * (h + h.min(-lo))
+    };
+    let foot = (R * R - lo * lo).max(0.0).sqrt();
+    let mut at: Vec<f64> = [0.0, (l - s).abs(), foot, l + s, R].into_iter().filter(|&x| x <= R && x <= l + s && (l < s || x >= l - s)).collect();
+    at.sort_by(f64::total_cmp);
+    at.windows(2).filter(|w| w[1] > w[0]).map(|w| {
+        let (m, h) = ((w[0] + w[1]) * 0.5, (w[1] - w[0]) * 0.5);
+        (-120..=120).map(|i| i as f64 / 32.0).map(|t| {
+            let u = PI / 2.0 * t.sinh();
+            f(m + h * u.tanh()) * h * PI / 2.0 * t.cosh() / u.cosh().powi(2) / 32.0
+        }).sum::<f64>()
+    }).sum()
+}
