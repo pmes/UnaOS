@@ -682,5 +682,5 @@ use chain::{chain_of, fillet_chain, run_of};
 use corner::*;
 use lathe::{is_lathe, lathe};
 use opened::{Rim, opened, rim};
-pub use opened::{rim_of, rim_pieces};
+pub use opened::{rim_of, rim_pieces, turn_of};
 use ring::*;

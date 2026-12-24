@@ -100,7 +100,7 @@ pub use conecyl::ConeCyl; // CONE-CYL (SR1665)
 pub use torcut::{Cutter, TorusCut}; // CUT-TORUS (SR1720)
 pub use spoke::{Spoke, square_cuts}; // SPOKE (SR1755)
 pub use lean::Lean; // SLANTED-ROUND (SR1813)
-pub use fillet::{chamfer, fillet, rim_of, rim_pieces};
+pub use fillet::{chamfer, fillet, rim_of, rim_pieces, turn_of};
 pub use mass::{Mass, area, centroid, inertia, properties, volume};
 pub use pattern::{InstanceFault, Layout, PatternRefusal, Patterned, ROW, Step, pattern, unchanged}; // VUGPATTERN (SR1350)
 pub use geom_core::{Plane, Quat, Transform}; // VUGPATTERN (SR1350): the motion argument types, geom_core's own

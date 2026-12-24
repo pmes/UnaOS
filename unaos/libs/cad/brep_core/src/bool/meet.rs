@@ -250,7 +250,7 @@ pub(super) fn edge_meets(
     Ok(out)
 }
 
-pub(super) fn curve_dist(c: &Curve, p: Vec3) -> f64 {
+pub(crate) fn curve_dist(c: &Curve, p: Vec3) -> f64 {
     match c {
         Curve::Line { o, dir } => {
             let d = p - *o;

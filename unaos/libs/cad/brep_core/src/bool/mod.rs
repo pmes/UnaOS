@@ -112,7 +112,8 @@ mod regularise;
 mod seam; // SEAM-TURN (SR1652)
 mod split;
 pub use near::{BALL_NEAR, CONE_NEAR, CROSS_NEAR, OVER_BEND, RING_NEAR, SLOPE_NEAR, TAPER_NEAR};
-use meet::{Meet, by_first, curve_dist, curve_param, curve_surface, edge_cross, edge_meets, edge_param, line_circle3, param_tol, wrap};
+pub(crate) use meet::curve_dist; // SEAM-SPLIT-RIM (SR1931): fillet/opened.rs asks whether two edges are of one curve
+use meet::{Meet, by_first, curve_param, curve_surface, edge_cross, edge_meets, edge_param, line_circle3, param_tol, wrap};
 use near::{face_clear, misses};
 use regularise::regularise;
 use split::face_subs;

@@ -87,14 +87,16 @@ fn five_of_the_fourth_ten_to_a_count() {
 fn what_stops_and_where() {
     for (sub, line, says) in [
         ("drawn/02-lifting-eye.vug.txt", 9, "must keep inside the rounding's full height"),
-        ("tried/02-neck-6-with-root.vug.txt", 19, "fits 2 edges of the body"),
+        // Old -> new (SEAM-SPLIT-RIM, SR1931): "fits 2 edges of the body, and no name tells them apart"; the name is the whole edge's now.
+        ("tried/02-neck-6-with-root.vug.txt", 19, "a rounding or a chamfer runs along a straight edge or a round one, and this edge is neither"),
         ("drawn/04-half-round-key.vug.txt", 27, "must pass wholly inside it"),
         ("tried/04-seat-on-straight.vug.txt", 27, "a round face and a round face cut into each other there along an edge that is not built"),
         ("drawn/06-connecting-rod.vug.txt", 9, "the body would be in 2 pieces"),
         ("tried/06-web-first-with-roots.vug.txt", 41, "the edge runs along a round face that has been cut or joined to"),
         ("tried/06-roots-in-outline.vug.txt", 26, "only touch along a line there"),
-        // Old -> new (CUT-BALL-FACE, SR1930): line 36, "that cut leaves a round face in a shape that is not built"; now its last line.
-        ("drawn/10-valve-body.vug.txt", 41, "fits 2 edges of the body"),
+        // Old -> new: line 36, "that cut leaves a round face in a shape that is not built" (CUT-BALL-FACE, SR1930); line 41, "fits 2 edges of the body"
+        // (SEAM-SPLIT-RIM, SR1931); now by the rounding.
+        ("drawn/10-valve-body.vug.txt", 41, "the edge runs along a round face that has been cut or joined to"),
     ] {
         let r = open(sub);
         let f = r.failures.first().unwrap_or_else(|| panic!("{sub} builds"));

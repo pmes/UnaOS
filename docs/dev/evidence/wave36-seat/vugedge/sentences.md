@@ -325,3 +325,12 @@ A name that fits no face still lists the body's faces, as before.
 | nothing said | a round or tapered face there runs nearly through the middle of a ball and not quite, so that its edge is not quite a circle: let its line run through the ball's middle |
 | that cut leaves a round face in a shape that is not built: an edge that is neither straight nor round against a ball | the edge of a cut runs into, or within the tolerance of, a ball face of the other body, where no exact point is known: that cut is not built yet: move it clear of the ball, or make that cut first |
 | a study of such a part: no part, so no sentence | study t1 (line 18) did not mesh: the face [..] is a ball face with a cut in it (a neck on a ball, a cross hole through it, a flat on its side): this part can be modelled and exported but not yet studied |
+
+## J. A rim that a seam parts (SR1931)
+
+| was | is |
+|---|---|
+| the edge name [..] fits 2 edges of the body, and no name tells them apart; name another edge, or change the model so that they differ: of a neck's rim on a ball or a ring | the name is the whole rim's, and what is said is about the rounding: the edge runs along a round face that has been cut or joined to, ..; or, on a ring: a rounding or a chamfer runs along a straight edge or a round one, and this edge is neither; leave it square |
+| on the screen: kept by its number, as its name fits more than one edge; a change to the sketch may move it to another edge | nothing: it has a name |
+
+Where a piece of the rim is missing the old sentence stands.

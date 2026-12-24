@@ -1037,6 +1037,15 @@ impl Brep {
         (rim.len() > 1 && self.edges_of(&r).iter().all(|&x| rim.contains(&self.edges[x as usize].id))).then_some(r)
     }
 
+    /// SEAM-SPLIT-RIM (LEDGER SR1931): the word of the whole closed edge that edge `e` is a nameless piece of ([`crate::fillet::turn_of`]): its two faces, no
+    /// ends. None where that word names an edge that is no piece of it.
+    pub fn turn_ref(&self, e: u32, tol: geom_core::Tol) -> Option<Ref> {
+        let turn = crate::fillet::turn_of(self, self.edges.get(e as usize)?.id, tol);
+        let r = Ref::Edge(EdgeRef { faces: self.pair(&Adj::of(self), e).ok()?, ends: None });
+        let of = self.edges_of(&r);
+        (turn.len() > 1 && of.len() == turn.len() && of.iter().all(|&x| turn.contains(&self.edges[x as usize].id))).then_some(r)
+    }
+
     /// The edges a reference names, by its readings in turn; an edge word's missing face is the refusal.
     fn edges_in(&self, adj: &Adj, r: &Ref) -> Result<Vec<u32>, NameRefusal> {
         match r {
