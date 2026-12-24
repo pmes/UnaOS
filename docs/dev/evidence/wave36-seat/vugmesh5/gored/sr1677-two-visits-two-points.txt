@@ -1,0 +1,25 @@
+go-red sr1677-two-visits-two-points: volmesh_core/src/surface.rs
+- const PINCH: f64 = 1e-9;
++ const PINCH: f64 = -1.0;
+tests: -p volmesh_core --test cross -- a_tee
+rc=101
+test a_tee_of_two_equal_rounds_meshes ... FAILED
+thread 'a_tee_of_two_equal_rounds_meshes' (21679) panicked at unaos/libs/cad/volmesh_core/tests/cross.rs:116:116:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.19s
+error: test failed, to rerun pass `-p volmesh_core --test cross`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/cross.rs:116:116:
+h 6: Undecidable: an exact predicate could not decide a configuration
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_tee_of_two_equal_rounds_meshes
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.19s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 6
+restored byte for byte by sha256: True
