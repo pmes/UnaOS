@@ -72,12 +72,19 @@ pub struct Config {
 /// cache-sweep.txt).
 pub const KEEP_SCREENS: usize = 8;
 
+/// MAKERS (LEDGER SR1921): how many thumbnails are made at once on a machine of `cores`: one less than the cores, for the face has one, at
+/// least one, and four at the most. Three filled a screen 2.6 to 3.2 times as fast as one on 4 cores with other programs running (SR1608); measured
+/// again on the same cores with four builds beside it, two were faster than one, and three and four no faster than two and no slower
+/// (docs/dev/evidence/wave36-seat/matrixfiles/measure.txt). What they hold is the one budget's, however many they are.
+pub fn makers(cores: usize) -> usize {
+    cores.saturating_sub(1).clamp(1, 4)
+}
+
 impl Default for Config {
-    /// Measured on 4 cores with other programs running (SR1608): three makers fill a screen 2.6 to 3.2 times as fast as
-    /// one, a fourth no faster; so one core is left to the face, and four makers are the most.
+    /// The host's: [`makers`] for the cores it has.
     fn default() -> Config {
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-        Config { caps: Caps::HOST, deadline: Duration::from_secs(2), cache_bytes: 32 << 20, cache_max: 64 << 20, workers: cores.saturating_sub(1).clamp(1, 4), hold_bytes: Caps::HOST.peak_bytes() }
+        Config { caps: Caps::HOST, deadline: Duration::from_secs(2), cache_bytes: 32 << 20, cache_max: 64 << 20, workers: makers(cores), hold_bytes: Caps::HOST.peak_bytes() }
     }
 }
 

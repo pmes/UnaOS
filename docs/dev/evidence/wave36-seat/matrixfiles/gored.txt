@@ -45,3 +45,6 @@ F38 model.rs: no evening-out at the end of the walk -> RED even_the_largest_fold
 F39 model.rs: the largest are closed first -> RED even_a_million_entries_every_top_folder_is_open; put back same bytes
 F40 model.rs: what is closed counts as one entry each -> RED even_the_largest_folders_are_open_and_no_figure_moves; put back same bytes
 F41 model.rs: the dates of what is closed are forgotten -> RED even_the_largest_folders_are_open_and_no_figure_moves; put back same bytes
+== item 4, SR1921 ==
+F42 thumbs.rs: as many makers as cores -> RED makers_by_the_cores_and_one_of_them_free; put back same bytes
+F43 thumbs.rs: no maker kept free -> RED makers_by_the_cores_and_one_of_them_free; put back same bytes

@@ -367,6 +367,27 @@ fn browsergrid_what_is_ahead_never_delays_the_screen() {
     assert_eq!((order(&svc)[2].as_str(), svc.stats().max_running), ("slow5.png", 3));
 }
 
+/// MAKERS (LEDGER SR1921): one less than the cores, one to four; and of two, three or four, one stays free of what no screen shows yet.
+#[test]
+fn makers_by_the_cores_and_one_of_them_free() {
+    assert_eq!([1, 2, 4, 8, 16].map(matrix::thumbs::makers), [1, 1, 3, 4, 4]);
+    let _alone = alone();
+    let t = tempfile::tempdir().unwrap();
+    let slow = noise_png(1400, 1400);
+    (0..8).for_each(|i| std::fs::write(t.path().join(format!("slow{i}.png")), &slow).unwrap());
+    for workers in [2, 3, 4] {
+        let svc = ThumbService::new(Config { deadline: LONG, workers, ..Config::default() });
+        let mut c = svc.client(t.path().to_path_buf());
+        c.pass();
+        c.ahead();
+        (0..8).for_each(|i| drop(c.preview(&ask(&format!("/slow{i}.png")))));
+        assert!(wait(LONG, || svc.started().len() == workers - 1), "{workers}");
+        std::thread::sleep(Duration::from_millis(100));
+        // Those begun at first may be done by now and others at it: never all of them at once.
+        assert_eq!(svc.stats().max_running as usize, workers - 1, "{workers}");
+    }
+}
+
 /// GRID-ONE-MAKER (LEDGER SR1839): a single maker at something no screen shows yet leaves it for what is on the screen, and comes
 /// back to it. What it is at that comes on the screen itself is not left.
 #[test]
