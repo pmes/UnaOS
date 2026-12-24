@@ -55,3 +55,10 @@ fn frames_the_seat() {
     picture("04-seat-on-straight", (900.0, 300.0));
     picture("04-half-round-key", (900.0, 300.0)); // SR1936: on the taper, as drawn
 }
+
+/// ROOT-ON-ROUND (SR1938): the connecting rod, its web drawn first, its roots of 6 rounded.
+#[test]
+#[ignore = "writes frames"]
+fn frames_the_rod() {
+    picture("06-connecting-rod", (560.0, 300.0));
+}

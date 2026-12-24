@@ -190,3 +190,5 @@ wave36-seat/vugball/parts/04-seat-on-straight.vug failures 0
   shaft mass 41006b8da125795a tess f049e2f331b8ebf9
 wave36-seat/vugball/parts/04-half-round-key.vug failures 0
   shaft mass 165f8e62c763b94c tess a625452a8f596fc0
+wave36-seat/vugball/parts/06-connecting-rod.vug failures 0
+  rod mass 8f9e0d0646383934 tess 5bd7bf4296794907

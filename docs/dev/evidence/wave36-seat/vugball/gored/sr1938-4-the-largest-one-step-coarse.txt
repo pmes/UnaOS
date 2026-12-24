@@ -1,0 +1,13 @@
+sr1938-4-the-largest-one-step-coarse
+unaos/libs/cad/brep_core/src/fillet/along.rs
+- part(hi - lo).0 <= 1e-4
++ part(hi - lo).0 <= 1e-2
+cargo test -p brep_core --test root_on_round the_largest
+rc=101 RED; undone, bytes the same (sha256 fb4a1dff51c46332)
+
+test the_largest_is_said ... FAILED
+thread 'the_largest_is_said' (23526) panicked at unaos/libs/cad/brep_core/tests/root_on_round.rs:158:9:
+a web on an eye past 482.9978942871094
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.10s
+error: test failed, to rerun pass `-p brep_core --test root_on_round`
+error: 1 target failed:

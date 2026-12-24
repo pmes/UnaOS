@@ -121,7 +121,7 @@ fn cut_guard(b: &Brep, edges: &[Id], round: bool, tol: Tol) -> Result<(), Refusa
             continue;
         }
         // RIM-OPENED (SR1752): so does one the cut has opened.
-        if rim(b, ei as u32, tol).is_some() || round && ball::root(b, ei as u32, tol).is_some() {
+        if rim(b, ei as u32, tol).is_some() || round && ball::root(b, ei as u32, tol).is_some() || along::along(b, ei as u32, tol).is_some() {
             continue;
         }
         for c in b.coedges.iter().filter(|c| c.edge as usize == ei) {
@@ -238,6 +238,16 @@ fn edit(b: &Brep, ids: &[Id], kind: Kind, tol: Tol) -> Result<Brep, Refusal> {
             }
             return Ok(w);
         }
+    }
+    // ROOT-ON-ROUND (SR1938): the straight edges between a flat and a round, after the rest and one after another, each by its geometry.
+    let straight: Vec<Along> = es.iter().filter_map(|&e| along::along(b, e, tol)).collect();
+    if !straight.is_empty() {
+        let rest: Vec<Id> = es.iter().filter(|&&e| along::along(b, e, tol).is_none()).map(|&e| b.edges[e as usize].id).collect();
+        let mut w = if rest.is_empty() { b.clone() } else { edit(b, &rest, kind, tol)? };
+        for m in &straight {
+            w = along::eased(&w, m, kind, tol)?;
+        }
+        return Ok(w);
     }
     // LATHE-RIM (SR1650): the rims between two faces turned about one axis first, one after another; the rest as before (the edges
     // an operation does not touch keep their Ids).
@@ -691,6 +701,7 @@ fn chain(w: &Brep, mut rest: Vec<(u32, bool)>) -> Result<Vec<(u32, bool)>, Refus
 }
 
 // FILLET-FILE-CAP SR1524: the fillet in files by what each part is; every item reachable as before.
+mod along; // ROOT-ON-ROUND (SR1938): a straight edge between a flat and a round
 mod ball; // ROOT-ON-BALL (SR1932): the root of a neck on a ball, the mouth of a hole through one
 mod build;
 mod chain; // FILLET-CHAIN (SR1524): the chain road
@@ -698,6 +709,7 @@ mod corner;
 mod lathe; // LATHE-RIM (SR1650): a rim between two faces turned about one axis
 mod opened; // RIM-OPENED (SR1752): a rim something has cut into arcs
 mod ring;
+use along::Along;
 use build::*;
 use chain::{chain_of, fillet_chain, run_of};
 use corner::*;

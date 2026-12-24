@@ -1,0 +1,24 @@
+sr1938-1-the-ball-on-the-wrong-side
+unaos/libs/cad/brep_core/src/fillet/along.rs
+-     let s = if convex { -1.0 } else { 1.0 };
+    let edge
++     let s = if convex { 1.0 } else { -1.0 };
+    let edge
+cargo test -p brep_core --test root_on_round
+rc=101 RED; undone, bytes the same (sha256 fb4a1dff51c46332)
+
+test lips_and_floor_together ... FAILED
+test the_blend_flows_into_both ... FAILED
+test both_edges_rounded ... FAILED
+test the_largest_is_said ... FAILED
+thread 'lips_and_floor_together' (23026) panicked at unaos/libs/cad/brep_core/tests/root_on_round.rs:185:38:
+called `Result::unwrap()` on an `Err` value: ProfileOrientation
+thread 'the_blend_flows_into_both' (23027) panicked at unaos/libs/cad/brep_core/tests/root_on_round.rs:110:64:
+called `Result::unwrap()` on an `Err` value: Unsupported("no rounding fits in that corner between the flat and the round face; leave it square")
+thread 'both_edges_rounded' (23025) panicked at unaos/libs/cad/brep_core/tests/root_on_round.rs:92:73:
+a web on an eye, 0.5: Unsupported("no rounding fits in that corner between the flat and the round face; leave it square") no rounding fits in that corner between the flat and the round face; leave it square
+thread 'the_largest_is_said' (23028) panicked at unaos/libs/cad/brep_core/tests/root_on_round.rs:155:60:
+a web on an eye: Unsupported("no rounding fits in that corner between the flat and the round face; leave it square") no rounding fits in that corner between the flat and the round face; leave it square
+test result: FAILED. 2 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+error: test failed, to rerun pass `-p brep_core --test root_on_round`
+error: 1 target failed:

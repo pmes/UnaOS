@@ -363,3 +363,11 @@ Where a piece of the rim is missing the old sentence stands.
 | the same, for a hole that runs right past both sides | a round face and a round face cut into each other there along an edge that is not built; .., as before |
 | a round hole across a taper must pass wholly inside it: this one breaks out through the side or the point; ..: a disc set into a taper (SR1936) | it builds, where one of the two faces ends before the side of the other; else the figure, as above; past both sides, as before |
 | a study of such a part: no part, so no sentence | study t1 (line 31) did not mesh: UnsupportedCurve: the edge [..] is neither a line, a circle nor a crossing of two round faces that runs right round; a round cut is set part way into a round face there (the seat of a half-round key): this part can be modelled and exported but not yet studied |
+
+## N. A straight edge along a round face (SR1938)
+
+| was said | is said now |
+|---|---|
+| the edge runs along a round face that has been cut or joined to, and a rounding or a chamfer does not follow it there; ..: a web's root on an eye, the lip of a slot or a square keyway | it builds, where both ends of the edge stand on flats square to it; else as before |
+| the same, for a size that does not fit | the rounding or chamfer runs into another edge there; keep it under 6.23 mm |
+| nothing said | no rounding fits in that corner between the flat and the round face; leave it square |

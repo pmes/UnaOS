@@ -92,7 +92,9 @@ fn what_stops_and_where() {
         // Old -> new: tried/04-seat-on-straight stopped at line 27, "a round face and a round face cut into each other there along an edge that is not built";
         // it builds (HALF-ROUND-KEY, SR1935; tests/half_round.rs). drawn/04-half-round-key stopped there too, "must pass wholly inside it"; it builds as drawn (SR1936).
         ("drawn/06-connecting-rod.vug.txt", 9, "the body would be in 2 pieces"),
-        ("tried/06-web-first-with-roots.vug.txt", 41, "the edge runs along a round face that has been cut or joined to"),
+        // Old -> new (ROOT-ON-ROUND, SR1938): line 41, "the edge runs along a round face that has been cut or joined to"; the roots build, and a short name of mine fits the
+        // small eye's rim and the web's foot on that eye. By its whole name it builds to its end: tests/root_on_round.rs.
+        ("tried/06-web-first-with-roots.vug.txt", 50, "fits 2 edges of the body"),
         ("tried/06-roots-in-outline.vug.txt", 26, "only touch along a line there"),
         // Old -> new: drawn/10-valve-body stopped at line 36, "that cut leaves a round face in a shape that is not built" (CUT-BALL-FACE, SR1930), then at
         // line 41; it builds as drawn (ROOT-ON-BALL, SR1932; tests/ball.rs).
