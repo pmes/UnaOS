@@ -28,7 +28,7 @@ Many web pages show another page in a frame: a video, a map, a payment form, an 
 
 ## What does not work yet
 
-- Selecting and copying text in a frame of the page's own site. In a frame from another site you can select, but not yet copy.
+- Selecting and copying text in a frame.
 - Sound and video in a frame from another site.
 - A form in a frame that sends its data by POST, and a link in a frame that opens a new window. Both are refused with a line in the
   console.
