@@ -579,6 +579,50 @@ fn delaunay(tri: &mut [[u32; 3]], at: &[(u32, Vec2)], fixed: &BTreeSet<(u32, u32
     }
 }
 
+/// BALL-SPECKS (LEDGER SR1937): the plane is stretched without end round a pole, and flips made there leave thin triangles that stand on edge on the ball and show as
+/// streaks. All the nodes are on one ball, where the best triangles are those of their hull: an edge whose two triangles make a hollow, seen from outside, is turned, and
+/// each turn adds to what the mesh holds, by more than that can be told to, so it ends. The face's own edges stay.
+fn hull(tri: &mut [[u32; 3]], pos: &[Vec3], rim: &[(u32, u32)], o: Vec3, out: f64) {
+    let rim: BTreeSet<(u32, u32)> = rim.iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
+    let p = |i: u32| pos[i as usize] - o;
+    let six = |a: u32, b: u32, c: u32| p(a).dot(p(b).cross(p(c))) * out;
+    let mut side: BTreeMap<(u32, u32), usize> = tri.iter().enumerate().flat_map(|(n, t)| (0..3).map(move |k| ((t[k], t[(k + 1) % 3]), n))).collect();
+    let mut todo: Vec<(u32, u32)> = side.keys().copied().filter(|e| e.0 < e.1).collect();
+    // Six volumes of the ball's size are told apart to a few last places of its cube.
+    let least = tri.first().map_or(0.0, |t| 1e-13 * p(t[0]).mag() * p(t[0]).dot(p(t[0])));
+    let mut turns = 64 * tri.len();
+    while let Some((i, j)) = todo.pop() {
+        if turns == 0 {
+            return;
+        }
+        if rim.contains(&(i.min(j), i.max(j))) {
+            continue;
+        }
+        let (Some(&n), Some(&m)) = (side.get(&(i, j)), side.get(&(j, i))) else { continue };
+        let third = |t: &[u32; 3]| t.iter().copied().find(|x| *x != i && *x != j);
+        let (Some(c), Some(d)) = (third(&tri[n]), third(&tri[m])) else { continue };
+        // Turned already the other way elsewhere, or the same four nodes: left alone.
+        if c == d || side.contains_key(&(c, d)) || side.contains_key(&(d, c)) {
+            continue;
+        }
+        // Six times what the two triangles hold with the ball's middle, before and after.
+        let (was, now) = ([six(i, j, c), six(j, i, d)], [six(c, i, d), six(d, j, c)]);
+        if !(now[0] > 0.0 && now[1] > 0.0) || now[0] + now[1] - was[0] - was[1] <= least {
+            continue;
+        }
+        turns -= 1;
+        side.remove(&(i, j));
+        side.remove(&(j, i));
+        (tri[n], tri[m]) = ([c, i, d], [d, j, c]);
+        for (t, q) in [(n, tri[n]), (m, tri[m])] {
+            for k in 0..3 {
+                side.insert((q[k], q[(k + 1) % 3]), t);
+            }
+        }
+        todo.extend([(c.min(i), c.max(i)), (i.min(d), i.max(d)), (d.min(j), d.max(j)), (j.min(c), j.max(c))]);
+    }
+}
+
 /// CUT-CROSS (SR1562): a cylinder face with cross-section edges, or a cut cone face (CUT-CONE SR1627, its plane at the face's largest
 /// radius: a map of (u, v), not an isometry, which the cut and the flips do not need): its loops' nodes laid out in the unrolled plane (side r u, so
 /// the loops run counter-clockwise whichever way the face looks), ear-cut there, its interior edges flipped until the
@@ -741,7 +785,12 @@ fn unroll(b: &Brep, fi: u32, s: &Surface, reversed: bool, es: &[Vec<u32>], pos: 
         }
     }
     let mut got = Vec::with_capacity(tri.len() + fans.len());
-    for t in tri.into_iter().map(|t| t.map(|i| at[i as usize].0)).chain(fans) {
+    let polar = !fans.is_empty();
+    let mut on: Vec<[u32; 3]> = tri.into_iter().map(|t| t.map(|i| at[i as usize].0)).chain(fans).collect();
+    if polar {
+        hull(&mut on, pos, &fixed.iter().map(|&(i, j)| (at[i as usize].0, at[j as usize].0)).collect::<Vec<_>>(), f.o, if reversed { -1.0 } else { 1.0 });
+    }
+    for t in on {
         let (a, c, d) = (pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]);
         let probes = [(a + c + d) / 3.0, (a + c) * 0.5, (c + d) * 0.5, (d + a) * 0.5];
         if probes.iter().any(|q| s.distance(*q) > chord) {

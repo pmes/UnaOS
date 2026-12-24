@@ -44,6 +44,21 @@ fn a_scallop_builds() {
     }
 }
 
+/// How many triangles of the ball stand off it, at their middles, by more than `by`.
+fn tilted(b: &Brep, chord: f64, by: f64) -> usize {
+    let t = tessellate(b, chord, T).unwrap();
+    let mut n = 0;
+    for (q, id) in t.mesh.triangles.iter().zip(&t.face_of) {
+        let f = b.faces.iter().find(|f| f.id == *id).unwrap();
+        if let Surface::Sphere { f: g, .. } = f.surface {
+            let p = q.map(|i| t.mesh.positions[i as usize]);
+            let (w, r) = ((p[1] - p[0]).cross(p[2] - p[0]), (p[0] + p[1] + p[2]) / 3.0 - g.o);
+            n += (w.cross(r).mag().atan2(w.dot(r)) > by) as usize;
+        }
+    }
+    n
+}
+
 /// Eight round a dome, and a hole down its middle.
 #[test]
 fn a_knob_builds() {
@@ -54,6 +69,10 @@ fn a_knob_builds() {
     let want = segment(0.0, R) - 8.0 * scallop(25.0, 8.0, 0.0);
     near(volume(&b).unwrap(), want, 1e-11, "eight");
     meshes(&b, "eight");
+    // BALL-SPECKS (LEDGER SR1937): few triangles stand off the ball by an angle that shows, 3 degrees; 134 did, and showed as streaks. The rest are by its seam.
+    let n = tilted(&b, 0.1, 0.05);
+    println!("{n} triangles stand off the ball");
+    assert!(n <= 12, "{n}");
     let b = difference(&b, &bar(Vec3::Z * -40.0, Vec3::Z, 5.0, 80.0, 0.1), T).unwrap();
     near(volume(&b).unwrap(), want - through(5.0) * 0.5, 1e-11, "eight and a hole");
     meshes(&b, "eight and a hole");
