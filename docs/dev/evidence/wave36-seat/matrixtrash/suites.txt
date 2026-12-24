@@ -1,0 +1,11 @@
+The touched crates' suites, once, at 80d7f95d1 (the last commit with code); matrix-view and quartzite with --features gtk, under Xvfb.
+usage_core rc=0 passed 109, failed 0, ignored 0
+thumb_core rc=0 passed 69, failed 0, ignored 4
+text_host rc=0 passed 87, failed 0, ignored 0
+matrix rc=0 passed 146, failed 0, ignored 20
+matrix-view rc=0 passed 5, failed 0, ignored 0
+quartzite rc=0 passed 59, failed 0, ignored 1
+una rc=0 passed 6, failed 0, ignored 0
+Compiled with their tests and not run, for they use what was touched: aether, stria, amber_bytes, facet, lumen, stria-view, facet-view,
+vug-view, una-installer, phonolite, pulse, trash_core, export_core, fit_core: rc=0.
+Ignored are measures and probes, and the half of surface_gtk that its other half runs. gneiss_pal was not touched and not run. Not compiled: anything AppKit, the kernel.
