@@ -292,8 +292,11 @@ fn a_hole_is_patterned_driven_and_diffed() {
     let one = PI * (r * r * 3.5 + 5.5 * 5.5 * 6.5);
     removes("a row of four", &format!("hole h1 on=plate face={TOP} at=[20 30] d=6.6 depth=thru cbore=[11 6.5]\npattern p1 of=h1 kind=linear dir=[1 0 0] spacing=20 count=4\n"), 4.0 * one);
     removes("a quarter turn onto the plate's edge: half a hole", &format!("hole h1 on=plate face={TOP} at=[50 30] d=4 depth=thru\npattern p1 of=h1 kind=circular axis_o=[20 30 5] axis_d=[0 0 1] angle=1.5707963267948966 count=2\n"), PI * 4.0 * 15.0);
-    // Two bores that cross are the pattern's own refusal, at its line.
-    let side = "hole h1 on=plate face=[swept extrude l1] at=[50 5] d=4 depth=thru\npattern p1 of=h1 kind=circular axis_o=[50 30 5] axis_d=[0 0 1] angle=1.5707963267948966 count=2\n";
+    // Old -> new (EQUAL-ROUNDS, SR1816): two bores of one width that cross were refused here; they share 16 r^3 / 3. The pattern
+    // turns the drill that starts 30 mm from the axis, at the side: turned, it starts 80 mm along the plate and runs out at its end.
+    removes("a bore and its quarter turn through it", "hole h1 on=plate face=[swept extrude l1] at=[50 5] d=4 depth=thru\npattern p1 of=h1 kind=circular axis_o=[50 30 5] axis_d=[0 0 1] angle=1.5707963267948966 count=2\n", PI * 4.0 * 140.0 - 128.0 / 3.0);
+    // Two that pass half a millimetre beside each other (the bore along y, a third of a turn about a diagonal, runs along z) are the pattern's own refusal, at its line.
+    let side = "hole h1 on=plate face=[swept extrude l1] at=[50 5] d=4 depth=thru\npattern p1 of=h1 kind=circular axis_o=[50 30 5.5] axis_d=[1 1 1] angle=2.0943951023931953 count=2\n";
     let d = doc(&format!("{PLATE}{side}"));
     assert_eq!(replay(&d, d.tol).failures[0].to_string(), "line 13, p1: Pattern: number 2: a round face and a round face cut into each other there along an edge that is not built; keep them apart, or change the size or the place of one");
     let text = format!("{PLATE}param dia value=6.6\nhole h1 on=plate face={TOP} at=[(20+10) 20] d=(dia) depth=thru cbore=[(dia+4.4) 6.5]\n");

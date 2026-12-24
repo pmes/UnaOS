@@ -57,7 +57,7 @@
 //! refusal, the `cylinder:` line from detect's best-supported cylinder or `cylinder: none (support < floor)` (no
 //! number for a cylinder the cloud does not support), `shapes: n=` and one `shape:` line per detected shape with its
 //! support, fraction and rms, and a `scan:` line in scan_core's own test token shape. A refusal prints
-//! `scan: refused <Name> {..}` and exits 1; usage exits 2.
+//! `scan: <what is wrong>; <what to change>` (words.rs, FILE-NOTE-NAMES SR1812) and exits 1; usage exits 2.
 //!
 //! `--against <design.vugdoc>` (VUGSCANDEVIATION, LEDGER SR510): the made part against its model. doc_core reads and
 //! replays the document (a failing statement refuses `Design`, none built `DesignEmpty`); every solid is tessellated by
@@ -71,7 +71,7 @@
 //! status colours (inside the band POSITIVE, short toward INFO, proud toward CRITICAL, off the design TEXT_SECONDARY).
 //! The report adds `deviation: aligned rms= max= p95= inside= faces=<seen>/<total> ...` and one
 //! `face: <solid>/<op>.<role>.<a>.<b>:<kind> n= max= rms= mean=` line per design face, by rms, worst first; a refused
-//! registration prints `deviation: refused <Name> {..}` and the run exits 1 (SR627: a `--track` scan's coarse start
+//! registration prints `deviation: refused: <why>` and the run exits 1 (SR627: a `--track` scan's coarse start
 //! refused at the floor still prints the report up to the shapes and its `road: coarse refused rms=` line, no PLY). Without `--against` nothing changes. `--intent [<doc.vug>]` (VUGINTENTSCANWIRE, LEDGER SR515): [`intent_road`]. `--gdt <face>=<kind>:<tol>` (VUGSCANGDT, LEDGER SR542): [`gdt_road`]. `--datum A=<face> B=<face> C=<face>` (VUGSCANGDTDATUMS, LEDGER SR552): [`datum_road`]. `--vugreport <out.vugreport>` (VUGFACEGDTREPORT, LEDGER SR571): [`vugreport_write`].
 
 use std::fmt::Write as _;
@@ -94,8 +94,9 @@ const BAND_DEG: f64 = 15.0;
 /// The D400 depth unit when nothing states one (`DepthScale::D400_DEFAULT`, d400-device.cpp:912).
 const D400_UNITS_UM: u32 = 1000;
 
+mod words; // FILE-NOTE-NAMES (SR1812): every refusal is printed in its words
+
 #[derive(Debug)]
-#[allow(dead_code)] // the fields are read through Debug: a refusal is printed with them
 enum Refusal {
     Io { path: String, error: String },
     InputKind { path: String },
@@ -408,7 +409,7 @@ fn track_report(log: &TrackLog, frames: usize) -> String {
 fn loop_report(log: &TrackLog) -> String {
     let lp = match &log.closed {
         Ok(lp) => lp,
-        Err(e) => return format!("loop: keyframes={} refused {e:?}\n", log.nodes),
+        Err(e) => return format!("loop: keyframes={} refused: {}\n", log.nodes, e.words()),
     };
     let g = |x: Option<Gap>| x.map_or("none".to_string(), |g| format!("{:.3}/{:.3}", g.deg, g.mm));
     let mut out = format!(
@@ -429,7 +430,7 @@ fn loop_report(log: &TrackLog) -> String {
                 if k.valid > 0 { k.inliers as f64 / k.valid as f64 } else { 0.0 },
                 k.rms_mm
             ),
-            Err(r) => writeln!(out, "loop: candidate new={} old={} refused {r:?}", c.new, c.old),
+            Err(r) => writeln!(out, "loop: candidate new={} old={} refused: {}", c.new, c.old, r.words()),
         };
     }
     out
@@ -582,11 +583,8 @@ fn run(a: &Args) -> Result<String, Refusal> {
     let _ = writeln!(r, "vertices={}", sm.mesh.positions.len());
     let _ = writeln!(r, "triangles={}", sm.mesh.triangles.len());
     let _ = writeln!(r, "confidence: min={cmin:.3} mean={cmean:.3}");
-    let loops_s = match &loops {
-        Ok(l) => format!("{}", l.len()),
-        Err(e) => format!("refused:{e:?}"),
-    };
-    let _ = writeln!(r, "boundary_loops={loops_s}");
+    let (loops_s, loops_line) = loops_said(&loops);
+    r.push_str(&loops_line);
     match &plane {
         Ok(f) => {
             let _ = writeln!(
@@ -601,7 +599,7 @@ fn run(a: &Args) -> Result<String, Refusal> {
             );
         }
         Err(e) => {
-            let _ = writeln!(r, "plane: refused {e:?}");
+            let _ = writeln!(r, "plane: refused: {}", e.words());
         }
     }
     match &cyl {
@@ -638,12 +636,20 @@ fn run(a: &Args) -> Result<String, Refusal> {
     Ok(r)
 }
 
+/// The one word of the last line's `loops=` (its fields split on spaces) and the whole `boundary_loops=` line, which says why (FILE-NOTE-NAMES SR1812).
+fn loops_said(loops: &Result<Vec<Vec<u32>>, Topo>) -> (String, String) {
+    match loops {
+        Ok(l) => (l.len().to_string(), format!("boundary_loops={}\n", l.len())),
+        Err(e) => ("refused".to_string(), format!("boundary_loops=refused: {}\n", scan_core::words::topo(e))),
+    }
+}
+
 /// VUGSCANSHAPES (SR497): `shapes: n=<k>` and one `shape:` line per detected shape, by support.
 fn shapes_report(r: &mut String, detected: &Result<Vec<Shape>, FitError>) {
     let shapes = match detected {
         Ok(s) => s,
         Err(e) => {
-            let _ = writeln!(r, "shapes: refused {e:?}");
+            let _ = writeln!(r, "shapes: refused: {}", e.words());
             return;
         }
     };
@@ -698,7 +704,7 @@ fn against_map(path: &str, sm: &ScanMesh, band: f64, coarse: bool, road_out: &mu
     match measured {
         Ok(d) => Ok((d, names, design)),
         Err(e) => {
-            eprintln!("deviation: refused {e:?}");
+            eprintln!("deviation: refused: {}", e.words());
             Err(Refusal::Deviation(e))
         }
     }
@@ -747,13 +753,13 @@ fn main() {
             print!("{report}");
             if let Some(p) = &a.report {
                 if let Err(e) = std::fs::write(p, &report) {
-                    eprintln!("scan: refused {:?}", Refusal::Io { path: p.clone(), error: e.to_string() });
+                    eprintln!("scan: {}", Refusal::Io { path: p.clone(), error: e.to_string() }.words());
                     std::process::exit(1);
                 }
             }
         }
         Err(e) => {
-            eprintln!("scan: refused {e:?}");
+            eprintln!("scan: {}", e.words());
             std::process::exit(1);
         }
     }
@@ -761,9 +767,36 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::turntable_pose;
+    use super::{Args, intent_road, loop_report, loops_said, shapes_report, turntable_pose};
     use scan_core::Vec3;
     use scan_core::fixture::orbit;
+
+    /// FILE-NOTE-NAMES (SR1812): what refused a way round, or one closing of it, is said after the line's own first words; the loops field stays one word.
+    #[test]
+    fn a_refused_loop_is_said_in_words() {
+        use scan_core::graph::{Candidate, GraphError, Loop, Refused};
+        let log = |closed| scan_core::fuse::TrackLog { steps: Vec::new(), nodes: 9, closed };
+        assert_eq!(loop_report(&log(Err(GraphError::Singular))), "loop: keyframes=9 refused: the pictures do not say where all the others stand; scan with more overlap\n");
+        let gap = scan_core::Gap { deg: 1.0, mm: 2.0 };
+        let c = Candidate { new: 8, old: 0, gap, outcome: Err(Refused::Lost { inliers: 3, residual_mm: 6.25 }) };
+        let l = Loop { keyframes: 9, candidates: vec![c], closures: 0, before: None, after: None, chi2_before: 0.0, chi2_after: 0.0, iterations: 0, poses: Vec::new() };
+        let text = loop_report(&log(Ok(l)));
+        assert_eq!(text.lines().nth(1), Some("loop: candidate new=8 old=0 refused: the two pictures lie 6.25 mm apart when laid together; pass the start again, slower"), "{text}");
+        let (word, line) = loops_said(&Err(scan_core::Topo::NonManifold { edge: [1, 2], uses: 3 }));
+        assert_eq!((word.as_str(), line.as_str()), ("refused", "boundary_loops=refused: 3 triangles meet on one edge of the surface, where two is the most; scan with a coarser grid\n"));
+        assert_eq!(loops_said(&Ok(vec![vec![1, 2, 3]])), ("1".to_string(), "boundary_loops=1\n".to_string()));
+    }
+
+    /// FILE-NOTE-NAMES (SR1812): the same for the shapes and what is proposed from them, when there is nothing to fit.
+    #[test]
+    fn a_refused_fit_is_said_in_words() {
+        let none = Err(scan_core::FitError::TooFewPoints { have: 2, need: 3 });
+        let mut r = String::new();
+        shapes_report(&mut r, &none);
+        assert_eq!(r, "shapes: refused: there are 2 points and 3 are needed; scan more of it\n");
+        let a = Args { intent: Some(None), ..Args::default() };
+        assert_eq!(intent_road(&a, &none, &[]).unwrap(), "intent: refused: there are 2 points and 3 are needed; scan more of it\n");
+    }
 
     /// The turntable stop-gap is the fixture's orbit seen from frame 0: a table turning counter-clockwise from
     /// above by k·D is a camera orbiting at azimuth −k·D, and its pose in frame 0's camera frame is P0⁻¹·Pk.
@@ -851,7 +884,7 @@ fn intent_road(a: &Args, detected: &Result<Vec<Shape>, FitError>, points: &[Vec3
     let Some(doc_path) = &a.intent else { return Ok(String::new()) };
     let shapes = match detected {
         Ok(s) => s,
-        Err(e) => return Ok(format!("intent: refused {e:?}\n")),
+        Err(e) => return Ok(format!("intent: refused: {}\n", e.words())),
     };
     let (sigma_mm, sigma_deg) = intent_sigma(shapes);
     let m = doc_core::Measurement::Shapes { shapes: shapes.iter().map(|s| shape_ref(s, points)).collect(), sigma_mm, sigma_deg };
@@ -919,7 +952,7 @@ mod intent_tests {
 /// `--gdt <face>=<kind>:<tol>`: the face as its `face:` line names it, read by scan_core's ONE grammar
 /// (`gdt::Callout::parse`, VUGSCANGDTSPEC SR559: flatness, cylindricity, position or profile); a refusal is usage.
 fn gdt_spec(it: &mut impl Iterator<Item = String>) -> (String, scan_core::Kind, f64) {
-    let c = scan_core::gdt::Callout::parse(&it.next().unwrap_or_else(|| usage())).ok().filter(|c| c.off_mm.is_none()).unwrap_or_else(|| usage()); // VUGSCANGDTPROFILEDATUM (SR567): an unequal zone is refused, never dropped (VUG-SCAN-GDT-PROFILE-UZ-WIRE owed)
+    let c = scan_core::gdt::Callout::parse(&it.next().unwrap_or_else(|| usage())).inspect_err(|e| eprintln!("scan: {}", e.words())).ok().filter(|c| c.off_mm.is_none()).unwrap_or_else(|| usage()); // VUGSCANGDTPROFILEDATUM (SR567): an unequal zone is refused, never dropped (VUG-SCAN-GDT-PROFILE-UZ-WIRE owed)
     (c.face, c.kind, c.tol_mm)
 }
 

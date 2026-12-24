@@ -65,6 +65,7 @@ pub mod curve;
 pub mod cylcyl; // CUT-CROSS (SR1562): two cylinders' section
 pub mod conecyl; // CONE-CYL (SR1665)
 pub mod spoke;
+pub mod lean; // SLANTED-ROUND (SR1813)
 pub mod torcut; // CUT-TORUS (SR1720)
 mod earcut;
 // VUGBREP3 (SR502): fillets and chamfers.
@@ -97,6 +98,7 @@ pub use cylcyl::CylCyl;
 pub use conecyl::ConeCyl; // CONE-CYL (SR1665)
 pub use torcut::{Cutter, TorusCut}; // CUT-TORUS (SR1720)
 pub use spoke::{Spoke, square_cuts}; // SPOKE (SR1755)
+pub use lean::Lean; // SLANTED-ROUND (SR1813)
 pub use fillet::{chamfer, fillet, rim_of, rim_pieces};
 pub use mass::{Mass, area, centroid, inertia, properties, volume};
 pub use pattern::{InstanceFault, Layout, PatternRefusal, Patterned, ROW, Step, pattern, unchanged}; // VUGPATTERN (SR1350)
@@ -274,6 +276,11 @@ impl Refusal {
                 kind_words(*a),
                 kind_words(*b)
             ),
+            // HALF-ROUND-FOOT (LEDGER SR1815): both faces do come to the point on the axis.
+            Refusal::Undecided { why: geom_core::Undecided::OnAxis, .. } => {
+                "a rounded or tapered face comes to a point in its middle, and the other body's face runs through that point; move the cut so that it \
+                 takes the point right away, or blunt the point by a small flat first".into()
+            }
             Refusal::Undecided { a, b, .. } => alloc::format!(
                 "{} and {} only touch there, or as good as; move one into the other a little, or clear of it",
                 kind_words(*a),

@@ -181,7 +181,7 @@ pub(super) fn crop_write(img: &pixel_core::Image, [x, y, w, h]: [u32; 4], src: &
     }
     let c = photo_core::fixture::crop(img, x, y, w, h);
     let (key, value) = photo_core::crop_pair_with(img, x, y, principal_px); // VUGFACEPHOTOCROPPREFFRAC (SR648): the one writer, the pref's point carried
-    let png = pixel_core::png::encode::encode_rgba_text(c.width, c.height, &c.rgba, &[(key.as_str(), value.as_str())]).map_err(|e| format!("refused crop: png {e:?}"))?;
+    let png = pixel_core::png::encode::encode_rgba_text(c.width, c.height, &c.rgba, &[(key.as_str(), value.as_str())]).map_err(|e| format!("refused crop: {}", photo_core::words::png(&e)))?;
     crate::write_atomic(&out, &png).map_err(|e| format!("refused crop: {e}"))?;
     Ok(out)
 }

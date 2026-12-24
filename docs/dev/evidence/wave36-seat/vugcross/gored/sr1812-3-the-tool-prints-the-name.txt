@@ -1,0 +1,12 @@
+file: tools/scan/src/main.rs
+mutation:
+- eprintln!("scan: {}", e.words());
+            std
++ eprintln!("scan: refused {e:?}");
+            std
+run: cargo test --offline --locked -p scan --test scan refusals_are_named
+rc 101; RED; reverted, bytes the same
+
+test refusals_are_named ... FAILED
+thread 'refusals_are_named' (1014) panicked at tools/scan/tests/scan.rs:143:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.19s

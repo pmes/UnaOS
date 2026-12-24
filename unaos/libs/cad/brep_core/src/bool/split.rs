@@ -182,7 +182,7 @@ fn split_cylinder(
                 let zb = (e.curve.point(e.t1) - f.o).dot(f.z);
                 libm::fabs(za.min(zb) - uv.v0) > tol.lin || libm::fabs(za.max(zb) - uv.v1) > tol.lin
             }
-            Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_) => true,
+            Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_) | Curve::Lean(_) => true,
             _ => false,
         }
     };

@@ -190,7 +190,7 @@ impl core::fmt::Display for HoleFault {
                         if [brep_core::conecyl::THROUGH_TIP, brep_core::conecyl::BREAKS_OUT, brep_core::conecyl::ALONG_SIDE, brep_core::conecyl::TWO_SLOPES, brep_core::boolean::TAPER_NEAR,
                             // CUT-TORUS (SR1721): and what a cut across a rounding says.
                             brep_core::trim::WHOLE_TUBE, brep_core::trim::ON_AXIS, brep_core::boolean::RING_NEAR,
-                            brep_core::spoke::OVER_TOP, brep_core::spoke::PAST_SIDE].contains(why) => f.write_str(why),
+                            brep_core::spoke::OVER_TOP, brep_core::spoke::PAST_SIDE, brep_core::lean::GRAZES].contains(why) => f.write_str(why),
                     Fault::Brep(r @ brep_core::Refusal::CrossesItself { .. }) => f.write_str(&r.sentence().unwrap_or_default()),
                     _ if sink => write!(
                         f,
@@ -200,13 +200,17 @@ impl core::fmt::Display for HoleFault {
                     Fault::Brep(brep_core::Refusal::Unsupported(_)) if *pointed => f.write_str(
                         "the drill's point runs out through the side of the body or into another hole, which is not built yet; move the hole, drill through (depth=thru), or leave tip= out",
                     ),
+                    // EQUAL-ROUNDS (SR1816): the two halves of a shaft with a hole of its own width through it.
+                    Fault::Brep(brep_core::Refusal::Contact { what: "solids meet at a vertex", .. }) => f.write_str(
+                        "what is left would hang together at points only, as where a hole is as wide as the shaft or the hole it crosses; make it narrower",
+                    ),
                     Fault::Brep(brep_core::Refusal::Contact { what, .. }) => {
                         write!(f, "the hole only just touches another face of the body ({what}); move it or change its size a little")
                     }
                     Fault::Brep(brep_core::Refusal::NotClosedForm { .. }) => {
-                        write!(f, "the hole meets another round face in a way that is not built: as wide as the shaft or the hole it crosses, breaking out through its side, or meeting a cone or a rounded edge; change its width or move it")
+                        write!(f, "the hole meets another round face in a way that is not built: breaking out through its side, or meeting a cone or a rounded edge; change its width or move it")
                     }
-                    Fault::Brep(brep_core::Refusal::Unsupported(why)) if [brep_core::boolean::CROSS_NEAR, brep_core::boolean::SLOPE_NEAR, brep_core::cylcyl::THIN_WALL].contains(why) => f.write_str(why),
+                    Fault::Brep(brep_core::Refusal::Unsupported(why)) if [brep_core::boolean::CROSS_NEAR, brep_core::boolean::SLOPE_NEAR, brep_core::cylcyl::THIN_WALL, brep_core::surface::NEARLY_EVEN].contains(why) => f.write_str(why),
                     Fault::Brep(r) => write!(f, "the hole could not be cut there: {}", r.words()),
                     _ => f.write_str("the hole could not be cut there; move it or change its size"),
                 }

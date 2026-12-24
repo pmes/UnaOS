@@ -546,6 +546,12 @@ pub fn plane_cone(pl: &Plane, k: &Cone, tol: Tol) -> Result<SurfaceMeet, SsiRefu
 /// direction); at |rho| <= `tol.lin` a point on the axis; a tangent meridian contact is `Undecided::Tangent`; one
 /// axis point beside circles, or two, is `Undecided::OnAxis`; coincident meridians are `Coincident`.
 pub fn coaxial(a: &Revolution, b: &Revolution, tol: Tol) -> Result<SurfaceMeet, SsiRefusal> {
+    let (o, w) = one_axis(a, b, tol)?;
+    meridian_meet(o, w, a, b, tol)
+}
+
+/// The axis both are about, else `NotClosedForm`.
+fn one_axis(a: &Revolution, b: &Revolution, tol: Tol) -> Result<(Vec3, Vec3), SsiRefusal> {
     let (o, w) = match (a.axis(), b.axis()) {
         (Some(x), _) | (None, Some(x)) => x,
         (None, None) => return Err(SsiRefusal::NotClosedForm),
@@ -553,7 +559,7 @@ pub fn coaxial(a: &Revolution, b: &Revolution, tol: Tol) -> Result<SurfaceMeet, 
     if !(a.about(o, w, tol.lin, tol.ang) && b.about(o, w, tol.lin, tol.ang)) {
         return Err(SsiRefusal::NotClosedForm);
     }
-    meridian_meet(o, w, a, b, tol)
+    Ok((o, w))
 }
 
 /// A plane and a torus: with the plane's normal on the axis (within `tol.ang`) the coaxial road (circles); otherwise
@@ -575,8 +581,36 @@ pub fn sphere_sphere(a: &Sphere, b: &Sphere, tol: Tol) -> Result<SurfaceMeet, Ss
     meridian_meet(a.centre, d.normalize()?, &Revolution::Sphere(*a), &Revolution::Sphere(*b), tol)
 }
 
+/// HALF-ROUND-FOOT (LEDGER SR1815): two surfaces of revolution about one axis: every circle they meet in, and every point of the axis they both hold.
+/// [`coaxial`] refuses circles beside a point, `Undecided::OnAxis`, as [`SurfaceMeet`] carries one or the other; a caller that knows which part of
+/// each surface it has can tell whether the point is any of its business.
+pub fn coaxial_apart(a: &Revolution, b: &Revolution, tol: Tol) -> Result<(Vec<Circle3>, Vec<Vec3>), SsiRefusal> {
+    let (o, w) = one_axis(a, b, tol)?;
+    match meridians(o, w, a, b, tol)? {
+        Some((rings, points)) => Ok((rings.into_iter().map(|p| ring(o, w, p)).collect(), points.into_iter().map(|t| o + w * t).collect())),
+        None => Err(SsiRefusal::Undecided(Undecided::Tangent)),
+    }
+}
+
+fn ring(o: Vec3, w: Vec3, p: Vec2) -> Circle3 {
+    Circle3 { centre: o + w * p.x, normal: w, radius: p.y }
+}
+
 /// The meridian crossings of `a` and `b` about the axis through `o` along unit `w`, lifted to circles.
 fn meridian_meet(o: Vec3, w: Vec3, a: &Revolution, b: &Revolution, tol: Tol) -> Result<SurfaceMeet, SsiRefusal> {
+    let Some((rings, axis_pts)) = meridians(o, w, a, b, tol)? else { return Ok(SurfaceMeet::Coincident) };
+    match (rings.is_empty(), axis_pts.len()) {
+        (true, 0) => Ok(SurfaceMeet::Empty),
+        (true, 1) => Ok(SurfaceMeet::Point(o + w * axis_pts[0])),
+        (false, 0) => Ok(SurfaceMeet::Curves(rings.into_iter().map(|p| Conic::Circle(ring(o, w, p))).collect())),
+        _ => Err(SsiRefusal::Undecided(Undecided::OnAxis)),
+    }
+}
+
+/// Where the meridians cross, as (along the axis, from it): the crossings off the axis, and those on it by their place along it. `None` where the
+/// meridians are one.
+#[allow(clippy::type_complexity)]
+fn meridians(o: Vec3, w: Vec3, a: &Revolution, b: &Revolution, tol: Tol) -> Result<Option<(Vec<Vec2>, Vec<f64>)>, SsiRefusal> {
     let (pa, pb) = (a.pieces(o, w)?, b.pieces(o, w)?);
     let mut hits: Vec<Vec2> = Vec::new();
     let tangent = |p: Vec2| -> Result<(), SsiRefusal> {
@@ -588,7 +622,7 @@ fn meridian_meet(o: Vec3, w: Vec3, a: &Revolution, b: &Revolution, tol: Tol) -> 
                 (Piece::Line(l1), Piece::Line(l2)) => match line_line2(l1, l2, tol) {
                     LineLine2::Point { p, .. } => hits.push(p),
                     LineLine2::Parallel => {}
-                    LineLine2::Coincident => return Ok(SurfaceMeet::Coincident),
+                    LineLine2::Coincident => return Ok(None),
                 },
                 (Piece::Line(l), Piece::Circle(k)) | (Piece::Circle(k), Piece::Line(l)) => match line_circle2(l, k, tol) {
                     LineCircle::Two(p, q) => hits.extend([p, q]),
@@ -599,7 +633,7 @@ fn meridian_meet(o: Vec3, w: Vec3, a: &Revolution, b: &Revolution, tol: Tol) -> 
                     CircleCircle::Two(p, q) => hits.extend([p, q]),
                     CircleCircle::Tangent(p) => tangent(p)?,
                     CircleCircle::Separate | CircleCircle::Contained => {}
-                    CircleCircle::Coincident => return Ok(SurfaceMeet::Coincident),
+                    CircleCircle::Coincident => return Ok(None),
                 },
             }
         }
@@ -616,14 +650,7 @@ fn meridian_meet(o: Vec3, w: Vec3, a: &Revolution, b: &Revolution, tol: Tol) -> 
         }
     }
     rings.sort_by(|p, q| p.x.total_cmp(&q.x).then(p.y.total_cmp(&q.y)));
-    match (rings.is_empty(), axis_pts.len()) {
-        (true, 0) => Ok(SurfaceMeet::Empty),
-        (true, 1) => Ok(SurfaceMeet::Point(o + w * axis_pts[0])),
-        (false, 0) => Ok(SurfaceMeet::Curves(
-            rings.into_iter().map(|p| Conic::Circle(Circle3 { centre: o + w * p.x, normal: w, radius: p.y })).collect(),
-        )),
-        _ => Err(SsiRefusal::Undecided(Undecided::OnAxis)),
-    }
+    Ok(Some((rings, axis_pts)))
 }
 
 // ---------------------------------------------------------------------------------------------------------------

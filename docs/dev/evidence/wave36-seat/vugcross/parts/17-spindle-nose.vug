@@ -1,0 +1,41 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point s1p1 sketch=s1 x=0 y=-60
+point s1p2 sketch=s1 x=20 y=-60
+point s1p3 sketch=s1 x=20 y=0
+point s1p4 sketch=s1 x=40 y=0
+point s1p5 sketch=s1 x=40 y=12
+point s1p6 sketch=s1 x=22 y=12
+point s1p7 sketch=s1 x=18.25 y=42
+point s1p8 sketch=s1 x=0 y=42
+line n0 sketch=s1 a=s1p1 b=s1p2
+line n1 sketch=s1 a=s1p2 b=s1p3
+line n2 sketch=s1 a=s1p3 b=s1p4
+line n3 sketch=s1 a=s1p4 b=s1p5
+line n4 sketch=s1 a=s1p5 b=s1p6
+line n5 sketch=s1 a=s1p6 b=s1p7
+line n6 sketch=s1 a=s1p7 b=s1p8
+line n7 sketch=s1 a=s1p8 b=s1p1
+revolve nose sketch=s1 outer=n0 axis_o=[0 0] axis_d=[0 1] angle=6.283185307179586
+fillet shoulder on=nose edges=[[edge [swept revolve n1] [swept revolve n2]]] r=4
+hole way on=nose face=[swept revolve n6] at=[0 0] d=16 depth=thru
+hole bolt on=nose face=[swept revolve n4] at=[31 0] d=6.6 depth=thru cbore=[11 6.4]
+pattern bolts of=bolt kind=circular axis_o=[0 0 0] axis_d=[0 0 1] angle=full count=6
+sketch s2 o=[0 16.5 -61] z=[0 1 0] x=[0 0 1]
+point s2p9 sketch=s2 x=0 y=-3
+point s2p10 sketch=s2 x=21 y=-3
+line k0 sketch=s2 a=s2p9 b=s2p10
+point s2p11 sketch=s2 x=21 y=0
+arc k1 sketch=s2 centre=s2p11 r=3 start=-1.570796326795 end=1.570796326795
+point s2p12 sketch=s2 x=21 y=3
+point s2p13 sketch=s2 x=0 y=3
+line k2 sketch=s2 a=s2p12 b=s2p13
+point s2p14 sketch=s2 x=0 y=3
+point s2p15 sketch=s2 x=0 y=-3
+line k3 sketch=s2 a=s2p14 b=s2p15
+extrude key sketch=s2 outer=k0 dir=[0 1 0] length=10 as=cut into=nose
+sketch s3 o=[0 -29.2 -9.2] z=[0 0.707106781187 0.707106781187] x=[1 0 0]
+point s3p16 sketch=s3 x=0 y=0
+circle ol sketch=s3 centre=s3p16 r=1.5
+extrude oil sketch=s3 outer=ol dir=[0 0.707106781187 0.707106781187] length=33 as=cut into=nose
+chamfer ease on=oil edges=[[edge [swept revolve n3] [swept revolve n4]]] d1=1 d2=1

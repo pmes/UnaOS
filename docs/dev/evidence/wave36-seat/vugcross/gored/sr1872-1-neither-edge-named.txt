@@ -1,0 +1,10 @@
+file: unaos/libs/cad/doc_core/src/replay.rs
+mutation:
+- *fits = of.iter().map(
++ *fits = of.iter().take(0).map(
+run: cargo test --release --offline --locked -p doc_core --test ten_fourth both
+rc 101; RED; reverted, bytes the same
+
+test a_name_that_fits_two_is_answered_with_both ... FAILED
+thread 'a_name_that_fits_two_is_answered_with_both' (14021) panicked at unaos/libs/cad/doc_core/tests/ten_fourth.rs:145:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.34s

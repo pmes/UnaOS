@@ -204,9 +204,9 @@ pub fn open(bytes: &[u8], pitch_mm: f64) -> Result<(Model, SketchFace, Photo), S
 /// VUGFACEPHOTOCAMERAPREF (SR576): [`open`] under the camera's prefs: the lens term about `prefs.principal_px`, and the
 /// prefs held on the [`Photo`] for the side photo ([`side`]).
 pub fn open_with(bytes: &[u8], pitch_mm: f64, prefs: PhotoPrefs) -> Result<(Model, SketchFace, Photo), String> {
-    let image = pixel_core::decode(bytes).map_err(|e| format!("image {e:?}"))?;
+    let image = pixel_core::decode(bytes).map_err(|e| photo_core::words::image(&e))?;
     let params = prefs.params(pitch_mm); // VUGFACEPHOTOCAMERAPREF (SR576)
-    let m = photo_core::measure(&image, params, Tol::DEFAULT).map_err(|e| format!("photo {e:?}"))?;
+    let m = photo_core::measure(&image, params, Tol::DEFAULT).map_err(|e| e.words())?;
     let model = paper(&m.outline, pitch_mm)?;
     let first = Some(m.clone()); // VUGFACEPHOTOSIDE (SR547): held for the side photo
     let photo = Photo { image, h: m.h, outline: m.outline, loops: m.loops, sigma_mm: m.sigma_mm, band_mm: params.band.lin.max(m.sigma_mm), offers: Vec::new(), focus: None, note: None, outbox: Vec::new(), request: 0, asked: None, ignored: 0, first, thickness: None, prefs, crop: Crop::default() }; // VUGINTENTTHICKNESS (SR557): thickness; VUGFACEPHOTOCAMERAPREF (SR576): prefs; VUGFACEPHOTOCROPSAVE (SR640): crop
@@ -593,7 +593,7 @@ fn ask(view: &mut View) -> bool {
     let png = match pixel_core::png::encode::encode_rgba(ph.image.width, ph.image.height, &ph.image.rgba) {
         Ok(b) => b,
         Err(e) => {
-            ph.note = Some(format!("intent: png {e:?}"));
+            ph.note = Some(format!("intent: {}", photo_core::words::png(&e)));
             return true;
         }
     };
@@ -775,7 +775,7 @@ pub fn side_camera(view: &mut View, bytes: &[u8], name: &str, camera_mm: Option<
 
 /// A side refusal: `refused side <why>` in the corner (when a photo is open) and returned.
 fn side_refused(view: &mut View, e: String) -> Result<(), String> {
-    let text = format!("refused side {e}");
+    let text = format!("refused side: {e}");
     if let Some(ph) = view.ext.photo.as_mut() {
         ph.note = Some(text.clone());
     }
@@ -785,18 +785,12 @@ fn side_refused(view: &mut View, e: String) -> Result<(), String> {
 /// The side photo measured and its extrude proposal built (nothing offered yet).
 fn side_proposal(view: &View, bytes: &[u8], name: &str, camera_mm: Option<f64>) -> Result<(Proposal, photo_core::Side), String> {
     let (Some(face), Some(first)) = (view.design.face.as_ref(), view.ext.photo.as_ref().and_then(|ph| ph.first.as_ref())) else {
-        return Err("NoFirstPhoto".to_string());
+        return Err("no photo is open to set a side photo against; open the one from above first".to_string());
     };
-    let image = pixel_core::decode(bytes).map_err(|e| format!("image {e:?}"))?;
+    let image = pixel_core::decode(bytes).map_err(|e| photo_core::words::image(&e))?;
     let principal_px = view.ext.photo.as_ref().and_then(|ph| ph.prefs.principal_px); // VUGFACEPHOTOCAMERAPREF (SR576)
     let params = photo_core::PhotoParams { camera_mm, principal_px, ..photo_core::PhotoParams::new(first.pitch_mm) }; // VUGFACEPHOTOSIDEPARALLAX (SR569)
-    let s = photo_core::measure_side_raised(first, &image, params, Tol::DEFAULT).map_err(|e| match e {
-        photo_core::Refusal::NoSideMatch { length_mm, nearest_mm, band_mm } => {
-            format!("NoSideMatch length={} nearest={} band={}", num(length_mm), num(nearest_mm), num(band_mm))
-        }
-        photo_core::Refusal::NoCamera { tilt_deg } => format!("NoCamera tilt={}", num(tilt_deg)), // VUGFACEPHOTOSIDEPARALLAX (SR569)
-        e => e.name().to_string(),
-    })?;
+    let s = photo_core::measure_side_raised(first, &image, params, Tol::DEFAULT).map_err(|e| e.words())?;
     let outer = face
         .profiles
         .iter()

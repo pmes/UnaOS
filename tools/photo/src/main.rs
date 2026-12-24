@@ -17,7 +17,7 @@
 //! `PlainNames` (VUGDOCFROMSKETCH, SR516: the face's names, one namespace). stdout carries one line:
 //! `photo: w= h= grid=<n>x<m> pitch= residual_px= sigma_mm= outline=<n> holes=<k> primitives=<lines>/<arcs>/<circles> dof=`;
 //! `--report` adds the residual / tilt / lens line and one line per primitive. A refusal prints
-//! `photo: refused <Name> {..}` and exits 1; usage exits 2.
+//! `photo: refused: <what is wrong>; <what to change>` and exits 1; usage exits 2.
 
 use std::fmt::Write as _;
 use std::process::ExitCode;
@@ -129,6 +129,12 @@ fn detail(m: &Measured) -> String {
     s
 }
 
+/// A refusal in photo_core's words (FILE-NOTE-NAMES SR1812) or, for a file, the system's: its one line, and exit 1.
+fn refused(why: &str) -> ExitCode {
+    println!("photo: refused: {why}");
+    ExitCode::from(1)
+}
+
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let Some(a) = parse(&argv) else {
@@ -138,28 +144,24 @@ fn main() -> ExitCode {
     let bytes = match std::fs::read(&a.input) {
         Ok(b) => b,
         Err(e) => {
-            println!("photo: refused Read {{ path: {:?}, error: {:?} }}", a.input, e.kind());
-            return ExitCode::from(1);
+            return refused(&format!("{}: {e}", a.input));
         }
     };
     let img = match pixel_core::decode(&bytes) {
         Ok(i) => i,
         Err(e) => {
-            println!("photo: refused Decode {{ error: {e:?} }}");
-            return ExitCode::from(1);
+            return refused(&photo_core::words::image(&e));
         }
     };
     let m = match measure(&img, PhotoParams::new(a.pitch), Tol::DEFAULT) {
         Ok(m) => m,
         Err(r) => {
-            println!("photo: refused {r:?}");
-            return ExitCode::from(1);
+            return refused(&r.words());
         }
     };
     let text = doc_core::write(&document(&m, a.thickness));
     if let Err(e) = std::fs::write(&a.output, text) {
-        println!("photo: refused Write {{ path: {:?}, error: {:?} }}", a.output, e.kind());
-        return ExitCode::from(1);
+        return refused(&format!("{}: {e}", a.output));
     }
     println!("{}", report(&m, img.width, img.height));
     if a.report {

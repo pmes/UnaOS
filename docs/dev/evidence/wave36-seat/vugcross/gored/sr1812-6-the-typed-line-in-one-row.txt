@@ -1,0 +1,10 @@
+file: vessels/vug-view/src/deviation.rs
+mutation:
+- .iter().rev().enumerate() { // FILE
++ .iter().rev().take(1).enumerate() { // FILE
+run: cargo test --offline --locked -p vug-view --test said typed
+rc 101; RED; reverted, bytes the same
+
+test a_typed_lines_refusal_stands_whole ... FAILED
+thread 'a_typed_lines_refusal_stands_whole' (1439) panicked at vessels/vug-view/tests/said.rs:87:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 7.31s

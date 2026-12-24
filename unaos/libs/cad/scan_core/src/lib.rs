@@ -50,6 +50,7 @@ pub mod mc;
 mod mesh;
 pub mod pose;
 pub mod tsdf;
+pub mod words;
 
 use alloc::vec::Vec;
 

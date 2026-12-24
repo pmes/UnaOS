@@ -205,7 +205,7 @@ fn arc_advance(cf_z_dot: f64, ta: f64, tb: f64) -> f64 {
 /// or a sloped flat's ellipse (CUT-SLOPE, SR1626).
 pub fn has_bow(b: &Brep, fi: u32) -> bool {
     b.face_loops(fi).any(|lp| {
-        b.loops[lp as usize].coedges.iter().any(|&ce| matches!(b.edges[b.coedges[ce as usize].edge as usize].curve, Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_)))
+        b.loops[lp as usize].coedges.iter().any(|&ce| matches!(b.edges[b.coedges[ce as usize].edge as usize].curve, Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_) | Curve::Lean(_)))
     })
 }
 
@@ -295,7 +295,7 @@ pub fn unrolled(b: &Brep, fi: u32) -> Result<Vec<Vec<Piece>>, Refusal> {
                     let (va, vb) = if rd.m > 0.0 { rd.rung_v(c, ta, tb) } else { (z(ta), z(tb)) };
                     info.push((false, 0.0, va, vb, 0.0, ang, 0.0, None));
                 }
-                Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_) => {
+                Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_) | Curve::Lean(_) => {
                     let bow = Section::of(&e.curve).map(|c| c.own(&rd, ta, tb));
                     let tm = bow.map_or((ta + tb) * 0.5, |w| (w.ta + w.tb) * 0.5);
                     let (x, y, _) = fr.local(bow.map_or_else(|| e.curve.point(tm), |w| w.c.point(tm)));

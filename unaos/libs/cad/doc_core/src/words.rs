@@ -224,6 +224,17 @@ fn mm(v: f64) -> String {
     f64_text(libm::round(v * 1e4) / 1e4)
 }
 
+const WRITE_WHOLE: &str = "write the whole name of the one you mean";
+
+/// The choices of a name that fits several: all of them up to four, else the first four and how many more there are.
+fn first_four(each: &[String]) -> String {
+    match each {
+        [a, b, c, d, more @ ..] if !more.is_empty() => format!("{a}, {b}, {c}, {d} and {} more", more.len()),
+        [all @ .., last] if !all.is_empty() => format!("{} and {last}", all.join(", ")),
+        _ => each.concat(),
+    }
+}
+
 impl Fault {
     /// The sentence for a line that reads and cannot be made.
     pub fn words(&self) -> String {
@@ -240,7 +251,14 @@ impl Fault {
             Fault::Make(e) => make_words(e),
             Fault::NoMachine => "there is no machine in the document; add a machine line above this one".into(),
             Fault::NoSuchEdge { name, .. } => format!("the edge [{name}] is not on the body; pick the edge again"),
-            Fault::AmbiguousEdge { name, count, .. } => format!("the edge name [{name}] fits {count} edges of the body; pick the one you mean again"),
+            // SR1872: which they are, by the whole names that tell them apart.
+            Fault::AmbiguousEdge { name, count, fits, .. } if fits.iter().any(Option::is_some) => {
+                let each: Vec<String> = fits.iter().map(|w| w.as_ref().map_or("one that no name tells apart".into(), |w| format!("[{w}]"))).collect();
+                format!("the edge name [{name}] fits {count} edges of the body: {}; {WRITE_WHOLE}", first_four(&each))
+            }
+            Fault::AmbiguousEdge { name, count, .. } => {
+                format!("the edge name [{name}] fits {count} edges of the body, and no name tells them apart; name another edge, or change the model so that they differ")
+            }
             Fault::EmptyBody => "nothing is left of the body; make the cut smaller, or move it".into(),
             Fault::MultipleSolids { solids } => format!("the body would be in {solids} pieces, and a body is one piece; change it so that it holds together"),
             Fault::EditPast { on, now } => crate::replay::settle_words(on, now),
@@ -266,7 +284,7 @@ impl Fault {
                 format!("the face [{name}] is {count} faces of the body; name one by its source word: {}", faces(fs))
             }
             // VUGSTUDYLIFT (SR1387): the faces it names as a person's choice, each with its hint.
-            Fault::AmbiguousFace { name, faces: fs, count, choices } => {
+            Fault::AmbiguousFace { name, count, choices, .. } => {
                 let hint = |c: &crate::FaceChoice| {
                     let t = if c.touches.is_empty() { String::new() } else { format!(", touches {}", faces(&c.touches)) };
                     format!("{:.1} mm^2{t}", c.area)
@@ -275,13 +293,12 @@ impl Fault {
                     Some(w) => format!("[{w}] ({})", hint(c)),
                     None => format!("a face no word tells apart ({})", hint(c)),
                 }).collect();
-                let rest: Vec<String> = fs.iter().filter(|x| !choices.iter().any(|c| c.word.as_deref() == Some(x.as_str()))).cloned().collect();
                 let same = if choices.iter().all(|c| c.word.is_none()) {
                     "; they have one source and touch the same faces, so no word tells them apart: change the model so they differ, or name another face"
                 } else {
-                    ""
+                    "; write the whole name of the one you mean"
                 };
-                format!("the face [{name}] is {count} faces of the body; choose one: {}{same}; the body's other faces are {}", named.join(" or "), faces(&rest))
+                format!("the face [{name}] is {count} faces of the body: {}{same}", first_four(&named))
             }
             Fault::BadFaceWord { name, .. } => format!("the face name [{name}] does not read; pick the face again"),
             Fault::Hole(w) => format!("Hole: {w}"),

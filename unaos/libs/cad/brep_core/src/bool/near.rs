@@ -114,6 +114,10 @@ pub(super) fn ring_pair(a: &Surface, b: &Surface) -> bool {
 /// SPOKE (LEDGER SR1755): two faces' surfaces through the closed-form table, a round cut square to a ring asked for only on the side of the
 /// tube the ring's face has: a hole through a shaft's rounded end is wider than the ring's inner side, which is no part of the shaft.
 pub(super) fn meet_of(a: &Face, b: &Face, tol: Tol) -> Result<Intersection, Refusal> {
+    // SLANTED-ROUND (SR1813): a cylinder that leans to the ring, by the two faces themselves.
+    if crate::lean::leans(&a.surface, &b.surface, tol) {
+        return crate::lean::sections(a, b, tol).map(|cs| if cs.is_empty() { Intersection::Empty } else { Intersection::Curves(cs) });
+    }
     let sides = |f: &Face| match (f.surface, f.uv) {
         // Whether the box reaches past the tube's top or bottom to the side whose middle is at angle `at`.
         (Surface::Torus { .. }, Some(uv)) => Some([0.0, PI].map(|at| {
@@ -167,8 +171,13 @@ pub(super) fn seam_in(b: &Brep, ei: usize, s: &Surface, tol: Tol) -> Option<Vec<
 /// L1 h and its slope by at most L2 h, so a stretch is empty, or holds one crossing (halved to rounding), or is halved itself; one that comes to
 /// less than Tol.lin undecided is a touch.
 pub(super) fn ring_in(cf: &Frame, r: f64, f: &Frame, hole: f64, tol: Tol) -> Vec<(f64, bool)> {
+    oval_in(cf, r, r, f, hole, tol)
+}
+
+/// EQUAL-ROUNDS (LEDGER SR1816): the same of an ellipse, its half-axes `a` along the frame's x and `b` along its y: a third bore through two that cross.
+pub(super) fn oval_in(cf: &Frame, a: f64, b: f64, f: &Frame, hole: f64, tol: Tol) -> Vec<(f64, bool)> {
     let flat = |v: Vec3| Vec2::new(v.dot(f.x), v.dot(f.y));
-    let (o, x, y) = (flat(cf.o - f.o), flat(cf.x) * r, flat(cf.y) * r);
+    let (r, o, x, y) = (a.max(b), flat(cf.o - f.o), flat(cf.x) * a, flat(cf.y) * b);
     let at = |t: f64| o + x * libm::cos(t) + y * libm::sin(t);
     let gap = |t: f64| (at(t).mag() - hole) * (at(t).mag() + hole);
     let slope = |t: f64| 2.0 * at(t).dot(y * libm::cos(t) - x * libm::sin(t));
@@ -192,8 +201,19 @@ pub(super) fn ring_in(cf: &Frame, r: f64, f: &Frame, hole: f64, tol: Tol) -> Vec
                 out.push(((a + b) * 0.5, false));
             }
         } else if h * r <= tol.lin {
-            if !out.iter().any(|x| x.1 && libm::fabs(x.0 - m) <= 8.0 * h) {
-                out.push((m, true));
+            // EQUAL-ROUNDS (SR1816): the touch itself, where the wave turns: a few steps along its slope, no farther than an undecided stretch can stand
+            // from it. A shallow one is undecided over many stretches.
+            let mut t = m;
+            for _ in 0..4 {
+                let (d, e) = (y * libm::cos(t) - x * libm::sin(t), x * libm::cos(t) + y * libm::sin(t));
+                let bend = 2.0 * (d.dot(d) - at(t).dot(e));
+                if bend != 0.0 {
+                    let far = 2.0 * l2 * h / libm::fabs(bend);
+                    t = (t - slope(t) / bend).clamp(m - far, m + far);
+                }
+            }
+            if !out.iter().any(|x| x.1 && libm::fabs(libm::remainder(x.0 - t, TAU)) <= 8.0 * h) {
+                out.push((t, true));
             }
         } else {
             todo.extend([(lo, m), (m, hi)]);
@@ -240,6 +260,7 @@ fn speed(c: &Curve, t0: f64, t1: f64) -> Option<f64> {
         Curve::ConeCyl(c) => Some(c.speed()),
         Curve::Torus(c) => Some(c.speed(t0, t1)),
         Curve::Spoke(c) => Some(c.speed()),
+        Curve::Lean(c) => Some(c.speed()),
         Curve::Nurbs(_) => None,
     }
 }
@@ -274,6 +295,7 @@ pub(super) fn misses(c: &Curve, a: &Bx, b: &Bx, tol: Tol) -> bool {
                 None => return true,
             }
         }
+        Curve::Lean(k) => (k.lo, k.hi),
         _ => (0.0, TAU),
     };
     let Some(mut l) = speed(c, whole.0, whole.1) else { return false };

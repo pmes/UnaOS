@@ -163,6 +163,7 @@ pub(crate) fn section_at(c: &Section, t: f64) -> (Vec3, Vec3, Vec3) {
             (p, d, (c.eval(t + E).1 - c.eval(t - E).1) / (2.0 * E))
         }
         Section::Spoke(c) => c.eval(t),
+        Section::Lean(c) => c.eval(t), // SLANTED-ROUND (SR1813): refused with them.
         Section::Taper(c) => c.eval(t),
         Section::Flat(o) => {
             let (x, y) = (o.f.x * o.a, o.f.y * o.b);
@@ -759,6 +760,7 @@ pub(crate) fn chain(c: &Curve, t0: f64, t1: f64, f: &Field3, tol: Tol) -> Vec<f6
             Section::Taper(x) => x.speed(),
             Section::Ring(x) => x.speed(t0, t1),
             Section::Spoke(x) => x.speed(),
+            Section::Lean(x) => x.speed(),
         };
         let cum = size::cumulative(speed * (t1 - t0), 1.0, f.min, t0, t1, &|t| {
             let (p, d, _) = section_at(&x, t);

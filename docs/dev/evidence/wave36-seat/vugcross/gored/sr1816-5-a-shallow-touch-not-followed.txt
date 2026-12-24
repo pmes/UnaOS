@@ -1,0 +1,10 @@
+file: unaos/libs/cad/brep_core/src/bool/near.rs
+mutation:
+- t = (t - slope(t) / bend).clamp(m - far, m + far);
++ t = t.clamp(m - far, m + far);
+run: cargo test --offline -p brep_core --test equal_rounds a_branch
+rc 101; RED; reverted, bytes the same
+
+test a_branch_as_wide_as_its_run ... FAILED
+thread 'a_branch_as_wide_as_its_run' (11709) panicked at unaos/libs/cad/brep_core/tests/equal_rounds.rs:88:59:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 1.96s

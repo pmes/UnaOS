@@ -7,6 +7,7 @@
 
 use brep_core::{Curve, tessellate, validate, volume};
 use doc_core::{read, replay};
+use std::f64::consts::PI;
 
 const CUT: &str = include_str!("../../../../../docs/dev/evidence/wave36-seat/vugmodel/tried/05-knob-scallop-round.vug.txt");
 const LOBED: &str = include_str!("../../../../../docs/dev/evidence/wave36-seat/vugmodel/tried/05-lobed.vug.txt");
@@ -90,7 +91,7 @@ fn what_is_refused_says_what_to_do() {
     let across = "sketch s3 o=[0 -40 12] z=[0 1 0] x=[1 0 0]\npoint k sketch=s3 x=12 y=0\ncircle x sketch=s3 centre=k r=1\nextrude cross sketch=s3 outer=x dir=[0 1 0] length=80 as=cut into=b\n";
     let e = made(&boss(5.0, across)).unwrap_err();
     assert!(e.ends_with("a round hole or bar runs past the side of the ring or the rounded edge it meets instead of into it; make it narrower, or move it toward the middle of the ring"), "{e}");
-    // SPOKE (SR1755): through the middle of the post it builds, across the edge of its foot's round; at a slant it stays refused.
+    // SPOKE (SR1755): through the middle of the post it builds, across the edge of its foot's round.
     let through = |z: &str| across.replace("x=12 y=0", "x=2 y=0").replace("o=[0 -40 12] z=[0 1 0]", z).replace("dir=[0 1 0]", &z[z.find("z=").unwrap()..].replace("z=", "dir="));
     let b = made(&boss(5.0, &through("o=[0 -40 14.5] z=[0 1 0]"))).unwrap();
     assert_eq!(b.edges.iter().filter(|e| matches!(e.curve, Curve::Spoke(_))).count(), 4, "each mouth in two, the rim across it");
@@ -102,8 +103,33 @@ fn what_is_refused_says_what_to_do() {
     };
     let want = vol(&made(&boss(5.0, "")).unwrap()) - sum(13.5, 15.0, slice) - sum(15.0, 15.5, slice);
     assert!((vol(&b) - want).abs() <= 1e-9 * want, "{} {want}", vol(&b));
-    let e = made(&boss(5.0, &through("o=[0 -40 10.5] z=[0 0.995 0.0998749217771909]"))).map(|_| ()).unwrap_err();
-    assert!(e.contains("a round hole or bar runs at a slant across a rounded edge or a bend"), "{e}");
+    // Old -> new (SLANTED-ROUND, SR1813): at a slant it was refused, "a round hole or bar runs at a slant across a rounded edge or a bend ..". Ruling by ruling.
+    let b = made(&boss(5.0, &through("o=[0 -40 10.5] z=[0 0.995 0.0998749217771909]"))).unwrap();
+    assert!(b.edges.iter().any(|e| matches!(e.curve, Curve::Lean(_))));
+    let (dy, dz) = (0.995, 0.0998749217771909);
+    let (n, mut want) = (900, 0.0);
+    for i in 0..n {
+        let q = (i as f64 + 0.5) / n as f64;
+        for j in 0..n {
+            let a = 2.0 * PI * (j as f64 + 0.5) / n as f64;
+            // The drill's own disc, x across and k square to it and to the drill.
+            let (x, k) = (2.0 + q * a.cos(), q * a.sin());
+            let at = |s: f64| (-40.0 - k * dz + s * dy, 10.5 + k * dy + s * dz);
+            let end = |mut out: f64| {
+                let mut in_ = 40.0;
+                for _ in 0..50 {
+                    let m = (out + in_) * 0.5;
+                    let (y, z) = at(m);
+                    if x.hypot(y) < r(z) { in_ = m } else { out = m }
+                }
+                in_
+            };
+            want += (end(80.0) - end(0.0)) * q / n as f64 * 2.0 * PI / n as f64;
+        }
+    }
+    let gone = vol(&made(&boss(5.0, "")).unwrap()) - vol(&b);
+    println!("the slanted pin: {gone:.6}, rulings {want:.6}, apart {:.1e}", (gone / want - 1.0).abs());
+    assert!((gone / want - 1.0).abs() < 2e-7, "{gone} and {want}");
     let hole = "hole h on=b face=[extrude cap_start 0 0] at=[12.5 0] d=3 depth=thru\n";
     let study = "material mt of=b lib=steel-s235\nstudy t1 of=b h=5\nsupport a study=t1 kind=fixed face=[extrude cap_start 0 0]\nload w study=t1 gravity=[0 0 -9810]\n";
     let d = read(&boss(5.0, &(hole.to_string() + study))).unwrap();

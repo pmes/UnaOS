@@ -280,3 +280,52 @@ follows its name. Seen in the sketch: `frames/refused-in-the-sketch.png`: both f
 | `Undecidable`: the shape could not be made there; change its size or its place a little | the cut leaves a strip of a round face thinner than the program can tell from its edge; move the cut a little, one way or the other |
 
 The first still says the old words of a straight edge or a round one: those are the edges a keyway or a slot leaves on a shaft.
+
+## F. Since: two rounds of one width (SR1816), a point in the middle (SR1815), a slanted hole (SR1813)
+
+| was | is |
+|---|---|
+| the hole meets another round face in a way that is not built: as wide as the shaft or the hole it crosses, breaking out through its side, or meeting a cone or a rounded edge; change its width or move it | the hole meets another round face in a way that is not built: breaking out through its side, or meeting a cone or a rounded edge; change its width or move it |
+| the same, for a hole as wide as its shaft | what is left would hang together at points only, as where a hole is as wide as the shaft or the hole it crosses; make it narrower |
+| a cross hole that leaves a wall thinner than a thousandth of the shaft's radius: make it narrower or move it toward the axis, for two rounds a millionth of a millimetre apart in width | two rounds that cross there are of nearly one width, or their axes nearly meet, and not quite: make them the same width and let their axes meet, or make one clearly narrower |
+| a flat face and a rounded edge or a bend only touch there, or as good as; move one into the other a little, or clear of it: where the face comes to a point | a rounded or tapered face comes to a point in its middle, and the other body's face runs through that point; move the cut so that it takes the point right away, or blunt the point by a small flat first |
+| a round hole or bar runs at a slant across a rounded edge or a bend: only one square to the ring, or along its axis, leaves an edge with an exact curve, so this one is not built; make it square, or keep it clear of the rounding | it builds; within 3 degrees of running along the rounding: a round hole or bar runs nearly along the rounded edge or the bend it crosses, within 3 degrees of it: give it a steeper slant, make it square, or keep it clear of the rounding |
+| a mesh with four triangles on one edge, nothing said | the metal left beside a cut is thinner than the mesh can be made, so its two sides run together: ask for a finer mesh, or move the cut to leave more metal, or none |
+
+## G. A scan, a picture, a map, a tolerance (SR1812)
+
+Every sentence, with the name it had in the code: `unaos/libs/cad/scan_core/tests/words.txt`, `unaos/libs/cad/photo_core/tests/words.txt`, `tools/scan/tests/words.txt`. A few, as they stood and as they stand:
+
+| was | is |
+|---|---|
+| scan: refused ManyFramesNoPose { frames: 3 } | scan: the file has 3 pictures and nothing says where each was taken from; give --track, --poses or --turntable, or pick one with --frame |
+| scan: refused NoIntrinsics { index: 0 } | scan: picture 1 has no lens figures; give them as --fx --fy --ppx --ppy |
+| scan: refused Recording(Truncated { index: 2, offset: .., need: .., have: .. }) | scan: the recording is cut short in its part 3; record it again |
+| plane: refused NoConsensus | plane: refused: no plain shape fits enough of the points; scan more of it, or closer |
+| loop: candidate new=8 old=0 refused Lost { inliers: 3, residual_mm: 6.25 } | loop: candidate new=8 old=0 refused: the two pictures lie 6.25 mm apart when laid together; pass the start again, slower |
+| boundary_loops=refused:NonManifold { edge: [1, 2], uses: 3 } | boundary_loops=refused: 3 triangles meet on one edge of the surface, where two is the most; scan with a coarser grid |
+| refused NoAlignment rms=19.144 pairs=812, in the map's corner | refused: the scan does not lie on the design: 19.144 mm off where the two were matched; check that it is this part, or start with the two nearer each other |
+| refused Unconstrained level=2 | refused: the scan could slide along the design, as it shows too few of its sides; scan more sides of the part |
+| GdtFace nosuch | the design has no face called nosuch; give a name as the report lists it |
+| GdtKind lid cylindricity | lid is not a round shaft or hole, so it has no cylindricity; name one that is |
+| GdtDatum lid DatumFit { label: 'B', face: 1, n: 3 } | lid: datum B has 3 scanned points well inside it, too few to stand on; scan that face, or name a larger one |
+| usage: gdt .., for a kind or a figure that does not read | the same, and after it: there is no tolerance called roundness; there are flatness, cylindricity, position and profile |
+| ReportNoPath | the design has not been saved, so there is no place beside it for the report; save it first |
+| DesignEmpty | the design has no body to measure against; draw one first |
+| photo NoGrid { a: 0, b: 2 } | the paper's lines were not found; lay the part on squared paper, with its lines showing on every side, in even light |
+| refused side NoCamera tilt=1 | refused side: how high the camera was cannot be told from this picture; give its height in mm, or take the picture leaning 6 degrees or more |
+| refused side NoFirstPhoto | refused side: no photo is open to set a side photo against; open the one from above first |
+| image Truncated | the picture file is cut short; copy it again |
+
+Two as the screen shows them: `../vugcross/frames/scan-apart.png`, `../vugcross/frames/side-no-lines.png`.
+
+## H. From the fourth ten parts (SR1872)
+
+| was | is |
+|---|---|
+| the edge name [..] fits 2 edges of the body; pick the one you mean again | the edge name [..] fits 2 edges of the body: [whole name] and [whole name]; write the whole name of the one you mean. More than four: the first four "and 2 more" |
+| the same, where no name tells them apart, as the two halves of one round edge | the edge name [..] fits 2 edges of the body, and no name tells them apart; name another edge, or change the model so that they differ |
+| the face [..] is 2 faces of the body; choose one: [whole name] (316.6 mm^2, touches ..) or [whole name] (..); the body's other faces are .., .., .. | the face [..] is 2 faces of the body: [whole name] (316.6 mm^2, touches ..) and [whole name] (..); write the whole name of the one you mean |
+| fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot | the edge runs along a round face that has been cut or joined to, and a rounding or a chamfer does not follow it there; leave it square, or, where the edge is already there before that cut, ease it first |
+
+A name that fits no face still lists the body's faces, as before.

@@ -1,0 +1,10 @@
+file: vessels/vug-view/src/deviation.rs
+mutation:
+-  || l.contains("refused: ")
++ 
+run: cargo test --offline --locked -p vug-view --test said lie_on
+rc 101; RED; reverted, bytes the same
+
+test a_scan_that_does_not_lie_on_its_design_says_so_whole ... FAILED
+thread 'a_scan_that_does_not_lie_on_its_design_says_so_whole' (1354) panicked at vessels/vug-view/tests/said.rs:51:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 4.48s

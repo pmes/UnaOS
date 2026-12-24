@@ -214,7 +214,10 @@ fn near_the_side_the_margin_is_stated() {
     }
     assert_eq!(difference(&s, &drill(3.0, 9.0 - 0.011, 0.0, FRAC_PI_2, 40.0, 0.9), T), Err(Refusal::Unsupported(cylcyl::THIN_WALL)));
     let nc = |r: f64, d: f64| matches!(difference(&s, &drill(r, d, 0.0, FRAC_PI_2, 40.0, 0.9), T), Err(Refusal::NotClosedForm { .. }));
-    assert!(nc(3.0, 9.0) && nc(3.0, 10.0) && nc(12.0, 0.0), "breaking out at the side, and a hole as wide as the shaft");
+    assert!(nc(3.0, 9.0) && nc(3.0, 10.0) && nc(12.0, 0.5), "breaking out at the side");
+    // Old -> new (EQUAL-ROUNDS, SR1816): a hole as wide as the shaft was refused `NotClosedForm`; it leaves two pieces that hang together at two points.
+    let halves = difference(&s, &drill(12.0, 0.0, 0.0, FRAC_PI_2, 40.0, 0.9), T);
+    assert!(matches!(halves, Err(Refusal::Contact { what: "solids meet at a vertex", .. })), "{halves:?}");
     // Wider than the shaft: the shaft is the smaller of the two, cut in two pieces along the same curve.
     let two = difference(&s, &drill(13.0, 0.5, 0.0, FRAC_PI_2, 40.0, 0.9), T).unwrap();
     assert_eq!(two.solids.len(), 2);
@@ -289,11 +292,12 @@ fn holes_that_meet() {
         assert!((got - want).abs() <= 1e-12 * v0, "{got} vs {want}");
         watertight("two bores crossing", &c, -4);
     }
-    // Two of one width meet in two ellipses that cross: refused by name, nothing built.
+    // Old -> new (EQUAL-ROUNDS, SR1816): two of one width meet in two ellipses that cross, and were refused `NotClosedForm`; what they share is
+    // 16 r^3 / 3.
     let y = rod(&Frame::new(Vec3::new(-30.0, 0.0, 0.0), Vec3::X, Vec3::new(0.0, 0.6, 0.8)).unwrap(), 4.0, 60.0);
     let r = difference(&difference(&s, &one, T).unwrap(), &y, T);
-    println!("equal bores crossing: {r:?}", r = r.as_ref().map(|_| ()));
-    assert!(matches!(r, Err(Refusal::NotClosedForm { .. })));
+    let (got, want) = (v0 - volume(&r.unwrap()).unwrap(), 2.0 * closed(4.0, FRAC_PI_2) - 16.0 * 64.0 / 3.0);
+    assert!((got - want).abs() <= 1e-12 * v0, "equal bores crossing: {got} and {want}");
     // A keyway clear of the hole, along the same side: built. Running into its mouth: refused, both orders.
     let key = |z: f64| round_key(2.0, 16.0, z, 9.5, FRAC_PI_2);
     let small = drill(1.5, 0.0, 0.0, FRAC_PI_2, 30.0, 0.9);

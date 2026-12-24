@@ -1,0 +1,44 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point s1p1 sketch=s1 x=0 y=0
+point s1p2 sketch=s1 x=5 y=0
+point s1p3 sketch=s1 x=5 y=10
+point s1p4 sketch=s1 x=4 y=10
+point s1p5 sketch=s1 x=4 y=19
+point s1p6 sketch=s1 x=5 y=19
+point s1p7 sketch=s1 x=4 y=25
+point s1p8 sketch=s1 x=5 y=25
+point s1p9 sketch=s1 x=4 y=31
+point s1p10 sketch=s1 x=5 y=31
+point s1p11 sketch=s1 x=4 y=37
+point s1p12 sketch=s1 x=0 y=37
+line b0 sketch=s1 a=s1p1 b=s1p2
+line b1 sketch=s1 a=s1p2 b=s1p3
+line b2 sketch=s1 a=s1p3 b=s1p4
+line b3 sketch=s1 a=s1p4 b=s1p5
+line b4 sketch=s1 a=s1p5 b=s1p6
+line b5 sketch=s1 a=s1p6 b=s1p7
+line b6 sketch=s1 a=s1p7 b=s1p8
+line b7 sketch=s1 a=s1p8 b=s1p9
+line b8 sketch=s1 a=s1p9 b=s1p10
+line b9 sketch=s1 a=s1p10 b=s1p11
+line b10 sketch=s1 a=s1p11 b=s1p12
+line b11 sketch=s1 a=s1p12 b=s1p1
+revolve barb sketch=s1 outer=b0 axis_o=[0 0] axis_d=[0 1] angle=6.283185307179586
+sketch s2 o=[0 0 10] z=[0 0 1] x=[1 0 0]
+point s2p13 sketch=s2 x=8.082903768655 y=0
+point s2p14 sketch=s2 x=4.041451884327 y=7
+point s2p15 sketch=s2 x=-4.041451884327 y=7
+point s2p16 sketch=s2 x=-8.082903768655 y=0
+point s2p17 sketch=s2 x=-4.041451884327 y=-7
+point s2p18 sketch=s2 x=4.041451884327 y=-7
+line h0 sketch=s2 a=s2p13 b=s2p14
+line h1 sketch=s2 a=s2p14 b=s2p15
+line h2 sketch=s2 a=s2p15 b=s2p16
+line h3 sketch=s2 a=s2p16 b=s2p17
+line h4 sketch=s2 a=s2p17 b=s2p18
+line h5 sketch=s2 a=s2p18 b=s2p13
+extrude hex sketch=s2 outer=h0 dir=[0 0 1] length=6 as=join into=barb
+chamfer lead on=hex edges=[[edge [swept revolve b0] [swept revolve b1]]] d1=1 d2=1
+hole way on=barb face=[swept revolve b0] at=[0 0] d=5.5 depth=thru
+thread m10 on=barb face=[swept revolve b1] std=M10 length=8 at=[0 0 0] class=6g

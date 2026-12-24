@@ -293,7 +293,7 @@ fn what_is_refused_says_so() {
     let got = words(difference(&b, &moved(&across, v(0.0, 20.0, 29.0)), T));
     assert_eq!(got, brep_core::spoke::OVER_TOP, "a cross hole as high as the round itself (SPOKE, SR1755: tests/spoke.rs builds the others)");
     let slant = tipped(&cylinder(1.0, 40.0, T).unwrap(), FRAC_PI_2 - 0.1);
-    assert_eq!(words(difference(&b, &moved(&slant, v(0.0, 20.0, 28.0)), T)), brep_core::spoke::SLANTED, "one at a slant");
+    assert_eq!(words(difference(&b, &moved(&slant, v(0.0, 20.0, 28.0)), T)), brep_core::lean::GRAZES, "one that leaves over the round's top nearly along it (old: `spoke::SLANTED`, any slant at all; SLANTED-ROUND, SR1813)");
     // A whole ring was refused; it builds (CUT-WHOLE-TUBE, SR1756: tests/whole_tube.rs), against its slices.
     let ring = torus(20.0, 4.0, T).unwrap();
     let milled = difference(&ring, &moved(&box_(40.0, 80.0, 40.0, T).unwrap(), v(19.0, -40.0, -20.0)), T).unwrap_or_else(|e| panic!("{}", e.words()));

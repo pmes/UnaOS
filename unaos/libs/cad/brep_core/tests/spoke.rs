@@ -251,7 +251,8 @@ fn what_is_refused_says_so() {
         difference(&rod(8.0), &c, T).unwrap_err().words()
     }, brep_core::spoke::PAST_SIDE);
     let slant = moved(&turned(&cylinder(1.0, 40.0, T).unwrap(), Vec3::X, FRAC_PI_2 - 0.1), v(0.0, 20.0, 28.0));
-    assert_eq!(said(&slant), brep_core::spoke::SLANTED);
+    // Old -> new (SLANTED-ROUND, SR1813): `spoke::SLANTED`, any slant at all; this one leaves over the round's top nearly along it.
+    assert_eq!(said(&slant), brep_core::lean::GRAZES);
     // Beside the round and clear of it: nothing to refuse.
     let c = pin(4.0, 20.0, 0.0, -20.0, 20.0);
     same(volume(&difference(&b, &c, T).unwrap()).unwrap(), volume(&b).unwrap() - shared(4.0, 20.0, 0.0, &[], |_| 10.0), "clear of the round");

@@ -1,0 +1,41 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1p1 sketch=s1 x=9.814954576224 y=0
+point s1p2 sketch=s1 x=4.907477288112 y=8.5
+point s1p3 sketch=s1 x=-4.907477288112 y=8.5
+point s1p4 sketch=s1 x=-9.814954576224 y=0
+point s1p5 sketch=s1 x=-4.907477288112 y=-8.5
+point s1p6 sketch=s1 x=4.907477288112 y=-8.5
+line h0 sketch=s1 a=s1p1 b=s1p2
+line h1 sketch=s1 a=s1p2 b=s1p3
+line h2 sketch=s1 a=s1p3 b=s1p4
+line h3 sketch=s1 a=s1p4 b=s1p5
+line h4 sketch=s1 a=s1p5 b=s1p6
+line h5 sketch=s1 a=s1p6 b=s1p1
+extrude bolt sketch=s1 outer=h0 dir=[0 0 1] length=7
+sketch s2 o=[0 0 7] z=[0 0 1] x=[1 0 0]
+point s2p7 sketch=s2 x=0 y=0
+circle sh sketch=s2 centre=s2p7 r=6
+extrude shank sketch=s2 outer=sh dir=[0 0 1] length=28 as=join into=bolt
+hole way on=bolt face=[operand 1 [extrude cap_end 0 0]] at=[0 0] d=6 depth=22 tip=118
+sketch s3 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point s3p8 sketch=s3 x=5 y=16
+point s3p9 sketch=s3 x=8 y=16
+point s3p10 sketch=s3 x=8 y=24
+point s3p11 sketch=s3 x=5 y=24
+line g0 sketch=s3 a=s3p8 b=s3p9
+line g1 sketch=s3 a=s3p9 b=s3p10
+line g2 sketch=s3 a=s3p10 b=s3p11
+line g3 sketch=s3 a=s3p11 b=s3p8
+revolve groove sketch=s3 outer=g0 axis_o=[0 0] axis_d=[0 1] angle=6.283185307179586 as=cut into=bolt
+sketch s4 o=[-8 0 20] z=[1 0 0] x=[0 1 0]
+point s4p12 sketch=s4 x=0 y=0
+circle xa sketch=s4 centre=s4p12 r=3
+extrude crossa sketch=s4 outer=xa dir=[1 0 0] length=16 as=cut into=bolt
+sketch s5 o=[0 -8 20] z=[0 1 0] x=[0 0 1]
+point s5p13 sketch=s5 x=0 y=0
+circle xb sketch=s5 centre=s5p13 r=3
+extrude crossb sketch=s5 outer=xb dir=[0 1 0] length=16 as=cut into=bolt
+chamfer tip on=crossb edges=[[edge [operand 1 [extrude cap_end 0 0]] [operand 1 [swept extrude sh]]]] d1=1 d2=1
+fillet neck on=tip edges=[[edge [extrude cap_end 0 0] [operand 1 [swept extrude sh]]]] r=0.6
+thread m12 on=bolt face=[piece [operand 0 [operand 0 [operand 0 [operand 0 [operand 1 [swept extrude sh]]]]]] [touch [operand 0 [operand 0 [operand 1 [swept revolve g2]]]] [blend chamfer [edge [operand 0 [operand 0 [operand 0 [operand 0 [operand 1 [extrude cap_end 0 0]]]]]] [operand 0 [operand 0 [operand 0 [operand 0 [operand 1 [swept extrude sh]]]]]]]]]] std=M12 length=9 at=[0 0 35] class=6g

@@ -102,6 +102,7 @@ impl Curve {
             Curve::Conic(c) => Curve::Conic(Box::new(ConeFlat { f: moved_frame(&c.f, m), p: moved_frame(&c.p, m), ..**c })),
             Curve::ConeCyl(c) => Curve::ConeCyl(Box::new(ConeCyl { f: moved_frame(&c.f, m), g: moved_frame(&c.g, m), ..**c })),
             Curve::Spoke(c) => Curve::Spoke(Box::new(Spoke { f: moved_frame(&c.f, m), g: moved_frame(&c.g, m), ..**c })),
+            Curve::Lean(c) => Curve::Lean(Box::new(c.moved(moved_frame(&c.f, m), moved_frame(&c.g, m)))),
             Curve::Torus(c) => {
                 let by = match c.by {
                     Cutter::Flat(f) => Cutter::Flat(moved_frame(&f, m)),
@@ -125,6 +126,7 @@ impl Curve {
             Curve::ConeCyl(c) => Curve::ConeCyl(Box::new(ConeCyl { f: flip_z(&c.f, r), g: flip_z(&c.g, r), k: -c.k, far: !c.far, ..**c })), // CONE-CYL (SR1665): both at once
             // SPOKE (SR1755): both axes run back; the tube's own two sides stay.
             Curve::Spoke(c) => Curve::Spoke(Box::new(Spoke { f: flip_z(&c.f, r), g: flip_z(&c.g, r), far: !c.far, ..**c })),
+            Curve::Lean(c) => Curve::Lean(Box::new(c.reflected(flip_z(&c.f, r), flip_z(&c.g, r)))), // SLANTED-ROUND (SR1813)
             // CUT-TORUS (SR1720): the ring's v runs back, so the run in v is negated and taken the other way.
             Curve::Torus(c) => {
                 let by = match c.by {

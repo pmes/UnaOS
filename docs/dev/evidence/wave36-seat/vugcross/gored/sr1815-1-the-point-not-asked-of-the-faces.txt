@@ -1,0 +1,10 @@
+file: unaos/libs/cad/brep_core/src/bool/mod.rs
+mutation:
+- if points.iter().any(|&p| !off(&geo[0][fa], p) && !off(&geo[1][fb], p)) {
++ if !points.is_empty() {
+run: cargo test --offline -p brep_core --test round_specks cut_where
+rc 101; RED; reverted, bytes the same
+
+test cut_where_half_a_round_begins ... FAILED
+thread 'cut_where_half_a_round_begins' (22575) panicked at unaos/libs/cad/brep_core/tests/round_specks.rs:138:85:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.02s

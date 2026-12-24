@@ -1,0 +1,27 @@
+file: unaos/libs/cad/brep_core/src/surface.rs
+mutation:
+- if big - r <= EVEN * tol.lin && d <= EVEN * tol.lin {
++ if false && big - r <= EVEN * tol.lin && d <= EVEN * tol.lin {
+run: cargo test --offline -p brep_core --test equal_rounds
+rc 101; RED; reverted, bytes the same
+
+test a_branch_as_wide_as_its_run ... FAILED
+test a_pipe_tee_bored_through ... FAILED
+test a_floor_a_hair_from_the_middle ... FAILED
+test the_section_is_two_ellipses ... FAILED
+test two_bars_right_through_each_other ... FAILED
+test beside_each_other_or_a_hair_apart ... FAILED
+test three_bores_through_one_point ... FAILED
+test two_bores_of_one_drill ... FAILED
+thread 'a_branch_as_wide_as_its_run' (14662) panicked at unaos/libs/cad/brep_core/tests/equal_rounds.rs:88:59:
+thread 'a_pipe_tee_bored_through' (14664) panicked at unaos/libs/cad/brep_core/tests/equal_rounds.rs:135:116:
+called `Result::unwrap()` on an `Err` value: Unsupported("two rounds that cross there are of nearly one width, or their axes nearly meet, and not quite: make them the same width and let their axes meet, or make one clearly narrower")
+thread 'a_floor_a_hair_from_the_middle' (14663) panicked at unaos/libs/cad/brep_core/tests/equal_rounds.rs:249:9:
+thread 'the_section_is_two_ellipses' (14666) panicked at unaos/libs/cad/brep_core/tests/equal_rounds.rs:65:72:
+thread 'two_bars_right_through_each_other' (14668) panicked at unaos/libs/cad/brep_core/tests/equal_rounds.rs:164:70:
+thread 'beside_each_other_or_a_hair_apart' (14665) panicked at unaos/libs/cad/brep_core/tests/equal_rounds.rs:234:70:
+thread 'three_bores_through_one_point' (14667) panicked at unaos/libs/cad/brep_core/tests/equal_rounds.rs:210:70:
+called `Result::unwrap()` on an `Err` value: Unsupported("two rounds that cross there are of nearly one width, or their axes nearly meet, and not quite: make them the same width and let their axes meet, or make one clearly narrower")
+thread 'two_bores_of_one_drill' (14669) panicked at unaos/libs/cad/brep_core/tests/equal_rounds.rs:185:87:
+called `Result::unwrap()` on an `Err` value: Unsupported("two rounds that cross there are of nearly one width, or their axes nearly meet, and not quite: make them the same width and let their axes meet, or make one clearly narrower")
+test result: FAILED. 0 passed; 8 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s

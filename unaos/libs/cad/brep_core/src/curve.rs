@@ -3,6 +3,7 @@
 
 use crate::Refusal;
 use crate::conecyl::ConeCyl;
+use crate::lean::Lean;
 use crate::spoke::Spoke;
 use crate::conic::ConeFlat;
 use crate::cylcyl::CylCyl;
@@ -71,6 +72,8 @@ pub enum Curve {
     Torus(Box<TorusCut>),
     /// SPOKE (SR1755): a square round cut's section of a torus (spoke.rs), t the angle about the cylinder's axis. Boxed for the same reason.
     Spoke(Box<Spoke>),
+    /// SLANTED-ROUND (SR1813): a slanted round cut's section of a torus (lean.rs), t the angle about the cylinder's axis. Boxed for the same reason.
+    Lean(Box<Lean>),
 }
 
 impl Curve {
@@ -85,6 +88,7 @@ impl Curve {
             Curve::ConeCyl(c) => c.point(t),
             Curve::Torus(c) => c.point(t),
             Curve::Spoke(c) => c.point(t),
+            Curve::Lean(c) => c.point(t),
         }
     }
 
@@ -100,6 +104,7 @@ impl Curve {
             Curve::ConeCyl(c) => Some(c.eval(t).1),
             Curve::Torus(c) => Some(c.eval(t).1),
             Curve::Spoke(c) => Some(c.eval(t).1),
+            Curve::Lean(c) => Some(c.eval(t).1),
         }
     }
 
@@ -117,6 +122,7 @@ impl Curve {
             Curve::ConeCyl(c) => Some(c.bend(t0, t1)),
             Curve::Torus(c) => Some(c.bend(t0, t1)),
             Curve::Spoke(c) => Some(c.bend(t0, t1)),
+            Curve::Lean(c) => Some(c.bend(t0, t1)),
         }
     }
 }
