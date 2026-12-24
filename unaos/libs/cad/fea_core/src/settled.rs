@@ -21,6 +21,7 @@
 //! 4. NO VERDICT ([`Settled::silent`]) where the places left out carry more than [`MOST_LOADED`] of the strain energy, where
 //!    nothing is left, or where the peak that is read still has a patch gap over [`MOST_GAP`] (its face named: the mesh is
 //!    too coarse there; geometry did not say why).
+//!    And where a body grows (warmed, or a bolt let go) with nothing to hold it back (FEA-WARM-SHARE SR1907): what it reads is rounding.
 //! The factor and its "away from ..." are one phrase ([`Settled::away_words`]): no caller has the number alone in words.
 //! A study with no place named has no [`Settled`]: every figure and word of it is as it was.
 
@@ -111,11 +112,23 @@ pub struct Settled {
     pub gap: f64,
     /// The faces `worst` is on (none inside the body): what the gap rule names.
     pub at_faces: Vec<Id>,
+    /// FEA-WARM-SHARE (SR1907): the body grows and holds no stress.
+    pub free: Option<Free>,
+}
+
+/// FEA-WARM-SHARE (SR1907): what a body that holds no stress does freely.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Free {
+    /// It is warmer or colder than it was made.
+    Warm,
+    /// It is a bolt, tightened, that nothing pulls on.
+    Bolt,
 }
 
 /// Why no verdict is given on what is left.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Silent {
+    Free(Free),
     Nothing,
     Loaded,
     Gap,
@@ -353,7 +366,11 @@ pub(crate) fn settle_in(s: &Study, r: &StudyResult, bonds: &Bonds, warm: &crate:
     let gap = gap / worst.von_mises.abs().max(f64::MIN_POSITIVE);
     let mut keep = named.iter();
     places.retain(|_| *keep.next().unwrap_or(&false));
-    if places.is_empty() && !(gap > MOST_GAP) {
+    let free = est.relative.is_none().then_some(if warm.tightened() { Free::Bolt } else { Free::Warm });
+    if free.is_some() {
+        places.clear(); // none is stressed
+    }
+    if places.is_empty() && !(gap > MOST_GAP) && free.is_none() {
         return Ok(None);
     }
     places.sort_by_key(|p| match p.kind {
@@ -365,7 +382,7 @@ pub(crate) fn settle_in(s: &Study, r: &StudyResult, bonds: &Bonds, warm: &crate:
     let mut at_faces: Vec<Id> = m.boundary.iter().filter(|b| b.nodes.contains(&(worst.node as u32))).map(|b| b.face).collect();
     at_faces.sort();
     at_faces.dedup();
-    Ok(Some(Settled { places, skip, worst, safety, recovered_worst, recovered_safety, left_out: vol / r.volume, loaded_out: if whole > 0.0 { load / whole } else { 0.0 }, gap, at_faces }))
+    Ok(Some(Settled { places, skip, worst, safety, recovered_worst, recovered_safety, left_out: vol / r.volume, loaded_out: if whole > 0.0 { load / whole } else { 0.0 }, gap, at_faces, free }))
 }
 
 /// The fewest faces (greedily) that between them hold every pair.
@@ -425,7 +442,9 @@ impl Settled {
 
     /// Why no verdict is given on what is left, if none is.
     pub fn silent(&self) -> Option<Silent> {
-        if self.skip.iter().all(|&k| k) {
+        if let Some(f) = self.free {
+            Some(Silent::Free(f))
+        } else if self.skip.iter().all(|&k| k) {
             Some(Silent::Nothing)
         } else if self.loaded_out > MOST_LOADED {
             Some(Silent::Loaded)
@@ -507,6 +526,8 @@ impl Settled {
     pub fn silent_words(&self, face: &dyn Fn(Id) -> String) -> Option<String> {
         let places = || self.places_words(face).unwrap_or_default();
         Some(match self.silent()? {
+            Silent::Free(Free::Warm) => String::from("not given: it grows and shrinks freely with its warmth, nothing holds it back, and so it holds no stress to judge"),
+            Silent::Free(Free::Bolt) => String::from("not given: it has come loose, nothing pulls on it any more, and so it holds no stress to judge"),
             Silent::Nothing => format!("not given: every element reaches one of the places where the stress does not settle ({}); use a finer mesh", places()),
             Silent::Loaded => format!(
                 "not given: the elements left out near {} carry {} of the strain energy, over the {} past which the rest says too little (a finer mesh leaves out less)",

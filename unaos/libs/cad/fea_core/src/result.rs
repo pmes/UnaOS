@@ -141,10 +141,10 @@ pub struct ErrorEstimate {
     pub eta_e: Vec<f64>,
     /// η = sqrt(Σ η_e²).
     pub eta: f64,
-    /// |u|_E = sqrt(uᵀ K u) = sqrt(2 × energy).
+    /// |u|_E = sqrt(2 × energy): sqrt(uᵀ K u), and of a body that grows (SR1907) the root of ∫ σ : S : σ dV; nought where it is free.
     pub energy_norm: f64,
-    /// η / sqrt(|u|_E² + η²).
-    pub relative: f64,
+    /// η / sqrt(|u|_E² + η²); None: the body grows and nothing resists it, so it holds no stress to be wrong about (SR1907).
+    pub relative: Option<f64>,
     pub patches: Patches,
 }
 
@@ -327,9 +327,9 @@ pub struct StudyResult {
     pub outside_linear: Option<OutsideLinear>,
     pub reactions: Vec<Reaction>,
     pub balance: Balance,
-    /// ½ uᵀ K u (N mm).
+    /// The strain energy (N mm): ½ uᵀ K u, and of a body that grows (SR1907: warmed, or a tightened bolt) only what makes stress.
     pub energy: f64,
-    /// The two work terms whose half-sum is `energy` (the identity, [`Work`]).
+    /// The two work terms whose half-sum is `energy` where nothing grows (the identity, [`Work`]).
     pub work: Work,
     pub cost: Cost,
     /// A figure the study used (stiffness, density or strength) is still recalled.
@@ -441,7 +441,7 @@ pub(crate) fn results(
     if !watch(crate::Progress { stage: crate::Stage::Recovering, fraction: Some(0.5), work: None }) {
         return Err(stop);
     }
-    let estimate = estimated(s, a, &gauss, &displacement, d, &th, energy, &worst, &suspect, None, recalled_in)?;
+    let (estimate, energy) = estimated(s, a, &gauss, &displacement, d, &th, energy, &worst, &suspect, None, recalled_in)?;
     let cost = cost_of(&sv, nn, need, floor);
     Ok(StudyResult {
         order: a.order,
@@ -677,8 +677,8 @@ pub(crate) fn mechanics(s: &Study, a: &Active, fr: &Frames, f: &[f64], sv: &Solv
     Ok(Mechanics { reactions, balance, energy, work, floor })
 }
 
-/// The recovered field and the energy-norm estimate of ONE body: `energy` its strain energy, `skip` the nodes its peaks
-/// leave out (crate::bonded; None on one body).
+/// The recovered field and the energy-norm estimate of ONE body, and its strain energy: `energy` its ½ uᵀ K u, which is that where it does
+/// not grow, `skip` the nodes its peaks leave out (crate::bonded; None on one body).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn estimated(
     s: &Study,
@@ -692,16 +692,19 @@ pub(crate) fn estimated(
     suspect: &[bool],
     skip: Option<&[bool]>,
     recalled_in: bool,
-) -> Result<ErrorEstimate, FeaError> {
+) -> Result<(ErrorEstimate, f64), FeaError> {
     let (recovered, patches) = estimate::recover(a, gauss, s.tol)?;
     let sc = estimate::compliance(s.material, s.build.as_ref())?;
     let eta2 = estimate::eta_squared(a, displacement, d, &sc.value, &recovered, th)?;
     let eta = libm::sqrt(eta2.iter().sum::<f64>());
-    let un2 = 2.0 * energy;
+    // FEA-WARM-SHARE (SR1907)
+    let held = if th.grows() { estimate::stressed(a, displacement, d, &sc.value, th)? } else { Some(2.0 * energy) };
+    let energy = if th.grows() { 0.5 * held.unwrap_or(0.0) } else { energy };
+    let un2 = held.unwrap_or(0.0);
     let recovered_von_mises: Vec<f64> = recovered.iter().map(von_mises).collect();
     let recovered_worst = worst_of(a, &recovered, &recovered_von_mises, suspect, skip);
     let recovered_safety = safety_of(s, a, &recovered, &recovered_von_mises, suspect, &recovered_worst, skip, recalled_in);
-    Ok(ErrorEstimate {
+    let e = ErrorEstimate {
         peak_gap: (recovered_worst.von_mises - worst.von_mises) / worst.von_mises,
         recovered,
         recovered_von_mises,
@@ -710,9 +713,10 @@ pub(crate) fn estimated(
         eta_e: eta2.iter().map(|v| libm::sqrt(v.max(0.0))).collect(),
         eta,
         energy_norm: libm::sqrt(un2.max(0.0)),
-        relative: eta / libm::sqrt(un2 + eta * eta),
+        relative: held.map(|un2| eta / libm::sqrt(un2 + eta * eta)),
         patches,
-    })
+    };
+    Ok((e, energy))
 }
 
 pub(crate) fn cost_of(sv: &Solved, nn: usize, need: usize, floor: Option<FloorStop>) -> Cost {

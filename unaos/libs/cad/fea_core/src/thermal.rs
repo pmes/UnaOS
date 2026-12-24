@@ -147,6 +147,17 @@ impl<'t> Warm<'t> {
         }
     }
 
+    /// FEA-WARM-SHARE (SR1907): whether the body has a free strain at all: warmed (evenly by other than nought, or by heat from place to
+    /// place), or a tightened bolt.
+    pub fn grows(&self) -> bool {
+        self.tightened() || !matches!(self.at, At::Made) && self.at != At::Uniform([0.0; 6])
+    }
+
+    /// A tightened bolt's body.
+    pub(crate) fn tightened(&self) -> bool {
+        self.pull != [0.0; 6]
+    }
+
     /// Whether an expansion, or a conductivity behind its temperatures, is recalled.
     pub fn recalled(&self) -> bool {
         self.recalled

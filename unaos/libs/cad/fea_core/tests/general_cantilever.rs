@@ -36,9 +36,9 @@ fn study_on(label: &str, m: &VolMesh, timo: f64, sigma: f64) -> (f64, f64, usize
     assert!(r.balance.force_rel <= fea_core::BALANCE_REL && r.balance.moment_rel <= fea_core::BALANCE_REL);
     println!(
         "| {label} | {} | {} | {:+.4} % | {:+.4} % | {:.4} | {:.0} |",
-        r.cost.dofs, r.cost.bytes, 100.0 * (w / timo - 1.0), 100.0 * (szz / sigma - 1.0), r.estimate.relative, ms
+        r.cost.dofs, r.cost.bytes, 100.0 * (w / timo - 1.0), 100.0 * (szz / sigma - 1.0), r.estimate.relative.unwrap(), ms
     );
-    (w / timo - 1.0, szz / sigma - 1.0, r.cost.dofs, r.cost.bytes, r.estimate.relative, ms)
+    (w / timo - 1.0, szz / sigma - 1.0, r.cost.dofs, r.cost.bytes, r.estimate.relative.unwrap(), ms)
 }
 
 #[test]

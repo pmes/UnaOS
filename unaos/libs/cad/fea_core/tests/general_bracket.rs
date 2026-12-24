@@ -57,7 +57,7 @@ fn bracket_study_runs_and_reports_its_re_entrant_corner() {
     );
     println!(
         "  ZZ: relative eta {:.4}; largest eta_e {:.4e} at element {eidx} centroid ({:.2}, {:.2}, {:.2}), {:.2} mm from the re-entrant edge",
-        r.estimate.relative, emax, c.x, c.y, c.z, to_edge(c)
+        r.estimate.relative.unwrap(), emax, c.x, c.y, c.z, to_edge(c)
     );
     println!("  balance force {:.2e} moment {:.2e}; coarse flags {}", r.balance.force_rel, r.balance.moment_rel, r.coarse.len());
 }

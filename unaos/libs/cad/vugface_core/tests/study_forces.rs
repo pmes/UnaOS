@@ -99,3 +99,28 @@ fn the_heated_bar_says_its_temperature_and_its_rollers() {
     assert!(forces[1].starts_with("reaction at hi: 25200 N [0 0 -25200] N on the part"), "{forces:?}");
     assert!(f.v.design.journal.doc.stmts.iter().any(|s| doc_core::write(&doc_core::Doc { stmts: vec![s.clone()], ..f.v.design.journal.doc.clone() }).contains("temperature=100")));
 }
+
+/// FEA-WARM-SHARE (SR1907): a bar that nothing keeps from growing holds no stress, and the screen says that, not that its mesh is too coarse.
+#[test]
+fn a_bar_free_to_grow_is_not_judged() {
+    let three = "support c0 study=t1 kind=point at=[0 0 0] axes=[x y z]\nsupport c1 study=t1 kind=point at=[10 0 0] axes=[y z]\nsupport c2 study=t1 kind=point at=[0 10 0] axes=[z]\n";
+    let stands = "support lo study=t1 kind=roller face=[extrude cap_start 0 0]\nsupport c1 study=t1 kind=point at=[0 0 0] axes=[x y]\nsupport c2 study=t1 kind=point at=[10 0 0] axes=[y]\n";
+    for held in [three, stands] {
+        for cycle in ["", " cycle=zero-to-max"] {
+            let f = solved(&kind_bar(40.0, 5.0, cycle, &format!("{held}load heat study=t1 temperature=100\n")), (960, 600));
+            assert!(study::is_current(&f.v), "{:?}", f.v.study.status);
+            let said = lines(&f);
+            println!("{said:#?}");
+            assert_eq!(said[0], "factor of safety: not given: it grows and shrinks freely with its warmth, nothing holds it back, and so it holds no stress to judge");
+            assert!(said.iter().all(|l| !l.contains("too coarse") && !l.contains("strain energy") && !l.contains("reliable")), "{said:?}");
+            assert_eq!(said.iter().filter(|l| l.starts_with("fatigue") && l.ends_with("not given: it holds no stress (above)")).count(), !cycle.is_empty() as usize, "{said:?}");
+            assert!(said.iter().any(|l| l.starts_with("a uniform temperature change of 100 K")));
+            let all = study::layout(&f.v).runs.iter().map(|r| r.text.to_lowercase()).collect::<Vec<_>>();
+            assert!(all.iter().any(|t| t.contains("no stress to speak of")) && !all.iter().any(|t| t.contains("singular")), "{all:?}");
+        }
+    }
+    // Pulled by 100 N besides, 1 MPa: judged.
+    let f = solved(&kind_bar(40.0, 5.0, "", &format!("{stands}load heat study=t1 temperature=100\nload pull study=t1 face=[extrude cap_end 0 0] force=[0 0 100]\n")), (960, 600));
+    let said = lines(&f);
+    assert!(said.iter().any(|l| l.contains("factor of safety 235") && l.contains("does not yield")), "{said:?}");
+}

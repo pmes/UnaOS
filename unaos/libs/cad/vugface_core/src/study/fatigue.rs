@@ -41,6 +41,8 @@ fn thousands(n: f64) -> String {
     out
 }
 
+const NO_STRESS: &str = "it holds no stress (above)";
+
 /// 1e6, 5e8: a figure's own cycles.
 fn cycles(n: f64) -> String {
     format!("{n:e}")
@@ -52,6 +54,9 @@ pub(super) fn lines(s: &Said, m: &material_core::Material, c: Cycle, st: &StudyO
         return beside_lines(s, m, c, st, w, joint);
     }
     let head = format!("fatigue, {}", swing_words(c));
+    if s.settled.is_some_and(|x| x.free.is_some()) {
+        return vec![format!("{head}: not given: {NO_STRESS}")]; // FEA-WARM-SHARE (SR1907)
+    }
     if s.at_singular || s.trust.singular.is_some() || s.settled.is_some_and(|x| x.silent().is_some()) {
         return vec![format!("{head}: not given: the stress it would be read from is not a reliable number (above)")];
     }
@@ -178,6 +183,9 @@ fn beside_lines(s: &Said, m: &material_core::Material, c: Cycle, st: &StudyOut, 
     let joint = joint.filter(|_| w.only.is_some());
     let head = format!("fatigue, {}", joint.map_or_else(|| who_swings(st, c), |j| joint::who_swings(j, c)));
     let silent = |x: Option<&fea_core::Settled>| x.is_some_and(|x| x.silent().is_some());
+    if s.settled.is_some_and(|x| x.free.is_some()) && w.settled.as_ref().is_some_and(|x| x.free.is_some()) {
+        return vec![format!("{head}: not given: {NO_STRESS}")]; // FEA-WARM-SHARE (SR1907)
+    }
     if s.at_singular || s.trust.singular.is_some() || w.singular || silent(s.settled) || silent(w.settled.as_ref()) {
         return vec![format!("{head}: not given: the stress it would be read from is not a reliable number")];
     }

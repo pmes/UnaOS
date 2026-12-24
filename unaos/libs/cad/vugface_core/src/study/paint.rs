@@ -146,6 +146,8 @@ pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
             let raw = s.solved.peak.singular.and_then(|_| s.solved.peak.sentences().pop());
             raw.into_iter().chain(said.peak_line()).chain(a.peak.sentences()).collect()
         }
+        // FEA-WARM-SHARE (SR1907): no stress, no peak to speak of.
+        Some(a) if a.settled.free.is_some() => Vec::new(),
         _ => s.solved.peak.sentences(),
     };
     out.extend(r.cost.floor_sentence());
@@ -202,7 +204,9 @@ pub(super) fn coarse_lines<X: Face>(view: &View<X>, mesh: &volmesh_core::VolMesh
 /// The legend's lines under the bar: the map, the zone (when singular), the shape.
 pub fn legend_notes<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
     let mut out = vec!["cividis: dark blue low, yellow high".to_string()];
-    if s.singular {
+    if free(s) {
+        out.push("there is no stress to speak of: the colours show rounding".into());
+    } else if s.singular {
         out.push(match named(s) {
             true => "the top colour also marks the places left out (below)".into(),
             false => "the top colour also marks the zone around the singular point".into(),
@@ -423,6 +427,7 @@ pub fn layout<X: Face>(view: &View<X>) -> Layout {
         if px >= 0.0 && px < x0 && py >= 0.0 && py < h {
             l.ring = Some((px, py));
             let label = match read_peak(s) {
+                None if free(s) => "no stress to speak of (below)".to_string(),
                 None => "peak: not a reliable number (below)".to_string(),
                 Some((v, false)) => format!("peak {} MPa", num(v)),
                 Some((v, true)) => format!("peak {} MPa away from the places left out (below)", num(v)),
@@ -508,11 +513,16 @@ fn read_peak(s: &Shown) -> Option<(f64, bool)> {
     let raw = || s.solved.peak.singular.is_none().then_some((s.solved.result.worst.von_mises, false));
     let Some((x, trust)) = ringed(s) else { return raw() };
     match x.silent() {
-        Some(Silent::Nothing | Silent::Loaded) => None,
+        Some(Silent::Nothing | Silent::Loaded | Silent::Free(_)) => None,
         // The mesh is too coarse there and the lines say so: the figure as it was, or none where it was none.
         Some(Silent::Gap) if x.places.is_empty() => raw(),
         _ => trust.singular.is_none().then_some((x.worst.von_mises, !x.places.is_empty())),
     }
+}
+
+/// FEA-WARM-SHARE (SR1907): the highest stress of all is a body's that grows freely: rounding, and so is every other's.
+fn free(s: &Shown) -> bool {
+    ringed(s).is_some_and(|x| x.0.free.is_some())
 }
 
 /// Whether any place is named and left out (SR1589).
