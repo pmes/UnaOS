@@ -961,6 +961,8 @@ pub(crate) fn settle(s: &Study, a: &Active, fr: &Frames, c: &Contacts, k: SymCsr
     let mut closed: Vec<bool> = (0..c.pairs.len()).map(|i| c.pairs[i].q.is_none() || !c.start_open).collect();
     // FEA-COULOMB (SR1795): every corner free to slide at first; where friction alone holds a body, none.
     let mut slips: Slips = c.begin(c.start_stuck);
+    // FEA-FALSE-REST (SR1851): an open corner has no slip. With one, the mid nodes beside it take it for pressed and hold the faces together.
+    slips.iter_mut().zip(&closed).filter(|x| !x.1).for_each(|x| *x.0 = None);
     if rubs && c.loose(a, fr, &closed, &slips, s.tol).is_some() {
         slips = c.begin(true);
     }

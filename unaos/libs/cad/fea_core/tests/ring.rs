@@ -180,17 +180,18 @@ fn lifted<'a>(p: &'a Pieces, m: &'a Material, b: f64, tilt: f64) -> BondedStudy<
 }
 
 /// FEA-RIM-OPEN (SR1850): a face that is off its seat pulls on nothing. The tie of the rim's mid nodes to the mean of their corners pulled across
-/// the gap of a tilted ring: 36.2 MPa where it grips, 34.8 where it slides. On cells too thin for the rim as well.
+/// the gap of a tilted ring: 36.2 MPa where it grips, 34.8 where it slides. On cells too thin for the rim as well. FEA-FALSE-REST (SR1851): and
+/// whichever way it is started; started open, under friction, the passes came to rest on 1,213 MPa.
 #[test]
 fn a_ring_off_its_seat_carries_nothing() {
     let st = lib("steel-s235");
     for (p, b) in [(rings(6.0, 9.0, 12), 9.0), (across(8.0, 12.0, 3, 8), 12.0)] {
         for (kind, slides, mu) in KINDS {
             for tilt in [0.0, 0.01] {
-                for reduced in [false, true] {
+                for (reduced, open) in [(false, false), (false, true), (true, false), (true, true)] {
                     let mut s = lifted(&p, &st, b, tilt);
                     s.contacts = vec![Contact { bodies: [0, 1], slides, mu, over: 0.0, crown: None, conductance: None }];
-                    s.reduced = reduced;
+                    (s.reduced, s.start_open) = (reduced, open);
                     let r = run(&s).unwrap();
                     let worst = r.bodies.iter().map(|x| x.result.worst.von_mises).fold(0.0, f64::max);
                     println!("to {b}, {kind}, tilted by {tilt}: {worst:.1e} MPa, {} pressed", r.contacts[0].pressed);
@@ -228,4 +229,24 @@ fn a_flange_tipped_until_it_opens() {
     // Before: 114.95 MPa with 0.444 pressed.
     let (pressed, _, stress) = tipped(12, 120_000.0);
     assert!((pressed - 0.42).abs() < 0.01 && (stress / 158.8 - 1.0).abs() < 0.01);
+}
+
+/// Bits of friction on the passes' road, started closed as every document's study is: a ring held, one turned until places slide, one half off its
+/// seat and one lifted clear. The digests are those of c0c88b460, before SR1851 touched how a start with open faces begins.
+#[test]
+fn friction_started_closed_keeps_its_bits() {
+    let st = lib("steel-s235");
+    let p = rings(5.0, 9.0, 12);
+    let mut lift = lifted(&p, &st, 9.0, 0.01);
+    lift.contacts = vec![Contact { bodies: [0, 1], slides: false, mu: Some(MU), over: 0.0, crown: None, conductance: None }];
+    let mut half = lifted(&p, &st, 9.0, 1e-4);
+    half.supports.iter_mut().for_each(|x| if let Support::PointMoved { by, .. } = &mut x.1 { by.z -= 0.2 });
+    half.contacts = lift.contacts.clone();
+    let got = [turned(&p, &st, 3000.0, None, false), turned(&p, &st, 12_500.0, None, false), half, lift].map(|s| {
+        let r = run(&s).unwrap();
+        let all = r.bodies.iter().flat_map(|b| b.result.displacement.iter().flat_map(|x| [x.x, x.y, x.z]));
+        all.fold(0xcbf29ce484222325u64, |h, x| x.to_bits().to_le_bytes().iter().fold(h, |h, b| (h ^ *b as u64).wrapping_mul(0x100000001b3)))
+    });
+    println!("{got:#x?}");
+    assert_eq!(got, [0x48a5b2694b690ce1, 0x269b3fd38800c6bd, 0xbd0d183470bd7998, 0xec36146d69fa4922]);
 }
