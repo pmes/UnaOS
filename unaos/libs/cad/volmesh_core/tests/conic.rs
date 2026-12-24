@@ -36,22 +36,22 @@ fn a_flat_across_a_round_face_meshes_on_the_exact_curve() {
     }
 }
 
-/// A countersink run over an edge leaves a knife edge at its lowest point, half its own angle: the usual 90 degree one is under the
-/// 60 degree limit and refused by it, as any such edge is.
+/// A countersink run over an edge leaves a knife edge at its lowest point, half its own angle. SHARP-40 (LEDGER SR1715), old -> new: the usual 90
+/// degree one, a 45 degree edge, refused -> meshed (tests/mirror.rs); one of 76 is under the 40 degree limit and refused by it.
 #[test]
-fn a_90_degree_countersink_over_an_edge_is_a_45_degree_edge() {
-    let e = mesh_general(&cut::sunk(90.0), &MeshParams { h: 4.0, max_elements: 400_000 }, &field(2), T).unwrap_err();
+fn a_76_degree_countersink_over_an_edge_is_a_38_degree_edge() {
+    let e = mesh_general(&cut::sunk(76.0), &MeshParams { h: 4.0, max_elements: 400_000 }, &field(2), T).unwrap_err();
     println!("{e}");
-    assert!(matches!(e, Refusal::SharpEdge { degrees, .. } if (degrees - 45.0).abs() < 1e-6), "{e}");
+    assert!(matches!(e, Refusal::SharpEdge { degrees, .. } if (degrees - 38.0).abs() < 1e-6), "{e}");
 }
 
-/// The faces' angle is read along the whole edge: a shaft's end sloped 35 degrees meets its side at 55 at the long tip, 125 at the
-/// other and 90 between, and is refused for the 55.
+/// The faces' angle is read along the whole edge: a shaft's end sloped 51 degrees meets its side at 39 at the long tip, 141 at the
+/// other and 90 between, and is refused for the 39 (SR1715: 35 degrees and its 55 are taken).
 #[test]
 fn the_angle_is_the_least_along_the_edge() {
-    let e = mesh_general(&cut::sloped(35.0), &MeshParams { h: 4.0, max_elements: 400_000 }, &field(2), T).unwrap_err();
+    let e = mesh_general(&cut::sloped(51.0), &MeshParams { h: 4.0, max_elements: 400_000 }, &field(2), T).unwrap_err();
     println!("{e}");
-    assert!(matches!(e, Refusal::SharpEdge { degrees, .. } if (degrees - 55.0).abs() < 0.05), "{e}");
+    assert!(matches!(e, Refusal::SharpEdge { degrees, .. } if (degrees - 39.0).abs() < 0.05), "{e}");
 }
 
 /// A hyperbola is tight at its tip and open along its arms, so its size is read in pieces: on a long taper's flat, 1.7 mm of bend at

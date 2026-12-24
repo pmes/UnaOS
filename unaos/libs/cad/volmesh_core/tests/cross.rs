@@ -9,7 +9,7 @@
 mod bodies;
 mod common;
 use bodies::*;
-use volmesh_core::{Frame, MeshParams, Refusal, SizeField, Vec3, mesh_general};
+use volmesh_core::{Frame, GeneralOptions, MeshParams, Refusal, SizeField, Vec3, mesh_general, mesh_general_watched};
 
 fn round(o: Vec3, d: Vec3, r: f64, l: f64) -> brep_core::Brep {
     let f = Frame::new(o, d, if d.x.abs() < 0.9 { Vec3::X } else { Vec3::Y }).unwrap();
@@ -57,12 +57,16 @@ fn a_cross_drilled_shaft_and_a_round_ended_keyway_mesh_on_the_exact_curve() {
     }
 }
 
-/// The angle where a hole breaks through is 90 - asin(d / D), least at its sides; the 60-degree limit of every edge holds there.
+/// The angle where a hole breaks through is 90 - asin(d / D), least at its sides; the limit of every edge holds there: 40 degrees, a hole to 0.766
+/// of its shaft (SR1715, old -> new: 60, a hole to 0.5). Just under it the refusal comes at once, before any mesh: at 0.8 one mesh took 27 rounds.
 #[test]
 fn a_hole_too_wide_is_refused_by_its_angle() {
-    let e = mesh_general(&drilled(5.5, 0.0, 90.0), &MeshParams { h: 4.0, max_elements: 400_000 }, &field(2, 1.6), T).unwrap_err();
-    println!("{e}");
-    assert!(matches!(e, Refusal::SharpEdge { degrees, .. } if (degrees - 56.634).abs() < 1e-3));
+    for (r, q, g) in [(7.8, 2, 1.6), (8.0, 4, 1.3)] {
+        let e = mesh_general_watched(&drilled(r, 0.0, 90.0), &MeshParams { h: 3.0, max_elements: 400_000 }, &field(q, g), GeneralOptions::default(), T, &mut |_| panic!("a round began")).unwrap_err();
+        println!("{e}");
+        assert!(matches!(e, Refusal::SharpEdge { degrees, .. } if (degrees - (90.0 - (r / 10.0f64).asin().to_degrees())).abs() < 0.01));
+        assert!(e.to_string().ends_with("the general mesher takes edges of at least 40 degrees"), "{e}");
+    }
 }
 
 /// Release: the sweep: d / D 0.1 to 0.4 at two curvature rules and two grades, off centre and tilted, all inside the 9-degree

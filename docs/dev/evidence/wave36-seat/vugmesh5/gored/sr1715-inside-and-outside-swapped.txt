@@ -1,0 +1,19 @@
+go-red sr1715-inside-and-outside-swapped: fea_core/src/peak.rs
+-         let convex = (x(third) - mid).dot(na) < 0.0;
++         let convex = (x(third) - mid).dot(na) > 0.0;
+tests: -p fea_core --test thin_edge
+rc=101
+test a_bar_bent_on_its_thin_edges_reads_the_hand_figure_and_says_the_edge ... FAILED
+test an_inside_corner_of_the_same_angle_keeps_its_own_words ... FAILED
+thread 'a_bar_bent_on_its_thin_edges_reads_the_hand_figure_and_says_the_edge' (2511) panicked at unaos/libs/cad/fea_core/tests/thin_edge.rs:62:5:
+thread 'an_inside_corner_of_the_same_angle_keeps_its_own_words' (2512) panicked at unaos/libs/cad/fea_core/tests/thin_edge.rs:77:45:
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.57s
+error: test failed, to rerun pass `-p fea_core --test thin_edge`
+error: 1 target failed:
+panicked at unaos/libs/cad/fea_core/tests/thin_edge.rs:62:5:
+["the highest stress is at a sharp inside corner, where the stress grows as the mesh is refined; it is not a reliable number: round the corner or read the stress a little away from it"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- an_inside_corner_of_the_same_angle_keeps_its_own_words stdout ----
+its own highest: 27.787 MPa at Vec3 { x: 19.09137847129638, y: 5.3649901051388005, z: 7.98851614541670
+restored byte for byte by sha256: True

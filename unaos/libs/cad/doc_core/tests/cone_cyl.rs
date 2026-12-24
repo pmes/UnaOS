@@ -8,6 +8,8 @@
 use brep_core::{Curve, validate, volume};
 use doc_core::{Replay, read, replay};
 
+mod thin;
+
 const HANDLE: &str = r#"vug-doc version=1 lin=1e-6 ang=1e-9
 sketch s1 o=[0 0 0] z=[0 -1.0 0] x=[1.0 0 0]
 point s1p1 sketch=s1 x=0 y=0
@@ -73,16 +75,18 @@ fn a_row_of_countersinks_into_each_other() {
 
 /// ELLIPSE-MESH (LEDGER SR1712), old -> new: "a round hole meets a cone there ... not yet studied" -> the mesher takes the edge
 /// (volmesh_core tests/mitre.rs, tests/conic.rs here), and this part is refused for what it has besides: the sink meets the hole beside it at 45 degrees, half its own angle.
+/// SHARP-40 (LEDGER SR1715), old -> new: that refusal -> studied; a 70 degree sink, whose edge is 35, is refused in the same words.
 #[test]
 fn a_countersink_into_a_hole_leaves_a_sharp_edge() {
-    let t = format!("{PLATE}hole k on=p face=[extrude cap_end 0 0] at=[23 15] d=6 depth=thru\nhole h on=p face=[extrude cap_end 0 0] at=[30 15] d=6 depth=thru csink=[10 90]\n\
-                     material m of=p lib=steel-s235\nstudy st of=p h=6 quarter=2\nsupport f study=st kind=fixed face=[swept extrude l4]\nload w study=st face=[swept extrude l2] force=[0 0 -10]\n");
-    let (d, r) = run(&t);
+    let t = |angle: u32, q: u32| format!("{PLATE}hole k on=p face=[extrude cap_end 0 0] at=[23 15] d=6 depth=thru\nhole h on=p face=[extrude cap_end 0 0] at=[30 15] d=6 depth=thru csink=[10 {angle}]\n\
+                     material m of=p lib=steel-s235\nstudy st of=p h=6 quarter={q}\nsupport f study=st kind=fixed face=[swept extrude l4]\nload w study=st face=[swept extrude l2] force=[0 0 -10]\n");
+    thin::agrees("a 90 degree sink into the hole beside it", [4, 6], &|q| t(90, q), 0.05);
+    let (d, r) = run(&t(70, 2));
     assert!(r.failures.is_empty(), "{:?}", r.failures);
     let said = match doc_core::solve_study(&r.studies[0], doc_core::Limits::new(100_000, 1 << 30), d.tol) {
         Err(e) => e.to_string(),
         Ok(_) => panic!("solved"),
     };
     println!("{said}");
-    assert!(said.contains("SharpEdge") && said.contains("meet at 45.00 degrees") && said.contains("a cut runs out of a cone there and leaves a knife edge"), "{said}");
+    assert!(said.contains("SharpEdge") && said.contains("meet at 35.00 degrees; the general mesher takes edges of at least 40 degrees") && said.contains("a cut runs out of a cone there and leaves a knife edge"), "{said}");
 }

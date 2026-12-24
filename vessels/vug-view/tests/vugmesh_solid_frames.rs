@@ -153,15 +153,17 @@ fn frames_the_shafts_cut_across() {
     let hole = |d: f64| shaft(PLAIN, &format!("hole h1 on=sh face=[swept revolve l5] at=[15 0] d={d} depth=thru\n"));
     for (text, name, keys) in [
         (hole(6.0), "10-cross-drilled-shaft-studied", "x, r (a 6 mm hole across a 24 mm shaft, pulled by 1 kN: could be drawn, not studied, before SR1604)"),
+        (hole(13.0), "12-wide-cross-hole-studied", "x, r (a 13 mm hole across the 24 mm shaft, an edge of 57.2 degrees, pulled by 1 kN: refused before SR1715)"),
         (shaft(KEYWAY, ""), "11-round-ended-keyway-studied", "x, r (a keyway with round ends, pulled by 1 kN: could be drawn, not studied, before SR1604)"),
     ] {
         let (f, words) = studied(&text, name, keys);
         assert!(study::is_current(&f.v), "{name}: {:?} {:?}", f.v.study.status, f.status());
         assert!(words.contains("PEAK") && words.contains("MPA"), "{words}");
     }
-    // Refused at once by its angle, 90 - asin(13 / 24) = 57.20 degrees.
-    let (_, words) = studied(&hole(13.0), "12-cross-hole-too-wide-refused", "x, r (a 13 mm hole across the 24 mm shaft: refused, with its angle)");
-    assert!(words.contains("57.20 DEGREES"), "{words}");
+    // SHARP-40 (LEDGER SR1715), old -> new: a 13 mm hole, 57.20 degrees, refused -> studied (12); a 19 mm one is refused at once by its angle,
+    // 90 - asin(19 / 24) = 37.66 degrees.
+    let (_, words) = studied(&hole(19.0), "18-cross-hole-too-wide-refused", "x, r (a 19 mm hole across the 24 mm shaft: refused, with its angle and the limit)");
+    assert!(words.contains("37.66 DEGREES") && words.contains("40") && words.contains("CANNOT RUN"), "{words}");
 }
 
 /// CONIC-MESH (LEDGER SR1673): parts with a flat cut across a cone or a slope across a round face, each held at one end and loaded.
@@ -184,6 +186,7 @@ fn frames_the_parts_cut_across_a_cone() {
     for (text, name, keys) in [
         (format!("{BOLT}{}", study("head", 3.0, &deep("[extrude cap_start 0 0]", 2), "[operand 0 [operand 1 [extrude cap_end 0 0]]]", "[0 0 1000]")), "13-bolt-blank-studied", "x, r (a bolt blank with its 30 degree crown, pulled by 1 kN: could be drawn, not studied, before SR1673)"),
         (format!("{HOUSING}{}", study("flange", 6.0, &deep("[extrude cap_start 0 0]", 5), &deep("[operand 1 [extrude cap_end 0 0]]", 4), "[1000 0 0]")), "14-ribbed-housing-studied", "x, r (a bearing housing with four sloped ribs, its boss pushed sideways by 1 kN: could be drawn, not studied, before SR1673)"),
+        (plate(90), "16-countersink-knife-edge-studied", "x, r (the usual 90 degree countersink running over a plate's edge, a 45 degree knife edge, pulled by 1 kN: refused before SR1715)"),
         (plate(120), "15-countersink-over-an-edge-studied", "x, r (a 120 degree countersink running over a plate's edge, pulled by 1 kN)"),
     ] {
         let (f, words) = studied(&text, name, keys);
@@ -199,9 +202,6 @@ fn frames_the_parts_cut_across_a_cone() {
     );
     let (f, words) = studied(&drilled, "17-drilled-hole-with-its-point-studied", "x, r (a 10 mm hole 10 deep with a drill's 118 degree point, pulled by 1 kN: could be drawn, not studied, before SR1675)");
     assert!(study::is_current(&f.v) && words.contains("PEAK"), "{words}");
-    // The usual 90 degree one leaves a 45 degree knife edge there.
-    let (_, words) = studied(&plate(90), "16-countersink-knife-edge-refused", "x, r (the same with the usual 90 degree countersink: refused, with its angle)");
-    assert!(words.contains("45.00 DEGREES"), "{words}");
 }
 
 /// Where the frames of the last arc go (SR1712 on).

@@ -139,3 +139,51 @@ fn every_pointed_cone_settles() {
     println!("{meshes} meshes, at most {most} rounds");
     assert_eq!(meshes, 288);
 }
+
+/// SHARP-40 (LEDGER SR1715): under 60 degrees, refused before: a prism at 45, the usual 90 degree countersink run over a plate's edge (45), and a hole
+/// 0.6 of its shaft (53.1).
+#[test]
+fn edges_from_60_down_to_40_degrees_settle() {
+    let mut took = Took::default();
+    let prism = |deg: f64| {
+        let (s, c) = deg.to_radians().sin_cos();
+        extrude(&poly(&[(0.0, 0.0), (20.0, 0.0), (22.0, 12.0), (20.0 * c, 20.0 * s)]), 0.0, 40.0)
+    };
+    survey(&[("prism 45".into(), prism(45.0)), ("prism 40".into(), prism(40.0)), ("90 degree countersink".into(), cut::sunk(90.0)), ("d / D 0.6".into(), cut::cross_drilled(6.0))], &[5.0], &mut took);
+    println!("{took:?}");
+    assert!(took.meshes == 16 && took.folded == 0 && took.most <= 5, "{took:?}");
+    let b = cut::sunk(90.0);
+    let g = mesh_general(&b, &MeshParams { h: 4.0, max_elements: 400_000 }, &field(4, 1.6), T).unwrap();
+    verify("a 90 degree countersink over an edge", &b, &g);
+}
+
+/// THE SEAM: a hole 0.69 of its shaft at grade 1.3. The hole's own seam ends on the sharp edge and its first nodes had no answer in the shaft's face:
+/// the check failed there in every round, at sizes going down to nothing. Of 78 meshes of holes 0.63 to 0.73 of the shaft about half never settled.
+#[test]
+fn a_seam_that_ends_on_a_sharp_edge_settles_too() {
+    let b = cut::cross_drilled(6.9);
+    let g = mesh_general(&b, &MeshParams { h: 4.0, max_elements: 400_000 }, &field(3, 1.3), T).unwrap_or_else(|e| panic!("{e}"));
+    println!("{}, {:?}", g.stats, g.log);
+    assert!(g.stats.rounds <= 5 && g.mesh.folded().is_none(), "{}", g.stats);
+    verify("d / D 0.69", &b, &g);
+}
+
+/// Release: the survey under 60 degrees: prisms, pointed cones, sloped ends, countersinks over an edge, and holes 0.51 to 0.765 of the shaft.
+#[test]
+#[ignore = "release: 528 meshes, about four minutes"]
+fn the_survey_of_edges_from_40_to_60_degrees() {
+    let mut l: Vec<(String, Brep)> = Vec::new();
+    for deg in [57.5f64, 55.0, 50.0, 45.0, 42.0, 40.0] {
+        let (s, c) = deg.to_radians().sin_cos();
+        l.push((format!("prism {deg}"), extrude(&poly(&[(0.0, 0.0), (20.0, 0.0), (22.0, 12.0), (20.0 * c, 20.0 * s)]), 0.0, 40.0)));
+        l.push((format!("cone {deg}"), cone(deg)));
+        l.push((format!("sloped end {deg}"), cut::sloped(90.0 - deg)));
+        l.push((format!("countersink {}", 2.0 * deg), cut::sunk(2.0 * deg)));
+    }
+    let straight = l.len();
+    l.extend((0..13).map(|k| 5.1 + 0.2 * k as f64).chain([7.0, 7.65, 7.2, 6.0, 5.5, 6.6, 6.4]).map(|r| (format!("r {r:.2} across r 10"), cut::cross_drilled(r))));
+    let mut took = Took::default();
+    survey(&l, &[5.0, 4.0, 3.0], &mut took);
+    println!("{} parts, {straight} without a hole: {took:?}", l.len());
+    assert!(took.meshes as usize == 12 * l.len() && took.folded == 0 && took.most <= 13, "{took:?}");
+}

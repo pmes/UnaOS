@@ -294,7 +294,7 @@ const PIN_AREA_RATE: f64 = 3.0;
 /// hemisphere and the sphere band refused here before VOLMESH-SPHERE, SR1566, mesh now: tests/sphere.rs.)
 #[test]
 fn sharp_rims_are_refused_by_name() {
-    // VOLMESH-SHARP-KEYWAY (SR1570): r 5 to 3 over 10 (rim 78.69) is taken now; over 1 its rim is 26.57, under 60.
+    // VOLMESH-SHARP-KEYWAY (SR1570): r 5 to 3 over 10 (rim 78.69) is taken now; over 1 its rim is 26.57, under 40 (60 until SR1715).
     let cone = brep_core::primitives::cone(5.0, 3.0, 1.0, T).unwrap();
     let r = mesh_general(&cone, &MeshParams { h: 2.0, max_elements: 2_000_000 }, &q(2), T);
     println!("cone frustum: {r:?}");

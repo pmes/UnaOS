@@ -258,7 +258,7 @@ fn no_text_run_crosses_the_frame_or_the_panel_edge() {
 fn every_sentence_the_core_says_has_its_glyphs() {
     let mut said: Vec<String> = Vec::new();
     // fea_core's statement, every variant.
-    let base = PeakTrust { peak: 300.0, at: geom_core::Vec3::new(0.0, 0.0, 0.0), patch_gap: 0.0183, singular: None, check: Check::Unchecked(Unchecked::Off), moved: None, folded: None };
+    let base = PeakTrust { peak: 300.0, at: geom_core::Vec3::new(0.0, 0.0, 0.0), patch_gap: 0.0183, singular: None, thin_edge: None, check: Check::Unchecked(Unchecked::Off), moved: None, folded: None };
     let at = geom_core::Vec3::new(1.0, 2.0, 3.0);
     for sg in [Singular::Held { at }, Singular::InsideCorner { at, degrees: 270.0 }, Singular::SmallLoad { at, area: 1.0 }, Singular::Grows { p: -1.5 }] {
         said.extend(PeakTrust { singular: Some(sg), ..base.clone() }.sentences());

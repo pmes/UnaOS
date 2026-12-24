@@ -239,14 +239,14 @@ fn every_swept_fixture_on_both_roads() {
     println!("kite: {r:?}");
     assert!(matches!(r, Err(Refusal::Brep(brep_core::Refusal::Euler { .. }))));
     // VOLMESH-SHARP-KEYWAY (SR1570): the frustum r 5 to 3 over 10 (rims 78.69 / 101.31) is taken now; a frustum r 5 to 3
-    // over 1 has its rim at 26.57 degrees, under 60.
+    // over 1 has its rim at 26.57 degrees, under 40 (60 until SR1715).
     let cone = brep_core::primitives::cone(5.0, 3.0, 1.0, T).unwrap();
     let ball = swept_body(&common::revolve_y(&hemi, TAU));
     let (g, _) = run("hemisphere", &ball, 2.0, &SizeField::new());
     verify("hemisphere", &ball, &g);
     assert!(rel(g.stats.volume, 2000.0 * PI / 3.0) < PIN_SWEPT_VOLUME, "hemisphere: {}", g.stats.volume);
     // MESH-QUADRIC (SR1522): the frustum's cone face is taken now; the body is refused by the edge rule every body has
-    // (its rim at 26.57 degrees, under 60): was UnsupportedSurface Cone.
+    // (its rim at 26.57 degrees, under 40): was UnsupportedSurface Cone.
     let r = mesh_general(&cone, &MeshParams { h: 2.0, max_elements: 2_000_000 }, &SizeField::new(), T);
     let Err(e @ Refusal::SharpEdge { .. }) = r else { panic!("cone frustum: {r:?}") };
     println!("cone frustum: {e}");

@@ -1,5 +1,5 @@
-12-cross-hole-too-wide-refused: 960x600
-keys: x, r (a 13 mm hole across the 24 mm shaft: refused, with its angle)
+18-cross-hole-too-wide-refused: 960x600
+keys: x, r (a 19 mm hole across the 24 mm shaft: refused, with its angle and the limit)
 
 [panel] STUDY T1 OF SH: ELEMENT SIZE H 4 MM, 4
 [panel] SEGMENTS PER QUARTER TURN OF A CURVE
@@ -7,18 +7,18 @@ keys: x, r (a 13 mm hole across the 24 mm shaft: refused, with its angle)
 [panel] POISSON 0.3, YIELD 235 MPA, ULTIMATE
 [panel] 360 MPA, RECALLED)
 [panel] SUPPORT ROOT: FIXED ON [SWEPT REVOLVE
-[panel] L6] (PLANE, 450.8 MM²)
+[panel] L6] (PLANE, 451.2 MM²)
 [panel] LOAD TIP: FORCE [1000 0 0] N ON [SWEPT
-[panel] REVOLVE L2] (PLANE, 200.3 MM²)
+[panel] REVOLVE L2] (PLANE, 200.5 MM²)
 [panel] + SUPPORT
 [panel] + LOAD
 [panel] CANNOT RUN: STUDY T1 (LINE 18) DID NOT
 [panel] MESH: SHARPEDGE: THE FACES AT AN EDGE
 [panel] OF THE BODY NO WORD NAMES ALONE MEET AT
-[panel] 57.20 DEGREES; THE GENERAL MESHER TAKES
-[panel] EDGES OF AT LEAST 60 DEGREES; THE CUT'S
-[panel] WALL MEETS THE SHAFT AT 57.20 DEGREES;
-[panel] THE MESHER TAKES CONVEX EDGES OF 60
+[panel] 37.66 DEGREES; THE GENERAL MESHER TAKES
+[panel] EDGES OF AT LEAST 40 DEGREES; THE CUT'S
+[panel] WALL MEETS THE SHAFT AT 37.66 DEGREES;
+[panel] THE MESHER TAKES CONVEX EDGES OF 40
 [panel] DEGREES OR MORE: THIS PART CAN BE
 [panel] MODELLED AND EXPORTED BUT NOT YET
 [panel] STUDIED

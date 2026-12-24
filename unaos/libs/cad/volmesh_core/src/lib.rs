@@ -144,8 +144,11 @@ pub const ESTIMATE_SLACK: f64 = 2.0;
 /// at a brep edge the general road takes; a sharper edge refuses `SharpEdge` naming both angles. VOLMESH-SHARP-KEYWAY
 /// (LEDGER SR1570): 90 -> 60, MEASURED (release, h 5 grade 1.6): a prism's sweep edge at 80, 70, 60 degrees meshes in
 /// one round inside the 9-degree band (least 10.00, 10.16, 10.71); at 55 it never settles (32 rounds) and at 45 its
-/// edge's chain grows past 500 nodes in round 1 (owed VOLMESH-SHARP-45): a keyway's 80.41-degree wall edge is taken.
-pub const MIN_EDGE_DIHEDRAL_DEG: f64 = 60.0;
+/// edge's chain grows past 500 nodes in round 1: a keyway's 80.41-degree wall edge is taken. SHARP-40 (LEDGER SR1715): 60 -> 40, both
+/// faces starting from one mirrored row (mirror.rs) under [`MIRROR_BELOW_DEG`]. MEASURED (tests/mirror.rs, release): prisms, sloped ends,
+/// pointed cones, countersinks over an edge and cross holes from 60 down to 40 degrees all settle, inside the 9-degree band, a round face's seam that ends
+/// on such an edge answered in the other face too; at 36.9 (a hole 0.8 of its shaft) one mesh took 27 rounds.
+pub const MIN_EDGE_DIHEDRAL_DEG: f64 = 40.0;
 /// CROSS-SHARP (LEDGER SR1713): along an edge under this angle both faces are given the same first row of nodes (mirror.rs). MEASURED: plain edges
 /// from 60 to 69 degrees (cones, tapered plugs, sloped ends, prisms: 288 meshes), 58 not settled without it and 0 with; crossings of a hole
 /// 0.425 to 0.495 of its shaft (64.9 to 60.3 degrees), 13 of 32 and 0.

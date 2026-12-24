@@ -620,7 +620,7 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
             // CUT-CURVED (SR1559): a cut wider than half the shaft (a usual keyway's 80 degrees meshes: SR1570).
             // CONIC-MESH (SR1673): a cone's (a countersink over an edge: half its own angle).
             if on_cone(&s.body, *edge) {
-                String::from("; a cut runs out of a cone there and leaves a knife edge (a countersink that runs over an edge: half its own angle, so 120 degrees or wider is studied): this part can be modelled and exported but not yet studied")
+                String::from("; a cut runs out of a cone there and leaves a knife edge (a countersink that runs over an edge: half its own angle, so 80 degrees or wider is studied): this part can be modelled and exported but not yet studied")
             } else if cut_at(&s.body, *edge) {
                 alloc::format!(
                     "; the cut's wall meets the shaft at {degrees:.2} degrees; the mesher takes convex edges of {} degrees or more: this part can be modelled and exported but not yet studied",
