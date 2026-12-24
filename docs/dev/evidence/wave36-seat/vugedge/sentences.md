@@ -332,7 +332,64 @@ Two as the screen shows them: `../vugcross/frames/scan-apart.png`, `../vugcross/
 
 A name that fits no face still lists the body's faces, as before.
 
-## I. Since: checking, turning and printing a part (SR1955 to SR1961)
+## I. A ball that is cut (SR1930)
+
+| was | is |
+|---|---|
+| that cut leaves a round face in a shape that is not built; move one of the bodies a little, or make the cuts in another order: a neck, a cross hole or a flat on a ball | it builds, clear of the two points on the line the ball was turned about |
+| the same, for a dome or a knob's end | a cut across a ball face that holds the point it was turned about (the top of a dome, the end of a knob): that is not built yet; draw the ball turned about another line, so that a flat or a neck stands at both ends of that line, or take the point away first by a small flat |
+| a round face and a ball face cut into each other there along an edge that is not built; keep them apart, or change the size or the place of one | a round hole or bar passes beside the middle of a ball face, and its edge there is no circle, which is not built yet; let its line run through the ball's middle, or keep it clear of the ball |
+| nothing said | a round or tapered face there runs nearly through the middle of a ball and not quite, so that its edge is not quite a circle: let its line run through the ball's middle |
+| that cut leaves a round face in a shape that is not built: an edge that is neither straight nor round against a ball | the edge of a cut runs into, or within the tolerance of, a ball face of the other body, where no exact point is known: that cut is not built yet: move it clear of the ball, or make that cut first |
+| a study of such a part: no part, so no sentence | study t1 (line 18) did not mesh: the face [..] is a ball face with a cut in it (a neck on a ball, a cross hole through it, a flat on its side): this part can be modelled and exported but not yet studied |
+
+## J. A rim that a seam parts (SR1931)
+
+| was | is |
+|---|---|
+| the edge name [..] fits 2 edges of the body, and no name tells them apart; name another edge, or change the model so that they differ: of a neck's rim on a ball or a ring | the name is the whole rim's, and what is said is about the rounding: the edge runs along a round face that has been cut or joined to, ..; or, on a ring: a rounding or a chamfer runs along a straight edge or a round one, and this edge is neither; leave it square |
+| on the screen: kept by its number, as its name fits more than one edge; a change to the sketch may move it to another edge | nothing: it has a name |
+
+Where a piece of the rim is missing the old sentence stands.
+
+## K. A rounding on a ball (SR1932)
+
+| was | is |
+|---|---|
+| the edge runs along a round face that has been cut or joined to, and a rounding or a chamfer does not follow it there; ..: the root of a neck on a ball, a hole's mouth in one | a rounding builds; a chamfer says it still |
+| two tapered or rounded faces lie on each other; make one a little larger, or draw both as one outline: two parts of one ball, each clear of the ball's poles | it builds; a part that holds a pole says it still |
+| nothing said | two ball faces there are of nearly one size and place, and not quite: give them the same middle and radius, or make one clearly larger |
+
+## L. A ball that keeps its poles (SR1933)
+
+| was said | is said now |
+|---|---|
+| a cut across a ball face that holds the point it was turned about (the top of a dome, the end of a knob): that is not built yet; .. (section I) | it builds |
+| a round hole or bar passes beside the middle of a ball face, and its edge there is no circle, ..: a scallop down the side of a knob, a hole down a dome beside its middle | it builds, where its line runs along the line the ball was turned about |
+| the same, at any other angle | a round hole or bar passes beside the middle of a ball face at a slant to the line the ball was turned about, and that edge is not built yet; let its line run through the ball's middle, or along the line the ball was turned about, or keep it clear of the ball |
+| nothing said | the edge of a cut runs through the point a ball face was turned about (the top of a dome, the end of a knob), or within the tolerance of it: move the cut a little to one side, or let a flat hold the whole line the ball was turned about |
+| nothing said | a round cut down the side of a ball just reaches the ball's widest place there, where its edge crosses itself: make the cut narrower or wider, or move it in or out, by a thousandth of the ball's radius at least |
+| a face from another program that holds a pole and has no edge to it (a STEP file so written is refused where it is read, by the face) | a cut across a ball face that holds the point it was turned about, and no edge of the face runs to that point: that is not built; draw the ball as an outline turned right round |
+
+## M. Two rounds that cross, neither through the other (SR1935)
+
+| was said | is said now |
+|---|---|
+| a round face and a round face cut into each other there along an edge that is not built; ..: a disc cutter set into a shaft, a relief hole that reaches a bend | it builds, where one of the two faces ends before the side of the other |
+| the same, where neither does | a round cut set across a round face reaches the side of it there, or nearly, where its edge turns too sharply to be followed: end the cut 0.301 mm sooner on that side, or on both if it stands evenly |
+| the same, for a hole that runs right past both sides | a round face and a round face cut into each other there along an edge that is not built; .., as before |
+| a round hole across a taper must pass wholly inside it: this one breaks out through the side or the point; ..: a disc set into a taper (SR1936) | it builds, where one of the two faces ends before the side of the other; else the figure, as above; past both sides, as before |
+| a study of such a part: no part, so no sentence | study t1 (line 31) did not mesh: UnsupportedCurve: the edge [..] is where a round cut is set part way into a round face; the mesher takes lines, circles and the edge a cut leaves on a cylinder or a cone; a round cut is set part way into a round face there (the seat of a half-round key): this part can be modelled and exported but not yet studied |
+
+## N. A straight edge along a round face (SR1938)
+
+| was said | is said now |
+|---|---|
+| the edge runs along a round face that has been cut or joined to, and a rounding or a chamfer does not follow it there; ..: a web's root on an eye, the lip of a slot or a square keyway | it builds, where both ends of the edge stand on flats square to it; else as before |
+| the same, for a size that does not fit | the rounding or chamfer runs into another edge there; keep it under 6.23 mm |
+| nothing said | no rounding fits in that corner between the flat and the round face; leave it square |
+
+## O. Since: checking, turning and printing a part (SR1955 to SR1961)
 
 | the program's own | is |
 |---|---|

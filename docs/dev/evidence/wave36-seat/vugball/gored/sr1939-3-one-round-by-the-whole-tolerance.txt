@@ -1,0 +1,14 @@
+sr1939-3-one-round-by-the-whole-tolerance
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- * long <= crate::surface::EVEN * tol.lin
++ * long <= tol.lin
+cargo test -p brep_core --test strip_on_round
+rc=101 RED; undone, bytes the same (sha256 39867ab0899f839f)
+
+test a_round_that_flows_into_a_strip ... FAILED
+thread 'a_round_that_flows_into_a_strip' (2942) panicked at unaos/libs/cad/brep_core/tests/strip_on_round.rs:143:9:
+assertion `left == right` failed: 0.0000000011 0: Ok(Ok(53219.36586200911))
+  left: true
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.76s
+error: test failed, to rerun pass `-p brep_core --test strip_on_round`
+error: 1 target failed:

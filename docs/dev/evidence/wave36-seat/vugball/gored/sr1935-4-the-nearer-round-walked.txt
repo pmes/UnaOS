@@ -1,0 +1,13 @@
+sr1935-4-the-nearer-round-walked
+unaos/libs/cad/brep_core/src/cylcyl.rs
+- b| clear > b.0
++ b| clear < b.0
+cargo test -p brep_core --test half_round the_gentler
+rc=101 RED; undone, bytes the same (sha256 da6f02f4eeb1a82f)
+
+test the_gentler_walk_is_taken ... FAILED
+thread 'the_gentler_walk_is_taken' (28967) panicked at unaos/libs/cad/brep_core/tests/half_round.rs:138:13:
+9.5 59399.975321521706
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.01s
+error: test failed, to rerun pass `-p brep_core --test half_round`
+error: 1 target failed:

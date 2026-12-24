@@ -1,0 +1,13 @@
+sr1933-8-the-slant-by-the-whole-angle
+unaos/libs/cad/brep_core/src/surface.rs
+- c.z.cross(s.z).mag() * big <= EVEN * tol.lin
++ c.z.cross(s.z).mag() <= tol.ang
+cargo test -p brep_core --test ball_scallop the_bands
+rc=101 RED; undone, bytes the same (sha256 f292d15c7b5bf399)
+
+test the_bands_hold ... FAILED
+thread 'the_bands_hold' (9466) panicked at unaos/libs/cad/brep_core/tests/ball_scallop.rs:74:32:
+tilted 4.2307692307692304e-11 at 25: built, not at a slant to the line the ball was turned about
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 46.43s
+error: test failed, to rerun pass `-p brep_core --test ball_scallop`
+error: 1 target failed:

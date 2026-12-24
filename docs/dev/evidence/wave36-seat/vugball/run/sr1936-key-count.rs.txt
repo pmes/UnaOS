@@ -1,0 +1,38 @@
+// The shaft for a half-round key of the fourth ten (vugcross/drawn/04-half-round-key.vug.txt), got from the drawing alone: rustc -O, no crate of ours. 40 million
+// points of a Kronecker sequence in the box x, y +-12, z 0 to 80; and a hand sum, whose one integral, what the seat takes, is by tanh-sinh steps over x and z.
+use std::f64::consts::{FRAC_PI_2, PI};
+fn sum(a: f64, b: f64, f: impl Fn(f64) -> f64) -> f64 {
+    let (m, w) = ((a + b) * 0.5, (b - a) * 0.5);
+    (-120..=120).map(|i| i as f64 / 32.0).map(|t| {
+        let u = FRAC_PI_2 * t.sinh();
+        f(m + w * u.tanh()) * w * FRAC_PI_2 * t.cosh() / u.cosh().powi(2) / 32.0
+    }).sum()
+}
+fn main() {
+    let radius = |z: f64| {
+        if z < 20.0 { 12.0f64.min(11.0 + z) } else if z < 60.0 { 10.0 - (z - 20.0) / 16.0 } else if z < 63.0 { 5.0 } else { 6.0f64.min(5.0 + 80.0 - z) }
+    };
+    let (g1, g2, g3) = (0.8191725133961645f64, 0.6710436067037893f64, 0.5497004779019703f64);
+    let n = 40_000_000u64;
+    let hits = (0..n).filter(|&i| {
+        let at = |g: f64| (0.5 + i as f64 * g).fract();
+        let (x, y, z) = (at(g1) * 24.0 - 12.0, at(g2) * 24.0 - 12.0, at(g3) * 80.0);
+        x * x + y * y < radius(z).powi(2) && !(x.abs() < 2.5 && (y - 12.75).powi(2) + (z - 40.0).powi(2) < 90.25)
+    }).count();
+    println!("counted {:.3}", 24.0 * 24.0 * 80.0 * hits as f64 / n as f64);
+    let cone = PI * 40.0 / 3.0 * (100.0 + 75.0 + 56.25);
+    let bare = PI * (144.0 * 20.0 + 25.0 * 3.0 + 36.0 * 17.0) + cone - PI * (12.0 - 1.0 / 3.0) - PI * (6.0 - 1.0 / 3.0);
+    let seat = sum(-2.5, 2.5, |x| {
+        let up = |z: f64| ((8.75 - z / 16.0).powi(2) - x * x).sqrt() - (12.75 - (90.25 - z * z).max(0.0).sqrt());
+        let end = |way: f64| {
+            let (mut a, mut b) = (0.0, 9.5);
+            for _ in 0..80 {
+                let m = (a + b) * 0.5;
+                if up(way * m) > 0.0 { a = m } else { b = m }
+            }
+            way * a
+        };
+        sum(end(-1.0), end(1.0), up)
+    });
+    println!("the seat {seat:.9}; by hand {:.9}, no seat {bare:.9}", bare - seat);
+}

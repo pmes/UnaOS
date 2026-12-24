@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! HALF-ROUND-KEY (LEDGER SR1936): the seat on a taper out as STEP and back: an INTERSECTION_CURVE of a cylinder and a cone, read as the same stretch.
+
+use brep_core::primitives::{cone, cylinder};
+use brep_core::{Brep, Curve, Plane, Quat, Tol, Transform, Vec3, area, difference, intersection, tessellate, validate, volume};
+use step_core::{Header, read, write};
+
+const T: Tol = Tol::DEFAULT;
+
+fn placed(b: &Brep, axis: Vec3, a: f64, o: Vec3) -> Brep {
+    let b = b.transformed(&Transform::from_rotation(Quat::from_axis_angle(axis, a).unwrap()).unwrap()).unwrap();
+    b.transformed(&Transform::from_translation(o)).unwrap()
+}
+fn text(b: &Brep) -> String {
+    let hdr = Header { name: "part", timestamp: "2026-12-24T00:00:00", author: "Vug", organization: "UnaOS", originating_system: "step_core tests", description: "" };
+    write(core::slice::from_ref(b), &hdr, T).unwrap()
+}
+
+#[test]
+fn out_and_back() {
+    for (what, r0, r1, h) in [("narrowing", 10.0, 7.5, 12.75), ("widening", 7.5, 10.0, 12.75)] {
+        let shaft = placed(&cone(r0, r1, 40.0, T).unwrap(), Vec3::Z, 0.7, Vec3::new(0.0, 0.0, -20.0));
+        let disc = placed(&cylinder(9.5, 5.0, T).unwrap(), Vec3::Y, core::f64::consts::FRAC_PI_2, Vec3::new(-2.5, h, 0.0));
+        let cut = difference(&shaft, &disc, T).unwrap();
+        for (kind, b) in [
+            ("cut", cut.clone()),
+            ("the piece", intersection(&shaft, &disc, T).unwrap()),
+            ("turned", placed(&cut, Vec3::new(1.0, 2.0, -0.5), 2.0, Vec3::new(3.0, 1.0, 2.0))),
+            ("mirrored", cut.mirrored(&Plane::from_point_normal(Vec3::ZERO, Vec3::new(0.6, 0.0, 0.8)).unwrap()).unwrap()),
+        ] {
+            let what = format!("{what}, {kind}");
+            let t = text(&b);
+            assert!(t.contains("section of a cylinder and a cone"), "{what}");
+            let back = read(&t, T).unwrap_or_else(|e| panic!("{what}: {e:?}")).remove(0);
+            validate(&back, T).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+            let open = |b: &Brep| b.edges.iter().filter(|e| matches!(&e.curve, Curve::ConeCyl(c) if c.span.is_some())).count();
+            assert!(open(&b) >= 2);
+            assert_eq!((back.edges.len(), back.faces.len(), open(&back)), (b.edges.len(), b.faces.len(), open(&b)), "{what}");
+            let off = [(volume(&back).unwrap(), volume(&b).unwrap()), (area(&back).unwrap(), area(&b).unwrap())].map(|(x, y)| ((x - y) / y).abs());
+            println!("{what}: volume {:.1e}, area {:.1e}", off[0], off[1]);
+            assert!(off.iter().all(|x| *x <= 1e-12), "{what}: {off:?}");
+            assert!(tessellate(&back, 0.1, T).unwrap().mesh.boundary_loops().unwrap().is_empty(), "{what}");
+        }
+    }
+}

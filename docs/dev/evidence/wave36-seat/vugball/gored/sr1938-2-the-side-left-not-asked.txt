@@ -1,0 +1,13 @@
+sr1938-2-the-side-left-not-asked
+unaos/libs/cad/brep_core/src/fillet/along.rs
+-         if !matches!(**of, Source::Swept { entity: EntityId(BLEND), .. }) {
++         if false && !matches!(**of, Source::Swept { entity: EntityId(BLEND), .. }) {
+cargo test -p brep_core --test root_on_round
+rc=101 RED; undone, bytes the same (sha256 fb4a1dff51c46332)
+
+test the_largest_is_said ... FAILED
+thread 'the_largest_is_said' (23230) panicked at unaos/libs/cad/brep_core/tests/root_on_round.rs:153:43:
+called `Result::unwrap_err()` on an `Ok` value: Brep { vertices: [Vertex { id: Id(1), name: Name { op: Extrude, role: CapStart, a: 0, b: 0 }, p: Vec3 { x: -17.62515954203254, y: 13.166387170287042, z: -10.0 } }, Vertex { id: Id(4), name: Name { op: Extrude, role: CapEnd, a: 0, b: 0 }, p: Vec3 { x: -17.62515954203254, y: 13.166387170287042, z: 10.0 } }, Vertex { id: Id(8), name: Name { op: Boolean,
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+error: test failed, to rerun pass `-p brep_core --test root_on_round`
+error: 1 target failed:

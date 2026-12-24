@@ -1,0 +1,31 @@
+// The knob of the third ten (vugedge/tried/04-knob-blank.vug.txt), got from the drawing alone: rustc -O, no crate of ours. 40 million points of a Kronecker
+// sequence in the box x, y +-20, z 0 to 20; and a hand sum, whose one integral (what a scallop takes) is by tanh-sinh steps between its two ends.
+fn main() {
+    let pi = std::f64::consts::PI;
+    let mid = -40.568542494924f64;
+    let top = |q2: f64| mid + (3600.0 - q2).sqrt();
+    let (g1, g2, g3) = (0.8191725133961645f64, 0.6710436067037893f64, 0.5497004779019703f64);
+    let n = 40_000_000u64;
+    let bits: Vec<(f64, f64)> = (0..8).map(|i| (25.0 * (pi * i as f64 / 4.0).cos(), 25.0 * (pi * i as f64 / 4.0).sin())).collect();
+    let cone = 3.4 / (59f64.to_radians()).tan();
+    let hits = (0..n).filter(|&i| {
+        let at = |g: f64| (0.5 + i as f64 * g).fract();
+        let (x, y, z) = (at(g1) * 40.0 - 20.0, at(g2) * 40.0 - 20.0, at(g3) * 20.0);
+        let q2 = x * x + y * y;
+        let nut = if z <= 12.0 { q2 < 3.4 * 3.4 } else { z < 12.0 + cone * (1.0 - q2.sqrt() / 3.4) };
+        q2 < 400.0 && z < top(q2) && !nut && !bits.iter().any(|(a, b)| (x - a).powi(2) + (y - b).powi(2) < 64.0)
+    }).count();
+    println!("counted {:.3}", 40.0 * 40.0 * 20.0 * hits as f64 / n as f64);
+
+    // Turned: rings of height top(q) over 0..20, in closed form.
+    let turned = pi * 400.0 * mid + 2.0 * pi * (3600f64.powf(1.5) - 3200f64.powf(1.5)) / 3.0;
+    // A scallop: its angle about the knob's own line at each distance q, by q and the height there, from 17 to 20.
+    let f = |q: f64| 2.0 * ((q * q + 625.0 - 64.0) / (50.0 * q)).clamp(-1.0, 1.0).acos() * q * top(q * q);
+    let took: f64 = (-120..=120).map(|i| i as f64 / 32.0).map(|t| {
+        let u = pi / 2.0 * t.sinh();
+        f(18.5 + 1.5 * u.tanh()) * 1.5 * pi / 2.0 * t.cosh() / u.cosh().powi(2) / 32.0
+    }).sum();
+    let nut = pi * 3.4 * 3.4 * (12.0 + cone / 3.0);
+    println!("a scallop {took:.12}");
+    println!("by hand {:.12}, no scallop {:.12}", turned - 8.0 * took - nut, turned - nut);
+}

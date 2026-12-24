@@ -117,7 +117,7 @@ impl Curve {
                 let (hi, lo) = if a > b { (*a, *b) } else { (*b, *a) };
                 Some(hi * hi / lo)
             }
-            Curve::CylCyl(c) => Some(c.bend()),
+            Curve::CylCyl(c) => Some(c.bend_on(t0, t1)),
             Curve::Conic(c) => Some(c.bend(t0, t1)),
             Curve::ConeCyl(c) => Some(c.bend(t0, t1)),
             Curve::Torus(c) => Some(c.bend(t0, t1)),

@@ -13,9 +13,19 @@
 //!
 //! On the hole's cylinder the curve is a graph v(u), once round. On the shaft's it is a closed loop inside half a turn.
 //! [`On`] reads it in either face's (u, v).
+//!
+//! ONE PAST THE OTHER'S SIDE (HALF-ROUND-KEY, LEDGER SR1935): a disc cutter set part way into a shaft passes neither through the other. The same formula, written
+//! round one of them, holds wherever |h| < R: with d taken positive, over the one stretch of t where r cos(t - n) < R - d ([`CylCyl::open`]), less than a turn. The two
+//! branches meet at its ends, where the root vanishes, on the side of the first round. So the stretch is taken only to |h| = R (1 - [`AT_SIDE`]), a chosen bound,
+//! and only where one of the two faces ends before that ([`faced`]). Nearer the ends the integral's pieces are shorter ([`CylCyl::pieces`]).
 
-use crate::curve::Frame;
+use crate::Refusal;
+use crate::curve::{Curve, Frame};
+use crate::surface::{Surface, SurfaceKind};
+use crate::topo::Face;
+use alloc::boxed::Box;
 use alloc::vec::Vec;
+use crate::quad;
 use core::f64::consts::{FRAC_PI_4, PI, TAU};
 use geom_core::{Tol, Vec3};
 
@@ -27,6 +37,10 @@ pub const MIN_WALL_RATIO: f64 = 1e-3;
 /// The refusal's sentence for a hole nearer the side than [`MIN_WALL_RATIO`].
 pub const THIN_WALL: &str = "a cross hole that leaves a wall thinner than a thousandth of the shaft's radius: \
                              make it narrower or move it toward the axis";
+
+/// HALF-ROUND-KEY (LEDGER SR1935): how near the side of the first round a curve that is no whole turn is followed, as a part of the other's radius (module doc):
+/// 1e-3 of it, where the root is 0.045 R and the curve makes 2.6 degrees with the ruling.
+pub const AT_SIDE: f64 = 1e-3;
 
 /// One branch of the section of two cylinders whose axes are not parallel (module doc).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,9 +106,64 @@ impl CylCyl {
         self.eval(t).0
     }
 
+    /// HALF-ROUND-KEY (SR1935): the stretch of t this curve is followed on where it is no whole turn (module doc), its lower end in (-pi, pi].
+    pub fn open(&self) -> Option<(f64, f64)> {
+        self.side(AT_SIDE)
+    }
+
+    /// The stretch where |h| <= R (1 - part).
+    fn side(&self, part: f64) -> Option<(f64, f64)> {
+        let k = self.fixed();
+        let d = k.w0.dot(k.n);
+        if self.r + libm::fabs(d) < self.big {
+            return None;
+        }
+        let (big, d) = (self.big * (1.0 - part), libm::fabs(d));
+        let x = (big - d) / self.r;
+        if !(x > -1.0 && x < 1.0) || self.r - d > big {
+            return None;
+        }
+        let a = libm::acos(x);
+        let lo = self.toward(&k) + a;
+        let lo = lo - TAU * libm::ceil((lo - PI) / TAU);
+        Some((lo, lo + TAU - 2.0 * a))
+    }
+
+    /// The angle of the first round's point farthest from the other's axis.
+    fn toward(&self, k: &Fixed) -> f64 {
+        let s = if k.w0.dot(k.n) < 0.0 { -1.0 } else { 1.0 };
+        libm::atan2(self.f.y.dot(k.n) * s, self.f.x.dot(k.n) * s)
+    }
+
+    /// [ta, tb] (either order) in pieces a 16-point Gauss rule takes. On an open stretch the nearest singular points are the stretch's own ends, real ones, and one
+    /// off the line behind its middle: a piece keeps the rule's ellipse at the same 2.85, a half-length at most the distance of its middle from an end over 1.6.
+    pub fn pieces(&self, ta: f64, tb: f64) -> Vec<(f64, f64)> {
+        let Some((lo, hi)) = self.side(0.0) else { return quad::pieces(ta, tb, self.piece()).collect() };
+        let deep = libm::acosh(((self.big + libm::fabs(self.offset())) / self.r).max(1.0));
+        let mut todo = alloc::vec![(ta, tb, 0)];
+        let mut out = Vec::new();
+        while let Some((x, y, n)) = todo.pop() {
+            let (m, h) = ((x + y) * 0.5, libm::fabs(y - x) * 0.5);
+            let near = libm::fabs(libm::remainder(m - lo, TAU)).min(libm::fabs(libm::remainder(m - hi, TAU)));
+            // Straight behind the middle the other point is `deep` off the line, and farther from everywhere else.
+            let far = libm::hypot(deep, libm::remainder(m - (lo + hi) * 0.5, TAU));
+            if n < 40 && h > (FRAC_PI_4 * 0.5).min(near / 1.6).min(0.8 * far) {
+                todo.extend([(m, y, n + 1), (x, m, n + 1)]);
+            } else {
+                out.push((x, y));
+            }
+        }
+        out
+    }
+
     /// The parameter of a point on (or near) the curve, in [0, 2 pi).
     pub fn param(&self, p: Vec3) -> f64 {
         let (x, y, _) = self.f.local(p);
+        // HALF-ROUND-KEY (SR1935): on an open stretch, its own turn of the angle, and no farther than its ends.
+        if let Some((lo, hi)) = self.open() {
+            let m = (lo + hi) * 0.5;
+            return (m + libm::remainder(libm::atan2(y, x) - m, TAU)).clamp(lo, hi);
+        }
         wrap(libm::atan2(y, x))
     }
 
@@ -126,9 +195,13 @@ impl CylCyl {
     /// The distance from a point to the curve near it: from P at the point's own angle, moved twice along the tangent.
     pub fn dist(&self, p: Vec3) -> f64 {
         let mut t = self.param(p);
-        for _ in 0..2 {
+        let open = self.open();
+        for _ in 0..if open.is_some() { 6 } else { 2 } {
             let (q, d, _) = self.eval(t);
             t += (p - q).dot(d) / d.dot(d);
+            if let Some((lo, hi)) = open {
+                t = t.clamp(lo, hi);
+            }
         }
         self.point(t).dist(p)
     }
@@ -153,6 +226,26 @@ impl CylCyl {
         let h = self.r + libm::fabs(k.w0.dot(k.n));
         let s1 = self.r * (1.0 + h / libm::sqrt((self.big - h) * (self.big + h))) / k.sin;
         libm::hypot(self.r, s1)
+    }
+
+    /// HALF-ROUND-KEY (SR1935): the same over [t0, t1] alone, for a curve that is no whole turn: h moves by at most r a unit of t.
+    pub fn speed_on(&self, t0: f64, t1: f64) -> f64 {
+        if self.open().is_none() {
+            return self.speed();
+        }
+        let k = self.fixed();
+        let e = (self.f.x * libm::cos((t0 + t1) * 0.5) + self.f.y * libm::sin((t0 + t1) * 0.5)) * self.r;
+        let h = (libm::fabs((k.w0 + e).dot(k.n)) + self.r * libm::fabs(t1 - t0) * 0.5).min(self.big * (1.0 - AT_SIDE));
+        libm::hypot(self.r, self.r * (1.0 + h / libm::sqrt((self.big - h) * (self.big + h))) / k.sin)
+    }
+
+    /// HALF-ROUND-KEY (SR1935): [`CylCyl::bend`] over [t0, t1] alone, for a curve that is no whole turn; it is largest at an end.
+    pub fn bend_on(&self, t0: f64, t1: f64) -> f64 {
+        if self.open().is_none() {
+            return self.bend();
+        }
+        let n = libm::ceil(libm::fabs(t1 - t0) / FRAC_PI_4 * 8.0).max(1.0) as usize;
+        (0..=n).map(|i| self.eval(t0 + (t1 - t0) * i as f64 / n as f64).2.mag()).fold(self.r, f64::max)
     }
 
     /// The largest |d2P/dt2|, sampled a quarter of [`CylCyl::piece`] apart: a chord over dt leaves the curve by at most
@@ -246,8 +339,10 @@ impl On {
     /// The least and greatest v on [t0, t1]: the ends and each interior extreme, bracketed by samples a quarter of
     /// [`CylCyl::piece`] apart and halved to rounding on dv/dt.
     pub fn v_range(&self, t0: f64, t1: f64) -> (f64, f64) {
-        let n = libm::ceil((t1 - t0) / self.c.piece() * 4.0).max(1.0) as usize;
-        let at = |i: usize| t0 + (t1 - t0) * i as f64 / n as f64;
+        // HALF-ROUND-KEY (SR1935): an open stretch by its own pieces, four in each.
+        let own: Vec<f64> = if self.c.open().is_some() { self.c.pieces(t0, t1).into_iter().flat_map(|(x, y)| (0..4).map(move |i| x + (y - x) * i as f64 / 4.0)).chain([t1]).collect() } else { Vec::new() };
+        let n = if own.is_empty() { libm::ceil((t1 - t0) / self.c.piece() * 4.0).max(1.0) as usize } else { own.len() - 1 };
+        let at = |i: usize| if own.is_empty() { t0 + (t1 - t0) * i as f64 / n as f64 } else { own[i] };
         let mut out = (self.v(t0).min(self.v(t1)), self.v(t0).max(self.v(t1)));
         for i in 0..n {
             let (mut a, mut b) = (at(i), at(i + 1));
@@ -264,4 +359,74 @@ impl On {
         }
         out
     }
+}
+
+/// HALF-ROUND-KEY (SR1935): where neither round passes through the other, the two branches on one open stretch, as either round reads them: the ones the reader of
+/// a file tries its own points against. The narrower round first.
+pub fn sided(f1: &Frame, r1: f64, f2: &Frame, r2: f64) -> Vec<CylCyl> {
+    let order = if r1 <= r2 { [(f1, r1, f2, r2), (f2, r2, f1, r1)] } else { [(f2, r2, f1, r1), (f1, r1, f2, r2)] };
+    let all = order.into_iter().map(|(f, r, g, big)| CylCyl { f: *f, r, g: *g, big, far: false }).filter(|c| c.open().is_some());
+    all.flat_map(|c| [c, CylCyl { far: true, ..c }]).collect()
+}
+
+/// HALF-ROUND-KEY (SR1935): the same for two faces, where one of them ends before the places the stretch leaves out (module doc). Else by how much the second round's
+/// face would have to end sooner; `None` where no figure helps: no stretch, or a second round that runs right past the first on both sides.
+pub fn faced(a: &Face, b: &Face, tol: Tol) -> Result<Vec<Curve>, Option<f64>> {
+    let (Surface::Cylinder { f: fa, r: ra }, Surface::Cylinder { f: fb, r: rb }) = (a.surface, b.surface) else { return Err(None) };
+    let (Some(ua), Some(ub)) = (a.uv, b.uv) else { return Err(None) };
+    let mut short: Option<f64> = None;
+    // Of two walks that both hold, the one that keeps farther from its ends.
+    let mut best: Option<(f64, CylCyl)> = None;
+    for c in sided(&fa, ra, &fb, rb).into_iter().step_by(2) {
+        let (uf, ug) = if c.f == fa && c.r == ra { (ua, ub) } else { (ub, ua) };
+        let (Some((lo, hi)), Some((x0, x1))) = (c.open(), c.side(0.0)) else { continue };
+        let turn = libm::round((x0 - lo) / TAU) * TAU;
+        // Each place left out: the angles about the first round, and, by both branches at the stretch's end, the heights on it and along the second.
+        let (mut by, mut clear) = (0.0f64, f64::INFINITY);
+        for (t, s) in [(lo, x0 - turn), (hi, x1 - turn)] {
+            let p = [c.point(t), CylCyl { far: !c.far, ..c }.point(t)];
+            let rim = |s: f64| c.f.o + (c.f.x * libm::cos(s) + c.f.y * libm::sin(s)) * c.r;
+            let span = |v: [f64; 2]| (v[0].min(v[1]) - tol.lin, v[0].max(v[1]) + tol.lin);
+            let high = span(p.map(|p| (p - c.f.o).dot(c.f.z)));
+            // Along the second round's axis: the four corners of that patch of the first.
+            let along = |p: Vec3| (p - c.g.o).dot(c.g.z);
+            let shift = rim(s) - rim(t);
+            let wide = p.iter().flat_map(|p| [along(*p), along(*p + shift)]).fold((f64::INFINITY, f64::NEG_INFINITY), |m, x| (m.0.min(x), m.1.max(x)));
+            let wide = (wide.0 - tol.lin, wide.1 + tol.lin);
+            let round = |x: f64, u: f64| libm::fabs(libm::remainder(x - u, TAU));
+            let mid = (uf.u0 + uf.u1) * 0.5;
+            let aside = (round(t, mid).min(round(s, mid)) - (uf.u1 - uf.u0) * 0.5 - libm::fabs(s - t) - tol.lin / c.r) * c.r;
+            let gap = [aside, uf.v0 - high.1, high.0 - uf.v1, ug.v0 - wide.1, wide.0 - ug.v1].into_iter().fold(f64::NEG_INFINITY, f64::max);
+            if gap > 0.0 {
+                clear = clear.min(gap);
+                continue;
+            }
+            by = by.max((ug.v1 - wide.0).min(wide.1 - ug.v0));
+        }
+        if by == 0.0 {
+            if best.is_none_or(|b| clear > b.0) {
+                best = Some((clear, c));
+            }
+            continue;
+        }
+        // How far the first round's sides stand along the second: a face that runs past both is a hole right across.
+        let at = (c.f.o - c.g.o).dot(c.g.z);
+        if ug.v0 > at - c.r - tol.lin || ug.v1 < at + c.r + tol.lin {
+            short = Some(short.map_or(by, |x| x.min(by)));
+        }
+    }
+    match best {
+        Some((_, c)) => Ok(alloc::vec![Curve::CylCyl(Box::new(c)), Curve::CylCyl(Box::new(CylCyl { far: !c.far, ..c }))]),
+        None => Err(short),
+    }
+}
+
+/// Whether two surfaces are rounds whose section may be read so.
+pub fn two_rounds(a: &Surface, b: &Surface) -> bool {
+    a.kind() == SurfaceKind::Cylinder && b.kind() == SurfaceKind::Cylinder
+}
+
+/// The refusal for a figure of [`faced`].
+pub fn past_side(by: f64) -> Refusal {
+    Refusal::PastSide { by }
 }

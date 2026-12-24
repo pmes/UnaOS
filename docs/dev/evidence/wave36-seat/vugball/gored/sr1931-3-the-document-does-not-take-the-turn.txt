@@ -1,0 +1,13 @@
+sr1931-3-the-document-does-not-take-the-turn
+unaos/libs/cad/doc_core/src/replay.rs
+- let turn = if of.len() > 1 {
++ let turn = if of.len() > 99 {
+cargo test -p doc_core --test ten_fourth
+rc=101 RED; undone, bytes the same (sha256 62129cadd5a46659)
+
+test what_stops_and_where ... FAILED
+thread 'what_stops_and_where' (22424) panicked at unaos/libs/cad/doc_core/tests/ten_fourth.rs:104:9:
+tried/02-neck-6-with-root.vug.txt: line 19, root: the edge name [edge [swept revolve tb] [operand 1 [swept extrude nk]]] fits 2 edges of the body, and no name tells them apart; name another edge, or change the model so that they differ
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.63s
+error: test failed, to rerun pass `-p doc_core --test ten_fourth`
+error: 1 target failed:

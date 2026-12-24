@@ -165,6 +165,12 @@ pub(crate) fn section_at(c: &Section, t: f64) -> (Vec3, Vec3, Vec3) {
         Section::Spoke(c) => c.eval(t),
         Section::Lean(c) => c.eval(t), // SLANTED-ROUND (SR1813): refused with them.
         Section::Taper(c) => c.eval(t),
+        // CUT-BALL-FACE (SR1930): a circle. Such a face is refused at the body read too, and [`Section::of`] never hands one over.
+        Section::Ball(c) => {
+            let (x, y) = (c.f.x * c.r, c.f.y * c.r);
+            let (cos, sin) = (libm::cos(t), libm::sin(t));
+            (c.f.o + x * cos + y * sin, y * cos - x * sin, -(x * cos) - y * sin)
+        }
         Section::Flat(o) => {
             let (x, y) = (o.f.x * o.a, o.f.y * o.b);
             let (cos, sin) = (libm::cos(t), libm::sin(t));
@@ -761,6 +767,7 @@ pub(crate) fn chain(c: &Curve, t0: f64, t1: f64, f: &Field3, tol: Tol) -> Vec<f6
             Section::Ring(x) => x.speed(t0, t1),
             Section::Spoke(x) => x.speed(),
             Section::Lean(x) => x.speed(),
+            Section::Ball(x) => x.r,
         };
         let cum = size::cumulative(speed * (t1 - t0), 1.0, f.min, t0, t1, &|t| {
             let (p, d, _) = section_at(&x, t);

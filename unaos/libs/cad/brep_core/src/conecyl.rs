@@ -20,6 +20,7 @@
 //! ([`On::turns`]); when the tip stands inside the cylinder it goes right round the axis instead.
 
 use crate::Refusal;
+use crate::conewalk;
 use crate::curve::{Curve, Frame};
 use crate::quad;
 use crate::surface::{Surface, SurfaceKind};
@@ -65,6 +66,9 @@ pub struct ConeCyl {
     /// The root of the larger s where the hole runs across (A > 0); where it runs steeper, always the one on the cone's own nappe
     /// (`far` then only says which root that is).
     pub far: bool,
+    /// HALF-ROUND-KEY (LEDGER SR1936): walked round the cone instead, on this stretch of t, less than a turn: t is the angle about g.z from g.x and `far` the place
+    /// higher up the cone (conewalk.rs). None: as above.
+    pub span: Option<(f64, f64)>,
 }
 
 /// What does not depend on t.
@@ -115,6 +119,9 @@ impl ConeCyl {
 
     /// The point, dP/dt and d2P/dt2 at t.
     pub fn eval(&self, t: f64) -> (Vec3, Vec3, Vec3) {
+        if self.span.is_some() {
+            return conewalk::eval(self, t);
+        }
         let x = self.fixed();
         let (ct, st) = (libm::cos(t), libm::sin(t));
         let e = (self.f.x * ct + self.f.y * st) * self.r;
@@ -146,12 +153,18 @@ impl ConeCyl {
 
     /// The parameter of a point on (or near) the curve, in [0, 2 pi).
     pub fn param(&self, p: Vec3) -> f64 {
+        if let Some(w) = self.span {
+            return conewalk::param(self, w, p);
+        }
         let (x, y, _) = self.f.local(p);
         wrap(libm::atan2(y, x))
     }
 
     /// THE parameter range of the arc from `p0` to `p1` along rising t, spelled as [`crate::CylCyl::range`] spells it.
     pub fn range(&self, p0: Vec3, p1: Vec3, closed: bool, tol: Tol) -> (f64, f64) {
+        if self.span.is_some() {
+            return (self.param(p0), self.param(p1));
+        }
         let ang = |p: Vec3| {
             let (x, y, _) = self.f.local(p);
             libm::atan2(y, x)
@@ -173,6 +186,9 @@ impl ConeCyl {
         for _ in 0..4 {
             let (q, d, _) = self.eval(t);
             t += (p - q).dot(d) / d.dot(d);
+            if let Some((lo, hi)) = self.span {
+                t = t.clamp(lo, hi);
+            }
         }
         self.point(t).dist(p)
     }
@@ -256,6 +272,25 @@ impl ConeCyl {
         FRAC_PI_4.min(1.6 * self.depth())
     }
 
+    /// [ta, tb] (either order) in pieces a 16-point Gauss rule takes.
+    pub fn pieces(&self, ta: f64, tb: f64) -> Vec<(f64, f64)> {
+        if self.span.is_some() { conewalk::pieces(self, ta, tb) } else { quad::pieces(ta, tb, self.piece()).collect() }
+    }
+
+    /// Places to look for an extreme between: four in each piece.
+    fn places(&self, t0: f64, t1: f64) -> Vec<f64> {
+        if self.span.is_some() {
+            return self.pieces(t0, t1).into_iter().flat_map(|(x, y)| (0..4).map(move |i| x + (y - x) * i as f64 / 4.0)).chain([t1]).collect();
+        }
+        let n = libm::ceil((t1 - t0) / self.piece() * 4.0).max(1.0) as usize;
+        (0..=n).map(|i| t0 + (t1 - t0) * i as f64 / n as f64).collect()
+    }
+
+    /// [`ConeCyl::speed`], over [t0, t1] alone where the curve is no whole turn.
+    pub fn speed_on(&self, t0: f64, t1: f64) -> f64 {
+        if self.span.is_some() { conewalk::speed(self, t0, t1) } else { self.speed() }
+    }
+
     /// The least of the discriminant, bounded below: sampled ever finer until its slope's bound cannot hide half the least sample.
     fn least(&self) -> f64 {
         let d = self.disc();
@@ -288,6 +323,9 @@ impl ConeCyl {
     /// The largest |d2P/dt2| on [t0, t1], sampled a quarter of [`ConeCyl::piece`] apart: a chord over dt leaves the curve by at most this
     /// times dt^2 / 8, as a circle's radius does.
     pub fn bend(&self, t0: f64, t1: f64) -> f64 {
+        if self.span.is_some() {
+            return self.places(t0, t1).into_iter().map(|t| self.eval(t).2.mag()).fold(self.r, f64::max);
+        }
         let n = libm::ceil(libm::fabs(t1 - t0) / self.piece() * 4.0).max(1.0) as usize;
         (0..=n).map(|i| self.eval(t0 + (t1 - t0) * i as f64 / n as f64).2.mag()).fold(self.r, f64::max)
     }
@@ -299,6 +337,9 @@ impl ConeCyl {
 
     /// The same points run the other way: the cylinder in the frame turned over, where the larger root is the smaller.
     pub fn turned(&self) -> ConeCyl {
+        if let Some((lo, hi)) = self.span {
+            return ConeCyl { g: Frame { o: self.g.o, x: self.g.x, y: -self.g.y, z: -self.g.z }, k: -self.k, far: !self.far, span: Some((-hi, -lo)), ..*self };
+        }
         ConeCyl { f: Frame { o: self.f.o, x: self.f.x, y: -self.f.y, z: -self.f.z }, far: !self.far, ..*self }
     }
 
@@ -309,13 +350,15 @@ impl ConeCyl {
             let d = fr.o - g.o;
             fr.z.cross(g.z).mag() + (d - g.z * d.dot(g.z)).mag() / self.r
         };
-        On { c: *self, fr: *fr, small: off(&self.f) < off(&self.g), sigma: if fr.z.dot(self.f.z) > 0.0 { 1.0 } else { -1.0 } }
+        // HALF-ROUND-KEY (SR1936): walked round the cone, t is the angle about the cone.
+        let about = if self.span.is_some() { self.g.z } else { self.f.z };
+        On { c: *self, fr: *fr, small: off(&self.f) < off(&self.g), sigma: if fr.z.dot(about) > 0.0 { 1.0 } else { -1.0 } }
     }
 }
 
 /// The sections of a cylinder and a cone whose axes are not one (module doc), or the sentence.
 pub fn sections(f: &Frame, r: f64, g: &Frame, r0: f64, k: f64, tol: Tol) -> Result<Vec<Curve>, Refusal> {
-    let mut c = ConeCyl { f: *f, r, g: *g, r0, k, far: true };
+    let mut c = ConeCyl { f: *f, r, g: *g, r0, k, far: true, span: None };
     let x = c.fixed();
     let tip = g.o - g.z * (r0 / k);
     let (a, b, _) = f.local(tip);
@@ -358,6 +401,11 @@ pub struct On {
 }
 
 impl On {
+    /// Whether u is t itself, up to a sign and a start: on the round the curve is walked about.
+    fn own(&self) -> bool {
+        self.small != self.c.span.is_some()
+    }
+
     fn xy(&self, t: f64) -> (f64, f64) {
         let (x, y, _) = self.fr.local(self.c.point(t));
         (x, y)
@@ -366,12 +414,12 @@ impl On {
     /// The u gained from `ta` to `t`: on the cylinder t itself; on the cone the angle between the two directions, taken in steps no
     /// longer than half a turn could hide.
     pub fn du(&self, ta: f64, t: f64) -> f64 {
-        if self.small {
+        if self.own() {
             return self.sigma * (t - ta);
         }
         let mut u = 0.0;
         let mut a = self.xy(ta);
-        for (_, b) in quad::pieces(ta, t, self.c.piece()) {
+        for (_, b) in self.c.pieces(ta, t) {
             let b = self.xy(b);
             u += libm::atan2(a.0 * b.1 - a.1 * b.0, a.0 * b.0 + a.1 * b.1);
             a = b;
@@ -388,7 +436,7 @@ impl On {
         let (p, d, _) = self.c.eval(t);
         let (x, y, _) = self.fr.local(p);
         let (dx, dy) = (d.dot(self.fr.x), d.dot(self.fr.y));
-        (if self.small { self.sigma } else { (x * dy - y * dx) / (x * x + y * y) }, d.dot(self.fr.z))
+        (if self.own() { self.sigma } else { (x * dy - y * dx) / (x * x + y * y) }, d.dot(self.fr.z))
     }
 
     /// The parameters (any turn) where the curve has the absolute angle `u` in the face's frame. On the cone: where its ruling there,
@@ -396,6 +444,9 @@ impl On {
     fn at_u(&self, u: f64) -> Vec<f64> {
         let w = self.fr.x * libm::cos(u) + self.fr.y * libm::sin(u);
         let c = &self.c;
+        if let Some((lo, hi)) = c.span {
+            return self.at_u_on(u, lo, hi);
+        }
         if self.small {
             return alloc::vec![c.param(self.fr.o + w * c.r)];
         }
@@ -423,10 +474,42 @@ impl On {
             .collect()
     }
 
+    /// HALF-ROUND-KEY (SR1936): the same on a stretch: t from u where u is t; else between two turns u runs one way, over less than half a turn, and is halved to.
+    fn at_u_on(&self, u: f64, lo: f64, hi: f64) -> Vec<f64> {
+        let w = self.fr.x * libm::cos(u) + self.fr.y * libm::sin(u);
+        if self.own() {
+            let m = (lo + hi) * 0.5;
+            let t = m + libm::remainder(libm::atan2(w.dot(self.c.g.y), w.dot(self.c.g.x)) - m, TAU);
+            return if t >= lo && t <= hi { alloc::vec![t] } else { Vec::new() };
+        }
+        let mut at = alloc::vec![lo];
+        at.extend(self.turns());
+        at.push(hi);
+        let off = |t: f64| {
+            let (x, y) = self.xy(t);
+            libm::remainder(libm::atan2(y, x) - u, TAU)
+        };
+        at.windows(2).filter_map(|w| {
+            let (mut a, mut b) = (w[0], w[1]);
+            let (x, y) = (off(a), off(b));
+            if (x > 0.0) == (y > 0.0) || libm::fabs(x - y) > core::f64::consts::PI {
+                return None;
+            }
+            for _ in 0..60 {
+                let m = (a + b) * 0.5;
+                if (off(m) > 0.0) == (x > 0.0) { a = m } else { b = m }
+            }
+            Some((a + b) * 0.5)
+        }).collect()
+    }
+
     /// The parameters where u turns back (none on the cylinder): a plane through the tip along the cylinder's axis touches it there.
     pub fn turns(&self) -> Vec<f64> {
-        if self.small {
+        if self.own() {
             return Vec::new();
+        }
+        if self.c.span.is_some() {
+            return conewalk::turns(self, &self.c);
         }
         let (x, y, _) = self.c.f.local(self.c.g.o - self.c.g.z * (self.c.r0 / self.c.k));
         let d = libm::hypot(x, y);
@@ -451,8 +534,8 @@ impl On {
 
     /// The least and greatest v on [t0, t1], as [`crate::cylcyl::On::v_range`].
     pub fn v_range(&self, t0: f64, t1: f64) -> (f64, f64) {
-        let n = libm::ceil((t1 - t0) / self.c.piece() * 4.0).max(1.0) as usize;
-        let at = |i: usize| t0 + (t1 - t0) * i as f64 / n as f64;
+        let ts = self.c.places(t0, t1);
+        let (n, at) = (ts.len() - 1, |i: usize| ts[i]);
         let mut out = (self.v(t0).min(self.v(t1)), self.v(t0).max(self.v(t1)));
         for i in 0..n {
             let (mut a, mut b) = (at(i), at(i + 1));

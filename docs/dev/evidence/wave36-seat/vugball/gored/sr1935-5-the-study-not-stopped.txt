@@ -1,0 +1,13 @@
+sr1935-5-the-study-not-stopped
+unaos/libs/cad/doc_core/src/study.rs
+-     cut_ball(b).or_else(|| b.edges.iter().find(part)
++     cut_ball(b).or_else(|| b.edges[..0].iter().find(part)
+cargo test -p doc_core --test half_round a_shaft
+rc=101 RED; undone, bytes the same (sha256 4db492d9fcd29359)
+
+test a_shaft_with_a_seat_is_not_studied ... FAILED
+thread 'a_shaft_with_a_seat_is_not_studied' (22449) panicked at unaos/libs/cad/doc_core/tests/half_round.rs:95:5:
+study t1 (line 31) did not mesh: MeshTooCoarse: at h 5 the edge [edge [operand 0 [swept revolve p4]] [operand 0 [swept revolve p5]]] spans more than 45 degrees of its circle per element edge; h=3.926991 or quarter=<n> meshes it
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.03s
+error: test failed, to rerun pass `-p doc_core --test half_round`
+error: 1 target failed:

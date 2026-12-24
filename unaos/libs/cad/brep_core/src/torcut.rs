@@ -20,6 +20,10 @@
 //! curve a figure of eight: no parameter is smooth there. An arc that keeps clear of the place is as good as any other; a cut whose
 //! faces hold the place is refused with the figures to stay under or over ([`TorusCut::crossings`]).
 //!
+//! A BALL (BALL-FACE-POLE, LEDGER SR1933) is a ring of no radius, M = 0: the same forms give its section by a round cut whose line is parallel to `g`'s axis and misses the
+//! ball's middle, a scallop down the side of a knob. rho = m cos v is a distance on one half of the turn only, and
+//! there alone are the forms all positive: they hold rho between the cut's nearer and farther side. [`TorusCut::surfaces`] says a ball there.
+//!
 //! A round cut square to the axis is spoke.rs's (SPOKE, LEDGER SR1755). One at a slant has four roots of a quartic at each angle and no such
 //! form: refused, `surface::intersect`.
 
@@ -33,6 +37,10 @@ use geom_core::{Line, LineRevolution, Tol, Vec2, Vec3, line_revolution};
 
 /// How near its crossing place a self-crossing curve is taken, as a part of the tube's radius: in the cut's depth.
 pub const PINCH: f64 = 1e-3;
+
+/// BALL-FACE-POLE (LEDGER SR1933): what a round cut in a ball says whose edge crosses itself on it.
+pub const WIDEST: &str = "a round cut down the side of a ball just reaches the ball's widest place there, where its edge crosses itself: make the cut narrower or wider, or \
+                          move it in or out, by a thousandth of the ball's radius at least";
 
 /// The other surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -400,6 +408,13 @@ impl TorusCut {
                 continue;
             }
             let at = libm::atan2(f.q, f.p) + PI;
+            // BALL-FACE-POLE (SR1933): on a ball only where the cut's far side just reaches its widest place; the others lie on the half with no curve.
+            if mj == 0.0 {
+                if i == 0 {
+                    out.extend([(self.at_v(at, false), Refusal::Unsupported(WIDEST)), (self.at_v(at, true), Refusal::Unsupported(WIDEST))]);
+                }
+                continue;
+            }
             let d = match self.by {
                 Cutter::Flat(_) => mj * k.k.0 - mn,
                 Cutter::Round(..) if i == 0 => mj + mn,
@@ -462,7 +477,7 @@ impl TorusCut {
 
     /// The torus and the other surface.
     pub fn surfaces(&self) -> [Surface; 2] {
-        let ring = Surface::Torus { f: self.g, major: self.major, minor: self.minor };
+        let ring = if self.major == 0.0 { Surface::Sphere { f: self.g, r: self.minor } } else { Surface::Torus { f: self.g, major: self.major, minor: self.minor } };
         [ring, match self.by {
             Cutter::Flat(f) => Surface::Plane { f },
             Cutter::Round(f, r) => Surface::Cylinder { f, r },
@@ -522,7 +537,7 @@ pub fn sections(g: &Frame, major: f64, minor: f64, by: Cutter, tol: Tol) -> Resu
         let h = (b - a) * 0.5;
         if minor * h * h * 0.5 <= tol.lin {
             let kind = if let Cutter::Flat(_) = by { SurfaceKind::Plane } else { SurfaceKind::Cylinder };
-            return Err(Refusal::Undecided { a: kind, b: SurfaceKind::Torus, why: geom_core::Undecided::Tangent });
+            return Err(Refusal::Undecided { a: kind, b: if major == 0.0 { SurfaceKind::Sphere } else { SurfaceKind::Torus }, why: geom_core::Undecided::Tangent });
         }
         let turn = TAU * libm::round((a + b) * 0.5 / TAU);
         out.push(up(TorusCut { lo: a - turn, hi: b - turn, side: 0, ..c }));
@@ -817,6 +832,9 @@ pub(crate) fn meets(c: &TorusCut, s: &Surface, tol: Tol) -> Result<Option<Option
 /// How a line or a circle meets a torus, answered as [`meets`]: a line by geom_core's `line_revolution`; a circle square to the axis meets
 /// the two circles the ring has at its height; any other circle lies on it or is not answered.
 pub(crate) fn pierces(c: &Curve, s: &Surface, tol: Tol) -> Result<Option<Option<Vec<(f64, bool)>>>, Refusal> {
+    if let Surface::Sphere { .. } = s {
+        return crate::boolean::on_ball(c, s, tol);
+    }
     let Surface::Torus { f, major, minor } = *s else { return Ok(None) };
     match c {
         Curve::Line { o, dir } => {

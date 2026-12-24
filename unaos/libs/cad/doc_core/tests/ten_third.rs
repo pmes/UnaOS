@@ -86,9 +86,9 @@ fn a_relief_hole_round_an_inside_corner() {
     }
 }
 
-/// The four that do not: the line that refuses and the shape's own refusal under it. The other way named in its ledger row builds.
+/// Those that do not: the line that refuses and the shape's own refusal under it. The other way named in its ledger row builds.
 #[test]
-fn four_of_the_third_ten_stop_and_the_other_way() {
+fn one_of_the_third_ten_stops_and_the_other_way() {
     use doc_core::Fault;
     fn under(f: &Fault) -> String {
         match f {
@@ -100,9 +100,10 @@ fn four_of_the_third_ten_stop_and_the_other_way() {
     for (name, id, step, other) in [
         // Old -> new (EQUAL-ROUNDS, SR1816): 01-pipe-tee and 03-manifold-block stopped here, `NotClosedForm`; both build as drawn (tests/crossed.rs).
         ("02-reducing-tee", "saddle", "Unsupported(\"a rounding or a chamfer runs", "02-other-no-rounding"),
-        ("04-knob-blank", "scallop", "NotClosedForm { a: Cylinder, b: Sphere }", "04-other-flat-top"),
-        ("06-corner-bracket", "relief", "NotClosedForm { a: Cylinder, b: Cylinder }", "06-other-relief-beside"),
-        ("08-valve-body", "neck", "Unsupported(\"section on a cone, sphere or torus face", "08-other-no-neck"),
+        // Old -> new: 08-valve-body stopped at `neck`, "section on a cone, sphere or torus face" (CUT-BALL-FACE, SR1930), then at its last line; it builds as
+        // drawn (ROOT-ON-BALL, SR1932; tests/ball.rs). 04-knob-blank stopped at `scallop`, `NotClosedForm { a: Cylinder, b: Sphere }`; it builds as drawn
+        // (BALL-FACE-POLE, SR1933; tests/ball.rs).
+        // 06-corner-bracket stopped at `relief`, `NotClosedForm { a: Cylinder, b: Cylinder }`; it builds as drawn (HALF-ROUND-KEY, SR1935; tests/half_round.rs).
     ] {
         let r = tried(name);
         assert_eq!(r.failures[0].id, id, "{name}");

@@ -740,6 +740,13 @@ fn edit_step(r: &mut Replay, built: &mut BTreeSet<String>, s: &Stmt, (line, at):
             }
             continue;
         }
+        // SEAM-SPLIT-RIM (LEDGER SR1931): a word that fits the pieces of one closed edge, all of them and nothing else, names it whole. One that fits a
+        // single edge is that edge's, as it was.
+        let turn = if of.len() > 1 { brep_core::turn_of(&src, src.edges[of[0] as usize].id, tol) } else { Vec::new() };
+        if turn.len() > 1 && turn.len() == of.len() && of.iter().all(|&e| turn.contains(&src.edges[e as usize].id)) {
+            hits.extend(turn);
+            continue;
+        }
         match src.resolve_edge(&rf) {
             Ok(e) => hits.push(src.edges[e as usize].id),
             Err(e) => {

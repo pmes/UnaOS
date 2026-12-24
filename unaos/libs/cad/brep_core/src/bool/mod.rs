@@ -111,8 +111,10 @@ mod near;
 mod regularise;
 mod seam; // SEAM-TURN (SR1652)
 mod split;
-pub use near::{CONE_NEAR, CROSS_NEAR, OVER_BEND, RING_NEAR, SLOPE_NEAR, TAPER_NEAR};
-use meet::{Meet, by_first, curve_dist, curve_param, curve_surface, edge_cross, edge_meets, edge_param, line_circle3, param_tol, wrap};
+pub use near::{BALL_NEAR, CONE_NEAR, CROSS_NEAR, OVER_BEND, RING_NEAR, SLOPE_NEAR, TAPER_NEAR};
+pub(crate) use meet::on_ball; // BALL-FACE-POLE (SR1933)
+pub(crate) use meet::curve_dist; // SEAM-SPLIT-RIM (SR1931): fillet/opened.rs asks whether two edges are of one curve
+use meet::{Meet, by_first, curve_param, curve_surface, edge_cross, edge_meets, edge_param, line_circle3, param_tol, wrap};
 use near::{face_clear, misses};
 use regularise::regularise;
 use split::face_subs;
@@ -343,6 +345,11 @@ fn cosurface(fa: &Face, fb: &Face, cut: [bool; 2], tol: Tol) -> Result<(), Refus
             if cut == [false, false] && seam::whole(&u1, tol) != seam::whole(&u2, tol) {
                 return Ok(());
             }
+            // STRIP-ON-ROUND (LEDGER SR1939): or a cut wall and a plain strip of one round, printed on each other the same way. One round: to a thousandth of the
+            // tolerance ([`one_wall`]).
+            if cut[0] != cut[1] && one_wall(&fa.surface, &fb.surface, hi - lo, tol) {
+                return Ok(());
+            }
             if cut[0] || cut[1] {
                 return refuse(COSURFACE_CUT);
             }
@@ -355,27 +362,53 @@ fn cosurface(fa: &Face, fb: &Face, cut: [bool; 2], tol: Tol) -> Result<(), Refus
             let tu = tol.lin / r;
             let d = wrap(start - u1.u0);
             let same_start = d <= tu || d >= TAU - tu;
-            if same_start && libm::fabs((u1.u1 - u1.u0) - (u2.u1 - u2.u0)) <= tu {
+            // STRIP-IN-STRIP (LEDGER SR1940): or one strip whole within the other, up to its edge at most: the wall of an eye its web is as high as, and the corner at the web's root.
+            let (w1, w2) = (u1.u1 - u1.u0, u2.u1 - u2.u0);
+            let within = |d: f64, small: f64, wide: f64| (d <= tu || d >= TAU - tu || d + small <= wide + tu) && small <= wide + tu;
+            let held = within(d, w2, w1) && (z(u2.v0).min(zb1) >= u1.v0 - tol.lin && zb0.max(zb1) <= u1.v1 + tol.lin)
+                || within(TAU - d, w1, w2) && (zb0.min(zb1) <= u1.v0 + tol.lin && zb0.max(zb1) >= u1.v1 - tol.lin);
+            // Or clear of it: the wall's other part, past its seam.
+            let held = held || d > w1 + tu && d + w2 < TAU - tu;
+            if same_start && libm::fabs(w1 - w2) <= tu || held && one_wall(&fa.surface, &fb.surface, hi - lo, tol) {
                 Ok(())
             } else {
                 refuse("partial overlap of coincident cylinder faces")
             }
+        }
+        // ROOT-ON-BALL (SR1932): two parts of one ball, each clear of its poles, are printed on each other as two flats are: neither's box is asked.
+        (Surface::Sphere { f, r }, Surface::Sphere { f: g, r: q }) if [fa, fb].iter().all(|f| f.uv.and_then(|uv| crate::trim::Round::face(&f.surface, &uv).map(|s| s.slim(&uv) > tol.lin)) == Some(true)) => {
+            // One ball: to a thousandth of the tolerance (SR1816). An edge of one that crosses an edge of the other at a shallow angle would else stand
+            // off the place where they meet by many times what the two balls are apart.
+            if f.o.dist(g.o) + libm::fabs(r - q) <= crate::surface::EVEN * tol.lin { Ok(()) } else { Err(Refusal::Unsupported(NEARLY_ONE_BALL)) }
         }
         _ if cut[0] || cut[1] => refuse(COSURFACE_CUT),
         _ => refuse("coincident cone, sphere or torus faces"),
     }
 }
 
+/// STRIP-ON-ROUND (LEDGER SR1939): whether two walls are of one round, over `long` of their line, to a thousandth of the tolerance (SR1816): an edge of one that crosses
+/// an edge of the other at a shallow angle would else stand off the place where they meet by many times what the two are apart.
+fn one_wall(a: &Surface, b: &Surface, long: f64, tol: Tol) -> bool {
+    let (Surface::Cylinder { f, r }, Surface::Cylinder { f: g, r: q }) = (a, b) else { return false };
+    let (x, y, _) = f.local(g.o);
+    libm::hypot(x, y) + libm::fabs(r - q) + f.z.cross(g.z).mag() * long <= crate::surface::EVEN * tol.lin
+}
+
 /// CORNER-RIB (LEDGER SR1666): whether round face `fi` of operand `k` ends at `m` on an edge past which its own body goes on in a flat
 /// lying on the other operand's flat `fo` (a fillet's tangent line, a gusset drawn down onto the plate). There the two bodies share that
 /// flat and the line is the round's edge printed on `fo`, nothing touches in passing. Any other tangent stays refused: a rod lying on a
-/// plate, a hole that grazes a side, though a seam should stand on the line.
+/// plate, a hole that grazes a side, though a seam should stand on the line. STRIP-ON-ROUND (SR1939): the same where the other operand's face is a round and the body goes
+/// on in a strip of that one round (the blend at a web's root, on the eye): so they are printed on each other, and the line with them.
 #[allow(clippy::too_many_arguments)]
-fn flows_on(s: &Brep, k: usize, fi: usize, fo: usize, efaces: &[Vec<u32>], cosurf: &[(usize, usize)], m: Vec3, tol: Tol) -> bool {
+fn flows_on(s: &Brep, k: usize, fi: usize, o: &Surface, fo: usize, efaces: &[Vec<u32>], cosurf: &[(usize, usize)], m: Vec3, tol: Tol) -> bool {
     s.edges.iter().zip(efaces).any(|(e, fs)| {
         fs.contains(&(fi as u32))
             && curve_dist(&e.curve, m) <= tol.lin
-            && fs.iter().any(|&g| s.faces[g as usize].surface.kind() == SurfaceKind::Plane && cosurf.contains(&if k == 0 { (g as usize, fo) } else { (fo, g as usize) }))
+            && fs.iter().any(|&g| {
+                let of = &s.faces[g as usize].surface;
+                let on = of.kind() == SurfaceKind::Plane || g as usize != fi && one_wall(of, o, e.t1 - e.t0, tol);
+                on && cosurf.contains(&if k == 0 { (g as usize, fo) } else { (fo, g as usize) })
+            })
     })
 }
 
@@ -632,7 +665,34 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                             }
                             // CSINK-TIP (SR1625): a whole ring of a cone face (a countersink deeper than its plate).
                             let ring = |f: &Face, o: &Surface| ok(o) && whole_ring(f, &c, tol);
-                            if !flat && !ring(&a.faces[fa], sb) && !ring(&b.faces[fb], sa) {
+                            // CUT-BALL-FACE (SR1930): any circle on a ball, which both faces' roads split by.
+                            let ball = [sa, sb].iter().any(|s| s.kind() == SurfaceKind::Sphere);
+                            // BALL-FACE-POLE (SR1933): an edge through a pole both faces hold is known here, before the point is asked about as a crossing.
+                            for (k, i, own, other, g) in [(a, fa, &geo[0][fa], sb, &geo[1][fb]), (b, fb, &geo[1][fb], sa, &geo[0][fa])] {
+                                let f = &k.faces[i];
+                                let Some((rd, uv)) = f.uv.and_then(|uv| crate::trim::Round::face(&f.surface, &uv).map(|s| (s, uv))).filter(|x| x.0.is_ball()) else { continue };
+                                let ends: Vec<Vec3> = k.face_loops(i as u32).flat_map(|l| &k.loops[l as usize].coedges).map(|&c| k.vertices[k.coedge_ends(c).0 as usize].p).collect();
+                                if !crate::trim::poles_held(&rd, &uv, &ends, tol) {
+                                    return Err(Refusal::Unsupported(crate::trim::ON_POLE));
+                                }
+                                for v in [uv.v0, uv.v1].into_iter().filter(|&v| rd.at(v) <= tol.lin) {
+                                    let p = rd.f.o + rd.f.z * (rd.m * v.signum());
+                                    // A scallop's wall is square to the ball there, and its edge as far off as the wall.
+                                    let off = if let Curve::Torus(_) = c { other.distance(p) } else { curve_dist(&c, p) };
+                                    if !rd.rung(&c) && off <= tol.lin && in_face(own, p, tol)? != Where::Outside && in_face(g, p, tol)? != Where::Outside {
+                                        return Err(Refusal::Unsupported(crate::trim::BY_POLE));
+                                    }
+                                }
+                            }
+                            // And where a scallop's edge crosses itself on the ball.
+                            if let (true, Curve::Torus(k)) = (ball, &c) {
+                                for (t, said) in k.crossings() {
+                                    if in_face(&geo[0][fa], k.point(t), tol)? != Where::Outside && in_face(&geo[1][fb], k.point(t), tol)? != Where::Outside {
+                                        return Err(said);
+                                    }
+                                }
+                            }
+                            if !ball && !flat && !ring(&a.faces[fa], sb) && !ring(&b.faces[fb], sa) {
                                 return Err(Refusal::Unsupported(ON_CONE));
                             }
                         }
@@ -752,6 +812,8 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
         pts.sort_by(by_first);
         let mut spans: Vec<(f64, f64, u32, u32)> = Vec::new();
         let round = match c {
+            Curve::CylCyl(k) => k.open().is_none(), // HALF-ROUND-KEY (SR1935)
+            Curve::ConeCyl(k) => k.span.is_none(), // HALF-ROUND-KEY (SR1936)
             Curve::Lean(k) => k.closed(), // SLANTED-ROUND (SR1813): or a stretch past both ends of the face
             Curve::Conic(k) => k.closed(), // a parabola or hyperbola is a line to this step: it runs in and out
             _ => matches!(c, Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_)),
@@ -782,7 +844,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             if wa == Where::Outside || wb == Where::Outside || (wa == Where::Boundary && wb == Where::Boundary) {
                 continue;
             }
-            let flows = (wa == Where::Boundary && flows_on(a, 0, fa, fb, &efaces[0], &cosurf, m, tol)) || (wb == Where::Boundary && flows_on(b, 1, fb, fa, &efaces[1], &cosurf, m, tol));
+            let flows = (wa == Where::Boundary && flows_on(a, 0, fa, &b.faces[fb].surface, fb, &efaces[0], &cosurf, m, tol)) || (wb == Where::Boundary && flows_on(b, 1, fb, &a.faces[fa].surface, fa, &efaces[1], &cosurf, m, tol));
             let ends = ends_on(&a.faces[fa], wa, &b.faces[fb]) || ends_on(&b.faces[fb], wb, &a.faces[fa]);
             let (na, nb) = (outward(&a.faces[fa], m)?, outward(&b.faces[fb], m)?);
             // WIDE-BOSS (SR1757): a boss as wide as its bar, drawn from under the bar's top: its wall touches the side from within.
@@ -1125,6 +1187,9 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
 /// face, a second keyway's wall on the first's); the road records only whole uv rectangles as co-surface.
 pub const COSURFACE_CUT: &str = "coincident cut cylinder faces: a cut cylinder face lies on another body's cylinder face; \
                                  move one body off the other's surface by more than the tolerance, or cut before joining";
+
+/// ROOT-ON-BALL (LEDGER SR1932): two ball faces between that and the tolerance.
+pub const NEARLY_ONE_BALL: &str = "two ball faces there are of nearly one size and place, and not quite: give them the same middle and radius, or make one clearly larger";
 
 /// The sliver refusal's `what` (SR1337): the name and what to do.
 pub const SLIVER: &str = "sliver thinner than the tolerance: make the offset zero or more than twice the tolerance";

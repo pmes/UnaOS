@@ -1,0 +1,14 @@
+sr1930-3-the-angle-not-asked
+unaos/libs/cad/brep_core/src/surface.rs
+- if d > EVEN * tol.lin * other.normal(u, v)?.cross((p - ball.o).normalize()?).mag() {
++ if d > EVEN * tol.lin * other.normal(u, v)?.mag() {
+cargo test -p brep_core --test ball_cut
+rc=101 RED; undone, bytes the same (sha256 d6bb88246ebc3f0e)
+
+test a_shallow_hole_through_the_middle ... FAILED
+thread 'a_shallow_hole_through_the_middle' (26651) panicked at unaos/libs/cad/brep_core/tests/ball_cut.rs:316:13:
+assertion `left == right` failed: 4.313725171133428e-11 beside
+  left: Ok(Brep { vertices: [Vertex { id: Id(1), name: Name { op: Revolve, role: CapStart, a: 0, b: 1 }, p: Vec3 { x: 0.6888366955207046, y: 0.21308215998586072, z: -25.99 } }, Vertex { id: Id(4), name: Name { op: Boolean, role: Section, a: 3, b: 8 }, p: Vec3 { x: 1.0196077677090758, y: 0.3154016429359654, z: -25.978085414511604 } }, Vertex { id: Id(6), name: Name { op: Boolean, role: Section, a: 
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.35s
+error: test failed, to rerun pass `-p brep_core --test ball_cut`
+error: 1 target failed:

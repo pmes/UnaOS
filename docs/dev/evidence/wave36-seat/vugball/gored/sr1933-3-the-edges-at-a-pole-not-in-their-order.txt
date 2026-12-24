@@ -1,0 +1,13 @@
+sr1933-3-the-edges-at-a-pole-not-in-their-order
+unaos/libs/cad/brep_core/src/bool/split.rs
+- rd.rung_u(&w.curve, w.t0, w.t1) * v.signum());
++ 0.0 * v.signum());
+cargo test -p brep_core --test ball_pole a_flat
+rc=101 RED; undone, bytes the same (sha256 7bd68389515cc049)
+
+test a_flat_through_the_poles_builds ... FAILED
+thread 'a_flat_through_the_poles_builds' (25151) panicked at unaos/libs/cad/brep_core/tests/ball_pole.rs:25:60:
+a ball halved at 0, upright: Contact { what: "tangent curves meet", a: Id(4), b: Id(4) } two edges run into each other there without an angle between them; move one of them a little, or change its size a little (tangent curves meet)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.01s
+error: test failed, to rerun pass `-p brep_core --test ball_pole`
+error: 1 target failed:
