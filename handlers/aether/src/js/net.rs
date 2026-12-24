@@ -498,12 +498,19 @@ fn net_cancel(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     Ok(Value::Undefined)
 }
 
+/// Whether the page's policies let script open `url`, and at what address (`connect-src`, mixed content; SR1897: nobody asked).
+fn asks(url: &str, destination: &str) -> Option<String> {
+    crate::security::sync();
+    crate::security::subresource_url(url, destination)
+}
+
 /// `__net_ws_open(url, [protocols])` → id (0 = refused). Posts `open(protocol, extensions)`,
 /// `text(s)` / `binary(ArrayBuffer)`, `sent(n)`, `error`, and finally `close(wasClean, code, reason)`.
 fn net_ws_open(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let url = str_arg(vm, ctx, 0)?;
     let pv = arg(vm, ctx, 1);
     let protocols = list_arg(vm, &pv)?;
+    let Some(url) = asks(&url, "websocket") else { return Ok(num(0.0)) };
     let (tx, rx) = channel();
     let Some(p) = start_op(Some(tx)) else { return Ok(num(0.0)) };
     let id = p.id();
@@ -512,19 +519,25 @@ fn net_ws_open(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     Ok(num(id as f64))
 }
 
-/// `__net_ws_cookies(url, [set-cookie, …])`: the handshake response's cookies, stored when `open` runs.
+/// What the handshakes of open WebSockets set, until each one's `open` task runs: by the connection's id. Script names an id, never
+/// an address or a cookie (SR1892: it once gave both, and so could plant any cookie on any site).
+static WS_SET: Mutex<Vec<(u32, crate::security::RequestContext, String, Vec<String>)>> = Mutex::new(Vec::new());
+
+pub(crate) fn ws_answered(id: u32, ctx: crate::security::RequestContext, url: String, set: Vec<String>) {
+    if !set.is_empty() {
+        WS_SET.lock().unwrap_or_else(|e| e.into_inner()).push((id, ctx, url, set));
+    }
+}
+
+/// `__net_ws_cookies(id)`: the handshake response's cookies, stored when `open` runs.
 fn net_ws_cookies(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    let url = str_arg(vm, ctx, 0)?;
-    let lv = arg(vm, ctx, 1);
-    let list = list_arg(vm, &lv)?;
-    let http_form = url.replacen("ws", "http", 1);
-    if let Ok(u) = gneiss_pal::api::http::Url::parse(&http_form) {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-        if let Ok(mut jar) = crate::net::cookie_jar().lock() {
-            for c in &list {
-                jar.set_cookie(&u, c, now, true);
-            }
-        }
+    let v = arg(vm, ctx, 0);
+    let id = vm.to_number(&v)?;
+    let mut all = WS_SET.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(i) = all.iter().position(|w| w.0 as f64 == id) {
+        let (_, asked, url, set) = all.swap_remove(i);
+        drop(all);
+        crate::security::keep_cookies(&asked, &url, "GET", set.iter().map(String::as_str));
     }
     Ok(Value::Undefined)
 }
@@ -565,9 +578,11 @@ fn net_ws_close(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 /// `error(reconnecting)` — and `error(false)` as its last message when the connection fails for good.
 fn net_es_open(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let url = str_arg(vm, ctx, 0)?;
+    let Some(url) = asks(&url, "eventsource") else { return Ok(num(0.0)) };
     let Some(p) = start_op(None) else { return Ok(num(0.0)) };
     let id = p.id();
-    crate::api::eventsource::spawn(url, p);
+    let credentials = matches!(arg(vm, ctx, 1), Value::Bool(true));
+    crate::api::eventsource::spawn(url, credentials, p);
     Ok(num(id as f64))
 }
 
@@ -673,7 +688,7 @@ pub fn install(vm: &mut Vm) {
         ("__net_ws_open", 2, net_ws_open),
         ("__net_ws_send", 2, net_ws_send),
         ("__net_ws_close", 3, net_ws_close),
-        ("__net_ws_cookies", 2, net_ws_cookies),
+        ("__net_ws_cookies", 1, net_ws_cookies),
         ("__net_es_open", 2, net_es_open),
         ("__storage", 4, storage_op),
     ] {

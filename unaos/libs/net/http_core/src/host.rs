@@ -596,6 +596,8 @@ pub struct Job {
     /// Read and discard the body of a redirect that carries a Location (the dispatcher follows it).
     pub discard_redirect_body: bool,
     pub sink: Box<dyn EventSink>,
+    /// [`Request::at`].
+    at: Vec<SocketAddr>,
     /// Times this job was handed to another connection (a stale keep-alive, a refused h2 stream).
     retries: u8,
 }
@@ -609,6 +611,27 @@ struct PoolKey {
     host: String,
     port: u16,
     proxy: Option<(String, u16)>,
+    /// [`Request::at`]: a connection made to other addresses serves nobody who looked at these.
+    at: Vec<SocketAddr>,
+}
+
+impl PoolKey {
+    /// Of a request to connect to `at` only.
+    fn at(mut self, at: &[SocketAddr]) -> PoolKey {
+        if self.proxy.is_none() {
+            self.at = at.to_vec();
+        }
+        self
+    }
+
+    /// The addresses its host has.
+    fn pins(&self, cfg: &AgentConfig) -> Vec<(String, SocketAddr)> {
+        if self.at.is_empty() {
+            return cfg.resolve.clone();
+        }
+        let bare = self.host.trim_start_matches('[').trim_end_matches(']');
+        self.at.iter().map(|a| (bare.to_string(), *a)).collect()
+    }
 }
 
 struct Idle {
@@ -814,11 +837,14 @@ pub struct Request {
     pub url: Url,
     pub headers: Headers,
     pub body: Arc<Vec<u8>>,
+    /// AETHER-PAGE-ADDRESS (SR1893): the addresses to connect to for this request, and to no other: whoever made it looked at them.
+    /// Empty: the host is looked up when the connection is made. Not used through a proxy.
+    pub at: Vec<SocketAddr>,
 }
 
 impl Request {
     pub fn new(method: &str, url: Url) -> Self {
-        Request { method: method.into(), url, headers: Headers::new(), body: Arc::new(Vec::new()) }
+        Request { method: method.into(), url, headers: Headers::new(), body: Arc::new(Vec::new()), at: Vec::new() }
     }
 }
 
@@ -865,6 +891,7 @@ impl Agent {
             decode: cfg.decode,
             discard_redirect_body: cfg.max_redirects > 0,
             sink,
+            at: req.at.clone(),
             retries: 0,
         };
         self.route(job, true);
@@ -875,7 +902,7 @@ impl Agent {
     /// handshaking for it (coalescing), else a new connection thread. `parked = false` skips the first three.
     fn route(&self, job: Job, parked: bool) {
         let key = match pool_key(&job.url, &self.inner.cfg.proxy) {
-            Ok(k) => k,
+            Ok(k) => k.at(&job.at),
             Err(e) => {
                 let mut s = job.sink;
                 s.send(Event::End(Err(e)));
@@ -1117,7 +1144,7 @@ fn pool_key(url: &Url, proxy: &ProxyMode) -> Result<PoolKey, Error> {
         _ => return Err(Error::Url(crate::url::UrlError::HostMissing)),
     };
     let port = url.port_or_default().unwrap_or(80);
-    Ok(PoolKey { scheme, host, port, proxy: proxy_for(proxy, url) })
+    Ok(PoolKey { scheme, host, port, proxy: proxy_for(proxy, url), at: Vec::new() })
 }
 
 fn tcp_connect(host: &str, port: u16, timeout: Duration, resolve: &[(String, SocketAddr)]) -> Result<TcpStream, Error> {
@@ -1234,7 +1261,7 @@ fn connection_thread(inner: Arc<Inner>, key: PoolKey, id: u64, first: Job, coale
         s.send(Event::End(Err(e)));
     };
     let (dial_host, dial_port) = key.proxy.clone().unwrap_or((key.host.clone(), key.port));
-    let tcp = match tcp_connect(&dial_host, dial_port, cfg.connect_timeout, &cfg.resolve) {
+    let tcp = match tcp_connect(&dial_host, dial_port, cfg.connect_timeout, &key.pins(&cfg)) {
         Ok(s) => s,
         Err(e) => return fail(first, e),
     };

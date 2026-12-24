@@ -18,6 +18,7 @@
 //!   `Content-Type` the model judges ([`super::downloads`]). A failed or refused probe answers
 //!   "document" and the load proceeds exactly as before.
 
+use crate::security::{hop::Rule, initiator::Initiator};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -65,24 +66,14 @@ pub fn downloads_dir() -> PathBuf {
 fn probe_client() -> &'static Client {
     static C: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
     C.get_or_init(|| {
-        Client::builder()
-            .user_agent(crate::js::window::USER_AGENT)
-            .cookie_jar(crate::net::cookie_jar())
-            .timeout(Duration::from_secs(15))
-            .build()
-            .expect("http client")
+        crate::net::client_with(|b| b.timeout(Duration::from_secs(15)))
     })
 }
 
 fn download_client() -> &'static Client {
     static C: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
     C.get_or_init(|| {
-        Client::builder()
-            .user_agent(crate::js::window::USER_AGENT)
-            .cookie_jar(crate::net::cookie_jar())
-            .connect_timeout(Duration::from_secs(30))
-            .build()
-            .expect("http client")
+        crate::net::client_with(|b| b.connect_timeout(Duration::from_secs(30)))
     })
 }
 
@@ -98,12 +89,17 @@ pub enum Probe {
 /// `HEAD` the URL and judge the answer. Only http(s) is probed (a scheme-less input is probed as the
 /// https URL the fetcher tries first).
 pub async fn probe(input: &str) -> Probe {
+    probe_from(input, &Initiator::person()).await
+}
+
+/// The same, caused by `from` (SR1896).
+pub async fn probe_from(input: &str, from: &Initiator) -> Probe {
     let Some(url) = crate::net::normalize_url(input).into_iter().next() else { return Probe::Document };
     let lower = url.to_ascii_lowercase();
     if !(lower.starts_with("https://") || lower.starts_with("http://")) {
         return Probe::Document;
     }
-    let Ok(resp) = probe_client().request("HEAD", &url).send().await else { return Probe::Document };
+    let Ok(resp) = probe_client().with_hops(Rule::of(from.context())).request("HEAD", &url).send().await else { return Probe::Document };
     if !resp.status().is_success() {
         return Probe::Document;
     }
@@ -121,7 +117,7 @@ pub async fn probe(input: &str) -> Probe {
 /// row as it starts, every 256 KiB, and once finished (done, or failed with the reason). Returns the
 /// final row.
 pub async fn download(id: u64, url: String, name: String, total: Option<u64>, report: impl Fn(&Download)) -> Download {
-    run_download(id, url, name, total, None, report).await
+    run_download(id, url, name, total, None, &Initiator::person(), report).await
 }
 
 /// The cancel flags of the downloads each tab started (tab id → (download id, flag)).
@@ -135,11 +131,16 @@ fn tab_downloads() -> &'static std::sync::Mutex<std::collections::HashMap<u64, V
 /// the row finished with the error "cancelled: the tab was closed" — when [`cancel_tab_downloads`]
 /// is called for that tab.
 pub async fn download_in_tab(tab: u64, id: u64, url: String, name: String, total: Option<u64>, report: impl Fn(&Download)) -> Download {
+    download_from(tab, id, url, name, total, &Initiator::person(), report).await
+}
+
+/// The same, caused by `from` (SR1896).
+pub async fn download_from(tab: u64, id: u64, url: String, name: String, total: Option<u64>, from: &Initiator, report: impl Fn(&Download)) -> Download {
     let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     if let Ok(mut m) = tab_downloads().lock() {
         m.entry(tab).or_default().push((id, flag.clone()));
     }
-    let d = run_download(id, url, name, total, Some(flag), report).await;
+    let d = run_download(id, url, name, total, Some(flag), from, report).await;
     if let Ok(mut m) = tab_downloads().lock() {
         if let Some(v) = m.get_mut(&tab) {
             v.retain(|(i, _)| *i != id);
@@ -168,6 +169,7 @@ async fn run_download(
     name: String,
     total: Option<u64>,
     cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    from: &Initiator,
     report: impl Fn(&Download),
 ) -> Download {
     let cancelled = || cancel.as_ref().is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed));
@@ -185,7 +187,7 @@ async fn run_download(
     report(&d);
     let part = dir.join(format!("{}.part", d.name));
     let result: Result<(), String> = async {
-        let mut resp = download_client().get(&url).send().await.map_err(|e| e.to_string())?;
+        let mut resp = download_client().with_hops(Rule::of(from.context())).get(&url).send().await.map_err(|e| e.to_string())?;
         if !resp.status().is_success() {
             return Err(format!("HTTP {}", resp.status().as_u16()));
         }
@@ -322,6 +324,8 @@ struct StagedPage {
     parts: Vec<gneiss_pal::mhtml::Part>,
     /// PAGESAVECOMPLETE (SR398): the http(s) references the cache did not hold, fetched once at save time.
     missing: Vec<String>,
+    /// Where the page came from (SR1894).
+    space: Option<crate::security::address::Space>,
 }
 
 /// PAGESAVE (SR392): the one staged page, owned here: written on the tab engine's turn (`page_save`), taken by the
@@ -339,7 +343,11 @@ pub fn page_save(engine: &crate::AetherEngine, save_as: bool) -> Option<(String,
     let name = page_name(doc, &root_url);
     if save_as {
         let (parts, missing) = page_parts(engine);
-        let page = StagedPage { root_url, html: html.clone(), parts, missing };
+        let space = {
+            let _pg = crate::js::scope(&engine.js_engine);
+            crate::security::page_space()
+        };
+        let page = StagedPage { root_url, html: html.clone(), parts, missing, space };
         *STAGED_PAGE.lock().unwrap_or_else(|e| e.into_inner()) = Some(page);
     }
     Some((name, html.into_bytes()))
@@ -415,7 +423,12 @@ fn page_parts(engine: &crate::AetherEngine) -> (Vec<gneiss_pal::mhtml::Part>, Ve
 /// the rewritten markup ([`page_output`]); anything else (a PDF's Save As named `x.mhtml`) answers None and the bytes land
 /// as they are.
 fn page_archive_for(path: &Path, bytes: &[u8]) -> Option<Vec<u8>> {
-    page_output(path, bytes, &fetch_once)
+    // SR1892: asked for as the page itself asks for a picture.
+    let (url, space) = STAGED_PAGE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| (p.root_url.clone(), p.space)).unwrap_or_default();
+    let mut policy = crate::security::LoadPolicy::for_document(&url, "");
+    policy.space = space;
+    let ctx = policy.context("image", true);
+    page_output(path, bytes, &|url, site, left| fetch_once(&ctx, url, site, left))
 }
 
 // ---- PAGESAVECOMPLETE (SR398): Webpage, Complete; the save-time fetch; the frames; opening a .mhtml ------------------
@@ -498,9 +511,9 @@ fn fill_missing(page: &mut StagedPage, fetch: Fetch) {
 }
 
 /// PAGESAVECOMPLETE (SR398): the shell's [`Fetch`]: one GET through the one client builder (`net::blocking_client_builder`:
-/// the jar and the one HTTP cache), in the page's partition, bounded by the time left; a 2xx body of at most 10 MB.
-fn fetch_once(url: &str, site: &str, left: Duration) -> Option<(String, Vec<u8>)> {
-    let client = crate::net::blocking_client_builder().timeout(left).build().ok()?;
+/// the page's cookies and the one HTTP cache), in the page's partition, bounded by the time left; a 2xx body of at most 10 MB.
+fn fetch_once(ctx: &crate::security::RequestContext, url: &str, site: &str, left: Duration) -> Option<(String, Vec<u8>)> {
+    let client = crate::net::blocking_client_builder(ctx.clone()).timeout(left).build().ok()?;
     let mut rb = client.get(url);
     if !site.is_empty() {
         rb = rb.partition(site);

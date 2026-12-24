@@ -2301,26 +2301,28 @@ fn script_link_update(el: usize) {
     let done = move |t: Option<String>| LINK_DONE.lock().unwrap().push((me, id, t));
     let preloaded = if preload { None } else { LINK_PRELOADED.with(|p| { let mut p = p.borrow_mut(); let i = p.iter().position(|e| same_doc(&e.0, &arena) && e.1 == url)?; Some(p.swap_remove(i).2) }) };
     let Some(u) = crate::security::stylesheet_url(Some(el), &url) else { return done(None) };
+    let anonymous = crate::js::dom::attr_value(el, "crossorigin").is_some_and(|v| !v.trim().eq_ignore_ascii_case("use-credentials"));
     if preloaded.is_some() {
         return done(preloaded);
     }
-    fetch_css_text(u, done)
+    fetch_css_text(u, !anonymous, done)
 }
 
 /// AETHERSTYLESHEETIMPORT (SR1244): SR1238's one stylesheet fetch, split out of `script_link_update` unchanged so an `@import` asks the same road (data: / blob: locally, http(s) on the shared blocking client, 30 s, 2xx, text/css, 10 MB, UTF-8; anything else answers None).
-fn fetch_css_text(u: String, done: impl FnOnce(Option<String>) + Send + 'static) {
+fn fetch_css_text(u: String, everywhere: bool, done: impl FnOnce(Option<String>) + Send + 'static) {
     if u.starts_with("data:") || u.starts_with("blob:") {
         return done(crate::js::host::fetch_script_text(&u).ok());
     }
     if !(u.starts_with("http://") || u.starts_with("https://")) {
         return done(None);
     }
+    let ctx = crate::security::RequestContext::for_subresource("style", everywhere); // SR1892
     std::thread::Builder::new()
         .name("aether-link-css".into())
         .spawn(move || {
             use std::io::Read;
             let text = (|| -> Option<String> {
-                let client = crate::net::blocking_client_builder().timeout(std::time::Duration::from_secs(30)).build().ok()?;
+                let client = crate::net::blocking_client_builder(ctx).timeout(std::time::Duration::from_secs(30)).build().ok()?;
                 let mut resp = client.get(&u).send().ok()?; note_link_redirect(&u, &resp.url().to_string());
                 let css = resp.headers().get("content-type").is_none_or(|t| t.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("text/css"));
                 if !(200..300).contains(&resp.status().as_u16()) || !css {
@@ -2563,7 +2565,7 @@ fn import_text(arena: &crate::dom::Arena, u: &str) -> Option<String> {
     IMPORTED.with(|m| m.borrow_mut().push((id, std::rc::Rc::downgrade(arena), u.to_string(), None)));
     let done = move |t: Option<String>| LINK_DONE.lock().unwrap().push((me, id, t));
     match crate::security::stylesheet_url(None, u) {
-        Some(v) => fetch_css_text(v, done),
+        Some(v) => fetch_css_text(v, true, done),
         None => done(None),
     }
     None

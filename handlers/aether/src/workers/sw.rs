@@ -265,8 +265,8 @@ fn forget(key: &str, scope: &str) {
 }
 
 /// A script's text (`importScripts`, the registration's fetch): http(s) through the policed client.
-pub fn fetch_script(url: &str) -> Result<String, String> {
-    fetch_script_full(url, false).map(|(t, _)| t)
+pub(crate) fn fetch_script(url: &str, asks: crate::security::RequestContext) -> Result<String, String> {
+    fetch_script_full(url, false, Some(asks)).map(|(t, _)| t)
 }
 
 /// §4.2.4 Update step 7: whether the script fetch bypasses the HTTP cache — unless `updateViaCache` is `all`,
@@ -278,7 +278,8 @@ pub fn bypass_http_cache(update_via_cache: &str, last_check: u64, now: u64) -> b
 /// The script and its response headers; refuses a non-2xx answer and a non-JavaScript MIME type (§4.2.4
 /// step 9 "Update" → "fetch a classic worker script": the MIME type must be a JavaScript MIME type).
 /// `no_cache`: the request's cache mode is `no-cache` (validate with the server, [`bypass_http_cache`]).
-fn fetch_script_full(url: &str, no_cache: bool) -> Result<(String, Vec<(String, String)>), String> {
+/// `asks`: for whom, when not for this thread's page.
+fn fetch_script_full(url: &str, no_cache: bool, asks: Option<crate::security::RequestContext>) -> Result<(String, Vec<(String, String)>), String> {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err(format!("the script URL scheme is not http(s): {url}"));
     }
@@ -287,14 +288,18 @@ fn fetch_script_full(url: &str, no_cache: bool) -> Result<(String, Vec<(String, 
         // AETHERCACHE's pseudo-field (`policed_send` lifts it into the request's cache mode).
         headers.push((":cache-mode".to_string(), "no-cache".to_string()));
     }
-    let r = crate::api::fetch::http_sync(crate::api::fetch::HttpReq {
+    let req = crate::api::fetch::HttpReq {
         method: "GET".into(),
         url: url.to_string(),
         headers,
         body: Vec::new(),
         redirect: "error".into(),
         timeout_ms: 30_000,
-    })?;
+    };
+    let r = match asks {
+        Some(asks) => crate::api::fetch::http_sync_for(req, asks)?,
+        None => crate::api::fetch::http_sync(req)?,
+    };
     if !(200..300).contains(&r.status) {
         return Err(format!("A bad HTTP response code ({}) was received when fetching the script.", r.status));
     }
@@ -384,7 +389,7 @@ pub fn register(key: &str, page_url: &str, script_url: &str, scope: Option<&str>
             None => bypass_http_cache(update_via_cache, 0, now),
         }
     };
-    let (text, headers) = fetch_script_full(&script, no_cache).map_err(|e| ("TypeError", format!("Failed to register a ServiceWorker for scope ('{scope}') with script ('{script}'): {e}")))?;
+    let (text, headers) = fetch_script_full(&script, no_cache, None).map_err(|e| ("TypeError", format!("Failed to register a ServiceWorker for scope ('{scope}') with script ('{script}'): {e}")))?;
     let max_scope = match headers.iter().find(|(k, _)| k == "service-worker-allowed") {
         Some((_, v)) => html_core::url::Url::parse(&script).and_then(|b| b.join(v)).map(|u| u.to_string()).unwrap_or_else(|_| dir_of(&script)),
         None => dir_of(&script),

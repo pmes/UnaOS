@@ -39,6 +39,8 @@ pub struct Identity {
     pub ancestor_origins: Vec<String>,
     /// Its scripts may put text on the clipboard: `allow` of its `<iframe>` when its document was loaded (SR1889).
     pub clipboard: bool,
+    /// Where its document came from (SR1893).
+    pub space: Option<crate::security::address::Space>,
 }
 
 struct Me {

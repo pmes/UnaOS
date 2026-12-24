@@ -22059,14 +22059,15 @@ hello!</pre>
         let Some((port, _)) = fontface_net_server() else { return };
         let mut e = fontface_net_engine(port, "<span id=\"t\" style=\"display: inline-block; font: 40px KatIdle, monospace\">abcdefgh</span>");
         let width = |e: &crate::AetherEngine| e.box_of(&dom_by_id(e, "t")).map(|b| b.2).unwrap_or(-1.0);
+        let url = format!("http://127.0.0.1:{port}/shared.otf");
+        assert!(!crate::fonts::webfont::has_bytes(&url), "nothing is stored before the sheet is there");
         let w0 = width(&e);
         js_page_eval(&mut e, "var st = document.createElement('style'); st.textContent = '@font-face { font-family: KatIdle; src: url(/shared.otf) }'; document.head.appendChild(st); ''");
         let mut settled_at = None;
         for i in flake_iter(600) { // AETHERTESTFLAKEHARDENING (SR1288): 600 frames at least, then up to 30 s of wall clock (the loaded fold outran 600 frames)
-            let flying = crate::fonts::webfont::net_pending();
             e.tick();
             e.render_frame();
-            if settled_at.is_none() && flying && !crate::fonts::webfont::net_pending() {
+            if settled_at.is_none() && crate::fonts::webfont::has_bytes(&url) { // SR1895: the settle itself; the tick that asks may be the tick that drains
                 settled_at = Some(i);
             }
             if let Some(s) = settled_at {

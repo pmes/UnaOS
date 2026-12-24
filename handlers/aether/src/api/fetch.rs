@@ -273,9 +273,10 @@ pub fn policed_send(req: &HttpReq, ctx: &crate::security::RequestContext) -> Res
         if hop > 0 {
             url = ctx.check_hop(&url, true)?;
         }
-        // SR1773: a frame of a page from the internet does not reach into the person's own network, by no hop.
-        if ctx.destination == "iframe" {
-            let at = crate::security::address::vet(ctx, &url)?;
+        // SR1773, SR1894: a page from the internet does not reach into the person's own network, by no hop.
+        if ctx.has_page {
+            let host = url::Url::parse(&url).map(|u| u.hostname()).unwrap_or_default();
+            let at: Vec<_> = crate::security::address::vet(ctx, &url)?.into_iter().map(|a| (host.clone(), a)).collect();
             if !at.is_empty() {
                 c = client(req, at)?;
             }
@@ -555,6 +556,17 @@ pub struct SyncResponse {
 /// and the worker's refusals are replayed into the page's ledger after the join.
 pub fn http_sync(mut req: HttpReq) -> Result<SyncResponse, String> {
     let ctx = crate::security::RequestContext::capture(&mut req.headers);
+    sync(req, ctx, false)
+}
+
+/// The same for whom `ctx` says, off a page's thread: a worker's (SR1894). Its own code keeps an opaque answer from script, and hands
+/// its body to the page that asked, so it is given whole.
+pub(crate) fn http_sync_for(mut req: HttpReq, ctx: crate::security::RequestContext) -> Result<SyncResponse, String> {
+    req.headers.retain(|(k, v)| k.starts_with(':') || !crate::security::cors::is_forbidden_request_header(k, v) || k == "Service-Worker");
+    sync(req, ctx, true)
+}
+
+fn sync(mut req: HttpReq, ctx: crate::security::RequestContext, whole: bool) -> Result<SyncResponse, String> {
     let mut log = LogGuard::begin(&ctx, &req.method, &req.url, true);
     req.url = match ctx.precheck(&req.url, &req.method) {
         Ok(u) => u,
@@ -566,6 +578,7 @@ pub fn http_sync(mut req: HttpReq) -> Result<SyncResponse, String> {
     let r = std::thread::spawn(move || -> Result<SyncResponse, String> {
         let ex = policed_send(&req, &ctx)?;
         let Exchange { mut resp, kind, headers, url, .. } = ex;
+        let kind = if whole && kind == "opaque" { "basic" } else { kind };
         let mut body = Vec::new();
         if kind != "opaque" {
             while let Some(c) = resp.chunk().map_err(|e| e.to_string())? {

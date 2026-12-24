@@ -21,7 +21,7 @@
 //!   gates the loader calls, the navigation headers, and [`may_embed`] (X-Frame-Options + frame-ancestors)
 //!   for AETHERFRAMES.
 
-pub mod address; pub mod cors; pub mod frame_load;
+pub mod address; #[cfg(test)] mod space_tests; pub mod cors; pub mod frame_load; pub mod hop; pub mod initiator;
 pub mod csp;
 pub mod mixed;
 pub mod origin;
@@ -137,7 +137,7 @@ pub fn report_violations(v: &csp::Verdict, target: Option<usize>) -> Option<Stri
         let msg = csp::message(x);
         let rule = if x.report_only { "csp-report-only" } else { "csp" };
         refuse(rule, &format!("{}:{}", x.effective_directive, x.blocked), &msg);
-        csp::send_reports(x, &url, &endpoints);
+        csp::send_reports(x, &url, &endpoints, RequestContext::for_subresource("report", false));
         let init = csp::event_init(x, &url);
         DOC.with(|d| {
             let mut d = d.borrow_mut();
@@ -207,8 +207,45 @@ pub fn set_document_headers(url: &str, headers: &[(String, String)]) {
     }
 }
 
+/// AETHER-POLICY-STAYS (SR1897): what one document came with. Taken when the engine loads it, and its own from then on: its
+/// address it can change (`pushState`), and a state found by the address was an empty one from then on.
+#[derive(Debug, Default)]
+pub struct Came {
+    id: u64,
+    headers: DocHeaders,
+    /// The class of the address it was fetched from (SR1893).
+    space: Option<address::Space>,
+}
+
+impl Came {
+    /// The document now loaded from `url`: the headers the navigation code left for it.
+    pub(crate) fn of(url: &str) -> Came {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let headers = pending_headers().lock().ok().and_then(|m| m.get(url.split('#').next().unwrap_or(url)).cloned()).unwrap_or_default();
+        let space = address::arrived().or_else(|| crate::frame_identity::get().and_then(|i| i.space));
+        Came { id: N.fetch_add(1, std::sync::atomic::Ordering::Relaxed), headers, space }
+    }
+}
+
+/// This thread's document (number 0: no script engine has one).
+fn came() -> std::rc::Rc<Came> {
+    crate::js::page(|p| p.came.clone()).unwrap_or_default()
+}
+
+/// Where this thread's document came from, when that is known.
+pub(crate) fn page_space() -> Option<address::Space> {
+    came().space
+}
+
+/// Whether the page's own policy leaves it without an origin.
+pub(crate) fn page_sandboxed() -> bool {
+    came().headers.sandboxed
+}
+
 #[derive(Default)]
 struct DocState {
+    /// Which document's it is ([`Came`]).
+    id: u64,
     url: String,
     headers: DocHeaders,
     meta_csp: Vec<String>,
@@ -257,21 +294,23 @@ fn scan_head() -> (Vec<String>, Option<String>) {
     })
 }
 
-/// Brings this thread's document state up to date: a new document URL resets it (taking the headers the
-/// navigation code left for that URL); `<meta>` policies only ever ADD (CSP3 §4.2: removing the element does
+/// Brings this thread's document state up to date: a new document resets it (to what it came with, [`Came`]), a new
+/// address of the same one does not; `<meta>` policies only ever ADD (CSP3 §4.2: removing the element does
 /// not remove its policy).
 pub fn sync() {
     PAGE_THREAD.with(|p| p.set(true));
     let url = crate::js::page_url();
     let (csp_metas, referrer_meta) = scan_head();
+    let came = came();
     DOC.with(|d| {
         let mut d = d.borrow_mut();
         let mut rebuild = false;
-        if d.url != url {
-            let key = url.split('#').next().unwrap_or(&url).to_string();
-            let headers = pending_headers().lock().ok().and_then(|m| m.get(&key).cloned()).unwrap_or_default();
-            *d = DocState { url: url.clone(), endpoints: headers.endpoints.clone(), headers, ..Default::default() };
+        if d.id != came.id || came.id == 0 && d.url != url {
+            let headers = came.headers.clone();
+            *d = DocState { id: came.id, url: url.clone(), endpoints: headers.endpoints.clone(), headers, ..Default::default() };
             rebuild = true;
+        } else if d.url != url {
+            d.url = url.clone();
         }
         for m in csp_metas {
             if !d.meta_csp.contains(&m) {
@@ -361,6 +400,10 @@ pub struct RequestContext {
     pub referrer_policy: ReferrerPolicy,
     pub integrity: String,
     pub policies: Arc<csp::PolicyList>,
+    /// Where the client's document came from, when that is known (SR1893).
+    pub space: Option<address::Space>,
+    /// For a request for a document: where it is found.
+    pub found: address::Found,
 }
 
 impl RequestContext {
@@ -378,6 +421,8 @@ impl RequestContext {
             referrer_policy: ReferrerPolicy::Empty,
             integrity: String::new(),
             policies: Arc::new(csp::PolicyList::default()),
+            space: None,
+            found: Default::default(),
         }
     }
 
@@ -395,7 +440,7 @@ impl RequestContext {
         RequestContext {
             has_page: true,
             client_origin: if sandboxed { Origin::opaque() } else { crate::frame_identity::origin_of(&url) },
-            top_site: crate::frame_identity::top_site(&url), top_url: crate::frame_identity::top_url(&url), foreign: crate::frame_identity::is_foreign(),
+            top_site: crate::frame_identity::top_site(&url), top_url: crate::frame_identity::top_url(&url), foreign: sandboxed || crate::frame_identity::is_foreign(), // SR1892: a page its own policy leaves without an origin is of no site
             mode: mode.into(),
             credentials: credentials.into(),
             destination: destination.into(),
@@ -403,7 +448,55 @@ impl RequestContext {
             referrer_policy: document_referrer_policy(),
             integrity: String::new(),
             policies,
+            space: page_space(),
+            found: Default::default(),
             client_url: url,
+        }
+    }
+
+    /// SR1892: a subresource the page causes, `destination` as Fetch names it; `everywhere`: it takes credentials to other origins
+    /// too (a picture, a sheet), or to its own only (a font). On the page's thread, in the middle of a cascade too: the page is
+    /// only read, as the last [`sync`] left it. Without a page there is no origin, never the engine's own request.
+    pub fn for_subresource(destination: &str, everywhere: bool) -> RequestContext {
+        let url = Some(crate::js::page_url()).filter(|u| !u.is_empty()).unwrap_or_else(crate::images::page_base);
+        let came = came();
+        let (policies, sandboxed, referrer_policy) = DOC.with(|d| {
+            let d = d.borrow();
+            if d.id == came.id { (d.policies.clone(), d.headers.sandboxed, d.meta_referrer.unwrap_or(d.headers.referrer_policy)) } else { Default::default() }
+        });
+        let sandboxed = sandboxed || came.headers.sandboxed;
+        RequestContext {
+            has_page: true,
+            client_origin: if sandboxed || url.is_empty() { Origin::opaque() } else { crate::frame_identity::origin_of(&url) },
+            top_site: crate::frame_identity::top_site(&url),
+            top_url: crate::frame_identity::top_url(&url),
+            foreign: sandboxed || url.is_empty() || crate::frame_identity::is_foreign(),
+            mode: if everywhere { "no-cors" } else { "cors" }.into(),
+            credentials: if everywhere { "include" } else { "same-origin" }.into(),
+            destination: destination.into(),
+            referrer: Some(url.clone()),
+            referrer_policy,
+            integrity: String::new(),
+            policies,
+            space: page_space(),
+            found: Default::default(),
+            client_url: url,
+        }
+    }
+
+    /// SR1894: for what a service worker asks: its own script is the client, of the site its storage is kept by (`key`, which names
+    /// another site after a `^` when it was registered inside that site's page). Where its script came from is not known.
+    pub(crate) fn for_service_worker(script_url: &str, key: &str) -> RequestContext {
+        let top = key.split_once('^').map(|k| k.1.to_string());
+        RequestContext {
+            has_page: true,
+            client_url: script_url.into(),
+            client_origin: Origin::of(script_url),
+            foreign: top.is_some() || script_url.is_empty(),
+            top_site: top.unwrap_or_else(|| origin::site_of(script_url)),
+            top_url: script_url.into(),
+            referrer: Some(script_url.into()),
+            ..RequestContext::none()
         }
     }
 
@@ -577,7 +670,8 @@ impl RequestContext {
             cross_site: self.has_page && (self.foreign || origin::site_of(url) != self.top_site), // SR1773
             top_level_navigation: self.mode == "navigate" && self.destination == "document",
             safe_method: matches!(method, "GET" | "HEAD" | "OPTIONS"),
-            partition: if self.has_page { Some(self.top_site.clone()).filter(|s| s != "null") } else { None },
+            // SR1896: a navigation of the whole window has no page around it, whoever caused it.
+            partition: if self.has_page && !(self.mode == "navigate" && self.destination == "document") { Some(self.top_site.clone()).filter(|s| s != "null") } else { None },
         }
     }
 }
@@ -595,16 +689,18 @@ pub fn cookie_header(ctx: &RequestContext, url: &str, method: &str) -> Option<St
 
 /// Stores a hop's `Set-Cookie` values (refusals under RFC 6265bis are counted in the ledger).
 pub fn store_cookies<'a>(ctx: &RequestContext, url: &str, method: &str, values: impl Iterator<Item = &'a str>) {
-    let Ok(u) = gneiss_pal::api::http::Url::parse(url) else { return };
+    for name in keep_cookies(ctx, url, method, values) {
+        refuse("cookie-refused", &name, &format!("Set-Cookie '{name}' from {url} was refused (RFC 6265bis: Secure / prefix / SameSite / Partitioned rules, or expired)."));
+    }
+}
+
+/// The same, and the names of the refused ones.
+pub(crate) fn keep_cookies<'a>(ctx: &RequestContext, url: &str, method: &str, values: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let Ok(u) = gneiss_pal::api::http::Url::parse(url) else { return Vec::new() };
     let cc = ctx.cookie_context(url, method);
     let jar_arc = crate::net::cookie_jar();
-    let Ok(mut jar) = jar_arc.lock() else { return };
-    for v in values {
-        if !jar.set_cookie_in(&u, v, now_secs(), true, &cc) {
-            let name = v.split('=').next().unwrap_or("").trim();
-            refuse("cookie-refused", name, &format!("Set-Cookie '{name}' from {url} was refused (RFC 6265bis: Secure / prefix / SameSite / Partitioned rules, or expired)."));
-        }
-    }
+    let Ok(mut jar) = jar_arc.lock() else { return Vec::new() };
+    values.filter(|v| !jar.set_cookie_in(&u, v, now_secs(), true, &cc)).map(|v| v.split('=').next().unwrap_or("").trim().to_string()).collect()
 }
 
 // ------------------------------------------------------------------------------------------- scripts
@@ -843,6 +939,9 @@ pub struct LoadPolicy {
     url: String,
     endpoints: Vec<(String, String)>,
     policies: csp::PolicyList,
+    sandboxed: bool,
+    /// Where the document was found (SR1893).
+    pub(crate) space: Option<address::Space>,
 }
 
 impl LoadPolicy {
@@ -873,14 +972,31 @@ impl LoadPolicy {
         if headers.sandboxed {
             pl.self_origin = Origin::opaque();
         }
-        LoadPolicy { url: url.to_string(), endpoints: headers.endpoints, policies: pl }
+        LoadPolicy { url: url.to_string(), endpoints: headers.endpoints, policies: pl, sandboxed: headers.sandboxed, space: None }
+    }
+
+    /// SR1892: [`RequestContext::for_subresource`] for the document this load is of, which is the page all its frames will be in.
+    pub fn context(&self, destination: &str, everywhere: bool) -> RequestContext {
+        RequestContext {
+            has_page: true,
+            client_url: self.url.clone(),
+            client_origin: if self.sandboxed { Origin::opaque() } else { Origin::of(&self.url) },
+            top_site: origin::site_of(&self.url),
+            top_url: self.url.clone(),
+            foreign: self.sandboxed,
+            mode: if everywhere { "no-cors" } else { "cors" }.into(),
+            credentials: if everywhere { "include" } else { "same-origin" }.into(),
+            destination: destination.into(),
+            space: self.space,
+            ..RequestContext::none()
+        }
     }
 
     fn report(&self, v: &csp::Verdict) {
         for x in &v.violations {
             let rule = if x.report_only { "csp-report-only" } else { "csp" };
             refuse(rule, &format!("{}:{}", x.effective_directive, x.blocked), &csp::message(x));
-            csp::send_reports(x, &self.url, &self.endpoints);
+            csp::send_reports(x, &self.url, &self.endpoints, self.context("report", false));
         }
     }
 

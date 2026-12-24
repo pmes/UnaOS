@@ -119,6 +119,8 @@ fn identity(c: &tree::BrowsingContext, d: Given) -> Identity {
         ancestors,
         ancestor_origins,
         clipboard,
+        // What has no address of its own is where its maker is.
+        space: if d.url.starts_with("http") { d.headers.iter().find(|h| h.0 == crate::security::address::FIELD).and_then(|h| crate::security::address::Space::named(&h.1)) } else { crate::security::page_space() },
     }
 }
 
@@ -194,7 +196,7 @@ fn navigate(from: Wid, to: Wid, id: ContextId, url: String, origin: String, curr
         return; // the document that asked is gone already
     }
     if id == TOP {
-        page(|p| p.pending_nav = Some(url));
+        crate::js::stage_navigation(url, Some(origin));
     } else {
         queue_nav_by(id, url, origin);
     }

@@ -384,7 +384,7 @@ pub fn user_submission(vm: &mut Vm, form: usize, submitter: Option<usize>, coord
 
 fn stage(nav: OpenDocument) {
     match nav.method {
-        HttpMethod::Get => page(|p| p.pending_nav = Some(nav.url)),
+        HttpMethod::Get => super::stage_navigation(nav.url, None),
         HttpMethod::Post => page(|p| p.pending_submit = Some(nav)),
     }
 }

@@ -1,4 +1,4 @@
-//! Shared test harness: vectors.txt reader, fetch-at-test-time cache (curl + sha256sum, skip offline), and a
+//! Shared test harness: vectors.txt reader, fetch-at-test-time cache (curl + sha256sum, only when a person allows it), and a
 //! small JSON reader for the WPT/HPACK JSON vectors (the crate has zero dependencies, dev included).
 
 #![allow(dead_code)]
@@ -12,10 +12,11 @@ pub fn crate_dir() -> PathBuf {
 }
 
 pub fn cache_dir() -> PathBuf {
-    let base = std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| crate_dir().join("../../../../target"));
-    let d = base.join("vectors-cache/http_core");
+    // HTTP_CORE_VECTORS_DIR: files a person has already.
+    let d = std::env::var_os("HTTP_CORE_VECTORS_DIR").map(PathBuf::from).unwrap_or_else(|| {
+        let base = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| crate_dir().join("../../../../target"));
+        base.join("vectors-cache/http_core")
+    });
     std::fs::create_dir_all(&d).ok();
     d
 }
@@ -39,12 +40,25 @@ fn sha256_file(p: &std::path::Path) -> Option<String> {
     s.split_whitespace().next().map(|x| x.to_string())
 }
 
-/// Fetch `url` into the cache (once), verify sha256; `None` (with a note on stderr) when offline or mismatched.
+/// Whether a test may ask another machine for `what`: only when a person says so, by `AETHER_TEST_FETCH=1` (the switch of SR1885,
+/// LEDGER SR1898: one name for all of them). Else the test that needs it is skipped, and this line says so.
+pub fn may_fetch(what: &str) -> bool {
+    let may = std::env::var_os("AETHER_TEST_FETCH").is_some_and(|v| v == "1");
+    if !may {
+        eprintln!("SKIP: {what} is not in {}, and is fetched only with AETHER_TEST_FETCH=1", cache_dir().display());
+    }
+    may
+}
+
+/// Fetch `url` into the cache (once, and only when [`may_fetch`]), verify sha256; `None` (with a note on stderr) when offline or mismatched.
 pub fn fetch(url: &str, sha: &str) -> Option<String> {
     let name: String = url.rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("__");
     let commit = url.split('/').find(|s| s.len() == 40).unwrap_or("x");
     let path = cache_dir().join(format!("{}-{}", &commit[..commit.len().min(8)], name));
     if !(path.exists() && sha256_file(&path).as_deref() == Some(sha)) {
+        if !may_fetch(url) {
+            return None;
+        }
         let st = Command::new("curl").args(["-sSfL", "--max-time", "60", "-o"]).arg(&path).arg(url).status();
         if !matches!(st, Ok(s) if s.success()) {
             eprintln!("SKIP (offline?): could not fetch {url}");

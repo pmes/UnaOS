@@ -19,22 +19,24 @@ use std::time::Duration;
 pub const DEFAULT_RETRY_MS: u64 = 3_000;
 
 /// Opens `url` on its own thread and keeps it open (reconnecting) until the page closes it.
-pub fn spawn(url: String, p: Poster) {
-    std::thread::spawn(move || run(url, p));
+/// `credentials`: `withCredentials`, cookies to another origin too (SR1892).
+pub fn spawn(url: String, credentials: bool, p: Poster) {
+    let ctx = crate::security::RequestContext::for_subresource("", credentials);
+    std::thread::spawn(move || run(url, ctx, p));
 }
 
 fn is_event_stream(ct: Option<&str>) -> bool {
     ct.map(|v| v.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("text/event-stream")).unwrap_or(false)
 }
 
-fn run(url: String, p: Poster) {
+fn run(url: String, ctx: crate::security::RequestContext, p: Poster) {
     let mut dec = EventStreamDecoder::new();
     let mut retry = DEFAULT_RETRY_MS;
     loop {
         if p.cancelled() {
             return;
         }
-        let client = match crate::net::blocking_client_builder().timeout(Duration::from_secs(300)).build() {
+        let client = match crate::net::blocking_client_builder(ctx.clone()).timeout(Duration::from_secs(300)).build() {
             Ok(c) => c,
             Err(e) => {
                 p.finish("error", vec![NetArg::Bool(false), NetArg::Str(e.to_string())]);
@@ -47,6 +49,11 @@ fn run(url: String, p: Poster) {
         }
         let mut resp = match rb.send() {
             Ok(r) => r,
+            Err(e) if e.to_string().contains(crate::security::ERR_PREFIX) => {
+                // Refused, now as in three seconds (SR1894).
+                p.finish("error", vec![NetArg::Bool(false), NetArg::Str("refused".into())]);
+                return;
+            }
             Err(e) => {
                 // A network error: "reestablish the connection".
                 if !p.post("error", vec![NetArg::Bool(true), NetArg::Str(e.to_string())]) || !p.sleep(retry) {

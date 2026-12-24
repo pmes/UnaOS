@@ -116,6 +116,19 @@ fn url_native(vm: &mut Vm, c: &CallCtx) -> JsResult<Value> {
     }
 }
 
+/// For whom this realm asks (SR1894): the worker, as its own policies and its site allow; it asked as the engine itself before, with
+/// every cookie of every site, wherever it liked.
+fn asks(mode: &str) -> crate::security::RequestContext {
+    let me = ctx();
+    let of = super::dedicated::asks().unwrap_or_else(|| crate::security::RequestContext::for_service_worker(&me.script_url, &me.key));
+    crate::security::RequestContext {
+        mode: mode.into(),
+        credentials: if matches!(mode, "no-cors" | "navigate") { "include" } else { "same-origin" }.into(),
+        destination: if mode == "navigate" { "document" } else { "" }.into(),
+        ..of
+    }
+}
+
 /// `__sw_fetch(method, url, [k, v, …], body, mode)` → `[status, statusText, url, [k, v, …], ArrayBuffer, type]`;
 /// a network error throws a TypeError ("Failed to fetch"). The worker is the request's client: a cross-origin
 /// target is refused under `same-origin`, CORS-checked under `cors`, and answered opaque under `no-cors`.
@@ -153,19 +166,14 @@ fn fetch_native(vm: &mut Vm, c: &CallCtx) -> JsResult<Value> {
     let bv = vm.arg(c, 3);
     let body = crate::js::net::buffer_bytes(vm, &bv).unwrap_or_default();
     let req = crate::api::fetch::HttpReq { method, url: url.clone(), headers, body, redirect: "follow".into(), timeout_ms: 30_000 };
-    match crate::api::fetch::http_sync(req) {
+    match crate::api::fetch::http_sync_for(req, asks(&mode)) {
         Ok(r) => {
             let kind = if !cross || mode == "navigate" {
                 "basic"
             } else if mode == "no-cors" {
                 "opaque"
             } else {
-                let pairs: Vec<(String, String)> = r.headers.chunks(2).filter(|p| p.len() == 2).map(|p| (p[0].to_ascii_lowercase(), p[1].clone())).collect();
-                if let Err(e) = crate::security::cors::cors_check(&pairs, &me.serialize(), false) {
-                    let e = crate::security::refusal("sw-cors", &url, &format!("Access to fetch at '{url}' from the service worker of origin '{}' has been blocked by CORS policy: {e}.", me.serialize()), None);
-                    return vm.throw_type(&format!("Failed to fetch: {e}"));
-                }
-                "cors"
+                "cors" // checked where it was asked (`policed_send`)
             };
             let opaque = kind == "opaque";
             let hs: Vec<Value> = if opaque { Vec::new() } else { r.headers.iter().map(|h| s(h)).collect() };
@@ -177,7 +185,12 @@ fn fetch_native(vm: &mut Vm, c: &CallCtx) -> JsResult<Value> {
             let out = vm.new_array(vec![Value::Number(status), s(&st_text), s(&r_url), Value::Object(hl), Value::Object(buf), s(kind)]);
             Ok(Value::Object(out))
         }
-        Err(e) => vm.throw_type(&format!("Failed to fetch: {e}")),
+        Err(e) => {
+            if e.contains("blocked by CORS policy") {
+                crate::security::refuse("sw-cors", &url, &format!("The service worker of origin '{}' was refused '{url}' (CORS policy).", me.serialize()));
+            }
+            vm.throw_type(&format!("Failed to fetch: {e}"))
+        }
     }
 }
 
@@ -229,7 +242,7 @@ fn client_post(vm: &mut Vm, c: &CallCtx) -> JsResult<Value> {
 /// `__sw_import(url)`: fetch and run one script in the realm (`importScripts`).
 fn import_native(vm: &mut Vm, c: &CallCtx) -> JsResult<Value> {
     let url = str_arg(vm, c, 0)?;
-    let src = match crate::workers::sw::fetch_script(&url) {
+    let src = match crate::workers::sw::fetch_script(&url, asks("no-cors")) {
         Ok(t) => t,
         Err(e) => return vm.throw_type(&format!("Failed to execute 'importScripts': {e}")),
     };

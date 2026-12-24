@@ -1,0 +1,22 @@
+window.open of another site: ['GET b.localhost [lax none plain] cross-site document']
+link target=_blank: ['GET b.localhost [lax none plain] cross-site document']
+link target=_blank with opener: ['GET b.localhost [lax none plain] cross-site document']
+form POST target=_blank: ['POST b.localhost [none plain] cross-site document']
+form GET target=_top: ['GET b.localhost [lax none plain] cross-site document']
+form.submit() by script, POST: ['POST b.localhost [none plain] cross-site document']
+meta refresh: ['GET b.localhost [lax none plain] cross-site document']
+meta refresh to its own site: ['GET a.localhost [lax none plain strict] same-origin document']
+location.replace: ['GET b.localhost [lax none plain] cross-site document']
+a frame of its own origin moves the top to another site: ['GET b.localhost [lax none plain] cross-site document']
+a frame of another site moves the top to the page's own site: ['GET a.localhost [lax none plain] cross-site document'] (second run, slower: the click came before the frame in the first)
+a frame of another site moves the top to the frame's site: ['GET b.localhost [lax none plain strict] same-origin document'] (second run, slower: the click came before the frame in the first)
+a sandboxed frame of its own address, link target=_top to the page's site: ['GET a.localhost [lax none plain] cross-site document'] (second run, slower: the click came before the frame in the first)
+a page its own policy sandboxes, link to its own address: ['GET a.localhost [lax none plain] cross-site document']
+history.back() by a page of b, to an entry of b reached by a link of a: ['GET b.localhost [lax none plain] cross-site document']
+Back by the person, to an entry of b reached by a link of a: ['GET b.localhost [lax none plain] cross-site document']
+history.back() by a page of a, to an entry of b that was typed: ['GET b.localhost [lax none plain strict] none document']
+location.reload() in b, reached by a link of a: ['GET b.localhost [lax none plain strict] same-origin document']
+location=location.href in b, reached by a link of a: ['GET b.localhost [lax none plain strict] same-origin document']
+then a link of b to itself: ['GET b.localhost [lax none plain strict] same-origin document']
+  and that reloaded by the person: ['GET b.localhost [lax none plain strict] same-origin document']
+typed, then reloaded by the person: ['GET b.localhost [lax none plain strict] none document']

@@ -571,25 +571,25 @@ fn fetch_uses_byte_ranges_resumes_a_partial_file_and_falls_back_to_one_get() {
     // ranges honoured: 3 × 1000-byte requests
     let s = MiniHttp::start(body.clone(), true);
     let url = format!("http://127.0.0.1:{}/v.webm", s.port);
-    let rep = media::fetch_to_cache(&url, &dir.join("a"), 1000).unwrap();
+    let rep = media::fetch_to_cache(&url, &dir.join("a"), 1000, crate::security::RequestContext::none()).unwrap();
     assert_eq!((rep.bytes, rep.ranged, rep.requests, rep.resumed_from), (2500, true, 3, 0));
     assert_eq!(std::fs::read(dir.join("a")).unwrap(), body);
     assert_eq!(*s.seen.lock().unwrap(), vec!["bytes=0-999", "bytes=1000-1999", "bytes=2000-2999"]);
     // resume: a partial file of 1200 bytes → the fetch continues at byte 1200
     std::fs::write(dir.join("b.part"), &body[..1200]).unwrap();
     s.seen.lock().unwrap().clear();
-    let rep = media::fetch_to_cache(&url, &dir.join("b"), 1000).unwrap();
+    let rep = media::fetch_to_cache(&url, &dir.join("b"), 1000, crate::security::RequestContext::none()).unwrap();
     assert_eq!((rep.bytes, rep.ranged, rep.requests, rep.resumed_from), (2500, true, 2, 1200));
     assert_eq!(std::fs::read(dir.join("b")).unwrap(), body);
     assert_eq!(*s.seen.lock().unwrap(), vec!["bytes=1200-2199", "bytes=2200-3199"]);
     // no range support: the whole body from one 200, a stale partial file discarded
     let s2 = MiniHttp::start(body.clone(), false);
     std::fs::write(dir.join("c.part"), b"stale").unwrap();
-    let rep = media::fetch_to_cache(&format!("http://127.0.0.1:{}/v.webm", s2.port), &dir.join("c"), 1000).unwrap();
+    let rep = media::fetch_to_cache(&format!("http://127.0.0.1:{}/v.webm", s2.port), &dir.join("c"), 1000, crate::security::RequestContext::none()).unwrap();
     assert_eq!((rep.bytes, rep.ranged, rep.requests), (2500, false, 1));
     assert_eq!(std::fs::read(dir.join("c")).unwrap(), body);
     // a 404 is an error and leaves no cache file
-    assert!(media::fetch_to_cache(&format!("http://127.0.0.1:{}/missing", s2.port), &dir.join("d"), 1000).is_err());
+    assert!(media::fetch_to_cache(&format!("http://127.0.0.1:{}/missing", s2.port), &dir.join("d"), 1000, crate::security::RequestContext::none()).is_err());
     assert!(!dir.join("d").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -2,6 +2,7 @@ pub mod fetchseq; // AETHERLIB (LEDGER SR193): AETHER.ELF's navigation sequencer
 use anyhow::{Context, Result};
 use gneiss_pal::api::http::{self, CacheMode, Client, CookieJar, HttpCache};
 use html_core::url;
+use crate::security::{hop::Rule, initiator::Initiator, RequestContext};
 use std::sync::{Arc, Mutex};
 
 // HTTPCORE (SR51): every Aether fetch goes through gneiss_pal::api::http — UnaOS's own http_core (WHATWG URL,
@@ -49,9 +50,9 @@ impl Priority {
     }
 }
 
-/// A GET through the shared client: priority, cache partition (the top-level site), default cache mode.
-async fn get(url: &str, pri: Priority, partition: Option<&str>) -> std::result::Result<http::Response, http::Error> {
-    let mut rb = client().get(url).header("Priority", pri.header()).cache_mode(CacheMode::Default);
+/// A GET through the shared client, for whom `ctx` says: priority, cache partition (the top-level site), default cache mode.
+async fn get(url: &str, pri: Priority, partition: Option<&str>, ctx: RequestContext) -> std::result::Result<http::Response, http::Error> {
+    let mut rb = client(ctx).get(url).header("Priority", pri.header()).cache_mode(CacheMode::Default);
     if let Some(p) = partition {
         rb = rb.partition(p);
     }
@@ -113,25 +114,24 @@ pub fn page_set_cookie(url: &str, cookie: &str) {
 }
 
 /// Blocking client builder for the sync JS paths (`fetch`/XHR run on their
-/// own thread, off the tokio runtime). Pre-wired to the shared jar so those
-/// requests carry — and record — the same cookies as the page load.
-pub fn blocking_client_builder() -> http::blocking::ClientBuilder {
-    http::blocking::ClientBuilder::new().user_agent(crate::js::window::USER_AGENT).cookie_jar(cookie_jar()).cache(http_cache())
+/// own thread, off the tokio runtime). What its requests carry and record of
+/// the shared jar goes by who asks: `ctx`, made on the page's thread (SR1892).
+pub fn blocking_client_builder(ctx: RequestContext) -> http::blocking::ClientBuilder {
+    http::blocking::ClientBuilder::new().user_agent(crate::js::window::USER_AGENT).hops(Rule::of(ctx)).cache(http_cache())
 }
 
 /// One shared HTTP client: connection pooling (keep-alive connection threads)
 /// across every fetch of a page load (a per-fetch Client paid a fresh handshake
-/// for each of yahoo's dozens of resources).
-fn client() -> &'static Client {
+/// for each of yahoo's dozens of resources). The connections are shared, what a
+/// request carries goes by who asks: `ctx` (SR1892).
+fn client(ctx: RequestContext) -> Client {
     static CLIENT: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
-    CLIENT.get_or_init(|| {
-        Client::builder()
-            .user_agent(crate::js::window::USER_AGENT)
-            .cookie_jar(cookie_jar())
-            .cache(http_cache())
-            .build()
-            .expect("http client")
-    })
+    CLIENT.get_or_init(|| client_with(|b| b.cache(http_cache()))).with_hops(Rule::of(ctx))
+}
+
+/// A client of the shell's own, which nobody's page asks through until [`Client::with_hops`] says so (SR1892).
+pub(crate) fn client_with(more: impl FnOnce(http::ClientBuilder) -> http::ClientBuilder) -> Client {
+    more(Client::builder().user_agent(crate::js::window::USER_AGENT).hops(Rule::of(RequestContext::none()))).build().expect("http client")
 }
 
 pub fn normalize_url(input: &str) -> Vec<String> {
@@ -169,6 +169,12 @@ pub enum Doc {
 
 /// [`fetch_document_final`]'s fetch, with a PDF body kept as bytes instead of refused as non-UTF-8.
 pub async fn fetch_document_any(input: &str) -> Result<(Doc, String)> {
+    fetch_document_from(input, &Initiator::person()).await
+}
+
+/// The same, caused by `from` (SR1896).
+async fn fetch_document_from(input: &str, from: &Initiator) -> Result<(Doc, String)> {
+    from.forget();
     if input.starts_with("file://") {
         if let Some(opened) = crate::chrome::host::open_archive(input) { return opened.map(|(html, url)| (Doc::Text(html), url)); } // PAGESAVECOMPLETE (SR398): a .mhtml / .mht file URL opens as its archive (chrome::host); every other file stays refused
         if let Some(opened) = crate::chrome::host::open_local(input) { return opened; } // SAVERECENTOPEN (SR403): a .html / .htm file URL opens under the archive's sandbox CSP (chrome::host); OPENANYTYPE (SR408): a text, image, media or PDF file too; any other file is named on the console and refused below
@@ -182,10 +188,10 @@ pub async fn fetch_document_any(input: &str) -> Result<(Doc, String)> {
     let mut last_err = None;
     for url in urls {
         // AETHERSW (SR104): a navigation under a registered scope is the controlling worker's `fetch` event first.
-        if let Some(answer) = sw_navigate(&url).await {
+        if let Some(answer) = sw_navigate(&url, from).await {
             return answer.map(|(text, u)| (Doc::Text(text), u));
         }
-        match get(&url, Priority::Document, None).await {
+        match get(&url, Priority::Document, None, from.context()).await {
             Ok(response) => {
                 if !response.status().is_success() {
                     return Err(anyhow::anyhow!("HTTP Error: {}", response.status()));
@@ -260,7 +266,7 @@ fn header_of<'a>(h: &'a [(String, String)], name: &str) -> Option<&'a str> {
 /// before); `Some(Ok((html, final URL)))` = the worker's document; `Some(Err)` = a network error (a rejected
 /// `respondWith`, a refused opaque answer, a non-2xx answer). A worker's redirect (`Response.redirect`) is
 /// followed as a new navigation, intercepted again (20 hops), and handed to the network when no worker takes it.
-async fn sw_navigate(input: &str) -> Option<Result<(String, String)>> {
+async fn sw_navigate(input: &str, from: &Initiator) -> Option<Result<(String, String)>> {
     use crate::workers::sw::{self, SwAnswer};
     if !sw::may_intercept_navigation(input) {
         return None;
@@ -271,7 +277,7 @@ async fn sw_navigate(input: &str) -> Option<Result<(String, String)>> {
         let answer = blocking(move || sw::intercept_navigation(&u)).await.unwrap_or(SwAnswer::Network);
         let r = match answer {
             SwAnswer::Network if hop == 0 => return None,
-            SwAnswer::Network => return Some(network_document(&url).await),
+            SwAnswer::Network => return Some(network_document(&url, from).await),
             SwAnswer::Error(e) => {
                 crate::ledger::record_js(&format!("sw-navigation-error:{}", crate::js::clip(&url, 48)));
                 return Some(Err(anyhow::anyhow!("Service worker network error: {e}")));
@@ -304,8 +310,8 @@ async fn sw_navigate(input: &str) -> Option<Result<(String, String)>> {
 }
 
 /// One network GET of a document (no worker): the network half of [`fetch_document_final`] for one URL.
-async fn network_document(url: &str) -> Result<(String, String)> {
-    let response = get(url, Priority::Document, None).await.context("Connection failure")?;
+async fn network_document(url: &str, from: &Initiator) -> Result<(String, String)> {
+    let response = get(url, Priority::Document, None, from.context()).await.context("Connection failure")?;
     if !response.status().is_success() {
         anyhow::bail!("HTTP Error: {}", response.status());
     }
@@ -361,7 +367,13 @@ pub async fn post_document(url: &str, body: &str) -> Result<String> {
 /// POSTs a form submission body of `content_type` (its enctype; multipart names its boundary) and
 /// returns (response document, final URL after redirects — a 303 after a POST lands on a GET page).
 pub async fn post_document_typed(url: &str, content_type: &str, body: &str) -> Result<(String, String)> {
-    let response = client()
+    post_document_from(url, content_type, body, &Initiator::person()).await
+}
+
+/// The same, caused by `from`: a form of another site posts without the person's Strict and Lax cookies (SR1896).
+pub async fn post_document_from(url: &str, content_type: &str, body: &str, from: &Initiator) -> Result<(String, String)> {
+    from.forget();
+    let response = client(from.context())
         .post(url)
         .header("Content-Type", content_type)
         .body(body.to_string())
@@ -371,6 +383,9 @@ pub async fn post_document_typed(url: &str, content_type: &str, body: &str) -> R
         anyhow::bail!("HTTP Error: {}", response.status());
     }
     let final_url = response.url().to_string();
+    // SR1897: the answer to a form is a document like any other.
+    let doc_headers: Vec<(String, String)> = response.headers().iter().map(|(k, v)| (k.to_ascii_lowercase(), v.to_string())).collect();
+    crate::security::set_document_headers(&final_url, &doc_headers);
     let bytes = response.bytes().await.context("Failed to read body")?;
     if bytes.len() > 10 * 1024 * 1024 {
         anyhow::bail!("Response body exceeds size limit");
@@ -392,6 +407,13 @@ pub struct SheetLink {
     pub integrity: Option<String>,
     pub nonce: String,
     pub crossorigin: bool,
+    /// `crossorigin` that is not `use-credentials`: no cookies to another origin (SR1892).
+    pub anonymous: bool,
+}
+
+/// Whether a `crossorigin` attribute keeps cookies from other origins (HTML 2.5.4).
+fn is_anonymous(crossorigin: Option<&str>) -> bool {
+    crossorigin.is_some_and(|v| !v.trim().eq_ignore_ascii_case("use-credentials"))
 }
 
 /// [`collect_stylesheet_urls`] with each link's `integrity`, `nonce` and `crossorigin`.
@@ -421,6 +443,7 @@ pub fn collect_stylesheet_links(base_url: &str, html: &str) -> Vec<SheetLink> {
                         integrity: attrs.get("integrity").map(str::to_string).filter(|v| !v.trim().is_empty()),
                         nonce: attrs.get("nonce").map(str::to_string).unwrap_or_default(),
                         crossorigin: attrs.get("crossorigin").is_some(),
+                        anonymous: is_anonymous(attrs.get("crossorigin")),
                     });
                 }
             }
@@ -516,6 +539,22 @@ pub fn collect_scripts(base_url: &str, html: &str) -> (Vec<ScriptSlot>, Vec<(usi
     (slots, external)
 }
 
+/// The scripts of [`collect_scripts`] that take cookies to the page's own origin only, by address: a module, and what says
+/// `crossorigin` (SR1892).
+fn anonymous_scripts(base_url: &str, html: &str) -> std::collections::HashSet<String> {
+    let document = crate::dom::parse_html(html);
+    let mut out = std::collections::HashSet::new();
+    for script in document.select("script").into_iter().flatten() {
+        let attrs = script.attributes.borrow();
+        let co = attrs.get("crossorigin");
+        let module = attrs.get("type").is_some_and(|t| t.trim().eq_ignore_ascii_case("module"));
+        if let Some(src) = attrs.get("src").filter(|_| is_anonymous(co) || co.is_none() && module) {
+            out.insert(crate::images::resolve(base_url, src));
+        }
+    }
+    out
+}
+
 /// The absolute URL of the page's favicon: the first `<link>` whose `rel`
 /// names an icon (`icon`, `shortcut icon`, `apple-touch-icon`, and the
 /// `-precomposed` variant), any `sizes`; falling back to `<origin>/favicon.ico`
@@ -565,6 +604,18 @@ pub fn favicon_url(base_url: &str, html: &str) -> Option<String> {
     Some(origin.to_string())
 }
 
+/// Whose each icon is that [`fetch_page`] found: the shell asks for it later, by its address alone (SR1894).
+fn icons() -> &'static Mutex<Vec<(String, RequestContext)>> {
+    static I: Mutex<Vec<(String, RequestContext)>> = Mutex::new(Vec::new());
+    &I
+}
+
+/// For whom the icon at `url` is asked for: its page, else a stranger, who has no cookies and no way into the person's network.
+fn icon_of(url: &str) -> RequestContext {
+    let known = icons().lock().unwrap_or_else(|e| e.into_inner()).iter().find(|i| i.0 == url).map(|i| i.1.clone());
+    known.unwrap_or_else(|| RequestContext { has_page: true, foreign: true, space: Some(crate::security::address::Space::Internet), ..RequestContext::none() })
+}
+
 /// Fetches and decodes a favicon (the URL from [`favicon_url`]) to tightly
 /// packed RGBA, returning `(width, height, rgba)`.
 ///
@@ -579,7 +630,7 @@ pub fn favicon_url(base_url: &str, html: &str) -> Option<String> {
 /// icon falls back to the rasterizer the page images use.
 pub async fn fetch_favicon(url: &str) -> Option<(u32, u32, Vec<u8>)> {
     if url.starts_with("data:") { return crate::images::get(url).map(|i| (i.width(), i.height(), i.as_raw().clone())); } // PDF4 (SR324): the PDF glyph
-    let bytes = fetch_image_bytes(url).await.ok()?;
+    let bytes = fetch_image_bytes_p(url, None, icon_of(url)).await.ok()?;
     let decoded = crate::images::decode_raster(&bytes).or_else(|| crate::images::decode_svg(&bytes))?;
     let (w, h) = decoded.dimensions();
     if w == 0 || h == 0 {
@@ -754,8 +805,8 @@ pub(crate) fn inline_style_blocks(html: &str) -> Vec<String> {
 }
 
 /// Text of a subresource (a sheet or a script): success status, 10 MB cap, UTF-8.
-async fn fetch_text_p(url: &str, pri: Priority, partition: Option<&str>) -> Result<String> {
-    let response = get(url, pri, partition).await.context("Connection failure")?;
+async fn fetch_text_p(url: &str, pri: Priority, partition: Option<&str>, ctx: RequestContext) -> Result<String> {
+    let response = get(url, pri, partition, ctx).await.context("Connection failure")?;
     if !response.status().is_success() {
         anyhow::bail!("HTTP Error: {}", response.status());
     }
@@ -771,11 +822,11 @@ async fn fetch_text_p(url: &str, pri: Priority, partition: Option<&str>) -> Resu
 
 /// Fetches raw bytes (images etc), same limits as fetch_document.
 pub async fn fetch_bytes(url: &str) -> Result<Vec<u8>> {
-    fetch_bytes_p(url, Priority::Image, None).await
+    fetch_bytes_p(url, Priority::Image, None, RequestContext::none()).await
 }
 
-async fn fetch_bytes_p(url: &str, pri: Priority, partition: Option<&str>) -> Result<Vec<u8>> {
-    let response = get(url, pri, partition).await?;
+async fn fetch_bytes_p(url: &str, pri: Priority, partition: Option<&str>, ctx: RequestContext) -> Result<Vec<u8>> {
+    let response = get(url, pri, partition, ctx).await?;
     if !response.status().is_success() {
         anyhow::bail!("HTTP Error: {}", response.status());
     }
@@ -823,11 +874,11 @@ pub fn sniff_image_kind(bytes: &[u8]) -> Option<&'static str> {
 /// magic bytes do. A non-image response is rejected after ~1 KiB rather
 /// than buffered whole; the 10 MB body cap matches `fetch_bytes`.
 pub async fn fetch_image_bytes(url: &str) -> Result<Vec<u8>> {
-    fetch_image_bytes_p(url, None).await
+    fetch_image_bytes_p(url, None, RequestContext::none()).await
 }
 
-async fn fetch_image_bytes_p(url: &str, partition: Option<&str>) -> Result<Vec<u8>> {
-    let mut response = get(url, Priority::Image, partition).await?;
+async fn fetch_image_bytes_p(url: &str, partition: Option<&str>, ctx: RequestContext) -> Result<Vec<u8>> {
+    let mut response = get(url, Priority::Image, partition, ctx).await?;
     if !response.status().is_success() {
         anyhow::bail!("HTTP Error: {}", response.status());
     }
@@ -952,7 +1003,7 @@ impl Loader {
 
 type LoadFuture = std::pin::Pin<Box<dyn std::future::Future<Output = Loaded> + Send>>;
 
-fn start(load: Load, partition: Option<String>, sw: Option<crate::workers::sw::SwHandle>) -> LoadFuture {
+fn start(load: Load, partition: Option<String>, sw: Option<crate::workers::sw::SwHandle>, ctx: RequestContext) -> LoadFuture {
     Box::pin(async move {
         if let Some(done) = local_loaded(&load) { return done; } // OPENANYTYPE (SR408): a local page's admitted file:// sheet or image is read from disk
         let p = partition.as_deref();
@@ -975,19 +1026,19 @@ fn start(load: Load, partition: Option<String>, sw: Option<crate::workers::sw::S
         }
         match load {
             Load::Sheet(i, u) => {
-                let r = fetch_text_p(&u, Priority::Css, p).await;
+                let r = fetch_text_p(&u, Priority::Css, p, ctx).await;
                 Loaded::Sheet(i, u, r)
             }
             Load::Script(u) => {
-                let r = fetch_text_p(&u, Priority::Script, p).await;
+                let r = fetch_text_p(&u, Priority::Script, p, ctx).await;
                 Loaded::Script(u, r)
             }
             Load::Font(u) => {
-                let r = fetch_bytes_p(&u, Priority::Font, p).await;
+                let r = fetch_bytes_p(&u, Priority::Font, p, ctx).await;
                 Loaded::Font(u, r)
             }
             Load::Image(u, key) => {
-                let r = fetch_image_bytes_p(&u, p).await;
+                let r = fetch_image_bytes_p(&u, p, ctx).await;
                 Loaded::Image(u, key, r)
             }
         }
@@ -999,12 +1050,17 @@ fn start(load: Load, partition: Option<String>, sw: Option<crate::workers::sw::S
 /// (its fonts, its images) is queued as the sheet arrives. Resource failures are skipped (and ledgered),
 /// never fatal to the page load.
 pub async fn fetch_page(input: &str) -> Result<Page> {
+    fetch_page_from(input, &Initiator::person()).await
+}
+
+/// The same, caused by `from`, which says what cookies the document is asked for with (SR1896).
+pub async fn fetch_page_from(input: &str, from: &Initiator) -> Result<Page> {
     use futures_util::StreamExt as _;
     // A new page: the memory tier starts empty (the disk tier still answers).
     http_cache().clear_memory();
     // The page's base is the FINAL response URL (after redirects): relative stylesheet, script,
     // image and link URLs resolve against it, and it is the history entry the address bar shows.
-    let (html, base) = match fetch_document_any(input).await? {
+    let (html, base) = match fetch_document_from(input, from).await? {
         (Doc::Text(html), base) => (html, base),
         (Doc::Pdf(bytes), base) => {
             return Ok(Page { base_url: base, pdf: Some(bytes), favicon: Some(crate::pdf::GLYPH_URI.to_string()), ..Default::default() });
@@ -1027,7 +1083,8 @@ pub async fn fetch_page(input: &str) -> Result<Page> {
     };
     // AETHERDEBT SR93: the document's CSP (headers + <meta>) and mixed content gate what the load
     // itself fetches — style-src-elem for the links (SRI on arrival), font-src, img-src.
-    let policy = crate::security::LoadPolicy::for_document(&base, &html);
+    let mut policy = crate::security::LoadPolicy::for_document(&base, &html);
+    policy.space = from.found(&base); // SR1894
     // Discovery from the document itself, in priority classes.
     let sheet_links: Vec<SheetLink> = collect_stylesheet_links(&base, &html)
         .into_iter()
@@ -1048,6 +1105,7 @@ pub async fn fetch_page(input: &str) -> Result<Page> {
         }
     }
     let (mut slots, external) = collect_scripts(&base, &html);
+    let anonymous = anonymous_scripts(&base, &html);
     let mut script_slots: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
     for (slot, u) in external {
         script_slots.entry(u.clone()).or_default().push(slot);
@@ -1074,7 +1132,14 @@ pub async fn fetch_page(input: &str) -> Result<Page> {
             if matches!(load, Load::Image(..)) {
                 images_in_flight += 1;
             }
-            in_flight.push(start(load, loader.partition.clone(), loader.sw.clone()));
+            // SR1892: a font, a module and what says `crossorigin` take cookies to the page's own origin only.
+            let ctx = match &load {
+                Load::Sheet(i, _) => policy.context("style", !sheet_links[*i].anonymous),
+                Load::Script(u) => policy.context("script", !anonymous.contains(u)),
+                Load::Font(_) => policy.context("font", false),
+                Load::Image(..) => policy.context("image", true),
+            };
+            in_flight.push(start(load, loader.partition.clone(), loader.sw.clone(), ctx));
         }
         let Some(done) = in_flight.next().await else { break };
         match done {
@@ -1151,6 +1216,14 @@ pub async fn fetch_page(input: &str) -> Result<Page> {
         }
     }
     let favicon = favicon_url(&base, &html);
+    if let Some(u) = &favicon {
+        let mut of = icons().lock().unwrap_or_else(|e| e.into_inner());
+        of.retain(|i| i.0 != *u);
+        if of.len() >= 64 {
+            of.remove(0);
+        }
+        of.push((u.clone(), policy.context("image", true)));
+    }
     Ok(Page { base_url: base, html, sheets, sheet_urls, images, scripts, script_nodes, script_urls, favicon, pdf: None })
 }
 

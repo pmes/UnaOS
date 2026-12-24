@@ -876,6 +876,14 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   `cors` filtered response exposes only the safelisted names plus `Access-Control-Expose-Headers`; `no-cors`
   answers are opaque (status 0, no headers, no body) and pass `Cross-Origin-Resource-Policy`. A page can never
   set a forbidden request-header (`Origin`, `Referer`, `Cookie`, `Sec-*`, `Proxy-*`, …) nor read `Set-Cookie`.
+- [x] **Who caused a navigation decides its cookies** (SR1896, `security/initiator.rs`). Until then any page could post a form to a
+  site the person is logged in to with his Strict and Lax cookies: the shell asked for every navigation as if he had typed it. The
+  engine records the page or the frame that staged it, keeps it with the entry of the history, and script cannot say otherwise.
+  Stricter than Chromium in one thing: an unmarked cookie younger than two minutes does not go with another site's POST.
+- [x] **A page keeps the policies it came with** (SR1897). From 2026-10-13 a page shed its header's CSP, sandbox, referrer policy
+  and report endpoints by `history.pushState`: they were found by the address, and the address is the page's to change. They are
+  the document's now, from its load to the next. A WebSocket and an EventSource are held to `connect-src` and mixed content (they
+  were not), and the page that answers a POST form comes with its own policies (it did not).
 - [x] **CSP Level 3**: header (`set_document_headers`) and `<meta http-equiv>` (additive; `frame-ancestors`,
   `report-uri`, `sandbox` ignored there); the fallback lists; source lists (`*`, `'self'`, schemes, wildcard
   hosts, ports, paths ignored after redirects); inline scripts (nonce, sha256/384/512 hashes,
@@ -893,7 +901,13 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   alone, `__Secure-` / `__Host-` prefixes, `SameSite=None` requires `Secure`, Lax-by-default (a cross-site
   subresource neither sets nor receives a Lax/unspecified cookie; Strict only same-site), `Partitioned` (CHIPS)
   keyed by the top-level site. Page requests no longer hand the jar to the transport: each hop's cookies are
-  added and stored under its own SameSite / partition context.
+  added and stored under its own SameSite / partition context. Every road is held to it since SR1892 (`security/hop.rs`): the client
+  has no jar and asks the rule before each hop, for pictures, sheets, scripts, fonts, media, EventSource, WebSocket and Save As
+  as for fetch; before, those sent every cookie to every site. A page its own policy sandboxes is of no site.
+- [x] **No script plants a cookie on another site** (SR1892). From 2026-10-12 any page could, by the native behind WebSocket,
+  `__net_ws_cookies(url, list)`: it took the address and the cookies from script, `HttpOnly` ones too. A session of an attacker's
+  own choosing could so be put on any site. The engine now keeps what a handshake set by the connection's number and stores it by
+  the page's rule. All 94 natives were gone through: no other trusts an address, an origin or a key that script gives.
 - [x] **SRI** (sha256/384/512 through crypto_core, strongest algorithm wins) on `<script integrity>` (network
   and pre-fetched sources) and `fetch(…, {integrity})`; an opaque answer with metadata fails.
 - [x] **Embedding** — `security::may_embed(parent_origin, response)` for AETHERFRAMES: `frame-ancestors`
@@ -924,8 +938,14 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   documents around the frame, `Lax` ones only to a window of its own. The answer's body, status and fields reach no script of the
   page; refused, failed and foreign look alike to it, but for the time they take. Six documents at once a page, 24 in all, 128
   frames, 16 deep, 64 MiB each. A frame of the web shows no file of this computer. Still open: a frame of the page's origin is
-  under the page's policies and not its own (AETHER-FRAME-CSP-OWN); a page with a name counts as the internet's even at home, and
-  nobody is asked (AETHER-ADDRESS-SPACE); pictures, stylesheets and sockets send every cookie (AETHER-COOKIE-SITE-MEDIA).
+  under the page's policies and not its own (AETHER-FRAME-CSP-OWN).
+- [x] **A page of the internet does not reach into the person's own network** (SR1894, `security/address.rs`). By no kind of
+  request, frames, pictures, scripts, sockets and reports alike, and by no redirect; nothing is connected to. Until then only a
+  frame was refused, and a page could ask a router or a printer for anything. A page of this computer or a private network
+  reaches both. Chromium asks the person; here nobody is asked (AETHER-ADDRESS-ASK).
+- [x] **A page is where it was fetched from** (SR1893, `security/address.rs`). This computer, a private network or the internet: the
+  class of the address the connection was made to, looked up once and dialled as found, kept with the document and never asked for
+  by its name again. A name that points somewhere else the next time changes nothing for the page, and gives it no way there.
 - [x] **Who has the person's keys (AETHER-FRAME-FOCUS-TAKE, -TAB, LEDGER SR1774).** The page's own record, never a frame's word. A
   hostile frame cannot take the focus by script, hear a key typed anywhere else, or learn that it was refused; it cannot move the
   focus by an answer to a Tab it was not given, twice, or late. It can keep the keys once the person has clicked or tabbed into it,

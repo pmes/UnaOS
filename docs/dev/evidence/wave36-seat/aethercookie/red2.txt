@@ -1,0 +1,14 @@
+tests/policy_stays.rs as first written, before the cure
+thread 'a_page_does_not_leave_its_sandbox' (20946) panicked at handlers/aether/tests/policy_stays.rs:82:13:
+"history.pushState(null, '', '/moved')", fetch
+thread 'a_page_does_not_shed_its_policies' (20947) panicked at handlers/aether/tests/policy_stays.rs:67:5:
+"history.pushState(null, '', '/moved')": the referrer policy
+"history.pushState(null, '', '/moved')": asked for /fetch1
+"history.pushState(null, '', '/moved')": asked for /img1
+"history.replaceState(null, '', '/moved?q')": the referrer policy
+"history.replaceState(null, '', '/moved?q')": asked for /img2
+"history.replaceState(null, '', '/moved?q')": asked for /fetch2
+"history.pushState(null, '', '/a'); history.pushState(null, '', '/b'); history.back()": the referrer policy
+"history.pushState(null, '', '/a'); history.pushState(null, '', '/b'); history.back()": asked for /img4
+"history.pushState(null, '', '/a'); history.pushState(null, '', '/b'); history.back()": asked for /fetch4
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.91s
