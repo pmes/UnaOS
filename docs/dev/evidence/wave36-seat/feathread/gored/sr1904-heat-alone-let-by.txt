@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/bonded.rs
+- if follows.is_some() && on.is_none() {
++ if false && on.is_none() {
+cargo test --release -p fea_core --test joint_heat a_joint_whose
+
+test a_joint_whose_turns_never_agree_is_refused ... FAILED
+thread 'a_joint_whose_turns_never_agree_is_refused' (32130) panicked at unaos/libs/cad/fea_core/tests/joint_heat.rs:216:53:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.11s
+
+restored byte for byte

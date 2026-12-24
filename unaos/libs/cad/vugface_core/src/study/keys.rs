@@ -218,6 +218,8 @@ pub(super) fn rows_key<X: Face>(view: &mut View<X>, k: &str, fk: Option<FieldKey
             }
             Some(true)
         }
+        // FEA-THREAD (SR1902): a bolt never swings, and its thread was made one way or another.
+        (_, Some(way @ (FieldKey::Left | FieldKey::Right))) if joint::is_bolt(view, kind) => Some(joint::next_thread(view, kind, way == FieldKey::Right)),
         // SR1761: a load of a study that swings: it stands, or swings with the others.
         (_, Some(FieldKey::Left | FieldKey::Right)) if matches!(kind, RowKind::Load(_) | RowKind::Support(_)) => Some(fatigue::stand(view, kind)),
         (_, Some(FieldKey::Enter)) => Some(enter_row(view, kind)),

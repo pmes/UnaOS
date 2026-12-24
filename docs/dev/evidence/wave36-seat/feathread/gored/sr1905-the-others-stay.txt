@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/vugface_core/src/study/rows.rs
+- stmts = stmts.into_iter().map(|s| joint::heat_in(s, &sid, d.order)).collect();
++ stmts = stmts.into_iter().map(|s| joint::heat_in(s, "none", d.order)).collect();
+cargo test --release -p vugface_core --test study_joint step_are_put
+
+test a_bolt_and_a_step_are_put_in_from_the_loads ... FAILED
+thread 'a_bolt_and_a_step_are_put_in_from_the_loads' (16660) panicked at unaos/libs/cad/vugface_core/tests/study_joint.rs:270:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.09s
+
+restored byte for byte

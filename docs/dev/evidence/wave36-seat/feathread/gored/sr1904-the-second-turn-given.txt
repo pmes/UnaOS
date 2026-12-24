@@ -1,0 +1,17 @@
+RED
+unaos/libs/cad/fea_core/src/turns.rs
+- if warmth <= TURN_REL && press <= TURN_REL {
++ if true {
+cargo test --release -p fea_core --test joint_heat
+
+test a_conductance_that_follows_nothing_is_the_old_one ... ok
+test a_joint_whose_turns_never_agree_is_refused ... FAILED
+test two_bars_pressed_end_to_end ... ok
+test warm_bars_take_their_turns ... FAILED
+test a_block_half_off_lets_heat_through_where_it_presses ... ok
+test a_ring_pressed_evenly_and_then_tipped ... ok
+thread 'a_joint_whose_turns_never_agree_is_refused' (27584) panicked at unaos/libs/cad/fea_core/tests/joint_heat.rs:211:51:
+thread 'warm_bars_take_their_turns' (27587) panicked at unaos/libs/cad/fea_core/tests/joint_heat.rs:195:5:
+test result: FAILED. 4 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 30.65s
+
+restored byte for byte

@@ -101,7 +101,7 @@ pub fn rows<X: Face>(view: &View<X>) -> Vec<Row> {
         if let Stmt::Load { id: lid, kind, face, stands, step, .. } = doc.stmts[i].plain() {
             let on = face.as_ref().map(|f| format!(" on {f}{}{}", bonded::on_body(&doc.stmts[i]), face_note(view, lid))).unwrap_or_default();
             let fail = failed(lid);
-            out.push(row(RowKind::Load(i), format!("load {lid}: {}{on}{}{}{}", load_words(kind), if *stands { fatigue::STANDS } else { "" }, joint::step_words(*step), fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), fail.is_some()));
+            out.push(row(RowKind::Load(i), format!("load {lid}: {}{on}{}{}{}", load_words(kind), if *stands { fatigue::STANDS } else { "" }, joint::thread_words(kind) + &joint::step_words(*step), fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default()), fail.is_some()));
         }
     }
     out.extend(heat::rows(view, doc, &id, &failed));
@@ -162,7 +162,7 @@ pub fn steps(w: &What) -> Vec<Step> {
             LoadKind::Moment(_) => vec![Step::Face, Step::Vector("moment", "N mm")],
             LoadKind::Gravity(_) => vec![Step::Vector("gravity", "mm/s²")],
             LoadKind::Temperature(_) => vec![Step::Number("temperature change (uniform)", "K")],
-            LoadKind::Preload(_) => vec![Step::Face, Step::Number("the force it is tightened to", "N")],
+            LoadKind::Preload { .. } => vec![Step::Face, Step::Number("the force it is tightened to", "N")],
         },
         What::Heat(k) => heat::steps(k),
     }
@@ -179,7 +179,7 @@ pub(super) fn kind_default(choice: Choice, i: usize) -> What {
             "point" => SupportKind::Point { at: [0.0; 3], axes: [true; 3] },
             _ => SupportKind::PointMoved { at: [0.0; 3], axes: [true; 3], by: [0.0; 3] },
         }),
-        Choice::Load if i == BOLT_KIND => What::Load(LoadKind::Preload(1000.0)),
+        Choice::Load if i == BOLT_KIND => What::Load(LoadKind::Preload { force: 1000.0, thread: None, pitch: None }),
         _ if i > BOLT_KIND => What::Heat(heat::kind_default(i - BOLT_KIND - 1)),
         _ => What::Load(match LOAD_KINDS[i] {
             "force" => LoadKind::Force([0.0, 0.0, -100.0]),
@@ -244,7 +244,7 @@ pub(super) fn value_text(w: &What, step: Step) -> String {
         (What::Support(SupportKind::Moved { by } | SupportKind::CylinderMoved { by, .. } | SupportKind::PointMoved { by, .. }), Step::Vector(..)) => v(by),
         (What::Load(LoadKind::Force(f) | LoadKind::Bearing(f) | LoadKind::Moment(f) | LoadKind::Gravity(f)), Step::Vector(..)) => v(f),
         (What::Load(LoadKind::Remote { force, .. }), Step::Vector(..)) => v(force),
-        (What::Load(LoadKind::Pressure(p) | LoadKind::Temperature(p) | LoadKind::Preload(p)), Step::Number(..)) => plain(*p),
+        (What::Load(LoadKind::Pressure(p) | LoadKind::Temperature(p) | LoadKind::Preload { force: p, .. }), Step::Number(..)) => plain(*p),
         (What::Heat(k), Step::Number(n, _)) => plain(heat::value(k, n)),
         (What::Contact { mu: Some(mu), .. }, Step::Number(bonded::MU, _)) if *mu > 0.0 => plain(*mu),
         (What::Contact { .. }, Step::Number(bonded::MU, _)) => String::new(),
@@ -312,8 +312,8 @@ pub(super) fn apply_value(w: &mut What, step: Step, text: &str) -> Result<(), St
                     }
                     *quarter = if n[0] == 0.0 { None } else { Some(n[0] as u32) };
                 }
-                What::Load(LoadKind::Preload(_)) if !(n[0] > 0.0) => return Err("a bolt is tightened to a force over 0 N".into()),
-                What::Load(LoadKind::Pressure(p) | LoadKind::Temperature(p) | LoadKind::Preload(p)) => *p = n[0],
+                What::Load(LoadKind::Preload { .. }) if !(n[0] > 0.0) => return Err("a bolt is tightened to a force over 0 N".into()),
+                What::Load(LoadKind::Pressure(p) | LoadKind::Temperature(p) | LoadKind::Preload { force: p, .. }) => *p = n[0],
                 What::Heat(k) => heat::set(k, name, n[0])?,
                 What::Contact { fit, .. } => *fit = n[0],
                 _ => {}
@@ -408,7 +408,10 @@ pub(super) fn finish_draft<X: Face>(view: &mut View<X>, d: Draft) -> bool {
         }
         What::Heat(k) => {
             let id = d.replaces.and_then(|i| doc.stmts.get(i)).and_then(|s| s.id().map(String::from)).unwrap_or_else(|| fresh_id(&doc, "heat"));
-            Stmt::Heat { id, study: sid.clone(), kind: k.clone(), face: d.face.clone().unwrap_or_default() }
+            if d.ordered {
+                stmts = stmts.into_iter().map(|s| joint::heat_in(s, &sid, d.order)).collect();
+            }
+            Stmt::Heat { id, study: sid.clone(), kind: k.clone(), face: d.face.clone().unwrap_or_default(), step: d.order }
         }
         What::Study { .. } | What::Contact { .. } => return false,
     };

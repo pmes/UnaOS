@@ -74,6 +74,11 @@ impl HeatAnswer {
         let mut lines = t.lines(&names, &metals);
         let bodies = s.bodies();
         lines.extend(s.contacts.iter().zip(&t.joints).map(|((i, _), x)| x.words(&i.id, &x.bodies.map(|b| bodies[b].clone()))));
+        lines.extend(t.turns.map(|u| alloc::format!("the temperatures and what presses the contacts were worked out in turns, {} of them, until they agreed: the last moved no temperature by more than {} of their range and no pressure by more than {} of the highest", u.count, fea_core::peak::percent(fea_core::bonded::TURN_REL, false), fea_core::peak::percent(fea_core::bonded::TURN_REL, false)) + match (s.stepped(), s.cycle) {
+            (false, _) => "",
+            (true, None) => "; what presses them is as it is with every step on",
+            (true, Some(_)) => "; what presses them is as it is with every step on, and at the swing's other end the parts are taken to be as warm",
+        }));
         lines.extend(s.heats.iter().zip(&t.faces).filter(|(h, _)| matches!(h.1, fea_core::Heat::Rest { .. })).map(|(h, n)| alloc::format!("heat {} is on the {n} faces no other heat names", h.0.id)));
         HeatAnswer { drawn: t.side_by_side(), lines, temperatures: t, coarse: None, warming: None }
     }
@@ -108,7 +113,7 @@ impl Solved {
         self.contacts
             .iter()
             .zip(joints)
-            .filter(|(c, j)| j.h.is_some() && opened(c) > 1e-9)
+            .filter(|(c, j)| j.h.is_some() && j.follows.is_none() && opened(c) > 1e-9)
             .map(|(c, _)| {
                 let share = fea_core::peak::percent(opened(c), false);
                 alloc::format!("{share} of contact {} has opened, and heat was taken to cross there too: a gap holds it back, so what is behind it is hotter than said", c.id)
@@ -172,6 +177,20 @@ pub(super) fn way_words(s: &StudyOut) -> String {
             alloc::format!("; {steps} steps of the heat, the halved ones among them{looked}{stress}")
         }
     }
+}
+
+/// FEA-JOINT-HEAT (SR1904): the heat across one of the study's contacts follows what presses it.
+pub(super) fn follows(s: &StudyOut) -> bool {
+    !s.heats.is_empty() && s.contacts.iter().zip(&s.follows).any(|(c, f)| f.is_some() && c.1.conductance.is_some())
+}
+
+/// What that takes, said before it starts.
+pub(super) fn turn_words(s: &StudyOut) -> String {
+    use fea_core::bonded::MOST_TURNS;
+    if !follows(s) || s.heat_alone() || s.until.is_some() {
+        return String::new();
+    }
+    alloc::format!("; the heat across a contact follows what presses it: temperatures and stress worked out in turns until they agree, 2 turns at the least and {MOST_TURNS} at the most, else it is refused")
 }
 
 /// The stress at the time it is highest: `run` the static study at some temperatures, `most` its highest stress.
@@ -249,6 +268,17 @@ pub(super) fn run_several(s: &StudyOut, st: &fea_core::bonded::BondedStudy, w: W
         let mut at = |t: &Temperatures| fea_core::bonded::run_watched(&fea_core::bonded::BondedStudy { heat: Some(t), ..st.clone() }, w);
         let (r, heat) = highest(s, &x, &mut at, &|r| r.bodies.iter().map(|b| b.result.worst.von_mises).fold(0.0, f64::max))?;
         return Ok((r, With { heat: Some(heat), swing: None }));
+    }
+    // FEA-JOINT-HEAT (SR1904)
+    if follows(s) {
+        let (mut r, t) = fea_core::bonded::run_warmed(st, &s.just_heats(), w)?;
+        r.cost.bytes = r.cost.bytes.max(t.bytes);
+        // SR1905: as warm at both ends of the swing as with its last step on.
+        if let (Some(c), true) = (s.cycle, s.stepped()) {
+            let (r, z) = super::joint::swung(&fea_core::bonded::BondedStudy { heat: Some(&t), ..st.clone() }, c, w)?;
+            return Ok((r, With { heat: Some(HeatAnswer::new(s, t)), swing: Some(z) }));
+        }
+        return Ok((r, With { heat: Some(HeatAnswer::new(s, t)), swing: None }));
     }
     let heat = of_several(s, st, w)?;
     let mut x = st.clone();

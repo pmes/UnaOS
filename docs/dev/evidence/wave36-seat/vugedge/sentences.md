@@ -73,6 +73,8 @@ stands in the document. To change a wording: one line in `unaos/libs/cad/doc_cor
 | `StepOnFixed { support: "f" }` | support f has step= and does not move: it holds from the start, so take step= out |
 | `SwingInSteps { study: "t1", item: "load l" }` | load l has swing=no and study t1 is in steps, whose last step swings while all before it stands; take swing=no out and give load l an earlier step |
 | `StepOnKind { study: "t1", kind: "modal", item: "load l" }` | load l is put on in an order and study t1 is kind=modal, which reads one state only; take step= and preload= out |
+| `HeatSteps { heat: "w", step: 1, other: 2 }` | heat w goes on in step 1 and another of this study's in step 2: what warms and cools the parts settles as one; give every heat the same step= |
+| `AtWithoutConductance { contact: "c1" }` | contact c1 says at= and no conductance=; at= is the pressure in MPa its conductance is for |
 
 `at= takes ..` stands for every key that takes one thing: the document says what, for each (`takes` in the same file). A key it has no words for gets the general
 sentence, the `zeta=` row.

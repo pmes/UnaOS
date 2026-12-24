@@ -81,7 +81,24 @@ pub(crate) struct Joint {
     pub bodies: [usize; 2],
     /// W/(m² K); None: nothing says how much heat crosses, and none is taken to.
     pub h: Option<f64>,
+    /// FEA-JOINT-HEAT (SR1904): where `h` follows what presses the faces: the pressure it is for, and what presses each triangle's corners (MPa).
+    pub press: Option<(f64, Vec<[f64; 3]>)>,
     pub tris: Vec<[[usize; 6]; 2]>,
+}
+
+impl Joint {
+    /// The conductance in triangle `t` where its nodes' shares are `n`.
+    fn h_at(&self, h: f64, t: usize, n: &[f64; 6]) -> f64 {
+        let Some((p0, p)) = &self.press else { return h };
+        let on = |a: usize, b: usize, c: usize| n[a] + 0.5 * (n[b] + n[c]);
+        let here = p[t][0] * on(0, 3, 5) + p[t][1] * on(1, 3, 4) + p[t][2] * on(2, 4, 5);
+        if here > 0.0 { h * libm::pow(here / p0, crate::bonded::POWER) } else { 0.0 }
+    }
+
+    /// Any heat crosses it: a conductance is given, and somewhere the faces are pressed.
+    fn conducts(&self) -> bool {
+        self.h.is_some() && self.press.as_ref().is_none_or(|(_, p)| p.iter().flatten().any(|&x| x > 0.0))
+    }
 }
 
 /// What crosses a joint.
@@ -92,6 +109,9 @@ pub struct Crossing {
     /// From the first body into the second (W), and how much warmer the first is, on average over the face (K).
     pub watts: f64,
     pub drop: f64,
+    /// FEA-JOINT-HEAT (SR1904): where `h` follows what presses the faces: the pressure it is for (MPa), its mean over the whole face, and the
+    /// share of the face where they are apart and nothing crosses.
+    pub follows: Option<[f64; 3]>,
 }
 
 impl Crossing {
@@ -102,6 +122,17 @@ impl Crossing {
             return format!("contact {id} is taken as not conducting: nothing says how much heat crosses from {a} to {b} there (conductance=)");
         };
         let (from, to, watts, drop) = if self.watts < 0.0 { (b, a, -self.watts, -self.drop) } else { (a, b, self.watts, self.drop) };
+        if let Some([p0, mean, open]) = self.follows {
+            let gap = if open > 1e-9 {
+                format!("; over {} of the face they are apart and nothing crosses: the air there lets a little by, which is left out, so what is behind reads hotter than it is", crate::peak::percent(open, false))
+            } else {
+                String::new()
+            };
+            return format!(
+                "contact {id} lets {} W across from {from} to {to}, {from} the warmer there by {} K on average, at {} W/(m² K) on average: {h} where it is pressed by {p0} MPa, and as the {}th power of what presses it elsewhere ({}){gap}",
+                sig4(watts), sig4(drop), sig4(mean), crate::bonded::POWER, crate::bonded::POWER_SOURCE
+            );
+        }
         format!("contact {id} lets {} W across from {from} to {to}, {from} the warmer there by {} K on average, at {h} W/(m² K) over the whole face they share, pressed or open", sig4(watts), sig4(drop))
     }
 }
@@ -122,6 +153,8 @@ pub struct Temperatures {
     /// HEAT-JOINT (SR1798): what crosses each contact, in the study's order; and whether two of its bodies are glued.
     pub joints: Vec<Crossing>,
     pub(crate) glued: bool,
+    /// FEA-JOINT-HEAT (SR1904): the turns the temperatures and what presses the joints took to agree; None: neither hangs on the other.
+    pub turns: Option<crate::bonded::Turns>,
     /// FEA-WARMING (SR1800): how long (s) after the part was at one temperature all over; None: settled.
     pub when: Option<f64>,
     /// The hottest and the coldest place.
@@ -419,7 +452,7 @@ impl Sys {
             on.iter().for_each(|&t| known[of[a.faces[t].1[0]] as usize] = true);
         }
         for _ in joints {
-            for t in joints.iter().filter(|j| j.h.is_some()).filter_map(|j| j.tris.first()) {
+            for t in joints.iter().filter(|j| j.conducts()).filter_map(|j| j.tris.first()) {
                 let [p, q] = [0, 1].map(|k| of[t[k][0]] as usize);
                 let any = known[p] || known[q];
                 (known[p], known[q]) = (any, any);
@@ -482,9 +515,12 @@ impl Sys {
         }
     }
     for (j, h) in joints.iter().filter_map(|j| Some((j, j.h?))) {
-        for [p, q] in &j.tris {
+        for (t_at, [p, q]) in j.tris.iter().enumerate() {
             let mut fe = [[0.0f64; 6]; 6];
-            face_quadrature(&p.map(|n| a.nodes[n]), &mut |_, _, w, n| (0..6).for_each(|i| (0..6).for_each(|j| fe[i][j] += h * PER_M2 * w * n[i] * n[j])))?;
+            face_quadrature(&p.map(|n| a.nodes[n]), &mut |_, _, w, n| {
+                let h = j.h_at(h, t_at, n);
+                (0..6).for_each(|i| (0..6).for_each(|j| fe[i][j] += h * PER_M2 * w * n[i] * n[j]))
+            })?;
             for i in 0..6 {
                 for j in 0..6 {
                     t.push((p[i].min(q[j]), p[i].max(q[j]), -fe[i][j]));
@@ -551,13 +587,23 @@ impl Sys {
         let mut crossings = Vec::with_capacity(self.joints.len());
         for j in &self.joints {
             let (mut area, mut warmer) = (0.0, 0.0);
-            for [p, q] in &j.tris {
+            let (mut through, mut let_by, mut open) = (0.0, 0.0, 0.0);
+            for (t, [p, q]) in j.tris.iter().enumerate() {
                 face_quadrature(&p.map(|n| a.nodes[n]), &mut |_, _, w, n| {
+                    let by = (0..6).map(|i| n[i] * (at[p[i]] - at[q[i]])).sum::<f64>();
                     area += w;
-                    warmer += w * (0..6).map(|i| n[i] * (at[p[i]] - at[q[i]])).sum::<f64>();
+                    warmer += w * by;
+                    if let (Some(_), Some(h)) = (&j.press, j.h) {
+                        let h = j.h_at(h, t, n);
+                        through += h * w * by;
+                        let_by += h * w;
+                        open += if h > 0.0 { 0.0 } else { w };
+                    }
                 })?;
             }
-            crossings.push(Crossing { bodies: j.bodies, h: j.h, watts: j.h.unwrap_or(0.0) * PER_M2 / WATT * warmer, drop: if area > 0.0 { warmer / area } else { 0.0 } });
+            let follows = j.press.as_ref().map(|(p0, _)| [*p0, let_by / area, open / area]);
+            let watts = if follows.is_some() { through * PER_M2 / WATT } else { j.h.unwrap_or(0.0) * PER_M2 / WATT * warmer };
+            crossings.push(Crossing { bodies: j.bodies, h: j.h, follows, watts, drop: if area > 0.0 { warmer / area } else { 0.0 } });
         }
         let nn = at.len();
         let of = |i: usize| Peak { node: i, point: a.nodes[i], value: at[i] };
@@ -580,6 +626,7 @@ impl Sys {
             into,
             faces: self.faces.clone(),
             joints: crossings,
+            turns: None,
             glued: false,
             when: None,
             apart: 0.0,
@@ -670,5 +717,5 @@ fn answer(s: &Study, k: &SymCsr, b: &[f64], left: usize, tell: &mut dyn FnMut(f6
 
 /// HEAT-JOINT (SR1798): why the body `name` has no temperature.
 pub fn loose_words(name: &str) -> String {
-    format!("nothing says how hot {name} is: it only touches the others, and no conductance says how much heat crosses there; keep one of its faces at a temperature (held=), let one lose heat to air (film= air=), or give the contact a conductance (conductance=)")
+    format!("nothing says how hot {name} is: it only touches the others, and no heat crosses there: no conductance says how much, or its faces are apart; keep one of its faces at a temperature (held=), let one lose heat to air (film= air=), or give the contact a conductance (conductance=)")
 }

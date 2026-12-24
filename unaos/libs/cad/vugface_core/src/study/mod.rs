@@ -100,7 +100,7 @@ const ADV: f32 = 8.0;
 pub const KEYS: &[(&str, &str)] = &[
     ("x", "close the study screen (a running study stops)"),
     ("Up / Down", "move between the rows; in a list, between its choices (Tab too)"),
-    ("Left / Right", "on the study row: the other studies; on a load or a moved support of a study whose loads swing: it stands, or swings; on a yes / no value: toggle it"),
+    ("Left / Right", "on the study row: the other studies; on a load or a moved support of a study whose loads swing: it stands, or swings; on a bolt: its thread cut, rolled or none; on a yes / no value: toggle it"),
     ("Enter", "edit the row (pick its face again, type its numbers), choose, confirm, make the first study"),
     ("Delete / BackSpace", "remove the row (u brings it back)"),
     ("r", "run the study (one at a time; Esc stops it)"),
@@ -518,7 +518,7 @@ pub fn load_words(k: &LoadKind) -> String {
         LoadKind::Moment(m) => format!("moment {} N mm", vec3(m)),
         LoadKind::Gravity(g) => format!("gravity {} mm/s²", vec3(g)),
         LoadKind::Temperature(t) => format!("a uniform temperature change of {} K", plain(*t)),
-        LoadKind::Preload(n) => format!("a bolt tightened to {} N along", plain(*n)),
+        LoadKind::Preload { force, .. } => format!("a bolt tightened to {} N along", plain(*force)),
     }
 }
 

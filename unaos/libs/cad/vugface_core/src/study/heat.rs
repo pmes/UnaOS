@@ -13,10 +13,10 @@ pub(super) fn rows<X: Face>(view: &View<X>, doc: &Doc, study: &str, failed: &dyn
     let (_, load) = items_of(doc, study);
     load.into_iter()
         .filter_map(|i| {
-            let Stmt::Heat { id, kind, face, .. } = doc.stmts[i].plain() else { return None };
+            let Stmt::Heat { id, kind, face, step, .. } = doc.stmts[i].plain() else { return None };
             let fail = failed(id);
             let on = if face == doc_core::REST { "every face no other heat names" } else { face };
-            let words = format!("heat {id}: {} on {on}{}{}{}", heat_words(kind), bonded::on_body(&doc.stmts[i]), face_note(view, id), fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default());
+            let words = format!("heat {id}: {} on {on}{}{}{}{}", heat_words(kind), bonded::on_body(&doc.stmts[i]), joint::step_words(*step), face_note(view, id), fail.as_ref().map(|w| format!(" ! {w}")).unwrap_or_default());
             Some(Row { kind: RowKind::Load(i), words, critical: fail.is_some() })
         })
         .collect()

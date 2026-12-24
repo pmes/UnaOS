@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/turns.rs
+- pub const POWER: f64 = 0.95;
++ pub const POWER: f64 = 1.0;
+cargo test --release -p doc_core --test study_heat heat_across
+
+test heat_across_a_contact_follows_what_presses_it ... FAILED
+thread 'heat_across_a_contact_follows_what_presses_it' (27310) panicked at unaos/libs/cad/doc_core/tests/study_heat.rs:284:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.37s
+
+restored byte for byte

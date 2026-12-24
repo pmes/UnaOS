@@ -240,11 +240,17 @@ pub struct StudyOut {
     /// FEA-BOLT (SR1843): the bodies tightened to a force, each with its statement; and the step (from 1) each of `loads` and of `supports` is
     /// put on in, worked out where the document says none.
     pub bolts: Vec<(StudyItem, fea_core::contact::Bolt)>,
+    /// FEA-THREAD (SR1902): of each of `bolts`, its thread.
+    pub bolt_threads: Vec<crate::ThreadOf>,
     pub load_steps: Vec<usize>,
+    /// FEA-BOLT-HEAT (SR1905): the step the study's heat goes on in (1 where it has none).
+    pub heat_step: usize,
     pub support_steps: Vec<usize>,
     pub load_on: Vec<usize>,
     /// FEA-CONTACT (SR1636): the pairs of its bodies that touch without being glued, each with its statement.
     pub contacts: Vec<(StudyItem, fea_core::contact::Contact)>,
+    /// FEA-JOINT-HEAT (SR1904): of each of `contacts`, the pressure (MPa) its conductance is for, where that follows what presses it.
+    pub follows: Vec<Option<f64>>,
     /// FEA-CONDUCTION (SR1736): what is known of the heat at its faces, each with its statement, and the body each is on.
     pub heats: Vec<(StudyItem, fea_core::Heat)>,
     pub heat_on: Vec<usize>,

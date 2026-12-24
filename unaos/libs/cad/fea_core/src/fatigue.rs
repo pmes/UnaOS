@@ -107,7 +107,7 @@ pub fn fatigue(m: &Material, cycle: Cycle, stress: f64) -> Result<Fatigue, FeaEr
 }
 
 /// The answer at a place whose stress swings by `amplitude` about `mean`, and is `stress` at the most (MPa).
-fn at(m: &Material, cycle: Cycle, stress: f64, amplitude: f64, mean: f64) -> Result<Fatigue, FeaError> {
+pub(crate) fn at(m: &Material, cycle: Cycle, stress: f64, amplitude: f64, mean: f64) -> Result<Fatigue, FeaError> {
     use alloc::string::ToString;
     let Model::Isotropic(i) = &m.model else { return Err(FeaError::CyclePrinted { id: m.id.to_string() }) };
     if !(stress.is_finite() && stress >= 0.0) {

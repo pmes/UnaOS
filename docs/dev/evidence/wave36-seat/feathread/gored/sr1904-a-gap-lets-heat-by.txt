@@ -1,0 +1,18 @@
+RED
+unaos/libs/cad/fea_core/src/heat.rs
+- if here > 0.0 { h * libm::pow(here / p0, crate::bonded::POWER) } else { 0.0 }
++ if here > 0.0 { h * libm::pow(here / p0, crate::bonded::POWER) } else { h }
+cargo test --release -p fea_core --test joint_heat
+
+test a_conductance_that_follows_nothing_is_the_old_one ... ok
+test a_joint_whose_turns_never_agree_is_refused ... FAILED
+test two_bars_pressed_end_to_end ... ok
+test warm_bars_take_their_turns ... ok
+test a_block_half_off_lets_heat_through_where_it_presses ... FAILED
+test a_ring_pressed_evenly_and_then_tipped ... FAILED
+thread 'a_joint_whose_turns_never_agree_is_refused' (26786) panicked at unaos/libs/cad/fea_core/tests/joint_heat.rs:211:51:
+thread 'a_block_half_off_lets_heat_through_where_it_presses' (26784) panicked at unaos/libs/cad/fea_core/tests/joint_heat.rs:130:9:
+thread 'a_ring_pressed_evenly_and_then_tipped' (26787) panicked at unaos/libs/cad/fea_core/tests/joint_heat.rs:178:13:
+test result: FAILED. 3 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.26s
+
+restored byte for byte

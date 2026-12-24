@@ -282,7 +282,7 @@ pub fn read_with(text: &str, lib: &dyn Lib) -> Result<Doc, Refusal> {
 /// expression parsed and resolved, never evaluated, and kept), every later expression reads it. [`crate::replay_with`]'s.
 pub(crate) fn read_in(text: &str, lib: &dyn Lib, overrides: &BTreeMap<String, f64>) -> Result<Doc, Refusal> {
     let mut doc: Option<Doc> = None;
-    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false, bodies: BTreeMap::new(), params: BTreeMap::new(), overrides: overrides.clone(), ents: BTreeMap::new(), at: 0, combining: BTreeMap::new(), lin: 0.0, materials: BTreeMap::new(), kinds: BTreeMap::new(), cycled: Vec::new(), touching: Vec::new(), ordered: BTreeMap::new(), standing: Vec::new(), heated: Vec::new(), warmed: BTreeMap::new(), sources: BTreeMap::new() }; // VUGDOCNAMES (SR1339): ents, at // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies; VUGDOCPARAM (SR1334): params
+    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false, bodies: BTreeMap::new(), params: BTreeMap::new(), overrides: overrides.clone(), ents: BTreeMap::new(), at: 0, combining: BTreeMap::new(), lin: 0.0, materials: BTreeMap::new(), kinds: BTreeMap::new(), cycled: Vec::new(), touching: Vec::new(), ordered: BTreeMap::new(), standing: Vec::new(), heated: Vec::new(), heat_steps: BTreeMap::new(), warmed: BTreeMap::new(), sources: BTreeMap::new() }; // VUGDOCNAMES (SR1339): ents, at // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies; VUGDOCPARAM (SR1334): params
     for (n, raw) in text.split('\n').enumerate() {
         let line = n as u32 + 1;
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
@@ -394,6 +394,7 @@ struct State {
     standing: Vec<(String, String, u32, u32)>,
     /// FEA-CONDUCTION (SR1736): each study with a `heat`; with a temperature load, and with a contact, and that statement.
     heated: Vec<String>,
+    heat_steps: BTreeMap<String, u32>, // SR1905
     warmed: BTreeMap<String, String>,
     sources: BTreeMap<String, Vec<String>>,
 }
@@ -1144,14 +1145,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                     st.warmed.insert(study.clone(), id.0.clone());
                     LoadKind::Temperature(f.f64("temperature")?)
                 }
-                "preload" => {
-                    let v = f.req("preload")?;
-                    let x = num(&v, "preload", line)?;
-                    if !(x > 0.0) {
-                        return Err(bad(&v, "preload", line));
-                    }
-                    LoadKind::Preload(x)
-                }
+                "preload" => words::preload(&mut f, line)?,
                 _ => LoadKind::Gravity(f.nums::<3>("gravity")?),
             };
             let face = match kind {
@@ -1172,7 +1166,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             f.done()?;
             let col = id.1;
             let id = st.declare(id, line, Kind::Analysis, None)?;
-            st.in_order(&study, &id, stands, step.is_some() || matches!(kind, LoadKind::Preload(_)), line, col);
+            st.in_order(&study, &id, stands, step.is_some() || matches!(kind, LoadKind::Preload { .. }), line, col);
             Stmt::Load { id, study, kind, face, stands, step: step.map(|x| x.0) }
         }
         "contact" => words::contact(need_id(tid, line, vcol)?, f, st)?, // FEA-CONTACT (SR1636)

@@ -183,6 +183,8 @@ impl What {
             What::StepOnFixed { support } => format!("support {support} has step= and does not move: it holds from the start, so take step= out"),
             What::SwingInSteps { study, item } => format!("{item} has swing=no and study {study} is in steps, whose last step swings while all before it stands; take swing=no out and give {item} an earlier step"),
             What::StepOnKind { study, kind, item } => format!("{item} is put on in an order and study {study} is kind={kind}, which reads one state only; take step= and preload= out"),
+            What::HeatSteps { heat, step, other } => format!("heat {heat} goes on in step {step} and another of this study's in step {other}: what warms and cools the parts settles as one; give every heat the same step="),
+            What::AtWithoutConductance { contact } => format!("contact {contact} says at= and no conductance=; at= is the pressure in MPa its conductance is for"),
             What::SlidesWithFriction { contact } => format!("contact {contact} has both kind=slide, which is without friction, and mu=; keep mu= for faces that slide with friction, kind=slide for faces that slide freely"),
         }
     }

@@ -167,7 +167,7 @@ pub use study::SwingAnswer; // SR1761
 pub use study::{HeatAnswer, PeakCheck}; // FEA-CONDUCTION (SR1736)
 /// HEAT-REST (SR1797): the face word of a heat on every face no other heat names.
 pub const REST: &str = "rest";
-pub use study::{CheckedBodies, SolvedBody, SolvedBolt, SolvedContact, SolvedJoint, Touch, check_bodies, touching}; // FEA-MULTIMATERIAL (SR1588), FACE-CONTACT-KEY (SR1658)
+pub use study::{CheckedBodies, SolvedBody, SolvedBolt, SolvedContact, SolvedJoint, PitchFrom, ThreadOf, Touch, check_bodies, touching}; // FEA-MULTIMATERIAL (SR1588), FACE-CONTACT-KEY (SR1658)
 pub use study::{Away, CHECK_DOFS, check_peak}; // FEA-PEAK-ESTIMATE (SR1428); SR1589
 pub use study::{KIND_CHECK_SHARE, KindAnswer, KindCheck, KindSolved, check_kind, kind_trust_lines, solve_kind_watched}; // FEA-KINDS (SR1494)
 pub use expr::{BinOp, Expr, Func}; // VUGDOCPARAM (SR1334)
@@ -402,11 +402,14 @@ pub enum Stmt {
     /// bodies of the study that touch. An older build refuses it `UnknownVerb`; without one, touching bodies are glued.
     /// FEA-COULOMB (SR1795): `mu=<coefficient>` in place of `kind=slide`; an older build refuses it `UnknownKey`.
     /// HEAT-JOINT (SR1798): `conductance=<W/(m2 K)>`: the heat it lets across, read where the study has `heat`; without it none is taken to cross.
-    Contact { id: String, study: String, of: [String; 2], slides: bool, mu: Option<f64>, interference: Option<f64>, clearance: Option<f64>, conductance: Option<f64> },
+    /// FEA-JOINT-HEAT (SR1904): `at=<MPa>` beside it: it is that much where the faces are pressed so hard, more where harder, none where they are apart.
+    Contact { id: String, study: String, of: [String; 2], slides: bool, mu: Option<f64>, interference: Option<f64>, clearance: Option<f64>, conductance: Option<f64>, at: Option<f64> },
     /// FEA-CONDUCTION (SR1736): `heat <id> study=<id> face=<word> <held=<K> | power=<W> | film=<W/(m2 K)> air=<K>>`: what is known of the
     /// heat at one face, every temperature counted from the one the part was made at. An older build refuses it `UnknownVerb`.
     /// HEAT-REST (SR1797): `face=rest` ([`REST`]) with `film=`: every outside face no other heat of the study names, of every body or of `body=`.
-    Heat { id: String, study: String, kind: HeatKind, face: String },
+    /// FEA-BOLT-HEAT (SR1905): `step=<n>`: in a study put on in steps the warmth goes on in step n, all of the study's heat in the one; absent:
+    /// [`Stmt::Load`]'s rule. An older build refuses it `UnknownKey`.
+    Heat { id: String, study: String, kind: HeatKind, face: String, step: Option<u32> },
     /// `load <id> study=<id> [face=<word>] <force= | pressure= | bearing= | remote= at= | moment= | gravity=>`: `face`
     /// None for gravity. SR1761: `swing=no`, `stands` here: in a study with `cycle=` it does not swing with the others.
     /// FEA-BOLT (SR1843): `step=<n>`, from 1: it is put on in step n, on what the steps before left. Absent: a preload in step 1, any other in
@@ -502,7 +505,30 @@ pub enum LoadKind {
     /// (no face; a stress study only).
     Temperature(f64),
     /// FEA-BOLT (SR1843): `preload=<N>`: the body the round `face` is on is a bolt, tightened along that face's axis until it pulls so hard.
-    Preload(f64),
+    /// FEA-THREAD (SR1902): `[thread=<cut | rolled | none>] [pitch=<mm>]`: how its thread, which is not drawn, was made, and its pitch. Absent: a
+    /// cut one; the pitch of a `thread` note on the shank, else the coarse one of its size.
+    Preload { force: f64, thread: Option<BoltThread>, pitch: Option<f64> },
+}
+
+/// FEA-THREAD (SR1902): the document's word for a bolt's thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoltThread {
+    Made(fea_core::root::Made),
+    /// A plain rod: nothing is threaded.
+    None,
+}
+
+impl BoltThread {
+    pub fn word(&self) -> &'static str {
+        match self {
+            BoltThread::Made(m) => m.word(),
+            BoltThread::None => "none",
+        }
+    }
+    pub fn of(word: &str) -> Option<BoltThread> {
+        use fea_core::root::Made;
+        [BoltThread::Made(Made::Cut), BoltThread::Made(Made::Rolled), BoltThread::None].into_iter().find(|t| t.word() == word)
+    }
 }
 
 impl LoadKind {
@@ -516,7 +542,7 @@ impl LoadKind {
             LoadKind::Moment(_) => "moment",
             LoadKind::Gravity(_) => "gravity",
             LoadKind::Temperature(_) => "temperature",
-            LoadKind::Preload(_) => "preload",
+            LoadKind::Preload { .. } => "preload",
         }
     }
 }
@@ -863,9 +889,13 @@ pub enum What {
     /// FEA-FATIGUE (SR1732): `cycle=` on a frequency or buckling study; a `contact` in a study that has one.
     CycleOnKind { study: String, kind: String },
     ContactOnCycle { study: String, contact: String },
+    /// FEA-JOINT-HEAT (SR1904): `at=` on a contact that says no conductance.
+    AtWithoutConductance { contact: String },
     /// FEA-BOLT (SR1843): `step=` on a support that does not move; `swing=no` in a study in steps; `step=` or `preload=` in a frequency or
     /// buckling study.
     StepOnFixed { support: String },
+    /// FEA-BOLT-HEAT (SR1905): two heats of a study in two steps.
+    HeatSteps { heat: String, step: u32, other: u32 },
     SwingInSteps { study: String, item: String },
     StepOnKind { study: String, kind: String, item: String },
     /// SR1761: `swing=no` on a load of a study that does not swing.

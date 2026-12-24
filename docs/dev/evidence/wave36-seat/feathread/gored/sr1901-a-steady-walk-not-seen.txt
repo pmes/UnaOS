@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/joint.rs
+- if round == MOST_ROUNDS || alike == ALIKE {
++ if round == MOST_ROUNDS {
+cargo test --release -p fea_core --test walk a_bar_on
+
+test a_bar_on_two_pads_stands_up_to_twice_what_the_light_one_holds ... FAILED
+thread 'a_bar_on_two_pads_stands_up_to_twice_what_the_light_one_holds' (11891) panicked at unaos/libs/cad/fea_core/tests/walk.rs:85:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 4.96s
+
+restored byte for byte

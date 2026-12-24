@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/joint.rs
+- &x) - free[3 * k + i]
++ &x) - 0.0 * free[3 * k + i]
+cargo test --release -p doc_core --test study_thread a_thread_tightened
+
+test a_thread_tightened ... FAILED
+thread 'a_thread_tightened' (12143) panicked at unaos/libs/cad/doc_core/tests/study_thread.rs:109:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 3.55s
+
+restored byte for byte

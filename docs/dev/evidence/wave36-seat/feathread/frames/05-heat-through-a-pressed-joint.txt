@@ -1,0 +1,101 @@
+05-heat-through-a-pressed-joint: 1280x800
+keys: x, r on a steel plate kept 60 K warm under an aluminium block pressed on it by 2000 N, tipped by 0 or 13 N m
+
+VON MISES STRESS
+(MPA)
+ABOVE 115.8 MPA
+92.78 MPA
+69.72 MPA
+46.66 MPA
+23.60 MPA
+PEAK 16.43 MPA AWAY FROM THE PLACES LEFT OUT (BELOW)
+0.5433 MPA
+CIVIDIS: DARK BLUE
+LOW, YELLOW HIGH
+THE TOP COLOUR ALSO
+MARKS THE PLACES
+LEFT OUT (BELOW)
+SHAPE: AS DESIGNED
+(V: DEFORMED)
+THE LOWEST FACTOR OF SAFETY IS 16.80 IN BLOCK AWAY FROM THE RIM OF THE CONTACT ON [EXTRUDE CAP_START 0
+0]; NONE IS GIVEN FOR PLATE (BELOW)
+CONTACT C1 BETWEEN PLATE AND BLOCK: 84.9 % OF THE FACE IS PRESSED AND THE REST HAS OPENED, BY 0.000840
+MM AT MOST; PRESSURE 11.78 MPA ON AVERAGE, 0.9898 TO 19.39 MPA ALONG THE PRESSED PART, HIGHEST AT
+(7.857, 5.000, 6.000) MM; 2000 N IN ALL
+CONTACT C1 SLIDES WITHOUT FRICTION, AND ONLY BY A LITTLE: ITS NODES STAY WITH THE ONES THEY ARE DRAWN
+ON
+ON THE COARSER MESH THE AVERAGE PRESSURE OF C1 WAS 10.64 MPA (9.71 % AWAY) AND ITS HIGHEST 16.80 MPA
+(13.4 % AWAY)
+PLATE: FACTOR OF SAFETY: NOT GIVEN: THE ELEMENTS LEFT OUT NEAR THE RIM OF THE CONTACT ON [EXTRUDE
+CAP_END 0 0] AND THE HELD FACE [EXTRUDE CAP_START 0 0] CARRY 86.7 % OF THE STRAIN ENERGY, OVER THE
+50.0 % PAST WHICH THE REST SAYS TOO LITTLE (A FINER MESH LEAVES OUT LESS)
+PLATE: LEFT OUT: THE ELEMENTS THAT REACH WITHIN 1.58 MM OF THOSE PLACES (53.1 % OF PLATE'S VOLUME,
+86.7 % OF ITS STRAIN ENERGY); THE STRESS THERE GROWS AS THE MESH IS REFINED
+PLATE: BEYOND LINEAR: THE STRESS PASSES THIS BODY'S YIELD STRENGTH AT A PLACE LEFT OUT; A LINEAR STUDY
+SAYS NOTHING PAST YIELD
+BLOCK: PEAK STRESS 16.43 MPA AWAY FROM THE RIM OF THE CONTACT ON [EXTRUDE CAP_START 0 0]
+BLOCK: THE RECOVERED AND REPORTED PEAKS AGREE WITHIN 10.6 % ON THE ELEMENTS AROUND THE PEAK
+BLOCK: THE PEAK CHANGED BY 4.39 % FROM A COARSER MESH WHOSE ELEMENTS ARE ON AVERAGE 1.96 TIMES AS
+LARGE
+BLOCK: THE PEAK IS ESTIMATED TO BE WITHIN 10.6 % OF THE CONVERGED VALUE
+BLOCK: FACTOR OF SAFETY 16.80 AWAY FROM THE RIM OF THE CONTACT ON [EXTRUDE CAP_START 0 0] AGAINST
+YIELD 276 MPA (AL-6061-T6, RECALLED): ABOVE 1 BY MORE THAN THE ESTIMATE 10.6 %: BLOCK, AWAY FROM THOSE
+PLACES, DOES NOT YIELD
+BLOCK: NO FIGURE IS GIVEN AT THE PLACES NAMED
+BLOCK: LEFT OUT: THE ELEMENTS THAT REACH WITHIN 2.26 MM OF THOSE PLACES (15.1 % OF BLOCK'S VOLUME,
+8.03 % OF ITS STRAIN ENERGY); THE STRESS THERE GROWS AS THE MESH IS REFINED
+HOTTEST 60.00 K AT (13.571, 1.594, 0.000) MM, COLDEST 32.78 K AT (0.000, 0.000, 20.000) MM, EACH
+COUNTED FROM THE TEMPERATURE THE PART WAS MADE AT
+HEAT HOT PUTS 13.12 W INTO THE PART; HEAT COOL TAKES 13.12 W OUT OF IT; WHAT GOES IN IS WHAT COMES
+OUT, TO 2E-11 W
+STEEL-S235 CONDUCTS 53.3 W/(M K) (RECALLED, EN 1993-1-2 (CARBON STEEL: 54 - 0.0333 T, AT 20 C));
+LINES 1-32 OF 52: PAGEDOWN / PAGEUP
+[panel] STUDY T1 OF PLATE, BLOCK: ELEMENT SIZE H 3 MM,
+[panel] CURVES AT THE MESHER'S OWN COUNT; CONTACT C1: PLATE
+[panel] AND BLOCK SLIDE ON EACH OTHER, LETS 5000 W/(M² K) OF
+[panel] HEAT ACROSS WHERE 10 MPA PRESSES, MORE WHERE MORE
+[panel] DOES
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA, POISSON 0.3,
+[panel] YIELD 235 MPA, ULTIMATE 360 MPA, RECALLED); BLOCK
+[panel] HAS M2: AL-6061-T6 (E 68.9 GPA, POISSON 0.33, YIELD
+[panel] 276 MPA, ULTIMATE 310 MPA, RECALLED)
+[panel] SUPPORT FOOT: FIXED ON [EXTRUDE CAP_START 0 0] OF
+[panel] PLATE (PLANE, 200.0 MM²)
+[panel] SUPPORT A: POINT AT [0 0 20] MM HOLDING X Y
+[panel] SUPPORT B: POINT AT [0 10 20] MM HOLDING X
+[panel] LOAD DOWN: FORCE [0 0 -2000] N ON [EXTRUDE CAP_END 0
+[panel] 0] OF BLOCK (PLANE, 200.0 MM²)
+[panel] LOAD TIP: MOMENT [0 0 0] N MM ON [EXTRUDE CAP_END 0
+[panel] 0] OF BLOCK (PLANE, 200.0 MM²)
+[panel] HEAT HOT: KEPT AT 60 K ON [EXTRUDE CAP_START 0 0] OF
+[panel] PLATE (PLANE, 200.0 MM²)
+[panel] HEAT COOL: LOSES 2000 W/(M² K) TO AIR AT 0 K ON
+[panel] [EXTRUDE CAP_END 0 0] OF BLOCK (PLANE, 200.0 MM²)
+[panel] + SUPPORT
+[panel] + LOAD
+
+every line of the result:
+the lowest factor of safety is 16.80 in block away from the rim of the contact on [extrude cap_start 0 0]; none is given for plate (below)
+contact c1 between plate and block: 84.9 % of the face is pressed and the rest has opened, by 0.000840 mm at most; pressure 11.78 MPa on average, 0.9898 to 19.39 MPa along the pressed part, highest at (7.857, 5.000, 6.000) mm; 2000 N in all
+contact c1 slides without friction, and only by a little: its nodes stay with the ones they are drawn on
+on the coarser mesh the average pressure of c1 was 10.64 MPa (9.71 % away) and its highest 16.80 MPa (13.4 % away)
+plate: factor of safety: not given: the elements left out near the rim of the contact on [extrude cap_end 0 0] and the held face [extrude cap_start 0 0] carry 86.7 % of the strain energy, over the 50.0 % past which the rest says too little (a finer mesh leaves out less)
+plate: left out: the elements that reach within 1.58 mm of those places (53.1 % of plate's volume, 86.7 % of its strain energy); the stress there grows as the mesh is refined
+plate: beyond linear: the stress passes this body's yield strength at a place left out; a linear study says nothing past yield
+block: peak stress 16.43 MPa away from the rim of the contact on [extrude cap_start 0 0]
+block: the recovered and reported peaks agree within 10.6 % on the elements around the peak
+block: the peak changed by 4.39 % from a coarser mesh whose elements are on average 1.96 times as large
+block: the peak is estimated to be within 10.6 % of the converged value
+block: factor of safety 16.80 away from the rim of the contact on [extrude cap_start 0 0] against yield 276 MPa (al-6061-t6, recalled): above 1 by more than the estimate 10.6 %: block, away from those places, does not yield
+block: no figure is given at the places named
+block: left out: the elements that reach within 2.26 mm of those places (15.1 % of block's volume, 8.03 % of its strain energy); the stress there grows as the mesh is refined
+hottest 60.00 K at (13.571, 1.594, 0.000) mm, coldest 32.78 K at (0.000, 0.000, 20.000) mm, each counted from the temperature the part was made at
+heat hot puts 13.12 W into the part; heat cool takes 13.12 W out of it; what goes in is what comes out, to 2e-11 W
+steel-s235 conducts 53.3 W/(m K) (recalled, EN 1993-1-2 (carbon steel: 54 - 0.0333 T, at 20 C)); al-6061-t6 conducts 167 W/(m K) (recalled, ASM Handbook Vol. 2 (typical properties, 6061-T6)): taken the same however hot it is
+this is where the heat settles, not how long that takes; what a hot face loses by glowing is not in it
+contact c1 lets 13.12 W across from plate to block, plate the warmer there by 14.32 K on average, at 4948 W/(m² K) on average: 5000 where it is pressed by 10 MPa, and as the 0.95th power of what presses it elsewhere (Cooper, Mikic and Yovanovich 1969, recalled); over 4.45 % of the face they are apart and nothing crosses: the air there lets a little by, which is left out, so what is behind reads hotter than it is
+the temperatures and what presses the contacts were worked out in turns, 4 of them, until they agreed: the last moved no temperature by more than 0.10 % of their range and no pressure by more than 0.10 % of the highest
+the stress is of the temperature at each element's corners and straight between them, an approximation: inside an element that is up to 0.3673 K off (up to 0.7662 K on the coarser mesh: what that does to the peak is in the difference said above), and less on a finer mesh
+on the coarser mesh the hottest place is 60.00 K, the coldest 32.99 K and 13.20 W go through: apart from this by 0 K, 0.20 K and 0.081 W (0.62 %)
+each factor of safety compares with the strength at room temperature; a lower strength when hot is not modelled
+16398 degrees of freedom, solved iteratively with multigrid (smoothed aggregation); the contact settled in 3 passes; 27.47 s in all

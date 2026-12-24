@@ -1,0 +1,18 @@
+RED
+unaos/libs/cad/fea_core/src/joint.rs
+- r.iter_mut().zip(own).for_each(|(r, o)| *r -= o);
++ r.iter_mut().zip(own).for_each(|(r, o)| *r -= 0.0 * o);
+cargo test --release -p fea_core --test joint_warm
+
+test the_order_tells ... FAILED
+test warmed_both_ways_round ... FAILED
+test heat_that_comes_from_one_end ... FAILED
+test what_is_left_out_of_a_bolt_is_its_share ... ok
+test the_warmth_that_lets_a_tipped_rim_lift ... FAILED
+thread 'the_order_tells' (6898) panicked at unaos/libs/cad/fea_core/tests/joint_warm.rs:107:31:
+thread 'warmed_both_ways_round' (6900) panicked at unaos/libs/cad/fea_core/tests/joint_warm.rs:123:9:
+thread 'heat_that_comes_from_one_end' (6897) panicked at unaos/libs/cad/fea_core/tests/joint_warm.rs:274:9:
+thread 'the_warmth_that_lets_a_tipped_rim_lift' (6899) panicked at unaos/libs/cad/fea_core/tests/joint_warm.rs:240:13:
+test result: FAILED. 1 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.04s
+
+restored byte for byte

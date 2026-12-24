@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/steps.rs
+- is_some_and(|w| w <= k)
++ is_some_and(|w| w <= k + 9)
+cargo test --release -p fea_core --test joint_warm one_end
+
+test heat_that_comes_from_one_end ... FAILED
+thread 'heat_that_comes_from_one_end' (7446) panicked at unaos/libs/cad/fea_core/tests/joint_warm.rs:274:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.17s
+
+restored byte for byte

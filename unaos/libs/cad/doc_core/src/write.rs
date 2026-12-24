@@ -608,7 +608,15 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 K::Moment(v) => w.arr("moment", v),
                 K::Gravity(v) => w.arr("gravity", v),
                 K::Temperature(t) => w.f("temperature", *t),
-                K::Preload(n) => w.f("preload", *n),
+                K::Preload { force, thread, pitch } => {
+                    w.f("preload", *force);
+                    if let Some(t) = thread {
+                        w.w("thread", t.word()); // SR1902
+                    }
+                    if let Some(p) = pitch {
+                        w.f("pitch", *p);
+                    }
+                }
             }
             if *stands {
                 w.w("swing", "no"); // SR1761
@@ -618,7 +626,7 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             }
         }
         // FEA-CONDUCTION (SR1736)
-        Stmt::Heat { id, study, kind, face } => {
+        Stmt::Heat { id, study, kind, face, step } => {
             w.head("heat", id);
             w.w("study", study);
             w.w("face", face);
@@ -630,9 +638,12 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                     w.f("air", *air);
                 }
             }
+            if let Some(n) = step {
+                w.f("step", *n as f64); // SR1905
+            }
         }
         // FEA-CONTACT (SR1636)
-        Stmt::Contact { id, study, of, slides, mu, interference, clearance, conductance } => {
+        Stmt::Contact { id, study, of, slides, mu, interference, clearance, conductance, at } => {
             w.head("contact", id);
             w.w("study", study);
             w.w("of", &format!("[{}]", of.join(" ")));
@@ -650,6 +661,9 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             }
             if let Some(x) = conductance {
                 w.f("conductance", *x);
+            }
+            if let Some(x) = at {
+                w.f("at", *x); // SR1904
             }
         }
         // FEA-MULTIMATERIAL (SR1587): the study's bodies in its `of=`, a support's or load's body last.

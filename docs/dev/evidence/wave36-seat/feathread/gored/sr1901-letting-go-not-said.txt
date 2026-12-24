@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/vugface_core/src/study/joint.rs
+- for c in j.let_go.iter()
++ for c in j.let_go.iter().take(0)
+cargo test --release -p vugface_core --test study_joint a_swinging_joint
+
+test a_swinging_joint_says_what_the_bolt_feels ... FAILED
+thread 'a_swinging_joint_says_what_the_bolt_feels' (13541) panicked at unaos/libs/cad/vugface_core/tests/study_joint.rs:111:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 10.41s
+
+restored byte for byte

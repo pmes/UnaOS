@@ -163,7 +163,28 @@ impl State {
 
 // ---- FEA-CONTACT (SR1636): two bodies that touch without being glued ----
 
-/// `contact <id> study= of=[a b] [kind=slide | mu=] [interference= | clearance=] [conductance=]` past its id: two bodies, different (`SameBody`,
+/// FEA-BOLT (SR1843), FEA-THREAD (SR1902): `preload= [thread=] [pitch=]`; a rod with no thread has no pitch.
+pub(super) fn preload(f: &mut Fields, line: u32) -> Result<LoadKind, Refusal> {
+    let over = |v: V, key: &'static str| match num(&v, key, line)? {
+        x if x > 0.0 => Ok(x),
+        _ => Err(bad(&v, key, line)),
+    };
+    let force = over(f.req("preload")?, "preload")?;
+    let thread = match f.opt("thread") {
+        None => None,
+        Some(v) => match &v.val {
+            Val::Word(w) => Some(crate::BoltThread::of(w).ok_or_else(|| bad(&v, "thread", line))?),
+            _ => return Err(bad(&v, "thread", line)),
+        },
+    };
+    let pitch = match f.opt("pitch") {
+        Some(v) if thread == Some(crate::BoltThread::None) => return Err(bad(&v, "pitch", line)),
+        v => v.map(|v| over(v, "pitch")).transpose()?,
+    };
+    Ok(LoadKind::Preload { force, thread, pitch })
+}
+
+/// `contact <id> study= of=[a b] [kind=slide | mu=] [interference= | clearance=] [conductance= [at=]]` past its id: two bodies, different (`SameBody`,
 /// `ContactBodies`); the fit one of the two and over zero (`ContactFit`, `BadValue`). Whether the study holds the bodies is
 /// replay's to say.
 pub(super) fn contact(id: (String, u32), mut f: Fields, st: &mut State) -> Result<Stmt, Refusal> {
@@ -189,6 +210,7 @@ pub(super) fn contact(id: (String, u32), mut f: Fields, st: &mut State) -> Resul
         Some(k) if matches!(&k.val, Val::Word(w) if w == "slide") => true,
         Some(k) => return Err(bad(&k, "kind", line)),
     };
+    let col = f.items.iter().find(|x| x.key == "at").map_or(0, |x| x.v.col);
     let mut over_nought = |k: &'static str| -> Result<Option<f64>, Refusal> {
         let Some(v) = f.opt(k) else { return Ok(None) };
         let x = num(&v, k, line)?;
@@ -196,6 +218,10 @@ pub(super) fn contact(id: (String, u32), mut f: Fields, st: &mut State) -> Resul
     };
     let (mu, interference, clearance) = (over_nought("mu")?, over_nought("interference")?, over_nought("clearance")?);
     let conductance = over_nought("conductance")?;
+    let at = over_nought("at")?;
+    if at.is_some() && conductance.is_none() {
+        return Err(Refusal { line, col, what: What::AtWithoutConductance { contact: id.0 } });
+    }
     if slides && mu.is_some() {
         return Err(Refusal { line, col: id.1, what: What::SlidesWithFriction { contact: id.0 } });
     }
@@ -204,12 +230,12 @@ pub(super) fn contact(id: (String, u32), mut f: Fields, st: &mut State) -> Resul
     }
     f.done()?;
     let id = st.declare(id, line, Kind::Analysis, None)?;
-    Ok(Stmt::Contact { id, study, of, slides, mu, interference, clearance, conductance })
+    Ok(Stmt::Contact { id, study, of, slides, mu, interference, clearance, conductance, at })
 }
 
 // ---- FEA-CONDUCTION (SR1736): what is known of the heat at one face ----
 
-/// `heat <id> study= face= <held= | power= | film= air=>` past its id: one kind (`HeatKeys`), a film over zero; refused in words
+/// `heat <id> study= face= <held= | power= | film= air=> [step=]` past its id: one kind (`HeatKeys`), a film over zero; refused in words
 /// where the study cannot take it (a kind, a temperature load). HEAT-REST (SR1797): `face=rest`, a film's alone.
 pub(super) fn heat(id: (String, u32), mut f: Fields, st: &mut State) -> Result<Stmt, Refusal> {
     let line = f.line;
@@ -245,8 +271,19 @@ pub(super) fn heat(id: (String, u32), mut f: Fields, st: &mut State) -> Result<S
         }
         _ => face_word(&on, "face", line, st)?,
     };
+    // FEA-BOLT-HEAT (SR1905)
+    let step = step(&mut f, line)?;
+    if let Some((n, col)) = step {
+        let other = *st.heat_steps.entry(study.clone()).or_insert(n);
+        if other != n {
+            return Err(Refusal { line, col, what: What::HeatSteps { heat: id.0, step: n, other } });
+        }
+    }
     f.done()?;
     let id = st.declare(id, line, Kind::Analysis, None)?;
     st.heated.push(study.clone());
-    Ok(Stmt::Heat { id, study, kind, face })
+    if let Some((_, col)) = step {
+        st.in_order(&study, &id, false, true, line, col);
+    }
+    Ok(Stmt::Heat { id, study, kind, face, step: step.map(|s| s.0) })
 }
