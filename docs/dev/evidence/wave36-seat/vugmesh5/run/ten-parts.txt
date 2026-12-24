@@ -1,0 +1,55 @@
+running 1 test
+test the_ten_parts_studied has been running for over 60 seconds
+== vugmodel/parts/01-bearing-housing (h 5, 2 a quarter) 77.4 s
+   STUDIED 48081 elements, 215193 DOF, 29 rounds, least 9.01, folded None
+   highest 0.0031 MPa; away from the places left out 0.0014 MPa
+   | the recovered and reported peaks agree within 4.87 % on the elements around the peak
+   | the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=2)
+== vugten/parts/02-bracket (h 3, 3 a quarter) 37.9 s
+   STUDIED 45413 elements, 200832 DOF, 16 rounds, least 9.03, folded None
+   highest 0.0677 MPa; away from the places left out 0.0339 MPa
+   | the recovered and reported peaks agree within 3.40 % on the elements around the peak
+   | the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=3)
+== vugcone/parts/03-pulley-rounded (h 5, 2 a quarter) 82.5 s
+   STUDIED 143071 elements, 607098 DOF, 2 rounds, least 9.01, folded None
+   highest 0.0046 MPa; away from the places left out 0.0019 MPa
+   | the recovered and reported peaks agree within 15.0 % on the elements around the peak
+   | the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=2)
+== vugthread/parts/04-hex-bolt (h 5, 2 a quarter) 20.0 s
+   STUDIED 41276 elements, 175290 DOF, 2 rounds, least 9.00, folded None
+   highest 0.0076 MPa
+   | the recovered and reported peaks agree within 12.8 % on the elements around the peak
+   | the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=2)
+== vugmodel/parts/05-knob (h 5, 2 a quarter) 0.0 s
+   REFUSED study zt (line 35) did not mesh: UnsupportedSurface: the face [operand 0 [operand 0 [blend fillet [edge [extrude cap_end 0 0] [swept extrude v0]]]]] is a Torus; the general mesher takes planes, cylinders, cone and torus patches clear of the axis whose distance from it changes by at most 2x across them, a cone that comes to its point (a drill's), and sphere patches that reach at most one of their two poles
+== vugten/parts/06-mitred-elbow (h 5, 2 a quarter) 43.6 s
+   STUDIED 27035 elements, 131733 DOF, 17 rounds, least 9.00, folded None
+   highest 0.2708 MPa; away from the places left out 0.1623 MPa
+   | 5 mid nodes were moved off a curved face to keep their elements valid, at most 0.0262 mm (0.80 % of the local radius)
+   | the recovered and reported peaks agree within 3.60 % on the elements around the peak
+   | the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=2)
+== vugmodel/parts/06-pipe-elbow (h 5, 2 a quarter) 0.0 s
+   REFUSED study zt (line 40) did not mesh: UnsupportedSurface: the face [operand 0 [operand 0 [operand 0 [operand 0 [swept sweep turn.od]]]]] is a Torus; the general mesher takes planes, cylinders, cone and torus patches clear of the axis whose distance from it changes by at most 2x across them, a cone that comes to its point (a drill's), and sphere patches that reach at most one of their two poles
+== vugmodel/parts/07-gearbox-cover (h 5, 2 a quarter) 0.0 s
+   REFUSED study zt (line 118) did not mesh: SharpFaceCorner: the face [operand 0 [operand 1 [extrude cap_start 0 0]]] has a 19.80 degree corner at the vertex [vertex [operand 0 [operand 0 [operand 0 [operand 0 [operand 0 [operand 0 [operand 0 [operand 0 [extrude cap_end 0 0]]]]]]]]] [operand 0 [operand 1 [extrude cap_start 0 0]]] [operand 0 [operand 1 [swept extrude i1c]]]]; the general mesher takes face corners of at least 36 degrees
+== vugmodel/parts/08-hinge-leaf (h 3, 3 a quarter) 17.4 s
+   STUDIED 20972 elements, 100044 DOF, 4 rounds, least 9.01, folded None
+   highest 0.8550 MPa; away from the places left out 0.6304 MPa
+   | the recovered and reported peaks agree within 4.28 % on the elements around the peak
+   | the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=3)
+== vugten/parts/09-round-handle (h 5, 2 a quarter) 9.8 s
+   STUDIED 19582 elements, 87603 DOF, 2 rounds, least 9.00, folded None
+   highest 0.0200 MPa; away from the places left out 0.0076 MPa
+   | the recovered and reported peaks agree within 1.72 % on the elements around the peak
+   | the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=2)
+== vugten/parts/09-tapered-handle (h 5, 2 a quarter) 7.9 s
+   STUDIED 16671 elements, 74226 DOF, 3 rounds, least 9.00, folded None
+   highest 0.0079 MPa; away from the places left out 0.0062 MPa
+   | the recovered and reported peaks agree within 0.25 % on the elements around the peak
+   | the peak could not be checked on a coarser mesh: a mesh at 2 times the element size would have 1 element edges per quarter turn of a curve, under 2 (quarter=2)
+== vugten/parts/10-snap-clip (h 5, 2 a quarter) 0.0 s
+   REFUSED study zt (line 29) did not mesh: UnsupportedSurface: the face [operand 0 [corner fillet [vertex [operand 0 [extrude cap_end 0 0]] [operand 1 [swept extrude n5]] [operand 1 [extrude cap_start 0 0]]]]] is a Torus; the general mesher takes planes, cylinders, cone and torus patches clear of the axis whose distance from it changes by at most 2x across them, a cone that comes to its point (a drill's), and sphere patches that reach at most one of their two poles
+test the_ten_parts_studied ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 297.55s
+
