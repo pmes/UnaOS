@@ -356,7 +356,7 @@ fn to_segment(p: Vec2, a: Vec2, b: Vec2) -> f64 {
 // ---- The tool's shape, moved ----
 
 /// The tool over one straight move: every point the wedge between its edges, rounded by the nose, passes over.
-struct Swept {
+pub(crate) struct Swept {
     a: Vec2,
     b: Vec2,
     nose: f64,
@@ -381,7 +381,7 @@ impl Swept {
     }
 
     /// The signed distance of `p` from it: negative inside, by at least how deep.
-    fn dist(&self, p: Vec2) -> f64 {
+    pub(crate) fn dist(&self, p: Vec2) -> f64 {
         let s = self.sides.iter().map(|(n, h)| n.dot(p) - h).fold(f64::NEG_INFINITY, f64::max);
         if s <= 0.0 {
             return s - self.nose;
@@ -440,6 +440,11 @@ pub(crate) fn setup_check(p: &Program, m: &Machine, setup: &Setup, tol: Tol, out
             out.push(Refusal::PastCentre { at: i, past: -nose - to.x });
         }
     }
+}
+
+/// MAKE-SIDES (SR1964): every move's sweep in the half section (z, radius), and the least radius it comes to.
+pub(crate) fn sweeps(p: &Program, m: &Machine) -> Result<Vec<(Swept, f64)>, Refusal> {
+    Ok(runs(p, m)?.iter().map(|(_, k, a, b, _, _)| (Swept::new(k, *a, *b), a.y.min(b.y) - k.nose)).collect())
 }
 
 // ---- The simulation ----

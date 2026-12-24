@@ -289,6 +289,9 @@ pub(super) fn thread_fields(f: &mut Fields) -> Result<crate::thread::Callout, Re
 /// MAKE-VERIFY (SR1955): `setup [under=<mm>]`, one a document.
 pub(super) fn setup_stmt(f: &mut Fields, st: &mut State, col: u32) -> Result<Stmt, Refusal> {
     let line = f.line;
+    if st.side {
+        return Err(Refusal { line, col, what: What::SideKeys("a side says what is free under it on its own line, with under=; put the setup line before the first side") });
+    }
     if core::mem::replace(&mut st.setup, true) {
         return Err(Refusal { line, col, what: What::SecondSetup });
     }
@@ -375,4 +378,32 @@ pub(super) fn holder(f: &mut Fields) -> Result<make_core::Holder, Refusal> {
     let tool = f.u32("tool")?;
     let shank = f.opt("shank").map(|v| nums::<2>(&v, "shank", line)).transpose()?.map(|[flutes, d]| make_core::Shank { flutes, d }); // MAKE-REACH (SR1969)
     Ok(make_core::Holder { tool, stack: stack(f)?, shank })
+}
+
+/// MAKE-SIDES (SR1964): `side <id> down=<face> | up=[x y z] zero=[x y z] [x=[x y z]] [stop=<face>] [under=<mm>]`.
+pub(super) fn side(id: (String, u32), mut f: Fields, st: &mut State, col: u32) -> Result<Stmt, Refusal> {
+    let line = f.line;
+    let keys = |s| Refusal { line, col, what: What::SideKeys(s) };
+    if !st.machine {
+        return Err(Refusal { line, col, what: What::Orphan });
+    }
+    let word = |f: &mut Fields, k: &'static str, st: &State| f.opt(k).map(|v| face_word(&v, k, line, st)).transpose();
+    let (down, up) = (word(&mut f, "down", st)?, f.opt("up").map(|v| nums::<3>(&v, "up", line)).transpose()?);
+    if down.is_some() == up.is_some() {
+        return Err(keys("a side says how the part stands with down=<the flat face it stands on>, or with up=[x y z] where there is none: exactly one of the two"));
+    }
+    let zero = f.nums::<3>("zero")?;
+    let x = f.opt("x").map(|v| nums::<3>(&v, "x", line)).transpose()?;
+    let stop = word(&mut f, "stop", st)?;
+    let under = match f.opt("under") {
+        None => 0.0,
+        Some(v) => match num(&v, "under", line)? {
+            u if u >= 0.0 => u,
+            _ => return Err(bad(&v, "under", line)),
+        },
+    };
+    f.done()?;
+    let id = st.declare(id, line, Kind::Machine, None)?;
+    (st.side, st.fresh) = (true, true);
+    Ok(Stmt::Side(crate::sides::Side { id, down, up, zero, x, stop, under }))
 }

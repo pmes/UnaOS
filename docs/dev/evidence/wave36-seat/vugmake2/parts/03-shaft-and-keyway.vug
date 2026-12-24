@@ -1,0 +1,30 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point a sketch=s1 x=0 y=0
+point b sketch=s1 x=80 y=0
+point c sketch=s1 x=80 y=8
+point d sketch=s1 x=50 y=8
+point e sketch=s1 x=50 y=12
+point f sketch=s1 x=0 y=12
+line l1 sketch=s1 a=a b=b
+line l2 sketch=s1 a=b b=c
+line l3 sketch=s1 a=c b=d
+line l4 sketch=s1 a=d b=e
+line l5 sketch=s1 a=e b=f
+line l6 sketch=s1 a=f b=a
+revolve sh sketch=s1 outer=l1 axis_o=[0 0] axis_d=[1 0] angle=6.283185307179586
+hole key on=sh face=[swept revolve l5] at=[20 0] d=4 depth=2.5 slot=[16 0]
+machine lathe name="lathe" kind=lathe2 kinematics=cartesian units=mm envelope=[[-5 0 -300] [120 0 100]] safe_z=50 power=spindle power_max=3000 ask_above=2500 loaded=1
+axis axis=x min=-5 max=120 max_feed=3000 max_accel=500 rapid=6000
+axis axis=z min=-300 max=100 max_feed=3000 max_accel=500 rapid=6000
+tool number=1 kind=turning re=0.4 lead=95 back=32 lf=25 apmx=2
+stock shape=cylinder radius=13.5 height=112 origin=[0 0 -110]
+setup chuck=25
+turn steps on=sh step=1.5 leave=0.3 chord=0.005 tool=1 feed=0.2 finish=0.08 rpm=1000
+side bench up=[0 0 1] zero=[0 0 12]
+machine mill name="mill" kind=mill3 kinematics=cartesian units=mm envelope=[[-100 -100 -60] [150 100 80]] safe_z=20 power=spindle power_max=24000 ask_above=20000 loaded=1
+axis axis=x min=-100 max=150 max_feed=5000 max_accel=500 rapid=8000
+axis axis=y min=-100 max=100 max_feed=5000 max_accel=500 rapid=8000
+axis axis=z min=-60 max=80 max_feed=2000 max_accel=300 rapid=4000
+tool number=1 kind=flat_end dc=3 lf=20 apmx=1 nof=2 sig=0 cc=yes
+pocket slot on=key stepover=1 chord=0.005 climb=yes tool=1 feed=300 plunge=100 rpm=12000

@@ -45,6 +45,7 @@ pub mod print; // MAKE-PRINT (SR1961)
 pub mod program;
 pub mod rest; // VUGMAKEREST (SR517)
 pub mod review;
+pub mod side; // MAKE-SIDES (SR1964)
 pub mod slice; // VUGMAKESLICE (SR483)
 pub mod sim; // VUGMAKESIM (SR496)
 pub mod validate;
@@ -63,4 +64,5 @@ pub use validate::{Refusal, Stats};
 pub use slice::{Island, Layer, SliceParams}; // VUGMAKESLICE (SR483)
 pub use sim::{Gouge, MoveSim, RapidCut, Sim, SimParams, SimRefusal, StockSdf, simulate}; // VUGMAKESIM (SR496)
 pub use rest::RestRegion; // VUGMAKEREST (SR517)
-pub use verify::{Checked, Forecast, Limits, Setup, forecast, setup_check, verify, verify_watched}; // MAKE-VERIFY (SR1955)
+pub use side::{After, Before, Carry}; // MAKE-SIDES (SR1964)
+pub use verify::{Checked, Forecast, Limits, Setup, forecast, forecast_after, setup_check, verify, verify_after, verify_watched}; // MAKE-VERIFY (SR1955)

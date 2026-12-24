@@ -18,7 +18,7 @@ use crate::view::{Face, View};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use doc_core::make::{Long, MakeFault, check_make_watched, limits, long};
+use doc_core::make::{Long, MakeFault, check_sides, limits, long};
 use doc_core::{Doc, replay};
 use doc_core::make::make_core::{self, Checked, Move, Refusal, Vec3};
 
@@ -35,6 +35,8 @@ pub enum Said {
     /// Being checked; the share done.
     Checking(f64),
     Checked(Checked),
+    /// MAKE-SIDES (SR1964): a program a side, in order, each with the side's name.
+    Sides(Vec<(String, Checked)>),
     Refused(String),
 }
 
@@ -87,13 +89,18 @@ impl Make {
     }
 
     /// What `job` gave.
-    pub fn finish(&mut self, job: &Job, out: Result<Checked, MakeFault>) {
+    pub fn finish(&mut self, job: &Job, out: Result<Vec<Checked>, MakeFault>) {
         if !self.wants(job) {
             return;
         }
         if let Some(s) = &mut self.shown {
             s.said = match out {
-                Ok(c) => Said::Checked(c),
+                Ok(mut c) if c.len() == 1 && names(&job.doc).len() == 1 => Said::Checked(c.remove(0)),
+                // The last ones, where the first side cuts nothing.
+                Ok(c) => {
+                    let n = names(&job.doc);
+                    Said::Sides(n[n.len() - c.len().min(n.len())..].iter().cloned().zip(c).collect())
+                }
                 Err(e) => Said::Refused(e.words()),
             };
         }
@@ -101,9 +108,35 @@ impl Make {
 }
 
 /// THE CHECK, run wherever the face runs its jobs; `watch` hears the share done and stops it by saying no.
-pub fn execute(job: &Job, watch: &mut dyn FnMut(f64) -> bool) -> Result<Checked, MakeFault> {
+pub fn execute(job: &Job, watch: &mut dyn FnMut(f64) -> bool) -> Result<Vec<Checked>, MakeFault> {
     let r = replay(&job.doc, job.doc.tol);
-    check_make_watched(&job.doc, &r, &limits(job.work), watch)
+    check_sides(&job.doc, &r, &limits(job.work), watch)
+}
+
+/// What the sides are called.
+fn names(doc: &Doc) -> Vec<String> {
+    let later = doc.stmts.iter().filter_map(|s| if let doc_core::Stmt::Side(s) = s.plain() { Some(format!("side {}", s.id)) } else { None });
+    core::iter::once("the first side".to_string()).chain(later).collect()
+}
+
+/// A later side's moves where the part stands in the design, its arcs in short straight ways, begun by nothing drawn.
+fn laid(moves: &[Move], f: &doc_core::make::Place) -> Vec<Move> {
+    let mut out = alloc::vec![Move::Home];
+    let mut from: Option<Vec3> = None;
+    for mv in moves {
+        match mv {
+            Move::Rapid { to } => out.push(Move::Rapid { to: f.at(to.x, to.y, to.z) }),
+            Move::Linear { to, feed } | Move::Arc { to, feed, .. } => {
+                let ways = from.map_or(alloc::vec![*to, *to], |a| if matches!(mv, Move::Arc { .. }) { points(mv, a, *to) } else { alloc::vec![a, *to] });
+                out.extend(ways[1..].iter().map(|q| Move::Linear { to: f.at(q.x, q.y, q.z), feed: *feed }));
+            }
+            _ => continue,
+        }
+        if let Move::Rapid { to } | Move::Linear { to, .. } | Move::Arc { to, .. } = mv {
+            from = Some(*to);
+        }
+    }
+    out
 }
 
 /// The view's keys: `q` opens the view (with no tool, pull, sketch or study open) or closes it; Esc closes it.
@@ -122,10 +155,14 @@ pub fn key<X: Face>(view: &mut View<X>, k: &str) -> Option<bool> {
     }
     let doc = d.journal.doc.clone();
     let r = replay(&doc, doc.tol);
-    let ops = |id: &str| doc.stmts.iter().any(|s| matches!(s.plain(), doc_core::Stmt::Op { id: o, .. } | doc_core::Stmt::From { id: o, .. } if o == id));
+    let ops = |id: &str| doc.stmts.iter().any(|s| matches!(s.plain(), doc_core::Stmt::Op { id: o, .. } | doc_core::Stmt::From { id: o, .. } if o == id) || matches!(s.plain(), doc_core::Stmt::Side(d) if d.id == id));
     let mut notes: Vec<String> = r.notes.iter().filter(|n| ops(&n.1)).map(|n| format!("{}: {}", n.1, n.2)).collect();
     let long = long(&doc, &r, &limits(view.make.work));
-    let (moves, said) = match r.program {
+    // MAKE-SIDES (SR1964): every side is made or none is shown; a first side may cut nothing.
+    let sided = !r.later.is_empty() || names(&doc).len() > 1;
+    let whole = r.program.filter(|_| !sided || !r.failures.iter().any(|f| ops(&f.id)));
+    let whole = whole.or_else(|| (sided && r.op_moves.is_empty() && !r.failures.iter().any(|f| ops(&f.id))).then(|| make_core::Program::new(make_core::Units::Mm)));
+    let (moves, said) = match whole {
         Some(p) => {
             view.make.job = Some(Job { doc: doc.clone(), work: view.make.work });
             // Drawn where the part stands.
@@ -137,7 +174,11 @@ pub fn key<X: Face>(view: &mut View<X>, k: &str) -> Option<bool> {
                     }
                 }
             }
-            (few_layers(moves, &mut notes), Said::Checking(0.0))
+            let mut moves = few_layers(moves, &mut notes);
+            for s in &r.later {
+                moves.extend(laid(s.program.as_ref().map_or(&[], |p| &p.moves), &s.at));
+            }
+            (moves, Said::Checking(0.0))
         }
         None => {
             let why = r.failures.iter().find(|f| ops(&f.id)).map(|f| format!("{}: {}", f.id, f.fault.words()));
@@ -206,20 +247,29 @@ pub fn lines<X: Face>(view: &View<X>) -> Vec<(String, bool)> {
             }
         }
         Said::Refused(w) => out.push((format!("no program: {w}"), true)),
-        Said::Checked(c) => {
-            let mm3 = |v: f64| doc_core::f64_text(libm::round(v));
-            let min = libm::ceil(c.stats().time_s / 60.0).max(1.0);
-            if c.laid() > 0.0 {
-                out.push((format!("checked: {} moves, at most {min} min of moving, {} mm3 of plastic", c.program().moves.len(), mm3(c.laid())), false));
-            } else {
-            out.push((format!("checked: {} moves, at most {min} min of moving, {} mm3 off, {} mm3 left on beyond the part", c.program().moves.len(), mm3(c.removed()), mm3(c.left())), false));
+        Said::Checked(c) => passed(&mut out, c),
+        Said::Sides(all) => {
+            for (name, c) in all {
+                out.push((format!("{name}:"), false));
+                passed(&mut out, c);
             }
-            out.push(("not checked:".to_string(), false));
-            out.extend(c.unchecked().iter().map(|w| (format!("- {w}"), false)));
         }
     }
     out.extend(s.notes.iter().map(|n| (n.clone(), false)));
     out
+}
+
+/// What a passed check says, and what it did not look at.
+fn passed(out: &mut Vec<(String, bool)>, c: &Checked) {
+    let mm3 = |v: f64| doc_core::f64_text(libm::round(v));
+    let min = libm::ceil(c.stats().time_s / 60.0).max(1.0);
+    if c.laid() > 0.0 {
+        out.push((format!("checked: {} moves, at most {min} min of moving, {} mm3 of plastic", c.program().moves.len(), mm3(c.laid())), false));
+    } else {
+    out.push((format!("checked: {} moves, at most {min} min of moving, {} mm3 off, {} mm3 left on beyond the part", c.program().moves.len(), mm3(c.removed()), mm3(c.left())), false));
+    }
+    out.push(("not checked:".to_string(), false));
+    out.extend(c.unchecked().iter().map(|w| (format!("- {w}"), false)));
 }
 
 /// The path over the part, then the lines.

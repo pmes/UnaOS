@@ -46,7 +46,7 @@ fn every_what() -> Vec<What> {
         What::HeatRest { heat: s("w") }, What::SwingOnFixed { support: s("f") }, What::SwingOnStillSupport { study: s("t1"), support: s("f") },
         What::SlidesWithFriction { contact: s("c1") }, What::StepOnFixed { support: s("f") }, What::SwingInSteps { study: s("t1"), item: s("load l") },
         What::StepOnKind { study: s("t1"), kind: s("modal"), item: s("load l") }, What::HeatSteps { heat: s("w"), step: 1, other: 2 },
-        What::AtWithoutConductance { contact: s("c1") }, What::SecondSetup,
+        What::AtWithoutConductance { contact: s("c1") }, What::SecondSetup, What::SideKeys("put the setup line before the first side"),
     ];
     // One of each: a variant that is not in the list above does not get past this match, or past the count.
     let kinds = |w: &What| match w {
@@ -61,12 +61,12 @@ fn every_what() -> Vec<What> {
         What::CycleOnKind { .. } => 47, What::ContactOnCycle { .. } => 48, What::SwingOnStill { .. } => 49, What::HeatKeys { .. } => 50, What::HeatOnKind { .. } => 51,
         What::HeatAndTemperature { .. } => 52, What::TimeAndReach { .. } => 53, What::TimeOnOther { .. } => 54, What::HeatRest { .. } => 55, What::SwingOnFixed { .. } => 56,
         What::SwingOnStillSupport { .. } => 57, What::SlidesWithFriction { .. } => 58, What::StepOnFixed { .. } => 59, What::SwingInSteps { .. } => 60, What::StepOnKind { .. } => 61, What::HeatSteps { .. } => 62, What::AtWithoutConductance { .. } => 63,
-        What::SecondSetup => 64,
+        What::SecondSetup => 64, What::SideKeys(_) => 65,
     };
     let mut got: Vec<i32> = all.iter().map(kinds).collect();
     got.sort();
     got.dedup();
-    assert_eq!(got, (0..=64).collect::<Vec<_>>(), "one of each is said");
+    assert_eq!(got, (0..=65).collect::<Vec<_>>(), "one of each is said");
     all
 }
 

@@ -282,7 +282,7 @@ pub fn read_with(text: &str, lib: &dyn Lib) -> Result<Doc, Refusal> {
 /// expression parsed and resolved, never evaluated, and kept), every later expression reads it. [`crate::replay_with`]'s.
 pub(crate) fn read_in(text: &str, lib: &dyn Lib, overrides: &BTreeMap<String, f64>) -> Result<Doc, Refusal> {
     let mut doc: Option<Doc> = None;
-    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, setup: false, photo: false, bodies: BTreeMap::new(), params: BTreeMap::new(), overrides: overrides.clone(), ents: BTreeMap::new(), at: 0, combining: BTreeMap::new(), lin: 0.0, materials: BTreeMap::new(), kinds: BTreeMap::new(), cycled: Vec::new(), touching: Vec::new(), ordered: BTreeMap::new(), standing: Vec::new(), heated: Vec::new(), heat_steps: BTreeMap::new(), warmed: BTreeMap::new(), sources: BTreeMap::new() }; // VUGDOCNAMES (SR1339): ents, at // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies; VUGDOCPARAM (SR1334): params
+    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, setup: false, side: false, fresh: false, photo: false, bodies: BTreeMap::new(), params: BTreeMap::new(), overrides: overrides.clone(), ents: BTreeMap::new(), at: 0, combining: BTreeMap::new(), lin: 0.0, materials: BTreeMap::new(), kinds: BTreeMap::new(), cycled: Vec::new(), touching: Vec::new(), ordered: BTreeMap::new(), standing: Vec::new(), heated: Vec::new(), heat_steps: BTreeMap::new(), warmed: BTreeMap::new(), sources: BTreeMap::new() }; // VUGDOCNAMES (SR1339): ents, at // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies; VUGDOCPARAM (SR1334): params
     for (n, raw) in text.split('\n').enumerate() {
         let line = n as u32 + 1;
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
@@ -365,6 +365,9 @@ struct State {
     machine: bool,
     stock: bool,
     setup: bool,
+    /// MAKE-SIDES (SR1964): a `side` line was read, and its machine line not yet.
+    side: bool,
+    fresh: bool,
     /// VUGDOCPHOTOREF (SR652): a `photo` statement was read (one per document).
     photo: bool,
     /// VUGDOCBOOL (SR1332): every body (opened by an extrude / revolve with `as=new`, or a boolean) and the boolean that
@@ -1174,7 +1177,8 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
         "heat" => words::heat(need_id(tid, line, vcol)?, f, st)?, // FEA-CONDUCTION (SR1736)
         "machine" => {
             let id = need_id(tid, line, vcol)?;
-            if st.machine {
+            // MAKE-SIDES (SR1964): a side may be cut on another machine.
+            if st.machine && !core::mem::take(&mut st.fresh) {
                 return Err(Refusal { line, col: vcol, what: What::SecondMachine });
             }
             let loaded = match f.opt("loaded") {
@@ -1216,6 +1220,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                 lib: None, // VUGMAKEMACHINELIB (SR544)
             })
         }
+        "side" => ops::side(need_id(tid, line, vcol)?, f, st, vcol)?, // MAKE-SIDES (SR1964)
         "axis" | "tool" | "stock" | "fixture" | "setup" | "holder" | "nose" => {
             no_id(&tid, line)?;
             if !st.machine {
@@ -1371,7 +1376,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
 }
 
 /// VUGDOCPARAM (SR1334): every verb `statement` types besides the constraints (an unknown one is `UnknownVerb`).
-const VERBS: [&str; 42] = [
+const VERBS: [&str; 43] = [
     "sketch", "point", "line", "circle", "arc", "extrude", "revolve", "boolean", "machine", "axis", "tool", "stock",
     "fixture", "drill", "contour", "pocket", "face", "print_layers", "laser_cut", "slice", "rest", "turn", "fillet", "chamfer",
     "scan", "photo", "param", "pattern", "mirror", // VUGPATTERN (SR1351)
@@ -1383,6 +1388,7 @@ const VERBS: [&str; 42] = [
     "sweep", // SWEEP-PATH (SR1629)
     "thread", // THREAD-CALLOUT (SR1671)
     "setup", // MAKE-VERIFY (SR1955)
+    "side", // MAKE-SIDES (SR1964)
     "holder", "nose", // MAKE-HOLDER (SR1963)
 ];
 

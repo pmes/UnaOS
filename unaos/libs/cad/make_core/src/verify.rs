@@ -24,6 +24,7 @@ use crate::geom::{Length, Tol, Vec2, Vec3, Xy};
 use crate::machine::{Machine, MachineKind, Stock, StockShape};
 use crate::program::{Move, Program};
 use crate::review::{Ask, Review, review};
+use crate::side::After;
 use crate::sim::{self, SimParams, SimRefusal, StockSdf};
 use crate::validate::{Refusal, Stats, check};
 
@@ -238,18 +239,24 @@ fn cannot(e: SimRefusal) -> Refusal {
     }
 }
 
-fn frame(p: &Program, m: &Machine, setup: &Setup, part: &[[Vec3; 3]], limits: &Limits, tol: Tol) -> Result<(StockSdf, Forecast, SimParams), Refusal> {
+fn frame(p: &Program, m: &Machine, setup: &Setup, after: &After, part: &[[Vec3; 3]], limits: &Limits, tol: Tol) -> Result<(StockSdf, Forecast, SimParams), Refusal> {
     let st = m.stock.ok_or(Refusal::NotCheckable { what: "no stock" })?;
     let params = SimParams { cell: limits.cell, max_cells: limits.max_cells, ..SimParams::default() };
     let h = sim::cell_of(p, m, limits.cell, tol).map_err(cannot)?;
     let f = StockSdf::frame(&st, h, limits.max_cells, true).map_err(cannot)?;
     let nodes = f.dims().iter().map(|n| *n as u64).product();
     let work = sim::work(p, m, setup, &f, params, tol).map_err(cannot)?.saturating_mul(2).saturating_add(f.part_work(part));
+    let work = if after.before.is_empty() { work } else { work.saturating_add(f.left_work(after.before, 0.25 * h, tol).map_err(cannot)?) };
     Ok((f, Forecast { cell: h, nodes, work }, params))
 }
 
 /// What [`verify`] would take in `setup`. Refused where the lattice alone passes `limits.max_cells`; `limits.max_work` is only read by [`verify`].
 pub fn forecast(p: &Program, m: &Machine, setup: &Setup, part: &[[Vec3; 3]], limits: &Limits, tol: Tol) -> Result<Forecast, Refusal> {
+    forecast_after(p, m, setup, &After::default(), part, limits, tol)
+}
+
+/// [`forecast`] of a later side ([`verify_after`]).
+pub fn forecast_after(p: &Program, m: &Machine, setup: &Setup, after: &After, part: &[[Vec3; 3]], limits: &Limits, tol: Tol) -> Result<Forecast, Refusal> {
     if m.kind == MachineKind::Lathe2 {
         return crate::lathe::frame(p, m, part, limits, tol);
     }
@@ -257,7 +264,7 @@ pub fn forecast(p: &Program, m: &Machine, setup: &Setup, part: &[[Vec3; 3]], lim
         // The printer's own figures: `Setup::print`, which a forecast without a setup does not have ([`verify`] forecasts with it).
         return Ok(Forecast { cell: limits.part_err, nodes: p.moves.len() as u64, work: 200 * p.moves.len() as u64 });
     }
-    frame(p, m, setup, part, limits, tol).map(|f| f.1)
+    frame(p, m, setup, after, part, limits, tol).map(|f| f.1)
 }
 
 /// `p` held against `m`'s stock, clamps and tools in `setup`, and against the finished `part` (closed, its triangles facing out, in
@@ -276,6 +283,27 @@ pub fn verify_watched(
     tol: Tol,
     watch: &mut dyn FnMut(f64) -> bool,
 ) -> Result<Checked, Refusal> {
+    verify_after(p, m, setup, &After::default(), part, limits, tol, watch)
+}
+
+/// [`verify_watched`] of a side that others were cut before (MAKE-SIDES, LEDGER SR1964): the metal is what they have left, not the stock, for
+/// the tool, for its fast moves and for what stands above it. `m`'s stock is the box that metal lies in, which the arithmetic is held to.
+/// A mill's only. What is taken for granted of the sides before goes first among what was not checked.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_after(
+    p: &Program,
+    m: &Machine,
+    setup: &Setup,
+    after: &After,
+    part: &[[Vec3; 3]],
+    limits: &Limits,
+    tol: Tol,
+    watch: &mut dyn FnMut(f64) -> bool,
+) -> Result<Checked, Refusal> {
+    let later = !after.before.is_empty();
+    if later && (m.kind != MachineKind::Mill3 || after.said.is_empty() || !after.before.iter().all(|b| b.to.rigid())) {
+        return Err(Refusal::NotCheckable { what: "a later side" });
+    }
     let mut bad = Vec::new();
     let stats = setup_check(p, m, setup, tol, &mut bad);
     if let Some(r) = bad.into_iter().next() {
@@ -313,14 +341,15 @@ pub fn verify_watched(
         let f = Found { removed: h.removed, left: h.left, cell: fc.cell, sees_face: h.sees, ..Found::default() };
         return Ok(Checked::new(p, m, stats, f, unchecked, limits.of, tol));
     }
-    let (f, fc, params) = frame(p, m, setup, part, limits, tol)?;
+    let (f, fc, params) = frame(p, m, setup, after, part, limits, tol)?;
     if fc.work > limits.max_work {
         return Err(Refusal::CheckTooLarge { needs: fc.work, max: limits.max_work });
     }
 
     // The stock, cut.
-    let stock = f.clone().filled(&st);
-    let (cut, _, touch) = sim::run(p, m, stock, &[], setup, params, tol, &mut |f| watch(0.4 * f)).map_err(cannot)?;
+    let stock = if later { f.clone().left(after.before, 0.25 * fc.cell, tol, &mut |s| watch(0.1 * s)).map_err(cannot)? } else { f.clone().filled(&st) };
+    let from = if later { 0.1 } else { 0.0 };
+    let (cut, _, touch) = sim::run(p, m, stock, &[], setup, params, tol, &mut |f| watch(from + (0.4 - from) * f)).map_err(cannot)?;
     if let Some(t) = touch {
         // Whose metal it is: the finished part's, where that lies as near.
         let near = crate::holder::near(fc.cell);
@@ -373,7 +402,8 @@ pub fn verify_watched(
     }
     let left = (cut.remaining_mm3() - part_volume).max(0.0);
     let f = Found { removed: cut.removed_mm3, left, laid: 0.0, cell: fc.cell, sees_face, sees_edge: SEES_EDGE };
-    let unchecked = unchecked(&f, p, m, setup);
+    let mut unchecked = unchecked(&f, p, m, setup);
+    unchecked.splice(0..0, after.said.iter().cloned());
     Ok(Checked::new(p, m, stats, f, unchecked, limits.of, tol))
 }
 

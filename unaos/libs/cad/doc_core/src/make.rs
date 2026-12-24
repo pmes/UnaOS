@@ -17,6 +17,8 @@ use crate::replay::Replay;
 use crate::{Doc, Stmt};
 /// The types a face draws and shows (it names make_core through the document: no dependency of its own).
 pub use make_core;
+/// Where a side's frame stands in the design: what a face draws its program by.
+pub use brep_core::Frame as Place;
 
 use make_core::{Checked, Forecast, Limits, Machine, Op, Program, Refusal, Setup};
 
@@ -121,19 +123,26 @@ pub fn long(doc: &Doc, r: &Replay, limits: &Limits) -> Long {
             crossed && places > CUT_ACROSS
         })
     };
-    let homes: Vec<&str> = r.op_moves.iter().map(|o| body_of(doc, &o.on)).collect();
+    let homes: Vec<&str> = r.op_moves.iter().chain(r.later.iter().flat_map(|s| &s.op_moves)).map(|o| body_of(doc, &o.on)).collect();
     let cutting = match (&r.program, crate::machine_of(doc)) {
         (Some(p), Some(m)) => make_core::forecast(p, &m, &setup_of(doc), &[], limits, doc.tol).is_ok_and(|f| f.work > TWO_SECONDS),
         _ => false,
     };
+    let cutting = cutting || (0..r.later.len()).any(|k| later(doc, r, k, &mut |p, m, u, a| make_core::forecast_after(p, m, u, a, &[], limits, doc.tol)).is_some_and(|f| f.is_ok_and(|f| f.work > TWO_SECONDS)));
     Long { meshing: r.bodies.iter().any(|b| homes.contains(&b.id.as_str()) && slow(&b.brep)), cutting }
 }
 
 /// The document's `setup` (all of it absent: nothing free under the stock).
 pub fn setup_of(doc: &Doc) -> Setup {
-    let mut u = doc.stmts.iter().find_map(|s| if let Stmt::Setup(u) = s.evaluated() { Some(u.clone()) } else { None }).unwrap_or_default();
+    // MAKE-SIDES (SR1964): the first side's.
+    setup_in(&doc.stmts[..crate::sides::ranges(doc)[0].2])
+}
+
+/// The setup one side's own statements make.
+pub(crate) fn setup_in(stmts: &[Stmt]) -> Setup {
+    let mut u = stmts.iter().find_map(|s| if let Stmt::Setup(u) = s.evaluated() { Some(u.clone()) } else { None }).unwrap_or_default();
     // MAKE-HOLDER (SR1963).
-    for s in &doc.stmts {
+    for s in stmts {
         match s.evaluated() {
             Stmt::Holder(k) => u.holders.push(k.clone()),
             Stmt::Nose(n) => u.nose.extend(n),
@@ -141,7 +150,7 @@ pub fn setup_of(doc: &Doc) -> Setup {
         }
     }
     // MAKE-PRINT (SR1961): what a printed part is held to stands on the slice itself.
-    u.print = doc.stmts.iter().find_map(|s| if let Stmt::From { op: crate::follow::FromOp::Slice { print, .. }, .. } = s.evaluated() { Some(*print) } else { None });
+    u.print = stmts.iter().find_map(|s| if let Stmt::From { op: crate::follow::FromOp::Slice { print, .. }, .. } = s.evaluated() { Some(*print) } else { None });
     u
 }
 
@@ -175,10 +184,18 @@ pub(crate) fn body_of<'d>(doc: &'d Doc, id: &'d str) -> &'d str {
 
 /// The document's program with the machine and the part's triangles, or why there is none to check.
 fn taken(doc: &Doc, r: &Replay) -> Result<(Machine, Program, Vec<[make_core::Vec3; 3]>), MakeFault> {
-    let none = |what| MakeFault { line: 0, id: String::new(), refusal: Refusal::NotCheckable { what } };
     let p = r.program.clone().ok_or(none("no program"))?;
     let m = crate::machine_of(doc).ok_or(none("no program"))?;
-    let mut bodies: Vec<&str> = r.op_moves.iter().map(|o| body_of(doc, &o.on)).collect();
+    Ok((m, p, part(doc, r, &r.op_moves, r.make_at)?))
+}
+
+fn none(what: &'static str) -> MakeFault {
+    MakeFault { line: 0, id: String::new(), refusal: Refusal::NotCheckable { what } }
+}
+
+/// The finished part the operations `ops` cut, as triangles in the frame `at`; None: the design's.
+fn part(doc: &Doc, r: &Replay, ops: &[OpMoves], frame: Option<brep_core::Frame>) -> Result<Vec<[make_core::Vec3; 3]>, MakeFault> {
+    let mut bodies: Vec<&str> = ops.iter().map(|o| body_of(doc, &o.on)).collect();
     bodies.sort_unstable();
     bodies.dedup();
     let [one] = bodies[..] else { return Err(none("several parts")) };
@@ -187,12 +204,57 @@ fn taken(doc: &Doc, r: &Replay) -> Result<(Machine, Program, Vec<[make_core::Vec
     // In the program's own frame, where it has one.
     let at = |i: u32| {
         let q = t.mesh.positions[i as usize];
-        r.make_at.map_or(q, |f| {
+        frame.map_or(q, |f| {
             let (x, y, z) = f.local(q);
             brep_core::Vec3::new(x, y, z)
         })
     };
-    Ok((m, p, t.mesh.triangles.iter().map(|t| [at(t[0]), at(t[1]), at(t[2])]).collect()))
+    Ok(t.mesh.triangles.iter().map(|t| [at(t[0]), at(t[1]), at(t[2])]).collect())
+}
+
+/// MAKE-SIDES (SR1964): `f` told the later side `k`: its program, its machine, its setup and what it stands on. None where a side before
+/// it, or it, has no program.
+fn later<T>(doc: &Doc, r: &Replay, k: usize, f: &mut dyn FnMut(&Program, &Machine, &Setup, &make_core::After) -> T) -> Option<T> {
+    let side = &r.later[k];
+    let first = (crate::machine_of(doc)?, setup_of(doc));
+    let mut before = Vec::new();
+    // (A first side with nothing to cut leaves its stock as it is.)
+    let still = Program::new(first.0.units);
+    let program = match &r.program {
+        Some(p) => p,
+        None if r.op_moves.is_empty() && !r.failures.iter().any(|f| f.line < side.line) => &still,
+        None => return None,
+    };
+    before.push(make_core::Before { program, machine: &first.0, setup: &first.1, to: crate::sides::carry(&side.at, r.make_at.as_ref()) });
+    for b in &r.later[..k] {
+        before.push(make_core::Before { program: b.program.as_ref()?, machine: &b.machine, setup: &b.setup, to: crate::sides::carry(&side.at, Some(&b.at)) });
+    }
+    let names: Vec<&str> = core::iter::once("the first side").chain(r.later[..k].iter().map(|s| s.id.as_str())).collect();
+    let said = [alloc::format!("{} is taken to have been run to its end, and the part to be set down for side {} just so: {}", names.join(", then "), side.id, side.said)];
+    Some(f(side.program.as_ref()?, &side.machine, &side.setup, &make_core::After { before: &before, said: &said }))
+}
+
+/// Every side held in turn, the first as [`check_make`] holds it, each later one against what the ones before it left (MAKE-SIDES SR1964): a
+/// [`Checked`] each, in order, or the first refusal. A document of one side gives one.
+pub fn check_sides(doc: &Doc, r: &Replay, limits: &Limits, watch: &mut dyn FnMut(f64) -> bool) -> Result<Vec<Checked>, MakeFault> {
+    let n = 1.0 + r.later.len() as f64;
+    let mut out = Vec::new();
+    // A first side that cuts nothing has nothing to check.
+    if r.program.is_some() || r.later.is_empty() || !r.op_moves.is_empty() || !r.failures.is_empty() {
+        out.push(check_make_watched(doc, r, limits, &mut |f| watch(f / n))?);
+    }
+    let limits = &Limits { of: Some(source(doc)), ..*limits };
+    // A side whose line itself was refused is not among them: what would be cut after it is not known.
+    if r.later.len() + 1 != crate::sides::ranges(doc).len() {
+        return Err(none("no program"));
+    }
+    for (k, side) in r.later.iter().enumerate() {
+        let part = part(doc, r, &side.op_moves, Some(side.at))?;
+        let done = |f: f64| (1.0 + k as f64 + f) / n;
+        let c = later(doc, r, k, &mut |p, m, u, a| make_core::verify_after(p, m, u, a, &part, limits, doc.tol, &mut |f| watch(done(f)))).ok_or(none("no program"))?;
+        out.push(c.map_err(|e| blamed(&side.op_moves, e))?);
+    }
+    Ok(out)
 }
 
 /// What [`check_make`] would take, before it is made.
@@ -215,9 +277,13 @@ pub fn check_make_watched(doc: &Doc, r: &Replay, limits: &Limits, watch: &mut dy
 }
 
 /// `e` with the operation whose move it names, its moves counted from that operation's first.
-fn blame(r: &Replay, mut e: Refusal) -> MakeFault {
+fn blame(r: &Replay, e: Refusal) -> MakeFault {
+    blamed(&r.op_moves, e)
+}
+
+fn blamed(ops: &[OpMoves], mut e: Refusal) -> MakeFault {
     let o = e.at_mut().and_then(|at| {
-        let o = r.op_moves.iter().find(|o| (o.from..o.to).contains(at))?;
+        let o = ops.iter().find(|o| (o.from..o.to).contains(at))?;
         *at -= o.from;
         Some(o)
     });

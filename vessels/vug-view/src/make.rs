@@ -16,7 +16,7 @@ use vugface_core::make::{Job, execute};
 /// What the thread sends back.
 pub enum Msg {
     Progress(f64),
-    Done(Result<doc_core::make::make_core::Checked, doc_core::make::MakeFault>),
+    Done(Result<Vec<doc_core::make::make_core::Checked>, doc_core::make::MakeFault>),
 }
 
 /// A check running on its own thread.

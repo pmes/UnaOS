@@ -108,3 +108,27 @@ fn a_long_check_says_so_before_it_is_begun() {
     assert!(t.starts_with("making: checking the program against the stock and the part, 0 percent\nlaying this part out takes more than two seconds, and that stretch cannot be stopped once begun"), "{t}");
     assert!(f.v.make.take_job().is_some(), "left, not begun");
 }
+
+/// MAKE-SIDES (SR1964): both sides' answers under their names, and the second's path where the part stands in the drawing.
+#[test]
+fn a_document_of_two_sides_says_both_and_draws_both() {
+    let t = std::fs::read_to_string(format!("{}/../../../../docs/dev/evidence/wave36-seat/vugmake2/parts/03-flange-two-sides.vug", env!("CARGO_MANIFEST_DIR"))).expect("the document");
+    let mut f = open(&t);
+    make(&mut f);
+    let s = said(&f);
+    assert!(s.starts_with("the first side:\nchecked: "), "{s}");
+    let i = s.find("\nside back:\nchecked: ").expect("the second side");
+    assert!(s[i..].contains("\nnot checked:\n- the first side is taken to have been run to its end, and the part to be set down for side back just so: "), "{s}");
+    // The seats are cut from below the drawing's plate: their floors at 6, their ways in under 0.
+    use doc_core::make::make_core::Move;
+    let shown = f.v.make.shown.as_ref().unwrap();
+    let cut: Vec<f64> = shown.moves.iter().filter_map(|m| if let Move::Linear { to, .. } = m { Some(to.z) } else { None }).collect();
+    let at = shown.moves.iter().position(|m| *m == Move::Home).expect("between the two");
+    assert!(shown.moves[at..].iter().all(|m| !matches!(m, Move::Arc { .. })) && cut.iter().any(|z| (z - 6.0).abs() < 1e-9));
+    let fast: Vec<f64> = shown.moves[at..].iter().filter_map(|m| if let Move::Rapid { to } = m { Some(to.z) } else { None }).collect();
+    assert!(fast.iter().all(|z| *z <= 0.0) && fast.contains(&-30.0), "{fast:?}");
+    // A step of the second side that is not made is what is said.
+    let mut f = open(&t.replace("tool number=2 kind=flat_end dc=6 ", "tool number=2 kind=flat_end dc=12 "));
+    make(&mut f);
+    assert!(said(&f).starts_with("no program: seats: "), "{}", said(&f));
+}

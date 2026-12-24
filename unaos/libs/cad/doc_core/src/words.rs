@@ -162,7 +162,7 @@ impl What {
             }
             What::Modes { study, asked } => format!("study {study} asks for {asked} modes; a study takes 1 to 20"),
             What::UnknownStd(name) => format!("no size {name} in the table (ISO 273, M1.6 to M30); write the diameter as d=<mm>"),
-            What::HoleKeys(s) | What::ThreadKeys(s) => (*s).into(),
+            What::HoleKeys(s) | What::ThreadKeys(s) | What::SideKeys(s) => (*s).into(),
             What::ModesOnStatic { study } => format!("study {study} has modes= but no kind=; modes are for kind=modal or kind=buckling"),
             What::KindOfSeveral { study, kind, contact } => format!("contact {contact} is in study {study}, which is kind={kind}: how much of a contact is pressed changes with the load, so there is no one stiffness for a frequency or a buckling; without the contact the two bodies are glued, and that is answered"),
             What::ContactBodies { contact, found } => format!("contact {contact} is between two bodies, and of= names {found}; write of=[<body> <body>]"),
@@ -379,6 +379,7 @@ pub(crate) fn make_words(e: &make_core::Refusal) -> String {
         M::PlasticOutside { at, z } => format!("move {} lays plastic outside the body, {} mm above the bed; slice the body again", at + 1, mm(*z)),
         M::NotCheckable { what } => match *what {
             "no stock" => "there is no stock in the document, so the program cannot be checked against it; add a stock line",
+            "a later side" => "this side cannot be checked, since the sides before it are not known; check the document from its first side",
             "no program" => "there is no program to check; add an operation, or mend the ones that failed",
             "no printing figures" => "nothing in the document says how the part is to be printed; use slice on=<body>",
             "several parts" => "the operations cut more than one body, and one is checked at a time; keep one body a document",

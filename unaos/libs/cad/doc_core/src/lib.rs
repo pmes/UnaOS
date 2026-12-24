@@ -139,6 +139,7 @@ mod study; // VUGSTUDYSOLVE (SR1371)
 mod suggest;
 pub mod sweep; // SWEEP-PATH (SR1629)
 pub mod thread; // THREAD-CALLOUT (SR1671)
+pub mod sides; // MAKE-SIDES (SR1964)
 mod words; // DEBUG-NAMES (SR1758)
 mod write;
 
@@ -327,6 +328,9 @@ pub enum Stmt {
     /// An older build refuses both `UnknownVerb`.
     Holder(make_core::Holder),
     Nose(Vec<make_core::Section>),
+    /// MAKE-SIDES (SR1964): `side <id> down=<face> | up=[x y z] zero=[x y z] ..`: the part set down again; what stands after it is cut there
+    /// ([`sides`]). An older build refuses it `UnknownVerb`.
+    Side(sides::Side),
     /// An Op on a feature (BP-vug-3); the refused variants are data like the rest.
     Op { id: String, on: String, op: Op },
     /// MAKE-FOLLOW (SR1957): an operation that takes its places, outline and depth from the feature `on` at replay ([`follow`]). An older
@@ -685,6 +689,7 @@ impl Stmt {
             Stmt::Referenced { edit, .. } => edit.id(), // VUGDOCNAMES (SR1339)
             Stmt::Pattern { id, .. } | Stmt::Mirror { id, .. } => Some(id), // VUGPATTERN (SR1351)
             Stmt::Shell { id, .. } => Some(id), // SHELL (SR1552)
+            Stmt::Side(s) => Some(&s.id), // MAKE-SIDES (SR1964)
             Stmt::Hole { id, .. } => Some(id), // VUG-HOLE-FEATURE (SR1560)
             Stmt::Contact { id, .. } => Some(id), // FEA-CONTACT (SR1636)
             Stmt::Thread { id, .. } => Some(id), // THREAD-CALLOUT (SR1671)
@@ -768,7 +773,7 @@ impl Stmt {
             | Stmt::Tool(_)
             | Stmt::Stock(_)
             | Stmt::Fixture(_)
-            | Stmt::Setup(_) | Stmt::Holder(_) | Stmt::Nose(_)
+            | Stmt::Setup(_) | Stmt::Holder(_) | Stmt::Nose(_) | Stmt::Side(_)
             | Stmt::Scan { .. } | Stmt::Photo { .. } => Vec::new(), // VUGDOCPHOTOREF (SR652)
         }
     }
@@ -845,6 +850,8 @@ pub enum What {
     /// A second stock for the one machine.
     SecondStock,
     SecondSetup,
+    /// MAKE-SIDES (SR1964): what a `side` line, or a line after one, cannot say.
+    SideKeys(&'static str),
     /// An axis / tool / stock / fixture before the machine it belongs to.
     Orphan,
     /// A token where `key=value` is expected.

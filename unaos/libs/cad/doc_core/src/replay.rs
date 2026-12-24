@@ -170,6 +170,8 @@ pub struct Replay {
     /// MAKE-TURN (SR1959): where the program's own frame stands in the design, where that is not the design's (a lathe's: Z the axis of
     /// the shaft, 0 at its free end).
     pub make_at: Option<Frame>,
+    /// MAKE-SIDES (SR1964): the sides after the first, in order; `program`, `op_moves` and `make_at` are the first one's.
+    pub later: Vec<crate::sides::SideOut>,
     pub failures: Vec<Failure>,
     /// RIM-OPENED (SR1752): what a statement did beyond what it names, in words: (line, id, sentence).
     pub notes: Vec<(u32, String, String)>,
@@ -601,78 +603,14 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
     threads(&mut r, doc, bt, &ids); // THREAD-CALLOUT (SR1671): on the final bodies too, before the studies that speak of them
     studies(&mut r, doc, &by_id, &work, bt, &ids); // VUGSTUDY (SR1370): the studies on the final bodies
 
-    // 4. The Make: the one machine, then each Op in order with the tool the previous Op left in the spindle.
-    let machine: Option<Machine> = machine_of(doc); // VUGMAKEMACHINELIB (SR544): the one Machine assembly
-    let mt = make_tol(tol);
-    let mut program: Option<Program> = None;
-    let mut all = true;
-    let mut cur = machine.clone();
-    let setup = crate::make::setup_of(doc);
-    for (i, s) in doc.stmts.iter().enumerate() {
-        let (id, on) = match s {
-            Stmt::Op { id, on, .. } | Stmt::From { id, on, .. } => (id, on),
-            _ => continue,
-        };
-        let line = doc.line(i);
-        let Some(m) = cur.as_mut() else {
-            fail(&mut r, line, id, Fault::NoMachine);
-            all = false;
-            continue;
-        };
-        if !built.contains(on) {
-            fail(&mut r, line, id, Fault::Upstream(on.clone()));
-            all = false;
-            continue;
-        }
-        // MAKE-FOLLOW (SR1957): a short form's figures are the design's, as it stands now.
-        let made: Result<(Program, Vec<String>, Option<Frame>), Fault> = match s {
-            Stmt::Op { op, .. } => make_core::generate(op, m, mt).map(|p| (p, Vec::new(), None)).map_err(Fault::Make),
-            Stmt::From { op, .. } => {
-                let lent = crate::follow::Lent { doc, bodies: &r.bodies, holes: &holes, profile: &|f| swept(f, &by_id, &work, bt, &ids) };
-                crate::follow::made(&lent, op, on, m, bt)
-            }
-            _ => continue,
-        };
-        // MAKE-TURN (SR1959): one side of one shaft a document.
-        let made = made.and_then(|(p, n, at)| match (&r.make_at, &at) {
-            (Some(a), Some(b)) if (a.o - b.o).mag() > bt.lin || (a.z - b.z).mag() > bt.ang => Err(Fault::Follow(String::from(crate::turning::ONE_SIDE))),
-            _ => {
-                r.make_at = r.make_at.or(at);
-                r.notes.extend(n.into_iter().map(|w| (line, id.clone(), w)));
-                Ok(p)
-            }
-        });
-        match made {
-            Ok(p) => {
-                // MAKE-VERIFY (SR1955): held against the machine and the setup by arithmetic, here at every edit.
-                let mut bad = Vec::new();
-                make_core::setup_check(&p, m, &setup, mt, &mut bad);
-                if let Some(e) = bad.into_iter().next() {
-                    fail(&mut r, line, id, Fault::Make(e));
-                    all = false;
-                    continue;
-                }
-                if let Some(w) = if let Stmt::Op { op, .. } = s { crate::make::ramp_note(op, m, &p, mt) } else { None } {
-                    r.notes.push((line, id.clone(), w));
-                }
-                for mv in &p.moves {
-                    if let Move::ToolChange { tool } = mv {
-                        m.loaded = Some(*tool);
-                    }
-                }
-                let whole = program.get_or_insert_with(|| Program::new(m.units));
-                let from = whole.moves.len();
-                // A lathe's mode is said once, first (MAKE-TURN SR1959).
-                whole.moves.extend(p.moves.into_iter().filter(|mv| from == 0 || *mv != make_core::Move::Lathe));
-                r.op_moves.push(crate::make::OpMoves { line, id: id.clone(), on: on.clone(), from, to: whole.moves.len() });
-            }
-            Err(e) => {
-                fail(&mut r, line, id, e);
-                all = false;
-            }
-        }
-    }
-    r.program = if all { program } else { None };
+    // 4. The Make (MAKE-SIDES, SR1964: sides.rs): each side's machine, then its Ops in order.
+    let built = |id: &str| built.contains(id);
+    let profile = |f: &Stmt| swept(f, &by_id, &work, bt, &ids);
+    let face = |b: &Brep, w: &str, at: usize| {
+        let rf = study_face(b, w, at, &ids, bt)?;
+        b.resolve_face(&rf).map(|f| f as usize).map_err(|_| Fault::BadFaceWord { name: unbracket(w), what: "no one face" })
+    };
+    crate::sides::make(&mut r, &crate::sides::Whole { doc, holes: &holes, built: &built, profile: &profile, face: &face }, bt);
 
     // 5. The solved sketches move out last (the features above read them in place).
     for wk in work {
@@ -1143,9 +1081,28 @@ fn upgrade_stmt(s: &mut Stmt, at: usize, r: &Replay, ids: &Ids) {
 /// line, so a part naming a library gives the SAME `Machine` (and `Machine::digest`) as the inline form. Replay's
 /// step 4 reads it; a face or tool reviewing the Program reads it too.
 pub fn machine_of(doc: &Doc) -> Option<Machine> {
+    // MAKE-SIDES (SR1964): the first side's.
+    machine_in(&doc.stmts[..crate::sides::ranges(doc)[0].2])
+}
+
+/// The machine one side's own statements make; None where they name none.
+pub(crate) fn machine_in(stmts: &[Stmt]) -> Option<Machine> {
     let mut machine: Option<Machine> = None;
-    for s in &doc.stmts {
+    for s in stmts {
         fold_machine(&mut machine, s.plain()); // VUGDOCPARAM (SR1334): a driven machine / axis / tool / stock / fixture
+    }
+    machine
+}
+
+/// The machine `m` of the side before with this side's own lines, where they name no machine: tools and axes more, its own clamps for the
+/// others.
+pub(crate) fn machine_more(stmts: &[Stmt], m: &Machine) -> Option<Machine> {
+    if stmts.iter().any(|s| matches!(s.plain(), Stmt::Machine(_))) {
+        return None;
+    }
+    let mut machine = Some(Machine { fixtures: Vec::new(), ..m.clone() });
+    for s in stmts {
+        fold_machine(&mut machine, s.plain());
     }
     machine
 }

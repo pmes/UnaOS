@@ -53,6 +53,23 @@ pub(crate) struct Lent<'a> {
     pub bodies: &'a [BodyOut],
     pub holes: &'a Holes,
     pub profile: &'a dyn Fn(&Stmt) -> Result<(Profile, Frame), Fault>,
+    /// MAKE-SIDES (SR1964): the motion from the design into a later side's frame, which `bodies` stand in already; None: the first side's,
+    /// the design's own.
+    pub turn: Option<brep_core::Transform>,
+}
+
+impl Lent<'_> {
+    fn way(&self, v: Vec3) -> Vec3 {
+        self.turn.map_or(v, |t| t.apply_vector(v))
+    }
+    fn point(&self, p: Vec3) -> Vec3 {
+        self.turn.map_or(p, |t| t.apply_point(p))
+    }
+    /// How a hole stands on this side: its mouth, the way into the body and the way a slot points.
+    fn stands<'p>(&self, p: &'p crate::hole::Placed) -> (Vec3, Vec3, Vec3, &'p crate::hole::Hole) {
+        let (mouth, into, way, h) = p.stands();
+        (self.point(mouth), self.way(into), self.way(way), h)
+    }
 }
 
 pub(crate) fn no(s: String) -> Fault {
@@ -186,6 +203,10 @@ pub(crate) fn follow(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol)
         Some(Stmt::Pattern { of, kind, count, .. }) => (of.as_str(), find(of), places(kind, *count)),
         f => (on, f, one),
     };
+    let at = match lent.turn {
+        Some(t) => at.into_iter().map(|g| crate::sides::turned(g, t)).collect::<Result<Vec<_>, _>>()?,
+        None => at,
+    };
     let home = crate::make::body_of(lent.doc, on);
     let body = &lent.bodies.iter().find(|b| b.id == home).ok_or(Fault::Upstream(home.into()))?.brep;
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -195,13 +216,13 @@ pub(crate) fn follow(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol)
     let top = m.stock.map_or(hi, |s| s.aabb().max.z.max(hi));
     let up = |w: Vec3| libm::hypot(w.x, w.y) <= 10.0 * tol.ang * w.mag();
     let turned = |what: &str| no(alloc::format!("{name} does not open upwards, so this machine cannot reach it from above; turn the part over or on its side, which is a second setup: {what}"));
-    let far = "a document of its own, the body turned";
+    let far = "put this step after a side line (side <id> down=<the face it then stands on> zero=[x y z])";
     match how {
         FromOp::Drill { peck, tool, feeds } => {
             let Some(p) = lent.holes.get(name) else {
                 return Err(no(alloc::format!("{on} is not a hole; drill a hole or a pattern of one, or type points=, top= and depth=")));
             };
-            let (mouth, into, _, h) = p.stands();
+            let (mouth, into, _, h) = lent.stands(p);
             let t = m.tool(*tool).ok_or(Fault::Make(make_core::Refusal::UnknownTool { at: 0, tool: *tool }))?;
             let d = h.size.mm();
             if t.kind != ToolKind::Drill {
@@ -258,7 +279,7 @@ pub(crate) fn follow(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol)
             }
             // The loops where the feature stands, and the heights it runs between.
             let (loops, ends): (Vec<Vec<Vec3>>, [Vec3; 2]) = if let Some(p) = lent.holes.get(name) {
-                let (mouth, into, way, h) = p.stands();
+                let (mouth, into, way, h) = lent.stands(p);
                 // The counterbore where there is one, the bore being a drill's; else the bore.
                 let (d, deep) = match h.head {
                     Head::Plain => (h.size.mm(), h.depth),
@@ -296,8 +317,9 @@ pub(crate) fn follow(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol)
                     return Err(no(alloc::format!("the walls of {name} lean, and this step cuts upright ones; take taper= out, or cut it another way")));
                 }
                 let (p, fr) = (lent.profile)(f)?;
+                let fr = Frame { o: lent.point(fr.o), x: lent.way(fr.x), y: lent.way(fr.y), z: lent.way(fr.z) };
                 let world = |l: &Loop| leaving(l, *chord).iter().map(|q| fr.at(q.x, q.y, 0.0)).collect::<Vec<_>>();
-                let d = Vec3::new(dir[0], dir[1], dir[2]);
+                let d = lent.way(Vec3::new(dir[0], dir[1], dir[2]));
                 if !up(fr.z) {
                     return Err(turned(far));
                 }

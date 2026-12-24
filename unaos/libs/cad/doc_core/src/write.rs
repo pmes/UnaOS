@@ -402,6 +402,26 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             w.out.push_str("nose");
             w.stack(s);
         }
+        // MAKE-SIDES (SR1964)
+        Stmt::Side(s) => {
+            w.head("side", &s.id);
+            if let Some(d) = &s.down {
+                w.w("down", d);
+            }
+            if let Some(u) = &s.up {
+                w.arr("up", u);
+            }
+            w.arr("zero", &s.zero);
+            if let Some(x) = &s.x {
+                w.arr("x", x);
+            }
+            if let Some(d) = &s.stop {
+                w.w("stop", d);
+            }
+            if s.under != 0.0 {
+                w.f("under", s.under);
+            }
+        }
         Stmt::Op { id, on, op } => write_op(w, id, on, op),
         // MAKE-FOLLOW (SR1957): the short form, its keys in the typed form's order.
         Stmt::From { id, on, op } => {
