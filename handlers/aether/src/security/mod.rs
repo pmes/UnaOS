@@ -21,7 +21,7 @@
 //!   gates the loader calls, the navigation headers, and [`may_embed`] (X-Frame-Options + frame-ancestors)
 //!   for AETHERFRAMES.
 
-pub mod address; pub mod cors; pub mod frame_load; pub mod hop;
+pub mod address; pub mod cors; pub mod frame_load; pub mod hop; pub mod initiator;
 pub mod csp;
 pub mod mixed;
 pub mod origin;
@@ -636,7 +636,8 @@ impl RequestContext {
             cross_site: self.has_page && (self.foreign || origin::site_of(url) != self.top_site), // SR1773
             top_level_navigation: self.mode == "navigate" && self.destination == "document",
             safe_method: matches!(method, "GET" | "HEAD" | "OPTIONS"),
-            partition: if self.has_page { Some(self.top_site.clone()).filter(|s| s != "null") } else { None },
+            // SR1896: a navigation of the whole window has no page around it, whoever caused it.
+            partition: if self.has_page && !(self.mode == "navigate" && self.destination == "document") { Some(self.top_site.clone()).filter(|s| s != "null") } else { None },
         }
     }
 }

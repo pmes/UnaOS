@@ -18,6 +18,7 @@
 //!   `Content-Type` the model judges ([`super::downloads`]). A failed or refused probe answers
 //!   "document" and the load proceeds exactly as before.
 
+use crate::security::{hop::Rule, initiator::Initiator};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -88,12 +89,17 @@ pub enum Probe {
 /// `HEAD` the URL and judge the answer. Only http(s) is probed (a scheme-less input is probed as the
 /// https URL the fetcher tries first).
 pub async fn probe(input: &str) -> Probe {
+    probe_from(input, &Initiator::person()).await
+}
+
+/// The same, caused by `from` (SR1896).
+pub async fn probe_from(input: &str, from: &Initiator) -> Probe {
     let Some(url) = crate::net::normalize_url(input).into_iter().next() else { return Probe::Document };
     let lower = url.to_ascii_lowercase();
     if !(lower.starts_with("https://") || lower.starts_with("http://")) {
         return Probe::Document;
     }
-    let Ok(resp) = probe_client().request("HEAD", &url).send().await else { return Probe::Document };
+    let Ok(resp) = probe_client().with_hops(Rule::of(from.context())).request("HEAD", &url).send().await else { return Probe::Document };
     if !resp.status().is_success() {
         return Probe::Document;
     }
@@ -111,7 +117,7 @@ pub async fn probe(input: &str) -> Probe {
 /// row as it starts, every 256 KiB, and once finished (done, or failed with the reason). Returns the
 /// final row.
 pub async fn download(id: u64, url: String, name: String, total: Option<u64>, report: impl Fn(&Download)) -> Download {
-    run_download(id, url, name, total, None, report).await
+    run_download(id, url, name, total, None, &Initiator::person(), report).await
 }
 
 /// The cancel flags of the downloads each tab started (tab id → (download id, flag)).
@@ -125,11 +131,16 @@ fn tab_downloads() -> &'static std::sync::Mutex<std::collections::HashMap<u64, V
 /// the row finished with the error "cancelled: the tab was closed" — when [`cancel_tab_downloads`]
 /// is called for that tab.
 pub async fn download_in_tab(tab: u64, id: u64, url: String, name: String, total: Option<u64>, report: impl Fn(&Download)) -> Download {
+    download_from(tab, id, url, name, total, &Initiator::person(), report).await
+}
+
+/// The same, caused by `from` (SR1896).
+pub async fn download_from(tab: u64, id: u64, url: String, name: String, total: Option<u64>, from: &Initiator, report: impl Fn(&Download)) -> Download {
     let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     if let Ok(mut m) = tab_downloads().lock() {
         m.entry(tab).or_default().push((id, flag.clone()));
     }
-    let d = run_download(id, url, name, total, Some(flag), report).await;
+    let d = run_download(id, url, name, total, Some(flag), from, report).await;
     if let Ok(mut m) = tab_downloads().lock() {
         if let Some(v) = m.get_mut(&tab) {
             v.retain(|(i, _)| *i != id);
@@ -158,6 +169,7 @@ async fn run_download(
     name: String,
     total: Option<u64>,
     cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    from: &Initiator,
     report: impl Fn(&Download),
 ) -> Download {
     let cancelled = || cancel.as_ref().is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed));
@@ -175,7 +187,7 @@ async fn run_download(
     report(&d);
     let part = dir.join(format!("{}.part", d.name));
     let result: Result<(), String> = async {
-        let mut resp = download_client().get(&url).send().await.map_err(|e| e.to_string())?;
+        let mut resp = download_client().with_hops(Rule::of(from.context())).get(&url).send().await.map_err(|e| e.to_string())?;
         if !resp.status().is_success() {
             return Err(format!("HTTP {}", resp.status().as_u16()));
         }

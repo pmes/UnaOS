@@ -289,7 +289,7 @@ impl crate::AetherEngine {
             LinkAction::Uri(u) => {
                 if !is_javascript(&u) {
                     let url = crate::images::resolve(&self.current_url(), &u);
-                    self.pending_nav = Some(crate::forms::OpenDocument::get(url));
+                    self.stage(crate::forms::OpenDocument::get(url), None);
                 }
                 return;
             }

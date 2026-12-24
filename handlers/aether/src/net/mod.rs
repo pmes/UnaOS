@@ -2,7 +2,7 @@ pub mod fetchseq; // AETHERLIB (LEDGER SR193): AETHER.ELF's navigation sequencer
 use anyhow::{Context, Result};
 use gneiss_pal::api::http::{self, CacheMode, Client, CookieJar, HttpCache};
 use html_core::url;
-use crate::security::{hop::Rule, RequestContext};
+use crate::security::{hop::Rule, initiator::Initiator, RequestContext};
 use std::sync::{Arc, Mutex};
 
 // HTTPCORE (SR51): every Aether fetch goes through gneiss_pal::api::http — UnaOS's own http_core (WHATWG URL,
@@ -169,6 +169,11 @@ pub enum Doc {
 
 /// [`fetch_document_final`]'s fetch, with a PDF body kept as bytes instead of refused as non-UTF-8.
 pub async fn fetch_document_any(input: &str) -> Result<(Doc, String)> {
+    fetch_document_from(input, &Initiator::person()).await
+}
+
+/// The same, caused by `from` (SR1896).
+async fn fetch_document_from(input: &str, from: &Initiator) -> Result<(Doc, String)> {
     if input.starts_with("file://") {
         if let Some(opened) = crate::chrome::host::open_archive(input) { return opened.map(|(html, url)| (Doc::Text(html), url)); } // PAGESAVECOMPLETE (SR398): a .mhtml / .mht file URL opens as its archive (chrome::host); every other file stays refused
         if let Some(opened) = crate::chrome::host::open_local(input) { return opened; } // SAVERECENTOPEN (SR403): a .html / .htm file URL opens under the archive's sandbox CSP (chrome::host); OPENANYTYPE (SR408): a text, image, media or PDF file too; any other file is named on the console and refused below
@@ -182,10 +187,10 @@ pub async fn fetch_document_any(input: &str) -> Result<(Doc, String)> {
     let mut last_err = None;
     for url in urls {
         // AETHERSW (SR104): a navigation under a registered scope is the controlling worker's `fetch` event first.
-        if let Some(answer) = sw_navigate(&url).await {
+        if let Some(answer) = sw_navigate(&url, from).await {
             return answer.map(|(text, u)| (Doc::Text(text), u));
         }
-        match get(&url, Priority::Document, None, RequestContext::none()).await {
+        match get(&url, Priority::Document, None, from.context()).await {
             Ok(response) => {
                 if !response.status().is_success() {
                     return Err(anyhow::anyhow!("HTTP Error: {}", response.status()));
@@ -260,7 +265,7 @@ fn header_of<'a>(h: &'a [(String, String)], name: &str) -> Option<&'a str> {
 /// before); `Some(Ok((html, final URL)))` = the worker's document; `Some(Err)` = a network error (a rejected
 /// `respondWith`, a refused opaque answer, a non-2xx answer). A worker's redirect (`Response.redirect`) is
 /// followed as a new navigation, intercepted again (20 hops), and handed to the network when no worker takes it.
-async fn sw_navigate(input: &str) -> Option<Result<(String, String)>> {
+async fn sw_navigate(input: &str, from: &Initiator) -> Option<Result<(String, String)>> {
     use crate::workers::sw::{self, SwAnswer};
     if !sw::may_intercept_navigation(input) {
         return None;
@@ -271,7 +276,7 @@ async fn sw_navigate(input: &str) -> Option<Result<(String, String)>> {
         let answer = blocking(move || sw::intercept_navigation(&u)).await.unwrap_or(SwAnswer::Network);
         let r = match answer {
             SwAnswer::Network if hop == 0 => return None,
-            SwAnswer::Network => return Some(network_document(&url).await),
+            SwAnswer::Network => return Some(network_document(&url, from).await),
             SwAnswer::Error(e) => {
                 crate::ledger::record_js(&format!("sw-navigation-error:{}", crate::js::clip(&url, 48)));
                 return Some(Err(anyhow::anyhow!("Service worker network error: {e}")));
@@ -304,8 +309,8 @@ async fn sw_navigate(input: &str) -> Option<Result<(String, String)>> {
 }
 
 /// One network GET of a document (no worker): the network half of [`fetch_document_final`] for one URL.
-async fn network_document(url: &str) -> Result<(String, String)> {
-    let response = get(url, Priority::Document, None, RequestContext::none()).await.context("Connection failure")?;
+async fn network_document(url: &str, from: &Initiator) -> Result<(String, String)> {
+    let response = get(url, Priority::Document, None, from.context()).await.context("Connection failure")?;
     if !response.status().is_success() {
         anyhow::bail!("HTTP Error: {}", response.status());
     }
@@ -361,7 +366,12 @@ pub async fn post_document(url: &str, body: &str) -> Result<String> {
 /// POSTs a form submission body of `content_type` (its enctype; multipart names its boundary) and
 /// returns (response document, final URL after redirects — a 303 after a POST lands on a GET page).
 pub async fn post_document_typed(url: &str, content_type: &str, body: &str) -> Result<(String, String)> {
-    let response = client(RequestContext::none())
+    post_document_from(url, content_type, body, &Initiator::person()).await
+}
+
+/// The same, caused by `from`: a form of another site posts without the person's Strict and Lax cookies (SR1896).
+pub async fn post_document_from(url: &str, content_type: &str, body: &str, from: &Initiator) -> Result<(String, String)> {
+    let response = client(from.context())
         .post(url)
         .header("Content-Type", content_type)
         .body(body.to_string())
@@ -1026,12 +1036,17 @@ fn start(load: Load, partition: Option<String>, sw: Option<crate::workers::sw::S
 /// (its fonts, its images) is queued as the sheet arrives. Resource failures are skipped (and ledgered),
 /// never fatal to the page load.
 pub async fn fetch_page(input: &str) -> Result<Page> {
+    fetch_page_from(input, &Initiator::person()).await
+}
+
+/// The same, caused by `from`, which says what cookies the document is asked for with (SR1896).
+pub async fn fetch_page_from(input: &str, from: &Initiator) -> Result<Page> {
     use futures_util::StreamExt as _;
     // A new page: the memory tier starts empty (the disk tier still answers).
     http_cache().clear_memory();
     // The page's base is the FINAL response URL (after redirects): relative stylesheet, script,
     // image and link URLs resolve against it, and it is the history entry the address bar shows.
-    let (html, base) = match fetch_document_any(input).await? {
+    let (html, base) = match fetch_document_from(input, from).await? {
         (Doc::Text(html), base) => (html, base),
         (Doc::Pdf(bytes), base) => {
             return Ok(Page { base_url: base, pdf: Some(bytes), favicon: Some(crate::pdf::GLYPH_URI.to_string()), ..Default::default() });

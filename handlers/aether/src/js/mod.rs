@@ -297,7 +297,7 @@ pub(crate) struct PageState {
     pub focused: Option<usize>,
     pub change_base: Option<(usize, String, String)>, // AETHERTEXTCHANGEFOCUSSYNC (SR1261): the focused text control, its value at focus / the last `change`, its value after the last USER write
     /// Navigation a script staged (`location.href = …`, `location.assign`).
-    pub pending_nav: Option<String>,
+    pub pending_nav: Option<String>, pub pending_nav_from: Option<String>, // SR1896: the origin of the frame that caused it, when it was not the page
     /// A POST form submission a script started (`submit()`, `requestSubmit()`), for the shell.
     pub pending_submit: Option<crate::forms::OpenDocument>,
     /// Re-entrancy guard for "report the exception".
@@ -527,9 +527,19 @@ pub fn source_excerpt(src: &str, line: u32, col: u32) -> String {
     out
 }
 
+/// Stages a navigation of the whole page to `url`; `from`: the origin of the frame that caused it, None when the page did (SR1896).
+pub(crate) fn stage_navigation(url: String, from: Option<String>) {
+    page(|p| (p.pending_nav, p.pending_nav_from) = (Some(url), from));
+}
+
 /// A navigation the page's script requested (`location.href = …`), consumed.
 pub fn take_script_navigation() -> Option<String> {
-    page(|p| p.pending_nav.take())
+    take_script_navigation_from().map(|n| n.0)
+}
+
+/// The same, with the origin of the frame that caused it.
+pub(crate) fn take_script_navigation_from() -> Option<(String, Option<String>)> {
+    page(|p| Some((p.pending_nav.take()?, p.pending_nav_from.take())))
 }
 
 /// A POST form submission the page's script started (method, body and enctype from

@@ -194,7 +194,7 @@ fn navigate(from: Wid, to: Wid, id: ContextId, url: String, origin: String, curr
         return; // the document that asked is gone already
     }
     if id == TOP {
-        page(|p| p.pending_nav = Some(url));
+        crate::js::stage_navigation(url, Some(origin));
     } else {
         queue_nav_by(id, url, origin);
     }

@@ -804,7 +804,7 @@ fn navigate(vm: &mut Vm, target: &str, replace: bool) -> JsResult<()> {
             navigation::Begin::Proceed => {}
         }
     }
-    page(|p| p.pending_nav = Some(resolved.to_string()));
+    super::stage_navigation(resolved.to_string(), None);
     crate::ledger::record_dom("location-navigation-staged");
     Ok(())
 }
@@ -894,7 +894,7 @@ fn loc_reload(vm: &mut Vm, _ctx: &CallCtx) -> JsResult<Value> {
         }
         navigation::Begin::Proceed => {}
     }
-    page(|p| p.pending_nav = Some(u));
+    super::stage_navigation(u, None);
     Ok(Value::Undefined)
 }
 
@@ -997,7 +997,7 @@ fn history_nav(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     };
     if delta == 0 {
         let u = super::page_url();
-        page(|p| p.pending_nav = Some(u));
+        super::stage_navigation(u, None);
     } else {
         history::queue(history::Op::Go(delta));
     }

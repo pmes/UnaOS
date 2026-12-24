@@ -876,6 +876,10 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   `cors` filtered response exposes only the safelisted names plus `Access-Control-Expose-Headers`; `no-cors`
   answers are opaque (status 0, no headers, no body) and pass `Cross-Origin-Resource-Policy`. A page can never
   set a forbidden request-header (`Origin`, `Referer`, `Cookie`, `Sec-*`, `Proxy-*`, …) nor read `Set-Cookie`.
+- [x] **Who caused a navigation decides its cookies** (SR1896, `security/initiator.rs`). Until then any page could post a form to a
+  site the person is logged in to with his Strict and Lax cookies: the shell asked for every navigation as if he had typed it. The
+  engine records the page or the frame that staged it, keeps it with the entry of the history, and script cannot say otherwise.
+  Stricter than Chromium in one thing: an unmarked cookie younger than two minutes does not go with another site's POST.
 - [x] **A page keeps the policies it came with** (SR1897). From 2026-10-13 a page shed its header's CSP, sandbox, referrer policy
   and report endpoints by `history.pushState`: they were found by the address, and the address is the page's to change. They are
   the document's now, from its load to the next. A WebSocket and an EventSource are held to `connect-src` and mixed content (they

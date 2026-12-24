@@ -25,6 +25,7 @@ pub mod media;
 pub mod selection;
 pub mod frames; pub mod frame_identity; pub mod frame_mail; pub mod remote_frame; // SR1743: a frame of another origin in an engine of its own
 mod frame_paint; pub mod frame_view; pub mod frame_scroll; mod frame_tab; pub mod frame_copy; // SR1744, SR1772, SR1774
+use security::initiator::{Initiator, Trail}; // SR1896
 pub mod chrome;
 // AETHERDEVTOOLS (SR112): the developer-tools pane — a std reader of the engine, beside the std-free chrome model.
 pub mod devtools;
@@ -56,6 +57,11 @@ pub struct AetherEngine {
     /// where tokio::task::block_in_place panics — the old inline block here
     /// killed the engine thread on the first link click.
     pending_nav: Option<forms::OpenDocument>,
+    /// SR1896: who caused `pending_nav`, who the one last handed out, and who the document about to be loaded.
+    pending_from: Initiator,
+    taken_from: Initiator,
+    arriving: Initiator,
+    trail: Trail,
     /// AETHERHOVER (SR67): the hover path — the element under the pointer, then each ancestor element
     /// (innermost first). Empty when the pointer is over nothing or has not moved yet.
     pub hover_path: Vec<crate::dom::NodeRef>,
@@ -155,6 +161,10 @@ impl AetherEngine {
             surface: vec![255; 800 * 600 * 4],
             stylesheets: Vec::new(),
             pending_nav: None,
+            pending_from: Initiator::person(),
+            taken_from: Initiator::person(),
+            arriving: Initiator::person(),
+            trail: Trail::default(),
             hover_path: Vec::new(),
             views: Default::default(), steps: Default::default(), pointer: None, scroll_events: Vec::new(), scroll_ending: Vec::new(), wheel_quiet: false,
             cursor: "default".to_string(),
@@ -561,11 +571,11 @@ impl AetherEngine {
             js.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
             js.tick(); js::loader::window_load_tail(&mut js.vm, false); // AETHERWINDOWLOADWAITSIMAGES (SR1223): an owed window load fires the tick after the last eager img settled (its load / error task ran in this js.tick)
         }
-        if let Some(url) = js::take_script_navigation() {
-            self.pending_nav = Some(forms::OpenDocument::get(url));
+        if let Some((url, frame)) = js::take_script_navigation_from() {
+            self.stage(forms::OpenDocument::get(url), frame);
         }
         if let Some(nav) = js::take_form_submission() {
-            self.pending_nav = Some(nav); // AETHERFORMS (SR79): a script-started submission (POST or GET) navigates
+            self.stage(nav, None); // AETHERFORMS (SR79): a script-started submission (POST or GET) navigates
         }
         self.drain_history_ops(); self.adopt_script_focus(); self.key_up_flush(); // AETHERINPUTKEYPATH (SR1296): a keyup owed with no Text yet goes out at the tick; AETHERTEXTCHANGEFOCUSSYNC (SR1261): a script focus move reaches the engine (caret, Tab, typing)
         if js::take_mutated() {
@@ -702,11 +712,11 @@ impl AetherEngine {
         if mutated {
             self.relayout();
         }
-        if let Some(url) = js::take_script_navigation() {
-            self.pending_nav = Some(forms::OpenDocument { url, method: forms::HttpMethod::Get, body: None, content_type: None });
+        if let Some((url, frame)) = js::take_script_navigation_from() {
+            self.stage(forms::OpenDocument::get(url), frame);
         }
         if let Some(nav) = js::take_form_submission() {
-            self.pending_nav = Some(nav); // AETHERFORMS (SR79): a script-started submission (POST or GET) navigates
+            self.stage(nav, None); // AETHERFORMS (SR79): a script-started submission (POST or GET) navigates
         }
         let _ = self.cursor_image(); let cursor = match &target { // AETHERCSSIMAGESETCURSOR (SR1259): the hover update asks the hovered url cursor (only hovered cursors fetch)
             Some(t) => css::cursor_for(t, hit.as_ref().is_some_and(|(_, text)| *text)),
@@ -884,7 +894,7 @@ impl AetherEngine {
                                     }
                                     let base = self.history.get(self.history_idx).cloned().unwrap_or_default();
                                     let url = images::resolve(&base, href);
-                                    self.pending_nav = Some(forms::OpenDocument::get(url));
+                                    self.stage(forms::OpenDocument::get(url), None);
                                 }
                                 return;
                             }
@@ -924,7 +934,7 @@ impl AetherEngine {
                                             // the toggle. The submission it queued navigates now.
                                             self.repaint_checkable(&control);
                                             if let Some(nav) = js::take_form_submission() {
-                                                self.pending_nav = Some(nav);
+                                                self.stage(nav, None);
                                             }
                                         } else {
                                             self.activate(&control, (0, 0));
@@ -1316,7 +1326,7 @@ impl AetherEngine {
                 return;
             }
             if self.js_engine.as_mut().is_some_and(|j| js::window::frames::submit(&mut j.vm, form.id().0, submitter.map(|s| s.id().0), &nav)) { return; }
-            self.pending_nav = Some(nav);
+            self.stage(nav, None);
         }
     }
 
@@ -1444,7 +1454,10 @@ impl AetherEngine {
         }
         for op in ops {
             match op {
-                js::window::history::Op::Push { url, state } => self.session.push_same_document(&url, state),
+                js::window::history::Op::Push { url, state } => {
+                    self.session.push_same_document(&url, state);
+                    self.trail.same_document(self.session.index());
+                }
                 js::window::history::Op::Replace { url, state } => self.session.replace(&url, state),
                 js::window::history::Op::Go(delta) => {
                     if let Some(url) = self.traverse(delta) {
@@ -1727,7 +1740,29 @@ impl AetherEngine {
     pub fn take_pending_nav(&mut self) -> Option<forms::OpenDocument> {
         let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         self.drain_history_ops();
+        self.taken_from = std::mem::take(&mut self.pending_from);
         self.pending_nav.take()
+    }
+
+    /// Stages `nav` for the shell, caused by the document that is shown, or by the frame of origin `frame` (SR1896).
+    pub(crate) fn stage(&mut self, nav: forms::OpenDocument, frame: Option<String>) {
+        self.pending_from = frame.map_or_else(|| Initiator::document(&self.current_url()), |o| Initiator::frame(&o));
+        self.pending_nav = Some(nav);
+    }
+
+    /// Who caused the navigation [`Self::take_pending_nav`] gave last (SR1896).
+    pub fn nav_initiator(&self) -> Initiator {
+        self.taken_from.clone()
+    }
+
+    /// Who caused the navigation the entry shown, or gone to by Back or Forward, came of (SR1896).
+    pub fn entry_initiator(&self) -> Initiator {
+        self.trail.at(self.session.index())
+    }
+
+    /// Says, before a load that makes a new entry, who caused it: without this it was a person (SR1896).
+    pub fn arriving(&mut self, from: Initiator) {
+        self.arriving = from;
     }
 
     /// The staged play request from the last media-element click, if any:
@@ -1785,8 +1820,10 @@ impl AetherEngine {
         // AETHERCHROME (SR84): the session history is the truth; `history`/`history_idx` mirror it. A
         // new navigation drops the forward entries and appends one of a new document; a traversal or
         // reload (`add_history = false`) re-commits the current entry with the document it now holds.
+        let from = std::mem::take(&mut self.arriving);
         if add_history {
             self.session.push_document(url);
+            self.trail.arrived(self.session.index(), from);
         } else {
             self.session.commit_traversal_load(url);
         }
@@ -1845,11 +1882,11 @@ impl AetherEngine {
                 Err(e) => eprintln!("[jseval] ERR: {}", e),
             }
         }
-        if let Some(nav) = js::take_script_navigation() {
-            self.pending_nav = Some(forms::OpenDocument::get(nav));
+        if let Some((url, frame)) = js::take_script_navigation_from() {
+            self.stage(forms::OpenDocument::get(url), frame);
         }
         if let Some(nav) = js::take_form_submission() {
-            self.pending_nav = Some(nav); // AETHERFORMS (SR79): a script-started submission (POST or GET) navigates
+            self.stage(nav, None); // AETHERFORMS (SR79): a script-started submission (POST or GET) navigates
         }
         js::take_mutated();
 

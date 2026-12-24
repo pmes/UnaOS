@@ -1,4 +1,5 @@
 use std::collections::{HashMap, VecDeque};
+use aether::security::initiator::Initiator;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -168,7 +169,7 @@ enum TabReport {
     Title(u64, String),
     Loading(u64, bool),
     /// A navigation's response is a download: the coordinator runs it (so it outlives its tab).
-    StartDownload { tab: u64, url: String, name: String, total: Option<u64> },
+    StartDownload { tab: u64, url: String, name: String, total: Option<u64>, from: Initiator },
     /// A download's progress row.
     Download(chrome::downloads::Download),
 }
@@ -439,23 +440,24 @@ impl Tab {
     }
 
     /// A new navigation (typed URL, link, bookmark): the download probe, then the load.
-    async fn navigate(&mut self, url: String) {
+    async fn navigate(&mut self, url: String, from: Initiator) {
         self.set_loading(true);
-        let probe = self.cancellable(chrome::host::probe(&url)).await;
+        let probe = self.cancellable(chrome::host::probe_from(&url, &from)).await;
         match probe {
             None => {}
             Some(chrome::host::Probe::Download { url, name, total }) => {
-                self.report(TabReport::StartDownload { tab: self.id, url, name, total });
+                self.report(TabReport::StartDownload { tab: self.id, url, name, total, from });
             }
-            Some(chrome::host::Probe::Document) => self.load(url, true).await,
+            Some(chrome::host::Probe::Document) => self.load(url, true, from).await,
         }
         self.set_loading(false);
     }
 
     /// Fetch and show `url`; `add_history` false for a traversal or reload.
-    async fn load(&mut self, url: String, add_history: bool) {
+    async fn load(&mut self, url: String, add_history: bool, from: Initiator) {
         self.set_loading(true);
-        let fetched = self.cancellable(aether::net::fetch_page(&url)).await;
+        let fetched = self.cancellable(aether::net::fetch_page_from(&url, &from)).await;
+        self.engine.arriving(from);
         match fetched {
             None => {}
             Some(Ok(page)) => {
@@ -502,23 +504,23 @@ impl Tab {
                 let url = self.facet_url.take().unwrap_or_default();
                 self.engine.load_error_page(&url, message);
             }
-            SMessage::OpenDocument { url } => self.navigate(url).await,
+            SMessage::OpenDocument { url } => self.navigate(url, Initiator::person()).await,
             // Back / Forward walk the tab's session history: a same-document entry (pushState, a
             // fragment) is applied in place with `popstate`; another document's is fetched.
             SMessage::BrowserNavBack => {
                 if let Some(url) = self.engine.traverse(-1) {
-                    self.load(url, false).await;
+                    self.load(url, false, self.engine.entry_initiator()).await;
                 }
             }
             SMessage::BrowserNavForward => {
                 if let Some(url) = self.engine.traverse(1) {
-                    self.load(url, false).await;
+                    self.load(url, false, self.engine.entry_initiator()).await;
                 }
             }
             SMessage::BrowserNavReload => {
                 let url = self.engine.current_url();
                 if !url.is_empty() {
-                    self.load(url, false).await;
+                    self.load(url, false, self.engine.entry_initiator()).await;
                 }
             }
             // A stop with no load in flight has nothing to stop.
@@ -615,15 +617,17 @@ impl Tab {
         // cross-document traversal. Run them here where awaiting is legal (the engine thread must
         // never block on the runtime itself).
         if let Some(nav) = self.engine.take_pending_nav() {
+            let from = self.engine.nav_initiator();
             match nav.method {
-                aether::forms::HttpMethod::Get => self.navigate(nav.url).await,
+                aether::forms::HttpMethod::Get => self.navigate(nav.url, from).await,
                 aether::forms::HttpMethod::Post => {
                     let body = nav.body.unwrap_or_default();
                     let ct = nav.content_type.as_deref().unwrap_or("application/x-www-form-urlencoded").to_string();
                     // The response document's URL is the FINAL one (a POST is usually answered
                     // 303 → a GET page).
                     self.set_loading(true);
-                    let posted = self.cancellable(aether::net::post_document_typed(&nav.url, &ct, &body)).await;
+                    let posted = self.cancellable(aether::net::post_document_from(&nav.url, &ct, &body, &from)).await;
+                    self.engine.arriving(from);
                     match posted {
                         None => {}
                         Some(Ok((html, final_url))) => self.engine.load_html(&final_url, &html, true),
@@ -634,7 +638,7 @@ impl Tab {
             }
         }
         if let Some(url) = self.engine.take_pending_traversal() {
-            self.load(url, false).await;
+            self.load(url, false, self.engine.entry_initiator()).await;
         }
     }
 
@@ -1031,12 +1035,12 @@ impl Coordinator {
                     self.publish_tabs();
                 }
             }
-            TabReport::StartDownload { tab, url, name, total } => {
+            TabReport::StartDownload { tab, url, name, total, from } => {
                 self.next_download += 1;
                 let (id, reports) = (self.next_download, self.reports.clone());
                 tokio::task::spawn_local(async move {
                     // AETHERDEBT (SR93): the download belongs to its tab — closing the tab cancels it.
-                    chrome::host::download_in_tab(tab, id, url, name, total, |d| {
+                    chrome::host::download_from(tab, id, url, name, total, &from, |d| {
                         let _ = reports.send(TabReport::Download(d.clone()));
                     })
                     .await;
