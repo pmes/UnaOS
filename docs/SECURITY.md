@@ -899,17 +899,47 @@ into the page's ledger at its next request or script (`security::drain`). Proces
 - [x] **Embedding** — `security::may_embed(parent_origin, response)` for AETHERFRAMES: `frame-ancestors`
   decides when present, else `X-Frame-Options` (`DENY`, `SAMEORIGIN`, conflicting lists refuse).
 - [x] **Fetch Metadata**: `Sec-Fetch-Site/-Mode/-Dest` (`-User` on activated navigations) to trustworthy URLs.
-- [ ] **A page inside a page is NOT isolated from it (AETHER-FRAME-REALM, LEDGER SR1741, 2026-12-22): OPEN.** Script in a
-  frame, a cross-origin or sandboxed one too, can run code as the page around it: every document's nodes share one set of
-  interface objects, made in the page's realm, so `document.body.constructor.constructor(...)` compiles there. The page's own
-  globals are also copied into a frame's. `parent.document` and `contentDocument` do refuse across origins; that is not isolation.
-  STOPGAP (AETHER-FRAME-GATE, LEDGER SR1742): until it is closed, only a frame certainly of the page's origin runs any script,
-  handler or `javascript:` address; the rest is painted and does nothing. A frame of the page's own origin is as unisolated as before.
+- [x] **A page inside a page of another origin is isolated from it (AETHER-FRAME-REALM, LEDGER SR1743): cured, unflown.** Such a
+  frame (another scheme, host or port, `data:`, a sandbox without `allow-same-origin`, and whatever is inside one) gets a script
+  engine of its own on a thread of its own; the page keeps its box, its last picture and a mailbox. What crosses is text: messages
+  with their ports, navigations, sizes, the person's events. A window of another origin shows the names HTML 7.2.3.3 gives it and
+  no more. The frame asks, stores and keeps cookies as the site it is, apart by the page's site; a sandboxed one as nobody.
+  At most eight engines a page. It fails closed: a frame that gets no engine (one too many, no thread, a panic) is painted and
+  runs nothing, by the one predicate `scripts_allowed` (SR1742). Tested by seventeen roads out of a frame and twelve into it, each
+  seen open with the wall taken out (`handlers/aether/tests/frame_wall.rs`; `docs/dev/evidence/wave36-seat/aetherrealm/`, whose
+  `realm.txt` names every store two engines share). It is a wall between script engines in ONE process: a fault in the engine's own
+  code is not held by it. A frame of the page's own origin is not isolated, as in any browser; its global is its own now.
+- [x] **A person's click in a frame is the frame's (AETHER-FRAME-POINTER, LEDGER SR1744).** The page's script hears that its window
+  lost the focus and nothing else; the frame gets the point counted from its own corner. A link or a form in a frame moves the page
+  only by `target=_top` or `_parent`, and from a sandbox only with `allow-top-navigation`; a form in a sandbox needs `allow-forms`.
+  What is not built (a new window, a POST) is refused by name and never sent as the page's.
+- [x] **A frame cannot scroll the page (AETHER-FRAME-SCROLL, LEDGER SR1772).** What an engine of a frame may say of a wheel step or
+  a key is that it did not use it: a number, no amounts. The page does the step it kept, once, within a second, and only if it had
+  handed that step to that engine. A frame that answers wrongly, twice, late or never moves nothing and holds up nothing.
+- [x] **How a frame gets its document (AETHER-FRAME-CORS, LEDGER SR1773).** Checked on the page's thread before anything is asked:
+  mixed content and the page's `frame-src`; on the fetching thread at every redirect the same again, and that a page from the
+  internet does not reach this computer or a private network (`security/address.rs`; the address that was checked is the one
+  connected to); on the page's thread when it has come: that the frame still waits for this answer, and that EVERY document around
+  it may show it (`X-Frame-Options`, `frame-ancestors`; `security/frame_load.rs`). Cookies go by the site of the page and of all
+  documents around the frame, `Lax` ones only to a window of its own. The answer's body, status and fields reach no script of the
+  page; refused, failed and foreign look alike to it, but for the time they take. Six documents at once a page, 24 in all, 128
+  frames, 16 deep, 64 MiB each. A frame of the web shows no file of this computer. Still open: a frame of the page's origin is
+  under the page's policies and not its own (AETHER-FRAME-CSP-OWN); a page with a name counts as the internet's even at home, and
+  nobody is asked (AETHER-ADDRESS-SPACE); pictures, stylesheets and sockets send every cookie (AETHER-COOKIE-SITE-MEDIA).
+- [x] **Who has the person's keys (AETHER-FRAME-FOCUS-TAKE, -TAB, LEDGER SR1774).** The page's own record, never a frame's word. A
+  hostile frame cannot take the focus by script, hear a key typed anywhere else, or learn that it was refused; it cannot move the
+  focus by an answer to a Tab it was not given, twice, or late. It can keep the keys once the person has clicked or tabbed into it,
+  until the next click; a frame the person clicked in may hand the keys to another frame or the page, as in Chromium.
+- [ ] Open beside it, by name: a font file one page has fetched is there for any other by its address (AETHER-FONT-STORE-SITE).
 - [x] **What documents tell each other (AETHER-FRAME-LEAK, LEDGER SR1741).** Five smaller leaks beside the open one:
   `document.activeElement` answers the iframe, never the element inside; an event's `relatedTarget` is null across documents and
   its `view` is its own document's window; `getSelection()` in a frame of another origin is null, not the page's;
   `document.currentScript` and `execCommand` keep to their own document. The readers found clean are in
   `docs/dev/evidence/wave36-seat/aetherfix/leaks.txt`.
+- [x] **A number is no key (AETHER-ID-OWNER, LEDGER SR1770).** The natives behind message ports, workers, channels, locks,
+  IndexedDB and blob URLs are in script's reach and name process-wide things by counted ids; each asks whose the thing is, and a
+  blob URL's origin is the engine's to say, never an argument. A structured message is text from anywhere: its reader makes data
+  from a fixed list of kinds and nothing that runs. The census: `docs/dev/evidence/wave36-seat/aetherrealm/ids.txt`.
 - [ ] Owed — the sites this arc could not touch (each a named call, the function exists): the navigation code
   (`net/mod.rs` `fetch_document_final` / `post_document_typed`) must call `security::set_document_headers` with
   the final response headers and send `security::navigation_headers`; COOP's `origin::coop_requires_switch`

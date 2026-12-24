@@ -77,7 +77,7 @@ pub mod idb;
 pub mod idl;
 pub mod importmap;
 /// AETHERWPT3 (SR138): ElementInternals and form-associated custom elements.
-pub mod internals;
+pub mod internals; mod label_click;
 pub mod loader;
 pub mod locks;
 pub mod mutation;
@@ -585,7 +585,7 @@ pub(crate) fn enter<T>(vm: &mut Vm, label: &str, f: impl FnOnce(&mut Vm) -> T) -
         vm.budget = Some(BUDGET.with(Cell::get));
         vm.terminated = false;
     }
-    let r = guarded(label, || f(vm));
+    let realm = vm.cur_realm; let r = guarded(label, || f(vm)); vm.cur_realm = realm; // SR1775: a function called with nothing on the stack leaves its own realm the running one
     page(|p| p.depth = p.depth.saturating_sub(1));
     if outer {
         if vm.terminated {
@@ -831,6 +831,7 @@ impl Engine {
         clipboard::reset();
         page(|p| p.time_origin = crate::event_loop::now_ms());
         let mut vm = Vm::new(Box::new(host::AetherHost::default()));
+        vm.interrupt = crate::remote_frame::kill_flag(); // SR1743: a frame that is over stops at its next instruction
         vm.track_rejections = true;
         idl::install_domexception(&mut vm);
         events::install(&mut vm);
@@ -889,6 +890,7 @@ impl Engine {
         clipboard::install(&mut vm);
         observers::install(&mut vm);
         typed_om::install(&mut vm);
+        window::frames::windows::keep_platform(&mut vm); // SR1743: the last of the platform, before any script of the page
         Engine { vm, page: slot }
     }
 
@@ -939,7 +941,7 @@ impl Engine {
         page(|p| {
             p.url = url.to_string();
             let root = p.doc.as_ref().map(|d| d.id().0).unwrap_or(0);
-            p.docs.insert(root, DocMeta { html: true, content_type: "text/html".into(), url: url.to_string(), quirks: false, charset: "UTF-8".into() });
+            p.docs.insert(root, DocMeta { html: true, content_type: "text/html".into(), url: url.to_string(), quirks: false, charset: crate::frame_identity::charset() });
         });
         net::note_url(url);
     }
@@ -1206,7 +1208,7 @@ struct Realm {
     activation_last: Option<f64>, activation_sticky: bool, activation_history: bool,
     surfaces: HashMap<u32, crate::canvas::context::Canvas2D>, canvas_elements: HashMap<usize, u32>, gl: HashMap<u32, crate::canvas::GlSurface>,
     import_map: importmap::ImportMap, resolved: Vec<(String, String, Option<String>)>,
-    js_frames: HashMap<crate::frames::ContextId, window::frames::JsCtx>, navs: Vec<window::frames::NavRequest>, last_scan: (u64, usize), frames_helpers: Option<(Obj, Obj)>, aux: HashMap<crate::frames::ContextId, window::frames::Aux>, closes: Vec<crate::frames::ContextId>, frame_tree: crate::frames::Tree, // AETHERJSREALMSTORESREST2 (SR1232): the frame tree, selection, media and the small stores, one line per store file
+    js_frames: HashMap<crate::frames::ContextId, window::frames::JsCtx>, navs: Vec<window::frames::NavRequest>, last_scan: (u64, usize), frames_helpers: Option<Obj>, frame_windows: window::frames::windows::Windows, frame_focus: Option<crate::frames::ContextId>, aux: HashMap<crate::frames::ContextId, window::frames::Aux>, closes: Vec<crate::frames::ContextId>, frame_tree: crate::frames::Tree, // AETHERJSREALMSTORESREST2 (SR1232): the frame tree, selection, media and the small stores, one line per store file
     sel: Option<crate::selection::Selection>, sel_order: Option<((u64, usize, usize), std::rc::Rc<crate::selection::Order>)>, marks: Vec<(crate::selection::Point, crate::selection::Point)>,
     media: crate::media::Registry,
     clipboard_written: Option<String>,

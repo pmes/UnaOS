@@ -235,8 +235,15 @@ pub fn deliver_port(id: u64, port: u64, data: &str, ports: &str) -> bool {
     send(id, Cmd::Port { port, data: data.to_string(), ports: ports.to_string() })
 }
 
+/// AETHER-ID-OWNER (SR1770): whether the running realm made worker `id` (script can name any id).
+pub fn made_here(id: u64) -> bool {
+    let me = with_w(|w| w.id);
+    workers().get(&id).is_some_and(|h| h.parent == me && (me.is_some() || h.doc == crate::js::broadcast::doc()))
+}
+
 /// AETHERWORKERS3 (SR129): a shared worker's new client — the inside port in transit; false when it is gone.
 pub fn connect_port(id: u64, port: u64) -> bool {
+    crate::js::ports::bind(port, crate::js::ports::Owner::Worker(id));
     send(id, Cmd::Connect { port })
 }
 
@@ -455,6 +462,9 @@ fn post_native(vm: &mut Vm, c: &CallCtx) -> JsResult<Value> {
     let data = str_arg(vm, c, 0)?;
     let ports = str_arg(vm, c, 1)?;
     let (id, owner) = with_w(|w| (w.id, w.owner)).unwrap_or((0, 0));
+    use crate::js::ports::Owner;
+    let parent = workers().get(&id).and_then(|h| h.parent);
+    let ports = crate::js::ports::carry(&ports, Some(parent.map_or(Owner::Doc(owner), Owner::Worker)));
     crate::js::broadcast::post(owner, "worker-message", json!({ "id": id, "data": data, "ports": ports }).to_string());
     Ok(Value::Undefined)
 }

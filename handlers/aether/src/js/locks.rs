@@ -32,6 +32,7 @@ fn locks_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     };
     let id = a.get("id").and_then(J::as_u64).unwrap_or(0);
     let out = match op.as_str() {
+        "release" | "abort" if !l::belongs(id, super::broadcast::doc()) => json!(false), // SR1770
         "request" => l::request(
             &key,
             a.get("name").and_then(J::as_str).unwrap_or(""),

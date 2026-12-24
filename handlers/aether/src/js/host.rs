@@ -24,7 +24,9 @@ pub struct AetherHost {
 
 /// Writes one console line (also used by the binding for "report the exception").
 pub fn console_out(level: u8, msg: &str) {
+    // SR1743: what a frame in an engine of its own says is said where it arrives, on the page's console.
     match level {
+        _ if crate::frame_identity::is_frame() => {}
         1 | 2 => eprintln!("{msg}"),
         _ => println!("{msg}"),
     }

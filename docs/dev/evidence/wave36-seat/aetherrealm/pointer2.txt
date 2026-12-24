@@ -1,0 +1,30 @@
+== same origin
+load || T  | BODY  true || F  | BODY ab false false
+move border || T mouseover@i(105,55) mousemove@i(105,55) | BODY  true || F  | BODY ab false false
+move into field || T  | BODY  true || F mouseover@f(18,18) mousemove@f(18,18) | BODY ab false false
+click field || T window blur | i  true || F mousedown@f(38,18) window focus focusin@f mouseup@f(38,18) click@f(38,18) | f ab false true
+type || T  | i  true || F keydown@f input@f keyup@f | f abZ false true
+click checkbox || T  | i  true || F mouseout@f(16,50) mouseover@c(16,50) mousedown@c(16,50) change@f focusout@f focusin@c mouseup@c(16,50) click@c(16,50) input@c change@c | c abZ true true
+click label || T  | i  true || F mouseout@c(50,48) mouseover@l(50,48) mousedown@l(50,48) focusout@c mouseup@l(50,48) click@l(50,48) focusin@c click@c(50,48) input@c change@c | c abZ false true
+click button || T  | i  true || F mouseout@l(20,110) mouseover@b(20,110) mousedown@b(20,110) focusout@c focusin@b mouseup@b(20,110) click@b(20,110) | b abZ false true
+click top field || T mouseout@i(20,10) mouseover@t(20,10) mousedown@t(20,10) window focus focusin@t mouseup@t(20,10) click@t(20,10) | t  true || F focusout@b window blur | BODY abZ false false
+type top || T keydown@t input@t keyup@t | t q true || F mouseout@b(-92,-52) | BODY abZ false false
+click blank in frame || T change@t focusout@t window blur | i q true || F mouseover@DIV(88,138) mousedown@DIV(88,138) window focus mouseup@DIV(88,138) click@DIV(88,138) | BODY abZ false true
+type with nothing focused || T  | i q true || F keydown@BODY keyup@BODY | BODY abZ false true
+move out || T mouseout@t(600,400) | i q true || F  | BODY abZ false true
+click the page || T mouseover@HTML(600,400) mousedown@HTML(600,400) window focus mouseup@HTML(600,400) click@HTML(600,400) | BODY q true || F window blur | BODY abZ false false
+== sandbox=allow-scripts
+load || T  | BODY  true || F  | BODY ab false false
+move border || T mouseover@i(105,55) mousemove@i(105,55) | BODY  true || F  | BODY ab false false
+move into field || T  | BODY  true || F mouseover@f(18,18) mousemove@f(18,18) | BODY ab false false
+click field || T window blur | i  true || F mousedown@f(38,18) window focus focusin@f mouseup@f(38,18) click@f(38,18) | f ab false true
+type || T  | i  true || F keydown@f input@f keyup@f | f abZ false true
+click checkbox || T  | i  true || F mouseout@f(16,50) mouseover@c(16,50) mousedown@c(16,50) change@f focusout@f focusin@c mouseup@c(16,50) click@c(16,50) input@c change@c | c abZ true true
+click label || T  | i  true || F mouseout@c(50,48) mouseover@l(50,48) mousedown@l(50,48) focusout@c mouseup@l(50,48) click@l(50,48) focusin@c click@c(50,48) input@c change@c | c abZ false true
+click button || T  | i  true || F mouseout@l(20,110) mouseover@b(20,110) mousedown@b(20,110) focusout@c focusin@b mouseup@b(20,110) click@b(20,110) | b abZ false true
+click top field || T mouseout@i(20,10) mouseover@t(20,10) mousedown@t(20,10) window focus focusin@t mouseup@t(20,10) click@t(20,10) | t  true || F focusout@b window blur | BODY abZ false false
+type top || T keydown@t input@t keyup@t | t q true || F  | BODY abZ false false
+click blank in frame || T change@t focusout@t window blur | i q true || F mouseout@b(88,138) mouseover@DIV(88,138) mousedown@DIV(88,138) window focus mouseup@DIV(88,138) click@DIV(88,138) | BODY abZ false true
+type with nothing focused || T  | i q true || F keydown@BODY keyup@BODY | BODY abZ false true
+move out || T mouseout@t(600,400) | i q true || F  | BODY abZ false true
+click the page || T mouseover@HTML(600,400) mousedown@HTML(600,400) window focus mouseup@HTML(600,400) click@HTML(600,400) | BODY q true || F window blur | BODY abZ false false

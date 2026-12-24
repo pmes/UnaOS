@@ -931,9 +931,9 @@ pub(crate) fn current_sheets() -> Vec<String> {
     sheets
 }
 
-pub(super) struct Flushed {
+pub(in crate::js) struct Flushed {
     version: u64,
-    tree: crate::layout::LayoutTree,
+    pub(in crate::js) tree: crate::layout::LayoutTree,
     report: HashMap<NodeId, [String; crate::css::REPORT_COLS]>,
     boxes: HashMap<NodeId, Vec<(f32, f32, f32, f32)>>,
     /// AETHERFIT2 (SR191): every element in a `position: fixed` box's subtree, with the axes `LayoutTree::fixed_at`
@@ -947,7 +947,7 @@ pub(super) struct Flushed {
     /// AETHERCSSOMNESTEDSCROLLERRECTS (SR1154): every element inside a scroll container, with its scroll-container ancestor
     /// elements (outermost first) — their CURRENT offsets are subtracted at read time ([`client_rect`]), like `pinned`.
     scrolled: HashMap<NodeId, Vec<NodeId>>, extent: std::cell::RefCell<HashMap<taffy::NodeId, (f32, f32)>>, // AETHERCSSOMSCROLLEXTENT (SR1275): per-flush memo of [`scroll_extent_of`]
-    tids: HashMap<NodeId, taffy::NodeId>, any_tf: bool, // AETHERHITRECTTRANSFORM (SR1266): each element's taffy node, and whether any box carries a transform (built once per flush)
+    pub(in crate::js) tids: HashMap<NodeId, taffy::NodeId>, any_tf: bool, // AETHERHITRECTTRANSFORM (SR1266): each element's taffy node, and whether any box carries a transform (built once per flush)
 }
 
 thread_local! {
@@ -960,7 +960,7 @@ pub fn reset() {
 }
 
 /// Runs `f` over an up-to-date layout of the main document (rebuilt when the DOM changed).
-fn with_layout<R>(f: impl FnOnce(&Flushed) -> R) -> R {
+pub(in crate::js) fn with_layout<R>(f: impl FnOnce(&Flushed) -> R) -> R {
     let version = page(|p| p.version);
     let cached = FLUSHED.with(|c| c.borrow_mut().take());
     let flushed = match cached {
@@ -1427,7 +1427,7 @@ fn offset_parent_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 /// AETHERSTYLE3B (SR115): `scrollTop` / `scrollLeft` read the element's scroll offset of the last frame.
 fn scroll_pos_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
-    let (x, y) = if is_page_root(el) { page(|p| (p.scroll.0 as f32, p.scroll.1 as f32)) } else { element_scroll_now(el) }; // AETHERWINDOWSCROLLAPPLY (SR1177): the root reads the viewport; AETHERAUDITJSSMALLFIXES (SR1263): an element reads its queued request
+    let (x, y) = if is_page_root(el) { page(|p| (p.scroll.0 as f32, p.scroll.1 as f32)) } else { super::window::frames::root_offset(el).unwrap_or_else(|| element_scroll_now(el)) }; // AETHERWINDOWSCROLLAPPLY (SR1177): the root reads the viewport; AETHERAUDITJSSMALLFIXES (SR1263): an element reads its queued request
     Ok(num(if callee_str(vm, ctx) == "scrollTop" { y } else { x } as f64))
 }
 
@@ -1436,7 +1436,7 @@ fn scroll_pos_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
     let v = vm.to_number(&arg(vm, ctx, 0))? as f32;
     let (x, y) = if callee_str(vm, ctx) == "scrollTop" { (None, Some(v)) } else { (Some(v), None) };
-    if !is_page_root(el) && no_scroll_container(el) { return Ok(Value::Undefined); } // AETHERLAYOUTREMAINDERS (SR1299): no scroll container, no scroll
+    if super::window::frames::scroll_root(el, x.map(f64::from), y.map(f64::from), false) || !is_page_root(el) && no_scroll_container(el) { return Ok(Value::Undefined); } // AETHERLAYOUTREMAINDERS (SR1299): no scroll container, no scroll
     if is_page_root(el) { page_scroll_to(x.map(f64::from), y.map(f64::from), false) } else { crate::layout::request_element_scroll(NodeId(el), x, y, crate::layout::ScrollBehavior::Auto) } // AETHERWINDOWSCROLLAPPLY (SR1177): the root scrolls the viewport
     Ok(Value::Undefined)
 }
@@ -1470,7 +1470,7 @@ fn scroll_to(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         x = Some(vm.to_number(&a0)? as f32);
         y = Some(vm.to_number(&arg(vm, ctx, 1))? as f32);
     }
-    if is_page_root(el) { page_scroll_to(x.map(f64::from), y.map(f64::from), by); return Ok(Value::Undefined); } if by { // AETHERWINDOWSCROLLAPPLY (SR1177): the root scrolls the viewport
+    if super::window::frames::scroll_root(el, x.map(f64::from), y.map(f64::from), by) { return Ok(Value::Undefined); } if is_page_root(el) { page_scroll_to(x.map(f64::from), y.map(f64::from), by); return Ok(Value::Undefined); } if by { // AETHERWINDOWSCROLLAPPLY (SR1177): the root scrolls the viewport
         let (cx, cy) = element_scroll_now(el); // AETHERAUDITJSSMALLFIXES (SR1263): two scrollBy in one task add up
         x = x.map(|d| cx + d);
         y = y.map(|d| cy + d);

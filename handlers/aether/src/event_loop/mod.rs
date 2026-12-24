@@ -370,7 +370,7 @@ pub fn settle(engine: &mut Engine, budget_ms: u64) {
         if engine.has_tasks() {
             continue;
         }
-        if crate::js::net::active() || crate::workers::dedicated::busy(crate::js::broadcast::doc()) {
+        if crate::js::net::active() || crate::workers::dedicated::busy(crate::js::broadcast::doc()) || crate::frames::busy() {
             // Network operations in flight, or a dedicated worker with work outstanding (AETHERWORKERS):
             // wait a little real time for them, the page clock keeping pace, so a timer due meanwhile still
             // fires in order.

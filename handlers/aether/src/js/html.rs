@@ -634,13 +634,13 @@ fn focus_op(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     if !dom::is_connected(el) || super::toplayer::is_inert(el) {
         return Ok(Value::Undefined);
     }
-    focus_update(vm, Some(el)); // AETHERTEXTCHANGEFOCUSSYNC (SR1261): the ONE owner of the focus update steps (tail block); the engine adopts the move
+    if !super::window::frames::script_focuses(el) { return Ok(Value::Undefined); } focus_update(vm, Some(el)); // SR1774: a frame of another site that has not the focus does not take it; AETHERTEXTCHANGEFOCUSSYNC (SR1261): the ONE owner of the focus update steps (tail block); the engine adopts the move
     Ok(Value::Undefined)
 }
 
 fn blur_op(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_html(vm, ctx)?;
-    if page(|p| p.focused) == Some(el) {
+    if page(|p| p.focused) == Some(el) || super::window::frames::focus_is_in(el) {
         focus_update(vm, None); // AETHERTEXTCHANGEFOCUSSYNC (SR1261): commit, then blur / focusout (tail block)
     }
     Ok(Value::Undefined)
@@ -2402,21 +2402,21 @@ pub(crate) fn focus_update(vm: &mut Vm, new: Option<usize>) -> bool {
             p.focused = None;
             p.change_base = None;
         });
-        super::events::fire_focus(vm, o, "blur", new);
+        let quiet = super::window::frames::hears_no_focus(o); if !quiet { super::events::fire_focus(vm, o, "blur", new); } // SR1744: an iframe hears nothing, its window does
         let shifted = page(|p| p.focused).is_some(); // a blur listener moved focus: focusout still fires, naming no target (Blink)
-        super::events::fire_focus(vm, o, "focusout", new.filter(|_| !shifted));
+        if !quiet { super::events::fire_focus(vm, o, "focusout", new.filter(|_| !shifted)); }
         if shifted || page(|p| p.focused).is_some() {
             return true; // the listener's move stands; this one is dropped
         }
     }
-    let Some(n) = new.filter(|&n| dom::is_connected(n)) else { return true };
+    let new = new.filter(|&n| dom::is_connected(n)); super::window::frames::focus_moves(vm, new); let Some(n) = new else { return true };
     let el = dom::node_ref(n);
     let base = crate::forms::is_text_editable(&el).then(|| crate::forms::control_value(&el));
     page(|p| {
         p.focused = Some(n);
         p.change_base = base.map(|v| (n, v.clone(), v));
     });
-    super::events::fire_focus(vm, n, "focus", old);
+    if super::window::frames::hears_no_focus(n) { super::window::frames::element_hears(vm, n); return true; } super::events::fire_focus(vm, n, "focus", old);
     if page(|p| p.focused) == Some(n) {
         super::events::fire_focus(vm, n, "focusin", old);
     }

@@ -1,0 +1,19 @@
+AETHER-FRAME-POINTER (LEDGER SR1744): what was measured.
+
+CHROMIUM 158, real mouse and key events over its debugging port (cdp.py): pointer2.txt (each document's own list, a frame of the page's origin and a sandboxed one: one
+list), label.txt (the click a label passes on), drag.txt (a press released outside).
+
+WHAT IS OURS AND NOT CHROMIUM'S. The frame hears `mouseout` with the move that leaves it; Chromium says it later or never. A press in the page released over a frame
+is the page's here; over its debugging port Chromium gives the release to the frame.
+
+MEMORY FOR A PAGE OF TEN FRAMES (condition 4; bytes counted by the test's allocator before and after the kept trees were dropped, debug build, same structures):
+  ten frames of 10 elements      190 boxes    1.08 MB
+  ten frames of 300 elements   6,030 boxes   30.46 MB
+About 5 KB a box. The first cap, 200,000 boxes, would have let a page keep 1 GB: it is 40,000 now (200 MB) and 32 frames. Past either a frame is painted and its
+`<iframe>` takes the click (test: 34 frames).
+
+FOUND ON THE WAY, IN EVERY DOCUMENT. A label's click reached its control untrusted and at 0,0; it is the person's click now, whole. An event's pageY in a frame had the
+page's scroll in it; its offsetX counted from the frame's corner.
+
+FOUND AND NOT BUILT. In a frame of the page's origin script gets no geometry: getBoundingClientRect, clientWidth, innerWidth, scrollIntoView and the used values of
+getComputedStyle know the page's boxes only (AETHER-FRAME-GEOMETRY).

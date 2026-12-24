@@ -21,7 +21,7 @@
 //!   gates the loader calls, the navigation headers, and [`may_embed`] (X-Frame-Options + frame-ancestors)
 //!   for AETHERFRAMES.
 
-pub mod cors;
+pub mod address; pub mod cors; pub mod frame_load;
 pub mod csp;
 pub mod mixed;
 pub mod origin;
@@ -43,6 +43,24 @@ pub const ERR_PREFIX: &str = "aether-security\u{1}";
 thread_local! {
     /// This thread runs a page (it captured a request, synced or armed): refusals record here directly.
     static PAGE_THREAD: Cell<bool> = const { Cell::new(false) };
+    /// On a thread that asks for one page: what it refused, to be said by that page and no other ([`collecting`]).
+    static COLLECTED: RefCell<Option<Vec<(String, String)>>> = const { RefCell::new(None) };
+}
+
+/// Runs `f`, on a thread that is no page's, and hands back what it refused beside its result: the common queue ([`drain`]) is
+/// emptied by whichever page comes first (SR1773).
+pub(crate) fn collecting<R>(f: impl FnOnce() -> R) -> (R, Vec<(String, String)>) {
+    COLLECTED.with(|c| *c.borrow_mut() = Some(Vec::new()));
+    let r = f();
+    (r, COLLECTED.with(|c| c.borrow_mut().take()).unwrap_or_default())
+}
+
+/// Says on this page what [`collecting`] brought.
+pub(crate) fn say(refused: Vec<(String, String)>) {
+    for (name, msg) in refused {
+        crate::ledger::record_js(&name);
+        crate::js::host::console_out(2, &msg);
+    }
 }
 
 fn deferred() -> &'static Mutex<Vec<(String, String)>> {
@@ -73,6 +91,7 @@ pub fn refuse(rule: &str, detail: &str, message: &str) {
     if PAGE_THREAD.with(|p| p.get()) {
         crate::ledger::record_js(&name);
         crate::js::host::console_out(2, &msg);
+    } else if COLLECTED.with(|c| c.borrow_mut().as_mut().map(|c| c.push((name.clone(), msg.clone()))).is_some()) {
     } else if let Ok(mut q) = deferred().lock() {
         if q.len() < 1024 {
             q.push((name, msg));
@@ -264,10 +283,15 @@ pub fn sync() {
             d.meta_referrer = Some(r);
         }
         if rebuild {
-            let mut list: Vec<csp::Policy> = d.headers.csp.clone();
+            // SR1743: an `about:` document in an engine of its own starts with the policies of whoever made it.
+            let made = crate::frame_identity::inherited(&url);
+            let mut list: Vec<csp::Policy> = made.as_ref().map_or_else(|| d.headers.csp.clone(), |m| m.policies.clone());
             list.extend(d.meta_csp.iter().map(|m| csp::Policy::parse(m, false, true)).filter(|p| !p.directives.is_empty()));
             let sandboxed = d.headers.sandboxed;
             let mut pl = csp::PolicyList::new(list, &url);
+            if let Some(m) = &made {
+                pl.self_origin = m.self_origin.clone();
+            }
             if sandboxed {
                 pl.self_origin = Origin::opaque();
             }
@@ -326,7 +350,7 @@ pub struct RequestContext {
     pub client_url: String,
     pub client_origin: Origin,
     /// The top-level site (cookie partitioning, SameSite).
-    pub top_site: String,
+    pub top_site: String, pub top_url: String, pub foreign: bool, // SR1773: the page all the frames are in; whether a document of another site than that is asking, or is around it
     /// `cors` | `no-cors` | `same-origin` | `navigate`.
     pub mode: String,
     /// `omit` | `same-origin` | `include`.
@@ -346,7 +370,7 @@ impl RequestContext {
             has_page: false,
             client_url: String::new(),
             client_origin: Origin::opaque(),
-            top_site: String::new(),
+            top_site: String::new(), top_url: String::new(), foreign: false,
             mode: "no-cors".into(),
             credentials: "include".into(),
             destination: String::new(),
@@ -357,7 +381,7 @@ impl RequestContext {
         }
     }
 
-    fn for_page(mode: &str, credentials: &str, destination: &str) -> RequestContext {
+    pub(super) fn for_page(mode: &str, credentials: &str, destination: &str) -> RequestContext {
         sync();
         drain();
         let url = crate::js::page_url();
@@ -370,8 +394,8 @@ impl RequestContext {
         });
         RequestContext {
             has_page: true,
-            client_origin: Origin::of_document(&url, sandboxed),
-            top_site: crate::storage::top_level_site(&url),
+            client_origin: if sandboxed { Origin::opaque() } else { crate::frame_identity::origin_of(&url) },
+            top_site: crate::frame_identity::top_site(&url), top_url: crate::frame_identity::top_url(&url), foreign: crate::frame_identity::is_foreign(),
             mode: mode.into(),
             credentials: credentials.into(),
             destination: destination.into(),
@@ -393,6 +417,11 @@ impl RequestContext {
         let mode = pseudo(headers, ":aether-mode").filter(|m| matches!(m.as_str(), "cors" | "no-cors" | "same-origin")).unwrap_or_else(|| "cors".into());
         let cred = pseudo(headers, ":aether-credentials").filter(|m| matches!(m.as_str(), "omit" | "same-origin" | "include")).unwrap_or_else(|| "same-origin".into());
         let dest = pseudo(headers, ":aether-destination").unwrap_or_default();
+        // SR1743: the cache is kept apart by the page all the frames are in, which a frame of another origin cannot read.
+        if let Some(i) = crate::frame_identity::get() {
+            headers.retain(|(k, _)| k != ":top-level-site");
+            headers.push((":top-level-site".into(), i.top_url));
+        }
         let mut ctx = RequestContext::for_page(&mode, &cred, &dest);
         let referrer = pseudo(headers, ":aether-referrer");
         let policy = pseudo(headers, ":aether-referrer-policy").and_then(|p| ReferrerPolicy::parse_token(&p)).unwrap_or_default();
@@ -545,10 +574,10 @@ impl RequestContext {
     /// cookies keyed by the top-level site).
     pub fn cookie_context(&self, url: &str, method: &str) -> gneiss_pal::api::http::CookieContext {
         gneiss_pal::api::http::CookieContext {
-            cross_site: self.has_page && origin::site_of(url) != self.top_site,
-            top_level_navigation: self.mode == "navigate",
+            cross_site: self.has_page && (self.foreign || origin::site_of(url) != self.top_site), // SR1773
+            top_level_navigation: self.mode == "navigate" && self.destination == "document",
             safe_method: matches!(method, "GET" | "HEAD" | "OPTIONS"),
-            partition: if self.has_page { crate::storage::cookie_partition_key(&self.client_url) } else { None },
+            partition: if self.has_page { Some(self.top_site.clone()).filter(|s| s != "null") } else { None },
         }
     }
 }

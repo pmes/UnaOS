@@ -487,7 +487,7 @@ fn run_script_now(vm: &mut Vm, el: usize) {
                 // SRI on the text (a pre-fetched source included); eligible when same-origin or CORS-mode.
                 let eligible = attr_value(el, "crossorigin").is_some()
                     || rec.kind == ScriptKind::Module
-                    || crate::security::origin::Origin::of(u).same_origin(&crate::security::origin::Origin::of(&super::page_url()));
+                    || crate::security::origin::Origin::of(u).same_origin(&crate::frame_identity::origin_of(&super::page_url()));
                 if crate::security::script_integrity_ok(el, u, &text, eligible) { Ok(text) } else { Err("integrity".into()) }
             }),
             None => Err("unresolvable script URL".into()),

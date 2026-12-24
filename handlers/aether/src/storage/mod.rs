@@ -293,7 +293,7 @@ pub fn page_storage_key() -> Option<String> {
     if origin.starts_with("null") {
         return None;
     }
-    Some(storage_key(&crate::js::page_url(), &origin))
+    Some(crate::frame_identity::storage_key(&crate::js::page_url(), &origin))
 }
 
 /// Secure Contexts §3.1 for the running page (the Cache API, service workers and Web Locks need one).

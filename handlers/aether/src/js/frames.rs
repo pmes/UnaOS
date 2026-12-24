@@ -49,6 +49,26 @@
 //! `removeChild`. (AETHERDEBT SR93: an event path inside a nested document now continues to its
 //! window — [`window_target_of_document`] — and `isConnected` is true in any live context's document.)
 
+#[path = "frames_follow.rs"]
+mod follow;
+#[path = "frames_load.rs"]
+mod load;
+#[path = "frames_message.rs"]
+mod message;
+#[path = "frames_open.rs"]
+mod open;
+#[path = "frames_remote.rs"]
+mod remote;
+#[path = "frames_scroll.rs"]
+mod scroll;
+#[path = "frames_windows.rs"]
+pub(in crate::js) mod windows;
+pub use follow::{element_hears, focus_is_in, pressing, script_focuses, script_may_focus, top_focus, focus_moves, follow, form_base, frame_focus, has_focus, hears_no_focus, in_frame, key_target, submit};
+pub use load::Loads;
+pub use message::post_message;
+pub use scroll::{root_offset, scroll_args, scroll_root};
+pub use open::{parse_boolean_feature, tokenize_features, window_open};
+
 use html_core::url;
 use crate::frames::{self as tree, ContextId, Readiness, Sandbox, TOP};
 use crate::js::dom::{self, with_doc, with_doc_mut, wrap};
@@ -69,9 +89,12 @@ pub(in crate::js) struct JsCtx {
     /// The document the context showed last (a discarded context's `document` still answers).
     last_doc: usize,
     location: Option<Obj>,
-    xo: Option<Obj>,
+    /// SR1743: the window shows a document of another origin (`frames_windows.rs`).
+    other: bool,
     /// The document whose script was refused aloud ([`scripts_allowed`] says it once a document).
     told: Option<usize>,
+    /// AETHER-FRAME-REALM (SR1743): why its document, one of another origin, has no engine of its own.
+    refused: Option<&'static str>,
 }
 
 /// A queued navigation of a child context.
@@ -79,6 +102,8 @@ pub(in crate::js) struct NavRequest {
     ctx: ContextId,
     url: String,
     srcdoc: Option<String>,
+    /// SR1743: the origin of the document that asked, for one that has none of its own (`about:blank`); None: the parent's.
+    by: Option<String>,
 }
 
 thread_local! {
@@ -88,8 +113,8 @@ thread_local! {
     static LAST_SCAN: Cell<(u64, usize)> = const { Cell::new((u64::MAX, usize::MAX)) };
     static SCANNING: Cell<bool> = const { Cell::new(false) };
     static SERVICING: Cell<bool> = const { Cell::new(false) };
-    /// The top realm's `__aether_clone` and `__aether_xo` (rooted).
-    static HELPERS: Cell<Option<(Obj, Obj)>> = const { Cell::new(None) };
+    /// The top realm's `__aether_clone` (rooted).
+    static HELPERS: Cell<Option<Obj>> = const { Cell::new(None) };
     /// AETHERWPT3 (SR138): the auxiliary browsing contexts `window.open` created (HTML §7.3.1.4).
     static AUX: RefCell<HashMap<ContextId, Aux>> = RefCell::new(HashMap::new());
     /// Auxiliary contexts whose `close()` queued "definitely close" (HTML §7.2.2.1).
@@ -131,7 +156,8 @@ pub fn reset() {
     LAST_SCAN.with(|l| l.set((u64::MAX, usize::MAX)));
     SCANNING.with(|b| b.set(false));
     SERVICING.with(|b| b.set(false));
-    HELPERS.with(|h| h.set(None));
+    windows::reset();
+    follow::reset();
     AUX.with(|a| a.borrow_mut().clear());
     CLOSES.with(|c| c.borrow_mut().clear());
     tree::reset(dom::main_doc(), &crate::js::page_url());
@@ -151,6 +177,19 @@ fn realm_of(id: ContextId) -> Option<u32> {
 
 fn ctx_of_realm(r: u32) -> ContextId {
     JS.with(|j| j.borrow().iter().find(|(_, c)| c.realm == r).map(|(k, _)| *k)).unwrap_or(TOP)
+}
+
+/// The realm that runs what is written in node `n`'s document (a handler, a `javascript:` link): that of its window.
+pub fn realm_of_node(n: usize) -> u32 {
+    tree::by_document(dom::node_document(n)).and_then(realm_of).unwrap_or(0)
+}
+
+/// Runs `f` with realm `r` the running one.
+pub fn in_realm<R>(vm: &mut Vm, r: u32, f: impl FnOnce(&mut Vm) -> R) -> R {
+    let saved = std::mem::replace(&mut vm.cur_realm, r);
+    let v = f(vm);
+    vm.cur_realm = saved;
+    v
 }
 
 /// The context whose global object is `o`.
@@ -178,7 +217,7 @@ fn url_of(id: ContextId) -> String {
 
 fn origin_of(id: ContextId) -> String {
     if id == TOP {
-        return tree::url_origin(&crate::js::page_url());
+        return crate::frame_identity::context_origin().unwrap_or_else(|| tree::url_origin(&crate::js::page_url()));
     }
     tree::get(id).map(|c| c.origin).unwrap_or_else(|| format!("null#{id}"))
 }
@@ -196,32 +235,15 @@ fn target_key(id: ContextId) -> Option<TargetKey> {
     JS.with(|j| j.borrow().get(&id).map(|c| TargetKey::Other(c.serial)))
 }
 
-/// The cross-origin WindowProxy subset of context `id`'s window (made once, then the same object).
-fn xo_of(vm: &mut Vm, id: ContextId) -> Option<Value> {
-    if let Some(o) = JS.with(|j| j.borrow().get(&id).and_then(|c| c.xo)) {
-        return Some(Value::Object(o));
-    }
-    let (_, xo_fn) = HELPERS.with(Cell::get)?;
-    let g = global_of(id)?;
-    let v = vm.call(&Value::Object(xo_fn), &Value::Undefined, &[Value::Object(g)]).ok()?;
-    let o = v.as_object()?;
-    root(vm, v.clone());
-    JS.with(|j| {
-        if let Some(c) = j.borrow_mut().get_mut(&id) {
-            c.xo = Some(o);
-        }
-    });
-    Some(v)
-}
-
-/// Context `subject`'s window as context `viewer` may see it: the window itself when they are
-/// same-origin, else its cross-origin subset.
+/// Context `subject`'s window as context `viewer` may see it: one that shows a document of another origin is the cross-origin
+/// subset itself. The page's own is for its own: script of another origin does not run in this engine, and what is left of a
+/// document that did gets nothing.
 fn window_seen_by(vm: &mut Vm, viewer: ContextId, subject: ContextId) -> Value {
-    let Some(g) = global_of(subject) else { return Value::Null };
-    if same_origin(viewer, subject) {
-        return Value::Object(g);
+    let _ = vm;
+    match JS.with(|j| j.borrow().get(&subject).map(|c| (c.global, c.other))) {
+        Some((g, other)) if other || same_origin(viewer, subject) => Value::Object(g),
+        _ => Value::Null,
     }
-    xo_of(vm, subject).unwrap_or(Value::Null)
 }
 
 /// Context `id`'s window as the running script may see it.
@@ -323,9 +345,9 @@ pub fn window_target_of_document(doc: usize) -> Option<TargetKey> {
     target_key(id)
 }
 
-/// AETHER-FRAME-GATE (SR1742), a stopgap until AETHER-FRAME-REALM: every document's nodes share the page's interface
-/// objects, so script in any frame can run code as the page. Until each origin has its own, only what is certainly of the
-/// page's origin runs. Asked at every road that compiles text found in a document (leaks.txt lists them): may the text of
+/// AETHER-FRAME-GATE (SR1742): every document's nodes share the page's interface objects, so script in any document of this
+/// engine can run code as the page. A document of another origin has an engine of its own (AETHER-FRAME-REALM, SR1743); one
+/// that could not get one is shown here, and only what is certainly of the page's origin runs here. Asked at every road that compiles text found in a document (leaks.txt lists them): may the text of
 /// node `n` run?
 pub(in crate::js) fn scripts_allowed(n: usize) -> bool {
     // Its node document, and the document it stands in when that is another.
@@ -355,7 +377,7 @@ fn refusal(id: ContextId) -> Option<&'static str> {
         return Some("its sandbox allows none");
     }
     if c.sandbox.is_some_and(|s| !s.same_origin) || !same_origin(id, TOP) || c.origin == "file://" && !c.url.starts_with("about:") {
-        return Some("it is not of the page's origin");
+        return Some(JS.with(|j| j.borrow().get(&id).and_then(|c| c.refused)).unwrap_or("it is not of the page's origin"));
     }
     refusal(c.parent?)
 }
@@ -459,7 +481,7 @@ fn create_child(vm: &mut Vm, parent: ContextId, container: usize) -> Option<Cont
     let doc = dom::new_document(true, "text/html", "about:blank");
     populate(doc, "");
     let name = dom::attr_value(container, "name").unwrap_or_default();
-    let sandbox = dom::attr_value(container, "sandbox").map(|v| Sandbox::parse(&v));
+    let sandbox = Sandbox::within(tree::get(parent).and_then(|c| c.sandbox), dom::attr_value(container, "sandbox").map(|v| Sandbox::parse(&v)));
     // The initial about:blank's origin is its creator's (the parent document's), unless sandboxed.
     let origin = origin_of(parent);
     let id = tree::create(parent, container, doc, "about:blank", &origin, &name, sandbox)?;
@@ -467,19 +489,31 @@ fn create_child(vm: &mut Vm, parent: ContextId, container: usize) -> Option<Cont
         tree::update(id, |c| c.origin = format!("null#{id}"));
     }
     attach_realm(vm, id, doc);
+    if !same_origin(id, TOP) {
+        windows::make_other(vm, id);
+    }
     Some(id)
 }
 
 /// The realm and global of a new context `id` showing `doc` (an iframe's child navigable, or an auxiliary
 /// context's top-level traversable).
 fn attach_realm(vm: &mut Vm, id: ContextId, doc: usize) {
-    let saved = vm.cur_realm;
     let realm = vm.create_realm();
+    let g = vm.realms[realm as usize].global;
+    root(vm, Value::Object(g));
+    JS.with(|j| {
+        j.borrow_mut().insert(id, JsCtx { realm, global: g, serial: 0, last_doc: doc, location: None, other: false, told: None, refused: None });
+    });
+    dress(vm, id, realm, g);
+}
+
+/// Makes the global `g` of the new `realm` the window of context `id`.
+fn dress(vm: &mut Vm, id: ContextId, realm: u32, g: Obj) {
+    let saved = vm.cur_realm;
     // The members below are the binding's natives: they belong to the top realm, as every binding
     // native does (a native runs in its own realm; `events::target_of` compares against that realm's
     // global, so the child global resolves to its own target serial).
     vm.cur_realm = 0;
-    let g = vm.realms[realm as usize].global;
     let serial = page(|p| {
         p.target_serial += 1;
         p.target_serial
@@ -493,10 +527,12 @@ fn attach_realm(vm: &mut Vm, id: ContextId, doc: usize) {
         p.other_targets.insert(serial, (g, r));
     });
     JS.with(|j| {
-        j.borrow_mut().insert(id, JsCtx { realm, global: g, serial, last_doc: doc, location: None, xo: None, told: None });
+        if let Some(c) = j.borrow_mut().get_mut(&id) {
+            (c.realm, c.serial, c.location, c.other) = (realm, serial, None, false);
+        }
     });
     define_window_members(vm, id, g);
-    let top_g = vm.realms[0].global;
+    let top_g = windows::platform().unwrap_or(vm.realms[0].global);
     vm.heap.get_mut(g).props.insert(PropertyKey::from_str("__aether_parent"), Prop::data(Value::Object(top_g), WC));
     vm.cur_realm = realm;
     let r = crate::js::enter(vm, "frame-realm", |vm| vm.run_script_str(SETUP).map(|_| ()));
@@ -525,9 +561,11 @@ fn define_window_members(vm: &mut Vm, id: ContextId, g: Obj) {
     member_op(vm, g, id, "postMessage", 1, w_post_message);
     member_op(vm, g, id, "open", 0, w_open);
     member_op(vm, g, id, "close", 0, w_close);
-    for name in ["stop", "focus", "blur"] {
+    for name in ["stop", "blur"] {
         member_op(vm, g, id, name, 0, w_noop);
     }
+    member_op(vm, g, id, "focus", 0, follow::w_focus);
+    scroll::members(vm, id, g);
 }
 
 fn member_accessor(vm: &mut Vm, g: Obj, id: ContextId, name: &str, get: NativeFn, set: Option<NativeFn>, unforgeable: bool) {
@@ -608,6 +646,9 @@ fn w_top(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     // AETHERWPT3 (SR138): the top-level traversable of the context's tree — TOP for an iframe of the page, the
     // auxiliary context itself (or the one an iframe sits in) for a `window.open` window.
     let top = tree::ancestors(id).last().copied().unwrap_or(id);
+    if top == TOP {
+        return Ok(windows::top(vm)); // SR1743: in a frame's engine the page's, which is elsewhere
+    }
     Ok(window_for(vm, top))
 }
 
@@ -748,228 +789,6 @@ fn w_location_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 }
 
 // =================================================================================================
-// AETHERWPT3 (SR138): the window open steps (HTML §7.2.2.1) and auxiliary browsing contexts (§7.3.1.4)
-// =================================================================================================
-
-/// HTML §7.2.2.1 "window feature separator": ASCII whitespace, `=` or `,`.
-fn is_feature_sep(c: char) -> bool {
-    matches!(c, '\t' | '\n' | '\u{0C}' | '\r' | ' ' | '=' | ',')
-}
-
-/// §7.2.2.1 "normalizing the feature name".
-fn normalize_feature_name(n: &str) -> &str {
-    match n {
-        "screenx" => "left",
-        "screeny" => "top",
-        "innerwidth" => "width",
-        "innerheight" => "height",
-        other => other,
-    }
-}
-
-/// §7.2.2.1 "tokenize the features argument": (name, value) pairs, names and values ASCII-lowercased, a
-/// later duplicate replacing an earlier one.
-pub fn tokenize_features(features: &str) -> Vec<(String, String)> {
-    let cs: Vec<char> = features.chars().collect();
-    let mut out: Vec<(String, String)> = Vec::new();
-    let mut pos = 0usize;
-    while pos < cs.len() {
-        while pos < cs.len() && is_feature_sep(cs[pos]) {
-            pos += 1;
-        }
-        let mut name = String::new();
-        while pos < cs.len() && !is_feature_sep(cs[pos]) {
-            name.push(cs[pos].to_ascii_lowercase());
-            pos += 1;
-        }
-        let name = normalize_feature_name(&name).to_string();
-        while pos < cs.len() && cs[pos] != '=' {
-            if cs[pos] == ',' || !is_feature_sep(cs[pos]) {
-                break;
-            }
-            pos += 1;
-        }
-        let mut value = String::new();
-        if pos < cs.len() && is_feature_sep(cs[pos]) {
-            while pos < cs.len() && is_feature_sep(cs[pos]) {
-                if cs[pos] == ',' {
-                    break;
-                }
-                pos += 1;
-            }
-            while pos < cs.len() && !is_feature_sep(cs[pos]) {
-                value.push(cs[pos].to_ascii_lowercase());
-                pos += 1;
-            }
-        }
-        if !name.is_empty() {
-            match out.iter_mut().find(|(k, _)| *k == name) {
-                Some(e) => e.1 = value,
-                None => out.push((name, value)),
-            }
-        }
-    }
-    out
-}
-
-/// HTML §2.3.4.1 "rules for parsing integers".
-fn parse_integer(v: &str) -> Option<i64> {
-    let t = v.trim_start_matches(['\t', '\n', '\u{0C}', '\r', ' ']);
-    let (neg, digits) = match t.as_bytes().first() {
-        Some(b'-') => (true, &t[1..]),
-        Some(b'+') => (false, &t[1..]),
-        _ => (false, t),
-    };
-    let d: String = digits.chars().take_while(char::is_ascii_digit).collect();
-    if d.is_empty() {
-        return None;
-    }
-    let n: i64 = d.chars().take(18).collect::<String>().parse().ok()?;
-    Some(if neg { -n } else { n })
-}
-
-/// §7.2.2.1 "parse a boolean feature".
-pub fn parse_boolean_feature(v: &str) -> bool {
-    if v.is_empty() || v == "yes" || v == "true" {
-        return true;
-    }
-    parse_integer(v).unwrap_or(0) != 0
-}
-
-/// The window type the rules for choosing a navigable return (§7.3.1.7).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum WindowType {
-    Existing,
-    NewUnrestricted,
-    NewNoOpener,
-}
-
-/// The browsing-context name of context `id` (the top's is its global's `name`).
-fn name_of(vm: &mut Vm, id: ContextId) -> String {
-    if id == TOP {
-        let g = vm.realms[0].global;
-        return match vm.get(g, &PropertyKey::from_str("name")) {
-            Ok(Value::String(st)) => st.to_rust(),
-            _ => String::new(),
-        };
-    }
-    tree::get(id).map(|c| c.name).unwrap_or_default()
-}
-
-/// §7.3.1.4 "create a new auxiliary browsing context": a top-level traversable with the initial about:blank,
-/// its origin the creator's (an opaque one when there is no opener), named `name`.
-fn create_aux(vm: &mut Vm, source: ContextId, name: &str, opener: Option<ContextId>) -> Option<ContextId> {
-    let doc = dom::new_document(true, "text/html", "about:blank");
-    populate(doc, "");
-    let sandbox = tree::get(source).and_then(|c| c.sandbox);
-    let id = tree::create(TOP, doc, doc, "about:blank", &origin_of(source), name, sandbox)?;
-    tree::update(id, |c| {
-        c.parent = None;
-        c.container = None;
-        if opener.is_none() || sandbox.is_some_and(|s| !s.same_origin) {
-            c.origin = format!("null#{id}");
-        }
-    });
-    AUX.with(|a| a.borrow_mut().insert(id, Aux { opener, closing: false }));
-    attach_realm(vm, id, doc);
-    Some(id)
-}
-
-/// §7.3.1.7 "the rules for choosing a navigable" for `name` from `current`.
-fn choose_navigable(vm: &mut Vm, name: &str, current: ContextId, noopener: bool) -> (Option<ContextId>, WindowType) {
-    let lower = name.to_ascii_lowercase();
-    if lower.is_empty() || lower == "_self" {
-        return (Some(current), WindowType::Existing);
-    }
-    if lower == "_parent" {
-        return (Some(tree::get(current).and_then(|c| c.parent).unwrap_or(current)), WindowType::Existing);
-    }
-    if lower == "_top" {
-        return (Some(tree::ancestors(current).last().copied().unwrap_or(current)), WindowType::Existing);
-    }
-    if lower != "_blank" {
-        ensure(vm);
-        let mut ids: Vec<ContextId> = tree::all().into_iter().map(|c| c.id).collect();
-        ids.retain(|id| !aux(*id).is_some_and(|a| a.closing));
-        // The current context's own tree first (the most related), then the rest in creation order.
-        ids.sort_by_key(|id| *id != current);
-        for id in ids {
-            if name_of(vm, id) == name {
-                return (Some(id), WindowType::Existing);
-            }
-        }
-    }
-    // A new top-level traversable: refused under the sandboxed auxiliary navigation browsing context flag.
-    if tree::get(current).and_then(|c| c.sandbox).is_some_and(|s| !s.popups) {
-        crate::ledger::record_js("window.open-sandboxed-popups");
-        return (None, WindowType::Existing);
-    }
-    let target_name = if lower == "_blank" { "" } else { name };
-    if noopener {
-        (create_aux(vm, current, target_name, None), WindowType::NewNoOpener)
-    } else {
-        (create_aux(vm, current, target_name, Some(current)), WindowType::NewUnrestricted)
-    }
-}
-
-/// The optional DOMString argument `i` with its default.
-fn opt_string(vm: &mut Vm, ctx: &CallCtx, i: usize, default: &str, null_is_empty: bool) -> JsResult<String> {
-    match arg(vm, ctx, i) {
-        Value::Undefined => Ok(default.to_string()),
-        Value::Null if null_is_empty => Ok(String::new()),
-        v => string(vm, &v),
-    }
-}
-
-/// HTML §7.2.2.1 "window open steps" for `open(url, target, features)` called on context `source`'s window:
-/// parse the URL against the source document (SyntaxError), the features (`noopener`, `noreferrer`), the
-/// rules for choosing a navigable, a navigation of the chosen one, and its WindowProxy unless `noopener`.
-pub fn window_open(vm: &mut Vm, ctx: &CallCtx, source: ContextId) -> JsResult<Value> {
-    let url = opt_string(vm, ctx, 0, "", false)?;
-    let mut target = opt_string(vm, ctx, 1, "_blank", false)?;
-    let features = opt_string(vm, ctx, 2, "", true)?;
-    let mut url_record: Option<String> = None;
-    if !url.is_empty() {
-        match dom::resolve_url(document_of(source), &url).filter(|u| url::Url::parse(u).is_ok()) {
-            Some(u) => url_record = Some(u),
-            None => {
-                return throw_dom(vm, "SyntaxError", &format!("Failed to execute 'open' on 'Window': Unable to open a window with invalid URL '{url}'."));
-            }
-        }
-    }
-    if target.is_empty() {
-        target = "_blank".into();
-    }
-    let tokens = tokenize_features(&features);
-    let flag = |k: &str| tokens.iter().find(|(n, _)| n == k).is_some_and(|(_, v)| parse_boolean_feature(v));
-    let noreferrer = flag("noreferrer");
-    let noopener = flag("noopener") || noreferrer;
-    let (chosen, wtype) = choose_navigable(vm, &target, source, noopener);
-    let Some(chosen) = chosen else { return Ok(Value::Null) };
-    match wtype {
-        WindowType::NewUnrestricted | WindowType::NewNoOpener => {
-            // about:blank (or no URL) keeps the initial about:blank document; anything else navigates.
-            if let Some(u) = url_record.filter(|u| !is_about_blank(u)) {
-                queue_nav(chosen, u, None);
-            }
-        }
-        WindowType::Existing => {
-            if let Some(u) = url_record {
-                if chosen == TOP {
-                    crate::js::window::navigate_from_link(vm, &u)?;
-                } else {
-                    navigate_ctx(vm, chosen, &u)?;
-                }
-            }
-        }
-    }
-    if noopener || wtype == WindowType::NewNoOpener {
-        return Ok(Value::Null);
-    }
-    Ok(window_for(vm, chosen))
-}
-
-// =================================================================================================
 // A nested context's Location (HTML §7.10.4)
 // =================================================================================================
 
@@ -1082,11 +901,18 @@ fn navigate_ctx(vm: &mut Vm, id: ContextId, input: &str) -> JsResult<()> {
 }
 
 fn queue_nav(ctx: ContextId, url: String, srcdoc: Option<String>) {
+    load::forget(ctx);
     NAVS.with(|q| {
         let mut q = q.borrow_mut();
         q.retain(|n| n.ctx != ctx);
-        q.push(NavRequest { ctx, url, srcdoc });
+        q.push(NavRequest { ctx, url, srcdoc, by: None });
     });
+}
+
+/// Queues a navigation a document of `origin` in another engine asked for.
+fn queue_nav_by(ctx: ContextId, url: String, origin: String) {
+    queue_nav(ctx, url, None);
+    NAVS.with(|q| q.borrow_mut().iter_mut().filter(|n| n.ctx == ctx).for_each(|n| n.by = Some(origin.clone())));
 }
 
 fn is_about_blank(u: &str) -> bool {
@@ -1170,6 +996,9 @@ fn scan(vm: &mut Vm) -> usize {
     }
     LAST_SCAN.with(|l| l.set(key()));
     SCANNING.with(|b| b.set(false));
+    if n > 0 {
+        windows::publish();
+    }
     n
 }
 
@@ -1188,7 +1017,7 @@ pub fn service(vm: &mut Vm) -> usize {
     if crate::js::engine_poisoned() || SERVICING.with(|b| b.replace(true)) {
         return 0;
     }
-    let mut n = scan(vm);
+    let mut n = scan(vm) + remote::service(vm) + load::service(vm);
     // AETHERWPT3 (SR138): "definitely close" each auxiliary context whose close() ran (HTML §7.3.1.5: prompt to
     // unload, then destroy — `beforeunload`, then `pagehide` / `unload` children first).
     let closes: Vec<ContextId> = CLOSES.with(|c| std::mem::take(&mut *c.borrow_mut()));
@@ -1223,6 +1052,7 @@ fn discard(vm: &mut Vm, id: ContextId) {
     }
     unload_events(vm, id, false);
     tree::remove(id);
+    load::forget(id);
     NAVS.with(|q| q.borrow_mut().retain(|n| n.ctx != id));
 }
 
@@ -1299,25 +1129,42 @@ fn navigate_now(vm: &mut Vm, nav: NavRequest) -> bool {
     // The nesting guard: a URL an ancestor already shows is not navigated to.
     if !nav.url.starts_with("about:") && !nav.url.starts_with("javascript:") {
         let me = strip_fragment(&nav.url).to_string();
-        if tree::ancestors(nav.ctx).into_iter().any(|a| strip_fragment(&url_of(a)) == me) {
+        let around = crate::frame_identity::get().map(|i| i.ancestors).unwrap_or_default();
+        if tree::ancestors(nav.ctx).into_iter().map(url_of).chain(around).any(|a| strip_fragment(&a) == me) {
             crate::ledger::record_dom("frames-recursive-navigation-refused");
             return false;
         }
     }
     let parent_origin = c.parent.map(origin_of).unwrap_or_else(|| c.origin.clone());
-    let sandbox = match container {
-        Some(el) => dom::attr_value(el, "sandbox").map(|v| Sandbox::parse(&v)),
-        None => c.sandbox,
-    };
+    let sandbox = sandbox_of(&c);
+    // SR1773: an address of the web is asked for elsewhere, and the answer comes later (`load::service`).
+    let bare = nav.url.split(':').next().unwrap_or("").to_ascii_lowercase();
+    if matches!(bare.as_str(), "http" | "https") && nav.srcdoc.is_none() {
+        if !load::begin(&c, &nav.url, nav.by.as_deref()) {
+            load::refused(vm, &c);
+        }
+        return true;
+    }
+    load::forget(nav.ctx);
+    if bare == "file" && !crate::js::page_url().starts_with("file:") {
+        crate::ledger::record_dom("frame-file-refused");
+        crate::js::host::console_out(2, &format!("Not allowed to load local resource: {}", crate::js::clip(&nav.url, 120)));
+        return false;
+    }
+    if matches!(bare.as_str(), "data" | "blob") && !load::may_show(&c, &nav.url) {
+        load::refused(vm, &c);
+        return true;
+    }
     // `javascript:` URLs: the script runs in the context's realm; a string result is the new document.
     // AETHERWPT3 (SR138): the encoding the response was decoded from (HTML §13.2.3), for document.characterSet.
     let mut charset: &'static str = "UTF-8";
     let (url, markup, ctype, origin) = if let Some(sd) = nav.srcdoc {
         ("about:srcdoc".to_string(), sd, "text/html".to_string(), parent_origin)
     } else if is_about_blank(&nav.url) {
-        (nav.url.clone(), String::new(), "text/html".to_string(), parent_origin)
+        (nav.url.clone(), String::new(), "text/html".to_string(), nav.by.unwrap_or(parent_origin))
     } else if let Some(code) = nav.url.strip_prefix("javascript:") {
-        if sandbox.is_some_and(|s| !s.scripts) || !scripts_allowed(c.document) {
+        // SR1743: a document in an engine of its own is of another origin than whoever asks (HTML 7.4.2.3.2: no road).
+        if sandbox.is_some_and(|s| !s.scripts) || tree::is_remote(nav.ctx) || !scripts_allowed(c.document) {
             return false;
         }
         let Some(realm) = realm_of(nav.ctx) else { return false };
@@ -1347,48 +1194,72 @@ fn navigate_now(vm: &mut Vm, nav: NavRequest) -> bool {
             }
         }
     };
-    // The document being replaced unloads.
-    if c.readiness != Readiness::InitialBlank {
-        unload_events(vm, nav.ctx, true);
+    enter(vm, &c, remote::Given { url: &url, markup: &markup, charset, origin: &origin, sandbox, headers: &[] }, &ctype);
+    true
+}
+
+/// The sandbox a document in context `c` is in, by the attribute as it is now and what is around it.
+fn sandbox_of(c: &tree::BrowsingContext) -> Option<Sandbox> {
+    match c.container {
+        Some(el) => Sandbox::within(c.parent.and_then(tree::get).and_then(|p| p.sandbox), dom::attr_value(el, "sandbox").map(|v| Sandbox::parse(&v))),
+        None => c.sandbox,
     }
-    let origin = if sandbox.is_some_and(|s| !s.same_origin) || origin == "null" { format!("null#{}", nav.ctx) } else { origin };
+}
+
+/// Context `c` gets document `d`, in an engine of its own or here.
+fn enter(vm: &mut Vm, c: &tree::BrowsingContext, d: remote::Given, ctype: &str) {
+    // The document being replaced unloads (one in an engine of its own ends with its engine).
+    if c.readiness != Readiness::InitialBlank && !tree::is_remote(c.id) {
+        unload_events(vm, c.id, true);
+    }
+    let origin = if d.sandbox.is_some_and(|s| !s.same_origin) || d.origin == "null" { format!("null#{}", c.id) } else { d.origin.to_string() };
+    let d = remote::Given { origin: &origin, ..d };
+    if !remote::offer(vm, c, d) {
+        show(vm, c.id, d, ctype);
+    }
+}
+
+/// The document that a navigation of context `id` got, shown by this engine: parsed, its scripts run, its events fired.
+fn show(vm: &mut Vm, id: ContextId, d: remote::Given, ctype: &str) {
+    let remote::Given { url, markup, charset, origin, sandbox, .. } = d;
+    let container = tree::get(id).and_then(|c| c.container);
+    if tree::same_origin(origin, &origin_of(TOP)) { windows::make_own(vm, id) } else { windows::make_other(vm, id) }
     // A new Document for the new entry.
-    let doc = dom::new_document(true, &ctype, &url);
-    let quirks = populate(doc, &markup);
+    let doc = dom::new_document(true, ctype, url);
+    let quirks = populate(doc, markup);
     page(|p| {
         if let Some(m) = p.docs.get_mut(&doc) {
             m.quirks = quirks;
             m.charset = charset.to_string();
         }
     });
-    tree::update(nav.ctx, |c| {
+    tree::update(id, |c| {
         c.document = doc;
-        c.url = url.clone();
-        c.origin = origin;
+        c.url = url.to_string();
+        c.origin = origin.to_string();
         c.sandbox = sandbox;
         c.readiness = Readiness::Loading;
     });
     JS.with(|j| {
-        if let Some(jc) = j.borrow_mut().get_mut(&nav.ctx) {
+        if let Some(jc) = j.borrow_mut().get_mut(&id) {
             jc.last_doc = doc;
         }
     });
-    run_scripts(vm, nav.ctx, doc);
+    run_scripts(vm, id, doc);
     // "The end" of the nested document, then the iframe load event steps.
-    tree::update(nav.ctx, |c| c.readiness = Readiness::Complete);
+    tree::update(id, |c| c.readiness = Readiness::Complete);
     events::fire_simple(vm, TargetKey::Node(doc), "DOMContentLoaded", true, false);
     crate::js::checkpoint(vm);
-    if let Some(t) = target_key(nav.ctx) {
+    if let Some(t) = target_key(id) {
         events::fire_simple(vm, t, "load", false, false);
         crate::js::checkpoint(vm);
     }
     if let Some(container) = container {
-        if tree::get(nav.ctx).is_some_and(|c| container_live(&c)) {
+        if tree::get(id).is_some_and(|c| container_live(&c)) {
             events::fire_simple(vm, TargetKey::Node(container), "load", false, false);
             crate::js::checkpoint(vm);
         }
     }
-    true
 }
 
 /// Whether script element `el` is a classic script (HTML §4.12.1.1 steps 8–11); Some(false) for a
@@ -1484,85 +1355,6 @@ fn run_scripts(vm: &mut Vm, id: ContextId, doc: usize) {
 }
 
 // =================================================================================================
-// postMessage (HTML §9.3.3)
-// =================================================================================================
-
-/// `postMessage(message, targetOrigin, transfer)` / `postMessage(message, options)` on context
-/// `target`'s window.
-pub fn post_message(vm: &mut Vm, ctx: &CallCtx, target: ContextId) -> JsResult<Value> {
-    need(vm, ctx, 1, "Window", "postMessage")?;
-    let message = arg(vm, ctx, 0);
-    let a1 = arg(vm, ctx, 1);
-    let (target_origin, transfer) = match &a1 {
-        Value::Undefined => ("/".to_string(), Value::Undefined),
-        Value::Object(_) if !vm.is_callable(&a1) => {
-            let to = idl::dict_member(vm, &a1, "targetOrigin")?;
-            let tr = idl::dict_member(vm, &a1, "transfer")?;
-            (if to.is_undefined() { "/".to_string() } else { string(vm, &to)? }, tr)
-        }
-        other => {
-            let o = other.clone();
-            (string(vm, &o)?, arg(vm, ctx, 2))
-        }
-    };
-    let inc = incumbent(vm);
-    let wanted = match target_origin.as_str() {
-        "*" => None,
-        "/" => Some(origin_of(inc)),
-        t => match url::Url::parse(t) {
-            Ok(u) => Some(tree::url_origin(&u.href())),
-            Err(_) => {
-                return throw_dom(vm, "SyntaxError", &format!("Failed to execute 'postMessage' on 'Window': Invalid target origin '{t}' in a call to 'postMessage'."));
-            }
-        },
-    };
-    // StructuredSerializeWithTransfer: a DataCloneError surfaces here, before the origin check drops
-    // the message (as the spec orders it).
-    let (data, ports) = match HELPERS.with(Cell::get) {
-        Some((clone_fn, _)) => {
-            let pair = vm.call(&Value::Object(clone_fn), &Value::Undefined, &[message, transfer])?;
-            match pair.as_object() {
-                Some(o) => (vm.get(o, &PropertyKey::Index(0))?, vm.get(o, &PropertyKey::Index(1))?),
-                None => (Value::Undefined, Value::Undefined),
-            }
-        }
-        None => (message, Value::Undefined),
-    };
-    if let Some(w) = wanted {
-        if !tree::same_origin(&w, &origin_of(target)) {
-            return Ok(Value::Undefined);
-        }
-    }
-    let source = window_seen_by(vm, target, inc);
-    let origin = tree::display_origin(&origin_of(inc)).to_string();
-    let fp = vm.intr().function_proto;
-    let f = vm.make_native_with("", 0, deliver_message, false, Some(fp), vec![num(target as f64), data, s(&origin), source, ports]);
-    let r = root(vm, Value::Object(f));
-    page(|p| p.tasks.push_back(Task::Callback(r)));
-    Ok(Value::Undefined)
-}
-
-/// The posted message task: a `MessageEvent` at the target window, if it still has a context.
-fn deliver_message(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    let target = slot_id(vm, ctx);
-    let Some(key) = target_key(target) else { return Ok(Value::Undefined) };
-    let data = vm.native_slot(ctx.callee, 1);
-    let origin = vm.native_slot(ctx.callee, 2);
-    let source = vm.native_slot(ctx.callee, 3);
-    let ports = vm.native_slot(ctx.callee, 4);
-    let init = vm.new_plain_object();
-    vm.create_data_property(init, PropertyKey::from_str("data"), data)?;
-    vm.create_data_property(init, PropertyKey::from_str("origin"), origin)?;
-    vm.create_data_property(init, PropertyKey::from_str("lastEventId"), s(""))?;
-    vm.create_data_property(init, PropertyKey::from_str("source"), source)?;
-    let e = events::new_event(vm, "MessageEvent", "message", false, false, Some(init));
-    let ports = if ports.is_undefined() { Value::Object(vm.new_array(Vec::new())) } else { ports };
-    vm.heap.get_mut(e).props.insert(PropertyKey::from_str("ports"), Prop::data(ports, E));
-    events::dispatch(vm, e, key);
-    Ok(Value::Undefined)
-}
-
-// =================================================================================================
 // HTMLIFrameElement
 // =================================================================================================
 
@@ -1603,184 +1395,51 @@ fn iframe_loading_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     Ok(Value::Undefined)
 }
 
+/// The `sandbox` token list, cached under a number of its own (`js/dom.rs` has the others).
+const SO_SANDBOX: u8 = 80;
+
+/// `iframe.sandbox` ([SameObject, PutForwards=value] DOMTokenList; LEDGER SR1771): without it a script that sandboxes a frame
+/// before it loads it sandboxed nothing.
+fn iframe_sandbox_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let el = dom::this_element(vm, ctx)?;
+    Ok(dom::cached(vm, el, SO_SANDBOX, |vm| dom::make_collection(vm, dom::CK_TOKENS, el, "sandbox", "")))
+}
+
+fn iframe_sandbox_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let el = dom::this_element(vm, ctx)?;
+    let v = string(vm, &arg(vm, ctx, 0))?;
+    dom::set_attr(vm, el, "sandbox", &v);
+    Ok(Value::Undefined)
+}
+
 // =================================================================================================
 // Installation (top realm)
 // =================================================================================================
-
-/// The top realm's hidden helpers: StructuredSerialize/Deserialize in one pass (same agent, so the
-/// serialized form never needs to exist) and the cross-origin WindowProxy subset.
-const PRELUDE: &str = r#"
-(function () {
-    var hide = function (name, v) {
-        Object.defineProperty(globalThis, name, { value: v, writable: false, enumerable: false, configurable: false });
-    };
-    var cloneErr = function (what) {
-        return new DOMException("Failed to execute 'postMessage' on 'Window': " + what + " could not be cloned.", 'DataCloneError');
-    };
-    var clone = function (v, transfer) {
-        var ports = [];
-        var moved = 0;
-        if (transfer !== undefined && transfer !== null) {
-            if (typeof transfer !== 'object' || typeof transfer[Symbol.iterator] !== 'function') {
-                throw new TypeError("Failed to execute 'postMessage' on 'Window': The provided value cannot be converted to a sequence.");
-            }
-            var list = Array.from(transfer);
-            for (var i = 0; i < list.length; i++) {
-                var t = list[i];
-                if (t instanceof ArrayBuffer) { moved++; }
-                else if (t !== null && typeof t === 'object' && typeof t.postMessage === 'function') {
-                    if (ports.indexOf(t) >= 0) { throw new DOMException("Failed to execute 'postMessage' on 'Window': Message port is a duplicate of an earlier port.", 'DataCloneError'); }
-                    ports.push(t);
-                }
-                else { throw cloneErr('Value at index ' + i); }
-            }
-        }
-        var memory = new Map();
-        var walk = function (x) {
-            if (typeof x === 'symbol') { throw cloneErr(String(x)); }
-            if (typeof x === 'function') { throw cloneErr(x.name ? 'function ' + x.name : 'A function'); }
-            if (x === null || typeof x !== 'object') { return x; }
-            if (memory.has(x)) { return memory.get(x); }
-            if (ports.indexOf(x) >= 0) { memory.set(x, x); return x; }
-            var tag = Object.prototype.toString.call(x);
-            var out, k, keys, i;
-            switch (tag) {
-            case '[object Boolean]': out = Object(Boolean.prototype.valueOf.call(x)); break;
-            case '[object Number]': out = Object(Number.prototype.valueOf.call(x)); break;
-            case '[object String]': out = Object(String.prototype.valueOf.call(x)); break;
-            case '[object BigInt]': out = Object(BigInt.prototype.valueOf.call(x)); break;
-            case '[object Date]': out = new Date(Date.prototype.getTime.call(x)); break;
-            case '[object RegExp]': out = new RegExp(x.source, x.flags); break;
-            case '[object ArrayBuffer]': out = x.slice(0); break;
-            case '[object Map]':
-                out = new Map(); memory.set(x, out);
-                x.forEach(function (val, key) { out.set(walk(key), walk(val)); });
-                return out;
-            case '[object Set]':
-                out = new Set(); memory.set(x, out);
-                x.forEach(function (val) { out.add(walk(val)); });
-                return out;
-            case '[object Error]':
-                var C = { EvalError: EvalError, RangeError: RangeError, ReferenceError: ReferenceError, SyntaxError: SyntaxError, TypeError: TypeError, URIError: URIError }[x.name] || Error;
-                out = Object.prototype.hasOwnProperty.call(x, 'message') ? new C(String(x.message)) : new C();
-                break;
-            case '[object Array]':
-                out = new Array(x.length); memory.set(x, out);
-                keys = Object.keys(x);
-                for (i = 0; i < keys.length; i++) { out[keys[i]] = walk(x[keys[i]]); }
-                return out;
-            case '[object Object]':
-            case '[object Arguments]':
-                out = {}; memory.set(x, out);
-                keys = Object.keys(x);
-                for (i = 0; i < keys.length; i++) { k = keys[i]; out[k] = walk(x[k]); }
-                return out;
-            default:
-                if (ArrayBuffer.isView(x)) {
-                    var buf = walk(x.buffer);
-                    out = x instanceof DataView ? new DataView(buf, x.byteOffset, x.byteLength) : new x.constructor(buf, x.byteOffset, x.length);
-                    break;
-                }
-                throw cloneErr(tag.slice(8, -1) + ' object');
-            }
-            memory.set(x, out);
-            return out;
-        };
-        var data = walk(v);
-        if (moved) { __ledger('postMessage-transfer-arraybuffer-copied'); }
-        return [data, Object.freeze(ports)];
-    };
-    hide('__aether_clone', clone);
-
-    var XO = ['window', 'self', 'location', 'close', 'closed', 'focus', 'blur', 'frames', 'length', 'top', 'opener', 'parent', 'postMessage'];
-    var secErr = function (k) {
-        return new DOMException("Blocked a frame from accessing a cross-origin frame (property '" + String(k) + "').", 'SecurityError');
-    };
-    var isIndex = function (k) { return typeof k === 'string' && /^(0|[1-9][0-9]*)$/.test(k); };
-    var xo = function (w) {
-        var loc = null, me = null;
-        var locProxy = function () {
-            if (loc) { return loc; }
-            loc = new Proxy(Object.create(null), {
-                get: function (t, k) {
-                    if (k === 'replace') { return function replace(u) { w.location.replace(u); }; }
-                    if (k === 'then' || typeof k === 'symbol') { return undefined; }
-                    throw secErr('location.' + String(k));
-                },
-                set: function (t, k, v) {
-                    if (k === 'href') { w.location.href = v; return true; }
-                    throw secErr('location.' + String(k));
-                },
-                has: function (t, k) { return k === 'href' || k === 'replace'; },
-                getOwnPropertyDescriptor: function (t, k) { throw secErr('location.' + String(k)); },
-                defineProperty: function (t, k) { throw secErr('location.' + String(k)); },
-                deleteProperty: function (t, k) { throw secErr('location.' + String(k)); },
-                ownKeys: function () { return ['href', 'replace']; },
-                getPrototypeOf: function () { return null; },
-                setPrototypeOf: function (t, p) { return p === null; },
-            });
-            return loc;
-        };
-        me = new Proxy(Object.create(null), {
-            get: function (t, k) {
-                if (isIndex(k)) { return w[k]; }
-                if (k === 'window' || k === 'self' || k === 'frames') { return me; }
-                if (k === 'location') { return locProxy(); }
-                if (k === 'then' || typeof k === 'symbol') { return undefined; }
-                if (XO.indexOf(k) >= 0) { return w[k]; }
-                throw secErr(k);
-            },
-            set: function (t, k, v) {
-                if (k === 'location') { w.location.href = v; return true; }
-                throw secErr(k);
-            },
-            has: function (t, k) { return isIndex(k) ? w[k] !== undefined : XO.indexOf(k) >= 0; },
-            getOwnPropertyDescriptor: function (t, k) {
-                if (isIndex(k) && w[k] !== undefined) { return { value: w[k], writable: false, enumerable: true, configurable: true }; }
-                if (XO.indexOf(k) >= 0) { return { value: me[k], writable: false, enumerable: false, configurable: true }; }
-                throw secErr(k);
-            },
-            defineProperty: function (t, k) { throw secErr(k); },
-            deleteProperty: function (t, k) { throw secErr(k); },
-            ownKeys: function () {
-                var out = [];
-                for (var i = 0; i < w.length; i++) { out.push(String(i)); }
-                return out.concat(XO);
-            },
-            getPrototypeOf: function () { return null; },
-            setPrototypeOf: function (t, p) { return p === null; },
-        });
-        return me;
-    };
-    hide('__aether_xo', xo);
-})();
-"#;
 
 /// Installs the frames surface into the top realm (`window::install` calls it last): the helpers, the
 /// top context's record, and `HTMLIFrameElement`'s `contentDocument` / `contentWindow` /
 /// `getSVGDocument()` / `loading`.
 pub fn install(vm: &mut Vm) {
-    if let Err(e) = vm.run_script_str(PRELUDE) {
+    if let Err(e) = vm.run_script_str(message::PRELUDE) {
         let m = vm.error_string(&e);
         crate::ledger::record_js(&format!("frames-prelude-failed:{}", crate::js::clip(&m, 64)));
         eprintln!("[aether] frames prelude failed: {m}");
     }
     let g = vm.realm().global;
     let c = vm.get(g, &PropertyKey::from_str("__aether_clone")).ok().and_then(|v| v.as_object());
-    let x = vm.get(g, &PropertyKey::from_str("__aether_xo")).ok().and_then(|v| v.as_object());
-    if let (Some(c), Some(x)) = (c, x) {
+    if let Some(c) = c {
         root(vm, Value::Object(c));
-        root(vm, Value::Object(x));
-        HELPERS.with(|h| h.set(Some((c, x))));
+        HELPERS.with(|h| h.set(Some(c)));
     }
     let realm = vm.cur_realm;
     JS.with(|j| {
-        j.borrow_mut().insert(TOP, JsCtx { realm, global: g, serial: 0, last_doc: dom::main_doc(), location: None, xo: None, told: None });
+        j.borrow_mut().insert(TOP, JsCtx { realm, global: g, serial: 0, last_doc: dom::main_doc(), location: None, other: false, told: None, refused: None });
     });
     if let Some(i) = dom::iface("HTMLIFrameElement") {
         idl::attr(vm, i.proto, "contentDocument", iframe_content_document, None);
         idl::attr(vm, i.proto, "contentWindow", iframe_content_window, None);
         idl::attr(vm, i.proto, "loading", iframe_loading_get, Some(iframe_loading_set));
+        idl::attr(vm, i.proto, "sandbox", iframe_sandbox_get, Some(iframe_sandbox_set));
         idl::op(vm, i.proto, "getSVGDocument", 0, iframe_content_document);
     }
 }
@@ -1790,8 +1449,8 @@ pub fn install(vm: &mut Vm) {
 /// AETHERWINDOWLOADWAITSSUBRESOURCES (SR1236): a navigation of a context under the top is queued on `NAVS` and not yet run
 /// by [`service`] (an auxiliary context's never holds the opener's load). Read by `js::loader::load_blocked`.
 pub fn navs_pending() -> bool {
-    NAVS.with(|q| q.borrow().iter().any(|n| tree::ancestors(n.ctx).contains(&TOP)))
+    tree::loading() || NAVS.with(|q| q.borrow().iter().any(|n| tree::ancestors(n.ctx).contains(&TOP)))
 }
 
 // ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): the browsing-context script state and the frame tree it indexes follow the engine running script (named tail block) ----
-pub(in crate::js) fn realm_swap(r: &mut crate::js::Realm) { crate::js::swap_ref(&JS, &mut r.js_frames); crate::js::swap_ref(&NAVS, &mut r.navs); crate::js::swap_cell(&LAST_SCAN, &mut r.last_scan); crate::js::swap_cell(&HELPERS, &mut r.frames_helpers); crate::js::swap_ref(&AUX, &mut r.aux); crate::js::swap_ref(&CLOSES, &mut r.closes); tree::realm_swap(&mut r.frame_tree); }
+pub(in crate::js) fn realm_swap(r: &mut crate::js::Realm) { crate::js::swap_ref(&JS, &mut r.js_frames); crate::js::swap_ref(&NAVS, &mut r.navs); crate::js::swap_cell(&LAST_SCAN, &mut r.last_scan); crate::js::swap_cell(&HELPERS, &mut r.frames_helpers); windows::realm_swap(&mut r.frame_windows); follow::realm_swap(&mut r.frame_focus); crate::js::swap_ref(&AUX, &mut r.aux); crate::js::swap_ref(&CLOSES, &mut r.closes); tree::realm_swap(&mut r.frame_tree); }

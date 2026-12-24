@@ -136,28 +136,25 @@ fn codec_decode(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     Ok(Value::Object(vm.new_array(vals)))
 }
 
-/// AETHERWPT3 (SR138): `__blob_url_register(origin, bytes, type)` → a new blob URL (File API §8.3.1, api/blobstore.rs).
+/// AETHERWPT3 (SR138): `__blob_url_register(bytes, type)` → a new blob URL (File API §8.3.1, api/blobstore.rs).
 fn blob_url_register(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    let origin = str_arg(vm, ctx, 0)?;
-    let b = vm.arg(ctx, 1);
+    let b = vm.arg(ctx, 0);
     let bytes = crate::js::net::buffer_bytes(vm, &b).unwrap_or_default();
-    let mime = str_arg(vm, ctx, 2)?;
-    Ok(idl::s(&crate::api::blobstore::register(&origin, bytes, &mime)))
+    let mime = str_arg(vm, ctx, 1)?;
+    Ok(idl::s(&crate::api::blobstore::register(&crate::api::blobstore::origin_here(), bytes, &mime)))
 }
 
-/// `__blob_url_revoke(url, origin)` (File API §8.3.3).
+/// `__blob_url_revoke(url)` (File API §8.3.3).
 fn blob_url_revoke(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let url = str_arg(vm, ctx, 0)?;
-    let origin = str_arg(vm, ctx, 1)?;
-    crate::api::blobstore::revoke(&url, &origin);
+    crate::api::blobstore::revoke(&url, &crate::api::blobstore::origin_here());
     Ok(Value::Undefined)
 }
 
-/// `__blob_url_resolve(url, origin)` → `[ArrayBuffer, type]` or null (File API §8.3.4, partitioned by origin).
+/// `__blob_url_resolve(url)` → `[ArrayBuffer, type]` or null (File API §8.3.4, partitioned by origin).
 fn blob_url_resolve(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let url = str_arg(vm, ctx, 0)?;
-    let origin = str_arg(vm, ctx, 1)?;
-    let Some(e) = crate::api::blobstore::resolve(&url, Some(&origin)) else { return Ok(Value::Null) };
+    let Some(e) = crate::api::blobstore::resolve(&url, Some(&crate::api::blobstore::origin_here())) else { return Ok(Value::Null) };
     let ab = js_core::builtins::typedarray::new_array_buffer(vm, 0)?;
     if let Kind::ArrayBuffer(d) = &mut vm.heap.get_mut(ab).kind {
         d.data = e.bytes.to_vec();
@@ -297,9 +294,9 @@ pub fn init(vm: &mut Vm) {
         ("__xml_sniff", 1, xml_sniff),
         ("__parse_xml", 1, parse_xml),
         ("__doc_meta", 4, doc_meta),
-        ("__blob_url_register", 3, blob_url_register),
-        ("__blob_url_revoke", 2, blob_url_revoke),
-        ("__blob_url_resolve", 2, blob_url_resolve),
+        ("__blob_url_register", 2, blob_url_register),
+        ("__blob_url_revoke", 1, blob_url_revoke),
+        ("__blob_url_resolve", 1, blob_url_resolve),
     ] {
         let fo = vm.make_native(name, len, f, false);
         vm.heap.get_mut(g).props.insert(PropertyKey::from_str(name), Prop::data(Value::Object(fo), WC));
@@ -330,9 +327,9 @@ pub(crate) fn init_worker(vm: &mut Vm) {
         ("__decode_bytes", 2, decode_bytes),
         ("__get_encoding", 1, get_encoding_native),
         ("__xml_sniff", 1, xml_sniff),
-        ("__blob_url_register", 3, blob_url_register),
-        ("__blob_url_revoke", 2, blob_url_revoke),
-        ("__blob_url_resolve", 2, blob_url_resolve),
+        ("__blob_url_register", 2, blob_url_register),
+        ("__blob_url_revoke", 1, blob_url_revoke),
+        ("__blob_url_resolve", 1, blob_url_resolve),
     ] {
         let fo = vm.make_native(name, len, f, false);
         vm.heap.get_mut(g).props.insert(PropertyKey::from_str(name), Prop::data(Value::Object(fo), WC));
@@ -658,13 +655,12 @@ const PRELUDE: &str = r#"
     // AETHERWPT3 (SR138): File API §8.3 — the blob URL store (api/blobstore.rs). createObjectURL takes a Blob (a
     // MediaSource is js/mse.rs's, which wraps these); revokeObjectURL removes exactly the URL given, when this
     // environment's origin created it.
-    var hereOrigin = function () { try { return String(globalThis.location.origin); } catch (e) { return 'null'; } };
     op(URL, 'createObjectURL', {
         createObjectURL(obj) {
             if (arguments.length < 1) { throw new TypeError("Failed to execute 'createObjectURL' on 'URL': 1 argument required, but only 0 present."); }
             if (typeof Blob !== 'function' || !(obj instanceof Blob)) { throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed."); }
             var bytes = typeof __blob_bytes === 'function' ? __blob_bytes(obj) : new Uint8Array(0);
-            return __blob_url_register(hereOrigin(), bytes, obj.type);
+            return __blob_url_register(bytes, obj.type);
         },
     }.createObjectURL);
     op(URL, 'revokeObjectURL', {
@@ -672,7 +668,7 @@ const PRELUDE: &str = r#"
             if (arguments.length < 1) { throw new TypeError("Failed to execute 'revokeObjectURL' on 'URL': 1 argument required, but only 0 present."); }
             var s = String(url);
             if (!/^blob:/i.test(s)) { return; }
-            __blob_url_revoke(s, hereOrigin());
+            __blob_url_revoke(s);
         },
     }.revokeObjectURL);
     globalThis.URL = URL;

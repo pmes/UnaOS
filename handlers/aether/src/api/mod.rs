@@ -12,6 +12,7 @@ pub mod encoding;
 pub mod events;
 pub mod eventsource;
 pub mod fetch;
+mod subdocument;
 pub mod platform;
 /// AETHERWPT3 (SR138): the Streams Standard, TextEncoderStream / TextDecoderStream, DecompressionStream.
 pub mod streams;

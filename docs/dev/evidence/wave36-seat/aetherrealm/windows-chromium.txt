@@ -1,0 +1,21 @@
+page as frame sees it | object,object,object,object,boolean,number,object,object,object,function,function,function,function,,,,,,,,,,,,,,true,true,0,SecurityError,true,[object Object],0+window+self+location+closed+frames+length+top+opener+parent+blur+close+focus+postMessage+then
+frame as page sees it | object,object,object,object,boolean,number,object,object,object,function,function,function,function,,,,,,,,,,,,,,true,true,0,SecurityError,true,[object Object],0+window+self+location+closed+frames+length+top+opener+parent+blur+close+focus+postMessage+then
+ties | true,true,true,1,true
+gone | true,0,,,
+by the page | first|second /two|second /two
+javascript: | SecurityError | bad | SyntaxError
+up plain | stays SecurityError
+up sandbox='allow-scripts allow-same-origin' | stays SecurityError
+up sandbox='allow-scripts allow-top-navigation' | gone to /taken
+open plain | stays 
+open sandbox='allow-scripts allow-same-origin' | stays 
+open sandbox='allow-scripts allow-top-navigation' | gone to /taken
+beside | second /two
+about:blank by the frame | null
+by the page | None
+a frame beside it, other origin | a first,SecurityError
+same origin | a first,a second
+same origin, sandboxed | a first,SecurityError
+the frame around it, other origin | SecurityError
+about:blank by the frame | null
+by the page | about:blank http://127.0.0.1:41393
