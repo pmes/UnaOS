@@ -900,7 +900,7 @@ pub(crate) fn work(p: &Program, m: &Machine, setup: &crate::Setup, frame: &Stock
             _ => continue,
         };
         let t = tool.ok_or(SimRefusal::NoTool { at: i })?;
-        let prof = Profile::of(t, tol).ok_or(SimRefusal::ToolNotSimulated { at: i, tool: t.number })?;
+        let prof = Profile::of(&crate::holder::cutting(setup, t), tol).ok_or(SimRefusal::ToolNotSimulated { at: i, tool: t.number })?;
         let (s, placed) = match pos {
             Some(s) => (s, mv.clone()),
             None => (to, Move::Linear { to, feed: 0.0 }),
@@ -963,7 +963,7 @@ pub(crate) fn run(
             _ => continue,
         };
         let t = tool.ok_or(SimRefusal::NoTool { at: i })?;
-        let prof = Profile::of(t, tol).ok_or(SimRefusal::ToolNotSimulated { at: i, tool: t.number })?;
+        let prof = Profile::of(&crate::holder::cutting(setup, t), tol).ok_or(SimRefusal::ToolNotSimulated { at: i, tool: t.number })?;
         // A move with no known start is a placement at its end.
         let (s, placed) = match pos {
             Some(s) => (s, mv.clone()),
@@ -973,7 +973,7 @@ pub(crate) fn run(
         for q in &crate::holder::over(setup, m, t.number) {
             for path in pieces(&placed, s, chord, tol) {
                 if let Some(at) = field.meets(&Swept { path, tool: Profile::section(q), tol }, tol) {
-                    touch = Some(crate::holder::Touch { mv: i, tool: t.number, nose: q.nose, at });
+                    touch = Some(crate::holder::Touch { mv: i, tool: t.number, what: q.what, at });
                     break 'moves;
                 }
             }

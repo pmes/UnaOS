@@ -368,3 +368,11 @@ pub(super) fn stack(f: &mut Fields) -> Result<Vec<make_core::Section>, Refusal> 
     let v = f.req("stack")?;
     list(&v, "stack", line)?.iter().map(|s| nums::<3>(s, "stack", line).map(|[d0, d1, h]| make_core::Section { d0, d1, h })).collect()
 }
+
+/// `holder tool= [shank=[<flutes> <width>]] stack=`.
+pub(super) fn holder(f: &mut Fields) -> Result<make_core::Holder, Refusal> {
+    let line = f.line;
+    let tool = f.u32("tool")?;
+    let shank = f.opt("shank").map(|v| nums::<2>(&v, "shank", line)).transpose()?.map(|[flutes, d]| make_core::Shank { flutes, d }); // MAKE-REACH (SR1969)
+    Ok(make_core::Holder { tool, stack: stack(f)?, shank })
+}

@@ -323,7 +323,7 @@ pub enum Stmt {
     /// MAKE-VERIFY (SR1955): `setup [under=<mm>] [chuck=<mm>]`, one a document, how the stock stands on the machine ([`make`]). An older build refuses it
     /// `UnknownVerb`.
     Setup(make_core::Setup),
-    /// MAKE-HOLDER (SR1963): `holder tool=<n> stack=[[d0 d1 h] ..]`, what holds a tool, and `nose stack=[..]`, the spindle's nose on top of it.
+    /// MAKE-HOLDER (SR1963): `holder tool=<n> [shank=[<flutes> <width>]] stack=[[d0 d1 h] ..]`, what holds a tool, and `nose stack=[..]`, the spindle's nose on top of it.
     /// An older build refuses both `UnknownVerb`.
     Holder(make_core::Holder),
     Nose(Vec<make_core::Section>),

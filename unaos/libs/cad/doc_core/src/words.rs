@@ -356,10 +356,10 @@ pub(crate) fn make_words(e: &make_core::Refusal) -> String {
         M::CheckStale => "the document changed since the check; check it again".into(), // HELM-CHECKED (SR1962)
         M::Stopped => "the check was stopped; nothing is known of this program yet".into(),
         // MAKE-HOLDER (SR1963)
-        M::HolderHitsFixture { at, tool, nose, fixture } => format!("move {} runs {} into the fixture {fixture}; move the fixture, use a longer tool, or {}", at + 1, above(*nose, *tool), slimmer(*nose)),
-        M::HolderInMetal { at, tool, nose, part, clear, x, y, z } => format!(
+        M::HolderHitsFixture { at, tool, what, fixture } => format!("move {} runs {} into the fixture {fixture}; move the fixture, use a longer tool, or {}", at + 1, above(*what, *tool), slimmer(*what)),
+        M::HolderInMetal { at, tool, what, part, clear, x, y, z } => format!(
             "move {} brings {} to {}, near {} {} {}, or too near it to be sure (about {} mm between them is needed); use a longer tool, {}, or cut less deep",
-            at + 1, above(*nose, *tool), if *part { "the finished part" } else { "metal that is still there" }, mm(*x), mm(*y), mm(*z), up(*clear), slimmer(*nose)
+            at + 1, above(*what, *tool), if *part { "the finished part" } else { "metal that is still there" }, mm(*x), mm(*y), mm(*z), up(*clear), slimmer(*what)
         ),
         // MAKE-TURN (SR1959)
         M::NotThisMachine { lathe: true, .. } => "the machine is a lathe, and this program is not a lathe's; use turn on=<revolve>, or another machine".into(),
@@ -390,12 +390,22 @@ pub(crate) fn make_words(e: &make_core::Refusal) -> String {
 }
 
 /// make_core's short reasons, said.
-fn above(nose: bool, tool: u32) -> String {
-    if nose { format!("the spindle's nose, over tool {tool},") } else { format!("the holder of tool {tool}") }
+fn above(what: make_core::Above, tool: u32) -> String {
+    use make_core::Above as A;
+    match what {
+        A::Shank => format!("the shank of tool {tool}, above its cutting edges,"),
+        A::Holder => format!("the holder of tool {tool}"),
+        A::Nose => format!("the spindle's nose, over tool {tool},"),
+    }
 }
 
-fn slimmer(nose: bool) -> &'static str {
-    if nose { "a longer holder" } else { "a slimmer holder" }
+fn slimmer(what: make_core::Above) -> &'static str {
+    use make_core::Above as A;
+    match what {
+        A::Shank => "one with longer flutes or a slimmer shank",
+        A::Holder => "a slimmer holder",
+        A::Nose => "a longer holder",
+    }
 }
 
 /// A name make_core gives a figure, as a sentence.
@@ -411,6 +421,7 @@ fn shop(what: &str) -> &'static str {
         "face rectangle min above max" => "the two corners of the face are the wrong way round; swap lo= and hi=",
         "a holder on this machine" => "holder and nose shapes are checked on a mill only; take those lines out, and see to the holder by hand",
         "a section of a holder or a nose" => "each section of a holder or a nose is [bottom width, top width, height], all above 0 mm, and a holder has one at least; change it",
+        "a shank" => "shank= is [how far up the tool cuts, how wide it is above that], both above 0 mm, the first less than the tool's lf=; change it",
         "two holders for one tool" => "a tool has two holder lines; keep one",
         "no round bar" => "a lathe turns a round bar; write stock shape=cylinder with its radius, its length and where its end in the chuck is",
         "not a turning tool" => "that tool is no turning tool; name one with kind=turning, its lead= and back= angles above 0 and together under 180",

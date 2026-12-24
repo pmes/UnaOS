@@ -218,7 +218,7 @@ pub fn setup_check(p: &Program, m: &Machine, setup: &Setup, tol: Tol, out: &mut 
             }
         }
         let deep = top - low;
-        if deep > t.lf + tol.lin && [a, to].iter().any(|q| footprint(&st, q.xy(), t.radius(), tol).1) {
+        if deep > t.lf + tol.lin && !crate::holder::reaches(setup, t.number) && [a, to].iter().any(|q| footprint(&st, q.xy(), t.radius(), tol).1) {
             out.push(Refusal::TooDeepForTool { at, tool: t.number, deep, lf: t.lf });
         }
         from = Some(to);
@@ -326,7 +326,7 @@ pub fn verify_watched(
         let near = crate::holder::near(fc.cell);
         let body = f.of_part(part, tol, &mut |_| true).map_err(cannot)?.ok_or(Refusal::NotCheckable { what: "part not closed" })?;
         let part = body.sample(t.at) <= near + tol.lin;
-        return Err(Refusal::HolderInMetal { at: t.mv, tool: t.tool, nose: t.nose, part, clear: 2.0 * near, x: t.at.x, y: t.at.y, z: t.at.z });
+        return Err(Refusal::HolderInMetal { at: t.mv, tool: t.tool, what: t.what, part, clear: 2.0 * near, x: t.at.x, y: t.at.y, z: t.at.z });
     }
     if let Some(c) = cut.rapid_cuts.first() {
         return Err(Refusal::RapidCuts { at: c.at, tool: tool_at(p, m, c.at) });
@@ -361,11 +361,15 @@ pub fn verify_watched(
     let body = f.of_part(part, tol, &mut |s| watch(0.4 + 0.2 * s)).map_err(cannot)?.ok_or(Refusal::NotCheckable { what: "part not closed" })?;
     let part_volume = body.volume();
     let sees_face = limits.part_err + 1e-3 * fc.cell + tol.lin;
-    let (spoiled, bites, _) = sim::run(p, m, body, &[], &Setup::default(), params, tol, &mut |f| watch(0.6 + 0.4 * f)).map_err(cannot)?;
+    let (spoiled, bites, touch) = sim::run(p, m, body, &[], setup, params, tol, &mut |f| watch(0.6 + 0.4 * f)).map_err(cannot)?;
     // The first move that cuts into the part.
     if let Some(k) = bites.iter().position(|b| b.deep > sees_face) {
         let b = bites[k];
         return Err(Refusal::Gouge { at: spoiled.per_move[k].at, deep: b.deep, x: b.at.x, y: b.at.y, z: b.at.z });
+    }
+    // The part lies in the metal that was left, so what stands above the tool has been held against it already; were it not, it is here.
+    if let Some(t) = touch {
+        return Err(Refusal::HolderInMetal { at: t.mv, tool: t.tool, what: t.what, part: true, clear: 2.0 * crate::holder::near(fc.cell), x: t.at.x, y: t.at.y, z: t.at.z });
     }
     let left = (cut.remaining_mm3() - part_volume).max(0.0);
     let f = Found { removed: cut.removed_mm3, left, laid: 0.0, cell: fc.cell, sees_face, sees_edge: SEES_EDGE };

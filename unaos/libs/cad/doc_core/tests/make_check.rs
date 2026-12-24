@@ -343,6 +343,14 @@ fn the_holder_and_the_nose_are_two_lines_of_the_document() {
     assert!(w.starts_with("move ") && w.contains(" runs the spindle's nose, over tool 1, into the fixture clamp; move the fixture, use a longer tool, or a longer holder") || w.contains(" runs the holder of tool 1 into the fixture clamp; move the fixture, use a longer tool, or a slimmer holder"), "{w}");
     assert_eq!(said(text("holder tool=1 stack=[[20 0 10]]\n", 40.0)), "each section of a holder or a nose is [bottom width, top width, height], all above 0 mm, and a holder has one at least; change it");
     assert_eq!(said(text("holder tool=1 stack=[[20 20 10]]\nholder tool=1 stack=[[20 20 10]]\n", 40.0)), "a tool has two holder lines; keep one");
+    // MAKE-REACH (SR1969): where the tool stops cutting, on the holder's line.
+    let reach = "holder tool=1 shank=[8 6] stack=[[20 20 10]]\n";
+    let d = read(&format!("{TOP}{reach}")).unwrap();
+    assert_eq!(setup_of(&d).holders[0].shank, Some(make_core::Shank { flutes: 8.0, d: 6.0 }));
+    assert!(write(&d).ends_with(reach));
+    let w = said(text(reach, 40.0));
+    assert!(w.contains(" brings the shank of tool 1, above its cutting edges, to ") && w.contains("one with longer flutes or a slimmer shank"), "{w}");
+    assert!(said(text("holder tool=1 shank=[50 6] stack=[[20 20 10]]\n", 40.0)).starts_with("shank= is [how far up the tool cuts"));
     // A figure a param drives, and the lines before there is a machine.
     let p = read(&format!("{TOP}param w value=20\nholder tool=1 stack=[[(w) (w + 6) 10]]\n")).unwrap();
     assert_eq!(setup_of(&p).holders[0].stack, vec![make_core::Section { d0: 20.0, d1: 26.0, h: 10.0 }]);

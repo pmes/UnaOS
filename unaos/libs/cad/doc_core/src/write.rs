@@ -392,6 +392,10 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
         Stmt::Holder(k) => {
             w.out.push_str("holder");
             w.u("tool", k.tool as u64);
+            if let Some(s) = k.shank {
+                w.key("shank");
+                w.nums(&[s.flutes, s.d]);
+            }
             w.stack(&k.stack);
         }
         Stmt::Nose(s) => {

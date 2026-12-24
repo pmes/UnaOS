@@ -81,11 +81,11 @@ pub enum Refusal {
     /// HELM-CHECKED (SR1962): the check was made for the document as it was, and it has changed since, or none was named.
     CheckStale,
     // MAKE-HOLDER (SR1963): what stands above the tool.
-    /// The holder of `tool`, or with `nose` the spindle's nose over it, runs into a clamp.
-    HolderHitsFixture { at: usize, tool: u32, nose: bool, fixture: String },
+    /// What stands above `tool`'s cutting edges runs into a clamp.
+    HolderHitsFixture { at: usize, tool: u32, what: crate::holder::Above, fixture: String },
     /// The same comes to the metal that is there at that moment, near `x y z`, or so near that the check cannot tell them apart, for
     /// which it needs about `clear` between them; `part`: that metal is the finished part's.
-    HolderInMetal { at: usize, tool: u32, nose: bool, part: bool, clear: f64, x: f64, y: f64, z: f64 },
+    HolderInMetal { at: usize, tool: u32, what: crate::holder::Above, part: bool, clear: f64, x: f64, y: f64, z: f64 },
     // MAKE-TURN (SR1959): a lathe's.
     /// A lathe's program on another machine (`lathe` false), or a program for another machine on a lathe.
     NotThisMachine { at: usize, lathe: bool },

@@ -18,7 +18,7 @@
 use alloc::{format, string::String, vec::Vec};
 
 use crate::geom::{Aabb3, Tol, Vec3, Xy, seg_aabb3};
-use crate::machine::{Machine, MachineKind};
+use crate::machine::{Machine, MachineKind, Tool};
 use crate::program::{Move, Program};
 use crate::validate::Refusal;
 use crate::verify::Setup;
@@ -36,14 +36,33 @@ pub struct Section {
 pub struct Holder {
     pub tool: u32,
     pub stack: Vec<Section>,
+    /// MAKE-REACH (SR1969): where the tool stops cutting. Stated, the tool cuts with its flutes alone, its shank is held against the metal
+    /// as the holder is, and the cut may go deeper than the tool is long: what stands above it answers for that. None: the tool cuts over
+    /// its whole length, and goes no deeper.
+    pub shank: Option<Shank>,
 }
 
-/// A section where it stands: its bottom `z` above the tool's tip; `nose`: the spindle's, not the holder's.
+/// The tool above its flutes: they reach `flutes` up from the tip, and from there to the tool's end it is `d` wide and does not cut.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shank {
+    pub flutes: f64,
+    pub d: f64,
+}
+
+/// What of all that stands above the cutting edges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Above {
+    Shank,
+    Holder,
+    Nose,
+}
+
+/// A section where it stands: its bottom `z` above the tool's tip.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Placed {
     pub z: f64,
     pub s: Section,
-    pub nose: bool,
+    pub what: Above,
 }
 
 /// What a move of tool `tool` brings too near metal at `at`.
@@ -51,7 +70,7 @@ pub(crate) struct Placed {
 pub(crate) struct Touch {
     pub mv: usize,
     pub tool: u32,
-    pub nose: bool,
+    pub what: Above,
     pub at: Vec3,
 }
 
@@ -64,14 +83,25 @@ pub(crate) fn near(h: f64) -> f64 {
 pub(crate) fn over(setup: &Setup, m: &Machine, tool: u32) -> Vec<Placed> {
     let (Some(k), Some(t)) = (setup.holders.iter().find(|k| k.tool == tool), m.tool(tool)) else { return Vec::new() };
     let mut z = t.lf;
-    let mut out = Vec::new();
-    for (stack, nose) in [(&k.stack, false), (&setup.nose, true)] {
+    let mut out: Vec<Placed> = k.shank.iter().map(|s| Placed { z: s.flutes, s: Section { d0: s.d, d1: s.d, h: t.lf - s.flutes }, what: Above::Shank }).collect();
+    for (stack, what) in [(&k.stack, Above::Holder), (&setup.nose, Above::Nose)] {
         for s in stack {
-            out.push(Placed { z, s: *s, nose });
+            out.push(Placed { z, s: *s, what });
             z += s.h;
         }
     }
     out
+}
+
+/// The tool as it cuts: no further up than its flutes, where a shank is stated.
+pub(crate) fn cutting(setup: &Setup, t: &Tool) -> Tool {
+    let flutes = setup.holders.iter().find(|k| k.tool == t.number).and_then(|k| k.shank).map(|s| s.flutes);
+    Tool { lf: flutes.unwrap_or(t.lf), ..*t }
+}
+
+/// Whether what stands above `tool` is held against the metal all the way up from its flutes, so that nothing more is asked of its length.
+pub(crate) fn reaches(setup: &Setup, tool: u32) -> bool {
+    setup.holders.iter().any(|k| k.tool == tool && k.shank.is_some())
 }
 
 /// The shapes themselves, then every move's sections against the clamps.
@@ -90,8 +120,12 @@ pub(crate) fn setup_check(p: &Program, m: &Machine, setup: &Setup, tol: Tol, out
         return;
     }
     for (i, k) in setup.holders.iter().enumerate() {
-        if m.tool(k.tool).is_none() {
+        let Some(t) = m.tool(k.tool) else {
             out.push(Refusal::UnknownTool { at: 0, tool: k.tool });
+            return;
+        };
+        if k.shank.is_some_and(|s| !(ok(s.flutes) && s.flutes < t.lf - tol.lin && ok(s.d))) {
+            out.push(Refusal::BadParameter { what: "a shank" });
             return;
         }
         if setup.holders[..i].iter().any(|o| o.tool == k.tool) {
@@ -134,7 +168,7 @@ pub(crate) fn setup_check(p: &Program, m: &Machine, setup: &Setup, tol: Tol, out
                         _ => seg_aabb3(a, to, &grown),
                     };
                     if hit {
-                        out.push(Refusal::HolderHitsFixture { at, tool, nose: q.nose, fixture: fx.name.clone() });
+                        out.push(Refusal::HolderHitsFixture { at, tool, what: q.what, fixture: fx.name.clone() });
                         break 'one;
                     }
                 }

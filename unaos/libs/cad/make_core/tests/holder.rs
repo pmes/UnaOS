@@ -47,7 +47,7 @@ fn sec(d0: f64, d1: f64, h: f64) -> Section {
 }
 
 fn held(tool: u32, stack: Vec<Section>, nose: Vec<Section>) -> Setup {
-    Setup { holders: vec![Holder { tool, stack }], nose, ..Setup::default() }
+    Setup { holders: vec![Holder { tool, stack, shank: None }], nose, ..Setup::default() }
 }
 
 fn prog(moves: Vec<Move>) -> Program {
@@ -127,7 +127,7 @@ fn a_touch_is_never_missed_and_a_clearance_over_the_figure_is_let_by() {
                 let hi = Vec3::new(40.0 + H * (i as f64 + 0.013) / 5.0, 20.0, 14.0 + H * (k as f64 + 0.017) / 3.0);
                 for g in [-1e-3, -0.1, -2.0] {
                     match run(kind, g, hi) {
-                        Err(Refusal::HolderInMetal { tool: 1, nose: false, part: true, clear, .. }) => assert!((clear - CLEAR).abs() < 1e-9, "{clear}"),
+                        Err(Refusal::HolderInMetal { tool: 1, what: Above::Holder, part: true, clear, .. }) => assert!((clear - CLEAR).abs() < 1e-9, "{clear}"),
                         // Down onto the top: the tool's length says it first, by arithmetic.
                         Err(Refusal::TooDeepForTool { .. }) if kind == "over" => {}
                         v => panic!("{kind} {hi:?}: a touch of {g} was let by: {v:?}"),
@@ -155,7 +155,7 @@ fn the_metal_is_what_is_left_when_the_holder_comes() {
     let hi = Vec3::new(40.0, 20.0, 14.0);
     let m = mill(hi);
     // The part ends at x = 30; the holder of tool 1 comes to x = 36.
-    let setup = Setup { under: 5.0, holders: vec![Holder { tool: 1, stack: vec![sec(20.0, 20.0, 30.0)] }, Holder { tool: 2, stack: vec![sec(20.0, 20.0, 30.0)] }], nose: vec![], ..Setup::default() };
+    let setup = Setup { under: 5.0, holders: vec![Holder { tool: 1, stack: vec![sec(20.0, 20.0, 30.0)], shank: None }, Holder { tool: 2, stack: vec![sec(20.0, 20.0, 30.0)], shank: None }], nose: vec![], ..Setup::default() };
     let at = |t: u32, x: f64, z: f64| {
         vec![Move::ToolChange { tool: t }, Move::Rapid { to: Vec3::new(x, -30.0, 60.0) }, Move::Linear { to: Vec3::new(x, -30.0, z), feed: 300.0 }, Move::Linear { to: Vec3::new(x, 50.0, z), feed: 300.0 }, Move::Rapid { to: Vec3::new(x, 50.0, 60.0) }]
     };
@@ -166,7 +166,7 @@ fn the_metal_is_what_is_left_when_the_holder_comes() {
     let both = |a: &Vec<Move>, b: &Vec<Move>| a.iter().chain(b).cloned().collect::<Vec<_>>();
     assert!(go(both(&clear, &near), &part).is_ok(), "{:?}", go(both(&clear, &near), &part).err());
     match go(both(&near, &clear), &part) {
-        Err(Refusal::HolderInMetal { at: 3, tool: 1, nose: false, part: false, x, z, .. }) => assert!(x > 35.0 && z > 9.0, "{x} {z}"),
+        Err(Refusal::HolderInMetal { at: 3, tool: 1, what: Above::Holder, part: false, x, z, .. }) => assert!(x > 35.0 && z > 9.0, "{x} {z}"),
         v => panic!("{v:?}"),
     }
     // Were that end the part's own, it says so.
@@ -187,7 +187,7 @@ fn the_nose_stands_on_the_holder_and_what_is_stated_is_checked() {
     // Tip at 0, tool to 10, holder to 12 and 12 wide, the nose from 12 and 60 wide: only the nose reaches the block from x = 60.
     let (h, n) = (vec![sec(12.0, 12.0, 2.0)], vec![sec(60.0, 60.0, 50.0)]);
     let go = |s: &Setup, x: f64| verify(&way(x), &m, &Setup { under: 5.0, ..s.clone() }, &part, &limits(), T);
-    assert!(matches!(go(&held(1, h.clone(), n.clone()), 60.0), Err(Refusal::HolderInMetal { at: 2, tool: 1, nose: true, .. })));
+    assert!(matches!(go(&held(1, h.clone(), n.clone()), 60.0), Err(Refusal::HolderInMetal { at: 2, tool: 1, what: Above::Nose, .. })));
     let said = |s: &Setup, x: f64| go(s, x).expect("checked").unchecked().iter().find(|w| w.contains("nose")).cloned().expect("said");
     assert_eq!(said(&held(1, h.clone(), n.clone()), 80.0), "the holders are taken to be the shapes the document says, each standing where its tool's lf= ends, and the spindle's nose the shape it says on top of them; nothing above the nose is checked");
     assert_eq!(said(&held(1, h.clone(), vec![]), 60.0), "the spindle's nose is not stated, so it is not checked; the holders are taken to be the shapes the document says, each standing where its tool's lf= ends");
@@ -211,10 +211,10 @@ fn a_clamp_is_met_by_arithmetic_and_the_shapes_are_judged() {
     };
     let (h, n) = (vec![sec(16.0, 20.0, 3.0)], vec![sec(40.0, 40.0, 50.0)]);
     let s = held(1, h.clone(), n);
-    assert_eq!(first(&s, -0.001, 13.0), Some(Refusal::HolderHitsFixture { at: 1, tool: 1, nose: false, fixture: "clamp".into() }));
+    assert_eq!(first(&s, -0.001, 13.0), Some(Refusal::HolderHitsFixture { at: 1, tool: 1, what: Above::Holder, fixture: "clamp".into() }));
     assert_eq!(first(&s, 0.001, 13.0), None);
     // Lower, the nose comes down beside it: at a tip of 11.999 its foot is at 24.999.
-    assert_eq!(first(&s, 9.999, 11.999), Some(Refusal::HolderHitsFixture { at: 1, tool: 1, nose: true, fixture: "clamp".into() }));
+    assert_eq!(first(&s, 9.999, 11.999), Some(Refusal::HolderHitsFixture { at: 1, tool: 1, what: Above::Nose, fixture: "clamp".into() }));
     assert_eq!(first(&s, 9.999, 12.001), None);
     assert_eq!(first(&s, 10.001, 11.999), None);
     assert_eq!(first(&Setup::default(), -0.001, 13.0), None, "unstated, not looked at");
@@ -222,7 +222,7 @@ fn a_clamp_is_met_by_arithmetic_and_the_shapes_are_judged() {
     let arc = prog(vec![Move::Rapid { to: Vec3::new(30.0, 10.0, 60.0) }, Move::Linear { to: Vec3::new(30.0, 10.0, 13.0), feed: 300.0 }, Move::Arc { to: Vec3::new(-0.001, 10.0, 13.0), centre: Vec2::new(14.9995, 10.0), cw: false, feed: 300.0 }]);
     let mut v = Vec::new();
     setup_check(&arc, &m, &s, T, &mut v);
-    assert_eq!(v, vec![Refusal::HolderHitsFixture { at: 2, tool: 1, nose: false, fixture: "clamp".into() }]);
+    assert_eq!(v, vec![Refusal::HolderHitsFixture { at: 2, tool: 1, what: Above::Holder, fixture: "clamp".into() }]);
     // Shapes that are none, two for one tool, one for no tool, and a machine that has no holder here.
     let bad = |s: Setup| first(&s, 50.0, 40.0);
     assert_eq!(bad(held(1, vec![sec(0.0, 20.0, 5.0)], vec![])), Some(Refusal::BadParameter { what: "a section of a holder or a nose" }));
@@ -235,4 +235,57 @@ fn a_clamp_is_met_by_arithmetic_and_the_shapes_are_judged() {
     let mut v = Vec::new();
     setup_check(&way(50.0, 40.0), &m, &held(1, h, vec![]), T, &mut v);
     assert_eq!(v, vec![Refusal::BadParameter { what: "a holder on this machine" }]);
+}
+
+/// MAKE-REACH (SR1969): a tool whose flutes end 8 above its tip, 12 long, in a block 40 deep. Its holder is as slim as it is.
+#[test]
+fn a_short_tool_works_deep_where_there_is_room_and_not_in_a_slot_of_its_own_width() {
+    let hi = Vec3::new(60.0, 60.0, 40.0);
+    let mut m = mill(hi);
+    m.tools[0].lf = 12.0;
+    m.tools[1] = Tool { dc: 12.0, lf: 60.0, ..m.tools[1] };
+    let long = |x: f64| vec![Move::Rapid { to: Vec3::new(x, 15.0, 60.0) }, Move::Linear { to: Vec3::new(x, 15.0, 10.0), feed: 300.0 }, Move::Linear { to: Vec3::new(x, 45.0, 10.0), feed: 300.0 }, Move::Rapid { to: Vec3::new(x, 45.0, 60.0) }];
+    // The wide tool clears x 14 to 46, y 9 to 51, down to 10; the short one cuts a groove 4 deeper down its middle.
+    let mut room = vec![Move::ToolChange { tool: 2 }];
+    room.extend([20.0, 25.0, 30.0, 35.0, 40.0].iter().flat_map(|x| long(*x)));
+    let short = vec![Move::ToolChange { tool: 1 }, Move::Rapid { to: Vec3::new(30.0, 20.0, 60.0) }, Move::Linear { to: Vec3::new(30.0, 20.0, 6.0), feed: 300.0 }, Move::Linear { to: Vec3::new(30.0, 40.0, 6.0), feed: 300.0 }, Move::Rapid { to: Vec3::new(30.0, 40.0, 60.0) }];
+    let part = block(Vec3::ZERO, Vec3::new(60.0, 60.0, 5.0));
+    let with = |shank: Option<Shank>| Setup { holders: vec![Holder { tool: 1, stack: vec![sec(6.0, 6.0, 60.0)], shank }], ..Setup::default() };
+    let lim = Limits { cell: Some(0.75), ..limits() };
+    let go = |mv: &[&Vec<Move>], s: &Setup| verify(&prog(mv.iter().flat_map(|v| v.iter().cloned()).collect()), &m, s, &part, &lim, T);
+    let shank = Some(Shank { flutes: 8.0, d: 6.0 });
+    let c = go(&[&room, &short], &with(shank)).expect("there is room");
+    // The groove by its own sum: 6 wide, 4 deep, 20 long and a round at each end; and the pocket's 32 by 42 by 30 less its corners.
+    let pi = core::f64::consts::PI;
+    let want = 4.0 * (6.0 * 20.0 + 9.0 * pi) + 30.0 * (32.0 * 42.0 - (4.0 - pi) * 36.0);
+    assert!((c.removed() / want - 1.0).abs() < 0.01, "{} of {want}", c.removed());
+    // The same groove with nothing cleared: the flutes are 8 long and the shank rubs in the slot they cut.
+    match go(&[&short], &with(shank)) {
+        Err(Refusal::HolderInMetal { tool: 1, what: Above::Shank, clear, .. }) => assert!((clear - CLEAR).abs() < 1e-9),
+        v => panic!("{v:?}"),
+    }
+    // With no shank stated nothing has changed: no deeper than the tool is long, holder or none.
+    for s in [with(None), Setup::default()] {
+        assert!(matches!(go(&[&room, &short], &s), Err(Refusal::TooDeepForTool { tool: 1, lf: 12.0, .. })));
+    }
+    // A shank that is none.
+    for (flutes, d) in [(12.0, 6.0), (0.0, 6.0), (8.0, 0.0)] {
+        assert_eq!(go(&[&room, &short], &with(Some(Shank { flutes, d }))).err(), Some(Refusal::BadParameter { what: "a shank" }));
+    }
+}
+
+/// The shank does not cut: past the block's side with the flutes 0.6 into it and a slim shank well clear, what comes off is as high as the
+/// flutes, and not as the tool.
+#[test]
+fn a_shank_takes_nothing_off() {
+    let hi = Vec3::new(40.0, 20.0, 14.0);
+    let mut m = mill(hi);
+    m.tools[0].lf = 20.0;
+    let x = hi.x + 2.4;
+    let way = prog(vec![Move::Rapid { to: Vec3::new(x, -30.0, 2.0) }, Move::Linear { to: Vec3::new(x, 50.0, 2.0), feed: 300.0 }]);
+    let s = |shank| Setup { holders: vec![Holder { tool: 1, stack: vec![sec(6.0, 6.0, 40.0)], shank }], ..Setup::default() };
+    let go = |shank| verify(&way, &m, &s(shank), &block(Vec3::ZERO, Vec3::new(39.0, 20.0, 14.0)), &limits(), T).expect("clear").removed();
+    let (short, whole) = (go(Some(Shank { flutes: 8.0, d: 1.5 })), go(None));
+    assert!((short / (0.6 * 20.0 * 8.0) - 1.0).abs() < 0.03, "{short}");
+    assert!((whole / (0.6 * 20.0 * 12.0) - 1.0).abs() < 0.03, "{whole}");
 }

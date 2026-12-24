@@ -1232,7 +1232,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                 }),
                 "setup" => setup_stmt(&mut f, st, vcol)?, // MAKE-VERIFY (SR1955)
                 "tool" => tool_stmt(&mut f)?,
-                "holder" => Stmt::Holder(make_core::Holder { tool: f.u32("tool")?, stack: ops::stack(&mut f)? }), // MAKE-HOLDER (SR1963)
+                "holder" => Stmt::Holder(ops::holder(&mut f)?), // MAKE-HOLDER (SR1963)
                 "nose" => Stmt::Nose(ops::stack(&mut f)?),
                 "stock" => {
                     if st.stock {
