@@ -958,22 +958,22 @@ impl Made {
 }
 
 /// A text's first lines (at most the ask's bytes and lines), through the ONE open, and what they are of.
-fn text_head(abs: &Path, ask: &Ask, n: &mut Stats) -> (Made, Option<Identity>) {
-    let Ok((file, md)) = open_regular(abs) else { return (Made::Nothing, None) };
+fn text_head(abs: &Path, md: &Metadata, ask: &Ask, n: &mut Stats) -> (Made, Identity) {
+    let id = identity_of(md);
+    let Ok(file) = open_checked(abs, md) else { return (Made::Nothing, id) };
     n.opens += 1;
-    let id = identity_of(&md);
     std::thread::sleep(unsettled(&id));
     let mut head = Vec::new();
     if file.take(ask.max_bytes as u64).read_to_end(&mut head).is_err() {
-        return (Made::Nothing, Some(id));
+        return (Made::Nothing, id);
     }
-    (Made::Text(usage_core::card::head_lines(&head, ask.max_lines)), Some(id))
+    (Made::Text(usage_core::card::head_lines(&head, ask.max_lines)), id)
 }
 
 /// What a look found.
 enum Looked {
-    /// Answered: nothing to make; what it was answered from, where that is a file.
-    Done(Made, Option<Identity>),
+    /// Answered: nothing to make; what it was answered from.
+    Done(Made, Identity),
     /// To be made: the file opened for it, and what its head says: its size, its own small picture if one will do.
     Make { file: Option<(File, Identity)>, says: Glance },
 }
@@ -1024,21 +1024,21 @@ fn look(cfg: Config, sh: Sh) {
 }
 
 fn look_one(abs: &Path, asks: &[Ask], flag: &Arc<AtomicBool>, cfg: &Config, sh: &Sh, n: &mut Stats) -> Looked {
-    let Ok(md) = std::fs::symlink_metadata(abs) else { return Looked::Done(Made::Nothing, None) };
+    let Ok(md) = std::fs::symlink_metadata(abs) else { return Looked::Done(Made::Nothing, NOT_THERE) };
     if !md.file_type().is_file() {
         n.unopened += 1;
-        return Looked::Done(Made::Nothing, None);
+        return Looked::Done(Made::Nothing, identity_of(&md));
     }
     let Some(kind) = asks.first().and_then(|a| kind_of(a.kind)) else {
-        let (made, id) = text_head(abs, &asks[0], n);
+        let (made, id) = text_head(abs, &md, &asks[0], n);
         return Looked::Done(made, id);
     };
     let key = identity_of(&md);
     if let Some(t) = sh.0.lock().unwrap().store.get(&key, cfg.caps.class_of(kind)) {
         n.cache_hits += 1;
-        return Looked::Done(Made::Thumb(t), Some(key));
+        return Looked::Done(Made::Thumb(t), key);
     }
-    let Ok(file) = open_checked(abs, &md) else { return Looked::Done(Made::Nothing, None) };
+    let Ok(file) = open_checked(abs, &md) else { return Looked::Done(Made::Nothing, key) };
     n.opens += 1;
     // SR1609: it must cover the largest ask for it.
     let at_least = asks.iter().fold((0, 0), |m, a| (m.0.max(a.max_w), m.1.max(a.max_h)));
@@ -1047,19 +1047,22 @@ fn look_one(abs: &Path, asks: &[Ask], flag: &Arc<AtomicBool>, cfg: &Config, sh: 
     Looked::Make { file: Some((file, key)), says }
 }
 
+/// What a path with nothing at it is answered from: no file is this.
+const NOT_THERE: Identity = Identity { volume: 0, object: 0, len: 0, mtime_ns: 0, change: 0 };
+
 fn identity_of(md: &Metadata) -> Identity {
     Identity { volume: md.dev(), object: md.ino(), len: md.len(), mtime_ns: mtime_ns(md), change: change_of(md) }
 }
 
-/// Every wanter answered from what was made: the final answer (a first picture's place is taken).
-fn answer_all(g: &mut Shared, wanters: Vec<Wanter>, is: Vec<(Ask, Preview)>, from: Option<Identity>, n: &Stats) {
+/// Every wanter answered from what was made: the final answer (a first picture's place is taken). It is always noted what it is
+/// `from`, "no picture" too: a file that could not be opened because it was being saved at that moment is looked at again only
+/// because it is another now ([`Watch::overtaken`], SR1915).
+fn answer_all(g: &mut Shared, wanters: Vec<Wanter>, is: Vec<(Ask, Preview)>, from: Identity, n: &Stats) {
     for w in wanters {
         let Some(c) = g.clients.get_mut(&w.client) else { continue };
         c.stats.add(n);
         let is = is.iter().find(|e| e.0 == w.ask).map_or(Preview::None, |e| e.1.clone());
-        if let Some(id) = from {
-            c.note(&w.ask.path, id);
-        }
+        c.note(&w.ask.path, from);
         c.answers.insert(w.ask, Answer { is, first: false });
     }
 }
@@ -1098,23 +1101,24 @@ fn work(cfg: Config, sh: Sh, gate: Arc<Gate>) {
 /// Make one: what it shows, what it was made from, and whether it spent its deadline. A picture of a file that changed while
 /// it was being made is shown and not kept: the store holds nothing but what a file whole and still says (BROWSER-FRESH SR1832).
 #[allow(clippy::too_many_arguments)]
-fn make_one(abs: &Path, ask: &Ask, file: Option<(File, Identity)>, flag: &Arc<AtomicBool>, cfg: &Config, sh: &Sh, host: &mut Maker, n: &mut Stats) -> (Made, Option<Identity>, bool) {
-    let nothing = (Made::Nothing, None, false);
-    let Some(kind) = kind_of(ask.kind) else { return nothing };
+fn make_one(abs: &Path, ask: &Ask, file: Option<(File, Identity)>, flag: &Arc<AtomicBool>, cfg: &Config, sh: &Sh, host: &mut Maker, n: &mut Stats) -> (Made, Identity, bool) {
+    let nothing = |from| (Made::Nothing, from, false);
+    let Some(kind) = kind_of(ask.kind) else { return nothing(NOT_THERE) };
     // Not kept open since the look: the ONE open again, by what is there now.
     let (file, key) = match file {
         Some(f) => f,
         None => {
-            let Ok((f, md)) = open_regular(abs) else { return nothing };
+            let seen = identity_at(abs).unwrap_or(NOT_THERE); // before it is opened: if it changes in between, this is not what is there
+            let Ok((f, md)) = open_regular(abs) else { return nothing(seen) };
             n.opens += 1;
             (f, identity_of(&md))
         }
     };
     if let Some(t) = sh.0.lock().unwrap().store.get(&key, cfg.caps.class_of(kind)) {
         n.cache_hits += 1; // made for another ask since the look
-        return (Made::Thumb(t), Some(key), false);
+        return (Made::Thumb(t), key, false);
     }
-    let Ok(src) = file_at::from_file(file) else { return nothing };
+    let Ok(src) = file_at::from_file(file) else { return nothing(key) };
     let src = metered(src, flag.clone(), cfg.deadline);
     let t = thumb_core::make(kind, src.clone(), &cfg.caps, flag, host);
     n.runs += 1;
@@ -1124,5 +1128,5 @@ fn make_one(abs: &Path, ask: &Ask, file: Option<(File, Identity)>, flag: &Arc<At
     if (src.fired() || !flag.load(Relaxed)) && still_is(abs, &key) {
         sh.0.lock().unwrap().keep(key, abs, cfg.caps.class_of(kind), t.clone());
     }
-    (Made::Thumb(t), Some(key), src.fired())
+    (Made::Thumb(t), key, src.fired())
 }

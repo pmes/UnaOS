@@ -1,0 +1,2 @@
+Every one applied alone, seen red, put back, the file's bytes compared.
+F1 matrix thumbs.rs as it was at e9ad1a224 -> fresh freshgrid_no_picture_is_not_for_ever RED (left [], right ["p.png"]: a file that is there now is not looked at again).

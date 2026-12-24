@@ -1,0 +1,5 @@
+All of it in the cloud container (4 cores, other programs building), 2026-12-24.
+
+SR1915, freshgrid_the_last_contents_win, three processes at once, load 6 to 7:
+  the code of e9ad1a224   200 runs, 3 red (runs 66, 167, 186); each "left: None", each in an even round, where the picture is asked for between two writes
+  with the cure           500 runs, 0 red
