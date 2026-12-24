@@ -1,0 +1,19 @@
+36 files, 985 patches each; not shown: []
+9/16 coded 250, no box: from "nothing said" 0, from "box 250" 60
+9/16 coded 400, no box: from "nothing said" 0, from "box 400" 43
+9/16 coded 1000, no box: from "nothing said" 0, from "box 1000" 0
+9/16 coded 250 beside box 1000: from "box 1000" 0, from "box 250" 60
+9/16 coded 1000 beside box 250: from "box 250" 0, from "box 1000" 60
+9/16 coded 400 beside box 1000: from "box 1000" 0, from "box 400" 43
+9/16 coded 1000 beside box 400: from "box 400" 0, from "box 1000" 43
+9/16 boxes alone, 250 from nothing: 60; grey 148: [187, 247, 229, 187]
+9/16 said by the picture alone: with 400 from without 0, without from the `colr` box 0
+9/18 coded 250, no box: from "nothing said" 0, from "box 250" 62
+9/18 coded 400, no box: from "nothing said" 0, from "box 400" 46
+9/18 coded 1000, no box: from "nothing said" 0, from "box 1000" 0
+9/18 coded 250 beside box 1000: from "box 1000" 0, from "box 250" 62
+9/18 coded 1000 beside box 250: from "box 250" 0, from "box 1000" 62
+9/18 coded 400 beside box 1000: from "box 1000" 0, from "box 400" 46
+9/18 coded 1000 beside box 400: from "box 400" 0, from "box 1000" 46
+9/18 boxes alone, 250 from nothing: 62; grey 148: [120, 160, 148, 120]
+9/18 said by the picture alone: with 400 from without 0, without from the `colr` box 0

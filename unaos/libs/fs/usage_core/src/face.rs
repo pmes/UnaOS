@@ -72,6 +72,11 @@ pub enum Key {
     Down,
     Left,
     Right,
+    /// KEY-PAGES (LEDGER SR1862): a screen up or down less one row, the first, the last.
+    PageUp,
+    PageDown,
+    Home,
+    End,
     Delete,
     /// Take the last step back (Ctrl+Z).
     Undo,
@@ -441,6 +446,11 @@ impl Face {
         hit(&cells, x, y)
     }
 
+    /// The side pane's rows on the screen.
+    fn page(&self) -> usize {
+        (self.pane_rect().h.max(0) / ROW) as usize
+    }
+
     /// The level-0 cell containing a point (what a double click goes into).
     fn top_cell_at(&self, x: i32, y: i32) -> Option<usize> {
         self.cells.iter().position(|c| c.cell.depth == 0 && c.cell.rect.contains(x, y))
@@ -516,7 +526,7 @@ impl Face {
     pub fn input(&mut self, ev: Input) -> Vec<Effect> {
         let mut fx = Vec::new();
         // USAGE-HOVER (SR1594): a card opened by the key follows the keyboard's row.
-        let follow = matches!(ev, Input::Key(Key::Up | Key::Down, _)) && self.card.as_ref().is_some_and(|c| c.by_key);
+        let follow = matches!(ev, Input::Key(Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End, _)) && self.card.as_ref().is_some_and(|c| c.by_key);
         // Anything but a pointer move, the clock or the card's own keys closes the card and restarts the rest.
         match ev {
             Input::Move { .. } | Input::Tick { .. } | Input::Key(Key::Char('i' | 'r'), _) | Input::Key(Key::Esc, _) => {}
@@ -619,12 +629,15 @@ impl Face {
             }
             // USAGE-CANDIDATES-KEYS (SR1615): while the outdated list shows, its keys are its own (they moved the hidden
             // list's selection, and Enter went into a folder nobody saw). Only rows on the screen are reached.
-            Input::Key(k @ (Key::Up | Key::Down | Key::Enter | Key::Char(' ')), _) if self.panel == Panel::Candidates => {
-                let n = self.cands.len().min((self.pane_rect().h.max(0) / ROW) as usize);
+            Input::Key(k @ (Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End | Key::Enter | Key::Char(' ')), _) if self.panel == Panel::Candidates => {
+                let n = self.cands.len().min(self.page());
                 let at = self.cand_at.map(|c| c.0).filter(|&r| r < n);
                 let to = match (k, at) {
                     (Key::Down, Some(r)) => Some((r + 1).min(n - 1)),
                     (Key::Up, Some(r)) => Some(r.saturating_sub(1)),
+                    // The list ends with the screen: a page is all of it.
+                    (Key::Home | Key::PageUp, _) => (n > 0).then_some(0),
+                    (Key::End | Key::PageDown, _) => n.checked_sub(1),
                     (Key::Up | Key::Down, None) => (n > 0).then_some(0),
                     (_, Some(r)) => {
                         self.pick(r);
@@ -657,11 +670,15 @@ impl Face {
                         self.up();
                     }
                 }
-                Key::Up | Key::Down => {
+                Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End => {
                     if !self.rows.is_empty() {
                         let cur = self.key_row().or_else(|| self.rows.iter().position(|r| self.path_of(r.target).is_some_and(|p| self.selected.contains(p))));
-                        let n = self.rows.len();
+                        let (n, page) = (self.rows.len(), self.page().saturating_sub(1).max(1));
                         let next = match (k, cur) {
+                            (Key::Home, _) => 0,
+                            (Key::End, _) => n - 1,
+                            (Key::PageDown, Some(c)) => (c + page).min(n - 1),
+                            (Key::PageUp, Some(c)) => c.saturating_sub(page),
                             (Key::Down, Some(c)) => (c + 1).min(n - 1),
                             (Key::Up, Some(c)) => c.saturating_sub(1),
                             _ => 0,
@@ -805,6 +822,48 @@ impl Face {
         self.stale = Some(words::gone(words::name_of(path)));
         self.card = None;
         self.hover = None;
+    }
+
+    /// MATRIX-TRASH-BYSIZE (LEDGER SR1857): `f` changes the counted tree, or puts another in its place; the person stays where they
+    /// are: the same levels as far as they are still there, the same panel, the same things selected and picked. What was
+    /// selected and is gone gives way to the row that was after it, else before it.
+    pub fn mended<R>(&mut self, f: impl FnOnce(&mut Usage) -> R) -> R {
+        let path = |u: &Usage, i: usize| u.nodes[i].path.clone();
+        let levels: Vec<Option<String>> = self.stack.iter().map(|l| if let Level::Node(i) = l { Some(path(&self.usage, *i)) } else { None }).collect();
+        let versions = if let Panel::Versions(i) = self.panel { Some(path(&self.usage, i)) } else { None };
+        let picked: Vec<(core::mem::Discriminant<CandidateKind>, String, u64)> = self.picked.iter().map(|&k| &self.cands[k]).map(|c| (core::mem::discriminant(&c.kind), c.path.clone(), c.when)).collect();
+        let rows: Vec<Option<String>> = self.rows.iter().map(|r| self.path_of(r.target).map(String::from)).collect();
+        let row = rows.iter().position(|p| p.as_ref().is_some_and(|p| self.selected.contains(p)));
+        let r = f(&mut self.usage);
+        let u = &self.usage;
+        self.stack = levels.iter().map_while(|l| l.as_ref().map_or(Some(Level::Versions), |p| u.find(p).map(Level::Node))).collect();
+        if self.stack.is_empty() {
+            self.stack.push(Level::Node(u.root));
+        }
+        if let Some(p) = versions {
+            self.panel = u.find(&p).map_or(Panel::List, Panel::Versions);
+        }
+        self.cands = offered(u);
+        self.picked = picked.iter().filter_map(|p| self.cands.iter().position(|c| (core::mem::discriminant(&c.kind), &c.path, c.when) == (p.0, &p.1, p.2))).collect();
+        self.cand_at = None;
+        self.selected.retain(|p| u.find(p).is_some());
+        (self.card, self.hover, self.anchor) = (None, None, None);
+        self.relayout();
+        if let (true, Some(at)) = (self.selected.is_empty(), row) {
+            let there = |p: &&String| self.usage.find(p).is_some();
+            if let Some(p) = rows[at..].iter().flatten().find(there).or_else(|| rows[..at].iter().flatten().rfind(there)).cloned() {
+                self.choose(&p);
+            }
+        }
+        r
+    }
+
+    /// The thing at `path` is the selected one, if the level shown has it.
+    pub fn choose(&mut self, path: &str) {
+        if let Some(at) = self.rows.iter().position(|r| self.path_of(r.target) == Some(path)) {
+            self.select(Some(path.into()), Mods::default());
+            self.anchor = Some(at);
+        }
     }
 
     /// The face's frame pass: ask the preview hook for the card on screen, until it answers (Pending asks again

@@ -6,8 +6,9 @@
 //!
 //! Like every vessel this binary is wiring and lifecycle only: the window (ONE Quartzite Surface, on AppKit and, with
 //! `--features gtk`, on GTK), the loop between it and [`matrix::face::FinderFace`], and the command line. Everything the
-//! window shows and does is usage_core's `Window`. It changes no file but one: Delete moves what is selected to the Trash, and
-//! Ctrl+Z puts it back (MATRIX-VIEW-TRASH, LEDGER SR1855). It can remove nothing.
+//! window shows and does is usage_core's `Window`. What it can do to a file: Delete moves what is selected to the Trash, Ctrl+Z puts it
+//! back (MATRIX-VIEW-TRASH, LEDGER SR1855), and in the Trash's own place (`t`) a person can put things back or have them removed for
+//! good, after a question that says how many and how much (MATRIX-TRASH-EMPTY, SR1858). Nothing else in it removes anything.
 //!
 //! ```text
 //! matrix-view [<folder>] [--size WxH]

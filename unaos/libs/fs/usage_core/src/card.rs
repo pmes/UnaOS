@@ -420,7 +420,7 @@ fn content_cut(u: &Usage, item: &Item, view_total: u64, level: Option<usize>, cu
             if n.kind == NodeKind::Dir {
                 facts.push(words::items(n.items.saturating_sub(1), false));
                 facts.extend(largest_line("Largest", &n.largest, unit, cut, &|b| format!(" ({})", words::share(b, n.blocks))));
-                facts.extend(changed_line((n.oldest, n.newest), now));
+                facts.extend(changed_line((n.oldest, n.newest), now).filter(|_| !n.undated));
                 if n.is_trash {
                     facts.push(String::from("Things you moved to the Trash. They can be put back until the Trash is emptied."));
                 }
@@ -471,7 +471,7 @@ fn file_lines(now: u64, unit: u64, last: String, title: String, mut facts: Vec<S
 }
 
 /// The folder `path` is in (`""` at the top of a relative walk).
-fn folder_of(path: &str) -> &str {
+pub(crate) fn folder_of(path: &str) -> &str {
     path.trim_end_matches('/').rsplit_once('/').map(|(p, _)| if p.is_empty() && path.starts_with('/') { "/" } else { p }).unwrap_or("")
 }
 

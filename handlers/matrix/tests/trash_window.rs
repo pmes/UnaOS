@@ -127,7 +127,7 @@ fn trashwindow_nothing_is_ever_written_over() {
     assert!(key(&mut f, "Ctrl+z").contains("the folder it was in is gone"));
 }
 
-/// By size as well: what is selected goes, the view says that it is of the folder as it was, and takes that back.
+/// By size as well: what is selected goes, and the view is true at once (trash_bysize.rs has the figures).
 #[test]
 fn trashwindow_by_size() {
     let d = folder();
@@ -143,13 +143,13 @@ fn trashwindow_by_size() {
     }
     key(&mut f, "Down");
     assert_eq!(key(&mut f, "Delete"), "\u{201c}big.bin\u{201d} is in the Trash. Ctrl+Z puts it back.");
-    assert!(!d.path().join("big.bin").exists() && f.window.by_size().unwrap().stale.is_some());
+    assert!(!d.path().join("big.bin").exists() && f.window.by_size().unwrap().stale.is_none());
     assert_eq!(key(&mut f, "Ctrl+z"), "\u{201c}big.bin\u{201d} is back.");
-    assert!(f.window.by_size().unwrap().stale.is_none());
+    assert!(f.window.by_size().unwrap().selected.contains("big.bin"));
     assert_eq!(all(d.path()), before);
 }
 
-/// No key and no press destroys a file, whatever is pressed: all that was there is there, or in the Trash.
+/// No key destroys a file, whatever is pressed, but Right and then Enter at the question in the Trash (trash_place.rs): all that was there is there, or in the Trash.
 #[test]
 fn trashwindow_no_key_destroys_anything() {
     let d = folder();
@@ -163,7 +163,7 @@ fn trashwindow_no_key_destroys_anything() {
     };
     let before = bytes(d.path());
     let mut f = open(d.path());
-    for k in ["Down", "Delete", "Shift+Delete", "g", "Right", "Ctrl+Delete", "Delete", "Delete", "u", "c", "space", "Delete", "Return", "x", "Ctrl+z", "Escape", "Ctrl+z", "Delete", "Ctrl+z", "Ctrl+z", "Ctrl+z", "Ctrl+z", "Ctrl+z", "Ctrl+z"] {
+    for k in ["Down", "Delete", "Shift+Delete", "g", "Right", "Ctrl+Delete", "Delete", "Delete", "u", "c", "space", "Delete", "Return", "x", "Ctrl+z", "Escape", "Ctrl+z", "Delete", "t", "Delete", "e", "e", "Return", "e", "Return", "e", "space", "Shift+Delete", "Down", "Return", "e", "Escape", "Escape", "t", "e", "Right", "Left", "Return", "t", "Ctrl+z", "Ctrl+z", "Ctrl+z", "Ctrl+z", "Ctrl+z", "Ctrl+z"] {
         key(&mut f, k);
         (0..3).for_each(|_| { f.frame(); std::thread::sleep(Duration::from_millis(10)); });
         assert_eq!(bytes(d.path()), before, "{k}");

@@ -34,6 +34,10 @@ struct Disk {
     opened: Vec<String>,
     heard: Option<Option<String>>,
     bin: Option<Bin>,
+    /// Entries looked at, one by one.
+    looks: std::cell::Cell<usize>,
+    /// Folders listed for the window.
+    lists: usize,
 }
 
 /// A Trash that writes down what it is asked; `no`: what it refuses.
@@ -41,14 +45,22 @@ struct Disk {
 struct Bin {
     said: Vec<String>,
     no: Vec<&'static str>,
+    /// What it took and has not put back is out of the listing.
+    away: Option<Vec<String>>,
 }
 impl trash::Bin for Bin {
     fn take(&mut self, path: &str) -> Result<Taken, String> {
         self.said.push(format!("take {path}"));
-        if self.no.contains(&path) { Err("not this one".into()) } else { Ok(Taken { path: path.into(), home: "/home".into(), name: words::name_of(path).into() }) }
+        if let Some(a) = &mut self.away {
+            a.push(path.into());
+        }
+        if self.no.contains(&path) { Err("not this one".into()) } else { Ok(Taken { path: path.into(), home: "/home".into(), name: words::name_of(path).into(), ..Taken::default() }) }
     }
     fn put_back(&mut self, t: &Taken) -> Result<(), String> {
         self.said.push(format!("back {}", t.path));
+        if let Some(a) = &mut self.away {
+            a.retain(|p| *p != t.path);
+        }
         if self.no.contains(&t.path.as_str()) { Err("not this one".into()) } else { Ok(()) }
     }
 }
@@ -63,7 +75,7 @@ impl Disk {
         m.counted("/Letters/one.txt", 8, 3_000, NOW);
         m.counted("/plan.pdf", 700, 350_000, NOW - 86_400 * 3);
         let count = Count::new(m.costs, CFG);
-        Disk { vol: m.into(), folder: "/".into(), model: None, count, slow: false, walks: 0, gone: vec![], refused: vec![], news: None, opened: vec![], heard: None, bin: None }
+        Disk { vol: m.into(), folder: "/".into(), model: None, count, slow: false, walks: 0, gone: vec![], refused: vec![], news: None, opened: vec![], heard: None, bin: None, looks: 0.into(), lists: 0 }
     }
     fn shown(&mut self, folder: &str) {
         if self.folder != folder {
@@ -80,9 +92,13 @@ impl usage_core::fresh::Changes for Disk {
 
 impl Files for Disk {
     fn list(&mut self, folder: &str) -> Result<Vec<Row>, String> {
+        self.lists += 1;
         let mut v = self.vol.borrow_mut().list(folder).map_err(|_| String::from("not a folder"))?;
         v.sort_by_key(|e| (e.kind != Kind::Dir, e.name.clone()));
         self.shown(folder);
+        if let Some(away) = self.bin.as_ref().and_then(|b| b.away.as_ref()) {
+            v.retain(|e| !away.contains(&matrix_core::join(folder, &e.name)));
+        }
         Ok(v.into_iter().map(|e| Row { path: matrix_core::join(folder, &e.name), name: e.name, kind: e.kind, depth: 0 }).collect())
     }
     fn reveal(&mut self, path: &str, mode: Mode, view: View) -> Result<Found, NotFound> {
@@ -106,7 +122,13 @@ impl Files for Disk {
     fn known(&self) -> Known<'_> {
         self.model.as_ref().map_or(Known::SoFar(&self.count), Known::Whole)
     }
+    fn mend(&mut self, f: &mut dyn FnMut(&mut Usage) -> bool) {
+        if self.model.as_mut().is_some_and(|u| !f(u)) {
+            self.model = None;
+        }
+    }
     fn facts(&self, path: &str) -> Option<Facts> {
+        self.looks.set(self.looks.get() + 1);
         self.vol.borrow_mut().facts(path)
     }
     fn open(&mut self, path: &str) -> Opened {
@@ -611,11 +633,189 @@ fn windowtrash_what_is_asked_and_what_is_said() {
     assert_eq!(r.w.note(), Some("3 things are back."));
     let back: Vec<String> = took.iter().rev().map(|s| s.replace("take", "back")).collect();
     assert_eq!(r.d.bin.as_ref().unwrap().said[3..], back);
-    // No more than so many steps are kept.
+    // No more than so many steps are kept. (In the list, which this Trash leaves as it is: by size what is deleted leaves the view.)
+    r.key(Key::Char('u'));
     for _ in 0..trash::UNDO + 3 {
         r.key(Key::Delete);
     }
     r.d.bin.as_mut().unwrap().said.clear();
     (0..trash::UNDO + 3).for_each(|_| r.key(Key::Undo));
-    assert_eq!((r.w.note(), r.d.bin.as_ref().unwrap().said.len()), (Some(trash::NOTHING), 3 * trash::UNDO));
+    assert_eq!((r.w.note(), r.d.bin.as_ref().unwrap().said.len()), (Some(trash::NOTHING), trash::UNDO));
+}
+
+/// Words as bars, as long as the text, cut at their columns and at the picture's edges as the shaped ones are.
+struct Bars;
+impl usage_core::face::Text for Bars {
+    fn text(&mut self, px: &mut [u8], w: u32, h: u32, s: &str, x: i32, baseline: i32, rgba: [u8; 4], clip: (i32, i32)) {
+        let end = (x + 6 * s.chars().count() as i32).min(clip.1).min(w as i32);
+        for y in (baseline - 9).max(0)..(baseline + 3).min(h as i32) {
+            for x in x.max(clip.0).max(0)..end {
+                px[((y * w as i32 + x) * 4) as usize..][..4].copy_from_slice(&rgba);
+            }
+        }
+    }
+}
+/// A picture for everything that shows one, in the box asked for.
+struct Stills;
+impl Previews for Stills {
+    fn preview(&mut self, a: &Ask) -> Preview {
+        let (w, h) = (a.max_w, a.max_h * 3 / 4);
+        let rgba = (0..w * h).flat_map(|i| [i as u8, (i / w) as u8 * 3, a.path.len() as u8 * 9, 255]).collect();
+        Preview::Still { still: usage_core::card::Still { w, h, rgba, of: None }, length_ns: None }
+    }
+}
+
+/// NEW-WINDOW FRAMES (LEDGER SR1859): the list and the grid are painted straight into the window's picture. The digests are of the
+/// pictures the road over a picture of their own made (9f84c34d1): every scroll, with and without a selection, a card and a line at the foot.
+#[test]
+fn newwindow_the_same_pictures_as_by_the_longer_road() {
+    let digest = |mode: Mode, dark: bool| {
+        let (mut r, mut sum) = (Rig::new(), 0xcbf2_9ce4_8422_2325u64);
+        r.w.dark = dark;
+        r.key(Key::Down);
+        r.key(Key::Down);
+        r.key(Key::Enter);
+        r.key(Key::Down);
+        r.key(Key::Enter);
+        if mode == Mode::Grid {
+            r.key(Key::Char('g'));
+        }
+        for (w, h) in [(900, 600), (333, 170), (90, 60), (300, BAR_H), (300, 5)] {
+            r.on(Input::Resize { w, h });
+            for step in 0..14 {
+                match step {
+                    3 => r.key(Key::Down),
+                    6 => r.after(2 * DWELL_MS),
+                    9 => r.key(Key::Delete), // refused: the line at the foot
+                    _ => drop(r.w.scroll([7, 13, -5, 90][step % 4])),
+                }
+                r.after(browse::SETTLE_MS);
+                r.w.frame(&mut r.d, &mut Stills);
+                for b in r.w.paint(Some(&mut Bars)) {
+                    sum = (sum ^ b as u64).wrapping_mul(0x100_0000_01b3);
+                }
+            }
+        }
+        sum
+    };
+    let all = [digest(Mode::List, false), digest(Mode::List, true), digest(Mode::Grid, false), digest(Mode::Grid, true)];
+    assert_eq!(all.map(|d| format!("{d:016x}")), ["b82244e9ab97c7b0", "f1ba0f0fc1b56d79", "52b7bc2d07045c53", "f16e6792ba3eae0a"]);
+}
+
+/// MATRIX-TRASH-BYSIZE (LEDGER SR1857): a Delete and its way back look at no more than the places a rename touches, whatever the thing
+/// holds, and nothing is walked; both copies of the counted tree follow, so the list's card is right too.
+#[test]
+fn bysize_a_delete_looks_at_nothing_but_where_it_was() {
+    let mut r = Rig::new();
+    r.d.bin = Some(Bin { away: Some(vec![]), ..Bin::default() });
+    r.key(Key::Char('u'));
+    r.after(16);
+    let total = |r: &Rig| {
+        let u = &r.w.by_size().unwrap().usage;
+        (u.nodes[u.root].blocks, u.nodes[u.root].items)
+    };
+    let (walks, all) = (r.d.walks, total(&r));
+    r.key(Key::Down);
+    assert_eq!(r.w.by_size().unwrap().selected.iter().next().unwrap(), "/Trip", "41 files and two folders");
+    r.d.looks.set(0);
+    r.d.lists = 0;
+    r.key(Key::Delete);
+    // The folder it left; it went to a Trash this window does not show. The folder shown is listed once, for the list; nothing else is
+    // listed and nothing walked.
+    assert_eq!((r.d.looks.get(), r.d.lists, r.d.walks), (1, 1, walks));
+    let trip = 9_000 + (100..140).sum::<u64>();
+    assert_eq!(total(&r), (all.0 - trip, all.1 - 44));
+    assert!(r.w.by_size().unwrap().stale.is_none() && !r.w.by_size().unwrap().crumbs().contains(words::OUT_OF_DATE));
+    assert_eq!(r.w.by_size().unwrap().selected.iter().next().unwrap(), "/plan.pdf", "the one after it");
+    let Known::Whole(u) = r.d.known() else { panic!("the list's cards count anew") };
+    assert_eq!(u.nodes[u.root].blocks, all.0 - trip);
+    r.key(Key::Undo);
+    assert_eq!((total(&r), r.d.walks), (all, walks));
+    assert_eq!(r.w.by_size().unwrap().selected.iter().next().unwrap(), "/Trip");
+    // In the list the same, and the view it came from is there, true, at once.
+    r.key(Key::Char('u'));
+    r.key(Key::Down);
+    let gone = r.w.list().rows()[r.w.list().selected().unwrap()].path.clone();
+    r.key(Key::Delete);
+    r.key(Key::Char('u'));
+    assert!(total(&r).0 < all.0 && r.w.by_size().unwrap().usage.find(&gone).is_none() && r.d.walks == walks);
+}
+
+/// KEY-PAGES (LEDGER SR1862): where each key goes, in the list and in the grid, from every place and in windows of every size: always a thing that is
+/// there; a page is the screen less one row; what a page goes down it comes up again but for the ends.
+#[test]
+fn keypages_where_each_key_goes() {
+    use browse::step;
+    let view = |w, h| View { w, h, scroll: 0 };
+    // Ten rows on the screen: nine down. In the grid 4 across and 3 rows: two rows down, in the same column.
+    let list = |k, at| step(k, at, 100, Mode::List, view(300, 10 * ROW_H + 5));
+    assert_eq!([Key::Home, Key::End, Key::PageUp, Key::PageDown, Key::Down].map(|k| list(k, Some(50))), [0, 99, 41, 59, 51].map(Some));
+    assert_eq!([Key::Home, Key::End, Key::PageUp, Key::PageDown, Key::Down].map(|k| list(k, None)), [0, 99, 0, 0, 0].map(Some), "nothing chosen yet");
+    assert_eq!((list(Key::PageDown, Some(95)), list(Key::PageUp, Some(3)), list(Key::Left, Some(3))), (Some(99), Some(0), None));
+    let grid = |k, at| step(k, Some(at), 42, Mode::Grid, view(4 * CELL + 9, 3 * CELL)).unwrap();
+    assert_eq!([Key::Home, Key::End, Key::PageUp, Key::PageDown].map(|k| grid(k, 21)), [0, 41, 13, 29]);
+    // Into the last row, which has two: the same column, else its last; from it no further; from the first row no higher.
+    assert_eq!((grid(Key::PageDown, 33), grid(Key::PageDown, 35), grid(Key::PageDown, 40), grid(Key::PageUp, 2)), (41, 41, 40, 2));
+    let keys = [Key::Up, Key::Down, Key::Left, Key::Right, Key::PageUp, Key::PageDown, Key::Home, Key::End];
+    for mode in [Mode::List, Mode::Grid] {
+        for (w, h) in [(1, 1), (50, 20), (300, 170), (900, 578), (1920, 978)] {
+            for n in [0, 1, 2, 7, 300] {
+                for at in (0..n).map(Some).chain([None]) {
+                    for k in keys {
+                        let to = step(k, at, n, mode, view(w, h));
+                        assert!(to.is_none_or(|t| t < n) && (n > 0 || to.is_none()), "{mode:?} {w}x{h} {n} {at:?} {k:?}: {to:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// In the window: what is chosen is whole on the screen after every key, by all four ways of showing things, and the bar names the keys
+/// where there is more than the screen holds and room to say so.
+#[test]
+fn keypages_in_every_view() {
+    struct Bar(String);
+    impl usage_core::face::Text for Bar {
+        fn text(&mut self, _: &mut [u8], _: u32, _: u32, s: &str, _: i32, baseline: i32, _: [u8; 4], _: (i32, i32)) {
+            if baseline == 15 && self.0.is_empty() {
+                self.0 = s.into();
+            }
+        }
+    }
+    let bar = |r: &Rig| {
+        let mut t = Bar(String::new());
+        r.w.paint(Some(&mut t));
+        t.0
+    };
+    let mut r = Rig::new();
+    [Key::Down, Key::Down, Key::Enter, Key::Down, Key::Enter].map(|k| r.key(k));
+    let n = r.w.list().rows().len();
+    assert!(n == 20 && !bar(&r).contains("Page Down"), "all of it is on the screen: {}", bar(&r));
+    r.on(Input::Resize { w: 700, h: BAR_H + 6 * ROW_H });
+    assert!(bar(&r).ends_with(words::FAR_KEYS));
+    r.on(Input::Resize { w: 300, h: BAR_H + 6 * ROW_H });
+    assert!(!bar(&r).contains("Page"), "said whole or not at all: {}", bar(&r));
+    let whole = |r: &Rig| {
+        let c = r.w.list().selected().unwrap();
+        let (q, v) = (r.w.list().row_rect(c), r.w.list().view());
+        assert!(q.y >= 0 && q.y + q.h <= v.h, "{q:?} in {v:?}");
+        c
+    };
+    let all = [Key::PageDown, Key::PageDown, Key::PageDown, Key::PageUp, Key::End, Key::PageDown, Key::PageUp, Key::Home];
+    assert_eq!(all.map(|k| { r.key(k); whole(&r) }), [0, 5, 10, 5, 19, 19, 14, 0]);
+    r.key(Key::Char('g'));
+    r.on(Input::Resize { w: 3 * CELL, h: BAR_H + 3 * CELL });
+    assert_eq!(all.map(|k| { r.key(k); whole(&r) }), [6, 12, 18, 12, 19, 19, 13, 0]);
+    r.key(Key::Char('g'));
+    // By size: the pane's rows. `/Trip` has two folders of pictures and a film; one of them, 20.
+    r.on(Input::Resize { w: 700, h: 200 });
+    r.key(Key::Char('u'));
+    r.after(16);
+    let at = |r: &Rig| {
+        let f = r.w.by_size().unwrap();
+        f.rows().iter().position(|q| f.path_of(q.target).is_some_and(|p| f.selected.contains(p))).unwrap()
+    };
+    // (200 - 42) / 18: eight rows, seven down.
+    assert_eq!(all.map(|k| { r.key(k); at(&r) }), [0, 7, 14, 7, 19, 19, 12, 0]);
 }

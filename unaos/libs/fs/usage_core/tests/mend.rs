@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! MATRIX-TRASH-BYSIZE (LEDGER SR1857): after any order of Deletes and put-backs the mended tree is the tree a walk makes now, on a volume in
+//! memory that moves things as trash_core does. The real disk's half is handlers/matrix/tests/trash_bysize.rs.
+
+#[path = "common/says.rs"]
+mod says;
+
+use std::collections::BTreeMap;
+
+use matrix_core::Kind;
+use usage_core::held::{Blocks, Costs, Facts, MemHeld, Totals, Version};
+use usage_core::mend::{Lost, Move, Part};
+use usage_core::model::{Budget, Config, NodeKind, Usage, build};
+
+use says::{same, says};
+
+const DAY: u64 = 86_400;
+const NOW: u64 = 2_000_000_000;
+
+/// A disk: every entry by its path, and where each thing in the Trash was.
+#[derive(Clone)]
+struct Disk {
+    all: BTreeMap<String, Facts>,
+    home: &'static str,
+    /// The volume knows its Trash, keeps versions and says its totals; else a host's.
+    whole: bool,
+    clock: u64,
+    next: u64,
+}
+
+fn parent(p: &str) -> &str {
+    p.rsplit_once('/').map_or("/", |x| if x.0.is_empty() { "/" } else { x.0 })
+}
+
+impl Disk {
+    fn new(home: &'static str, whole: bool) -> Disk {
+        Disk { all: BTreeMap::new(), home, whole, clock: NOW - 1000 * DAY, next: 10 }
+    }
+    fn trash(&self) -> String {
+        format!("{}/.Trash", self.home)
+    }
+    fn put(&mut self, path: &str, kind: Kind, blocks: u64, mtime: u64) {
+        if path != "/" && !self.all.contains_key(parent(path)) && parent(path) != "/" {
+            self.put(&parent(path).to_string(), Kind::Dir, 1, 0);
+        }
+        let own = if self.whole { Blocks::Runs(if blocks == 0 { vec![] } else { vec![(self.next, blocks)] }) } else { Blocks::Count(blocks) };
+        self.next += blocks + 1;
+        // Sparse: its size says nothing of its blocks.
+        self.all.insert(path.into(), Facts { id: self.next, kind, mtime, size: 7_000_000, own, versions: vec![], trashed_at: None, link_id: None });
+    }
+    fn keep(&mut self, path: &str, seq: u64, blocks: u64) {
+        let f = self.all.get_mut(path).unwrap();
+        // It shares a block with the live file.
+        let Blocks::Runs(live) = &f.own else { panic!() };
+        let v = Version { seq, mtime: NOW - 40 * DAY, size: 9, kept: blocks, runs: vec![(live[0].0, 1), (self.next, blocks)] };
+        self.next += blocks + 1;
+        f.versions.push(v);
+    }
+    fn walked(&self, root: &str) -> Usage {
+        let mut m = MemHeld::new(Costs { unit: 512, per_file_blocks: 0, write_margin: 0 });
+        for (p, f) in &self.all {
+            m.put(p, f.clone());
+        }
+        if self.whole {
+            // What nothing holds is free, but for the file system's own 30,000.
+            let runs: std::collections::BTreeSet<u64> = self.all.values().flat_map(|f| {
+                let Blocks::Runs(own) = &f.own else { panic!() };
+                own.iter().chain(f.versions.iter().flat_map(|v| &v.runs)).flat_map(|&(s, l)| s..s + l).collect::<Vec<_>>()
+            }).collect();
+            m.totals = Some(Totals { block_count: 100_000, free: 100_000 - 100 - 30_000 - runs.len() as u64, reserve: 100 });
+            m.home_list = vec![self.home.into()];
+        }
+        build(&mut m, root, &Budget::default(), Config { now: NOW, old_days: Some(365), old_min_blocks: 20, whole_volume: self.whole && root == "/" }).unwrap()
+    }
+    /// One rename, and what the folders' own records become.
+    fn rename(&mut self, from: &str, to: &str, trashed: Option<u64>) {
+        let what: Vec<String> = self.all.keys().filter(|p| *p == from || p.starts_with(&format!("{from}/"))).cloned().collect();
+        for p in what {
+            let f = self.all.remove(&p).unwrap();
+            self.all.insert(format!("{to}{}", &p[from.len()..]), f);
+        }
+        if self.whole {
+            self.all.get_mut(to).unwrap().trashed_at = trashed;
+        }
+        self.clock += 10;
+        for d in [parent(from).to_string(), parent(to).to_string()] {
+            if let Some(f) = self.all.get_mut(&d) {
+                f.mtime = self.clock;
+                if !self.whole {
+                    f.own = Blocks::Count(1 + self.clock / 10 % 3);
+                }
+            }
+        }
+    }
+    fn notes(&mut self) {
+        if !self.whole {
+            let p = format!("{}/.index", self.trash());
+            self.put(&p, Kind::File, 1 + self.clock / 10 % 4, self.clock);
+            self.all.get_mut(&p).unwrap().id = 5;
+        }
+    }
+    fn looked(&self, at: &[&str]) -> Vec<(String, Facts)> {
+        at.iter().filter_map(|p| Some((p.to_string(), self.all.get(*p)?.clone()))).collect()
+    }
+    /// Into the Trash: its name there, and whether that was made.
+    fn delete(&mut self, path: &str) -> (String, bool) {
+        let (t, leaf) = (self.trash(), path.rsplit('/').next().unwrap().to_string());
+        let made = !self.all.contains_key(&t);
+        if made {
+            self.put(&t, Kind::Dir, 1, self.clock);
+        }
+        let to = (0..).map(|n| if n == 0 { format!("{t}/{leaf}") } else { format!("{t}/{leaf}~{n}") }).find(|p| !self.all.contains_key(p)).unwrap();
+        self.rename(path, &to, Some(self.clock));
+        self.notes();
+        (to, made)
+    }
+}
+
+struct Dice(u64);
+impl Dice {
+    fn roll(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+}
+
+fn filled(home: &'static str, whole: bool) -> Disk {
+    let mut d = Disk::new(home, whole);
+    let mut k = 0;
+    for f in ["docs", "docs/a", "docs/a/deep", "docs/b", "pics", "pics/b"] {
+        for n in ["one.txt", "b", "two.jpg", "x.mp4"] {
+            k += 1;
+            // Blocks differ, so that no order hangs on where a walk began; one holds nothing.
+            let at = format!("{home}/{f}/{n}");
+            if n != "b" {
+                d.put(&at, if k % 7 == 0 { Kind::Symlink } else { Kind::File }, k * 3 % 50, NOW - k * 60 * DAY);
+            }
+            if whole && n == "two.jpg" {
+                d.keep(&at, k, 4 + k);
+            }
+        }
+    }
+    d.put(&format!("{home}/loose.bin"), Kind::File, 333, NOW - 900 * DAY);
+    d.put("/elsewhere/y.txt", Kind::File, 11, NOW - DAY);
+    d
+}
+
+/// Many random orders: every step the mended tree is the walked one, field for field.
+#[test]
+fn mend_any_order_is_what_a_walk_says() {
+    let (mut moves, mut outside, mut lost) = (0, 0, 0);
+    // The Trash in the tree; not in it; the window's root is the folder things lie in.
+    for (root, home, whole) in [("/", "/home/u", false), ("/home/u", "/home/u", false), ("/home/u/docs", "/home/u", false), ("/", "/home/u", true), ("/home/u", "/home/u", true)] {
+        for seed in 1..=60u64 {
+            let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+            let mut d = filled(home, whole);
+            let mut u = d.walked(root);
+            // What went: where it was, where it is, what the tree said of it.
+            let mut gone: Vec<(String, String, Option<Part>)> = vec![];
+            for step in 0..24 {
+                let trash = d.trash();
+                let what = format!("root {root}, whole {whole}, seed {seed}, step {step}");
+                let back = !gone.is_empty() && dice.roll(3) == 0;
+                let (from, to, kept, made) = if back {
+                    let k = dice.roll(gone.len());
+                    let (orig, now, _) = &gone[k];
+                    // As trash_core: not over a thing, not into a folder that is not there.
+                    if d.all.contains_key(orig) || !d.all.contains_key(parent(orig)) {
+                        continue;
+                    }
+                    let (orig, now, kept) = (orig.clone(), now.clone(), gone[k].2.clone());
+                    gone.remove(k);
+                    // Now and then by somebody who did not see it go: the Trash's own tree says what it is.
+                    let kept = if dice.roll(2) == 0 { kept } else { Part::from_tree(&d.walked(&trash), &now) };
+                    d.rename(&now, &orig, None);
+                    d.notes();
+                    (now, orig, kept, false)
+                } else {
+                    let may: Vec<String> = d.all.keys().filter(|p| p.starts_with(root) && *p != root && !p.starts_with(&trash) && !home.starts_with(p.as_str()) && !p.starts_with("/elsewhere")).cloned().collect();
+                    if may.is_empty() {
+                        continue;
+                    }
+                    let p = may[dice.roll(may.len())].clone();
+                    let (now, made) = d.delete(&p);
+                    (p, now, None, made)
+                };
+                let looked = d.looked(&[parent(&from), parent(&to), &format!("{trash}/.index"), &to]);
+                let when = d.clock - 10;
+                match u.moved(Move { from: Some(&from), to: Some(&to), when, made }, kept.as_ref(), &looked) {
+                    Ok(part) => {
+                        moves += 1;
+                        outside += !trash.starts_with(root) as usize;
+                        if !back {
+                            gone.push((from.clone(), to.clone(), part));
+                        }
+                    }
+                    Err(Lost) => {
+                        // Only what the Trash's own tree cannot say on a volume with versions.
+                        assert!(whole && back, "{what}: {from} -> {to}");
+                        lost += 1;
+                        u = d.walked(root);
+                    }
+                }
+                same(&u, &d.walked(root), &format!("{what}: {from} -> {to}"));
+            }
+        }
+    }
+    assert!(moves > 5_000 && outside > 800 && lost > 0 && lost * 20 < moves, "{moves} {outside} {lost}");
+}
+
+/// A folder goes, then the folder it was in; both come back, the outer first. Between them a thing of the same name.
+#[test]
+fn mend_a_folder_into_a_parent_that_came_back() {
+    let mut d = filled("/home/u", false);
+    let mut u = d.walked("/");
+    let before = says(&u);
+    let mut step = |d: &mut Disk, from: Option<&str>, to: Option<(&str, &str)>, kept: Option<&Part>| {
+        let (from, to, made) = match (from, to) {
+            (Some(p), _) => {
+                let (t, m) = d.delete(p);
+                (p.to_string(), t, m)
+            }
+            (_, Some((a, b))) => {
+                d.rename(a, b, None);
+                d.notes();
+                (a.to_string(), b.to_string(), false)
+            }
+            _ => unreachable!(),
+        };
+        let looked = d.looked(&[parent(&from), parent(&to), "/home/u/.Trash/.index", &to]);
+        let r = u.moved(Move { from: Some(&from), to: Some(&to), when: 0, made }, kept, &looked).unwrap();
+        same(&u, &d.walked("/"), &format!("{from} -> {to}"));
+        (to, r)
+    };
+    let (deep, p1) = step(&mut d, Some("/home/u/docs/a/deep"), None, None);
+    let (a, p2) = step(&mut d, Some("/home/u/docs/a"), None, None);
+    let (b1, p3) = step(&mut d, Some("/home/u/docs/b"), None, None);
+    let (b2, p4) = step(&mut d, Some("/home/u/pics/b"), None, None);
+    assert_eq!((b1.as_str(), b2.as_str()), ("/home/u/.Trash/b", "/home/u/.Trash/b~1"));
+    step(&mut d, None, Some((&a, "/home/u/docs/a")), p2.as_ref());
+    step(&mut d, None, Some((&deep, "/home/u/docs/a/deep")), p1.as_ref());
+    step(&mut d, None, Some((&b2, "/home/u/pics/b")), p4.as_ref());
+    step(&mut d, None, Some((&b1, "/home/u/docs/b")), p3.as_ref());
+    // All is where it was; the Trash and its notes are new.
+    let files = |v: &[String]| v.iter().filter(|l| l.contains("kind: File") && !l.contains(".index")).cloned().collect::<Vec<_>>();
+    assert_eq!(files(&says(&u)), files(&before));
+}
+
+/// Emptied: the blocks are free again.
+#[test]
+fn mend_what_is_removed_leaves_the_tree() {
+    for whole in [false, true] {
+        let mut d = filled("/home/u", whole);
+        let (now, _) = d.delete("/home/u/docs");
+        let mut u = d.walked("/");
+        let free = u.totals.map(|t| t.free);
+        d.all.retain(|p, _| *p != now && !p.starts_with(&format!("{now}/")));
+        let part = u.moved(Move { from: Some(&now), to: None, when: 0, made: false }, None, &[]).unwrap().unwrap();
+        assert_eq!(u.totals.map(|t| t.free), free.map(|f| f + part.blocks()));
+        let w = d.walked("/");
+        same(&u, &w, "emptied");
+    }
+}
+
+/// What a tree cannot say is refused, and then nothing of it has changed.
+#[test]
+fn mend_refuses_what_only_a_walk_can_say() {
+    let mut d = filled("/home/u", false);
+    d.all.get_mut("/home/u/docs/a/deep/one.txt").unwrap().link_id = Some(9);
+    let mut u = d.walked("/");
+    let before = says(&u);
+    for p in ["/home/u/docs/a/deep/one.txt", "/home/u/docs"] {
+        let r = u.moved(Move { from: Some(p), to: None, when: 0, made: false }, None, &[]);
+        assert_eq!((r, says(&u) == before), (Err(Lost), true), "{p}: a file of several names");
+    }
+    assert!(u.moved(Move { from: Some("/home/u/docs/b"), to: None, when: 0, made: false }, None, &[]).is_ok());
+    // A folder of 100, the smaller ones under "everything else".
+    let mut d = Disk::new("/home/u", false);
+    for i in 0..100u64 {
+        d.put(&format!("/home/u/f{i:02}"), Kind::File, 200 - i, NOW - i * DAY);
+        d.put(&format!("/home/u/d{i:02}/x"), Kind::File, 1000 - i, NOW - i * DAY);
+    }
+    let mut u = d.walked("/home/u");
+    let before = says(&u);
+    let gone = |p: &'static str| Move { from: Some(p), to: None, when: 0, made: false };
+    let look = d.looked(&["/home/u/d99", "/home/u/f42"]);
+    let dir = u.moved(gone("/home/u/d99"), None, &[]);
+    assert_eq!((dir, says(&u) == before), (Err(Lost), true));
+    assert_eq!(u.moved(Move { to: Some("/x/d99"), ..gone("/home/u/d99") }, None, &[("/x/d99".into(), look[0].1.clone())]), Err(Lost));
+    assert!(says(&u) == before);
+    // A file there: by the one look at it, and the figures around are what a walk says.
+    u.moved(Move { to: Some("/x/f42"), ..gone("/home/u/f42") }, None, &[("/x/f42".into(), look[1].1.clone())]).unwrap();
+    d.all.remove("/home/u/f42");
+    // Then the largest, one kept by itself.
+    u.moved(gone("/home/u/d00"), None, &[]).unwrap();
+    d.all.retain(|p, _| !p.starts_with("/home/u/d00"));
+    let w = d.walked("/home/u");
+    let root = |u: &Usage| {
+        let n = &u.nodes[u.root];
+        (n.blocks, n.items, n.largest.clone(), n.oldest, n.newest, u.entries)
+    };
+    assert_eq!(root(&u), root(&w));
+    let rest: u64 = u.nodes[u.root].children.iter().map(|&c| if let NodeKind::Rest { count } = u.nodes[c].kind { count } else { 0 }).sum();
+    assert_eq!(rest + 63 * 2, w.entries - 1);
+    // The oldest of all was among the rest: when that folder changed is not known now, and not said.
+    let f99 = d.looked(&["/home/u/f99"]);
+    u.moved(Move { to: Some("/x/f99"), ..gone("/home/u/f99") }, None, &[("/x/f99".into(), f99[0].1.clone())]).unwrap();
+    assert!(u.nodes[u.root].undated);
+}

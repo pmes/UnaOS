@@ -1,0 +1,47 @@
+NEW-WINDOW FRAMES (SR1859). Release, 1920 x 1000, 5,000 long names, a fresh process each time (OPEN_ONE=list|grid, handlers/matrix/tests/open_cost.rs), processor
+time of the face's own thread, 8 processes each, load 6. A page is 4 KB touched for the first time.
+                     before (9f84c34d1)                       after
+list frame 1         13.0 to 18.9 ms, middle 13.6, 3,716 pages   8.8 to 14.3 ms, middle 9.4, 1,885 pages
+list frame 2          6.3 to  8.6 ms, middle  7.2, 3,667 pages   3.2 to  4.5 ms, middle 3.4, 1,833 pages
+grid frame 1         16.2 to 18.7 ms, middle 17.3, 3,716 pages  11.3 to 13.0 ms, middle 11.6, 1,883 pages
+grid frame 2         14.6 to 17.9 ms, middle 15.4, 3,735 pages  10.5 to 12.1 ms, middle 10.9, 1,890 pages
+grid frame 3          6.5 to 13.6 ms                              6.9 to 12.4 ms
+a frame after that   list 2.0, grid 3.2 ms                       list 1.2, grid 2.6 ms
+What is left of frame 1: 6 ms of names never seen (SHAPING), one picture of 7.6 MB touched for the first time (it goes out with the message).
+No window digest was in the tree. tests/window.rs `newwindow_the_same_pictures_as_by_the_longer_road` holds four, taken from the painting code
+of 9f84c34d1 put back for that one run: b82244e9ab97c7b0 (list), f1ba0f0fc1b56d79 (list, dark), 52b7bc2d07045c53 (grid), f16e6792ba3eae0a (grid, dark).
+
+MATRIX-TRASH-BYSIZE (SR1857). matrix tests/trash_bysize.rs trashbysize_measure, release: 100 folders of 100 folders of 100 files, on this machine's disk (ext4), the
+window at 1920 x 1000 on the folder that holds the Trash too; a folder of 10,101 entries deleted and put back, 20 times; processor time of the face, load 6.
+MEASURE one walk: 1010101 entries, 5.2 s; the tree keeps 20003 nodes, 5895 KB
+MEASURE a folder of 10,101 entries deleted, 20 times: middle 6.04 longest 15.58 ms; put back: middle 5.34 longest 7.80 ms; the longest frame after: 6.5 ms (processor time)
+MEASURE the process held 33048 KB before them and 50572 KB after; walks 1
+MEASURE blocks and entries mended 4040824 1010103, walked 4040824 1010103
+The 17 MB between are mostly the window's own pictures (7.6 MB each); on a tree of 20,301 entries, after a frame had been drawn, 20 Deletes added 52 KB.
+A Delete looks at 4 entries, 5 when it makes the Trash, whatever the thing holds; the rename's own are beside that. Counting anew was 3.3 to 6.3 s in the
+runs here. A Ctrl+Z right after is within one frame, too.
+
+FILMS (SR1860). Release, films made up with ffmpeg (films.sh's commands are in films.txt), load 7 to 8: four other programs were building, and this process gets
+about one core whatever it asks. Processor time, the middle of 5, three runs: handlers/matrix/tests/film_cost.rs.
+A 4K HEVC film, 12 s, a keyframe a second     processor           against light    decoded   read
+  light from the start                        258 to 260 ms       1                1         187 KB, 14 reads (as before this rule)
+  fading in at its start (the usual one)      547 to 553          2.1              2         279 KB, 24
+  dark to its half                            953 to 964          3.7              4         286 KB, 32
+  dark throughout                             1155 to 1173        4.5: THE BOUND   4         274 KB, 31
+One budget for all of it: 16 MB read, 2 s spent, one flag. A film with one keyframe that begins dark: 0.9 (one picture; owed FILM-DARK-ONE-KEY).
+A two-hour WebM of 8 Mb/s without Cues, dark: 558 reads, 11.5 MB (light: 6 and 102 KB). It is paid once: what was found is kept.
+TOLD TO STOP, one maker, at 10 to 90 % of a film's time, by the clock, at most: 4K HEVC 307 to 369 ms, light or dark alike; 1080p AV1 191 to 255, VP9 116 to 184,
+  H.264 106 to 164, HEVC 80 to 170. It is one picture's decode: STATED, not cured. No decoder was touched and no thread is ended.
+THE FIRST SCREEN, 900 x 600, 48 films of 720p and 1080p: 6.9 and 7.8 s in two runs, by three makers (the default here). By makers alone, without the window: one 4.17 and
+  4.55 s, two 3.98 and 4.14, three 4.55 and 4.27; the processor time is 3.8 to 4.4 s in all in each. So two would give the same HERE, for the machine was full;
+  on an idle one it was not measured. The default is not changed. With 4K HEVC among them 10.2 s, of 4K alone 15.6: such a film says it may hold 215 of the
+  320 MB, so they are made one at a time, where it held 86 to 96. Owed: FILM-4K-HOLD. Longest frame of the face 5.0 and 12.9 ms, the most memory 59 and 73 MB (125 with 4K).
+RULE NUMBERS are per kind now: films 4, everything else stays 3. The 5,000 photos keep their pictures and cost nothing; and today nothing is kept from one run of a
+  program to the next anyway (memory only).
+HEIF-STREAM-PEAK (SR1861): peak-rig/peak.py, its table peak-rig/peak.txt.
+
+KEY-PAGES (SR1862), open_cost.rs, release, 5,000 names never seen: End, Page Up twice, Home, Page Down, End, Home, eight frames after each; processor time of the face:
+MEASURE list 900x600, End, Page Up, Home and so on in 5,000: the longest frame 2.9 ms
+MEASURE list 1920x1000, End, Page Up, Home and so on in 5,000: the longest frame 5.7 ms
+MEASURE grid 900x600, End, Page Up, Home and so on in 5,000: the longest frame 7.1 ms
+MEASURE grid 1920x1000, End, Page Up, Home and so on in 5,000: the longest frame 9.9 ms

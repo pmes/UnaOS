@@ -289,7 +289,8 @@ pub fn glance(kind: Kind, src: Arc<dyn ReadAt>, caps: &Caps, at_least: (u32, u32
     }
 }
 
-/// THE choice: what `kind` shows for the file `src`, within `caps`, stopping within one read of `cancel`.
+/// THE choice: what `kind` shows for the file `src`, within `caps`, stopping within one read of `cancel`. What it answers after `cancel`
+/// was set may be less than there is (a dark film's first picture, SR1860): a face keeps it only if its own time limit set it.
 pub fn make(kind: Kind, src: Arc<dyn ReadAt>, caps: &Caps, cancel: &Arc<AtomicBool>, host: &mut dyn Host) -> Thumb {
     match kind {
         Kind::Picture => picture::make(src, caps, cancel, host),

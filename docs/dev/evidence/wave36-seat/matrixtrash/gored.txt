@@ -1,0 +1,37 @@
+Every one applied alone, seen red, put back, the file's bytes compared.
+G1 usage_core grid.rs: a large glyph where it was in a picture of its own -> window newwindow_the_same_pictures_as_by_the_longer_road RED.
+G2 usage_core browse.rs: the list's rows likewise -> the same RED.
+G3 usage_core mend.rs: a folder's largest are not filled up again -> mend_any_order_is_what_a_walk_says RED, and two more.
+G4 mend.rs: a file of several names is followed -> mend_refuses_what_only_a_walk_can_say RED.
+G5 mend.rs: a date that may be gone is still said -> the same RED.
+G6 mend.rs: no look at the folders' own records after a move -> mend_any_order_is_what_a_walk_says RED, and one more.
+G7 usage_core window.rs: the folder's own sizes are thrown away at every Delete -> window bysize_a_delete_looks_at_nothing_but_where_it_was RED.
+G8 window.rs: what cannot be followed is not counted again -> matrix trashbysize_counts_again_only_where_it_must RED.
+G9 window.rs: what somebody else did meanwhile is not noticed -> trashbysize_what_others_did_is_counted RED.
+G10 window.rs: the folder a Trash was made in is not looked at -> trashbysize_is_what_the_disk_says RED.
+G11 matrix bin.rs: the window is not told where the thing is now -> the same RED.
+G12 usage_core trash.rs: "Remove them" is the one chosen at first -> matrix trashplace_the_question_and_every_way_to_keep RED, and trashplace_what_came_meanwhile_survives.
+G13 place.rs: `e` while it asks is a key like any other -> trashplace_the_question_and_every_way_to_keep RED. (It had stayed GREEN: the test pressed it an even
+    number of times, and each second press asked again. It looks after every press now.)
+G14 matrix empty.rs: the Trash is emptied though something else is in it -> emptytrash_only_what_was_counted RED.
+G15 empty.rs: every flag that refuses a link taken away -> emptytrash_a_swap_is_not_followed RED: the person's file outside the Trash was gone.
+G16 empty.rs: a folder of the same disk mounted there is not noticed -> emptytrash_no_other_disk_is_gone_into RED.
+G17 empty.rs: the thing on the way down is not known by its number -> emptytrash_a_swap_is_not_followed RED (its third part).
+G18 empty.rs: the notes are not put right after a stop -> emptytrash_stopped_half_way_says_so RED.
+G19 window.rs: undo keeps what was removed -> trashplace_emptied_and_everything_follows RED.
+G20 window.rs: the by-size tree does not follow an emptying -> the same RED.
+G21 trash.rs: `Agreed` with an open field and a Default -> two of its three doc tests RED: they compile, and must not.
+G22 window.rs: what a folder held is not taken from the counted Trash -> trashplace_the_by_size_view_follows_a_put_back RED.
+G23 face.rs: no client for the Trash's pictures -> trashplace_has_pictures_from_outside_the_window RED.
+G24 thumb_core poster.rs: a dark first picture is not noticed -> films films_what_is_shown RED, and three more.
+G25 poster.rs: one step darker counts as seen -> films_what_is_shown RED (its last but two case).
+G26 poster.rs: a keyframe is looked at twice -> the same RED (its count of pictures decoded).
+G27 matrix thumbs.rs: what a stopped search has is kept -> fresh films_a_search_broken_off_is_not_kept RED: the black picture would have stayed. (It had stayed
+    GREEN: every stop fell into the first picture. The stops are spread over the film's whole time now.)
+G28 thumb_core store.rs: a film's rule number as before -> fresh films_only_a_films_kept_picture_is_made_again RED.
+G29 gneiss_pal image.rs: the coded picture's peak is read -> heic heifpeak_only_the_box_counts RED.
+G30 usage_core browse.rs: a page is the whole screen -> window keypages_where_each_key_goes RED, and keypages_in_every_view.
+G31 browse.rs: what is chosen is not brought onto the screen -> keypages_in_every_view RED, and three older ones.
+G32 window.rs: the far keys are named without room for them -> keypages_in_every_view RED, and a window digest.
+G33 matrix face.rs: End is not known by its name -> keyboard_every_road_without_a_pointer RED, and keyboard_what_the_bar_says_is_true.
+G34 usage_core window.rs: the folder is listed twice after a Delete -> bysize_a_delete_looks_at_nothing_but_where_it_was RED.

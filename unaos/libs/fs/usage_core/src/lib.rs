@@ -29,7 +29,8 @@
 //! * [`fresh`] — keeping a folder on the screen true while its files change (BROWSER-FRESH).
 //! * [`browse`] — the file browser's rule (FINDERTHUMBS): pictures and glyphs in its rows, its asks, its card.
 //!
-//! Nothing in this crate removes, writes or moves anything: the answers are data a face shows and a person acts on.
+//! Nothing in this crate removes, writes or moves anything by itself: the answers are data a face shows and a person acts on; what the
+//! window asks of the Trash is behind [`trash::Bin`].
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -47,7 +48,9 @@ pub mod fresh; // BROWSER-FRESH (SR1832): what changed since, asked of the volum
 pub mod fullsave;
 pub mod grid; // BROWSER-GRID (SR1831): the browser's rows as a grid of pictures, and the way between it and the list
 pub mod held;
+pub mod mend; // MATRIX-TRASH-BYSIZE (SR1857): the counted tree kept true after a thing went to the Trash or came back
 pub mod model;
+pub mod place; // MATRIX-TRASH-EMPTY (SR1858): the Trash as a place in the window, and the question before it is emptied
 pub mod trash;
 pub mod treemap;
 #[cfg(feature = "unafs")]

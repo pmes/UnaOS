@@ -1,0 +1,30 @@
+# the films of measure.txt: films.sh, then films_dark.sh (the one_key_fade and av1_one_key_dark ones were for the search that was dropped)
+cd /root/unaos-bench/scratch/cloud/wave36/matrixtrash/films
+g(){ nice ffmpeg -loglevel error -y -f lavfi -i "$1" "${@:2}"; }
+N="noise=alls=10:allf=t"
+g "testsrc2=s=1920x1080:r=30:d=20,$N" -c:v libx264 -preset veryfast -pix_fmt yuv420p -bf 2 -g 60 h264_1080.mp4
+g "testsrc2=s=1920x1080:r=30:d=20,$N,fade=t=in:st=0:d=3" -c:v libx264 -preset veryfast -pix_fmt yuv420p -bf 2 -g 60 h264_1080_fade.mp4
+g "testsrc2=s=3840x2160:r=30:d=4,$N" -c:v libx265 -preset ultrafast -x265-params log-level=error -pix_fmt yuv420p -tag:v hvc1 -g 30 hevc_4k.mp4
+g "testsrc2=s=1920x1080:r=30:d=6" -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -g 60 -b:v 4M vp9_1080.webm
+g "testsrc2=s=1920x1080:r=30:d=4" -c:v libsvtav1 -preset 12 -g 60 av1_1080.mp4
+g "testsrc2=s=1280x720:r=30:d=12,fade=t=in:st=2:d=2" -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -g 60 -b:v 2M vp9_720_fade.webm
+g "color=black:s=1280x720:r=30:d=6" -c:v libx264 -preset veryfast -pix_fmt yuv420p -g 60 all_black.mp4
+ls -la
+mkdir -p /root/unaos-bench/scratch/cloud/wave36/matrixtrash/dark; cd /root/unaos-bench/scratch/cloud/wave36/matrixtrash/dark
+g(){ nice ffmpeg -loglevel error -y -f lavfi -i "$1" "${@:2}"; }
+N="noise=alls=10:allf=t"
+# dark to just before the half (the second keyframe before it is dark, the one at the half is not), 4K HEVC; and the same light
+g "testsrc2=s=3840x2160:r=30:d=12,$N,drawbox=c=black:t=fill:enable='lt(t,5.9)'" -c:v libx265 -preset ultrafast -x265-params log-level=error -pix_fmt yuv420p -tag:v hvc1 -g 30 4k_dark_to_half.mp4
+g "testsrc2=s=3840x2160:r=30:d=12,$N" -c:v libx265 -preset ultrafast -x265-params log-level=error -pix_fmt yuv420p -tag:v hvc1 -g 30 4k_light.mp4
+g "color=black:s=3840x2160:r=30:d=12,$N" -c:v libx265 -preset ultrafast -x265-params log-level=error -pix_fmt yuv420p -tag:v hvc1 -g 30 4k_all_dark.mp4
+for c in "libx264 h264" "libx265 hevc"; do set -- $c; X=""; [ $2 = hevc ] && X="-x265-params log-level=error -tag:v hvc1"
+ g "testsrc2=s=1920x1080:r=30:d=3,$N,fade=t=in:st=0:d=2" -c:v $1 -preset veryfast $X -pix_fmt yuv420p -g 999 $2_one_key_fade.mp4
+ g "testsrc2=s=1920x1080:r=30:d=3,$N" -c:v $1 -preset veryfast $X -pix_fmt yuv420p -g 999 $2_one_key_light.mp4
+ g "color=black:s=1920x1080:r=30:d=3,$N" -c:v $1 -preset veryfast $X -pix_fmt yuv420p -g 999 $2_one_key_dark.mp4
+done
+g "testsrc2=s=1920x1080:r=30:d=3,$N,fade=t=in:st=0:d=2" -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -g 999 -b:v 4M vp9_one_key_fade.webm
+g "testsrc2=s=1920x1080:r=30:d=3,$N" -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -g 999 -b:v 4M vp9_one_key_light.webm
+g "color=black:s=1920x1080:r=30:d=3,$N" -c:v libsvtav1 -preset 12 -g 999 av1_one_key_dark.mp4 2>/dev/null
+g "testsrc2=s=1920x1080:r=30:d=3,$N" -c:v libsvtav1 -preset 12 -g 999 av1_one_key_light.mp4 2>/dev/null
+ls -la
+g "testsrc2=s=3840x2160:r=30:d=12,$N,fade=t=in:st=0:d=0.9" -c:v libx265 -preset ultrafast -x265-params log-level=error -pix_fmt yuv420p -tag:v hvc1 -g 30 4k_fade_in.mp4

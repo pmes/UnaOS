@@ -19,6 +19,9 @@ use crate::{Caps, Thumb};
 /// every older one is a miss. 2: a PQ or HLG photo is brought into the screen's range (HEIF-HDR-TONE, LEDGER SR1830). 3: so is
 /// one whose coded picture alone says it, or wide colours (HEIF-STREAM-COLOUR, SR1834).
 pub const RULE: u32 = 3;
+/// A film's own, for it is made by a rule of its own ([`crate::poster`]): a change of that costs no photo its picture. 4: one that
+/// begins dark shows a later picture (FILMS, LEDGER SR1860).
+pub const FILM_RULE: u32 = 4;
 
 /// A file's contents, as its volume names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -43,9 +46,13 @@ pub struct Class {
 }
 
 impl Caps {
-    /// The class of what is made within these caps.
+    /// The class of what is made within these caps, of anything but a film.
     pub fn class(&self) -> Class {
         Class { box_w: self.box_w, box_h: self.box_h, rule: RULE }
+    }
+    /// The class of what is made of a `kind` within them.
+    pub fn class_of(&self, kind: crate::Kind) -> Class {
+        Class { rule: if kind == crate::Kind::Film { FILM_RULE } else { RULE }, ..self.class() }
     }
 }
 
