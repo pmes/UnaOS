@@ -39,8 +39,20 @@ impl AetherEngine {
         self.focused_node.as_ref().and_then(|n| frames::by_container(n.id().0)).filter(|id| frames::is_remote(*id))
     }
 
-    /// Ctrl+A, when the focus is in such a frame: it is that one's.
+    /// The text field of this engine that has the focus.
+    fn focused_field(&self) -> Option<dom::NodeRef> {
+        self.focused_node.clone().filter(|n| self.pdf.is_none() && forms::is_text_field(n) && !forms::is_disabled(n))
+    }
+
+    /// Ctrl+A, when the focus is in such a frame: it is that one's. In a text field here: all of the field's (SR1891).
     pub(super) fn select_all_in_frame(&mut self) -> bool {
+        if let Some(n) = self.focused_field() {
+            let value = forms::control_value(&n);
+            js::controls::set_typing_selection(n.id().0, &value, 0, value.len());
+            (self.edit.anchor, self.edit.caret) = (0, value.len());
+            self.after_edit(&n, false);
+            return true;
+        }
         self.focused_engine().is_some_and(|id| frames::remote(id, |r| r.order(Order::SelectAll)).is_some())
     }
 
@@ -94,8 +106,22 @@ impl AetherEngine {
 
     /// What the person's copy puts on the clipboard here: the page's own text if it canceled `copy` and set one, else the selection.
     pub(super) fn text_to_copy(&mut self) -> Option<String> {
+        // AETHER-COPY-FIELD (SR1891): in a text field it is what is selected there, and never what the page has selected beside it;
+        // a password is not copied and the page does not hear that it was tried.
+        let field = self.focused_field();
+        if field.as_ref().is_some_and(|n| forms::input_type(n) == "password" && !Self::is_textarea(n)) {
+            return None;
+        }
         let (go, set) = if self.pdf.is_some() { (true, String::new()) } else { self.clipboard_event("copy", None) };
-        let text = if go { self.selected_text() } else { set };
+        let text = match (go, field) {
+            (false, _) => set,
+            (true, Some(n)) => {
+                let value = forms::control_value(&n);
+                let (a, b) = js::controls::typing_selection(n.id().0, &value);
+                value.get(a.min(b)..a.max(b)).unwrap_or_default().to_string()
+            }
+            (true, None) => self.selected_text(),
+        };
         (!text.is_empty() && (go || text.len() <= MOST)).then_some(text)
     }
 

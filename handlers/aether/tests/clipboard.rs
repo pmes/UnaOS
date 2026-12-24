@@ -331,3 +331,66 @@ fn a_foreign_frame_says_what_its_copy_is() {
     assert_eq!(take(&mut e), "", "the page hears nothing");
     assert!(matches!(e.take_copied(), Some(bandy::SMessage::BrowserClipboardSet(t)) if t == "the frame says"));
 }
+
+/// AETHER-COPY-FIELD (SR1891): Ctrl+C and Ctrl+A with the focus in a text field, by the rows of paste2.txt and field.txt.
+#[test]
+fn a_field_copies_what_is_selected_in_it() {
+    let field = |tag: &str| noting(&format!("<p id=p style='margin-top:100px'>words</p><script>f.outerHTML = `{tag}`; f = document.getElementById('f'); getSelection().selectAllChildren(p)</script>"));
+    let at = "id=f style='position:absolute;left:0;top:0;width:200px;height:60px'";
+    // (the field, from, to, what is copied, whether the page hears `copy`)
+    for (tag, a, b, want, heard) in [
+        (format!("<input {at} value=abcdef>"), 1, 4, Some("bcd"), true),
+        (format!("<input {at} value='a\u{e9}\u{1f600}z'>"), 1, 4, Some("\u{e9}\u{1f600}"), true),
+        (format!("<input {at} readonly value=abcdef>"), 0, 3, Some("abc"), true),
+        (format!("<input {at} value=abcdef>"), 2, 2, None, true),
+        (format!("<input {at} type=password value=abcdef>"), 1, 4, None, false),
+        (format!("<textarea {at}>one\ntwo\nthree</textarea>"), 2, 9, Some("e\ntwo\nt"), true),
+    ] {
+        let mut e = field(&tag);
+        eval(&mut e, &format!("f.focus(); f.setSelectionRange({a}, {b}); out.length = 0"));
+        quiet(&mut e);
+        assert_eq!(copied(&mut e).as_deref(), want, "{tag}");
+        assert_eq!(take(&mut e), if heard { "copy@f[//0|truetruetrue]" } else { "" }, "{tag}");
+        assert_eq!(eval(&mut e, "'' + getSelection()"), "words", "the page's stays");
+    }
+    for (tag, want) in [
+        (format!("<input {at} value=abc>"), Some("abc")),
+        (format!("<input {at} readonly value=abc>"), Some("abc")),
+        (format!("<input {at} type=password value=abc>"), None),
+        (format!("<textarea {at}>one\ntwo</textarea>"), Some("one\ntwo")),
+    ] {
+        let mut e = field(&tag);
+        eval(&mut e, "f.focus()");
+        quiet(&mut e);
+        e.select_all();
+        quiet(&mut e);
+        assert_eq!(eval(&mut e, "f.selectionStart + '-' + (f.selectionEnd == f.value.length)"), "0-true", "{tag}: Ctrl+A is the field's");
+        assert_eq!(copied(&mut e).as_deref(), want, "{tag}");
+    }
+    // A page may answer for its field too; and what is typed next replaces what Ctrl+A selected.
+    let mut e = field(&format!("<input {at} value=abc>"));
+    eval(&mut e, "f.focus(); document.addEventListener('copy', e => { e.clipboardData.setData('text/plain', 'mine'); e.preventDefault() })");
+    quiet(&mut e);
+    e.select_all();
+    assert_eq!(copied(&mut e).as_deref(), Some("mine"));
+    e.paste("new");
+    quiet(&mut e);
+    assert_eq!(eval(&mut e, "f.value"), "new");
+}
+
+/// The same in a frame of the page's origin and in one of another.
+#[test]
+fn a_field_in_a_frame_copies_too() {
+    for (attrs, far) in [("", false), ("sandbox=allow-scripts", true)] {
+        let mut e = noting(&format!("<iframe id=i {attrs} style='position:absolute;left:0;top:100px;border:0;width:200px;height:100px' srcdoc=\"<input value='in the frame' style='position:absolute;left:0;top:0;width:150px;height:30px'>\"></iframe>"));
+        click(&mut e, 140.0, 115.0);
+        quiet(&mut e);
+        e.select_all();
+        quiet(&mut e);
+        let now = copied(&mut e);
+        quiet(&mut e);
+        let later = e.take_copied().map(|m| if let bandy::SMessage::BrowserClipboardSet(t) = m { t } else { String::new() });
+        let want = Some("in the frame".to_string());
+        assert_eq!((now, later), if far { (None, want) } else { (want, None) }, "{attrs}");
+    }
+}

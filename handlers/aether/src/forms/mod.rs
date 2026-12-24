@@ -113,16 +113,20 @@ pub fn checkedness(node: &NodeRef) -> bool {
 /// A text control the user can type into: a `<textarea>`, or an `<input>` in a text-entry state —
 /// neither disabled nor readonly.
 pub fn is_text_editable(node: &NodeRef) -> bool {
+    is_text_field(node) && attr(node, "readonly").is_none() && !is_disabled(node)
+}
+
+/// A control that shows text of its own, whether or not the person may change it.
+pub fn is_text_field(node: &NodeRef) -> bool {
     let t = tag(node);
-    let typed = match t.as_str() {
+    match t.as_str() {
         "textarea" => true,
         "input" => matches!(
             input_type(node).as_str(),
             "text" | "search" | "tel" | "url" | "email" | "password" | "number"
         ),
         _ => false,
-    };
-    typed && attr(node, "readonly").is_none() && !is_disabled(node)
+    }
 }
 
 /// The control's default value: a textarea's child text (its parser-dropped leading line feed and CRs
