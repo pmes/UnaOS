@@ -26,3 +26,7 @@ SR1921, a first screen by 1 to 4 makers (tests/makers_cost.rs, release, files in
 SR1923 BYSIZE-NODES-EVEN. 100 folders of 100 folders of 100 files (1,010,101 entries, nothing stored), debug build, three runs each, one after the other:
   before: 2.53, 2.06, 2.50 s; 20,003 parts kept, about 5,467 KB; at the top 4 folders with a line of their own, the other 96 in one "everything else"
   after:  3.27, 3.76, 3.12 s;  8,322 parts kept, about 2,754 KB; at the top the 64 largest, each with the 64 largest in it
+
+SR1925 FIRST-NEVER-LAST. thumb_fast `thumbexif_first_then_always_the_real_one`, 100 runs each, three at a time beside four other executors: the old rule 0 red,
+the new 0 red (it was red once in the final suite). The deterministic test (go-red F55) is what holds it.
+A fling through 5,000 photos, 40 on a screen: 40 first pictures remembered at most, 0 once another folder is shown.

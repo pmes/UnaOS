@@ -292,8 +292,8 @@ impl Pictures {
         let c = self.trash.entry(dir.into()).or_insert_with(|| self.here.service().client(dir.into()));
         Some((c, Ask { path: name.into(), ..ask.clone() }))
     }
-    fn idle(&self) -> bool {
-        self.here.idle() && self.trash.values().all(ThumbClient::idle)
+    fn waits(&self) -> bool {
+        self.here.waits() || self.trash.values().any(ThumbClient::waits)
     }
 }
 
@@ -368,7 +368,7 @@ impl FinderFace {
     /// Something may still come by itself: keep calling [`FinderFace::frame`]. Where nothing is, look again in a second: a
     /// file on the screen may have changed.
     pub fn waits(&self) -> bool {
-        self.dirty || self.window.waits() || !self.thumbs.idle() || self.disk.fresh.found() || self.disk.asked.is_some() || self.disk.heard.is_some()
+        self.dirty || self.window.waits() || self.thumbs.waits() || self.disk.fresh.found() || self.disk.asked.is_some() || self.disk.heard.is_some()
     }
 
     /// What the window says on the bus: who is to open what. To be put there after every [`FinderFace::on`].

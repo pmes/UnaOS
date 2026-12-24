@@ -60,3 +60,9 @@ F51 about.rs: no cap on what is read -> RED about_cut_short_and_let_go_of; put b
 F52 about.rs: what was said once is said again -> RED about_in_the_window_by_keys_alone, about_over_real_files; put back same bytes
 F53 face.rs: the window does not pass the question on -> RED about_in_the_window_by_keys_alone; put back same bytes
 F54 thumbs.rs: a window whose card waits goes to sleep -> RED about_over_real_files; put back same bytes
+== SR1925 ==
+F55 thumbs.rs: more says what there is by now, as it was -> RED firstneverlast_done_between_two_frames; put back same bytes
+F56 thumbs.rs: a window sleeps as soon as all is made, as it was -> RED firstneverlast_done_between_two_frames; put back same bytes
+F57 thumbs.rs: nothing is forgotten -> RED firstneverlast_a_fling_leaves_nothing_behind; put back same bytes
+F58 thumbs.rs: forgotten while the view moves -> RED firstneverlast_done_between_two_frames; put back same bytes
+F59 thumbs.rs: an answer come for counts as waiting still -> RED filewindow_left_alone_draws_nothing; put back same bytes

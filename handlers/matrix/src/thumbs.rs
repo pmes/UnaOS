@@ -394,6 +394,8 @@ const OPEN_FILES: usize = 64;
 struct Answer {
     is: Preview,
     first: bool,
+    /// The client has come for it ([`ThumbClient::waits`]).
+    given: bool,
 }
 
 /// A screen's state in the service: its root, its passes, what it still wants and what it was answered.
@@ -409,6 +411,8 @@ struct Client {
     sizes: HashMap<Ask, (u32, u32)>,
     queue: HashMap<Ask, Want>,
     answers: HashMap<Ask, Answer>,
+    /// The asks whose last answer GIVEN was a first picture (FIRST-NEVER-LAST SR1925): at most the asks of two passes.
+    firsts: HashSet<Ask>,
     stats: Stats,
     room: usize,
 }
@@ -555,7 +559,7 @@ impl ThumbService {
         let mut g = self.sh.0.lock().unwrap();
         let id = g.next_id;
         g.next_id += 1;
-        g.clients.insert(id, Client { root, pass: 0, this_pass: HashSet::new(), ahead: false, made_from: HashMap::new(), sizes: HashMap::new(), queue: HashMap::new(), answers: HashMap::new(), stats: Stats::default(), room: 0 });
+        g.clients.insert(id, Client { root, pass: 0, this_pass: HashSet::new(), ahead: false, made_from: HashMap::new(), sizes: HashMap::new(), queue: HashMap::new(), answers: HashMap::new(), firsts: HashSet::new(), stats: Stats::default(), room: 0 });
         ThumbClient { svc: self.clone(), id }
     }
 
@@ -650,6 +654,17 @@ impl ThumbClient {
         g.clients.get(&self.id).is_none_or(|c| c.queue.is_empty()) && !g.jobs.iter().any(|j| j.wanters.iter().any(|w| w.client == self.id))
     }
 
+    /// True while a window on this client needs another frame: something is not done, or an answer to what its last frame asked for is there
+    /// and was not come for (FIRST-NEVER-LAST, LEDGER SR1925). A frame comes for it, or no longer asks; so a window left alone comes to rest.
+    pub fn waits(&self) -> bool {
+        !self.idle() || self.svc.sh.0.lock().unwrap().clients.get(&self.id).is_some_and(|c| c.answers.iter().any(|(a, x)| !x.given && c.this_pass.contains(a)))
+    }
+
+    /// How many asks it remembers a first picture of (a test's).
+    pub fn firsts(&self) -> usize {
+        self.svc.sh.0.lock().unwrap().clients.get(&self.id).map_or(0, |c| c.firsts.len())
+    }
+
     /// Wait (a test's, a bench's: never the face's) until idle or `max` passes; true when idle.
     pub fn settle(&self, max: Duration) -> bool {
         let t = Instant::now();
@@ -722,6 +737,10 @@ impl Previews for ThumbClient {
         c.queue.retain(|a, _| last.contains(a));
         c.answers.retain(|a, _| last.contains(a));
         c.sizes.retain(|a, _| last.contains(a));
+        // What a pass that asks leaves out is off the screen. While a view moves it asks nothing, and keeps what it shows.
+        if !last.is_empty() {
+            c.firsts.retain(|a| last.contains(a));
+        }
         // Only this client's own stale asks go; a running job stops only when nobody wants it.
         for j in g.jobs.iter_mut() {
             let before = j.wanters.len();
@@ -763,15 +782,26 @@ impl Previews for ThumbClient {
             c.queue.insert(ask.clone(), Want { pass, at, looked: false, file: None, first: false, ahead });
             cv[LOOK].notify_one();
         }
-        let is = c.answers.get(ask).map_or(Preview::Pending, |a| a.is.clone());
+        let is = match c.answers.get_mut(ask) {
+            Some(a) => {
+                a.given = true;
+                if a.first {
+                    c.firsts.insert(ask.clone());
+                } else {
+                    c.firsts.remove(ask);
+                }
+                a.is.clone()
+            }
+            None => Preview::Pending,
+        };
         if waits {
             g.make_way();
         }
         is
     }
     fn more(&self, ask: &Ask) -> bool {
-        let g = self.svc.sh.0.lock().unwrap();
-        g.clients.get(&self.id).and_then(|c| c.answers.get(ask)).is_some_and(|a| a.first)
+        // Of the answer given, not of what there is by now: the real one may have come since (FIRST-NEVER-LAST SR1925).
+        self.svc.sh.0.lock().unwrap().clients.get(&self.id).is_some_and(|c| c.firsts.contains(ask))
     }
     fn size(&self, ask: &Ask) -> Option<(u32, u32)> {
         let g = self.svc.sh.0.lock().unwrap();
@@ -1027,7 +1057,7 @@ fn look(cfg: Config, sh: Sh) {
                     }
                     if let Some((_, p)) = is.iter().find(|(a, p)| *a == ask && *p != Preview::None) {
                         shown = true;
-                        c.answers.insert(ask.clone(), Answer { is: p.clone(), first: true });
+                        c.answers.insert(ask.clone(), Answer { is: p.clone(), first: true, given: false });
                     }
                     c.queue.insert(ask, Want { pass, at, looked: true, file: file.take(), first: shown, ahead: job.ahead });
                     cv[MAKE].notify_one();
@@ -1080,7 +1110,7 @@ fn answer_all(g: &mut Shared, wanters: Vec<Wanter>, is: Vec<(Ask, Preview)>, fro
         c.stats.add(n);
         let is = is.iter().find(|e| e.0 == w.ask).map_or(Preview::None, |e| e.1.clone());
         c.note(&w.ask.path, from);
-        c.answers.insert(w.ask, Answer { is, first: false });
+        c.answers.insert(w.ask, Answer { is, first: false, given: false });
     }
 }
 
