@@ -698,12 +698,12 @@ pub fn net_fetch(css: &str) -> usize {
         match asked.get(&(me, u.clone())) { Some(true) => return 1, Some(false) => continue, None => {} }
         let Some(url) = crate::security::subresource_url(&u, "font") else { asked.insert((me, u), false); continue };
         asked.insert((me, u.clone()), true);
-        let key = u.clone();
+        let (key, ctx) = (u.clone(), crate::security::RequestContext::for_subresource("font", false)); // SR1892
         let spawned = std::thread::Builder::new().name("aether-font-net".into()).spawn(move || {
             use std::io::Read;
             let body = (|| -> Result<Vec<u8>, String> {
                 let t0 = std::time::Instant::now();
-                let client = crate::net::blocking_client_builder().timeout(std::time::Duration::from_secs(NET_IDLE_S)).build().map_err(|e| e.to_string())?;
+                let client = crate::net::blocking_client_builder(ctx).timeout(std::time::Duration::from_secs(NET_IDLE_S)).build().map_err(|e| e.to_string())?;
                 let mut resp = client.get(&url).header("Priority", crate::net::Priority::Font.header()).send().map_err(|e| e.to_string())?;
                 let status = resp.status().as_u16();
                 if !(200..300).contains(&status) { return Err(format!("HTTP {status}")); }

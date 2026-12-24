@@ -5,3 +5,14 @@ I0b the same, the new test: GREEN rc=0  | '' | reverted, unchanged
 I0c the settle does not wake the page: RED rc=101 engine_tests::tests::fontface_css_inserted_net_idle_swap_paints | 'no swap within two frames of the settle' | reverted, unchanged
 I0d the answer always lands in the tick that asked, the old test: RED rc=101 engine_tests::tests::fontface_css_inserted_net_idle_swap_paints | 'the fetch never settled (None)' | reverted, unchanged
 I0e the same, the new test: GREEN rc=0  | '' | reverted, unchanged
+C1 what a hop carries stays for the next one: RED rc=101 api::hops::tests::each_hop_is_asked | 'assertion `left == right` failed   left: ["/go-a for=go-a", "/a for=go-a"]' | reverted, unchanged
+C2 what is asked again behind the cache has no rule: RED rc=101 api::hops::tests::the_cache_is_no_hop | 'assertion `left == right` failed   left: (["/old set from=old"], ["/old "])' | reverted, unchanged
+C3 a client with a rule keeps its jar: RED rc=101 api::hops::tests::each_hop_is_asked | 'assertion `left == right` failed: nothing went into the jar   left: 2' | reverted, unchanged
+C4 a page load asks as a person does: RED rc=101 a_page_its_own_policy_sandboxes, a_page_load, what_is_kept_from_the_answer | 'assertion `left == right` failed: css-p   left: "lax none plain strict"' | reverted, unchanged
+C5 a font takes cookies everywhere, late: RED rc=101 frames_that_are_not_the_pages_site, what_is_kept_from_the_answer, what_script_and_the_cascade_ask_for_later | 'assertion `left == right` failed: font of a frame without an origin   left: "none"' | reverted, unchanged
+C6 a frame counts as the page: RED rc=101 a_page_its_own_policy_sandboxes, frames_that_are_not_the_pages_site | 'assertion `left == right` failed: img-l   left: "lax none plain strict"' | reverted, unchanged
+C7 a page its own policy sandboxes counts as its site: the page load: RED rc=101 a_page_its_own_policy_sandboxes | 'assertion `left == right` failed: css-p   left: "lax none plain strict"' | reverted, unchanged
+C8 the same: fetch: RED rc=101 a_page_its_own_policy_sandboxes | 'assertion `left == right` failed: fetch-l   left: "lax none plain strict"' | reverted, unchanged
+C9 what an answer sets is kept whoever asked: RED rc=101 what_is_kept_from_the_answer | 'img of http://localhost:39293: kept "lax none plain strict", not "none"' | reverted, unchanged
+C10 a road of its own: RED rc=101 a_page_its_own_policy_sandboxes, a_redirect_is_asked_anew, frames_that_are_not_the_pages_site, no_road_without_the_rule, what_is_kept_from_the_answer, what_script_and_the_cascade_ask_for_later | 'assertion `left == right` failed: img-l   left: "lax none plain strict"' | reverted, unchanged
+C11 Save As asks as a person does: RED rc=101 save_as | 'assertion `left == right` failed   left: ("lax none plain strict", "lax none plain strict")' | reverted, unchanged

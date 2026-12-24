@@ -46,6 +46,7 @@ use http_core::cache::{self as hcache, Decision, Entry};
 use http_core::h1::ResponseHead;
 use http_core::host::{self, Agent, AgentConfig, Event, EventSink, Next, PeerSlot, WithPeer};
 pub use http_core::cache::CacheMode;
+use super::hops::{after as hop_after, before as hop_before, Hook, Hops};
 /// NETDEBT (SR97): the answering connection's TLS peer ([`Response::peer_chain`]).
 pub use http_core::host::PeerChain;
 pub use http_core::cookie::{CookieContext, CookieJar};
@@ -62,7 +63,7 @@ pub struct Error {
 }
 
 impl Error {
-    fn new(msg: impl Into<String>) -> Self {
+    pub(crate) fn new(msg: impl Into<String>) -> Self {
         Error { msg: msg.into(), timeout: false }
     }
     pub fn is_timeout(&self) -> bool {
@@ -528,11 +529,13 @@ fn body_chunks(body: Vec<u8>) -> VecDeque<Vec<u8>> {
 }
 
 /// RFC 5861: revalidate a stale-while-revalidate response on a thread of its own (std channel, blocking).
-fn revalidate_detached(agent: Agent, wire: host::Request, hc: HopCache) {
+fn revalidate_detached(agent: Agent, mut wire: host::Request, hc: HopCache, hops: Hook) {
     let _ = std::thread::Builder::new().name("http-revalidate".into()).spawn(move || {
         let (tx, rx) = std::sync::mpsc::sync_channel::<Event>(16);
+        if hop_before(&hops, &mut wire).is_err() { return; } // SR1892
         super::dial::asked(&wire.url, &agent.config().resolve); agent.dispatch(&wire, Box::new(tx));
         let Ok(Event::Head(head)) = rx.recv() else { return };
+        hop_after(&hops, &wire, &head);
         if let AfterHead::Net(Some(mut tee)) = hop_head(Some(hc), &wire, &head) {
             while let Ok(ev) = rx.recv() {
                 match ev {
@@ -569,6 +572,7 @@ impl EventSink for TokioSink {
 pub struct ClientBuilder {
     cfg: AgentConfig,
     cache: Option<Arc<HttpCache>>,
+    hops: Hook,
 }
 
 impl Default for ClientBuilder {
@@ -579,7 +583,7 @@ impl Default for ClientBuilder {
 
 impl ClientBuilder {
     pub fn new() -> Self {
-        ClientBuilder { cfg: AgentConfig { user_agent: Some(default_user_agent()), ..Default::default() }, cache: None }
+        ClientBuilder { cfg: AgentConfig { user_agent: Some(default_user_agent()), ..Default::default() }, cache: None, hops: None }
     }
     /// Idle limit on each socket read/write (the exchange may run longer while bytes flow).
     pub fn timeout(mut self, d: Duration) -> Self {
@@ -623,8 +627,16 @@ impl ClientBuilder {
         self.cache = Some(cache);
         self
     }
-    pub fn build(self) -> Result<Client, Error> {
-        Ok(Client { agent: Agent::new(self.cfg), cache: self.cache })
+    /// SR1892: ask `hops` before each hop instead of a cookie jar.
+    pub fn hops(mut self, hops: Arc<dyn Hops>) -> Self {
+        self.hops = Some(hops);
+        self
+    }
+    pub fn build(mut self) -> Result<Client, Error> {
+        if self.hops.is_some() {
+            self.cfg.cookies = None;
+        }
+        Ok(Client { agent: Agent::new(self.cfg), cache: self.cache, hops: self.hops })
     }
 }
 
@@ -641,6 +653,7 @@ fn default_user_agent() -> String {
 pub struct Client {
     agent: Agent,
     cache: Option<Arc<HttpCache>>,
+    hops: Hook,
 }
 
 impl Default for Client {
@@ -655,6 +668,11 @@ impl Client {
     }
     pub fn builder() -> ClientBuilder {
         ClientBuilder::new()
+    }
+    /// SR1892: this client, its connections and its cache, for requests that ask `hops`. Of a client that was built with [`ClientBuilder::hops`].
+    pub fn with_hops(&self, hops: Arc<dyn Hops>) -> Client {
+        assert!(self.agent.config().cookies.is_none(), "a client with a jar takes no hops");
+        Client { hops: Some(hops), ..self.clone() }
     }
     pub fn request(&self, method: &str, url: impl AsRef<str>) -> RequestBuilder {
         RequestBuilder {
@@ -744,7 +762,7 @@ impl RequestBuilder {
         Some(self.clone())
     }
 
-    fn into_request(self) -> Result<(Agent, host::Request, Option<CacheCtx>), Error> {
+    fn into_request(self) -> Result<(Agent, host::Request, Option<CacheCtx>, Hook), Error> {
         if let Some(e) = self.err {
             return Err(e);
         }
@@ -754,13 +772,13 @@ impl RequestBuilder {
             mode: self.cache_mode,
             partition: self.partition.unwrap_or_else(|| hcache::site_of(&url)),
         });
-        Ok((self.client.agent, host::Request { method: self.method, url, headers: self.headers, body: self.body }, ctx))
+        Ok((self.client.agent, host::Request { method: self.method, url, headers: self.headers, body: self.body }, ctx, self.client.hops))
     }
 
     /// Send, following redirects (RFC 9110 §15.4 / Fetch rules), keeping cookies, and consulting the cache
     /// per hop.
     pub async fn send(self) -> Result<Response, Error> {
-        let (agent, mut req, ctx) = self.into_request()?;
+        let (agent, mut req, ctx, hook) = self.into_request()?;
         let mut hops = 0;
         let mut mode_override = None;
         loop {
@@ -768,11 +786,12 @@ impl RequestBuilder {
                 HopStart::Fail(e) => return Err(e),
                 HopStart::Serve(e, reval) => {
                     if let Some((wire, hc)) = reval {
-                        revalidate_detached(agent.clone(), wire, hc);
+                        revalidate_detached(agent.clone(), wire, hc, hook.clone());
                     }
                     e
                 }
-                HopStart::Net(wire, hc) => {
+                HopStart::Net(mut wire, hc) => {
+                    hop_before(&hook, &mut wire)?;
                     let (tx, mut rx) = tokio::sync::mpsc::channel::<Event>(16);
                     let peer: PeerSlot = Arc::new(Mutex::new(None));
                     super::dial::asked(&wire.url, &agent.config().resolve); agent.dispatch(&wire, Box::new(WithPeer::new(TokioSink(tx), peer.clone())));
@@ -781,6 +800,7 @@ impl RequestBuilder {
                         Some(Event::End(Err(e))) => return Err(e.into()),
                         _ => return Err(Error::new("connection ended without a response")),
                     };
+                    hop_after(&hook, &req, &head);
                     match hop_head(hc, &req, &head) {
                         AfterHead::Retry => {
                             drain_async(&mut rx, None).await;
@@ -1038,12 +1058,14 @@ pub mod blocking {
 
     use http_core::host::{self, Agent, AgentConfig, Event, Next, PeerSlot, WithPeer};
 
+    use crate::api::hops::{after as hop_after, before as hop_before, Hook, Hops};
     use super::{AfterHead, CacheCtx, CacheMode, CookieJar, Error, Headers, HopStart, HttpCache, PeerChain, StatusCode, Tee, Url};
     use super::{body_chunks, hcache, hop_head, hop_start, revalidate_detached, stored_head};
 
     pub struct ClientBuilder {
         cfg: AgentConfig,
         cache: Option<Arc<HttpCache>>,
+        hops: Hook,
     }
 
     impl Default for ClientBuilder {
@@ -1054,7 +1076,7 @@ pub mod blocking {
 
     impl ClientBuilder {
         pub fn new() -> Self {
-            ClientBuilder { cfg: AgentConfig { user_agent: Some(super::default_user_agent()), ..Default::default() }, cache: None }
+            ClientBuilder { cfg: AgentConfig { user_agent: Some(super::default_user_agent()), ..Default::default() }, cache: None, hops: None }
         }
         pub fn timeout(mut self, d: Duration) -> Self {
             self.cfg.timeout = Some(d);
@@ -1083,8 +1105,16 @@ pub mod blocking {
             self.cache = Some(cache);
             self
         }
-        pub fn build(self) -> Result<Client, Error> {
-            Ok(Client { agent: Agent::new(self.cfg), cache: self.cache })
+        /// SR1892: ask `hops` before each hop instead of a cookie jar.
+        pub fn hops(mut self, hops: Arc<dyn Hops>) -> Self {
+            self.hops = Some(hops);
+            self
+        }
+        pub fn build(mut self) -> Result<Client, Error> {
+            if self.hops.is_some() {
+                self.cfg.cookies = None;
+            }
+            Ok(Client { agent: Agent::new(self.cfg), cache: self.cache, hops: self.hops })
         }
     }
 
@@ -1092,6 +1122,7 @@ pub mod blocking {
     pub struct Client {
         agent: Agent,
         cache: Option<Arc<HttpCache>>,
+        hops: Hook,
     }
 
     impl Client {
@@ -1102,6 +1133,7 @@ pub mod blocking {
             RequestBuilder {
                 agent: self.agent.clone(),
                 cache: self.cache.clone(),
+                hops: self.hops.clone(),
                 method: method.to_ascii_uppercase(),
                 url: Url::parse(url).map_err(Error::from),
                 headers: Headers::new(),
@@ -1121,6 +1153,7 @@ pub mod blocking {
     pub struct RequestBuilder {
         agent: Agent,
         cache: Option<Arc<HttpCache>>,
+        hops: Hook,
         method: String,
         url: Result<Url, Error>,
         headers: Headers,
@@ -1176,7 +1209,7 @@ pub mod blocking {
                 mode: self.cache_mode,
                 partition: self.partition.unwrap_or_else(|| hcache::site_of(&url)),
             });
-            let agent = self.agent;
+            let (agent, hook) = (self.agent, self.hops);
             let mut req = host::Request { method: self.method, url, headers: self.headers, body: Arc::new(self.body) };
             let mut hops = 0;
             let mut mode_override = None;
@@ -1185,11 +1218,12 @@ pub mod blocking {
                     HopStart::Fail(e) => return Err(e),
                     HopStart::Serve(e, reval) => {
                         if let Some((wire, hc)) = reval {
-                            revalidate_detached(agent.clone(), wire, hc);
+                            revalidate_detached(agent.clone(), wire, hc, hook.clone());
                         }
                         e
                     }
-                    HopStart::Net(wire, hc) => {
+                    HopStart::Net(mut wire, hc) => {
+                        hop_before(&hook, &mut wire)?;
                         let (tx, rx) = sync_channel::<Event>(16);
                         let peer: PeerSlot = Arc::new(Mutex::new(None));
                         crate::api::dial::asked(&wire.url, &agent.config().resolve); agent.dispatch(&wire, Box::new(WithPeer::new(tx, peer.clone())));
@@ -1198,6 +1232,7 @@ pub mod blocking {
                             Ok(Event::End(Err(e))) => return Err(e.into()),
                             _ => return Err(Error::new("connection thread ended without a response")),
                         };
+                        hop_after(&hook, &req, &head);
                         match hop_head(hc, &req, &head) {
                             AfterHead::Retry => {
                                 drain(&rx, None);

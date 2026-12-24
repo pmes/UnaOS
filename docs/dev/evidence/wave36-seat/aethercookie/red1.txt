@@ -1,0 +1,56 @@
+test a_page_load ... FAILED
+test no_road_without_the_rule ... FAILED
+test a_page_its_own_policy_sandboxes ... FAILED
+test a_redirect_is_asked_anew ... FAILED
+test frames_that_are_not_the_pages_site ... FAILED
+test no_script_plants_a_cookie_elsewhere ... FAILED
+test save_as ... FAILED
+test what_is_kept_from_the_answer ... FAILED
+test what_script_and_the_cascade_ask_for_later ... FAILED
+thread 'a_page_load' (26693) panicked at handlers/aether/tests/cookie_site.rs:148:5:
+css: ["lax none plain strict", "lax none plain strict", "lax none plain strict"], not ["lax none plain strict", "lax none plain strict", "none"]
+script: ["lax none plain strict", "lax none plain strict", "lax none plain strict"], not ["lax none plain strict", "lax none plain strict", "none"]
+font: ["lax none plain strict", "lax none plain strict", "lax none plain strict"], not ["lax none plain strict", "-", "-"]
+img: ["lax none plain strict", "lax none plain strict", "lax none plain strict"], not ["lax none plain strict", "lax none plain strict", "none"]
+bg: ["lax none plain strict", "lax none plain strict", "lax none plain strict"], not ["lax none plain strict", "lax none plain strict", "none"]
+module: ["lax none plain strict", "lax none plain strict", "lax none plain strict"], not ["lax none plain strict", "-", "-"]
+thread 'no_road_without_the_rule' (26749) panicked at handlers/aether/tests/cookie_site.rs:372:5:
+  left: {"api/fetch.rs ClientBuilder::new": 1, "api/websockets.rs ws::connect": 1, "chrome/host.rs .cookie_jar(": 2, "chrome/host.rs Client::builder": 2, "net/mod.rs .cookie_jar(": 2, "net/mod.rs Client::builder": 1, "net/mod.rs ClientBuild
+ right: {"api/fetch.rs ClientBuilder::new": 1, "api/websockets.rs ws::connect": 1, "net/mod.rs Client::builder": 1, "net/mod.rs ClientBuilder::new": 1, "security/csp.rs ClientBuilder::new": 1}
+thread 'a_page_its_own_policy_sandboxes' (26692) panicked at handlers/aether/tests/cookie_site.rs:267:9:
+  left: "lax none plain strict"
+ right: "none"
+thread 'a_redirect_is_asked_anew' (26694) panicked at handlers/aether/tests/cookie_site.rs:231:13:
+  left: "lax none plain strict"
+ right: "none"
+thread 'frames_that_are_not_the_pages_site' (26695) panicked at handlers/aether/tests/cookie_site.rs:248:9:
+  left: "lax none plain strict"
+ right: "none"
+thread 'no_script_plants_a_cookie_elsewhere' (26767) panicked at handlers/aether/tests/cookie_site.rs:321:5:
+  left: "planted planted2"
+ right: ""
+thread 'save_as' (26833) panicked at handlers/aether/tests/cookie_site.rs:336:5:
+  left: ("lax none plain strict", "lax none plain strict")
+ right: ("lax none plain strict", "none")
+---- what_is_kept_from_the_answer stdout ----
+thread 'what_is_kept_from_the_answer' (26873) panicked at handlers/aether/tests/cookie_site.rs:312:5:
+img of http://localhost:40681: kept "lax none plain strict", not "none"
+css of http://localhost:40681: kept "lax none plain strict", not "none"
+font of http://localhost:40681: kept "lax none plain strict", not ""
+video of http://localhost:40681: kept "lax none plain strict", not "none"
+escred of http://localhost:40681: kept "lax none plain strict", not "none"
+ws of http://localhost:40681: kept "lax none plain strict", not "none"
+a page load's picture of http://localhost:40681: kept "lax none plain strict", not "none"
+thread 'what_script_and_the_cascade_ask_for_later' (27002) panicked at handlers/aether/tests/cookie_site.rs:148:5:
+img: ["lax none plain strict", "lax none plain strict", "lax none plain strict"], not ["lax none plain strict", "lax none plain strict", "none"]
+css: ["lax none plain strict", "lax none plain strict", "lax none plain strict"], not ["lax none plain strict", "lax none plain strict", "none"]
+css-import: ["lax none plain strict", "lax none plain strict", "lax none plain strict"], not ["lax none plain strict", "lax none plain strict", "none"]
+font: ["lax none plain strict", "lax none plain strict", "lax none plain strict"], not ["lax none plain strict", "-", "-"]
+video: ["lax none plain strict", "lax none plain strict", "lax none plain strict"], not ["lax none plain strict", "lax none plain strict", "none"]
+audio: ["lax none plain strict", "lax none plain strict", "lax none plain strict"], not ["lax none plain strict", "lax none plain strict", "none"]
+track: ["lax none plain strict", "lax none plain strict", "lax none plain strict"], not ["lax none plain strict", "-", "-"]
+es: ["lax none plain strict", "lax none plain strict", "lax none plain strict"], not ["lax none plain strict", "-", "-"]
+escred: ["lax none plain strict", "lax none plain strict", "lax none plain strict"], not ["lax none plain strict", "lax none plain strict", "none"]
+ws: ["lax none plain strict", "lax none plain strict", "lax none plain strict"], not ["lax none plain strict", "lax none plain strict", "none"]
+    what_is_kept_from_the_answer
+test result: FAILED. 0 passed; 9 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.66s

@@ -192,10 +192,11 @@ fn load(key: u32) {
     } else if super::is_remote(&src) {
         let s = src.clone();
         let dest = super::cache_path(&s);
+        let ctx = crate::security::RequestContext::for_subresource("track", false); // SR1892
         std::thread::Builder::new()
             .name("aether-track-fetch".into())
             .spawn(move || {
-                let r = super::fetch_to_cache(&s, &dest, super::FETCH_CHUNK)
+                let r = super::fetch_to_cache(&s, &dest, super::FETCH_CHUNK, ctx)
                     .and_then(|_| std::fs::read(&dest).map_err(|e| e.to_string()))
                     .map(|b| String::from_utf8_lossy(&b).into_owned());
                 FETCHED.lock().unwrap().push((s, r));

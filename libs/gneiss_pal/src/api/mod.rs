@@ -31,6 +31,7 @@ pub mod dial;
 pub mod embed;
 pub mod format;
 pub mod gemini;
+pub mod hops;
 pub mod http;
 #[cfg(feature = "local-embed")]
 pub mod local;

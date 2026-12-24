@@ -346,15 +346,15 @@ fn content_range(v: &str) -> Option<(u64, u64, Option<u64>)> {
 
 /// Fetch `src` into `dest` (write to `dest.part`, rename when whole). Byte ranges of `chunk`
 /// when the server answers 206 (resuming whatever a previous attempt left in `.part`), else the
-/// whole body from one 200. Blocking: run it off the engine thread.
-pub fn fetch_to_cache(src: &str, dest: &Path, chunk: u64) -> Result<FetchReport, String> {
+/// whole body from one 200, for whom `ctx` says (SR1892). Blocking: run it off the engine thread.
+pub fn fetch_to_cache(src: &str, dest: &Path, chunk: u64, ctx: crate::security::RequestContext) -> Result<FetchReport, String> {
     use gneiss_pal::api::http;
     use std::io::{Read, Write};
     if let Some(d) = dest.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
     let part = gneiss_pal::fs::part(dest); // WRITEONE (SR386): the ONE writer's `<dest>.part` (== the old `with_extension("part")`: cache names have no extension)
-    let client = crate::net::blocking_client_builder().build().map_err(|e| e.to_string())?;
+    let client = crate::net::blocking_client_builder(ctx).build().map_err(|e| e.to_string())?;
     let mut rep = FetchReport::default();
     let mut have = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
     rep.resumed_from = have;
@@ -433,11 +433,11 @@ fn ensure_cached(src: &str) -> bool {
     let mut inflight = INFLIGHT.lock().unwrap();
     let set = inflight.get_or_insert_with(HashSet::new);
     if set.insert(src.to_string()) {
-        let s = src.to_string();
+        let (s, ctx) = (src.to_string(), crate::security::RequestContext::for_subresource("video", true));
         std::thread::Builder::new()
             .name("aether-media-fetch".into())
             .spawn(move || {
-                let r = fetch_to_cache(&s, &dest, FETCH_CHUNK).map(|rep| {
+                let r = fetch_to_cache(&s, &dest, FETCH_CHUNK, ctx).map(|rep| {
                     eprintln!("[AETHER] :: media cached {s} ({} bytes, ranged={}, {} requests)", rep.bytes, rep.ranged, rep.requests);
                 });
                 if let Some(set) = INFLIGHT.lock().unwrap().as_mut() {

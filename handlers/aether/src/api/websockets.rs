@@ -1,7 +1,7 @@
 //! `WebSocket` (WHATWG WebSockets Standard) over gneiss_pal's RFC 6455 client (AETHERNET, LEDGER SR70).
 //!
 //! The worker half: [`spawn`] connects on its own thread (`gneiss_pal::api::http::ws`: the opening handshake
-//! with the page's Origin and the shared jar's cookies, `permessage-deflate` declined), then loops — the
+//! with the page's Origin and the cookies the page's site allows (SR1892), `permessage-deflate` declined), then loops — the
 //! page's commands (send text / binary, close) from a channel, incoming messages from the socket — and
 //! posts `open`, `text` / `binary`, `sent`, `error` and the final `close(wasClean, code, reason)` into
 //! the page's network queue. Pings are answered inside the client; a server's close frame is echoed.
@@ -25,7 +25,8 @@ const SLICE: Duration = Duration::from_millis(5);
 
 /// Connects to `url` on its own thread and runs the connection until it closes.
 pub fn spawn(url: String, protocols: Vec<String>, origin: String, p: Poster, cmds: Receiver<Cmd>) {
-    std::thread::spawn(move || run(url, protocols, origin, p, cmds));
+    let ctx = crate::security::RequestContext::for_subresource("websocket", true);
+    std::thread::spawn(move || run(url, protocols, origin, ctx, p, cmds));
 }
 
 fn closed(p: &Poster, clean: bool, code: u16, reason: &str) {
@@ -43,12 +44,15 @@ fn host_key(url: &str) -> String {
     gneiss_pal::api::http::Url::parse(url).map(|u| format!("{}:{}", u.hostname(), u.port_or_default().unwrap_or(0))).unwrap_or_default()
 }
 
-fn run(url: String, protocols: Vec<String>, origin: String, p: Poster, cmds: Receiver<Cmd>) {
+fn run(url: String, protocols: Vec<String>, origin: String, ctx: crate::security::RequestContext, p: Poster, cmds: Receiver<Cmd>) {
+    let mut headers = vec![("Origin".to_string(), origin), ("User-Agent".to_string(), crate::js::window::USER_AGENT.to_string())];
+    let http_form = url.replacen("ws", "http", 1);
+    headers.extend(crate::security::hop::cookie(&ctx, &http_form).map(|c| ("Cookie".to_string(), c))); // SR1892
     let cfg = ws::Config {
         protocols,
-        headers: vec![("Origin".into(), origin), ("User-Agent".into(), crate::js::window::USER_AGENT.into())],
+        headers,
         connect_timeout: Duration::from_secs(15),
-        cookies: Some(crate::net::cookie_jar()),
+        cookies: None,
         // Set-Cookie from the handshake is applied on the page's event loop with the `open` task.
         store_cookies: false,
     };
@@ -79,7 +83,8 @@ fn run(url: String, protocols: Vec<String>, origin: String, p: Poster, cmds: Rec
             return;
         }
     };
-    if !p.post("open", vec![NetArg::Str(c.protocol.clone()), NetArg::Str(c.extensions.clone()), NetArg::List(c.set_cookies.clone())]) {
+    crate::js::net::ws_answered(p.id(), ctx, http_form, std::mem::take(&mut c.set_cookies));
+    if !p.post("open", vec![NetArg::Str(c.protocol.clone()), NetArg::Str(c.extensions.clone())]) {
         let _ = c.close(Some(1001), "");
         c.shutdown();
         return;
@@ -339,7 +344,7 @@ pub const PRELUDE: &str = r#"
             s.protocol = a[0];
             s.extensions = a[1];
             // Cookies the handshake response set land now, on the event loop (not while a script runs).
-            if (a[2] && a[2].length) { __net_ws_cookies(s.url, a[2]); }
+            __net_ws_cookies(s.id);
             __net_fire(ws, 'Event', 'open', undefined);
         } else if (kind === 'text' || kind === 'binary') {
             if (s.readyState !== 1) { return; }

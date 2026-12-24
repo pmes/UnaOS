@@ -65,24 +65,14 @@ pub fn downloads_dir() -> PathBuf {
 fn probe_client() -> &'static Client {
     static C: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
     C.get_or_init(|| {
-        Client::builder()
-            .user_agent(crate::js::window::USER_AGENT)
-            .cookie_jar(crate::net::cookie_jar())
-            .timeout(Duration::from_secs(15))
-            .build()
-            .expect("http client")
+        crate::net::client_with(|b| b.timeout(Duration::from_secs(15)))
     })
 }
 
 fn download_client() -> &'static Client {
     static C: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
     C.get_or_init(|| {
-        Client::builder()
-            .user_agent(crate::js::window::USER_AGENT)
-            .cookie_jar(crate::net::cookie_jar())
-            .connect_timeout(Duration::from_secs(30))
-            .build()
-            .expect("http client")
+        crate::net::client_with(|b| b.connect_timeout(Duration::from_secs(30)))
     })
 }
 
@@ -415,7 +405,10 @@ fn page_parts(engine: &crate::AetherEngine) -> (Vec<gneiss_pal::mhtml::Part>, Ve
 /// the rewritten markup ([`page_output`]); anything else (a PDF's Save As named `x.mhtml`) answers None and the bytes land
 /// as they are.
 fn page_archive_for(path: &Path, bytes: &[u8]) -> Option<Vec<u8>> {
-    page_output(path, bytes, &fetch_once)
+    // SR1892: asked for as the page itself asks for a picture.
+    let url = STAGED_PAGE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.root_url.clone()).unwrap_or_default();
+    let ctx = crate::security::LoadPolicy::for_document(&url, "").context("image", true);
+    page_output(path, bytes, &|url, site, left| fetch_once(&ctx, url, site, left))
 }
 
 // ---- PAGESAVECOMPLETE (SR398): Webpage, Complete; the save-time fetch; the frames; opening a .mhtml ------------------
@@ -498,9 +491,9 @@ fn fill_missing(page: &mut StagedPage, fetch: Fetch) {
 }
 
 /// PAGESAVECOMPLETE (SR398): the shell's [`Fetch`]: one GET through the one client builder (`net::blocking_client_builder`:
-/// the jar and the one HTTP cache), in the page's partition, bounded by the time left; a 2xx body of at most 10 MB.
-fn fetch_once(url: &str, site: &str, left: Duration) -> Option<(String, Vec<u8>)> {
-    let client = crate::net::blocking_client_builder().timeout(left).build().ok()?;
+/// the page's cookies and the one HTTP cache), in the page's partition, bounded by the time left; a 2xx body of at most 10 MB.
+fn fetch_once(ctx: &crate::security::RequestContext, url: &str, site: &str, left: Duration) -> Option<(String, Vec<u8>)> {
+    let client = crate::net::blocking_client_builder(ctx.clone()).timeout(left).build().ok()?;
     let mut rb = client.get(url);
     if !site.is_empty() {
         rb = rb.partition(site);
