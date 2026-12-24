@@ -163,3 +163,55 @@ fn a_bare_touch_is_still_refused() {
         }
     }
 }
+
+/// STRIP-IN-STRIP (LEDGER SR1940): two plain strips of one round, neither all the way round and neither cut: one whole within the other, ending on its edge or not; or clear
+/// of it, where the wall is in two parts at its seam. One that hangs over the other's edge, or runs past its end, or meets it in a line, is refused as before.
+#[test]
+fn two_plain_strips() {
+    const PART: &str = "partial overlap of coincident cylinder faces";
+    // A shaft with a slot right through, so that its wall is plain strips: from the lip round to the other, in two where the seam parts it.
+    let lip = (4.0 / R).asin();
+    let q = [(12.0, -4.0), (30.0, -4.0), (30.0, 4.0), (12.0, 4.0)].map(|p| Vec2::new(p.0, p.1));
+    let slot = push((0..4).map(|i| line(q[i], q[(i + 1) % 4], i as u32)).collect(), -12.0, 12.0);
+    for s in [0.05, 2.0, 4.0] {
+        let a = difference(&push(vec![arc(Vec2::ZERO, R, s, s + TAU, 9)], -10.0, 10.0), &slot, T).unwrap();
+        let all = volume(&a).unwrap();
+        // The seam at 2 or at 4 radians ends a strip of the wall there.
+        for (what, t0, t1) in [("within", 0.5, 1.5), ("from the lip on", lip, 1.0), ("on to the other lip", 5.0, TAU - lip), ("past the seam", 4.5, 5.5)] {
+            for (z0, z1) in [(-10.0, 10.0), (-3.0, 5.0), (-10.0, 0.0)] {
+                let what = format!("{what}, seam {s}, {z0} to {z1}");
+                let (out, inner) = (tile(R, 27.0, t0, t1, z0, z1), tile(15.0, R, t0, t1, z0, z1));
+                let w = (t1 - t0) * 0.5 * (z1 - z0);
+                let core = w * (R * R - 225.0) - in_slot(15.0, R, t0, t1) * (z1 - z0);
+                for (x, y) in [(&a, &out), (&out, &a)] {
+                    near(volume(&union(x, y, T).unwrap_or_else(|e| panic!("{what}: {e:?}"))).unwrap(), all + w * (27.0 * 27.0 - R * R), 1e-8, &what);
+                }
+                for (x, y) in [(&a, &inner), (&inner, &a)] {
+                    near(volume(&intersection(x, y, T).unwrap_or_else(|e| panic!("{what}, shared: {e:?}"))).unwrap(), core, 1e-6, &what);
+                }
+                let g = difference(&a, &inner, T).unwrap_or_else(|e| panic!("{what}, cut: {e:?}"));
+                validate(&g, T).unwrap();
+                near(volume(&g).unwrap(), all - core, 1e-6, &what);
+            }
+        }
+    }
+    // A quarter of a shaft, its wall from 0 to 1.5: a tile over its edge, one past its end, one that only meets it.
+    let pie = push(vec![arc(Vec2::ZERO, R, 0.0, 1.5, 0), line(at(R, 1.5), Vec2::ZERO, 1), line(Vec2::ZERO, at(R, 0.0), 2)], -10.0, 10.0);
+    for (what, t0, t1, z0, z1, ok) in [("over its edge", 1.0, 2.0, -5.0, 5.0, false), ("past its end", 0.5, 1.0, -5.0, 15.0, false), ("in a line", 1.5, 2.0, -5.0, 5.0, false), ("over all of it", -0.5, 2.0, -12.0, 12.0, true), ("within", 0.2, 1.5, -5.0, 10.0, true)] {
+        for flip in [false, true] {
+            let t = tile(R, 27.0, t0, t1, z0, z1);
+            let got = if flip { union(&t, &pie, T) } else { union(&pie, &t, T) };
+            match got {
+                Ok(g) => {
+                    assert!(ok, "{what}");
+                    near(volume(&g).unwrap(), volume(&pie).unwrap() + volume(&t).unwrap(), 1e-9, what);
+                }
+                Err(e) => assert!(!ok && matches!(e, Refusal::Contact { what, .. } if what == PART), "{what}: {e:?}"),
+            }
+        }
+    }
+    // One round, to a thousandth of the tolerance.
+    for (d, ok) in [(0.9e-9, true), (-0.9e-9, true), (1.1e-9, false), (-1.1e-9, false), (0.5e-6, false)] {
+        assert_eq!(union(&pie, &tile(R + d, 27.0, 0.5, 1.0, -5.0, 5.0), T).is_ok(), ok, "{d}");
+    }
+}

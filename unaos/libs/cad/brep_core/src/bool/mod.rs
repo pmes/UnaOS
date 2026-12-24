@@ -362,7 +362,14 @@ fn cosurface(fa: &Face, fb: &Face, cut: [bool; 2], tol: Tol) -> Result<(), Refus
             let tu = tol.lin / r;
             let d = wrap(start - u1.u0);
             let same_start = d <= tu || d >= TAU - tu;
-            if same_start && libm::fabs((u1.u1 - u1.u0) - (u2.u1 - u2.u0)) <= tu {
+            // STRIP-IN-STRIP (LEDGER SR1940): or one strip whole within the other, up to its edge at most: the wall of an eye its web is as high as, and the corner at the web's root.
+            let (w1, w2) = (u1.u1 - u1.u0, u2.u1 - u2.u0);
+            let within = |d: f64, small: f64, wide: f64| (d <= tu || d >= TAU - tu || d + small <= wide + tu) && small <= wide + tu;
+            let held = within(d, w2, w1) && (z(u2.v0).min(zb1) >= u1.v0 - tol.lin && zb0.max(zb1) <= u1.v1 + tol.lin)
+                || within(TAU - d, w1, w2) && (zb0.min(zb1) <= u1.v0 + tol.lin && zb0.max(zb1) >= u1.v1 - tol.lin);
+            // Or clear of it: the wall's other part, past its seam.
+            let held = held || d > w1 + tu && d + w2 < TAU - tu;
+            if same_start && libm::fabs(w1 - w2) <= tu || held && one_wall(&fa.surface, &fb.surface, hi - lo, tol) {
                 Ok(())
             } else {
                 refuse("partial overlap of coincident cylinder faces")
