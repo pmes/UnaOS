@@ -1,26 +1,21 @@
 //! AETHERAPIS (LEDGER SR145): the Clipboard API (Clipboard API and events §4 `ClipboardEvent` — its `clipboardData`
 //! member is js/events.rs's; §5 `Clipboard` on `navigator.clipboard`: `read()`, `readText()`, `write()`,
 //! `writeText()`; §5.2 `ClipboardItem` with `types`, `getType()`, `presentationStyle`, `supports()`) over the shell's
-//! clipboard seam: the engine owns a text the shell last handed it ([`set_platform_text`], the `BrowserPaste` text
-//! lib.rs's `paste` receives) and a text the page last wrote ([`take_written`], for the shell to send as
-//! `BrowserClipboardSet`). A write needs transient activation (the permission the user grants by acting); a read
-//! needs it too, standing in for the `clipboard-read` permission prompt. Only `text/plain` crosses the seam;
-//! `text/html` and `image/png` items are kept in the page and read back as written.
+//! clipboard seam: the engine owns a text the page last wrote ([`take_written`], for the shell to send as
+//! `BrowserClipboardSet`). A write needs transient activation (the permission the user grants by acting).
+//!
+//! AETHER-CLIPBOARD-READ (SR1887): no script reads the clipboard. `read()` and `readText()` are refused, as Chromium refuses them
+//! with no permission given, and the engine does not keep what the person pasted: it goes into the field it was pasted into and
+//! nowhere else. (It was kept, for the thread and not the page, and `__clipboard('read')` gave it to any script.)
 //!
 //! CHARTER: Aether — binding.
 
-use super::idl::{arg, s};
+use super::idl::arg;
 use js_core::vm::*;
 use std::cell::RefCell;
 
 thread_local! {
-    static PLATFORM: RefCell<String> = const { RefCell::new(String::new()) };
     static WRITTEN: RefCell<Option<String>> = const { RefCell::new(None) };
-}
-
-/// The shell's clipboard text, for the page's `navigator.clipboard.readText()`.
-pub fn set_platform_text(text: &str) {
-    PLATFORM.with(|p| *p.borrow_mut() = text.to_string());
 }
 
 /// The text the page last wrote with `navigator.clipboard.writeText()` (taken once), for the shell's clipboard.
@@ -35,12 +30,11 @@ pub fn reset() {
 fn native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let v = arg(vm, ctx, 0);
     let op = vm.to_string(&v)?.to_rust();
+    // There is no word for reading: this native is in script's reach.
     match op.as_str() {
-        "read" => Ok(s(&PLATFORM.with(|p| p.borrow().clone()))),
         "write" => {
             let t = arg(vm, ctx, 1);
             let text = vm.to_string(&t)?.to_rust();
-            PLATFORM.with(|p| *p.borrow_mut() = text.clone());
             WRITTEN.with(|w| *w.borrow_mut() = Some(text));
             Ok(Value::Undefined)
         }
@@ -101,23 +95,12 @@ const PRELUDE: &str = r#"
     Object.defineProperty(ClipboardItem.prototype, Symbol.toStringTag, { value: 'ClipboardItem', configurable: true });
     hide(globalThis, 'ClipboardItem', ClipboardItem);
     var notAllowed = function (what) { return Promise.reject(new DOMException(what, 'NotAllowedError')); };
-    var items = [];   // the page's own rich items (text/html, image/png) beside the platform text
     class Clipboard extends EventTarget {
         constructor(tok) { super(); if (tok !== TOKEN) { throw new TypeError('Illegal constructor'); } }
-        readText() {
-            if (!__activation('transient')) { return notAllowed('Read permission denied.'); }
-            return Promise.resolve(__clipboard('read'));
-        }
-        read() {
-            if (!__activation('transient')) { return notAllowed('Read permission denied.'); }
-            var text = __clipboard('read');
-            var out = items.slice();
-            if (out.length === 0 && text !== '') { out = [new ClipboardItem({ 'text/plain': text })]; }
-            return Promise.resolve(out);
-        }
+        readText() { return notAllowed('Read permission denied.'); }
+        read() { return notAllowed('Read permission denied.'); }
         writeText(text) {
             if (!__activation('transient')) { return notAllowed('Write permission denied.'); }
-            items = [];
             __clipboard('write', String(text));
             return Promise.resolve();
         }
@@ -133,7 +116,6 @@ const PRELUDE: &str = r#"
                 for (var j = 0; j < types.length; j++) { if (!ClipboardItem.supports(types[j]) && types[j].indexOf('web ') !== 0) { throw new DOMException('Type ' + types[j] + ' not supported on write.', 'NotAllowedError'); } }
                 return it.types.indexOf('text/plain') >= 0 ? it.getType('text/plain').then(function (b) { return b.text(); }) : Promise.resolve(null);
             })).then(function (texts) {
-                items = list.slice();
                 var text = texts.filter(function (t) { return t !== null; }).join('');
                 __clipboard('write', text);
             });

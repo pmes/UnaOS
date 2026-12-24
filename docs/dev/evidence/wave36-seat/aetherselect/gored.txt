@@ -13,3 +13,4 @@ L7 a frame's script gets the page's Selection: RED rc=101 a_drag_stays_where_it_
 L8 the order of nodes is the page's: RED rc=101 a_frame_in_a_frame_has_its_own, a_frame_with_fonts_of_its_own, each_document_keeps_its_own, script_has_a_selection_a_document, words_blocks_and_everything | 'assertion `left == right` failed   left: None' | reverted, unchanged
 L9 a frame that is laid out again shows no selection: RED rc=101 a_frame_with_fonts_of_its_own | 'assertion failed: marked(&e, FRAME.0, FRAME.1)' | reverted, unchanged
 L10 the innermost frame is not looked for first: RED rc=101 a_frame_in_a_frame_has_its_own | 'assertion `left == right` failed   left: None' | reverted, unchanged
+M0 the code before the cure (eb035f8c8), tests/clipboard.rs: RED rc=101 no_script_reads_what_was_pasted | left: "LEAKED" right: "nothing"

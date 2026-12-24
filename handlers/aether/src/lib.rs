@@ -1158,7 +1158,6 @@ impl AetherEngine {
     /// control at its caret: the same insertion as typing, line breaks kept only in a textarea.
     pub fn paste(&mut self, text: &str) {
         let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
-        crate::js::clipboard::set_platform_text(text);
         self.insert_text(text);
     }
 

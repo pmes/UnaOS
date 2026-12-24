@@ -937,6 +937,10 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   of another origin's (SR1886; before it there was one, and a foreign frame got null);
   `document.currentScript` and `execCommand` keep to their own document. The readers found clean are in
   `docs/dev/evidence/wave36-seat/aetherfix/leaks.txt`.
+- [x] **No script reads the clipboard (AETHER-CLIPBOARD-READ, LEDGER SR1887): cured, unflown.** From 5bf8da250 (2026-10-13) until this,
+  any page's script could read the text the person had last pasted, with no action of theirs, also when it was pasted into another
+  page of the same thread: the native behind `navigator.clipboard` answered whoever called it. The engine keeps no pasted text
+  now; it goes into the field and nowhere else. `readText()` and `read()` are refused always. AETHER.ELF never had this native.
 - [x] **A number is no key (AETHER-ID-OWNER, LEDGER SR1770).** The natives behind message ports, workers, channels, locks,
   IndexedDB and blob URLs are in script's reach and name process-wide things by counted ids; each asks whose the thing is, and a
   blob URL's origin is the engine's to say, never an argument. A structured message is text from anywhere: its reader makes data

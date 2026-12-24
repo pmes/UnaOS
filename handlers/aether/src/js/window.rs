@@ -2348,7 +2348,7 @@ fn install_platform_denials(vm: &mut Vm) {
 
 /// AETHERCORSPLATFORMFIXES (SR1283): presence with honest denial, so feature detection and startup code do not throw.
 /// Permissions §5 `navigator.permissions.query({name})` resolves a PermissionStatus (an EventTarget: `name`, `state`,
-/// `onchange`): `denied` for the powers nothing grants (no prompt exists), `granted` for the clipboard (js/clipboard.rs
+/// `onchange`): `denied` for the powers nothing grants (no prompt exists), `granted` for writing the clipboard (js/clipboard.rs
 /// writes and reads under transient activation), never `prompt`; an unknown or missing name rejects TypeError.
 /// Notifications §2 `Notification`: `permission` `denied`, `maxActions` 0, `requestPermission()` resolves `denied` (and
 /// calls the legacy callback); a constructed one shows nothing and fires `error` in a later task. Geolocation §6
@@ -2360,8 +2360,8 @@ const PLATFORM_DENIALS: &str = r#"
     var gap = function (w) { if (!once[w]) { once[w] = 1; __ledger(w); } };
     var hide = function (o, n, v) { Object.defineProperty(o, n, { value: v, writable: true, configurable: true, enumerable: false }); };
     var later = function (f) { setTimeout(f, 0); };
-    var DENIED = ['geolocation', 'notifications', 'push', 'midi', 'camera', 'microphone', 'background-sync', 'persistent-storage', 'screen-wake-lock', 'storage-access'];
-    var GRANTED = ['clipboard-write', 'clipboard-read'];
+    var DENIED = ['geolocation', 'notifications', 'push', 'midi', 'camera', 'microphone', 'background-sync', 'persistent-storage', 'screen-wake-lock', 'storage-access', 'clipboard-read'];
+    var GRANTED = ['clipboard-write'];
     class PermissionStatus extends EventTarget {
         constructor(t, name, state) {
             if (t !== TOKEN) { throw new TypeError('Illegal constructor'); }
