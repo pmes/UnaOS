@@ -731,7 +731,7 @@ pub(crate) fn shank(s: &Study, a: &Active, d: &Mats, body: usize, face: &volmesh
         for (k, &n) in cell.iter().enumerate() {
             let v: [f64; 3] = core::array::from_fn(|i| dot(&ke.k[(3 * k + i) * ke.n..(3 * k + i + 1) * ke.n], &x) - free[3 * k + i]);
             let v = Vec3::new(v[0], v[1], v[2]);
-            for (sec, &f) in out.iter_mut().zip(&from).filter(|(_, f)| low < **f && high >= **f && h[k] >= **f) {
+            for (sec, _) in out.iter_mut().zip(&from).filter(|(_, f)| low < **f && high >= **f && h[k] >= **f) {
                 sec.pull += v.dot(c.axis);
                 sec.across = sec.across + (v - c.axis * v.dot(c.axis));
                 let turn = (a.nodes[n] - sec.at).cross(v);

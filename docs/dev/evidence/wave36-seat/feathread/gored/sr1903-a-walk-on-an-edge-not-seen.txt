@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/joint.rs
+- filter(|(_, q)| q.mu.is_some() && !gone
++ filter(|(_, q)| q.mu.is_some() && false && !gone
+cargo test --release -p fea_core --test edge_bolt a_turn_on
+
+test a_turn_on_a_clamp_that_swings_stands_or_walks ... FAILED
+thread 'a_turn_on_a_clamp_that_swings_stands_or_walks' (8771) panicked at unaos/libs/cad/fea_core/tests/edge_bolt.rs:133:45:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 10.11s
+
+restored byte for byte

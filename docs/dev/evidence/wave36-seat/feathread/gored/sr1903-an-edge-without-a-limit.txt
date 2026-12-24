@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/joint.rs
+- if libm::fabs(f[2]) > mu * (f[0] + f[1]).max(0.0) {
++ if false && libm::fabs(f[2]) > mu * (f[0] + f[1]).max(0.0) {
+cargo test --release -p fea_core --test edge_bolt a_sleeve_between
+
+test a_sleeve_between_a_bolts_shoulder_and_its_nut_is_turned ... FAILED
+thread 'a_sleeve_between_a_bolts_shoulder_and_its_nut_is_turned' (9244) panicked at unaos/libs/cad/fea_core/tests/edge_bolt.rs:104:34:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 5.45s
+
+restored byte for byte
