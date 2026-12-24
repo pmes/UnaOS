@@ -192,3 +192,5 @@ fn script_pages_serialize_like_chromium() {
 fn init() {
     aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "script-oracle");
 }
+
+mod loopback; // SR1885: no request leaves this computer

@@ -1,0 +1,5 @@
+K1 the audio of cdn.example.org is asked for again: RED rc=101 the guard: https://cdn.example.org/song.ogg | '' | reverted, unchanged
+K2 again, the test's own request kept here: RED rc=101 an_armed_guard_stays | "a test may contact this computer only, and this one asked for https://cdn.example.org/x.css (asked on 'an_armed_guard_stays')" | reverted, unchanged
+K2 the client does not tell the guard: RED rc=101 an_armed_guard_stays | "a test may contact this computer only, and this one asked for https://cdn.example.org/x.css (asked on 'an_armed_guard_stays')" | reverted, unchanged  (this run asked the proxy for cdn.example.org, not reached; the test was changed and K2 run again)
+K3 any address counts as this computer: RED rc=101 every_binary_is_guarded | 'assertion `left == right` failed: http://page.test/ ["127.0.0.1:80", "8.8.8.8:80"]   left: true' | reverted, unchanged
+K4 a test binary without the guard: RED rc=101 every_binary_is_guarded | '"/home/user/exec/aetherimg/handlers/aether/tests/innertext.rs" has no `mod loopback;`' | reverted, unchanged

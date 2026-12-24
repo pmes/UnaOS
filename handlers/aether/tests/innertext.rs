@@ -60,3 +60,5 @@ fn whole_document_selection_text_equals_chromium_inner_text() {
 fn init() {
     aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "innertext");
 }
+
+mod loopback; // SR1885: no request leaves this computer

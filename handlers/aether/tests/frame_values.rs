@@ -198,3 +198,5 @@ fn a_copy_stands_for_nothing_afterwards() {
         assert_eq!((painted.is_err(), ask()), (ends_badly, 0));
     }
 }
+
+mod loopback; // SR1885: no request leaves this computer

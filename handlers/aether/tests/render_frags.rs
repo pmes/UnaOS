@@ -198,3 +198,5 @@ fn ring3_filter_raster_path_greys_the_group() {
         assert_eq!(px[0], 0x00FF_FFFF, "{value}: the backdrop outside the group is untouched");
     }
 }
+
+mod loopback; // SR1885: no request leaves this computer

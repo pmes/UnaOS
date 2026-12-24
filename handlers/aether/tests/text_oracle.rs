@@ -347,3 +347,5 @@ fn text_rasters_and_widths_vs_chromium_live() {
     assert_eq!(wbad, 0, "every width within 0.5 px of Chromium's");
     assert!(web.0 as f64 >= 0.90 * web.1 as f64, "at least 90 % of web-font glyphs within 8 levels");
 }
+
+mod loopback; // SR1885: no request leaves this computer

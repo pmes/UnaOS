@@ -1,0 +1,46 @@
+== top page a, asked of a
+   [lax none plain strict] same-origin: audio(no-cors/audio) beacon(no-cors/empty) bg(no-cors/image) css(no-cors/style) es(cors/empty) escred(cors/empty) fetch(cors/empty) fetchinc(cors/empty) fetchnc(no-cors/empty) font(cors/font) img(no-cors/image) imganon(cors/image) imgcred(cors/image) import(no-cors/style) module(cors/script) object(navigate/object) poster(no-cors/image) preload(no-cors/image) script(no-cors/script) video(no-cors/video) xhr(cors/empty) xhrcred(cors/empty)
+   [lax none plain strict] -: ws(-/-)
+== top page a, asked of s.a
+   [lax none plain strict] same-site: audio(no-cors/audio) beacon(no-cors/empty) bg(no-cors/image) css(no-cors/style) escred(cors/empty) fetchinc(cors/empty) fetchnc(no-cors/empty) img(no-cors/image) imgcred(cors/image) import(no-cors/style) object(navigate/object) poster(no-cors/image) preload(no-cors/image) script(no-cors/script) video(no-cors/video) xhrcred(cors/empty)
+   [none sent] same-site: es(cors/empty) fetch(cors/empty) font(cors/font) imganon(cors/image) module(cors/script) xhr(cors/empty)
+   [lax none plain strict] -: ws(-/-)
+== top page a, asked of b
+   [none] cross-site: audio(no-cors/audio) beacon(no-cors/empty) bg(no-cors/image) css(no-cors/style) escred(cors/empty) fetchinc(cors/empty) fetchnc(no-cors/empty) img(no-cors/image) imgcred(cors/image) import(no-cors/style) object(navigate/object) poster(no-cors/image) preload(no-cors/image) script(no-cors/script) video(no-cors/video) xhrcred(cors/empty)
+   [none sent] cross-site: es(cors/empty) fetch(cors/empty) font(cors/font) imganon(cors/image) module(cors/script) xhr(cors/empty)
+   [none] -: ws(-/-)
+== frame b in page a, asked of b
+   [none] same-origin: audio(no-cors/audio) beacon(no-cors/empty) bg(no-cors/image) css(no-cors/style) es(cors/empty) escred(cors/empty) fetch(cors/empty) fetchinc(cors/empty) fetchnc(no-cors/empty) font(cors/font) img(no-cors/image) imganon(cors/image) imgcred(cors/image) import(no-cors/style) module(cors/script) object(navigate/object) poster(no-cors/image) preload(no-cors/image) script(no-cors/script) video(no-cors/video) xhr(cors/empty) xhrcred(cors/empty)
+   [none] -: ws(-/-)
+== frame b in page a, asked of a
+   [none] cross-site: audio(no-cors/audio) beacon(no-cors/empty) bg(no-cors/image) css(no-cors/style) escred(cors/empty) fetchinc(cors/empty) fetchnc(no-cors/empty) img(no-cors/image) imgcred(cors/image) import(no-cors/style) object(navigate/object) poster(no-cors/image) preload(no-cors/image) script(no-cors/script) video(no-cors/video) xhrcred(cors/empty)
+   [none sent] cross-site: es(cors/empty) fetch(cors/empty) font(cors/font) imganon(cors/image) module(cors/script) xhr(cors/empty)
+   [none] -: ws(-/-)
+== frame s.a in page a, asked of s.a
+   [lax none plain strict] same-origin: audio(no-cors/audio) beacon(no-cors/empty) bg(no-cors/image) css(no-cors/style) es(cors/empty) escred(cors/empty) fetch(cors/empty) fetchinc(cors/empty) fetchnc(no-cors/empty) font(cors/font) img(no-cors/image) imganon(cors/image) imgcred(cors/image) import(no-cors/style) module(cors/script) object(navigate/object) poster(no-cors/image) preload(no-cors/image) script(no-cors/script) video(no-cors/video) xhr(cors/empty) xhrcred(cors/empty)
+   [lax none plain strict] -: ws(-/-)
+== frame a in frame b in page a, asked of a
+   [none] same-origin: audio(no-cors/audio) beacon(no-cors/empty) bg(no-cors/image) css(no-cors/style) es(cors/empty) escred(cors/empty) fetch(cors/empty) fetchinc(cors/empty) fetchnc(no-cors/empty) font(cors/font) img(no-cors/image) imganon(cors/image) imgcred(cors/image) import(no-cors/style) module(cors/script) object(navigate/object) poster(no-cors/image) preload(no-cors/image) script(no-cors/script) video(no-cors/video) xhr(cors/empty) xhrcred(cors/empty)
+   [none] -: ws(-/-)
+== page a, asked of b, sent on to a (end: what a gets)
+   [none] cross-site: audio(no-cors/audio) beacon(no-cors/empty) bg(no-cors/image) css(no-cors/style) escred(cors/empty) fetchinc(cors/empty) fetchnc(no-cors/empty) img(no-cors/image) imgcred(cors/image) import(no-cors/style) object(navigate/object) poster(no-cors/image) preload(no-cors/image) script(no-cors/script) video(no-cors/video) xhrcred(cors/empty)
+   [none sent] cross-site: end(cors/empty) end(cors/font) end(cors/image) end(cors/script) es(cors/empty) fetch(cors/empty) font(cors/font) imganon(cors/image) module(cors/script) xhr(cors/empty)
+   [lax none plain strict] cross-site: end(cors/empty) end(cors/image) end(navigate/object) end(no-cors/audio) end(no-cors/empty) end(no-cors/image) end(no-cors/script) end(no-cors/style) end(no-cors/video)
+   [none] -: ws(-/-)
+==   the picture alone
+   [lax none plain strict] cross-site: end0(no-cors/image)
+== frame a sandboxed (no origin) in page a, asked of a
+   [none] cross-site: audio(no-cors/audio) beacon(no-cors/empty) bg(no-cors/image) css(no-cors/style) escred(cors/empty) fetchinc(cors/empty) fetchnc(no-cors/empty) img(no-cors/image) imgcred(cors/image) import(no-cors/style) object(navigate/object) poster(no-cors/image) preload(no-cors/image) script(no-cors/script) video(no-cors/video) xhrcred(cors/empty)
+   [none sent] cross-site: es(cors/empty) fetch(cors/empty) font(cors/font) imganon(cors/image) module(cors/script) xhr(cors/empty)
+   [none] -: ws(-/-)
+== kept from the answer (cookies cleared, each kind answers with all five; what b has at its top after)
+   img of b -> ['none']
+   img of s.a -> ['lax none plain strict']
+   css of b -> ['none']
+   css of s.a -> ['lax none plain strict']
+   script of b -> ['none']
+   script of s.a -> ['lax none plain strict']
+   fetch of b -> ['none']
+   fetch of s.a -> ['lax none plain strict']
+   video of b -> ['none']
+   video of s.a -> ['lax none plain strict']

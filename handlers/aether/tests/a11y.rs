@@ -759,3 +759,5 @@ fn color_scheme_prefers_dark_follows_the_host() {
     assert_eq!(color(&e, "q"), "rgb(0, 0, 0)", "prefers-color-scheme: light again");
     assert_eq!(canvas(scheme_page), (255, 255, 255), "light dark under a light host: the white canvas");
 }
+
+mod loopback; // SR1885: no request leaves this computer

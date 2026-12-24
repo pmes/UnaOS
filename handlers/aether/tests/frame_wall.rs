@@ -181,3 +181,5 @@ fn a_frame_of_the_pages_origin_has_a_window_of_its_own() {
     quiet(&mut e);
     assert_eq!(eval(&mut e, "[w.out, w.link, typeof window.out, typeof window.link].join()"), "undefinedframeb,undefinedframe,undefined,undefined");
 }
+
+mod loopback; // SR1885: no request leaves this computer

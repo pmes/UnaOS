@@ -111,3 +111,5 @@ fn a_command_edits_its_own_document() {
     );
     assert_eq!(r, "false,ab,true,abY");
 }
+
+mod loopback; // SR1885: no request leaves this computer

@@ -141,3 +141,5 @@ fn a_frame_of_the_pages_origin_runs() {
     let mut e = load("http://framegate.localhost/", "<iframe src=\"javascript:top.postMessage('address', '*')\"></iframe>");
     assert_eq!(eval(&mut e, "hit.join('|')"), "address");
 }
+
+mod loopback; // SR1885: no request leaves this computer

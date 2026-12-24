@@ -1,0 +1,15 @@
+What the tests of aether asked other machines for before SR1885, found by the guard: 1 in a first run by name, then 29 in
+a run of the whole crate (3766 tests, none of them red). All were asked on a thread of the engine's own unless it says otherwise, so no test saw them fail.
+
+requests  host                              by
+   1      cdn.example.org                   engine_tests test_media_sources_for_stria: <audio src>, its metadata (the one the proxy logged)
+  16      example.com                       13 of /missing.png (engine_tests img_alt_*), /a.mp4 (img_autowidth_aspect_video_source_unchanged), and two
+                                            of a saved Google front page's own files (abs_cb_pill_and_icb_probe)
+   3      www.gstatic.com                   the same saved page: two scripts and a style sheet. The one real third party in the list
+   3      pagesave.example                  pdf/tests.rs pagesave_mhtml_save_as, pagesave_complete_folder, pagesave_fetch_stub: <img>
+   1      invalid.test.domain.for.test      engine_tests test_shell_borrow_panic_prevention, on the test's own thread
+   6      devtools.test                     tests/devtools.rs, each test: <img src=img/logo.png>
+And by a child process, only when the files were not there: raw.githubusercontent.com (curl, two files, style_time.rs) and
+github.com (git fetch of web-platform-tests, wpt_dom.rs and wpt_apis.rs).
+In this container a proxy refuses such hosts, so none of the pages' addresses was reached from here. On a machine without one, the names that
+exist (example.com, www.gstatic.com) were asked for on every run of the tests.

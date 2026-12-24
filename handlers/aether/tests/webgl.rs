@@ -131,3 +131,5 @@ fn surface_hand_off() {
 fn init() {
     aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "webgl");
 }
+
+mod loopback; // SR1885: no request leaves this computer

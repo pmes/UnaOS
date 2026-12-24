@@ -32,7 +32,7 @@ pub mod devtools;
 pub mod perf;
 
 #[cfg(test)]
-mod engine_tests;
+mod engine_tests; #[cfg(test)] #[path = "../tests/loopback/mod.rs"] mod loopback; // SR1885: no test asks another machine
 pub struct AetherEngine {
     pub document: Option<crate::dom::NodeRef>,
     pub layout_tree: Option<layout::LayoutTree>,

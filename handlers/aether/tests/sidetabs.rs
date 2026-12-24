@@ -223,3 +223,5 @@ fn the_side_column_takes_a_third_of_a_narrow_window() {
     side.toggle();
     assert_eq!(side.width_for(1280), RAIL_W);
 }
+
+mod loopback; // SR1885: no request leaves this computer
