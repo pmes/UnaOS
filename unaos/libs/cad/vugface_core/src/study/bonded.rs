@@ -519,6 +519,10 @@ fn friction_lines(c: &doc_core::SolvedContact, x: &fea_core::contact::Rub, in_st
         format!("contact {id} by friction, coefficient {}: {whole}; {place}", num(x.mu)),
         format!("friction carries {} N of the {} N it could at {id}, each place's own added up", num(x.used), num(x.most)),
     ];
+    // FEA-COULOMB-EDGE (SR1796)
+    if let Some(edge) = x.edge {
+        out.push(format!("{} of what friction carries at {id} is held on the edge where two of its faces meet: pressed on both it can go along the edge only, and what one face holds across the other is counted as the other's pressure", share(if x.used > 0.0 { edge / x.used } else { 0.0 })));
+    }
     if !in_steps {
         out.push(format!("the loads are put on once and all together: put on in another order, or taken off and on again, {id} may hold differently"));
     }

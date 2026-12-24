@@ -89,9 +89,29 @@ pub(super) fn swung(x: &BondedStudy, c: fea_core::Cycle, w: &mut dyn FnMut(fea_c
     Ok((on, off))
 }
 
-/// How many corners the contact faces of `s` have on its mesh `m`, said before they are worked out; nothing of a study without steps.
+/// The seconds of all the sweeps a step may take, a corner: MEASURED 0.4 to 1.1 (25 corners), 0.77 (81).
+const SWEEP_SECONDS: f64 = 0.8;
+
+/// Whether friction reaches an edge where two of the faces a contact is on meet (fea_core works such a study out on its corners).
+fn edged(c: &fea_core::contact::Contact, m: &volmesh_core::BondedMesh) -> bool {
+    let (x, b) = (&m.bodies[c.bodies[0]], c.bodies[1]);
+    let mut seen: alloc::collections::BTreeMap<u32, volmesh_core::Vec3> = Default::default();
+    c.mu.is_some()
+        && x.mesh.boundary.iter().filter(|t| x.glued.contains(&(t.face, b))).any(|t| {
+            let Some(f) = x.mesh.body.faces.iter().find(|f| f.id == t.face) else { return false };
+            t.nodes[..3].iter().any(|&n| {
+                let (u, v) = f.surface.uv_raw(x.mesh.nodes[n as usize]);
+                let Ok(way) = f.surface.normal(u, v).map(|w| if f.reversed { -w } else { w }) else { return false };
+                seen.insert(n, way).is_some_and(|o| o.dot(way) < 0.5)
+            })
+        })
+}
+
+/// How many corners the contact faces of `s` have on its mesh `m` and how long a load they cannot hold may take to be refused, said before they
+/// are worked out; nothing of a study without steps or friction round an edge.
 pub(super) fn corners_words(s: &StudyOut, m: &volmesh_core::BondedMesh) -> String {
-    if !s.stepped() {
+    let edge = s.contacts.iter().any(|c| edged(&c.1, m));
+    if !s.stepped() && !edge {
         return String::new();
     }
     let on = |c: &fea_core::contact::Contact| -> usize {
@@ -103,5 +123,11 @@ pub(super) fn corners_words(s: &StudyOut, m: &volmesh_core::BondedMesh) -> Strin
         at.len()
     };
     let corners: usize = s.contacts.iter().map(|c| on(&c.1)).sum();
-    alloc::format!("; {corners} corners on the contact faces, {} steps", s.last_step())
+    let steps = if s.stepped() { alloc::format!(", {} steps", s.last_step()) } else { ", worked out by themselves for the edge where two of them meet".into() };
+    let long = if s.contacts.iter().any(|c| c.1.mu.is_some()) {
+        alloc::format!("; a load past what friction holds is refused after {} sweeps of them at most, about {:.0} s here", fea_core::contact::MOST_SWEEPS, corners as f64 * SWEEP_SECONDS)
+    } else {
+        String::new()
+    };
+    alloc::format!("; {corners} corners on the contact faces{steps}{long}")
 }

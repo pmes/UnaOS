@@ -293,6 +293,9 @@ pub fn run_watched(s: &BondedStudy, watch: &mut dyn FnMut(Progress) -> bool) -> 
     let mut t = s.clone();
     t.bodies.iter_mut().zip(&nodes).for_each(|(b, n)| b.nodes = n);
     let mut c = Contacts::new(&t)?;
+    if c.edged() {
+        return steps::run(s, watch);
+    }
     {
         let (mesh, of) = whole(&t)?;
         let parts = parts_of(&t, &mesh, of);

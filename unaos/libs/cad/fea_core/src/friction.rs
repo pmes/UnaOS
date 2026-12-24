@@ -76,6 +76,8 @@ pub struct Rub {
     /// How much of the pressed face slides (mm²), and by how much at most (mm).
     pub sliding: f64,
     pub far: f64,
+    /// FEA-COULOMB-EDGE (SR1796): the part of `used` held at the edges where two faces meet (N); None: the faces meet at none.
+    pub edge: Option<f64>,
     /// The place that slides furthest; where none slides, the one that uses the most of what it has, and that share.
     pub worst: Option<(Vec3, f64)>,
 }
@@ -194,7 +196,7 @@ impl Contacts {
                 return Err(FeaError::ContactLifts { body });
             }
             let c = &self.list[self.pairs[i].contact];
-            return Err(FeaError::ContactSlips { bodies: c.bodies, mu: c.mu.unwrap_or(0.0) });
+            return Err(FeaError::ContactSlips { bodies: c.bodies, mu: c.mu.unwrap_or(0.0), by: None });
         }
         Ok(Asked { closed: to, slips: way, settled: stays && near })
     }
@@ -202,10 +204,14 @@ impl Contacts {
     /// Contact `ci`'s [`Rub`] in the settled answer.
     pub(super) fn rub(&self, ci: usize, z: &Settled, a: &Active, u: &[f64]) -> Option<Rub> {
         let mu = self.list[ci].mu?;
-        let mut out = Rub { mu, used: 0.0, most: 0.0, sliding: 0.0, far: 0.0, worst: None };
+        let mut out = Rub { mu, used: 0.0, most: 0.0, sliding: 0.0, far: 0.0, edge: None, worst: None };
         for (i, p) in self.pairs.iter().enumerate().filter(|(i, p)| p.contact == ci && z.closed[*i] && self.rubs(*i).is_some()) {
-            let (t, most) = (z.side[i].mag(), mu * z.force[i].max(0.0));
+            let two = z.second.get(&i).map_or(0.0, |x| x.0);
+            let (t, most) = (z.side[i].mag(), mu * (z.force[i].max(0.0) + two));
             out.used += t;
+            if p.edge.is_some() {
+                out.edge = Some(out.edge.unwrap_or(0.0) + t);
+            }
             out.most += most;
             let share = if most > 0.0 { (t / most).min(1.0) } else { 0.0 };
             let d = self.slid(i, u).mag();

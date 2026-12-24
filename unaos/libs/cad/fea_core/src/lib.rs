@@ -246,8 +246,9 @@ pub enum FeaError {
     ContactLifts { body: usize },
     /// FEA-CONTACT (SR1634): after `passes` solves `flips` corners of the contact faces still change between open and closed.
     ContactNotSettled { passes: usize, flips: usize },
-    /// FEA-COULOMB (SR1795): a friction coefficient of `mu` does not hold `bodies`: the whole face slides.
-    ContactSlips { bodies: [usize; 2], mu: f64 },
+    /// FEA-COULOMB (SR1795): a friction coefficient of `mu` does not hold `bodies`: the whole face slides. `by`: how much more is asked of
+    /// it than it has, a share of what it has, where that was read (SR1796).
+    ContactSlips { bodies: [usize; 2], mu: f64, by: Option<f64> },
     /// FEA-COULOMB (SR1795): after `passes` solves friction on the contact between `bodies` still changes.
     FrictionNotSettled { bodies: [usize; 2], mu: f64, passes: usize },
     /// FEA-CONTACT (SR1634): the faces of `bodies` slide `by` mm over each other, past [`contact::MOST_SLIDE`] of the narrowest
@@ -299,7 +300,13 @@ impl FeaError {
             FeaError::ContactLifts { body } => {
                 format!("ContactLifts: the loads pull {} off the faces it rests on and nothing else holds it; add a support, or turn the load", name(*body))
             }
-            FeaError::ContactSlips { bodies: [a, b], mu } => format!(
+            FeaError::ContactSlips { bodies: [a, b], mu, by: Some(by) } => format!(
+                "ContactSlips: a friction coefficient of {mu} does not hold {} and {} together: these loads ask about {:.2} % more of it than it has where the faces press; press them harder, load them less, or add a support that stops it",
+                name(*a),
+                name(*b),
+                100.0 * by
+            ),
+            FeaError::ContactSlips { bodies: [a, b], mu, by: None } => format!(
                 "ContactSlips: a friction coefficient of {mu} does not hold {} and {} together: under these loads the whole face slides; press them harder, load them less, or add a support that stops it",
                 name(*a),
                 name(*b)
@@ -328,7 +335,7 @@ impl FeaError {
             FeaError::StepsWithoutContact => String::from(
                 "StepsWithoutContact: a bolt or an order of loads needs two parts that touch: where everything is glued the order makes no difference; add a contact, or take the preload and the steps out",
             ),
-            FeaError::HeatInSteps => String::from("HeatInSteps: heat or a temperature beside a bolt or steps is not worked out; take the heat out, or the preload and the steps"),
+            FeaError::HeatInSteps => String::from("HeatInSteps: heat or a temperature beside a bolt, steps, or friction on two faces that meet at an edge is not worked out; take the heat out, or the preload, the steps or the friction"),
             FeaError::JointTooLarge { corners, most } => {
                 format!("JointTooLarge: the contact faces have {corners} corners, over the {most} a joint in steps is worked out on; make the mesh coarser there, or put fewer bolts in one study")
             }

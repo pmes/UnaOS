@@ -34,3 +34,12 @@ Checked against the sum an engineer does by hand for a bolted joint: within 1 pa
 
 Until now you typed `time=` or `reach=` in the document. Now press Enter on the study's row and answer its questions. If the study has heat, the last one is "after how long". Type 60 for "how warm after a minute".
 Type nothing and it asks the other question: how long until every place is so many kelvin warmer. Nothing there either means the settled heat, as before. There is no new key to learn.
+
+# A shaft with a shoulder (frames 07 and 08)
+
+Friction used to be refused where two pressed faces meet at an edge, and a shaft with a shoulder is just that. Now it works. The part is parts/shouldered-shaft.vug: a steel shaft shrunk into an aluminium hub, its
+shoulder against the hub's end.
+- **07, turned by 20 N m.** It holds, with 28.6 % in hand. The same sum by hand, both faces together, gives 28.6 % too.
+- **08, turned by 30 N m.** Refused, and it says why: the load asks about 7 % more than friction has.
+
+Where to be careful: the edge has to be square. Where three faces meet at one point, like a block in the corner of a box, it is still refused.

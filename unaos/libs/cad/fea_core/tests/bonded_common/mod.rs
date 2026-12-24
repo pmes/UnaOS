@@ -90,6 +90,10 @@ pub fn pieces(bodies: Vec<VolMesh>, grid: [&[f64]; 3], of: impl Fn(Vec3) -> usiz
         }
     }
     let pos: Vec<Vec3> = raw.iter().map(|&x| map(x)).collect();
+    // A map that brings two sides of the grid together (a whole turn) makes one node of each two that meet.
+    let mut first: BTreeMap<[i64; 3], usize> = BTreeMap::new();
+    let one: Vec<usize> = pos.iter().enumerate().map(|(i, x)| *first.entry([x.x, x.y, x.z].map(|v| (v * 1e7).round() as i64)).or_insert(i)).collect();
+    cells.iter_mut().flatten().flatten().for_each(|n| *n = one[*n]);
     // Every body's own faces: a triangle one of its elements alone holds.
     let mut sides: Vec<BTreeMap<[usize; 3], (usize, [usize; 6], u32)>> = Vec::new();
     for cs in &cells {

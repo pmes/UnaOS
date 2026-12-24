@@ -74,7 +74,7 @@ fn a_block_on_a_slope_slips_at_its_angle() {
         for share in [1.001, 1.01, 1.5] {
             let e = at(mu, share).unwrap_err();
             println!("{share}: {e}");
-            assert!(matches!(e, FeaError::ContactSlips { bodies: [0, 1], mu: m } if m == mu), "{e}");
+            assert!(matches!(e, FeaError::ContactSlips { bodies: [0, 1], mu: m, .. } if m == mu), "{e}");
             assert!(e.to_string().contains("does not hold body 1 and body 2 together") && e.to_string().contains("press them harder"));
         }
     }
@@ -288,9 +288,10 @@ fn what_friction_refuses() {
     s.supports.push((0, Support::Fixed { face: name_where(&c.mesh[0], |x| x.y == 0.0) }));
     s.loads = vec![(1, Load::Force { face: name_where(&c.mesh[1], |x| x.y == 20.0), total: Vec3::Y * -300.0 })];
     s.contacts = rubbing(0.3, 0.0);
-    let e = run(&s).unwrap_err();
-    println!("{e}");
-    assert!(matches!(e, FeaError::Contact { what, .. } if what.contains("a shaft and its shoulder") && what.contains("split the part there")), "{e}");
+    let r = run(&s).unwrap();
+    println!("a block in a square corner is answered (SR1796): {:?}", r.contacts[0].rub);
+    assert!(r.contacts[0].rub.unwrap().edge.is_some() && r.history.is_some(), "worked out on its corners");
+    // What stays refused of edges: tests/edge.rs.
     s.contacts[0].mu = None;
     assert!(run(&s).is_ok(), "gripping it is answered as before");
 }

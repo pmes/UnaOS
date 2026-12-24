@@ -323,7 +323,8 @@ pub(super) fn solve(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut dyn FnMu
     if let Some(h) = &mut heat {
         h.coarse = trusts.heat;
     }
-    let joint = r.history.take().map(|h| SolvedJoint::of(s, *h));
+    // SR1796: friction round an edge comes the same way with nothing in steps: then there is no order to tell.
+    let joint = r.history.take().filter(|_| s.stepped()).map(|h| SolvedJoint::of(s, *h));
     let mut swing = swing.map(|w| swings(s, &m, &r, &w, tol)).transpose().map_err(|e| solve_fault(s, e))?.unwrap_or_default();
     swing.iter_mut().zip(&trusts.swing).for_each(|(w, c)| w.checked(*c));
     let mut out = assemble(s, m, r, tol, trusts, heat);

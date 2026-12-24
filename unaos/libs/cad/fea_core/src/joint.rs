@@ -139,6 +139,8 @@ struct Block {
     pair: usize,
     first: usize,
     ways: Vec<Vec3>,
+    /// The first two ways are both normals: the corner is on an edge where two pressed faces meet square.
+    edge: bool,
     /// Friction's coefficient; None: it slides freely (one way) or is held whatever it takes.
     mu: Option<f64>,
 }
@@ -150,13 +152,28 @@ struct Small {
     blocks: Vec<Block>,
 }
 
+impl Block {
+    /// The ways that are normals of faces pressed here, and what presses them together: `d` how far it has parted, `l` what holds it. On an
+    /// edge a face the corner touches presses where its force is over nought; one under that is the other face's friction.
+    fn pressed(&self, d: &[f64], l: &[f64]) -> ([bool; 3], f64) {
+        let o = self.first;
+        if !self.edge {
+            return ([l[o] > 0.0, false, false], l[o].max(0.0));
+        }
+        let on = |i: usize| d[o + i] == 0.0 && l[o + i] > 0.0;
+        let p = [on(0), on(1), false];
+        (p, (0..2).filter(|&i| p[i]).map(|i| l[o + i]).sum())
+    }
+}
+
 /// How the sweeps ended.
 enum Swept {
     Still(usize),
     /// A corner (its block) went further than a corner may: along the face, or off it.
     Slid(usize),
     Lifted(usize),
-    Going,
+    /// Not at rest after the last sweep; where it slides away whole, a corner of it and how much more is asked of friction than it has.
+    Going(Option<(usize, f64)>),
     Stopped,
 }
 
@@ -175,7 +192,7 @@ impl Small {
             let get = |v: &[f64]| -> [f64; 3] { core::array::from_fn(|c| if c < w { v[o + c] } else { 0.0 }) };
             let (old, now, from) = (get(d), get(left), get(start));
             let r: [f64; 3] = core::array::from_fn(|i| now[i] + (0..3).map(|c| a[i][c] * old[c]).sum::<f64>());
-            let (x, f) = corner(&a, &r, &from, q.mu.filter(|_| w > 1));
+            let (x, f) = if q.edge { on_edge(&a, &r, &from, q.mu.unwrap_or(0.0)) } else { corner(&a, &r, &from, q.mu.filter(|_| w > 1)) };
             for c in 0..w {
                 let by = x[c] - d[o + c];
                 if by != 0.0 {
@@ -183,6 +200,15 @@ impl Small {
                 }
                 change = change.max(libm::fabs(f[c] - l[o + c])).max(libm::fabs(by) * a[c][c]);
                 (d[o + c], l[o + c]) = (x[c], f[c]);
+            }
+            if q.edge {
+                if x[0].max(x[1]) > size {
+                    return Err(Swept::Lifted(k));
+                }
+                if q.pressed(d, l).1 > 0.0 && (0..3).any(|c| libm::fabs(x[c] - from[c]) > most(k)) {
+                    return Err(Swept::Slid(k));
+                }
+                continue;
             }
             if x[0] > size {
                 return Err(Swept::Lifted(k));
@@ -204,16 +230,18 @@ impl Small {
     fn leap(&self, b: &[f64], start: &[f64], d: &[f64], l: &[f64]) -> Option<Vec<f64>> {
         // The unknowns that are free: all of an open corner, the slide of a sliding one.
         let mut free: Vec<(usize, Option<(usize, f64)>)> = Vec::new();
+        let states: Vec<[bool; 3]> = self.blocks.iter().map(|q| q.pressed(d, l).0).collect();
         let mut x = d.to_vec();
         for (k, q) in self.blocks.iter().enumerate() {
             let (o, w) = (q.first, q.ways.len());
-            if l[o] <= 0.0 {
+            let on = states[k];
+            if on == [false; 3] {
                 free.extend((o..o + w).map(|i| (i, None)));
                 continue;
             }
-            x[o] = 0.0;
-            let far = libm::sqrt((1..w).map(|c| (d[o + c] - start[o + c]) * (d[o + c] - start[o + c])).sum::<f64>());
-            for c in 1..w {
+            (0..w).filter(|&c| on[c]).for_each(|c| x[o + c] = 0.0);
+            let far = libm::sqrt((0..w).filter(|&c| !on[c]).map(|c| (d[o + c] - start[o + c]) * (d[o + c] - start[o + c])).sum::<f64>());
+            for c in (0..w).filter(|&c| !on[c]) {
                 match q.mu {
                     Some(_) if far > 0.0 => free.push((o + c, Some((k, far)))),
                     Some(_) => x[o + c] = start[o + c],
@@ -230,14 +258,15 @@ impl Small {
             if let Some((k, far)) = slides {
                 // What holds it, l, against its slide z: l + mu N z / |z| = 0.
                 let (q, mu) = (&self.blocks[k], self.blocks[k].mu.unwrap_or(0.0));
-                let (o, z) = (q.first, |i: usize| (d[i] - start[i]) / far);
+                let (o, on, z) = (q.first, states[k], |i: usize| (d[i] - start[i]) / far);
+                let press: f64 = (0..3).filter(|&c| on[c]).map(|c| holds[o + c]).sum();
                 for (x, f) in row.iter_mut().zip(&free) {
-                    *x += mu * z(i) * self.row(o)[f.0];
-                    if (o + 1..o + q.ways.len()).contains(&f.0) {
-                        *x += mu * holds[o] / far * (if f.0 == i { 1.0 } else { 0.0 } - z(i) * z(f.0));
+                    (0..3).filter(|&c| on[c]).for_each(|c| *x += mu * z(i) * self.row(o + c)[f.0]);
+                    if (o..o + q.ways.len()).contains(&f.0) {
+                        *x += mu * press / far * (if f.0 == i { 1.0 } else { 0.0 } - z(i) * z(f.0));
                     }
                 }
-                miss -= mu * holds[o] * z(i);
+                miss -= mu * press * z(i);
             }
             m.push(row);
             r.push(miss);
@@ -284,7 +313,11 @@ impl Small {
         let asked = b.iter().map(|x| libm::fabs(*x)).fold(0.0, f64::max);
         let mut left = self.left(b, d);
         let mut leaps = 16;
+        let mut before = d.clone();
         for sweep in 1..=cap {
+            if sweep + 64 == cap {
+                before.clone_from(d);
+            }
             let mut change = match self.once(start, most, size, d, l, &mut left) {
                 Ok(x) => x,
                 Err(e) => return e,
@@ -308,7 +341,27 @@ impl Small {
                 left = self.left(b, d); // What the sweeps' own rounding has gathered goes.
             }
         }
-        Swept::Going
+        Swept::Going(self.runs_away(b, &before, d, l))
+    }
+
+    /// Whether the corners slide on as a whole, `from` where they stood some sweeps before `d`: a corner of it, and how much more the loads do
+    /// along that slide than friction can take back, a share of the latter. None where something besides friction still holds them, or the loads
+    /// ask no more than it has: then it is the sweeps that are slow.
+    fn runs_away(&self, b: &[f64], from: &[f64], d: &[f64], l: &[f64]) -> Option<(usize, f64)> {
+        let way: Vec<f64> = d.iter().zip(from).map(|(d, f)| d - f).collect();
+        let asked = dot(b, &way);
+        let bent: f64 = (0..self.n).filter(|&i| way[i] != 0.0).map(|i| way[i] * dot(self.row(i), d)).sum();
+        let (mut held, mut most) = (0.0, (0usize, 0.0f64));
+        for (k, q) in self.blocks.iter().enumerate() {
+            let (on, press) = q.pressed(d, l);
+            let far = libm::sqrt((0..q.ways.len()).filter(|&c| !on[c]).map(|c| way[q.first + c] * way[q.first + c]).sum::<f64>());
+            if press > 0.0 {
+                held += q.mu.unwrap_or(0.0) * press * far;
+                most = if far > most.1 { (k, far) } else { most };
+            }
+        }
+        let by = asked / held - 1.0;
+        (held > 0.0 && by > 1e-6 && libm::fabs(bent) <= 0.5 * by * held).then_some((most.0, by))
     }
 }
 
@@ -356,6 +409,52 @@ fn corner(a: &M3, r: &[f64; 3], start: &[f64; 3], mu: Option<f64>) -> ([f64; 3],
             break;
         }
     }
+    (x, f)
+}
+
+/// ONE CORNER ON AN EDGE where two pressed faces meet square, `a`, `r` and `start` with the two normals first and the edge last. Away from both;
+/// or on one face, which holds it by [`corner`]'s law while it is off the other; or on both, and then it can go along the edge only and each
+/// face holds it there by its own mu N: what a face carries across the other is counted as the other's pressure, or the two could not be told
+/// apart. A face that would have to pull lets it stand on the other alone.
+fn on_edge(a: &M3, r: &[f64; 3], start: &[f64; 3], mu: f64) -> ([f64; 3], [f64; 3]) {
+    let free = solved(a, r);
+    if free[0] >= 0.0 && free[1] >= 0.0 {
+        return (free, [0.0; 3]);
+    }
+    let one = |i: usize| {
+        let at = [i, 1 - i, 2];
+        let (x, f) = corner(&core::array::from_fn(|p| core::array::from_fn(|q| a[at[p]][at[q]])), &at.map(|p| r[p]), &at.map(|p| start[p]), Some(mu));
+        (at.map(|p| x[p]), at.map(|p| f[p]))
+    };
+    let alone = [one(0), one(1)];
+    let presses = |i: usize| alone[i].1[i] > 0.0;
+    for i in 0..2 {
+        if presses(i) && alone[i].0[1 - i] > 0.0 {
+            return alone[i];
+        }
+    }
+    let force = |z: f64| -> [f64; 3] { core::array::from_fn(|i| a[i][2] * z - r[i]) };
+    let (mut z, mut f) = (start[2], force(start[2]));
+    if libm::fabs(f[2]) > mu * (f[0] + f[1]).max(0.0) {
+        // It slides the way it is pushed: f2 = -way mu (f0 + f1).
+        let way = -f[2].signum();
+        let to = (r[2] + way * mu * (r[0] + r[1])) / (a[2][2] + way * mu * (a[0][2] + a[1][2]));
+        if (to - z) * way > 0.0 {
+            z = to;
+            f = force(z);
+        }
+    }
+    if f[0] >= 0.0 && f[1] >= 0.0 {
+        return ([0.0, 0.0, z], f);
+    }
+    for i in 0..2 {
+        if presses(i) && alone[i].0[1 - i] >= 0.0 {
+            return alone[i];
+        }
+    }
+    let i = if f[0] >= f[1] { 0 } else { 1 };
+    let (mut x, f) = alone[i];
+    x[1 - i] = x[1 - i].max(0.0);
     (x, f)
 }
 
@@ -447,8 +546,32 @@ impl Reduced<'_> {
 
     /// What presses each contact and what friction does there, from the small problem.
     fn seen(&self, start: &[f64], d: &[f64], l: &[f64]) -> Vec<StepContact> {
+        let edges = |out: &mut Vec<StepContact>| {
+            for q in self.small.blocks.iter().filter(|q| q.edge) {
+                let (p, (on, press), o) = (&self.c.pairs[q.pair], q.pressed(d, l), q.first);
+                if press <= 0.0 {
+                    continue;
+                }
+                let x = &mut out[p.contact];
+                let first = self.c.pairs.iter().find(|y| y.contact == p.contact).map_or(p.n, |y| y.n);
+                let areas = [p.area, p.edge.map_or(0.0, |e| e.1)];
+                for c in (0..2).filter(|&c| on[c]) {
+                    x.force += l[o + c];
+                    x.back += if q.ways[c].dot(first) < -0.5 { l[o + c] } else { 0.0 };
+                    x.pressed += areas[c];
+                }
+                let off = (0..q.ways.len()).filter(|&c| !on[c]);
+                let far = off.clone().fold(Vec3::ZERO, |v, c| v + q.ways[c] * (d[o + c] - start[o + c])).mag();
+                off.for_each(|c| x.side = x.side + q.ways[c] * l[o + c]);
+                if far > 0.0 {
+                    x.sliding += (0..2).filter(|&c| on[c]).map(|c| areas[c]).sum::<f64>();
+                    x.far = x.far.max(far);
+                }
+            }
+        };
         let mut out = vec![StepContact { force: 0.0, back: 0.0, pressed: 0.0, side: Vec3::ZERO, sliding: 0.0, far: 0.0 }; self.c.list.len()];
-        for q in &self.small.blocks {
+        edges(&mut out);
+        for q in self.small.blocks.iter().filter(|q| !q.edge) {
             let p = &self.c.pairs[q.pair];
             let (x, o) = (&mut out[p.contact], q.first);
             if l[o] <= 0.0 {
@@ -621,6 +744,9 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
         but[i] = false;
         let t = c.ties(&but, &[]);
         let mut dirs = vec![p.n];
+        let second = p.edge.map(|e| e.0);
+        let edge = second.is_some_and(|m| p.q.is_some_and(|q| (on(&q, m) - m).mag() <= 1e-9));
+        dirs.extend(second.filter(|_| edge));
         if !c.slides(p) {
             for e in [Vec3::X, Vec3::Y, Vec3::Z] {
                 let v = dirs.iter().fold(on(&p.q.unwrap_or(NIL), e), |v, o| v - *o * v.dot(*o));
@@ -629,7 +755,7 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
                 }
             }
         }
-        joint.small.blocks.push(Block { pair: i, first: ways.len(), ways: dirs.clone(), mu: c.rubs(i) });
+        joint.small.blocks.push(Block { pair: i, first: ways.len(), ways: dirs.clone(), edge, mu: c.rubs(i) });
         for way in dirs {
             // The corner's follower moves so, and the mid nodes beside it by half (the gap stays linear).
             let (follower, by) = (p.slave(), way * p.sign());
@@ -716,8 +842,13 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
             sweeps += match done {
                 Swept::Still(x) => x,
                 Swept::Stopped => return Err(FeaError::Stopped { stage: Stage::Stepping { step, of, sweeps } }),
-                Swept::Going => return Err(FeaError::JointNotSettled { step, sweeps: w.sweeps }),
-                Swept::Slid(b) => return Err(FeaError::ContactSlips { bodies: about(b).bodies, mu: about(b).mu.unwrap_or(0.0) }),
+                Swept::Going(over) => {
+                    return Err(match over {
+                        Some((b, by)) => FeaError::ContactSlips { bodies: about(b).bodies, mu: about(b).mu.unwrap_or(0.0), by: Some(by) },
+                        None => FeaError::JointNotSettled { step, sweeps: w.sweeps },
+                    });
+                }
+                Swept::Slid(b) => return Err(FeaError::ContactSlips { bodies: about(b).bodies, mu: about(b).mu.unwrap_or(0.0), by: None }),
                 Swept::Lifted(b) => return Err(FeaError::ContactLifts { body: about(b).bodies[1] }),
             };
             let reads: Vec<[f64; 3]> = (0..count)
@@ -791,7 +922,7 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
     let stand = |(set, f): &(Vec<f64>, Vec<f64>), p: &Put, start: &[f64], parted: &[f64], force: &[f64], asked: f64| -> Result<Stand, FeaError> {
         let pulled = |f: &[f64]| -> Vec<f64> { (0..n).map(|i| f[i] + short.iter().zip(&joint.cuts).map(|(e, x)| e * x.unit[i]).sum::<f64>()).collect() };
         let u = joint.whole(&pulled(f), set, parted)?;
-        joint.stand(u, &p.f, &pulled(&p.f), start, force, asked)
+        joint.stand(u, &p.f, &pulled(&p.f), start, parted, force, asked)
     };
     let last = stand(&steps[of - 1], &w.steps[of - 1], &start, &parted, &force, asked)?;
     let off = match (&off, w.off, &other) {
@@ -835,16 +966,48 @@ fn straight(mut a: Vec<Vec<f64>>, r: &[f64]) -> Option<Vec<f64>> {
 impl Reduced<'_> {
     /// The answer `u` read on itself: what each corner carries from K u − f (`with` the loads and the bolts' shortening, `f` the loads alone),
     /// and the contact's law on it, `force` what the small problem gave.
-    fn stand(&self, u: Vec<f64>, f: &[f64], with: &[f64], start: &[f64], force: &[f64], asked: f64) -> Result<Stand, FeaError> {
+    #[allow(clippy::too_many_arguments)]
+    fn stand(&self, u: Vec<f64>, f: &[f64], with: &[f64], start: &[f64], parted: &[f64], force: &[f64], asked: f64) -> Result<Stand, FeaError> {
         let c = self.c;
         let mut closed = vec![true; c.pairs.len()];
         let mut slides = vec![false; c.pairs.len()];
-        let big = self.small.blocks.iter().map(|q| force[q.first]).fold(asked, f64::max);
+        let big = self.small.blocks.iter().map(|q| q.pressed(parted, force).1).fold(asked, f64::max);
         for q in &self.small.blocks {
-            closed[q.pair] = force[q.first] > 0.0;
+            closed[q.pair] = q.pressed(parted, force).1 > 0.0;
         }
         let mut z = c.read(&closed, &[], &u, &pushed(self.k, &u, with)?);
-        for q in &self.small.blocks {
+        let mut second = BTreeMap::new();
+        for q in self.small.blocks.iter().filter(|q| q.edge) {
+            // Read as the others are, on two faces: what presses each, what is left along them, the gap of the one that does not press.
+            let (i, p, o, on) = (q.pair, &c.pairs[q.pair], q.first, q.pressed(parted, force).0);
+            let whole = p.n * z.force[i] + z.hold[i];
+            let gap = at(&u, p.b) - at(&u, p.a) - p.n * p.j;
+            let l: Vec<f64> = q.ways.iter().map(|w| whole.dot(*w)).collect();
+            let g: Vec<f64> = q.ways.iter().map(|w| gap.dot(*w)).collect();
+            let stiff = self.small.row(o)[o];
+            let press: f64 = (0..2).filter(|&k| on[k]).map(|k| l[k]).sum();
+            let off_ways: Vec<usize> = (0..l.len()).filter(|&k| !on[k]).collect();
+            let t = libm::sqrt(off_ways.iter().map(|&k| l[k] * l[k]).sum::<f64>());
+            let by = libm::sqrt(off_ways.iter().map(|&k| (g[k] - start[o + k]) * (g[k] - start[o + k])).sum::<f64>());
+            let mu = q.mu.unwrap_or(0.0);
+            let slid = closed[i] && by * stiff > friction::OFF_REL * big;
+            slides[i] = slid && libm::fabs(t - mu * press) <= friction::OFF_REL * big;
+            let mut off = if closed[i] { t - mu * press } else { 0.0 };
+            for k in 0..2 {
+                off = off.max(if on[k] { (-l[k]).max(libm::fabs(g[k]) * stiff) } else { -g[k] * stiff });
+            }
+            if slides[i] {
+                off = off.max(off_ways.iter().map(|&k| l[k] * (g[k] - start[o + k])).sum::<f64>() / by);
+            }
+            if off > friction::OFF_REL * big {
+                return Err(FeaError::JointOffLaw { off: off / big });
+            }
+            z.force[i] = if on[0] { l[0] } else { 0.0 };
+            z.gap[i] = g[0];
+            z.hold[i] = off_ways.iter().fold(Vec3::ZERO, |v, &k| v + q.ways[k] * l[k]);
+            second.insert(i, (if on[1] { l[1] } else { 0.0 }, g[1]));
+        }
+        for q in self.small.blocks.iter().filter(|q| !q.edge) {
             let (i, p) = (q.pair, &c.pairs[q.pair]);
             let now = c.slid(i, &u);
             let begun = (1..q.ways.len()).fold(Vec3::ZERO, |v, w| v + q.ways[w] * start[q.first + w]);
@@ -870,6 +1033,6 @@ impl Reduced<'_> {
         }
         // The shortening pushes each node of its bolt and adds to nothing.
         z.push.iter_mut().zip(with.iter().zip(f)).for_each(|(p, (w, f))| *p += w - f);
-        Ok(Stand { u, settled: Settled { push: z.push, force: z.force, side: z.side, slides, gap: z.gap, closed, passes: 1, reused: 0, apart: 0.0 } })
+        Ok(Stand { u, settled: Settled { push: z.push, force: z.force, side: z.side, slides, gap: z.gap, closed, second, passes: 1, reused: 0, apart: 0.0 } })
     }
 }

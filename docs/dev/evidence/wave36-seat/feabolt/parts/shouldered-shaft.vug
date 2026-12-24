@@ -1,0 +1,22 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch shafts o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point shafto sketch=shafts x=0 y=0
+circle shaftb sketch=shafts centre=shafto r=8
+circle shafti sketch=shafts centre=shafto r=4
+extrude shaft sketch=shafts outer=shaftb dir=[0 0 1] length=6
+sketch sleeves o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point sleeveo sketch=sleeves x=0 y=0
+circle sleeveb sketch=sleeves centre=sleeveo r=12
+circle sleevei sketch=sleeves centre=sleeveo r=8
+extrude sleeve sketch=sleeves outer=sleeveb dir=[0 0 1] length=6
+sketch heads o=[0 0 6] z=[0 0 1] x=[1 0 0]
+point heado sketch=heads x=0 y=0
+circle headb sketch=heads centre=heado r=12
+circle headi sketch=heads centre=heado r=4
+extrude head sketch=heads outer=headb dir=[0 0 1] length=3 as=join into=shaft
+material m1 of=shaft lib=steel-s235
+material m2 of=sleeve lib=al-6061-t6
+study t1 of=[shaft sleeve] h=6 quarter=2
+support hub study=t1 kind=fixed face=[extrude cap_start 0 0] body=sleeve
+load turn study=t1 face=[extrude cap_start 0 0] body=shaft moment=[0 0 20000]
+contact c1 study=t1 of=[shaft sleeve] mu=0.15 interference=0.02

@@ -141,3 +141,30 @@ fn frames_the_time_of_a_heat_study_is_asked() {
     f.key("Return");
     assert!(f.text().contains(" time=60"));
 }
+
+/// FEA-COULOMB-EDGE (SR1796): a shaft with a shoulder, shrunk in a hub and turned: held, and turned too hard.
+#[test]
+#[ignore = "about two minutes: a shaft with a shoulder, turned until it slips"]
+fn frames_a_shouldered_shaft_is_turned() {
+    let text = std::fs::read_to_string(evidence().join("parts/shouldered-shaft.vug")).unwrap();
+    for (name, moment, keys) in [
+        ("07-shoulder-held", "20000", "x, r on parts/shouldered-shaft.vug (a steel shaft with a shoulder, shrunk 0.02 mm into an aluminium hub, friction 0.15, turned by 20 N m)"),
+        ("08-shoulder-slips", "30000", "the same turned by 30 N m"),
+    ] {
+        let mut f = open_at(&text.replace("moment=[0 0 20000]", &format!("moment=[0 0 {moment}]")), (1280, 800));
+        f.v.study.limits = vug_view::study::STUDY_LIMITS;
+        f.keys(&["x", "r"]);
+        f.run_here();
+        let w = shot(&f, name, keys);
+        println!("{w}");
+        match f.v.study.shown.as_ref() {
+            Some(s) => {
+                let c = &s.solved.contacts[0].answer;
+                let hand: f64 = 0.15 * c.corners.iter().map(|c| c.pressure.unwrap() * c.area * c.at.x.hypot(c.at.y)).sum::<f64>();
+                println!("by hand both faces hold {hand:.0} N mm where they press now");
+                assert!(moment == "20000" && hand > 20000.0);
+            }
+            None => assert!(moment == "30000" && w.contains("ASK ABOUT")),
+        }
+    }
+}
