@@ -1,0 +1,19 @@
+as it is: a page on this computer
+   reached: audio beacon bg css es fetch fetchnc font img import module object preload script video ws xhr
+   not: worker
+a public page, asking this computer
+   reached: nothing
+   not: img css import font bg script module video audio ws es fetch fetchnc xhr beacon object preload worker
+a public page, asking a private network
+   reached: nothing
+   not: img css import font bg script module video audio ws es fetch fetchnc xhr beacon object preload worker
+a page on a private network, asking this computer
+   reached: audio beacon bg css es fetch fetchnc font img import module object preload script video ws xhr
+   not: worker
+a public page, by a public address that sends it on
+   reached: nothing
+   not: img css import font bg script module video audio ws es fetch fetchnc xhr beacon object preload worker
+a frame of this computer in a page of this computer
+   reached: audio beacon bg css es fetch fetchnc font img import module object preload script video ws xhr
+   not: worker
+Google Chrome for Testing 158.0.8127.36

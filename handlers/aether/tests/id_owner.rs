@@ -98,3 +98,5 @@ fn a_message_makes_no_function() {
     }
     assert_eq!(eval(&mut e, "var v = structuredClone([new Uint16Array([1, 700]), new DataView(new ArrayBuffer(3)), new RangeError('r')]); [v[0][1], v[1].byteLength, v[2] instanceof RangeError, v[2].message].join()"), "700,3,true,r");
 }
+
+mod loopback; // SR1885: no request leaves this computer

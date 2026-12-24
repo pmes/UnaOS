@@ -325,3 +325,5 @@ fn a_scroll_key_in_a_frame_that_fits() {
     quiet(&mut e);
     assert_eq!(eval(&mut e, "s.scrollTop + ' ' + scrollY"), "262 0");
 }
+
+mod loopback; // SR1885: no request leaves this computer

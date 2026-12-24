@@ -287,3 +287,4 @@ fn through_two_frames() {
     }
 }
 
+mod loopback; // SR1885: no request leaves this computer

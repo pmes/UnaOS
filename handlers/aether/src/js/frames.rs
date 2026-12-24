@@ -184,6 +184,19 @@ pub fn realm_of_node(n: usize) -> u32 {
     tree::by_document(dom::node_document(n)).and_then(realm_of).unwrap_or(0)
 }
 
+/// The document of realm `r`'s window.
+pub(in crate::js) fn document_of_realm(r: u32) -> usize {
+    document_of(ctx_of_realm(r))
+}
+
+/// The realm of the window `this` is; of the running script's for a call on none.
+pub(in crate::js) fn realm_of_window(vm: &Vm, this: &Value) -> u32 {
+    match this {
+        Value::Object(o) => ctx_of_global(*o).and_then(realm_of).unwrap_or(0),
+        _ => vm.frames.last().map(|f| f.realm).unwrap_or(0),
+    }
+}
+
 /// Runs `f` with realm `r` the running one.
 pub fn in_realm<R>(vm: &mut Vm, r: u32, f: impl FnOnce(&mut Vm) -> R) -> R {
     let saved = std::mem::replace(&mut vm.cur_realm, r);
@@ -395,14 +408,14 @@ pub fn seen_from(doc: usize, el: usize) -> Option<usize> {
     }
 }
 
-/// AETHER-FRAME-LEAK (SR1741): whether `getSelection()` may answer with the page's one Selection: the call is for the page's
-/// document or for a context of its origin.
-pub(in crate::js) fn sees_the_pages_selection(vm: &mut Vm, this: &Value) -> bool {
+/// AETHER-FRAME-SELECT (SR1886; SR1741): the document whose Selection `getSelection()` answers: the one it is asked of, else the
+/// calling script's. None to a script of another origin.
+pub(in crate::js) fn selection_document(vm: &mut Vm, this: &Value) -> Option<usize> {
     let id = match dom::node_of(vm, this) {
-        Some(d) => tree::by_document(d),
-        None => Some(incumbent(vm)),
+        Some(d) => tree::by_document(d)?,
+        None => incumbent(vm),
     };
-    id.is_some_and(|id| same_origin(id, TOP)) && same_origin(incumbent(vm), TOP)
+    same_origin(incumbent(vm), id).then(|| document_of(id))
 }
 
 /// `document.location` of a nested document.

@@ -48,3 +48,5 @@ fn error_event_carries_filename_lineno_and_colno_of_the_throw_site() {
     let js = engine.js_engine.as_mut().expect("a page realm");
     assert_eq!(js.eval_string("got").unwrap(), format!("{URL}|3|9"));
 }
+
+mod loopback; // SR1885: no request leaves this computer

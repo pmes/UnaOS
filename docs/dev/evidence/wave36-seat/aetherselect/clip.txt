@@ -1,0 +1,22 @@
+no action of the person                                        | w NotAllowedError                        | clipboard: 
+in a click                                                     | w ok                                     | clipboard: click
+in a key press                                                 | w ok                                     | clipboard: key
+Escape is no action                                            | w NotAllowedError                        | clipboard: key
+on the pointer moving                                          | w NotAllowedError                        | clipboard: key
+1000 ms after a click                                          | w ok                                     | clipboard: after 1000
+4500 ms after a click                                          | w ok                                     | clipboard: after 4500
+5500 ms after a click                                          | w NotAllowedError                        | clipboard: after 4500
+twice for one click                                            | 1 ok, 2 ok                               | clipboard: second
+1048576 characters                                             | w ok                                     | clipboard: 1048576 characters
+1048577 characters                                             | w ok                                     | clipboard: 1048577 characters
+3145728 characters                                             | w ok                                     | clipboard: 3145728 characters
+execCommand('copy') in a click                                 | true                                     | clipboard: picked words
+execCommand('copy') with no action                             | false                                    | clipboard: picked words
+frame of same origin, clicked in it                            | f ok                                     | clipboard: from the frame
+frame of another origin, clicked in it                         | f NotAllowedError                        | clipboard: from the frame
+frame of another origin, allow=clipboard-write, clicked in it  | f ok                                     | clipboard: from the frame
+frame of another origin, sandbox with scripts, allow, clicked in it | f ok                                     | clipboard: from the frame
+the page, 1 s after a click in it, the focus in a frame since  | w ok                                     | clipboard: unfocused page
+frame of the page's origin, the click in the page              | f NotAllowedError                        | clipboard: unfocused page
+1 s after a click, another tab in front since                  | w NotAllowedError                        | clipboard: unfocused page
+readText() in a click                                          | NotAllowedError                          | clipboard: unfocused page

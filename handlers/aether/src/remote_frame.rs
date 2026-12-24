@@ -45,6 +45,12 @@ pub enum Order {
     Tab { n: u64, backward: bool },
     /// The wheel over it, as step `n` (SR1772); `fixed`: its `<iframe>` says `scrolling=no`.
     Wheel { n: u64, by: (f64, f64), fixed: bool },
+    /// Ctrl+A with the focus in it.
+    SelectAll,
+    /// Ctrl+C with the focus in it, as step `n` (SR1888).
+    Copy { n: u64 },
+    /// The person pasted this with the focus in it (SR1890).
+    Paste(String),
     /// The pointer went out of the frame, to there.
     Leave(f64, f64),
     /// The frame's window has the focus now, or has it no more.
@@ -92,6 +98,8 @@ pub struct Remote {
     pub picture: Option<ChildSurface>,
     pub loaded: bool,
     pub cursor: Option<String>,
+    /// When the person last pressed or typed in it, by what this engine gave it.
+    pub given: Option<std::time::Instant>,
     /// Kept for the day the engine fails: the document is then shown without script.
     pub document: Document,
 }
@@ -185,7 +193,7 @@ impl Remote {
         };
         // The stack a page's own thread has room for, and what the cost was measured with.
         std::thread::Builder::new().name("aether-frame".into()).stack_size(16 << 20).spawn(thread).map_err(|e| e.to_string())?;
-        Ok(Remote { wid, engine, orders, state, back: Some(back), size, picture: None, loaded: false, cursor: None, document })
+        Ok(Remote { wid, engine, orders, state, back: Some(back), size, picture: None, loaded: false, cursor: None, given: None, document })
     }
 
     pub fn order(&self, o: Order) {
@@ -347,6 +355,9 @@ fn carry_out(e: &mut AetherEngine, o: Order) -> bool {
         }
         Order::Key { n, key, text, fixed } => step(e, n, fixed, None, Some((key, text))),
         Order::Wheel { n, by, fixed } => step(e, n, fixed, Some(by), None),
+        Order::SelectAll => e.select_all(),
+        Order::Copy { n } => e.copy_step(n),
+        Order::Paste(text) => e.paste(&text),
         Order::Leave(x, y) => e.pointer_left(x, y),
         Order::Focus(on) => {
             if let Some(js) = &mut e.js_engine {

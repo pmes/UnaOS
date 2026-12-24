@@ -15,7 +15,7 @@ use js_core::vm::*;
 use std::cell::Cell;
 
 /// HTML §6.4's transient activation duration, as browsers set it.
-const TRANSIENT_MS: f64 = 5000.0;
+pub const TRANSIENT_MS: f64 = 5000.0;
 
 thread_local! {
     static LAST: Cell<Option<f64>> = const { Cell::new(None) };

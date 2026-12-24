@@ -49,7 +49,7 @@ pub mod activation;
 // AETHERSTYLE3B (SR115): the Web Animations API and the typed transition / animation events.
 pub mod animations;
 /// AETHERAPIS (SR145): the Clipboard API over the shell's clipboard seam.
-pub mod clipboard;
+pub mod clipboard; pub mod clip_event;
 /// AETHERAPIS (SR145): close watchers (HTML §6.6.5) and the CloseWatcher interface.
 pub mod closewatcher;
 /// AETHERAPIS (SR145): the Fullscreen API.
@@ -283,6 +283,10 @@ pub(crate) struct PageState {
     pub media_muted: HashMap<usize, bool>,
     /// The viewport layout reads (width, height) and the page's external stylesheets.
     pub viewport: (f32, f32),
+    /// How the engine makes and empties a DataTransfer of its own (js/clip_event.rs).
+    pub transfer: Option<Value>,
+    /// Another tab is in front of this page (SR1889).
+    pub behind: bool,
     pub external_css: Vec<String>,
     pub scroll: (f64, f64),
     /// Laid-out tree cache keyed by `version`.
@@ -1209,7 +1213,7 @@ struct Realm {
     surfaces: HashMap<u32, crate::canvas::context::Canvas2D>, canvas_elements: HashMap<usize, u32>, gl: HashMap<u32, crate::canvas::GlSurface>,
     import_map: importmap::ImportMap, resolved: Vec<(String, String, Option<String>)>,
     js_frames: HashMap<crate::frames::ContextId, window::frames::JsCtx>, navs: Vec<window::frames::NavRequest>, last_scan: (u64, usize), frames_helpers: Option<Obj>, frame_windows: window::frames::windows::Windows, frame_focus: Option<crate::frames::ContextId>, aux: HashMap<crate::frames::ContextId, window::frames::Aux>, closes: Vec<crate::frames::ContextId>, frame_tree: crate::frames::Tree, // AETHERJSREALMSTORESREST2 (SR1232): the frame tree, selection, media and the small stores, one line per store file
-    sel: Option<crate::selection::Selection>, sel_order: Option<((u64, usize, usize), std::rc::Rc<crate::selection::Order>)>, marks: Vec<(crate::selection::Point, crate::selection::Point)>,
+    sel: Vec<crate::selection::OfDocument>, sel_order: Option<((u64, usize, usize, usize), std::rc::Rc<crate::selection::Order>)>, marks: Vec<(crate::selection::Point, crate::selection::Point)>,
     media: crate::media::Registry,
     clipboard_written: Option<String>,
     internals: HashMap<usize, internals::Internals>, faces: std::collections::BTreeMap<usize, (Option<usize>, bool)>,

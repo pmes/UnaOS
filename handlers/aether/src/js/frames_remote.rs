@@ -100,6 +100,13 @@ fn identity(c: &tree::BrowsingContext, d: Given) -> Identity {
     let mut ancestor_origins: Vec<String> = tree::ancestors(c.id).into_iter().map(origin_of).collect();
     ancestor_origins.extend(me.as_ref().map(|i| i.ancestor_origins.clone()).unwrap_or_default());
     crate::security::sync();
+    // `allow` as it is now, when the document is loaded: what a script makes of it later counts when it is loaded again.
+    let of_src = c.container.is_none_or(|el| dom::attr_value(el, "srcdoc").is_some() || dom::attr_value(el, "src").is_none_or(|s| {
+        let s = crate::images::resolve(&dom::base_url(document_of(parent)), s.trim());
+        !s.starts_with("http") || crate::security::origin::Origin::of(&s).same_origin(&crate::security::origin::Origin::of(d.url))
+    }));
+    let allow = c.container.and_then(|el| dom::attr_value(el, "allow")).unwrap_or_default();
+    let clipboard = me.as_ref().is_none_or(|i| i.clipboard) && crate::js::clipboard::allow_gives(&allow, d.origin, &origin_of(parent), of_src);
     Identity {
         origin: (!d.origin.starts_with("null") && d.origin != "file://").then(|| d.origin.to_string()),
         foreign_between: me.as_ref().is_some_and(|i| i.foreign_between || i.origin.as_deref().map(site) != Some(site(&top_url))),
@@ -111,6 +118,7 @@ fn identity(c: &tree::BrowsingContext, d: Given) -> Identity {
         charset: d.charset.to_string(),
         ancestors,
         ancestor_origins,
+        clipboard,
     }
 }
 
@@ -157,6 +165,8 @@ pub(super) fn service(vm: &mut Vm) -> usize {
             Mail::Loaded if current => loaded(vm, id),
             Mail::Focus => give_focus(vm, &l, id),
             Mail::NotUsed(n) if current => crate::frame_scroll::not_used(id, l.engine, n),
+            Mail::Wrote(text) if current => crate::js::clipboard::frame_wrote(id, text),
+            Mail::Copied(n, text) if current => crate::frame_copy::arrived(id, l.engine, n, text),
             Mail::Failed(why) if current => failed(vm, id, &why),
             Mail::Navigate { url, origin } => navigate(l.from, l.to, id, url, origin, current),
             Mail::Message { origin, wanted, data, ports } if !tree::is_remote(id) => message::arrived(vm, id, l.from, [&origin, &data, &ports], wanted.as_deref()),

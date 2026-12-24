@@ -803,3 +803,5 @@ fn storage_event_reaches_the_other_documents_of_the_origin() {
 fn init() {
     aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "net");
 }
+
+mod loopback; // SR1885: no request leaves this computer

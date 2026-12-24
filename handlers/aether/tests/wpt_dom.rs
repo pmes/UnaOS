@@ -128,6 +128,7 @@ fn locate_once() -> Option<PathBuf> {
     if t.join("dom/nodes").is_dir() && t.join("resources/testharness.js").is_file() && complete(&t) {
         return Some(t);
     }
+    if !loopback::may_fetch() { return None; } // SR1885: a test fetches nothing unless a person says so
     let _ = std::fs::create_dir_all(&t);
     let ok = git(&["init", "-q"])
         && git(&["config", "core.sparseCheckout", "true"])
@@ -1160,3 +1161,5 @@ fn wpt2_directory_table_is_complete() {
 fn init() {
     aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "wpt-dom");
 }
+
+mod loopback; // SR1885: no request leaves this computer

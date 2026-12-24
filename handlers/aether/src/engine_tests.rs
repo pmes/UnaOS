@@ -160,11 +160,11 @@ mod tests {
             tokio::task::spawn_local(async move {
                 let html = {
                     // Do the fetch WITHOUT holding the borrow
-                    let _ = crate::net::fetch_document("http://invalid.test.domain.for.test").await;
+                    let _ = crate::net::fetch_document("http://127.0.0.1:1").await;
                     "<html></html>".to_string()
                 };
                 // Then borrow to apply
-                engine_clone.borrow_mut().load_html("http://invalid.test.domain.for.test", &html, true);
+                engine_clone.borrow_mut().load_html("http://127.0.0.1:1", &html, true);
             });
             
             // Yield to allow the spawn_local to run until its await point (simulating GTK timeout)
@@ -268,8 +268,8 @@ mod tests {
     #[test]
     fn test_media_sources_for_stria() {
         let html = r#"<html><body>
-            <video src="clips/intro.mp4"></video>
-            <audio src="https://cdn.example.org/song.ogg" type="audio/ogg"></audio>
+            <video src="clips/intro.mp4" preload="none"></video>
+            <audio src="https://cdn.example.org/song.ogg" type="audio/ogg" preload="none"></audio>
         </body></html>"#;
         let mut engine = crate::AetherEngine::new();
         engine.load_html("https://example.com/watch", html, true);
@@ -3973,7 +3973,7 @@ mod tests {
         for (name, html, ids) in fixtures {
             let mut engine = crate::AetherEngine::new();
             engine.handle_event(crate::api::events::Event::Resize(1810, 1280));
-            engine.load_html("https://example.com/", html, true);
+            engine.load_html("https://localhost:1/", &html.replace("https://www.gstatic.com", "https://localhost:1"), true);
             engine.render_frame();
             let (w, h) = (engine.width, engine.height);
             let surf = engine.surface().to_vec();
@@ -4190,7 +4190,7 @@ mod tests {
         let rect = |html: &str, sel: &str| -> (f64, f64) {
             let mut engine = crate::AetherEngine::new();
             engine.handle_event(crate::api::events::Event::Resize(1810, 1280));
-            engine.load_html("https://example.com/", html, true);
+            engine.load_html("https://localhost:1/", &html.replace("https://www.gstatic.com", "https://localhost:1"), true);
             engine.render_frame();
             let src = format!("(function(){{var r=document.querySelector('{}').getBoundingClientRect();return r.right+','+r.top;}})()", sel);
             let out = engine.js_engine.as_mut().unwrap().eval_string(&src).unwrap_or_else(|e| format!("ERR {}", e));
@@ -4415,9 +4415,9 @@ mod tests {
     #[test]
     fn img_alt_inline_when_unsized_and_failed() {
         let html = r#"<!doctype html><html><body style="margin:0;font:16px sans-serif">
-            <div><img id="i" src="missing.png" alt="Hello"></div>
+            <div><img id="i" src="https://localhost:1/missing.png" alt="Hello"></div>
             <div><span id="s">Hello</span></div>
-            <div><img id="z" src="missing.png" alt="Hello" width="200" height="100"></div>
+            <div><img id="z" src="https://localhost:1/missing.png" alt="Hello" width="200" height="100"></div>
         </body></html>"#;
         let mut engine = crate::AetherEngine::new();
         engine.handle_event(crate::api::events::Event::Resize(400, 300));
@@ -4438,7 +4438,7 @@ mod tests {
     #[test]
     fn img_alt_boxed_when_sized() {
         let html = r#"<html><body style="margin:0;font:16px sans-serif">
-            <div><img id="b" src="missing.png" alt="Hi" width="200" height="100"></div>
+            <div><img id="b" src="https://localhost:1/missing.png" alt="Hi" width="200" height="100"></div>
         </body></html>"#;
         let mut engine = crate::AetherEngine::new();
         engine.handle_event(crate::api::events::Event::Resize(400, 300));
@@ -4462,7 +4462,7 @@ mod tests {
     #[test]
     fn img_empty_alt_paints_nothing() {
         let html = r#"<!doctype html><html><body style="margin:0;font:16px sans-serif">
-            <div><img id="e" src="missing.png" alt=""></div>
+            <div><img id="e" src="https://localhost:1/missing.png" alt=""></div>
         </body></html>"#;
         let mut engine = crate::AetherEngine::new();
         engine.handle_event(crate::api::events::Event::Resize(400, 300));
@@ -4550,8 +4550,8 @@ mod tests {
     #[test]
     fn img_alt_broken_icon_only_when_room() {
         let html = r#"<!doctype html><html><body style="margin:0;font:16px sans-serif">
-            <div><img id="r" src="missing.png" alt="" width="40" height="40"></div>
-            <div><img id="n" src="missing.png" alt="" width="12" height="12"></div>
+            <div><img id="r" src="https://localhost:1/missing.png" alt="" width="40" height="40"></div>
+            <div><img id="n" src="https://localhost:1/missing.png" alt="" width="12" height="12"></div>
         </body></html>"#;
         let mut engine = crate::AetherEngine::new();
         engine.handle_event(crate::api::events::Event::Resize(400, 300));
@@ -4584,7 +4584,7 @@ mod tests {
         let alt = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty";
         let html = format!(
             r#"<!doctype html><html><body style="margin:0;font:16px sans-serif">
-            <div style="width:120px"><img id="w" src="missing.png" alt="{alt}"></div>
+            <div style="width:120px"><img id="w" src="https://localhost:1/missing.png" alt="{alt}"></div>
             <div><span id="s">Hello</span></div>
         </body></html>"#
         );
@@ -4671,7 +4671,7 @@ mod tests {
     #[test]
     fn img_alt_icon_only_when_no_alt() {
         let html = r#"<!doctype html><html><body style="margin:0;font:16px sans-serif">
-            <div><img id="o" src="missing.png"></div>
+            <div><img id="o" src="https://localhost:1/missing.png"></div>
             <div><img id="x"></div>
         </body></html>"#;
         let mut engine = crate::AetherEngine::new();
@@ -4722,9 +4722,9 @@ mod tests {
         let alt = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty";
         let html = format!(
             r#"<!doctype html><html><body style="margin:0;font:16px sans-serif">
-            <div><img id="i" src="missing.png" alt="Hello"></div>
+            <div><img id="i" src="https://localhost:1/missing.png" alt="Hello"></div>
             <div><span id="s">Hello</span></div>
-            <div style="width:120px"><img id="w" src="missing.png" alt="{alt}"></div>
+            <div style="width:120px"><img id="w" src="https://localhost:1/missing.png" alt="{alt}"></div>
         </body></html>"#
         );
         let mut engine = crate::AetherEngine::new();
@@ -4757,7 +4757,7 @@ mod tests {
     #[test]
     fn img_alt_inline_on_the_text_baseline() {
         let html = r#"<!doctype html><html><body style="margin:0;font:16px sans-serif">
-            <div id="d"><span id="s">Hello</span> <img id="i" src="missing.png" alt="Hello"></div>
+            <div id="d"><span id="s">Hello</span> <img id="i" src="https://localhost:1/missing.png" alt="Hello"></div>
         </body></html>"#;
         let mut engine = crate::AetherEngine::new();
         engine.handle_event(crate::api::events::Event::Resize(400, 300));
@@ -4888,7 +4888,7 @@ mod tests {
         };
         let mut img_baseline = (0, 0);
         for kw in ["baseline", "middle", "text-top", "text-bottom", "sub", "5px"] {
-            let img = rows(&format!(r#"<img id="t" src="missing.png" alt="Hello" style="vertical-align:{kw};padding:8px 0 16px">"#));
+            let img = rows(&format!(r#"<img id="t" src="https://localhost:1/missing.png" alt="Hello" style="vertical-align:{kw};padding:8px 0 16px">"#));
             let span = rows(&format!(r#"<span id="t" style="vertical-align:{kw}">Hello</span>"#));
             assert!(
                 (img.0 - span.0).abs() <= 1 && (img.1 - span.1).abs() <= 1,
@@ -4911,7 +4911,7 @@ mod tests {
     #[test]
     fn img_alt_valign_boxed_middle_keeps_the_replaced_rule() {
         let html = r#"<html><body style="margin:0;font:16px sans-serif">
-            <div><span id="r">Hello</span> <img id="b" src="missing.png" alt="Hi" width="200" height="100" style="vertical-align:middle"></div>
+            <div><span id="r">Hello</span> <img id="b" src="https://localhost:1/missing.png" alt="Hi" width="200" height="100" style="vertical-align:middle"></div>
         </body></html>"#;
         let mut engine = crate::AetherEngine::new();
         engine.handle_event(crate::api::events::Event::Resize(400, 300));
@@ -5162,8 +5162,8 @@ mod tests {
         let alt = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty";
         let html = format!(
             r#"<!doctype html><html><body style="margin:0;font:16px sans-serif">
-            <div{dir} style="width:100px;font:{font}"><img id="f" src="missing.png" alt="{alt}"></div>
-            <div style="width:100px;font:{font}"><img id="g" src="missing.png" alt="{alt}"></div>
+            <div{dir} style="width:100px;font:{font}"><img id="f" src="https://localhost:1/missing.png" alt="{alt}"></div>
+            <div style="width:100px;font:{font}"><img id="g" src="https://localhost:1/missing.png" alt="{alt}"></div>
         </body></html>"#
         );
         let mut engine = crate::AetherEngine::new();
@@ -5239,7 +5239,7 @@ mod tests {
     /// first ink row is 4 px lower than in the twin page whose target is a plain span.
     #[test]
     fn img_alt_inline_icon_float_clears_short_lines() {
-        let img = r#"<img id="t" src="missing.png" alt="Hello">"#;
+        let img = r#"<img id="t" src="https://localhost:1/missing.png" alt="Hello">"#;
         for (font, want) in [("12px/12px sans-serif", 16.0), ("12px/14px sans-serif", 16.0), ("12px/20px sans-serif", 20.0)] {
             let mut engine = img_alt_float_clear_page(font, img);
             let (_, _, _, h) = imgalt_rect(&mut engine, "t");
@@ -20033,7 +20033,7 @@ hello!</pre>
     /// before, 300x150 (a video's children were never boxed, tree.rs `replaced_media`; `source` renders nothing now).
     #[test]
     fn img_autowidth_aspect_video_source_unchanged() {
-        assert_eq!(img_autowidth_box("<video id=\"v\"><source src=\"a.mp4\"><source src=\"b.webm\"></video><br><video id=\"w\"></video>", &["v", "w"]), "v:300x150;w:300x150");
+        assert_eq!(img_autowidth_box("<video id=\"v\" preload=\"none\"><source src=\"a.mp4\"><source src=\"b.webm\"></video><br><video id=\"w\"></video>", &["v", "w"]), "v:300x150;w:300x150");
     }
 
     // ---- AETHERWINDOWLOADWAITSSUBRESOURCES (LEDGER SR1236): the window's load waits through ONE predicate, iframes' queued navigations joined (named tail block) ----

@@ -1,0 +1,64 @@
+paste into a field
+     keydown@f, paste@f[text/plain|from
+elsewhere|truetruetrue], beforeinput@finsertFromPaste, input@finsertFromPaste, field abfrom elsewhere kept:||0
+preventDefault on paste
+     keydown@f, paste@f[text/plain|from
+elsewhere|truetruetrue], field ab
+no field has the focus
+     keydown@BODY, paste@p[text/plain|from
+elsewhere|truetruetrue]
+into contenteditable
+     keydown@h, paste@h[text/plain|from
+elsewhere|truetruetrue], beforeinput@hinsertFromPaste, input@hinsertFromPaste
+into a read-only field
+     keydown@f, paste@f[text/plain|from
+elsewhere|truetruetrue]
+preventDefault on keydown stops it
+     keydown@f
+made up by script, in a click
+     paste@f, paste@f[text/plain|mine|falsefalsetrue], exec false field ab
+copy with a selection
+     keydown@BODY, copy@p[||truetruetrue]
+     clipboard: picked
+copy with nothing selected
+     keydown@BODY, copy@p[||truetruetrue]
+     clipboard: before
+copy: setData and preventDefault
+     keydown@BODY, copy@p[||truetruetrue]
+     clipboard: set by the page
+copy: setData and no preventDefault
+     keydown@BODY, copy@p[||truetruetrue]
+     clipboard: picked too
+copy: preventDefault alone
+     keydown@BODY, copy@p[||truetruetrue]
+     clipboard: picked too
+cut in a field
+     field [ab], keydown@f, cut@f[||truetruetrue], beforeinput@fdeleteByCut, input@fdeleteByCut
+     clipboard: ab
+cut in plain text
+     keydown@BODY, cut@p[||truetruetrue]
+     clipboard: ab
+frame of another origin with the focus: page and frame hear
+     keydown@f, paste@f[text/plain|pasted|truetruetrue], beforeinput@finsertFromPaste, input@finsertFromPaste
+the focus in the page, a frame beside it
+     keydown@f, paste@f[text/plain|pasted|truetruetrue], beforeinput@finsertFromPaste, input@finsertFromPaste
+allow set by script after it has loaded
+     f NotAllowedError
+  and loaded again
+     f ok
+allow taken away after it has loaded
+     f ok
+allow="clipboard-write 'none'"
+     f NotAllowedError
+allow="clipboard-write 'src'"
+     f ok
+allow="clipboard-write *"
+     f ok
+allow="clipboard-write http://b.localhost:PP"
+     f ok
+allow="clipboard-write http://a.localhost:PP"
+     f NotAllowedError
+allow="camera; clipboard-write"
+     f ok
+allow="clipboard-writes"
+     f NotAllowedError

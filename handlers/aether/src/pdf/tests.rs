@@ -822,8 +822,8 @@ fn mhtml_parts(bytes: &[u8]) -> (String, Vec<(Vec<(String, String)>, Vec<u8>)>) 
 #[test]
 fn pagesave_mhtml_save_as() {
     let _g = pagesave_lock();
-    const TOP: &str = "https://pagesave.example/mhtml/doc";
-    const IMG: &str = "https://pagesave.example/mhtml/a.png";
+    const TOP: &str = "https://localhost:1/mhtml/doc";
+    const IMG: &str = "https://localhost:1/mhtml/a.png";
     let png: Vec<u8> = b"\x89PNG\r\n\x1a\n".iter().copied().chain(0..=255u8).collect();
     let u = gneiss_pal::api::http::Url::parse(IMG).unwrap();
     let key = http_core::cache::cache_key(&gneiss_pal::api::http::site_of(TOP).unwrap(), &u);
@@ -1262,8 +1262,8 @@ fn pagesave_cache(top: &str, url: &str, ty: &str, body: &[u8]) {
 #[test]
 fn pagesave_complete_folder() {
     let _g = pagesave_lock();
-    const TOP: &str = "https://pagesave.example/complete/doc";
-    const IMG: &str = "https://pagesave.example/complete/pic.png";
+    const TOP: &str = "https://localhost:1/complete/doc";
+    const IMG: &str = "https://localhost:1/complete/pic.png";
     let png = pagesave_png();
     pagesave_cache(TOP, IMG, "image/png", &png);
     let mut e = AetherEngine::new();
@@ -1278,7 +1278,7 @@ fn pagesave_complete_folder() {
     assert_eq!(std::fs::read(dir.join("Complete Page_files").join("pic.png")).unwrap(), png, "the cached image in the _files folder");
     let saved = String::from_utf8(std::fs::read(&to).unwrap()).unwrap();
     assert!(saved.contains("src=\"Complete%20Page_files/pic.png\""), "the img src rewritten: {saved}");
-    assert!(saved.contains("href=\"https://pagesave.example/complete/next#top\""), "a relative link made absolute: {saved}");
+    assert!(saved.contains("href=\"https://localhost:1/complete/next#top\""), "a relative link made absolute: {saved}");
     assert!(saved.contains("href=\"#here\""), "an in-page link kept: {saved}");
     assert!(e.document.as_ref().unwrap().inner_html().contains("src=\"pic.png\""), "the live DOM is untouched");
     std::fs::remove_dir_all(&dir).unwrap();
@@ -1318,8 +1318,8 @@ async fn pagesave_mhtml_open() {
 #[test]
 fn pagesave_fetch_stub() {
     let _g = pagesave_lock();
-    const TOP: &str = "https://pagesave.example/fetch/doc";
-    const IMG: &str = "https://pagesave.example/fetch/uncached.png";
+    const TOP: &str = "https://localhost:1/fetch/doc";
+    const IMG: &str = "https://localhost:1/fetch/uncached.png";
     let png = pagesave_png();
     let mut e = AetherEngine::new();
     e.set_device_size(400, 300);

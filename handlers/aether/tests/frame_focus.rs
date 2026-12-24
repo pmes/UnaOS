@@ -285,3 +285,5 @@ fn the_focus_goes_no_farther() {
         ("N: parent.focus()", "T:  | m true || M: w:focus | BODY true || N: -N1 w:blur | BODY false"),
     ]);
 }
+
+mod loopback; // SR1885: no request leaves this computer

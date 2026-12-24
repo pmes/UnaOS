@@ -91,7 +91,9 @@ impl AetherEngine {
             render::css_image_ask_off(|| render::render_frame(&lt, &mut pixels, w, h, at.0, at.1, &[(0, 0, w, h)])); // AETHERCSSIMAGELATEFETCH (SR1257): a nested frame's paint never asks for a missed css image
             drop(painting);
             self.keep_view(id, lt, &map, &doc, bc.document, (w, h), &sheets);
-            frames::set_child_surface(&cnode, frames::ChildSurface { width: w, height: h, pixels: std::rc::Rc::new(pixels) });
+            // What is selected is named by the page's nodes, and so are the kept boxes (SR1886).
+            let marked = selection::get_of(bc.document).filter(|s| !s.is_collapsed()).and_then(|_| self.paint_kept(id));
+            frames::set_child_surface(&cnode, marked.unwrap_or_else(|| frames::ChildSurface { width: w, height: h, pixels: std::rc::Rc::new(pixels) }));
         }
         // The nested cascades set their own viewport and @font-face set: the page's come back.
         crate::css::set_viewport(self.width as f32, self.height as f32);

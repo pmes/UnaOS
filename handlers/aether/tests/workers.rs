@@ -899,3 +899,5 @@ fn service_worker_ready_is_one_promise_and_match_all_filters_by_type() {
     assert_eq!(run_until(&mut p, "readyScope !== null", "readyScope", 20), format!("http://127.0.0.1:{port}/swc/"));
     assert_eq!(run_until(&mut p, "got !== null", "got", 20), "worker:0,all:true,bogus:TypeError,client:window:visible:false,focus:InvalidAccessError");
 }
+
+mod loopback; // SR1885: no request leaves this computer

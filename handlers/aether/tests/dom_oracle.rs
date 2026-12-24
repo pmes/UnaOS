@@ -58,3 +58,5 @@ fn eyes_corpus_dom_equals_html_core_and_chromium() {
     }
     assert!(fails.is_empty(), "serialized DOM differs on {fails:?}");
 }
+
+mod loopback; // SR1885: no request leaves this computer

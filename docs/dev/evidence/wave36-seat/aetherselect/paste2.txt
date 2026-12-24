@@ -1,0 +1,27 @@
+when a kept clipboardData is empty
+     keydown@f, paste@f[text/plain|secret|truetruetrue], in the listener secret/text/plain/1, microtask secret/text/plain/1, microtask 2 secret/text/plain/1, the next listener secret/text/plain/1, window, bubbling secret/text/plain/1, beforeinput@finsertFromPaste, beforeinput //0, its data secret null, input@finsertFromPaste, getAsString asked in the event: secret, timer //0, item 
+a frame of the page beside it, listening
+     keydown@f, paste@f[text/plain|secret|truetruetrue], frame.event undefined window.event paste, beforeinput@finsertFromPaste, input@finsertFromPaste
+copy kept
+     keydown@BODY, copy@p[||truetruetrue], in mine, later [] 
+     clipboard: words
+copy in a field with a part selected
+     keydown@f, copy@f[||truetruetrue]
+     clipboard: bcd
+copy in a password field
+     keydown@f
+     clipboard: kept
+copy in a field with nothing selected, words of the page selected
+     keydown@f, copy@f[||truetruetrue]
+     clipboard: kept
+copy in a textarea
+     keydown@f, copy@f[||truetruetrue]
+     clipboard: e
+two
+t
+copy in a read-only field
+     keydown@f, copy@f[||truetruetrue]
+     clipboard: abc
+copy in a number field
+     keydown@f, copy@f[||truetruetrue]
+     clipboard: 1234

@@ -39,6 +39,10 @@ pub enum Mail {
     Loaded,
     /// Its engine did not use the step of that name: a scroll that moved nothing there (SR1772).
     NotUsed(u64),
+    /// The text its document has selected, asked for by the copy step of that name (SR1888).
+    Copied(u64, String),
+    /// Its page put this text on the clipboard (SR1889).
+    Wrote(String),
     /// The window is to have the focus, asked by a frame that has it (SR1774).
     Focus,
     /// The frame's engine is gone: why.

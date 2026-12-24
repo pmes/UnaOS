@@ -3,8 +3,8 @@
 //! re-layout that follows it reported separately — on EYES case 01 and on a saved Wikipedia article.
 //!
 //! Run: `cargo test --release -p aether --test style_time -- --nocapture`. The article and the big sheet
-//! are fetched at test time (tests/vectors.txt: URL + sha256), and the Wikipedia case is SKIPPED offline
-//! or with `AETHER_OFFLINE=1`. `STYLE_TIME_RUNS` (default 5) sets the repetitions; the median is printed.
+//! are fetched only when `AETHER_TEST_FETCH=1` is set (tests/vectors.txt: URL + sha256; SR1885); without them the
+//! Wikipedia case is SKIPPED, as it is with `AETHER_OFFLINE=1`. `STYLE_TIME_RUNS` (default 5) sets the repetitions; the median is printed.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -35,8 +35,8 @@ fn fetch(name: &str) -> Result<String, String> {
             return Ok(String::from_utf8_lossy(&b).into_owned());
         }
     }
-    if std::env::var_os("AETHER_OFFLINE").is_some() {
-        return Err(format!("{name}: AETHER_OFFLINE set"));
+    if std::env::var_os("AETHER_OFFLINE").is_some() || !loopback::may_fetch() {
+        return Err(format!("{name}: not here, and AETHER_TEST_FETCH=1 is not set"));
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("{name}: {e}"))?;
     let tmp = dir.join(format!("{name}.part{}", std::process::id()));
@@ -166,3 +166,5 @@ fn rule_index_exact_on_wikipedia() {
         full.entries.len(), st[0], st[1], st[2], st[3], st[4]
     );
 }
+
+mod loopback; // SR1885: no request leaves this computer

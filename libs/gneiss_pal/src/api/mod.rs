@@ -27,6 +27,7 @@
 
 pub mod claude;
 pub mod claudecode;
+pub mod dial;
 pub mod embed;
 pub mod format;
 pub mod gemini;

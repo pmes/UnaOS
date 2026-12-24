@@ -24,7 +24,7 @@ pub mod api;
 pub mod media;
 pub mod selection;
 pub mod frames; pub mod frame_identity; pub mod frame_mail; pub mod remote_frame; // SR1743: a frame of another origin in an engine of its own
-mod frame_paint; pub mod frame_view; pub mod frame_scroll; mod frame_tab; // SR1744, SR1772, SR1774
+mod frame_paint; pub mod frame_view; pub mod frame_scroll; mod frame_tab; pub mod frame_copy; // SR1744, SR1772, SR1774
 pub mod chrome;
 // AETHERDEVTOOLS (SR112): the developer-tools pane — a std reader of the engine, beside the std-free chrome model.
 pub mod devtools;
@@ -32,7 +32,7 @@ pub mod devtools;
 pub mod perf;
 
 #[cfg(test)]
-mod engine_tests;
+mod engine_tests; #[cfg(test)] #[path = "../tests/loopback/mod.rs"] mod loopback; // SR1885: no test asks another machine
 pub struct AetherEngine {
     pub document: Option<crate::dom::NodeRef>,
     pub layout_tree: Option<layout::LayoutTree>,
@@ -270,12 +270,6 @@ impl AetherEngine {
         }
     }
 
-    fn hit_text(&mut self, x: f64, y: f64) -> Option<selection::Hit> {
-        self.ensure_painted();
-        let layout = self.layout_tree.as_ref()?;
-        selection::hit(layout, &render::text_boxes(), (self.scroll_x, self.scroll_y), x, y)
-    }
-
     /// The whole block a triple click selects: its first and last boundary points.
     fn block_range(&self, block: usize) -> Option<(selection::Point, selection::Point)> {
         let doc = self.document.as_ref()?;
@@ -291,19 +285,21 @@ impl AetherEngine {
         let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         self.button_down = true;
         if self.pdf.is_some() { return self.pdf_press(x, y, clicks, shift); } // PDF4 (SR324)
+        self.press_in(x, y);
+        let home = self.pressed_document();
         // AETHERSTYLE3 (SR103): a press on a scroll container's scrollbar drags its thumb, or pages the
         // track toward the press; it starts no selection.
         if self.scrollbar_press(x, y) {
             return;
         }
         let Some(hit) = self.hit_text(x, y) else {
-            selection::set(None);
+            selection::set_of(home, None);
             self.sel_drag = None;
             self.sel_changed();
             return;
         };
         if shift {
-            if let Some(cur) = selection::get() {
+            if let Some(cur) = selection::get_of(home) {
                 selection::set(Some(selection::Selection { anchor: cur.anchor, focus: hit.point }));
                 self.sel_drag = Some(SelDrag { granularity: 1, lo: cur.anchor, hi: cur.anchor });
                 self.sel_changed();
@@ -331,7 +327,7 @@ impl AetherEngine {
             _ => 1,
         };
         self.last_press = Some((now, x, y, clicks));
-        if !self.in_frame(x, y) { self.press_at(x, y, clicks, self.shift_held); }
+        self.press_at(x, y, clicks, self.shift_held);
     }
 
     /// Pointer motion (viewport px). While the button is held, extends the selection's focus to the
@@ -347,7 +343,7 @@ impl AetherEngine {
         }
         let Some(drag) = self.sel_drag else { return };
         let Some(hit) = self.hit_text(x, y) else { return };
-        let Some(doc) = self.document.clone() else { return };
+        let Some(doc) = self.document.as_ref().map(|d| d.node_at(html_core::NodeId(self.pressed_document()))) else { return };
         let ord = selection::order(&doc);
         let before = doc.with_doc(|d, _| match (ord.key(d, hit.point), ord.key(d, drag.lo)) {
             (Some(a), Some(b)) => a < b,
@@ -421,10 +417,10 @@ impl AetherEngine {
 
     /// Ctrl/Cmd+A: select the document's contents (the body's children).
     pub fn select_all(&mut self) {
-        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
+        let _pg = js::scope(&self.js_engine); if self.select_all_in_frame() { return; } // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         if self.pdf.is_some() { return self.pdf_select_all(); } // PDF4 (SR324)
-        let Some(doc) = self.document.clone() else { return };
-        let root = doc.select_first("body").map(|b| b.as_node().clone()).ok().or_else(|| doc.first_child());
+        let Some((doc, _)) = self.focused_document() else { return };
+        let root = js::dom::body_of(doc.id().0).map(|b| doc.node_at(html_core::NodeId(b))).or_else(|| doc.first_child());
         let Some(root) = root else { return };
         let len = root.with_doc(|d, id| selection::node_length(d, id.0));
         let id = root.id().0;
@@ -440,18 +436,14 @@ impl AetherEngine {
     pub fn selected_text(&self) -> String {
         let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         if let Some(p) = &self.pdf { return p.selected_text(); } // PDF4 (SR324)
-        match (&self.layout_tree, &self.document) {
-            (Some(l), Some(d)) => selection::selection_text(l, d),
-            _ => String::new(),
-        }
+        self.focused_document().map(|(d, l)| selection::selection_text(l, &d)).unwrap_or_default()
     }
 
     /// `BrowserCopy`: the selected text for the shell's clipboard, as `BrowserClipboardSet`; None when
-    /// nothing is selected.
-    pub fn copy_selection(&self) -> Option<bandy::SMessage> {
-        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
-        let t = self.selected_text();
-        (!t.is_empty()).then_some(bandy::SMessage::BrowserClipboardSet(t))
+    /// nothing is selected. A frame of another origin answers a moment later, to [`AetherEngine::take_copied`] (SR1888).
+    pub fn copy_selection(&mut self) -> Option<bandy::SMessage> {
+        let _pg = js::scope(&self.js_engine); if self.copy_in_frame() { return None; } // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
+        self.text_to_copy().map(bandy::SMessage::BrowserClipboardSet)
     }
 
     /// Requests for Stria queued by the page's media elements (posters on layout, play/pause
@@ -1128,8 +1120,10 @@ impl AetherEngine {
 
     /// Inserts `text` at the focused text control's caret (replacing its selection): line breaks are
     /// stripped in a single-line field and normalized to LF in a textarea; `maxlength` is honored.
-    fn insert_text(&mut self, text: &str) {
-        if self.pdf.is_some() { return self.pdf_insert(text); } if self.editable_insert(text) { return; } let Some(node) = self.editing_node() else { return }; // AETHERCONTENTEDITABLEBLOB (SR1271): typed text into a focused editing host at the document caret
+    fn insert_text(&mut self, text: &str) { self.insert_as(text, "insertText") }
+
+    fn insert_as(&mut self, text: &str, it: &'static str) {
+        if self.pdf.is_some() { return self.pdf_insert(text); } if self.editable_insert(text, it) { return; } let Some(node) = self.editing_node() else { return }; // AETHERCONTENTEDITABLEBLOB (SR1271): typed text into a focused editing host at the document caret
         let multiline = Self::is_textarea(&node);
         let mut ins = forms::edit::sanitize_insert(text, multiline);
         let mut value = forms::control_value(&node); self.typing_sync_in(&node, &value); // AETHERINPUTTYPINGFACTS (SR1279): the realm's selection (the owner) into the engine caret
@@ -1156,17 +1150,16 @@ impl AetherEngine {
         if ins.is_empty() && !self.edit.has_selection() {
             return;
         }
-        if self.typing_before(&node, "insertText", Some(&ins), self.edit).is_none() { return; } self.edit.insert(&mut value, &ins); // AETHERINPUTTYPINGFACTS (SR1279): beforeinput ahead of the insertion; canceled drops it
+        if self.typing_before(&node, it, Some(&ins), self.edit).is_none() { return; } self.edit.insert(&mut value, &ins); // AETHERINPUTTYPINGFACTS (SR1279): beforeinput ahead of the insertion; canceled drops it
         js::set_control_value(&node, value);
-        self.after_typing(&node, "insertText", Some(&ins)); // AETHERINPUTTYPINGFACTS (SR1279): the InputEvent `input`
+        self.after_typing(&node, it, Some(&ins)); // AETHERINPUTTYPINGFACTS (SR1279): the InputEvent `input`
     }
 
     /// Pastes `text` (the shell's `BrowserPaste`, from the platform clipboard) into the focused text
     /// control at its caret: the same insertion as typing, line breaks kept only in a textarea.
     pub fn paste(&mut self, text: &str) {
         let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
-        crate::js::clipboard::set_platform_text(text);
-        self.insert_text(text);
+        if self.paste_goes_in(text) { self.insert_as(text, "insertFromPaste"); } // SR1890: the page hears of it first
     }
 
     /// AETHERAPIS (SR145): text a page wrote through `navigator.clipboard.writeText` since the last call, as the
@@ -3064,9 +3057,9 @@ impl AetherEngine {
     }
 
     /// AETHERCONTENTEDITABLEBLOB (SR1271): typed (or IME-committed) text into the focused editing host. False: no host has focus.
-    fn editable_insert(&mut self, text: &str) -> bool {
+    fn editable_insert(&mut self, text: &str, it: &str) -> bool {
         let Some((host, plain)) = self.editable_host() else { return false };
-        self.editable_run(&host, plain, js::window::HostEdit::Text(text));
+        self.editable_run(&host, plain, if it == "insertFromPaste" { js::window::HostEdit::Paste(text) } else { js::window::HostEdit::Text(text) });
         true
     }
 
