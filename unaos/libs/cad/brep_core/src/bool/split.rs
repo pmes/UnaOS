@@ -663,7 +663,14 @@ fn split_cut(
         let mut row: Vec<Vec<Piece>> = if bowed { vec![rows[p].clone()] } else { Vec::new() };
         for &h in &holes[p] {
             // A hole placed a period away from its cycle is brought next to it.
-            let (lo, hi) = placed[p].iter().fold((f64::INFINITY, f64::NEG_INFINITY), |m, sg| (m.0.min(sg.start().x), m.1.max(sg.start().x)));
+            let (lo, hi) = if bowed {
+                // ONE-CORNER-OUTLINE (LEDGER SR1934): of the curves, not of the corners: an outline of one closed curve has one corner, and a hole beside it was
+                // taken for one a turn away.
+                let b = crate::trim::bounds(&rows[p..=p], &f);
+                ((b.u0 - uv.u0) * r, (b.u1 - uv.u0) * r)
+            } else {
+                placed[p].iter().fold((f64::INFINITY, f64::NEG_INFINITY), |m, sg| (m.0.min(sg.start().x), m.1.max(sg.start().x)))
+            };
             let hx = placed[h][0].start().x;
             let sh = if hx < lo { period } else if hx > hi { -period } else { 0.0 };
             region.extend(placed[h].iter().map(|sg| match sg {
