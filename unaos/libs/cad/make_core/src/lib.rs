@@ -40,6 +40,7 @@ pub mod machine;
 mod offset;
 pub mod op;
 pub mod plan;
+pub mod print; // MAKE-PRINT (SR1961)
 pub mod program;
 pub mod rest; // VUGMAKEREST (SR517)
 pub mod review;

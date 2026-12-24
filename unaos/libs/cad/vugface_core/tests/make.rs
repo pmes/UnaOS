@@ -77,3 +77,20 @@ fn a_check_nobody_waits_for_is_stopped_and_an_old_answer_is_not_shown() {
     f.v.design.journal.doc.stmts.pop();
     assert_eq!(said(&f), "the document has changed since; k twice makes the program again");
 }
+
+/// A printed part (MAKE-PRINT, SR1961): one layer in ten is drawn, where the part stands and not where the bed is, and it says so.
+#[test]
+fn a_printed_part_is_drawn_one_layer_in_several() {
+    let t = std::fs::read_to_string(format!("{}/../../../../docs/dev/evidence/wave36-seat/vugmake/parts/04-bracket-printed.vug", env!("CARGO_MANIFEST_DIR"))).expect("the document");
+    let mut f = open(&t);
+    make(&mut f);
+    let s = said(&f);
+    assert!(s.starts_with("checked: 125684 moves, at most ") && s.contains(" mm3 of plastic\n") && s.ends_with("one layer in 10 is drawn, of 250"), "{s}");
+    use doc_core::make::make_core::Move;
+    let beads: Vec<_> = f.v.make.shown.as_ref().unwrap().moves.iter().filter_map(|m| if let Move::Extrude { to, .. } = m { Some(*to) } else { None }).collect();
+    let mut z: Vec<i64> = beads.iter().map(|q| (q.z * 1000.0).round() as i64).collect();
+    z.sort();
+    z.dedup();
+    assert_eq!((z.len(), z[0], z[24]), (25, 2000, 50000));
+    assert!(beads.iter().all(|q| q.x > 0.0 && q.x < 60.0 && q.y > 0.0 && q.y < 40.0));
+}

@@ -25,7 +25,7 @@ use make_core::{Machine, Program, Vec2};
 use sketch_core::{Arc2, Edge, EntityId, Loop};
 
 /// Why two turning steps do not go into one document.
-pub(crate) const ONE_SIDE: &str = "this step turns another end or another shaft than the one before it; a program holds one side of one part, so give this one a document of its own";
+pub(crate) const ONE_SIDE: &str = "this step stands the part another way than the one before it; a program holds one side of one part, so give this one a document of its own";
 
 /// The outline of `b` about `fr.z` through `fr.o`, as (distance along the axis, radius), from its highest end down.
 fn outline(b: &Brep, fr: &Frame, chord: f64, tol: Tol) -> Result<Vec<[f64; 2]>, Fault> {

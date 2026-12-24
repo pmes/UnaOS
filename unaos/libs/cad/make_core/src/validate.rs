@@ -96,6 +96,13 @@ pub enum Refusal {
     BarTooShort { by: f64 },
     /// One move cuts metal that lay `deep` under the surface, and the tool takes `max` at a pass.
     CutTooDeep { at: usize, tool: u32, deep: f64, max: f64 },
+    // MAKE-PRINT (SR1961): a printed part's.
+    /// The layer whose underside is at `z` hangs over `area` of its `of`.
+    Hangs { z: f64, area: f64, of: f64 },
+    /// The layer whose underside is at `z` is laid `laid` of plastic and holds `holds`.
+    PlasticOff { z: f64, laid: f64, holds: f64 },
+    /// The nozzle lays plastic outside the body, at the height `z`.
+    PlasticOutside { at: usize, z: f64 },
     /// The program cannot be held against the part, by name.
     NotCheckable { what: &'static str },
 }
@@ -279,6 +286,7 @@ impl Refusal {
             | Refusal::PlungeInMetal { at, .. }
             | Refusal::RapidCuts { at, .. }
             | Refusal::NotThisMachine { at, .. }
+            | Refusal::PlasticOutside { at, .. }
             | Refusal::InChuck { at, .. }
             | Refusal::PastCentre { at, .. }
             | Refusal::CutTooDeep { at, .. }

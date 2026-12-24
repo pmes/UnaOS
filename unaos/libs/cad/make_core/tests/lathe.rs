@@ -72,7 +72,7 @@ fn metal(outline: &[Vec2], lo: f64) -> f64 {
     }).sum()
 }
 
-const SETUP: Setup = Setup { under: 0.0, chuck: 20.0 };
+const SETUP: Setup = Setup { under: 0.0, chuck: 20.0, print: None };
 fn limits() -> Limits {
     Limits { cell: None, max_cells: 1 << 22, max_work: 1 << 40, part_err: 0.02 }
 }
@@ -230,8 +230,8 @@ fn a_program_that_would_spoil_the_part_or_the_lathe_is_refused() {
     };
     // The chuck: not said, and the bar held 30.1 mm, whose jaws end 0.5 short of where the nose clears the part: 80.4 of 110.
     assert_eq!(held(&good, &Setup::default()).unwrap_err(), Refusal::ChuckNotSaid);
-    assert!(held(&good, &Setup { under: 0.0, chuck: 29.6 }).is_ok());
-    assert!(matches!(held(&good, &Setup { under: 0.0, chuck: 29.7 }).unwrap_err(), Refusal::InChuck { past, .. } if (past - 0.1).abs() < 1e-9));
+    assert!(held(&good, &Setup { under: 0.0, chuck: 29.6, print: None }).is_ok());
+    assert!(matches!(held(&good, &Setup { under: 0.0, chuck: 29.7, print: None }).unwrap_err(), Refusal::InChuck { past, .. } if (past - 0.1).abs() < 1e-9));
     // A fast move into the bar: by arithmetic, in the review Helm reads too.
     let k = good.moves.iter().rposition(|mv| matches!(mv, Move::Rapid { .. })).unwrap();
     let p = with(&|v| v.insert(k, Move::Rapid { to: Vec3::new(10.0, 0.0, -70.0) }));

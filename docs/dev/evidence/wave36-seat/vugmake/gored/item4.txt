@@ -1,0 +1,38 @@
+What starts in the air is not refused
+  unaos/libs/cad/make_core/src/print.rs: `if hangs > p.air {` -> `if hangs > 1e9 {`
+  red: what_starts_in_the_air_is_refused_by_its_height_and_how_much
+  put back, byte for byte: True
+The lean a wall may have is not read
+  unaos/libs/cad/make_core/src/print.rs: `w[1].height * tan(p.overhang.to_radians()) + 1e-6` -> `w[1].height * tan(45f64.to_radians()) + 1e-6`
+  red: what_starts_in_the_air_is_refused_by_its_height_and_how_much
+  put back, byte for byte: True
+A strip is judged by its middle
+  unaos/libs/cad/make_core/src/print.rs: `} else if r < 1e-3 * d {
+        r + f` -> `} else if r < 1e3 * d {
+        if f > 0.0 { 2.0 * r } else { 0.0 }`
+  red: what_starts_in_the_air_is_refused_by_its_height_and_how_much
+  put back, byte for byte: True
+A layer's plastic is not held to the body
+  unaos/libs/cad/make_core/src/print.rs: `if fabs(a - b) > SHARE * b {` -> `if fabs(a - b) > 1e9 {`
+  red: the_plastic_laid_is_the_plastic_the_body_holds
+  put back, byte for byte: True
+Plastic beside the body is not seen
+  unaos/libs/cad/make_core/src/print.rs: `off(sec, q, 2.0 * slack) > slack` -> `off(sec, q, 2.0 * slack) > 1e9`
+  red: the_plastic_laid_is_the_plastic_the_body_holds
+  put back, byte for byte: True
+The part is not stood on the bed
+  unaos/libs/cad/doc_core/src/follow.rs: `at.at(a.x - b.x, a.y - b.y, lo.z)` -> `at.at(a.x - b.x, a.y - b.y, 0.0 * lo.z)`
+  red: the_kept_parts_are_printed
+  put back, byte for byte: True
+up= is not read
+  unaos/libs/cad/doc_core/src/follow.rs: `let at = Frame::new(Vec3::ZERO, z, x).map_err(Fault::Brep)?;` -> `let at = Frame::new(Vec3::ZERO, Vec3::new(0.0, 0.0, 1.0), x).map_err(Fault::Brep)?;`
+  red: the_kept_parts_are_printed
+  put back, byte for byte: True
+The bed's size is not held
+  unaos/libs/cad/doc_core/src/follow.rs: `if size.x > room.x || size.y > room.y || size.z > bed.max.z {` -> `if false && size.x > room.x {`
+  red: it_follows_the_design_and_the_bed_is_held
+  put back, byte for byte: True
+The window draws every layer
+  unaos/libs/cad/vugface_core/src/make.rs: `let every = starts.len().div_ceil(LAYERS);` -> `let every = 1;`
+  red: a_printed_part_is_drawn_one_layer_in_several
+  put back, byte for byte: True

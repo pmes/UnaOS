@@ -63,6 +63,7 @@ pub(super) fn op_stmt(verb: &str, f: &mut Fields) -> Result<Read, Refusal> {
         "drill" => !typed(&["points", "top", "depth"]),
         "contour" => !typed(&["profile", "top", "depth", "side"]),
         "pocket" => !typed(&["outline", "islands", "top", "depth"]),
+        "slice" => !typed(&["triangles"]), // MAKE-PRINT (SR1961)
         "turn" => true, // MAKE-TURN (SR1959): it has no typed form
         _ => false,
     };
@@ -101,6 +102,15 @@ fn from_op(verb: &str, f: &mut Fields) -> Result<crate::follow::FromOp, Refusal>
             finish: f.f64("finish")?,
             rpm: f.f64("rpm")?,
         });
+    }
+    if verb == "slice" {
+        let line = f.line;
+        let far = |f: &mut Fields, k: &'static str, or: f64| f.opt(k).map(|v| num(&v, k, line)).transpose().map(|v| v.unwrap_or(or));
+        let params = slice_params(f)?;
+        let chord = f.f64("chord")?;
+        let (overhang, air) = (far(f, "overhang", crate::follow::OVERHANG)?, far(f, "air", crate::follow::AIR)?);
+        let up = f.opt("up").map(|v| nums::<3>(&v, "up", line)).transpose()?.unwrap_or([0.0, 0.0, 1.0]);
+        return Ok(FromOp::Slice { chord, up, print: make_core::print::Print { params, overhang, air } });
     }
     let peck = if verb == "drill" { f.f64("peck")? } else { 0.0 };
     let stepover = if verb == "pocket" { f.f64("stepover")? } else { 0.0 };
@@ -171,25 +181,7 @@ fn typed_op(verb: &str, f: &mut Fields) -> Result<Op, Refusal> {
                     vec3(&parts[2], "triangles", line)?,
                 ]);
             }
-            let params = SliceParams {
-                tool: f.u32("tool")?,
-                layer_h: f.f64("layer_h")?,
-                first_layer: f.f64("first_layer")?,
-                width: f.f64("width")?,
-                perimeters: f.u32("perimeters")?,
-                density: f.f64("density")?,
-                top_layers: f.u32("top_layers")?,
-                bottom_layers: f.u32("bottom_layers")?,
-                filament: f.f64("filament")?,
-                print_feed: f.f64("print_feed")?,
-                first_layer_feed: f.f64("first_layer_feed")?,
-                retract: f.f64("retract")?,
-                retract_feed: f.f64("retract_feed")?,
-                retract_min_travel: f.f64("retract_min_travel")?,
-                z_hop: f.f64("z_hop")?,
-                hotend_c: f.f64("hotend_c")?,
-                bed_c: f.f64("bed_c")?,
-            };
+            let params = slice_params(f)?;
             Op::Slice { triangles, params }
         }
         "print_layers" => {
@@ -308,7 +300,7 @@ pub(super) fn setup_stmt(f: &mut Fields, st: &mut State, col: u32) -> Result<Stm
         },
     };
     let (under, chuck) = (length("under")?, length("chuck")?);
-    Ok(Stmt::Setup(make_core::Setup { under, chuck }))
+    Ok(Stmt::Setup(make_core::Setup { under, chuck, print: None }))
 }
 
 /// MAKE-TURN (SR1959): `tool number= kind=turning re=<nose radius> lead=<deg> back=<deg> lf= apmx=`: a lathe's tool, its two edges' angles in
@@ -345,4 +337,27 @@ pub(super) fn tool_stmt(f: &mut Fields) -> Result<Stmt, Refusal> {
         };
         Ok(Stmt::Tool(Tool { number, kind, dc, lf, apmx, nof, sig, ramp_deg, centre_cutting }))
     }
+}
+
+/// A slice's figures, both forms'.
+fn slice_params(f: &mut Fields) -> Result<SliceParams, Refusal> {
+    Ok(SliceParams {
+        tool: f.u32("tool")?,
+        layer_h: f.f64("layer_h")?,
+        first_layer: f.f64("first_layer")?,
+        width: f.f64("width")?,
+        perimeters: f.u32("perimeters")?,
+        density: f.f64("density")?,
+        top_layers: f.u32("top_layers")?,
+        bottom_layers: f.u32("bottom_layers")?,
+        filament: f.f64("filament")?,
+        print_feed: f.f64("print_feed")?,
+        first_layer_feed: f.f64("first_layer_feed")?,
+        retract: f.f64("retract")?,
+        retract_feed: f.f64("retract_feed")?,
+        retract_min_travel: f.f64("retract_min_travel")?,
+        z_hop: f.f64("z_hop")?,
+        hotend_c: f.f64("hotend_c")?,
+        bed_c: f.f64("bed_c")?,
+    })
 }

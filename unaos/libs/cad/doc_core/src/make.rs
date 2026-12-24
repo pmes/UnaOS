@@ -57,7 +57,10 @@ pub fn limits(work: u64) -> Limits {
 
 /// The document's `setup` (all of it absent: nothing free under the stock).
 pub fn setup_of(doc: &Doc) -> Setup {
-    doc.stmts.iter().find_map(|s| if let Stmt::Setup(u) = s.evaluated() { Some(*u) } else { None }).unwrap_or_default()
+    let mut u = doc.stmts.iter().find_map(|s| if let Stmt::Setup(u) = s.evaluated() { Some(*u) } else { None }).unwrap_or_default();
+    // MAKE-PRINT (SR1961): what a printed part is held to stands on the slice itself.
+    u.print = doc.stmts.iter().find_map(|s| if let Stmt::From { op: crate::follow::FromOp::Slice { print, .. }, .. } = s.evaluated() { Some(*print) } else { None });
+    u
 }
 
 /// The body the statement `id` stands in now: the statement that opened it, or the boolean that took it.

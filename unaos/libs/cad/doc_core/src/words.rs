@@ -347,9 +347,14 @@ pub(crate) fn make_words(e: &make_core::Refusal) -> String {
         M::BarTooThin { by } => format!("the bar is {} mm too thin, on the radius, for the part; use a thicker bar", up(*by)),
         M::BarTooShort { by } => format!("the bar ends {} mm short of the part's free end; move it out with origin=, or use a longer one", up(*by)),
         M::CutTooDeep { at, tool, deep, max } => format!("move {} takes a cut {} mm deep, and tool {tool} takes {} mm; cut in more steps, or start where the metal is already away", at + 1, up(*deep), mm(*max)),
+        // MAKE-PRINT (SR1961)
+        M::Hangs { z, area, of } => format!("at {} mm above the bed {} mm2 of a layer's {} start in the air, and supports are not made here; turn the body with up=, change it, or say what may hang with air=<mm2> and overhang=<degrees>", mm(*z), up(*area), mm(*of)),
+        M::PlasticOff { z, laid, holds } => format!("the layer {} mm above the bed is laid {} mm3 of plastic, and the body holds {} there: walls thinner than their beads are not laid right; use fewer perimeters= or a smaller width=, or make the wall thicker", mm(*z), mm(*laid), mm(*holds)),
+        M::PlasticOutside { at, z } => format!("move {} lays plastic outside the body, {} mm above the bed; slice the body again", at + 1, mm(*z)),
         M::NotCheckable { what } => match *what {
             "no stock" => "there is no stock in the document, so the program cannot be checked against it; add a stock line",
             "no program" => "there is no program to check; add an operation, or mend the ones that failed",
+            "no printing figures" => "nothing in the document says how the part is to be printed; use slice on=<body>",
             "several parts" => "the operations cut more than one body, and one is checked at a time; keep one body a document",
             "part not closed" | "part not meshed" | "no part" => "the finished part cannot be laid out to check against; change its shape a little",
             _ => "the program holds a step that cannot be checked by cutting, so it is not checked",
@@ -377,6 +382,8 @@ fn shop(what: &str) -> &'static str {
         "where the stretch starts" => "a stretch that starts past the free end starts where the part is widest; move from=",
         "feed or speed not positive" => "feed=, finish= and rpm= take more than 0; change them",
         "cell not positive" | "cell not above tol.lin" => "the step the cut is worked out in is too small; make it larger",
+        "overhang outside [0, 90)" => "overhang= takes 0 to less than 90 degrees from upright; change it",
+        "air negative" => "air= takes 0 mm2 or more; change it",
         "part thinner than the first layer" => "the part is thinner than the first layer; make that layer thinner",
         "non-finite vertex" => "a corner of the body is no figure; mend the body",
         "machine is not an FDM printer" => "a slice is printed, and this machine is no printer; use a printer",

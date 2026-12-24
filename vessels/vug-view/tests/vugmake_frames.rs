@@ -28,7 +28,9 @@ fn shot(name: &str, to: (f64, f64), d: Dialect) {
         f.v.make.finish(&job, out);
     }
     println!("== {name}\n{}", vugface_core::make::lines(&f.v).iter().map(|l| l.0.as_str()).collect::<Vec<_>>().join("\n"));
+    let clock = std::time::Instant::now();
     let fr = f.frame();
+    println!("MEASURED {name}: the frame {:.0} ms", clock.elapsed().as_secs_f64() * 1e3);
     let png = pixel_core::png::encode::encode_rgba(fr.width, fr.height, &fr.rgba).expect("png");
     std::fs::write(evidence().join(format!("frames/{name}.png")), png).expect("write png");
     if let vugface_core::make::Said::Checked(c) = &f.v.make.shown.as_ref().unwrap().said {
@@ -59,4 +61,12 @@ fn frames_of_item_2() {
 fn frames_of_item_3() {
     shot("03-shaft-turned", (640.0, 430.0), Dialect::LinuxCnc);
     shot("03-shaft-wrong-way-round", (640.0, 430.0), Dialect::LinuxCnc);
+}
+
+#[test]
+#[ignore = "writes frames"]
+fn frames_of_item_4() {
+    shot("04-bracket-printed", (700.0, 470.0), Dialect::Marlin);
+    shot("04-cap-in-the-air", (700.0, 470.0), Dialect::Marlin);
+    shot("04-cap-printed", (700.0, 470.0), Dialect::Marlin);
 }

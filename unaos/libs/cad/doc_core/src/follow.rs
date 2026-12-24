@@ -36,9 +36,16 @@ pub enum FromOp {
     Drill { peck: f64, tool: u32, feeds: Feeds },
     Pocket { stepover: f64, chord: f64, climb: bool, tool: u32, feeds: Feeds },
     Contour { chord: f64, tool: u32, feeds: Feeds },
+    /// MAKE-PRINT (SR1961): `slice <id> on=<body> <a slice's figures> chord= [overhang=<deg>] [air=<mm2>] [up=[x y z]]`: the body meshed
+    /// within `chord`, `up` of the design upwards, its lowest point on the bed and its box in the bed's middle.
+    Slice { chord: f64, up: [f64; 3], print: make_core::print::Print },
     /// MAKE-TURN (SR1959): [`crate::turning`]. Feeds are mm a turn.
     Turn { step: f64, leave: f64, chord: f64, from: Option<f64>, to: Option<f64>, flip: bool, tool: u32, feed: f64, finish: f64, rpm: f64 },
 }
+
+/// How far a printed wall may lean from upright, and how much of a layer may hang, where the document does not say: degrees, mm2.
+pub const OVERHANG: f64 = 45.0;
+pub const AIR: f64 = 1.0;
 
 /// What replay lends: the document, the body as it stands, the holes as placed, and an extrude's solved profile with its frame.
 pub(crate) struct Lent<'a> {
@@ -313,7 +320,7 @@ pub(crate) fn follow(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol)
             }
             Ok((ops, Vec::new()))
         }
-        FromOp::Turn { .. } => Err(Fault::NotSweep),
+        FromOp::Turn { .. } | FromOp::Slice { .. } => Err(Fault::NotSweep),
         FromOp::Contour { chord, tool, feeds } => {
             if !(*chord > tol.lin) {
                 return Err(Fault::Make(make_core::Refusal::BadParameter { what: "chord not positive" }));
@@ -337,7 +344,56 @@ pub(crate) fn made(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol) -
     if let FromOp::Turn { .. } = how {
         return crate::turning::turned(lent, how, on, m, tol).map(|(p, n, at)| (p, n, Some(at)));
     }
+    if let FromOp::Slice { chord, up, print } = how {
+        return printed(lent, on, *chord, *up, print, m, tol).map(|(p, n, at)| (p, n, Some(at)));
+    }
     let (ops, notes) = follow(lent, how, on, m, tol)?;
     let p = crate::make::generate_all(&ops, m, make_core::Tol { lin: tol.lin, ang: tol.ang }).map_err(Fault::Make)?;
     Ok((p, notes, None))
+}
+
+/// The body `on` stands in, sliced (MAKE-PRINT SR1961).
+fn printed(lent: &Lent, on: &str, chord: f64, up: [f64; 3], print: &make_core::print::Print, m: &Machine, tol: Tol) -> Result<(make_core::Program, Vec<String>, Frame), Fault> {
+    let home = crate::make::body_of(lent.doc, on);
+    let body = &lent.bodies.iter().find(|b| b.id == home).ok_or(Fault::Upstream(home.into()))?.brep;
+    if !(chord > tol.lin) {
+        return Err(Fault::Make(make_core::Refusal::BadParameter { what: "chord not positive" }));
+    }
+    let z = Vec3::new(up[0], up[1], up[2]);
+    if !(z.mag() > tol.lin) {
+        return Err(no(String::from("up= is the way of the design that stands upwards on the bed, as [0 0 1]; give it a length")));
+    }
+    let t = brep_core::tessellate(body, chord, tol).map_err(|_| no(String::from("the body cannot be laid out in triangles for the printer; change its shape a little")))?.mesh;
+    // Turned with the design's x across the bed where it can be.
+    let x = if libm::fabs(z.x) < 0.9 * z.mag() { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::new(0.0, 1.0, 0.0) };
+    let at = Frame::new(Vec3::ZERO, z, x).map_err(Fault::Brep)?;
+    let (mut lo, mut hi) = (Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY), Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY));
+    for p in &t.positions {
+        let (x, y, z) = at.local(*p);
+        (lo, hi) = (Vec3::new(lo.x.min(x), lo.y.min(y), lo.z.min(z)), Vec3::new(hi.x.max(x), hi.y.max(y), hi.z.max(z)));
+    }
+    let (size, bed) = (hi - lo, m.envelope);
+    let room = bed.max - bed.min;
+    if size.x > room.x || size.y > room.y || size.z > bed.max.z {
+        return Err(no(alloc::format!("the body stands {} by {} by {} mm on the bed, and the printer reaches {} by {} by {}; turn it with up=, split it, or use a larger printer", mm(size.x), mm(size.y), mm(size.z), mm(room.x), mm(room.y), mm(bed.max.z))));
+    }
+    // The bed's middle under the box's, the lowest point at 0.
+    let (a, b) = ((lo + hi) * 0.5, (bed.min + bed.max) * 0.5);
+    let at = Frame { o: at.at(a.x - b.x, a.y - b.y, lo.z), ..at };
+    let q = |i: u32| {
+        let (x, y, z) = at.local(t.positions[i as usize]);
+        Vec3::new(x, y, z)
+    };
+    let tris: Vec<[Vec3; 3]> = t.triangles.iter().map(|t| [q(t[0]), q(t[1]), q(t[2])]).collect();
+    let mt = make_core::Tol { lin: tol.lin, ang: tol.ang };
+    let (p, ls) = make_core::slice::slice_standing(&tris, print, m, mt).map_err(Fault::Make)?;
+    let mut notes = Vec::new();
+    if let Some(l) = ls.iter().find(|l| l.degenerate.is_some()) {
+        notes.push(alloc::format!("at {} mm the body is too thin for all its perimeters=, and fewer are laid there; ask for fewer, or use a smaller width=", mm(l.z)));
+    }
+    let short = size.z - ls.last().map_or(0.0, |l| l.z);
+    if short > 0.1 * print.params.layer_h {
+        notes.push(alloc::format!("the top {} mm are less than a layer and are not printed", mm(short)));
+    }
+    Ok((p, notes, at))
 }

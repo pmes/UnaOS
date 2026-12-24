@@ -121,7 +121,7 @@ pub fn key<X: Face>(view: &mut View<X>, k: &str) -> Option<bool> {
     let doc = d.journal.doc.clone();
     let r = replay(&doc, doc.tol);
     let ops = |id: &str| doc.stmts.iter().any(|s| matches!(s.plain(), doc_core::Stmt::Op { id: o, .. } | doc_core::Stmt::From { id: o, .. } if o == id));
-    let notes = r.notes.iter().filter(|n| ops(&n.1)).map(|n| format!("{}: {}", n.1, n.2)).collect();
+    let mut notes: Vec<String> = r.notes.iter().filter(|n| ops(&n.1)).map(|n| format!("{}: {}", n.1, n.2)).collect();
     let (moves, said) = match r.program {
         Some(p) => {
             view.make.job = Some(Job { doc: doc.clone(), work: view.make.work });
@@ -129,12 +129,12 @@ pub fn key<X: Face>(view: &mut View<X>, k: &str) -> Option<bool> {
             let mut moves = p.moves;
             if let Some(f) = r.make_at {
                 for mv in &mut moves {
-                    if let Move::Rapid { to } | Move::Linear { to, .. } = mv {
+                    if let Move::Rapid { to } | Move::Linear { to, .. } | Move::Extrude { to, .. } = mv {
                         *to = f.at(to.x, to.y, to.z);
                     }
                 }
             }
-            (moves, Said::Checking(0.0))
+            (few_layers(moves, &mut notes), Said::Checking(0.0))
         }
         None => {
             let why = r.failures.iter().find(|f| ops(&f.id)).map(|f| format!("{}: {}", f.id, f.fault.words()));
@@ -144,6 +144,45 @@ pub fn key<X: Face>(view: &mut View<X>, k: &str) -> Option<bool> {
     };
     view.make.shown = Some(Shown { doc, moves, notes, said });
     Some(true)
+}
+
+/// How many of a printed part's layers are drawn at most.
+const LAYERS: usize = 25;
+
+/// A printed part's beads as they are drawn: one layer in several, no more than [`LAYERS`], the last one with them, and none of the ways
+/// between beads. Any other program as it is.
+fn few_layers(moves: Vec<Move>, notes: &mut Vec<String>) -> Vec<Move> {
+    let starts: Vec<usize> = (0..moves.len()).filter(|&i| matches!(&moves[i], Move::Comment(c) if c.starts_with("layer "))).collect();
+    if !moves.iter().any(|m| matches!(m, Move::Extrude { .. })) || starts.is_empty() {
+        return moves;
+    }
+    let every = starts.len().div_ceil(LAYERS);
+    if every > 1 {
+        notes.push(format!("one layer in {every} is drawn, of {}", starts.len()));
+    }
+    let mut out = Vec::new();
+    for (k, &a) in starts.iter().enumerate() {
+        if (starts.len() - 1 - k) % every != 0 {
+            continue;
+        }
+        // (The filament is drawn back where the layer below ended: before the first way, nothing.)
+        let (mut from, mut here) = (None, false);
+        for m in &moves[a..starts.get(k + 1).copied().unwrap_or(moves.len())] {
+            match m {
+                // The way to a bead: nothing is drawn to where it starts.
+                Move::Rapid { to } => (from, here) = (Some(*to), true),
+                Move::Extrude { .. } if here => {
+                    if let Some(to) = from.take() {
+                        out.extend([Move::Home, Move::Rapid { to }]);
+                    }
+                    out.push(m.clone());
+                }
+                _ => {}
+            }
+        }
+        out.push(Move::Home);
+    }
+    out
 }
 
 /// The lines down the left: (the sentence, whether it is a refusal).
@@ -159,7 +198,11 @@ pub fn lines<X: Face>(view: &View<X>) -> Vec<(String, bool)> {
         Said::Checked(c) => {
             let mm3 = |v: f64| doc_core::f64_text(libm::round(v));
             let min = libm::ceil(c.stats().time_s / 60.0).max(1.0);
-            out.push((format!("checked: {} moves, at most {min} min of moving, {} mm3 off, {} mm3 left on beyond the part", s.moves.len(), mm3(c.removed()), mm3(c.left())), false));
+            if c.laid() > 0.0 {
+                out.push((format!("checked: {} moves, at most {min} min of moving, {} mm3 of plastic", c.program().moves.len(), mm3(c.laid())), false));
+            } else {
+            out.push((format!("checked: {} moves, at most {min} min of moving, {} mm3 off, {} mm3 left on beyond the part", c.program().moves.len(), mm3(c.removed()), mm3(c.left())), false));
+            }
             out.push(("not checked:".to_string(), false));
             out.extend(c.unchecked().iter().map(|w| (format!("- {w}"), false)));
         }

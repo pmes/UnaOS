@@ -38,6 +38,8 @@ pub struct Setup {
     pub under: f64,
     /// MAKE-TURN (SR1959): how much of the bar a lathe's chuck holds, from the bar's own end; 0: not said, and nothing is turned.
     pub chuck: f64,
+    /// MAKE-PRINT (SR1961): the figures a printed part is held to; None: nothing is printed.
+    pub print: Option<crate::print::Print>,
 }
 
 /// What the caller allows a check to use. `cell` defaults to DC / 8 of the smallest tool. `part_err` is how far the part's triangles
@@ -65,7 +67,7 @@ pub struct Forecast {
 ///
 /// ```compile_fail,E0451
 /// fn forge(p: make_core::Program, stats: make_core::Stats) -> make_core::Checked {
-///     make_core::Checked { program: p, stats, removed: 0.0, left: 0.0, cell: 1.0, sees_face: 0.0, sees_edge: 0.0, unchecked: Vec::new() }
+///     make_core::Checked { program: p, stats, removed: 0.0, left: 0.0, laid: 0.0, cell: 1.0, sees_face: 0.0, sees_edge: 0.0, unchecked: Vec::new() }
 /// }
 /// ```
 #[derive(Clone, Debug)]
@@ -74,6 +76,7 @@ pub struct Checked {
     stats: Stats,
     removed: f64,
     left: f64,
+    laid: f64,
     cell: f64,
     sees_face: f64,
     /// The part of a cell a nick at an edge must be deeper than: `SEES_EDGE`, 0 where the part is held by its own surface.
@@ -94,6 +97,10 @@ impl Checked {
     }
     pub fn left(&self) -> f64 {
         self.left
+    }
+    /// The plastic a printer lays (units cubed); 0 where nothing is printed.
+    pub fn laid(&self) -> f64 {
+        self.laid
     }
     pub fn cell(&self) -> f64 {
         self.cell
@@ -209,6 +216,10 @@ pub fn forecast(p: &Program, m: &Machine, part: &[[Vec3; 3]], limits: &Limits, t
     if m.kind == MachineKind::Lathe2 {
         return crate::lathe::frame(p, m, part, limits, tol);
     }
+    if m.kind == MachineKind::Fdm3 {
+        // The printer's own figures: `Setup::print`, which a forecast without a setup does not have ([`verify`] forecasts with it).
+        return Ok(Forecast { cell: limits.part_err, nodes: p.moves.len() as u64, work: 200 * p.moves.len() as u64 });
+    }
     frame(p, m, part, limits, tol).map(|f| f.1)
 }
 
@@ -233,13 +244,23 @@ pub fn verify_watched(
     if let Some(r) = bad.into_iter().next() {
         return Err(r);
     }
-    let st = m.stock.ok_or(Refusal::NotCheckable { what: "no stock" })?;
     if part.is_empty() {
         return Err(Refusal::NotCheckable { what: "no part" });
     }
     if !closed(part) {
         return Err(Refusal::NotCheckable { what: "part not closed" });
     }
+    if m.kind == MachineKind::Fdm3 {
+        let print = setup.print.ok_or(Refusal::NotCheckable { what: "no printing figures" })?;
+        let fc = crate::print::frame(p, &print, part, limits)?;
+        if fc.work > limits.max_work {
+            return Err(Refusal::CheckTooLarge { needs: fc.work, max: limits.max_work });
+        }
+        let h = crate::print::hold(p, &print, part, tol, watch)?;
+        let unchecked = crate::print::unchecked(&print);
+        return Ok(Checked { program: p.clone(), stats, removed: 0.0, left: 0.0, laid: h.laid, cell: fc.cell, sees_face: print.params.width, sees_edge: 0.0, unchecked });
+    }
+    let st = m.stock.ok_or(Refusal::NotCheckable { what: "no stock" })?;
     let by = part.iter().flatten().map(|q| outside(&st, *q, tol)).fold(0.0, f64::max);
     if by > limits.part_err + tol.lin {
         return Err(Refusal::PartOutsideStock { by });
@@ -251,7 +272,7 @@ pub fn verify_watched(
         }
         let h = crate::lathe::hold(p, m, part, limits, fc.cell, tol, watch)?;
         let unchecked = crate::lathe::unchecked(h.sees, fc.cell);
-        return Ok(Checked { program: p.clone(), stats, removed: h.removed, left: h.left, cell: fc.cell, sees_face: h.sees, sees_edge: 0.0, unchecked });
+        return Ok(Checked { program: p.clone(), stats, removed: h.removed, left: h.left, laid: 0.0, cell: fc.cell, sees_face: h.sees, sees_edge: 0.0, unchecked });
     }
     let (f, fc, params) = frame(p, m, part, limits, tol)?;
     if fc.work > limits.max_work {
@@ -301,7 +322,7 @@ pub fn verify_watched(
         return Err(Refusal::Gouge { at: spoiled.per_move[k].at, deep: b.deep, x: b.at.x, y: b.at.y, z: b.at.z });
     }
     let left = (cut.remaining_mm3() - part_volume).max(0.0);
-    let mut c = Checked { program: p.clone(), stats, removed: cut.removed_mm3, left, cell: fc.cell, sees_face, sees_edge: SEES_EDGE, unchecked: Vec::new() };
+    let mut c = Checked { program: p.clone(), stats, removed: cut.removed_mm3, left, laid: 0.0, cell: fc.cell, sees_face, sees_edge: SEES_EDGE, unchecked: Vec::new() };
     c.unchecked = unchecked(&c, m);
     Ok(c)
 }

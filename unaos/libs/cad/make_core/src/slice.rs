@@ -379,6 +379,11 @@ const SLICE_CHORD: f64 = 0.05;
 
 /// The soup's layers with their islands and named degenerates.
 pub fn layers(tris: &[[Vec3; 3]], p: &SliceParams, tol: Tol) -> Result<Vec<Layer>, Refusal> {
+    cut(tris, p, tol).map(|c| c.0)
+}
+
+/// The layers, and each one's walls, island by island.
+fn cut(tris: &[[Vec3; 3]], p: &SliceParams, tol: Tol) -> Result<(Vec<Layer>, Vec<Vec<Walls>>), Refusal> {
     p.check(tol)?;
     if tris.is_empty() {
         return Err(Refusal::SliceInvalid { what: "empty triangle soup" });
@@ -393,7 +398,7 @@ pub fn layers(tris: &[[Vec3; 3]], p: &SliceParams, tol: Tol) -> Result<Vec<Layer
             zmax = zmax.max(v.z);
         }
     }
-    let mut out = Vec::new();
+    let (mut out, mut all) = (Vec::new(), Vec::new());
     let mut k = 0usize;
     loop {
         let top = zmin + p.first_layer + (k as f64) * p.layer_h;
@@ -408,12 +413,13 @@ pub fn layers(tris: &[[Vec3; 3]], p: &SliceParams, tol: Tol) -> Result<Vec<Layer
             degenerate = Some("perimeter collapsed");
         }
         out.push(Layer { index: k, z: top, height: h, islands: isl, degenerate });
+        all.push(w);
         k += 1;
     }
     if out.is_empty() {
         return Err(Refusal::SliceInvalid { what: "part thinner than the first layer" });
     }
-    Ok(out)
+    Ok((out, all))
 }
 
 /// The move list under construction: the position, the absolute E.
@@ -481,7 +487,24 @@ pub fn slice(tris: &[[Vec3; 3]], p: &SliceParams, m: &Machine, tol: Tol) -> Resu
         return Err(Refusal::SliceInvalid { what: "machine is not an FDM printer" });
     }
     m.tool(p.tool).ok_or(Refusal::UnknownTool { at: 0, tool: p.tool })?;
-    let ls = layers(tris, p, tol)?;
+    let (ls, all) = cut(tris, p, tol)?;
+    Ok(lay(&ls, &all, p, m))
+}
+
+/// [`slice`], and what it is held to (MAKE-PRINT SR1961): refused where a layer would start in the air; the layers with it.
+pub fn slice_standing(tris: &[[Vec3; 3]], q: &crate::print::Print, m: &Machine, tol: Tol) -> Result<(Program, Vec<Layer>), Refusal> {
+    let p = &q.params;
+    if m.kind != MachineKind::Fdm3 {
+        return Err(Refusal::SliceInvalid { what: "machine is not an FDM printer" });
+    }
+    m.tool(p.tool).ok_or(Refusal::UnknownTool { at: 0, tool: p.tool })?;
+    let (ls, all) = cut(tris, p, tol)?;
+    crate::print::standing(&ls, q)?;
+    Ok((lay(&ls, &all, p, m), ls))
+}
+
+/// The moves that lay the layers.
+fn lay(ls: &[Layer], all: &[Vec<Walls>], p: &SliceParams, m: &Machine) -> Program {
     let mut w = Writer { moves: Vec::new(), pos: None, e: 0.0, p: *p };
     w.moves.push(Move::Comment(format!("VUGMAKESLICE: {} layers", ls.len())));
     if m.loaded != Some(p.tool) {
@@ -492,14 +515,13 @@ pub fn slice(tris: &[[Vec3; 3]], p: &SliceParams, m: &Machine, tol: Tol) -> Resu
     w.moves.push(Move::Home);
     w.moves.push(Move::SetE { e: 0.0 });
     let n = ls.len();
-    for l in &ls {
+    for (l, all) in ls.iter().zip(all) {
         w.moves.push(Move::Comment(format!("layer {} z={:.4}", l.index, l.z)));
         let feed = if l.index == 0 { p.first_layer_feed } else { p.print_feed };
         let solid = l.index < p.bottom_layers as usize || l.index + p.top_layers as usize >= n;
         let density = if solid { 1.0 } else { p.density };
         let angle = if l.index % 2 == 0 { PI * 0.25 } else { PI * 0.75 };
-        for isl in &l.islands {
-            let wl = walls(isl, l.z, p, tol)?;
+        for wl in all {
             for lp in &wl.perimeters {
                 w.travel(lp[0], l.z);
                 for i in 1..=lp.len() {
@@ -523,5 +545,12 @@ pub fn slice(tris: &[[Vec3; 3]], p: &SliceParams, m: &Machine, tol: Tol) -> Resu
     w.moves.push(Move::Heat { heater: Heater::Bed, celsius: 0.0, wait: false });
     let mut prog = Program::new(m.units);
     prog.moves = w.moves;
-    Ok(prog)
+    prog
+}
+
+/// The layers, and the area inside each one's walls: what the infill fills (MAKE-PRINT SR1961).
+pub(crate) fn layers_inside(tris: &[[Vec3; 3]], p: &SliceParams, tol: Tol) -> Result<(Vec<Layer>, Vec<f64>), Refusal> {
+    let (ls, all) = cut(tris, p, tol)?;
+    let inside = all.iter().map(|w| w.iter().flat_map(|w| &w.boundary).map(|l| signed_area2(l)).sum::<f64>().max(0.0)).collect();
+    Ok((ls, inside))
 }

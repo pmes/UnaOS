@@ -71,7 +71,7 @@ fn what_spoilt_the_part_in_silence_is_refused() {
     assert!(refused(&through).contains("goes 2 mm below the stock"));
     let (d, r, c) = go(&format!("setup under=3\n{through}"));
     let c = c.expect("the hole");
-    assert_eq!(setup_of(&d), Setup { under: 3.0, chuck: 0.0 });
+    assert_eq!(setup_of(&d), Setup { under: 3.0, chuck: 0.0, print: None });
     // pi 9 10 in the stock: the point is below it.
     assert!((c.removed() / (90.0 * core::f64::consts::PI) - 1.0).abs() < 0.02, "{}", c.removed());
     assert_eq!(c.program(), r.program.as_ref().unwrap());
@@ -124,7 +124,7 @@ fn the_setup_line_reads_and_writes_back() {
     assert_eq!(no("setup under=-1"), What::BadValue { key: "under".into() });
     // A figure a param drives.
     let t = format!("{}param gap value=2\nsetup under=(gap + 1)\n", TOP);
-    assert_eq!(setup_of(&read(&t).unwrap()), Setup { under: 3.0, chuck: 0.0 });
+    assert_eq!(setup_of(&read(&t).unwrap()), Setup { under: 3.0, chuck: 0.0, print: None });
 }
 
 /// What replay's arithmetic adds to an edit: the check of a long program beside making it.
