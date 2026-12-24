@@ -36,6 +36,8 @@ struct Disk {
     bin: Option<Bin>,
     /// Entries looked at, one by one.
     looks: std::cell::Cell<usize>,
+    /// Folders listed for the window.
+    lists: usize,
 }
 
 /// A Trash that writes down what it is asked; `no`: what it refuses.
@@ -73,7 +75,7 @@ impl Disk {
         m.counted("/Letters/one.txt", 8, 3_000, NOW);
         m.counted("/plan.pdf", 700, 350_000, NOW - 86_400 * 3);
         let count = Count::new(m.costs, CFG);
-        Disk { vol: m.into(), folder: "/".into(), model: None, count, slow: false, walks: 0, gone: vec![], refused: vec![], news: None, opened: vec![], heard: None, bin: None, looks: 0.into() }
+        Disk { vol: m.into(), folder: "/".into(), model: None, count, slow: false, walks: 0, gone: vec![], refused: vec![], news: None, opened: vec![], heard: None, bin: None, looks: 0.into(), lists: 0 }
     }
     fn shown(&mut self, folder: &str) {
         if self.folder != folder {
@@ -90,6 +92,7 @@ impl usage_core::fresh::Changes for Disk {
 
 impl Files for Disk {
     fn list(&mut self, folder: &str) -> Result<Vec<Row>, String> {
+        self.lists += 1;
         let mut v = self.vol.borrow_mut().list(folder).map_err(|_| String::from("not a folder"))?;
         v.sort_by_key(|e| (e.kind != Kind::Dir, e.name.clone()));
         self.shown(folder);
@@ -715,9 +718,11 @@ fn bysize_a_delete_looks_at_nothing_but_where_it_was() {
     r.key(Key::Down);
     assert_eq!(r.w.by_size().unwrap().selected.iter().next().unwrap(), "/Trip", "41 files and two folders");
     r.d.looks.set(0);
+    r.d.lists = 0;
     r.key(Key::Delete);
-    // The folder it left; it went to a Trash this window does not show.
-    assert_eq!((r.d.looks.get(), r.d.walks), (1, walks));
+    // The folder it left; it went to a Trash this window does not show. The folder shown is listed once, for the list; nothing else is
+    // listed and nothing walked.
+    assert_eq!((r.d.looks.get(), r.d.lists, r.d.walks), (1, 1, walks));
     let trip = 9_000 + (100..140).sum::<u64>();
     assert_eq!(total(&r), (all.0 - trip, all.1 - 44));
     assert!(r.w.by_size().unwrap().stale.is_none() && !r.w.by_size().unwrap().crumbs().contains(words::OUT_OF_DATE));
