@@ -1,0 +1,16 @@
+The touched crates' suites. matrix-view and quartzite with --features gtk, under Xvfb.
+Once at b7181bd67:
+usage_core passed 128, failed 0, ignored 0
+thumb_core passed 73, failed 0, ignored 4
+text_host passed 87, failed 0, ignored 0
+matrix passed 179, failed 1 (thumbexif_first_then_always_the_real_one: a race in the product since SR1609, cured in SR1925), ignored 21
+matrix-view passed 5, failed 0, ignored 0
+quartzite passed 59, failed 0, ignored 1
+una passed 6, failed 0, ignored 0
+Again at 526af0431 (the last commit with code; it changes handlers/matrix alone) for what carries it:
+matrix passed 183, failed 0, ignored 21
+matrix-view passed 5, failed 0, ignored 0
+una passed 6, failed 0, ignored 0
+Compiled with their tests and not run, at b7181bd67: aether, stria, amber_bytes, facet, lumen, stria-view, facet-view, vug-view, una-installer, phonolite,
+pulse, trash_core, export_core, fit_core: rc=0; lumen and una-installer again at 526af0431: rc=0.
+Ignored are measures and probes. Not compiled: anything AppKit, the kernel.
