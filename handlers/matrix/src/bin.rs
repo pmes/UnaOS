@@ -8,18 +8,24 @@
 //! - any other: `.Trash` at the root of the volume it is on; where that cannot be made, it is refused and stays.
 //!
 //! So a thing only ever changes its folder, by ONE rename on its own disk: nothing is copied, and [`HostFs`] cannot remove a
-//! file (trash_core asks it to only when the Trash is emptied, which this window never does). A rename goes over nothing
-//! ([`rename_new`]). Two windows take turns by a lock on the folder that holds the Trash, so neither loses the other's note.
+//! file: emptying is [`crate::empty`]'s alone, on a thread (SR1858). A rename goes over nothing ([`rename_new`]). Two windows take turns by a lock on the folder that holds the Trash, so neither loses the other's note.
 
+use std::collections::BTreeSet;
 use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant, SystemTime};
 
 use trash_core::{Attr, Ctx, INDEX, Node, TrashFs, join, trash_dir};
-use usage_core::trash::{self, Bin, Taken};
+use usage_core::browse::Known;
+use usage_core::model::{Config, Usage};
+use usage_core::trash::{self, Agreed, Bin, Emptied, Frees, Taken, Thing, Weight, Weights};
+use usage_core::{Facts, Held};
 
+use crate::browser::Sizes;
+use crate::empty::{Hook, clear};
 use crate::volume::StdVolume;
 
 /// How long one window waits for another at the same Trash.
@@ -31,9 +37,35 @@ pub struct HostTrash {
     home: Option<PathBuf>,
     /// The disk a thing is on ([`dev`]; a test says its own).
     dev: fn(&Path) -> Result<u64, String>,
+    /// The Trashes this window has put things in, beside those it would put the next one in.
+    used: BTreeSet<String>,
+    /// What was last said to be in them, each with the walk of its Trash, and those walks.
+    shown: Vec<(usize, Thing)>,
+    counts: Vec<Count>,
+    /// It is being emptied.
+    job: Option<Receiver<Emptied>>,
+    /// A test's: told of each thing before it is removed.
+    #[cfg_attr(not(test), allow(dead_code))]
+    hook: Option<Hook>,
 }
 
-fn words(e: std::io::Error) -> String {
+/// One Trash, counted.
+struct Count {
+    sizes: Sizes,
+    /// What its notes hold.
+    notes: u64,
+}
+
+/// The number a file has on this computer.
+pub(crate) fn id_of(ino: u64, dev: u64) -> u64 {
+    ino ^ dev.rotate_left(48)
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+pub(crate) fn words(e: std::io::Error) -> String {
     match e.kind() {
         ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => "this may not be changed here".into(),
         ErrorKind::CrossesDevices => "it is on another disk than the Trash".into(),
@@ -51,7 +83,7 @@ impl HostTrash {
     /// The window's `root`, and the person's home folder if there is one.
     pub fn new(root: PathBuf, home: Option<PathBuf>) -> HostTrash {
         let whole = |p: PathBuf| std::fs::canonicalize(&p).unwrap_or(p);
-        HostTrash { root: whole(root), home: home.map(whole), dev }
+        HostTrash { root: whole(root), home: home.map(whole), dev, used: BTreeSet::new(), shown: Vec::new(), counts: Vec::new(), job: None, hook: None }
     }
 
     /// This process's person's.
@@ -86,19 +118,38 @@ impl HostTrash {
         if dev(abs).map_err(|_| String::from("it is no longer there"))? != on {
             return Err("it is the place of another disk".into());
         }
+        Ok(self.home_for(abs, folder, on))
+    }
+
+    /// The same for what is, or would be, `abs` in `folder` on the disk `on`.
+    fn home_for(&self, abs: &Path, folder: &Path, on: u64) -> PathBuf {
+        let dev = self.dev;
         if let Some(h) = self.home.as_ref().filter(|h| abs.starts_with(h) && abs != h.as_path() && dev(h) == Ok(on)) {
-            return Ok(h.clone());
+            return h.clone();
         }
         let mut top = folder;
         while let Some(up) = top.parent().filter(|up| dev(up) == Ok(on)) {
             top = up;
         }
-        Ok(top.to_path_buf())
+        top.to_path_buf()
+    }
+
+    /// The Trashes a Delete here can go to, and went to.
+    fn homes(&self) -> BTreeSet<String> {
+        let mut v = self.used.clone();
+        let next = (self.dev)(&self.root).map(|on| self.home_for(&self.root.join("x"), &self.root, on));
+        v.extend(self.home.iter().cloned().chain(next).filter_map(|h| h.to_str().map(String::from)));
+        v
+    }
+
+    /// `path`, a whole one, as the window names it: from its own folder on, where it is in it.
+    fn name_of(&self, path: &str) -> String {
+        Path::new(path).strip_prefix(&self.root).ok().and_then(Path::to_str).unwrap_or(path).into()
     }
 }
 
 /// Alone at the Trash of `home`, until it is let go of.
-fn turn(home: &Path) -> Result<File, String> {
+pub(crate) fn turn(home: &Path) -> Result<File, String> {
     let f = File::open(home).map_err(words)?;
     let began = Instant::now();
     loop {
@@ -113,7 +164,7 @@ fn turn(home: &Path) -> Result<File, String> {
 
 /// Notes about what is no longer in the Trash (somebody cleared it by hand) go, so that a thing of the same name that comes now is
 /// not later put back where that one was.
-fn forget_what_is_gone(home: &str) -> Result<(), String> {
+pub(crate) fn forget_what_is_gone(home: &str) -> Result<(), String> {
     let index = join(&trash_dir(home), INDEX);
     let Some(b) = HostFs.read_file(&index) else { return Ok(()) };
     let text = String::from_utf8(b).map_err(|_| "the Trash's notes cannot be read")?;
@@ -125,19 +176,110 @@ fn forget_what_is_gone(home: &str) -> Result<(), String> {
 
 impl Bin for HostTrash {
     fn take(&mut self, path: &str) -> Result<Taken, String> {
+        if self.job.is_some() {
+            return Err(trash::BUSY.into());
+        }
         let abs = self.abs(path)?;
         let home = self.home_of(&abs)?;
         let (Some(at), Some(home)) = (abs.to_str(), home.to_str()) else { return Err("its name is not text".into()) };
         let _turn = turn(Path::new(home))?;
         forget_what_is_gone(home)?;
         let user = std::env::var("USER").unwrap_or_default();
-        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let t = trash::take(&mut HostFs, &Ctx { home, user: &user, now }, at, path)?;
+        let t = trash::take(&mut HostFs, &Ctx { home, user: &user, now: now() }, at, path)?;
+        self.used.insert(home.into());
         Ok(Taken { now: self.named(home, &t.name), ..t })
     }
     fn put_back(&mut self, t: &Taken) -> Result<(), String> {
+        if self.job.is_some() {
+            return Err(trash::BUSY.into());
+        }
         let _turn = turn(Path::new(&t.home))?;
         trash::put_back(&mut HostFs, t)
+    }
+
+    fn things(&mut self) -> Result<Vec<Thing>, String> {
+        (self.shown, self.counts) = (Vec::new(), Vec::new());
+        let mut disk = StdVolume::new("/");
+        for home in self.homes() {
+            let dir = trash_dir(&home);
+            // One that is not there, not a folder, or another person's.
+            let Some(names) = HostFs.stat(&dir).filter(|n| n.dir).and_then(|_| std::fs::read_dir(&dir).ok()) else { continue };
+            let notes = trash_core::entries(&mut HostFs, &home);
+            let mut known: std::collections::HashMap<&str, &trash_core::Entry> = std::collections::HashMap::new();
+            // Of two notes of one name the first is what trash_core puts back by.
+            notes.iter().for_each(|e| drop(known.entry(e.name.as_str()).or_insert(e)));
+            for name in names.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| n != INDEX) {
+                let at = join(&dir, &name);
+                let Some(facts) = disk.facts(&at) else { continue };
+                let e = known.get(name.as_str());
+                let taken = Taken {
+                    path: e.map_or(String::new(), |e| self.name_of(&e.orig)),
+                    now: self.named(&home, &name),
+                    when: e.map_or(0, |e| e.when),
+                    home: home.clone(),
+                    name,
+                    made: false,
+                };
+                self.shown.push((self.counts.len(), Thing { taken, at, facts, order: self.shown.len() }));
+            }
+            let notes = disk.facts(&join(&dir, INDEX)).map_or(0, |f| f.own.count());
+            let config = Config { now: now(), old_days: None, old_min_blocks: 0, whole_volume: false };
+            self.counts.push(Count { sizes: Sizes::new("/".into(), &dir, config), notes });
+        }
+        Ok(self.shown.iter().map(|s| s.1.clone()).collect())
+    }
+
+    fn sizes(&mut self) -> Weights<'_> {
+        self.counts.iter_mut().for_each(|c| c.sizes.frame(true));
+        let file = |f: &Facts| Weight { blocks: f.own.count(), items: 1, done: true };
+        let each = self.shown.iter().map(|(c, t)| match t.facts.kind {
+            matrix_core::Kind::Dir => self.counts[*c].sizes.counted(&t.at).map(|t| Weight { blocks: t.blocks, items: t.items, done: t.done }),
+            _ => Some(file(&t.facts)),
+        });
+        let each: Vec<Option<Weight>> = each.collect();
+        let (mut all, mut whole, mut trees) = (0, true, Vec::new());
+        let mut linked = self.shown.iter().any(|(_, t)| t.facts.link_id.is_some());
+        for c in &self.counts {
+            match c.sizes.known() {
+                Known::Whole(u) => {
+                    let top: &usage_core::Node = &u.nodes[u.root];
+                    all += top.blocks.saturating_sub(top.own + c.notes);
+                    linked |= top.linked;
+                    trees.push(u as &Usage);
+                }
+                _ if c.sizes.stopped() => whole = false,
+                _ => return Weights { unit: 512, now: now(), each, all: None, trees: Vec::new() },
+            }
+        }
+        let all = match (whole, linked) {
+            (false, _) => Frees::AtLeast(each.iter().flatten().map(|w| w.blocks).sum()),
+            (_, true) => Frees::AtMost(all),
+            _ => Frees::Exactly(all),
+        };
+        Weights { unit: 512, now: now(), each, all: Some(all), trees }
+    }
+
+    fn empty(&mut self, yes: Agreed) -> Result<(), String> {
+        if self.job.is_some() {
+            return Err(trash::BUSY.into());
+        }
+        let ((tx, rx), hook) = (channel(), self.hook.take());
+        std::thread::Builder::new()
+            .name("matrix-empty-trash".into())
+            .spawn(move || drop(tx.send(clear(yes.things(), hook))))
+            .map_err(|_| "the computer has too much to do".to_string())?;
+        self.job = Some(rx);
+        Ok(())
+    }
+
+    fn emptied(&mut self) -> Option<Emptied> {
+        let e = match self.job.as_ref()?.try_recv() {
+            Err(TryRecvError::Empty) => return None,
+            Ok(e) => e,
+            Err(TryRecvError::Disconnected) => Emptied::Stopped { removed: 0, left: self.shown.len(), why: "it broke off".into() },
+        };
+        self.job = None;
+        Some(e)
     }
 }
 
@@ -161,7 +303,7 @@ fn rename_new(src: &str, dst: &str) -> std::io::Result<()> {
 /// The host's disk for `trash_core`, by absolute path. It has no identity to write a record on, so the Trash keeps its index.
 struct HostFs;
 
-const NEVER: &str = "this window removes nothing";
+const NEVER: &str = "only the emptying of the Trash removes anything";
 
 impl TrashFs for HostFs {
     /// The thing itself: a link in the Trash's place is no folder.
@@ -260,7 +402,7 @@ mod tests {
         t.put_back(&a).unwrap();
         assert!(p.top.join("home/a.txt").exists());
         // The home folder is on another disk than what is in it: that disk's.
-        let mut t = HostTrash { home: Some(p.top.join("home")), root: p.top.clone(), dev: |p| dev(p).map(|_| !p.ends_with("home") as u64) };
+        let mut t = HostTrash { dev: |p| dev(p).map(|_| !p.ends_with("home") as u64), ..HostTrash::new(p.top.clone(), Some(p.top.join("home"))) };
         assert_eq!(t.home_of(&p.top.join("home/sub")).unwrap_err(), "it is the place of another disk");
         t.dev = |p| dev(p).map(|_| p.components().any(|c| c.as_os_str() == "sub") as u64);
         std::fs::write(p.top.join("home/sub/x"), "x").unwrap();

@@ -16,6 +16,7 @@
 //! | `g`, a click on the mark at the top bar's end | the same folder as a grid of pictures, and back ([`crate::grid`]) |
 //! | Left, Right | in the grid: the thing beside |
 //! | Delete | what is selected goes to the Trash ([`crate::trash`]), here and by size |
+//! | `t`, a click on the bin in the top bar | the Trash as a place ([`crate::place`]), here and by size |
 //! | Ctrl+Z ([`Key::Undo`]) | the last thing that went there comes back, up to [`trash::UNDO`] of them, here and by size |
 //!
 //! | by size | |
@@ -23,8 +24,9 @@
 //! | the by-size view's own keys | ([`crate::face`]); `r` shows the item in the list, selected |
 //! | `u`; Esc or Backspace with nothing left to close | the list, as it was left |
 //!
-//! **Nothing here removes a file.** Delete moves one to the Trash of [`Files::bin`], which can only take and put back; a face
-//! without one answers in words ([`Files::refused`]), and so does everything else the by-size view asks to remove.
+//! **Only one road here removes anything:** the question in the Trash's place, answered "Remove them" ([`crate::trash::Agreed`]). Delete moves a
+//! thing to the Trash of [`Files::bin`]; a face without one answers in words ([`Files::refused`]), and so does everything else the
+//! by-size view asks to remove.
 //!
 //! **A card does not stay for ever.** A surface may not say that the pointer has left it, so a card goes [`LINGER_MS`] after
 //! the last thing a person did and the last news in it. Moving the pointer again brings it back.
@@ -41,7 +43,8 @@ use crate::grid;
 use crate::held::Facts;
 use crate::mend::{Move, Part};
 use crate::model::Usage;
-use crate::trash::{self, Bin, Taken};
+use crate::place::{Does, Place, paint_trash_mark};
+use crate::trash::{self, Bin, Emptied, Taken};
 use crate::treemap::Rect;
 use crate::words;
 
@@ -125,6 +128,9 @@ pub struct Window {
     pressed: Option<(u64, i32, i32)>,
     /// What each Delete took, the last one last, and what the by-size view had counted of it.
     undo: Vec<Vec<(Taken, Option<Part>)>>,
+    /// The Trash's place, while it is what is on the screen; and whether there is one to go to.
+    place: Option<Place>,
+    binned: bool,
 }
 
 fn list_view(w: i32, h: i32, scroll: i32) -> View {
@@ -139,6 +145,11 @@ fn around(w: i32, h: i32) -> Rect {
 /// The mark at the top bar's end: the way to the other of list and grid.
 pub fn mark(w: i32) -> Rect {
     Rect::new(w - 28, 0, 28, BAR_H - 1)
+}
+
+/// The mark of the Trash, beside it.
+pub fn trash_mark(w: i32) -> Rect {
+    Rect::new(w - 56, 0, 28, BAR_H - 1)
 }
 
 fn parent(folder: &str) -> Option<&str> {
@@ -164,6 +175,8 @@ impl Window {
             quiet: 0,
             pressed: None,
             undo: Vec::new(),
+            place: None,
+            binned: files.bin().is_some(),
         })
     }
     pub fn size(&self) -> (i32, i32) {
@@ -178,7 +191,11 @@ impl Window {
     }
     /// The by-size view, while it is on screen.
     pub fn by_size(&self) -> Option<&Face> {
-        self.size.as_ref().filter(|_| self.by_size)
+        self.size.as_ref().filter(|_| self.by_size && self.place.is_none())
+    }
+    /// The Trash's place, while it is on screen.
+    pub fn place(&self) -> Option<&Place> {
+        self.place.as_ref()
     }
     /// The line at the foot.
     pub fn note(&self) -> Option<&str> {
@@ -186,11 +203,15 @@ impl Window {
     }
     /// A card is on screen.
     pub fn carded(&self) -> bool {
-        self.by_size().map_or(self.list.card().is_some(), |f| f.card.is_some())
+        match (&self.place, self.by_size()) {
+            (Some(p), _) => p.pane().card().is_some(),
+            (_, Some(f)) => f.card.is_some(),
+            _ => self.list.card().is_some(),
+        }
     }
     /// The window needs its clock and its frames; false: until the next input nothing changes by itself.
     pub fn waits(&self) -> bool {
-        self.wanted || self.carded() || self.now.saturating_sub(self.quiet) <= DWELL_MS * 2
+        self.wanted || self.place.as_ref().is_some_and(Place::waits) || self.carded() || self.now.saturating_sub(self.quiet) <= DWELL_MS * 2
     }
 
     /// One event. True when the picture may have changed.
@@ -200,15 +221,23 @@ impl Window {
             return self.tick();
         }
         self.quiet = self.now;
+        self.binned = files.bin().is_some();
         if let Input::Resize { w, h } = ev {
             (self.w, self.h) = (w.max(0), h.max(0));
             self.list.resize(list_view(self.w, self.h, self.list.view().scroll), around(self.w, self.h));
             if let Some(f) = &mut self.size {
                 f.input(ev);
             }
+            if let Some(p) = &mut self.place {
+                p.resize(list_view(self.w, self.h, p.pane().view().scroll), around(self.w, self.h));
+            }
             return true;
         }
         let ev = self.counted(ev);
+        // While it asks, nothing else is heard.
+        if self.place.as_ref().is_some_and(|p| p.question().is_some()) {
+            return self.place_input(ev, files);
+        }
         if !matches!(ev, Input::Move { .. } | Input::Release { .. }) {
             self.note = None;
         }
@@ -216,7 +245,108 @@ impl Window {
             self.put_back(files);
             return true;
         }
+        if self.place.is_some() {
+            return self.place_input(ev, files);
+        }
+        let marked = matches!(ev, Input::Press { x, y, .. } if !self.by_size && trash_mark(self.w).contains(x, y));
+        if self.binned && (marked || matches!(ev, Input::Key(Key::Char('t'), _))) {
+            self.go_to_trash(files);
+            return true;
+        }
         if self.by_size { self.size_input(ev, files) } else { self.list_input(ev, files) }
+    }
+
+    /// The Trash's place, over what is on the screen; that is there again when it is left.
+    fn go_to_trash(&mut self, files: &mut dyn Files) {
+        match files.bin().map(|b| b.things()) {
+            Some(Ok(things)) => {
+                self.left();
+                self.place = Some(Place::new(things, list_view(self.w, self.h, 0), around(self.w, self.h)));
+            }
+            Some(Err(why)) => self.note = Some(format!("The Trash cannot be shown: {why}.")),
+            None => {}
+        }
+    }
+
+    fn place_input(&mut self, ev: Input, files: &mut dyn Files) -> bool {
+        let (size, now) = ((self.w, self.h), self.now);
+        let Some(p) = &mut self.place else { return false };
+        match p.input(ev, size, now) {
+            Does::Here(changed) => return changed,
+            Does::Leave => self.place = None,
+            Does::Says(line) => self.note = Some(line.into()),
+            Does::Back(i) => {
+                let t = p.things()[i].taken.clone();
+                if t.path.is_empty() {
+                    self.note = Some(trash::NOWHERE.into());
+                    return true;
+                }
+                // What it holds, where this window's tree does not reach it: from the counted Trash.
+                let at = p.things()[i].at.clone();
+                let part = files.bin().and_then(|b| b.sizes().trees.iter().find_map(|u| Part::from_tree(u, &at)));
+                self.bring_back(alloc::vec![(t, part)], files);
+            }
+            Does::Empty(yes) => match files.bin().map(|b| b.empty(yes)) {
+                Some(Ok(())) => {
+                    p.emptying = true;
+                    self.note = Some(trash::EMPTYING.into());
+                }
+                Some(Err(why)) => self.note = Some(format!("Nothing was removed: {why}.")),
+                None => {}
+            },
+        }
+        true
+    }
+
+    /// The Trash's place shows what is in it now; the steps of undo whose thing is no longer there go.
+    fn trash_again(&mut self, files: &mut dyn Files) {
+        let Some(p) = &mut self.place else { return };
+        if let Some(Ok(things)) = files.bin().map(|b| b.things()) {
+            p.again(things);
+        }
+    }
+
+    /// The Trash was emptied, or some of it: everything that shows it follows.
+    fn after_empty(&mut self, e: &Emptied, files: &mut dyn Files) {
+        self.note = Some(trash::emptied(e));
+        let had: Vec<Taken> = self.place.as_ref().map_or(Vec::new(), |p| p.things().iter().map(|t| t.taken.clone()).collect());
+        if let Some(p) = &mut self.place {
+            p.emptying = false;
+        }
+        self.trash_again(files);
+        if *e == Emptied::Changed {
+            if let Some(p) = &mut self.place {
+                p.asking = !p.things().is_empty();
+            }
+            return;
+        }
+        let stays = |t: &Taken| self.place.as_ref().is_some_and(|p| p.things().iter().any(|x| (&x.taken.home, &x.taken.name) == (&t.home, &t.name)));
+        let gone: Vec<Taken> = had.into_iter().filter(|t| !stays(t)).collect();
+        for step in &mut self.undo {
+            step.retain(|(t, _)| !gone.iter().any(|g| (&g.home, &g.name) == (&t.home, &t.name)));
+        }
+        self.undo.retain(|s| !s.is_empty());
+        let mut dirs: Vec<&str> = gone.iter().filter_map(|t| t.now.as_deref()).map(crate::card::folder_of).collect();
+        dirs.sort();
+        dirs.dedup();
+        if self.size.is_none() && matches!(files.known(), Known::SoFar(_)) {
+            files.mend(&mut |_| false);
+        } else if matches!(e, Emptied::Done(_)) {
+            for dir in dirs {
+                let places = [String::from(dir), matrix_core::join(dir, trash_core::INDEX)];
+                let looked: Vec<(String, Facts)> = places.into_iter().filter_map(|p| files.facts(&p).map(|f| (p, f))).collect();
+                let mut follows = |u: &mut Usage| u.emptied(dir, &looked).is_ok();
+                let sure = self.size.as_mut().is_none_or(|f| f.mended(&mut follows));
+                files.mend(&mut follows);
+                if !sure {
+                    self.count_again(files);
+                }
+            }
+        } else if !dirs.is_empty() {
+            self.count_again(files); // which of it is gone, and how much that was, only a walk says
+        }
+        let gone: Vec<&str> = gone.iter().filter_map(|t| t.now.as_deref()).collect();
+        self.list_again(&gone, &[], files);
     }
 
     /// A press as the second of two in one place, if it is.
@@ -230,6 +360,9 @@ impl Window {
     /// The wheel moved the list by `dy` pixels (down: more than 0).
     pub fn scroll(&mut self, dy: i32) -> bool {
         self.quiet = self.now;
+        if let Some(p) = &mut self.place {
+            return p.question().is_none() && p.scroll(dy, self.now);
+        }
         if self.by_size {
             return false;
         }
@@ -244,11 +377,14 @@ impl Window {
 
     /// A mouse's wheel turned by `notches` (down: more than 0): a row of the grid each, three of the list.
     pub fn wheel(&mut self, notches: i32) -> bool {
-        self.scroll(notches * if self.list.mode() == Mode::Grid { CELL } else { 3 * ROW_H })
+        self.scroll(notches * if self.list.mode() == Mode::Grid && self.place.is_none() { CELL } else { 3 * ROW_H })
     }
 
     /// The pointer has left the window (a surface that can tell says so; else a card's time runs out).
     pub fn left(&mut self) {
+        if let Some(p) = &mut self.place {
+            p.left(self.now);
+        }
         self.list.pointer(None, self.now);
         if let Some(f) = &mut self.size {
             f.input(Input::Move { x: -1, y: -1 });
@@ -260,6 +396,10 @@ impl Window {
         if self.carded() && self.now.saturating_sub(self.quiet) >= LINGER_MS {
             self.left();
             return true;
+        }
+        if let Some(p) = &mut self.place {
+            p.tick(self.now);
+            return false;
         }
         match &mut self.size {
             Some(f) if self.by_size => {
@@ -457,8 +597,8 @@ impl Window {
         }
     }
 
-    /// The one way out of the Trash: `step`, the last thing first; the first of them is selected then. What cannot come stays in the
-    /// Trash, and the line says where.
+    /// The one way out of the Trash, by Ctrl+Z and from its place: `step`, the last thing first; the first of them is selected then. What
+    /// cannot come stays in the Trash, and the line says where.
     fn bring_back(&mut self, mut step: Vec<(Taken, Option<Part>)>, files: &mut dyn Files) {
         let mut line = None;
         step.reverse();
@@ -477,6 +617,20 @@ impl Window {
         let Some(path) = back.last().map(|t| t.path.clone()) else { return };
         let paths: Vec<&str> = back.iter().map(|t| t.path.as_str()).collect();
         let whole = path.trim_matches('/');
+        if self.place.is_some() {
+            // The person stays in the Trash; what is behind it is true when they leave.
+            // It may be a thing whose step is still to be undone.
+            for s in &mut self.undo {
+                s.retain(|(t, _)| !back.iter().any(|b| (&b.home, &b.name) == (&t.home, &t.name)));
+            }
+            self.undo.retain(|s| !s.is_empty());
+            if let [one] = &back[..] {
+                self.note = Some(trash::back_in(one));
+            }
+            self.list_again(&[], &paths, files);
+            self.trash_again(files);
+            return;
+        }
         if self.by_size {
             self.list_again(&[], &paths, files);
             if let Some(f) = &mut self.size {
@@ -583,7 +737,11 @@ impl Window {
     /// THE FACE'S ONE CALL A FRAME: the folder's walk looked at, the card opened, filled and asked for, the pictures on
     /// screen asked for. Never waits. True when the picture changed.
     pub fn frame(&mut self, files: &mut dyn Files, previews: &mut dyn Previews) -> bool {
-        let mut changed = false;
+        let mut changed = core::mem::replace(&mut self.binned, files.bin().is_some()) != self.binned;
+        if let Some(e) = files.bin().and_then(|b| b.emptied()) {
+            self.after_empty(&e, files);
+            changed = true;
+        }
         if let Some(c) = files.since(&self.list.on_screen()) {
             if let Some(rows) = c.rows {
                 changed = self.list.relist(rows, &c.renamed);
@@ -597,7 +755,7 @@ impl Window {
             changed |= self.note != line;
             self.note = line;
         }
-        files.walk(self.wanted || (!self.by_size && self.list.resting()));
+        files.walk(self.wanted || (!self.by_size && self.place.is_none() && self.list.resting()));
         if self.wanted {
             match files.known() {
                 Known::Whole(u) if self.by_size => {
@@ -620,11 +778,12 @@ impl Window {
                     (self.wanted, self.note) = (false, Some(String::from(words::STOPPED)));
                     changed = true;
                 }
-                Known::SoFar(_) => {}
+                Known::SoFar(_) | Known::Says(_) => {}
             }
         }
-        let new = match &mut self.size {
-            Some(f) if self.by_size => f.poll(previews),
+        let new = match (&mut self.place, &mut self.size) {
+            (Some(p), _) => files.bin().is_some_and(|b| p.poll(b.sizes(), previews)),
+            (_, Some(f)) if self.by_size => f.poll(previews),
             _ => self.list.poll(files.known(), &mut |p| files.facts(p), previews),
         };
         if new {
@@ -637,9 +796,14 @@ impl Window {
     pub fn paint(&self, mut labels: Option<&mut dyn Text>) -> Vec<u8> {
         use palette_core as p;
         let (w, h, d) = (self.w, self.h, self.dark);
-        let mut px = match self.by_size() {
-            Some(f) => face::paint(f, labels.as_mut().map(|t| &mut **t as &mut dyn Text)),
-            None => {
+        let mut px = match (&self.place, self.by_size()) {
+            (Some(p), _) => {
+                let mut px = alloc::vec![0u8; (w as usize) * (h as usize) * 4];
+                p.paint(&mut px, w, h, d, labels.as_mut().map(|t| &mut **t as &mut dyn Text));
+                px
+            }
+            (_, Some(f)) => face::paint(f, labels.as_mut().map(|t| &mut **t as &mut dyn Text)),
+            _ => {
                 let mut px = alloc::vec![0u8; (w as usize) * (h as usize) * 4];
                 let v = self.list.view();
                 let words = labels.as_mut().map(|t| &mut **t as &mut dyn Text);
@@ -650,22 +814,33 @@ impl Window {
                 fill(&mut px, w, h, Rect::new(0, 0, w, BAR_H), tok(p::SURFACE_SIDEBAR, d));
                 fill(&mut px, w, h, Rect::new(0, BAR_H - 1, w, 1), tok(p::LINE_SUBTLE, d));
                 grid::paint_mark(&mut px, w, h, mark(w), self.list.mode(), d);
+                let mut end = mark(w).x;
+                if self.binned {
+                    paint_trash_mark(&mut px, w, h, trash_mark(w), false, d);
+                    end = trash_mark(w).x;
+                }
                 if let Some(t) = labels.as_mut() {
                     let keys = if self.list.mode() == Mode::List { words::LIST_KEYS } else { words::GRID_KEYS };
                     let place = if self.folder.is_empty() { String::from("This folder") } else { self.folder.clone() };
-                    t.text(&mut px, w as u32, h as u32, &format!("{place} \u{b7} {keys}"), 8, 15, tok(p::TEXT_PRIMARY, d), (8, mark(w).x));
+                    t.text(&mut px, w as u32, h as u32, &format!("{place} \u{b7} {keys}{}", if self.binned { words::TRASH_KEY } else { "" }), 8, 15, tok(p::TEXT_PRIMARY, d), (8, end));
                 }
                 px
             }
         };
-        if let Some(n) = &self.note {
+        let asks = self.place.as_ref().is_some_and(|p| p.question().is_some());
+        if let Some(n) = self.note.as_ref().filter(|_| !asks) {
             fill(&mut px, w, h, Rect::new(0, h - NOTE_H, w, NOTE_H), tok(p::SURFACE_SIDEBAR, d));
             fill(&mut px, w, h, Rect::new(0, h - NOTE_H, w, 1), tok(p::LINE_SUBTLE, d));
             if let Some(t) = labels.as_mut() {
                 t.text(&mut px, w as u32, h as u32, n, 8, h - 6, tok(p::TEXT_PRIMARY, d), (8, w - 8));
             }
         }
-        if let (None, Some(c)) = (self.by_size(), self.list.card()) {
+        let card = match (&self.place, self.by_size()) {
+            (Some(p), _) => p.pane().card(),
+            (_, Some(_)) => None,
+            _ => self.list.card(),
+        };
+        if let Some(c) = card {
             let card = c.paint(d, labels);
             compose(&mut px, w, h, Rect::new(c.rect.x, c.rect.y + BAR_H, c.rect.w, c.rect.h), &card);
         }

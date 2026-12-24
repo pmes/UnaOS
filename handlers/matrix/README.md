@@ -136,6 +136,11 @@ std walker: `impl usage_core::Held` in `src/volume.rs`, the host's `st_blocks`, 
 space is not read), `UsageView::of_vault` walks a UnaFS vault with `usage_core::unafs_walk`. The view only ASKS:
 `Effect::Trash` becomes `Finder::run_verb(FsVerb::Delete, path, None, confirmed)`, which answers `NeedsConfirm`
 until the person confirms and then goes to the ONE Trash (trash_core through the vault). Nothing in the view deletes.
+
+**The Trash's place** (MATRIX-TRASH-EMPTY SR1858, `usage_core::place`): `t` in the file window shows what is in the Trash, puts a chosen thing
+back (the same road as Ctrl+Z) and, after a question that says how many things and how much and has "Keep them" chosen, removes them for
+good. Only that question can make the `Agreed` that `usage_core::trash::Bin::empty` takes. On a host `src/empty.rs` is the one place that unlinks:
+from the Trash folder's own descriptor, no link followed, no other disk gone into, only what the question counted.
 `r` on what a card shows, or on the selection, opens the file browser there (SR1595): `UsageView::reveal` answers with the
 folder's listing, the row to select and the scroll that shows it (`Finder::reveal`); an item no longer there is refused in
 words and the view marks itself out of date. Frames: `docs/dev/evidence/wave36-seat/thumbstore/for-peter.md`.

@@ -450,6 +450,8 @@ pub enum Known<'a> {
     Whole(&'a Usage),
     /// The walk is under way, or was given up: what it has counted.
     SoFar(&'a Count),
+    /// The face's own words for the thing at a path (the Trash's place, MATRIX-TRASH-EMPTY SR1858).
+    Says(&'a dyn Fn(&str) -> card::Content),
 }
 
 /// ONE FOLDER OF THE BROWSER (BROWSER-CARD, LEDGER SR1786): its rows, what they show, and the card. A face hands it the
@@ -622,6 +624,10 @@ impl Pane {
                     self.card = Some(Open::early(i, c, &f, path, card::CARD_W + 16, self.anchor(row, by_key), row, self.bounds, by_key));
                     self.early = Some(f);
                 }
+                (Some(_), Known::Says(says)) => {
+                    let row = self.row_rect(i);
+                    self.card = Some(Open::new(i, says(path), card::CARD_W + 16, self.anchor(row, by_key), row, self.bounds, by_key));
+                }
                 (None, _) => self.browse.escape(), // it is no longer there
             }
             self.resume();
@@ -635,8 +641,10 @@ impl Pane {
                 }
                 // Figures once shown stay until there are newer ones (a face keeps only so many finished folders).
                 Known::SoFar(n) if n.stopped || f.kind != matrix_core::Kind::Dir || n.of(path).is_some() => changed = c.fill(card::content_so_far(n, f, path)),
-                Known::SoFar(_) => {}
+                Known::SoFar(_) | Known::Says(_) => {}
             }
+        } else if let (Some(c), Known::Says(says)) = (&mut self.card, known) {
+            changed = c.fill(says(&self.rows[c.item].path));
         }
         previews.pass();
         changed |= self.card.as_mut().is_some_and(|c| c.poll(previews));

@@ -67,6 +67,15 @@ impl Sizes {
         self.model.as_ref().map_or(Known::SoFar(&self.count), Known::Whole)
     }
 
+    /// What the walk has counted of the folder at `path`, one directly in this one; it stays once the walk is done.
+    pub fn counted(&self, path: &str) -> Option<&usage_core::model::Tally> {
+        self.count.of(path)
+    }
+    /// It was given up.
+    pub fn stopped(&self) -> bool {
+        self.count.stopped
+    }
+
     /// MATRIX-TRASH-BYSIZE (LEDGER SR1857): `f` keeps the model true. False: it could not, or a walk is under way, which cannot know.
     pub fn mend(&mut self, f: &mut dyn FnMut(&mut Usage) -> bool) -> bool {
         self.model.as_mut().map_or(self.walk.is_none() && !self.count.stopped, f)

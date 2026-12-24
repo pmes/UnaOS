@@ -149,7 +149,7 @@ fn trashwindow_by_size() {
     assert_eq!(all(d.path()), before);
 }
 
-/// No key and no press destroys a file, whatever is pressed: all that was there is there, or in the Trash.
+/// No key destroys a file, whatever is pressed, but Right and then Enter at the question in the Trash (trash_place.rs): all that was there is there, or in the Trash.
 #[test]
 fn trashwindow_no_key_destroys_anything() {
     let d = folder();
@@ -163,7 +163,7 @@ fn trashwindow_no_key_destroys_anything() {
     };
     let before = bytes(d.path());
     let mut f = open(d.path());
-    for k in ["Down", "Delete", "Shift+Delete", "g", "Right", "Ctrl+Delete", "Delete", "Delete", "u", "c", "space", "Delete", "Return", "x", "Ctrl+z", "Escape", "Ctrl+z", "Delete", "Ctrl+z", "Ctrl+z", "Ctrl+z", "Ctrl+z", "Ctrl+z", "Ctrl+z"] {
+    for k in ["Down", "Delete", "Shift+Delete", "g", "Right", "Ctrl+Delete", "Delete", "Delete", "u", "c", "space", "Delete", "Return", "x", "Ctrl+z", "Escape", "Ctrl+z", "Delete", "t", "Delete", "e", "e", "Return", "e", "Return", "e", "space", "Shift+Delete", "Down", "Return", "e", "Escape", "Escape", "t", "e", "Right", "Left", "Return", "t", "Ctrl+z", "Ctrl+z", "Ctrl+z", "Ctrl+z", "Ctrl+z", "Ctrl+z"] {
         key(&mut f, k);
         (0..3).for_each(|_| { f.frame(); std::thread::sleep(Duration::from_millis(10)); });
         assert_eq!(bytes(d.path()), before, "{k}");

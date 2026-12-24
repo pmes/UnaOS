@@ -16,7 +16,7 @@ use bandy::{FacetCommand, MOD_CONTROL, MOD_SHIFT, MOD_SUPER, MatrixEvent, Origin
 use thumb_core::Identity;
 use text_host::line::{Line, PixelOrder, Resolved, TextStyle};
 use usage_core::browse::{Known, Mode, Row, View, visible};
-use usage_core::card::{Opener, opener_of};
+use usage_core::card::{Ask, Opener, Preview, Previews, opener_of};
 use usage_core::face::{Effect, Input, Key, Mods, Text};
 use usage_core::fresh::{Changed, Changes};
 use usage_core::model::{Config, Usage};
@@ -265,11 +265,56 @@ impl Text for Words {
     }
 }
 
+/// The pictures of the folder shown, and of what is in the Trash (MATRIX-TRASH-EMPTY, LEDGER SR1858), which a face names by its whole path: a
+/// client of the same service for each Trash, that reaches nothing outside it.
+struct Pictures {
+    here: ThumbClient,
+    trash: HashMap<String, ThumbClient>,
+}
+
+impl Pictures {
+    /// The client for `ask`, and the ask as it knows it. None: a whole path of nothing in a Trash.
+    fn of(&mut self, ask: &Ask) -> Option<(&mut ThumbClient, Ask)> {
+        if !ask.path.starts_with('/') {
+            return Some((&mut self.here, ask.clone()));
+        }
+        let (dir, name) = ask.path.rsplit_once('/').filter(|(d, _)| d.ends_with("/.Trash"))?;
+        let c = self.trash.entry(dir.into()).or_insert_with(|| self.here.service().client(dir.into()));
+        Some((c, Ask { path: name.into(), ..ask.clone() }))
+    }
+    fn idle(&self) -> bool {
+        self.here.idle() && self.trash.values().all(ThumbClient::idle)
+    }
+}
+
+impl Previews for Pictures {
+    fn preview(&mut self, ask: &Ask) -> Preview {
+        self.of(ask).map_or(Preview::None, |(c, a)| c.preview(&a))
+    }
+    fn pass(&mut self) {
+        self.here.pass();
+        self.trash.values_mut().for_each(Previews::pass);
+    }
+    fn more(&self, ask: &Ask) -> bool {
+        match ask.path.rsplit_once('/').filter(|_| ask.path.starts_with('/')) {
+            None => self.here.more(ask),
+            Some((dir, name)) => self.trash.get(dir).is_some_and(|c| c.more(&Ask { path: name.into(), ..ask.clone() })),
+        }
+    }
+    fn size(&self, ask: &Ask) -> Option<(u32, u32)> {
+        if ask.path.starts_with('/') { None } else { self.here.size(ask) }
+    }
+    fn ahead(&mut self) {
+        self.here.ahead();
+        self.trash.values_mut().for_each(Previews::ahead);
+    }
+}
+
 /// The window on the bus: [`FinderFace::on`] each message, [`FinderFace::frame`] while it [`FinderFace::waits`].
 pub struct FinderFace {
     pub window: Window,
     disk: Disk,
-    thumbs: ThumbClient,
+    thumbs: Pictures,
     words: Words,
     start: Instant,
     dirty: bool,
@@ -286,7 +331,7 @@ impl FinderFace {
         Ok(FinderFace {
             window,
             disk,
-            thumbs,
+            thumbs: Pictures { here: thumbs, trash: HashMap::new() },
             words: Words { style: TextStyle::new(&["Inter", "sans"], 11.0).resolved(), lines: HashMap::new(), frame: 0, spent: Duration::ZERO, left: false },
             start: Instant::now(),
             dirty: true,
@@ -361,7 +406,7 @@ impl FinderFace {
     pub fn frame(&mut self) -> Option<SMessage> {
         self.tick();
         let p = self.window.list();
-        self.thumbs.room(visible(p.mode(), p.view(), p.rows().len()).len());
+        self.thumbs.here.room(visible(p.mode(), p.view(), p.rows().len()).len());
         self.dirty |= self.window.frame(&mut self.disk, &mut self.thumbs);
         let (w, h) = self.window.size();
         if !std::mem::take(&mut self.dirty) || w == 0 || h == 0 {

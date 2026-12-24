@@ -138,7 +138,11 @@ fn renumber(nodes: &mut [Node], order: &[usize]) {
 /// `path` is `folder` or lies in it.
 fn within(path: &str, folder: &str) -> bool {
     let f = folder.trim_end_matches('/');
-    (f.is_empty() && path.starts_with('/') == folder.starts_with('/')) || path.strip_prefix(f).is_some_and(|r| r.is_empty() || r.starts_with('/'))
+    if f.is_empty() {
+        // The top of a volume, or of a window that names things from its own folder on.
+        return path.starts_with('/') == folder.starts_with('/');
+    }
+    path.strip_prefix(f).is_some_and(|r| r.is_empty() || r.starts_with('/'))
 }
 
 /// Where a thing goes in the tree: a node of its own in this folder, or under this "everything else".
@@ -236,12 +240,49 @@ impl Usage {
         for (path, f) in looked {
             self.look(path, f);
         }
+        self.trash_again();
+        Ok(Some(left))
+    }
+
+    /// MATRIX-TRASH-EMPTY (LEDGER SR1858): the Trash at `dir` was emptied; `looked` as in [`Usage::moved`].
+    pub fn emptied(&mut self, dir: &str, looked: &[(String, Facts)]) -> Result<(), Lost> {
+        if !within(dir, &self.nodes[self.root].path) {
+            return Ok(());
+        }
+        let i = self.find(dir).ok_or(Lost)?;
+        let kids = self.nodes[i].children.clone();
+        if !self.snaps.is_empty() || kids.iter().any(|&k| self.nodes[k].linked) {
+            return Err(Lost);
+        }
+        let known = self.nodes[i].in_trash;
+        for k in kids {
+            if self.nodes[k].name == trash_core::INDEX {
+                continue;
+            }
+            let (blocks, items) = (self.nodes[k].blocks, self.nodes[k].items);
+            self.take_out(k);
+            self.entries = self.entries.saturating_sub(items);
+            self.share(known, blocks, 0, false);
+            self.held(blocks, false);
+        }
+        let inside = |p: &str| p != dir && within(p, dir);
+        self.vfiles.retain(|v| !inside(&v.path));
+        self.old.retain(|o| !inside(&o.path));
+        self.trash_items.retain(|t| !inside(&t.path));
+        for (path, f) in looked {
+            self.look(path, f);
+        }
+        self.trash_again();
+        Ok(())
+    }
+
+    /// The Trash folders' own list, by their nodes.
+    fn trash_again(&mut self) {
         for d in 0..self.trash_dirs.len() {
             if let Some(i) = self.find(&self.trash_dirs[d].path) {
                 (self.trash_dirs[d].blocks, self.trash_dirs[d].own) = (self.nodes[i].blocks, self.nodes[i].own);
             }
         }
-        Ok(Some(left))
     }
 
     /// Node `i` and everything below it, each folder before what is in it.
