@@ -518,7 +518,9 @@ pub fn event_init(v: &Violation, document_url: &str) -> String {
 /// §5.5 "report a violation": a POST per `report-uri` (the legacy `application/csp-report` body) and, for
 /// `report-to`, one to the endpoint `Reporting-Endpoints` named (`application/reports+json`). Sent off the
 /// page thread, credentials omitted, fire and forget.
-pub fn send_reports(v: &Violation, document_url: &str, endpoints: &[(String, String)]) {
+pub(super) fn send_reports(v: &Violation, document_url: &str, endpoints: &[(String, String)], ctx: super::RequestContext) {
+    // A report goes without cookies, and not into the person's own network from outside it (SR1894).
+    let ctx = super::RequestContext { credentials: "omit".into(), ..ctx };
     let mut posts: Vec<(String, &'static str, String)> = Vec::new();
     let base = url::Url::parse(document_url).ok();
     let resolve = |u: &str| -> Option<String> {
@@ -575,9 +577,9 @@ pub fn send_reports(v: &Violation, document_url: &str, endpoints: &[(String, Str
             crate::ledger::record_js("security-csp-report-cap-reached");
             return;
         }
+        let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let c = gneiss_pal::api::http::blocking::ClientBuilder::new()
-                .user_agent(crate::js::window::USER_AGENT)
+            let c = crate::net::blocking_client_builder(ctx)
                 .timeout(std::time::Duration::from_secs(10))
                 .max_redirects(0)
                 .build();

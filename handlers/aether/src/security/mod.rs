@@ -21,7 +21,7 @@
 //!   gates the loader calls, the navigation headers, and [`may_embed`] (X-Frame-Options + frame-ancestors)
 //!   for AETHERFRAMES.
 
-pub mod address; pub mod cors; pub mod frame_load; pub mod hop; pub mod initiator;
+pub mod address; #[cfg(test)] mod space_tests; pub mod cors; pub mod frame_load; pub mod hop; pub mod initiator;
 pub mod csp;
 pub mod mixed;
 pub mod origin;
@@ -137,7 +137,7 @@ pub fn report_violations(v: &csp::Verdict, target: Option<usize>) -> Option<Stri
         let msg = csp::message(x);
         let rule = if x.report_only { "csp-report-only" } else { "csp" };
         refuse(rule, &format!("{}:{}", x.effective_directive, x.blocked), &msg);
-        csp::send_reports(x, &url, &endpoints);
+        csp::send_reports(x, &url, &endpoints, RequestContext::for_subresource("report", false));
         let init = csp::event_init(x, &url);
         DOC.with(|d| {
             let mut d = d.borrow_mut();
@@ -481,6 +481,22 @@ impl RequestContext {
             space: page_space(),
             found: Default::default(),
             client_url: url,
+        }
+    }
+
+    /// SR1894: for what a service worker asks: its own script is the client, of the site its storage is kept by (`key`, which names
+    /// another site after a `^` when it was registered inside that site's page). Where its script came from is not known.
+    pub(crate) fn for_service_worker(script_url: &str, key: &str) -> RequestContext {
+        let top = key.split_once('^').map(|k| k.1.to_string());
+        RequestContext {
+            has_page: true,
+            client_url: script_url.into(),
+            client_origin: Origin::of(script_url),
+            foreign: top.is_some() || script_url.is_empty(),
+            top_site: top.unwrap_or_else(|| origin::site_of(script_url)),
+            top_url: script_url.into(),
+            referrer: Some(script_url.into()),
+            ..RequestContext::none()
         }
     }
 
@@ -924,6 +940,8 @@ pub struct LoadPolicy {
     endpoints: Vec<(String, String)>,
     policies: csp::PolicyList,
     sandboxed: bool,
+    /// Where the document was found (SR1893).
+    pub(crate) space: Option<address::Space>,
 }
 
 impl LoadPolicy {
@@ -954,7 +972,7 @@ impl LoadPolicy {
         if headers.sandboxed {
             pl.self_origin = Origin::opaque();
         }
-        LoadPolicy { url: url.to_string(), endpoints: headers.endpoints, policies: pl, sandboxed: headers.sandboxed }
+        LoadPolicy { url: url.to_string(), endpoints: headers.endpoints, policies: pl, sandboxed: headers.sandboxed, space: None }
     }
 
     /// SR1892: [`RequestContext::for_subresource`] for the document this load is of, which is the page all its frames will be in.
@@ -969,6 +987,7 @@ impl LoadPolicy {
             mode: if everywhere { "no-cors" } else { "cors" }.into(),
             credentials: if everywhere { "include" } else { "same-origin" }.into(),
             destination: destination.into(),
+            space: self.space,
             ..RequestContext::none()
         }
     }
@@ -977,7 +996,7 @@ impl LoadPolicy {
         for x in &v.violations {
             let rule = if x.report_only { "csp-report-only" } else { "csp" };
             refuse(rule, &format!("{}:{}", x.effective_directive, x.blocked), &csp::message(x));
-            csp::send_reports(x, &self.url, &self.endpoints);
+            csp::send_reports(x, &self.url, &self.endpoints, self.context("report", false));
         }
     }
 

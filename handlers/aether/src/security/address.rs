@@ -10,7 +10,8 @@
 //! nothing else (`http_core::host::Request::at`): the address looked at is the address dialled. The class goes with the document
 //! ([`super::Came`]) and is never asked for by its name again, for a name can say something else the next time.
 //!
-//! AETHER-FRAME-CORS (SR1773) began the rule: a page from the internet may not reach into the person's own network. Chromium 158
+//! AETHER-ADDRESS-SPACE (LEDGER SR1894): the rule holds for every kind of request, sockets, reports and icons too, at every hop.
+//! AETHER-FRAME-CORS (SR1773) began it: a page from the internet may not reach into the person's own network. Chromium 158
 //! asks the person first and, with nobody to ask, refuses without a connection (evidence/wave36-seat/aetherselect/space.txt, each
 //! kind of request; aetherrealm/private.txt, frames); here it is refused.
 //!
@@ -36,6 +37,10 @@ impl Space {
             IpAddr::V6(a) => a.to_ipv4_mapped().map_or(ip, IpAddr::V4),
             v4 => v4,
         };
+        #[cfg(test)]
+        if ip == IpAddr::from([127, 99, 0, 1]) {
+            return Space::Internet; // the tests' internet, on this computer (space_tests.rs)
+        }
         if ip.is_loopback() || ip.is_unspecified() { Space::Computer } else if is_local(ip) { Space::Private } else { Space::Internet }
     }
 

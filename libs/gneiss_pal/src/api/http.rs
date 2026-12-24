@@ -1841,6 +1841,8 @@ pub mod ws {
         /// Extra request fields (Origin, User-Agent, …).
         pub headers: Vec<(String, String)>,
         pub connect_timeout: Duration,
+        /// The addresses to connect to, and to no other; empty: the host is looked up (SR1894).
+        pub at: Vec<std::net::SocketAddr>,
         /// The jar whose cookies the handshake carries.
         pub cookies: Option<Arc<Mutex<CookieJar>>>,
         /// Store the 101's Set-Cookie fields in `cookies` during the handshake (a browser defers them to its
@@ -1850,7 +1852,7 @@ pub mod ws {
 
     impl Default for Config {
         fn default() -> Self {
-            Config { protocols: Vec::new(), headers: Vec::new(), connect_timeout: Duration::from_secs(10), cookies: None, store_cookies: true }
+            Config { protocols: Vec::new(), headers: Vec::new(), connect_timeout: Duration::from_secs(10), at: Vec::new(), cookies: None, store_cookies: true }
         }
     }
 
@@ -1894,8 +1896,8 @@ pub mod ws {
         }
         let host = u.hostname();
         let host = host.trim_start_matches('[').trim_end_matches(']').to_string();
-        let port = u.port_or_default().unwrap_or(80); crate::api::dial::asked(&u, &[]);
-        let addrs: Vec<_> = (host.as_str(), port).to_socket_addrs().map_err(|e| Error::new(format!("resolve {host}: {e}")))?.collect();
+        let port = u.port_or_default().unwrap_or(80); crate::api::dial::asked(&u, &cfg.at.iter().map(|a| (host.clone(), *a)).collect::<Vec<_>>());
+        let addrs: Vec<_> = if cfg.at.is_empty() { (host.as_str(), port).to_socket_addrs().map_err(|e| Error::new(format!("resolve {host}: {e}")))?.collect() } else { cfg.at.clone() };
         let mut last = Error::new(format!("no address for {host}"));
         let mut stream = None;
         for a in addrs {
@@ -1934,10 +1936,11 @@ pub mod ws {
         if !matches!(u.scheme(), "ws" | "wss") {
             return Err(Error::new(format!("not a WebSocket URL scheme: {}", u.scheme())));
         }
-        let http_form = Url::parse(&u.href().replacen("ws", "http", 1))?; crate::api::dial::asked(&u, &agent.config().resolve);
+        let http_form = Url::parse(&u.href().replacen("ws", "http", 1))?; crate::api::dial::asked(&u, &cfg.at.iter().map(|a| (u.hostname(), *a)).chain(agent.config().resolve.iter().cloned()).collect::<Vec<_>>());
         let (headers, key) = handshake_headers(&cfg.protocols, &handshake_extra(&u, cfg))?;
         let mut req = host::Request::new("GET", http_form);
         req.headers = headers;
+        req.at = cfg.at.clone();
         let up = agent
             .upgrade(req)
             .map_err(|e| Error { timeout: matches!(e, http_core::Error::Timeout), msg: format!("websocket handshake: {e}") })?;

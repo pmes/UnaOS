@@ -49,6 +49,11 @@ fn run(url: String, ctx: crate::security::RequestContext, p: Poster) {
         }
         let mut resp = match rb.send() {
             Ok(r) => r,
+            Err(e) if e.to_string().contains(crate::security::ERR_PREFIX) => {
+                // Refused, now as in three seconds (SR1894).
+                p.finish("error", vec![NetArg::Bool(false), NetArg::Str("refused".into())]);
+                return;
+            }
             Err(e) => {
                 // A network error: "reestablish the connection".
                 if !p.post("error", vec![NetArg::Bool(true), NetArg::Str(e.to_string())]) || !p.sleep(retry) {

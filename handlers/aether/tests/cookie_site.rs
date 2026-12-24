@@ -372,7 +372,6 @@ fn no_road_without_the_rule() {
         ("api/websockets.rs ws::connect", 1),   // its Cookie field and its Set-Cookie are the rule's
         ("net/mod.rs Client::builder", 1),      // the engine's one shared client; `net::client` gives it the rule
         ("net/mod.rs ClientBuilder::new", 1),   // `net::blocking_client_builder`, with the rule
-        ("security/csp.rs ClientBuilder::new", 1), // reports: no cookies at all
     ];
     assert_eq!(found, want.map(|(k, n)| (k.to_string(), n)).into());
 }

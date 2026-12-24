@@ -266,6 +266,11 @@ pub fn connect_allowed(url: &str) -> Result<(), String> {
     Err(crate::security::refusal("csp-worker-connect-src", url, &msg, None))
 }
 
+/// For whom the running dedicated or shared worker asks (SR1894); None off a worker thread.
+pub(super) fn asks() -> Option<crate::security::RequestContext> {
+    with_w(|w| w.ctx.clone())
+}
+
 /// `worker.terminate()`: nothing more is delivered either way; the running script is interrupted at its next
 /// instruction (`Vm::interrupt`); the worker's nested workers terminate with it.
 pub fn terminate(id: u64) {

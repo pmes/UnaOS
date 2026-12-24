@@ -604,6 +604,18 @@ pub fn favicon_url(base_url: &str, html: &str) -> Option<String> {
     Some(origin.to_string())
 }
 
+/// Whose each icon is that [`fetch_page`] found: the shell asks for it later, by its address alone (SR1894).
+fn icons() -> &'static Mutex<Vec<(String, RequestContext)>> {
+    static I: Mutex<Vec<(String, RequestContext)>> = Mutex::new(Vec::new());
+    &I
+}
+
+/// For whom the icon at `url` is asked for: its page, else a stranger, who has no cookies and no way into the person's network.
+fn icon_of(url: &str) -> RequestContext {
+    let known = icons().lock().unwrap_or_else(|e| e.into_inner()).iter().find(|i| i.0 == url).map(|i| i.1.clone());
+    known.unwrap_or_else(|| RequestContext { has_page: true, foreign: true, space: Some(crate::security::address::Space::Internet), ..RequestContext::none() })
+}
+
 /// Fetches and decodes a favicon (the URL from [`favicon_url`]) to tightly
 /// packed RGBA, returning `(width, height, rgba)`.
 ///
@@ -618,7 +630,7 @@ pub fn favicon_url(base_url: &str, html: &str) -> Option<String> {
 /// icon falls back to the rasterizer the page images use.
 pub async fn fetch_favicon(url: &str) -> Option<(u32, u32, Vec<u8>)> {
     if url.starts_with("data:") { return crate::images::get(url).map(|i| (i.width(), i.height(), i.as_raw().clone())); } // PDF4 (SR324): the PDF glyph
-    let bytes = fetch_image_bytes_p(url, None, RequestContext { has_page: true, foreign: true, ..RequestContext::none() }).await.ok()?; // SR1892: which page's it is is not said here, so it is asked for as by a stranger
+    let bytes = fetch_image_bytes_p(url, None, icon_of(url)).await.ok()?;
     let decoded = crate::images::decode_raster(&bytes).or_else(|| crate::images::decode_svg(&bytes))?;
     let (w, h) = decoded.dimensions();
     if w == 0 || h == 0 {
@@ -1071,7 +1083,8 @@ pub async fn fetch_page_from(input: &str, from: &Initiator) -> Result<Page> {
     };
     // AETHERDEBT SR93: the document's CSP (headers + <meta>) and mixed content gate what the load
     // itself fetches — style-src-elem for the links (SRI on arrival), font-src, img-src.
-    let policy = crate::security::LoadPolicy::for_document(&base, &html);
+    let mut policy = crate::security::LoadPolicy::for_document(&base, &html);
+    policy.space = from.found(&base); // SR1894
     // Discovery from the document itself, in priority classes.
     let sheet_links: Vec<SheetLink> = collect_stylesheet_links(&base, &html)
         .into_iter()
@@ -1203,6 +1216,14 @@ pub async fn fetch_page_from(input: &str, from: &Initiator) -> Result<Page> {
         }
     }
     let favicon = favicon_url(&base, &html);
+    if let Some(u) = &favicon {
+        let mut of = icons().lock().unwrap_or_else(|e| e.into_inner());
+        of.retain(|i| i.0 != *u);
+        if of.len() >= 64 {
+            of.remove(0);
+        }
+        of.push((u.clone(), policy.context("image", true)));
+    }
     Ok(Page { base_url: base, html, sheets, sheet_urls, images, scripts, script_nodes, script_urls, favicon, pdf: None })
 }
 

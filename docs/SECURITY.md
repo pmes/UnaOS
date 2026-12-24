@@ -939,6 +939,10 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   page; refused, failed and foreign look alike to it, but for the time they take. Six documents at once a page, 24 in all, 128
   frames, 16 deep, 64 MiB each. A frame of the web shows no file of this computer. Still open: a frame of the page's origin is
   under the page's policies and not its own (AETHER-FRAME-CSP-OWN).
+- [x] **A page of the internet does not reach into the person's own network** (SR1894, `security/address.rs`). By no kind of
+  request, frames, pictures, scripts, sockets and reports alike, and by no redirect; nothing is connected to. Until then only a
+  frame was refused, and a page could ask a router or a printer for anything. A page of this computer or a private network
+  reaches both. Chromium asks the person; here nobody is asked (AETHER-ADDRESS-ASK).
 - [x] **A page is where it was fetched from** (SR1893, `security/address.rs`). This computer, a private network or the internet: the
   class of the address the connection was made to, looked up once and dialled as found, kept with the document and never asked for
   by its name again. A name that points somewhere else the next time changes nothing for the page, and gives it no way there.

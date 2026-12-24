@@ -48,7 +48,18 @@ fn run(url: String, protocols: Vec<String>, origin: String, ctx: crate::security
     let mut headers = vec![("Origin".to_string(), origin), ("User-Agent".to_string(), crate::js::window::USER_AGENT.to_string())];
     let http_form = url.replacen("ws", "http", 1);
     headers.extend(crate::security::hop::cookie(&ctx, &http_form).map(|c| ("Cookie".to_string(), c))); // SR1892
+    let at = match crate::security::address::vet(&ctx, &http_form) {
+        Ok(at) => at,
+        Err(e) => {
+            // SR1894: as any connection that fails, and nothing was connected to.
+            crate::ledger::record_js("websocket-refused");
+            p.post("error", vec![NetArg::Str(e)]);
+            closed(&p, false, 1006, "");
+            return;
+        }
+    };
     let cfg = ws::Config {
+        at,
         protocols,
         headers,
         connect_timeout: Duration::from_secs(15),

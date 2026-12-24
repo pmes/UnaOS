@@ -324,6 +324,8 @@ struct StagedPage {
     parts: Vec<gneiss_pal::mhtml::Part>,
     /// PAGESAVECOMPLETE (SR398): the http(s) references the cache did not hold, fetched once at save time.
     missing: Vec<String>,
+    /// Where the page came from (SR1894).
+    space: Option<crate::security::address::Space>,
 }
 
 /// PAGESAVE (SR392): the one staged page, owned here: written on the tab engine's turn (`page_save`), taken by the
@@ -341,7 +343,11 @@ pub fn page_save(engine: &crate::AetherEngine, save_as: bool) -> Option<(String,
     let name = page_name(doc, &root_url);
     if save_as {
         let (parts, missing) = page_parts(engine);
-        let page = StagedPage { root_url, html: html.clone(), parts, missing };
+        let space = {
+            let _pg = crate::js::scope(&engine.js_engine);
+            crate::security::page_space()
+        };
+        let page = StagedPage { root_url, html: html.clone(), parts, missing, space };
         *STAGED_PAGE.lock().unwrap_or_else(|e| e.into_inner()) = Some(page);
     }
     Some((name, html.into_bytes()))
@@ -418,8 +424,10 @@ fn page_parts(engine: &crate::AetherEngine) -> (Vec<gneiss_pal::mhtml::Part>, Ve
 /// as they are.
 fn page_archive_for(path: &Path, bytes: &[u8]) -> Option<Vec<u8>> {
     // SR1892: asked for as the page itself asks for a picture.
-    let url = STAGED_PAGE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.root_url.clone()).unwrap_or_default();
-    let ctx = crate::security::LoadPolicy::for_document(&url, "").context("image", true);
+    let (url, space) = STAGED_PAGE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| (p.root_url.clone(), p.space)).unwrap_or_default();
+    let mut policy = crate::security::LoadPolicy::for_document(&url, "");
+    policy.space = space;
+    let ctx = policy.context("image", true);
     page_output(path, bytes, &|url, site, left| fetch_once(&ctx, url, site, left))
 }
 

@@ -40,8 +40,8 @@ impl Hops for Rule {
     fn before(&self, url: &Url, method: &str) -> Result<Carry, String> {
         let url = url.href();
         let cookie = if self.credentials(&url) { cookie_header(&self.ctx, &url, method) } else { None };
-        // SR1893: a document's name is looked up here, and what is found is what is dialled.
-        let at = if self.ctx.mode == "navigate" { super::address::vet(&self.ctx, &url)? } else { Vec::new() };
+        // SR1893, SR1894: the name is looked up here, once, and what is found is what is dialled.
+        let at = super::address::vet(&self.ctx, &url)?;
         Ok(Carry { cookie, at })
     }
 
