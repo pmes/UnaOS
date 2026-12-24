@@ -905,7 +905,7 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   with their ports, navigations, sizes, the person's events. A window of another origin shows the names HTML 7.2.3.3 gives it and
   no more. The frame asks, stores and keeps cookies as the site it is, apart by the page's site; a sandboxed one as nobody.
   At most eight engines a page. It fails closed: a frame that gets no engine (one too many, no thread, a panic) is painted and
-  runs nothing, by the one predicate `scripts_allowed` (SR1742). Tested by seventeen roads out of a frame and twelve into it, each
+  runs nothing, by the one predicate `scripts_allowed` (SR1742). Tested by nineteen roads out of a frame and fourteen into it (two each way are SR1888's, to a copy), each
   seen open with the wall taken out (`handlers/aether/tests/frame_wall.rs`; `docs/dev/evidence/wave36-seat/aetherrealm/`, whose
   `realm.txt` names every store two engines share). It is a wall between script engines in ONE process: a fault in the engine's own
   code is not held by it. A frame of the page's own origin is not isolated, as in any browser; its global is its own now.
@@ -937,6 +937,11 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   of another origin's (SR1886; before it there was one, and a foreign frame got null);
   `document.currentScript` and `execCommand` keep to their own document. The readers found clean are in
   `docs/dev/evidence/wave36-seat/aetherfix/leaks.txt`.
+- [x] **Copying in a frame is the person's (AETHER-FRAME-SELECT, LEDGER SR1886, SR1888).** Ctrl+C takes the selection of the document
+  that has the focus. A frame of another origin is asked for it by the page's engine, only for the shell's copy: no key, event or
+  command that a script makes, in the page or in the frame, asks. Its answer counts for the one copy that is outstanding, from the
+  engine it was handed to, once, within a second, as plain text of 1 MB at most; the shell gets it and no script sees it. A
+  hostile frame the person clicked in can choose what its own selection is, and so what that Ctrl+C copies, as in any browser.
 - [x] **No script reads the clipboard (AETHER-CLIPBOARD-READ, LEDGER SR1887): cured, unflown.** From 5bf8da250 (2026-10-13) until this,
   any page's script could read the text the person had last pasted, with no action of theirs, also when it was pasted into another
   page of the same thread: the native behind `navigator.clipboard` answered whoever called it. The engine keeps no pasted text

@@ -45,6 +45,10 @@ pub enum Order {
     Tab { n: u64, backward: bool },
     /// The wheel over it, as step `n` (SR1772); `fixed`: its `<iframe>` says `scrolling=no`.
     Wheel { n: u64, by: (f64, f64), fixed: bool },
+    /// Ctrl+A with the focus in it.
+    SelectAll,
+    /// Ctrl+C with the focus in it, as step `n` (SR1888).
+    Copy { n: u64 },
     /// The pointer went out of the frame, to there.
     Leave(f64, f64),
     /// The frame's window has the focus now, or has it no more.
@@ -347,6 +351,8 @@ fn carry_out(e: &mut AetherEngine, o: Order) -> bool {
         }
         Order::Key { n, key, text, fixed } => step(e, n, fixed, None, Some((key, text))),
         Order::Wheel { n, by, fixed } => step(e, n, fixed, Some(by), None),
+        Order::SelectAll => e.select_all(),
+        Order::Copy { n } => e.copy_step(n),
         Order::Leave(x, y) => e.pointer_left(x, y),
         Order::Focus(on) => {
             if let Some(js) = &mut e.js_engine {

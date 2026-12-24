@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! AETHER-FRAME-SELECT (LEDGER SR1888): what the person copies in a frame of another origin reaches the platform's clipboard.
+
+use super::*;
+
+/// The copy key over the bus, the frame's answer a frame or two later, and `BrowserClipboardSet` to the face: once, and from the
+/// tab that is in front only.
+#[tokio::test]
+async fn framecopy_reaches_the_clipboard_once() {
+    aether::storage::init_root(std::env::temp_dir(), "framecopy");
+    for (front, want) in [(7u64, vec!["frame words".to_string()]), (8, Vec::new())] {
+        let bus = Synapse::new();
+        let mut hears = bus.subscribe();
+        let (reports, _r) = tokio::sync::mpsc::unbounded_channel();
+        let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut tab = Tab::new(7, bus, Arc::new(AtomicU64::new(front)), reports, rx);
+        tab.engine.load_html("http://framecopy.test/", "<body style='margin:0'><iframe sandbox=allow-scripts style='display:block;border:0;width:300px;height:100px' srcdoc='<p>frame words</p>'></iframe>", true);
+        let mut turns = |tab: &mut Tab, n: usize| {
+            for _ in 0..n {
+                aether::event_loop::settle(tab.engine.js_engine.as_mut().unwrap(), 50);
+                tab.frame();
+            }
+            let mut set = Vec::new();
+            while let Ok(m) = hears.try_recv() {
+                if let SMessage::BrowserClipboardSet(t) = m {
+                    set.push(t);
+                }
+            }
+            set
+        };
+        assert!(turns(&mut tab, 30).is_empty());
+        tab.engine.handle_event(aether::api::events::Event::MouseDown(20.0, 50.0));
+        tab.engine.handle_event(aether::api::events::Event::MouseUp(20.0, 50.0));
+        tab.handle(SMessage::BrowserSelectAll).await;
+        tab.handle(SMessage::BrowserCopy).await;
+        assert_eq!(turns(&mut tab, 30), want, "tab {front} is in front");
+        assert!(turns(&mut tab, 10).is_empty(), "and once");
+        assert!(tab.engine.take_copied().is_none());
+    }
+}

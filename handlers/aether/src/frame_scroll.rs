@@ -34,6 +34,8 @@ pub(crate) struct Scrolls {
     events: Vec<usize>,
     /// The steps that engines did not use: the frame, that engine's name, the step's.
     unused: Vec<(ContextId, u64, u64)>,
+    /// The texts that came for a copy step: the same, and the text (SR1888).
+    pub(crate) copied: Vec<(ContextId, u64, u64, String)>,
 }
 
 struct At {
@@ -132,16 +134,17 @@ pub(crate) fn not_used(id: ContextId, engine: u64, n: u64) {
 pub(super) enum What {
     Wheel { at: (f64, f64), by: (f64, f64) },
     Key(String),
+    Copy,
 }
 
 pub(super) struct Step {
     pub(super) frame: ContextId,
-    engine: u64,
-    n: u64,
+    pub(super) engine: u64,
+    pub(super) n: u64,
     pub(super) when: Instant,
-    what: What,
+    pub(super) what: What,
     /// The step of the engine around this one that it is.
-    up: Option<u64>,
+    pub(super) up: Option<u64>,
 }
 
 impl Step {
@@ -163,6 +166,8 @@ pub(crate) struct Steps {
     asked: bool,
     /// The Tab that is being carried out went past the end of this engine's page (SR1774).
     pub(super) past: bool,
+    /// What the person copied in a frame, for the shell and nobody else (SR1888).
+    pub(super) copied: Option<String>,
 }
 
 impl AetherEngine {
@@ -426,6 +431,7 @@ impl AetherEngine {
 
     /// The answers that came: each unused step is done here, as it was handed over, once.
     pub(super) fn unused_steps(&mut self) {
+        self.copied_texts();
         for (frame, engine, n) in frames::scrolls(|s| std::mem::take(&mut s.unused)) {
             let Some(i) = self.steps.waiting.iter().position(|s| (s.frame, s.engine, s.n) == (frame, engine, n)) else { continue };
             let s = self.steps.waiting.remove(i);
@@ -454,6 +460,7 @@ impl AetherEngine {
                     }
                     self.key_scroll(&k);
                 }
+                What::Copy => {}
             }
             if let Some(up) = s.up.filter(|_| self.scrolled_so_far() == before && !self.held_here(wheel)) {
                 frames::with_post(|p| p.send(p.me, p.me, frame_mail::Mail::NotUsed(up)));

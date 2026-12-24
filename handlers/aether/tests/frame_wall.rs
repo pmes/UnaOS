@@ -182,4 +182,29 @@ fn a_frame_of_the_pages_origin_has_a_window_of_its_own() {
     assert_eq!(eval(&mut e, "[w.out, w.link, typeof window.out, typeof window.link].join()"), "undefinedframeb,undefinedframe,undefined,undefined");
 }
 
+/// The clipboard, both ways (SR1888): neither side's script has the other's engine asked for a copy, whatever it makes up; and what
+/// the person copies in the frame is not seen on the page's side of the wall, nor the page's by the frame.
+#[test]
+fn no_road_to_a_copy() {
+    // Two roads out: made-up keys and commands of the frame, at itself and by every window it can name. Two in: the page's.
+    let tries = "for (const w of [window, parent, top]) for (const t of ['keydown', 'copy']) { try { w.dispatchEvent(t === 'copy' ? new ClipboardEvent(t) : new KeyboardEvent(t, { key: 'c', ctrlKey: true, bubbles: true })) } catch (e) {} }\
+        document.execCommand('selectAll'); document.execCommand('copy');";
+    let inner = format!("<title>frame</title><p id=q>of the frame</p><script>var seen = []; onmessage = () => {{ {tries} top.postMessage('tried ' + seen, '*') }}; oncopy = e => seen.push('copy'); onkeydown = e => seen.push(e.key)</script>");
+    let mut e = load(&format!("<p id=p>of the page</p><script>var seen = []; addEventListener('copy', () => seen.push('copy')); addEventListener('keydown', e => seen.push(e.isTrusted))</script><iframe id=i sandbox=allow-scripts srcdoc=\"{}\"></iframe>", attr(&inner)));
+    let at: Vec<f64> = eval(&mut e, "var r = i.getBoundingClientRect(); [r.left + 20, r.top + 20].join()").split(',').map(|v| v.parse().unwrap()).collect();
+    e.handle_event(Event::MouseDown(at[0], at[1]));
+    e.handle_event(Event::MouseUp(at[0], at[1]));
+    quiet(&mut e);
+    eval(&mut e, &format!("i.contentWindow.postMessage(1, '*'); {tries} i.contentWindow.focus(); 0"));
+    quiet(&mut e);
+    assert_eq!(eval(&mut e, "told.join('|')"), "tried c,copy", "the frame heard itself and nobody else");
+    assert!(e.take_copied().is_none(), "no copy came of it");
+    // The person's own: the text goes to the shell, and the page hears of no key and no copy.
+    eval(&mut e, "seen.length = told.length = 0");
+    assert!(e.copy_selection().is_none());
+    quiet(&mut e);
+    assert!(matches!(e.take_copied(), Some(bandy::SMessage::BrowserClipboardSet(t)) if t == "of the frame"));
+    assert_eq!(eval(&mut e, "seen.join() + told.join()"), "");
+}
+
 mod loopback; // SR1885: no request leaves this computer

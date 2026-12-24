@@ -14,3 +14,11 @@ L8 the order of nodes is the page's: RED rc=101 a_frame_in_a_frame_has_its_own, 
 L9 a frame that is laid out again shows no selection: RED rc=101 a_frame_with_fonts_of_its_own | 'assertion failed: marked(&e, FRAME.0, FRAME.1)' | reverted, unchanged
 L10 the innermost frame is not looked for first: RED rc=101 a_frame_in_a_frame_has_its_own | 'assertion `left == right` failed   left: None' | reverted, unchanged
 M0 the code before the cure (eb035f8c8), tests/clipboard.rs: RED rc=101 no_script_reads_what_was_pasted | left: "LEAKED" right: "nothing"
+N2 nor the engine: RED rc=101 frame_copy::tests::frame_copy_answers_are_checked | 'assertion `left == right` failed: the word of another engine   left: 3' | reverted, unchanged
+N3 an answer counts whenever it comes: RED rc=101 frame_copy::tests::frame_copy_answers_are_checked | 'assertion `left == right` failed: one long after   left: 3' | reverted, unchanged
+N4 no cap where it arrives: RED rc=101 frame_copy::tests::frame_copy_answers_are_checked | 'assertion `left == right` failed: one byte over   left: 1048577' | reverted, unchanged
+N5 any step's number will do: RED rc=101 frame_copy::tests::frame_copy_answers_are_checked | 'assertion `left == right` failed: for a step that was no copy   left: 3' | reverted, unchanged
+N6 no cap at all: RED rc=101 a_foreign_copy_has_a_cap | 'assertion `left == right` failed: 1048577 bytes   left: Some(1048577)' | reverted, unchanged
+N8 the answer does not go up: RED rc=101 a_foreign_frame_in_a_foreign_frame | 'assertion `left == right` failed   left: None' | reverted, unchanged
+N9 Ctrl+A stays with the page: RED rc=101 a_foreign_frame_selects_and_copies | 'assertion `left == right` failed: Ctrl+A with the focus in it   left: Some("frame words here")' | reverted, unchanged
+N1 again, the test asks for it now: RED rc=101 frame_copy::tests::frame_copy_answers_are_checked | 'assertion `left == right` failed: another number, while that copy is outstanding   left: 3' | reverted, unchanged

@@ -24,7 +24,7 @@ pub mod api;
 pub mod media;
 pub mod selection;
 pub mod frames; pub mod frame_identity; pub mod frame_mail; pub mod remote_frame; // SR1743: a frame of another origin in an engine of its own
-mod frame_paint; pub mod frame_view; pub mod frame_scroll; mod frame_tab; // SR1744, SR1772, SR1774
+mod frame_paint; pub mod frame_view; pub mod frame_scroll; mod frame_tab; pub mod frame_copy; // SR1744, SR1772, SR1774
 pub mod chrome;
 // AETHERDEVTOOLS (SR112): the developer-tools pane — a std reader of the engine, beside the std-free chrome model.
 pub mod devtools;
@@ -417,7 +417,7 @@ impl AetherEngine {
 
     /// Ctrl/Cmd+A: select the document's contents (the body's children).
     pub fn select_all(&mut self) {
-        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
+        let _pg = js::scope(&self.js_engine); if self.select_all_in_frame() { return; } // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         if self.pdf.is_some() { return self.pdf_select_all(); } // PDF4 (SR324)
         let Some((doc, _)) = self.focused_document() else { return };
         let root = js::dom::body_of(doc.id().0).map(|b| doc.node_at(html_core::NodeId(b))).or_else(|| doc.first_child());
@@ -440,9 +440,9 @@ impl AetherEngine {
     }
 
     /// `BrowserCopy`: the selected text for the shell's clipboard, as `BrowserClipboardSet`; None when
-    /// nothing is selected.
-    pub fn copy_selection(&self) -> Option<bandy::SMessage> {
-        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
+    /// nothing is selected. A frame of another origin answers a moment later, to [`AetherEngine::take_copied`] (SR1888).
+    pub fn copy_selection(&mut self) -> Option<bandy::SMessage> {
+        let _pg = js::scope(&self.js_engine); if self.copy_in_frame() { return None; } // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         let t = self.selected_text();
         (!t.is_empty()).then_some(bandy::SMessage::BrowserClipboardSet(t))
     }

@@ -157,6 +157,7 @@ pub(super) fn service(vm: &mut Vm) -> usize {
             Mail::Loaded if current => loaded(vm, id),
             Mail::Focus => give_focus(vm, &l, id),
             Mail::NotUsed(n) if current => crate::frame_scroll::not_used(id, l.engine, n),
+            Mail::Copied(n, text) if current => crate::frame_copy::arrived(id, l.engine, n, text),
             Mail::Failed(why) if current => failed(vm, id, &why),
             Mail::Navigate { url, origin } => navigate(l.from, l.to, id, url, origin, current),
             Mail::Message { origin, wanted, data, ports } if !tree::is_remote(id) => message::arrived(vm, id, l.from, [&origin, &data, &ports], wanted.as_deref()),
