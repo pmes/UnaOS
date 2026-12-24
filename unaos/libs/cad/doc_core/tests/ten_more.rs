@@ -62,7 +62,7 @@ fn a_flange_over_a_bend_says_what_to_do() {
     let p = format!("{}/../../../../docs/dev/evidence/wave36-seat/vugparts/tried/03-pipe-elbow.vug.txt", env!("CARGO_MANIFEST_DIR"));
     let d = read(&std::fs::read_to_string(&p).unwrap()).unwrap();
     let said = replay(&d, d.tol).failures[0].to_string();
-    assert!(said.starts_with("line 16, fa: Brep: a straight round wall runs along the bend of a pipe") && said.contains("draw the flange or the collar outward from the end of the bend"), "{said}");
+    assert!(said.starts_with("line 16, fa: a straight round wall runs along the bend of a pipe") && said.contains("draw the flange or the collar outward from the end of the bend"), "{said}");
 }
 
 /// A person reads what is wrong and what to do, not the program's own names for it.
@@ -70,9 +70,9 @@ fn a_flange_over_a_bend_says_what_to_do() {
 fn a_contact_is_said_in_words() {
     let text = "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint a sketch=s x=0 y=-10\npoint b sketch=s x=60 y=-10\npoint c sketch=s x=60 y=10\npoint d sketch=s x=0 y=10\n\
 line l0 sketch=s a=a b=b\nline l1 sketch=s a=b b=c\nline l2 sketch=s a=c b=d\nline l3 sketch=s a=d b=a\nextrude bar sketch=s outer=l0 dir=[0 0 1] length=8\nsketch t o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint m sketch=t x=30 y=0\ncircle k sketch=t centre=m r=10\n\
-extrude boss sketch=t outer=k dir=[0 0 1] length=12 as=join into=bar\n";
+extrude way sketch=t outer=k dir=[0 0 1] length=8 as=cut into=bar\n";
     let d = read(text).unwrap();
     let r = replay(&d, d.tol);
     let said = r.failures[0].to_string();
-    assert_eq!(said, "line 15, boss: Brep: an edge only touches a round edge there and runs on past it; move one of them a little, or make one narrower (tangent edges)");
+    assert_eq!(said, "line 15, way: an edge only touches a round edge there and runs on past it; move one of them a little, or make one narrower (tangent edges)");
 }

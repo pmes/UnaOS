@@ -1,0 +1,13 @@
+file: unaos/libs/cad/brep_core/src/bool/meet.rs
+mutation:
+- return Ok(Meet::At(near::ring_in(cf, *r, f, *hole, tol)));
++ let _ = (f, hole); return Ok(Meet::Open);
+run: cargo test --offline -p brep_core --test slanted_edge -- touches chamfered
+rc 101; RED; reverted, bytes the same
+
+test one_that_only_touches_the_edge ... FAILED
+test a_chamfered_edge_and_a_rounded_one ... FAILED
+thread 'one_that_only_touches_the_edge' (9324) panicked at unaos/libs/cad/brep_core/tests/slanted_edge.rs:117:9:
+thread 'a_chamfered_edge_and_a_rounded_one' (9323) panicked at unaos/libs/cad/brep_core/tests/slanted_edge.rs:139:58:
+called `Result::unwrap()` on an `Err` value: Unsupported("an edge where two round faces cross runs into, or within the tolerance of, a face of the other body; that cut is not built yet: move it clear of the edge, or make that cut first")
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s

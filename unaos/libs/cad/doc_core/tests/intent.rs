@@ -242,7 +242,7 @@ fn batch_text_names_each() {
     assert_eq!(lines[0], "intent: proposed=2 accepted=1 refused=1");
     assert!(lines[1].starts_with("accept horizontal h1 sketch=s line=l1 rms="), "{t}");
     assert!(lines[1].ends_with("confidence=0.9"), "{t}");
-    assert!(lines[2].starts_with("refuse fix f9 sketch=s p=p4 at=[0 100] residual max="), "{t}");
+    assert!(lines[2].starts_with("refuse fix f9 sketch=s p=p4 at=[0 100]: it lies "), "{t}");
 }
 
 // VUGINTENTHOLES (SR507): the outline as loops.
@@ -313,7 +313,7 @@ fn hole_without_a_measured_loop_refused_by_name() {
     let v = verify(&d, &p(SIX[0]), &outline(), d.tol);
     assert_eq!(v, Verdict::Refuse { why: Reason::UnmatchedLoop { replayed: 2, measured: 1 } });
     if let Verdict::Refuse { why } = v {
-        assert_eq!(why.text(), "unmatched-loop replayed=2 measured=1");
+        assert_eq!(why.text(), "the sketch has 2 outlines and 1 was measured; draw or measure the ones that are missing");
     }
 }
 

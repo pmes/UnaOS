@@ -23,6 +23,8 @@
 use doc_core::{Doc, Fault, LoadKind, StudyOut, SupportKind, What, diff, face_word, read, replay, replay_with, write};
 use std::fmt::Write as _;
 
+mod thin;
+
 fn rect(sk: &str, z: f64, x0: f64, y0: f64, x1: f64, y1: f64) -> String {
     format!(
         "sketch {sk} o=[0 0 {z}] z=[0 0 1] x=[1 0 0]\npoint {sk}a sketch={sk} x={x0} y={y0}\npoint {sk}b sketch={sk} x={x1} y={y0}\n\
@@ -312,12 +314,13 @@ fn a_mesh_refusal_names_the_bodys_entity_by_its_word() {
     let lim = doc_core::Limits::new(50_000_000, 1 << 34);
     let mut shown = String::new();
     // A 20 x 10 box extruded 35 degrees off the vertical: every face corner 55 degrees or more (over the 36 limit),
-    // its cap-to-side edges 55 degrees (under 60). VOLMESH-SHARP-KEYWAY (SR1570): was 25 degrees (65, under 90), which
+    // its cap-to-side edges 55 degrees. SHARP-40 (LEDGER SR1715), old -> new: refused under 60 -> studied (`a_leaning_block_is_studied`), and
+    // the block that leans 51 degrees, its edges at 39, is refused under 40. VOLMESH-SHARP-KEYWAY (SR1570): was 25 degrees (65, under 90), which
     // the general road now takes.
     let leaning = format!(
         "{HEAD}{}extrude part sketch=s5 outer=s5l1 dir=[{} 0 1] length=10\n{}{study}",
         rect("s5", 0.0, 0.0, 0.0, 20.0, 10.0),
-        (35.0f64).to_radians().tan(),
+        (51.0f64).to_radians().tan(),
         notch(5.0, 8.0, -1.0, 12.0, 3.0, 3.0)
     );
     for text in [prism, leaning] {
@@ -333,23 +336,50 @@ fn a_mesh_refusal_names_the_bodys_entity_by_its_word() {
     assert_eq!(shown, PIN_MESH);
 }
 
+/// SHARP-40 (LEDGER SR1715): the notched block that leans 35 degrees, edges of 55 where a cap meets a side, held at its foot and pulled up at its top by 1 kN: the
+/// mean of the pull's stress over its volume is F L / V whatever its shape (the work of the pull on a stretch along z).
+#[test]
+fn a_leaning_block_is_studied() {
+    let text = |h: u32| {
+        format!(
+            "{HEAD}{}extrude part sketch=s5 outer=s5l1 dir=[{} 0 1] length=10\n{}extrude notch sketch=s6 outer=s6l1 dir=[0 0 1] length=3 as=cut into=part\nmaterial m1 of=part lib=steel-s235\nstudy t1 of=part h={h}\n\
+             support foot study=t1 kind=fixed face=[operand 0 [extrude cap_start 0 0]]\nload pull study=t1 face=[operand 0 [extrude cap_end 0 0]] force=[0 0 1000]\n",
+            rect("s5", 0.0, 0.0, 0.0, 20.0, 10.0),
+            (35.0f64).to_radians().tan(),
+            rect("s6", 5.0, 8.0, -1.0, 12.0, 3.0)
+        )
+    };
+    for h in [3, 2] {
+        let s = thin::studied(&format!("a block leaning 35 degrees, h {h}"), &text(h));
+        let m = s.mesh.mesh();
+        let size: Vec<f64> = (0..m.tets.len()).map(|e| volmesh_core::t10_volume(&m.element(e))).collect();
+        let points = s.result.gauss.len() / m.tets.len();
+        let mean = s.result.gauss.iter().map(|(e, g)| g.stress[2] * size[*e as usize]).sum::<f64>() / points as f64 / size.iter().sum::<f64>();
+        // Its length is taken along the lean: L = 10 cos 35 up, and V = 200 L less the notch.
+        let up = 10.0 * 35f64.to_radians().cos();
+        let want = 1000.0 * up / (200.0 * up - 36.0);
+        println!("  its mean stress along z {mean:.6} against {want:.6} MPa");
+        assert!((mean / want - 1.0).abs() < 1e-6, "{mean} {want}");
+    }
+}
+
 const PIN_MESH: &str = r#"study t1 (line 21) did not mesh: SharpFaceCorner: the face [operand 0 [extrude cap_start 0 0]] has a 26.57 degree corner at the vertex [vertex [operand 0 [extrude cap_start 0 0]] [operand 0 [swept extrude s5l1]] [operand 0 [swept extrude s5l2]]]; the general mesher takes face corners of at least 36 degrees
-study t1 (line 23) did not mesh: SharpEdge: the faces at the edge [edge [operand 0 [extrude cap_start 0 0]] [operand 0 [swept extrude s5l4]]] meet at 55.00 degrees; the general mesher takes edges of at least 60 degrees
+study t1 (line 23) did not mesh: SharpEdge: the faces at the edge [edge [operand 0 [extrude cap_start 0 0]] [operand 0 [swept extrude s5l4]]] meet at 39.00 degrees; the general mesher takes edges of at least 40 degrees
 "#;
 
-const PIN_READ: &str = r#"line 13, column 16: SecondMaterial: body plate already has its material from m1; a body has one material (edit m1 instead)
-line 14, column 1: LoadKind: load l carries 0 of the load keys; a load carries exactly one of force, pressure, bearing, remote, moment, gravity
-line 14, column 1: LoadKind: load l carries 2 of the load keys (force, pressure); a load carries exactly one of force, pressure, bearing, remote, moment, gravity
-line 14, column 1: MissingKey("face")
-line 14, column 51: UnknownKey("face")
-line 14, column 25: BadValue { key: "kind" }
-line 14, column 50: BadValue { key: "axes" }
-line 14, column 17: WrongTarget("m1")
-line 12, column 13: NoMaterial: study t1 is of body plate, which has no material, and no body it was made from has one; write `material <id> of=plate lib=<library id>` before the study
-line 25, column 13: NoMaterial: study t1 is of body u, which has no material (a has steel-s235, b has al-6061-t6; a joined, cut or mirrored body takes none of theirs); write `material <id> of=u lib=<library id>` before the study
+const PIN_READ: &str = r#"line 13, column 16: body plate already has its material from m1; a body has one material (edit m1 instead)
+line 14, column 1: load l carries 0 of the load keys; a load carries exactly one of force, pressure, bearing, remote, moment, gravity
+line 14, column 1: load l carries 2 of the load keys (force, pressure); a load carries exactly one of force, pressure, bearing, remote, moment, gravity
+line 14, column 1: face= is missing; add it
+line 14, column 51: this statement takes no face=; check its spelling, or take it away
+line 14, column 25: kind= takes one word: a pattern linear or circular; a study modal or buckling; a contact slide; a support fixed, roller, cylinder, moved or point
+line 14, column 50: axes= takes one to three of x, y and z in brackets, each once, as [x z]
+line 14, column 17: m1 is a material, and a study goes here; name one
+line 12, column 13: study t1 is of body plate, which has no material, and no body it was made from has one; write `material <id> of=plate lib=<library id>` before the study
+line 25, column 13: study t1 is of body u, which has no material (a has steel-s235, b has al-6061-t6; a joined, cut or mirrored body takes none of theirs); write `material <id> of=u lib=<library id>` before the study
 "#;
-const PIN_FIX: &str = r#"line 24, hold: AmbiguousFace: the face [operand 0 [extrude cap_end 0 0]] is 2 faces of the body; choose one: [piece [operand 0 [extrude cap_end 0 0]] [touch [operand 0 [swept extrude s1l1]] [operand 0 [swept extrude s1l3]] [operand 0 [swept extrude s1l4]] [operand 1 [swept extrude s3l4]]]] (800.0 mm^2, touches [operand 0 [swept extrude s1l4]], [operand 1 [swept extrude s3l4]]) or [piece [operand 0 [extrude cap_end 0 0]] [touch [operand 0 [swept extrude s1l1]] [operand 0 [swept extrude s1l2]] [operand 0 [swept extrude s1l3]] [operand 1 [swept extrude s3l2]]]] (800.0 mm^2, touches [operand 0 [swept extrude s1l2]], [operand 1 [swept extrude s3l2]]); the body's other faces are [operand 0 [extrude cap_start 0 0]], [operand 0 [swept extrude s1l1]], [operand 0 [swept extrude s1l2]], [operand 0 [swept extrude s1l3]], [operand 0 [swept extrude s1l4]], [operand 1 [extrude cap_start 0 0]], [operand 1 [swept extrude s3l2]], [operand 1 [swept extrude s3l4]]
-line 24, hold: SourceGone: the word [operand 0 [swept extrude s1l2]] (entity s1l2) is on no face of the body (a later edit removed it, or its entity is gone)
-line 14, hold: SourceGone: the word [swept extrude s1l9] (entity s1l9) is on no face of the body (a later edit removed it, or its entity is gone)
-line 20, hold: SourceGone: the word [operand 1 [instance 2 [swept extrude s2o]]] (entity s2o) is on no face of the body (a later edit removed it, or its entity is gone)
+const PIN_FIX: &str = r#"line 24, hold: the face [operand 0 [extrude cap_end 0 0]] is 2 faces of the body; choose one: [piece [operand 0 [extrude cap_end 0 0]] [touch [operand 0 [swept extrude s1l1]] [operand 0 [swept extrude s1l3]] [operand 0 [swept extrude s1l4]] [operand 1 [swept extrude s3l4]]]] (800.0 mm^2, touches [operand 0 [swept extrude s1l4]], [operand 1 [swept extrude s3l4]]) or [piece [operand 0 [extrude cap_end 0 0]] [touch [operand 0 [swept extrude s1l1]] [operand 0 [swept extrude s1l2]] [operand 0 [swept extrude s1l3]] [operand 1 [swept extrude s3l2]]]] (800.0 mm^2, touches [operand 0 [swept extrude s1l2]], [operand 1 [swept extrude s3l2]]); the body's other faces are [operand 0 [extrude cap_start 0 0]], [operand 0 [swept extrude s1l1]], [operand 0 [swept extrude s1l2]], [operand 0 [swept extrude s1l3]], [operand 0 [swept extrude s1l4]], [operand 1 [extrude cap_start 0 0]], [operand 1 [swept extrude s3l2]], [operand 1 [swept extrude s3l4]]
+line 24, hold: the word [operand 0 [swept extrude s1l2]] (entity s1l2) is on no face of the body (a later edit removed it, or its entity is gone); pick it again
+line 14, hold: the word [swept extrude s1l9] (entity s1l9) is on no face of the body (a later edit removed it, or its entity is gone); pick it again
+line 20, hold: the word [operand 1 [instance 2 [swept extrude s2o]]] (entity s2o) is on no face of the body (a later edit removed it, or its entity is gone); pick it again
 "#;

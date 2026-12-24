@@ -1,0 +1,20 @@
+go-red sr1715-a-seam-left-alone: volmesh_core/src/mirror.rs
+-     seams(doms, chains, seamed, &uses, &all, &mut out);
++     let _ = (seams, seamed);
+tests: -p volmesh_core --test mirror -- a_seam_that_ends
+rc=101
+test a_seam_that_ends_on_a_sharp_edge_settles_too ... FAILED
+thread 'a_seam_that_ends_on_a_sharp_edge_settles_too' (11120) panicked at unaos/libs/cad/volmesh_core/tests/mirror.rs:167:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 1030.37s
+error: test failed, to rerun pass `-p volmesh_core --test mirror`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/mirror.rs:167:5:
+mesh: 97097 nodes (12937 corners), 67040 T10, dihedral 10.01 .. 165.70 deg, min face angle 22.47 deg, volume 9765.552880 mm3 (body 9765.588259); 30 round(s), 663 quality insertions, 215 relocations, 1 peeled, 0 untangling moves, 137 bad left
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_seam_that_ends_on_a_sharp_edge_settles_too
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 m
+restored byte for byte by sha256: True

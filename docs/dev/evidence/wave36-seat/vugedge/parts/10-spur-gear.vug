@@ -1,0 +1,34 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1p1 sketch=s1 x=0 y=0
+circle tip sketch=s1 centre=s1p1 r=26
+extrude gear sketch=s1 outer=tip dir=[0 0 1] length=12
+sketch s2 o=[0 0 -1] z=[0 0 1] x=[1 0 0]
+point s2p2 sketch=s2 x=21.5 y=-1
+point s2p3 sketch=s2 x=27 y=-2.4
+point s2p4 sketch=s2 x=27 y=2.4
+point s2p5 sketch=s2 x=21.5 y=1
+line t0 sketch=s2 a=s2p2 b=s2p3
+line t1 sketch=s2 a=s2p3 b=s2p4
+line t2 sketch=s2 a=s2p4 b=s2p5
+line t3 sketch=s2 a=s2p5 b=s2p2
+extrude gap sketch=s2 outer=t0 dir=[0 0 1] length=14 as=cut into=gear
+pattern gaps of=gap kind=circular axis_o=[0 0 0] axis_d=[0 0 1] angle=full count=24
+hole bore on=gear face=[extrude cap_start 0 0] at=[0 0] d=12 depth=thru
+sketch s3 o=[0 0 -1] z=[0 0 1] x=[1 0 0]
+point s3p6 sketch=s3 x=0 y=-2
+point s3p7 sketch=s3 x=7.8 y=-2
+point s3p8 sketch=s3 x=7.8 y=2
+point s3p9 sketch=s3 x=0 y=2
+line k0 sketch=s3 a=s3p6 b=s3p7
+line k1 sketch=s3 a=s3p7 b=s3p8
+line k2 sketch=s3 a=s3p8 b=s3p9
+line k3 sketch=s3 a=s3p9 b=s3p6
+extrude key sketch=s3 outer=k0 dir=[0 0 1] length=14 as=cut into=gear
+sketch s4 o=[0 0 8] z=[0 0 1] x=[1 0 0]
+point s4p10 sketch=s4 x=0 y=0
+circle ri sketch=s4 centre=s4p10 r=17
+point s4p11 sketch=s4 x=0 y=0
+circle ro sketch=s4 centre=s4p11 r=10
+extrude dish sketch=s4 outer=ri dir=[0 0 1] length=5 as=cut into=gear
+chamfer rims on=dish edges=[[edge [extrude cap_start 0 0] [swept extrude tip]] [edge [extrude cap_end 0 0] [swept extrude tip]]] d1=0.8 d2=0.8

@@ -82,7 +82,7 @@ fn one_word(x: &V, key: &str, line: u32, st: &State) -> Result<(Option<brep_core
         Err((e, other)) => {
             let col = col_of(e.at);
             let what = match (e.what, other) {
-                ("unknown entity", Some(id)) => What::WrongTarget(id),
+                ("unknown entity", Some(id)) => st.wrong(&id, Kind::Entity.words()),
                 ("bad number", _) => What::BadNumber,
                 _ => What::BadValue { key: key.to_string() },
             };
@@ -138,6 +138,29 @@ pub(super) fn several(verb: &str, id: Option<&(String, u32)>, items: &mut Vec<It
     }
 }
 
+// ---- FEA-BOLT (SR1843): loads put on in an order ----
+
+/// `step=` of a load or a support: a whole number from 1, and its column.
+pub(super) fn step(f: &mut Fields, line: u32) -> Result<Option<(u32, u32)>, Refusal> {
+    let Some(v) = f.opt("step") else { return Ok(None) };
+    match int_max(&v, "step", line, u32::MAX as u64, f.lin)? as u32 {
+        0 => Err(bad(&v, "step", line)),
+        n => Ok(Some((n, v.col))),
+    }
+}
+
+impl State {
+    /// What item `id` of `study` says of the order the loads go on in.
+    pub(super) fn in_order(&mut self, study: &str, id: &str, stands: bool, ordered: bool, line: u32, col: u32) {
+        if ordered {
+            self.ordered.entry(study.to_string()).or_insert((id.to_string(), line, col));
+        }
+        if stands {
+            self.standing.push((study.to_string(), id.to_string(), line, col));
+        }
+    }
+}
+
 // ---- FEA-CONTACT (SR1636): two bodies that touch without being glued ----
 
 /// `contact <id> study= of=[a b] [kind=slide | mu=] [interference= | clearance=] [conductance=]` past its id: two bodies, different (`SameBody`,
@@ -151,7 +174,7 @@ pub(super) fn contact(id: (String, u32), mut f: Fields, st: &mut State) -> Resul
         return Err(Refusal { line, col: id.1, what: What::KindOfSeveral { study, kind: kind.to_string(), contact: id.0 } });
     }
     if st.cycled.contains(&study) {
-        return Err(Refusal { line, col: id.1, what: What::ContactOnCycle { study, contact: id.0 } });
+        st.touching.push((study.clone(), id.0.clone(), line, id.1));
     }
     let v = f.req("of")?;
     let Val::List(xs) = &v.val else { return Err(Refusal { line, col: v.col, what: What::ContactBodies { contact: id.0, found: 1 } }) };

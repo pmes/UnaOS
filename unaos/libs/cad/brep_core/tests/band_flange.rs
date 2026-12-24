@@ -231,7 +231,7 @@ fn a_sleeve_over_a_cut_and_the_other_operations() {
     }
 }
 
-/// Condition 3: the two that stay, by their sentences.
+/// Condition 3: the one that stays, by its sentence (the other is built since SR1727).
 #[test]
 fn what_a_collar_is_still_refused_over() {
     let word = |r: Result<Brep, brep_core::Refusal>| match r.unwrap_err() {
@@ -239,9 +239,10 @@ fn what_a_collar_is_still_refused_over() {
         e => panic!("{e:?}"),
     };
     let plain = round(B, R, 0.0, 60.0, 0.0, false);
-    // Its rim across the mouth of a hole drilled at a slant; clear of the mouth the same collar builds.
+    // Old -> new (SLANTED-MOUTH-RIM, SR1727): its rim across the mouth of a hole drilled at a slant was refused `CROSS_NEAR`; built now
+    // (tests/slanted_mouth.rs has every other place).
     let h = difference(&plain, &drill(22.0, 1.0, 0.5), T).unwrap();
-    assert_eq!(word(union(&h, &round(R, 32.0, 15.0, 31.0, 0.7, false), T)), brep_core::boolean::CROSS_NEAR);
+    check("its rim across the slanted mouth", &union(&h, &round(R, 32.0, 15.0, 31.0, 0.7, false), T).unwrap(), volume(&h).unwrap() + area(R, 32.0) * 16.0);
     check("over the slanted hole whole", &union(&h, &round(R, 32.0, 15.0, 45.0, 0.7, false), T).unwrap(), volume(&h).unwrap() + area(R, 32.0) * 30.0);
     // A collar whose own bore is cut too.
     let h = difference(&plain, &drill(22.0, 1.0, 0.0), T).unwrap();

@@ -82,7 +82,7 @@ fn a_contact_that_refuses_is_said_at_its_statement() {
     // `g` takes the sleeve out of the study: the contact says what it misses.
     f.key("g");
     println!("{}", f.rows()[0]);
-    assert!(f.rows()[0].contains("NotInStudy: body sleeve is not one of study t1's bodies"));
+    assert!(f.rows()[0].contains("body sleeve is not one of study t1's bodies"));
 }
 
 // ---- FACE-CONTACT-KEY (SR1658): `j` makes, changes and takes out the same statement a person types. ----

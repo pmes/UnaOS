@@ -48,6 +48,10 @@ use crate::{StudyResult, extrapolate};
 /// why the flat normals are not used). The L-bracket's sharp corner reads 270.
 pub const INSIDE_CORNER_DEG: f64 = 20.0;
 
+/// SHARP-40 (LEDGER SR1715): under this interior angle (degrees) a peak ON an outside edge is said with what such an edge is on a real part. No stress is
+/// singular at an outside edge: MEASURED on three parts (doc_core tests/sharp.rs), 6 to 12 elements a quarter turn, it stays within 1.7 % from least to greatest.
+pub const THIN_EDGE_DEG: f64 = 60.0;
+
 /// THE GROWTH THRESHOLD: with three levels, a peak whose observed rate p (above) is at most this does not converge. The
 /// T10 peak's rate on a smooth field is 2 (the stress converges as h², Strang & Fix ch. 3); at a singular point the
 /// stress grows as r^(λ − 1) with λ − 1 between −0.5 (a crack) and 0 (Williams 1952), so the peak grows as h^(λ − 1), its
@@ -115,6 +119,8 @@ pub struct PeakTrust {
     /// C, the patch gap (relative).
     pub patch_gap: f64,
     pub singular: Option<Singular>,
+    /// SHARP-40 (SR1715): the peak node is ON an outside edge under [`THIN_EDGE_DEG`]: its interior angle there (degrees).
+    pub thin_edge: Option<f64>,
     pub check: Check,
     /// VOLMESH-THIN-FILLET (SR1555): the mesh's mid nodes moved off a curved face to keep an element valid
     /// (`VolMesh::moved`): (how many, the largest move in mm, the largest as a share of its local radius), and how many of
@@ -174,7 +180,7 @@ pub fn patch_gap(s: &Study, r: &StudyResult) -> f64 {
     g / r.worst.von_mises.abs()
 }
 
-/// An inside corner edge of the mesh: its mid point, its interior angle (degrees) and its corner and mid nodes.
+/// An edge of the mesh's surface: its mid point, its interior angle (degrees) and its corner and mid nodes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InsideEdge {
     pub at: Vec3,
@@ -186,6 +192,20 @@ pub struct InsideEdge {
 /// surface normal at the edge's mid point; the edge is concave when the second triangle's third corner lies outside the
 /// first's tangent plane. Every edge whose angle exceeds `above` is returned (`above` 180: every concave edge).
 pub fn inside_edges(m: &volmesh_core::VolMesh, above: f64) -> Vec<InsideEdge> {
+    edges_where(m, &|degrees| degrees > above)
+}
+
+/// SHARP-40 (SR1715): the least interior angle under [`THIN_EDGE_DEG`] of the surface's edges that hold `node`.
+pub fn thin_edge(m: &volmesh_core::VolMesh, node: usize) -> Option<f64> {
+    outside_edges(m, THIN_EDGE_DEG).iter().filter(|e| e.nodes.contains(&node)).map(|e| e.degrees).min_by(f64::total_cmp)
+}
+
+/// Every edge of the surface whose interior angle is under `under` degrees, by the same reading.
+pub fn outside_edges(m: &volmesh_core::VolMesh, under: f64) -> Vec<InsideEdge> {
+    edges_where(m, &|degrees| degrees < under)
+}
+
+fn edges_where(m: &volmesh_core::VolMesh, wanted: &dyn Fn(f64) -> bool) -> Vec<InsideEdge> {
     use alloc::collections::BTreeMap;
     let x = |i: u32| m.nodes[i as usize];
     let mut edges: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
@@ -228,7 +248,7 @@ pub fn inside_edges(m: &volmesh_core::VolMesh, above: f64) -> Vec<InsideEdge> {
         let third = m.boundary[tb].nodes[3 - bp - bq];
         let convex = (x(third) - mid).dot(na) < 0.0;
         let degrees = (if convex { core::f64::consts::PI - theta } else { core::f64::consts::PI + theta }).to_degrees();
-        if degrees > above {
+        if wanted(degrees) {
             out.push(InsideEdge { at: mid, degrees, nodes: [p as usize, q as usize, mid_node as usize] });
         }
     }
@@ -359,7 +379,7 @@ pub fn peak_trust(fine: Level, companion: Companion) -> PeakTrust {
             },
         },
     };
-    PeakTrust { peak: r.worst.von_mises, at: r.worst.point, patch_gap, singular, check, moved: moved_nodes(fine.study, r), folded: if r.order == Order::T10 { fine.study.mesh.folded() } else { None } }
+    PeakTrust { peak: r.worst.von_mises, at: r.worst.point, patch_gap, singular, thin_edge: thin_edge(fine.study.mesh, r.worst.node), check, moved: moved_nodes(fine.study, r), folded: if r.order == Order::T10 { fine.study.mesh.folded() } else { None } }
 }
 
 /// A relative figure as a percentage with the shown digits (two decimals below 10 %, one above), rounded UP when the
@@ -429,6 +449,9 @@ impl PeakTrust {
                 }
             }));
             return out;
+        }
+        if let Some(degrees) = self.thin_edge {
+            out.push(format!("the highest stress is on a sharp outside edge of {degrees:.1} degrees; the figure holds as the mesh is refined, but so thin an edge chips or wears on a real part: round or chamfer it and study again"));
         }
         out.push(format!("the recovered and reported peaks agree within {} on the elements around the peak", percent(self.patch_gap, true)));
         match &self.check {

@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/contact.rs
+- pairs[i].rim = Some(
++ let _ = Some(
+cargo test -p fea_core --test edge twisted
+
+test a_sleeve_twisted_against_its_shoulder ... FAILED
+thread 'a_sleeve_twisted_against_its_shoulder' (16696) panicked at unaos/libs/cad/fea_core/tests/edge.rs:193:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 3.19s
+
+restored byte for byte

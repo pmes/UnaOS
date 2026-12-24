@@ -1,0 +1,17 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[-60 0 0] z=[1 0 0] x=[0 1 0]
+point s1p1 sketch=s1 x=0 y=0
+circle ro sketch=s1 centre=s1p1 r=17
+extrude tee sketch=s1 outer=ro dir=[1 0 0] length=120
+sketch s2 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s2p2 sketch=s2 x=0 y=0
+circle bo sketch=s2 centre=s2p2 r=17
+extrude branch sketch=s2 outer=bo dir=[0 0 1] length=60 as=join into=tee
+sketch s3 o=[-61 0 0] z=[1 0 0] x=[0 1 0]
+point s3p3 sketch=s3 x=0 y=0
+circle ri sketch=s3 centre=s3p3 r=14
+extrude run sketch=s3 outer=ri dir=[1 0 0] length=122 as=cut into=tee
+sketch s4 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s4p4 sketch=s4 x=0 y=0
+circle bi sketch=s4 centre=s4p4 r=14
+extrude leg sketch=s4 outer=bi dir=[0 0 1] length=61 as=cut into=tee

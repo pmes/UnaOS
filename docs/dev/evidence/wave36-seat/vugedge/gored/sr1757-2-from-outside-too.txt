@@ -1,0 +1,16 @@
+file: unaos/libs/cad/brep_core/src/bool/mod.rs
+mutation:
+- .dot(outward(y, p)?) >= 1.0 - tol.ang {
++ .dot(outward(y, p)?).abs() >= 1.0 - tol.ang {
+run: cargo test --offline -p brep_core --no-fail-fast --test wide_boss
+rc 101; RED; reverted, bytes the same
+
+test a_strip_a_hair_wide ... ok
+test the_other_touches_stay_refused ... FAILED
+test a_disc_inside_its_bar ... ok
+test a_boss_nearly_as_wide ... ok
+test a_boss_as_wide_as_its_bar ... ok
+thread 'the_other_touches_stay_refused' (28112) panicked at unaos/libs/cad/brep_core/tests/wide_boss.rs:137:23:
+assertion `left == right` failed: a disc beside the bar, from its top
+  left: "the bodies would hang together at one point only; let them overlap, or keep them apart (solids meet at a vertex)"
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.12s

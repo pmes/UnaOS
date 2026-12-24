@@ -1,0 +1,51 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 8 0] z=[0 -1 0] x=[1 0 0]
+point s1p1 sketch=s1 x=60 y=0
+point s1p2 sketch=s1 x=5 y=0
+line a0 sketch=s1 a=s1p1 b=s1p2
+point s1p3 sketch=s1 x=5 y=5
+arc a1 sketch=s1 centre=s1p3 r=5 start=3.14159265359 end=4.712388980385
+point s1p4 sketch=s1 x=0 y=5
+point s1p5 sketch=s1 x=0 y=30
+line a2 sketch=s1 a=s1p4 b=s1p5
+point s1p6 sketch=s1 x=0 y=30
+point s1p7 sketch=s1 x=2 y=30
+line a3 sketch=s1 a=s1p6 b=s1p7
+point s1p8 sketch=s1 x=2 y=30
+point s1p9 sketch=s1 x=2 y=5
+line a4 sketch=s1 a=s1p8 b=s1p9
+point s1p10 sketch=s1 x=5 y=5
+arc a5 sketch=s1 centre=s1p10 r=3 start=3.14159265359 end=4.712388980385
+point s1p11 sketch=s1 x=5 y=2
+point s1p12 sketch=s1 x=60 y=2
+line a6 sketch=s1 a=s1p11 b=s1p12
+point s1p13 sketch=s1 x=60 y=2
+point s1p14 sketch=s1 x=60 y=0
+line a7 sketch=s1 a=s1p13 b=s1p14
+extrude br sketch=s1 outer=a0 dir=[0 1 0] length=42
+sketch s2 o=[8 0 0] z=[1 0 0] x=[0 1 0]
+point s2p15 sketch=s2 x=50 y=0
+point s2p16 sketch=s2 x=5 y=0
+line b0 sketch=s2 a=s2p15 b=s2p16
+point s2p17 sketch=s2 x=5 y=5
+arc b1 sketch=s2 centre=s2p17 r=5 start=3.14159265359 end=4.712388980385
+point s2p18 sketch=s2 x=0 y=5
+point s2p19 sketch=s2 x=0 y=20
+line b2 sketch=s2 a=s2p18 b=s2p19
+point s2p20 sketch=s2 x=0 y=20
+point s2p21 sketch=s2 x=2 y=20
+line b3 sketch=s2 a=s2p20 b=s2p21
+point s2p22 sketch=s2 x=2 y=20
+point s2p23 sketch=s2 x=2 y=5
+line b4 sketch=s2 a=s2p22 b=s2p23
+point s2p24 sketch=s2 x=5 y=5
+arc b5 sketch=s2 centre=s2p24 r=3 start=3.14159265359 end=4.712388980385
+point s2p25 sketch=s2 x=5 y=2
+point s2p26 sketch=s2 x=50 y=2
+line b6 sketch=s2 a=s2p25 b=s2p26
+point s2p27 sketch=s2 x=50 y=2
+point s2p28 sketch=s2 x=50 y=0
+line b7 sketch=s2 a=s2p27 b=s2p28
+extrude side sketch=s2 outer=b0 dir=[1 0 0] length=52 as=join into=br
+hole relief on=br face=[operand 0 [swept extrude a6]] at=[3 0] d=5.8 depth=thru
+hole one on=br face=[operand 0 [swept extrude a6]] at=[35 22] std=M5 fit=medium depth=thru

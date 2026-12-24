@@ -1,0 +1,12 @@
+file: unaos/libs/cad/brep_core/src/tess.rs
+mutation:
+- <= 1.2 }
++ <= 4.0 }
+run: cargo test --offline -p doc_core --no-fail-fast --test round_specks
+rc 101; RED; reverted, bytes the same
+
+test the_five_parts_that_moved ... FAILED
+thread 'the_five_parts_that_moved' (15638) panicked at unaos/libs/cad/doc_core/tests/round_specks.rs:32:13:
+assertion `left == right` failed: vugparts/parts/06-screw-cap at 0.05
+  left: 5244
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.94s

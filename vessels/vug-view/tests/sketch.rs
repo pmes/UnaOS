@@ -308,6 +308,31 @@ fn dimension_tool_makes_the_rectangle_exact() {
     assert_eq!(labels, vec!["10".to_string(), "16".to_string()]);
 }
 
+/// DEBUG-NAMES (SR1758): a length of 0 is refused in a sentence, and no other figure is red for it.
+#[test]
+fn a_length_of_nought_is_refused_in_a_sentence() {
+    let mut vw = dimensioned_by_tool();
+    click(&mut vw, (12.0, 0.0));
+    assert!(typed(&mut vw, "0"));
+    assert!(key(&mut vw, "Return"));
+    assert_eq!(vw.view.design.refusal.as_deref(), Some("a length is greater than 0; type one, as 12.5"));
+    assert_eq!(face(&vw).dimension_glyphs(&vw.view).iter().filter(|g| g.refused).count(), 1);
+}
+
+/// DEBUG-NAMES (SR1758): a third dimension typed on the bottom line, 17 against its 16: the value it has, in red, and why at the top left.
+#[test]
+#[ignore = "writes frames"]
+fn frames_a_dimension_refused() {
+    let mut vw = dimensioned_by_tool();
+    click(&mut vw, (12.0, 0.0));
+    assert!(typed(&mut vw, "17"));
+    assert!(key(&mut vw, "Return"));
+    vw.view.resize(960, 640);
+    let fr = vug_view::raster::render(&vw.model, &vw.view);
+    let png = pixel_core::png::encode::encode_rgba(fr.width, fr.height, &fr.rgba).expect("png");
+    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/dev/evidence/wave36-seat/vugedge/frames/refused-in-the-sketch.png"), png).expect("write png");
+}
+
 #[test]
 fn a_conflicting_dimension_is_refused_and_the_sketch_is_unchanged() {
     let mut vw = dimensioned_by_tool();
@@ -317,12 +342,34 @@ fn a_conflicting_dimension_is_refused_and_the_sketch_is_unchanged() {
     assert!(typed(&mut vw, "17"));
     assert!(key(&mut vw, "Return"));
     let refusal = vw.view.design.refusal.clone().expect("refused");
-    assert!(refusal.starts_with("Conflicting"), "refused by name: {refusal}");
+    assert_eq!(refusal, "that cannot hold together with the rules before it; take one away, or change a figure");
     let f = face(&vw);
     let edit = f.edit.as_ref().expect("the refused dimension stays open");
-    assert_eq!(edit.refusal.as_deref(), Some("Conflicting"));
+    assert_eq!(edit.refusal.as_deref(), Some(refusal.as_str()));
     let g = f.dimension_glyphs(&vw.view).into_iter().find(|g| g.editing).expect("the edit is drawn");
-    assert!(g.refused && g.text == "CONFLICTING", "{g:?}");
+    assert!(g.refused && g.text == "16", "{g:?}");
+    // DEBUG-NAMES (SR1758): both figures that contradict are red, the one refused and the 16 it contradicts; the 10 is not.
+    let glyphs = f.dimension_glyphs(&vw.view);
+    let mut seen: Vec<(&str, bool)> = glyphs.iter().map(|g| (g.text.as_str(), g.refused)).collect();
+    seen.sort();
+    assert_eq!(seen, [("10", false), ("16", true), ("16", true)]);
+    let fr = raster::render(&vw.model, &vw.view);
+    let red = raster::rgba(vug_view::sketch::REFUSED);
+    for g in &glyphs {
+        // The figure's own cells: its text starts 3 right of the anchor, 5 above it.
+        let (x, y) = ((g.anchor.0 + 3.0).round() as u32, (g.anchor.1 - 5.0).round() as u32);
+        let n = (y..y + 10).flat_map(|y| (x..x + 16).map(move |x| (x, y))).filter(|(x, y)| fr.pixel(*x, *y) == red).count();
+        assert_eq!(n > 20, g.refused, "{}: {n} red", g.text);
+    }
+    // Why, whole, on this sheet of 400 by 300: the sayer's own string, its two halves from the top left, wrapped inside the sheet.
+    assert_eq!(refusal, vugface_core::words::sketch(&sketch_core::Refusal::Conflicting(Vec::new())));
+    let rows: Vec<String> = refusal.to_uppercase().split("; ").flat_map(|c| vugface_core::study::wrap(c, (W as usize - 12) / 8)).collect();
+    assert_eq!(rows, ["THAT CANNOT HOLD TOGETHER WITH THE RULES BEFORE", "IT", "TAKE ONE AWAY, OR CHANGE A FIGURE"]);
+    let mut again = raster::Frame { width: fr.width, height: fr.height, rgba: fr.rgba.clone(), inv_z: fr.inv_z.clone(), id: fr.id.clone() };
+    for (k, r) in rows.iter().enumerate() {
+        raster::text(&mut again, r, 6.0, 36.0 + 14.0 * k as f32, red);
+    }
+    assert!(again.rgba == fr.rgba, "every row is painted");
     // Exactly that constraint rolled back: the same constraints, the same geometry, still exact.
     assert_eq!(live_constraints(f), cons);
     let moved = f.sketch.params().iter().zip(&params).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);

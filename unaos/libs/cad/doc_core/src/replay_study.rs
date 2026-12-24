@@ -71,6 +71,9 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     others: Vec::new(),
                     support_on: Vec::new(),
                     support_stands: Vec::new(),
+                    bolts: Vec::new(),
+                    load_steps: Vec::new(),
+                    support_steps: Vec::new(),
                     load_on: Vec::new(),
                     contacts: Vec::new(),
                     heats: Vec::new(),
@@ -102,6 +105,15 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     },
                 };
                 let item = StudyItem { id: id.clone(), line, face: face.clone() };
+                // FEA-BOLT (SR1843): 0 until every load is read ([`order`]).
+                let step = match s.plain() {
+                    Stmt::Load { step, .. } | Stmt::Support { step, .. } => step.unwrap_or(0) as usize,
+                    _ => 0,
+                };
+                if let (Stmt::Load { kind: crate::LoadKind::Preload(force), .. }, Some(face)) = (s.plain(), &rf) {
+                    outs[k].0.bolts.push((item, fea_core::contact::Bolt { body: on, face: face.clone(), force: *force, step: step.max(1) }));
+                    continue;
+                }
                 let built = match s.plain() {
                     Stmt::Support { kind, .. } => fea_support(kind, rf).map(|x| outs[k].0.supports.push((item, x))),
                     Stmt::Load { kind, .. } => fea_load(kind, rf).map(|x| outs[k].0.loads.push((item, x))),
@@ -113,9 +125,11 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
                     outs[k].1 = false;
                 } else if matches!(s.plain(), Stmt::Support { .. }) {
                     outs[k].0.support_on.push(on);
+                    outs[k].0.support_steps.push(step);
                     outs[k].0.support_stands.push(matches!(s.plain(), Stmt::Support { stands: true, .. }));
                 } else {
                     outs[k].0.load_on.push(on);
+                    outs[k].0.load_steps.push(step);
                     outs[k].0.stands.push(matches!(s.plain(), Stmt::Load { stands: true, .. }));
                 }
             }
@@ -183,7 +197,16 @@ pub(super) fn studies(r: &mut Replay, doc: &Doc, by_id: &BTreeMap<String, usize>
             _ => {}
         }
     }
+    outs.iter_mut().for_each(|(o, _)| order(o));
     r.studies = outs.into_iter().filter(|(_, ok)| *ok).map(|(o, _)| o).collect();
+}
+
+/// FEA-BOLT (SR1843): what is given no step goes on in the one after the last tightening.
+fn order(o: &mut StudyOut) {
+    let after = o.bolts.iter().map(|b| b.1.step).max().map_or(1, |k| k + 1);
+    let moves = o.supports.iter().map(|x| x.1.moves());
+    o.support_steps.iter_mut().zip(moves).filter(|x| *x.0 == 0).for_each(|(k, moves)| *k = if moves { after } else { 1 });
+    o.load_steps.iter_mut().filter(|k| **k == 0).for_each(|k| *k = after);
 }
 
 /// FEA-MULTIMATERIAL (SR1587): a study's bodies after its first, each live with its material; `Err(w)` waits on `w`.
@@ -326,7 +349,7 @@ fn fea_load(k: &crate::LoadKind, face: Option<brep_core::Ref>) -> Option<fea_cor
     Some(match (k, face) {
         (K::Gravity(v), _) => L::Gravity { g: bv3(*v) },
         (K::Temperature(t), _) => L::Temperature { delta: *t },
-        (_, None) => return None,
+        (_, None) | (K::Preload(_), _) => return None, // A preload is no load of fea_core's: its body is a bolt.
         (K::Force(v), Some(face)) => L::Force { face, total: bv3(*v) },
         (K::Pressure(p), Some(face)) => L::Pressure { face, p: *p },
         (K::Bearing(v), Some(face)) => L::Bearing { face, total: bv3(*v) },
@@ -335,72 +358,9 @@ fn fea_load(k: &crate::LoadKind, face: Option<brep_core::Ref>) -> Option<fea_cor
     })
 }
 
-/// VUGSTUDY (SR1370): a replay failure as one line a person reads: its line and statement id, then the study faults as
-/// sentences naming the face word as written; every other fault by its name (`Debug`, the pre-SR590 words).
+/// A replay failure as one line a person reads: its line and statement id, then what is wrong and what to change (words.rs; DEBUG-NAMES, SR1758).
 impl core::fmt::Display for Failure {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "line {}, {}: ", self.line, self.id)?;
-        let list = |xs: &[String]| xs.iter().map(|x| alloc::format!("[{x}]")).collect::<Vec<_>>().join(", ");
-        match &self.fault {
-            Fault::NoSuchFace { name, faces, unsplit: Some(one) } => write!(
-                f,
-                "NoSuchFace: the piece [{name}] is not split off any more: its face is one face again, [{one}]; its faces are {}",
-                list(faces)
-            ),
-            Fault::NoSuchFace { name, faces, .. } => {
-                write!(f, "NoSuchFace: the face [{name}] is no face of the body; its faces are {}", list(faces))
-            }
-            Fault::AmbiguousFace { name, faces, count, choices } if !choices.is_empty() => {
-                // VUGSTUDYLIFT (SR1387): the faces it names as a person's choice, each with its hint.
-                let hint = |c: &FaceChoice| {
-                    let t = if c.touches.is_empty() { String::new() } else { alloc::format!(", touches {}", list(&c.touches)) };
-                    alloc::format!("{:.1} mm^2{t}", c.area)
-                };
-                let named: Vec<String> = choices
-                    .iter()
-                    .map(|c| match &c.word {
-                        Some(w) => alloc::format!("[{w}] ({})", hint(c)),
-                        None => alloc::format!("a face no word tells apart ({})", hint(c)),
-                    })
-                    .collect();
-                let mut rest: Vec<String> = faces.clone();
-                rest.retain(|x| !choices.iter().any(|c| c.word.as_deref() == Some(x.as_str())));
-                write!(f, "AmbiguousFace: the face [{name}] is {count} faces of the body; choose one: {}", named.join(" or "))?;
-                if choices.iter().all(|c| c.word.is_none()) {
-                    write!(f, "; they have one source and touch the same faces, so no word tells them apart: change the model so they differ, or name another face")?;
-                }
-                write!(f, "; the body's other faces are {}", list(&rest))
-            }
-            Fault::AmbiguousFace { name, faces, count, .. } => write!(
-                f,
-                "AmbiguousFace: the face [{name}] is {count} faces of the body; name one by its source word: {}",
-                list(faces)
-            ),
-            Fault::SourceGone { name, source, entity } => {
-                let ent = entity.as_ref().map(|e| alloc::format!(" (entity {e})")).unwrap_or_default();
-                let what = if name == source { alloc::format!("the word [{name}]{ent} is") } else { alloc::format!("the word [{name}] names [{source}]{ent}, which is") };
-                write!(f, "SourceGone: {what} on no face of the body (a later edit removed it, or its entity is gone)")
-            }
-            Fault::FaceOnSeveral { name, bodies } => {
-                write!(f, "FaceOnSeveral: the face [{name}] is a face of more than one of the study's bodies ({}); add body=<id> to say which", bodies.join(", "))
-            }
-            Fault::FaceOnNone { name, bodies } => write!(f, "FaceOnNone: the face [{name}] is a face of none of the study's bodies ({})", bodies.join(", ")),
-            Fault::NotInStudy { body, study } => write!(f, "NotInStudy: body {body} is not one of study {study}'s bodies; add it to the study's of=[...]"),
-            Fault::BadFaceWord { name, what } => write!(f, "BadFaceWord: the face word [{name}] does not read: {what}"),
-            Fault::Hole(w) => write!(f, "Hole: {w}"), // VUG-HOLE-FEATURE (SR1560)
-            // RIM-AFTER-CUT (SR1691): the room there is, a figure a person can type under.
-            Fault::Brep(brep_core::Refusal::RadiusTooLarge { max, .. }) => {
-                f.write_str(&too_large_words(*max))
-            }
-            Fault::Thread(w) => write!(f, "Thread: {w}"), // THREAD-CALLOUT (SR1671)
-            Fault::Material(e) => write!(f, "Material: {e}"),
-            Fault::Upstream(u) => write!(f, "Upstream: waits on {u}, which did not replay"),
-            other => write!(f, "{:?}", other),
-        }
+        write!(f, "line {}, {}: {}", self.line, self.id, self.fault.words())
     }
-}
-
-/// The sentence for a rounding or chamfer too large by its room `max`, a document's and the screen's (SR1691, SR1694).
-pub fn too_large_words(max: f64) -> String {
-    alloc::format!("RadiusTooLarge: the rounding or chamfer runs into another edge there; keep it under {} mm", crate::f64_text(libm::floor(max * 1e4 + 1e-5) / 1e4))
 }

@@ -7,6 +7,8 @@
 //! limit) and STUDIES through the document (SR1571): F / A away from the keyway, the stress at the keyway's floor edge
 //! read with its patch gap and never called a strength figure. A cut the mesher still refuses says so.
 
+mod thin;
+
 use doc_core::{Limits, Progress, Tol, read, replay, solve_study_watched};
 
 const SHAFT: &str = "vug-doc version=1 lin=1e-6 ang=1e-9
@@ -139,8 +141,24 @@ fn fault(text: &str) -> String {
     }
 }
 
+/// `text` with its keyway `2 half` wide.
+fn wide(text: String, half: f64) -> String {
+    text.replace("y=-2\n", &format!("y=-{half}\n")).replace("y=2\n", &format!("y={half}\n"))
+}
+
+/// SHARP-40 (LEDGER SR1715): the 14 wide cut, refused before: its wall, 0.25 mm high, meets the shaft at 54.31 degrees. The pull read back away from it.
+#[test]
+#[ignore = "release: about 224,000 elements"]
+fn a_cut_wider_than_half_the_shaft_is_studied() {
+    let s = thin::studied("a cut 14 wide in a shaft r 12", &wide(pulled_text(false, 5.0, 25.0, 4.0, 2), 7.0));
+    let (got, want) = (mean_sxx(&s, 48.0, 2.0), 1000.0 / (std::f64::consts::PI * 64.0));
+    println!("  mean axial at x 48 {got:.4} against {want:.4} MPa");
+    assert!((got / want - 1.0).abs() < 0.01, "{got} {want}");
+}
+
 /// SR1571: a part-way flat's 33.56 degree corner (under the mesher's 36), and a cut wider than half the shaft (14 wide in
-/// r 12: its wall meets the shaft at 54.31 degrees, under 60), are modelled and exported, and the study says so.
+/// r 12: its wall meets the shaft at 54.31 degrees, under 60), are modelled and exported, and the study says so. SHARP-40 (LEDGER SR1715), old ->
+/// new: the 14 wide cut is studied (`a_cut_wider_than_half_the_shaft_is_studied`); 19 wide (37.66 degrees) is refused in the same words.
 #[test]
 fn a_cut_the_mesher_refuses_says_it_is_not_yet_studied() {
     let said = fault(&with_cut(FLAT));
@@ -148,9 +166,9 @@ fn a_cut_the_mesher_refuses_says_it_is_not_yet_studied() {
         said.ends_with("; the cut into the shaft leaves a 33.56 degree corner; the mesher takes face corners of 36 degrees or more: this part can be modelled and exported but not yet studied"),
         "{said}"
     );
-    let said = fault(&study_text(4.0).replace("y=-2\n", "y=-7\n").replace("y=2\n", "y=7\n"));
+    let said = fault(&wide(study_text(4.0), 9.5).replace("length=3.5", "length=6.5"));
     assert!(
-        said.ends_with("; the cut's wall meets the shaft at 54.31 degrees; the mesher takes convex edges of 60 degrees or more: this part can be modelled and exported but not yet studied"),
+        said.ends_with("; the cut's wall meets the shaft at 37.66 degrees; the mesher takes convex edges of 40 degrees or more: this part can be modelled and exported but not yet studied"),
         "{said}"
     );
 }

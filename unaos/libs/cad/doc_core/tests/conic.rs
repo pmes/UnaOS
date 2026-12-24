@@ -8,6 +8,7 @@
 
 #[path = "../../volmesh_core/tests/cut/mod.rs"]
 mod cut;
+mod thin;
 
 use brep_core::{Brep, Curve};
 use doc_core::{Doc, STUDY_GENERAL_GRADE, Tol, read, replay};
@@ -167,8 +168,11 @@ fn refused(text: &str, of: &str, h: f64) -> String {
 #[test]
 fn what_stays_refused_is_said() {
     let plate = |deg: u32| format!("vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint a sketch=s1 x=0 y=0\npoint b sketch=s1 x=30 y=0\npoint c sketch=s1 x=30 y=24\npoint d sketch=s1 x=0 y=24\nline l1 sketch=s1 a=a b=b\nline l2 sketch=s1 a=b b=c\nline l3 sketch=s1 a=c b=d\nline l4 sketch=s1 a=d b=a\nextrude plate sketch=s1 outer=l1 dir=[0 0 1] length=8\nhole h1 on=plate face=[extrude cap_end 0 0] at=[4 12] d=6.6 depth=thru csink=[12 {deg}]\n");
-    let said = refused(&plate(90), "plate", 4.0);
-    assert!(said.contains("meet at 45.00 degrees") && said.ends_with("half its own angle, so 120 degrees or wider is studied): this part can be modelled and exported but not yet studied"), "{said}");
+    // SHARP-40 (LEDGER SR1715), old -> new: the usual 90 degree one, a 45 degree edge, refused -> studied; 76 degrees is refused in the same words.
+    let pulled = |q: u32| format!("{}material zm of=plate lib=steel-s235\nstudy zt of=plate h=4 quarter={q}\nsupport f study=zt kind=fixed face=[operand 0 [swept extrude l1]]\nload p study=zt face=[operand 0 [swept extrude l3]] force=[0 1000 0]\n", plate(90));
+    thin::agrees("the plate with a 90 degree countersink over its edge", [2, 4], &pulled, 0.05);
+    let said = refused(&plate(76), "plate", 4.0);
+    assert!(said.contains("meet at 38.00 degrees") && said.contains("at least 40 degrees") && said.ends_with("half its own angle, so 80 degrees or wider is studied): this part can be modelled and exported but not yet studied"), "{said}");
     assert!(refused(CLIP, "lid", 4.0).contains("a 0.00 degree corner"));
     assert!(refused(COVER, "cov", 4.0).contains("a 19.80 degree corner"));
 }

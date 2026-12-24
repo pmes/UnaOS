@@ -1,0 +1,31 @@
+go-red sr1715-the-limit-back-at-60: volmesh_core/src/lib.rs
+- pub const MIN_EDGE_DIHEDRAL_DEG: f64 = 40.0;
++ pub const MIN_EDGE_DIHEDRAL_DEG: f64 = 60.0;
+tests: -p volmesh_core --test mirror --test cross --test conic
+rc=101
+test a_hole_too_wide_is_refused_by_its_angle ... FAILED
+thread 'a_hole_too_wide_is_refused_by_its_angle' (19538) panicked at unaos/libs/cad/volmesh_core/tests/cross.rs:68:9:
+test result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.67s
+test a_seam_that_ends_on_a_sharp_edge_settles_too ... FAILED
+test edges_from_60_down_to_40_degrees_settle ... FAILED
+thread 'a_seam_that_ends_on_a_sharp_edge_settles_too' (19670) panicked at unaos/libs/cad/volmesh_core/tests/mirror.rs:165:115:
+thread 'edges_from_60_down_to_40_degrees_settle' (19672) panicked at unaos/libs/cad/volmesh_core/tests/mirror.rs:35:123:
+test result: FAILED. 3 passed; 2 failed; 3 ignored; 0 measured; 0 filtered out; finished in 12.86s
+error: test failed, to rerun pass `-p volmesh_core --test cross`
+error: test failed, to rerun pass `-p volmesh_core --test mirror`
+error: 2 targets failed:
+panicked at unaos/libs/cad/volmesh_core/tests/cross.rs:68:9:
+SharpEdge: the faces at edge Id(9) meet at 38.74 degrees; the general mesher takes edges of at least 60 degrees
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_hole_too_wide_is_refused_by_its_angle
+
+test result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.67s
+
+
+running 8 tests
+test a_seam_that_ends_on_a_sharp_edge_settles_too ... FAILED
+test edges_from
+restored byte for byte by sha256: True

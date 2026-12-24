@@ -1,0 +1,21 @@
+RED
+unaos/libs/cad/fea_core/src/contact.rs
+-         // Without friction a node on an edge has a pair a face.
++         if c.mu.is_none() { continue; }
+cargo test -p fea_core --test ring
+
+test a_corner_with_no_area_is_not_read_as_open ... FAILED
+test a_flange_tipped_until_it_opens ... FAILED
+test a_ring_off_its_seat_carries_nothing ... FAILED
+test a_ring_turned_past_its_friction_is_not_held ... ok
+test an_even_pressure_reads_even ... ok
+test half_a_ring_pressed_reads_half ... ok
+test a_flange_turned_about_a_pin_off_its_middle ... ok
+test a_ring_turned_about_its_middle has been running for over 60 seconds
+test a_ring_turned_about_its_middle ... ok
+thread 'a_corner_with_no_area_is_not_read_as_open' (16902) panicked at unaos/libs/cad/fea_core/tests/ring.rs:168:9:
+thread 'a_flange_tipped_until_it_opens' (16903) panicked at unaos/libs/cad/fea_core/tests/ring.rs:230:5:
+thread 'a_ring_off_its_seat_carries_nothing' (16905) panicked at unaos/libs/cad/fea_core/tests/ring.rs:197:21:
+test result: FAILED. 5 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 60.84s
+
+restored byte for byte

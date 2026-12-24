@@ -14,6 +14,11 @@ use sketch_core::Profile;
 #[test]
 #[ignore]
 fn thin() {
+    // A measuring tool, not a check: without what it reads it says so and stops, so that a run of every ignored test shows true reds only.
+    if let Some(v) = ["THIN_T", "THIN_H"].into_iter().find(|v| std::env::var(v).is_err()) {
+        println!("thin: nothing measured, {v} is not set");
+        return;
+    }
     let mat = iso_fixture();
     let p = Profile { outer: lines(&[(0.0, 0.0), (120.0, 0.0), (120.0, 60.0), (0.0, 60.0)]), holes: vec![] };
     let ts: Vec<f64> = std::env::var("THIN_T").unwrap().split(',').map(|v| v.parse().unwrap()).collect();

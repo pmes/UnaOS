@@ -260,6 +260,13 @@ impl Refusal {
             return s;
         }
         match self {
+            // SLANTED-EDGE (SR1811): these name a step of the road and say nothing to do.
+            Refusal::Unsupported(what) if STEPS.contains(what) => {
+                "that cut leaves a round face in a shape that is not built; move one of the bodies a little, or make the cuts in another order".into()
+            }
+            Refusal::Unsupported(what) if what.starts_with("fillet ") && !what.contains(':') => {
+                "that edge cannot be rounded or chamfered yet; pick another, or ease it before the cuts beside it".into()
+            }
             Refusal::Unsupported(what) => what.to_string(),
             Refusal::BadParam(what) => alloc::format!("the {what} given makes no shape; it must be greater than zero"),
             Refusal::NotClosedForm { a, b } => alloc::format!(
@@ -282,6 +289,19 @@ impl Refusal {
         }
     }
 }
+
+/// The boolean's own names for a step it does not take (src/bool, src/trim.rs).
+const STEPS: [&str; 9] = [
+    "oblique cut on a curved face",
+    "partial cut across a curved face",
+    "pierced curved face boundary off the cut grid",
+    "split of a cone or sphere face",
+    "section on a cone, sphere or torus face",
+    "trimmed curved face",
+    "a cone of zero slope",
+    "an ellipse or NURBS edge, or an edge against a cone, sphere or torus face",
+    "ellipse or NURBS edge on a planar face in a boolean",
+];
 
 /// Down to a thousandth of a millimetre.
 fn mm(x: f64) -> f64 {

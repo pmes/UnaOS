@@ -108,7 +108,10 @@ pub fn chamfer(b: &Brep, edges: &[Id], d1: f64, d2: f64, tol: Tol) -> Result<Bre
 /// flat's edge on the shaft): the blend roads take a cylinder face only as its whole uv rectangle.
 pub const FILLET_CUT: &str = "fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot";
 
-/// A listed edge one of whose faces is a cut cylinder face refuses [`FILLET_CUT`], but for a rim still whole round (SR1691) or one opened into arcs (SR1752).
+/// Where neither the keyway nor the slot is to blame (LEDGER SR1817): a branch's saddle on a pipe, a cross hole's mouth, a flat's edge on a ring.
+pub const EDGE_BENDS: &str = "a rounding or a chamfer runs along a straight edge or a round one, and this edge is neither; leave it square";
+
+/// A listed edge one of whose faces is a cut cylinder face refuses [`FILLET_CUT`] or [`EDGE_BENDS`], but for a rim still whole round (SR1691) or one opened into arcs (SR1752).
 fn cut_guard(b: &Brep, edges: &[Id], tol: Tol) -> Result<(), Refusal> {
     for &id in edges {
         let Some(ei) = b.edges.iter().position(|e| e.id == id) else { continue };
@@ -122,7 +125,8 @@ fn cut_guard(b: &Brep, edges: &[Id], tol: Tol) -> Result<(), Refusal> {
         }
         for c in b.coedges.iter().filter(|c| c.edge as usize == ei) {
             if crate::trim::is_cut(b, b.loops[c.loop_ as usize].face) {
-                return Err(Refusal::Unsupported(FILLET_CUT));
+                let plain = matches!(b.edges[ei].curve, Curve::Line { .. } | Curve::Circle { .. });
+                return Err(Refusal::Unsupported(if plain { FILLET_CUT } else { EDGE_BENDS }));
             }
         }
     }

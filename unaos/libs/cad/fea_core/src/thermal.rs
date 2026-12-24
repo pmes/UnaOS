@@ -85,11 +85,13 @@ pub struct Warm<'t> {
     per_k: [f64; 6],
     recalled: bool,
     at: At<'t>,
+    /// FEA-BOLT (SR1840): a further even strain, a tightened bolt's; nought in every other body.
+    pull: [f64; 6],
 }
 
 impl<'t> Warm<'t> {
     /// A body at the temperature it was made at: a strain of zero, exactly.
-    pub const MADE: Warm<'static> = Warm { per_k: [0.0; 6], recalled: false, at: At::Made };
+    pub const MADE: Warm<'static> = Warm { per_k: [0.0; 6], recalled: false, at: At::Made, pull: [0.0; 6] };
 
     /// The body of `s`.
     pub fn of(s: &Study<'t>) -> Result<Warm<'t>, FeaError> {
@@ -111,18 +113,29 @@ impl<'t> Warm<'t> {
                 return Err(FeaError::Dimension { what: "temperatures", expected: s.mesh.nodes.len(), got: h.at.len() });
             }
             let (per_k, recalled) = free(m, build, 1.0)?;
-            return Ok(Warm { per_k, recalled: recalled || h.recalled, at: At::Corners { at: h.at, tets: &s.mesh.tets } });
+            return Ok(Warm { per_k, recalled: recalled || h.recalled, at: At::Corners { at: h.at, tets: &s.mesh.tets }, pull: [0.0; 6] });
         }
         let Some(dt) = dt else { return Ok(Warm::MADE) };
         if !dt.is_finite() {
             return Err(FeaError::NonFinite { what: "temperature", index: 0 });
         }
         let ((per_k, recalled), (strain, _)) = (free(m, build, 1.0)?, free(m, build, dt)?);
-        Ok(Warm { per_k, recalled, at: At::Uniform(strain) })
+        Ok(Warm { per_k, recalled, at: At::Uniform(strain), pull: [0.0; 6] })
     }
 
-    /// The free thermal strain at `xi` of the body's element `e`.
+    /// The body with the even strain `pull` besides.
+    pub(crate) fn pulled(mut self, pull: [f64; 6]) -> Warm<'t> {
+        self.pull = pull;
+        self
+    }
+
+    /// The free strain at `xi` of the body's element `e`: the thermal one, and a tightened bolt's.
     pub fn strain(&self, e: usize, xi: [f64; 3]) -> [f64; 6] {
+        let warm = self.warm(e, xi);
+        if self.pull == [0.0; 6] { warm } else { core::array::from_fn(|k| warm[k] + self.pull[k]) }
+    }
+
+    fn warm(&self, e: usize, xi: [f64; 3]) -> [f64; 6] {
         match self.at {
             At::Made => [0.0; 6],
             At::Uniform(strain) => strain,
@@ -142,7 +155,7 @@ impl<'t> Warm<'t> {
     /// Whether two glued bodies grow by different amounts where they meet.
     pub fn unlike(&self, other: &Warm) -> bool {
         let warmed = |w: &Warm| !matches!(w.at, At::Made) && w.at != At::Uniform([0.0; 6]);
-        (warmed(self) || warmed(other)) && self.per_k != other.per_k
+        (warmed(self) || warmed(other)) && self.per_k != other.per_k || self.pull != other.pull
     }
 }
 

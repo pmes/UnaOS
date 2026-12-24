@@ -1,0 +1,20 @@
+RED
+unaos/libs/cad/geom_core/src/linalg/block.rs
+- self.perm.iter().zip(y).for_each(|(&p, v)| b[p] = v);
++ self.perm.iter().zip(y).for_each(|(&p, v)| b[p] = [v[0]; BLOCK]);
+cargo test -p geom_core --test sparse
+
+test full_triplets_keep_the_upper_and_refuse_asymmetry ... ok
+test indefinite_refuses_by_name ... ok
+test bad_parameters_and_dimensions_refuse ... ok
+test poisson_2d_manufactured_both_roads ... ok
+test a_block_of_right_sides_gives_each_ones_answer ... FAILED
+test rcm_profile_beats_natural_on_a_3d_grid ... ok
+test triplets_sum_duplicates_and_refuse_by_name ... ok
+test pcg_and_envelope_agree_on_three_dof_nodes ... ok
+test poisson_3d_manufactured_both_roads ... ok
+test same_bits_every_run ... ok
+thread 'a_block_of_right_sides_gives_each_ones_answer' (25667) panicked at unaos/libs/cad/geom_core/tests/sparse.rs:507:5:
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+restored byte for byte

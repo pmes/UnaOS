@@ -47,9 +47,9 @@ fn cycles(n: f64) -> String {
 }
 
 /// The sentences of one body (`Said`) under the swing `c`; the factor never without the places it is read away from.
-pub(super) fn lines(s: &Said, m: &material_core::Material, c: Cycle, st: &StudyOut, beside: Option<&SwingAnswer>) -> Vec<String> {
+pub(super) fn lines(s: &Said, m: &material_core::Material, c: Cycle, st: &StudyOut, beside: Option<&SwingAnswer>, joint: Option<&doc_core::SolvedJoint>) -> Vec<String> {
     if let Some(w) = beside {
-        return beside_lines(s, m, c, st, w);
+        return beside_lines(s, m, c, st, w, joint);
     }
     let head = format!("fatigue, {}", swing_words(c));
     if s.at_singular || s.trust.singular.is_some() || s.settled.is_some_and(|x| x.silent().is_some()) {
@@ -107,7 +107,8 @@ pub(super) fn next_swing<X: Face>(view: &mut View<X>) -> bool {
     };
     // Where something stands the swinging loads are solved by themselves: a result without that is to be run again.
     let heat = stmts.iter().any(|s| matches!(s.plain(), Stmt::Heat { study, .. } if *study == id));
-    let live = is_current(view) && (!heat || next.is_none() || view.study.shown.as_ref().is_some_and(|s| !s.solved.swing.is_empty()));
+    // A study in steps is solved for the one way it swings (SR1842).
+    let live = is_current(view) && view.study.shown.as_ref().is_none_or(|s| s.solved.joint.is_none()) && (!heat || next.is_none() || view.study.shown.as_ref().is_some_and(|s| !s.solved.swing.is_empty()));
     stmts[i] = swung(stmts[i].clone(), next);
     let r = commit(view, stmts);
     if r.is_ok() && live {
@@ -173,8 +174,9 @@ fn who_swings(st: &StudyOut, c: Cycle) -> String {
     format!("{} {how}, {} standing", swing.join(", "), stand.join(", "))
 }
 
-fn beside_lines(s: &Said, m: &material_core::Material, c: Cycle, st: &StudyOut, w: &SwingAnswer) -> Vec<String> {
-    let head = format!("fatigue, {}", who_swings(st, c));
+fn beside_lines(s: &Said, m: &material_core::Material, c: Cycle, st: &StudyOut, w: &SwingAnswer, joint: Option<&doc_core::SolvedJoint>) -> Vec<String> {
+    let joint = joint.filter(|_| w.only.is_some());
+    let head = format!("fatigue, {}", joint.map_or_else(|| who_swings(st, c), |j| joint::who_swings(j, c)));
     let silent = |x: Option<&fea_core::Settled>| x.is_some_and(|x| x.silent().is_some());
     if s.at_singular || s.trust.singular.is_some() || w.singular || silent(s.settled) || silent(w.settled.as_ref()) {
         return vec![format!("{head}: not given: the stress it would be read from is not a reliable number")];
@@ -210,6 +212,7 @@ fn beside_lines(s: &Said, m: &material_core::Material, c: Cycle, st: &StudyOut, 
         });
     }
     out.extend(w.coarse(c).map(|x| format!("on the coarser mesh the factor in fatigue was {} ({} away)", num(x), fea_core::peak::percent(((x - n) / n).abs(), true))));
+    out.extend(joint.iter().flat_map(|j| joint::bolt_life(j, s.who)));
     out.push(ESTIMATE.to_string());
     out.push(LESS_BESIDE.to_string());
     out.push(MORE_BESIDE.to_string());
@@ -230,8 +233,8 @@ pub(super) fn stand<X: Face>(view: &mut View<X>, kind: RowKind) -> bool {
         match s {
             Stmt::Driven { stmt, exprs } => Stmt::Driven { stmt: alloc::boxed::Box::new(turned(*stmt)), exprs },
             Stmt::Bodies { stmt, more } => Stmt::Bodies { stmt: alloc::boxed::Box::new(turned(*stmt)), more },
-            Stmt::Load { id, study, kind, face, stands } => Stmt::Load { id, study, kind, face, stands: !stands },
-            Stmt::Support { id, study, kind, face, stands } => Stmt::Support { id, study, kind, face, stands: !stands },
+            Stmt::Load { id, study, kind, face, stands, step } => Stmt::Load { id, study, kind, face, stands: !stands, step },
+            Stmt::Support { id, study, kind, face, stands, step } => Stmt::Support { id, study, kind, face, stands: !stands, step },
             s => s,
         }
     }

@@ -199,7 +199,7 @@ fn a_count_or_spacing_that_fails_refuses_by_line_and_keeps_the_body() {
     f.edit("PATTERN P1", "3,6");
     let note = f.v.design.journal.note.clone().unwrap_or_default();
     println!("note: {note}");
-    assert!(note.starts_with("line 16: Pattern: number 2 only just touches another or an edge of the body; change the spacing a little"), "{note}");
+    assert!(note.starts_with("line 16, p1: Pattern: number 2 only just touches another or an edge of the body; change the spacing a little"), "{note}");
     assert_eq!(f.text(), before, "the document is unchanged");
     assert_eq!(f.bodies(), 1, "the body stays drawn");
     f.check("the last good body", holes(3.0));

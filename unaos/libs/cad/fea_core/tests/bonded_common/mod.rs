@@ -45,7 +45,10 @@ pub fn boxb(lo: [f64; 3], hi: [f64; 3]) -> VolMesh {
     body(&p, lo[2], hi[2])
 }
 
-/// The grid xs x ys x zs, each cell of the body `of(centre)`, mapped by `map`.
+/// No body's: the cell is left out.
+pub const NONE: usize = usize::MAX;
+
+/// The grid xs x ys x zs, each cell of the body `of(centre)` ([`NONE`]: empty), mapped by `map`.
 pub fn pieces(bodies: Vec<VolMesh>, grid: [&[f64]; 3], of: impl Fn(Vec3) -> usize, map: impl Fn(Vec3) -> Vec3) -> Pieces {
     let [xs, ys, zs] = grid;
     let (nx, ny) = (xs.len(), ys.len());
@@ -63,6 +66,9 @@ pub fn pieces(bodies: Vec<VolMesh>, grid: [&[f64]; 3], of: impl Fn(Vec3) -> usiz
             for i in 0..nx - 1 {
                 let c = |b: usize| id(i + (b & 1), j + ((b >> 1) & 1), k + ((b >> 2) & 1));
                 let b = of((raw[c(0)] + raw[c(7)]) * 0.5);
+                if b == NONE {
+                    continue;
+                }
                 for p in [[1usize, 2, 4], [1, 4, 2], [2, 1, 4], [2, 4, 1], [4, 1, 2], [4, 2, 1]] {
                     let mut t = [c(0), c(p[0]), c(p[0] | p[1]), c(7)];
                     if (raw[t[1]] - raw[t[0]]).dot((raw[t[2]] - raw[t[0]]).cross(raw[t[3]] - raw[t[0]])) < 0.0 {
@@ -84,6 +90,10 @@ pub fn pieces(bodies: Vec<VolMesh>, grid: [&[f64]; 3], of: impl Fn(Vec3) -> usiz
         }
     }
     let pos: Vec<Vec3> = raw.iter().map(|&x| map(x)).collect();
+    // A map that brings two sides of the grid together (a whole turn) makes one node of each two that meet.
+    let mut first: BTreeMap<[i64; 3], usize> = BTreeMap::new();
+    let one: Vec<usize> = pos.iter().enumerate().map(|(i, x)| *first.entry([x.x, x.y, x.z].map(|v| (v * 1e7).round() as i64)).or_insert(i)).collect();
+    cells.iter_mut().flatten().flatten().for_each(|n| *n = one[*n]);
     // Every body's own faces: a triangle one of its elements alone holds.
     let mut sides: Vec<BTreeMap<[usize; 3], (usize, [usize; 6], u32)>> = Vec::new();
     for cs in &cells {

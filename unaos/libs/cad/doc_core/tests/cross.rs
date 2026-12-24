@@ -6,6 +6,8 @@
 //! about x. The part of a hole of radius w from the crown down to a flat floor z deep is half a cross hole less the disc
 //! under the floor: C(w) / 2 - pi w^2 (R - z), C(w) = 8 R / 3 [(R^2 + w^2) E - (R^2 - w^2) K].
 
+mod thin;
+
 use brep_core::{properties, validate};
 use doc_core::{Doc, read, replay, write};
 const XY: usize = 5;
@@ -148,7 +150,7 @@ fn each_mouth_of_a_through_hole_has_its_word() {
                 let t = format!("{}{later}fillet rt on={on} edges=[{w}] r=0.5\n", hole("thru"));
                 let x = doc(&t);
                 let r = replay(&x, x.tol);
-                assert!(r.failures[0].to_string().contains(brep_core::fillet::FILLET_CUT), "{}", r.failures[0]);
+                assert!(r.failures[0].to_string().contains(brep_core::fillet::EDGE_BENDS), "{}", r.failures[0]);
             }
         }
     }
@@ -436,6 +438,8 @@ fn the_cross_parts_study() {
     // CROSS-SHARP (LEDGER SR1713), old -> new: a hole nearly half the shaft wide, "the hole is too wide for the shaft to study" -> studied.
     let s = solved("d / D 0.48", &bar_text(40.0, 10.0, 9.6, 4.0, 2));
     assert!(s.mesh.mesh().folded().is_none());
+    // SHARP-40 (LEDGER SR1715): wider than half, refused -> studied: 0.6 of it, an edge of 53.1 degrees.
+    thin::agrees("a hole 0.6 of its shaft", [4, 6], &|q| bar_text(40.0, 10.0, 12.0, 4.0, q), 0.05);
     let study = "material m1 of=sh lib=steel-s235\nstudy t1 of=sh h=4 quarter=2\nsupport root study=t1 kind=fixed face=[swept revolve l6]\nload tip study=t1 face=[swept revolve l2] force=[1000 0 0]\n";
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../docs/dev/evidence/wave36-seat/vugnext/sr1520-measure");
     let keyway = std::fs::read_to_string(root.join("shaft-keyway-round.vug")).unwrap();

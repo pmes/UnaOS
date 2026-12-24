@@ -27,14 +27,78 @@ use geom_core::Vec2;
 const ROW_HEIGHT: f64 = 0.75;
 /// The least distance of a row's point from any node of its face, over its piece's length.
 const ROW_APART: f64 = 0.5;
+/// Under this angle (degrees) a seam's nodes are mirrored too: the limit before SR1715, so that no part meshed before it changes.
+const SEAMS_BELOW_DEG: f64 = 60.0 - 1e-6;
+/// How many of a seam's nodes, from the edge.
+const SEAM_NODES: usize = 2;
 
 /// Per edge, whether its two faces get the row: their angle (`None` where the edge has not two faces) under [`MIRROR_BELOW_DEG`].
 pub(crate) fn asked(degrees: &[Option<f64>]) -> Vec<bool> {
     degrees.iter().map(|d| d.is_some_and(|d| d < MIRROR_BELOW_DEG)).collect()
 }
 
+/// Per edge, whether the seams that end on it are mirrored too (`seams`): its angle under [`SEAMS_BELOW_DEG`].
+pub(crate) fn seamed(degrees: &[Option<f64>]) -> Vec<bool> {
+    degrees.iter().map(|d| d.is_some_and(|d| d < SEAMS_BELOW_DEG)).collect()
+}
+
+/// SHARP-40 (LEDGER SR1715): a round face's own SEAM (an edge it runs twice) ends on the edge, and its nodes stand in that face near the edge with no
+/// answer in the other: MEASURED on holes 0.62 to 0.75 of their shaft, the check failed at the seam's first node in every round, each smaller than the
+/// last. So its first [`SEAM_NODES`] nodes are given to the other face, as far from the edge's end and at the same angle to the edge.
+fn seams(doms: &[FaceDom], chains: &[Vec<f64>], seamed: &[bool], uses: &[Vec<(usize, usize, usize)>], all: &[Pieces], out: &mut [Vec<Vec2>]) {
+    // The nodes of a segment in the loop's order.
+    let nodes = |(fi, li, si): (usize, usize, usize)| -> Vec<Vec2> {
+        let (m, seg) = (&doms[fi].maps[li][si], &doms[fi].loops[li][si]);
+        let mut v: Vec<Vec2> = chains[m.edge as usize].iter().map(|&t| seg.at(m.t2(t))).collect();
+        if !m.forward() {
+            v.reverse();
+        }
+        v
+    };
+    for (edge, two) in uses.iter().enumerate().filter(|x| seamed[x.0]) {
+        let [a, b] = two[..] else { continue };
+        for (me, other) in [(a, b), (b, a)] {
+            let (fi, li, si) = me;
+            let (maps, n) = (&doms[fi].maps[li], doms[fi].maps[li].len());
+            // At each end of the edge in this face: the segment beside it, and the end's place in the loop's order.
+            for (beside, last) in [((si + 1) % n, true), ((si + n - 1) % n, false)] {
+                let seam = maps[beside].edge;
+                if seam as usize == edge || doms[fi].maps.iter().flatten().filter(|m| m.edge == seam).count() != 2 {
+                    continue;
+                }
+                let (mut mine, mut its, mut theirs) = (nodes(me), nodes((fi, li, beside)), nodes(other));
+                // Every list away from the end: `mine` runs to it where the end is its last.
+                if last { mine.reverse() } else { its.reverse() }
+                let same = maps[si].forward() == doms[other.0].maps[other.1][other.2].forward();
+                let there_last = last == same;
+                if there_last {
+                    theirs.reverse();
+                }
+                if mine.len() < 2 || theirs.len() < 2 {
+                    continue;
+                }
+                let (v, w) = (mine[0], theirs[0]);
+                let (e, f) = (mine[1] - v, theirs[1] - w);
+                for &q in its.iter().skip(1).take(SEAM_NODES) {
+                    let d = q - v;
+                    // The angle from the edge into this face, turned the way the other's material lies (on a loop's left).
+                    let (c, s) = (e.dot(d) / (e.mag() * d.mag()), libm::fabs(e.x * d.y - e.y * d.x) / (e.mag() * d.mag()));
+                    let s = if there_last { -s } else { s };
+                    let u = f * (d.mag() / f.mag());
+                    let p = w + Vec2::new(u.x * c - u.y * s, u.x * s + u.y * c);
+                    let (at, list) = (&all[other.0].nodes, &all[other.0].list);
+                    let far = |n: &Vec2| (*n - p).mag() > ROW_APART * d.mag();
+                    if list.iter().all(|e| (at[e.a as usize] - p).dot(at[e.b as usize] - p) > 0.0) && at.iter().all(far) && out[other.0].iter().all(far) {
+                        out[other.0].push(p);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Each face's points of the rows (module doc), for the chains as they stand.
-pub(crate) fn rows(doms: &[FaceDom], chains: &[Vec<f64>], asked: &[bool]) -> Vec<Vec<Vec2>> {
+pub(crate) fn rows(doms: &[FaceDom], chains: &[Vec<f64>], asked: &[bool], seamed: &[bool]) -> Vec<Vec<Vec2>> {
     let mut out: Vec<Vec<Vec2>> = vec![Vec::new(); doms.len()];
     if !asked.contains(&true) {
         return out;
@@ -51,6 +115,7 @@ pub(crate) fn rows(doms: &[FaceDom], chains: &[Vec<f64>], asked: &[bool]) -> Vec
             }
         }
     }
+    seams(doms, chains, seamed, &uses, &all, &mut out);
     for (ts, two) in chains.iter().zip(&uses) {
         let [a, b] = two[..] else { continue };
         for w in ts.windows(2) {

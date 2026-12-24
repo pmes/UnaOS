@@ -1,0 +1,21 @@
+RED
+unaos/libs/cad/vugface_core/src/study/keys.rs
+- BOLT_KIND + 1 + HEAT_KINDS.len(),
++ BOLT_KIND + HEAT_KINDS.len(),
+cargo test -p vugface_core --test study_joint --test study_heat --no-fail-fast
+
+test a_heat_is_made_with_the_hands_and_answers_temperatures ... FAILED
+test r_puts_the_air_on_the_rest ... FAILED
+test a_study_with_a_time_says_so ... ok
+test a_held_part_says_its_stress_and_its_temperatures ... ok
+thread 'a_heat_is_made_with_the_hands_and_answers_temperatures' (3159) panicked at unaos/libs/cad/vugface_core/tests/study_heat.rs:32:5:
+thread 'r_puts_the_air_on_the_rest' (3162) panicked at unaos/libs/cad/vugface_core/tests/study_heat.rs:130:5:
+test result: FAILED. 2 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+test a_bolt_and_a_step_are_put_in_from_the_loads ... FAILED
+test a_joint_loaded_and_shut_says_its_bolt_and_its_clamp ... ok
+test a_swinging_joint_says_what_the_bolt_feels ... ok
+test a_joint_opened_and_one_slid_say_so ... ok
+thread 'a_bolt_and_a_step_are_put_in_from_the_loads' (3172) panicked at unaos/libs/cad/vugface_core/tests/study_joint.rs:222:5:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 49.15s
+
+restored byte for byte

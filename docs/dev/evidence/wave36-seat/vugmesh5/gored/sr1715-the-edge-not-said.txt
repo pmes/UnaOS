@@ -1,0 +1,20 @@
+go-red sr1715-the-edge-not-said: fea_core/src/peak.rs
+-         if let Some(degrees) = self.thin_edge {
++         if let Some(degrees) = self.thin_edge.filter(|_| false) {
+tests: -p fea_core --test thin_edge
+rc=101
+test a_bar_bent_on_its_thin_edges_reads_the_hand_figure_and_says_the_edge ... FAILED
+test an_inside_corner_of_the_same_angle_keeps_its_own_words ... FAILED
+thread 'a_bar_bent_on_its_thin_edges_reads_the_hand_figure_and_says_the_edge' (6837) panicked at unaos/libs/cad/fea_core/tests/thin_edge.rs:62:5:
+thread 'an_inside_corner_of_the_same_angle_keeps_its_own_words' (6838) panicked at unaos/libs/cad/fea_core/tests/thin_edge.rs:80:5:
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.65s
+error: test failed, to rerun pass `-p fea_core --test thin_edge`
+error: 1 target failed:
+panicked at unaos/libs/cad/fea_core/tests/thin_edge.rs:62:5:
+["the recovered and reported peaks agree within 0.01 % on the elements around the peak", "the peak was not checked on a coarser mesh: the automatic check is off; ask for the check"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- an_inside_corner_of_the_same_angle_keeps_its_own_words stdout ----
+its own highest: 27.787 MPa at Vec3 { x: 19.09137847129638, y: 5.3649901051388005, z: 7.988516145416703 }
+
+restored byte for byte by sha256: True

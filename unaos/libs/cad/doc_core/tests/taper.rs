@@ -138,7 +138,7 @@ fn a_taper_that_closes_or_cannot_be_is_said_at_its_line() {
         r.failures[0].to_string()
     };
     let steep = said(&HANDLE.replace("value=1.5", "value=5"));
-    assert_eq!(steep, "line 24, hd: Brep: the taper closes 68.58 mm along, where a rounded wall shrinks to nothing; make the extrude shorter than that, or the taper less than 3.433 degrees");
+    assert_eq!(steep, "line 24, hd: the taper closes 68.58 mm along, where a rounded wall shrinks to nothing; make the extrude shorter than that, or the taper less than 3.433 degrees");
     assert!(said(&HANDLE.replace("value=1.5", "value=90")).contains("less than 90 degrees"));
     assert!(said(&HANDLE.replace("dir=[0 0 1]", "dir=[0 0.1 1]")).contains("runs square to its sketch"));
     let e = read(&HANDLE.replace("extrude hd sketch=s1 outer=l1 dir=[0 0 1] length=100 taper", "revolve hd sketch=s1 outer=l1 axis_o=[0 0] axis_d=[1 0] angle=1 taper")).unwrap_err();

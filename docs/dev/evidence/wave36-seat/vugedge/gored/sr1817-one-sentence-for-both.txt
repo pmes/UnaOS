@@ -1,0 +1,65 @@
+file: unaos/libs/cad/brep_core/src/fillet/mod.rs
+mutation:
+- if plain { FILLET_CUT } else { EDGE_BENDS }
++ if plain { FILLET_CUT } else { FILLET_CUT }
+run: cargo test --offline -p brep_core -p doc_core --no-fail-fast --test torus_cut --test cross --test keyway
+rc 101; RED; reverted, bytes the same
+
+test a_cross_drilled_shaft_moves_and_mirrors ... ok
+test a_later_body_near_the_mouth ... ok
+test a_patch_that_touches_stays_refused ... ok
+test a_pocket_s_corners_round ... ok
+test a_cross_hole_is_the_closed_form ... ok
+test an_edge_is_no_larger_for_it ... ok
+test containment_is_the_exact_curve_s ... ok
+test a_keyway_with_a_root_radius ... ok
+test near_the_side_the_margin_is_stated ... ok
+test unions_intersections_and_a_blind_hole ... ok
+test a_round_ended_keyway_is_the_closed_form ... ok
+test holes_that_meet ... ok
+test a_cross_drilled_shaft_is_watertight ... ok
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.75s
+test a_cut_face_another_cut_does_not_touch ... ok
+test a_keyway_across_the_seam ... ok
+test every_uncut_cylinder_face_is_its_box ... ok
+test a_keyway_away_from_the_seam ... ok
+test the_refusals_say_what_to_do ... ok
+test a_second_keyway_into_the_cut_face ... ok
+test a_run_out_keyway ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+test a_cut_that_ends_on_the_round_or_at_its_rim ... ok
+test a_cut_face_is_cut_again ... ok
+test all_three_operations ... ok
+test circles_stay_circles ... ok
+test a_flat_as_deep_as_a_groove ... ok
+test a_flat_across_a_rounded_rim ... ok
+test inside_a_nose_rounded_past_half_its_width ... ok
+test grooves_across_a_rounded_rim ... ok
+test what_is_refused_says_so ... FAILED
+test a_sloped_flat ... ok
+test keyways ... ok
+test holes_through_a_foot_round ... ok
+thread 'what_is_refused_says_so' (23286) panicked at unaos/libs/cad/brep_core/tests/torus_cut.rs:320:9:
+assertion `left == right` failed
+  left: "fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot"
+test result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.54s
+test a_cross_drilled_shaft_in_tension ... ignored, release: 153,000 and 259,000 degrees of freedom, one at a time, about 700 MB
+test each_mouth_of_a_through_hole_has_its_word ... FAILED
+test the_cross_parts_study ... ignored, release: four studies of the SR1520 shaft
+test a_hole_in_a_shaft_in_one_statement ... ok
+test what_a_round_face_refuses ... ok
+test the_words_land_on_their_faces ... ok
+test sr1520_s_refused_shafts_are_built_and_a_cross_hole_is_studied ... ok
+test a_keyway_with_a_root_radius_in_the_document ... ok
+thread 'each_mouth_of_a_through_hole_has_its_word' (23810) panicked at unaos/libs/cad/doc_core/tests/cross.rs:150:17:
+test result: FAILED. 5 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out; finished in 7.35s
+test a_rounded_keyway_root_measured ... ignored, release: the keyed shaft with its root rounded
+test an_uncut_body_keeps_its_refusal_words ... ok
+test the_keyed_shafts_study ... ignored, release: the keyed shaft documents studied, h 4 to 2
+test the_radial_slot_replays_to_the_formula ... ok
+test a_cut_the_mesher_refuses_says_it_is_not_yet_studied ... ok
+test the_radial_slot_studies ... ignored
+test the_sr1520_keyways_replay_to_the_formula ... ok
+test a_keyway_s_long_root_edges_round_alone_and_all_round_the_floor ... ok
+test a_keyed_shaft_studies ... ok
+test result: ok. 6 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 7.15s

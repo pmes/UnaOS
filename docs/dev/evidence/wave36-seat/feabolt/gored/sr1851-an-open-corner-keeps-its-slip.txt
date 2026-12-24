@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/contact.rs
+- slips.iter_mut().zip(&closed).filter(|x| !x.1)
++ slips.iter_mut().zip(&closed).filter(|x| !x.1 && *x.1)
+cargo test -p fea_core --test ring seat
+
+test a_ring_off_its_seat_carries_nothing ... FAILED
+thread 'a_ring_off_its_seat_carries_nothing' (29438) panicked at unaos/libs/cad/fea_core/tests/ring.rs:198:21:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 3.15s
+
+restored byte for byte

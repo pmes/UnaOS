@@ -1,0 +1,14 @@
+file: unaos/libs/cad/doc_core/src/words.rs
+mutation:
+- Fault::NoSuchEdge { name, .. } => format!("the edge [{name}] is not on the body; pick the edge again"),
++ Fault::NoSuchEdge { .. } => format!("{self:?}"),
+run: cargo test --offline -p doc_core --test words
+rc 101; RED; reverted, bytes the same
+
+test every_machining_step_that_gives_no_program_says_what_to_change ... ok
+test every_material_that_is_refused_says_what_to_change ... ok
+test a_line_as_typed_and_what_is_said ... ok
+test every_line_that_cannot_be_made_says_what_to_change ... FAILED
+test every_line_that_does_not_read_says_what_to_change ... ok
+thread 'every_line_that_cannot_be_made_says_what_to_change' (9559) panicked at unaos/libs/cad/doc_core/tests/words.rs:18:5:
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s

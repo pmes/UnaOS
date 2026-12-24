@@ -1097,8 +1097,8 @@ fn snap(m: &CoMap, ts: &[f64], t2: f64) -> f64 {
 pub(crate) fn mesh_surface(b: &Brep, doms: &[FaceDom], f: &Field3, budget: u64, max_reconcile: u32, round: u32, tol: Tol) -> Result<SurfMesh, Refusal> {
     let mut chains: Vec<Vec<f64>> = b.edges.iter().map(|e| chain(&e.curve, e.t0, e.t1, f, tol)).collect();
     let mut out: Vec<Tri2> = Vec::new();
-    // CROSS-SHARP (SR1713): the edges whose two faces start from one mirrored row of points.
-    let mirrored = mirror::asked(&edge_angles(b));
+    // CROSS-SHARP (SR1713): the edges whose two faces start from one mirrored row of points; SHARP-40 (SR1715): those whose seams have a partner too.
+    let (mirrored, seamed) = (mirror::asked(&edge_angles(b)), mirror::seamed(&edge_angles(b)));
     let mut reconcile = 0;
     let mut frozen = false;
     let mut withheld: u32;
@@ -1106,7 +1106,7 @@ pub(crate) fn mesh_surface(b: &Brep, doms: &[FaceDom], f: &Field3, budget: u64, 
         out.clear();
         withheld = 0;
         let mut added: Vec<(u32, f64)> = Vec::new();
-        let rows = mirror::rows(doms, &chains, &mirrored);
+        let rows = mirror::rows(doms, &chains, &mirrored, &seamed);
         for (fi, fd) in doms.iter().enumerate() {
             let pieces = pieces(fd, &chains);
             let dom = fd.dom;

@@ -1,0 +1,12 @@
+file: vessels/vug-view/src/photo/cards.rs
+mutation:
+- ph.focus.and_then(|i| ph.offers.get(i)).and_then(said)
++ None::<String>
+run: cargo test --offline -p vug-view --test photo -- the_foot_says
+rc 101; RED; reverted, bytes the same
+
+test the_foot_says_why_the_focused_offer_is_refused ... FAILED
+thread 'the_foot_says_why_the_focused_offer_is_refused' (31022) panicked at vessels/vug-view/tests/photo.rs:283:9:
+assertion `left == right` failed
+  left: "V2 REFUSED: IT LIES 1.4 MM OFF THE MEASURED OUTLINE, AND 0.9 MM IS ALLOWED; CHANGE ITS FIGURE, OR MEASURE AGAIN"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.38s

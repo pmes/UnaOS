@@ -507,6 +507,14 @@ const FONT: &[(char, [u8; 5])] = &[
     (';', [0, 2, 0, 2, 4]),
     ('\'', [2, 2, 0, 0, 0]),
     ('²', [6, 1, 2, 7, 0]),
+    // DEBUG-NAMES (SR1758): what else a refusal's sentence holds (doc_core words.rs): `d=<mm>`, `mm^2`, a line to write, the signs of quoted text.
+    ('<', [1, 2, 4, 2, 1]),
+    ('^', [2, 5, 0, 0, 0]),
+    ('`', [4, 2, 0, 0, 0]),
+    ('"', [5, 5, 0, 0, 0]),
+    ('\\', [4, 4, 2, 1, 1]),
+    ('{', [3, 2, 6, 2, 3]),
+    ('}', [6, 2, 3, 2, 6]),
 ];
 
 /// VUGSTUDYFACE (SR1445): whether the bitmap font draws `ch` (the space draws nothing by design): what a sentence the

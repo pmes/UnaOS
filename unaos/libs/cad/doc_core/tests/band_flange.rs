@@ -85,3 +85,23 @@ fn a_collar_over_a_side_hole_typed() {
         assert!((vol(&t) - want).abs() <= 1e-12 * want, "{z}");
     }
 }
+
+/// SLANTED-MOUTH-RIM (LEDGER SR1727): a grease hole drilled at 30 degrees through a sleeve's wall, a collar over half its mouth, typed.
+#[test]
+fn a_collar_across_a_slanted_hole_typed() {
+    let (s, c) = (0.5, 3f64.sqrt() * 0.5);
+    let pipe = format!("vug-doc version=1 lin=1e-6 ang=1e-9\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint p1 sketch=s1 x=0 y=0\ncircle c1 sketch=s1 centre=p1 r=17\ncircle c2 sketch=s1 centre=p1 r=14\n\
+                extrude pipe sketch=s1 outer=c1 dir=[0 0 1] length=60\nsketch s2 o=[0 0 22] z=[{c} 0 {s}] x=[0 1 0]\npoint p2 sketch=s2 x=0 y=0\ncircle c3 sketch=s2 centre=p2 r=3\n\
+                extrude side sketch=s2 outer=c3 dir=[{c} 0 {s}] length=30 as=cut into=pipe\n");
+    let part = |t: &str| {
+        let d = read(t).unwrap();
+        let r = replay(&d, d.tol);
+        assert!(r.failures.is_empty(), "{}", r.failures[0]);
+        validate(&r.bodies[0].brep, d.tol).unwrap();
+        volume(&r.bodies[0].brep).unwrap()
+    };
+    let bare = part(&pipe);
+    let t = format!("{pipe}sketch s3 o=[0 0 20] z=[0 0 1] x=[1 0 0]\npoint p3 sketch=s3 x=0 y=0\ncircle c4 sketch=s3 centre=p3 r=24\ncircle c5 sketch=s3 centre=p3 r=17\nextrude collar sketch=s3 outer=c4 dir=[0 0 1] length=12 as=join into=pipe\n");
+    let want = bare + PI * (24.0 * 24.0 - 17.0 * 17.0) * 12.0;
+    assert!((part(&t) - want).abs() <= 1e-12 * want);
+}

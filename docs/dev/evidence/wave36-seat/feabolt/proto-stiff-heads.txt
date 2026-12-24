@@ -1,0 +1,6 @@
+mu None load   636.364: preload 1000.000000 (passes 2), bolt 1136.4261 by hand 1136.3636 (+5.49e-5), clamp 500.0624 pressed 62.822 of 62.822, passes 1
+mu None load  1145.455: preload 1000.000000 (passes 2), bolt 1245.5669 by hand 1245.4545 (+9.02e-5), clamp 100.1124 pressed 62.822 of 62.822, passes 1
+mu None load  1260.000: preload 1000.000000 (passes 2), bolt 1270.1236 by hand 1270.0000 (+9.73e-5), clamp 10.1236 pressed 62.822 of 62.822, passes 1
+mu None load   636.364: preload 1000.000000 (passes 2), bolt 1136.3637 by hand 1136.3636 (+4.97e-8), clamp 500.0000 pressed 62.822 of 62.822, passes 1
+mu None load  1145.455: preload 1000.000000 (passes 2), bolt 1245.4546 by hand 1245.4545 (+8.16e-8), clamp 100.0001 pressed 62.822 of 62.822, passes 1
+mu None load  1260.000: preload 1000.000000 (passes 2), bolt 1270.0001 by hand 1270.0000 (+8.80e-8), clamp 10.0001 pressed 62.822 of 62.822, passes 1

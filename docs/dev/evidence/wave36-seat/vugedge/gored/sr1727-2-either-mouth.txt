@@ -1,0 +1,12 @@
+file: unaos/libs/cad/brep_core/src/cylcyl.rs
+mutation:
+- ((p - self.g.o).dot(self.fixed().p) > 0.0) == self.far
++ p.x == p.x
+run: cargo test --offline -p brep_core --test slanted_mouth -- a_sleeve touches sawn
+rc 101; RED; reverted, bytes the same
+
+test a_rim_that_only_touches ... FAILED
+test a_pipe_sawn_square_through_the_mouth ... ok
+test a_sleeve_across_both_mouths ... ok
+thread 'a_rim_that_only_touches' (16255) panicked at unaos/libs/cad/brep_core/tests/slanted_mouth.rs:193:98:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 30.41s

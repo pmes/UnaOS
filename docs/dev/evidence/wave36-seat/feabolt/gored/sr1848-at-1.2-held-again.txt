@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/contact.rs
+- if c.mu.is_none() {
++ if c.mu.is_none() || !pairs.iter().any(|p| p.contact == ci && p.edge.is_some()) {
+cargo test -p fea_core --test ring past
+
+test a_ring_turned_past_its_friction_is_not_held ... FAILED
+thread 'a_ring_turned_past_its_friction_is_not_held' (14304) panicked at unaos/libs/cad/fea_core/tests/ring.rs:92:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.41s
+
+restored byte for byte

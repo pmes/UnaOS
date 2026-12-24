@@ -18,7 +18,7 @@
 use crate::extrude::Body;
 use crate::model::Model;
 use crate::raster::{self, Frame as Raster, rgba};
-use crate::sketch::{ACTIVE, REFUSED, SNAP_PX, refusal_word};
+use crate::sketch::{ACTIVE, REFUSED, SNAP_PX};
 use crate::view::{Action, Button, Face, View};
 use alloc::format;
 use alloc::string::String;
@@ -266,21 +266,17 @@ pub fn overlay<X: Face>(view: &View<X>, fr: &mut Raster) {
 // VUGFACECUT (LEDGER SR1343, VUG-FACE-EDGE-REF): the edge is recorded by its SOURCE word (doc_core's `edge_word` of
 // brep_core's `Brep::edge_ref`, minted on the brep the edge was picked on), a `Stmt::Referenced`, so an upstream sketch
 // edit keeps the edit on the edge the person put it on; the index word only when the reference cannot mint or spell
-// (the journal's note says so: `index word: <why>`).
+// (the journal's note says so, and why).
 
-/// The source word of edge `id` of `b` in `doc`'s ids, or why there is none (`Ambiguous`, `NotManifold`, ..., `no
-/// entity` when a source names no entity statement of the document).
+/// The source word of edge `id` of `b` in `doc`'s ids, or why there is none, as a sentence (words.rs `by_number`).
 pub fn source_word(doc: &doc_core::Doc, b: &Brep, id: Id) -> Result<String, String> {
-    let Some(Entity::Edge(e)) = b.find(id) else { return Err(String::from("no edge")) };
+    let Some(Entity::Edge(e)) = b.find(id) else { return Err(String::from(crate::words::NO_NAME)) };
     // RIM-OPENED (SR1752): one arc of a rim something has cut is the rim, and so is its word.
     if let Some(w) = b.rim_ref(e, geom_core::Tol::DEFAULT).and_then(|r| doc_core::edge_word(doc, &r)) {
         return Ok(w);
     }
-    let r = b.edge_ref(e).map_err(|n| {
-        let t = format!("{n:?}");
-        String::from(t.split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or_default())
-    })?;
-    doc_core::edge_word(doc, &r).ok_or_else(|| String::from("no entity"))
+    let r = b.edge_ref(e).map_err(|n| String::from(crate::words::by_number(&n)))?;
+    doc_core::edge_word(doc, &r).ok_or_else(|| String::from(crate::words::NO_NAME))
 }
 
 /// The committed fillet / chamfer as a doc_core statement on the picked edge (its source word, else its Name), handed
@@ -299,7 +295,7 @@ fn record<X: Face>(view: &mut View<X>, mode: Mode, edge: &Picked, vals: &[f64], 
         return false;
     }
     if let Some(why) = why {
-        view.design.journal.note = Some(format!("index word: {why}"));
+        view.design.journal.note = Some(why);
     }
     true
 }

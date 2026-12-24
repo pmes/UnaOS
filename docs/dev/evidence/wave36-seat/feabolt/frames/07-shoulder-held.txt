@@ -1,0 +1,87 @@
+07-shoulder-held: 1280x800
+keys: x, r on parts/shouldered-shaft.vug (a steel shaft with a shoulder, shrunk 0.02 mm into an aluminium hub, friction 0.15, turned by 20 N m)
+
+VON MISES STRESS
+(MPA)
+ABOVE 451.3 MPA
+363.0 MPA
+274.7 MPA
+186.4 MPA
+98.13 MPA
+PEAK: NOT A RELIABLE NUMBER (BELOW)
+9.829 MPA
+CIVIDIS: DARK BLUE
+LOW, YELLOW HIGH
+THE TOP COLOUR ALSO
+MARKS THE PLACES
+LEFT OUT (BELOW)
+SHAPE: AS DESIGNED
+(V: DEFORMED)
+NO BODY HAS A FACTOR OF SAFETY THAT CAN BE GIVEN (BELOW)
+CONTACT C1 BETWEEN SHAFT AND SLEEVE: 47.8 % OF THE FACE IS PRESSED AND THE REST HAS OPENED, BY
+0.005328 MM AT MOST; PRESSURE 88.35 MPA ON AVERAGE, 0.6544 TO 224.3 MPA ALONG THE PRESSED PART,
+HIGHEST AT (-4.874, 6.344, 0) MM; 23348 N IN ALL
+CONTACT C1 BY FRICTION, COEFFICIENT 0.1500: IT HOLDS, WITH 28.6 % IN HAND: THE WHOLE FACE WOULD SLIDE
+UNDER A COEFFICIENT OF 0.1072; 42.6 % OF WHAT IS PRESSED SLIDES A LITTLE AND THE REST STICKS, THE
+FURTHEST 0.000862 MM AT (7.727, -2.071, 6.000) MM
+FRICTION CARRIES 2958 N OF THE 3502 N IT COULD AT C1, EACH PLACE'S OWN ADDED UP
+4.09 % OF WHAT FRICTION CARRIES AT C1 IS HELD ON THE EDGE WHERE TWO OF ITS FACES MEET: PRESSED ON BOTH
+IT CAN GO ALONG THE EDGE ONLY, AND WHAT ONE FACE HOLDS ACROSS THE OTHER IS COUNTED AS THE OTHER'S
+PRESSURE
+THE LOADS ARE PUT ON ONCE AND ALL TOGETHER: PUT ON IN ANOTHER ORDER, OR TAKEN OFF AND ON AGAIN, C1 MAY
+HOLD DIFFERENTLY
+NO COARSER MESH WAS CHECKED FOR THE PRESSURE OF C1
+SHAFT: FACTOR OF SAFETY: NOT GIVEN: THE ELEMENTS LEFT OUT NEAR THE RIM OF THE CONTACT ON [OPERAND 0
+[SWEPT EXTRUDE SHAFTB]] AND [OPERAND 1 [EXTRUDE CAP_START 0 0]] CARRY 79.1 % OF THE STRAIN ENERGY,
+OVER THE 50.0 % PAST WHICH THE REST SAYS TOO LITTLE (A FINER MESH LEAVES OUT LESS)
+SHAFT: LEFT OUT: THE ELEMENTS THAT REACH WITHIN 1.37 MM OF THOSE PLACES (79.7 % OF SHAFT'S VOLUME,
+79.1 % OF ITS STRAIN ENERGY); THE STRESS THERE GROWS AS THE MESH IS REFINED
+SHAFT: BEYOND LINEAR: THE STRESS PASSES THIS BODY'S YIELD STRENGTH; A LINEAR STUDY SAYS NOTHING PAST
+YIELD
+SHAFT: MESH COARSER THAN ASKED: 3.000 ELEMENT EDGES PER QUARTER TURN ON [OPERAND 0 [SWEPT EXTRUDE
+SHAFTB]] (4 WANTED)
+SHAFT: MESH COARSER THAN ASKED: 1.989 ELEMENT EDGES PER QUARTER TURN ON [OPERAND 0 [SWEPT EXTRUDE
+SHAFTI]] (4 WANTED)
+SLEEVE: FACTOR OF SAFETY: NOT GIVEN: EVERY ELEMENT REACHES ONE OF THE PLACES WHERE THE STRESS DOES NOT
+SETTLE (THE RIM OF THE CONTACT ON [EXTRUDE CAP_END 0 0] AND [EXTRUDE CAP_START 0 0] AND THE HELD FACE
+[EXTRUDE CAP_START 0 0]); USE A FINER MESH
+SLEEVE: LEFT OUT: THE ELEMENTS THAT REACH WITHIN 1.21 MM OF THOSE PLACES (100.0 % OF SLEEVE'S VOLUME,
+100.0 % OF ITS STRAIN ENERGY); THE STRESS THERE GROWS AS THE MESH IS REFINED
+SLEEVE: BEYOND LINEAR: THE STRESS PASSES THIS BODY'S YIELD STRENGTH AT A PLACE LEFT OUT; A LINEAR
+STUDY SAYS NOTHING PAST YIELD
+LINES 1-32 OF 38: PAGEDOWN / PAGEUP
+[panel] STUDY T1 OF SHAFT, SLEEVE: ELEMENT SIZE H 6 MM, 2
+[panel] SEGMENTS PER QUARTER TURN OF A CURVE; CONTACT C1:
+[panel] SHAFT AND SLEEVE HOLD EACH OTHER BY FRICTION,
+[panel] COEFFICIENT 0.15, 0.02 MM OF INTERFERENCE ON THE
+[panel] DIAMETER
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA, POISSON 0.3,
+[panel] YIELD 235 MPA, ULTIMATE 360 MPA, RECALLED); SLEEVE
+[panel] HAS M2: AL-6061-T6 (E 68.9 GPA, POISSON 0.33, YIELD
+[panel] 276 MPA, ULTIMATE 310 MPA, RECALLED)
+[panel] SUPPORT HUB: FIXED ON [EXTRUDE CAP_START 0 0] OF
+[panel] SLEEVE (PLANE, 251.2 MM²)
+[panel] LOAD TURN: MOMENT [0 0 20000] N MM ON [EXTRUDE
+[panel] CAP_START 0 0] OF SHAFT (PLANE, 150.7 MM²)
+[panel] + SUPPORT
+[panel] + LOAD
+
+every line of the result:
+no body has a factor of safety that can be given (below)
+contact c1 between shaft and sleeve: 47.8 % of the face is pressed and the rest has opened, by 0.005328 mm at most; pressure 88.35 MPa on average, 0.6544 to 224.3 MPa along the pressed part, highest at (-4.874, 6.344, 0) mm; 23348 N in all
+contact c1 by friction, coefficient 0.1500: it holds, with 28.6 % in hand: the whole face would slide under a coefficient of 0.1072; 42.6 % of what is pressed slides a little and the rest sticks, the furthest 0.000862 mm at (7.727, -2.071, 6.000) mm
+friction carries 2958 N of the 3502 N it could at c1, each place's own added up
+4.09 % of what friction carries at c1 is held on the edge where two of its faces meet: pressed on both it can go along the edge only, and what one face holds across the other is counted as the other's pressure
+the loads are put on once and all together: put on in another order, or taken off and on again, c1 may hold differently
+no coarser mesh was checked for the pressure of c1
+shaft: factor of safety: not given: the elements left out near the rim of the contact on [operand 0 [swept extrude shaftb]] and [operand 1 [extrude cap_start 0 0]] carry 79.1 % of the strain energy, over the 50.0 % past which the rest says too little (a finer mesh leaves out less)
+shaft: left out: the elements that reach within 1.37 mm of those places (79.7 % of shaft's volume, 79.1 % of its strain energy); the stress there grows as the mesh is refined
+shaft: beyond linear: the stress passes this body's yield strength; a linear study says nothing past yield
+shaft: mesh coarser than asked: 3.000 element edges per quarter turn on [operand 0 [swept extrude shaftb]] (4 wanted)
+shaft: mesh coarser than asked: 1.989 element edges per quarter turn on [operand 0 [swept extrude shafti]] (4 wanted)
+sleeve: factor of safety: not given: every element reaches one of the places where the stress does not settle (the rim of the contact on [extrude cap_end 0 0] and [extrude cap_start 0 0] and the held face [extrude cap_start 0 0]); use a finer mesh
+sleeve: left out: the elements that reach within 1.21 mm of those places (100.0 % of sleeve's volume, 100.0 % of its strain energy); the stress there grows as the mesh is refined
+sleeve: beyond linear: the stress passes this body's yield strength at a place left out; a linear study says nothing past yield
+sleeve: mesh coarser than asked: 3.000 element edges per quarter turn on [swept extrude sleevei] (4 wanted)
+sleeve: mesh coarser than asked: 3.242 element edges per quarter turn on [swept extrude sleeveb] (4 wanted)
+6201 degrees of freedom, solved directly (envelope Cholesky); the contact settled in 1 pass; 1.835 s in all

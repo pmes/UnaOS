@@ -53,7 +53,8 @@ been set beside it. Just under the surface the stress is a little higher than ha
 frames/11-round-ended-keyway-studied.png.
 
 **A hole much wider than 0.4 of the shaft is the limit.** At 0.45 to 0.5 it works at some sizes and not at others. When it does not, the
-screen says the hole is too wide and what you can do. Past half the shaft it is refused at once: frames/12-cross-hole-too-wide-refused.png.
+screen says the hole is too wide and what you can do. Past half the shaft it was refused at once; since SR1715 it is studied to
+0.76 of the shaft (frames/12-wide-cross-hole-studied.png) and refused past that (frames/18-cross-hole-too-wide-refused.png).
 
 **The cost said before a study is now right.** It used to be far off on parts with small features: one keyed shaft was said to need
 193,000 to 772,000 elements and took 90,000; an enclosure was said to take "tens of minutes or more" and takes two. On every part
@@ -76,8 +77,8 @@ millionth. The bolt's highest stress is in the small round at its neck, 33 MPa w
 shaped piece in that neck, close to the peak; a mesh twice as fine gives the same peak to one percent. Pictures:
 frames/13-bolt-blank-studied.png, 14-ribbed-housing-studied.png and 15-countersink-over-an-edge-studied.png.
 
-**A 90 degree countersink that runs over the edge of a plate is still refused.** It leaves a knife edge of 45 degrees there, and the
-mesher needs 60. The screen says so, and that 120 degrees or wider is studied: frames/16-countersink-knife-edge-refused.png. An elbow
+**A 90 degree countersink that runs over the edge of a plate was refused; since SR1715 it is studied.** It leaves a knife edge of 45
+degrees there; the mesher takes 40 now, so a countersink of 80 degrees or wider. frames/16-countersink-knife-edge-studied.png. An elbow
 of pipe with drilled flanges works at some sizes and not at others; the four bolt holes in a narrow flange are what is hard, not
 the mitres.
 

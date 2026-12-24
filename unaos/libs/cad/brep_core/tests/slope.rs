@@ -174,7 +174,8 @@ fn what_a_sloped_edge_still_refuses() {
     let b = difference(&rod, &cut, T).unwrap();
     let e = b.edges.iter().find(|e| matches!(e.curve, Curve::Ellipse { .. })).unwrap().id;
     let said = |r: Result<Brep, Refusal>| if let Some(Refusal::Unsupported(s)) = r.err() { s } else { "" };
-    assert!(said(fillet(&b, &[e], 1.0, T)).starts_with("fillet or chamfer along a cut cylinder face"));
+    // Old -> new (SADDLE-ROUND, SR1817): `FILLET_CUT`, which blamed a keyway or a slot; there is none, and an ellipse is neither straight nor round.
+    assert_eq!(said(fillet(&b, &[e], 1.0, T)), brep_core::fillet::EDGE_BENDS);
     assert!(said(shell(&b, b.faces[0].id, 1.0, T)).starts_with("shell of a body with a cut cylinder face"));
     // A cross hole whose wall runs into the sloped edge; and one clear of it, which builds.
     let across = |z: f64| {

@@ -1,0 +1,13 @@
+40,000,000 points of an even spread in each part's box, asked of the drawing (counted.rs.txt; no crate of ours). The program's volume beside it, mm3.
+part                counted        the program
+05-bearing-cap      50,038.854     50,038.976
+07-cam              19,324.981     19,325.123
+09-crank-throw      83,772.091     83,772.345
+10-spur-gear        17,579.833     17,579.756
+Refused as drawn; the figure waits for whoever builds them:
+01-pipe-tee         46,804.633
+03-manifold-block  162,853.191
+04-knob-blank       18,848.557
+06-corner-bracket    9,683.309
+08-valve-body      126,239.881
+02-reducing-tee was not counted.

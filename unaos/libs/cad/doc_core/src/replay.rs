@@ -237,6 +237,11 @@ pub struct StudyOut {
     pub support_on: Vec<usize>,
     /// MOVED-STANDS (SR1799): of each of `supports`, whether it stands while the loads swing.
     pub support_stands: Vec<bool>,
+    /// FEA-BOLT (SR1843): the bodies tightened to a force, each with its statement; and the step (from 1) each of `loads` and of `supports` is
+    /// put on in, worked out where the document says none.
+    pub bolts: Vec<(StudyItem, fea_core::contact::Bolt)>,
+    pub load_steps: Vec<usize>,
+    pub support_steps: Vec<usize>,
     pub load_on: Vec<usize>,
     /// FEA-CONTACT (SR1636): the pairs of its bodies that touch without being glued, each with its statement.
     pub contacts: Vec<(StudyItem, fea_core::contact::Contact)>,
@@ -1164,7 +1169,7 @@ pub fn instance_words(k: u32, fault: &Fault) -> String {
         Fault::EmptyBody => alloc::format!("{which} takes away the whole body"),
         Fault::Brep(brep_core::Refusal::Contact { .. }) => alloc::format!("{which} only just touches another or an edge of the body; change the spacing a little"),
         Fault::Brep(r) => alloc::format!("{which}: {}", r.words()),
-        f => alloc::format!("{which} could not be made ({f:?})"),
+        f => alloc::format!("{which} could not be made: {}", f.words()),
     }
 }
 
@@ -1263,11 +1268,12 @@ fn swept(s: &Stmt, by_id: &BTreeMap<String, usize>, work: &[Work], tol: Tol, ids
 // VUGSHELL (SR1551): the study half lives in replay_study.rs (a pure move under the file cap).
 #[path = "replay_study.rs"]
 mod study;
-pub use study::too_large_words;
+pub use crate::words::too_large_words;
 use study::{studies, study_face, threads};
 
 // EDIT-SIDE-BRANCH (SR1654): the body table and the steps that change a body live in replay_body.rs (moved under the file cap).
 #[path = "replay_body.rs"]
 mod body;
 pub use body::NoEffect;
-use body::{Body, boolean, combine, edit_of, foothold, hold, hole_step, mirror_step, pattern_step, settle_words, stand};
+use body::{Body, boolean, combine, edit_of, foothold, hold, hole_step, mirror_step, pattern_step, stand};
+pub(crate) use body::settle_words;

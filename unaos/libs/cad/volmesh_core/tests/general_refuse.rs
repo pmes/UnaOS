@@ -32,9 +32,9 @@ fn bodies_outside_the_road_refuse_by_name() {
 }
 
 /// Face corners are read before edge dihedrals, so each is reached on its own body: a prism whose profile has a 30
-/// degree corner refuses SharpFaceCorner at its cap; a square extruded obliquely (dir (0.7, 0, 1): every face corner at
-/// least 55 degrees) refuses SharpEdge where a cap meets a side at 55.0 degrees. VOLMESH-SHARP-KEYWAY (SR1570), old ->
-/// new: 50 -> 30 degrees and 73.3 -> 55.0 degrees (the general road now takes corners from 36 and edges from 60).
+/// degree corner refuses SharpFaceCorner at its cap; a square extruded obliquely (dir (1.25, 0, 1): every face corner at
+/// least 38.7 degrees) refuses SharpEdge where a cap meets a side at 38.7 degrees. VOLMESH-SHARP-KEYWAY (SR1570), old ->
+/// new: 50 -> 30 degrees and 73.3 -> 55.0 degrees (corners from 36 and edges from 60 taken); SHARP-40 (SR1715): 55.0 -> 38.7 (from 40).
 #[test]
 fn sharp_corners_and_edges_refuse_by_name() {
     let t = (30.0f64).to_radians();
@@ -45,10 +45,10 @@ fn sharp_corners_and_edges_refuse_by_name() {
     assert!((degrees - 30.0).abs() < 1e-6, "{degrees}");
     println!("{e}");
     let sq = rect(0.0, 0.0, 10.0, 10.0);
-    let ob = brep_core::extrude(&sq, &volmesh_core::Frame::WORLD, volmesh_core::Vec3::new(0.7, 0.0, 1.0), 10.0, T).unwrap();
+    let ob = brep_core::extrude(&sq, &volmesh_core::Frame::WORLD, volmesh_core::Vec3::new(1.25, 0.0, 1.0), 10.0, T).unwrap();
     let r = mesh_general(&ob, &params(2.0), &SizeField::new(), T);
     let Err(e @ Refusal::SharpEdge { edge, degrees }) = r else { panic!("{r:?}") };
-    let want = (1.0f64 / 0.7).atan().to_degrees();
+    let want = (1.0f64 / 1.25).atan().to_degrees();
     assert!((degrees - want).abs() < 1e-6, "{degrees} vs {want}");
     assert!(ob.edges.iter().any(|x| x.id == edge));
     println!("{e}");

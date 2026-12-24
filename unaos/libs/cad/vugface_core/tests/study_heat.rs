@@ -156,6 +156,60 @@ fn a_study_with_a_time_says_so() {
     drawn(&said);
     assert!(said.iter().any(|l| l.starts_with("after 4.000 s: heat heat1 puts ")));
     f.row_to("study");
-    f.keys(&["Return", "Return", "Return", "Return", "Return"]);
-    assert!(f.text().contains(" time=4\n"), "{}", f.text());
+    f.keys(&["Return", "Return", "Return", "Return", "Return", "Return"]);
+    assert!(f.text().contains(" time=4\n") && f.v.study.mode == study::Mode::Rows, "{}", f.text());
+}
+
+/// FEA-WARMING-ASKED (SR1847): the time of a study with heat is the last question of its row; no key is new.
+#[test]
+fn the_study_row_asks_when_its_heat_is_read() {
+    let mut f = open(&kind_bar(20.0, 5.0, "", "heat heat1 study=t1 face=[extrude cap_start 0 0] held=80\n"));
+    f.key("x");
+    let to_the_time = |f: &mut F| {
+        f.row_to("study");
+        f.keys(&["Return", "Return", "Return", "Return", "Return"]);
+        assert!(f.status()[0].starts_with("how its heat stands after how long (nothing typed: how long it takes comes next) (s): "), "{:?}", f.status());
+    };
+    let typed = |f: &mut F, t: &str| {
+        for _ in 0..12 {
+            f.key("BackSpace");
+        }
+        f.typed(t);
+        f.key("Return");
+    };
+    to_the_time(&mut f);
+    typed(&mut f, "-3");
+    assert!(f.status().iter().any(|s| s.contains("one number of seconds over 0, or nothing")), "{:?}", f.status());
+    typed(&mut f, "4");
+    assert!(f.text().contains(" time=4\n") && f.rows()[0].contains("as its heat stands after 4 s;"), "{}", f.text());
+    // Kept as it stands.
+    to_the_time(&mut f);
+    f.key("Return");
+    assert!(f.text().contains(" time=4\n"));
+    // How long it takes instead: the time given up, the next question answered.
+    to_the_time(&mut f);
+    typed(&mut f, "");
+    assert!(f.status()[0].starts_with("how long until every place is so much warmer, under 0 cooler"), "{:?}", f.status());
+    typed(&mut f, "0");
+    assert!(f.status().iter().any(|s| s.contains("not 0 (under 0: cooler)")), "{:?}", f.status());
+    typed(&mut f, "40");
+    assert!(f.text().contains(" reach=40\n") && !f.text().contains("time="), "{}", f.text());
+    drawn(&f.rows());
+    // Neither: the heat settled.
+    to_the_time(&mut f);
+    typed(&mut f, "");
+    typed(&mut f, "");
+    assert!(!f.text().contains("time=") && !f.text().contains("reach="), "{}", f.text());
+    // Not asked where it could not stand: natural frequencies chosen, a study that swings, or no heat.
+    f.row_to("study");
+    f.keys(&["Return", "Return", "Return", "Right", "Return"]);
+    assert!(f.status()[0].starts_with("modes"), "{:?}", f.status());
+    f.key("Escape");
+    for text in [kind_bar(20.0, 5.0, "", ""), kind_bar(20.0, 5.0, " cycle=reversed", "heat heat1 study=t1 face=[extrude cap_start 0 0] held=80\n")] {
+        let mut f = open(&text);
+        f.key("x");
+        f.row_to("study");
+        f.keys(&["Return", "Return", "Return", "Return", "Return"]);
+        assert!(!f.status().iter().any(|s| s.contains("how long")), "{:?}", f.status());
+    }
 }

@@ -1,0 +1,22 @@
+RED
+unaos/libs/cad/fea_core/src/contact.rs
+- if c.mu.is_none() {
++ if c.mu.is_none() || !pairs.iter().any(|p| p.contact == ci && p.edge.is_some()) {
+cargo test -p fea_core --test ring --test joint --no-fail-fast
+
+test a_tight_bolt_feels_its_share_of_the_swing ... ok
+test the_second_bolt_lets_the_first_off ... ok
+test the_joint_diagram ... ok
+test a_bolt_carries_a_lap_joint_by_bending_too ... ok
+test hertz_let_back_keeps_what_mindlin_says ... ok
+test the_two_roads_agree ... ok
+test what_steps_refuse ... ok
+test two_plates_hold_mu_f ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.72s
+test a_ring_turned_about_its_middle ... FAILED
+test a_flange_turned_about_a_pin_off_its_middle ... FAILED
+thread 'a_ring_turned_about_its_middle' (13117) panicked at unaos/libs/cad/fea_core/tests/ring.rs:64:32:
+thread 'a_flange_turned_about_a_pin_off_its_middle' (13116) panicked at unaos/libs/cad/fea_core/tests/ring.rs:64:32:
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.14s
+
+restored byte for byte

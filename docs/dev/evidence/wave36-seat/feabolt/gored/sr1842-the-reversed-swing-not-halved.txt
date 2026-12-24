@@ -1,0 +1,14 @@
+RED
+unaos/libs/cad/doc_core/src/study_joint.rs
+- { 0.5 } else { 1.0 }
++ { 1.0 } else { 1.0 }
+cargo test -p doc_core --test study_joint
+
+test preload_and_step_read_write_and_replay ... ok
+test what_steps_refuse_in_the_document ... ok
+test its_last_step_swings ... FAILED
+test a_bolted_joint_is_tightened_loaded_and_opened ... ok
+thread 'its_last_step_swings' (7999) panicked at unaos/libs/cad/doc_core/tests/study_joint.rs:219:5:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 36.50s
+
+restored byte for byte

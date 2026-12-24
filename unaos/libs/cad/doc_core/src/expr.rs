@@ -98,6 +98,13 @@ impl Func {
     }
 }
 
+/// DEBUG-NAMES (SR1758): every function's name, as a person reads a list.
+pub(crate) fn function_names() -> String {
+    let n = FUNCS.map(|(n, _, _)| n);
+    let (last, rest) = n.split_last().unwrap_or((&"", &[]));
+    alloc::format!("{} and {last}", rest.join(", "))
+}
+
 /// Nesting deeper than this refuses `BadExpr` at the opening that passes it (a hostile line never overflows the stack).
 pub const MAX_DEPTH: u32 = 64;
 

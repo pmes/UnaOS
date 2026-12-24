@@ -119,7 +119,7 @@ fn no_shape_with_a_face_of_its_kind_is_refused_by_name() {
         v => panic!("accepted: {:?}", v),
     };
     assert_eq!(why, Reason::UnmatchedShape { index: 0, kind: "sphere" });
-    assert_eq!(why.text(), "unmatched-shape sphere #0");
+    assert_eq!(why.text(), "the measured sphere, number 1, has no face of its kind on the body; draw it first");
 }
 
 #[test]
@@ -662,7 +662,7 @@ fn a_residual_names_its_term() {
     match verify(&d, &p("extrude e1 sketch=s outer=l1 dir=[0 0 1] length=12"), &thickness(10.0), d.tol) {
         Verdict::Refuse { why } => {
             assert!(matches!(why, Reason::Residual { term: Term::Thickness, .. }), "{why:?}");
-            assert!(why.text().ends_with(" term=thickness"), "{}", why.text());
+            assert!(why.text().contains(" mm off the measured thickness, and "), "{}", why.text());
         }
         v => panic!("length=12 not refused: {v:?}"),
     }

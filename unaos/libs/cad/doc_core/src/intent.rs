@@ -60,7 +60,7 @@ use brep_core::mesh_core::{Bvh, Mesh}; // VUGINTENTPOINTS (SR523)
 use sketch_core::{Arc2, Edge, Loop, profiles};
 
 use crate::lex::read_with; // VUGINTENTSETORDER (SR551)
-use crate::replay::{Failure, Fault, Replay, replay};
+use crate::replay::{Failure, Replay, replay};
 use crate::write::{f64_text, write};
 use crate::{Doc, Lib, Refusal, Tol, What};
 
@@ -156,76 +156,9 @@ pub enum Reason {
 }
 
 impl Reason {
-    /// The one-line text of the refusal.
+    /// The refusal as a sentence (words.rs; DEBUG-NAMES, SR1758).
     pub fn text(&self) -> String {
-        match self {
-            Reason::NotOneLine => String::from("not-one-line"),
-            Reason::Lex(r) => format!("lex {:?} at {}:{}", r.what, r.line, r.col),
-            Reason::Replay(fs) => {
-                let v: Vec<String> = fs.iter().map(|f| format!("{} {}", fault_name(&f.fault), f.id)).collect();
-                v.join(", ")
-            }
-            Reason::Redundant => String::from("redundant"),
-            Reason::BadMeasurement => String::from("bad-measurement"),
-            Reason::NoGeometry => String::from("no-geometry"),
-            Reason::Tess(r) => format!("tess {:?}", r),
-            Reason::Residual { max_mm, limit_mm, term } => {
-                format!("residual max={} limit={} term={}", f64_text(*max_mm), f64_text(*limit_mm), term) // VUGINTENTUNDOSET (SR563)
-            }
-            Reason::Worse { rms_mm, before_mm, sigma_mm } => format!(
-                "worse rms={} before={} sigma={}",
-                f64_text(*rms_mm),
-                f64_text(*before_mm),
-                f64_text(*sigma_mm)
-            ),
-            Reason::UnmatchedLoop { replayed, measured } => {
-                format!("unmatched-loop replayed={} measured={}", replayed, measured)
-            }
-            Reason::UnmatchedShape { index, kind } => format!("unmatched-shape {} #{}", kind, index), // VUGINTENTSCAN
-        }
-    }
-}
-
-fn fault_name(f: &Fault) -> String {
-    match f {
-        Fault::BadRef { id: n, .. } => format!("bad-ref({})", n), // VUGFACEJOURNALFAULTFIXREF (SR590): the words kept
-        Fault::Conflicting => String::from("conflicting"),
-        Fault::Diverged => String::from("diverged"),
-        Fault::NoProfile { .. } => String::from("no-profile"),
-        Fault::Upstream(u) => format!("upstream({})", u),
-        Fault::Brep(e) => format!("brep {:?}", e),
-        Fault::InTheWay { .. } => String::from("in the way"),
-        Fault::Make(e) => format!("make {:?}", e),
-        Fault::NoMachine => String::from("no-machine"),
-        // VUGFACEFILLET (SR511): an edge name that no longer resolves, or resolves twice.
-        Fault::NoSuchEdge { name: n, .. } => format!("no-such-edge({})", n),
-        Fault::AmbiguousEdge { name: n, .. } => format!("ambiguous-edge({})", n),
-        // VUGDOCBOOL (SR1332): a combine / boolean whose result is no one body.
-        Fault::EmptyBody => String::from("empty-body"),
-        Fault::MultipleSolids { solids } => format!("multiple-solids({})", solids),
-        Fault::NotSweep => String::from("not-sweep"),
-        Fault::EditPast { on, now } => format!("edit-past({on} {now})"), // EDIT-SIDE-BRANCH (SR1654)
-        Fault::NoEffect(w) => format!("no-effect({w})"),
-        // VUGDOCNAMES (SR1339): an edge word's named refusals.
-        Fault::SourceGone { source, .. } => format!("source-gone({})", source),
-        Fault::WrongKind { name: n, .. } => format!("wrong-kind({})", n),
-        Fault::NotManifold { name: n, .. } => format!("not-manifold({})", n),
-        Fault::BadEdgeWord { name: n, what } => format!("bad-edge-word({}: {})", n, what),
-        // VUGPATTERN (SR1351): a pattern's instance (its inner fault's word) and a step past a full turn.
-        Fault::Instance { k, fault } => format!("instance({} {})", k, fault_name(fault)),
-        Fault::Missed => String::from("missed"),
-        Fault::FullTurn { max } => format!("full-turn(max {})", max),
-        // VUGSTUDY (SR1370): a study's material and face words.
-        Fault::Material(e) => format!("material {:?}", e),
-        Fault::NoSuchFace { name: n, .. } => format!("no-such-face({})", n),
-        Fault::AmbiguousFace { name: n, .. } => format!("ambiguous-face({})", n),
-        Fault::BadFaceWord { name: n, what } => format!("bad-face-word({}: {})", n, what),
-        Fault::Hole(w) => format!("hole({w})"), // VUG-HOLE-FEATURE (SR1560)
-        // FEA-MULTIMATERIAL (SR1587): a face word in a study over several bodies.
-        Fault::FaceOnSeveral { name: n, .. } => format!("face-on-several({})", n),
-        Fault::FaceOnNone { name: n, .. } => format!("face-on-none({})", n),
-        Fault::NotInStudy { body, .. } => format!("not-in-study({})", body),
-        Fault::Thread(w) => format!("thread({w})"), // THREAD-CALLOUT (SR1671)
+        self.words()
     }
 }
 
@@ -378,7 +311,7 @@ impl Batch {
                     f64_text(*residual_sigma),
                     f64_text(*c)
                 )),
-                Verdict::Refuse { why } => out.push_str(&format!("refuse {} {}\n", s.trim(), why.text())),
+                Verdict::Refuse { why } => out.push_str(&format!("refuse {}: {}\n", s.trim(), why.text())),
             }
             self.set_suffix(e, &mut out); // VUGINTENTSETVERIFY (SR541): ` set=<k> step=...` on a set member's line
         }
@@ -1113,7 +1046,7 @@ impl Batch {
             let Some(step) = e.checked_sub(*start).and_then(|j| steps.get(j)) else { continue };
             let t = match step {
                 Verdict::Accept { .. } => String::from("accept"),
-                Verdict::Refuse { why } => format!("refuse {}", why.text()),
+                Verdict::Refuse { why } => format!("refuse: {}", why.text()),
             };
             out.pop(); // the line's '\n'
             out.push_str(&format!(" set={} step={}\n", k + 1, t));

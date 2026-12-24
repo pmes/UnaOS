@@ -95,11 +95,11 @@ impl Model {
 /// An STL / OBJ / PLY file's bytes to mesh_core's `Mesh` (the parse half of the face's `read_mesh`): by `ext` (the
 /// lower-cased extension the face read from the path), else by the PLY / STL magic, else OBJ; an STL is a triangle soup
 /// and is welded (mesh_core's `weld`, `Tol::DEFAULT`) so the pick and the bounds see one vertex per corner. `path` only
-/// names the file in a refusal (`<path>: STL <why>`).
+/// names the file in a refusal (`<path>: <why, and what to do>`).
 pub fn mesh_from_bytes(path: &str, ext: &str, bytes: &[u8]) -> Result<Mesh, String> {
-    let stl_mesh = |b: &[u8]| stl::read(b).map(|s| s.to_mesh().weld(Tol::DEFAULT).mesh).map_err(|e| format!("{path}: STL {e:?}"));
-    let ply_mesh = |b: &[u8]| ply::read(b).map_err(|e| format!("{path}: PLY {e:?}"));
-    let obj_mesh = |b: &[u8]| obj::read_bytes(b).map(|o| o.mesh).map_err(|e| format!("{path}: OBJ {e:?}"));
+    let stl_mesh = |b: &[u8]| stl::read(b).map(|s| s.to_mesh().weld(Tol::DEFAULT).mesh).map_err(|e| format!("{path}: {}", crate::words::stl(&e)));
+    let ply_mesh = |b: &[u8]| ply::read(b).map_err(|e| format!("{path}: {}", crate::words::ply(&e)));
+    let obj_mesh = |b: &[u8]| obj::read_bytes(b).map(|o| o.mesh).map_err(|e| format!("{path}: {}", crate::words::obj(&e)));
     let mesh = match ext {
         "stl" => stl_mesh(bytes)?,
         "ply" => ply_mesh(bytes)?,

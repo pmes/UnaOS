@@ -1,0 +1,33 @@
+# Joining a branch that adds a refusal
+
+`doc_core::What`, `doc_core::Fault` and `make_core::Refusal` are said in one file, `unaos/libs/cad/doc_core/src/words.rs`, by matches with no `_` arm. A branch that adds a variant
+does not compile after the join. That is meant. To mend it:
+
+1. In `words.rs`, add one line to the match the compiler names: `What::NewOne(x) => format!("what is wrong; what to change")`. No program name, no brace,
+   no full stop at the end; count from 1; lengths in mm.
+2. In `unaos/libs/cad/doc_core/tests/words.rs`, add the variant to the list and to the match under it, and raise the count by one.
+3. Add the row to `sentences.md` here.
+
+If the branch wrote its sentence in `Display` of `doc_core::Refusal` (src/lib.rs) or of `Failure` (src/replay_study.rs), move the sentence into `words.rs` and leave the short
+name before it out; those two only add the line and the column. A new kind of statement needs a line in `Kind::words` (src/lex.rs) in the same way.
+
+# Joining a branch that changes the mesher, or keeps mesh digests
+
+SR1759 and SR1757 change brep_core src/tess.rs. SR1759 changes the mesh of a face of a ring (a rounding, a bend) that has a cut in it; SR1757 adds triangles only where the mesher gave up before. In
+`../vugcut/run/sr1572-digests.txt` five parts moved, listed in `sr1759.md`; take this branch's lines for those five.
+
+If both branches change the mesher, only the parts with a rounding or a bend can differ for SR1759's reason. They are, under `docs/dev/evidence`:
+
+- cadjoin: handle-butt-last, l-post
+- vugcone: 03-pulley-rounded, 04-bolt-blank-full
+- vugcut: keyed-shaft-study, radial-slot-study, shaft-cross-keyway
+- vugmodel: 04-bolt-blank, 05-knob, 06-pipe-elbow
+- vugnext: encl-floor-chain, shaft-cf, shaft-study, shaft-study-q4, encl-chain-study
+- vugparts: 02-v-pulley, 03-pipe-elbow, 06-screw-cap, 07-clevis-fork, 08-gear-blank, 10-hand-wheel, 13-cross-drilled-end, 14-bend-with-drain
+- vugten: 09-round-handle, 10-snap-clip
+- vugthin: shaft-study-q2
+- vugthread: 04-hex-bolt
+- vugtorus: holes-in-foot-round, keyway-into-shoulder, knob-as-first-drawn
+
+Any other part whose mesh digest moves at the join moved for another reason: look for it. A volume mesh made from one of the five starts from new triangles, so its counts move too;
+none was run here.

@@ -103,7 +103,7 @@ pub use coarse::{Measure, MeshTooCoarse, coarse};
 pub use support::{FreeMode, RollerEdge};
 pub use cylinder::{Cylinder, cylinder};
 pub use peak::{
-    Check, Companion, GROWS_P, INSIDE_CORNER_DEG, InsideEdge, PeakTrust, Singular, Unchecked, grows, inside_edges, observed_rate, patch_gap, peak_trust,
+    Check, Companion, GROWS_P, INSIDE_CORNER_DEG, InsideEdge, PeakTrust, Singular, THIN_EDGE_DEG, Unchecked, grows, inside_edges, outside_edges, thin_edge, observed_rate, patch_gap, peak_trust,
     singular_static,
 }; // FEA-PEAK-ESTIMATE (SR1421)
 pub use volmesh_core::{Id, Name, NameRefusal, Ref, RefKind, VolMesh}; // VUGSTUDYNAMES (SR1364): Ref, the one face name
@@ -246,13 +246,32 @@ pub enum FeaError {
     ContactLifts { body: usize },
     /// FEA-CONTACT (SR1634): after `passes` solves `flips` corners of the contact faces still change between open and closed.
     ContactNotSettled { passes: usize, flips: usize },
-    /// FEA-COULOMB (SR1795): a friction coefficient of `mu` does not hold `bodies`: the whole face slides.
-    ContactSlips { bodies: [usize; 2], mu: f64 },
+    /// FEA-COULOMB (SR1795): a friction coefficient of `mu` does not hold `bodies`: the whole face slides. `by`: how much more is asked of
+    /// it than it has, a share of what it has, where that was read (SR1796).
+    ContactSlips { bodies: [usize; 2], mu: f64, by: Option<f64> },
     /// FEA-COULOMB (SR1795): after `passes` solves friction on the contact between `bodies` still changes.
     FrictionNotSettled { bodies: [usize; 2], mu: f64, passes: usize },
     /// FEA-CONTACT (SR1634): the faces of `bodies` slide `by` mm over each other, past [`contact::MOST_SLIDE`] of the narrowest
     /// shared face's `width`.
     ContactSlid { bodies: [usize; 2], by: f64, width: f64 },
+    /// FEA-BOLT (SR1840): `body` cannot be tightened as a bolt: `what`.
+    Bolt { body: usize, what: &'static str },
+    /// FEA-BOLT (SR1840): bolt `body` was to pull with `asked` N and no shortening gives it; `got` at the last try.
+    BoltNotReached { body: usize, asked: f64, got: f64 },
+    /// FEA-BOLT (SR1840): nothing is put on in `step` of `last`.
+    StepEmpty { step: usize, last: usize },
+    /// FEA-BOLT (SR1840): steps in a study none of whose bodies are in contact.
+    StepsWithoutContact,
+    /// FEA-BOLT (SR1840): heat, or a temperature, in a study with a bolt or steps.
+    HeatInSteps,
+    /// FEA-BOLT (SR1840): the contact faces have `corners` corners, over the `most` a joint is reduced to.
+    JointTooLarge { corners: usize, most: usize },
+    /// FEA-BOLT (SR1840): step `step` still changed after `sweeps` sweeps.
+    JointNotSettled { step: usize, sweeps: usize },
+    /// FEA-BOLT (SR1840): the answer, read on itself, is off the contact's law by `off` of the largest corner force.
+    JointOffLaw { off: f64 },
+    /// FEA-BOLT (SR1842): after `rounds` rounds a swing's ends still move, by `off` of the swing.
+    SwingNotSettled { rounds: usize, off: f64 },
 }
 
 impl From<MaterialError> for FeaError {
@@ -281,7 +300,13 @@ impl FeaError {
             FeaError::ContactLifts { body } => {
                 format!("ContactLifts: the loads pull {} off the faces it rests on and nothing else holds it; add a support, or turn the load", name(*body))
             }
-            FeaError::ContactSlips { bodies: [a, b], mu } => format!(
+            FeaError::ContactSlips { bodies: [a, b], mu, by: Some(by) } => format!(
+                "ContactSlips: a friction coefficient of {mu} does not hold {} and {} together: these loads ask about {:.2} % more of it than it has where the faces press; press them harder, load them less, or add a support that stops it",
+                name(*a),
+                name(*b),
+                100.0 * by
+            ),
+            FeaError::ContactSlips { bodies: [a, b], mu, by: None } => format!(
                 "ContactSlips: a friction coefficient of {mu} does not hold {} and {} together: under these loads the whole face slides; press them harder, load them less, or add a support that stops it",
                 name(*a),
                 name(*b)
@@ -299,6 +324,28 @@ impl FeaError {
             ),
             FeaError::ContactNotSettled { passes, flips } => format!(
                 "ContactNotSettled: after {passes} solves {flips} places on the contact faces still change between pressed and open; no answer is given (a finer mesh there, or a support that holds the loose body, can help)"
+            ),
+            FeaError::Bolt { body, what } => format!("Bolt: {}: {what}", name(*body)),
+            FeaError::BoltNotReached { body, asked, got } => format!(
+                "BoltNotReached: {} cannot be tightened to {asked} N: it pulls with {got:.4e} N at the last try; see that its head and its nut press on what it clamps, and that nothing else holds it",
+                name(*body)
+            ),
+            FeaError::StepEmpty { step: 0, .. } => String::from("StepEmpty: steps are counted from 1; give step=1 or a higher whole number"),
+            FeaError::StepEmpty { step, last } => format!("StepEmpty: nothing is put on in step {step} of {last}; number the steps 1, 2, 3 with none left out"),
+            FeaError::StepsWithoutContact => String::from(
+                "StepsWithoutContact: a bolt or an order of loads needs two parts that touch: where everything is glued the order makes no difference; add a contact, or take the preload and the steps out",
+            ),
+            FeaError::HeatInSteps => String::from("HeatInSteps: heat or a temperature beside a bolt, steps, or friction on two faces that meet at an edge is not worked out; take the heat out, or the preload, the steps or the friction"),
+            FeaError::JointTooLarge { corners, most } => {
+                format!("JointTooLarge: the contact faces have {corners} corners, over the {most} a joint in steps is worked out on; make the mesh coarser there, or put fewer bolts in one study")
+            }
+            FeaError::JointNotSettled { step, sweeps } => format!(
+                "JointNotSettled: in step {step} the contact faces still change after {sweeps} sweeps, as they do close to the load they slip at, or past it; no answer is given; load them a little less, or tighten a little more"
+            ),
+            FeaError::JointOffLaw { off } => format!("JointOffLaw: the answer breaks the contact's own rule by {off:.1e} of its largest force, so it is not given; a finer mesh at the contact can help"),
+            FeaError::SwingNotSettled { rounds, off } => format!(
+                "SwingNotSettled: after {rounds} rounds of the swinging load the joint still creeps, by {:.1} % of the swing from one round to the next; it may be shaking loose; tighten it more, or let the load swing less",
+                100.0 * off
             ),
             _ => return None,
         })
@@ -375,6 +422,15 @@ impl fmt::Display for FeaError {
             | FeaError::ContactSlid { .. }
             | FeaError::ContactSlips { .. }
             | FeaError::FrictionNotSettled { .. }
+            | FeaError::Bolt { .. }
+            | FeaError::BoltNotReached { .. }
+            | FeaError::StepEmpty { .. }
+            | FeaError::StepsWithoutContact
+            | FeaError::HeatInSteps
+            | FeaError::JointTooLarge { .. }
+            | FeaError::JointNotSettled { .. }
+            | FeaError::JointOffLaw { .. }
+            | FeaError::SwingNotSettled { .. }
             | FeaError::ContactNotSettled { .. } => f.write_str(&self.contact_words(&|b| alloc::format!("body {}", b + 1)).unwrap_or_default()),
             FeaError::BondNodes { body, what } => write!(f, "BondNodes: body {}: {what}", body + 1),
             FeaError::Solve(e) => write!(f, "Solve: {:?}", e),

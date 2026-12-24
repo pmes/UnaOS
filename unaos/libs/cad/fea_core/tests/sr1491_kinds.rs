@@ -736,6 +736,11 @@ fn beam(l: f64, b: f64, h: f64) -> VolMesh {
 #[test]
 #[ignore]
 fn sr1491_kinds() {
+    // A measuring tool, not a check: without what it reads it says so and stops, so that a run of every ignored test shows true reds only.
+    if let Some(v) = ["KINDS_CASE"].into_iter().find(|v| std::env::var(v).is_err()) {
+        println!("sr1491_kinds: nothing measured, {v} is not set");
+        return;
+    }
     let case = std::env::var("KINDS_CASE").unwrap();
     let hs: Vec<f64> = std::env::var("KINDS_H").unwrap_or("5".into()).split(',').map(|v| v.parse().unwrap()).collect();
     let (b, l): (f64, f64) = (10.0, 400.0);

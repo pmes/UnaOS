@@ -454,14 +454,14 @@ fn refused_at_the_pull(mut f: Face, to: [f64; 3], name: &str) {
 fn cutting_everything_is_refused_at_the_pull() {
     let mut f = open(&AXES.doc());
     f.rect([20.0, 15.0, TOP], [[-5.0, -5.0, TOP], [45.0, -5.0, TOP], [45.0, 35.0, TOP], [-5.0, 35.0, TOP]]);
-    refused_at_the_pull(f, [20.0, 15.0, -5.0], "EmptyBody");
+    refused_at_the_pull(f, [20.0, 15.0, -5.0], "nothing is left of the body; make the cut smaller, or move it");
 }
 
 #[test]
 fn a_cut_that_splits_the_plate_is_refused_at_the_pull() {
     let mut f = open(&AXES.doc());
     f.rect([20.0, 15.0, TOP], [[18.0, -5.0, TOP], [22.0, -5.0, TOP], [22.0, 35.0, TOP], [18.0, 35.0, TOP]]);
-    refused_at_the_pull(f, [20.0, 15.0, -5.0], "MultipleSolids(2)");
+    refused_at_the_pull(f, [20.0, 15.0, -5.0], "the body would be in 2 pieces, and a body is one piece; change it so that it holds together");
 }
 
 /// brep_core's own refusal, in its own sentence: a box as wide as a rod and running on past the lines it touches it along.
