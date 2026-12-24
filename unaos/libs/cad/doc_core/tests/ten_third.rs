@@ -86,9 +86,9 @@ fn a_relief_hole_round_an_inside_corner() {
     }
 }
 
-/// The six that do not: the line that refuses and the shape's own refusal under it. The other way named in its ledger row builds.
+/// The four that do not: the line that refuses and the shape's own refusal under it. The other way named in its ledger row builds.
 #[test]
-fn six_of_the_third_ten_and_the_other_way() {
+fn four_of_the_third_ten_stop_and_the_other_way() {
     use doc_core::Fault;
     fn under(f: &Fault) -> String {
         match f {
@@ -98,9 +98,8 @@ fn six_of_the_third_ten_and_the_other_way() {
         }
     }
     for (name, id, step, other) in [
-        ("01-pipe-tee", "branch", "NotClosedForm { a: Cylinder, b: Cylinder }", "01-other-branch-16.9"),
+        // Old -> new (EQUAL-ROUNDS, SR1816): 01-pipe-tee and 03-manifold-block stopped here, `NotClosedForm`; both build as drawn (tests/crossed.rs).
         ("02-reducing-tee", "saddle", "Unsupported(\"a rounding or a chamfer runs", "02-other-no-rounding"),
-        ("03-manifold-block", "a", "NotClosedForm { a: Cylinder, b: Cylinder }", "03-other-drillings-9"),
         ("04-knob-blank", "scallop", "NotClosedForm { a: Cylinder, b: Sphere }", "04-other-flat-top"),
         ("06-corner-bracket", "relief", "NotClosedForm { a: Cylinder, b: Cylinder }", "06-other-relief-beside"),
         ("08-valve-body", "neck", "Unsupported(\"section on a cone, sphere or torus face", "08-other-no-neck"),

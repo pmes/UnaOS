@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! VUGCROSS (LEDGER SR1816 on): parts of docs/dev/evidence/wave36-seat/vugcross/parts, drawn as a person would first draw them, to sums made without the
+//! program and to counts of 40 million points (../vugedge/run/counted.txt).
+
+use brep_core::{Tol, tessellate, validate, volume};
+use doc_core::{read, replay};
+use std::f64::consts::{FRAC_PI_2, PI};
+
+/// The one body of a kept part, sound and watertight; its volume.
+fn part(name: &str) -> f64 {
+    let p = format!("{}/../../../../docs/dev/evidence/wave36-seat/vugcross/parts/{name}.vug", env!("CARGO_MANIFEST_DIR"));
+    let d = read(&std::fs::read_to_string(&p).unwrap()).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let r = replay(&d, d.tol);
+    assert!(r.failures.is_empty(), "{name}: {}", r.failures[0]);
+    assert_eq!(r.bodies.len(), 1, "{name}");
+    let b = &r.bodies[0].brep;
+    validate(b, Tol::DEFAULT).unwrap();
+    assert_eq!(b.solids.len(), 1, "{name}");
+    for chord in [0.3, 0.05] {
+        assert_eq!(tessellate(b, chord, Tol::DEFAULT).unwrap().mesh.boundary_loops().unwrap().len(), 0, "{name}");
+    }
+    volume(b).unwrap()
+}
+
+/// EQUAL-ROUNDS (SR1816): a pipe tee, its branch as wide as its run, bored through: 34 mm outside, 28 mm inside.
+#[test]
+fn a_pipe_tee() {
+    let want = 180.0 * PI * (17.0f64.powi(2) - 14.0f64.powi(2)) - 8.0 * (17.0f64.powi(3) - 14.0f64.powi(3)) / 3.0;
+    let got = part("01-pipe-tee");
+    println!("tee {got:.3}, by hand {want:.3}, counted 46804.633");
+    assert!(((got - want) / want).abs() < 1e-12, "{got} and {want}");
+    assert!((got / 46_804.633 - 1.0).abs() < 5e-5, "the count");
+}
+
+/// EQUAL-ROUNDS (SR1816): a manifold block: a 10 mm gallery with a drill's point, two 10 mm drillings down to its axis, a 6 mm one from the side to it, and
+/// four bolt holes.
+#[test]
+fn a_manifold_block() {
+    let gallery = PI * 25.0 * 80.0 + PI * 125.0 / 3.0 / (59f64.to_radians()).tan();
+    // Each drilling shares half of what two crossed rounds of 5 mm share; the 6 mm one's half against the gallery, over its own disc, x = 3 sin t.
+    let ports = 2.0 * (PI * 25.0 * 20.0 - 8.0 * 125.0 / 3.0 + PI * 75.0 * 1.5);
+    let n = 2000;
+    let half: f64 = (0..n).map(|i| PI * ((i as f64 + 0.5) / n as f64) - FRAC_PI_2).map(|t| 2.0 * (3.0 * t.cos()).powi(2) * (25.0 - (3.0 * t.sin()).powi(2)).sqrt()).sum::<f64>() * PI / n as f64;
+    let side = PI * 9.0 * 25.0 - half;
+    let bolts = 4.0 * PI * (3.3f64.powi(2) * 40.0 + (5.5f64.powi(2) - 3.3f64.powi(2)) * 6.4);
+    let want = 90.0 * 50.0 * 40.0 - gallery - ports - side - bolts;
+    let got = part("03-manifold-block");
+    println!("manifold {got:.3}, by hand {want:.3}, counted 162853.191");
+    assert!(((got - want) / want).abs() < 1e-12, "{got} and {want}");
+    assert!((got / 162_853.191 - 1.0).abs() < 1e-5, "the count");
+}

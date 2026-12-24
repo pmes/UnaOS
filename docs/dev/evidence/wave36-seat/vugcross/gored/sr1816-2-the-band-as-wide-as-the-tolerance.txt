@@ -1,0 +1,12 @@
+file: unaos/libs/cad/brep_core/src/surface.rs
+mutation:
+- const EVEN: f64 = 1e-3;
++ const EVEN: f64 = 1.0;
+run: cargo test --offline -p brep_core --test equal_rounds hair
+rc 101; RED; reverted, bytes the same
+
+test beside_each_other_or_a_hair_apart ... FAILED
+test a_floor_a_hair_from_the_middle ... ok
+thread 'beside_each_other_or_a_hair_apart' (14766) panicked at unaos/libs/cad/brep_core/tests/equal_rounds.rs:226:51:
+called `Result::unwrap_err()` on an `Ok` value: Brep { vertices: [Vertex { id: Id(1), name: Name { op: Extrude, role: CapStart, a: 0, b: 0 }, p: Vec3 { x: -30.0, y: 6.0, z: 0.0 } }, Vertex { id: Id(4), name: Name { op: Extrude, role: CapEnd, a: 0, b: 0 }, p: Vec3 { x: 30.0, y: 6.0, z: 0.0 } }, Vertex { id: Id(7), name: Name { op: Boolean, role: Section, a: 8, b: 8 }, p: Vec3 { x: 3.673940397442059
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.09s

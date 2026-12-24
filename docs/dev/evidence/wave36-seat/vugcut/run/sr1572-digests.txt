@@ -158,3 +158,7 @@ wave36-seat/vugedge/parts/09-crank-throw.vug failures 0
   crank mass 46d4e85eff634f5f tess 0559565dae938b1e
 wave36-seat/vugedge/parts/10-spur-gear.vug failures 0
   gear mass 64cc1553641d2e28 tess e02f85d0086fc573
+wave36-seat/vugcross/parts/01-pipe-tee.vug failures 0
+  tee mass 169b43dff359dd05 tess d271e13aff3a4358
+wave36-seat/vugcross/parts/03-manifold-block.vug failures 0
+  block mass e6747f1f9cdd48ed tess 1201823f22befc30

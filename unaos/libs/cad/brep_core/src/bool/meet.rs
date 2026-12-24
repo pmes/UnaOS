@@ -141,9 +141,14 @@ pub(super) fn curve_surface(c: &Curve, s: &Surface, tol: Tol) -> Result<Meet, Re
                 CirclePlane::Two(t0, t1) => Meet::At(vec![(t0, false), (t1, false)]),
             })
         }
-        (Curve::Ellipse { .. }, _) => {
+        // EQUAL-ROUNDS (SR1816): or it meets it where the bracketed wave says.
+        (Curve::Ellipse { f: cf, a, b }, _) => {
             let on = (0..9).all(|i| s.distance(c.point(TAU * i as f64 / 9.0)) <= tol.lin);
-            Ok(if on { Meet::On } else { Meet::Open })
+            Ok(match s {
+                _ if on => Meet::On,
+                Surface::Cylinder { f, r } => Meet::At(near::oval_in(cf, *a, *b, f, *r, tol)),
+                _ => Meet::Open,
+            })
         }
         _ => Err(Refusal::Unsupported("an ellipse or NURBS edge, or an edge against a cone, sphere or torus face")),
     }

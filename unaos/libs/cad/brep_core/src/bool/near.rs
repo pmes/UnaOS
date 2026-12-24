@@ -167,8 +167,13 @@ pub(super) fn seam_in(b: &Brep, ei: usize, s: &Surface, tol: Tol) -> Option<Vec<
 /// L1 h and its slope by at most L2 h, so a stretch is empty, or holds one crossing (halved to rounding), or is halved itself; one that comes to
 /// less than Tol.lin undecided is a touch.
 pub(super) fn ring_in(cf: &Frame, r: f64, f: &Frame, hole: f64, tol: Tol) -> Vec<(f64, bool)> {
+    oval_in(cf, r, r, f, hole, tol)
+}
+
+/// EQUAL-ROUNDS (LEDGER SR1816): the same of an ellipse, its half-axes `a` along the frame's x and `b` along its y: a third bore through two that cross.
+pub(super) fn oval_in(cf: &Frame, a: f64, b: f64, f: &Frame, hole: f64, tol: Tol) -> Vec<(f64, bool)> {
     let flat = |v: Vec3| Vec2::new(v.dot(f.x), v.dot(f.y));
-    let (o, x, y) = (flat(cf.o - f.o), flat(cf.x) * r, flat(cf.y) * r);
+    let (r, o, x, y) = (a.max(b), flat(cf.o - f.o), flat(cf.x) * a, flat(cf.y) * b);
     let at = |t: f64| o + x * libm::cos(t) + y * libm::sin(t);
     let gap = |t: f64| (at(t).mag() - hole) * (at(t).mag() + hole);
     let slope = |t: f64| 2.0 * at(t).dot(y * libm::cos(t) - x * libm::sin(t));
@@ -192,8 +197,19 @@ pub(super) fn ring_in(cf: &Frame, r: f64, f: &Frame, hole: f64, tol: Tol) -> Vec
                 out.push(((a + b) * 0.5, false));
             }
         } else if h * r <= tol.lin {
-            if !out.iter().any(|x| x.1 && libm::fabs(x.0 - m) <= 8.0 * h) {
-                out.push((m, true));
+            // EQUAL-ROUNDS (SR1816): the touch itself, where the wave turns: a few steps along its slope, no farther than an undecided stretch can stand
+            // from it. A shallow one is undecided over many stretches.
+            let mut t = m;
+            for _ in 0..4 {
+                let (d, e) = (y * libm::cos(t) - x * libm::sin(t), x * libm::cos(t) + y * libm::sin(t));
+                let bend = 2.0 * (d.dot(d) - at(t).dot(e));
+                if bend != 0.0 {
+                    let far = 2.0 * l2 * h / libm::fabs(bend);
+                    t = (t - slope(t) / bend).clamp(m - far, m + far);
+                }
+            }
+            if !out.iter().any(|x| x.1 && libm::fabs(libm::remainder(x.0 - t, TAU)) <= 8.0 * h) {
+                out.push((t, true));
             }
         } else {
             todo.extend([(lo, m), (m, hi)]);

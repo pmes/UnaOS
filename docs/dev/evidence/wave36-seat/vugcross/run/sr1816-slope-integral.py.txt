@@ -1,0 +1,11 @@
+# the mitred shaft's hole: the midpoint sum of tests/slope.rs at several steps, no program of ours
+import math
+def s(n):
+    t=0.0
+    for i in range(n):
+        a=math.pi*((i+.5)/n-.5); y=3*math.sin(a); h=3*math.cos(a); r=math.sqrt(144-y*y)
+        f=min(max(60-r,49-h),49+h); b=49+h
+        t+=(2*h*r+r*(f-49+h)+(60-(f+b)/2)*(b-f))*h
+    return t*math.pi/n
+v=[(n,s(n)) for n in (1000,4000,16000,64000,512000)]
+for n,x in v: print(n,"%.9f"%x,"%.2e"%(x-v[-1][1]))

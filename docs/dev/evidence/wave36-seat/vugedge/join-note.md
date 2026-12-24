@@ -31,3 +31,13 @@ If both branches change the mesher, only the parts with a rounding or a bend can
 
 Any other part whose mesh digest moves at the join moved for another reason: look for it. A volume mesh made from one of the five starts from new triangles, so its counts move too;
 none was run here.
+
+# For the mesh executor: two rounds of one width that cross (SR1816)
+
+A pipe tee as wide in its branch as in its run is one body now (`../vugcross/parts/01-pipe-tee.vug`; a manifold block beside it). Its new edge is two half ellipses
+(`Curve::Ellipse`, on a cylinder on both sides) that share both their ends. At those two points, and only there, the two faces beside the edge have one tangent plane: the angle between
+them runs from its widest half way along each arc to 180 degrees at the ends. A corner there has the two arcs and any seam that runs through it. A blind bore that stops past the
+gallery's middle also leaves one face whose edge comes to such a point twice.
+
+What brep_core's own mesher (src/tess.rs) gives there, at 0.3 and 0.05 mm: closed, no triangle of no area and none turned over within a chord of the point (tests/equal_rounds.rs
+`unfolded`). volmesh_core has not been tried on such a part here: the tee is the one to try first, then the manifold.

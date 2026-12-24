@@ -1,0 +1,24 @@
+file: unaos/libs/cad/brep_core/src/bool/mod.rs
+mutation:
+- if !splits.iter().any(|s| s.k == k && s.edge == ei as u32 && s.v == v) {
++ if false && !splits.iter().any(|s| s.k == k && s.edge == ei as u32 && s.v == v) {
+run: cargo test --offline -p brep_core --test equal_rounds
+rc 101; RED; reverted, bytes the same
+
+test a_pipe_tee_bored_through ... FAILED
+test the_section_is_two_ellipses ... ok
+test a_branch_as_wide_as_its_run ... FAILED
+test two_bars_right_through_each_other ... FAILED
+test beside_each_other_or_a_hair_apart ... FAILED
+test two_bores_of_one_drill ... FAILED
+test a_floor_a_hair_from_the_middle ... FAILED
+test three_bores_through_one_point ... ok
+thread 'a_pipe_tee_bored_through' (26106) panicked at unaos/libs/cad/brep_core/tests/equal_rounds.rs:135:116:
+called `Result::unwrap()` on an `Err` value: Contact { what: "edge meets edge", a: Id(5), b: Id(8) }
+thread 'a_branch_as_wide_as_its_run' (26104) panicked at unaos/libs/cad/brep_core/tests/equal_rounds.rs:88:59:
+thread 'two_bars_right_through_each_other' (26110) panicked at unaos/libs/cad/brep_core/tests/equal_rounds.rs:164:70:
+thread 'beside_each_other_or_a_hair_apart' (26107) panicked at unaos/libs/cad/brep_core/tests/equal_rounds.rs:234:70:
+thread 'two_bores_of_one_drill' (26111) panicked at unaos/libs/cad/brep_core/tests/equal_rounds.rs:185:87:
+called `Result::unwrap()` on an `Err` value: Contact { what: "edge tangent to face", a: Id(31), b: Id(8) }
+thread 'a_floor_a_hair_from_the_middle' (26105) panicked at unaos/libs/cad/brep_core/tests/equal_rounds.rs:252:106:
+test result: FAILED. 2 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s

@@ -526,6 +526,8 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
     let mut sects: Vec<(usize, usize, Curve)> = Vec::new();
     let mut cosurf: Vec<(usize, usize)> = Vec::new();
     let mut met = vec![vec![false; nb]; na];
+    // EQUAL-ROUNDS (LEDGER SR1816): where two rounds of one width touch as they cross, both their ellipses running through it.
+    let mut kiss: Vec<(Vec3, Name)> = Vec::new();
     for fa in 0..na {
         for fb in 0..nb {
             if !overlap(&fbox[0][fa], &fbox[1][fb]) {
@@ -559,6 +561,13 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                 }
                 Intersection::Curves(cs) => {
                     let ok = |s: &Surface| matches!(s, Surface::Plane { .. } | Surface::Cylinder { .. });
+                    if let (Surface::Cylinder { .. }, Surface::Cylinder { .. }, [c @ Curve::Ellipse { .. }, _]) = (sa, sb, &cs[..]) {
+                        for p in [c.point(PI * 0.5), c.point(-PI * 0.5)] {
+                            if in_face(&geo[0][fa], p, tol)? != Where::Outside && in_face(&geo[1][fb], p, tol)? != Where::Outside {
+                                kiss.push((p, section_name(ida, idb)?));
+                            }
+                        }
+                    }
                     for c in cs {
                         if let Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_) = c {
                             // CUT-CROSS (SR1562): the far plane of a tilted hole's cutter meets the shaft's endless
@@ -651,6 +660,23 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             }
         }
     }
+    // EQUAL-ROUNDS (SR1816): those points are vertices before any edge or section is cut, and split the edges that run through them: the branch's
+    // end rim, a seam. What touches there touches nothing else, so no edge is asked about it again.
+    for &(p, name) in &kiss {
+        let v = wv.iter().position(|w| w.p.dist(p) <= tol.lin).unwrap_or_else(|| {
+            wv.push(WVert { p, name, ids: [None, None] });
+            wv.len() - 1
+        }) as u32;
+        for k in 0..2 {
+            for ei in 0..ops[k].edges.len() {
+                if let (true, Some(t)) = (contains(&ebox[k][ei], p), interior(k, ei, p)) {
+                    if !splits.iter().any(|s| s.k == k && s.edge == ei as u32 && s.v == v) {
+                        splits.push(Split { k, edge: ei as u32, t, v });
+                    }
+                }
+            }
+        }
+    }
     for ea in 0..a.edges.len() {
         for eb in 0..b.edges.len() {
             if !overlap(&ebox[0][ea], &ebox[1][eb]) {
@@ -658,6 +684,9 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             }
             for (p, tangent) in edge_cross(&a.edges[ea].curve, &b.edges[eb].curve, tol)? {
                 let (Some(ta), Some(tb)) = (interior(0, ea, p), interior(1, eb, p)) else { continue };
+                if kiss.iter().any(|q| q.0.dist(p) <= tol.lin) {
+                    continue;
+                }
                 let (ida, idb) = (a.edges[ea].id, b.edges[eb].id);
                 if tangent && !(op == Op::Union && lies_in(a, &efaces[0][ea], b, &efaces[1][eb], p, tol)?) {
                     return Err(contact("tangent edges", 0, ida, idb));

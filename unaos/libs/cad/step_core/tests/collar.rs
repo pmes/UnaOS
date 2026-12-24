@@ -80,3 +80,24 @@ fn a_boss_as_wide_as_its_bar() {
         assert!((x - y).abs() <= 1e-13 * y, "{x} {y}");
     }
 }
+
+/// EQUAL-ROUNDS (LEDGER SR1816): a pipe tee as wide in its branch as in its run, and two bores of one width through a block, one of them stopping past the
+/// other's middle, so that a face's edge comes to one point twice.
+#[test]
+fn a_tee_and_two_bores_of_one_width() {
+    let lie = Transform::new(Quat::from_axis_angle(Vec3::Y, core::f64::consts::FRAC_PI_2).unwrap(), 1.0, Vec3::ZERO).unwrap();
+    let along = |r: f64, a: f64, b: f64| rod(r, a, b).transformed(&lie).unwrap();
+    let less = |a: &Brep, b: &Brep| difference(a, b, T).unwrap();
+    let tee = less(&less(&union(&along(17.0, -60.0, 60.0), &rod(17.0, 0.0, 60.0), T).unwrap(), &along(14.0, -61.0, 61.0)), &rod(14.0, 0.0, 61.0));
+    let block = box_(40.0, 40.0, 40.0, T).unwrap().transformed(&Transform::from_translation(Vec3::new(-20.0, -20.0, -20.0))).unwrap();
+    let past = less(&less(&block, &along(5.0, -21.0, 21.0)), &rod(5.0, -2.0, 21.0));
+    for (what, b) in [("the tee", tee), ("the block", past)] {
+        let hdr = Header { name: "part", timestamp: "2026-12-24T00:00:00", author: "Vug", organization: "UnaOS", originating_system: "step_core tests", description: "" };
+        let back = read(&write(core::slice::from_ref(&b), &hdr, T).unwrap(), T).unwrap().remove(0);
+        validate(&back, T).unwrap();
+        assert_eq!((back.faces.len(), back.loops.len(), back.edges.len(), back.vertices.len()), (b.faces.len(), b.loops.len(), b.edges.len(), b.vertices.len()), "{what}");
+        for (x, y) in [(volume(&back).unwrap(), volume(&b).unwrap()), (area(&back).unwrap(), area(&b).unwrap())] {
+            assert!((x - y).abs() <= 1e-13 * y, "{what}: {x} {y}");
+        }
+    }
+}

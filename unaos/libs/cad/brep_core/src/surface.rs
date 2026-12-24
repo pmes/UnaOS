@@ -276,14 +276,20 @@ pub fn intersect(a: &Surface, b: &Surface, tol: Tol) -> Result<Intersection, Ref
 }
 
 /// CUT-CROSS (SR1562): two cylinders whose axes are not parallel, d apart. The smaller one passing whole through the
-/// larger (r + d < R) meets it in the two branches of cylcyl.rs; apart (d >= R + r) they do not meet; between the two, and
-/// for equal radii, the section is not built and refuses `NotClosedForm` as before.
+/// larger (r + d < R) meets it in the two branches of cylcyl.rs; apart (d >= R + r) they do not meet; of one radius and with axes that meet
+/// they cross in two ellipses ([`equal_rounds`], SR1816); every other pair between is not built and refuses `NotClosedForm` as before.
 fn cross_cylinders(c1: &Frame, r1: f64, c2: &Frame, r2: f64, tol: Tol) -> Result<Intersection, Refusal> {
     let (f, r, g, big) = if r1 <= r2 { (c1, r1, c2, r2) } else { (c2, r2, c1, r1) };
     let c = CylCyl { f: *f, r, g: *g, big, far: false };
     let d = libm::fabs(c.offset());
     if d >= big + r + tol.lin {
         return Ok(Intersection::Empty);
+    }
+    if big - r <= EVEN * tol.lin && d <= EVEN * tol.lin {
+        return equal_rounds(c1, c2, (r + big) * 0.5);
+    }
+    if big - r <= tol.lin && d <= tol.lin {
+        return Err(Refusal::Unsupported(NEARLY_EVEN));
     }
     let wall = big - r - d;
     if wall <= tol.lin {
@@ -293,6 +299,33 @@ fn cross_cylinders(c1: &Frame, r1: f64, c2: &Frame, r2: f64, tol: Tol) -> Result
         return Err(Refusal::Unsupported(THIN_WALL));
     }
     Ok(Intersection::Curves(vec![Curve::CylCyl(Box::new(c)), Curve::CylCyl(Box::new(CylCyl { far: true, ..c }))]))
+}
+
+/// EQUAL-ROUNDS (LEDGER SR1816): how nearly of one width, and how nearly meeting, two rounds are to be cut as [`equal_rounds`], as a part of Tol.lin.
+/// Not the whole of it: axes that miss by d leave the ellipse by d r / s at a distance s from the points where the rounds touch, so at d = Tol.lin a
+/// seam a third of the radius away already runs three times Tol past it. Drawn on one axis they miss by rounding, a ten-thousandth of this.
+const EVEN: f64 = 1e-3;
+
+/// EQUAL-ROUNDS (SR1816): what two rounds between that and the tolerance say.
+pub const NEARLY_EVEN: &str = "two rounds that cross there are of nearly one width, or their axes nearly meet, and not quite: make them the same width and \
+                               let their axes meet, or make one clearly narrower";
+
+/// EQUAL-ROUNDS (LEDGER SR1816): two cylinders of one radius whose axes, along a and b, meet: a point as far from one as from the other lies in the
+/// flat through the meeting square to a - b or in the one square to a + b, so they meet in those two flats' ellipses. Both are r wide along a x b,
+/// and cross there, at parameters -+ pi / 2, where the two rounds touch: bool/mod.rs makes those two points vertices.
+fn equal_rounds(c1: &Frame, c2: &Frame, r: f64) -> Result<Intersection, Refusal> {
+    let (a, b, w) = (c1.z, c2.z, c2.o - c1.o);
+    // The axes' nearest points, and half way between them.
+    let k = a.dot(b);
+    let (s, t) = ((w.dot(a) - k * w.dot(b)) / (1.0 - k * k), (k * w.dot(a) - w.dot(b)) / (1.0 - k * k));
+    let c = (c1.o + a * s + c2.o + b * t) * 0.5;
+    let across = a.cross(b);
+    let mut out = Vec::new();
+    for long in [a + b, a - b] {
+        let f = Frame::new(c, long.cross(across), long)?;
+        out.push(Curve::Ellipse { f, a: r / f.x.cross(a).mag(), b: r });
+    }
+    Ok(Intersection::Curves(out))
 }
 
 /// Whether two frames' axes are one line.

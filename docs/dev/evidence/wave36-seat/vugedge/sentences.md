@@ -265,3 +265,11 @@ follows its name. Seen in the sketch: `frames/refused-in-the-sketch.png`: both f
 | `Undecidable`: the shape could not be made there; change its size or its place a little | the cut leaves a strip of a round face thinner than the program can tell from its edge; move the cut a little, one way or the other |
 
 The first still says the old words of a straight edge or a round one: those are the edges a keyway or a slot leaves on a shaft.
+
+## F. Since: two rounds of one width (SR1816)
+
+| was | is |
+|---|---|
+| the hole meets another round face in a way that is not built: as wide as the shaft or the hole it crosses, breaking out through its side, or meeting a cone or a rounded edge; change its width or move it | the hole meets another round face in a way that is not built: breaking out through its side, or meeting a cone or a rounded edge; change its width or move it |
+| the same, for a hole as wide as its shaft | what is left would hang together at points only, as where a hole is as wide as the shaft or the hole it crosses; make it narrower |
+| a cross hole that leaves a wall thinner than a thousandth of the shaft's radius: make it narrower or move it toward the axis, for two rounds a millionth of a millimetre apart in width | two rounds that cross there are of nearly one width, or their axes nearly meet, and not quite: make them the same width and let their axes meet, or make one clearly narrower |

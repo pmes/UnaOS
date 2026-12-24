@@ -200,13 +200,17 @@ impl core::fmt::Display for HoleFault {
                     Fault::Brep(brep_core::Refusal::Unsupported(_)) if *pointed => f.write_str(
                         "the drill's point runs out through the side of the body or into another hole, which is not built yet; move the hole, drill through (depth=thru), or leave tip= out",
                     ),
+                    // EQUAL-ROUNDS (SR1816): the two halves of a shaft with a hole of its own width through it.
+                    Fault::Brep(brep_core::Refusal::Contact { what: "solids meet at a vertex", .. }) => f.write_str(
+                        "what is left would hang together at points only, as where a hole is as wide as the shaft or the hole it crosses; make it narrower",
+                    ),
                     Fault::Brep(brep_core::Refusal::Contact { what, .. }) => {
                         write!(f, "the hole only just touches another face of the body ({what}); move it or change its size a little")
                     }
                     Fault::Brep(brep_core::Refusal::NotClosedForm { .. }) => {
-                        write!(f, "the hole meets another round face in a way that is not built: as wide as the shaft or the hole it crosses, breaking out through its side, or meeting a cone or a rounded edge; change its width or move it")
+                        write!(f, "the hole meets another round face in a way that is not built: breaking out through its side, or meeting a cone or a rounded edge; change its width or move it")
                     }
-                    Fault::Brep(brep_core::Refusal::Unsupported(why)) if [brep_core::boolean::CROSS_NEAR, brep_core::boolean::SLOPE_NEAR, brep_core::cylcyl::THIN_WALL].contains(why) => f.write_str(why),
+                    Fault::Brep(brep_core::Refusal::Unsupported(why)) if [brep_core::boolean::CROSS_NEAR, brep_core::boolean::SLOPE_NEAR, brep_core::cylcyl::THIN_WALL, brep_core::surface::NEARLY_EVEN].contains(why) => f.write_str(why),
                     Fault::Brep(r) => write!(f, "the hole could not be cut there: {}", r.words()),
                     _ => f.write_str("the hole could not be cut there; move it or change its size"),
                 }

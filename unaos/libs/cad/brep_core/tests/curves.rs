@@ -98,7 +98,8 @@ fn degenerate_and_refused_intersections() {
     assert!(matches!(intersect(&up, &s, T), Ok(Intersection::Point(_))));
     let a = Surface::Cylinder { f: Frame::WORLD, r: 1.0 };
     let b = Surface::Cylinder { f: frame(Vec3::ZERO, Vec3::X), r: 1.0 };
-    assert_eq!(intersect(&a, &b, T), Err(Refusal::NotClosedForm { a: SurfaceKind::Cylinder, b: SurfaceKind::Cylinder }));
+    // Old -> new (EQUAL-ROUNDS, SR1816): refused `NotClosedForm`; two of one width whose axes meet cross in two ellipses.
+    assert!(matches!(intersect(&a, &b, T), Ok(Intersection::Curves(cs)) if cs.len() == 2 && cs.iter().all(|c| matches!(c, Curve::Ellipse { .. }))));
     let tor = Surface::Torus { f: Frame::WORLD, major: 3.0, minor: 1.0 };
     let oblique = Surface::Plane { f: frame(Vec3::ZERO, Vec3::new(0.0, (PI / 6.0).sin(), (PI / 6.0).cos())) };
     assert!(matches!(intersect(&oblique, &tor, T), Ok(Intersection::Curves(c)) if c.iter().all(|c| matches!(c, brep_core::Curve::Torus(_))))); // CUT-TORUS (SR1720)
