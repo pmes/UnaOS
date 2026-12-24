@@ -1,0 +1,13 @@
+file: tools/photo/src/main.rs
+mutation:
+- return refused(&r.words());
++ return refused(r.name());
+run: cargo test --offline --locked -p photo no_grid
+rc 101; RED; reverted, bytes the same
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test tool_refuses_no_grid ... FAILED
+thread 'tool_refuses_no_grid' (23544) panicked at tools/photo/tests/photo.rs:49:5:
+assertion `left == right` failed
+  left: "photo: refused: NoGrid\n"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 3.61s

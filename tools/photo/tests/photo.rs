@@ -46,7 +46,26 @@ fn tool_refuses_no_grid() {
         .unwrap();
     let stdout = String::from_utf8_lossy(&run.stdout);
     assert_eq!(run.status.code(), Some(1), "{stdout}");
-    assert!(stdout.starts_with("photo: refused NoGrid"), "{stdout}");
+    assert_eq!(stdout, "photo: refused: the paper's lines were not found; lay the part on squared paper, with its lines showing on every side, in even light\n");
+}
+
+/// FILE-NOTE-NAMES (SR1812): a file that is not there, one that is no picture and a place that cannot be written: exit 1, and a sentence.
+#[test]
+fn tool_refuses_a_file_in_words() {
+    let (png, junk) = (tmp("photo-words.png"), tmp("photo-words.txt"));
+    std::fs::write(&png, fixture::photo_png()).unwrap();
+    std::fs::write(&junk, "no picture at all").unwrap();
+    let run = |a: &str, out: &str| {
+        let o = Command::new(env!("CARGO_BIN_EXE_photo")).args([a, "--pitch", "5", "-o", out]).output().unwrap();
+        assert_eq!(o.status.code(), Some(1));
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let out = tmp("photo-words.vugdoc");
+    let out = out.to_str().unwrap();
+    assert_eq!(run(junk.to_str().unwrap(), out), "photo: refused: the file is no picture that is read here; save it as a PNG or a JPEG\n");
+    for said in [run("/nosuch/a.png", out), run(png.to_str().unwrap(), "/nosuch/a.vugdoc")] {
+        assert!(said.starts_with("photo: refused: /nosuch/a.") && !said.contains(['{', '"']), "{said}");
+    }
 }
 
 #[test]
