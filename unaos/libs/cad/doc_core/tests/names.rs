@@ -596,7 +596,7 @@ fn an_edge_word_on_a_split_face_pair_refuses_ambiguous_with_its_count() {
     assert_eq!(r.failures.len(), 1, "{:?}", r.failures);
     let f = &r.failures[0];
     assert_eq!((f.line, f.id.as_str()), (d.line(d.stmts.len() - 1), "f1"));
-    let Fault::AmbiguousEdge { name, edges, count } = &f.fault else { panic!("{:?}", f.fault) };
+    let Fault::AmbiguousEdge { name, edges, count, .. } = &f.fault else { panic!("{:?}", f.fault) };
     assert_eq!(*count, 2, "the top front edge is split in two by the slot");
     assert_eq!(name, "edge [operand 0 [extrude cap_end 0 0]] [operand 0 [swept extrude l1]]");
     // The candidates are source words (outer brackets off), the two halves among them, each with its end rings.

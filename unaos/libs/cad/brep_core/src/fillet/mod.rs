@@ -106,7 +106,7 @@ pub fn chamfer(b: &Brep, edges: &[Id], d1: f64, d2: f64, tol: Tol) -> Result<Bre
 
 /// CUT-CURVED (SR1559): the refusal of a fillet or chamfer along a cut cylinder face (a keyway's, a slot's or a part-way
 /// flat's edge on the shaft): the blend roads take a cylinder face only as its whole uv rectangle.
-pub const FILLET_CUT: &str = "fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot";
+pub const FILLET_CUT: &str = "the edge runs along a round face that has been cut or joined to, and a rounding or a chamfer does not follow it there; leave it square, or, where the edge is already there before that cut, ease it first";
 
 /// Where neither the keyway nor the slot is to blame (LEDGER SR1817): a branch's saddle on a pipe, a cross hole's mouth, a flat's edge on a ring.
 pub const EDGE_BENDS: &str = "a rounding or a chamfer runs along a straight edge or a round one, and this edge is neither; leave it square";

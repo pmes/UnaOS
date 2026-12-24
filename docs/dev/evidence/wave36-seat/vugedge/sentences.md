@@ -303,3 +303,14 @@ Every sentence, with the name it had in the code: `unaos/libs/cad/scan_core/test
 | image Truncated | the picture file is cut short; copy it again |
 
 Two as the screen shows them: `../vugcross/frames/scan-apart.png`, `../vugcross/frames/side-no-lines.png`.
+
+## H. From the fourth ten parts (SR1872)
+
+| was | is |
+|---|---|
+| the edge name [..] fits 2 edges of the body; pick the one you mean again | the edge name [..] fits 2 edges of the body: [whole name] and [whole name]; write the whole name of the one you mean. More than four: the first four "and 2 more" |
+| the same, where no name tells them apart, as the two halves of one round edge | the edge name [..] fits 2 edges of the body, and no name tells them apart; name another edge, or change the model so that they differ |
+| the face [..] is 2 faces of the body; choose one: [whole name] (316.6 mm^2, touches ..) or [whole name] (..); the body's other faces are .., .., .. | the face [..] is 2 faces of the body: [whole name] (316.6 mm^2, touches ..) and [whole name] (..); write the whole name of the one you mean |
+| fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot | the edge runs along a round face that has been cut or joined to, and a rounding or a chamfer does not follow it there; leave it square, or, where the edge is already there before that cut, ease it first |
+
+A name that fits no face still lists the body's faces, as before.

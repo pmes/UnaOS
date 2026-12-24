@@ -191,7 +191,7 @@ fn the_refusals_say_what_to_do() {
     // or the slot. Where two round faces cross, or a flat a ring, the edge is neither, and there may be no keyway at all (torus_cut.rs; doc_core cross.rs).
     assert!(matches!(b.edges.iter().find(|e| e.id == long).unwrap().curve, Curve::Line { .. }));
     let said = fillet(&b, &[long], 0.5, T).unwrap_err().words();
-    assert_eq!(said, "fillet or chamfer along a cut cylinder face: fillet or chamfer the edge before cutting the keyway or slot");
+    assert_eq!(said, "the edge runs along a round face that has been cut or joined to, and a rounding or a chamfer does not follow it there; leave it square, or, where the edge is already there before that cut, ease it first");
     assert_ne!(said, brep_core::fillet::EDGE_BENDS);
     let top = b.faces.iter().find(|x| matches!(x.surface, Surface::Plane { f } if (f.o.z - 60.0).abs() < 1e-9)).expect("top").id;
     assert_eq!(shell(&b, top, 1.0, T), Err(Refusal::Unsupported(brep_core::shell::SHELL_CUT)));

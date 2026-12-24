@@ -1,0 +1,10 @@
+file: unaos/libs/cad/brep_core/src/fillet/mod.rs
+mutation:
+- the edge runs along a round face that has been cut or joined to, and
++ the edge runs along a keyway, and
+run: cargo test --release --offline --locked -p doc_core --test ten_fourth what_stops
+rc 101; RED; reverted, bytes the same
+
+test what_stops_and_where ... FAILED
+thread 'what_stops_and_where' (16852) panicked at unaos/libs/cad/doc_core/tests/ten_fourth.rs:101:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.11s

@@ -1,0 +1,12 @@
+file: unaos/libs/cad/doc_core/src/words.rs
+mutation:
+- if !more.is_empty() =>
++ if more.is_empty() =>
+run: cargo test --release --offline --locked -p doc_core --test words several
+rc 101; RED; reverted, bytes the same
+
+test a_name_that_fits_several_names_them ... FAILED
+thread 'a_name_that_fits_several_names_them' (14401) panicked at unaos/libs/cad/doc_core/tests/words.rs:162:5:
+assertion `left == right` failed
+  left: "the edge name [edge [a]] fits 4 edges of the body: [edge [e1]], [edge [e2]], [edge [e3]], [edge [e4]] and 0 more; write the whole name of the one you mean"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s

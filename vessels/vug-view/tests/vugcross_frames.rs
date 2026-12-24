@@ -55,3 +55,13 @@ fn frames_the_half_round_flat() {
 fn frames_the_oil_hole_across_a_round() {
     picture("oil-hole-rounded", (535.0, 290.0));
 }
+
+/// A fourth ten parts (SR1872): the eight that stand.
+#[test]
+#[ignore = "writes frames"]
+fn frames_the_fourth_ten() {
+    for (name, to) in [("11-joint-cross", (560.0, 300.0)), ("12-lifting-eye", (520.0, 330.0)), ("13-hose-barb", (520.0, 400.0)), ("15-piston", (560.0, 560.0)),
+        ("16-connecting-rod", (520.0, 260.0)), ("17-spindle-nose", (560.0, 425.0)), ("18-belt-pulley", (530.0, 380.0)), ("19-banjo-bolt", (520.0, 330.0))] {
+        picture(name, to);
+    }
+}
