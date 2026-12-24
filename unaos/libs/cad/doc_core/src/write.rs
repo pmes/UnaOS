@@ -186,6 +186,17 @@ impl<'a> W<'a> {
         self.nums(&[b.max.x, b.max.y, b.max.z]);
         self.out.push(']');
     }
+    fn stack(&mut self, stack: &[make_core::Section]) {
+        self.key("stack");
+        self.out.push('[');
+        for (i, s) in stack.iter().enumerate() {
+            if i > 0 {
+                self.out.push(' ');
+            }
+            self.nums(&[s.d0, s.d1, s.h]);
+        }
+        self.out.push(']');
+    }
     fn bare_pts(&mut self, pts: &[Vec2]) {
         self.out.push('[');
         for (i, p) in pts.iter().enumerate() {
@@ -376,6 +387,16 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             if u.chuck != 0.0 {
                 w.f("chuck", u.chuck);
             }
+        }
+        // MAKE-HOLDER (SR1963)
+        Stmt::Holder(k) => {
+            w.out.push_str("holder");
+            w.u("tool", k.tool as u64);
+            w.stack(&k.stack);
+        }
+        Stmt::Nose(s) => {
+            w.out.push_str("nose");
+            w.stack(s);
         }
         Stmt::Op { id, on, op } => write_op(w, id, on, op),
         // MAKE-FOLLOW (SR1957): the short form, its keys in the typed form's order.

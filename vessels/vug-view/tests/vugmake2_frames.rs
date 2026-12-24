@@ -52,3 +52,11 @@ fn frames_of_item_1() {
     drawn("01-hand-wheel-boss", "01-said-before-it-begins", (700.0, 470.0), Dialect::LinuxCnc, false);
     shot("01-hand-wheel-boss", (700.0, 470.0), Dialect::LinuxCnc);
 }
+
+#[test]
+#[ignore = "writes frames"]
+fn frames_of_item_2() {
+    shot("02-holder-checked", (700.0, 470.0), Dialect::LinuxCnc);
+    shot("02-holder-meets-the-plate", (700.0, 470.0), Dialect::LinuxCnc);
+    shot("02-nose-meets-the-clamp", (700.0, 470.0), Dialect::LinuxCnc);
+}

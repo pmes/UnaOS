@@ -217,7 +217,7 @@ impl StockSdf {
         };
         let nodes = ((rx.1 - rx.0 + 1) * (ry.1 - ry.0 + 1) * (rz.1 - rz.0 + 1)) as u64;
         match sw.path {
-            Path::Line { a, b } if (b.xy() - a.xy()).length() > tol.lin && fabs(b.z - a.z) > tol.lin => nodes * (GOLDEN_ITERS as u64 + 4),
+            Path::Line { a, b } if ((b.xy() - a.xy()).length() > tol.lin || matches!(sw.tool, Profile::Section { .. })) && fabs(b.z - a.z) > tol.lin => nodes * (GOLDEN_ITERS as u64 + 4),
             _ => nodes,
         }
     }
@@ -438,6 +438,31 @@ impl StockSdf {
         bite
     }
 
+    /// MAKE-HOLDER (SR1963): where the swept section comes to the metal that is here, or too near it to tell ([`crate::holder::near`]): the
+    /// node where the two are deepest in one another.
+    fn meets(&self, sw: &Swept, tol: Tol) -> Option<Vec3> {
+        let b = sw.bounds();
+        let g = crate::holder::near(self.h) + tol.lin;
+        let (rx, ry, rz) = (self.range(0, b.min.x - g, b.max.x + g)?, self.range(1, b.min.y - g, b.max.y + g)?, self.range(2, b.min.z - g, b.max.z + g)?);
+        let mut worst: Option<(f64, Vec3)> = None;
+        for k in rz.0..=rz.1 {
+            for j in ry.0..=ry.1 {
+                for i in rx.0..=rx.1 {
+                    let s = self.data[self.idx(i, j, k)] as f64;
+                    if s > g {
+                        continue;
+                    }
+                    let q = self.pos(i, j, k);
+                    let d = sw.distance(q, tol).max(s);
+                    if d <= g && worst.is_none_or(|w| d < w.0) {
+                        worst = Some((d, q));
+                    }
+                }
+            }
+        }
+        worst.map(|w| w.1)
+    }
+
     /// The surface through scan_core's marching cubes (every node observed, weight 1).
     fn mesh(&self) -> (Vec<Vec3>, Vec<[u32; 3]>) {
         let (g0, n) = (self.g0, self.n);
@@ -499,6 +524,8 @@ enum Profile {
     Poly { r: f64, hc: f64, top: f64 },
     /// The 2D capsule of (0, r)–(0, top), radius `r`.
     Capsule { r: f64, top: f64 },
+    /// MAKE-HOLDER (SR1963): a section of a holder, radius `r0` at `z0` above the tip and `r1` at `z1`: convex, and nothing below `z0`.
+    Section { r0: f64, r1: f64, z0: f64, z1: f64 },
 }
 
 impl Profile {
@@ -515,16 +542,27 @@ impl Profile {
         }
     }
 
+    fn section(q: &crate::holder::Placed) -> Profile {
+        Profile::Section { r0: 0.5 * q.s.d0, r1: 0.5 * q.s.d1, z0: q.z, z1: q.z + q.s.h }
+    }
+
     fn r(&self) -> f64 {
         match *self {
             Profile::Poly { r, .. } | Profile::Capsule { r, .. } => r,
+            Profile::Section { r0, r1, .. } => r0.max(r1),
         }
     }
 
     fn top(&self) -> f64 {
         match *self {
             Profile::Poly { top, .. } | Profile::Capsule { top, .. } => top,
+            Profile::Section { z1, .. } => z1,
         }
+    }
+
+    /// How far above the tip it begins.
+    fn foot(&self) -> f64 {
+        if let Profile::Section { z0, .. } = *self { z0 } else { 0.0 }
     }
 
     /// The same profile with its constant-radius top raised by `dz` (the vertical sweep).
@@ -532,6 +570,8 @@ impl Profile {
         match self {
             Profile::Poly { r, hc, top } => Profile::Poly { r, hc, top: top + dz },
             Profile::Capsule { r, top } => Profile::Capsule { r, top: top + dz },
+            // Never asked: a section is swept straight up or down as along any slope ([`Swept::distance`]).
+            Profile::Section { .. } => self,
         }
     }
 
@@ -542,6 +582,7 @@ impl Profile {
             Profile::Poly { r, hc, top } if hc <= 0.0 => box2(rho - r, (-z).max(z - top)),
             Profile::Poly { r, hc, top } => poly_sdf((rho, z), &[(0.0, 0.0), (r, hc), (r, top), (-r, top), (-r, hc)]),
             Profile::Capsule { r, top } => hypot(rho, z - z.clamp(r, top)) - r,
+            Profile::Section { r0, r1, z0, z1 } => poly_sdf((rho, z), &[(-r0, z0), (r0, z0), (r1, z1), (-r1, z1)]),
         }
     }
 }
@@ -601,7 +642,7 @@ impl Swept {
                 (Vec3::new(l.x, l.y, z), Vec3::new(h.x, h.y, z))
             }
         };
-        Aabb3 { min: Vec3::new(lo.x - r, lo.y - r, lo.z), max: Vec3::new(hi.x + r, hi.y + r, hi.z + top) }
+        Aabb3 { min: Vec3::new(lo.x - r, lo.y - r, lo.z + self.tool.foot()), max: Vec3::new(hi.x + r, hi.y + r, hi.z + top) }
     }
 
     /// The signed distance from `p` to the tool's swept volume along the piece.
@@ -610,7 +651,7 @@ impl Swept {
             Path::Line { a, b } => {
                 let dxy = (b.xy() - a.xy()).length();
                 let dz = b.z - a.z;
-                if dxy <= tol.lin {
+                if dxy <= tol.lin && !matches!(self.tool, Profile::Section { .. }) {
                     let zlo = a.z.min(b.z);
                     self.tool.stretched(fabs(dz)).sdf((p.xy() - a.xy()).length(), p.z - zlo)
                 } else if fabs(dz) <= tol.lin {
@@ -813,7 +854,7 @@ pub fn simulate(
 ) -> Result<Sim, SimRefusal> {
     let h = cell_of(p, m, params.cell, tol)?;
     let field = StockSdf::new(stock, h, params.max_cells)?;
-    run(p, m, field, fixtures, params, tol, &mut |_| true).map(|(s, _)| s)
+    run(p, m, field, fixtures, &crate::Setup::default(), params, tol, &mut |_| true).map(|(s, _, _)| s)
 }
 
 /// The cell: DC / 8 of the smallest milling tool the program uses, unless given.
@@ -841,7 +882,7 @@ pub(crate) fn cell_of(p: &Program, m: &Machine, cell: Option<f64>, tol: Tol) -> 
 }
 
 /// What simulating `p` on `frame`'s lattice asks for, in node distances, without carving: [`crate::verify::forecast`].
-pub(crate) fn work(p: &Program, m: &Machine, frame: &StockSdf, params: SimParams, tol: Tol) -> Result<u64, SimRefusal> {
+pub(crate) fn work(p: &Program, m: &Machine, setup: &crate::Setup, frame: &StockSdf, params: SimParams, tol: Tol) -> Result<u64, SimRefusal> {
     let chord = params.chord.unwrap_or(frame.h / 4.0);
     let (mut tool, mut pos, mut sum) = (m.loaded.and_then(|n| m.tool(n)), None::<Vec3>, 0u64);
     for (i, mv) in p.moves.iter().enumerate() {
@@ -866,6 +907,9 @@ pub(crate) fn work(p: &Program, m: &Machine, frame: &StockSdf, params: SimParams
         };
         for path in pieces(&placed, s, chord, tol) {
             sum = sum.saturating_add(frame.work(&Swept { path, tool: prof, tol }, tol));
+            for q in &crate::holder::over(setup, m, t.number) {
+                sum = sum.saturating_add(frame.work(&Swept { path, tool: Profile::section(q), tol }, tol));
+            }
         }
         pos = Some(to);
     }
@@ -873,16 +917,18 @@ pub(crate) fn work(p: &Program, m: &Machine, frame: &StockSdf, params: SimParams
 }
 
 /// [`simulate`] on a lattice already made (the stock, or the finished part: [`crate::verify`]), and each motion move's deepest
-/// [`Bite`] beside [`Sim::per_move`], in its order. `watch` hears the share of the moves done before each and stops the run by saying no.
+/// [`Bite`] beside [`Sim::per_move`], in its order. `setup`'s holders and nose are held against the metal before each move takes its own,
+/// and the first that comes to it ends the run ([`crate::holder::Touch`]). `watch` hears the share of the moves done before each and stops the run by saying no.
 pub(crate) fn run(
     p: &Program,
     m: &Machine,
     mut field: StockSdf,
     fixtures: &[Fixture],
+    setup: &crate::Setup,
     params: SimParams,
     tol: Tol,
     watch: &mut dyn FnMut(f64) -> bool,
-) -> Result<(Sim, Vec<Bite>), SimRefusal> {
+) -> Result<(Sim, Vec<Bite>, Option<crate::holder::Touch>), SimRefusal> {
     let h = field.h;
     let chord = match params.chord {
         Some(c) if c.is_finite() && c > 0.0 => c,
@@ -897,8 +943,9 @@ pub(crate) fn run(
     let mut gouges: Vec<Gouge> = Vec::new();
     let mut rapid_cuts = Vec::new();
     let (mut removed_mm3, mut max_engagement) = (0.0f64, 0.0f64);
+    let mut touch = None;
 
-    for (i, mv) in p.moves.iter().enumerate() {
+    'moves: for (i, mv) in p.moves.iter().enumerate() {
         if !watch(i as f64 / p.moves.len() as f64) {
             return Err(SimRefusal::Stopped);
         }
@@ -922,6 +969,15 @@ pub(crate) fn run(
             Some(s) => (s, mv.clone()),
             None => (to, Move::Linear { to, feed: 0.0 }),
         };
+        // What stands above the tool, against the metal as the move finds it.
+        for q in &crate::holder::over(setup, m, t.number) {
+            for path in pieces(&placed, s, chord, tol) {
+                if let Some(at) = field.meets(&Swept { path, tool: Profile::section(q), tol }, tol) {
+                    touch = Some(crate::holder::Touch { mv: i, tool: t.number, nose: q.nose, at });
+                    break 'moves;
+                }
+            }
+        }
         let eng = engagement(&field, &placed, s, prof.r(), tol);
         let mut removed = 0.0;
         let mut bite = Bite::default();
@@ -953,5 +1009,5 @@ pub(crate) fn run(
     }
 
     let mesh = if params.mesh { Some(field.mesh()) } else { None };
-    Ok((Sim { removed_mm3, per_move, gouges, rapid_cuts, max_engagement, mesh, field }, bites))
+    Ok((Sim { removed_mm3, per_move, gouges, rapid_cuts, max_engagement, mesh, field }, bites, touch))
 }

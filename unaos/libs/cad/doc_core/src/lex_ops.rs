@@ -300,7 +300,7 @@ pub(super) fn setup_stmt(f: &mut Fields, st: &mut State, col: u32) -> Result<Stm
         },
     };
     let (under, chuck) = (length("under")?, length("chuck")?);
-    Ok(Stmt::Setup(make_core::Setup { under, chuck, print: None }))
+    Ok(Stmt::Setup(make_core::Setup { under, chuck, ..make_core::Setup::default() }))
 }
 
 /// MAKE-TURN (SR1959): `tool number= kind=turning re=<nose radius> lead=<deg> back=<deg> lf= apmx=`: a lathe's tool, its two edges' angles in
@@ -360,4 +360,11 @@ fn slice_params(f: &mut Fields) -> Result<SliceParams, Refusal> {
         hotend_c: f.f64("hotend_c")?,
         bed_c: f.f64("bed_c")?,
     })
+}
+
+/// MAKE-HOLDER (SR1963): `stack=[[d0 d1 h] ..]`, cones and cylinders from the bottom up; what they may measure is judged at replay.
+pub(super) fn stack(f: &mut Fields) -> Result<Vec<make_core::Section>, Refusal> {
+    let line = f.line;
+    let v = f.req("stack")?;
+    list(&v, "stack", line)?.iter().map(|s| nums::<3>(s, "stack", line).map(|[d0, d1, h]| make_core::Section { d0, d1, h })).collect()
 }

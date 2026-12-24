@@ -1216,7 +1216,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                 lib: None, // VUGMAKEMACHINELIB (SR544)
             })
         }
-        "axis" | "tool" | "stock" | "fixture" | "setup" => {
+        "axis" | "tool" | "stock" | "fixture" | "setup" | "holder" | "nose" => {
             no_id(&tid, line)?;
             if !st.machine {
                 return Err(Refusal { line, col: vcol, what: What::Orphan });
@@ -1232,6 +1232,8 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                 }),
                 "setup" => setup_stmt(&mut f, st, vcol)?, // MAKE-VERIFY (SR1955)
                 "tool" => tool_stmt(&mut f)?,
+                "holder" => Stmt::Holder(make_core::Holder { tool: f.u32("tool")?, stack: ops::stack(&mut f)? }), // MAKE-HOLDER (SR1963)
+                "nose" => Stmt::Nose(ops::stack(&mut f)?),
                 "stock" => {
                     if st.stock {
                         return Err(Refusal { line, col: vcol, what: What::SecondStock });
@@ -1369,7 +1371,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
 }
 
 /// VUGDOCPARAM (SR1334): every verb `statement` types besides the constraints (an unknown one is `UnknownVerb`).
-const VERBS: [&str; 40] = [
+const VERBS: [&str; 42] = [
     "sketch", "point", "line", "circle", "arc", "extrude", "revolve", "boolean", "machine", "axis", "tool", "stock",
     "fixture", "drill", "contour", "pocket", "face", "print_layers", "laser_cut", "slice", "rest", "turn", "fillet", "chamfer",
     "scan", "photo", "param", "pattern", "mirror", // VUGPATTERN (SR1351)
@@ -1381,6 +1383,7 @@ const VERBS: [&str; 40] = [
     "sweep", // SWEEP-PATH (SR1629)
     "thread", // THREAD-CALLOUT (SR1671)
     "setup", // MAKE-VERIFY (SR1955)
+    "holder", "nose", // MAKE-HOLDER (SR1963)
 ];
 
 /// VUGDOCPARAM (SR1334): the pre-pass — each `(<expr>)` leaf of every item, left to right, parsed at its column,

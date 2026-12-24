@@ -355,6 +355,12 @@ pub(crate) fn make_words(e: &make_core::Refusal) -> String {
         M::CheckTooLarge { .. } => "this program is too long or its stock too large to check here with a tool this small, so it is not checked; split it into documents, or check it on a larger machine".into(),
         M::CheckStale => "the document changed since the check; check it again".into(), // HELM-CHECKED (SR1962)
         M::Stopped => "the check was stopped; nothing is known of this program yet".into(),
+        // MAKE-HOLDER (SR1963)
+        M::HolderHitsFixture { at, tool, nose, fixture } => format!("move {} runs {} into the fixture {fixture}; move the fixture, use a longer tool, or {}", at + 1, above(*nose, *tool), slimmer(*nose)),
+        M::HolderInMetal { at, tool, nose, part, clear, x, y, z } => format!(
+            "move {} brings {} to {}, near {} {} {}, or too near it to be sure (about {} mm between them is needed); use a longer tool, {}, or cut less deep",
+            at + 1, above(*nose, *tool), if *part { "the finished part" } else { "metal that is still there" }, mm(*x), mm(*y), mm(*z), up(*clear), slimmer(*nose)
+        ),
         // MAKE-TURN (SR1959)
         M::NotThisMachine { lathe: true, .. } => "the machine is a lathe, and this program is not a lathe's; use turn on=<revolve>, or another machine".into(),
         M::NotThisMachine { .. } => "this is a lathe's program, and the machine is not a lathe; write kind=lathe2 on the machine's line".into(),
@@ -384,6 +390,15 @@ pub(crate) fn make_words(e: &make_core::Refusal) -> String {
 }
 
 /// make_core's short reasons, said.
+fn above(nose: bool, tool: u32) -> String {
+    if nose { format!("the spindle's nose, over tool {tool},") } else { format!("the holder of tool {tool}") }
+}
+
+fn slimmer(nose: bool) -> &'static str {
+    if nose { "a longer holder" } else { "a slimmer holder" }
+}
+
+/// A name make_core gives a figure, as a sentence.
 fn shop(what: &str) -> &'static str {
     match what {
         "stock size not positive" => "the stock has a side of 0 mm or less; give each a size",
@@ -394,6 +409,9 @@ fn shop(what: &str) -> &'static str {
         "rest tool not smaller than the first" => "the second tool is not narrower than the first; use a narrower one",
         "ramp angle outside (0, 90) degrees" => "ramp= takes an angle between 0 and 90 degrees; change it",
         "face rectangle min above max" => "the two corners of the face are the wrong way round; swap lo= and hi=",
+        "a holder on this machine" => "holder and nose shapes are checked on a mill only; take those lines out, and see to the holder by hand",
+        "a section of a holder or a nose" => "each section of a holder or a nose is [bottom width, top width, height], all above 0 mm, and a holder has one at least; change it",
+        "two holders for one tool" => "a tool has two holder lines; keep one",
         "no round bar" => "a lathe turns a round bar; write stock shape=cylinder with its radius, its length and where its end in the chuck is",
         "not a turning tool" => "that tool is no turning tool; name one with kind=turning, its lead= and back= angles above 0 and together under 180",
         "step" => "step= takes more than 0 mm and at most the depth the tool cuts, its apmx=; change it",

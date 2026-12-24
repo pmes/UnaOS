@@ -71,7 +71,7 @@ fn what_spoilt_the_part_in_silence_is_refused() {
     assert!(refused(&through).contains("goes 2 mm below the stock"));
     let (d, r, c) = go(&format!("setup under=3\n{through}"));
     let c = c.expect("the hole");
-    assert_eq!(setup_of(&d), Setup { under: 3.0, chuck: 0.0, print: None });
+    assert_eq!(setup_of(&d), Setup { under: 3.0, chuck: 0.0, ..Setup::default() });
     // pi 9 10 in the stock: the point is below it.
     assert!((c.removed() / (90.0 * core::f64::consts::PI) - 1.0).abs() < 0.02, "{}", c.removed());
     assert_eq!(c.program(), r.program.as_ref().unwrap());
@@ -124,7 +124,7 @@ fn the_setup_line_reads_and_writes_back() {
     assert_eq!(no("setup under=-1"), What::BadValue { key: "under".into() });
     // A figure a param drives.
     let t = format!("{}param gap value=2\nsetup under=(gap + 1)\n", TOP);
-    assert_eq!(setup_of(&read(&t).unwrap()), Setup { under: 3.0, chuck: 0.0, print: None });
+    assert_eq!(setup_of(&read(&t).unwrap()), Setup { under: 3.0, chuck: 0.0, ..Setup::default() });
 }
 
 /// What replay's arithmetic adds to an edit: the check of a long program beside making it.
@@ -313,4 +313,39 @@ fn a_check_names_the_very_document_it_was_made_for() {
     let by = |s| doc_core::read_with(part, &Shelf(s)).expect("reads");
     assert_eq!(write(&by("")), write(&by(" ramp=3")));
     assert_ne!(source(&by("")), source(&by(" ramp=3")));
+}
+
+/// MAKE-HOLDER (SR1963): the two lines as they are written, and what they refuse, in sentences.
+#[test]
+fn the_holder_and_the_nose_are_two_lines_of_the_document() {
+    let hold = "holder tool=1 stack=[[20 20 10] [20 46 15]]\nnose stack=[[70 70 40]]\n";
+    let side = format!("setup under=3\nparam x value=1\ncontour ct on=p profile=[[0 0] [40 0] [40 20] [0 20]] top=10 depth=10 side=outside tool=1 {F}");
+    let (d, _, c) = go(&format!("{hold}{side}"));
+    let c = c.expect("checked");
+    assert!(write(&d).contains(hold), "{}", write(&d));
+    assert_eq!(read(&write(&d)).unwrap(), d);
+    assert!(c.unchecked().iter().any(|w| w.ends_with("nothing above the nose is checked")) && !c.unchecked().iter().any(|w| w.contains("are not checked: only the tool itself")), "{:?}", c.unchecked());
+    // The same with a tool no longer than the cut is deep: its holder comes down onto the stock.
+    let short = |hold: &str| format!("{hold}{side}");
+    let text = |hold: &str, lf: f64| format!("{TOP}{}\n", short(hold)).replace("dc=6 lf=40", &format!("dc=6 lf={lf}"));
+    let said = |t: String| {
+        let d = read(&t).expect("reads");
+        let r = replay(&d, d.tol);
+        match r.failures.first() {
+            Some(f) => f.fault.words(),
+            None => check_make(&d, &r, &limits(1 << 34)).expect_err("refused").words(),
+        }
+    };
+    let w = said(text(hold, 10.0));
+    assert!(w.starts_with("ct: move ") && w.contains(" brings the holder of tool 1 to metal that is still there, near ") && w.ends_with(", or too near it to be sure (about 1.3 mm between them is needed); use a longer tool, a slimmer holder, or cut less deep"), "{w}");
+    let clamp = format!("fixture name=\"clamp\" keepout=[[[-20 -10 0] [-14 30 60]]]\n{hold}");
+    let w = said(text(&clamp, 40.0));
+    assert!(w.starts_with("move ") && w.contains(" runs the spindle's nose, over tool 1, into the fixture clamp; move the fixture, use a longer tool, or a longer holder") || w.contains(" runs the holder of tool 1 into the fixture clamp; move the fixture, use a longer tool, or a slimmer holder"), "{w}");
+    assert_eq!(said(text("holder tool=1 stack=[[20 0 10]]\n", 40.0)), "each section of a holder or a nose is [bottom width, top width, height], all above 0 mm, and a holder has one at least; change it");
+    assert_eq!(said(text("holder tool=1 stack=[[20 20 10]]\nholder tool=1 stack=[[20 20 10]]\n", 40.0)), "a tool has two holder lines; keep one");
+    // A figure a param drives, and the lines before there is a machine.
+    let p = read(&format!("{TOP}param w value=20\nholder tool=1 stack=[[(w) (w + 6) 10]]\n")).unwrap();
+    assert_eq!(setup_of(&p).holders[0].stack, vec![make_core::Section { d0: 20.0, d1: 26.0, h: 10.0 }]);
+    assert_eq!(read("vug-doc version=1 lin=1e-6 ang=1e-9\nnose stack=[[1 1 1]]\n").expect_err("no machine").what, What::Orphan);
+    assert!(read(&format!("{TOP}holder tool=1 stack=[[20 10]]\n")).is_err());
 }

@@ -123,7 +123,7 @@ pub fn long(doc: &Doc, r: &Replay, limits: &Limits) -> Long {
     };
     let homes: Vec<&str> = r.op_moves.iter().map(|o| body_of(doc, &o.on)).collect();
     let cutting = match (&r.program, crate::machine_of(doc)) {
-        (Some(p), Some(m)) => make_core::forecast(p, &m, &[], limits, doc.tol).is_ok_and(|f| f.work > TWO_SECONDS),
+        (Some(p), Some(m)) => make_core::forecast(p, &m, &setup_of(doc), &[], limits, doc.tol).is_ok_and(|f| f.work > TWO_SECONDS),
         _ => false,
     };
     Long { meshing: r.bodies.iter().any(|b| homes.contains(&b.id.as_str()) && slow(&b.brep)), cutting }
@@ -131,7 +131,15 @@ pub fn long(doc: &Doc, r: &Replay, limits: &Limits) -> Long {
 
 /// The document's `setup` (all of it absent: nothing free under the stock).
 pub fn setup_of(doc: &Doc) -> Setup {
-    let mut u = doc.stmts.iter().find_map(|s| if let Stmt::Setup(u) = s.evaluated() { Some(*u) } else { None }).unwrap_or_default();
+    let mut u = doc.stmts.iter().find_map(|s| if let Stmt::Setup(u) = s.evaluated() { Some(u.clone()) } else { None }).unwrap_or_default();
+    // MAKE-HOLDER (SR1963).
+    for s in &doc.stmts {
+        match s.evaluated() {
+            Stmt::Holder(k) => u.holders.push(k.clone()),
+            Stmt::Nose(n) => u.nose.extend(n),
+            _ => {}
+        }
+    }
     // MAKE-PRINT (SR1961): what a printed part is held to stands on the slice itself.
     u.print = doc.stmts.iter().find_map(|s| if let Stmt::From { op: crate::follow::FromOp::Slice { print, .. }, .. } = s.evaluated() { Some(*print) } else { None });
     u
@@ -190,7 +198,7 @@ fn taken(doc: &Doc, r: &Replay) -> Result<(Machine, Program, Vec<[make_core::Vec
 /// What [`check_make`] would take, before it is made.
 pub fn forecast_make(doc: &Doc, r: &Replay, limits: &Limits) -> Result<Forecast, MakeFault> {
     let (m, p, part) = taken(doc, r)?;
-    make_core::forecast(&p, &m, &part, limits, doc.tol).map_err(|e| blame(r, e))
+    make_core::forecast(&p, &m, &setup_of(doc), &part, limits, doc.tol).map_err(|e| blame(r, e))
 }
 
 /// The document's program held against its stock, its setup and the finished part: every operation cuts one body, and its body is the

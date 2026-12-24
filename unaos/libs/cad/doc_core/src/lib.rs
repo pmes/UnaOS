@@ -323,6 +323,10 @@ pub enum Stmt {
     /// MAKE-VERIFY (SR1955): `setup [under=<mm>] [chuck=<mm>]`, one a document, how the stock stands on the machine ([`make`]). An older build refuses it
     /// `UnknownVerb`.
     Setup(make_core::Setup),
+    /// MAKE-HOLDER (SR1963): `holder tool=<n> stack=[[d0 d1 h] ..]`, what holds a tool, and `nose stack=[..]`, the spindle's nose on top of it.
+    /// An older build refuses both `UnknownVerb`.
+    Holder(make_core::Holder),
+    Nose(Vec<make_core::Section>),
     /// An Op on a feature (BP-vug-3); the refused variants are data like the rest.
     Op { id: String, on: String, op: Op },
     /// MAKE-FOLLOW (SR1957): an operation that takes its places, outline and depth from the feature `on` at replay ([`follow`]). An older
@@ -685,7 +689,7 @@ impl Stmt {
             Stmt::Contact { id, .. } => Some(id), // FEA-CONTACT (SR1636)
             Stmt::Thread { id, .. } => Some(id), // THREAD-CALLOUT (SR1671)
             Stmt::Material { id, .. } | Stmt::Study { id, .. } | Stmt::Support { id, .. } | Stmt::Load { id, .. } | Stmt::Heat { id, .. } => Some(id), // VUGSTUDY (SR1370)
-            Stmt::Axis(_) | Stmt::Tool(_) | Stmt::Stock(_) | Stmt::Fixture(_) | Stmt::Setup(_) | Stmt::Photo { .. } => None, // VUGDOCPHOTOREF (SR652)
+            Stmt::Axis(_) | Stmt::Tool(_) | Stmt::Stock(_) | Stmt::Fixture(_) | Stmt::Setup(_) | Stmt::Holder(_) | Stmt::Nose(_) | Stmt::Photo { .. } => None, // VUGDOCPHOTOREF (SR652)
         }
     }
 
@@ -764,7 +768,7 @@ impl Stmt {
             | Stmt::Tool(_)
             | Stmt::Stock(_)
             | Stmt::Fixture(_)
-            | Stmt::Setup(_)
+            | Stmt::Setup(_) | Stmt::Holder(_) | Stmt::Nose(_)
             | Stmt::Scan { .. } | Stmt::Photo { .. } => Vec::new(), // VUGDOCPHOTOREF (SR652)
         }
     }

@@ -35,6 +35,7 @@ extern crate alloc;
 
 pub mod gcode;
 pub mod geom;
+pub mod holder; // MAKE-HOLDER (SR1963)
 pub mod lathe; // MAKE-TURN (SR1959)
 pub mod machine;
 mod offset;
@@ -56,6 +57,7 @@ pub use machine::{
 };
 pub use op::{Feeds, Op, Side, generate};
 pub use program::{Coolant, Heater, Move, Program, Spin};
+pub use holder::{Holder, Section}; // MAKE-HOLDER (SR1963)
 pub use review::{Ask, Review, review};
 pub use validate::{Refusal, Stats};
 pub use slice::{Island, Layer, SliceParams}; // VUGMAKESLICE (SR483)

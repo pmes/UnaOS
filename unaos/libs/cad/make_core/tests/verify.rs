@@ -247,7 +247,7 @@ fn the_length_and_the_time_by_a_second_sum() {
 #[test]
 fn the_setup_is_refused_by_arithmetic() {
     let (_, m, part) = cut_out();
-    let set = |u: f64| Setup { under: u, chuck: 0.0, print: None };
+    let set = |u: f64| Setup { under: u, chuck: 0.0, ..Setup::default() };
     let hole = |x: f64, z: f64| prog(vec![Move::ToolChange { tool: 3 }, Move::Rapid { to: Vec3::new(x, 10.0, 50.0) }, Move::Linear { to: Vec3::new(x, 10.0, z), feed: 60.0 }]);
     let first = |p: &Program, s: Setup| {
         let mut v = Vec::new();
@@ -272,7 +272,7 @@ fn the_setup_is_refused_by_arithmetic() {
 fn what_cannot_be_checked_is_refused_never_passed() {
     let (p, m, part) = cut_out();
     let go = |part: &[[Vec3; 3]], l: Limits| verify(&p, &m, &Setup::default(), part, &l, T).err();
-    let f = forecast(&p, &m, &part, &limits(), T).expect("forecast");
+    let f = forecast(&p, &m, &Setup::default(), &part, &limits(), T).expect("forecast");
     // 36 / 0.75 and 6 / 0.75 cells, a node in the middle of each, and three beyond at each end.
     assert_eq!(f.nodes, (48 + 6) * (48 + 6) * (8 + 6));
     assert_eq!(go(&part, Limits { max_cells: f.nodes - 1, ..limits() }), Some(Refusal::CheckTooLarge { needs: f.nodes, max: f.nodes - 1 }));
