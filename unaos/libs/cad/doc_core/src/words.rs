@@ -289,6 +289,7 @@ impl Fault {
             Fault::FaceOnSeveral { name, bodies } => format!("the face [{name}] is a face of more than one of the study's bodies ({}); add body=<id> to say which", bodies.join(", ")),
             Fault::FaceOnNone { name, bodies } => format!("the face [{name}] is a face of none of the study's bodies ({}); pick the face again", bodies.join(", ")),
             Fault::NotInStudy { body, study } => format!("body {body} is not one of study {study}'s bodies; add it to the study's of=[...]"),
+            Fault::Follow(w) => w.clone(),
             Fault::Thread(w) => format!("Thread: {w}"),
         }
     }

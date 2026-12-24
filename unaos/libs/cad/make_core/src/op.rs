@@ -669,3 +669,24 @@ fn inscribed(poly: &[Vec2], per: f64, tol: Tol) -> Result<(Vec2, f64), Refusal> 
     }
     Ok(best)
 }
+
+// ---- MAKE-FOLLOW (LEDGER SR1957): an outline taken from a body's own section. ----
+
+/// The outline `by` outside the closed `outline`, its rounds in short sides that touch the round: no point of it nearer than `by`. Points
+/// that lie on the straight between their neighbours (a mesh's section has many) are left out first.
+pub fn grown(outline: &[Vec2], by: f64, tol: Tol) -> Result<Vec<Vec2>, Refusal> {
+    let mut lean: Vec<Vec2> = Vec::with_capacity(outline.len());
+    let n = outline.len();
+    for (i, &q) in outline.iter().enumerate() {
+        let a = lean.last().copied().unwrap_or(outline[n - 1]);
+        let e = outline[(i + 1) % n] - a;
+        let l = e.length();
+        if l <= tol.lin || libm::fabs(e.cross(q - a)) > tol.lin * l || (q - a).dot(e) < 0.0 {
+            lean.push(q);
+        }
+    }
+    let rings = crate::offset::rings(&crate::offset::side_loop(&lean, true, tol)?, by, tol)?;
+    let area = |r: &Vec<El>| libm::fabs(crate::offset::measure(r, tol).0);
+    let ring = rings.iter().max_by(|a, b| area(a).total_cmp(&area(b))).ok_or(Refusal::NoRings)?;
+    Ok(crate::offset::flatten(&crate::offset::reversed_ring(ring), 0.25 * by, tol))
+}

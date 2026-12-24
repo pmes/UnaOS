@@ -416,6 +416,11 @@ fn sizes(h: &Hole, tol: Tol) -> Result<(), String> {
 }
 
 impl Placed {
+    /// MAKE-FOLLOW (SR1957): how it stands: its mouth's middle, the way into the body, the way a slot points, and the hole itself.
+    pub(crate) fn stands(&self) -> (brep_core::Vec3, brep_core::Vec3, brep_core::Vec3, &Hole) {
+        (self.frame.o, self.frame.y, self.way, &self.hole)
+    }
+
     /// The cutter: the stepped profile revolved a full turn about the hole's axis. A through hole's length clears every
     /// point of `body` seen from the mouth in any direction, `reach` mm of travel added (a pattern moves the cutter).
     pub(crate) fn cutter(&self, body: &Brep, reach: f64, tol: Tol) -> Result<Brep, Fault> {

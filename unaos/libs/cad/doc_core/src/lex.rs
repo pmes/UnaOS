@@ -1292,7 +1292,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             let on = f.target(st, "on", Kind::Feature)?;
             let op = op_stmt(&verb, &mut f)?;
             f.done()?;
-            Stmt::Op { id: st.declare(id, line, Kind::Op, None)?, on, op }
+            op.stmt(st.declare(id, line, Kind::Op, None)?, on)
         }
         // VUGFACEFILLET (SR511): `fillet <id> on=<feature> edges=[<word> ...] r=` / `chamfer ... d1= d2=`; a feature
         // itself, so an Op or a later edit may stand on it. VUGDOCNAMES (SR1339): every word index form -> the bare

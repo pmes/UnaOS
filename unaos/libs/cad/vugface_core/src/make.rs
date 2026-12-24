@@ -120,7 +120,7 @@ pub fn key<X: Face>(view: &mut View<X>, k: &str) -> Option<bool> {
     }
     let doc = d.journal.doc.clone();
     let r = replay(&doc, doc.tol);
-    let ops = |id: &str| doc.stmts.iter().any(|s| matches!(s.plain(), doc_core::Stmt::Op { id: o, .. } if o == id));
+    let ops = |id: &str| doc.stmts.iter().any(|s| matches!(s.plain(), doc_core::Stmt::Op { id: o, .. } | doc_core::Stmt::From { id: o, .. } if o == id));
     let notes = r.notes.iter().filter(|n| ops(&n.1)).map(|n| format!("{}: {}", n.1, n.2)).collect();
     let (moves, said) = match r.program {
         Some(p) => {

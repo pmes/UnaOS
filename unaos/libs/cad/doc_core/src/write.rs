@@ -366,6 +366,33 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             }
         }
         Stmt::Op { id, on, op } => write_op(w, id, on, op),
+        // MAKE-FOLLOW (SR1957): the short form, its keys in the typed form's order.
+        Stmt::From { id, on, op } => {
+            use crate::follow::FromOp;
+            let (verb, chord, tool, feeds) = match op {
+                FromOp::Drill { tool, feeds, .. } => ("drill", None, tool, feeds),
+                FromOp::Pocket { chord, tool, feeds, .. } => ("pocket", Some(chord), tool, feeds),
+                FromOp::Contour { chord, tool, feeds } => ("contour", Some(chord), tool, feeds),
+            };
+            w.head(verb, id);
+            w.w("on", on);
+            if let FromOp::Drill { peck, .. } = op {
+                w.f("peck", *peck);
+            }
+            if let FromOp::Pocket { stepover, .. } = op {
+                w.f("stepover", *stepover);
+            }
+            if let Some(c) = chord {
+                w.f("chord", *c);
+            }
+            if let FromOp::Pocket { climb, .. } = op {
+                w.w("climb", word_of(&YESNO, *climb));
+            }
+            w.u("tool", *tool as u64);
+            w.f("feed", feeds.feed);
+            w.f("plunge", feeds.plunge);
+            w.f("rpm", feeds.rpm);
+        }
         // VUGFACEFILLET (SR511): the edge edits.
         Stmt::Fillet { id, on, edges, r } => write_edit(w, "fillet", id, on, &index_words(edges), &[("r", *r)]),
         Stmt::Chamfer { id, on, edges, d1, d2 } => {

@@ -61,7 +61,7 @@ pub fn setup_of(doc: &Doc) -> Setup {
 }
 
 /// The body the statement `id` stands in now: the statement that opened it, or the boolean that took it.
-fn body_of<'d>(doc: &'d Doc, id: &'d str) -> &'d str {
+pub(crate) fn body_of<'d>(doc: &'d Doc, id: &'d str) -> &'d str {
     let mut at = id;
     // Every step goes to an earlier statement, or from a body to the one later boolean that took it.
     for _ in 0..2 * doc.stmts.len() + 1 {
@@ -144,4 +144,26 @@ pub(crate) fn ramp_note(op: &Op, m: &Machine, p: &Program, tol: make_core::Tol) 
     Some(alloc::format!(
         "tool {tool} goes down along the outline at a slope here, where it was once fed straight down: the start is in solid stock, and the tool is not said to cut at its centre; if it does, write cc=yes on the tool's line and it goes straight down again"
     ))
+}
+
+/// The moves of `ops` one after another, each with the tool the one before left in the spindle; where one tool does several, the spindle
+/// runs through (MAKE-FOLLOW SR1957). One operation: make_core's own program of it.
+pub(crate) fn generate_all(ops: &[Op], m: &Machine, tol: make_core::Tol) -> Result<Program, Refusal> {
+    use make_core::{Move, Spin};
+    let mut whole = Program::new(m.units);
+    let mut m = m.clone();
+    for op in ops {
+        let mut p = make_core::generate(op, &m, tol)?;
+        for mv in &p.moves {
+            if let Move::ToolChange { tool } = mv {
+                m.loaded = Some(*tool);
+            }
+        }
+        if whole.moves.last() == Some(&Move::Spindle(Spin::Off)) && matches!(p.moves.first(), Some(Move::Spindle(_))) {
+            whole.moves.pop();
+            p.moves.remove(0);
+        }
+        whole.moves.append(&mut p.moves);
+    }
+    Ok(whole)
 }

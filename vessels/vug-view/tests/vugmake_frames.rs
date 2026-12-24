@@ -45,3 +45,11 @@ fn frames_of_item_1() {
     shot("01-plate-cut-out", (700.0, 470.0), Dialect::LinuxCnc);
     shot("01-pocket-too-wide", (700.0, 470.0), Dialect::LinuxCnc);
 }
+
+/// One document, its pattern's count and its cut's depth changed and no operation touched.
+#[test]
+#[ignore = "writes frames"]
+fn frames_of_item_2() {
+    shot("02-three-holes", (700.0, 470.0), Dialect::LinuxCnc);
+    shot("02-five-holes", (700.0, 470.0), Dialect::LinuxCnc);
+}

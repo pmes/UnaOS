@@ -126,6 +126,7 @@ use alloc::vec::Vec;
 
 mod diff;
 pub mod expr; // VUGDOCPARAM (SR1334)
+pub mod follow; // MAKE-FOLLOW (SR1957)
 pub mod make; // MAKE-VERIFY (SR1955)
 pub mod hole; // VUG-HOLE-FEATURE (SR1560)
 mod from_sketch; // VUGDOCFROMSKETCH (SR516)
@@ -323,6 +324,9 @@ pub enum Stmt {
     Setup(make_core::Setup),
     /// An Op on a feature (BP-vug-3); the refused variants are data like the rest.
     Op { id: String, on: String, op: Op },
+    /// MAKE-FOLLOW (SR1957): an operation that takes its places, outline and depth from the feature `on` at replay ([`follow`]). An older
+    /// build refuses it by its missing key.
+    From { id: String, on: String, op: follow::FromOp },
     Scan { id: String, path: String, pose: Pose, confidence: f64 },
     // VUGFACEFILLET (SR511): a fillet / chamfer of the feature `on`'s edges, each edge named by its persistent brep_core
     // `Name` (written as four words `[op role a b]`), resolved by replay against the feature's replayed solid.
@@ -640,6 +644,7 @@ impl Stmt {
             | Stmt::Revolve { id, .. }
             | Stmt::Sweep { id, .. }
             | Stmt::Op { id, .. }
+            | Stmt::From { id, .. }
             | Stmt::Scan { id, .. } | Stmt::Fillet { id, .. } | Stmt::Chamfer { id, .. } => Some(id), // VUGFACEFILLET (SR511)
             Stmt::Machine(m) => Some(&m.id),
             Stmt::Combined { feature, .. } => feature.id(), // VUGDOCBOOL (SR1332)
@@ -700,7 +705,7 @@ impl Stmt {
                 }
                 v
             }
-            Stmt::Op { on, .. } | Stmt::Fillet { on, .. } | Stmt::Chamfer { on, .. } => alloc::vec![on.as_str()],
+            Stmt::Op { on, .. } | Stmt::From { on, .. } | Stmt::Fillet { on, .. } | Stmt::Chamfer { on, .. } => alloc::vec![on.as_str()],
             // VUGDOCBOOL (SR1332): the feature's references, then its body; a boolean's two bodies.
             Stmt::Combined { feature, into, .. } => {
                 let mut v = feature.refs();

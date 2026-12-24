@@ -207,7 +207,7 @@ fn keys(doc: &Doc) -> Vec<String> {
 fn ordered(s: &Stmt) -> bool {
     let s = s.plain(); // VUGDOCPARAM (SR1334): a driven feature is ordered as its statement
     // VUGBREPEDGESNAMED (SR524): fillet / chamfer join the set, so a reordered edit is a Moved, not silence.
-    matches!(s, Stmt::Extrude { .. } | Stmt::Revolve { .. } | Stmt::Fillet { .. } | Stmt::Chamfer { .. } | Stmt::Op { .. })
+    matches!(s, Stmt::Extrude { .. } | Stmt::Revolve { .. } | Stmt::Fillet { .. } | Stmt::Chamfer { .. } | Stmt::Op { .. } | Stmt::From { .. })
         || matches!(s, Stmt::Combined { .. } | Stmt::Boolean { .. }) // VUGDOCBOOL (SR1332): replay reads their order
         || matches!(s, Stmt::Referenced { .. }) // VUGDOCNAMES (SR1339): a fillet / chamfer in the source form
         || matches!(s, Stmt::Pattern { .. } | Stmt::Mirror { .. }) // VUGPATTERN (SR1351): replay reads their order

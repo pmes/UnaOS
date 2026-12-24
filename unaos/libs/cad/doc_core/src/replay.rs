@@ -51,6 +51,8 @@ pub enum Fault {
     /// RIM-OPENED (SR1752): something stands across the rim to be eased; `by` is the word of a face of it.
     InTheWay { by: Option<String> },
     Make(make_core::Refusal),
+    /// MAKE-FOLLOW (SR1957): why an operation cannot take its figures from its feature, as a sentence.
+    Follow(String),
     /// An Op in a document with no machine.
     NoMachine,
     // VUGFACEFILLET (SR511): an edge name of a fillet / chamfer that does not resolve on the replayed solid.
@@ -598,7 +600,10 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
     let mut cur = machine.clone();
     let setup = crate::make::setup_of(doc);
     for (i, s) in doc.stmts.iter().enumerate() {
-        let Stmt::Op { id, on, op } = s else { continue };
+        let (id, on) = match s {
+            Stmt::Op { id, on, .. } | Stmt::From { id, on, .. } => (id, on),
+            _ => continue,
+        };
         let line = doc.line(i);
         let Some(m) = cur.as_mut() else {
             fail(&mut r, line, id, Fault::NoMachine);
@@ -610,7 +615,27 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
             all = false;
             continue;
         }
-        match make_core::generate(op, m, mt) {
+        // MAKE-FOLLOW (SR1957): a short form's figures are the design's, as it stands now.
+        let ops: Result<(Vec<make_core::Op>, Vec<String>), Fault> = match s {
+            Stmt::Op { op, .. } => Ok((alloc::vec![op.clone()], Vec::new())),
+            Stmt::From { op, .. } => {
+                let lent = crate::follow::Lent { doc, bodies: &r.bodies, holes: &holes, profile: &|f| swept(f, &by_id, &work, bt, &ids) };
+                crate::follow::follow(&lent, op, on, m, bt)
+            }
+            _ => continue,
+        };
+        let ops = match ops {
+            Ok((ops, notes)) => {
+                r.notes.extend(notes.into_iter().map(|w| (line, id.clone(), w)));
+                ops
+            }
+            Err(f) => {
+                fail(&mut r, line, id, f);
+                all = false;
+                continue;
+            }
+        };
+        match crate::make::generate_all(&ops, m, mt) {
             Ok(p) => {
                 // MAKE-VERIFY (SR1955): held against the machine and the setup by arithmetic, here at every edit.
                 let mut bad = Vec::new();
@@ -620,7 +645,7 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
                     all = false;
                     continue;
                 }
-                if let Some(w) = crate::make::ramp_note(op, m, &p, mt) {
+                if let Some(w) = ops.first().filter(|_| matches!(s, Stmt::Op { .. })).and_then(|op| crate::make::ramp_note(op, m, &p, mt)) {
                     r.notes.push((line, id.clone(), w));
                 }
                 for mv in &p.moves {
@@ -1219,6 +1244,7 @@ impl core::fmt::Debug for Fault {
             Fault::Missed => f.write_str("Missed"),
             Fault::FullTurn { max } => write!(f, "FullTurn(max {})", max),
             Fault::Hole(w) => write!(f, "Hole: {w}"), // VUG-HOLE-FEATURE (SR1560)
+            Fault::Follow(w) => write!(f, "Follow: {w}"),
             Fault::Thread(w) => write!(f, "Thread: {w}"), // THREAD-CALLOUT (SR1671)
             Fault::Material(e) => write!(f, "Material({:?})", e), // VUGSTUDY (SR1370)
             Fault::NoSuchFace { name, .. } => write!(f, "NoSuchFace({:?})", name),

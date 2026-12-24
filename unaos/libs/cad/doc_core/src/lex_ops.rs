@@ -56,7 +56,49 @@ pub(super) fn constraint(verb: &str, f: &mut Fields, st: &State) -> Result<Optio
 }
 
 /// One Op by its verb (the compose site for VUGMAKEPOCKET / VUGMAKESLICE: a new field is a new key).
-pub(super) fn op_stmt(verb: &str, f: &mut Fields) -> Result<Op, Refusal> {
+/// MAKE-FOLLOW (SR1957): an operation none of whose figures of the feature are typed is the short form.
+pub(super) fn op_stmt(verb: &str, f: &mut Fields) -> Result<Read, Refusal> {
+    let typed = |ks: &[&str]| f.items.iter().any(|it| ks.contains(&it.key.as_str()));
+    let short = match verb {
+        "drill" => !typed(&["points", "top", "depth"]),
+        "contour" => !typed(&["profile", "top", "depth", "side"]),
+        "pocket" => !typed(&["outline", "islands", "top", "depth"]),
+        _ => false,
+    };
+    Ok(if short { Read::Short(from_op(verb, f)?) } else { Read::Typed(typed_op(verb, f)?) })
+}
+
+/// An operation as read: with its figures, or without those its feature has.
+pub(super) enum Read {
+    Typed(Op),
+    Short(crate::follow::FromOp),
+}
+
+impl Read {
+    pub(super) fn stmt(self, id: String, on: String) -> Stmt {
+        match self {
+            Read::Typed(op) => Stmt::Op { id, on, op },
+            Read::Short(op) => Stmt::From { id, on, op },
+        }
+    }
+}
+
+fn from_op(verb: &str, f: &mut Fields) -> Result<crate::follow::FromOp, Refusal> {
+    use crate::follow::FromOp;
+    let peck = if verb == "drill" { f.f64("peck")? } else { 0.0 };
+    let stepover = if verb == "pocket" { f.f64("stepover")? } else { 0.0 };
+    let chord = if verb == "drill" { 0.0 } else { f.f64("chord")? };
+    let climb = verb == "pocket" && f.pick("climb", &YESNO)?;
+    let tool = f.u32("tool")?;
+    let feeds = Feeds { feed: f.f64("feed")?, plunge: f.f64("plunge")?, rpm: f.f64("rpm")? };
+    Ok(match verb {
+        "drill" => FromOp::Drill { peck, tool, feeds },
+        "pocket" => FromOp::Pocket { stepover, chord, climb, tool, feeds },
+        _ => FromOp::Contour { chord, tool, feeds },
+    })
+}
+
+fn typed_op(verb: &str, f: &mut Fields) -> Result<Op, Refusal> {
     let line = f.line;
     Ok(match verb {
         "drill" => Op::Drill {

@@ -124,6 +124,7 @@ fn every_fault() -> Vec<Fault> {
         Fault::BadFaceWord { name: s("cap"), what: "arity" }, Fault::Hole(doc_core::hole::HoleFault::OffFace { face: s("extrude cap_end 0 0") }),
         Fault::FaceOnSeveral { name: s("extrude cap_end 0 0"), bodies: vec![s("a"), s("b")] }, Fault::FaceOnNone { name: s("extrude cap_end 0 0"), bodies: vec![s("a")] },
         Fault::NotInStudy { body: s("pin"), study: s("t1") }, Fault::Thread(s("M10 has no pitch of 1.1 mm; it has 1.5, 1.25, 1 and 0.75")),
+        Fault::Follow(s("h is not a hole; drill a hole or a pattern of one")),
     ];
     let kinds = |f: &Fault| match f {
         Fault::BadRef { .. } => 0, Fault::Conflicting => 1, Fault::Diverged => 2, Fault::NoProfile { .. } => 3, Fault::Upstream(_) => 4, Fault::Brep(_) => 5, Fault::InTheWay { .. } => 6,
@@ -131,12 +132,12 @@ fn every_fault() -> Vec<Fault> {
         Fault::EditPast { .. } => 13, Fault::NoEffect(_) => 14, Fault::NotSweep => 15, Fault::SourceGone { .. } => 16, Fault::WrongKind { .. } => 17, Fault::NotManifold { .. } => 18,
         Fault::BadEdgeWord { .. } => 19, Fault::Instance { .. } => 20, Fault::Missed => 21, Fault::FullTurn { .. } => 22, Fault::Material(_) => 23, Fault::NoSuchFace { .. } => 24,
         Fault::AmbiguousFace { .. } => 25, Fault::BadFaceWord { .. } => 26, Fault::Hole(_) => 27, Fault::FaceOnSeveral { .. } => 28, Fault::FaceOnNone { .. } => 29,
-        Fault::NotInStudy { .. } => 30, Fault::Thread(_) => 31,
+        Fault::NotInStudy { .. } => 30, Fault::Thread(_) => 31, Fault::Follow(_) => 32,
     };
     let mut got: Vec<i32> = all.iter().map(kinds).collect();
     got.sort();
     got.dedup();
-    assert_eq!(got, (0..=31).collect::<Vec<_>>(), "one of each is said");
+    assert_eq!(got, (0..=32).collect::<Vec<_>>(), "one of each is said");
     all
 }
 
