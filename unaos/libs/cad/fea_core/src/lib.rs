@@ -270,8 +270,13 @@ pub enum FeaError {
     JointNotSettled { step: usize, sweeps: usize },
     /// FEA-BOLT (SR1840): the answer, read on itself, is off the contact's law by `off` of the largest corner force.
     JointOffLaw { off: f64 },
-    /// FEA-BOLT (SR1842): after `rounds` rounds a swing's ends still move, by `off` of the swing.
-    SwingNotSettled { rounds: usize, off: f64 },
+    /// FEA-BOLT (SR1842): after `rounds` rounds a swing's ends still move, by `off` of the swing; FEA-WALK (SR1901): or two bodies still slide on
+    /// over each other, by so many mm in the last round; `steady`: as much as in the rounds before it; `by`: the share that
+    /// figure still moves by when the load's way is gone through more finely (0: under 1 %).
+    SwingNotSettled { rounds: usize, off: f64, on: Option<([usize; 2], f64)>, steady: bool, by: f64 },
+    /// FEA-WALK (SR1901): with its strokes in `parts` a swing's outcome is still `by` (a share) off the one with half as many; infinite: one comes
+    /// to rest and the other does not.
+    SwingPartsTell { parts: usize, by: f64 },
 }
 
 impl From<MaterialError> for FeaError {
@@ -343,10 +348,22 @@ impl FeaError {
                 "JointNotSettled: in step {step} the contact faces still change after {sweeps} sweeps, as they do close to the load they slip at, or past it; no answer is given; load them a little less, or tighten a little more"
             ),
             FeaError::JointOffLaw { off } => format!("JointOffLaw: the answer breaks the contact's own rule by {off:.1e} of its largest force, so it is not given; a finer mesh at the contact can help"),
-            FeaError::SwingNotSettled { rounds, off } => format!(
-                "SwingNotSettled: after {rounds} rounds of the swinging load the joint still creeps, by {:.1} % of the swing from one round to the next; it may be shaking loose; tighten it more, or let the load swing less",
+            FeaError::SwingNotSettled { rounds, on: Some((b, mm)), steady: true, by, .. } => format!(
+                "SwingNotSettled: the joint works itself loose: each time the load comes and goes {} slides on over {}, by {} mm{}, the same in round {rounds} as in the rounds before it, and it does not stop. Tighten it more, let the load swing less, or stop it with a shoulder or a pin; a push along the face that stands all the time makes it worse",
+                name(b[1]), name(b[0]), kinds::sig4(*mm), if *by > 0.0 { " or so" } else { "" }
+            ),
+            FeaError::SwingNotSettled { rounds, on: Some((b, by)), .. } => format!(
+                "SwingNotSettled: after {rounds} rounds of the swinging load the joint has not come to rest: {} still slides on over {}, by {} mm in the last; it may be working itself loose; tighten it more, or let the load swing less",
+                name(b[1]), name(b[0]), kinds::sig4(*by)
+            ),
+            FeaError::SwingNotSettled { rounds, off, .. } => format!(
+                "SwingNotSettled: after {rounds} rounds of the swinging load the joint still creeps, by {:.1} % of the swing from one round to the next; it may be working itself loose; tighten it more, or let the load swing less",
                 100.0 * off
             ),
+            FeaError::SwingPartsTell { parts, by } => match by.is_finite() {
+                true => format!("SwingPartsTell: what the joint comes to under its swinging load still changes by {:.1} % when the load's way is gone through in {parts} steps instead of half as many, so no answer is given; tighten it more, or let the load swing less, so that fewer places lift and land", 100.0 * by),
+                false => format!("SwingPartsTell: whether the joint comes to rest or works itself loose still depends on how finely the load's way is gone through ({parts} steps at the most), so no answer is given; tighten it more, or let the load swing less"),
+            },
             _ => return None,
         })
     }
@@ -431,6 +448,7 @@ impl fmt::Display for FeaError {
             | FeaError::JointNotSettled { .. }
             | FeaError::JointOffLaw { .. }
             | FeaError::SwingNotSettled { .. }
+            | FeaError::SwingPartsTell { .. }
             | FeaError::ContactNotSettled { .. } => f.write_str(&self.contact_words(&|b| alloc::format!("body {}", b + 1)).unwrap_or_default()),
             FeaError::BondNodes { body, what } => write!(f, "BondNodes: body {}: {what}", body + 1),
             FeaError::Solve(e) => write!(f, "Solve: {:?}", e),

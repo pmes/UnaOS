@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/joint.rs
+- if parts == 1 && gone.is_empty() && lands(
++ if false && lands(
+cargo test --release -p fea_core --test walk a_block_that_rocks
+
+test a_block_that_rocks_under_a_steady_push_walks ... FAILED
+thread 'a_block_that_rocks_under_a_steady_push_walks' (11227) panicked at unaos/libs/cad/fea_core/tests/walk.rs:138:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 3.89s
+
+restored byte for byte

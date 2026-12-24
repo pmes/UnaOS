@@ -91,7 +91,11 @@ pub(super) fn lines(s: &Solved, j: &SolvedJoint) -> Vec<String> {
         out.extend(clamp(c, &j.steps[tight - 1][i], &j.steps[last - 1][i], tight, last));
     }
     if j.rounds > 0 {
-        out.push(format!("step {last} was put on and taken back {} times before the joint came back to where it was, within {}", j.rounds, percent(fea_core::contact::REPEATS, false)));
+let parts = if j.parts > 1 { format!("; places lift and land on the way, so it was gone through in {} steps each time, and half as many change nothing here by more than {}", j.parts, percent(fea_core::contact::PARTS_TELL, false)) } else { String::new() };
+        out.push(format!("the figures here are of the joint bedded in: step {last} was put on and taken back {} times before nothing in it slid on any more and its forces came back within {}{parts}", j.rounds, percent(fea_core::contact::REPEATS, false)));
+    }
+    for c in j.let_go.iter().filter_map(|&i| s.contacts.get(i)) {
+        out.push(format!("contact {} lets go altogether each time the load comes: nothing holds {} and {} together for that moment, and whether the joint creeps along from one time to the next is not worked out; tighten it more", c.id, c.of[0], c.of[1]));
     }
     if !j.bolts.is_empty() {
         out.push(NOT_IN_IT.to_string());

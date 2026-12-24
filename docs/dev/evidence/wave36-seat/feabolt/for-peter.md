@@ -1,3 +1,11 @@
+# Read this first: pictures 03 and 04 below were wrong
+These two pages, the lift coming and going for ever, read the bolt too low. They said the joint "came back to where it was" after two rounds. It had not: each time the load came and went the bracket slid on a hair's
+breadth, and the study looked only at the forces, which repeat, and not at where the parts are.
+- **03, bolt tight.** The bracket goes on sliding for some 250 rounds, until the bolt, bent sideways, carries 230 N of the 300 N push. The highest stress in the shank is 229 MPa and not 185, its safety figure against
+  bending for good 1.03 and not 1.27, and the one for lasting 1.55 and not 1.91.
+- **04, bolt barely tightened.** It never comes to rest: the joint works itself loose, and the study now says so and gives no life.
+The right pictures and the whole story are in ../feathread/for-peter.md. Pictures 01, 02 and 05 to 08 stand.
+
 # Vug: tighten a bolt, then load the joint
 
 A bolt works because it is tightened before anything pulls on it. Until now a study put everything on at once, so it could not say whether a bolted joint would open, slide, or wear its bolt out. Now it can.

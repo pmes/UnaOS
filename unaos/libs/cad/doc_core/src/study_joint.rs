@@ -23,6 +23,9 @@ pub struct SolvedJoint {
     pub sweeps: Vec<usize>,
     /// The rounds the last step swung before it repeated (0: it does not swing).
     pub rounds: usize,
+    /// FEA-WALK (SR1901): the contacts that let go altogether at one end of the swing, in the study's order.
+    pub let_go: Vec<usize>,
+    pub parts: usize,
 }
 
 impl SolvedJoint {
@@ -37,7 +40,7 @@ impl SolvedJoint {
                 bolts.chain(moved).chain(loads).collect()
             })
             .collect();
-        SolvedJoint { bolts, order, steps: h.steps, corners: h.corners, sweeps: h.sweeps, rounds: h.rounds }
+        SolvedJoint { bolts, order, steps: h.steps, corners: h.corners, sweeps: h.sweeps, rounds: h.rounds, let_go: h.let_go, parts: h.parts }
     }
 }
 
@@ -91,6 +94,8 @@ pub(super) fn swung(x: &BondedStudy, c: fea_core::Cycle, w: &mut dyn FnMut(fea_c
 
 /// The seconds of all the sweeps a step may take, a corner: MEASURED 0.4 to 1.1 (25 corners), 0.77 (81).
 const SWEEP_SECONDS: f64 = 0.8;
+/// SR1901: the sweeps of one part of a swing's stroke, about.
+const SWING_SWEEPS: usize = 8;
 
 /// Whether friction reaches an edge where two of the faces a contact is on meet (fea_core works such a study out on its corners).
 fn edged(c: &fea_core::contact::Contact, m: &volmesh_core::BondedMesh) -> bool {
@@ -129,5 +134,12 @@ pub(super) fn corners_words(s: &StudyOut, m: &volmesh_core::BondedMesh) -> Strin
     } else {
         String::new()
     };
-    alloc::format!("; {corners} corners on the contact faces{steps}{long}")
+    use fea_core::contact::{MOST_ROUNDS, MOST_SWEEPS, PARTS};
+    let swing = if s.stepped() && s.cycle.is_some() {
+        let secs = corners as f64 * SWEEP_SECONDS * (2 * MOST_ROUNDS * (PARTS + 2 * PARTS) * SWING_SWEEPS) as f64 / MOST_SWEEPS as f64;
+        alloc::format!("; the last step is put on and taken back until the joint comes back to where it was, most joints in a few rounds, {MOST_ROUNDS} at the most, about {secs:.0} s here, else it is refused")
+    } else {
+        String::new()
+    };
+    alloc::format!("; {corners} corners on the contact faces{steps}{long}{swing}")
 }

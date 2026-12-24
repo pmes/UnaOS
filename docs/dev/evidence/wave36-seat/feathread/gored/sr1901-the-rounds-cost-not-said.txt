@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/doc_core/src/study_joint.rs
+- let swing = if s.stepped() && s.cycle.is_some() {
++ let swing = if false && s.cycle.is_some() {
+cargo test --release -p doc_core --test study_joint its_last_step
+
+test its_last_step_swings ... FAILED
+thread 'its_last_step_swings' (20962) panicked at unaos/libs/cad/doc_core/tests/study_joint.rs:215:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 7.29s
+
+restored byte for byte

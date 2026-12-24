@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 
-//! FEA-BOLT (SR1842, SR1843), THE WORKED PART: a bracket held down by one bolt, pulled along by a steady load and lifted by one that comes and
-//! goes. THE FRAMES, painted by the face core's own `raster::render` and written with their words to
-//! docs/dev/evidence/wave36-seat/feabolt/frames/; `#[ignore]`. Each figure is held against the joint diagram worked out by hand here.
+//! FEA-BOLT (SR1842, SR1843), THE WORKED PART: a bracket held down by one bolt, pulled along by a steady load and lifted.
+//! THE FRAMES, painted by the face core's own `raster::render` and written with their words to
+//! docs/dev/evidence/wave36-seat/feabolt/frames/; `#[ignore]`. Each figure is held against the joint diagram worked out by hand here. Its frames 03
+//! and 04, the lift coming and going, are kept as they were and were WRONG (SR1901): tests/feathread_frames.rs has them now.
 
 #[path = "../../../unaos/libs/cad/vugface_core/tests/study_common/mod.rs"]
 mod study_common;
@@ -58,14 +59,6 @@ fn bolt(f: &F) -> (Vec<f64>, Option<f64>) {
     (b.forces.clone(), b.other)
 }
 
-/// The swing of the stress where the bolt lasts least, MPa.
-fn stress_swing(f: &F) -> f64 {
-    let s = &f.v.study.shown.as_ref().unwrap().solved;
-    let i = s.bodies.iter().position(|b| b.of == "stud").unwrap();
-    let w = &s.swing[i];
-    w.read(w.only.unwrap()).as_ref().unwrap().as_ref().unwrap().fatigue.amplitude
-}
-
 const HALF: &str = "force=[0 0 1500]";
 const PART: &str = "parts/hold-down-bracket.vug (a steel bracket under one 6 mm bolt tightened to 4000 N, pulled along by 300 N, then lifted by 3000 N, friction 0.2)";
 
@@ -88,33 +81,6 @@ fn frames_a_bracket_held_down() {
     assert!(w.contains("OPENED AT ONE OF THE TWO ENDS") || w.contains("OPENED at one of the two ends"));
     let open = bolt(&f).0[2];
     assert!((open - 5000.0).abs() < 1e-3 && 5000.0 > n[1] / (1.0 - share[1]));
-}
-
-#[test]
-#[ignore = "about a minute: the same bracket, its lift coming and going, its bolt tight and loose"]
-fn frames_a_bracket_whose_load_swings() {
-    let swings = ("study t1 of=[stud bracket] h=12 quarter=3", "study t1 of=[stud bracket] h=12 quarter=3 cycle=zero-to-max");
-    let mut f = studied(&[swings]);
-    let w = shot(&f, "03-swinging-tight", "the same as 01 with the lift put on and taken off for ever (cycle=zero-to-max)");
-    println!("{w}");
-    let (n, off) = bolt(&f);
-    let tight = (n[2] - off.unwrap(), stress_swing(&f));
-    let page = |f: &mut F, name: &str| {
-        for i in 0..2 {
-            f.key("Page_Down");
-            shot(f, &format!("{name}-page-{}", i + 2), "PageDown");
-        }
-    };
-    page(&mut f, "03-swinging-tight");
-    let mut f = studied(&[swings, ("preload=4000", "preload=400"), ("force=[0 300 0] step=2", "force=[0 0 -0.001] step=2")]);
-    let w = shot(&f, "04-swinging-loose", "the same with the bolt tightened to 400 N only, and no pull along");
-    println!("{w}");
-    let (n, off) = bolt(&f);
-    let loose = (n[2] - off.unwrap(), stress_swing(&f));
-    println!("of a lift of 3000 N the bolt feels {tight:?} tight, {loose:?} loose");
-    // By hand: loose, it opens, so the bolt carries all 3000 N, down from which it goes back to near what it was tightened to.
-    assert!((n[2] - 3000.0).abs() < 0.01 && tight.0 < 0.1 * loose.0 && tight.1 < 0.2 * loose.1);
-    page(&mut f, "04-swinging-loose");
 }
 
 #[test]

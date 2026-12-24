@@ -189,10 +189,15 @@ fn a_swinging_joint_says_what_the_bolt_feels() {
     let swing = said(&l, &["bolt: bolt bolt feels a swing of"], "feels a swing of ");
     assert!((swing - 231.39).abs() < 0.02 * 231.39, "{swing}");
     has(joint::SHANK_ONLY);
-    has("step 2 was put on and taken back ");
+    has("the figures here are of the joint bedded in: step 2 was put on and taken back 2 times before nothing in it slid on any more and its forces came back within 1.00 %");
+    assert!(!l.iter().any(|x| x.contains("lets go altogether")));
     // It was solved for this one way of swinging: another has to be run.
     f.key("c");
     assert!(!study::is_current(&f.v));
+    // FEA-WALK (SR1901): tightened to 200 N the lift takes all of the clamp each time, and that is said.
+    let (_, l) = lines(&doc(" cycle=zero-to-max", &up(1000.0)).replace("preload=5000", "preload=200"));
+    has_in(&l, "contact c1 lets go altogether each time the load comes: nothing holds bolt and left together for that moment, and whether the joint creeps along from one time to the next is not worked out; tighten it more");
+    has_in(&l, "contact c2 lets go altogether");
 }
 
 #[test]

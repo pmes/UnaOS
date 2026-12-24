@@ -173,6 +173,7 @@ fn solve_fault(s: &StudyOut, error: FeaError) -> StudyFault {
     if let Some(said) = error.contact_words(&|b| names.get(b).cloned().unwrap_or_default()) {
         let about = |x: &&(crate::StudyItem, fea_core::contact::Contact)| match &error {
             FeaError::Contact { bodies, .. } | FeaError::ContactSlid { bodies, .. } | FeaError::ContactSlips { bodies, .. } | FeaError::FrictionNotSettled { bodies, .. } => x.1.bodies == *bodies,
+            FeaError::SwingNotSettled { on: Some((bodies, _)), .. } => x.1.bodies == *bodies,
             _ => s.contacts.len() == 1 && !s.stepped(),
         };
         // Of two contacts between the same bodies the second is the one too many.

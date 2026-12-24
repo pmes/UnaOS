@@ -205,7 +205,14 @@ fn its_last_step_swings() {
     let rest = |tight: f64| format!("{HELD}{TOUCH}load tight study=t1 face=[operand 0 [operand 1 [swept extrude cc]]] preload={tight} body=bolt\nload up study=t1 face=[operand 1 [swept extrude nl6]] force=[0 0 1000] body=bolt\n");
     let mut swings = Vec::new();
     for (tight, c) in [(5000.0, fea_core::Cycle::ZeroToMax), (200.0, fea_core::Cycle::ZeroToMax), (5000.0, fea_core::Cycle::Reversed)] {
-        let s = solved(if c == fea_core::Cycle::Reversed { " cycle=reversed" } else { " cycle=zero-to-max" }, &rest(tight));
+        let out = study(&doc(if c == fea_core::Cycle::Reversed { " cycle=reversed" } else { " cycle=zero-to-max" }, &rest(tight)));
+        let mut said = String::new();
+        let s = solve_study_watched(&out, LIMITS, Tol::DEFAULT, &mut |p| {
+            said = if p.words.contains("corners on the contact faces") { p.words.clone() } else { core::mem::take(&mut said) };
+            true
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(said.contains("; the last step is put on and taken back until the joint comes back to where it was, most joints in a few rounds, 1000 at the most, about "), "{said}");
         let j = s.joint.as_ref().unwrap();
         let b = &j.bolts[0].answer;
         let x = s.swing[0].read(c).as_ref().unwrap().as_ref().unwrap();
