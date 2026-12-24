@@ -1,0 +1,13 @@
+sr1939-2-the-line-refused
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- || g as usize != fi && one_wall(of, o, e.t1 - e.t0, tol);
++ ;
+cargo test -p brep_core --test strip_on_round
+rc=101 RED; undone, bytes the same (sha256 39867ab0899f839f)
+
+test a_round_that_flows_into_a_strip ... FAILED
+thread 'a_round_that_flows_into_a_strip' (2872) panicked at unaos/libs/cad/brep_core/tests/strip_on_round.rs:135:51:
+Contact { what: "tangent faces", a: Id(21), b: Id(19) } a flat and a round only touch along a line there, and the flat runs on past it (a rod lying on a plate, a hole that grazes a side); move one into the other a little, or clear of it (tangent faces)
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.03s
+error: test failed, to rerun pass `-p brep_core --test strip_on_round`
+error: 1 target failed:

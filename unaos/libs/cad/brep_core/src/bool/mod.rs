@@ -345,6 +345,11 @@ fn cosurface(fa: &Face, fb: &Face, cut: [bool; 2], tol: Tol) -> Result<(), Refus
             if cut == [false, false] && seam::whole(&u1, tol) != seam::whole(&u2, tol) {
                 return Ok(());
             }
+            // STRIP-ON-ROUND (LEDGER SR1939): or a cut wall and a plain strip of one round, printed on each other the same way. One round: to a thousandth of the
+            // tolerance ([`one_wall`]).
+            if cut[0] != cut[1] && one_wall(&fa.surface, &fb.surface, hi - lo, tol) {
+                return Ok(());
+            }
             if cut[0] || cut[1] {
                 return refuse(COSURFACE_CUT);
             }
@@ -374,16 +379,29 @@ fn cosurface(fa: &Face, fb: &Face, cut: [bool; 2], tol: Tol) -> Result<(), Refus
     }
 }
 
+/// STRIP-ON-ROUND (LEDGER SR1939): whether two walls are of one round, over `long` of their line, to a thousandth of the tolerance (SR1816): an edge of one that crosses
+/// an edge of the other at a shallow angle would else stand off the place where they meet by many times what the two are apart.
+fn one_wall(a: &Surface, b: &Surface, long: f64, tol: Tol) -> bool {
+    let (Surface::Cylinder { f, r }, Surface::Cylinder { f: g, r: q }) = (a, b) else { return false };
+    let (x, y, _) = f.local(g.o);
+    libm::hypot(x, y) + libm::fabs(r - q) + f.z.cross(g.z).mag() * long <= crate::surface::EVEN * tol.lin
+}
+
 /// CORNER-RIB (LEDGER SR1666): whether round face `fi` of operand `k` ends at `m` on an edge past which its own body goes on in a flat
 /// lying on the other operand's flat `fo` (a fillet's tangent line, a gusset drawn down onto the plate). There the two bodies share that
 /// flat and the line is the round's edge printed on `fo`, nothing touches in passing. Any other tangent stays refused: a rod lying on a
-/// plate, a hole that grazes a side, though a seam should stand on the line.
+/// plate, a hole that grazes a side, though a seam should stand on the line. STRIP-ON-ROUND (SR1939): the same where the other operand's face is a round and the body goes
+/// on in a strip of that one round (the blend at a web's root, on the eye): so they are printed on each other, and the line with them.
 #[allow(clippy::too_many_arguments)]
-fn flows_on(s: &Brep, k: usize, fi: usize, fo: usize, efaces: &[Vec<u32>], cosurf: &[(usize, usize)], m: Vec3, tol: Tol) -> bool {
+fn flows_on(s: &Brep, k: usize, fi: usize, o: &Surface, fo: usize, efaces: &[Vec<u32>], cosurf: &[(usize, usize)], m: Vec3, tol: Tol) -> bool {
     s.edges.iter().zip(efaces).any(|(e, fs)| {
         fs.contains(&(fi as u32))
             && curve_dist(&e.curve, m) <= tol.lin
-            && fs.iter().any(|&g| s.faces[g as usize].surface.kind() == SurfaceKind::Plane && cosurf.contains(&if k == 0 { (g as usize, fo) } else { (fo, g as usize) }))
+            && fs.iter().any(|&g| {
+                let of = &s.faces[g as usize].surface;
+                let on = of.kind() == SurfaceKind::Plane || g as usize != fi && one_wall(of, o, e.t1 - e.t0, tol);
+                on && cosurf.contains(&if k == 0 { (g as usize, fo) } else { (fo, g as usize) })
+            })
     })
 }
 
@@ -819,7 +837,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
             if wa == Where::Outside || wb == Where::Outside || (wa == Where::Boundary && wb == Where::Boundary) {
                 continue;
             }
-            let flows = (wa == Where::Boundary && flows_on(a, 0, fa, fb, &efaces[0], &cosurf, m, tol)) || (wb == Where::Boundary && flows_on(b, 1, fb, fa, &efaces[1], &cosurf, m, tol));
+            let flows = (wa == Where::Boundary && flows_on(a, 0, fa, &b.faces[fb].surface, fb, &efaces[0], &cosurf, m, tol)) || (wb == Where::Boundary && flows_on(b, 1, fb, &a.faces[fa].surface, fa, &efaces[1], &cosurf, m, tol));
             let ends = ends_on(&a.faces[fa], wa, &b.faces[fb]) || ends_on(&b.faces[fb], wb, &a.faces[fa]);
             let (na, nb) = (outward(&a.faces[fa], m)?, outward(&b.faces[fb], m)?);
             // WIDE-BOSS (SR1757): a boss as wide as its bar, drawn from under the bar's top: its wall touches the side from within.

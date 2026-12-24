@@ -1,0 +1,20 @@
+sr1939-1-the-strip-refused
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- if cut[0] != cut[1] && one_wall(
++ if false && one_wall(
+cargo test -p brep_core --test strip_on_round
+rc=101 RED; undone, bytes the same (sha256 39867ab0899f839f)
+
+test a_round_that_flows_into_a_strip ... FAILED
+test a_strip_that_hangs_by_an_edge ... FAILED
+test a_strip_and_a_cut_wall ... FAILED
+thread 'a_round_that_flows_into_a_strip' (2800) panicked at unaos/libs/cad/brep_core/tests/strip_on_round.rs:135:51:
+Contact { what: "coincident cut cylinder faces: a cut cylinder face lies on another body's cylinder face; move one body off the other's surface by more than the tolerance, or cut before joining", a: Id(21), b: Id(20) } the two bodies touch there in a way that is not built (coincident cut cylinder faces: a cut cylinder face lies on another body's cylinder face; move one body off the other's surface
+thread 'a_strip_that_hangs_by_an_edge' (2802) panicked at unaos/libs/cad/brep_core/tests/strip_on_round.rs:105:9:
+assertion failed: union(x, y,
+                T).unwrap_err().words().contains("the bodies would hang together along one edge only")
+thread 'a_strip_and_a_cut_wall' (2801) panicked at unaos/libs/cad/brep_core/tests/strip_on_round.rs:73:35:
+clear, seam 0.05, -10 to 10: Contact { what: "coincident cut cylinder faces: a cut cylinder face lies on another body's cylinder face; move one body off the other's surface by more than the tolerance, or cut before joining", a: Id(21), b: Id(25) } the two bodies touch there in a way that is not built (coincident cut cylinder faces: a cut cylinder face lies on another body's cylinder face; move one
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+error: test failed, to rerun pass `-p brep_core --test strip_on_round`
+error: 1 target failed:
