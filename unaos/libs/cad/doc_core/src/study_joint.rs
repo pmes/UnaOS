@@ -90,6 +90,8 @@ pub struct SolvedJoint {
     /// FEA-WALK (SR1901): the contacts that let go altogether at one end of the swing, in the study's order.
     pub let_go: Vec<usize>,
     pub parts: usize,
+    /// FEA-CREEP (SR1910): the contact that may creep by less than the mesh can tell.
+    pub creeps: Option<fea_core::contact::Creep>,
 }
 
 impl SolvedJoint {
@@ -116,7 +118,7 @@ impl SolvedJoint {
                 bolts.chain(moved).chain(loads).chain(heats).collect()
             })
             .collect();
-        SolvedJoint { bolts, order, steps: h.steps, corners: h.corners, sweeps: h.sweeps, rounds: h.rounds, let_go: h.let_go, parts: h.parts }
+        SolvedJoint { bolts, order, steps: h.steps, corners: h.corners, sweeps: h.sweeps, rounds: h.rounds, let_go: h.let_go, parts: h.parts, creeps: h.creeps }
     }
 }
 

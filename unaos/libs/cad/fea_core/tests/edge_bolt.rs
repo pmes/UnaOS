@@ -129,7 +129,7 @@ fn a_turn_on_a_clamp_that_swings_stands_or_walks() {
     println!("at their lightest the ends press {light:.1?} N: by hand they hold {most:.0} N mm between them");
     let (on, off) = go(0.99 * most).unwrap_or_else(|e| panic!("{e}"));
     println!("0.99 of it stands, after {} rounds, the ends at {:.1} and {:.1}", on.history.as_ref().unwrap().rounds, lightest(&on), lightest(&off));
-    for past in [1.01, 1.05] {
+    for past in [1.002, 1.01, 1.05] {
         let e = go(past * most).map(|_| ()).expect_err("it walks");
         println!("{past}: {e}");
         assert!(matches!(e, FeaError::SwingNotSettled { steady: true, on: Some(([0, 1], _)), .. }), "{e}");

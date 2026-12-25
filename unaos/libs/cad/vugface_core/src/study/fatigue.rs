@@ -203,6 +203,10 @@ fn beside_lines(s: &Said, m: &material_core::Material, c: Cycle, st: &StudyOut, 
         }
         v
     });
+    // FEA-CREEP (SR1910): no life without what bounds it.
+    let line_words = |head: &str, figure: &str, f: &fea_core::Fatigue, m: &material_core::Material, lib: &str| -> String {
+        format!("{}{}", line_words(head, figure, f, m, lib), joint.and_then(joint::while_it_holds).unwrap_or_default())
+    };
     let away = |x: String| if places.is_empty() { x } else { format!("{x} away from {}", places.join(", and from ")) };
     let at = |p: &geom_core::Vec3| format!("({}, {}, {}) mm", num(p.x), num(p.y), num(p.z));
     // FEA-THREAD (SR1902): a bolt lasts as long as the weakest of its shank, its thread and the fillet under its head.
@@ -215,7 +219,7 @@ fn beside_lines(s: &Said, m: &material_core::Material, c: Cycle, st: &StudyOut, 
     let (mut n, mut lowest_yield) = (n, b.against_yield);
     if let (Some(t), Some(h), Some((x, made))) = (thread, fillet, notches) {
         let (low, place) = [(t, "in the thread"), (h, "under the head")].into_iter().fold((n, "in the plain shank"), |a, b| if b.0 < a.0 { b } else { a });
-        out.push(format!("{head}: factor {} {place}, which governs: {} in the thread, {} under the head, {} in the plain shank", num(low), num(t), num(h), num(plain_n)));
+        out.push(format!("{head}: factor {} {place}, which governs: {} in the thread, {} under the head, {} in the plain shank{}", num(low), num(t), num(h), num(plain_n), joint.and_then(joint::while_it_holds).unwrap_or_default()));
         for (i, place, made) in [(0, "in the thread", format!(" ({} thread)", made.word())), (1, "under the head", String::new())] {
             if let Some(f) = of(i) {
                 out.push(line_words(place, &num(f.factor.unwrap_or(f64::INFINITY)), f, m, s.lib));

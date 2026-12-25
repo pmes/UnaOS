@@ -1,0 +1,40 @@
+01-free-to-grow: 1280x800
+keys: x, r on a steel bar 10 x 10 x 40 held at three corners so that it can grow every way, 100 K warmer
+
+VON MISES STRESS
+(MPA)
+ABOVE 0.000000 MPA
+0.000000 MPA
+0.000000 MPA
+0.000000 MPA
+0.000000 MPA
+0.000000 MPA
+CIVIDIS: DARK BLUE
+LOW, YELLOW HIGH
+THERE IS NO STRESS
+TO SPEAK OF: THE
+COLOURS SHOW
+ROUNDING
+SHAPE: AS DESIGNED
+(V: DEFORMED)
+NO STRESS TO SPEAK OF (BELOW)
+FACTOR OF SAFETY: NOT GIVEN: IT GROWS AND SHRINKS FREELY WITH ITS WARMTH, NOTHING HOLDS IT BACK, AND
+SO IT HOLDS NO STRESS TO JUDGE
+A UNIFORM TEMPERATURE CHANGE OF 100 K, EXPANDING 0.000012 PER K (STEEL-S235, RECALLED): THE FACTOR OF
+SAFETY COMPARES WITH THE STRENGTH AT ROOM TEMPERATURE; A LOWER STRENGTH WHEN HOT IS NOT MODELLED
+2091 DEGREES OF FREEDOM, SOLVED IN 0.04115 S
+[panel] STUDY T1 OF BAR: ELEMENT SIZE H 5 MM, CURVES AT THE
+[panel] MESHER'S OWN COUNT
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA, POISSON 0.3,
+[panel] YIELD 235 MPA, ULTIMATE 360 MPA, RECALLED)
+[panel] SUPPORT C0: POINT AT [0 0 0] MM HOLDING X Y Z
+[panel] SUPPORT C1: POINT AT [10 0 0] MM HOLDING Y Z
+[panel] SUPPORT C2: POINT AT [0 10 0] MM HOLDING Z
+[panel] LOAD HEAT: A UNIFORM TEMPERATURE CHANGE OF 100 K
+[panel] + SUPPORT
+[panel] + LOAD
+
+every line of the result:
+factor of safety: not given: it grows and shrinks freely with its warmth, nothing holds it back, and so it holds no stress to judge
+a uniform temperature change of 100 K, expanding 0.000012 per K (steel-s235, recalled): the factor of safety compares with the strength at room temperature; a lower strength when hot is not modelled
+2091 degrees of freedom, solved in 0.04115 s

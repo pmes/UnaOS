@@ -51,6 +51,11 @@ const SAME: f64 = 1e-3;
 const ALIKE: usize = 3;
 /// A steady walk is looked for down to this, where the reckoning's own rounding begins.
 const ROUNDING: f64 = 1e-7;
+/// FEA-CREEP (SR1910): a steady walk of less than this share of how far the same faces go to and fro each time is less than a mesh can tell from
+/// nought. MEASURED: a ring rocked both ways with nothing pushing it along goes nowhere by its symmetry, and was read to walk by 0.15 to 9 % of
+/// its stroke on three meshes; driven walks, by hand, by 1.8 % (a sleeve at 1.002 of what holds it), 93 to 101 % (a ring twisted under a push), or
+/// with no stroke at all (a bar on two pads).
+pub const CREEPS: f64 = 0.01;
 /// A contact pressed at one end of the swing by less than this share of what presses it at the other lets go there: what it held hangs loose for
 /// that moment, and where it lands again is nothing friction decides. Such a joint goes from end to end in one part.
 const LETS_GO: f64 = 1e-3;
@@ -127,6 +132,30 @@ pub struct History {
     pub let_go: Vec<usize>,
     /// The parts each of its strokes went in ([`PARTS`]).
     pub parts: usize,
+    /// FEA-CREEP (SR1910): a contact that may creep, by less than the mesh can tell from nought ([`CREEPS`]). None: it stands.
+    pub creeps: Option<Creep>,
+}
+
+/// FEA-CREEP (SR1910): what a contact may creep by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Creep {
+    /// In the study's order.
+    pub contact: usize,
+    /// How far it was read to go on each round, and how far it goes to and fro in one (mm).
+    pub read: f64,
+    pub stroke: f64,
+}
+
+impl Creep {
+    /// How far it may go on each round for all this mesh can tell (mm). NOT what was read: the same ring read 1.2e-6 mm on one mesh and 1.1e-5 on
+    /// one twice as fine.
+    pub fn most(&self) -> f64 {
+        CREEPS * self.stroke
+    }
+    /// The rounds after which that would be as far as it goes to and fro in one: past them nothing worked out here need hold.
+    pub fn rounds(&self) -> f64 {
+        libm::round(self.stroke / self.most())
+    }
 }
 
 /// What is on at a step's end: the loads as node forces, where moved supports have moved their nodes, and the bolts tightened in it.
@@ -933,7 +962,7 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
     let size = support::centre(a).1;
     let mut short = vec![0.0f64; count];
     let (mut parted, mut force) = (vec![0.0f64; m], vec![0.0f64; m]);
-    let mut history = History { bolts: Vec::new(), steps: Vec::new(), corners: corners.len(), sweeps: Vec::new(), rounds: 0, let_go: Vec::new(), parts: 1 };
+    let mut history = History { bolts: Vec::new(), steps: Vec::new(), corners: corners.len(), sweeps: Vec::new(), rounds: 0, let_go: Vec::new(), parts: 1, creeps: None };
     let mut carried: Vec<Vec<[f64; 3]>> = Vec::new();
     let of = steps.len();
     // What a step's end asks of each corner, and what each cut reads of it, everything pressed and no bolt shortened.
@@ -1020,6 +1049,7 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
         off: (Went, Vec<f64>, Vec<f64>),
         rounds: usize,
         gone: Vec<usize>,
+        creeps: Option<Creep>,
     }
     if let (Some(x), Some(put)) = (&off, w.off) {
         // How far the furthest of the corners pressed at one end of the swing went from round to round there, along the face and off it, as a
@@ -1056,6 +1086,10 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
             }
             go(of, (w.sweeps, leap), &ends[to], &[], &mut short, parted, force)
         };
+        // How far the furthest of contact `ci`'s rubbing corners goes along the face from one end of the swing to the other (mm).
+        let strokes = |ci: usize, d: [&[f64]; 2]| -> f64 {
+            joint.small.blocks.iter().filter(|q| q.mu.is_some() && about(q) == ci).map(|q| libm::sqrt((q.first + 1..q.first + q.ways.len()).map(|i| (d[0][i] - d[1][i]) * (d[0][i] - d[1][i])).sum::<f64>())).fold(0.0, f64::max)
+        };
         // A rubbing corner pressed at one end and not at the other.
         let lands = |d: [&[f64]; 2], l: [&[f64]; 2]| joint.small.blocks.iter().any(|q| q.mu.is_some() && (q.pressed(d[0], l[0]).1 > 0.0) != (q.pressed(d[1], l[1]).1 > 0.0));
         let apart = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| libm::fabs(x - y)).fold(0.0, f64::max);
@@ -1091,14 +1125,20 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
                 went = on.0;
                 let walks = there.is_some() && (on.0 > STANDS * big || alike > 0);
                 if moved <= REPEATS * swing && !walks {
-                    return Ok(Some(Rest { on: (back, parted, force), off: (from, away, off_force), rounds: round, gone }));
+                    return Ok(Some(Rest { on: (back, parted, force), off: (from, away, off_force), rounds: round, gone, creeps: None }));
                 }
                 if round == MOST_ROUNDS || alike == ALIKE {
-                    let on = walks.then(|| (c.list[c.pairs[joint.small.blocks[on.1].pair].contact].bodies, on.2));
-                    return Err(FeaError::SwingNotSettled { rounds: round, off: moved / swing, on, steady: alike == ALIKE, by: 0.0 });
+                    let ci = about(&joint.small.blocks[on.1]);
+                    let stroke = strokes(ci, [&parted, &away]);
+                    if alike == ALIKE && moved <= REPEATS * swing && on.2 <= CREEPS * stroke {
+                        let creeps = Some(Creep { contact: ci, read: on.2, stroke });
+                        return Ok(Some(Rest { on: (back, parted, force), off: (from, away, off_force), rounds: round, gone, creeps }));
+                    }
+                    let on = walks.then(|| (c.list[ci].bodies, on.2));
+                    return Err(FeaError::SwingNotSettled { rounds: round, off: moved / swing, on, steady: alike == ALIKE, by: 0.0, stroke });
                 }
             }
-            Err(FeaError::SwingNotSettled { rounds: MOST_ROUNDS, off: 0.0, on: None, steady: false, by: 0.0 })
+            Err(FeaError::SwingNotSettled { rounds: MOST_ROUNDS, off: 0.0, on: None, steady: false, by: 0.0, stroke: 0.0 })
         };
         // How far two goes of the swing are apart, as a share of what they say.
         let tells = |a: &Result<Rest, FeaError>, b: &Result<Rest, FeaError>| -> f64 {
@@ -1137,7 +1177,7 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
                     if parts == MOST_PARTS {
                         // It walks whichever way it is gone through, and only how far is not known so closely.
                         return Err(match now {
-                            Err(FeaError::SwingNotSettled { rounds, off, on, steady, .. }) if by.is_finite() => FeaError::SwingNotSettled { rounds, off, on, steady, by },
+                            Err(FeaError::SwingNotSettled { rounds, off, on, steady, stroke, .. }) if by.is_finite() => FeaError::SwingNotSettled { rounds, off, on, steady, by, stroke },
                             _ => FeaError::SwingPartsTell { parts, by },
                         });
                     }
@@ -1146,7 +1186,7 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
                 }
             }
         };
-        (history.rounds, history.let_go, history.parts) = (rest.rounds, rest.gone, parts);
+        (history.rounds, history.let_go, history.parts, history.creeps) = (rest.rounds, rest.gone, parts, rest.creeps);
         loose.clone_from(&rest.off.0.reads);
         (parted, force) = (rest.on.1, rest.on.2);
         (start, asked) = (rest.on.0.start, rest.on.0.asked);

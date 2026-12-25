@@ -281,8 +281,9 @@ pub enum FeaError {
     JointOffLaw { off: f64 },
     /// FEA-BOLT (SR1842): after `rounds` rounds a swing's ends still move, by `off` of the swing; FEA-WALK (SR1901): or two bodies still slide on
     /// over each other, by so many mm in the last round; `steady`: as much as in the rounds before it; `by`: the share that
-    /// figure still moves by when the load's way is gone through more finely (0: under 1 %).
-    SwingNotSettled { rounds: usize, off: f64, on: Option<([usize; 2], f64)>, steady: bool, by: f64 },
+    /// figure still moves by when the load's way is gone through more finely (0: under 1 %). FEA-CREEP (SR1910): `stroke` how far (mm) the same
+    /// faces go to and fro each time.
+    SwingNotSettled { rounds: usize, off: f64, on: Option<([usize; 2], f64)>, steady: bool, by: f64, stroke: f64 },
     /// FEA-WALK (SR1901): with its strokes in `parts` a swing's outcome is still `by` (a share) off the one with half as many; infinite: one comes
     /// to rest and the other does not.
     SwingPartsTell { parts: usize, by: f64 },
@@ -371,9 +372,14 @@ impl FeaError {
                 "JointNotSettled: in step {step} the contact faces still change after {sweeps} sweeps, as they do close to the load they slip at, or past it; no answer is given; load them a little less, or tighten a little more"
             ),
             FeaError::JointOffLaw { off } => format!("JointOffLaw: the answer breaks the contact's own rule by {off:.1e} of its largest force, so it is not given; it happens where one part is some thousand million times as stiff as the one it touches: give a part that stands for a rigid one a hundred thousand times the other's stiffness, no more. Else a finer mesh at the contact can help"),
-            FeaError::SwingNotSettled { rounds, on: Some((b, mm)), steady: true, by, .. } => format!(
-                "SwingNotSettled: the joint works itself loose: each time the load comes and goes {} slides on over {}, by {} mm{}, the same in round {rounds} as in the rounds before it, and it does not stop. Tighten it more, let the load swing less, or stop it with a shoulder or a pin; a push along the face that stands all the time makes it worse",
-                name(b[1]), name(b[0]), kinds::sig4(*mm), if *by > 0.0 { " or so" } else { "" }
+            FeaError::SwingNotSettled { rounds, on: Some((b, mm)), steady: true, by, stroke, .. } => format!(
+                "SwingNotSettled: the joint works itself loose: each time the load comes and goes {} slides on over {}, by {} mm{}, the same in round {rounds} as in the rounds before it, and it does not stop. Tighten it more, let the load swing less, or stop it with a shoulder or a pin; a push along the face that stands all the time makes it worse{}",
+                name(b[1]), name(b[0]), kinds::sig4(*mm), if *by > 0.0 { " or so" } else { "" },
+                if *mm < 0.1 * stroke {
+                    format!(". It goes to and fro by {} mm each time: where nothing pushes it along, a coarse mesh alone can make so small a part of that; halve the element size and see whether it falls", kinds::sig4(*stroke))
+                } else {
+                    String::new()
+                }
             ),
             FeaError::SwingNotSettled { rounds, on: Some((b, by)), .. } => format!(
                 "SwingNotSettled: after {rounds} rounds of the swinging load the joint has not come to rest: {} still slides on over {}, by {} mm in the last; it may be working itself loose; tighten it more, or let the load swing less",

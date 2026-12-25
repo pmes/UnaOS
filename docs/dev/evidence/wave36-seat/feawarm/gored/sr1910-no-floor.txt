@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/joint.rs
+- on.2 <= CREEPS * stroke {
++ false {
+cargo test --release -p fea_core --test sweep -- --include-ignored rocked
+
+test a_ring_rocked_until_it_opens ... FAILED
+thread 'a_ring_rocked_until_it_opens' (13587) panicked at unaos/libs/cad/fea_core/tests/sweep.rs:417:21:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 31.90s
+
+restored byte for byte

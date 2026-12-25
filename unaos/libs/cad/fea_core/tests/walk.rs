@@ -75,9 +75,11 @@ fn a_bar_on_two_pads_stands_up_to_twice_what_the_light_one_holds() {
         println!("{share} of 2 c = {:.1} N: at rest after {} rounds", 2.0 * c, h.rounds);
         assert!(h.rounds < MOST_ROUNDS);
     }
-    for share in [1.01, 1.1, 1.5, 2.0] {
+    for share in [1.002, 1.005, 1.01, 1.1, 1.5, 2.0] {
         let e = go(share).map(|_| ()).expect_err("it walks");
-        let FeaError::SwingNotSettled { rounds, on: Some((bodies, mm)), .. } = e else { panic!("{share}: {e}") };
+        let FeaError::SwingNotSettled { rounds, on: Some((bodies, mm)), stroke, .. } = e else { panic!("{share}: {e}") };
+        // Its feet do not swing back at all: no creep is too small to be told from that (SR1910).
+        assert!(mm > 0.1 * stroke && !e.to_string().contains("coarse mesh"), "{stroke}");
         let hand = (share - 1.0) * 2.0 * c / k;
         println!("{share}: {mm:.4e} mm a round, by hand {hand:.4e} ({:+.2} %), seen after {rounds}; {e}", 100.0 * (mm / hand - 1.0));
         // MEASURED: the slope 1.4 % over the hand's (the feet give a little too), the threshold 0.08 % of 2 c over it.
