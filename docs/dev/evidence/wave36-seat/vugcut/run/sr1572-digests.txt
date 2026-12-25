@@ -237,3 +237,29 @@ wave36-seat/vugmake/parts/04-cap-in-the-air.vug failures 1
   cap mass 2574a7ab746b21ae tess b513ef76db0e64ba
 wave36-seat/vugmake/parts/04-cap-printed.vug failures 0
   cap mass 2574a7ab746b21ae tess b513ef76db0e64ba
+wave36-seat/vugmake2/parts/01-hand-wheel-boss.vug failures 0
+  rim mass 401d1b75bc3a9ff5 tess 85f180a4717d8b3e
+wave36-seat/vugmake2/parts/02-holder-checked.vug failures 0
+  p mass 3ab63bd6d24195a2 tess ef92cdc30b2a4165
+wave36-seat/vugmake2/parts/02-holder-meets-the-plate.vug failures 0
+  p mass 3ab63bd6d24195a2 tess ef92cdc30b2a4165
+wave36-seat/vugmake2/parts/02-nose-meets-the-clamp.vug failures 1
+  p mass 3ab63bd6d24195a2 tess ef92cdc30b2a4165
+wave36-seat/vugmake2/parts/03-flange-two-sides.vug failures 0
+  flange mass 4702fc95a43d22b0 tess a83bcd257bc40ec6
+wave36-seat/vugmake2/parts/03-shaft-and-keyway.vug failures 0
+  sh mass e3886b4dd20eef63 tess cd762c4b996e7809
+wave36-seat/vugmake2/parts/04-plate-rims.vug failures 0
+  plate mass 03f8c8bc014f19bd tess 53cea554f7b7b5cc
+wave36-seat/vugmake2/parts/04-ring-rims.vug failures 0
+  ring mass 3d781165af43b3f8 tess d45125992976b020
+wave36-seat/vugmake2/parts/05-bushing-off.vug failures 0
+  bush mass 730e092ac08d8832 tess 634809b5bb707afd
+wave36-seat/vugmake2/parts/05-bushing.vug failures 0
+  bush mass 730e092ac08d8832 tess 634809b5bb707afd
+wave36-seat/vugmake2/parts/05-cup.vug failures 0
+  cup mass f0a7b6dd68e32cfa tess 6fa5b171f93ccdd9
+wave36-seat/vugmake2/parts/05-stud-off.vug failures 0
+  stud mass b5fe2ad2e6f4758b tess 359353bf8108b457
+wave36-seat/vugmake2/parts/05-threaded-stud.vug failures 0
+  stud mass 6d3e18bb5971c0ac tess 54d52b95d6ba70ff
