@@ -316,10 +316,14 @@ impl FeaError {
                 format!("ContactLifts: the loads pull {} off the faces it rests on and nothing else holds it; add a support, or turn the load", name(*body))
             }
             FeaError::ContactSlips { bodies: [a, b], mu, by: Some(by) } => format!(
-                "ContactSlips: a friction coefficient of {mu} does not hold {} and {} together: these loads ask about {:.2} % more of it than it has where the faces press; press them harder, load them less, or add a support that stops it",
+                "ContactSlips: a friction coefficient of {mu} does not hold {} and {} together: these loads ask {} than it has where the faces press; press them harder, load them less, or add a support that stops it",
                 name(*a),
                 name(*b),
-                100.0 * by
+                match by {
+                    by if *by <= 1.0 => format!("about {:.2} % more of it", 100.0 * by),
+                    by if *by < 100.0 => format!("about {:.1} times more of it", by),
+                    _ => String::from("a hundred times more of it, and over,"),
+                }
             ),
             FeaError::ContactSlips { bodies: [a, b], mu, by: None } => format!(
                 "ContactSlips: a friction coefficient of {mu} does not hold {} and {} together: under these loads the whole face slides; press them harder, load them less, or add a support that stops it",

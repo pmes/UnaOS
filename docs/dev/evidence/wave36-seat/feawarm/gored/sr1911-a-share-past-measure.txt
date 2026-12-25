@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/lib.rs
+- by if *by <= 1.0 =>
++ by if *by <= 1e9 =>
+cargo test -p fea_core --test sweep a_share
+
+test a_share_past_all_measure_is_said_in_words ... FAILED
+thread 'a_share_past_all_measure_is_said_in_words' (6169) panicked at unaos/libs/cad/fea_core/tests/sweep.rs:530:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+
+restored byte for byte

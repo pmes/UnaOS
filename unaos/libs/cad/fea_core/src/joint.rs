@@ -261,8 +261,9 @@ enum Swept {
     /// A corner (its block) went further than a corner may: along the face, or off it.
     Slid(usize),
     Lifted(usize),
-    /// Not at rest after the last sweep; where it slides away whole, a corner of it and how much more is asked of friction than it has.
-    Going(Option<(usize, f64)>),
+    /// Not at rest after the last sweep; where it slides away whole, a corner of it and how much more is asked of friction than it has; where it
+    /// goes on rising off the face, that corner.
+    Going(Option<(usize, f64)>, Option<usize>),
     Stopped,
 }
 
@@ -430,7 +431,26 @@ impl Small {
                 left = self.left(b, d); // What the sweeps' own rounding has gathered goes.
             }
         }
-        Swept::Going(self.runs_away(b, &before, d, l))
+        Swept::Going(self.runs_away(b, &before, d, l), self.rises(b, &before, d, l))
+    }
+
+    /// FEA-TIPS-OFF (SR1911): a corner that goes on rising, where what still moves goes off the face more than along it and the loads drive it with
+    /// little to bend: a body tipping off its rim, or pulled off. (Friction has next to nothing left to hold there, so [`Small::runs_away`] would say
+    /// that the loads ask many thousand times what it has.)
+    fn rises(&self, b: &[f64], from: &[f64], d: &[f64], l: &[f64]) -> Option<usize> {
+        let way: Vec<f64> = d.iter().zip(from).map(|(d, f)| d - f).collect();
+        let (mut up, mut on) = ((0usize, 0.0f64), 0.0f64);
+        for (k, q) in self.blocks.iter().enumerate() {
+            let faces = if q.edge { 2 } else { 1 };
+            let off = (q.first..q.first + faces).map(|i| way[i]).fold(0.0, f64::max);
+            up = if off > up.1 { (k, off) } else { up };
+            if q.pressed(d, l).1 > 0.0 {
+                on = on.max(libm::sqrt((q.first + faces..q.first + q.ways.len()).map(|i| way[i] * way[i]).sum::<f64>()));
+            }
+        }
+        let asked = dot(b, &way);
+        let bent: f64 = (0..self.n).filter(|&i| way[i] != 0.0).map(|i| way[i] * dot(self.row(i), d)).sum();
+        (up.1 > on && asked > 0.0 && libm::fabs(bent) <= 0.5 * asked).then_some(up.0)
     }
 
     /// Whether the corners slide on as a whole, `from` where they stood some sweeps before `d`: a corner of it, and how much more the loads do
@@ -991,7 +1011,11 @@ pub(crate) fn walk(s: &Study, a: &Active, fr: &Frames, d: &Mats, c: &Contacts, k
             sweeps += match done {
                 Swept::Still(x) => x,
                 Swept::Stopped => return Err(FeaError::Stopped { stage: Stage::Stepping { step, of, sweeps } }),
-                Swept::Going(over) => {
+                Swept::Going(over, rises) => {
+                    // Only a body that nothing but its contacts hold can go off them.
+                    if let (Some(_), Some(FeaError::ContactLoose { body, .. })) = (rises, c.loose(a, fr, &vec![false; np], &[], s.tol)) {
+                        return Err(FeaError::ContactLifts { body });
+                    }
                     return Err(match over {
                         Some((b, by)) => FeaError::ContactSlips { bodies: about(b).bodies, mu: about(b).mu.unwrap_or(0.0), by: Some(by) },
                         None => FeaError::JointNotSettled { step, sweeps: cap },

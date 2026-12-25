@@ -1091,6 +1091,8 @@ pub(crate) fn settle(s: &Study, a: &Active, fr: &Frames, c: &Contacts, k: SymCsr
             let x = c.ask(s, a, fr, &closed, &slips, &z, &u, scale, &grade)?;
             if x.settled {
                 z.side = c.holds(&slips, &z, &u);
+                // An open corner holds nothing (SR1911): what is left there is a mid node's half, which the corner's own row balances.
+                z.side.iter_mut().zip(&closed).filter(|x| !x.1).for_each(|x| *x.0 = Vec3::ZERO);
             } else {
                 slips = x.slips;
             }
