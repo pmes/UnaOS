@@ -1,0 +1,28 @@
+go-red sr1678-1-across-the-gap-counted: volmesh_core/src/protect.rs
+- glue.is_none_or(|g| g.together(a, b))
++ glue.is_none_or(|g| g.together(a, b) || a != b)
+tests: -p volmesh_core --test gap
+rc=101
+test a_pin_in_a_clear_hole_is_meshed_wherever_it_stands ... FAILED
+thread 'a_pin_in_a_clear_hole_is_meshed_wherever_it_stands' (19724) panicked at unaos/libs/cad/volmesh_core/tests/gap.rs:91:13:
+test result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 4.84s
+error: test failed, to rerun pass `-p volmesh_core --test gap`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/gap.rs:91:13:
+a pin off by 0: 34269
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_pin_in_a_clear_hole_is_meshed_wherever_it_stands
+
+test result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 4.84s
+
+warning: constant `MAX_STORED` is never used
+  --> unaos/libs/media/pixel_core/src/png/encode.rs:63:7
+   |
+63 | const MAX_STORED: usize = 65535;
+   |       ^^^^^^^^^^
+   |
+ 
+restored byte for byte by sha256: True

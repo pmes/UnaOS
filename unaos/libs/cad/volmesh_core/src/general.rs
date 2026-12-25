@@ -314,8 +314,8 @@ fn area3(a: Vec3, b: Vec3, c: Vec3) -> f64 {
 
 /// What one round produced.
 enum Round {
-    /// The mesh and, of glued bodies, each element's body (its place + 1; empty for one body).
-    Done(GeneralMesh, Vec<u32>),
+    /// The mesh; of glued bodies, each element's body (its place + 1; empty for one body); each corner's node of the surface mesh (NONE: inside).
+    Done(GeneralMesh, Vec<u32>, Vec<u32>),
     /// Restart with these sources (point, size), the first where it failed, and which check failed.
     Again(Vec<(Vec3, f64)>, &'static str),
     /// VOLMESH-THIN (LEDGER SR1539): a protection restart: the point sources of the violations at a concave corner (a
@@ -334,34 +334,6 @@ pub(crate) struct Wall {
     pub h: f64,
     /// SR1542: where its least gap is.
     pub at: Vec3,
-}
-
-/// One face's protection violations against faces it shares no edge with: their triangles' box, the least gap and the
-/// longest triangle edge among them.
-#[derive(Clone, Copy)]
-struct WallHit {
-    lo: Vec3,
-    hi: Vec3,
-    gap: f64,
-    l: f64,
-    /// SR1542: the face across the least gap and the point there (the forecast names them).
-    other: u32,
-    at: Vec3,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn wall_hit(w: &mut BTreeMap<u32, WallHit>, face: u32, p: [Vec3; 3], gap: f64, l: f64, other: u32, at: Vec3) {
-    let e = w.entry(face).or_insert(WallHit { lo: p[0], hi: p[0], gap: f64::INFINITY, l: 0.0, other, at });
-    if gap < e.gap {
-        e.other = other;
-        e.at = at;
-    }
-    for q in p {
-        e.lo = Vec3::new(e.lo.x.min(q.x), e.lo.y.min(q.y), e.lo.z.min(q.z));
-        e.hi = Vec3::new(e.hi.x.max(q.x), e.hi.y.max(q.y), e.hi.z.max(q.z));
-    }
-    e.gap = e.gap.min(gap);
-    e.l = e.l.max(l);
 }
 
 /// FEAROUNDHOLE (LEDGER SR1408): how the interior octree (module doc step 3) decides a leaf is small enough.
@@ -477,7 +449,7 @@ pub(crate) fn road(
             return Err(Refusal::Stopped { round });
         }
         match one_round(body, glue, params, &f, &doms, lo, hi, body_volume, round, (opts, &inverted_at, cell), tol, watch)? {
-            Round::Done(mut m, region) => {
+            Round::Done(mut m, region, _) => {
                 m.stats.estimate = est;
                 m.log = log;
                 return Ok((m, region));
@@ -586,156 +558,6 @@ pub(crate) fn setup(body: &Brep, params: &MeshParams, field: &SizeField, tol: To
     Ok((f, doms, lo, hi))
 }
 
-/// What the protection check found (module doc step 2): the point sources of the violations at a concave corner and,
-/// VOLMESH-THIN (SR1539), the violations between faces sharing no edge per violated face; `why` names the check.
-struct Prot {
-    again: Vec<(Vec3, f64)>,
-    walls: BTreeMap<u32, WallHit>,
-    why: &'static str,
-}
-
-impl Prot {
-    /// The wall sources (one per violated face: its failing triangles' box padded by their longest edge, at the size the
-    /// restart rule asks at the least gap).
-    fn wall_sources(&self) -> Vec<Wall> {
-        self.walls
-            .iter()
-            .map(|(&face, w)| {
-                let pad = Vec3::new(w.l, w.l, w.l);
-                Wall { face, lo: w.lo - pad, hi: w.hi + pad, h: (RESTART_GAP * w.gap).clamp(0.05 * w.l, 0.75 * w.l), at: w.at }
-            })
-            .collect()
-    }
-    /// The restart this round takes, or None when nothing is violated.
-    fn round(self) -> Option<Round> {
-        if self.again.is_empty() && self.walls.is_empty() {
-            return None;
-        }
-        if self.walls.is_empty() {
-            return Some(Round::Again(self.again, self.why));
-        }
-        let ws = self.wall_sources();
-        Some(Round::Walls(self.again, ws, self.why))
-    }
-}
-
-/// THE PROTECTION CHECK (module doc step 2), shared by every round and the forecast.
-fn protection(body: &Brep, s: &SurfMesh, balls: &[Ball], grid: &BallGrid, lo: Vec3, hi: Vec3, tol: Tol) -> Result<Prot, Refusal> {
-    let mut again: Vec<(Vec3, f64)> = Vec::new();
-    let mut nv = 0usize;
-    // The faces sharing an edge (each face with itself too).
-    let mut adj: BTreeSet<(u32, u32)> = BTreeSet::new();
-    {
-        let mut by_edge: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-        for (fi, _) in body.faces.iter().enumerate() {
-            for lp in body.face_loops(fi as u32) {
-                for &ce in &body.loops[lp as usize].coedges {
-                    by_edge.entry(body.coedges[ce as usize].edge).or_default().push(fi as u32);
-                }
-            }
-        }
-        for fs in by_edge.values() {
-            for &a in fs {
-                for &b in fs {
-                    adj.insert((a, b));
-                }
-            }
-        }
-    }
-    // VOLMESH-THIN (SR1539): the violations between faces sharing no edge, per violated face.
-    let mut walls: BTreeMap<u32, WallHit> = BTreeMap::new();
-    // The faces each node lies on (a chain node on every face of its edge).
-    let mut on: Vec<Vec<u32>> = vec![Vec::new(); s.pos.len()];
-    for &(fc, t) in &s.tris {
-        for &v in &t {
-            if !on[v as usize].contains(&fc) {
-                on[v as usize].push(fc);
-            }
-        }
-    }
-    for (v, &p) in s.pos.iter().enumerate() {
-        for &bi in grid.near(p) {
-            let (fc, t) = s.tris[bi as usize];
-            // A node of the triangle's own face is the face mesh's business (Ruppert's 2D Delaunay; a cylinder's chord
-            // triangles are then held by the tiling check against the 3D Delaunay, step 5).
-            if t.contains(&(v as u32)) || on[v].contains(&fc) {
-                continue;
-            }
-            let b = balls[bi as usize];
-            if (p - b.c).mag_sq() < b.r2 * (1.0 - 1e-9) {
-                // The size that clears it: the triangle's circumradius (at most h / sqrt 3 under Ruppert's size test)
-                // under the node's distance to its plane: h = RESTART_GAP x that gap (under sqrt 3, a margin for the
-                // grading between sources), between 5 % and 75 % of the triangle's longest edge.
-                let (pa, pb, pc) = (s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize]);
-                let nrm = (pb - pa).cross(pc - pa);
-                let gap = libm::fabs((p - pa).dot(nrm)) / nrm.mag();
-                let l = longest(pa, pb, pc);
-                nv += 1;
-                // VOLMESH-THIN (SR1539): a node of a face sharing no edge with the triangle's face (an opposite wall, a
-                // coplanar face across a rib) is a WALL: its gap is the node's distance to the triangle itself (to the
-                // plane it reads 0 across a rib's coplanar foot faces). A node of an adjacent face (a concave corner's
-                // foot) keeps the two point sources.
-                if on[v].iter().all(|&g| !adj.contains(&(g, fc))) {
-                    let gap = match geom_core::closest_point_triangle(p, pa, pb, pc, tol) {
-                        Ok((q, _)) => (q - p).mag(),
-                        Err(_) => gap,
-                    };
-                    wall_hit(&mut walls, fc, [pa, pb, pc], gap, l, on[v][0], p);
-                    continue;
-                }
-                let h = (RESTART_GAP * gap).clamp(0.05 * l, 0.75 * l);
-                again.push(((pa + pb + pc) / 3.0, h));
-                again.push((p, h));
-            }
-        }
-    }
-    // The same, against whole triangles of faces sharing no edge with the triangle's own face (an opposite wall, a
-    // nearby feature): the distance from the ball's centre to the nearest such triangle under the radius.
-    let bound: Vec<Ball> = s
-        .tris
-        .iter()
-        .map(|&(_, t)| {
-            let (pa, pb, pc) = (s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize]);
-            let c = (pa + pb + pc) / 3.0;
-            Ball { c, r2: (pa - c).mag_sq().max((pb - c).mag_sq()).max((pc - c).mag_sq()) }
-        })
-        .collect();
-    let tgrid = BallGrid::new(bound, lo, hi);
-    for (k, &(fk, t)) in s.tris.iter().enumerate() {
-        let b = balls[k];
-        let r = libm::sqrt(b.r2);
-        for u in tgrid.in_box(b.c - Vec3::new(r, r, r), b.c + Vec3::new(r, r, r)) {
-            let (fu, tu) = s.tris[u as usize];
-            if fu == fk || adj.contains(&(fu, fk)) {
-                continue;
-            }
-            // ELLIPSE-MESH (LEDGER SR1712): two triangles that share a node are not an opposite wall: two faces may meet in a vertex and
-            // no edge (where two rounds meet at a corner, each round and the wall beside the other), and there the gap is 0 at any size.
-            // The node check above still holds them.
-            if t.iter().any(|v| tu.contains(v)) {
-                continue;
-            }
-            let (qa, qb, qc) = (s.pos[tu[0] as usize], s.pos[tu[1] as usize], s.pos[tu[2] as usize]);
-            let Ok((q, _)) = geom_core::closest_point_triangle(b.c, qa, qb, qc, tol) else { continue };
-            let gap = (q - b.c).mag();
-            if gap < r * (1.0 - 1e-9) {
-                let (pa, pb, pc) = (s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize]);
-                wall_hit(&mut walls, fk, [pa, pb, pc], gap, longest(pa, pb, pc), fu, q);
-            }
-        }
-    }
-    if !again.is_empty() || !walls.is_empty() {
-        again.sort_by(|a, b| a.0.x.total_cmp(&b.0.x).then(a.0.y.total_cmp(&b.0.y)).then(a.0.z.total_cmp(&b.0.z)).then(a.1.total_cmp(&b.1)));
-        again.dedup_by(|a, b| a.0 == b.0);
-        let why = if nv > 0 { "protection vertex" } else { "protection wall" };
-        if walls.is_empty() {
-            return Ok(Prot { again, walls, why });
-        }
-        return Ok(Prot { again, walls, why });
-    }
-    Ok(Prot { again, walls, why: "" })
-}
-
 #[allow(clippy::too_many_arguments)]
 fn one_round(
     body: &Brep,
@@ -747,26 +569,57 @@ fn one_round(
     hi: Vec3,
     body_volume: f64,
     round: u32,
-    (GeneralOptions { octree, curved_cure: cure, max_reconcile, mend: mending, points, .. }, inverted_at, cell): (GeneralOptions, &BTreeSet<[i64; 3]>, f64),
+    (opts, inverted_at, cell): (GeneralOptions, &BTreeSet<[i64; 3]>, f64),
+    tol: Tol,
+    watch: &mut dyn FnMut(MeshProgress) -> bool,
+) -> Result<Round, Refusal> {
+    // 1. The surface.
+    let s = surface::mesh_surface(body, doms, f, params.max_elements, opts.max_reconcile, round, tol)?;
+    if !watch(MeshProgress { round, step: "the surface" }) {
+        return Err(Refusal::Stopped { round });
+    }
+    // 2. Protection.
+    let balls: Vec<Ball> = s.tris.iter().map(|&(_, t)| tri_ball(s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize])).collect();
+    let grid = BallGrid::new(balls.clone(), lo, hi);
+    let prot = protection(body, glue, f, &s, &balls, &grid, lo, hi, tol)?;
+    let apart = prot.apart;
+    if let Some(r) = prot.round() {
+        return Ok(r);
+    }
+    match glue.filter(|_| apart) {
+        // NARROW-GAP (LEDGER SR1678): an empty gap between two bodies: each is filled by itself.
+        Some(g) => apart::fill_each(body, g, params, f, &s, body_volume, round, (opts, inverted_at, cell), tol, watch),
+        None => fill(body, glue, params, f, s, &grid, lo, hi, body_volume, round, (opts, inverted_at, cell), tol, watch),
+    }
+}
+
+/// Steps 3 to 8 of a round (module doc) inside the surface mesh `s`, whose triangles' balls `grid` holds: one body, glued bodies as one, or
+/// one of them by itself (`Glue::alone`).
+#[allow(clippy::too_many_arguments)]
+fn fill(
+    body: &Brep,
+    glue: Option<&Glue>,
+    params: &MeshParams,
+    f: &Field3,
+    mut s: SurfMesh,
+    grid: &BallGrid,
+    lo: Vec3,
+    hi: Vec3,
+    body_volume: f64,
+    round: u32,
+    (GeneralOptions { octree, curved_cure: cure, mend: mending, points, .. }, inverted_at, cell): (GeneralOptions, &BTreeSet<[i64; 3]>, f64),
     tol: Tol,
     watch: &mut dyn FnMut(MeshProgress) -> bool,
 ) -> Result<Round, Refusal> {
     let mut ask = |step: &'static str| if watch(MeshProgress { round, step }) { Ok(()) } else { Err(Refusal::Stopped { round }) };
     let max = params.max_elements;
     let cap = usize::try_from(max.saturating_mul(4).saturating_add(4096)).unwrap_or(usize::MAX);
-    // 1. The surface.
-    let mut s = surface::mesh_surface(body, doms, f, max, max_reconcile, round, tol)?;
-    ask("the surface")?;
-    // 2. Protection.
-    let balls: Vec<Ball> = s.tris.iter().map(|&(_, t)| tri_ball(s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize])).collect();
-    let grid = BallGrid::new(balls.clone(), lo, hi);
-    if let Some(r) = protection(body, &s, &balls, &grid, lo, hi, tol)?.round() {
-        return Ok(r);
-    }
+    // The bodies meshed as one: only then has an element a body to be told.
+    let many = glue.filter(|g| !g.lone);
     // The tiling check's restarts (step 5).
     let mut again: Vec<(Vec3, f64)> = Vec::new();
     // 3. Interior points; 4. Delaunay.
-    let inner = interior(body, glue, f, &grid, lo, hi, cap, octree, tol)?;
+    let inner = interior(body, glue, f, grid, lo, hi, cap, octree, tol)?;
     let mut d = Del::new(lo, hi, cap)?;
     for (k, &p) in s.pos.iter().enumerate() {
         if k % 1024 == 0 {
@@ -850,7 +703,7 @@ fn one_round(
     // the round pocket), each by a tiling restart it no longer needs: owed VOLMESH-NEAR-TIE for the seat to rule.
     // ELLIPSE-MESH (SR1712): and to a body two of whose cylinders meet on an ellipse (`SurfMesh::ties`): a block with its top rounded r 2, 4 a
     // quarter turn, takes 10 rounds without it and 1 with.
-    let quadric = s.ties || body.faces.iter().any(|f| matches!(f.surface, Surface::Cone { .. } | Surface::Sphere { .. } | Surface::Torus { .. }));
+    let quadric = s.ties || glue.is_some_and(|g| g.lone) || body.faces.iter().any(|f| matches!(f.surface, Surface::Cone { .. } | Surface::Sphere { .. } | Surface::Torus { .. }));
     let mut taken = vec![!quadric; s.tris.len()];
     let near = |a: u32, b: u32, c: u32, x: u32| {
         let bl = tri_ball(s.pos[a as usize], s.pos[b as usize], s.pos[c as usize]);
@@ -898,14 +751,21 @@ fn one_round(
     }
     // 6. Parity.
     // VOLMESH-BONDED (SR1585): of glued bodies, each element's body in place of in / out.
-    let mut region = match glue {
+    let mut region = match many {
         None => Vec::new(),
         Some(g) => g.regions(&d, &surf, &faces, tol)?,
     };
-    let mut inside: Vec<bool> = match glue {
+    let mut inside: Vec<bool> = match many {
         None => parity(&d, &surf, &faces)?,
         Some(_) => region.iter().map(|&r| r > 0).collect(),
     };
+    // NARROW-GAP (SR1678): on a shared face this body has the surface mesh's own triangles, as the body across has.
+    if let Some(g) = glue.filter(|g| g.lone) {
+        let src = apart::turn_diagonals(g, &s, &mut d, &mut inside, &mut surf)?;
+        if !src.is_empty() {
+            return Ok(Round::Again(src, "shared diagonal"));
+        }
+    }
     // 7. Quality.
     let pts4 = |d: &Del, t: u32| d.tv[t as usize].map(|v| d.pts[v as usize]);
     let bad = |q: (f64, f64, f64)| q.0 > RADIUS_EDGE || q.1 < QUALITY_DIHEDRAL_DEG;
@@ -928,7 +788,7 @@ fn one_round(
         let Ok(tc) = d.locate(c) else { continue };
         // VOLMESH-BONDED (SR1585): the other side of a shared face is outside to this element too (a point put there cures
         // nothing here and starts a run of insertions that does not end: three glued layers at h 1).
-        if !inside[tc as usize] || glue.is_some() && region[tc as usize] != region[t as usize] {
+        if !inside[tc as usize] || many.is_some() && region[tc as usize] != region[t as usize] {
             continue;
         }
         // Never a point next to an existing one: a tenth of the bad element's shortest edge from every vertex of the
@@ -987,7 +847,7 @@ fn one_round(
         // 7f. A point under what nothing free can raise, and again round what mending leaves (SEAM-FLAP, SR1672).
         for call in 0..5 {
             if points {
-                let more = under(body, glue, &s, &mut d, &mut region, &mut inside, &surf, &sedge, first_free, call > 0)?;
+                let more = under(body, many, &s, &mut d, &mut region, &mut inside, &surf, &sedge, first_free, call > 0)?;
                 if more == 0 && call > 0 {
                     break;
                 }
@@ -1255,7 +1115,9 @@ fn one_round(
         estimate: 0,
     };
     let region = ins.iter().filter_map(|&t| region.get(t as usize).copied()).collect();
-    Ok(Round::Done(GeneralMesh { mesh, stats, log: Vec::new() }, region))
+    let mut on = vec![NONE; corners as usize];
+    cmap.iter().filter(|x| *x.0 < first_free).for_each(|(&v, &n)| on[n as usize] = v - 4);
+    Ok(Round::Done(GeneralMesh { mesh, stats, log: Vec::new() }, region, on))
 }
 
 /// The elements still bad, the least and the greatest dihedral angle (degrees), and the least one's (angle, place in `ins`).
@@ -1340,6 +1202,7 @@ fn peel(body: &Brep, glue: Option<&Glue>, s: &SurfMesh, d: &Del, region: &mut [u
             // VOLMESH-BONDED (SR1585): on a face two bodies share it is not peeled but handed to the body whose space it is
             // really in (the chord band lies inside the cylinder): one way only, so the loop ends.
             let to = match glue {
+                Some(g) if g.shared(face) && g.lone => continue,
                 Some(g) if g.shared(face) => match g.owner(face, region[t as usize], v.map(|x| d.pts[x as usize])) {
                     Some(r) => Some(r),
                     None => continue,
@@ -1424,6 +1287,12 @@ fn flap(body: &Brep, s: &SurfMesh, surf: &BTreeMap<[u32; 3], u32>, v: [u32; 4]) 
 // VOLMESH-THIN-FILLET (SR1555): the curved half lives in general_curved.rs (a pure move under the file cap).
 #[path = "general_curved.rs"]
 mod curved;
+#[path = "protect.rs"]
+mod protect;
+use protect::protection;
+// NARROW-GAP (LEDGER SR1678): each glued body filled by itself.
+#[path = "apart.rs"]
+mod apart;
 // FORECAST-LOW-BOUND (LEDGER SR1617): the estimate and the forecast live in forecast.rs (moved under the file cap).
 #[path = "forecast.rs"]
 mod forecast_mod;

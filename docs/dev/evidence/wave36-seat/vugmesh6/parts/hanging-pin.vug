@@ -1,0 +1,46 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch cubes o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point cubep0 sketch=cubes x=-12 y=-12
+point cubep1 sketch=cubes x=12 y=-12
+point cubep2 sketch=cubes x=12 y=12
+point cubep3 sketch=cubes x=-12 y=12
+line cubel0 sketch=cubes a=cubep0 b=cubep1
+line cubel1 sketch=cubes a=cubep1 b=cubep2
+line cubel2 sketch=cubes a=cubep2 b=cubep3
+line cubel3 sketch=cubes a=cubep3 b=cubep0
+extrude cube sketch=cubes outer=cubel0 dir=[0 0 1] length=20
+sketch bores o=[0 0 4] z=[0 0 1] x=[1 0 0]
+point boreo sketch=bores x=0 y=0
+circle borec sketch=bores centre=boreo r=6
+extrude bore sketch=bores outer=borec dir=[0 0 1] length=17
+sketch mouths o=[0 0 16] z=[0 0 1] x=[1 0 0]
+point moutho sketch=mouths x=0 y=0
+circle mouthc sketch=mouths centre=moutho r=7.5
+extrude mouth sketch=mouths outer=mouthc dir=[0 0 1] length=5
+boolean bored op=difference a=cube b=bore
+boolean block op=difference a=bored b=mouth
+sketch plates o=[0 0 20] z=[0 0 1] x=[1 0 0]
+point platep0 sketch=plates x=-12 y=-12
+point platep1 sketch=plates x=12 y=-12
+point platep2 sketch=plates x=12 y=12
+point platep3 sketch=plates x=-12 y=12
+line platel0 sketch=plates a=platep0 b=platep1
+line platel1 sketch=plates a=platep1 b=platep2
+line platel2 sketch=plates a=platep2 b=platep3
+line platel3 sketch=plates a=platep3 b=platep0
+extrude plate sketch=plates outer=platel0 dir=[0 0 1] length=10
+sketch rooms o=[0 0 19] z=[0 0 1] x=[1 0 0]
+point roomo sketch=rooms x=0 y=0
+circle roomc sketch=rooms centre=roomo r=7.5
+extrude room sketch=rooms outer=roomc dir=[0 0 1] length=5
+boolean cut op=difference a=plate b=room
+sketch pins o=[0 0 8] z=[0 0 1] x=[1 0 0]
+point pino sketch=pins x=0 y=0
+circle pinc sketch=pins centre=pino r=5
+extrude pin sketch=pins outer=pinc dir=[0 0 1] length=18
+boolean lid op=union a=cut b=pin
+material m1 of=block lib=steel-s235
+material m2 of=lid lib=steel-s235
+study t1 of=[block lid] h=5 quarter=3
+support floor study=t1 kind=fixed face=[operand 0 [operand 0 [extrude cap_start 0 0]]] body=block
+load pull study=t1 face=[operand 1 [extrude cap_start 0 0]] force=[0 0 -1000] body=lid

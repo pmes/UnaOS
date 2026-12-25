@@ -1,0 +1,51 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch lows o=[0 0 -5] z=[0 0 1] x=[1 0 0]
+point lowo sketch=lows x=0 y=0
+circle lowc sketch=lows centre=lowo r=9
+extrude low sketch=lows outer=lowc dir=[0 0 1] length=15
+sketch taps o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point tapo sketch=taps x=0 y=0
+circle tapc sketch=taps centre=tapo r=5
+extrude tap sketch=taps outer=tapc dir=[0 0 1] length=11
+sketch mouths o=[0 0 9.5] z=[0 0 1] x=[1 0 0]
+point moutho sketch=mouths x=0 y=0
+circle mouthc sketch=mouths centre=moutho r=5.5
+extrude mouth sketch=mouths outer=mouthc dir=[0 0 1] length=2
+boolean lowtap op=difference a=low b=tap
+boolean base op=difference a=lowtap b=mouth
+sketch tubes o=[0 0 10] z=[0 0 1] x=[1 0 0]
+point tubeo sketch=tubes x=0 y=0
+circle tubec sketch=tubes centre=tubeo r=9
+extrude tube sketch=tubes outer=tubec dir=[0 0 1] length=10
+sketch clears o=[0 0 9] z=[0 0 1] x=[1 0 0]
+point clearo sketch=clears x=0 y=0
+circle clearc sketch=clears centre=clearo r=5.5
+extrude clear sketch=clears outer=clearc dir=[0 0 1] length=12
+boolean sleeve op=difference a=tube b=clear
+sketch threads o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point threado sketch=threads x=0 y=0
+circle threadc sketch=threads centre=threado r=5
+extrude thread sketch=threads outer=threadc dir=[0 0 1] length=9.5
+sketch shanks o=[0 0 9] z=[0 0 1] x=[1 0 0]
+point shanko sketch=shanks x=0 y=0
+circle shankc sketch=shanks centre=shanko r=4.8
+extrude shank sketch=shanks outer=shankc dir=[0 0 1] length=12
+sketch caps o=[0 0 20] z=[0 0 1] x=[1 0 0]
+point capo sketch=caps x=0 y=0
+circle capc sketch=caps centre=capo r=9
+extrude cap sketch=caps outer=capc dir=[0 0 1] length=6
+sketch necks o=[0 0 19] z=[0 0 1] x=[1 0 0]
+point necko sketch=necks x=0 y=0
+circle neckc sketch=necks centre=necko r=5.5
+extrude neck sketch=necks outer=neckc dir=[0 0 1] length=1.5
+boolean head op=difference a=cap b=neck
+boolean stud op=union a=thread b=shank
+boolean bolt op=union a=stud b=head
+material m1 of=base lib=steel-s235
+material m2 of=sleeve lib=steel-s235
+material m3 of=bolt lib=steel-s235
+study t1 of=[base sleeve bolt] h=3 quarter=3
+support floor study=t1 kind=fixed face=[operand 0 [operand 0 [extrude cap_start 0 0]]] body=base
+contact c1 study=t1 of=[base sleeve] mu=0.2
+contact c2 study=t1 of=[sleeve bolt] mu=0.2
+load tight study=t1 face=[operand 0 [operand 1 [swept extrude shankc]]] preload=10000 body=bolt

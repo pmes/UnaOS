@@ -93,7 +93,7 @@ pub(crate) fn forecast_on(body: &Brep, glue: Option<&Glue>, params: &MeshParams,
     let s = surface::mesh_surface(body, &doms, &f, params.max_elements, crate::MAX_RECONCILE, 1, tol)?;
     let balls: Vec<Ball> = s.tris.iter().map(|&(_, t)| tri_ball(s.pos[t[0] as usize], s.pos[t[1] as usize], s.pos[t[2] as usize])).collect();
     let grid = BallGrid::new(balls.clone(), lo, hi);
-    let prot = protection(body, &s, &balls, &grid, lo, hi, tol)?;
+    let prot = protection(body, glue, &f, &s, &balls, &grid, lo, hi, tol)?;
     let ws = prot.wall_sources();
     let mut notes: Vec<(f64, [u32; 2], Vec3, f64)> = Vec::new();
     for (w, (&face, hit)) in ws.iter().zip(prot.walls.iter()) {

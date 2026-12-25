@@ -358,6 +358,11 @@ pub enum Refusal {
     /// VOLMESH-LIP (LEDGER SR1565): the surface settled only by withholding `withheld` boundary splits (the chains frozen
     /// at [`MAX_RECONCILE`]) and the element at `at` then has a dihedral angle under [`BAND_DIHEDRAL_DEG`].
     FrozenBand { withheld: u32, degrees: f64, at: Vec3 },
+    /// NARROW-GAP (LEDGER SR1678): two bodies' faces (their Ids) that share no whole face come so near at `at` that their triangles cross still
+    /// at `size` mm: they touch along a line, or all but.
+    GapCloses { faces: [Id; 2], at: Vec3, size: f64 },
+    /// NARROW-GAP (LEDGER SR1678): the two bodies of the shared face `face` do not have the same triangles on it, near `at`; no such mesh is given.
+    SharedFaceDiffers { face: Id, at: Vec3 },
     /// FEAROUNDHOLE (LEDGER SR1408): the caller's watch ([`mesh_general_watched`]) answered false in round `round`; no
     /// mesh, nothing held.
     Stopped { round: u32 },
@@ -446,6 +451,16 @@ impl fmt::Display for Refusal {
             Refusal::FrozenBand { withheld, degrees, at } => write!(
                 f,
                 "FrozenBand: the surface settled only with {withheld} boundary splits withheld, and an element at ({:.3}, {:.3}, {:.3}) then has a {degrees:.2} degree dihedral angle, under the {BAND_DIHEDRAL_DEG} degrees such a mesh must keep; mesh with another h",
+                at.x, at.y, at.z
+            ),
+            Refusal::GapCloses { at, size, .. } => write!(
+                f,
+                "GapCloses: two bodies come together near ({:.3}, {:.3}, {:.3}) without sharing a whole face there (their meshes cross still at a size of {size:.3} mm); leave a clear gap between them, or make them touch on a whole face",
+                at.x, at.y, at.z
+            ),
+            Refusal::SharedFaceDiffers { at, .. } => write!(
+                f,
+                "SharedFaceDiffers: the two bodies' meshes do not match on the face they share, near ({:.3}, {:.3}, {:.3}); mesh with another size",
                 at.x, at.y, at.z
             ),
             Refusal::Stopped { round } => write!(f, "Stopped: meshing was stopped in round {round}; there is no mesh"),

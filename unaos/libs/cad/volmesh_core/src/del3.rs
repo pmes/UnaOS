@@ -312,6 +312,51 @@ impl Del {
         Ok(Insert::New(pid))
     }
 
+    /// NARROW-GAP (LEDGER SR1678): the tetrahedra `old` taken out and `new` put in (each positive, filling the same space but for flat pieces of its
+    /// border): linked to each other and to what stood round the old ones; a face with nothing against it has no neighbour. `fresh` is then `new`.
+    pub fn replace(&mut self, old: &[u32], new: &[[u32; 4]]) {
+        let key = |v: [u32; 4], i: usize| {
+            let mut k = [v[(i + 1) % 4], v[(i + 2) % 4], v[(i + 3) % 4]];
+            k.sort_unstable();
+            k
+        };
+        // What waits for a neighbour: each outer face, by its tetrahedron.
+        let mut open: BTreeMap<[u32; 3], (u32, usize)> = BTreeMap::new();
+        for &t in old {
+            for n in self.tn[t as usize] {
+                if n != NONE && !old.contains(&n) {
+                    let j = self.tn[n as usize].iter().position(|&m| m == t).unwrap_or(0);
+                    self.tn[n as usize][j] = NONE;
+                    open.insert(key(self.tv[n as usize], j), (n, j));
+                }
+            }
+            self.alive[t as usize] = false;
+        }
+        self.live = self.live + new.len() - old.len();
+        self.fresh.clear();
+        for &v in new {
+            let t = self.tv.len() as u32;
+            self.tv.push(v);
+            self.tn.push([NONE; 4]);
+            self.alive.push(true);
+            self.mark.push(0);
+            self.fresh.push(t);
+            for i in 0..4 {
+                match open.remove(&key(v, i)) {
+                    Some((n, j)) => {
+                        self.tn[n as usize][j] = t;
+                        self.tn[t as usize][i] = n;
+                    }
+                    None => {
+                        open.insert(key(v, i), (t, i));
+                    }
+                }
+            }
+        }
+        self.last = self.fresh.first().copied().unwrap_or(self.last);
+        self.free.extend(old);
+    }
+
     /// Every face of a live tetrahedron, keyed by its sorted vertices: the (up to) two tetrahedra sharing it.
     pub fn faces(&self) -> BTreeMap<[u32; 3], [u32; 2]> {
         let mut m: BTreeMap<[u32; 3], [u32; 2]> = BTreeMap::new();

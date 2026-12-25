@@ -1,0 +1,22 @@
+go-red sr1678-2-one-body-not-turned: volmesh_core/src/general.rs
+- if let Some(g) = glue.filter(|g| g.lone) {
++ if let Some(g) = glue.filter(|g| g.lone && g.parts[0].faces.len() < 14) {
+tests: -p volmesh_core --test gap
+rc=101
+test a_square_peg_has_the_surface_meshs_own_triangles_on_the_shared_rim ... FAILED
+thread 'a_square_peg_has_the_surface_meshs_own_triangles_on_the_shared_rim' (21004) panicked at unaos/libs/cad/volmesh_core/tests/gap.rs:111:106:
+test result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 6.07s
+error: test failed, to rerun pass `-p volmesh_core --test gap`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/gap.rs:111:106:
+called `Result::unwrap()` on an `Err` value: Mesh(SharedFaceDiffers { face: Id(1099511627802), at: Vec3 { x: 6.918452025197559, y: -4.875, z: 14.0 } })
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_square_peg_has_the_surface_meshs_own_triangles_on_the_shared_rim
+
+test result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 6.07s
+
+warning: constant `MAX_ST
+restored byte for byte by sha256: True

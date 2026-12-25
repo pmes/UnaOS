@@ -136,6 +136,10 @@ pub(crate) struct Glue<'a> {
     pub sides: Vec<((usize, u32), Option<(usize, u32)>)>,
     pub volume: f64,
     pub tol: Tol,
+    /// NARROW-GAP (LEDGER SR1678): this is one body of the glue by itself ([`Glue::alone`]).
+    pub lone: bool,
+    /// Each body's own box (`general::setup`'s), filled by [`glued`].
+    pub boxes: Vec<(Vec3, Vec3)>,
 }
 
 /// The general road's inside test: one body's `point_in_solid`, or inside any body of the glue (on a boundary, or
@@ -224,7 +228,7 @@ impl<'a> Glue<'a> {
                 }
             }
         }
-        let mut g = Glue { arena: Brep::new(), parts, sides: Vec::new(), volume, tol };
+        let mut g = Glue { arena: Brep::new(), parts, sides: Vec::new(), volume, tol, lone: false, boxes: Vec::new() };
         for b in 0..parts.len() {
             g.add(b, tol);
         }
@@ -453,6 +457,23 @@ impl<'a> Glue<'a> {
         matches!(point_in_solid(self.parts[other], c, self.tol), Ok(Where::Inside)).then_some(other as u32 + 1)
     }
 
+    /// NARROW-GAP (LEDGER SR1678): body `k` by itself: the arena's faces and edges, and `k` alone for what lies inside.
+    pub fn alone(&self, k: usize) -> Glue<'a> {
+        Glue { arena: self.arena.clone(), parts: &self.parts[k..=k], sides: self.sides.clone(), volume: 0.0, tol: self.tol, lone: true, boxes: Vec::new() }
+    }
+
+    /// Whether arena face `face` bounds body `k`.
+    pub fn bounds(&self, face: u32, k: usize) -> bool {
+        let (a, z) = &self.sides[face as usize];
+        a.0 == k || z.is_some_and(|z| z.0 == k)
+    }
+
+    /// Whether arena faces `f` and `g` bound a body in common.
+    pub fn together(&self, f: u32, g: u32) -> bool {
+        let (a, z) = &self.sides[f as usize];
+        self.bounds(g, a.0) || z.is_some_and(|z| self.bounds(g, z.0))
+    }
+
     /// Whether arena face `face` is shared by two bodies.
     pub fn shared(&self, face: u32) -> bool {
         self.sides[face as usize].1.is_some()
@@ -531,12 +552,14 @@ fn glued<'a>(bodies: &'a [&'a Brep], params: &MeshParams, field: &SizeField, tol
         return Err(BondRefusal::Mesh(Refusal::BadParam("a face size on glued bodies")));
     }
     let (mut lo, mut hi) = (Vec3::splat(f64::INFINITY), Vec3::splat(f64::NEG_INFINITY));
+    let mut boxes = Vec::new();
     for (body, b) in bodies.iter().enumerate() {
         let (_, _, l, h) = general::setup(b, params, field, tol).map_err(|refusal| BondRefusal::Body { body, refusal })?;
+        boxes.push((l, h));
         lo = Vec3::new(lo.x.min(l.x), lo.y.min(l.y), lo.z.min(l.z));
         hi = Vec3::new(hi.x.max(h.x), hi.y.max(h.y), hi.z.max(h.z));
     }
-    let g = Glue::new(bodies, tol)?;
+    let g = Glue { boxes, ..Glue::new(bodies, tol)? };
     let read = || -> Result<general::Start, Refusal> {
         let f = crate::surface::resolve(&g.arena, params.h, field, tol)?;
         let doms: Vec<_> = (0..g.arena.faces.len()).map(|i| crate::surface::face_dom(&g.arena, i, tol)).collect::<Result<_, _>>()?;

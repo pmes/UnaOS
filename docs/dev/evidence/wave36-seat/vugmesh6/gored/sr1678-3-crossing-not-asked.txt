@@ -1,0 +1,13 @@
+go-red sr1678-3-crossing-not-asked: volmesh_core/src/protect.rs
+- if crosses([pa, pb, pc], [qa, qb, qc])? {
++ if false && crosses([pa, pb, pc], [qa, qb, qc])? {
+tests: -p volmesh_core --test gap
+rc=101
+test a_pin_in_a_clear_hole_is_meshed_wherever_it_stands ... FAILED
+thread 'a_pin_in_a_clear_hole_is_meshed_wherever_it_stands' (22427) panicked at unaos/libs/cad/volmesh_core/tests/gap.rs:99:63:
+test result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 6.16s
+error: test failed, to rerun pass `-p volmesh_core --test gap`
+error: 1 target failed:
+panicked at unaos/libs/cad/volmesh_core/tests/gap.rs:99:63:
+called `Result::unwrap_err()` on an `Ok` value: BondedMesh { bodies: [BodyPart { mesh: VolMesh { nodes: [Vec3 { x: -12.0, y: 12.0, z: 4.999999999999998 }, Vec3 { x: -8.399999999999991, y: 12.0, z: 3.5540000000000096 }, Vec3 { x: -9.0, y: 9.0, z: 3.0 }, Vec3 { x: -12.0, y: 12.0, z: 2.499999999999999 }, Vec3 { x: -9.199999999999996, y: -4.799999999999987, z: 0.0 }, Vec3 { x: -6.0, y: -3.0, z: 3.0 }, Vec3 { x: -4.800000000000019, y: -4.800
+restored byte for byte by sha256: True
