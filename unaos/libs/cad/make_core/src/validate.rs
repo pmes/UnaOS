@@ -111,6 +111,8 @@ pub enum Refusal {
     BarTooWide { at: usize, tool: u32, across: f64, dmin: f64 },
     /// The hole widens again at `z`, further in than its mouth.
     Undercut { z: f64 },
+    /// MAKE-PART-OFF (SR1967): a move after the part was cut off the bar: nothing holds it.
+    PartedOff { at: usize },
     // MAKE-PRINT (SR1961): a printed part's.
     /// The layer whose underside is at `z` hangs over `area` of its `of`.
     Hangs { z: f64, area: f64, of: f64 },
@@ -307,6 +309,7 @@ impl Refusal {
             | Refusal::InChuck { at, .. }
             | Refusal::PastCentre { at, .. }
             | Refusal::BarTooWide { at, .. }
+            | Refusal::PartedOff { at }
             | Refusal::CutTooDeep { at, .. }
             | Refusal::Gouge { at, .. } => Some(at),
             _ => None,

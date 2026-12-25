@@ -90,6 +90,8 @@ pub enum ToolKind {
     /// MAKE-TURN-INSIDE (SR1966): a lathe's boring bar. `dc` twice the nose's radius, `sig` the leading edge's angle in DEGREES, `ramp_deg` the
     /// width of the least hole it goes into; [`Tool::boring`].
     Boring,
+    /// MAKE-PART-OFF (SR1967): a lathe's parting blade: `dc` how wide it is, `lf` how deep it reaches.
+    Parting,
 }
 
 /// A tool, its fields named by ISO 13399's property symbols.

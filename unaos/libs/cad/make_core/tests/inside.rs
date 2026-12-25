@@ -83,3 +83,37 @@ fn a_bar_that_would_spoil_something_is_refused() {
     setup_check(&p, &m, &Setup { chuck: 20.0, ..Setup::default() }, MM, &mut bad);
     assert!(bad.contains(&Refusal::NotCheckable { what: "a drill off the centre" }), "{bad:?}");
 }
+
+/// MAKE-PART-OFF (SR1967): a blade past the centre, deeper than it reaches, into the part, and anything at all after it.
+#[test]
+fn a_blade_that_would_spoil_something_is_refused() {
+    let mut m = lathe(95.0);
+    m.tools.push(Tool { number: 3, kind: ToolKind::Parting, dc: 3.0, lf: 22.0, apmx: 22.0, nof: 1, sig: 0.0, ramp_deg: None, centre_cutting: None });
+    m.loaded = Some(3);
+    // The sleeve is 40 long, its bar held 20 at -80: the blade's corner on the chuck's side at -43.
+    let run = |m: &Machine, way: &[(f64, f64, bool)]| {
+        let mut p = Program::new(Units::Mm);
+        p.moves.extend([Move::Lathe, Move::Spindle(Spin::Cw(600.0))]);
+        p.moves.extend(way.iter().map(|&(z, x, fast)| {
+            let to = Vec3::new(x, 0.0, z);
+            if fast { Move::Rapid { to } } else { Move::Linear { to, feed: 30.0 } }
+        }));
+        let lim = Limits { cell: None, max_cells: 1 << 22, max_work: 1 << 40, part_err: 0.02, of: None };
+        verify(&p, m, &Setup { chuck: 20.0, ..Setup::default() }, &sleeve(20.0), &lim, MM)
+    };
+    let good = [(-43.0, 21.0, true), (-43.0, -1.5, false), (-43.0, 21.0, true)];
+    let c = run(&m, &good).unwrap();
+    assert!((c.removed() / (PI * 400.0 * 3.0) - 1.0).abs() < 0.01, "{}", c.removed());
+    // The solid middle of what came free is left on, and none of the bar.
+    assert!((c.left() / (PI * (64.0 * 20.0 + 49.0 * 20.0)) - 1.0).abs() < 0.01, "{}", c.left());
+    let at = |i: usize, q| { let mut w = good; w[i] = q; run(&m, &w) };
+    assert!(matches!(at(1, (-43.0, -1.6, false)), Err(Refusal::PastCentre { past, .. }) if (past - 0.1).abs() < 1e-9));
+    m.tools[2].lf = 21.0;
+    assert!(matches!(run(&m, &good), Err(Refusal::TooDeepForTool { tool: 3, deep, .. }) if deep == 21.5));
+    m.tools[2].lf = 22.0;
+    assert!(matches!(run(&m, &[(-42.9, 21.0, true), (-42.9, -1.0, false)]), Err(Refusal::Gouge { deep, .. }) if deep > 0.05 && deep <= 0.12));
+    assert!(matches!(run(&m, &[(-60.5, 21.0, true), (-60.5, -1.0, false)]), Err(Refusal::InChuck { .. })));
+    let mut more = good.to_vec();
+    more.extend([(-50.0, 21.0, true), (-50.0, 15.0, false)]);
+    assert!(matches!(run(&m, &more), Err(Refusal::PartedOff { at: 6 })), "{:?}", run(&m, &more).err());
+}

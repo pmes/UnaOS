@@ -337,7 +337,7 @@ pub fn verify_after(
             return Err(Refusal::CheckTooLarge { needs: fc.work, max: limits.max_work });
         }
         let h = crate::lathe::hold(p, m, part, limits, fc.cell, tol, watch)?;
-        let unchecked = crate::lathe::unchecked(h.sees, fc.cell);
+        let unchecked = crate::lathe::unchecked(h.sees, fc.cell, h.parted);
         let f = Found { removed: h.removed, left: h.left, cell: fc.cell, sees_face: h.sees, ..Found::default() };
         return Ok(Checked::new(p, m, stats, f, unchecked, limits.of, tol));
     }

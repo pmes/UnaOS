@@ -10,6 +10,11 @@
 //!
 //! [`bore`] is [`crate::lathe::turn`]'s road on the outline seen from the metal's side: a radius `r` stands as `big - r`, and widening a hole
 //! is then taking a shaft down. A hole wider inside than at its mouth has no such road and is refused, as the bar could not follow it.
+//!
+//! [`part_off`] (MAKE-PART-OFF, LEDGER SR1967) feeds a blade ([`ToolKind::Parting`]) in behind the part, its corner on the part's side running
+//! down the part's own back face: to a stub the caller states, or past the centre line by a stated amount, never by more than half the
+//! blade's width. Its program point is the corner on the chuck's side, the one that touches a faced end. Nothing holds the part after it, so nothing may
+//! follow; and what stood behind it stays in the chuck, so a side cut later does not find it.
 
 use libm::{fabs, sin, tan};
 
@@ -18,7 +23,7 @@ use crate::lathe::{bar, below, chain, clear, clip, to_segment};
 use crate::machine::{Machine, MachineKind, Tool, ToolKind};
 use crate::program::{Move, Program, Spin};
 use crate::validate::Refusal;
-use alloc::{format, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 
 /// A boring bar's shape: its nose's radius, its leading edge's angle in radians, square to the way in or leaning back from it (one that leans
 /// ahead of the nose is not taken: how far ahead it reaches is not among its figures), and the width of the least hole it goes into.
@@ -62,7 +67,7 @@ fn mm(m: &Machine) -> &'static str {
     if m.units == crate::Units::Inch { "inch" } else { "mm" }
 }
 
-fn head(m: &Machine, tool: u32, said: alloc::string::String, rpm: f64) -> Program {
+fn head(m: &Machine, tool: u32, said: String, rpm: f64) -> Program {
     let mut p = Program::new(m.units);
     p.moves.push(Move::Lathe);
     p.moves.push(Move::Comment(format!("X is the radius in {}, Z runs along the bar from the finished end face, away from the chuck", mm(m))));
@@ -112,6 +117,57 @@ pub fn drill(to: f64, peck: f64, tool: u32, feed: f64, rpm: f64, m: &Machine, to
         (last, z) = (Some(next), next);
     }
     p.moves.push(Move::Rapid { to: at(ahead, out) });
+    p.moves.push(Move::Spindle(Spin::Off));
+    Ok(p)
+}
+
+/// How a part is cut off its bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ends {
+    /// A stub this wide is left for a person to break or saw.
+    Stub(f64),
+    /// The blade goes this far past the centre line.
+    Past(f64),
+}
+
+/// How far past the centre line a blade `width` wide may go: half of itself. What is left of the metal there is behind its edge.
+pub fn most_past(width: f64) -> f64 {
+    0.5 * width
+}
+
+/// The part, `long` from its finished end, cut off the bar behind it. `feed` a turn.
+pub fn part_off(long: f64, ends: Ends, tool: u32, feed: f64, rpm: f64, m: &Machine, tol: Tol) -> Result<Program, Refusal> {
+    let bad = |what| Refusal::BadParameter { what };
+    if m.kind != MachineKind::Lathe2 {
+        return Err(Refusal::NotThisMachine { at: 0, lathe: false });
+    }
+    let (big, _, front) = bar(m).ok_or(bad("no round bar"))?;
+    let t = m.tool(tool).ok_or(Refusal::UnknownTool { at: 0, tool })?;
+    if t.kind != ToolKind::Parting || !(t.dc > tol.lin) {
+        return Err(bad("not a parting tool"));
+    }
+    if !(feed > 0.0 && rpm > 0.0) {
+        return Err(bad("feed or speed not positive"));
+    }
+    let x = match ends {
+        Ends::Stub(d) if d > tol.lin && d < 2.0 * big => 0.5 * d,
+        Ends::Stub(_) => return Err(bad("the stub")),
+        Ends::Past(p) if p >= 0.0 && p <= most_past(t.dc) + tol.lin => -p,
+        Ends::Past(_) => return Err(bad("past the centre")),
+    };
+    let c = clear(m);
+    let said = |v: f64| crate::gcode::said(v);
+    let mut p = head(m, tool, format!("tool {tool}: a parting blade {} {} wide, zeroed at its corner on the chuck's side", said(t.dc), mm(m)), rpm);
+    p.moves.push(Move::Comment(match ends {
+        Ends::Stub(d) => format!("a stub {} {} thick is left to hold the part", said(d), mm(m)),
+        Ends::Past(_) => String::from("the part comes free at the end of this cut"),
+    }));
+    let (z, out) = (-long - t.dc, big + c);
+    let at = |z: f64, x: f64| Vec3::new(x, 0.0, z);
+    p.moves.push(Move::Rapid { to: at(front.max(0.0) + c, out) });
+    p.moves.push(Move::Rapid { to: at(z, out) });
+    p.moves.push(Move::Linear { to: at(z, x), feed: feed * rpm });
+    p.moves.push(Move::Rapid { to: at(z, out) });
     p.moves.push(Move::Spindle(Spin::Off));
     Ok(p)
 }
@@ -277,6 +333,16 @@ impl Hull {
     /// A drill `r` in radius whose point is a cone `cone` high, its point from `a` to `b`.
     pub(crate) fn drill(r: f64, cone: f64, a: Vec2, b: Vec2) -> Hull {
         Hull::of(0.0, [a, b].into_iter().flat_map(|c| [c, c + Vec2::new(cone, r), c + Vec2::new(cone, -r), c + Vec2::new(FAR, r), c + Vec2::new(FAR, -r)]).collect())
+    }
+
+    /// A parting blade `w` wide, its corner on the chuck's side from `a` to `b`.
+    pub(crate) fn blade(w: f64, a: Vec2, b: Vec2) -> Hull {
+        Hull::of(0.0, [a, b].into_iter().flat_map(|c| [c, c + Vec2::new(w, 0.0), c + Vec2::new(0.0, FAR), c + Vec2::new(w, FAR)]).collect())
+    }
+
+    /// Everything on the chuck's side of `z`.
+    pub(crate) fn behind(z: f64) -> Hull {
+        Hull::of(0.0, alloc::vec![Vec2::new(z, -FAR), Vec2::new(z, FAR), Vec2::new(-FAR, FAR), Vec2::new(-FAR, -FAR)])
     }
 
     /// The signed distance of `p`: negative inside, by at least how deep.

@@ -299,6 +299,7 @@ fn ops(r: &mut Replay, lent: &Lent, built: &dyn Fn(&str) -> bool, mut cur: Optio
     let doc = lent.doc;
     let mt = make_core::Tol { lin: tol.lin, ang: tol.ang };
     let (mut program, mut all, mut moves): (Option<Program>, bool, Vec<crate::make::OpMoves>) = (None, true, Vec::new());
+    let mut parted = false;
     for i in range.0..range.1 {
         let s = &doc.stmts[i];
         let (id, on) = match s {
@@ -316,6 +317,13 @@ fn ops(r: &mut Replay, lent: &Lent, built: &dyn Fn(&str) -> bool, mut cur: Optio
             all = false;
             continue;
         }
+        // MAKE-PART-OFF (SR1967): nothing holds the part after it.
+        if parted {
+            fail(r, line, id, Fault::Follow(String::from(crate::turning::PARTED)));
+            all = false;
+            continue;
+        }
+        parted = matches!(s, Stmt::From { op: crate::follow::FromOp::PartOff { .. }, .. });
         // MAKE-FOLLOW (SR1957): a short form's figures are the design's, as it stands now.
         let made: Result<(Program, Vec<String>, Option<Frame>), Fault> = match s {
             Stmt::Op { op, .. } => make_core::generate(op, m, mt).map(|p| (p, Vec::new(), None)).map_err(Fault::Make),

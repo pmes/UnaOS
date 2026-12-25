@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! MAKE-TURN-INSIDE (LEDGER SR1966): a hole drilled on a lathe's centre line and bored to the design's.
+//! MAKE-TURN-INSIDE (LEDGER SR1966): a hole drilled on a lathe's centre line and bored to the design's. MAKE-PART-OFF (SR1967): the part cut
+//! off its bar.
 
 use core::f64::consts::PI;
 use doc_core::make::{MakeFault, check_make, limits};
@@ -159,4 +160,60 @@ drill oil on=cross peck=4 tool=1 feed=200 plunge=100 rpm=3000
     let c = doc_core::make::check_sides(&d, &r, &limits(1 << 36), &mut |_| true).unwrap_or_else(|e| panic!("{}", e.words()));
     // From r 20 to r 12, the two round faces' dish next to nothing at this width.
     near(c[1].removed(), PI * 4.0 * 8.0, 0.06, "the cross hole");
+}
+
+/// The blade's cut behind the bushing, and that what is left on is then the part's own: nothing of the bar.
+#[test]
+fn a_bushing_is_cut_off_its_bar() {
+    let t = kept("05-bushing-off");
+    let (r, c) = go(&t);
+    let c = c.unwrap_or_else(|e| panic!("{}: {}", e.id, e.words()));
+    // A ring from the bar's r 22 to the drilled r 7, 3 wide, less what the turning and the boring took of it, 0.4 past the end; and what the
+    // drill's point left standing where it narrows, from 51.79 to 53 in.
+    let k = (59.0f64).to_radians().tan();
+    let (h, low) = (53.0 - (56.0 - 7.0 / k), 3.0 * k);
+    let want = PI * (22.0 * 22.0 - 49.0) * 3.0 - PI * (22.0 * 22.0 - 400.0) * 0.4 - PI * (64.0 - 49.0) * 0.4 + PI * h * (49.0 - (49.0 + 7.0 * low + low * low) / 3.0);
+    near(c.removed() - removed(&without(&t, "part_off ")), want, 0.01, "the blade's cut");
+    assert!(c.left() < 40.0, "{}", c.left());
+    let p = r.program.unwrap();
+    let last = p.moves.iter().filter_map(|m| if let Move::Linear { to, .. } = m { Some(*to) } else { None }).next_back().unwrap();
+    assert!((last.x + 0.2).abs() < 1e-9 && (last.z + 53.0).abs() < 1e-9, "{last:?}");
+    assert!(c.unchecked().iter().any(|w| w.starts_with("the part comes free of the bar")) && !c.unchecked().iter().any(|w| w.starts_with("the part is not cut")));
+    assert_eq!(write(&read(&t).unwrap()), t);
+    // By a stub, only as far as the stub: here the hole is wider than it.
+    assert!(go(&swap(&t, "past=0.2", "stub=3")).1.is_ok());
+    let no = |a: &str, b: &str| refused(&swap(&t, a, b));
+    assert_eq!(no("past=0.2", "past=1.6"), "past= takes 0 mm to half the blade's width; change it");
+    assert_eq!(no("past=0.2", "stub=0"), "stub= takes more than 0 mm and less than the bar is wide; change it, or use past= to cut right through");
+    assert!(no(" past=0.2", "").starts_with("say how the cut ends") && no("past=0.2", "past=0.2 stub=2").starts_with("say how the cut ends"));
+    assert_eq!(no("width=3 lf=25", "width=3 lf=20"), "move 9 cuts 22.2 mm deep, and tool 4 is 20 mm long; use a longer tool, or cut less deep");
+    assert!(no("chuck=25", "chuck=38").contains("into the length the chuck holds"));
+    assert!(no("past=0.2 tool=4", "past=0.2 tool=1").starts_with("that tool is no parting blade"));
+    // Nothing after it on its side.
+    let bore = t.lines().find(|l| l.starts_with("bore ")).unwrap().to_string();
+    let late = format!("{}{bore}\n", without(&t, "bore "));
+    assert_eq!(refused(&late), "the step before it cuts the part off its bar, and nothing holds it after that; put this one before it, or on a side of its own");
+}
+
+/// A stud cut to a stub, then turned over and drilled from its back: the bar that stood there is not in the drill's way, the stub is.
+#[test]
+fn the_bar_behind_a_cut_is_gone_for_the_next_side() {
+    let t = kept("05-stud-off");
+    let d = read(&t).unwrap();
+    let all = |t: &str| {
+        let d = read(t).unwrap();
+        let r = replay(&d, d.tol);
+        assert!(r.failures.is_empty(), "{:?}", r.failures.iter().map(|f| (&f.id, f.fault.words())).collect::<Vec<_>>());
+        doc_core::make::check_sides(&d, &r, &limits(1 << 36), &mut |_| true).map_err(|e| e.words())
+    };
+    let c = all(&t).unwrap();
+    assert_eq!(replay(&d, d.tol).notes.iter().map(|n| &n.2[..]).collect::<Vec<_>>(), ["a stub 3 mm thick holds the part when the cut ends; break it or saw it, and dress the part's end"]);
+    near(c[1].removed(), PI * 6.25 * 8.0, 0.05, "the hole in its back");
+    // The stub, r 1.5 and the blade's 3 high, is still on the part: cut through, it is not.
+    let through = all(&swap(&t, "stub=3", "past=0")).unwrap();
+    near(c[0].left() - through[0].left(), PI * 2.25 * 3.0, 0.05, "the stub");
+    // Not cut off, the bar is still there, longer than the drill.
+    let e = all(&without(&t, "part_off ")).map(|c| c[1].removed());
+    println!("not cut off: {e:?}");
+    assert!(e.is_err());
 }

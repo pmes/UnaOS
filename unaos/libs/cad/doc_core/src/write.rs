@@ -338,6 +338,12 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 w.f("apmx", t.apmx);
                 return;
             }
+            if t.kind == make_core::ToolKind::Parting {
+                // MAKE-PART-OFF (SR1967)
+                w.f("width", t.dc);
+                w.f("lf", t.lf);
+                return;
+            }
             w.f("dc", t.dc);
             if t.kind == make_core::ToolKind::Chamfer {
                 // MAKE-SINK-BEVEL (SR1965): the angle in degrees as it was written, to the last figure that a turn keeps.
@@ -488,6 +494,23 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 w.f("rpm", *rpm);
                 return;
             }
+            // MAKE-PART-OFF (SR1967)
+            if let FromOp::PartOff { stub, past, flip, tool, feed, rpm } = op {
+                w.head("part_off", id);
+                w.w("on", on);
+                for (k, v) in [("stub", stub), ("past", past)] {
+                    if let Some(v) = v {
+                        w.f(k, *v);
+                    }
+                }
+                if *flip {
+                    w.w("flip", "yes");
+                }
+                w.u("tool", *tool as u64);
+                w.f("feed", *feed);
+                w.f("rpm", *rpm);
+                return;
+            }
             if let FromOp::Bore { step, leave, chord, to, flip, tool, feed, finish, rpm } = op {
                 w.head("bore", id);
                 w.w("on", on);
@@ -520,7 +543,7 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 FromOp::Drill { tool, feeds, .. } => ("drill", None, tool, feeds),
                 FromOp::Pocket { chord, tool, feeds, .. } => ("pocket", Some(chord), tool, feeds),
                 FromOp::Contour { chord, tool, feeds } => ("contour", Some(chord), tool, feeds),
-                FromOp::Turn { .. } | FromOp::Centre { .. } | FromOp::Bore { .. } | FromOp::Slice { .. } | FromOp::Sink { .. } | FromOp::Bevel { .. } => return,
+                FromOp::Turn { .. } | FromOp::Centre { .. } | FromOp::PartOff { .. } | FromOp::Bore { .. } | FromOp::Slice { .. } | FromOp::Sink { .. } | FromOp::Bevel { .. } => return,
             };
             w.head(verb, id);
             w.w("on", on);

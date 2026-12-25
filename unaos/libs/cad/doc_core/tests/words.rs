@@ -198,13 +198,13 @@ fn every_machining_step_that_gives_no_program_says_what_to_change() {
         M::NotThisMachine { at: 0, lathe: true }, M::NotThisMachine { at: 0, lathe: false }, M::ChuckNotSaid, M::InChuck { at: 3, past: 0.5 }, M::PastCentre { at: 3, past: 0.5 },
         M::WallTooSteep { z: -20.0, wall: 90.0, edge: 32.0, back: true }, M::WallTooSteep { z: -20.0, wall: 90.0, edge: 72.5, back: false }, M::GrooveTooNarrow { z: -20.0, nose: 0.4 },
         M::BarTooThin { by: 0.5 }, M::BarTooShort { by: 0.5 }, M::CutTooDeep { at: 3, tool: 1, deep: 3.0, max: 2.0 },
-        M::HoleTooNarrow { tool: 3, hole: 8.0, dmin: 11.0 }, M::BarTooWide { at: 3, tool: 3, across: 9.0, dmin: 11.0 }, M::Undercut { z: -20.0 }, M::NotCheckable { what: "a drill off the centre" },
+        M::HoleTooNarrow { tool: 3, hole: 8.0, dmin: 11.0 }, M::BarTooWide { at: 3, tool: 3, across: 9.0, dmin: 11.0 }, M::Undercut { z: -20.0 }, M::PartedOff { at: 3 }, M::NotCheckable { what: "a drill off the centre" },
         M::Hangs { z: 12.4, area: 35.0, of: 210.0 }, M::PlasticOff { z: 12.4, laid: 3.0, holds: 9.0 }, M::PlasticOutside { at: 3, z: 12.4 }, M::NotCheckable { what: "no printing figures" },
     ];
     let n = all.len();
     for w in ["stock size not positive", "stepover outside (0, DC]", "stepover not positive", "tool radius not positive", "rest tool not smaller than the first", "ramp angle outside (0, 90) degrees",
         "face rectangle min above max", "cell not positive", "non-finite vertex", "machine is not an FDM printer", "empty triangle soup", "tool number repeated", "envelope outside axis travel",
-        "envelope min above max", "axis min above max", "axis limit not positive", "fewer than 3 points", "edge reverses", "no round bar", "not a turning tool", "not a boring tool", "not a drill", "nothing to bore", "the stretch to turn", "where the stretch starts", "feed or speed not positive", "overhang outside [0, 90)", "air negative", "something new"] {
+        "envelope min above max", "axis min above max", "axis limit not positive", "fewer than 3 points", "edge reverses", "no round bar", "not a turning tool", "not a boring tool", "not a drill", "not a parting tool", "the stub", "past the centre", "nothing to bore", "the stretch to turn", "where the stretch starts", "feed or speed not positive", "overhang outside [0, 90)", "air negative", "something new"] {
         all.push(M::BadParameter { what: w });
     }
     for (i, m) in all.into_iter().enumerate() {

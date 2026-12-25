@@ -65,7 +65,7 @@ pub(super) fn op_stmt(verb: &str, f: &mut Fields) -> Result<Read, Refusal> {
         "pocket" => !typed(&["outline", "islands", "top", "depth"]),
         "slice" => !typed(&["triangles"]), // MAKE-PRINT (SR1961)
         "countersink" | "counterbore" | "bevel" => true, // MAKE-SINK-BEVEL (SR1965)
-        "bore" => true, // MAKE-TURN-INSIDE (SR1966)
+        "bore" | "part_off" => true, // MAKE-TURN-INSIDE (SR1966), MAKE-PART-OFF (SR1967)
         "turn" => true, // MAKE-TURN (SR1959): it has no typed form
         _ => false,
     };
@@ -106,11 +106,15 @@ fn from_op(verb: &str, f: &mut Fields) -> Result<crate::follow::FromOp, Refusal>
         });
     }
     // MAKE-TURN-INSIDE (SR1966)
-    if verb == "bore" || (verb == "drill" && f.items.iter().any(|it| it.key == "to")) {
+    if verb == "bore" || verb == "part_off" || (verb == "drill" && f.items.iter().any(|it| it.key == "to")) {
         let line = f.line;
         let flip = |f: &mut Fields| f.opt("flip").map(|v| pick(&v, "flip", line, &YESNO)).transpose().map(|v| v.unwrap_or(false));
         if verb == "drill" {
             return Ok(FromOp::Centre { to: f.f64("to")?, peck: f.f64("peck")?, flip: flip(f)?, tool: f.u32("tool")?, feed: f.f64("feed")?, rpm: f.f64("rpm")? });
+        }
+        if verb == "part_off" {
+            let one = |f: &mut Fields, k: &'static str| f.opt(k).map(|v| num(&v, k, line)).transpose();
+            return Ok(FromOp::PartOff { stub: one(f, "stub")?, past: one(f, "past")?, flip: flip(f)?, tool: f.u32("tool")?, feed: f.f64("feed")?, rpm: f.f64("rpm")? });
         }
         return Ok(FromOp::Bore {
             step: f.f64("step")?,
@@ -348,6 +352,10 @@ pub(super) fn tool_stmt(f: &mut Fields) -> Result<Stmt, Refusal> {
     let kind = f.pick("kind", &TOOL_KINDS)?;
     if kind == make_core::ToolKind::Turning {
         turning_tool(f, number) // MAKE-TURN (SR1959)
+    } else if kind == make_core::ToolKind::Parting {
+        // MAKE-PART-OFF (SR1967): `kind=parting width=<the blade's> lf=<how deep it reaches>`.
+        let (dc, lf) = (f.f64("width")?, f.f64("lf")?);
+        Ok(Stmt::Tool(Tool { number, kind, dc, lf, apmx: lf, nof: 1, sig: 0.0, ramp_deg: None, centre_cutting: None }))
     } else if kind == make_core::ToolKind::Boring {
         // MAKE-TURN-INSIDE (SR1966): `kind=boring re=<nose radius> lead=<deg> dmin=<the least hole it goes into> lf= apmx=`.
         let (re, lead, dmin, lf, apmx) = (f.f64("re")?, f.f64("lead")?, f.f64("dmin")?, f.f64("lf")?, f.f64("apmx")?);

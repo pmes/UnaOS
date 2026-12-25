@@ -16,6 +16,9 @@
 //! MAKE-TURN-INSIDE (SR1966): `drill <id> on=<revolve> to=<mm> peck= [flip=yes] tool= feed= rpm=` on the centre line, `to=` where its point
 //! stops, from the free end; then `bore <id> on=<revolve> step= leave= chord= [to=<mm>] [flip=yes] tool= feed= finish= rpm=`, the hole in the
 //! middle read from the body as the outside is, with a tool of `kind=boring re= lead= dmin= lf= apmx=`.
+//!
+//! MAKE-PART-OFF (SR1967): `part_off <id> on=<revolve> stub=<mm> | past=<mm> [flip=yes] tool= feed= rpm=`, the last step of its side, with a tool of
+//! `kind=parting width= lf=`: the blade runs down the part's back face.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -27,6 +30,9 @@ use brep_core::{Brep, Frame, Surface};
 use make_core::lathe::Turn;
 use make_core::{Machine, Program, Vec2};
 use sketch_core::{Arc2, Edge, EntityId, Loop};
+
+/// Why no step comes after a part is cut off its bar (MAKE-PART-OFF, LEDGER SR1967).
+pub(crate) const PARTED: &str = "the step before it cuts the part off its bar, and nothing holds it after that; put this one before it, or on a side of its own";
 
 /// Why two turning steps do not go into one document.
 pub(crate) const ONE_SIDE: &str = "this step stands the part another way than the one before it; a program holds one side of one part, so give this one a document of its own";
@@ -181,6 +187,19 @@ pub(crate) fn turned(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol)
             let (_, _, _, at) = stand(lent, on, flip, m)?;
             let p = make_core::inside::drill(to, peck, tool, feed, rpm, m, mt).map_err(Fault::Make)?;
             return Ok((p, Vec::new(), at));
+        }
+        FromOp::PartOff { stub, past, flip, tool, feed, rpm } => {
+            use make_core::inside::Ends;
+            let ends = match (stub, past) {
+                (Some(d), None) => Ends::Stub(d),
+                (None, Some(p)) => Ends::Past(p),
+                _ => return Err(no(String::from("say how the cut ends: stub=<how thick a stub is left to break or saw>, or past=<how far past the centre the blade goes>, one of the two"))),
+            };
+            let (body, axis, end, at) = stand(lent, on, flip, m)?;
+            let back = body.vertices.iter().map(|v| (v.p - axis.o).dot(axis.z)).fold(f64::INFINITY, f64::min);
+            let p = make_core::inside::part_off(end - back, ends, tool, feed, rpm, m, mt).map_err(Fault::Make)?;
+            let notes = stub.map(|d| alloc::format!("a stub {} mm thick holds the part when the cut ends; break it or saw it, and dress the part's end", mm(d)));
+            return Ok((p, notes.into_iter().collect(), at));
         }
         FromOp::Bore { step, leave, chord, to, flip, tool, feed, finish, rpm } => return bored(lent, on, Bored { step, leave, chord, to, flip, tool, feed, finish, rpm }, m, tol),
         _ => return Err(Fault::NotSweep),

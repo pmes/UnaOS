@@ -46,6 +46,8 @@ pub enum FromOp {
     Turn { step: f64, leave: f64, chord: f64, from: Option<f64>, to: Option<f64>, flip: bool, tool: u32, feed: f64, finish: f64, rpm: f64 },
     /// MAKE-TURN-INSIDE (SR1966): a drill on a lathe's centre line, and the hole bored.
     Centre { to: f64, peck: f64, flip: bool, tool: u32, feed: f64, rpm: f64 },
+    /// MAKE-PART-OFF (SR1967): the part cut off its bar.
+    PartOff { stub: Option<f64>, past: Option<f64>, flip: bool, tool: u32, feed: f64, rpm: f64 },
     Bore { step: f64, leave: f64, chord: f64, to: Option<f64>, flip: bool, tool: u32, feed: f64, finish: f64, rpm: f64 },
 }
 
@@ -353,7 +355,7 @@ pub(crate) fn follow(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol)
             Ok((ops, Vec::new()))
         }
         FromOp::Sink { bore, tool, feeds } => crate::rims::sink(lent, name, &at, *bore, *tool, feeds, m, top, tol),
-        FromOp::Turn { .. } | FromOp::Centre { .. } | FromOp::Bore { .. } | FromOp::Slice { .. } | FromOp::Bevel { .. } => Err(Fault::NotSweep),
+        FromOp::Turn { .. } | FromOp::Centre { .. } | FromOp::PartOff { .. } | FromOp::Bore { .. } | FromOp::Slice { .. } | FromOp::Bevel { .. } => Err(Fault::NotSweep),
         FromOp::Contour { chord, tool, feeds } => {
             if !(*chord > tol.lin) {
                 return Err(Fault::Make(make_core::Refusal::BadParameter { what: "chord not positive" }));
@@ -374,7 +376,7 @@ fn covered(b: &Brep, l: &[Vec3], g: &dyn Fn(Vec3) -> Vec3, z: f64, tol: Tol) -> 
 
 /// The program of a short form, what a person should know of it, and where its frame stands where that is not the design's.
 pub(crate) fn made(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol) -> Result<(make_core::Program, Vec<String>, Option<Frame>), Fault> {
-    if let FromOp::Turn { .. } | FromOp::Centre { .. } | FromOp::Bore { .. } = how {
+    if let FromOp::Turn { .. } | FromOp::Centre { .. } | FromOp::PartOff { .. } | FromOp::Bore { .. } = how {
         return crate::turning::turned(lent, how, on, m, tol).map(|(p, n, at)| (p, n, Some(at)));
     }
     if let FromOp::Bevel { tool, feeds } = how {
