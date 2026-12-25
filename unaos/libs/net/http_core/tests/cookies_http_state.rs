@@ -9,7 +9,7 @@ mod common;
 
 use std::process::Command;
 
-use common::{cache_dir, crate_dir, vectors};
+use common::{cache_dir, crate_dir, may_fetch, vectors};
 use http_core::cookie::CookieJar;
 use http_core::url::Url;
 
@@ -20,6 +20,9 @@ fn fetch_suite() -> Option<std::path::PathBuf> {
     std::fs::create_dir_all(&dir).ok()?;
     let missing: Vec<&String> = names.iter().filter(|n| !dir.join(n).exists()).collect();
     if !missing.is_empty() {
+        if !may_fetch("the http-state suite (abarth/http-state)") {
+            return None;
+        }
         let mut cfg = String::new();
         for n in &missing {
             cfg.push_str(&format!("url = \"{base}{n}\"\noutput = \"{}\"\n", dir.join(n).display()));

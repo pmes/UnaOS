@@ -1,0 +1,16 @@
+at first: visible/false/true | 
+another tab opened in front: blur visible/false/false | visibilitychange@document true,true,false hidden/true/false | on window || now hidden/true/false
+in front again: visibilitychange@document true,true,false visible/false/false | on window | focus visible/false/true || now visible/false/true
+with a frame of the page's origin: blur visible/false/false | visibilitychange@document true,true,false hidden/true/false | on window | visibilitychange@document true,true,false hidden/true/false | on window
+   again: focus hidden/true/true | visibilitychange@document true,true,false visible/false/true | on window | visibilitychange@document true,true,false visible/false/false | on window
+with a frame of another origin: blur visible/false/false | visibilitychange@document true,true,false hidden/true/false | on window | visibilitychange@document true,true,false hidden/true/false | on window
+   again: focus hidden/true/true | visibilitychange@document true,true,false visible/false/true | on window | visibilitychange@document true,true,false visible/false/false | on window
+a frame that is not displayed: visible
+a document in no window: hidden true
+in front, 1 s: rAF 89 | interval of 100: 101,101,101,105,101 | chain of 20: 20,20,21,20,20
+behind, 6 s: rAF 0 | interval of 100: 1000,1000,1000,1000,1000,1000 | chain of 20: 1000,1000,1000,1000,1000,1000
+in front again, 1 s: rAF 60 | interval: 106,94,102,101,101,101
+behind, 1.5 s after a click, writeText and requestFullscreen: blur visible/false/false | visibilitychange@document true,true,false hidden/true/false | on window | NotAllowedError: Failed to execute 'writeText' on 'Clipboard': Document is not focused. | full TypeError
+when the page is left:  pagehide:visible visibilitychange:hidden
+a page as it loads in front: focus visible/false/true | focus visible/false/true | opened visible/false/true
+(a tab opened behind this one exists; this page heard: nothing )

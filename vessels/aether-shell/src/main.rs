@@ -584,7 +584,7 @@ impl Tab {
             SMessage::BrowserFindClose => self.engine.find_close(),
             SMessage::BrowserPageInfoAsk => {
                 let url = self.engine.current_url();
-                let (secure, summary) = chrome::host::page_info(&url);
+                let (secure, mut summary) = chrome::host::page_info(&url); if let Some(s) = self.engine.refused_here() { summary = format!("{summary} {s}"); } // SR1948
                 self.show(SMessage::BrowserPageInfo { url, secure, summary });
             }
             // A11YFACE (SR124): an accessibility verb (`a11y tree`, `a11y skip`, heading / landmark moves) on this
@@ -649,7 +649,7 @@ impl Tab {
             self.last_nav = Some(nav);
             self.bus.fire(SMessage::BrowserNavState { can_back: nav.0, can_forward: nav.1, loading: nav.2, zoom_pct: nav.3 });
         }
-        let link = self.engine.hovered_link().or_else(|| self.engine.pdf_status()).unwrap_or_default(); // PDF4 (SR324): "Page p / n"
+        let link = self.engine.hovered_link().or_else(|| self.engine.pdf_status()).or_else(|| self.engine.notice()).unwrap_or_default(); // PDF4 (SR324): "Page p / n"
         if link != self.last_status && self.is_active() {
             self.last_status = link.clone();
             self.bus.fire(SMessage::BrowserStatus(link));

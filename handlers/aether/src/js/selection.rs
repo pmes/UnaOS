@@ -568,13 +568,14 @@ fn delete_from_document(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 
 fn sel_to_string(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let (_, doc) = this_sel(vm, ctx)?;
-    let Some(x) = model::get_of(doc) else { return Ok(s("")) };
-    if x.is_collapsed() {
-        return Ok(s(""));
-    }
+    Ok(s(&text_of(doc)))
+}
+
+/// The text that is selected in document `doc`.
+pub(in crate::js) fn text_of(doc: usize) -> String {
+    let Some(x) = model::get_of(doc).filter(|x| !x.is_collapsed()) else { return String::new() };
     let node = node_ref(doc);
-    let text = with_layout_of(doc, |l| model::range_text(l, &node, x.anchor, x.focus)).unwrap_or_default();
-    Ok(s(&text))
+    with_layout_of(doc, |l| model::range_text(l, &node, x.anchor, x.focus)).unwrap_or_default()
 }
 
 // =================================================================================================

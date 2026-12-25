@@ -1503,7 +1503,7 @@ pub fn user_button(vm: &mut Vm, n: usize, ty: &str, client: (f64, f64)) -> bool 
     // captured (the compatibility mouse event follows it there); a canceled pointerdown suppresses the
     // compatibility mousedown / mouseup; after pointerup the capture is implicitly released (§10.3).
     let pid = super::pointer::MOUSE_ID;
-    let n = if ty == "mousedown" {
+    let n = if ty == "mousedown" { super::activation::pressed(vm); // SR1946
         super::pointer::process_pending(vm, pid, client);
         let t = super::pointer::capture_target(pid).unwrap_or(n);
         super::pointer::down(pid, super::pointer::Kind::Mouse, t); PRESS_AT.with(|p| p.set(Some(t))); // AETHERINPUTCLICKPATH (SR1295): the pointerdown target, one end of the click target
@@ -1654,8 +1654,8 @@ pub(super) fn click_with_activation(vm: &mut Vm, n: usize, trusted: bool) -> (bo
         // AETHERAPIS (SR145): HTML §6.4.3 the activation notification steps (sticky, transient and history-action
         // activation; `crate::media`'s sticky flag for autoplay is set inside), the close watcher manager's notice,
         // and §6.12.2 light dismiss of the open popovers (and `closedby=any` dialogs) the click lands outside.
-        super::activation::note();
-        super::closewatcher::note_user_activation(vm);
+        let real = CLICK_POINT.with(|c| c.get()).is_some();
+        super::activation::clicked(vm, real); // SR1946: the press was the act
         super::toplayer::light_dismiss(vm, hit);
     }
     let init = vm.new_plain_object();

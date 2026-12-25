@@ -1084,7 +1084,7 @@ pub async fn fetch_page_from(input: &str, from: &Initiator) -> Result<Page> {
     // AETHERDEBT SR93: the document's CSP (headers + <meta>) and mixed content gate what the load
     // itself fetches — style-src-elem for the links (SRI on arrival), font-src, img-src.
     let mut policy = crate::security::LoadPolicy::for_document(&base, &html);
-    policy.space = from.found(&base); // SR1894
+    policy.space = from.found(&base); policy.refused = from.refused(); // SR1894, SR1948
     // Discovery from the document itself, in priority classes.
     let sheet_links: Vec<SheetLink> = collect_stylesheet_links(&base, &html)
         .into_iter()

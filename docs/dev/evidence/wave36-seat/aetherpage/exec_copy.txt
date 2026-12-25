@@ -1,0 +1,53 @@
+== the command
+in a click                                                 | copy@q true,true,true,true,, true | picked words
+no action                                                  | false | before
+nothing selected                                           | copy@BODY true,true,true,true,, true | before
+nothing selected, a listener sets and cancels              | true | of the listener
+selected, a listener sets and cancels                      | true | of the listener
+selected, a listener only sets                             | true | picked words
+selected, a listener only cancels                          | true | before
+the command again inside the copy event                    | in false, true | picked words
+twice in one click                                         | true, true | other words
+1000 ms after the click                                    | true | picked words
+4500 ms after the click                                    | true | picked words
+5500 ms after the click                                    | false | before
+COPY in capitals, with arguments                           | true | picked words
+== fields
+a textarea made, select()ed, removed                       | copy@TEXTAREA true,true,true,true,, true | of a field
+the same, focus() first and off the screen                 | true | of a field
+a readonly input                                           | true | read only
+a disabled input                                           | true | before
+an input hidden by display:none                            | true | before
+a password                                                 | true | before
+a field with the focus and nothing selected, text picked   | copy@i true,true,true,true,, true | before
+part of a field                                            | true | bc
+user-select:none text                                      | true | before
+== what the page is told
+supported / enabled                                        | copy true/false cut true/false paste false/false, picked: copy true/true cut true/false, field: copy true/true cut true/true, password: copy true/false | -
+enabled with no action                                     | false, false | -
+cut in a field                                             | cut@i true,true,true,true,, true, adef | bc
+cut of plain text                                          | cut@q true,true,true,true,, true, picked words | before
+== documents
+a frame of the page's origin                               | true | picked words
+a frame of another origin                                  | true | picked words
+a frame of another origin, allow=clipboard-write           | true | picked words
+a frame of the page's origin, allow=clipboard-write 'none' | true | picked words
+a page copies in its own origin's frame, click in the page | false | before
+a document that is in no window                            | false | before
+== the press
+what each event of a click finds                           | pointerdown true true, mousedown true true, pointerup true true, mouseup true true, click true true | -
+a key                                                      | keydown true true, keypress true true, keyup true true | -
+Escape                                                     | keydown false false, keyup false false | -
+writeText in mousedown, the button still down              | pressed ok | pressed
+execCommand in mousedown, the button still down            | true | picked words
+writeText in pointerdown                                   | pointer ok | pointer
+mousedown canceled, writeText in it                        | canceled ok | canceled
+pressed here, released elsewhere: writeText in mouseup     | released ok | released
+the right button                                           | right ok | right
+the wheel                                                  | wheel NotAllowedError | before
+held 5.6 s: the click                                      | click false true, late NotAllowedError | before
+held 5.6 s: the mouseup                                    | mouseup false true, late NotAllowedError | before
+pressed in a frame of the page's origin: page and frame    | frame true, page true, frame later true true | -
+pressed in a frame of another origin: page and frame       | frame true, page true, frame later true true | -
+pressed in the page: a frame of the page's origin          | page true, frame true | -
+pressed in the page: a frame of another origin             | page true, frame false | -

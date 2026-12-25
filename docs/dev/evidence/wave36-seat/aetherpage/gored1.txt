@@ -1,0 +1,20 @@
+the person did nothing | RED it_needs_the_person_the_focus_and_the_front | ok 0 | restored True
+behind another tab | RED it_needs_the_person_the_focus_and_the_front | ok 0 | restored True
+the document has not the focus | RED a_frame_of_the_origin | ok 0 | restored True
+the command in its own event | RED (died) | ok 0 | restored True
+a password | RED a_password_is_not_copied | ok 0 | restored True
+a listener selects a password | RED a_password_is_not_copied | ok 0 | restored True
+one byte over the cap | RED a_copy_has_a_cap | ok 0 | restored True
+text picked over a field | RED a_field_is_copied_from | ok 0 | restored True
+select() focuses | RED a_field_is_copied_from | ok 0 | restored True
+select() pulls the focus across | RED select_pulls_the_focus_into_no_other_document | ok 0 | restored True
+a frame without allow | RED a_frame_of_another_origin | ok 0 | restored True
+page side: no press in that frame | RED js::clipboard::tests::frame_wrote_is_checked | ok 0 | restored True
+page side: the frame has not the focus | RED js::clipboard::tests::frame_wrote_is_checked | ok 0 | restored True
+page side: over the cap | RED js::clipboard::tests::frame_wrote_is_checked | ok 0 | restored True
+page side: behind another tab | RED js::clipboard::tests::frame_wrote_is_checked | ok 0 | restored True
+page side: writeText without allow | RED js::clipboard::tests::frame_wrote_is_checked | ok 0 | restored True
+the click counts anew | RED the_time_runs_from_the_press | ok 0 | restored True
+the press does not count | RED a_press_is_the_act | ok 0 | restored True
+a key that clicks | NOT RED | ok 1 | restored True (its keydown is the act already: the test did not reach the line; the last row does)
+a click with no press before it | RED the_time_runs_from_the_press | ok 0 | restored True

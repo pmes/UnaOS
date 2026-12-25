@@ -247,3 +247,119 @@ fn space_and_cookies_of_a_service_worker() {
         assert_eq!(ask("https://some.name.test/sw.js", "https://some.name.test", mode), (0, 0, [false, true]), "of the internet: nothing is asked, {mode}");
     }
 }
+
+// ---- AETHER-ADDRESS-NOTICE (LEDGER SR1948): what the person is told of it.
+
+/// Every kind of request that is refused notes it with its page, by whatever thread: one engine a kind, and none for one that fails.
+#[test]
+fn notice_of_every_kind() {
+    let (near, port) = serve("127.0.0.1", 0, &[]);
+    let (_far, far_port) = serve("127.99.0.1", 0, &[]);
+    let told = |e: &mut AetherEngine, wait: u64| {
+        let end = Instant::now() + Duration::from_secs(wait);
+        while e.refused_here().is_none() && Instant::now() < end {
+            turn(e);
+        }
+        e.refused_here()
+    };
+    let on = format!("http://127.0.0.1:{port}");
+    for (kind, js) in [
+        ("img", format!("new Image().src='{on}/img'")),
+        ("fetch", format!("fetch('{on}/fetch').catch(()=>0)")),
+        ("sent on", format!("fetch('/go?{on}/fetch').catch(()=>0)")),
+        ("ws", format!("new WebSocket('ws://127.0.0.1:{port}/ws')")),
+        ("es", format!("new EventSource('{on}/es')")),
+        ("css", format!("document.head.appendChild(Object.assign(document.createElement('link'),{{rel:'stylesheet',href:'{on}/css'}}))")),
+        ("frame", format!("document.body.appendChild(document.createElement('iframe')).src='{on}/frame'")),
+        ("in a frame", format!("var f=document.createElement('iframe');f.sandbox='allow-scripts';f.srcdoc=\"<script>fetch('{on}/fetch').catch(()=>0)<\"+\"/script>\";document.body.appendChild(f)")),
+        ("worker", format!("new Worker(URL.createObjectURL(new Blob([\"fetch('{on}/fetch').catch(()=>0)\"])))")),
+    ] {
+        let mut e = open(&format!("http://127.99.0.1:{far_port}/page"));
+        assert_eq!((e.refused_here(), e.notice()), (None, None), "{kind}: before");
+        e.js_engine.as_mut().unwrap().eval_string(&format!("{js}; ''")).unwrap();
+        assert!(told(&mut e, 30).is_some_and(|s| s.contains("a program on this computer")), "{kind}");
+        assert_eq!(e.notice().as_deref(), e.refused_here(), "{kind}: the line says it too");
+        // The next document was refused nothing.
+        e.load_html(&format!("http://127.99.0.1:{far_port}/next"), "<p>x", true);
+        assert_eq!((e.refused_here(), e.notice()), (None, None), "{kind}: the next document");
+    }
+    assert!(near.lock().unwrap().is_empty());
+    // What fails for another reason, and what a page of this computer asks for, is no refusal of this kind.
+    for (page, js) in [(format!("http://127.99.0.1:{far_port}/page"), "fetch('http://127.99.0.1:1/').catch(()=>0)".to_string()), (format!("http://127.0.0.1:{port}/page"), format!("fetch('{on}/fetch').catch(()=>0)"))] {
+        let mut e = open(&page);
+        e.js_engine.as_mut().unwrap().eval_string(&format!("{js}; ''")).unwrap();
+        assert_eq!(told(&mut e, 2), None, "{page}");
+    }
+}
+
+/// A picture that is in the page as it comes is asked for before there is an engine: it is noted with the page all the same. A
+/// device of the network is called one.
+#[test]
+fn notice_of_a_page_load() {
+    const NEAR: &str = "<!doctype html><img src='http://127.0.0.1:PORT/img'>";
+    const NET: &str = "<!doctype html><img src='http://192.168.255.254/img'>";
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let (_far, port) = serve("127.99.0.1", 0, &[("/near", NEAR), ("/net", NET), ("/none", "<p>x")]);
+    for (path, want) in [("near", Some("program on this computer")), ("net", Some("device on your home network")), ("none", None)] {
+        let url = format!("http://127.99.0.1:{port}/{path}");
+        let from = super::initiator::Initiator::person();
+        let page = rt.block_on(net::fetch_page_from(&url, &from)).unwrap();
+        let record = from.refused();
+        assert_eq!(record.sentence().is_some(), want.is_some(), "{path}: noted by the load itself");
+        let mut e = AetherEngine::new();
+        e.arriving(from);
+        e.load_page(page, true);
+        assert_eq!((e.refused_here().is_some(), e.notice().is_some()), (want.is_some(), want.is_some()), "{path}");
+        assert!(want.is_none_or(|w| e.refused_here().unwrap().contains(w)), "{path}: {:?}", e.refused_here());
+        // The engine asks for the picture once more by itself, so that alone would show nothing: it is the same record.
+        record.note(if path == "net" { Space::Computer } else { Space::Private });
+        assert!(e.refused_here().is_some_and(|s| s.contains(if path == "none" { "on your home network" } else { "this computer and" })), "{path}: {:?}", e.refused_here());
+    }
+}
+
+/// A page cannot bring the line back by asking again, nor by another address it gives itself; and no script, in the page or in a
+/// frame, learns from anything it can look at whether it was noted before.
+#[test]
+fn notice_is_not_the_pages_to_use() {
+    let (_far, port) = serve("127.99.0.1", 0, &[]);
+    let mut e = open(&format!("http://127.99.0.1:{port}/page"));
+    let look = "var seen = []; async function look() { var r; try { r = await fetch('http://127.0.0.1:1/x') } catch (e) { r = e } seen.push([r.name, r.message, r.stack ? r.stack.length : 0, performance.getEntriesByType('resource').filter(x => x.name.includes('127.0.0.1')).length, Object.getOwnPropertyNames(window).filter(n => /refus|notice|told/i.test(n)).length].join()) }";
+    e.js_engine.as_mut().unwrap().eval_string(&format!("{look}; look(); ''")).unwrap();
+    let end = Instant::now() + Duration::from_secs(30);
+    while e.refused_here().is_none() {
+        assert!(Instant::now() < end);
+        turn(&mut e);
+    }
+    assert!(e.notice().is_some());
+    e.told.long_ago();
+    assert_eq!(e.notice(), None, "it has been shown");
+    for i in 0..20 {
+        e.js_engine.as_mut().unwrap().eval_string(&format!("look(); history.pushState(null, '', '/p{i}'); new Image().src = 'http://127.0.0.1:{}/'; ''", i + 1)).unwrap();
+        turn(&mut e);
+        assert_eq!(e.notice(), None, "asked again, {i}");
+    }
+    assert!(e.refused_here().is_some(), "for the page's information it stays");
+    let end = Instant::now() + Duration::from_secs(30);
+    while e.js_engine.as_mut().unwrap().eval_string("'' + seen.length").unwrap() != "21" {
+        assert!(Instant::now() < end);
+        turn(&mut e);
+    }
+    let kinds = e.js_engine.as_mut().unwrap().eval_string("[...new Set(seen.map(s => s.replace(/,\\d+,(\\d+)$/, ',$1')))].join('; ')").unwrap();
+    assert!(!kinds.contains(';') && kinds.ends_with(",0"), "the first and every later one look alike: {kinds}");
+}
+
+/// Behind another tab nothing is said, and nothing is lost: the line comes when the person sees the page.
+#[test]
+fn notice_waits_for_the_person() {
+    let mut e = open("http://127.99.0.1:1/page");
+    e.set_shown(false);
+    e.js_engine.as_mut().unwrap().eval_string("fetch('http://127.0.0.1:1/').catch(() => 0); ''").unwrap();
+    let end = Instant::now() + Duration::from_secs(30);
+    while e.refused_here().is_none() {
+        assert!(Instant::now() < end);
+        turn(&mut e);
+    }
+    assert_eq!(e.notice(), None);
+    e.set_shown(true);
+    assert!(e.notice().is_some());
+}

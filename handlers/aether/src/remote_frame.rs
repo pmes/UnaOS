@@ -29,6 +29,8 @@ use std::time::Duration;
 /// A frame of the screen, and the longest an engine with nothing to do sleeps between two looks around.
 const FRAME_MS: u64 = 16;
 const IDLE_MS: u64 = 128;
+/// The same behind another tab.
+const BEHIND_MS: u64 = 1000;
 /// A timer due within this is work to wait for (`event_loop::settle`), as a worker's is.
 const SOON_MS: f64 = 100.0;
 /// Most console lines a frame passes on to the page's console.
@@ -55,6 +57,8 @@ pub enum Order {
     Leave(f64, f64),
     /// The frame's window has the focus now, or has it no more.
     Focus(bool),
+    /// The tab it is in is in front, or is not (SR1947).
+    Shown(bool),
     /// The content box of its `<iframe>`.
     Size(u32, u32),
     /// Something waits where the engine looks at every turn: a letter, a port's message.
@@ -80,6 +84,8 @@ struct State {
     busy: AtomicBool,
     /// Orders sent and not yet carried out.
     owed: AtomicUsize,
+    /// How often it has looked around.
+    turns: AtomicUsize,
     /// The newest picture the page has not taken yet: one place, never a queue.
     picture: Mutex<Option<(u32, u32, Vec<u8>)>>,
     /// The cursor it asks for, when that changed.
@@ -143,7 +149,7 @@ pub enum Place {
 
 impl Remote {
     /// Starts an engine for `document` in window `wid`. On Err there is none, and nothing was changed.
-    pub fn start(hub: &Arc<Hub>, wid: Wid, place: Place, size: (u32, u32), document: Document) -> Result<Remote, String> {
+    pub fn start(hub: &Arc<Hub>, wid: Wid, place: Place, size: (u32, u32), behind: bool, document: Document) -> Result<Remote, String> {
         let fault = FAULT.with(Cell::take);
         let (orders, inbox) = channel();
         let (give, back) = channel();
@@ -182,7 +188,7 @@ impl Remote {
                 crate::js::broadcast::set_bell(bell);
                 POST.with(|p| p.set(Some(post)));
                 crate::frame_identity::enter(doc.identity.clone());
-                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| live(&doc, size, &inbox, &st, wid, fault))).is_err() {
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| live(&doc, (size, behind), &inbox, &st, wid, fault))).is_err() {
                     failed("its engine stopped");
                 }
             }
@@ -209,6 +215,11 @@ impl Remote {
             self.size = size;
             self.order(Order::Size(size.0, size.1));
         }
+    }
+
+    /// How often its engine has looked around for something to do.
+    pub fn turns(&self) -> usize {
+        self.state.turns.load(Ordering::SeqCst)
     }
 
     /// Whether it has not carried out all it was asked.
@@ -245,10 +256,11 @@ impl Drop for Remote {
 
 /// The frame's life: its document is loaded, and then the loop a shell runs for a page, with orders for events and letters
 /// for what a shell would do.
-fn live(doc: &Document, size: (u32, u32), inbox: &Receiver<Order>, st: &State, wid: Wid, fault: u8) {
+fn live(doc: &Document, (size, behind): ((u32, u32), bool), inbox: &Receiver<Order>, st: &State, wid: Wid, fault: u8) {
     assert!(fault != 2, "a test");
     let mut e = AetherEngine::new();
     (e.width, e.height) = size;
+    e.behind = behind;
     e.surface = vec![255; size.0 as usize * size.1 as usize * 4];
     if doc.url.starts_with("http") {
         crate::security::set_document_headers(&doc.url, &doc.headers); // its own policies, by the address it came from
@@ -303,13 +315,16 @@ fn live(doc: &Document, size: (u32, u32), inbox: &Receiver<Order>, st: &State, w
         // How long until there is something to do.
         let vm = &e.js_engine.as_ref().expect("a loaded page has one").vm;
         let due = crate::event_loop::next_due(vm).map(|d| d - crate::event_loop::now_ms() as f64);
-        let (tasks, frames) = crate::js::page(|p| (!p.tasks.is_empty(), !p.raf.is_empty()));
+        let (tasks, frames) = crate::js::page(|p| (!p.tasks.is_empty(), !p.raf.is_empty() && !p.behind));
         // Work that is not on the clock is looked at more often than frames are painted: a page may be waiting for it.
         let work = !loaded || tasks || crate::js::net::active() || crate::workers::dedicated::busy(crate::js::broadcast::doc()) || crate::frames::busy() || e.owes_scroll();
         st.busy.store(work || frames || due.is_some_and(|d| d <= SOON_MS), Ordering::SeqCst);
         st.owed.fetch_sub(done, Ordering::SeqCst);
         nap = if dirty || work || frames { FRAME_MS } else { (nap * 2).min(IDLE_MS) };
         let wait = due.map_or(nap, |d| nap.min(d.max(0.0) as u64)).min(if work { crate::event_loop::NET_WAIT_MS } else { IDLE_MS });
+        // Behind another tab with nothing under way it sleeps until a timer may run, or something comes.
+        let wait = if e.behind && !work { due.map_or(BEHIND_MS, |d| (d.max(0.0).ceil() as u64).min(BEHIND_MS)) } else { wait };
+        st.turns.fetch_add(1, Ordering::SeqCst);
         first = match inbox.recv_timeout(Duration::from_millis(wait)) {
             Ok(o) => Some(o),
             Err(RecvTimeoutError::Timeout) => None,
@@ -365,6 +380,7 @@ fn carry_out(e: &mut AetherEngine, o: Order) -> bool {
                 crate::js::window::frames::frame_focus(&mut js.vm, on);
             }
         }
+        Order::Shown(shown) => e.set_shown(shown),
         Order::Look => {}
         Order::Wake => return false,
     }

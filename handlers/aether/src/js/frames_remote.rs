@@ -119,6 +119,7 @@ fn identity(c: &tree::BrowsingContext, d: Given) -> Identity {
         ancestors,
         ancestor_origins,
         clipboard,
+        refused: crate::security::refused_record(),
         // What has no address of its own is where its maker is.
         space: if d.url.starts_with("http") { d.headers.iter().find(|h| h.0 == crate::security::address::FIELD).and_then(|h| crate::security::address::Space::named(&h.1)) } else { crate::security::page_space() },
     }
@@ -134,7 +135,7 @@ fn start(c: &tree::BrowsingContext, d: Given, place: Place) -> Result<Remote, St
     let laid = if c.parent == Some(TOP) { content_box(el) } else { None };
     let size = laid.or_else(|| tree::replaced_size(&dom::node_ref(el))).unwrap_or((300.0, 150.0));
     let size = ((size.0.round() as u32).clamp(1, 4096), (size.1.round() as u32).clamp(1, 4096));
-    Remote::start(&hub, wid, place, size, Document { url: d.url.to_string(), html: d.markup.to_string(), identity: identity(c, d), headers: d.headers.to_vec() })
+    Remote::start(&hub, wid, place, size, crate::js::page(|p| p.behind), Document { url: d.url.to_string(), html: d.markup.to_string(), identity: identity(c, d), headers: d.headers.to_vec() })
 }
 
 /// The content box of `<iframe>` `el` of the page as it is now, unless it has none to see.
@@ -167,7 +168,7 @@ pub(super) fn service(vm: &mut Vm) -> usize {
             Mail::Loaded if current => loaded(vm, id),
             Mail::Focus => give_focus(vm, &l, id),
             Mail::NotUsed(n) if current => crate::frame_scroll::not_used(id, l.engine, n),
-            Mail::Wrote(text) if current => crate::js::clipboard::frame_wrote(id, text),
+            Mail::Wrote(text, by_command) if current => crate::js::clipboard::frame_wrote(id, text, by_command),
             Mail::Copied(n, text) if current => crate::frame_copy::arrived(id, l.engine, n, text),
             Mail::Failed(why) if current => failed(vm, id, &why),
             Mail::Navigate { url, origin } => navigate(l.from, l.to, id, url, origin, current),

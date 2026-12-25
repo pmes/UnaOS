@@ -41,6 +41,8 @@ pub struct Identity {
     pub clipboard: bool,
     /// Where its document came from (SR1893).
     pub space: Option<crate::security::address::Space>,
+    /// The record of the page around it: what it is refused is noted there too, and it cannot read it (SR1948).
+    pub refused: crate::security::notice::Refused,
 }
 
 struct Me {

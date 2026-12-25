@@ -1,0 +1,15 @@
+Run once, 2026-12-24, in unshare -n (loopback only, no route), proxy variables and AETHER_TEST_FETCH unset, HTTP_CORE_VECTORS_DIR at an empty directory.
+Counted over execve, connect, sendto, sendmsg, sendmmsg. Children started: 179 (execve that returned 0, less the 8 test binaries).
+aia_e2e.trace | {'aia_e2e-7f334156f8ebcbb1': 1, 'openssl': 20, 'sh': 3, 'cat': 5} | {'connect loopback': 3} | NOT LOOPBACK: 0
+cookies_http_state.trace | {'cookies_http_state-f504cb7478072adc': 1} | {} | NOT LOOPBACK: 0
+h1_kats.trace | {'h1_kats-d55732ba9d28c23c': 1} | {} | NOT LOOPBACK: 0
+h2_e2e.trace | {'h2_e2e-6801ef239116d94a': 1, 'node': 2, 'openssl': 15, 'sh': 1, 'cat': 5, 'sha256sum': 1} | {'connect loopback': 1} | NOT LOOPBACK: 0
+h2_kats.trace | {'h2_kats-554ee24442e39844': 1} | {} | NOT LOOPBACK: 0
+host_e2e.trace | {'host_e2e-5f4df4a6df55fbe8': 1, 'node': 2, 'python3': 12, 'chrome-headless-shell': 1, 'stat': 2, 'chrome-headless-shell.real': 4, 'network-process-on-tmp.sh': 1, 'openssl': 75, 'sh': 5, 'cat': 25} | {'connect loopback': 13} | NOT LOOPBACK: 0
+http_core.trace | {'http_core-0a0464bffa9013cf': 1} | {'connect loopback': 2} | NOT LOOPBACK: 0
+url_wpt.trace | {'url_wpt-3144a29fd4de5353': 1} | {} | NOT LOOPBACK: 0
+
+Control, curl to 192.0.2.1 in the same kind of namespace:
+control.trace | children: 0 {'curl': 1} | {} | NOT LOOPBACK: 1
+     1 ('connect', '192.0.2.1', '80', '-1 ENETUNREACH (Network is unreachable)')
+TOTAL {'children': 0, 'far': 1}

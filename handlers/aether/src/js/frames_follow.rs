@@ -143,8 +143,32 @@ pub fn hears_no_focus(el: usize) -> bool {
 
 /// `document.hasFocus()`.
 pub fn has_focus(doc: usize) -> bool {
-    let Some(id) = tree::by_document(doc) else { return false };
+    let Some(id) = tree::by_document(doc).filter(|_| !page(|p| p.away || p.behind)) else { return false };
     FOCUS.with(Cell::get).is_some_and(|f| f == id || tree::ancestors(f).contains(&id))
+}
+
+/// Whether the focus is in this engine at all, or in a frame of it.
+pub fn focus_is_here() -> bool {
+    FOCUS.with(Cell::get).is_some()
+}
+
+/// The window that has the focus hears `ty`; one in an engine of its own hears it there.
+pub fn window_hears(vm: &mut Vm, ty: &str) {
+    if let Some(t) = FOCUS.with(Cell::get).filter(|id| !tree::is_remote(*id)).and_then(target_key) {
+        events::fire_simple(vm, t, ty, false, false);
+    }
+}
+
+/// The engines of the frames are told whether the tab is in front (SR1947): no more than that.
+pub fn engines_hear(shown: bool) {
+    for c in tree::all() {
+        tree::remote(c.id, |r| r.order(Order::Shown(shown)));
+    }
+}
+
+/// Whether it is `doc` itself that has the focus, and not a document in it.
+pub fn focus_is_of(doc: usize) -> bool {
+    tree::by_document(doc).is_some_and(|id| FOCUS.with(Cell::get) == Some(id))
 }
 
 /// Where a key goes while `el` has the focus: a frame that has it with nothing in it focused hears it at its body.
