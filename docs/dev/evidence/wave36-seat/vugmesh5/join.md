@@ -131,3 +131,9 @@ far past what a study takes. Owed: SR1678.
 
 Frames made again at 675c7eba8 that show what the join brought: feabolt/01, 02 and 05 (the bolt judged in its thread, SR1902: 266.1 MPa and factor 0.8831 in
 01), feabond/04 and 05 (the keys' words). Every other frame moved by seconds only.
+
+## The join of cadjoin fd2ba13f1 (1b9e688d4), with SR1679 (3603ef7e8)
+
+Release with every release-only test, on 3603ef7e8: geom_core 81, brep_core 365, step_core 55, material_core 19, make_core 66, vugface_core 174,
+volmesh_core 116, fea_core 292, doc_core 403, vug-view 241; none red, no pin turned here. The knob's digest moved on cadjoin by its own commit (SR1937).
+Every frame drawn again moved by seconds only.
