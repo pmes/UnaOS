@@ -364,6 +364,17 @@ pub(crate) enum Cutter {
     Drill { r: f64, cone: f64 },
     /// MAKE-PART-OFF (SR1967): a blade, how wide.
     Part { w: f64 },
+    /// MAKE-THREAD-CUT (SR1968): a threading point: half its angle, half its width.
+    Thread { half: f64, wide: f64 },
+}
+
+/// How a tool goes over a move.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum How {
+    Fast,
+    Feed,
+    /// In step with the spindle, this far a turn.
+    Thread(f64),
 }
 
 impl Cutter {
@@ -376,6 +387,7 @@ impl Cutter {
                 Some(Cutter::Drill { r: t.radius(), cone: if flat { 0.0 } else { t.radius() / tan(0.5 * t.sig) } })
             }
             ToolKind::Parting if t.dc > 0.0 => Some(Cutter::Part { w: t.dc }),
+            ToolKind::Threading => t.threading().map(|(half, wide)| Cutter::Thread { half, wide }),
             _ => None,
         }
     }
@@ -384,7 +396,7 @@ impl Cutter {
         match self {
             Cutter::Turn(k) => Some(k.nose),
             Cutter::Bore(k) => Some(k.nose),
-            Cutter::Drill { .. } | Cutter::Part { .. } => None,
+            Cutter::Drill { .. } | Cutter::Part { .. } | Cutter::Thread { .. } => None,
         }
     }
     /// The middle of the nose, or the drill's point, where the program's point is `v`.
@@ -392,7 +404,7 @@ impl Cutter {
         zr(v) + match self {
             Cutter::Turn(k) => Vec2::new(k.nose, k.nose),
             Cutter::Bore(k) => Vec2::new(k.nose, -k.nose),
-            Cutter::Drill { .. } | Cutter::Part { .. } => Vec2::new(0.0, 0.0),
+            Cutter::Drill { .. } | Cutter::Part { .. } | Cutter::Thread { .. } => Vec2::new(0.0, 0.0),
         }
     }
     fn over(&self, a: Vec2, b: Vec2) -> Sweep {
@@ -401,13 +413,14 @@ impl Cutter {
             Cutter::Bore(k) => Sweep::Hull(crate::inside::Hull::boring(k, a, b)),
             Cutter::Drill { r, cone } => Sweep::Hull(crate::inside::Hull::drill(*r, *cone, a, b)),
             Cutter::Part { w } => Sweep::Hull(crate::inside::Hull::blade(*w, a, b)),
+            Cutter::Thread { half, wide } => Sweep::Hull(crate::inside::Hull::point(*half, *wide, a, b)),
         }
     }
     /// The least radius it comes to on the way.
     fn low(&self, a: Vec2, b: Vec2) -> f64 {
         match self {
             Cutter::Turn(k) => a.y.min(b.y) - k.nose,
-            Cutter::Part { .. } => a.y.min(b.y),
+            Cutter::Part { .. } | Cutter::Thread { .. } => a.y.min(b.y),
             _ => 0.0,
         }
     }
@@ -479,6 +492,11 @@ pub(crate) fn rapid_clear(m: &Machine, t: Option<&Tool>, from: Vec3, to: Vec3, t
     let k = match t.and_then(Cutter::of) {
         Some(Cutter::Turn(k)) => Some(k),
         Some(Cutter::Part { .. }) | None => None,
+        Some(Cutter::Thread { wide, .. }) => {
+            let ahead = |q: Vec3| q.z - wide >= front - tol.lin;
+            let beside = |q: Vec3| q.x >= big - tol.lin;
+            return (beside(from) && beside(to)) || (ahead(from) && ahead(to)) || (fabs(to.z - from.z) <= tol.lin && to.x >= from.x);
+        }
         Some(_) => {
             // Nothing of it is ahead of its point.
             let ahead = |q: Vec3| q.z >= front - tol.lin;
@@ -503,11 +521,12 @@ pub(crate) fn setup_check(p: &Program, m: &Machine, setup: &Setup, tol: Tol, out
     }
     let jaws = base + setup.chuck;
     let mut tool = m.loaded.and_then(|n| m.tool(n));
+    crate::thread::index(p, tol, out);
     let mut was: Option<Vec3> = None;
     let mut parted: Option<f64> = None;
     for (i, mv) in p.moves.iter().enumerate() {
         let to = match mv {
-            Move::Rapid { to } | Move::Linear { to, .. } => *to,
+            Move::Rapid { to } | Move::Linear { to, .. } | Move::Thread { to, .. } => *to,
             Move::ToolChange { tool: n } => {
                 tool = m.tool(*n);
                 continue;
@@ -561,16 +580,17 @@ pub(crate) fn setup_check(p: &Program, m: &Machine, setup: &Setup, tol: Tol, out
 /// MAKE-SIDES (SR1964): every move's sweep in the half section (z, radius), and the least radius it comes to.
 pub(crate) fn sweeps(p: &Program, m: &Machine) -> Result<Vec<(Sweep, f64)>, Refusal> {
     let moves = runs(p, m)?;
-    let mut out: Vec<(Sweep, f64)> = moves.iter().map(|(_, k, a, b, _, _)| (k.over(*a, *b), k.low(*a, *b))).collect();
+    // (A thread is not cut in the check: the side after it finds the plain shaft.)
+    let mut out: Vec<(Sweep, f64)> = moves.iter().filter(|r| !matches!(r.4, How::Thread(_))).map(|(_, k, a, b, _, _)| (k.over(*a, *b), k.low(*a, *b))).collect();
     // What stood behind the cut stays in the chuck (MAKE-PART-OFF SR1967).
     out.extend(parted_at(&moves, m).map(|z| (Sweep::Hull(crate::inside::Hull::behind(z)), f64::NEG_INFINITY)));
     Ok(out)
 }
 
 /// Where the program cuts the part off the bar: the blade's side toward the chuck; None where it does not.
-fn parted_at(moves: &[(usize, Cutter, Vec2, Vec2, bool, u32)], m: &Machine) -> Option<f64> {
+fn parted_at(moves: &[(usize, Cutter, Vec2, Vec2, How, u32)], m: &Machine) -> Option<f64> {
     let (big, ..) = bar(m)?;
-    moves.iter().rev().find(|(_, k, a, b, fast, _)| !fast && matches!(k, Cutter::Part { .. }) && a.y.min(b.y) < big).map(|(_, _, _, b, _, _)| b.x)
+    moves.iter().rev().find(|(_, k, a, b, how, _)| *how == How::Feed && matches!(k, Cutter::Part { .. }) && a.y.min(b.y) < big).map(|(_, _, _, b, _, _)| b.x)
 }
 
 // ---- The simulation ----
@@ -604,14 +624,15 @@ impl Half {
 }
 
 /// The program's straight moves with the nose's middle (a drill's point) at each end, the move's index and its tool.
-fn runs<'a>(p: &'a Program, m: &'a Machine) -> Result<Vec<(usize, Cutter, Vec2, Vec2, bool, u32)>, Refusal> {
+fn runs<'a>(p: &'a Program, m: &'a Machine) -> Result<Vec<(usize, Cutter, Vec2, Vec2, How, u32)>, Refusal> {
     let mut tool = m.loaded;
     let mut from: Option<Vec3> = None;
     let mut out = Vec::new();
     for (i, mv) in p.moves.iter().enumerate() {
-        let (to, fast) = match mv {
-            Move::Rapid { to } => (*to, true),
-            Move::Linear { to, .. } => (*to, false),
+        let (to, how) = match mv {
+            Move::Rapid { to } => (*to, How::Fast),
+            Move::Linear { to, .. } => (*to, How::Feed),
+            Move::Thread { to, pitch } => (*to, How::Thread(*pitch)),
             Move::ToolChange { tool: n } => {
                 tool = Some(*n);
                 continue;
@@ -622,7 +643,10 @@ fn runs<'a>(p: &'a Program, m: &'a Machine) -> Result<Vec<(usize, Cutter, Vec2, 
         let n = tool.unwrap_or(0);
         let k = Cutter::of(m.tool(n).ok_or(Refusal::UnknownTool { at: i, tool: n })?).ok_or(Refusal::NotCheckable { what: "a tool with no shape" })?;
         if let Some(a) = from {
-            out.push((i, k, k.mid(a), k.mid(to), fast, n));
+            if matches!(how, How::Thread(_)) != matches!((k, how), (Cutter::Thread { .. }, How::Thread(_) | How::Feed)) {
+                return Err(Refusal::NotCheckable { what: "a tool with no shape" });
+            }
+            out.push((i, k, k.mid(a), k.mid(to), how, n));
         }
         from = Some(to);
     }
@@ -682,6 +706,8 @@ pub(crate) struct Held {
     pub sees: f64,
     /// Whether the part is cut off the bar; what is left is then the part's own.
     pub parted: bool,
+    /// Whether it cuts a thread, which is held to its depth and not cut.
+    pub thread: bool,
 }
 
 /// The bar cut, then the finished part held against the tool at every move.
@@ -697,12 +723,28 @@ pub(crate) fn hold(p: &Program, m: &Machine, part: &[[Vec3; 3]], limits: &Limits
         }
     }
     let whole = g.volume();
-    for (n, (at, k, a, b, fast, tool)) in moves.iter().enumerate() {
+    for (n, (at, k, a, b, how, tool)) in moves.iter().enumerate() {
         if !watch(0.5 * n as f64 / moves.len() as f64) {
             return Err(Refusal::Stopped);
         }
         let sw = k.over(*a, *b);
         let max = m.tool(*tool).map_or(0.0, |t| t.apmx);
+        // MAKE-THREAD-CUT (SR1968): the thread's groove is not cut; no metal may lie deeper under the tool than the thread is.
+        if let How::Thread(pitch) = how {
+            let full = crate::thread::DEPTH * pitch;
+            let mut bite = 0.0f64;
+            for i in 0..nz {
+                for j in ((k.low(*a, *b) / g.hr - 1.0).max(0.0) as usize)..nr {
+                    if sw.dist(g.at(i, j)) < 0.0 {
+                        bite = bite.max(-(g.s[i * nr + j] as f64));
+                    }
+                }
+            }
+            if bite > full + cell {
+                return Err(Refusal::CutTooDeep { at: *at, tool: *tool, deep: bite, max: full });
+            }
+            continue;
+        }
         // The rows under the tool down to two passes: how deep they lie now is what the next pass is measured by.
         let low = ((k.low(*a, *b) - 2.0 * max) / g.hr - 1.0).max(0.0) as usize;
         let (mut deep, mut bite) = (0.0f64, 0.0f64);
@@ -724,7 +766,7 @@ pub(crate) fn hold(p: &Program, m: &Machine, part: &[[Vec3; 3]], limits: &Limits
                 }
             }
         }
-        if *fast && deep > 0.05 * cell + tol.lin {
+        if *how == How::Fast && deep > 0.05 * cell + tol.lin {
             return Err(Refusal::RapidCuts { at: *at, tool: *tool });
         }
         // How far under the metal's skin the cut reaches: the depth of a pass along the bar or across its end, and all of the way in of a
@@ -749,29 +791,52 @@ pub(crate) fn hold(p: &Program, m: &Machine, part: &[[Vec3; 3]], limits: &Limits
     });
     let pts = surface(part, cell);
     let sees = limits.part_err + 0.02 * cell + tol.lin;
-    for (n, (at, k, a, b, _, _)) in moves.iter().enumerate() {
+    // How deep the passes of the thread at hand have gone, and where they end.
+    let mut held: Option<(f64, f64)> = None;
+    for (n, (at, k, a, b, how, tool)) in moves.iter().enumerate() {
         if !watch(0.5 + 0.5 * n as f64 / moves.len() as f64) {
             return Err(Refusal::Stopped);
         }
         let sw = k.over(*a, *b);
         let floor = k.low(*a, *b);
         let worst = pts.iter().filter(|q| q.y >= floor).map(|q| (-sw.dist(*q), *q)).max_by(|a, b| a.0.total_cmp(&b.0));
+        if let How::Thread(pitch) = how {
+            let deep = worst.map_or(0.0, |w| w.0.max(0.0));
+            let level = fabs(a.y - b.y) <= tol.lin;
+            let was = held.filter(|h| !level || fabs(h.1 - b.x) <= tol.lin).map_or(0.0, |h| h.0);
+            let max = m.tool(*tool).map_or(0.0, |t| t.apmx);
+            if deep <= crate::thread::DEPTH * pitch + sees {
+                if deep - was > max + sees {
+                    return Err(Refusal::CutTooDeep { at: *at, tool: *tool, deep: deep - was, max });
+                }
+                if level {
+                    held = Some((deep.max(was), b.x));
+                }
+                continue;
+            }
+        }
         if let Some((deep, q)) = worst.filter(|w| w.0 > sees) {
             return Err(Refusal::Gouge { at: *at, deep, x: q.y, y: 0.0, z: q.x });
         }
     }
-    Ok(Held { removed: whole - left_on, left: (freed - volume_of(part)).max(0.0), sees, parted: parted.is_some() })
+    Ok(Held { removed: whole - left_on, left: (freed - volume_of(part)).max(0.0), sees, parted: parted.is_some(), thread: moves.iter().any(|r| matches!(r.4, How::Thread(_))) })
 }
 
 /// What a lathe's check did not look at.
-pub(crate) fn unchecked(sees: f64, cell: f64, parted: bool) -> Vec<String> {
+pub(crate) fn unchecked(h: &Held, cell: f64) -> Vec<String> {
+    let sees = h.sees;
     let mm = |v: f64| crate::gcode::said(ceil(v * 1000.0) / 1000.0);
-    alloc::vec![
+    let mut said = alloc::vec![
         alloc::format!("a gouge under {} mm is not seen, nor a fast move that grazes less than {} mm", mm(sees), mm(cell)),
         String::from("the tool's holder, the turret and the tailstock are not checked, nor how far the jaws stand out from the bar: only the tool's nose and its two edges"),
         String::from("whether the bar is held firmly enough, runs true or whips at this speed, and whether the feed and the speed suit the metal are not checked"),
         String::from("the spindle keeps one speed, so the cutting speed falls toward the centre; which way it must turn for this tool's hand is for the person at the machine to see"),
         String::from("the tool is taken to stand exactly at the centre's height and to be exactly the shape the document says, and zero to be set exactly"),
-        String::from(if parted { "the part comes free of the bar, or hangs by a stub: what catches it is not checked" } else { "the part is not cut off the bar" }),
-    ]
+        String::from(if h.parted { "the part comes free of the bar, or hangs by a stub: what catches it is not checked" } else { "the part is not cut off the bar" }),
+    ];
+    if h.thread {
+        said.insert(0, alloc::format!("the thread itself is not cut here, so its shape, its fit and which hand it gets are not checked: only that no pass goes deeper than {} of the pitch, a figure recalled from the ISO profile and not looked up, nor deeper than the tool takes", crate::thread::DEPTH));
+        said.insert(1, String::from("whether the spindle is read by the controller is not known: without an encoder on it the passes do not meet and the part is spoilt"));
+    }
+    said
 }

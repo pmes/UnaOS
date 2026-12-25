@@ -378,6 +378,13 @@ pub(crate) fn make_words(e: &make_core::Refusal) -> String {
         M::BarTooWide { at, tool, across, dmin } => format!("move {} takes tool {tool} into the bar at {} mm across, and the tool itself is up to {} mm wide; use a slimmer boring bar", at + 1, mm(*across), mm(*dmin)),
         M::Undercut { z } => format!("the hole widens again {} mm from the free end, and a boring bar cuts none that is wider inside than at its mouth; stop before it with to=, or bore it from the other end, which is a second setup", mm(-z)),
         M::PartedOff { at } => format!("move {} comes after the part was cut off its bar, and nothing holds it then; cut the part off last", at + 1), // MAKE-PART-OFF (SR1967)
+        // MAKE-THREAD-CUT (SR1968)
+        M::ThreadToolNarrow { tool, wide, needs } => format!("tool {tool} is {} mm wide, and this thread's groove is {} mm at its full depth; use a wider one", mm(*wide), up(*needs)),
+        M::ThreadTooFast { rpm, most } => format!("at {} turns a minute this pitch is faster than the machine moves along the bar; turn at {} or slower", mm(*rpm), mm(*most)),
+        M::ThreadRunIn { has, needs } => format!("in= gives the tool {} mm ahead of the thread, and it needs {} mm to come up to speed clear of the bar; make in= larger, or turn slower", mm(*has), up(*needs)),
+        M::ThreadRunOut { has, needs, room: false } => format!("out= gives the tool {} mm past the thread to come out of the metal in, and it needs a pitch, {} mm; make out= larger", mm(*has), up(*needs)),
+        M::ThreadRunOut { has, needs, .. } => format!("past the thread's end there are {} mm before the part gets thicker or ends, and the tool needs {} mm to come out in; draw a relief there, make the thread shorter, or use a smaller out= or a narrower tool", mm(*has), up(*needs)),
+        M::ThreadOffIndex { at } => format!("move {} cuts a thread from another place, at another pitch or at another speed than the pass before it, so it would cut across it; start every pass alike", at + 1),
         // MAKE-PRINT (SR1961)
         M::Hangs { z, area, of } => format!("at {} mm above the bed {} mm2 of a layer's {} start in the air, and supports are not made here; turn the body with up=, change it, or say what may hang with air=<mm2> and overhang=<degrees>", mm(*z), up(*area), mm(*of)),
         M::PlasticOff { z, laid, holds } => format!("the layer {} mm above the bed is laid {} mm3 of plastic, and the body holds {} there: walls thinner than their beads are not laid right; use fewer perimeters= or a smaller width=, or make the wall thicker", mm(*z), mm(*laid), mm(*holds)),
@@ -440,6 +447,10 @@ fn shop(what: &str) -> &'static str {
         "not a parting tool" => "that tool is no parting blade; name one with kind=parting, its width= and its lf=, how deep it reaches",
         "the stub" => "stub= takes more than 0 mm and less than the bar is wide; change it, or use past= to cut right through",
         "past the centre" => "past= takes 0 mm to half the blade's width; change it",
+        "not a threading tool" => "that tool cuts no thread; name one with kind=threading, its angle= under 180 and its width= above 0",
+        "a thread's size" => "the thread has no length, no pitch, or is as deep as its shaft is thick; change the thread line",
+        "a threading tool's pass" => "the tool's apmx= is the deepest pass it takes; give it more than 0 mm, and enough for 200 passes at the most",
+        "no Z axis" => "the machine has no axis along the bar; add its axis line",
         "not a drill" => "that tool is no drill; name one with kind=drill",
         "nothing to bore" => "the hole is no wider than the drill made it, so the boring bar has no metal to take; take this step out, or drill it narrower first",
         "step" => "step= takes more than 0 mm and at most the depth the tool cuts, its apmx=; change it",

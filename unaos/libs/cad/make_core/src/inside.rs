@@ -340,6 +340,12 @@ impl Hull {
         Hull::of(0.0, [a, b].into_iter().flat_map(|c| [c, c + Vec2::new(w, 0.0), c + Vec2::new(0.0, FAR), c + Vec2::new(w, FAR)]).collect())
     }
 
+    /// A threading point, half its angle `half` and half as wide as `wide`, from `a` to `b`.
+    pub(crate) fn point(half: f64, wide: f64, a: Vec2, b: Vec2) -> Hull {
+        let h = wide / tan(half);
+        Hull::of(0.0, [a, b].into_iter().flat_map(|c| [c, c + Vec2::new(wide, h), c + Vec2::new(-wide, h), c + Vec2::new(wide, FAR), c + Vec2::new(-wide, FAR)]).collect())
+    }
+
     /// Everything on the chuck's side of `z`.
     pub(crate) fn behind(z: f64) -> Hull {
         Hull::of(0.0, alloc::vec![Vec2::new(z, -FAR), Vec2::new(z, FAR), Vec2::new(-FAR, FAR), Vec2::new(-FAR, -FAR)])

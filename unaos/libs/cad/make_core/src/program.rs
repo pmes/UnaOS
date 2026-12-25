@@ -16,6 +16,13 @@ pub enum Spin {
     Off,
 }
 
+impl Spin {
+    /// Turns a minute, 0 when it stands.
+    pub fn turns(&self) -> f64 {
+        if let Spin::Cw(r) | Spin::Ccw(r) = self { *r } else { 0.0 }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Coolant {
     Mist,
@@ -54,6 +61,21 @@ pub enum Move {
     /// MAKE-TURN (SR1959): this is a lathe's program: X is a RADIUS, Z runs along the bar, there is no Y, and a feed is the units a minute it
     /// comes to at the spindle's speed. It stands first, before any move.
     Lathe,
+    /// MAKE-THREAD-CUT (SR1968): a straight cut in step with a lathe's spindle, `pitch` along it a turn. The controller waits for the spindle to
+    /// come to one place in its turn before the first of a run of them.
+    Thread { to: Vec3, pitch: f64 },
+}
+
+impl Move {
+    /// Where a move goes, None for one that goes nowhere. Every kind is named, so that a new one cannot be passed over where a program is
+    /// carried to where its part stands. (An arc's centre is a place too, and is its own.)
+    pub fn place_mut(&mut self) -> Option<&mut Vec3> {
+        match self {
+            Move::Rapid { to } | Move::Linear { to, .. } | Move::Arc { to, .. } | Move::Extrude { to, .. } | Move::Thread { to, .. } => Some(to),
+            Move::ToolChange { .. } | Move::Spindle(_) | Move::Power { .. } | Move::Dwell { .. } | Move::Coolant(_) | Move::Comment(_) => None,
+            Move::Home | Move::Heat { .. } | Move::SetE { .. } | Move::Lathe => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -147,6 +169,11 @@ impl Program {
                     h.f(*e);
                 }
                 Move::Lathe => h.byte(14),
+                Move::Thread { to, pitch } => {
+                    h.byte(15);
+                    h.v3(*to);
+                    h.f(*pitch);
+                }
             }
         }
         h.0

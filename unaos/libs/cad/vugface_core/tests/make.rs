@@ -132,3 +132,20 @@ fn a_document_of_two_sides_says_both_and_draws_both() {
     make(&mut f);
     assert!(said(&f).starts_with("no program: seats: "), "{}", said(&f));
 }
+
+/// MAKE-THREAD-CUT (SR1968): a lathe's program, its thread's passes among it, is drawn where the part stands in the drawing.
+#[test]
+fn a_thread_is_drawn_on_its_shaft() {
+    let t = std::fs::read_to_string(format!("{}/../../../../docs/dev/evidence/wave36-seat/vugmake2/parts/05-threaded-stud.vug", env!("CARGO_MANIFEST_DIR"))).expect("the document");
+    let mut f = open(&t);
+    make(&mut f);
+    assert!(said(&f).starts_with("checked: 182 moves, "), "{}", said(&f));
+    let shown = f.v.make.shown.as_ref().unwrap();
+    let on: Vec<_> = shown.moves.iter().filter_map(|m| if let doc_core::make::make_core::Move::Thread { to, .. } = m { Some(*to) } else { None }).collect();
+    // The shaft stands up along z, its free end at 42: the passes end at 20.8 on it and come out 2 lower.
+    assert_eq!(on.len(), 38);
+    for (k, q) in on.iter().enumerate() {
+        let r = q.x.hypot(q.y);
+        assert!((q.z - if k % 2 == 0 { 20.8 } else { 18.8 }).abs() < 1e-9 && r > 4.9 && r < 6.3, "{q:?}");
+    }
+}

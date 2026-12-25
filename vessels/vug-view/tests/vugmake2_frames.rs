@@ -89,4 +89,5 @@ fn frames_of_item_5() {
     shot("05-cup", (700.0, 470.0), Dialect::LinuxCnc);
     shot("05-bushing-off", (700.0, 470.0), Dialect::LinuxCnc);
     shot("05-stud-off", (700.0, 470.0), Dialect::LinuxCnc);
+    shot("05-threaded-stud", (700.0, 470.0), Dialect::LinuxCnc);
 }

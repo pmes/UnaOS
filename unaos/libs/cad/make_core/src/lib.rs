@@ -51,6 +51,7 @@ pub mod side; // MAKE-SIDES (SR1964)
 pub mod slice; // VUGMAKESLICE (SR483)
 pub mod sim; // VUGMAKESIM (SR496)
 pub mod validate;
+pub mod thread;
 pub mod verify; // MAKE-VERIFY (SR1955)
 
 pub use geom::{Aabb3, Tol, Vec2, Vec3};

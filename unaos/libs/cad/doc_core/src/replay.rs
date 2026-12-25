@@ -610,7 +610,8 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
         let rf = study_face(b, w, at, &ids, bt)?;
         b.resolve_face(&rf).map(|f| f as usize).map_err(|_| Fault::BadFaceWord { name: unbracket(w), what: "no one face" })
     };
-    crate::sides::make(&mut r, &crate::sides::Whole { doc, holes: &holes, built: &built, profile: &profile, face: &face }, bt);
+    let threads = r.threads.clone();
+    crate::sides::make(&mut r, &crate::sides::Whole { doc, threads: &threads, holes: &holes, built: &built, profile: &profile, face: &face }, bt);
 
     // 5. The solved sketches move out last (the features above read them in place).
     for wk in work {

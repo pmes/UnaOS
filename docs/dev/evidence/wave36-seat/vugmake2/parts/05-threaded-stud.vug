@@ -1,0 +1,28 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point a sketch=s x=0 y=0
+point b sketch=s x=10 y=0
+point c sketch=s x=10 y=12
+point d sketch=s x=6 y=12
+point e sketch=s x=6 y=42
+point f sketch=s x=0 y=42
+line l1 sketch=s a=a b=b
+line l2 sketch=s a=b b=c
+line l3 sketch=s a=c b=d
+line l4 sketch=s a=d b=e
+line l5 sketch=s a=e b=f
+line l6 sketch=s a=f b=a
+revolve stud sketch=s outer=l1 axis_o=[0 0] axis_d=[0 1] angle=6.283185307179586
+chamfer end on=stud edges=[[edge [swept revolve l4] [swept revolve l5]]] d1=1.2 d2=1.2
+thread m12 on=stud face=[swept revolve l4] std=M12 length=20 at=[0 0 42] class=6g
+machine lathe name="lathe" kind=lathe2 kinematics=cartesian units=mm envelope=[[-5 0 -300] [120 0 100]] safe_z=50 power=spindle power_max=3000 ask_above=2500 loaded=1
+axis axis=x min=-5 max=120 max_feed=3000 max_accel=500 rapid=6000
+axis axis=z min=-300 max=100 max_feed=3000 max_accel=500 rapid=6000
+tool number=1 kind=turning re=0.4 lead=95 back=32 lf=25 apmx=2
+tool number=4 kind=parting width=2.5 lf=15
+tool number=5 kind=threading angle=60 width=3 apmx=0.25
+stock shape=cylinder radius=11 height=72 origin=[0 0 -70]
+setup chuck=25
+turn outside on=stud step=1.5 leave=0.3 chord=0.005 tool=1 feed=0.2 finish=0.08 rpm=1000
+cut_thread screw on=m12 in=5 out=2 tool=5 rpm=500
+part_off off on=stud stub=2 tool=4 feed=0.05 rpm=600

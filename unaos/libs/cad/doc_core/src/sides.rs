@@ -107,6 +107,7 @@ pub(crate) fn carry(here: &Frame, there: Option<&Frame>) -> Carry {
 pub(crate) struct Whole<'a> {
     pub doc: &'a Doc,
     pub holes: &'a Holes,
+    pub threads: &'a [crate::thread::ThreadOut],
     pub built: &'a dyn Fn(&str) -> bool,
     pub profile: &'a dyn Fn(&Stmt) -> Result<(Profile, Frame), Fault>,
     /// A face's place on a body by its word, as the statement at the index reads it.
@@ -125,7 +126,7 @@ pub(crate) fn make(r: &mut Replay, w: &Whole, tol: Tol) {
     let all = ranges(doc);
     let mut at = None;
     let bodies = core::mem::take(&mut r.bodies);
-    let lent = Lent { doc, bodies: &bodies, holes: w.holes, profile: w.profile, turn: None };
+    let lent = Lent { doc, bodies: &bodies, holes: w.holes, profile: w.profile, turn: None, threads: w.threads };
     let made = ops(r, &lent, w.built, first.clone(), &setup, (all[0].1, all[0].2), &mut at, tol);
     (r.program, r.op_moves, r.make_at) = (made.0, made.1, at);
     // The first stock, in the design.
@@ -167,7 +168,7 @@ pub(crate) fn make(r: &mut Replay, w: &Whole, tol: Tol) {
             }
         };
         let (mut none, turn) = (None, into(&frame).ok());
-        let lent = Lent { doc, bodies: &turned, holes: w.holes, profile: w.profile, turn };
+        let lent = Lent { doc, bodies: &turned, holes: w.holes, profile: w.profile, turn, threads: w.threads };
         let (program, op_moves) = ops(r, &lent, w.built, Some(m.clone()), &next, (from, to), &mut none, tol);
         r.later.push(SideOut { id: side.id.clone(), line, machine: m.clone(), setup: next, program, op_moves, at: frame, said });
     }
@@ -312,7 +313,7 @@ fn ops(r: &mut Replay, lent: &Lent, built: &dyn Fn(&str) -> bool, mut cur: Optio
             all = false;
             continue;
         };
-        if !built(on) {
+        if !built(on) && !matches!(s, Stmt::From { op: crate::follow::FromOp::CutThread { .. }, .. }) {
             fail(r, line, id, Fault::Upstream(on.clone()));
             all = false;
             continue;
@@ -367,6 +368,13 @@ fn ops(r: &mut Replay, lent: &Lent, built: &dyn Fn(&str) -> bool, mut cur: Optio
                 fail(r, line, id, e);
                 all = false;
             }
+        }
+    }
+    // MAKE-THREAD-CUT (SR1968): what the machine must have for a thread is said first of all.
+    if let Some(p) = program.as_mut().filter(|p| p.moves.iter().any(|m| matches!(m, Move::Thread { .. }))) {
+        p.moves.insert(1, Move::Comment(String::from(make_core::thread::SYNCHRONISED)));
+        for (k, o) in moves.iter_mut().enumerate() {
+            (o.from, o.to) = (if k == 0 { o.from } else { o.from + 1 }, o.to + 1);
         }
     }
     (if all { program } else { None }, moves)

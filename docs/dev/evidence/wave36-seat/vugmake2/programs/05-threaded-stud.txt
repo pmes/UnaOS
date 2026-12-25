@@ -1,0 +1,41 @@
+G21 G90 G18 G8 G95 G97 G40
+(THREAD: the spindle must be synchronised with the Z axis, by an encoder on it; a machine without one cannot cut this thread)
+(X is the radius in mm, Z runs along the bar from the finished end face, away from the chuck)
+(tool 1: nose radius 0.4 mm, edges 95 and 32 degrees, zeroed where the nose touches a diameter and a face)
+(the spindle holds 1000 turns a minute at every diameter)
+M3 S1000
+G0 X12 Z3
+G0 X12 Z0.5
+G1 X-0.4 Z0.5 F0.2
+G1 X-0.4 Z1.5 F0.2
+G0 X12 Z1.5
+G0 X12 Z0
+G1 X-0.4 Z0 F0.2
+G1 X-0.4 Z1 F0.2
+G0 X12 Z1
+G0 X12 Z3
+G0 X9.5 Z3
+G1 X9.5 Z-29.7 F0.2
+G1 X9.8312 Z-29.3688 F0.2
+G0 X12 Z-29.3688
+... 143 lines ...
+G33 X6.2 Z-23.2 K1.75
+G0 X12 Z-23.2
+G0 X12 Z3.8
+G0 X4.9266 Z3.8
+G33 X4.9266 Z-21.2 K1.75
+G33 X6.2 Z-23.2 K1.75
+G0 X12 Z-23.2
+G0 X12 Z3.8
+M5
+(X is the radius in mm, Z runs along the bar from the finished end face, away from the chuck)
+(tool 4: a parting blade 2.5 mm wide, zeroed at its corner on the chuck's side)
+T4 M6
+M3 S600
+(a stub 2 mm thick is left to hold the part)
+G0 X12 Z3
+G0 X12 Z-44.5
+G1 X1 Z-44.5 F0.05
+G0 X12 Z-44.5
+M5
+M2

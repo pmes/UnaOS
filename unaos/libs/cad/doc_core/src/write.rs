@@ -338,6 +338,13 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 w.f("apmx", t.apmx);
                 return;
             }
+            if t.kind == make_core::ToolKind::Threading {
+                // MAKE-THREAD-CUT (SR1968)
+                w.f("angle", t.sig);
+                w.f("width", t.dc);
+                w.f("apmx", t.apmx);
+                return;
+            }
             if t.kind == make_core::ToolKind::Parting {
                 // MAKE-PART-OFF (SR1967)
                 w.f("width", t.dc);
@@ -494,6 +501,19 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 w.f("rpm", *rpm);
                 return;
             }
+            // MAKE-THREAD-CUT (SR1968)
+            if let FromOp::CutThread { lead, out, flip, tool, rpm } = op {
+                w.head("cut_thread", id);
+                w.w("on", on);
+                w.f("in", *lead);
+                w.f("out", *out);
+                if *flip {
+                    w.w("flip", "yes");
+                }
+                w.u("tool", *tool as u64);
+                w.f("rpm", *rpm);
+                return;
+            }
             // MAKE-PART-OFF (SR1967)
             if let FromOp::PartOff { stub, past, flip, tool, feed, rpm } = op {
                 w.head("part_off", id);
@@ -543,7 +563,7 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 FromOp::Drill { tool, feeds, .. } => ("drill", None, tool, feeds),
                 FromOp::Pocket { chord, tool, feeds, .. } => ("pocket", Some(chord), tool, feeds),
                 FromOp::Contour { chord, tool, feeds } => ("contour", Some(chord), tool, feeds),
-                FromOp::Turn { .. } | FromOp::Centre { .. } | FromOp::PartOff { .. } | FromOp::Bore { .. } | FromOp::Slice { .. } | FromOp::Sink { .. } | FromOp::Bevel { .. } => return,
+                FromOp::Turn { .. } | FromOp::Centre { .. } | FromOp::PartOff { .. } | FromOp::CutThread { .. } | FromOp::Bore { .. } | FromOp::Slice { .. } | FromOp::Sink { .. } | FromOp::Bevel { .. } => return,
             };
             w.head(verb, id);
             w.w("on", on);

@@ -19,6 +19,9 @@
 //!
 //! MAKE-PART-OFF (SR1967): `part_off <id> on=<revolve> stub=<mm> | past=<mm> [flip=yes] tool= feed= rpm=`, the last step of its side, with a tool of
 //! `kind=parting width= lf=`: the blade runs down the part's back face.
+//!
+//! MAKE-THREAD-CUT (SR1968): `cut_thread <id> on=<thread> in=<mm> out=<mm> [flip=yes] tool= rpm=`, a thread line's own thread on an outside, the run-in ahead of
+//! it and the run-out past it stated, with a tool of `kind=threading angle=60 width= apmx=`.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -188,6 +191,7 @@ pub(crate) fn turned(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol)
             let p = make_core::inside::drill(to, peck, tool, feed, rpm, m, mt).map_err(Fault::Make)?;
             return Ok((p, Vec::new(), at));
         }
+        FromOp::CutThread { lead, out, flip, tool, rpm } => return threaded(lent, on, (lead, out), flip, tool, rpm, m, tol),
         FromOp::PartOff { stub, past, flip, tool, feed, rpm } => {
             use make_core::inside::Ends;
             let ends = match (stub, past) {
@@ -244,6 +248,50 @@ fn stand<'a>(lent: &'a Lent, on: &str, flip: bool, m: &Machine) -> Result<(&'a B
     let axis = Frame::new(o, w, if libm::fabs(w.dot(sk.z)) < 0.5 { sk.z } else { sk.x }).map_err(Fault::Brep)?;
     let end = body.vertices.iter().map(|v| (v.p - o).dot(w)).fold(f64::NEG_INFINITY, f64::max);
     Ok((body, axis, end, Frame { o: o + w * end, ..axis }))
+}
+
+/// How far a threading tool's angle may be from the thread's 60 degrees.
+const ANGLE: f64 = 0.05;
+
+/// MAKE-THREAD-CUT (SR1968): the thread `on`, its size and where it runs from the document's own note of it.
+#[allow(clippy::too_many_arguments)]
+fn threaded(lent: &Lent, on: &str, (lead, out): (f64, f64), flip: bool, tool: u32, rpm: f64, m: &Machine, tol: Tol) -> Result<(Program, Vec<String>, Frame), Fault> {
+    let t = lent.threads.iter().find(|t| t.id == on).ok_or_else(|| no(alloc::format!("{on} is no thread that stands on the part; name a thread line that gave no fault")))?;
+    if t.inside {
+        return Err(no(alloc::format!("{on} is in a hole, and only a thread on the outside is cut here; tap it, by hand or on its own machine")));
+    }
+    let home = crate::make::body_of(lent.doc, on);
+    let (body, axis, end, at) = stand(lent, home, flip, m)?;
+    let q = t.o - axis.o;
+    let near = 10.0 * tol.lin;
+    if t.z.cross(axis.z).mag() > 10.0 * tol.ang || (q - axis.z * q.dot(axis.z)).mag() > near {
+        return Err(no(alloc::format!("{on} does not stand on the axis the part is turned about, so a lathe cannot cut it as the part is held")));
+    }
+    let k = m.tool(tool).ok_or(Fault::Make(make_core::Refusal::UnknownTool { at: 0, tool }))?;
+    if k.kind == make_core::ToolKind::Threading && libm::fabs(k.sig - 60.0) > ANGLE {
+        return Err(no(alloc::format!("an ISO metric thread's sides stand at 60 degrees and tool {tool}'s point is {}; use one within {ANGLE} degrees of 60", mm(k.sig))));
+    }
+    let along = [q.dot(axis.z) - end, (q + t.z * t.length).dot(axis.z) - end];
+    let (start, stop) = (along[0].max(along[1]) + 0.0, along[0].min(along[1]));
+    // Where the part is thicker than the thread, ahead of it and behind it; behind the part is the bar.
+    let (r, mut room) = (0.5 * t.d, 0.0f64);
+    for w in outline(body, &axis, 0.01 * t.pitch, tol)?.windows(2) {
+        let (a, b) = ([w[0][0] - end, w[0][1]], [w[1][0] - end, w[1][1]]);
+        if a[1].max(b[1]) <= r + near {
+            room = stop - b[0];
+        } else if b[0] >= start - near && a[1] > r + near {
+            return Err(no(alloc::format!("the part is thicker than {on} between the free end and the thread, so the tool cannot come to it from there; cut it from the other end with flip=yes, on a side of its own")));
+        } else if b[0] < stop - near || a[0] <= stop + near {
+            // A slope is in the way from where it rises past the thread.
+            let z = if a[1] <= r + near { a[0] + (b[0] - a[0]) * (r - a[1]) / (b[1] - a[1]) } else { a[0] };
+            room = stop - z;
+            break;
+        }
+    }
+    let c = make_core::thread::Cut { start, end: stop, d: t.d, pitch: t.pitch, room: room.max(0.0), lead, out, tool, rpm };
+    let p = make_core::thread::cut(&c, m, make_core::Tol { lin: tol.lin, ang: tol.ang }).map_err(Fault::Make)?;
+    let notes = alloc::vec![alloc::format!("{} is cut {} mm deep, {} of its pitch: a figure recalled from the ISO profile, not looked up; try a nut or a gauge on the first one", t.text, mm(make_core::thread::DEPTH * t.pitch), make_core::thread::DEPTH)];
+    Ok((p, notes, at))
 }
 
 struct Bored {

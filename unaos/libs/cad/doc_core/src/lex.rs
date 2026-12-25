@@ -1268,9 +1268,10 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             f.done()?;
             s
         }
-        "drill" | "contour" | "pocket" | "face" | "print_layers" | "laser_cut" | "slice" | "rest" | "turn" | "bore" | "part_off" | "countersink" | "counterbore" | "bevel" => {
+        "drill" | "contour" | "pocket" | "face" | "print_layers" | "laser_cut" | "slice" | "rest" | "turn" | "bore" | "part_off" | "cut_thread" | "countersink" | "counterbore" | "bevel" => {
             let id = need_id(tid, line, vcol)?;
-            let on = f.target(st, "on", Kind::Feature)?;
+            // A thread is a note on a face, and no feature.
+            let on = f.target(st, "on", if verb == "cut_thread" { Kind::Analysis } else { Kind::Feature })?;
             let op = op_stmt(&verb, &mut f)?;
             f.done()?;
             op.stmt(st.declare(id, line, Kind::Op, None)?, on)
@@ -1376,7 +1377,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
 }
 
 /// VUGDOCPARAM (SR1334): every verb `statement` types besides the constraints (an unknown one is `UnknownVerb`).
-const VERBS: [&str; 48] = [
+const VERBS: [&str; 49] = [
     "sketch", "point", "line", "circle", "arc", "extrude", "revolve", "boolean", "machine", "axis", "tool", "stock",
     "fixture", "drill", "contour", "pocket", "face", "print_layers", "laser_cut", "slice", "rest", "turn", "fillet", "chamfer",
     "scan", "photo", "param", "pattern", "mirror", // VUGPATTERN (SR1351)
@@ -1389,7 +1390,7 @@ const VERBS: [&str; 48] = [
     "thread", // THREAD-CALLOUT (SR1671)
     "setup", // MAKE-VERIFY (SR1955)
     "side", // MAKE-SIDES (SR1964)
-    "countersink", "counterbore", "bevel", "bore", "part_off", // MAKE-SINK-BEVEL (SR1965), MAKE-TURN-INSIDE (SR1966), MAKE-PART-OFF (SR1967)
+    "countersink", "counterbore", "bevel", "bore", "part_off", "cut_thread", // MAKE-SINK-BEVEL (SR1965), MAKE-TURN-INSIDE (SR1966), MAKE-PART-OFF (SR1967), MAKE-THREAD-CUT (SR1968)
     "holder", "nose", // MAKE-HOLDER (SR1963)
 ];
 

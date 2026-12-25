@@ -140,6 +140,17 @@ pub fn write(p: &Program, d: Dialect) -> Result<String, Refusal> {
                     o.push('\n');
                     continue;
                 }
+                Move::Thread { to, pitch } => {
+                    if to.y != 0.0 || !(turns > 0.0) {
+                        return Err(no("a thread with the spindle still"));
+                    }
+                    o.push_str("G33");
+                    word(&mut o, 'X', to.x);
+                    word(&mut o, 'Z', to.z);
+                    word(&mut o, 'K', *pitch);
+                    o.push('\n');
+                    continue;
+                }
                 Move::Lathe if i == 0 => continue,
                 Move::Spindle(s) => turns = if let Spin::Cw(r) | Spin::Ccw(r) = s { *r } else { 0.0 },
                 Move::Arc { .. } | Move::Extrude { .. } | Move::Power { .. } => return Err(no("that move on a lathe")),
@@ -148,6 +159,7 @@ pub fn write(p: &Program, d: Dialect) -> Result<String, Refusal> {
         }
         match mv {
             Move::Lathe => return Err(no("the lathe's mode after a move")),
+            Move::Thread { .. } => return Err(no("a thread off a lathe")),
             Move::Rapid { to } => {
                 o.push_str("G0");
                 xyz(&mut o, *to);
@@ -418,6 +430,7 @@ pub fn read(text: &str, d: Dialect) -> Result<Program, Refusal> {
         for (v, s) in &gs {
             match int(*v) {
                 g @ 0..=3 => motion = Some(g),
+                33 if lathe => motion = Some(33), // MAKE-THREAD-CUT (SR1968)
                 17 | 94 if lathe => return Err(unsup(format!("G{} (after a lathe's first line)", s))),
                 17 | 94 | 54 => {}
                 // MAKE-TURN (SR1959): a lathe's first line, whole or not at all.
@@ -561,6 +574,12 @@ pub fn read(text: &str, d: Dialect) -> Result<Program, Refusal> {
                 1 if lathe => {
                     let turns = s_val.filter(|_| spin.is_some()).ok_or(parse("a feed a turn with the spindle still"))?;
                     Move::Linear { to, feed: feed.ok_or(parse("feed unset"))? * turns }
+                }
+                33 => {
+                    if spin.is_none() {
+                        return Err(parse("a thread with the spindle still"));
+                    }
+                    Move::Thread { to, pitch: wd(b'K').ok_or(parse("G33 without K"))? }
                 }
                 1 => Move::Linear { to, feed: feed.ok_or(parse("feed unset"))? },
                 _ if lathe => return Err(unsup("an arc on a lathe".to_string())),

@@ -92,6 +92,8 @@ pub enum ToolKind {
     Boring,
     /// MAKE-PART-OFF (SR1967): a lathe's parting blade: `dc` how wide it is, `lf` how deep it reaches.
     Parting,
+    /// MAKE-THREAD-CUT (SR1968): a lathe's threading tool: `sig` its point's whole angle in DEGREES, `dc` how wide it is, `apmx` the deepest pass.
+    Threading,
 }
 
 /// A tool, its fields named by ISO 13399's property symbols.

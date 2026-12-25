@@ -130,9 +130,10 @@ fn laid(moves: &[Move], f: &doc_core::make::Place) -> Vec<Move> {
                 let ways = from.map_or(alloc::vec![*to, *to], |a| if matches!(mv, Move::Arc { .. }) { points(mv, a, *to) } else { alloc::vec![a, *to] });
                 out.extend(ways[1..].iter().map(|q| Move::Linear { to: f.at(q.x, q.y, q.z), feed: *feed }));
             }
+            Move::Thread { to, pitch } => out.push(Move::Thread { to: f.at(to.x, to.y, to.z), pitch: *pitch }),
             _ => continue,
         }
-        if let Move::Rapid { to } | Move::Linear { to, .. } | Move::Arc { to, .. } = mv {
+        if let Move::Rapid { to } | Move::Linear { to, .. } | Move::Arc { to, .. } | Move::Thread { to, .. } = mv {
             from = Some(*to);
         }
     }
@@ -169,7 +170,7 @@ pub fn key<X: Face>(view: &mut View<X>, k: &str) -> Option<bool> {
             let mut moves = p.moves;
             if let Some(f) = r.make_at {
                 for mv in &mut moves {
-                    if let Move::Rapid { to } | Move::Linear { to, .. } | Move::Extrude { to, .. } = mv {
+                    if let Some(to) = mv.place_mut() {
                         *to = f.at(to.x, to.y, to.z);
                     }
                 }
@@ -306,7 +307,7 @@ fn path<X: Face>(view: &View<X>, fr: &mut Raster, moves: &[Move]) {
     for mv in moves {
         let (to, col) = match mv {
             Move::Rapid { to } => (*to, fast),
-            Move::Linear { to, .. } | Move::Arc { to, .. } | Move::Extrude { to, .. } => (*to, feed),
+            Move::Linear { to, .. } | Move::Arc { to, .. } | Move::Extrude { to, .. } | Move::Thread { to, .. } => (*to, feed),
             Move::Home => {
                 from = None;
                 continue;

@@ -168,6 +168,7 @@ pub(crate) fn body_of<'d>(doc: &'d Doc, id: &'d str) -> &'d str {
             },
             Stmt::Fillet { on, .. } | Stmt::Chamfer { on, .. } | Stmt::Shell { on, .. } | Stmt::Hole { on, .. } => Some(on),
             Stmt::Pattern { of, .. } | Stmt::Mirror { of, join: true, .. } => Some(of),
+            Stmt::Thread { on, .. } => Some(on), // MAKE-THREAD-CUT (SR1968)
             _ => None,
         };
         let taken = || doc.stmts.iter().find_map(|s| match s.evaluated() {
