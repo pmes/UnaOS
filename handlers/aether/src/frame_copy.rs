@@ -136,10 +136,21 @@ impl AetherEngine {
         }
     }
 
-    /// Whether this page is the one the person sees: one behind another tab writes nothing to the clipboard (SR1889).
+    /// Whether this page is the one the person sees, as it is until this says otherwise. One behind another tab writes nothing to
+    /// the clipboard (SR1889); it hears that it is there, and its timers wait (js/visibility.rs).
     pub fn set_shown(&mut self, shown: bool) {
+        if self.behind != shown {
+            return;
+        }
+        self.behind = !shown; // kept over a load (SR1947)
         let _pg = js::scope(&self.js_engine);
-        js::page(|p| p.behind = !shown);
+        if let Some(js_engine) = &mut self.js_engine {
+            js_engine.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
+            js::visibility::changed(&mut js_engine.vm, shown);
+            if js::take_mutated() {
+                self.relayout();
+            }
+        }
     }
 
     /// The text a frame answered the person's last copy with, for the shell's clipboard; once.

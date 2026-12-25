@@ -66,7 +66,7 @@ pub struct AetherEngine {
     /// (innermost first). Empty when the pointer is over nothing or has not moved yet.
     pub hover_path: Vec<crate::dom::NodeRef>,
     /// The last pointer position (viewport px) a `MouseMove` delivered.
-    views: frame_view::FrameViews, steps: frame_scroll::Steps, pub pointer: Option<(f64, f64)>, scroll_events: Vec<usize>, scroll_ending: Vec<usize>, wheel_quiet: bool, // AETHERSCROLLEVENTWHEEL (SR1192): the DOM ids owing a `scroll` at the next frame (the document is `js::dom::main_doc`), `fire_scroll_events`
+    views: frame_view::FrameViews, steps: frame_scroll::Steps, behind: bool, pub pointer: Option<(f64, f64)>, scroll_events: Vec<usize>, scroll_ending: Vec<usize>, wheel_quiet: bool, // AETHERSCROLLEVENTWHEEL (SR1192): the DOM ids owing a `scroll` at the next frame (the document is `js::dom::main_doc`), `fire_scroll_events`
     /// The cursor keyword the shell was last told about, and one it has not been told about yet.
     cursor: String,
     pending_cursor: Option<String>, pending_save: Option<bandy::SMessage>, key_pending: Option<KeyPending>, // PDF4FORMSAVE (SR354): a staged BrowserSave (Ctrl/Cmd+S on a PDF), `take_pending_save`
@@ -166,7 +166,7 @@ impl AetherEngine {
             arriving: Initiator::person(),
             trail: Trail::default(),
             hover_path: Vec::new(),
-            views: Default::default(), steps: Default::default(), pointer: None, scroll_events: Vec::new(), scroll_ending: Vec::new(), wheel_quiet: false,
+            views: Default::default(), steps: Default::default(), behind: false, pointer: None, scroll_events: Vec::new(), scroll_ending: Vec::new(), wheel_quiet: false,
             cursor: "default".to_string(),
             pending_cursor: None, pending_save: None, key_pending: None, // AETHERINPUTKEYPATH (SR1296): the key whose keyup is owed (`key_up_after`)
             button_down: false,
@@ -1861,7 +1861,7 @@ impl AetherEngine {
         }
         let media_carry = media::take_queued(); // AETHERJSREALMSTORESREST2 (SR1232): the old page's queued media messages (its MediaStops) leave its realm before it is parked
         let (document, mut js_engine) =
-            js::loader::load(url, html, pre, (self.width as f32, self.height as f32), external_css.to_vec());
+            { js::visibility::next_page(self.behind); js::loader::load(url, html, pre, (self.width as f32, self.height as f32), external_css.to_vec()) }; // SR1947
         media::requeue(media_carry); // AETHERJSREALMSTORESREST2 (SR1232): ... and lead the new realm's outbox, where the per-thread outbox had them
         let leftover = css::seed_parser_links(external_css); let external_css = &leftover[..]; // AETHERPARSERLINKLIVE (SR1241): parser links join the per-link road (LINKED); only sheets with no element stay positional
         // AETHERSELECT: `getSelection()` answers with the live Selection (window.rs installs a stub).

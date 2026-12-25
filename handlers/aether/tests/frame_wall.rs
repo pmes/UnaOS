@@ -230,6 +230,30 @@ fn the_road_to_the_clipboard() {
     }
 }
 
+/// The tab is in front, or is not (SR1947): one word from the page's engine to the frame's, and none back. Neither script can say it
+/// for the other or for itself; both hear the same, that they are not in front, and nothing of what is.
+#[test]
+fn the_road_of_the_tab() {
+    let hear = "var seen = []; document.addEventListener('visibilitychange', e => e.isTrusted && seen.push(document.visibilityState + document.hasFocus() + Object.keys(e).filter(k => k != 'isTrusted')));\
+        function tries() { for (const w of [window, parent, top, window.frames[0]]) { try { w.document.dispatchEvent(new Event('visibilitychange')) } catch (e) {} try { w.postMessage({ Shown: false }, '*') } catch (e) {} }\
+            for (const k of ['hidden', 'visibilityState']) try { document[k] = 'x' } catch (e) {} try { __activation('shown', false) } catch (e) {} }\
+        var now = () => document.visibilityState + document.hasFocus() + '/' + seen.splice(0)";
+    let inner = format!("<script>{hear}; onmessage = e => {{ if (e.data === 1) {{ tries(); top.postMessage('frame ' + now(), '*') }} }}</script>");
+    let mut e = load(&format!("<script>{hear}</script><iframe id=i sandbox=allow-scripts srcdoc=\"{}\"></iframe>", attr(&inner)));
+    let mut ask = |e: &mut AetherEngine| {
+        eval(e, "tries(); i.contentWindow.postMessage(1, '*'); 0");
+        quiet(e);
+        eval(e, "now() + '|' + told.splice(0).filter(t => typeof t == 'string').join()")
+    };
+    assert_eq!(ask(&mut e), "visibletrue/|frame visiblefalse/", "no script says it");
+    e.set_shown(false);
+    quiet(&mut e);
+    assert_eq!(ask(&mut e), "hiddenfalse/hiddenfalse|frame hiddenfalse/hiddenfalse", "once each");
+    e.set_shown(true);
+    quiet(&mut e);
+    assert_eq!(ask(&mut e), "visibletrue/visibletrue|frame visiblefalse/visiblefalse");
+}
+
 /// What the person pastes (SR1890), both ways: it is the document's that has the focus. The other side hears nothing of it, and no
 /// script has a paste come, for itself or for the other.
 #[test]

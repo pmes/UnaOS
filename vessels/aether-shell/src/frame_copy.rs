@@ -105,3 +105,32 @@ async fn copycommand_from_the_tab_in_front() {
     }
     assert_eq!(seen, [(7, "copied".to_string()), (7, "copied".to_string())]);
 }
+
+/// AETHER-PAGE-VISIBILITY (LEDGER SR1947): two tabs of one window, as the person goes from one to the other: each page hears of itself,
+/// and one that is opened behind the other starts there.
+#[tokio::test]
+async fn visibility_of_two_tabs() {
+    aether::storage::init_root(std::env::temp_dir(), "framecopy");
+    let front = Arc::new(AtomicU64::new(1));
+    let bus = Synapse::new();
+    let (reports, _r) = tokio::sync::mpsc::unbounded_channel();
+    let tabs = [1u64, 2].map(|id| {
+        let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut tab = Tab::new(id, bus.clone(), front.clone(), reports.clone(), rx);
+        tab.frame();
+        tab.engine.load_html("http://tabs.test/", "<script>var seen = [document.visibilityState]; document.addEventListener('visibilitychange', () => seen.push(document.visibilityState))</script>", true);
+        tab
+    });
+    let mut tabs = tabs;
+    let mut seen = |at: u64| {
+        front.store(at, Ordering::Relaxed);
+        for _ in 0..3 {
+            tabs.iter_mut().for_each(Tab::frame);
+        }
+        tabs.iter_mut().map(|t| t.engine.js_engine.as_mut().unwrap().eval_string("seen.splice(0).join()").unwrap()).collect::<Vec<_>>()
+    };
+    assert_eq!(seen(1), ["visible", "hidden"]);
+    assert_eq!(seen(2), ["hidden", "visible"]);
+    assert_eq!(seen(2), ["", ""]);
+    assert_eq!(seen(1), ["visible", "hidden"]);
+}

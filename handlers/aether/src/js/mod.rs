@@ -49,7 +49,7 @@ pub mod activation;
 // AETHERSTYLE3B (SR115): the Web Animations API and the typed transition / animation events.
 pub mod animations;
 /// AETHERAPIS (SR145): the Clipboard API over the shell's clipboard seam.
-pub mod clipboard; pub mod clip_event; pub(crate) mod copy_command;
+pub mod clipboard; pub mod clip_event; pub(crate) mod copy_command; pub(crate) mod visibility;
 /// AETHERAPIS (SR145): close watchers (HTML §6.6.5) and the CloseWatcher interface.
 pub mod closewatcher;
 /// AETHERAPIS (SR145): the Fullscreen API.
@@ -289,6 +289,10 @@ pub(crate) struct PageState {
     pub came: Option<std::rc::Rc<crate::security::Came>>,
     /// Another tab is in front of this page (SR1889).
     pub behind: bool,
+    /// The window has not the person's keys: it is behind, or about to be (SR1947).
+    pub away: bool,
+    /// Behind: no timer runs before this time of the page's clock.
+    pub timers_at: f64,
     /// The field that had the focus when text was picked elsewhere: that text is what is selected now (SR1945).
     pub picked_over: Option<usize>,
     pub external_css: Vec<String>,
@@ -825,6 +829,7 @@ impl Engine {
             p.viewport = (width, height);
             p.external_css = external_css;
             p.ready_state = "loading";
+            p.behind = visibility::starts_behind();
         });
         idl::reset();
         range::reset();
@@ -1037,7 +1042,7 @@ impl Engine {
     /// One animation frame: the callbacks registered so far. Returns how many ran.
     pub fn drain_raf_once(&mut self) -> usize {
         let _pg = self.scope();
-        let n = page(|p| p.raf.len());
+        let n = page(|p| if p.behind { 0 } else { p.raf.len() }); // SR1947
         if n > 0 {
             window::run_raf_pass(&mut self.vm);
         }

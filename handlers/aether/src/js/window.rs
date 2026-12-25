@@ -141,7 +141,7 @@ pub fn drain_raf(vm: &mut Vm, passes: u32) {
 
 /// One animation frame: advances the page clock a frame and runs the callbacks registered before it.
 pub fn run_raf_pass(vm: &mut Vm) -> usize {
-    let batch: Vec<(u32, usize)> = page(|p| {
+    if page(|p| p.behind) { return 0; } let batch: Vec<(u32, usize)> = page(|p| {
         p.raf_cancelled.clear();
         std::mem::take(&mut p.raf)
     });
@@ -1144,7 +1144,7 @@ fn doc_str(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     Ok(s(&match which.as_str() {
         "referrer" => String::new(),
         "domain" => doc_url_of(d).map(|u| u.hostname()).unwrap_or_default(),
-        "visibilityState" => "visible".into(),
+        "visibilityState" => if super::visibility::is_hidden(d) { "hidden" } else { "visible" }.into(), // SR1947
         "designMode" => "off".into(),
         "lastModified" => {
             let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -1192,8 +1192,8 @@ fn civil(z: i64) -> (i64, u32, u32) {
 }
 
 fn doc_hidden(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_doc(vm, ctx)?;
-    Ok(Value::Bool(false))
+    let d = this_doc(vm, ctx)?;
+    Ok(Value::Bool(super::visibility::is_hidden(d)))
 }
 
 fn doc_has_focus(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {

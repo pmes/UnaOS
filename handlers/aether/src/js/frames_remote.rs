@@ -134,7 +134,7 @@ fn start(c: &tree::BrowsingContext, d: Given, place: Place) -> Result<Remote, St
     let laid = if c.parent == Some(TOP) { content_box(el) } else { None };
     let size = laid.or_else(|| tree::replaced_size(&dom::node_ref(el))).unwrap_or((300.0, 150.0));
     let size = ((size.0.round() as u32).clamp(1, 4096), (size.1.round() as u32).clamp(1, 4096));
-    Remote::start(&hub, wid, place, size, Document { url: d.url.to_string(), html: d.markup.to_string(), identity: identity(c, d), headers: d.headers.to_vec() })
+    Remote::start(&hub, wid, place, size, crate::js::page(|p| p.behind), Document { url: d.url.to_string(), html: d.markup.to_string(), identity: identity(c, d), headers: d.headers.to_vec() })
 }
 
 /// The content box of `<iframe>` `el` of the page as it is now, unless it has none to see.

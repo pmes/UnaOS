@@ -81,7 +81,7 @@ pub fn reset() {
     HISTORY.with(|h| h.set(false));
 }
 
-/// `__activation(op)`: `sticky`, `transient`, `consume`, `history`, `consume-history`.
+/// `__activation(op)`: `sticky`, `transient`, `consume`, `history`, `consume-history`; `shown`: no other tab is in front.
 fn native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let v = arg(vm, ctx, 0);
     let op = vm.to_string(&v)?.to_rust();
@@ -94,6 +94,7 @@ fn native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
             consume_history_action();
             true
         }
+        "shown" => !super::page(|p| p.behind),
         _ => false,
     }))
 }
