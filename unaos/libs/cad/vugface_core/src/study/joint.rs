@@ -217,7 +217,10 @@ fn clamp(c: &doc_core::SolvedContact, was: &fea_core::contact::StepContact, now:
     }
     let (open, before) = (1.0 - now.pressed / area, 1.0 - was.pressed / area);
     out.push(match (open > 1e-9, open > before + 1e-9) {
-        (false, _) => format!("contact {id} has not opened: it is pressed all over"),
+        (false, _) => match super::bonded::lifting(&c.answer) {
+            Some(w) => format!("contact {id} is pressed at every place, but {w}"),
+            None => format!("contact {id} has not opened: it is pressed all over"),
+        },
         (true, true) if last > tight => format!("contact {id} has opened over {} of its face, where {} was open after step {tight}", percent(open, false), percent(before, false)),
         _ => format!("contact {id} has not opened further: {} of its face is not pressed, as after step {tight}", percent(open, false)),
     });

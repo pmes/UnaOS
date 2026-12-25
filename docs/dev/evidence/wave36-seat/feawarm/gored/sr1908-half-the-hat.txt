@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/there.rs
+- phi[who.iter().position(|x| x == e).unwrap_or(0)] += shape[3 + k] * share;
++ phi[who.iter().position(|x| x == e).unwrap_or(0)] += shape[3 + k] * 0.5 * share;
+cargo test --release -p fea_core --test there -- even
+
+test an_even_pressure_is_even_at_every_place ... FAILED
+thread 'an_even_pressure_is_even_at_every_place' (15943) panicked at unaos/libs/cad/fea_core/tests/there.rs:85:13:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.07s
+
+restored byte for byte

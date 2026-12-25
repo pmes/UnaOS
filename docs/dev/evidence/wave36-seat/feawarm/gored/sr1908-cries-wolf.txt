@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/there.rs
+- let there = plane(&means, pair.n).unwrap_or(p[r]);
++ let there = p[r];
+cargo test --release -p fea_core --test there step
+
+test a_step_in_the_pressure_lifts_nothing ... FAILED
+thread 'a_step_in_the_pressure_lifts_nothing' (17175) panicked at unaos/libs/cad/fea_core/tests/there.rs:163:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.20s
+
+restored byte for byte

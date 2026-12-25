@@ -63,11 +63,12 @@ fn contact_lines(c: &doc_core::SolvedContact, in_steps: bool) -> Vec<String> {
     };
     let whole = share > 1.0 - 1e-9;
     let open = r.corners.iter().map(|k| k.gap).fold(0.0, f64::max);
-    let part = if whole { "the whole face is pressed".to_string() } else { format!("{} of the face is pressed and the rest has opened, by {} mm at most", fea_core::peak::percent(share, false), num(open)) };
+    let part = if let Some(w) = lifting(r) { format!("the whole face is pressed, but {w}") } else if whole { "the whole face is pressed".to_string() } else { format!("{} of the face is pressed and the rest has opened, by {} mm at most", fea_core::peak::percent(share, false), num(open)) };
     out.push(format!(
         "contact {id} between {a} and {b}: {part}; pressure {} MPa on average, {} to {} MPa along the pressed part, highest at ({}, {}, {}) mm; {} N in all",
         num(r.mean()), num(lo), num(hi), num(at.x), num(at.y), num(at.z), num(r.force)
     ));
+    out.extend(places(r, id));
     // FEA-RIM-AREA (SR1852)
     if r.thin > 0 {
         out.push(format!("{} of the face at {id} {} too thin to show a pressure; refine the face (a smaller element size, or more segments per quarter turn)", if r.thin == 1 { "1 corner".to_string() } else { format!("{} corners", r.thin) }, if r.thin == 1 { "is" } else { "are" }));
@@ -90,6 +91,21 @@ fn contact_lines(c: &doc_core::SolvedContact, in_steps: bool) -> Vec<String> {
         None => format!("no coarser mesh was checked for the pressure of {id}"),
     });
     out
+}
+
+/// FEA-PRESSURE-THERE (SR1908): a face pressed at every place the mesh has, whose rim has begun to lift between them.
+pub(super) fn lifting(r: &fea_core::contact::ContactResult) -> Option<String> {
+    r.lifting.map(|(at, _)| format!("at its rim, at ({}, {}, {}) mm, it has just begun to lift", num(at.x), num(at.y), num(at.z)))
+}
+
+/// How far a contact's highest and lowest pressures can be trusted.
+pub(super) fn places(r: &fea_core::contact::ContactResult, id: &str) -> Option<String> {
+    let steep = r.steep().unwrap_or(0.0);
+    match r.there {
+        false => Some(format!("each pressure given at {id} is the mean of what presses round its place: at a rim or an edge the highest is higher than said, and a rim that begins to lift still reads as pressed")),
+        true if steep > 0.05 => Some(format!("where it presses hardest, the pressure at {id} changes by {} within one element: that figure still moves with the mesh; make the elements there smaller", fea_core::peak::percent(steep, true))),
+        true => None,
+    }
 }
 
 /// The material row's tail: each further body's own material.

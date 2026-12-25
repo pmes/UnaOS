@@ -223,9 +223,9 @@ fn a_flange_tipped_until_it_opens() {
         assert!((c.force - 12000.0).abs() < 1e-3 && c.thin == 0);
         (c.pressed / c.area, c.highest().unwrap().0, r.bodies[1].result.worst.von_mises)
     };
-    // Before SR1850: 32.42 and 30.75 MPa.
+    // Before SR1850: 30.75 MPa. SR1908: at the place itself 34.29, 34.62 and 34.38 with 12, 24 and 48 steps, where the means were 32.42, 33.30 and 33.51.
     let (pressed, highest, stress) = tipped(12, 60_000.0);
-    assert!(pressed == 1.0 && (highest / 32.42 - 1.0).abs() < 2.5e-3 && (stress / 30.75 - 1.0).abs() < 1e-3);
+    assert!(pressed == 1.0 && (highest / 34.29 - 1.0).abs() < 2.5e-3 && (stress / 30.75 - 1.0).abs() < 1e-3);
     // Before: 114.95 MPa with 0.444 pressed.
     let (pressed, _, stress) = tipped(12, 120_000.0);
     assert!((pressed - 0.42).abs() < 0.01 && (stress / 158.8 - 1.0).abs() < 0.01);

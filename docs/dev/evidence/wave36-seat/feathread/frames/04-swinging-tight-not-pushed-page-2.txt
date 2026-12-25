@@ -121,3 +121,5 @@ bracket: left out: the elements that reach within 1 to 2.27 mm of those places (
 bracket: fatigue, liftnear and liftfar put on and taken off, tight and side standing: not given: the stress it would be read from is not a reliable number
 bracket: mesh coarser than asked: 1 element edges across on a face, a face, a face, a face, a face, a face, a face, a face, [operand 1 [swept extrude farl1]], [operand 0 [operand 0 [operand 1 [swept extrude nearl6]]]] (2 wanted)
 29067 degrees of freedom, solved directly once and reduced to the 42 corners of the contact faces; the steps settled in 48 and 16 and 16 sweeps of them; 42.69 s in all
+
+[since SR1908: the highest pressure of this contact reads higher and the lowest lower than said here, and the screen says that they still move with the mesh; not solved again. The same bracket as in feabolt 01: 104.0 MPa then, 135.4 now]

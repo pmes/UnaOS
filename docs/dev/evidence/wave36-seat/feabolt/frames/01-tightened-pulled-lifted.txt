@@ -101,3 +101,5 @@ bracket: factor of safety: not given: the elements left out near the sharp insid
 bracket: left out: the elements that reach within 1 to 2.27 mm of those places (34.6 % of bracket's volume, 78.7 % of its strain energy); the stress there grows as the mesh is refined
 bracket: mesh coarser than asked: 1 element edges across on a face, a face, a face, a face, a face, a face, a face, a face, [operand 1 [swept extrude farl1]], [operand 0 [operand 0 [operand 1 [swept extrude nearl6]]]] (2 wanted)
 29067 degrees of freedom, solved directly once and reduced to the 42 corners of the contact faces; the steps settled in 48 and 16 and 16 sweeps of them; 59.16 s in all
+
+[since SR1908: the highest pressure of this contact reads 135.4 MPa and not 104.0, the lowest 0 and not 0.3750; at the end of the face against a square rim it has no bound: it still moves with the mesh, by 36.9 % in one element, and the screen says so]
