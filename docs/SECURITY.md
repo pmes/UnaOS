@@ -942,7 +942,8 @@ into the page's ledger at its next request or script (`security::drain`). Proces
 - [x] **A page of the internet does not reach into the person's own network** (SR1894, `security/address.rs`). By no kind of
   request, frames, pictures, scripts, sockets and reports alike, and by no redirect; nothing is connected to. Until then only a
   frame was refused, and a page could ask a router or a printer for anything. A page of this computer or a private network
-  reaches both. Chromium asks the person; here nobody is asked (AETHER-ADDRESS-ASK).
+  reaches both. Chromium asks the person; here nobody is asked (AETHER-ADDRESS-ASK). The person is told that it was refused
+  (SR1948, `security/notice.rs`), in words of ours alone: a name the page chose could say anything in the browser's own line.
 - [x] **A page is where it was fetched from** (SR1893, `security/address.rs`). This computer, a private network or the internet: the
   class of the address the connection was made to, looked up once and dialled as found, kept with the document and never asked for
   by its name again. A name that points somewhere else the next time changes nothing for the page, and gives it no way there.

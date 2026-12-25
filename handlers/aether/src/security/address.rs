@@ -65,9 +65,14 @@ impl Space {
 /// Where a document that is asked for is found to be, for whoever loads it: of the address last connected for, and of no other. A
 /// document that came out of the cache at the end of a redirect was found nowhere, wherever the redirect was.
 #[derive(Clone, Debug, Default)]
-pub struct Found(Arc<Mutex<Option<(String, Space)>>>);
+pub struct Found(Arc<Mutex<Option<(String, Space)>>>, super::notice::Refused);
 
 impl Found {
+    /// The record of the document that is found: what its first requests are refused is noted before there is an engine (SR1948).
+    pub(crate) fn refused(&self) -> super::notice::Refused {
+        self.1.clone()
+    }
+
     pub fn of(&self, url: &str) -> Option<Space> {
         self.0.lock().ok().and_then(|f| f.as_ref().filter(|f| f.0 == bare(url)).map(|f| f.1))
     }
@@ -84,15 +89,15 @@ fn bare(url: &str) -> &str {
 }
 
 thread_local! {
-    static ARRIVING: std::cell::Cell<Option<Space>> = const { std::cell::Cell::new(None) };
+    static ARRIVING: std::cell::RefCell<(Option<Space>, super::notice::Refused)> = std::cell::RefCell::default();
 }
 
-/// Says, right before the engine loads a document, where it was found.
-pub(crate) fn arriving(s: Option<Space>) {
-    ARRIVING.with(|a| a.set(s));
+/// Says, right before the engine loads a document, where it was found, and what it was refused so far.
+pub(crate) fn arriving(s: Option<Space>, refused: super::notice::Refused) {
+    ARRIVING.with(|a| a.replace((s, refused)));
 }
 
-pub(super) fn arrived() -> Option<Space> {
+pub(super) fn arrived() -> (Option<Space>, super::notice::Refused) {
     ARRIVING.with(|a| a.take())
 }
 
@@ -180,7 +185,7 @@ pub fn vet(ctx: &RequestContext, url: &str) -> Result<Vec<SocketAddr>, String> {
     // The whole window may go anywhere: the person sees where he is.
     let free = window || !ctx.has_page || ctx.space.map_or_else(|| by_itself(page).is_some_and(Space::is_near) || site_of(page) == site_of(url), Space::is_near);
     if !free && itself.is_some_and(Space::is_near) {
-        return Err(refused(ctx, page, url));
+        return Err(refused(ctx, page, url, itself));
     }
     if document {
         ctx.found.set(url, itself);
@@ -195,8 +200,9 @@ pub fn vet(ctx: &RequestContext, url: &str) -> Result<Vec<SocketAddr>, String> {
         Err(_) if by_proxy => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
-    if !free && at.iter().any(|a| Space::of(a.ip()).is_near()) {
-        return Err(refused(ctx, page, url));
+    let near = at.iter().map(|a| Space::of(a.ip())).find(|s| s.is_near());
+    if !free && near.is_some() {
+        return Err(refused(ctx, page, url, near));
     }
     if by_proxy {
         return Ok(Vec::new());
@@ -210,7 +216,8 @@ pub fn vet(ctx: &RequestContext, url: &str) -> Result<Vec<SocketAddr>, String> {
     Ok(at)
 }
 
-fn refused(ctx: &RequestContext, page: &str, url: &str) -> String {
+fn refused(ctx: &RequestContext, page: &str, url: &str, near: Option<Space>) -> String {
+    near.into_iter().for_each(|s| ctx.refused.note(s));
     let what = if ctx.destination == "iframe" { "show" } else { "load" };
     let where_ = if ctx.destination == "iframe" { format!("in a frame of '{page}'") } else { format!("for '{page}'") };
     let why = format!("Refused to {what} '{}' {where_}: it is on this computer or in a private network, and the page is not.", crate::js::clip(url, 160));

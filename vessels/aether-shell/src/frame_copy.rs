@@ -134,3 +134,44 @@ async fn visibility_of_two_tabs() {
     assert_eq!(seen(2), ["", ""]);
     assert_eq!(seen(1), ["visible", "hidden"]);
 }
+
+/// AETHER-ADDRESS-NOTICE (LEDGER SR1948): a page of the internet that asked for something on this computer: the status line says it, but
+/// never in the place of the address of a link the pointer is on, and the page's information says it after the line has gone.
+#[tokio::test]
+async fn notice_in_the_line_and_in_the_page_info() {
+    aether::storage::init_root(std::env::temp_dir(), "framecopy");
+    let bus = Synapse::new();
+    let mut hears = bus.subscribe();
+    let (reports, _r) = tokio::sync::mpsc::unbounded_channel();
+    let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut tab = Tab::new(7, bus, Arc::new(AtomicU64::new(7)), reports, rx);
+    tab.engine.load_html("http://asks.test/", "<body style='margin:0'><a href='http://there.test/x' style='position:absolute;left:0;top:0;width:100px;height:50px;display:block'>link</a><script>fetch('http://127.0.0.1:9/a-word-of-the-page').catch(() => 0)</script>", true);
+    let mut turn = |tab: &mut Tab, at: (f64, f64)| {
+        tab.engine.handle_event(aether::api::events::Event::MouseMove(at.0, at.1));
+        for _ in 0..10 {
+            aether::event_loop::settle(tab.engine.js_engine.as_mut().unwrap(), 50);
+            tab.frame();
+            tab.mirror_chrome();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let mut line = Vec::new();
+        while let Ok(m) = hears.try_recv() {
+            match m {
+                SMessage::BrowserStatus(t) => line.push(t),
+                SMessage::BrowserPageInfo { summary, .. } => line.push(summary),
+                _ => {}
+            }
+        }
+        line
+    };
+    const SAID: &str = "This page tried to reach a program on this computer. Aether did not let it.";
+    assert_eq!(turn(&mut tab, (20.0, 20.0)), ["http://there.test/x"], "a link's address goes before it");
+    assert_eq!(turn(&mut tab, (300.0, 300.0)), [SAID]);
+    assert_eq!(turn(&mut tab, (20.0, 20.0)), ["http://there.test/x"]);
+    assert_eq!(turn(&mut tab, (300.0, 300.0)), [SAID], "within its time");
+    std::thread::sleep(std::time::Duration::from_millis(8100));
+    assert_eq!(turn(&mut tab, (300.0, 300.0)), [""], "and gone");
+    tab.handle(SMessage::BrowserPageInfoAsk).await;
+    let info = turn(&mut tab, (300.0, 300.0)).join("|");
+    assert!(info.starts_with("Connection is not secure.") && info.ends_with(SAID), "{info}");
+}

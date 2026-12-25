@@ -66,7 +66,7 @@ pub struct AetherEngine {
     /// (innermost first). Empty when the pointer is over nothing or has not moved yet.
     pub hover_path: Vec<crate::dom::NodeRef>,
     /// The last pointer position (viewport px) a `MouseMove` delivered.
-    views: frame_view::FrameViews, steps: frame_scroll::Steps, behind: bool, pub pointer: Option<(f64, f64)>, scroll_events: Vec<usize>, scroll_ending: Vec<usize>, wheel_quiet: bool, // AETHERSCROLLEVENTWHEEL (SR1192): the DOM ids owing a `scroll` at the next frame (the document is `js::dom::main_doc`), `fire_scroll_events`
+    views: frame_view::FrameViews, steps: frame_scroll::Steps, behind: bool, told: security::notice::Line, pub pointer: Option<(f64, f64)>, scroll_events: Vec<usize>, scroll_ending: Vec<usize>, wheel_quiet: bool, // AETHERSCROLLEVENTWHEEL (SR1192): the DOM ids owing a `scroll` at the next frame (the document is `js::dom::main_doc`), `fire_scroll_events`
     /// The cursor keyword the shell was last told about, and one it has not been told about yet.
     cursor: String,
     pending_cursor: Option<String>, pending_save: Option<bandy::SMessage>, key_pending: Option<KeyPending>, // PDF4FORMSAVE (SR354): a staged BrowserSave (Ctrl/Cmd+S on a PDF), `take_pending_save`
@@ -166,7 +166,7 @@ impl AetherEngine {
             arriving: Initiator::person(),
             trail: Trail::default(),
             hover_path: Vec::new(),
-            views: Default::default(), steps: Default::default(), behind: false, pointer: None, scroll_events: Vec::new(), scroll_ending: Vec::new(), wheel_quiet: false,
+            views: Default::default(), steps: Default::default(), behind: false, told: Default::default(), pointer: None, scroll_events: Vec::new(), scroll_ending: Vec::new(), wheel_quiet: false,
             cursor: "default".to_string(),
             pending_cursor: None, pending_save: None, key_pending: None, // AETHERINPUTKEYPATH (SR1296): the key whose keyup is owed (`key_up_after`)
             button_down: false,
@@ -1821,7 +1821,7 @@ impl AetherEngine {
         // new navigation drops the forward entries and appends one of a new document; a traversal or
         // reload (`add_history = false`) re-commits the current entry with the document it now holds.
         let from = std::mem::take(&mut self.arriving);
-        crate::security::address::arriving(from.found(url)); // SR1893
+        crate::security::address::arriving(from.found(url), from.refused()); // SR1893, SR1948
         if add_history {
             self.session.push_document(url);
             self.trail.arrived(self.session.index(), from);
