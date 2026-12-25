@@ -646,7 +646,7 @@ impl Profile {
             }
             ToolKind::Chamfer => t.tip().map(|tip| Profile::Poly { r, hc: t.cone(), top: t.lf.max(t.cone() + tol.lin), t: if tip > 2.0 * tol.lin { 0.5 * tip } else { 0.0 } }),
             ToolKind::BallEnd => Some(Profile::Capsule { r, top: t.lf.max(r) }),
-            ToolKind::Nozzle | ToolKind::Beam | ToolKind::Torch | ToolKind::Turning => None,
+            ToolKind::Nozzle | ToolKind::Beam | ToolKind::Torch | ToolKind::Turning | ToolKind::Boring => None,
         }
     }
 

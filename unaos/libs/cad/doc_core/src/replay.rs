@@ -10,7 +10,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use brep_core::{Brep, Frame};
-use make_core::{Machine, Move, Program};
+use make_core::{Machine, Program};
 use sketch_core::{BadRef, Constraint, ConstraintId, EntityId, PointRef, Sketch, Solved};
 
 use crate::{Cons, Doc, PRef, Stmt, Tol};

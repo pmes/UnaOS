@@ -30,7 +30,7 @@ use crate::validate::Refusal;
 use crate::verify::{Forecast, Limits, Setup};
 
 /// How far a tool stands clear of the bar when it moves fast, in millimetres of the program (1 mm, or 0.04 inch).
-fn clear(m: &Machine) -> f64 {
+pub(crate) fn clear(m: &Machine) -> f64 {
     if m.units == crate::Units::Inch { 0.04 } else { 1.0 }
 }
 
@@ -87,7 +87,7 @@ fn lerp(a: Vec2, b: Vec2, t: f64) -> Vec2 {
 }
 
 /// The path of the nose's middle at `d` off the outline, from the front to the back; z never rises along it.
-fn chain(outline: &[Vec2], d: f64, tol: Tol) -> Result<Vec<Vec2>, Refusal> {
+pub(crate) fn chain(outline: &[Vec2], d: f64, tol: Tol) -> Result<Vec<Vec2>, Refusal> {
     let (first, last) = (outline[0], outline[outline.len() - 1]);
     let deep = 10.0 * (outline.iter().map(|q| q.y).fold(0.0, f64::max) + d) + 1.0;
     let mut poly = alloc::vec![Vec2::new(first.x, -deep)];
@@ -120,7 +120,7 @@ fn chain(outline: &[Vec2], d: f64, tol: Tol) -> Result<Vec<Vec2>, Refusal> {
 }
 
 /// The part of `c` between z = `hi` and z = `lo`.
-fn clip(c: &[Vec2], hi: f64, lo: f64, tol: Tol) -> Vec<Vec2> {
+pub(crate) fn clip(c: &[Vec2], hi: f64, lo: f64, tol: Tol) -> Vec<Vec2> {
     let mut out: Vec<Vec2> = Vec::new();
     for w in c.windows(2) {
         let (a, b) = (w[0], w[1]);
@@ -141,7 +141,7 @@ fn clip(c: &[Vec2], hi: f64, lo: f64, tol: Tol) -> Vec<Vec2> {
 
 /// The stretches of `c` below height `x`: the points of `c` that lead down to it from the last height or the crest before it (one where
 /// the stretch is open at the front), and where it ends.
-fn below(c: &[Vec2], x: f64, last: f64, tol: Tol) -> Vec<(Option<Vec<Vec2>>, Vec2)> {
+pub(crate) fn below(c: &[Vec2], x: f64, last: f64, tol: Tol) -> Vec<(Option<Vec<Vec2>>, Vec2)> {
     let mut out = Vec::new();
     let mut way: Option<Option<Vec<Vec2>>> = if c[0].y < x - tol.lin { Some(None) } else { None };
     for i in 0..c.len() - 1 {
@@ -346,7 +346,7 @@ pub fn turn(t: &Turn, m: &Machine, tol: Tol) -> Result<(Program, f64), Refusal> 
     Ok((p, left))
 }
 
-fn to_segment(p: Vec2, a: Vec2, b: Vec2) -> f64 {
+pub(crate) fn to_segment(p: Vec2, a: Vec2, b: Vec2) -> f64 {
     let e = b - a;
     let l = e.dot(e);
     let t = if l > 0.0 { ((p - a).dot(e) / l).clamp(0.0, 1.0) } else { 0.0 };
@@ -355,7 +355,72 @@ fn to_segment(p: Vec2, a: Vec2, b: Vec2) -> f64 {
 
 // ---- The tool's shape, moved ----
 
-/// The tool over one straight move: every point the wedge between its edges, rounded by the nose, passes over.
+/// A lathe's tool as the check has it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Cutter {
+    Turn(Turning),
+    /// MAKE-TURN-INSIDE (SR1966): a boring bar; a drill on the centre line, its radius and how high its point is.
+    Bore(crate::inside::Boring),
+    Drill { r: f64, cone: f64 },
+}
+
+impl Cutter {
+    pub(crate) fn of(t: &Tool) -> Option<Cutter> {
+        match t.kind {
+            ToolKind::Turning => t.turning().map(Cutter::Turn),
+            ToolKind::Boring => t.boring().map(Cutter::Bore),
+            ToolKind::Drill if t.dc > 0.0 => {
+                let flat = !(t.sig > 1e-9 && t.sig < core::f64::consts::PI - 1e-9);
+                Some(Cutter::Drill { r: t.radius(), cone: if flat { 0.0 } else { t.radius() / tan(0.5 * t.sig) } })
+            }
+            _ => None,
+        }
+    }
+    /// The nose's radius, None where it has none.
+    fn nose(&self) -> Option<f64> {
+        match self {
+            Cutter::Turn(k) => Some(k.nose),
+            Cutter::Bore(k) => Some(k.nose),
+            Cutter::Drill { .. } => None,
+        }
+    }
+    /// The middle of the nose, or the drill's point, where the program's point is `v`.
+    fn mid(&self, v: Vec3) -> Vec2 {
+        zr(v) + match self {
+            Cutter::Turn(k) => Vec2::new(k.nose, k.nose),
+            Cutter::Bore(k) => Vec2::new(k.nose, -k.nose),
+            Cutter::Drill { .. } => Vec2::new(0.0, 0.0),
+        }
+    }
+    fn over(&self, a: Vec2, b: Vec2) -> Sweep {
+        match self {
+            Cutter::Turn(k) => Sweep::Wedge(Swept::new(k, a, b)),
+            Cutter::Bore(k) => Sweep::Hull(crate::inside::Hull::boring(k, a, b)),
+            Cutter::Drill { r, cone } => Sweep::Hull(crate::inside::Hull::drill(*r, *cone, a, b)),
+        }
+    }
+    /// The least radius it comes to on the way.
+    fn low(&self, a: Vec2, b: Vec2) -> f64 {
+        if let Cutter::Turn(k) = self { a.y.min(b.y) - k.nose } else { 0.0 }
+    }
+}
+
+/// A tool over one straight move.
+pub(crate) enum Sweep {
+    Wedge(Swept),
+    Hull(crate::inside::Hull),
+}
+
+impl Sweep {
+    pub(crate) fn dist(&self, p: Vec2) -> f64 {
+        match self {
+            Sweep::Wedge(s) => s.dist(p),
+            Sweep::Hull(h) => h.dist(p),
+        }
+    }
+}
+
+/// A turning tool over one straight move: every point the wedge between its edges, rounded by the nose, passes over.
 pub(crate) struct Swept {
     a: Vec2,
     b: Vec2,
@@ -400,9 +465,18 @@ impl Swept {
 // ---- Arithmetic ----
 
 /// What [`crate::validate::check`] asks of a fast move on a lathe in place of the safe Z: that it stays clear of the bar as it was put in,
-/// or goes straight out. `k`: the tool; None: taken as a point.
-pub(crate) fn rapid_clear(m: &Machine, k: Option<Turning>, from: Vec3, to: Vec3, tol: Tol) -> bool {
+/// or goes straight out: of the metal beside it, or of the hole it is in. `t`: the tool; None: taken as a point.
+pub(crate) fn rapid_clear(m: &Machine, t: Option<&Tool>, from: Vec3, to: Vec3, tol: Tol) -> bool {
     let Some((big, _, front)) = bar(m) else { return true };
+    let k = match t.and_then(Cutter::of) {
+        Some(Cutter::Turn(k)) => Some(k),
+        None => None,
+        Some(_) => {
+            // Nothing of it is ahead of its point.
+            let ahead = |q: Vec3| q.z >= front - tol.lin;
+            return (ahead(from) && ahead(to)) || (fabs(to.x - from.x) <= tol.lin && to.z >= from.z);
+        }
+    };
     let lean = k.map_or(0.0, |k| if k.lead < core::f64::consts::FRAC_PI_2 { 1.0 / tan(k.lead) } else { 0.0 });
     let beside = |q: Vec3| q.x >= big - tol.lin;
     let ahead = |q: Vec3| q.z - (big - q.x).max(0.0) * lean >= front - tol.lin;
@@ -411,7 +485,7 @@ pub(crate) fn rapid_clear(m: &Machine, k: Option<Turning>, from: Vec3, to: Vec3,
 
 /// The rest of the arithmetic, for a lathe: the chuck, the centre line, and that every move is one a lathe makes.
 pub(crate) fn setup_check(p: &Program, m: &Machine, setup: &Setup, tol: Tol, out: &mut Vec<Refusal>) {
-    let Some((_, base, _)) = bar(m) else {
+    let Some((_, base, front)) = bar(m) else {
         out.push(Refusal::BadParameter { what: "no round bar" });
         return;
     };
@@ -421,6 +495,7 @@ pub(crate) fn setup_check(p: &Program, m: &Machine, setup: &Setup, tol: Tol, out
     }
     let jaws = base + setup.chuck;
     let mut tool = m.loaded.and_then(|n| m.tool(n));
+    let mut was: Option<Vec3> = None;
     for (i, mv) in p.moves.iter().enumerate() {
         let to = match mv {
             Move::Rapid { to } | Move::Linear { to, .. } => *to,
@@ -439,12 +514,27 @@ pub(crate) fn setup_check(p: &Program, m: &Machine, setup: &Setup, tol: Tol, out
         if to.x < -nose - tol.lin {
             out.push(Refusal::PastCentre { at: i, past: -nose - to.x });
         }
+        // MAKE-TURN-INSIDE (SR1966): a tool that goes into the end of the bar, no deeper than it is long; a drill on the centre line, a boring
+        // bar no nearer to it than its own width leaves room for.
+        let ends = [was.replace(to).unwrap_or(to), to];
+        let low = ends[0].z.min(ends[1].z);
+        if let (Some(t), true) = (tool, low < front - tol.lin) {
+            let narrow = ends[0].x.min(ends[1].x);
+            match Cutter::of(t) {
+                Some(Cutter::Bore(k)) if 2.0 * narrow < k.dmin - tol.lin => out.push(Refusal::BarTooWide { at: i, tool: t.number, across: 2.0 * narrow, dmin: k.dmin }),
+                Some(Cutter::Drill { .. }) if ends.iter().any(|q| fabs(q.x) > tol.lin) => out.push(Refusal::NotCheckable { what: "a drill off the centre" }),
+                Some(Cutter::Bore(_) | Cutter::Drill { .. }) if front - low > t.lf + tol.lin => {
+                    out.push(Refusal::TooDeepForTool { at: i, tool: t.number, deep: front - low, lf: t.lf });
+                }
+                _ => {}
+            }
+        }
     }
 }
 
 /// MAKE-SIDES (SR1964): every move's sweep in the half section (z, radius), and the least radius it comes to.
-pub(crate) fn sweeps(p: &Program, m: &Machine) -> Result<Vec<(Swept, f64)>, Refusal> {
-    Ok(runs(p, m)?.iter().map(|(_, k, a, b, _, _)| (Swept::new(k, *a, *b), a.y.min(b.y) - k.nose)).collect())
+pub(crate) fn sweeps(p: &Program, m: &Machine) -> Result<Vec<(Sweep, f64)>, Refusal> {
+    Ok(runs(p, m)?.iter().map(|(_, k, a, b, _, _)| (k.over(*a, *b), k.low(*a, *b))).collect())
 }
 
 // ---- The simulation ----
@@ -477,8 +567,8 @@ impl Half {
     }
 }
 
-/// The program's straight moves with the nose's middle at each end, the move's index and its tool.
-fn runs<'a>(p: &'a Program, m: &'a Machine) -> Result<Vec<(usize, Turning, Vec2, Vec2, bool, u32)>, Refusal> {
+/// The program's straight moves with the nose's middle (a drill's point) at each end, the move's index and its tool.
+fn runs<'a>(p: &'a Program, m: &'a Machine) -> Result<Vec<(usize, Cutter, Vec2, Vec2, bool, u32)>, Refusal> {
     let mut tool = m.loaded;
     let mut from: Option<Vec3> = None;
     let mut out = Vec::new();
@@ -494,10 +584,9 @@ fn runs<'a>(p: &'a Program, m: &'a Machine) -> Result<Vec<(usize, Turning, Vec2,
             _ => continue,
         };
         let n = tool.unwrap_or(0);
-        let k = m.tool(n).ok_or(Refusal::UnknownTool { at: i, tool: n })?.turning().ok_or(Refusal::NotCheckable { what: "a tool with no shape" })?;
-        let mid = |v: Vec3| zr(v) + Vec2::new(k.nose, k.nose);
+        let k = Cutter::of(m.tool(n).ok_or(Refusal::UnknownTool { at: i, tool: n })?).ok_or(Refusal::NotCheckable { what: "a tool with no shape" })?;
         if let Some(a) = from {
-            out.push((i, k, mid(a), mid(to), fast, n));
+            out.push((i, k, k.mid(a), k.mid(to), fast, n));
         }
         from = Some(to);
     }
@@ -536,7 +625,7 @@ fn volume_of(part: &[[Vec3; 3]]) -> f64 {
 pub(crate) fn frame(p: &Program, m: &Machine, part: &[[Vec3; 3]], limits: &Limits, tol: Tol) -> Result<Forecast, Refusal> {
     let (big, base, front) = bar(m).ok_or(Refusal::NotCheckable { what: "no round bar" })?;
     let moves = runs(p, m)?;
-    let nose = moves.iter().map(|r| r.1.nose).fold(f64::INFINITY, f64::min);
+    let nose = moves.iter().filter_map(|r| r.1.nose()).fold(f64::INFINITY, f64::min);
     let cell = match limits.cell {
         Some(c) if c > tol.lin && c.is_finite() => c,
         Some(_) => return Err(Refusal::BadParameter { what: "cell not above tol.lin" }),
@@ -574,10 +663,10 @@ pub(crate) fn hold(p: &Program, m: &Machine, part: &[[Vec3; 3]], limits: &Limits
         if !watch(0.5 * n as f64 / moves.len() as f64) {
             return Err(Refusal::Stopped);
         }
-        let sw = Swept::new(k, *a, *b);
+        let sw = k.over(*a, *b);
         let max = m.tool(*tool).map_or(0.0, |t| t.apmx);
         // The rows under the tool down to two passes: how deep they lie now is what the next pass is measured by.
-        let low = ((a.y.min(b.y) - k.nose - 2.0 * max) / g.hr - 1.0).max(0.0) as usize;
+        let low = ((k.low(*a, *b) - 2.0 * max) / g.hr - 1.0).max(0.0) as usize;
         let (mut deep, mut bite) = (0.0f64, 0.0f64);
         for i in 0..nz {
             for j in low..nr {
@@ -602,7 +691,8 @@ pub(crate) fn hold(p: &Program, m: &Machine, part: &[[Vec3; 3]], limits: &Limits
         }
         // How far under the metal's skin the cut reaches: the depth of a pass along the bar or across its end, and all of the way in of a
         // tool fed straight into it.
-        if bite > max + cell {
+        // A drill cuts its whole width at once.
+        if bite > max + cell && !matches!(k, Cutter::Drill { .. }) {
             return Err(Refusal::CutTooDeep { at: *at, tool: *tool, deep: bite, max });
         }
     }
@@ -613,9 +703,9 @@ pub(crate) fn hold(p: &Program, m: &Machine, part: &[[Vec3; 3]], limits: &Limits
         if !watch(0.5 + 0.5 * n as f64 / moves.len() as f64) {
             return Err(Refusal::Stopped);
         }
-        let sw = Swept::new(k, *a, *b);
-        let floor = a.y.min(b.y) - k.nose;
-        let worst = pts.iter().filter(|q| q.y > floor).map(|q| (-sw.dist(*q), *q)).max_by(|a, b| a.0.total_cmp(&b.0));
+        let sw = k.over(*a, *b);
+        let floor = k.low(*a, *b);
+        let worst = pts.iter().filter(|q| q.y >= floor).map(|q| (-sw.dist(*q), *q)).max_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((deep, q)) = worst.filter(|w| w.0 > sees) {
             return Err(Refusal::Gouge { at: *at, deep, x: q.y, y: 0.0, z: q.x });
         }

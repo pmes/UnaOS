@@ -37,6 +37,7 @@ pub mod bevel; // MAKE-SINK-BEVEL (SR1965)
 pub mod gcode;
 pub mod geom;
 pub mod holder; // MAKE-HOLDER (SR1963)
+pub mod inside;
 pub mod lathe; // MAKE-TURN (SR1959)
 pub mod machine;
 mod offset;

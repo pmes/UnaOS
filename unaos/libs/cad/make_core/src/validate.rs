@@ -104,6 +104,13 @@ pub enum Refusal {
     BarTooShort { by: f64 },
     /// One move cuts metal that lay `deep` under the surface, and the tool takes `max` at a pass.
     CutTooDeep { at: usize, tool: u32, deep: f64, max: f64 },
+    // MAKE-TURN-INSIDE (SR1966): a boring bar's.
+    /// The hole is `hole` wide and the bar goes into one of `dmin` or wider.
+    HoleTooNarrow { tool: u32, hole: f64, dmin: f64 },
+    /// The bar cuts at a width of `across` inside the bar of metal, less than the `dmin` it takes up itself.
+    BarTooWide { at: usize, tool: u32, across: f64, dmin: f64 },
+    /// The hole widens again at `z`, further in than its mouth.
+    Undercut { z: f64 },
     // MAKE-PRINT (SR1961): a printed part's.
     /// The layer whose underside is at `z` hangs over `area` of its `of`.
     Hangs { z: f64, area: f64, of: f64 },
@@ -216,7 +223,7 @@ pub fn check(p: &Program, m: &Machine, tol: Tol, out: &mut Vec<Refusal>) -> Stat
 
         // A rapid below the safe Z over the stock.
         if rapid && lathe {
-            if !crate::lathe::rapid_clear(m, tool.and_then(|t| t.turning()), from, to, tol) {
+            if !crate::lathe::rapid_clear(m, tool, from, to, tol) {
                 out.push(Refusal::RapidIntoStock { at: i });
             }
         } else if rapid {
@@ -299,6 +306,7 @@ impl Refusal {
             | Refusal::PlasticOutside { at, .. }
             | Refusal::InChuck { at, .. }
             | Refusal::PastCentre { at, .. }
+            | Refusal::BarTooWide { at, .. }
             | Refusal::CutTooDeep { at, .. }
             | Refusal::Gouge { at, .. } => Some(at),
             _ => None,

@@ -1,0 +1,9 @@
+1 the bar behind the nose is not there: RED a_bar_that_would_spoil_something_is_refused | called `Result::unwrap()` on an `Err` value: RapidCuts { at: 15, tool: 2 } |  put back True
+2 a bar wider than the cut it makes is let through: RED a_bar_that_would_spoil_something_is_refused | assertion failed: matches!(run(&m, 20.0, |  put back True
+3 a drill beside the centre line is let through: RED a_bar_that_would_spoil_something_is_refused | [] |  put back True
+4 how deep the tools reach is not asked: RED a_bar_that_would_spoil_something_is_refused | assertion failed: matches!(run(&m, 20.0, &[(2.0, 7.0, true), (-50.5, 7.0, false)]), |  put back True
+5 fast into the hole's metal is let through: RED a_bar_that_would_spoil_something_is_refused | assertion failed: matches!(run(&m, 20.0, &with(1, (-20.0, 8.0, true))), |  put back True
+6 a hole narrower than the bar needs: RED what_a_bar_cannot_bore_is_refused_with_its_figures | not refused |  put back True
+9 the hole's floor is not read: RED a_cup_has_its_floor | seat: seat: move 7 cuts 0.4 mm or more into the finished part, near 7.6 0 -30; make the cut smaller, move it, or use a narrower tool |  put back True
+10 a drill's point is taken as flat: RED a_cup_has_its_floor, a_bushing_is_drilled_and_bored | a cone on the floor: Checked { program: Program { units: Mm, moves: [Lathe, Comment("X is the radius in mm, Z runs along the bar from the finished end face, away from the chuck"), Comment("tool 1: nos; the drilled hole: 8620.530241454166 of 8188.885480015084 |  put back True
+11 a later side does not know of the bore: RED a_cross_hole_after_it_meets_an_empty_middle | the cross hole: 128.67996932566166 of 100.53096491487338 |  put back True

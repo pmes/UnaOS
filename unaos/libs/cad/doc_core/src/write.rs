@@ -329,11 +329,11 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
             w.out.push_str("tool");
             w.u("number", t.number as u64);
             w.w("kind", word_of(&TOOL_KINDS, t.kind));
-            if t.kind == make_core::ToolKind::Turning {
-                // MAKE-TURN (SR1959): its own words.
+            if matches!(t.kind, make_core::ToolKind::Turning | make_core::ToolKind::Boring) {
+                // MAKE-TURN (SR1959), MAKE-TURN-INSIDE (SR1966): their own words.
                 w.f("re", 0.5 * t.dc);
                 w.f("lead", t.sig);
-                w.f("back", t.ramp_deg.unwrap_or(0.0));
+                w.f(if t.kind == make_core::ToolKind::Boring { "dmin" } else { "back" }, t.ramp_deg.unwrap_or(0.0));
                 w.f("lf", t.lf);
                 w.f("apmx", t.apmx);
                 return;
@@ -474,6 +474,38 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 w.f("rpm", *rpm);
                 return;
             }
+            // MAKE-TURN-INSIDE (SR1966)
+            if let FromOp::Centre { to, peck, flip, tool, feed, rpm } = op {
+                w.head("drill", id);
+                w.w("on", on);
+                w.f("to", *to);
+                w.f("peck", *peck);
+                if *flip {
+                    w.w("flip", "yes");
+                }
+                w.u("tool", *tool as u64);
+                w.f("feed", *feed);
+                w.f("rpm", *rpm);
+                return;
+            }
+            if let FromOp::Bore { step, leave, chord, to, flip, tool, feed, finish, rpm } = op {
+                w.head("bore", id);
+                w.w("on", on);
+                w.f("step", *step);
+                w.f("leave", *leave);
+                w.f("chord", *chord);
+                if let Some(v) = to {
+                    w.f("to", *v);
+                }
+                if *flip {
+                    w.w("flip", "yes");
+                }
+                w.u("tool", *tool as u64);
+                w.f("feed", *feed);
+                w.f("finish", *finish);
+                w.f("rpm", *rpm);
+                return;
+            }
             // MAKE-SINK-BEVEL (SR1965)
             if let FromOp::Sink { tool, feeds, .. } | FromOp::Bevel { tool, feeds } = op {
                 w.head(match op { FromOp::Sink { bore: true, .. } => "counterbore", FromOp::Sink { .. } => "countersink", _ => "bevel" }, id);
@@ -488,7 +520,7 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
                 FromOp::Drill { tool, feeds, .. } => ("drill", None, tool, feeds),
                 FromOp::Pocket { chord, tool, feeds, .. } => ("pocket", Some(chord), tool, feeds),
                 FromOp::Contour { chord, tool, feeds } => ("contour", Some(chord), tool, feeds),
-                FromOp::Turn { .. } | FromOp::Slice { .. } | FromOp::Sink { .. } | FromOp::Bevel { .. } => return,
+                FromOp::Turn { .. } | FromOp::Centre { .. } | FromOp::Bore { .. } | FromOp::Slice { .. } | FromOp::Sink { .. } | FromOp::Bevel { .. } => return,
             };
             w.head(verb, id);
             w.w("on", on);

@@ -971,7 +971,7 @@ pub(crate) const AXES: [(&str, AxisId); 6] = [
     ("b", AxisId::B),
     ("c", AxisId::C),
 ];
-pub(crate) const TOOL_KINDS: [(&str, ToolKind); 8] = [
+pub(crate) const TOOL_KINDS: [(&str, ToolKind); 9] = [
     ("flat_end", ToolKind::FlatEnd),
     ("ball_end", ToolKind::BallEnd),
     ("drill", ToolKind::Drill),
@@ -979,6 +979,7 @@ pub(crate) const TOOL_KINDS: [(&str, ToolKind); 8] = [
     ("beam", ToolKind::Beam),
     ("torch", ToolKind::Torch),
     ("turning", ToolKind::Turning), // MAKE-TURN (SR1959)
+    ("boring", ToolKind::Boring), // MAKE-TURN-INSIDE (SR1966)
     ("chamfer", ToolKind::Chamfer), // MAKE-SINK-BEVEL (SR1965)
 ];
 pub(crate) const SIDES: [(&str, Side); 2] = [("outside", Side::Outside), ("inside", Side::Inside)];

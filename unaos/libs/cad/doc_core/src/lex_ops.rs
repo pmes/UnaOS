@@ -65,6 +65,7 @@ pub(super) fn op_stmt(verb: &str, f: &mut Fields) -> Result<Read, Refusal> {
         "pocket" => !typed(&["outline", "islands", "top", "depth"]),
         "slice" => !typed(&["triangles"]), // MAKE-PRINT (SR1961)
         "countersink" | "counterbore" | "bevel" => true, // MAKE-SINK-BEVEL (SR1965)
+        "bore" => true, // MAKE-TURN-INSIDE (SR1966)
         "turn" => true, // MAKE-TURN (SR1959): it has no typed form
         _ => false,
     };
@@ -98,6 +99,25 @@ fn from_op(verb: &str, f: &mut Fields) -> Result<crate::follow::FromOp, Refusal>
             from: far(f, "from")?,
             to: far(f, "to")?,
             flip: f.opt("flip").map(|v| pick(&v, "flip", line, &YESNO)).transpose()?.unwrap_or(false),
+            tool: f.u32("tool")?,
+            feed: f.f64("feed")?,
+            finish: f.f64("finish")?,
+            rpm: f.f64("rpm")?,
+        });
+    }
+    // MAKE-TURN-INSIDE (SR1966)
+    if verb == "bore" || (verb == "drill" && f.items.iter().any(|it| it.key == "to")) {
+        let line = f.line;
+        let flip = |f: &mut Fields| f.opt("flip").map(|v| pick(&v, "flip", line, &YESNO)).transpose().map(|v| v.unwrap_or(false));
+        if verb == "drill" {
+            return Ok(FromOp::Centre { to: f.f64("to")?, peck: f.f64("peck")?, flip: flip(f)?, tool: f.u32("tool")?, feed: f.f64("feed")?, rpm: f.f64("rpm")? });
+        }
+        return Ok(FromOp::Bore {
+            step: f.f64("step")?,
+            leave: f.f64("leave")?,
+            chord: f.f64("chord")?,
+            to: f.opt("to").map(|v| num(&v, "to", line)).transpose()?,
+            flip: flip(f)?,
             tool: f.u32("tool")?,
             feed: f.f64("feed")?,
             finish: f.f64("finish")?,
@@ -328,6 +348,10 @@ pub(super) fn tool_stmt(f: &mut Fields) -> Result<Stmt, Refusal> {
     let kind = f.pick("kind", &TOOL_KINDS)?;
     if kind == make_core::ToolKind::Turning {
         turning_tool(f, number) // MAKE-TURN (SR1959)
+    } else if kind == make_core::ToolKind::Boring {
+        // MAKE-TURN-INSIDE (SR1966): `kind=boring re=<nose radius> lead=<deg> dmin=<the least hole it goes into> lf= apmx=`.
+        let (re, lead, dmin, lf, apmx) = (f.f64("re")?, f.f64("lead")?, f.f64("dmin")?, f.f64("lf")?, f.f64("apmx")?);
+        Ok(Stmt::Tool(Tool { number, kind, dc: 2.0 * re, lf, apmx, nof: 1, sig: lead, ramp_deg: Some(dmin), centre_cutting: None }))
     } else if kind == make_core::ToolKind::Chamfer {
         // MAKE-SINK-BEVEL (SR1965): `kind=chamfer dc= tip=<how wide its flat point is> angle=<its cone's whole angle, degrees> lf= apmx= nof= [cc=]`.
         let (dc, tip, angle, lf, apmx) = (f.f64("dc")?, f.f64("tip")?, f.f64("angle")?, f.f64("lf")?, f.f64("apmx")?);

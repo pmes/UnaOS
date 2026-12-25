@@ -373,6 +373,10 @@ pub(crate) fn make_words(e: &make_core::Refusal) -> String {
         M::BarTooThin { by } => format!("the bar is {} mm too thin, on the radius, for the part; use a thicker bar", up(*by)),
         M::BarTooShort { by } => format!("the bar ends {} mm short of the part's free end; move it out with origin=, or use a longer one", up(*by)),
         M::CutTooDeep { at, tool, deep, max } => format!("move {} takes a cut {} mm deep, and tool {tool} takes {} mm; cut in more steps, or start where the metal is already away", at + 1, up(*deep), mm(*max)),
+        // MAKE-TURN-INSIDE (SR1966)
+        M::HoleTooNarrow { tool, hole, dmin } => format!("the hole is {} mm wide when tool {tool} goes in, and it needs {} mm; drill a wider one first, or use a slimmer boring bar", mm(*hole), mm(*dmin)),
+        M::BarTooWide { at, tool, across, dmin } => format!("move {} takes tool {tool} into the bar at {} mm across, and the tool itself is up to {} mm wide; use a slimmer boring bar", at + 1, mm(*across), mm(*dmin)),
+        M::Undercut { z } => format!("the hole widens again {} mm from the free end, and a boring bar cuts none that is wider inside than at its mouth; stop before it with to=, or bore it from the other end, which is a second setup", mm(-z)),
         // MAKE-PRINT (SR1961)
         M::Hangs { z, area, of } => format!("at {} mm above the bed {} mm2 of a layer's {} start in the air, and supports are not made here; turn the body with up=, change it, or say what may hang with air=<mm2> and overhang=<degrees>", mm(*z), up(*area), mm(*of)),
         M::PlasticOff { z, laid, holds } => format!("the layer {} mm above the bed is laid {} mm3 of plastic, and the body holds {} there: walls thinner than their beads are not laid right; use fewer perimeters= or a smaller width=, or make the wall thicker", mm(*z), mm(*laid), mm(*holds)),
@@ -381,6 +385,7 @@ pub(crate) fn make_words(e: &make_core::Refusal) -> String {
             "no stock" => "there is no stock in the document, so the program cannot be checked against it; add a stock line",
             "a later side" => "this side cannot be checked, since the sides before it are not known; check the document from its first side",
             "no program" => "there is no program to check; add an operation, or mend the ones that failed",
+            "a drill off the centre" => "a drill on a lathe cuts on the centre line only; move it there",
             "no printing figures" => "nothing in the document says how the part is to be printed; use slice on=<body>",
             "several parts" => "the operations cut more than one body, and one is checked at a time; keep one body a document",
             "part not closed" | "part not meshed" | "no part" => "the finished part cannot be laid out to check against; change its shape a little",
@@ -430,6 +435,9 @@ fn shop(what: &str) -> &'static str {
         "two holders for one tool" => "a tool has two holder lines; keep one",
         "no round bar" => "a lathe turns a round bar; write stock shape=cylinder with its radius, its length and where its end in the chuck is",
         "not a turning tool" => "that tool is no turning tool; name one with kind=turning, its lead= and back= angles above 0 and together under 180",
+        "not a boring tool" => "that tool is no boring bar; name one with kind=boring, its lead= angle from 90 to less than 180, its dmin= wider than its nose",
+        "not a drill" => "that tool is no drill; name one with kind=drill",
+        "nothing to bore" => "the hole is no wider than the drill made it, so the boring bar has no metal to take; take this step out, or drill it narrower first",
         "step" => "step= takes more than 0 mm and at most the depth the tool cuts, its apmx=; change it",
         "leave" => "leave= takes more than 0 mm and at most step=; change it",
         "the stretch to turn" => "from= and to= are distances from the free end, from= the smaller, to= within the part; change them",
