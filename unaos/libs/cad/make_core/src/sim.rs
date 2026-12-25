@@ -166,6 +166,110 @@ impl StockSdf {
         self
     }
 
+    /// MAKE-SIDES (SR1964): the metal the sides `before` have left, on this frame: the first one's stock less every sweep of every move since,
+    /// each at the node carried back into the side it was made in. `watch` hears the share done.
+    pub(crate) fn left(self, before: &[crate::side::Before], chord: f64, tol: Tol, watch: &mut dyn FnMut(f64) -> bool) -> Result<StockSdf, SimRefusal> {
+        let first = before.first().ok_or(SimRefusal::BadParameter { what: "no side before" })?;
+        let stock = first.machine.stock.ok_or(SimRefusal::BadParameter { what: "no side before" })?;
+        let mut f = self;
+        let (n, g) = (f.n, f.band);
+        f.data.reserve(n[0] * n[1] * n[2]);
+        for k in 0..n[2] {
+            for j in 0..n[1] {
+                for i in 0..n[0] {
+                    let s = stock_sdf(&stock, first.to.there(f.pos(i, j, k)));
+                    f.data.push(s.clamp(-g, g) as f32);
+                }
+            }
+        }
+        for (nth, b) in before.iter().enumerate() {
+            let part = |v: f64| (nth as f64 + v) / before.len() as f64;
+            if b.machine.kind == crate::machine::MachineKind::Lathe2 {
+                let sw = crate::lathe::sweeps(b.program, b.machine).map_err(|_| SimRefusal::BadParameter { what: "a side before" })?;
+                for k in 0..n[2] {
+                    if !watch(part(k as f64 / n[2] as f64)) {
+                        return Err(SimRefusal::Stopped);
+                    }
+                    for j in 0..n[1] {
+                        for i in 0..n[0] {
+                            let id = f.idx(i, j, k);
+                            let q = b.to.there(f.pos(i, j, k));
+                            let (at, mut s) = (Vec2::new(q.z, hypot(q.x, q.y)), f.data[id] as f64);
+                            for (w, low) in &sw {
+                                if s >= g {
+                                    break;
+                                }
+                                if at.y > low - g {
+                                    s = s.max((-w.dist(at)).min(g));
+                                }
+                            }
+                            f.data[id] = s as f32;
+                        }
+                    }
+                }
+                continue;
+            }
+            let total = b.program.moves.len() as f64;
+            let floor = b.machine.stock.map_or(f64::NEG_INFINITY, |s| s.aabb().min.z);
+            for (i, sw) in sweeps(b.program, b.machine, b.setup, chord, tol)? {
+                if !watch(part(i as f64 / total)) {
+                    return Err(SimRefusal::Stopped);
+                }
+                let sw = sw.through(floor, 2.0 * g, tol);
+                let Some((rx, ry, rz, bx)) = f.reach(&sw, &b.to) else { continue };
+                for k in rz.0..=rz.1 {
+                    for j in ry.0..=ry.1 {
+                        for i in rx.0..=rx.1 {
+                            let id = f.idx(i, j, k);
+                            let s = f.data[id] as f64;
+                            let q = b.to.there(f.pos(i, j, k));
+                            if s >= g || !bx.contains_point(q, tol) {
+                                continue;
+                            }
+                            f.data[id] = s.max((-sw.distance(q, tol)).min(g)) as f32;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(f)
+    }
+
+    /// The nodes a sweep made in another side can change, and its box there, grown by the band.
+    #[allow(clippy::type_complexity)]
+    fn reach(&self, sw: &Swept, to: &crate::side::Carry) -> Option<((usize, usize), (usize, usize), (usize, usize), Aabb3)> {
+        let (b, g) = (sw.bounds(), self.band);
+        let bx = Aabb3 { min: b.min - Vec3::new(g, g, g), max: b.max + Vec3::new(g, g, g) };
+        let mut here: Option<Aabb3> = None;
+        for c in 0..8 {
+            let p = to.back(Vec3::new(if c & 1 == 0 { bx.min.x } else { bx.max.x }, if c & 2 == 0 { bx.min.y } else { bx.max.y }, if c & 4 == 0 { bx.min.z } else { bx.max.z }));
+            let one = Aabb3 { min: p, max: p };
+            here = Some(here.map_or(one, |h| h.union(one)));
+        }
+        let h = here?;
+        Some((self.range(0, h.min.x, h.max.x)?, self.range(1, h.min.y, h.max.y)?, self.range(2, h.min.z, h.max.z)?, bx))
+    }
+
+    /// How many node distances [`StockSdf::left`] asks for at the most.
+    pub(crate) fn left_work(&self, before: &[crate::side::Before], chord: f64, tol: Tol) -> Result<u64, SimRefusal> {
+        let nodes: u64 = self.n.iter().map(|n| *n as u64).product();
+        let mut sum = nodes;
+        for b in before {
+            if b.machine.kind == crate::machine::MachineKind::Lathe2 {
+                sum = sum.saturating_add(nodes.saturating_mul(b.program.moves.len() as u64));
+                continue;
+            }
+            for (_, sw) in sweeps(b.program, b.machine, b.setup, chord, tol)? {
+                if let Some((x, y, z, _)) = self.reach(&sw, &b.to) {
+                    let n = ((x.1 - x.0 + 1) * (y.1 - y.0 + 1) * (z.1 - z.0 + 1)) as u64;
+                    let slope = matches!(sw.path, Path::Line { a, b } if (b.xy() - a.xy()).length() > tol.lin && fabs(b.z - a.z) > tol.lin);
+                    sum = sum.saturating_add(n * if slope { GOLDEN_ITERS as u64 + 4 } else { 1 });
+                }
+            }
+        }
+        Ok(sum)
+    }
+
     /// The lattice [`StockSdf::new`] fills, with no values yet: what a forecast reads.
     pub(crate) fn frame(stock: &Stock, h: f64, max_cells: u64, straddle: bool) -> Result<StockSdf, SimRefusal> {
         if !(h.is_finite() && h > 0.0) {
@@ -217,7 +321,7 @@ impl StockSdf {
         };
         let nodes = ((rx.1 - rx.0 + 1) * (ry.1 - ry.0 + 1) * (rz.1 - rz.0 + 1)) as u64;
         match sw.path {
-            Path::Line { a, b } if (b.xy() - a.xy()).length() > tol.lin && fabs(b.z - a.z) > tol.lin => nodes * (GOLDEN_ITERS as u64 + 4),
+            Path::Line { a, b } if ((b.xy() - a.xy()).length() > tol.lin || matches!(sw.tool, Profile::Section { .. })) && fabs(b.z - a.z) > tol.lin => nodes * (GOLDEN_ITERS as u64 + 4),
             _ => nodes,
         }
     }
@@ -438,6 +542,31 @@ impl StockSdf {
         bite
     }
 
+    /// MAKE-HOLDER (SR1963): where the swept section comes to the metal that is here, or too near it to tell ([`crate::holder::near`]): the
+    /// node where the two are deepest in one another.
+    fn meets(&self, sw: &Swept, tol: Tol) -> Option<Vec3> {
+        let b = sw.bounds();
+        let g = crate::holder::near(self.h) + tol.lin;
+        let (rx, ry, rz) = (self.range(0, b.min.x - g, b.max.x + g)?, self.range(1, b.min.y - g, b.max.y + g)?, self.range(2, b.min.z - g, b.max.z + g)?);
+        let mut worst: Option<(f64, Vec3)> = None;
+        for k in rz.0..=rz.1 {
+            for j in ry.0..=ry.1 {
+                for i in rx.0..=rx.1 {
+                    let s = self.data[self.idx(i, j, k)] as f64;
+                    if s > g {
+                        continue;
+                    }
+                    let q = self.pos(i, j, k);
+                    let d = sw.distance(q, tol).max(s);
+                    if d <= g && worst.is_none_or(|w| d < w.0) {
+                        worst = Some((d, q));
+                    }
+                }
+            }
+        }
+        worst.map(|w| w.1)
+    }
+
     /// The surface through scan_core's marching cubes (every node observed, weight 1).
     fn mesh(&self) -> (Vec<Vec3>, Vec<[u32; 3]>) {
         let (g0, n) = (self.g0, self.n);
@@ -468,6 +597,8 @@ pub(crate) struct Bite {
     pub removed: f64,
     pub deep: f64,
     pub at: Vec3,
+    /// MAKE-SINK-BEVEL (SR1965): a move straight down whose tool's own middle met metal.
+    pub core: bool,
 }
 
 /// The exact signed distance of the stock (negative inside).
@@ -496,42 +627,59 @@ fn box2(dx: f64, dz: f64) -> f64 {
 #[derive(Clone, Copy, Debug)]
 enum Profile {
     /// The rectangle (hc = 0) or the pentagon with the point at the tip (hc > 0), radius `r`, top at `top`.
-    Poly { r: f64, hc: f64, top: f64 },
+    /// `t`: the point is flat, this far from the axis (MAKE-SINK-BEVEL SR1965).
+    Poly { r: f64, hc: f64, top: f64, t: f64 },
     /// The 2D capsule of (0, r)–(0, top), radius `r`.
     Capsule { r: f64, top: f64 },
+    /// MAKE-HOLDER (SR1963): a section of a holder, radius `r0` at `z0` above the tip and `r1` at `z1`: convex, and nothing below `z0`.
+    Section { r0: f64, r1: f64, z0: f64, z1: f64 },
 }
 
 impl Profile {
     fn of(t: &Tool, tol: Tol) -> Option<Profile> {
         let r = t.radius();
         match t.kind {
-            ToolKind::FlatEnd => Some(Profile::Poly { r, hc: 0.0, top: t.lf.max(tol.lin) }),
+            ToolKind::FlatEnd => Some(Profile::Poly { r, hc: 0.0, top: t.lf.max(tol.lin), t: r }),
             ToolKind::Drill => {
                 let hc = if t.sig > tol.ang && t.sig < PI - tol.ang { r / tan(0.5 * t.sig) } else { 0.0 };
-                Some(Profile::Poly { r, hc, top: t.lf.max(hc + tol.lin) })
+                Some(Profile::Poly { r, hc, top: t.lf.max(hc + tol.lin), t: 0.0 })
             }
+            ToolKind::Chamfer => t.tip().map(|tip| Profile::Poly { r, hc: t.cone(), top: t.lf.max(t.cone() + tol.lin), t: if tip > 2.0 * tol.lin { 0.5 * tip } else { 0.0 } }),
             ToolKind::BallEnd => Some(Profile::Capsule { r, top: t.lf.max(r) }),
-            ToolKind::Nozzle | ToolKind::Beam | ToolKind::Torch | ToolKind::Turning => None,
+            ToolKind::Nozzle | ToolKind::Beam | ToolKind::Torch | ToolKind::Turning | ToolKind::Boring | ToolKind::Parting | ToolKind::Threading => None,
         }
+    }
+
+    fn section(q: &crate::holder::Placed) -> Profile {
+        Profile::Section { r0: 0.5 * q.s.d0, r1: 0.5 * q.s.d1, z0: q.z, z1: q.z + q.s.h }
     }
 
     fn r(&self) -> f64 {
         match *self {
             Profile::Poly { r, .. } | Profile::Capsule { r, .. } => r,
+            Profile::Section { r0, r1, .. } => r0.max(r1),
         }
     }
 
     fn top(&self) -> f64 {
         match *self {
             Profile::Poly { top, .. } | Profile::Capsule { top, .. } => top,
+            Profile::Section { z1, .. } => z1,
         }
+    }
+
+    /// How far above the tip it begins.
+    fn foot(&self) -> f64 {
+        if let Profile::Section { z0, .. } = *self { z0 } else { 0.0 }
     }
 
     /// The same profile with its constant-radius top raised by `dz` (the vertical sweep).
     fn stretched(self, dz: f64) -> Profile {
         match self {
-            Profile::Poly { r, hc, top } => Profile::Poly { r, hc, top: top + dz },
+            Profile::Poly { r, hc, top, t } => Profile::Poly { r, hc, top: top + dz, t },
             Profile::Capsule { r, top } => Profile::Capsule { r, top: top + dz },
+            // Never asked: a section is swept straight up or down as along any slope ([`Swept::distance`]).
+            Profile::Section { .. } => self,
         }
     }
 
@@ -539,9 +687,11 @@ impl Profile {
     fn sdf(&self, rho: f64, z: f64) -> f64 {
         let rho = fabs(rho);
         match *self {
-            Profile::Poly { r, hc, top } if hc <= 0.0 => box2(rho - r, (-z).max(z - top)),
-            Profile::Poly { r, hc, top } => poly_sdf((rho, z), &[(0.0, 0.0), (r, hc), (r, top), (-r, top), (-r, hc)]),
+            Profile::Poly { r, hc, top, .. } if hc <= 0.0 => box2(rho - r, (-z).max(z - top)),
+            Profile::Poly { r, hc, top, t } if t > 0.0 => poly_sdf((rho, z), &[(-t, 0.0), (t, 0.0), (r, hc), (r, top), (-r, top), (-r, hc)]),
+            Profile::Poly { r, hc, top, .. } => poly_sdf((rho, z), &[(0.0, 0.0), (r, hc), (r, top), (-r, top), (-r, hc)]),
             Profile::Capsule { r, top } => hypot(rho, z - z.clamp(r, top)) - r,
+            Profile::Section { r0, r1, z0, z1 } => poly_sdf((rho, z), &[(-r0, z0), (r0, z0), (r1, z1), (-r1, z1)]),
         }
     }
 }
@@ -601,7 +751,28 @@ impl Swept {
                 (Vec3::new(l.x, l.y, z), Vec3::new(h.x, h.y, z))
             }
         };
-        Aabb3 { min: Vec3::new(lo.x - r, lo.y - r, lo.z), max: Vec3::new(hi.x + r, hi.y + r, hi.z + top) }
+        Aabb3 { min: Vec3::new(lo.x - r, lo.y - r, lo.z + self.tool.foot()), max: Vec3::new(hi.x + r, hi.y + r, hi.z + top) }
+    }
+
+    /// The sweep of a flat end that goes to the stock's `floor` or past it, taken on down by `by`: there is nothing under the floor to cut, so
+    /// the metal is the same. Its distances are not: a cut that ends on the floor would leave a sheet of no thickness there, which lies out of
+    /// the way on its own side and stands up in it on the next (MAKE-SIDES SR1964).
+    fn through(self, floor: f64, by: f64, tol: Tol) -> Swept {
+        let (Profile::Poly { hc, .. }, Path::Line { a, b }) = (self.tool, self.path) else {
+            return match (self.tool, self.path) {
+                (Profile::Poly { hc, .. }, Path::Arc { s, e, c, rad, sweep, cw, z }) if hc <= 0.0 && z <= floor + tol.lin => {
+                    Swept { path: Path::Arc { s, e, c, rad, sweep, cw, z: z - by }, tool: self.tool.stretched(by), tol: self.tol }
+                }
+                _ => self,
+            };
+        };
+        if hc > 0.0 || a.z.min(b.z) > floor + tol.lin || (fabs(a.z - b.z) > tol.lin && (b.xy() - a.xy()).length() > tol.lin) {
+            return self;
+        }
+        let down = Vec3::new(0.0, 0.0, by);
+        let (a, b) = if a.z < b.z { (a - down, b) } else if b.z < a.z { (a, b - down) } else { (a - down, b - down) };
+        let level = fabs(a.z - b.z) <= tol.lin;
+        Swept { path: Path::Line { a, b }, tool: if level { self.tool.stretched(by) } else { self.tool }, tol: self.tol }
     }
 
     /// The signed distance from `p` to the tool's swept volume along the piece.
@@ -610,7 +781,7 @@ impl Swept {
             Path::Line { a, b } => {
                 let dxy = (b.xy() - a.xy()).length();
                 let dz = b.z - a.z;
-                if dxy <= tol.lin {
+                if dxy <= tol.lin && !matches!(self.tool, Profile::Section { .. }) {
                     let zlo = a.z.min(b.z);
                     self.tool.stretched(fabs(dz)).sdf((p.xy() - a.xy()).length(), p.z - zlo)
                 } else if fabs(dz) <= tol.lin {
@@ -718,6 +889,35 @@ fn pieces(mv: &Move, s: Vec3, chord: f64, tol: Tol) -> Vec<Path> {
     out
 }
 
+/// Every sweep of a program's cutting edges, with its move, as [`run`] makes them.
+fn sweeps(p: &Program, m: &Machine, setup: &crate::Setup, chord: f64, tol: Tol) -> Result<Vec<(usize, Swept)>, SimRefusal> {
+    let (mut tool, mut pos, mut out) = (m.loaded.and_then(|n| m.tool(n)), None::<Vec3>, Vec::new());
+    for (i, mv) in p.moves.iter().enumerate() {
+        let to = match mv {
+            Move::Rapid { to } | Move::Linear { to, .. } | Move::Arc { to, .. } => *to,
+            Move::ToolChange { tool: n } => {
+                tool = Some(m.tool(*n).ok_or(SimRefusal::UnknownTool { at: i, tool: *n })?);
+                continue;
+            }
+            Move::Home => {
+                pos = None;
+                continue;
+            }
+            Move::Extrude { .. } => return Err(SimRefusal::NotSimulated { at: i, what: "Extrude" }),
+            _ => continue,
+        };
+        let t = tool.ok_or(SimRefusal::NoTool { at: i })?;
+        let tool = Profile::of(&crate::holder::cutting(setup, t), tol).ok_or(SimRefusal::ToolNotSimulated { at: i, tool: t.number })?;
+        let (s, placed) = match pos {
+            Some(s) => (s, mv.clone()),
+            None => (to, Move::Linear { to, feed: 0.0 }),
+        };
+        out.extend(pieces(&placed, s, chord, tol).into_iter().map(|path| (i, Swept { path, tool, tol })));
+        pos = Some(to);
+    }
+    Ok(out)
+}
+
 /// The radial engagement before the move: 33 points across the diameter perpendicular to the motion at the move's
 /// middle, half a cell above the tip; the fraction inside material.
 fn engagement(f: &StockSdf, mv: &Move, s: Vec3, r: f64, tol: Tol) -> f64 {
@@ -813,7 +1013,7 @@ pub fn simulate(
 ) -> Result<Sim, SimRefusal> {
     let h = cell_of(p, m, params.cell, tol)?;
     let field = StockSdf::new(stock, h, params.max_cells)?;
-    run(p, m, field, fixtures, params, tol, &mut |_| true).map(|(s, _)| s)
+    run(p, m, field, fixtures, &crate::Setup::default(), params, tol, &mut |_| true).map(|(s, _, _)| s)
 }
 
 /// The cell: DC / 8 of the smallest milling tool the program uses, unless given.
@@ -828,8 +1028,9 @@ pub(crate) fn cell_of(p: &Program, m: &Machine, cell: Option<f64>, tol: Tol) -> 
             }));
             let dc = used
                 .filter_map(|n| m.tool(n))
-                .filter(|t| matches!(t.kind, ToolKind::FlatEnd | ToolKind::BallEnd | ToolKind::Drill))
-                .map(|t| t.dc)
+                .filter(|t| matches!(t.kind, ToolKind::FlatEnd | ToolKind::BallEnd | ToolKind::Drill | ToolKind::Chamfer))
+                // A chamfer is a fraction of its tool's width.
+                .map(|t| if t.kind == ToolKind::Chamfer { 0.5 * t.dc } else { t.dc })
                 .filter(|d| d.is_finite() && *d > tol.lin)
                 .fold(f64::INFINITY, f64::min);
             if !dc.is_finite() {
@@ -841,7 +1042,7 @@ pub(crate) fn cell_of(p: &Program, m: &Machine, cell: Option<f64>, tol: Tol) -> 
 }
 
 /// What simulating `p` on `frame`'s lattice asks for, in node distances, without carving: [`crate::verify::forecast`].
-pub(crate) fn work(p: &Program, m: &Machine, frame: &StockSdf, params: SimParams, tol: Tol) -> Result<u64, SimRefusal> {
+pub(crate) fn work(p: &Program, m: &Machine, setup: &crate::Setup, frame: &StockSdf, params: SimParams, tol: Tol) -> Result<u64, SimRefusal> {
     let chord = params.chord.unwrap_or(frame.h / 4.0);
     let (mut tool, mut pos, mut sum) = (m.loaded.and_then(|n| m.tool(n)), None::<Vec3>, 0u64);
     for (i, mv) in p.moves.iter().enumerate() {
@@ -859,13 +1060,16 @@ pub(crate) fn work(p: &Program, m: &Machine, frame: &StockSdf, params: SimParams
             _ => continue,
         };
         let t = tool.ok_or(SimRefusal::NoTool { at: i })?;
-        let prof = Profile::of(t, tol).ok_or(SimRefusal::ToolNotSimulated { at: i, tool: t.number })?;
+        let prof = Profile::of(&crate::holder::cutting(setup, t), tol).ok_or(SimRefusal::ToolNotSimulated { at: i, tool: t.number })?;
         let (s, placed) = match pos {
             Some(s) => (s, mv.clone()),
             None => (to, Move::Linear { to, feed: 0.0 }),
         };
         for path in pieces(&placed, s, chord, tol) {
             sum = sum.saturating_add(frame.work(&Swept { path, tool: prof, tol }, tol));
+            for q in &crate::holder::over(setup, m, t.number) {
+                sum = sum.saturating_add(frame.work(&Swept { path, tool: Profile::section(q), tol }, tol));
+            }
         }
         pos = Some(to);
     }
@@ -873,16 +1077,18 @@ pub(crate) fn work(p: &Program, m: &Machine, frame: &StockSdf, params: SimParams
 }
 
 /// [`simulate`] on a lattice already made (the stock, or the finished part: [`crate::verify`]), and each motion move's deepest
-/// [`Bite`] beside [`Sim::per_move`], in its order. `watch` hears the share of the moves done before each and stops the run by saying no.
+/// [`Bite`] beside [`Sim::per_move`], in its order. `setup`'s holders and nose are held against the metal before each move takes its own,
+/// and the first that comes to it ends the run ([`crate::holder::Touch`]). `watch` hears the share of the moves done before each and stops the run by saying no.
 pub(crate) fn run(
     p: &Program,
     m: &Machine,
     mut field: StockSdf,
     fixtures: &[Fixture],
+    setup: &crate::Setup,
     params: SimParams,
     tol: Tol,
     watch: &mut dyn FnMut(f64) -> bool,
-) -> Result<(Sim, Vec<Bite>), SimRefusal> {
+) -> Result<(Sim, Vec<Bite>, Option<crate::holder::Touch>), SimRefusal> {
     let h = field.h;
     let chord = match params.chord {
         Some(c) if c.is_finite() && c > 0.0 => c,
@@ -897,8 +1103,9 @@ pub(crate) fn run(
     let mut gouges: Vec<Gouge> = Vec::new();
     let mut rapid_cuts = Vec::new();
     let (mut removed_mm3, mut max_engagement) = (0.0f64, 0.0f64);
+    let mut touch = None;
 
-    for (i, mv) in p.moves.iter().enumerate() {
+    'moves: for (i, mv) in p.moves.iter().enumerate() {
         if !watch(i as f64 / p.moves.len() as f64) {
             return Err(SimRefusal::Stopped);
         }
@@ -916,13 +1123,29 @@ pub(crate) fn run(
             _ => continue,
         };
         let t = tool.ok_or(SimRefusal::NoTool { at: i })?;
-        let prof = Profile::of(t, tol).ok_or(SimRefusal::ToolNotSimulated { at: i, tool: t.number })?;
+        let prof = Profile::of(&crate::holder::cutting(setup, t), tol).ok_or(SimRefusal::ToolNotSimulated { at: i, tool: t.number })?;
         // A move with no known start is a placement at its end.
         let (s, placed) = match pos {
             Some(s) => (s, mv.clone()),
             None => (to, Move::Linear { to, feed: 0.0 }),
         };
+        // What stands above the tool, against the metal as the move finds it.
+        for q in &crate::holder::over(setup, m, t.number) {
+            for path in pieces(&placed, s, chord, tol) {
+                if let Some(at) = field.meets(&Swept { path, tool: Profile::section(q), tol }, tol) {
+                    touch = Some(crate::holder::Touch { mv: i, tool: t.number, what: q.what, at });
+                    break 'moves;
+                }
+            }
+        }
         let eng = engagement(&field, &placed, s, prof.r(), tol);
+        let core = t.kind == ToolKind::Chamfer && matches!(mv, Move::Linear { .. }) && (to.xy() - s.xy()).length() <= tol.lin && to.z < s.z - tol.lin && {
+            let (n, c) = (ceil((s.z - to.z) / (0.5 * h)) as usize, 0.5 * t.tip().unwrap_or(0.0));
+            (0..=n).any(|k| {
+                let z = to.z + (s.z - to.z) * k as f64 / n as f64;
+                [(0.0, 0.0), (c, 0.0), (-c, 0.0), (0.0, c), (0.0, -c)].iter().any(|(x, y)| field.sample(Vec3::new(to.x + x, to.y + y, z)) < -1e-3 * h)
+            })
+        };
         let mut removed = 0.0;
         let mut bite = Bite::default();
         for path in pieces(&placed, s, chord, tol) {
@@ -947,11 +1170,12 @@ pub(crate) fn run(
         removed_mm3 += removed;
         max_engagement = max_engagement.max(eng);
         bite.removed = removed;
+        bite.core = core;
         bites.push(bite);
         per_move.push(MoveSim { at: i, removed_mm3: removed, engagement: eng });
         pos = Some(to);
     }
 
     let mesh = if params.mesh { Some(field.mesh()) } else { None };
-    Ok((Sim { removed_mm3, per_move, gouges, rapid_cuts, max_engagement, mesh, field }, bites))
+    Ok((Sim { removed_mm3, per_move, gouges, rapid_cuts, max_engagement, mesh, field }, bites, touch))
 }

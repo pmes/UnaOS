@@ -186,7 +186,7 @@ fn the_pocket_follows_the_cut() {
 fn what_does_not_open_upwards_is_a_second_setup() {
     let below = CUT.replace("o=[0 0 10]", "o=[0 0 0]").replace("dir=[0 0 -1]", "dir=[0 0 1]");
     let p = |c: &str, on: &str| format!("{PLATE}{c}{}pocket o on={on} stepover=2 chord=0.01 climb=yes tool=1 {F}\n", mill(PLATE_STOCK, &[5.0]));
-    let turned = "well does not open upwards, so this machine cannot reach it from above; turn the part over or on its side, which is a second setup: a document of its own, the body turned";
+    let turned = "well does not open upwards, so this machine cannot reach it from above; turn the part over or on its side, which is a second setup: put this step after a side line (side <id> down=<the face it then stands on> zero=[x y z])";
     assert_eq!(refused(&p(&below, "well")), turned);
     // One from the side.
     let side = "sketch s2 o=[0 0 0] z=[0 -1 0] x=[1 0 0]

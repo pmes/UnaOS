@@ -1,0 +1,28 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point a sketch=s x=0 y=0
+point b sketch=s x=12 y=0
+point c sketch=s x=12 y=30
+point d sketch=s x=0 y=30
+line l1 sketch=s a=a b=b
+line l2 sketch=s a=b b=c
+line l3 sketch=s a=c b=d
+line l4 sketch=s a=d b=a
+revolve stud sketch=s outer=l1 axis_o=[0 0] axis_d=[0 1] angle=6.283185307179586
+hole end on=stud face=[swept revolve l1] at=[6 0] d=5 depth=8
+machine lathe name="lathe" kind=lathe2 kinematics=cartesian units=mm envelope=[[-5 0 -300] [120 0 100]] safe_z=50 power=spindle power_max=3000 ask_above=2500 loaded=1
+axis axis=x min=-5 max=120 max_feed=3000 max_accel=500 rapid=6000
+axis axis=z min=-300 max=100 max_feed=3000 max_accel=500 rapid=6000
+tool number=1 kind=turning re=0.4 lead=95 back=32 lf=25 apmx=2
+tool number=4 kind=parting width=3 lf=15
+stock shape=cylinder radius=14 height=72 origin=[0 0 -70]
+setup chuck=25
+turn outside on=stud step=1.5 leave=0.3 chord=0.005 tool=1 feed=0.2 finish=0.08 rpm=1000
+part_off off on=stud stub=3 tool=4 feed=0.05 rpm=600
+side back up=[0 0 -1] zero=[0 0 0] x=[1 0 0]
+machine mill name="mill" kind=mill3 kinematics=cartesian units=mm envelope=[[-100 -100 -60] [150 100 80]] safe_z=20 power=spindle power_max=24000 ask_above=20000 loaded=1
+axis axis=x min=-100 max=150 max_feed=5000 max_accel=500 rapid=8000
+axis axis=y min=-100 max=100 max_feed=5000 max_accel=500 rapid=8000
+axis axis=z min=-60 max=80 max_feed=2000 max_accel=300 rapid=4000
+tool number=1 kind=drill dc=5 lf=80 apmx=5 nof=2 sig=3.141592653589793
+drill pin on=end peck=4 tool=1 feed=200 plunge=100 rpm=3000

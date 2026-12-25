@@ -1,0 +1,26 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point a sketch=s x=0 y=0
+point b sketch=s x=20 y=0
+point c sketch=s x=20 y=45
+point d sketch=s x=11 y=45
+point e sketch=s x=11 y=15
+point f sketch=s x=0 y=15
+line l1 sketch=s a=a b=b
+line l2 sketch=s a=b b=c
+line l3 sketch=s a=c b=d
+line l4 sketch=s a=d b=e
+line l5 sketch=s a=e b=f
+line l6 sketch=s a=f b=a
+revolve cup sketch=s outer=l1 axis_o=[0 0] axis_d=[0 1] angle=6.283185307179586
+machine lathe name="lathe" kind=lathe2 kinematics=cartesian units=mm envelope=[[-5 0 -300] [120 0 100]] safe_z=50 power=spindle power_max=3000 ask_above=2500 loaded=1
+axis axis=x min=-5 max=120 max_feed=3000 max_accel=500 rapid=6000
+axis axis=z min=-300 max=100 max_feed=3000 max_accel=500 rapid=6000
+tool number=1 kind=turning re=0.4 lead=95 back=32 lf=25 apmx=2
+tool number=2 kind=drill dc=14 lf=80 apmx=7 nof=2 sig=3.141592653589793
+tool number=3 kind=boring re=0.4 lead=95 dmin=11 lf=60 apmx=1.5
+stock shape=cylinder radius=22 height=92 origin=[0 0 -90]
+setup chuck=25
+turn outside on=cup step=1.5 leave=0.3 chord=0.005 tool=1 feed=0.2 finish=0.08 rpm=1000
+drill middle on=cup to=30 peck=8 tool=2 feed=0.15 rpm=800
+bore seat on=cup step=1 leave=0.2 chord=0.005 tool=3 feed=0.12 finish=0.06 rpm=1000

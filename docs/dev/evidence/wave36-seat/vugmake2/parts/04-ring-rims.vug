@@ -1,0 +1,19 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point c sketch=s x=0 y=0
+circle rim sketch=s centre=c r=20
+extrude ring sketch=s outer=rim dir=[0 0 1] length=10
+hole eye on=ring face=[extrude cap_end 0 0] at=[0 0] d=14 depth=thru
+chamfer outer on=eye edges=[[edge [extrude cap_end 0 0] [swept extrude rim]]] d1=2 d2=2
+chamfer inner on=outer edges=[[edge [extrude cap_end 0 0] [operand 1 [swept revolve eye.bore]]]] d1=1 d2=1
+machine mill name="mill" kind=mill3 kinematics=cartesian units=mm envelope=[[-100 -100 -60] [150 150 80]] safe_z=30 power=spindle power_max=24000 ask_above=20000 loaded=1
+axis axis=x min=-100 max=150 max_feed=5000 max_accel=500 rapid=8000
+axis axis=y min=-100 max=150 max_feed=5000 max_accel=500 rapid=8000
+axis axis=z min=-60 max=80 max_feed=2000 max_accel=300 rapid=4000
+tool number=1 kind=flat_end dc=8 lf=40 apmx=4 nof=3 sig=0
+tool number=2 kind=chamfer dc=10 tip=1 angle=90 lf=30 apmx=4 nof=3
+stock shape=box size=[60 60 10] origin=[-30 -30 0]
+pocket inside on=eye stepover=2 chord=0.005 climb=yes tool=1 feed=600 plunge=200 rpm=8000
+contour round on=ring chord=0.005 tool=1 feed=600 plunge=200 rpm=8000
+bevel big on=outer tool=2 feed=400 plunge=100 rpm=5000
+bevel small on=inner tool=2 feed=400 plunge=100 rpm=5000

@@ -78,6 +78,14 @@ pub enum Refusal {
     CheckTooLarge { needs: u64, max: u64 },
     /// The caller stopped the check.
     Stopped,
+    /// HELM-CHECKED (SR1962): the check was made for the document as it was, and it has changed since, or none was named.
+    CheckStale,
+    // MAKE-HOLDER (SR1963): what stands above the tool.
+    /// What stands above `tool`'s cutting edges runs into a clamp.
+    HolderHitsFixture { at: usize, tool: u32, what: crate::holder::Above, fixture: String },
+    /// The same comes to the metal that is there at that moment, near `x y z`, or so near that the check cannot tell them apart, for
+    /// which it needs about `clear` between them; `part`: that metal is the finished part's.
+    HolderInMetal { at: usize, tool: u32, what: crate::holder::Above, part: bool, clear: f64, x: f64, y: f64, z: f64 },
     // MAKE-TURN (SR1959): a lathe's.
     /// A lathe's program on another machine (`lathe` false), or a program for another machine on a lathe.
     NotThisMachine { at: usize, lathe: bool },
@@ -96,6 +104,26 @@ pub enum Refusal {
     BarTooShort { by: f64 },
     /// One move cuts metal that lay `deep` under the surface, and the tool takes `max` at a pass.
     CutTooDeep { at: usize, tool: u32, deep: f64, max: f64 },
+    // MAKE-TURN-INSIDE (SR1966): a boring bar's.
+    /// The hole is `hole` wide and the bar goes into one of `dmin` or wider.
+    HoleTooNarrow { tool: u32, hole: f64, dmin: f64 },
+    /// The bar cuts at a width of `across` inside the bar of metal, less than the `dmin` it takes up itself.
+    BarTooWide { at: usize, tool: u32, across: f64, dmin: f64 },
+    /// The hole widens again at `z`, further in than its mouth.
+    Undercut { z: f64 },
+    /// MAKE-PART-OFF (SR1967): a move after the part was cut off the bar: nothing holds it.
+    PartedOff { at: usize },
+    // MAKE-THREAD-CUT (SR1968).
+    /// The tool is `wide` and the thread's groove at its full depth is `needs`.
+    ThreadToolNarrow { tool: u32, wide: f64, needs: f64 },
+    /// The pitch at `rpm` is faster than the axis goes; `most` turns are not.
+    ThreadTooFast { rpm: f64, most: f64 },
+    /// The run-in ahead of the thread, too short to come up to speed in or to stand clear of the bar.
+    ThreadRunIn { has: f64, needs: f64 },
+    /// The run-out past the thread's end: itself shorter than a pitch, or (`room`) with a shoulder or the end of the part in its way.
+    ThreadRunOut { has: f64, needs: f64, room: bool },
+    /// A pass that does not start where the first did, or has another pitch or speed: it would cut across the thread.
+    ThreadOffIndex { at: usize },
     // MAKE-PRINT (SR1961): a printed part's.
     /// The layer whose underside is at `z` hangs over `area` of its `of`.
     Hangs { z: f64, area: f64, of: f64 },
@@ -142,10 +170,15 @@ pub fn check(p: &Program, m: &Machine, tol: Tol, out: &mut Vec<Refusal>) -> Stat
         out.push(Refusal::NotThisMachine { at: 0, lathe });
     }
 
+    let mut turns = 0.0f64;
     for (i, mv) in p.moves.iter().enumerate() {
+        if let Move::Spindle(s) = mv {
+            turns = s.turns();
+        }
         let (to, sweep_box, feed, rapid) = match mv {
             Move::Rapid { to } => (*to, None, None, true),
             Move::Linear { to, feed } | Move::Extrude { to, feed, .. } => (*to, None, Some(*feed), false),
+            Move::Thread { to, pitch } => (*to, None, Some(pitch * turns), false), // MAKE-THREAD-CUT (SR1968)
             Move::Arc { to, centre, cw, feed } => {
                 let s = pos.unwrap_or(*to);
                 let (lo, hi) = arc_bbox(s.xy(), to.xy(), *centre, *cw, tol);
@@ -208,7 +241,7 @@ pub fn check(p: &Program, m: &Machine, tol: Tol, out: &mut Vec<Refusal>) -> Stat
 
         // A rapid below the safe Z over the stock.
         if rapid && lathe {
-            if !crate::lathe::rapid_clear(m, tool.and_then(|t| t.turning()), from, to, tol) {
+            if !crate::lathe::rapid_clear(m, tool, from, to, tol) {
                 out.push(Refusal::RapidIntoStock { at: i });
             }
         } else if rapid {
@@ -284,11 +317,16 @@ impl Refusal {
             | Refusal::BesideStock { at, .. }
             | Refusal::TooDeepForTool { at, .. }
             | Refusal::PlungeInMetal { at, .. }
+            | Refusal::HolderHitsFixture { at, .. }
+            | Refusal::HolderInMetal { at, .. }
             | Refusal::RapidCuts { at, .. }
             | Refusal::NotThisMachine { at, .. }
             | Refusal::PlasticOutside { at, .. }
             | Refusal::InChuck { at, .. }
             | Refusal::PastCentre { at, .. }
+            | Refusal::BarTooWide { at, .. }
+            | Refusal::PartedOff { at }
+            | Refusal::ThreadOffIndex { at }
             | Refusal::CutTooDeep { at, .. }
             | Refusal::Gouge { at, .. } => Some(at),
             _ => None,

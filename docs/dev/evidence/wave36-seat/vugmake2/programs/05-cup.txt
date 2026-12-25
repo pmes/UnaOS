@@ -1,0 +1,41 @@
+G21 G90 G18 G8 G95 G97 G40
+(X is the radius in mm, Z runs along the bar from the finished end face, away from the chuck)
+(tool 1: nose radius 0.4 mm, edges 95 and 32 degrees, zeroed where the nose touches a diameter and a face)
+(the spindle holds 1000 turns a minute at every diameter)
+M3 S1000
+G0 X23 Z3
+G0 X23 Z0.5
+G1 X-0.4 Z0.5 F0.2
+G1 X-0.4 Z1.5 F0.2
+G0 X23 Z1.5
+G0 X23 Z0
+G1 X-0.4 Z0 F0.2
+G1 X-0.4 Z1 F0.2
+G0 X23 Z1
+G0 X23 Z3
+G0 X20.5 Z3
+G1 X20.5 Z-45.4 F0.2
+G1 X20.8312 Z-45.0688 F0.2
+G0 X23 Z-45.0688
+G0 X23 Z3
+... 42 lines ...
+G0 X8.8 Z3
+G0 X10 Z3
+G1 X10 Z-29.8 F0.12
+G1 X9.8 Z-29.5125 F0.12
+G0 X9.8 Z3
+G0 X10.8 Z3
+G1 X10.8 Z-0.4 F0.12
+G1 X10.8 Z-29.8 F0.12
+G1 X7 Z-29.8 F0.12
+G1 X6.8 Z-29.5125 F0.12
+G0 X6.8 Z3
+G0 X11 Z3
+G1 X11 Z-0.4 F0.06
+G1 X11 Z-30 F0.06
+G1 X7 Z-30 F0.06
+G1 X6.8 Z-29.7125 F0.06
+G0 X6.8 Z3
+G0 X23.4 Z3
+M5
+M2

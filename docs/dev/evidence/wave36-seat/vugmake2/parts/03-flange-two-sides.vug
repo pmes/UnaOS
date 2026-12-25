@@ -1,0 +1,19 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point c sketch=s x=0 y=0
+circle rim sketch=s centre=c r=40
+extrude flange sketch=s outer=rim dir=[0 0 1] length=12
+hole b1 on=flange face=[extrude cap_start 0 0] at=[28 0] d=6.6 depth=thru cbore=[11 6]
+pattern bolts of=b1 kind=circular axis_o=[0 0 0] axis_d=[0 0 1] angle=full count=4
+machine mill name="mill" kind=mill3 kinematics=cartesian units=mm envelope=[[-100 -100 -60] [100 100 80]] safe_z=30 power=spindle power_max=24000 ask_above=20000 loaded=1
+axis axis=x min=-100 max=100 max_feed=5000 max_accel=500 rapid=8000
+axis axis=y min=-100 max=100 max_feed=5000 max_accel=500 rapid=8000
+axis axis=z min=-60 max=80 max_feed=2000 max_accel=300 rapid=4000
+tool number=1 kind=drill dc=6.6 lf=60 apmx=10 nof=2 sig=2.0594885173533086
+tool number=2 kind=flat_end dc=6 lf=30 apmx=3 nof=3 sig=0
+stock shape=box size=[90 90 12] origin=[-45 -45 0]
+fixture name="clamp" keepout=[[[-60 -10 0] [-42 10 25]]]
+setup under=3
+drill through on=bolts peck=4 tool=1 feed=300 plunge=120 rpm=3000
+side back down=[extrude cap_end 0 0] zero=[0 0 0]
+pocket seats on=bolts stepover=2 chord=0.01 climb=yes tool=2 feed=600 plunge=200 rpm=9000

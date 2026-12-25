@@ -46,7 +46,7 @@ fn every_what() -> Vec<What> {
         What::HeatRest { heat: s("w") }, What::SwingOnFixed { support: s("f") }, What::SwingOnStillSupport { study: s("t1"), support: s("f") },
         What::SlidesWithFriction { contact: s("c1") }, What::StepOnFixed { support: s("f") }, What::SwingInSteps { study: s("t1"), item: s("load l") },
         What::StepOnKind { study: s("t1"), kind: s("modal"), item: s("load l") }, What::HeatSteps { heat: s("w"), step: 1, other: 2 },
-        What::AtWithoutConductance { contact: s("c1") }, What::SecondSetup,
+        What::AtWithoutConductance { contact: s("c1") }, What::SecondSetup, What::SideKeys("put the setup line before the first side"),
     ];
     // One of each: a variant that is not in the list above does not get past this match, or past the count.
     let kinds = |w: &What| match w {
@@ -61,12 +61,12 @@ fn every_what() -> Vec<What> {
         What::CycleOnKind { .. } => 47, What::ContactOnCycle { .. } => 48, What::SwingOnStill { .. } => 49, What::HeatKeys { .. } => 50, What::HeatOnKind { .. } => 51,
         What::HeatAndTemperature { .. } => 52, What::TimeAndReach { .. } => 53, What::TimeOnOther { .. } => 54, What::HeatRest { .. } => 55, What::SwingOnFixed { .. } => 56,
         What::SwingOnStillSupport { .. } => 57, What::SlidesWithFriction { .. } => 58, What::StepOnFixed { .. } => 59, What::SwingInSteps { .. } => 60, What::StepOnKind { .. } => 61, What::HeatSteps { .. } => 62, What::AtWithoutConductance { .. } => 63,
-        What::SecondSetup => 64,
+        What::SecondSetup => 64, What::SideKeys(_) => 65,
     };
     let mut got: Vec<i32> = all.iter().map(kinds).collect();
     got.sort();
     got.dedup();
-    assert_eq!(got, (0..=64).collect::<Vec<_>>(), "one of each is said");
+    assert_eq!(got, (0..=65).collect::<Vec<_>>(), "one of each is said");
     all
 }
 
@@ -198,12 +198,14 @@ fn every_machining_step_that_gives_no_program_says_what_to_change() {
         M::NotThisMachine { at: 0, lathe: true }, M::NotThisMachine { at: 0, lathe: false }, M::ChuckNotSaid, M::InChuck { at: 3, past: 0.5 }, M::PastCentre { at: 3, past: 0.5 },
         M::WallTooSteep { z: -20.0, wall: 90.0, edge: 32.0, back: true }, M::WallTooSteep { z: -20.0, wall: 90.0, edge: 72.5, back: false }, M::GrooveTooNarrow { z: -20.0, nose: 0.4 },
         M::BarTooThin { by: 0.5 }, M::BarTooShort { by: 0.5 }, M::CutTooDeep { at: 3, tool: 1, deep: 3.0, max: 2.0 },
+        M::HoleTooNarrow { tool: 3, hole: 8.0, dmin: 11.0 }, M::BarTooWide { at: 3, tool: 3, across: 9.0, dmin: 11.0 }, M::Undercut { z: -20.0 }, M::PartedOff { at: 3 }, M::ThreadToolNarrow { tool: 5, wide: 1.0, needs: 1.24 }, M::ThreadTooFast { rpm: 3000.0, most: 1714.0 }, M::ThreadRunIn { has: 1.0, needs: 3.5 },
+        M::ThreadRunOut { has: 1.0, needs: 1.75, room: false }, M::ThreadRunOut { has: 1.0, needs: 3.25, room: true }, M::ThreadOffIndex { at: 3 }, M::NotCheckable { what: "a drill off the centre" },
         M::Hangs { z: 12.4, area: 35.0, of: 210.0 }, M::PlasticOff { z: 12.4, laid: 3.0, holds: 9.0 }, M::PlasticOutside { at: 3, z: 12.4 }, M::NotCheckable { what: "no printing figures" },
     ];
     let n = all.len();
     for w in ["stock size not positive", "stepover outside (0, DC]", "stepover not positive", "tool radius not positive", "rest tool not smaller than the first", "ramp angle outside (0, 90) degrees",
         "face rectangle min above max", "cell not positive", "non-finite vertex", "machine is not an FDM printer", "empty triangle soup", "tool number repeated", "envelope outside axis travel",
-        "envelope min above max", "axis min above max", "axis limit not positive", "fewer than 3 points", "edge reverses", "no round bar", "not a turning tool", "the stretch to turn", "where the stretch starts", "feed or speed not positive", "overhang outside [0, 90)", "air negative", "something new"] {
+        "envelope min above max", "axis min above max", "axis limit not positive", "fewer than 3 points", "edge reverses", "no round bar", "not a turning tool", "not a boring tool", "not a drill", "not a parting tool", "not a threading tool", "a thread's size", "a threading tool's pass", "no Z axis", "the stub", "past the centre", "nothing to bore", "the stretch to turn", "where the stretch starts", "feed or speed not positive", "overhang outside [0, 90)", "air negative", "something new"] {
         all.push(M::BadParameter { what: w });
     }
     for (i, m) in all.into_iter().enumerate() {
