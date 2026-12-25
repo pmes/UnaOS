@@ -21,7 +21,7 @@
 //!   gates the loader calls, the navigation headers, and [`may_embed`] (X-Frame-Options + frame-ancestors)
 //!   for AETHERFRAMES.
 
-pub mod address; #[cfg(test)] mod space_tests; pub mod cors; pub mod frame_load; pub mod hop; pub mod initiator;
+pub mod address; #[cfg(test)] mod space_tests; pub mod cors; pub mod frame_load; pub mod hop; pub mod initiator; pub mod notice;
 pub mod csp;
 pub mod mixed;
 pub mod origin;
@@ -215,6 +215,8 @@ pub struct Came {
     headers: DocHeaders,
     /// The class of the address it was fetched from (SR1893).
     space: Option<address::Space>,
+    /// What it and the frames in it were refused of the person's own (SR1948).
+    refused: notice::Refused,
 }
 
 impl Came {
@@ -222,14 +224,21 @@ impl Came {
     pub(crate) fn of(url: &str) -> Came {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let headers = pending_headers().lock().ok().and_then(|m| m.get(url.split('#').next().unwrap_or(url)).cloned()).unwrap_or_default();
-        let space = address::arrived().or_else(|| crate::frame_identity::get().and_then(|i| i.space));
-        Came { id: N.fetch_add(1, std::sync::atomic::Ordering::Relaxed), headers, space }
+        let (me, arrived) = (crate::frame_identity::get(), address::arrived());
+        let space = arrived.0.or_else(|| me.as_ref().and_then(|i| i.space));
+        let refused = me.map_or(arrived.1, |i| i.refused);
+        Came { id: N.fetch_add(1, std::sync::atomic::Ordering::Relaxed), headers, space, refused }
     }
 }
 
 /// This thread's document (number 0: no script engine has one).
 fn came() -> std::rc::Rc<Came> {
     crate::js::page(|p| p.came.clone()).unwrap_or_default()
+}
+
+/// The record of what this thread's document was refused, for a frame in it.
+pub(crate) fn refused_record() -> notice::Refused {
+    came().refused.clone()
 }
 
 /// Where this thread's document came from, when that is known.
@@ -402,6 +411,8 @@ pub struct RequestContext {
     pub policies: Arc<csp::PolicyList>,
     /// Where the client's document came from, when that is known (SR1893).
     pub space: Option<address::Space>,
+    /// Where a refusal by the address rule is noted: the client's document's record (SR1948).
+    pub refused: notice::Refused,
     /// For a request for a document: where it is found.
     pub found: address::Found,
 }
@@ -422,6 +433,7 @@ impl RequestContext {
             integrity: String::new(),
             policies: Arc::new(csp::PolicyList::default()),
             space: None,
+            refused: Default::default(),
             found: Default::default(),
         }
     }
@@ -449,6 +461,7 @@ impl RequestContext {
             integrity: String::new(),
             policies,
             space: page_space(),
+            refused: refused_record(),
             found: Default::default(),
             client_url: url,
         }
@@ -479,6 +492,7 @@ impl RequestContext {
             integrity: String::new(),
             policies,
             space: page_space(),
+            refused: refused_record(),
             found: Default::default(),
             client_url: url,
         }
@@ -942,6 +956,7 @@ pub struct LoadPolicy {
     sandboxed: bool,
     /// Where the document was found (SR1893).
     pub(crate) space: Option<address::Space>,
+    pub(crate) refused: notice::Refused,
 }
 
 impl LoadPolicy {
@@ -972,7 +987,7 @@ impl LoadPolicy {
         if headers.sandboxed {
             pl.self_origin = Origin::opaque();
         }
-        LoadPolicy { url: url.to_string(), endpoints: headers.endpoints, policies: pl, sandboxed: headers.sandboxed, space: None }
+        LoadPolicy { url: url.to_string(), endpoints: headers.endpoints, policies: pl, sandboxed: headers.sandboxed, space: None, refused: Default::default() }
     }
 
     /// SR1892: [`RequestContext::for_subresource`] for the document this load is of, which is the page all its frames will be in.
@@ -988,6 +1003,7 @@ impl LoadPolicy {
             credentials: if everywhere { "include" } else { "same-origin" }.into(),
             destination: destination.into(),
             space: self.space,
+            refused: self.refused.clone(),
             ..RequestContext::none()
         }
     }

@@ -628,14 +628,14 @@ fn click_op(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 }
 
 fn focus_op(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    let el = this_html(vm, ctx)?;
+    let el = this_html(vm, ctx)?; focus_by_script(vm, el); Ok(Value::Undefined) }
+pub(super) fn focus_by_script(vm: &mut Vm, el: usize) {
     // AETHERFIT2 (SR191): HTML §6.6.3 — an inert node is not a focusable area, so `focus()` on one (a modal
     // dialog's blocked document, the dialog focusing steps included) REFUSES; it is never retargeted.
     if !dom::is_connected(el) || super::toplayer::is_inert(el) {
-        return Ok(Value::Undefined);
+        return;
     }
-    if !super::window::frames::script_focuses(el) { return Ok(Value::Undefined); } focus_update(vm, Some(el)); // SR1774: a frame of another site that has not the focus does not take it; AETHERTEXTCHANGEFOCUSSYNC (SR1261): the ONE owner of the focus update steps (tail block); the engine adopts the move
-    Ok(Value::Undefined)
+    if !super::window::frames::script_focuses(el) { return; } focus_update(vm, Some(el)); // SR1774: a frame of another site that has not the focus does not take it; AETHERTEXTCHANGEFOCUSSYNC (SR1261): the ONE owner of the focus update steps (tail block); the engine adopts the move
 }
 
 fn blur_op(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
@@ -2399,7 +2399,7 @@ pub(crate) fn focus_update(vm: &mut Vm, new: Option<usize>) -> bool {
             return true; // a change listener moved focus: its move stands
         }
         page(|p| {
-            p.focused = None;
+            p.focused = None; p.picked_over = None;
             p.change_base = None;
         });
         let quiet = super::window::frames::hears_no_focus(o); if !quiet { super::events::fire_focus(vm, o, "blur", new); } // SR1744: an iframe hears nothing, its window does

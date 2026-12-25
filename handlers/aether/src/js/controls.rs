@@ -1207,7 +1207,7 @@ fn set_selection(el: usize, start: u32, end: u32, dir: u8) {
     let end = end.min(len);
     let start = start.min(end);
     let old = selection_of(el);
-    SELECTION.with(|s| s.borrow_mut().insert(el, Sel { start, end, dir }));
+    SELECTION.with(|s| s.borrow_mut().insert(el, Sel { start, end, dir })); page(|p| p.picked_over = None); // SR1945
     if (old.start, old.end, old.dir) != (start, end, dir) {
         queue_select(el); super::touch(); // AETHERINPUTTYPINGFACTS (SR1279): the focused control's highlight / caret paints on the next frame
     }
@@ -1303,7 +1303,7 @@ fn set_selection_range(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 
 fn select_op(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
-    if selectable(el) {
+    if selectable(el) { super::copy_command::focus_selected(vm, el); // SR1945
         let len = utf16_len(&value_of(el));
         let before = selection_of(el);
         set_selection(el, 0, len, 0);
@@ -2714,7 +2714,7 @@ pub fn set_typing_selection(el: usize, value: &str, anchor: usize, caret: usize)
     let u = |b: usize| utf16_len(value.get(..b).unwrap_or(value));
     let (a, c) = (u(anchor), u(caret));
     let dir = if c < a { 2 } else if c > a { 1 } else { 0 };
-    SELECTION.with(|s| s.borrow_mut().insert(el, Sel { start: a.min(c), end: a.max(c), dir }));
+    SELECTION.with(|s| s.borrow_mut().insert(el, Sel { start: a.min(c), end: a.max(c), dir })); page(|p| p.picked_over = None); // SR1945
 }
 
 /// AETHERINPUTTYPINGFACTS (SR1279): a trusted InputEvent `ty` at `el` (Input Events 2: bubbles, composed, `inputType`,

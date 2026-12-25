@@ -1221,7 +1221,7 @@ pub fn pause(node: &NodeRef) -> bool {
         fire(e, "timeupdate");
         true
     })
-}
+} /** A media element of the page is being heard now, and is not merely there (SR1947). */ pub fn sounds() -> bool { MEDIA.with(|m| m.borrow().elements.iter().any(|e| e.state == State::Playing && !e.playing_owed && !e.muted && e.volume > 0.0 && e.levels.iter().any(|l| *l > 0.0))) }
 
 /// A click on (or inside) a media element: play when not playing, else pause.
 pub fn toggle(node: &NodeRef) -> bool {

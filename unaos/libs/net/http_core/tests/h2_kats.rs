@@ -6,7 +6,7 @@ mod common;
 
 use std::process::Command;
 
-use common::{cache_dir, crate_dir, parse_json, vectors, Json};
+use common::{cache_dir, crate_dir, may_fetch, parse_json, vectors, Json};
 use http_core::h2::frame::{self, ErrorCode, Frame, H2Error};
 use http_core::h2::hpack::{Decoder, Encoder};
 
@@ -16,6 +16,9 @@ fn fetch_hpack() -> Option<std::path::PathBuf> {
     let dir = cache_dir().join("hpack-8a1406e7");
     let missing: Vec<&String> = names.iter().filter(|n| !dir.join(n).exists()).collect();
     if !missing.is_empty() {
+        if !may_fetch("http2jp/hpack-test-case") {
+            return None;
+        }
         let mut cfg = String::new();
         for n in &missing {
             let out = dir.join(n);

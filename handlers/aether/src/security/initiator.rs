@@ -52,6 +52,11 @@ impl Initiator {
         self.1.of(url)
     }
 
+    /// The record of what that document is refused.
+    pub(crate) fn refused(&self) -> super::notice::Refused {
+        self.1.refused()
+    }
+
     /// Before it is asked for: what was found by an earlier request is not known of this one.
     pub(crate) fn forget(&self) {
         self.1.set("", None);

@@ -127,7 +127,7 @@ pub fn set_armed(n: usize) {
 
 /// The due time of the earliest armed timer (virtual-time drivers jump to it).
 pub fn next_due(vm: &Vm) -> Option<f64> {
-    vm.timers.iter().map(|t| t.due).fold(None, |a: Option<f64>, d| Some(a.map_or(d, |a| a.min(d))))
+    vm.timers.iter().map(|t| t.due).fold(None, |a: Option<f64>, d| Some(a.map_or(d, |a| a.min(d)))).map(crate::js::visibility::runs_at)
 }
 
 /// Fires every timer due at the current clock reading — and nothing else — each as its own task
@@ -146,6 +146,9 @@ pub fn fire_due_timers(vm: &mut Vm) -> usize {
     let now = now_ms() as f64;
     // (due, seq, id) snapshot taken before any callback runs.
     let mut due: Vec<(f64, u64, u32)> = vm.timers.iter().filter(|t| t.due <= now).map(|t| (t.due, t.seq, t.id)).collect();
+    if crate::js::visibility::timers_wait(now, !due.is_empty()) {
+        due.clear(); // SR1947: they are kept, and run together a little later
+    }
     due.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
     if due.len() > MAX_FIRES_PER_TICK {
         crate::ledger::record_js(&format!("timer-fire-cap:{MAX_FIRES_PER_TICK}"));

@@ -65,18 +65,10 @@ impl AetherEngine {
         true
     }
 
-    /// The element a `paste` or a `copy` is for: the one with the focus, else the one the caret or the selection is in, else the body.
+    /// The element a `paste` or a `copy` is for (js/copy_command.rs).
     fn clipboard_target(&self) -> Option<usize> {
         let focused = self.focused_node.as_ref().map(|n| js::window::frames::key_target(n.id().0));
-        let (doc, _) = self.focused_document()?;
-        let at = || {
-            let mut n = selection::get_of(doc.id().0)?.focus.node;
-            while js::dom::kind(n) != js::dom::NK::Element {
-                n = js::dom::parent_of(n)?;
-            }
-            Some(n)
-        };
-        focused.or_else(at).or_else(|| js::dom::body_of(doc.id().0)).or_else(|| js::dom::document_element_of(doc.id().0))
+        js::copy_command::target(self.focused_document()?.0.id().0, focused)
     }
 
     /// The page hears of the person's paste or copy. Whether nothing canceled it, and what `clipboardData` held at the end.
@@ -106,22 +98,15 @@ impl AetherEngine {
 
     /// What the person's copy puts on the clipboard here: the page's own text if it canceled `copy` and set one, else the selection.
     pub(super) fn text_to_copy(&mut self) -> Option<String> {
-        // AETHER-COPY-FIELD (SR1891): in a text field it is what is selected there, and never what the page has selected beside it;
-        // a password is not copied and the page does not hear that it was tried.
-        let field = self.focused_field();
-        if field.as_ref().is_some_and(|n| forms::input_type(n) == "password" && !Self::is_textarea(n)) {
+        // AETHER-COPY-FIELD (SR1891): in a text field it is what is selected there, and never what the page has selected beside it,
+        // unless that was picked since (SR1945); a password is not copied and the page does not hear that it was tried.
+        let field = self.focused_field().filter(|n| js::page(|p| p.picked_over) != Some(n.id().0));
+        if field.as_ref().is_some_and(js::copy_command::is_secret) {
             return None;
         }
-        let (go, set) = if self.pdf.is_some() { (true, String::new()) } else { self.clipboard_event("copy", None) };
-        let text = match (go, field) {
-            (false, _) => set,
-            (true, Some(n)) => {
-                let value = forms::control_value(&n);
-                let (a, b) = js::controls::typing_selection(n.id().0, &value);
-                value.get(a.min(b)..a.max(b)).unwrap_or_default().to_string()
-            }
-            (true, None) => self.selected_text(),
-        };
+        let said = if self.pdf.is_some() { (true, String::new()) } else { self.clipboard_event("copy", None) };
+        let go = said.0;
+        let text = js::copy_command::text(said, field.as_ref(), || self.selected_text());
         (!text.is_empty() && (go || text.len() <= MOST)).then_some(text)
     }
 
@@ -151,10 +136,21 @@ impl AetherEngine {
         }
     }
 
-    /// Whether this page is the one the person sees: one behind another tab writes nothing to the clipboard (SR1889).
+    /// Whether this page is the one the person sees, as it is until this says otherwise. One behind another tab writes nothing to
+    /// the clipboard (SR1889); it hears that it is there, and its timers wait (js/visibility.rs).
     pub fn set_shown(&mut self, shown: bool) {
+        if self.behind != shown {
+            return;
+        }
+        self.behind = !shown; // kept over a load (SR1947)
         let _pg = js::scope(&self.js_engine);
-        js::page(|p| p.behind = !shown);
+        if let Some(js_engine) = &mut self.js_engine {
+            js_engine.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
+            js::visibility::changed(&mut js_engine.vm, shown);
+            if js::take_mutated() {
+                self.relayout();
+            }
+        }
     }
 
     /// The text a frame answered the person's last copy with, for the shell's clipboard; once.
