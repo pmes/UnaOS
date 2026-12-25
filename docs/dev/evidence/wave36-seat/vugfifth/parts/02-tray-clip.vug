@@ -1,0 +1,56 @@
+vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[8 0 3.25] z=[-1 0 0] x=[0 1 0]
+point s1p1 sketch=s1 x=-15 y=-0.75
+point s1p2 sketch=s1 x=15 y=-0.75
+point s1p3 sketch=s1 x=15 y=0.75
+point s1p4 sketch=s1 x=-15 y=0.75
+line t0 sketch=s1 a=s1p1 b=s1p2
+line t1 sketch=s1 a=s1p2 b=s1p3
+line t2 sketch=s1 a=s1p3 b=s1p4
+line t3 sketch=s1 a=s1p4 b=s1p1
+sketch s2 o=[0 0 0] z=[0 -1 0] x=[1 0 0]
+point s2p5 sketch=s2 x=8 y=3.25
+point s2p6 sketch=s2 x=2 y=3.25
+line a0 sketch=s2 a=s2p5 b=s2p6
+point s2p7 sketch=s2 x=2 y=2
+arc a1 sketch=s2 centre=s2p7 r=1.25 start=1.570796326795 end=4.712388980385
+point s2p8 sketch=s2 x=2 y=0.75
+point s2p9 sketch=s2 x=40 y=0.75
+line a2 sketch=s2 a=s2p8 b=s2p9
+point s2p10 sketch=s2 x=40 y=3.5
+arc a3 sketch=s2 centre=s2p10 r=2.75 start=-1.570796326795 end=0
+point s2p11 sketch=s2 x=42.75 y=3.5
+point s2p12 sketch=s2 x=42.75 y=28
+line a4 sketch=s2 a=s2p11 b=s2p12
+point s2p13 sketch=s2 x=45.5 y=28
+arc a5 sketch=s2 centre=s2p13 r=2.75 start=1.570796326795 end=3.14159265359
+point s2p14 sketch=s2 x=45.5 y=30.75
+point s2p15 sketch=s2 x=65 y=30.75
+line a6 sketch=s2 a=s2p14 b=s2p15
+point s2p16 sketch=s2 x=65 y=33.5
+arc a7 sketch=s2 centre=s2p16 r=2.75 start=-1.570796326795 end=0
+point s2p17 sketch=s2 x=67.75 y=33.5
+point s2p18 sketch=s2 x=67.75 y=45
+line a8 sketch=s2 a=s2p17 b=s2p18
+sweep clip sketch=s1 outer=t0 path=s2
+fillet lip on=clip edges=[[edge [sweep cap_end 0 0] [swept sweep a8.t1]] [edge [sweep cap_end 0 0] [swept sweep a8.t3]]] r=4
+sketch s3 o=[0 0 -1] z=[0 0 1] x=[1 0 0]
+point s3p19 sketch=s3 x=22 y=-8
+circle ha sketch=s3 centre=s3p19 r=2.25
+extrude holea sketch=s3 outer=ha dir=[0 0 1] length=3.5 as=cut into=clip
+sketch s4 o=[0 0 -1] z=[0 0 1] x=[1 0 0]
+point s4p20 sketch=s4 x=22 y=8
+circle hb sketch=s4 centre=s4p20 r=2.25
+extrude holeb sketch=s4 outer=hb dir=[0 0 1] length=3.5 as=cut into=clip
+sketch s5 o=[41 0 0] z=[1 0 0] x=[0 1 0]
+point s5p21 sketch=s5 x=-5 y=13
+point s5p22 sketch=s5 x=5 y=13
+line u0 sketch=s5 a=s5p21 b=s5p22
+point s5p23 sketch=s5 x=5 y=16
+arc u1 sketch=s5 centre=s5p23 r=3 start=-1.570796326795 end=1.570796326795
+point s5p24 sketch=s5 x=5 y=19
+point s5p25 sketch=s5 x=-5 y=19
+line u2 sketch=s5 a=s5p24 b=s5p25
+point s5p26 sketch=s5 x=-5 y=16
+arc u3 sketch=s5 centre=s5p26 r=3 start=1.570796326795 end=4.712388980385
+extrude slot sketch=s5 outer=u0 dir=[1 0 0] length=4 as=cut into=clip

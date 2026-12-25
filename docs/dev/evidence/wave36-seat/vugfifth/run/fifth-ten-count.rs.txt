@@ -1,0 +1,128 @@
+// The fifth ten, as in parts/, from the drawings alone: rustc -O, no crate of ours. 40 million points of a Kronecker sequence in each part's box; two by hand too.
+use std::f64::consts::PI;
+fn t(d: f64) -> f64 { d.to_radians().tan() }
+fn on_seg(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, f64) { // along, across
+    let d = (b.0 - a.0, b.1 - a.1); let l = d.0.hypot(d.1);
+    (((p.0 - a.0) * d.0 + (p.1 - a.1) * d.1) / l, ((p.0 - a.0) * d.1 - (p.1 - a.1) * d.0) / l)
+}
+fn turn(p: (f64, f64), c: (f64, f64), lo: f64, hi: f64) -> Option<f64> { // the distance from c, where the angle lies in lo..hi degrees
+    let a = (p.1 - c.1).atan2(p.0 - c.0).to_degrees(); let a = lo + (a - lo).rem_euclid(360.0);
+    (a <= hi).then(|| (p.0 - c.0).hypot(p.1 - c.1))
+}
+fn bar(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 { let l = (b.0 - a.0).hypot(b.1 - a.1); let (s, d) = on_seg(p, a, b); (d * d + (s - s.clamp(0.0, l)).powi(2)).sqrt() }
+/// In the corner patch corner, tangent point, centre, tangent point, and outside the circle.
+fn patch(p: (f64, f64), k: (f64, f64), a: (f64, f64), c: (f64, f64), b: (f64, f64), r: f64) -> bool {
+    let q = [k, a, c, b]; let s: Vec<f64> = (0..4).map(|i| on_seg(p, q[i], q[(i + 1) % 4]).1).collect();
+    (s.iter().all(|x| *x >= 0.0) || s.iter().all(|x| *x <= 0.0)) && (p.0 - c.0).hypot(p.1 - c.1) > r
+}
+fn adapter(x: f64, y: f64, z: f64) -> bool {
+    let q = x.hypot(y);
+    let hex = (0..3).all(|i| { let a = PI / 6.0 + PI / 3.0 * i as f64; (x * a.cos() + y * a.sin()).abs() < 15.0 });
+    let body = if z < 10.0 { hex && !(q > 14.5 && z < (q - 14.5) * t(30.0)) } else { q < 10.0 && !(z < 13.0 && q > 8.8) && q < 38.5 - z };
+    body && q > 3.0 && !(z < 16.0 && q < 4.25)
+}
+fn tray(x: f64, y: f64, z: f64) -> bool {
+    let p = (x, z); let h = 0.75;
+    let line = |a, b: (f64, f64)| { let (s, d) = on_seg(p, a, b); s > 0.0 && s < (b.0 - a.0 as f64).hypot(b.1 - a.1) && d.abs() < h };
+    let arc = |c, r: f64, lo, hi| turn(p, c, lo, hi).is_some_and(|d| (d - r).abs() < h);
+    let strip = line((8.0, 3.25), (2.0, 3.25)) || arc((2.0, 2.0), 1.25, 90.0, 270.0) || line((2.0, 0.75), (40.0, 0.75)) || arc((40.0, 3.5), 2.75, -90.0, 0.0) || line((42.75, 3.5), (42.75, 28.0))
+        || arc((45.5, 28.0), 2.75, 90.0, 180.0) || line((45.5, 30.75), (65.0, 30.75)) || arc((65.0, 33.5), 2.75, -90.0, 0.0) || line((67.75, 33.5), (67.75, 45.0));
+    let round = z > 41.0 && y.abs() > 11.0 && (z - 41.0).hypot(y.abs() - 11.0) > 4.0;
+    strip && !round && !(z < 2.0 && (x - 22.0).hypot(y.abs() - 8.0) < 2.25) && !(x > 41.0 && x < 45.0 && bar((y, z), (-5.0, 16.0), (5.0, 16.0)) < 3.0)
+}
+fn lever(x: f64, y: f64, z: f64) -> bool {
+    let k = t(2.0); let (c2, s2) = (2f64.to_radians().cos(), 2f64.to_radians().sin());
+    let q = (x + 15.0).hypot(y);
+    if q < 11.0 || (x - 29.0).hypot(y.abs() - 14.0) < 3.5 { return false; }
+    if z < 12.0 { let (a, b) = (x.abs() - 32.0, y.abs() - 17.0); return a.max(0.0).hypot(b.max(0.0)) + a.max(b).min(0.0) - 8.0 < -z * k; }
+    let wall = |z: f64| 20.0 - (z - 12.0) * k;
+    let web = z < 32.0 && x > -15.0 && x < 30.0 - (z - 12.0) * k && y.abs() < 4.0 - (z - 12.0) * k;
+    let foot = { let c = (wall(13.5) + 1.5 / c2, 13.5); patch((q, z), (20.0, 12.0), (c.0, 12.0), c, (c.0 - 1.5 * c2, c.1 - 1.5 * s2), 1.5) };
+    let top = { let c = (wall(43.0) - 2.0 / c2, 43.0); patch((q, z), (wall(45.0), 45.0), (c.0, 45.0), c, (c.0 + 2.0 * c2, c.1 + 2.0 * s2), 2.0) };
+    web || foot || (q < wall(z) && z < 45.0 && !top)
+}
+fn spring(x: f64, y: f64, z: f64) -> bool {
+    let p = (x.abs(), z); let a = 30f64.to_radians(); let cen = (4.0 + 13.5 * a.cos(), 13.5 * a.sin()); let b = 130f64.to_radians();
+    let tip = (cen.0 + 3.0 * b.cos(), cen.1 + 3.0 * b.sin()); let end = (tip.0 + 3.5 * b.sin(), tip.1 - 3.5 * b.cos());
+    let (s, d) = on_seg(p, tip, end); let lip = s > 0.0 && s < 3.5 && d.abs() < 0.5;
+    if lip && s > 1.5 && y.abs() > 4.0 && (s - 1.5).hypot(y.abs() - 4.0) > 2.0 { return false; }
+    let strip = lip || turn(p, cen, 130.0, 210.0).is_some_and(|d| (d - 3.0).abs() < 0.5) || turn(p, (4.0, 0.0), -90.0, 30.0).is_some_and(|d| (d - 10.5).abs() < 0.5) || (p.0 < 4.0 && (z + 10.5).abs() < 0.5);
+    strip && !(z < -9.0 && x.hypot(y) < 1.6 + (z + 10.9).max(0.0))
+}
+/// The cam's outline: whether it holds p, and how far p is from it.
+fn cam2(x: f64, y: f64) -> (bool, f64) {
+    let (q, r) = (2.0f64, [30.0f64, 24.0, 18.0]); let (d, a) = (x.hypot(y), y.atan2(x).rem_euclid(2.0 * PI)); let third = 2.0 * PI / 3.0;
+    let mut inside = d < r[((a / third) as usize).min(2)]; let mut far = f64::MAX;
+    let mut arc = |c: (f64, f64), r: f64, lo: f64, hi: f64| if let Some(e) = turn((x, y), c, lo.to_degrees(), hi.to_degrees()) { far = far.min((e - r).abs()) };
+    let mut ends = Vec::new();
+    for i in 0..3 {
+        // The step at angle i * third: which side is the higher, and the two radii.
+        let th = i as f64 * third; let (hi, lo, side) = if i == 0 { (30.0f64, 18.0f64, 1.0) } else { (r[i - 1], r[i], -1.0) };
+        let (o, n) = ((q / (hi - q)).asin(), (q / (lo + q)).asin()); let pol = |r: f64, a: f64| (r * a.cos(), r * a.sin());
+        let (co, cn) = (pol(hi - q, th + side * o), pol(lo + q, th - side * n)); let (so, sn) = (((hi - q).powi(2) - q * q).sqrt(), ((lo + q).powi(2) - q * q).sqrt());
+        let da = side * ((a - th + PI).rem_euclid(2.0 * PI) - PI); let s = d * da.cos();
+        if da > 0.0 && da < o && s > so && d < hi { inside = (x - co.0).hypot(y - co.1) < q; }
+        if da < 0.0 && da > -n && s < sn && d >= lo && s > 0.0 { inside = (x - cn.0).hypot(y - cn.1) > q; }
+        if side > 0.0 { arc(co, q, th - PI / 2.0, th + o); arc(cn, q, th + PI / 2.0, th + PI - n); } else { arc(co, q, th - o, th + PI / 2.0); arc(cn, q, th + n - PI, th - PI / 2.0); }
+        ends.push((pol(so, th), pol(sn, th), o, n));
+    }
+    arc((0.0, 0.0), 30.0, ends[0].2, third - ends[1].2); arc((0.0, 0.0), 24.0, third + ends[1].3, 2.0 * third - ends[2].2); arc((0.0, 0.0), 18.0, 2.0 * third + ends[2].3, 2.0 * PI - ends[0].3);
+    for e in &ends { far = far.min(bar((x, y), e.0, e.1)); }
+    (inside, far)
+}
+fn cam(x: f64, y: f64, z: f64) -> bool {
+    let q = x.hypot(y);
+    if q < 7.0 || (x > 0.0 && x < 9.3 && y.abs() < 2.5) { return false; }
+    if z >= 10.0 { return q < 12.0; }
+    let (i, far) = cam2(x, y); let need = (0.5 - z).max(z - 9.5).max(0.0); i && far > need
+}
+fn shaft(x: f64, y: f64, z: f64) -> bool {
+    let q = x.hypot(y); let r = if z < 20.0 { 12.0 } else if z < 80.0 { 15.0 } else { 10.0 };
+    let fill = |r: f64, d: f64| d < 1.0 && q >= r && q < r + 1.0 && (q - r - 1.0).hypot(d - 1.0) > 1.0;
+    let body = (q < r && q < 11.0 + z && q < 9.0 + (120.0 - z)) || (z < 20.0 && fill(12.0, 20.0 - z)) || (z >= 80.0 && fill(10.0, z - 80.0));
+    let centre = |d: f64| q < 2.65 - d * t(30.0) || (d < 7.0 && q < 1.25) || (d >= 7.0 && q < 1.25 - (d - 7.0) * t(59.0));
+    body && !centre(z) && !centre(120.0 - z) && !(z > 114.0 && z < 115.3 && q > 9.5) && !(x > 6.5 && bar((z, y), (89.0, 0.0), (105.0, 0.0)) < 3.0)
+}
+fn slide(x: f64, y: f64, z: f64) -> bool {
+    let ax = x.abs(); let a = 20f64.to_radians(); let f = (15.0 + 5.0 / t(60.0), 5.0);
+    let way = z < 10.0 && ax < 15.0 + z / t(60.0); let corner = ax > 39.0 && z > 29.0 && (ax - 39.0) + (z - 29.0) > 1.0;
+    let hole = |y0: f64| { let q = (x + 30.0).hypot(y - y0); q < 4.5 || (z > 21.4 && q < 7.5) };
+    let (s, d) = ((x - f.0) * a.cos() + (z - f.1) * a.sin(), -(x - f.0) * a.sin() + (z - f.1) * a.cos());
+    let gib = s > -4.0 && [10.0, 30.0, 50.0].iter().any(|g| d.hypot(y - g) < 2.1);
+    !(way || corner || ((y - 30.0).abs() < 6.0 && z > 25.0) || hole(10.0) || hole(50.0) || gib || (ax < 14.0 && (y - 42.0).hypot(z - 10.0) < 2.0))
+}
+fn impeller(x: f64, y: f64, z: f64) -> bool {
+    let q = x.hypot(y);
+    if q < 5.0 || (x > 0.0 && x < 6.4 && y.abs() < 1.5) { return false; }
+    if z < 4.0 { return q < 50.0; }
+    if q < 12.0 && !(z > 19.0 && q > 7.0 && (z - 19.0).hypot(q - 7.0) > 5.0) { return true; }
+    let e = 50f64.to_radians(); let (p, w) = ((9.0, 0.0), (48.0 * e.cos(), 48.0 * e.sin())); let d = (w.0 - p.0, w.1 - p.1); let l = d.0.hypot(d.1); let h = (1225.0 - l * l / 4.0).sqrt();
+    let c = ((p.0 + w.0) / 2.0 - d.1 / l * h, (p.1 + w.1) / 2.0 + d.0 / l * h); let deg = |v: (f64, f64)| (v.1 - c.1).atan2(v.0 - c.0).to_degrees();
+    let (lo, hi) = (deg(p), deg(w)); let hi = lo + (hi - lo).rem_euclid(360.0);
+    z < 18.0 && (0..6).any(|i| { let a = -PI / 3.0 * i as f64; turn((x * a.cos() - y * a.sin(), x * a.sin() + y * a.cos()), c, lo, hi).is_some_and(|r| (r - 35.0).abs() < 1.25) })
+}
+fn wye(x: f64, y: f64, z: f64) -> bool {
+    let q = y.hypot(z); let k = 0.5f64.sqrt(); let (s, d) = ((x + z) * k, ((x - z) * k).hypot(y)); let flange = x < -52.0 || x > 92.0;
+    let bolt = flange && (y.hypot(z.abs() - 31.0) < 4.5 || z.hypot(y.abs() - 31.0) < 4.5);
+    (q < 21.2 || (s > 0.0 && s < 95.0 && d < 16.85) || (flange && q < 40.0)) && q > 18.0 && !(s > 0.0 && d < 13.65) && !bolt
+}
+fn rod_end(x: f64, y: f64, z: f64) -> bool {
+    let q = y.hypot(z); let a = 15f64.to_radians(); let s = -x * a.cos() + z * a.sin(); let off = (x * a.sin() + z * a.cos()).hypot(y);
+    let shank = x > 0.0 && q < 6.0 && q < 45.0 - x; let eye = x.hypot(y) < 14.0 && z.abs() < 7.0;
+    (shank || eye) && x * x + y * y + z * z > 81.0 && !(x > 20.0 && q < 3.375) && !(x <= 20.0 && x > 0.0 && q < 3.375 - (20.0 - x) * t(59.0)) && !(x > 18.0 && x < 28.0 && y.abs() > 5.0) && !(s > 5.0 && s < 18.0 && off < 1.5)
+}
+fn main() {
+    let parts: [(&str, fn(f64, f64, f64) -> bool, [f64; 6]); 10] = [
+        ("01-threaded-adapter", adapter, [-17.4, 17.4, -17.4, 17.4, 0.0, 30.0]), ("02-tray-clip", tray, [0.0, 69.0, -15.0, 15.0, 0.0, 45.0]), ("03-cast-lever-bracket", lever, [-40.0, 40.0, -25.0, 25.0, 0.0, 45.0]),
+        ("04-spring-clip", spring, [-18.0, 18.0, -6.0, 6.0, -11.0, 13.0]), ("05-stepped-cam", cam, [-30.0, 30.0, -30.0, 30.0, 0.0, 22.0]), ("06-motor-shaft", shaft, [-15.0, 15.0, -15.0, 15.0, 0.0, 120.0]),
+        ("07-dovetail-slide", slide, [-40.0, 40.0, 0.0, 60.0, 0.0, 30.0]), ("08-pump-impeller", impeller, [-50.0, 50.0, -50.0, 50.0, 0.0, 24.0]), ("09-lateral-wye", wye, [-60.0, 100.0, -40.0, 40.0, -40.0, 80.0]), ("10-rod-end", rod_end, [-14.0, 40.0, -14.0, 14.0, -7.0, 7.0])];
+    let (g1, g2, g3) = (0.8191725133961645f64, 0.6710436067037893f64, 0.5497004779019703f64); let n = 40_000_000u64;
+    for (name, f, b) in parts {
+        let hits = (0..n).filter(|&i| { let at = |g: f64, k: usize| b[k] + (b[k + 1] - b[k]) * (0.5 + i as f64 * g).fract(); f(at(g1, 0), at(g2, 2), at(g3, 4)) }).count();
+        println!("{name} counted {:.3}", (b[1] - b[0]) * (b[3] - b[2]) * (b[5] - b[4]) * hits as f64 / n as f64);
+    }
+    let run = 6.0 + 38.0 + 24.5 + 19.5 + 11.5 + 1.25 * PI + 3.0 * 2.75 * PI / 2.0;
+    println!("02 by hand {:.12}", 45.0 * run - 1.5 * (2.0 * PI * 2.25 * 2.25 + 60.0 + 9.0 * PI + 2.0 * (16.0 - 4.0 * PI)));
+    let run = 2.0 * (3.5 + 3.0 * 80f64.to_radians() + 10.5 * 120f64.to_radians()) + 8.0;
+    println!("04 by hand {:.12}", 12.0 * run - 4.0 * (4.0 - PI) - PI * (1.6 * 1.6 * 0.1 + 0.9 * (1.6 * 1.6 + 1.6 * 2.5 + 2.5 * 2.5) / 3.0));
+}

@@ -1,0 +1,170 @@
+# The fifth ten's drawings. Only tangent points and pattern words are worked out here; every size is typed.
+import math
+P=math.pi; TAU=2*P
+def n(x):
+    s=f"{x:.12f}".rstrip('0').rstrip('.'); return '0' if s in('-0','') else s
+class D:
+    def __init__(s): s.l=["vug-doc version=1 lin=1e-6 ang=1e-9"]; s.k=0; s.p=0
+    def sk(s,o,z,x):
+        s.k+=1; s.c=f"s{s.k}"; f=lambda v:'['+' '.join(n(a) for a in v)+']'
+        s.l.append(f"sketch {s.c} o={f(o)} z={f(z)} x={f(x)}"); return s.c
+    def pt(s,x,y):
+        s.p+=1; i=f"{s.c}p{s.p}"; s.l.append(f"point {i} sketch={s.c} x={n(x)} y={n(y)}"); return i
+    def ln(s,i,a,b): s.l.append(f"line {i} sketch={s.c} a={s.pt(*a)} b={s.pt(*b)}")
+    def arc(s,i,c,r,a,b): s.l.append(f"arc {i} sketch={s.c} centre={s.pt(*c)} r={n(r)} start={n(a)} end={n(b)}")
+    def circ(s,i,c,r): s.l.append(f"circle {i} sketch={s.c} centre={s.pt(*c)} r={n(r)}")
+    def poly(s,pre,ps):
+        q=[s.pt(*p) for p in ps]
+        for i in range(len(q)): s.l.append(f"line {pre}{i} sketch={s.c} a={q[i]} b={q[(i+1)%len(q)]}")
+    def __call__(s,t): s.l.append(t)
+    def ext(s,i,o,d,L,more=''): s(f"extrude {i} sketch={s.c} outer={o} dir=[{' '.join(n(a) for a in d)}] length={n(L)}"+(' '+more if more else ''))
+    def rev(s,i,o,more='',ao=(0,0),ad=(0,1)): s(f"revolve {i} sketch={s.c} outer={o} axis_o=[{n(ao[0])} {n(ao[1])}] axis_d=[{n(ad[0])} {n(ad[1])}] angle=6.283185307179586"+(' '+more if more else ''))
+    def save(s,f): open('../drawn/'+f+'.vug.txt','w').write('\n'.join(s.l)+'\n')
+XY=((0,0,1),(1,0,0)); XZ=((0,-1,0),(1,0,0))
+def pol(r,a): return (r*math.cos(a),r*math.sin(a))
+C0="[extrude cap_start 0 0]"; C1="[extrude cap_end 0 0]"
+def E(a,b): return f"[edge {a} {b}]"
+def sw(e,op='extrude'): return f"[swept {op} {e}]"
+def o1(w): return f"[operand 1 {w}]"
+
+# 1 threaded adapter
+d=D(); d.sk((0,0,0),*XY); R=30/math.sqrt(3)
+d.poly('h',[pol(R,P/3*i) for i in range(6)]); d.ext('ad','h0',(0,0,1),10)
+d.sk((0,0,0),*XZ); d.poly('b',[(14.5,0),(18,0),(18,3.5*math.tan(P/6))]); d.rev('bev','b0','as=cut into=ad')
+d.sk((0,0,10),*XY); d.circ('sp',(0,0),10); d.ext('spig','sp',(0,0,1),20,'as=join into=ad')
+d.sk((0,0,0),*XZ); d.poly('g',[(8.8,10),(12,10),(12,13),(8.8,13)]); d.rev('groove','g0','as=cut into=ad')
+d(f"chamfer tip on=groove edges=[{E(o1(C1),o1(sw('sp')))}] d1=1.5 d2=1.5")
+d(f"hole tap on=ad face={C0} at=[0 0] d=8.5 depth=16 tip=118")
+d(f"hole way on=ad face={o1(C1)} at=[0 0] d=6 depth=thru")
+d(f"thread m20 on=ad face={o1(sw('sp'))} std=M20 pitch=1.5 length=14 at=[0 0 30] class=6g")
+d(f"thread m10 on=ad face={o1(sw('tap.bore','revolve'))} std=M10 length=13 at=[0 0 0] class=6H")
+d.save('01-threaded-adapter')
+
+# 2 sheet-metal tray clip
+d=D(); d.sk((8,0,3.25),(-1,0,0),(0,1,0)); d.poly('t',[(-15,-.75),(15,-.75),(15,.75),(-15,.75)]); prof=d.c
+pa=d.sk((0,0,0),*XZ)
+d.ln('a0',(8,3.25),(2,3.25)); d.arc('a1',(2,2),1.25,P/2,1.5*P); d.ln('a2',(2,.75),(40,.75)); d.arc('a3',(40,3.5),2.75,-P/2,0)
+d.ln('a4',(42.75,3.5),(42.75,28)); d.arc('a5',(45.5,28),2.75,P/2,P); d.ln('a6',(45.5,30.75),(65,30.75)); d.arc('a7',(65,33.5),2.75,-P/2,0); d.ln('a8',(67.75,33.5),(67.75,45))
+d(f"sweep clip sketch={prof} outer=t0 path={pa}")
+d(f"fillet lip on=clip edges=[{E('[sweep cap_end 0 0]','[swept sweep a8.t1]')} {E('[sweep cap_end 0 0]','[swept sweep a8.t3]')} {E('[swept sweep a8.t1]','[sweep cap_end 0 0]')}] r=4".replace(' '+E('[swept sweep a8.t1]','[sweep cap_end 0 0]'),''))
+d.sk((0,0,-1),*XY); d.circ('ha',(22,-8),2.25); d.ext('holea','ha',(0,0,1),3.5,'as=cut into=clip')
+d.sk((0,0,-1),*XY); d.circ('hb',(22,8),2.25); d.ext('holeb','hb',(0,0,1),3.5,'as=cut into=clip')
+d.sk((41,0,0),(1,0,0),(0,1,0)); d.ln('u0',(-5,13),(5,13)); d.arc('u1',(5,16),3,-P/2,P/2); d.ln('u2',(5,19),(-5,19)); d.arc('u3',(-5,16),3,P/2,1.5*P); d.ext('slot','u0',(1,0,0),4,'as=cut into=clip')
+d.save('02-tray-clip')
+
+# 3 cast lever bracket
+d=D(); d.sk((0,0,0),*XY); r=8; X,Y=40,25
+d.ln('f0',(-X+r,-Y),(X-r,-Y)); d.arc('f1',(X-r,-Y+r),r,-P/2,0); d.ln('f2',(X,-Y+r),(X,Y-r)); d.arc('f3',(X-r,Y-r),r,0,P/2)
+d.ln('f4',(X-r,Y),(-X+r,Y)); d.arc('f5',(-X+r,Y-r),r,P/2,P); d.ln('f6',(-X,Y-r),(-X,-Y+r)); d.arc('f7',(-X+r,-Y+r),r,P,1.5*P)
+d.ext('foot','f0',(0,0,1),12,'taper=2')
+d.sk((0,0,12),*XY); d.circ('bo',(-15,0),20); d.ext('boss','bo',(0,0,1),33,'taper=2 as=join into=foot')
+d(f"fillet rim on=boss edges=[{' '.join(E(C1,sw(f'f{i}')) for i in range(8))}] r=3")
+d(f"fillet root on=rim edges=[{E(C1,o1(sw('bo')))}] r=1.5")
+d(f"fillet top on=root edges=[{E(o1(C1),o1(sw('bo')))}] r=2")
+d.sk((0,0,12),*XY); d.poly('w',[(-15,-4),(30,-4),(30,4),(-15,4)]); d.ext('web','w0',(0,0,1),20,'taper=2 as=join into=foot')
+d(f"fillet webfoot on=web edges=[{E(C1,o1(sw('w0')))} {E(C1,o1(sw('w2')))}] r=1.5")
+d.sk((-15,0,-1),*XY); d.circ('bb',(0,0),11); d.ext('bore','bb',(0,0,1),50,'as=cut into=foot')
+d(f"hole ba on=foot face={C0} at=[29 14] d=7 depth=thru"); d(f"hole bc on=foot face={C0} at=[29 -14] d=7 depth=thru")
+d.save('03-cast-lever-bracket')
+
+# 4 spring clip
+d=D(); L=3.5; a0=P/6
+up=pol(10.5,a0); cen=(4+13.5*math.cos(a0),13.5*math.sin(a0)); st=math.radians(130); tip=(cen[0]+3*math.cos(st),cen[1]+3*math.sin(st)); hd=(math.sin(st),-math.cos(st)); end=(tip[0]+L*hd[0],tip[1]+L*hd[1])
+# the strip's section stands across the left lip's end, facing along the path
+sx,sy=-end[0],end[1]; dr=(hd[0],-hd[1])  # travel from the left lip's end inwards
+d.sk((sx,0,sy),(dr[0],0,dr[1]),(0,1,0)); d.poly('t',[(-6,-.5),(6,-.5),(6,.5),(-6,.5)]); prof=d.c
+pa=d.sk((0,0,0),*XZ)
+d.ln('a0',(sx,sy),(-tip[0],tip[1])); d.arc('a1',(-cen[0],cen[1]),3,math.radians(-30),math.radians(50)); d.arc('a2',(-4,0),10.5,math.radians(150),math.radians(270))
+d.ln('a3',(-4,-10.5),(4,-10.5)); d.arc('a4',(4,0),10.5,math.radians(-90),math.radians(30)); d.arc('a5',cen,3,math.radians(130),math.radians(210)); d.ln('a6',tip,end)
+d(f"sweep clip sketch={prof} outer=t0 path={pa}")
+d(f"fillet ends on=clip edges=[{' '.join(E(f'[sweep {c} 0 0]',f'[swept sweep {a}.{t}]') for c,a in(('cap_start','a0'),('cap_end','a6')) for t in('t1','t3'))}] r=2")
+d.sk((0,0,0),*XZ); d.poly('k',[(0,-12),(1.6,-12),(1.6,-10.9),(3.5,-9),(0,-9)]); d.rev('screw','k0','as=cut into=clip')
+d.save('04-spring-clip')
+
+# 5 stepped cam
+d=D(); d.sk((0,0,0),*XY); q=2; R=[30,24,18]; T=[2*P/3,4*P/3,TAU]
+out=lambda R:math.asin(q/(R-q)); inn=lambda r:math.asin(q/(r+q)); k=0; b=out(30); segs=[]
+for i in range(3):
+    Rr=R[i]; th=T[i]
+    if i<2:
+        r=R[i+1]; e=th-out(Rr); segs.append(('A',(0,0),Rr,b,e)); segs.append(('A',pol(Rr-q,e),q,e,th+P/2))
+        segs.append(('L',pol(math.sqrt((Rr-q)**2-q*q),th),pol(math.sqrt((r+q)**2-q*q),th))); g=th+inn(r); segs.append(('A',pol(r+q,g),q,g-P,th-P/2,)); b=g
+    else:
+        g=TAU-inn(Rr); segs.append(('A',(0,0),Rr,b,g)); segs.append(('A',pol(Rr+q,g),q,P/2,g-P)) ; segs.append(('L',(math.sqrt((Rr+q)**2-q*q),0),(math.sqrt(28*28-q*q),0))); segs.append(('A',pol(28,out(30)),q,-P/2,out(30)))
+for i,s in enumerate(segs):
+    if s[0]=='L': d.ln(f'c{i}',s[1],s[2])
+    else:
+        a,e=s[3],s[4]
+        while e<=a: e+=TAU
+        while e-a>TAU: e-=TAU
+        d.arc(f'c{i}',s[1],s[2],a,e)
+d.ext('cam','c0',(0,0,1),10); N=len(segs)
+d.sk((0,0,10),*XY); d.circ('hb',(0,0),12); d.ext('hub','hb',(0,0,1),12,'as=join into=cam')
+d(f"hole bore on=cam face={C0} at=[0 0] d=14 depth=thru")
+d.sk((0,0,-1),*XY); d.poly('k',[(0,-2.5),(9.3,-2.5),(9.3,2.5),(0,2.5)]); d.ext('key','k0',(0,0,1),24,'as=cut into=cam')
+d(f"chamfer ease on=key edges=[{' '.join(E(c,sw(f'c{i}')) for c in (C0,C1) for i in range(N))}] d1=0.5 d2=0.5")
+d.save('05-stepped-cam')
+
+# 6 motor shaft
+d=D(); d.sk((0,0,0),*XZ); d.poly('n',[(0,0),(12,0),(12,20),(15,20),(15,80),(10,80),(10,120),(0,120)]); d.rev('shaft','n0')
+S=lambda i:sw(f'n{i}','revolve')
+d(f"fillet should on=shaft edges=[{E(S(1),S(2))} {E(S(4),S(5))}] r=1")
+d(f"chamfer ends on=should edges=[{E(S(0),S(1))} {E(S(5),S(6))}] d1=1 d2=1")
+d(f"hole ca on=shaft face={S(0)} at=[0 0] d=2.5 depth=7 csink=[5.3 60] tip=118"); d(f"hole cb on=shaft face={S(6)} at=[0 0] d=2.5 depth=7 csink=[5.3 60] tip=118")
+d.sk((0,0,0),*XZ); d.poly('g',[(9.5,114),(12,114),(12,115.3),(9.5,115.3)]); d.rev('ring','g0','as=cut into=shaft')
+d(f"hole key on=shaft face={S(5)} at=[97 0] d=6 depth=3.5 slot=[22 0]")
+d(f"fillet lips on=key edges=[{' '.join(E(S(5),o1(sw('key.'+w,'revolve'))) for w in('side1','end1','side2','end2'))}] r=0.3")
+d.save('06-motor-shaft')
+
+# 7 dovetail slide
+d=D(); d.sk((0,0,0),*XZ); t=10/math.tan(P/3)
+d.poly('b',[(-40,0),(-15,0),(-15-t,10),(15+t,10),(15,0),(40,0),(40,30),(-40,30)]); d.ext('slide','b0',(0,1,0),60)
+B=lambda i:sw(f'b{i}')
+d(f"chamfer ease on=slide edges=[{E(B(5),B(6))} {E(B(6),B(7))}] d1=1 d2=1")
+d.sk((-41,30,24),(1,0,0),(0,1,0)); d.poly('x',[(-6,1),(6,1),(6,10),(-6,10)]); d.ext('cross','x0',(1,0,0),82,'as=cut into=slide')
+d(f"hole ma on=slide face={o1('X')} at=[-30 10] d=9 depth=thru cbore=[15 8.6]".replace(o1('X'),B(6))); d(f"hole mb on=slide face={B(6)} at=[-30 50] d=9 depth=thru cbore=[15 8.6]")
+a=math.radians(20); fx,fz=15+t/2,5
+for i,y in enumerate((10,30,50)):
+    d.sk((fx+28*math.cos(a),y,fz+28*math.sin(a)),(-math.cos(a),0,-math.sin(a)),(0,1,0)); d.circ(f'gs{i}',(0,0),2.1); d.ext(f'gib{i}',f'gs{i}',(-math.cos(a),0,-math.sin(a)),32,'as=cut into=slide')
+d.sk((-14,42,10),(1,0,0),(0,1,0)); d.circ('og',(0,0),2); d.ext('oil','og',(1,0,0),28,'as=cut into=slide')
+d.save('07-dovetail-slide')
+
+# 8 pump impeller
+d=D(); d.sk((0,0,0),*XY); d.circ('pl',(0,0),50); d.ext('imp','pl',(0,0,1),4)
+d.sk((0,0,4),*XY); d.circ('hb',(0,0),12); d.ext('hub','hb',(0,0,1),20,'as=join into=imp')
+d(f"fillet nose on=hub edges=[{E(o1(C1),o1(sw('hb')))}] r=5")
+p1=(9,0); p2=pol(48,math.radians(50)); mx,my=(p1[0]+p2[0])/2,(p1[1]+p2[1])/2; dx,dy=p2[0]-p1[0],p2[1]-p1[1]; ch=math.hypot(dx,dy); h=math.sqrt(35*35-ch*ch/4); c=(mx-dy/ch*h,my+dx/ch*h)
+A1=math.atan2(p1[1]-c[1],p1[0]-c[0]); A2=math.atan2(p2[1]-c[1],p2[0]-c[0]); at=lambda r,a:(c[0]+r*math.cos(a),c[1]+r*math.sin(a))
+d.sk((0,0,4),*XY); d.ln('v0',at(33.75,A1),at(36.25,A1)); d.arc('v1',c,36.25,A1,A2); d.ln('v2',at(36.25,A2),at(33.75,A2)); d.arc('v3',c,33.75,A1,A2); d.ext('vane','v0',(0,0,1),14,'as=join into=imp')
+d("pattern vanes of=vane kind=circular axis_o=[0 0 0] axis_d=[0 0 1] angle=full count=6")
+inst=lambda i,e: o1(sw(e)) if i==0 else o1(f"[instance {i} {sw(e)}]")
+d(f"fillet feet on=vanes edges=[{' '.join(E(C1,inst(i,e)) for i in range(6) for e in('v1','v2','v3'))}] r=1")
+d(f"hole bore on=imp face={C0} at=[0 0] d=10 depth=thru")
+d.sk((0,0,-1),*XY); d.poly('k',[(0,-1.5),(6.4,-1.5),(6.4,1.5),(0,1.5)]); d.ext('key','k0',(0,0,1),27,'as=cut into=imp')
+d.save('08-pump-impeller')
+
+# 9 lateral wye
+d=D(); s=math.sqrt(.5); YZ=((1,0,0),(0,1,0))
+d.sk((-60,0,0),*YZ); d.circ('ru',(0,0),21.2); d.ext('wye','ru',(1,0,0),160)
+d.sk((0,0,0),(s,0,s),(0,1,0)); d.circ('br',(0,0),16.85); d.ext('branch','br',(s,0,s),95,'as=join into=wye')
+d.sk((-60,0,0),*YZ); d.circ('fa',(0,0),40); d.ext('flga','fa',(1,0,0),8,'as=join into=wye')
+d.sk((92,0,0),*YZ); d.circ('fb',(0,0),40); d.ext('flgb','fb',(1,0,0),8,'as=join into=wye')
+d(f"fillet saddle on=flgb edges=[{E(sw('ru'),o1(sw('br')))}] r=3")
+d.sk((-61,0,0),*YZ); d.circ('rb',(0,0),18); d.ext('runbore','rb',(1,0,0),162,'as=cut into=wye')
+d.sk((0,0,0),(s,0,s),(0,1,0)); d.circ('bb',(0,0),13.65); d.ext('brbore','bb',(s,0,s),96,'as=cut into=wye')
+d.sk((-61,0,0),*YZ); d.circ('ba',(0,31),4.5); d.ext('bolta','ba',(1,0,0),10,'as=cut into=wye'); d("pattern boltsa of=bolta kind=circular axis_o=[0 0 0] axis_d=[1 0 0] angle=full count=4")
+d.sk((91,0,0),*YZ); d.circ('bc',(0,31),4.5); d.ext('boltb','bc',(1,0,0),10,'as=cut into=wye'); d("pattern boltsb of=boltb kind=circular axis_o=[0 0 0] axis_d=[1 0 0] angle=full count=4")
+d.save('09-lateral-wye')
+
+# 10 rod end
+d=D(); d.sk((0,0,-6),*XY); d.circ('ey',(0,0),14); d.ext('eye','ey',(0,0,1),12)
+d.sk((0,0,0),(1,0,0),(0,1,0)); d.circ('sh',(0,0),6); d.ext('shank','sh',(1,0,0),40,'as=join into=eye')
+d.sk((0,0,0),*XZ); d.ln('q0',(0,-9),(0,9)); d.arc('q1',(0,0),9,-P/2,P/2); d.rev('seat','q0','as=cut into=eye')
+d(f"chamfer tip on=seat edges=[{E(o1(C1),o1(sw('sh')))}] d1=1 d2=1")
+d(f"hole tap on=eye face={o1(C1)} at=[0 0] d=6.8 depth=20 tip=118")
+d.sk((18,0,0),(1,0,0),(0,1,0)); d.poly('p',[(5,-7),(8,-7),(8,7),(5,7)]); d.ext('flata','p0',(1,0,0),10,'as=cut into=eye')
+d.sk((18,0,0),(1,0,0),(0,1,0)); d.poly('r',[(-8,-7),(-5,-7),(-5,7),(-8,7)]); d.ext('flatb','r0',(1,0,0),10,'as=cut into=eye')
+a=math.radians(15); u=(-math.cos(a),0,math.sin(a))
+d.sk((18*u[0],0,18*u[2]),(-u[0],0,-u[2]),(0,1,0)); d.circ('gr',(0,0),1.5); d.ext('grease','gr',(-u[0],0,-u[2]),13,'as=cut into=eye')
+d(f"thread m8 on=eye face={o1(sw('tap.bore','revolve'))} std=M8 length=16 at=[40 0 0] class=6H")
+d.save('10-rod-end')

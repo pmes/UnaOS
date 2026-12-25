@@ -1,0 +1,25 @@
+import sys; sys.argv=['x']; exec(open('draw.py').read().split('# 1 threaded adapter')[0].replace("'../drawn/'","'../p/'"))
+def plate(d): d.sk((0,0,0),*XY); d.poly('f',[(-60,-40),(60,-40),(60,40),(-60,40)]); d.ext('foot','f0',(0,0,1),12)
+def boss(d,t=''): d.sk((0,0,12),*XY); d.circ('bo',(-15,0),20); d.ext('boss','bo',(0,0,1),33,(t+' ' if t else '')+'as=join into=foot')
+def web(d,t='',x1=30): d.sk((0,0,12),*XY); d.poly('w',[(-15,-4),(x1,-4),(x1,4),(-15,4)]); d.ext('web','w0',(0,0,1),20,(t+' ' if t else '')+'as=join into=foot')
+def feet(d,es=('w0',),r=1.5): d(f"fillet feet on=web edges=[{' '.join(E(C1,o1(sw(e))) for e in es)}] r={r}")
+for name,bt,wt,root,es in [('a-plain-web-straight-boss','','',0,('w0',)),('b-same-both-and-end','','',0,('w0','w1','w2')),('c-leaning-web','','taper=2',0,('w0',)),('d-leaning-both','taper=2','taper=2',0,('w0',)),('e-plain-but-boss-root-first','','',1,('w0',)),('f-web-alone-leaning',None,'taper=2',0,('w0','w1','w2','w3')),('g-web-alone-leaning-one',None,'taper=2',0,('w0',)),('h-web-alone-plain',None,'',0,('w0','w1','w2','w3'))]:
+    d=D(); plate(d)
+    if bt is not None: boss(d,bt)
+    if root: d(f"fillet root on=boss edges=[{E(C1,o1(sw('bo')))}] r=1.5")
+    web(d,wt); feet(d,es); d.save(name)
+# a foot along an arc: a curved rib alone, one into a hub
+for name,hub in [('i-curved-rib-alone',0),('j-curved-rib-into-hub',1)]:
+    d=D(); plate(d)
+    if hub: d.sk((0,0,12),*XY); d.circ('hb',(35,0),12); d.ext('hub','hb',(0,0,1),20,'as=join into=foot')
+    d.sk((0,0,12),*XY); a,b=0.0,P/2
+    d.ln('v0',(33,0),(37,0)); d.arc('v1',(0,0),37,a,b); d.ln('v2',(0,37),(0,33)); d.arc('v3',(0,0),33,a,b); d.ext('web','v0',(0,0,1),14,'as=join into=foot')
+    d(f"fillet feet on=web edges=[{E(C1,o1(sw('v1')))}] r=1"); d.save(name)
+# drafted rims
+for name,r in [('k-draft-rim-round-corners',8),('l-draft-rim-sharp-corners',0)]:
+    d=D(); d.sk((0,0,0),*XY)
+    if r:
+        d.ln('f0',(-32,-25),(32,-25)); d.arc('f1',(32,-17),8,-P/2,0); d.ln('f2',(40,-17),(40,17)); d.arc('f3',(32,17),8,0,P/2); d.ln('f4',(32,25),(-32,25)); d.arc('f5',(-32,17),8,P/2,P); d.ln('f6',(-40,17),(-40,-17)); d.arc('f7',(-32,-17),8,P,1.5*P)
+    else: d.poly('f',[(-40,-25),(40,-25),(40,25),(-40,25)])
+    d.ext('foot','f0',(0,0,1),12,'taper=2'); d(f"fillet rim on=foot edges=[{' '.join(E(C1,sw(f'f{i}')) for i in range(8 if r else 4))}] r=3"); d.save(name)
+d=D(); d.sk((0,0,0),*XY); d.poly('f',[(-40,-25),(40,-25),(40,25),(-40,25)]); d.ext('foot','f0',(0,0,1),12,'taper=2'); d(f"fillet rim on=foot edges=[{E(C1,sw('f0'))}] r=3"); d.save('m-draft-one-edge')
