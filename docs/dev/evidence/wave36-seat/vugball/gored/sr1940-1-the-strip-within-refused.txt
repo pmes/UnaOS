@@ -1,0 +1,13 @@
+sr1940-1-the-strip-within-refused
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- || held && one_wall(
++ || false && held && one_wall(
+cargo test -p brep_core --test strip_on_round two_plain
+rc=101 RED; undone, bytes the same (sha256 d008cc4c47fad255)
+
+test two_plain_strips ... FAILED
+thread 'two_plain_strips' (1088) panicked at unaos/libs/cad/brep_core/tests/strip_on_round.rs:187:68:
+within, seam 0.05, -10 to 10: Contact { what: "partial overlap of coincident cylinder faces", a: Id(21), b: Id(25) }
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.02s
+error: test failed, to rerun pass `-p brep_core --test strip_on_round`
+error: 1 target failed:

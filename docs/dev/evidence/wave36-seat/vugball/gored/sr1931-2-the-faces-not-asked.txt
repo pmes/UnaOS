@@ -1,0 +1,13 @@
+sr1931-2-the-faces-not-asked
+unaos/libs/cad/brep_core/src/fillet/opened.rs
+- on(mine, &b.edges[i as usize]) && sides(i) == of)
++ on(mine, &b.edges[i as usize]) && (sides(i) == of || true))
+cargo test -p brep_core --test ball_root a_rim_between
+rc=101 RED; undone, bytes the same (sha256 5ac7ab9b370ceba0)
+
+test a_rim_between_different_faces_is_not_one_edge ... FAILED
+thread 'a_rim_between_different_faces_is_not_one_edge' (32124) panicked at unaos/libs/cad/brep_core/tests/ball_root.rs:186:5:
+3
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.02s
+error: test failed, to rerun pass `-p brep_core --test ball_root`
+error: 1 target failed:

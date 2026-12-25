@@ -75,7 +75,7 @@ pub(super) fn face_subs(
             split_cut(src, k, fi, &bound, &extra, we, g, tol, &mut subs)?
         }
         (Surface::Cone { .. }, Some(uv)) => split_cone(face, k, fi, uv, &bound, &extra, we, tol, &mut subs)?,
-        (Surface::Torus { .. }, Some(_)) => split_cut(src, k, fi, &bound, &extra, we, g, tol, &mut subs)?, // CUT-TORUS (SR1721)
+        (Surface::Torus { .. } | Surface::Sphere { .. }, Some(_)) => split_cut(src, k, fi, &bound, &extra, we, g, tol, &mut subs)?, // CUT-TORUS (SR1721), CUT-BALL-FACE (SR1930)
         _ => return Err(Refusal::Unsupported("split of a cone or sphere face")),
     }
     Ok(subs)
@@ -476,7 +476,7 @@ fn arrange(segs: &[Seg2], from: &[u32], k: usize, id: Id, tol: Tol) -> Result<Ve
 /// (conic.rs) beside the others, U = r (u - u0) at the face's largest radius r: no isometry now, but one stretch of the plane for
 /// every dart at a vertex, which keeps their order; areas are compared, never quoted. Refused where it reaches the tip.
 /// CUT-TORUS (SR1721): a torus face the same again (trim.rs), U at its largest radius, v the angle about the tube. CUT-WHOLE-TUBE (LEDGER SR1756): one right
-/// round its tube too; a cycle there that climbs a whole turn is refused [`crate::trim::WHOLE_TUBE`].
+/// round its tube too; CUT-BALL-FACE (SR1930): and a ball's, a torus's whose ring has no radius, clear of its poles; a cycle there that climbs a whole turn is refused [`crate::trim::WHOLE_TUBE`].
 #[allow(clippy::too_many_arguments)]
 fn split_cut(
     src: &Brep,
@@ -493,12 +493,33 @@ fn split_cut(
     let Some((rd, uv)) = face.uv.and_then(|uv| Round::face(&face.surface, &uv).map(|r| (r, uv))) else {
         return Err(Refusal::BadRef { what: "cylinder split of another face" });
     };
-    if rd.slim(&uv) <= tol.lin {
+    let ws: Vec<u32> = bound.iter().chain(secs.iter()).copied().collect();
+    if rd.is_ball() {
+        // BALL-FACE-POLE (SR1933): a pole the face holds is a corner its seam runs to, and nothing but a meridian comes near it.
+        let ends: Vec<Vec3> = ws.iter().flat_map(|&w| [we[w as usize].curve.point(we[w as usize].t0), we[w as usize].curve.point(we[w as usize].t1)]).collect();
+        if !crate::trim::poles_held(&rd, &uv, &ends, tol) {
+            return Err(Refusal::Unsupported(crate::trim::ON_POLE));
+        }
+        for &w in &ws {
+            let e = &we[w as usize];
+            for v in [uv.v0, uv.v1].into_iter().filter(|&v| rd.at(v) <= tol.lin) {
+                let p = rd.f.o + rd.f.z * (rd.m * v.signum());
+                let off = match Section::on_face(&e.curve, &rd) {
+                    Some(c) => c.arc_dist(e.t0, e.t1, p),
+                    None if rd.rung(&e.curve) => continue,
+                    None => rd.at(z_of(&rd, &e.curve, e.t0)),
+                };
+                if off <= tol.lin {
+                    return Err(Refusal::Unsupported(crate::trim::BY_POLE));
+                }
+            }
+        }
+    }
+    if !rd.is_ball() && rd.slim(&uv) <= tol.lin {
         return Err(Refusal::Unsupported(if rd.m > 0.0 { crate::trim::ON_AXIS } else { crate::trim::ON_TIP }));
     }
     let (f, r) = (rd.f, rd.wide(&uv));
     let s = face.surface;
-    let ws: Vec<u32> = bound.iter().chain(secs.iter()).copied().collect();
     let nd = ws.len() * 2;
     let u_of = |p: Vec3| {
         let (x, y, _) = f.local(p);
@@ -523,19 +544,19 @@ fn split_cut(
                 let (va, vb) = rd.rung_v(c, e.t0, e.t1);
                 info.push((0.0, va, vb, None, 0.0, None));
             }
-            Curve::Circle { f: cf, .. } if rd.m > 0.0 => {
+            c @ Curve::Circle { f: cf, r: cr } if rd.m > 0.0 && Section::on_face(c, &rd).is_none() => {
                 let adv = (e.t1 - e.t0) * if cf.z.dot(f.z) > 0.0 { 1.0 } else { -1.0 };
-                let (tm, v) = ((e.t0 + e.t1) * 0.5, z(e.t0));
+                let (tm, v) = ((e.t0 + e.t1) * 0.5, if rd.is_ball() { rd.level_v(cf, *cr) } else { z(e.t0) });
                 info.push((adv, v, v, Some(u_of(e.curve.point(tm))), adv * 0.5, None));
             }
             Curve::Line { dir, .. } if if rd.k == 0.0 { dir.cross(f.z).mag() <= tol.ang } else { [e.t0, e.t1].iter().all(|&t| s.distance(e.curve.point(t)) <= tol.lin) } => info.push((0.0, z(e.t0), z(e.t1), None, 0.0, None)),
-            Curve::Circle { f: cf, r: cr } if cf.z.cross(f.z).mag() <= tol.ang && libm::fabs(*cr - rd.at((cf.o - f.o).dot(f.z))) <= tol.lin => {
+            Curve::Circle { f: cf, r: cr } if rd.m == 0.0 && cf.z.cross(f.z).mag() <= tol.ang && libm::fabs(*cr - rd.at((cf.o - f.o).dot(f.z))) <= tol.lin => {
                 let adv = (e.t1 - e.t0) * if cf.z.dot(f.z) > 0.0 { 1.0 } else { -1.0 };
                 let v = (cf.o - f.o).dot(f.z);
                 info.push((adv, v, v, Some(u_of(e.curve.point((e.t0 + e.t1) * 0.5))), adv * 0.5, None));
             }
             c => {
-                let c = Section::of(c).ok_or(Refusal::Unsupported("oblique cut on a curved face"))?;
+                let c = Section::on_face(c, &rd).ok_or(Refusal::Unsupported("oblique cut on a curved face"))?;
                 let w = c.own(&rd, e.t0, e.t1);
                 let (on, tm) = (w.c.on(&f), (w.ta + w.tb) * 0.5);
                 let (va, vb) = if rd.whole { (rd.bow_v(&w, w.ta), rd.bow_v(&w, w.tb)) } else { (z(e.t0), z(e.t1)) };
@@ -555,15 +576,18 @@ fn split_cut(
         // CUT-WHOLE-TUBE (SR1756): the seam of a face right round its tube bounds it from below run one way, from above run the other.
         let (a, b) = if rd.whole && bow.is_none() && a == b && adv != 0.0 { (rd.ring_v(a, du), rd.ring_v(b, du)) } else { (a, b) };
         segs.push(Seg2::Line(Vec2::new(0.0, a), Vec2::new(du * r, b)));
-        // The arrangement reads only the direction a dart leaves in: a cross section's is its tangent there.
-        heads.push(match bow {
+        // The arrangement reads only the direction a dart leaves in: a cross section's is its tangent there. BALL-FACE-POLE (SR1933): from a pole every
+        // meridian leaves one way in (u, v), and in order of its u round the upper pole, against it round the lower, as seen from outside.
+        let start = w.curve.point(if d % 2 == 0 { w.t0 } else { w.t1 });
+        let polar = rd.pole(start).filter(|_| rd.rung(&w.curve)).map(|v| rd.rung_u(&w.curve, w.t0, w.t1) * v.signum());
+        heads.push(if let Some(a) = polar { Seg2::Line(Vec2::ZERO, Vec2::new(libm::cos(a), libm::sin(a))) } else { match bow {
             Some(c) => {
                 let s = if d % 2 == 0 { 1.0 } else { -1.0 } * (c.tb - c.ta).signum();
                 let (du, dv) = c.c.on(&f).speed(if d % 2 == 0 { c.ta } else { c.tb });
                 Seg2::Line(Vec2::ZERO, Vec2::new(du * r * s, dv * s))
             }
             None => segs[d],
-        });
+        } });
         from.push(if d % 2 == 0 { w.v[0] } else { w.v[1] });
     }
     // A cone's cycles are always read as trim.rs's pieces.
@@ -576,6 +600,8 @@ fn split_cut(
     // CUT-CROSS (SR1562): a face with a cross section reads its cycles as trim.rs's pieces, on the exact curves.
     let mut rows: Vec<Vec<Piece>> = Vec::with_capacity(cycles.len());
     for cyc in &cycles {
+        // BALL-FACE-POLE (SR1933): the poles a cycle passes, each between two of its darts: (after which, its v, the u gained along it).
+        let mut poles: Vec<(usize, f64, f64)> = Vec::new();
         let mut pts: Vec<Vec2> = Vec::with_capacity(cyc.len() + 1);
         let mut at = Vec2::new(0.0, match segs[cyc[0]] {
             Seg2::Line(a, _) => a.y,
@@ -583,7 +609,7 @@ fn split_cut(
         });
         let mut anchor: Option<f64> = None;
         let mut climb = 0.0;
-        for &d in cyc {
+        for (i, &d) in cyc.iter().enumerate() {
             let Seg2::Line(a, b) = segs[d] else { return Err(Refusal::BadRef { what: "cut dart" }) };
             let du = b.x - a.x;
             climb += b.y - a.y;
@@ -596,6 +622,18 @@ fn split_cut(
             }
             pts.push(Vec2::new(at.x, a.y));
             at = Vec2::new(at.x + du, b.y);
+            let w = &we[ws[d / 2] as usize];
+            if let Some(v) = rd.pole(w.curve.point(if d % 2 == 0 { w.t1 } else { w.t0 })) {
+                let on = &we[ws[cyc[(i + 1) % cyc.len()] / 2] as usize];
+                let (from, to) = (rd.rung_u(&w.curve, w.t0, w.t1), rd.rung_u(&on.curve, on.t0, on.t1));
+                let turn = rd.round_pole(v, from, to);
+                if anchor.is_none() {
+                    let um = uv.u0 + libm::fmod(libm::fmod(from + turn * 0.5 - uv.u0, TAU) + TAU, TAU);
+                    anchor = Some((um - uv.u0) * r - (at.x + turn * r * 0.5));
+                }
+                poles.push((i, v, turn));
+                at = Vec2::new(at.x + turn * r, b.y);
+            }
         }
         // CUT-WHOLE-TUBE (SR1756): the same of one that goes round the tube: beyond a bend's own end.
         let round = rd.whole && libm::fabs(climb) > PI;
@@ -615,16 +653,19 @@ fn split_cut(
         let n = pts.len();
         if bowed {
             let u = |i: usize| uv.u0 + (pts[i % n].x + off) / r;
-            rows.push(
-                cyc.iter()
-                    .enumerate()
-                    .map(|(i, &d)| {
-                        let bow = info[d / 2].5;
-                        let (va, vb) = (segs[d].start().y, segs[d].end().y);
-                        Piece { ua: u(i), va, ub: u(i + 1), vb, bow: bow.map(|c| if d % 2 == 0 { c } else { Bow { ta: c.tb, tb: c.ta, ..c } }) }
-                    })
-                    .collect(),
-            );
+            let mut row: Vec<Piece> = Vec::with_capacity(n + poles.len());
+            for (i, &d) in cyc.iter().enumerate() {
+                let bow = info[d / 2].5;
+                let (va, vb) = (segs[d].start().y, segs[d].end().y);
+                let pole = poles.iter().find(|p| p.0 == i);
+                // Along an edge at one u to a pole the next piece starts where this one ends, not where the next edge does.
+                let ub = if pole.is_some() { u(i) } else { u(i + 1) };
+                row.push(Piece { ua: u(i), va, ub, vb, bow: bow.map(|c| if d % 2 == 0 { c } else { Bow { ta: c.tb, tb: c.ta, ..c } }) });
+                if let Some(&(_, v, _)) = pole {
+                    row.push(Piece { ua: ub, va: v, ub: u(i + 1), vb: v, bow: None });
+                }
+            }
+            rows.push(row);
         }
         placed.push((0..n).map(|i| Seg2::Line(pts[i] + Vec2::new(off, 0.0), pts[(i + 1) % n] + Vec2::new(off, 0.0))).collect());
     }
@@ -663,7 +704,14 @@ fn split_cut(
         let mut row: Vec<Vec<Piece>> = if bowed { vec![rows[p].clone()] } else { Vec::new() };
         for &h in &holes[p] {
             // A hole placed a period away from its cycle is brought next to it.
-            let (lo, hi) = placed[p].iter().fold((f64::INFINITY, f64::NEG_INFINITY), |m, sg| (m.0.min(sg.start().x), m.1.max(sg.start().x)));
+            let (lo, hi) = if bowed {
+                // ONE-CORNER-OUTLINE (LEDGER SR1934): of the curves, not of the corners: an outline of one closed curve has one corner, and a hole beside it was
+                // taken for one a turn away.
+                let b = crate::trim::bounds(&rows[p..=p], &f);
+                ((b.u0 - uv.u0) * r, (b.u1 - uv.u0) * r)
+            } else {
+                placed[p].iter().fold((f64::INFINITY, f64::NEG_INFINITY), |m, sg| (m.0.min(sg.start().x), m.1.max(sg.start().x)))
+            };
             let hx = placed[h][0].start().x;
             let sh = if hx < lo { period } else if hx > hi { -period } else { 0.0 };
             region.extend(placed[h].iter().map(|sg| match sg {
@@ -721,6 +769,11 @@ fn split_cut(
         });
     }
     Ok(())
+}
+
+/// The v of an edge's point on the walk's surface.
+fn z_of(rd: &Round, c: &Curve, t: f64) -> f64 {
+    rd.v_of(c.point(t))
 }
 
 /// COLLAR-OVER-CUT (LEDGER SR1726): whether point `p` of its cylinder lies inside cut sub-face `s`: read as any cut face is, from its loops.

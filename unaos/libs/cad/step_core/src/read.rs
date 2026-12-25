@@ -1006,12 +1006,12 @@ fn walk(b: &Brep, s: &Surface, lp: &[(u32, bool)], reversed: bool, tol: Tol) -> 
 /// The uv box of a curved face: the rectangle its boundary bounds; CUT-CURVED (LEDGER SR1559): for a cylinder (or a cone, CUT-CONE
 /// SR1627: rulings, rings and flats' sections) whose
 /// every edge lies along its axis or around it (lines and coaxial circles) or is its section with another (CUT-CROSS SR1562) or with a sloped flat (CUT-SLOPE SR1626) and whose loops close without going round,
-/// (CUT-TORUS SR1722: a torus the same, its circles about the tube for lines)
+/// (CUT-TORUS SR1722: a torus the same, its circles about the tube for lines; CUT-BALL-FACE SR1930: a ball the same, any circle on it, clear of its poles)
 /// the bounding box of its loops (a keyway's, a slot's, a part-way flat's cut face; brep_core `trim` reads its region
 /// from the loops). Anything else is refused with the reason as before.
 fn uv_box(b: &Brep, s: &Surface, reversed: bool, loops: &[Vec<(u32, bool)>], tol: Tol) -> Result<UvBox, &'static str> {
     match uv_rect(b, s, reversed, loops, tol) {
-        Err("trimmed curved face") if matches!(s, Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Torus { .. }) => {
+        Err("trimmed curved face") if matches!(s, Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Torus { .. } | Surface::Sphere { .. }) => {
             let iso = loops.iter().flatten().all(|&(e, _)| matches!(b.edges[e as usize].curve, Curve::Line { .. } | Curve::Circle { .. } | Curve::CylCyl(_) | Curve::Ellipse { .. } | Curve::Conic(_) | Curve::ConeCyl(_) | Curve::Torus(_) | Curve::Spoke(_) | Curve::Lean(_)));
             let ws: Vec<Walk> = loops.iter().map(|l| walk(b, s, l, reversed, tol)).collect::<Result<_, _>>()?;
             if !iso || ws.iter().any(|w| w.wind != 0) {
@@ -1045,8 +1045,9 @@ fn uv_box(b: &Brep, s: &Surface, reversed: bool, loops: &[Vec<(u32, bool)>], tol
             // CUT-CROSS (SR1562): a cross section's own extremes, not its samples'.
             for &(e, _) in loops.iter().flatten() {
                 let e = &b.edges[e as usize];
-                if let Some(c) = brep_core::section::Section::of(&e.curve) {
-                    let Some(rd) = brep_core::trim::Round::face(s, &UvBox { u0, u1, v0, v1 }) else { return Err("trimmed torus face right round its tube") };
+                let rd = brep_core::trim::Round::face(s, &UvBox { u0, u1, v0, v1 });
+                if let Some(c) = rd.and_then(|rd| brep_core::section::Section::on_face(&e.curve, &rd)) {
+                    let Some(rd) = rd else { return Err("trimmed torus face right round its tube") };
                     let w = c.own(&rd, e.t0, e.t1); // CONE-CYL (SR1665)
                     let (lo, hi) = w.c.on(s.frame()).v_range(w.ta.min(w.tb), w.ta.max(w.tb));
                     (v0, v1) = (v0.min(lo), v1.max(hi));
@@ -1055,7 +1056,13 @@ fn uv_box(b: &Brep, s: &Surface, reversed: bool, loops: &[Vec<(u32, bool)>], tol
             if !(u1 - u0 > tol.ang) || u1 - u0 > TAU + tol.ang || !(v1 > v0) {
                 return Err("trimmed curved face");
             }
-            Ok(UvBox { u0, u1, v0, v1 })
+            let uv = UvBox { u0, u1, v0, v1 };
+            // BALL-FACE-POLE (SR1933): a pole is taken where an edge of the face runs to it.
+            let ends: Vec<Vec3> = loops.iter().flatten().flat_map(|&(e, _)| b.edges[e as usize].v).map(|v| b.vertices[v as usize].p).collect();
+            if brep_core::trim::Round::face(s, &uv).is_some_and(|rd| rd.is_ball() && !brep_core::trim::poles_held(&rd, &uv, &ends, tol)) {
+                return Err("cut ball face that holds its pole, and no edge runs there");
+            }
+            Ok(uv)
         }
         other => other,
     }

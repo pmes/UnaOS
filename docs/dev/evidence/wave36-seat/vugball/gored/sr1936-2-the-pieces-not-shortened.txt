@@ -1,0 +1,13 @@
+sr1936-2-the-pieces-not-shortened
+unaos/libs/cad/brep_core/src/conewalk.rs
+- (h > FRAC_PI_4 * 0.5 || !clear(m, h))
++ (h > FRAC_PI_4 * 0.5 || clear(m, h) && false)
+cargo test -p brep_core --test half_round_taper
+rc=101 RED; undone, bytes the same (sha256 5f22443e6d18feab)
+
+test the_bounds_hold_on_a_taper ... FAILED
+thread 'the_bounds_hold_on_a_taper' (27551) panicked at unaos/libs/cad/brep_core/tests/half_round_taper.rs:54:5:
+the figure said: 9153.232636413995 against 9152.997615031496, 2.5676985003619213e-5 of it
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.71s
+error: test failed, to rerun pass `-p brep_core --test half_round_taper`
+error: 1 target failed:

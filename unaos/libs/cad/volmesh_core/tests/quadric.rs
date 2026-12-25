@@ -300,3 +300,43 @@ fn sharp_rims_are_refused_by_name() {
     println!("cone frustum: {r:?}");
     assert!(matches!(r, Err(Refusal::SharpEdge { .. })));
 }
+
+/// KEY-SEAT, BALL-CUT (LEDGER SR1679, SR1718): what brep_core cuts since SR1930 and SR1935 and the mesher does not take is refused by name before a round: a
+/// half-round key's seat in a shaft and in a taper (a crossing that is no whole turn) and a cross hole through a ball.
+#[test]
+fn a_part_crossing_and_a_cut_ball_are_refused_by_name() {
+    use brep_core::sketch_core::{Edge as PEdge, Loop as PLoop};
+    let turn = |p: &[(f64, f64)]| {
+        let xz = brep_core::Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).unwrap();
+        brep_core::revolve(&poly(p), &xz, geom_core::Vec2::ZERO, geom_core::Vec2::new(0.0, 1.0), std::f64::consts::TAU, T).unwrap()
+    };
+    // The cutter: a disc r 6, 4 thick, its axis along y, set 4 deep into the side at z 20.
+    let side = brep_core::Frame::new(Vec3::new(12.0, -2.0, 20.0), Vec3::Y, Vec3::X).unwrap();
+    let disc = brep_core::extrude(&disc(0.0, 0.0, 6.0, 0.3), &side, side.z, 4.0, T).unwrap();
+    let shaft = brep_core::difference(&turn(&[(0.0, 0.0), (10.0, 0.0), (10.0, 40.0), (0.0, 40.0)]), &disc, T).unwrap();
+    let taper = brep_core::difference(&turn(&[(0.0, 0.0), (11.0, 0.0), (9.0, 40.0), (0.0, 40.0)]), &disc, T).unwrap();
+    let a = 0.8f64;
+    let arc = PEdge::Arc { arc: geom_core::Arc2 { centre: geom_core::Vec2::ZERO, radius: 10.0, start: -a, sweep: 2.0 * a }, src: volmesh_core::EntityId(1) };
+    let (c, s) = (10.0 * a.cos(), 10.0 * a.sin());
+    let v = |x: f64, y: f64| geom_core::Vec2::new(x, y);
+    let line = |p: (f64, f64), q: (f64, f64), k: u32| PEdge::Line { from: v(p.0, p.1), to: v(q.0, q.1), src: volmesh_core::EntityId(k) };
+    let edges = vec![line((0.0, -s), (c, -s), 0), arc, line((c, s), (0.0, s), 2), line((0.0, s), (0.0, -s), 3)];
+    let area = 100.0 * (a - a.sin() * a.cos()) + 2.0 * c * s;
+    let xz = brep_core::Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).unwrap();
+    let ball = brep_core::revolve(&volmesh_core::Profile { outer: PLoop { edges, area }, holes: vec![] }, &xz, v(0.0, 0.0), v(0.0, 1.0), std::f64::consts::TAU, T).unwrap();
+    let across = brep_core::Frame::new(Vec3::new(-20.0, 0.0, 0.0), Vec3::X, Vec3::Y).unwrap();
+    // An eighth of it cut away by three planes through its middle: every edge a parallel or a meridian, and the face still no plain patch.
+    let eighth = brep_core::extrude(&poly(&[(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)]), &brep_core::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap(), Vec3::Z, 20.0, T).unwrap();
+    let eighth = brep_core::difference(&ball, &eighth, T).unwrap();
+    let ball = brep_core::difference(&ball, &brep_core::extrude(&disc_of(3.0), &across, across.z, 40.0, T).unwrap(), T).unwrap();
+    for (name, b, curve) in [("a key seat in a shaft", shaft, true), ("a key seat in a taper", taper, true), ("a hole through a ball", ball, false), ("a ball less an eighth", eighth, false)] {
+        let field = SizeField { per_quarter_turn: Some(2), faces: vec![], grade: 1.6 };
+        let e = volmesh_core::mesh_general_watched(&b, &MeshParams { h: 4.0, max_elements: 100_000 }, &field, Default::default(), T, &mut |_| panic!("a round began")).unwrap_err();
+        println!("{name}: {e}");
+        assert!(if curve { matches!(e, Refusal::UnsupportedCurve { .. }) } else { matches!(e, Refusal::UnsupportedSurface { kind: brep_core::SurfaceKind::Sphere, .. }) }, "{name}: {e}");
+    }
+}
+
+fn disc_of(r: f64) -> volmesh_core::Profile {
+    disc(0.0, 0.0, r, 0.3)
+}

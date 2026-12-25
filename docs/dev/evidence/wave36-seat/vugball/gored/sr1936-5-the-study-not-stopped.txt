@@ -1,0 +1,13 @@
+sr1936-5-the-study-not-stopped
+unaos/libs/cad/doc_core/src/study.rs
+- brep_core::Curve::ConeCyl(c) if c.span.is_some());
++ brep_core::Curve::ConeCyl(c) if c.span.is_some() && false);
+cargo test -p doc_core --test half_round a_shaft
+rc=101 RED; undone, bytes the same (sha256 0de5246aa5dec9a2)
+
+test a_shaft_with_a_seat_is_not_studied ... FAILED
+thread 'a_shaft_with_a_seat_is_not_studied' (29956) panicked at unaos/libs/cad/doc_core/tests/half_round.rs:107:5:
+study t1 (line 31) did not mesh: UnsupportedCurve: the edge [edge [operand 0 [swept revolve p3]] [operand 1 [extrude cap_start 0 0]]] is neither a line, a circle nor a crossing of two round faces; a flat crosses a cone there (a chamfered corner, a bolt head's crown, a keyway in a chamfered bore): this part can be modelled and exported but not yet studied
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.23s
+error: test failed, to rerun pass `-p doc_core --test half_round`
+error: 1 target failed:

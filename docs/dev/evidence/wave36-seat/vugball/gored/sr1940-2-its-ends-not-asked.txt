@@ -1,0 +1,13 @@
+sr1940-2-its-ends-not-asked
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- zb0.max(zb1) <= u1.v1 + tol.lin)
++ zb0.max(zb1) <= u1.v1 + 1e9)
+cargo test -p brep_core --test strip_on_round two_plain
+rc=101 RED; undone, bytes the same (sha256 d008cc4c47fad255)
+
+test two_plain_strips ... FAILED
+thread 'two_plain_strips' (1394) panicked at unaos/libs/cad/brep_core/tests/strip_on_round.rs:206:21:
+past its end
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.44s
+error: test failed, to rerun pass `-p brep_core --test strip_on_round`
+error: 1 target failed:

@@ -1,0 +1,36 @@
+sr1932-4-two-parts-of-one-ball-not-taken
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- if [fa, fb].iter().all(|f| f.uv.and_then(
++ if false && [fa, fb].iter().all(|f| f.uv.and_then(
+cargo test -p brep_core --test ball_on_ball --test ball_root
+rc=101 RED; undone, bytes the same (sha256 5c15b5da377b2413)
+
+test parts_of_one_ball_lie_on_each_other ... FAILED
+test what_one_ball_is ... FAILED
+test zones_that_meet_in_an_edge ... FAILED
+thread 'parts_of_one_ball_lie_on_each_other' (1005) panicked at unaos/libs/cad/brep_core/tests/ball_on_ball.rs:19:56:
+zones that overlap, joined: Contact { what: "coincident cone, sphere or torus faces", a: Id(7), b: Id(7) }
+thread 'what_one_ball_is' (1006) panicked at unaos/libs/cad/brep_core/tests/ball_on_ball.rs:104:40:
+called `Result::unwrap()` on an `Err` value: Contact { what: "coincident cone, sphere or torus faces", a: Id(7), b: Id(7) }
+thread 'zones_that_meet_in_an_edge' (1007) panicked at unaos/libs/cad/brep_core/tests/ball_on_ball.rs:71:30:
+called `Result::unwrap()` on an `Err` value: Contact { what: "coincident cone, sphere or torus faces", a: Id(7), b: Id(7) }
+test result: FAILED. 3 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+test a_neck_s_root_is_rounded ... FAILED
+test a_wall_beside_the_middle_is_not_rounded ... FAILED
+test the_largest_rounding_is_said ... FAILED
+test a_hole_s_mouths_are_rounded ... FAILED
+test a_rim_with_a_gap_is_not_one_edge ... FAILED
+thread 'a_neck_s_root_is_rounded' (1010) panicked at unaos/libs/cad/brep_core/tests/ball_root.rs:91:67:
+a neck 8 along Vec3 { x: 0.0, y: 1.0, z: 0.0 }, turned 1.5707963267948966, rounded 0.5: Contact { what: "coincident cut cylinder faces: a cut cylinder face lies on another body's cylinder face; move one body off the other's surface by more than the tolerance, or cut before joining", a: Id(14), b: Id(10) }
+thread 'a_wall_beside_the_middle_is_not_rounded' (1012) panicked at unaos/libs/cad/brep_core/tests/ball_root.rs:174:17:
+8.56337322243668e-10: Err(Contact { what: "coincident cut cylinder faces: a cut cylinder face lies on another body's cylinder face; move one body off the other's surface by more than the tolerance, or cut before joining", a: Id(9), b: Id(10) })
+thread 'the_largest_rounding_is_said' (1013) panicked at unaos/libs/cad/brep_core/tests/ball_root.rs:142:9:
+a short neck under 4.777777777777779: Err(Contact { what: "coincident cut cylinder faces: a cut cylinder face lies on another body's cylinder face; move one body off the other's surface by more than the tolerance, or cut before joining", a: Id(9), b: Id(10) })
+thread 'a_hole_s_mouths_are_rounded' (1009) panicked at unaos/libs/cad/brep_core/tests/ball_root.rs:121:71:
+a hole 6 along Vec3 { x: 1.0, y: 0.0, z: 0.0 }, turned 0, rounded 1: Contact { what: "coincident cut cylinder faces: a cut cylinder face lies on another body's cylinder face; move one body off the other's surface by more than the tolerance, or cut before joining", a: Id(16), b: Id(12) }
+thread 'a_rim_with_a_gap_is_not_one_edge' (1011) panicked at unaos/libs/cad/brep_core/tests/ball_root.rs:205:72:
+called `Result::unwrap()` on an `Err` value: Contact { what: "coincident cone, sphere or torus faces", a: Id(7), b: Id(7) }
+test result: FAILED. 0 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+error: test failed, to rerun pass `-p brep_core --test ball_on_ball`
+error: test failed, to rerun pass `-p brep_core --test ball_root`
+error: 2 targets failed:

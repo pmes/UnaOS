@@ -265,13 +265,31 @@ pub fn intersect(a: &Surface, b: &Surface, tol: Tol) -> Result<Intersection, Ref
             let cs = torcut::sections(t, *major, *minor, Cutter::Round(*c, *r), tol)?;
             Ok(if cs.is_empty() { Intersection::Empty } else { Intersection::Curves(cs) })
         }
+        // BALL-FACE-POLE (SR1933): a cylinder beside a ball's middle, parallel to the line the ball was turned about. How nearly parallel: over the ball's own
+        // radius the two lines part by a thousandth of the tolerance at most ([`EVEN`]), or the edge would stand off the curve by many times that where the
+        // two meet at a shallow angle.
+        (Surface::Cylinder { f: c, r }, Surface::Sphere { f: s, r: big }) if c.z.cross(s.z).mag() * big <= EVEN * tol.lin && !through(c, s, tol) => {
+            // So near the middle that the edge's height all but stands still: no touch, as the ring's words would have it.
+            let (x, y, _) = c.local(s.o);
+            let cs = torcut::sections(s, 0.0, *big, Cutter::Round(*c, *r), tol).map_err(|e| match e {
+                Refusal::Undecided { .. } if libm::hypot(x, y) < 0.5 * libm::fabs(big - r) => Refusal::Unsupported(NEARLY_MIDDLE),
+                e => e,
+            })?;
+            Ok(if cs.is_empty() { Intersection::Empty } else { Intersection::Curves(cs) })
+        }
         // SPOKE (SR1755): a cylinder square to a torus's axis, both sides of the tube (bool/near.rs `meet_of` asks only for the side a face has).
         (Surface::Cylinder { .. }, Surface::Torus { .. }) if crate::spoke::square_cuts(a, b, [false; 2], tol).is_some() => {
             let cs = crate::spoke::square_cuts(a, b, [true; 2], tol).unwrap_or(Ok(Vec::new()))?;
             Ok(if cs.is_empty() { Intersection::Empty } else { Intersection::Curves(cs) })
         }
         // Every remaining pair has no plane: cylinder, cone, sphere, torus, two at a time, about one axis.
-        _ => lift(coaxial(&revolution(a)?, &revolution(b)?, tol).map_err(refuse)?, a.frame(), a, b),
+        _ => {
+            let meet = lift(coaxial(&revolution(a)?, &revolution(b)?, tol).map_err(refuse)?, a.frame(), a, b)?;
+            if let Intersection::Curves(cs) = &meet {
+                through_middle(a, b, &cs.iter().map(|c| c.point(0.0)).collect::<Vec<_>>(), tol)?;
+            }
+            Ok(meet)
+        }
     }
 }
 
@@ -304,7 +322,7 @@ fn cross_cylinders(c1: &Frame, r1: f64, c2: &Frame, r2: f64, tol: Tol) -> Result
 /// EQUAL-ROUNDS (LEDGER SR1816): how nearly of one width, and how nearly meeting, two rounds are to be cut as [`equal_rounds`], as a part of Tol.lin.
 /// Not the whole of it: axes that miss by d leave the ellipse by d r / s at a distance s from the points where the rounds touch, so at d = Tol.lin a
 /// seam a third of the radius away already runs three times Tol past it. Drawn on one axis they miss by rounding, a ten-thousandth of this.
-const EVEN: f64 = 1e-3;
+pub(crate) const EVEN: f64 = 1e-3;
 
 /// EQUAL-ROUNDS (SR1816): what two rounds between that and the tolerance say.
 pub const NEARLY_EVEN: &str = "two rounds that cross there are of nearly one width, or their axes nearly meet, and not quite: make them the same width and \
@@ -326,6 +344,37 @@ fn equal_rounds(c1: &Frame, c2: &Frame, r: f64) -> Result<Intersection, Refusal>
         out.push(Curve::Ellipse { f, a: r / f.x.cross(a).mag(), b: r });
     }
     Ok(Intersection::Curves(out))
+}
+
+/// CUT-BALL-FACE (LEDGER SR1930): what a round face says whose line passes near a ball's middle and not through it.
+pub const NEARLY_MIDDLE: &str = "a round or tapered face there runs nearly through the middle of a ball and not quite, so that its edge is not quite a circle: \
+                                 let its line run through the ball's middle";
+
+/// CUT-BALL-FACE (LEDGER SR1930): a round face about a line that passes a ball's middle by d meets it in a circle only at d = 0. Else each point of the
+/// edge stands as much as d / s from that circle, s the sine between the two faces there: so d within Tol is not enough where they meet at a
+/// shallow angle, and the edge itself is asked to keep to a thousandth of the tolerance, as [`EVEN`] has it. Drawn through the middle, d is rounding.
+/// `at`: a point of each circle.
+pub(crate) fn through_middle(a: &Surface, b: &Surface, at: &[Vec3], tol: Tol) -> Result<(), Refusal> {
+    let (ball, other) = match (a, b) {
+        (Surface::Sphere { f, .. }, o) | (o, Surface::Sphere { f, .. }) => (f, o),
+        _ => return Ok(()),
+    };
+    let (x, y, _) = other.frame().local(ball.o);
+    let d = libm::hypot(x, y);
+    for &p in at {
+        let (u, v) = other.uv_raw(p);
+        // The ball's own normal there: read so, it stands at the ball's poles too.
+        if d > EVEN * tol.lin * other.normal(u, v)?.cross((p - ball.o).normalize()?).mag() {
+            return Err(Refusal::Unsupported(NEARLY_MIDDLE));
+        }
+    }
+    Ok(())
+}
+
+/// Whether a cylinder's line runs through a ball's middle, to the tolerance: then [`coaxial`] answers, and [`through_middle`] judges how nearly.
+fn through(c: &Frame, ball: &Frame, tol: Tol) -> bool {
+    let (x, y, _) = c.local(ball.o);
+    libm::hypot(x, y) <= tol.lin
 }
 
 /// Whether two frames' axes are one line.

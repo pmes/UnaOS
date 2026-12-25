@@ -436,6 +436,9 @@ fn mesh_and_run_with<R>(
             if !tell(StudyStage::Meshing, Some(0.0), String::from("meshing: reading the walls")) {
                 return Err(Level2::Stopped(StudyStage::Meshing));
             }
+            if let Some(refusal) = unread(&s.body) {
+                return Err(Level2::Fault(mesh_fault(s, refusal)));
+            }
             match volmesh_core::general_forecast(&s.body, &params, &general, tol) {
                 Ok(fc) => {
                     if !tell(StudyStage::Meshing, Some(0.0), forecast_said(&spelled_forecast(s, fc), None, s.some_stand())) {
@@ -609,6 +612,10 @@ fn mesh_fault(s: &StudyOut, refusal: MeshRefusal) -> StudyFault {
         }
         // VUGSTUDYLIFT (SR1387): every other refusal that names an entity of the body by its brep Id names it by its
         // durable word as the document writes it (a face by its source word, else its piece word).
+        MeshRefusal::UnsupportedSurface { face, .. } if cut_ball(&s.body) == Some(refusal.clone()) => alloc::format!(
+            "study {} (line {}) did not mesh: {} is a ball face with a cut in it (a neck on a ball, a cross hole through it, a flat on its side): this part can be modelled and exported but not yet studied",
+            s.id, s.line, word_of(s, *face, "face")
+        ),
         MeshRefusal::UnsupportedSurface { face, kind } => alloc::format!(
             "study {} (line {}) did not mesh: UnsupportedSurface: {} is a {kind:?}; {}",
             s.id, s.line, word_of(s, *face, "face"), volmesh_core::surfaces_taken(*kind)
@@ -668,6 +675,15 @@ fn curve_words(s: &StudyOut, id: volmesh_core::Id) -> (&'static str, &'static st
         Some(brep_core::Curve::Spoke(_) | brep_core::Curve::Lean(_)) => (
             "where a round hole or bar meets a ring or a rounded edge",
             "; a round hole or bar meets a ring or a rounded edge there (a hand wheel's spoke, a cross hole in a shaft's rounded end): this part can be modelled and exported but not yet studied",
+        ),
+        // HALF-ROUND-KEY (SR1935, SR1936): the ones that are no whole turn; the others are taken.
+        Some(brep_core::Curve::CylCyl(_)) => (
+            "where a round cut is set part way into a round face",
+            "; a round cut is set part way into a round face there (the seat of a half-round key): this part can be modelled and exported but not yet studied",
+        ),
+        Some(brep_core::Curve::ConeCyl(_)) => (
+            "where a round cut is set part way into a taper",
+            "; a round cut is set part way into a taper there (the seat of a half-round key): this part can be modelled and exported but not yet studied",
         ),
         // CUT-TORUS (SR1721): owed RING-EDGE-MESH (SR1725).
         Some(brep_core::Curve::Torus(_)) => (
@@ -1242,6 +1258,9 @@ pub fn forecast_study(s: &StudyOut, tol: Tol) -> Option<Result<volmesh_core::For
     if s.sweep.is_some() || !s.others.is_empty() {
         return None;
     }
+    if let Some(r) = unread(&s.body) {
+        return Some(Err(r));
+    }
     let params = MeshParams { h: s.h, max_elements: u64::MAX };
     let field = SizeField { per_quarter_turn: s.quarter, faces: Vec::new(), grade: STUDY_GENERAL_GRADE };
     Some(volmesh_core::general_forecast(&s.body, &params, &field, tol).map(|fc| spelled_forecast(s, fc)))
@@ -1265,6 +1284,19 @@ pub use bonded::{CheckedBodies, SolvedBody, SolvedContact, Touch, check_bodies, 
 /// half its own angle on both.
 fn on_cone(b: &brep_core::Brep, id: brep_core::Id) -> bool {
     b.edges.iter().any(|e| e.id == id && matches!(e.curve, brep_core::Curve::Conic(_) | brep_core::Curve::ConeCyl(_)))
+}
+
+/// CUT-BALL-FACE (LEDGER SR1930): the first ball face of `b` with a cut in it, as the mesher's own refusal, asked before it is called: volmesh_core
+/// reads every circle on a ball as one about its axis or through its poles, and would mesh another shape.
+/// HALF-ROUND-KEY (LEDGER SR1935): and the first edge where two rounds cross and neither passes through the other: volmesh_core reads that curve as a whole turn.
+fn unread(b: &brep_core::Brep) -> Option<MeshRefusal> {
+    let part = |e: &&brep_core::Edge| matches!(&e.curve, brep_core::Curve::CylCyl(c) if c.open().is_some()) || matches!(&e.curve, brep_core::Curve::ConeCyl(c) if c.span.is_some());
+    cut_ball(b).or_else(|| b.edges.iter().find(part).map(|e| MeshRefusal::UnsupportedCurve { edge: e.id }))
+}
+
+fn cut_ball(b: &brep_core::Brep) -> Option<MeshRefusal> {
+    let kind = brep_core::SurfaceKind::Sphere;
+    (0..b.faces.len()).find(|&i| b.faces[i].surface.kind() == kind && brep_core::trim::is_cut(b, i as u32)).map(|i| MeshRefusal::UnsupportedSurface { face: b.faces[i].id, kind })
 }
 
 /// CUT-CURVED (LEDGER SR1559): whether an edge, or a vertex, of the body bounds a cut cylinder face (a keyway's, a
