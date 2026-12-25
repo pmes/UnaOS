@@ -44,7 +44,8 @@ pub const THROUGH_TIP: &str = "the wall of a round hole runs exactly through the
 
 /// A round hole not wholly inside the taper it crosses.
 pub const BREAKS_OUT: &str = "a round hole across a taper must pass wholly inside it: this one breaks out through the side or the point; \
-                              make it narrower, or move it toward the axis";
+                              make it narrower, or move it toward the axis; where the taper is a drill's point, drill that hole deeper, so that its full \
+                              width is crossed, or drill along its line";
 
 /// A round hole that slants along the taper's side.
 pub const ALONG_SIDE: &str = "a round hole that slants exactly as a taper's own side never comes out through it: tilt the hole a little";

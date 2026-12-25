@@ -45,3 +45,10 @@ fn frames_the_fifth_ten() {
         picture(name, to);
     }
 }
+
+/// DRILL-POINT (SR1987): the adapter as drawn.
+#[test]
+#[ignore = "writes frames"]
+fn frames_the_adapter() {
+    picture("01-threaded-adapter-as-drawn", (560.0, 420.0));
+}

@@ -71,7 +71,11 @@ pub(super) fn face_subs(
         (Surface::Plane { .. }, _) => split_planar(src, k, fi, &bound, &extra, we, g, tol, &mut subs)?,
         (Surface::Cylinder { .. }, Some(_)) => split_cylinder(src, k, fi, &bound, &extra, we, g, tol, &mut subs)?,
         // CUT-CONE (SR1627): whole rings keep the band road; any other section, or a face already cut, takes the cut road.
-        (Surface::Cone { f, .. }, Some(uv)) if matches!(g, FaceGeo::Trimmed { .. }) || !extra.iter().all(|&w| spans(&we[w as usize], &f, uv, tol)) => {
+        // DRILL-POINT (LEDGER SR1987): and one that comes to its point where they stand in arcs too, the cutter's seam not on its own.
+        (Surface::Cone { f, r0, k: slope }, Some(uv))
+            if matches!(g, FaceGeo::Trimmed { .. })
+                || !extra.iter().all(|&w| spans(&we[w as usize], &f, uv, tol)) && !((r0 + slope * uv.v0).min(r0 + slope * uv.v1) <= tol.lin && in_rings(&extra, we, &f, tol)) =>
+        {
             split_cut(src, k, fi, &bound, &extra, we, g, tol, &mut subs)?
         }
         (Surface::Cone { .. }, Some(uv)) => split_cone(face, k, fi, uv, &bound, &extra, we, tol, &mut subs)?,
@@ -254,6 +258,18 @@ fn spans(e: &WEdge, f: &Frame, uv: UvBox, tol: Tol) -> bool {
     matches!(&e.curve, Curve::Circle { f: cf, .. } if cf.z.cross(f.z).mag() <= tol.ang && libm::fabs(libm::fabs(e.t1 - e.t0) - (uv.u1 - uv.u0)) <= tol.lin / e.curve.point(e.t0).dist(cf.o))
 }
 
+/// DRILL-POINT (SR1987): whether every one of `ws` runs about the axis. Then those at each height go right round between them: a part of a ring ends on an edge that
+/// does not run so.
+fn in_rings(ws: &[u32], we: &[WEdge], f: &Frame, tol: Tol) -> bool {
+    ws.iter().all(|&w| match &we[w as usize].curve {
+        Curve::Circle { f: cf, .. } => {
+            let (x, y, _) = f.local(cf.o);
+            cf.z.cross(f.z).mag() <= tol.ang && libm::hypot(x, y) <= tol.lin
+        }
+        _ => false,
+    })
+}
+
 /// CSINK-TIP (SR1625): a cone face split by rings right across it into bands, each its own uv box (the rings are circles about
 /// the axis: bool/mod.rs `whole_ring`), its loop by [`cell_loop`].
 #[allow(clippy::too_many_arguments)]
@@ -264,7 +280,7 @@ fn split_cone(face: &Face, k: usize, fi: usize, uv: UvBox, bound: &[u32], secs: 
     for &w in secs {
         let e = &we[w as usize];
         match &e.curve {
-            Curve::Circle { f: cf, .. } if spans(e, &f, uv, tol) => vs.push(f.local(cf.o).2),
+            Curve::Circle { f: cf, .. } => vs.push(f.local(cf.o).2), // about the axis, whole or in arcs: `face_subs` has asked
             _ => return Err(Refusal::Unsupported(ON_CONE)),
         }
     }

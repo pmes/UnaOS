@@ -1,0 +1,19 @@
+sr1987-2-a-ring-in-arcs-not-taken
+unaos/libs/cad/brep_core/src/bool/split.rs
+- && in_rings(&extra, we, &f, tol))
++ && extra.is_empty())
+cargo test -p brep_core --test drill_point
+rc=101 RED; undone, bytes the same (sha256 b27af3204bb9dd69)
+
+test leaning_and_mirrored_and_ring_on_ring ... FAILED
+test a_solid_cone_that_comes_to_its_point ... FAILED
+test a_drill_through_the_bottom_of_a_drilled_hole ... FAILED
+thread 'leaning_and_mirrored_and_ring_on_ring' (3081) panicked at unaos/libs/cad/brep_core/tests/drill_point.rs:114:113:
+called `Result::unwrap()` on an `Err` value: Unsupported("a cut across a cone that comes to its point: that is not built yet; a hole or a flat square to the cone's own line builds; else blunt the point by a small flat, or make the cut before the point")
+thread 'a_solid_cone_that_comes_to_its_point' (3079) panicked at unaos/libs/cad/brep_core/tests/drill_point.rs:101:61:
+called `Result::unwrap()` on an `Err` value: Unsupported("a cut across a cone that comes to its point: that is not built yet; a hole or a flat square to the cone's own line builds; else blunt the point by a small flat, or make the cut before the point")
+thread 'a_drill_through_the_bottom_of_a_drilled_hole' (3078) panicked at unaos/libs/cad/brep_core/tests/drill_point.rs:75:82:
+called `Result::unwrap()` on an `Err` value: Unsupported("a cut across a cone that comes to its point: that is not built yet; a hole or a flat square to the cone's own line builds; else blunt the point by a small flat, or make the cut before the point")
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+error: test failed, to rerun pass `-p brep_core --test drill_point`
+error: 1 target failed:

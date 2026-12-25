@@ -58,7 +58,8 @@ fn eight_of_the_fifth_ten_to_a_count() {
 #[test]
 fn what_stops_and_where() {
     for (sub, line, says) in [
-        ("drawn/01-threaded-adapter.vug.txt", 40, "that cut leaves a round face in a shape that is not built"),
+        // Old -> new: drawn/01-threaded-adapter stopped at line 40, "that cut leaves a round face in a shape that is not built"; it builds as drawn (DRILL-POINT,
+        // SR1987, below).
         ("drawn/03-cast-lever-bracket.vug.txt", 28, "a wall not perpendicular to the face"),
         ("drawn/06-motor-shaft.vug.txt", 34, "is 2 faces of the body"),
         ("tried/06-lips-by-their-names.vug.txt", 25, "fits 2 edges of the body"),
@@ -78,4 +79,40 @@ fn what_stops_and_where() {
     for sub in ["02-tray-clip", "04-spring-clip", "05-stepped-cam"] {
         assert!(open(&format!("drawn/{sub}.vug.txt")).failures.is_empty(), "{sub}");
     }
+}
+
+/// DRILL-POINT (SR1987): the threaded adapter as drawn, its 6 mm way through the tapped hole's pointed bottom: what the point takes more than the flat bottom
+/// it was changed to is the frustum from 8.5 to 6 mm wide, less the way. In the other order it is the same body.
+#[test]
+fn the_adapter_as_drawn() {
+    let v = |r: &Replay| {
+        assert!(r.failures.is_empty(), "{}", r.failures[0]);
+        validate(&r.bodies[0].brep, Tol::DEFAULT).unwrap();
+        volume(&r.bodies[0].brep).unwrap()
+    };
+    let h = 1.25 / 59f64.to_radians().tan();
+    let want = v(&open("parts/01-threaded-adapter.vug")) - PI * h * ((4.25f64 * 4.25 + 4.25 * 3.0 + 9.0) / 3.0 - 9.0);
+    near("01-threaded-adapter-as-drawn", want, 1e-12);
+    let text = std::fs::read_to_string(format!("{}/../../../../docs/dev/evidence/wave36-seat/vugfifth/drawn/01-threaded-adapter.vug.txt", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let mut l: Vec<&str> = text.lines().collect();
+    let tap = l.iter().position(|x| x.starts_with("hole tap ")).unwrap();
+    l.swap(tap, tap + 1);
+    let d = read(&(l.join("\n") + "\n")).unwrap();
+    let r = replay(&d, d.tol);
+    assert!((v(&r) / want - 1.0).abs() < 1e-12);
+    assert_eq!(r.threads.len(), 2);
+}
+
+/// A cross hole into a drill's point keeps its refusal, and the sentence says what does build; the two things it says do.
+#[test]
+fn a_cross_hole_into_a_drills_point() {
+    let base: String = std::fs::read_to_string(format!("{}/../../../../docs/dev/evidence/wave36-seat/vugfifth/drawn/01-threaded-adapter.vug.txt", env!("CARGO_MANIFEST_DIR"))).unwrap().lines().filter(|l| !l.starts_with("hole way") && !l.starts_with("thread ")).map(|l| format!("{l}\n")).collect();
+    let with = |base: &str, z: f64| {
+        let d = read(&format!("{base}sketch s9 o=[0 -20 {z}] z=[0 1 0] x=[1 0 0]\npoint c9 sketch=s9 x=0 y=0\ncircle c9c sketch=s9 centre=c9 r=2\nextrude cross sketch=s9 outer=c9c dir=[0 1 0] length=40 as=cut into=ad\n")).unwrap();
+        replay(&d, d.tol)
+    };
+    let said = with(&base, 17.5).failures.first().expect("it builds").to_string();
+    println!("{said}");
+    assert!(said.ends_with("where the taper is a drill's point, drill that hole deeper, so that its full width is crossed, or drill along its line"), "{said}");
+    assert!(with(&base.replace("depth=16", "depth=22"), 17.5).failures.is_empty());
 }

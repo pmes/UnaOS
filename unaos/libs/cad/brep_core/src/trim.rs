@@ -56,8 +56,8 @@ pub const WINDS: &str = "a cut region that winds about the axis: the cut takes a
                          cut it in two steps, or make the ring a separate revolve";
 
 /// CUT-CONE (SR1627): the sentence for a cut of a cone face that runs to the cone's tip.
-pub const ON_TIP: &str = "a cut across a cone that comes to its point: that is not built yet; blunt the point by a small flat, or make the \
-                          cut before the point";
+pub const ON_TIP: &str = "a cut across a cone that comes to its point: that is not built yet; a hole or a flat square to \
+                          the cone's own line builds; else blunt the point by a small flat, or make the cut before the point";
 
 /// CUT-TORUS (LEDGER SR1721): the sentence for a cut of a rounding that comes to the ring's own axis.
 pub const ON_AXIS: &str = "a cut across a rounding that comes to a point (the corner of a foot rounded all round, a rim rounded to the middle): \

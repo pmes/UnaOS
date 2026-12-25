@@ -267,3 +267,5 @@ wave36-seat/vugfifth/parts/09-lateral-wye.vug failures 0
   wye mass 758bb4f1079216d4 tess 6cbc4d4598c22f0d
 wave36-seat/vugfifth/parts/10-rod-end.vug failures 0
   eye mass 6a98aeb7565886de tess 247d47ce3a4d05db
+wave36-seat/vugfifth/parts/01-threaded-adapter-as-drawn.vug failures 0
+  ad mass 97a549cf0036b192 tess cb1b6a9c03b3623b
