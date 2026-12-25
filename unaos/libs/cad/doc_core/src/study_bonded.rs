@@ -174,7 +174,7 @@ fn solve_fault(s: &StudyOut, error: FeaError) -> StudyFault {
     let names = s.bodies();
     if let Some(said) = error.contact_words(&|b| names.get(b).cloned().unwrap_or_default()) {
         let about = |x: &&(crate::StudyItem, fea_core::contact::Contact)| match &error {
-            FeaError::Contact { bodies, .. } | FeaError::ContactSlid { bodies, .. } | FeaError::HeatNotPressed { bodies } | FeaError::ContactSlips { bodies, .. } | FeaError::FrictionNotSettled { bodies, .. } => x.1.bodies == *bodies,
+            FeaError::Contact { bodies, .. } | FeaError::ContactSlid { bodies, .. } | FeaError::HeatNotPressed { bodies } | FeaError::GripsUnlike { bodies } | FeaError::ContactSlips { bodies, .. } | FeaError::FrictionNotSettled { bodies, .. } => x.1.bodies == *bodies,
             FeaError::SwingNotSettled { on: Some((bodies, _)), .. } => x.1.bodies == *bodies,
             _ => s.contacts.len() == 1 && !s.stepped(),
         };

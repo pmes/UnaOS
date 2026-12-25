@@ -235,7 +235,7 @@ fn heat_over_a_joint_that_opens_is_said() {
     let text = |moment: u32| {
         two("of=[low high] h=5", &format!(
             "support foot study=t1 kind=fixed {FOOT} body=low\nsupport a study=t1 kind=point at=[0 0 10] axes=[x y]\nsupport b study=t1 kind=point at=[0 10 10] axes=[x]\nload down study=t1 {TOP} pressure=5 body=high\n\
-             load tip study=t1 {TOP} moment=[0 {moment} 0] body=high\ncontact c1 study=t1 of=[low high] conductance=3000\nheat h1 study=t1 {FOOT} held=20 body=low\nheat h2 study=t1 {TOP} held=0 body=high\n"
+             load tip study=t1 {TOP} moment=[0 {moment} 0] body=high\ncontact c1 study=t1 of=[low high] mu=0.3 conductance=3000\nheat h1 study=t1 {FOOT} held=20 body=low\nheat h2 study=t1 {TOP} held=0 body=high\n"
         ))
     };
     let lim = Limits { check_dofs: 0, ..LIM };

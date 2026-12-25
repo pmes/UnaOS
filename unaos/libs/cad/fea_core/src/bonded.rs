@@ -291,6 +291,7 @@ pub fn run(s: &BondedStudy) -> Result<BondedResult, FeaError> {
 
 /// Run the study under `watch` ([`crate::run_watched`]'s rules, stages and refusals).
 pub fn run_watched(s: &BondedStudy, watch: &mut dyn FnMut(Progress) -> bool) -> Result<BondedResult, FeaError> {
+    gripped_apart(s)?;
     if s.stepped() {
         return steps::run(s, watch);
     }
@@ -313,6 +314,20 @@ pub fn run_watched(s: &BondedStudy, watch: &mut dyn FnMut(Progress) -> bool) -> 
         c.place(&a, &crate::support::frames(&w, &a)?, &parts.of, t.tol)?;
     }
     run_on(&t, Some(&c), watch)
+}
+
+/// FEA-GRIPS-UNLIKE (SR1909): two bodies that grip each other whatever it takes and grow by different amounts jam along the face, and read as
+/// pressed when they have come loose. MEASURED: an aluminium bolt in steel, 1 % past the warmth that lets it go, pulled with 265 N, by hand 0; a
+/// steel pin in aluminium, the same past its own, was pressed with 7.2 MPa. Warmed from place to place they always differ: heat that crosses a
+/// contact drops there.
+fn gripped_apart(s: &BondedStudy) -> Result<(), FeaError> {
+    for c in s.contacts.iter().filter(|c| !c.slides && c.mu.is_none() && c.bodies.iter().all(|&b| b < s.bodies.len())) {
+        let [a, b] = [Warm::of(&s.body(c.bodies[0]))?, Warm::of(&s.body(c.bodies[1]))?];
+        if a.unlike(&b) || s.heat.is_some() && (a.grows() || b.grows()) {
+            return Err(FeaError::GripsUnlike { bodies: c.bodies });
+        }
+    }
+    Ok(())
 }
 
 /// FEA-CONDUCTION (SR1736): the temperatures of bodies glued where they touch, each heat on its body, each body its own

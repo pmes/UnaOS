@@ -356,3 +356,44 @@ fn a_bolt_has_the_energy_of_its_pull() {
         }
     }
 }
+
+/// FEA-GRIPS-UNLIKE (SR1909): the same joint gripping whatever it takes jams along its faces: 36.6 K past what opens it, 0 by hand, it pulled with
+/// 265 N, and 35 K gave 289 for 33. It is refused, both ways round and warmed or cooled; by friction and sliding it is on the hand's figure.
+#[test]
+fn gripped_whatever_it_takes_it_is_refused() {
+    let p = parts(None);
+    for (what, [ab, ac]) in [("steel in aluminium", [LESS, MORE]), ("aluminium in steel", [MORE, LESS])] {
+        let m = metals(ab, ac);
+        for by in [-20.0, 20.0, 35.0, 36.6, 60.0] {
+            let hand = (1000.0 + more(0.25, [ab, ac], by, by)).max(0.0);
+            for mu in [None, Some(0.2)] {
+                let mut s = quarter(&p, &m, mu, 1000.0);
+                warmed(&mut s, by, 2);
+                let got = forces(&s)[1];
+                assert!((got - hand).abs() < 5e-6 * hand.max(1000.0), "{what}, {by} K, {mu:?}: {got} for {hand}");
+            }
+            let mut s = quarter(&p, &m, None, 1000.0);
+            s.contacts.iter_mut().for_each(|c| c.slides = false);
+            warmed(&mut s, by, 2);
+            let e = run(&s).unwrap_err();
+            assert!(matches!(e, FeaError::GripsUnlike { bodies: [4, 3] }) && e.to_string().contains("come loose"), "{e}");
+            // And with a lift coming and going after it.
+            s.loads.push((1, Load::Force { face: name_where(&p.mesh[1], |x| x.z == 25.0), total: Vec3::Z * 10.0 }));
+            s.load_steps.push(3);
+            assert!(matches!(run_swung(&s, Cycle::ZeroToMax, &mut |_| true).unwrap_err(), FeaError::GripsUnlike { .. }));
+        }
+    }
+    // Not warmed, or warmed by nought, it is answered as ever; and two of one metal are.
+    let m = metals(LESS, MORE);
+    for by in [None, Some(0.0)] {
+        let mut s = quarter(&p, &m, None, 1000.0);
+        s.contacts.iter_mut().for_each(|c| c.slides = false);
+        by.into_iter().for_each(|b| warmed(&mut s, b, 2));
+        assert!((*forces(&s).last().unwrap() / 1000.0 - 1.0).abs() < 1e-5);
+    }
+    let one = made(EB, 12.0, 50.0);
+    let mut s = quarter_of(&p, [&one; 6], None, 1000.0);
+    s.contacts.iter_mut().for_each(|c| c.slides = false);
+    warmed(&mut s, 50.0, 2);
+    assert!((forces(&s)[1] / 1000.0 - 1.0).abs() < 1e-5);
+}

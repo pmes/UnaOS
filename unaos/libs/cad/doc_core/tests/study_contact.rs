@@ -98,9 +98,20 @@ fn pressed(quarter: u32, limits: Limits) {
         assert!((c.answer.mean() / l.pressure - 1.0).abs() < near, "{} against {}", c.answer.mean(), l.pressure);
         assert!(!r.glued && r.bodies.len() == 2);
         // Heated 40 K the aluminium grows away from the steel: the fit loosens.
-        let hot = study(&read(&fit(&format!("{HELD}contact c1 study=t1 of=[shaft sleeve]{kind} interference=0.02\nload hot study=t1 temperature=40\n"))).unwrap());
-        let h = solve_study(&hot, limits, Tol::DEFAULT).unwrap();
-        println!("40 K hotter: {:.3} MPa", h.contacts[0].answer.mean());
+        let warm = |kind: &str, step: &str| solve_study(&study(&read(&fit(&format!("{HELD}contact c1 study=t1 of=[shaft sleeve]{kind} interference=0.02\nload hot study=t1 temperature=40{step}\n"))).unwrap()), limits, Tol::DEFAULT);
+        let hot = |kind: &str| warm(kind, "");
+        // Gripped whatever it takes it would jam along the fit, and is refused at the contact (SR1909): it is worked out by friction.
+        let kind = if kind.is_empty() {
+            for step in ["", " step=2"] {
+                let e = warm("", step).unwrap_err();
+                assert!(matches!(&e, StudyFault::Fea { id, said, .. } if id == "c1" && said.starts_with("GripsUnlike: shaft and sleeve grip each other whatever it takes") && said.contains("not a figure for yours")), "{e}");
+            }
+            " mu=0.15"
+        } else {
+            kind
+        };
+        let h = hot(kind).unwrap();
+        println!("40 K hotter,{kind}: {:.3} MPa", h.contacts[0].answer.mean());
         assert!(h.contacts[0].answer.mean() < 0.7 * c.answer.mean());
     }
 }

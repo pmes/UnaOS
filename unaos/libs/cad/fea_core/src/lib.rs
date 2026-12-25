@@ -267,6 +267,8 @@ pub enum FeaError {
     HeatTurns { turns: usize, warmth: f64, press: f64 },
     /// FEA-JOINT-HEAT (SR1904): the heat across this contact follows what presses it, and nothing says what does: heat alone, or heat over time.
     HeatNotPressed { bodies: [usize; 2] },
+    /// FEA-GRIPS-UNLIKE (SR1909): the two grip whatever it takes, and warmed they grow by different amounts.
+    GripsUnlike { bodies: [usize; 2] },
     /// FEA-BOLT-HEAT (SR1905): heat that goes on changing, in a study with a bolt or steps.
     HeatInSteps,
     /// FEA-BOLT-HEAT (SR1905): the step that swings is the one the warmth goes on in.
@@ -351,6 +353,10 @@ impl FeaError {
             ),
             FeaError::HeatNotPressed { bodies: [a, b] } => format!(
                 "HeatNotPressed: the heat from {} to {} is said to follow what presses them (at=), and nothing here works that out: the study has heat alone, or reads it over time (time=, reach=); give it supports and loads and let the heat settle, or take at= out",
+                name(*a), name(*b)
+            ),
+            FeaError::GripsUnlike { bodies: [a, b] } => format!(
+                "GripsUnlike: {} and {} grip each other whatever it takes, and warmed they grow by different amounts. No real pair of faces holds that: the joint would read as pressed when it has come loose. Give it the friction the two faces have (mu=; dry steel on steel is often put at 0.15, for an example, not a figure for yours), or let them slide (kind=slide); if they are one piece, take the contact out and they are glued",
                 name(*a), name(*b)
             ),
             FeaError::StepsWithoutContact => String::from(
@@ -464,6 +470,7 @@ impl fmt::Display for FeaError {
             | FeaError::HeatSwings
             | FeaError::HeatTurns { .. }
             | FeaError::HeatNotPressed { .. }
+            | FeaError::GripsUnlike { .. }
             | FeaError::JointTooLarge { .. }
             | FeaError::JointNotSettled { .. }
             | FeaError::JointOffLaw { .. }

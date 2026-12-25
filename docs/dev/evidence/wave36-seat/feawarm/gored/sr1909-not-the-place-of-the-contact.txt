@@ -1,0 +1,17 @@
+RED
+unaos/libs/cad/doc_core/src/study_bonded.rs
+- | FeaError::GripsUnlike { bodies } |
++ |
+cargo test --release -p doc_core --test study_contact
+
+test a_stress_is_not_read_where_an_elements_map_vanishes ... ignored, release: 26,526 DOF
+test a_contact_reads_writes_and_replays ... ok
+test the_same_fit_on_a_finer_mesh_and_its_check ... ignored, release: 9,663 DOF and its coarser mesh, four studies
+test the_words_refuse_by_name ... ok
+test a_contact_that_cannot_be_is_refused_in_the_documents_names ... ok
+test the_memory_said_before_a_contact_is_solved_holds_its_factor ... ok
+test a_sleeve_pressed_on_a_shaft_reads_beside_lame ... FAILED
+thread 'a_sleeve_pressed_on_a_shaft_reads_beside_lame' (6973) panicked at unaos/libs/cad/doc_core/tests/study_contact.rs:107:17:
+test result: FAILED. 4 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.93s
+
+restored byte for byte
