@@ -1,35 +1,32 @@
-./arroyo host-tests, 2026-12-29, on 1027cb496, no network but loopback, no screen, no sound device, UNAOS_TEST_FETCH unset,
---skip public_api_anthropic_com (it asks a public host; it is in not_run). Not one run at one commit, see below.
+The tests that fail in ./arroyo host-tests on the bench machine, 2026-12-29: 54. Each was run on 22fa1d18f too, offline, and fails there with
+the same message, so all are the trunk's. The queue has them for the cloud (HOST-REDS-10, AETHER-REDS-44). Before each: how it leans on
+this machine, if it does.
 
-As printed:   host tests: passed=13971 not_run=554 failed=63 crates=138 no_count=1 (unaos-builder)
-As it stands: host tests: passed=13952 not_run=563 failed=55 crates=137
+aether, 44: aether-reds.txt. Fonts: the three that were read lean on Liberation Sans and Liberation Serif, which are not installed here.
 
-The second line is reckoned, not printed. After the run: una-abi was in the list twice (-23 passed); the log of unaos-builder, read again by
-the cured script, says passed=3 not_run=1 failed=1; thumb_core, run again, passed=65 not_run=12 failed=0 (eight tests wanted a vector that is
-not here); Matrix's browsergrid_what_is_ahead_never_delays_the_screen passes since its picture is larger (five runs optimised, one not).
+demux_core::paged_is_the_default_and_no_caller_outside_reads_an_empty_accessor          this machine: no
+  calls of an accessor that is EMPTY on a paged open, outside demux_core, with no indexed() / in_memory() branch: thumb_core/src/poster.rs:189, :190
+  The scan reads line by line; the indexed() is there, on the `if` above the two lines. The scan is at fault, not the poster.
+fea_core::a_stop_holds_nothing                                                          this machine: 20 threads
+  a stopped study held something
+fea_core::the_stated_bytes_are_the_counted_heap                                         this machine: 20 threads
+  h 12: counted 5627012, stated 2674125
+  Both count the heap into one shared counter (kinds_modal.rs, CUR and PEAK) and disturb each other; with --test-threads=1 both pass.
+git_core::config_matches_git_list                                                       this machine: git 2.53.0
+  assertion `left == right` failed: core.spaced=a   b  c (ours), core.spaced=a   b\t\tc (git's)
+  This git keeps a tab inside a value; ours makes a space of it.
+prefs_core::schema::tests::the_table_is_sorted_unique_and_well_formed                   this machine: no
+  stria.recent !< stria.keys
+prefs_core::the_committed_schema_document_is_the_generated_one                          this machine: no
+prefs_core::every_key_referenced_in_the_tree_is_declared                                this machine: no
+  docs/dev/PREFS-SCHEMA.md is not the generated schema (the second asks the first before its own question)
+stria::a_two_hour_cueless_reel_adds_by_its_head                                         this machine: no
+  the add's reads (pinned): (108, 444076), pinned (59, 1810092)
+stria::playerface_one_open_one_parse_by_the_reads                                       this machine: no
+  pattern+pcm mkv: the Clusters read at open (pinned): (57, 552224), pinned (48, 673056)
+text_host::db::tests::resolution_and_fallback_vs_fontconfig                             this machine: its 279 fonts, fontconfig 2.17.1
+  family order (typographic family) of the first fc-match -s sans-serif faces: ours has DejaVu Sans Mono third, fc-match Noto Sans Adlam
+  Every font it needs is here: the two orders differ.
 
-An earlier run, unoptimised, was stopped in doc_core. In it comscan's a_marlin_start_on_the_host_composition_says_m115_and_streams failed once
-("the Marlin run reached done", 10 s); it passed 200 times alone, 20 times with its whole file, and in the run above. Cause not found.
-
-The 55 that failed. In their crates this branch changes test code alone, but for one line in aether (no name server is asked by a test); that they fail on 22fa1d18f too was run for aether alone.
-  aether 44            aether-reds.txt
-  demux_core::paged_is_the_default_and_no_caller_outside_reads_an_empty_accessor
-  fea_core::a_stop_holds_nothing
-  fea_core::the_stated_bytes_are_the_counted_heap
-  git_core::config_matches_git_list
-  prefs_core::schema::tests::the_table_is_sorted_unique_and_well_formed
-  prefs_core::every_key_referenced_in_the_tree_is_declared
-  prefs_core::the_committed_schema_document_is_the_generated_one
-  stria::a_two_hour_cueless_reel_adds_by_its_head
-  stria::playerface_one_open_one_parse_by_the_reads
-  text_host::db::tests::resolution_and_fallback_vs_fontconfig
-  unaos-builder::kernelfont_tests::noto_faces_stage_ten_of_ten
-
-What is seen of the eleven:
-  demux_core   its scan reads line by line and takes thumb_core/src/poster.rs:189-190 for unguarded; the indexed() is on the `if` above them.
-  fea_core     two tests count the heap into one shared counter and disturb each other; with --test-threads=1 both pass.
-  git_core     git 2.53 keeps tabs inside a value, `Config::list` turns them into spaces: ours no longer says what git says.
-  prefs_core   stria.recent stands before stria.keys in the table, and docs/dev/PREFS-SCHEMA.md is not the generated one.
-  stria        the pinned numbers of reads are not those of today's demuxer: (108, 444076) for (59, 1810092), (57, 552224) for (48, 673056).
-  text_host    the order of the fallback fonts against fc-match, with the 279 fonts of this machine.
-  unaos-builder  NotoSansCJK-Regular.ttc is not installed here: 13 faces of 14.
+Cured since the first run: comscan's a_marlin_start_on_the_host_composition_says_m115_and_streams failed once in some 220 runs. The pty echoed
+until the port was opened, and a "start" that the fake said before that came back to it as a line of the program.
