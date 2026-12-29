@@ -68,6 +68,15 @@ What nobody has checked, and you might lean on:
 - A block in a corner under a bolt, left over from last time, can be drawn and holds to its sum: 603 N along the edge, held at 99 % of it and refused at 101 %.
 - A long list of metals ran off a small screen. It scrolls now.
 
+## Three older pictures that changed (frames/remade/)
+| before | after | what you see |
+|---|---|---|
+| 02-material-chooser-before.png | 02-material-chooser-after.png | the metal list: brass has a strength, and the two bolt steels are in it |
+| 23a-heated-bar-before.png | 23a-heated-bar-after.png | the bar at 120 degrees is told what is left of its strength; seven more lines, so the bar is drawn a fifth shorter |
+| 23b-heated-bar-reactions-before.png | 23b-heated-bar-reactions-after.png | the same figures. Before, "peak: not a reliable number" was printed on top of the first reaction and you could read neither |
+
+That last one is clear now only by luck: a few more lines of reactions would put the two on top of each other again. It is written down as an open fault, not mended.
+
 ## Every figure from memory or from a web page
 "Web, standard": the standard's own text was read on a public page. "Web, quoted": a page that quotes it. "Memory": nobody has looked; please read it against a book. The screen says "recalled" for all of them.
 | figure | from | read |
