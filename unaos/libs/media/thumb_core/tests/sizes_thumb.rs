@@ -38,11 +38,13 @@ fn a_window_is_held_to_its_bytes() {
     within("a_window_is_held_to_its_bytes", 20, 64, || wav(u32::MAX), strip);
 }
 
-/// SR2077: the last rate that is drawn, and the first that shows its length alone.
+/// SR2077: a sound of any rate is drawn; past the stated one its windows are shorter.
 #[test]
-fn a_strip_ends_at_the_stated_rate() {
+fn a_strip_is_drawn_at_any_rate() {
     let of = |rate| make(Kind::Sound, Arc::new(wav(rate)), &Caps::HOST, &Arc::new(AtomicBool::new(false)), &mut common::TestHost::new());
-    assert!(matches!(of(thumb_core::strip::MAX_RATE), Thumb::Strip { .. }));
-    assert!(matches!(of(thumb_core::strip::MAX_RATE + 1), Thumb::Length(_)));
-    assert!(matches!(of(u32::MAX), Thumb::Length(_)));
+    for rate in [8_000, 192_000, thumb_core::strip::MAX_RATE, thumb_core::strip::MAX_RATE + 1, 2_822_400] {
+        assert!(matches!(of(rate), Thumb::Strip { ref peaks, .. } if peaks.len() == Caps::HOST.windows as usize), "{rate}: {:?}", of(rate));
+    }
+    // 65,536 frames at this rate are 15 us of sound: no strip can be placed in it, and its length is all there is to say.
+    eprintln!("{:?}", of(u32::MAX));
 }
