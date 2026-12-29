@@ -587,3 +587,44 @@ const NOBODYS: &[&str] = &["d sends *", "e sends *"];
 fn f_nobodys_documents_do_not_send_each_other() {
     finding(rows!("f-nested"), NOBODYS);
 }
+
+/// H. HTML 6.6: who has the keys, whoever tries to take them. In Chromium a frame of another origin may take the focus from the
+/// page before the person has touched anything; not here (SR1774). So the answer is not Chromium's but this: the keys are the
+/// document's that was pressed last, at first the page's; only the one that has them, or the page, can give them on.
+#[test]
+fn h_the_keys_stay_where_the_person_put_them() {
+    let (name, rows, chromium) = rows!("h-focus");
+    let said = std::thread::Builder::new().stack_size(64 << 20).spawn(move || show(name, rows)).unwrap().join().unwrap();
+    fn keys<'a>(mut lines: impl Iterator<Item = &'a str>, line: &str) -> String {
+        lines.find_map(|l| l.strip_prefix(line)?.split(' ').next().map(String::from)).unwrap_or_else(|| panic!("no line '{line}'"))
+    }
+    let mut n = 0;
+    for tries in ["window.focus()", "field.focus()", "parent.focus()", "frames_of(parent, 0)", "frames_of(parent, 1)", "top.focus(); field.focus()", "blurs()"] {
+        for who in ["page", "one", "two"] {
+            let mut has = "page";
+            let mut want = BTreeMap::from([("page", String::new()), ("one", String::new()), ("two", String::new())]);
+            for (key, pressed) in [("a", ""), ("b", "page"), ("c", "one"), ("d", "two")] {
+                has = if pressed.is_empty() { has } else { pressed };
+                if who == has || who == "page" {
+                    has = match tries {
+                        "parent.focus()" | "top.focus(); field.focus()" => "page",
+                        "frames_of(parent, 0)" => "one",
+                        "frames_of(parent, 1)" => "two",
+                        "blurs()" => has,
+                        _ => who,
+                    };
+                }
+                want.get_mut(has).unwrap().push_str(key);
+            }
+            for (doc, want) in want {
+                let line = format!("{tries} | {who} | {doc} at the end: keys ");
+                assert_eq!(keys(said.iter().map(String::as_str), &line), want, "{line}");
+                if who == "page" && tries != "blurs()" {
+                    assert_eq!(keys(chromium.lines(), &line), want, "Chromium: {line}");
+                }
+                n += 1;
+            }
+        }
+    }
+    assert_eq!(n, 63);
+}

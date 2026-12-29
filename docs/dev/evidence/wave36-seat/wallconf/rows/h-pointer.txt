@@ -3,7 +3,7 @@
 #* SRC: {A} ;; {B}
 #* HOW: as it is ;; page scrolled ;; moved by script ;; covered ;; covered, let through ;; two on one place ;; second on top ;; transform moved ;; transform doubled ;; transform turned ;; zoomed ;; in a scrolled box ;; cut by its box ;; hidden ;; not displayed ;; seen through ;; pointer-events none ;; fixed ;; round corner ;; its own content scrolled ;; clip-path ;; inert ;; in a dialog
 #@ /top
-<!doctype html><title>top</title>{LIB}<style>body{margin:0;height:3000px}iframe{border:0;width:200px;height:100px;display:block;position:absolute;left:100px;top:100px}#cover{position:absolute;left:100px;top:100px;width:200px;height:100px;display:none}</style>
+<!doctype html><title>top</title>{LIB}<style>body{margin:0;height:3000px}iframe{border:0;width:200px;height:100px;display:block;position:absolute;left:100px;top:100px}#cover{background:rgba(9,9,9,.5);position:absolute;left:100px;top:100px;width:200px;height:100px;display:none}</style>
 <div id=box><iframe id=i src="{SRC}/f?one"></iframe></div><iframe id=j style="display:none" src="{SRC}/f?two"></iframe><div id=cover></div><dialog id=dia></dialog>
 <script>
 var log = []; ['mousedown', 'click', 'keydown'].forEach(function (t) { addEventListener(t, function (e) { if (e.isTrusted) say(t + ' at the page: ' + (e.target.id || e.target.nodeName) + (t === 'keydown' ? ' ' + e.key : '')) }, true) });
