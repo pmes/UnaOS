@@ -175,6 +175,9 @@ pub async fn fetch_document_any(input: &str) -> Result<(Doc, String)> {
 /// The same, caused by `from` (SR1896).
 async fn fetch_document_from(input: &str, from: &Initiator) -> Result<(Doc, String)> {
     from.forget();
+    if input.trim_start().to_ascii_lowercase().starts_with("file:") && !from.may_open_files() {
+        anyhow::bail!("Not allowed to load local resource"); // SR2044
+    }
     if input.starts_with("file://") {
         if let Some(opened) = crate::chrome::host::open_archive(input) { return opened.map(|(html, url)| (Doc::Text(html), url)); } // PAGESAVECOMPLETE (SR398): a .mhtml / .mht file URL opens as its archive (chrome::host); every other file stays refused
         if let Some(opened) = crate::chrome::host::open_local(input) { return opened; } // SAVERECENTOPEN (SR403): a .html / .htm file URL opens under the archive's sandbox CSP (chrome::host); OPENANYTYPE (SR408): a text, image, media or PDF file too; any other file is named on the console and refused below

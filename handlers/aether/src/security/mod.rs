@@ -22,6 +22,7 @@
 //!   for AETHERFRAMES.
 
 pub mod address; #[cfg(test)] mod space_tests; pub mod cors; pub mod frame_load; pub mod hop; pub mod initiator; pub mod notice;
+pub mod reach;
 pub mod csp;
 pub mod mixed;
 pub mod origin;
@@ -819,6 +820,9 @@ pub fn style_element_allowed(el: usize, text: &str) -> bool {
 /// mixed content (`style` is blockable), then `style-src-elem` for the URL (a nonce on the link
 /// admits it). The URL to fetch, or None when refused.
 pub fn stylesheet_url(el: Option<usize>, url: &str) -> Option<String> {
+    if !reach::page_may_name(url, reach::Road::Other) {
+        return None; // SR2044
+    }
     let Some(p) = current_policies() else { return Some(url.to_string()) };
     let client = DOC.with(|d| d.borrow().url.clone());
     let url = match mixed::check(&client, url, "style", p.upgrade_insecure(), p.block_all_mixed()) {
@@ -852,6 +856,9 @@ pub fn stylesheet_integrity_ok(el: usize, url: &str, text: &str, eligible: bool)
 /// `media-src`. The URL to fetch, or None when refused. Callable from any thread (a refusal off the
 /// page thread is queued for [`drain`]).
 pub fn subresource_url(url: &str, destination: &str) -> Option<String> {
+    if !reach::page_may_name(url, reach::Road::Other) {
+        return None; // SR2044
+    }
     let Some(p) = current_policies() else { return Some(url.to_string()) };
     let client = DOC.with(|d| d.borrow().url.clone());
     let url = match mixed::check(&client, url, destination, p.upgrade_insecure(), p.block_all_mixed()) {

@@ -930,6 +930,13 @@ into the page's ledger at its next request or script (`security::drain`). Proces
 - [x] **A frame cannot scroll the page (AETHER-FRAME-SCROLL, LEDGER SR1772).** What an engine of a frame may say of a wheel step or
   a key is that it did not use it: a number, no amounts. The page does the step it kept, once, within a second, and only if it had
   handed that step to that engine. A frame that answers wrongly, twice, late or never moves nothing and holds up nothing.
+- [x] **A page of the web reads no file of this computer (AETHER-FILE-REACH, LEDGER SR2044): cured, unflown.** Open since e1c5da0f1
+  (2026-10-05) in the host's Aether, by script: any page could read a JSON file whose path it named, run a local script, and tell
+  which files there are. Since later, by a picture inside an SVG picture, whose pixels a canvas gave back, and seen or heard but not
+  read: text tracks, fonts, film. One rule (`security/reach.rs`) is asked before a cache, the disk or the network answers; refused,
+  absent and unreadable are one to the page, and only the console names the file. No link or script takes the tab to a file either,
+  unless the page is one. AETHER.ELF runs no script and has no SVG library; it shows a file's picture and follows a link to a file
+  for a page of the web, and nothing goes back to that page (AETHER-ELF-FILE-REACH).
 - [x] **A page opens a tab only by an act of the person's (AETHER-NEW-TAB, LEDGER SR1949, SR1950).** One rule for a link, a form,
   `window.open`, the middle button and Ctrl (`js/frames_tab.rs`): a press or a key in that very document within five seconds, one tab
   for each, nothing from behind another tab, `http:` and `https:` alone. A frame in an engine of its own sends an address

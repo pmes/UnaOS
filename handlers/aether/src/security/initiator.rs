@@ -42,6 +42,24 @@ impl Initiator {
         Initiator(if page_sandboxed() { Who::NoOrigin } else { Who::Document(url.to_string()) }, Found::default())
     }
 
+    /// Whether what it leads to may be a file of this computer (SR2044): the person's own word, or a page that is one.
+    pub(crate) fn may_open_files(&self) -> bool {
+        match &self.0 {
+            Who::Person => true,
+            Who::Document(u) => u.starts_with("file:"),
+            Who::NoOrigin => false,
+        }
+    }
+
+    /// Whether it may lead to `url`; when not, the console says so and the page stays, as in Chromium.
+    pub(crate) fn leads(&self, url: &str) -> bool {
+        let ok = self.may_open_files() || !url.trim_start().to_ascii_lowercase().starts_with("file:");
+        if !ok {
+            crate::js::host::console_out(2, &format!("Not allowed to load local resource: {}", crate::js::clip(url, 120)));
+        }
+        ok
+    }
+
     /// A frame's document, by its origin as its own engine says it.
     pub(crate) fn frame(origin: &str) -> Initiator {
         Initiator(if origin.starts_with("http") { Who::Document(origin.to_string()) } else { Who::NoOrigin }, Found::default())

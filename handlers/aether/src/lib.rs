@@ -1747,7 +1747,7 @@ impl AetherEngine {
     /// Stages `nav` for the shell, caused by the document that is shown, or by the frame of origin `frame` (SR1896).
     pub(crate) fn stage(&mut self, nav: forms::OpenDocument, frame: Option<String>) {
         self.pending_from = frame.map_or_else(|| Initiator::document(&self.current_url()), |o| Initiator::frame(&o));
-        self.pending_nav = Some(nav);
+        self.pending_nav = Some(nav).filter(|n| self.pending_from.leads(&n.url)); // SR2044
     }
 
     /// Who caused the navigation [`Self::take_pending_nav`] gave last (SR1896).

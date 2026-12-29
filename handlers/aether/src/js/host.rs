@@ -64,6 +64,7 @@ pub fn fetch_script_text(url: &str) -> Result<String, String> {
 /// `Referer` under the document's referrer policy, `Sec-Fetch-Dest: script`, per-hop mixed content, cookies
 /// under SameSite, CORS / CORP; `integrity` (SRI) is checked on the bytes before they become text.
 pub fn fetch_script(url: &str, module: bool, crossorigin: Option<&str>, integrity: &str) -> Result<String, String> {
+    crate::security::reach::script(url, module)?; // SR2044: before anything answers
     if let Some(r) = local_script(url) {
         return r.map(|(text, _)| text);
     }
@@ -104,7 +105,7 @@ pub fn fetch_script(url: &str, module: bool, crossorigin: Option<&str>, integrit
     Err(format!("unsupported script URL scheme: {url}"))
 }
 
-/// A `file:` or `data:` script: Some((text, content type)) — the `data:` URL's MIME type, "" for a file —
+/// What may be named has been asked already (`security::reach`). A `file:` or `data:` script: Some((text, content type)) — the `data:` URL's MIME type, "" for a file —
 /// or None for any other scheme.
 fn local_script(url: &str) -> Option<Result<(String, String), String>> {
     // AETHERWPT3 (SR138): a blob: URL's Blob (File API §8.3, api/blobstore.rs) — its bytes as UTF-8, its type.
@@ -117,7 +118,7 @@ fn local_script(url: &str) -> Option<Result<(String, String), String>> {
     }
     if let Some(path) = url.strip_prefix("file://") {
         let path = percent_decode(path.split(['?', '#']).next().unwrap_or(path));
-        return Some(std::fs::read_to_string(&path).map(|t| (t, String::new())).map_err(|e| format!("{url}: {e}")));
+        return Some(std::fs::read_to_string(&path).map(|t| (t, String::new())).map_err(|_| crate::security::reach::NOT_LOADED.to_string())); // SR2044: nothing of what the disk says
     }
     let rest = url.strip_prefix("data:")?;
     let Some((meta, body)) = rest.split_once(',') else { return Some(Err(format!("bad data URL {url}"))) };
@@ -175,6 +176,9 @@ pub fn fetch_worker_script(url: &str, ctx: &crate::security::RequestContext) -> 
 /// http(s) takes the `Content-Security-Policy` of its script response, a local-scheme worker inherits its
 /// creator's).
 pub fn fetch_worker_script_full(url: &str, ctx: &crate::security::RequestContext) -> Result<(String, String, Vec<(String, String)>), String> {
+    if !crate::security::reach::may_name(&ctx.client_url, url, crate::security::reach::Road::Worker) {
+        return Err(crate::security::reach::NOT_LOADED.into()); // SR2044
+    }
     if let Some(r) = local_script(url) {
         return r.map(|(text, ctype)| (text, ctype, Vec::new()));
     }
@@ -255,6 +259,7 @@ impl Host for AetherHost {
         };
         let resolved = resolve_specifier(&base, specifier)?;
         // CSP script-src-elem and mixed content for the import (AETHERORIGIN, SR86).
+        crate::security::reach::script(&resolved, true)?; // SR2044
         crate::security::module_import_allowed(&resolved)?;
         // A module already in the page's pre-fetched set needs no request.
         if let Some(src) = super::page(|p| p.script_sources.get(&resolved).cloned()) {
