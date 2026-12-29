@@ -23,11 +23,10 @@ pub fn near(url: &Url, at: &[SocketAddr]) -> bool {
     bare == "localhost" || bare.ends_with(".localhost") || bare.parse::<IpAddr>().is_ok_and(|a| a.is_loopback())
 }
 
-/// Whether a test may fetch its vectors by a program of its own (curl, git), which the guard cannot see: only when a person says so.
-#[allow(dead_code)]
-pub fn may_fetch() -> bool {
-    std::env::var_os("AETHER_TEST_FETCH").is_some_and(|v| v == "1")
-}
+/// Whether a test may fetch its vectors by a program of its own (curl, git), which the guard cannot see: only when a person says so,
+/// with `UNAOS_TEST_FETCH=1` (LEDGER SR10575; `AETHER_TEST_FETCH=1` still works).
+#[path = "../../../../unaos/libs/test_fetch.rs"]
+pub mod test_fetch;
 
 fn line(url: &Url) -> String {
     format!("{} (asked on '{}')", url.href(), std::thread::current().name().unwrap_or("a thread without a name"))

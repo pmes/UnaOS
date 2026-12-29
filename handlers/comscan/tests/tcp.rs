@@ -4,13 +4,16 @@
 // VUGCOMSCANTCP (SR487): a networked grbl (grblHAL / FluidNC raw TCP) as the pump's Transport, exercised against a
 // std TcpListener fake grbl on 127.0.0.1:0. No real controller is touched.
 
+mod helm_pass;
+use helm_pass::pass_for;
+
 use std::io::{self, Read, Write};
 use std::net::TcpListener;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use bandy::{Origin, PumpEvent};
-use comscan::pump::{Opener, PumpDesk, TCP_SCHEME, Verdict, by_scheme, digest_hex};
+use comscan::pump::{Opener, PumpDesk, TCP_SCHEME, by_scheme, digest_hex};
 use comscan::tcp::{CONNECT_WAIT, Port, Refusal, opener, parse, refusal_of};
 use make_core::gcode::Dialect;
 use make_core::{
@@ -119,7 +122,7 @@ fn an_armed_program_streams_to_done_over_tcp_through_the_scheme_arm() {
     let fake = fake_grbl(l, false, None);
     let p = program();
     let mut desk = PumpDesk::new(machine());
-    let pass = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let pass = pass_for(&p, &machine());
     let digest = desk.arm(&pass, &p, GRBL).expect("armed by a pass");
     let mut open = by_scheme(no_serial(), opener(CONNECT_WAIT));
     let start = PumpEvent::PumpStart {
@@ -362,7 +365,7 @@ fn a_lost_tcp_link_is_link_lost_at_its_line_redials_with_backoff_and_resumes_onl
     let at = want.line_of(5).unwrap();
     let lines = want.lines().to_vec();
     let mut desk = PumpDesk::new(machine());
-    let pass = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let pass = pass_for(&p, &machine());
     let digest = desk.arm(&pass, &p, GRBL).expect("armed by a pass");
     let mut open = by_scheme(no_serial(), opener(Duration::from_millis(500)));
     let who = Origin::LocalUser("una".to_string());
@@ -416,11 +419,11 @@ fn a_lost_tcp_link_is_link_lost_at_its_line_redials_with_backoff_and_resumes_onl
     assert!(refused_why(&desk.apply(&resume, &mut *open)).contains("ResumeAfterLinkLost"));
     let mut q = program();
     q.moves.push(Move::Rapid { to: Vec3::new(0.0, 0.0, 10.0) });
-    let pass_q = Verdict::Pass { digest: q.digest(), machine: machine().digest() };
+    let pass_q = pass_for(&q, &machine());
     assert_eq!(desk.rearm(&pass_q, &q, GRBL), Err(Refused::NotTheLostProgram { lost: p.digest(), program: q.digest() }));
     let mut other = machine();
     other.envelope.max = Vec3::new(100.0, 100.0, 50.0);
-    let pass_other = Verdict::Pass { digest: p.digest(), machine: other.digest() };
+    let pass_other = pass_for(&p, &other);
     assert_eq!(
         desk.rearm(&pass_other, &p, GRBL),
         Err(Refused::WrongMachine { passed: other.digest(), desk: machine().digest() }),
@@ -505,7 +508,7 @@ fn a_reopen_onto_another_board_is_refused_by_name_and_keeps_redialing_the_same_b
     let lines = want.lines().to_vec();
     let mut desk = PumpDesk::new(machine());
     desk.hello_within(Duration::from_millis(500));
-    let pass = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let pass = pass_for(&p, &machine());
     let digest = desk.arm(&pass, &p, GRBL).expect("armed by a pass");
     let mut open = by_scheme(no_serial(), opener(Duration::from_millis(500)));
     let who = Origin::LocalUser("una".to_string());
@@ -675,7 +678,7 @@ fn the_first_bind_commissions_an_unnamed_board_once_and_keeps_the_name() {
     let p = program();
     let lines = Pump::from_program(&p, GRBL).unwrap().lines().to_vec();
     let (mut desk, mut open) = composed();
-    let pass = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let pass = pass_for(&p, &machine());
     let digest = desk.arm(&pass, &p, GRBL).expect("armed by a pass");
 
     // The first bind: the unnamed answer, the commission, the readback kept and printed once.
@@ -722,7 +725,7 @@ fn a_reopen_onto_a_board_answering_another_name_refuses_another_board() {
     let at = want.line_of(5).unwrap();
     let lines = want.lines().to_vec();
     let (mut desk, mut open) = composed();
-    let pass = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let pass = pass_for(&p, &machine());
     let digest = desk.arm(&pass, &p, GRBL).expect("armed by a pass");
 
     let out = desk.apply(&start_at(digest, port), &mut *open);
@@ -798,7 +801,7 @@ async fn serve_pump_leaves_the_worker_free_while_an_open_sleeps() {
     let (desk, open) = compose(machine(), no_identity(), slow, opener(Duration::from_millis(500)), no_ws());
     let desk = Arc::new(Mutex::new(desk));
     let p = program();
-    let pass = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let pass = pass_for(&p, &machine());
     let digest = desk.lock().unwrap().arm(&pass, &p, Dialect::Marlin).expect("armed by a pass");
 
     let syn = Synapse::new();
@@ -937,7 +940,7 @@ fn a_marlin_jog_is_g91_g0_g90_in_order_and_home_is_g28() {
     let lines = Pump::from_program(&p, Dialect::Marlin).unwrap().lines().to_vec();
     let mut desk = PumpDesk::new(machine());
     let mut open = by_scheme(no_serial(), opener(Duration::from_millis(500)));
-    let pass = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let pass = pass_for(&p, &machine());
     let digest = desk.arm(&pass, &p, Dialect::Marlin).expect("armed by a pass");
     let home = PumpEvent::PumpHome { principal: who() };
     assert!(home.is_request());
@@ -1119,7 +1122,7 @@ fn marlin_done(m: Machine, port: u16) -> (PumpDesk, Box<Opener>, Instant, Vec<St
     let p = program();
     let mut desk = PumpDesk::new(m.clone());
     let mut open = by_scheme(no_serial(), opener(Duration::from_millis(500)));
-    let pass = Verdict::Pass { digest: p.digest(), machine: m.digest() };
+    let pass = pass_for(&p, &m);
     let digest = desk.arm(&pass, &p, Dialect::Marlin).expect("armed by a pass");
     let start = PumpEvent::PumpStart {
         principal: Origin::LocalUser("una".to_string()),
@@ -1204,7 +1207,7 @@ fn marlin_done_hello(m: Machine, port: u16) -> (PumpDesk, Box<Opener>, Instant, 
     let mut desk = PumpDesk::new(m.clone());
     desk.hello_within(Duration::from_millis(200)); // the link-up talk (M115, M211, M154) rides the hello
     let mut open = by_scheme(no_serial(), opener(Duration::from_millis(500)));
-    let pass = Verdict::Pass { digest: p.digest(), machine: m.digest() };
+    let pass = pass_for(&p, &m);
     let digest = desk.arm(&pass, &p, Dialect::Marlin).expect("armed by a pass");
     let start = PumpEvent::PumpStart {
         principal: Origin::LocalUser("una".to_string()),
@@ -1396,7 +1399,7 @@ fn fake_marlin_gated(l: TcpListener, step: Arc<AtomicUsize>) -> JoinHandle<Vec<S
 /// A PumpStart for [`program`] armed again on `desk` for `m`, naming the Marlin at `port` over TCP.
 fn marlin_start_again(desk: &mut PumpDesk, m: &Machine, port: u16) -> PumpEvent {
     let p = program();
-    let pass = Verdict::Pass { digest: p.digest(), machine: m.digest() };
+    let pass = pass_for(&p, m);
     let digest = desk.arm(&pass, &p, Dialect::Marlin).expect("armed again by a pass");
     PumpEvent::PumpStart {
         principal: Origin::LocalUser("una".to_string()),
@@ -1500,9 +1503,11 @@ fn a_jog_after_an_inch_run_says_mm_and_gives_the_units_back() {
     p.units = Units::Inch;
     let lines = Pump::from_program(&p, Dialect::Marlin).unwrap().lines().to_vec();
     assert_eq!(lines[0], "G20", "make_core says the inch run's units first");
-    let mut desk = PumpDesk::new(machine());
+    let mut m = machine();
+    m.units = Units::Inch; // make_core refuses an inch program for a machine measured in mm
+    let mut desk = PumpDesk::new(m.clone());
     let mut open = by_scheme(no_serial(), opener(Duration::from_millis(500)));
-    let pass = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let pass = pass_for(&p, &m);
     let digest = desk.arm(&pass, &p, Dialect::Marlin).expect("armed by a pass");
     let start = PumpEvent::PumpStart {
         principal: who(),

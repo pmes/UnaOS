@@ -6,6 +6,9 @@ pub mod json;
 
 use std::path::PathBuf;
 
+#[path = "../../../../test_fetch.rs"]
+mod test_fetch;
+
 const VECTORS_TXT: &str = include_str!("../vectors.txt");
 
 fn hex(b: &[u8]) -> String {
@@ -20,8 +23,12 @@ fn cache_dir() -> PathBuf {
 }
 
 /// A FETCH file's text: from the cache when its sha256 matches, else downloaded and verified.
-/// `Err(reason)` when offline / `CSS_OFFLINE=1` / the download does not match its pin.
+/// `Err(reason)` (and the test noted as skipped) without `UNAOS_TEST_FETCH=1` / with `CSS_OFFLINE=1` / offline / when the download does not match its pin.
 pub fn fetch(name: &str) -> Result<String, String> {
+    fetch_or_why(name).inspect_err(|why| test_fetch::skipped(why))
+}
+
+fn fetch_or_why(name: &str) -> Result<String, String> {
     let line = VECTORS_TXT
         .lines()
         .find(|l| {
@@ -40,6 +47,9 @@ pub fn fetch(name: &str) -> Result<String, String> {
     }
     if std::env::var_os("CSS_OFFLINE").is_some() {
         return Err(format!("{name}: CSS_OFFLINE set"));
+    }
+    if !test_fetch::allowed() {
+        return Err(format!("{name} is not here, and is fetched only with {}=1", test_fetch::KNOB));
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("{name}: {e}"))?;
     let tmp = dir.join(format!("{name}.part{}", std::process::id()));

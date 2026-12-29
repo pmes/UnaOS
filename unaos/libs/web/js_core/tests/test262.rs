@@ -1,7 +1,7 @@
 //! JSCORE gate: the official ECMAScript conformance suite (test262), pinned at a commit, fetched at test time.
 //!
 //! The checkout is found at `$JS_TEST262_DIR`, else `<target>/test262` (cloned shallow at the pinned commit on
-//! first use). Offline (or `JS_OFFLINE=1`), the test is skipped. The suite is never placed in the source tree.
+//! first use, only with `UNAOS_TEST_FETCH=1`). Without it, offline, or with `JS_OFFLINE=1`, the test is skipped. The suite is never placed in the source tree.
 
 #[path = "t262/meta.rs"]
 mod meta;
@@ -9,6 +9,8 @@ mod meta;
 mod host;
 #[path = "t262/runner.rs"]
 mod runner;
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -18,6 +20,7 @@ pub const TEST262_COMMIT: &str = "7ab7fafa0003f73fc85c1b95d88094d33f7eb8bd";
 
 fn locate() -> Option<PathBuf> {
     if std::env::var("JS_OFFLINE").is_ok() {
+        test_fetch::skipped("test262: JS_OFFLINE set");
         return None;
     }
     if let Ok(d) = std::env::var("JS_TEST262_DIR") {
@@ -30,10 +33,16 @@ fn locate() -> Option<PathBuf> {
     if target.join("test").is_dir() {
         return Some(target);
     }
+    if !test_fetch::may_fetch("test262") {
+        return None;
+    }
     let ok = Command::new("git").args(["init", "-q"]).arg(&target).status().map(|s| s.success()).unwrap_or(false)
         && Command::new("git").arg("-C").arg(&target).args(["fetch", "-q", "--depth", "1", TEST262_REPO, TEST262_COMMIT]).status().map(|s| s.success()).unwrap_or(false)
         && Command::new("git").arg("-C").arg(&target).args(["checkout", "-q", "FETCH_HEAD"]).status().map(|s| s.success()).unwrap_or(false);
-    if ok { Some(target) } else { None }
+    if !ok {
+        test_fetch::skipped("test262: could not fetch it (offline?)");
+    }
+    ok.then_some(target)
 }
 
 #[test]

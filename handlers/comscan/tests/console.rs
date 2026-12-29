@@ -6,6 +6,17 @@
 // source filters, and the bus round-trip through `serve`. Each test fails on
 // its own if the property it names regresses.
 
+mod helm_pass;
+use helm_pass::pass_for;
+
+/// The undeclared machine with one axis whose speeds are known: a declare gives travels only, and every axis it makes takes its speeds
+/// from the first one. From no axis at all they are 0, and make_core refuses each program for that machine (LEDGER SR10579).
+fn a_mill_without_a_travel() -> make_core::Machine {
+    let mut m = comscan::pump::undeclared_machine();
+    m.axes.push(make_core::Axis { id: make_core::AxisId::X, min: 0.0, max: 0.0, max_feed: 3000.0, max_accel: 500.0, rapid: 5000.0 });
+    m
+}
+
 use bandy::state::{LogLine, LogSource};
 use bandy::{LogEvent, SMessage, Synapse};
 use comscan::LogView;
@@ -352,7 +363,7 @@ async fn card_hears_until(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_typed_declare_answers_the_declare_word_and_bounds_the_next_jog() {
     use bandy::{Origin, PrefValue, PrincipiaCommand, PumpEvent};
-    use comscan::pump::{Opener, PumpDesk, Verdict, digest_hex, serve_pump, undeclared_machine};
+    use comscan::pump::{Opener, PumpDesk, digest_hex, serve_pump};
     use comscan::{Pad, PumpCard};
     use make_core::gcode::Dialect;
     use make_core::{Move, Program, Units, Vec3};
@@ -363,7 +374,7 @@ async fn a_typed_declare_answers_the_declare_word_and_bounds_the_next_jog() {
     let rx = synapse.subscribe();
     let mut watch = synapse.subscribe();
     let mut prefs = synapse.subscribe();
-    let desk = Arc::new(Mutex::new(PumpDesk::new(undeclared_machine())));
+    let desk = Arc::new(Mutex::new(PumpDesk::new(a_mill_without_a_travel())));
     desk.lock().unwrap().hello_within(Duration::from_millis(50));
     let open: Box<Opener> = Box::new(|_: &str, _: Dialect| -> Result<Box<dyn Transport + Send>, String> {
         Ok(Box::new(pump_core::mock::MockGrbl::new(2)))
@@ -403,7 +414,7 @@ async fn a_typed_declare_answers_the_declare_word_and_bounds_the_next_jog() {
     p.moves.push(Move::Linear { to: Vec3::new(10.0, 10.0, 5.0), feed: 300.0 });
     let digest = {
         let mut d = desk.lock().unwrap();
-        let pass = Verdict::Pass { digest: p.digest(), machine: d.machine().digest() };
+        let pass = pass_for(&p, d.machine());
         d.arm(&pass, &p, Dialect::Grbl { laser: false }).expect("armed by a pass naming the declared machine")
     };
     synapse.fire(SMessage::Pump(PumpEvent::PumpStart {
@@ -539,7 +550,7 @@ async fn a_start_on_the_linked_port_streams_on_the_link_and_another_port_reopens
     use bandy::{Origin, PumpEvent};
     use comscan::PumpCard;
     use comscan::discovery::{Found, Service};
-    use comscan::pump::{Opener, PumpDesk, Verdict, digest_hex, serve_pump, undeclared_machine};
+    use comscan::pump::{Opener, PumpDesk, digest_hex, serve_pump};
     use make_core::gcode::Dialect;
     use make_core::{Move, Program, Units, Vec3};
     use pump_core::Transport;
@@ -549,7 +560,7 @@ async fn a_start_on_the_linked_port_streams_on_the_link_and_another_port_reopens
     let synapse = Synapse::new();
     let rx = synapse.subscribe();
     let mut watch = synapse.subscribe();
-    let desk = Arc::new(Mutex::new(PumpDesk::new(undeclared_machine())));
+    let desk = Arc::new(Mutex::new(PumpDesk::new(a_mill_without_a_travel())));
     desk.lock().unwrap().hello_within(Duration::from_millis(50));
     let asked: Arc<Mutex<Vec<(String, Dialect)>>> = Arc::new(Mutex::new(Vec::new()));
     let seen = asked.clone();
@@ -580,7 +591,7 @@ async fn a_start_on_the_linked_port_streams_on_the_link_and_another_port_reopens
     p.moves.push(Move::Linear { to: Vec3::new(10.0, 10.0, 5.0), feed: 300.0 });
     let arm = |desk: &Arc<Mutex<PumpDesk>>| {
         let mut d = desk.lock().unwrap();
-        let pass = Verdict::Pass { digest: p.digest(), machine: d.machine().digest() };
+        let pass = pass_for(&p, d.machine());
         d.arm(&pass, &p, Dialect::Grbl { laser: false }).expect("armed by a pass naming the declared machine")
     };
     let start = |digest: u64, port: &str| {

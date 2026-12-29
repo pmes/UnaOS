@@ -2,12 +2,15 @@
 // Copyright (C) 2026 The Architect & Una
 //
 //! Test-time vectors: the archives in `vectors.txt`, fetched with `curl`, verified by sha256
-//! (CRYPTOCORE) BEFORE unpacking with `tar`, cached under `target/infer_core-vectors/`. Offline →
-//! `None` and the caller prints a SKIP line.
+//! (CRYPTOCORE) BEFORE unpacking with `tar`, cached under `target/infer_core-vectors/`. Fetched only
+//! with `UNAOS_TEST_FETCH=1` (LEDGER SR10575), else `None` and the test is noted as skipped.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+#[path = "../../../../test_fetch.rs"]
+mod test_fetch;
 
 pub fn hex(d: &[u8]) -> String {
     d.iter().map(|b| format!("{b:02x}")).collect()
@@ -45,11 +48,14 @@ pub fn archive(name: &str) -> Option<PathBuf> {
     if done.is_file() {
         return Some(dir);
     }
+    if !test_fetch::may_fetch(name) {
+        return None;
+    }
     std::fs::create_dir_all(&dir).ok()?;
     let tgz = dir.join("archive.tgz");
     let ok = Command::new("curl").args(["-sSfL", "--max-time", "300", "-o"]).arg(&tgz).arg(&url).status().map(|s| s.success()).unwrap_or(false);
     if !ok {
-        eprintln!("SKIP: cannot fetch {url} (offline?)");
+        test_fetch::skipped(&format!("cannot fetch {url} (offline?)"));
         let _ = std::fs::remove_file(&tgz);
         return None;
     }

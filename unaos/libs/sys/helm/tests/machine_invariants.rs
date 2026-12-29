@@ -88,6 +88,11 @@ fn rev(p: &Program) -> Review {
     review(p, &mill(), T)
 }
 
+/// The program and the machine a pass names; None for every other answer.
+fn named(v: &Verdict) -> Option<(u64, u64)> {
+    v.pass().map(|p| (p.digest(), p.machine()))
+}
+
 fn every_policy() -> Vec<Policy> {
     let mut v = Vec::new();
     for first_run in LEVELS {
@@ -133,7 +138,7 @@ fn g2_an_approved_digest_passes_and_a_changed_program_does_not() {
     let r = rev(&p);
     assert_eq!(gate(&r, &pol, &approved), Verdict::Ask(vec![Ask::FirstRun { digest: p.digest() }]));
     assert!(approve(&mut approved, p.digest(), "peter", 1_000));
-    assert_eq!(gate(&r, &pol, &approved), Verdict::Pass { digest: p.digest(), machine: mill().digest() });
+    assert_eq!(named(&gate(&r, &pol, &approved)), Some((p.digest(), mill().digest())));
     // The same program reviewed again still passes.
     assert!(gate(&rev(&safe(30.0)), &pol, &approved).is_pass());
     // One move changed: a new digest, asked again.
@@ -175,7 +180,7 @@ fn g3_never_refuses_the_ask_by_name() {
 #[test]
 fn g4_pass_level_drops_the_ask() {
     let pol = Policy { first_run: Level::Pass, tool_change: Level::Pass, power_above: Level::Pass };
-    assert_eq!(gate(&rev(&busy()), &pol, &Approved::default()), Verdict::Pass { digest: busy().digest(), machine: mill().digest() });
+    assert_eq!(named(&gate(&rev(&busy()), &pol, &Approved::default())), Some((busy().digest(), mill().digest())));
     let pol = Policy { tool_change: Level::Pass, ..Policy::default() };
     let p = busy();
     assert_eq!(
@@ -251,13 +256,13 @@ fn g8_a_pass_names_the_program_it_passed() {
     approve(&mut approved, q.digest(), "peter", 2);
     // The same asks on two programs: each pass names its own program, and the two passes differ.
     let (vp, vq) = (gate(&rev(&p), &pol, &approved), gate(&rev(&q), &pol, &approved));
-    assert_eq!(vp, Verdict::Pass { digest: p.digest(), machine: mill().digest() });
-    assert_eq!(vq, Verdict::Pass { digest: q.digest(), machine: mill().digest() });
+    assert_eq!(named(&vp), Some((p.digest(), mill().digest())));
+    assert_eq!(named(&vq), Some((q.digest(), mill().digest())));
     assert_ne!(vp, vq, "a pass for one program is not a pass for another");
     // A pass at the all-Pass levels still names the program it was issued for.
     let all = Policy { first_run: Level::Pass, tool_change: Level::Pass, power_above: Level::Pass };
     let b = busy();
-    assert_eq!(gate(&rev(&b), &all, &Approved::default()), Verdict::Pass { digest: b.digest(), machine: mill().digest() });
+    assert_eq!(named(&gate(&rev(&b), &all, &Approved::default())), Some((b.digest(), mill().digest())));
     // A review that names no program (its FirstRun removed) is Unbound, never a Pass, under every policy.
     let mut r = rev(&b);
     r.asks.retain(|a| !matches!(a, Ask::FirstRun { .. }));
@@ -294,8 +299,8 @@ fn g9_a_pass_names_the_machine_it_passed() {
     assert_eq!((ra.machine, rb.machine), (a.digest(), b.digest()), "the review names the machine it was made for");
     let pol = Policy::default();
     let (va, vb) = (gate(&ra, &pol, &approved), gate(&rb, &pol, &approved));
-    assert_eq!(va, Verdict::Pass { digest: p.digest(), machine: a.digest() });
-    assert_eq!(vb, Verdict::Pass { digest: p.digest(), machine: b.digest() });
+    assert_eq!(named(&va), Some((p.digest(), a.digest())));
+    assert_eq!(named(&vb), Some((p.digest(), b.digest())));
     assert_ne!(va, vb, "a pass for one machine is not a pass for another");
 
     // The setup and the state are not the machine: the identity holds through them.

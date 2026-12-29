@@ -13,6 +13,8 @@
 //!    three with the server seeing the alert.
 
 mod support;
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -46,9 +48,11 @@ fn cache_dir() -> PathBuf {
     d
 }
 
-/// GETs `url` with the system curl into a cache; None when offline / unreachable.
+/// `url`'s file from the cache, else fetched into it with the system curl, only with `UNAOS_TEST_FETCH=1` (LEDGER SR10575); None, and
+/// the test noted as skipped, otherwise.
 fn fetch(url: &str) -> Option<Vec<u8>> {
     if offline() {
+        test_fetch::skipped(&format!("{url}: CRYPTO_OFFLINE or TLSCORE_OFFLINE set"));
         return None;
     }
     let name: String = url.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' }).collect();
@@ -56,8 +60,12 @@ fn fetch(url: &str) -> Option<Vec<u8>> {
     if let Ok(b) = std::fs::read(&path) {
         return Some(b);
     }
+    if !test_fetch::may_fetch(url) {
+        return None;
+    }
     let out = Command::new("curl").args(["-gsSfL", "--max-time", "30", url]).output().ok()?;
     if !out.status.success() {
+        test_fetch::skipped(&format!("could not fetch {url} (offline?)"));
         return None;
     }
     std::fs::write(&path, &out.stdout).ok()?;

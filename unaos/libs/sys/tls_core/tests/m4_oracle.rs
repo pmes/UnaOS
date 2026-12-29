@@ -1,8 +1,10 @@
 //! M4 — ORACLE. A real TLS 1.3 server that is not ours (Python `ssl` = OpenSSL) on localhost, with a CA + chain
 //! generated here (Python `cryptography` if usable, else the `openssl` CLI; skipped with a message if neither),
-//! and — when online — three public hosts verified against the Mozilla bundle.
+//! and — only with `UNAOS_TEST_FETCH=1` — public hosts verified against the Mozilla bundle.
 
 mod common;
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 use common::*;
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -315,6 +317,9 @@ fn get_inner(host: &str, store: &TrustStore, seen: &std::cell::RefCell<Vec<Vec<u
 
 #[test]
 fn oracle_public_hosts() {
+    if !test_fetch::may_fetch("a handshake with nine public hosts") {
+        return;
+    }
     let bundle = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../system/trust/roots.pem");
     let Ok(text) = std::fs::read_to_string(&bundle) else {
         println!("PUBLIC SKIPPED: system/trust/roots.pem absent (run tools/trust-bundle)");

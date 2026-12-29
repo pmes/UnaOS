@@ -151,11 +151,36 @@ impl Approved {
 // pumps a `Pass` only for the program whose digest it carries. VUG-HELM-BIND-MACHINE (SR498): the pass names the
 // machine too, read from the review's own `machine` (`make_core::Machine::digest`, identity only, never the setup);
 // Comscan's desk refuses a pass naming any machine but the one it declared.
+/// What a pass names: the program and the machine it was given for. COMSCAN-VERDICT-SEALED (LEDGER SR10576): only [`gate`] makes one;
+/// the fields are private and there is no constructor, so a pass written by hand does not compile.
+///
+/// ```compile_fail,E0451
+/// fn forge(p: &make_core::Program, m: &make_core::Machine) -> helm::machine::Verdict {
+///     helm::machine::Verdict::Pass(helm::machine::Pass { digest: p.digest(), machine: m.digest() })
+/// }
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pass {
+    digest: u64,
+    machine: u64,
+}
+
+impl Pass {
+    /// The program's `make_core::Program::digest`.
+    pub fn digest(&self) -> u64 {
+        self.digest
+    }
+    /// The machine's `make_core::Machine::digest`.
+    pub fn machine(&self) -> u64 {
+        self.machine
+    }
+}
+
 /// The gate's answer. Comscan pumps on `Pass` for the program it names and nothing else.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Verdict {
     /// Nothing refuses and nothing is left to ask, for the program with this digest on the machine with this identity.
-    Pass { digest: u64, machine: u64 },
+    Pass(Pass),
     /// A person must confirm these, in review order.
     Ask(Vec<Ask>),
     /// The machine's refusals (never overridable) and the asks the policy holds at [`Level::Never`], both by name.
@@ -168,7 +193,15 @@ pub enum Verdict {
 impl Verdict {
     /// `true` only for [`Verdict::Pass`].
     pub fn is_pass(&self) -> bool {
-        matches!(self, Verdict::Pass { .. })
+        self.pass().is_some()
+    }
+
+    /// The program and the machine a [`Verdict::Pass`] names.
+    pub fn pass(&self) -> Option<Pass> {
+        match self {
+            Verdict::Pass(p) => Some(*p),
+            _ => None,
+        }
     }
 }
 
@@ -199,7 +232,7 @@ pub fn gate(review: &Review, policy: &Policy, approved: &Approved) -> Verdict {
         return Verdict::Ask(asks);
     }
     match reviewed_digest(review) {
-        Some(digest) => Verdict::Pass { digest, machine: review.machine },
+        Some(digest) => Verdict::Pass(Pass { digest, machine: review.machine }),
         None => Verdict::Unbound,
     }
 }

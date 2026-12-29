@@ -4,6 +4,8 @@
 //! suite is the client-side counterpart, written from RFC 5246 / 7627 / 5746 / 8446 §4.1.3.
 
 mod support;
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 use support::*;
 
 use std::sync::{Arc, Mutex};
@@ -117,13 +119,16 @@ fn downgrade_sentinel_is_present_and_accepted_by_a_12_only_client() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// ONLINE (skipped without HTTPS_PROXY or the egress CA): the public path with a TLS-1.2-ONLY client. No
+/// ONLINE (only with `UNAOS_TEST_FETCH=1`; skipped without HTTPS_PROXY or the egress CA): the public path with a TLS-1.2-ONLY client. No
 /// 1.2-only public host is reachable here (badssl.com is refused by the egress policy, and every allowed host is
 /// re-terminated by the egress gateway), so this proves the next best thing: a 1.2-only handshake with a real,
 /// non-local TLS stack — the gateway's — verified against its CA (never in place of Mozilla), and a real HTTP
 /// answer from api.anthropic.com through it.
 #[test]
 fn online_tls12_only_through_the_egress_gateway() {
+    if !test_fetch::may_fetch("an answer of api.anthropic.com by way of HTTPS_PROXY") {
+        return;
+    }
     use std::io::{Read, Write};
     let Ok(proxy) = std::env::var("HTTPS_PROXY").or_else(|_| std::env::var("https_proxy")) else {
         println!("ONLINE SKIPPED: no HTTPS_PROXY");

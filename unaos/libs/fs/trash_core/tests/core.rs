@@ -272,3 +272,41 @@ fn restore_refuses_occupied_or_gone_origin() {
     m.unlink("/home/una/d").unwrap();
     assert!(restore(&mut m, H, "f").unwrap_err().contains("is gone"));
 }
+
+// TRASH-INDEX-NAME (SR10577) and TRASH-INDEX-STALE (SR10578), the two faults of the index store found by MATRIX-BUS (matrixbus/for-bench.md, 3).
+
+#[test]
+fn a_file_named_as_the_index_keeps_its_words_and_comes_back() {
+    for ci in [false, true] {
+        let mut m = Mem::new(false, ci);
+        m.file("/home/una/.index", b"a person's words");
+        let name = trash(&mut m, &cx(9), "/home/una/.index").unwrap();
+        assert_eq!(name, ".index~1", "never the index itself");
+        assert_eq!(m.read_file("/home/una/.Trash/.index~1").unwrap(), b"a person's words");
+        assert_eq!(m.read_file("/home/una/.Trash/.index").unwrap(), b"/home/una/.index\t.index~1\t9\n");
+        assert_eq!(restore(&mut m, H, &name).unwrap(), "/home/una/.index");
+        assert_eq!(m.read_file("/home/una/.index").unwrap(), b"a person's words");
+    }
+}
+
+#[test]
+fn a_line_of_a_thing_removed_by_hand_does_not_send_the_next_one_to_its_place() {
+    let mut m = Mem::new(false, false);
+    m.put("/home/una/new", true);
+    m.file("/home/una/a.txt", b"old");
+    m.file("/home/una/b.txt", b"b");
+    trash(&mut m, &cx(1), "/home/una/a.txt").unwrap();
+    trash(&mut m, &cx(2), "/home/una/b.txt").unwrap();
+    m.unlink("/home/una/.Trash/a.txt").unwrap();
+    m.file("/home/una/new/a.txt", b"new");
+    assert_eq!(trash(&mut m, &cx(3), "/home/una/new/a.txt").unwrap(), "a.txt");
+    assert_eq!(m.read_file("/home/una/.Trash/.index").unwrap(), b"/home/una/b.txt\tb.txt\t2\n/home/una/new/a.txt\ta.txt\t3\n");
+    assert_eq!(restore(&mut m, H, "a.txt").unwrap(), "/home/una/new/a.txt");
+    assert!(!m.has("/home/una/a.txt"));
+
+    // An index written before the cure, both lines in it: the last one is the thing that is there, and both go with it.
+    trash(&mut m, &cx(4), "/home/una/new/a.txt").unwrap();
+    m.write_file("/home/una/.Trash/.index", b"/home/una/a.txt\ta.txt\t1\n/home/una/b.txt\tb.txt\t2\n/home/una/new/a.txt\ta.txt\t4\n").unwrap();
+    assert_eq!(restore(&mut m, H, "a.txt").unwrap(), "/home/una/new/a.txt");
+    assert_eq!(entries(&mut m, H).iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["b.txt"]);
+}

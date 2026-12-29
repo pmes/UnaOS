@@ -102,7 +102,11 @@ fn target_dir() -> PathBuf {
 /// so eleven of twelve directories printed "skipped (no checkout, offline)" and PASSED with nothing run.
 fn locate() -> Option<PathBuf> {
     static ROOT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    ROOT.get_or_init(locate_once).clone()
+    let root = ROOT.get_or_init(locate_once).clone();
+    if root.is_none() {
+        loopback::test_fetch::skipped("the web-platform-tests are not here, and are fetched only with UNAOS_TEST_FETCH=1");
+    }
+    root
 }
 
 fn locate_once() -> Option<PathBuf> {
@@ -128,7 +132,7 @@ fn locate_once() -> Option<PathBuf> {
     if t.join("dom/nodes").is_dir() && t.join("resources/testharness.js").is_file() && complete(&t) {
         return Some(t);
     }
-    if !loopback::may_fetch() { return None; } // SR1885: a test fetches nothing unless a person says so
+    if !loopback::test_fetch::allowed() { return None; } // SR1885: a test fetches nothing unless a person says so
     let _ = std::fs::create_dir_all(&t);
     let ok = git(&["init", "-q"])
         && git(&["config", "core.sparseCheckout", "true"])

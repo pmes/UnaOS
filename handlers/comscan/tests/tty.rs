@@ -7,6 +7,9 @@
 
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
+mod helm_pass;
+use helm_pass::pass_for;
+
 use std::ffi::CStr;
 use std::fs::File;
 use std::io::{Read, Write};
@@ -16,7 +19,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use bandy::{Origin, PumpEvent}; // VUGCOMSCANTTYUSBID (SR529): the desk road for the renamed-node redial
-use comscan::pump::{Opener, PumpDesk, Verdict, digest_hex};
+use comscan::pump::{Opener, PumpDesk, digest_hex};
 use comscan::tty::{Baud, CANDIDATES, Flow, Port, Refusal, list, list_in, opener, refusal_of};
 use comscan::tty::{USB_SCHEME, UsbId, enumerate, identify_in, opener_in, usb_id};
 use make_core::gcode::Dialect;
@@ -444,7 +447,7 @@ fn the_redial_after_a_renamed_node_relinks_the_same_device() {
     let p = program();
     let mut desk = PumpDesk::new(machine());
     desk.identify_by(identify_in(sys.clone()));
-    let pass = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let pass = pass_for(&p, &machine());
     let digest = desk.arm(&pass, &p, GRBL).expect("armed by a pass");
     let mut open = opener_in(sys.clone(), dev.clone(), Baud::B115200, Flow::None);
     // Both fakes keep silent until the soft reset: open_flow's tcflush drops a banner said before the open, and the
@@ -537,7 +540,7 @@ fn the_first_tty_open_keeps_the_controllers_answer_to_the_hello() {
     let want = Pump::from_program(&p, GRBL).unwrap().lines().to_vec();
     let mut desk = PumpDesk::new(machine());
     desk.hello_within(comscan::tty::READY_WAIT);
-    let pass = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let pass = pass_for(&p, &machine());
     let digest = desk.arm(&pass, &p, GRBL).expect("armed by a pass");
     let mut open = opener(Baud::B115200, Flow::None);
     // Silent until the soft reset: open_flow's tcflush drops a banner said before the open.
@@ -642,7 +645,7 @@ fn a_marlin_start_on_the_host_composition_says_m115_and_streams() {
     let want = Pump::from_program(&p, MARLIN).unwrap().lines().to_vec();
     // THE host composition (tty at 115200, no flow, the hello on): no dialect bound, each open is handed its PumpStart's.
     let (mut desk, mut open) = comscan::pump::host_parts(machine());
-    let pass = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let pass = pass_for(&p, &machine());
     let digest = desk.arm(&pass, &p, MARLIN).expect("armed by a pass");
     let fake = fake_marlin(m, want.len());
     let start = PumpEvent::PumpStart {
@@ -715,7 +718,7 @@ fn a_lost_grbl_homes_and_jogs_on_the_relinked_port() {
     let p = program();
     let mut desk = PumpDesk::new(machine());
     desk.identify_by(identify_in(sys.clone()));
-    let pass = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let pass = pass_for(&p, &machine());
     let digest = desk.arm(&pass, &p, GRBL).expect("armed by a pass");
     let mut open = opener_in(sys.clone(), dev.clone(), Baud::B115200, Flow::None);
     // Silent until the soft reset (open_flow's tcflush drops a banner said before the open), as the renamed-node test.
@@ -859,7 +862,7 @@ fn fake_grbl_alarm_with(mut m: File, alarm_at: usize, envelope: &'static [u8], s
 fn started_desk(path: &Path) -> (PumpDesk, Box<Opener>) {
     let p = program();
     let mut desk = PumpDesk::new(machine());
-    let pass = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let pass = pass_for(&p, &machine());
     let digest = desk.arm(&pass, &p, GRBL).expect("armed by a pass");
     let mut open = opener(Baud::B115200, Flow::None);
     let start = PumpEvent::PumpStart {
@@ -1114,7 +1117,7 @@ fn a_marlin_halt_then_stop_sends_m999() {
     let p = program();
     let want = Pump::from_program(&p, MARLIN).unwrap().lines().to_vec();
     let mut desk = PumpDesk::new(machine());
-    let pass = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let pass = pass_for(&p, &machine());
     let digest = desk.arm(&pass, &p, MARLIN).expect("armed by a pass");
     let mut open = opener(Baud::B115200, Flow::None);
     let fake = fake_marlin_halted(m, 2);
@@ -1150,7 +1153,7 @@ fn a_differing_envelope_is_said_once_at_the_start() {
     let want = Pump::from_program(&p, GRBL).unwrap().lines().to_vec();
     let mut desk = PumpDesk::new(machine());
     desk.hello_within(comscan::tty::READY_WAIT); // VUGCOMSCANENVELOPEREADON (SR597): the read is on by default and rides the hello
-    let pass = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let pass = pass_for(&p, &machine());
     let digest = desk.arm(&pass, &p, GRBL).expect("armed by a pass");
     let mut open = opener(Baud::B115200, Flow::None);
     let fake = fake_grbl_as(m, true, want.len(), VER_A);
@@ -1215,7 +1218,7 @@ fn a_jog_is_bounded_by_the_tighter_of_the_declared_and_the_read_travel() {
     let p = program();
     let mut desk = PumpDesk::new(machine());
     desk.hello_within(comscan::tty::READY_WAIT);
-    let pass = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let pass = pass_for(&p, &machine());
     let digest = desk.arm(&pass, &p, GRBL).expect("armed by a pass");
     let mut open = opener(Baud::B115200, Flow::None);
     let fake1 = fake_grbl(m1, true, 2);
@@ -1327,7 +1330,7 @@ fn a_relink_reads_the_controllers_travel_again_and_says_a_changed_one() {
     let p = program();
     let mut desk = PumpDesk::new(machine());
     desk.hello_within(comscan::tty::READY_WAIT);
-    let pass = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let pass = pass_for(&p, &machine());
     let digest = desk.arm(&pass, &p, GRBL).expect("armed by a pass");
     let mut open = opener(Baud::B115200, Flow::None);
     let fake1 = fake_grbl(m1, true, 2);
@@ -1487,7 +1490,7 @@ fn a_declared_x_travel_bounds_the_jog_from_the_start() {
     let who = || Origin::LocalUser("una".to_string());
     let p = program();
     let mut desk = PumpDesk::new(machine());
-    let before = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let before = pass_for(&p, &machine());
     desk.arm(&before, &p, GRBL).expect("armed for the machine before the declare");
     let mut open = opener(Baud::B115200, Flow::None);
 
@@ -1503,7 +1506,7 @@ fn a_declared_x_travel_bounds_the_jog_from_the_start() {
         matches!(desk.arm(&before, &p, GRBL), Err(comscan::pump::Refused::WrongMachine { .. })),
         "a pass naming the machine before no longer arms"
     );
-    let pass = Verdict::Pass { digest: p.digest(), machine: desk.machine().digest() };
+    let pass = pass_for(&p, desk.machine());
     let digest = desk.arm(&pass, &p, GRBL).expect("armed by a pass naming the declared machine");
 
     // The start road reads the declared dialect first.
@@ -1582,7 +1585,7 @@ fn a_start_says_the_travel_typed_and_the_card_reads_it() {
     let want = Pump::from_program(&p, GRBL).unwrap().lines().to_vec();
     let mut desk = PumpDesk::new(machine());
     desk.hello_within(comscan::tty::READY_WAIT);
-    let pass = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let pass = pass_for(&p, &machine());
     let digest = desk.arm(&pass, &p, GRBL).expect("armed by a pass");
     let mut open = opener(Baud::B115200, Flow::None);
     // The fake's `$$` says X 200 / Y 350 / Z 110 against the declared 350 / 350 / 110.
@@ -1734,12 +1737,12 @@ fn a_desk_reads_the_declared_machine_from_principia_at_start_and_bounds_the_jog(
     let fake = fake_grbl_alarm(m, usize::MAX);
     let who = || Origin::LocalUser("una".to_string());
     let p = program();
-    let before = Verdict::Pass { digest: p.digest(), machine: machine().digest() };
+    let before = pass_for(&p, &machine());
     assert!(
         matches!(desk.arm(&before, &p, GRBL), Err(comscan::pump::Refused::WrongMachine { .. })),
         "a pass naming the machine at new does not arm: the store's machine is in force"
     );
-    let pass = Verdict::Pass { digest: p.digest(), machine: desk.machine().digest() };
+    let pass = pass_for(&p, desk.machine());
     let digest = desk.arm(&pass, &p, GRBL).expect("armed by a pass naming the machine from the store");
     let mut open = opener(Baud::B115200, Flow::None);
     let start = PumpEvent::PumpStart { principal: who(), program: digest_hex(digest), dialect: "grbl".to_string(), port: path.to_str().unwrap().to_string() };

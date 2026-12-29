@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //! Shared KAT plumbing: the vector cache (fetched at test time with `curl` from the URLs in
-//! `tests/vectors.txt`, verified by `sha256sum`; offline => the caller prints SKIP), an IVF reader,
+//! `tests/vectors.txt`, only with `UNAOS_TEST_FETCH=1`, verified by `sha256sum`; else the test is noted as skipped), an IVF reader,
 //! and an MD5 (RFC 1321) for the reference decoder's per-frame I420 digests.
 #![allow(dead_code)]
 
 use std::path::PathBuf;
 use std::process::Command;
+
+#[path = "../../../../test_fetch.rs"]
+mod test_fetch;
 
 pub fn cache_dir() -> PathBuf {
     std::env::var_os("VP8_VECTORS").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("vp8-vectors"))
@@ -33,16 +36,19 @@ pub fn load(rel: &str) -> Option<Vec<u8>> {
     if path.exists() && sha256(&path).as_deref() == Some(sum.as_str()) {
         return std::fs::read(&path).ok();
     }
+    if !test_fetch::may_fetch(rel) {
+        return None;
+    }
     std::fs::create_dir_all(path.parent()?).ok()?;
     let part = path.with_extension("part");
     let ok = Command::new("curl").args(["-sSfL", "--retry", "2", "-o"]).arg(&part).arg(&url).status().map(|s| s.success()).unwrap_or(false);
     if !ok {
-        eprintln!("SKIP {rel}: fetch failed (offline?)");
+        test_fetch::skipped(&format!("{rel}: fetch failed (offline?)"));
         let _ = std::fs::remove_file(&part);
         return None;
     }
     if sha256(&part).as_deref() != Some(sum.as_str()) {
-        eprintln!("SKIP {rel}: sha256 mismatch");
+        test_fetch::skipped(&format!("{rel}: sha256 mismatch"));
         let _ = std::fs::remove_file(&part);
         return None;
     }

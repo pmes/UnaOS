@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //! Shared KAT plumbing: the vector cache (fetched at test time with `curl` from the URLs in
-//! `tests/vectors.txt`, verified by `sha256sum` against the listed digest; offline => the caller
-//! prints SKIP), the JVT conformance package layout (a zip holding the bitstream and the reference
+//! `tests/vectors.txt`, only with `UNAOS_TEST_FETCH=1`, verified by `sha256sum` against the listed digest; else
+//! the test is noted as skipped), the JVT conformance package layout (a zip holding the bitstream and the reference
 //! decoder's YUV output, unpacked with `unzip`), and the frame-by-frame comparison.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+#[path = "../../../../test_fetch.rs"]
+mod test_fetch;
 
 pub fn cache_dir() -> PathBuf {
     std::env::var_os("H264_VECTORS").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("h264-vectors"))
@@ -51,17 +54,20 @@ pub fn fetch_in(list: &str, cache: PathBuf, rel: &str) -> Option<PathBuf> {
             _ => {}
         }
     }
+    if !test_fetch::may_fetch(rel) {
+        return None;
+    }
     std::fs::create_dir_all(path.parent()?).ok()?;
     let part = path.with_extension("part");
     let ok = Command::new("curl").args(["-sSfL", "--retry", "2", "-o"]).arg(&part).arg(&url).status().map(|s| s.success()).unwrap_or(false);
     if !ok {
-        eprintln!("SKIP {rel}: fetch failed (offline?)");
+        test_fetch::skipped(&format!("{rel}: fetch failed (offline?)"));
         let _ = std::fs::remove_file(&part);
         return None;
     }
     let got = sha256(&part);
     if pinned && got.as_deref() != Some(sum.as_str()) {
-        eprintln!("SKIP {rel}: sha256 mismatch ({got:?})");
+        test_fetch::skipped(&format!("{rel}: sha256 mismatch ({got:?})"));
         let _ = std::fs::remove_file(&part);
         return None;
     }
@@ -155,7 +161,7 @@ pub fn unpack(zip: &Path, rel: &str) -> Option<Vec<PathBuf>> {
     if !dir.exists() {
         let ok = Command::new("unzip").args(["-o", "-q"]).arg(zip).arg("-d").arg(&dir).status().map(|s| s.success()).unwrap_or(false);
         if !ok {
-            eprintln!("SKIP {rel}: unzip failed");
+            test_fetch::skipped(&format!("{rel}: unzip failed"));
             let _ = std::fs::remove_dir_all(&dir);
             return None;
         }

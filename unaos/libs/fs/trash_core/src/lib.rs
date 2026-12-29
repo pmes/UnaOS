@@ -310,7 +310,9 @@ pub fn trash(fs: &mut impl TrashFs, cx: &Ctx, path: &str) -> Result<String, Stri
     let short = fs.short_names(lf);
     let mut name = lf.to_string();
     let mut n = 0u32;
-    while fs.stat(&join(&td, &name)).is_some() {
+    let st = store(fs, home);
+    // TRASH-INDEX-NAME (SR10577): on the index store INDEX is the record's own name, there or not, so a file called that takes the next one.
+    while (st == Store::Index && eq(ci, &name, INDEX)) || fs.stat(&join(&td, &name)).is_some() {
         n += 1;
         if n > 99 {
             return Err("too-many-collisions".into());
@@ -318,7 +320,7 @@ pub fn trash(fs: &mut impl TrashFs, cx: &Ctx, path: &str) -> Result<String, Stri
         name = collision_name(lf, n, short);
     }
     let dst = join(&td, &name);
-    match store(fs, home) {
+    match st {
         Store::Attrs => {
             // The record goes ON the object first, then the rekeying rename: a failure between the two
             // leaves a stamped object outside the Trash, which the scoped query ignores and the strip
@@ -333,6 +335,14 @@ pub fn trash(fs: &mut impl TrashFs, cx: &Ctx, path: &str) -> Result<String, Stri
             }
         }
         Store::Index => {
+            // Nothing of this name is in the Trash, so a line that names it is of a thing removed by hand: it goes, or `restore` would
+            // put the new thing where the old one was (TRASH-INDEX-STALE, SR10578).
+            let mut es = entries(fs, home);
+            let n = es.len();
+            es.retain(|e| !eq(ci, &e.name, &name));
+            if es.len() < n {
+                fs.write_file(&index_path(home), render_index(&es).as_bytes()).map_err(|why| format!("index: {why}"))?;
+            }
             fs.rename(path, &dst)?;
             let e = Entry { orig: path.to_string(), name: name.clone(), when: cx.now, by: String::new(), id: None };
             if let Err(why) = fs.append_file(&index_path(home), render_index(&[e]).as_bytes()) {
@@ -348,7 +358,8 @@ pub fn trash(fs: &mut impl TrashFs, cx: &Ctx, path: &str) -> Result<String, Stri
 pub fn restore(fs: &mut impl TrashFs, home: &str, name: &str) -> Result<String, String> {
     let ci = fs.case_insensitive();
     let mut es = entries(fs, home);
-    let i = es.iter().position(|e| eq(ci, &e.name, name)).ok_or_else(|| String::from("not-in-trash"))?;
+    // The last line of a name is the thing that is there: an index written before SR10578 may hold an older one of a thing long gone.
+    let i = es.iter().rposition(|e| eq(ci, &e.name, name)).ok_or_else(|| String::from("not-in-trash"))?;
     let orig = es[i].orig.clone();
     let pd = parent(&orig);
     match fs.stat(pd) {
@@ -370,7 +381,7 @@ pub fn restore(fs: &mut impl TrashFs, home: &str, name: &str) -> Result<String, 
         }
         None => {
             fs.rename(&cur, &orig)?;
-            es.remove(i);
+            es.retain(|e| !eq(ci, &e.name, name)); // the thing is out: older lines of its name are of nothing
             fs.write_file(&index_path(home), render_index(&es).as_bytes())?;
         }
     }

@@ -9,10 +9,14 @@
 //! `audio_core`'s own file decode, exactly. `+av` vectors also keep the video oracle: every
 //! presented pts within one frame of Chromium's mediaTime, same count, with audio now driving
 //! the clock. MP3 in MP4 is made here (demux_core's writer, the frames of `sfx.mp3`) and judged
-//! by Chromium too. Offline, or without node/Chromium, a vector is SKIPPED loudly.
+//! by Chromium too. A vector is fetched only with `UNAOS_TEST_FETCH=1` (LEDGER SR10575); without it, or without
+//! node/Chromium, it is SKIPPED loudly.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -51,10 +55,13 @@ fn sha256(p: &Path) -> String {
 fn fetch(v: &V) -> Option<PathBuf> {
     let p = cache().join(&v.name);
     if !p.exists() {
+        if !test_fetch::may_fetch(&v.name) {
+            return None;
+        }
         let tmp = p.with_extension("part");
         let ok = Command::new("curl").args(["-sSfL", "-m", "120", "-o"]).arg(&tmp).arg(&v.url).status().map(|s| s.success()).unwrap_or(false);
         if !ok {
-            eprintln!("SKIP {}: not fetched (offline?)", v.name);
+            test_fetch::skipped(&format!("{}: not fetched (offline?)", v.name));
             return None;
         }
         std::fs::rename(&tmp, &p).ok()?;
@@ -194,7 +201,7 @@ fn compressed_tracks_play_as_chromium_decodes_them() {
             jobs.iter().position(|(q, _)| q == p).and_then(|i| refs[i].clone())
         };
         let Some(reference) = reference else {
-            eprintln!("SKIP {}: no Chromium reference", v.name);
+            test_fetch::skipped(&format!("{}: no Chromium reference", v.name));
             continue;
         };
         let played = cache().join("oracle").join(format!("{}.played.f32", v.name));

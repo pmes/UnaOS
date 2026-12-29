@@ -6,7 +6,7 @@
 //!   followed with the cookie sent back, 307 keeping a POST body, a paced SSE stream arriving in pieces,
 //!   keep-alive reuse (one TCP connection for many requests), HEAD, and the refusals (foreign root, wrong name).
 //! * The same server in plain HTTP.
-//! * ONLINE (only with AETHER_TEST_FETCH=1, and skipped offline): the real api.anthropic.com — through the egress CA bundle it verifies and the
+//! * ONLINE (only with UNAOS_TEST_FETCH=1, and skipped offline): the real api.anthropic.com — through the egress CA bundle it verifies and the
 //!   Messages API answers 401 without a key; against the Mozilla bundle the egress gateway's re-terminated
 //!   chain is refused `cert-unknown-issuer` (or, on a clean path, verified and 401). And a CONNECT tunnel through
 //!   the session's HTTPS proxy to a public host.
