@@ -59,7 +59,8 @@ Smallest cure: in `mime_of`, `(p as u64).checked_add(size)` and stop when there 
 ## pixel_core, raw_core (linked by the kernel), still_core (not linked by the kernel)
 
 Run: `cargo test -p pixel_core --test sizes_pixel -- --ignored`, `-p raw_core --test sizes_raw`, `-p still_core --features tiff --test sizes_still`.
-Red as committed: `picture-red-dev.txt` (9 of 9), a dev build only.
+Red as committed: `picture-red-dev.txt` (9 of 9). Release-like: `picture-red-release-like.txt` (6 of 9: the three
+sums wrap quietly, and the raw frame without bytes is no hang there but is still answered with a whole picture).
 
 | row | place | field | file | ceiling | what happens | test |
 |---|---|---|---|---|---|---|
@@ -77,3 +78,30 @@ An allocation that runs out here is answered, not aborted; on a Linux host with 
 Nesting: none of these readers recurses into the file's own structure (raw_core's IFD queue is held to 16).
 
 icc_core was read whole: every count is held to the tag's bytes, tags to 100, a CLUT to 2^24 entries, and nothing recurses. No finding.
+
+## font_core (linked by the kernel), type_core
+
+Run: `cargo test -p font_core --test sizes_font -- --ignored`. Red as committed: `font-red-dev.txt` (8 of 8), `font-red-release-like.txt` (7 of 8).
+
+| row | place | field | file | ceiling | what happens | test |
+|---|---|---|---|---|---|---|
+| SR2068 | glyf.rs:234 (`load_raw`, :369, the same) | components a glyph, by level | 2,272 B | 64 MiB | hang | a_compound_of_compounds_is_bounded |
+| SR2068 | ot.rs:634 (`apply_records`), :338 | LookupRecord count, by level | 1,122 B | 64 MiB | hang | a_lookup_that_calls_itself_is_bounded |
+| SR2068 | ot.rs:377 | Sequence glyphCount, by lookup | 2,332 B | 256 MiB | hang (each splice moves the whole run), then memory | one_letter_does_not_become_a_billion_glyphs |
+| SR2068 | raster.rs:110 | points, by rows | 195,238 B | 64 MiB | hang | a_zigzag_of_small_units_is_bounded |
+| SR2069 | layout.rs:195, :287 | featureIndexCount by lookupIndexCount | 131,392 B | 256 MiB | abort | a_feature_named_twice_is_listed_once |
+| SR2069 | cmap.rs:84 (`for_each`) | numGroups by range | 60,224 B | 256 MiB | abort | overlapping_cmap_groups_are_listed_once |
+| SR2069 | name.rs:64 | name count by length | 96,202 B | 256 MiB | abort (release-like), hang (dev) | names_over_the_same_bytes_are_bounded |
+| SR2069 | raster.rs:302-305, :327-330 | a path's box | (direct call) | 16 MiB | panic in dev only | a_path_past_the_integers_has_no_bitmap |
+
+"hang" means stopped at 10 s. Who hands it a foreign font, by reading: handlers/aether/src/fonts/webfont.rs:252 and :417 (a page's web font),
+unaos/libs/web/pdf_core/src/font/{dict,glyphs}.rs (an embedded font), libs/text_host/src/db.rs (fonts installed on the host),
+unaos/crates/kernel/src/video/text.rs:713, :795, :1034 (a face on the volume).
+
+Nesting: compound glyphs 8, lookups 6, CFF and Type 1 subroutines 10 with a count of 100,000 operations. The first two have a depth and no
+count, which is the fault above; the last two have both and are right.
+
+Read, slow but not tested: `ItemVariationStore::delta` walks up to 65,535 regions for each glyph's advance; `Gvar::deltas` lets 4,095 tuples of
+size 0 read the same deltas. Not read: hint/autofit.rs and hint/cff_hint.rs (4,254 lines), and the Unicode tables.
+
+type_core was read whole: magics, an extension table and text heads over the bytes in hand. No count of the file sizes anything. No finding.
