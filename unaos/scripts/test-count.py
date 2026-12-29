@@ -170,6 +170,8 @@ def run_all(logs, extra):
     os.makedirs(tmp, exist_ok=True)
     env = {**os.environ, **PLAIN, 'TMPDIR': os.environ.get('TMPDIR') or tmp}
     env.setdefault('CARGO_PROFILE_DEV_OPT_LEVEL', '2')  # the CAD crates solve in their tests: unoptimised, one of them takes most of an hour; debug_assertions stay on
+    env.setdefault('CARGO_PROFILE_DEV_DEBUG', '0')  # with debuginfo the test binaries of the tree are some 115 GB; a panic names its line without
+    env.setdefault('CARGO_INCREMENTAL', '0')
     env['GIT_CEILING_DIRECTORIES'] = env['TMPDIR']  # a test's folder that is no repository must not be taken for this one
     try:
         todo, bare = crates(root)

@@ -54,7 +54,7 @@ pub fn skipped(why: &str) {
 /// lost a face which is here must fail its test, not have it noted as NOT RUN (SR10581).
 pub fn font_here(family: &str) -> bool {
     let list = std::process::Command::new("fc-list").args(["--format", "%{family}\n"]).output();
-    if let Ok(o) = list && o.status.success() {
+    if let Some(o) = list.ok().filter(|o| o.status.success()) { // no let chain: crates of edition 2021 take this file too
         let all = String::from_utf8_lossy(&o.stdout).to_string();
         let mut names = all.split(['\n', ',']).map(str::trim).filter(|n| !n.is_empty());
         return if family.is_empty() { names.next().is_some() } else { names.any(|n| n.eq_ignore_ascii_case(family)) };
