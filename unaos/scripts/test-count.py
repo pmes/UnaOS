@@ -25,7 +25,11 @@ aether's loopback guard. No count is given then, however many tests failed by na
 with a #[test] in it that is neither among them nor in NOT_HOST is an error, not a silence. It keeps cargo's output of each crate in
 LOGDIR, the names of the failed and the not run in LOGDIR/names.txt, and prints, last:
 
-  host tests: passed=<p> not_run=<n> failed=<f> crates=<c>       [no_count=<k> (names), when some crate gave none]
+  host tests: passed=<p> not_run=<n> failed=<f> crates=<c>       [no_tests=<k> (names): crates with no test in them]
+                                                                 [no_count=<k> (names), when some crate gave none]
+
+It takes `--skip NAME` and no other argument: anything else is an error, so that a slip of the hand is never a smaller run that is
+green. What is skipped is counted, as not run. Cargo's colour and quiet settings are set here, not taken from the person's.
 
 Exit status: 0 nothing failed; 1 a test failed; 2 no count can be given (it did not build, a binary ended without its result or failed
 after it, or a NOT RUN line has no test that it can be of), and then no count line is printed. It sets no knob: nothing is fetched by it.
@@ -45,6 +49,10 @@ SKIP = re.compile(r'\bSKIP(PED)?\b|^skipped: ')
 FAILED = re.compile(r'^error: (?:doc)?test failed, to rerun pass (.*)')  # cargo's, right after the binary, for any end but 0
 ENDED = re.compile(r"^\s+process didn't exit successfully: .*\((.*)\)")  # cargo's, for any end but 0 and libtest's 101
 SAID = re.compile(r'^LOOPBACK-GUARD: FAILED')
+
+
+# The lines read here are cargo's plain ones: its own settings of these, from a config file or the environment, would hide them.
+PLAIN = {'CARGO_TERM_COLOR': 'never', 'CARGO_TERM_QUIET': 'false', 'CARGO_TERM_VERBOSE': 'false'}
 
 
 class NoCount(Exception):
@@ -132,11 +140,11 @@ HOST = {'unaos': ['unaos-builder', 'net', 'rast'], 'unaos/libs/media/temple_core
 FEATURES = {'gneiss_pal': 'av1,hevc,local-embed', 'http_core': 'host,h2', 'matrix-view': 'gtk', 'quartzite': 'gtk',
             'still_core': 'tiff', 'trackcolour_core': 'av1,h264'}
 # Folders with a #[test] that no host run can reach, and why.
-NOT_HOST = {'unaos/crates/kernel': 'no_std without exception; its tests are the lanes of ./arroyo'}
+NOT_HOST = {'unaos/crates/kernel': 'no_std without exception, so its three tests (sched_spread.rs) have no runner: QUEUE, KERNEL-TESTS-NO-RUNNER'}
 
 
 def crates(root):
-    """[(package, folder of its workspace)] of every host crate; NoCount when a test is in none of them."""
+    """[(package, folder of its workspace)] of every host crate, {those with no test target}; NoCount when a test is in none of them."""
     ask = subprocess.run(['cargo', 'metadata', '--no-deps', '--format-version', '1'], cwd=root, capture_output=True, text=True)
     if ask.returncode:
         raise NoCount('cargo metadata: ' + ask.stderr.strip())
@@ -148,23 +156,27 @@ def crates(root):
     stray = [t for t in tests if not any(t.startswith(h + '/') for h in homes)]
     if stray:
         raise NoCount('tests in no crate that is run (HOST, NOT_HOST): ' + ', '.join(stray))
-    return found
+    bare = {p['name'] for p in packages if not any(t['test'] or t['doctest'] for t in p['targets'])}
+    return found, bare
 
 
 def run_all(logs, extra):
+    if logs.startswith('-') or len(extra) % 2 or any(o != '--skip' or not n or n.startswith('-') for o, n in zip(extra[::2], extra[1::2])):
+        print(f'host tests: not run: the arguments are [LOGDIR] [--skip NAME]..., not {" ".join([logs, *extra])}')
+        return 2
     root = subprocess.run(['git', 'rev-parse', '--show-toplevel'], cwd=os.path.dirname(os.path.abspath(__file__)), capture_output=True, text=True, check=True).stdout.strip()
     logs = os.path.abspath(logs)
     tmp = os.path.join(logs, 'tmp')
     os.makedirs(tmp, exist_ok=True)
-    env = {**os.environ, 'TMPDIR': os.environ.get('TMPDIR') or tmp}
+    env = {**os.environ, **PLAIN, 'TMPDIR': os.environ.get('TMPDIR') or tmp}
     env.setdefault('CARGO_PROFILE_DEV_OPT_LEVEL', '2')  # the CAD crates solve in their tests: unoptimised, one of them takes most of an hour; debug_assertions stay on
     env['GIT_CEILING_DIRECTORIES'] = env['TMPDIR']  # a test's folder that is no repository must not be taken for this one
     try:
-        todo = crates(root)
+        todo, bare = crates(root)
     except NoCount as why:
         print(f'host tests: NO COUNT: {why}')
         return 2
-    total, none = [0, 0, 0], []
+    total, none, empty = [0, 0, 0], [], []
     with open(os.path.join(logs, 'names.txt'), 'w') as names:
         for crate, home in todo:
             cmd = ['cargo', 'test', '--no-fail-fast', '-p', crate, *(['--features', FEATURES[crate]] if crate in FEATURES else []), '--', '--show-output', *extra]
@@ -174,8 +186,8 @@ def run_all(logs, extra):
             with open(log, errors='replace') as f:
                 lines = f.readlines()
             try:
-                if not any(BINARY.match(line) for line in lines) and not rc:
-                    passed, not_run, failed = 0, {}, []  # a crate with no test target at all
+                if crate in bare and not rc:
+                    passed, not_run, failed = 0, {}, []
                 else:
                     passed, not_run, failed = count(crate, lines)
                 if rc and not failed:
@@ -190,9 +202,12 @@ def run_all(logs, extra):
                 names.write(f'NOT RUN {crate}::{name}: {why}\n')
             names.flush()
             print(f'{crate}: passed={passed} not_run={len(not_run)} failed={len(failed)}', flush=True)
+            if not (passed or not_run or failed):
+                empty.append(crate)
             for k, n in enumerate((passed, len(not_run), len(failed))):
                 total[k] += n
-    tail = f' no_count={len(none)} ({", ".join(none)})' if none else ''
+    tail = f' no_tests={len(empty)} ({", ".join(empty)})' if empty else ''
+    tail += f' no_count={len(none)} ({", ".join(none)})' if none else ''
     print(f'host tests: passed={total[0]} not_run={total[1]} failed={total[2]} crates={len(todo)}{tail}')
     return 2 if none else 1 if total[2] else 0
 
@@ -210,8 +225,11 @@ def main(argv):
     else:
         crate, args = argv[1], argv[2:]
         ours = args.index('--') if '--' in args else len(args)
+        if hides := [a for a in args if a in ('-q', '--quiet') or a.startswith('--color')]:
+            print(f'{crate}: not run: {" ".join(hides)} hides the lines that are counted')
+            return 2
         cmd = ['cargo', 'test', '--no-fail-fast', '-p', crate, *args[:ours], '--', '--show-output', *args[ours + 1:]]
-        run = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+        run = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', env={**os.environ, **PLAIN})
         lines = []
         for line in run.stdout:
             lines.append(line)

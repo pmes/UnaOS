@@ -15307,8 +15307,12 @@ case "${1:-}" in
         ;;
     host-tests|host_tests)
         # HOST-TESTS (LEDGER SR10581): every test of every host crate, a line each and one total; no test that did not run is a passed
-        # one. Long, so no part of `gates`. Fetches nothing unless a person sets UNAOS_TEST_FETCH=1. Logs: target/host-tests, or $2.
-        python3 "$WORKSPACE_DIR/scripts/test-count.py" --all "${2:-$WORKSPACE_DIR/target/host-tests}" "${@:3}"
+        # one. Long, so no part of `gates`. Fetches nothing unless a person sets UNAOS_TEST_FETCH=1. Logs: target/host-tests, or the
+        # first argument if it is no option. Then `--skip NAME`, as often as wanted; the counter refuses anything else.
+        shift
+        _htlogs="$WORKSPACE_DIR/target/host-tests"
+        case "${1--}" in -*) ;; *) _htlogs="$1"; shift ;; esac
+        python3 "$WORKSPACE_DIR/scripts/test-count.py" --all "$_htlogs" "$@"
         exit $?
         ;;
     build)
