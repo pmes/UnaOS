@@ -169,18 +169,25 @@ fn a_page_load() {
     }
     BODY.lock().unwrap().insert("/doc-p".into(), html);
     let page = rt().block_on(net::fetch_page(&format!("http://127.0.0.1:{port}/doc-p"))).expect("the page loads");
-    // SR2015: a module, and a script that says `crossorigin`, of another origin is asked for by the page itself, with CORS.
+    asked.lock().unwrap().extend(asked2.lock().unwrap().drain(..));
+    assert_eq!(came(&asked, &mut None, "/doc-p"), ALL, "the document a person asked for");
+    // Ahead of the page: all but a module, and a script that says `crossorigin`, of another origin (SR2015).
+    check(&asked, &mut None, &FROM_THE_PAGE, "p", want);
+    check(&asked, &mut None, &["css"], "anon", |_| [ALL, "-", "-"]);
+    check(&asked, &mut None, &["css", "script"], "cred", |_| [ALL, ALL, "none"]);
+    assert_eq!(["/own/module-p", "/own/script-anon"].map(|p| came(&asked, &mut None, p)), [ALL, ALL]);
+    let left = ["/site/module-p", "/site/script-anon", "/other/module-p", "/other/script-anon"];
+    assert!(!asked.lock().unwrap().iter().any(|a| left.contains(&a.1.as_str())), "asked for ahead of the page, without CORS");
+    // Those the page asks for itself, with CORS.
     let mut e = AetherEngine::new();
     e.load_page(page, true);
     let mut e = Some(e);
-    for path in ["/site/module-p", "/site/script-anon"] {
+    for path in &left[..2] {
         came(&asked2, &mut e, path);
     }
     asked.lock().unwrap().extend(asked2.lock().unwrap().drain(..));
-    assert_eq!(came(&asked, &mut e, "/doc-p"), ALL, "the document a person asked for");
-    check(&asked, &mut e, &[&FROM_THE_PAGE[..], &["module"]].concat(), "p", want);
-    check(&asked, &mut e, &["css", "script"], "anon", |_| [ALL, "-", "-"]);
-    check(&asked, &mut e, &["css", "script"], "cred", |_| [ALL, ALL, "none"]);
+    check(&asked, &mut e, &["module"], "p", want);
+    check(&asked, &mut e, &["script"], "anon", |_| [ALL, "-", "-"]);
 }
 
 const LATER: [&str; 10] = ["img", "css", "css-import", "font", "video", "audio", "track", "es", "escred", "ws"];
