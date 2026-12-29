@@ -956,7 +956,8 @@ into the page's ledger at its next request or script (`security::drain`). Proces
 - [ ] A page of the web reads files of this computer whose path it names: JSON whole, scripts run (SR2044, `js/host.rs`).
 - [ ] A frame of another site reads the whole address of the page around it, by the base of an empty frame in it (SR2049,
   `frame_identity.rs`).
-- [ ] Boxes nested 3,000 deep in a frame, or 20,000 deep in a page, end the whole program: a full stack is no panic (SR2051).
+- [ ] Boxes nested 3,000 deep in a frame, or 20,000 deep in a page, end the whole program: a full stack is no panic (SR2051,
+  `layout_core` `build_taffy_tree`; script makes any depth by itself).
 - [ ] A frame under a transform or a clip-path is pressed where it is not drawn; an inert one, and another site's under a modal
   dialog, are pressed (SR2054).
 - [ ] Two documents of nobody's origin in different sites' frames can send each other elsewhere (SR2046, `js/frames.rs`,

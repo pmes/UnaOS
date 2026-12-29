@@ -276,3 +276,19 @@ fn i_boxes_in_boxes_do_not_end_the_program() {
         .collect();
     assert!(ends.is_empty(), "the program ended by nested boxes in a {ends:?}");
 }
+
+/// A port that is given away takes with it what was sent to it (HTML 9.4.3, 9.4.5: its message queue moves along), however far that
+/// had come. Written so that no engine's pace decides: the message is on its way when the port goes, always.
+#[test]
+#[ignore = "LEDGER SR2052: a message on its way to a port is lost when the port is handed on"]
+fn c_a_port_takes_its_messages_along() {
+    let f = attr("<script>onmessage = e => { e.ports[0].onmessage = m => top.postMessage('the port heard ' + m.data, '*'); top.postMessage('has it', '*') }</script>");
+    let mut e = load(&format!("<iframe id=i sandbox=allow-scripts srcdoc=\"{f}\"></iframe>"));
+    eval(&mut e, "got.length = 0; var c = new MessageChannel(); c.port1.postMessage('one'); c.port1.postMessage('two'); i.contentWindow.postMessage(1, '*', [c.port2]); c.port1.postMessage('three'); 0");
+    let end = Instant::now() + Duration::from_secs(30);
+    while !eval(&mut e, "got.join()").contains("three") {
+        assert!(Instant::now() < end, "waited for the last message: {}", eval(&mut e, "got.join()"));
+        quiet(&mut e);
+    }
+    assert_eq!(eval(&mut e, "got.join()"), "null has it,null the port heard one,null the port heard two,null the port heard three");
+}
