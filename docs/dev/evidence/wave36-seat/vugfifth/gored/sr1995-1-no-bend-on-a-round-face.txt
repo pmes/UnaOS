@@ -1,0 +1,13 @@
+sr1995-1-no-bend-on-a-round-face
+unaos/libs/cad/brep_core/src/bool/split.rs
+- let Some(c) = info[d / 2].5 else { return (0.0, reach(&segs[d])) };
++ let Some(c) = info[d / 2].5.filter(|_| false) else { return (0.0, reach(&segs[d])) };
+cargo test -p brep_core --test tie_on_round
+rc=101 RED; undone, bytes the same (sha256 d336658b6198ffa8)
+
+test a_cove_that_runs_into_a_post ... FAILED
+thread 'a_cove_that_runs_into_a_post' (3483) panicked at unaos/libs/cad/brep_core/tests/tie_on_round.rs:81:69:
+called `Result::unwrap()` on an `Err` value: Contact { what: "tangent curves meet", a: Id(32), b: Id(32) }
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+error: test failed, to rerun pass `-p brep_core --test tie_on_round`
+error: 1 target failed:

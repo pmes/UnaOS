@@ -112,7 +112,7 @@ fn split_planar(
         segs.push(seg2(&fr, &w.curve, ta, tb)?);
         from.push(if fwd { w.v[0] } else { w.v[1] });
     }
-    let cycles = arrange(&segs, &from, k, face.id, tol)?;
+    let cycles = arrange(&segs, &from, None, k, face.id, tol)?;
     let cseg = |c: &Vec<usize>| -> Vec<Seg2> { c.iter().map(|&d| segs[d]).collect() };
     let areas: Vec<f64> = cycles.iter().map(|c| area2(&cseg(c))).collect();
     let pos_c: Vec<usize> = (0..cycles.len()).filter(|&c| areas[c] > 0.0).collect();
@@ -401,7 +401,7 @@ fn reach(s: &Seg2) -> f64 {
 /// THE dart arrangement (lifted unchanged out of `split_planar` by CUT-CURVED, LEDGER SR1559, so the cut cylinder road
 /// uses the same one): dart 2i runs piece i forward, 2i + 1 backward; `segs[d]` gives each dart's start direction and
 /// `from[d]` its start vertex; the result is the face cycles, each region on its darts' left.
-fn arrange(segs: &[Seg2], from: &[u32], k: usize, id: Id, tol: Tol) -> Result<Vec<Vec<usize>>, Refusal> {
+fn arrange(segs: &[Seg2], from: &[u32], bent: Option<&dyn Fn(usize) -> (f64, f64)>, k: usize, id: Id, tol: Tol) -> Result<Vec<Vec<usize>>, Refusal> {
     let nd = segs.len();
     // Outgoing darts per vertex, sorted counter-clockwise by the tangent angle at their start; two that leave along one tangent (a flat
     // running into the round it touches, CORNER-RIB) by how they bend from it, the one bending further left the later.
@@ -426,11 +426,21 @@ fn arrange(segs: &[Seg2], from: &[u32], k: usize, id: Id, tol: Tol) -> Result<Ve
                 y += 1;
             }
             if y - x > 1 {
+                // WEB-FOOT (LEDGER SR1989): on a round face, or against an ellipse, only where one edge ends on the other: two that both go on past the corner, tied the other
+                // way too, touch there and no more.
+                let back = |a: f64| libm::fabs(libm::fabs(libm::remainder(a - outd[x].1, TAU)) - PI) <= tol.ang;
+                let ovals = outd[x..y].iter().any(|o| matches!(segs[o.2], Seg2::Oval(_)));
+                if (bent.is_some() || ovals) && outd[i..j].iter().filter(|o| back(o.1)).count() > 1 {
+                    return Err(contact("tangent curves meet", k, id, id));
+                }
                 let mut run: Vec<(f64, f64, usize)> = Vec::with_capacity(y - x);
                 for o in &outd[x..y] {
                     let s = &segs[o.2];
-                    let bend = start_bend(s).ok_or(contact("tangent curves meet", k, id, id))?;
-                    run.push((bend, reach(s), o.2));
+                    let (bend, far) = match bent {
+                        Some(f) => f(o.2),
+                        None => (start_bend(s).ok_or(contact("tangent curves meet", k, id, id))?, reach(s)),
+                    };
+                    run.push((bend, far, o.2));
                 }
                 run.sort_by(|p, q| p.0.partial_cmp(&q.0).unwrap_or(Ordering::Equal));
                 for w in run.windows(2) {
@@ -608,7 +618,17 @@ fn split_cut(
     }
     // A cone's cycles are always read as trim.rs's pieces.
     let bowed = rd.k != 0.0 || rd.m > 0.0 || info.iter().any(|x| x.5.is_some());
-    let cycles = arrange(&heads, &from, k, face.id, tol)?;
+    // WEB-FOOT (LEDGER SR1989): how a dart bends from its start, and how far it goes, in the unrolled plane: an edge at one u or one v is straight there, a section has its
+    // own curve's bend. Asked only of two that leave along one tangent: a rounding's edge on the wall it runs into, and that wall's own foot.
+    let bent = |d: usize| -> (f64, f64) {
+        let Some(c) = info[d / 2].5 else { return (0.0, reach(&segs[d])) };
+        let (ta, tb) = if d % 2 == 0 { (c.ta, c.tb) } else { (c.tb, c.ta) };
+        let (on, h) = (c.c.on(&f), (tb - ta) * 1e-4);
+        let (a, b) = (on.speed(ta), on.speed(ta + h));
+        let (w, turn) = (Vec2::new(a.0 * r, a.1) * h.signum(), Vec2::new((b.0 - a.0) * r / h, (b.1 - a.1) / h));
+        (w.cross(turn) / libm::pow(w.mag(), 3.0), Vec2::new(on.du(ta, tb) * r, on.v(tb) - on.v(ta)).mag())
+    };
+    let cycles = arrange(&heads, &from, Some(&bent), k, face.id, tol)?;
     // Each cycle placed in the unrolled plane.
     let period = TAU * r;
     let mut placed: Vec<Vec<Seg2>> = Vec::with_capacity(cycles.len());
@@ -839,7 +859,7 @@ mod tests {
             let back = geom_core::Arc2::new(Vec2::new(0.0, r), r, -PI / 2.0 + l / r, -l / r).unwrap();
             // Pieces: the flat o -> p, the arc o -> end, the short side p -> end; each dart and its twin.
             let segs = [Seg2::Line(o, p), Seg2::Line(p, o), Seg2::Arc(arc), Seg2::Arc(back), Seg2::Line(p, end), Seg2::Line(end, p)];
-            let got = arrange(&segs, &[0, 1, 0, 2, 1, 2], 0, id, tol);
+            let got = arrange(&segs, &[0, 1, 0, 2, 1, 2], None, 0, id, tol);
             assert_eq!(got.is_ok(), ok, "a gap of {gap}: {got:?}");
             if let Ok(cycles) = got {
                 assert_eq!(cycles.len(), 2);

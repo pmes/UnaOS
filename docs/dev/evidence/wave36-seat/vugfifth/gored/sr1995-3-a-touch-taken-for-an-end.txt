@@ -1,0 +1,18 @@
+sr1995-3-a-touch-taken-for-an-end
+unaos/libs/cad/brep_core/src/bool/split.rs
+- if (bent.is_some() || ovals) && outd
++ if false && (bent.is_some() || ovals) && outd
+cargo test -p brep_core --test tie_on_round --test slanted_edge
+rc=101 RED; undone, bytes the same (sha256 d336658b6198ffa8)
+
+test one_that_only_touches_the_edge ... FAILED
+thread 'one_that_only_touches_the_edge' (32233) panicked at unaos/libs/cad/brep_core/tests/slanted_edge.rs:113:48:
+called `Result::unwrap_err()` on an `Ok` value: 17748.53764182576
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.41s
+test two_that_only_touch_stay_refused ... FAILED
+thread 'two_that_only_touch_stay_refused' (1303) panicked at unaos/libs/cad/brep_core/tests/tie_on_round.rs:114:9:
+cut: Ok(Ok(20771.40808570039))
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.98s
+error: test failed, to rerun pass `-p brep_core --test slanted_edge`
+error: test failed, to rerun pass `-p brep_core --test tie_on_round`
+error: 2 targets failed:
