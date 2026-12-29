@@ -1,0 +1,3 @@
+GORED poster.rs (SR2076): the file as it was on trunk
+    demux_core --test spans_table paged_is_the_default_and_no_caller_outside_reads_an_empty_accessor: FAILED, naming poster.rs:189 and :190
+    put back, bytes equal: True
