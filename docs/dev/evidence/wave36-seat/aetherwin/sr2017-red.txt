@@ -11,3 +11,12 @@ thread 'a_page_that_is_a_file_has_its_films' (3833) panicked at handlers/aether/
 assertion `left == right` failed
   left: ["MediaPoster { url: \"file:///home/u/film.webm\" }", "MediaPoster { url: \"mediasource:/x\" }"]
  right: ["MediaPoster { url: \"file:///home/u/film.webm\" }", "MediaPoster { url: \"file:///home/u/other.webm\" }"]
+    `-p aether --test player_reach`
+test an_address_without_a_base_is_none ... FAILED
+test a_page_that_is_a_file_has_its_films ... ok
+thread 'an_address_without_a_base_is_none' (29688) panicked at handlers/aether/tests/player_reach.rs:91:13:
+assertion `left == right` failed: "data:text/html,x" "/F"
+  left: "/F"
+ right: ""
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.07s

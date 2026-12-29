@@ -81,3 +81,24 @@ fn a_page_that_is_a_file_has_its_films() {
     let got = asked(&mut e, "file:///home/u/page.html", "<!doctype html><video src=film.webm></video><video><source src='mediasource:/x'><source src='nosuch:x'><source src='other.webm'></video><video src='mediasource:/x'></video>", "");
     assert_eq!(got, ["MediaPoster { url: \"file:///home/u/film.webm\" }", "MediaPoster { url: \"file:///home/u/other.webm\" }"]);
 }
+
+/// What an address is that has nothing to be resolved against: none, for every reader (pictures, fonts, films, links, a PDF's links).
+#[test]
+fn an_address_without_a_base_is_none() {
+    use aether::images::resolve;
+    for base in ["data:text/html,x", "about:blank", "about:srcdoc", "blob:http://a.test/1", "javascript:void 0", "nosuch:x", "x", ""] {
+        for a in ["/F", "//F", "a/b", "../F", "?q", "", "\u{1}/F", "http://[x/F", "file://[x/F"] {
+            assert_eq!(resolve(base, a), "", "{base:?} {a:?}");
+        }
+        // One that is whole needs no base.
+        for a in ["http://b.test/x", "https://b.test/x", "data:,x", "file:///F", "mailto:x"] {
+            assert_eq!(resolve(base, a), a, "{base:?} {a:?}");
+        }
+    }
+    assert_eq!(resolve("http://a.test/d/p", "http://[x/F"), "");
+    assert_eq!(resolve("http://a.test/d/p", "../F"), "http://a.test/F");
+    aether::storage::init_root(env!("CARGO_TARGET_TMPDIR"), "player_reach");
+    let mut e = AetherEngine::new();
+    asked(&mut e, "data:text/html,x", "<!doctype html><body>", "var v = document.createElement('video'); v.src = '/F'; document.body.append(v)");
+    assert_eq!(eval(&mut e, "v.currentSrc"), "");
+}

@@ -511,15 +511,14 @@ pub fn page_base() -> String {
     STORE.with(|s| s.borrow().base_url.clone())
 }
 
-/// Resolves a possibly-relative URL against a base.
+/// Resolves a possibly-relative URL against a base. SR2017: what the parser cannot read, alone or against `base`, is no address: the
+/// empty one, and never the page's text back (a page at a `data:` address is a base for nothing).
 pub fn resolve(base: &str, src: &str) -> String {
-    if src.starts_with("http://") || src.starts_with("https://") || src.starts_with("data:") {
+    let whole = url::Url::parse(src);
+    if src.starts_with("data:") || whole.is_ok() && (src.starts_with("http://") || src.starts_with("https://")) {
         return src.to_string();
     }
-    url::Url::parse(base)
-        .and_then(|b| b.join(src))
-        .map(|u| u.to_string())
-        .unwrap_or_else(|_| src.to_string())
+    url::Url::parse(base).and_then(|b| b.join(src)).or(whole).map(|u| u.to_string()).unwrap_or_default()
 }
 
 /// AETHER-ICO (SR1700): a JPEG that ended early, asked once more with the end marker it lacks. JPEG-CUT-TABLE (SR1747): cut inside a
