@@ -60,6 +60,8 @@ pub struct BitState {
     acc: u64,
     n: u32,
     eos: bool,
+    /// PIXELSIZE (SR2067): how many of the `n` bits are zeros made up past the data's end, all after the data's own.
+    pad: u32,
 }
 
 impl BitState {
@@ -70,7 +72,8 @@ impl BitState {
 }
 
 /// MSB-first bits from a [`Source`], one window held. `jpeg`: an `FF 00` is one `FF`; any other `FF xx` is a marker,
-/// which ends the data (zeros follow, as dcraw's `getbits` reads them).
+/// which ends the data. Zeros stand past the end for the look-ahead; to CONSUME one is [`Error::Truncated`] (PIXELSIZE SR2067:
+/// a 47-byte strip was decoded on zeros to 65,535 x 8,191).
 #[derive(Clone, Debug)]
 pub struct Bits {
     st: BitState,
@@ -126,6 +129,7 @@ impl Bits {
             }
             self.st.acc = (self.st.acc << 8) | b as u64;
             self.st.n += 8;
+            self.st.pad += if self.st.eos { 8 } else { 0 };
         }
         Ok(())
     }
@@ -136,9 +140,13 @@ impl Bits {
         Ok(((self.st.acc >> (self.st.n - 16)) & 0xFFFF) as u32)
     }
 
-    pub fn skip(&mut self, k: u32) {
-        self.st.n -= k.min(self.st.n);
+    pub fn skip(&mut self, k: u32) -> Result<(), Error> {
+        if k + self.st.pad > self.st.n {
+            return Err(Error::Truncated);
+        }
+        self.st.n -= k;
         self.st.acc &= (1u64 << self.st.n) - 1;
+        Ok(())
     }
 
     /// `k` bits (0..=16).
@@ -148,9 +156,14 @@ impl Bits {
         }
         self.fill(src, k)?;
         let v = ((self.st.acc >> (self.st.n - k)) & ((1u64 << k) - 1)) as u32;
-        self.skip(k);
+        self.skip(k)?;
         Ok(v)
     }
+}
+
+/// PIXELSIZE (SR2067): [`Error::Truncated`] when `len` bytes are not `bits` bits.
+pub(crate) fn holds(len: u64, bits: u64) -> Result<(), Error> {
+    if len.saturating_mul(8) < bits { Err(Error::Truncated) } else { Ok(()) }
 }
 
 /// A canonical Huffman table (JPEG's: sixteen code-length counts, then the symbols in code order).
@@ -192,7 +205,7 @@ impl Huff {
         for l in 1..=16usize {
             let c = (p >> (16 - l)) as i32;
             if c <= self.maxcode[l] {
-                b.skip(l as u32);
+                b.skip(l as u32)?;
                 return Ok(self.vals[self.valptr[l] + (c - self.mincode[l]) as usize]);
             }
         }
@@ -239,8 +252,11 @@ enum Kind {
 
 /// dcraw's Sony curve: identity, then from the four knees (tag 28688, each `>> 2 & 0xfff`) the slope doubles
 /// at every knee up to 4095.
-pub fn sony_curve(knees: Option<[u16; 4]>) -> Vec<u16> {
-    let mut c: Vec<u16> = (0..0x1_0000u32).map(|i| i as u16).collect();
+pub fn sony_curve(knees: Option<[u16; 4]>) -> Result<Vec<u16>, Error> {
+    let mut c = crate::zeroed::<u16>(0x1_0000)?;
+    for (i, v) in c.iter_mut().enumerate() {
+        *v = i as u16;
+    }
     let k = knees.unwrap_or([0; 4]);
     let s = [0u16, k[0], k[1], k[2], k[3], 4095];
     for i in 0..5 {
@@ -250,7 +266,7 @@ pub fn sony_curve(knees: Option<[u16; 4]>) -> Vec<u16> {
             j += 1;
         }
     }
-    c
+    Ok(c)
 }
 
 impl RowDecoder {
@@ -264,7 +280,7 @@ impl RowDecoder {
             (1, 9..=16) => (Kind::Plain { le: s.le }, ((1u32 << s.bits) - 1) as u16),
             (1, _) => return Err(Error::Unsupported("uncompressed sample depth")),
             (32767, 8) => {
-                let curve = sony_curve(s.curve);
+                let curve = sony_curve(s.curve)?;
                 let top = curve[0x7ff << 1] >> 2;
                 (Kind::Craw { curve }, top)
             }
@@ -279,7 +295,7 @@ impl RowDecoder {
             _ => return Err(Error::Unsupported("raw compression")),
         };
         let d = RowDecoder { width: w, height: h, kind, max_code, len: s.len };
-        if (d.row_bytes() as u64) * (h as u64) > s.len {
+        if (d.row_bytes() as u64).checked_mul(h as u64).is_none_or(|n| n > s.len) {
             return Err(Error::Truncated);
         }
         Ok(d)
@@ -377,7 +393,8 @@ impl RowDecoder {
                             min
                         } else {
                             let at = bit >> 3;
-                            let two = u16::from_le_bytes([blk[at], *blk.get(at + 1).unwrap_or(&0)]) as u32;
+                            // PIXELSIZE (SR2067): a block whose largest and smallest are one sample has a 15th delta past its end.
+                            let two = u16::from_le_bytes([*blk.get(at).unwrap_or(&0), *blk.get(at + 1).unwrap_or(&0)]) as u32;
                             let v = (((two >> (bit & 7)) & 0x7f) << sh) + min;
                             bit += 7;
                             v.min(0x7ff)

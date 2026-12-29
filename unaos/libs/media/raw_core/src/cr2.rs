@@ -21,6 +21,8 @@ use alloc::vec::Vec;
 use crate::decode::{BitState, Bits, Huff, Source};
 use crate::{Error, MAX_DIM, MAX_PIXELS};
 
+/// PIXELSIZE (SR2067): most slices a CR2 is cut in (the bodies cut two to four): each holds a window and a cursor.
+pub const MAX_SLICES: usize = 32;
 /// How much of the strip's head the markers are read from.
 pub const HEAD: usize = 16 << 10;
 
@@ -176,6 +178,9 @@ impl Plan {
                 if sw == 0 || n.checked_mul(sw).and_then(|x| x.checked_add(last)) != Some(w as usize) {
                     return Err(Error::Malformed("CR2 slice table"));
                 }
+                if n >= MAX_SLICES {
+                    return Err(Error::Unsupported("CR2 of more than 32 slices"));
+                }
                 let mut v = alloc::vec![sw; n];
                 if last > 0 {
                     v.push(last);
@@ -216,12 +221,12 @@ impl Plan {
         };
         let pred = if col == 0 {
             let p = c.vpred[k];
-            c.vpred[k] = p + diff;
+            c.vpred[k] = p.wrapping_add(diff);
             p
         } else {
             c.left[k]
         };
-        let v = pred + diff;
+        let v = pred.wrapping_add(diff);
         c.left[k] = v;
         c.s += 1;
         Ok(v.clamp(0, 0xFFFF) as u16)
@@ -230,6 +235,8 @@ impl Plan {
     /// Hand rows `0..rows` of the mosaic to `f`, in order.
     pub fn stream<S: Source>(&self, src: &mut S, rows: usize, mut f: impl FnMut(usize, &[u16])) -> Result<(), Error> {
         let rows = rows.min(self.h);
+        // PIXELSIZE (SR2067): a sample is a bit at least, so a frame the strip cannot hold is not begun.
+        crate::decode::holds(self.len.saturating_sub(self.f.data), self.w as u64 * if self.seg.len() > 1 { self.h } else { rows } as u64)?;
         // Each slice's start: the walk from the stream's start (only when sliced).
         let mut snaps: Vec<Snap> = Vec::new();
         snaps.try_reserve_exact(self.seg.len()).map_err(|_| Error::OutOfMemory)?;

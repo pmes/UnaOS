@@ -145,9 +145,9 @@ pub fn maker(r: &Reader, exif: usize, bps: u16) -> (Option<Meta>, Option<u16>) {
                 }
             }
             TAG_BLACK if e.count >= 4 => {
-                let v: Vec<u32> = (0..4).filter_map(|i| ir.uint(e, i)).collect();
+                let v: Vec<u64> = (0..4).filter_map(|i| ir.uint(e, i).map(u64::from)).collect();
                 if v.len() == 4 {
-                    black = Some((v.iter().sum::<u32>() / 4) as u16);
+                    black = Some((v.iter().sum::<u64>() / 4) as u16);
                 }
             }
             _ => {}
@@ -175,12 +175,15 @@ impl Plan {
         let h0 = tree(t)?;
         // A split only exists for the lossy trees (0, 3): their "after split" twin is the next one.
         let h1 = if meta.split > 0 && (t == 0 || t == 3) { tree(t + 1)? } else { h0.clone() };
-        Ok(Plan { w, h, meta: meta.clone(), huff: [h0, h1], len })
+        let meta = Meta { curve: crate::copied(&meta.curve)?, tree: meta.tree, vpred: meta.vpred, split: meta.split, white: meta.white };
+        Ok(Plan { w, h, meta, huff: [h0, h1], len })
     }
 
     /// Hand rows `0..rows` to `f`, in order (the stream is row-sequential).
     pub fn stream<S: Source>(&self, src: &mut S, rows: usize, mut f: impl FnMut(usize, &[u16])) -> Result<(), Error> {
         let m = &self.meta;
+        // PIXELSIZE (SR2067): the shortest code of any tree is two bits.
+        crate::decode::holds(self.len, self.w as u64 * rows.min(self.h) as u64 * 2)?;
         let mut b = Bits::new(BitState::at(0), self.len, false);
         let mut vpred = [[m.vpred[0], m.vpred[1]], [m.vpred[2], m.vpred[3]]];
         let mut hpred = [0u16; 2];

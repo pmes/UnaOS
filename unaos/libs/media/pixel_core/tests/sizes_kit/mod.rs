@@ -18,6 +18,7 @@ const CHILD: &str = "UNAOS_SIZES_CHILD";
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static CAP: AtomicUsize = AtomicUsize::new(usize::MAX);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
+static TAKEN: AtomicUsize = AtomicUsize::new(0);
 
 /// The system allocator with a ceiling on the live bytes: past it an allocation fails, as a full heap's does.
 pub struct Capped;
@@ -29,6 +30,7 @@ fn grow(n: usize) -> bool {
         return false;
     }
     PEAK.fetch_max(live, Relaxed);
+    TAKEN.fetch_add(n, Relaxed);
     true
 }
 
@@ -66,6 +68,14 @@ pub fn peak_of<T>(f: impl FnOnce() -> T) -> (T, usize) {
     PEAK.store(before, Relaxed);
     let t = f();
     (t, PEAK.load(Relaxed) - before)
+}
+
+/// The bytes `f` asked the allocator for in all, given back or not: a count of work that no clock reads (as [`peak_of`], for a
+/// process that runs this one test).
+pub fn taken_by<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    let before = TAKEN.load(Relaxed);
+    let t = f();
+    (t, TAKEN.load(Relaxed) - before)
 }
 
 /// Runs `make` (the file's bytes, outside the ceiling) then `read` over them in a child holding at most `mb` MiB more, for at
