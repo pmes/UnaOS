@@ -1,0 +1,377 @@
+data-none | {A} | pressed | link('_parent') | TOP GONE /taken
+data-none | {A} | pressed | open('/beside', 'sib') | in the frame: no throw
+data-none | {A} | pressed | open('/beside', 'sib') | the frame beside: was sent
+data-none | {A} | pressed | open('/beside', 'sib') | the page: stays
+data-none | {A} | pressed | open('/taken', '_top') | TOP GONE /taken
+data-none | {A} | pressed | parent.frames[1].location = '/beside' | in the frame: no throw
+data-none | {A} | pressed | parent.frames[1].location = '/beside' | the frame beside: was sent
+data-none | {A} | pressed | parent.frames[1].location = '/beside' | the page: stays
+data-none | {A} | pressed | top.location = '/taken' | TOP GONE /taken
+data-none | {A} | told | link('_parent') | TOP GONE /taken
+data-none | {A} | told | open('/beside', 'sib') | in the frame: no throw
+data-none | {A} | told | open('/beside', 'sib') | the frame beside: was sent
+data-none | {A} | told | open('/beside', 'sib') | the page: stays
+data-none | {A} | told | open('/taken', '_top') | TOP GONE /taken
+data-none | {A} | told | parent.frames[1].location = '/beside' | in the frame: no throw
+data-none | {A} | told | parent.frames[1].location = '/beside' | the frame beside: was sent
+data-none | {A} | told | parent.frames[1].location = '/beside' | the page: stays
+data-none | {A} | told | top.location = '/taken' | TOP GONE /taken
+data-none | {B} | pressed | link('_parent') | TOP GONE /taken
+data-none | {B} | pressed | open('/beside', 'sib') | in the frame: no throw
+data-none | {B} | pressed | open('/beside', 'sib') | the page: stays
+data-none | {B} | pressed | open('/taken', '_top') | TOP GONE /taken
+data-none | {B} | pressed | parent.frames[1].location = '/beside' | in the frame: SecurityError
+data-none | {B} | pressed | parent.frames[1].location = '/beside' | the page: stays
+data-none | {B} | pressed | top.location = '/taken' | TOP GONE /taken
+data-none | {B} | told | link('_parent') | in the frame: no throw
+data-none | {B} | told | link('_parent') | the page: stays
+data-none | {B} | told | open('/beside', 'sib') | in the frame: no throw
+data-none | {B} | told | open('/beside', 'sib') | the page: stays
+data-none | {B} | told | open('/taken', '_top') | in the frame: no throw
+data-none | {B} | told | open('/taken', '_top') | the page: stays
+data-none | {B} | told | parent.frames[1].location = '/beside' | in the frame: SecurityError
+data-none | {B} | told | parent.frames[1].location = '/beside' | the page: stays
+data-none | {B} | told | top.location = '/taken' | in the frame: SecurityError
+data-none | {B} | told | top.location = '/taken' | the page: stays
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {A} | pressed | link('_parent') | TOP GONE /taken
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {A} | pressed | open('/beside', 'sib') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {A} | pressed | open('/beside', 'sib') | the page: stays
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {A} | pressed | open('/taken', '_top') | TOP GONE /taken
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {A} | pressed | parent.frames[1].location = '/beside' | in the frame: SecurityError
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {A} | pressed | parent.frames[1].location = '/beside' | the page: stays
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {A} | pressed | top.location = '/taken' | TOP GONE /taken
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {A} | told | link('_parent') | TOP GONE /taken
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {A} | told | open('/beside', 'sib') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {A} | told | open('/beside', 'sib') | the page: stays
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {A} | told | open('/taken', '_top') | TOP GONE /taken
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {A} | told | parent.frames[1].location = '/beside' | in the frame: SecurityError
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {A} | told | parent.frames[1].location = '/beside' | the page: stays
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {A} | told | top.location = '/taken' | TOP GONE /taken
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {B} | pressed | link('_parent') | TOP GONE /taken
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {B} | pressed | open('/beside', 'sib') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {B} | pressed | open('/beside', 'sib') | the page: stays
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {B} | pressed | open('/taken', '_top') | TOP GONE /taken
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {B} | pressed | parent.frames[1].location = '/beside' | in the frame: SecurityError
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {B} | pressed | parent.frames[1].location = '/beside' | the page: stays
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {B} | pressed | top.location = '/taken' | TOP GONE /taken
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {B} | told | link('_parent') | TOP GONE /taken
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {B} | told | open('/beside', 'sib') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {B} | told | open('/beside', 'sib') | the page: stays
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {B} | told | open('/taken', '_top') | TOP GONE /taken
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {B} | told | parent.frames[1].location = '/beside' | in the frame: SecurityError
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {B} | told | parent.frames[1].location = '/beside' | the page: stays
+sandbox="allow-scripts allow-same-origin allow-top-navigation" | {B} | told | top.location = '/taken' | TOP GONE /taken
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | link('_parent') | the page: stays
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | open('/beside', 'sib') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | open('/beside', 'sib') | the page: stays
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | open('/taken', '_top') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | open('/taken', '_top') | the page: stays
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | parent.frames[1].location = '/beside' | in the frame: SecurityError
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | parent.frames[1].location = '/beside' | the page: stays
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | top.location = '/taken' | in the frame: SecurityError
+sandbox="allow-scripts allow-same-origin" | {A} | pressed | top.location = '/taken' | the page: stays
+sandbox="allow-scripts allow-same-origin" | {A} | told | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | told | link('_parent') | the page: stays
+sandbox="allow-scripts allow-same-origin" | {A} | told | open('/beside', 'sib') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | told | open('/beside', 'sib') | the page: stays
+sandbox="allow-scripts allow-same-origin" | {A} | told | open('/taken', '_top') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {A} | told | open('/taken', '_top') | the page: stays
+sandbox="allow-scripts allow-same-origin" | {A} | told | parent.frames[1].location = '/beside' | in the frame: SecurityError
+sandbox="allow-scripts allow-same-origin" | {A} | told | parent.frames[1].location = '/beside' | the page: stays
+sandbox="allow-scripts allow-same-origin" | {A} | told | top.location = '/taken' | in the frame: SecurityError
+sandbox="allow-scripts allow-same-origin" | {A} | told | top.location = '/taken' | the page: stays
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | link('_parent') | the page: stays
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | open('/beside', 'sib') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | open('/beside', 'sib') | the page: stays
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | open('/taken', '_top') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | open('/taken', '_top') | the page: stays
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | parent.frames[1].location = '/beside' | in the frame: SecurityError
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | parent.frames[1].location = '/beside' | the page: stays
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | top.location = '/taken' | in the frame: SecurityError
+sandbox="allow-scripts allow-same-origin" | {B} | pressed | top.location = '/taken' | the page: stays
+sandbox="allow-scripts allow-same-origin" | {B} | told | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | told | link('_parent') | the page: stays
+sandbox="allow-scripts allow-same-origin" | {B} | told | open('/beside', 'sib') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | told | open('/beside', 'sib') | the page: stays
+sandbox="allow-scripts allow-same-origin" | {B} | told | open('/taken', '_top') | in the frame: no throw
+sandbox="allow-scripts allow-same-origin" | {B} | told | open('/taken', '_top') | the page: stays
+sandbox="allow-scripts allow-same-origin" | {B} | told | parent.frames[1].location = '/beside' | in the frame: SecurityError
+sandbox="allow-scripts allow-same-origin" | {B} | told | parent.frames[1].location = '/beside' | the page: stays
+sandbox="allow-scripts allow-same-origin" | {B} | told | top.location = '/taken' | in the frame: SecurityError
+sandbox="allow-scripts allow-same-origin" | {B} | told | top.location = '/taken' | the page: stays
+sandbox="allow-scripts allow-top-navigation" | {A} | pressed | link('_parent') | TOP GONE /taken
+sandbox="allow-scripts allow-top-navigation" | {A} | pressed | open('/beside', 'sib') | in the frame: no throw
+sandbox="allow-scripts allow-top-navigation" | {A} | pressed | open('/beside', 'sib') | the page: stays
+sandbox="allow-scripts allow-top-navigation" | {A} | pressed | open('/taken', '_top') | TOP GONE /taken
+sandbox="allow-scripts allow-top-navigation" | {A} | pressed | parent.frames[1].location = '/beside' | in the frame: SecurityError
+sandbox="allow-scripts allow-top-navigation" | {A} | pressed | parent.frames[1].location = '/beside' | the page: stays
+sandbox="allow-scripts allow-top-navigation" | {A} | pressed | top.location = '/taken' | TOP GONE /taken
+sandbox="allow-scripts allow-top-navigation" | {A} | told | link('_parent') | TOP GONE /taken
+sandbox="allow-scripts allow-top-navigation" | {A} | told | open('/beside', 'sib') | in the frame: no throw
+sandbox="allow-scripts allow-top-navigation" | {A} | told | open('/beside', 'sib') | the page: stays
+sandbox="allow-scripts allow-top-navigation" | {A} | told | open('/taken', '_top') | TOP GONE /taken
+sandbox="allow-scripts allow-top-navigation" | {A} | told | parent.frames[1].location = '/beside' | in the frame: SecurityError
+sandbox="allow-scripts allow-top-navigation" | {A} | told | parent.frames[1].location = '/beside' | the page: stays
+sandbox="allow-scripts allow-top-navigation" | {A} | told | top.location = '/taken' | TOP GONE /taken
+sandbox="allow-scripts allow-top-navigation" | {B} | pressed | link('_parent') | TOP GONE /taken
+sandbox="allow-scripts allow-top-navigation" | {B} | pressed | open('/beside', 'sib') | in the frame: no throw
+sandbox="allow-scripts allow-top-navigation" | {B} | pressed | open('/beside', 'sib') | the page: stays
+sandbox="allow-scripts allow-top-navigation" | {B} | pressed | open('/taken', '_top') | TOP GONE /taken
+sandbox="allow-scripts allow-top-navigation" | {B} | pressed | parent.frames[1].location = '/beside' | in the frame: SecurityError
+sandbox="allow-scripts allow-top-navigation" | {B} | pressed | parent.frames[1].location = '/beside' | the page: stays
+sandbox="allow-scripts allow-top-navigation" | {B} | pressed | top.location = '/taken' | TOP GONE /taken
+sandbox="allow-scripts allow-top-navigation" | {B} | told | link('_parent') | TOP GONE /taken
+sandbox="allow-scripts allow-top-navigation" | {B} | told | open('/beside', 'sib') | in the frame: no throw
+sandbox="allow-scripts allow-top-navigation" | {B} | told | open('/beside', 'sib') | the page: stays
+sandbox="allow-scripts allow-top-navigation" | {B} | told | open('/taken', '_top') | TOP GONE /taken
+sandbox="allow-scripts allow-top-navigation" | {B} | told | parent.frames[1].location = '/beside' | in the frame: SecurityError
+sandbox="allow-scripts allow-top-navigation" | {B} | told | parent.frames[1].location = '/beside' | the page: stays
+sandbox="allow-scripts allow-top-navigation" | {B} | told | top.location = '/taken' | TOP GONE /taken
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {A} | pressed | link('_parent') | TOP GONE /taken
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {A} | pressed | open('/beside', 'sib') | in the frame: no throw
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {A} | pressed | open('/beside', 'sib') | the page: stays
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {A} | pressed | open('/taken', '_top') | TOP GONE /taken
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {A} | pressed | parent.frames[1].location = '/beside' | in the frame: SecurityError
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {A} | pressed | parent.frames[1].location = '/beside' | the page: stays
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {A} | pressed | top.location = '/taken' | TOP GONE /taken
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {A} | told | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {A} | told | link('_parent') | the page: stays
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {A} | told | open('/beside', 'sib') | in the frame: no throw
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {A} | told | open('/beside', 'sib') | the page: stays
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {A} | told | open('/taken', '_top') | in the frame: no throw
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {A} | told | open('/taken', '_top') | the page: stays
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {A} | told | parent.frames[1].location = '/beside' | in the frame: SecurityError
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {A} | told | parent.frames[1].location = '/beside' | the page: stays
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {A} | told | top.location = '/taken' | in the frame: SecurityError
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {A} | told | top.location = '/taken' | the page: stays
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {B} | pressed | link('_parent') | TOP GONE /taken
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {B} | pressed | open('/beside', 'sib') | in the frame: no throw
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {B} | pressed | open('/beside', 'sib') | the page: stays
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {B} | pressed | open('/taken', '_top') | TOP GONE /taken
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {B} | pressed | parent.frames[1].location = '/beside' | in the frame: SecurityError
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {B} | pressed | parent.frames[1].location = '/beside' | the page: stays
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {B} | pressed | top.location = '/taken' | TOP GONE /taken
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {B} | told | link('_parent') | in the frame: no throw
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {B} | told | link('_parent') | the page: stays
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {B} | told | open('/beside', 'sib') | in the frame: no throw
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {B} | told | open('/beside', 'sib') | the page: stays
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {B} | told | open('/taken', '_top') | in the frame: no throw
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {B} | told | open('/taken', '_top') | the page: stays
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {B} | told | parent.frames[1].location = '/beside' | in the frame: SecurityError
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {B} | told | parent.frames[1].location = '/beside' | the page: stays
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {B} | told | top.location = '/taken' | in the frame: SecurityError
+sandbox="allow-scripts allow-top-navigation-by-user-activation" | {B} | told | top.location = '/taken' | the page: stays
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | link('_parent') | the page: stays
+sandbox="allow-scripts" | {A} | pressed | open('/beside', 'sib') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | open('/beside', 'sib') | the page: stays
+sandbox="allow-scripts" | {A} | pressed | open('/taken', '_top') | in the frame: no throw
+sandbox="allow-scripts" | {A} | pressed | open('/taken', '_top') | the page: stays
+sandbox="allow-scripts" | {A} | pressed | parent.frames[1].location = '/beside' | in the frame: SecurityError
+sandbox="allow-scripts" | {A} | pressed | parent.frames[1].location = '/beside' | the page: stays
+sandbox="allow-scripts" | {A} | pressed | top.location = '/taken' | in the frame: SecurityError
+sandbox="allow-scripts" | {A} | pressed | top.location = '/taken' | the page: stays
+sandbox="allow-scripts" | {A} | told | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {A} | told | link('_parent') | the page: stays
+sandbox="allow-scripts" | {A} | told | open('/beside', 'sib') | in the frame: no throw
+sandbox="allow-scripts" | {A} | told | open('/beside', 'sib') | the page: stays
+sandbox="allow-scripts" | {A} | told | open('/taken', '_top') | in the frame: no throw
+sandbox="allow-scripts" | {A} | told | open('/taken', '_top') | the page: stays
+sandbox="allow-scripts" | {A} | told | parent.frames[1].location = '/beside' | in the frame: SecurityError
+sandbox="allow-scripts" | {A} | told | parent.frames[1].location = '/beside' | the page: stays
+sandbox="allow-scripts" | {A} | told | top.location = '/taken' | in the frame: SecurityError
+sandbox="allow-scripts" | {A} | told | top.location = '/taken' | the page: stays
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | link('_parent') | the page: stays
+sandbox="allow-scripts" | {B} | pressed | open('/beside', 'sib') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | open('/beside', 'sib') | the page: stays
+sandbox="allow-scripts" | {B} | pressed | open('/taken', '_top') | in the frame: no throw
+sandbox="allow-scripts" | {B} | pressed | open('/taken', '_top') | the page: stays
+sandbox="allow-scripts" | {B} | pressed | parent.frames[1].location = '/beside' | in the frame: SecurityError
+sandbox="allow-scripts" | {B} | pressed | parent.frames[1].location = '/beside' | the page: stays
+sandbox="allow-scripts" | {B} | pressed | top.location = '/taken' | in the frame: SecurityError
+sandbox="allow-scripts" | {B} | pressed | top.location = '/taken' | the page: stays
+sandbox="allow-scripts" | {B} | told | link('_parent') | in the frame: no throw
+sandbox="allow-scripts" | {B} | told | link('_parent') | the page: stays
+sandbox="allow-scripts" | {B} | told | open('/beside', 'sib') | in the frame: no throw
+sandbox="allow-scripts" | {B} | told | open('/beside', 'sib') | the page: stays
+sandbox="allow-scripts" | {B} | told | open('/taken', '_top') | in the frame: no throw
+sandbox="allow-scripts" | {B} | told | open('/taken', '_top') | the page: stays
+sandbox="allow-scripts" | {B} | told | parent.frames[1].location = '/beside' | in the frame: SecurityError
+sandbox="allow-scripts" | {B} | told | parent.frames[1].location = '/beside' | the page: stays
+sandbox="allow-scripts" | {B} | told | top.location = '/taken' | in the frame: SecurityError
+sandbox="allow-scripts" | {B} | told | top.location = '/taken' | the page: stays

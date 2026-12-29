@@ -1,0 +1,27 @@
+## File API 8.3, 8.4: a blob: address is its maker's: who may fetch it, show it, run it, and take it back.
+#@ /top
+<!doctype html><title>top</title>{LIB}<iframe id=site src="{B}/f"></iframe><iframe id=box sandbox=allow-scripts src="{B}/f"></iframe><iframe id=own src="{A}/f"></iframe><script src="/doc.js"></script><script>me = 'page'</script>
+#@ /f
+<!doctype html>{LIB}<script src="/doc.js"></script><script>me = origin === '{A}' ? 'own' : origin === '{B}' ? 'site' : 'box'</script>
+#@ /doc.js
+var me, made;
+addEventListener('message', function (e) { var d = e.data || {}; if (d.make) { made = URL.createObjectURL(new Blob(['<script>top.postMessage({ say: "shown to ' + me + ' one of ' + d.make + ' as " + origin }, "*")<\/script>'], { type: 'text/html' })); js = URL.createObjectURL(new Blob(['0'], { type: 'text/javascript' })); var css = URL.createObjectURL(new Blob(['p{}'], { type: 'text/css' })), img = URL.createObjectURL(new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'], { type: 'image/svg+xml' })); top.postMessage({ url: made, js: js, css: css, img: img, of: me }, '*'); say(me + ' made: ' + made.replace(/[^/]*$/, '')) } if (d.try) attempt(d) });
+if (top === self) { var MADE = {}; addEventListener('message', function (e) { if (e.data && e.data.url) MADE[e.data.of] = e.data }) }
+function attempt(d) {
+    var n = me + ' of ' + d.of + ' ';
+    fetch(d.try).then(function (r) { return r.text() }).then(function (t) { say(n + 'fetched: ' + (t.length > 9)) }, function (e) { say(n + 'fetched: ' + e.name) });
+    var x = new XMLHttpRequest(); x.onloadend = function () { say(n + 'by XHR: ' + (x.responseText.length > 9)) }; try { x.open('GET', d.try); x.send() } catch (e) { say(n + 'by XHR: ' + e.name) }
+    var s = document.createElement('script'); s.src = d.js; s.onload = function () { say(n + 'as a script: loaded') }; s.onerror = function () { say(n + 'as a script: error') }; document.body.appendChild(s);
+    var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = d.css; l.onload = function () { say(n + 'as a sheet: loaded') }; l.onerror = function () { say(n + 'as a sheet: error') }; document.head.appendChild(l);
+    var g = new Image(); g.onload = function () { say(n + 'as a picture: loaded') }; g.onerror = function () { say(n + 'as a picture: error') }; g.src = d.img;
+    import(d.js).then(function () { say(n + 'by import(): loaded') }, function (e) { say(n + 'by import(): ' + e.name) });
+    try { var w = new Worker(d.js); w.onerror = function () { say(n + 'as a worker: error') }; } catch (e) { say(n + 'as a worker: ' + e.name) }
+    URL.revokeObjectURL(d.gone);
+}
+function all(who) { var w = who === 'page' ? window : document.getElementById(who).contentWindow; Object.keys(MADE).forEach(function (of) { w.postMessage({ try: MADE[of].url, js: MADE[of].js, css: MADE[of].css, img: MADE[of].img, gone: MADE[of].url + '', of: of }, '*') }) }
+#! eval [window, site.contentWindow, box.contentWindow, own.contentWindow].forEach(function (w) { w.postMessage({ make: 1 }, '*') })
+#! eval all('site')
+#! eval all('box')
+#! eval fetch(MADE.page.url).then(function () { say('the page still has its own: yes') }, function () { say('the page still has its own: no') })
+#! eval all('own')
+#! eval all('page')

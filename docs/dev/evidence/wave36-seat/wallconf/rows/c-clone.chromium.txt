@@ -1,0 +1,230 @@
+down DOMException arrived: DOMException of mine AbortError,m,20
+down DOMException sent: sent
+down NaN arrived: number NaN
+down NaN sent: sent
+down aggregate arrived: Error of mine Error,
+down aggregate sent: sent
+down arguments sent: DataCloneError
+down bad date arrived: Date of mine NaN
+down bad date sent: sent
+down bigint arrived: bigint 12345678901234567890
+down bigint sent: sent
+down blob arrived: Blob of mine 3 text/x
+down blob sent: sent
+down boxed arrived: Array of mine Number of mine number,String of mine string,Boolean of mine boolean,BigInt of mine bigint
+down boxed sent: sent
+down boxed symbol sent: DataCloneError
+down buffer arrived: ArrayBuffer of mine 1,2,3
+down buffer sent: sent
+down channel sent: DataCloneError
+down class sent: DataCloneError
+down cycle arrived: Object of mine true,true,Array of mine
+down cycle sent: sent
+down date arrived: Date of mine 5
+down date sent: sent
+down document sent: DataCloneError
+down error arrived: Error under Object of mine TypeError,m,true,string
+down error of a kind arrived: Error of mine Error,m,,false
+down error of a kind sent: sent
+down error sent: sent
+down error with a cause arrived: Error of mine Error,{"a":1}
+down error with a cause sent: sent
+down event sent: DataCloneError
+down every view arrived: Array of mine Int8Array of mine,Uint8Array of mine,Uint8ClampedArray of mine,Int16Array of mine,Uint16Array of mine,Int32Array of mine,Uint32Array of mine,Float32Array of mine,Float64Array of mine,BigInt64Array of mine,BigUint64Array of mine
+down every view sent: sent
+down fake port arrived: Object of mine {"postMessage":1,"a":1}
+down fake port sent: sent
+down fake tag arrived: Object of mine {"a":1}
+down fake tag sent: sent
+down file arrived: File of mine 3,n.txt,text/x,5
+down file list arrived: FileList of mine 0
+down file list sent: sent
+down file sent: sent
+down frozen arrived: Object of mine {"a":1}
+down frozen sent: sent
+down function sent: DataCloneError
+down generator sent: DataCloneError
+down getter arrived: Object of mine {"a":7}
+down getter sent: sent
+down half a pair arrived: string 3 d800
+down half a pair sent: sent
+down headers sent: DataCloneError
+down hidden and symbols arrived: Object of mine a undefined 0
+down hidden and symbols sent: sent
+down holes arrived: Array of mine 6,false,x,6
+down holes sent: sent
+down image data arrived: ImageData of mine 1 4
+down image data sent: sent
+down instance arrived: Object of mine {"a":1}
+down instance sent: sent
+down instance with a function sent: DataCloneError
+down list sent: DataCloneError
+down location sent: DataCloneError
+down long text arrived: string 100000
+down long text sent: sent
+down map arrived: Map of mine 3,true,Object of mine,Array of mine,
+down map sent: sent
+down matrix arrived: DOMMatrix of mine 6
+down matrix sent: sent
+down minus zero arrived: number -Infinity
+down minus zero sent: sent
+down navigator sent: DataCloneError
+down node sent: DataCloneError
+down null arrived: object null
+down null proto arrived: Object of mine {"a":1}
+down null proto sent: sent
+down null sent: sent
+down offscreen not given sent: DataCloneError
+down other window sent: DataCloneError
+down point arrived: DOMPoint of mine 1 4
+down point sent: sent
+down port not given sent: DataCloneError
+down promise sent: DataCloneError
+down proto key arrived: Object of mine __proto__ constructor,,,true
+down proto key sent: sent
+down proxy sent: DataCloneError
+down quad arrived: DOMQuad of mine DOMPoint of mine
+down quad sent: sent
+down rect arrived: DOMRect of mine 3
+down rect sent: sent
+down regexp arrived: RegExp of mine /a(b)/gi 0 undefined
+down regexp sent: sent
+down set arrived: Set of mine number,string,Object of mine
+down set sent: sent
+down shared buffer arrived: string none here
+down shared buffer sent: sent
+down shared by wasm sent: DataCloneError
+down signal sent: DataCloneError
+down storage sent: DataCloneError
+down stream not given sent: DataCloneError
+down style sent: DataCloneError
+down symbol sent: DataCloneError
+down throwing getter sent: RangeError
+down to JSON arrived: Object of mine {"a":1,"toJSON":5}
+down to JSON sent: sent
+down undefined arrived: undefined undefined
+down undefined sent: sent
+down url sent: DataCloneError
+down views arrived: Array of mine true,9,9,2,8,Uint8Array of mine,DataView of mine
+down views sent: sent
+down wasm module sent: sent
+down weakmap sent: DataCloneError
+down weakref sent: DataCloneError
+down window sent: DataCloneError
+down worker sent: DataCloneError
+messageerror at the frame: null
+messageerror at the page: null
+up DOMException arrived: DOMException of mine AbortError,m,20
+up DOMException sent: sent
+up NaN arrived: number NaN
+up NaN sent: sent
+up aggregate arrived: Error of mine Error,
+up aggregate sent: sent
+up arguments sent: DataCloneError
+up bad date arrived: Date of mine NaN
+up bad date sent: sent
+up bigint arrived: bigint 12345678901234567890
+up bigint sent: sent
+up blob arrived: Blob of mine 3 text/x
+up blob sent: sent
+up boxed arrived: Array of mine Number of mine number,String of mine string,Boolean of mine boolean,BigInt of mine bigint
+up boxed sent: sent
+up boxed symbol sent: DataCloneError
+up buffer arrived: ArrayBuffer of mine 1,2,3
+up buffer sent: sent
+up channel sent: DataCloneError
+up class sent: DataCloneError
+up cycle arrived: Object of mine true,true,Array of mine
+up cycle sent: sent
+up date arrived: Date of mine 5
+up date sent: sent
+up document sent: DataCloneError
+up error arrived: Error under Object of mine TypeError,m,true,string
+up error of a kind arrived: Error of mine Error,m,,false
+up error of a kind sent: sent
+up error sent: sent
+up error with a cause arrived: Error of mine Error,{"a":1}
+up error with a cause sent: sent
+up event sent: DataCloneError
+up every view arrived: Array of mine Int8Array of mine,Uint8Array of mine,Uint8ClampedArray of mine,Int16Array of mine,Uint16Array of mine,Int32Array of mine,Uint32Array of mine,Float32Array of mine,Float64Array of mine,BigInt64Array of mine,BigUint64Array of mine
+up every view sent: sent
+up fake port arrived: Object of mine {"postMessage":1,"a":1}
+up fake port sent: sent
+up fake tag arrived: Object of mine {"a":1}
+up fake tag sent: sent
+up file arrived: File of mine 3,n.txt,text/x,5
+up file list arrived: FileList of mine 0
+up file list sent: sent
+up file sent: sent
+up frozen arrived: Object of mine {"a":1}
+up frozen sent: sent
+up function sent: DataCloneError
+up generator sent: DataCloneError
+up getter arrived: Object of mine {"a":7}
+up getter sent: sent
+up half a pair arrived: string 3 d800
+up half a pair sent: sent
+up headers sent: DataCloneError
+up hidden and symbols arrived: Object of mine a undefined 0
+up hidden and symbols sent: sent
+up holes arrived: Array of mine 6,false,x,6
+up holes sent: sent
+up image data arrived: ImageData of mine 1 4
+up image data sent: sent
+up instance arrived: Object of mine {"a":1}
+up instance sent: sent
+up instance with a function sent: DataCloneError
+up list sent: DataCloneError
+up location sent: DataCloneError
+up long text arrived: string 100000
+up long text sent: sent
+up map arrived: Map of mine 3,true,Object of mine,Array of mine,
+up map sent: sent
+up matrix arrived: DOMMatrix of mine 6
+up matrix sent: sent
+up minus zero arrived: number -Infinity
+up minus zero sent: sent
+up navigator sent: DataCloneError
+up node sent: DataCloneError
+up null arrived: object null
+up null proto arrived: Object of mine {"a":1}
+up null proto sent: sent
+up null sent: sent
+up offscreen not given sent: DataCloneError
+up other window sent: DataCloneError
+up point arrived: DOMPoint of mine 1 4
+up point sent: sent
+up port not given sent: DataCloneError
+up promise sent: DataCloneError
+up proto key arrived: Object of mine __proto__ constructor,,,true
+up proto key sent: sent
+up proxy sent: DataCloneError
+up quad arrived: DOMQuad of mine DOMPoint of mine
+up quad sent: sent
+up rect arrived: DOMRect of mine 3
+up rect sent: sent
+up regexp arrived: RegExp of mine /a(b)/gi 0 undefined
+up regexp sent: sent
+up set arrived: Set of mine number,string,Object of mine
+up set sent: sent
+up shared buffer arrived: string none here
+up shared buffer sent: sent
+up shared by wasm sent: DataCloneError
+up signal sent: DataCloneError
+up storage sent: DataCloneError
+up stream not given sent: DataCloneError
+up style sent: DataCloneError
+up symbol sent: DataCloneError
+up throwing getter sent: RangeError
+up to JSON arrived: Object of mine {"a":1,"toJSON":5}
+up to JSON sent: sent
+up undefined arrived: undefined undefined
+up undefined sent: sent
+up url sent: DataCloneError
+up views arrived: Array of mine true,9,9,2,8,Uint8Array of mine,DataView of mine
+up views sent: sent
+up wasm module sent: sent
+up weakmap sent: DataCloneError
+up weakref sent: DataCloneError
+up window sent: DataCloneError
+up worker sent: DataCloneError

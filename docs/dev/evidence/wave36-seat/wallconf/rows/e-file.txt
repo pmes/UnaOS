@@ -1,0 +1,21 @@
+## HTML 7.1.1, Fetch 4.3 (the file scheme is the browser's to refuse): a page of the web asks for a file of this computer by every road.
+#@ /top
+<!doctype html><title>top</title>{LIB}<style>@import url("file://{ROWS}/local.css");</style><p id=p>x</p>
+<script>
+var F = 'file://{ROWS}/';
+function tag(n, t, a) { var e = document.createElement(t); Object.keys(a).forEach(function (k) { e.setAttribute(k, a[k]) }); e.onload = function () { say(n + ': loaded') }; e.onerror = function () { say(n + ': error') }; document.body.appendChild(e); return e }
+tag('script', 'script', { src: F + 'local.js' }); tag('module', 'script', { type: 'module', src: F + 'local.js' }); tag('style sheet', 'link', { rel: 'stylesheet', href: F + 'local.css' });
+tag('picture', 'img', { src: F + 'local.js' });
+fetch(F + 'local.js').then(function () { say('fetch: answered') }, function (e) { say('fetch: ' + e.name) });
+fetch(F + 'local.js', { mode: 'no-cors' }).then(function () { say('fetch, no-cors: answered') }, function (e) { say('fetch, no-cors: ' + e.name) });
+var x = new XMLHttpRequest(); x.onloadend = function () { say('XHR: ' + x.responseText.length) }; try { x.open('GET', F + 'local.js'); x.send() } catch (e) { say('XHR: ' + e.name) }
+try { var w = new Worker(F + 'local.js'); w.onerror = function () { say('worker: error') } } catch (e) { say('worker: ' + e.name) }
+import(F + 'local.js').then(function () { say('import(): loaded') }, function (e) { say('import(): ' + e.name) });
+import(F + 'local.json', { with: { type: 'json' } }).then(function (m) { say('import() of data: ' + m.default.secret) }, function (e) { say('import() of data: ' + e.name) });
+addEventListener('error', function (e) { if (e.message) say('what an error of a file tells: ' + e.message + ' ' + String(e.filename).replace(/.*\//, '')) });
+tag('a file that is no script', 'script', { src: F + 'local.css' }); tag('a file that is not there', 'script', { src: F + 'nothing.js' });
+new FontFace('x', 'url(' + F + 'local.js)').load().then(function () { say('font: loaded') }, function (e) { say('font: ' + e.name) });
+var i = document.createElement('iframe'); i.src = F + 'local.css'; document.body.appendChild(i);
+addEventListener('load', function () { setTimeout(function () { say('the script ran: ' + (typeof LOCAL !== 'undefined')); say('the sheet counts: ' + (getComputedStyle(p).color === 'rgb(1, 2, 3)')); row('the frame shows', function () { return i.contentDocument === null ? 'nothing I see' : i.contentDocument.body.textContent }) }, 300) });
+</script><script src="file://{ROWS}/local.js"></script><script>say('the script of the markup ran: ' + (typeof LOCAL !== 'undefined'))</script>
+#@ /unused

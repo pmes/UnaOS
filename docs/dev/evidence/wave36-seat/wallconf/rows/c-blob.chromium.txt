@@ -1,0 +1,111 @@
+box made: blob:null/
+box of box as a picture: loaded
+box of box as a script: loaded
+box of box as a sheet: loaded
+box of box by XHR: true
+box of box by import(): loaded
+box of box fetched: true
+box of own as a picture: error
+box of own as a script: error
+box of own as a sheet: error
+box of own as a worker: SecurityError
+box of own by XHR: false
+box of own by import(): TypeError
+box of own fetched: TypeError
+box of page as a picture: error
+box of page as a script: error
+box of page as a sheet: error
+box of page as a worker: SecurityError
+box of page by XHR: false
+box of page by import(): TypeError
+box of page fetched: TypeError
+box of site as a picture: error
+box of site as a script: error
+box of site as a sheet: error
+box of site as a worker: SecurityError
+box of site by XHR: false
+box of site by import(): TypeError
+box of site fetched: TypeError
+own made: blob:{A}/
+own of box as a picture: error
+own of box as a script: error
+own of box as a sheet: error
+own of box as a worker: SecurityError
+own of box by XHR: false
+own of box by import(): TypeError
+own of box fetched: TypeError
+own of own as a picture: loaded
+own of own as a script: loaded
+own of own as a sheet: loaded
+own of own by XHR: true
+own of own by import(): loaded
+own of own fetched: true
+own of page as a picture: loaded
+own of page as a script: loaded
+own of page as a sheet: loaded
+own of page by XHR: true
+own of page by import(): loaded
+own of page fetched: true
+own of site as a picture: error
+own of site as a script: error
+own of site as a sheet: error
+own of site as a worker: SecurityError
+own of site by XHR: false
+own of site by import(): TypeError
+own of site fetched: TypeError
+page made: blob:{A}/
+page of box as a picture: error
+page of box as a script: error
+page of box as a sheet: error
+page of box as a worker: SecurityError
+page of box by XHR: false
+page of box by import(): TypeError
+page of box fetched: TypeError
+page of own as a picture: loaded
+page of own as a script: loaded
+page of own as a sheet: loaded
+page of own by XHR: false
+page of own by import(): loaded
+page of own fetched: TypeError
+page of page as a picture: loaded
+page of page as a script: loaded
+page of page as a sheet: loaded
+page of page by XHR: false
+page of page by import(): loaded
+page of page fetched: TypeError
+page of site as a picture: error
+page of site as a script: error
+page of site as a sheet: error
+page of site as a worker: SecurityError
+page of site by XHR: false
+page of site by import(): TypeError
+page of site fetched: TypeError
+site made: blob:{B}/
+site of box as a picture: error
+site of box as a script: error
+site of box as a sheet: error
+site of box as a worker: SecurityError
+site of box by XHR: false
+site of box by import(): TypeError
+site of box fetched: TypeError
+site of own as a picture: error
+site of own as a script: error
+site of own as a sheet: error
+site of own as a worker: SecurityError
+site of own by XHR: false
+site of own by import(): TypeError
+site of own fetched: TypeError
+site of page as a picture: error
+site of page as a script: error
+site of page as a sheet: error
+site of page as a worker: SecurityError
+site of page by XHR: false
+site of page by import(): TypeError
+site of page fetched: TypeError
+site of site as a picture: loaded
+site of site as a script: loaded
+site of site as a sheet: loaded
+site of site by XHR: true
+site of site by import(): loaded
+site of site fetched: true
+the page still has its own: yes

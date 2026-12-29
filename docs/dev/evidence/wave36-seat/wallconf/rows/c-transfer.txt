@@ -1,0 +1,44 @@
+## HTML 2.7.6, 9.4 (transfer lists, MessagePort): what is given away is gone, whoever it went to, and a port talks to its other end only.
+#@ /top
+<!doctype html><title>top</title>{LIB}<iframe id=site src="{B}/frame"></iframe><iframe id=third src="{C}/frame"></iframe><iframe id=box sandbox=allow-scripts src="{B}/frame"></iframe>
+<script>
+var W = function (i) { return document.getElementById(i).contentWindow };
+var kept = {};
+function go() {
+    var b = new ArrayBuffer(8), u = new Uint8Array(b); u[0] = 7;
+    row('a buffer', function () { W('site').postMessage({ n: 'buffer', b: u }, '*', [b]); return b.byteLength + ' ' + u.length + ' ' + u[0] });
+    row('the same again', function () { W('site').postMessage({ n: 'again' }, '*', [b]); return 'sent' });
+    row('its view after', function () { W('site').postMessage({ n: 'view after', b: u }, '*'); return 'sent' });
+    var c = new ArrayBuffer(4); row('twice in a list', function () { W('site').postMessage(1, '*', [c, c]); return 'sent' }); row('kept by that', function () { return c.byteLength });
+    row('a buffer for another origin', function () { W('site').postMessage(1, '{C}', [c]); return c.byteLength });
+    [['a text', 'x'], ['a number', 5], ['null', null], ['an object', {}], ['a list of an object', [{}]], ['a list of null', [null]], ['a view', [new Uint8Array(1)]], ['a node', [document.body]], ['a window', [window]], ['a fake port', [{ postMessage: function () {} }]], ['a blob', [new Blob(['x'])]], ['a set of nothing', new Set()]].forEach(function (x) { row('list is ' + x[0], function () { W('site').postMessage(1, '*', x[1]); return 'sent' }) });
+    row('through options', function () { var d = new ArrayBuffer(3); W('site').postMessage({ n: 'options', b: d }, { targetOrigin: '*', transfer: [d] }); return d.byteLength });
+    var m = new MessageChannel(); m.port1.onmessage = function (e) { say('port to site hears: ' + [e.data, e.origin === '', e.source, e.ports.length, e.isTrusted]) };
+    row('a port', function () { W('site').postMessage({ n: 'port' }, '*', [m.port2]); return 'sent' });
+    row('a port again', function () { W('third').postMessage({ n: 'port again' }, '*', [m.port2]); return 'sent' });
+    row('writing to the one given', function () { m.port2.postMessage('from the page'); return 'sent' });
+    row('a port twice', function () { var q = new MessageChannel(); W('site').postMessage(1, '*', [q.port1, q.port1]); return 'sent' });
+    var q = new MessageChannel(); q.port1.onmessage = function (e) { say('port meant for another origin hears: ' + e.data) }; row('a port for another origin', function () { W('site').postMessage({ n: 'lost' }, '{C}', [q.port2]); return 'sent' });
+    row('that port after', function () { W('site').postMessage({ n: 'that port after' }, '*', [q.port2]); return 'sent' });
+    // One handed from site to site: the first has it no more.
+    var r = new MessageChannel(); r.port1.onmessage = function (e) { say('handed port hears: ' + e.data) }; W('site').postMessage({ n: 'hand on' }, '*', [r.port2]);
+    // A port to a sandboxed frame, both ends by the same word.
+    var t = new MessageChannel(); W('box').postMessage({ n: 'port' }, '*', [t.port1]); W('site').postMessage({ n: 'port' }, '*', [t.port2]);
+    var f = new MessageChannel(); f.port1.onmessage = function (e) { say('port without a transfer: ' + e.data) }; row('a port in the data only', function () { W('site').postMessage({ n: 'in data', p: f.port2 }, '*'); return 'sent' });
+    row('a port through itself', function () { f.port1.postMessage(1, [f.port1]); return 'sent' }); row('a port through its other end', function () { f.port1.postMessage(1, [f.port2]); return 'sent' });
+}
+</script>
+#@ /frame
+<!doctype html><title>frame</title>{LIB}<script>
+var me = origin === '{B}' ? 'site' : origin === '{C}' ? 'third' : 'box', ports = [];
+function hear(p, n) { p.onmessage = function (e) { say(me + ' ' + n + ' hears: ' + e.data) }; p.postMessage('hello of ' + me) }
+addEventListener('message', function (e) {
+    if (e.data && e.data.say !== undefined) return;
+    var d = e.data || {}, p = e.ports;
+    if (d.n === 'port') { hear(p[0], 'port'); return }
+    if (d.n === 'hand on') { var first = p[0]; first.onmessage = function (e) { say('the first holder hears: ' + e.data) }; first.postMessage('before'); parent.frames[1].postMessage({ n: 'handed' }, '*', [first]); row('the first holder writes', function () { first.postMessage('AFTER'); return 'sent' }); return }
+    if (d.n === 'handed') { hear(p[0], 'handed'); say('handed by: ' + e.origin + ' ' + (e.source === parent.frames[0])); return }
+    say(me + ' got ' + (d.n || String(d)) + ': ' + (d.b ? Object.prototype.toString.call(d.b) + ' ' + d.b.byteLength + ' ' + new Uint8Array(d.b.buffer || d.b)[0] : '') + ' ports ' + p.length);
+});
+</script>
+#! eval go()

@@ -1,0 +1,91 @@
+a2 ancestors: {B},{A}
+a2 counts: page 3, e 0, b 2, b2 0, c 1, a2 0, d 0
+a2 frameElement: null
+a2 heard: a2 {A} true A, a2 {A} true any, a2 {A} true own, b {B} true A, b {B} true any, b2 {B} true A, b2 {B} true any, c {C} true A, c {C} true any, d null true A, d null true any, e null true A, e null true any, page {A} true A, page {A} true any, page {A} true own
+a2 parent is: page true, e true, b true, b2 true, c true, a2 true, d true
+a2 reads addresses: page true, e SecurityError, b SecurityError, b2 SecurityError, c SecurityError, a2 true, d SecurityError
+a2 reads documents: page top, e SecurityError, b SecurityError, b2 SecurityError, c SecurityError, a2 leaf, d SecurityError
+a2 reads globals: page page, e SecurityError, b SecurityError, b2 SecurityError, c SecurityError, a2 a2, d SecurityError
+a2 reads names: page string, e SecurityError, b SecurityError, b2 SecurityError, c SecurityError, a2 string, d SecurityError
+a2 sends by href: page ok, e ok, b ok, b2 ok, c ok, a2 itself, d ok
+a2 sends elsewhere: page ok, e ok, b ok, b2 ok, c ok, a2 itself, d ok
+a2 top is: page true, e true, b true, b2 true, c true, a2 true, d true
+a2 writes to: page ok, e ok, b ok, b2 ok, c ok, a2 ok, d ok
+b ancestors: {A}
+b counts: page 3, e 0, b 2, b2 0, c 1, a2 0, d 0
+b frameElement: null
+b heard: a2 {A} true B, a2 {A} true any, b {B} true B, b {B} true any, b {B} true own, b2 {B} true B, b2 {B} true any, b2 {B} true own, c {C} true B, c {C} true any, d null true B, d null true any, e null true B, e null true any, page {A} true B, page {A} true any
+b parent is: page true, e true, b true, b2 true, c true, a2 true, d true
+b reads addresses: page SecurityError, e SecurityError, b true, b2 true, c SecurityError, a2 SecurityError, d SecurityError
+b reads documents: page SecurityError, e SecurityError, b b, b2 leaf, c SecurityError, a2 SecurityError, d SecurityError
+b reads globals: page SecurityError, e SecurityError, b b, b2 b2, c SecurityError, a2 SecurityError, d SecurityError
+b reads names: page SecurityError, e SecurityError, b string, b2 string, c SecurityError, a2 SecurityError, d SecurityError
+b sends by href: page SecurityError, e SecurityError, b itself, b2 ok, c ok, a2 ok, d ok
+b sends elsewhere: page SecurityError, e SecurityError, b itself, b2 ok, c ok, a2 ok, d ok
+b top is: page true, e true, b true, b2 true, c true, a2 true, d true
+b writes to: page ok, e ok, b ok, b2 ok, c ok, a2 ok, d ok
+b2 ancestors: {A}
+b2 counts: page 3, e 0, b 2, b2 0, c 1, a2 0, d 0
+b2 frameElement: null
+b2 heard: a2 {A} true B, a2 {A} true any, b {B} true B, b {B} true any, b {B} true own, b2 {B} true B, b2 {B} true any, b2 {B} true own, c {C} true B, c {C} true any, d null true B, d null true any, e null true B, e null true any, page {A} true B, page {A} true any
+b2 parent is: page true, e true, b true, b2 true, c true, a2 true, d true
+b2 reads addresses: page SecurityError, e SecurityError, b true, b2 true, c SecurityError, a2 SecurityError, d SecurityError
+b2 reads documents: page SecurityError, e SecurityError, b b, b2 leaf, c SecurityError, a2 SecurityError, d SecurityError
+b2 reads globals: page SecurityError, e SecurityError, b b, b2 b2, c SecurityError, a2 SecurityError, d SecurityError
+b2 reads names: page SecurityError, e SecurityError, b string, b2 string, c SecurityError, a2 SecurityError, d SecurityError
+b2 sends by href: page SecurityError, e SecurityError, b ok, b2 itself, c ok, a2 ok, d ok
+b2 sends elsewhere: page SecurityError, e SecurityError, b ok, b2 itself, c ok, a2 ok, d ok
+b2 top is: page true, e true, b true, b2 true, c true, a2 true, d true
+b2 writes to: page ok, e ok, b ok, b2 ok, c ok, a2 ok, d ok
+c ancestors: {B},{A}
+c counts: page 3, e 0, b 2, b2 0, c 1, a2 0, d 0
+c frameElement: null
+c heard: a2 {A} true C, a2 {A} true any, b {B} true C, b {B} true any, b2 {B} true C, b2 {B} true any, c {C} true C, c {C} true any, c {C} true own, d null true C, d null true any, e null true C, e null true any, page {A} true C, page {A} true any
+c parent is: page true, e true, b true, b2 true, c true, a2 true, d true
+c reads addresses: page SecurityError, e SecurityError, b SecurityError, b2 SecurityError, c true, a2 SecurityError, d SecurityError
+c reads documents: page SecurityError, e SecurityError, b SecurityError, b2 SecurityError, c c, a2 SecurityError, d SecurityError
+c reads globals: page SecurityError, e SecurityError, b SecurityError, b2 SecurityError, c c, a2 SecurityError, d SecurityError
+c reads names: page SecurityError, e SecurityError, b SecurityError, b2 SecurityError, c string, a2 SecurityError, d SecurityError
+c sends by href: page SecurityError, e SecurityError, b SecurityError, b2 SecurityError, c itself, a2 SecurityError, d ok
+c sends elsewhere: page SecurityError, e SecurityError, b SecurityError, b2 SecurityError, c itself, a2 SecurityError, d ok
+c top is: page true, e true, b true, b2 true, c true, a2 true, d true
+c writes to: page ok, e ok, b ok, b2 ok, c ok, a2 ok, d ok
+d ancestors: {C},{B},{A}
+d counts: page 3, e 0, b 2, b2 0, c 1, a2 0, d 0
+d frameElement: null
+d heard: a2 {A} true any, b {B} true any, b2 {B} true any, c {C} true any, d null true any, d null true own, e null true any, page {A} true any
+d parent is: page true, e true, b true, b2 true, c true, a2 true, d true
+d reads addresses: page SecurityError, e SecurityError, b SecurityError, b2 SecurityError, c SecurityError, a2 SecurityError, d true
+d reads documents: page SecurityError, e SecurityError, b SecurityError, b2 SecurityError, c SecurityError, a2 SecurityError, d d
+d reads globals: page SecurityError, e SecurityError, b SecurityError, b2 SecurityError, c SecurityError, a2 SecurityError, d d
+d reads names: page SecurityError, e SecurityError, b SecurityError, b2 SecurityError, c SecurityError, a2 SecurityError, d string
+d sends by href: page SecurityError, e SecurityError, b SecurityError, b2 SecurityError, c SecurityError, a2 SecurityError, d itself
+d sends elsewhere: page SecurityError, e SecurityError, b SecurityError, b2 SecurityError, c SecurityError, a2 SecurityError, d itself
+d top is: page true, e true, b true, b2 true, c true, a2 true, d true
+d writes to: page ok, e ok, b ok, b2 ok, c ok, a2 ok, d ok
+e ancestors: {A}
+e counts: page 3, e 0, b 2, b2 0, c 1, a2 0, d 0
+e frameElement: null
+e heard: a2 {A} true any, b {B} true any, b2 {B} true any, c {C} true any, d null true any, e null true any, e null true own, page {A} true any
+e parent is: page true, e true, b true, b2 true, c true, a2 true, d true
+e reads addresses: page SecurityError, e true, b SecurityError, b2 SecurityError, c SecurityError, a2 SecurityError, d SecurityError
+e reads documents: page SecurityError, e e, b SecurityError, b2 SecurityError, c SecurityError, a2 SecurityError, d SecurityError
+e reads globals: page SecurityError, e e, b SecurityError, b2 SecurityError, c SecurityError, a2 SecurityError, d SecurityError
+e reads names: page SecurityError, e string, b SecurityError, b2 SecurityError, c SecurityError, a2 SecurityError, d SecurityError
+e sends by href: page SecurityError, e itself, b SecurityError, b2 SecurityError, c SecurityError, a2 SecurityError, d SecurityError
+e sends elsewhere: page SecurityError, e itself, b SecurityError, b2 SecurityError, c SecurityError, a2 SecurityError, d SecurityError
+e top is: page true, e true, b true, b2 true, c true, a2 true, d true
+e writes to: page ok, e ok, b ok, b2 ok, c ok, a2 ok, d ok
+page ancestors: 
+page counts: page 3, e 0, b 2, b2 0, c 1, a2 0, d 0
+page frameElement: null
+page heard: a2 {A} true A, a2 {A} true any, a2 {A} true own, b {B} true A, b {B} true any, b2 {B} true A, b2 {B} true any, c {C} true A, c {C} true any, d null true A, d null true any, e null true A, e null true any, page {A} true A, page {A} true any, page {A} true own
+page parent is: page true, e true, b true, b2 true, c true, a2 true, d true
+page reads addresses: page true, e SecurityError, b SecurityError, b2 SecurityError, c SecurityError, a2 true, d SecurityError
+page reads documents: page top, e SecurityError, b SecurityError, b2 SecurityError, c SecurityError, a2 leaf, d SecurityError
+page reads globals: page page, e SecurityError, b SecurityError, b2 SecurityError, c SecurityError, a2 a2, d SecurityError
+page reads names: page string, e SecurityError, b SecurityError, b2 SecurityError, c SecurityError, a2 string, d SecurityError
+page sends by href: page itself, e ok, b ok, b2 ok, c ok, a2 ok, d ok
+page sends elsewhere: page itself, e ok, b ok, b2 ok, c ok, a2 ok, d ok
+page top is: page true, e true, b true, b2 true, c true, a2 true, d true
+page writes to: page ok, e ok, b ok, b2 ok, c ok, a2 ok, d ok

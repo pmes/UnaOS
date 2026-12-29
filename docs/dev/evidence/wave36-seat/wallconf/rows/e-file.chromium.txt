@@ -1,0 +1,17 @@
+XHR: 0
+a file that is no script: error
+a file that is not there: error
+fetch, no-cors: TypeError
+fetch: TypeError
+font: NetworkError
+import() of data: TypeError
+import(): TypeError
+module: error
+picture: error
+script: error
+style sheet: error
+the frame shows: 
+the script of the markup ran: false
+the script ran: false
+the sheet counts: false
+worker: SecurityError
