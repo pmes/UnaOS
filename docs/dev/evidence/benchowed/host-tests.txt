@@ -11,7 +11,7 @@ not here); Matrix's browsergrid_what_is_ahead_never_delays_the_screen passes sin
 An earlier run, unoptimised, was stopped in doc_core. In it comscan's a_marlin_start_on_the_host_composition_says_m115_and_streams failed once
 ("the Marlin run reached done", 10 s); it passed 200 times alone, 20 times with its whole file, and in the run above. Cause not found.
 
-The 55 that failed. None of their crates' sources is changed on this branch; that they fail on 22fa1d18f too was run for aether alone.
+The 55 that failed. In their crates this branch changes test code alone, but for one line in aether (no name server is asked by a test); that they fail on 22fa1d18f too was run for aether alone.
   aether 44            aether-reds.txt
   demux_core::paged_is_the_default_and_no_caller_outside_reads_an_empty_accessor
   fea_core::a_stop_holds_nothing
