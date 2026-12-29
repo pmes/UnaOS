@@ -349,7 +349,7 @@ fn oracle_public_hosts() {
         match get_rec(host, &mozilla) {
             Ok((n, status)) => println!("PUBLIC {host}: Mozilla bundle -> VERIFIED {:?} {:?} {:?} chain={} | {status}", n.cipher_suite, n.group, n.signature_scheme, n.peer_chain_len),
             Err((TlsError::Transport, _)) => {
-                println!("PUBLIC {host}: unreachable ({})", dial(host).err().unwrap_or_default());
+                test_fetch::skipped(&format!("PUBLIC {host}: unreachable ({})", dial(host).err().unwrap_or_default()));
                 continue;
             }
             Err((e, chain)) => println!("PUBLIC {host}: Mozilla bundle -> REFUSED {e:?} presented: {}", describe(&chain)),

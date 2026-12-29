@@ -391,17 +391,20 @@ fn log_list_signature_vs_openssl() {
 struct LocalLog {
     dir: PathBuf,
     list: LogList,
+    /// The one reading of the clock: the list has this date, and all is checked by it.
+    now: i64,
 }
 
 impl LocalLog {
-    /// Its list is dated `now`.
-    fn new(p: &dyn CryptoProvider, tag: &str, now: i64) -> Option<LocalLog> {
+    fn new(p: &dyn CryptoProvider, tag: &str) -> Option<LocalLog> {
         let dir = pki(tag)?;
+        // After the certificates: openssl dates each by the second it is made in, and one of a later second is not valid yet (SR10586).
+        let now = SystemClock.now();
         let ok = Command::new("python3").arg(oracle_dir().join("ct_log.py")).arg("keys").arg(&dir).arg(now.to_string()).status().map(|s| s.success()).unwrap_or(false);
         assert!(ok, "ct_log.py keys");
         let list = LogList::parse_v3(p, &std::fs::read(dir.join("log_list.json")).unwrap(), LIST_GOOGLE).unwrap();
         assert_eq!(list.logs.len(), 2);
-        Some(LocalLog { dir, list })
+        Some(LocalLog { dir, list, now })
     }
     fn sct(&self, log: &str, ts_ms: u64) -> String {
         let out = Command::new("python3")
@@ -424,9 +427,9 @@ impl LocalLog {
 #[test]
 fn tls_delivered_scts_end_to_end_with_strict_mode() {
     let p = provider();
-    // One reading of the clock for all of it: the certificates are made now, the list is dated now, and it is checked now (SR10580).
-    let clock = FixedClock(SystemClock.now());
-    let Some(ll) = LocalLog::new(&p, "m9ct", clock.now()) else { return };
+    let Some(ll) = LocalLog::new(&p, "m9ct") else { return };
+    // No calendar outruns the list, for it is checked by the clock it is dated by (SR10580).
+    let clock = FixedClock(ll.now);
     let now_ms = clock.now_ms();
     let a = ll.sct("a", now_ms - 60_000);
     let b = ll.sct("b", now_ms - 60_000);
