@@ -86,3 +86,33 @@ fn frames_a_bracket_that_may_creep() {
     let w = shot(&bracket(&swings("preload=400")), "04-works-itself-loose", &format!("x, r on {PART}, its bolt tightened to 400 N"));
     assert!(w.contains("SwingNotSettled") && w.contains("a coarse mesh alone can make so small a part of that"), "{w}");
 }
+
+/// MATERIAL-BOLTS (SR1912): the bracket's stud of class 8.8, beside the soft steel's: the same stresses to the digit, for a bolt steel is no stiffer, and
+/// its own strengths by the sums an engineer does.
+#[test]
+#[ignore = "about two minutes: the bracket's lift coming and going, under two studs"]
+fn frames_a_bracket_under_an_8_8_stud() {
+    let swings = [("study t1 of=[stud bracket] h=12 quarter=3", "study t1 of=[stud bracket] h=12 quarter=3 cycle=zero-to-max"), ("force=[0 300 0] step=2", "force=[0 0 -0.001] step=2")];
+    let hard = [&swings[..], &[("material m1 of=stud lib=steel-s235", "material m1 of=stud lib=bolt-8-8")]].concat();
+    // Of the thread and of the fillet under the head: the highest stress, its swing and mean, the factors in fatigue and against yield.
+    let notches = |f: &F| -> Vec<[f64; 5]> {
+        let s = &f.v.study.shown.as_ref().unwrap_or_else(|| panic!("{:?}", f.status())).solved;
+        let n = s.joint.as_ref().unwrap().bolts[0].notches.as_ref().unwrap();
+        n.iter().map(|n| [n.highest, n.amplitude, n.mean, n.fatigue.as_ref().unwrap().as_ref().unwrap().factor.unwrap(), n.against_yield.unwrap()]).collect()
+    };
+    let soft = notches(&bracket(&swings));
+    let mut f = bracket(&hard);
+    let w = shot(&f, "05-an-8.8-stud", "x, r on feabolt's hold-down-bracket.vug, nothing pulling it along, its lift coming and going, its stud a bolt of class 8.8");
+    println!("{w}");
+    for ((what, kf), (s, h)) in [("thread", 3.8), ("head", 2.3)].into_iter().zip(soft.iter().zip(notches(&f))) {
+        assert!((0..3).all(|i| (s[i] - h[i]).abs() < 1e-9 * s[0]), "{what}: {s:?} {h:?}");
+        let hand = 1.0 / (kf * h[1] / 400.0 + h[2] / 800.0);
+        println!("{what}: {:.3} MPa at the most, {:.3} about {:.3}: factor {:.4} in fatigue, {hand:.4} by hand (soft steel {:.4}), {:.4} against yield (soft steel {:.4})", h[0], h[1], h[2], h[3], s[3], h[4], s[4]);
+        assert!((h[3] / hand - 1.0).abs() < 1e-9 && (h[4] / (640.0 / h[0]) - 1.0).abs() < 1e-9);
+    }
+    assert!(w.contains("against 400.0 MPa borne for 1e6 cycles (bolt-8-8") && w.contains("stud: what it bears swinging is taken as half its ultimate: a rule of thumb for polished steel bars"), "{w}");
+    for i in 2..5 {
+        f.key("Page_Down");
+        shot(&f, &format!("05-an-8.8-stud-page-{i}"), "PageDown");
+    }
+}

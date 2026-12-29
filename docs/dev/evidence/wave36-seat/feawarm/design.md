@@ -14,3 +14,5 @@ said to lift under friction in steps too; an open corner holds nothing along the
 Conditions of the seat for SR1908: no cry of wolf on an even face, a gradient to nought, a step; every pin shown first; the solve's cost and stop said, and not converged means the old means with a sentence.
 
 3. SR1914, the block in a corner under a free-headed bolt: buildable as it stands; its limit by hand, both sides, on two meshes and swinging. No product code.
+
+4. SR1912, the figures: bolts of class 8.8 (two widths) and 10.9, brass and 304 filled in. Each entry says which kind its figures are and from where; the endurance is said to be a rule of thumb. What no source gives stays absent.

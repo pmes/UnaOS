@@ -43,7 +43,7 @@ use core::fmt;
 pub use field::{Basis, Field, Provenance, Sourced};
 pub use geom_core::Mat3;
 pub use library::{Library, builtin_materials};
-pub use material::{Endurance, Isotropic, Material, Model, PrintBasis, Transverse};
+pub use material::{Endurance, Isotropic, Material, Model, PrintBasis, Transverse, Wide};
 pub use matrix::{Derived, Voigt6, rotate_stiffness};
 pub use strength::{Process, Strength, StrengthNote};
 pub use unit::{Kind, Unit};

@@ -60,6 +60,7 @@ fn c_swings_the_loads_and_the_result_says_the_lower_factor() {
     );
     assert_eq!(s[1], "the lower of the two factors governs: 0.9000 in fatigue, not 1.175 against a load that stands");
     assert_eq!(s[2..5], [fatigue::ESTIMATE, fatigue::LESS, fatigue::MORE]);
+    assert_eq!(s[5], fatigue::HALF);
     assert!(f.rows()[0].contains("all loads swinging equally both ways;"), "{}", f.rows()[0]);
     f.key("c");
     let s = said(&f);
@@ -86,6 +87,9 @@ fn aluminium_says_it_has_no_limit_and_past_yield_there_is_no_life() {
     println!("{}", s[0]);
     assert!(s[0].contains("factor 1.930 against 96.50 MPa borne for 5e8 cycles (al-6061-t6, recalled; no endurance limit: figure is at 5e8 cycles)"), "{}", s[0]);
     assert!(s[0].ends_with(": beyond 5e8 cycles by this figure"));
+    // MATERIAL-BOLTS (SR1912): a typical strength is said to be one; the least that a standard asks is not.
+    let typical = |f: &F| study::result_lines(&f.v, f.v.study.shown.as_ref().unwrap()).iter().any(|l| l.starts_with("the strength it is read against is a typical one of al-6061-t6"));
+    assert!(typical(&f) && !typical(&solved(&pulled("", "steel-s235", 5000.0))));
     // A metal with no figure for it: said beside its stress, not refused.
     let f = solved(&pulled(" cycle=reversed", "ss-304", 5000.0));
     // MATERIAL-POISSON (SR1738): its ratio shown, and that it is recalled.

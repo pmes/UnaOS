@@ -3,8 +3,8 @@
 //
 //! CHARTER: Vug (CODEX §2, 3D) — shared-core: HEAT ACROSS A JOINT THAT FOLLOWS WHAT PRESSES IT (FEA-JOINT-HEAT, LEDGER SR1904).
 //!
-//! * THE LAW: h = h0 (p / p0)^[`POWER`], h0 the conductance at the pressure p0, both the caller's. The power is Cooper, Mikic and Yovanovich's for rough
-//!   flat metal faces (Int. J. Heat Mass Transfer 12 (1969) 279-300), RECALLED. p is each corner's pressure and straight between them; a
+//! * THE LAW: h = h0 (p / p0)^[`POWER`], h0 the conductance at the pressure p0, both the caller's. The power is of Yovanovich's later correlation, 1.25 (P / Hc)^0.95,
+//!   of Cooper, Mikic and Yovanovich's model of rough flat metal faces (their own of 1969 is 1.45 (P / H)^0.985). p is each corner's pressure and straight between them; a
 //!   corner too thin to show one takes its triangle's others.
 //! * WHERE THE FACES ARE APART p IS NOUGHT AND NOTHING CROSSES. The air in a gap lets a little by; it is left out, and what is behind the gap is
 //!   hotter in the answer than it is.
@@ -18,7 +18,7 @@ use super::*;
 /// The power of the pressure.
 pub const POWER: f64 = 0.95;
 /// Where it is from.
-pub const POWER_SOURCE: &str = "Cooper, Mikic and Yovanovich 1969, recalled";
+pub const POWER_SOURCE: &str = "Yovanovich's correlation, recalled";
 /// The most turns, and how near two of them must be.
 pub const MOST_TURNS: usize = 12;
 pub const TURN_REL: f64 = 1e-3;

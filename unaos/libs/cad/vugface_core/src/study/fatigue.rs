@@ -17,6 +17,13 @@ pub const MORE: &str = "what makes it last more: a sharp notch counts for less i
 pub const LESS_BESIDE: &str = "what makes a real part last less, none of it counted here: surface finish, size, welds, corrosion";
 /// [`MORE`] where a load stands beside the swinging ones.
 pub const MORE_BESIDE: &str = "what makes it last more: a sharp notch counts for less in fatigue than its full stress, and a push is counted here as if it were a pull, one that stands as well as one that swings";
+/// MATERIAL-BOLTS (SR1912): said wherever the endurance is worked out from the ultimate.
+pub const HALF: &str = "what it bears swinging is taken as half its ultimate: a rule of thumb for polished steel bars, not a test of this steel";
+
+fn thumb(m: &material_core::Material) -> Option<String> {
+    let derived = m.field(material_core::Field::Endurance).is_ok_and(|e| matches!(e.provenance(), material_core::Provenance::Derived { .. }));
+    derived.then(|| HALF.to_string())
+}
 /// The tail of a load's row that stands.
 pub(super) const STANDS: &str = ", stands while the others swing";
 
@@ -80,6 +87,7 @@ pub(super) fn lines(s: &Said, m: &material_core::Material, c: Cycle, st: &StudyO
     if places.is_some() {
         out.push("a crack starts at just such places as those named: nothing is said of how long they last".to_string());
     }
+    out.extend(thumb(m));
     out
 }
 
@@ -255,6 +263,7 @@ fn beside_lines(s: &Said, m: &material_core::Material, c: Cycle, st: &StudyOut, 
     if !places.is_empty() {
         out.push("a crack starts at just such places as those named: nothing is said of how long they last".to_string());
     }
+    out.extend(thumb(m));
     out
 }
 

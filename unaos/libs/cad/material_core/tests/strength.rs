@@ -33,11 +33,10 @@ fn bulk_metals_use_their_yield() {
     // ASTM A36's 36 ksi in MPa: 36 x 6.894757293168 = 248.2112625540 (NIST SP 811 exact psi).
     let a36 = lib.get("steel-a36").unwrap().design_strength(Process::Solid).unwrap();
     assert!((a36.value - 248.211262554).abs() < 1e-9, "{}", a36.value);
+    // MATERIAL-BOLTS (SR1912): brass had none; its rod's least yield now.
+    let brass = lib.get("brass-c360").unwrap().design_strength(Process::Solid).unwrap();
+    assert_eq!((brass.value, brass.field, brass.basis), (170.0, Field::Yield, Basis::Minimum));
     // No sourced strength: refused by name, never a guess.
-    assert_eq!(
-        lib.get("brass-c360").unwrap().design_strength(Process::Solid),
-        Err(MaterialError::MaterialField { id: "brass-c360".into(), field: Field::Ultimate })
-    );
     assert_eq!(
         lib.get("pa6").unwrap().design_strength(SOLID),
         Err(MaterialError::MaterialField { id: "pa6".into(), field: Field::Ultimate })

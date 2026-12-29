@@ -23,6 +23,19 @@ pub struct Isotropic {
     pub endurance: Option<Endurance>,
     pub conductivity: Option<Sourced>,
     pub specific_heat: Option<Sourced>,
+    /// MATERIAL-BOLTS (SR1912): what its strengths are of, where a person would not guess it (a bolt, a rod to some width).
+    pub of: Option<&'static str>,
+    /// A bolt steel's strengths in a bolt wider than some.
+    pub wide: Option<Wide>,
+}
+
+/// MATERIAL-BOLTS (SR1912): the strengths of a bolt wider than `over` (mm).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wide {
+    pub over: f64,
+    pub yield_strength: Sourced,
+    pub ultimate: Sourced,
+    pub endurance: Endurance,
 }
 
 /// FEA-FATIGUE (SR1730): what a material bears swung equally both ways, on a smooth polished specimen.
@@ -115,6 +128,17 @@ impl Material {
             _ => return Err(MaterialError::FieldNotInModel { id: self.id.to_string(), field }),
         };
         Ok(s.as_ref())
+    }
+
+    /// MATERIAL-BOLTS (SR1912): this steel in a bolt `d` mm wide.
+    pub fn in_bolt(&self, d: f64) -> Material {
+        let mut m = self.clone();
+        if let Model::Isotropic(i) = &mut m.model {
+            if let Some(w) = i.wide.clone().filter(|w| d > w.over) {
+                (i.yield_strength, i.ultimate, i.endurance) = (Some(w.yield_strength), Some(w.ultimate), Some(w.endurance));
+            }
+        }
+        m
     }
 
     /// The sourced value of `field`; refuses `MaterialField { id, field }` when the entry carries it absent and

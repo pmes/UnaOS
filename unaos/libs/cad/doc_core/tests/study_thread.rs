@@ -234,3 +234,28 @@ fn a_thread_that_swings_by_the_sum_on_paper() {
     let alone = |a: f64, m: f64| 1.0 / (2.8 * a / 20.123 / 180.0 + m / 20.123 / 360.0);
     println!("by the pull alone: tight {:.3}, loose {:.3}", alone(116.5, 5114.9), alone(417.6, 582.4));
 }
+
+/// MATERIAL-BOLTS (SR1912): a class 8.8 bolt has the strengths its width gives it, and only the bolt: a part of the same steel beside it keeps the first.
+#[test]
+fn an_8_8_bolt_has_the_strengths_of_its_width() {
+    for (r, wide) in [(3.0, false), (8.0, false), (8.5, true), (10.0, true)] {
+        let text = format!(
+            "vug-doc version=1 lin=1e-6 ang=1e-9\nsketch cs o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint co sketch=cs x=0 y=0\ncircle cc sketch=cs centre=co r={r}\nextrude rod sketch=cs outer=cc dir=[0 0 1] length=40\n\
+             sketch ds o=[50 0 0] z=[0 0 1] x=[1 0 0]\npoint do sketch=ds x=0 y=0\ncircle dc sketch=ds centre=do r={r}\nextrude pin sketch=ds outer=dc dir=[0 0 1] length=40\n\
+             material m1 of=pin lib=bolt-8-8\nmaterial m2 of=rod lib=bolt-8-8\nstudy t1 of=[pin rod] h=5\nload tight study=t1 face=[swept extrude cc] preload=1000 pitch=1 body=rod\n"
+        );
+        let s = study(&text);
+        let of = |m: &material_core::Material| [material_core::Field::Yield, material_core::Field::Ultimate, material_core::Field::Endurance].map(|f| m.field(f).unwrap().value());
+        assert_eq!(of(&s.others[0].material), if wide { [660.0, 830.0, 415.0] } else { [640.0, 800.0, 400.0] }, "r {r}");
+        assert_eq!(of(&s.material), [640.0, 800.0, 400.0]);
+    }
+}
+
+/// Every metal of the library can be written in a document (a name with a dot in it could not).
+#[test]
+fn every_library_name_can_be_written() {
+    for m in material_core::builtin_materials() {
+        let text = format!("{PARTS}").replace("material m1 of=bolt lib=steel-s235", &format!("material m1 of=bolt lib={}", m.id));
+        assert!(read(&text).is_ok() && text.contains(&format!("lib={}\n", m.id)), "{}", m.id);
+    }
+}

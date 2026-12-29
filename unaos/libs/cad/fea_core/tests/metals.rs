@@ -15,7 +15,7 @@ use material_core::{Field, Library};
 fn a_bar_of_every_metal_carries_f_over_a() {
     let (w, l, f) = (10.0f64, 40.0f64, 12_000.0f64);
     let vm = mesh(&rect(w, w), l, 10.0);
-    for id in ["steel-s235", "steel-a36", "al-6061-t6", "ss-304", "brass-c360"] {
+    for id in ["steel-s235", "steel-a36", "al-6061-t6", "ss-304", "brass-c360", "bolt-8-8", "bolt-10-9"] {
         let m = Library::builtin().get(id).unwrap().clone();
         let mut s = Study::new(&vm, &m, Tol::DEFAULT);
         for on in [(|x: Vec3| x.z == 0.0) as fn(Vec3) -> bool, |x| x.x == 0.0, |x| x.y == 0.0] {

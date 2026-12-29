@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/vugface_core/src/study/paint.rs
+- s.strength.basis == material_core::Basis::Typical
++ s.strength.basis == material_core::Basis::Measured
+cargo test -p vugface_core --test study_fatigue aluminium
+
+test aluminium_says_it_has_no_limit_and_past_yield_there_is_no_life ... FAILED
+thread 'aluminium_says_it_has_no_limit_and_past_yield_there_is_no_life' (24253) panicked at unaos/libs/cad/vugface_core/tests/study_fatigue.rs:92:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.07s
+
+restored byte for byte

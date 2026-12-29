@@ -104,6 +104,10 @@ impl Said<'_> {
             },
             Err(m) => format!("no factor of safety: {} states no strength ({m})", self.lib),
         });
+        // MATERIAL-BOLTS (SR1912)
+        if self.safety.as_ref().is_ok_and(|s| !self.at_singular && s.factor.is_some() && s.strength.basis == material_core::Basis::Typical) {
+            out.push(format!("the strength it is read against is a typical one of {}, not the least such a metal may have: a part can yield sooner", self.lib));
+        }
         if let Some(x) = places {
             out.push(x.after_words().to_string());
         }
@@ -373,8 +377,14 @@ pub fn layout<X: Face>(view: &View<X>) -> Layout {
         l.progress = Some((y, r.fraction));
         y += LINE_PX;
     }
-    for (s, crit) in status_lines(view) {
-        for line in wrap(&s.to_uppercase(), pcols) {
+    let words = status_lines(view);
+    let options = words.iter().filter(|x| x.0.starts_with("> ") || x.0.starts_with("  ")).count();
+    let mut said: Vec<(Vec<String>, bool)> = words.into_iter().map(|(s, crit)| (wrap(&s.to_uppercase(), pcols), crit)).collect();
+    if let Mode::Choose { at, .. } = view.study.mode {
+        fit_choice(&mut said, options, at, libm::floorf((h - 10.0 - y) / LINE_PX).max(0.0) as usize + 1, pcols);
+    }
+    for (lines, crit) in said {
+        for line in lines {
             l.runs.push(Run { x: x0 + 6.0, y, text: line, col: if crit { bad } else { ink }, halo: false });
             y += LINE_PX;
         }
@@ -460,6 +470,28 @@ pub fn layout<X: Face>(view: &View<X>) -> Layout {
         }
     }
     l
+}
+
+/// MATERIAL-BOLTS (SR1912): a list longer than the `room` (lines) under the rows: the options nearest the one it stands `at` stay, and how many
+/// are out of sight each way is said.
+fn fit_choice(said: &mut Vec<(Vec<String>, bool)>, n: usize, at: usize, room: usize, cols: usize) {
+    let Some(first) = said.iter().position(|x| x.0.first().is_some_and(|w| w.starts_with("CHOOSE "))).map(|i| i + 1) else { return };
+    let tall = |said: &[(Vec<String>, bool)]| said.iter().map(|x| x.0.len()).sum::<usize>();
+    let note = |above: usize, below: usize| wrap(&format!("({above} more above, {below} more below)").to_uppercase(), cols);
+    let (mut above, mut below) = (0, 0);
+    while tall(said) + if above + below > 0 { note(above, below).len() } else { 0 } > room && n - above - below > 1 {
+        let left = n - above - below;
+        if at - above > left - 1 - (at - above) {
+            said.remove(first);
+            above += 1;
+        } else {
+            said.remove(first + left - 1);
+            below += 1;
+        }
+    }
+    if above + below > 0 {
+        said.insert(first + n - above - below, (note(above, below), false));
+    }
 }
 
 /// The legend's foot (surface px): its title, bar and notes.
