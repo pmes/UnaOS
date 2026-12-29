@@ -4128,7 +4128,7 @@ fn pumphda_deaths() -> Option<u32> {
     None
 }
 
-/// PUMPHDA — `tests pumphda`: the Player's synth WAV is opened and the PUMP's hda step (never this fixture: it does not
+/// PUMPHDA — `tests pumphda`: a kernel source (`play::fixture_source`) is opened and the PUMP's hda step (never this fixture: it does not
 /// call `service`) picks the mixer's HDA start up; the start is forced 2500 ms slow (past PUMPWEDGE's WEDGE_MS) by the
 /// worker's one-shot delay. PASS iff the start was posted and done off the pump, took >= the delay, and no restart and no
 /// wedge death landed across it.
@@ -4141,18 +4141,15 @@ pub fn pumphda_selftest() {
         serial_println!(":: PUMPHDA: -> SKIP(parked) :: (PUMPHDA B1091: the hda step is parked; nothing would pick the start up)");
         return;
     }
-    let Some((fx, path)) = play::fixture_file() else {
-        serial_println!(":: PUMPHDA: -> SKIP(no-home) :: (PUMPHDA B1091: no writable home for the synth WAV)");
-        return;
-    };
     let (p0, d0, i0, _) = pumphda_counts();
     let o0 = crate::audio::mixer::hda_opens();
     let r0 = crate::arch::sched::singleton_restarts();
     let k0 = pumphda_deaths();
     start_slow_arm(SLOW);
-    let opened_ok = play::open_player(&path).is_ok();
+    let opened_ok = play::fixture_source("player").is_ok();
     let t0 = crate::arch::ms();
     while opened_ok {
+        let _ = play::fixture_feed(96_000);
         let (p, d, i, _) = pumphda_counts();
         let el = crate::arch::ms().saturating_sub(t0);
         if d != d0 || i != i0 || el > WAIT_MS {
@@ -4164,8 +4161,7 @@ pub fn pumphda_selftest() {
         crate::arch::sched::sleep_ms(20);
     }
     start_slow_arm(0);
-    play::stop_all();
-    play::fixture_drop(fx);
+    play::stop();
     let (p1, d1, i1, last) = pumphda_counts();
     let (posts, done, inline) = (p1.wrapping_sub(p0), d1.wrapping_sub(d0), i1.wrapping_sub(i0));
     let opened = crate::audio::mixer::hda_opens().wrapping_sub(o0);

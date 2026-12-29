@@ -1,0 +1,274 @@
+STRIAHOME Cut 1 — executor runs at 9e87b9024 (exec-striahome), 2026-12-14
+
+user-stria build (cargo build --release, both arches): rc 0 / rc 0; ELF bytes x86 2087336, aarch64 2007888 (aarch64 IMAGE_CAP 12 MiB)
+builder host test: TMPDIR=<scratch> cargo test --offline testf_generated_rows_stage — first run FAILED on the test's own count (the SOURCE line names the reel: 6 != 5), fixed in C5 (amended), second run: ok. 1 passed
+
+x86: UNAOS_STRIA=1 UNAOS_QEMU_FULL=1 ./arroyo test 240 -> rc 1 (serial-fault scan; TESTF staged=0/24, X86BIND, zeolite lines — none from Stria)
+  :: STRIAAPP: reason=STRIA.ELF-not-on-the-volume ::
+  :: STRIAAPP: image=/apps/STRIA.ELF window=bad frames=0 audio=none drift_ms=0 -> SKIP ::
+  :: TESTF: staged=0/24 missing=all -> FAIL :: reason=no-dir (looked in /system/test-f, /boot/system/test-f; the builder stages it from builder/testf.list) ::
+  no ':: STRIA: end' line, so STRIA.ELF never ran. NOT SHOWN.
+  CORRECTED by the round below: the lane DOES stage both (the builder's DEFAULTMEDIUM stick, builder/usb-boot.img, is
+  make-fat-img.sh `sf` over target/x86_64_data, which carries APPS/STRIA.ELF and system/test-f/{STRIAREL.WEBM,
+  STRIA.SELFTEST,STRIAEDL.EDL}; mdir read them). The cause is ORDER: x86 QEMU's usb-storage SCSI bring-up is deferred to
+  the main loop and the stick binds as root at ~130 s (serial line 2011, `[vfs] root = boot volume ... match=/KERNEL.ELF`),
+  after the at-boot battery ran `tests stria` (line 1132, registered with tests::register, not register_root) and TESTF
+  (line 1769, after its ROOTHOLD released at 121 s with verdict=none). At line 1132 the only mounted volume was the
+  SDHC4c card (not /apps), hence not-on-the-volume.
+
+aarch64: UNAOS_STRIA=1 UNAOS_QEMU_FULL=1 ./arroyo kernel8-test 300 -> rc 1 before QEMU: banner-cert red
+  feature=tests-at-boot witness=:: TESTS: deferred= hits=0 -> MISSING
+  feature=census witness=:: CENSUS: armed=all hits=0 -> MISSING
+  the kernel was not booted; no app line. NOT SHOWN.
+
+mutations (VRun::origin_ns -40 ms, ARun::origin_ns -1 ms): NOT RUN — no lane above runs the app, so neither could show a red line.
+
+==== ROUND 2 (the coordinator's follow-up): a lane that starts STRIA.ELF — 2026-12-14, tips 974840f69 -> 5449a8800 (+ arroyo fix)
+Scratch: /home/pmes/src/github.com/pmes/exec/scratch/striahome-build/ (x86-run*.out/.serial.log/.typist, x86-mut*.{out,serial.log,diff},
+a64-run*.out/.serial.log, a64-virt*.out/.serial.log, x86-typed.sh, mutate.sh). Every log read with awk index().
+
+x86 lanes tried, in order (each ONE run):
+  run2  UNAOS_STRIA=1 UNAOS_NOSDHCI=1 UNAOS_QEMU_FULL=1 ./arroyo test-fat part 240 -> rc 1 at esp-x86's banner-cert, before QEMU:
+          feature=census witness=:: CENSUS: armed=all hits=0 -> MISSING   (kernel.elf: 0 hits for `:: FIRSTBOOT: stage=`,
+          `:: CENSUS: armed` too — the callers live under cfg(login); KERNEL8CERT 71938c923 on another branch is that fix)
+  run3  same + UNAOS_WC=1 -> rc 1, the same banner-cert red plus `feature=wc witness=[wc-x] activate bare hits=0 -> MISSING`
+  run4  scripts/make-fat-img.sh part -> rc 1 `'sfdisk' not found` (this bench); `sf` built (APPS/STRIA.ELF + the three files
+        on it); UNAOS_STRIA=1 UNAOS_NOSDHCI=1 UNAOS_FATIMG=sf UNAOS_NOSRC=1 UNAOS_QEMU_FULL=1 ./arroyo test 240 -> rc 1:
+          [bootdisk] root candidates: sdhc=absent ahci=absent usb=absent chose=none prefer=none   (never bound: the stick's
+          kernel.elf was run3's build, not the booted one — fs::bootdisk matches the booted kernel's bytes)
+          :: STRIAAPP: reason=no-program-volume ::
+  run5  the DEFAULTMEDIUM `./arroyo test` + `tests stria` typed over QMP (scripts/qmp_type.py --marker '[vfs] root = boot volume')
+        once the stick bound (+132.2 s): `:: [midden] cmd="tests stria" -> Host verb=tests ::`, then 300 s ran out inside the
+        verb's ensure chain (NOTELEMETRY / IDLENET 60 s windows). run6 (600 s): `:: TESTS: stria -> NOT-FOUND ::` — under
+        tests-at-boot a fixture runs at registration and is not in the table afterwards.
+  run7  UNAOS_TESTS_AT_BOOT= (empty) -> arroyo's banner dropped tests-at-boot but the builder's list kept it (builder read
+        is_ok()); FIXED in 5449a8800 (builder/src/main.rs:860, non-empty arms it, as arroyo reads it).
+  run8  the knob honoured: `:: TESTS: deferred=59 fire=tests at_boot=0 ::`, root at +6 s, `:: TESTS: run stria ::`, the app RAN:
+          :: STRIA: open path=/system/test-f/TEST.WEBM -> FAIL reason=demux (truncated container) ::
+          :: STRIA: open path=/system/test-f/STRIAEDL.EDL -> FAIL reason=read code=-5 ::
+          (beside `[xhci] loan masked claim -> Busy who=block why=holder-preemptible`) -> read/stat retry, 5449a8800
+  run10 film PASS; `:: STRIA: open path=/system/test-f/STRIAEDL.EDL -> FAIL reason=reel-missing reel=STRIAREL ::` -> stat retry
+  run11 + UNAOS_HDA=1: `[audio] open ... -> refused=no-hda-stream (this kernel was built without UNAOS_HDATONE)`; EDL ran:
+          edl_reason=unfit-layer edl_pcm=1/2
+  run12 + UNAOS_HDATONE=1 (audio open ok, clock=audio), the diagnostic line:
+          :: STRIA: unfit-layer run=1 out_t=10 len=4 layers=2 [trk=1 src_t=22 gain_cdb=0 pan=0/0 env=65536/0] [trk=1 src_t=30 gain_cdb=0 pan=0/0 env=0/65536] ::
+        DESIGN vs CODE: timeline_core Timeline::crossfade_of (lib.rs:799) makes R4.3's audio cut at out 10 (under the
+        same-source video dissolve) a 4-tick audio crossfade. The code wins: the sound cut moves to out 14 (5449a8800).
+  run13 qemu `-qmp tcp:127.0.0.1:5813` Address already in use (run9 the same on 4791) — not mine; the typist now takes a free port.
+  run14 the first PASS end line; arroyo's fault scan red on the room leg's asked-for refusal (`-> FAIL reason=over-room`),
+        said `-> REFUSED` since 5449a8800.
+
+THE x86 LANE (and why): the default `./arroyo test` machine — the only x86 QEMU medium the kernel binds as root that carries
+APPS/STRIA.ELF + system/test-f with THIS build's kernel — with the deferred battery (tests-at-boot off) so `tests stria` is in
+the table, run by typing it once the stick binds:
+  UNAOS_TESTS_AT_BOOT= UNAOS_HDA=1 UNAOS_HDATONE=1 UNAOS_STRIA=1 UNAOS_QEMU_FULL=1 \
+    UNAOS_QEMU_EXTRA="-qmp tcp:127.0.0.1:<free port>,server,nowait" ./arroyo test 300
+  + python3 -I scripts/qmp_type.py --port <p> --wait 0 --marker '[vfs] root = boot volume' --marker-log target/serial.log \
+      --text 'tests stria' --enter                                                   (scratch x86-typed.sh)
+
+x86 run15 at 5449a8800 (THE RUN), end line verbatim:
+  :: STRIA: open path=/system/test-f/TEST.WEBM tracks=v:vp8 a:vorbis dur_ms=2744 size=320x240 bytes=219229 need_kib=1730 room_kib=62151 ::
+  :: STRIA: open path=/system/test-f/STRIAEDL.EDL edl=1 tracks=v1a1 reels=1 dur_ms=800 size=320x240 rate=44100 need_kib=6410 room_kib=61681 ::
+  :: STRIA: edl end shown=7 dropped=13 refusals=0 clock=audio ::
+  :: STRIA: open path=/system/test-f/STRIAEDL.EDL -> REFUSED reason=over-room need_kib=6666 room_kib=4 ::
+  :: STRIA: end -> PASS film=PASS edl=PASS frames=31 audio=ok drift_ms=12 late_max_ms=31 dropped=51 clock=audio edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=7/7 live_pcm=35280/35280 live_hash=same edl_surface=ok edl_room=shown edl_clock=audio edl_heap_peak_kib=6650 brk_kib=3172/5500/7784/7784/7784 live_kib=512/982/2058/704/704 c_ms=11 ::
+  :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=31 audio=ok drift_ms=12 -> PASS ::
+  The LANE's own verdict: rc 1 `x86_64 test -> TRUNCATED (did not reach :: zeolite: metrics ...)` — the x86-default spec's
+  end marker belongs to the at-boot battery this lane defers. The app's end line is whole; the lane is not a pass.
+  brk_kib (legs ref/offline/live/room/end) peaks 7784 KiB, live_kib peaks 2058 KiB: both under 16 MiB — measured on x86 ONLY;
+  condition 1's aarch64 figures are NOT measured (no aarch64 run reached the app, below).
+  live leg: no `live-timeout` (edl_live=7/7, edl_clock=audio); AUDIO_WAIT_MS not touched.
+
+mutations, ONCE each, x86, same lane (scratch mutate.sh: sed one line, run, `git checkout --` the file):
+  VRun::origin_ns  `self.origin` -> `self.origin - 40_000_000` (edl/source.rs:249):
+    :: STRIA: end -> FAIL film=PASS edl=FAIL edl_reason=pics frames=23 audio=ok drift_ms=17 late_max_ms=108 dropped=59 clock=audio edl_pics=0/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=0/5 live_pcm=35280/35280 live_hash=same edl_surface=ok edl_room=shown edl_clock=audio edl_heap_peak_kib=6650 brk_kib=3172/5500/7784/7784/7784 live_kib=512/982/2058/704/704 c_ms=16 ::
+    :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=23 audio=ok drift_ms=17 -> FAIL ::
+  ARun::origin_ns  `self.origin` -> `self.origin - 1_000_000` (edl/source.rs:273):
+    :: STRIA: end -> FAIL film=PASS edl=FAIL edl_reason=pcm frames=37 audio=ok drift_ms=17 late_max_ms=69 dropped=45 clock=audio edl_pics=20/20 edl_pcm=0/2 pcm_n=35280/35280 edl_live=5/5 live_pcm=35280/35280 live_hash=same edl_surface=ok edl_room=shown edl_clock=audio edl_heap_peak_kib=6650 brk_kib=3172/5500/7716/7716/7716 live_kib=512/982/2058/704/704 c_ms=13 ::
+    :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=37 audio=ok drift_ms=17 -> FAIL ::
+    (the ARun mutation reds the offline pcm leg only; the live leg still says live_hash=same — it compares live against
+    offline, both shifted alike)
+  restored: `status_after_restore=[]` after each; tip unchanged.
+
+aarch64 (NOT SHOWN — no run reached the app's end line):
+  run2  UNAOS_STRIA=1 UNAOS_PIDESK=1 UNAOS_QEMU_FULL=1 ./arroyo kernel8-test 300 -> rc 1 before QEMU, banner-cert:
+          feature=tests-at-boot witness=:: TESTS: deferred= hits=0 -> MISSING
+          feature=census witness=:: CENSUS: armed=all hits=0 -> MISSING
+        (other trees' kernel8.img read-only: 0 hits too; KERNEL8CERT 71938c923: both literals' callers live under cfg(login))
+  run3  + UNAOS_LOGIN=1 (image-line-pi.env's knob) -> banner-cert ok=7 missing/leak=0, QEMU booted the full 300.5 s wall;
+        `[vfs] root mount / = native unafs volume`, `[login] boot session=root desktop=true`, but NO `:: TESTS:`, `:: CENSUS:`,
+        `:: FIRSTBOOT:` or `:: STRIA` line in 25113 lines: the boot never reached the battery. MBENCH FAIL 126/128 required,
+        78 forbidden; pi4-desktop.spec 3/4, 28 forbidden (SHARD-PRESS, wc-g fbbad=974/116480 among them, not Stria's).
+  virt1 UNAOS_FATIMG=sf UNAOS_VIRT_EL0=1 UNAOS_LOGIN=1 UNAOS_STRIA=1 UNAOS_QEMU_FULL=1 ./arroyo test-arm 300 (ARMAETHER's line)
+        -> rc 1 silently after `Packaging ESP`: test_aarch64's app-stick `mmd -i ... ::/APPS` answers 1 on fat-sf.img's
+        existing APPS/ and `set -e` (arroyo:33) ended the verb. FIXED: `|| true` on the four mmd calls (arroyo:5353, :5356).
+  virt2 the same line after the fix: stick staged (aarch64 STRIA.ELF + the three files), `[vfs] root = boot volume ...
+        match=/KERNEL.ELF`, then
+          :: STRIAAPP: reason=spawn-refused (no core is at EL1 to host a background EL0 task on this platform (EL0-EL1CORE)) ::
+          :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=0 audio=none drift_ms=0 -> FAIL ::
+        and a kernel panic at crates/kernel/src/arch/aarch64/sched.rs:11503:16 (serial-arm.log:663). The EL1 AP drop is
+        `apsrun`/`orinel1ap`, Tegra-only. Kernel work; not this cut's.
+  So: condition 1's brk/live against the 16 MiB aarch64 cap is NOT measured; the aarch64 live leg is NOT run.
+
+ROUND 3 (2026-12-14) — merge of origin/exec-rmbp-striarender c14639468 (ad18cfd3b), the channel-map adaptation
+(ea86231d7), the review of 01e6ca631 carried (bd7321aab: B1, B2, conditions 1-10, QUEUE rows for 6/9/11).
+ONE x86 run at bd7321aab, the same knob line and typed `tests stria` (scratch x86-typed.sh x86-run16 300); no
+mutation, no aarch64 run, no repeat:
+  :: STRIA: edl dims size=2147483648x3221225472 runs=4 old_need_kib=2050 -> refused ::
+  :: STRIA: open path=/system/test-f/STRIAEDL.EDL -> REFUSED reason=over-room reel=STRIAREL need_kib=256 room_kib=4 ::
+  :: STRIA: end -> PASS film=PASS edl=PASS frames=37 audio=ok drift_ms=15 late_max_ms=32 dropped=45 clock=audio edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=4/4 live_pcm=35280/35280 live_hash=same live_late_ms=-10/267 edl_surface=ok edl_room=shown edl_dims=refused edl_clock=audio edl_heap_peak_kib=6650 brk_kib=3172/5500/7784/7784/7784 live_kib=512/982/2058/704/704 c_ms=15 ::
+  :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=37 audio=ok drift_ms=15 -> PASS ::
+  lane rc 1 TRUNCATED (the zeolite marker comes from the deferred battery, as rounds 1-2); the STRIA lines above are
+  read with awk from the copied serial log, ended (newline-terminated).
+  scripts/specs/x86-stria.spec replayed on it (mbench --replay): MBENCH PASS 4/4 required, 0 forbidden.
+  B1 go-red (selftest `dims_leg`, chosen over a host unit test because the crate has no host test harness): the
+  shipped wrapping arithmetic admits the reviewer's 2^31 x 3*2^30 case at need 2050 KiB (`old_need_kib=2050`); the
+  checked `sums` refuses it by size and `sums_raw` as a wrap (`-> refused`, `edl_dims=refused`).
+  The room leg's refusal now comes from condition 4 (the reel admitted before it is read: `reel=STRIAREL need_kib=256`)
+  instead of the whole-edit sum (round 2: need_kib=6666).
+  live_late_ms=-10/267 (condition 9, REPORTED, not judged): the latest shown picture was 267 ms behind the first
+  picture's pace; edl_live=4/4 shown this run (7/7 in round 2), dropped pictures not judged.
+
+ROUND 4 (2026-12-14) — confirm review of 30b9a702b carried (049159467: B3 Options.channels = Some(2), AudioOut refuses
+a count over 2; B4 room leg at 1 MiB must refuse from the edit's sum with no reel=, a second leg at 4 KiB must name the
+reel; A read_open). ONE x86 run at 049159467 (x86-typed.sh x86-run17 300), the same knob line and typed tests stria:
+  :: STRIA: edl dims size=2147483648x3221225472 runs=4 old_need_kib=2050 -> refused ::
+  :: STRIA: open path=/system/test-f/STRIAEDL.EDL -> REFUSED reason=over-room need_kib=6666 room_kib=1024 ::
+  :: STRIA: open path=/system/test-f/STRIAEDL.EDL -> REFUSED reason=over-room reel=STRIAREL need_kib=256 room_kib=4 ::
+  :: STRIA: end -> PASS film=PASS edl=PASS frames=5 audio=ok drift_ms=18 late_max_ms=32 dropped=77 clock=audio edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=4/4 live_pcm=35280/35280 live_hash=same live_late_ms=-27/253 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=6650 brk_kib=3172/5500/7784/7784/7784 live_kib=512/982/2058/704/704 c_ms=20 ::
+  :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=5 audio=ok drift_ms=18 -> PASS ::
+  lane rc 1 TRUNCATED (the deferred battery's zeolite marker, as every round); x86-stria.spec replay: MBENCH PASS 5/5, 0
+  forbidden.
+  PACING, the three runs side by side (shown = edl_live's count; film frames/dropped from the film leg):
+    run   code        film frames/dropped  edl_live  live_late_ms  c_ms
+    15    5449a8800   31/51                7/7       (not reported) 11
+    16    bd7321aab   37/45                4/4       -10/267        15
+    17    049159467    5/77                4/4       -27/253        20
+  shown stayed at 4 in both runs on the merged core, but c_ms did NOT stay near run15's 11: it rose to 15, then 20, and
+  the film leg (which shares none of the merged core's sound path) fell to 5 frames in run17. The box was loaded
+  (uptime at the end of run17: load 6.44 / 9.62 / 10.04 over 1/5/15 min). These runs cannot separate box load from a
+  sound-path cost in the merged core; the coordinator's test (low shown at an unchanged c_ms) was not met, so
+  STRIALIVEPACE is NOT filed. A quiet-box run would decide it.
+
+ROUND 5 (2026-12-21) — merges c2ea43e05 and c10bb09fd; media read at an offset (user-stria/src/reader.rs). TWO x86 runs, the
+same knob line and typed tests stria; both lanes rc 1.
+  run18 at f92683c00 (each demux_core read = one SYS_STAT + one SYS_PATH_READ, 512 B peeks included): RED
+  :: STRIA: end -> FAIL film=PASS edl=FAIL edl_reason=live-timeout frames=3 audio=ok drift_ms=18 late_max_ms=28 dropped=79 clock=audio edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=1/1 live_pcm=35280/35280 live_hash=same live_late_ms=0/0 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=wall edl_heap_peak_kib=5499 brk_kib=2912/5240/7652/7652/7652 live_kib=512/726/1288/704/704 c_ms=53 ::
+  x86-stria.spec: MBENCH FAIL 3/5. The per-read cost was not measured in this run; read in the code: every such call builds the
+  kernel's mount table (selfdiag.rs `path_fulfil`) and walks the path.
+  run19 at 8119f4f06 (whole 32 KiB blocks, eight kept): end line PASS, x86-stria.spec MBENCH PASS 5/5, 0 forbidden;
+  lane rc 1 TRUNCATED (the deferred battery's end marker, as every round)
+  :: STRIA: reader path=/system/test-f/TEST.WEBM blocks=7 ms=92 ::
+  :: STRIA: reader path=/system/test-f/STRIAREL.WEBM blocks=7 ms=124 ::
+  :: STRIA: open path=/system/test-f/STRIAEDL.EDL -> REFUSED reason=over-room need_kib=7002 room_kib=1024 ::
+  :: STRIA: open path=/system/test-f/STRIAEDL.EDL -> REFUSED reason=over-room reel=STRIAREL need_kib=320 room_kib=4 ::
+  :: STRIA: end -> PASS film=PASS edl=PASS frames=2 audio=ok drift_ms=5 late_max_ms=10 dropped=80 clock=audio edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=4/4 live_pcm=35280/35280 live_hash=same live_late_ms=0/1103 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5723 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=37 ::
+  :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=2 audio=ok drift_ms=5 -> PASS ::
+  PACING is worse than run17 (film frames 5 -> 2, c_ms 20 -> 37, live_late_ms max 253 -> 1103). The film's reads took 92 ms
+  in all and the reel's 124 ms, so they are not the seconds c_ms adds; host load was 6 to 9 with other QEMUs and builds
+  running. The cause is not separated: STRIALIVEPACE stays open.
+  Added after the review of ed8ec9601: the film stream's underruns (10 ms each) were 0, 0, 0, 35, 42 in runs 15 to 19; the
+  film's picture drop began at run17, before the reader and both merges; the sound gaps began at run18, after them.
+
+ROUND 6 (2026-12-21) — the review of ed8ec9601 (B1, B2, conditions 1-6). Same knob line, typed tests stria; every lane rc 1
+TRUNCATED (the deferred battery's end marker) unless said.
+  run20 at 6e7cc3328, the floor over the OLD pull_video, load about 7 with 2 other QEMUs: it PASSED, so it is no red
+  :: STRIA: end -> PASS film=PASS edl=PASS frames=42 audio=ok drift_ms=18 film_gap_ms=134 film_underruns=0 film_shown=42/82 late_max_ms=92 dropped=40 clock=audio film_cost_ms=27/33 edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=11/11 live_pcm=35280/35280 live_hash=same live_late_ms=-45/120 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5734 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=10 ::
+  Its player is run19's; c_ms fell 37 -> 10 and the film went 2 -> 42 of 82 with no player change: the host made that
+  difference.
+  THE RED, run21: 6e7cc3328's player with 40 ms of spin added to every packet (uncommitted, scratch mut.sh; restored):
+  :: STRIA: end -> FAIL film=FAIL edl=PASS film_reason=gap frames=2 audio=ok drift_ms=6 film_gap_ms=2536 film_underruns=0 film_shown=2/82 late_max_ms=12 dropped=80 clock=audio film_cost_ms=59/33 edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=10/10 live_pcm=35280/35280 live_hash=same live_late_ms=-22/137 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5734 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=10 ::
+  run22: the same 40 ms on d5a205a6e's player (pictures cannot be decoded in time, so UNSHOWN and not PASS; no gap, no
+  underrun). The kernel's reader has no UNSHOWN word (serial_line.rs `verdict_tail`) and says end-line-unread -> FAIL:
+  :: STRIA: end -> UNSHOWN film=UNSHOWN edl=PASS film_reason=pace frames=11 audio=ok drift_ms=1401 film_gap_ms=267 film_underruns=0 film_shown=11/82 late_max_ms=2408 dropped=71 clock=wall film_cost_ms=62/33 edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=9/9 live_pcm=35280/35280 live_hash=same live_late_ms=-43/141 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5734 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=15 ::
+  THE RUN, run23 at d5a205a6e, started after 340 s of waiting with no other QEMU on the host; load 8.03 / 6.92 / 6.42 at the
+  start, 6.61 / 7.78 / 7.15 at the end. x86-stria.spec: MBENCH PASS 5/5, 0 forbidden.
+  :: STRIA: end -> PASS film=PASS edl=PASS frames=54 audio=ok drift_ms=55 film_gap_ms=167 film_underruns=0 film_shown=54/82 late_max_ms=84 dropped=28 clock=audio film_cost_ms=32/33 edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=7/7 live_pcm=35280/35280 live_hash=same live_late_ms=-14/149 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5734 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=14 ::
+  :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=54 audio=ok drift_ms=55 -> PASS ::
+  Unrun: the UNSHOWN and FAIL `underruns` / `pace` / `read-fault` ends on an unmutated player; a header-stripped film
+  through STRIA.ELF; a reel over the cap; a read fault while a reel is probed; aarch64.
+
+ROUND 7 (2026-12-21) — the review of f70829d30 (one blocker, conditions 1-6). Same knob line, typed tests stria; both lanes
+rc 1 TRUNCATED (the deferred battery's end marker).
+  CORRECTION to ROUND 6, run21: its end line says film_underruns=0 and audio=ok; the kernel's own line for that stream says
+  `[audio] close handle=1 pid=15 name=ring3 reason=drained frames=121024 underruns=42`. The mixer drops a stream once it has
+  played out, SYS_AUDIO_POS then answers -EBADF, and the program turned that into 0: the underrun floor could not fail in a
+  film that played to its end. Runs 20, 22 and 23 have 0 on the kernel's line too. run22's UNSHOWN was wrong as well: the
+  slowness was in the player (c_ms 15 of a 33 ms frame).
+  THE RED, run24 at b5aef9322 with run21's mutation put back on it (scratch mut2.sh, uncommitted, restored): the old pull (8
+  packets a pass, one clock read, no 250 ms rule, 10 ms sleep) and 40 ms of spin a packet. The 40 ms alone on the new pull
+  starves no sound (run22), so it could not show this floor. The two counts agree, 43 and 43:
+  [audio] close handle=1 pid=15 name=ring3 reason=drained frames=121024 underruns=43
+  :: STRIA: end -> FAIL film=FAIL edl=PASS film_reason=gap frames=2 audio=gaps drift_ms=10 film_gap_ms=2536 film_underruns=43 film_shown=2/82 late_max_ms=21 dropped=80 errs=0 clock=audio film_pic_ms=53/33 film_snd_ms=6 edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=7/7 live_pcm=35280/35280 live_hash=same live_late_ms=-86/93 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5734 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=12 ::
+  :: STRIAAPP: reason=program-said-fail ::
+  THE RUN, run25 at b5aef9322, no mutation. The host did not go quiet in 1195 s of waiting: 3 other QEMUs at the start, load
+  10.81 / 9.45 / 8.36, and 8.88 / 10.69 / 9.56 at the end. x86-stria.spec: MBENCH PASS 5/5, 0 forbidden.
+  [audio] close handle=1 pid=15 name=ring3 reason=drained frames=121024 underruns=0
+  :: STRIA: end -> PASS film=PASS edl=PASS frames=59 audio=ok drift_ms=49 film_gap_ms=267 film_underruns=0 film_shown=59/82 late_max_ms=98 dropped=23 errs=0 clock=audio film_pic_ms=23/33 film_snd_ms=6 edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=8/8 live_pcm=35280/35280 live_hash=same live_late_ms=-22/158 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5734 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=13 ::
+  :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=59 audio=ok drift_ms=49 -> PASS ::
+  Unrun: the reasons `underruns` (gap is judged first, so run24 shows the count and not the reason), `late`, `decode`, `pace`
+  and `read-fault`; an UNSHOWN end and the kernel's program-said-unshown and floor; a header-stripped film through STRIA.ELF;
+  a reel over the cap; a read fault while a reel is probed; aarch64.
+
+ROUND 8 (2026-12-21) — the review of 924cffdd7 (conditions 1-4, STRIAEDLBADPKT and STRIASLOWWORDS built). Same knob line, typed
+tests stria; both lanes rc 1 TRUNCATED (the deferred battery's end marker). Last code commit ad6a93755; both runs at
+6d4223a14 (docs over it).
+  THE RED, run26: run22's mutation (40 ms of spin a packet, the new pull kept; uncommitted, restored). run22 said UNSHOWN;
+  now FAIL `pace`, the ref leg's c_ms 16 of a 33 ms frame. The kernel's close line for the film: underruns=0.
+  :: STRIA: end -> FAIL film=FAIL edl=PASS film_reason=pace frames=12 audio=ok drift_ms=1495 film_gap_ms=267 film_underruns=0 film_shown=12/82 late_max_ms=2824 dropped=70 errs=0 clock=wall film_pic_ms=59/33 film_snd_ms=7 edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=5/5 live_pcm=35280/35280 live_hash=same live_late_ms=0/207 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5734 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=16 ::
+  :: STRIAAPP: reason=program-said-fail ::
+  THE RUN, run27, no mutation; 2 other QEMUs and load 3.03 / 6.16 / 8.37 at the start, 9.53 / 7.03 / 7.83 at the end.
+  x86-stria.spec: MBENCH PASS 5/5, 0 forbidden. The kernel's close line for the film: underruns=0.
+  :: STRIA: end -> PASS film=PASS edl=PASS frames=81 audio=ok drift_ms=7 film_gap_ms=67 film_underruns=0 film_shown=81/82 late_max_ms=53 dropped=1 errs=0 clock=audio film_pic_ms=22/33 film_snd_ms=5 edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=12/12 live_pcm=35280/35280 live_hash=same live_late_ms=-52/114 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5734 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=10 ::
+  :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=81 audio=ok drift_ms=7 -> PASS ::
+  Unrun: a damaged packet in a film or an edit, an edit that stops with words, the slow sentence on a window (none of the three
+  can appear in these runs); QUEUE STRIAUNRUNENDS; aarch64.
+
+ROUND 9 (2026-12-21) — the review of b5d2208f1 (six conditions). Same knob line; commands typed, keys pressed and the screen
+dumped over this guest's own QMP socket (scratch seq.py); both lanes rc 1 TRUNCATED (the deferred battery's end marker). Both
+runs at 1d693fed1, the last code commit. The program is on the root volume (`[appres] sighted /apps/STRIA.ELF volume=boot
+trust=root`), so the app-trust gate launched it with no question and no line.
+  THE RED, run28, one image, two mutations (uncommitted, restored): the 5th picture packet of every edit run cut to 2 bytes,
+  and 40 ms of spin a film packet. Typed in turn: `tests stria`; `bg /apps/STRIA.ELF /system/test-f/STRIAEDL.EDL`;
+  `bg /apps/STRIA.ELF`. No `edl stop` line in the log. In order:
+  :: STRIA: edl decode error half=picture src_ms=534 vp8: vp8: truncated ::
+  :: STRIA: edl decode error half=picture src_ms=934 vp8: vp8: truncated ::
+  :: STRIA: edl decode error half=picture src_ms=534 vp8: vp8: truncated ::
+  :: STRIA: edl end shown=5 dropped=15 refusals=0 damaged=4 clock=audio ::
+  :: STRIA: end -> FAIL film=FAIL edl=FAIL edl_reason=decode film_reason=pace frames=11 audio=ok drift_ms=1489 film_gap_ms=267 film_underruns=0 film_shown=11/82 late_max_ms=2623 dropped=71 errs=0 clock=wall film_pic_ms=57/33 film_snd_ms=6 edl_pics=14/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=3/5 live_pcm=35280/35280 live_hash=same live_late_ms=-22/347 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5734 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=15 ::
+  :: STRIAAPP: reason=program-said-fail ::
+  :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=11 audio=ok drift_ms=1489 -> FAIL ::
+  :: STRIA: edl decode error half=picture src_ms=534 vp8: vp8: truncated ::
+  :: STRIA: edl decode error half=picture src_ms=934 vp8: vp8: truncated ::
+  :: STRIA: edl end shown=6 dropped=14 refusals=0 damaged=2 clock=audio ::
+  :: STRIA: slow frames=4/25 late_max_ms=1479 ::
+  :: STRIA: end -> FAIL reason=pace frames=11 audio=ok drift_ms=2009 film_gap_ms=267 film_underruns=0 film_shown=11/82 late_max_ms=3437 dropped=71 errs=0 clock=wall film_pic_ms=62/33 film_snd_ms=7
+  Dumps (1280x800; the window at the top left, the picture 288 wide):
+    run28-red-edit-end.png: 1.5 s after the edit ended. Its last picture; over the picture's foot, between it and the transport
+    bar, a near-black strip with two lines of white text: "Parts of this edit are damaged / and could not be shown or heard."
+    run28-red-film-slow0.png: about 0.1 s after the slow line on the wire: no words on the screen yet.
+    run28-red-film-slow1.png: 0.2 s later, still playing: the same strip: "This computer is too slow to show / every picture of
+    this film." Two more dumps, 0.2 s apart, are the same bytes.
+    run28-red-film-end.png: 1.5 s after the end: the last picture, the strip still there.
+  THE RUN, run29, no mutation; 1 other QEMU, load 4.03 / 11.90 / 12.75 at the start, 16.95 / 13.31 / 12.69 at the end. Typed:
+  `tests stria`; `bg /apps/STRIA.ELF` with Left Left Right Left Right Space Left Right Space pressed; `bg /apps/STRIA.ELF` left
+  alone. No slow line in the log. x86-stria.spec: MBENCH PASS 5/5, 0 forbidden. In order:
+  :: STRIA: edl end shown=8 dropped=12 refusals=0 damaged=0 clock=audio ::
+  :: STRIA: end -> PASS film=PASS edl=PASS frames=69 audio=ok drift_ms=33 film_gap_ms=267 film_underruns=0 film_shown=69/82 late_max_ms=79 dropped=13 errs=0 clock=audio film_pic_ms=23/33 film_snd_ms=5 edl_pics=20/20 edl_pcm=2/2 pcm_n=35280/35280 edl_live=8/8 live_pcm=35280/35280 live_hash=same live_late_ms=-31/150 edl_surface=ok edl_room=shown edl_room_reel=named edl_dims=refused edl_clock=audio edl_heap_peak_kib=5734 brk_kib=3168/5496/7908/7908/7908 live_kib=512/950/1513/704/704 c_ms=10 ::
+  :: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=69 audio=ok drift_ms=33 -> PASS ::
+  :: STRIA: seek to_ms=0 key_ms=0 ::
+  :: STRIA: seek to_ms=0 key_ms=0 ::
+  :: STRIA: seek to_ms=2743 key_ms=2402 ::
+  :: STRIA: end -> PASS frames=94 audio=ok drift_ms=11 film_gap_ms=167 film_underruns=0 film_shown=94/98 late_max_ms=62 dropped=4 errs=0 clock=audio film_pic_ms=19/33 film_snd_ms=5
+  :: STRIA: seek to_ms=0 key_ms=0 ::
+  :: STRIA: seek to_ms=2743 key_ms=2402 ::
+  :: STRIA: end -> PASS frames=95 audio=ok drift_ms=11 film_gap_ms=167 film_underruns=0 film_shown=95/99 late_max_ms=62 dropped=4 errs=0 clock=audio film_pic_ms=18/33 film_snd_ms=5
+  :: STRIA: seek to_ms=0 key_ms=0 ::
+  :: STRIA: seek to_ms=2743 key_ms=2402 ::
+  :: STRIA: end -> PASS frames=96 audio=ok drift_ms=11 film_gap_ms=167 film_underruns=0 film_shown=96/100 late_max_ms=62 dropped=4 errs=0 clock=audio film_pic_ms=18/33 film_snd_ms=4
+  :: STRIA: end -> PASS frames=78 audio=ok drift_ms=2 film_gap_ms=167 film_underruns=0 film_shown=78/82 late_max_ms=49 dropped=4 errs=0 clock=audio film_pic_ms=20/33 film_snd_ms=4
+  Dumps: run29-clean-film-seek-end.png and run29-clean-film-plain-end.png: the picture and the bar, no words.
+  The seeks passed few pictures (4 dropped in all: the film is 2.7 s and Right goes to its end), so this run does not show that
+  the rule before 2dcfcfd22 would have failed. A seek to the end leaves the picture that was there (QUEUE STRIASEEKEND).
+  Unrun: the "This edit stopped" sentence; damaged sound; an edit damaged under a fitted raster; H.264 with damage; QUEUE
+  STRIAUNRUNENDS; aarch64.

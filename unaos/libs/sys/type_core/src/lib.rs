@@ -11,6 +11,8 @@
 
 pub const TEXT_PLAIN: &str = "text/plain";
 pub const TEXT_MARKDOWN: &str = "text/markdown";
+/// STRIACUT (SR10301): a CMX 3600 cut list, Stria's timeline document.
+pub const TEXT_EDL: &str = "text/x-cmx3600-edl";
 pub const APP_JSON: &str = "application/json";
 pub const IMAGE_PNG: &str = "image/png";
 pub const IMAGE_GIF: &str = "image/gif";
@@ -29,6 +31,7 @@ pub const IMAGE_TIFF: &str = "image/tiff";
 pub const AUDIO_WAV: &str = "audio/wav";
 pub const AUDIO_FLAC: &str = "audio/flac";
 pub const AUDIO_OGG: &str = "audio/ogg";
+pub const AUDIO_OPUS: &str = "audio/opus"; // STRIACUT (SR10301): Stria declares it; an `.opus` file is an Ogg and types as audio/ogg
 pub const AUDIO_MPEG: &str = "audio/mpeg";
 pub const AUDIO_AAC: &str = "audio/aac";
 pub const AUDIO_AIFF: &str = "audio/aiff";
@@ -118,6 +121,7 @@ pub const EXT_TABLE: &[(&str, &str)] = &[
     ("js", TEXT_JAVASCRIPT),
     ("pdf", APP_PDF),
     ("mov", VIDEO_QUICKTIME),
+    ("edl", TEXT_EDL), // STRIACUT (SR10301)
 ];
 
 /// The extension of `name` (without the dot), or `None`. Both separators, so a host path works too.
@@ -208,7 +212,7 @@ pub fn container_head(b: &[u8]) -> bool {
     (b.len() >= 8 && (b[4..8] == ISO_FTYP || b[4..8] == ISO_MOOV)) || b.starts_with(&EBML_MAGIC)
 }
 
-/// The text heads, after the cores: JSON, then Markdown, then plain text; `None` when `b` is not text.
+/// The text heads, after the cores: JSON, then Markdown, then a CMX 3600 cut list, then plain text; `None` when `b` is not text.
 pub fn sniff_text(b: &[u8]) -> Option<&'static str> {
     if !looks_text(b) {
         return None;
@@ -217,6 +221,8 @@ pub fn sniff_text(b: &[u8]) -> Option<&'static str> {
         APP_JSON
     } else if looks_markdown(b) {
         TEXT_MARKDOWN
+    } else if looks_edl(b) {
+        TEXT_EDL
     } else {
         TEXT_PLAIN
     })
@@ -247,6 +253,18 @@ pub fn looks_markdown(b: &[u8]) -> bool {
     }
     let hashes = line.iter().take_while(|&&c| c == b'#').count();
     (1..=6).contains(&hashes) && line.get(hashes) == Some(&b' ')
+}
+
+/// A CMX 3600 head: the first line is `TITLE:` and a later line in the head is `FCM:` or a numbered event. The title
+/// line alone is not enough: a note or a letter may start with it, and stays plain text.
+pub fn looks_edl(b: &[u8]) -> bool {
+    let b = b.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(b);
+    let mut lines = b.split(|&c| c == b'\n').map(|l| l.strip_suffix(b"\r").unwrap_or(l));
+    let event = |l: &[u8]| {
+        let digits = l.iter().take_while(|c| c.is_ascii_digit()).count();
+        (3..=6).contains(&digits) && l.get(digits) == Some(&b' ') && l.iter().filter(|&&c| c == b':').count() >= 4
+    };
+    lines.next().is_some_and(|l| l.starts_with(b"TITLE:")) && lines.any(|l| l.starts_with(b"FCM:") || event(l))
 }
 
 /// A JSON head: after whitespace, `{` followed by `"` or `}`, or `[` followed by a value's first byte. Valid
@@ -372,6 +390,10 @@ mod tests {
         assert_eq!(sniff_text(b"# Title\n"), Some(TEXT_MARKDOWN));
         assert_eq!(sniff_text(b"#comment\n"), Some(TEXT_PLAIN));
         assert_eq!(sniff_text(b"a\0b"), None);
+        assert_eq!(sniff_text(b"TITLE: CUT\nFCM: NON-DROP FRAME\n"), Some(TEXT_EDL));
+        assert_eq!(sniff_text(b"TITLE: CUT\r\n001  A  V  C  00:00:00:00 00:00:00:08 00:00:00:00 00:00:00:08\r\n"), Some(TEXT_EDL));
+        assert_eq!(sniff_text(b"TITLE: a letter\nDear all\n"), Some(TEXT_PLAIN));
+        assert_eq!(by_extension("Film.EDL"), Some(TEXT_EDL));
         assert!(looks_text(&[b'a', 0xE2, 0x82])); // cut mid-character
     }
 

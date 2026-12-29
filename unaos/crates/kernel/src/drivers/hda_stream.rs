@@ -1,6 +1,6 @@
 //! AUDIO7 (rmbp-ledger B313) — ONE stream discipline for the tone and the player.
-//! CHARTER: Stria — owed B289 (the kernel player stands in for Stria, the A/V handler; this is the HDA
-//! driver's stream half that a Stria fulfiller would call once BANDY3 lets ring 3 own `play`).
+//! CHARTER: Kernel — driver (the HDA driver's stream half: ring-3 STRIA.ELF plays through the mixer above it,
+//! `SYS_AUDIO_*`; STRIACUT, SR10301: no kernel player is left).
 //!
 //! Declared from the tail of `hda.rs` as `#[path = "hda_stream.rs"] pub mod stream;` (a CHILD of `hda`, so
 //! it reaches `Rings`/`Path`/the register helpers without widening them). Two entry points:

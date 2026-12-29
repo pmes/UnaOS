@@ -3737,3 +3737,17 @@ const _: () = assert!(WIN_INFO_MAGIC_OFF > 0x20 && WIN_INFO_SCALE_X100 + 4 <= WI
 pub const fn win_info_surface_va(info_va: u64, row_page_off: u32) -> Option<u64> {
     if row_page_off == 0 { None } else { Some(info_va + (row_page_off as u64) * 4096) }
 }
+
+// =================================================================================================
+// STRIACUT (LEDGER SR10301; the owner's word, 2026-12-22) — THE MODIFIERS HELD AT A MOUSE PRESS. An INPUT_EV_BUTTON
+// payload's [7:0] stays the button bitmask; [15:8] says which of the two modifiers a press reads were down when the
+// button's report was queued. A reader that masks the low byte (every program on the image) is unchanged. ADDITIVE.
+// =================================================================================================
+
+/// Modifier bits held at an [`INPUT_EV_BUTTON`], payload `[15:8]` (0 = none).
+pub const INPUT_MOD_SHIFT: u8 = 1 << 0;
+pub const INPUT_MOD_OPTION: u8 = 1 << 1;
+/// The held modifiers of an [`INPUT_EV_BUTTON`] payload.
+pub const fn input_ev_mods(payload: u64) -> u8 {
+    (payload >> 8) as u8
+}

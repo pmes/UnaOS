@@ -5075,11 +5075,13 @@ name = "timeline_core"
 version = "0.1.0"
 dependencies = [
  "audio_core",
+ "av1_core",
  "demux_core",
  "keyname_core",
  "libm",
  "pixel_core",
  "timeline_core",
+ "vp8_core",
  "yuv_core",
 ]
 

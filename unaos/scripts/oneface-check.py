@@ -2,7 +2,7 @@
 # oneface-check.py — GATE-ONEFACE: an app's behaviour has ONE home, its no_std face core (GATEONEFACE, LEDGER SR1302).
 #
 # WHY. docs/dev/evidence/wave36-seat/ONE-STRIA-PLAN.md "Why no gate caught it": Stria's key table, help rows and note
-# wording were written a second time in the kernel's video/vplay.rs (EDIT_KEYS, TRANSPORT_KEYS, JUMP_WORDS, the help
+# wording were written a second time in the kernel's video/vplay.rs (gone since STRIACUT SR10301) (EDIT_KEYS, TRANSPORT_KEYS, JUMP_WORDS, the help
 # rows, the `edit_*_note` family) beside the host face handlers/stria/src/nle_face.rs, and they drifted (`(` / `)`,
 # `A`, `E` mean different things on the two faces). charter-check reads that a CHARTER line exists, never that it is
 # true; arch-check, attrkeys, verbs and GATE-FAMILY each look at something else. Nothing refused the second home.
@@ -325,7 +325,7 @@ def selftest(lex):
         'unaos/libs/media/timeline_core/src/render/tests.rs': 'pub struct Frames;\n',
         'handlers/stria/src/bar.rs': 'pub enum Hit { Play }\n',  # control: a registered samename
         'handlers/stria/src/sink.rs': 'impl S for F { type Facts = u8; }\nstruct Private;\nstruct Frames;\n',  # controls: an associated type, a core-private name, a core test type
-        f'{K}video/player.rs': '//! CHARTER: Kernel — wm\nstruct Layout;\n',  # control: an untied kernel file
+        f'{K}video/fnrow.rs': '//! CHARTER: Kernel — wm\nstruct Layout;\n',  # control: an untied kernel file
     })
     crate = lambda rel: '/'.join(rel.split('/')[:2]) if rel.startswith(('handlers/', 'unaos/crates/user-')) else rel.split('/src/')[0]
     try:

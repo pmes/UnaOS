@@ -16,13 +16,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "av1_core"
-version = "0.1.0"
-dependencies = [
- "yuv_core",
-]
-
-[[package]]
 name = "bit_field"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -138,18 +131,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "h264_core"
-version = "0.1.0"
-
-[[package]]
-name = "h264enc_core"
-version = "0.1.0"
-dependencies = [
- "h264_core",
- "yuv_core",
-]
-
-[[package]]
 name = "hash32"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -188,10 +169,6 @@ version = "0.1.0"
 dependencies = [
  "una-abi",
 ]
-
-[[package]]
-name = "keyname_core"
-version = "0.1.0"
 
 [[package]]
 name = "lazy_static"
@@ -435,17 +412,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "timeline_core"
-version = "0.1.0"
-dependencies = [
- "demux_core",
- "keyname_core",
- "libm",
- "pixel_core",
- "yuv_core",
-]
-
-[[package]]
 name = "trash_core"
 version = "0.1.0"
 dependencies = [
@@ -563,7 +529,6 @@ version = "0.1.0"
 dependencies = [
  "amber_core",
  "audio_core",
- "av1_core",
  "cfg-if",
  "crypto_core",
  "demux_core",
@@ -575,8 +540,6 @@ dependencies = [
  "font8x8",
  "font_core",
  "geode_core",
- "h264_core",
- "h264enc_core",
  "holocron_core",
  "icc_core",
  "jobs_core",
@@ -594,7 +557,6 @@ dependencies = [
  "rast",
  "smoltcp",
  "spin 0.12.3",
- "timeline_core",
  "trash_core",
  "type_core",
  "type_registry_core",
@@ -606,11 +568,9 @@ dependencies = [
  "usbnet_core",
  "vein_core",
  "volatile 0.6.1",
- "vp8_core",
  "wholefile_core",
  "wifi_core",
  "x86_64",
- "yuv_core",
 ]
 
 [[package]]

@@ -63,6 +63,8 @@ struct Prev {
 }
 static PREV: crate::sync::Mutex<Option<Prev>> = crate::sync::Mutex::new(None);
 static WANT: crate::sync::Mutex<Option<(String, usize, usize)>> = crate::sync::Mutex::new(None);
+/// `poster::landed` when a card was last drawn.
+static POSTERS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 /// The last `(panes, path)` the glass witness printed.
 static SAID: crate::sync::Mutex<(usize, String)> = crate::sync::Mutex::new((0, String::new()));
 
@@ -278,6 +280,13 @@ pub(super) fn service() {
         }
         super::repaint();
     }
+    // STRIACUT (SR10301): a film's poster landed since the card was drawn: draw it again
+    let n = super::poster::landed();
+    if POSTERS.swap(n, core::sync::atomic::Ordering::AcqRel) != n {
+        if let Some(p) = PREV.lock().as_ref() {
+            WANT.lock().get_or_insert((p.path.clone(), p.w, p.h));
+        }
+    }
     let Some((path, w, h)) = WANT.try_lock().and_then(|mut g| g.take()) else { return };
     if w == 0 || h == 0 {
         return;
@@ -288,7 +297,7 @@ pub(super) fn service() {
         return;
     }
     surf.resize(w * h, theme::surface_content());
-    super::quicklook::render_into(&path, &mut surf, w, h);
+    super::quicklook::render_into(&path, &mut surf, w, h, true);
     *PREV.lock() = Some(Prev { path, w, h, surf });
     super::repaint();
 }
@@ -448,7 +457,7 @@ pub fn selftest() {
         Some(r) if cols[panes - 1].kind == Kind::Preview => {
             let (w, h) = (r.w - 1, r.h);
             let mut s: Vec<u32> = alloc::vec![0; w * h];
-            let (via, _) = super::quicklook::render_into(&cols[panes - 1].path, &mut s, w, h);
+            let (via, _) = super::quicklook::render_into(&cols[panes - 1].path, &mut s, w, h, false);
             (via, s.iter().filter(|&&p| p != theme::surface_content()).count())
         }
         _ => ("none", 0),

@@ -15,8 +15,8 @@
 //
 // Known limits, stated rather than hidden: (1) a tree is attached to the bar for the owner's windows
 // that EXIST at publish time (a window created later picks it up on the next publish); (2) the bar's
-// tables want `&'static` rows, so each DISTINCT tree is leaked once — bounded by `LEAK_MAX`, identical
-// re-publishes cost nothing; (3) x86-only, the board the input ring and bus dispatch live on.
+// tables want `&'static` rows, so each DISTINCT tree is leaked once — bounded by `LEAK_MAX`; a tree
+// published before, by any owner, is found again in `LEAKED` (STRIACUT SR10301: Play / Pause swap for as long as a film runs); (3) x86-only, the board the input ring and bus dispatch live on.
 // ARMROUTER: opened to aarch64 desktop_firmware (the gate is on `pub mod appmenu` in video/mod.rs).
 
 use super::winmenu::{self, MenuItem, MenuTitle, MENU_TITLES_MAX};
@@ -54,6 +54,23 @@ static OWN: super::rowstore::SegVec<AtomicU64> = super::rowstore::SegVec::new(||
 static WINS: super::rowstore::SegVec<super::rowstore::SlotBits> = super::rowstore::SegVec::new(super::rowstore::SlotBits::new); // WINDOWCAP-2: bit `id-1`, growable (was one u64 word)
 static TREES: crate::sync::Mutex<Vec<Entry>> = crate::sync::Mutex::new(Vec::new()); // APPMENU2: one entry per slot, grown on claim
 static LEAKS: AtomicU32 = AtomicU32::new(0);
+/// The trees leaked so far, with the rows the bar holds for each (at most `LEAK_MAX`).
+static LEAKED: crate::sync::Mutex<Vec<(Box<[MenuWireItem]>, &'static [MenuTitle])>> = crate::sync::Mutex::new(Vec::new());
+
+/// `items`' rows for the bar: the ones leaked before for an equal tree, else new ones. `None`: the cap, or no memory.
+fn titles_for(items: &[MenuWireItem]) -> Option<&'static [MenuTitle]> {
+    let mut all = LEAKED.try_lock()?;
+    if let Some((_, t)) = all.iter().find(|(i, _)| i[..] == *items) {
+        return Some(t);
+    }
+    if LEAKS.load(Ordering::Relaxed) >= LEAK_MAX || all.try_reserve(1).is_err() {
+        return None;
+    }
+    LEAKS.fetch_add(1, Ordering::Relaxed);
+    let t = build_titles(items);
+    all.push((items.into(), t));
+    Some(t)
+}
 
 // WINDOWCAP-2: `WINS` is a growable SlotBits per slot — no window-count assertion.
 
@@ -257,18 +274,20 @@ pub fn verb_publish(row: usize, body: &[u8]) -> i64 {
     let titles = if same {
         g[k].titles.unwrap_or(&[])
     } else {
-        if LEAKS.load(Ordering::Relaxed) >= LEAK_MAX {
-            serial_println!(":: APPMENU: verb=publish owner={} reason=leak-cap -> REFUSED ::", asid);
-            if g[k].titles.is_none() {
-                OWN.get(k).store(0, Ordering::Release); // a claim that never got a tree is not an owner
+        match titles_for(&items[..count]) {
+            Some(t) => t,
+            None => {
+                serial_println!(":: APPMENU: verb=publish owner={} reason=leak-cap -> REFUSED ::", asid);
+                if g[k].titles.is_none() {
+                    OWN.get(k).store(0, Ordering::Release); // a claim that never got a tree is not an owner
+                }
+                return E_AGAIN;
             }
-            return E_AGAIN;
         }
-        LEAKS.fetch_add(1, Ordering::Relaxed);
-        build_titles(&items[..count])
     };
     g[k] = Entry { count, items, titles: Some(titles) };
     drop(g);
+    super::mediakeys::published(asid, &items[..count]); // STRIACUT (SR10301): the media keys' play state
     let (bar, seen) = attach(k, asid, titles);
     serial_println!(":: APPMENU: verb=publish owner={} items={} depth={} bar={}/{} -> PASS ::", asid, count, depth, bar, seen);
     serial_println!(":: APPMENU: owner={} items={} published=1 -> PASS ::", asid, count);
@@ -277,6 +296,7 @@ pub fn verb_publish(row: usize, body: &[u8]) -> i64 {
 
 /// Drop `asid`'s entry and its bar trees. Lock-free (the reap path runs with interrupts masked).
 fn drop_owner(asid: u64) -> bool {
+    super::mediakeys::dropped(asid);
     let Some(k) = slot_of(asid) else { return false };
     if let Some(w) = WINS.peek(k) {
         for b in 0..w.hwm() {

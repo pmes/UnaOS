@@ -37,8 +37,8 @@ use crate::arch::syscall as sc;
 const IMAGE: &str = "/apps/STRIA.ELF";
 const CLIP: &str = "TEST.WEBM";
 const REPORT: &str = ":: STRIA: end";
-/// The clip is 2.7 s; the wait covers the stream's bring-up, a slow decode under QEMU's TCG and a window retry.
-const WAIT_MS: u64 = 45_000;
+/// The clip is 2.7 s, then the edit's, the sounds' and the editor's legs. Longer than the program's own wall (user-stria selftest.rs).
+const WAIT_MS: u64 = 120_000;
 
 /// Register `tests stria` exactly once.
 pub fn ensure() {
@@ -123,9 +123,9 @@ pub fn selftest() {
         why("end-line-unread");
         return verdict(window, 0, audio, 0, "FAIL");
     };
-    let ok = t.starts_with("PASS") && frames > 0;
+    let ok = t.starts_with("PASS") && frames > 0 && num("film_gap_ms=").is_some_and(|g| g <= 500) && num("film_underruns=").is_some_and(|u| u <= 10);
     if !ok {
-        why(if !t.starts_with("PASS") { "program-said-fail" } else { "no-frame" });
+        why(if t.starts_with("UNSHOWN") { "program-said-unshown" } else if !t.starts_with("PASS") { "program-said-fail" } else { "floor" });
     }
     verdict(window, frames, audio, drift, if ok { "PASS" } else { "FAIL" });
 }

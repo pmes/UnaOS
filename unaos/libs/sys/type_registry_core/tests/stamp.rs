@@ -1,14 +1,15 @@
 //! CARDREGISTRY (rmbp-ledger B833): the stamp KAT — the value the kernel prints (`[filetypes] … stamp=`) and the card
-//! builder writes, pinned at 159f16f6, re-pinned by MIMEONE (SR409: nine EXT_TABLE rows). A change to the facts, the extension table or a built-in's resource block moves
+//! builder writes, pinned at 159f16f6, re-pinned by MIMEONE (SR409: nine EXT_TABLE rows)
+//! and by STRIACUT (SR10301: the `player` and `play` built-ins gone, two facts and one extension row more). A change to the facts, the extension table or a built-in's resource block moves
 //! it; re-pin with the new value AND bump nothing else.
 use type_registry_core::*;
 
 #[test]
 fn stamp_kat() {
-    assert_eq!(stamp(), "v1 h=4d980e7133475f4f n=32");
-    assert_eq!(builtin_type_count(), 32);
-    assert_eq!(TYPE_FACTS.len(), 31);
-    assert_eq!(BUILTIN.len(), 13);
+    assert_eq!(stamp(), "v1 h=d387b7c239e7bea1 n=33");
+    assert_eq!(builtin_type_count(), 33);
+    assert_eq!(TYPE_FACTS.len(), 33);
+    assert_eq!(BUILTIN.len(), 11);
 }
 
 #[test]
@@ -41,10 +42,10 @@ fn object_keys_samples() {
     assert_eq!(get(&dir, PREFERRED), Some("org.unaos.quarry"));
 
     let opus = object_keys("audio/opus");
-    assert_eq!(get(&opus, DESCRIPTION), Some("audio/opus"));
-    assert_eq!(get(&opus, ICON), Some("file"));
+    assert_eq!(get(&opus, DESCRIPTION), Some("Opus audio"));
+    assert_eq!(get(&opus, ICON), Some("sound"));
     assert_eq!(get(&opus, EXTENSIONS), None);
-    assert_eq!(get(&opus, PREFERRED), Some("org.unaos.player"));
+    assert_eq!(get(&opus, PREFERRED), None, "STRIA.ELF declares it, no built-in does");
 
     let oct = object_keys("application/octet-stream");
     assert_eq!(get(&oct, EXTENSIONS), None);

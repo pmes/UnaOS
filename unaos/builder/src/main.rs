@@ -282,6 +282,21 @@ fn testf_generated(name: &str) -> Option<Vec<u8>> {
         "TEST.MD" => text("# UnaOS test-f\n\nA **Markdown** sample with *emphasis*, `code`, and a [link](https://example.org).\n\n- one\n- two\n\n```\nfenced block\n```\n\n| col | val |\n| --- | --- |\n| a   | 1   |\n"),
         "TEST.JSON" => text("{\n  \"name\": \"UnaOS test-f\",\n  \"formats\": [\"wav\", \"flac\", \"opus\", \"png\"],\n  \"nested\": { \"ok\": true, \"n\": 42, \"pi\": 3.14159, \"none\": null }\n}\n"),
         "TEST.CSV" => text("format,kind,container\nwav,audio,riff\nflac,audio,flac\nopus,audio,ogg\npng,image,png\n\"quoted, field\",text,csv\n"),
+        // STRIAHOME C5 (LEDGER SR10270; DESIGN-CUT0-CUT1.md R2.6, R3.1, R3.3, R4.3): STRIA.ELF's self-test manifest (read
+        // only when the kernel's `tests stria` spawns it on TEST.WEBM) and the fixture EDL its legs play: reel STRIAREL
+        // (the WEBM row of its own, TEST.WEBM's bytes), two cuts with a 4-frame dissolve at the second, two audio cuts
+        // cut at the dissolve's END (out 14): timeline_core `crossfade_of` pairs an audio cut AT a same-source dissolve
+        // into an audio crossfade, which R4.3's cut at out 10 was (STRIAHOME, measured in runs-cut1.txt x86 run 12).
+        // HAND-KEPT PAIR (review condition 7): these rows and crates/user-stria/src/selftest.rs `CUT_SRC` / `IN_SRC` /
+        // `OUT_SRC` / `DISSOLVE` / `RUN_TICKS` / `A_CUT` / `A_RUNS` say the same edit; change both. The builder test
+        // `testf_generated_rows_stage` asserts rows 003/004.
+        "STRIA.SELFTEST" => text("# STRIAHOME: STRIA.ELF's self-test, read only when argv[1] is this directory's `film` row\nfilm TEST.WEBM\nedl STRIAEDL.EDL\nreel STRIAREL.WEBM\n"),
+        "STRIAEDL.EDL" => text("TITLE: STRIAEDL\nFCM: NON-DROP FRAME\n* UNA FPS 25\n* UNA SOURCE STRIAREL 00:00:02:17\n\n\
+001  STRIAREL V     C        00:00:00:12 00:00:00:22 00:00:00:00 00:00:00:10\n\
+002  STRIAREL V     C        00:00:00:22 00:00:00:22 00:00:00:10 00:00:00:10\n\
+002  STRIAREL V     D    004 00:00:01:05 00:00:01:15 00:00:00:10 00:00:00:20\n\
+003  STRIAREL A     C        00:00:00:12 00:00:01:01 00:00:00:00 00:00:00:14\n\
+004  STRIAREL A     C        00:00:01:09 00:00:01:15 00:00:00:14 00:00:00:20\n"),
         _ => None,
     }
 }
@@ -309,7 +324,14 @@ fn stage_testf(list: &std::path::Path, cache: &std::path::Path, volume: &std::pa
         if f.len() < 4 { continue; }
         let (name, pin, lic, src) = (f[0], f[1], f[2], f[3]);
         let bytes = if pin == "-" {
-            testf_generated(name)
+            let b = testf_generated(name);
+            if let Some(b) = &b {
+                // STRIAHOME C5 (R3.2): the generated rows land in the cache too, beside the fetched ones, so the aarch64
+                // lanes (arroyo's kernel8 / jetson / virt-stick staging) find all of the fixture in target/testf-cache/
+                std::fs::create_dir_all(cache).unwrap();
+                std::fs::write(cache.join(name), b).unwrap();
+            }
+            b
         } else {
             let hit = cache.join(name);
             if !hit.is_file() || std::fs::read(&hit).map(|b| hex(&b) != pin).unwrap_or(true) {
@@ -1093,7 +1115,7 @@ fn main() {
     if std::env::var("UNAOS_SONDE_RECORD").is_ok() { feats.push("sonderec"); } // SONDERECORD (LEDGER SR472): `tests sonderec` (kernel sonde.rs tail; implies sonde in Cargo.toml; the count is the knob's value, read by option_env! in the kernel, which this process's env carries to cargo). Kept in sync with arroyo.
     // AETHERMETAL (SR66): UNAOS_AETHER=1 arms `tests aether` (APPS/AETHER.ELF validated, spawned, its page report read). Kept in sync with arroyo.
     if std::env::var("UNAOS_AETHER").is_ok() { feats.push("aether"); }
-    if std::env::var("UNAOS_STRIA").is_ok() { feats.push("stria"); } // STRIAMETAL (LEDGER SR139): `tests stria` (kernel striaapp.rs: APPS/STRIA.ELF spawned on system/test-f/TEST.WEBM) and STRIA.ELF first for its media types (fs/assoc.rs). Kept in sync with arroyo.
+    if std::env::var("UNAOS_STRIA").is_ok() || std::env::var("UNAOS_VIDEO").is_ok() { feats.push("stria"); } // STRIAMETAL (LEDGER SR139): `tests stria` (kernel striaapp.rs: APPS/STRIA.ELF spawned on system/test-f/TEST.WEBM). UNAOS_VIDEO, the kernel Player's old knob, means the same (STRIACUT SR10301). Kept in sync with arroyo.
     // NETRING3 (B306): UNAOS_NETRING3=1 arms SYS_GETRANDOM / SYS_RESOLVE and `tests net`. Kept in sync with arroyo.
     if std::env::var("UNAOS_NETRING3").is_ok() { feats.push("netring3"); }
     // SELFDIAG (B324): UNAOS_SELFDIAG=1 arms the boot log on disk, SYS_PATH_READ/WRITE and `tests selfdiag`. Kept in sync with arroyo.
@@ -1106,8 +1128,6 @@ fn main() {
     if std::env::var("UNAOS_LIDSLEEP").is_ok() { feats.push("lidsleep"); }
     // SMALLFIX2 (B391, R94): UNAOS_SVG=1 arms pixel_core's `svg` format in the kernel (SVG opens in facet). Kept in sync with arroyo.
     if std::env::var("UNAOS_SVG").is_ok() { feats.push("svg"); }
-    // VIDEOPLAYER (B434): UNAOS_VIDEO=1 — the Player plays video (video::vplay; links av1_core). Kept in sync with arroyo.
-    if std::env::var("UNAOS_VIDEO").is_ok() { feats.push("videoplayer"); }
     // WEDGE-2: UNAOS_WEDGE2=1 arms the `wedge2` feature — raw-UART `<F1>`..`<F9>` last-words
     // breadcrumbs along the focus-raise/composite chain (x86: bare 16550 at 0x3F8, no lock). Media
     // builds come from THIS list, not arroyo's (the s42/INSTGUI lesson), so the knob is mapped here
@@ -2951,16 +2971,28 @@ mod kernelfont_tests {
         let out = std::env::temp_dir().join(format!("testf-{}", std::process::id()));
         let list = out.join("list");
         std::fs::create_dir_all(&out).unwrap();
-        std::fs::write(&list, "TEST.QOI - CC0-1.0 generated:qoi\nTEST.CSV - CC0-1.0 generated:csv\n").unwrap();
+        std::fs::write(&list, "TEST.QOI - CC0-1.0 generated:qoi\nTEST.CSV - CC0-1.0 generated:csv\nSTRIA.SELFTEST - CC0-1.0 generated:stria-selftest\nSTRIAEDL.EDL - CC0-1.0 generated:stria-edl\n").unwrap();
         let staged = super::stage_testf(&list, &out.join("cache"), &out.join("vol"));
-        assert_eq!(staged, vec!["TEST.QOI".to_string(), "TEST.CSV".to_string()]);
+        assert_eq!(staged, vec!["TEST.QOI".to_string(), "TEST.CSV".to_string(), "STRIA.SELFTEST".to_string(), "STRIAEDL.EDL".to_string()]);
+        // STRIAHOME C5 (R3.2): every generated row is in the cache too, byte-equal to the staged one
+        for name in ["TEST.QOI", "TEST.CSV", "STRIA.SELFTEST", "STRIAEDL.EDL"] {
+            assert_eq!(std::fs::read(out.join("cache").join(name)).unwrap(), std::fs::read(out.join("vol/system/test-f").join(name)).unwrap(), "{name}");
+        }
+        let manifest = std::fs::read_to_string(out.join("vol/system/test-f/STRIA.SELFTEST")).unwrap();
+        assert!(manifest.contains("\nfilm TEST.WEBM\n") && manifest.contains("\nedl STRIAEDL.EDL\n") && manifest.contains("\nreel STRIAREL.WEBM\n"));
+        let edl = std::fs::read_to_string(out.join("vol/system/test-f/STRIAEDL.EDL")).unwrap();
+        assert_eq!(edl.lines().filter(|l| l.starts_with("00") && l.contains(" STRIAREL ")).count(), 5); // the five event lines (the SOURCE line names the reel too)
+        assert!(edl.lines().all(|l| !l.starts_with("00") || l.len() == 76), "{edl}");
+        // review condition 7: the sound rows selftest.rs `A_RUNS` mirrors — src 12..26 at out 0..14, src 34..40 at 14..20
+        assert!(edl.lines().any(|l| l.starts_with("003  STRIAREL A") && l.ends_with("00:00:00:12 00:00:01:01 00:00:00:00 00:00:00:14")), "{edl}");
+        assert!(edl.lines().any(|l| l.starts_with("004  STRIAREL A") && l.ends_with("00:00:01:09 00:00:01:15 00:00:00:14 00:00:00:20")), "{edl}");
         let qoi = std::fs::read(out.join("vol/system/test-f/TEST.QOI")).unwrap();
         assert_eq!(&qoi[..4], b"qoif");
         assert_eq!(&qoi[qoi.len() - 8..], &[0, 0, 0, 0, 0, 0, 0, 1]);
         let m = std::fs::read_to_string(out.join("vol/system/test-f/MANIFEST.txt")).unwrap();
         assert!(m.lines().any(|l| l.starts_with("TEST.QOI ")) && m.lines().any(|l| l.starts_with("TEST.CSV ")));
         let shipped = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testf.list")).unwrap();
-        for want in ["TEST.WAV", "TEST.FLAC", "TEST.OPUS", "TEST.OGG", "TEST.MP3", "TEST.AAC", "TEST.M4A", "TEST.AIF", "TEST.PNG", "APNG.PNG", "TEST.JPG", "TEST.GIF", "LOSSLESS.WEBP", "LOSSY.WEBP", "ANIM.WEBP", "TEST.BMP", "TEST.QOI", "TEST.SVG", "TEST.TXT", "TEST.MD", "TEST.JSON", "TEST.CSV", "TEST.WEBM", "TEST.MP4"] {
+        for want in ["TEST.WAV", "TEST.FLAC", "TEST.OPUS", "TEST.OGG", "TEST.MP3", "TEST.AAC", "TEST.M4A", "TEST.AIF", "TEST.PNG", "APNG.PNG", "TEST.JPG", "TEST.GIF", "LOSSLESS.WEBP", "LOSSY.WEBP", "ANIM.WEBP", "TEST.BMP", "TEST.QOI", "TEST.SVG", "TEST.TXT", "TEST.MD", "TEST.JSON", "TEST.CSV", "TEST.WEBM", "TEST.MP4", "STRIAREL.WEBM", "STRIA.SELFTEST", "STRIAEDL.EDL"] {
             assert!(shipped.lines().any(|l| l.starts_with(&format!("{want} "))), "{want} not in testf.list");
         }
         let _ = std::fs::remove_dir_all(&out);

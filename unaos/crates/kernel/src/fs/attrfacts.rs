@@ -7,8 +7,9 @@
 //!
 //! On BeOS the sniffer that typed a file also wrote what it learned (`Audio:Length`, `Media:Width`) as typed
 //! attributes, and Tracker showed them as columns. Here the facts come from the cores that own the formats
-//! (`pixel_core::facts_of`, `audio_core::facts_of`, `demux_core::facts::facts_of` — shared-core, both rings) and
-//! are written by this module beside `una:type`:
+//! and are written by this module beside `una:type`. A picture's and a document's are read here (`pixel_core::facts_of`); a
+//! film's and a sound's by the media program in ring 3, one file at a time (STRIACUT SR10301: `quarry::poster::facts`, asked
+//! by `attrcols`, handed to [`keep`]):
 //!
 //! * `media:width`, `media:height`, `media:duration_ms` (int), `media:codec` (string), `doc:title` (string, a
 //!   Markdown H1, an HTML `<title>`, an ID3/Vorbis TITLE), `image:animated` (int 0/1: the attribute surface has
@@ -51,10 +52,11 @@ pub const TIMES: &str = una_abi::attr_keys::ATTRTIMES;
 /// The folder's chosen attribute columns, comma-separated (Be's `_trk` attribute; the seed of FOLDERVIEW B6).
 pub const VIEW: &str = una_abi::attr_keys::VIEW;
 
-/// A file at most this long is read whole; a longer one gives its head and tail (header facts, Ogg end granule).
+/// A file at most this long is read whole; a longer one gives its head.
 pub const READ_CAP: u64 = 4 << 20;
 const HEAD_LONG: usize = 256 << 10;
-const TAIL_LONG: usize = 64 << 10;
+/// The longest text fact kept of a media file, in bytes.
+const TEXT_MAX: usize = 256;
 
 /// Keys a person does not choose as a column (bookkeeping and the ACL).
 pub fn is_internal(key: &str) -> bool {
@@ -87,38 +89,21 @@ fn html_title(b: &[u8]) -> Option<String> {
     if t.is_empty() { None } else { Some(t) }
 }
 
-/// The facts for a file of type `mime`: `head` is its start, `len` its length, `tail` its end (both the whole
-/// file when it was read whole). Pure.
-pub fn facts_for(mime: &str, name: &str, head: &[u8], len: u64, tail: &[u8]) -> Vec<(&'static str, AttrValue)> {
+/// STRIACUT (SR10301): a film or a sound. Its facts come from the media program (ring 3, [`keep`]): the kernel opens no media
+/// container, it only sniffs the type.
+fn is_media(mime: &str) -> bool {
+    mime.starts_with("audio/") || mime.starts_with("video/")
+}
+
+/// The facts for a file of type `mime`, no film and no sound: `head` is its start, or the whole of it. Pure.
+pub fn facts_for(mime: &str, name: &str, head: &[u8]) -> Vec<(&'static str, AttrValue)> {
     let mut out: Vec<(&'static str, AttrValue)> = Vec::new();
-    let whole = head.len() as u64 == len;
     let image = |out: &mut Vec<(&'static str, AttrValue)>, f: pixel_core::ImageFacts| {
         out.push((WIDTH, AttrValue::Int(f.width as i64)));
         out.push((HEIGHT, AttrValue::Int(f.height as i64)));
         out.push((ANIMATED, AttrValue::Int(f.animated as i64)));
     };
-    if mime == ft::AUDIO_MP4 || mime.starts_with("video/") {
-        if whole {
-            if let Some(f) = demux_core::facts::facts_of(head) {
-                if f.video && f.width > 0 {
-                    out.push((WIDTH, AttrValue::Int(f.width as i64)));
-                    out.push((HEIGHT, AttrValue::Int(f.height as i64)));
-                }
-                out.push((DURATION, AttrValue::Int(f.duration_ms as i64)));
-                out.push((CODEC, AttrValue::Str(f.codec)));
-            }
-        }
-    } else if mime.starts_with("audio/") {
-        if let Some(f) = audio_core::facts_of(head, len, tail) {
-            if let Some(d) = f.duration_ms {
-                out.push((DURATION, AttrValue::Int(d as i64)));
-            }
-            out.push((CODEC, AttrValue::Str(String::from(f.codec))));
-            if let Some(t) = f.title {
-                out.push((TITLE, AttrValue::Str(t)));
-            }
-        }
-    } else if mime.starts_with("image/") {
+    if mime.starts_with("image/") {
         if let Some(f) = pixel_core::facts_of(head) {
             image(&mut out, f);
         }
@@ -142,6 +127,30 @@ pub fn facts_for(mime: &str, name: &str, head: &[u8], len: u64, tail: &[u8]) -> 
     out
 }
 
+/// STRIACUT (SR10301): what Quick Look says of a film or a sound: the codec (and a picture's size), then the length: the
+/// attributes, when they are of this mtime. The file itself is not opened here (`quarry::poster` asks the media program).
+/// Empty when nothing is known of it.
+pub fn media_lines(mt: &MountTable, path: &str, mtime: i64) -> Vec<String> {
+    let facts: Vec<(String, AttrValue)> = if matches!(mt.get_attr(path, FACTS_MTIME, KERNEL_PRINCIPAL), Ok(AttrValue::Int(m)) if m == mtime) {
+        mt.list_attrs(path, KERNEL_PRINCIPAL).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let int = |k: &str| facts.iter().find(|(f, _)| f == k).and_then(|(_, v)| if let AttrValue::Int(i) = v { Some(*i) } else { None });
+    let mut out = Vec::new();
+    if let Some((_, AttrValue::Str(c))) = facts.iter().find(|(k, _)| k == CODEC) {
+        let c = c.to_ascii_uppercase();
+        out.push(match (int(WIDTH), int(HEIGHT)) {
+            (Some(w), Some(h)) if w > 0 => alloc::format!("Video: {}  {}x{}", c, w, h),
+            _ => alloc::format!("Audio: {}", c),
+        });
+    }
+    if let Some(ms) = int(DURATION).filter(|&ms| ms > 0) {
+        out.push(alloc::format!("Length: {}", fmt_duration(ms)));
+    }
+    out
+}
+
 /// What [`refresh_in`] did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refresh {
@@ -154,6 +163,8 @@ pub enum Refresh {
     /// A directory or nothing at the path.
     NotFile,
     Failed(&'static str),
+    /// A film or a sound: the media program is to be asked for the file as it is now (its size and mtime).
+    Media { size: u64, mtime: i64 },
 }
 
 /// `key=secs` lines -> pairs.
@@ -186,17 +197,6 @@ fn old_times(mt: &MountTable, path: &str) -> Result<Vec<(String, u64)>, VfsError
     }
 }
 
-/// Read `path` for its facts: whole up to [`READ_CAP`], else head and tail.
-fn read_for_facts(mt: &MountTable, path: &str, size: u64) -> Option<(Vec<u8>, Vec<u8>)> {
-    if size <= READ_CAP {
-        let b = mt.read(path, 0, size as usize).ok()?;
-        return Some((b.clone(), b));
-    }
-    let head = mt.read(path, 0, HEAD_LONG).ok()?;
-    let tail = mt.read(path, size - TAIL_LONG as u64, TAIL_LONG).ok()?;
-    Some((head, tail))
-}
-
 /// Write `path`'s facts if they are absent or older than its mtime (`force`: always). See the module docs.
 pub fn refresh_in(mt: &MountTable, path: &str, force: bool) -> Refresh {
     let Ok(st) = mt.stat(path) else { return Refresh::NotFile };
@@ -211,8 +211,42 @@ pub fn refresh_in(mt: &MountTable, path: &str, force: bool) -> Refresh {
     }
     let Ok((mime, src)) = ft::type_of_checked(mt, path) else { return Refresh::Failed("type-read") }; // BUSYLEFT (SR10242): no type (nor the extension type) stamped from a failed read
     let name = path.rsplit('/').next().unwrap_or(path);
-    let Some((head, tail)) = read_for_facts(mt, path, st.size) else { return Refresh::Failed("read") };
-    let facts = facts_for(&mime, name, &head, st.size, &tail);
+    if is_media(&mime) {
+        return Refresh::Media { size: st.size, mtime };
+    }
+    let Ok(head) = mt.read(path, 0, if st.size <= READ_CAP { st.size as usize } else { HEAD_LONG }) else { return Refresh::Failed("read") };
+    store(mt, path, mtime, (&mime, src), facts_for(&mime, name, &head))
+}
+
+/// STRIACUT (SR10301): the media program's answer for `path` as it was at `size` and `mtime`: `facts`, then one `<key>=<value>`
+/// a line. Written like any other facts, for a file that did not change since. A file the person may not read is answered
+/// otherwise and gets nothing, so the next person's folder asks again.
+pub fn keep(mt: &MountTable, path: &str, size: u64, mtime: i64, lines: &[String]) -> Refresh {
+    if !mt.stat(path).is_ok_and(|s| s.size == size && s.mtime.unwrap_or(0) as i64 == mtime) {
+        return Refresh::Failed("changed");
+    }
+    if lines.first().map(String::as_str) != Some("facts") {
+        return Refresh::Failed("unread");
+    }
+    let mut facts: Vec<(&'static str, AttrValue)> = Vec::new();
+    for (k, v) in lines[1..].iter().filter_map(|l| l.split_once('=')) {
+        if let Some(key) = [WIDTH, HEIGHT, DURATION].into_iter().find(|x| *x == k) {
+            if let Some(n) = v.parse::<i64>().ok().filter(|n| *n >= 0) {
+                facts.push((key, AttrValue::Int(n)));
+            }
+        } else if let Some(key) = [CODEC, TITLE].into_iter().find(|x| *x == k) {
+            let text: String = v.chars().filter(|c| !c.is_control()).collect();
+            if !text.is_empty() && text.len() <= TEXT_MAX {
+                facts.push((key, AttrValue::Str(text)));
+            }
+        }
+    }
+    let Ok((mime, src)) = ft::type_of_checked(mt, path) else { return Refresh::Failed("type-read") }; // BUSYLEFT (SR10242)
+    store(mt, path, mtime, (&mime, src), facts)
+}
+
+/// `facts` over what `path` holds, with its type when that is not stored yet: one transaction.
+fn store(mt: &MountTable, path: &str, mtime: i64, (mime, src): (&str, ft::Source), facts: Vec<(&'static str, AttrValue)>) -> Refresh {
     let Ok(old) = mt.list_attrs(path, KERNEL_PRINCIPAL) else { return Refresh::Failed("attrs") }; // BUSYACCOUNTS (SR10241): an unreadable row set is never "no rows" (a type or fact would be stamped from it)
     let was = |k: &str| old.iter().find(|(o, _)| o == k).map(|(_, v)| v);
     let mut kv: Vec<(String, Option<AttrValue>)> = Vec::new();
@@ -235,7 +269,7 @@ pub fn refresh_in(mt: &MountTable, path: &str, force: bool) -> Refresh {
     if src != ft::Source::Attribute && matches!(was(ft::TYPE_KEY), Some(AttrValue::Str(m)) if !m.is_empty()) { return Refresh::Failed("type-read"); } // BUSYACCOUNTS (SR10241): the row set carries a type the type read did not see (that read failed): never stamp over it
     if src != ft::Source::Attribute && mime != ft::OCTET {
         changed.push(ft::TYPE_KEY);
-        kv.push((String::from(ft::TYPE_KEY), Some(AttrValue::Str(mime.clone()))));
+        kv.push((String::from(ft::TYPE_KEY), Some(AttrValue::Str(String::from(mime)))));
     }
     kv.push((String::from(FACTS_MTIME), Some(AttrValue::Int(mtime))));
     if !changed.is_empty() {
@@ -381,13 +415,22 @@ pub fn selftest() {
         serial_println!(":: ATTRCOLUMNS: typed_facts=0/{} -> SKIP :: reason=volume-has-no-attributes(FAT) dir={} ::", names.len(), dir);
         return;
     }
+    let desktop = cfg!(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))));
+    if !desktop || mt.stat(crate::fs::appres::STRIA_PATH).is_err() {
+        serial_println!(":: ATTRCOLUMNS: typed_facts=0/{} -> SKIP :: reason=no-media-program(a film's facts are the program's) ::", names.len());
+        return;
+    }
     let p = |n: &str| alloc::format!("{}/{}", dir, n);
     // 1 — facts.
     let (mut with, mut want, mut wrote) = (0u32, 0u32, 0u32);
     let mut missing: Vec<&str> = Vec::new();
     for n in names.iter() {
         let path = p(n);
-        let r = refresh_in(&mt, &path, true);
+        let mut r = refresh_in(&mt, &path, true);
+        #[cfg(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+        if let Refresh::Media { size, mtime } = r {
+            r = crate::video::quarry::live::attrcols::selftest_media(&mt, &path, size, mtime);
+        }
         wrote += matches!(r, Refresh::Wrote(_)) as u32;
         let attrs = match mt.list_attrs(&path, KERNEL_PRINCIPAL) { Ok(a) => a, Err(_) => { missing.push("unreadable"); Vec::new() } }; // BUSYACCOUNTS (SR10241): the census says unreadable, never "no facts"
         let mut line = String::new();
@@ -592,6 +635,24 @@ impl crate::fs::pathauth::Actor {
             return Refresh::NoAttrs;
         }
         refresh_in(self.mt(), path, force)
+    }
+
+    /// What Quick Look says of a film or a sound, for a file the principal may read ([`media_lines`]).
+    pub fn media_lines(&self, path: &str, mtime: i64) -> Vec<alloc::string::String> {
+        if self.is_kernel() || self.stat(path).is_ok() { media_lines(self.mt(), path, mtime) } else { Vec::new() }
+    }
+
+    /// Is the program on a volume that is not the machine's own?
+    pub fn is_foreign(&self, path: &str) -> bool {
+        crate::fs::apptrust::is_foreign(self.mt(), path)
+    }
+
+    /// The media program's answer for a file, written like [`refresh_facts`](Self::refresh_facts): one the principal may write.
+    pub fn keep_facts(&self, path: &str, size: u64, mtime: i64, lines: &[alloc::string::String]) -> Refresh {
+        if !self.is_kernel() && !self.may_write(path) {
+            return Refresh::NoAttrs;
+        }
+        keep(self.mt(), path, size, mtime, lines)
     }
 
     /// A person's edit of one attribute, with its change time, in one transaction.

@@ -19,7 +19,7 @@ set -u
 U="${1:?usage: boot-leg.sh <unaos dir> [--judge <serial log>]}"; shift || true
 JUDGE=""
 [ "${1:-}" = "--judge" ] && JUDGE="${2:?--judge needs a log}"
-METAL="wc,quarry,ftdirx,login,loginst,nvidia-kepler-vblank,smc,usbnet,hda,hda-tone,facet,beam,sdw,sdwrite,sdhcblk,selfhost,linuxabi,ahci,unafs,busreg,lumen,netring3,prefs_reset,census,installdemo,instgui,witness,selfdiag,ahciroot,btc,kvblank_trace,nvidia-kepler-ce,intel-ivb,unaos_ivb,gmux_igd,gen7,gen7r8,gen7blit,lidsleep,videoplayer,nvidia-kepler,nvidia-kepler-takeover,smolnet,ahci-write,wifi,wcdvalve,ehcihid,holocron,kbdwit,usbdebug,svg"
+METAL="wc,quarry,ftdirx,login,loginst,nvidia-kepler-vblank,smc,usbnet,hda,hda-tone,facet,beam,sdw,sdwrite,sdhcblk,selfhost,linuxabi,ahci,unafs,busreg,lumen,netring3,prefs_reset,census,installdemo,instgui,witness,selfdiag,ahciroot,btc,kvblank_trace,nvidia-kepler-ce,intel-ivb,unaos_ivb,gmux_igd,gen7,gen7r8,gen7blit,lidsleep,nvidia-kepler,nvidia-kepler-takeover,smolnet,ahci-write,wifi,wcdvalve,ehcihid,holocron,kbdwit,usbdebug,svg"
 SECS="${UNAOS_BOOTLEG_SECS:-120}"
 
 judge() { # $1 = serial log; prints the verdict line, returns 0/1

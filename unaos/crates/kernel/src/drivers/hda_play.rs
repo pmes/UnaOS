@@ -1,4 +1,4 @@
-//! PLAYWAV (R75) — a streaming PCM path on the HDA output stream, and a WAV player on top of it.
+//! PLAYWAV (R75) — a streaming PCM path on the HDA output stream.
 //! Declared from the tail of `hda.rs` as `#[path = "hda_play.rs"] pub mod play;` so it is a CHILD of `hda`
 //! and reaches the controller's private registers/`Rings`/`Path` without widening any of them.
 //!
@@ -13,12 +13,11 @@
 //!
 //! SINKALL (rmbp-ledger B767): the stream above has ONE client — the mixer (`audio::mixer`'s HDA output, through the
 //! ring-3 door at the tail); `start` / `feed` / `finish` are private to this file and reached only from that door. The
-//! Player (a WAV, a coded file, the video player's sound through `play-dec`) and the alert are mixer SOURCES (the
+//! fixtures' tone and the alert are mixer SOURCES; no sound file is read or decoded here (STRIACUT SR10301) (the
 //! "THE PLAYER'S SOURCE" section): the sink the person chose — HDA, USB or Bluetooth — is the only writer of a speaker.
 use super::tone::*;
 use super::*;
 use alloc::collections::VecDeque;
-use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use crate::fs::pathauth::Actor;
@@ -70,12 +69,6 @@ impl St {
     }
 }
 static ST: crate::sync::Mutex<St> = crate::sync::Mutex::new(St::new());
-
-#[derive(Clone)]
-struct Wav { path: String, rate: u32, ch: usize, bits: usize, data_off: u64, data_len: u64, pos: u64, chunk: usize, fed_end: bool, start: u64 }
-static WAV: crate::sync::Mutex<Option<Wav>> = crate::sync::Mutex::new(None);
-static PENDING: crate::sync::Mutex<Option<String>> = crate::sync::Mutex::new(None);
-static DEC_TID: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); // LOCKREG (B414): the decoder task's id, re-declared at merge17 (the keep-HEAD join dropped it)
 
 /// Converter-format rate bits (BASE/MULT/DIV) for an exact rate, or None. [HDA-SPEC §3.3.41]
 fn rate_bits(rate: u32) -> Option<u16> {
@@ -214,13 +207,12 @@ fn feed(data: &[u8]) -> usize {
 /// The producer has no more bytes: the ring drains to silence and the stream stops itself.
 fn finish() { ST.lock().ended = true; }
 
-/// The PLAYER's stop (idempotent): its mixer source closes now, and the WAV / coded play state goes with it. The HDA
+/// The PLAYER's stop (idempotent): its mixer source closes now. The HDA
 /// stream is the mixer's and is left alone (SINKALL: the stop split — a re-armed output never ends a play).
 pub fn stop() {
     let _ = src_close();
     PAUSED.store(false, Ordering::Release);
     PLAY_LIVE.store(false, Ordering::Release);
-    *WAV.lock() = None; *CODED.lock() = None;
 }
 
 /// SINKALL: the HDA STREAM's stop (idempotent) — its one client is the mixer's door (`start`, `r3_end`, `r3_tick`).
@@ -297,70 +289,13 @@ fn ring_pump(s: &mut St) {
     }
 }
 
-// ── WAV ──────────────────────────────────────────────────────────────────────────────────────────
-
-fn le16(b: &[u8], o: usize) -> u32 { u16::from_le_bytes([b[o], b[o + 1]]) as u32 }
-fn le32(b: &[u8], o: usize) -> u32 { u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) }
-
-fn parse(mt: &Actor, path: &str) -> Result<Wav, String> {
-    let size = mt.stat(path).map_err(|e| String::from(mt.why(path, &e)))?.size;
-    let h = mt.read(path, 0, 12).map_err(|e| alloc::format!("read: {:?}", e))?;
-    if h.len() < 12 || &h[0..4] != b"RIFF" || &h[8..12] != b"WAVE" { return Err(String::from("not a RIFF/WAVE file")); }
-    let (mut off, mut fmt): (u64, Option<(u32, u32, u32, u32)>) = (12, None);
-    while off + 8 <= size {
-        let c = mt.read(path, off, 8).map_err(|e| alloc::format!("read: {:?}", e))?;
-        if c.len() < 8 { break; }
-        let len = le32(&c, 4) as u64;
-        if &c[0..4] == b"fmt " {
-            let f = mt.read(path, off + 8, 16).map_err(|e| alloc::format!("read: {:?}", e))?;
-            if f.len() < 16 { return Err(String::from("short fmt chunk")); }
-            fmt = Some((le16(&f, 0), le16(&f, 2), le32(&f, 4), le16(&f, 14)));
-        } else if &c[0..4] == b"data" {
-            let (tag, ch, rate, bits) = fmt.ok_or_else(|| String::from("data before fmt"))?;
-            if tag != 1 { return Err(alloc::format!("not PCM (format tag {})", tag)); }
-            if bits != 8 && bits != 16 { return Err(alloc::format!("{}-bit PCM unsupported (8/16 only)", bits)); }
-            if ch != 1 && ch != 2 { return Err(alloc::format!("{} channels unsupported (1/2 only)", ch)); }
-            if !(8_000..=48_000).contains(&rate) { return Err(alloc::format!("{} Hz unsupported (8000..48000)", rate)); }
-            let data_off = off + 8;
-            let data_len = len.min(size.saturating_sub(data_off));
-            let fin = (ch * bits / 8) as u64;
-            let frames = (8192 * rate as u64 / 48_000).max(64);
-            return Ok(Wav { path: String::from(path), rate, ch: ch as usize, bits: bits as usize, data_off,
-                            data_len: data_len / fin * fin, pos: 0, chunk: (frames * fin) as usize, fed_end: false, start: 0 });
-        }
-        off += 8 + len + (len & 1);
-    }
-    Err(String::from("no data chunk"))
-}
-
-/// Open `path` for play: a fresh `play-dec` job (PLAYSTARTGAP B805: EVERY play — a PCM WAV read, a coded file decoded —
-/// opens there; the RIFF parse and every file read run on that job, never on the caller or the service pass). The
-/// source is armed by `dec_pump` once the job has the facts; a refusal is printed there.
-pub fn open_wav(path: &str) -> Result<(), String> {
-    dec_open(Actor::at_glass()?, path)
-}
-
-/// The WAV play's verdict, judged on its mixer source's final account (SINKALL): every frame written, played out by
-/// `sink`, no underrun.
-fn report(p: &crate::audio::mixer::Played, sink: &str) {
-    let w = WAV.lock().take();
-    let Some(w) = w else { return };
-    let frames = p.written;
-    let want = (w.data_len - w.start) / (w.ch * w.bits / 8) as u64; // PLAYER (B419): a seek starts the stream at `start`
-    let ms = frames * 1000 / w.rate as u64;
-    let ok = frames == want && p.underruns == 0 && p.drained;
-    serial_println!("[play] done source=player sink={} written={} played={} underruns={} drained={}", sink, p.written, p.played, p.underruns, p.drained as u8);
-    serial_println!(":: PLAYWAV: path={} rate={} frames={} played={} done={} -> {} :: ch={} bits={} secs={}.{} under={} sink={} ::", w.path, w.rate, frames, p.played, p.drained as u8, if ok { "PASS" } else { "FAIL" }, w.ch, w.bits, ms / 1000, (ms % 1000) / 100, p.underruns, sink);
-}
-
-/// The service tick (folded at the top of `probe_after_root`): latched opens, file pump, ring refill.
+/// The service tick (folded at the top of `probe_after_root`): the alert, the ring-3 stream, the source's account, ring refill.
 pub fn service() {
     super::amp::tick(); // AUDIO8 (B329) M1: the amp's idle hold-off (idle cost: one atomic load)
     if ALERT.load(Ordering::Acquire) { alert_play(); } if ALERT_SRC.load(Ordering::Acquire) != 0 { alert_poll(); } // NOTIFYPANE (B435): a latched alert sound (idle cost: one atomic load); SINKALL: the sounding alert's source closed once drained
-    if TQ_LIVE.load(Ordering::Acquire) { tq_tick(); } if R3_LIVE.load(Ordering::Acquire) { r3_tick(); } // STRIAMETAL (B618): the ring-3 stream's arm and its owner's reap (idle cost: one atomic load; file tail; LINE-NEUTRAL append, code before this comment). DECJOBHANG M3: `tests play`'s queue (idle cost: one atomic load)
+    if R3_LIVE.load(Ordering::Acquire) { r3_tick(); } // STRIAMETAL (B618): the ring-3 stream's arm and its owner's reap (idle cost: one atomic load)
     if !ACTIVE.load(Ordering::Acquire) && !PLAY_LIVE.load(Ordering::Acquire) { return; }
-    if let Some(p) = PENDING.try_lock().and_then(|mut g| g.take()) { let _ = open_wav(&p); }
-    coded_pump(); play_poll(); // PLAYSTARTGAP (B805): `wav_pump`'s file read is `play-dec`'s now (`wav_job`): this pass never reads a file
+    play_poll();
     let fin = { let Some(mut s) = ST.try_lock() else { return }; ring_pump(&mut s); s.done && s.armed };
     if fin {
         let mut s = ST.lock();
@@ -369,105 +304,35 @@ pub fn service() {
     }
 }
 
-/// Quarry: latch a `.WAV` open for the next tick (click-router stack depth).
-pub fn request_open(path: &str) { *PENDING.lock() = Some(String::from(path)); PLAY_LIVE.store(true, Ordering::Release); }
+// ── `tests playwav` — 2 s of a 440 Hz stereo tone through the mixer and the ring ──────────────────
 
-/// `play <path.wav>` / `play stop`. `path` is the cwd-resolved argument.
-pub fn shell_verb(args: &[&str], path: &str, console: &mut crate::console::Console) {
-    match args.first().copied() {
-        None => console.println("usage: play <file: wav flac ogg opus mp3 aac m4a aiff> | play stop"),
-        Some("stop") => { let q = { let mut t = TQ.lock(); let n = t.len(); t.clear(); n }; stop(); dec_stop(); console.println(&alloc::format!("play: stopped (tests queue dropped {})", q)); } // DECJOBHANG M3: stop ends the `tests play` queue too
-        Some(a) => { let who = match Actor::for_line() { Ok(w) => w, Err(w) => { console.println(&alloc::format!("play: {}: {} (-EACCES)", path, w.clause())); return; } }; let path = &resolve(&who, a, path); if who.stat(path).is_err() { serial_println!(":: PLAYWAV: path={} reason=no such file (not in the cwd, not in system/test-f) -> REFUSED ::", path); console.println(&alloc::format!("play: {}: no such file", path)); return; } match dec_open(who, path) { // SOUNDOPENERS (B500) M2: a bare name the cwd lacks is looked up in system/test-f; a missing file is refused before a decoder job
-            Ok(()) => console.println(&alloc::format!("play: {} — streaming (watch the serial for :: PLAYWAV ::)", path)),
-            Err(r) => console.println(&alloc::format!("play: {}: {}", path, r)),
-        } }
-    }
-}
-
-// ── `tests playwav` — a generated 2 s 440 Hz stereo WAV, played, then unlinked ────────────────────
-
-fn synth_wav() -> Vec<u8> {
-    const N: usize = 96_000;
-    let mut v: Vec<u8> = Vec::with_capacity(44 + N * 4);
-    v.extend_from_slice(b"RIFF"); v.extend_from_slice(&((36 + N * 4) as u32).to_le_bytes()); v.extend_from_slice(b"WAVEfmt ");
-    v.extend_from_slice(&16u32.to_le_bytes()); v.extend_from_slice(&1u16.to_le_bytes()); v.extend_from_slice(&2u16.to_le_bytes());
-    v.extend_from_slice(&48_000u32.to_le_bytes()); v.extend_from_slice(&192_000u32.to_le_bytes());
-    v.extend_from_slice(&4u16.to_le_bytes()); v.extend_from_slice(&16u16.to_le_bytes());
-    v.extend_from_slice(b"data"); v.extend_from_slice(&((N * 4) as u32).to_le_bytes());
-    const H: i64 = 32_768; // half a cycle, Bhaskara sine: 16u/(5H^2-4u), u = h(H-h)
-    for n in 0..N {
-        let ph = ((n as u64 * 440 * 65_536 / 48_000) % 65_536) as i64;
-        let (h, neg) = if ph < H { (ph, false) } else { (ph - H, true) };
-        let u = h * (H - h);
-        let mut s = 16 * u * 8192 / (5 * H * H - 4 * u);
-        let edge = n.min(N - 1 - n) as i64; // 20 ms linear fade at both ends
-        if edge < 960 { s = s * edge / 960; }
-        let sv: i64 = if neg { -s } else { s };
-        let b = (sv as i16).to_le_bytes();
-        v.extend_from_slice(&[b[0], b[1], b[0], b[1]]);
-    }
-    v
-}
-
-/// The PLAYWAV fixture (`synth_wav`) written as `TEST.WAV` inside the fixture's own fresh folder `PLAYFX` in the first
-/// writable of the user's home, /home, /; None when none takes it. `fixture_drop` removes it and the folder.
-/// FIXTURESAFE (SR10275): an exclusive create in a folder the fixture made (`fs::fixture::Fx`); a person's own
-/// `TEST.WAV` is never replaced or unlinked (before, it was overwritten, and unlinked when the write failed).
-pub fn fixture_file() -> Option<(crate::fs::fixture::Fx, String)> {
-    let mut cands: Vec<String> = Vec::new();
-    #[cfg(feature = "login")]
-    {
-        let mut b = [0u8; crate::fs::users::NAME_MAX];
-        if let Some(n) = crate::fs::users::whoami(&mut b) {
-            if let Ok(name) = core::str::from_utf8(&b[..n]) { cands.push(alloc::format!("/home/{}", name)); }
-        }
-    }
-    cands.push(String::from("/home"));
-    cands.push(String::from("/"));
-    let wav = synth_wav();
-    let mt = crate::shell::vfs_mount_table();
-    for c in cands.iter() {
-        let Ok(mut fx) = crate::fs::fixture::Fx::open(&mt, c, "PLAYFX") else { continue };
-        if let Some(p) = fx.file(&mt, "TEST.WAV", &wav) {
-            return Some((fx, p));
-        }
-        let _ = fx.close(&mt);
-    }
-    None
-}
-
-/// Remove a `fixture_file` (the file and its folder, only as made).
-pub fn fixture_drop(fx: crate::fs::fixture::Fx) {
-    let _ = fx.close(&crate::shell::vfs_mount_table());
-}
-
-/// `tests playwav`.
+/// `tests playwav`: [`fixture_source`]'s tone, 2 s, written as the source takes it and played out by the sink.
 pub fn selftest() {
-    let mt = crate::shell::vfs_mount_table();
-    let Some((fx, path)) = fixture_file() else {
-        if let Some(k) = crate::fs::vfs::home_unwritable(&mt, "/home") { serial_println!(":: PLAYWAV: path=- -> SKIP reason=home-not-writable({}) ::", k); } else { serial_println!(":: PLAYWAV: path=- reason=no-writable-path -> FAIL ::"); } // QEMUSKIP (B613): a home the volume refuses is SKIP, never FAIL
+    const N: u64 = 96_000;
+    // AUDIO7 M4 / SINKALL: the completion is the source's drain (`play_poll`), not a wall clock. The loop ends on that, or
+    // on a STALL (`play_stalled`: frames written, none played for 2 s). No codec = SKIP.
+    if let Err(r) = fixture_source("player") {
+        serial_println!(":: PLAYWAV: path=tone reason=no-codec ({}) -> SKIP ::", r);
         return;
-    };
-    // AUDIO7 M4 / SINKALL: the completion is the source's drain (`report` from `play_poll`), not a wall clock. The loop
-    // ends on that, or on a STALL (`play_stalled`: frames written, none played for 2 s). No codec = SKIP.
-    let path = &path;
-    match open_wav(path) {
-        Ok(()) => {
-            let mut stalled = false;
-            while busy() {
-                service();
-                if play_stalled() { stalled = true; break; }
-                delay_us(2_000);
-            }
-            if stalled {
-                let (w, pl) = play_counts();
-                stop_all(); // PLAYSTARTGAP (B805): the WAV's read job ends too
-                serial_println!(":: PLAYWAV: path={} reason=stalled written={} played={} sink={} -> FAIL ::", path, w, pl, crate::audio::mixer::output().unwrap_or("none"));
-            }
-        }
-        Err(r) => serial_println!(":: PLAYWAV: path={} reason=no-codec ({}) -> SKIP ::", path, r),
     }
-    fixture_drop(fx);
+    let mut fed = false;
+    while busy() {
+        if !fed && fixture_feed(N) >= N {
+            fixture_end();
+            fed = true;
+        }
+        service();
+        if play_stalled() {
+            let (w, pl) = play_counts();
+            stop();
+            serial_println!(":: PLAYWAV: path=tone reason=stalled written={} played={} sink={} -> FAIL ::", w, pl, crate::audio::mixer::output().unwrap_or("none"));
+            return;
+        }
+        delay_us(2_000);
+    }
+    let p = LAST.lock().unwrap_or_default();
+    let ok = p.written == N && p.underruns == 0 && p.drained;
+    serial_println!(":: PLAYWAV: path=tone rate=48000 ch=2 bits=16 secs={}.{} under={} -> {} :: frames={} played={} done={} ::", p.written / 48_000, p.written % 48_000 / 4_800, p.underruns, if ok { "PASS" } else { "FAIL" }, p.written, p.played, p.drained as u8);
 }
 
 // ── AUDIO7 (B313) M3 — the play witness ──────────────────────────────────────────────────────────────
@@ -523,712 +388,17 @@ pub fn start_gap_ms() -> Option<u64> {
     Some(s.gap_max)
 }
 
-// ── AUDIOCODEC (SR30) M5 — `play <any file>`: audio_core sniffs and decodes, `feed()` takes the 16-bit PCM ──────
-// Reached from `open_wav` when the WAV parse refuses a file (any non-RIFF file, and WAVs it does not take: 24/32-bit,
-// float, EXTENSIBLE, > 2 channels). Integer only on this side: the decoder hands out left-justified i32, the pump
-// downmixes to <= 2 channels with Q15 weights and decimates by an integer step to <= 48 kHz (88.2/96 kHz -> 2:1).
-// FLAC, WAV/AIFF and Opus (the fixed-point decoder) are integer inside too; MP3, AAC and Vorbis run on the
-// kernel target's soft-float (x86_64-unaos.json: +soft-float) — measured realtime on metal is owed.
-
-/// audio_core's byte source over the VFS: forward reads of at most 32 KiB.
-struct VfsSrc { who: Actor, path: String, off: u64 }
-impl audio_core::Read for VfsSrc {
-    fn read(&mut self, buf: &mut [u8]) -> audio_core::Result<usize> {
-        let want = buf.len().min(32 * 1024);
-        match self.who.read(&self.path, self.off, want) {
-            Ok(d) => { let n = d.len().min(want); buf[..n].copy_from_slice(&d[..n]); self.off += n as u64; Ok(n) }
-            Err(_) => Err(audio_core::Error::Invalid("vfs read")),
-        }
-    }
-    fn seek(&mut self, off: u64) -> audio_core::Result<bool> { self.off = off; Ok(true) } // SEEKTABLE (B433): a VFS file is random-access
-    fn len(&self) -> Option<u64> { self.who.stat(&self.path).ok().map(|s| s.size) }
-}
-
-// MP3HANG (rmbp B373): the coded player's state, its decode and its verdict live at the file TAIL (`dec_*`):
-// the decoder runs on its own `play-dec` task, never on the caller of `open_wav`/`service()` (flight 23: the
-// render task, 32 KiB, run off its stack by a 92.5 KiB `Decoder::open` frame). These two keep their names
-// (PLAYSTARTGAP B805: `open_coded` went — `open_wav` opens every play through `dec_open`).
-fn coded_pump() { dec_pump() }
-fn coded_report(p: &crate::audio::mixer::Played, sink: &str) { dec_report(p, sink) }
-
-/// `tests play [fmt]` (and `tests playflac` … through `crate::tests::arg()`): play `TEST.<EXT>` from the user's home,
-/// /home or / for each format; a format with no such file SKIPs. The completion is the ring's drain, as in `tests playwav`.
-pub fn selftest_codecs() {
-    const FMTS: [(&str, &str); 8] = [("wav", "WAV"), ("flac", "FLAC"), ("opus", "OPUS"), ("vorbis", "OGG"), ("mp3", "MP3"), ("aac", "AAC"), ("m4a", "M4A"), ("aiff", "AIF")];
-    let t0 = tms(); // DECJOBHANG M3: the shell's time inside this verb (DECJOB shell_blocked_ms)
-    let want = crate::tests::arg();
-    let mt = crate::shell::vfs_mount_table();
-    for (fmt, ext) in FMTS {
-        if let Some(w) = want.as_deref() { if w != fmt && !w.eq_ignore_ascii_case(ext) { continue; } }
-        let mut cands: Vec<String> = Vec::new();
-        #[cfg(feature = "login")]
-        {
-            let mut b = [0u8; crate::fs::users::NAME_MAX];
-            if let Some(n) = crate::fs::users::whoami(&mut b) {
-                if let Ok(name) = core::str::from_utf8(&b[..n]) { cands.push(alloc::format!("/home/{}/TEST.{}", name, ext)); }
-            }
-        }
-        cands.push(alloc::format!("/home/TEST.{}", ext));
-        if let Some(p) = crate::fs::volumes::testf_find(&mt, &alloc::format!("TEST.{}", ext)) { cands.push(p); } // VOLUMES (B366) M3: system/test-f after /home
-        cands.push(alloc::format!("/TEST.{}", ext));
-        let Some(path) = cands.into_iter().find(|c| mt.stat(c).is_ok()) else {
-            serial_println!(":: PLAYCODEC: fmt={} path=- reason=no-file (put TEST.{} in /home, /system/test-f or /) -> SKIP ::", fmt, ext);
-            continue;
-        };
-        TQ.lock().push_back((fmt, path)); // DECJOBHANG M3: queued; the service tick plays them, the shell returns now
-    }
-    tq_arm(t0);
-}
-
-// ── MP3HANG (rmbp-ledger B373) — the coded player's decode on its OWN task ──────────────────────────────────────
-// Flight 23 (image 16): `tests play mp3` → `:: TESTS: run play ::` → nothing on the wire for 18 minutes, keys dead,
-// the glass alive. Read and measured (docs/dev/evidence/rmbp-1005/mp3hang.md): `tests` dispatches on the x86 RENDER
-// task (32 KiB, `RENDER_PATH_STACK_SIZE`), and `audio_core::Decoder::open` was a 92504-byte frame on this target —
-// its inline stack probes zeroed a qword every 4 KiB through the guard into the heap below, and the MP3 arm then
-// wrote a 16 KiB decoder there. audio_core's frames are bounded at the source now (M1, the shared core); this is the
-// kernel half: NO caller of `open_wav`/`service()` — the render task, a Quarry click, the shell — ever runs a codec
-// again. The decoder lives on `play-dec`, a task with a sized stack, and hands 16-bit PCM through a BOUNDED queue
-// that `service()` drains into `feed()`. `service()` never waits on it: it reads the decoder's heartbeat, and a
-// silence longer than `DEC_STALL_MS` is named on the wire (`[play] mp3 stall stage=… frame=… ms=…`) and ends the play.
-
-/// `play-dec`'s usable stack. Measured, not guessed (`-Z emit-stack-sizes`, x86_64-unaos.json, after M1): the
-/// deepest decoder chain is Opus's open (`OggOpus::new` 9352 + `ChannelState::new` 4232 + the open/arm frames,
-/// under 16 KiB); MP3's is under 8 KiB (`decode_frame` 5384). The VFS read under `VfsSrc` runs the same chain the
-/// 32 KiB render task runs today (RENDSTACK measured that task at 15600 high). 64 KiB = the two plus margin;
-/// `[play] dec stack high=` reports the real high-water of every play, so the next flight checks the number.
-const DEC_STACK: usize = 160 * 1024; // AUDIOCORE (B396) measured every audio_core open/new under 8 KiB (worst 6040 B) and derived 64 KiB; the SEAT keeps DECJOBHANG's 160 KiB for THIS flight (the kernel's own share of the chain is an estimate) — the flight's `[play] dec exit … stack high=` re-derives it, one line.
-/// A decoder that has not advanced in this long while it holds the CPU-side stages (demux/frame/synth) is stalled.
-const DEC_STALL_MS: u64 = 2_000;
-/// The PCM queue between `play-dec` and `feed()`: at most this many bytes decoded ahead (~0.7 s at 48 kHz stereo).
-const DEC_QUEUE: usize = 128 * 1024;
-/// `[play] <codec> frames=` every this many decoder calls (each call is up to 4096 source frames).
-const DEC_PRINT_EVERY: u32 = 4;
-/// `play-dec` gives up waiting for a consumer that stopped draining (a `play stop`, a stalled ring) after this long.
-const DEC_ORPHAN_MS: u64 = 10_000;
-
-const STAGE_IDLE: u8 = 0;
-const STAGE_DEMUX: u8 = 1; // `Decoder::open`: container + header parse
-const STAGE_ARM: u8 = 2; // opened; waiting for `service()` to arm the stream and print `[play] open`
-const STAGE_FRAME: u8 = 3; // inside `next_i32` (the codec's frame decode, synthesis included)
-const STAGE_SYNTH: u8 = 4; // our side: downmix / decimate / pack to 16-bit
-const STAGE_DMA: u8 = 5; // the queue is full: waiting on the ring to drain (not a decoder stall)
-const STAGE_DONE: u8 = 6;
-const STAGE_QUEUED: u8 = 7; // DECJOBHANG (B386): spawned, its first instruction not yet run
-const STAGE_READ: u8 = 8; // PLAYSTARTGAP (B805): a PCM WAV's chunk read (`wav_job`), off the service pass
-
-fn stage_name(s: u8) -> &'static str {
-    match s { STAGE_QUEUED => "queued", STAGE_DEMUX => "demux", STAGE_ARM => "arm", STAGE_FRAME => "frame", STAGE_SYNTH => "synth", STAGE_DMA => "dma", STAGE_DONE => "done", STAGE_READ => "read", _ => "idle" }
-}
-
-static DEC_STAGE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(STAGE_IDLE);
-static DEC_BEAT_MS: AtomicU64 = AtomicU64::new(0);
-static DEC_CALLS: AtomicU64 = AtomicU64::new(0);
-static DEC_LIVE: AtomicBool = AtomicBool::new(false);
-static DEC_ABORT: AtomicBool = AtomicBool::new(false);
-static DEC_ARMED: AtomicBool = AtomicBool::new(false);
-static DEC_GEN: AtomicU32 = AtomicU32::new(0);
-/// The last coded play's guard facts, for `tests play`'s MP3GUARD line: (stall stage or 0, heartbeat lines, stack high).
-static DEC_STALL: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
-static DEC_BEATS: AtomicU32 = AtomicU32::new(0);
-static DEC_HIGH: AtomicU64 = AtomicU64::new(0);
-
-/// What `play-dec` hands across (under one lock, held only for a copy).
-struct DecOut {
-    jid: u32,
-    /// Who plays (QUARRYPRINCIPAL C4, SR10298): every read of the job is this principal's.
-    who: Actor,
-    path: String,
-    info: Option<audio_core::Info>,
-    open_err: Option<String>,
-    wav_reason: String,
-    out_ch: usize, step: usize,
-    pcm: VecDeque<u8>,
-    decoded: u64, fed: u64, eos: bool, err: Option<audio_core::Error>,
-    /// `dec_pump` has armed (or refused) this play — it is never armed twice.
-    consumed: bool,
-    /// SINKALL: the sound is a video's (`vplay`'s demuxer share): the mixer source is named `video`.
-    video: bool,
-    /// PLAYSTARTGAP (B805): a PCM WAV's facts as `play-dec` parsed them — the job READS its data, never decodes it;
-    /// `dec_pump` takes them to arm the source (`wav_arm`).
-    wav: Option<Wav>,
-}
-static DEC_OUT: crate::sync::Mutex<Option<DecOut>> = crate::sync::Mutex::new(None);
-
-/// The service side's view of the current coded play.
-struct Coded { path: String, info: audio_core::Info, step: usize, armed: bool, fed_end: bool, open_ms: u64 }
-static CODED: crate::sync::Mutex<Option<Coded>> = crate::sync::Mutex::new(None);
-
-/// `open_wav`: hand `path` to a fresh `play-dec` task. Returns at once; the source is armed by `dec_pump` once the
-/// job has read the headers (a WAV's RIFF parse or the decoder's open). One job at a time: a live (or wedged) one
-/// refuses the next open, by name (the Player's `open_player` / `seek_to` supersede it first).
-fn dec_open(who: Actor, path: &str) -> Result<(), String> {
-    if DEC_LIVE.load(Ordering::Acquire) {
-        let st = stage_name(DEC_STAGE.load(Ordering::Acquire));
-        serial_println!(":: PLAYWAV: path={} reason=decoder busy (stage={}) -> REFUSED ::", path, st);
-        return Err(alloc::format!("decoder busy (stage={})", st));
-    }
-    stop();
-    let jid = DEC_GEN.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
-    *DEC_OUT.lock() = Some(DecOut { jid, who, path: String::from(path), info: None, open_err: None, wav_reason: String::new(), out_ch: 1, step: 1,
-                                    pcm: VecDeque::new(), decoded: 0, fed: 0, eos: false, err: None, consumed: false, video: false, wav: None });
-    *CODED.lock() = None;
-    DEC_ABORT.store(false, Ordering::Release);
-    DEC_ARMED.store(false, Ordering::Release);
-    DEC_CALLS.store(0, Ordering::Release);
-    DEC_STALL.store(0, Ordering::Release);
-    DEC_BEATS.store(0, Ordering::Release);
-    DEC_HIGH.store(0, Ordering::Release);
-    DEC_STAGE.store(STAGE_QUEUED, Ordering::Release); // DECJOBHANG M2: the guard's clock starts at the task's first beat
-    DEC_BEAT_MS.store(tms(), Ordering::Release);
-    DEC_SPAWN_MS.store(tms(), Ordering::Release);
-    DEC_LIVE.store(true, Ordering::Release);
-    let (cpu, on) = dec_cpu();
-    dj_spawned(on == "worker", jid); DEC_CPU.store(if cpu == crate::arch::sched::CPU_AUTO { u32::MAX } else { cpu as u32 }, Ordering::Release);
-    serial_println!("[play] dec spawn path={} jid={} stack={} cpu={} on={}", path, jid, DEC_STACK, if cpu == crate::arch::sched::CPU_AUTO { -1 } else { cpu as i64 }, on);
-    crate::arch::sched::spawn_stack("play-dec", dec_task, jid as usize, cpu, crate::arch::sched::PRIO_NORMAL, DEC_STACK);
-    PLAY_LIVE.store(true, Ordering::Release);
-    Ok(())
-}
-
-fn dec_beat(stage: u8) {
-    DEC_STAGE.store(stage, Ordering::Release);
-    DEC_BEAT_MS.store(tms(), Ordering::Release);
-}
-
-/// The `play-dec` task. Everything that can run long or deep — the container parse, every frame decode, the
-/// downmix — runs here, in bounded steps (one `next_i32` call of at most 4096 frames), with a heartbeat between.
-fn dec_task(arg: usize) {
-    use audio_core::AudioDecoder;
-    let jid = arg as u32; #[cfg(target_arch = "x86_64")] DEC_TID.store(crate::sync::here_tid(), Ordering::Release); // LOCKREG (B414): the decoder's task id, so an abort can NAME what it holds and waits on
-    let mine = || dec_mine(jid);
-    let paint = dec_stack_paint();
-    let (path, who) = match DEC_OUT.lock().as_ref() { Some(o) if o.jid == jid => (o.path.clone(), o.who.again()), _ => { dec_exit(jid, paint, "superseded"); return; } };
-    dec_ran(jid);
-    dec_beat(STAGE_DEMUX);
-    // PLAYSTARTGAP (B805): a PCM RIFF is READ here (`wav_job`), never on the service pass; anything else is decoded
-    let wav_reason = match parse(&who, &path) { Ok(w) => { wav_job(&who, jid, paint, &path, w); return; } Err(r) => r };
-    if let Some(o) = DEC_OUT.lock().as_mut().filter(|o| o.jid == jid) { o.wav_reason = wav_reason; }
-    #[cfg(all(feature = "wc", feature = "videoplayer"))]
-    let shared = crate::video::vplay::shared_audio(&path).map(audio_core::Decoder::from_source); // VPLAYAUDIO (B475): the live picture job's Demuxer share — one read, one parse — through audio_core::container::open_demuxed
-    #[cfg(not(all(feature = "wc", feature = "videoplayer")))]
-    let shared: Option<audio_core::Decoder> = None;
-    let video = shared.is_some(); // SINKALL: the video player's sound is the mixer source `video`, a file's is `player`
-    let opened = match shared { Some(d) => Ok(d), None => audio_core::Decoder::open(alloc::boxed::Box::new(VfsSrc { who: who.again(), path: path.clone(), off: 0 })) };
-    #[cfg(all(feature = "wc", feature = "videoplayer"))]
-    let (opened, video) = match opened { // VIDEOPLAYER (B434) / VPLAYAUDIO (B475): a Matroska file with no picture job, through the same open_demuxed
-        Ok(d) => (Ok(d), video),
-        Err(e) => match crate::video::vplay::container_audio(&who, &path).map(audio_core::Decoder::from_source) { Some(d) => (Ok(d), true), None => (Err(e), video) },
-    };
-    let mut dec = match opened {
-        Ok(d) => d,
-        Err(e) => {
-            if let Some(o) = DEC_OUT.lock().as_mut().filter(|o| o.jid == jid) { o.open_err = Some(alloc::format!("{}; audio_core: {:?}", o.wav_reason, e)); }
-            dec_exit(jid, paint, "open-refused");
-            return;
-        }
-    };
-    let info = dec.info();
-    route_line(&who, &path, &info); // SOUNDOPENERS (B500) M2: the core that opened it, named
-    let step = (info.rate as usize).div_ceil(48_000).max(1);
-    let out_ch = if info.channels >= 2 { 2 } else { 1 };
-    if let Some(o) = DEC_OUT.lock().as_mut().filter(|o| o.jid == jid) { o.info = Some(info); o.step = step; o.out_ch = out_ch; o.video = video; }
-    // `[play] open` is printed by `dec_pump` when it arms the stream: no frame is decoded before it is on the wire.
-    dec_beat(STAGE_ARM);
-    if !dec_armed_wait(jid, paint) { return; }
-    let ch = info.channels as usize;
-    let mut buf: Vec<i32> = alloc::vec![0; 4096 * step * ch.max(1)];
-    let mut phase = 0usize;
-    let codec = alloc::format!("{:?}", info.codec).to_ascii_lowercase();
-    let t0 = crate::arch::ms();
-    let mut calls = 0u32;
-    let mut waited_ms = 0u64;
-    let mut skip = seek_table(jid, &mut dec, info.rate); // PLAYER (B419): a seek's decode-skip (0 for every other open)
-    loop {
-        if !mine() { dec_exit(jid, paint, "aborted"); return; }
-        match dec_room(jid, paint, &mut waited_ms) { Some(true) => {} Some(false) => continue, None => return }
-        dec_beat(STAGE_FRAME);
-        let (n, err) = match dec.next_i32(&mut buf) { Ok(n) => (n, None), Err(e) => (0, Some(e)) };
-        calls += 1;
-        DEC_CALLS.store(calls as u64, Ordering::Release);
-        dec_beat(STAGE_SYNTH);
-        let mut pend: Vec<u8> = Vec::with_capacity(n / step * out_ch * 2 + 4);
-        let mut fed = 0u64;
-        // downmix: the first two channels carry, every further one adds half weight to both; scaled so a full
-        // scale input cannot clip (Q15) — the arithmetic `coded_pump` ran before MP3HANG, unchanged
-        let w0: i64 = if ch <= 2 { 32_768 } else { 65_536 / ch as i64 };
-        let s0 = (skip.min(n as u64)) as usize; skip -= s0 as u64; // PLAYER (B419): frames before the seek target are decoded and dropped
-        for i in s0..n {
-            let ph = phase; phase = (phase + 1) % step;
-            if ph != 0 { continue; }
-            let f = &buf[i * ch..i * ch + ch];
-            let v = |k: usize| (f[k] >> 16) as i64;
-            let (l, r) = if ch == 1 { (v(0), v(0)) } else if ch == 2 { (v(0), v(1)) } else {
-                let rest: i64 = (2..ch).map(v).sum();
-                ((v(0) * w0 + rest * w0 / 2) >> 15, (v(1) * w0 + rest * w0 / 2) >> 15)
-            };
-            let (l, r) = (l.clamp(-32_768, 32_767) as i16, r.clamp(-32_768, 32_767) as i16);
-            pend.extend_from_slice(&l.to_le_bytes());
-            if out_ch == 2 { pend.extend_from_slice(&r.to_le_bytes()); }
-            fed += 1;
-        }
-        let (decoded, eos) = {
-            let mut g = DEC_OUT.lock();
-            let Some(o) = g.as_mut().filter(|o| o.jid == jid) else { drop(g); dec_exit(jid, paint, "superseded"); return; };
-            o.pcm.extend(pend.iter().copied());
-            o.decoded += n as u64;
-            o.fed += fed;
-            if err.is_some() { o.err = err; }
-            if n == 0 { o.eos = true; }
-            (o.decoded, o.eos)
-        };
-        if eos || calls % DEC_PRINT_EVERY == 0 {
-            DEC_BEATS.fetch_add(1, Ordering::AcqRel);
-            serial_println!("[play] {} frames={} calls={} ms={}{}", codec, decoded, calls, crate::arch::ms().saturating_sub(t0), if eos { " eos=1" } else { "" });
-        }
-        if eos { dec_exit(jid, paint, "eos"); return; }
-        crate::arch::sched::yield_now();
-    }
-}
-
-/// `play-dec`'s job `jid` is still the current one and not aborted.
-fn dec_mine(jid: u32) -> bool {
-    DEC_GEN.load(Ordering::Acquire) == jid && !DEC_ABORT.load(Ordering::Acquire)
-}
-
-/// `play-dec` after its open: wait for `dec_pump` to arm the source (so `[play] open` is on the wire before any frame).
-/// False when the job ended instead (superseded, or never armed within `DEC_ORPHAN_MS`).
-fn dec_armed_wait(jid: u32, paint: Option<(u64, u64)>) -> bool {
-    while dec_mine(jid) && !DEC_ARMED.load(Ordering::Acquire) {
-        if tms().saturating_sub(DEC_BEAT_MS.load(Ordering::Acquire)) > DEC_ORPHAN_MS { dec_exit(jid, paint, "never-armed"); return false; }
-        crate::arch::sched::sleep_ms(2);
-    }
-    true
-}
-
-/// The bounded queue: produce no further than `DEC_QUEUE` ahead. Some(true) = room now; Some(false) = it waited one
-/// step (the caller loops); None = the consumer was gone for `DEC_ORPHAN_MS` and the job ended.
-fn dec_room(jid: u32, paint: Option<(u64, u64)>, waited_ms: &mut u64) -> Option<bool> {
-    let queued = DEC_OUT.lock().as_ref().map(|o| o.pcm.len()).unwrap_or(0);
-    if queued < DEC_QUEUE { *waited_ms = 0; return Some(true); }
-    dec_beat(STAGE_DMA);
-    crate::arch::sched::sleep_ms(2);
-    *waited_ms += 2;
-    if *waited_ms > DEC_ORPHAN_MS && !PAUSED.load(Ordering::Acquire) { dec_exit(jid, paint, "consumer-gone"); return None; } // PLAYER (B419): a paused consumer is not gone
-    Some(false)
-}
-
-/// PLAYSTARTGAP (rmbp-ledger B805) — a PCM WAV's play on `play-dec`: its chunk reads, which `wav_pump` ran on the HDA
-/// service pass (flight 28: four 32 KiB UnaFS reads under `WAV`, `t=467 -> t=946`), go through the same bounded queue,
-/// heartbeat and watchdog as a decode. The bytes stay in the file's format; the mixer source converts them.
-fn wav_job(who: &Actor, jid: u32, paint: Option<(u64, u64)>, path: &str, mut w: Wav) {
-    wav_seek(jid, &mut w);
-    serial_println!("[play] route type={} via=riff dec=pcm rate={} ch={}", who.type_of(path).map(|t| t.0).unwrap_or_default(), w.rate, w.ch); // SOUNDOPENERS (B500) M2: a PCM RIFF is read directly — no demuxer
-    let (fin, chunk, end) = ((w.ch * w.bits / 8) as u64, w.chunk as u64, w.data_len);
-    let mut pos = w.pos;
-    if let Some(o) = DEC_OUT.lock().as_mut().filter(|o| o.jid == jid) { o.wav = Some(w.clone()); }
-    dec_beat(STAGE_ARM);
-    if !dec_armed_wait(jid, paint) { return; }
-    let t0 = crate::arch::ms();
-    let (mut calls, mut waited_ms) = (0u32, 0u64);
-    loop {
-        if !dec_mine(jid) { dec_exit(jid, paint, "aborted"); return; }
-        match dec_room(jid, paint, &mut waited_ms) { Some(true) => {} Some(false) => continue, None => return }
-        dec_beat(STAGE_READ);
-        let n = (end - pos).min(chunk) as usize;
-        let data = if n == 0 { Ok(Vec::new()) } else { who.read(&w.path, w.data_off + pos, n) };
-        let got = match data {
-            Ok(d) if !d.is_empty() || n == 0 => d,
-            _ => { serial_println!("[play] read error at pos={} — ending the stream", pos); Vec::new() }
-        };
-        pos = if got.is_empty() { end } else { pos + got.len() as u64 };
-        calls += 1;
-        DEC_CALLS.store(calls as u64, Ordering::Release);
-        let (frames, eos) = {
-            let mut g = DEC_OUT.lock();
-            let Some(o) = g.as_mut().filter(|o| o.jid == jid) else { drop(g); dec_exit(jid, paint, "superseded"); return; };
-            o.pcm.extend(got.iter().copied());
-            o.decoded += got.len() as u64 / fin;
-            o.fed += got.len() as u64 / fin;
-            if pos >= end { o.eos = true; }
-            (o.decoded, o.eos)
-        };
-        if eos || calls % DEC_PRINT_EVERY == 0 {
-            DEC_BEATS.fetch_add(1, Ordering::AcqRel);
-            serial_println!("[play] pcm frames={} calls={} ms={}{}", frames, calls, crate::arch::ms().saturating_sub(t0), if eos { " eos=1" } else { "" });
-        }
-        if eos { dec_exit(jid, paint, "eos"); return; }
-        crate::arch::sched::yield_now();
-    }
-}
-
-/// A WAV seek's frame: `ms` into the data, clamped to its end — `(frame, total frames)`.
-fn wav_frame(w: &Wav, ms: u64) -> (u64, u64) {
-    let total = w.data_len / (w.ch * w.bits / 8) as u64;
-    ((ms * w.rate as u64 / 1000).min(total), total)
-}
-
-/// `wav_job`'s start for a seek minted for `jid` (`seek_to`): the exact PCM frame, and the seek line.
-fn wav_seek(jid: u32, w: &mut Wav) {
-    if SEEK_JID.load(Ordering::Acquire) != jid || jid == 0 { return; }
-    let ms = SEEK_MS.load(Ordering::Acquire);
-    let fin = (w.ch * w.bits / 8) as u64;
-    let (frame, total) = wav_frame(w, ms);
-    w.pos = frame * fin;
-    w.start = w.pos;
-    serial_println!("[play] seek to_ms={} landed_ms={} method=table table=pcm exact=1 byte={} sample={} of {} eff_rate={} path={}", ms, frame * 1000 / w.rate.max(1) as u64, w.pos, frame, total, crate::audio::mixer::RATE, w.path);
-}
-
-/// `dec_pump`'s arm for a WAV job: its mixer source, the `[play] open` line, the play's facts for `report`.
-fn wav_arm(w: Wav) {
-    match src_open("player", w.rate, w.ch as u8, w.bits as u8) {
-        Ok(eff) => {
-            serial_println!("[play] open path={} rate={} ch={} bits={} bytes={} chunk={} eff_rate={} resampled={}", w.path, w.rate, w.ch, w.bits, w.data_len, w.chunk, eff, (eff != w.rate) as u8);
-            *WAV.lock() = Some(w);
-            PLAY_LIVE.store(true, Ordering::Release);
-            DEC_ARMED.store(true, Ordering::Release);
-        }
-        Err(r) => {
-            serial_println!(":: PLAYWAV: path={} reason={} -> REFUSED ::", w.path, r);
-            dec_end_play();
-        }
-    }
-}
-
-/// `play-dec`'s end, every path: the stack high-water on the wire, the task's liveness released.
-fn dec_exit(jid: u32, paint: Option<(u64, u64)>, why: &str) {
-    let high = dec_stack_high(paint);
-    DEC_HIGH.store(high, Ordering::Release);
-    serial_println!("[play] dec exit jid={} why={} stage={} calls={} stack high={} of {}", jid, why, stage_name(DEC_STAGE.load(Ordering::Acquire)), DEC_CALLS.load(Ordering::Acquire), high, DEC_STACK);
-    if DEC_GEN.load(Ordering::Acquire) == jid { DEC_STAGE.store(STAGE_DONE, Ordering::Release); DEC_LIVE.store(false, Ordering::Release); } // DECJOBHANG M1: a straggler of an older jid never releases the current one
-}
-
-const DEC_PAINT: u8 = 0xC3;
-
-/// Paint this task's own unused stack (from its low bound, past the guard, up to 1 KiB under the live frame) so
-/// `dec_stack_high` can read the deepest point the decode reached — the measurement `DEC_STACK` is checked by.
-fn dec_stack_paint() -> Option<(u64, u64)> {
-    let (low, top) = crate::arch::sched::current_stack_bounds()?;
-    let marker = 0u8;
-    let here = &marker as *const u8 as u64;
-    if here <= low + 2048 || here > top { return None; }
-    let end = here - 1024;
-    let mut a = low;
-    while a < end {
-        // SAFETY: [low, here - 1 KiB) is this task's own stack below its live frame (the bounds are the scheduler's
-        // for the task on this core); nothing lives there yet, and an interrupt frame that lands later overwrites
-        // the paint, which is what the reading counts.
-        unsafe { core::ptr::write_volatile(a as *mut u8, DEC_PAINT); }
-        a += 1;
-    }
-    Some((low, top))
-}
-
-fn dec_stack_high(paint: Option<(u64, u64)>) -> u64 {
-    let Some((low, top)) = paint else { return 0 };
-    let mut a = low;
-    // SAFETY: the same span `dec_stack_paint` wrote, on this task's own stack, read below the live frame.
-    while a < top && unsafe { core::ptr::read_volatile(a as *const u8) } == DEC_PAINT { a += 1; }
-    top - a
-}
-
-/// `coded_pump` (the service tick, whatever task runs it): arm the stream once the decoder has the headers, move
-/// decoded PCM into `feed()`, and watch the heartbeat. Never calls into a codec; every lock here is held for a copy.
-fn dec_pump() {
-    let jid = DEC_GEN.load(Ordering::Acquire);
-    // 1) the decoder's open finished: arm the HDA stream here, on the service side, and say so BEFORE any frame
-    let need_arm = CODED.lock().is_none() && WAV.lock().is_none();
-    if need_arm {
-        let (path, info, open_err, step, out_ch, video, wav) = {
-            let mut g = DEC_OUT.lock();
-            let Some(o) = g.as_mut().filter(|o| o.jid == jid && !o.consumed) else { return };
-            if o.open_err.is_none() && o.info.is_none() && o.wav.is_none() { drop(g); dec_watch(jid); return; } // still in the demux
-            o.consumed = true;
-            (o.path.clone(), o.info, o.open_err.clone(), o.step, o.out_ch, o.video, o.wav.take())
-        };
-        if let Some(w) = wav { wav_arm(w); return; } // PLAYSTARTGAP (B805): a WAV job's facts arm the source
-        if let Some(r) = open_err {
-            serial_println!(":: PLAYWAV: path={} reason={} -> REFUSED ::", path, r);
-            dec_end_play();
-            return;
-        }
-        if let Some(info) = info {
-            let rate = info.rate / step as u32;
-            match src_open(if video { "video" } else { "player" }, rate, out_ch as u8, 16) {
-                Ok(eff) => {
-                    serial_println!("[play] open path={} format={} codec={:?} rate={} ch={} bits={} frames={:?} decim={} out_ch={} eff_rate={} resampled={} source={}",
-                        path, info.format.name(), info.codec, info.rate, info.channels, info.bits, info.frames, step, out_ch, eff, (eff != rate) as u8, if video { "video" } else { "player" });
-                    *CODED.lock() = Some(Coded { path, info, step, armed: true, fed_end: false, open_ms: crate::arch::ms() });
-                    PLAY_LIVE.store(true, Ordering::Release);
-                    DEC_ARMED.store(true, Ordering::Release);
-                }
-                Err(r) => {
-                    serial_println!(":: PLAYWAV: path={} reason={} ({} Hz / {} ch from {}) -> REFUSED ::", path, r, rate, out_ch, info.format.name());
-                    dec_end_play();
-                    return;
-                }
-            }
-        }
-    }
-    // 2) the watchdog
-    if dec_watch(jid) { return; }
-    // 3) PCM across into the play's mixer source (`src_feed`, SINKALL): chunks of at most 16 KiB, as much as it takes
-    let coded = CODED.lock().as_ref().map(|c| c.armed && !c.fed_end).unwrap_or(false);
-    let wav = WAV.lock().as_ref().is_some_and(|w| !w.fed_end);
-    if !(coded || wav) { return; }
-    if dec_feed(jid) {
-        if let Some(c) = CODED.lock().as_mut() { c.fed_end = true; }
-        if let Some(w) = WAV.lock().as_mut() { w.fed_end = true; }
-    }
-}
-
-/// The watchdog: a decoder silent in a CPU stage (demux/frame/synth) for `DEC_STALL_MS` is named on the wire and
-/// the play ends. Returns true when it ended the play.
-fn dec_watch(jid: u32) -> bool {
-    let stage = DEC_STAGE.load(Ordering::Acquire);
-    if DEC_LIVE.load(Ordering::Acquire) && stage == STAGE_QUEUED && dec_queued_watch(jid) { return true; }
-    if DEC_LIVE.load(Ordering::Acquire) && matches!(stage, STAGE_DEMUX | STAGE_FRAME | STAGE_SYNTH | STAGE_READ) {
-        let silent = tms().saturating_sub(DEC_BEAT_MS.load(Ordering::Acquire));
-        if silent > DEC_STALL_MS {
-            let (codec, frames) = {
-                let g = DEC_OUT.lock();
-                let o = g.as_ref().filter(|o| o.jid == jid);
-                (o.and_then(|o| o.info).map(|i| alloc::format!("{:?}", i.codec).to_ascii_lowercase()).unwrap_or_else(|| String::from("coded")), o.map(|o| o.decoded).unwrap_or(0))
-            };
-            serial_println!("[play] {} stall stage={} frame={} calls={} ms={} -> ABORT", codec, stage_name(stage), frames, DEC_CALLS.load(Ordering::Acquire), silent);
-            DEC_STALL.store(stage, Ordering::Release);
-            DEC_ABORT.store(true, Ordering::Release); #[cfg(target_arch = "x86_64")] crate::sync::name_task(DEC_TID.load(Ordering::Acquire), "dec-abort"); // LOCKREG (B414): the wedged decoder's holds and its wait, named (a live task: never released)
-            DEC_LIVE.store(false, Ordering::Release); // DECJOBHANG M1: a job the guard ended (a halted task never reaches `dec_exit`) frees the decoder for the next open
-            stop();
-            dec_end_play();
-            return true;
-        }
-    }
-    false
-}
-
-/// The job's PCM (decoded, or a WAV's bytes) into the play's mixer source (`src_feed`, SINKALL): chunks of at most
-/// 16 KiB, drained by what it took. True when the queue is spent at eos and the source was ended (`src_end`).
-fn dec_feed(jid: u32) -> bool {
-    for _ in 0..8 {
-        let (chunk, eos_empty) = {
-            let mut g = DEC_OUT.lock();
-            let Some(o) = g.as_mut().filter(|o| o.jid == jid) else { return false };
-            let n = o.pcm.len().min(16 * 1024) & !3usize;
-            let n = if n == 0 && o.eos { o.pcm.len() } else { n };
-            (o.pcm.iter().take(n).copied().collect::<Vec<u8>>(), o.eos && o.pcm.len() == n)
-        };
-        if chunk.is_empty() {
-            if eos_empty { src_end(); }
-            return eos_empty;
-        }
-        let took = src_feed(&chunk); // SINKALL: the Player's mixer source takes whole frames, maybe fewer than offered
-        if took == 0 { return false; } // no room: retry next tick
-        let mut g = DEC_OUT.lock();
-        if let Some(o) = g.as_mut().filter(|o| o.jid == jid) { o.pcm.drain(..took); }
-        drop(g);
-        if eos_empty && took == chunk.len() { src_end(); return true; }
-    }
-    false
-}
-
-/// A coded play that ends without a verdict from the ring (refused open, a stall): the player goes idle.
-fn dec_end_play() {
-    DEC_ABORT.store(true, Ordering::Release);
-    *CODED.lock() = None;
-    PLAY_LIVE.store(false, Ordering::Release);
-}
-
-/// `coded_report`: the coded player's verdict, once its mixer source has drained (`play_poll`, after `report`),
-/// judged on that source's final account (SINKALL).
-fn dec_report(p: &crate::audio::mixer::Played, sink: &str) {
-    let c = CODED.lock().take();
-    let Some(c) = c else { return };
-    let (decoded, fed, err) = {
-        let g = DEC_OUT.lock();
-        match g.as_ref() { Some(o) => (o.decoded, o.fed, o.err.clone()), None => (0, 0, None) }
-    };
-    let rate = c.info.rate / c.step as u32;
-    let stated_ok = c.info.frames.map(|f| f == decoded).unwrap_or(true);
-    let ok = p.written == fed && err.is_none() && stated_ok && p.underruns == 0 && p.drained;
-    let ms = fed * 1000 / rate.max(1) as u64;
-    serial_println!("[play] done sink={} written={} played={} underruns={} drained={} play_ms={}", sink, p.written, p.played, p.underruns, p.drained as u8, crate::arch::ms().saturating_sub(c.open_ms));
-    serial_println!(":: PLAYCODEC: path={} format={} codec={:?} rate={} frames={} played={} done={} -> {} :: ch={} decoded={} stated={:?} decim={} err={:?} secs={}.{} under={} sink={} ::",
-        c.path, c.info.format.name(), c.info.codec, c.info.rate, p.written, p.played, p.drained as u8, if ok { "PASS" } else { "FAIL" },
-        c.info.channels, decoded, c.info.frames, c.step, err, ms / 1000, (ms % 1000) / 100, p.underruns, sink);
-    DEC_ABORT.store(true, Ordering::Release); // the task has exited at eos; a straggler stops at its next step
-}
-
-/// `play stop`: end a coded play's decoder too.
-fn dec_stop() { if DEC_LIVE.load(Ordering::Acquire) { DEC_ABORT.store(true, Ordering::Release); } *CODED.lock() = None; }
-
-/// `tests play`: the guard's verdict for one coded play. `gap_ms` is the longest the WAITING task (the shell's own,
-/// the one that drains the keys and owns the console) went between two passes of its loop — the decoder never ran
-/// on it, so a decoder fault cannot hold it; `sink_alive` is the decoder's own heartbeat lines reaching the wire.
-fn dec_guard(fmt: &str, path: &str, gap_ms: u64) {
-    let codec = DEC_OUT.lock().as_ref().and_then(|o| o.info).map(|i| i.codec);
-    let stall = DEC_STALL.load(Ordering::Acquire);
-    let beats = DEC_BEATS.load(Ordering::Acquire);
-    let keys_alive = gap_ms <= 250;
-    let sink_alive = beats >= 1 || stall != 0;
-    let ok = stall == 0 && keys_alive && sink_alive;
-    let st = if stall == 0 { "none" } else { stage_name(stall) };
-    if stall != 0 { serial_println!(":: PLAYCODEC: fmt={} path={} reason=decoder-stall stage={} -> FAIL ::", fmt, path, st); }
-    if matches!(codec, Some(audio_core::Codec::Mp3)) || fmt == "mp3" {
-        serial_println!(":: MP3GUARD: stall={} keys_alive={} sink_alive={} -> {} :: gap_ms={} beats={} dec_stack_high={} of {} task=play-dec ::",
-            st, keys_alive as u8, sink_alive as u8, if ok { "PASS" } else { "FAIL" }, gap_ms, beats, DEC_HIGH.load(Ordering::Acquire), DEC_STACK);
-    } else {
-        serial_println!("[play] guard fmt={} stall={} keys_alive={} sink_alive={} gap_ms={} beats={} dec_stack_high={} of {}",
-            fmt, st, keys_alive as u8, sink_alive as u8, gap_ms, beats, DEC_HIGH.load(Ordering::Acquire), DEC_STACK);
-    }
-}
-
-// ── DECJOBHANG (rmbp-ledger B386) — the decoder job's placement, its own clock, and a `tests play` that never ──────
-// blocks the shell. Flights 24/25: `dec spawn … cpu=0` — `other_dispatching_cpu()` is the lowest core that is not the
-// caller's, i.e. always the BSP, the one core that advances `arch::ms()`; every UnaFS read runs masked
-// (`with_unafs`), so the decoder's reads put masked spans on the clock every guard here was measured with, while
-// the shell spun in `tests play` waiting on that clock. Flight 24's reboot: the job ran and overflowed 64 KiB in
-// the AAC constructor, never reached `dec_exit`, and held `DEC_LIVE` for the rest of the boot (every later open
-// "decoder busy"). Design and measurements: docs/dev/evidence/rmbp-1005/decjobhang.md.
-
-/// Milliseconds from the TSC — not the BSP's tick, so a masked or wedged clock core cannot blind the guard.
+/// Milliseconds by the TSC when it is calibrated: [`pump_until`]'s clock.
 fn tms() -> u64 {
     let hz = crate::arch::apic::tsc_hz();
     if hz >= 1000 { crate::arch::now_cycles() / (hz / 1000) } else { crate::arch::ms() }
 }
 
-/// `play-dec`'s core: the first worker-pool core (`smp::worker_cpu` — neither the render nor the service core)
-/// that is not the caller's and not the BSP; `CPU_AUTO` (named `on=auto`) only when the pool has none.
-fn dec_cpu() -> (usize, &'static str) {
-    let here = crate::arch::percpu::this_cpu().cpu_index as usize;
-    for n in 0..crate::arch::gdt::MAX_CPUS {
-        match crate::arch::smp::worker_cpu(n) {
-            Some(c) if c != here && c != 0 => return (c, "worker"),
-            Some(_) => continue,
-            None => break,
-        }
-    }
-    (crate::arch::sched::CPU_AUTO, "auto")
-}
-
-static DEC_SPAWN_MS: AtomicU64 = AtomicU64::new(0);
-/// The jid `[play] dec not-scheduled` was printed for (once per job).
-static DEC_NS_SAID: AtomicU32 = AtomicU32::new(0);
-/// `DECJOB` counters since the last `tests play`: spawned, ran, spawned on a worker core.
-static DJ_SPAWNED: AtomicU32 = AtomicU32::new(0);
-static DJ_RAN: AtomicU32 = AtomicU32::new(0);
-static DJ_WORKER: AtomicU32 = AtomicU32::new(0);
-
-fn dj_spawned(worker: bool, _jid: u32) {
-    DJ_SPAWNED.fetch_add(1, Ordering::AcqRel);
-    if worker { DJ_WORKER.fetch_add(1, Ordering::AcqRel); }
-}
-
-/// The task's first act: one line — it ran, where, and how long after its spawn.
-fn dec_ran(jid: u32) {
-    DJ_RAN.fetch_add(1, Ordering::AcqRel);
-    let cpu = crate::arch::percpu::this_cpu().cpu_index;
-    serial_println!("[play] dec run jid={} cpu={} wait_ms={}", jid, cpu, tms().saturating_sub(DEC_SPAWN_MS.load(Ordering::Acquire)));
-}
-
-/// A job still queued: named once at 500 ms (a scheduling fault, told apart from a decode fault), ended at
-/// `DEC_ORPHAN_MS`. Returns true when it ended the play.
-fn dec_queued_watch(jid: u32) -> bool {
-    let waited = tms().saturating_sub(DEC_SPAWN_MS.load(Ordering::Acquire));
-    if waited > 500 && DEC_NS_SAID.swap(jid, Ordering::AcqRel) != jid {
-        let cpu = match DEC_CPU.load(Ordering::Acquire) { u32::MAX => -1, c => c as i64 };
-        serial_println!("[play] dec not-scheduled jid={} cpu={} ms={}", jid, cpu, waited);
-    }
-    if waited > DEC_ORPHAN_MS {
-        serial_println!("[play] coded stall stage=queued frame=0 calls=0 ms={} -> ABORT", waited);
-        DEC_STALL.store(STAGE_QUEUED, Ordering::Release);
-        DEC_ABORT.store(true, Ordering::Release);
-        DEC_LIVE.store(false, Ordering::Release);
-        stop();
-        dec_end_play();
-        return true;
-    }
-    false
-}
-static DEC_CPU: AtomicU32 = AtomicU32::new(u32::MAX);
-
-/// `tests play`'s queue: (fmt, path) to play in order, the one now playing (fmt, path, decoder generation before
-/// it), and the shell's own time in the verb. The service tick drives it; the shell is never in it.
-static TQ: crate::sync::Mutex<VecDeque<(&'static str, String)>> = crate::sync::Mutex::new(VecDeque::new());
-static TQ_CUR: crate::sync::Mutex<Option<(&'static str, String, u32)>> = crate::sync::Mutex::new(None);
-static TQ_LIVE: AtomicBool = AtomicBool::new(false);
-static TQ_IN: AtomicBool = AtomicBool::new(false);
-static TQ_SHELL_MS: AtomicU64 = AtomicU64::new(0);
-
-/// End of `tests play`: reset the counters, arm the first entry, and return to the shell.
-fn tq_arm(t0: u64) {
-    DJ_SPAWNED.store(0, Ordering::Release);
-    DJ_RAN.store(0, Ordering::Release);
-    DJ_WORKER.store(0, Ordering::Release);
-    let n = TQ.lock().len();
-    TQ_LIVE.store(n > 0, Ordering::Release);
-    TQ_SHELL_MS.store(tms().saturating_sub(t0), Ordering::Release);
-    serial_println!("[play] tests queued n={} shell_ms={} (the plays run on the service tick; `play stop` ends one)", n, TQ_SHELL_MS.load(Ordering::Acquire));
-}
-
-/// One service tick of the queue: close the entry that finished (its guard verdict), then open the next; when the
-/// queue is empty, the `DECJOB` verdict. Re-entry (`start()` → `probe()` → `service()`) is skipped.
-fn tq_tick() {
-    if TQ_IN.swap(true, Ordering::AcqRel) { return; }
-    let cur = TQ_CUR.lock().clone();
-    if let Some((fmt, path, jid0)) = cur {
-        if play_stalled() {
-            let (w, pl) = play_counts();
-            stop(); dec_stop();
-            serial_println!(":: PLAYCODEC: fmt={} path={} reason=stalled written={} played={} sink={} -> FAIL ::", fmt, path, w, pl, crate::audio::mixer::output().unwrap_or("none"));
-        }
-        if busy() { TQ_IN.store(false, Ordering::Release); return; }
-        if DEC_GEN.load(Ordering::Acquire) != jid0 { dec_guard(fmt, &path, TQ_SHELL_MS.load(Ordering::Acquire)); }
-        *TQ_CUR.lock() = None;
-    }
-    let next = TQ.lock().pop_front();
-    match next {
-        Some((fmt, path)) => {
-            let jid0 = DEC_GEN.load(Ordering::Acquire);
-            *TQ_CUR.lock() = Some((fmt, path.clone(), jid0));
-            if let Err(r) = open_wav(&path) {
-                serial_println!(":: PLAYCODEC: fmt={} path={} reason={} -> SKIP ::", fmt, path, r);
-                *TQ_CUR.lock() = None;
-            }
-        }
-        None => {
-            TQ_LIVE.store(false, Ordering::Release);
-            let (sp, ran, wk) = (DJ_SPAWNED.load(Ordering::Acquire), DJ_RAN.load(Ordering::Acquire), DJ_WORKER.load(Ordering::Acquire));
-            let shell = TQ_SHELL_MS.load(Ordering::Acquire);
-            let on = if sp == 0 { "-" } else if wk == sp { "worker" } else { "auto" };
-            let v = if sp == 0 { "SKIP" } else if ran == sp && wk == sp && shell <= 250 { "PASS" } else { "FAIL" };
-            serial_println!(":: DECJOB: spawned={} ran={} on={} shell_blocked_ms={} -> {} ::", sp, ran, on, shell, v);
-        }
-    }
-    TQ_IN.store(false, Ordering::Release);
-}
-
-// ── PLAYER (rmbp-ledger B419, MACPARITY row 30) — the transport the Player window drives: pause, seek, position ──────
-// The window is `video/player.rs`; the play stays here. Pause clears the stream's RUN bit (the amp ramped down first)
-// and `ring_pump` leaves a paused stream alone; the decoder waits instead of calling its consumer gone. Seek: a WAV
-// re-arms the stream at the target frame (`method=table table=pcm`); a coded file is reopened by a superseding
-// `play-dec` job that seeks through audio_core's table (SEEKTABLE B433, `seek_table` at the tail), or — a format with
-// no table — decodes from the start and drops the frames before the target (`method=decode-skip table=none`). Design: docs/dev/evidence/rmbp-1005/player.md.
+// ── PLAYER (rmbp-ledger B419) — a kernel source's transport: pause, position ───────────────────────────────────────
+// STRIACUT (LEDGER SR10301): the kernel decodes no sound file. The WAV pump, the coded decode task, its seek and its
+// queue are gone from here; /apps/STRIA.ELF opens, decodes and seeks (crates/user-stria, media.rs `Sound`).
 
 static PAUSED: AtomicBool = AtomicBool::new(false);
-/// The job a seek's skip belongs to (the jid `dec_open` is about to mint) and the target in ms.
-static SEEK_JID: AtomicU32 = AtomicU32::new(0);
-static SEEK_MS: AtomicU64 = AtomicU64::new(0);
-
-/// `play-dec`'s skip for job `jid` at the source `rate`: frames to drop, and the seek line on the wire.
-fn seek_skip(jid: u32, rate: u32) -> u64 {
-    if SEEK_JID.load(Ordering::Acquire) != jid || jid == 0 { return 0; }
-    let ms = SEEK_MS.load(Ordering::Acquire);
-    let frames = ms * rate as u64 / 1000;
-    let landed = if rate == 0 { 0 } else { frames * 1000 / rate as u64 };
-    serial_println!("[play] seek to_ms={} landed_ms={} method=decode-skip table=none frames={} jid={} (no seek table for this format)", ms, landed, frames, jid);
-    frames
-}
-
 /// Pause (`on`) or resume the play: its mixer source is held out of the mix (SINKALL — the sink keeps running for any
 /// other source). `Some(run_bit())` while a play's source is open; `None` when none is.
 pub fn pause(on: bool) -> Option<bool> {
@@ -1246,7 +416,7 @@ pub fn pause(on: bool) -> Option<bool> {
 /// Is the play paused?
 pub fn paused() -> bool { PAUSED.load(Ordering::Acquire) }
 
-/// Is a play in flight (an open latched, the decoder opening, its source playing or draining)?
+/// Is a kernel source playing or draining?
 pub fn busy() -> bool { PLAY_LIVE.load(Ordering::Acquire) }
 
 /// The play is sounding: its source is open and not paused, and the mixer drives a sink.
@@ -1266,50 +436,7 @@ pub fn position_ms() -> u64 {
     }
 }
 
-/// What the file is, from the player's own parse: a WAV's `(rate, ch, bits, frames)` header facts, or for a coded
-/// file the decoder's `Info` once `play-dec` has opened it (`None` until then, or for another path).
-pub fn facts(path: &str) -> Option<(u32, u16, u16, Option<u64>, &'static str)> {
-    if let Ok(w) = Actor::at_glass().and_then(|a| parse(&a, path)) {
-        return Some((w.rate, w.ch as u16, w.bits as u16, Some(w.data_len / (w.ch * w.bits / 8) as u64), "pcm"));
-    }
-    let g = DEC_OUT.lock();
-    let o = g.as_ref().filter(|o| o.path == path)?;
-    let i = o.info?;
-    let codec = match i.codec {
-        audio_core::Codec::Pcm => "pcm", audio_core::Codec::Flac => "flac", audio_core::Codec::Opus => "opus",
-        audio_core::Codec::Vorbis => "vorbis", audio_core::Codec::Mp3 => "mp3", audio_core::Codec::Aac => "aac",
-    };
-    Some((i.rate, i.channels, i.bits, i.frames, codec))
-}
-
-/// Seek `path` to `ms`: re-arm the play there. `Ok((landed_ms, method))`. Whatever was playing stops first.
-pub fn seek_to(path: &str, ms: u64) -> Result<(u64, &'static str), String> {
-    // PLAYSTARTGAP (B805): a WAV's landing is its exact frame (`wav_frame`, the arithmetic `wav_seek` runs on `play-dec`)
-    let wav = Actor::at_glass().and_then(|a| parse(&a, path)).ok().map(|w| { let (f, _) = wav_frame(&w, ms); f * 1000 / w.rate.max(1) as u64 });
-    // supersede the live job (its `mine()` goes false at its next step; its exit leaves the new job's liveness)
-    DEC_LIVE.store(false, Ordering::Release);
-    SEEK_MS.store(ms, Ordering::Release);
-    SEEK_JID.store(DEC_GEN.load(Ordering::Acquire).wrapping_add(1), Ordering::Release);
-    dec_open(Actor::at_glass()?, path)?;
-    if let Some(landed) = wav { return Ok((landed, "table")); }
-    Ok((ms, "coded")) // SEEKTABLE (B433): the `play-dec` job seeks (its `[play] seek … method=` line); `seek_result` reads it
-}
-
-/// The Player's open: whatever plays stops (a live decoder is aborted and superseded, never "busy"), then the
-/// ordinary `open_wav` (WAV pump, else the coded `play-dec` job).
-pub fn open_player(path: &str) -> Result<(), String> {
-    dec_stop();
-    DEC_LIVE.store(false, Ordering::Release);
-    open_wav(path)
-}
-
-/// The Player's close: the stream and any decoder end now.
-pub fn stop_all() {
-    stop();
-    dec_stop();
-}
-
-/// Drive the service tick from a typed fixture until `until()` holds or `ms` pass (`tests player`).
+/// Drive the service tick from a typed fixture until `until()` holds or `ms` pass (`tests sinkall`).
 pub fn pump_until(ms: u64, until: impl Fn() -> bool) -> bool {
     let t0 = tms();
     loop {
@@ -1319,9 +446,6 @@ pub fn pump_until(ms: u64, until: impl Fn() -> bool) -> bool {
         delay_us(2_000);
     }
 }
-
-/// The PLAYWAV fixture's 2.0 s, 48 kHz stereo body (for `tests player` when no TEST.WAV is staged).
-pub fn fixture_wav() -> Vec<u8> { synth_wav() }
 
 // ── NOTIFYPANE (rmbp-ledger B435, MACPARITY row 26) — the alert sound ───────────────────────────────────────────
 // Our own chime (not a copied system sound): 880 Hz + 1320 Hz (a fifth), 180 ms, a fast attack and a squared
@@ -1343,7 +467,7 @@ pub fn request_alert() -> Result<(), &'static str> {
     Ok(())
 }
 
-/// One partial of the chime at sample `n` (Bhaskara's sine, as `synth_wav`), amplitude `amp`.
+/// One partial of the chime at sample `n` (Bhaskara's sine), amplitude `amp`.
 fn alert_partial(n: usize, hz: u64, amp: i64) -> i64 {
     const H: i64 = 32_768;
     let ph = ((n as u64 * hz * 65_536 / ALERT_RATE as u64) % 65_536) as i64;
@@ -1404,146 +528,21 @@ fn alert_poll() {
     }
 }
 
-// ── SEEKTABLE (rmbp-ledger B433) — a coded seek from the container's own index ─────────────────────────────────
-// `play-dec` asks `audio_core::Decoder::seek` once, after the open: the core repositions `VfsSrc` at a sync point
-// found from the file's own table (FLAC SEEKTABLE/frame headers, MP3 Xing/VBRI/CBR, the MP4 sample table, PCM) and
-// drops the residual itself; SEEKTABLE2 (B469) adds Ogg (page granules) and ADTS (header walk). A format with no table keeps PLAYER's decode-skip. Design:
-// docs/dev/evidence/rmbp-1005/seektable.md.
-
-/// The last coded seek's verdict: (jid, method, table, landed_ms, exact).
-static SEEK_DONE: crate::sync::Mutex<Option<(u32, &'static str, &'static str, u64, bool)>> = crate::sync::Mutex::new(None);
-
-/// `play-dec`'s seek for job `jid`: the table seek (0 frames left to drop) or, without a table, the decode-skip.
-fn seek_table(jid: u32, dec: &mut audio_core::Decoder, rate: u32) -> u64 {
-    if SEEK_JID.load(Ordering::Acquire) != jid || jid == 0 { return 0; }
-    let ms = SEEK_MS.load(Ordering::Acquire);
-    match dec.seek(ms) {
-        Ok(Some(p)) => {
-            let landed = p.landed_ms(rate);
-            serial_println!("[play] seek to_ms={} landed_ms={} method=table table={} exact={} byte={} sample={} jid={}", ms, landed, p.table, p.exact as u8, p.byte, p.landed, jid);
-            *SEEK_DONE.lock() = Some((jid, "table", p.table, landed, p.exact));
-            0
-        }
-        r => {
-            if let Err(e) = r { serial_println!("[play] seek table error={:?} jid={} (falls back to decode-skip)", e, jid); }
-            let f = seek_skip(jid, rate);
-            *SEEK_DONE.lock() = Some((jid, "decode-skip", "none", if rate == 0 { 0 } else { f * 1000 / rate as u64 }, true));
-            f
-        }
+/// The HDA / play fixtures behind `tests`, once (SOUNDOPENERS B500: the U7x→U8x demo chain that registered them never runs
+/// on the metal boot; `tests::register` refuses a duplicate name, so that chain's line is harmless where it does run).
+pub fn ensure_tests() {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::AcqRel) {
+        return;
     }
+    crate::tests::register("hda", super::hda_tone_test_default);
+    crate::tests::register("hdaboth", super::hda_tone_test_both);
+    crate::tests::register("hda220", super::hda_tone_test_220);
+    crate::tests::register("hda880", super::hda_tone_test_880);
+    crate::tests::register("hda1", super::hda_tone_test_m0);
+    crate::tests::register("hda2", super::hda_tone_test_m1);
+    crate::tests::register("playwav", selftest);
 }
-
-/// The coded seek's verdict for the job `seek_to` last minted: `(method, table, landed_ms, exact)`, `None` until
-/// `play-dec` has taken it.
-pub fn seek_result() -> Option<(&'static str, &'static str, u64, bool)> {
-    let want = SEEK_JID.load(Ordering::Acquire);
-    SEEK_DONE.lock().filter(|r| r.0 == want).map(|r| (r.1, r.2, r.3, r.4))
-}
-
-// ── SEEKTABLE2 (rmbp-ledger B469) — `tests player`'s coded-table probe ─────────────────────────────────────────
-// Typed only (R80). `audio_core::Decoder::open` + `seek(ms)` over `VfsSrc` on a `play-probe` task with play-dec's
-// stack and core choice (never the shell's stack): the Ogg page-granule bisection / the ADTS header walk run on the
-// kernel's own file read; the verdict is the table the core answered with. No ring, no feed.
-
-/// (path, ms, verdict): verdict = (table, exact, landed_ms, byte, sample) or the refusal.
-static PROBE_WHO: crate::sync::Mutex<Option<Actor>> = crate::sync::Mutex::new(None); // QUARRYPRINCIPAL C4 (SR10298)
-static PROBE: crate::sync::Mutex<Option<(String, u64, Option<Result<(&'static str, bool, u64, u64, u64), String>>)>> = crate::sync::Mutex::new(None);
-
-/// Start the probe of `path` at `ms` (replaces any earlier one that finished). SMALLFIX5 (B480) item 7: `false` and
-/// nothing spawned while an earlier probe has no verdict yet — a hung `play-probe` (DECJOBHANG) is never joined by a
-/// second task on the same file read.
-pub fn table_probe_start(path: &str, ms: u64) -> bool {
-    {
-        let mut g = PROBE.lock();
-        if g.as_ref().map(|p| p.2.is_none()).unwrap_or(false) {
-            return false;
-        }
-        *PROBE_WHO.lock() = Actor::person().ok();
-        *g = Some((String::from(path), ms, None));
-    }
-    let (cpu, _) = dec_cpu();
-    crate::arch::sched::spawn_stack("play-probe", probe_task, 0, cpu, crate::arch::sched::PRIO_NORMAL, DEC_STACK);
-    true
-}
-
-/// SMALLFIX5 (B480): a probe started and not yet answered (the guard [`table_probe_start`] keeps).
-pub fn table_probe_running() -> bool {
-    PROBE.lock().as_ref().map(|p| p.2.is_none()).unwrap_or(false)
-}
-
-/// The probe's verdict, `None` while it runs.
-pub fn table_probe_done() -> Option<Result<(&'static str, bool, u64, u64, u64), String>> {
-    PROBE.lock().as_ref().and_then(|p| p.2.clone())
-}
-
-fn probe_task(_: usize) {
-    let Some((path, ms)) = PROBE.lock().as_ref().map(|p| (p.0.clone(), p.1)) else { return };
-    let who = PROBE_WHO.lock().take().unwrap_or_else(Actor::refused); // nobody was there at `table_probe_start` (review R6, SR10298)
-    let r = match <audio_core::Decoder as audio_core::AudioDecoder>::open(alloc::boxed::Box::new(VfsSrc { who, path: path.clone(), off: 0 })) {
-        Err(e) => Err(alloc::format!("{:?}", e)),
-        Ok(mut d) => {
-            let rate = <audio_core::Decoder as audio_core::AudioDecoder>::info(&d).rate;
-            match d.seek(ms) {
-                Ok(Some(p)) => Ok((p.table, p.exact, p.landed_ms(rate), p.byte, p.landed)),
-                Ok(None) => Ok(("none", false, 0, 0, 0)),
-                Err(e) => Err(alloc::format!("{:?}", e)),
-            }
-        }
-    };
-    if let Some(p) = PROBE.lock().as_mut().filter(|p| p.0 == path) { p.2 = Some(r); }
-}
-
-// ── SOUNDOPENERS (rmbp-ledger B500) — the route named, the sample found, a sound opened off the shell ─────────────
-
-/// M2: `play TEST.M4A` typed at `/` asked for `/TEST.M4A` (flight 27: `stat: NoSuchPath`). A bare name the cwd
-/// lacks is looked up in system/test-f (`volumes::testf_find`) and the wire says so.
-fn resolve(mt: &Actor, arg: &str, path: &str) -> String {
-    if arg.contains('/') || mt.stat(path).is_ok() {
-        return String::from(path);
-    }
-    match mt.testf_find(arg) {
-        Some(p) => {
-            serial_println!("[play] resolve arg={} cwd-miss={} -> {}", arg, path, p);
-            p
-        }
-        None => String::from(path),
-    }
-}
-
-/// M2: which core opened `path` — `audio_core::route` on its head; the live picture job's share is the demuxer's.
-fn route_via(a: &Actor, path: &str) -> &'static str {
-    let head = a.read(path, 0, 64).unwrap_or_default();
-    audio_core::route(&head).map_or("demux", audio_core::Route::via)
-}
-
-/// M2: `[play] route type=<t> via=<audiocore|demux> dec=<codec> rate=<hz> ch=<n>` — once the decoder has opened.
-fn route_line(a: &Actor, path: &str, info: &audio_core::Info) {
-    serial_println!(
-        "[play] route type={} via={} dec={} rate={} ch={}",
-        a.type_of(path).map(|t| t.0).unwrap_or_default(),
-        route_via(a, path),
-        alloc::format!("{:?}", info.codec).to_ascii_lowercase(),
-        info.rate,
-        info.channels
-    );
-}
-
-/// M3: open `path` the way `play-dec` does (`Decoder::open`, then a Matroska file's track) and return its facts —
-/// called ONLY from a task with a `DEC_STACK` stack (`soundopeners::open_task`), never from the shell.
-pub fn open_facts(path: &str) -> Result<audio_core::Info, String> {
-    use audio_core::AudioDecoder;
-    let who = Actor::kernel(); // `tests soundopeners`, on its own task
-    let opened = audio_core::Decoder::open(alloc::boxed::Box::new(VfsSrc { who: who.again(), path: String::from(path), off: 0 }));
-    #[cfg(all(feature = "wc", feature = "videoplayer"))]
-    let opened = opened.or_else(|e| crate::video::vplay::container_audio(&who, path).map(audio_core::Decoder::from_source).ok_or(e));
-    match opened {
-        Ok(d) => Ok(d.info()),
-        Err(e) => Err(alloc::format!("{:?}", e)),
-    }
-}
-
-/// M3: the stack `open_facts` needs (the decoder's own, measured — `DEC_STACK`).
-pub const OPEN_STACK: usize = DEC_STACK;
 
 // ── STRIAMETAL (rmbp-ledger B618) — THE RING-3 STREAM: una-abi's SYS_AUDIO_* over this file's ring ────────────────────
 // A ring-3 program (APPS/STRIA.ELF, LEDGER SR139) plays its own PCM through the SAME stream `play` and the Player use —
@@ -1655,7 +654,13 @@ fn r3_tick() {
     if !pending {
         return;
     }
-    if super::start_off_pump(r3_tick) { return; } let r = start(rate, ch, bits); // PUMPHDA (B1091): on the pump the start is POSTED to the `hda-start` task, which runs this tick itself (hda.rs tail). SINKALL: the Player is a mixer source now, never a second client of this stream
+    if super::start_off_pump(r3_tick) { return; }
+    // One start per stream: the posted task and a caller that ticks off the pump (a fixture's `pump_until`) can both be here
+    // (STRIACUT SR10301: `tests sinkall` counted nine starts for eight opens).
+    static STARTING: AtomicBool = AtomicBool::new(false);
+    if STARTING.swap(true, Ordering::AcqRel) { return; }
+    if !R3S.lock().as_ref().is_some_and(|s| s.handle == handle && s.state == R3_PENDING) { return STARTING.store(false, Ordering::Release); }
+    let r = start(rate, ch, bits); // PUMPHDA (B1091): on the pump the start is POSTED to the `hda-start` task, which runs this tick itself (hda.rs tail). SINKALL: the Player is a mixer source now, never a second client of this stream
     let epoch = EPOCH.load(Ordering::Acquire);
     let mut g = R3S.lock();
     match g.as_mut().filter(|s| s.handle == handle) {
@@ -1677,6 +682,7 @@ fn r3_tick() {
             }
         }
     }
+    STARTING.store(false, Ordering::Release);
 }
 
 /// The caller's stream by handle: `(state, epoch, bytes per frame)`, or -EBADF.
@@ -1751,10 +757,9 @@ pub fn r3_pos(handle: u64, row: usize, tgen: u64, what: u64) -> i64 {
 }
 
 // ── SINKALL (rmbp-ledger B767) — THE PLAYER'S SOURCE: the Player, the video's sound and `tests sinkall` ───────────────
-// The Player's producer (`dec_feed`, from `play-dec`'s queue — PLAYSTARTGAP B805) writes ONE mixer source (`audio::mixer::open_fmt`, named `player`, or
-// `video` for a video's sound) instead of the HDA stream; the mixer takes it to the chosen sink. [`PLAY`] is that
+// A kernel play (the fixtures', since STRIACUT SR10301) writes ONE mixer source (`audio::mixer::open_fmt`) instead of the HDA stream; the mixer takes it to the chosen sink. [`PLAY`] is that
 // source's id and the A/V clock's rate; [`PLAY_LIVE`] is "a play is in flight" (`busy`). `play_poll` (the service tick)
-// reads the source's account and, once drained, closes it and gives the verdict (`report` / `dec_report`). Every lock
+// reads the source's account and, once drained, closes it and gives the verdict (`[play] done …`, [`LAST`]). Every lock
 // here is held for a copy, never across a mixer call.
 
 struct Src {
@@ -1767,6 +772,8 @@ struct Src {
 }
 static PLAY: crate::sync::Mutex<Option<Src>> = crate::sync::Mutex::new(None);
 static PLAY_LIVE: AtomicBool = AtomicBool::new(false);
+/// The final account of the last source that drained.
+static LAST: crate::sync::Mutex<Option<crate::audio::mixer::Played>> = crate::sync::Mutex::new(None);
 
 /// Open the play's mixer source (a previous one is closed: the new play supersedes it). The mixer resamples: the
 /// effective rate is its 48 kHz.
@@ -1826,8 +833,8 @@ fn play_poll() {
     }
     let sink = crate::audio::mixer::output().unwrap_or("none");
     let p = crate::audio::mixer::close(id).or(st).unwrap_or_default();
-    report(&p, sink);
-    coded_report(&p, sink);
+    serial_println!("[play] done source=player sink={} written={} played={} underruns={} drained={}", sink, p.written, p.played, p.underruns, p.drained as u8);
+    *LAST.lock() = Some(p);
     PLAY_LIVE.store(false, Ordering::Release);
 }
 
@@ -1848,9 +855,9 @@ pub fn epoch() -> u32 {
     EPOCH.load(Ordering::Acquire)
 }
 
-/// `tests sinkall`'s Player leg: the Player's source fns minus the file read — [`fixture_source`] opens it (48 kHz
+/// `tests sinkall`'s Player leg: the Player's source fns — [`fixture_source`] opens it (48 kHz
 /// stereo 16-bit) as `name` (`player` | `video`), [`fixture_feed`] writes a 440 Hz sine into it up to `upto` frames
-/// (as far as the source takes now), [`fixture_end`] ends it; `play_poll` closes it as it closes a file's.
+/// (as far as the source takes now), [`fixture_end`] ends it; `play_poll` closes it once drained.
 static FIX_FRAMES: AtomicU64 = AtomicU64::new(0);
 
 pub fn fixture_source(name: &'static str) -> Result<u32, &'static str> {

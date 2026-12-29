@@ -739,13 +739,38 @@ pub fn registrants(mt: &MountTable, mime: &str, type_obj: &str) -> Vec<Registran
         };
         out.push(Registrant { opener: String::from(p), signature, name });
     }
+    if stria_declares(mime) && !out.iter().any(|r| r.opener == STRIA_PATH) && mt.stat(STRIA_PATH).is_ok() {
+        out.push(Registrant { opener: String::from(STRIA_PATH), signature: String::from(STRIA_SIG), name: String::from("Stria") });
+    }
+    if mime == type_core::TEXT_EDL {
+        // a cut list is also a text a person may edit: the text openers follow Stria, and serve where it is not on the volume
+        out.extend(BUILTIN.iter().filter(|(_, b)| declares(b, type_core::TEXT_PLAIN)).map(|(k, b)| builtin_registrant(k, b)));
+    }
     out
+}
+
+// ── STRIACUT (LEDGER SR10301) — Stria, known before it is sighted ────────────────────────────────────────────────────
+// Film and sound have one opener, the program at STRIA_PATH. A program's doc types reach a type object only through a
+// sighting, and a root that takes no attributes (FAT) keeps none, so the declaration is read from the program's own
+// resource source (one text, compiled in; nothing copied) and counts whenever the image is on the volume.
+
+/// Stria's image, its signature, and the two retired kernel players' names (a stored `una:preferred` may hold one).
+pub const STRIA_PATH: &str = "/apps/STRIA.ELF";
+pub const STRIA_SIG: &str = "org.unaos.stria";
+const RETIRED_PLAYERS: [&str; 4] = ["org.unaos.player", "org.unaos.play", "player", "play"];
+const STRIA_RES: &str = include_str!("../../../user-stria/res/app.res");
+
+/// Does Stria's `app.res` declare `mime`? Pure.
+pub fn stria_declares(mime: &str) -> bool {
+    STRIA_RES.lines().filter_map(|l| l.split_once('=')).any(|(k, v)| k.trim() == "doctypes" && v.split(',').any(|t| t.trim() == mime))
 }
 
 /// The opener a `una:preferred` value names: a built-in's signature → its key; a ring-3 program's signature → the
 /// program's path (the memo, else its signature object's `una:app.path`); anything else (an opener id or a path, the
 /// B307 per-file form) is returned as it is.
+/// STRIACUT (SR10301): the retired players' names are read as Stria's, and Stria's signature names its path unsighted.
 pub fn opener_of_preferred(mt: &MountTable, v: &str) -> String {
+    let v = if RETIRED_PLAYERS.contains(&v) { STRIA_SIG } else { v };
     if let Some((k, _)) = BUILTIN.iter().find(|(_, b)| mc::res_str(b, mc::RES_KEY_SIGNATURE) == Some(v)) {
         return String::from(*k);
     }
@@ -755,6 +780,9 @@ pub fn opener_of_preferred(mt: &MountTable, v: &str) -> String {
         }
         if let Some(p) = get_str(mt, &signature_object(v), KEY_APP_PATH).filter(|p| pathauth_core::system_image(p)) { // PATHAUTH2 (SR10257)
             return p;
+        }
+        if v == STRIA_SIG {
+            return String::from(STRIA_PATH);
         }
     }
     String::from(v)

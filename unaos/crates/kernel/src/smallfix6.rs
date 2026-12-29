@@ -77,8 +77,8 @@ fn selftest() {
     let notfound = if not_found_line(Some("smallfix6-no-such-fixture"), 0).is_some() && not_found_line(Some("x"), 1).is_none() { "said" } else { "FAIL" };
     let (h_ms, h_end) = crate::video::lag::boot_handler_span();
     let steps = crate::fs::bootstep::overlaps(h_end.saturating_sub(h_ms), h_end);
-    // The Player is the video registrant on every build; it is RUNNABLE only under `videoplayer`.
-    let openers_ok = mp4.starts_with("player") && webm.starts_with("player");
+    // STRIACUT (SR10301): film opens in Stria's program, wherever its image is on the volume.
+    let openers_ok = mp4.ends_with("STRIA.ELF") && webm.ends_with("STRIA.ELF");
     let fw_ok = fw == "-" || fw.starts_with("searchable") || fw.starts_with("no-unafs") || fw.starts_with("skipped("); // UIREDS26 (B596): a root volume that is not searchable by name is a skip, not a red; `refused(` stays red
     let pass = openers_ok && fw_ok && notfound == "said";
     serial_println!(

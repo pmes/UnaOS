@@ -8,8 +8,8 @@
 //!
 //! * F1 / F2 (0x3A / 0x3B) — whatever the theme's keymap row says (R60: the theme is the binding; CRISPY
 //!   binds them to brightness down / up) — `brightkeys::key` stages BRIGHTSLIDER's step, the bezel arms.
-//! * F7 / F8 / F9 (0x40 / 0x41 / 0x42) — previous / play-pause / next, latched for the open player
-//!   (`player::media_key`, PLAYER B419).
+//! * F7 / F8 / F9 (0x40 / 0x41 / 0x42) — previous / play-pause / next, latched for the media program
+//!   (`mediakeys::media_key`, STRIACUT SR10301).
 //! * F10 / F11 / F12 (0x43 / 0x44 / 0x45) — mute / down / up through the volume model
 //!   (`status::volkey_usage`: the store, the codec amp, the bezel).
 //!
@@ -86,7 +86,7 @@ pub fn fn_row_usage(path: u8, usage: u8, modifiers: u8) -> Option<FnAct> {
     if super::perfhud::chord(usage, modifiers) { return None; } #[cfg(all(target_arch = "x86_64", feature = "wc"))] if help_chord(path, usage, modifiers) { return Some(FnAct::Help); } let act = decide(usage, modifiers)?; // PERFHUD (B710): Win+F12 toggles the performance overlay and is consumed here (the one F-row router), before the F12 volume step. LINE-NEUTRAL fold, code first
     match act {
         FnAct::Bright(up) => super::brightkeys::key(if up { Action::BrightnessUp } else { Action::BrightnessDown }),
-        FnAct::Media(k) => super::player::media_key(k),
+        FnAct::Media(k) => super::mediakeys::media_key(k),
         FnAct::Volume(_) => {
             let _ = super::status::volkey_usage(usage);
         } #[cfg(all(target_arch = "x86_64", feature = "wc"))] FnAct::Help => {} // HELPF1 (B746): never reached — `help_chord` returns before `decide`. LINE-NEUTRAL fold, code first
@@ -118,7 +118,7 @@ pub fn ensure_registered() {
 pub fn fixture() {
     let prev_raw = super::backlight::cur_raw();
     let (l0, m0) = super::status::volume();
-    let _ = super::player::media_take();
+    let _ = super::mediakeys::media_take();
     let mut bright_ok = true;
     let mut media_ok = true;
     let mut vol_ok = true;
@@ -140,7 +140,7 @@ pub fn fixture() {
                     && super::bezel::indicator() == super::bezel::K_BRIGHT;
             }
             0x40..=0x42 => {
-                media_ok &= r == Some(FnAct::Media(u - 0x40)) && super::player::media_take() == u - 0x40 + 1;
+                media_ok &= r == Some(FnAct::Media(u - 0x40)) && super::mediakeys::media_take() == u - 0x40 + 1;
             }
             _ => {
                 let (lv, mu) = super::status::volume();
@@ -158,7 +158,7 @@ pub fn fixture() {
     super::brightkeys::service();
     let _ = super::backlight::set_raw_via(prev_raw, "xhcimedia-restore");
     let _ = super::status::set_volume(l0, m0);
-    let _ = super::player::media_take();
+    let _ = super::mediakeys::media_take();
     super::status::bezel_disarm();
     let ok = bright_ok && media_ok && vol_ok && other_ok && keys == KEYS.len() as u32 && seen[0] && seen[1];
     serial_println!(

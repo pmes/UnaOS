@@ -643,12 +643,12 @@ pub fn selftest2() {
     let l1 = drag_n(&sel_paths, Target::Folder { win: wm::WIN_NONE, dir: a.clone() });
     let moved = names.iter().all(|n| exists(&alloc::format!("{}/{}", a, n)) && !exists(&alloc::format!("{}/{}", base, n)));
     let multi_ok = plain && cmd_edits && two && kept && three && cleared && label_ok && l1 == Some((Action::Move, true)) && moved;
-    // dock: TextEdit declares text/plain, Play does not; the wildcards; the session never opens on a refusal.
+    // dock: TextEdit declares text/plain, Facet does not; the wildcards; the session never opens on a refusal.
     let f1 = alloc::format!("{}/f1.txt", a);
     let mt = crate::shell::vfs_mount_table();
     let (mime, _) = crate::fs::filetype::type_of_in(&mt, &f1);
     let te = crate::fs::appres::app("textedit").map(|x| x.doctypes).unwrap_or_default();
-    let pl = crate::fs::appres::app("play").map(|x| x.doctypes).unwrap_or_default();
+    let pl = crate::fs::appres::app("facet").map(|x| x.doctypes).unwrap_or_default();
     let wild = alloc::vec![String::from("text/*")];
     let dock_ok = crate::video::dock::dnd_takes(&te, &mime) && !crate::video::dock::dnd_takes(&pl, &mime) && crate::video::dock::dnd_takes(&wild, "text/plain") && !crate::video::dock::dnd_takes(&wild, "audio/wav");
     // desktop: f1 and f2 onto a fixture Desktop (created by the drop); a file already there is refused.

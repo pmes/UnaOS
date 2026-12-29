@@ -1248,9 +1248,9 @@ pub mod appearance;
 // LAUNCHER (B417, MACPARITY row 36): Cmd-Space — one field over programs, files, settings and math. x86 `wc` (the overlay row and the key door are x86's); at the tail so no line above moves.
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 pub mod launcher;
-// PLAYER (B419, MACPARITY row 30): the audio player window Quarry's `play` opener opens (transport, scrubber, volume). Same gate as fileview; at the tail so no line above moves.
+// STRIACUT (SR10301): the media keys' road to the running media program (STRIA.ELF). Same gate as fileview.
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-pub mod player;
+pub mod mediakeys;
 
 /// NOTIFY (B418): post a notification from anywhere (a driver, the net stack, the panic marker) — QUEUE ONLY, no heap,
 /// no `wm`; a no-op on a build without the notification module. `act` is a `notify::ACT_*` code (0 = no button).
@@ -1277,9 +1277,6 @@ pub mod lidsleep;
 // DRAGDROP (B440, MACPARITY row 18): the WM drag session (rides PREFSUI's capture; Quarry and the dock participate). At the tail so no line above moves.
 #[cfg(all(feature = "quarry", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
 pub mod dnd;
-// VIDEOPLAYER (B434, MACPARITY row 30): the Player's video job — Stria's fulfiller over demux_core + vp8_core + av1_core (UNAOS_VIDEO). x86 `wc` (the Player's window and the worker pool); at the tail so no line above moves.
-#[cfg(all(target_arch = "x86_64", feature = "wc", feature = "videoplayer"))]
-pub mod vplay; #[cfg(all(target_arch = "x86_64", feature = "wc", feature = "videoplayer"))] pub mod export; // NLE6EXPORT (rmbp-ledger B959): the editor's export on UnaOS (`nle export`), vplay's EDL job in its Encode sink; same gate as vplay. LINE-NEUTRAL append, code before the comment.
 // SVCLATCH (B462, PERFREVIEW F8): the service passes' latches, a posted flag checked before the lock; `tests svclatch`. See video/svclatch.rs.
 pub mod svclatch;
 // GLASSKIT (B628): the glass's drawing kit — anti-aliased rounded rects, strokes, shadows, dithered gradients, circles, lines and the control set; `tests glasskit`. Same gate as dock; at the tail so no line above moves.

@@ -30,13 +30,35 @@ pub trait Grow {
     fn grow(&self, bytes: usize) -> *mut u8;
 }
 
-/// SYS_SBRK: the kernel extends the program's heap inside its ELF window.
+/// SYS_SBRK: the kernel extends the program's heap inside its ELF window. On aarch64 the kernel backs it from its own
+/// heap, so Stria refuses, in ring 3, any grow that would take its use past AARCH64_INTERIM_ROOM (budget.rs; STRIAHOME
+/// R4.2). A refusal (Stria's, or the kernel's -ENOMEM) leaves the out-of-memory note the panic handler names. On x86 a
+/// grow past the kernel's APPFAULT ceiling never returns here: the kernel terminates the program (`[task] oom`).
 pub struct Sbrk;
 
 impl Grow for Sbrk {
     fn grow(&self, bytes: usize) -> *mut u8 {
+        #[cfg(target_arch = "aarch64")]
+        {
+            let cur = crate::sys::sys(una_abi::SYS_SBRK, 0, 0, 0, 0);
+            let b0 = crate::budget::brk0();
+            if cur < 0 || b0 == 0 {
+                crate::budget::note_oom(bytes, 0);
+                return null_mut();
+            }
+            let used = (cur as usize).saturating_sub(b0);
+            if used.checked_add(bytes).map_or(true, |n| n > crate::budget::AARCH64_INTERIM_ROOM) {
+                crate::budget::note_oom(bytes, used);
+                return null_mut();
+            }
+        }
         let r = crate::sys::sys(una_abi::SYS_SBRK, bytes as u64, 0, 0, 0);
-        if r < 0 { null_mut() } else { r as usize as *mut u8 }
+        if r < 0 {
+            crate::budget::note_oom(bytes, 0);
+            null_mut()
+        } else {
+            r as usize as *mut u8
+        }
     }
 }
 
@@ -143,12 +165,22 @@ impl<G: Grow> SizeClassHeap<G> {
 
 unsafe impl<G: Grow> GlobalAlloc for SizeClassHeap<G> {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        let Some(c) = class_of(&l) else { return null_mut() };
+        let Some(c) = class_of(&l) else {
+            // STRIAHOME review condition 1: an allocation over the top class (32 MiB) is an out-of-memory end too, named
+            // by the panic handler (`:: STRIA: oom need= used= ::`), never a bare panic
+            crate::budget::note_oom(l.size(), self.usage().0);
+            return null_mut();
+        };
         self.with(|i, g| {
             let p = Self::take(i, g, c);
             if !p.is_null() {
                 i.live += class_size(c);
                 i.peak = i.peak.max(i.live);
+                // STRIAHOME R5.2: a successful take clears the out-of-memory note (inside the lock), so a graceful
+                // refusal a library handled is never later named oom by an unrelated panic.
+                if crate::budget::OOM_NEED.load(Ordering::Relaxed) != 0 {
+                    crate::budget::OOM_NEED.store(0, Ordering::Relaxed);
+                }
             }
             p
         })
@@ -165,7 +197,10 @@ unsafe impl<G: Grow> GlobalAlloc for SizeClassHeap<G> {
     unsafe fn realloc(&self, p: *mut u8, l: Layout, new_size: usize) -> *mut u8 {
         let Some(old) = class_of(&l) else { return null_mut() };
         let Ok(nl) = Layout::from_size_align(new_size, l.align()) else { return null_mut() };
-        let Some(new) = class_of(&nl) else { return null_mut() };
+        let Some(new) = class_of(&nl) else {
+            crate::budget::note_oom(new_size, self.usage().0); // condition 1, as `alloc`
+            return null_mut();
+        };
         if new == old {
             return p;
         }

@@ -332,8 +332,6 @@ pub mod hidstall;
 pub mod loaderstage;
 // SMALLFIX6 (rmbp-ledger B495): `tests windowcap`, `tests smallfix6` — flight 26's small reds, read back. Tail statement.
 pub mod smallfix6;
-// SOUNDOPENERS (rmbp-ledger B500): the HDA/play fixtures behind `tests`, and `tests soundopeners`. Tail statement.
-pub mod soundopeners;
 // SMALLFIX7 (rmbp-ledger B501): `tests smallfix7`, `tests prtscr` — flight 27's small reds. Tail statement.
 pub mod smallfix7;
 // QUEUESLEEP (rmbp-ledger B512, R103 §2): `tests queuesleep` — the input path on an idle desktop, then one key, timed. Tail statement.

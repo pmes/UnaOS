@@ -5623,7 +5623,7 @@ fn pack_input(ev: crate::pal::Event) -> Option<u64> {
         Event::KeyUp(b) => (INPUT_EV_KEY_UP, b as u64),
         Event::Mouse { x, y } => (INPUT_EV_MOUSE_REL, pack_xy(x, y)),
         Event::MouseAbsolute { x, y } => (INPUT_EV_MOUSE_ABS, ptr_abs_payload_hid(x, y)), // AETHERPTR (B543) — the tablet's 0..=32767 coordinate leaves as the focused program's WINDOW px (una_abi::INPUT_EV_MOUSE_ABS's contract), never raw; fn at this file's tail. ⚠ LINE-NEUTRAL: edited in place.
-        Event::Button(mask) => (INPUT_EV_BUTTON, mask as u64),
+        Event::Button(mask) => (INPUT_EV_BUTTON, mask as u64 | (crate::video::clipboard::press_mods() as u64) << 8), // STRIACUT (SR10301): Shift / Option held at the press ride [15:8] (una_abi::INPUT_MOD_*); ONE reader for both arches, beside `action_code`
         // WHEEL: the delta rides the low byte as a raw two's-complement i8 — ring 3 sign-extends
         // (`payload as u8 as i8`). Cast through `u8` first: `i8 as u64` would sign-extend to
         // 0xFFFF_FFFF_FFFF_FFxx and smear a negative detent across the type field.
@@ -21598,7 +21598,7 @@ fn u8x_launcher(demo_cpu: usize) {
     // PULSE-1: the PULSE.ELF end-to-end witness, after WINX-8 so the two shipped-artifact proofs sit
     // together and the newest one lands last. Gates on the mounted volume internally, so a run with no FAT
     // volume (or no staged PULSE.ELF) skips cleanly with one honest line naming the volume.
-    #[cfg(feature = "hda-tone")] crate::tests::register("hda", crate::drivers::hda::hda_tone_test_default); #[cfg(feature = "hda-tone")] { crate::tests::register("hdaboth", crate::drivers::hda::hda_tone_test_both); crate::tests::register("hda220", crate::drivers::hda::hda_tone_test_220); crate::tests::register("hda880", crate::drivers::hda::hda_tone_test_880); crate::tests::register("hda1", crate::drivers::hda::hda_tone_test_m0); crate::tests::register("hda2", crate::drivers::hda::hda_tone_test_m1); } #[cfg(feature = "hda-tone")] crate::tests::register("playwav", crate::drivers::hda::play::selftest); #[cfg(feature = "hda-tone")] crate::tests::register("play", crate::drivers::hda::play::selftest_codecs); // HDATONE5 M2: solo members; R77 M3 — the HDA tone is a `tests hda` run (HDATONE4); under tests-at-boot this registration runs it at once
+    #[cfg(feature = "hda-tone")] crate::tests::register("hda", crate::drivers::hda::hda_tone_test_default); #[cfg(feature = "hda-tone")] { crate::tests::register("hdaboth", crate::drivers::hda::hda_tone_test_both); crate::tests::register("hda220", crate::drivers::hda::hda_tone_test_220); crate::tests::register("hda880", crate::drivers::hda::hda_tone_test_880); crate::tests::register("hda1", crate::drivers::hda::hda_tone_test_m0); crate::tests::register("hda2", crate::drivers::hda::hda_tone_test_m1); } #[cfg(feature = "hda-tone")] crate::tests::register("playwav", crate::drivers::hda::play::selftest); // HDATONE5 M2: solo members; R77 M3 — the HDA tone is a `tests hda` run (HDATONE4); under tests-at-boot this registration runs it at once
     crate::tests::register("winx-pulse", || pulsew_launcher(TESTS_DEMO_CPU.load(Ordering::Relaxed))); crate::tests::source_done(crate::tests::SRC_DESK); // R77 M3 — the last desktop source: the boot line may print now
 
     // SOCK-2 (knob-on, x86-only): chain the ring-3 UDP round-trip demo LAST — after the whole storage
@@ -30174,6 +30174,8 @@ fn sys_pathio(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 { let _park = 
     if let Err(e) = copy_from_user(&mut inb, a0) {
         return e;
     }
+    #[cfg(all(feature = "quarry", feature = "stria", feature = "wc"))] // STRIACUT (SR10301): Quick Look's poster record
+    if let Some(r) = crate::video::quarry::live::poster::take_write(nr, &inb, caller_row() as u64 + 1, slot_gen(caller_row())) { return r; }
     let cap = if nr == una_abi::SYS_PATH_READ { (a3 as usize).min(una_abi::PATH_IO_MAX) } else { 0 };
     match crate::fs::pathauth::fulfil(nr, &inb, &attrsurf_principal(caller_row()), cap) {
         Ok((out, ret)) => {

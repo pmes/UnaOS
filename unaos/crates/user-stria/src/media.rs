@@ -2,18 +2,17 @@
 // Copyright (C) 2026 The Architect & Una
 //
 // STRIAMETAL (SR139): the pictures and the sound — the shared cores behind two small adapters, gneiss_pal's
-// dsp/video.rs `decoder_for` (the host Stria's registry: VP8, VP9, H.264, AV1) and the kernel's video/vplay.rs `Pic`
-// in one enum, and audio_core's `Decoder` behind the PCM shaping hda_play.rs `dec_task` does (downmix to <= 2
+// dsp/video.rs `decoder_for` (the host Stria's registry: VP8, VP9, H.264, AV1) in one enum, and audio_core's `Decoder` behind the PCM shaping hda_play.rs `dec_task` does (downmix to <= 2
 // channels with Q15 weights, integer decimation to <= 48 kHz, 16-bit).
 //
 // PICTURES. Every packet of the video track is decoded, in decode order (all four codecs keep references, so none is
 // skipped); a shown picture is CONVERTED only when the caller wants it (`want(pts_ms)` — a frame already superseded
 // by the clock is decoded and dropped unconverted), straight from the decoder's planes into the window's video rect:
-// letterboxed, nearest-sampled, never a full-size RGBA copy (the rect is at most 288 x 260). H.264 reorders: its
-// pictures carry their own presentation time (`set_tag`). USERSTRIACOLOURONE (SR363): the private BT.601 table retired
-// onto yuv_core, the kernel Player's and host Stria's ONE converter — scale THEN convert: `yuv_core::scale::nearest_rows`
-// (the scaler, KERNELSCALEONE B965) gathers each output row's sampled Y / Cb / Cr as a 4:4:4 row, and ONE `yuv_core::to_rgba`
-// (Chroma::Nearest) converts it with `yuv_core::pick` of the track's colour (`Track::colour`, the container's statement; else the size default).
+// letterboxed, sampled, never a full-size RGBA copy. H.264 reorders: its pictures carry their own presentation time
+// (`set_tag`). The converter is yuv_core's, by `yuv_core::pick` of the track's colour (`open_colour`: the container's
+// statement, else the bitstream's, else the size default). STRIACUT (SR10301): the scaler and its one conversion pass
+// (`sampled`), AV1's bilinear chroma, its mid-stream colour switch and the stand-in for a picture no decoder here can
+// decode came from the kernel Player (video/vplay.rs, deleted).
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -44,7 +43,7 @@ pub fn tok(c: &Codec) -> &'static str {
 }
 
 /// Bytes of decoder state per picture pixel (the heap budget, design §4): VP8 four I420 references, VP9 nine 16-bit
-/// frames (+ the 8-bit view), AV1 nine 16-bit frames, H.264 a 16-frame DPB plus the current one.
+/// frames and their motion records (an estimate; a film uses [`state`]), AV1 nine 16-bit frames, H.264 a 16-frame DPB plus the current one.
 pub fn bytes_per_px(c: &Codec) -> usize {
     match c {
         Codec::Vp8 => 6,
@@ -55,6 +54,22 @@ pub fn bytes_per_px(c: &Codec) -> usize {
     }
 }
 
+/// What a film's decoder may hold, for the film's admission. VP9's is counted as its core makes it: eight references and the
+/// picture being decoded, each three 16-bit planes in whole 64-pixel blocks and one motion record a block of 8, each
+/// allocation its heap class. At 1920x1080 that is 58.5 MiB; the flat 30 bytes a pixel said 59.3 and refused by 570 KiB. (A
+/// stream whose last picture is none of its eight references holds a tenth: not counted, the named oom.)
+pub fn state(c: &Codec, w: u32, h: u32) -> Option<usize> {
+    use crate::budget::{add, class_checked, mul};
+    if *c != Codec::Vp9 {
+        return mul(mul(w as usize, h as usize)?, bytes_per_px(c));
+    }
+    let (aw, ah) = (w.checked_next_multiple_of(64)? as usize, h.checked_next_multiple_of(64)? as usize);
+    let luma = class_checked(mul(mul(aw, ah)?, 2)?)?;
+    let chroma = class_checked(mul(aw / 2, ah)?)?; // (aw / 2) x (ah / 2) samples of two bytes
+    let moves = class_checked(mul(w.div_ceil(8) as usize * h.div_ceil(8) as usize, core::mem::size_of::<vp9_core::frame::MvRef>())?)?;
+    mul(add(add(luma, mul(chroma, 2)?)?, moves)?, 9)
+}
+
 /// One picture's planes as yuv_core's `Picture` — THE literal of VP8, VP9 and H.264 (AV1's is av1_core's own
 /// `image::picture`). `full` is the pick's, set per conversion in [`scale_then_convert`].
 #[allow(clippy::too_many_arguments)]
@@ -62,31 +77,266 @@ fn planes<'a, T>(y: &'a [T], u: &'a [T], v: &'a [T], y_stride: usize, uv_stride:
     yuv_core::Picture { w, h, y, u, v, y_stride, uv_stride, ss, mono, bit_depth, full: false }
 }
 
-const OPAQUE: u32 = 0xFF00_0000;
+use crate::ui::OPAQUE;
 
-/// `p` into the `ow x oh` rect `out` (0RGB): letterboxed with black bars, each output row sampled by yuv_core's ONE
-/// resampler (`yuv_core::scale::nearest_rows`, KERNELSCALEONE B965, the kernel Player's `blit_fit` too), then ONE
-/// `yuv_core::to_rgba` over that row with the pick of `colour` at the picture's size (the kernel Player's pick).
-/// Bit for bit a full-size `to_rgba` (Chroma::Nearest) then nearest-sampled, at `dw x dh` conversions.
-fn scale_then_convert<T: Copy + Into<i32>>(p: &yuv_core::Picture<'_, T>, colour: Option<Colour>, out: &mut [u32], ow: usize, oh: usize) {
-    out.fill(OPAQUE);
-    if p.w == 0 || p.h == 0 || ow == 0 || oh == 0 || !yuv_core::scale::fits(p) {
-        return;
-    }
-    let (m, full) = yuv_core::pick(colour.map(|c| c.matrix), colour.and_then(|c| c.full_range), p.w as u32, p.h as u32);
-    let fr = yuv_core::scale::fit(p.w, p.h, ow, oh);
-    let (dw, ox, oy) = (fr.w, fr.x, fr.y);
-    let (mut ry, mut ru, mut rv) = (alloc::vec![p.y[0]; dw], alloc::vec![p.y[0]; dw], alloc::vec![p.y[0]; dw]);
-    let mut rgba = alloc::vec![0u8; dw * 4];
-    yuv_core::scale::nearest_rows(p, dw, fr.h, &mut ry, &mut ru, &mut rv, |r, s| {
-        yuv_core::to_rgba(&yuv_core::Picture { full, ..*s }, m, yuv_core::Chroma::Nearest, false, &mut rgba);
-        let orow = (oy + r) * ow + ox;
-        if let Some(o) = out.get_mut(orow..orow + dw) {
-            for (px, c) in o.iter_mut().zip(rgba.chunks_exact(4)) {
-                *px = OPAQUE | (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32;
+/// STRIACUT (SR10301): where a picture is drawn: `w x h` pixels at the top left of the window's surface, rows of `stride`.
+pub struct Dst<'a> {
+    pub px: &'a mut [u32],
+    pub stride: usize,
+    pub w: usize,
+    pub h: usize,
+}
+
+impl Dst<'_> {
+    /// The letterbox of a `w x h` picture, its bars painted black: the picture's own rect is left to the picture, so a
+    /// composite in between never shows it black. `None`: nothing to draw.
+    fn boxed(&mut self, w: usize, h: usize) -> Option<yuv_core::scale::Rect> {
+        if w == 0 || h == 0 || self.w == 0 || self.h == 0 || self.px.len() < (self.h - 1) * self.stride + self.w {
+            return None;
+        }
+        let fr = yuv_core::scale::fit(w, h, self.w, self.h);
+        for y in 0..self.h {
+            let row = &mut self.px[y * self.stride..y * self.stride + self.w];
+            if y < fr.y || y >= fr.y + fr.h {
+                row.fill(OPAQUE);
+            } else {
+                row[..fr.x].fill(OPAQUE);
+                row[fr.x + fr.w..].fill(OPAQUE);
             }
         }
+        Some(fr)
+    }
+
+    /// Straight RGBA (`w x h`) at its own size, centred over black, a side larger than the rect cropped centred (moved from the
+    /// kernel's vplay.rs `adopt_rows`). What was drawn of it; `None`: nothing to draw.
+    pub fn adopt_rgba(&mut self, rgba: &[u8], w: usize, h: usize) -> Option<(usize, usize)> {
+        let px = rgba.as_chunks::<4>().0;
+        if w == 0 || h == 0 || self.w == 0 || self.h == 0 || px.len() != w * h || self.px.len() < (self.h - 1) * self.stride + self.w {
+            return None;
+        }
+        let (dw, dh) = (w.min(self.w), h.min(self.h));
+        let (ox, oy, sx, sy) = ((self.w - dw) / 2, (self.h - dh) / 2, (w - dw) / 2, (h - dh) / 2);
+        for y in 0..self.h {
+            let row = &mut self.px[y * self.stride..y * self.stride + self.w];
+            if y < oy || y >= oy + dh {
+                row.fill(OPAQUE);
+                continue;
+            }
+            row[..ox].fill(OPAQUE);
+            row[ox + dw..].fill(OPAQUE);
+            let from = (sy + y - oy) * w + sx;
+            for (d, c) in row[ox..ox + dw].iter_mut().zip(&px[from..from + dw]) {
+                *d = OPAQUE | (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32;
+            }
+        }
+        Some((dw, dh))
+    }
+
+    /// Straight RGBA (`w x h`) letterboxed in, nearest-sampled by the ONE scaler.
+    pub fn place_rgba(&mut self, rgba: &[u8], w: usize, h: usize) {
+        let src = rgba.as_chunks::<4>().0;
+        let p = mono(w, h, src);
+        let Some(fr) = self.boxed(w, h).filter(|_| yuv_core::scale::fits(&p)) else { return };
+        let mut ry = alloc::vec![[0u8; 4]; fr.w];
+        yuv_core::scale::nearest_rows(&p, fr.w, fr.h, &mut ry, &mut [], &mut [], |r, s| {
+            let o = (fr.y + r) * self.stride + fr.x;
+            for (d, c) in self.px[o..o + fr.w].iter_mut().zip(s.y) {
+                *d = OPAQUE | (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32;
+            }
+        });
+    }
+}
+
+/// `px` as a one-plane picture: the scaler run over an index row, or over whole pixels.
+fn mono<T>(w: usize, h: usize, px: &[T]) -> yuv_core::Picture<'_, T> {
+    yuv_core::Picture { w, h, y: px, u: &[], v: &[], y_stride: w, uv_stride: 0, ss: (0, 0), mono: true, bit_depth: 8, full: true }
+}
+
+/// The scaler's column map `sxs` (monotone) as its distinct source columns, ascending, and each output column's index into
+/// them (moved from the kernel's vplay.rs, KERNELSCALECOLS B978).
+fn distinct(sxs: &[u32]) -> (Vec<u32>, Vec<u32>) {
+    let (mut cols, mut at): (Vec<u32>, Vec<u32>) = (Vec::new(), Vec::with_capacity(sxs.len()));
+    for &x in sxs {
+        if cols.last() != Some(&x) {
+            cols.push(x);
+        }
+        at.push(cols.len() as u32 - 1);
+    }
+    (cols, at)
+}
+
+fn pack(rgba: &[u8]) -> Vec<u32> {
+    rgba.chunks_exact(4).map(|p| OPAQUE | (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32).collect()
+}
+
+/// A picture's planes sampled to `dw x dh` with `up` chroma, each output row handed to `row(r, pixels)` (moved from the
+/// kernel's vplay.rs `sampled`, KERNELSCALEONEARM B980): the area filter on a downscale of 2x or more (there a debugging
+/// verb, `vid filter area`; here the rule), else the scaler's own index, one `yuv_core::to_rgba_cols` per distinct sampled
+/// source row over the distinct sampled columns, the output gathered.
+fn sampled<T: Copy + Into<i32> + Into<u64> + TryFrom<u64>>(p: &yuv_core::Picture<'_, T>, m: yuv_core::Matrix, up: yuv_core::Chroma, dw: usize, dh: usize, row: &mut impl FnMut(usize, &[u32])) {
+    if p.w >= 2 * dw || p.h >= 2 * dh {
+        let s0 = p.y[0];
+        let (mut ry, mut ru, mut rv, mut rgba) = (alloc::vec![s0; dw], alloc::vec![s0; dw], alloc::vec![s0; dw], alloc::vec![0u8; dw * 4]);
+        yuv_core::scale::area_rows(p, dw, dh, &mut ry, &mut ru, &mut rv, |r, s| {
+            yuv_core::to_rgba(s, m, up, false, &mut rgba);
+            row(r, &pack(&rgba));
+        });
+        return;
+    }
+    let idx: Vec<u32> = (0..p.h.max(p.w) as u32).collect(); // the source row / column each output row / column samples
+    let mut sxs = alloc::vec![0u32; dw];
+    yuv_core::scale::nearest_rows(&mono(p.w, 1, &idx), dw, 1, &mut sxs, &mut [], &mut [], |_, _| {});
+    let (cols, at) = distinct(&sxs);
+    let (mut one, mut rgba, mut out) = ([0u32; 1], alloc::vec![0u8; cols.len() * 4], alloc::vec![0u32; dw]);
+    let mut line: (usize, Vec<u32>) = (usize::MAX, Vec::new());
+    yuv_core::scale::nearest_rows(&mono(1, p.h, &idx), 1, dh, &mut one, &mut [], &mut [], |r, s| {
+        let sy = s.y[0] as usize;
+        if line.0 != sy {
+            yuv_core::to_rgba_cols(p, sy, sy + 1, cols.iter().map(|&x| x as usize), m, up, false, &mut rgba);
+            line = (sy, pack(&rgba));
+        }
+        out.iter_mut().zip(&at).for_each(|(o, &i)| *o = line.1[i as usize]);
+        row(r, &out);
     });
+}
+
+/// `p` letterboxed into `out`: scaled and converted in one pass ([`sampled`]) with the pick of `colour` at the picture's
+/// size (the kernel Player's pick), straight into the window's surface.
+fn scale_then_convert<T: Copy + Into<i32> + Into<u64> + TryFrom<u64>>(p: &yuv_core::Picture<'_, T>, colour: Option<Colour>, up: yuv_core::Chroma, out: &mut Dst) {
+    let Some(fr) = out.boxed(p.w, p.h).filter(|_| yuv_core::scale::fits(p)) else { return };
+    let (m, full) = yuv_core::pick(colour.map(|c| c.matrix), colour.and_then(|c| c.full_range), p.w as u32, p.h as u32);
+    sampled(&yuv_core::Picture { full, ..*p }, m, up, fr.w, fr.h, &mut |r, line| {
+        let o = (fr.y + r) * out.stride + fr.x;
+        out.px[o..o + fr.w].copy_from_slice(line);
+    });
+}
+
+/// STRIAHOME C2: a decoded picture borrowed from its decoder: 8-bit planes (VP8, 8-bit H.264) or 16-bit (VP9, AV1,
+/// high-bit-depth H.264). [`VDec::each`] hands it to the scaled caller ([`VDec::decode`]) and the owned one
+/// ([`VDec::decode_pic`]).
+enum PicRef<'a> {
+    U8(yuv_core::Picture<'a, u8>),
+    U16(yuv_core::Picture<'a, u16>),
+}
+
+/// STRIAHOME C2: owned plane samples, copied TIGHT (each row `w` samples, chroma rows `cw`; DESIGN-CUT0-CUT1.md R3.4).
+#[derive(Clone)]
+enum PlaneData {
+    U8([Vec<u8>; 3]),
+    U16([Vec<u16>; 3]),
+}
+
+/// STRIAHOME C2: one decoded picture the EDL source holds (`edl::source::Pic = Rc<Planes>`, the render core's
+/// `Picture`): its planes at its own size, its presentation time and the track's colour it converts by.
+#[derive(Clone)]
+pub struct Planes {
+    pub pts_ns: i64,
+    pub w: u32,
+    pub h: u32,
+    cw: usize,
+    ss: (u32, u32),
+    mono: bool,
+    bit_depth: u32,
+    colour: Option<Colour>,
+    up: yuv_core::Chroma,
+    data: PlaneData,
+}
+
+// STRIAHOME review condition 6(c): the heap's class rounding is budget.rs's ONE `class` (this file kept a copy).
+use crate::budget::class;
+
+/// `p`'s visible samples, `w x h` (luma) and `cw x ch` (chroma), copied tight.
+fn tight<T: Copy>(p: &yuv_core::Picture<'_, T>, cw: usize, ch: usize) -> [Vec<T>; 3] {
+    let rows = |src: &[T], stride: usize, w: usize, h: usize| -> Vec<T> {
+        let mut v = Vec::with_capacity(w * h);
+        for r in 0..h {
+            match src.get(r * stride..r * stride + w) {
+                Some(row) => v.extend_from_slice(row),
+                None => break,
+            }
+        }
+        v
+    };
+    let (y, u, v) = if p.mono { (rows(p.y, p.y_stride, p.w, p.h), Vec::new(), Vec::new()) } else { (rows(p.y, p.y_stride, p.w, p.h), rows(p.u, p.uv_stride, cw, ch), rows(p.v, p.uv_stride, cw, ch)) };
+    [y, u, v]
+}
+
+/// STRIAHOME: what one held picture of a `w x h` track of `codec` costs in this heap (the render core's
+/// `VideoFacts::pic_bytes`, DESIGN R2.2): its three plane classes plus the `Rc` box — `u8` planes for VP8 and 8-bit
+/// H.264, `u16` for VP9, AV1 and H.264 whose avcC `profile_idc >= 110`. A 4:4:4 stream is learnt only at its first
+/// picture; `Planes::bytes` then reports the real cost.
+pub fn pic_cost(codec: &Codec, config: &[u8], w: u32, h: u32) -> usize {
+    let wide = match codec {
+        Codec::Vp9 | Codec::Av1 => true,
+        Codec::Avc => config.get(1).is_some_and(|&p| p >= 110),
+        _ => false,
+    };
+    // STRIAHOME review B1: checked throughout; an overflow is `usize::MAX`, which no admission sum admits
+    let (w, h) = (w as usize, h as usize);
+    let (cw, ch) = ((w + 1) >> 1, (h + 1) >> 1);
+    let sz = if wide { 2 } else { 1 };
+    let luma = w.checked_mul(h).and_then(|n| n.checked_mul(sz)).and_then(crate::budget::class_checked);
+    let chroma = cw.checked_mul(ch).and_then(|n| n.checked_mul(sz)).and_then(crate::budget::class_checked).and_then(|c| c.checked_mul(2));
+    luma.zip(chroma)
+        .and_then(|(l, c)| l.checked_add(c))
+        .and_then(|n| n.checked_add(class(core::mem::size_of::<Planes>() + 2 * core::mem::size_of::<usize>())))
+        .unwrap_or(usize::MAX)
+}
+
+impl Planes {
+    /// STRIAHOME: the stand-in picture (a decoder refusal): flat mid-grey 8-bit I420 at the track's size.
+    pub fn grey(w: u32, h: u32, pts_ns: i64) -> Planes {
+        let (wu, hu) = (w as usize, h as usize);
+        let (cw, ch) = ((wu + 1) >> 1, (hu + 1) >> 1);
+        let data = PlaneData::U8([alloc::vec![128u8; wu * hu], alloc::vec![128u8; cw * ch], alloc::vec![128u8; cw * ch]]);
+        Planes { pts_ns, w, h, cw, ss: (1, 1), mono: false, bit_depth: 8, colour: None, up: yuv_core::Chroma::Nearest, data }
+    }
+
+    fn from_ref(p: &PicRef<'_>, pts_ns: i64, how: How) -> Planes {
+        let (w, h, ss, mono, bit_depth) = match p {
+            PicRef::U8(q) => (q.w, q.h, q.ss, q.mono, q.bit_depth),
+            PicRef::U16(q) => (q.w, q.h, q.ss, q.mono, q.bit_depth),
+        };
+        let (cw, ch) = ((w + ss.0 as usize) >> ss.0, (h + ss.1 as usize) >> ss.1);
+        let data = match p {
+            PicRef::U8(q) => PlaneData::U8(tight(q, cw, ch)),
+            PicRef::U16(q) => PlaneData::U16(tight(q, cw, ch)),
+        };
+        Planes { pts_ns, w: w as u32, h: h as u32, cw, ss, mono, bit_depth, colour: how.0, up: how.1, data }
+    }
+
+    /// What holding it costs in this heap: the class of each plane allocation plus the `Rc` box (DESIGN R2.2).
+    pub fn bytes(&self) -> usize {
+        let planes = match &self.data {
+            PlaneData::U8(d) => d.iter().map(|v| if v.is_empty() { 0 } else { class(v.len()) }).sum::<usize>(),
+            PlaneData::U16(d) => d.iter().map(|v| if v.is_empty() { 0 } else { class(v.len() * 2) }).sum::<usize>(),
+        };
+        planes + class(core::mem::size_of::<Planes>() + 2 * core::mem::size_of::<usize>())
+    }
+
+    /// Straight RGBA at its own size into `out` (`w * h * 4`): yuv_core's ONE converter with the `pick` of the picture's
+    /// colour at its size and its codec's chroma.
+    pub fn rgba_into(&self, out: &mut [u8]) {
+        let (m, full) = yuv_core::pick(self.colour.map(|c| c.matrix), self.colour.and_then(|c| c.full_range), self.w, self.h);
+        let (w, h) = (self.w as usize, self.h as usize);
+        let n = (w * h * 4).min(out.len());
+        match &self.data {
+            PlaneData::U8([y, u, v]) => {
+                let p = planes(&y[..], &u[..], &v[..], w, self.cw, w, h, self.ss, self.mono, self.bit_depth);
+                yuv_core::to_rgba(&yuv_core::Picture { full, ..p }, m, self.up, false, &mut out[..n]);
+            }
+            PlaneData::U16([y, u, v]) => {
+                let p = planes(&y[..], &u[..], &v[..], w, self.cw, w, h, self.ss, self.mono, self.bit_depth);
+                yuv_core::to_rgba(&yuv_core::Picture { full, ..p }, m, self.up, false, &mut out[..n]);
+            }
+        }
+    }
+}
+
+/// STRIAHOME C2: THE Q8 gain stage (`x * gain >> 8`, clamped to PCM16): `Sound::block` and the EDL's `AudioOut` both
+/// call it, so a volume step sounds the same on a film and on an edit.
+pub fn gained(x: i64, gain: i32) -> i16 {
+    ((x * gain as i64) >> 8).clamp(-32_768, 32_767) as i16
 }
 
 /// The picture decoders (the shared cores, one enum — vplay.rs `Pic` with the host registry's VP9 and H.264).
@@ -97,12 +347,63 @@ enum Pic {
     Av1(Box<av1_core::image::StreamDecoder>),
     #[cfg(feature = "h264")]
     Avc { dec: Box<h264_core::Decoder>, lp: bool, ready: VecDeque<h264_core::Frame> },
+    /// No decoder here fits the track: the labelled stand-in draws every picture ([`VDec::open`]).
+    None,
+}
+
+/// How a picture converts: its colour and its codec's chroma upsampling (AV1 bilinear, the others nearest).
+type How = (Option<Colour>, yuv_core::Chroma);
+
+/// An open's colour: the bitstream's fills what the container did not say, and one line says what a picture converts by:
+/// `[stria] colour matrix=<n> range=<limited|full> src=<container|bitstream|default>` (`<n>` the track's stated code, 2 when
+/// none: then the size default converts). Moved from the kernel's vplay.rs `open_colour` (KERNELCOLOUR B952).
+pub fn open_colour(d: &mut demux_core::Demuxer) -> Result<(), demux_core::Error> {
+    let said = d.video_track().and_then(|t| t.colour).is_some_and(|c| c.matrix != 2);
+    // SR1583: this closure (the kernel's `bitstream_colour`) is swapped for the one core fn `colour_of(&Track, first)` when
+    // the cloud's tree brings it.
+    d.try_fill_colour(|t: &Track, first: &[u8]| match t.codec {
+        #[cfg(feature = "av1")]
+        Codec::Av1 => av1_core::image::stream_codes(&t.config, first).map(|(c, l, m)| Colour::from_av1(c, l, m)),
+        _ => {
+            let _ = first;
+            None
+        }
+    })?;
+    let Some(t) = d.video_track() else { return Ok(()) };
+    let stated = t.colour.map(|c| c.matrix).filter(|m| *m != 2);
+    let (_, full) = yuv_core::pick(stated, t.colour.and_then(|c| c.full_range), t.width, t.height);
+    let src = if said { "container" } else if stated.is_some() { "bitstream" } else { "default" };
+    crate::sys::write(format!("[stria] colour matrix={} range={} src={}\n", stated.unwrap_or(2), if full { "full" } else { "limited" }, src).as_bytes());
+    Ok(())
+}
+
+/// AV1INBANDSWITCH (SR373; moved from the kernel's vplay.rs): the colour an AV1 picture converts by, `c` the open's, after
+/// a sequence header mid-stream that states another; the switch is said once per change.
+#[cfg(feature = "av1")]
+fn inband_colour(d: &mut av1_core::image::StreamDecoder, c: Option<Colour>, pts_ns: i64) -> Option<Colour> {
+    let (now, changed) = d.switch(c.map(|c| (c.primaries, c.transfer, c.matrix, c.full_range)));
+    let full = now.map_or(c.and_then(|c| c.full_range), |n| n.3);
+    if let Some((a, b)) = changed {
+        crate::sys::write(format!("[stria] colour switch at {} matrix={}->{} range={}\n", pts_ns, a, b, if full == Some(true) { "full" } else { "limited" }).as_bytes());
+    }
+    match now {
+        Some((primaries, transfer, matrix, full_range)) => Some(Colour { primaries, transfer, matrix, full_range, mastering: c.and_then(|c| c.mastering), light: c.and_then(|c| c.light) }),
+        None => c,
+    }
 }
 
 /// A video track's decoder and the track's colour (`Track::colour`), which every shown picture converts by.
 pub struct VDec {
     pic: Pic,
     colour: Option<Colour>,
+    /// SWAPBACKVPLAY (B956; moved from the kernel's vplay.rs `StandIn`): the core said `Unsupported` mid-stream. The
+    /// decoder is parked, reset; the labelled test picture is shown in its place; each later keyframe is offered to the
+    /// decoder once, and a decode brings it back. The film road's only ([`VDec::decode`]).
+    stand_in: bool,
+    frame_ns: i64,
+    size: (usize, usize),
+    /// Wall ms spent scaling and converting pictures (of what [`VDec::decode`] took).
+    pub draw_ms: u64,
 }
 
 /// What one packet gave: nothing shown, a picture shown at `pts_ms` and converted, or shown and passed over.
@@ -112,9 +413,18 @@ pub enum Out {
     Dropped(u64),
 }
 
+/// Why a packet did not decode; `unsupported`: the core's own word for a stream it cannot decode (the stand-in's trigger).
+struct Refused {
+    unsupported: bool,
+    why: String,
+}
+
+fn bad(why: String) -> Refused {
+    Refused { unsupported: false, why }
+}
+
 impl VDec {
-    /// The track's decoder; once per open, the colour line: `[stria] colour matrix=<n> range=<limited|full>
-    /// src=<container|default>` (`<n>` the track's stated code, 2 when none: then the size default converts).
+    /// The track's decoder.
     pub fn new(t: &Track) -> Result<VDec, String> {
         let pic = match t.codec {
             Codec::Vp8 => Pic::Vp8(Box::new(vp8_core::Decoder::new())),
@@ -132,11 +442,24 @@ impl VDec {
             }
             ref c => return Err(format!("no-decoder codec={}", tok(c))),
         };
-        let stated = t.colour.map(|c| c.matrix).filter(|m| *m != 2);
-        let (_, full) = yuv_core::pick(stated, t.colour.and_then(|c| c.full_range), t.width, t.height);
-        let src = if stated.is_some() { "container" } else { "default" };
-        crate::sys::write(format!("[stria] colour matrix={} range={} src={}\n", stated.unwrap_or(2), if full { "full" } else { "limited" }, src).as_bytes());
-        Ok(VDec { pic, colour: t.colour })
+        Ok(VDec { pic, colour: t.colour, stand_in: false, frame_ns: demux_core::build::stand_in_frame_ns(t), size: (t.width as usize, t.height as usize), draw_ms: 0 })
+    }
+
+    /// The track's decoder, else the stand-in and why (moved from the kernel's vplay.rs `Pic::open`, SWAPBACKVPLAY B956).
+    pub fn open(t: &Track) -> Result<VDec, (VDec, String)> {
+        VDec::new(t).map_err(|why| {
+            crate::Line::new(b":: STRIA: swap stand-in at=0 why=").put(crate::ui::fit(&why, 120).as_bytes()).put(b" ::").wire();
+            (VDec { pic: Pic::None, colour: None, stand_in: true, frame_ns: demux_core::build::stand_in_frame_ns(t), size: (t.width as usize, t.height as usize), draw_ms: 0 }, why)
+        })
+    }
+
+    /// The picture size the track states.
+    pub fn track_size(&self) -> (usize, usize) {
+        self.size
+    }
+    /// The last picture shown was the labelled stand-in, not the film's.
+    pub fn stood_in(&self) -> bool {
+        self.stand_in
     }
 
     /// After a seek: drop every reference (decoding resumes at the keyframe the demuxer seeked to).
@@ -151,60 +474,108 @@ impl VDec {
                 dec.reset();
                 ready.clear();
             }
+            Pic::None => {}
         }
     }
 
-    /// Decode one packet (`data` empty = the end: H.264 drains its reorder buffer). `pts_ms` is the packet's time on
-    /// the media timeline; `to_ms` maps an H.264 tag (ns, absolute) to it. A shown picture is converted into `out`
-    /// (`ow x oh`) only when `want(pts_ms)`.
-    pub fn decode(&mut self, data: &[u8], pts_ms: u64, pts_ns: i64, to_ms: &dyn Fn(i64) -> u64, want: &dyn Fn(u64) -> bool, out: &mut [u32], ow: usize, oh: usize) -> Result<Out, String> {
-        let colour = self.colour;
+    /// Decode one packet (`data` empty = the end: H.264 drains its reorder buffer; `key`: the demuxer calls it a
+    /// keyframe). `pts_ns` is the packet's time; `to_ms` maps it, and an H.264 picture's own, to the media timeline. A shown
+    /// picture is converted into `out` only when `want(ms)`. STRIAHOME C2: the codec match is [`VDec::each`]'s.
+    pub fn decode(&mut self, data: &[u8], key: bool, pts_ns: i64, to_ms: &dyn Fn(i64) -> u64, want: &dyn Fn(u64) -> bool, out: &mut Dst) -> Result<Out, String> {
+        if !self.stand_in || (key && !data.is_empty()) {
+            let mut drew = 0;
+            let r = self.each(data, pts_ns, &mut |p, t, how| {
+                let at = to_ms(t);
+                if !want(at) {
+                    return Out::Dropped(at);
+                }
+                let t0 = crate::sys::now_ms();
+                match p {
+                    PicRef::U8(pl) => scale_then_convert(&pl, how.0, how.1, out),
+                    PicRef::U16(pl) => scale_then_convert(&pl, how.0, how.1, out),
+                }
+                drew = crate::sys::now_ms().saturating_sub(t0);
+                Out::Shown(at)
+            });
+            self.draw_ms += drew;
+            match r {
+                Ok(r) => {
+                    if core::mem::take(&mut self.stand_in) {
+                        crate::Line::new(b":: STRIA: swap back at=").dec(pts_ns).put(b" ::").wire();
+                    }
+                    return Ok(r.unwrap_or(Out::None));
+                }
+                Err(e) if self.stand_in || e.unsupported => {
+                    self.reset();
+                    if !core::mem::replace(&mut self.stand_in, true) {
+                        crate::Line::new(b":: STRIA: swap stand-in at=").dec(pts_ns).put(b" why=").put(crate::ui::fit(&e.why, 120).as_bytes()).put(b" ::").wire();
+                    }
+                }
+                Err(e) => return Err(e.why),
+            }
+        }
+        if data.is_empty() {
+            return Ok(Out::None);
+        }
+        // the labelled stand-in: bars and the frame's number, drawn at the size it is shown at
+        let at = to_ms(pts_ns);
+        if !want(at) {
+            return Ok(Out::Dropped(at));
+        }
+        let (w, h) = (out.w.max(64), out.h.max(48));
+        let n = demux_core::build::stand_in_counter(pts_ns, self.frame_ns);
+        out.place_rgba(&demux_core::build::test_pattern_rgba(w as u32, h as u32, n), w, h);
+        Ok(Out::Shown(at))
+    }
+
+    /// STRIAHOME C2: one packet decoded into OWNED planes at the picture's own size (the render core's `Picture`,
+    /// edl/source.rs), `pts_ns` the picture's presentation time (H.264: its own tag). `Ok(None)`: no picture came out.
+    pub fn decode_pic(&mut self, data: &[u8], pts_ns: i64) -> Result<Option<Planes>, String> {
+        self.each(data, pts_ns, &mut |p, t, how| Planes::from_ref(&p, t, how)).map_err(|e| e.why)
+    }
+
+    /// STRIAHOME C2: THE codec match — one packet through the track's decoder; a picture that comes out is handed to
+    /// `f` borrowed from the decoder (`PicRef`) with its presentation time (ns: `pts_ns`, or H.264's own tag).
+    /// `Ok(None)`: no picture (an empty `data` is the end; only H.264 drains a held picture then).
+    fn each<R>(&mut self, data: &[u8], pts_ns: i64, f: &mut dyn FnMut(PicRef<'_>, i64, How) -> R) -> Result<Option<R>, Refused> {
+        let how = (self.colour, yuv_core::Chroma::Nearest);
         match &mut self.pic {
+            Pic::None => Err(Refused { unsupported: true, why: String::from("no decoder") }),
             Pic::Vp8(d) => {
                 if data.is_empty() {
-                    return Ok(Out::None);
+                    return Ok(None);
                 }
                 let pic = match d.decode(data) {
                     Ok(Some(p)) => p,
-                    Ok(None) => return Ok(Out::None),
-                    Err(e) => return Err(format!("vp8: {}", e)),
+                    Ok(None) => return Ok(None),
+                    Err(e) => return Err(bad(format!("vp8: {}", e))),
                 };
-                if !want(pts_ms) {
-                    return Ok(Out::Dropped(pts_ms));
-                }
                 let pl = planes(pic.y, pic.u, pic.v, pic.y_stride, pic.uv_stride, pic.width as usize, pic.height as usize, (1, 1), false, 8);
-                scale_then_convert(&pl, colour, out, ow, oh);
-                Ok(Out::Shown(pts_ms))
+                Ok(Some(f(PicRef::U8(pl), pts_ns, how)))
             }
             Pic::Vp9(d) => {
                 if data.is_empty() {
-                    return Ok(Out::None);
+                    return Ok(None);
                 }
-                let f = match d.decode(data) {
-                    Ok(Some(f)) => f,
-                    Ok(None) => return Ok(Out::None),
-                    Err(e) => return Err(format!("vp9: {}", e)),
-                };
-                if !want(pts_ms) {
-                    return Ok(Out::Dropped(pts_ms));
+                // the frame as the decoder holds it (`Decoder::decode` would copy it out)
+                let mut fr = None;
+                for one in vp9_core::superframe_frames(data) {
+                    fr = d.decode_frame(one).map_err(|e| bad(format!("vp9: {}", e)))?;
                 }
-                let (cw, _) = f.plane_size(1);
-                let (w, h) = (f.width as usize, f.height as usize);
-                let pl = planes(&f.planes[0][..], &f.planes[1][..], &f.planes[2][..], w, cw, w, h, (f.ss_x as u32, f.ss_y as u32), false, f.bit_depth as u32);
-                scale_then_convert(&pl, colour, out, ow, oh);
-                Ok(Out::Shown(pts_ms))
+                let Some(fr) = fr else { return Ok(None) };
+                let (w, h) = (fr.width as usize, fr.height as usize);
+                let [y, u, v] = &fr.planes;
+                let pl = planes(&y.data[..], &u.data[..], &v.data[..], y.stride, u.stride, w, h, (fr.ss_x as u32, fr.ss_y as u32), false, fr.bit_depth as u32);
+                Ok(Some(f(PicRef::U16(pl), pts_ns, how)))
             }
             #[cfg(feature = "av1")]
             Pic::Av1(d) => {
                 if data.is_empty() {
-                    return Ok(Out::None);
+                    return Ok(None);
                 }
-                let p = d.decode_temporal_unit(data).map_err(|e| format!("av1: {}", e))?;
-                if !want(pts_ms) {
-                    return Ok(Out::Dropped(pts_ms));
-                }
-                scale_then_convert(&av1_core::image::picture(&p), colour, out, ow, oh);
-                Ok(Out::Shown(pts_ms))
+                let p = d.decode_temporal_unit(data).map_err(|e| Refused { unsupported: matches!(e, av1_core::Error::Unsupported(_)), why: format!("av1: {}", e) })?;
+                let how = (inband_colour(d, self.colour, pts_ns), yuv_core::Chroma::Bilinear);
+                Ok(Some(f(PicRef::U16(av1_core::image::picture(&p)), pts_ns, how)))
             }
             #[cfg(feature = "h264")]
             Pic::Avc { dec, lp, ready } => {
@@ -221,23 +592,18 @@ impl VDec {
                         r
                     }
                 };
-                while let Some(f) = dec.next_frame() {
-                    ready.push_back(f);
+                while let Some(fr) = dec.next_frame() {
+                    ready.push_back(fr);
                 }
-                r.map_err(|e| format!("h264: {}", e))?;
-                let Some(f) = ready.pop_front() else { return Ok(Out::None) };
-                let at = to_ms(f.tag);
-                if !want(at) {
-                    return Ok(Out::Dropped(at));
-                }
-                let (w, h) = (f.width as usize, f.height as usize);
-                let (sw, sh) = f.chroma.sub();
-                let (ss, mono) = (((sw >> 1) as u32, (sh >> 1) as u32), f.chroma == h264_core::ChromaFormat::Mono);
-                match &f.planes16 {
-                    Some(p16) => scale_then_convert(&planes(&p16[0][..], &p16[1][..], &p16[2][..], w, w / sw, w, h, ss, mono, f.bit_depth as u32), colour, out, ow, oh),
-                    None => scale_then_convert(&planes(&f.planes[0][..], &f.planes[1][..], &f.planes[2][..], w, w / sw, w, h, ss, mono, 8), colour, out, ow, oh),
-                }
-                Ok(Out::Shown(at))
+                r.map_err(|e| bad(format!("h264: {}", e)))?;
+                let Some(fr) = ready.pop_front() else { return Ok(None) };
+                let (w, h) = (fr.width as usize, fr.height as usize);
+                let (sw, sh) = fr.chroma.sub();
+                let (ss, mono) = (((sw >> 1) as u32, (sh >> 1) as u32), fr.chroma == h264_core::ChromaFormat::Mono);
+                Ok(Some(match &fr.planes16 {
+                    Some(p16) => f(PicRef::U16(planes(&p16[0][..], &p16[1][..], &p16[2][..], w, w / sw, w, h, ss, mono, fr.bit_depth as u32)), fr.tag, how),
+                    None => f(PicRef::U8(planes(&fr.planes[0][..], &fr.planes[1][..], &fr.planes[2][..], w, w / sw, w, h, ss, mono, 8)), fr.tag, how),
+                }))
             }
         }
     }
@@ -309,6 +675,15 @@ impl Sound {
         })
     }
 
+    /// What it is, for the window: `44100 Hz, stereo`.
+    pub fn words(&self) -> String {
+        match self.ch {
+            1 => format!("{} Hz, mono", self.rate),
+            2 => format!("{} Hz, stereo", self.rate),
+            n => format!("{} Hz, {} ch", self.rate, n),
+        }
+    }
+
     /// Seek to `ms`: the decoder's own table when the format has one, else decode from the top and drop up to `ms`.
     /// `rebuild` reopens a decoder at the top (the caller's container share).
     pub fn seek(&mut self, ms: u64, rebuild: &dyn Fn() -> Option<audio_core::Decoder>) {
@@ -362,8 +737,7 @@ impl Sound {
                 let rest: i64 = (2..ch).map(v).sum();
                 ((v(0) * w0 + rest * w0 / 2) >> 15, (v(1) * w0 + rest * w0 / 2) >> 15)
             };
-            let l = ((l * gain as i64) >> 8).clamp(-32_768, 32_767) as i16;
-            let r = ((r * gain as i64) >> 8).clamp(-32_768, 32_767) as i16;
+            let (l, r) = (gained(l, gain), gained(r, gain));
             pend.extend_from_slice(&l.to_le_bytes());
             if self.out_ch == 2 {
                 pend.extend_from_slice(&r.to_le_bytes());

@@ -6,7 +6,7 @@
 //! `/system/filetypes` onto a card image with the same objects and the same stamp, so a fresh card's first login is a
 //! stamp hit (`[filetypes] login=stamp stamp=match`).
 //!
-//! What lives here: the type FACTS (`(mime, glyph, description)`), the 13 built-ins' packed resource blocks
+//! What lives here: the type FACTS (`(mime, glyph, description)`), the 11 built-ins' packed resource blocks
 //! (`unaos/res/<k>/<k>.unares`), who declares a type, the stamp (FNV-1a 64 over the builder version, the facts,
 //! `type_core::EXT_TABLE` and every built-in's key + block), and the keys a freshly created type object carries.
 //! Pure: no I/O, no lock.
@@ -59,6 +59,9 @@ pub const TYPE_FACTS: &[(&str, &str, &str)] = &[
     (tc::VIDEO_MATROSKA, "video", "Matroska video"),
     (tc::IMAGE_ARW, "image", "Sony raw image"), (tc::IMAGE_CR2, "image", "Canon raw image"), (tc::IMAGE_NEF, "image", "Nikon raw image"), // RAWCORE (B444)
     (tc::IMAGE_TIFF, "image", "TIFF image"), // RAWCORE (B444)
+    // STRIACUT (SR10301): declared by STRIA.ELF alone, so facts here: a type outside the stamp costs a full build.
+    (tc::AUDIO_OPUS, "sound", "Opus audio"),
+    (tc::TEXT_EDL, "doc", "Edit list"),
 ];
 
 /// The kernel's own windowed apps and their packed blocks (`una-res pack unaos/res/<app>`). FILETYPES (B423): every
@@ -71,12 +74,10 @@ pub const BUILTIN: &[(&str, &[u8])] = &[
     ("console", include_bytes!("../../../../res/console/console.unares")),
     ("shell", include_bytes!("../../../../res/shell/shell.unares")),
     ("facet", include_bytes!("../../../../res/facet/facet.unares")),
-    ("player", include_bytes!("../../../../res/player/player.unares")), // PLAYER (B419): the audio player window
     ("markdown", include_bytes!("../../../../res/markdown/markdown.unares")),
     ("json", include_bytes!("../../../../res/json/json.unares")),
     ("textedit", include_bytes!("../../../../res/textedit/textedit.unares")),
     ("fileview", include_bytes!("../../../../res/fileview/fileview.unares")),
-    ("play", include_bytes!("../../../../res/play/play.unares")),
     ("launch", include_bytes!("../../../../res/launch/launch.unares")),
     ("linux", include_bytes!("../../../../res/linux/linux.unares")),
 ];

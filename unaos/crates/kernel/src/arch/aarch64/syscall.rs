@@ -13350,7 +13350,7 @@ fn pack_input(ev: crate::pal::Event) -> Option<u64> {
         Event::KeyUp(b) => (INPUT_EV_KEY_UP, b as u64),
         Event::Mouse { x, y } => (INPUT_EV_MOUSE_REL, pack_xy(x, y)),
         #[cfg(feature = "desktop_firmware")] Event::MouseAbsolute { x, y } => (INPUT_EV_MOUSE_ABS, ptr_abs_payload_hid(x, y)), #[cfg(not(feature = "desktop_firmware"))] Event::MouseAbsolute { x, y } => (INPUT_EV_MOUSE_ABS, pack_xy(x, y)), // AETHERPTR2 (rmbp-ledger B547) — with the window system the tablet's 0..=32767 coordinate leaves as the focused program's WINDOW px (una_abi::INPUT_EV_MOUSE_ABS's contract, x86's B543 arm), fn at this file's tail; knob-off the arm is the old one, byte for byte. ⚠ LINE-NEUTRAL: edited in place.
-        Event::Button(mask) => (INPUT_EV_BUTTON, mask as u64),
+        Event::Button(mask) => (INPUT_EV_BUTTON, mask as u64 | (crate::video::clipboard::press_mods() as u64) << 8), // STRIACUT (SR10301): Shift / Option held at the press ride [15:8] (una_abi::INPUT_MOD_*); ONE reader for both arches, beside `action_code`
         // WHEEL: the delta rides the low byte as a raw two's-complement i8 — ring 3 sign-extends
         // (`payload as u8 as i8`). Cast through `u8` first: `i8 as u64` would sign-extend to
         // 0xFFFF_FFFF_FFFF_FFxx and smear a negative detent across the type field.
@@ -26695,6 +26695,8 @@ fn sys_pathio(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
     if copy_from_user(&mut inb, a0, n).is_err() {
         return EFAULT;
     }
+    #[cfg(all(feature = "quarry", feature = "stria", feature = "desktop_firmware"))] // STRIACUT (SR10301): Quick Look's poster record
+    if let Some(r) = crate::video::quarry::live::poster::take_write(nr, &inb, current_asid(), slot_gen(current_asid() as usize)) { return r; }
     let cap = if nr == una_abi::SYS_PATH_READ { (a3 as usize).min(una_abi::PATH_IO_MAX) } else { 0 };
     let principal = attrsurf_principal_of(&current_principal());
     acl_reask(); // READSIDEFIX (SR10249): this surface can meet the hold, so it asks again first (the one pacing)

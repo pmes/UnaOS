@@ -1439,7 +1439,9 @@ fn reap_jobs() {}
     target_arch = "x86_64",
     all(target_arch = "aarch64", any(feature = "baremetal", feature = "tegra_el0", feature = "virt_el0"))
 ))]
-fn launch(path: &str) -> String {
+/// `file`: the argument handed to the program (`argv = [path, file]`), where the arch's spawn takes one.
+fn launch(path: &str, file: Option<&str>) -> String {
+    let _ = file; // the knob-off spawn takes no argument
     use crate::fs::vfs::{NodeKind as NK, VfsError};
     fn why(e: VfsError) -> String {
         match e {
@@ -1558,7 +1560,7 @@ fn launch(path: &str) -> String {
     // (A console program on a build whose render body does not drain the line seam — every aarch64 build
     // today, `dock::LINE_LAUNCH_DRAINED` — still detaches, as every double-click did before M6.)
     let n = bytes.len();
-    match crate::origin::with(crate::origin::Origin::Glass, || { #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] { crate::arch::syscall::spawn_user_image_bg_argv(&bytes, &[path]) } #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] { crate::arch::syscall::spawn_user_image_bg(&bytes) } }) { // DIALOG2 (B404): a Quarry double-click is the GLASS's launch. QUARRYLAUNCH (rmbp-ledger B754): with the one-instance gate armed it spawns with argv [path] (`bg <path>`'s shape) so the gate sees it; knob-off the old call; LINE-NEUTRAL fold
+    match crate::origin::with(crate::origin::Origin::Glass, || { #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] { match file { Some(f) => crate::arch::syscall::spawn_user_image_bg_argv(&bytes, &[path, f]), None => crate::arch::syscall::spawn_user_image_bg_argv(&bytes, &[path]) } } #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] { crate::arch::syscall::spawn_user_image_bg(&bytes) } }) { // DIALOG2 (B404): a Quarry double-click is the GLASS's launch. QUARRYLAUNCH (rmbp-ledger B754): with the one-instance gate armed it spawns with argv [path] (`bg <path>`'s shape) so the gate sees it; knob-off the old call; LINE-NEUTRAL fold
         Ok((pid, asid, entry)) => {
             // WINTITLE — a double-click launch names its windows exactly as `bg` does; the file
             // manager knows the path, so the window it opens carries the program's name rather than
@@ -1613,7 +1615,7 @@ fn launch(path: &str) -> String {
     target_arch = "aarch64",
     not(any(feature = "baremetal", feature = "tegra_el0", feature = "virt_el0"))
 ))]
-fn launch(path: &str) -> String {
+fn launch(path: &str, _file: Option<&str>) -> String {
     serial_println!(
         "[quarry] launch REFUSED path={} reason=no-el0-layer (this aarch64 build has none of `baremetal` / `tegra_el0` / `virt_el0`, so `arch::syscall`/`uslots` are not compiled)",
         path
@@ -1626,8 +1628,8 @@ fn launch(path: &str) -> String {
 fn run_act(act: Act) {
     let line = match act {
         Act::None => return,
-        // FILETYPE (B307): every opener — launch, viewer, editor, player, image viewer, a program —
-        // goes through the ONE dispatch. Latching (facet, fileview, textedit, play) is kept there,
+        // FILETYPE (B307): every opener — launch, viewer, editor, image viewer, a program —
+        // goes through the ONE dispatch. Latching (facet, fileview, textedit) is kept there,
         // for the click-router stack-depth reason each of those modules states.
         Act::Open { opener, path, mime } => openers::open(&opener, &path, &mime),
         Act::NoOpener { path, mime, why } => {
@@ -2170,7 +2172,7 @@ pub fn close() {
 pub fn key_route(ev: crate::pal::Event) -> bool {
     ops::note_key_event(ev, is_open() && wm::focus_asid() == OWNER); // REMFAT C2/C2a (SR10272): every key down and up that reaches this router, before ANY door below takes it — a held key's repeat, and the first key after Quarry got the keyboard back, never confirm a delete // FILEVIEW — the text viewer's arrows / wheel / paging, asked first; it consumes only while ITS
     // window holds focus, so a closed viewer changes nothing below.
-    if crate::video::dnd::key(ev) || crate::video::wm::scroll_wheel_ev(ev) || crate::video::fileview::key_route(ev) || crate::video::player::key_route(ev) || crate::video::textedit::key_route(ev) || crate::video::settings::key_route(ev) || crate::video::activity::key_route(ev) || crate::flightring::console_route(ev) || { #[cfg(feature = "uvc")] { crate::drivers::xhci::uvc::key_route(ev) } #[cfg(not(feature = "uvc"))] { false } } {
+    if crate::video::dnd::key(ev) || crate::video::wm::scroll_wheel_ev(ev) || crate::video::fileview::key_route(ev) || crate::video::textedit::key_route(ev) || crate::video::settings::key_route(ev) || crate::video::activity::key_route(ev) || crate::flightring::console_route(ev) || { #[cfg(feature = "uvc")] { crate::drivers::xhci::uvc::key_route(ev) } #[cfg(not(feature = "uvc"))] { false } } {
         return true;
     }
     #[cfg(feature = "facet")]
@@ -2399,7 +2401,7 @@ pub fn press_route(x: i32, y: i32) -> bool {
         return true;
     }
     // FILEVIEW — the text viewer's close box / raise, chained here for FACET's reason.
-    if crate::video::fileview::press_route(x, y) || crate::video::player::press_route(x, y) || crate::video::settings::press_route(x, y) {
+    if crate::video::fileview::press_route(x, y) || crate::video::settings::press_route(x, y) {
         return true;
     }
     // TEXTEDIT — the editor's close box / caret placement / raise.
@@ -3162,7 +3164,7 @@ pub fn service() {
         #[cfg(feature = "facet")]
         crate::video::facet::service();
         crate::video::fileview::service();
-        crate::video::player::service(); #[cfg(all(target_arch = "x86_64", feature = "wc", feature = "videoplayer"))] crate::video::vplay::register(); // STRIAUNITEDK (SR10259): `tests nleplan`, held to the root pass (vplay.rs tail)
+        crate::video::mediakeys::service(); // STRIACUT (SR10301): a latched media key, to the program that plays
     }
     {
         let _s = lr::stamp(lr::W_Q_SETTINGS);
@@ -4190,7 +4192,7 @@ pub fn launch_selftest() {
         return;
     };
     let before = JOBS.lock().len();
-    let line = launch(path);
+    let line = launch(path, None);
     let after = JOBS.lock().len();
     let started = line.starts_with("started pid");
     let row = JOBS.lock().last().map(|j| (j.pid, j.asid));
@@ -4576,6 +4578,30 @@ pub mod toolbar;
 pub mod iconview;
 #[path = "quicklook.rs"]
 pub mod quicklook;
+/// STRIACUT (SR10301): a film's first picture and facts, made by the media program.
+#[cfg(all(feature = "stria", any(target_arch = "x86_64", all(target_arch = "aarch64", any(feature = "baremetal", feature = "tegra_el0", feature = "virt_el0")))))]
+#[path = "poster.rs"]
+pub mod poster;
+/// A build that carries no media program, or no ring 3: the card shows what the volume's attributes say.
+#[cfg(not(all(feature = "stria", any(target_arch = "x86_64", all(target_arch = "aarch64", any(feature = "baremetal", feature = "tegra_el0", feature = "virt_el0"))))))]
+pub mod poster {
+    use alloc::{string::String, vec::Vec};
+    pub struct Poster {
+        pub lines: Vec<String>,
+        pub w: usize,
+        pub h: usize,
+        pub px: Vec<u32>,
+    }
+    pub fn landed() -> u32 { 0 }
+    pub fn with<R>(_: &(&str, u64, i64), _: usize, _: usize, _: bool, f: impl FnOnce(&Poster) -> R) -> Option<R> {
+        Some(f(&Poster { lines: Vec::new(), w: 0, h: 0, px: Vec::new() }))
+    }
+    #[allow(dead_code)] // the shape of poster.rs's
+    pub enum Facts { Wait, Made(Vec<String>), No(&'static str), NoProgram(&'static str) }
+    pub fn facts(_: &(&str, u64, i64)) -> Facts { Facts::NoProgram("no-media-program-in-this-build") }
+    pub fn forget() {}
+    pub fn service() {}
+}
 
 /// QUARRY3 — the keys the new furniture takes before the list's own: the search field while it holds the keyboard,
 /// Quick Look (Space, Esc, the arrows while the panel shows), the icon grid's arrows, then `<` `>` `v` `/`.
@@ -4889,7 +4915,7 @@ fn select_leaf(m: &mut Model, leaf: &str) -> bool {
 /// [`launch`] for the fixture (witness builds only).
 #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))]
 pub fn launch_probe(path: &str) -> String {
-    launch(path)
+    launch(path, None)
 }
 
 // ── SCROLLVIEW (rmbp-ledger B764) — the list pane on wm's one scroll model — TAIL-APPENDED ─────────────────────────

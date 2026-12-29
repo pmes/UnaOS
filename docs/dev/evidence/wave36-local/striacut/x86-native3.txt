@@ -1,0 +1,42 @@
+:: UNAFSX86: root=unafs src=nvme blocks=1048576 gen=41 home=/home boot=nvme -> PASS ::
+[login] session open user=una role=admin (R100: the first user is the administrator; root is locked)
+:: [midden] cmd="tests sinkall" -> Host verb=tests ::
+[sinkall] leg source=alert sink=hda sources=0->1->0 frames=8640 want=8640 -> ok
+[sinkall] leg source=alert sink=usb -> absent
+[sinkall] leg source=alert sink=bt -> absent
+[sinkall] bt synthetic frames_in=8640 frames_out=7938 want=7938 peak_in=8366 peak_out=4182 -> ok
+[sinkall] leg source=player sink=hda fed=1 done=1 frames=9600 -> ok
+[sinkall] leg source=video sink=hda fed=1 done=1 frames=9600 -> ok
+[sinkall] leg player src=48000 sink=hda position_ms=996 monotone=ok backsteps=0 gap_ms=6 moves=240 closed=1 frames=48000 -> ok
+[sinkall] leg overlap sink=hda two=1 alert_closed=1 player_survived=1 closed=1 -> ok
+[sinkall] leg pause sink=hda steady=1 stopped=1 pause_ms=213 closed=1
+[sinkall] leg start sink=hda done=1 epoch_moved=1 start_gap_ms=3 refill_ms=203 reattach=1 walk=0 crst=0 replayed=11
+[sinkall] leg slider sink=hda by=amp level=12->13 slider_ms=0 closed=1
+:: SINKALL: sources=3 direct_writes=1 usb_volume=not-built -> FAIL :: hda=ok usb=absent bt=synthetic overlap=ok pause_ms=213 slider_ms=0 start_gap_ms=3 ::
+:: TESTS: ran=1 pass=12 fail=1 failed=[sinkall] skipped=[] ::
+:: [midden] cmd="stria export /system/test-f/STRIAEDL.EDL /home/una/cut.mp4" -> TerminalError len=44 ::
+:: [midden] cmd="play /system/test-f/TEST.OGG" -> Host verb=play ::
+[quarry] open PROGRAM prog=/apps/STRIA.ELF file=/system/test-f/TEST.OGG type=audio/ogg -> launched with the file as its argument
+:: STRIA: open path=/system/test-f/TEST.OGG tracks=v:none a:vorbis dur_ms=0 size=0x0 bytes=3869 need_kib=1408 room_kib=61503 ::
+:: STRIA: audio handle=10 rate=44100 underruns=0 state=open ::
+:: STRIA: end -> PASS frames=0 audio=ok drift_ms=0 film_gap_ms=0 film_underruns=0 film_shown=0/0 late_max_ms=0 dropped=0 errs=0 clock=wall film_pic_ms=0/33 film_snd_ms=77 film_read_us=0 film_dec_us=0 film_draw_us=0 film_show_us=0
+[wm] overlay open id=2 at=304,80 passes=1
+[search] reveal path=/system/test-f/TEST.WEBM folder=/system/test-f -> shown=1 selected=1
+[quarry] quicklook path=/system/test-f/TEST.WEBM type=video/webm via=stria ms=33
+[wm] overlay open id=3 at=352,120 passes=1
+[quarry3] quicklook open win=3 panel=576x440 at=(352,120)
+:: STRIA: reader path=/system/test-f/TEST.WEBM blocks=5 ms=25 ::
+:: STRIA: poster path=/system/test-f/TEST.WEBM picture=421x316 lines=2 ms=122 ::
+[quarry] poster path=/system/test-f/TEST.WEBM picture=421x316 lines=2 ms=1320
+[quarry] quicklook path=/system/test-f/TEST.WEBM type=video/webm via=stria ms=20
+[quarry] quicklook path=/system/test-f/TEST.WAV type=audio/wav via=stria ms=30
+:: STRIA: reader path=/system/test-f/TEST.WAV blocks=1 ms=2 ::
+:: STRIA: poster path=/system/test-f/TEST.WAV picture=none lines=2 ms=13 ::
+[quarry] poster path=/system/test-f/TEST.WAV picture=none lines=2 ms=647
+[quarry] quicklook path=/system/test-f/TEST.WAV type=audio/wav via=stria ms=16
+[quarry3] quicklook closed by=key path=/system/test-f/TEST.WAV shown=2
+[quarry] quicklook path=/system/test-f/TEST.WAV type=audio/wav via=stria ms=25
+[wm] overlay open id=3 at=352,120 passes=1
+[quarry3] quicklook open win=3 panel=576x440 at=(352,120)
+[quarry] quicklook path=/apps type=inode/directory via=card ms=25
+:: STRIA: transport how=key act=mute ms=358 vol=12 muted=1 ::

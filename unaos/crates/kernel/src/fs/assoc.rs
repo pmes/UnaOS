@@ -94,7 +94,7 @@ fn no_app_why(mt: &MountTable, mime: &str) -> &'static str {
 
 /// The registrants of `mime` (built-ins by their resources, then APPRES's ring-3 programs).
 pub fn registrants_in(mt: &MountTable, mime: &str) -> Vec<Registrant> {
-    let regs = appres::registrants(mt, mime, &object_path(mime)); #[cfg(feature = "stria")] let regs = stria_first(regs); regs // STRIAMETAL (LEDGER SR139): under `stria`, a sighted STRIA.ELF opens the media types it declares ahead of the built-in Player (fn at the file tail). LINE-NEUTRAL fold.
+    appres::registrants(mt, mime, &object_path(mime))
 }
 
 /// The opener for `path` of type `mime`, and the source that decided: `override` (the file's own
@@ -508,7 +508,11 @@ pub fn build(why: &str) -> usize {
 /// still after the bar); elsewhere it builds inline (said `login=full`). One line:
 /// `[filetypes] login=<stamp|none|full> stamp=<match|stale|absent> blocks_read= ms= owed=<no|after-bar|inline>`.
 pub fn owe() { #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if owe_at_press() { return; } } // CONTINUEIGNITE (B1115): on x86 + `wc` the press reads nothing — the registry goes unpublished and the stamp read is owed to the jobs-scan worker after the bar (`stamp_owed`, file tail), which calls this body back. LINE-NEUTRAL, code first
-    let (state, blocks, ms) = login_read(&crate::shell::vfs_mount_table());
+    // STRIACUT (SR10301): film and sound open in /apps/STRIA.ELF, a program the registry knows only once it is sighted:
+    // sighted here, before the stamp is read and before any build, so the first film on a fresh volume has an opener.
+    let mt = crate::shell::vfs_mount_table();
+    let _ = appres::sight_in(&mt, appres::STRIA_PATH);
+    let (state, blocks, ms) = login_read(&mt);
     if state == "match" {
         REG.store(REG_LIVE, Ordering::Release);
         note_login(LOGIN_STAMP, ms, blocks);
@@ -1402,33 +1406,6 @@ pub fn build_owed() {
         build_stamped("worker", false); // FILETYPES2 (B513): the worker's build, recorded as the worker's (never the login's)
     }
     TAKEN.store(false, Ordering::Release);
-}
-
-// =================================================================================================
-// STRIAMETAL (LEDGER SR139) — Stria first for its own media. CODEX §2 gives moving pictures and sound to Stria, and
-// APPS/STRIA.ELF is Stria's own program (crates/user-stria); the kernel Player (`unaos/res/player`, video/player.rs)
-// is its FULFILLER (vplay.rs CHARTER). Both declare the media types (STRIA.ELF in its APPRES block, res/app.res:
-// video/webm, video/mp4, video/x-matroska, audio/wav, audio/mpeg, audio/flac, audio/ogg, audio/aac, audio/mp4,
-// audio/aiff), and the registrant order puts every built-in first (`appres::registrants`), so a double-click on a
-// .webm went to the Player. Under `stria` the program is moved to the front of the registrants of exactly the types
-// it declares — once APPRES has sighted it (its launch, or a Quarry listing of /apps) — so the `registrant` answer of
-// `opener_for_in` and the `una:preferred` a registry object is BUILT or FILLED with name it. A preference already
-// stored on a type object is the operator's (or an earlier build's) and is never overwritten here: `assoc video/webm
-// org.unaos.stria`, or the Settings File Types row, moves such a type.
-// =================================================================================================
-
-/// STRIAMETAL: STRIA.ELF's signature (crates/user-stria/res/app.res).
-#[cfg(feature = "stria")]
-const STRIA_SIG: &str = "org.unaos.stria";
-
-/// STRIAMETAL: `regs` with Stria's registrant (when it declares this type) moved to the front, the rest in order.
-#[cfg(feature = "stria")]
-fn stria_first(mut regs: Vec<Registrant>) -> Vec<Registrant> {
-    if let Some(i) = regs.iter().position(|r| r.signature == STRIA_SIG).filter(|&i| i > 0) {
-        let r = regs.remove(i);
-        regs.insert(0, r);
-    }
-    regs
 }
 
 // ── CONTINUEIGNITE (rmbp-ledger B1115) — the login's stamp read off the Continue press ─────────────────────────────

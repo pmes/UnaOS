@@ -16,7 +16,8 @@
 //!   through `attrfacts::edit_in`, ONE transaction with its change time, as the session user — the ACL decides;
 //!   Esc cancels; a double-click opens instead). `una:type` edits too: the opener follows the attribute.
 //! * **Facts on the service pass** — a listed folder's files (and a file just opened) get their sniffed facts
-//!   (`fs::attrfacts::refresh_in`) a few per pass, never in the click router and never at boot (R80); when a
+//!   (`fs::attrfacts::refresh_in`) a few per pass, never in the click router and never at boot (R80); a film's or a sound's
+//!   are the media program's, one file at a time (STRIACUT SR10301, `poster::facts`); when a
 //!   pass wrote something the listing is re-read so the new values show.
 //!
 //! Lock order: `MODEL` → `COLS` → [`ATTRS`]; the menu is a leaf. Design: `docs/dev/evidence/rmbp-1005/attrcolumns.md`.
@@ -34,6 +35,8 @@ use core::sync::atomic::AtomicBool;
 pub(super) const SCAN_CAP: usize = 256;
 /// Files whose facts one service pass refreshes.
 const PER_PASS: usize = 4;
+/// Films and sounds whose facts are gathered before the listing is read again for them.
+const RELIST_EVERY: u32 = 8;
 
 /// One cell's value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,8 +66,17 @@ pub struct AttrState {
     /// Sorting by `keys[i]`.
     pub sort: Option<usize>,
     pending: VecDeque<String>,
+    /// STRIACUT (SR10301): the films and sounds among them, as they were found (path, size, mtime): the media program reads
+    /// them, one at a time.
+    media: VecDeque<(String, u64, i64)>,
     queued_dir: String,
     wrote: u32,
+}
+
+impl AttrState {
+    fn owes(&self) -> bool {
+        !self.pending.is_empty() || !self.media.is_empty()
+    }
 }
 
 static POSTED: crate::video::svclatch::Latch = crate::video::svclatch::Latch::new(); /* SVCLATCH (B462): up while `pending` holds work; raised and lowered under ATTRS */ pub static ATTRS: crate::sync::Mutex<AttrState> = crate::sync::Mutex::new(AttrState {
@@ -73,6 +85,7 @@ static POSTED: crate::video::svclatch::Latch = crate::video::svclatch::Latch::ne
     avail: Vec::new(),
     sort: None,
     pending: VecDeque::new(),
+    media: VecDeque::new(),
     queued_dir: String::new(),
     wrote: 0,
 });
@@ -214,10 +227,11 @@ pub fn begin(mt: &Actor, cwd: &str, attrs: bool, list: &[DirEnt]) -> Vec<String>
     if st.queued_dir != cwd {
         st.queued_dir = String::from(cwd);
         st.pending.clear();
+        st.media.clear();
         for e in list.iter().filter(|e| matches!(e.kind, NodeKind::File)).take(SCAN_CAP) {
             st.pending.push_back(join(cwd, &e.name));
         }
-        POSTED.settle(!st.pending.is_empty()); // SVCLATCH (B462)
+        POSTED.settle(st.owes()); // SVCLATCH (B462)
     }
     if !keys.is_empty() {
         serial_println!("[attrcols] view dir={} cols={}", cwd, keys.join(","));
@@ -254,32 +268,98 @@ pub fn service() {
     let batch: Vec<String> = {
         let mut st = ATTRS.lock();
         let n = st.pending.len().min(PER_PASS);
-        let b: Vec<String> = st.pending.drain(..n).collect(); POSTED.settle(!st.pending.is_empty()); crate::video::svclatch::found(!b.is_empty()); b
+        crate::video::svclatch::found(st.owes());
+        let b: Vec<String> = st.pending.drain(..n).collect(); POSTED.settle(st.owes()); b
     };
-    if batch.is_empty() {
+    // QUARRYPRINCIPAL C3 (SR10298): nobody at the glass: nothing is read and no program runs for the index. The folder is
+    // queued again when it is next listed.
+    let Ok(mt) = Actor::person() else {
+        let mut st = ATTRS.lock();
+        st.pending.clear();
+        st.media.clear();
+        st.queued_dir.clear();
+        POSTED.settle(st.owes());
         return;
-    }
-    let Ok(mt) = Actor::person() else { return }; // QUARRYPRINCIPAL C3 (SR10298): nobody at the glass
+    };
     let mut wrote = 0u32;
     for p in batch.iter() {
-        if let af::Refresh::Wrote(n) = mt.refresh_facts(p, false) {
-            wrote += 1;
-            serial_println!("[attrfacts] path={} facts={} (ATTRCOLUMNS)", p, n);
+        match mt.refresh_facts(p, false) {
+            af::Refresh::Wrote(n) => {
+                wrote += 1;
+                serial_println!("[attrfacts] path={} facts={} (ATTRCOLUMNS)", p, n);
+            }
+            af::Refresh::Media { size, mtime } => {
+                let mut st = ATTRS.lock();
+                st.media.push_back((p.clone(), size, mtime));
+                POSTED.post();
+            }
+            _ => {}
         }
     }
+    wrote += media_step(&mt);
     let (drained, total, dir) = {
         let mut st = ATTRS.lock();
         st.wrote += wrote;
         let t = st.wrote;
-        if st.pending.is_empty() {
+        // the films come one by one: shown a few at a time, and at the end
+        let show = st.pending.is_empty() && (!batch.is_empty() || st.media.is_empty() || t >= RELIST_EVERY);
+        if show {
             st.wrote = 0;
         }
-        (st.pending.is_empty(), t, st.dir.clone())
+        (show, t, st.dir.clone())
     };
     if drained && total > 0 {
         serial_println!("[attrcols] facts dir={} wrote={} -> relist", dir, total);
         relist();
     }
+}
+
+/// STRIACUT (SR10301): the first waiting film or sound: asked of the media program, or its answer written. 1 when written.
+fn media_step(mt: &Actor) -> u32 {
+    use super::poster::{self, Facts};
+    let Some((path, size, mtime)) = ATTRS.lock().media.front().cloned() else { return 0 };
+    let (r, all) = match poster::facts(&(&path, size, mtime)) {
+        Facts::Wait => return 0,
+        Facts::Made(lines) => (mt.keep_facts(&path, size, mtime, &lines), false),
+        Facts::No(why) => (af::Refresh::Failed(why), false),
+        Facts::NoProgram(why) => (af::Refresh::Failed(why), true),
+    };
+    {
+        let mut st = ATTRS.lock();
+        if all {
+            st.media.clear();
+        } else if st.media.front().is_some_and(|f| f.0 == path) {
+            st.media.pop_front();
+        }
+    }
+    match r {
+        af::Refresh::Wrote(n) => {
+            serial_println!("[attrfacts] path={} facts={} by=stria (ATTRCOLUMNS)", path, n);
+            1
+        }
+        r => {
+            serial_println!("[attrfacts] path={} -> none {:?}", path, r);
+            0
+        }
+    }
+}
+
+/// `tests attrcolumns`: one media file's facts, asked and waited for (this task drives the poster too: it may be the desktop's).
+pub fn selftest_media(mt: &crate::fs::vfs::MountTable, path: &str, size: u64, mtime: i64) -> af::Refresh {
+    use super::poster::{self, Facts};
+    let t0 = crate::arch::ms();
+    // the turns are counted too: a clock that stands still would not end this
+    for _ in 0..40_000_000u32 {
+        match poster::facts(&(path, size, mtime)) {
+            Facts::Wait if crate::arch::ms().saturating_sub(t0) > 20_000 => break,
+            Facts::Wait => {}
+            Facts::Made(lines) => return af::keep(mt, path, size, mtime, &lines),
+            Facts::No(why) | Facts::NoProgram(why) => return af::Refresh::Failed(why),
+        }
+        poster::service();
+        crate::arch::sched::yield_now();
+    }
+    af::Refresh::Failed("no-answer")
 }
 
 /// Re-read the listing (keeping the selected row) and repaint.

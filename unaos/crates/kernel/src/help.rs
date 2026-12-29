@@ -140,7 +140,7 @@ pub static DOCS: &[VerbDoc] = &[
     d("simmer", "system", "animate per-core load on every non-boot core (aarch64; refuses by name elsewhere)", "simmer", &["simmer"]),
     d("linux", "system", "run a static Linux x86_64 ELF through the Linux ABI shim and print its witness", "linux <path> [args...]", &["linux /apps/HELLO.LNX"]),
     // ── audio ──
-    d("play", "audio", "stream a WAV file to the sound device, or stop playback", "play <path.wav> | play stop", &["play /home/ann/TUNE.WAV", "play stop"]),
+    d("play", "audio", "open a film or a sound in Stria, or pause it", "play <file> | play stop", &["play /home/ann/TUNE.WAV", "play stop"]),
     // ── tests ──
     d("tests", "tests", "run a test by name, or all; alone it only lists them; refused before first-boot setup", "tests <name> | tests all | tests list", &["tests list", "tests helpdoc", "tests all"]),
     d("census", "tests", "start, stop or list the periodic samplers (all off at boot, R80)", "census list | census start <name>|all | census stop [<name>|all]", &["census list", "census start serial", "census stop"]), d("prof", "tests", "the sampling profiler: arm it on the timer interrupt, then read where the time went (off at boot, R80)", "prof [status] | prof start [hz] | prof stop | prof top [n] | prof dump | prof sys | prof tasks", &["prof start", "prof stop", "prof top 20", "prof tasks"]),

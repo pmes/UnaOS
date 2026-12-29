@@ -4654,7 +4654,7 @@ fn el0_session_home() -> Option<String> {
 // seven sites spelled (selfdiag `put_file`, bootwit / panicscreen / prefs `write_all`, trash `write_file`, the export, `tests
 // nle`'s fixture). VFSPUTONE (rmbp-ledger B964): every one is on it now (selfdiag / bootwit / panicscreen copies deleted,
 // prefs `write_all` and trash `write_file` one-line bindings), so the cfg is LIFTED: always compiled, x86_64 and aarch64.
-// (The line that held the `x86_64` + `videoplayer` cfg is this comment, so no line of the file moves.)
+// (A retired cfg's line is this comment, so no line of the file moves.)
 impl MountTable {
     /// `data` as the whole of `path`: a directory is refused, an existing file unlinked (FAT has no shrink), the file created
     /// and written from offset 0 (selfdiag's `put_file` semantics). The bytes written.

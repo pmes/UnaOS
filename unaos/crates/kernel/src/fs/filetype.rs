@@ -35,7 +35,7 @@ pub const TYPE_KEY: &str = una_abi::attr_keys::TYPE;
 pub use type_core::{
     by_extension, ext_of, looks_json, looks_markdown, looks_text, APP_JSON, AUDIO_AAC, AUDIO_AIFF, AUDIO_FLAC, AUDIO_MP4, AUDIO_MPEG, AUDIO_OGG,
     AUDIO_WAV, DIRECTORY, EXT_TABLE, GZIP, IMAGE_ARW, IMAGE_BMP, IMAGE_GIF, IMAGE_JPEG, IMAGE_PNG, IMAGE_QOI, IMAGE_SVG, IMAGE_TIFF, IMAGE_WEBP, LINUX_ELF, OCTET, TAR,
-    TEXT_MARKDOWN, TEXT_PLAIN, UNAOS_BIN, UNAOS_ELF, VIDEO_MATROSKA, VIDEO_MP4, VIDEO_WEBM,
+    TEXT_EDL, TEXT_MARKDOWN, TEXT_PLAIN, UNAOS_BIN, UNAOS_ELF, VIDEO_MATROSKA, VIDEO_MP4, VIDEO_WEBM,
 };
 pub const IMAGE_CR2: &str = pixel_core::raw::raw_core::MIME_CR2; // RAWCOLOR (B724): raw_core types a CR2 by its header
 pub const IMAGE_NEF: &str = pixel_core::raw::raw_core::MIME_NEF; // RAWCOLOR (B724): raw_core types a NEF by IFD0's Make
@@ -74,7 +74,7 @@ pub fn sniff(b: &[u8]) -> Option<&'static str> {
 /// overrule a weak answer. Pure.
 pub fn sniff_strength(b: &[u8]) -> Option<(&'static str, bool)> {
     if let Some(m) = sniff_core(b) {
-        let weak = matches!(m, TEXT_MARKDOWN | APP_JSON);
+        let weak = matches!(m, TEXT_MARKDOWN | APP_JSON | TEXT_EDL);
         return Some((m, !weak));
     }
     // Weak, and only for bytes that are not text: an ISO-BMFF head that opens with `free`/`mdat`/…, a bare frame sync.
@@ -108,7 +108,7 @@ fn sniff_core(b: &[u8]) -> Option<&'static str> {
 /// the name says so (a `.md` saved from the editor stays Markdown), else `text/plain`. Pure.
 pub fn saved_text_type(path: &str) -> &'static str {
     match by_extension(path) {
-        Some(m @ (TEXT_MARKDOWN | APP_JSON)) => m,
+        Some(m @ (TEXT_MARKDOWN | APP_JSON | TEXT_EDL)) => m,
         _ => TEXT_PLAIN,
     }
 }
@@ -147,6 +147,10 @@ pub fn type_of_checked(mt: &MountTable, path: &str) -> Result<(String, Source), 
             return Err(VfsError::Backend("short-read"));
         }
         if let Some((m, strong)) = sniff_strength(&head) {
+            // STRIACUT (SR10301): a cut list whose head names no title is plain text by its bytes; its name says what it is.
+            if m == TEXT_PLAIN && by_extension(path) == Some(TEXT_EDL) {
+                return Ok((String::from(TEXT_EDL), Source::Extension));
+            }
             // QUARRY2 (B336): the Markdown/JSON shapes are WEAK (a `# comment` config is not a
             // document) — a name the table types otherwise keeps its table type. OPENERS (B379): so is
             // every weak shape `sniff_strength` names (a bare frame sync, an ISO head without `ftyp`).
@@ -494,7 +498,7 @@ const ISO_MOOV_CAP: u64 = 4 << 20;
 /// `:: OPENERS: test_f=<present> typed=<n> unhandled=<n> -> PASS :: opened=<n> cores=<ok>/<n> owed=<list> ::`
 ///
 /// `unhandled` = a file with no type (`application/octet-stream`), or whose opener is not compiled into this
-/// build. A type the database itself gives `none` (video: no player in this tree) is OWED, named on the line,
+/// build. A type the database itself gives `none` is OWED, named on the line,
 /// and does not count as unhandled — it is typed, and the gap is the tree's, said by name. R80: a test, run
 /// only when asked.
 pub fn openers_witness(dir: &str, names: &[&str]) {
@@ -523,10 +527,10 @@ pub fn openers_witness(dir: &str, names: &[&str]) {
         let head = mt.read(&path, 0, core::cmp::min(st.size, SNIFF_LEN as u64) as usize).unwrap_or_default();
         let core: Option<(&str, bool)> = match handler.as_str() {
             "facet" => Some(("pixel_core", pixel_core::sniff(&head).is_some() || pixel_core::raw::is_raw(&head))),
-            "play" => Some(("audio_core", audio_core::sniff(&head) != audio_core::Format::Unknown)),
-            "player" if !m.starts_with("video/") => Some(match audio_core::route(&head) { Some(audio_core::Route::Demux) => ("demux_core", true), Some(_) => ("audio_core", true), None => ("audio_core", false) }), // SOUNDOPENERS (B500): a sound in the Player is audio_core's (its own reader, or demux_core for MP4/Matroska) — never the picture demuxer's alone
-            "player" => Some(("demux_core", demux_core::probe(&head).is_some())), // VIDEOPLAYER (B434): the Player's container core
             "textedit" | "fileview" | "markdown" | "json" => Some(("text", looks_text(&head))),
+            // STRIACUT (SR10301): film and sound open in a program; the shared cores it links must know the bytes.
+            _ if m.starts_with("video/") => Some(("demux_core", demux_core::probe(&head).is_some())),
+            _ if m.starts_with("audio/") => Some(("audio_core", audio_core::route(&head).is_some())),
             _ => None,
         };
         if handler != "none" {
