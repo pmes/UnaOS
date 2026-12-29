@@ -6,6 +6,7 @@
 use crate::decode::{round2, FrameState, Plane};
 use crate::obu::FrameHeader;
 use crate::tables::*;
+use crate::Result;
 
 struct Src<'p> {
     cur: &'p Plane,  // UpscaledCurrFrame
@@ -34,10 +35,10 @@ impl Src<'_> {
 }
 
 /// Returns LrFrame from UpscaledCurrFrame (`cur`) and UpscaledCdefFrame (`cdef`).
-pub fn lr_frame(fs: &FrameState, h: &FrameHeader, cur: &[Plane; 3], cdef: &[Plane; 3]) -> [Plane; 3] {
-    let mut out = [cdef[0].clone(), cdef[1].clone(), cdef[2].clone()];
+pub fn lr_frame(fs: &FrameState, h: &FrameHeader, cur: &[Plane; 3], cdef: &[Plane; 3]) -> Result<[Plane; 3]> {
+    let mut out = Plane::copies(cdef)?;
     if !h.uses_lr {
-        return out;
+        return Ok(out);
     }
     let mut y = 0;
     while y < h.frame_height as usize {
@@ -54,7 +55,7 @@ pub fn lr_frame(fs: &FrameState, h: &FrameHeader, cur: &[Plane; 3], cdef: &[Plan
         }
         y += MI_SIZE;
     }
-    out
+    Ok(out)
 }
 
 #[allow(clippy::too_many_arguments)]

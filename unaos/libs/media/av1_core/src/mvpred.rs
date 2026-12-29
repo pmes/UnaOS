@@ -8,7 +8,7 @@ use crate::modeinfo::has_newmv;
 use crate::obu::{get_relative_dist, FrameHeader, SequenceHeader};
 use crate::refs::{Mv, RefStore};
 use crate::tables::*;
-use alloc::vec;
+use crate::Result;
 
 const INVALID_MV: i32 = -(1 << 15);
 const INTRA: i32 = INTRA_FRAME as i32;
@@ -106,11 +106,11 @@ fn projection(seq: &SequenceHeader, h: &FrameHeader, refs: &RefStore, fs: &mut F
 }
 
 /// motion_field_estimation() (§7.9.1)
-pub fn motion_field_estimation(seq: &SequenceHeader, h: &FrameHeader, refs: &RefStore, fs: &mut FrameState) {
+pub fn motion_field_estimation(seq: &SequenceHeader, h: &FrameHeader, refs: &RefStore, fs: &mut FrameState) -> Result<()> {
     let w8 = fs.mi_cols >> 1;
     let h8 = fs.mi_rows >> 1;
     for rf in LAST_FRAME..=ALTREF_FRAME {
-        fs.motion_field_mvs[rf] = vec![[INVALID_MV, INVALID_MV]; w8 * h8];
+        fs.motion_field_mvs[rf] = crate::budget::filled(w8 * h8, [INVALID_MV, INVALID_MV])?;
     }
     let last_idx = h.ref_frame_idx[0];
     let cur_gold_order_hint = h.order_hints[GOLDEN_FRAME];
@@ -132,6 +132,7 @@ pub fn motion_field_estimation(seq: &SequenceHeader, h: &FrameHeader, refs: &Ref
     if ref_stamp >= 0 {
         projection(seq, h, refs, fs, LAST2_FRAME, -1);
     }
+    Ok(())
 }
 
 impl<'a, 'f> Dec<'a, 'f> {

@@ -3,6 +3,11 @@ cores, and what bounds it. "was" is 48f9cd707; no "was" means the bound was alre
 All four crates are `#![forbid(unsafe_code)]`, and yuv_core, the one crate they link, has no `unsafe` either: nothing reachable from
 stream bytes is unsafe.
 
+Two rules held throughout. The codec holds its OWN header: what a container said of the size is never asked. And a depth is not a bound:
+what is repeated is counted (macroblocks once a picture, tiles once a frame, every block's bits against the bytes that are left).
+READ means every line of the file was read for table indexes, neighbour accesses at a frame, tile or slice edge, vectors, offsets and loop
+bounds. Files that hold only constants (tables.rs, consts.rs) were read for their dimensions, not number by number.
+
 ## vp8_core (kernel by default, through pixel_core's lossy WebP; STRIA.ELF)
 
 VP8 (RFC 6386) has no levels: the caller's Budget is the only limit of a frame's area. Budget { max_pixels, max_bytes }, DEFAULT 64 Mpx and
@@ -33,6 +38,7 @@ yuv.rs to_rgba_within     width x height x 4            the budget (planes and R
 Left as they were, infallible, for a caller that has its own room: yuv::to_rgba, Yuv420::from_picture, Picture::to_i420 (sizes of a picture
 already held).
 Divisions: none by a stream's number.
+READ: decoder.rs, bool_decoder.rs (entropy), predict.rs (intra and inter), loopfilter.rs, idct.rs, yuv.rs, lib.rs, budget.rs.
 
 ## h264_core (STRIA.ELF, and the host's gneiss_pal; hevc_core and h264enc_core share parts. No kernel link in this tree)
 
@@ -77,3 +83,62 @@ nal.rs unescape       RBSP                              no longer than the unit,
 decoder.rs sei        payload type and size             `get` over the RBSP; HRD notes nobody takes stop at 4,096. was: no bound
 Parameter sets are kept beside the budget: 32 of at most 1.1 KB and 256 of at most 0.7 KB. avcC's sets are copied, no longer than it.
 Divisions: dist_scale_factor (asked), direct_8x8 and MaxDpbMbs (max(1)), frame_num % 2^n (n at least 4), cycle lengths (asked for 0).
+READ: decoder.rs, ps.rs, dpb.rs, nal.rs, bits.rs, picture.rs, mb.rs, cabac.rs and cavlc.rs (entropy), intra.rs, inter.rs, transform.rs,
+deblock.rs, lib.rs, budget.rs.
+
+## av1_core (STRIA.ELF, and the host's gneiss_pal: film and AVIF. No kernel link in this tree)
+
+Budget { max_pixels, max_bytes }, DEFAULT the area of level 6.2 (35,651,584) and 2 GiB. A refusal is Error::Unsupported(budget::OVER_BUDGET)
+(`Error::over_budget`). budget.rs `frame` counts, before the first buffer, the largest of the frame's stages: padded planes, 75 bytes a 4x4
+block of records, 14 more with projected motion, the filters' copies (one after CDEF, one or three more with super-resolution and restoration),
+the picture given out and its grain (stripes and image, 13 bytes a pixel at 4:2:0); to it come the references held (one in several slots
+counted once) and the pictures of the same call. tests/budget_av1.rs plays the film with the heap capped at its least budget.
+
+obu.rs compute_image_size  frame width x height         35,651,584, MaxPicSize of level 6.x (Annex A.3), on all three roads to a size.
+                                                        was: 65,536 x 65,536 (SR2071, 8.6 GB from 57 bytes). NOT SURE: seq_level_idx 31
+                                                        ("maximum parameters") has no limit in the text; such a frame is refused here
+obu.rs frame_size          size against the sequence's  NOT asked, though 6.8.4 requires it: libaom's super-resolution stream breaks it
+                                                        (704x528 in 704x522). The area and the budget hold the size
+decode.rs ref_fits         reference's size and format  2x and 1/16 a side (7.11.3.3), the sequence's subsampling and depth; asked of each
+                                                        block's references, since a header may name one no block uses. was: any ratio,
+                                                        the filter's rows counted by it (SR2071, 520 MB a block)
+decode.rs tile_group_range tg_start, tg_end             start is the next tile, end is not before it and under the frame's tiles (6.10.1).
+                                                        was: SR2071's panic; tiles given again and again; tiles never given
+obu.rs tile_info           tile columns and rows        64 each. was: 1,024 with their own widths
+obu.rs tile_info           context_update_tile_id       under the frame's tiles
+obu.rs grain_points        film grain points            14 and 10 at most, each value above the last (6.8.20). was: SR2071's division by 0
+obu.rs film_grain_params   film_grain_params_ref_idx    one of the frame's references
+decode.rs decode_partition chroma block of 4:2:2        BLOCK_INVALID is refused (6.10.4). was: index 22 in tables of 22, a panic from a
+                                                        random 4:2:2 tile
+symbol.rs past             a tile's bits                SymbolMaxBits under -14 is Truncated (8.2.4), asked after every block and tile.
+                                                        was: zeros for ever, a whole frame from one byte
+symbol.rs new              tile size                    at most i32::MAX / 8. was: overflow past 256 MB
+image.rs decode            show_existing_frame          each picture counted before it is made. was: a full copy for three bytes
+obu.rs Obus                OBUs of a unit               walked one at a time. was: a list, 16 times the bytes; the tile groups' list is
+                                                        now no longer than the tiles
+image.rs obus_colour       metadata OBUs                a list taken fallibly, at most some ten times the bytes
+decode.rs FrameState, Dec, mvpred.rs, filmgrain.rs, superres.rs, image.rs   buffers of a frame: all through `filled` or try_reserve
+inter.rs wedge_mask        master masks                 made once a frame. was: 24 KB made again for every wedge block
+decode.rs read_segment_id  segment id                   0..7, arrays of 8; predicted ids are minimums of the same
+decode.rs palettes         sizes 2..8, colours, caches  caches of 16, colours clamped to the depth, the colour map 64 x 64
+decode.rs coeffs           end of block, golomb         eob held to the block, golomb at most 32 bits, levels masked to 20 bits
+decode.rs contexts         above and left arrays        64 entries past the frame: a 128 block may overhang by 31
+decode.rs cdef_idx, delta q, delta lf                   3 bits; clamped 1..255 and -63..63
+mvpred.rs                  the stack of 10              8 at most from the scans; the extra search only under 2. Samples at most 8
+mvpred.rs projection       projected positions          inside the field and within 8 columns, else skipped; the divisor asked for > 0
+modeinfo.rs read_mv        vectors                      not refused past 2^14 (5.11.26 forbids it); every use is clamped, sums stay in i32
+inter.rs RefGeom           samples past the reference   rows and columns clamped into it, intra block copy into the decoded area
+inter.rs block_warp        filter offsets               only after setup_shear says the shear is in range; divisors are never 0 (the
+                                                        matrix's diagonal is 1 +- 1/8)
+inter.rs overlapped        neighbours                   inside the tile, sizes 2..16 blocks, masks up to 32
+predict.rs                 edges                        above and left clamped to the frame; 300 entries for at most 16 + 128
+transform.rs               quantisers, clamps           index clamped 0..255; coefficients clamped before each pass
+loopfilter.rs              samples across an edge       the filter is no longer than the transforms on both sides
+cdef.rs, restoration.rs, superres.rs                    each sample's row and column held to the frame or the stripe; units by min()
+Block scratch (up to 136 KB for a scaled 128 x 128) is taken infallibly; its size is the format's, not the stream's, and 2 MB of the count is
+for it. `planes_to_rgba` takes 4 bytes a pixel of a picture already held, infallibly.
+Time: a frame of the largest area can still be some hundred bytes (every block skipped), which the format allows; a caller that must answer in
+time has to count frames.
+Divisions: scale by the frame's own sides (at least 1), restoration units (64 or more), denominators 9..16, grain (now rising), DC by w + h.
+READ: every file of src/ but tables.rs: obu.rs, bits.rs, symbol.rs and cdf.rs (entropy), decode.rs, modeinfo.rs, mvpred.rs, predict.rs, inter.rs,
+transform.rs, loopfilter.rs, cdef.rs, restoration.rs, superres.rs, filmgrain.rs, image.rs, refs.rs, avif.rs, budget.rs.

@@ -4,14 +4,14 @@
 //! the CDF selection (context derivation) for every symbol read. Reconstruction calls into
 //! [`crate::predict`] and [`crate::transform`].
 
-use crate::bits::ceil_log2;
+use crate::bits::{ceil_log2, BitReader};
+use crate::budget::filled;
 use crate::cdf::CdfContext;
-use crate::obu::{FrameHeader, SequenceHeader};
-use crate::refs::{Mv, RefStore};
+use crate::obu::{FrameHeader, SequenceHeader, TileInfo};
+use crate::refs::{Mv, RefFrame, RefStore};
 use crate::symbol::SymbolDecoder;
 use crate::tables::*;
 use crate::{Error, Result};
-use alloc::vec;
 use alloc::vec::Vec;
 
 /// One plane of samples (CurrFrame[ plane ]), padded right/bottom so whole transform blocks that
@@ -25,8 +25,19 @@ pub struct Plane {
 }
 
 impl Plane {
-    pub fn new(w: usize, h: usize) -> Plane {
-        Plane { data: vec![0; w * h], stride: w, rows: h }
+    pub fn new(w: usize, h: usize) -> Result<Plane> {
+        let n = w.checked_mul(h).ok_or(Error::Unsupported(crate::budget::NO_MEMORY))?;
+        Ok(Plane { data: filled(n, 0)?, stride: w, rows: h })
+    }
+    /// A copy of a frame's three planes.
+    pub(crate) fn copies(p: &[Plane; 3]) -> Result<[Plane; 3]> {
+        let one = |p: &Plane| -> Result<Plane> {
+            let mut data = filled(0, 0)?;
+            data.try_reserve_exact(p.data.len()).map_err(|_| Error::Unsupported(crate::budget::NO_MEMORY))?;
+            data.extend_from_slice(&p.data);
+            Ok(Plane { data, stride: p.stride, rows: p.rows })
+        };
+        Ok([one(&p[0])?, one(&p[1])?, one(&p[2])?])
     }
     #[inline]
     pub fn get(&self, x: usize, y: usize) -> u16 {
@@ -153,37 +164,37 @@ pub struct ToolStats {
 }
 
 impl FrameState {
-    pub fn new(seq: &SequenceHeader, h: &FrameHeader) -> FrameState {
+    pub fn new(seq: &SequenceHeader, h: &FrameHeader) -> Result<FrameState> {
         let mi_rows = h.mi_rows as usize;
         let mi_cols = h.mi_cols as usize;
         let cc = &seq.color_config;
         let n = mi_rows * mi_cols;
         let (ssx, ssy) = (cc.subsampling_x as usize, cc.subsampling_y as usize);
-        // Pad by a full 128 superblock so transform blocks can overhang the coded area.
-        let lw = mi_cols * 4 + 160;
-        let lh = mi_rows * 4 + 160;
-        let mk = |p: usize| if p == 0 { Plane::new(lw, lh) } else { Plane::new((lw >> ssx) + 8, (lh >> ssy) + 8) };
-        FrameState {
+        let mk = |p: usize| {
+            let (w, h) = crate::budget::padded(mi_cols, mi_rows, (ssx, ssy), p);
+            Plane::new(w, h)
+        };
+        Ok(FrameState {
             mi_rows,
             mi_cols,
-            planes: [mk(0), mk(1), mk(2)],
+            planes: [mk(0)?, mk(1)?, mk(2)?],
             num_planes: cc.num_planes,
             ss_x: ssx,
             ss_y: ssy,
             bit_depth: cc.bit_depth,
-            y_modes: vec![0; n],
-            uv_modes: vec![0; n],
-            skips: vec![0; n],
-            tx_sizes: vec![0; n],
-            inter_tx_sizes: vec![0; n],
-            mi_sizes: vec![0; n],
-            segment_ids: vec![0; n],
-            palette_sizes: [vec![0; n], vec![0; n]],
-            palette_colors: [vec![[0; 8]; n], vec![[0; 8]; n]],
-            delta_lfs: vec![[0; 4]; n],
-            tx_types: vec![0; n],
-            lf_tx_sizes: [vec![0; n], vec![0; n], vec![0; n]],
-            cdef_idx: vec![CDEF_NONE; n + mi_cols * 32 + 64],
+            y_modes: filled(n, 0)?,
+            uv_modes: filled(n, 0)?,
+            skips: filled(n, 0)?,
+            tx_sizes: filled(n, 0)?,
+            inter_tx_sizes: filled(n, 0)?,
+            mi_sizes: filled(n, 0)?,
+            segment_ids: filled(n, 0)?,
+            palette_sizes: [filled(n, 0)?, filled(n, 0)?],
+            palette_colors: [filled(n, [0; 8])?, filled(n, [0; 8])?],
+            delta_lfs: filled(n, [0; 4])?,
+            tx_types: filled(n, 0)?,
+            lf_tx_sizes: [filled(n, 0)?, filled(n, 0)?, filled(n, 0)?],
+            cdef_idx: filled(n + mi_cols * 32 + 64, CDEF_NONE)?,
             lr_type: [Vec::new(), Vec::new(), Vec::new()],
             lr_wiener: [Vec::new(), Vec::new(), Vec::new()],
             lr_sgr_set: [Vec::new(), Vec::new(), Vec::new()],
@@ -191,19 +202,19 @@ impl FrameState {
             lr_unit_rows: [0; 3],
             lr_unit_cols: [0; 3],
             stats: ToolStats::default(),
-            ref_frames: vec![[REF_UNWRITTEN, -1]; n],
-            mvs: vec![[[0; 2]; 2]; n],
-            is_inters: vec![0; n],
-            skip_modes: vec![0; n],
-            interp_filters: vec![[0; 2]; n],
-            comp_group_idxs: vec![0; n],
-            compound_idxs: vec![0; n],
+            ref_frames: filled(n, [REF_UNWRITTEN, -1])?,
+            mvs: filled(n, [[0; 2]; 2])?,
+            is_inters: filled(n, 0)?,
+            skip_modes: filled(n, 0)?,
+            interp_filters: filled(n, [0; 2])?,
+            comp_group_idxs: filled(n, 0)?,
+            compound_idxs: filled(n, 0)?,
             motion_field_mvs: Default::default(),
-            prev_segment_ids: vec![0; n],
+            prev_segment_ids: filled(n, 0)?,
             frame_width: h.frame_width,
             frame_height: h.frame_height,
             upscaled_width: h.upscaled_width,
-        }
+        })
     }
     #[inline]
     pub fn mi(&self, row: usize, col: usize) -> usize {
@@ -338,6 +349,40 @@ pub struct Dec<'a, 'f> {
     pub inter_round1: u32,
     pub inter_post_round: u32,
     pub is_inter_intra: bool,
+    /// TileNum: the tile the next tile group must start with (§6.10.1), so each tile is decoded once.
+    pub(crate) next_tile: u32,
+    /// Whether each ref_frame_idx[ i ] may predict this frame ([`ref_fits`]).
+    pub(crate) ref_fits: [bool; REFS_PER_FRAME],
+    /// MasterMask (§7.11.3.11), made at the first wedge of the frame.
+    pub(crate) wedge_masters: Vec<[[u8; 64]; 64]>,
+}
+
+/// The bitstream conformance rules on a reference (§7.11.3.3, §7.20): not over twice the frame's size on a side and not
+/// under a sixteenth of it, and of the sequence's sample format. An encoder may leave a reference that breaks them in a
+/// header as long as no block uses it, so they are asked of the blocks.
+fn ref_fits(seq: &SequenceHeader, h: &FrameHeader, f: &RefFrame) -> bool {
+    let cc = &seq.color_config;
+    2 * h.frame_width >= f.upscaled_width
+        && 2 * h.frame_height >= f.frame_height
+        && h.frame_width <= 16 * f.upscaled_width
+        && h.frame_height <= 16 * f.frame_height
+        && (f.subsampling_x, f.subsampling_y, f.bit_depth) == (cc.subsampling_x, cc.subsampling_y, cc.bit_depth)
+}
+
+/// tg_start and tg_end of a tile group whose first tile must be `next` (§5.11.1): the groups name the frame's tiles in
+/// order, each once.
+pub(crate) fn tile_group_range(r: &mut BitReader, ti: &TileInfo, next: u32) -> Result<(u32, u32)> {
+    let num_tiles = ti.tile_cols * ti.tile_rows;
+    let (start, end) = if num_tiles > 1 && r.flag()? {
+        let tile_bits = ti.tile_cols_log2 + ti.tile_rows_log2;
+        (r.f(tile_bits)?, r.f(tile_bits)?)
+    } else {
+        (0, num_tiles - 1)
+    };
+    if start != next || end < start || end >= num_tiles {
+        return Err(Error::Invalid("tile group"));
+    }
+    Ok((start, end))
 }
 
 macro_rules! sym {
@@ -475,16 +520,16 @@ impl<'a, 'f> Dec<'a, 'f> {
         filters: crate::image::Filters,
         refs: &'f RefStore,
         frame_cdf: CdfContext,
-    ) -> Self {
+    ) -> Result<Self> {
         static DUMMY: [u8; 2] = [0, 0];
         let mi_cols = fs.mi_cols;
         let mi_rows = fs.mi_rows;
-        Dec {
+        Ok(Dec {
             seq,
             hdr,
             fs,
             cdf: CdfContext::for_tile(&frame_cdf),
-            sd: SymbolDecoder::new(&DUMMY, true).unwrap(),
+            sd: SymbolDecoder::new(&DUMMY, true)?,
             mi_row_start: 0,
             mi_row_end: 0,
             mi_col_start: 0,
@@ -492,10 +537,10 @@ impl<'a, 'f> Dec<'a, 'f> {
             current_q_index: hdr.base_q_idx as i32,
             delta_lf: [0; 4],
             read_deltas: false,
-            above_level_ctx: [vec![0; mi_cols + 64], vec![0; mi_cols + 64], vec![0; mi_cols + 64]],
-            above_dc_ctx: [vec![0; mi_cols + 64], vec![0; mi_cols + 64], vec![0; mi_cols + 64]],
-            left_level_ctx: [vec![0; mi_rows + 64], vec![0; mi_rows + 64], vec![0; mi_rows + 64]],
-            left_dc_ctx: [vec![0; mi_rows + 64], vec![0; mi_rows + 64], vec![0; mi_rows + 64]],
+            above_level_ctx: [filled(mi_cols + 64, 0)?, filled(mi_cols + 64, 0)?, filled(mi_cols + 64, 0)?],
+            above_dc_ctx: [filled(mi_cols + 64, 0)?, filled(mi_cols + 64, 0)?, filled(mi_cols + 64, 0)?],
+            left_level_ctx: [filled(mi_rows + 64, 0)?, filled(mi_rows + 64, 0)?, filled(mi_rows + 64, 0)?],
+            left_dc_ctx: [filled(mi_rows + 64, 0)?, filled(mi_rows + 64, 0)?, filled(mi_rows + 64, 0)?],
             block_decoded: [[[false; 34]; 34]; 3],
             ref_sgr_xqd: [[0; 2]; 3],
             ref_lr_wiener: [[[0; 3]; 2]; 3],
@@ -523,8 +568,8 @@ impl<'a, 'f> Dec<'a, 'f> {
             palette_colors_y: [0; 8],
             palette_colors_u: [0; 8],
             palette_colors_v: [0; 8],
-            color_map_y: vec![0; 64 * 64],
-            color_map_uv: vec![0; 64 * 64],
+            color_map_y: filled(64 * 64, 0)?,
+            color_map_uv: filled(64 * 64, 0)?,
             tx_size: 0,
             max_luma_w: 0,
             max_luma_h: 0,
@@ -576,20 +621,23 @@ impl<'a, 'f> Dec<'a, 'f> {
             above_intra: false,
             left_single: false,
             above_single: false,
-            above_seg_pred_context: vec![0; mi_cols + 64],
-            left_seg_pred_context: vec![0; mi_rows + 64],
-            mask: vec![0; 128 * 128],
+            above_seg_pred_context: filled(mi_cols + 64, 0)?,
+            left_seg_pred_context: filled(mi_rows + 64, 0)?,
+            mask: filled(128 * 128, 0)?,
             fwd_weight: 0,
             bck_weight: 0,
             inter_round0: 3,
             inter_round1: 11,
             inter_post_round: 0,
             is_inter_intra: false,
-        }
+            next_tile: 0,
+            ref_fits: hdr.ref_frame_idx.map(|i| refs.frames[i].as_ref().is_some_and(|f| ref_fits(seq, hdr, f))),
+            wedge_masters: Vec::new(),
+        })
     }
 
     /// Set up loop-restoration unit storage (§5.9.20 lr_params' consequences).
-    pub fn init_lr(&mut self) {
+    pub fn init_lr(&mut self) -> Result<()> {
         let h = self.hdr;
         for plane in 0..self.fs.num_planes {
             if h.frame_restoration_type[plane] == RESTORE_NONE as u32 {
@@ -601,28 +649,20 @@ impl<'a, 'f> Dec<'a, 'f> {
             let cols = count_units_in_frame(unit_size, round2(h.upscaled_width as i64, sx) as u32) as usize;
             self.fs.lr_unit_rows[plane] = rows;
             self.fs.lr_unit_cols[plane] = cols;
-            self.fs.lr_type[plane] = vec![0; rows * cols];
-            self.fs.lr_wiener[plane] = vec![[[0; 3]; 2]; rows * cols];
-            self.fs.lr_sgr_set[plane] = vec![0; rows * cols];
-            self.fs.lr_sgr_xqd[plane] = vec![[0; 2]; rows * cols];
+            self.fs.lr_type[plane] = filled(rows * cols, 0)?;
+            self.fs.lr_wiener[plane] = filled(rows * cols, [[0; 3]; 2])?;
+            self.fs.lr_sgr_set[plane] = filled(rows * cols, 0)?;
+            self.fs.lr_sgr_xqd[plane] = filled(rows * cols, [0; 2])?;
         }
+        Ok(())
     }
 
     /// tile_group_obu( sz ) for the bytes after the frame header (§5.11.1).
     pub fn decode_tile_group(&mut self, data: &'a [u8]) -> Result<bool> {
         let ti = &self.hdr.tile_info;
         let num_tiles = ti.tile_cols * ti.tile_rows;
-        let mut r = crate::bits::BitReader::new(data);
-        let mut tile_start_and_end_present_flag = false;
-        if num_tiles > 1 {
-            tile_start_and_end_present_flag = r.flag()?;
-        }
-        let (tg_start, tg_end) = if num_tiles == 1 || !tile_start_and_end_present_flag {
-            (0, num_tiles - 1)
-        } else {
-            let tile_bits = ti.tile_cols_log2 + ti.tile_rows_log2;
-            (r.f(tile_bits)?, r.f(tile_bits)?)
-        };
+        let mut r = BitReader::new(data);
+        let (tg_start, tg_end) = tile_group_range(&mut r, ti, self.next_tile)?;
         r.byte_alignment()?;
         let mut off = r.byte_pos();
         let mut sz = data.len() - off;
@@ -667,6 +707,7 @@ impl<'a, 'f> Dec<'a, 'f> {
             }
             off += tile_size;
         }
+        self.next_tile = tg_end + 1;
         Ok(tg_end == num_tiles - 1)
     }
 
@@ -711,6 +752,9 @@ impl<'a, 'f> Dec<'a, 'f> {
                 c += sb_size4;
             }
             r += sb_size4;
+        }
+        if self.sd.past() {
+            return Err(Error::Truncated);
         }
         Ok(())
     }
@@ -928,6 +972,10 @@ impl<'a, 'f> Dec<'a, 'f> {
         };
         let sub_size = PARTITION_SUBSIZE[partition][b_size] as usize;
         let split_size = PARTITION_SUBSIZE[PARTITION_SPLIT][b_size] as usize;
+        // §6.10.4: get_plane_residual_size( subSize, 1 ) is never BLOCK_INVALID (4:2:2 has no such chroma block)
+        if SUBSAMPLED_SIZE[sub_size][self.fs.ss_x][self.fs.ss_y] as usize == BLOCK_INVALID {
+            return Err(Error::Invalid("chroma block size"));
+        }
         let (hb, qb) = (half_block4x4, quarter_block4x4);
         match partition {
             PARTITION_NONE => self.decode_block(r, c, sub_size)?,
@@ -1059,6 +1107,9 @@ impl<'a, 'f> Dec<'a, 'f> {
             self.reset_block_context(bw4, bh4);
         }
         let is_compound = self.ref_frame[1] > INTRA_FRAME as i32;
+        if self.ref_frame.iter().any(|&f| f > INTRA_FRAME as i32 && !self.ref_fits[f as usize - LAST_FRAME]) {
+            return Err(Error::Invalid("reference size or format"));
+        }
         let rows = bh4.min(self.fs.mi_rows - r);
         let cols = bw4.min(self.fs.mi_cols - c);
         for y in 0..rows {
@@ -1100,6 +1151,9 @@ impl<'a, 'f> Dec<'a, 'f> {
                 self.fs.palette_colors[1][i] = self.palette_colors_u;
                 self.fs.delta_lfs[i] = [self.delta_lf[0] as i8, self.delta_lf[1] as i8, self.delta_lf[2] as i8, self.delta_lf[3] as i8];
             }
+        }
+        if self.sd.past() {
+            return Err(Error::Truncated);
         }
         Ok(())
     }

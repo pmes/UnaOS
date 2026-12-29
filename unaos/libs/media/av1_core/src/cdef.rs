@@ -5,9 +5,10 @@ use crate::bits::floor_log2;
 use crate::decode::{FrameState, Plane, CDEF_NONE};
 use crate::obu::FrameHeader;
 use crate::tables::*;
+use crate::Result;
 
-pub fn cdef_frame(fs: &FrameState, h: &FrameHeader) -> [Plane; 3] {
-    let mut out = [fs.planes[0].clone(), fs.planes[1].clone(), fs.planes[2].clone()];
+pub fn cdef_frame(fs: &FrameState, h: &FrameHeader) -> Result<[Plane; 3]> {
+    let mut out = Plane::copies(&fs.planes)?;
     let step4 = NUM_4X4_BLOCKS_WIDE[BLOCK_8X8] as usize;
     let cdef_size4 = NUM_4X4_BLOCKS_WIDE[BLOCK_64X64] as usize;
     let cdef_mask4 = !(cdef_size4 - 1);
@@ -23,7 +24,7 @@ pub fn cdef_frame(fs: &FrameState, h: &FrameHeader) -> [Plane; 3] {
         }
         r += step4;
     }
-    out
+    Ok(out)
 }
 
 fn cdef_block(fs: &FrameState, h: &FrameHeader, out: &mut [Plane; 3], r: usize, c: usize, idx: i8) {

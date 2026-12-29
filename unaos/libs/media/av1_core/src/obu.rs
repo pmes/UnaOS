@@ -29,40 +29,64 @@ pub struct Obu<'a> {
     pub payload: &'a [u8],
 }
 
+/// The OBUs of a low-overhead stream (§5.2), one at a time: an OBU can be two bytes long, and a list of them many times the
+/// stream. The first one that does not fit is the last item.
+#[derive(Clone)]
+pub struct Obus<'a> {
+    data: &'a [u8],
+}
+
+/// Walk a low-overhead OBU stream.
+pub fn obus(data: &[u8]) -> Obus<'_> {
+    Obus { data }
+}
+
+impl<'a> Iterator for Obus<'a> {
+    type Item = Result<Obu<'a>>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.data.is_empty() {
+            return None;
+        }
+        match first_obu(self.data) {
+            Ok((o, end)) => {
+                self.data = &self.data[end..];
+                Some(Ok(o))
+            }
+            Err(e) => {
+                self.data = &[];
+                Some(Err(e))
+            }
+        }
+    }
+}
+
+/// The OBU at the start of `data` (never empty) and where it ends.
+fn first_obu(data: &[u8]) -> Result<(Obu<'_>, usize)> {
+    let mut r = BitReader::new(data);
+    let forbidden = r.f(1)?;
+    if forbidden != 0 {
+        return Err(Error::Invalid("obu_forbidden_bit"));
+    }
+    let obu_type = r.f(4)? as u8;
+    let ext = r.flag()?;
+    let has_size = r.flag()?;
+    let _reserved = r.f(1)?;
+    let (mut tid, mut sid) = (0, 0);
+    if ext {
+        tid = r.f(3)? as u8;
+        sid = r.f(2)? as u8;
+        r.f(3)?;
+    }
+    let size = if has_size { usize::try_from(r.leb128()?).map_err(|_| Error::Truncated)? } else { data.len() - 1 - ext as usize };
+    let start = r.byte_pos();
+    let end = start.checked_add(size).filter(|&e| e <= data.len()).ok_or(Error::Truncated)?;
+    Ok((Obu { obu_type, temporal_id: tid, spatial_id: sid, has_extension: ext, payload: &data[start..end] }, end))
+}
+
 /// Split a low-overhead OBU stream (§5.2) into OBUs.
 pub fn split_obus(data: &[u8]) -> Result<Vec<Obu<'_>>> {
-    let mut out = Vec::new();
-    let mut off = 0usize;
-    while off < data.len() {
-        let mut r = BitReader::new(&data[off..]);
-        let forbidden = r.f(1)?;
-        if forbidden != 0 {
-            return Err(Error::Invalid("obu_forbidden_bit"));
-        }
-        let obu_type = r.f(4)? as u8;
-        let ext = r.flag()?;
-        let has_size = r.flag()?;
-        let _reserved = r.f(1)?;
-        let (mut tid, mut sid) = (0, 0);
-        if ext {
-            tid = r.f(3)? as u8;
-            sid = r.f(2)? as u8;
-            r.f(3)?;
-        }
-        let size = if has_size {
-            r.leb128()? as usize
-        } else {
-            data.len() - off - 1 - ext as usize
-        };
-        let start = off + r.byte_pos();
-        let end = start.checked_add(size).ok_or(Error::Truncated)?;
-        if end > data.len() {
-            return Err(Error::Truncated);
-        }
-        out.push(Obu { obu_type, temporal_id: tid, spatial_id: sid, has_extension: ext, payload: &data[start..end] });
-        off = end;
-    }
-    Ok(out)
+    obus(data).collect()
 }
 
 /// §5.5.2 color_config (+ §6.4.2 semantics).
@@ -821,7 +845,7 @@ pub fn parse_frame_header_with_refs(
                 render_size(&mut r, &mut h)?;
             } else {
                 superres_params(&mut r, seq, &mut h)?;
-                compute_image_size(&mut h);
+                compute_image_size(&mut h)?;
             }
         } else {
             frame_size(&mut r, seq, &mut h)?;
@@ -1247,19 +1271,24 @@ fn frame_size(r: &mut BitReader, seq: &SequenceHeader, h: &mut FrameHeader) -> R
     if h.frame_size_override_flag {
         h.frame_width = r.f(seq.frame_width_bits_minus_1 as u32 + 1)? + 1;
         h.frame_height = r.f(seq.frame_height_bits_minus_1 as u32 + 1)? + 1;
+        // §6.8.4 holds both to the sequence's largest; not asked, since libaom's own super-resolution stream breaks it by the
+        // rounding of the height (704x528 in a sequence of 704x522). The level's area and the budget hold every size.
     } else {
         h.frame_width = seq.max_frame_width_minus_1 + 1;
         h.frame_height = seq.max_frame_height_minus_1 + 1;
     }
     superres_params(r, seq, h)?;
-    compute_image_size(h);
-    Ok(())
+    compute_image_size(h)
 }
 
-/// compute_image_size() (§5.9.9)
-fn compute_image_size(h: &mut FrameHeader) {
+/// compute_image_size() (§5.9.9), for a frame no level is too small for (Annex A.3).
+fn compute_image_size(h: &mut FrameHeader) -> Result<()> {
+    if h.upscaled_width as u64 * h.frame_height as u64 > crate::budget::MAX_FRAME_AREA {
+        return Err(Error::Invalid("frame past the highest level"));
+    }
     h.mi_cols = 2 * ((h.frame_width + 7) >> 3);
     h.mi_rows = 2 * ((h.frame_height + 7) >> 3);
+    Ok(())
 }
 
 fn render_size(r: &mut BitReader, h: &mut FrameHeader) -> Result<()> {
@@ -1318,6 +1347,9 @@ fn tile_info(r: &mut BitReader, seq: &SequenceHeader, h: &FrameHeader) -> Result
         let mut widest_tile_sb = 0;
         let mut start_sb = 0;
         while start_sb < sb_cols {
+            if t.mi_col_starts.len() == MAX_TILE_COLS {
+                return Err(Error::Invalid("tile columns"));
+            }
             t.mi_col_starts.push(start_sb << sb_shift);
             let max_width = (sb_cols - start_sb).min(max_tile_width_sb);
             let size_sb = r.ns(max_width)? + 1;
@@ -1335,6 +1367,9 @@ fn tile_info(r: &mut BitReader, seq: &SequenceHeader, h: &FrameHeader) -> Result
         let max_tile_height_sb = (max_tile_area_sb / widest_tile_sb).max(1);
         let mut start_sb = 0;
         while start_sb < sb_rows {
+            if t.mi_row_starts.len() == MAX_TILE_ROWS {
+                return Err(Error::Invalid("tile rows"));
+            }
             t.mi_row_starts.push(start_sb << sb_shift);
             let max_height = (sb_rows - start_sb).min(max_tile_height_sb);
             let size_sb = r.ns(max_height)? + 1;
@@ -1346,11 +1381,32 @@ fn tile_info(r: &mut BitReader, seq: &SequenceHeader, h: &FrameHeader) -> Result
     }
     if t.tile_cols_log2 > 0 || t.tile_rows_log2 > 0 {
         t.context_update_tile_id = r.f(t.tile_rows_log2 + t.tile_cols_log2)?;
+        if t.context_update_tile_id >= t.tile_cols * t.tile_rows {
+            return Err(Error::Invalid("context_update_tile_id"));
+        }
         t.tile_size_bytes = r.f(2)? + 1;
     } else {
         t.context_update_tile_id = 0;
     }
     Ok(t)
+}
+
+/// The points of one scaling function (§6.8.20): at most `most`, each value above the one before.
+fn grain_points(r: &mut BitReader, most: u32) -> Result<(u8, Vec<u8>, Vec<u8>)> {
+    let n = r.f(4)?;
+    if n > most {
+        return Err(Error::Invalid("film grain points"));
+    }
+    let (mut value, mut scaling) = (Vec::new(), Vec::new());
+    for _ in 0..n {
+        let v = r.f(8)? as u8;
+        if value.last().is_some_and(|&p| p >= v) {
+            return Err(Error::Invalid("film grain points"));
+        }
+        value.push(v);
+        scaling.push(r.f(8)? as u8);
+    }
+    Ok((n as u8, value, scaling))
 }
 
 fn film_grain_params(r: &mut BitReader, seq: &SequenceHeader, h: &mut FrameHeader, refs: &RefStore) -> Result<()> {
@@ -1369,34 +1425,25 @@ fn film_grain_params(r: &mut BitReader, seq: &SequenceHeader, h: &mut FrameHeade
     if !g.update_grain {
         let film_grain_params_ref_idx = r.f(3)? as usize;
         let temp_grain_seed = g.grain_seed;
-        // load_grain_params( film_grain_params_ref_idx )
+        // load_grain_params( film_grain_params_ref_idx ), of a reference of this frame (§6.8.20)
+        if !h.ref_frame_idx.contains(&film_grain_params_ref_idx) {
+            return Err(Error::Invalid("film_grain_params_ref_idx"));
+        }
         let f = refs.frames[film_grain_params_ref_idx].as_ref().ok_or(Error::Invalid("film_grain_params_ref_idx slot empty"))?;
         g = f.film_grain.clone();
         g.grain_seed = temp_grain_seed;
         h.film_grain = g;
         return Ok(());
     }
-    g.num_y_points = r.f(4)? as u8;
-    for _ in 0..g.num_y_points {
-        g.point_y_value.push(r.f(8)? as u8);
-        g.point_y_scaling.push(r.f(8)? as u8);
-    }
+    (g.num_y_points, g.point_y_value, g.point_y_scaling) = grain_points(r, 14)?;
     let cc = &seq.color_config;
     g.chroma_scaling_from_luma = if cc.mono_chrome { false } else { r.flag()? };
     if cc.mono_chrome || g.chroma_scaling_from_luma || (cc.subsampling_x == 1 && cc.subsampling_y == 1 && g.num_y_points == 0) {
         g.num_cb_points = 0;
         g.num_cr_points = 0;
     } else {
-        g.num_cb_points = r.f(4)? as u8;
-        for _ in 0..g.num_cb_points {
-            g.point_cb_value.push(r.f(8)? as u8);
-            g.point_cb_scaling.push(r.f(8)? as u8);
-        }
-        g.num_cr_points = r.f(4)? as u8;
-        for _ in 0..g.num_cr_points {
-            g.point_cr_value.push(r.f(8)? as u8);
-            g.point_cr_scaling.push(r.f(8)? as u8);
-        }
+        (g.num_cb_points, g.point_cb_value, g.point_cb_scaling) = grain_points(r, 10)?;
+        (g.num_cr_points, g.point_cr_value, g.point_cr_scaling) = grain_points(r, 10)?;
     }
     g.grain_scaling_minus_8 = r.f(2)? as u8;
     g.ar_coeff_lag = r.f(2)? as u8;

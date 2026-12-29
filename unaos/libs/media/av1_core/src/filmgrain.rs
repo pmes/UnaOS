@@ -6,6 +6,8 @@
 
 use crate::obu::FilmGrainParams;
 use crate::tables::GAUSSIAN_SEQUENCE;
+use crate::budget::filled;
+use crate::Result;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -40,7 +42,7 @@ pub fn apply(
     y: &mut [u16],
     u: &mut [u16],
     v: &mut [u16],
-) {
+) -> Result<()> {
     let num_planes = if mono { 1 } else { 3 };
     let grain_center = 128i32 << (bit_depth - 8);
     let grain_min = -grain_center;
@@ -174,7 +176,10 @@ pub fn apply(
     let stripes = (h + 1) / 2 / 16 + 2;
     let sw = [w + 64, (w >> sub_x) + 64, (w >> sub_x) + 64];
     let sh = [34usize, 34 >> sub_y, 34 >> sub_y];
-    let mut noise_stripe: Vec<[Vec<i32>; 3]> = (0..stripes).map(|_| [vec![0; sw[0] * sh[0]], vec![0; sw[1] * sh[1]], vec![0; sw[2] * sh[2]]]).collect();
+    let mut noise_stripe: Vec<[Vec<i32>; 3]> = Vec::with_capacity(stripes);
+    for _ in 0..stripes {
+        noise_stripe.push([filled(sw[0] * sh[0], 0)?, filled(sw[1] * sh[1], 0)?, filled(sw[2] * sh[2], 0)?]);
+    }
     let mut luma_num = 0usize;
     let mut yy = 0usize;
     while yy < (h + 1) / 2 {
@@ -233,7 +238,7 @@ pub fn apply(
         let pw = (w + psx) >> psx;
         let ph = (h + psy) >> psy;
         let stride = sw[plane];
-        let mut img = vec![0i32; pw * ph];
+        let mut img = filled(pw * ph, 0i32)?;
         for y2 in 0..ph {
             let ln = y2 >> (5 - psy);
             let i = y2 - (ln << (5 - psy));
@@ -314,6 +319,7 @@ pub fn apply(
             }
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]

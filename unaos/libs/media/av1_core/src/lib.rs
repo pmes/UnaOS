@@ -21,6 +21,7 @@
 //! | [`loopfilter`]| §7.14 deblocking                                             |
 //! | [`cdef`]      | §7.15 CDEF                                                   |
 //! | [`restoration`]| §7.17 loop restoration (Wiener, self-guided)               |
+//! | [`budget`]    | what one decoder may hold (CODECSIZE SR10632)                |
 //! | [`image`]     | Y'CbCr → RGBA and the `decode_item_planes` item decode       |
 //!
 //! What is NOT decoded yet (owed, see docs/dev/evidence/media-1004/AVCODEC2.md): superres
@@ -33,6 +34,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod avif;
+pub mod budget;
 pub mod bits;
 pub mod cdef;
 pub mod cdf;
@@ -52,6 +54,7 @@ pub mod symbol;
 pub mod tables;
 pub mod transform;
 
+pub use budget::Budget;
 pub use image::Image;
 
 /// Every way a decode can fail.
@@ -72,6 +75,13 @@ impl core::fmt::Display for Error {
             Error::Invalid(s) => write!(f, "invalid: {s}"),
             Error::Unsupported(s) => write!(f, "unsupported: {s}"),
         }
+    }
+}
+
+impl Error {
+    /// The frame was refused for its size against the caller's [`Budget`], not for what it says.
+    pub fn over_budget(&self) -> bool {
+        *self == Error::Unsupported(budget::OVER_BUDGET)
     }
 }
 

@@ -91,7 +91,10 @@ fn block_shape(bsize: usize) -> usize {
 
 /// WedgeMasks[ bsize ][ sign ][ wedge ] written into `out` (stride 128).
 pub fn wedge_mask(bsize: usize, sign: usize, wedge: usize, out: &mut [u8]) {
-    let m = master_masks();
+    wedge_mask_from(&master_masks(), bsize, sign, wedge, out)
+}
+
+fn wedge_mask_from(m: &[[[u8; 64]; 64]], bsize: usize, sign: usize, wedge: usize, out: &mut [u8]) {
     let w = 4 * NUM_4X4_BLOCKS_WIDE[bsize] as usize;
     let h = 4 * NUM_4X4_BLOCKS_HIGH[bsize] as usize;
     let cb = WEDGE_CODEBOOK[block_shape(bsize)][wedge];
@@ -476,7 +479,10 @@ impl<'a, 'f> Dec<'a, 'f> {
         // masks
         if self.compound_type == COMPOUND_WEDGE && plane == 0 {
             let mut m = core::mem::take(&mut self.mask);
-            wedge_mask(self.mi_size, self.wedge_sign, self.wedge_index, &mut m);
+            if self.wedge_masters.is_empty() {
+                self.wedge_masters = master_masks();
+            }
+            wedge_mask_from(&self.wedge_masters, self.mi_size, self.wedge_sign, self.wedge_index, &mut m);
             self.mask = m;
         } else if self.compound_type == COMPOUND_INTRA {
             self.intra_mode_variant_mask(w, h);
