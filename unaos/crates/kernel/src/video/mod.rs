@@ -1228,14 +1228,11 @@ pub mod desktopbuild;
 pub mod capture;
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
 pub mod loginitems;
-// DIALOG (B395, MACPARITY rows 23/34): THE alert widget (app-modal, sheets, the power confirms) and the one-line toast NOTIFY grows from. Same gate as crystal; at the tail so no line above moves.
+// DIALOG (B395, MACPARITY rows 23/34): THE alert widget (app-modal, sheets, the power confirms). Same gate as crystal; at the tail so no line above moves.
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
 pub mod dialog;
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-pub mod toast; #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] pub mod notify; #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] pub mod notifypane; // NOTIFYPANE (B435): the per-app rules, the DND schedule, the alert sound. NOTIFY (B418, MACPARITY row 24): the stack, the Center, the bell's count — the toast's queue grows into it. Same-line fold, code before comment.
-// BEZEL (B405, MACPARITY row 26): the brightness / volume bezel — a compositor draw (the toast's row), armed by the keys. Same gate as brightkeys; at the tail so no line above moves.
-#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-pub mod bezel;
+pub mod notifypane; // NOTIFYPANE (B435): Settings' per-app rules and Do Not Disturb. What a post becomes on the glass is the desktop program's (`crates/user-elessar`), over `postbox`.
 // PANICSCREEN (B406, MACPARITY row 37, R95): the plain panic screen, the panic log, the restart. At the tail so no line above moves.
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 pub mod panicscreen;
@@ -1253,11 +1250,11 @@ pub mod launcher;
 pub mod mediakeys;
 
 /// NOTIFY (B418): post a notification from anywhere (a driver, the net stack, the panic marker) — QUEUE ONLY, no heap,
-/// no `wm`; a no-op on a build without the notification module. `act` is a `notify::ACT_*` code (0 = no button).
+/// no `wm`; a no-op on a build without the notification module. `act` is a `postbox::ACT_*` code (0 = no button).
 #[allow(unused_variables)]
 pub fn notify(app: &[u8], title: &[u8], line: &[u8], label: &[u8], act: u8, arg: &[u8]) -> bool {
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-    return notify::post_full(app, title, line, label, act, arg);
+    return postbox::post_full(app, title, line, label, act, arg);
     #[allow(unreachable_code)]
     false
 }
@@ -1297,3 +1294,11 @@ pub mod look; #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_
 
 // STOPSCREEN (LEDGER SR10306): the words on the glass when the machine dies. At the tail so no line above moves.
 pub mod stopscreen;
+// WMCAP (SHELLPLAT "Elessar", SR10297): the desktop program's capability — holder record, pin, `SYS_SHELL`, the wake word.
+// Compiled on every image (the spawn door's refusal and the -EACCES answer); the holder half is the desktop builds'.
+pub mod wmcap;
+#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+pub mod elessarapp;
+// POSTBOX (SHELLPLAT S3): the posts' queue, journal and actions, and the desktop program's side of them.
+#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+pub mod postbox;

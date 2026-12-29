@@ -3839,11 +3839,12 @@ pub fn keyboot_report() -> KbReport {
 /// KEYBOOT2 — the WORKER half (`login::kb_compute`, on `login-submit`): read the target's key slot (the root's two
 /// sectors through `handle_read`, before the KDF; the lent RAM volume's first 1 KiB), run the ONE Argon2id (or the
 /// words' HKDF) with interrupts live, and park the unwrapped key for [`keyboot_bind`]. `Fs(KeySlot(KeyRefused))` for a
-/// wrong key (the slot's MAC), `Fs(KeySlot(BadRecovery))` for words that fail their checksum.
-pub fn keyboot_unwrap(u: &::unafs::Unlock<'_>) -> Result<(), MountError> {
+/// wrong key (the slot's MAC), `Fs(KeySlot(BadRecovery))` for words that fail their checksum. `mine` is asked under the
+/// parked key's lock: a submit that was dropped parks nothing (`Busy`, the key wiped here) and takes no newer one's key.
+pub fn keyboot_unwrap(u: &::unafs::Unlock<'_>, mine: &dyn Fn() -> bool) -> Result<(), MountError> {
     KB_MASKED_MAX_US.store(0, Ordering::Relaxed);
     kb_report(|r| *r = KB_REPORT0);
-    let stale = kb_masked(|| KB_PENDING.lock().take());
+    let stale = kb_masked(|| { let mut g = KB_PENDING.lock(); if mine() { g.take() } else { None } });
     drop(stale); // a key a released submit never bound: wiped
     let t = crate::arch::ms();
     let ram = kb_masked(|| {
@@ -3897,7 +3898,12 @@ pub fn keyboot_unwrap(u: &::unafs::Unlock<'_>) -> Result<(), MountError> {
         r.outcome = outcome;
     });
     let key = key.map_err(|e| MountError::Fs(FileSystemError::KeySlot(e)))?;
-    kb_masked(move || *KB_PENDING.lock() = Some((target, key)));
+    let mut parked = Some((target, key));
+    kb_masked(|| { let mut g = KB_PENDING.lock(); if mine() { *g = parked.take(); } });
+    if parked.is_some() {
+        serial_println!("[keyboot] key dropped reason=submit-gone");
+        return Err(MountError::Busy);
+    }
     Ok(())
 }
 
@@ -4205,7 +4211,7 @@ pub mod diskfull {
         LAST_TOAST_MS.store(now, Ordering::Relaxed);
         TOASTS.fetch_add(1, Ordering::Relaxed);
         #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-        let how = if crate::video::notify::disk_full(vol, kb / 1024, &crate::fs::trash::trash_dir()) { "posted" } else { "dropped" };
+        let how = if crate::video::postbox::disk_full(vol, kb / 1024, &crate::fs::trash::trash_dir()) { "posted" } else { "dropped" };
         #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
         let how = "headless";
         serial_println!("[fs] full toast vol={} free_mb={} -> {}", vol, kb / 1024, how);

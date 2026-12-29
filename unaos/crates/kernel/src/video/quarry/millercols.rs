@@ -70,6 +70,10 @@ static SAID: crate::sync::Mutex<(usize, String)> = crate::sync::Mutex::new((0, S
 
 /// QUARRYIO (B660): listings the painter missed in [`LCACHE`], read on the next service pass.
 static WANT_LS: crate::sync::Mutex<Vec<String>> = crate::sync::Mutex::new(Vec::new());
+pub(super) fn session_end() {
+    *WANT.lock() = None;
+    WANT_LS.lock().clear();
+}
 
 /// A directory's rows, sorted and de-duplicated as the list pane sorts them by default. QUARRYIO (B660): inside
 /// Quarry's paint it answers from the cache only — a miss paints the pane empty and is read on the service pass.

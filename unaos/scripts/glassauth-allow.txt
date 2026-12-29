@@ -70,6 +70,11 @@ shell.rs|volume_identity_is_medium_derived|table|2|a fixture: its own files, or 
 shell.rs|x86bind_test|table|1|a fixture: its own files, or volume names; no person's file is shown
 shell.rs|x86bind_witness|table|1|a boot witness: which volume is the root
 video/colour.rs|from_file|table|1|K4 (R8): the machine's own display profile, a machine pref
+video/elessarapp.rs|apps_wait|table|1|a fixture: is `/apps` there yet; no file is read
+video/elessarapp.rs|elessar_selftest|table|1|a fixture: reads the machine's own test program from `/apps`
+video/elessarapp.rs|login_selftest|principal|1|a fixture: plants one file in the home of an account it makes itself
+video/elessarapp.rs|login_selftest|table|1|a fixture: finds the home of an account it makes itself
+video/elessarapp.rs|wmcap_selftest|table|1|a fixture: reads the machine's own test program from `/apps`
 video/facet.rs|imgview_selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
 video/facet_anim.rs|selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
 video/facet_raw.rs|selftest|Actor::kernel|1|a fixture: its own files, or volume names; no person's file is shown
@@ -162,3 +167,5 @@ video/textedit.rs|selftest|principal|1|a fixture: its own files, or volume names
 video/textedit.rs|selftest|table|4|a fixture: its own files, or volume names; no person's file is shown
 video/wallpaper.rs|load_default|Actor::kernel|1|K9: the machine's own /WALL.PNG
 video/wallpaper.rs|probe|table|1|K9: is any volume mounted yet
+video/wmcap.rs|apps_bound|table|1|is `/apps` there yet; no file is read
+video/wmcap.rs|image|table|1|the desktop program's own image, which is started only when its digest is the one this kernel was built with

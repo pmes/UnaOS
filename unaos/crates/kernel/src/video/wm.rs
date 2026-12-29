@@ -227,7 +227,7 @@ pub(super) struct Window {
     /// read ~400 MB of kernel memory and paint kernel bytes onto the panel (`put_pixel` clips WRITES,
     /// never the source READ).
     surf_len: usize, /* BIGWIN: the `surface::SurfRun` this row shows (0 = the surface is not a run: a record slot, a kernel buffer). `resizable`: its program answers a size past the surface (`WIN_F_RESIZABLE`). `frame`: the content box in PANEL pixels while a drag holds it past the surface, `(0, 0)` = none, and `frame_sc` the scale the row has without it ([`content_extent`]). `told`: the last size its ring was given. */
-    run: usize, resizable: bool, frame: (usize, usize), frame_sc: usize, told: u32, pub(super) scale: usize,
+    run: usize, band: u8 /* LAYERS (SR10297): 0 = no layer, else `SHELL_BAND_*` (`layers.rs`) */, resizable: bool, frame: (usize, usize), frame_sc: usize, told: u32, pub(super) scale: usize,
     /// SURFHOLD (SR10304) — `surface::FORGIVE_SEQ` when `surf` was first shown (`SurfRun::pub_seq`, for a heap surface).
     pub_seq: u64,
     /// WCD-TENANT (SR10304) — which window this is: ids are reused, this is not (29 bits, see [`wcd_cell`]).
@@ -294,7 +294,7 @@ impl Window {
             h: 0,
             stride: 0,
             surf: 0,
-            surf_len: 0, run: 0, resizable: false, frame: (0, 0), frame_sc: 1, told: 0, pub_seq: 0,
+            surf_len: 0, run: 0, band: 0, resizable: false, frame: (0, 0), frame_sc: 1, told: 0, pub_seq: 0,
             #[cfg(feature = "witness")]
             born: 0,
             scale: 1,
@@ -19845,8 +19845,8 @@ fn draw_window(
 ) -> bool {
     // `stride`/`scale` are divisors below and `surf_len` bounds the reads, so all four are checked
     // here rather than trusted from the row.
-    if r.surf == 0 || r.w == 0 || r.h == 0 || r.scale == 0 || r.stride < 4 || r.surf_len == 0 {
-        return false;
+    if r.surf == 0 || r.w == 0 || r.h == 0 || r.scale == 0 || r.stride < 4 || r.surf_len == 0 || (r.compat && r.owner_asid != 0 && !r.presented) {
+        return false; // LAYERS (SR10297): the last clause: a layer is on the glass from its first present, never before
     }
     let info = fb.info();
     let (pw, ph) = (info.width, info.height);
@@ -20911,6 +20911,12 @@ fn paint_window(
     // app's dimensions.
     let cols = vis_cols.min(r.stride / 4);
     let rows = vis_rows.min(r.surf_len / r.stride);
+    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    if r.band != 0 {
+        layers::paint(dst, r, ox, oy, cols, rows); // LAYERS (SR10297): ARGB over the veil, 1:1
+        comp_mark(r.id, mk + PW_EXIT);
+        return;
+    }
 
     let cx = r.x.saturating_sub(ox);
     // WC-M — signed, for the same reason `lby` is: the content's first rows are above a later band.
@@ -29490,6 +29496,10 @@ static MODAL_LAST: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32
 /// Name the row that must stay topmost until [`clear_modal_top`] (the login screen or the alert).
 pub fn set_modal_top(id: WinId) {
     MODAL_WIN.store(id, core::sync::atomic::Ordering::Release);
+    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    if layers::any() {
+        reassert_modal_top(&mut table(), WIN_NONE); // LAYERS (SR10297): a layer that is up already stands over every window's z
+    }
 }
 
 /// Release the ceiling — CAS-guarded so a stale close cannot drop a newer modal's pin.
@@ -29505,10 +29515,15 @@ fn reassert_modal_top(t: &mut Table, except_id: WinId) -> u32 {
     if m == except_id { MODAL_LAST.store(2, core::sync::atomic::Ordering::Relaxed); return 0; }
     let slot = (m as usize).wrapping_sub(1);
     if slot >= slots() || !t.rows[slot].used || t.rows[slot].id != m { MODAL_LAST.store(3, core::sync::atomic::Ordering::Relaxed); return 0; }
-    let top = t.rows.iter().filter(|r| r.used && !r.compat && r.id != m).map(|r| r.z).max().unwrap_or(0);
+    let top = t.rows.iter().filter(|r| r.used && (!r.compat || r.band != 0) && r.id != m).map(|r| r.z).max().unwrap_or(0);
     if t.rows[slot].z > top { MODAL_LAST.store(4, core::sync::atomic::Ordering::Relaxed); return 0; }
     MODAL_LAST.store(5, core::sync::atomic::Ordering::Relaxed);
-    let z = t.next_z;
+    #[allow(unused_mut)]
+    let mut z = t.next_z;
+    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    if layers::raised(t) {
+        z |= layers::Z_MODAL; // LAYERS (SR10297): the bit above every layer's
+    }
     t.next_z = t.next_z.wrapping_add(1).max(1);
     t.rows[slot].z = z;
     t.rows[slot].damage_all();
@@ -34649,7 +34664,14 @@ pub mod surface {
     /// The bounds, the ask and the mint `SYS_WIN_CREATE2` and `SYS_WIN_RESURFACE` share: `min(ask, edge)` per axis,
     /// asked of the budget before any frame is taken. `w`, `h` non-zero. Call with no lock held.
     pub fn negotiate(slot: usize, w: u64, h: u64) -> Result<Minted, i64> {
-        let (ew, eh) = content_edge_max();
+        negotiate_to(slot, w, h, content_edge_max())
+    }
+    /// The panel: a layer's edge (it has no chrome). `None` while there is no panel.
+    pub fn panel_edge() -> Option<(u32, u32)> {
+        let fb = *super::super::WRITER.lock();
+        fb.is_ready().then(|| (fb.info().width as u32, fb.info().height as u32))
+    }
+    pub fn negotiate_to(slot: usize, w: u64, h: u64, (ew, eh): (u32, u32)) -> Result<Minted, i64> {
         let (w, h) = (w.min(ew as u64) as u32, h.min(eh as u64) as u32); // clamped as u64, before any narrowing
         let bytes = run_size(w as u64 * 4 * h as u64);
         let what = || What::Surface { w, h };
@@ -34755,6 +34777,13 @@ pub mod surface {
             bind(id, owner, run, resizable);
         }
         id
+    }
+    /// `run` is about to be a layer's: its bytes for the row.
+    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    pub(super) fn publish_as_layer(run: usize) -> (usize, usize, usize, usize) {
+        publish(run);
+        let r = get(run);
+        (r.pa as usize, (r.pages * PAGE) as usize, r.w as usize, r.h as usize)
     }
     fn bind(id: WinId, owner: u64, run: usize, resizable: bool) -> bool {
         let fb = *super::super::WRITER.lock();
@@ -35597,3 +35626,7 @@ fn open_count(r: &Window, enter: bool) -> bool {
 pub fn windows_open() -> bool {
     OPEN_ROWS.load(core::sync::atomic::Ordering::SeqCst) != 0
 }
+// LAYERS (SHELLPLAT "Elessar" S4, LEDGER SR10297, BP-video-42): the desktop program's surfaces. A child module, for the row.
+#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+#[path = "layers.rs"]
+pub mod layers;

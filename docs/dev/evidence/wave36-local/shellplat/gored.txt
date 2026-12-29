@@ -1,0 +1,279 @@
+# Go-red, after the focused read of 09a788d57: two x86 boots of one mutated kernel (the second allowed by the coordinator).
+
+## x86 kernel d (8c4649129): Log Out does not drop the submit in flight and `apply_unlock` does not ask for the session (C1); no alert is kept over a Log Out (C2).
+## In this copy only, not committed: the SOCK-2, SOCK-3, SOCK-4 and zeolite fixtures are taken out, for the network-stack deadlock of the QUEUE row.
+## seen: `inflight=unlock-down` (the lock opened after the Log Out, nobody logged in, no screen up) and `dialogs=fail`; every other field ok.
+6303: :: ELESSAR: holder=1 pin=ok others=eacces spawn=eacces verb30=einval flip=refused posts=4 shown=3 waited=1 badge=ok flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok locked=ok nopress=ok rules=ok hover=ok unsaved=ok -> PASS :: hang_ms=2170 readback=72 wrong
+6310: [users] logout epoch=33 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+6317: [dialog] ended title=Card in use reason=logout
+6333: [login] logged out — screen returns
+6337: [login] screen open window=1 box=440x334 at (420,155) modal=true power_row=1
+6368: [login] submit on=worker NO OUTCOME after 0 ms — the form is released (INPUTSTALL M5)
+6385: [login] submit n=8 kind=user came late -> dropped (the form had given up on it)
+6388: [login] submit kdf_ms=220 adduser_ms=0 on=worker input_blocked_ms=0 kind=user masked_ms=0 masked_by=- on_cpu=2 pump_cpu=5
+6409: [login] submit kdf_ms=240 adduser_ms=0 on=worker input_blocked_ms=0 kind=user masked_ms=0 masked_by=- on_cpu=2 pump_cpu=5
+6419: [login] screen open window=2 box=440x334 at (420,155) modal=true power_row=1
+6423: [login] screen locked user=elother (the session stays open; nothing swept)
+6425: [lock] enter cause=key windows_hidden=0
+6457: [users] logout epoch=34 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+6464: [login] logged out — screen returns
+6472: [login] screen open window=1 box=440x334 at (420,155) modal=true power_row=1
+6474: [lock] lifted reason=no-session
+6475: [login] submit kdf_ms=328 adduser_ms=0 on=worker input_blocked_ms=0 kind=unlock masked_ms=0 masked_by=- on_cpu=2 pump_cpu=5
+6476: [login] unlocked user=elother
+6485: [login] screen open window=1 box=440x334 at (420,155) modal=true power_row=1
+6512: [login] submit kdf_ms=268 adduser_ms=0 on=worker input_blocked_ms=0 kind=user masked_ms=0 masked_by=- on_cpu=2 pump_cpu=5
+6589: [dialog] ended title=Card in use reason=logout
+6590: [dialog] ended title=Files set aside reason=logout
+6674: [users] logout epoch=35 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+6680: [dialog] ended title=Storage read-only reason=logout
+6690: [login] logged out — screen returns
+6698: [login] screen open window=1 box=440x334 at (420,155) modal=true power_row=1
+6765: [login] submit kdf_ms=425 adduser_ms=0 on=worker input_blocked_ms=0 kind=user masked_ms=0 masked_by=- on_cpu=2 pump_cpu=5
+6875: :: ELESSAR-LOGIN: slow=ok inflight=unlock-down login=ok start=ok cards=ok logout=ok order=ok dialogs=fail shot=ok relogin=ok restart=ok kept=0 stored=ok -> FAIL :: rows=0 posts=0 waiting=0 shot_of=Some(1275501)/1275501 opens=Some("pixel_core-unknown-format")/S
+6887: :: DOCKGONE: vacates=0 paints=0 present=1 ends=2 ends_px=35620 -> PASS ::
+6906: :: DOCKRUN: tiles=8 running=1 pinned=7 raise=ok quit=ok menu_drawn=1 -> PASS ::
+
+## its first boot, with only the zeolite-resolver fixture taken out: NO RESULT. The same deadlock, under SOCK-4, before the login leg.
+6200: [lock] held-too-long name=e1000.rs:1070 at=e1000.rs:1324 by=207@cpu2 ms=53 waiters=1
+6251: :: SOCK-4: transferable sockets FAIL — grantor=0x0 grantee=0x0 used=0 snap=true cleared=false kernel=false killed=0 done=0 (want 0xf/0x1f/1/true/true/true/0/2) ::
+6263: [lock] held-too-long name=e1000.rs:1070 at=e1000.rs:1324 by=207@cpu2 ms=30315 waiters=2
+6264: [lock] held-too-long name=smolnet.rs:480 at=smolnet.rs:833 by=261@cpu2 ms=30314 waiters=1
+6328: [lock] held-too-long name=e1000.rs:1070 at=e1000.rs:1324 by=207@cpu2 ms=90575 waiters=2
+
+## never seen red: the two guards of C1 one without the other, the password-change half of `inflight` (the leg stops at the first), `door_post` and `keyboot_unwrap` for a submit that is gone, the wipes (nothing reads the memory back), the low-battery notices owed again, everything of the owed-answers sweep (no leg)
+
+## the mutations
+'drop': ('video/login.rs','    drop_submit();\n',''),
+'unlockq': ('video/login.rs','    if !LOCKED.load(Ordering::Relaxed) || !session_is(n) {\n        serial_println!("[login] unlock dropped','    if false {\n        serial_println!("[login] unlock dropped'),
+'once': ('video/dialog.rs','        if d.keep.is_some() {','        if false && d.keep.is_some() {'),
+'sock2': ('arch/x86_64/syscall.rs','    sock2_launcher(demo_cpu);\n','    let _ = sock2_launcher;\n'),
+'sock3': ('arch/x86_64/syscall.rs','    sock3_launcher(demo_cpu);\n','    let _ = sock3_launcher;\n'),
+'sock4': ('arch/x86_64/syscall.rs','    sock4_launcher(demo_cpu);\n','    let _ = sock4_launcher;\n'),
+'zeolite': ('arch/x86_64/syscall.rs','    zeolite_launcher(demo_cpu);\n','    let _ = zeolite_launcher;\n'),
+
+# Go-red, after the review of d20f456d0: three x86 kernels, several mutations each (the run budget), each of them red in its own field.
+
+## x86 kernel a (11f407f60): `live` and `claim` always say yes (a submit has no number); an answer no longer carries the poster's tenancy
+## seen: `slow=fail`, POSTBOX `answer=fail`. login, start, cards, kept and stored fail after it because the given-up worker's person was logged in when the test went on: that is the fault itself, not five legs.
+2283: :: POSTBOX: noisy=16 quiet=2 read_first=ok then_oldest=ok named=ok answer=fail queue=ok rate=ok reserve=ok -> FAIL ::
+3184: :: DOCKGONE: -> SKIP :: reason=no-desktop (the furniture is built at login)
+4182: :: DOCKRUN: -> SKIP :: reason=no-desktop (the furniture is built at login)
+6723: :: ELESSAR-LOGIN: slow=fail login=fail start=fail cards=fail logout=ok order=ok dialogs=ok shot=ok relogin=ok restart=ok kept=1 stored=fail -> FAIL :: rows=0 posts=0 waiting=0 shot_of=Some(1275121)/1275121 opens=Some("vfs-enoent")/Some("vfs-enoent")
+6727: :: DOCKGONE: vacates=0 paints=0 present=1 ends=2 ends_px=35620 -> PASS ::
+6754: :: DOCKRUN: tiles=8 running=1 pinned=7 raise=ok quit=no menu_drawn=1 -> FAIL ::
+
+## x86 kernel b (245dcf9a7): `session_end` not called; `Eye::person` = the kernel's eyes. NO RESULT: the lane stopped at a deadlock in the network stack before the login leg (QUEUE); both mutations went into kernel c.
+1040: :: PUMPWEDGE: age_ms=8570 last_step=store-services holder=- rehome=none deaths=0 -> SEEN :: pump=16@cpu5 passes=1 wedges=1 bound_ms=2000 heap_holder=none heap_spin_ms=0 fixture=1
+5162: :: PUMPWEDGE: age_ms=2036 last_step=root-pass holder=- rehome=none deaths=0 -> FAIL :: pump=16@cpu5 passes=2 wedges=2 bound_ms=2000 heap_holder=none heap_spin_ms=0
+6152: [lock] held-too-long name=e1000.rs:1070 at=e1000.rs:1324 by=209@cpu2 ms=78 waiters=1
+6165: :: PUMPWEDGE: age_ms=2153 last_step=net holder=- rehome=wedge(pump=209@cpu2) deaths=1 -> FAIL :: pump=209@cpu2 passes=1295 wedges=3 bound_ms=2000 heap_holder=none heap_spin_ms=0
+6185: :: PUMPWEDGE: age_ms=2012 last_step=net holder=e1000.rs:209@cpu2 rehome=wedge(pump=263@cpu3) deaths=2 -> FAIL :: pump=263@cpu3 passes=1296 wedges=4 bound_ms=2000 heap_holder=none heap_spin_ms=0
+6220: [lock] held-too-long name=e1000.rs:1070 at=e1000.rs:1324 by=209@cpu2 ms=29032 waiters=2
+6221: [lock] held-too-long name=smolnet.rs:480 at=smolnet.rs:833 by=260@cpu2 ms=29032 waiters=1
+6287: [lock] held-too-long name=e1000.rs:1070 at=e1000.rs:1324 by=209@cpu2 ms=89040 waiters=2
+6288: [lock] held-too-long name=smolnet.rs:480 at=smolnet.rs:833 by=260@cpu2 ms=89039 waiters=1
+6352: [lock] held-too-long name=e1000.rs:1070 at=e1000.rs:1324 by=209@cpu2 ms=149046 waiters=2
+6353: [lock] held-too-long name=smolnet.rs:480 at=smolnet.rs:833 by=260@cpu2 ms=149046 waiters=1
+6417: [lock] held-too-long name=e1000.rs:1070 at=e1000.rs:1324 by=209@cpu2 ms=209053 waiters=2
+6418: [lock] held-too-long name=smolnet.rs:480 at=smolnet.rs:833 by=260@cpu2 ms=209053 waiters=1
+6482: [lock] held-too-long name=e1000.rs:1070 at=e1000.rs:1324 by=209@cpu2 ms=269073 waiters=2
+6483: [lock] held-too-long name=smolnet.rs:480 at=smolnet.rs:833 by=260@cpu2 ms=269072 waiters=1
+
+## x86 kernel c (245dcf9a7): the two of b, and: `forget_all_but` keeps another person's posts; a screenshot's post carries whoever is there when it ends. The zeolite-resolver fixture is not spawned, so the deadlock of b cannot happen.
+## seen: `logout=fail` (session_end), `stored=fail` (Eye::person), `kept=1` (the filter: a new session forgets all but its own posts even with session_end gone), `shot=fail` (stamped 0, asked by 1275426). Every other field ok.
+2262: :: POSTBOX: noisy=16 quiet=2 read_first=ok then_oldest=ok named=ok answer=ok queue=ok rate=ok reserve=ok -> PASS ::
+3162: :: DOCKGONE: -> SKIP :: reason=no-desktop (the furniture is built at login)
+4161: :: DOCKRUN: -> SKIP :: reason=no-desktop (the furniture is built at login)
+6119: :: ELESSAR: holder=1 pin=ok others=eacces spawn=eacces verb30=einval flip=refused posts=4 shown=3 waited=1 badge=ok flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok locked=ok nopress=ok rules=ok hover=ok unsaved=ok -> PASS :: hang_ms=2071 readback=72 wrong=0 words=102 gone=ok end=ok
+6485: :: ELESSAR-LOGIN: slow=ok login=ok start=ok cards=ok logout=fail order=ok dialogs=ok shot=fail relogin=ok restart=ok kept=1 stored=fail -> FAIL :: rows=0 posts=5 waiting=0 shot_of=Some(0)/1275426 opens=Some("pixel_core-unknown-format")/Some("pixel_core-unknown-format")
+6493: :: DOCKGONE: vacates=0 paints=0 present=1 ends=2 ends_px=35620 -> PASS ::
+6513: :: DOCKRUN: tiles=8 running=1 pinned=7 raise=ok quit=ok menu_drawn=1 -> PASS ::
+
+## never seen red: `dialogs`, the refusal with nobody logged in (it is part of `stored`), Delete as the person, the stored sound in quiet hours, an Empty Trash or a file asked for and dropped at Log Out
+
+## mutations
+'keep': ('video/wmcap.rs','            crate::video::postbox::session_end();\n',''),
+'live': ('video/login.rs','    LIVE.load(Ordering::Acquire) >> 1 == n as u64\n','    n != u32::MAX\n'),
+'claim': ('video/login.rs','    n == 0 || LIVE.compare_exchange(w, w | 1','    n != u32::MAX || LIVE.compare_exchange(w, w | 1'),
+'answer': ('video/dialog.rs','    if super::postbox::tenancy(owner) != tenancy {','    if super::postbox::tenancy(owner) != tenancy && false {'),
+'eye': ('video/facet.rs','Eye { who: crate::fs::pathauth::at_glass(), ..Eye::kernel() }','Eye::kernel()'),
+'filter': ('video/postbox.rs','Some(w) if n.who == 0 || n.who == w => {','Some(w) if true => {'),
+'shotwho': ('video/prtscr.rs','crate::video::postbox::post_for(shot.who, b"system"','crate::video::postbox::post_for(person(), b"system"'),
+
+# Go-red, first part: after the review of ced2eab78. Eight kernels, ONE mutation each: six on 73bcdd467, release on 4d3ee1d9f, logout on 265d78dc3; the mutations are at the end of this part.
+# The Pi boots stop at the verdict they were built for; the x86 lanes ran their 480 s wall.
+
+## Pi raspi4b, end: the test's end leaves the program running
+929: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
+1733: :: ELESSAR: holder=1 pin=ok others=n/a spawn=n/a verb30=n/a flip=refused posts=4 shown=3 waited=1 badge=ok flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok locked=ok nopress=ok rules=ok hover=ok unsaved=ok -> FAIL :: hang_ms=2528 readback=72 wrong=0 words=74 gone=ok end=fail
+
+## Pi raspi4b, closed: an ending program's layers are not closed with its windows
+942: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=fail -> FAIL ::
+
+## Pi raspi4b, forgetpi: the slot's teardown does not call wmcap::forget
+946: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
+1738: :: ELESSAR: holder=1 pin=ok others=n/a spawn=n/a verb30=n/a flip=refused posts=4 shown=3 waited=1 badge=fail flicker=0 restack=1 hang=fail gap=fail bezel=fail alert=fail locked=ok nopress=ok rules=fail hover=fail unsaved=fail -> FAIL :: hang_ms=2100 readback=72 wrong=0 words=74 gone=ok end=fail
+
+## Pi raspi4b, locked: a locked glass is not asked about
+934: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
+1762: :: ELESSAR: holder=1 pin=ok others=n/a spawn=n/a verb30=n/a flip=refused posts=4 shown=3 waited=1 badge=fail flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok locked=fail nopress=ok rules=ok hover=ok unsaved=ok -> FAIL :: hang_ms=2290 readback=72 wrong=0 words=74 gone=ok end=ok
+
+## Pi raspi4b, nopress: a post's action asks for no press
+940: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
+1781: :: ELESSAR: holder=1 pin=ok others=n/a spawn=n/a verb30=n/a flip=refused posts=4 shown=3 waited=1 badge=fail flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok locked=ok nopress=fail rules=ok hover=ok unsaved=ok -> FAIL :: hang_ms=2403 readback=72 wrong=0 words=74 gone=ok end=ok
+
+## Pi raspi4b, release: a release whose layer has gone is told to nobody (this was the code until 3aaa7c279)
+941: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
+1792: :: ELESSAR: holder=1 pin=ok others=n/a spawn=n/a verb30=n/a flip=refused posts=4 shown=3 waited=1 badge=fail flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok locked=ok nopress=ok rules=ok hover=ok unsaved=ok -> FAIL :: hang_ms=2899 readback=72 wrong=0 words=74 gone=fail end=ok
+
+## x86, control: the bus refuses `ls` as a verb
+2297: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
+5880: :: WMCAP: pin=ok flip=pin-mismatch nopin=unpinned others=eacces spawn=eacces door=1 verb30=einval control=fail bits=0x1f -> FAIL ::
+6290: :: ELESSAR: holder=1 pin=ok others=eacces spawn=eacces verb30=einval flip=refused posts=4 shown=3 waited=1 badge=ok flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok locked=ok nopress=ok rules=ok hover=ok unsaved=ok -> PASS :: hang_ms=2070 readback=72 wrong=0 words=102 gone=ok end=ok
+6817: :: ELESSAR-LOGIN: login=ok start=ok cards=ok logout=ok relogin=ok restart=ok kept=0 -> PASS :: rows=0 posts=0 waiting=0
+
+## x86, logout: Log Out does not end the program (the sweep of the session does, one step late)
+2282: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
+5856: :: WMCAP: pin=ok flip=pin-mismatch nopin=unpinned others=eacces spawn=eacces door=1 verb30=einval control=ok bits=0x3f -> PASS ::
+6009: [elessar] exit cause=hang uptime_ms=7940
+6242: [elessar] exit cause=fixture uptime_ms=14724
+6243: :: ELESSAR: holder=1 pin=ok others=eacces spawn=eacces verb30=einval flip=refused posts=4 shown=3 waited=1 badge=ok flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok locked=ok nopress=ok rules=ok hover=ok unsaved=ok -> PASS :: hang_ms=2157 readback=72 wrong=0 words=102 gone=ok end=ok
+6244: [postbox] forgotten posts=10 waiting=0 reason=logout
+6245: [users] logout epoch=33 ended=0 windows=0 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+6624: [postbox] forgotten posts=4 waiting=1 reason=logout
+6629: [users] logout epoch=34 ended=1 windows=3 (SO37: stamps from the closed session are refused; M3: its programs are ended first)
+6731: :: ELESSAR-LOGIN: login=ok start=ok cards=ok logout=ok order=fail relogin=ok restart=ok kept=0 -> FAIL :: rows=0 posts=0 waiting=0
+
+Read: end -> ELESSAR end · closed -> LAYERS closed · forgetpi -> ELESSAR hang (no second start: the old holder still counts) and every leg after it · locked -> ELESSAR locked · nopress -> ELESSAR nopress · release -> ELESSAR center (badge); its gone=fail is the inherited grab, cured by 265d78dc3 · control -> WMCAP control · logout -> ELESSAR-LOGIN order.
+badge=fail in `locked` and `nopress` is not theirs: another fixture had pressed a card, and the lost release (cured by 3aaa7c279) made the program ignore the press beside the Center.
+`logout` on 73bcdd467 SURVIVED (ELESSAR-LOGIN PASS): the leg had no `order=` field then; 4d3ee1d9f gave it one. A second try stopped at the LOCKXCORE fixture, long before a session (serial line 731 of a 480 s wall): no result, run again.
+Never seen red by a mutation: WMCAP pin · POSTBOX named, answer, rate, reserve · ELESSAR holder, pin, flicker, rules, hover, unsaved (the last three and stack were red in x86 lanes while the fixture was wrong) · ELESSAR-LOGIN login, start, cards, logout, relogin, restart, kept · PATHAUTH's per-name listing filter (no leg).
+
+## mutations (key: file, old text, new text)
+ 'end': ('video/wmcap.rs','        if pid != 0 {\n            finish(pid, owner);\n            said_exit(why, born);','        if pid != 0 && why != "fixture" {\n            finish(pid, owner);\n            said_exit(why, born);'),
+ 'logout': ('video/wmcap.rs','        if pid != 0 {\n            finish(pid, owner);\n            said_exit(why, born);','        if pid != 0 && why != "logout" {\n            finish(pid, owner);\n            said_exit(why, born);'),
+ 'release': ('video/layers.rs','holder().filter(|_| mask == 0)','holder().filter(|_| false)'),
+ 'closed': ('video/wm.rs','            if r.used && r.owner_asid == owner_asid {\n','            if r.used && r.owner_asid == owner_asid && r.band == 0 {\n'),
+ 'forgetpi': ('arch/aarch64/syscall.rs','crate::video::wmcap::forget(asid);',''),
+ 'locked': ('video/wmcap.rs','if !word.is_empty() && locked() {','if !word.is_empty() && locked() && false {'),
+ 'nopress': ('video/wmcap.rs','una_abi::SHELL_OP_POST_ACT if !layers::pressed_within(PRESENCE_MS) => {','una_abi::SHELL_OP_POST_ACT if false => {'),
+ 'control': ('bus.rs','        BUS_VERB_LS | BUS_VERB_CAT | BUS_VERB_CP','        BUS_VERB_CAT | BUS_VERB_CP'),
+
+
+# Second part: before the review (4f0fa5173 and earlier)
+# Go-red. Three mutated kernels, each carrying several mutations at once, and the pin gate. Mutations: at the end of this file.
+A field's cause is the mutation that names its rule; with several in one kernel a field can also be red from another one, so
+this is "each field was seen red", not one kernel per field.
+
+## pin gate (scripts/elessar-pin.sh)
+# as built
+ELESSAR pin: ok sha256=eb1de8a3d76fee1688f36bfc7c7674673e86e7f86d2826b44d94665de4204c43
+rc=0
+# one bit of the staged program moved
+ELESSAR pin: RED: ELESSAR pin missing or stale in k.elf (staged 05d85544a882470edbb2ebb67c72961156b94d0ce0ee8ba9804d8edbcf8de097)
+rc=1
+# the program not staged
+ELESSAR pin: RED: a desktop kernel and no none.elf
+rc=1
+# a kernel without a desktop, the program staged beside it
+ELESSAR pin: RED: e.elf is staged beside a kernel with no desktop
+rc=1
+
+## kernel 1, x86
+:: POSTBOX: noisy=18 quiet=2 read_first=fail then_oldest=fail named=ok queue=fail -> FAIL ::
+:: LAYERS: clamp=ok others=fail unseen=fail hit=ok through=fail modal=fail held_move=fail blend=ok closed=ok -> FAIL ::
+:: BEZEL: brightness=ok volume=ok mute=ok scale=split -> FAIL :: keys=0 slider_sync=1
+:: WMCAP: pin=ok flip=ok nopin=absent others=fail spawn=fail door=0 verb30=fail control=ok bits=0x23 -> FAIL ::
+[elessar] test leg=holder ok=1
+[elessar] test leg=refusals ok=0
+:: PATHAUTH: root=boot holes=0 refused=19 public_ok=8 public_bad=0 absent=6 served=[] -> PASS ::
+[elessar] test leg=stack ok=0
+[elessar] test leg=readback ok=1
+[elessar] test leg=words ok=0
+[elessar] test leg=press ok=0
+[elessar] test leg=center ok=0
+[elessar] test leg=hang ok=0
+[elessar] test leg=gap ok=0
+[elessar] test leg=bezel ok=0
+[elessar] test leg=alert ok=0
+:: ELESSAR: holder=1 pin=ok others=fail spawn=fail verb30=fail flip=minted posts=4 shown=4 waited=0 badge=fail flicker=0 restack=0 hang=fail gap=fail bezel=fail alert=fail -> FAIL :: hang_ms=6005 readback=96 wrong=0 words=0 gone=ok end=ok
+
+## kernel 1, Pi raspi4b (window verbs b20, b21, b22 clear: want 0x7fffff)
+:: POSTBOX: noisy=18 quiet=2 read_first=fail then_oldest=fail named=ok queue=fail -> FAIL ::
+:: LAYERS: clamp=fail others=fail unseen=fail hit=ok through=fail modal=fail held_move=fail blend=ok closed=ok -> FAIL ::
+[elessar] test leg=holder ok=1
+[elessar] test leg=refusals ok=0
+[elessar] test leg=stack ok=0
+[elessar] test leg=readback ok=1
+[elessar] test leg=words ok=0
+:: EL0: window verbs — witness=0xfffff checksum=0xfabe809492cf2325 (want 0x7fffff/0xfabe809492cf2325 done=true) :: FAIL ::
+[elessar] test leg=press ok=0
+[elessar] test leg=center ok=0
+[elessar] test leg=hang ok=0
+[elessar] test leg=gap ok=0
+[elessar] test leg=bezel ok=0
+[elessar] test leg=alert ok=0
+:: ELESSAR: holder=1 pin=ok others=n/a spawn=n/a verb30=n/a flip=minted posts=4 shown=4 waited=0 badge=fail flicker=0 restack=0 hang=fail gap=fail bezel=fail alert=fail -> FAIL :: hang_ms=6002 readback=12 wrong=0 words=0 gone=ok end=ok
+
+## kernel 2, x86
+:: POSTBOX: noisy=16 quiet=2 read_first=ok then_oldest=ok named=ok queue=ok -> PASS ::
+:: LAYERS: clamp=fail others=ok unseen=ok hit=fail through=ok modal=fail held_move=fail blend=fail closed=ok -> FAIL ::
+:: BEZEL: brightness=ok volume=ok mute=ok scale=shared -> PASS :: keys=1 slider_sync=1
+:: WMCAP: pin=ok flip=pin-mismatch nopin=unpinned others=eacces spawn=eacces door=1 verb30=einval control=ok bits=0x3f -> PASS ::
+[elessar] test leg=holder ok=1
+[elessar] test leg=refusals ok=1
+:: PATHAUTH: root=boot holes=0 refused=19 public_ok=8 public_bad=0 absent=6 served=[] -> PASS ::
+[elessar] test leg=stack ok=0
+[elessar] test leg=readback ok=0
+[elessar] test leg=words ok=1
+[elessar] test leg=press ok=0
+[elessar] test leg=center ok=0
+[elessar] test leg=hang ok=1
+[elessar] test leg=gap ok=0
+[elessar] test leg=bezel ok=0
+[elessar] test leg=alert ok=1
+:: ELESSAR: holder=1 pin=ok others=eacces spawn=eacces verb30=einval flip=refused posts=4 shown=3 waited=1 badge=fail flicker=0 restack=2 hang=ok gap=fail bezel=fail alert=ok -> FAIL :: hang_ms=2164 readback=72 wrong=48 words=102 gone=ok end=ok
+
+## mutations, kernel 1 (old text -> new text)
+m(W,'Some(_) => Err(("pin-mismatch", got)),','Some(_) => Ok(got),')
+m(W,'None => Err(("unpinned", got)),','None => Err(("absent", got)),')
+m(W,'        let Some((owner, tenancy)) = crate::arch::syscall::desk_caller()','        if op == 0xFF { return una_abi::EINVAL; }\n        let Some((owner, tenancy)) = crate::arch::syscall::desk_caller()')
+m(W,'    if !rel.eq_ignore_ascii_case(PATH) {','    if rel != PATH {')
+m(W,'        return op_for_holder(op, a1, a2, a3);','        live::taken(owner);\n        return op_for_holder(op, a1, a2, a3);')
+m(W,'let sent = super::event(una_abi::SHELL_EV_LEVEL, &v.to_bytes());','let sent = false;')
+m(W,'(crate::video::backlight::pos_for_raw(raw, max, LEVELS as usize) as u8).min(LEVELS)','(crate::video::backlight::pos_for_raw(raw, max, LEVELS as usize) as u8).saturating_sub(1)')
+m(W,'postbox::badge(a1.min(u32::MAX as u64) as u32, a2 != 0);','postbox::badge(a1.min(9) as u32 + 1, a2 != 0);')
+m(P,'    ALERT_OWED.store(true, Ordering::Release);','')
+m(P,'(self.cap / 4).max(1)','(self.cap / 4).max(1) + 2')
+m(P,'position(|m| mine(m) && m.read)','position(|m| mine(m) && m.read && false)')
+m(P,'''        }
+    }
+    DROPPED.fetch_add(1, Ordering::Relaxed);
+    }
+m(L,'.min(ph.saturating_sub(h)).max(top)','.min(ph.saturating_sub(h) + 0 * top)')
+m(L,'Some(r) if live(r) && r.owner_asid == owner => seat','Some(r) if live(r) => seat')
+m(L,'let over = r.presented && r.z','let over = r.z')
+m(L,'>> 24 == 0xFF\n','>> 24 <= 0xFF\n')
+m(L,'if over && best','if over && live(r) && best')
+m(L,'if band & MORE == 0 && t.rows','if t.rows')
+m(L,'(255 - a) + 127;','(255 - a) + 254;')
+m(B+'libs/sys/notice_core/src/model.rs','pub const STACK_MAX: usize = 3;','pub const STACK_MAX: usize = 4;')
+m(K+'video/wm.rs',"""        super::cursor::note_overlay_withheld();
+    }
+    own
+    }
+m(K+'fs/vfs.rs','let seen = !name.is_empty() && pathauth_core::list_entry_visible(','let seen = !name.is_empty() || pathauth_core::list_entry_visible(')
+m(B+'crates/user-elessar/src/text.rs','        let (mut st, mut size, r) = (self.style(bold), self.size, self.raster());','        if to >= 0.0 { return; }\n        let (mut st, mut size, r) = (self.style(bold), self.size, self.raster());')
+m(B+'crates/user-elessar/src/main.rs','Shell::new(*restart != 0)','Shell::new(*restart > 1)')
+m(K+'bus.rs','BUS_KIND_REPLY) || !verb_valid(verb) {','BUS_KIND_REPLY) || (!verb_valid(verb) && verb != 30) {')
+    m(K+'arch/'+a+'/syscall.rs','_ => return EINVAL, // unreachable (frame_parse','_ => return 0, // unreachable (frame_parse')
+
+## mutations, kernel 2
+m(L,'.min(pw.saturating_sub(w))','.min(pw)')
+m(L,'x: x - r.x as i32, y: y - r.y as i32 })','x: x - r.x as i32 + 1, y: y - r.y as i32 })')
+m(L,'(255 - a) + 127;','(255 - a) + 255;')
+m(L,'if band & MORE == 0 && t.rows','if t.rows')
+P=K+'video/postbox.rs'; s=open(P).read(); assert s.count('app.is_empty() { b"system" }')==2; open(P,'w').write(s.replace('app.is_empty() { b"system" }','app.is_empty() { b"unknown" }'))
+m(K+'video/wmcap.rs','postbox::badge(a1.min(u32::MAX as u64) as u32, a2 != 0);','postbox::badge(a1 as u32 + 1, a2 != 0);')
+m(B+'crates/user-elessar/src/main.rs','Shell::new(*restart != 0)','Shell::new(*restart > 1)')

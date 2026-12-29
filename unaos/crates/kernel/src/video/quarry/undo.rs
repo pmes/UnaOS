@@ -196,6 +196,7 @@ pub fn mkdir(path: &str) -> Result<(), String> {
 /// Move `path` to the Trash (`fs::trash::trash`, trash_core). Returns the trashed name. The toast carries `Undo`.
 /// Inside a [`batch_begin`]/[`batch_end`] pair the item is recorded silently: the batch is ONE entry and ONE toast.
 pub fn trash(path: &str) -> Result<String, String> {
+    let who = crate::video::postbox::person();
     let name = crate::fs::trash::trash(path)?;
     {
         let mut b = BATCH.lock();
@@ -208,7 +209,7 @@ pub fn trash(path: &str) -> Result<String, String> {
         }
     }
     let seq = push(Verb::Trash, path, &name, None);
-    trash_toast(b"Moved to Trash", leaf(path).as_bytes(), seq);
+    trash_toast(who, b"Moved to Trash", leaf(path).as_bytes(), seq);
     Ok(name)
 }
 
@@ -217,13 +218,15 @@ pub fn trash(path: &str) -> Result<String, String> {
 // silently; `batch_end` pushes ONE entry (a one-item batch is exactly the classic entry and toast) and posts ONE
 // toast whose `Undo` (the entry's seq, BP-video-29) restores every item, newest first. `BATCH` is a leaf lock.
 
+/// Whose batch it is.
+static BATCH_WHO: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static BATCH: crate::sync::Mutex<Option<Vec<(String, String)>>> = crate::sync::Mutex::new(None);
 /// Trash toasts posted (every one goes through [`trash_toast`]) — `tests trashtoast`'s `toasts=`.
 static TRASH_TOASTS: AtomicU64 = AtomicU64::new(0);
 
-fn trash_toast(title: &[u8], line: &[u8], seq: u64) {
+fn trash_toast(who: u32, title: &[u8], line: &[u8], seq: u64) {
     TRASH_TOASTS.fetch_add(1, Ordering::Relaxed);
-    let _ = crate::video::notify::post_full(b"Quarry", title, line, b"Undo", crate::video::notify::ACT_UNDO, &seq.to_le_bytes());
+    let _ = crate::video::postbox::post_for(who, b"Quarry", title, line, b"Undo", crate::video::postbox::ACT_UNDO, &seq.to_le_bytes());
 }
 
 /// Trash toasts posted so far this boot.
@@ -235,6 +238,7 @@ pub fn trash_toasts() -> u64 {
 pub fn batch_begin() {
     let mut b = BATCH.lock();
     if b.is_none() {
+        BATCH_WHO.store(crate::video::postbox::person(), Ordering::Relaxed);
         *b = Some(Vec::new());
     }
 }
@@ -243,12 +247,13 @@ pub fn batch_begin() {
 /// toast `Moved <n> items to Trash` / `Undo`. Returns the entry's seq (`None` = nothing was trashed).
 pub fn batch_end() -> Option<u64> {
     let v = BATCH.lock().take()?;
+    let who = BATCH_WHO.load(Ordering::Relaxed);
     match v.len() {
         0 => None,
         1 => {
             let (path, name) = &v[0];
             let seq = push(Verb::Trash, path, name, None);
-            trash_toast(b"Moved to Trash", leaf(path).as_bytes(), seq);
+            trash_toast(who, b"Moved to Trash", leaf(path).as_bytes(), seq);
             Some(seq)
         }
         n => {
@@ -256,7 +261,7 @@ pub fn batch_end() -> Option<u64> {
             let title = alloc::format!("Moved {} items to Trash", n);
             let line = leaf(&parent(&first));
             let seq = push_with(Verb::Trash, &first, &alloc::format!("items:{}", n), None, v);
-            trash_toast(title.as_bytes(), line.as_bytes(), seq);
+            trash_toast(who, title.as_bytes(), line.as_bytes(), seq);
             serial_println!("[quarry] trash batch items={} toasts=1 seq={}", n, seq);
             Some(seq)
         }
@@ -467,7 +472,7 @@ fn why_text(why: &str) -> &'static str {
 
 fn refused_toast(verb: Verb, text: &str, back: bool) {
     let title = alloc::format!("Can't {} {}", if back { "undo" } else { "redo" }, verb.label());
-    let _ = crate::video::notify::post_full(b"Quarry", title.as_bytes(), text.as_bytes(), b"", crate::video::notify::ACT_NONE, &[]);
+    let _ = crate::video::postbox::post_full(b"Quarry", title.as_bytes(), text.as_bytes(), b"", crate::video::postbox::ACT_NONE, &[]);
 }
 
 /// Re-read the shown folder and say what happened in the status line (Quarry may be closed: then nothing).

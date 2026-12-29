@@ -26,7 +26,7 @@ import os, re, sys
 from collections import deque
 
 KSRC = os.path.join("crates", "kernel", "src")
-FURNITURE = ("menubar", "dock", "crystal", "notify", "strip", "settings", "login")
+FURNITURE = ("menubar", "dock", "crystal", "postbox", "strip", "settings", "login")
 NET = ("smolnet", "net_fetch", "net_dns", "netring3")
 # Local accessors of the stack's own state: they read an atomic / a lease the stack already holds; nothing is sent.
 ALLOW = {

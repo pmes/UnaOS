@@ -306,6 +306,9 @@ const ITEMS: [Item; 13] = [Item::Open, Item::OpenWith, Item::Rename, Item::Delet
 /// [`ARM_MIN_MS`] after the first, by a pointer click or a fresh key-down ([`second_press`]).
 static EMPTY_ARMED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 const EMPTY_WINDOW_S: u64 = 5;
+pub(super) fn session_end() {
+    EMPTY_ARMED.store(0, Ordering::Relaxed);
+}
 /// TRASH (R75) — Shift+Delete = permanent. Quarry's key stream is bare bytes (no modifier), so whatever
 /// owns the modifier state sets this (`ops::set_shift`); until wired, `D` (Shift+d) and the menu row do it.
 static SHIFT_HELD: AtomicBool = AtomicBool::new(false);
@@ -1299,7 +1302,7 @@ pub fn restore_refused_now(path: &str) -> Option<&'static str> {
 /// QVBAR: a greyed Restore's toast (TOASTCAP's card, BP-video-17 — never a second dialog) and its status line.
 fn refused_toast(path: &str, seq: u64, why: &str) {
     serial_println!("[quarry] version refused path={} seq={} greyed=1 reason={}", path, seq, why);
-    let _ = crate::video::notify::post_full(b"Quarry", pathauth_core::VERSION_KEPT.as_bytes(), alloc::format!("{}.", why).as_bytes(), b"", crate::video::notify::ACT_NONE, &[]);
+    let _ = crate::video::postbox::post_full(b"Quarry", pathauth_core::VERSION_KEPT.as_bytes(), alloc::format!("{}.", why).as_bytes(), b"", crate::video::postbox::ACT_NONE, &[]);
     say(alloc::format!("{}: {}.", pathauth_core::VERSION_NOT_RESTORED, why));
 }
 
@@ -1400,7 +1403,7 @@ pub fn version_press(path: &str, seq: u64, restore: bool) {
                 let date = version_date(when);
                 let title = alloc::format!("Restored the version from {}", date);
                 serial_println!("[quarry] version restored path={} seq={} from={}", path, seq, date);
-                let _ = crate::video::notify::post_full(b"Quarry", title.as_bytes(), leaf(path).as_bytes(), b"", crate::video::notify::ACT_NONE, &[]);
+                let _ = crate::video::postbox::post_full(b"Quarry", title.as_bytes(), leaf(path).as_bytes(), b"", crate::video::postbox::ACT_NONE, &[]);
                 refresh(Some(&leaf(path)));
                 say(title);
                 super::getinfo::open_versions(path);
@@ -2215,7 +2218,7 @@ fn do_delete_card(paths: Vec<String>) {
         }
         CardPress::Deleted { ok, n, partial, first_err } => {
             let (title, line, status) = deleted_lines(&paths, ok, n, &partial, &first_err);
-            let _ = crate::video::notify::post_full(b"Quarry", title.as_bytes(), line.as_bytes(), b"", crate::video::notify::ACT_NONE, &[]); // no Undo: nothing on a card can be restored
+            let _ = crate::video::postbox::post_full(b"Quarry", title.as_bytes(), line.as_bytes(), b"", crate::video::postbox::ACT_NONE, &[]); // no Undo: nothing on a card can be restored
             super::dragdrop::marks_clear();
             say(status);
             refresh(None);

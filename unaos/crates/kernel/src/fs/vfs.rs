@@ -2670,7 +2670,7 @@ impl VfsBackend for NativeBackend {
                 ::unafs::fs::FileSystemError::OutOfMemory => VfsError::Backend("nomem"),
                 _ => VfsError::Backend("unafs-query"),
             })?;
-            let mut out = Vec::new();
+            let mut out = Vec::new(); let _quiet = crate::fs::pathauth::QuietDoubts::hold(); // PATHAUTH3: a search raises no notice
             if out.try_reserve_exact(hits.len()).is_err() {
                 return Err(VfsError::Backend("nomem"));
             }

@@ -3174,6 +3174,9 @@ pub fn menu_press(x: i32, y: i32) -> bool {
 /// the menu, press Quit, see the tile leave.
 #[cfg(feature = "witness")]
 pub fn dockrun_selftest() {
+    if no_desktop("DOCKRUN") {
+        return;
+    }
     static SURF: [u32; 64] = [crate::video::theme::fixture::SKY; 64];
     const OWNER: u64 = 0xD2D1;
     let census = |rows: &mut Model| -> Option<(usize, usize, usize, Layout)> {
@@ -3385,11 +3388,11 @@ fn dp_launch(i: usize) -> &'static str {
 /// the next owed ring-3 table app, or `None`.
 pub fn take_verb_launch() -> Option<&'static str> {
     owed_drop_stale();
-    if let Some(l) = take_line_launch() { crate::video::toast::note_glass(l); return Some(l); } // DIALOG (B395): a glass launch, armed for the spawn's provenance. RING3ABI2 M6 (B333): a posted shell line (Quarry's `run <path>`) first
+    if let Some(l) = take_line_launch() { return Some(l); } // DIALOG (B395): a glass launch, armed for the spawn's provenance. RING3ABI2 M6 (B333): a posted shell line (Quarry's `run <path>`) first
     let m = DP_VERB_OWED.load(Ordering::Acquire);
     let i = (DP_FIRST_EXTRA..DP_PINS.len()).find(|&i| m & (1 << i) != 0)?;
     DP_VERB_OWED.fetch_and(!(1 << i), Ordering::AcqRel);
-    crate::video::toast::note_glass(DP_PINS[i].verb); Some(DP_PINS[i].verb) // DIALOG (B395): a glass launch, armed for the spawn's provenance
+    Some(DP_PINS[i].verb) // DIALOG (B395): a glass launch, armed for the spawn's provenance
 }
 /// Is a verb launch owed (read; clears nothing)? The shell-owning body runs it only once its window is live.
 pub fn verb_launch_posted() -> bool { DP_VERB_OWED.load(Ordering::Acquire) != 0 || LINE_OWED.load(Ordering::Acquire) }
@@ -4506,6 +4509,11 @@ fn empty_trash_answer(ok: bool) {
     if ok { EMPTY_OWED.store(true, Ordering::Release); } else { serial_println!("[dock] menu empty-trash answer=cancel removed=0"); }
 }
 
+/// Log Out: an answer no pass has acted on yet would empty the next person's Trash.
+pub fn session_end() {
+    EMPTY_OWED.store(false, Ordering::Release);
+}
+
 /// The service pass's Empty Trash (a directory walk; never in the router). Called from [`dockpin_service`].
 fn empty_trash_service() {
     if !EMPTY_OWED.swap(false, Ordering::AcqRel) { return; }
@@ -4517,7 +4525,7 @@ fn empty_trash_service() {
 
 /// READSIDE10 (SR10256): a refused Empty, said on a card.
 fn trash_notice(line: &str) {
-    let _ = crate::video::notify::post_full(b"Trash", b"Trash not emptied", line.as_bytes(), b"", crate::video::notify::ACT_NONE, &[]);
+    let _ = crate::video::postbox::post_full(b"Trash", b"Trash not emptied", line.as_bytes(), b"", crate::video::postbox::ACT_NONE, &[]);
 }
 
 /// Toasts `Trash emptied` posted this boot — `tests trashtoast`'s `empty=` leg.
@@ -4528,13 +4536,14 @@ static EMPTIED_TOASTS: AtomicU64 = AtomicU64::new(0);
 /// entries that reach into the Trash (nothing there can be undone), zero the tile's state, and post ONE toast
 /// `Trash emptied` with no action. Returns `(items, bytes, ms, journal entries dropped)`.
 pub(crate) fn empty_trash_now() -> Result<(usize, u64, u64, usize), alloc::string::String> {
-    empty_trash_finish(crate::fs::trash::empty_counted())
+    let who = crate::video::postbox::person(); // whose toast it is: the delete may outlast their session
+    empty_trash_finish(who, crate::fs::trash::empty_counted())
 }
 
 /// FIXTURESAFE (SR10275): the Empty Trash's after-part — the undo entries dropped, the tile's counters, the one toast —
 /// over the delete's own answer. [`empty_trash_now`] hands it the whole Trash emptied; the `tests trashtoast` fixture
 /// hands it `fs::trash::purge_counted` over only its own items, so the person's Trash is never emptied by a fixture.
-pub(crate) fn empty_trash_finish(r: Result<(usize, u64, u64), alloc::string::String>) -> Result<(usize, u64, u64, usize), alloc::string::String> {
+pub(crate) fn empty_trash_finish(who: u32, r: Result<(usize, u64, u64), alloc::string::String>) -> Result<(usize, u64, u64, usize), alloc::string::String> {
     let (n, bytes, ms) = r?;
     #[cfg(feature = "quarry")]
     let dropped = crate::video::quarry::undo::drop_trash_entries();
@@ -4546,7 +4555,7 @@ pub(crate) fn empty_trash_finish(r: Result<(usize, u64, u64), alloc::string::Str
     PASS_OWED.store(true, Ordering::Release);
     let line = alloc::format!("{} {}, {} erased", n, if n == 1 { "item" } else { "items" }, size_words(bytes));
     EMPTIED_TOASTS.fetch_add(1, Ordering::Relaxed);
-    let _ = crate::video::notify::post_full(b"Trash", b"Trash emptied", line.as_bytes(), b"", crate::video::notify::ACT_NONE, &[]);
+    let _ = crate::video::postbox::post_for(who, b"Trash", b"Trash emptied", line.as_bytes(), b"", crate::video::postbox::ACT_NONE, &[]);
     Ok((n, bytes, ms, dropped))
 }
 
@@ -4793,12 +4802,26 @@ fn dockgone_register() {
     }
 }
 
+/// The dock's own fixtures need one on the glass: a login build has none until a session's desktop is built.
+fn no_desktop(what: &str) -> bool {
+    #[cfg(feature = "login")]
+    if !super::desktopbuild::built() {
+        serial_println!(":: {}: -> SKIP :: reason=no-desktop (the furniture is built at login)", what);
+        return true;
+    }
+    let _ = what;
+    false
+}
+
 /// `tests dockgone` — 180 simulated seconds of the dock's service passes (one per second: the owed-pass taker
 /// and `wm::service_damage`, with a forced dock pass every 20 s), then: no whole-strip vacate with the session
 /// open, the strip painted (slot holds a signature and the rect the registry reports), and the ends arithmetic
 /// on flight 27's own rects (the 10-tile dock 2770 at +55 shrinking to the 9-tile 2496 at +192: two 137-px ends,
 /// 35620 px, neither touching the new strip).
-fn dockgone_selftest() {
+pub fn dockgone_selftest() {
+    if no_desktop("DOCKGONE") {
+        return;
+    }
     let (g0, p0) = (GONE.load(Ordering::Relaxed), PAINTS.load(Ordering::Relaxed));
     for s in 0..180u32 {
         if s % 20 == 0 {

@@ -231,6 +231,13 @@ name = "net"
 version = "0.1.0"
 
 [[package]]
+name = "notice_core"
+version = "0.1.0"
+dependencies = [
+ "prefs_core",
+]
+
+[[package]]
 name = "noto-sans-mono-bitmap"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -548,6 +555,7 @@ dependencies = [
  "linked_list_allocator",
  "midden_core",
  "net",
+ "notice_core",
  "noto-sans-mono-bitmap",
  "palette_core",
  "pathauth_core",

@@ -91,8 +91,7 @@ pub fn decoder() -> &'static dyn FrameDecoder {
 const HEAD: usize = 4096;
 
 /// Read `path` whole (bounded by Facet's non-PNG cap) when the decoder takes its head.
-fn read_taken(path: &str) -> Option<Vec<u8>> {
-    let mt = crate::fs::pathauth::Actor::person().ok()?; // QUARRYPRINCIPAL C4 (SR10298): as the person
+fn read_taken(mt: &crate::fs::pathauth::Actor, path: &str) -> Option<Vec<u8>> {
     let head = mt.read(path, 0, HEAD).ok()?;
     if !decoder().takes(&head) {
         return None;
@@ -115,8 +114,8 @@ fn read_taken(path: &str) -> Option<Vec<u8>> {
 
 /// The stream for `path`, frame 0 composited, through [`decoder`]; `None` = not a file the decoder
 /// takes, or one it could not open (Facet's own path then runs and names the reason).
-pub fn probe(path: &str) -> Option<Stream> {
-    let bytes = read_taken(path)?;
+pub fn probe(mt: &crate::fs::pathauth::Actor, path: &str) -> Option<Stream> {
+    let bytes = read_taken(mt, path)?;
     match decoder().open(bytes) {
         Ok(s) => Some(s),
         Err(e) => {
@@ -470,7 +469,7 @@ pub fn selftest() {
 
 /// One fixture: `(frames played, frames held at most = the base image + the decoder's buffers)`.
 fn leg(path: &str) -> Result<(usize, usize), String> {
-    let bytes = read_taken(path).ok_or_else(|| String::from("the adapter did not take it"))?;
+    let bytes = crate::fs::pathauth::Actor::person().ok().and_then(|a| read_taken(&a, path)).ok_or_else(|| String::from("the adapter did not take it"))?;
     let mut src = decoder().open(bytes).map_err(|e| e.reason())?;
     if (src.width(), src.height(), src.frame_count()) != (8, 8, 3) {
         return Err(alloc::format!("{}x{} frames={}", src.width(), src.height(), src.frame_count()));

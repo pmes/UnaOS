@@ -1,0 +1,42 @@
+x86 login lane (UNAOS_WC UNAOS_LOGIN UNAOS_LOGINST UNAOS_FACET UNAOS_QUARRY UNAOS_FTDIRX, 420 s): 1077e7560 against 4f0fa5173.
+The base does not compile with `login`; it was built with f3e20e1e6's patch on top. Both lanes are rc=1. One run each.
+A name in a FAIL line is counted once. A fixture that printed no line is NOT in either list: absent is not green.
+
+FAIL names in both, in the base only, in the tip only:
+both (57):
+APPMENU2 BRIGHTKEYS CONSOLEPICK DESKTOPCRAFT DOCKID DOCKPIN DOCKPINS FILEOPEN FIRSTBOOT-LOGIN FIXTURERETAIN FLIGHTRING GATESTEAL GLASSFIX2 HELPF1 
+HELPSEARCH HELPVERB I8042 IMGVIEW LOGIN-ADDUSER LOGIN-BOOTROOT LOGIN-CONTROL LOGIN-PRESS LOGIN-ROOTOUT LOGIN-SCREEN LOGOUT MACHINE-KEY-UNSET MENUBATT 
+NOTELEMETRY OVERLAYS POWER-UI PREFS-FIXTURE PREFS-UNSET PREFS-UNSET-BUS PREFSCAP REASK SCREENLOCK SCROLLVIEW SETTINGS SETTINGS-USERS SETTINGSFILES 
+SETTINGSMAP SHIMMERIDLE STARFIELD STARTSCENE TESTF TEXTEDIT TEXTSCALE2 TRASHTOAST TSTE UNDOKEYS UNDOMOVE USERMGMT VEILCOST VERDICTS X86BIND [vugres] 
+selftest pos= [wc-d] verify win=1 su
+base only (12):
+:: zeolite: DNS sinkho BEZEL BIGWIN DESKTOPBUILT DIMIDLE FIRSTUSER INSTALLBARE NOTIFY SHOTMENU SHOTMOUNT TOASTCAP WINRESIZE
+tip only (8):
+APPQUIT DOCKGONE DOCKRUN PULSEQUIT PUMPWEDGE SOCK-2 [dmgovlp] verdict pass [xhci] loan shed cpu=2
+
+All runs of the lane (una = sessions opened as the test user; wedge = PUMPWEDGE lines with FAIL):
+s9 submits=1 una=0 built=0 iters=102564 APPQUIT=F SOCK2=P wedge=0
+s9b submits=1 una=0 built=0 iters=50000 APPQUIT=F SOCK2=P wedge=2
+s9c submits=1 una=0 built=0 iters=25000 APPQUIT=F SOCK2=P wedge=2
+s9d submits=1 una=0 built=0 iters=23809 APPQUIT=F SOCK2=F wedge=3
+red submits=2 una=1 built=1 iters=46511 APPQUIT=P SOCK2=P wedge=2
+premerge submits=8 una=4 built=0 iters=60606 APPQUIT= SOCK2= wedge=0
+base submits=3 una=3 built=1 iters=25000 APPQUIT=P SOCK2=P wedge=0
+
+s9, s9b, s9c, s9d = successive tips of this job; red = mutated tip; premerge = ead218435, before exec-pathauth was merged.
+premerge is INCONCLUSIVE for APPQUIT, PULSEQUIT, DOCKRUN, DOCKGONE, SOCK-2, BEZEL, TOASTCAP and BIGWIN: the battery did not reach
+them inside the wall and none printed a line. What it does show is the login column.
+
+Reading:
+- TOASTCAP and BEZEL FAIL at the base and PASS at the tip.
+- APPQUIT, PULSEQUIT, DOCKRUN, DOCKGONE and dmgovlp need an open desktop. In the four tip runs one login was
+  submitted and no desktop was built, so they had nothing to act on. In the mutated tip (same merge, same later commits) a
+  second login landed, the desktop was built and all five passed. So the tip's code can pass them: whether the later login
+  lands differs from run to run. None of the four clean tip runs had it, the base's one run did. Whether this branch made it
+  rarer is NOT known; the mutations were not chosen to rule themselves out as the cause.
+- DOCKGONE and DOCKRUN, found after the review of d20f456d0: at the base LOGIN-PRESS and the fixtures after it read the form before the
+  password worker had answered and logged out; the late sign-in then opened a session nobody closed, and its desktop stood when the dock's
+  two ran. Since 6a28e55a2 the fixtures wait, and since 9a72f75e6 a given-up sign-in opens nothing. Both now say SKIP without a desktop
+  and run at the end of `tests elessar-login`, on one: PASS (x86.txt).
+- PUMPWEDGE's extra lines (root-pass, net): likely this job's fixtures, which run on the pump and wait there. Not isolated.
+- SOCK-2 failed in one tip run of four. Cause not known.

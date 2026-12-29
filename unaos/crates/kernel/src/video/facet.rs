@@ -1096,6 +1096,16 @@ pub fn request_open(path: &str) {
     *PENDING.lock() = Some(String::from(path)); PENDING_POSTED.post(); // SVCLATCH (B462)
 }
 
+/// Log Out: a picture asked for and not opened yet, or a key not acted on, is not the next person's.
+pub fn session_end() {
+    *PENDING.lock() = None;
+    CMDS.lock().clear();
+}
+
+/// Why the last open was refused; "" = it opened (a fixture clears it first with `take`).
+#[cfg(feature = "witness")]
+pub static LAST_WHY: crate::sync::Mutex<Option<String>> = crate::sync::Mutex::new(None);
+
 /// A viewer command, queued by the router-band input hooks and applied by [`service`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Cmd {
@@ -1383,7 +1393,12 @@ pub fn open_path(path: &str) {
         serial_println!("[facet] open SKIP reason=already-shown win={} path={}", id, path);
         return;
     }
-    match open_inner(path) {
+    let r = open_inner(path);
+    #[cfg(feature = "witness")]
+    {
+        *LAST_WHY.lock() = Some(r.as_ref().err().map(|e| e.reason()).unwrap_or_default());
+    }
+    match r {
         Ok(o) => {
             serial_println!(
                 "[facet] present win={} scale=1/{} src={}x{} shown={}x{} title={}",
@@ -1415,7 +1430,7 @@ fn open_inner(path: &str) -> Result<Opened, FacetError> {
     if st.size == 0 || (st.size > MAX_FILE && !raw::takes(&mt, path, st.size)) {
         return Err(FacetError::Size(st.size));
     }
-    if let Some(d) = anim::probe(path) { close(); return anim::open_frames(path, st.size, d); } // QUARRY2 (B336) + FACETANIM (B358): GIF / animated WebP / APNG stream through the pixel_core adapter
+    if let Some(d) = anim::probe(&mt, path) { close(); return anim::open_frames(path, st.size, d); } // QUARRY2 (B336) + FACETANIM (B358): GIF / animated WebP / APNG stream through the pixel_core adapter
     // PIXELCORE (SR25): a file whose first eight bytes are not the PNG signature goes to
     // `pixel_core::decode` whole (JPEG, GIF frame 0, BMP, QOI, WebP lossless) and is box-reduced into
     // the same base image; a PNG keeps the streaming path below unchanged.

@@ -102,6 +102,9 @@ pub struct Dlg {
     /// VUGF2 B3: the owner tenant's generation at [`post`] (x86 `SLOT_GEN[owner-1]`, aarch64 `ASID_GEN[asid]`; see
     /// [`gen_of`]). Owner `0` and the kernel band carry `0` and are never dropped by a teardown.
     pub tenant_gen: u64, // `gen` is reserved in edition 2024: the field the seat named `gen`
+    /// Said once, so Log Out keeps it when nobody has answered it (`users::session_key`): shown again to that person, or to
+    /// whoever logs in next (0). `None` = it goes with the session.
+    pub keep: Option<u32>,
 }
 
 /// DIALOG2: a button label's and the window title's bounds (owned: a bus caller's bytes, a notice's title).
@@ -120,7 +123,7 @@ impl Dlg {
     /// A dialog with `message` and up to three `\n`-separated informative lines; buttons left to right, the
     /// LAST is the default.
     pub fn new(icon: Icon, title: &[u8], message: &[u8], info: &[u8], btn: &[&[u8]]) -> Dlg {
-        let mut d = Dlg { icon, msg: [0; ML], ml: 0, info: [[0; ML]; IL], il: [0; IL], bl: [[0; BL]; 3], bll: [0; 3], nb: 0, cancel: None, owner: 0, sheet_win: wm::WIN_NONE, countdown_s: 0, user: false, act: Act::None, ttl: [0; TL], tl: 0, screen: false, tenant_gen: 0 };
+        let mut d = Dlg { icon, msg: [0; ML], ml: 0, info: [[0; ML]; IL], il: [0; IL], bl: [[0; BL]; 3], bll: [0; 3], nb: 0, cancel: None, owner: 0, sheet_win: wm::WIN_NONE, countdown_s: 0, user: false, keep: None, act: Act::None, ttl: [0; TL], tl: 0, screen: false, tenant_gen: 0 };
         let n = title.len().min(TL);
         for (i, &b) in title[..n].iter().enumerate() {
             d.ttl[i] = if (0x20..0x7f).contains(&b) { b } else { b'?' };
@@ -202,7 +205,7 @@ pub fn post(mut d: Dlg) -> bool {
         return false;
     }
     g.pend = Some(d);
-    if !HEADLESS.load(Ordering::Relaxed) { super::notifypane::alert(); } // NOTIFYPANE (B435): an alert sounds (latched; NOTIFY's pass decides)
+    if !HEADLESS.load(Ordering::Relaxed) { super::postbox::alert(); } // an alert sounds (latched; the desktop program decides, by the rule of `system`)
     true
 }
 
@@ -237,7 +240,7 @@ pub fn asks_owner(owner: u64) -> bool {
 /// VUGF2 B3: the CURRENT generation of the tenant the wm key `owner` names (x86 `SLOT_GEN[owner-1]`, aarch64
 /// `ASID_GEN[asid]`: on aarch64 the wm owner IS the asid). `0` for owner `0`, the kernel band and any build
 /// without the arch's ring-3 table.
-fn gen_of(owner: u64) -> u64 {
+pub(super) fn gen_of(owner: u64) -> u64 {
     if owner == 0 || owner >= wm::KERNEL_OWNER_BASE {
         return 0;
     }
@@ -328,6 +331,7 @@ fn withdraw_service() {
     let w = WITHDRAWN.swap(0, Ordering::AcqRel);
     for (i, (title, _)) in SORTED.iter().enumerate().filter(|(i, _)| w & (1 << i) != 0) {
         let (cur, pend) = drop_where(&|d: &Dlg| d.owner == 0 && d.title() == *title);
+        KEPT.lock().retain(|d| d.title() != *title); // nor is it shown again at the next login
         serial_println!("[dialog] withdrawn title={} row={} cur={} pend={}", core::str::from_utf8(title).unwrap_or("?"), i, cur as u8, pend as u8);
     }
 }
@@ -556,7 +560,9 @@ pub fn answer(a: Answer) {
             // SAFETY: only `Act::Hook` producers store here, always a valid `fn(bool)` cast to `usize`.
             if f != 0 { let h: fn(bool) = unsafe { core::mem::transmute::<usize, fn(bool)>(f) }; h(ok); }
         }
-        Act::Reply(token) => reply(d.owner, d.tenant_gen, token, ix, word),
+        Act::Reply(token) => {
+            let _ = reply(d.owner, d.tenant_gen, token, ix, word);
+        }
         Act::EditClose => {
             serial_println!("[dialog] answer={} button={} title={}", word, core::str::from_utf8(d.btn(ix)).unwrap_or("?"), core::str::from_utf8(d.title()).unwrap_or("?"));
             crate::video::textedit::close_answer(ix);
@@ -565,10 +571,77 @@ pub fn answer(a: Answer) {
     open_pending();
 }
 
+/// Log Out: what is up and what waits was put to the person who leaves; the next one sees neither, and neither can block their
+/// dialogs. A question's asker hears no (with no button named, so nothing is kept as an answer); a program's has ended.
+pub fn session_end() {
+    let (d, win) = {
+        let mut g = ST.lock();
+        g.deadline = 0;
+        ([g.cur.take(), g.pend.take()], core::mem::replace(&mut g.win, wm::WIN_NONE))
+    };
+    if win != wm::WIN_NONE {
+        wm::clear_modal_top(win);
+        wm::close(win);
+    }
+    for d in d.into_iter().flatten() {
+        if d.keep.is_some() {
+            let mut k = KEPT.lock();
+            if !k.iter().any(|o| o.keep == d.keep && o.title() == d.title() && o.message() == d.message() && o.info == d.info) {
+                k.push(Dlg { owner: 0, tenant_gen: 0, sheet_win: wm::WIN_NONE, user: false, screen: false, ..d });
+            }
+            drop(k);
+            serial_println!("[dialog] kept title={} reason=logout", core::str::from_utf8(d.title()).unwrap_or("?"));
+            continue;
+        }
+        serial_println!("[dialog] ended title={} reason=logout", core::str::from_utf8(d.title()).unwrap_or("?"));
+        LAST_IX.store(NO_BUTTON, Ordering::Relaxed);
+        if let Act::Hook(f) = d.act {
+            // SAFETY: as in [`answer`].
+            if f != 0 { let h: fn(bool) = unsafe { core::mem::transmute::<usize, fn(bool)>(f) }; h(false); }
+        }
+    }
+}
+const NO_BUTTON: u32 = 0xFF;
+
+/// Alerts with [`Dlg::keep`] that Log Out took off the glass unanswered.
+static KEPT: crate::sync::Mutex<alloc::vec::Vec<Dlg>> = crate::sync::Mutex::new(alloc::vec::Vec::new());
+
+/// The next kept alert that the person logged in is to see, once nothing else is up or waiting.
+fn kept_due() {
+    let Some(mut k) = KEPT.try_lock() else { return };
+    if k.is_empty() {
+        return;
+    }
+    let Some(mut g) = ST.try_lock() else { return };
+    let who = super::postbox::person(); // under ST: the session's end empties ST again after it has cleared this
+    if who == 0 || g.cur.is_some() || g.pend.is_some() {
+        return;
+    }
+    let Some(i) = k.iter().position(|d| matches!(d.keep, Some(w) if w == 0 || w == who)) else { return };
+    let d = k.remove(i);
+    g.pend = Some(d);
+    drop(g);
+    drop(k);
+    serial_println!("[dialog] again title={} reason=login", core::str::from_utf8(d.title()).unwrap_or("?"));
+    if !HEADLESS.load(Ordering::Relaxed) { super::postbox::alert(); }
+}
+/// A fixture starts with nothing up, waiting or kept.
+#[cfg(feature = "witness")]
+pub fn fixture_clear() {
+    session_end();
+    KEPT.lock().clear();
+}
+/// A fixture's count of the alerts kept for a later session.
+#[cfg(feature = "witness")]
+pub fn kept() -> usize {
+    KEPT.lock().len()
+}
+
 /// The service (the storage pass): open a pending dialog, slide a sheet, count down, expire.
 pub fn service() {
-    crate::fs::pathauth::on_notice(notice, withdraw); // PATHWALL (SR10311)
+    crate::fs::pathauth::on_notice(notice, notice_kept, withdraw); // PATHWALL (SR10311)
     gone_service(); // VUGF2 condition 1: the teardown's records, acted on here too (window-safe)
+    kept_due();
     open_pending(); root_refused_notice(); // SR10302 (LINE-NEUTRAL)
     let (cur, win, deadline, shown, slide, at) = {
         let Some(g) = ST.try_lock() else { return };
@@ -824,7 +897,7 @@ pub enum Kind {
 }
 
 /// THE sorting table. An untabled title is INFORMATION (the Trash two-step, Get Info).
-pub const SORTED: [(&[u8], Kind); 18] = [
+pub const SORTED: [(&[u8], Kind); 19] = [
     (crate::fs::mountcache::REFUSED_TITLE.as_bytes(), Kind::Error),
     (b"Quarry", Kind::Error),
     (b"Storage read-only", Kind::Error),
@@ -845,6 +918,7 @@ pub const SORTED: [(&[u8], Kind); 18] = [
     // HELDHOME (SR10305): two and three lines each
     (pathauth_core::FILES_ASIDE.title.as_bytes(), Kind::Error),
     (pathauth_core::FILES_ADDED.title.as_bytes(), Kind::Error),
+    (pathauth_core::SYSTEM_ASIDE.title.as_bytes(), Kind::Error),
 ];
 
 /// The sizes `pathauth_core::notice_fits` checks its notices against are this dialog's.
@@ -869,10 +943,20 @@ fn owner_of_error(title: &[u8]) -> (u64, wm::WinId, bool) {
 /// THE notice entry (queue-only: no heap, no `wm`): `text` is up to three `\n` lines. `Program stopped` keeps
 /// DIALOG's rule (a dialog only for a program the person launched from the glass), read from the explicit origin.
 pub fn notice(title: &[u8], text: &[u8]) -> bool {
+    route(title, text, None)
+}
+
+/// [`notice`] for what is said once a boot or once ever: Log Out keeps it for `who` (0 = whoever logs in next) until it is
+/// answered. The producer says so; the title does not (a failed save says "Storage read-only" too, each time).
+pub fn notice_kept(who: u32, title: &[u8], text: &[u8]) -> bool {
+    route(title, text, Some(who))
+}
+
+fn route(title: &[u8], text: &[u8], keep: Option<u32>) -> bool {
     if title == b"Program stopped" {
-        let glass = super::toast::current_is_glass();
+        let glass = super::postbox::current_is_glass();
         serial_println!("[dialog] program-stopped glass={} -> {}", glass as u8, if glass { "dialog" } else { "toast" });
-        return if glass { post_program_stopped(text) } else { super::toast::post(title, text) };
+        return if glass { post_program_stopped(text) } else { super::postbox::post(title, text) };
     }
     let kind = kind_of(title);
     if let Some(i) = SORTED.iter().position(|e| e.0 == title) {
@@ -887,11 +971,12 @@ pub fn notice(title: &[u8], text: &[u8]) -> bool {
             d.owner = owner;
             d.sheet_win = sheet;
             d.user = user;
+            d.keep = keep;
             post(d)
         }
         Kind::Info => {
             TO_TOAST.fetch_add(1, Ordering::Relaxed);
-            super::toast::post(title, text)
+            super::postbox::post(title, text)
         }
     }
 }
@@ -899,6 +984,20 @@ pub fn notice(title: &[u8], text: &[u8]) -> bool {
 /// Model-only mode for another module's fixture (the LOGOUT fixture): returns the previous setting.
 pub fn headless(on: bool) -> bool {
     HEADLESS.swap(on, Ordering::Relaxed)
+}
+
+/// A fixture's look for the dialog it caused, up or pending (model only).
+#[cfg(feature = "witness")]
+pub fn pending(title: &[u8]) -> bool {
+    let g = ST.lock();
+    g.cur.iter().chain(g.pend.iter()).any(|d| d.message() == title)
+}
+/// A fixture sets aside what is up and waiting (`None`), and puts it back.
+#[cfg(feature = "witness")]
+pub fn aside(back: Option<[Option<Dlg>; 2]>) -> [Option<Dlg>; 2] {
+    let mut g = ST.lock();
+    let [cur, pend] = back.unwrap_or([None; 2]);
+    [core::mem::replace(&mut g.cur, cur), core::mem::replace(&mut g.pend, pend)]
 }
 
 /// Open what is pending now (window-safe callers that must see it up at once: the refused Log Out, fixtures).
@@ -941,7 +1040,7 @@ pub fn bus_fulfil(verb: u8, owner: u64, body: &[u8]) -> i64 {
     let ix = match verb { una_abi::BUS_VERB_DIALOG => 0, una_abi::BUS_VERB_SHEET => 1, _ => 2 };
     BUS_POSTED[ix].fetch_add(1, Ordering::Relaxed);
     if verb == una_abi::BUS_VERB_TOAST {
-        let posted = if r.nb > 0 { let ix = r.nb - 1; super::toast::post_answer(title, r.message, r.buttons[ix as usize], owner, r.token, ix, gen_of(owner)) } else { super::toast::post(title, r.message) }; return if posted { 0 } else { -16 }; // REFUSALUI (B468): the default button rides the toast; its press answers the poster
+        let posted = super::postbox::post_program(owner, title, r.message, (r.nb > 0).then(|| (r.buttons[r.nb as usize - 1], r.token, r.nb - 1))); return if posted { 0 } else { -16 }; // REFUSALUI (B468): the default button rides the toast; its press answers the poster
     }
     let mut d = Dlg::new(Icon::Caution, title, r.message, r.info, &r.buttons[..(r.nb.max(1) as usize)]);
     d.owner = owner;
@@ -962,11 +1061,15 @@ fn front_of(owner: u64) -> wm::WinId {
 
 static REPLIED: AtomicU32 = AtomicU32::new(0);
 
-/// Deliver a bus dialog's answer to its poster's input ring (by identity, never to the focused slot).
-fn reply(owner: u64, tg: u64, token: u8, ix: u8, word: &str) {
+/// Deliver a bus dialog's answer to its poster's input ring (by identity, never to the focused slot). `false` = the program
+/// that asked (its generation `tg`, VUGF2 B3) has ended; whoever has its slot now is told nothing.
+fn reply(owner: u64, tg: u64, token: u8, ix: u8, word: &str) -> bool {
+    if gen_of(owner) != tg {
+        serial_println!("[dialog] answer={} button={} token={} owner={} refused=poster-ended", word, ix, token, owner);
+        return false;
+    }
     let ev = una_abi::dialog_answer_pack(token, ix);
-    // VUGF2 B3: the poster's tenant must still hold the slot; a dead tenant's answer is settled and delivered to nobody
-    let user = owner != 0 && owner < wm::KERNEL_OWNER_BASE && gen_of(owner) == tg;
+    let user = owner != 0 && owner < wm::KERNEL_OWNER_BASE;
     #[cfg(target_arch = "x86_64")]
     let delivered = user && !HEADLESS.load(Ordering::Relaxed) && crate::arch::x86_64::syscall::user_input_push_owner(owner, ev);
     #[cfg(all(target_arch = "aarch64", any(feature = "baremetal", feature = "tegra_el0")))]
@@ -975,6 +1078,7 @@ fn reply(owner: u64, tg: u64, token: u8, ix: u8, word: &str) {
     let delivered = { let _ = (user, ev); false };
     REPLIED.fetch_add(1, Ordering::Relaxed);
     serial_println!("[dialog] answer={} button={} token={} owner={} delivered={}", word, ix, token, owner, delivered as u8);
+    true
 }
 
 /// DIALOG2's model-only proof for `tests notice`: (errors routed to the dialog, information routed to the toast,
@@ -982,11 +1086,11 @@ fn reply(owner: u64, tg: u64, token: u8, ix: u8, word: &str) {
 pub fn fixture2() -> (u32, u32, u32) {
     let was = HEADLESS.swap(true, Ordering::Relaxed);
     let saved = { let mut g = ST.lock(); (g.cur.take(), g.pend.take(), core::mem::replace(&mut g.win, wm::WIN_NONE), g.deadline) };
-    let tsaved = super::toast::fixture_hold(true);
+    let tsaved = super::postbox::fixture_hold();
     // every SORTED row: an error opens the alert (and is answered), information queues a toast
     let (mut errs, mut infos) = (0u32, 0u32);
     for (title, kind) in SORTED.iter() {
-        let (d0, t0) = (TO_DIALOG.load(Ordering::Relaxed), super::toast::queued());
+        let (d0, t0) = (TO_DIALOG.load(Ordering::Relaxed), super::postbox::queued());
         let _ = notice(title, b"fixture line");
         open_pending();
         match kind {
@@ -998,10 +1102,10 @@ pub fn fixture2() -> (u32, u32, u32) {
                 answer(Answer::Default);
             }
             Kind::Info => {
-                if !is_up() && super::toast::queued() == t0 + 1 {
+                if !is_up() && super::postbox::queued() == t0 + 1 {
                     infos += 1;
                 }
-                super::toast::fixture_drain();
+                super::postbox::fixture_drain();
             }
         }
     }
@@ -1025,14 +1129,14 @@ pub fn fixture2() -> (u32, u32, u32) {
             }
             answer(Answer::Cancel);
         }
-        let t0 = super::toast::queued();
-        if bus_fulfil(una_abi::BUS_VERB_TOAST, 0x4242, &b[..n]) == 0 && super::toast::queued() == t0 + 1 && !is_up() {
+        let t0 = super::postbox::queued();
+        if bus_fulfil(una_abi::BUS_VERB_TOAST, 0x4242, &b[..n]) == 0 && super::postbox::queued() == t0 + 1 && !is_up() {
             verbs += 1;
         }
-        super::toast::fixture_drain();
+        super::postbox::fixture_drain();
     }
     let malformed = bus_fulfil(una_abi::BUS_VERB_DIALOG, 0x4242, &[1, 3, b'x']) == -22;
-    super::toast::fixture_hold_restore(tsaved);
+    super::postbox::fixture_hold_restore(tsaved);
     {
         let mut g = ST.lock();
         g.cur = saved.0;
@@ -1161,6 +1265,7 @@ pub fn refused_by(what: &[u8], why: &[u8], owner: u64) -> bool {
             d.user = user;
             d.owner = owner;
             LAST_REF_OWNER.store(owner, Ordering::Relaxed);
+            d.keep = Some(super::postbox::person()); // recorded as seen once it is queued: their next login shows it
             let p = post(d);
             if p {
                 crate::prefs::decide(dom, who, "-", "seen"); // REASK (B681): its one answer (OK), kept
@@ -1169,7 +1274,7 @@ pub fn refused_by(what: &[u8], why: &[u8], owner: u64) -> bool {
         }
         Kind::Info => {
             REF_TOASTS.fetch_add(1, Ordering::Relaxed);
-            let p = super::toast::post(what, why);
+            let p = super::postbox::post(what, why);
             if p {
                 crate::prefs::decide(dom, who, "-", "seen"); // REASK (B681): FWPIN's toast, said once
             }
@@ -1201,7 +1306,7 @@ pub const REASK_LEGS: [(&[u8], &[u8]); 3] = [
 pub fn reask_refusals() -> u32 {
     let was = HEADLESS.swap(true, Ordering::Relaxed);
     let saved = { let mut g = ST.lock(); (g.cur.take(), g.pend.take(), core::mem::replace(&mut g.win, wm::WIN_NONE), g.deadline) };
-    let tsaved = super::toast::fixture_hold(true);
+    let tsaved = super::postbox::fixture_hold();
     let rsaved = REF_LAST.lock().1;
     let mut shown = 0u32;
     for (i, (what, why)) in REASK_LEGS.iter().enumerate() {
@@ -1214,8 +1319,8 @@ pub fn reask_refusals() -> u32 {
             }
         }
     }
-    super::toast::fixture_drain();
-    super::toast::fixture_hold_restore(tsaved);
+    super::postbox::fixture_drain();
+    super::postbox::fixture_hold_restore(tsaved);
     {
         let mut g = ST.lock();
         g.cur = saved.0;
@@ -1238,15 +1343,8 @@ pub fn reask_forget() {
 
 /// NOTIFY's `ACT_ANSWER`: the TOAST verb's button was pressed — the poster gets `INPUT_EV_DIALOG_ANSWER` on its own
 /// ring (by identity, never the focused slot), exactly as an alert's answer.
-/// VUGF2 third read: `tg` is the poster's generation stamped at post (`toast::post_answer`, carried in the NOTIFY entry);
-/// [`reply`] delivers only while the owner's current generation is still `tg` (kernel owners are never delivered to).
-pub fn toast_answer(owner: u64, token: u8, ix: u8, tg: u64) {
-    reply(owner, tg, token, ix, "ok");
-}
-
-/// VUGF2 third read: a user poster's tenant is gone (its slot's generation moved on): the entry's button is stale.
-pub fn toast_stale(owner: u64, tg: u64) -> bool {
-    owner != 0 && owner < wm::KERNEL_OWNER_BASE && gen_of(owner) != tg
+pub fn toast_answer(owner: u64, tg: u64, token: u8, ix: u8) -> bool {
+    reply(owner, tg, token, ix, "ok")
 }
 
 /// `tests refusalui` (R80: run only when asked; model-only, headless):
@@ -1259,7 +1357,7 @@ pub fn refusalui_selftest() {
     }
     let was = HEADLESS.swap(true, Ordering::Relaxed);
     let saved = { let mut g = ST.lock(); (g.cur.take(), g.pend.take(), core::mem::replace(&mut g.win, wm::WIN_NONE), g.deadline) };
-    let tsaved = super::toast::fixture_hold(true);
+    let tsaved = super::postbox::fixture_hold();
     let rsaved = REF_LAST.lock().1;
     REF_LAST.lock().1 = 0;
     // an alert leg: `what` is up as an app-modal alert, answered
@@ -1276,28 +1374,30 @@ pub fn refusalui_selftest() {
     let opener = alert_leg(WHAT_OPENER, b"preferred=/apps/EVIL.ELF refused=not-a-registrant");
     let rootacl = alert_leg(WHAT_SYSTEM_FILES, b"attr-set path=/system/types refused=system-tree principal=anon");
     // fwpin: information — a toast, no alert
-    // UIREDS26 (B589): the router's OWN toast count, not `toast::queued()` — NOTIFY's live pass drains that queue
-    // (`notify::take_inbound` -> `toast::take_full`) between two reads, which read as a second showing.
+    // UIREDS26 (B589): the router's OWN toast count, not `postbox::queued()` — NOTIFY's live pass drains that queue
+    // (`postbox::drain`) between two reads, which read as a second showing.
     let t0 = REF_TOASTS.load(Ordering::Relaxed);
     let fwpin = if refused(WHAT_FIRMWARE, b"b43-ucode reason=unpinned") && REF_TOASTS.load(Ordering::Relaxed) == t0 + 1 && !is_up() { "toast" } else { "FAIL" };
     // once: the same refusal again shows nothing
     let repeat = if !refused(WHAT_FIRMWARE, b"b43-ucode reason=unpinned") && REF_TOASTS.load(Ordering::Relaxed) == t0 + 1 { "once" } else { "SHOWN-TWICE" };
-    super::toast::fixture_drain();
+    super::postbox::fixture_drain();
     // the TOAST verb: its queued entry carries the button; NOTIFY's press answers the poster with the token
     let mut toast_action = "FAIL";
     let mut b = [0u8; 96];
     if let Some(n) = una_abi::dialog_body(7, b"Saved", b"fixture", &[b"Undo"], &mut b) {
-        let (q0, r0) = (super::toast::queued(), REPLIED.load(Ordering::Relaxed));
-        if bus_fulfil(una_abi::BUS_VERB_TOAST, 0x4242, &b[..n]) == 0 && super::toast::queued() == q0 + 1 && !is_up() {
-            let pressed = super::notify::answer_leg();
+        let (q0, r0) = (super::postbox::queued(), REPLIED.load(Ordering::Relaxed));
+        if bus_fulfil(una_abi::BUS_VERB_TOAST, 0x4242, &b[..n]) == 0 && super::postbox::queued() == q0 + 1 && !is_up() {
+            // the button's press, as `POST_ACT` runs it: the post's own stored action
+            let n = super::postbox::fixture_take().pop();
+            let pressed = n.is_some_and(|n| n.act == super::postbox::ACT_ANSWER && n.has_button() && { super::postbox::run_action(&n); true });
             if pressed && REPLIED.load(Ordering::Relaxed) == r0 + 1 {
                 toast_action = "answered";
             }
         }
-        super::toast::fixture_drain();
+        super::postbox::fixture_drain();
     }
-    let queued = super::toast::queued();
-    super::toast::fixture_hold_restore(tsaved);
+    let queued = super::postbox::queued();
+    super::postbox::fixture_hold_restore(tsaved);
     {
         let mut g = ST.lock();
         g.cur = saved.0;
@@ -1364,6 +1464,15 @@ fn view_leg(d: &Dlg, raise: &dyn Fn() -> bool) -> (u32, bool, bool) {
         None => LAST.load(Ordering::Relaxed) == 1,
     };
     (primary, ret, esc)
+}
+
+/// `tests toastcap` (B674): every caller's button row has one primary, Return accepts, Esc dismisses. (Its card half is the
+/// desktop program's: `notice_core`'s host tests and `tests elessar`.)
+pub fn toastcap_selftest() {
+    let (dialogs, primary_max, ret, esc) = toastcap_leg();
+    let ok = dialogs > 0 && primary_max == 1 && ret && esc;
+    let w = |b: bool| if b { "ok" } else { "FAIL" };
+    serial_println!(":: TOASTCAP: dialogs={} primary_max={} return={} esc={} -> {} ::", dialogs, primary_max, w(ret), w(esc), if ok { "PASS" } else { "FAIL" });
 }
 
 /// `tests toastcap`'s dialog half: `(views, primary_max, return_ok, esc_ok)`, primary_max read as 0 when a view

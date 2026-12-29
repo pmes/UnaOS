@@ -610,7 +610,7 @@ pub fn set_byte_swap(on: bool) {
 // --- BEZEL (B405): the transient readouts moved to the glass --------------------------------------------
 //
 // The bar's `BRT nn/16` item and the caption's `vol=N/16` / `muted` overlay are RETIRED: the brightness and
-// volume keys show `video::bezel` (centre-bottom, 1.5 s), whose `[bezel] show` line carries the values. What
+// volume keys show the bezel (centre-bottom, 1.5 s), and `[bezel] level` carries the values. What
 // stays here is the volume MODEL (F10 / F11 / F12 — HID usages 0x43 / 0x44 / 0x45 in the boot report, the
 // rMBP keyboard sends the fn-row as plain F-keys — are mute / down / up; a boot-static `level` 0..=16 and a
 // mute flag, written to the codec's output amps through `drivers::hda::vol::apply`).
@@ -622,7 +622,7 @@ static VOL_MUTED: AtomicU8 = AtomicU8::new(0);
 pub fn bezel_indicator() -> bool {
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
     {
-        return crate::video::bezel::indicator() != crate::video::bezel::K_NONE;
+        return crate::video::wmcap::level::pending() != crate::video::wmcap::level::K_NONE;
     }
     #[allow(unreachable_code)]
     false
@@ -631,7 +631,7 @@ pub fn bezel_indicator() -> bool {
 /// Drop the bezel a fixture's key armed (a test's key must not flash on the glass).
 pub fn bezel_disarm() {
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-    crate::video::bezel::arm(crate::video::bezel::K_NONE);
+    crate::video::wmcap::level::arm(crate::video::wmcap::level::K_NONE);
 }
 
 /// `(level, muted)`.
@@ -668,7 +668,7 @@ pub fn volkey_usage(usage: u8) -> Option<(u8, bool)> {
     #[cfg(not(all(target_arch = "x86_64", feature = "hda")))]
     let written = false;
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-    crate::video::bezel::arm_volume(muted); // BEZEL (B405): the next desktop pass shows the amp's level
+    crate::video::wmcap::level::arm_volume(muted); // BEZEL (B405): the next desktop pass shows the amp's level
     Some((key, written))
 }
 

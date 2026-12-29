@@ -896,6 +896,12 @@ pub fn login(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
         serial_println!("[users] login refused");
         return Err(UsersError::Refused);
     }
+    open_verified(name, password)
+}
+
+/// [`login`]'s second half, for the caller that has just asked [`verify`] itself (the screen's worker, whose submit may have
+/// been given up on in between). Never call it on a password nobody checked.
+pub fn open_verified(name: &[u8], password: &[u8]) -> Result<(), UsersError> {
     #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
     crate::arch::linuxabi::left_behind(); // SR10528: said, never waited for
     rehash_if_legacy(name, password);
@@ -1037,7 +1043,7 @@ fn epoch_proof(name: &[u8]) -> &'static str {
 pub fn logout() -> (usize, usize) {
     // SECLOGIN M3: the session's programs are ENDED first (windows closed, then killed through the close
     // box's own path), THEN the stamps — a program cannot outlive the session that started it.
-    stop_jobs(); crate::fs::pathauth::logout_step(crate::fs::pathauth::Logout::Save, &mut |_| ()); /* the settings */ #[cfg(feature = "lumen")] crate::keyring::door_logout(); let root = root_session(); if root { ROOT_LIVE.store(false, core::sync::atomic::Ordering::Release); } let closing = crate::fs::pathauth::session_principal(); let (gone, left) = closing.as_deref().map_or((0, 0), linux_end_for); /* F57 (SR10509): while the session and its disks still stand, so their changed mapped pages are written */ let (mut ended, windows) = arch_session_logout(root); #[cfg(feature = "lumen")] crate::keyring::kdf_relogout(); /* MEMROOM (CONDITIONS-R3 6): the ring KDF's run goes back and is taken again here, the session's programs ended, before the login screen takes input */ SESSION_UID.store(0, core::sync::atomic::Ordering::Release); if let Some(c) = closing.as_deref() { linux_over_for(c); crate::fs::volbind::on_logout(c); } ended += gone - left; linux_end_say(gone, left); if !crate::fs::sysdisk::signed_out() { screen_notice(pathauth_core::DISK_UNFINISHED.title.as_bytes(), pathauth_core::DISK_UNFINISHED.text.as_bytes()); } // PATHAUTH3 R2.2 (SR10269): the closing session's media end (fixed disks go back to unbound, C3). LOGIN13 M3 (R63): the ROOT session's Log Out ends ROOT's programs (uid 0, the root epoch) by the same walk, and root does not come back this boot.
+    stop_jobs(); crate::fs::pathauth::logout_step(crate::fs::pathauth::Logout::Save, &mut |_| ()); /* the settings */ #[cfg(feature = "lumen")] crate::keyring::door_logout(); let root = root_session(); if root { ROOT_LIVE.store(false, core::sync::atomic::Ordering::Release); } let closing = crate::fs::pathauth::session_principal(); let (gone, left) = closing.as_deref().map_or((0, 0), linux_end_for); /* F57 (SR10509): while the session and its disks still stand, so their changed mapped pages are written */ let (mut ended, windows) = arch_session_logout(root); #[cfg(feature = "lumen")] crate::keyring::kdf_relogout(); /* MEMROOM (CONDITIONS-R3 6): the ring KDF's run goes back and is taken again here, the session's programs ended, before the login screen takes input */ SESSION_UID.store(0, core::sync::atomic::Ordering::Release); #[cfg(feature = "lumen")] crate::keyring::door_logout(); /* SR10297: a key posted just before the uid went */ if let Some(c) = closing.as_deref() { linux_over_for(c); crate::fs::volbind::on_logout(c); } ended += gone - left; linux_end_say(gone, left); if !crate::fs::sysdisk::signed_out() { screen_notice_kept(0, pathauth_core::DISK_UNFINISHED.title.as_bytes(), pathauth_core::DISK_UNFINISHED.text.as_bytes()); } // PATHAUTH3 R2.2 (SR10269): the closing session's media end (fixed disks go back to unbound, C3). LOGIN13 M3 (R63): the ROOT session's Log Out ends ROOT's programs (uid 0, the root epoch) by the same walk, and root does not come back this boot.
     {
         let mut s = SESSION_LOCAL.lock();
         s.1 = 0;
@@ -1057,6 +1063,11 @@ pub fn logout() -> (usize, usize) {
     *PROMPT.lock() = PROMPT_IDLE;
     crate::fs::pathauth::logout_step(crate::fs::pathauth::Logout::Over, &mut |_| ()); // the shell's queue, the Dock's owed launches
     (ended, windows)
+}
+
+/// Whose session it is, as one number: 0 = none, 1 = root's, else the uid (never issued again) + 1. The journal's key.
+pub fn session_key() -> u32 {
+    if whoami(&mut [0u8; NAME_MAX]).is_some() || root_session() { session_uid().unwrap_or(0) + 1 } else { 0 }
 }
 
 /// The logged-in user's name, copied into `out`; `None` when no session is open.
@@ -2319,6 +2330,11 @@ fn passwd_begin(args: &[&str], console: &mut crate::console::Console) {
     console.println(&alloc::format!("passwd: new password for {} (not shown; Enter ends it, Ctrl-C cancels):", wire_name(target)));
 }
 
+/// Log Out: a `passwd` or `adduser` question left open is not the next person's to answer; what was typed goes with it.
+pub fn prompt_session_end() {
+    *PROMPT.lock() = PROMPT_IDLE;
+}
+
 /// LOGIN13 M2 — offer a key to the `adduser` prompt. Called FIRST in `main.rs::handle_key`, ahead of the
 /// shell's line editor. `0` = no prompt is live (the key is the shell's); `1` = consumed, nothing to
 /// redraw (a password byte — nothing is echoed, so there is nothing to draw); `2` = consumed and the
@@ -2859,6 +2875,13 @@ pub fn screen_notice(title: &[u8], text: &[u8]) {
     #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
     let _ = (title, text);
 }
+/// [`screen_notice`] for what is said once: Log Out does not lose it (`dialog::notice_kept`).
+pub fn screen_notice_kept(who: u32, title: &[u8], text: &[u8]) {
+    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    let _ = crate::video::dialog::notice_kept(who, title, text);
+    #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+    let _ = (who, title, text);
+}
 
 /// NOTICE (`BUS_VERB_NOTICE`): a ring-3 app raises a notice; the title is the app's own name, looked up
 /// by the kernel-stamped `owner` in wm's title registry (`Program` when none is armed).
@@ -2867,7 +2890,7 @@ pub fn screen_notice_from(owner: u64, body: &[u8]) {
     {
         let mut t = [0u8; crate::video::wm::MAX_TITLE];
         let n = crate::video::wm::app_name_of(owner, &mut t);
-        crate::video::toast::post(if n == 0 { b"Program" } else { &t[..n] }, body); // DIALOG M3 (B395): an app's bus notice (the holocron client's start/answer line) is a one-line TOAST, never a dialog
+        let _ = crate::video::postbox::post_program(owner, if n == 0 { b"Program" } else { &t[..n] }, body, None); // DIALOG M3 (B395): an app's bus notice (the holocron client's start/answer line) is a one-line TOAST, never a dialog
     }
     #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
     let _ = (owner, body);
@@ -3431,8 +3454,9 @@ fn ensure_home_native(name: &[u8]) -> Option<Result<&'static str, UsersError>> {
                         return Some(Err(UsersError::Volume));
                     }
                     serial_println!("[users] home={} held={} row={} inside_foreign={} -> fresh home", leaf, held, row.as_deref().unwrap_or("none"), overflow || inside.iter().any(|r| r != want && r != pathauth_core::MACHINE_OWNER));
-                    // HELDHOME (SR10305): said on the glass too, whole (a dialog), at the login that set it aside
-                    screen_notice(pathauth_core::FILES_ASIDE.title.as_bytes(), pathauth_core::FILES_ASIDE.text.as_bytes());
+                    // HELDHOME (SR10305): said on the glass too, whole (a dialog), at the login that set it aside; kept over a Log
+                    // Out that comes before the answer
+                    screen_notice_kept(id_of(name).map_or(0, |u| u + 1), pathauth_core::FILES_ASIDE.title.as_bytes(), pathauth_core::FILES_ASIDE.text.as_bytes());
                     verdict = "created";
                 }
             }
@@ -4679,7 +4703,7 @@ fn delete_unpark_home(p: &Parked) {
     serial_println!("[users] home=HOME/{} restored={} reason={}", p.leaf, r.is_ok(), r.err().unwrap_or("-"));
     if r.is_err() {
         let n = &pathauth_core::HOME_ASIDE;
-        screen_notice(n.title.as_bytes(), n.text.replace(n.fill.0, &p.parked).as_bytes());
+        screen_notice_kept(0, n.title.as_bytes(), n.text.replace(n.fill.0, &p.parked).as_bytes());
     }
 }
 
@@ -4918,7 +4942,7 @@ pub fn stopped_say() {
     for n in mine {
         serial_println!("[users] told uid={} \"{}\" \"{}\"", uid, n.title, n.text);
         #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
-        let _ = crate::video::toast::post(n.title.as_bytes(), n.text.as_bytes());
+        let _ = crate::video::postbox::post(n.title.as_bytes(), n.text.as_bytes());
     }
 }
 

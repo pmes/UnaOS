@@ -521,14 +521,15 @@ pub fn next_boot_service() {
         let _ = write!(w, "{}\nThe log is {}.", s(reason), s(path));
         w.n
     };
-    let d = super::dialog::Dlg::new(
+    let mut d = super::dialog::Dlg::new(
         super::dialog::Icon::Caution,
         DLG_TITLE,
         b"The last session stopped unexpectedly.",
         &info[..il],
         &[b"OK", b"Show log"],
     );
-    let posted = super::dialog::post(d); let _ = super::notify::post_quiet(b"system", b"Previous session stopped", &info[..il], b"Show log", super::notify::ACT_SHOW_LOG, b""); // NOTIFY (B418): the dialog is on the glass; the Center keeps the record
+    d.keep = Some(0); // the marker is gone: said this once
+    let posted = super::dialog::post(d); let _ = super::postbox::post_quiet(b"system", b"Previous session stopped", &info[..il], b"Show log", super::postbox::ACT_SHOW_LOG, b""); // NOTIFY (B418): the dialog is on the glass; the Center keeps the record
     let _ = mt.unlink(MARKER, crate::fs::vfs::KERNEL_PRINCIPAL); // said once
     serial_println!("[panic] notice posted={} marker=retired", posted as u8);
 }

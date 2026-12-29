@@ -2,7 +2,7 @@
 
 ## 1. What it is
 - A ring-3 program is a static ELF from a `user-*` crate in `unaos/crates/`, staged as `/apps/<NAME>.ELF` on the root volume and launched by its bare name (R82, R94).
-- The ABI crosses through `una-abi` (70 `SYS_*` numbers 1..76; packed input words; bus verb numbers) (`unaos/crates/una-abi/src/lib.rs`). Each arch's `syscall.rs` owns only the user copy and the trap.
+- The ABI crosses through `una-abi` (74 `SYS_*` numbers 1..80; packed input words; bus verb numbers) (`unaos/crates/una-abi/src/lib.rs`). Each arch's `syscall.rs` owns only the user copy and the trap.
 - The bus (`unaos/crates/kernel/src/bus.rs`) is the on-UnaOS SMessage v1 codec: a fixed 52-byte header plus typed payloads over `SYS_MSEND`/`SYS_MRECV` (19/20).
 - A handler that lives on UnaOS either IS a ring-3 program (Holocron, Stria, Aether, …) or is FULFILLED by the kernel through its bus verbs (Principia's prefs).
 - UnaOS ring-3 code on x86 has the x87/SSE unit (hardware float, SSE/SSE2, no AVX) with a per-task FXSAVE context (B666). aarch64 ring-3 targets carry `+neon`.

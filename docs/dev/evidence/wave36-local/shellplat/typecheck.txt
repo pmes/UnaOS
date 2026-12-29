@@ -1,0 +1,16 @@
+# thirteen sets at the code tip 8c4649129
+x86_64 rc=0 [tests-at-boot,linuxabi]
+x86_64 rc=0 [wc,witness,tests-at-boot,nvidia-kepler,nvidia-kepler-takeover,quarry,ftdirx,linuxabi,facet]
+x86_64 rc=0 [linuxabi]
+aarch64 rc=0 [baremetal,skip_xhci]
+aarch64 rc=0 [baremetal,skip_xhci,witness,tests-at-boot,census]
+aarch64 rc=0 [tests-at-boot]
+aarch64 rc=0 [tests-at-boot,virt_el0,witness]
+aarch64 rc=0 [tegra,ga10bprobe4a]
+aarch64 rc=0 [tegra,tegra_el0,desktop_firmware,tests-at-boot]
+x86_64 rc=0 [wc,login,witness,tests-at-boot,nvidia-kepler,nvidia-kepler-takeover,quarry,ftdirx,facet,lumen,busreg]
+x86_64 rc=0 [wc,login,quarry,facet,lumen,busreg]
+aarch64 rc=0 [baremetal,skip_xhci,unafs,witness,tests-at-boot,desktop_firmware,quarry,login]
+aarch64 rc=0 [baremetal,skip_xhci,desktop_firmware,quarry,login]
+# and one more, for the installer: x86_64 rc=0 [wc,login,loginst,witness,tests-at-boot,nvidia-kepler,nvidia-kepler-takeover,quarry,facet,lumen,busreg,instgui,ahciroot,unafs]
+# host tests of pathauth_core and notice_core: 33 and 14 passed at 265d78dc3; neither crate changed since, not run again

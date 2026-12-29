@@ -1,0 +1,10 @@
+[package]
+name = "notice_core"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+description = "Elessar's notification rules: the posts, the card stack, the Center and the words the kernel and the desktop program exchange. No pixels."
+
+# SHELLPLAT "Elessar" S5 (LEDGER SR10297): no_std + alloc, no unsafe. The kernel links it for the encoders only.
+[dependencies]
+prefs_core = { path = "../prefs_core" }

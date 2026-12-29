@@ -658,12 +658,9 @@ pub fn ring_login(name: &[u8], password: &[u8]) {
         let mut door = [0u8; una_abi::RINGKEY_LEN];
         una_abi::ringdoor_encode(&una_abi::RingDoor { mode, m_kib: m, t, p, salt, key, t0_ms: t0, old_key: [0; 32] }, &mut door);
         wipe(&mut key);
-        {
-            let mut d = DOOR.lock();
-            wipe_door(&mut d);
-            *d = Door::Key { uid, door };
+        if !door_post(uid, &mut door) {
+            return;
         }
-        wipe(&mut door);
         RL_POSTED.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         RL_POST_MODE.store(mode, core::sync::atomic::Ordering::Relaxed);
         RL_T0.store(t0, core::sync::atomic::Ordering::Relaxed);
@@ -696,6 +693,24 @@ pub fn door_lock(reason: &str) {
     }
     #[cfg(not(all(feature = "lumen", feature = "login")))]
     let _ = reason;
+}
+
+/// Put `uid`'s key in the door, and wipe the caller's copy. `false` = their session closed while the key was derived: nothing
+/// is posted. [`door_logout`] runs again once the session's uid is 0, so a key posted just before that goes too.
+#[cfg(all(feature = "lumen", feature = "login"))]
+fn door_post(uid: u32, door: &mut [u8; una_abi::RINGKEY_LEN]) -> bool {
+    let mut d = DOOR.lock();
+    let open = crate::fs::users::session_uid() == Some(uid);
+    if open {
+        wipe_door(&mut d);
+        *d = Door::Key { uid, door: *door };
+    }
+    drop(d);
+    wipe(door);
+    if !open {
+        serial_println!("[holocron] door none reason=session-gone");
+    }
+    open
 }
 
 /// Log Out: the door is wiped (HOLOCRON.ELF itself is ended with the session's programs, SECLOGIN M3).
@@ -901,12 +916,9 @@ pub fn ring_rekey_at(name: &[u8], old: &[u8], new: &[u8], at: &'static str) {
         una_abi::ringdoor_encode(&una_abi::RingDoor { mode: una_abi::RINGKEY_MODE_REKEY, m_kib: m, t, p, salt: hdr.salt, key: k_new, t0_ms: t0, old_key: k_old }, &mut door);
         wipe(&mut k_old);
         wipe(&mut k_new);
-        {
-            let mut d = DOOR.lock();
-            wipe_door(&mut d);
-            *d = Door::Key { uid, door };
+        if !door_post(uid, &mut door) {
+            return;
         }
-        wipe(&mut door);
         RL_POSTED.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         RL_REKEY_T0.store(t0, core::sync::atomic::Ordering::Relaxed);
         RL_REKEY_AT.store(if at == "settings" { 1 } else { 0 }, core::sync::atomic::Ordering::Relaxed); // SETTINGSREKEY: the answer says where the change was made

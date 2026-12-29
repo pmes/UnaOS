@@ -1,0 +1,59 @@
+# The Pi image at the code tip 245dcf9a7 (UNAOS_PIDESK UNAOS_QUARRY UNAOS_LOGIN UNAOS_WITNESS UNAOS_TESTS_AT_BOOT UNAOS_CENSUS), raspi4b by hand, 300 s wall, qemu rc=124 (the wall)
+923: :: POSTBOX: noisy=16 quiet=2 read_first=ok then_oldest=ok named=ok answer=ok queue=ok rate=ok reserve=ok -> PASS ::
+932: :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
+935: [elessar] start n=1 delay_ms=0 path=/apps/ELESSAR.ELF sha256=80bd84b653dffe6e7773020862e8ab222f88fea8b67656aaed8c7a371a9302a4
+943: [elessar] ready font=bitmap
+944: [elessar] test leg=holder ok=1
+946: [elessar] refused op=layer-input reason=locked
+947: [elessar] refused op=post-read reason=locked
+948: [elessar] refused op=post-act reason=locked
+949: [elessar] refused op=post-act reason=no-press
+950: [elessar] test leg=locked ok=1
+970: [elessar] test leg=refusals ok=1
+1000: [elessar] test leg=stack ok=1
+1017: [elessar] test leg=readback ok=1
+1018: [elessar] test leg=words ok=1
+1030: [elessar] test leg=press ok=1
+1527: [elessar] test leg=center ok=1
+1673: [elessar] exit cause=hang uptime_ms=7865
+1676: [elessar] start n=2 delay_ms=0 path=/apps/ELESSAR.ELF sha256=80bd84b653dffe6e7773020862e8ab222f88fea8b67656aaed8c7a371a9302a4
+1678: [elessar] ready font=bitmap
+1679: [elessar] test leg=hang ok=1
+1688: [elessar] test leg=gap ok=1
+1710: [elessar] test leg=bezel ok=1
+1714: [elessar] test leg=alert ok=1
+1763: [elessar] test leg=rules ok=1
+1764: [elessar] test leg=hover ok=1
+1767: [elessar] alert title=Choice not saved
+1770: [elessar] test leg=unsaved ok=1
+1773: [elessar] exit cause=fixture uptime_ms=14454
+1774: :: ELESSAR: holder=1 pin=ok others=n/a spawn=n/a verb30=n/a flip=refused posts=4 shown=3 waited=1 badge=ok flicker=0 restack=1 hang=ok gap=ok bezel=ok alert=ok locked=ok nopress=ok rules=ok hover=ok unsaved=ok -> PASS :: hang_ms=2303 readback=72 wrong=0 words=74 gone=ok end=ok
+# every FAIL / fault line
+350: :: EL0 FAULT: task 'el0-wild-write' pid=48 KILLED — EC=0x24 ISS=0x4f ELR=0xe00044 FAR=0x0 ::
+354: :: EL0 FAULT: task 'el0-stack-exec' pid=50 KILLED — EC=0x20 ISS=0xf ELR=0xe03ff0 FAR=0xe03ff0 ::
+1207: [wc-fv] focus-vis at (214,155) a=0xff2020 b=0x20ff20 stack=0x20ff20/true raise=0xff2020/true shell=0xf5f7fb/false reraise=0x20ff20/true -> FAIL
+1224: :: LOGINZ: modal_z=2147483683 rival_z=36 create_verdict=4 after_create=1 raised_modal_z=2147483683 raised_rival_z=37 after_raise=1 unpinned_rival_above=0 -> FAIL ::
+1245: [wc-i] reopen closed=6 reopened=6 survivor=7 both=false reopen=true survivor_px=false -> FAIL
+1305: [wc-iso] close-iso base_k=true base_f=false closed=1/true isolate=0x20c080/true forced=0xffffff/false table_visible=true refuse=0/true ctrls min=true zoom=true close=true park=parked-visible/0x2d2b55/true restore=true/0x20c080/true uncover=true reaped=true -> FAIL owner_sibling_up=true
+1433: [clickroute] hit-test at (215,156) inside=true topmost=true raise=true outside=true miss=(2,2) hidden=true shell=skip bare=skip hit=false deliver=false wake=false corner=true close=true closereal=true -> FAIL hidden_owner=0xffffff03
+1597: :: WINRESIZE: zones=2 strip=true min=160x64 drags=0 clamped=0 drag=false clamp=false minstop=false aspect=false keys=true past=true cursor=fail cursor_shapes=10 -> FAIL ::
+1706: :: EL0 FAULT: task 'bg-user' pid=131 KILLED — EC=0x24 ISS=0x4f ELR=0x7840200014 FAR=0x0 ::
+5989: :: MEMROOM: cap=ok global=ok second=ok kdf=- read=- oom=ok elf=FAIL list=ok vol=fat:ok,unafs:ok query=ok kill=ok leaked_kb=0 drift=0 cards=4 pool=frames -> FAIL ::
+6941: :: RMDIR-UNAFS: native directory removal -> FAIL (mkdir=false file=false notempty=Err(NoSuchPath) child=false notdir=false root=false emptied=false denied=Err(NoSuchPath) survived=false removed=Err(NoSuchPath) gone=true durable=true) ::
+# deepest kernel stacks (peak bytes of length)
+u7stk u7-launch 32768 of 32768
+el0stkhw bg-user 14208 of 16384
+el0stkhw el0-midden 13872 of 16384
+el0stkhw el0-k2own 13072 of 16384
+el0stkhw el0-wcb 13056 of 16384
+el0stkhw el0-fb 12352 of 16384
+el0stkhw el0-stor2mv 11640 of 16384
+el0stkhw el0-u6bfile 10560 of 16384
+el0stkhw el0-u9write 10560 of 16384
+el0stkhw el0-u10grow 10560 of 16384
+el0stkhw el0-u10create 10560 of 16384
+el0stkhw el0-u10delete 10560 of 16384
+# an earlier boot, kernel 1 of gored.txt: the program killed after a neighbour's stack overran into its slab
+1503: [redzone] cpu=3 HIGH-GUARD entered task=98:bg-user — a NEIGHBOUR's overrun crossed into this stack's slab from ABOVE; the 512 B guard ABSORBED it, the parked frame is intact and this task IS resumed. The overflower names itself on its own [redzone] LOW-REDZONE line
+1504: :: EL0 FAULT: task 'bg-user' pid=98 KILLED — EC=0x20 ISS=0xf ELR=0x0 FAR=0x0 ::
+1505: [el0stkhw] task=98:bg-user len=16384 hw=14304 headroom=2080 loguard=0

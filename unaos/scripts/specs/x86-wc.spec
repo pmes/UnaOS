@@ -1017,3 +1017,12 @@ FORBID :: HIDBOOT: .*-> FAIL
 # BIGWIN (LEDGER SR10276, BP-ring3-9, BP-video-8), TAIL-APPENDED: `tests bigwin`, a ring-3 window past 288 x 288. BIG.ELF makes the largest grant and a second window, grows it when the kernel asks and takes it back, presents and closes them (bits); the grown window's first surface goes at the present that replaces it, so the last one lands on it (reuse=1); a dirtied surface run comes back zero (kzero); a surface cap is refused with -ENOMEM and one said refusal, and the program runs on (refuse); a store past the surface kills the program (guard); a replaced run waits for a running pass (quiet) and for a held present (inflight); nothing stays on a slot's books (leaked_kb). No SKIP is honest here: the fixture is in this build and has a panel.
 REQUIRE :: BIGWIN: wc=1 .* reuse=1 .* leaked_kb=0 -> PASS ::
 FORBID :: BIGWIN: .*FAIL
+# WMCAP (LEDGER SR10297, SHELLPLAT "Elessar" S2, BP-security-19), TAIL-APPENDED: `tests wmcap`, the desktop program's capability. A pin that matches, a flipped byte, no pin; SYS_SHELL, verb 30 and the desktop image's path from a program that holds nothing (BIG.ELF `shell`, each refusal with its control).
+REQUIRE :: WMCAP: pin=ok flip=pin-mismatch nopin=unpinned others=eacces spawn=eacces door=1 verb30=einval control=ok bits=0x3f -> PASS ::
+FORBID :: WMCAP: .*FAIL
+# POSTBOX (LEDGER SR10297, SHELLPLAT "Elessar" S3), TAIL-APPENDED: `tests postbox`, the post journal's bound: one app holds at most a quarter, and loses its own oldest read post first, then its own oldest.
+REQUIRE :: POSTBOX: noisy=16 quiet=2 read_first=ok then_oldest=ok named=ok answer=ok queue=ok rate=ok reserve=ok -> PASS ::
+FORBID :: POSTBOX: .*FAIL
+# LAYERS (LEDGER SR10297, SHELLPLAT "Elessar" S4, BP-video-42), TAIL-APPENDED: `tests layers`, the compositor's half of the desktop program's surfaces (clamp, foreign owner, not before the first present, input rects and opaque pixels only, under a modal, a held move, the blend, the close).
+REQUIRE :: LAYERS: clamp=ok others=ok unseen=ok hit=ok through=ok modal=ok held_move=ok blend=ok closed=ok -> PASS ::
+FORBID :: LAYERS: .*FAIL

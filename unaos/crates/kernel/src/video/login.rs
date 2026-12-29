@@ -777,7 +777,8 @@ pub fn reopen_after_logout() {
         refused_alert(reason);
         return;
     }
-    #[cfg(all(target_arch = "x86_64", feature = "wc"))] crate::video::desktopbuild::logout_census(); users::logout(); // MEMLINE-LOGOUT (B1032): the census's BEFORE at the Log Out's first line (the session as held). LINE-NEUTRAL append, code first
+    drop_submit();
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))] crate::video::desktopbuild::logout_census(); crate::video::wmcap::end("logout") /* ELESSAR (SR10297): the desktop program ends before the session's sweep */; users::logout(); crate::video::postbox::session_closed(); // MEMLINE-LOGOUT (B1032): the census's BEFORE at the Log Out's first line (the session as held). LINE-NEUTRAL append, code first
     take_down(); // LOGOUTUI: an alert left up by an earlier refusal goes with the session (no-op with no window)
     let (closed, kernel) = wm::close_all_furniture(); // LOGOUTDESK (R69): the desktop closes down COMPLETELY — every row, kernel furniture included
     crate::video::desktopbuild::teardown("logout"); // DESKTOPBUILT (R93): the desktop object goes with the session; the next login builds it fresh
@@ -787,6 +788,26 @@ pub fn reopen_after_logout() {
     FORM.lock().state = State::Closed;
     serial_println!("[login] logged out — screen returns");
     open();
+}
+
+/// Log Out: a submit in flight was the leaver's (an unlock, a new password from Settings) and is given up with the session:
+/// its worker may begin nothing, and its outcome is dropped. One that has begun to open a session is not given up: the
+/// person at the screen typed a right password, and the outcome signs them in.
+fn drop_submit() {
+    let n = loop {
+        let l = LIVE.load(Ordering::Acquire);
+        if l == 0 || (l & 1 != 0 && OPENS.load(Ordering::Acquire)) {
+            return;
+        }
+        if LIVE.compare_exchange(l, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            break l >> 1;
+        }
+    };
+    *WORK.lock() = None; // dropped in its place: wiped
+    let _ = DONE.lock().take();
+    kb_released();
+    BUSY.store(false, Ordering::Release);
+    serial_println!("[login] submit n={} dropped reason=logout", n);
 }
 
 pub fn is_open() -> bool {
@@ -1061,10 +1082,10 @@ fn clear_passwords(f: &mut Form) {
 /// form; a matching pair goes through `users::set_first_password` (refused unless the row is unset), then
 /// either logs the user in (a first login) or closes back onto the root desktop (root's boot prompt).
 fn submit_setpw() {
-    let (name, nlen, pw, plen, pw2, p2len, login_after, chg, old, olen) = {
-        let f = FORM.lock();
-        (f.name, f.name_len, f.pw, f.pw_len, f.pw2, f.pw2_len, f.setpw_login, f.chg, f.old, f.old_len)
-    };
+    let f = FORM.lock();
+    let (pw, pw2, old) = (Typed(f.pw), Typed(f.pw2), Typed(f.old));
+    let (name, nlen, plen, p2len, login_after, chg, olen) = (f.name, f.name_len, f.pw_len, f.pw2_len, f.setpw_login, f.chg, f.old_len);
+    drop(f);
     if chg == CHG_OWN && olen == 0 {
         let mut f = FORM.lock();
         f.message = "Type your current password";
@@ -1090,16 +1111,23 @@ fn submit_setpw() {
 /// INPUTSTALL M5: the set-password form's outcome, applied on the render task (the worker computed it).
 fn apply_setpw(n: &[u8], login_after: bool, written: Result<(), &'static str>, session: bool) {
     let who = core::str::from_utf8(n).unwrap_or("?");
+    // Its form may be gone, and a locked screen or the login screen up in its place: neither is this outcome's to take down.
+    let form = setpw_form();
     if let Err(reason) = written {
         serial_println!("[login] set-password user={} NOT written reason={} (the form stays)", who, reason);
+        if !form {
+            return;
+        }
         let mut f = FORM.lock();
         f.message = if reason == "bad-old-password" { "Current password is wrong" } else { "Could not save the password" }; // SETTINGSREKEY
         clear_passwords(&mut f);
         return;
     }
     if !login_after {
-        take_down();
-        FORM.lock().state = State::Closed;
+        if form {
+            take_down();
+            FORM.lock().state = State::Closed;
+        }
         serial_println!("[login] set-password screen closed user={} (the root desktop continues)", who);
         if n == users::ROOT_NAME {
             users::installer_root_password_set(); // FIRSTBOOT (R77): the Installer advances — create-user, or the desktop
@@ -1126,10 +1154,10 @@ fn apply_setpw(n: &[u8], login_after: bool, written: Result<(), &'static str>, s
 /// one goes through `users::installer_create_user` (the adduser path), then the session opens for THAT user
 /// (`users::login`, the call Log Out -> screen -> login makes) and the desktop ignites for them.
 fn submit_create() {
-    let (name, nlen, pw, plen, pw2, p2len) = {
-        let f = FORM.lock();
-        (f.name, f.name_len, f.pw, f.pw_len, f.pw2, f.pw2_len)
-    };
+    let f = FORM.lock();
+    let (pw, pw2) = (Typed(f.pw), Typed(f.pw2));
+    let (name, nlen, plen, p2len) = (f.name, f.name_len, f.pw_len, f.pw2_len);
+    drop(f);
     let n = &name[..nlen];
     let who = core::str::from_utf8(n).unwrap_or("?");
     if pw[..plen] != pw2[..p2len] {
@@ -1175,10 +1203,10 @@ fn submit() {
     if setpw_form() {
         return submit_setpw();
     }
-    let (name, nlen, pw, plen) = {
-        let f = FORM.lock();
-        (f.name, f.name_len, f.pw, f.pw_len)
-    };
+    let f = FORM.lock();
+    let pw = Typed(f.pw);
+    let (name, nlen, plen) = (f.name, f.name_len, f.pw_len);
+    drop(f);
     if !users::load_once() {
         FORM.lock().message = "Storage is not ready yet";
         return;
@@ -1678,6 +1706,7 @@ fn control_leg(
         Some((x, y)) => press(x, y),
         None => false,
     };
+    settle();
     let mut nb = [0u8; users::NAME_MAX];
     submit_settle();
     let opened = !is_open() && matches!(users::whoami(&mut nb), Some(n) if &nb[..n] == name);
@@ -1714,6 +1743,165 @@ fn control_leg(
     take_down();
     FORM.lock().state = State::Closed;
     ok
+}
+
+/// The fixtures' wait for a submit's answer: its password work runs on another core and the form takes no key meanwhile.
+/// Without it each leg read the form before the answer, and every later login of the lane met a busy form.
+#[cfg(feature = "loginst")]
+pub fn settle() {
+    while submit_busy() {
+        submit_drain(); // its own bound ends the wait
+        #[cfg(target_arch = "x86_64")]
+        crate::arch::sched::sleep_ms(5);
+        #[cfg(target_arch = "aarch64")]
+        crate::arch::sched::yield_now();
+    }
+}
+/// A person signs in at the screen that is up, and again while it says "Could not finish - try again" (another fixture may
+/// hold the password worker's core past the form's 15 s). `true` = `name`'s session is open.
+#[cfg(feature = "loginst")]
+pub fn sign_in(name: &[u8], password: &[u8]) -> bool {
+    for _ in 0..6 {
+        type_in(name, password);
+        enter();
+        if FORM.lock().message != "Could not finish - try again" || !is_open() {
+            break;
+        }
+    }
+    let mut nb = [0u8; users::NAME_MAX];
+    !is_open() && matches!(users::whoami(&mut nb), Some(n) if &nb[..n] == name)
+}
+/// Both fields, typed.
+#[cfg(feature = "loginst")]
+fn type_in(name: &[u8], password: &[u8]) {
+    { let mut f = FORM.lock(); f.name_len = 0; f.pw_len = 0; f.focus = Focus::Name; }
+    name.iter().for_each(|&b| { let _ = consume_key(b); });
+    let _ = consume_key(b'\t');
+    password.iter().for_each(|&b| { let _ = consume_key(b); });
+}
+
+/// BP-security-20's leg: a submit that is right for one person but slow, given up on, and then a wrong password for another.
+#[cfg(feature = "loginst")]
+pub mod late {
+    use super::*;
+    /// A worker whose number is this or later waits after its password check (0 = none waits).
+    static HOLD: AtomicU32 = AtomicU32::new(0);
+    static CHECKED: AtomicU32 = AtomicU32::new(0);
+    pub(super) static ENDED: AtomicU32 = AtomicU32::new(0);
+    pub(super) static BOUND: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(SUBMIT_BOUND_MS);
+
+    fn nap() {
+        #[cfg(target_arch = "x86_64")]
+        crate::arch::sched::sleep_ms(5);
+        #[cfg(target_arch = "aarch64")]
+        crate::arch::sched::yield_now();
+    }
+    pub(super) fn hold(n: u32) {
+        CHECKED.store(n, Ordering::Release);
+        while n != 0 && (1..=n).contains(&HOLD.load(Ordering::Acquire)) {
+            nap();
+        }
+    }
+    fn wait(bound: u64, f: impl Fn() -> bool) -> bool {
+        let t0 = crate::arch::ms();
+        while !f() {
+            if crate::arch::ms().saturating_sub(t0) > bound {
+                return false;
+            }
+            nap();
+        }
+        true
+    }
+
+    /// The screen is up. `ok` = the late worker opened nothing and the second submit got its own answer.
+    pub fn leg(name: &[u8], password: &[u8], other: &[u8], wrong: &[u8]) -> &'static str {
+        let mut word = "no-turn"; // another fixture kept the worker's core: nothing was tried
+        for _ in 0..6 {
+            let slow = NUMBER.load(Ordering::Acquire) + 1;
+            HOLD.store(slow, Ordering::Release);
+            type_in(name, password);
+            let _ = consume_key(b'\n');
+            if !wait(SUBMIT_BOUND_MS, || CHECKED.load(Ordering::Acquire) == slow) {
+                HOLD.store(0, Ordering::Release);
+                settle();
+                if !is_open() {
+                    return "early"; // it got its turn at the last moment, and signed in
+                }
+                continue;
+            }
+            BOUND.store(0, Ordering::Relaxed);
+            settle(); // the form gives up while the worker waits
+            BOUND.store(SUBMIT_BOUND_MS, Ordering::Relaxed);
+            let gave_up = is_open() && FORM.lock().message == "Could not finish - try again";
+            type_in(other, wrong);
+            let _ = consume_key(b'\n');
+            HOLD.store(slow + 1, Ordering::Release); // the slow one goes on, with the second submit in flight
+            let ended = wait(SUBMIT_BOUND_MS, || ENDED.load(Ordering::Acquire) == slow);
+            submit_drain();
+            HOLD.store(0, Ordering::Release);
+            settle();
+            if users::session_key() != 0 || !is_open() {
+                return "fail";
+            }
+            word = if !gave_up { "not-given-up" } else if !ended { "stuck" } else { "ok" };
+            if FORM.lock().message == "Login failed" {
+                return word;
+            }
+            word = "no-answer"; // the second one had no turn in its 15 s: again
+        }
+        word
+    }
+
+    /// The screen is up with nobody logged in, and is again after it. `name` unlocks, then changes the password, and Log Out
+    /// comes while the worker computes. `ok` = the late outcome left the login screen up, with its keys, and wrote nothing.
+    pub fn logout_leg(name: &[u8], password: &[u8]) -> &'static str {
+        for setpw in [false, true] {
+            let mut turn = false;
+            for _ in 0..6 {
+                if !sign_in(name, password) {
+                    return "no-login";
+                }
+                let up = if setpw { let _ = open_change_password(name); setpw_form() } else { lock() };
+                if !up {
+                    reopen_after_logout();
+                    return "no-form";
+                }
+                let slow = NUMBER.load(Ordering::Acquire) + 1;
+                HOLD.store(slow, Ordering::Release);
+                let feed = |s: &[u8]| s.iter().for_each(|&b| { let _ = consume_key(b); });
+                feed(password);
+                if setpw {
+                    feed(b"\tin-flight-pw\tin-flight-pw");
+                }
+                feed(b"\n");
+                turn = wait(SUBMIT_BOUND_MS, || CHECKED.load(Ordering::Acquire) == slow);
+                reopen_after_logout();
+                HOLD.store(0, Ordering::Release);
+                let ended = !turn || wait(SUBMIT_BOUND_MS, || ENDED.load(Ordering::Acquire) == slow);
+                settle();
+                if !is_open() || users::session_key() != 0 || !consume_key(b'x') {
+                    open(); // nobody is logged in and no screen is up: the rest of the lane needs one
+                    return if setpw { "setpw-down" } else { "unlock-down" };
+                }
+                if !ended {
+                    return "stuck";
+                }
+                if turn {
+                    break; // else another fixture kept the worker's core: again
+                }
+            }
+            if !turn {
+                return "no-turn";
+            }
+        }
+        if users::verify(name, password) { "ok" } else { "written" }
+    }
+}
+/// Return, and its answer.
+#[cfg(feature = "loginst")]
+fn enter() {
+    let _ = consume_key(b'\n');
+    settle();
 }
 
 /// M3 fixture: the screen is driven by keys exactly as a route offers them. Esc must leave the form up;
@@ -1763,7 +1951,7 @@ pub fn screen_fixture(
     feed(name);
     let _ = consume_key(b'\t');
     feed(wrong);
-    let _ = consume_key(b'\n');
+    enter();
     let mut nb = [0u8; users::NAME_MAX];
     let wrong_kept = is_open() && users::whoami(&mut nb).is_none() && FORM.lock().message == "Login failed";
     submit_settle(); // the button the control leg pressed
@@ -1778,7 +1966,7 @@ pub fn screen_fixture(
         f.focus = Focus::Password;
     }
     feed(password);
-    let _ = consume_key(b'\n');
+    enter();
     let opened = !is_open() && matches!(users::whoami(&mut nb), Some(n) if &nb[..n] == name);
     let passes_through = !consume_key(b'x'); // with the screen down, keys reach the console again
     let logout_ok = logout();
@@ -1790,7 +1978,7 @@ pub fn screen_fixture(
     feed(name);
     let _ = consume_key(b'\t');
     feed(password);
-    let _ = consume_key(b'\n');
+    enter();
     let second = !is_open()
         && matches!(users::whoami(&mut nb), Some(n) if &nb[..n] == name)
         && LOGINS.load(Ordering::Relaxed) >= 2;
@@ -1869,19 +2057,19 @@ pub fn refused_alert(reason: &'static str) {
 #[cfg(feature = "loginst")]
 fn notice_fixture() {
     let dwas = crate::video::dialog::headless(true);
-    let held = crate::video::toast::fixture_hold(true);
+    let held = crate::video::postbox::fixture_hold();
     FORM.lock().state = State::Closed;
-    let t0 = crate::video::toast::queued();
+    let t0 = crate::video::postbox::queued();
     let _ = crate::video::dialog::notice(b"Fixture-A", b"first line\nsecond line");
-    let to_toast = crate::video::toast::queued() == t0 + 1 && !crate::video::dialog::is_up();
+    let to_toast = crate::video::postbox::queued() == t0 + 1 && !crate::video::dialog::is_up();
     let _ = crate::video::dialog::notice(b"Storage read-only", b"changes were not saved");
     crate::video::dialog::open_now();
     let to_dialog = crate::video::dialog::is_up();
     crate::video::dialog::answer(crate::video::dialog::Answer::Default);
     let dismissed = !crate::video::dialog::is_up();
     let screen = is_open();
-    crate::video::toast::fixture_drain();
-    crate::video::toast::fixture_hold_restore(held);
+    crate::video::postbox::fixture_drain();
+    crate::video::postbox::fixture_hold_restore(held);
     crate::video::dialog::headless(dwas);
     let ok = to_toast && to_dialog && dismissed && !screen;
     serial_println!(
@@ -1942,6 +2130,10 @@ fn submit_unlock(n: &[u8], p: &[u8]) {
 
 /// INPUTSTALL M5: the lock screen's outcome, applied on the render task.
 fn apply_unlock(n: &[u8], verified: bool) {
+    if !LOCKED.load(Ordering::Relaxed) || !session_is(n) {
+        serial_println!("[login] unlock dropped user={} reason=session-gone", core::str::from_utf8(n).unwrap_or("?"));
+        return;
+    }
     if !verified { crate::video::lock::wrong(WIN.load(Ordering::Relaxed)); // AUTOLOCK (B712): counted, the card shakes (video/lock.rs). LINE-NEUTRAL fold, code first.
         serial_println!("[login] denied user={} (locked; one answer for every refusal)", core::str::from_utf8(n).unwrap_or("?"));
         let mut f = FORM.lock();
@@ -1980,9 +2172,11 @@ fn ring_refused_words() {
 }
 
 /// The keyring words waiting for a desktop to be drawn on (`m_kib`; 0 = none).
+#[cfg(feature = "lumen")]
 static KEYRING_WORDS: AtomicU32 = AtomicU32::new(0);
 
 /// Post the waiting keyring words as one notice (called when the desktop is built, and at unlock). One line on the wire.
+#[cfg(feature = "lumen")]
 pub fn post_keyring_words() {
     let m = KEYRING_WORDS.swap(0, Ordering::AcqRel);
     if m == 0 {
@@ -2015,7 +2209,7 @@ pub fn lock_fixture(name: &[u8], password: &[u8], wrong: &[u8]) -> bool {
     let mut ok = users::whoami(&mut nb).is_none() && !is_open();
     if ok {
         open_as(State::Open);
-        feed(name); let _ = consume_key(b'\t'); feed(password); let _ = consume_key(b'\n');
+        feed(name); let _ = consume_key(b'\t'); feed(password); enter();
         ok = users::whoami(&mut nb).is_some();
     }
     let windows_before = wm::live_window_count();
@@ -2023,9 +2217,9 @@ pub fn lock_fixture(name: &[u8], password: &[u8], wrong: &[u8]) -> bool {
     let locked = ok && lock() && is_locked() && { let f = FORM.lock(); f.name_len == name.len() && f.name[..name.len()] == *name && f.focus == Focus::Password };
     feed(b"zz"); let _ = consume_key(b'\t'); let _ = consume_key(8); // typing into / tabbing to the name goes nowhere
     let name_kept = { let f = FORM.lock(); f.name_len == name.len() && f.name[..name.len()] == *name };
-    feed(wrong); let _ = consume_key(b'\n');
+    feed(wrong); enter();
     let refused = is_locked() && FORM.lock().message == "Login failed" && matches!(users::whoami(&mut nb), Some(k) if &nb[..k] == name);
-    feed(password); let _ = consume_key(b'\n');
+    feed(password); enter();
     let unlocked = !is_open() && !is_locked() && matches!(users::whoami(&mut nb), Some(k) if &nb[..k] == name) && UNLOCKS.load(Ordering::Relaxed) >= 1;
     let kept = wm::live_window_count().saturating_sub(windows_before); // no window the lock made survives; none of the session's was closed
     let reignited = LOCK_REIGNITED.load(Ordering::Relaxed) - reignite_before;
@@ -2063,13 +2257,13 @@ pub fn boot2_fixture(name: &[u8], password: &[u8]) {
     let screen_first = users::whoami(&mut nb).is_none() && !users::root_session();
     let r0 = REIGNITED.load(Ordering::Relaxed);
     let feed = |s: &[u8]| { for &b in s { let _ = consume_key(b); } };
-    feed(users::ROOT_NAME); let _ = consume_key(b'\t'); feed(b"wrong-horse-root"); let _ = consume_key(b'\n');
+    feed(users::ROOT_NAME); let _ = consume_key(b'\t'); feed(b"wrong-horse-root"); enter();
     let root_refused = is_open() && !users::root_session() && users::whoami(&mut nb).is_none() && FORM.lock().message == "Login failed";
     // the name field is cleared by hand: Enter on a refusal keeps it, and the form holds the typed root
     { let mut f = FORM.lock(); f.name_len = 0; f.pw_len = 0; f.focus = Focus::Name; }
-    feed(name); let _ = consume_key(b'\t'); feed(b"wrong-horse"); let _ = consume_key(b'\n');
+    feed(name); let _ = consume_key(b'\t'); feed(b"wrong-horse"); enter();
     let wrong_refused = is_open() && users::whoami(&mut nb).is_none();
-    feed(password); let _ = consume_key(b'\n');
+    feed(password); enter();
     let opened = !is_open() && matches!(users::whoami(&mut nb), Some(n) if &nb[..n] == name) && !users::root_session();
     let reignited = REIGNITED.load(Ordering::Relaxed).wrapping_sub(r0) == 1 && crate::loginfurn::nothing_posted(); // LOGINFURN (R88): the session opened over the swept desktop BARE
     let ok = screen_first && root_refused && wrong_refused && opened && reignited;
@@ -2102,7 +2296,7 @@ pub fn logout_fixture(name: &[u8], password: &[u8]) {
     reopen_after_logout();
     let screen_back = is_open() && users::whoami(&mut nb).is_none() && SWEPT.load(Ordering::Relaxed);
     let feed = |s: &[u8]| { for &b in s { let _ = consume_key(b); } };
-    feed(name); let _ = consume_key(b'\t'); feed(password); let _ = consume_key(b'\n');
+    feed(name); let _ = consume_key(b'\t'); feed(password); enter();
     let back_in = !is_open() && matches!(users::whoami(&mut nb), Some(n) if &nb[..n] == name);
     let furniture = REIGNITED.load(Ordering::Relaxed).wrapping_sub(r0) == 1 && !SWEPT.load(Ordering::Relaxed) && crate::loginfurn::nothing_posted(); // LOGINFURN (R88): relogin is BARE too
     let _ = users::logout();
@@ -2199,32 +2393,30 @@ pub fn field_rect_panel() -> Option<(usize, usize, usize, usize)> {
 //
 // Flight 22: every notice was the login screen's `State::Alert`; CONSOLEFIX made the session notice non-modal.
 // DIALOG2 deleted that window kind: an error is the alert widget (`video/dialog.rs`, app-modal to its owner,
-// focus taken only by the person's own act) and information a toast (`video/toast.rs`, never focused). The
+// focus taken only by the person's own act) and information a post (`video/postbox.rs`; the desktop program shows it, never focused). The
 // service below is theirs; the login screen is only the screen.
 
 /// The notice service (the storage passes, beside `users::service`): the dialog's open/slide/countdown and the
-/// toast's show/expire, on the same window-safe pass.
+/// posts, on the same window-safe pass.
 pub fn notice_service() {
     #[cfg(feature = "lumen")] crate::keyring::holocron_backstop(); // MEMROOM (SBRKCEIL R8, 2): Holocron closed by memory is started again here
-    #[cfg(target_arch = "x86_64")] { crate::video::panicscreen::register(); crate::video::panicscreen::next_boot_service(); } crate::video::dialog::service(); crate::video::toast::service(); // PANICSCREEN (B406): `tests panicscreen` and the previous boot's panic line + dialog, once. DIALOG (B395): the alert's open/slide/countdown and the toast's show/expire, on the same window-safe pass
+    #[cfg(target_arch = "x86_64")] { crate::video::panicscreen::register(); crate::video::panicscreen::next_boot_service(); } crate::video::dialog::service(); crate::video::wmcap::service(); crate::video::notifypane::service(); /* ELESSAR (SR10297) */ // PANICSCREEN (B406): `tests panicscreen` and the previous boot's panic line + dialog, once. DIALOG (B395): the alert's open/slide/countdown and the toast's show/expire, on the same window-safe pass
 }
 
 /// `tests notice` (CONSOLEFIX M2, on DIALOG2's surfaces): an ERROR alert (owned by nobody the console is) and an
 /// INFORMATION toast are up, and a console line typed THROUGH them on the route every key path asks first
 /// (`users::screen_key`) comes back whole: nothing taken, nothing modal, the alert still up after the line's own
-/// `\r` and an Esc (no flash), then the toast closes on its time. Model-only, so it runs on any build with the screen.
+/// `\r` and an Esc (no flash). Model-only, so it runs on any build with the screen.
 pub fn notice_typing_fixture() {
     let was = HEADLESS.swap(true, Ordering::Relaxed);
     let prev_state = FORM.lock().state;
     let dwas = crate::video::dialog::headless(true);
-    let held = crate::video::toast::fixture_hold(true);
-    let nheld = crate::video::notify::fixture_hold(); // NOTICEFIX (B491): the fixture's card is model-only, never the glass's
+    let held = crate::video::postbox::fixture_hold();
     FORM.lock().state = State::Session;
     let _ = crate::video::dialog::notice(b"Storage read-only", b"fixture.elf");
     crate::video::dialog::open_now();
     let _ = crate::video::dialog::notice(b"Fixture notice", b"fixture.elf");
-    crate::video::toast::service();
-    let up = crate::video::dialog::is_up() && crate::video::toast::showing();
+    let up = crate::video::dialog::is_up() && crate::video::postbox::queued() == 1;
     let modal = users::screen_up() || users::secret_input();
     const LINE: &[u8] = b"echo typed-through-notice\r\x1b";
     let mut got = [0u8; 32];
@@ -2238,16 +2430,13 @@ pub fn notice_typing_fixture() {
     let typed = &got[..n] == LINE;
     let flash = !crate::video::dialog::is_up();
     crate::video::dialog::answer(crate::video::dialog::Answer::Default);
-    crate::video::toast::expire_now();
-    crate::video::toast::service();
-    let timed_out = !crate::video::toast::showing() && !crate::video::dialog::is_up();
-    crate::video::notify::fixture_restore(nheld);
-    crate::video::toast::fixture_hold_restore(held);
+    let closed = !crate::video::dialog::is_up();
+    crate::video::postbox::fixture_hold_restore(held);
     crate::video::dialog::headless(dwas);
     FORM.lock().state = prev_state;
     HEADLESS.store(was, Ordering::Relaxed);
-    serial_println!("[notice] fixture up={} typed={}/{} timeout_close={}", up, n, LINE.len(), timed_out);
-    let ok = up && !modal && typed && !flash && timed_out;
+    serial_println!("[notice] fixture up={} typed={}/{} closed={}", up, n, LINE.len(), closed);
+    let ok = up && !modal && typed && !flash && closed;
     serial_println!(
         ":: NOTICE: typed_through={} modal={} flash={} -> {} ::",
         if typed { "ok" } else { "lost" }, if modal { "screen" } else { "none" }, if flash { "yes" } else { "none" }, if ok { "PASS" } else { "FAIL" }
@@ -2257,10 +2446,14 @@ pub fn notice_typing_fixture() {
 }
 
 /// DIALOG M4 (B395): `tests notice`'s second line — the alert widget's anatomy, the default on the right, Esc,
-/// app-modal, the focus rule, the power confirm's countdown (a fixture action; nothing powers off) and the toast.
+/// app-modal, the focus rule, the power confirm's countdown (a fixture action; nothing powers off) and a
+/// notice that is queued with its first line.
 fn dialog_fixture() {
     let (anatomy, right, esc, modal, theft, confirm) = crate::video::dialog::fixture();
-    let toast = crate::video::toast::fixture();
+    let held = crate::video::postbox::fixture_hold();
+    let toast = crate::video::postbox::post(b"holocron", b"holocron start: ok\nsecond line dropped")
+        && matches!(&crate::video::postbox::fixture_take()[..], [n] if n.line() == b"holocron start: ok");
+    crate::video::postbox::fixture_hold_restore(held);
     let ok = anatomy && right && esc && modal && theft == 0 && confirm && toast;
     serial_println!(
         ":: DIALOG: anatomy={} default={} esc={} modal={} focus_theft={} confirm={} toast={} -> {} ::",
@@ -2306,20 +2499,77 @@ enum Outcome {
     Unlock { verified: bool }, VolUnlock { ok: bool, why: &'static str }, // KEYBOOT (B688)
 }
 
-#[derive(Clone, Copy)]
+/// A typed secret in this module's hands; wiped where it lies when it goes out of scope.
+struct Typed([u8; FIELD_MAX]);
+impl core::ops::Deref for Typed {
+    type Target = [u8; FIELD_MAX];
+    fn deref(&self) -> &[u8; FIELD_MAX] {
+        &self.0
+    }
+}
+impl Typed {
+    fn wipe(&mut self) {
+        for b in self.0.iter_mut() {
+            // SAFETY: a store into our own array; volatile, so that nothing the compiler sees unread is left unwritten.
+            unsafe { core::ptr::write_volatile(b, 0) };
+        }
+        core::sync::atomic::compiler_fence(Ordering::SeqCst);
+    }
+}
+impl Drop for Typed {
+    fn drop(&mut self) {
+        self.wipe();
+    }
+}
+
+/// Never moved with a secret in it (a move leaves the bytes behind): filled in its place ([`Work::fill`]), and the slot it
+/// waits in is wiped under its lock when the worker takes it ([`work_take`]) or the submit is dropped (`*WORK.lock() = None`).
 struct Work {
+    n: u32, // its number ([`LIVE`]); 0 = computed inline, nobody waits for it elsewhere
     job: Job,
     name: [u8; FIELD_MAX],
     nlen: usize,
-    pw: [u8; FIELD_MAX],
+    pw: Typed,
     plen: usize,
     /// SETTINGSREKEY (B483): the change form's current password (empty for every other job).
-    old: [u8; FIELD_MAX],
+    old: Typed,
     olen: usize,
+}
+
+impl Work {
+    fn empty(job: Job) -> Work {
+        Work { n: 0, job, name: [0; FIELD_MAX], nlen: 0, pw: Typed([0; FIELD_MAX]), plen: 0, old: Typed([0; FIELD_MAX]), olen: 0 }
+    }
+    fn fill(&mut self, n: &[u8], p: &[u8], o: &[u8]) {
+        fn put(to: &mut [u8; FIELD_MAX], s: &[u8]) -> usize {
+            let k = s.len().min(FIELD_MAX);
+            to[..k].copy_from_slice(&s[..k]);
+            k
+        }
+        self.nlen = put(&mut self.name, n);
+        self.plen = put(&mut self.pw.0, p);
+        self.olen = put(&mut self.old.0, o);
+    }
+    fn wipe(&mut self) {
+        self.pw.wipe();
+        self.old.wipe();
+    }
+}
+
+/// The waiting submit, copied into `w`; its slot is wiped before the lock is let go. `false` = none waits.
+#[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", feature = "baremetal")))]
+fn work_take(w: &mut Work) -> bool {
+    let mut g = WORK.lock();
+    let Some(s) = g.as_ref() else { return false };
+    (w.n, w.job) = (s.n, s.job);
+    w.fill(&s.name[..s.nlen], &s.pw[..s.plen], &s.old[..s.olen]);
+    *g = None;
+    true
 }
 
 #[derive(Clone, Copy)]
 struct Done {
+    n: u32,
     out: Outcome,
     name: [u8; FIELD_MAX],
     nlen: usize,
@@ -2335,6 +2585,29 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 static BUSY_T0_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 /// The longest a submit may be on the worker before the form is released (adduser + two KDFs measured 2.2 s).
 const SUBMIT_BOUND_MS: u64 = 15_000;
+/// BP-security-20: the submit the form waits for, `number << 1 | begun`; 0 = none. Only the live number's worker may begin
+/// what lasts (a session, a written password), and only its outcome is applied. Once begun, the form waits it out.
+static LIVE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// The live submit opens a session when it is right (a sign-in, not an unlock or a password change).
+static OPENS: AtomicBool = AtomicBool::new(false);
+/// The last number given.
+static NUMBER: AtomicU32 = AtomicU32::new(0);
+
+fn live(n: u32) -> bool {
+    LIVE.load(Ordering::Acquire) >> 1 == n as u64
+}
+/// The worker of submit `n`, before the first thing that lasts: `false` = the form has given up on it, nothing may be done.
+fn claim(n: u32) -> bool {
+    let w = (n as u64) << 1;
+    n == 0 || LIVE.compare_exchange(w, w | 1, Ordering::AcqRel, Ordering::Acquire).is_ok()
+}
+
+/// The open session is `n`'s.
+fn session_is(n: &[u8]) -> bool {
+    let mut nb = [0u8; users::NAME_MAX];
+    matches!(users::whoami(&mut nb), Some(k) if &nb[..k] == n)
+}
+
 /// Submits said on the wire.
 static SUBMITS: AtomicU32 = AtomicU32::new(0);
 
@@ -2362,7 +2635,9 @@ fn compute(w: &Work) -> (Outcome, u64, u64) {
     match w.job {
         Job::SetPw { login_after, chg } => {
             let t = ms();
-            let written = setpw_change(n, p, &w.old[..w.olen], chg); // SETTINGSREKEY (B483): verify -> write -> re-key, as `passwd`
+            #[cfg(feature = "loginst")]
+            late::hold(w.n);
+            let written = if claim(w.n) { setpw_change(n, p, &w.old[..w.olen], chg) } else { Err("given-up") }; // SETTINGSREKEY (B483): verify -> write -> re-key, as `passwd`
             let kdf1 = ms().saturating_sub(t);
             let t = ms();
             let session = written.is_ok() && login_after && users::login(n, p).is_ok();
@@ -2370,7 +2645,7 @@ fn compute(w: &Work) -> (Outcome, u64, u64) {
         }
         Job::Create => {
             let t = ms();
-            let made = users::installer_create_user(n, p);
+            let made = if claim(w.n) { users::installer_create_user(n, p) } else { Err("given up") };
             let add = ms().saturating_sub(t);
             let t = ms();
             let session = made.is_ok() && users::login(n, p).is_ok();
@@ -2384,12 +2659,17 @@ fn compute(w: &Work) -> (Outcome, u64, u64) {
         Job::User => {
             let t = ms();
             let verified = users::verify(n, p);
-            let session = verified && users::login(n, p).is_ok();
+            #[cfg(feature = "loginst")]
+            late::hold(w.n);
+            let session = verified && claim(w.n) && users::open_verified(n, p).is_ok();
             (Outcome::User { verified, session }, ms().saturating_sub(t), 0)
         }
         Job::VolUnlock { words } => kb_compute(w, words), Job::Unlock => { // KEYBOOT (B688): the Argon2id of the unlock runs here, on the worker
             let t = ms();
-            let verified = users::verify(n, p); #[cfg(feature = "lumen")] if verified { crate::keyring::ring_login(n, p); } // RINGLOGIN (B465): the screen's unlock opens the ring again
+            let verified = users::verify(n, p);
+            #[cfg(feature = "loginst")]
+            late::hold(w.n);
+            #[cfg(feature = "lumen")] if verified && claim(w.n) { crate::keyring::ring_login(n, p); } // RINGLOGIN (B465): the screen's unlock opens the ring again
             (Outcome::Unlock { verified }, ms().saturating_sub(t), 0)
         }
     }
@@ -2398,6 +2678,12 @@ fn compute(w: &Work) -> (Outcome, u64, u64) {
 /// The render task's half: apply an outcome exactly as the inline submit used to.
 fn apply(d: &Done) {
     let n = &d.name[..d.nlen];
+    if matches!(d.out, Outcome::SetPw { session: true, .. } | Outcome::Create { session: true, .. } | Outcome::User { session: true, .. }) && !session_is(n) {
+        // The session it opened has been logged out since: the screen that is up stays up.
+        serial_println!("[login] submit kind={} dropped reason=session-gone", outcome_word(&d.out));
+        clear_passwords(&mut FORM.lock());
+        return;
+    }
     match d.out {
         Outcome::SetPw { login_after, written, session } => apply_setpw(n, login_after, written, session),
         Outcome::Create { made, session } => apply_create(n, made, session),
@@ -2433,17 +2719,23 @@ fn dispatch(job: Job, n: &[u8], p: &[u8]) {
 /// [`dispatch`] with the change form's current password (SETTINGSREKEY); it travels and is scrubbed with `pw`.
 fn dispatch_old(job: Job, n: &[u8], p: &[u8], o: &[u8]) {
     let t0 = crate::arch::ms();
-    let mut w = Work { job, name: [0; FIELD_MAX], nlen: n.len().min(FIELD_MAX), pw: [0; FIELD_MAX], plen: p.len().min(FIELD_MAX), old: [0; FIELD_MAX], olen: o.len().min(FIELD_MAX) };
-    w.name[..w.nlen].copy_from_slice(&n[..w.nlen]);
-    w.pw[..w.plen].copy_from_slice(&p[..w.plen]);
-    w.old[..w.olen].copy_from_slice(&o[..w.olen]);
+    if submit_busy() {
+        return; // one at a time: its worker may have begun a session
+    }
     let windowed = FORM.lock().windowed || kb_off_render(job); // KEYBOOT2 (B810): the unlock's KDF takes the worker windowed or headless, never the render/input task (LINE-NEUTRAL fold, code first; body at the tail)
     if windowed && kb_worker(job).is_some() && !BUSY.swap(true, Ordering::AcqRel) { // KEYBOOT3 (B856): `kb_worker` — x86 `worker_core()` for every job (unchanged); the Pi's unlock on a worker core (tail). LINE-NEUTRAL
         let _ = DONE.lock().take(); kb_woke_clear(); // a late outcome of a released submit is never applied to this one. KEYBOOT4 (B864): nor labelled by its late wake (LINE-NEUTRAL, body at the tail)
-        *WORK.lock() = Some(w);
-        // SAFETY: a plain store into our own local; volatile so the scrub of the password copy is not elided.
-        unsafe { core::ptr::write_volatile(&mut w.pw, [0; FIELD_MAX]); core::ptr::write_volatile(&mut w.old, [0; FIELD_MAX]) };
         BUSY_T0_MS.store(t0, Ordering::Relaxed);
+        let num = NUMBER.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1);
+        OPENS.store(matches!(job, Job::User | Job::Create | Job::Root | Job::SetPw { login_after: true, .. }), Ordering::Release);
+        LIVE.store((num as u64) << 1, Ordering::Release);
+        {
+            let mut g = WORK.lock();
+            *g = None;
+            let w = g.insert(Work::empty(job));
+            w.n = num;
+            w.fill(n, p, o);
+        }
         FORM.lock().message = "Working...";
         repaint();
         #[cfg(target_arch = "x86_64")]
@@ -2452,10 +2744,11 @@ fn dispatch_old(job: Job, n: &[u8], p: &[u8], o: &[u8]) {
         }
         kb_spawn_arm(job); return; // KEYBOOT3 (B856): the Pi's `login-submit` spawn (tail; a no-op on x86, which spawned above). LINE-NEUTRAL
     }
+    let mut w = Work::empty(job);
+    w.fill(n, p, o);
     let _ = crate::hidstall::scope_masked_take(); let _ = crate::hidstall::scope_masked_by(); let (out, kdf_ms, adduser_ms) = compute(&w); let (masked_ms, masked_by, on_cpu, pump_cpu) = submit_place(); // MASKCENSUS (B1028): the holder's window opens with the scope's. LOGINSTALL (B1008): the scope opened before the slow half, read after it (LINE-NEUTRAL fold, code first; body at the tail)
-    w.pw = [0; FIELD_MAX];
-    w.old = [0; FIELD_MAX];
-    let d = Done { out, name: w.name, nlen: w.nlen, kdf_ms, adduser_ms, on_worker: false, blocked_ms: crate::arch::ms().saturating_sub(t0), masked_ms, on_cpu, pump_cpu, masked_by };
+    w.wipe();
+    let d = Done { n: 0, out, name: w.name, nlen: w.nlen, kdf_ms, adduser_ms, on_worker: false, blocked_ms: crate::arch::ms().saturating_sub(t0), masked_ms, on_cpu, pump_cpu, masked_by };
     say(&d, job_word(job));
     apply(&d);
 }
@@ -2475,14 +2768,26 @@ fn worker_core() -> Option<usize> {
 /// `login-submit`: compute one submit and post its outcome. Exits when done (the task is freed).
 #[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", feature = "baremetal")))] // KEYBOOT3 (B856): widened in place — the Pi's unlock runs it too
 fn submit_worker(_: usize) {
-    let Some(mut w) = WORK.lock().take() else {
-        BUSY.store(false, Ordering::Release);
-        return;
-    };
+    let mut w = Work::empty(Job::User);
+    if !work_take(&mut w) {
+        return; // its submit was released, or another worker took this one's: BUSY is that submit's, and its answer is due
+    }
     let _ = crate::hidstall::scope_masked_take(); let _ = crate::hidstall::scope_masked_by(); let (out, kdf_ms, adduser_ms) = compute(&w); let (masked_ms, masked_by, on_cpu, pump_cpu) = submit_place(); // MASKCENSUS (B1028): the holder's window opens with the scope's. LOGINSTALL (B1008): as the inline arm (LINE-NEUTRAL fold, code first; body at the tail)
-    w.pw = [0; FIELD_MAX];
-    w.old = [0; FIELD_MAX];
-    *DONE.lock() = Some(Done { out, name: w.name, nlen: w.nlen, kdf_ms, adduser_ms, on_worker: true, blocked_ms: 0, masked_ms, on_cpu, pump_cpu, masked_by }); kb_wake(); // KEYBOOT4 (B864): posted, THEN the render task woken (the Pi's registered hook; none on x86). LINE-NEUTRAL, body at the tail
+    w.wipe();
+    let landed = {
+        let mut g = DONE.lock();
+        let yes = live(w.n);
+        if yes {
+            *g = Some(Done { n: w.n, out, name: w.name, nlen: w.nlen, kdf_ms, adduser_ms, on_worker: true, blocked_ms: 0, masked_ms, on_cpu, pump_cpu, masked_by });
+        }
+        yes
+    };
+    if !landed {
+        serial_println!("[login] submit n={} kind={} came late -> dropped (the form had given up on it)", w.n, job_word(w.job));
+    }
+    #[cfg(feature = "loginst")]
+    late::ENDED.store(w.n, Ordering::Release);
+    if landed { kb_wake(); } // KEYBOOT4 (B864): posted, THEN the render task woken (the Pi's registered hook; none on x86). LINE-NEUTRAL, body at the tail
 }
 
 /// The render task's drain: apply a landed outcome (called from the render loop's pulse and ahead of every
@@ -2491,13 +2796,29 @@ pub fn submit_drain() { crate::video::lock::service(); civil_tick(); // CLOCKPAI
     if !BUSY.load(Ordering::Acquire) {
         return;
     }
-    let Some(d) = DONE.lock().take() else {
+    let landed = DONE.lock().take().filter(|d| live(d.n)); // a late outcome never answers a newer submit
+    let Some(d) = landed else {
         // A worker that never answers must not leave the form dead: past the bound the form is released and
         // says so (the late outcome, if it ever lands, is dropped with the busy flag already down).
         let t0 = BUSY_T0_MS.load(Ordering::Relaxed); kb_tick(); // KEYBOOT2 (B810): the unlock form's progress repaints each pulse (LINE-NEUTRAL fold, code first; body at the tail)
-        if crate::arch::ms().saturating_sub(t0) > SUBMIT_BOUND_MS {
-            let _ = WORK.lock().take(); kb_released(); // KEYBOOT2 (B810): a parked unlock key no outcome will bind is dropped, wiped (LINE-NEUTRAL fold, code first)
-            serial_println!("[login] submit on=worker NO OUTCOME after {} ms — the form is released (INPUTSTALL M5)", SUBMIT_BOUND_MS);
+        #[cfg(not(feature = "loginst"))]
+        let bound = SUBMIT_BOUND_MS;
+        #[cfg(feature = "loginst")]
+        let bound = late::BOUND.load(Ordering::Relaxed);
+        if crate::arch::ms().saturating_sub(t0) > bound {
+            let l = LIVE.load(Ordering::Acquire);
+            if l == 0 {
+                return; // its dispatch is still filling it in
+            }
+            if l & 1 != 0 || LIVE.compare_exchange(l, 0, Ordering::AcqRel, Ordering::Acquire).is_err() {
+                static SAID: AtomicU32 = AtomicU32::new(0);
+                if SAID.swap((l >> 1) as u32, Ordering::Relaxed) != (l >> 1) as u32 {
+                    serial_println!("[login] submit n={} past {} ms, begun -> the form waits for it", l >> 1, bound);
+                }
+                return;
+            }
+            *WORK.lock() = None; kb_released(); // KEYBOOT2 (B810): a parked unlock key no outcome will bind is dropped, wiped (LINE-NEUTRAL fold, code first)
+            serial_println!("[login] submit on=worker NO OUTCOME after {} ms — the form is released (INPUTSTALL M5)", bound);
             BUSY.store(false, Ordering::Release);
             let mut f = FORM.lock();
             f.message = "Could not finish - try again";
@@ -2513,6 +2834,7 @@ pub fn submit_drain() { crate::video::lock::service(); civil_tick(); // CLOCKPAI
             f.message = "";
         }
     }
+    LIVE.store(0, Ordering::Release);
     say(&d, outcome_word(&d.out)); kb_drained(&d.out); // KEYBOOT4 (B864): `[login] unlock drained on=<wake|tick|key>` (LINE-NEUTRAL, body at the tail)
     apply(&d);
     BUSY.store(false, Ordering::Release);
@@ -2895,10 +3217,8 @@ pub fn settings_rekey_fixture() -> &'static str {
     let Some(ml) = users::whoami(&mut me) else { return if map { "no-session" } else { "FAIL" } };
     const OLD: &[u8] = b"\x7fsettingsrekey-wrong";
     const NEW: &[u8] = b"\x7fsettingsrekey-new";
-    let mut w = Work { job: Job::SetPw { login_after: false, chg: CHG_OWN }, name: [0; FIELD_MAX], nlen: ml.min(FIELD_MAX), pw: [0; FIELD_MAX], plen: NEW.len(), old: [0; FIELD_MAX], olen: OLD.len() };
-    w.name[..w.nlen].copy_from_slice(&me[..w.nlen]);
-    w.pw[..NEW.len()].copy_from_slice(NEW);
-    w.old[..OLD.len()].copy_from_slice(OLD);
+    let mut w = Work::empty(Job::SetPw { login_after: false, chg: CHG_OWN });
+    w.fill(&me[..ml], NEW, OLD);
     let refused = matches!(compute(&w).0, Outcome::SetPw { written: Err("bad-old-password"), .. });
     let unwritten = !users::verify(&me[..ml], NEW);
     if map && refused && unwritten { "ok" } else { "FAIL" }
@@ -3442,6 +3762,7 @@ fn kb_compute(w: &Work, words: bool) -> (Outcome, u64, u64) {
         use crate::fs::unafs::MountError;
         use ::unafs::fs::FileSystemError;
         use ::unafs::KeySlotError;
+        let mine = || w.n == 0 || live(w.n); // the form gave up on it, or Log Out did: its key is not parked
         let r = if words {
             let mut buf = [0u8; KB_WORDS_MAX];
             let n = {
@@ -3450,14 +3771,14 @@ fn kb_compute(w: &Work, words: bool) -> (Outcome, u64, u64) {
                 k.wlen
             };
             let r = match core::str::from_utf8(&buf[..n]) {
-                Ok(s) => crate::fs::unafs::keyboot_unwrap(&::unafs::Unlock::Recovery(s)),
+                Ok(s) => crate::fs::unafs::keyboot_unwrap(&::unafs::Unlock::Recovery(s), &mine),
                 Err(_) => Err(MountError::Fs(FileSystemError::KeySlot(KeySlotError::BadRecovery))),
             };
             // SAFETY: our own stack buffer; volatile so the scrub of the words copy is not elided.
             unsafe { core::ptr::write_volatile(&mut buf, [0; KB_WORDS_MAX]) };
             r
         } else {
-            crate::fs::unafs::keyboot_unwrap(&::unafs::Unlock::Password(&w.pw[..w.plen]))
+            crate::fs::unafs::keyboot_unwrap(&::unafs::Unlock::Password(&w.pw[..w.plen]), &mine)
         };
         match r {
             Ok(()) => (true, ""),

@@ -115,7 +115,7 @@ pub enum Painter {
     DateVerb = 6,
     /// Quarry's Get Info panel: the modified time and each attribute's change time (`video/quarry/getinfo.rs`).
     Info = 7,
-    /// The notification centre's item times, an hour and older (`video/notify.rs` `age`).
+    /// The notification centre's item times, an hour and older (`notice_core::lay::age`).
     Notify = 8,
     /// The login screen's civil line under the card (`video/login.rs`).
     Login = 9,

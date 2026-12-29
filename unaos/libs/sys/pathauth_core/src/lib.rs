@@ -1023,9 +1023,16 @@ pub const SHOT_KEPT: Notice = stopped("Screenshot stopped", "You logged out; the
 /// Told to the account a store's load made the administrator (R100), at its next login.
 pub const ADMIN_MADE: Notice = stopped("Administrator", "Your account now manages this computer.");
 
-pub const NOTICES: [&Notice; 18] = [
+/// A kernel tree at `/.held-<tag>-<nn>`.
+pub const SYSTEM_ASIDE: Notice = Notice {
+    title: "System folder set aside",
+    text: "A system folder could not be used. It was set aside at\n<held>.\nA fresh one was made.",
+    surface: Surface::Dialog,
+    fill: ("<held>", 40),
+};
+pub const NOTICES: [&Notice; 19] = [
     &DISK_UNFINISHED,
-    &HOME_CLOSED, &HOME_CLOSED_STANDING, &HOME_CLOSED_ASIDE, &FILES_ASIDE, &FILES_ADDED, &FILE_CLOSED, &HOME_ASIDE, &LINUX_ENDED, &LINUX_LEFT, &CARD_IN_USE,
+    &HOME_CLOSED, &HOME_CLOSED_STANDING, &HOME_CLOSED_ASIDE, &FILES_ASIDE, &FILES_ADDED, &FILE_CLOSED, &HOME_ASIDE, &LINUX_ENDED, &LINUX_LEFT, &CARD_IN_USE, &SYSTEM_ASIDE,
     &EXPORT_STOPPED, &EXPORT_REMOVED, &EXPORT_KEPT, &SHOT_STOPPED, &SHOT_REMOVED, &SHOT_KEPT, &ADMIN_MADE,
 ];
 
