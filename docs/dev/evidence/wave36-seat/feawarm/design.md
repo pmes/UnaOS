@@ -12,3 +12,5 @@ Conditions of the seat: both sides of that bound by a soft spring; a free body w
 with the mesh is said. SR1909: `grips` between parts that grow by different amounts is refused. SR1910: a creep too small for the mesh is told apart from standing, with its bound and the rounds that bound allows. SR1911: a body that tips off is
 said to lift under friction in steps too; an open corner holds nothing along the face.
 Conditions of the seat for SR1908: no cry of wolf on an even face, a gradient to nought, a step; every pin shown first; the solve's cost and stop said, and not converged means the old means with a sentence.
+
+3. SR1914, the block in a corner under a free-headed bolt: buildable as it stands; its limit by hand, both sides, on two meshes and swinging. No product code.
