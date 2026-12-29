@@ -1086,10 +1086,6 @@ fn unload_events(vm: &mut Vm, id: ContextId, navigating: bool) {
     crate::js::checkpoint(vm);
 }
 
-fn escape_text(t: &str) -> String {
-    t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-}
-
 /// The markup a response becomes (HTML §7.4.6 "loading a document" by type): HTML as is, XML parsed
 /// as HTML (ledgered), plain text in a `<pre>`, an image in an `<img>`. OPENANYTYPE (SR408): an image is tested before
 /// XML (an `image/svg+xml` document is drawn by the image path, not parsed as markup), and `video/*` / `audio/*` is a
@@ -1101,17 +1097,17 @@ pub(crate) fn markup_for(r: &crate::api::fetch::SubDocument) -> String {
         return r.body.clone();
     }
     if ct.starts_with("image/") {
-        return format!("<html><body style=\"margin:0\"><img src=\"{}\"></body></html>", escape_text(&r.url).replace('"', "&quot;"));
+        return format!("<html><body style=\"margin:0\"><img src=\"{}\"></body></html>", crate::error_page::escape(&r.url));
     }
     if ct.starts_with("video/") || ct.starts_with("audio/") {
         let tag = if ct.starts_with("video/") { "video" } else { "audio" };
-        return format!("<html><body style=\"margin:0\"><{tag} src=\"{}\" controls autoplay></{tag}></body></html>", escape_text(&r.url).replace('"', "&quot;"));
+        return format!("<html><body style=\"margin:0\"><{tag} src=\"{}\" controls autoplay></{tag}></body></html>", crate::error_page::escape(&r.url));
     }
     if ct.contains("xml") {
         crate::ledger::record_dom("frames-xml-parsed-as-html");
         return r.body.clone();
     }
-    format!("<html><head></head><body><pre>{}</pre></body></html>", escape_text(&r.body))
+    format!("<html><head></head><body><pre>{}</pre></body></html>", crate::error_page::escape(&r.body))
 }
 
 /// Percent-decodes a `javascript:` URL's script.

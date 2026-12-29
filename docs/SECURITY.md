@@ -937,6 +937,9 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   absent and unreadable are one to the page, and only the console names the file. No link or script takes the tab to a file either,
   unless the page is one. AETHER.ELF runs no script and has no SVG library; it shows a file's picture and follows a link to a file
   for a page of the web, and nothing goes back to that page (AETHER-ELF-FILE-REACH).
+- [x] **The page Aether writes for a failed load runs nothing (AETHER-ERROR-PAGE, LEDGER SR2016): cured, unflown.** The failed address
+  and the reason are printed as text by one function (`error_page.rs`), in a document with no script, no request and no origin. A
+  page of the web takes the tab only to http and https; a page that is a file, to files too (`Initiator::leads`, by the parsed scheme).
 - [x] **An error in another site's script is not the page's to read (AETHER-SCRIPT-MUTED-ERRORS, LEDGER SR2015): cured, unflown.**
   What came without CORS is muted (`js/muted.rs`): "Script error." and nothing else, no rejection, in a page and in a worker. A script
   the shell fetched ahead, which was asked for without CORS, answers a plain `<script src>` alone and no module or `import()`.

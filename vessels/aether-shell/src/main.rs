@@ -179,15 +179,6 @@ enum TabReport {
     Open(u64, aether::NewTab),
 }
 
-/// The page a failed traversal or reload shows (a NEW navigation's failure is `load_error_page`, which
-/// records a history entry; a traversal's must not).
-fn error_html(url: &str, error: &str) -> String {
-    format!(
-        "<html><head><title>Error</title></head><body style=\"background-color: #f8d7da; color: #721c24; padding: 20px; font-family: sans-serif;\"><h1>Navigation Error</h1><p>Failed to load {}: {}</p></body></html>",
-        url, error
-    )
-}
-
 fn spawn_tab(id: u64, bus: Synapse, active: Arc<AtomicU64>, reports: UnboundedSender<TabReport>) -> UnboundedSender<TabCmd> {
     let (tx, rx) = unbounded_channel();
     // Big stack: the ECMAScript engine's parser/interpreter is recursive-descent and real-world page
@@ -474,7 +465,7 @@ impl Tab {
                 self.engine.load_page(page, add_history);
             }
             Some(Err(e)) if add_history => self.engine.load_error_page(&url, &e.to_string()),
-            Some(Err(e)) => self.engine.load_html(&url, &error_html(&url, &e.to_string()), false),
+            Some(Err(e)) => self.engine.load_error_page_again(&url, &e.to_string()),
         }
         self.set_loading(false);
     }
