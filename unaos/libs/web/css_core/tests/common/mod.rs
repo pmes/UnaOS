@@ -7,7 +7,7 @@ pub mod json;
 use std::path::PathBuf;
 
 #[path = "../../../../test_fetch.rs"]
-mod test_fetch;
+pub mod test_fetch;
 
 const VECTORS_TXT: &str = include_str!("../vectors.txt");
 

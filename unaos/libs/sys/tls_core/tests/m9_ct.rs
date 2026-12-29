@@ -13,13 +13,12 @@
 //!    three with the server seeing the alert.
 
 mod support;
-#[path = "../../../test_fetch.rs"]
-mod test_fetch;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use support::*;
+use tls_core::x509::verify::FixedClock;
 use tls_core::ct::{self, merkle, CtConfig, CtMode, CtStatus, LogList, LogState, SctStatus, LIST_GOOGLE};
 use tls_core::error::{CertError, TlsError};
 use tls_core::x509::pem::pem_blocks;
@@ -188,6 +187,26 @@ fn synth_sct(id: u8, ts_s: i64, src: SctSource, leaf_index: bool) -> Sct {
     Sct { source: src, version: 0, log_id: [id; 32], timestamp: ts_s as u64 * 1000, extensions_len: extensions.len(), hash_alg: 4, sig_alg: 3, signature_len: 0, extensions, signature: vec![] }
 }
 
+/// A list of 70 days is no longer enforced, one a second younger is (SR10580: the rule itself, by a fixed clock).
+#[test]
+fn a_list_of_70_days_is_stale() {
+    let base = &public_chain("pypi.org")[0];
+    let mut leaf = Certificate::parse(base).unwrap();
+    leaf.not_after = leaf.not_before + 90 * 86_400;
+    let made = 1_791_000_000;
+    let mut list = LogList { version: "t".into(), timestamp: made, logs: vec![], refused: 0 };
+    list.logs.push(log(1, "A", LogState::Usable, 0, false));
+    list.logs.push(log(2, "B", LogState::Usable, 0, false));
+    let scts = [synth_sct(1, made - 50_000, SctSource::Embedded, false), synth_sct(2, made - 50_000, SctSource::Embedded, false)];
+    let at = |now: i64| {
+        let r = |i: usize| ct::SctResult { source: scts[i].source, log_id: scts[i].log_id, timestamp: scts[i].timestamp, status: SctStatus::Valid, log: Some(i) };
+        ct::chrome_policy(&list, &leaf, &scts, vec![r(0), r(1)], now).status
+    };
+    assert_eq!(at(made + 70 * 86_400 - 1), CtStatus::Compliant);
+    assert_eq!(at(made + 70 * 86_400), CtStatus::StaleList);
+    assert_eq!(at(made + 71 * 86_400), CtStatus::StaleList);
+}
+
 /// Chrome's policy branches (results forced Valid: this exercises the policy alone).
 #[test]
 fn chrome_policy_branches() {
@@ -302,7 +321,7 @@ for n in range(1,34):
         print(n,m,mth(d).hex(),H(b'\0'+d[m]).hex(),','.join(x.hex() for x in path(m,d)))
 "#;
     let Ok(out) = Command::new("python3").args(["-c", script]).output() else {
-        println!("PYTHON MERKLE ORACLE SKIPPED");
+        test_fetch::skipped(&format!("PYTHON MERKLE ORACLE: python3 or its script did not run"));
         return;
     };
     let (mut n_ok, mut n_bad) = (0, 0);
@@ -337,7 +356,7 @@ fn common_hex(s: &str) -> Vec<u8> {
 fn log_list_signature_vs_openssl() {
     let p = provider();
     if !have_tools() {
-        println!("SKIPPED: openssl");
+        test_fetch::skipped("no openssl");
         return;
     }
     let list = fetch(LOG_LIST_URL).unwrap_or_else(|| br#"{"log_list_timestamp":"2026-10-01T00:00:00Z","operators":[]}"#.to_vec());
@@ -375,9 +394,10 @@ struct LocalLog {
 }
 
 impl LocalLog {
-    fn new(p: &dyn CryptoProvider, tag: &str) -> Option<LocalLog> {
+    /// Its list is dated `now`.
+    fn new(p: &dyn CryptoProvider, tag: &str, now: i64) -> Option<LocalLog> {
         let dir = pki(tag)?;
-        let ok = Command::new("python3").arg(oracle_dir().join("ct_log.py")).arg("keys").arg(&dir).status().map(|s| s.success()).unwrap_or(false);
+        let ok = Command::new("python3").arg(oracle_dir().join("ct_log.py")).arg("keys").arg(&dir).arg(now.to_string()).status().map(|s| s.success()).unwrap_or(false);
         assert!(ok, "ct_log.py keys");
         let list = LogList::parse_v3(p, &std::fs::read(dir.join("log_list.json")).unwrap(), LIST_GOOGLE).unwrap();
         assert_eq!(list.logs.len(), 2);
@@ -404,8 +424,10 @@ impl LocalLog {
 #[test]
 fn tls_delivered_scts_end_to_end_with_strict_mode() {
     let p = provider();
-    let Some(ll) = LocalLog::new(&p, "m9ct") else { return };
-    let now_ms = SystemClock.now_ms();
+    // One reading of the clock for all of it: the certificates are made now, the list is dated now, and it is checked now (SR10580).
+    let clock = FixedClock(SystemClock.now());
+    let Some(ll) = LocalLog::new(&p, "m9ct", clock.now()) else { return };
+    let now_ms = clock.now_ms();
     let a = ll.sct("a", now_ms - 60_000);
     let b = ll.sct("b", now_ms - 60_000);
     let mut bad = common_hex(&b);
@@ -441,7 +463,6 @@ fn tls_delivered_scts_end_to_end_with_strict_mode() {
                 }
                 let extra_ref: Vec<&str> = extra.iter().map(|s| s.as_str()).collect();
                 let srv = SServer::start(&ll.dir, "p256", &extra_ref);
-                let clock = SystemClock;
                 let verifier = WebPkiVerifier { store: &roots, clock: &clock };
                 let mut cfg = ClientConfig::new(Some("tlscore.test"), &verifier);
                 cfg.enable_tls12();

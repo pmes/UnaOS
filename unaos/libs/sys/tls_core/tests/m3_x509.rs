@@ -178,7 +178,7 @@ fn trust_store_from_pem_bundle() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../system/trust/roots.pem");
     for path in [root.to_str().unwrap(), "/etc/ssl/certs/ca-certificates.crt"] {
         let Ok(text) = std::fs::read_to_string(path) else {
-            println!("trust bundle {path}: absent, skipped");
+            test_fetch::skipped(&format!("trust bundle {path}: absent, skipped"));
             continue;
         };
         let (store, rep) = TrustStore::from_pem(&text);
@@ -236,7 +236,7 @@ for g in d['testGroups']:
         .arg(format!("curl -sSf --max-time 20 {URL} | python3 -c \"{}\"", script.replace('"', "\\\"")))
         .output();
     let Ok(out) = out else {
-        println!("wycheproof: no shell, skipped");
+        test_fetch::skipped(&format!("wycheproof: no shell, skipped"));
         return;
     };
     let text = String::from_utf8_lossy(&out.stdout);

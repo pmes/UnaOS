@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 #[path = "../../../../test_fetch.rs"]
-mod test_fetch;
+pub mod test_fetch;
 
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [

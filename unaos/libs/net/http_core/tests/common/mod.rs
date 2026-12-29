@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 #[path = "../../../../test_fetch.rs"]
-mod test_fetch;
+pub mod test_fetch;
 /// Whether a test may ask another machine for `what`: only with `UNAOS_TEST_FETCH=1` (LEDGER SR10575; SR1898's `AETHER_TEST_FETCH=1`
 /// still works). Else the test that needs it is skipped, by name.
 pub use test_fetch::may_fetch;

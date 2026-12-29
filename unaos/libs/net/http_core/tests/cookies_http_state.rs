@@ -31,7 +31,7 @@ fn fetch_suite() -> Option<std::path::PathBuf> {
         std::fs::write(&cfgp, cfg).ok()?;
         let st = Command::new("curl").args(["-sSfL", "--parallel", "--parallel-max", "16", "--max-time", "120", "-K"]).arg(&cfgp).status();
         if !matches!(st, Ok(s) if s.success()) {
-            eprintln!("SKIP (offline?): could not fetch the http-state suite");
+            common::test_fetch::skipped(&format!("could not fetch the http-state suite"));
             return None;
         }
     }
@@ -46,7 +46,7 @@ fn fetch_suite() -> Option<std::path::PathBuf> {
     let out = Command::new("sha256sum").arg(&catp).output().ok()?;
     let got = String::from_utf8_lossy(&out.stdout).split_whitespace().next().unwrap_or("").to_string();
     if got != sha {
-        eprintln!("SKIP: http-state aggregate sha256 {got} != {sha}");
+        common::test_fetch::skipped(&format!("http-state aggregate sha256 {got} != {sha}"));
         return None;
     }
     Some(dir)

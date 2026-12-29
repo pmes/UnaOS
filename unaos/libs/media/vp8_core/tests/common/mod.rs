@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 #[path = "../../../../test_fetch.rs"]
-mod test_fetch;
+pub mod test_fetch;
 
 pub fn cache_dir() -> PathBuf {
     std::env::var_os("VP8_VECTORS").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("vp8-vectors"))

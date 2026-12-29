@@ -310,3 +310,19 @@ fn a_line_of_a_thing_removed_by_hand_does_not_send_the_next_one_to_its_place() {
     assert_eq!(restore(&mut m, H, "a.txt").unwrap(), "/home/una/new/a.txt");
     assert_eq!(entries(&mut m, H).iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["b.txt"]);
 }
+
+#[test]
+fn a_line_that_is_no_entry_stays_byte_for_byte() {
+    let mut m = Mem::new(false, false);
+    m.put("/home/una/new", true);
+    m.file("/home/una/a.txt", b"old");
+    trash(&mut m, &cx(1), "/home/una/a.txt").unwrap();
+    m.unlink("/home/una/.Trash/a.txt").unwrap();
+    // A person's file that became the index once, its last line without an end; a note of a.txt, whose thing is gone, is among it.
+    m.write_file("/home/una/.Trash/.index", b"dear \xff diary\r\n\n/home/una/a.txt\ta.txt\t1\nno end").unwrap();
+    m.file("/home/una/new/a.txt", b"new");
+    trash(&mut m, &cx(3), "/home/una/new/a.txt").unwrap();
+    assert_eq!(m.read_file("/home/una/.Trash/.index").unwrap(), b"dear \xff diary\r\n\nno end\n/home/una/new/a.txt\ta.txt\t3\n");
+    assert_eq!(restore(&mut m, H, "a.txt").unwrap(), "/home/una/new/a.txt");
+    assert_eq!(m.read_file("/home/una/.Trash/.index").unwrap(), b"dear \xff diary\r\n\nno end\n");
+}

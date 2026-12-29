@@ -158,11 +158,11 @@ fn text_widths_vs_chromium_frozen() {
     let rows = rows();
     assert_eq!(rows.len(), 50);
     let Some(fz) = frozen() else {
-        println!("SKIP: no frozen Chromium widths (run the live oracle with AETHER_TEXT_ORACLE_FREEZE=1)");
+        loopback::test_fetch::skipped(&format!("no frozen Chromium widths (run the live oracle with AETHER_TEXT_ORACLE_FREEZE=1)"));
         return;
     };
     if fonts::db::db().faces.is_empty() {
-        println!("SKIP: no fonts on this host");
+        loopback::test_fetch::skipped(&format!("no fonts on this host"));
         return;
     }
     let mut worst = 0.0f32;
@@ -250,11 +250,11 @@ fn parse_nums(line: &str, key: &str) -> Vec<f32> {
 #[test]
 fn text_rasters_and_widths_vs_chromium_live() {
     if !chromium_available() || std::env::var_os("AETHER_TEXT_ORACLE_SKIP").is_some() {
-        println!("SKIP: Chromium/node not available");
+        loopback::test_fetch::skipped(&format!("Chromium/node not available"));
         return;
     }
     if fonts::db::db().faces.is_empty() {
-        println!("SKIP: no fonts on this host");
+        loopback::test_fetch::skipped(&format!("no fonts on this host"));
         return;
     }
     let rows = rows();
@@ -289,7 +289,7 @@ fn text_rasters_and_widths_vs_chromium_live() {
         .output()
         .expect("node");
     if !out.status.success() {
-        println!("SKIP: the Chromium oracle did not run: {}", String::from_utf8_lossy(&out.stderr));
+        loopback::test_fetch::skipped(&format!("the Chromium oracle did not run: {}", String::from_utf8_lossy(&out.stderr)));
         return;
     }
     let stdout = String::from_utf8_lossy(&out.stdout);

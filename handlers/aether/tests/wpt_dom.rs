@@ -104,7 +104,12 @@ fn locate() -> Option<PathBuf> {
     static ROOT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     let root = ROOT.get_or_init(locate_once).clone();
     if root.is_none() {
-        loopback::test_fetch::skipped("the web-platform-tests are not here, and are fetched only with UNAOS_TEST_FETCH=1");
+        let off = std::env::var("AETHER_WPT_OFFLINE").is_ok();
+        loopback::test_fetch::skipped(match (off, loopback::test_fetch::allowed()) {
+            (true, _) => "the web-platform-tests: AETHER_WPT_OFFLINE is set",
+            (_, true) => "the web-platform-tests could not be fetched",
+            _ => "the web-platform-tests are not here whole, and are fetched only with UNAOS_TEST_FETCH=1",
+        });
     }
     root
 }
@@ -124,7 +129,8 @@ fn locate_once() -> Option<PathBuf> {
     // A checkout made by an earlier runner lacks the SR72 directories, the AETHERNET ones or the AETHERWPT2 ones:
     // widen it in place.
     let complete = |t: &Path| t.join("html/webappapis").is_dir() && NET_DIRS.iter().all(|d| t.join(d).is_dir()) && WPT2_DIRS.iter().all(|(d, _)| t.join(d).is_dir());
-    if t.join("dom/nodes").is_dir() && t.join("resources/testharness.js").is_file() && !complete(&t) {
+    // It has no blobs beyond its own, so git asks github.com for the rest: only when a person says so (SR10575).
+    if t.join("dom/nodes").is_dir() && t.join("resources/testharness.js").is_file() && !complete(&t) && loopback::test_fetch::allowed() {
         let _ = std::fs::write(t.join(".git/info/sparse-checkout"), SPARSE);
         let _ = Command::new("git").arg("-C").arg(&t).args(["checkout", "-q", "FETCH_HEAD"]).status();
         let _ = Command::new("git").arg("-C").arg(&t).args(["read-tree", "-mu", "HEAD"]).status();
@@ -858,7 +864,7 @@ fn run_served_dir(dir: &str, floor_pct: usize, skip: &dyn Fn(&Path, &str, &str) 
         return;
     };
     if !root.join(dir).is_dir() {
-        println!("wpt {dir}: skipped (not in the checkout)");
+        loopback::test_fetch::skipped(&format!("wpt {dir}: skipped (not in the checkout)"));
         return;
     }
     let only = std::env::var("AETHER_WPT_ONLY").ok();

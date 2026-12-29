@@ -4,7 +4,7 @@
 use font_core::PathCmd;
 
 #[path = "../../../../test_fetch.rs"]
-mod test_fetch;
+pub mod test_fetch;
 
 /// FIPS 180-4 SHA-256 — only to confirm a container font is the exact file the KATs were generated from.
 pub fn sha256_hex(data: &[u8]) -> String {

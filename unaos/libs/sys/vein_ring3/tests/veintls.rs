@@ -12,6 +12,9 @@
 //! reason; and the refusals — foreign root, wrong name, unset clock — each end before ONE application byte is
 //! written (the server reports `HANDSHAKE-FAIL … app_bytes=0`): the key crosses the wire only verified.
 
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -49,7 +52,7 @@ fn have(cmd: &str, arg: &str) -> bool {
 
 fn pki(tag: &str) -> Option<PathBuf> {
     if !have("python3", "--version") || !have("openssl", "version") {
-        println!("VEINTLS ORACLE SKIPPED: python3 and the openssl CLI are both needed");
+        test_fetch::skipped("VEINTLS ORACLE: python3 and the openssl CLI are both needed");
         return None;
     }
     let dir = std::env::temp_dir().join(format!("veintls-{}-{}-{}", std::process::id(), tag, SystemClock.now()));
@@ -234,7 +237,7 @@ fn no_context_no_tls() {
 fn the_staged_bundle_parses() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../system/trust");
     let Ok(text) = std::fs::read(root.join("roots.pem")) else {
-        println!("BUNDLE SKIPPED: system/trust/roots.pem absent (run tools/trust-bundle)");
+        test_fetch::skipped("BUNDLE: system/trust/roots.pem absent (run tools/trust-bundle)");
         return;
     };
     let pin = std::fs::read_to_string(root.join("roots.pem.sha256")).unwrap();
@@ -249,7 +252,7 @@ fn the_staged_bundle_parses() {
     assert!(text.len() <= vein_ring3::trust::ROOTS_MAX);
 }
 
-/// ONLINE leg (skipped offline): the real api.anthropic.com, no key. Against the Mozilla bundle the only two
+/// ONLINE leg (only with `UNAOS_TEST_FETCH=1`, LEDGER SR10575): the real api.anthropic.com, no key. Against the Mozilla bundle the only two
 /// honest outcomes are (a) VERIFIED and the API answers 401 with its error event (no key was sent), or (b) the
 /// path re-terminates TLS (this container's egress gateway does) and the verifier REFUSES with
 /// cert-unknown-issuer. Then, reported separately and never in place of Mozilla, the egress path's own CAs
@@ -257,13 +260,16 @@ fn the_staged_bundle_parses() {
 /// and the real Messages API answers through it.
 #[test]
 fn public_api_anthropic_com() {
+    if !test_fetch::may_fetch("an answer of api.anthropic.com") {
+        return;
+    }
     let mozilla = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../system/trust/roots.pem");
     let Ok(text) = std::fs::read(&mozilla) else {
-        println!("ONLINE SKIPPED: system/trust/roots.pem absent");
+        test_fetch::skipped("ONLINE: system/trust/roots.pem absent");
         return;
     };
     let Ok(addr) = std::net::ToSocketAddrs::to_socket_addrs(&("api.anthropic.com", 443)).map(|mut a| a.next().unwrap()) else {
-        println!("ONLINE SKIPPED: no DNS");
+        test_fetch::skipped("ONLINE: no DNS");
         return;
     };
     let attempt = |trust: &TrustStore| -> Option<(Result<vein_ring3::Sent, Stage>, Vec<String>)> {
@@ -286,7 +292,7 @@ fn public_api_anthropic_com() {
     };
     let (moz, _) = vein_ring3::trust::parse(&text).unwrap();
     let Some((r, errs)) = attempt(&moz) else {
-        println!("ONLINE SKIPPED: api.anthropic.com:443 unreachable");
+        test_fetch::skipped("ONLINE: api.anthropic.com:443 unreachable");
         return;
     };
     match &r {
@@ -301,7 +307,10 @@ fn public_api_anthropic_com() {
     }
     let Ok(egress) = std::fs::read("/root/.ccr/ca-bundle.crt") else { return };
     let (eg, rep) = vein_ring3::trust::parse(&egress).unwrap();
-    let Some((r, errs)) = attempt(&eg) else { return };
+    let Some((r, errs)) = attempt(&eg) else {
+        test_fetch::skipped("ONLINE: api.anthropic.com:443 unreachable the second time");
+        return;
+    };
     let sent = r.expect("the egress chain verifies against the egress CAs");
     println!("egress CAs ({} anchors, reported separately): VERIFIED issuer={} status={} error={:?}", rep.loaded, sent.verified.unwrap().issuer(), sent.out.status, errs);
     assert_eq!(sent.out.status, 401, "no key was sent; the API must refuse");

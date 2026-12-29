@@ -2,12 +2,18 @@
 // Copyright (C) 2026 The Architect & Una
 //
 //! TEST-FETCH-ONE-KNOB (LEDGER SR10575): no test asks another machine for anything unless a person sets `UNAOS_TEST_FETCH=1`.
+//! (audio_core's helper is the one left that does: docs/dev/evidence/benchowed/test-network.txt has every road and its gate.)
 //! One file, taken by `#[path]` into the helpers of every crate whose tests can fetch (`AETHER_TEST_FETCH=1`, the switch of
 //! SR1885 and SR1898, still works). A crate's own OFFLINE knob is asked before this one and wins.
 //!
 //! libtest has no word for a test that finds at run time that it cannot run: it says `ok` and counts it as passed, and hides what
-//! the test printed. So [`skipped`] writes past that capture, naming the test, and when the binary ends, below libtest's own
-//! count, every such test is named again and counted as NOT RUN.
+//! the test printed. So [`skipped`] keeps the test's name, and when the binary ends, below libtest's own count, one line is printed
+//! past that capture for every such test, always of this form (TEST-COUNT-NOT-RUN, SR10581):
+//!
+//!     NOT RUN <crate>::<test>: <the first thing it went without>
+//!
+//! A test that went without only some of what it reads is one of them: it is not a whole pass. `unaos/scripts/test-count.py` runs a
+//! crate's tests and counts them apart from the passed ones; a count of passed tests that a person reads is taken from there.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -17,8 +23,8 @@ use std::sync::Mutex;
 pub const KNOB: &str = "UNAOS_TEST_FETCH";
 const ALIAS: &str = "AETHER_TEST_FETCH";
 
-/// Test name -> (how many things it did not have, the first reason).
-static SKIPPED: Mutex<BTreeMap<String, (usize, String)>> = Mutex::new(BTreeMap::new());
+/// Test name -> the first reason.
+static SKIPPED: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
 /// Whether a person said that tests may fetch.
 pub fn allowed() -> bool {
@@ -34,27 +40,20 @@ pub fn may_fetch(what: &str) -> bool {
     may
 }
 
-/// Note that the running test goes without something it needs. Its first reason is printed at once, the rest are counted.
+/// Note that the running test goes without something it needs. The first reason is the one that is printed.
 pub fn skipped(why: &str) {
-    let test = std::thread::current().name().unwrap_or("a thread without a name").to_string();
-    let mut all = SKIPPED.lock().unwrap_or_else(|e| e.into_inner());
-    let n = all.entry(test.clone()).or_insert_with(|| (0, why.to_string()));
-    n.0 += 1;
-    if n.0 == 1 {
-        // Not eprintln!: libtest keeps that of a test that passes.
-        let _ = writeln!(std::io::stderr(), "SKIP {test}: {why}");
-    }
+    let test = std::thread::current().name().unwrap_or("?").to_string();
+    let why = why.split_whitespace().collect::<Vec<_>>().join(" "); // one line
+    SKIPPED.lock().unwrap_or_else(|e| e.into_inner()).entry(test).or_insert(why);
 }
 
 extern "C" fn at_the_end() {
-    let all = SKIPPED.lock().unwrap_or_else(|e| e.into_inner());
-    if all.is_empty() {
-        return;
+    if !cfg!(test) {
+        return; // tools/crypto-check takes a helper with this file in it: it is no test, and says itself what it skipped
     }
-    let mut e = std::io::stderr();
-    let _ = writeln!(e, "NOT RUN, whole or in part: {} test(s) that the count above calls passed:", all.len());
-    for (test, (n, why)) in all.iter() {
-        let _ = writeln!(e, "NOT RUN {test}: {n} thing(s) missing; {why}");
+    let mut e = std::io::stderr(); // not eprintln!: libtest keeps that of a test that passes
+    for (test, why) in SKIPPED.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        let _ = writeln!(e, "NOT RUN {}::{test}: {why}", env!("CARGO_PKG_NAME"));
     }
 }
 

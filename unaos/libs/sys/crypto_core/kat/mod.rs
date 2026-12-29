@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 #[path = "../../../test_fetch.rs"]
-mod test_fetch;
+pub mod test_fetch;
 
 pub mod m1;
 pub mod m2;

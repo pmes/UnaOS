@@ -45,7 +45,7 @@ fn make_pki() -> Option<(std::path::PathBuf, &'static str)> {
     if ossl_ok && ok(Command::new("sh").arg(format!("{}/gen_certs_openssl.sh", oracle_dir())).arg(&dir)) {
         return Some((dir, "openssl CLI (python cryptography unusable here)"));
     }
-    println!("ORACLE SKIPPED: neither Python `cryptography` nor the `openssl` CLI is usable");
+    test_fetch::skipped(&format!("ORACLE: neither Python `cryptography` nor the `openssl` CLI is usable"));
     None
 }
 
@@ -322,7 +322,7 @@ fn oracle_public_hosts() {
     }
     let bundle = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../system/trust/roots.pem");
     let Ok(text) = std::fs::read_to_string(&bundle) else {
-        println!("PUBLIC SKIPPED: system/trust/roots.pem absent (run tools/trust-bundle)");
+        test_fetch::skipped(&format!("PUBLIC: system/trust/roots.pem absent (run tools/trust-bundle)"));
         return;
     };
     let (mozilla, rep) = TrustStore::from_pem(&text);
@@ -373,7 +373,7 @@ fn oracle_captured_public_chains() {
     let base = format!("{}/tests/data/public", env!("CARGO_MANIFEST_DIR"));
     let bundle_path = format!("{}/../../../../system/trust/roots.pem", env!("CARGO_MANIFEST_DIR"));
     let Ok(text) = std::fs::read_to_string(&bundle_path) else {
-        println!("CAPTURED SKIPPED: system/trust/roots.pem absent (run tools/trust-bundle)");
+        test_fetch::skipped(&format!("CAPTURED: system/trust/roots.pem absent (run tools/trust-bundle)"));
         return;
     };
     let (mozilla, _) = TrustStore::from_pem(&text);

@@ -26,6 +26,7 @@
 
 extern crate alloc;
 
+use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -202,16 +203,35 @@ pub fn collision_name(leaf: &str, n: u32, short: bool) -> String {
 
 /// The index fallback's lines.
 pub fn parse_index(text: &str) -> Vec<Entry> {
-    let mut v = Vec::new();
-    for l in text.lines() {
-        let mut it = l.split('\t');
-        if let (Some(o), Some(n), Some(w)) = (it.next(), it.next(), it.next()) {
-            if !o.is_empty() && !n.is_empty() {
-                v.push(Entry { orig: o.to_string(), name: n.to_string(), when: w.trim().parse().unwrap_or(0), by: String::new(), id: None });
-            }
+    text.lines().filter_map(parse_line).collect()
+}
+
+fn parse_line(l: &str) -> Option<Entry> {
+    let mut it = l.split('\t');
+    match (it.next(), it.next(), it.next()) {
+        (Some(o), Some(n), Some(w)) if !o.is_empty() && !n.is_empty() => {
+            Some(Entry { orig: o.to_string(), name: n.to_string(), when: w.trim().parse().unwrap_or(0), by: String::new(), id: None })
+        }
+        _ => None,
+    }
+}
+
+/// `index` without the lines of the things that are `gone`, or `None` if it has none of them. Every other line stays as it is, byte for
+/// byte, one that says nothing to this code too: an index once grew out of a person's own file (SR10577).
+pub fn index_without(index: &[u8], mut gone: impl FnMut(&Entry) -> bool) -> Option<Vec<u8>> {
+    let mut left = Vec::with_capacity(index.len());
+    for l in index.split_inclusive(|&b| b == b'\n') {
+        if !line_of(l).is_some_and(|e| gone(&e)) {
+            left.extend_from_slice(l);
         }
     }
-    v
+    (left.len() < index.len()).then_some(left)
+}
+
+/// The entry that one line of the index says, with or without its end.
+fn line_of(l: &[u8]) -> Option<Entry> {
+    let l = l.strip_suffix(b"\n").unwrap_or(l);
+    parse_line(core::str::from_utf8(l.strip_suffix(b"\r").unwrap_or(l)).ok()?)
 }
 
 pub fn render_index(es: &[Entry]) -> String {
@@ -222,13 +242,19 @@ pub fn render_index(es: &[Entry]) -> String {
     s
 }
 
-/// What the Trash of `home` holds.
+/// What the Trash of `home` holds, a name once. THE one rule where an index has more lines of a name (SR10578): the last is of the thing
+/// that is there, the others are of things long gone. Whoever asks by name asks here.
 pub fn entries(fs: &mut impl TrashFs, home: &str) -> Vec<Entry> {
     match store(fs, home) {
         Store::Attrs => attr_entries(fs, home),
         Store::Index => {
+            let ci = fs.case_insensitive();
             let b = fs.read_file(&index_path(home)).unwrap_or_default();
-            parse_index(core::str::from_utf8(&b).unwrap_or(""))
+            let mut seen = BTreeSet::new();
+            let mut v: Vec<Entry> = b.split(|&b| b == b'\n').rev().filter_map(line_of).collect();
+            v.retain(|e| seen.insert(if ci { e.name.to_ascii_lowercase() } else { e.name.clone() }));
+            v.reverse();
+            v
         }
     }
 }
@@ -337,15 +363,15 @@ pub fn trash(fs: &mut impl TrashFs, cx: &Ctx, path: &str) -> Result<String, Stri
         Store::Index => {
             // Nothing of this name is in the Trash, so a line that names it is of a thing removed by hand: it goes, or `restore` would
             // put the new thing where the old one was (TRASH-INDEX-STALE, SR10578).
-            let mut es = entries(fs, home);
-            let n = es.len();
-            es.retain(|e| !eq(ci, &e.name, &name));
-            if es.len() < n {
-                fs.write_file(&index_path(home), render_index(&es).as_bytes()).map_err(|why| format!("index: {why}"))?;
+            let index = fs.read_file(&index_path(home)).unwrap_or_default();
+            if let Some(left) = index_without(&index, |e| eq(ci, &e.name, &name)) {
+                fs.write_file(&index_path(home), &left).map_err(|why| format!("index: {why}"))?;
             }
+            // A last line without its end does not run into the new one.
+            let end = if index.last().is_some_and(|&b| b != b'\n') { "\n" } else { "" };
             fs.rename(path, &dst)?;
             let e = Entry { orig: path.to_string(), name: name.clone(), when: cx.now, by: String::new(), id: None };
-            if let Err(why) = fs.append_file(&index_path(home), render_index(&[e]).as_bytes()) {
+            if let Err(why) = fs.append_file(&index_path(home), format!("{end}{}", render_index(&[e])).as_bytes()) {
                 let _ = fs.rename(&dst, path); // never leave an unindexed item
                 return Err(format!("index: {why}"));
             }
@@ -357,9 +383,8 @@ pub fn trash(fs: &mut impl TrashFs, cx: &Ctx, path: &str) -> Result<String, Stri
 /// Move the trashed `name` back to its original path. Returns that path.
 pub fn restore(fs: &mut impl TrashFs, home: &str, name: &str) -> Result<String, String> {
     let ci = fs.case_insensitive();
-    let mut es = entries(fs, home);
-    // The last line of a name is the thing that is there: an index written before SR10578 may hold an older one of a thing long gone.
-    let i = es.iter().rposition(|e| eq(ci, &e.name, name)).ok_or_else(|| String::from("not-in-trash"))?;
+    let es = entries(fs, home);
+    let i = es.iter().position(|e| eq(ci, &e.name, name)).ok_or_else(|| String::from("not-in-trash"))?;
     let orig = es[i].orig.clone();
     let pd = parent(&orig);
     match fs.stat(pd) {
@@ -381,8 +406,10 @@ pub fn restore(fs: &mut impl TrashFs, home: &str, name: &str) -> Result<String, 
         }
         None => {
             fs.rename(&cur, &orig)?;
-            es.retain(|e| !eq(ci, &e.name, name)); // the thing is out: older lines of its name are of nothing
-            fs.write_file(&index_path(home), render_index(&es).as_bytes())?;
+            let index = fs.read_file(&index_path(home)).unwrap_or_default();
+            if let Some(left) = index_without(&index, |e| eq(ci, &e.name, name)) {
+                fs.write_file(&index_path(home), &left)?;
+            }
         }
     }
     Ok(orig)

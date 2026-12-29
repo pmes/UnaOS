@@ -103,7 +103,7 @@ fn chromium_refs(jobs: &[(PathBuf, u32)]) -> Vec<Option<PathBuf>> {
             .output()
         {
             Ok(o) => eprint!("{}", String::from_utf8_lossy(&o.stdout)),
-            Err(e) => eprintln!("SKIP Chromium oracle: node unavailable ({e})"),
+            Err(e) => test_fetch::skipped(&format!("Chromium oracle: node unavailable ({e})")),
         }
     }
     jobs.iter().map(|(p, r)| Some(out_of(p, *r)).filter(|q| q.exists())).collect()
