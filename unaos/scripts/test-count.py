@@ -82,7 +82,7 @@ def count(crate, lines):
             continue
         if line == 'failures:':  # libtest's own list of names is the last of these before the result
             b.listed = []
-        elif re.match(r'    \S', line):
+        elif b.result is None and re.match(r'    \S', line):  # after it, cargo's own list of targets has the same look
             b.listed.append(line.strip())
         m = OUTPUT.match(line)
         if m:
@@ -127,7 +127,7 @@ def count(crate, lines):
 
 
 # Crates whose tests run on the host and that the root workspace does not hold: folder of the workspace -> packages.
-HOST = {'unaos': ['unaos-builder', 'net', 'rast', 'una-abi'], 'unaos/libs/media/temple_core': ['temple_core']}
+HOST = {'unaos': ['unaos-builder', 'net', 'rast'], 'unaos/libs/media/temple_core': ['temple_core']}
 # A crate whose tests, or the code under them, are behind a feature that is off by default.
 FEATURES = {'gneiss_pal': 'av1,hevc,local-embed', 'http_core': 'host,h2', 'matrix-view': 'gtk', 'quartzite': 'gtk',
             'still_core': 'tiff', 'trackcolour_core': 'av1,h264'}
@@ -143,7 +143,7 @@ def crates(root):
     packages = json.loads(ask.stdout)['packages']
     found = sorted((p['name'], '.') for p in packages) + [(p, w) for w, ps in HOST.items() for p in ps]
     homes = {os.path.relpath(os.path.dirname(p['manifest_path']), root) for p in packages} | set(HOST) - {'unaos'} | set(NOT_HOST)
-    homes |= {'unaos/' + d for d in ('builder', 'crates/net', 'crates/rast', 'crates/una-abi')}
+    homes |= {'unaos/' + d for d in ('builder', 'crates/net', 'crates/rast')}
     tests = subprocess.run(['git', 'grep', '-lE', r'^\s*#\[(tokio::)?test\b', '--', '*.rs', ':!docs'], cwd=root, capture_output=True, text=True).stdout.split()
     stray = [t for t in tests if not any(t.startswith(h + '/') for h in homes)]
     if stray:
