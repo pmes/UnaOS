@@ -142,6 +142,9 @@ impl Changes for Disk {
         self.overtaken = true;
         Some(c)
     }
+    fn looking(&mut self, seen: bool) {
+        self.fresh.looking(seen);
+    }
 }
 
 impl Files for Disk {
@@ -433,6 +436,12 @@ impl FinderFace {
             }
             SMessage::SurfaceResend { url } if url == SURFACE => {
                 self.dirty = true;
+                return;
+            }
+            // SURFACE-LEAVE (LEDGER SR1836).
+            SMessage::SurfaceState { url, shown, focused, pointer } if url == SURFACE => {
+                self.tick();
+                self.dirty |= self.window.person(*shown, *focused, *pointer, &mut self.disk);
                 return;
             }
             _ => return,

@@ -33,6 +33,9 @@ pub struct Changed {
 pub trait Changes {
     /// What changed, in the folder shown and in the files `on_screen`, since the last answer; never waited for.
     fn since(&mut self, on_screen: &[&str]) -> Option<Changed>;
+    /// SURFACE-LEAVE (LEDGER SR1836): whether what is shown can be seen at all. While it cannot, nothing need be looked at; when it can
+    /// again, what changed meanwhile is to be found at once. The default, for who is told and does not look: nothing.
+    fn looking(&mut self, _seen: bool) {}
 }
 
 impl Pane {

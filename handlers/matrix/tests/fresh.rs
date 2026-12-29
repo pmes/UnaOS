@@ -481,3 +481,53 @@ fn freshgrid_no_picture_is_not_for_ever() {
     while { answer(&mut c); !w.overtaken(&now()).is_empty() } {}
     assert_eq!(answer(&mut c), Some(60));
 }
+
+/// SURFACE-LEAVE (LEDGER SR1836): a window nobody can see looks at nothing, whatever happens to its folder; when it can be seen again it
+/// looks, and shows what changed. One that can be seen and has not the keyboard goes on as before.
+#[test]
+fn surfaceleave_a_hidden_window_does_not_look() {
+    let _alone = alone();
+    let d = tempfile::tempdir().unwrap();
+    (0..30).for_each(|i| std::fs::write(d.path().join(format!("p{i:02}.png")), png(64, 48, 100 + i)).unwrap());
+    std::thread::sleep(Duration::from_millis(50)); // a folder written to this very moment is listed once more
+    let mut f = open(d.path());
+    let had = |shown, focused, pointer| SMessage::SurfaceState { url: matrix::face::SURFACE.into(), shown, focused, pointer };
+    let wait = |f: &mut FinderFace, s| {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(s) {
+            if f.waits() {
+                f.frame();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    until(&mut f, "the first screen", full);
+    f.on(&had(true, false, false));
+    assert!(!f.waits(), "nothing on the screen moved for it");
+    looks(&mut f, 2);
+    f.on(&had(false, false, false));
+    wait(&mut f, 1); // a look that was under way
+    let (was, looked) = (made(), f.looks());
+    std::fs::write(d.path().join("p03.png"), png(64, 48, 250)).unwrap();
+    std::fs::write(d.path().join("p99.png"), png(64, 48, 251)).unwrap();
+    // Another window's state is not this one's.
+    f.on(&SMessage::SurfaceState { url: "other".into(), shown: true, focused: true, pointer: true });
+    wait(&mut f, 7);
+    assert_eq!((f.looks() - looked, made() - was, names(&f)), (0, 0, 30));
+    f.on(&had(true, true, true));
+    let t = Instant::now();
+    until(&mut f, "what changed meanwhile", |f| names(f) == 31 && grey(f, "p03.png") == Some(250) && grey(f, "p99.png") == Some(251));
+    println!("MEASURE hidden 8 s: 0 things looked at; seen again, {} ms until both changes were on the screen, {} looked at", t.elapsed().as_millis(), f.looks() - looked);
+    assert_eq!(made() - was, 2);
+    // Another folder shown while nobody sees it is not looked at either.
+    std::fs::create_dir(d.path().join("sub")).unwrap();
+    until(&mut f, "the folder in it", |f| names(f) == 32);
+    f.on(&had(false, false, false));
+    wait(&mut f, 1);
+    let looked = f.looks();
+    f.on(&SMessage::BrowserKey("Home".into()));
+    f.on(&SMessage::BrowserKey("Return".into()));
+    assert_eq!(f.window.folder(), "sub");
+    wait(&mut f, 5);
+    assert_eq!(f.looks(), looked);
+}

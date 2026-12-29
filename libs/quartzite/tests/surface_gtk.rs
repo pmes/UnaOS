@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 
-//! What GTK's image Surface says on the bus by itself (SURFACE-RESEND, LEDGER SR1835). It needs a build with
-//! `--features gtk` and an Xvfb of its own (no network, nobody's screen); where there is none it says so and passes. The
+//! What GTK's image Surface says on the bus by itself (SURFACE-RESEND, LEDGER SR1835; SURFACE-LEAVE, SR1836). It needs a build with
+//! `--features gtk` and an Xvfb of its own (no network, nobody's screen); where there is none it judges nothing and says NOT RUN. The
 //! Surface lives in a second run of this binary, since GTK takes its display from the environment.
 #![cfg(all(target_os = "linux", feature = "gtk"))]
 
@@ -54,7 +54,7 @@ fn on_a_screen(name: &str) -> bool {
 #[test]
 fn surfaceresend_a_surface_asks_for_its_picture() {
     if !on_a_screen("child_asks_once_when_it_begins_to_listen") {
-        println!("skipped: this machine has no Xvfb to show a Surface on");
+        println!("NOT RUN quartzite::surfaceresend_a_surface_asks_for_its_picture: this machine has no Xvfb to show a Surface on");
     }
 }
 
@@ -80,4 +80,64 @@ fn child_asks_once_when_it_begins_to_listen() {
         }
     }
     assert_eq!(asked, ["one"]);
+}
+
+#[test]
+fn surfaceleave_a_surface_says_how_the_person_has_it() {
+    if !on_a_screen("child_says_its_state_whole_and_only_while_it_listens") {
+        println!("NOT RUN quartzite::surfaceleave_a_surface_says_how_the_person_has_it: this machine has no Xvfb to show a Surface on");
+    }
+}
+
+/// Once when it begins to listen, then at each change; and one that was put in the place of another of its name is not spoken for by
+/// the one that leaves. (The pointer and the keyboard need a person: vessels/matrix-view/tests/window.rs.)
+#[test]
+#[ignore = "run by surfaceleave_a_surface_says_how_the_person_has_it, on a screen of its own"]
+fn child_says_its_state_whole_and_only_while_it_listens() {
+    use gtk4::prelude::*;
+    gtk4::init().unwrap();
+    let bus = Synapse::new();
+    let mut hears = bus.subscribe();
+    // What was said of being seen, after a while in which GTK does what it was told.
+    let mut said = || {
+        let t = std::time::Instant::now();
+        while t.elapsed() < std::time::Duration::from_millis(500) {
+            while gtk4::glib::MainContext::default().iteration(false) {}
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let mut all = Vec::new();
+        while let Ok(m) = hears.try_recv() {
+            if let SMessage::SurfaceState { url, shown, pointer, .. } = m {
+                assert!(url == "one" && (shown || !pointer), "{url} {shown} {pointer}");
+                if all.last() != Some(&shown) {
+                    all.push(shown);
+                }
+            }
+        }
+        all
+    };
+    let made = || quartzite::platforms::gtk::image_view::bootstrap_image_surface_held("one", bus.clone());
+    let (old, listens) = made();
+    assert_eq!(said(), [false], "it listens and is on no window yet");
+    let (window, holder) = (gtk4::Window::new(), gtk4::Box::new(gtk4::Orientation::Vertical, 0));
+    holder.append(&old);
+    window.set_child(Some(&holder));
+    window.present();
+    assert_eq!(said(), [true]);
+    assert!(said().is_empty(), "nothing changed, nothing is said");
+    window.set_visible(false);
+    assert_eq!(said(), [false]);
+    window.set_visible(true);
+    assert_eq!(said(), [true]);
+    // As a live tree puts a Surface in the place of another (`tetra_eval::face_swap`): the old one stops listening, the new one comes on,
+    // the old one goes.
+    let (new, _listens) = made();
+    listens.abort();
+    drop(listens);
+    holder.insert_child_after(&new, Some(&old));
+    holder.remove(&old);
+    assert_eq!(said(), [false, true], "the last word is the new one's");
+    holder.append(&old);
+    holder.remove(&old);
+    assert!(said().is_empty());
 }

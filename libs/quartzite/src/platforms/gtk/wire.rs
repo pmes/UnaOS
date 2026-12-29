@@ -55,3 +55,43 @@ pub fn pinch_wire(last: &mut f64, scale: f64, at: Option<(f64, f64)>, frame: (u3
     let (x, y) = at.filter(|&(x, y)| on_frame(x, y, frame))?;
     (step != 1.0).then_some(SMessage::BrowserPinch { scale: step, x, y, surface })
 }
+
+/// SURFACE-LEAVE (LEDGER SR1836): what a Surface says of how the person has it (`SurfaceState`): everything, when anything is not as it
+/// was said last.
+pub struct StateWire {
+    url: String,
+    said: Option<[bool; 3]>,
+}
+
+impl StateWire {
+    pub fn new(url: &str) -> StateWire {
+        StateWire { url: url.into(), said: None }
+    }
+    /// It can be seen, its window has the keyboard, the pointer is over it: the message, if that is news. The pointer is over nothing
+    /// that cannot be seen, whatever the toolkit still believes.
+    pub fn now(&mut self, shown: bool, focused: bool, pointer: bool) -> Option<SMessage> {
+        let pointer = pointer && shown;
+        let is = [shown, focused, pointer];
+        (self.said.replace(is) != Some(is)).then(|| SMessage::SurfaceState { url: self.url.clone(), shown, focused, pointer })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn surfaceleave_the_whole_state_and_only_what_is_new() {
+        let mut w = StateWire::new("one");
+        let mut say = |s, f, p| w.now(s, f, p).map(|m| serde_json::to_string(&m).unwrap());
+        let is = |s: bool, f: bool, p: bool| Some(format!(r#"{{"SurfaceState":{{"url":"one","shown":{s},"focused":{f},"pointer":{p}}}}}"#));
+        assert_eq!(say(false, false, false), is(false, false, false), "the first, whatever it is");
+        assert_eq!(say(false, false, false), None);
+        assert_eq!(say(true, true, true), is(true, true, true));
+        assert_eq!(say(true, true, false), is(true, true, false));
+        assert_eq!(say(true, false, false), is(true, false, false));
+        assert_eq!(say(true, false, true), is(true, false, true));
+        assert_eq!(say(false, false, true), is(false, false, false), "the pointer is over nothing hidden");
+        assert_eq!(say(false, false, false), None);
+    }
+}
