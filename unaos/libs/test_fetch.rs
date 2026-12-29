@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The Architect & Una
 //
 //! TEST-FETCH-ONE-KNOB (LEDGER SR10575): no test asks another machine for anything unless a person sets `UNAOS_TEST_FETCH=1`.
-//! (audio_core's helper is the one left that does: docs/dev/evidence/benchowed/test-network.txt has every road and its gate.)
+//! (Every road and its gate: docs/dev/evidence/benchowed/test-network.txt.)
 //! One file, taken by `#[path]` into the helpers of every crate whose tests can fetch (`AETHER_TEST_FETCH=1`, the switch of
 //! SR1885 and SR1898, still works). A crate's own OFFLINE knob is asked before this one and wins.
 //!

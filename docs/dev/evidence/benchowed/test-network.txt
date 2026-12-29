@@ -11,6 +11,7 @@ By curl or git, KNOB
   html_core, css_core    tests/common/mod.rs     raw.githubusercontent.com
   vp8_core, vp9_core, av1_core, h264_core (hevc_core by it), infer_core    tests/common/mod.rs     the URLs of tests/vectors.txt
   crypto_core    kat/mod.rs (tools/crypto-check by it)     the URLs of kat/vectors.txt
+  audio_core    tests/common/mod.rs     the URLs of tests/vectors.txt (until SR10585 by a knob of its own, AUDIO_CORE_FETCH=1)
   tls_core    m3_x509.rs (wycheproof, branch main, no pin), m9_ct.rs     raw.githubusercontent.com
   js_core    tests/test262.rs     git, github.com
   aether    tests/style_time.rs (curl), wpt_apis.rs, wpt_dom.rs (git, github.com; widening a checkout without blobs asks too, now)
@@ -24,9 +25,6 @@ By a socket, KNOB
 By a name server
   aether    src/security/address.rs look_up: refused in a test binary (gneiss_pal::api::dial::may_look_up); the loopback guard of
             SR1885 refuses the request itself
-
-NO KNOB, LEFT
-  audio_core    tests/common/mod.rs:52, curl. Guarded file. `cargo test -p audio_core` asks other machines.
 
 This computer alone, no gate needed
   tls_core m5-m7, m10, m11, support; http_core aia_e2e, h2_e2e, host_e2e (tlscore.test and wrong.test pinned to 127.0.0.1), host/upgrade.rs;

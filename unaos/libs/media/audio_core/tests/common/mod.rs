@@ -1,9 +1,11 @@
 //! Test-time vector fetching: `vectors.txt` lists `<kind> <sha256> <local> <url>`; a missing file is
 //! fetched with `curl` (through the session's HTTPS proxy) and its sha256 checked with `sha256sum`;
-//! offline → the vector is skipped, never failed.
+//! not here and not to be fetched → the vector is skipped and the test named as NOT RUN, never failed.
 #![allow(dead_code)]
 pub mod synth;
 pub mod oggmux;
+#[path = "../../../../test_fetch.rs"]
+pub mod test_fetch;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -40,17 +42,16 @@ fn sha256(p: &Path) -> Option<String> {
 
 /// The vector's bytes, fetching it if needed; None = unavailable (offline): skip.
 /// ORACLE-CHROMIUM-BUILD (LEDGER SR1452): a test never contacts a host on its own: a vector not staged is fetched only
-/// when `AUDIO_CORE_FETCH=1` says so, else it is a printed SKIP.
+/// when `UNAOS_TEST_FETCH=1` says so, the one knob of every crate (SR10575), else the test is NOT RUN by name.
 pub fn fetch(v: &Vector) -> Option<Vec<u8>> {
-    if !v.path.exists() && std::env::var("AUDIO_CORE_FETCH").map(|x| x != "1").unwrap_or(true) {
-        eprintln!("SKIP (not staged; AUDIO_CORE_FETCH=1 fetches it) {}", v.url);
+    if !v.path.exists() && !test_fetch::may_fetch(&v.url) {
         return None;
     }
     if !v.path.exists() {
         std::fs::create_dir_all(v.path.parent().unwrap()).ok()?;
         let tmp = v.path.with_extension("part");
         let ok = Command::new("curl").args(["-sSfL", "-m", "300", "-o"]).arg(&tmp).arg(&v.url).status().map(|s| s.success()).unwrap_or(false);
-        if !ok { let _ = std::fs::remove_file(&tmp); eprintln!("SKIP (offline?) {}", v.url); return None; }
+        if !ok { let _ = std::fs::remove_file(&tmp); test_fetch::skipped(&format!("{} could not be fetched", v.url)); return None; }
         std::fs::rename(&tmp, &v.path).ok()?;
     }
     let got = sha256(&v.path)?;
