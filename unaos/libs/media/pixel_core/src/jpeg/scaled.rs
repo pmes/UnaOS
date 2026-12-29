@@ -174,7 +174,7 @@ fn plane(c: &Component, q: &[u16; 64]) -> Result<Vec<u8>, Error> {
     let (kx, ky) = c.kxy;
     let (rx, ry) = (k / kx, k / ky);
     let stride = c.pbw * kx;
-    let mut out = crate::zeroed(stride * c.pbh * ky)?;
+    let mut out = crate::Budget::DEFAULT.zeroed(stride * c.pbh * ky)?;
     let per = if c.keep.is_empty() { 64 } else { c.keep.len() };
     let (edge_x, edge_y) = (c.cw % 8 != 0, c.ch % 8 != 0);
     let mut blk = [0i16; 64];
@@ -252,10 +252,10 @@ pub(super) fn reconstruct(f: &Frame, qt: &[[u16; 64]; 4], adobe: Option<u8>, jfi
         let p = plane(c, &qt[c.tq])?;
         let (kx, ky) = c.kxy;
         let (stride, pw, ph) = (c.pbw * kx, c.bw * kx, c.bh * ky);
-        let mut o = crate::zeroed(w * h)?;
+        let mut o = f.budget.zeroed(w * h)?;
         // Output pixel x covers this component's samples from x * s * own / max; at kx a block that is index
         // x * s * own * kx / (8 * max) of the plane (exact for every ratio this decoder takes).
-        let mut xs = crate::budget::filled(w, 0usize)?;
+        let mut xs = f.budget.filled(w, 0usize)?;
         for (x, sx) in xs.iter_mut().enumerate() {
             *sx = (x * s * c.h * kx / (8 * f.hmax)).min(pw - 1);
         }

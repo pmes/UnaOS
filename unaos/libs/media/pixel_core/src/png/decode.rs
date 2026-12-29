@@ -36,7 +36,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::budget::{append, copied, push};
+use crate::budget::cost;
 use crate::{Budget, Error, Frame, Image, be32, crc};
 
 const SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
@@ -102,14 +102,15 @@ pub fn decode(bytes: &[u8], budget: &Budget) -> Result<Image, Error> {
         budget.canvas(p.width(), p.height(), n)?;
         // Every frame, and the first again as the still, on top of what a step holds.
         budget.bytes(p.step_bytes(p.h.width, p.h.height, true) + (n as u64 + 1) * st.canvas.len() as u64 + (n * core::mem::size_of::<Frame>()) as u64)?;
-        let mut frames: Vec<Frame> = Vec::new();
-        frames.try_reserve_exact(n).map_err(|_| Error::OutOfMemory)?;
+        let area = p.afr.iter().fold(0u64, |s, f| s.saturating_add(raw_len(&Header { width: f.w, height: f.h, ..p.h.clone() }) as u64 + (f.w * f.h) as u64));
+        budget.work(&[(bytes.len() as u64, cost::DEFLATE_IN), (area, cost::PNG_PIXEL), (n as u64 * st.canvas.len() as u64 / 4, cost::PLAIN)])?;
+        let mut frames: Vec<Frame> = budget.empty(n)?;
         while let Some(r) = st.step(&p) {
             let delay_ms = r?;
-            frames.push(Frame { delay_ms, rgba: copied(&st.canvas)? });
+            frames.push(Frame { delay_ms, rgba: budget.copied(&st.canvas)? });
         }
         if let Some(first) = frames.first() {
-            let rgba = copied(&first.rgba)?;
+            let rgba = budget.copied(&first.rgba)?;
             let mut img = Image::still(p.h.width as u32, p.h.height as u32, rgba).with_icc(p.icc.take()).with_text(core::mem::take(&mut p.text)); // VUGPHOTOCROPMETA (SR582)
             if frames.len() > 1 {
                 img.frames = Some(frames);
@@ -140,7 +141,7 @@ impl Parsed {
     /// The IDAT image (a still, or an APNG shown without its animation).
     pub fn still(self) -> Result<Image, Error> {
         self.budget.bytes(self.held + pixel_bytes(&self.h))?;
-        let rgba = decode_pixels(&self.h, &self.palette, &self.trns, &self.idat)?;
+        let rgba = decode_pixels(&self.h, &self.palette, &self.trns, &self.idat, &self.budget)?;
         Ok(Image::still(self.h.width as u32, self.h.height as u32, rgba).with_icc(self.icc).with_text(self.text)) // VUGPHOTOCROPMETA (SR582): the tEXt pairs
     }
     /// What compositing one `w x h` frame holds: the parse, its pixels, the canvas and (when `saves`) the one before it.
@@ -276,7 +277,7 @@ pub fn parse(bytes: &[u8], budget: &Budget) -> Result<Parsed, Error> {
                     let rest = bytes.len() - (pos - 4 - len);
                     held += rest as u64;
                     budget.bytes(held)?;
-                    idat.try_reserve_exact(rest).map_err(|_| Error::OutOfMemory)?;
+                    idat = budget.empty(rest)?;
                 }
                 seen_idat = true;
                 idat.extend_from_slice(data);
@@ -298,7 +299,7 @@ pub fn parse(bytes: &[u8], budget: &Budget) -> Result<Parsed, Error> {
                         }
                         held += 3 * core::mem::size_of::<ApngFrame>() as u64;
                         budget.bytes(held)?;
-                        push(&mut afr, fr)?;
+                        budget.push(&mut afr, fr)?;
                         next_seq += 1;
                     }
                     None => anim_broken = true,
@@ -314,7 +315,7 @@ pub fn parse(bytes: &[u8], budget: &Budget) -> Result<Parsed, Error> {
                     Some(fr) if ok => {
                         held += 3 * len as u64;
                         budget.bytes(held)?;
-                        append(&mut fr.data, &data[4..])?;
+                        budget.append(&mut fr.data, &data[4..])?;
                         next_seq += 1;
                     }
                     _ => anim_broken = true,
@@ -363,22 +364,23 @@ fn pixel_bytes(h: &Header) -> u64 {
 
 /// Decode one image's zlib stream (the IDAT, or one APNG frame's fdAT data) at the size `h` states,
 /// to straight RGBA8.
-fn decode_pixels(h: &Header, palette: &[[u8; 4]], trns: &Trns, idat: &[u8]) -> Result<Vec<u8>, Error> {
+fn decode_pixels(h: &Header, palette: &[[u8; 4]], trns: &Trns, idat: &[u8], budget: &Budget) -> Result<Vec<u8>, Error> {
     // The exact filtered-stream size the header implies.
     let raw_len = raw_len(h);
     // PIXELSIZE (SR10621): a stream that cannot hold the picture is not worth a buffer of the picture's size.
     if raw_len > crate::inflate::most_from(idat.len()) {
         return Err(Error::Truncated);
     }
-    let mut raw = crate::zlib_decompress(idat, raw_len)?;
+    budget.work(&[(idat.len() as u64, cost::DEFLATE_IN), (raw_len as u64, cost::DEFLATE_OUT), ((h.width * h.height) as u64, cost::PNG_PIXEL)])?;
+    let mut raw = crate::zlib_within(idat, raw_len, budget)?;
     if raw.len() < raw_len {
         return Err(Error::Truncated);
     }
 
-    let mut rgba = crate::zeroed(h.width * h.height * 4)?;
+    let mut rgba = budget.zeroed(h.width * h.height * 4)?;
     if h.interlace {
         let mut off = 0usize;
-        let mut line = crate::zeroed(h.width * 4)?;
+        let mut line = budget.zeroed(h.width * 4)?;
         for &(x0, y0, dx, dy) in &ADAM7 {
             let (pw, ph) = pass_dims(h.width, h.height, x0, y0, dx, dy);
             if pw == 0 || ph == 0 {
@@ -467,7 +469,7 @@ impl ApngStepper {
         let Some(plays) = p.actl else { return Ok(None) };
         let len = p.h.width * p.h.height * 4;
         p.budget.bytes(p.held + len as u64)?;
-        let canvas = crate::zeroed(len)?;
+        let canvas = p.budget.zeroed(len)?;
         Ok(Some(ApngStepper { plays, canvas, saved: None, prev: None, next: 0, done: false }))
     }
 
@@ -518,13 +520,14 @@ impl ApngStepper {
             return Some(Err(e));
         }
         let px = if first && p.default_is_frame {
-            match decode_pixels(&sub, &p.palette, &p.trns, &p.idat) {
+            match decode_pixels(&sub, &p.palette, &p.trns, &p.idat, &p.budget) {
                 Ok(px) => px,
                 Err(e) => return Some(Err(e)),
             }
         } else {
-            match decode_pixels(&sub, &p.palette, &p.trns, &fr.data) {
+            match decode_pixels(&sub, &p.palette, &p.trns, &fr.data, &p.budget) {
                 Ok(px) => px,
+                Err(e @ (Error::TooLarge | Error::OutOfMemory)) => return Some(Err(e)),
                 // A broken first fdAT frame: no usable frame (the default image shows).
                 Err(_) => return None,
             }
@@ -544,7 +547,7 @@ impl ApngStepper {
         // Dispose PREVIOUS on the first frame acts as BACKGROUND (the canvas before it is clear).
         let dispose = if first && fr.dispose == 2 { 1 } else { fr.dispose };
         self.saved = if dispose == 2 {
-            match copied(&self.canvas) {
+            match p.budget.copied(&self.canvas) {
                 Ok(s) => Some(s),
                 Err(e) => return Some(Err(e)),
             }
@@ -552,6 +555,7 @@ impl ApngStepper {
             None
         };
         let canvas = &mut self.canvas;
+        let mut soft = p.budget.max_work / cost::BLEND_F32; // PIXELSIZE (SR10620): the translucent pixels a step may blend
         for row in 0..fr.h {
             for col in 0..fr.w {
                 let s = (row * fr.w + col) * 4;
@@ -562,6 +566,10 @@ impl ApngStepper {
                 } else if src[3] == 0 {
                     [canvas[d], canvas[d + 1], canvas[d + 2], canvas[d + 3]]
                 } else {
+                    if soft == 0 {
+                        return Some(Err(Error::TooLarge));
+                    }
+                    soft -= 1;
                     crate::blend_srcover_f32(src, [canvas[d], canvas[d + 1], canvas[d + 2], canvas[d + 3]])
                 };
                 canvas[d..d + 4].copy_from_slice(&out);

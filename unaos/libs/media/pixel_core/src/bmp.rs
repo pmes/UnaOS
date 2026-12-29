@@ -62,6 +62,7 @@ pub fn decode(b: &[u8], budget: &crate::Budget) -> Result<Image, Error> {
     }
     let len = budget.canvas(w, h, 1)?;
     budget.bytes(len as u64)?;
+    budget.work(&[(len as u64 / 4, crate::budget::cost::PLAIN), (b.len() as u64, crate::budget::cost::PLAIN)])?;
     let (w, h) = (w as usize, h as usize);
 
     // Masks: inside a V2+ header (offset 40), or a 12/16-byte block after a 40-byte header.
@@ -101,7 +102,7 @@ pub fn decode(b: &[u8], budget: &crate::Budget) -> Result<Image, Error> {
         }
     }
 
-    let mut out = crate::zeroed(len)?;
+    let mut out = budget.zeroed(len)?;
     let pix = b.get(off..).ok_or(Error::Truncated)?;
     // Row `r` of the file is display row `dy(r)`.
     let dy = |r: usize| if top_down { r } else { h - 1 - r };
@@ -202,11 +203,12 @@ fn rle(
         i += 2;
         if n > 0 {
             // Encoded run: `n` pixels of `c` (RLE4 alternates its two nibbles).
-            for k in 0..n {
+            // PIXELSIZE (SR10620): of a run past the row's end only its length counts.
+            for k in 0..n.min(w.saturating_sub(x)) {
                 let idx = if bpp == 8 { c } else if k % 2 == 0 { c >> 4 } else { c & 15 };
-                put(x, r, idx);
-                x += 1;
+                put(x + k, r, idx);
             }
+            x += n;
             continue;
         }
         match c {

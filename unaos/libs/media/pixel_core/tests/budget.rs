@@ -3,7 +3,7 @@
 //
 //! PIXELSIZE (LEDGER SR10620): the budget a caller passes is what a decode holds. First by whole pictures, at the budget and
 //! one byte or pixel under it; then by a fixed-seed mutation of every format's small files, each decode held to its budget by
-//! the allocator, to two seconds by the clock, and to an answer.
+//! the allocator (at one moment, and in all), and to an answer.
 #![allow(dead_code)]
 
 #[path = "common/jpeg_synth.rs"]
@@ -12,7 +12,7 @@ mod jpeg_synth;
 mod sizes_kit;
 use jpeg_synth::*;
 use pixel_core::{Animation, Budget, Error, decode_first_frame_within, decode_within};
-use sizes_kit::{peak_of, within};
+use sizes_kit::{peak_of, taken_by, within};
 use std::time::{Duration, Instant};
 
 #[global_allocator]
@@ -88,8 +88,14 @@ fn the_pixels_are_the_frames_too() {
 
 #[test]
 fn a_heap_bears_what_its_budget_says() {
-    assert_eq!(Budget::of_heap(256 << 20), Budget { max_pixels: 48 << 20, max_bytes: 192 << 20 });
-    assert_eq!(Budget::of_heap(48 << 20), Budget { max_pixels: 9 << 20, max_bytes: 36 << 20 });
+    let of = |free: u64, keep: u64, cap: u64| Budget::of_free(free << 20, keep << 20, cap << 20).max_bytes >> 20;
+    let x86 = [256, 200, 128, 100, 64, 10].map(|f| of(f, 64, 128));
+    assert_eq!(x86, [128, 100, 64, 36, 0, 0]);
+    let arm = [48, 32, 24, 16].map(|f| of(f, 16, 16));
+    assert_eq!(arm, [16, 16, 8, 0]);
+    let b = Budget::of_heap(256 << 20);
+    assert_eq!((b.max_pixels * 4, b.max_work), (b.max_bytes, Budget::STILL_WORK));
+    assert_eq!((b.stepped().max_pixels, b.stepped().max_work), (Budget::STEP_PIXELS, Budget::STEP_WORK));
 }
 
 // ---- the mutations ----
@@ -160,7 +166,7 @@ fn fuzz(test: &'static str, seeds: impl FnOnce() -> Vec<Vec<u8>>) {
     within(test, 60, 64, Vec::new, |_| {
         let (seeds, mut r, start) = (seeds(), Rng(0x9E37_79B9_7F4A_7C15), Instant::now());
         // Small enough that a mutated size meets it, large enough for every seed.
-        let budget = Budget { max_pixels: 1 << 20, max_bytes: 6 << 20 };
+        let budget = Budget { max_pixels: 1 << 20, max_bytes: 6 << 20, ..Budget::of_heap(1 << 30) };
         for (i, s) in seeds.iter().enumerate() {
             assert!(decode_within(s, &budget).is_ok(), "seed {i}: {:?}", decode_within(s, &budget).err());
         }
@@ -176,6 +182,7 @@ fn fuzz(test: &'static str, seeds: impl FnOnce() -> Vec<Vec<u8>>) {
             }
             let t = Instant::now();
             let (ok, peak) = peak_of(|| decode_within(&b, &budget).is_ok());
+            let (_, all) = taken_by(|| decode_within(&b, &budget).is_ok());
             let (_, stream) = peak_of(|| {
                 if let Ok(mut a) = Animation::new_within(&b[..], &budget) {
                     while a.next_frame().is_some_and(|f| f.is_ok()) {}
@@ -184,8 +191,8 @@ fn fuzz(test: &'static str, seeds: impl FnOnce() -> Vec<Vec<u8>>) {
             read += ok as usize;
             slowest = slowest.max(t.elapsed());
             let peak = peak.max(stream);
-            if peak > budget.max_bytes as usize + FIXED || t.elapsed() > Duration::from_secs(2) {
-                panic!("file {i}: held {peak}, {:?}: {:02x?}", t.elapsed(), &b[..b.len().min(400)]);
+            if peak > budget.max_bytes as usize + FIXED || all > 64 << 20 {
+                panic!("file {i}: held {peak}, took {all}: {:02x?}", &b[..b.len().min(400)]);
             }
         }
         eprintln!("{RUNS} files, {read} read, slowest {} ms", slowest.as_millis());

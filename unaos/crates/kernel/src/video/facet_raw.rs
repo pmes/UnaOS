@@ -39,6 +39,8 @@ use pixel_core::raw::{map_err, raw_core};
 pub const MAX_RAW: u64 = 1 << 30;
 /// The head the IFDs are read from (an ARW's IFD0, SubIFD and EXIF IFD sit in its first few KiB).
 const HEAD: u64 = 256 << 10;
+/// PIXELSIZE (SR10623): the largest mosaic developed (a full-frame body's is 61 megapixels); it is streamed, so this is time.
+const MAX_MOSAIC: u64 = 1 << 26;
 /// The largest embedded preview read (Sony's full-screen preview is ~1616x1080, a few hundred KiB).
 const MAX_PREVIEW: u64 = 16 << 20;
 
@@ -130,9 +132,13 @@ fn preview_src(src: &Src, size: u64, bw: usize, bh: usize) -> Result<(Ihdr, usiz
         return half_with(src, size, bw, bh, &info);
     };
     let jpeg = rd(src, o, l as usize)?;
-    let mut img = pixel_core::decode_jpeg_within(&jpeg, &pixel_core::Budget::of_heap(crate::allocator::heap_free())).map_err(FacetError::Pixel)?; super::icc_open(src.name(), &mut img); // KERNEL-ANIM-ICC (B974): the preview's APP2 through Facet's still path
+    let mut img = pixel_core::decode_jpeg_within(&jpeg, &pixel_core::Budget::of_live(crate::allocator::heap_free)).map_err(FacetError::Pixel)?;
     drop(jpeg);
-    reduce_rgba(&img, bw, bh)
+    let icc = img.icc.take();
+    let mut r = reduce_rgba(&img, bw, bh)?;
+    drop(img);
+    super::icc_open(src.name(), icc, &mut r.4); // KERNEL-ANIM-ICC (B974): the preview's APP2 through Facet's still path
+    Ok(r)
 }
 
 /// FULL: the raw strip developed into `bw x bh` (one `[facet] raw` line).
@@ -152,7 +158,11 @@ fn develop_src(src: &Src, size: u64, bw: usize, bh: usize) -> Result<(Ihdr, usiz
 /// The decoder of strip `s` (a CR2's geometry read from its strip's head).
 fn open_strip(src: &Src, s: &raw_core::Strip) -> Result<raw_core::RowDecoder, FacetError> {
     let mut ss = StripSrc { src, base: s.offset, err: None };
-    raw_core::RowDecoder::open(s, &mut ss).map_err(|e| ss.why(e))
+    let d = raw_core::RowDecoder::open(s, &mut ss).map_err(|e| ss.why(e))?;
+    if d.width as u64 * d.height as u64 > MAX_MOSAIC {
+        return Err(FacetError::Pixel(pixel_core::Error::TooLarge));
+    }
+    Ok(d)
 }
 
 /// Stream mosaic rows `0..rows` of strip `s` through `d` (`raw_core::RowDecoder::stream`: runs of rows, or a bit

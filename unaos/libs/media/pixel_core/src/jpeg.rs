@@ -34,7 +34,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::budget::filled;
+use crate::budget::cost;
 use crate::{Budget, Error, Image};
 
 /// JPEG-DCT-SCALE (SR1489): the reduced IDCTs and the scaled reconstruction.
@@ -303,6 +303,7 @@ struct Frame {
     mcuy: usize,
     /// JPEG-DCT-SCALE (SR1489): the decode is at 1/scale (1: the full decode).
     scale: usize,
+    budget: Budget,
 }
 
 /// What a parse is for: the full decode, or a scaled one within its limits.
@@ -356,7 +357,7 @@ pub fn decode_within(data: &[u8], budget: &Budget) -> Result<Image, Error> {
     let mut p = parse(data, Want::Full(*budget))?;
     let mut img = reconstruct(&mut p.frame, &p.qt, p.adobe, p.jfif)?;
     budget.bytes((img.rgba.len() + icc_len(&p.icc)) as u64)?;
-    img.orientation = p.orientation; img.icc = icc_join(p.icc)?; img.text = p.text; // VUGPHOTOCROPMETAITXT (SR614)
+    img.orientation = p.orientation; img.icc = icc_join(p.icc, budget)?; img.text = p.text; // VUGPHOTOCROPMETAITXT (SR614)
     Ok(img)
 }
 
@@ -367,7 +368,7 @@ pub fn decode_within(data: &[u8], budget: &Budget) -> Result<Image, Error> {
 pub fn decode_scaled(data: &[u8], at_least: (u32, u32), limits: ScaleLimits) -> Result<Scaled, Error> {
     let mut p = parse(data, Want::Scaled { at_least, limits })?;
     let mut img = if p.frame.scale == 1 { reconstruct(&mut p.frame, &p.qt, p.adobe, p.jfif)? } else { scaled::reconstruct(&p.frame, &p.qt, p.adobe, p.jfif)? };
-    img.orientation = p.orientation; img.icc = icc_join(p.icc)?; img.text = p.text;
+    img.orientation = p.orientation; img.icc = icc_join(p.icc, &Budget::DEFAULT)?; img.text = p.text;
     Ok(Scaled { image: img, denom: p.frame.scale as u32 })
 }
 
@@ -605,19 +606,21 @@ fn parse_sof(seg: &[u8], progressive: bool, want: Want) -> Result<Frame, Error> 
             return Err(Error::TooLarge);
         }
     }
-    if let Want::Full(budget) = want {
+    let budget = if let Want::Full(b) = want { b } else { Budget::DEFAULT };
+    if scale == 1 {
         budget.bytes(peak(&comps, (width * height) as u64))?;
+        budget.work(&[(samples(&comps) + (width * height * nc) as u64, cost::JPEG_SAMPLE)])?;
     }
     for c in comps.iter_mut() {
         let per = if c.keep.is_empty() { 64 } else { c.keep.len() };
         let n = c.pbw * c.pbh * per;
         if !c.keep.is_empty() && (c.cw % 8 != 0 || c.ch % 8 != 0) {
             let e = (c.bw + c.bh) * 64;
-            c.edge = filled(e, 0i16)?;
+            c.edge = budget.filled(e, 0i16)?;
         }
-        c.coefs = filled(n, 0i16)?;
+        c.coefs = budget.filled(n, 0i16)?;
     }
-    Ok(Frame { width, height, progressive, comps, hmax, vmax, mcux, mcuy, scale })
+    Ok(Frame { width, height, progressive, comps, hmax, vmax, mcux, mcuy, scale, budget })
 }
 
 /// PIXELSIZE (SR10620): the most a full decode of `n` pixels holds at one moment, as [`reconstruct`] goes: the coefficients
@@ -638,8 +641,16 @@ fn peak(comps: &[Component], n: u64) -> u64 {
 /// PIXELSIZE (SR10622): what the refinement scans of one file may look at: every coefficient of every block 16 times over
 /// (the finest progression refines each 13 times), and 64 for each byte of the file. An EOB run lets three bytes send a
 /// scan over 32,767 blocks, so the bytes alone do not bound it.
+/// And what the budget's work leaves after the scans' bytes and the samples.
 fn work_cap(f: &Frame, bytes: usize) -> u64 {
-    f.comps.iter().map(|c| (c.pbw * c.pbh * 64) as u64 * 16).sum::<u64>() + bytes as u64 * 64
+    let n = samples(&f.comps);
+    let spent = bytes as u64 * cost::JPEG_IN + (n + (f.width * f.height * f.comps.len()) as u64) * cost::JPEG_SAMPLE;
+    (n * 16 + bytes as u64 * 64).min(f.budget.max_work.saturating_sub(spent) / cost::JPEG_WALK)
+}
+
+/// The coefficients (and samples) of whole blocks.
+fn samples(comps: &[Component]) -> u64 {
+    comps.iter().map(|c| (c.pbw * c.pbh * 64) as u64).sum()
 }
 
 /// Decode one scan's entropy-coded data. Returns the byte position of the marker that ends it.
@@ -752,6 +763,7 @@ fn decode_scan<const COMPACT: bool>(
                 c.dc_pred = 0;
             }
         }
+        crate::steps::tick(1 + walk);
         // PIXELSIZE (SR10622): a scan costs its data, not the picture. With its bits used up a block has nothing to add
         // (libjpeg leaves it alone too), so the walk goes on at the next restart interval; an EOB run in a first AC scan
         // changes no block, so it is stepped over whole.
@@ -1042,9 +1054,9 @@ fn odd(t0: W, t1: W, t2: W, t3: W) -> (W, W, W, W) {
 }
 
 /// One component's sample plane (padded to whole blocks), after the IDCT.
-fn plane(c: &Component, q: &[u16; 64]) -> Result<Vec<u8>, Error> {
+fn plane(c: &Component, q: &[u16; 64], budget: &Budget) -> Result<Vec<u8>, Error> {
     let stride = c.pbw * 8;
-    let mut out = crate::zeroed(stride * c.pbh * 8)?;
+    let mut out = budget.zeroed(stride * c.pbh * 8)?;
     for by in 0..c.bh {
         for bx in 0..c.bw {
             let off = (by * c.pbw + bx) * 64;
@@ -1061,7 +1073,7 @@ fn upsample(p: &[u8], c: &Component, f: &Frame) -> Result<Vec<u8>, Error> {
     let stride = c.pbw * 8;
     let (cw, ch) = (c.cw, c.ch);
     let (fx, fy) = (f.hmax / c.h, f.vmax / c.v);
-    let mut out = crate::zeroed(w * h)?;
+    let mut out = f.budget.zeroed(w * h)?;
     let at = |x: usize, y: usize| -> i32 { p[y.min(ch - 1) * stride + x.min(cw - 1)] as i32 };
     if f.hmax % c.h != 0 || f.vmax % c.v != 0 {
         // Non-integral ratios (legal but exotic): nearest sample.
@@ -1120,7 +1132,7 @@ fn reconstruct(f: &mut Frame, qt: &[[u16; 64]; 4], adobe: Option<u8>, jfif: bool
     let mut planes = Vec::new();
     for i in 0..f.comps.len() {
         let c = &mut f.comps[i];
-        let p = plane(c, &qt[c.tq])?;
+        let p = plane(c, &qt[c.tq], &f.budget)?;
         c.coefs = Vec::new();
         planes.push(upsample(&p, &f.comps[i], f)?);
     }
@@ -1131,7 +1143,7 @@ fn reconstruct(f: &mut Frame, qt: &[[u16; 64]; 4], adobe: Option<u8>, jfif: bool
 /// ONE conversion, RGB, grey, CMYK as T.871 and Adobe say. The full decode's and the scaled one's (SR1489).
 fn convert(f: &Frame, planes: &[Vec<u8>], width: usize, height: usize, adobe: Option<u8>, jfif: bool) -> Result<Image, Error> {
     let n = width * height;
-    let mut rgba = crate::zeroed(n * 4)?;
+    let mut rgba = f.budget.zeroed(n * 4)?;
     let nc = f.comps.len();
     // JFIF/T.871: three components are YCbCr unless an Adobe marker says transform 0 or the ids
     // spell 'R','G','B'.
@@ -1287,7 +1299,7 @@ mod tests {
             id, h: hs, v: hs, tq: 0, bw: 0, bh: 0, pbw: 2, pbh: 1, cw: if hs == 2 { w } else { cw }, ch: if hs == 2 { h } else { ch },
             coefs: Vec::new(), dc_pred: 0, td: 0, ta: 0, keep: Vec::new(), k: 8, kxy: (8, 8), edge: Vec::new(),
         };
-        let f = Frame { width: w, height: h, progressive: false, comps: vec![comp(1, 2), comp(2, 1), comp(3, 1)], hmax: 2, vmax: 2, mcux: 0, mcuy: 0, scale: 1 };
+        let f = Frame { width: w, height: h, progressive: false, comps: vec![comp(1, 2), comp(2, 1), comp(3, 1)], hmax: 2, vmax: 2, mcux: 0, mcuy: 0, scale: 1, budget: Budget::DEFAULT };
         // The chroma plane padded to jpeg.rs's block stride (pbw * 8 = 16).
         let pad = |p: &[u8]| -> Vec<u8> {
             let mut o = vec![0u8; 16 * ch];
@@ -1399,7 +1411,7 @@ mod tests {
                         .collect();
                     let luma = Component { id: 1, h: fx, v: fy, pbw: w.div_ceil(8), cw: w, ch: h, ..Default::default() };
                     let chroma = Component { id: 2, h: 1, v: 1, pbw, cw, ch, ..Default::default() };
-                    let f = Frame { width: w, height: h, progressive: false, comps: vec![luma, chroma], hmax: fx, vmax: fy, mcux: 0, mcuy: 0, scale: 1 };
+                    let f = Frame { width: w, height: h, progressive: false, comps: vec![luma, chroma], hmax: fx, vmax: fy, mcux: 0, mcuy: 0, scale: 1, budget: Budget::DEFAULT };
                     let got = upsample(&p, &f.comps[1], &f).unwrap();
                     assert_eq!(got, ref_upsample(&p, stride, (cw, ch), (w, h), (fx, fy)), "{fx}x{fy} at {w}x{h}");
                     cases += 1;
@@ -1414,6 +1426,7 @@ mod tests {
 /// count, the chunk) kept with its sequence number; any other APP2 is skipped.
 /// PIXELSIZE (SR10622): the sequence number is a byte, so past 255 chunks there are no more.
 fn icc_part<'a>(icc: &mut Vec<(u8, &'a [u8])>, seg: &'a [u8]) {
+    crate::steps::tick(icc.len() as u64 / 16);
     if icc.len() < 255 && seg.len() > 14 && seg.starts_with(b"ICC_PROFILE\0") && icc_len(icc) + seg.len() <= crate::ICC_MAX {
         icc.push((seg[12], &seg[14..]));
     }
@@ -1425,13 +1438,12 @@ fn icc_len(icc: &[(u8, &[u8])]) -> usize {
 
 /// PDFICC (SR358): the APP2 chunks joined in sequence-number order (writers emit them in order; a reader must not rely
 /// on it), or None when the file carries none.
-fn icc_join(mut icc: Vec<(u8, &[u8])>) -> Result<Option<Vec<u8>>, Error> {
+fn icc_join(mut icc: Vec<(u8, &[u8])>, budget: &Budget) -> Result<Option<Vec<u8>>, Error> {
     if icc.is_empty() {
         return Ok(None);
     }
     icc.sort_by_key(|c| c.0);
-    let mut all = Vec::new();
-    all.try_reserve_exact(icc_len(&icc)).map_err(|_| Error::OutOfMemory)?;
+    let mut all = budget.empty(icc_len(&icc))?;
     for (_, part) in icc {
         all.extend_from_slice(part);
     }

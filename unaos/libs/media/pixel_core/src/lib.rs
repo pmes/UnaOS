@@ -46,11 +46,12 @@ pub mod jpeg;
 pub mod png;
 pub mod qoi;
 pub mod raw;
+mod steps;
 #[cfg(feature = "svg")]
 pub mod svg;
 pub mod webp;
 
-pub use anim::{Animation, FrameInfo, decode_first_frame, decode_first_frame_within};
+pub use anim::{Animation, FrameInfo, decode_first_frame, decode_first_frame_within, decode_shown};
 
 /// One composited animation frame: the whole canvas as it looks while this frame is displayed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -197,9 +198,10 @@ pub fn decode_png_within(bytes: &[u8], budget: &Budget) -> Result<Image, Error> 
 pub fn decode_jpeg_within(bytes: &[u8], budget: &Budget) -> Result<Image, Error> {
     jpeg::decode_within(bytes, budget)
 }
-/// A camera's frame within [`Budget::of_heap`] of `heap` bytes: `drivers/xhci/uvc.rs` may name this crate no more often than it did.
-pub fn decode_jpeg_on(bytes: &[u8], heap: usize) -> Result<Image, Error> {
-    jpeg::decode_within(bytes, &Budget::of_heap(heap))
+/// A camera's frame within [`Budget::of_live`] of the heap `free` answers for: `drivers/xhci/uvc.rs` may name this crate no
+/// more often than it did.
+pub fn decode_jpeg_on(bytes: &[u8], free: fn() -> usize) -> Result<Image, Error> {
+    jpeg::decode_within(bytes, &Budget::of_live(free))
 }
 /// JPEG-DCT-SCALE (SR1489): a JPEG at 1/2, 1/4 or 1/8 of its size, the smallest that still covers `at_least`
 /// ([`jpeg::decode_scaled`]); `decode_jpeg` and `decode` are unchanged.
@@ -270,13 +272,13 @@ pub fn orient_rgba(w: u32, h: u32, rgba: &[u8], o: u8) -> (u32, u32, Vec<u8>) {
 /// PIXELSIZE (SR10620): [`orient_rgba`], or [`Error::OutOfMemory`]; pixels short of `w x h` are [`Error::Truncated`].
 pub fn try_orient_rgba(w: u32, h: u32, rgba: &[u8], o: u8) -> Result<(u32, u32, Vec<u8>), Error> {
     if !(2..=8).contains(&o) {
-        return Ok((w, h, budget::copied(rgba)?));
+        return Ok((w, h, Budget::DEFAULT.copied(rgba)?));
     }
     if (w as u64 * h as u64).checked_mul(4).is_none_or(|n| n > rgba.len() as u64) {
         return Err(Error::Truncated);
     }
     let (w, h) = (w as usize, h as usize);
-    let mut out = zeroed(rgba.len())?;
+    let mut out = Budget::DEFAULT.zeroed(rgba.len())?;
     let ow = if o >= 5 { h } else { w };
     for y in 0..h {
         for x in 0..w {
@@ -361,11 +363,6 @@ pub(crate) fn rgba_len(width: u32, height: u32) -> Result<usize, Error> {
     Ok(width as usize * height as usize * 4)
 }
 
-/// A zeroed buffer of `len` bytes, reserved fallibly.
-pub(crate) fn zeroed(len: usize) -> Result<Vec<u8>, Error> {
-    budget::filled(len, 0)
-}
-
 /// A whole-slice [`inflate::ByteSource`].
 pub(crate) struct SliceSource<'a> {
     data: &'a [u8],
@@ -410,10 +407,14 @@ impl inflate::Sink for CappedSink {
 /// more is stopped at the first byte past it and answers its first `cap` (libpng's "extra compressed data"), so a caller
 /// that must tell the two apart passes one more than it wants. What is reserved is held to what `data` can inflate to.
 pub fn zlib_decompress(data: &[u8], cap: usize) -> Result<Vec<u8>, Error> {
+    zlib_within(data, cap, &Budget::DEFAULT)
+}
+
+pub(crate) fn zlib_within(data: &[u8], cap: usize, budget: &Budget) -> Result<Vec<u8>, Error> {
     let mut src = SliceSource::new(data);
-    let mut sink = CappedSink { out: Vec::new(), cap };
-    sink.out.try_reserve_exact(cap.min(inflate::most_from(data.len()))).map_err(|_| Error::OutOfMemory)?;
+    let mut sink = CappedSink { out: budget.empty(cap.min(inflate::most_from(data.len())))?, cap };
     match inflate::zlib_inflate(&mut src, &mut sink) {
+        Err(inflate::InflateError::OutOfMemory) => Err(Error::OutOfMemory),
         // `CappedSink` refuses a byte for one reason: it is full.
         Ok(_) | Err(inflate::InflateError::SinkRejected) => Ok(sink.out),
         Err(e) => Err(Error::Inflate(e)),

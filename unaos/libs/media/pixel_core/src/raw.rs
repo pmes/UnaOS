@@ -69,10 +69,13 @@ fn develop_of(info: &raw_core::RawInfo, bytes: &[u8], budget: &Budget) -> Result
     // PIXELSIZE (SR10620): the 16-bit mosaic and the RGBA8 made from it, 6 bytes a pixel.
     let len = budget.canvas(s.width, s.height, 1)? as u64;
     budget.bytes(len + len / 2)?;
+    budget.work(&[(len / 4, crate::budget::cost::RAW_PIXEL), (s.len, crate::budget::cost::GIF_IN)])?;
     let d = raw_core::RowDecoder::new(s).map_err(map_err)?;
     let end = s.offset.checked_add(s.len).filter(|&e| e <= bytes.len() as u64).ok_or(Error::Truncated)?;
+    budget.take(len as usize / 2)?;
     let m = d.all(&bytes[s.offset as usize..end as usize]).map_err(map_err)?;
     let tone = raw_core::Tone::new(s.black, s.white, d.max_code).map_err(map_err)?;
+    budget.take(len as usize)?;
     let rgba = raw_core::bilinear_rgba(&m, d.width, d.height, &s.cfa, &tone).map_err(map_err)?;
     let mut img = Image::still(s.width, s.height, rgba);
     img.orientation = info.orientation;

@@ -119,6 +119,8 @@ const MAX_FILE: u64 = 64 * 1024 * 1024;
 /// depth 16 RGBA one scanline of that is 16 GB, and [`RowSink`] allocates two scanlines. 16384 is
 /// 8x the bench panel's long edge and bounds a scanline at 128 KB.
 const MAX_DIM: u32 = 16384;
+/// PIXELSIZE (SR10623): the most a streamed PNG inflates to: 8K at RGBA8.
+const MAX_STREAM: u64 = 128 << 20;
 
 /// IDAT chunks Facet will index. The encoder in `video/png.rs` writes ONE, and every writer in
 /// practice writes a handful; a file with more than this is either pathological or an attack on the
@@ -1008,6 +1010,10 @@ pub fn decode_into<S: ByteSource>(
     px: &mut [u32],
     xf16: Option<&icc_core::Transform>,
 ) -> Result<Decoded, FacetError> {
+    // PIXELSIZE (SR10623): the filtered stream IHDR asks for, a row at a time: seconds, not bytes, are what it costs.
+    if ihdr.row_bytes().is_none_or(|n| (n as u64 + 1) * ihdr.height as u64 > MAX_STREAM) {
+        return Err(FacetError::Pixel(pixel_core::Error::TooLarge));
+    }
     if ihdr.interlaced {
         if k != 1 || out_w != ihdr.width as usize || out_h != ihdr.height as usize {
             return Err(FacetError::Interlaced);
@@ -1430,17 +1436,17 @@ fn open_inner(path: &str) -> Result<Opened, FacetError> {
     if st.size == 0 || (st.size > MAX_FILE && !raw::takes(&mt, path, st.size)) {
         return Err(FacetError::Size(st.size));
     }
-    if let Some(d) = anim::probe(&mt, path) { close(); return anim::open_frames(path, st.size, d); } // QUARRY2 (B336) + FACETANIM (B358): GIF / animated WebP / APNG stream through the pixel_core adapter
+    if let Some(d) = anim::probe(&mt, path) { return anim::open_frames(path, st.size, d); } // QUARRY2 (B336) + FACETANIM (B358): GIF / animated WebP / APNG stream through the pixel_core adapter
     // PIXELCORE (SR25): a file whose first eight bytes are not the PNG signature goes to
     // `pixel_core::decode` whole (JPEG, GIF frame 0, BMP, QOI, WebP lossless) and is box-reduced into
     // the same base image; a PNG keeps the streaming path below unchanged.
     let (ihdr, k, bw, bh, px) = if is_foreign(&mt, path)? {
+        close(); // PIXELSIZE (SR10623): one picture at a time, as the PNG road below
         let (ihdr, k, bw, bh, px) = if raw::takes(&mt, path, st.size) { raw::develop(&mt, path, st.size, BASE_W, BASE_H)? } else { decode_foreign(&mt, path, st.size, BASE_W, BASE_H)? };
         serial_println!(
             "[facet] open path={} pixel_core={}x{} bytes={} -> DECODED ms={}",
             path, ihdr.width, ihdr.height, st.size, crate::arch::ms().saturating_sub(t0)
         );
-        close();
         (ihdr, k, bw, bh, px)
     } else {
         let (ihdr, spans, palette, iccp) = index_chunks(&mt, path, st.size)?;
@@ -1583,9 +1589,13 @@ fn decode_foreign(
         }
         bytes.extend_from_slice(&b);
     }
-    let mut img = pixel_core::decode_first_frame_within(&bytes, &pixel_core::Budget::of_heap(crate::allocator::heap_free())).map_err(FacetError::Pixel)?; icc_open(path, &mut img);
+    let mut img = pixel_core::decode_first_frame_within(&bytes, &pixel_core::Budget::of_live(crate::allocator::heap_free)).map_err(FacetError::Pixel)?;
     drop(bytes);
-    reduce_rgba(&img, bw, bh)
+    let icc = img.icc.take();
+    let mut r = reduce_rgba(&img, bw, bh)?;
+    drop(img);
+    icc_open(path, icc, &mut r.4);
+    Ok(r)
 }
 
 /// Box-reduce a decoded RGBA image by `fit`'s integer `k` into `0xFFRRGGBB` base pixels (alpha dropped).
@@ -2228,16 +2238,15 @@ pub fn win() -> wm::WinId {
 pub mod raw;
 
 /// KERNEL-FACET-ICC (LEDGER SR367): convert a decoded still tagged with an embedded ICC profile (`pixel_core::Image::icc`)
-/// to sRGB through icc_core's ONE entry, `apply_icc_to_srgb` (the host Facet's conversion, the same crate), before the box
-/// reduction; one `[image] icc <converted|srgb|refused:<why>>` line per open (`srgb`: untagged, or an sRGB profile; a
+/// to sRGB through icc_core's ONE entry, `apply_icc_to_srgb` (the host Facet's conversion, the same crate), after the box
+/// reduction (PIXELSIZE SR10623: as the streamed PNG and the frames, so its cost is the glass's and not the file's); one `[image] icc <converted|srgb|refused:<why>>` line per open (`srgb`: untagged, or an sRGB profile; a
 /// refusal keeps the decoded pixels, sRGB assumed). Its verdict rule is [`icc_xform`], shared with the streamed PNG
 /// (`png_icc`) and the animated frames (KERNEL-PNG-ICC / KERNEL-ANIM-ICC, B974); RAW previews come through here.
-fn icc_open(path: &str, img: &mut pixel_core::Image) {
-    let n = img.icc.as_ref().map_or(0, |p| p.len());
-    let icc = img.icc.take();
+fn icc_open(path: &str, icc: Option<Vec<u8>>, px: &mut [u32]) {
+    let n = icc.as_ref().map_or(0, |p| p.len());
     let (xf, verdict) = icc_xform(icc.as_deref()); // KERNEL-PNG-ICC (B974): the one verdict rule, `apply_icc_to_srgb`'s two steps
     if let Some(xf) = &xf {
-        xf.apply_rgba(&mut img.rgba);
+        icc_xrgb(xf, px);
     }
     serial_println!("[image] icc {} bytes={} path={}", verdict, n, path);
 }

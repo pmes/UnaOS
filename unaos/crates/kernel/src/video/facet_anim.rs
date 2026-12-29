@@ -75,7 +75,7 @@ impl FrameDecoder for PixelCore {
         }
     }
     fn open(&self, bytes: Vec<u8>) -> Result<Stream, FacetError> {
-        pixel_core::Animation::new_within(bytes, &pixel_core::Budget::of_heap(crate::allocator::heap_free())).map_err(FacetError::Pixel)
+        pixel_core::Animation::new_within(bytes, &pixel_core::Budget::of_live(crate::allocator::heap_free).stepped()).map_err(FacetError::Pixel)
     }
 }
 
@@ -90,8 +90,8 @@ pub fn decoder() -> &'static dyn FrameDecoder {
 /// ancillary chunks.
 const HEAD: usize = 4096;
 
-/// Read `path` whole (bounded by Facet's non-PNG cap) when the decoder takes its head.
-fn read_taken(mt: &crate::fs::pathauth::Actor, path: &str) -> Option<Vec<u8>> {
+/// `path`'s size (bounded by Facet's non-PNG cap) when the decoder takes its head.
+fn taken(mt: &crate::fs::pathauth::Actor, path: &str) -> Option<u64> {
     let head = mt.read(path, 0, HEAD).ok()?;
     if !decoder().takes(&head) {
         return None;
@@ -100,9 +100,13 @@ fn read_taken(mt: &crate::fs::pathauth::Actor, path: &str) -> Option<Vec<u8>> {
     if st.size == 0 || st.size > super::MAX_FOREIGN {
         return None;
     }
+    Some(st.size)
+}
+
+fn read_whole(mt: &crate::fs::pathauth::Actor, path: &str, size: u64) -> Option<Vec<u8>> {
     let mut out = Vec::new();
-    out.try_reserve_exact(st.size as usize).ok()?;
-    while (out.len() as u64) < st.size {
+    out.try_reserve_exact(size as usize).ok()?;
+    while (out.len() as u64) < size {
         let c = mt.read(path, out.len() as u64, 256 * 1024).ok()?;
         if c.is_empty() {
             break;
@@ -114,8 +118,11 @@ fn read_taken(mt: &crate::fs::pathauth::Actor, path: &str) -> Option<Vec<u8>> {
 
 /// The stream for `path`, frame 0 composited, through [`decoder`]; `None` = not a file the decoder
 /// takes, or one it could not open (Facet's own path then runs and names the reason).
+/// PIXELSIZE (SR10623): the picture on the glass is given back before this one is read, so the heap's budget is one picture's.
 pub fn probe(mt: &crate::fs::pathauth::Actor, path: &str) -> Option<Stream> {
-    let bytes = read_taken(mt, path)?;
+    let size = taken(mt, path)?;
+    super::close();
+    let bytes = read_whole(mt, path, size)?;
     match decoder().open(bytes) {
         Ok(s) => Some(s),
         Err(e) => {
@@ -363,6 +370,8 @@ pub fn tick() {
         Ok(Some((i, delay))) => {
             // Behind by more than a frame (a long pass): restart the clock instead of racing.
             a.due = if now.saturating_sub(a.due) > 1000 { now } else { a.due } + played(delay);
+            let after = crate::arch::ms(); // PIXELSIZE (SR10623): a slow step leaves the desktop three times its own length
+            a.due = a.due.max(after + 3 * after.saturating_sub(now));
             a.steps += 1;
             T_I.store(i, Ordering::Relaxed);
             T_N.store(a.src.frame_count(), Ordering::Relaxed);
@@ -469,7 +478,7 @@ pub fn selftest() {
 
 /// One fixture: `(frames played, frames held at most = the base image + the decoder's buffers)`.
 fn leg(path: &str) -> Result<(usize, usize), String> {
-    let bytes = crate::fs::pathauth::Actor::person().ok().and_then(|a| read_taken(&a, path)).ok_or_else(|| String::from("the adapter did not take it"))?;
+    let bytes = crate::fs::pathauth::Actor::person().ok().and_then(|a| read_whole(&a, path, taken(&a, path)?)).ok_or_else(|| String::from("the adapter did not take it"))?;
     let mut src = decoder().open(bytes).map_err(|e| e.reason())?;
     if (src.width(), src.height(), src.frame_count()) != (8, 8, 3) {
         return Err(alloc::format!("{}x{} frames={}", src.width(), src.height(), src.frame_count()));

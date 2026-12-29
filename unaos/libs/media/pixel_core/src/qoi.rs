@@ -21,11 +21,12 @@ pub fn decode(b: &[u8], budget: &crate::Budget) -> Result<Image, Error> {
     }
     let len = budget.canvas(w, h, 1)?;
     budget.bytes(len as u64)?;
+    budget.work(&[(len as u64 / 4, crate::budget::cost::PLAIN)])?;
     // PIXELSIZE (SR10620): a byte makes at most a run of 62 pixels.
     if len / 4 > (b.len() - 22).saturating_mul(62) {
         return Err(Error::Truncated);
     }
-    let mut out = crate::zeroed(len)?;
+    let mut out = budget.zeroed(len)?;
     let mut index = [[0u8; 4]; 64];
     let mut px = [0u8, 0, 0, 255];
     let mut p = 14usize;

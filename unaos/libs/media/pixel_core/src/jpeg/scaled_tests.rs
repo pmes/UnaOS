@@ -127,7 +127,7 @@ fn jpegdctscale_contract_a_planes() {
             assert_eq!(sc.frame.scale as u32, s, "{name}");
             for (ci, (cf, cs)) in full.frame.comps.iter().zip(&sc.frame.comps).enumerate() {
                 let q = &full.qt[cf.tq];
-                let fp = full_plane(cf, q).unwrap();
+                let fp = full_plane(cf, q, &crate::Budget::DEFAULT).unwrap();
                 let sp = plane(cs, q).unwrap();
                 let (k, (kx, ky), fs, ss) = (cs.k, cs.kxy, cf.pbw * 8, cs.pbw * cs.kxy.0);
                 let (rx, ry) = (8 / kx, 8 / ky);
@@ -157,7 +157,7 @@ fn jpegdctscale_contract_b_rgba() {
     for (name, bytes) in set() {
         let full = parse(&bytes, Want::Full(crate::Budget::DEFAULT)).unwrap();
         let f = &full.frame;
-        let fps: Vec<Vec<u8>> = f.comps.iter().map(|c| full_plane(c, &full.qt[c.tq]).unwrap()).collect();
+        let fps: Vec<Vec<u8>> = f.comps.iter().map(|c| full_plane(c, &full.qt[c.tq], &crate::Budget::DEFAULT).unwrap()).collect();
         let (mut mx, mut sum, mut n) = (0i32, 0u64, 0u64);
         for s in [2usize, 4, 8] {
             let at = ((f.width.div_ceil(s)) as u32, (f.height.div_ceil(s)) as u32);

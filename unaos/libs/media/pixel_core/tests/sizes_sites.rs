@@ -3,12 +3,13 @@
 //
 //! PIXELSIZE (LEDGER SR10620, SR10621, SR10622): one hostile file a site of docs/dev/evidence/pixelsize/sites.txt, through the
 //! entries every caller had before the budget, so the same file can be put beside an older decoder. Each is read in a child
-//! under a memory ceiling and a clock (`sizes_kit`).
+//! under a memory ceiling (`sizes_kit`). What a file costs is counted: by the allocator here, by the steps of the decoders'
+//! loops in `src/steps.rs`; the runner's clock is a minute and only stops a hang.
 
 #[path = "sizes_kit/mod.rs"]
 mod sizes_kit;
 use pixel_core::{Animation, Error, decode, decode_first_frame, zlib_decompress};
-use sizes_kit::within;
+use sizes_kit::{taken_by, within};
 
 #[global_allocator]
 static A: sizes_kit::Capped = sizes_kit::Capped;
@@ -51,7 +52,7 @@ fn the_zero_stream_is_a_stream() {
 /// The TIFF strip's case (SR2066; still_core is not in this tree): 2,000 callers that each want one byte.
 #[test]
 fn a_strip_of_one_byte_does_not_inflate_half_a_gigabyte() {
-    within("a_strip_of_one_byte_does_not_inflate_half_a_gigabyte", 2, 64, || zeros(2_000_000), |z| {
+    within("a_strip_of_one_byte_does_not_inflate_half_a_gigabyte", 60, 64, || zeros(2_000_000), |z| {
         for _ in 0..2000 {
             assert_eq!(zlib_decompress(z, 1).unwrap(), [0]);
         }
@@ -60,7 +61,7 @@ fn a_strip_of_one_byte_does_not_inflate_half_a_gigabyte() {
 
 #[test]
 fn a_short_stream_is_not_given_a_gigabyte() {
-    within("a_short_stream_is_not_given_a_gigabyte", 2, 16, || zeros(0), |z| {
+    within("a_short_stream_is_not_given_a_gigabyte", 60, 16, || zeros(0), |z| {
         assert_eq!(zlib_decompress(z, 1 << 28).unwrap(), [0]);
     });
 }
@@ -81,7 +82,11 @@ fn dot() -> Vec<u8> {
 #[test]
 fn text_chunks_do_not_each_inflate_ten_megabytes() {
     let make = || png(1, 1, &chunk(b"zTXt", &[&b"k\0\0"[..], &zeros(40_000)].concat()).repeat(100), &dot());
-    within("text_chunks_do_not_each_inflate_ten_megabytes", 2, 64, make, |b| assert_eq!(decode(b).unwrap().rgba, [1, 2, 3, 255]));
+    within("text_chunks_do_not_each_inflate_ten_megabytes", 60, 64, make, |b| {
+        let (i, taken) = taken_by(|| decode(b).unwrap());
+        assert_eq!(i.rgba, [1, 2, 3, 255]);
+        assert!(taken < 40 << 20, "{taken} bytes of allocation");
+    });
 }
 
 #[test]
@@ -91,12 +96,16 @@ fn profile_chunks_do_not_each_inflate_a_megabyte() {
         z.pop(); // no whole Adler-32: every one fails at its end
         png(1, 1, &chunk(b"iCCP", &[&b"k\0\0"[..], &z].concat()).repeat(1_000), &dot())
     };
-    within("profile_chunks_do_not_each_inflate_a_megabyte", 2, 64, make, |b| assert_eq!(decode(b).unwrap().rgba, [1, 2, 3, 255]));
+    within("profile_chunks_do_not_each_inflate_a_megabyte", 60, 64, make, |b| {
+        let (i, taken) = taken_by(|| decode(b).unwrap());
+        assert_eq!(i.rgba, [1, 2, 3, 255]);
+        assert!(taken < 40 << 20, "{taken} bytes of allocation");
+    });
 }
 
 #[test]
 fn a_png_that_cannot_hold_its_picture_is_not_given_its_buffer() {
-    within("a_png_that_cannot_hold_its_picture_is_not_given_its_buffer", 2, 64, || png(8192, 8192, &[], &dot()), |b| {
+    within("a_png_that_cannot_hold_its_picture_is_not_given_its_buffer", 60, 64, || png(8192, 8192, &[], &dot()), |b| {
         assert_eq!(decode(b).map(|i| i.width), Err(Error::Truncated));
     });
 }
@@ -116,7 +125,7 @@ fn apng(side: u32, n: u32) -> Vec<u8> {
 
 #[test]
 fn png_frames_times_the_canvas_is_refused_by_name() {
-    within("png_frames_times_the_canvas_is_refused_by_name", 2, 256, || apng(1024, 200), |b| {
+    within("png_frames_times_the_canvas_is_refused_by_name", 60, 256, || apng(1024, 200), |b| {
         assert_eq!(decode(b).map(|i| i.width), Err(Error::TooLarge));
         assert_eq!(decode_first_frame(b).unwrap().width, 1024);
     });
@@ -130,7 +139,7 @@ fn gif_claims(w: u16, h: u16, n: usize) -> Vec<u8> {
 
 #[test]
 fn a_gif_frame_costs_its_data_and_not_its_claim() {
-    within("a_gif_frame_costs_its_data_and_not_its_claim", 2, 16, || gif_claims(1000, 65535, 2_000), |b| {
+    within("a_gif_frame_costs_its_data_and_not_its_claim", 60, 16, || gif_claims(1000, 65535, 2_000), |b| {
         let mut a = Animation::new(b).unwrap();
         let mut n = 0;
         while let Some(f) = a.next_frame() {
@@ -161,14 +170,14 @@ fn runs(side: u16, ah_al: u8, scans: usize) -> Vec<u8> {
 
 #[test]
 fn runs_of_empty_blocks_are_stepped_over() {
-    within("runs_of_empty_blocks_are_stepped_over", 2, 128, || runs(2048, 0x00, 20_000), |b| {
+    within("runs_of_empty_blocks_are_stepped_over", 60, 128, || runs(2048, 0x00, 20_000), |b| {
         assert_eq!(decode(b).unwrap().width, 2048);
     });
 }
 
 #[test]
 fn refinements_that_say_nothing_are_counted() {
-    within("refinements_that_say_nothing_are_counted", 2, 128, || runs(1024, 0x10, 20_000), |b| {
+    within("refinements_that_say_nothing_are_counted", 60, 128, || runs(1024, 0x10, 20_000), |b| {
         assert_eq!(decode(b).map(|i| i.width), Err(Error::TooLarge));
     });
 }
@@ -180,7 +189,7 @@ fn a_baseline_scan_without_its_table_is_refused() {
         let sof = seg(0xC0, &[8, 0, 8, 0, 8, 1, 1, 0x11, 0]);
         [vec![0xFF, 0xD8], seg(0xDB, &[&[0][..], &[1; 64]].concat()), sof, seg(0xDA, &[1, 1, 0x20, 0, 63, 0x10]), vec![0; 8], vec![0xFF, 0xD9]].concat()
     };
-    within("a_baseline_scan_without_its_table_is_refused", 2, 16, make, |b| {
+    within("a_baseline_scan_without_its_table_is_refused", 60, 16, make, |b| {
         assert_eq!(decode(b).map(|i| i.width), Err(Error::Malformed("missing huffman table")));
     });
 }
@@ -188,7 +197,7 @@ fn a_baseline_scan_without_its_table_is_refused() {
 #[test]
 fn a_restart_interval_that_never_comes_ends_the_scan() {
     let make = || [progressive(4096, 0xE0), seg(0xDD, &[0, 1]), [seg(0xDA, &[1, 1, 0, 1, 63, 0]), vec![0x2A, 0xAA]].concat().repeat(2_000), vec![0xFF, 0xD9]].concat();
-    within("a_restart_interval_that_never_comes_ends_the_scan", 4, 256, make, |b| {
+    within("a_restart_interval_that_never_comes_ends_the_scan", 60, 256, make, |b| {
         assert_eq!(decode(b).unwrap().width, 4096);
     });
 }
@@ -196,7 +205,7 @@ fn a_restart_interval_that_never_comes_ends_the_scan() {
 #[test]
 fn a_profile_in_half_a_million_pieces() {
     let make = || [progressive(8, 0), seg(0xE2, b"ICC_PROFILE\0\x01\x01x").repeat(400_000), seg(0xDA, &[1, 1, 0, 1, 63, 0]), vec![0xFF, 0xD9]].concat();
-    within("a_profile_in_half_a_million_pieces", 2, 64, make, |b| {
+    within("a_profile_in_half_a_million_pieces", 60, 64, make, |b| {
         assert_eq!(decode(b).unwrap().width, 8);
     });
 }
@@ -204,7 +213,7 @@ fn a_profile_in_half_a_million_pieces() {
 #[test]
 fn a_qoi_that_cannot_hold_its_picture_is_not_given_its_buffer() {
     let make = || [&b"qoif"[..], &8192u32.to_be_bytes(), &8192u32.to_be_bytes(), &[4, 0], &[0xFD; 9], &[0, 0, 0, 0, 0, 0, 0, 1]].concat();
-    within("a_qoi_that_cannot_hold_its_picture_is_not_given_its_buffer", 2, 64, make, |b| {
+    within("a_qoi_that_cannot_hold_its_picture_is_not_given_its_buffer", 60, 64, make, |b| {
         assert_eq!(decode(b).map(|i| i.width), Err(Error::Truncated));
     });
 }
@@ -258,7 +267,7 @@ fn prefix_groups_are_counted_before_they_are_made() {
         riff(&webp_chunk(b"VP8L", &o.0))
     };
     // Any answer, but an answer: the tables are 20 MB.
-    within("prefix_groups_are_counted_before_they_are_made", 2, 16, make, |b| {
+    within("prefix_groups_are_counted_before_they_are_made", 60, 16, make, |b| {
         let _ = decode(b);
     });
 }
@@ -276,17 +285,20 @@ fn webp_frames(canvas: u32, hdr: u32, real: u32, n: usize) -> Vec<u8> {
 
 #[test]
 fn a_webp_frame_is_its_headers_size_before_it_is_decoded() {
-    within("a_webp_frame_is_its_headers_size_before_it_is_decoded", 2, 800, || webp_frames(1, 1, 8192, 100), |b| {
-        let mut a = Animation::new(b).unwrap();
-        while let Some(f) = a.next_frame() {
-            assert_ne!(f.map(|_| ()), Err(Error::OutOfMemory));
-        }
+    within("a_webp_frame_is_its_headers_size_before_it_is_decoded", 60, 800, || webp_frames(1, 1, 8192, 100), |b| {
+        let (_, taken) = taken_by(|| {
+            let mut a = Animation::new(b).unwrap();
+            while let Some(f) = a.next_frame() {
+                assert_ne!(f.map(|_| ()), Err(Error::OutOfMemory));
+            }
+        });
+        assert!(taken < 1 << 20, "{taken} bytes of allocation");
     });
 }
 
 #[test]
 fn webp_frames_times_the_canvas_is_refused_by_name() {
-    within("webp_frames_times_the_canvas_is_refused_by_name", 2, 256, || webp_frames(1024, 1, 1, 200), |b| {
+    within("webp_frames_times_the_canvas_is_refused_by_name", 60, 256, || webp_frames(1024, 1, 1, 200), |b| {
         assert_eq!(decode(b).map(|i| i.width), Err(Error::TooLarge));
         assert_eq!(decode_first_frame(b).unwrap().width, 1024);
     });

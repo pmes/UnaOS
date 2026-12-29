@@ -18,7 +18,7 @@
 
 use alloc::vec::Vec;
 
-use crate::budget::{append, copied, filled};
+use crate::budget::cost;
 use crate::{Budget, Error, Frame, Image, le16};
 
 /// Decode a GIF to RGBA8 (first frame) plus every composited frame when animated. Built on
@@ -34,16 +34,16 @@ pub fn decode(b: &[u8], budget: &Budget) -> Result<Image, Error> {
     // The canvas, the one before a disposal-3 frame, every frame, the first again as the still; then the indices and the
     // data of the frame being drawn.
     budget.bytes(canvas * (n as u64 + 3) + (n * core::mem::size_of::<Frame>()) as u64 + area.min(crate::MAX_PIXELS) + b.len() as u64)?;
-    let mut frames: Vec<Frame> = Vec::new();
-    frames.try_reserve_exact(n).map_err(|_| Error::OutOfMemory)?;
+    budget.work(&[(b.len() as u64, cost::GIF_IN), (area, cost::GIF_PIXEL), (canvas / 4 * n as u64, cost::PLAIN)])?;
+    let mut frames: Vec<Frame> = budget.empty(n)?;
     while let Some(r) = s.step(b) {
         let delay_ms = r?;
-        frames.push(Frame { delay_ms, rgba: copied(&s.canvas)? });
+        frames.push(Frame { delay_ms, rgba: budget.copied(&s.canvas)? });
     }
     let Some(first) = frames.first() else {
         return Err(Error::Malformed("gif without an image"));
     };
-    let rgba = copied(&first.rgba)?;
+    let rgba = budget.copied(&first.rgba)?;
     let mut img = Image::still(s.cw, s.ch, rgba);
     if frames.len() > 1 {
         img.frames = Some(frames);
@@ -197,8 +197,8 @@ impl Stepper {
         // A zero logical screen is legal-but-useless; browsers size it from the first frame.
         let len = budget.canvas(w.max(1), h.max(1), 1)?;
         budget.bytes(len as u64)?;
-        let canvas = crate::zeroed(len)?;
-        Ok(Stepper { budget: *budget, table: filled(4096, Entry::default())?, gct, start: p, p, cw: w, ch: h, canvas, pending: None, loop_count: None, first: true, done: false })
+        let canvas = budget.zeroed(len)?;
+        Ok(Stepper { budget: *budget, table: budget.filled(4096, Entry::default())?, gct, start: p, p, cw: w, ch: h, canvas, pending: None, loop_count: None, first: true, done: false })
     }
 
     /// A disposal-3 frame is up: the canvas from before it is held.
@@ -296,7 +296,7 @@ impl Stepper {
             self.ch = (fy + fh) as u32;
             let len = self.budget.canvas(self.cw, self.ch, 1)?;
             self.budget.bytes(len as u64)?;
-            self.canvas = crate::zeroed(len)?;
+            self.canvas = self.budget.zeroed(len)?;
         }
         if !(1..=11).contains(&min_code) {
             return Err(Error::Malformed("gif LZW minimum code size"));
@@ -312,15 +312,15 @@ impl Stepper {
         let held = skip_sub_blocks(b, data_at) - data_at;
         let n = (fw * shown).min(lzw_most(held, min_code as u32));
         self.budget.bytes((n + held + self.canvas.len() * (1 + (disposal == 3) as usize)) as u64)?;
-        let mut data = Vec::new();
-        data.try_reserve_exact(held).map_err(|_| Error::OutOfMemory)?;
+        self.budget.work(&[(held as u64, cost::GIF_IN), (n as u64, cost::GIF_PIXEL), (self.canvas.len() as u64 / 4, cost::PLAIN)])?;
+        let mut data = self.budget.empty(held)?;
         sub_blocks(b, data_at, &mut data)?;
-        let mut idx = crate::zeroed(n)?;
+        let mut idx = self.budget.zeroed(n)?;
         let got = lzw(&data, min_code as u32, &mut idx, &mut self.table);
         drop(data);
         // Disposal 3 needs the canvas as it was before this frame.
         let saved = if disposal == 3 {
-            Some(copied(&self.canvas)?)
+            Some(self.budget.copied(&self.canvas)?)
         } else {
             None
         };
@@ -376,7 +376,7 @@ fn sub_blocks(b: &[u8], mut p: usize, out: &mut Vec<u8>) -> Result<usize, Error>
             return Ok(p);
         }
         let end = (p + n as usize).min(b.len());
-        append(out, &b[p..end])?;
+        out.extend_from_slice(&b[p..end]); // the caller reserved the chain's length
         p = end;
     }
 }

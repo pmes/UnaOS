@@ -80,11 +80,12 @@ impl<B: AsRef<[u8]>> Animation<B> {
             }
             Format::WebP => match crate::webp::animation_start(bytes) {
                 Some((p, end, w, h)) => {
-                    let mut s = crate::webp::Stepper::new(bytes, p, end, w, h, budget)?;
+                    // KERNEL-ANIM-ICC (B974): `decode`'s rule — ICCP directly after a first-chunk VP8X carrying the ICC flag.
+                    let icc = if bytes.get(12..16) == Some(&b"VP8X"[..]) && bytes.get(20).is_some_and(|f| f & 0x20 != 0) { crate::webp::iccp_after(bytes, p, end, budget)? } else { None };
+                    let left = budget.less(icc.as_ref().map_or(0, |i| i.len()) as u64);
+                    let mut s = crate::webp::Stepper::new(bytes, p, end, w, h, &left)?;
                     let d = s.step(bytes).ok_or(Error::Malformed("webp animation without an ANMF frame"))??;
                     let (n, lp) = (s.listed(), s.loop_count());
-                    // KERNEL-ANIM-ICC (B974): `decode`'s rule — ICCP directly after a first-chunk VP8X carrying the ICC flag.
-                    let icc = if bytes.get(12..16) == Some(&b"VP8X"[..]) && bytes.get(20).is_some_and(|f| f & 0x20 != 0) { crate::webp::iccp_after(bytes, p, end)? } else { None };
                     (Kind::WebP(s), w, h, lp, n, d, None, icc)
                 }
                 None => still(crate::webp::decode(bytes, budget)?),
@@ -246,6 +247,15 @@ impl<B: AsRef<[u8]>> Animation<B> {
 /// Quarry thumbnails) — they never pay for frames 1..N. Non-animated formats are `decode` itself.
 pub fn decode_first_frame(bytes: &[u8]) -> Result<Image, Error> {
     decode_first_frame_within(bytes, &Budget::DEFAULT)
+}
+
+/// PIXELSIZE (SR10620): [`crate::decode`] for a caller that shows one picture: of an animation with more frames than are held
+/// at once, the first.
+pub fn decode_shown(bytes: &[u8]) -> Result<Image, Error> {
+    match crate::decode(bytes) {
+        Err(Error::TooLarge) => decode_first_frame(bytes),
+        r => r,
+    }
 }
 
 /// PIXELSIZE (SR10620): [`decode_first_frame`] within `budget`: one frame is made, so one is counted.

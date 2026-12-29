@@ -11,14 +11,29 @@ use alloc::vec::Vec;
 
 pub use svg_core::FontSet;
 
-/// PIXELSIZE (SR10620): one picture inside an SVG (svg_core's hook carries no state, so the caller's budget cannot reach it):
-/// the host's, else the larger kernel heap's (a smaller heap's own refusal is an answer too).
-const NESTED: Budget = if cfg!(feature = "svg-std") { Budget::DEFAULT } else { Budget::of_heap(256 << 20) };
-
-fn raster_hook(b: &[u8]) -> Option<svg_core::DecodedImage> {
-    // Raster images inside an SVG; nested SVG images are handled by svg_core itself.
-    let img = crate::decode_first_frame_within(b, &NESTED).ok()?;
+/// A raster image inside an SVG (svg_core draws a nested SVG itself), within `MIB` mebibytes. svg_core's hook carries no
+/// state, so what the caller's budget leaves picks one of these ([`hook_for`]) and the budget itself does not get here.
+fn raster<const MIB: u64>(b: &[u8]) -> Option<svg_core::DecodedImage> {
+    let img = crate::decode_first_frame_within(b, &Budget::of_bytes(MIB << 20)).ok()?;
     Some(svg_core::DecodedImage { width: img.width as usize, height: img.height as usize, rgba: img.rgba })
+}
+
+/// PIXELSIZE (SR10620): the hook for `left` bytes, a power of two of them at most; none under a mebibyte.
+fn hook_for(left: u64) -> Option<svg_core::ImageDecoder> {
+    Some(match left >> 20 {
+        0 => return None,
+        1 => raster::<1>,
+        2..=3 => raster::<2>,
+        4..=7 => raster::<4>,
+        8..=15 => raster::<8>,
+        16..=31 => raster::<16>,
+        32..=63 => raster::<32>,
+        64..=127 => raster::<64>,
+        128..=255 => raster::<128>,
+        256..=511 => raster::<256>,
+        512..=1023 => raster::<512>,
+        _ => raster::<1024>,
+    })
 }
 
 fn map_err(e: svg_core::Error) -> Error {
@@ -69,10 +84,8 @@ fn render(svg: &svg_core::Svg, w: u32, h: u32, fonts: Option<&FontSet>, budget: 
     let len = budget.canvas(w, h, 1).map_err(|_| Error::TooLarge)?;
     budget.bytes(len as u64)?;
     // svg_core's canvas is the image-sized allocation; check the allocator can give it first (kernel heap).
-    let mut probe: Vec<u8> = Vec::new();
-    probe.try_reserve_exact(len).map_err(|_| Error::OutOfMemory)?;
-    drop(probe);
-    let opts = svg_core::Options { fonts, image_decoder: Some(raster_hook), languages: Vec::new() };
+    drop(budget.empty::<u8>(len)?);
+    let opts = svg_core::Options { fonts, image_decoder: hook_for(budget.max_bytes - len as u64), languages: Vec::new() };
     let rgba = svg.render_rgba(w, h, &opts).map_err(map_err)?;
     Ok(Image::still(w, h, rgba))
 }
