@@ -940,6 +940,9 @@ into the page's ledger at its next request or script (`security::drain`). Proces
 - [x] **An error in another site's script is not the page's to read (AETHER-SCRIPT-MUTED-ERRORS, LEDGER SR2015): cured, unflown.**
   What came without CORS is muted (`js/muted.rs`): "Script error." and nothing else, no rejection, in a page and in a worker. A script
   the shell fetched ahead, which was asked for without CORS, answers a plain `<script src>` alone and no module or `import()`.
+- [x] **A frame of another site is told the page's origin and no address (AETHER-BASE-LEAK, LEDGER SR2049): cured, unflown.** Open since
+  frames have engines of their own (SR1743): a document the frame made without an address had the page's base, path and query. Such a
+  document has its maker's.
 - [x] **A page opens a tab only by an act of the person's (AETHER-NEW-TAB, LEDGER SR1949, SR1950).** One rule for a link, a form,
   `window.open`, the middle button and Ctrl (`js/frames_tab.rs`): a press or a key in that very document within five seconds, one tab
   for each, nothing from behind another tab, `http:` and `https:` alone. A frame in an engine of its own sends an address
@@ -969,9 +972,6 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   until the next click; a frame the person clicked in may hand the keys to another frame or the page, as in Chromium.
 - [x] **The wall is checked a second time** (SR2040, `handlers/aether/tests/conform_rows.rs`): the standard's own lists, each answer
   compared with Chromium 158's. Open by it, each with a test that waits for its cure:
-- [ ] A page of the web reads files of this computer whose path it names: JSON whole, scripts run (SR2044, `js/host.rs`).
-- [ ] A frame of another site reads the whole address of the page around it, by the base of an empty frame in it (SR2049,
-  `frame_identity.rs`).
 - [ ] Two documents of nobody's origin in different sites' frames can send each other elsewhere (SR2046, `js/frames.rs`,
   `frame_mail.rs`).
 - [ ] A `blob:` address of another origin runs as a script and counts as a sheet (SR2042, `js/host.rs`).

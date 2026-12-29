@@ -491,13 +491,12 @@ fn d_a_sandboxed_frame_of_the_pages_origin_sends_nobody() {
 /// E. HTML 7.1.1: a page of the web and the files of this computer.
 #[test]
 fn e_a_page_of_the_web_reads_no_file() {
-    as_chromium(rows!("e-file"), &[("worker", "error", "refused, a moment later")], FILES);
+    as_chromium(rows!("e-file"), &[("worker", "error", "refused, a moment later")], &[]);
 }
 
 const FILES: &[&str] = &["import()*", "module", "script", "the script *", "a file that is no script", "what an error of a file tells"];
 
 #[test]
-#[ignore = "LEDGER SR2044: a page of the web runs a file of this computer as a script, and reads one that is JSON"]
 fn e_a_file_is_no_script_of_the_web() {
     finding(rows!("e-file"), FILES);
 }
@@ -510,10 +509,9 @@ fn e_a_document_without_an_address_is_its_makers() {
         &[
             ("* ancestors", "TypeError", "`ancestorOrigins` is not there: it tells nothing"),
             ("* isolated", "undefined", "`crossOriginIsolated` is not there, and no document is"),
-            ("page * base", "about:*", "the page's own frame does not know the page's base: a fault of its own, of one origin"),
             ("page * cookie", "", "a frame of the page's own origin is told of no cookie: stricter"),
         ],
-        &["* data secure", "frame * base"],
+        &["* data secure"],
     );
 }
 
@@ -524,7 +522,6 @@ fn e_a_data_document_is_not_secure() {
 }
 
 #[test]
-#[ignore = "LEDGER SR2049: a document that a frame of another site makes is told the whole address of the page around it"]
 fn e_a_frames_document_is_not_told_the_pages_address() {
     finding(rows!("e-documents"), &["frame * base"]);
 }

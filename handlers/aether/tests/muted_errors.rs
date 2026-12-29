@@ -72,13 +72,19 @@ fn hears(site: &(u16, Page), body: &str, ahead: bool) -> String {
     } else {
         e.load_html(&at, &html, true);
     }
-    let end = Instant::now() + Duration::from_millis(350);
-    while Instant::now() < end {
+    // A worker is a thread: what it says is waited for; and then a while, for what should not come.
+    let (mut end, late) = (Instant::now() + Duration::from_millis(350), Instant::now() + Duration::from_secs(60));
+    let mut said = String::new();
+    while Instant::now() < end || body.contains("Worker(") && said.is_empty() && Instant::now() < late {
         aether::event_loop::settle(e.js_engine.as_mut().unwrap(), 50);
         e.tick();
         e.render_frame();
+        let now = e.js_engine.as_mut().unwrap().eval_string("out.join(' | ')").unwrap();
+        if now != said {
+            (said, end) = (now, Instant::now() + Duration::from_millis(350));
+        }
     }
-    e.js_engine.as_mut().unwrap().eval_string("out.join(' | ')").unwrap()
+    said
 }
 
 #[test]

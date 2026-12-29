@@ -1,0 +1,9 @@
+done
+test a_frame_is_told_the_pages_origin_alone ... FAILED
+test a_srcdoc_of_the_pages_has_the_pages_base has been running for over 60 seconds
+test a_srcdoc_of_the_pages_has_the_pages_base ... FAILED
+thread 'a_frame_is_told_the_pages_origin_alone' (13132) panicked at handlers/aether/tests/frame_told.rs:79:9:
+frame: url=http://localhost:42843/f ; uri=http://localhost:42843/f ; href=http://localhost:42843/f ; base=http://localhost:42843/f ; element=http://localhost:42843/f ; referrer= ; origin=http://localhost:42843 ; name=given ; ancestors= ; a=http://localhost:42843/rel ; img=http://localhost:42843/rel.png ; form=http://localhost:42843/f ; request=http://localhost:42843/rel ; entries=http://localhost:42843/f ; made=http://127.0.0.1:42843/deep/p?secret=path ; parsed=http://localhost:42843/f ; error=F
+thread 'a_srcdoc_of_the_pages_has_the_pages_base' (13133) panicked at handlers/aether/tests/frame_told.rs:67:9:
+never done: frame: url=about:srcdoc ; uri=about:srcdoc ; href=about:srcdoc ; base=about:srcdoc ; element=about:srcdoc ; referrer= ; origin=http://127.0.0.1:40987 ; name=given ; ancestors= ; a=rel ; img=rel.png ; form=about:srcdoc ; request=http://127.0.0.1:40987/deep/rel ; entries=http://127.0.0.1:40987/deep/p?secret=path ; made=about:blank ; parsed=http://127.0.0.1:40987/deep/p?secret=path ; error=Failed to construct 'URL': Invalid URL
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 61.18s

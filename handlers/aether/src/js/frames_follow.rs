@@ -180,6 +180,13 @@ pub fn key_target(el: usize) -> usize {
     }
 }
 
+/// The document that made document `doc`, the one of a frame or of a window that `window.open` made here (SR2049).
+pub fn maker_of(doc: usize) -> Option<usize> {
+    let id = tree::by_document(doc).filter(|id| *id != TOP)?;
+    let maker = tree::get(id)?.parent.or_else(|| aux(id).map(|a| a.maker))?;
+    Some(document_of(maker)).filter(|m| *m != doc)
+}
+
 /// Whether element `el`'s document is in a frame: of this engine, or all of it on a frame's thread. Its links and forms are
 /// followed here and not by the shell.
 pub fn in_frame(el: usize) -> bool {
