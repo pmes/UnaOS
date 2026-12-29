@@ -405,7 +405,7 @@ fn non_testharness_pages(root: &Path, dir: &str) -> usize {
 fn run_apis_dir(dir: &str, floor_pct: usize) {
     assert!(API_DIRS.iter().any(|(d, _)| *d == dir), "{dir} is not an AETHERAPIS directory");
     if cfg!(debug_assertions) && std::env::var("AETHER_WPT").is_err() && std::env::var("AETHER_WPT_ONLY").is_err() {
-        println!("wpt {dir}: skipped in a debug build (run with --release, or set AETHER_WPT=1)");
+        loopback::test_fetch::skipped(&format!("wpt {dir}: skipped in a debug build (run with --release, or set AETHER_WPT=1)"));
         return;
     }
     let Some(root) = locate() else {

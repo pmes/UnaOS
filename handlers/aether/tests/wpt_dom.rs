@@ -448,7 +448,7 @@ fn run_dir(dir: &str, recurse: bool) -> Option<(usize, usize)> {
     // The whole of dom/nodes takes ~12 min in a release build; an unoptimized `cargo test -p aether` runs it
     // only when asked (`AETHER_WPT=1`) or for a filtered subset.
     if cfg!(debug_assertions) && std::env::var("AETHER_WPT").is_err() && std::env::var("AETHER_WPT_ONLY").is_err() {
-        println!("wpt {dir}: skipped in a debug build (run with --release, or set AETHER_WPT=1)");
+        loopback::test_fetch::skipped(&format!("wpt {dir}: skipped in a debug build (run with --release, or set AETHER_WPT=1)"));
         return None;
     }
     let Some(root) = locate() else {
@@ -850,7 +850,7 @@ fn run_net_dir(dir: &str, floor_pct: usize) {
 /// Runs every test page of `dir` through the stand-in, skipping (with the reason) those `skip` names.
 fn run_served_dir(dir: &str, floor_pct: usize, skip: &dyn Fn(&Path, &str, &str) -> Option<String>) {
     if cfg!(debug_assertions) && std::env::var("AETHER_WPT").is_err() && std::env::var("AETHER_WPT_ONLY").is_err() {
-        println!("wpt {dir}: skipped in a debug build (run with --release, or set AETHER_WPT=1)");
+        loopback::test_fetch::skipped(&format!("wpt {dir}: skipped in a debug build (run with --release, or set AETHER_WPT=1)"));
         return;
     }
     let Some(root) = locate() else {
