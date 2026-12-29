@@ -105,3 +105,19 @@ Read, slow but not tested: `ItemVariationStore::delta` walks up to 65,535 region
 size 0 read the same deltas. Not read: hint/autofit.rs and hint/cff_hint.rs (4,254 lines), and the Unicode tables.
 
 type_core was read whole: magics, an extension table and text heads over the bytes in hand. No count of the file sizes anything. No finding.
+
+## hevc_core (not linked by the kernel; gneiss_pal, Facet, Stria and play-check link it)
+
+Run: `cargo test -p hevc_core --test sizes_hevc -- --ignored`. Red as committed: `hevc-red-dev.txt` (4 of 4), `hevc-red-release-like.txt` (3 of 4).
+
+| row | place | field | file | ceiling | what happens | test |
+|---|---|---|---|---|---|---|
+| SR2070 | ps.rs:940, :1042, dies at :1087 | column_width_minus1 | 102 B | 32 MiB | panic, release-like too | a_tile_wider_than_the_picture_is_refused |
+| SR2070 | ps.rs:753 | picture width by height | 86 B | 512 MiB | abort | a_picture_past_every_level_is_refused |
+| SR2070 | inter.rs:575 (dpb.rs apply_rps finds the old picture) | chroma_format_idc of a second SPS | 1,153 B | 32 MiB | panic, release-like too | a_reference_of_another_format_is_refused |
+| SR2070 | ps.rs:912 | init_qp_minus26 | 89 B | 32 MiB | panic in dev only | a_quantiser_past_its_range_is_refused |
+
+By reading only: `generate_missing` (dpb.rs:331) makes a whole picture for every missing entry of a reference set, up to 16 short and 33 long
+ones, with no hold by the DPB's size, so the 800 MB above can be asked many times over. Every other count of the parameter sets has a stated
+maximum. Nesting: the coding and transform quadtrees recurse by block size (at most 64 down to 4), never by the file. The entropy decoder,
+deblocking, SAO, intra and transform files were read for sizes only where a parameter-set field reaches them.
