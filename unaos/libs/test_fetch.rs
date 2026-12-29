@@ -18,7 +18,9 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
+use std::string::{String, ToString};
 use std::sync::Mutex;
+use std::{format, vec::Vec}; // by name: a no_std crate's own tests take this file too
 
 pub const KNOB: &str = "UNAOS_TEST_FETCH";
 const ALIAS: &str = "AETHER_TEST_FETCH";

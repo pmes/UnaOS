@@ -326,3 +326,21 @@ fn a_line_that_is_no_entry_stays_byte_for_byte() {
     assert_eq!(restore(&mut m, H, "a.txt").unwrap(), "/home/una/new/a.txt");
     assert_eq!(m.read_file("/home/una/.Trash/.index").unwrap(), b"dear \xff diary\r\n\nno end\n");
 }
+
+/// Emptying removes the things and their notes; a line that names nothing is kept, and counted (SR10578).
+#[test]
+fn empty_keeps_what_it_cannot_read() {
+    let mut m = Mem::new(false, false);
+    for f in ["/home/una/a.txt", "/home/una/b.txt"] {
+        m.file(f, b"x");
+        trash(&mut m, &cx(1), f).unwrap();
+    }
+    let mut index = b"dear \xff diary\r\n\n".to_vec();
+    index.extend(m.read_file("/home/una/.Trash/.index").unwrap());
+    index.extend(b"no end");
+    m.write_file("/home/una/.Trash/.index", &index).unwrap();
+    assert_eq!(unread(&mut m, H), 2);
+    assert_eq!(empty(&mut m, H).unwrap(), 2);
+    assert_eq!(m.read_file("/home/una/.Trash/.index").unwrap(), b"dear \xff diary\r\n\nno end");
+    assert!(entries(&mut m, H).is_empty() && unread(&mut m, H) == 2);
+}

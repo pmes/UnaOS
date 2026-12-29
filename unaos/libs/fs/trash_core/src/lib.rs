@@ -228,6 +228,22 @@ pub fn index_without(index: &[u8], mut gone: impl FnMut(&Entry) -> bool) -> Opti
     (left.len() < index.len()).then_some(left)
 }
 
+/// Notes of what is no longer in the Trash go, all others stay, and what cannot be read stays: it names nothing that could be gone.
+pub fn forget(fs: &mut impl TrashFs, home: &str) -> Result<(), String> {
+    let (index, td) = (index_path(home), trash_dir(home));
+    let b = fs.read_file(&index).unwrap_or_default();
+    index_without(&b, |e| fs.stat(&join(&td, &e.name)).is_none()).map_or(Ok(()), |left| fs.write_file(&index, &left))
+}
+
+/// How many lines of the index say something, but nothing that can be read. Emptying keeps them, and a face says so.
+pub fn unread(fs: &mut impl TrashFs, home: &str) -> usize {
+    if store(fs, home) == Store::Attrs {
+        return 0;
+    }
+    let b = fs.read_file(&index_path(home)).unwrap_or_default();
+    b.split(|&b| b == b'\n').filter(|l| !l.trim_ascii().is_empty() && line_of(l).is_none()).count()
+}
+
 /// The entry that one line of the index says, with or without its end.
 fn line_of(l: &[u8]) -> Option<Entry> {
     let l = l.strip_suffix(b"\n").unwrap_or(l);
@@ -432,7 +448,7 @@ fn delete_tree(fs: &mut impl TrashFs, path: &str, depth: usize) -> Result<(), St
     fs.rmdir(path)
 }
 
-/// Unlink everything in the Trash of `home`. Returns how many items were emptied.
+/// Unlink everything in the Trash of `home`, and its notes with it ([`forget`]). Returns how many items were emptied.
 pub fn empty(fs: &mut impl TrashFs, home: &str) -> Result<usize, String> {
     let td = trash_dir(home);
     if fs.stat(&td).is_none() {
@@ -453,7 +469,7 @@ pub fn empty(fs: &mut impl TrashFs, home: &str) -> Result<usize, String> {
         n += 1;
     }
     if s == Store::Index {
-        fs.write_file(&index_path(home), b"")?;
+        forget(fs, home)?;
     }
     Ok(n)
 }

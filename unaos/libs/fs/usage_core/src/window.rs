@@ -421,7 +421,8 @@ impl Window {
 
     /// The Trash was emptied, or some of it: everything that shows it follows.
     fn after_empty(&mut self, e: &Emptied, files: &mut dyn Files) {
-        self.note = Some(trash::emptied(e));
+        let unread = if matches!(e, Emptied::Done(_)) { files.bin().map_or(0, |b| b.unread()) } else { 0 };
+        self.note = Some(trash::emptied(e) + &trash::kept(unread));
         let had: Vec<Taken> = self.place.as_ref().map_or(Vec::new(), |p| p.things().iter().map(|t| t.taken.clone()).collect());
         if let Some(p) = &mut self.place {
             p.emptying = false;

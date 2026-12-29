@@ -165,10 +165,7 @@ pub(crate) fn turn(home: &Path) -> Result<File, String> {
 /// Notes about what is no longer in the Trash (somebody cleared it by hand) go, so that a thing of the same name that comes now is
 /// not later put back where that one was.
 pub(crate) fn forget_what_is_gone(home: &str) -> Result<(), String> {
-    let index = join(&trash_dir(home), INDEX);
-    let Some(b) = HostFs.read_file(&index) else { return Ok(()) };
-    let left = trash_core::index_without(&b, |e| HostFs.stat(&join(&trash_dir(home), &e.name)).is_none());
-    left.map_or(Ok(()), |left| HostFs.write_file(&index, &left))
+    trash_core::forget(&mut HostFs, home)
 }
 
 impl HostTrash {
@@ -308,6 +305,10 @@ impl Bin for HostTrash {
             .map_err(|_| "the computer has too much to do".to_string())?;
         self.job = Some(rx);
         Ok(())
+    }
+
+    fn unread(&mut self) -> usize {
+        self.homes().iter().map(|h| trash_core::unread(&mut HostFs, h)).sum()
     }
 
     fn emptied(&mut self) -> Option<Emptied> {

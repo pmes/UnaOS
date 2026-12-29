@@ -2,9 +2,12 @@
 // Copyright (C) 2026 The Architect & Una
 
 //! BROWSER-CARD-WINDOW (LEDGER SR1829): the real window, a person's pointer and keys, and what is then on the screen. It
-//! needs a build with `--features gtk` and an Xvfb of its own (no network, nobody's screen); where there is none it says so
-//! and passes. `MATRIX_SHOTS` keeps the pictures, `MATRIX_FOLDER` shows a folder of yours in place of the made one.
+//! needs a build with `--features gtk` and an Xvfb of its own (no network, nobody's screen); where there is none it is
+//! NOT RUN by name. `MATRIX_SHOTS` keeps the pictures, `MATRIX_FOLDER` shows a folder of yours in place of the made one.
 #![cfg(all(target_os = "linux", feature = "gtk"))]
+
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -76,7 +79,7 @@ fn have(cmd: &str) -> bool {
 #[test]
 fn matrixwindow_on_a_screen() {
     if !have("Xvfb") || !have("python3") {
-        println!("skipped: this machine has no Xvfb (or no python3) to show the window on");
+        test_fetch::skipped("this machine has no Xvfb (or no python3) to show the window on");
         return;
     }
     // The folder is in the person's home of this test, so that is where its Trash is.
@@ -101,7 +104,7 @@ fn matrixwindow_on_a_screen() {
     let mut n = String::new();
     BufReader::new(x.0.stdout.take().unwrap()).read_line(&mut n).unwrap();
     if n.trim().is_empty() {
-        println!("skipped: Xvfb does not start on this machine");
+        test_fetch::skipped("Xvfb does not start on this machine");
         return;
     }
     let display = format!(":{}", n.trim());
@@ -117,7 +120,7 @@ fn matrixwindow_on_a_screen() {
     let mut l = String::new();
     me.hears.read_line(&mut l).unwrap();
     if l.trim() != "ready" {
-        println!("skipped: no pointer to move here ({})", l.trim());
+        test_fetch::skipped(&format!("no pointer to move here ({})", l.trim()));
         return;
     }
     let runtime = home.path().join("run");
