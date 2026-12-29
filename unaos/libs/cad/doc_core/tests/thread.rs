@@ -120,10 +120,11 @@ fn every_way_it_says_no() {
     // The size, with the figure wanted.
     assert_eq!(no(BOLT, &on(SHANK, "std=M10")), "M10 x 1.5 is cut on a shaft 10 mm wide, and this one is 8 mm; make it 10 mm, or call it M8");
     assert_eq!(no(&BOLT.replace("r=4", "r=4.1"), &on(SHANK, "std=M8")), "M8 x 1.25 is cut on a shaft 8 mm wide, and this one is 8.2 mm; make it 8 mm");
-    assert_eq!(no(NUT, &on(WIDE, "std=M8")), "M8 x 1.25 is tapped in a hole 6.647 to 6.75 mm wide, and this one is 9 mm; bore it 6.75 mm");
+    // Old -> new (TAP-DRILL, SR1990): "6.647 to 6.75 mm wide .. bore it 6.75 mm", and 6.7501 was refused.
+    assert_eq!(no(NUT, &on(WIDE, "std=M8")), "M8 x 1.25 is tapped in a hole 6.647 to 6.8 mm wide (8 - 1.25 is 6.75, and the drill charts give 6.8), and this one is 9 mm; bore it 6.8 mm");
     assert_eq!(no(NUT, &on(BORE, "std=M10")), "M10 x 1.5 is tapped in a hole 8.377 to 8.5 mm wide, and this one is 6.75 mm; bore it 8.5 mm, or call it M8");
-    for d in ["6.64", "6.7501"] {
-        assert!(no(&NUT.replace("d=6.75", &format!("d={d}")), &on(BORE, "std=M8")).contains("is tapped in a hole 6.647 to 6.75 mm wide"), "{d}");
+    for d in ["6.64", "6.8001"] {
+        assert!(no(&NUT.replace("d=6.75", &format!("d={d}")), &on(BORE, "std=M8")).contains("is tapped in a hole 6.647 to 6.8 mm wide (8 - 1.25 is 6.75, and the drill charts give 6.8)"), "{d}");
     }
     // The pitch, the class, the length.
     // Old -> new (THREADS-FINE, SR1692): "it is more than 0 and at most the coarse 1.25 mm", and any pitch up to it was taken: 1.1 was.
@@ -205,5 +206,29 @@ fn every_fine_pitch_of_every_size_is_taken() {
             let doc_core::Stmt::Thread { thread, .. } = d.stmts.last().unwrap().plain() else { panic!() };
             assert!(thread.words().contains(if p.is_none() { "(ISO 262; recalled, not checked" } else { "(ISO 261; recalled, not checked" }), "{}", thread.words());
         }
+    }
+}
+
+/// TAP-DRILL (SR1990): the drill the charts give is taken, a ten-thousandth more is not: d - P, and the next tenth where the pitch is 1.25. The lower bound stays.
+#[test]
+fn the_drill_the_charts_give() {
+    for (std, pitch, drill, said) in [
+        ("M8", "", 6.8, " (8 - 1.25 is 6.75, and the drill charts give 6.8)"),
+        ("M10", " pitch=1.25", 8.8, " (10 - 1.25 is 8.75, and the drill charts give 8.8)"),
+        ("M12", " pitch=1.25", 10.8, " (12 - 1.25 is 10.75, and the drill charts give 10.8)"),
+        ("M10", "", 8.5, ""),
+        ("M12", "", 10.25, ""), // the charts give 10.2, which is within it
+        ("M6", "", 5.0, ""),
+    ] {
+        let body = |d: f64| NUT.replace("d=6.75", &format!("d={d}"));
+        let line = format!("thread th1 on=nut face={BORE} std={std}{pitch}");
+        for d in [drill, drill - 0.05] {
+            let doc = read(&with(&body(d), &line)).unwrap();
+            let r = replay(&doc, doc.tol);
+            assert!(r.failures.is_empty() && r.threads.len() == 1, "{std}{pitch} in {d}: {}", r.failures[0]);
+        }
+        let no = no(&body(drill + 1e-4), &line);
+        println!("{no}");
+        assert!(no.contains(&format!("to {drill} mm wide{said}, and this one")) && no.contains(&format!("; bore it {drill} mm")), "{no}");
     }
 }

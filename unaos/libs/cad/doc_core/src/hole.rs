@@ -6,7 +6,7 @@
 //!
 //! WHERE. On a face parallel to the sketch that opened the body (either cap of a plate, a step on it), `at` is that sketch's
 //! x and y ([`opening_sketch`]), whichever way the face looks; on any other flat face it is the face's own frame (a side's
-//! starts at its segment's start and runs along it, then along the extrude). The hole runs from the face into the body,
+//! starts at its segment's start and runs along it, then along the extrude; at the segment's END, and runs back, where the extrude goes against its sketch's normal). The hole runs from the face into the body,
 //! square to it. On the OUTSIDE of a round face (CUT-CROSS, LEDGER SR1562) `at` is [s deg]: s mm along the face's axis from
 //! where its frame starts (a revolve's axis_o, an extrude's sketch) and deg about it; the hole points at the axis, square to
 //! it, and `depth` is from the crown, the round face's own point there. `depth` is from the face to the flat bottom (a drill's point only with `tip=`: HOLE-DRILL-POINT, SR1603, the full angle of the

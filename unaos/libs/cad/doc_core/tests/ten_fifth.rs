@@ -116,3 +116,13 @@ fn a_cross_hole_into_a_drills_point() {
     assert!(said.ends_with("where the taper is a drill's point, drill that hole deeper, so that its full width is crossed, or drill along its line"), "{said}");
     assert!(with(&base.replace("depth=16", "depth=22"), 17.5).failures.is_empty());
 }
+
+/// TAP-DRILL (SR1990): the rod end's M8 in the 6.8 mm hole it was drawn with; only its eye is thicker than drawn now.
+#[test]
+fn the_rod_ends_thread_as_drawn() {
+    let text = std::fs::read_to_string(format!("{}/../../../../docs/dev/evidence/wave36-seat/vugfifth/parts/10-rod-end.vug", env!("CARGO_MANIFEST_DIR"))).unwrap().replace("d=6.75 ", "d=6.8 ");
+    let d = read(&text).unwrap();
+    let r = replay(&d, d.tol);
+    assert!(r.failures.is_empty(), "{}", r.failures[0]);
+    assert_eq!(r.threads[0].text, "M8 x 1.25 - 6H");
+}

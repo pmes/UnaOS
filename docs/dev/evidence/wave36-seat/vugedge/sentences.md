@@ -441,3 +441,10 @@ Where a piece of the rim is missing the old sentence stands.
 | that cut leaves a round face in a shape that is not built; ..: a narrower drill through a drilled hole's pointed bottom, before or after it | it builds |
 | a round hole across a taper must pass wholly inside it: this one breaks out through the side or the point; make it narrower, or move it toward the axis | the same, and after it: ; where the taper is a drill's point, drill that hole deeper, so that its full width is crossed, or drill along its line |
 | a cut across a cone that comes to its point: that is not built yet; blunt the point by a small flat, or make the cut before the point | a cut across a cone that comes to its point: that is not built yet; a hole or a flat square to the cone's own line builds; else blunt the point by a small flat, or make the cut before the point |
+
+## Q. A tapped hole (SR1990)
+
+| was said | is said now |
+|---|---|
+| M8 x 1.25 is tapped in a hole 6.647 to 6.75 mm wide, and this one is 9 mm; bore it 6.75 mm | M8 x 1.25 is tapped in a hole 6.647 to 6.8 mm wide (8 - 1.25 is 6.75, and the drill charts give 6.8), and this one is 9 mm; bore it 6.8 mm |
+| the same for M10 x 1.25 to 8.75 mm, M12 x 1.25 to 10.75 mm | to 8.8 mm, to 10.8 mm, each with its reason. Every other size as it was |
