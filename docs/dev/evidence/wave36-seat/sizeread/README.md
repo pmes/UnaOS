@@ -137,3 +137,20 @@ Who reads it, by reading: unaos/crates/kernel/src/video/vplay.rs:191 (the kernel
 gneiss_pal's AVIF and video roads (Facet, Stria, Aether pictures). AVIF checks the container's `ispe` before decoding, not the frame's own size.
 A new sequence header drops the references, so SR2070's third fault is not here. Nesting: the partition tree recurses by block size, from 128 to 4.
 Read whole: obu.rs, image.rs's decoder, filmgrain.rs's tables; the rest by the fields that size something.
+
+## h264_core, vp9_core, vp8_core (the kernel links h264_core and vp8_core under `videoplayer`; STRIA.ELF and gneiss_pal link all three or two)
+
+Run: `cargo test -p h264_core --test sizes_h264 -- --ignored`, and the same for vp9 and vp8. Red as committed: `video-red-dev.txt` (4 of 4),
+`video-red-release-like.txt` (3 of 4).
+
+| row | place | field | file | ceiling | what happens | test |
+|---|---|---|---|---|---|---|
+| SR2072 | h264_core ps.rs:306, decoder.rs:259 | pic_width by pic_height | 35 B | 256 MiB | abort | a_picture_past_every_level_is_refused |
+| SR2072 | h264_core ps.rs:143 | pic_height_in_map_units, doubled | 41 B | 32 MiB | panic in dev only | a_height_past_the_integers_is_refused |
+| SR2072 | vp9_core header.rs:368, frame.rs:41 | frame width by height | 94 B | 256 MiB | abort, 8.6 GB asked for the first plane | a_frame_past_every_level_is_refused |
+| SR2072 | vp8_core decoder.rs:415 | frame width by height | 74 B | 256 MiB | abort, five buffers of 400 MB | a_frame_is_held_to_its_bytes |
+
+Read and bounded: VP9 refuses a reference past twice or under a sixteenth of the frame, or of another format (what SR2070 and SR2071 lack); H.264
+drops the held pictures when the size changes and refuses anything but 4:2:0 at 8 bits; every reference index is looked up, not indexed.
+Nesting: none recurses by the file; VP9's partition tree goes by block size. h264_core's mb.rs, cavlc.rs and cabac.rs, vp9_core's modeinfo.rs,
+intra.rs and loopfilter.rs and vp8_core's predict.rs were searched for sizes and not read line by line.
