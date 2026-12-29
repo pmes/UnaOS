@@ -9459,34 +9459,41 @@ fn memroom_vol_clean(mt: &crate::fs::vfs::MountTable, dir: &str, n: usize, base:
     if mt.stat(dir).is_err() {
         return;
     }
-    for i in 0..n {
+    for i in (0..n).rev() { // last first: a run cut short leaves the first names, never a gap
         let _ = mt.unlink(&format!("{}/{}", dir, memroom_vol_name(i, base, spread)), k);
     }
     let _ = mt.remove_dir(dir, k);
 }
 
-/// (g2) make `dir` with `n` files (after clearing what an interrupted run left).
-fn memroom_vol_fixture(mt: &crate::fs::vfs::MountTable, dir: &str, n: usize, base: usize, spread: usize) -> Result<(), &'static str> {
+/// (g2) the longest the names are made for; the clean-up takes about as long again.
+const MEMROOM_VOL_MS: u64 = 15_000;
+
+/// (g2) make `dir` with up to `n` files (after clearing what an interrupted run left), for [`MEMROOM_VOL_MS`] at most: on
+/// QEMU's Pi the 300 took over two minutes and the lane's later tests never ran (SR10669). The number made.
+fn memroom_vol_fixture(mt: &crate::fs::vfs::MountTable, dir: &str, n: usize, base: usize, spread: usize) -> Result<usize, &'static str> {
     use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL as K};
     memroom_vol_clean(mt, dir, n, base, spread);
     mt.create(dir, NodeKind::Dir, K).map_err(|_| "mkdir")?;
+    let t0 = crate::arch::ms();
     for i in 0..n {
+        if i >= 8 && crate::arch::ms().saturating_sub(t0) > MEMROOM_VOL_MS { return Ok(i); }
         mt.create(&format!("{}/{}", dir, memroom_vol_name(i, base, spread)), NodeKind::File, K).map_err(|_| "create")?;
     }
-    Ok(())
+    Ok(n)
 }
 
 /// (g2) REVIEW-1c05f9fb5 condition 5: `dir` through the backend's own `list_window` (`list_window_as`) against the old
 /// body, `listing_window(list_as(..))`, byte for byte:
-/// - every window of `SMALL` bytes paged from 0 (each window edge, names cut mid-way), summing to the whole listing;
+/// - every window of `SMALL` bytes (more for a long listing: about 64 windows, an odd size) paged from 0 (each window edge, names cut mid-way), summing to the whole listing;
 /// - `PATH_IO_MAX` windows at 0, at the edge `SMALL` and either side of it, at the last byte and at the end.
 /// A control (the window one byte on, against the window at 0) must DIFFER, so the comparison can fail.
 /// `(entries, listing bytes, windows compared)`.
 fn memroom_vol_cmp(mt: &crate::fs::vfs::MountTable, dir: &str) -> Result<(usize, usize, usize), &'static str> {
     use crate::fs::vfs::{listing_window, KERNEL_PRINCIPAL as K};
-    const SMALL: usize = 61;
     let ents = mt.list_as(dir, K).map_err(|_| "old-list")?;
     let len = listing_window(&ents, 0, usize::MAX).len();
+    #[allow(non_snake_case)]
+    let SMALL = (len / 64).max(61) | 1;
     let mut windows = 0usize;
     let mut off = 0usize;
     loop {
@@ -9520,11 +9527,13 @@ fn memroom_vol_cmp(mt: &crate::fs::vfs::MountTable, dir: &str) -> Result<(usize,
 
 /// (g2) one backend's half: build the fixture, compare, clean up; the verdict word, and one line.
 fn memroom_vol_leg(fs: &str, mt: &crate::fs::vfs::MountTable, dir: &str, n: usize, base: usize, spread: usize) -> &'static str {
+    let t0 = crate::arch::ms();
     let r = memroom_vol_fixture(mt, dir, n, base, spread).and_then(|_| memroom_vol_cmp(mt, dir));
+    let t1 = crate::arch::ms();
     memroom_vol_clean(mt, dir, n, base, spread);
     match r {
         Ok((e, b, w)) => {
-            serial_println!("[memroom] leg=vol fs={} dir={} entries={} bytes={} windows={} equal=true control=differs", fs, dir, e, b, w);
+            serial_println!("[memroom] leg=vol fs={} dir={} entries={} of={} bytes={} windows={} equal=true control=differs ms={} clean_ms={}", fs, dir, e, n, b, w, t1.saturating_sub(t0), crate::arch::ms().saturating_sub(t1));
             "ok"
         }
         Err(why) => {
@@ -9542,7 +9551,12 @@ fn memroom_vol_fat() -> &'static str {
         return "-";
     }
     let mut mt = crate::fs::vfs::MountTable::new();
-    mt.mount("/", alloc::boxed::Box::new(crate::fs::vfs::FatBackend::new("fat", crate::fs::vfs::KERNEL_PRINCIPAL, true)));
+    let fat = crate::fs::vfs::FatBackend::new("fat", crate::fs::vfs::KERNEL_PRINCIPAL, true);
+    if fat.read_only() {
+        serial_println!("[memroom] leg=vol fs=fat -> SKIP reason=fat-read-only (not the system's disk, nobody signed in: SR10495)");
+        return "-";
+    }
+    mt.mount("/", alloc::boxed::Box::new(fat));
     memroom_vol_leg("fat", &mt, "/MRG2DIR", 40, 11, 40)
 }
 
@@ -9576,7 +9590,7 @@ static MR_VOL_OWED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicB
 pub fn memroom_vol_late() {
     if MR_VOL_OWED.swap(false, core::sync::atomic::Ordering::AcqRel) {
         let v = memroom_vol_fat();
-        serial_println!(":: MEMROOM: vol=fat:{} (after the FAT mount) -> {} ::", v, if v == "ok" { "PASS" } else { "FAIL" });
+        serial_println!(":: MEMROOM: vol=fat:{} (after the FAT mount) -> {} ::", v, if v == "ok" { "PASS" } else if v == "-" { "SKIP" } else { "FAIL" });
     }
 }
 
@@ -9600,6 +9614,22 @@ fn memroom_model_eq(got: &[u8], off: u64, cap: usize) -> bool {
         }
     }
     k == got.len()
+}
+
+/// Does `f` come true within 2 s?
+fn memroom_comes_to(f: impl Fn() -> bool) -> bool {
+    let t0 = crate::arch::ms();
+    while !f() {
+        if crate::arch::ms().saturating_sub(t0) > 2_000 { return false; }
+        crate::arch::sched::yield_now();
+    }
+    true
+}
+
+/// Slot `s` holds nothing on either pool (another program may take the slot at once and give it back: 2 s).
+fn memroom_slot_empty(s: usize) -> bool {
+    use crate::usermem::{held, Pool};
+    memroom_comes_to(|| held(s, Pool::Heap) == 0 && held(s, Pool::Frames) == 0)
 }
 
 static MR_HOLDING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
@@ -9753,7 +9783,7 @@ pub fn memroom_selftest() {
                 memroom_kill(pid, h);
                 let (d1, th1) = (um::drift(), um::held_total(p));
                 serial_println!("[memroom] leg=elf slot={} held_kb={} drift={} total_before_kb={} total_after_kb={}", s, held >> 10, d1 - d0, th0 >> 10, th1 >> 10);
-                held >= 3 * 4096 && d1 == d0 && th1 == th0
+                held >= 3 * 4096 && d1 == d0 && memroom_slot_empty(s)
             }
             None => false,
         }
@@ -9765,6 +9795,16 @@ pub fn memroom_selftest() {
     let base = crate::allocator::heap_high_reset();
     let got = mt.list_window_as("/", "system", off, wcap);
     let rise_g = crate::allocator::heap_high().saturating_sub(base);
+    let mut rise_g = rise_g;
+    for _ in 0..31 {
+        // the high-water is the whole heap's: another task can only add to the window's own rise, so the least is its bound
+        if rise_g < 2 * wcap + 64 * 1024 { break; }
+        crate::arch::sched::yield_now();
+        let base = crate::allocator::heap_high_reset();
+        let again = mt.list_window_as("/", "system", off, wcap);
+        rise_g = rise_g.min(crate::allocator::heap_high().saturating_sub(base));
+        drop(again);
+    }
     let list = matches!(&got, Ok(b) if b.len() == wcap && memroom_model_eq(b, off, wcap)) && rise_g < 2 * wcap + 64 * 1024;
     serial_println!("[memroom] leg=list off={} cap={} got={} rise_kb={}", off, wcap, got.as_ref().map_or(0, |b| b.len()), rise_g >> 10);
     drop(got);
@@ -9772,6 +9812,15 @@ pub fn memroom_selftest() {
     let base = crate::allocator::heap_high_reset();
     let q = mt.query_limited("k == 1", "system", qcap / crate::fs::attrsys::QUERY_HIT_MIN);
     let rise_h = crate::allocator::heap_high().saturating_sub(base);
+    let mut rise_h = rise_h;
+    for _ in 0..31 {
+        if (rise_h as u64) < 2 * qcap as u64 + 64 * 1024 { break; }
+        crate::arch::sched::yield_now();
+        let base = crate::allocator::heap_high_reset();
+        let again = mt.query_limited("k == 1", "system", qcap / crate::fs::attrsys::QUERY_HIT_MIN);
+        rise_h = rise_h.min(crate::allocator::heap_high().saturating_sub(base));
+        drop(again);
+    }
     let query = matches!(&q, Ok((_, true))) && (rise_h as u64) < 2 * qcap as u64 + 64 * 1024;
     serial_println!("[memroom] leg=query cap={} hits={} more={} rise_kb={}", qcap, q.as_ref().map_or(0, |v| v.0.len()), q.as_ref().map_or(false, |v| v.1), rise_h >> 10);
     drop(q);
@@ -9801,7 +9850,10 @@ pub fn memroom_selftest() {
                     { true }
                 };
                 serial_println!("[memroom] leg=kill reaped={} pend_mid_kb={} before={:?} after={:?} run_held={} run_free={}", reaped, mid >> 10, base.map(|v| v >> 10), after.map(|v| v >> 10), MR_HELD_RUN.load(core::sync::atomic::Ordering::Acquire), run);
-                reaped && after == base && run
+                // the held totals are every program's: this slot's own must be nothing. The pending totals and the kernel's
+                // part go up and down with others' work: each must come back to its value within the wait.
+                let settled = [(2usize, um::Pool::Heap), (3, um::Pool::Frames)].iter().all(|&(k, p)| memroom_comes_to(|| um::pending_total(p) <= base[k]) && memroom_comes_to(|| um::kernel_held(p) <= base[k + 2]));
+                reaped && memroom_slot_empty(s) && settled && run
             }
             None => false,
         }

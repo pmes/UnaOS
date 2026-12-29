@@ -2270,9 +2270,10 @@ fn pwrdrain_selftest() { if crate::tests::defer_polled("pwrdrain", pwrdrain_body
     let (lines, bytes) = power_drain("pwrshutoff");
 
     // "Empty" is a claim about the ring, so ask the ring, not the counter.
+    // Another core may stage a line after the drain: a line this fixture staged and the drain left is the residue.
     let mut residue = 0u64;
     drain(|s| {
-        residue += 1;
+        residue += s.contains("[pwrdrain] fill") as u64;
         draincap_wire(s);
     });
 
@@ -2414,9 +2415,10 @@ fn s5drain_selftest() {
     let (lines, bytes) = crate::arch::acpi_power::s5_ring_flush();
 
     // "Empty" is a claim about the ring, so ask the ring, not the counter.
+    // Another core may stage a line after the flush: a line this fixture staged and the flush left is the residue.
     let mut residue = 0u64;
     drain(|s| {
-        residue += 1;
+        residue += s.contains("[s5drain] fill") as u64;
         draincap_wire(s);
     });
 

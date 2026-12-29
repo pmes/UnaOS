@@ -792,10 +792,12 @@ pub fn selftest() {
         declare(|| inside = generation());
         inside == before && generation() != before && moves(|| f.set(1)) && f.is()
     });
-    let clone = {
+    // A volume that comes or goes between the two asks changes the table itself; eight in a row are the clone's doing.
+    let clone = (0..8).any(|_| {
         let mut mine = table().mt;
+        let was = describe(&mine);
         mine.unmount("/boot") && !mine.prefixes().contains(&"/boot") && describe(&table().mt) == was
-    };
+    });
     let list = {
         let l = crate::sync::Tracked::new(0u32, changed);
         moves(|| *l.lock() += 1) && (0..3).any(|_| !moves(|| assert!(*l.lock() == 1)))

@@ -135,6 +135,7 @@ fn fixture() {
                 // while blanked the compositor must be refusing on the idle term
                 let refused = super::panel_refuse_term() == Some("idle-blank");
                 if !refused { finish(false, 0); ST.store(3, Ordering::Relaxed); return; }
+                THRESH_OVERRIDE_MS.store(0, Ordering::Relaxed); // the blank is seen: a slow pass must not blank again before the wake is read
                 crate::pal::push_event(Event::Key(b'~')); FX_KEY_OWED.store(true, Ordering::Release); // QEMUCLASS2 (B565): the key is owed to the drain; `selftest` drains it when it holds the drainer
                 T0.store(now, Ordering::Relaxed);
                 ST.store(2, Ordering::Relaxed);

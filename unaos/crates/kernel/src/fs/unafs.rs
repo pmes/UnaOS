@@ -1169,7 +1169,7 @@ fn note_install(handle: block::BlockHandle) {
     #[cfg(all(target_arch = "aarch64", feature = "baremetal"))]
     readarm::note_bound(handle);
     crate::arch::without_interrupts(|| *LAST_BOUND.lock() = Some(handle));
-    VERDICT.store(0, Ordering::Release);
+    VERDICT.store(0, Ordering::Release); BIND_FAILS.store(0, Ordering::Release);
 }
 
 /// `[unafs] mount reloaded`: said after the hold by the call that finds a new one, at most once a second.
@@ -1192,7 +1192,7 @@ static RELOADS_SAID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU
 /// already-consistent metadata; the fresh mount then observes only what
 /// actually reached the medium. This is the durability-proof primitive the K4
 /// witness uses to prove a write survived being committed to the block device.
-pub fn force_remount() {
+pub fn force_remount() { BIND_FAILS.store(0, Ordering::Release); // BINDPACE (SR10665): a remount somebody asked for is tried at once
     crate::arch::without_interrupts(|| { #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) { return ; } } #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _tk = lockcensus::Take::peek(&MOUNT); // F39UNAFSLOCKONE (B1125): the remount's hold (the instance's write-back) censused (:1017 untouched; LINE-NEUTRAL). TRASHLOCK (B523): RENDERWEDGE's bounded pre-wait (B520 :793's shape); past the bound the remount is skipped (nothing was touched). ⚠ SAME-LINE fold: :1017's `MOUNT.lock()` keeps its line and column
         *MOUNT.lock() = None;
     });
@@ -3861,8 +3861,8 @@ pub fn keyboot_unwrap(u: &::unafs::Unlock<'_>, mine: &dyn Fn() -> bool) -> Resul
             let handle = kb_masked(|| *KB_HANDLE.lock()).ok_or(MountError::NoVolume)?;
             let span = locate_on(handle)?;
             let mut b = [0u8; 1024];
-            if handle_read(handle, span.base_lba, &mut b[..512]).is_err() || handle_read(handle, span.base_lba + 1, &mut b[512..]).is_err() {
-                return Err(MountError::NoVolume);
+            if let Err(e) = handle_read(handle, span.base_lba, &mut b[..512]).and_then(|_| handle_read(handle, span.base_lba + 1, &mut b[512..])) {
+                return Err(if matches!(e, BlockError::Busy) { MountError::Busy } else { MountError::NoVolume });
             }
             (KbTarget::Root(handle), b)
         }
@@ -3910,16 +3910,22 @@ pub fn keyboot_unwrap(u: &::unafs::Unlock<'_>, mine: &dyn Fn() -> bool) -> Resul
 /// KEYBOOT2 — the RENDER half (`login::kb_apply`): bind the target with the parked key. The root: the mount is built
 /// first (its sector reads outside any hold of ours), then RENDERWEDGE's bounded wait and ONE short masked MOUNT
 /// install. `Ok(true)` bound now, `Ok(false)` already bound (moot), `Busy` when MOUNT stayed held past the bound or
-/// ANOTHER volume holds it (the key goes, wiped; the hold stays).
+/// ANOTHER volume holds it, or when the disk was in use. On `Busy` the key stays parked ([`keyboot_pending_drop`] wipes it).
 pub fn keyboot_bind() -> Result<bool, MountError> {
     let t = crate::arch::ms();
     let Some((target, key)) = kb_masked(|| KB_PENDING.lock().take()) else {
         return Err(MountError::NoVolume);
     };
+    let again = matches!(target, KbTarget::Root(_)).then(|| key.clone());
     let r = match target {
         KbTarget::Ram => kb_bind_ram(key),
-        KbTarget::Root(h) => kb_bind_root(h, key),
+        KbTarget::Root(h) => kb_bind_root(h, key).map_err(|e| if met_busy(&e) { MountError::Busy } else { e }),
     };
+    // UNLOCKBUSY (SR10666): a busy disk says nothing about the key: it stays parked for the caller's next try.
+    if let (Err(MountError::Busy), Some(k)) = (&r, again) {
+        let spare = kb_masked(|| { let mut g = KB_PENDING.lock(); if g.is_none() { *g = Some((target, k)); None } else { Some(k) } });
+        drop(spare);
+    }
     let bind_ms = crate::arch::ms().saturating_sub(t);
     let outcome = match &r {
         Ok(_) => "ok",
@@ -4953,6 +4959,9 @@ fn prebind() -> Result<(), MountError> {
     if !mount_unbound() {
         return Ok(());
     }
+    if let Some(e) = bind_held() {
+        return Err(e); // BINDPACE (SR10665): a locked root's answer stands, a bind that keeps failing waits its turn
+    }
     if crate::arch::irqs_masked() {
         return Err(bind_refused()); // MASKEDBIND (SR10299): a syscall never binds, whatever room its stack has
     }
@@ -5083,7 +5092,9 @@ fn prebind_now() -> Result<(), MountError> {
             Ok(())
         }
         Err(e) => {
-            if TXN_BUSY.load(Ordering::Relaxed) || matches!(e, MountError::Busy) {
+            let busy = TXN_BUSY.load(Ordering::Relaxed) || matches!(e, MountError::Busy);
+            bind_failed(&e, busy);
+            if busy {
                 Ok(())
             } else {
                 Err(e)
@@ -8486,4 +8497,94 @@ pub fn read_beside(handle: block::BlockHandle, path: &str, max: usize) -> Result
     }
     let b = fs.read_data(id, 0, ino.size).map_err(|e| answer_of(&MountError::Fs(e)))?;
     if b.len() as u64 == ino.size { Ok(Some(b)) } else { Err(Answer::Failed) }
+}
+
+// ── BINDPACE (LEDGER SR10665) — TAIL-APPENDED: a bind that fails is not run again at once, by anybody. ──────────────────
+// While the keyed root was locked and its first walk had met a busy disk, every caller of [`with_unafs`] (the boot log, the
+// settings watchers, the dock, the render task) ran a whole bind, and those binds kept the disk busy for one another: 1,914
+// in one boot, and the unlock's own bind was refused the port. Two rules, both asked before a bind ([`prebind`]):
+// 1. A keyed root nobody has unlocked: the answer is `KeyRequired`, and it is known without the disk.
+// 2. [`BIND_FREE`] binds in a row failed: the next waits, 50 ms and then twice as long each time up to [`BIND_GAP_MAX_MS`].
+//    Whoever asks sooner hears what the last bind said. An install, a remount somebody asked for ([`force_remount`]) and
+//    another set of disks ([`disks_mark`]) end the wait.
+
+/// Failed binds since the last install.
+static BIND_FAILS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// No bind before this time, in ms, while [`BIND_FAILS`] is past [`BIND_FREE`].
+static BIND_NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// The disks when the last bind failed.
+static BIND_DISKS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// What the last failed bind said (`Busy` included). Leaf lock, taken masked.
+static BIND_SAID: Mutex<Option<MountError>> = Mutex::new(None);
+/// One [`with_unafs`] call's worth of tries.
+const BIND_FREE: u32 = TXN_BUSY_ATTEMPTS;
+const BIND_GAP_MAX_MS: u64 = 1_600;
+
+/// `e` again, for a caller that hears the last bind's answer: the same variant where it can be copied, else one that
+/// [`answer_of`] reads alike.
+fn error_again(e: &MountError) -> MountError {
+    use wholefile_core::presence::Answer;
+    use FileSystemError as F;
+    match e {
+        MountError::NoStorage => MountError::NoStorage,
+        MountError::BadSectorSize(n) => MountError::BadSectorSize(*n),
+        MountError::NoVolume => MountError::NoVolume,
+        MountError::Busy => MountError::Busy,
+        MountError::Part(p) => MountError::Part(p.clone()),
+        MountError::Fs(F::KeyRequired) => MountError::Fs(F::KeyRequired),
+        MountError::Fs(F::KeySlot(k)) => MountError::Fs(F::KeySlot(*k)),
+        MountError::Fs(F::Incompatible(b)) => MountError::Fs(F::Incompatible(*b)),
+        MountError::Fs(F::ReadOnly(b)) => MountError::Fs(F::ReadOnly(*b)),
+        MountError::Fs(F::CorruptVolume(w)) => MountError::Fs(F::CorruptVolume(*w)),
+        MountError::Fs(F::Superblock(::unafs::superblock::SuperblockError::InvalidMagic)) => MountError::Fs(F::Superblock(::unafs::superblock::SuperblockError::InvalidMagic)),
+        MountError::Fs(F::Superblock(::unafs::superblock::SuperblockError::InvalidVersion(v))) => MountError::Fs(F::Superblock(::unafs::superblock::SuperblockError::InvalidVersion(*v))),
+        MountError::Fs(f) if matches!(answer_of(e), Answer::Damaged) => {
+            let _ = f;
+            MountError::Fs(F::CorruptVolume("the last mount found it damaged"))
+        }
+        MountError::Fs(f) => MountError::Fs(F::Storage(::unafs::storage::Error::Io(format!("{f}")))),
+    }
+}
+
+/// A bind ran and bound nothing.
+#[cold]
+#[inline(never)]
+fn bind_failed(e: &MountError, busy: bool) {
+    let said = if busy { MountError::Busy } else { error_again(e) };
+    let old = crate::arch::without_interrupts(|| BIND_SAID.lock().replace(said));
+    drop(old);
+    BIND_DISKS.store(disks_mark(), Ordering::Relaxed);
+    let n = BIND_FAILS.fetch_add(1, Ordering::AcqRel) + 1;
+    if n < BIND_FREE {
+        return;
+    }
+    let gap = (50u64 << (n - BIND_FREE).min(5)).min(BIND_GAP_MAX_MS);
+    BIND_NEXT.store(now_ms() + gap, Ordering::Release);
+    if n == BIND_FREE || n % 64 == 0 {
+        serial_println!("[unafs] bind paced fails={} gap_ms={} busy={} task={} (BINDPACE SR10665)", n, gap, busy as u8, crate::arch::sched::current_name().unwrap_or("-"));
+    }
+}
+
+/// The answer that stands instead of a bind, or `None`: bind.
+fn bind_held() -> Option<MountError> {
+    if root_locked() {
+        if let Some(h) = crate::arch::without_interrupts(|| *KB_HANDLE.lock()) {
+            bind_seen(h, wholefile_core::presence::Answer::Keyed);
+        }
+        return Some(MountError::Fs(FileSystemError::KeyRequired));
+    }
+    if BIND_FAILS.load(Ordering::Acquire) < BIND_FREE || now_ms() >= BIND_NEXT.load(Ordering::Acquire) {
+        return None;
+    }
+    if BIND_DISKS.load(Ordering::Relaxed) != disks_mark() {
+        BIND_FAILS.store(0, Ordering::Release);
+        return None;
+    }
+    let e = crate::arch::without_interrupts(|| BIND_SAID.lock().as_ref().map(error_again));
+    Some(e.unwrap_or(MountError::Busy))
+}
+
+/// UNLOCKBUSY (SR10666): was this failure, however deep, the block layer's busy refusal ([`SECTOR_BUSY`])?
+fn met_busy(e: &MountError) -> bool {
+    matches!(e, MountError::Busy) || format!("{e:?}").contains(SECTOR_BUSY)
 }

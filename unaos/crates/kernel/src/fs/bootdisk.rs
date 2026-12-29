@@ -601,7 +601,7 @@ pub fn survey() -> Survey {
         if *seen != fp { UNREAD_RUN.store(0, core::sync::atomic::Ordering::Relaxed); } // another set of disks: its silent walks are counted from none
     }
     // The walk runs OUTSIDE both locks (see [`CACHE`]): a long disk read never holds one.
-    if let Some(v) = keyheld_take(&fp) { *PENDING.lock() = None; if let Some(f) = &v.root { crate::fs::sysdisk::root(f.source); } return v; } let b0 = WALK_BUSY.load(core::sync::atomic::Ordering::Relaxed); let mut v = walk_and_witness(); unread_walked(v.unread); if keyboot_locked() { *PENDING.lock() = None; keyheld_put(&fp, &v); if let Some(f) = &v.root { crate::fs::sysdisk::root(f.source); } return v; } // UNLOCKSTACK (B1092): while locked the walk's answer is HELD (KEYHELD, file tail) so every caller is answered from one walk, not one per caller. KEYBOOT (B688): while the keyed root is locked (the unlock hold) no answer is cached, neither CACHE nor PENDING — the root binds after the unlock (LINE-NEUTRAL append, before this comment; body at the tail)
+    if let Some(v) = keyheld_take(&fp) { *PENDING.lock() = None; if let Some(f) = &v.root { crate::fs::sysdisk::root(f.source); } return v; } let b0 = WALK_BUSY.load(core::sync::atomic::Ordering::Relaxed); let mut v = walk_and_witness(); unread_walked(v.unread); if keyboot_locked() { *PENDING.lock() = None; let short = walk_met_busy(b0) || v.unread; keyheld_put(&fp, &v, short); if let Some(f) = &v.root { crate::fs::sysdisk::root(f.source); } return v; } // UNLOCKSTACK (B1092): while locked the walk's answer is HELD (KEYHELD, file tail) so every caller is answered from one walk, not one per caller. KEYBOOT (B688): while the keyed root is locked (the unlock hold) no answer is cached, neither CACHE nor PENDING — the root binds after the unlock (LINE-NEUTRAL append, before this comment; body at the tail)
     // BUSYJOIN (SR10237), BUSYACCOUNTS (SR10241): the accounts seat waits while the last walk met a busy disk, or while a root
     // waits for a silent one. The answer itself is asked again on [`unread_due`]'s pace: it is kept, never settled.
     let (busy, held) = (walk_met_busy(b0), unread_hold(&mut v));
@@ -3166,13 +3166,14 @@ fn keyheld_take(fp: &str) -> Option<Survey> {
         return None;
     }
     match KEYHELD.lock().as_ref() {
-        Some((seen, v)) if seen.as_str() == fp => Some(v.clone()),
+        Some((seen, v)) if seen.as_str() == fp && !keyheld_due() => Some(v.clone()),
         _ => None,
     }
 }
 
-/// Hold a walk made while locked. One `[vfs] keyheld put` line per lock state (the first hold).
-fn keyheld_put(fp: &str, v: &Survey) {
+/// Hold a walk made while locked; one that met a busy or silent disk (`short`) only for [`keyheld_pace`]'s time. One `[vfs] keyheld put` line per lock state (the first hold).
+fn keyheld_put(fp: &str, v: &Survey, short: bool) {
+    keyheld_pace(short);
     KEYHELD_SET.store(true, core::sync::atomic::Ordering::Release);
     let first = KEYHELD.lock().replace((String::from(fp), v.clone())).is_none();
     if first {
@@ -3494,4 +3495,30 @@ pub fn sources_beside(port: u8) -> (Vec<BlockSource>, Vec<amber_core::source::Di
 /// One disk under two names: the USB registry's own test, or a disk with no slot in the global slot, by its size.
 pub fn same_disk(a: &BlockDeviceInfo, b: &BlockDeviceInfo) -> bool {
     fat::same_device(a, b) || (a.slot_id == 0 && b.slot_id == 0 && a.num_blocks == b.num_blocks)
+}
+
+// ── KEYHELDBUSY (LEDGER SR10665) — TAIL-APPENDED: a locked root's walk that met a busy disk is no answer until the unlock. ──
+
+/// When the held walk is made again, in ms (`u64::MAX`: it saw every disk and stands until the unlock).
+static KEYHELD_AGAIN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(u64::MAX);
+/// Such walks in a row.
+static KEYHELD_SHORT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// A walk was made: 250 ms, then twice as long each time up to 4 s, before the next when it was cut short.
+fn keyheld_pace(short: bool) {
+    use core::sync::atomic::Ordering::Relaxed;
+    let again = if short {
+        crate::arch::ms() as u64 + (250u64 << KEYHELD_SHORT.fetch_add(1, Relaxed).min(4))
+    } else {
+        KEYHELD_SHORT.store(0, Relaxed);
+        u64::MAX
+    };
+    KEYHELD_AGAIN.store(again, Relaxed);
+}
+
+/// Is another walk due? As [`unread_due`]: the caller that hears yes has taken it.
+fn keyheld_due() -> bool {
+    use core::sync::atomic::Ordering::Relaxed;
+    let (at, now) = (KEYHELD_AGAIN.load(Relaxed), crate::arch::ms() as u64);
+    now >= at && KEYHELD_AGAIN.compare_exchange(at, now + UNREAD_CLAIM_MS, Relaxed, Relaxed).is_ok()
 }

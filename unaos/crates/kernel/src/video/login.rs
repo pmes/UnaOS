@@ -2834,6 +2834,9 @@ pub fn submit_drain() { crate::video::lock::service(); civil_tick(); // CLOCKPAI
             f.message = "";
         }
     }
+    if matches!(d.out, Outcome::VolUnlock { ok: true, .. }) && !kb_bind_try(&d) {
+        return; // UNLOCKBUSY (SR10666): the disk was in use; the next pulse tries again
+    }
     LIVE.store(0, Ordering::Release);
     say(&d, outcome_word(&d.out)); kb_drained(&d.out); // KEYBOOT4 (B864): `[login] unlock drained on=<wake|tick|key>` (LINE-NEUTRAL, body at the tail)
     apply(&d);
@@ -3786,6 +3789,7 @@ fn kb_compute(w: &Work, words: bool) -> (Outcome, u64, u64) {
             Err(MountError::Fs(FileSystemError::KeySlot(KeySlotError::BadRecovery))) => (false, "words"),
             Err(MountError::Fs(FileSystemError::KeySlot(KeySlotError::Unsupported))) => (false, "unsupported"),
             Err(MountError::Fs(FileSystemError::KeySlot(KeySlotError::NoMemory))) => (false, "memory"),
+            Err(MountError::Busy) => (false, "busy"),
             Err(_) => (false, "disk"),
         }
     };
@@ -3802,7 +3806,10 @@ fn kb_compute(w: &Work, words: bool) -> (Outcome, u64, u64) {
 /// wrong password and wrong words, the field cleared, the form kept (the words stay for a typo fix). The form is
 /// touched only while it is up (`tests keyboot`'s leg runs this with no form).
 fn kb_apply(ok: bool, why: &'static str) {
-    let (ok, why) = if ok { kb_bind() } else { (false, why) };
+    let (ok, why) = if ok { KB_BOUND.lock().take().unwrap_or_else(kb_bind) } else { (false, why) };
+    if !ok {
+        kb_released(); // a key kept for a busy disk goes with the refusal
+    }
     kb_wire(ok, why);
     let form = FORM.lock().state == State::Unlock;
     if ok {
@@ -4885,4 +4892,38 @@ fn acct_ring_fixture() {
         ":: ACCTRING: dropped={} len={} rest_in_order={} key_after_open_fires={} already_up_dropped={} already_up_intact={} focus_kept={} -> {} ::",
         d1, len1, order1 as u8, fired as u8, d2, order2 as u8, focus_kept as u8, if ok { "PASS" } else { "FAIL" }
     );
+}
+
+// ── UNLOCKBUSY (LEDGER SR10666) — TAIL-APPENDED: the right password is not lost to a disk that is in use. ──────────────
+// The unlock's bind runs on the render task, which never waits for a disk (DONGLEBOOT), so another task's read at that
+// instant refused it, the unwrapped key was wiped and the form asked for the password again. Now the outcome stays posted
+// and each render pulse tries once more, for [`KB_BIND_MS`]; the form goes on showing its progress.
+
+/// How long a bind that meets a busy disk is tried again.
+const KB_BIND_MS: u64 = 10_000;
+/// The bind's result, from the pulse that got one to [`kb_apply`].
+static KB_BOUND: crate::sync::Mutex<Option<(bool, &'static str)>> = crate::sync::Mutex::new(None);
+/// When this unlock's first bind was refused, in ms (0 = none was).
+static KB_BIND_T0: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// One try at the unlock's bind. `false`: the disk was busy, `d` is posted again.
+fn kb_bind_try(d: &Done) -> bool {
+    let r = kb_bind();
+    let now = (crate::arch::ms() as u64).max(1);
+    let t0 = KB_BIND_T0.load(Ordering::Relaxed);
+    if r == (false, "busy") && (t0 == 0 || now.saturating_sub(t0) < KB_BIND_MS) {
+        if t0 == 0 {
+            KB_BIND_T0.store(now, Ordering::Relaxed);
+            serial_println!("[login] unlock bind met a busy disk -> tried again for up to {} ms (UNLOCKBUSY SR10666)", KB_BIND_MS);
+        }
+        *DONE.lock() = Some(*d);
+        kb_tick();
+        return false;
+    }
+    if t0 != 0 {
+        serial_println!("[login] unlock bind after a busy disk ok={} waited_ms={}", r.0 as u8, now.saturating_sub(t0));
+    }
+    KB_BIND_T0.store(0, Ordering::Relaxed);
+    *KB_BOUND.lock() = Some(r);
+    true
 }

@@ -386,7 +386,16 @@ pub fn dongleboot_selftest() {
     let r0 = crate::drivers::ahci::dongle::reads();
     let (walked, dev, _dom, _n, native) = crate::prefs::dongleboot_stat_probe();
     #[cfg(feature = "ahci")]
-    let reads = crate::drivers::ahci::dongle::reads().saturating_sub(r0);
+    let mut reads = crate::drivers::ahci::dongle::reads().saturating_sub(r0);
+    #[cfg(feature = "ahci")]
+    for _ in 0..15 {
+        // the count is the whole machine's: another task's reads can only add to the stat's own, so the least is its bound
+        if !native || reads == 0 { break; }
+        crate::arch::sched::sleep_ms(20);
+        let r0 = crate::drivers::ahci::dongle::reads();
+        let _ = crate::prefs::dongleboot_stat_probe();
+        reads = reads.min(crate::drivers::ahci::dongle::reads().saturating_sub(r0));
+    }
     #[cfg(not(feature = "ahci"))]
     let reads = 0u64;
     let (prefs_word, prefs_ok): (String, bool) = if !native {

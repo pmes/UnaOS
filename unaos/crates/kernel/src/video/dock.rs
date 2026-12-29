@@ -4939,6 +4939,9 @@ fn dp_direct_post(i: usize) -> &'static str {
     "direct-posted"
 }
 
+/// Pins whose last direct launch was refused (`tests dockpins` waits for no window then).
+static DP_REFUSED: AtomicU32 = AtomicU32::new(0);
+
 /// Was pin `i`'s last launch direct? Clears the mark.
 fn dp_direct_take_done(i: usize) -> bool {
     DP_DIRECT_DONE.fetch_and(!(1u32 << i), Ordering::AcqRel) & (1 << i) != 0
@@ -4996,6 +4999,7 @@ fn dp_path_launch(pin: Option<usize>, path: &str, on: &str) -> Result<(u64, u64)
     let name = match pin { Some(i) => DP_PINS[i].name, None => path.rsplit('/').next().unwrap_or(path) };
     let refuse = |why: &'static str| -> Result<(u64, u64), &'static str> {
         serial_println!("[dock] direct app={} path={} on={} -> refused={}", name, path, on, why);
+        if let Some(i) = pin { DP_REFUSED.fetch_or(1 << i, Ordering::AcqRel); }
         Err(why)
     };
     let mt = match crate::fs::pathauth::Actor::person() { Ok(a) => a, Err(w) => return refuse(w.word()) }; // QUARRYPRINCIPAL C5 (SR10298): as the person
@@ -5082,11 +5086,13 @@ fn dockpins_selftest() {
         if posted { shell_posted += 1; let _ = take_launch(PinnedApp::Shell); }
         if verb { verb_posted += 1; DP_VERB_OWED.fetch_and(!(1 << i), Ordering::AcqRel); }
         DP_DIRECT_PID[i].store(0, Ordering::Release);
+        DP_REFUSED.fetch_and(!(1 << i), Ordering::AcqRel);
         if dp_is_direct(i) { dp_direct_drain("fixture"); } // the service pass may have taken it first; either way one launch
         let t0 = crate::arch::ms();
         let mut up = false;
         while crate::arch::ms().saturating_sub(t0) < WAIT_MS {
             if launch_landed(i) { up = true; break; }
+            if DP_REFUSED.load(Ordering::Acquire) & (1 << i) != 0 || how == "editor-no-home" { break; } // nothing was started: no window will come (SR10667)
             crate::arch::sched::sleep_ms(20);
         }
         if up { landed += 1; }

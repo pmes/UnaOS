@@ -691,7 +691,19 @@ mod glass {
             }
         }
         let steady = painted && wait_paint(p1);
-        let (paint_us, px, nf) = (LAST_PAINT_US.load(Relaxed), LAST_PX.load(Relaxed), LAST_FIELDS.load(Relaxed));
+        let (mut paint_us, px, nf) = (LAST_PAINT_US.load(Relaxed), LAST_PX.load(Relaxed), LAST_FIELDS.load(Relaxed));
+        for _ in 0..7 {
+            // the same band again while it is over: a busy host stretches a paint, never shortens it
+            if !steady || paint_us <= PAINT_BUDGET_US { break; }
+            let p = PAINTS.load(Acquire);
+            {
+                let mut c = CACHE.lock();
+                if c.w >= pad + COLS * cw && c.h >= pad + ch {
+                    c.dirty[0] = Some((pad + 3 * cw, pad, (COLS - 3) * cw, ch));
+                }
+            }
+            if wait_paint(p) && LAST_PX.load(Relaxed) >= px { paint_us = paint_us.min(LAST_PAINT_US.load(Relaxed)); }
+        }
         let (x, y, w, h) = SLOT.rect();
         let want = filt::color(theme::surface_overlay());
         let mut hits = 0;

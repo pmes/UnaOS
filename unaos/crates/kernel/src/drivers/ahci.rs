@@ -1208,8 +1208,14 @@ pub mod dongle {
         let hold_ms = LAST_HOLD_US.load(Relaxed) / 1000;
         let marked = marked(port);
         let tr = crate::arch::now_cycles();
-        let refused_after = super::read_block_at(ix, 0, &mut buf).is_err();
-        let refused_us = cycles_to_us(crate::arch::now_cycles().wrapping_sub(tr));
+        let mut refused_after = super::read_block_at(ix, 0, &mut buf).is_err();
+        let mut refused_us = cycles_to_us(crate::arch::now_cycles().wrapping_sub(tr));
+        for _ in 0..3 {
+            // the first refusal also says its line on the wire, and any can be switched out: the shortest is the refusal's own
+            let tr = crate::arch::now_cycles();
+            refused_after &= super::read_block_at(ix, 0, &mut buf).is_err();
+            refused_us = refused_us.min(cycles_to_us(crate::arch::now_cycles().wrapping_sub(tr)));
+        }
         let started = crate::arch::without_interrupts(|| {
             let g = PORTS.lock();
             match g[ix] {

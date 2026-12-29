@@ -4141,6 +4141,18 @@ pub fn pumphda_selftest() {
         serial_println!(":: PUMPHDA: -> SKIP(parked) :: (PUMPHDA B1091: the hda step is parked; nothing would pick the start up)");
         return;
     }
+    // The pump picks the start up: before its first pass, or while another fixture holds it, there is nobody to (SR10668).
+    #[cfg(feature = "wc")]
+    {
+        let t0 = crate::arch::ms();
+        while crate::sessionwedge::pump_age_ms().is_none_or(|a| a >= crate::sessionwedge::WEDGE_MS) {
+            if crate::arch::ms().saturating_sub(t0) > 1_000 {
+                serial_println!(":: PUMPHDA: -> SKIP(pump-not-running) :: (no pass of the usb-pump in the last {} ms)", crate::sessionwedge::WEDGE_MS);
+                return;
+            }
+            crate::arch::sched::sleep_ms(20);
+        }
+    }
     let (p0, d0, i0, _) = pumphda_counts();
     let o0 = crate::audio::mixer::hda_opens();
     let r0 = crate::arch::sched::singleton_restarts();
