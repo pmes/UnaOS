@@ -1,0 +1,13 @@
+sr1996-3-the-touched-flat-not-known
+unaos/libs/cad/brep_core/src/bool/meet.rs
+- if touches_flat(&e.curve, face, tol) {
++ if false && touches_flat(&e.curve, face, tol) {
+cargo test -p brep_core --test tie_on_round leaning
+rc=101 RED; undone, bytes the same (sha256 e1dd5029c3013fbb)
+
+test in_a_leaning_flat::a_cove_along_a_leaning_web_into_a_post ... FAILED
+thread 'in_a_leaning_flat::a_cove_along_a_leaning_web_into_a_post' (28486) panicked at unaos/libs/cad/brep_core/tests/tie_on_round.rs:168:107:
+called `Result::unwrap()` on an `Err` value: Unsupported("the edge of a flat cut across a cone runs into, or within the tolerance of, a round face of the other body; that cut is not built yet: move it clear of the edge, or make that cut first")
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 44.41s
+error: test failed, to rerun pass `-p brep_core --test tie_on_round`
+error: 1 target failed:

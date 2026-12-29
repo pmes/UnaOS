@@ -124,3 +124,75 @@ fn two_that_only_touch_stay_refused() {
     assert!(r.is_err(), "{:?}", r.map(|b| volume(&b)));
     assert!(plate.faces.iter().all(|f| matches!(f.surface, Surface::Plane { .. })));
 }
+
+/// LINE-IN-FLAT (LEDGER SR1996): where the wall leans, its edge on the post is an ellipse, and on a drafted post a hyperbola. A line of the cove runs across that edge in
+/// the wall's own flat, and the hollow only touches that flat, along that line.
+mod in_a_leaning_flat {
+    use super::*;
+    use brep_core::extrude_tapered;
+
+    /// The floor, the post drafted by `post` and a web from its middle to x = 45, 4 to either side, 20 high, drafted by `web`.
+    fn body(post: f64, web: f64) -> Brep {
+        let f = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap();
+        let ring = Profile { outer: Loop { edges: vec![Edge::Arc { arc: brep_core::Arc2 { centre: Vec2::new(0.0, 0.0), radius: 20.0, start: 0.0, sweep: 2.0 * PI }, src: EntityId(0) }], area: 400.0 * PI }, holes: vec![] };
+        let q = [(0.0, -4.0), (45.0, -4.0), (45.0, 4.0), (0.0, 4.0)].map(|(x, y)| Vec2::new(x, y));
+        let web_ = Profile { outer: Loop { edges: (0..4).map(|i| line(q[i], q[(i + 1) % 4], i as u32)).collect(), area: 360.0 }, holes: vec![] };
+        let floor = at(box_(140.0, 80.0, 12.0, T).unwrap(), -50.0, -40.0, -12.0);
+        let p = spun(extrude_tapered(&ring, &f, Vec3::Z, 33.0, post, T).unwrap(), Vec3::Z, 0.3);
+        union(&union(&floor, &p, T).unwrap(), &extrude_tapered(&web_, &f, Vec3::Z, 20.0, web, T).unwrap(), T).unwrap()
+    }
+
+    /// The cove's volume from the post to x = 40, in strips level with the floor: `y(z)` where it begins and ends at z.
+    fn strips(top: f64, post: f64, y: impl Fn(f64) -> (f64, f64)) -> f64 {
+        sum(0.0, top, &|z| {
+            let (a, b) = y(z);
+            let r = 20.0 - z * post.tan();
+            // The strip from y = a to b and from the post to x = 40: by the arc's own area.
+            let under = |y: f64| 0.5 * (y * (r * r - y * y).sqrt() + r * r * (y / r).asin());
+            40.0 * (b - a) - (under(b) - under(a))
+        })
+    }
+
+    #[test]
+    fn a_cove_along_a_leaning_web_into_a_post() {
+        for (post, web) in [(0.0, 0.05), (0.03, 0.03), (0.09, 0.02), (0.05, 0.0), (0.04, -0.03)] {
+            let b = body(post, web);
+            let was = volume(&b).unwrap();
+            let phi = FRAC_PI_2 + web;
+            // A web that leans on an upright post is slow to mesh: one size there.
+            for r in if post == 0.0 { vec![1.5] } else { vec![0.5, 1.5] } {
+                let s = r / (phi / 2.0).tan();
+                let top = r - r * web.sin();
+                let wall = |z: f64| 4.0 - z * web.tan();
+                let more = strips(top, post, |z| (wall(z), 4.0 + s - (r * r - (r - z) * (r - z)).max(0.0).sqrt()));
+                check(&format!("post {post}, web {web}, r {r}"), &union(&b, &cove(r, phi, 10.0, 40.0), T).unwrap(), was + more);
+                // The same corner filled flat, a chamfer's: its slope is a plane, and only the line on the web is asked.
+                let (p, q) = (Vec2::new(s, 0.0), Vec2::new(s * phi.cos(), s * phi.sin()));
+                let o = Vec2::new(0.0, 0.0);
+                let flat = Profile { outer: Loop { edges: vec![line(o, p, 0), line(p, q, 1), line(q, o, 2)], area: 1.0 }, holes: vec![] };
+                let flat = extrude(&flat, &Frame::new(Vec3::new(10.0, 4.0, 0.0), Vec3::X, Vec3::Y).unwrap(), Vec3::X, 30.0, T).unwrap();
+                let more = strips(q.y, post, |z| (wall(z), 4.0 + s + (q.x - s) * z / q.y));
+                check(&format!("post {post}, web {web}, flat {r}"), &union(&b, &flat, T).unwrap(), was + more);
+            }
+        }
+    }
+
+    /// What it does not answer: a line that only touches the ellipse, and a round that reaches the flat where it has no edge of its own (a rod laid on the web).
+    #[test]
+    fn a_touch_is_still_one() {
+        // The web's side by the post is an ellipse, on a drafted post a hyperbola, in the flat y = 4 - z tan 0.05. A rod of 1 laid along it, clear of the floor, touches
+        // that flat within its own round, across that edge.
+        let n = Vec3::new(0.0, 0.05f64.cos(), 0.05f64.sin());
+        let rod = at(spun(cylinder(1.0, 30.0, T).unwrap(), Vec3::Y, FRAC_PI_2), 10.0, 4.0 - 8.0 * 0.05f64.tan() + n.y, 8.0 + n.z);
+        for post in [0.0, 0.05] {
+            let b = body(post, 0.05);
+            for (what, r) in [("joined", union(&b, &rod, T)), ("the rod first", union(&rod, &b, T)), ("cut", difference(&b, &rod, T))] {
+                let r = r.map(|b| volume(&b).unwrap());
+                println!("post {post}, {what}: {r:?}");
+                assert!(matches!(r, Err(Refusal::Contact { .. } | Refusal::Unsupported(_) | Refusal::Undecided { .. })), "{what}");
+            }
+        }
+        // By the step that meets the edge with the rod, not by a later one.
+        assert_eq!(union(&body(0.05, 0.05), &rod, T).err(), Some(Refusal::Unsupported(brep_core::boolean::CONE_NEAR)));
+    }
+}

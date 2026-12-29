@@ -1,0 +1,14 @@
+sr1996-4-any-round-for-one-that-touches
+unaos/libs/cad/brep_core/src/bool/meet.rs
+-  <= tol.lin && (at(uv.u0) || at(uv.u1))
++  <= tol.lin && (long > 0.0 || at(uv.u0) || at(uv.u1))
+cargo test -p brep_core --test tie_on_round touch_is_still
+rc=101 RED; undone, bytes the same (sha256 e1dd5029c3013fbb)
+
+test in_a_leaning_flat::a_touch_is_still_one ... FAILED
+thread 'in_a_leaning_flat::a_touch_is_still_one' (7981) panicked at unaos/libs/cad/brep_core/tests/tie_on_round.rs:196:9:
+assertion `left == right` failed
+  left: Some(Contact { what: "edge tangent to face", a: Id(57), b: Id(5) })
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.05s
+error: test failed, to rerun pass `-p brep_core --test tie_on_round`
+error: 1 target failed:
