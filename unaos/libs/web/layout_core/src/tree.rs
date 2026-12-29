@@ -313,7 +313,7 @@ pub fn build_tree<H: Host>(dom: &H::Node, vw: f32, vh: f32) -> LayoutTree<H> {
 
 /// The most elements whose boxes may stand inside each other on a face that does not say otherwise
 /// ([`crate::Host::MAX_BOX_DEPTH`]; AETHERDEEP, LEDGER SR10595; the cloud's SR2051). Every walk over the box tree recurses
-/// once per box, taffy's included, so this bounds them all. The same number as `html_core::MAX_TREE_DEPTH`, so a parsed page
+/// once per box, taffy's included, so this bounds them all ([`drop_deep_anonymous`] sees to the boxes of no element). The same number as `html_core::MAX_TREE_DEPTH`, so a parsed page
 /// is never flattened here; a script builds a document of any depth.
 pub const MAX_BOX_DEPTH: usize = 512;
 
@@ -335,6 +335,9 @@ pub fn build_taffy_tree<H: Host>(
 /// At [`crate::Host::MAX_BOX_DEPTH`] an element that holds elements keeps the text before the first of them. The elements in
 /// it follow it as its siblings, and the text after each stands in another box of the same element, as an inline box broken
 /// around a block does: everything is there, in document order, in its own element's style.
+///
+/// What the parser placed beside its element ([`crate::DomNode::left`]) goes the same way: an element is laid out beside its
+/// parent's box, a text stands in another box of its element. It has no box when that element has none or draws no children.
 fn build_boxes<H: Host>(
     dom_node: &H::Node,
     taffy: &mut taffy::TaffyTree,
@@ -351,6 +354,8 @@ fn build_boxes<H: Host>(
         Flat(N, usize),
         /// More text of an element at or past the limit, and that element's DOM parent when it is past.
         Rest(N, Vec<N>, Option<usize>),
+        /// A text in its element's box.
+        Own(N),
     }
     // AETHERDEEP (SR10595): the walk keeps its open elements in `open`, on the heap: one recursive frame was 5.9 KB, so
     // 43 nested elements ended AETHER.ELF on its 256 KiB stack.
@@ -367,11 +372,23 @@ fn build_boxes<H: Host>(
     let limit = H::MAX_BOX_DEPTH.max(1);
     // The elements at or past the limit that others stand beside: the box, once built.
     let mut parents: Vec<Option<taffy::NodeId>> = Vec::new();
+    // The elements the parser placed nodes beside, by id: their place in `parents`, once they have a box, and their DOM
+    // parent's, when they are laid out beside it.
+    type Left<N> = BTreeMap<u64, Option<(N, usize, Option<usize>)>>;
+    let mut left: Left<H::Node> = BTreeMap::new();
     let enter = |node: H::Node, up: Option<usize>| -> Option<Open<H::Node>> {
         let walk = boxed_children(&node)?.into_iter().rev().map(Next::Node).collect();
         Some(Open { node, walk, kids: Vec::new(), up, me: None })
     };
+    let note = |walk: &[Next<H::Node>], left: &mut Left<H::Node>| {
+        for n in walk {
+            if let Next::Node(n) = n && let Some(l) = n.left() {
+                left.entry(l).or_default();
+            }
+        }
+    };
     let mut open = vec![enter(dom_node.clone(), None)?];
+    note(&open[0].walk, &mut left);
     let root_counts = dom_node.is_element() as usize;
     loop {
         let depth = open.len() + root_counts;
@@ -379,14 +396,32 @@ fn build_boxes<H: Host>(
         if let Some(next) = top.walk.pop() {
             let (node, up) = match next {
                 Next::Node(n) => (n, None),
+                Next::Own(n) => {
+                    let walk = boxed_children(&n).map(|_| Vec::new());
+                    open.extend(walk.map(|walk| Open { node: n, walk, kids: Vec::new(), up: None, me: None }));
+                    continue;
+                }
                 Next::Flat(n, up) => (n, Some(up)),
                 Next::Rest(node, text, up) => {
-                    let walk = text.into_iter().rev().map(Next::Node).collect();
+                    let walk = text.into_iter().rev().map(Next::Own).collect();
                     open.push(Open { node, walk, kids: Vec::new(), up, me: None });
                     continue;
                 }
             };
+            let up = match node.left() {
+                None => up,
+                Some(l) => match left.get(&l) {
+                    Some(Some((of, _, up))) if !node.is_element() => {
+                        let rest = Next::Rest(of.clone(), vec![node], *up);
+                        top.walk.push(rest);
+                        continue;
+                    }
+                    Some(Some((_, me, _))) => Some(*me),
+                    _ => continue,
+                },
+            };
             let Some(mut o) = enter(node, up) else { continue };
+            note(&o.walk, &mut left);
             let holds = |w: &[Next<H::Node>]| w.iter().any(|n| matches!(n, Next::Node(n) if n.is_element() && boxed_children(n).is_some()));
             if depth >= limit && holds(&o.walk) {
                 let me = parents.len();
@@ -403,7 +438,7 @@ fn build_boxes<H: Host>(
                 };
                 for n in o.walk.drain(..).rev() {
                     let Next::Node(n) = n else { continue };
-                    if n.is_element() {
+                    if n.is_element() || n.left().is_some() {
                         close(&mut text, &mut beside);
                         beside.push(Next::Flat(n, me));
                     } else {
@@ -421,6 +456,15 @@ fn build_boxes<H: Host>(
         let id = build_box::<H>(&done.node, done.kids, taffy, node_map, paint_map, quirks, cx);
         if let Some(me) = done.me {
             parents[me] = id;
+        }
+        if !left.is_empty() && id.is_some() && done.node.is_element() && !draws_no_children(&done.node) {
+            if let Some(slot) = left.get_mut(&done.node.id()).filter(|s| s.is_none()) {
+                let me = done.me.unwrap_or_else(|| {
+                    parents.push(id);
+                    parents.len() - 1
+                });
+                *slot = Some((done.node.clone(), me, done.up));
+            }
         }
         if let (Some(id), Some(up)) = (id, done.up.and_then(|u| parents[u])) {
             flat.push((id, up));
@@ -469,15 +513,18 @@ fn boxed_children<N: DomNode>(dom_node: &N) -> Option<Vec<N>> {
             return None;
         }
     }
+    Some(if draws_no_children(dom_node) { Vec::new() } else { dom_node.children() })
+}
+
+/// Whether the element's children never get boxes though it has one.
+fn draws_no_children<N: DomNode>(dom_node: &N) -> bool {
     // <video>/<audio> are replaced elements: their <source>/<track>
     // children and fallback content never render; an <iframe>'s children are its fallback too
     // (HTML §4.8.5: never rendered when frames are supported — AETHERSUITE, SR131).
-    let replaced_media = node_tag.as_deref().is_some_and(|t| matches!(t, "video" | "audio" | "iframe" | "svg")); // AETHERSVGINLINEPAINT (SR1287): an svg's children are drawn by its rasterizer, never boxed
-
+    // AETHERSVGINLINEPAINT (SR1287): an svg's children are drawn by its rasterizer, never boxed
     // A textarea's text is its VALUE, painted inside the control, not
     // flow content (the control is a leaf with an intrinsic size).
-    let is_textarea = node_tag.as_deref() == Some("textarea");
-    Some(if is_textarea || replaced_media { Vec::new() } else { dom_node.children() })
+    dom_node.tag().is_some_and(|t| matches!(t.as_str(), "video" | "audio" | "iframe" | "svg" | "textarea"))
 }
 
 /// The box of one DOM node over the boxes of its children (`kids`: the box, and whether its node is inline).
@@ -1664,6 +1711,52 @@ fn fix_display_contexts<H: Host>(tree: &mut LayoutTree<H>) {
     }
 }
 
+/// AETHERDEEP (SR10595): the box builder bounds the ELEMENTS on a path ([`crate::Host::MAX_BOX_DEPTH`]); an anonymous box
+/// between every two would double the boxes. Any that puts a box deeper than that many and two (the document's box and a
+/// text's) is dissolved into its parent, the deepest first: the inline boxes it held stand on lines of their own.
+fn drop_deep_anonymous<H: Host>(tree: &mut LayoutTree<H>) {
+    let limit = H::MAX_BOX_DEPTH.max(1) + 2;
+    let mut order: Vec<(taffy::NodeId, Option<usize>, usize)> = vec![(tree.root_node, None, 1)];
+    let (mut at, mut deepest) = (0, 1);
+    while let Some(&(id, _, depth)) = order.get(at) {
+        deepest = deepest.max(depth);
+        order.extend(tree.taffy.children(id).unwrap_or_default().into_iter().map(|k| (k, Some(at), depth + 1)));
+        at += 1;
+    }
+    if deepest <= limit {
+        return;
+    }
+    let anonymous = |tree: &LayoutTree<H>, id: taffy::NodeId| !tree.node_map.contains_key(&id);
+    // How deep the elements' own boxes go below each.
+    let mut below = vec![0usize; order.len()];
+    for i in (0..order.len()).rev() {
+        if let (id, Some(up), _) = order[i] {
+            below[up] = below[up].max(below[i] + !anonymous(tree, id) as usize);
+        }
+    }
+    let below: NodeMap<usize> = order.iter().zip(below).map(|(&(id, ..), b)| (id, b)).collect();
+    let mut todo = vec![(tree.root_node, 1usize)];
+    while let Some((id, depth)) = todo.pop() {
+        let mut kids: Vec<taffy::NodeId> = tree.taffy.children(id).unwrap_or_default();
+        kids.reverse();
+        let (mut out, mut dissolved) = (Vec::new(), false);
+        while let Some(k) = kids.pop() {
+            if anonymous(tree, k) && depth + 1 + below.get(&k).copied().unwrap_or(0) > limit {
+                let grand = tree.taffy.children(k).unwrap_or_default();
+                let _ = tree.taffy.set_children(k, &[]);
+                kids.extend(grand.into_iter().rev());
+                dissolved = true;
+            } else {
+                out.push(k);
+            }
+        }
+        if dissolved {
+            let _ = tree.taffy.set_children(id, &out);
+        }
+        todo.extend(out.into_iter().map(|k| (k, depth + 1)));
+    }
+}
+
 /// UA margins are `em` of the element's own font size: the builder set
 /// them against 16px; once font sizes are resolved, a margin side still
 /// holding the built value (no author rule replaced it) is rescaled.
@@ -1997,6 +2090,7 @@ struct Prep {
 fn prepass<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, fonts: &F) -> Prep {
     crate::flat::carry(tree); // AETHERDEEP (SR10595)
     fix_display_contexts(tree);
+    drop_deep_anonymous(tree);
     crate::scroll::prepare(tree);
     tree.col_shift.clear();
     tree.multicol.clear();

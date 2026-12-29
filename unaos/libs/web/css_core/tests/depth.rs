@@ -303,3 +303,45 @@ fn matching_agrees_with_every_placement_tried() {
     }
     assert!(hits > 500 && misses > 500, "{hits} {misses}");
 }
+
+/// Every copy counts, not only each rule's or each value's own: a kilobyte of CSS made hundreds of megabytes of them.
+#[test]
+fn a_small_sheet_makes_no_large_one() {
+    small_stack(|| {
+        // Thousands of simple selectors, copied by each rule nested in them.
+        for inner in ["&{color:red}", "@media all{color:red}", "b{color:red}", "color:red;b{top:1px}"] {
+            let css = format!("a{{{}{}{}}} p{{top:1px}}", "&&{".repeat(12), inner.repeat(200), "}".repeat(12));
+            assert!(css.len() < 5000);
+            let sheet = format!("{:?}", parse_stylesheet(&css));
+            let copies = sheet.matches("Type {").count();
+            assert!(copies <= 2 * css_core::selectors::MAX_SHEET_COPIES, "{inner}: {copies}");
+            assert!(styles(&css).contains(&"top:1px".to_string()), "{inner}: the other rules stand");
+        }
+        // A long name is not one selector.
+        let css = format!("{}{{{}}}", format!(".{}", "n".repeat(100_000)), "&{color:red}".repeat(5000));
+        let kept: usize = parse_stylesheet(&css).rules.iter().map(|r| format!("{r:?}").len()).sum();
+        assert!(kept < 32 << 20, "{kept}");
+        // An ordinary sheet of nested rules is whole: 10,000 of them.
+        let sheet = parse_stylesheet(&format!(".card,.panel{{{}}}", ".title{color:red}".repeat(10_000)));
+        let [css_core::stylesheet::CssRule::Style(card)] = &sheet.rules[..] else { panic!("one rule") };
+        assert_eq!(card.children.len(), 10_000);
+
+        let v = |s: &str| parse_component_values(s);
+        let mut all: Vec<(String, Vec<CV>)> = vec![("--a0".into(), v("x x"))];
+        all.extend((1..40).map(|i| (format!("--a{i}"), v(&format!("var(--a{0}) var(--a{0})", i - 1)))));
+        all.extend((0..500).map(|i| (format!("--b{i}"), v("var(--a14)"))));
+        all.push(("--c".into(), v("plain")));
+        all.push(("--s".into(), v(&format!("\"{}\"", "s".repeat(100_000)))));
+        all.extend((0..500).map(|i| (format!("--t{i}"), v("var(--s)"))));
+        let got = compute_custom_properties(&all, &BTreeMap::new());
+        let total: usize = got.values().map(|v| css_core::values::weight_of(v)).sum();
+        assert!(total <= 2 * MAX_SUBSTITUTED, "{total}");
+        assert!(got.contains_key("--c") && got.contains_key("--a10"));
+
+        // Each refers to the next and back to the first: one cycle, found once.
+        let n = 5_000;
+        let all: Vec<(String, Vec<CV>)> = (0..n).map(|i| (format!("--p{i}"), v(&format!("var(--p{}) var(--p0)", i + 1)))).chain([(format!("--p{n}"), v("red"))]).collect();
+        let got = compute_custom_properties(&all, &BTreeMap::new());
+        assert_eq!(got.into_keys().collect::<Vec<_>>(), [format!("--p{n}")]);
+    });
+}

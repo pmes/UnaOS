@@ -12,7 +12,7 @@
 //! Processing instructions (the 2026 spec's §13.2.5.80–84) are behind [`TokenizerOpts::processing_instructions`],
 //! off by default: shipping Chromium and the pinned tree-construction corpus still treat `<?` as a bogus comment.
 
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeSet, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -199,6 +199,8 @@ pub struct Tokenizer {
     tag: Tag,
     tag_is_end: bool,
     attr_name: String,
+    /// The names of the tag's attributes, once it has many.
+    attr_names: BTreeSet<String>,
     attr_value: String,
     attr_active: bool,
     comment: String,
@@ -228,6 +230,7 @@ impl Tokenizer {
             tag: Tag::default(),
             tag_is_end: false,
             attr_name: String::new(),
+            attr_names: BTreeSet::new(),
             attr_value: String::new(),
             attr_active: false,
             comment: String::new(),
@@ -355,6 +358,7 @@ impl Tokenizer {
 
     fn new_tag(&mut self, end: bool) {
         self.tag = Tag::default();
+        self.attr_names.clear();
         self.tag_is_end = end;
         self.attr_active = false;
     }
@@ -373,7 +377,16 @@ impl Tokenizer {
         self.attr_active = false;
         let name = core::mem::take(&mut self.attr_name);
         let value = core::mem::take(&mut self.attr_value);
-        if self.tag.attrs.iter().any(|a| a.name == name) {
+        // A tag with many attributes looks its names up in a set: one by one, a tag of a hundred thousand is quadratic.
+        let seen = if self.tag.attrs.len() < 64 {
+            self.tag.attrs.iter().any(|a| a.name == name)
+        } else {
+            if self.attr_names.is_empty() {
+                self.attr_names = self.tag.attrs.iter().map(|a| a.name.clone()).collect();
+            }
+            !self.attr_names.insert(name.clone())
+        };
+        if seen {
             self.err(); // duplicate-attribute: the later one is dropped
         } else {
             self.tag.attrs.push(Attr { name, value });

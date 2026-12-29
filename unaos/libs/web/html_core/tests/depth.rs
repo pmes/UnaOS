@@ -1,6 +1,6 @@
 //! AETHERDEEP (LEDGER SR10595, the cloud's SR2051): no page is too deep. The parser bounds the tree at `MAX_TREE_DEPTH`
 //! and drops nothing; what walks a tree in this core takes one of any depth. Everything runs on a 256 KiB stack, the one
-//! AETHER.ELF is linked with (`-z stack-size=0x40000`): an overflow ends the test process.
+//! of a program that says nothing (`-z stack-size=0x40000`): an overflow ends the test process.
 
 use html_core::serialize::{html5lib_dump, outer_html, SerializeOpts};
 use html_core::{parse_document, parse_fragment, Document, Namespace, NodeData, NodeId, ParseOpts, QuirksMode, MAX_TREE_DEPTH};
@@ -178,5 +178,115 @@ fn random_markup_never_passes_the_bound() {
         assert!(deep <= MAX_TREE_DEPTH, "seed {seed}: {deep} deep, tags {some}, close {close}");
         let kept: usize = d.nodes.iter().map(|n| if let NodeData::Text(t) = &n.data { t.len() } else { 0 }).sum();
         assert_eq!(kept, letters, "seed {seed}");
+    }
+}
+
+/// The processor time this thread has had, in ms: other programs may have the machine. Where the system does not say, the clock.
+fn thread_ms() -> u128 {
+    static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+    let ns = std::fs::read_to_string("/proc/thread-self/schedstat").ok().and_then(|s| s.split(' ').next()?.parse::<u128>().ok());
+    ns.map_or_else(|| START.elapsed().as_millis(), |ns| ns / 1_000_000)
+}
+
+/// No page of 2 MB takes long, whatever it repeats: end tags that close nothing, what a deep stack is searched for, tables in
+/// a deep stack, attributes, options.
+#[test]
+fn a_page_parses_in_a_second() {
+    // An unoptimised build says nothing about time: a smaller page there, for the depth alone.
+    const SIZE: usize = if cfg!(debug_assertions) { 1 << 17 } else { 2 << 20 };
+    let page = |head: &str, first: &str, then: &str| {
+        let mut s = String::from(head);
+        s += &first.repeat(SIZE / 2 / first.len());
+        s += &then.repeat(SIZE / 2 / then.len());
+        s
+    };
+    let attrs = |sep: &str, end: &str| (0..SIZE / 14).map(|i| format!("{sep}a{i}{end}")).collect::<String>();
+    let mut pages: Vec<(String, String)> = [
+        ("", "<span>", "</x>"), ("<x><div>", "<span>", "</x>"), ("<p><button>", "<span>", "<div>"), ("<p><button>", "<span>", "</p>"),
+        ("", "<div>", "<li></li>"), ("", "<div>", "<dd>"), ("<b>", "<span>", "x"), ("<b><div>", "<span>", "</b>"), ("", "<span>", "<table></table>"),
+        ("<table>", "<span>", "<table></table>"), ("<table>", "<span>", "x"), ("<table><tr><td>", "<span>", "</td><td>"), ("<svg>", "<g>", "</x>"),
+        ("", "<span>", "<form></form>"), ("", "<span>", "<template></template>"), ("", "<template>", "</x>"), ("", "<div>", "x"),
+        ("", "<div>", "<br>"), ("", "<table>", "</x>"), ("", "<table><tr><td>", "</tr>"), ("<select>", "<option>", "<option>x</option>"),
+        ("<select>", "<option selected>", "<option selected>"), ("<select size=3>", "<option>", "<option>"), ("", "<a href=x>", "</b>"),
+        ("", "<nobr>", "</nobr>"), ("", "<div>", "</div>"), ("", "<b><div>", "</b>"), ("", "</x>", "</p>"), ("", "<h1>", "</h2>"),
+    ].iter().map(|(h, a, b)| (format!("{h} {a}… {b}…"), page(h, a, b))).collect();
+    pages.push(("attributes".into(), format!("<p {}>", attrs(" ", ""))));
+    pages.push(("body attributes".into(), attrs("<body ", ">")));
+    pages.push(("bold, each its own".into(), format!("{}{}", &attrs("<b ", ">")[..SIZE / 2], "</i>".repeat(SIZE / 8))));
+    let time = |html: &str| {
+        let t = thread_ms();
+        let d = parse_document(html, ParseOpts::default());
+        (thread_ms() - t, d)
+    };
+    // Under a second on a quiet machine, and each doubles with its size. On a busy one everything is slower: a page may then
+    // take ten times what a flat page of its size takes now. A search of the whole stack takes minutes.
+    let limit = 1000.max(10 * time(&"<p>x</p>".repeat(SIZE / 8)).0);
+    let mut slow = Vec::new();
+    for (name, html) in &pages {
+        let (mut ms, d) = time(html);
+        assert!(deepest(&d, Document::ROOT) <= MAX_TREE_DEPTH, "{name}");
+        for _ in 0..2 {
+            if ms >= 1000 && !cfg!(debug_assertions) {
+                ms = ms.min(time(html).0);
+            }
+        }
+        println!("{ms:6} ms of {limit}  {name}");
+        if ms >= limit {
+            slow.push(format!("{name}: {ms} ms"));
+        }
+    }
+    assert!(cfg!(debug_assertions) || slow.is_empty(), "{slow:?}");
+}
+
+/// What the bound places beside its element names that element, through every road a node is placed by; and a text never
+/// joins one that left another element.
+#[test]
+fn a_node_beside_its_element_names_it() {
+    let deep = |n: usize, html: &str| parse(&format!("{}{html}", "<div>".repeat(n)));
+    let at = |d: &Document, id: &str| d.descendants(Document::ROOT).find(|&n| d.element_id(n) == Some(id)).unwrap();
+    let texts = |d: &Document| -> Vec<(String, Option<String>)> {
+        d.descendants(Document::ROOT)
+            .filter_map(|n| match d.data(n) {
+                NodeData::Text(t) => Some((t.clone(), d.left(n).map(|l| d.element_id(l).unwrap_or("?").to_string()))),
+                _ => None,
+            })
+            .collect()
+    };
+    let d = deep(509, "<i id=a>one<b id=b>two</b>three</i>four");
+    assert_eq!(d.left(at(&d, "b")), Some(at(&d, "a")));
+    let named = |v: &[(&str, Option<&str>)]| v.iter().map(|(t, l)| (t.to_string(), l.map(String::from))).collect::<Vec<_>>();
+    assert_eq!(texts(&d), named(&[("one", Some("a")), ("two", Some("b")), ("three", Some("a")), ("four", None)]));
+    // What a table that left an element puts out before itself left it too.
+    let d = deep(509, "<i id=a><table id=t>FOSTERED<tr><td>cell");
+    assert_eq!(texts(&d)[0], ("FOSTERED".into(), Some("a".into())));
+    // A page of ordinary depth records nothing.
+    assert!(!deep(400, "<i id=a>one<b id=b>two</b>three</i>four").any_left());
+    // The copy of an option's content is hidden by what hides the original.
+    let mut d = deep(509, "<i id=a>one<b id=b>two</b></i>");
+    let above = d.parent(at(&d, "a")).unwrap();
+    let copy = d.clone_subtree(above);
+    let kids: Vec<NodeId> = d.children(copy).collect();
+    assert_eq!(kids.iter().map(|&k| d.left(k)).collect::<Vec<_>>(), [None, Some(kids[0]), Some(kids[0]), Some(kids[2])]);
+}
+
+/// A selector asks for parents, siblings and first children: past the bound they are the ones the markup gives.
+#[test]
+fn the_markups_tree_is_the_same_at_any_depth() {
+    let html = "<i id=a>x<b id=b><u id=c>y</u><u id=d></u></b>z<b id=e></b><b id=f><u id=g><s id=h>w</s></u></b></i><i id=j><b id=k></b></i>";
+    let relations = |n: usize| {
+        let d = parse(&format!("{}{html}", "<div>".repeat(n)));
+        let id = |n: Option<NodeId>| n.and_then(|n| d.element_id(n)).unwrap_or("-").to_string();
+        let mut all: Vec<[String; 5]> = d
+            .descendants(Document::ROOT)
+            .filter(|&n| d.element_id(n).is_some())
+            .map(|n| [id(Some(n)), id(d.parent_in_markup(n)), id(d.prev_in_markup(n)), id(d.next_in_markup(n)), id(d.first_child_in_markup(n))])
+            .collect();
+        all.sort();
+        all
+    };
+    let shallow = relations(3);
+    assert_eq!(shallow.len(), 10);
+    for n in (500..514).chain([600]) {
+        assert_eq!(relations(n), shallow, "{n}");
     }
 }

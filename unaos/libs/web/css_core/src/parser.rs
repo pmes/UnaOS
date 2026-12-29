@@ -143,10 +143,20 @@ fn consume_cv(toks: &[Token], i: &mut usize, depth: usize) -> CV {
     }
 }
 
-/// How many component values `v` holds, and how deep its blocks and functions nest (0: none).
+/// What a copy of a token costs, in component values: one, and one more for every 32 bytes of its text.
+pub(crate) fn weight(t: &Token) -> usize {
+    1 + match t {
+        Token::Ident(s) | Token::Function(s) | Token::AtKeyword(s) | Token::String(s) | Token::Url(s) | Token::Dimension(_, s) => s.len() / 32,
+        Token::Hash { value, .. } => value.len() / 32,
+        _ => 0,
+    }
+}
+
+/// How many component values `v` holds, long texts counting for more ([`weight`]), and how deep its blocks and functions
+/// nest (0: none).
 pub(crate) fn measure(v: &[CV]) -> (usize, usize) {
     v.iter().fold((0, 0), |(count, depth), c| match c {
-        CV::Token(_) => (count + 1, depth),
+        CV::Token(t) => (count + weight(t), depth),
         CV::Function(_, inner) | CV::Block(_, inner) => {
             let (n, d) = measure(inner);
             (count + 1 + n, depth.max(d + 1))

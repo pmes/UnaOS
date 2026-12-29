@@ -316,7 +316,18 @@ pub fn parse_relative(part: &[CV], cx: &ParseContext) -> R<RelativeSelector> {
 /// whole list, so without it `a{&&{&&{…` doubles at every level. Past it the nested rule is invalid.
 pub const MAX_NESTED_SELECTOR: usize = 1 << 14;
 
-/// How many simple selectors `l` holds, its nested lists included, and how deep those nest (0: none).
+/// The most simple selectors (long names counting for more) all the nested rules of one sheet may copy from their parents'
+/// lists. [`MAX_NESTED_SELECTOR`] holds one rule; a rule nested in a long list a thousand times copies it a thousand times.
+/// Past it the sheet's nested rules are dropped, and its other rules stand.
+pub const MAX_SHEET_COPIES: usize = 1 << 17;
+
+/// What a copy of `l` costs, for [`MAX_SHEET_COPIES`].
+pub(crate) fn weight_of(l: &SelectorList) -> usize {
+    1 + measure_list(&mut l.0.iter()).0
+}
+
+/// How many simple selectors `l` holds (a name counts once more for every 32 bytes), its nested lists included, and how
+/// deep those nest (0: none).
 fn measure_list(l: &mut dyn Iterator<Item = &Selector>) -> (usize, usize) {
     let (mut count, mut depth) = (0, 0);
     for s in l.flat_map(|s| s.compounds.iter().flatten()) {
@@ -324,7 +335,11 @@ fn measure_list(l: &mut dyn Iterator<Item = &Selector>) -> (usize, usize) {
             Simple::Pseudo(PseudoClass::Not(l) | PseudoClass::Is(l) | PseudoClass::Where(l) | PseudoClass::Nth { of: Some(l), .. }) => measure_list(&mut l.0.iter()),
             Simple::Pseudo(PseudoClass::Has(rel)) => measure_list(&mut rel.iter().map(|r| &r.selector)),
             _ => {
-                count += 1;
+                count += 1 + match s {
+                    Simple::Type { name, .. } | Simple::Id(name) | Simple::Class(name) => name.len() / 32,
+                    Simple::Attr { name, value, .. } => (name.len() + value.len()) / 32,
+                    _ => 0,
+                };
                 continue;
             }
         };

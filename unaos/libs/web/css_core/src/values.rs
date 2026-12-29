@@ -3,11 +3,11 @@
 //! (`var()` substitution, cycle detection).
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::parser::{measure, trim_ws, BlockKind, CV, MAX_NESTING};
+use crate::parser::{measure, trim_ws, weight, BlockKind, CV, MAX_NESTING};
 use crate::tokenizer::Token;
 
 /// Resolve a length to CSS px. Font-relative units use `em` / `rem` (`ex` and `ch` as 0.5em, `cap` 0.7em,
@@ -517,8 +517,9 @@ pub fn contains_var(v: &[CV]) -> bool {
     })
 }
 
-/// The most component values one `var()` substitution may make (Chromium's bound too): `--b: var(--a) var(--a)`,
-/// `--c: var(--b) var(--b)` … doubles at every step. Past it the value is invalid at computed-value time.
+/// The most component values one `var()` substitution may make (Chromium's bound too), and all of one element's custom
+/// properties together: `--b: var(--a) var(--a)`, `--c: var(--b) var(--b)` … doubles at every step, and each property keeps
+/// its own copy. Past it the value is invalid at computed-value time. A text counts for its length ([`weight_of`]).
 pub const MAX_SUBSTITUTED: usize = 65_536;
 
 /// Substitute every `var(--name [, fallback])` in `v` (css-variables §3). `lookup` yields a custom
@@ -528,10 +529,25 @@ pub fn substitute_vars(v: &[CV], lookup: &dyn Fn(&str) -> Option<Vec<CV>>) -> Re
     substitute(v, lookup, 0, &mut { MAX_SUBSTITUTED })
 }
 
+/// How many component values `v` holds, a long text counting for more: what a copy of it costs.
+pub fn weight_of(v: &[CV]) -> usize {
+    measure(v).0
+}
+
+/// Takes `n` from `room`; when there is not that much, nothing is left for anyone.
+fn take(room: &mut usize, n: usize) -> Result<(), ()> {
+    let left = room.checked_sub(n);
+    *room = left.unwrap_or(0);
+    left.map(|_| ()).ok_or(())
+}
+
 /// `depth`: the blocks and functions around `v` in the result; `room`: how many component values it may still take.
 fn substitute(v: &[CV], lookup: &dyn Fn(&str) -> Option<Vec<CV>>, depth: usize, room: &mut usize) -> Result<Vec<CV>, ()> {
-    let mut out = Vec::with_capacity(v.len());
+    let mut out = Vec::new();
     for c in v {
+        if *room == 0 {
+            return Err(());
+        }
         if let CV::Function(n, args) = c && n.eq_ignore_ascii_case("var") {
             let (name, fallback) = var_parts(args).ok_or(())?;
             match (lookup(&name), fallback) {
@@ -540,7 +556,7 @@ fn substitute(v: &[CV], lookup: &dyn Fn(&str) -> Option<Vec<CV>>, depth: usize, 
                     if depth + deep > MAX_NESTING {
                         return Err(());
                     }
-                    *room = room.checked_sub(count).ok_or(())?;
+                    take(room, count)?;
                     out.extend(val);
                 }
                 (None, Some(fb)) => out.extend(substitute(trim_ws(fb), lookup, depth, room)?),
@@ -548,7 +564,7 @@ fn substitute(v: &[CV], lookup: &dyn Fn(&str) -> Option<Vec<CV>>, depth: usize, 
             }
             continue;
         }
-        *room = room.checked_sub(1).ok_or(())?;
+        take(room, if let CV::Token(t) = c { weight(t) } else { 1 })?;
         out.push(match c {
             CV::Function(n, args) => CV::Function(n.clone(), substitute(args, lookup, depth + 1, room)?),
             CV::Block(k, inner) => CV::Block(*k, substitute(inner, lookup, depth + 1, room)?),
@@ -604,7 +620,8 @@ fn references(v: &[CV], out: &mut Vec<String>) {
 /// An element's computed custom properties: `specified` are its cascaded `--*` values (CSS-wide
 /// keywords included), `inherited` its parent's computed map. `var()` references are substituted;
 /// properties in a dependency cycle, or referencing an invalid property without fallback, become the
-/// guaranteed-invalid value (absent from the map). Values are whitespace-trimmed.
+/// guaranteed-invalid value (absent from the map), and so does every value with a `var()` once they have made
+/// [`MAX_SUBSTITUTED`] component values together. Values are whitespace-trimmed.
 pub fn compute_custom_properties(specified: &[(String, Vec<CV>)], inherited: &BTreeMap<String, Vec<CV>>) -> BTreeMap<String, Vec<CV>> {
     let mut raw: BTreeMap<String, Option<Vec<CV>>> = BTreeMap::new();
     for (name, value) in specified {
@@ -628,60 +645,66 @@ pub fn compute_custom_properties(specified: &[(String, Vec<CV>)], inherited: &BT
     #[derive(Clone, Copy, PartialEq)]
     enum St {
         Todo,
-        Busy,
+        /// Being resolved: its place in `stack`.
+        Busy(usize),
         Done,
     }
     let names: Vec<String> = raw.keys().cloned().collect();
     let mut st: BTreeMap<String, St> = names.iter().map(|n| (n.clone(), St::Todo)).collect();
-    let mut cyclic: Vec<String> = Vec::new();
-    // One entry per property being resolved: its name, what it references, and how many of those are done. A list on the
-    // heap, not recursion (AETHERDEEP SR10595): a page may chain as many properties as it likes.
-    let refs_of = |n: &str| {
+    let mut cyclic: BTreeSet<String> = BTreeSet::new();
+    let mut room = MAX_SUBSTITUTED;
+    // One entry per property being resolved. A list on the heap, not recursion (AETHERDEEP SR10595): a page may chain as
+    // many properties as it likes.
+    struct Open {
+        name: String,
+        /// What it references, and how many of those are done.
+        refs: Vec<String>,
+        done: usize,
+        /// The lowest place in the list that it, or what it references, refers back to: it is in a cycle when that is its
+        /// own place or below.
+        back: usize,
+    }
+    let open = |n: &str| {
         let mut refs = Vec::new();
         if let Some(Some(v)) = raw.get(n) {
             references(v, &mut refs);
         }
-        refs
+        Open { name: String::from(n), refs, done: 0, back: usize::MAX }
     };
     for first in &names {
         if st.get(first) != Some(&St::Todo) {
             continue;
         }
-        st.insert(first.clone(), St::Busy);
-        let mut stack = alloc::vec![(first.clone(), refs_of(first), 0usize)];
-        while let Some((n, refs, done)) = stack.last_mut() {
-            if let Some(r) = refs.get(*done).cloned() {
-                *done += 1;
+        st.insert(first.clone(), St::Busy(0));
+        let mut stack = alloc::vec![open(first)];
+        while let Some(top) = stack.last_mut() {
+            if let Some(r) = top.refs.get(top.done).cloned() {
+                top.done += 1;
                 match st.get(&r) {
                     Some(St::Done) | None => {}
-                    Some(St::Busy) => {
-                        // every property on the stack from r onwards is in the cycle
-                        if let Some(p) = stack.iter().position(|(s, _, _)| *s == r) {
-                            cyclic.extend(stack[p..].iter().map(|(s, _, _)| s.clone()));
-                        }
-                    }
+                    Some(&St::Busy(at)) => top.back = top.back.min(at),
                     Some(St::Todo) => {
-                        st.insert(r.clone(), St::Busy);
-                        let refs = refs_of(&r);
-                        stack.push((r, refs, 0));
+                        st.insert(r.clone(), St::Busy(stack.len()));
+                        stack.push(open(&r));
                     }
                 }
                 continue;
             }
-            let n = core::mem::take(n);
-            stack.pop();
-            if let Some(Some(v)) = raw.get(&n)
-                && !cyclic.contains(&n) {
-                    let res = substitute_vars(v, &|name| if cyclic.iter().any(|c| c == name) { None } else { out.get(name).cloned() });
-                    if let Ok(val) = res {
-                        out.insert(n.clone(), trim_ws(&val).to_vec());
-                    }
+            let Some(Open { name: n, back, .. }) = stack.pop() else { break };
+            if let Some(up) = stack.last_mut() {
+                up.back = up.back.min(back);
+            }
+            if back <= stack.len() {
+                cyclic.insert(n.clone());
+            } else if let Some(Some(v)) = raw.get(&n) {
+                let lookup = |name: &str| if cyclic.contains(name) { None } else { out.get(name).cloned() };
+                let res = if contains_var(v) { substitute(v, &lookup, 0, &mut room) } else { Ok(v.clone()) };
+                if let Ok(val) = res {
+                    out.insert(n.clone(), trim_ws(&val).to_vec());
                 }
+            }
             st.insert(n, St::Done);
         }
-    }
-    for c in &cyclic {
-        out.remove(c);
     }
     out
 }

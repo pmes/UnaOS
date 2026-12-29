@@ -200,10 +200,22 @@ mod tests {
     /// and only the command line, the address field and a second launch count as the person's.
     #[test]
     fn each_caller_asks_its_own_road() {
-        const MAIN: &str = include_str!("../../../../unaos/crates/user-aether/src/main.rs");
-        const CHROME: &str = include_str!("../../../../unaos/crates/user-aether/src/chrome.rs");
-        let code = |s: &str| s.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
-        let (main, chrome) = (code(MAIN), code(CHROME));
+        // Every source file of the program, a new one too.
+        fn read(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let path = e.unwrap().path();
+                if path.is_dir() {
+                    read(&path, out);
+                } else if path.extension().is_some_and(|x| x == "rs") {
+                    let code: Vec<String> = std::fs::read_to_string(&path).unwrap().lines().map(|l| l.split("//").next().unwrap_or("").to_string()).collect();
+                    out.push((path.file_name().unwrap().to_string_lossy().into_owned(), code.join("\n")));
+                }
+            }
+        }
+        let mut files = Vec::new();
+        read(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../unaos/crates/user-aether/src"), &mut files);
+        let file = |name: &str| files.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("no {name}")).1.clone();
+        let (main, chrome, net) = (file("main.rs"), file("chrome.rs"), file("net.rs"));
         let body = |head: &str| {
             let at = main.find(head).unwrap_or_else(|| panic!("no {head}"));
             let rest = &main[at..];
@@ -220,9 +232,27 @@ mod tests {
         once(&chrome, "crate::open_given(app, page, fonts, &target, b\"omnibox\")");
         once(&chrome, "crate::open_given(app, page, fonts, arg, b\"open-arg\")");
         once(&chrome, "crate::net::given(&page.path, &u)");
-        // No other caller: the definitions and the calls above are all there is.
-        assert_eq!((main.matches("net::given(").count(), chrome.matches("net::given(").count()), (1, 1));
-        assert_eq!((main.matches("open_given(").count(), chrome.matches("open_given(").count()), (2, 2));
-        assert_eq!((main.matches("go_to(").count(), chrome.matches("go_to(").count()), (3, 0));
+        // No other caller, in any file: the definitions and the calls above are all there is.
+        let of = |what: &str| {
+            let mut n: Vec<(&str, usize)> = files.iter().map(|(f, s)| (f.as_str(), s.matches(what).count())).filter(|(_, n)| *n > 0).collect();
+            n.sort();
+            n
+        };
+        assert_eq!(of("net::given"), [("chrome.rs", 1), ("main.rs", 1)]);
+        for road in ["net::link", "net::picture", "net::icon"] {
+            assert_eq!(of(road), [("main.rs", 1)], "{road}");
+        }
+        assert_eq!(of("open_given"), [("chrome.rs", 2), ("main.rs", 2)]);
+        assert_eq!(of("follow_link"), [("main.rs", 3)]);
+        assert_eq!(of("go_to("), [("main.rs", 3)]);
+        // Nor by a name that does not say `net::`: imported, renamed, or inside net.rs.
+        for hidden in [" net::{", " net::*", "crate::net::{", "crate::net::*", "net as "] {
+            assert_eq!(of(hidden), [], "{hidden}");
+        }
+        assert_eq!(of("pageaddr"), [("net.rs", 4)]);
+        assert_eq!(net.matches("pageaddr::").count(), 2);
+        for road in ["given(", "link(", "picture(", "icon("] {
+            assert!(!net.contains(road), "net.rs: {road}");
+        }
     }
 }

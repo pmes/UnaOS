@@ -23,8 +23,35 @@ use crate::tokenizer::{Attr, Doctype, State, Tag, Token, Tokenizer, TokenizerOpt
 /// The deepest an element the parser builds lies in its tree (`<html>`, or a child of a parsed fragment's or an outermost
 /// `<template>`'s contents, is at 1), so a walk over a parsed page has bounded depth (AETHERDEEP, LEDGER SR10595; the
 /// cloud's SR2051). Past it a node is attached beside the elements at the bound, in document order: nothing is dropped, as
-/// in Chromium's parser (512 too). The tree API in `dom` has no bound: a script may build a tree of any depth.
+/// in Chromium's parser (512 too), and [`Document::left`] names the element it would have been in. The tree API in `dom` has no bound: a script may build a tree of any depth.
 pub const MAX_TREE_DEPTH: usize = 512;
+
+/// How many open elements a search of their stack looks at, from the newest: an end
+/// tag that closes nothing costs this much and not the page's size. An element further out is not found: its end tag is
+/// ignored, as one that crosses a table cell is.
+const MAX_SEARCH: usize = 512;
+/// The same of the active formatting elements.
+const MAX_FORMATTING_SEARCH: usize = 128;
+
+/// What a search of the stack of open elements asks of each ([`TreeBuilder`]'s `flags`).
+const OPEN: u8 = 1;
+const SPECIAL: u8 = 2;
+/// [`TreeBuilder::reset_insertion_mode`] and foster parenting look at it.
+const STRUCTURE: u8 = 4;
+/// It ends every scope but the table's.
+const BOUNDARY: u8 = 8;
+/// An element of HTML.
+const HTML: u8 = 16;
+
+/// One of 59 bits by an element's name, whatever its case (the five above hold its flags, [`look`]). A search compares names only where the bits meet, and is over at once when no open
+/// element has the bit it wants.
+fn name_bit(name: &str) -> u64 {
+    1 << (name.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b.to_ascii_lowercase() as u32)) % 59)
+}
+/// What a search sees of an open element.
+const fn look(name_bits: u64, flags: u8) -> u64 {
+    name_bits | (flags as u64) << 59
+}
 
 /// Parser options.
 #[derive(Clone, Copy, Debug, Default)]
@@ -286,6 +313,9 @@ const QUIRKY_PUBLIC_PREFIXES: &[&str] = &[
     "-//webtechs//dtd mozilla html//",
 ];
 
+/// The elements that decide the insertion mode (§13.2.4.1), foster parenting's among them.
+const STRUCTURAL: &[&str] = &["html", "head", "body", "frameset", "table", "caption", "colgroup", "tbody", "thead", "tfoot", "tr", "td", "th", "template"];
+
 /// The tree builder: owns the document being built.
 pub struct TreeBuilder {
     pub doc: Document,
@@ -308,6 +338,10 @@ pub struct TreeBuilder {
     pub tokenizer_state: Option<State>,
     /// `option` selectedness (§4.10.10) — needed because the parser's pops drive `selectedcontent` cloning.
     selectedness: BTreeSet<NodeId>,
+    /// A select's selected option, once its list was looked at.
+    selected: BTreeMap<NodeId, NodeId>,
+    /// Whether the document has a `selectedcontent`: without one no option's content is copied.
+    any_selectedcontent: bool,
     /// `option` → cached nearest ancestor `select`.
     option_select: BTreeMap<NodeId, NodeId>,
     /// Set when a `</script>` end tag popped an HTML `script` element in the "text" insertion mode
@@ -317,8 +351,16 @@ pub struct TreeBuilder {
     hosts: BTreeMap<NodeId, NodeId>,
     /// The last insertion target found shallower than [`MAX_TREE_DEPTH`] (a run of characters asks once).
     shallow: Option<NodeId>,
-    /// How many HTML `p` elements are open: with none, "in button scope" needs no scan of the whole stack.
-    open_p: usize,
+    open_templates: usize,
+    /// By node: [`OPEN`] while it is on the stack of open elements, and what it is.
+    flags: Vec<u8>,
+    /// By place on the stack: the element's [`look`]. A search reads these in a row; and how many have each name bit.
+    looks: Vec<u64>,
+    open_bits: [u32; 64],
+    /// The open elements with [`STRUCTURE`], in the stack's order.
+    structure: Vec<NodeId>,
+    /// The last target at the bound, and where [`TreeBuilder::place`] put its content (text asks per character).
+    deep: Option<(NodeId, NodeId)>,
 }
 
 /// What one [`TreeBuilder::step_token`] did.
@@ -354,11 +396,18 @@ impl TreeBuilder {
             root_target: None,
             tokenizer_state: None,
             selectedness: BTreeSet::new(),
+            selected: BTreeMap::new(),
+            any_selectedcontent: false,
             option_select: BTreeMap::new(),
             script_ready: None,
             hosts: BTreeMap::new(),
             shallow: None,
-            open_p: 0,
+            open_templates: 0,
+            flags: Vec::new(),
+            looks: Vec::new(),
+            open_bits: [0; 64],
+            structure: Vec::new(),
+            deep: None,
         }
     }
 
@@ -384,7 +433,7 @@ impl TreeBuilder {
         };
         let root = self.doc.create_element(Namespace::Html, "html", Vec::new());
         self.doc.append(Document::ROOT, root);
-        self.open.push(root);
+        self.push_open(root);
         let frag = self.doc.create(NodeData::DocumentFragment);
         self.root_target = Some(frag);
         if ns == Namespace::Html && local == "template" {
@@ -481,15 +530,54 @@ impl TreeBuilder {
         })
     }
     fn template_in_stack(&self) -> bool {
-        self.open.iter().any(|&n| self.is_html(n, "template"))
+        self.open_templates > 0
     }
 
-    fn scope_boundary(&self, n: NodeId, scope: Scope) -> bool {
-        let Some(e) = self.doc.element(n) else { return false };
-        if scope == Scope::Table {
-            return e.ns == Namespace::Html && is_one_of(&e.local, &["html", "table", "template"]);
+    fn has_flag(&self, n: NodeId, f: u8) -> bool {
+        self.flags.get(n.0).is_some_and(|x| x & f != 0)
+    }
+
+    fn bit_of(&self, n: NodeId) -> u64 {
+        self.doc.element(n).map_or(1, |e| name_bit(&e.local))
+    }
+    /// The [`look`] of an open element.
+    fn look_of(&self, n: NodeId) -> u64 {
+        look(self.bit_of(n), self.flags[n.0])
+    }
+
+    fn push_open(&mut self, n: NodeId) {
+        self.opened(n);
+        self.open.push(n);
+        self.looks.push(self.look_of(n));
+    }
+
+    /// `n` goes on the stack of open elements (anywhere but at its end only a formatting element does).
+    fn opened(&mut self, n: NodeId) {
+        let mut f = OPEN;
+        if self.is_special(n) {
+            f |= SPECIAL;
         }
-        let base = match e.ns {
+        if self.ns(n) == Namespace::Html {
+            f |= HTML;
+        }
+        if self.ends_scope(n) {
+            f |= BOUNDARY;
+        }
+        if self.is_html_one_of(n, STRUCTURAL) {
+            f |= STRUCTURE;
+            self.structure.push(n);
+        }
+        self.open_bits[self.bit_of(n).trailing_zeros() as usize] += 1;
+        self.open_templates += self.is_html(n, "template") as usize;
+        if self.flags.len() <= n.0 {
+            self.flags.resize(self.doc.nodes.len().max(n.0 + 1), 0);
+        }
+        self.flags[n.0] = f;
+    }
+
+    fn ends_scope(&self, n: NodeId) -> bool {
+        let Some(e) = self.doc.element(n) else { return false };
+        match e.ns {
             Namespace::Html => is_one_of(
                 &e.local,
                 &["applet", "caption", "html", "table", "td", "th", "marquee", "object", "select", "template"],
@@ -497,17 +585,36 @@ impl TreeBuilder {
             Namespace::MathMl => is_one_of(&e.local, &["mi", "mo", "mn", "ms", "mtext", "annotation-xml"]),
             Namespace::Svg => is_one_of(&e.local, &["foreignObject", "desc", "title"]),
             _ => false,
-        };
-        base || match scope {
-            Scope::ListItem => e.ns == Namespace::Html && (e.local == "ol" || e.local == "ul"),
-            Scope::Button => e.ns == Namespace::Html && e.local == "button",
-            _ => false,
+        }
+    }
+
+    /// Does the open element `n` end `scope`?
+    fn scope_boundary(&self, n: NodeId, scope: Scope) -> bool {
+        match scope {
+            Scope::Table => self.is_html_one_of(n, &["html", "table", "template"]),
+            Scope::ListItem => self.has_flag(n, BOUNDARY) || self.is_html_one_of(n, &["ol", "ul"]),
+            Scope::Button => self.has_flag(n, BOUNDARY) || self.is_html(n, "button"),
+            _ => self.has_flag(n, BOUNDARY),
         }
     }
 
     /// "has an element in [scope]" for an HTML element named one of `names`.
     fn in_scope_any(&self, names: &[&str], scope: Scope) -> bool {
-        for &n in self.open.iter().rev() {
+        if scope == Scope::Table {
+            // Table parts, tables and templates: all structural, so whatever lies between them is not looked at.
+            let hit = self.structure.iter().rev().find(|&&n| self.is_html_one_of(n, names) || self.scope_boundary(n, scope));
+            return hit.is_some_and(|&n| self.is_html_one_of(n, names));
+        }
+        let wanted = names.iter().fold(0, |m, n| m | name_bit(n));
+        if !self.may_be_open(wanted) {
+            return false;
+        }
+        let ends = match scope {
+            Scope::Button => name_bit("button"),
+            Scope::ListItem => name_bit("ol") | name_bit("ul"),
+            _ => 0,
+        };
+        for n in self.search(wanted | ends, BOUNDARY).map(|i| self.open[i]) {
             if self.is_html_one_of(n, names) {
                 return true;
             }
@@ -517,11 +624,22 @@ impl TreeBuilder {
         }
         false
     }
+    /// False when no open element has a name with one of these bits.
+    fn may_be_open(&self, bits: u64) -> bool {
+        self.open_bits.iter().enumerate().any(|(i, &n)| n > 0 && bits >> i & 1 != 0)
+    }
+    /// The places on the stack, from its end, of the elements with one of the name bits or one of the flags: every other
+    /// element is nothing to the search. [`MAX_SEARCH`] elements are looked at.
+    fn search(&self, bits: u64, flags: u8) -> impl Iterator<Item = usize> + '_ {
+        debug_assert_eq!(self.looks.len(), self.open.len());
+        let wanted = look(bits, flags);
+        self.looks.iter().enumerate().rev().take(MAX_SEARCH).filter(move |(_, l)| *l & wanted != 0).map(|(i, _)| i)
+    }
     fn in_scope(&self, name: &str, scope: Scope) -> bool {
         self.in_scope_any(&[name], scope)
     }
     fn node_in_scope(&self, target: NodeId) -> bool {
-        for &n in self.open.iter().rev() {
+        for &n in self.open.iter().rev().take(MAX_SEARCH) {
             if n == target {
                 return true;
             }
@@ -534,6 +652,7 @@ impl TreeBuilder {
 
     fn pop(&mut self) -> Option<NodeId> {
         let n = self.open.pop()?;
+        self.looks.pop();
         self.popped(n);
         Some(n)
     }
@@ -550,8 +669,11 @@ impl TreeBuilder {
         }
     }
     fn remove_from_stack(&mut self, n: NodeId) {
-        if let Some(i) = self.open.iter().rposition(|&x| x == n) {
+        if self.has_flag(n, OPEN)
+            && let Some(i) = self.open.iter().rposition(|&x| x == n)
+        {
             self.open.remove(i);
+            self.looks.remove(i);
             self.popped(n);
         }
     }
@@ -583,7 +705,7 @@ impl TreeBuilder {
         self.pop_until_html(&["p"]);
     }
     fn close_p_if_in_button_scope(&mut self) {
-        if self.open_p > 0 && self.in_scope("p", Scope::Button) {
+        if self.in_scope("p", Scope::Button) {
             self.close_p();
         }
     }
@@ -594,21 +716,17 @@ impl TreeBuilder {
         let mut target = override_target.unwrap_or_else(|| self.current());
         let mut reference = None;
         if self.foster && self.is_html_one_of(target, &["table", "tbody", "tfoot", "thead", "tr"]) {
-            let last_template = self.open.iter().rposition(|&n| self.is_html(n, "template"));
-            let last_table = self.open.iter().rposition(|&n| self.is_html(n, "table"));
-            match (last_template, last_table) {
-                (Some(tp), tb) if tb.is_none_or(|tb| tp > tb) => target = self.open[tp],
-                (_, None) => return (self.open[0], None),
-                (_, Some(tb)) => {
-                    let table = self.open[tb];
-                    match self.doc.parent(table) {
-                        Some(p) => {
-                            target = p;
-                            reference = Some(table);
-                        }
-                        None => target = self.open[tb - 1],
+            // The newest of the open tables and templates; a table's parent, or what is under it on the stack.
+            match self.structure.iter().rev().find(|&&n| self.is_html_one_of(n, &["table", "template"])).copied() {
+                None => return (self.open[0], None),
+                Some(t) if self.is_html(t, "template") => target = t,
+                Some(table) => match self.doc.parent(table) {
+                    Some(p) => {
+                        target = p;
+                        reference = Some(table);
                     }
-                }
+                    None => target = self.open[self.open.iter().rposition(|&n| n == table).unwrap_or(1).max(1) - 1],
+                },
             }
         }
         if let Some(e) = self.doc.element(target)
@@ -650,16 +768,29 @@ impl TreeBuilder {
         in_contents.unwrap_or(depth)
     }
 
-    /// `loc`, or when a child there would lie deeper than [`MAX_TREE_DEPTH`], the place after the ancestor at the bound.
-    fn place(&mut self, loc: (NodeId, Option<NodeId>)) -> (NodeId, Option<NodeId>) {
+    /// `loc`, or when a child there would lie deeper than [`MAX_TREE_DEPTH`], the place after the ancestor at the bound; and
+    /// the element a child there then leaves ([`Document::left`]).
+    fn place(&mut self, loc: (NodeId, Option<NodeId>)) -> (NodeId, Option<NodeId>, Option<NodeId>) {
         let (mut target, mut reference) = loc;
+        // What is fostered out of a table that left an element left it too.
+        let beside = reference.and_then(|r| self.doc.left(r));
         if self.shallow == Some(target) {
-            return loc;
+            return (target, reference, beside);
+        }
+        // An element placed beside its own stands at the bound itself.
+        if reference.is_none() && self.doc.left(target).is_some() && let Some(p) = self.doc.parent(target) {
+            return (p, None, Some(target));
+        }
+        let left = Some(self.hosts.get(&target).copied().unwrap_or(target));
+        if let (Some((t, at)), None) = (self.deep, reference)
+            && t == target
+        {
+            return (at, None, left);
         }
         let mut depth = self.depth_of(target);
         if depth < MAX_TREE_DEPTH {
             self.shallow = Some(target);
-            return loc;
+            return (target, reference, beside);
         }
         loop {
             let Some(up) = self.up(target) else { break };
@@ -675,7 +806,16 @@ impl TreeBuilder {
                 break;
             }
         }
-        (target, reference)
+        if loc.1.is_none() {
+            self.deep = Some((loc.0, target));
+        }
+        (target, reference, left)
+    }
+
+    /// Puts the new node `n` at [`TreeBuilder::place`]'s answer.
+    fn insert_placed(&mut self, n: NodeId, (target, reference, left): (NodeId, Option<NodeId>, Option<NodeId>)) {
+        self.doc.insert_before(target, n, reference);
+        self.doc.set_left(n, left);
     }
 
     /// Would the adoption agency's move of the furthest block (`open[fb]`, for the formatting element `open[fe]`) take a
@@ -711,10 +851,12 @@ impl TreeBuilder {
     /// Append a deep copy of `src` to `dst`, inside the bound.
     fn clone_into(&mut self, src: NodeId, dst: NodeId) {
         let mut todo = alloc::vec![(src, dst)];
+        let mut of = BTreeMap::new();
         while let Some((src, dst)) = todo.pop() {
             let copy = self.doc.clone_node(src);
-            let (at, _) = self.place((dst, None));
-            self.doc.append(at, copy);
+            let at = self.place((dst, None));
+            self.insert_placed(copy, at);
+            of.insert(src, copy);
             let contents = |d: &Document, n| d.element(n).and_then(|e| e.template_contents);
             let from = todo.len();
             if let (Some(s), Some(c)) = (contents(&self.doc, src), contents(&self.doc, copy)) {
@@ -724,6 +866,7 @@ impl TreeBuilder {
             todo.extend(self.doc.children(src).map(|k| (k, copy)));
             todo[from..].reverse();
         }
+        self.doc.copy_left(&of);
     }
 
     fn convert_attrs(&self, attrs: &[Attr], ns: Namespace) -> Vec<Attribute> {
@@ -753,6 +896,7 @@ impl TreeBuilder {
         if let Some(c) = self.doc.element(id).and_then(|e| e.template_contents) {
             self.hosts.insert(c, id);
         }
+        self.any_selectedcontent |= ns == Namespace::Html && tag.name == "selectedcontent";
         if ns == Namespace::Html && tag.name == "option" && tag.attr("selected").is_some() {
             self.selectedness.insert(id);
         }
@@ -768,14 +912,15 @@ impl TreeBuilder {
     }
 
     fn insert_element_at(&mut self, el: NodeId, loc: (NodeId, Option<NodeId>)) {
-        let (target, reference) = self.place(loc);
+        let at = self.place(loc);
+        let target = at.0;
         if self.doc.parent(el).is_some() || self.doc.is_inclusive_ancestor(el, target) {
             return;
         }
         if matches!(self.doc.data(target), NodeData::Document) && self.doc.document_element().is_some() {
             return;
         }
-        self.doc.insert_before(target, el, reference);
+        self.insert_placed(el, at);
         self.inserted(el);
     }
 
@@ -785,10 +930,7 @@ impl TreeBuilder {
             let loc = self.adjusted_location(None);
             self.insert_element_at(el, loc);
         }
-        if ns == Namespace::Html && tag.name == "p" {
-            self.open_p += 1;
-        }
-        self.open.push(el);
+        self.push_open(el);
         el
     }
 
@@ -805,12 +947,14 @@ impl TreeBuilder {
         if matches!(self.doc.data(target), NodeData::Document) {
             return;
         }
-        let (target, reference) = if self.keeps_text(target) { (target, reference) } else { self.place((target, reference)) };
+        let at = if self.keeps_text(target) { (target, reference, None) } else { self.place((target, reference)) };
+        let (target, reference, left) = at;
         let prev = match reference {
             Some(r) => self.doc.prev_sibling(r),
             None => self.doc.last_child(target),
         };
         if let Some(p) = prev
+            && self.doc.left(p) == left
             && let NodeData::Text(t) = &mut self.doc.node_mut(p).data {
                 t.push(c);
                 return;
@@ -818,21 +962,21 @@ impl TreeBuilder {
         let mut s = String::new();
         s.push(c);
         let t = self.doc.create(NodeData::Text(s));
-        self.doc.insert_before(target, t, reference);
+        self.insert_placed(t, at);
     }
 
     fn insert_comment(&mut self, data: String, override_target: Option<NodeId>) {
         let loc = self.adjusted_location(override_target);
-        let (target, reference) = self.place(loc);
+        let at = self.place(loc);
         let c = self.doc.create(NodeData::Comment(data));
-        self.doc.insert_before(target, c, reference);
+        self.insert_placed(c, at);
     }
 
     fn insert_pi(&mut self, target_name: String, data: String, override_target: Option<NodeId>) {
         let loc = self.adjusted_location(override_target);
-        let (target, reference) = self.place(loc);
+        let at = self.place(loc);
         let c = self.doc.create(NodeData::ProcessingInstruction { target: target_name, data });
-        self.doc.insert_before(target, c, reference);
+        self.insert_placed(c, at);
     }
 
     fn generic_text_element(&mut self, tag: &Tag, state: State) {
@@ -952,9 +1096,32 @@ impl TreeBuilder {
         if last_selected.is_none() && self.select_display_size_is_1(select)
             && let Some(f) = first_enabled {
                 self.selectedness.insert(f);
+                last_selected = Some(f);
                 changed = true;
             }
+        match last_selected {
+            Some(l) => self.selected.insert(select, l),
+            None => self.selected.remove(&select),
+        };
         changed
+    }
+
+    /// The selectedness setting algorithm for a new option `o` of `select`, when it need not look at the others.
+    fn option_joins(&mut self, o: NodeId, select: NodeId) -> bool {
+        if self.selectedness.contains(&o) {
+            let mut cur = o;
+            while cur != select {
+                match self.doc.parent(cur) {
+                    Some(p) if self.doc.next_sibling(cur).is_none() => cur = p,
+                    _ => return false,
+                }
+            }
+            let Some(old) = self.selected.get(&select).copied() else { return false };
+            self.selectedness.remove(&old);
+            self.selected.insert(select, o);
+            return true;
+        }
+        self.selected.contains_key(&select) || self.option_disabled(o) || !self.select_display_size_is_1(select)
     }
 
     /// Returns the nearest select if the selectedcontent is not disabled.
@@ -990,6 +1157,9 @@ impl TreeBuilder {
     }
 
     fn update_select_selectedcontents(&mut self, select: NodeId) {
+        if !self.any_selectedcontent {
+            return;
+        }
         if self.doc.element(select).is_some_and(|e| e.attr("multiple").is_some()) {
             return;
         }
@@ -1024,7 +1194,13 @@ impl TreeBuilder {
                     self.option_select.remove(&el);
                 }
             }
-            if old != new {
+            // A new option that is not selected changes nothing in a select that has a selected one or needs none; a selected
+            // one that is the last takes over. Else the whole list is looked at (once per option: a long list is quadratic).
+            let quick = match (old, new) {
+                (None, Some(s)) => self.option_joins(el, s),
+                _ => false,
+            };
+            if old != new && !quick {
                 for s in [old, new].into_iter().flatten() {
                     self.selectedness_setting(s);
                 }
@@ -1039,9 +1215,16 @@ impl TreeBuilder {
 
     /// An element was popped off (or removed from) the stack of open elements.
     fn popped(&mut self, n: NodeId) {
-        if self.is_html(n, "p") {
-            self.open_p = self.open_p.saturating_sub(1);
+        if self.has_flag(n, STRUCTURE)
+            && let Some(i) = self.structure.iter().rposition(|&x| x == n)
+        {
+            self.structure.remove(i);
         }
+        if self.has_flag(n, OPEN) {
+            self.flags[n.0] = 0;
+            self.open_bits[self.bit_of(n).trailing_zeros() as usize] -= 1;
+        }
+        self.open_templates = self.open_templates.saturating_sub(self.is_html(n, "template") as usize);
         if self.is_html(n, "option") {
             self.update_option_selectedcontents(n);
         }
@@ -1050,12 +1233,12 @@ impl TreeBuilder {
     // ---- active formatting elements ------------------------------------------------------------------------
 
     fn afe_index_of(&self, n: NodeId) -> Option<usize> {
-        self.afe.iter().position(|e| matches!(e, Afe::Element(x, _) if *x == n))
+        self.afe.iter().enumerate().rev().take(MAX_FORMATTING_SEARCH).find(|(_, e)| matches!(e, Afe::Element(x, _) if *x == n)).map(|(i, _)| i)
     }
 
     fn push_afe(&mut self, el: NodeId, tag: &Tag) {
         let mut same = Vec::new();
-        for (i, e) in self.afe.iter().enumerate().rev() {
+        for (i, e) in self.afe.iter().enumerate().rev().take(MAX_FORMATTING_SEARCH) {
             match e {
                 Afe::Marker => break,
                 Afe::Element(_, t) => {
@@ -1079,14 +1262,14 @@ impl TreeBuilder {
         let Some(last) = self.afe.last() else { return };
         match last {
             Afe::Marker => return,
-            Afe::Element(n, _) if self.open.iter().rev().any(|o| o == n) => return,
+            Afe::Element(n, _) if self.has_flag(*n, OPEN) => return,
             _ => {}
         }
         let mut i = self.afe.len() - 1;
         while i > 0 {
             match &self.afe[i - 1] {
                 Afe::Marker => break,
-                Afe::Element(n, _) if self.open.contains(n) => break,
+                Afe::Element(n, _) if self.has_flag(*n, OPEN) => break,
                 _ => i -= 1,
             }
         }
@@ -1118,7 +1301,7 @@ impl TreeBuilder {
         for _ in 0..8 {
             // formattingElement: last element in the AFE after the last marker with this tag name.
             let mut fe_idx = None;
-            for (i, e) in self.afe.iter().enumerate().rev() {
+            for (i, e) in self.afe.iter().enumerate().rev().take(MAX_FORMATTING_SEARCH) {
                 match e {
                     Afe::Marker => break,
                     Afe::Element(n, _) if self.local(*n) == subject => {
@@ -1136,14 +1319,15 @@ impl TreeBuilder {
                 Afe::Element(n, t) => (*n, t.clone()),
                 Afe::Marker => unreachable!(),
             };
-            let Some(fe_stack) = self.open.iter().position(|&n| n == fe) else {
+            if !self.has_flag(fe, OPEN) {
                 self.afe.remove(fe_idx);
                 return;
-            };
+            }
             if !self.node_in_scope(fe) {
                 return;
             }
-            let fb_stack = (fe_stack + 1..self.open.len()).find(|&i| self.is_special(self.open[i]));
+            let Some(fe_stack) = self.open.iter().rposition(|&n| n == fe) else { return };
+            let fb_stack = (fe_stack + 1..self.open.len()).find(|&i| self.has_flag(self.open[i], SPECIAL));
             let Some(fb_stack) = fb_stack else {
                 self.truncate(fe_stack);
                 self.afe.remove(fe_idx);
@@ -1156,7 +1340,7 @@ impl TreeBuilder {
                 self.remove_from_stack(fe);
                 return;
             }
-            self.shallow = None;
+            (self.shallow, self.deep) = (None, None);
             let fb = self.open[fb_stack];
             let common_ancestor = self.open[fe_stack - 1];
             let mut bookmark = fe_idx;
@@ -1181,6 +1365,7 @@ impl TreeBuilder {
                     }
                 let Some(ai) = node_afe else {
                     let removed = self.open.remove(node_idx);
+                    self.looks.remove(node_idx);
                     self.popped(removed);
                     continue;
                 };
@@ -1190,7 +1375,10 @@ impl TreeBuilder {
                 };
                 let new_el = self.create_element_for(&tag, Namespace::Html);
                 self.afe[ai] = Afe::Element(new_el, tag);
+                self.popped(node);
+                self.opened(new_el);
                 self.open[node_idx] = new_el;
+                self.looks[node_idx] = self.look_of(new_el);
                 if last_node == fb {
                     bookmark = ai + 1;
                 }
@@ -1219,34 +1407,37 @@ impl TreeBuilder {
             let bookmark = bookmark.min(self.afe.len());
             self.afe.insert(bookmark, Afe::Element(new_el, fe_tag));
             self.remove_from_stack(fe);
-            if let Some(p) = self.open.iter().position(|&n| n == fb) {
+            if let Some(p) = self.open.iter().rposition(|&n| n == fb) {
+                self.opened(new_el);
                 self.open.insert(p + 1, new_el);
+                self.looks.insert(p + 1, self.look_of(new_el));
             }
         }
     }
 
     fn any_other_end_tag(&mut self, name: &str) {
-        for i in (0..self.open.len()).rev() {
-            let node = self.open[i];
-            if self.is_html(node, name) {
-                self.generate_implied_end_tags(Some(name));
-                self.truncate(i);
-                return;
-            }
-            if self.is_special(node) {
-                return;
-            }
+        let bit = name_bit(name);
+        if !self.may_be_open(bit) {
+            return;
+        }
+        let first = self.search(bit, SPECIAL).find(|&i| self.is_html(self.open[i], name) || self.has_flag(self.open[i], SPECIAL));
+        if let Some(i) = first
+            && self.is_html(self.open[i], name)
+        {
+            self.generate_implied_end_tags(Some(name));
+            self.truncate(i);
         }
     }
 
     // ---- reset the insertion mode appropriately (§13.2.4.1) -------------------------------------------------
 
     fn reset_insertion_mode(&mut self) {
-        let mut i = self.open.len();
+        // The other open elements say nothing here; the first of the stack is `<html>`, which is structural.
+        let mut i = self.structure.len();
         while i > 0 {
             i -= 1;
             let last = i == 0;
-            let node = if last { self.context.unwrap_or(self.open[0]) } else { self.open[i] };
+            let node = if last { self.context.unwrap_or(self.open[0]) } else { self.structure[i] };
             let e = match self.doc.element(node) {
                 Some(e) if e.ns == Namespace::Html => e.local.as_str(),
                 _ => {
@@ -1469,7 +1660,7 @@ impl TreeBuilder {
             Token::StartTag(t) if t.name == "html" => {
                 let el = self.create_element_for(&t, Namespace::Html);
                 self.insert_element_at(el, (Document::ROOT, None));
-                self.open.push(el);
+                self.push_open(el);
                 self.mode = Mode::BeforeHead;
                 Res::Done
             }
@@ -1477,7 +1668,7 @@ impl TreeBuilder {
             t => {
                 let el = self.doc.create_element(Namespace::Html, "html", Vec::new());
                 self.doc.append(Document::ROOT, el);
-                self.open.push(el);
+                self.push_open(el);
                 self.mode = Mode::BeforeHead;
                 Res::Reprocess(t)
             }
@@ -1560,7 +1751,7 @@ impl TreeBuilder {
                     let loc = self.adjusted_location(None);
                     let el = self.create_element_for(&t, Namespace::Html);
                     self.insert_element_at(el, loc);
-                    self.open.push(el);
+                    self.push_open(el);
                     self.tokenizer_state = Some(State::ScriptData);
                     self.orig_mode = self.mode;
                     self.mode = Mode::Text;
@@ -1678,7 +1869,7 @@ impl TreeBuilder {
                 "base" | "basefont" | "bgsound" | "link" | "meta" | "noframes" | "script" | "style" | "template"
                 | "title" => {
                     let head = self.head.expect("head element pointer set");
-                    self.open.push(head);
+                    self.push_open(head);
                     let r = self.in_head(Token::StartTag(t));
                     self.remove_from_stack(head);
                     r
@@ -1747,7 +1938,8 @@ impl TreeBuilder {
         let attrs = self.convert_attrs(&t.attrs, Namespace::Html);
         if let Some(e) = self.doc.element_mut(target) {
             for a in attrs {
-                if !e.attrs.iter().any(|b| b.ns == a.ns && b.local == a.local) {
+                // Each tag's names are compared with all there are: no page needs a thousand on its root.
+                if e.attrs.len() < 1024 && !e.attrs.iter().any(|b| b.ns == a.ns && b.local == a.local) {
                     e.attrs.push(a);
                 }
             }
@@ -1813,25 +2005,18 @@ impl TreeBuilder {
             }
             "li" | "dd" | "dt" => {
                 self.frameset_ok = false;
-                for i in (0..self.open.len()).rev() {
-                    let node = self.open[i];
-                    let hit = if name == "li" {
-                        self.is_html(node, "li").then_some("li")
-                    } else if self.is_html(node, "dd") {
-                        Some("dd")
-                    } else if self.is_html(node, "dt") {
-                        Some("dt")
-                    } else {
-                        None
-                    };
-                    if let Some(h) = hit {
-                        self.generate_implied_end_tags(Some(h));
-                        self.pop_until_html(&[h]);
-                        break;
-                    }
-                    if self.is_special(node) && !self.is_html_one_of(node, &["address", "div", "p"]) {
-                        break;
-                    }
+                let names: &[&str] = if name == "li" { &["li"] } else { &["dd", "dt"] };
+                let bits = names.iter().fold(0, |m, n| m | name_bit(n));
+                let hit = |n: NodeId| names.iter().copied().find(|h| self.is_html(n, h));
+                let ends = |n: NodeId| self.has_flag(n, SPECIAL) && !self.is_html_one_of(n, &["address", "div", "p"]);
+                let first = if self.may_be_open(bits) {
+                    self.search(bits, SPECIAL).map(|i| self.open[i]).find(|&n| hit(n).is_some() || ends(n)).and_then(hit)
+                } else {
+                    None
+                };
+                if let Some(h) = first {
+                    self.generate_implied_end_tags(Some(h));
+                    self.pop_until_html(&[h]);
                 }
                 self.close_p_if_in_button_scope();
                 self.insert_html(&t);
@@ -1852,7 +2037,7 @@ impl TreeBuilder {
             }
             "a" => {
                 let mut existing = None;
-                for e in self.afe.iter().rev() {
+                for e in self.afe.iter().rev().take(MAX_FORMATTING_SEARCH) {
                     match e {
                         Afe::Marker => break,
                         Afe::Element(n, _) if self.local(*n) == "a" => {
@@ -2724,20 +2909,21 @@ impl TreeBuilder {
                     self.pop();
                     return Res::Done;
                 }
-                let mut i = self.open.len() - 1;
-                loop {
-                    if i == 0 {
-                        return Res::Done;
-                    }
-                    let node = self.open[i];
-                    if self.local(node).to_ascii_lowercase() == t.name {
+                if self.open.len() == 1 {
+                    return Res::Done;
+                }
+                // The nearest of that name closes, unless an element of HTML is nearer: then the rules of HTML apply.
+                let named = |n: NodeId| self.ns(n) != Namespace::Html && self.local(n).eq_ignore_ascii_case(&t.name);
+                let first = self.search(name_bit(&t.name), HTML).find(|&i| self.has_flag(self.open[i], HTML) || named(self.open[i]));
+                match first {
+                    None => Res::Done,
+                    Some(i) if named(self.open[i]) => {
                         self.truncate(i);
-                        return Res::Done;
+                        Res::Done
                     }
-                    i -= 1;
-                    if self.ns(self.open[i]) == Namespace::Html {
+                    Some(_) => {
                         let mode = self.mode;
-                        return self.step(mode, Token::EndTag(t));
+                        self.step(mode, Token::EndTag(t))
                     }
                 }
             }

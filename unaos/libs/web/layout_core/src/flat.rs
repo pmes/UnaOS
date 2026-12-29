@@ -1,7 +1,11 @@
 //! AETHERDEEP (LEDGER SR10595): what lies past [`crate::Host::MAX_BOX_DEPTH`]. The box builder lays such an element beside
-//! its DOM parent's box, not in it ([`LayoutTree`]'s `flat`: each such box and its DOM parent's box, parents first). Every
-//! walk inherits down the BOX tree, so [`carry`] writes onto the box what its DOM parent would have handed it, and keeps
-//! what is not rendered under that parent not rendered. [`undo`] takes it back before a restyle folds.
+//! its DOM parent's box, not in it ([`LayoutTree`]'s `flat`: each such box and its DOM parent's box, parents first), and so
+//! what the parser placed beside its element ([`DomNode::left`]). Every walk inherits down the BOX tree, so [`carry`]
+//! writes onto the box what its DOM parent would have handed it, and keeps what is not rendered under that parent not
+//! rendered. [`undo`] takes it back before a restyle folds.
+//!
+//! The rule: at the limit a page may lose its layout, and even content; it never shows what it hid. An effect of the
+//! parent's on what is in it that this box cannot keep ([`conceals`]) takes the box away.
 
 use crate::prelude::*;
 use crate::tree::{inherit_run, root_font_size, ua_colours, ua_underline_style, LayoutTree, TextRun};
@@ -126,7 +130,12 @@ pub(crate) fn carry<H: Host>(tree: &mut LayoutTree<H>) {
         (p.font_size, p.font_size_rel) = (Some(run.font_size), None);
         p.weight = Some(FontWeight::Abs(run.weight));
         (p.italic, p.family, p.white_space, p.rtl) = (Some(run.italic), Some(run.family), Some(run.mode.white_space), Some(run.mode.rtl));
-        if from.paint.hidden == Some(true) {
+        if p.hidden.is_none() {
+            p.hidden = from.paint.hidden;
+        }
+        // `visibility: visible` shows again what a hidden ancestor hides. `hidden` is also what an `opacity` says, so an
+        // element with one of its own, or under one of 0, stays hidden.
+        if from.paint.hidden == Some(true) && (own.opacity.is_some() || from.paint.opacity.is_some_and(|o| o <= 0.0)) {
             p.hidden = Some(true);
         }
         if let Some(o) = from.paint.opacity.filter(|&o| o < 1.0) {
@@ -216,34 +225,74 @@ fn ua_list(tag: &str) -> Option<u8> {
     }
 }
 
-/// Whether nothing inside box `id` can be seen: `display: none`, and the ways a page hides content by an ancestor's
-/// geometry, which the content no longer has here (a clipping box at most a pixel wide or high, a `clip-path`, a scale of
-/// zero, a place far off the page). Where it cannot be told, hidden: content must never show because it is nested deep.
+/// Whether what is in box `id` is not drawn beside it: the box is not rendered, or moves, clips or filters its content in a
+/// way that may be how the page hides it (a drawer 300 px off the edge, a slide clipped away, a blur) and that a box beside
+/// it does not get. What only nudges, and what a person could scroll to, is let through.
 fn conceals<H: Host>(tree: &LayoutTree<H>, id: NodeId, p: &PaintStyle<H>) -> bool {
+    use taffy::style::CompactLength;
+    const NUDGE: f32 = 4.0;
+    // Margins move columns and gutters on ordinary pages.
+    const GUTTER: f32 = 32.0;
     const FAR: f32 = 500.0;
-    let Ok(st) = tree.taffy.style(id) else { return false };
-    if st.display == Display::None || matches!(p.clip_path, Some(Some(_))) {
+    let Ok(st) = tree.taffy.style(id) else { return true };
+    // Pixels, or a fraction; a `calc()` of both says neither and is taken for one that hides.
+    let px_pct = |raw: CompactLength| match raw.tag() {
+        CompactLength::LENGTH_TAG => (Some(raw.value()), None),
+        CompactLength::PERCENT_TAG => (None, Some(raw.value())),
+        CompactLength::AUTO_TAG => (None, None),
+        _ => (None, Some(-1.0)),
+    };
+    if st.display == Display::None
+        || matches!(p.clip_path, Some(Some(_)))
+        || matches!(p.filter, Some(Some(_)))
+        || p.mask_image.as_deref().is_some_and(|m| m != "none")
+        || p.line_clamp.is_some_and(|n| n & !crate::css::CLAMP_WEBKIT_BOX != 0)
+        || p.z_index.flatten().is_some_and(|z| z < 0)
+    {
         return true;
     }
     if p.clip == Some(true) {
-        let tiny = |d: Dimension| (d.tag() == taffy::style::CompactLength::LENGTH_TAG && d.value() <= 1.0) || (d.tag() == taffy::style::CompactLength::PERCENT_TAG && d.value() <= 0.0);
-        if [st.size.width, st.size.height].into_iter().any(tiny) {
-            return true;
+        let axes = p.overflow.unwrap_or([crate::scroll::HIDDEN; 2]);
+        let sizes = [
+            (axes[0], st.size.width.into_raw()),
+            (axes[1], st.size.height.into_raw()),
+            (axes[0], st.max_size.width.into_raw()),
+            (axes[1], st.max_size.height.into_raw()),
+        ];
+        for (axis, size) in sizes {
+            let scrolls = matches!(axis, crate::scroll::SCROLL | crate::scroll::AUTO);
+            match px_pct(size) {
+                (Some(px), _) if !scrolls || px <= 1.0 => return true,
+                (_, Some(part)) if (!scrolls && part < 1.0) || part <= 0.0 => return true,
+                _ => {}
+            }
         }
-        let max = |d: LengthPercentageAuto| !d.is_auto() && d.into_raw().value() <= if d.into_raw().tag() == taffy::style::CompactLength::LENGTH_TAG { 1.0 } else { 0.0 };
-        if [st.max_size.width, st.max_size.height].into_iter().any(max) {
+        if st.aspect_ratio.is_some() {
             return true;
         }
     }
-    let far = |v: LengthPercentageAuto| {
-        let raw = v.into_raw();
-        (raw.tag() == taffy::style::CompactLength::LENGTH_TAG && raw.value() <= -FAR) || (raw.tag() == taffy::style::CompactLength::PERCENT_TAG && raw.value() <= -1.0)
+    // A sticky box's insets are where it stops, not where it is.
+    if p.position_kind.is_some_and(|k| k != 0 && k != 4) {
+        let moved = |v: LengthPercentageAuto| match px_pct(v.into_raw()) {
+            (Some(px), _) => px.abs() > NUDGE,
+            (_, Some(part)) => part != 0.0,
+            _ => false,
+        };
+        if [st.inset.left, st.inset.right, st.inset.top, st.inset.bottom].into_iter().any(moved) {
+            return true;
+        }
+    }
+    let margin = |v: LengthPercentageAuto| match px_pct(v.into_raw()) {
+        (Some(px), _) => px < -GUTTER || px >= FAR,
+        (_, Some(part)) => part < 0.0 || part >= 1.0,
+        _ => false,
     };
-    if [st.inset.left, st.inset.right, st.inset.top, st.inset.bottom, st.margin.left, st.margin.top].into_iter().any(far) {
+    if [st.margin.left, st.margin.right, st.margin.top, st.margin.bottom].into_iter().any(margin) {
         return true;
     }
-    p.transform.iter().flatten().chain([&p.tf_translate, &p.tf_scale].into_iter().flatten()).any(|t| match t {
-        TransformOp::Translate(x, y) => [x, y].into_iter().any(|l| l[0].abs() >= FAR || l[1].abs() >= 1.0),
-        TransformOp::Matrix(m) => m[0] * m[3] - m[1] * m[2] == 0.0 || m[4].abs() >= FAR || m[5].abs() >= FAR,
+    p.transform.iter().flatten().chain([&p.tf_translate, &p.tf_rotate, &p.tf_scale].into_iter().flatten()).any(|t| match t {
+        TransformOp::Translate(x, y) => [x, y].into_iter().any(|l| l[0].abs() > NUDGE || l[1] != 0.0),
+        // Moved, or scaled to under half its size each way.
+        TransformOp::Matrix(m) => (m[0] * m[3] - m[1] * m[2]).abs() < 0.25 || m[4].abs() > NUDGE || m[5].abs() > NUDGE,
     })
 }
