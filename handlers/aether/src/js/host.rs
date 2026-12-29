@@ -79,7 +79,7 @@ pub fn fetch_script(url: &str, module: bool, crossorigin: Option<&str>, integrit
             redirect: "follow".into(),
             timeout_ms: 10_000,
         };
-        let r = std::thread::spawn(move || -> Result<String, String> {
+        let r = std::thread::spawn(move || -> Result<(String, bool), String> {
             let ex = crate::api::fetch::policed_send(&req, &ctx)?;
             let status = ex.resp.status().as_u16();
             if !(200..300).contains(&status) {
@@ -95,12 +95,17 @@ pub fn fetch_script(url: &str, module: bool, crossorigin: Option<&str>, integrit
                     crate::security::refusal("sri", &req.url, &format!("Failed to find a valid digest in the 'integrity' attribute for resource '{}': {e}. The resource has been blocked.", req.url), None)
                 })?;
             }
-            Ok(String::from_utf8_lossy(&bytes).into_owned())
+            Ok((String::from_utf8_lossy(&bytes).into_owned(), opaque))
         })
         .join()
         .map_err(|_| "fetch thread panicked".to_string())?;
         crate::security::drain();
-        return r;
+        return r.map(|(text, opaque)| {
+            if opaque {
+                super::muted::add(url); // SR2015
+            }
+            text
+        });
     }
     Err(format!("unsupported script URL scheme: {url}"))
 }
@@ -201,7 +206,8 @@ pub fn fetch_worker_script_full(url: &str, ctx: &crate::security::RequestContext
         if !(200..300).contains(&status) {
             return Err(format!("HTTP {status} for {}", req.url));
         }
-        let ctype = ex.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.clone()).unwrap_or_default();
+        // From the answer itself: an opaque one shows no field (SR2015: `importScripts` of another site was refused for want of it).
+        let ctype = ex.resp.headers().iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.to_string()).unwrap_or_default();
         if !is_javascript_mime(&ctype) {
             let essence = ctype.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
             return Err(crate::security::refusal(
@@ -211,15 +217,22 @@ pub fn fetch_worker_script_full(url: &str, ctx: &crate::security::RequestContext
                 None,
             ));
         }
+        let mut headers = ex.headers;
+        if ex.kind == "opaque" {
+            headers.push((OPAQUE.into(), String::new())); // SR2015
+        }
         let bytes = ex.resp.bytes().map_err(|e| e.to_string())?;
         if bytes.len() > 4 * 1024 * 1024 {
             return Err(format!("{}: script larger than 4 MiB", req.url));
         }
-        Ok((String::from_utf8_lossy(&bytes).into_owned(), ctype, ex.headers))
+        Ok((String::from_utf8_lossy(&bytes).into_owned(), ctype, headers))
     })
     .join()
     .map_err(|_| "fetch thread panicked".to_string())?
 }
+
+/// Among a worker script's fields: it came from another origin without CORS. No answer can have a field of this name.
+pub const OPAQUE: &str = ":opaque";
 
 /// A refusal string (`security::ERR_PREFIX` message `\u{1}` event) as its message alone.
 pub fn refusal_message(e: &str) -> String {
@@ -262,7 +275,7 @@ impl Host for AetherHost {
         crate::security::reach::script(&resolved, true)?; // SR2044
         crate::security::module_import_allowed(&resolved)?;
         // A module already in the page's pre-fetched set needs no request.
-        if let Some(src) = super::page(|p| p.script_sources.get(&resolved).cloned()) {
+        if let Some(src) = super::muted::fetched_ahead(&resolved, true) {
             return Ok((resolved, src));
         }
         self.modules_fetched += 1;
@@ -292,6 +305,10 @@ impl Host for AetherHost {
         if operation == 1 {
             super::rejection_handled(promise);
         }
+    }
+
+    fn muted_script(&self, file: &str) -> bool {
+        super::muted::is(file)
     }
 
     fn has_import_meta_resolve(&self) -> bool {

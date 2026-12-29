@@ -45,7 +45,7 @@
 //! per-task instruction budget turns a runaway script into a reported, uncatchable termination.
 
 /// AETHERAPIS (SR145): HTML §6.4 user activation (sticky, transient, history-action).
-pub mod activation;
+pub mod activation; pub(crate) mod muted;
 // AETHERSTYLE3B (SR115): the Web Animations API and the typed transition / animation events.
 pub mod animations;
 /// AETHERAPIS (SR145): the Clipboard API over the shell's clipboard seam.
@@ -317,7 +317,7 @@ pub(crate) struct PageState {
     /// Uncaught errors seen (for diagnostics and tests).
     pub errors: Vec<String>,
     /// Pre-fetched external script sources by absolute URL.
-    pub script_sources: HashMap<String, String>,
+    pub script_sources: HashMap<String, String>, pub muted: std::collections::HashSet<String>, // SR2015
     pub inline_module_seq: u32,
     /// Console lines (level, text) — kept for tests and the headless report.
     pub console: Vec<(u8, String)>,

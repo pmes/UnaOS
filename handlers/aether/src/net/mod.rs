@@ -808,8 +808,21 @@ pub(crate) fn inline_style_blocks(html: &str) -> Vec<String> {
 }
 
 /// Text of a subresource (a sheet or a script): success status, 10 MB cap, UTF-8.
+/// A script of the page. One that a redirect took to another origin is left to the page, which knows then whose it is (SR2015).
+async fn fetch_script_p(url: &str, partition: Option<&str>, ctx: RequestContext) -> Result<String> {
+    let response = get(url, Priority::Script, partition, ctx).await.context("Connection failure")?;
+    let origin = crate::security::origin::Origin::of;
+    if !origin(&response.url().to_string()).same_origin(&origin(url)) {
+        anyhow::bail!("redirected to another origin");
+    }
+    text_of(response).await
+}
+
 async fn fetch_text_p(url: &str, pri: Priority, partition: Option<&str>, ctx: RequestContext) -> Result<String> {
-    let response = get(url, pri, partition, ctx).await.context("Connection failure")?;
+    text_of(get(url, pri, partition, ctx).await.context("Connection failure")?).await
+}
+
+async fn text_of(response: http::Response) -> Result<String> {
     if !response.status().is_success() {
         anyhow::bail!("HTTP Error: {}", response.status());
     }
@@ -1033,7 +1046,7 @@ fn start(load: Load, partition: Option<String>, sw: Option<crate::workers::sw::S
                 Loaded::Sheet(i, u, r)
             }
             Load::Script(u) => {
-                let r = fetch_text_p(&u, Priority::Script, p, ctx).await;
+                let r = fetch_script_p(&u, p, ctx).await;
                 Loaded::Script(u, r)
             }
             Load::Font(u) => {
@@ -1111,6 +1124,10 @@ pub async fn fetch_page_from(input: &str, from: &Initiator) -> Result<Page> {
     let anonymous = anonymous_scripts(&base, &html);
     let mut script_slots: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
     for (slot, u) in external {
+        let own = crate::security::origin::Origin::of(&base).same_origin(&crate::security::origin::Origin::of(&u));
+        if !own && anonymous.contains(&u) {
+            continue; // SR2015: the page asks for it, with CORS
+        }
         script_slots.entry(u.clone()).or_default().push(slot);
         loader.push(Load::Script(u));
     }

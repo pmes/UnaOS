@@ -937,6 +937,9 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   absent and unreadable are one to the page, and only the console names the file. No link or script takes the tab to a file either,
   unless the page is one. AETHER.ELF runs no script and has no SVG library; it shows a file's picture and follows a link to a file
   for a page of the web, and nothing goes back to that page (AETHER-ELF-FILE-REACH).
+- [x] **An error in another site's script is not the page's to read (AETHER-SCRIPT-MUTED-ERRORS, LEDGER SR2015): cured, unflown.**
+  What came without CORS is muted (`js/muted.rs`): "Script error." and nothing else, no rejection, in a page and in a worker. A script
+  the shell fetched ahead, which was asked for without CORS, answers a plain `<script src>` alone and no module or `import()`.
 - [x] **A page opens a tab only by an act of the person's (AETHER-NEW-TAB, LEDGER SR1949, SR1950).** One rule for a link, a form,
   `window.open`, the middle button and Ctrl (`js/frames_tab.rs`): a press or a key in that very document within five seconds, one tab
   for each, nothing from behind another tab, `http:` and `https:` alone. A frame in an engine of its own sends an address

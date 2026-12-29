@@ -343,11 +343,11 @@ fn inline_text(el: usize) -> String {
 /// checked by the caller).
 fn fetch_source(url: &str, el: usize, kind: ScriptKind) -> Result<String, String> {
     crate::security::reach::script(url, kind == ScriptKind::Module)?; // SR2044
-    if let Some(s) = page(|p| p.script_sources.get(url).cloned()) {
+    let crossorigin = attr_value(el, "crossorigin");
+    if let Some(s) = super::muted::fetched_ahead(url, kind == ScriptKind::Module || crossorigin.is_some()) { // SR2015
         super::timeline::note_resource(url, "script", s.len()); // AETHERWPT3 (SR138): Resource Timing §4.6
         return Ok(s);
     }
-    let crossorigin = attr_value(el, "crossorigin");
     let integrity = attr_value(el, "integrity").unwrap_or_default();
     let r = super::host::fetch_script(url, kind == ScriptKind::Module, crossorigin.as_deref(), &integrity);
     if let Ok(s) = &r {

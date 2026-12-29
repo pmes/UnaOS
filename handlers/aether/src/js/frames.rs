@@ -1344,7 +1344,7 @@ fn run_scripts(vm: &mut Vm, id: ContextId, doc: usize) {
         }
         let (src, external) = match dom::attr_value(el, "src") {
             Some(v) => {
-                let fetched = dom::resolve_url(doc, &v).map(|u| match page(|p| p.script_sources.get(&u).cloned()) {
+                let fetched = dom::resolve_url(doc, &v).map(|u| match crate::js::muted::fetched_ahead(&u, false) {
                     Some(t) => crate::security::reach::script(&u, false).map(|()| t),
                     None => crate::js::host::fetch_script_text(&u),
                 });
