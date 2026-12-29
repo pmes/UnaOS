@@ -103,6 +103,31 @@ mod surfaceid_tests {
         // An unrouted face takes every surface's pointer.
         assert!(face().takes(&on(7, SMessage::BrowserMouseMove(1.0, 1.0, 0))));
     }
+
+    /// BUS-SURFACE-FACTS (LEDGER SR2055): a Surface's state and a wheel's notch before its scroll are nothing to this face: the
+    /// scroll does what it does without them, pixel for pixel.
+    #[test]
+    fn surface_facts_are_ignored() {
+        let facts = |n: u32| {
+            [
+                SMessage::SurfaceState { url: SURFACE.into(), shown: true, focused: false, pointer: true },
+                SMessage::SurfaceNotch { dx: 0.0, dy: -1.0, surface: n },
+            ]
+        };
+        let seen = |f: &mut Face| format!("{:?}", f.frames());
+        for n in [0, 1] {
+            let (mut plain, mut told) = (face().on_surface(n), face().on_surface(n));
+            let still = seen(&mut plain);
+            assert!(facts(n).iter().all(|m| !told.on(m)));
+            assert_eq!(seen(&mut told), still);
+            let scroll = on(n, SMessage::BrowserScroll(0.0, -WHEEL_STEP, 0));
+            assert!(plain.on(&scroll) && told.on(&scroll));
+            assert!(facts(n).iter().all(|m| !told.on(m)));
+            let moved = seen(&mut plain);
+            assert_ne!(moved, still, "the scroll moves the picture");
+            assert_eq!(seen(&mut told), moved);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
