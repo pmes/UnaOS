@@ -9,7 +9,7 @@ mod common;
 mod sizes_kit;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use thumb_core::{Caps, Kind, make};
+use thumb_core::{Caps, Kind, Thumb, make};
 use sizes_kit::within;
 
 #[global_allocator]
@@ -34,7 +34,15 @@ fn a_sound_of_a_real_rate_is_drawn() {
 }
 
 #[test]
-#[ignore = "SR2073 open: a window of the strip is sized by the rate the file says"]
 fn a_window_is_held_to_its_bytes() {
     within("a_window_is_held_to_its_bytes", 20, 64, || wav(u32::MAX), strip);
+}
+
+/// SR2077: the last rate that is drawn, and the first that shows its length alone.
+#[test]
+fn a_strip_ends_at_the_stated_rate() {
+    let of = |rate| make(Kind::Sound, Arc::new(wav(rate)), &Caps::HOST, &Arc::new(AtomicBool::new(false)), &mut common::TestHost::new());
+    assert!(matches!(of(thumb_core::strip::MAX_RATE), Thumb::Strip { .. }));
+    assert!(matches!(of(thumb_core::strip::MAX_RATE + 1), Thumb::Length(_)));
+    assert!(matches!(of(u32::MAX), Thumb::Length(_)));
 }
