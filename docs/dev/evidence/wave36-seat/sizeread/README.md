@@ -154,3 +154,35 @@ Read and bounded: VP9 refuses a reference past twice or under a sixteenth of the
 drops the held pictures when the size changes and refuses anything but 4:2:0 at 8 bits; every reference index is looked up, not indexed.
 Nesting: none recurses by the file; VP9's partition tree goes by block size. h264_core's mb.rs, cavlc.rs and cabac.rs, vp9_core's modeinfo.rs,
 intra.rs and loopfilter.rs and vp8_core's predict.rs were searched for sizes and not read line by line.
+
+## svg_core, pdf_core, thumb_core; mesh_core, step_core; probe_core, trackcolour_core, zip_core
+
+Run: `cargo test -p svg_core --test sizes_svg -- --ignored`, and the same for pdf, thumb, mesh and step. Red as committed: `papers-red-dev.txt`
+and `papers-red-release-like.txt` (10 of 10 in both). "hang" means stopped at 10 s (5 s for the PLY).
+
+| row | place | field | file | ceiling | what happens | test |
+|---|---|---|---|---|---|---|
+| SR2073 | svg_core render.rs:463 (box), :1234 (paint) | use of a use | 2,374 B | 64 MiB | hang | a_use_of_uses_is_bounded |
+| SR2073 | svg_core stroke.rs:147 | stroke-dasharray by the path's length | 121 B | 256 MiB | abort | a_long_line_of_short_dashes_is_bounded |
+| SR2073 | pdf_core render/mod.rs:638 | form of a form | 2,580 B | 64 MiB | hang | a_form_of_forms_is_bounded |
+| SR2073 | pdf_core filters/jbig2.rs:770 | SBNUMINSTANCES | 228 B | 64 MiB | hang | a_text_region_is_held_to_its_bytes |
+| SR2073 | pdf_core xref.rs:314 | the word trailer | 2,097,161 B | 256 MiB | hang, the file's length squared | a_trailer_each_eight_bytes_is_linear |
+| SR2073 | thumb_core strip.rs:142 | nSamplesPerSec | 1,048,620 B | 64 MiB | abort, 34 GB asked | a_window_is_held_to_its_bytes |
+| SR2074 | mesh_core threemf.rs:237 | components | 381 B | 256 MiB | abort | a_part_of_parts_is_bounded |
+| SR2074 | mesh_core threemf.rs:256 | components, one deep in the next | 534,211 B | 512 MiB | stack overflow | a_chain_of_parts_does_not_end_the_stack |
+| SR2074 | mesh_core ply.rs:137 | element count | 158 B | 32 MiB | hang | an_element_of_nothing_is_not_counted |
+| SR2074 | step_core read.rs:661, :676, :736 | the lists of a shell, a face and a loop | 65,846 B | 256 MiB | abort | a_list_of_the_same_thing_is_bounded |
+
+Who reaches them, by reading. svg_core: the kernel under `svg` (UNAOS_SVG, by pixel_core), Aether, Facet. pdf_core: Aether on both faces
+(AETHER.ELF links it) and Matrix's previews; a preview is drawn within bounds (a clock, a cap on dashes and on images), and there the watch stops a
+form, while the JBIG2 region and the trailers are reached with no watch. thumb_core: Matrix. mesh_core and step_core: Vug. None but svg_core is in
+the kernel.
+
+Read and not tested: `svg_core::MAX_DIM` is 16,384 a side, so a 100-byte SVG drawn at its own size asks 1 GB; a PDF's image may be 256 MB decoded, each
+time it is drawn; a 3MF's XML may inflate to 512 MB; the chord and the radius decide how many pieces brep_core cuts an arc into (tess.rs:85),
+with no cap. probe_core (linked by the kernel) was read whole but for frame.rs's accessors: a record's length is held to the bytes before they are
+copied. No finding. trackcolour_core and zip_core were read whole: `zip_core` reserves the smaller of the stated size and 64 MiB before a byte is
+inflated. No finding tested.
+Nesting: XML 256, SVG 48, PDF objects 64, PDF functions 8, colour spaces 8, STEP parameters 64: all have a depth. 3MF components have none (SR2074).
+Not read line by line: svg_core's fe.rs, filter.rs, text.rs and css.rs, pdf_core's font, jpx, ccitt, crypt, sig, annots and write files, step_core's
+read.rs past its lists; they were searched for loops and allocations sized by a field.
