@@ -18,7 +18,7 @@
 
 use alloc::vec::Vec;
 
-use crate::{Error, Format, Image};
+use crate::{Budget, Error, Format, Image};
 
 enum Kind {
     Still,
@@ -60,11 +60,17 @@ impl<B: AsRef<[u8]>> Animation<B> {
     /// Parse `bytes` and composite frame 0 (so a file whose first frame fails is refused here, the way
     /// [`crate::decode`] refuses it, and an APNG whose animation is unusable becomes its still).
     pub fn new(owner: B) -> Result<Self, Error> {
+        Self::new_within(owner, &Budget::DEFAULT)
+    }
+
+    /// PIXELSIZE (SR10620): [`Animation::new`] with one canvas (never the frame count's worth) and what each frame's
+    /// decode holds within `budget`; a later frame past it ends the animation with [`Error::TooLarge`].
+    pub fn new_within(owner: B, budget: &Budget) -> Result<Self, Error> {
         let bytes = owner.as_ref();
         let (kind, w, h, lp, n, d, still, icc) = match crate::sniff(bytes).ok_or(Error::UnknownFormat)? {
             Format::Gif => {
                 let (n, lp) = crate::gif::scan(bytes);
-                let mut s = crate::gif::Stepper::new(bytes)?;
+                let mut s = crate::gif::Stepper::new(bytes, budget)?;
                 let d = match s.step(bytes) {
                     Some(r) => r?,
                     None => return Err(Error::Malformed("gif without an image")),
@@ -74,31 +80,34 @@ impl<B: AsRef<[u8]>> Animation<B> {
             }
             Format::WebP => match crate::webp::animation_start(bytes) {
                 Some((p, end, w, h)) => {
-                    let mut s = crate::webp::Stepper::new(bytes, p, end, w, h)?;
+                    let mut s = crate::webp::Stepper::new(bytes, p, end, w, h, budget)?;
                     let d = s.step(bytes).ok_or(Error::Malformed("webp animation without an ANMF frame"))??;
                     let (n, lp) = (s.listed(), s.loop_count());
                     // KERNEL-ANIM-ICC (B974): `decode`'s rule — ICCP directly after a first-chunk VP8X carrying the ICC flag.
-                    let icc = if bytes.get(12..16) == Some(&b"VP8X"[..]) && bytes.get(20).is_some_and(|f| f & 0x20 != 0) { crate::webp::iccp_after(bytes, p, end) } else { None };
+                    let icc = if bytes.get(12..16) == Some(&b"VP8X"[..]) && bytes.get(20).is_some_and(|f| f & 0x20 != 0) { crate::webp::iccp_after(bytes, p, end)? } else { None };
                     (Kind::WebP(s), w, h, lp, n, d, None, icc)
                 }
-                None => still(crate::decode_webp(bytes)?),
+                None => still(crate::webp::decode(bytes, budget)?),
             },
             Format::Png => {
-                let p = crate::png::parse(bytes)?;
+                let mut p = crate::png::parse(bytes, budget)?;
                 match crate::png::ApngStepper::new(&p)? {
                     Some(mut s) => match s.step(&p) {
                         Some(r) => {
                             let d = r?;
                             let (w, h, n, lp) = (p.width(), p.height(), crate::png::ApngStepper::listed(&p), s.loop_count());
-                            let icc = p.icc().map(|x| x.to_vec()); // KERNEL-ANIM-ICC (B974)
+                            let icc = p.take_icc(); // KERNEL-ANIM-ICC (B974)
                             (Kind::Apng(p, s), w, h, lp, n, d, None, icc)
                         }
-                        None => still(p.still()?),
+                        None => {
+                            drop(s);
+                            still(p.still()?)
+                        }
                     },
                     None => still(p.still()?),
                 }
             }
-            _ => still(crate::decode(bytes)?),
+            _ => still(crate::decode_within(bytes, budget)?),
         };
         let mut a = Animation {
             bytes: owner,
@@ -236,9 +245,14 @@ impl<B: AsRef<[u8]>> Animation<B> {
 /// `frames: None`, `loop_count: None`. For the paths that show one picture of a file (wallpaper,
 /// Quarry thumbnails) — they never pay for frames 1..N. Non-animated formats are `decode` itself.
 pub fn decode_first_frame(bytes: &[u8]) -> Result<Image, Error> {
+    decode_first_frame_within(bytes, &Budget::DEFAULT)
+}
+
+/// PIXELSIZE (SR10620): [`decode_first_frame`] within `budget`: one frame is made, so one is counted.
+pub fn decode_first_frame_within(bytes: &[u8], budget: &Budget) -> Result<Image, Error> {
     match crate::sniff(bytes) {
         Some(Format::Gif | Format::WebP | Format::Png) => {
-            let a = Animation::new(bytes)?;
+            let a = Animation::new_within(bytes, budget)?;
             let (w, h, icc) = (a.width, a.height, a.icc); // KERNEL-ANIM-ICC (B974): the profile kept (a still WebP's ICCP was dropped here)
             let rgba = match a.kind {
                 Kind::Still => a.still,
@@ -249,7 +263,7 @@ pub fn decode_first_frame(bytes: &[u8]) -> Result<Image, Error> {
             Ok(Image::still(w, h, rgba).with_icc(icc))
         }
         _ => {
-            let mut img = crate::decode(bytes)?;
+            let mut img = crate::decode_within(bytes, budget)?;
             img.frames = None;
             img.loop_count = None;
             Ok(img)

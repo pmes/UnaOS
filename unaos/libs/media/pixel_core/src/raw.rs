@@ -10,7 +10,7 @@
 //!
 //! [`decode`] is FULL when a raw strip is present, else the preview (a plain TIFF this core reads only so far).
 
-use crate::{Error, Image};
+use crate::{Budget, Error, Image};
 
 pub use raw_core;
 
@@ -46,12 +46,12 @@ pub fn map_err(e: raw_core::Error) -> Error {
 /// none the TIFF's IFD0 Orientation is.
 pub fn decode_preview(bytes: &[u8]) -> Result<Image, Error> {
     let info = raw_core::parse(bytes).map_err(map_err)?;
-    preview_of(&info, bytes)
+    preview_of(&info, bytes, &Budget::DEFAULT)
 }
 
-fn preview_of(info: &raw_core::RawInfo, bytes: &[u8]) -> Result<Image, Error> {
+fn preview_of(info: &raw_core::RawInfo, bytes: &[u8], budget: &Budget) -> Result<Image, Error> {
     let (o, l) = info.preview_in(bytes.len() as u64).ok_or(map_err(raw_core::Error::NoPreview))?;
-    let mut img = crate::jpeg::decode(&bytes[o as usize..(o + l) as usize])?;
+    let mut img = crate::jpeg::decode_within(&bytes[o as usize..(o + l) as usize], budget)?;
     if img.orientation == 1 {
         img.orientation = info.orientation;
     }
@@ -61,12 +61,14 @@ fn preview_of(info: &raw_core::RawInfo, bytes: &[u8]) -> Result<Image, Error> {
 /// The raw strip of a whole file, developed at full size (bilinear) to RGBA8 sRGB.
 pub fn develop(bytes: &[u8]) -> Result<Image, Error> {
     let info = raw_core::parse(bytes).map_err(map_err)?;
-    develop_of(&info, bytes)
+    develop_of(&info, bytes, &Budget::DEFAULT)
 }
 
-fn develop_of(info: &raw_core::RawInfo, bytes: &[u8]) -> Result<Image, Error> {
+fn develop_of(info: &raw_core::RawInfo, bytes: &[u8], budget: &Budget) -> Result<Image, Error> {
     let s = info.strip.as_ref().ok_or(map_err(raw_core::Error::NoRaw))?;
-    crate::rgba_len(s.width, s.height)?;
+    // PIXELSIZE (SR10620): the 16-bit mosaic and the RGBA8 made from it, 6 bytes a pixel.
+    let len = budget.canvas(s.width, s.height, 1)? as u64;
+    budget.bytes(len + len / 2)?;
     let d = raw_core::RowDecoder::new(s).map_err(map_err)?;
     let end = s.offset.checked_add(s.len).filter(|&e| e <= bytes.len() as u64).ok_or(Error::Truncated)?;
     let m = d.all(&bytes[s.offset as usize..end as usize]).map_err(map_err)?;
@@ -79,6 +81,11 @@ fn develop_of(info: &raw_core::RawInfo, bytes: &[u8]) -> Result<Image, Error> {
 
 /// FULL when the file has a raw strip, else its preview.
 pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
+    decode_within(bytes, &Budget::DEFAULT)
+}
+
+/// PIXELSIZE (SR10620): [`decode`] within `budget`.
+pub fn decode_within(bytes: &[u8], budget: &Budget) -> Result<Image, Error> {
     let info = raw_core::parse(bytes).map_err(map_err)?;
-    if info.strip.is_some() { develop_of(&info, bytes) } else { preview_of(&info, bytes) }
+    if info.strip.is_some() { develop_of(&info, bytes, budget) } else { preview_of(&info, bytes, budget) }
 }

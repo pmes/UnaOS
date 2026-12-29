@@ -255,7 +255,10 @@ pub(super) fn reconstruct(f: &Frame, qt: &[[u16; 64]; 4], adobe: Option<u8>, jfi
         let mut o = crate::zeroed(w * h)?;
         // Output pixel x covers this component's samples from x * s * own / max; at kx a block that is index
         // x * s * own * kx / (8 * max) of the plane (exact for every ratio this decoder takes).
-        let xs: Vec<usize> = (0..w).map(|x| (x * s * c.h * kx / (8 * f.hmax)).min(pw - 1)).collect();
+        let mut xs = crate::budget::filled(w, 0usize)?;
+        for (x, sx) in xs.iter_mut().enumerate() {
+            *sx = (x * s * c.h * kx / (8 * f.hmax)).min(pw - 1);
+        }
         for y in 0..h {
             let sy = (y * s * c.v * ky / (8 * f.vmax)).min(ph - 1);
             let row = &p[sy * stride..];

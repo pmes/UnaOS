@@ -6,14 +6,18 @@
 //! Text needs fonts. A `no_std` caller passes them with [`decode_at`]; with the `svg-std` feature the host's
 //! /usr/share/fonts are loaded once (lazily) for the plain [`decode`] path.
 
-use crate::{Error, Image, MAX_DIM, MAX_PIXELS};
+use crate::{Budget, Error, Image};
 use alloc::vec::Vec;
 
 pub use svg_core::FontSet;
 
+/// PIXELSIZE (SR10620): one picture inside an SVG (svg_core's hook carries no state, so the caller's budget cannot reach it):
+/// the host's, else the larger kernel heap's (a smaller heap's own refusal is an answer too).
+const NESTED: Budget = if cfg!(feature = "svg-std") { Budget::DEFAULT } else { Budget::of_heap(256 << 20) };
+
 fn raster_hook(b: &[u8]) -> Option<svg_core::DecodedImage> {
     // Raster images inside an SVG; nested SVG images are handled by svg_core itself.
-    let img = crate::decode_first_frame(b).ok()?;
+    let img = crate::decode_first_frame_within(b, &NESTED).ok()?;
     Some(svg_core::DecodedImage { width: img.width as usize, height: img.height as usize, rgba: img.rgba })
 }
 
@@ -44,25 +48,29 @@ pub fn intrinsic_size(bytes: &[u8]) -> Result<(u32, u32), Error> {
 
 /// Render at the intrinsic size.
 pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
+    decode_within(bytes, &Budget::DEFAULT)
+}
+
+/// PIXELSIZE (SR10620): [`decode`] with its canvas within `budget` (what svg_core itself holds is not counted).
+pub fn decode_within(bytes: &[u8], budget: &Budget) -> Result<Image, Error> {
     let svg = svg_core::Svg::parse(bytes).map_err(map_err)?;
     let (w, h) = svg.size();
-    render(&svg, w, h, system_fonts())
+    render(&svg, w, h, system_fonts(), budget)
 }
 
 /// Render at a requested size (`None` = intrinsic) with the given fonts for `<text>`.
 pub fn decode_at(bytes: &[u8], size: Option<(u32, u32)>, fonts: Option<&FontSet>) -> Result<Image, Error> {
     let svg = svg_core::Svg::parse(bytes).map_err(map_err)?;
     let (w, h) = size.unwrap_or_else(|| svg.size());
-    render(&svg, w, h, fonts.or(system_fonts()))
+    render(&svg, w, h, fonts.or(system_fonts()), &Budget::DEFAULT)
 }
 
-fn render(svg: &svg_core::Svg, w: u32, h: u32, fonts: Option<&FontSet>) -> Result<Image, Error> {
-    if w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM || (w as u64) * (h as u64) > MAX_PIXELS {
-        return Err(Error::TooLarge);
-    }
+fn render(svg: &svg_core::Svg, w: u32, h: u32, fonts: Option<&FontSet>, budget: &Budget) -> Result<Image, Error> {
+    let len = budget.canvas(w, h, 1).map_err(|_| Error::TooLarge)?;
+    budget.bytes(len as u64)?;
     // svg_core's canvas is the image-sized allocation; check the allocator can give it first (kernel heap).
     let mut probe: Vec<u8> = Vec::new();
-    probe.try_reserve_exact((w as usize) * (h as usize) * 4).map_err(|_| Error::OutOfMemory)?;
+    probe.try_reserve_exact(len).map_err(|_| Error::OutOfMemory)?;
     drop(probe);
     let opts = svg_core::Options { fonts, image_decoder: Some(raster_hook), languages: Vec::new() };
     let rgba = svg.render_rgba(w, h, &opts).map_err(map_err)?;

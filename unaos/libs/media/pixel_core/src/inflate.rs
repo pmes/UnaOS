@@ -78,6 +78,12 @@ pub enum InflateError {
 /// falsifiable claim either way: over it, the walk stops and says so by name.
 pub const MAX_OUTPUT: u64 = 512 * 1024 * 1024;
 
+/// PIXELSIZE (SR10621): the most bytes `n` bytes of DEFLATE can make: a match is at least 2 bits (a 1-bit length code, a
+/// 1-bit distance code) and at most 258 bytes, 1032 to the byte.
+pub const fn most_from(n: usize) -> usize {
+    n.saturating_mul(1032)
+}
+
 /// A pull source of compressed bytes. `next()` returns `None` at end of input.
 pub trait ByteSource {
     fn next(&mut self) -> Option<u8>;
@@ -387,6 +393,7 @@ fn deflate_body<S: ByteSource, K: Sink>(
     br: &mut BitReader<'_, S>,
     win: &mut Window<'_, K>,
 ) -> Result<(), InflateError> {
+    let mut fixed: Option<(Huffman, Huffman)> = None; // PIXELSIZE (SR10621): built once a stream; an empty fixed block is 10 bits
     loop {
         let last = br.bit()?;
         let btype = br.bits(2)?;
@@ -404,8 +411,12 @@ fn deflate_body<S: ByteSource, K: Sink>(
                 }
             }
             1 => {
-                let (lit, dist) = fixed_tables()?;
-                inflate_block(br, win, &lit, &dist)?;
+                if fixed.is_none() {
+                    fixed = Some(fixed_tables()?);
+                }
+                if let Some((lit, dist)) = &fixed {
+                    inflate_block(br, win, lit, dist)?;
+                }
             }
             2 => {
                 let (lit, dist) = dynamic_tables(br)?;

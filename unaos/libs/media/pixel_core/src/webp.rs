@@ -33,13 +33,14 @@
 //!
 //! NOT decoded: no ICC profile is applied (an ICCP chunk is surfaced as `Image::icc`).
 
-use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::{Error, Frame, Image, le32};
+use crate::budget::{copied, filled, push};
+use crate::{Budget, Error, Frame, Image, le32};
 
 /// Decode a WebP file: lossless (VP8L) or lossy (VP8, with optional ALPH alpha).
-pub fn decode(b: &[u8]) -> Result<Image, Error> {
+/// PIXELSIZE (SR10620): within `budget`, an animation's frames all counted before the first.
+pub fn decode(b: &[u8], budget: &Budget) -> Result<Image, Error> {
     if b.len() < 20 || &b[0..4] != b"RIFF" || &b[8..12] != b"WEBP" {
         return Err(Error::Malformed("webp RIFF header"));
     }
@@ -52,18 +53,18 @@ pub fn decode(b: &[u8]) -> Result<Image, Error> {
         let size = le32(b, p + 4) as usize;
         let data = b.get(p + 8..p + 8 + size).ok_or(Error::Truncated)?;
         match fourcc {
-            b"VP8L" => return decode_vp8l(data).map(|i| with_xmp(i.with_icc(icc.clone()), b, p + 8 + size + (size & 1), end)), // VUGPHOTOCROPMETAXMP (SR631): the walk continued past the image chunk for `XMP `
-            b"VP8 " => return decode_lossy(data, alph, canvas).map(|i| with_xmp(i.with_icc(icc.clone()), b, p + 8 + size + (size & 1), end)), // VUGPHOTOCROPMETAXMP (SR631)
+            b"VP8L" => return decode_vp8l(data, None, budget).map(|i| with_xmp(i.with_icc(icc), b, p + 8 + size + (size & 1), end)), // VUGPHOTOCROPMETAXMP (SR631): the walk continued past the image chunk for `XMP `
+            b"VP8 " => return decode_lossy(data, alph, canvas, budget).map(|i| with_xmp(i.with_icc(icc), b, p + 8 + size + (size & 1), end)), // VUGPHOTOCROPMETAXMP (SR631)
             b"VP8X" => {
                 if data.len() < 10 {
                     return Err(Error::Truncated);
                 }
                 let w = (data[4] as u32 | (data[5] as u32) << 8 | (data[6] as u32) << 16) + 1;
                 let h = (data[7] as u32 | (data[8] as u32) << 8 | (data[9] as u32) << 16) + 1;
-                canvas = Some((w, h)); if data[0] & 0x20 != 0 { icc = iccp_after(b, p + 8 + size + (size & 1), end); }
+                canvas = Some((w, h)); if data[0] & 0x20 != 0 { icc = iccp_after(b, p + 8 + size + (size & 1), end)?; }
                 // §2.7: the Animation flag (bit 1 of the flags byte) — the rest of the file is ANIM + ANMF.
                 if data[0] & 0x02 != 0 {
-                    return decode_animated(b, p + 8 + size + (size & 1), end, w, h).map(|i| with_xmp(i.with_icc(icc.clone()), b, p + 8 + size + (size & 1), end)); // VUGPHOTOCROPMETAXMP (SR631)
+                    return decode_animated(b, p + 8 + size + (size & 1), end, w, h, budget).map(|i| with_xmp(i.with_icc(icc), b, p + 8 + size + (size & 1), end)); // VUGPHOTOCROPMETAXMP (SR631)
                 }
             }
             b"ALPH" => alph = Some(data),
@@ -88,17 +89,21 @@ struct AnmfHeader {
 
 /// Decode an animated WebP: `p` is just past the VP8X chunk, `end` the RIFF payload end, `(cw, ch)`
 /// the canvas from VP8X. Built on [`Stepper`], the compositor [`crate::Animation`] streams.
-fn decode_animated(b: &[u8], p: usize, end: usize, cw: u32, ch: u32) -> Result<Image, Error> {
-    let mut s = Stepper::new(b, p, end, cw, ch)?;
+fn decode_animated(b: &[u8], p: usize, end: usize, cw: u32, ch: u32, budget: &Budget) -> Result<Image, Error> {
+    let mut s = Stepper::new(b, p, end, cw, ch, budget)?;
+    let n = s.list.len();
+    let canvas = budget.canvas(cw, ch, n)? as u64;
+    // Every frame, and the first again as the still; each step is held to what is left.
+    let kept = canvas * (n as u64 + 1) + (n * core::mem::size_of::<Frame>()) as u64;
+    s.budget.max_bytes = budget.max_bytes.checked_sub(kept).ok_or(Error::TooLarge)?;
     let mut frames: Vec<Frame> = Vec::new();
+    frames.try_reserve_exact(n).map_err(|_| Error::OutOfMemory)?;
     while let Some(r) = s.step(b) {
         let delay_ms = r?;
-        let mut snap = Vec::new();
-        snap.try_reserve_exact(s.canvas.len()).map_err(|_| Error::OutOfMemory)?;
-        snap.extend_from_slice(&s.canvas);
-        frames.push(Frame { delay_ms, rgba: snap });
+        frames.push(Frame { delay_ms, rgba: copied(&s.canvas)? });
     }
-    let mut img = Image::still(cw, ch, frames[0].rgba.clone());
+    let first = frames.first().ok_or(Error::Malformed("webp animation without an ANMF frame"))?;
+    let mut img = Image::still(cw, ch, copied(&first.rgba)?);
     if frames.len() > 1 {
         img.frames = Some(frames);
         img.loop_count = s.loop_count();
@@ -145,11 +150,13 @@ pub struct Stepper {
     next: usize,
     prev: Option<(usize, bool)>,
     done: bool,
+    /// PIXELSIZE (SR10620): what a step may hold, the frame list and the canvas included.
+    budget: Budget,
 }
 
 impl Stepper {
-    pub(crate) fn new(b: &[u8], mut p: usize, end: usize, cw: u32, ch: u32) -> Result<Self, Error> {
-        let len = crate::rgba_len(cw, ch)?;
+    pub(crate) fn new(b: &[u8], mut p: usize, end: usize, cw: u32, ch: u32, budget: &Budget) -> Result<Self, Error> {
+        let len = budget.canvas(cw, ch, 1)?;
         let (cwu, chu) = (cw as usize, ch as usize);
         // Pass 1, the demuxer (libwebp `demux.c`): the chunk list. A chunk cut off by the end of the
         // file ends the list there (the partial frame is dropped, as an incremental demuxer drops it);
@@ -193,7 +200,8 @@ impl Stepper {
                     if hd.x + hd.w > cwu || hd.y + hd.h > chu {
                         return Err(Error::Malformed("webp ANMF frame outside the canvas"));
                     }
-                    list.push((hd, at + 16..at + size));
+                    push(&mut list, (hd, at + 16..at + size))?;
+                    budget.bytes(len as u64 + Self::list_bytes(list.len()))?;
                 }
                 _ => {} // ICCP, EXIF, XMP and unknown chunks
             }
@@ -201,8 +209,14 @@ impl Stepper {
         if list.is_empty() {
             return Err(Error::Malformed("webp animation without an ANMF frame"));
         }
+        budget.bytes(len as u64 + Self::list_bytes(list.len()))?;
         let canvas = crate::zeroed(len)?;
-        Ok(Stepper { list, loop_raw: loop_raw.unwrap_or(0), cw: cwu, ch: chu, canvas, next: 0, prev: None, done: false })
+        Ok(Stepper { budget: *budget, list, loop_raw: loop_raw.unwrap_or(0), cw: cwu, ch: chu, canvas, next: 0, prev: None, done: false })
+    }
+
+    /// The frame list's bytes, grown by doubling.
+    fn list_bytes(n: usize) -> u64 {
+        (3 * n * core::mem::size_of::<(AnmfHeader, core::ops::Range<usize>)>()) as u64
     }
 
     /// Frames the demuxer listed (an upper bound: a frame whose bitstream fails ends the animation).
@@ -233,15 +247,14 @@ impl Stepper {
         let i = self.next;
         let (cwu, chu) = (self.cw, self.ch);
         let (hd, fd) = (&self.list[i].0, &b[self.list[i].1.clone()]);
-        let decoded = decode_frame_data(fd).and_then(|(fw, fh, px, a)| {
-            if (fw as usize, fh as usize) != (hd.w, hd.h) {
-                Err(Error::Malformed("webp ANMF frame size differs from its bitstream"))
-            } else {
-                Ok((px, a))
-            }
-        });
-        let (px, has_alpha) = match decoded {
+        let left = Budget { max_bytes: self.budget.max_bytes.saturating_sub(self.canvas.len() as u64 + Self::list_bytes(self.list.len())), ..self.budget };
+        let (px, has_alpha) = match decode_frame_data(fd, (hd.w as u32, hd.h as u32), &left) {
             Ok(v) => v,
+            // PIXELSIZE (SR10620): past the budget the animation is refused, not shown in part.
+            Err(e @ (Error::TooLarge | Error::OutOfMemory)) => {
+                self.done = true;
+                return Some(Err(e));
+            }
             Err(e) if i == 0 => {
                 self.done = true;
                 return Some(Err(e));
@@ -305,9 +318,10 @@ pub(crate) fn clear_rect(canvas: &mut [u8], cw: usize, x: usize, y: usize, w: us
 }
 
 /// One ANMF frame's Frame Data: `ALPH`? + `VP8 `, or `VP8L`, unknown sub-chunks skipped. Returns the
-/// frame's size, its straight RGBA, and whether it carries alpha (an ALPH chunk, or the VP8L header's
+/// frame's straight RGBA (its bitstream's size held to `size`, the ANMF header's, before it is decoded) and whether it carries alpha (an ALPH chunk, or the VP8L header's
 /// `alpha_is_used` bit — the `has_alpha` libwebp's demuxer reports and the key-frame rule reads).
-fn decode_frame_data(d: &[u8]) -> Result<(u32, u32, Vec<u8>, bool), Error> {
+fn decode_frame_data(d: &[u8], size: (u32, u32), budget: &Budget) -> Result<(Vec<u8>, bool), Error> {
+    let frame = Some(size);
     let mut p = 0usize;
     let mut alph: Option<&[u8]> = None;
     while p + 8 <= d.len() {
@@ -317,12 +331,10 @@ fn decode_frame_data(d: &[u8]) -> Result<(u32, u32, Vec<u8>, bool), Error> {
         match fourcc {
             b"VP8L" => {
                 let has_alpha = data.len() >= 5 && (le32(data, 1) >> 28) & 1 == 1;
-                let img = decode_vp8l(data)?;
-                return Ok((img.width, img.height, img.rgba, has_alpha));
+                return Ok((decode_vp8l(data, frame, budget)?.rgba, has_alpha));
             }
             b"VP8 " => {
-                let img = decode_lossy(data, alph, None)?;
-                return Ok((img.width, img.height, img.rgba, alph.is_some()));
+                return Ok((decode_lossy(data, alph, frame, budget)?.rgba, alph.is_some()));
             }
             b"ALPH" => alph = Some(data),
             _ => {}
@@ -333,7 +345,7 @@ fn decode_frame_data(d: &[u8]) -> Result<(u32, u32, Vec<u8>, bool), Error> {
 }
 
 /// A lossy image: the VP8 key frame, plus the ALPH plane when the extended header carried one.
-fn decode_lossy(vp8: &[u8], alph: Option<&[u8]>, canvas: Option<(u32, u32)>) -> Result<Image, Error> {
+fn decode_lossy(vp8: &[u8], alph: Option<&[u8]>, canvas: Option<(u32, u32)>, budget: &Budget) -> Result<Image, Error> {
     let tag = vp8_core::parse_tag(vp8).map_err(vp8_err)?;
     if !tag.key_frame {
         return Err(Error::Malformed("webp VP8 chunk is not a key frame"));
@@ -341,14 +353,22 @@ fn decode_lossy(vp8: &[u8], alph: Option<&[u8]>, canvas: Option<(u32, u32)>) -> 
     let (w, h) = (tag.width as u32, tag.height as u32);
     if let Some((cw, ch)) = canvas {
         if (cw, ch) != (w, h) {
-            return Err(Error::Malformed("webp VP8 frame size differs from the VP8X canvas"));
+            return Err(Error::Malformed("webp VP8 frame size differs from its container's"));
         }
     }
-    crate::rgba_len(w, h)?;
+    // PIXELSIZE (SR10620): vp8_core takes its buffers infallibly (five padded I420 frames, its macroblock rows, the cropped
+    // copy; then the RGBA beside that copy), so they are held to the budget and the allocator is asked first.
+    let n = budget.canvas(w, h, 1)? as u64 / 4;
+    let pad = w.next_multiple_of(16) as u64 * h.next_multiple_of(16) as u64;
+    let need = (pad * 10 + (w as u64 + h as u64 + 32) * 16).max(n * 6);
+    budget.bytes(need)?;
+    drop(filled(need as usize, 0u8)?);
     let yuv = vp8_core::decode_key_frame_strict(vp8).map_err(vp8_err)?;
     let mut rgba = vp8_core::yuv::to_rgba(&yuv);
     if let Some(a) = alph {
-        let alpha = decode_alpha(a, w as usize, h as usize)?;
+        drop(yuv);
+        let left = Budget { max_bytes: budget.max_bytes.saturating_sub(n * 4), ..*budget };
+        let alpha = decode_alpha(a, w as usize, h as usize, &left)?;
         for (px, &a) in rgba.chunks_exact_mut(4).zip(alpha.iter()) {
             px[3] = a;
         }
@@ -366,19 +386,25 @@ fn vp8_err(e: vp8_core::Error) -> Error {
 /// The ALPH chunk (RFC 9649 §2.7): a header byte (reserved:2, pre-processing:2, filtering:2,
 /// compression:2), then the `w × h` alpha plane — raw, or a VP8L image-stream with implicit
 /// dimensions whose GREEN channel carries alpha — then the inverse of the spatial filter.
-fn decode_alpha(d: &[u8], w: usize, h: usize) -> Result<Vec<u8>, Error> {
+fn decode_alpha(d: &[u8], w: usize, h: usize, budget: &Budget) -> Result<Vec<u8>, Error> {
     let hdr = *d.first().ok_or(Error::Truncated)?;
     let compression = hdr & 3;
     let filtering = (hdr >> 2) & 3;
     let mut a = match compression {
         0 => {
             let raw = d.get(1..1 + w * h).ok_or(Error::Truncated)?;
-            raw.to_vec()
+            budget.bytes(raw.len() as u64)?;
+            copied(raw)?
         }
         1 => {
             let mut br = Bits::new(&d[1..]);
-            let px = decode_vp8l_stream(&mut br, w, h)?;
-            px.iter().map(|p| (p >> 8) as u8).collect()
+            let left = budget.max_bytes.checked_sub((w * h) as u64).ok_or(Error::TooLarge)?;
+            let px = decode_vp8l_stream(&mut br, w, h, left)?;
+            let mut a = crate::zeroed(w * h)?;
+            for (a, p) in a.iter_mut().zip(&px) {
+                *a = (p >> 8) as u8;
+            }
+            a
         }
         _ => return Err(Error::Malformed("webp ALPH compression method")),
     };
@@ -469,13 +495,17 @@ struct Code {
 const FAST_BITS: u32 = 8;
 
 impl Code {
+    fn one(s: usize) -> Code {
+        Code { single: Some(s as u16), fast: Vec::new(), counts: [0; 16], symbols: Vec::new() }
+    }
+
     fn from_lengths(lengths: &[u8]) -> Result<Code, Error> {
-        let used: Vec<usize> = (0..lengths.len()).filter(|&i| lengths[i] != 0).collect();
-        if used.is_empty() {
+        let used = lengths.iter().filter(|&&l| l != 0).count();
+        let Some(one) = lengths.iter().position(|&l| l != 0) else {
             return Err(Error::Malformed("webp empty prefix code"));
-        }
-        if used.len() == 1 {
-            return Ok(Code { single: Some(used[0] as u16), fast: Vec::new(), counts: [0; 16], symbols: Vec::new() });
+        };
+        if used == 1 {
+            return Ok(Code::one(one));
         }
         let mut counts = [0u16; 16];
         for &l in lengths {
@@ -499,7 +529,7 @@ impl Code {
         for l in 1..15 {
             offs[l + 1] = offs[l] + counts[l];
         }
-        let mut symbols = vec![0u16; used.len()];
+        let mut symbols = filled(used, 0u16)?;
         let mut next_code = [0u32; 16];
         {
             let mut code = 0u32;
@@ -508,7 +538,7 @@ impl Code {
                 next_code[l] = code;
             }
         }
-        let mut fast = vec![(0u8, 0u16); 1 << FAST_BITS];
+        let mut fast = filled(1 << FAST_BITS, (0u8, 0u16))?;
         for (sym, &l) in lengths.iter().enumerate() {
             if l == 0 {
                 continue;
@@ -565,7 +595,9 @@ const CODE_LENGTH_ORDER: [usize; 19] = [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9
 
 /// Read one prefix code over an alphabet of `size` symbols (§6.2.1).
 fn read_code(br: &mut Bits, size: usize) -> Result<Code, Error> {
-    let mut lengths = vec![0u8; size];
+    // PIXELSIZE (SR10620): the largest alphabet (green with an 11-bit cache), on the stack: a code of 4 bits costs no heap.
+    let mut lengths = [0u8; 256 + 24 + 2048];
+    let lengths = lengths.get_mut(..size).ok_or(Error::Malformed("webp alphabet"))?;
     if br.read(1) == 1 {
         // Simple code: one or two symbols.
         let n = br.read(1) + 1;
@@ -574,15 +606,16 @@ fn read_code(br: &mut Bits, size: usize) -> Result<Code, Error> {
         if s0 >= size {
             return Err(Error::Malformed("webp simple code symbol"));
         }
-        lengths[s0] = 1;
-        if n == 2 {
-            let s1 = br.read(8) as usize;
-            if s1 >= size {
-                return Err(Error::Malformed("webp simple code symbol"));
-            }
-            lengths[s1] = 1;
+        if n == 1 {
+            return Ok(Code::one(s0));
         }
-        return Code::from_lengths(&lengths);
+        let s1 = br.read(8) as usize;
+        if s1 >= size {
+            return Err(Error::Malformed("webp simple code symbol"));
+        }
+        lengths[s0] = 1;
+        lengths[s1] = 1;
+        return Code::from_lengths(lengths);
     }
     let ncl = 4 + br.read(4) as usize;
     if ncl > 19 {
@@ -635,7 +668,7 @@ fn read_code(br: &mut Bits, size: usize) -> Result<Code, Error> {
             _ => return Err(Error::Malformed("webp code length symbol")),
         }
     }
-    Code::from_lengths(&lengths)
+    Code::from_lengths(lengths)
 }
 
 /// The five codes of one prefix-code group (§6.2.2).
@@ -673,7 +706,8 @@ const DIST_MAP: [(i8, i8); 120] = [
 
 /// Decode an entropy-coded image of `w x h` ARGB pixels (§5). `meta` = whether this is the main
 /// (spatially coded) image, which may carry meta prefix codes.
-fn decode_image(br: &mut Bits, w: usize, h: usize, meta: bool) -> Result<Vec<u32>, Error> {
+/// `room`: the bytes it may hold (PIXELSIZE SR10620).
+fn decode_image(br: &mut Bits, w: usize, h: usize, meta: bool, room: u64) -> Result<Vec<u32>, Error> {
     let cache_bits = if br.read(1) == 1 {
         let b = br.read(4);
         if !(1..=11).contains(&b) {
@@ -691,7 +725,7 @@ fn decode_image(br: &mut Bits, w: usize, h: usize, meta: bool) -> Result<Vec<u32
         prefix_bits = br.read(3) + 2;
         ent_w = w.div_ceil(1 << prefix_bits);
         let ent_h = h.div_ceil(1 << prefix_bits);
-        ent = decode_image(br, ent_w, ent_h, false)?;
+        ent = decode_image(br, ent_w, ent_h, false, room)?;
         for px in ent.iter_mut() {
             *px = (*px >> 8) & 0xFFFF;
             ngroups = ngroups.max(*px as usize + 1);
@@ -700,7 +734,14 @@ fn decode_image(br: &mut Bits, w: usize, h: usize, meta: bool) -> Result<Vec<u32
     if ngroups > 4096 {
         return Err(Error::Malformed("webp too many prefix groups"));
     }
-    let mut groups = Vec::with_capacity(ngroups);
+    let n = w * h;
+    // Each group's five tables of 1 KiB and its symbols, at their largest.
+    let group = core::mem::size_of::<Group>() + 5 * (4 << FAST_BITS) + 2 * (256 + 24 + cache_size + 3 * 256 + 40);
+    if (n * 4 + ent.len() * 4 + ngroups * group + cache_size * 4) as u64 > room {
+        return Err(Error::TooLarge);
+    }
+    let mut groups = Vec::new();
+    groups.try_reserve_exact(ngroups).map_err(|_| Error::OutOfMemory)?;
     for _ in 0..ngroups {
         groups.push(Group {
             green: read_code(br, 256 + 24 + cache_size)?,
@@ -713,11 +754,8 @@ fn decode_image(br: &mut Bits, w: usize, h: usize, meta: bool) -> Result<Vec<u32
             return Err(Error::Truncated);
         }
     }
-    let n = w * h;
-    let mut out: Vec<u32> = Vec::new();
-    out.try_reserve_exact(n).map_err(|_| Error::OutOfMemory)?;
-    out.resize(n, 0);
-    let mut cache = vec![0u32; cache_size];
+    let mut out = filled(n, 0u32)?;
+    let mut cache = filled(cache_size, 0u32)?;
     let mut cached = 0usize; // pixels already inserted into the cache
     let hash_shift = 32 - cache_bits;
     let mut pos = 0usize;
@@ -788,7 +826,8 @@ enum Transform {
     Index { table: Vec<u32>, bits: u32 },
 }
 
-fn decode_vp8l(d: &[u8]) -> Result<Image, Error> {
+/// `frame`: the size it must have, checked before anything is decoded.
+fn decode_vp8l(d: &[u8], frame: Option<(u32, u32)>, budget: &Budget) -> Result<Image, Error> {
     if d.len() < 5 || d[0] != 0x2F {
         return Err(Error::Malformed("vp8l signature"));
     }
@@ -799,8 +838,12 @@ fn decode_vp8l(d: &[u8]) -> Result<Image, Error> {
     if br.read(3) != 0 {
         return Err(Error::Malformed("vp8l version"));
     }
-    let len = crate::rgba_len(w as u32, h as u32)?;
-    let px = decode_vp8l_stream(&mut br, w, h)?;
+    if frame.is_some_and(|f| f != (w as u32, h as u32)) {
+        return Err(Error::Malformed("webp ANMF frame size differs from its bitstream"));
+    }
+    let len = budget.canvas(w as u32, h as u32, 1)?;
+    budget.bytes(len as u64 * 2)?;
+    let px = decode_vp8l_stream(&mut br, w, h, budget.max_bytes)?;
     let mut rgba = crate::zeroed(len)?;
     for (o, p) in rgba.chunks_exact_mut(4).zip(px.iter()) {
         o.copy_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8]);
@@ -811,8 +854,10 @@ fn decode_vp8l(d: &[u8]) -> Result<Image, Error> {
 /// A VP8L image-stream of known dimensions (§3.2 onward, after the header): transforms, then the
 /// entropy-coded image, then the inverse transforms. ARGB words. The ALPH chunk's lossless alpha
 /// is exactly this, with implicit dimensions (RFC 9649 §2.7.1.? "ALPH").
-fn decode_vp8l_stream(br: &mut Bits, w: usize, h: usize) -> Result<Vec<u32>, Error> {
-    crate::rgba_len(w as u32, h as u32)?;
+/// `room`: the bytes it may hold (PIXELSIZE SR10620): the picture's words, twice for the colour-indexing transform, and
+/// what [`decode_image`] counts, each transform's own words taken off it.
+fn decode_vp8l_stream(br: &mut Bits, w: usize, h: usize, mut room: u64) -> Result<Vec<u32>, Error> {
+    let len = crate::rgba_len(w as u32, h as u32)? as u64;
     let mut xsize = w;
     let mut transforms: Vec<Transform> = Vec::new();
     let mut seen = [false; 4];
@@ -825,13 +870,15 @@ fn decode_vp8l_stream(br: &mut Bits, w: usize, h: usize) -> Result<Vec<u32>, Err
         match t {
             0 | 1 => {
                 let bits = br.read(3) + 2;
-                let img = decode_image(br, xsize.div_ceil(1 << bits), h.div_ceil(1 << bits), false)?;
+                let img = decode_image(br, xsize.div_ceil(1 << bits), h.div_ceil(1 << bits), false, room)?;
+                room = room.saturating_sub(img.len() as u64 * 4);
                 transforms.push(if t == 0 { Transform::Predictor { bits, img } } else { Transform::Color { bits, img } });
             }
             2 => transforms.push(Transform::SubtractGreen),
             _ => {
                 let n = br.read(8) as usize + 1;
-                let mut table = decode_image(br, n, 1, false)?;
+                let mut table = decode_image(br, n, 1, false, room)?;
+                room = room.saturating_sub(n as u64 * 4);
                 for i in 1..n {
                     table[i] = add_pixels(table[i], table[i - 1]);
                 }
@@ -846,7 +893,10 @@ fn decode_vp8l_stream(br: &mut Bits, w: usize, h: usize) -> Result<Vec<u32>, Err
             }
         }
     }
-    let mut px = decode_image(br, xsize, h, true)?;
+    if seen[3] && len + (xsize * h * 4) as u64 > room {
+        return Err(Error::TooLarge);
+    }
+    let mut px = decode_image(br, xsize, h, true, room)?;
     // Inverse transforms in reverse order (§4).
     for t in transforms.iter().rev() {
         match t {
@@ -877,7 +927,7 @@ fn decode_vp8l_stream(br: &mut Bits, w: usize, h: usize) -> Result<Vec<u32>, Err
                 }
             }
             Transform::Index { table, bits } => {
-                let mut out = vec![0u32; w * h];
+                let mut out = filled(w * h, 0u32)?;
                 let per = 1usize << bits;
                 let bpp = 8 >> bits;
                 let mask = (1u32 << bpp) - 1;
@@ -980,7 +1030,11 @@ fn predict(px: &mut [u32], w: usize, h: usize, bits: u32, img: &[u32]) {
 
 /// PDFICC (SR358): the profile of the `ICCP` chunk at `p` — RFC 9649 §2.7 places it directly after VP8X when VP8X's
 /// ICC flag (0x20) is set — or None. One chunk header is read, never a second walk.
-pub(crate) fn iccp_after(b: &[u8], p: usize, end: usize) -> Option<Vec<u8>> {
+pub(crate) fn iccp_after(b: &[u8], p: usize, end: usize) -> Result<Option<Vec<u8>>, Error> {
+    iccp_span(b, p, end).map(copied).transpose()
+}
+
+fn iccp_span(b: &[u8], p: usize, end: usize) -> Option<&[u8]> {
     if p + 8 > end || b.get(p..p + 4)? != b"ICCP" {
         return None;
     }
@@ -988,7 +1042,7 @@ pub(crate) fn iccp_after(b: &[u8], p: usize, end: usize) -> Option<Vec<u8>> {
     if size > crate::ICC_MAX {
         return None;
     }
-    Some(b.get(p + 8..(p + 8).checked_add(size)?.min(end))?.to_vec())
+    b.get(p + 8..(p + 8).checked_add(size)?.min(end))
 }
 
 // ---- VUGPHOTOCROPMETAXMP (SR631): the `XMP ` chunk after the image (named tail block) ----

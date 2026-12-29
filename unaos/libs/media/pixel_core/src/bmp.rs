@@ -17,7 +17,7 @@
 use crate::{Error, Image, le16, le32};
 
 /// Decode a BMP file to RGBA8.
-pub fn decode(b: &[u8]) -> Result<Image, Error> {
+pub fn decode(b: &[u8], budget: &crate::Budget) -> Result<Image, Error> {
     if b.len() < 26 || &b[0..2] != b"BM" {
         return Err(Error::Malformed("bmp header"));
     }
@@ -58,9 +58,10 @@ pub fn decode(b: &[u8]) -> Result<Image, Error> {
     // BI_JPEG / BI_PNG: the pixel array IS a JPEG / PNG stream.
     if comp == 4 || comp == 5 {
         let data = b.get(off..).ok_or(Error::Truncated)?;
-        return if comp == 5 { crate::png::decode(data) } else { crate::jpeg::decode(data) };
+        return if comp == 5 { crate::png::decode(data, budget) } else { crate::jpeg::decode_within(data, budget) };
     }
-    let len = crate::rgba_len(w, h)?;
+    let len = budget.canvas(w, h, 1)?;
+    budget.bytes(len as u64)?;
     let (w, h) = (w as usize, h as usize);
 
     // Masks: inside a V2+ header (offset 40), or a 12/16-byte block after a 40-byte header.

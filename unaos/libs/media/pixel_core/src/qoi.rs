@@ -11,7 +11,7 @@
 use crate::{Error, Image, be32};
 
 /// Decode a QOI file to RGBA8.
-pub fn decode(b: &[u8]) -> Result<Image, Error> {
+pub fn decode(b: &[u8], budget: &crate::Budget) -> Result<Image, Error> {
     if b.len() < 14 + 8 || &b[0..4] != b"qoif" {
         return Err(Error::Malformed("qoi header"));
     }
@@ -19,7 +19,12 @@ pub fn decode(b: &[u8]) -> Result<Image, Error> {
     if !(3..=4).contains(&b[12]) || b[13] > 1 {
         return Err(Error::Malformed("qoi channels/colorspace"));
     }
-    let len = crate::rgba_len(w, h)?;
+    let len = budget.canvas(w, h, 1)?;
+    budget.bytes(len as u64)?;
+    // PIXELSIZE (SR10620): a byte makes at most a run of 62 pixels.
+    if len / 4 > (b.len() - 22).saturating_mul(62) {
+        return Err(Error::Truncated);
+    }
     let mut out = crate::zeroed(len)?;
     let mut index = [[0u8; 4]; 64];
     let mut px = [0u8, 0, 0, 255];

@@ -34,7 +34,8 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::{Error, Image};
+use crate::budget::filled;
+use crate::{Budget, Error, Image};
 
 /// JPEG-DCT-SCALE (SR1489): the reduced IDCTs and the scaled reconstruction.
 mod scaled;
@@ -138,11 +139,13 @@ struct Bits<'a> {
     buf: u64,
     n: u32,
     at_marker: bool,
+    /// PIXELSIZE (SR10622): how many of the `n` bits are the zeros fed at a marker, all after the file's own.
+    pad: u32,
 }
 
 impl<'a> Bits<'a> {
     fn new(d: &'a [u8], pos: usize) -> Self {
-        Bits { d, pos, buf: 0, n: 0, at_marker: false }
+        Bits { d, pos, buf: 0, n: 0, at_marker: false, pad: 0 }
     }
 
     #[inline]
@@ -169,7 +172,17 @@ impl<'a> Bits<'a> {
             }
             self.buf |= (b as u64) << (56 - self.n);
             self.n += 8;
+            self.pad += if self.at_marker { 8 } else { 0 };
         }
+    }
+
+    /// PIXELSIZE (SR10622): the segment's own bits are all used, and a marker (or the file's end) stands where more would be.
+    #[inline]
+    fn dry(&mut self) -> bool {
+        if self.n <= self.pad && !self.at_marker {
+            self.fill();
+        }
+        self.at_marker && self.n <= self.pad
     }
 
     #[inline]
@@ -230,6 +243,7 @@ impl<'a> Bits<'a> {
     fn reset(&mut self) {
         self.buf = 0;
         self.n = 0;
+        self.pad = 0;
         self.at_marker = false;
     }
 }
@@ -294,7 +308,7 @@ struct Frame {
 /// What a parse is for: the full decode, or a scaled one within its limits.
 #[derive(Clone, Copy)]
 enum Want {
-    Full,
+    Full(Budget),
     Scaled { at_least: (u32, u32), limits: ScaleLimits },
 }
 
@@ -334,9 +348,15 @@ fn be16(b: &[u8], i: usize) -> Result<usize, Error> {
 
 /// Decode a JPEG file to RGBA8.
 pub fn decode(data: &[u8]) -> Result<Image, Error> {
-    let p = parse(data, Want::Full)?;
-    let mut img = reconstruct(&p.frame, &p.qt, p.adobe, p.jfif)?;
-    img.orientation = p.orientation; img.icc = icc_join(p.icc); img.text = p.text; // VUGPHOTOCROPMETAITXT (SR614)
+    decode_within(data, &Budget::DEFAULT)
+}
+
+/// PIXELSIZE (SR10620): [`decode`] within `budget`.
+pub fn decode_within(data: &[u8], budget: &Budget) -> Result<Image, Error> {
+    let mut p = parse(data, Want::Full(*budget))?;
+    let mut img = reconstruct(&mut p.frame, &p.qt, p.adobe, p.jfif)?;
+    budget.bytes((img.rgba.len() + icc_len(&p.icc)) as u64)?;
+    img.orientation = p.orientation; img.icc = icc_join(p.icc)?; img.text = p.text; // VUGPHOTOCROPMETAITXT (SR614)
     Ok(img)
 }
 
@@ -345,25 +365,25 @@ pub fn decode(data: &[u8]) -> Result<Image, Error> {
 /// same orientation, ICC and text facts. At 1/1 it IS [`decode`]. A baseline file keeps only the coefficients the
 /// reduced IDCT reads; a progressive one keeps them all (its refinement scans read their history).
 pub fn decode_scaled(data: &[u8], at_least: (u32, u32), limits: ScaleLimits) -> Result<Scaled, Error> {
-    let p = parse(data, Want::Scaled { at_least, limits })?;
-    let mut img = if p.frame.scale == 1 { reconstruct(&p.frame, &p.qt, p.adobe, p.jfif)? } else { scaled::reconstruct(&p.frame, &p.qt, p.adobe, p.jfif)? };
-    img.orientation = p.orientation; img.icc = icc_join(p.icc); img.text = p.text;
+    let mut p = parse(data, Want::Scaled { at_least, limits })?;
+    let mut img = if p.frame.scale == 1 { reconstruct(&mut p.frame, &p.qt, p.adobe, p.jfif)? } else { scaled::reconstruct(&p.frame, &p.qt, p.adobe, p.jfif)? };
+    img.orientation = p.orientation; img.icc = icc_join(p.icc)?; img.text = p.text;
     Ok(Scaled { image: img, denom: p.frame.scale as u32 })
 }
 
 /// A parsed file: its frame with every scan's coefficients, its tables and its facts.
-struct Parsed {
+struct Parsed<'a> {
     frame: Frame,
     qt: [[u16; 64]; 4],
     adobe: Option<u8>,
     jfif: bool,
     orientation: u8,
-    icc: Vec<(u8, Vec<u8>)>,
+    icc: Vec<(u8, &'a [u8])>,
     text: Vec<(alloc::string::String, alloc::string::String)>,
 }
 
 /// The marker walk both entries share.
-fn parse(data: &[u8], want: Want) -> Result<Parsed, Error> {
+fn parse(data: &[u8], want: Want) -> Result<Parsed<'_>, Error> {
     if data.len() < 4 || data[0] != 0xFF || data[1] != 0xD8 {
         return Err(Error::Malformed("jpeg SOI"));
     }
@@ -384,9 +404,10 @@ fn parse(data: &[u8], want: Want) -> Result<Parsed, Error> {
     let mut restart = 0usize;
     let mut adobe: Option<u8> = None;
     let mut jfif = false;
-    let mut orientation = 1u8; let mut icc: Vec<(u8, Vec<u8>)> = Vec::new(); let mut text = Vec::new(); // VUGPHOTOCROPMETAITXT (SR614): the COM `key NUL value` pairs
+    let mut orientation = 1u8; let mut icc: Vec<(u8, &[u8])> = Vec::new(); let mut text = Vec::new(); // VUGPHOTOCROPMETAITXT (SR614): the COM `key NUL value` pairs
     let mut pos = 2usize;
     let mut eoi = false;
+    let mut work = 0u64; // PIXELSIZE (SR10622): the coefficients every refinement scan has looked at
 
     loop {
         // Find the next marker (fill bytes 0xFF are legal padding, B.1.1.2).
@@ -496,8 +517,8 @@ fn parse(data: &[u8], want: Want) -> Result<Parsed, Error> {
             0xDA => {
                 let f = frame.as_mut().ok_or(Error::Malformed("SOS before SOF"))?;
                 pos = match want {
-                    Want::Full => decode_scan::<false>(data, pos, seg, f, &dc_tabs, &ac_tabs, restart)?,
-                    Want::Scaled { .. } => decode_scan::<true>(data, pos, seg, f, &dc_tabs, &ac_tabs, restart)?,
+                    Want::Full(_) => decode_scan::<false>(data, pos, seg, f, &dc_tabs, &ac_tabs, restart, &mut work)?,
+                    Want::Scaled { .. } => decode_scan::<true>(data, pos, seg, f, &dc_tabs, &ac_tabs, restart, &mut work)?,
                 };
             }
             0xDC => return Err(Error::Unsupported("jpeg DNL")),
@@ -526,8 +547,8 @@ fn parse_sof(seg: &[u8], progressive: bool, want: Want) -> Result<Frame, Error> 
         return Err(Error::Malformed("SOF components"));
     }
     let scale = match want {
-        Want::Full => {
-            crate::rgba_len(width as u32, height as u32)?;
+        Want::Full(budget) => {
+            budget.canvas(width as u32, height as u32, 1)?;
             1
         }
         Want::Scaled { at_least, limits } => {
@@ -584,22 +605,41 @@ fn parse_sof(seg: &[u8], progressive: bool, want: Want) -> Result<Frame, Error> 
             return Err(Error::TooLarge);
         }
     }
+    if let Want::Full(budget) = want {
+        budget.bytes(peak(&comps, (width * height) as u64))?;
+    }
     for c in comps.iter_mut() {
         let per = if c.keep.is_empty() { 64 } else { c.keep.len() };
         let n = c.pbw * c.pbh * per;
         if !c.keep.is_empty() && (c.cw % 8 != 0 || c.ch % 8 != 0) {
             let e = (c.bw + c.bh) * 64;
-            let mut v = Vec::new();
-            v.try_reserve_exact(e).map_err(|_| Error::OutOfMemory)?;
-            v.resize(e, 0i16);
-            c.edge = v;
+            c.edge = filled(e, 0i16)?;
         }
-        let mut v = Vec::new();
-        v.try_reserve_exact(n).map_err(|_| Error::OutOfMemory)?;
-        v.resize(n, 0i16);
-        c.coefs = v;
+        c.coefs = filled(n, 0i16)?;
     }
     Ok(Frame { width, height, progressive, comps, hmax, vmax, mcux, mcuy, scale })
+}
+
+/// PIXELSIZE (SR10620): the most a full decode of `n` pixels holds at one moment, as [`reconstruct`] goes: the coefficients
+/// not yet used (2 bytes each), the component's padded samples, the full-size planes made so far; at the end the RGBA
+/// beside every plane.
+fn peak(comps: &[Component], n: u64) -> u64 {
+    let samples = |c: &Component| (c.pbw * c.pbh * 64) as u64;
+    let mut coefs: u64 = comps.iter().map(|c| 2 * samples(c)).sum();
+    let mut most = n * (comps.len() as u64 + 4);
+    for (i, c) in comps.iter().enumerate() {
+        most = most.max(coefs + samples(c) + n * i as u64);
+        coefs -= 2 * samples(c);
+        most = most.max(coefs + samples(c) + n * (i as u64 + 1));
+    }
+    most
+}
+
+/// PIXELSIZE (SR10622): what the refinement scans of one file may look at: every coefficient of every block 16 times over
+/// (the finest progression refines each 13 times), and 64 for each byte of the file. An EOB run lets three bytes send a
+/// scan over 32,767 blocks, so the bytes alone do not bound it.
+fn work_cap(f: &Frame, bytes: usize) -> u64 {
+    f.comps.iter().map(|c| (c.pbw * c.pbh * 64) as u64 * 16).sum::<u64>() + bytes as u64 * 64
 }
 
 /// Decode one scan's entropy-coded data. Returns the byte position of the marker that ends it.
@@ -612,6 +652,7 @@ fn decode_scan<const COMPACT: bool>(
     dc_tabs: &[Option<Huffman>; 4],
     ac_tabs: &[Option<Huffman>; 4],
     restart: usize,
+    work: &mut u64,
 ) -> Result<usize, Error> {
     let ns = *seg.first().ok_or(Error::Truncated)? as usize;
     if ns == 0 || ns > 4 || seg.len() < 1 + 2 * ns + 3 {
@@ -663,6 +704,9 @@ fn decode_scan<const COMPACT: bool>(
     let empty = Huffman { fast: Vec::new(), maxcode: [0; 18], valptr: [0; 17], mincode: [0; 17], vals: Vec::new() };
 
     let progressive = f.progressive;
+    let cap = work_cap(f, data.len());
+    // What a block of this scan costs beside its own bits: an AC refinement walks its band.
+    let walk = if progressive && ss > 0 && ah > 0 { (se - ss + 9) as u64 } else { 0 };
     let decode_block = |c: &mut Component, br: &mut Bits, eobrun: &mut u32, bx: usize, by: usize| -> Result<(), Error> {
         let dct = dc_tabs[c.td].as_ref().unwrap_or(&empty);
         let act = ac_tabs[c.ta].as_ref().unwrap_or(&empty);
@@ -691,18 +735,39 @@ fn decode_scan<const COMPACT: bool>(
             let mut p = br.pos;
             while p + 1 < data.len() && !(data[p] == 0xFF && (0xD0..=0xD7).contains(&data[p + 1])) {
                 if data[p] == 0xFF && data[p + 1] != 0 && data[p + 1] != 0xFF {
-                    break; // some other marker: the stream is short; carry on with zeros.
+                    break; // some other marker: the stream is short.
                 }
                 p += 1;
             }
-            if p + 1 < data.len() && data[p] == 0xFF && (0xD0..=0xD7).contains(&data[p + 1]) {
-                p += 2;
+            if !(p + 1 < data.len() && data[p] == 0xFF && (0xD0..=0xD7).contains(&data[p + 1])) {
+                // PIXELSIZE (SR10622): no interval starts here: the scan is over, and what it did not send stays as it was.
+                br.pos = if p + 1 < data.len() { p } else { data.len() };
+                br.at_marker = true;
+                break;
             }
-            br.pos = p;
+            br.pos = p + 2;
             eobrun = 0;
             for c in f.comps.iter_mut() {
                 c.dc_pred = 0;
             }
+        }
+        // PIXELSIZE (SR10622): a scan costs its data, not the picture. With its bits used up a block has nothing to add
+        // (libjpeg leaves it alone too), so the walk goes on at the next restart interval; an EOB run in a first AC scan
+        // changes no block, so it is stepped over whole.
+        let next = if restart > 0 { (done / restart + 1).saturating_mul(restart).min(total) } else { total };
+        if br.dry() {
+            done = next;
+            continue;
+        }
+        if eobrun > 0 && ah == 0 {
+            let n = (eobrun as usize).min(next - done);
+            eobrun -= n as u32;
+            done += n;
+            continue;
+        }
+        *work += walk;
+        if *work > cap {
+            return Err(Error::TooLarge);
         }
         let (ux, uy) = (done % units_x, done / units_x);
         if single {
@@ -745,7 +810,7 @@ fn block(blk: &mut [i16], dc_pred: &mut i32, dct: &Huffman, act: &Huffman, br: &
         if t > 11 {
             return Err(Error::Malformed("DC magnitude"));
         }
-        *dc_pred += br.receive_extend(t);
+        *dc_pred = dc_pred.wrapping_add(br.receive_extend(t));
         blk[0] = *dc_pred as i16;
         let mut k = 1;
         while k < 64 {
@@ -774,7 +839,7 @@ fn block(blk: &mut [i16], dc_pred: &mut i32, dct: &Huffman, act: &Huffman, br: &
             if t > 11 {
                 return Err(Error::Malformed("DC magnitude"));
             }
-            *dc_pred += br.receive_extend(t);
+            *dc_pred = dc_pred.wrapping_add(br.receive_extend(t));
             blk[0] = (*dc_pred << al) as i16;
         } else if br.bit() != 0 {
             blk[0] |= (1 << al) as i16;
@@ -836,7 +901,7 @@ fn block(blk: &mut [i16], dc_pred: &mut i32, dct: &Huffman, act: &Huffman, br: &
                 let z = ZIGZAG[k];
                 if blk[z] != 0 {
                     if br.bit() != 0 && (blk[z] & p1) == 0 {
-                        blk[z] += if blk[z] >= 0 { p1 } else { m1 };
+                        blk[z] = blk[z].wrapping_add(if blk[z] >= 0 { p1 } else { m1 });
                     }
                 } else {
                     r -= 1;
@@ -856,7 +921,7 @@ fn block(blk: &mut [i16], dc_pred: &mut i32, dct: &Huffman, act: &Huffman, br: &
         while k <= se {
             let z = ZIGZAG[k];
             if blk[z] != 0 && br.bit() != 0 && (blk[z] & p1) == 0 {
-                blk[z] += if blk[z] >= 0 { p1 } else { m1 };
+                blk[z] = blk[z].wrapping_add(if blk[z] >= 0 { p1 } else { m1 });
             }
             k += 1;
         }
@@ -1049,11 +1114,14 @@ fn jfif_picture(planes: &[Vec<u8>], w: usize, h: usize) -> yuv_core::Picture<'_,
     yuv_core::Picture { w, h, y: &planes[0], u: &planes[1], v: &planes[2], y_stride: w, uv_stride: w, ss: (0, 0), mono: false, bit_depth: 8, full: true }
 }
 
-fn reconstruct(f: &Frame, qt: &[[u16; 64]; 4], adobe: Option<u8>, jfif: bool) -> Result<Image, Error> {
+/// Each component's coefficients are given back as soon as its samples are made ([`peak`] counts on it).
+fn reconstruct(f: &mut Frame, qt: &[[u16; 64]; 4], adobe: Option<u8>, jfif: bool) -> Result<Image, Error> {
     let mut planes = Vec::new();
-    for c in &f.comps {
+    for i in 0..f.comps.len() {
+        let c = &mut f.comps[i];
         let p = plane(c, &qt[c.tq])?;
-        planes.push(upsample(&p, c, f)?);
+        c.coefs = Vec::new();
+        planes.push(upsample(&p, &f.comps[i], f)?);
     }
     convert(f, &planes, f.width, f.height, adobe, jfif)
 }
@@ -1343,18 +1411,28 @@ mod tests {
 
 /// PDFICC (SR358): one APP2 `ICC_PROFILE\0` segment (ICC.1 Annex B.4: the tag, a 1-based sequence number, the chunk
 /// count, the chunk) kept with its sequence number; any other APP2 is skipped.
-fn icc_part(icc: &mut Vec<(u8, Vec<u8>)>, seg: &[u8]) {
-    if seg.len() > 14 && seg.starts_with(b"ICC_PROFILE\0") && icc.iter().map(|c| c.1.len()).sum::<usize>() + seg.len() <= crate::ICC_MAX {
-        icc.push((seg[12], seg[14..].to_vec()));
+/// PIXELSIZE (SR10622): the sequence number is a byte, so past 255 chunks there are no more.
+fn icc_part<'a>(icc: &mut Vec<(u8, &'a [u8])>, seg: &'a [u8]) {
+    if icc.len() < 255 && seg.len() > 14 && seg.starts_with(b"ICC_PROFILE\0") && icc_len(icc) + seg.len() <= crate::ICC_MAX {
+        icc.push((seg[12], &seg[14..]));
     }
+}
+
+fn icc_len(icc: &[(u8, &[u8])]) -> usize {
+    icc.iter().map(|c| c.1.len()).sum()
 }
 
 /// PDFICC (SR358): the APP2 chunks joined in sequence-number order (writers emit them in order; a reader must not rely
 /// on it), or None when the file carries none.
-fn icc_join(mut icc: Vec<(u8, Vec<u8>)>) -> Option<Vec<u8>> {
+fn icc_join(mut icc: Vec<(u8, &[u8])>) -> Result<Option<Vec<u8>>, Error> {
     if icc.is_empty() {
-        return None;
+        return Ok(None);
     }
     icc.sort_by_key(|c| c.0);
-    Some(icc.into_iter().flat_map(|c| c.1).collect())
+    let mut all = Vec::new();
+    all.try_reserve_exact(icc_len(&icc)).map_err(|_| Error::OutOfMemory)?;
+    for (_, part) in icc {
+        all.extend_from_slice(part);
+    }
+    Ok(Some(all))
 }
