@@ -257,3 +257,68 @@ mod bent_round {
         }
     }
 }
+
+/// ONE-RING (SR1997): two parts of one ring, end to end.
+mod end_to_end {
+    use super::bent_round::{bent, rib};
+    use super::*;
+    use brep_core::intersection;
+
+    fn rings(b: &Brep) -> usize {
+        b.faces.iter().filter(|f| matches!(f.surface, Surface::Torus { .. })).count()
+    }
+
+    #[test]
+    fn two_parts_of_one_ring_are_one_face() {
+        for (way, big) in [(1.0, 37.0), (-1.0, 33.0)] {
+            for r in [0.5, 2.0] {
+                // The second one's wall side stands a quarter of the round behind the wall, as a run-on's does.
+                let back = r * 0.25;
+                let (a, b) = (bent(r, big, way, 0.0, 0.5, 0.0), bent(r, big, way, 0.5, 0.7, back));
+                let behind = 0.35 * (big * big - (big - way * back) * (big - way * back)).abs() * r;
+                let want = hollow(r, |d| 1.2 * (big + way * d));
+                for (what, x, y) in [("one way", &a, &b), ("the other", &b, &a)] {
+                    let whole = union(x, y, T).unwrap();
+                    check(&format!("{what} round, r {r} at {big}"), &whole, want + behind);
+                    assert_eq!((rings(&whole), whole.faces.len()), (1, 8), "{what}");
+                }
+                // On the rib the second one's rim would lie on the wall with no face of its own past it: a touch, and refused.
+                let on = union(&rib(), &union(&a, &b, T).unwrap(), T);
+                assert!(matches!(on, Err(Refusal::Undecided { .. })), "{:?}", on.map(|b| volume(&b)));
+            }
+        }
+        // One ring is one to a thousandth of the tolerance.
+        let a = bent(2.0, 37.0, 1.0, 0.0, 0.5, 0.0);
+        for (off, builds) in [(0.9e-9, true), (1.1e-9, false), (0.5e-6, false)] {
+            assert_eq!(union(&a, &bent(2.0, 37.0 + off, 1.0, 0.5, 0.7, 0.5), T).is_ok(), builds, "{off:e}");
+        }
+    }
+
+    /// It runs on into a hub at the rib's end, behind the rib's wall there: past the wall's end the hollow's rim stands beside the wall and touches nothing.
+    #[test]
+    fn on_into_a_hub() {
+        for seam in [0.0, 1.0, 2.5] {
+            let hub = at(spun(cylinder(9.0, 20.0, T).unwrap(), Vec3::Z, seam), 35.0, 0.0, 0.0);
+            let b = union(&rib(), &hub, T).unwrap();
+            let was = volume(&b).unwrap();
+            let from = |q: f64| ((q * q + 35.0 * 35.0 - 81.0) / (70.0 * q)).acos();
+            for r in [0.5, 1.0] {
+                for (way, big) in [(1.0, 37.0), (-1.0, 33.0)] {
+                    let a = from(big);
+                    let cove = union(&bent(r, big, way, a, 1.2 - a, 0.0), &bent(r, big, way, a - 0.1, 0.1, r * 0.25), T).unwrap();
+                    assert_eq!(rings(&cove), 1);
+                    check(&format!("into the hub, r {r} at {big}, seam {seam}"), &union(&b, &cove, T).unwrap(), was + hollow(r, |d| (big + way * d) * (1.2 - from(big + way * d))));
+                }
+            }
+        }
+    }
+
+    /// Two that share more of the ring than an end stay refused: which of them has the face there is not asked.
+    #[test]
+    fn two_that_overlap_stay_refused() {
+        let (a, b) = (bent(2.0, 37.0, 1.0, 0.0, 0.6, 0.0), bent(2.0, 37.0, 1.0, 0.5, 0.7, 0.5));
+        for (what, r) in [("joined", union(&a, &b, T)), ("cut", difference(&a, &b, T)), ("held by both", intersection(&a, &b, T))] {
+            assert!(matches!(r, Err(Refusal::Contact { what: "coincident cone, sphere or torus faces", .. })), "{what}: {:?}", r.map(|b| volume(&b)));
+        }
+    }
+}

@@ -379,9 +379,23 @@ fn cosurface(fa: &Face, fb: &Face, cut: [bool; 2], tol: Tol) -> Result<(), Refus
             // off the place where they meet by many times what the two balls are apart.
             if f.o.dist(g.o) + libm::fabs(r - q) <= crate::surface::EVEN * tol.lin { Ok(()) } else { Err(Refusal::Unsupported(NEARLY_ONE_BALL)) }
         }
+        // ONE-RING (SR1997): two parts of one ring that meet where one ends and the other begins, as two bands of one round do.
+        (Surface::Torus { f, major, minor }, Surface::Torus { f: g, major: big, minor: small }) if cut == [false, false] && next_on_ring(fa, fb, tol) => {
+            let off = f.o.dist(g.o) + libm::fabs(major - big) + libm::fabs(minor - small) + f.z.cross(g.z).mag() * (major + minor);
+            if off <= crate::surface::EVEN * tol.lin { Ok(()) } else { refuse("coincident cone, sphere or torus faces") }
+        }
         _ if cut[0] || cut[1] => refuse(COSURFACE_CUT),
         _ => refuse("coincident cone, sphere or torus faces"),
     }
+}
+
+/// ONE-RING (SR1997): whether two faces about one axis, `a` a ring's, share none of its turn but an end.
+fn next_on_ring(a: &Face, b: &Face, tol: Tol) -> bool {
+    let (Surface::Torus { f, major, minor }, Some(u), Some(w)) = (a.surface, a.uv, b.uv) else { return false };
+    let mid = b.surface.point((w.u0 + w.u1) * 0.5, (w.v0 + w.v1) * 0.5);
+    let (x, y, _) = f.local(mid);
+    let apart = libm::fabs(libm::remainder(libm::atan2(y, x) - (u.u0 + u.u1) * 0.5, TAU));
+    apart >= (u.u1 - u.u0 + w.u1 - w.u0) * 0.5 - tol.lin / (major + minor)
 }
 
 /// STRIP-ON-ROUND (LEDGER SR1939): whether two walls are of one round, over `long` of their line, to a thousandth of the tolerance (SR1816): an edge of one that crosses
@@ -440,19 +454,32 @@ fn lies_in(a: &Brep, fa: &[u32], b: &Brep, fb: &[u32], p: Vec3, tol: Tol) -> Res
     Ok(false)
 }
 
-/// RIM-OPENED (LEDGER SR1752): whether rounding `fi` of `s` touches surface `o` along a rim of its own that goes as far round as it does, past which its body goes on in a
-/// face on `o` (the ring a fillet takes off: its flat, its blend). The touch is then that face's edge, printed with it, and nothing crosses: a torus keeps to one side of a
-/// flat or a coaxial cylinder it touches. RING-RESTS (LEDGER SR1997): part of the way round too.
-fn rests_on(s: &Brep, fi: usize, fedges: &[Vec<u32>], efaces: &[Vec<u32>], o: &Surface, tol: Tol) -> bool {
+/// RIM-OPENED (LEDGER SR1752): whether rounding `fi` of `s` touches face `of` along a rim of its own that goes as far round as it does, past which its body goes on in a
+/// face on `of`'s surface (the ring a fillet takes off: its flat, its blend). The touch is then that face's edge, printed with it, and nothing crosses: a torus keeps to
+/// one side of a flat or a coaxial cylinder it touches. ONE-RING (LEDGER SR1997): or a part of the rim stands beside `of` round their one axis.
+fn rests_on(s: &Brep, fi: usize, fedges: &[Vec<u32>], efaces: &[Vec<u32>], of: &Face, tol: Tol) -> bool {
+    let (Surface::Torus { f, major, .. }, o) = (s.faces[fi].surface, &of.surface) else { return false };
     let whole = s.faces[fi].uv.map_or(TAU, |uv| uv.u1 - uv.u0);
-    s.faces[fi].surface.kind() == SurfaceKind::Torus
-        && fedges[fi].iter().any(|&e| {
-            let ed = &s.edges[e as usize];
-            matches!(ed.curve, Curve::Circle { .. })
-                && libm::fabs(ed.t1 - ed.t0) >= whole - tol.ang
-                && (0..7).all(|i| o.distance(ed.curve.point(ed.t0 + (ed.t1 - ed.t0) * i as f64 / 6.0)) <= tol.lin)
-                && efaces[e as usize].iter().any(|&g| g as usize != fi && matches!(intersect(&s.faces[g as usize].surface, o, tol), Ok(Intersection::Coincident)))
-        })
+    let beside = |p: Vec3, long: f64| {
+        let (Surface::Cylinder { f: g, r }, Some(uv)) = (*o, of.uv) else { return false };
+        let ((x, y, _), (a, b, _)) = (f.local(g.o), g.local(p));
+        let off = libm::fabs(libm::remainder(libm::atan2(b, a) - (uv.u0 + uv.u1) * 0.5, TAU));
+        libm::hypot(x, y) + f.z.cross(g.z).mag() * major <= tol.lin && off >= (long + uv.u1 - uv.u0) * 0.5 - tol.lin / r
+    };
+    let mut round = 0.0;
+    for &e in &fedges[fi] {
+        let ed = &s.edges[e as usize];
+        let long = ed.t1 - ed.t0;
+        if !matches!(ed.curve, Curve::Circle { .. }) || !(0..7).all(|i| o.distance(ed.curve.point(ed.t0 + long * i as f64 / 6.0)) <= tol.lin) {
+            continue;
+        }
+        let goes_on = efaces[e as usize].iter().any(|&g| g as usize != fi && matches!(intersect(&s.faces[g as usize].surface, o, tol), Ok(Intersection::Coincident)));
+        if !goes_on && !beside(ed.curve.point(ed.t0 + long * 0.5), long) {
+            return false;
+        }
+        round += long;
+    }
+    round >= whole - tol.ang
 }
 
 /// The boundary pieces (working edges) of a face, from its edges' piece rows.
@@ -577,7 +604,7 @@ pub fn combine(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<(Brep, Regularise
                 Err(_) if near::back_to_back((a, fa, &fedges[0]), (b, fb, &fedges[1]), tol) => continue,
                 Err(_) if near::along_bend(sa, sb, tol) => return Err(Refusal::Unsupported(near::OVER_BEND)),
                 // RIM-OPENED (SR1752): the blend of a ring and the flat or the wall its rim lies in.
-                Err(Refusal::Undecided { .. }) if rests_on(b, fb, &fedges[1], &efaces[1], sa, tol) || rests_on(a, fa, &fedges[0], &efaces[0], sb, tol) => continue,
+                Err(Refusal::Undecided { .. }) if rests_on(b, fb, &fedges[1], &efaces[1], &a.faces[fa], tol) || rests_on(a, fa, &fedges[0], &efaces[0], &b.faces[fb], tol) => continue,
                 // HALF-ROUND-FOOT (SR1815): a ring whose tube reaches the axis meets a flat in a circle and a point there. A point that is on neither
                 // face, or on one alone, is no meeting of the two.
                 Err(e @ Refusal::Undecided { why: Undecided::OnAxis, .. }) => {

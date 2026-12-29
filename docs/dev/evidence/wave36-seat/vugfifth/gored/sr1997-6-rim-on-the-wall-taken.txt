@@ -1,0 +1,13 @@
+sr1997-6-rim-on-the-wall-taken
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- if !goes_on && !beside(ed.curve.point(ed.t0 + long * 0.5), long) {
++ if false {
+cargo test -p brep_core --test tie_on_round end_to_end
+rc=101 RED; undone, bytes the same (sha256 c708765b3205311e)
+
+test end_to_end::two_parts_of_one_ring_are_one_face ... FAILED
+thread 'end_to_end::two_parts_of_one_ring_are_one_face' (11186) panicked at unaos/libs/cad/brep_core/tests/tie_on_round.rs:287:17:
+Ok(Ok(136754.38927066175))
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 2.47s
+error: test failed, to rerun pass `-p brep_core --test tie_on_round`
+error: 1 target failed:
