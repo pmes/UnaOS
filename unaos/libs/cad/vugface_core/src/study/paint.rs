@@ -98,10 +98,16 @@ impl Said<'_> {
                     };
                     let figure = places.map(|x| x.away_words(&num(f), self.face)).unwrap_or_else(|| num(f));
                     let who = if left.is_some() { format!("{}, away from those places,", self.who) } else { self.who.to_string() };
-                    safety_words_of(&who, &figure, f, sf.strength.value, field, self.lib, sf.recalled, e, from)
+                    // MATERIAL-HOT (SR1913): what is left of it, and where.
+                    let (strength, lib) = match sf.strength.at {
+                        Some(at) => (num(sf.strength.value).parse().unwrap_or(sf.strength.value), format!("{} at {} C", self.lib, num(at))),
+                        None => (sf.strength.value, self.lib.to_string()),
+                    };
+                    safety_words_of(&who, &figure, f, strength, field, &lib, sf.recalled, e, from)
                 }
                 None => format!("{}: nothing is in tension", places.map(|x| x.away_words("no factor of safety", self.face)).unwrap_or_else(|| "no factor of safety".to_string())),
             },
+            Err(m @ material_core::MaterialError::Hot { .. }) => format!("no factor of safety: {}", m.to_string().trim_start_matches("Hot: ")), // MATERIAL-HOT (SR1913)
             Err(m) => format!("no factor of safety: {} states no strength ({m})", self.lib),
         });
         // MATERIAL-BOLTS (SR1912)
@@ -157,11 +163,12 @@ pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
     out.extend(r.cost.floor_sentence());
     out.extend(said.safety_lines());
     if let Some((x, c)) = cache(view).and_then(|x| x.studies.iter().find(|x| x.id == s.id)).and_then(|x| Some((x, x.cycle?))) {
-        out.extend(fatigue::lines(&said, &x.material, c, x, s.solved.swing.first(), None)); // FEA-FATIGUE (SR1733)
+        out.extend(fatigue::lines(&said, s.solved.judged_as(0, &x.material), c, x, s.solved.swing.first(), None)); // FEA-FATIGUE (SR1733)
     }
     // FEA-THERMAL (SR1518): under a temperature the strength compared with is the source's, at room temperature.
     if let Some(out_t) = temperature_line(view, s, &lib) {
         out.push(out_t);
+        out.extend(doc_core::strength_lines(&s.solved.judged)); // MATERIAL-HOT (SR1913)
     }
     out.extend(s.solved.heat.iter().flat_map(|h| h.stress_lines())); // FEA-CONDUCTION (SR1736)
     // THREAD-CALLOUT (SR1671): a thread on the body is a note, and the mesh was the plain cylinder's.
@@ -172,7 +179,7 @@ pub fn result_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
         if strain {
             out.push(match s.zone.get(r.worst.node).copied().unwrap_or(false) {
                 true => "beyond linear: the stress passes the yield strength at the singular point; a linear study says nothing past yield".to_string(),
-                false => format!("beyond linear: the stress passes the yield strength {} MPa; a linear study says nothing past yield", plain(o.yield_strength)),
+                false => format!("beyond linear: the stress passes the yield strength {} MPa; a linear study says nothing past yield", mpa(o.yield_strength)),
             });
         }
         if disp {
@@ -709,8 +716,8 @@ pub fn force_lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
 }
 
 /// FEA-THERMAL (SR1518): the line a study with a temperature carries after its safety line: the change, the expansion
-/// it used (source, recalled), and that the factor compares with the room-temperature strength (a weaker strength
-/// when hot is not modelled). None without a temperature (every other result's words unchanged).
+/// it used (source, recalled), and, where nothing is known to be lost, that the factor compares with the room-temperature strength (else
+/// doc_core `strength_lines` says what is left: SR1913). None without a temperature (every other result's words unchanged).
 fn temperature_line<X: Face>(view: &View<X>, s: &Shown, lib: &str) -> Option<String> {
     let st = cache(view)?.studies.iter().find(|x| x.id == s.id)?;
     let dt: f64 = st.loads.iter().filter_map(|(_, l)| if let fea_core::Load::Temperature { delta } = l { Some(*delta) } else { None }).reduce(|a, b| a + b)?;
@@ -718,8 +725,8 @@ fn temperature_line<X: Face>(view: &View<X>, s: &Shown, lib: &str) -> Option<Str
         Ok(a) => format!("expanding {} per K ({lib}{})", a.value(), if a.is_recalled() { ", recalled" } else { "" }),
         Err(_) => format!("by its expansions across and along its build axis ({lib})"),
     };
-    Some(format!(
-        "a uniform temperature change of {} K, {figure}: the factor of safety compares with the strength at room temperature; a lower strength when hot is not modelled",
-        plain(dt)
-    ))
+    Some(match doc_core::any_hot(&s.solved.judged) {
+        true => format!("a uniform temperature change of {} K, {figure}", plain(dt)), // MATERIAL-HOT (SR1913)
+        false => format!("a uniform temperature change of {} K, {figure}: the factor of safety {}", plain(dt), doc_core::COLD_STRENGTH),
+    })
 }

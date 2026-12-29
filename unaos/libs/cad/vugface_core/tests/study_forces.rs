@@ -89,9 +89,13 @@ fn the_heated_bar_says_its_temperature_and_its_rollers() {
     let said = lines(&f);
     println!("{said:#?}");
     assert!(
-        said.iter().any(|l| l.starts_with("a uniform temperature change of 100 K, expanding 0.000012 per K (steel-s235, recalled): the factor of safety compares with the strength at room temperature")),
+        said.iter().any(|l| l == "a uniform temperature change of 100 K, expanding 0.000012 per K (steel-s235, recalled)"),
         "{said:?}"
     );
+    // MATERIAL-HOT (SR1913): 0.9614 of 235.
+    assert!(said.iter().any(|l| l.starts_with("bar is 120.0 C at its warmest, taking it to be made at 20 C, and 96.1 % of the strength of steel-s235 is left there, 225.9 MPa, counted at its proportional limit")), "{said:?}");
+    let safety = f.v.study.shown.as_ref().unwrap().solved.result.safety.as_ref().unwrap().factor.unwrap();
+    assert!((safety / (0.9614 * 235.0 / 252.0) - 1.0).abs() < 1e-6, "{safety}");
     f.key("n");
     let forces = lines(&f);
     println!("{forces:#?}");
@@ -122,5 +126,5 @@ fn a_bar_free_to_grow_is_not_judged() {
     // Pulled by 100 N besides, 1 MPa: judged.
     let f = solved(&kind_bar(40.0, 5.0, "", &format!("{stands}load heat study=t1 temperature=100\nload pull study=t1 face=[extrude cap_end 0 0] force=[0 0 100]\n")), (960, 600));
     let said = lines(&f);
-    assert!(said.iter().any(|l| l.contains("factor of safety 235") && l.contains("does not yield")), "{said:?}");
+    assert!(said.iter().any(|l| l.contains("factor of safety 225.9 away from the held points against yield 225.9 MPa (steel-s235 at 120.0 C, recalled)") && l.contains("does not yield")), "{said:?}");
 }

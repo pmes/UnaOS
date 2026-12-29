@@ -152,7 +152,7 @@ fn line_words(head: &str, figure: &str, f: &fea_core::Fatigue, m: &material_core
         Life::Beyond(n) => format!("beyond {} cycles by this figure", cycles(n)),
         Life::About(n) => format!("about {} cycles by this figure", thousands(n)),
         Life::Few => "under 1,000 cycles, where this rule does not reach".to_string(),
-        Life::Yields(y) => format!("no life is given: the stress passes the yield strength {} MPa the first time", plain(y)),
+        Life::Yields(y) => format!("no life is given: the stress passes the yield strength {} MPa the first time", mpa(y)),
     };
     format!(
         "{head}: factor {figure} against {} MPa borne for {} cycles ({lib}{origin}{limit}), by Goodman's line to the ultimate {} MPa{ultimate}: {life}",

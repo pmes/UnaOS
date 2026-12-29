@@ -326,22 +326,24 @@ pub(super) fn solve(s: &StudyOut, limits: Limits, tol: Tol, watch: &mut dyn FnMu
     if let Some(h) = &mut heat {
         h.coarse = trusts.heat;
     }
+    let judged = s.judged(heat.as_ref().map(|h| &h.temperatures));
     // SR1796: friction round an edge comes the same way with nothing in steps: then there is no order to tell.
-    let joint = r.history.take().filter(|_| s.stepped()).map(|h| SolvedJoint::of(s, *h));
-    let mut swing = swing.map(|w| swings(s, &m, &r, &w, tol)).transpose().map_err(|e| solve_fault(s, e))?.unwrap_or_default();
+    let joint = r.history.take().filter(|_| s.stepped()).map(|h| SolvedJoint::of(s, *h, &judged));
+    let mut swing = swing.map(|w| swings(s, &m, &r, &w, tol, &judged)).transpose().map_err(|e| solve_fault(s, e))?.unwrap_or_default();
     swing.iter_mut().zip(&trusts.swing).for_each(|(w, c)| w.checked(*c));
     let mut out = assemble(s, m, r, tol, trusts, heat);
     out.swing = swing;
     out.joint = joint;
+    out.judged = judged;
     Ok(out)
 }
 
 /// SR1761: each body's answer where some loads stand: `w` the bodies' answer to the swinging ones alone.
-fn swings(s: &StudyOut, m: &BondedMesh, r: &BondedResult, w: &BondedResult, tol: Tol) -> Result<Vec<SwingAnswer>, FeaError> {
+fn swings(s: &StudyOut, m: &BondedMesh, r: &BondedResult, w: &BondedResult, tol: Tol, judged: &[Judged]) -> Result<Vec<SwingAnswer>, FeaError> {
     // FEA-BOLT (SR1842): in steps `w` is half the way, or the whole way, between the swing's two ends.
     let st = if s.stepped() { study(s, m, 0, tol) } else { fea_core::swinging_bodies(&study(s, m, 0, tol), &s.stands, &s.support_stands)? };
     Ok((0..m.bodies.len())
-        .map(|b| SwingAnswer::new(st.bodies[b].material, &st.body(b), (&r.bodies[b].result, r.bodies[b].settled.as_ref()), (&w.bodies[b].result, w.bodies[b].settled.as_ref())))
+        .map(|b| SwingAnswer::new(&judged[b].material, &st.body(b), (&r.bodies[b].result, r.bodies[b].settled.as_ref()), (&w.bodies[b].result, w.bodies[b].settled.as_ref())))
         .map(|mut w| {
             w.only = s.cycle.filter(|_| s.stepped());
             w
@@ -395,7 +397,8 @@ fn check(s: &StudyOut, m: &BondedMesh, r: &BondedResult, limits: Limits, tol: To
             trust(s, m, r, b, tol, Companion::Coarse { coarse, third })
         })
         .collect();
-    let swing = with.swing.and_then(|w| swings(&c, &cm, &cr, &w, tol).ok()).unwrap_or_default().iter().map(|w| w.factors()).collect();
+    let judged = c.judged(with.heat.as_ref().map(|h| &h.temperatures));
+    let swing = with.swing.and_then(|w| swings(&c, &cm, &cr, &w, tol, &judged).ok()).unwrap_or_default().iter().map(|w| w.factors()).collect();
     CheckedBodies { peaks, contacts, heat: with.heat.map(|h| h.temperatures.values()), swing }
 }
 
@@ -524,5 +527,5 @@ fn assemble(s: &StudyOut, m: BondedMesh, r: BondedResult, tol: Tol, checked: Che
     out.estimate.eta = libm::sqrt(bodies.iter().map(|b| b.answer.result.estimate.eta * b.answer.result.estimate.eta).sum::<f64>());
     out.unbounded = !out.coarse.is_empty();
     let peak = bodies[at].peak.clone();
-    Solved { mesh: BodyMesh::General(GeneralMesh { mesh, stats, log }), result: out, peak, reactions: Ok(r.reactions), bodies, away: None, contacts, glued: still, heat, swing: Vec::new(), joint: None }
+    Solved { mesh: BodyMesh::General(GeneralMesh { mesh, stats, log }), result: out, peak, reactions: Ok(r.reactions), bodies, away: None, contacts, glued: still, heat, swing: Vec::new(), joint: None, judged: Vec::new() }
 }

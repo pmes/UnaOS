@@ -451,7 +451,7 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
         out.extend(said.safety_lines().into_iter().map(own));
         // FEA-FATIGUE (SR1733)
         if let Some((st, c)) = study.and_then(|x| Some((x, x.cycle?))) {
-            let m = st.others.iter().find(|p| p.of == b.of).map_or(&st.material, |p| &p.material);
+            let m = s.solved.judged_as(i, &st.material); // MATERIAL-HOT (SR1913)
             out.extend(fatigue::lines(&said, m, c, st, swing.get(i), s.solved.joint.as_ref()).into_iter().map(own));
         }
         if let Some(o) = q.outside_linear.as_ref().filter(|o| matches!(o.tripped, fea_core::Tripped::Strain | fea_core::Tripped::Both)) {
@@ -466,6 +466,9 @@ pub(super) fn lines<X: Face>(view: &View<X>, s: &Shown) -> Vec<String> {
         out.extend(coarse_lines(view, &b.mesh, &q.coarse).into_iter().map(own));
     }
     out.extend(temperature(view, s));
+    if s.solved.heat.is_none() {
+        out.extend(doc_core::strength_lines(&s.solved.judged)); // MATERIAL-HOT (SR1913)
+    }
     out.extend(s.solved.heat.iter().flat_map(|h| h.stress_lines())); // FEA-CONDUCTION (SR1736)
     out.extend(s.solved.heat_over_gaps()); // HEAT-JOINT (SR1798)
     // THREAD-CALLOUT (SR1671): said here as it is of one body.
@@ -504,10 +507,10 @@ fn temperature<X: Face>(view: &View<X>, s: &Shown) -> Option<String> {
             Err(_) => format!("{of} by its expansions across and along its build axis ({lib})"),
         })
         .collect();
-    Some(format!(
-        "{what}, {}: each factor of safety compares with the strength at room temperature; a lower strength when hot is not modelled",
-        each.join(", ")
-    ))
+    Some(match doc_core::any_hot(&s.solved.judged) {
+        true => format!("{what}, {}", each.join(", ")), // MATERIAL-HOT (SR1913)
+        false => format!("{what}, {}: each factor of safety {}", each.join(", "), doc_core::COLD_STRENGTH),
+    })
 }
 
 /// FEA-GRIP (SR1735): THE LINES of a face that grips: the friction it needs, as a whole and at its worst place, and what that does

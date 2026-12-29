@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/fea_core/src/thermal.rs
+- s.material.at(material_core::hot::MADE + warmth(s)[1])
++ s.material.at(material_core::hot::MADE + warmth(s)[0])
+cargo test --release -p doc_core --test study_hot two_bodies
+
+test two_bodies_are_each_judged_at_their_own_warmest_place ... FAILED
+thread 'two_bodies_are_each_judged_at_their_own_warmest_place' (27142) panicked at unaos/libs/cad/doc_core/tests/study_hot.rs:49:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.14s
+
+restored byte for byte

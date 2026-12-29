@@ -116,3 +116,38 @@ fn frames_a_bracket_under_an_8_8_stud() {
         shot(&f, &format!("05-an-8.8-stud-page-{i}"), "PageDown");
     }
 }
+
+/// MATERIAL-HOT (SR1913): an aluminium block on a steel plate kept hot: each judged by what is left of its strength at its own warmest place; hotter than
+/// its table goes, by nothing.
+#[test]
+#[ignore = "seconds: writes two frames"]
+fn frames_a_hot_plate_under_an_aluminium_block() {
+    let sq = |s: &str, z: f64| {
+        format!(
+            "sketch {s} o=[0 0 {z}] z=[0 0 1] x=[1 0 0]\npoint {s}a sketch={s} x=0 y=0\npoint {s}b sketch={s} x=20 y=0\npoint {s}c sketch={s} x=20 y=10\n\
+             point {s}d sketch={s} x=0 y=10\nline {s}1 sketch={s} a={s}a b={s}b\nline {s}2 sketch={s} a={s}b b={s}c\nline {s}3 sketch={s} a={s}c b={s}d\nline {s}4 sketch={s} a={s}d b={s}a\n"
+        )
+    };
+    let text = |hot: f64| {
+        format!(
+            "vug-doc version=1 lin=1e-6 ang=1e-9\n{}{}extrude plate sketch=p outer=p1 dir=[0 0 1] length=6\nextrude block sketch=q outer=q1 dir=[0 0 1] length=14\n\
+             material m1 of=plate lib=steel-s235\nmaterial m2 of=block lib=al-6061-t6\nstudy t1 of=[plate block] h=3\nsupport foot study=t1 kind=roller face=[extrude cap_start 0 0] body=plate\n\
+             support a study=t1 kind=point at=[0 0 0] axes=[x y]\nsupport b study=t1 kind=point at=[20 0 0] axes=[y]\nsupport c study=t1 kind=point at=[0 0 20] axes=[x y]\nsupport d study=t1 kind=point at=[20 0 20] axes=[y]\n\
+             contact c1 study=t1 of=[plate block] kind=slide conductance=20000\nload down study=t1 face=[extrude cap_end 0 0] force=[0 0 -9000] body=block\nheat hot study=t1 face=[extrude cap_start 0 0] held={hot} body=plate\n\
+             heat cool study=t1 face=[extrude cap_end 0 0] film=2000 air=0 body=block\n",
+            sq("p", 0.0),
+            sq("q", 6.0)
+        )
+    };
+    for (name, hot, wants) in [
+        ("06-a-hot-plate", 230.0, ["plate is 250.0 C at its warmest", "71.0 % of the strength of steel-s235 is left there, 166.8 MPa"]),
+        ("07-hotter-than-its-table", 400.0, ["block: no factor of safety is given: how strong al-6061-t6 is at ", "is not known here, only to 300 C"]),
+    ] {
+        let mut f = studied(&text(hot));
+        let w = shot(&f, name, &format!("x, r on a steel plate kept {hot} K warm under an aluminium block pressed on it by 9000 N, free to slide, and cooled at its top"));
+        println!("{w}");
+        assert!(wants.iter().all(|x| w.contains(x)), "{wants:?}");
+        f.key("Page_Down");
+        shot(&f, &format!("{name}-page-2"), "PageDown");
+    }
+}

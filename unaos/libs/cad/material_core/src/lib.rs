@@ -31,6 +31,7 @@
 extern crate alloc;
 
 pub mod field;
+pub mod hot; // MATERIAL-HOT (SR1913)
 pub mod library;
 pub mod material;
 pub mod matrix;
@@ -54,6 +55,8 @@ pub use unit::{Kind, Unit};
 pub enum MaterialError {
     /// The field has no sourced value in this entry (the entry carries it ABSENT rather than an invented number).
     MaterialField { id: String, field: Field },
+    /// MATERIAL-HOT (SR1913): the metal is at `at` (C) and nobody here says how strong it is there: its figures go to `to`, or it has none for a warm one.
+    Hot { id: String, field: Field, at: f64, to: Option<f64> },
     /// The field belongs to the other model (a transversely isotropic field asked of an isotropic entry, or back).
     FieldNotInModel { id: String, field: Field },
     /// A figure outside the range this library models: a density, modulus or strength not above zero, or a thermal
@@ -88,6 +91,13 @@ impl fmt::Display for MaterialError {
         match self {
             MaterialError::MaterialField { id, field } => {
                 write!(f, "MaterialField: {} has no sourced {}", id, field.name())
+            }
+            MaterialError::Hot { id, field: Field::Endurance, at, .. } => {
+                write!(f, "Hot: {id} is at {at:.0} C, and no figure for how it lasts under a swinging load is given over {:.0} C", hot::SWINGS_TO)
+            }
+            MaterialError::Hot { id, at, to: Some(to), .. } => write!(f, "Hot: how strong {id} is at {at:.0} C is not known here, only to {to:.0} C"),
+            MaterialError::Hot { id, at, to: None, .. } => {
+                write!(f, "Hot: how strong {id} is at {at:.0} C is not known here: nothing is held of what warmth takes from it, and that is let be to {:.0} C only", hot::MADE + hot::NEAR)
             }
             MaterialError::FieldNotInModel { id, field } => {
                 write!(f, "FieldNotInModel: {} is not a field of {}'s model", field.name(), id)

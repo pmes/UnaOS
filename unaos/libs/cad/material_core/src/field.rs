@@ -93,6 +93,11 @@ impl Sourced {
         Ok(Sourced { value, published, unit, basis, source, provenance })
     }
 
+    /// MATERIAL-HOT (SR1913): `k` times the figure, from where it was from.
+    pub(crate) fn times(self, k: f64) -> Sourced {
+        Sourced { value: k * self.value, published: k * self.published, ..self }
+    }
+
     /// The value in the internal unit of its kind (MPa, t/mm³, 1/K, N/(s K), 1).
     pub fn value(&self) -> f64 {
         self.value

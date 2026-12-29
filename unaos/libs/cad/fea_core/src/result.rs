@@ -762,7 +762,7 @@ pub(crate) fn safety_of(
     skip: Option<&[bool]>,
     recalled_in: bool,
 ) -> Result<Safety, MaterialError> {
-    s.material.design_strength(s.process).map(|st| {
+    crate::thermal::judged(s).design_strength(s.process).map(|st| {
         let (criterion, node, stress) = if st.field == Field::Yield {
             (Criterion::VonMises, worst.node, vm[worst.node])
         } else {
@@ -790,7 +790,7 @@ pub(crate) fn safety_of(
 
 /// The outside-linear tests (plan §3.3) at the study's thresholds.
 pub(crate) fn outside(s: &Study, worst: &Worst, pd: &Peak, diagonal: f64) -> Option<OutsideLinear> {
-    let yield_strength = s.material.field(Field::Yield).ok().map(|y| y.value());
+    let yield_strength = crate::thermal::judged(s).field(Field::Yield).ok().map(|y| y.value());
     let young = s.material.field(Field::Young).ok().map(|y| y.value());
     let strain = match (yield_strength, young) {
         (Some(y), Some(e)) => Some(Exceeds { value: worst.von_mises / e, limit: s.linear_strain * y / e, at: worst.point }),

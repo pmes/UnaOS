@@ -27,6 +27,9 @@ pub struct Isotropic {
     pub of: Option<&'static str>,
     /// A bolt steel's strengths in a bolt wider than some.
     pub wide: Option<Wide>,
+    /// MATERIAL-HOT (SR1913): what is left of its strength when warm; and that it is warm ([`Material::at`]).
+    pub hot: Option<&'static crate::hot::Hot>,
+    pub warmed: Option<crate::hot::Warmed>,
 }
 
 /// MATERIAL-BOLTS (SR1912): the strengths of a bolt wider than `over` (mm).
@@ -75,6 +78,8 @@ pub struct Transverse {
     pub expansion_xy: Option<Sourced>,
     pub expansion_z: Option<Sourced>,
     pub print: PrintBasis,
+    /// MATERIAL-HOT (SR1913): it is warm ([`Material::at`]).
+    pub warmed: Option<crate::hot::Warmed>,
 }
 
 /// The constitutive model of an entry.
@@ -144,7 +149,7 @@ impl Material {
     /// The sourced value of `field`; refuses `MaterialField { id, field }` when the entry carries it absent and
     /// `FieldNotInModel` when the field is not one of this model's.
     pub fn field(&self, field: Field) -> Result<&Sourced, MaterialError> {
-        self.slot(field)?.ok_or_else(|| MaterialError::MaterialField { id: self.id.to_string(), field })
+        self.slot(field)?.ok_or_else(|| self.gone(field).unwrap_or_else(|| MaterialError::MaterialField { id: self.id.to_string(), field }))
     }
 
     /// Whether the entry carries a sourced value for `field` (false for another model's field).

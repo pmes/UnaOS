@@ -170,6 +170,7 @@ pub use study::SwingAnswer; // SR1761
 pub use study::{HeatAnswer, PeakCheck}; // FEA-CONDUCTION (SR1736)
 /// HEAT-REST (SR1797): the face word of a heat on every face no other heat names.
 pub const REST: &str = "rest";
+pub use study::{COLD_STRENGTH, Judged, SAME_SHARE, any_hot, strength_lines}; // MATERIAL-HOT (SR1913)
 pub use study::{CheckedBodies, SolvedBody, SolvedBolt, SolvedContact, SolvedJoint, PitchFrom, ThreadOf, Touch, check_bodies, touching}; // FEA-MULTIMATERIAL (SR1588), FACE-CONTACT-KEY (SR1658)
 pub use study::{Away, CHECK_DOFS, check_peak}; // FEA-PEAK-ESTIMATE (SR1428); SR1589
 pub use study::{KIND_CHECK_SHARE, KindAnswer, KindCheck, KindSolved, check_kind, kind_trust_lines, solve_kind_watched}; // FEA-KINDS (SR1494)

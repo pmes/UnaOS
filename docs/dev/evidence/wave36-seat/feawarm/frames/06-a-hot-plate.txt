@@ -1,0 +1,108 @@
+06-a-hot-plate: 1280x800
+keys: x, r on a steel plate kept 230 K warm under an aluminium block pressed on it by 9000 N, free to slide, and cooled at its top
+
+VON MISES STRESS
+(MPA)
+ABOVE 83.17 MPA
+67.63 MPA
+52.09 MPA
+36.55 MPA
+21.01 MPA
+5.476 MPA
+PEAK 83.17 MPA AWAY FROM THE PLACES LEFT OUT (BELOW)
+CIVIDIS: DARK BLUE
+LOW, YELLOW HIGH
+THE TOP COLOUR ALSO
+MARKS THE PLACES
+LEFT OUT (BELOW)
+SHAPE: AS DESIGNED
+(V: DEFORMED)
+THE LOWEST FACTOR OF SAFETY IS 2.006 IN PLATE AWAY FROM THE RIM OF THE CONTACT ON [EXTRUDE CAP_END 0
+0]
+CONTACT C1 BETWEEN PLATE AND BLOCK: THE WHOLE FACE IS PRESSED; PRESSURE 45.00 MPA ON AVERAGE, 38.10 TO
+54.01 MPA ALONG THE PRESSED PART, HIGHEST AT (11.43, 10.00, 6.000) MM; 9000 N IN ALL
+CONTACT C1 SLIDES WITHOUT FRICTION, AND ONLY BY A LITTLE: ITS NODES STAY WITH THE ONES THEY ARE DRAWN
+ON
+ON THE COARSER MESH THE AVERAGE PRESSURE OF C1 WAS 45.00 MPA (0.01 % AWAY) AND ITS HIGHEST 51.19 MPA
+(5.24 % AWAY)
+PLATE: PEAK STRESS 83.17 MPA AWAY FROM THE RIM OF THE CONTACT ON [EXTRUDE CAP_END 0 0]
+PLATE: THE RECOVERED AND REPORTED PEAKS AGREE WITHIN 1.06 % ON THE ELEMENTS AROUND THE PEAK
+PLATE: THE PEAK CHANGED BY 6.25 % FROM A COARSER MESH WHOSE ELEMENTS ARE ON AVERAGE 2.02 TIMES AS
+LARGE
+PLATE: THE PEAK IS ESTIMATED TO BE WITHIN 2.04 % OF THE CONVERGED VALUE
+PLATE: FACTOR OF SAFETY 2.006 AWAY FROM THE RIM OF THE CONTACT ON [EXTRUDE CAP_END 0 0] AGAINST YIELD
+166.8 MPA (STEEL-S235 AT 250.0 C, RECALLED): ABOVE 1 BY MORE THAN THE ESTIMATE 2.04 %: PLATE, AWAY
+FROM THOSE PLACES, DOES NOT YIELD
+PLATE: NO FIGURE IS GIVEN AT THE PLACES NAMED
+PLATE: LEFT OUT: THE ELEMENTS THAT REACH WITHIN 1.58 MM OF THOSE PLACES (17.1 % OF PLATE'S VOLUME,
+16.8 % OF ITS STRAIN ENERGY); THE STRESS THERE GROWS AS THE MESH IS REFINED
+BLOCK: PEAK STRESS 48.51 MPA AWAY FROM THE RIM OF THE CONTACT ON [EXTRUDE CAP_START 0 0]
+BLOCK: THE RECOVERED AND REPORTED PEAKS AGREE WITHIN 0.26 % ON THE ELEMENTS AROUND THE PEAK
+BLOCK: THE PEAK CHANGED BY 0.60 % FROM A COARSER MESH WHOSE ELEMENTS ARE ON AVERAGE 1.96 TIMES AS
+LARGE
+BLOCK: THE PEAK IS ESTIMATED TO BE WITHIN 0.26 % OF THE CONVERGED VALUE
+BLOCK: FACTOR OF SAFETY 4.496 AWAY FROM THE RIM OF THE CONTACT ON [EXTRUDE CAP_START 0 0] AGAINST
+YIELD 218.1 MPA (AL-6061-T6 AT 199.9 C, RECALLED): ABOVE 1 BY MORE THAN THE ESTIMATE 0.26 %: BLOCK,
+AWAY FROM THOSE PLACES, DOES NOT YIELD
+BLOCK: THE STRENGTH IT IS READ AGAINST IS A TYPICAL ONE OF AL-6061-T6, NOT THE LEAST SUCH A METAL MAY
+HAVE: A PART CAN YIELD SOONER
+BLOCK: NO FIGURE IS GIVEN AT THE PLACES NAMED
+BLOCK: LEFT OUT: THE ELEMENTS THAT REACH WITHIN 2.26 MM OF THOSE PLACES (15.1 % OF BLOCK'S VOLUME,
+14.3 % OF ITS STRAIN ENERGY); THE STRESS THERE GROWS AS THE MESH IS REFINED
+LINES 1-32 OF 64: PAGEDOWN / PAGEUP
+[panel] STUDY T1 OF PLATE, BLOCK: ELEMENT SIZE H 3 MM,
+[panel] CURVES AT THE MESHER'S OWN COUNT; CONTACT C1: PLATE
+[panel] AND BLOCK SLIDE ON EACH OTHER, LETS 20000 W/(M² K)
+[panel] OF HEAT ACROSS
+[panel] MATERIAL M1: STEEL-S235 (E 210000 MPA, POISSON 0.3,
+[panel] YIELD 235 MPA, ULTIMATE 360 MPA, RECALLED); BLOCK
+[panel] HAS M2: AL-6061-T6 (E 68.9 GPA, POISSON 0.33, YIELD
+[panel] 276 MPA, ULTIMATE 310 MPA, RECALLED)
+[panel] SUPPORT FOOT: ROLLER ON [EXTRUDE CAP_START 0 0] OF
+[panel] PLATE (PLANE, 200.0 MM²)
+[panel] SUPPORT A: POINT AT [0 0 0] MM HOLDING X Y
+[panel] SUPPORT B: POINT AT [20 0 0] MM HOLDING Y
+[panel] SUPPORT C: POINT AT [0 0 20] MM HOLDING X Y
+[panel] SUPPORT D: POINT AT [20 0 20] MM HOLDING Y
+[panel] LOAD DOWN: FORCE [0 0 -9000] N ON [EXTRUDE CAP_END 0
+[panel] 0] OF BLOCK (PLANE, 200.0 MM²)
+[panel] HEAT HOT: KEPT AT 230 K ON [EXTRUDE CAP_START 0 0]
+[panel] OF PLATE (PLANE, 200.0 MM²)
+[panel] HEAT COOL: LOSES 2000 W/(M² K) TO AIR AT 0 K ON
+[panel] [EXTRUDE CAP_END 0 0] OF BLOCK (PLANE, 200.0 MM²)
+[panel] + SUPPORT
+[panel] + LOAD
+
+every line of the result:
+the lowest factor of safety is 2.006 in plate away from the rim of the contact on [extrude cap_end 0 0]
+contact c1 between plate and block: the whole face is pressed; pressure 45.00 MPa on average, 38.10 to 54.01 MPa along the pressed part, highest at (11.43, 10.00, 6.000) mm; 9000 N in all
+contact c1 slides without friction, and only by a little: its nodes stay with the ones they are drawn on
+on the coarser mesh the average pressure of c1 was 45.00 MPa (0.01 % away) and its highest 51.19 MPa (5.24 % away)
+plate: peak stress 83.17 MPa away from the rim of the contact on [extrude cap_end 0 0]
+plate: the recovered and reported peaks agree within 1.06 % on the elements around the peak
+plate: the peak changed by 6.25 % from a coarser mesh whose elements are on average 2.02 times as large
+plate: the peak is estimated to be within 2.04 % of the converged value
+plate: factor of safety 2.006 away from the rim of the contact on [extrude cap_end 0 0] against yield 166.8 MPa (steel-s235 at 250.0 C, recalled): above 1 by more than the estimate 2.04 %: plate, away from those places, does not yield
+plate: no figure is given at the places named
+plate: left out: the elements that reach within 1.58 mm of those places (17.1 % of plate's volume, 16.8 % of its strain energy); the stress there grows as the mesh is refined
+block: peak stress 48.51 MPa away from the rim of the contact on [extrude cap_start 0 0]
+block: the recovered and reported peaks agree within 0.26 % on the elements around the peak
+block: the peak changed by 0.60 % from a coarser mesh whose elements are on average 1.96 times as large
+block: the peak is estimated to be within 0.26 % of the converged value
+block: factor of safety 4.496 away from the rim of the contact on [extrude cap_start 0 0] against yield 218.1 MPa (al-6061-t6 at 199.9 C, recalled): above 1 by more than the estimate 0.26 %: block, away from those places, does not yield
+block: the strength it is read against is a typical one of al-6061-t6, not the least such a metal may have: a part can yield sooner
+block: no figure is given at the places named
+block: left out: the elements that reach within 2.26 mm of those places (15.1 % of block's volume, 14.3 % of its strain energy); the stress there grows as the mesh is refined
+hottest 230.0 K at (13.571, 1.594, 0.000) mm, coldest 154.1 K at (1.787, 1.863, 20.000) mm, each counted from the temperature the part was made at
+heat hot puts 61.63 W into the part; heat cool takes 61.63 W out of it; what goes in is what comes out, to 7e-11 W
+steel-s235 conducts 53.3 W/(m K) (recalled, EN 1993-1-2 (carbon steel: 54 - 0.0333 T, at 20 C)); al-6061-t6 conducts 167 W/(m K) (recalled, ASM Handbook Vol. 2 (typical properties, 6061-T6)): taken the same however hot it is
+this is where the heat settles, not how long that takes; what a hot face loses by glowing is not in it
+contact c1 lets 61.63 W across from plate to block, plate the warmer there by 15.41 K on average, at 20000 W/(m² K) over the whole face they share, pressed or open
+the stress is of the temperature at each element's corners and straight between them, an approximation: here nothing is lost by that
+on the coarser mesh the hottest place is 230.0 K, the coldest 154.1 K and 61.63 W go through: apart from this by 0 K, 0 K and 0 W
+plate is 250.0 C at its warmest, taking it to be made at 20 C, and 71.0 % of the strength of steel-s235 is left there, 166.8 MPa, counted at its proportional limit, where it stops being elastic (EN 1993-1-2 Table 3.1, recalled); every factor of plate is read against that, wherever it is
+plate is 15.0 % less stiff there too (EN 1993-1-2 Table 3.1, recalled), which is left out: it is worked out as stiff as at room temperature, so under loads it moves more than said, and held back from growing it is stressed less
+block is 199.9 C at its warmest, taking it to be made at 20 C, and 79.0 % of the strength of al-6061-t6 is left there, 218.1 MPa, counted at 0.2 % of strain, after up to 2 hours there, and less after longer (EN 1999-1-2 Table 1a, recalled); every factor of block is read against that, wherever it is
+block is 14.0 % less stiff there too (EN 1999-1-2 Table 1a, recalled), which is left out: it is worked out as stiff as at room temperature, so under loads it moves more than said, and held back from growing it is stressed less
+what a metal breaks at and what it bears swinging are taken to lose the same share as its yield, for want of tables of their own; between a table's points, and from the whole of it at 20 C to the first, the share runs straight
+16398 degrees of freedom, solved iteratively with multigrid (smoothed aggregation); the contact settled in 1 pass; 1.743 s in all

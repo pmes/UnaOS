@@ -1,0 +1,11 @@
+RED
+unaos/libs/cad/doc_core/src/study_joint.rs
+- let m = &judged[answer.body].material;
++ let m = made;
+cargo test --release -p doc_core --test study_hot -- --include-ignored bolt
+
+test a_warm_bolt_holds_its_pull_by_what_is_left_in_its_thread ... FAILED
+thread 'a_warm_bolt_holds_its_pull_by_what_is_left_in_its_thread' (32435) panicked at unaos/libs/cad/doc_core/tests/study_hot.rs:103:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 7.33s
+
+restored byte for byte

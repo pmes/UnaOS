@@ -55,6 +55,8 @@ fn bolt(id: &'static str, yields: f64, ultimate: f64, source: &'static str, of: 
             specific_heat: r(439.8, Unit::JPerKgK, Typ, EN1993_HEAT),
             of: Some(of),
             wide,
+            hot: Some(&crate::hot::BOLTS),
+            warmed: None,
         },
     )
 }
@@ -105,6 +107,7 @@ pub fn builtin_materials() -> Vec<Material> {
                 endurance: half_ultimate(360.0, Unit::MPa),
                 conductivity: r(53.3, Unit::WPerMK, Typ, EN1993_CONDUCTS),
                 specific_heat: r(439.8, Unit::JPerKgK, Typ, EN1993_HEAT),
+                hot: Some(&crate::hot::CARBON),
                 ..Isotropic::default()
             },
         ),
@@ -118,6 +121,7 @@ pub fn builtin_materials() -> Vec<Material> {
                 ultimate: r(58.0, Unit::Ksi, Min, "ASTM A36/A36M (tensile 58-80 ksi, the minimum)"),
                 expansion: r(6.5e-6, Unit::PerDegF, Typ, "AISC Steel Construction Manual (coefficient of expansion)"),
                 endurance: half_ultimate(58.0, Unit::Ksi),
+                hot: Some(&crate::hot::CARBON),
                 ..Isotropic::default()
             },
         ),
@@ -134,6 +138,7 @@ pub fn builtin_materials() -> Vec<Material> {
                     .map(|strength| Endurance { strength, cycles: 5e8, limit: false }),
                 conductivity: r(167.0, Unit::WPerMK, Typ, ASM_6061),
                 specific_heat: r(896.0, Unit::JPerKgK, Typ, ASM_6061),
+                hot: Some(&crate::hot::AL_6061),
                 ..Isotropic::default()
             },
         ),
@@ -148,6 +153,7 @@ pub fn builtin_materials() -> Vec<Material> {
                 expansion: r(17.2, Unit::MicroPerK, Typ, "ASM Specialty Handbook: Stainless Steels (304, mean 0 to 100 C)"),
                 conductivity: r(16.2, Unit::WPerMK, Typ, SS_HB),
                 specific_heat: r(500.0, Unit::JPerKgK, Typ, SS_HB),
+                hot: Some(&crate::hot::STAINLESS),
                 ..Isotropic::default()
             },
         ),

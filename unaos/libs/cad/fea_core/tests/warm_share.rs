@@ -67,8 +67,8 @@ fn a_bar_free_to_grow_has_no_share_and_says_so() {
         let x = settle(&s, &r).unwrap();
         assert!(x.as_ref().is_none_or(|x| x.silent().is_none()));
         let f = x.map_or(r.safety, |x| x.safety).unwrap().factor.unwrap();
-        println!("   and pulled: factor {f}, by hand {}; energy {:e}", 235.0 / 0.02, r.energy);
-        assert!((f / (235.0 / 0.02) - 1.0).abs() < 1e-5 && r.estimate.relative.unwrap() < 1e-5);
+        println!("   and pulled: factor {f}, by hand {}; energy {:e}", LEFT / 0.02, r.energy);
+        assert!((f / (LEFT / 0.02) - 1.0).abs() < 1e-5 && r.estimate.relative.unwrap() < 1e-5);
         assert!((r.energy / (0.02 * 0.02 * 4000.0 / 2.0 / 210_000.0) - 1.0).abs() < 1e-5);
     }
 }
@@ -93,7 +93,7 @@ fn a_bar_held_at_both_ends_has_the_energy_of_its_stress() {
         println!("{n}: {} MPa of {sigma}, energy {} of {hand}, share {:?}", r.worst.von_mises, r.energy, r.estimate.relative);
         assert!((r.worst.von_mises / sigma.abs() - 1.0).abs() < 1e-9 && (r.energy / hand - 1.0).abs() < 1e-9);
         assert!(r.estimate.relative.unwrap() < 1e-8, "an even stress: nothing is wrong");
-        assert!((r.safety.unwrap().factor.unwrap() / (235.0 / sigma.abs()) - 1.0).abs() < 1e-9);
+        assert!((r.safety.unwrap().factor.unwrap() / (LEFT / sigma.abs()) - 1.0).abs() < 1e-9);
     }
 }
 
@@ -105,6 +105,9 @@ fn made(young: f64, grows: f64) -> Material {
     (i.young, i.poisson, i.expansion) = (of(young, Unit::MPa), of(0.0, Unit::One), of(grows, Unit::MicroPerK));
     m
 }
+
+/// MATERIAL-HOT (SR1913): the yield left to s235 100 K over 20 C, by EN 1993-1-2's proportional limit: 0.807 at 200 C, whole at 100.
+const LEFT: f64 = 235.0 * (1.0 - 0.2 * (1.0 - 0.807));
 
 const SLIDES: Contact = Contact { bodies: [0, 1], slides: true, mu: None, over: 0.0, crown: None, conductance: None };
 
@@ -130,12 +133,12 @@ fn a_bar_held_by_a_soft_spring_is_free_under_the_bound_and_judged_over_it() {
         s.loads = vec![(0, Load::Temperature { delta: DT })];
         let r = fea_core::bonded::run(&s).unwrap();
         let b = &r.bodies[0];
-        println!("{share} of the bound, {sigma:.4e} MPa: {:.4e}, share {:?}, factor {:?} of {:.5e}", b.result.worst.von_mises, b.result.estimate.relative, b.factor(), 235.0 / sigma);
+        println!("{share} of the bound, {sigma:.4e} MPa: {:.4e}, share {:?}, factor {:?} of {:.5e}", b.result.worst.von_mises, b.result.estimate.relative, b.factor(), LEFT / sigma);
         assert!((b.result.worst.von_mises / sigma - 1.0).abs() < 1e-3);
         if share < 1.0 {
             assert!(b.settled.as_ref().unwrap().silent() == Some(Silent::Free(Free::Warm)) && b.factor().is_none());
         } else {
-            assert!((b.factor().unwrap() * sigma / 235.0 - 1.0).abs() < 1e-3 && b.settled.as_ref().is_none_or(|x| x.free.is_none()));
+            assert!((b.factor().unwrap() * sigma / LEFT - 1.0).abs() < 1e-3 && b.settled.as_ref().is_none_or(|x| x.free.is_none()));
         }
     }
 }
@@ -271,12 +274,14 @@ fn one_free_body_among_others_leaves_the_others_as_they_were() {
     let hand = 210_000.0 * 12e-6 * DT;
     let [a, b] = [&r.bodies[0], &r.bodies[1]];
     println!("held: {:.6} MPa of {hand}, factor {:?}; free: {:.2e} MPa; lowest {:?}; share {:?}", a.result.worst.von_mises, a.factor(), b.result.worst.von_mises, r.lowest(), r.relative);
-    assert!((a.factor().unwrap() / (235.0 / hand) - 1.0).abs() < 1e-9 && a.settled.as_ref().is_none_or(|x| x.free.is_none()));
+    assert!((a.factor().unwrap() / (LEFT / hand) - 1.0).abs() < 1e-9 && a.settled.as_ref().is_none_or(|x| x.free.is_none()));
     assert!(b.settled.as_ref().unwrap().silent() == Some(Silent::Free(Free::Warm)) && b.factor().is_none());
     assert_eq!(r.lowest().map(|x| x.0), Some(0));
     assert!((r.energy / (hand * hand * 4000.0 / 2.0 / 210_000.0) - 1.0).abs() < 1e-9 && r.relative.unwrap() < 1e-6);
     // What it is stressed by, bit for bit as on 5eeba917.
-    let bits = a.result.nodal_stress.iter().flatten().chain([&a.factor().unwrap()]).fold(0u64, |h, x| (h ^ x.to_bits()).wrapping_mul(0x100_0000_01b3).rotate_left(23));
+    // (Its factor as it was then, against the strength at room temperature.)
+    let factor = 235.0 / a.result.nodal_von_mises[a.settled.as_ref().map_or(&a.result.safety, |x| &x.safety).as_ref().unwrap().node];
+    let bits = a.result.nodal_stress.iter().flatten().chain([&factor]).fold(0u64, |h, x| (h ^ x.to_bits()).wrapping_mul(0x100_0000_01b3).rotate_left(23));
     println!("DIGEST held beside a free one {bits:#018x}");
     assert_eq!(bits, HELD);
 }

@@ -54,6 +54,8 @@ pub struct Strength {
     pub basis: Basis,
     pub note: StrengthNote,
     pub recalled: bool,
+    /// MATERIAL-HOT (SR1913): the temperature (C) it is of; None: room temperature.
+    pub at: Option<f64>,
 }
 
 impl Material {
@@ -80,7 +82,7 @@ impl Material {
         };
         let pick = |f: Field, note: StrengthNote| -> Result<Strength, MaterialError> {
             let s = self.field(f)?;
-            Ok(Strength { value: s.value(), field: f, basis: s.basis(), note, recalled: s.is_recalled() })
+            Ok(Strength { value: s.value(), field: f, basis: s.basis(), note, recalled: s.is_recalled(), at: self.warmed().map(|w| w.at) })
         };
         match &self.model {
             Model::Isotropic(m) => {

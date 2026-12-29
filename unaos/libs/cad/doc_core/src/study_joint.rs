@@ -95,13 +95,15 @@ pub struct SolvedJoint {
 }
 
 impl SolvedJoint {
-    pub(super) fn of(s: &StudyOut, h: History) -> SolvedJoint {
+    /// `judged`: each body's material as strong as it is where it is warmest; what a notch counts for goes by the metal as it was made.
+    pub(super) fn of(s: &StudyOut, h: History, judged: &[Judged]) -> SolvedJoint {
         let names = s.bodies();
         let bolts = s.bolts.iter().zip(&s.bolt_threads).zip(h.bolts).map(|(((i, _), &thread), answer)| {
-            let m = if answer.body == 0 { &s.material } else { &s.others[answer.body - 1].material };
-            let read = |made: Made, p: f64| -> Option<[Notch; 2]> {
+            let made = if answer.body == 0 { &s.material } else { &s.others[answer.body - 1].material };
+            let m = &judged[answer.body].material;
+            let read = |how: Made, p: f64| -> Option<[Notch; 2]> {
                 let [on, off] = answer.shank.as_ref()?;
-                let kf = made.notch(m.field(material_core::Field::Ultimate).map_or(0.0, |u| u.value()));
+                let kf = how.notch(made.field(material_core::Field::Ultimate).map_or(0.0, |u| u.value()));
                 let swing = s.cycle.filter(|_| !off.is_empty()).map(|c| (c, &off[..]));
                 Some([notch(m, answer.d - DEEP * p, kf[0], on, swing)?, notch(m, answer.d, kf[1], on, swing)?])
             };
