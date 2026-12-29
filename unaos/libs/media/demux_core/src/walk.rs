@@ -42,6 +42,9 @@ pub(crate) struct Record {
     /// Per track: the highest pts walked (ns), and the pts of the clean keyframes walked (see the cover rule).
     max: Vec<Option<i64>>,
     clean: Vec<Vec<i64>>,
+    /// DEMUXSIZE (SR10603): the latest Timestamp of the Clusters before `ts_to`.
+    last_ts: u64,
+    ts_to: u64,
     /// The walk reached the Segment's end.
     done: bool,
     /// A Cluster that would not validate (or a Timestamp that went back) stopped the walk: every later call answers it.
@@ -146,15 +149,17 @@ impl Demuxer {
             match next {
                 None => None,
                 Some(v) => {
-                    let last_ts = lz.visits.iter().filter(|x| x.pos < v.pos).map(|x| x.ts).max().unwrap_or(0);
+                    // DEMUXSIZE (SR10603): the Clusters since the last one walked, over the latest Timestamp before them
+                    let (from, to) = (lz.visits.partition_point(|x| x.pos < lz.walk.ts_to), lz.visits.partition_point(|x| x.pos < v.pos));
+                    let last_ts = lz.visits.get(from..to).into_iter().flatten().map(|x| x.ts).fold(lz.walk.last_ts, u64::max);
                     if v.ts < last_ts {
                         return Err(Error::Invalid(mkv::CLUSTERS_OUT_OF_ORDER));
                     }
-                    Some((v, mkv::load_cluster(&mut at::Fetch::source(src, head_max)?, sp, v.pos as usize)?))
+                    Some((v, last_ts, mkv::load_cluster(&mut at::Fetch::source(src, head_max)?, sp, v.pos as usize)?))
                 }
             }
         };
-        let Some((v, (per, end))) = read else {
+        let Some((v, last_ts, (per, end))) = read else {
             if let Some(lz) = self.lazy.as_mut() {
                 let w = &mut lz.walk;
                 w.done = true;
@@ -191,6 +196,7 @@ impl Demuxer {
             }
         }
         w.clusters.push((v.pos, end));
+        (w.ts_to, w.last_ts) = (v.pos, last_ts);
         Ok(())
     }
 

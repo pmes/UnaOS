@@ -61,20 +61,21 @@ pub fn iso_brand_kind(ftyp_body: &[u8]) -> Option<TrackKind> {
 /// What a `moov` payload's tracks are: `Video` if any `trak`'s handler is `vide`, else `Audio` if any is `soun`,
 /// else `None`. Pure.
 pub fn iso_moov_kind(moov_body: &[u8]) -> Option<TrackKind> {
-    let traks = mp4::boxes(moov_body, 0, moov_body.len()).ok()?;
+    // DEMUXSIZE (SR10602): walked with no list held (a list is 32 B per 8-byte box: four times the moov, in ring 0's heap).
     let (mut audio, mut video) = (false, false);
-    for t in traks.iter().filter(|b| &b.kind == b"trak") {
-        let Ok(kids) = mp4::boxes(moov_body, t.body, t.end) else { continue };
-        let Some(mdia) = kids.iter().find(|b| &b.kind == b"mdia") else { continue };
-        let Ok(mk) = mp4::boxes(moov_body, mdia.body, mdia.end) else { continue };
-        let Some(h) = mk.iter().find(|b| &b.kind == b"hdlr") else { continue };
-        // FullBox (version + flags, 4), pre_defined (4), handler_type (4).
-        match moov_body.get(h.body + 8..h.body + 12) {
-            Some(b"vide") => video = true,
-            Some(b"soun") => audio = true,
-            _ => {}
+    mp4::each(moov_body, 0, moov_body.len(), |t| {
+        if &t.kind == b"trak" {
+            // FullBox (version + flags, 4), pre_defined (4), handler_type (4).
+            let hdlr = mp4::first(moov_body, &t, b"mdia").and_then(|m| mp4::first(moov_body, &m, b"hdlr"));
+            match hdlr.and_then(|h| moov_body.get(h.body.checked_add(8)?..h.body.checked_add(12)?)) {
+                Some(b"vide") => video = true,
+                Some(b"soun") => audio = true,
+                _ => {}
+            }
         }
-    }
+        Ok(())
+    })
+    .ok()?;
     if video {
         Some(TrackKind::Video)
     } else if audio {

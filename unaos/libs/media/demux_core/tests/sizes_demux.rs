@@ -68,7 +68,6 @@ fn a_box_size_that_wraps_is_not_a_slice() {
 // ---- SR2061: frames out of nothing: a run's stated count and a stripped prefix, copied per frame ----
 
 #[test]
-#[ignore = "SR2061 open: a trun's sample count with no bytes per sample is taken up to 1 GiB of table"]
 fn a_run_of_ten_million_empty_samples_is_refused() {
     within("a_run_of_ten_million_empty_samples_is_refused", 10, 256, || fragment(10_000_000, 0, &[]), |b| {
         let _ = SourceBufferModel::new("video/mp4").append(b);
@@ -85,7 +84,6 @@ fn stripped() -> Vec<u8> {
 }
 
 #[test]
-#[ignore = "SR2061 open: a stripped header prefix is copied into every frame of an append"]
 fn a_stripped_prefix_is_not_multiplied_by_empty_laces() {
     within("a_stripped_prefix_is_not_multiplied_by_empty_laces", 10, 256, stripped, |b| {
         let _ = SourceBufferModel::new("video/webm").append(b);
@@ -93,7 +91,6 @@ fn a_stripped_prefix_is_not_multiplied_by_empty_laces() {
 }
 
 #[test]
-#[ignore = "SR2061 open: chapter titles are read once per stated sample, all from the same bytes"]
 fn chapters_over_the_same_bytes_are_bounded() {
     let make = || {
         const N: u32 = 20_000;
@@ -125,7 +122,6 @@ fn heic(iloc_items: u16, hvcc: usize, assoc: usize) -> Vec<u8> {
 }
 
 #[test]
-#[ignore = "SR2062 open: 65,535 zero-width extents per item are listed at 1 MiB an item"]
 fn extents_that_take_no_bytes_are_bounded() {
     within("extents_that_take_no_bytes_are_bounded", 10, 256, || heic(2000, 8, 0), |b| {
         let _ = heif::parse_heif(b);
@@ -133,7 +129,6 @@ fn extents_that_take_no_bytes_are_bounded() {
 }
 
 #[test]
-#[ignore = "SR2062 open: an item's extents may each be the whole file, and data() joins them all"]
 fn an_item_is_not_the_file_65535_times() {
     within("an_item_is_not_the_file_65535_times", 10, 256, || heic(1, 64 << 10, 0), |b| {
         let h = heif::parse_heif(b).unwrap();
@@ -142,7 +137,6 @@ fn an_item_is_not_the_file_65535_times() {
 }
 
 #[test]
-#[ignore = "SR2062 open: an item property is copied once per association naming it"]
 fn a_property_is_not_copied_per_association() {
     within("a_property_is_not_copied_per_association", 10, 64, || heic(1, 4 << 20, 4000), |b| {
         let _ = heif::parse_heif(b);
@@ -152,7 +146,6 @@ fn a_property_is_not_copied_per_association() {
 // ---- SR2063: products of two counts ----
 
 #[test]
-#[ignore = "SR2063 open: every chunk searches every stsc entry"]
 fn a_chunk_does_not_search_every_run() {
     let make = || {
         const N: usize = 400_000;
@@ -167,7 +160,6 @@ fn a_chunk_does_not_search_every_run() {
 }
 
 #[test]
-#[ignore = "SR2063 open: every BlockGroup lists every track, and the track count has no cap"]
 fn a_block_group_does_not_list_every_track() {
     let make = || {
         let t = [0xAE, 0x83, 0xD7, 0x81, 0x01].repeat(200_000);
@@ -191,7 +183,6 @@ impl demux_core::ReadAt for Disk {
 }
 
 #[test]
-#[ignore = "SR2063 open: the ds64 table is read whole again for every RF64 chunk of size -1"]
 fn a_ds64_table_is_not_read_per_chunk() {
     let make = || {
         const N: usize = 150_000;
@@ -208,7 +199,6 @@ fn a_ds64_table_is_not_read_per_chunk() {
 // ---- SR2064: times summed without a check (a panic in a dev build, a wrong time in a release one) ----
 
 #[test]
-#[ignore = "SR2064 open: a cue time's hours are multiplied without a check"]
 fn a_cue_of_endless_hours_is_not_a_time() {
     within("a_cue_of_endless_hours_is_not_a_time", 5, 16, || b"9000000000000000000:00:00.000".to_vec(), |b| {
         assert_eq!(vtt::timestamp(std::str::from_utf8(b).unwrap()), None);
@@ -216,7 +206,6 @@ fn a_cue_of_endless_hours_is_not_a_time() {
 }
 
 #[test]
-#[ignore = "SR2064 open: a buffered range's end is summed without a check"]
 fn a_frame_at_the_end_of_time_has_an_end() {
     let make = || {
         let t = el(&[0xAE], &[el(&[0xD7], &[1]), el(&[0x83], &[1]), el(&[0x86], b"V_VP8")].concat());
@@ -232,7 +221,6 @@ fn a_frame_at_the_end_of_time_has_an_end() {
 }
 
 #[test]
-#[ignore = "SR2064 open: a clap offset's denominator is multiplied without a check"]
 fn a_clap_of_a_large_denominator_is_refused() {
     within("a_clap_of_a_large_denominator_is_refused", 5, 16, || vec![0xFF; 4], |b| {
         let big = u32::from_be_bytes(b.try_into().unwrap());

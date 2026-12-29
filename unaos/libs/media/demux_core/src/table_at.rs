@@ -617,9 +617,10 @@ fn shell(f: &mut Fetch, b: &BoxHeader, parent: &[u8; 4], depth: u32, cap: u64, o
         out.extend_from_slice(&(8 + have as u32).to_be_bytes());
         out.extend_from_slice(&b.kind);
         out.extend_from_slice(f.get(b.body, have)?);
-        refs.push(Ref { at: start + 8, file: b.body as u64, len: (b.end - b.body) as u64 });
+        crate::put(refs, Ref { at: start + 8, file: b.body as u64, len: (b.end - b.body) as u64 })?;
     } else {
         let r = f.region(b.start, b.end - b.start, "moov")?;
+        crate::grow(out, r.len())?;
         out.extend_from_slice(&r);
     }
     if out.len() as u64 > cap {
@@ -632,13 +633,14 @@ fn shell(f: &mut Fetch, b: &BoxHeader, parent: &[u8; 4], depth: u32, cap: u64, o
 pub(crate) fn tables(sk: &[u8], moov: &BoxHeader, refs: &[Ref], shifts: &[i64], src: &dyn ReadAt) -> Result<Vec<TableAt>, Error> {
     let kids = mp4::children(sk, moov)?;
     let mut out = Vec::new();
+    let mut room = crate::Room::new(usize::try_from(src.len()).unwrap_or(usize::MAX), false); // DEMUXSIZE (SR10602): over every track
     for (i, trak) in kids.iter().filter(|b| &b.kind == b"trak").enumerate() {
         let tk = mp4::children(sk, trak)?;
         let mdia = mp4::child(&tk, b"mdia").ok_or(Error::Invalid("trak without mdia"))?;
         let minf = *mp4::child(&mp4::children(sk, mdia)?, b"minf").ok_or(Error::Invalid("mdia without minf"))?;
         let stbl = *mp4::child(&mp4::children(sk, &minf)?, b"stbl").ok_or(Error::Invalid("minf without stbl"))?;
         let st = mp4::children(sk, &stbl)?;
-        out.push(build(sk, &st, refs, shifts.get(i).copied().unwrap_or(0), src)?);
+        out.push(build(sk, &st, refs, shifts.get(i).copied().unwrap_or(0), src, &mut room)?);
     }
     Ok(out)
 }
@@ -646,8 +648,8 @@ pub(crate) fn tables(sk: &[u8], moov: &BoxHeader, refs: &[Ref], shifts: &[i64], 
 /// One track's table: the small lists parsed, the big ones' counts checked against their boxes, the first and last chunk
 /// inside the file, then ONE walk over the samples' times (the checkpoints, the keyframes' pts, min / max pts; the `ctts`
 /// pages streamed once when it is paged).
-fn build(sk: &[u8], stbl: &[BoxHeader], refs: &[Ref], shift: i64, src: &dyn ReadAt) -> Result<TableAt, Error> {
-    let rf = |b: &BoxHeader| refs.iter().find(|r| r.at == b.body).ok_or(Error::Truncated);
+fn build(sk: &[u8], stbl: &[BoxHeader], refs: &[Ref], shift: i64, src: &dyn ReadAt, room: &mut crate::Room) -> Result<TableAt, Error> {
+    let rf = |b: &BoxHeader| refs.binary_search_by_key(&b.body, |r| r.at).map(|i| &refs[i]).map_err(|_| Error::Truncated); // DEMUXSIZE (SR10603): `shell` lists them in order
     let mut t = TableAt::empty(shift);
     // sizes (SR1422: a count the box does not back is refused, every count capped as the whole table's)
     if let Some(b) = mp4::child(stbl, b"stsz") {
@@ -655,7 +657,7 @@ fn build(sk: &[u8], stbl: &[BoxHeader], refs: &[Ref], shift: i64, src: &dyn Read
         mp4::full(&mut r)?;
         let fixed = r.u32()?;
         t.n = r.u32()? as u64;
-        crate::table_room(0, t.n as usize)?;
+        room.take(t.n as usize)?;
         t.sizes = if fixed != 0 {
             Sizes::Fixed(fixed)
         } else {
@@ -671,7 +673,7 @@ fn build(sk: &[u8], stbl: &[BoxHeader], refs: &[Ref], shift: i64, src: &dyn Read
         r.skip(3)?;
         let field = r.u8()? as u32;
         t.n = r.u32()? as u64;
-        crate::table_room(0, t.n as usize)?;
+        room.take(t.n as usize)?;
         if !matches!(field, 4 | 8 | 16) {
             return Err(Error::Invalid("stz2 field size"));
         }
@@ -763,7 +765,7 @@ fn build(sk: &[u8], stbl: &[BoxHeader], refs: &[Ref], shift: i64, src: &dyn Read
         for _ in 0..c {
             let x = r.u32()? as u64;
             if x >= 1 && x <= t.n {
-                k.push((x - 1) as u32);
+                crate::put(&mut k, (x - 1) as u32)?;
             }
         }
         k.sort_unstable();
@@ -797,7 +799,8 @@ fn walk_once(t: &mut TableAt, src: &dyn ReadAt) -> Result<(), Error> {
     let paged = matches!(t.ctts, Ctts::Paged(..));
     let mut checks = Vec::with_capacity(t.n.div_ceil(CHECK) as usize);
     let mut cchecks = Vec::with_capacity(if matches!(t.ctts, Ctts::No) { 0 } else { t.n.div_ceil(CTTS_CHECK) as usize });
-    let mut key_pts = Vec::with_capacity(t.keys.as_ref().map_or(0, |k| k.len()));
+    let mut key_pts = Vec::new();
+    crate::grow(&mut key_pts, t.keys.as_ref().map_or(0, |k| k.len()))?;
     for k in 0..t.n {
         if k % CHECK == 0 {
             checks.push(Check { dts, sr, su, c: ch, f, j });
@@ -1232,13 +1235,14 @@ impl crate::Demuxer {
         let Some(pg) = self.paged.as_ref() else { return Ok(self.survey()) };
         let mut streams = Vec::with_capacity(self.tracks.len());
         for (ti, (tr, t)) in self.tracks.iter().zip(pg.tables.iter()).enumerate() {
-            let mut offs = Vec::with_capacity(t.n as usize);
+            let mut offs = Vec::new();
+            crate::grow(&mut offs, t.n as usize)?;
             let mut keyframes = Vec::new();
             for x in t.times(self.store.src(), 0) {
                 let (dts, pts, _) = x?;
                 offs.push(pts.saturating_sub(dts));
                 if t.keys.is_none() {
-                    keyframes.push(pts);
+                    crate::put(&mut keyframes, pts)?;
                 }
             }
             if t.keys.is_some() {

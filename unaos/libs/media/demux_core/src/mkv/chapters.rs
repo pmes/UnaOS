@@ -18,6 +18,8 @@ use crate::facts::Chapters;
 use crate::Error;
 
 const ID_CHAPTERS: u32 = 0x1043_A770;
+/// The SeekHeads read of one file. DEMUXSIZE (SR10603): and the most kept, so a new one is asked of four, not of all.
+const HEADS_MAX: usize = 4;
 
 /// STRIACHAPTERSMKV (SR9096): the file's chapters as (start ns, title), sorted by start; empty when it has none.
 pub fn chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> { // STRIACHAPTERSRANGE (SR9121): a ranged chapter's ChapterTimeEnd (ns) too, None without one
@@ -49,7 +51,7 @@ pub(crate) fn chapters_in(f: &mut Fetch, past: Option<usize>) -> Result<Chapters
         let e = match el_at(f, p, seg.end) { Ok(e) => e, Err(e @ Error::Read(_)) => return Err(e), Err(_) => return none() };
         match e.id {
             ID_CHAPTERS => return chapter_atoms(f, &e),
-            ID_SEEK_HEAD => heads.push(p),
+            ID_SEEK_HEAD if heads.len() < HEADS_MAX => heads.push(p),
             ID_CUES => cues = Some(p),
             ID_CLUSTER => {
                 first = Some(p);
@@ -64,7 +66,7 @@ pub(crate) fn chapters_in(f: &mut Fetch, past: Option<usize>) -> Result<Chapters
     }
     // the SeekHeads: the head's, then any they name (each read once)
     let mut k = 0;
-    while k < heads.len() && k < 4 {
+    while k < heads.len() {
         let at = heads[k];
         k += 1;
         let e = match el_at(f, at, seg.end) { Ok(e) if e.id == ID_SEEK_HEAD && !e.unknown => e, Err(e @ Error::Read(_)) => return Err(e), _ => continue };
@@ -74,7 +76,7 @@ pub(crate) fn chapters_in(f: &mut Fetch, past: Option<usize>) -> Result<Chapters
             match u32::try_from(id) {
                 Ok(ID_CHAPTERS) => named = named.or(Some(pos)),
                 Ok(ID_CUES) => cues = cues.or(Some(pos)),
-                Ok(ID_SEEK_HEAD) if !heads.contains(&pos) => heads.push(pos),
+                Ok(ID_SEEK_HEAD) if heads.len() < HEADS_MAX && !heads.contains(&pos) => heads.push(pos),
                 _ => {}
             }
         }
@@ -121,7 +123,7 @@ fn chapter_atoms(f: &mut Fetch, e: &El) -> Result<Chapters, Error> {
                 .and_then(|d| kids(data, d.body, d.end).ok()?.into_iter().find(|x| x.id == 0x85))
                 .map(|s| string(data, &s))
                 .unwrap_or_default();
-            let end = parts.iter().find(|x| x.id == 0x92).and_then(|x| uint(data, x).ok()).map(|e| e.min(i64::MAX as u64) as i64); out.push((start.min(i64::MAX as u64) as i64, title, end)); // STRIACHAPTERSRANGE (SR9121): the ChapterTimeEnd
+            let end = parts.iter().find(|x| x.id == 0x92).and_then(|x| uint(data, x).ok()).map(|e| e.min(i64::MAX as u64) as i64); crate::put(&mut out, (start.min(i64::MAX as u64) as i64, title, end))?; // STRIACHAPTERSRANGE (SR9121): the ChapterTimeEnd
         }
         if !out.is_empty() {
             break;

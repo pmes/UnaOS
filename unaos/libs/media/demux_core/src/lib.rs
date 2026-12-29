@@ -231,6 +231,18 @@ pub struct Edit {
 }
 
 impl Track {
+    /// DEMUXSIZE (SR10603): the track without its byte strings, for a span reader's states (one copy per span loaded).
+    pub(crate) fn bare(&self) -> Track {
+        Track {
+            id: self.id,
+            kind: self.kind,
+            codec: Codec::Other(String::new()),
+            codec_name: String::new(),
+            config: Vec::new(),
+            frame_prefix: Vec::new(),
+            ..*self
+        }
+    }
     pub fn to_ns(&self, ticks: i64) -> i64 {
         self.timebase.to_ns(ticks)
     }
@@ -378,7 +390,7 @@ impl Demuxer {
                 t.duration_ns = t.timebase.to_ns(hi.saturating_sub(lo)).max(0) as u64; // DEMUX-LYING (SR1422)
             }
         }
-        let order = merge(&tracks, samples);
+        let order = merge(&tracks, samples)?;
         for s in &order {
             let end = s.offset.checked_add(s.size as u64).ok_or(Error::Invalid("sample offset overflow"))?;
             if end > file_len {
@@ -546,7 +558,7 @@ impl Demuxer {
                 _ => 0,
             };
         }
-        let order = merge(&tracks, per);
+        let order = merge(&tracks, per).unwrap_or_default(); // DEMUXSIZE (SR10602): no memory for the order: a demuxer of no packets, never an abort
         let decode_time = alloc::vec![if format == Format::Mp4 { DecodeTime::Stored } else { DecodeTime::Presentation }; tracks.len()];
         let edits = alloc::vec![Vec::new(); tracks.len()];
         Demuxer { store: at::Store::Mem(Arc::new(data)), opts: at::mem_opts(), index_ok: true, win: Vec::new(), format, tracks, order, pos: 0, declared_duration_ns, decode_time, edits, index: Vec::new(), lazy: None, paged: None }
@@ -661,25 +673,21 @@ pub struct SampleRead {
 
 /// k-way merge of per-track decode-order tables by decode time in ns. Each track's own order is
 /// preserved exactly (a merge never reorders within a track).
-fn merge(tracks: &[Track], per: Vec<Vec<Sample>>) -> Vec<Sample> {
-    let total = per.iter().map(|v| v.len()).sum();
-    let mut out = Vec::with_capacity(total);
+/// DEMUXSIZE (SR10602): the next sample of each track in a heap (a tie takes the lower track, as before): samples times the
+/// log of the tracks, not samples times tracks; the order's memory asked for fallibly.
+fn merge(tracks: &[Track], per: Vec<Vec<Sample>>) -> Result<Vec<Sample>, Error> {
+    use core::cmp::Reverse;
+    let mut out = Vec::new();
+    out.try_reserve_exact(per.iter().map(|v| v.len()).sum()).map_err(|_| NO_ROOM)?;
     let mut idx = alloc::vec![0usize; per.len()];
-    loop {
-        let mut pick: Option<(usize, i64)> = None;
-        for (t, v) in per.iter().enumerate() {
-            if let Some(s) = v.get(idx[t]) {
-                let d = tracks[t].timebase.to_ns(s.dts);
-                if pick.is_none_or(|(_, pd)| d < pd) {
-                    pick = Some((t, d));
-                }
-            }
-        }
-        let Some((t, _)) = pick else { break };
+    let key = |t: usize, i: usize| per[t].get(i).map(|s| Reverse((tracks[t].timebase.to_ns(s.dts), t)));
+    let mut heap: alloc::collections::BinaryHeap<_> = (0..per.len()).filter_map(|t| key(t, 0)).collect();
+    while let Some(Reverse((_, t))) = heap.pop() {
         out.push(per[t][idx[t]]);
         idx[t] += 1;
+        heap.extend(key(t, idx[t]));
     }
-    out
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -770,23 +778,31 @@ impl Demuxer {
         if self.format == Format::Mp4 {
             return 0;
         }
-        let mut per: Vec<Vec<Sample>> = (0..self.tracks.len()).map(|ti| self.track_samples(ti).copied().collect()).collect();
-        let mut n = 0;
+        let mut per: Vec<Vec<Sample>> = alloc::vec![Vec::new(); self.tracks.len()];
+        for s in &self.order {
+            if put(&mut per[s.track_index], *s).is_err() {
+                return 0; // DEMUXSIZE (SR10602): one pass over the order (it was one per track), and no memory changes nothing
+            }
+        }
+        let mut derived = Vec::new();
         for (ti, t) in self.tracks.iter().enumerate() {
             if t.kind != TrackKind::Video || self.decode_time[ti] != DecodeTime::Presentation {
                 continue;
             }
             let Some(d) = depth_of(t) else { continue };
             if mkv::derive_dts(&mut per[ti], d) {
-                self.decode_time[ti] = DecodeTime::Derived(d);
-                n += 1;
+                derived.push((ti, d));
             }
         }
-        if n > 0 {
-            self.order = merge(&self.tracks, per);
+        if !derived.is_empty() {
+            let Ok(order) = merge(&self.tracks, per) else { return 0 };
+            self.order = order;
             self.pos = 0;
         }
-        n
+        for &(ti, d) in &derived {
+            self.decode_time[ti] = DecodeTime::Derived(d);
+        }
+        derived.len()
     }
 
     /// DEMUXSEEK (SR200): open a file by its own seek index — Matroska Cues (found before the first Cluster or through the
@@ -875,7 +891,7 @@ impl Demuxer {
             return Ok(());
         }
         let per = self.read_span(k).inspect_err(|e| self.note_span_error(e))?;
-        self.order = merge(&self.tracks, per);
+        self.order = merge(&self.tracks, per)?;
         self.pos = 0;
         if let Some(lz) = self.lazy.as_mut() {
             lz.loaded = k..k + 1;
@@ -905,7 +921,8 @@ impl Demuxer {
                 return Ok(());
             }
         };
-        let more = merge(&self.tracks, per);
+        let more = merge(&self.tracks, per)?;
+        grow(&mut self.order, more.len())?;
         self.order.extend(more);
         if let Some(lz) = self.lazy.as_mut() {
             if lz.loaded.is_empty() {
@@ -1143,7 +1160,8 @@ impl Demuxer {
                 return Ok(());
             }
         };
-        let more = merge(&self.tracks, per);
+        let more = merge(&self.tracks, per)?;
+        grow(&mut self.order, more.len())?;
         self.order.extend(more);
         if let Some(lz) = self.lazy.as_mut() {
             lz.loaded = if lz.loaded.is_empty() { k..k + 1 } else { lz.loaded.start..k + 1 };
@@ -1173,38 +1191,57 @@ impl Demuxer {
         }
         let mut k = self.add_visit(v);
         let per = self.read_cluster(k)?;
-        self.order = merge(&self.tracks, per);
+        self.order = merge(&self.tracks, per)?;
         self.pos = 0;
         if let Some(lz) = self.lazy.as_mut() {
             lz.loaded = k..k + 1;
         }
         let tb = self.tracks.get(track_index).map(|t| t.timebase);
-        loop {
-            let has_key = tb.is_none_or(|tb| self.order.iter().any(|s| s.track_index == track_index && s.keyframe && tb.to_ns(s.pts) <= target_ns));
+        // DEMUXSIZE (SR10603): only the samples a Cluster added are asked for the key, and the Clusters found going back are
+        // joined in front once at the end: the walk back is linear in what it reads.
+        let is_key = |s: &Sample| tb.is_none_or(|tb| s.track_index == track_index && s.keyframe && tb.to_ns(s.pts) <= target_ns);
+        let mut front: Vec<Vec<Sample>> = Vec::new();
+        let mut has_key = tb.is_none() || self.order.iter().any(is_key);
+        let end = loop {
             if has_key || k == 0 {
-                return Ok(());
+                break Ok(());
             }
             let prev = {
                 let lz = self.lazy.as_ref().ok_or(Error::Invalid("not an indexed open"))?;
-                let SpanReader::Mkv(sp) = &lz.reader else { return Ok(()) };
+                let SpanReader::Mkv(sp) = &lz.reader else { break Ok(()) };
                 let (pos, end) = lz.spans[k];
                 if lz.spans[k - 1].1 == pos {
                     Some(lz.visits[k - 1])
                 } else {
                     let hint = if end == u64::MAX { 0 } else { (end - pos) as usize };
-                    mkv::prev_visit(&mut at::Fetch::source(self.store.src(), self.opts.head_max)?, sp, lz.visits[0].pos as usize, pos as usize, hint)?
+                    match at::Fetch::source(self.store.src(), self.opts.head_max).and_then(|mut f| mkv::prev_visit(&mut f, sp, lz.visits[0].pos as usize, pos as usize, hint)) {
+                        Ok(v) => v,
+                        Err(e) => break Err(e),
+                    }
                 }
             };
-            let Some(pv) = prev else { return Ok(()) };
+            let Some(pv) = prev else { break Ok(()) };
             k = self.add_visit(pv);
-            let per = self.read_cluster(k)?;
-            let mut o = merge(&self.tracks, per);
-            o.extend(core::mem::take(&mut self.order));
-            self.order = o;
+            let o = match self.read_cluster(k).and_then(|per| merge(&self.tracks, per)) {
+                Ok(o) => o,
+                Err(e) => break Err(e),
+            };
+            has_key = o.iter().any(is_key);
+            front.push(o);
             if let Some(lz) = self.lazy.as_mut() {
                 lz.loaded.start = k;
             }
+        };
+        if !front.is_empty() {
+            let mut o: Vec<Sample> = Vec::new();
+            grow(&mut o, front.iter().map(|v| v.len()).sum::<usize>().saturating_add(self.order.len()))?;
+            for v in front.iter().rev() {
+                o.extend_from_slice(v);
+            }
+            o.append(&mut self.order);
+            self.order = o;
         }
+        end
     }
 }
 
@@ -1217,7 +1254,7 @@ impl Demuxer {
     /// at its start: one Cluster read and its duration peek, no probe.
     fn load_first_visit(&mut self) -> Result<(), Error> {
         let per = self.read_cluster(0)?;
-        self.order = merge(&self.tracks, per);
+        self.order = merge(&self.tracks, per)?;
         self.pos = 0;
         if let Some(lz) = self.lazy.as_mut() {
             lz.loaded = 0..1;
@@ -1242,5 +1279,58 @@ impl Demuxer {
         let decode_time = alloc::vec![DecodeTime::Stored; tracks.len()];
         let paged = Some(table_at::Paged::new(tables, opts.page_cache));
         Demuxer { store, opts, index_ok: true, win: Vec::new(), format, tracks, order: Vec::new(), pos: 0, declared_duration_ns, decode_time, edits, index: Vec::new(), lazy: None, paged }
+    }
+}
+
+// ---- DEMUXSIZE (LEDGER SR10600-SR10606): a number the file states is backed by the file (named tail block) ----
+// No number read from a file sizes an allocation, a loop, an index or a slice before it is checked against what the file can
+// hold. The sites and their bounds: docs/dev/evidence/demuxsize/sites.txt.
+
+/// DEMUXSIZE (SR10602): the most tracks one file may declare (`trak`, `trex`, `TrackEntry`): what is looked up by track id is
+/// then a constant, not a second factor of the file's size.
+pub const TRACKS_MAX: usize = 512;
+
+/// DEMUXSIZE (SR10602): the allocator refused a table the file does back.
+pub(crate) const NO_ROOM: Error = Error::Unsupported("no memory for the file's tables");
+
+/// Room for `more` in `v`, or [`NO_ROOM`]: never an abort.
+pub(crate) fn grow<T>(v: &mut Vec<T>, more: usize) -> Result<(), Error> {
+    v.try_reserve(more).map_err(|_| NO_ROOM)
+}
+
+/// `v.push(x)`, or [`NO_ROOM`].
+pub(crate) fn put<T>(v: &mut Vec<T>, x: T) -> Result<(), Error> {
+    grow(v, 1)?;
+    v.push(x);
+    Ok(())
+}
+
+/// Room for one more track beside `have`.
+pub(crate) fn track_room(have: usize) -> Result<(), Error> {
+    if have < TRACKS_MAX { Ok(()) } else { Err(Error::Unsupported("more than 512 tracks")) }
+}
+
+/// DEMUXSIZE (SR10602): the samples one parse may still make. A sample is at least one byte of the file (its payload's, or
+/// its entry's in a table), so a file of `len` bytes holds at most `len` of them, over every track and fragment.
+pub(crate) struct Room {
+    held: usize,
+    pub(crate) len: usize,
+    /// The file may be cut short: a table of one size for every sample keeps those that lie in the file.
+    pub(crate) cut: bool,
+}
+
+impl Room {
+    pub(crate) fn new(len: usize, cut: bool) -> Room {
+        Room { held: 0, len, cut }
+    }
+    /// Room for `more` samples, asked before anything is allocated for them.
+    pub(crate) fn take(&mut self, more: usize) -> Result<(), Error> {
+        table_room(self.held, more)?;
+        let n = self.held + more;
+        if n > self.len {
+            return Err(Error::Truncated);
+        }
+        self.held = n;
+        Ok(())
     }
 }

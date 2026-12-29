@@ -65,9 +65,9 @@ impl Clap {
             return None;
         }
         let edge = |off: (i32, u32), full: u32, c: u32| -> Option<u32> {
-            let d = off.1 as i64;
-            let v = (2 * off.0 as i64 + (full - c) as i64 * d).div_euclid(2 * d);
-            (v >= 0 && v as u64 + c as u64 <= full as u64).then_some(v as u32)
+            let d = off.1 as i128; // DEMUXSIZE (SR10604): two u32 multiplied and doubled do not fit an i64
+            let v = (2 * off.0 as i128 + (full - c) as i128 * d).div_euclid(2 * d);
+            (v >= 0 && v + c as i128 <= full as i128).then_some(v as u32)
         };
         Some((edge(self.horiz_off, w, cw)?, edge(self.vert_off, h, ch)?, cw, ch))
     }
@@ -140,12 +140,22 @@ impl Heif {
         self.items.iter().find(|i| i.id == id)
     }
 
-    /// The item's bytes: its extents concatenated.
+    /// The item's bytes: its extents concatenated. DEMUXSIZE (SR10604): together no longer than the file (extents that name
+    /// the same bytes again and again are refused), counted before any is copied.
     pub fn data(&self, bytes: &[u8], item: &Item) -> Result<Vec<u8>, Error> {
         let ext = item.extents.as_ref().map_err(|e| e.clone())?;
-        let mut out = Vec::new();
+        let mut asked = 0u64;
         for &(o, n) in ext {
-            out.extend_from_slice(bytes.get(o..o.checked_add(n).ok_or(Error::Truncated)?).ok_or(Error::Truncated)?);
+            bytes.get(o..o.checked_add(n).ok_or(Error::Truncated)?).ok_or(Error::Truncated)?;
+            asked = asked.saturating_add(n as u64);
+        }
+        if asked > bytes.len() as u64 {
+            return Err(Error::TooBig { what: "heif item", asked, cap: bytes.len() as u64 });
+        }
+        let mut out = Vec::new();
+        out.try_reserve_exact(asked as usize).map_err(|_| crate::NO_ROOM)?;
+        for &(o, n) in ext {
+            out.extend_from_slice(&bytes[o..o + n]);
         }
         Ok(out)
     }
@@ -235,6 +245,7 @@ pub fn parse_heif(bytes: &[u8]) -> Result<Heif, Error> {
     let (v, _) = full(&mut r)?;
     id(&mut r, v != 0)?; // entry_count: the infe boxes that follow are the truth
     let mut items: Vec<Item> = Vec::new();
+    let mut by_id = alloc::collections::BTreeMap::<u32, usize>::new(); // DEMUXSIZE (SR10604): each id's first item, looked up and not searched for
     for infe in boxes(bytes, iinf.body + r.pos(), iinf.end)?.iter().filter(|b| &b.kind == b"infe") {
         let mut r = body(bytes, infe);
         let (v, _) = full(&mut r)?;
@@ -250,7 +261,8 @@ pub fn parse_heif(bytes: &[u8]) -> Result<Heif, Error> {
             b"Exif" => ItemKind::Exif,
             k => ItemKind::Other(*k),
         };
-        items.push(Item {
+        by_id.entry(item_id).or_insert(items.len());
+        crate::put(&mut items, Item {
             id: item_id,
             kind,
             hvcc: None,
@@ -262,7 +274,7 @@ pub fn parse_heif(bytes: &[u8]) -> Result<Heif, Error> {
             transforms: Vec::new(),
             extents: Err(Error::Invalid("heif: item has no iloc entry")),
             dimg: Vec::new(),
-        });
+        })?;
     }
 
     // idat: construction method 1's base.
@@ -280,13 +292,24 @@ pub fn parse_heif(bytes: &[u8]) -> Result<Heif, Error> {
         let (off_size, len_size, base_size) = ((a >> 4) as usize, (a & 15) as usize, (b >> 4) as usize);
         let index_size = if v >= 1 { (b & 15) as usize } else { 0 };
         let count = id(&mut r, v == 2)?;
+        let mut free = bytes.len();
         for _ in 0..count {
             let item_id = id(&mut r, v == 2)?;
             let method = if v >= 1 { r.u16()? & 15 } else { 0 };
             let data_ref = r.u16()?;
             let base = r.uint_n(base_size)?;
             let n = r.u16()?;
+            // DEMUXSIZE (SR10604): the extents' own bytes back their count; extents of no bytes (every size 0: each is the whole
+            // source) are together no more than the file has bytes.
+            let width = index_size + off_size + len_size;
+            if n as usize * width > r.remaining() {
+                return Err(Error::Truncated);
+            }
+            if width == 0 {
+                free = free.checked_sub(n as usize).ok_or(Error::Truncated)?;
+            }
             let mut raw = Vec::new();
+            crate::grow(&mut raw, n as usize)?;
             for _ in 0..n {
                 if index_size > 0 {
                     r.uint_n(index_size)?;
@@ -294,7 +317,7 @@ pub fn parse_heif(bytes: &[u8]) -> Result<Heif, Error> {
                 raw.push((r.uint_n(off_size)?, r.uint_n(len_size)?));
             }
             let extents = locate(bytes.len(), idat, method, data_ref, base, &raw);
-            if let Some(it) = items.iter_mut().find(|i| i.id == item_id) {
+            if let Some(it) = by_id.get(&item_id).and_then(|&i| items.get_mut(i)) {
                 it.extents = extents;
             }
         }
@@ -311,14 +334,15 @@ pub fn parse_heif(bytes: &[u8]) -> Result<Heif, Error> {
             let n = r.u16()?;
             let mut to = Vec::new();
             for _ in 0..n {
-                to.push(id(&mut r, v != 0)?);
+                crate::put(&mut to, id(&mut r, v != 0)?)?;
             }
             if &rb.kind == b"dimg" {
-                if let Some(it) = items.iter_mut().find(|i| i.id == from) {
+                if let Some(it) = by_id.get(&from).and_then(|&i| items.get_mut(i)) {
+                    crate::grow(&mut it.dimg, to.len())?;
                     it.dimg.extend_from_slice(&to);
                 }
             }
-            refs.push(Reference { kind: rb.kind, from, to });
+            crate::put(&mut refs, Reference { kind: rb.kind, from, to })?;
         }
     }
 
@@ -329,6 +353,8 @@ pub fn parse_heif(bytes: &[u8]) -> Result<Heif, Error> {
             Some(ipco) => children(bytes, ipco)?,
             None => Vec::new(),
         };
+        let cap = (bytes.len() as u64).saturating_mul(PROPS_MAX).saturating_add(1 << 20);
+        let mut asked = 0u64;
         for ipma in ib.iter().filter(|b| &b.kind == b"ipma") {
             let mut r = body(bytes, ipma);
             let (v, flags) = full(&mut r)?;
@@ -342,7 +368,13 @@ pub fn parse_heif(bytes: &[u8]) -> Result<Heif, Error> {
                         continue;
                     }
                     let p = props.get(idx - 1).ok_or(Error::Invalid("heif: ipma index past ipco"))?;
-                    if let Some(it) = items.iter_mut().find(|i| i.id == item_id) {
+                    if let Some(it) = by_id.get(&item_id).and_then(|&i| items.get_mut(i)) {
+                        if matches!(&p.kind, b"hvcC" | b"av1C" | b"pixi") {
+                            asked = asked.saturating_add((p.end - p.body) as u64);
+                            if asked > cap {
+                                return Err(Error::TooBig { what: "heif item properties", asked, cap });
+                            }
+                        }
                         associate(bytes, p, it)?;
                     }
                 }
@@ -350,11 +382,15 @@ pub fn parse_heif(bytes: &[u8]) -> Result<Heif, Error> {
         }
     }
 
-    if !items.iter().any(|i| i.id == primary) {
+    if !by_id.contains_key(&primary) {
         return Err(Error::Invalid("heif: primary item missing from iinf"));
     }
     Ok(Heif { brands, primary, items, refs })
 }
+
+/// DEMUXSIZE (SR10604): what the items may copy of the properties they share (each tile of a grid holds its `hvcC`), in
+/// lengths of the file, beside 1 MiB.
+const PROPS_MAX: u64 = 64;
 
 /// Resolve an `iloc` entry to absolute ranges (`len == 0` = to the end of the file / of `idat`).
 fn locate(
@@ -374,6 +410,7 @@ fn locate(
         _ => return Err(Error::Unsupported("heif: iloc construction_method 2 (item)")),
     };
     let mut out = Vec::new();
+    crate::grow(&mut out, raw.len())?;
     for &(off, len) in raw {
         let start = usize_of(base.checked_add(off).ok_or(Error::Truncated)?)?;
         if start > limit {
@@ -388,37 +425,40 @@ fn locate(
     Ok(out)
 }
 
+fn copy(b: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(b.len()).map_err(|_| crate::NO_ROOM)?;
+    v.extend_from_slice(b);
+    Ok(v)
+}
+
 fn associate(bytes: &[u8], p: &BoxHeader, it: &mut Item) -> Result<(), Error> {
     let mut r = body(bytes, p);
     match &p.kind {
-        b"hvcC" => it.hvcc = Some(bytes[p.body..p.end].to_vec()),
-        b"av1C" => it.av1c = Some(bytes[p.body..p.end].to_vec()),
+        b"hvcC" => it.hvcc = Some(copy(&bytes[p.body..p.end])?),
+        b"av1C" => it.av1c = Some(copy(&bytes[p.body..p.end])?),
         b"pixi" => {
             full(&mut r)?;
             let n = r.u8()? as usize;
-            let mut bits = Vec::with_capacity(n);
-            for _ in 0..n {
-                bits.push(r.u8()?);
-            }
-            it.pixi = Some(bits);
+            it.pixi = Some(copy(r.bytes(n)?)?);
         }
         b"ispe" => {
             full(&mut r)?;
             it.ispe = Some((r.u32()?, r.u32()?));
         }
-        b"irot" => it.transforms.push(Transform::Irot(r.u8()? & 3)),
-        b"imir" => it.transforms.push(Transform::Imir(r.u8()? & 1)),
+        b"irot" => crate::put(&mut it.transforms, Transform::Irot(r.u8()? & 3))?,
+        b"imir" => crate::put(&mut it.transforms, Transform::Imir(r.u8()? & 1))?,
         b"clap" => {
             let mut v = [0u32; 8];
             for x in v.iter_mut() {
                 *x = r.u32()?;
             }
-            it.transforms.push(Transform::Clap(Clap {
+            crate::put(&mut it.transforms, Transform::Clap(Clap {
                 width: (v[0], v[1]),
                 height: (v[2], v[3]),
                 horiz_off: (v[4] as i32, v[5]),
                 vert_off: (v[6] as i32, v[7]),
-            }));
+            }))?;
         }
         b"colr" => match &r.fourcc()? {
             b"nclx" => {

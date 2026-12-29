@@ -99,6 +99,8 @@ pub struct SegmentParser {
     /// Info or Tracks arrived since the last initialization segment was emitted.
     fresh: bool,
     in_segment: bool,
+    /// DEMUXSIZE (SR10603): how far into the unknown-size Cluster at the front of `buf` its whole elements were walked.
+    walked: usize,
 }
 
 impl Default for SegmentParser {
@@ -147,28 +149,57 @@ fn box_header(b: &[u8]) -> Result<Option<([u8; 4], usize, u64)>, Error> {
 }
 
 /// Every coded frame of a demuxed media segment, in decode order.
-fn frames_of(d: &Demuxer) -> Vec<CodedFrame> {
+/// DEMUXSIZE (SR10602): counted before any is copied: frames that together ask for more than [`COPIES_MAX`] times the
+/// segment (one stripped header in front of every empty lace, runs that name the same bytes again) refuse it by name.
+fn frames_of(d: &Demuxer) -> Result<Vec<CodedFrame>, Error> {
+    let cap = d.file_len().saturating_mul(COPIES_MAX).saturating_add(64 * 1024);
+    let asked = d.samples().iter().fold(0u64, |n, s| n.saturating_add(s.size as u64).saturating_add(d.tracks()[s.track_index].frame_prefix.len() as u64));
+    if asked > cap {
+        return Err(Error::TooBig { what: "media segment's frames", asked, cap });
+    }
     let mut out = Vec::new();
-    let order: Vec<crate::Sample> = d.samples().to_vec();
-    for s in order {
+    crate::grow(&mut out, d.samples().len())?;
+    for s in d.samples() {
         let t = &d.tracks()[s.track_index];
-        let p = d.packet_at(&s);
+        let body = d.sample_data(s);
+        let mut data = Vec::new();
+        data.try_reserve_exact(t.frame_prefix.len() + body.len()).map_err(|_| crate::NO_ROOM)?;
+        data.extend_from_slice(&t.frame_prefix);
+        data.extend_from_slice(body);
         out.push(CodedFrame {
             track: t.id,
             pts_ns: t.to_ns(s.pts),
             dts_ns: t.to_ns(s.dts),
             duration_ns: t.to_ns(s.duration as i64),
             keyframe: s.keyframe,
-            data: p.data,
+            data,
             discard_ns: s.discard_ns,
         });
     }
-    out
+    Ok(out)
+}
+
+/// DEMUXSIZE (SR10602): what a media segment's frames may copy, in lengths of the segment behind its initialization segment
+/// (each byte once, and a stripped header in front of each frame no longer than three times the frame).
+const COPIES_MAX: u64 = 4;
+/// DEMUXSIZE (SR10603): the initialization bytes one append may parse again, in lengths of the bytes it holds, beside
+/// [`REPARSE_FREE`]: every media segment is demuxed behind its initialization segment, so segments of a few bytes behind a
+/// large one are quadratic.
+const REPARSE_MAX: usize = 64;
+const REPARSE_FREE: usize = 64 << 20;
+
+/// The next segment parses `init` bytes again after `done` in this append of `held` bytes.
+fn reparse(done: &mut usize, init: usize, held: usize) -> Result<(), Error> {
+    *done = done.saturating_add(init);
+    if *done > held.saturating_mul(REPARSE_MAX).saturating_add(REPARSE_FREE) {
+        return Err(Error::Unsupported("media segments too small for their initialization segment"));
+    }
+    Ok(())
 }
 
 impl SegmentParser {
     pub fn new() -> Self {
-        SegmentParser { buf: Vec::new(), stream: Stream::Unknown, init: None, moof: None, ebml: Vec::new(), info: None, tracks: None, fresh: false, in_segment: false }
+        SegmentParser { buf: Vec::new(), stream: Stream::Unknown, init: None, moof: None, ebml: Vec::new(), info: None, tracks: None, fresh: false, in_segment: false, walked: 0 }
     }
 
     /// The last initialization segment received.
@@ -185,6 +216,7 @@ impl SegmentParser {
     /// initialization segment stays.
     pub fn reset(&mut self) {
         self.buf.clear();
+        self.walked = 0;
         self.moof = None;
         if self.stream == Stream::WebM && self.init.is_some() {
             // the next bytes continue the same Segment (clusters, or a new EBML header)
@@ -223,6 +255,7 @@ impl SegmentParser {
     fn run_mp4(&mut self) -> Result<Vec<Segment>, Error> {
         let mut out = Vec::new();
         let mut p = 0usize;
+        let mut again = 0usize;
         loop {
             let Some((kind, _hdr, size)) = box_header(&self.buf[p..])? else { break };
             if size > (self.buf.len() - p) as u64 {
@@ -249,12 +282,14 @@ impl SegmentParser {
                     if !moof_has_tfdt(&moof)? {
                         return Err(Error::Invalid("traf without tfdt (MSE ISO BMFF byte stream format)"));
                     }
-                    let mut data = Vec::with_capacity(init.prefix.len() + moof.len() + bx.len());
+                    reparse(&mut again, init.prefix.len(), self.buf.len())?;
+                    let mut data = Vec::new();
+                    crate::grow(&mut data, init.prefix.len() + moof.len() + bx.len())?;
                     data.extend_from_slice(&init.prefix);
                     data.extend_from_slice(&moof);
                     data.extend_from_slice(bx);
                     let d = Demuxer::open(data)?;
-                    out.push(Segment::Media(frames_of(&d)));
+                    out.push(Segment::Media(frames_of(&d)?));
                 }
                 // ftyp, styp, sidx, ssix, prft, emsg, free, skip, uuid, ...: no coded frames
                 _ => {}
@@ -268,6 +303,7 @@ impl SegmentParser {
     fn run_webm(&mut self, eos: bool) -> Result<Vec<Segment>, Error> {
         let mut out = Vec::new();
         let mut p = 0usize;
+        let mut again = 0usize;
         loop {
             let Some((id, hdr, size)) = ebml_header(&self.buf[p..])? else { break };
             let avail = self.buf.len() - p;
@@ -305,8 +341,11 @@ impl SegmentParser {
                 }
                 let init = self.init.as_ref().ok_or(Error::Invalid("a Cluster before any initialization segment"))?;
                 let end = if size == UNKNOWN {
-                    match unknown_cluster_end(&self.buf[p + hdr..], eos)? {
-                        Some(n) => p + hdr + n,
+                    match unknown_cluster_end(&self.buf[p + hdr..], &mut self.walked, eos)? {
+                        Some(n) => {
+                            self.walked = 0;
+                            p + hdr + n
+                        }
                         None => break,
                     }
                 } else {
@@ -315,11 +354,13 @@ impl SegmentParser {
                     }
                     p + hdr + size as usize
                 };
-                let mut data = Vec::with_capacity(init.prefix.len() + end - p);
+                reparse(&mut again, init.prefix.len(), self.buf.len())?;
+                let mut data = Vec::new();
+                crate::grow(&mut data, init.prefix.len() + end - p)?;
                 data.extend_from_slice(&init.prefix);
                 data.extend_from_slice(&self.buf[p..end]);
                 let d = Demuxer::open(data)?;
-                out.push(Segment::Media(frames_of(&d)));
+                out.push(Segment::Media(frames_of(&d)?));
                 p = end;
                 continue;
             }
@@ -375,10 +416,12 @@ impl SegmentParser {
 
 /// The length of an unknown-size Cluster's body at the front of `b`: it ends where a Level-1 element
 /// (or a new EBML header) begins. `None` while it may still grow (not at end of stream).
-fn unknown_cluster_end(b: &[u8], eos: bool) -> Result<Option<usize>, Error> {
-    let mut p = 0usize;
+/// DEMUXSIZE (SR10603): `walked` keeps the end of the whole elements seen, so the next append walks on from there.
+fn unknown_cluster_end(b: &[u8], walked: &mut usize, eos: bool) -> Result<Option<usize>, Error> {
+    let mut p = *walked;
     loop {
-        match ebml_header(&b[p..])? {
+        *walked = p;
+        match ebml_header(b.get(p..).unwrap_or(&[]))? {
             None => return Ok(if eos { Some(p) } else { None }),
             Some((id, hdr, size)) => {
                 if LEVEL1.contains(&id) {
@@ -399,12 +442,12 @@ fn unknown_cluster_end(b: &[u8], eos: bool) -> Result<Option<usize>, Error> {
 /// An `Info` element without its `Duration` child (0x4489), re-sized (8-byte size vint).
 fn strip_duration(info: &[u8]) -> Result<Vec<u8>, Error> {
     let Some((_, hdr, size)) = ebml_header(info)? else { return Err(Error::Truncated) };
-    let end = (hdr as u64 + size).min(info.len() as u64) as usize;
+    let end = (hdr as u64).saturating_add(size).min(info.len() as u64) as usize;
     let mut body = Vec::new();
     let mut p = hdr;
     while p < end {
         let Some((id, h, sz)) = ebml_header(&info[p..end])? else { break };
-        if sz == UNKNOWN || p + h + sz as usize > end {
+        if sz == UNKNOWN || sz > (end - p - h) as u64 {
             return Err(Error::Invalid("Info child of unknown or overlong size"));
         }
         let e = p + h + sz as usize;
@@ -453,27 +496,30 @@ pub struct TrackBuffer {
     last_dur: i64,
     highest_end: Option<i64>,
     need_rap: bool,
+    /// DEMUXSIZE (SR10603): the latest start and the latest end of `frames` (`i64::MIN` when empty).
+    last_pts: i64,
+    last_end: i64,
 }
 
 impl TrackBuffer {
     fn new(track: Track) -> Self {
-        TrackBuffer { track, frames: Vec::new(), last_dts: None, last_dur: 0, highest_end: None, need_rap: true }
+        TrackBuffer { track, frames: Vec::new(), last_dts: None, last_dur: 0, highest_end: None, need_rap: true, last_pts: i64::MIN, last_end: i64::MIN }
     }
 
     /// The presentation intervals the frames cover, merged where a gap is no longer than the frame
     /// before it lasts (a frame's own duration is its fudge room).
     pub fn ranges(&self) -> Vec<(i64, i64)> {
-        let mut iv: Vec<(i64, i64)> = self.frames.iter().map(|f| (f.pts_ns, f.pts_ns + f.duration_ns.max(0))).collect();
+        let mut iv: Vec<(i64, i64)> = self.frames.iter().map(|f| (f.pts_ns, f.pts_ns.saturating_add(f.duration_ns.max(0)))).collect();
         iv.sort_unstable();
         let mut out: Vec<(i64, i64)> = Vec::new();
         let mut prev_dur = 0i64;
         for (s, e) in iv {
             let tol = prev_dur.max(1_000_000);
             match out.last_mut() {
-                Some(last) if s <= last.1 + tol => last.1 = last.1.max(e),
+                Some(last) if s <= last.1.saturating_add(tol) => last.1 = last.1.max(e),
                 _ => out.push((s, e)),
             }
-            prev_dur = e - s;
+            prev_dur = e.saturating_sub(s);
         }
         out
     }
@@ -491,7 +537,8 @@ impl TrackBuffer {
         }
         for &i in &drop {
             let mut j = i + 1;
-            while j < self.frames.len() && !self.frames[j].keyframe {
+            // DEMUXSIZE (SR10603): a frame already gone has its own followers marked (now, or by its turn in `drop`)
+            while j < self.frames.len() && !self.frames[j].keyframe && !gone[j] {
                 gone[j] = true;
                 j += 1;
             }
@@ -502,6 +549,8 @@ impl TrackBuffer {
             k += 1;
             keep
         });
+        self.last_pts = self.frames.iter().map(|f| f.pts_ns).max().unwrap_or(i64::MIN);
+        self.last_end = self.frames.iter().map(|f| f.pts_ns.saturating_add(f.duration_ns)).max().unwrap_or(i64::MIN);
     }
 }
 
@@ -675,7 +724,7 @@ impl SourceBufferModel {
             // 1.1: sequence mode starts a new coded frame group at group start
             if self.mode == AppendMode::Sequence {
                 if let Some(gs) = self.group_start.take() {
-                    self.timestamp_offset_ns = gs - frame.pts_ns;
+                    self.timestamp_offset_ns = gs.saturating_sub(frame.pts_ns);
                     self.group_end = gs;
                     for t in &mut self.tracks {
                         t.need_rap = true;
@@ -687,7 +736,7 @@ impl SourceBufferModel {
             let tb = &self.tracks[ti];
             // 1.6: a discontinuity
             if let Some(last) = tb.last_dts {
-                if dts < last || dts - last > 2 * tb.last_dur {
+                if dts < last || dts.saturating_sub(last) > tb.last_dur.saturating_mul(2) {
                     match self.mode {
                         AppendMode::Segments => self.group_end = pts,
                         AppendMode::Sequence => self.group_start = Some(self.group_end),
@@ -716,10 +765,17 @@ impl SourceBufferModel {
                 tb.need_rap = false;
             }
             // 1.13-1.15: overlapped frames and their dependents
+            // DEMUXSIZE (SR10603): asked only of a frame that some frame held may meet: one that starts after every frame held
+            // (each frame of a stream appended in order), or before the end this group reached, meets none.
+            let clear = match tb.highest_end {
+                None => tb.last_pts < pts && tb.last_end <= pts,
+                Some(h) if h <= pts => tb.last_pts < h,
+                Some(_) => true,
+            };
             let mut drop = Vec::new();
-            for (i, f) in tb.frames.iter().enumerate() {
+            for (i, f) in tb.frames.iter().enumerate().take(if clear { 0 } else { usize::MAX }) {
                 let overlaps = match tb.highest_end {
-                    None => (f.pts_ns >= pts && f.pts_ns < end) || (tb.last_dts.is_none() && f.pts_ns < pts && pts < f.pts_ns + f.duration_ns),
+                    None => (f.pts_ns >= pts && f.pts_ns < end) || (tb.last_dts.is_none() && f.pts_ns < pts && pts < f.pts_ns.saturating_add(f.duration_ns)),
                     Some(h) if h <= pts => f.pts_ns >= h && f.pts_ns < end,
                     Some(_) => false,
                 };
@@ -731,6 +787,8 @@ impl SourceBufferModel {
             // 1.16: add, in decode order
             let at = tb.frames.iter().rposition(|f| f.dts_ns <= dts).map_or(0, |i| i + 1);
             tb.frames.insert(at, CodedFrame { pts_ns: pts, dts_ns: dts, duration_ns: dur, ..frame });
+            tb.last_pts = tb.last_pts.max(pts);
+            tb.last_end = tb.last_end.max(end);
             tb.last_dts = Some(dts);
             tb.last_dur = dur;
             tb.highest_end = Some(tb.highest_end.map_or(end, |h| h.max(end)));
@@ -771,7 +829,7 @@ impl SourceBufferModel {
 
     /// The highest presentation end over the track buffers.
     pub fn highest_end(&self) -> Option<i64> {
-        self.tracks.iter().flat_map(|t| t.frames.iter().map(|f| f.pts_ns + f.duration_ns)).max()
+        self.tracks.iter().flat_map(|t| t.frames.iter().map(|f| f.pts_ns.saturating_add(f.duration_ns))).max()
     }
 }
 

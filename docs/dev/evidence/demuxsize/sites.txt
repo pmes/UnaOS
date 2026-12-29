@@ -1,0 +1,94 @@
+DEMUXSIZE (LEDGER SR10600-SR10607): every place in unaos/libs/media/demux_core where a number a file states sizes work,
+and what bounds it now. Lines are of the commit that carries this file. F = one of the cloud seat's findings
+(SR2060-SR2064), + = found by reading or fuzzing the crate here, = = read, already bounded, unchanged.
+
+lib.rs
+ + track_room        1309  trak, trex and TrackEntry: at most TRACKS_MAX = 512
+ + Room              1313  samples one parse may make: together at most the file's length; table_room's 1 GiB asked first
+ + grow, put         1297  file-driven pushes and reserves are fallible: NO_ROOM, never an abort
+ + merge              678  a heap over the tracks: samples x log(tracks), was samples x tracks; fallible
+ + derive_dts         784  one pass over the order, was one per track; fallible, no memory changes nothing
+ + load_at_probed    1200  only a new Cluster's samples asked for the key; front parts joined once
+ + Track::bare        235  a span reader's states hold no copy of the byte strings
+mime.rs
+ F mime_of            126  SR2060: checked add, slice taken only when the bytes hold the box
+ + iso_moov_kind       64  walked with no box list (was 32 B per 8-byte box: four times the moov, in ring 0's heap)
+mp4.rs
+ F build_table        693  SR2061 stsz: a one-size count is no vector and is held against the chunks and the Room
+ F parse_moof         947  SR2061 trun: the count goes through the Room before a sample is made
+ F qt_chapters       1369  SR2061: title bytes together at most the file's length
+ F build_table        789  SR2063 stsc: one forward cursor
+ + build_table        713  stz2 and per-sample stsz: the box's bytes back the count before the reserve
+ + build_table        894  ctts applied as read, no second table
+ + box walks, parse_index: a header longer than what is left refused by subtraction; fallible lists
+ + qt_moofs, load_span: the same Room
+mkv.rs
+ F BlockGroup         455  SR2063: walked with no list; the block names the track it filled; tracks capped (249)
+ + track_entries       90  a stripped header is at most 64 KiB (PREFIX_MAX): it is copied before every frame
+ + block, block_at    503  lace counts through the Room
+ + kids; index, seek and cue lists: fallible
+ + fill_durations     625  sorted in place, fallible
+ + derive_dts         656  no second vector
+ + cue-less resync   1134  saturating add (a span with no end is u64::MAX); found by the fuzz, case 30
+ + load_span               saturating subtraction of the first Cluster's time
+mkv/chapters.rs
+ + SeekHeads           21  at most HEADS_MAX = 4 kept, so a new one is compared with four
+fragment.rs
+ F frames_of          154  SR2061: copies counted first, at most 4 x the segment + 64 KiB (COPIES_MAX)
+ F ranges, process, highest_end, strip_duration  SR2064: saturating times
+ + reparse            192  initialization bytes parsed again: 64 x the bytes held, beside 64 MiB
+ + unknown Cluster    419  walked on from where the last append stopped
+ + process            768  a frame after all held skips the overlap scan
+ + remove_with_dependents 540  stops at a frame already gone
+heif.rs
+ F iloc               302  SR2062: extents backed by their own bytes; those of no bytes together at most the file's length
+ F data               143  SR2062: an item's extents together at most the file's length
+ F properties         391  SR2062: copied properties at most 64 x the file + 1 MiB (PROPS_MAX)
+ F Clap::rect          68  SR2064: i128
+ + item ids           248  a map, was a search per id
+vtt.rs
+ F timestamp           69  SR2064: checked; a time that does not fit is no timestamp
+wav.rs
+ F ds64 table         187  SR2063: read once into a map
+ + chunk walk              checked p + 8; samples fallible
+at.rs
+ + region             266  fallible, after the range and head_max tests
+ + read_sample, try_packet_at 304, 330  range tested against the source before the size is allocated
+ = Fetch::get, packet_of   what is left of the source, or 32 KiB
+walk.rs
+ + latest Timestamp    45  kept running, was scanned from the start per Cluster
+table_at.rs
+ + build              636  one Room over every track; key, offset and shell lists fallible
+ + shell refs         652  binary search, was linear per list
+ = shell              596  recursion at most 8 deep
+ = pages                   32 KiB each, page_cache of them
+= read.rs, colour.rs, facts.rs, key.rs, survey.rs: nothing needed (survey: at most 512 passes over the samples)
+= build.rs, build/*: writers; TestPatternPacket::decode tests its length first
+Recursion: no other parser recurses on nested boxes or elements (each level is its own function).
+
+LIMITS A WELL-FORMED FILE COULD MEET: 512 tracks; a stripped header of 64 KiB; more samples than the file has bytes.
+
+LEFT (LEDGER SR10607, QUEUE DEMUXSIZELEFT): out-of-order MSE appends scan every frame held; Heif::item is a linear search
+per call; small infallible allocations behind a table that was admitted.
+
+RED ON 48f9cd707 (its src under tests/demuxsize.rs, debug; the cap is the live bytes past which an allocation fails):
+heif_extents_repeat: signal: 6 (SIGABRT) (core dumped): memory allocation of 61578240 bytes failed
+heif_properties_repeat: past 2s
+mime_moov_of_empty_boxes: signal: 6 (SIGABRT) (core dumped): memory allocation of 8388608 bytes failed
+mkv_seek_heads_named: past 2s
+mse_frames_in_order: past 2s
+mse_unknown_cluster_in_pieces: past 2s
+mutated_files_never_panic: exit status: 101: src/mkv.rs:1133:11: | attempt to add with overflow | tests/demuxsize.rs:612:13: | case 30 (fixture 6, 524 B)
+sr2060_box_size_wraps: exit status: 101: src/mime.rs:125:66: | attempt to add with overflow
+sr2061_chapter_title_repeats: signal: 6 (SIGABRT) (core dumped): memory allocation of 60000 bytes failed
+sr2061_empty_laces_copy_the_header: past 2s
+sr2061_empty_laces_past_the_file: signal: 6 (SIGABRT) (core dumped): memory allocation of 58720256 bytes failed
+sr2061_stsz_states_samples: signal: 6 (SIGABRT) (core dumped): memory allocation of 76000000 bytes failed
+sr2061_trun_states_samples: signal: 6 (SIGABRT) (core dumped): memory allocation of 58720256 bytes failed
+sr2062_iloc_extents_of_no_bytes: signal: 6 (SIGABRT) (core dumped): memory allocation of 524288 bytes failed
+sr2063_block_groups_by_tracks: past 2s
+sr2063_ds64_table_by_chunks: past 2s
+sr2063_stsc_entries_by_chunks: past 2s
+sr2064_buffered_times: exit status: 101: src/fragment.rs:466:77: | attempt to add with overflow
+sr2064_clean_aperture: exit status: 101: src/heif.rs:69:41: | attempt to multiply with overflow
+sr2064_vtt_hours: exit status: 101: src/vtt.rs:69:12: | attempt to multiply with overflow

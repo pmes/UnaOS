@@ -262,7 +262,9 @@ impl<'a> Fetch<'a> {
             return Ok(Cow::Owned(self.win[at..at + n].to_vec()));
         }
         let src = self.src.ok_or(Error::Truncated)?;
-        let mut v = alloc::vec![0u8; n];
+        let mut v = Vec::new();
+        v.try_reserve_exact(n).map_err(|_| crate::NO_ROOM)?; // DEMUXSIZE (SR10602)
+        v.resize(n, 0);
         read_exact(src, off as u64, &mut v)?;
         Ok(Cow::Owned(v))
     }
@@ -293,9 +295,15 @@ impl crate::Demuxer {
         out.clear();
         if let Some(d) = self.store.mem() {
             let o = usize::try_from(s.offset).map_err(|_| Error::Truncated)?;
-            out.extend_from_slice(d.get(o..).and_then(|b| b.get(..s.size as usize)).ok_or(Error::Truncated)?);
+            let b = d.get(o..).and_then(|b| b.get(..s.size as usize)).ok_or(Error::Truncated)?;
+            crate::grow(out, b.len())?;
+            out.extend_from_slice(b);
             return Ok(());
         }
+        if s.offset.checked_add(s.size as u64).is_none_or(|e| e > self.store.src().len()) {
+            return Err(Error::Truncated); // DEMUXSIZE (SR10602): before its size is allocated
+        }
+        crate::grow(out, s.size as usize)?;
         out.resize(s.size as usize, 0);
         read_exact(self.store.src(), s.offset, out).inspect_err(|_| out.clear())
     }
@@ -318,7 +326,11 @@ impl crate::Demuxer {
             return Ok(self.packet_at(s));
         }
         let t = &self.tracks[s.track_index];
-        let mut data = Vec::with_capacity(t.frame_prefix.len() + s.size as usize);
+        if s.offset.checked_add(s.size as u64).is_none_or(|e| e > self.store.src().len()) {
+            return Err(Error::Truncated); // DEMUXSIZE (SR10602): before its size is allocated
+        }
+        let mut data = Vec::new();
+        crate::grow(&mut data, t.frame_prefix.len() + s.size as usize)?;
         data.extend_from_slice(&t.frame_prefix);
         let k = data.len();
         data.resize(k + s.size as usize, 0);
