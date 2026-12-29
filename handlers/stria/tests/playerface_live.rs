@@ -296,6 +296,7 @@ fn playerface_live_the_bus_says_waiting_then_playing() {
     let url = format!("mediasource:{}", journal.display());
     let synapse = Synapse::new();
     let mut rx = synapse.subscribe();
+    stria::media_source::journals_in(&dir); // SR2018: said by the program around the browser
     let _svc = stria::media_bus::MediaService::spawn(synapse.clone(), 60, false);
     synapse.fire(SMessage::PlayMedia { url: url.clone(), title: String::new(), mime: "video/mp4".into() });
     let (mut got, mut fed, t0) = (Vec::new(), false, Instant::now());

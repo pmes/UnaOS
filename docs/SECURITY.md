@@ -943,6 +943,7 @@ into the page's ledger at its next request or script (`security::drain`). Proces
 - [x] **A page makes the player open nothing but what was fetched for it (AETHER-PLAYER-REACH, LEDGER SR2017): cured, unflown.** An
   allow list of parsed schemes stands before the player (`media/mod.rs` `for_player`): http, https, and a file for a page that is one.
   No text of the page's reaches it, `mediasource:` least of all. What the page hears of a refusal is one text for every file.
+  Stria is the second wall (SR2018): it opens `file://` with a whole path, and a `mediasource:` journal only in the one folder it was told.
 - [x] **An error in another site's script is not the page's to read (AETHER-SCRIPT-MUTED-ERRORS, LEDGER SR2015): cured, unflown.**
   What came without CORS is muted (`js/muted.rs`): "Script error." and nothing else, no rejection, in a page and in a worker. A script
   the shell fetched ahead, which was asked for without CORS, answers a plain `<script src>` alone and no module or `import()`.

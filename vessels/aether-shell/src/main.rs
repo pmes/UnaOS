@@ -1109,6 +1109,7 @@ fn main() {
     // Stria's media service on the shell's bus: it answers the engine's `MediaPoster` /
     // `PlayMedia` / ... with `MediaOpened` / `MediaFrame` / `MediaEnded` / `MediaError`
     // (AETHERVIDEO, LEDGER SR39). Kept alive for the life of the process.
+    stria::media_source::journals_in(&aether::media::cache_dir().join("mse")); // SR2018
     let _stria_media = stria::media_bus::MediaService::spawn(synapse.clone(), 60, true);
 
     // SR29: images are Facet's. The shell serves the Images handler on its own Synapse, and a
