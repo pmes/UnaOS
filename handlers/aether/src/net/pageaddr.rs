@@ -149,6 +149,42 @@ mod tests {
     }
 
     #[test]
+    fn an_ordinary_link_with_a_colon_opens() {
+        for (href, want) in [
+            ("/wiki/Help:Contents", "https://a.test/wiki/Help:Contents"),
+            ("search?q=a:b", "https://a.test/d/search?q=a:b"),
+            ("#t=1:30", "https://a.test/d/p.html?q=1"),
+            ("//host:8080/x", "https://host:8080/x"),
+        ] {
+            assert_eq!(link(WEB[1], href).unwrap().0, want, "{href}");
+        }
+    }
+
+    /// The rule and the URL parser read one scheme in every string of up to four of these pieces: where the rule answers, the
+    /// parser's address is of that scheme, so no spelling is one thing to the rule and `file:` to the parser.
+    #[test]
+    fn the_rule_and_the_parser_read_one_scheme() {
+        const PIECES: [&str; 15] = ["", "file", "F", "http", "1", ":", "/", "\\", "?", "#", "\t", " ", "\x01", "+", "\u{e9}"];
+        let (mut asked, mut read) = (0, 0);
+        for base in ["https://a.test/d/p", "file:///home/u/a.html"] {
+            for n in 0..PIECES.len().pow(4) {
+                let (mut s, mut k) = (String::new(), n);
+                for _ in 0..4 {
+                    s.push_str(PIECES[k % PIECES.len()]);
+                    k /= PIECES.len();
+                }
+                asked += 1;
+                let Ok(u) = html_core::url::Url::parse_str_with_base(&s, Some(base)) else { continue };
+                if let Some(ours) = crate::security::reach::scheme(base, &s) {
+                    assert_eq!(ours, u.scheme(), "{s:?} on {base}");
+                    read += 1;
+                }
+            }
+        }
+        assert!(asked == 2 * 15usize.pow(4) && read > asked / 2, "{asked} {read}");
+    }
+
+    #[test]
     fn a_first_launch_opens_a_file_or_a_page() {
         for arg in ["http://a.test/", "https://a.test/x", "file:///home/u/x.html", "FILE:/home/u/x.html", "/home/u/x.html"] {
             assert!(opens_at_launch(arg), "{arg}");

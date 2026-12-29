@@ -24,17 +24,37 @@ pub enum Road {
     Other,
 }
 
-/// Whether the document at `client` may name `url`, an absolute address, for `road`.
+/// The scheme `url` is of, named by the document at `client`; None for one that no address can have.
 ///
-/// As the URL standard before it parses: C0 controls and spaces go from both ends, tabs and line ends from everywhere. What is
-/// left before the first colon is the scheme; one that holds a character no scheme can hold is refused on every road.
-pub fn may_name(client: &str, url: &str, road: Road) -> bool {
+/// As the URL standard reads it: C0 controls and spaces go from both ends, tabs and line ends from everywhere, and there is a scheme
+/// only if the first character is an ASCII letter and the first of `:` `/` `\` `?` `#` is the colon. Any other address is relative
+/// and of the client's own scheme: `/wiki/Help:Contents` on a page of https is https. Stricter than the standard in one thing:
+/// a letter, then a character no scheme can hold, then a colon (`fi le:x`) is refused, where the standard has it relative.
+pub fn scheme(client: &str, url: &str) -> Option<String> {
+    match own_scheme(url) {
+        Ok(Some(s)) => Some(s),
+        Ok(None) => Some(own_scheme(client).ok().flatten().unwrap_or_default()),
+        Err(()) => None,
+    }
+}
+
+/// The scheme written in `url` itself: Ok(None) for a relative address, Err for one that is refused.
+fn own_scheme(url: &str) -> Result<Option<String>, ()> {
     let ends = url.trim_matches(|c: char| c <= ' ');
     let read: String = ends.chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect();
-    let scheme = read.split_once(':').map_or("", |(s, _)| s).to_ascii_lowercase();
-    if !scheme.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'.' | b'-')) {
-        return false;
+    let Some((s, rest)) = read.find([':', '/', '\\', '?', '#']).map(|i| read.split_at(i)) else { return Ok(None) };
+    if !rest.starts_with(':') || !s.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        return Ok(None);
     }
+    if !s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'.' | b'-')) {
+        return Err(());
+    }
+    Ok(Some(s.to_ascii_lowercase()))
+}
+
+/// Whether the document at `client` may name `url` for `road`.
+pub fn may_name(client: &str, url: &str, road: Road) -> bool {
+    let Some(scheme) = scheme(client, url) else { return false };
     match scheme.as_str() {
         "http" | "https" | "data" | "blob" => true,
         "file" => matches!(road, Road::Script | Road::Other) && client.starts_with("file:"),
@@ -63,11 +83,29 @@ mod tests {
         }
     }
 
+    /// The standard calls these relative, so on a page of the web they are no file either way; refusing them can open nothing, and a
+    /// reader that took one for `file:` would find it refused.
     #[test]
-    fn what_no_scheme_can_hold_is_refused_on_every_road() {
-        for url in ["file\x00:///x", "fi\x01le:///x", "fi le:///x", "\u{a0}file:///x", "f\u{131}le:///x", "%66ile:///x", "htt\x00p://b.test/x"] {
+    fn a_scheme_with_a_character_no_scheme_can_hold_is_refused() {
+        for url in ["file\x00:///x", "fi\x01le:///x", "fi le:///x", "fi le:x", "f\u{131}le:///x", "htt\x00p://b.test/x"] {
             for road in ROADS {
                 assert!(!may_name(WEB, url, road) && !may_name(FILE, url, road), "{url:?} {road:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_relative_address_is_of_the_pages_scheme() {
+        for url in [
+            "/wiki/Help:Contents", "search?q=a:b", "#t=1:30", "//host:8080/x", "/etc/passwd", "//host/x", "\\\\host\\x:y", "a\\b:c", "img/a:b.png",
+            "1file:x", ":x", "\u{a0}file:///x", "%66ile:///x", "./file:///x", "x.js", "",
+        ] {
+            assert_eq!(scheme(WEB, url).as_deref(), Some("https"), "{url:?}");
+            assert_eq!(scheme(FILE, url).as_deref(), Some("file"), "{url:?}");
+            for road in ROADS {
+                assert!(may_name(WEB, url, road), "{url:?} {road:?}");
+                assert_eq!(may_name(FILE, url, road), matches!(road, Road::Script | Road::Other), "{url:?} {road:?}");
+                assert_eq!(may_name("about:srcdoc", url, road), road == Road::Other, "{url:?} {road:?}");
             }
         }
     }
@@ -78,7 +116,7 @@ mod tests {
             for url in ["http://b.test/x", " HTTPS://b.test/x", "ht\ntp://b.test/x", "data:,x", "blob:https://a.test/2", "https://b.test/file:///x"] {
                 assert!(may_name(WEB, url, road), "{url:?} {road:?}");
             }
-            for url in ["chrome://x", "about:blank", "ftp://h/x", "view-source:file:///x", "nosuch:x", "x.js", ""] {
+            for url in ["chrome://x", "about:blank", "ftp://h/x", "view-source:file:///x", "nosuch:x"] {
                 assert_eq!(may_name(WEB, url, road), road == Road::Other, "{url:?} {road:?}");
             }
         }
