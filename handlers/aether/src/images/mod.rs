@@ -932,6 +932,7 @@ fn count_svg_inline_raster() {}
 #[cfg(feature = "svg")]
 fn svg_options(bytes: &[u8]) -> resvg::usvg::Options<'static> {
     let mut o = resvg::usvg::Options::default();
+    o.image_href_resolver.resolve_string = Box::new(|_, _| None); // SR2044: an `<image href>` in a picture reads no file
     if bytes.windows(5).any(|w| w == b"<text") {
         let (db, serif) = svg_fontdb();
         o.fontdb = db;

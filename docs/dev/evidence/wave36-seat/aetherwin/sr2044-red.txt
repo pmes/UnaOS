@@ -1,0 +1,17 @@
+    `-p aether --test file_reach`
+test a_page_that_is_a_file ... FAILED
+test a_picture_in_a_picture ... FAILED
+test a_page_of_the_web_reads_no_file ... FAILED
+test nor_by_any_other_road has been running for over 60 seconds
+test nor_by_any_other_road ... FAILED
+thread 'a_page_that_is_a_file' (12746) panicked at handlers/aether/tests/file_reach.rs:134:5:
+ load SECRET | module load SECRET | import undefined | json SyntaxError: Unexpected token in JSON | classic worker error undefined | module worker error undefined | done
+thread 'a_picture_in_a_picture' (12747) panicked at handlers/aether/tests/file_reach.rs:148:13:
+assertion `left == right` failed: http://web.localhost/ /root/unaos-bench/scratch/cloud/wave36/tgt-aetherwin/tmp/file-reach/red.png
+  left: "px 255,0,0,255"
+ right: "px 0,0,0,0"
+thread 'a_page_of_the_web_reads_no_file' (12745) panicked at handlers/aether/tests/file_reach.rs:84:5:
+ error no | module error no | import TypeError: file:///root/unaos-bench/scratch/cloud/wave36/tgt-aetherwin/tmp/file-reach/none.js: No such file or directory (os error 2) | json TypeError: file:///root/unaos-bench/scratch/cloud/wave36/tgt-aetherwin/tmp/file-reach/none.js: No such file or directory (os error 2) | classic worker error undefined | module worker error undefined | done
+thread 'nor_by_any_other_road' (12748) panicked at handlers/aether/tests/file_reach.rs:66:9:
+track error never came: fetch TypeError | track load
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 61.67s

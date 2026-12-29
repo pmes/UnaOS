@@ -342,6 +342,7 @@ fn inline_text(el: usize) -> String {
 /// element's `crossorigin` and `integrity`, AETHERORIGIN SR86; a pre-fetched source has its integrity
 /// checked by the caller).
 fn fetch_source(url: &str, el: usize, kind: ScriptKind) -> Result<String, String> {
+    crate::security::reach::script(url, kind == ScriptKind::Module)?; // SR2044
     if let Some(s) = page(|p| p.script_sources.get(url).cloned()) {
         super::timeline::note_resource(url, "script", s.len()); // AETHERWPT3 (SR138): Resource Timing §4.6
         return Ok(s);

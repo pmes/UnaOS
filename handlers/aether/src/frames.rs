@@ -48,6 +48,8 @@ pub struct Sandbox {
     pub same_origin: bool,
     pub forms: bool,
     pub popups: bool,
+    /// A window it opens is not sandboxed.
+    pub escape: bool,
     pub modals: bool,
     pub top_navigation: bool,
 }
@@ -63,6 +65,7 @@ impl Sandbox {
                 "allow-same-origin" => s.same_origin = true,
                 "allow-forms" => s.forms = true,
                 "allow-popups" => s.popups = true,
+                "allow-popups-to-escape-sandbox" => s.escape = true,
                 "allow-modals" => s.modals = true,
                 "allow-top-navigation" => s.top_navigation = true,
                 _ => {}
@@ -80,6 +83,7 @@ impl Sandbox {
                 same_origin: a.same_origin && b.same_origin,
                 forms: a.forms && b.forms,
                 popups: a.popups && b.popups,
+                escape: a.escape && b.escape,
                 modals: a.modals && b.modals,
                 top_navigation: a.top_navigation && b.top_navigation,
             }),

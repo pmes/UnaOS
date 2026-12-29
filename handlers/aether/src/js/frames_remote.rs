@@ -169,6 +169,7 @@ pub(super) fn service(vm: &mut Vm) -> usize {
             Mail::Focus => give_focus(vm, &l, id),
             Mail::NotUsed(n) if current => crate::frame_scroll::not_used(id, l.engine, n),
             Mail::Wrote(text, by_command) if current => crate::js::clipboard::frame_wrote(id, text, by_command),
+            Mail::Open { url, origin } if current => tab::frame_asks(id, url, origin),
             Mail::Copied(n, text) if current => crate::frame_copy::arrived(id, l.engine, n, text),
             Mail::Failed(why) if current => failed(vm, id, &why),
             Mail::Navigate { url, origin } => navigate(l.from, l.to, id, url, origin, current),

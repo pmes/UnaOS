@@ -43,6 +43,8 @@ pub enum Mail {
     Copied(u64, String),
     /// Its page put this text on the clipboard (SR1889); true: by `execCommand('copy')`, which needs no `allow` (SR1945).
     Wrote(String, bool),
+    /// A document of `origin` in it asks for a tab that shows `url` (SR1950). What else counts the reader knows by itself.
+    Open { url: String, origin: String },
     /// The window is to have the focus, asked by a frame that has it (SR1774).
     Focus,
     /// The frame's engine is gone: why.

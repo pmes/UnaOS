@@ -4952,7 +4952,7 @@ mod tests {
         );
         let mut engine = crate::AetherEngine::new();
         engine.handle_event(crate::api::events::Event::Resize(400, 600));
-        engine.load_html("https://example.com/", &html, true);
+        engine.load_html("file:///fonts.html", &html, true); // SR2044: a page of the web loads no font from a file
         engine.render_frame();
         let mut rows = std::collections::HashMap::new();
         for id in ["r400", "b700", "n700", "w700", "i400", "iw", "is700", "lw", "inh"] {
@@ -25218,7 +25218,7 @@ hello!</pre>
         let html = format!("<!doctype html><html><head><style>{faces} span {{ font-size: 100px; white-space: nowrap }}</style></head><body style=\"margin:0\">{body}</body></html>");
         let mut e = crate::AetherEngine::new();
         e.handle_event(crate::api::events::Event::Resize(1200, 1600));
-        e.load_html("https://example.com/", &html, true);
+        e.load_html("file:///fonts.html", &html, true); // SR2044: a page of the web loads no font from a file
         e.render_frame();
         let js = e.js_engine.as_mut().unwrap();
         spans.iter().map(|(id, _, _)| (id.to_string(), js.eval_string(&format!("String(document.getElementById('{id}').getBoundingClientRect().width)")).unwrap())).collect()
@@ -27091,13 +27091,15 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "document.getElementById('f').enctype + ',' + document.getElementById('f').method + ',' + document.getElementById('g').method"), "application/x-www-form-urlencoded,post,get");
     }
 
-    /// (23) `target=_blank` reflects; the engine stages the submission (Chromium opens it in a new tab: the shell's call).
+    /// (23) `target=_blank` reflects; the submission is asked for in a new tab and the page stays (SR1949).
     /// Chromium: "_blank" and a navigation to `/go?q=1` (in a new browsing context).
     #[test]
     fn audit_forms_target_blank_staged() {
         let mut e = audit_js_page("", r#"<form id="f" action="/go" target="_blank"><input name="q" value="1"><button id="s">Go</button></form>"#, "");
         click_id(&mut e, "s");
-        assert_eq!((audit_js_probe(&mut e, "document.getElementById('f').target"), audit_forms_nav(&mut e)), ("_blank".to_string(), "Get https://example.com/go?q=1 - -".to_string()));
+        assert_eq!((audit_js_probe(&mut e, "document.getElementById('f').target"), audit_forms_nav(&mut e)), ("_blank".to_string(), "none".to_string()));
+        let t = e.take_new_tabs();
+        assert_eq!(t.iter().map(|t| format!("{:?} {} {}", t.nav.method, t.nav.url, t.front)).collect::<Vec<_>>(), ["Get https://example.com/go?q=1 true"]);
     }
 
     /// (24) `novalidate` on the form skips validation. Chromium: `/go?q=`.

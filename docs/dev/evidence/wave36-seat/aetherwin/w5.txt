@@ -1,0 +1,115 @@
+## a page of http
+  file .js script: error
+  file .js module: error
+  file .js import(): TypeError: Failed to fetch dynamically imported module: FILES/x.js
+  file .js Worker: SecurityError
+  file module script: error
+  file module module: error
+  file module import(): TypeError: Failed to fetch dynamically imported module: FILES/m.js
+  file module Worker: SecurityError
+  file .txt script: error
+  file .txt module: error
+  file .txt import(): TypeError: Failed to fetch dynamically imported module: FILES/x.txt
+  file .txt Worker: SecurityError
+  file, none script: error
+  file, none module: error
+  file, none import(): TypeError: Failed to fetch dynamically imported module: FILES/none.js
+  file, none Worker: SecurityError
+  chrome: script: error
+  chrome: module: error
+  chrome: import(): TypeError: Failed to fetch dynamically imported module: chrome://resources/js/cr.js
+  chrome: Worker: SecurityError
+  about: script: error
+  about: module: error
+  about: import(): TypeError: Failed to fetch dynamically imported module: about:blank
+  about: Worker: SecurityError
+  onerror Uncaught SyntaxError: Unexpected token 'export'
+  data: script: load
+  data: module: load
+  data: import(): default
+  data: Worker: error Uncaught SyntaxError: Unexpected token 'export'
+  onerror Uncaught SyntaxError: Unexpected token 'export'
+  onerror Uncaught SyntaxError: Unexpected token ':'
+  data: json script: load
+  data: json module: error
+  data: json import(): TypeError: Failed to fetch dynamically imported module: data:application/json,{"k":1}
+  data: json Worker: error Uncaught SyntaxError: Unexpected token ':'
+  onerror Uncaught SyntaxError: Unexpected token ':'
+  ftp: script: error
+  ftp: module: error
+  ftp: import(): TypeError: Failed to fetch dynamically imported module: ftp://a.localhost/x.js
+  ftp: Worker: SecurityError
+  unknown: script: error
+  unknown: module: error
+  unknown: import(): TypeError: Failed to fetch dynamically imported module: nosuch:x
+  unknown: Worker: SecurityError
+  json TypeError: Failed to fetch dynamically imported module: FILES/x.json
+  css TypeError: Failed to fetch dynamically imported module: FILES/x.css
+  img error
+  font NetworkError
+  fetch TypeError
+  video error
+  link error
+  css rgb(0, 0, 0)
+  done
+## a page that is a file
+  classic ran
+  file .js script: load
+  file .js module: error
+  file .js import(): TypeError: Failed to fetch dynamically imported module: FILES/x.js
+  file .js Worker: SecurityError
+  onerror Script error.
+  file module script: load
+  file module module: error
+  file module import(): TypeError: Failed to fetch dynamically imported module: FILES/m.js
+  file module Worker: SecurityError
+  onerror Script error.
+  file .txt script: load
+  file .txt module: error
+  file .txt import(): TypeError: Failed to fetch dynamically imported module: FILES/x.txt
+  file .txt Worker: SecurityError
+  file, none script: error
+  file, none module: error
+  file, none import(): TypeError: Failed to fetch dynamically imported module: FILES/none.js
+  file, none Worker: SecurityError
+  chrome: script: error
+  chrome: module: error
+  chrome: import(): TypeError: Failed to fetch dynamically imported module: chrome://resources/js/cr.js
+  chrome: Worker: SecurityError
+  about: script: error
+  about: module: error
+  about: import(): TypeError: Failed to fetch dynamically imported module: about:blank
+  about: Worker: SecurityError
+  onerror Uncaught SyntaxError: Unexpected token 'export'
+  data: script: load
+  data: module: load
+  data: import(): default
+  data: Worker: error Uncaught SyntaxError: Unexpected token 'export'
+  onerror Uncaught SyntaxError: Unexpected token 'export'
+  onerror Uncaught SyntaxError: Unexpected token ':'
+  data: json script: load
+  data: json module: error
+  data: json import(): TypeError: Failed to fetch dynamically imported module: data:application/json,{"k":1}
+  data: json Worker: error Uncaught SyntaxError: Unexpected token ':'
+  onerror Uncaught SyntaxError: Unexpected token ':'
+  ftp: script: error
+  ftp: module: error
+  ftp: import(): TypeError: Failed to fetch dynamically imported module: ftp://a.localhost/x.js
+  ftp: Worker: SecurityError
+  unknown: script: error
+  unknown: module: error
+  unknown: import(): TypeError: Failed to fetch dynamically imported module: nosuch:x
+  unknown: Worker: SecurityError
+  json TypeError: Failed to fetch dynamically imported module: FILES/x.json
+  css TypeError: Failed to fetch dynamically imported module: FILES/x.css
+  img load
+  font loaded
+  fetch TypeError
+  video error
+  link load
+  css rgb(1, 2, 3)
+  done
+## in a frame
+  srcdoc frame: error
+## a module's own import
+  static import: error

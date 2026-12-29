@@ -169,6 +169,8 @@ pub struct TabStrip {
     next_id: u64,
     groups: Vec<TabGroup>,
     next_group: GroupId,
+    /// Tabs a page opened, each with the tab of that page (SR1949), until the person goes to a tab of their own choice.
+    opened: Vec<(u64, u64)>,
 }
 
 impl Default for TabStrip {
@@ -179,7 +181,7 @@ impl Default for TabStrip {
 
 impl TabStrip {
     pub fn new() -> Self {
-        Self { tabs: Vec::new(), active: 0, next_id: 1, groups: Vec::new(), next_group: 1 }
+        Self { tabs: Vec::new(), active: 0, next_id: 1, groups: Vec::new(), next_group: 1, opened: Vec::new() }
     }
 
     pub fn tabs(&self) -> &[Tab] {
@@ -220,7 +222,25 @@ impl TabStrip {
         id
     }
 
-    /// Close `id`. When it was the active tab, the one to its right (else its left) becomes active.
+    /// A tab the page of tab `by` opened (SR1949): to the right of that and of those it opened before, in its group, and active when
+    /// `front`. At the end of the strip when there is no such tab any more.
+    pub fn open_from(&mut self, by: u64, front: bool) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        let at = self.pos(by).map(|i| i + 1 + self.tabs[i + 1..].iter().take_while(|t| self.opened.contains(&(t.id, by))).count());
+        let group = self.get(by).and_then(|t| t.group);
+        self.tabs.insert(at.unwrap_or(self.tabs.len()), Tab { id, title: String::new(), url: String::new(), loading: false, group });
+        if at.is_some() {
+            self.opened.push((id, by));
+        }
+        if front {
+            self.active = id;
+            self.pos(id).into_iter().for_each(|i| self.reveal(i));
+        }
+        id
+    }
+
+    /// Close `id`. When it was the active tab, the one whose page opened it becomes active, else the one to its right (else its left).
     /// Returns the active id afterwards — `None` when the strip is now empty (the shell opens a fresh
     /// tab rather than leave a window with nothing in it) — or `None` too when `id` is unknown and the
     /// strip is empty.
@@ -228,8 +248,10 @@ impl TabStrip {
         if let Some(i) = self.pos(id) {
             self.tabs.remove(i);
             self.prune_groups();
+            let by = self.opened.iter().find(|o| o.0 == id).and_then(|o| self.pos(o.1));
+            self.opened.retain(|o| o.0 != id && o.1 != id);
             if self.active == id {
-                self.active = match self.tabs.get(i).or_else(|| i.checked_sub(1).and_then(|j| self.tabs.get(j))) {
+                self.active = match by.and_then(|b| self.tabs.get(b)).or_else(|| self.tabs.get(i)).or_else(|| i.checked_sub(1).and_then(|j| self.tabs.get(j))) {
                     Some(t) => t.id,
                     None => 0,
                 };
@@ -243,6 +265,7 @@ impl TabStrip {
     pub fn select(&mut self, id: u64) -> bool {
         if let Some(i) = self.pos(id) {
             self.active = id;
+            self.opened.clear();
             self.reveal(i);
             true
         } else {
@@ -256,6 +279,7 @@ impl TabStrip {
         let i = self.pos(self.active)? as i64;
         let j = (i + n as i64).rem_euclid(len) as usize;
         self.active = self.tabs[j].id;
+        self.opened.clear();
         self.reveal(j);
         Some(self.active)
     }
@@ -505,6 +529,31 @@ impl TabStrip {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tab a page opened stands beside that page's, in its group, and closing it goes back there (SR1949).
+    #[test]
+    fn a_page_opens_tabs_beside_its_own() {
+        let mut s = TabStrip::new();
+        let (a, b) = (s.open(), s.open());
+        s.select(a);
+        let ids = |s: &TabStrip| s.tabs().iter().map(|t| t.id).collect::<Vec<_>>();
+        let behind = s.open_from(a, false);
+        assert_eq!((s.active(), ids(&s)), (a, vec![a, behind, b]));
+        let front = s.open_from(a, true);
+        assert_eq!((s.active(), ids(&s)), (front, vec![a, behind, front, b]), "after the one before it");
+        assert_eq!(s.close(front), Some(a), "back to the page that opened it, not to the right");
+        assert_eq!(s.close(behind), Some(a));
+        // Once the person went elsewhere it is a tab like others.
+        let x = s.open_from(a, true);
+        s.select(b);
+        s.select(x);
+        assert_eq!(s.close(x), Some(b));
+        let g = s.group_new("g", GroupColor::Blue, &[a]).expect("a group");
+        let y = s.open_from(a, false);
+        assert_eq!(s.group_tabs(g), [a, y]);
+        let last = s.open_from(9999, true);
+        assert_eq!(ids(&s).last(), Some(&last), "its page's tab is gone");
+    }
 
     #[test]
     fn open_close_select_and_step_keep_one_active_tab() {
