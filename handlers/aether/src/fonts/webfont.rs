@@ -266,6 +266,9 @@ fn data_url_bytes(url: &str) -> Option<Vec<u8>> {
 
 /// The sfnt bytes of a `url()` source, if available now.
 fn url_sfnt(url: &str) -> Option<&'static [u8]> {
+    if !crate::security::reach::page_may_name(url, crate::security::reach::Road::Other) {
+        return None; // SR2044: before the store, which every page of the program shares
+    }
     {
         let r = reg().lock().ok()?;
         if let Some(x) = r.loaded.get(url) {

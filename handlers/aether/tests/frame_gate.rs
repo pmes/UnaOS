@@ -120,6 +120,7 @@ fn an_address_is_no_way_round() {
     settle(&mut e);
     assert_eq!((blank.as_str(), eval(&mut e, "hit.join('|')").as_str()), ("ok", ""));
     // A window the page opens on another origin is refused as a frame is.
+    e.handle_event(aether::api::events::Event::MouseDown(500.0, 5.0)); // SR1949: a window comes of an act
     let opened = eval(&mut e, "String(open('data:text/html,<script>opener.postMessage(\"window\", \"*\")</' + 'script>') !== null)");
     settle(&mut e);
     assert_eq!((opened.as_str(), eval(&mut e, "hit.join('|')").as_str()), ("true", ""));

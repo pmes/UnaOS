@@ -919,17 +919,30 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   with their ports, navigations, sizes, the person's events. A window of another origin shows the names HTML 7.2.3.3 gives it and
   no more. The frame asks, stores and keeps cookies as the site it is, apart by the page's site; a sandboxed one as nobody.
   At most eight engines a page. It fails closed: a frame that gets no engine (one too many, no thread, a panic) is painted and
-  runs nothing, by the one predicate `scripts_allowed` (SR1742). Tested by twenty-one roads out of a frame and sixteen into it (four each way are the clipboard's: SR1888 to SR1890), each
+  runs nothing, by the one predicate `scripts_allowed` (SR1742). Tested by twenty-two roads out of a frame and sixteen into it (four each way are the clipboard's: SR1888 to SR1890), each
   seen open with the wall taken out (`handlers/aether/tests/frame_wall.rs`; `docs/dev/evidence/wave36-seat/aetherrealm/`, whose
   `realm.txt` names every store two engines share). It is a wall between script engines in ONE process: a fault in the engine's own
   code is not held by it. A frame of the page's own origin is not isolated, as in any browser; its global is its own now.
 - [x] **A person's click in a frame is the frame's (AETHER-FRAME-POINTER, LEDGER SR1744).** The page's script hears that its window
   lost the focus and nothing else; the frame gets the point counted from its own corner. A link or a form in a frame moves the page
   only by `target=_top` or `_parent`, and from a sandbox only with `allow-top-navigation`; a form in a sandbox needs `allow-forms`.
-  What is not built (a new window, a POST) is refused by name and never sent as the page's.
+  What is not built (a POST) is refused by name and never sent as the page's. A new tab: SR1950.
 - [x] **A frame cannot scroll the page (AETHER-FRAME-SCROLL, LEDGER SR1772).** What an engine of a frame may say of a wheel step or
   a key is that it did not use it: a number, no amounts. The page does the step it kept, once, within a second, and only if it had
   handed that step to that engine. A frame that answers wrongly, twice, late or never moves nothing and holds up nothing.
+- [x] **A page of the web reads no file of this computer (AETHER-FILE-REACH, LEDGER SR2044): cured, unflown.** Open since e1c5da0f1
+  (2026-10-05) in the host's Aether, by script: any page could read a JSON file whose path it named, run a local script, and tell
+  which files there are. Since later, by a picture inside an SVG picture, whose pixels a canvas gave back, and seen or heard but not
+  read: text tracks, fonts, film. One rule (`security/reach.rs`) is asked before a cache, the disk or the network answers; refused,
+  absent and unreadable are one to the page, and only the console names the file. No link or script takes the tab to a file either,
+  unless the page is one. AETHER.ELF runs no script and has no SVG library; it shows a file's picture and follows a link to a file
+  for a page of the web, and nothing goes back to that page (AETHER-ELF-FILE-REACH).
+- [x] **A page opens a tab only by an act of the person's (AETHER-NEW-TAB, LEDGER SR1949, SR1950).** One rule for a link, a form,
+  `window.open`, the middle button and Ctrl (`js/frames_tab.rs`): a press or a key in that very document within five seconds, one tab
+  for each, nothing from behind another tab, `http:` and `https:` alone. A frame in an engine of its own sends an address
+  (`Mail::Open`); the act is the page's engine's own record of what it gave the frame, used up by the first letter, and nothing goes
+  back. The new tab gets the address, a form's body and who caused it, so no Strict cookie goes where another site led; it has no
+  opener. A sandbox without `allow-popups-to-escape-sandbox` opens none: a tab cannot be sandboxed yet (AETHER-WINDOW-SANDBOX).
 - [x] **How a frame gets its document (AETHER-FRAME-CORS, LEDGER SR1773).** Checked on the page's thread before anything is asked:
   mixed content and the page's `frame-src`; on the fetching thread at every redirect the same again, and that a page from the
   internet does not reach this computer or a private network (`security/address.rs`; the address that was checked is the one

@@ -33,6 +33,11 @@ pub fn note() {
     crate::media::note_user_activation();
 }
 
+/// Whether a press of `key` is an act (HTML 6.4.3): not Escape, and not a key that only changes others.
+pub fn is_act(key: &str) -> bool {
+    !matches!(key, "Escape" | "Shift" | "Control" | "Alt" | "Meta" | "AltGraph" | "CapsLock" | "Fn" | "NumLock" | "ScrollLock" | "Symbol")
+}
+
 /// The person pressed: that is the act, before any listener hears of it.
 pub(super) fn pressed(vm: &mut Vm) {
     note();

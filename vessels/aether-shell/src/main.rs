@@ -21,6 +21,7 @@ fn receipt_tab(receipt: u64) -> u64 {
 }
 // use quartzite::browser::bootstrap_browser;
 use aether::AetherEngine;
+mod new_tab;
 use aether::chrome;
 
 /// Collapse a burst of shell messages that arrived while the engine was busy.
@@ -96,6 +97,8 @@ enum TabCmd {
     Activate,
     /// The tab was closed.
     Shutdown,
+    /// The page of another tab opened this one, for this (SR1949).
+    Go(aether::forms::OpenDocument, Initiator),
     /// AETHERDEVTOOLS2 (SR112): the window's developer-tools chrome changed (opened, closed, docked, resized).
     Devtools(chrome::DevtoolsChrome),
     /// A11YFACE (SR124): one AT-SPI cache request from the socket (`aether::dom::a11y::atspi::answer`).
@@ -172,6 +175,8 @@ enum TabReport {
     StartDownload { tab: u64, url: String, name: String, total: Option<u64>, from: Initiator },
     /// A download's progress row.
     Download(chrome::downloads::Download),
+    /// The tab's page asks for a new one (SR1949).
+    Open(u64, aether::NewTab),
 }
 
 /// The page a failed traversal or reload shows (a NEW navigation's failure is `load_error_page`, which
@@ -397,6 +402,10 @@ impl Tab {
                         return;
                     }
                     TabCmd::Activate => self.present_all(),
+                    TabCmd::Go(nav, from) => {
+                        self.engine.set_shown(self.is_active()); // hidden from its first document when it is behind (SR1947)
+                        self.go(nav, from).await;
+                    }
                     TabCmd::Atspi(q) => {
                         let _ = q.reply.send(aether::dom::a11y::atspi::answer(&self.engine, &q.request, &atspi_app()));
                     }
@@ -471,7 +480,14 @@ impl Tab {
     }
 
     async fn handle(&mut self, msg: SMessage) {
+        self.open_asked();
         match msg {
+            // SR1949: the keys held at a press, and a click of the middle button.
+            SMessage::BrowserButton { down: true, mods, .. } => self.engine.handle_event(aether::api::events::Event::Held(mods)),
+            SMessage::BrowserAuxButton { button: bandy::BUTTON_MIDDLE, down: false, x, y, mods, .. } => {
+                let (x, y) = self.engine.to_css(x, y);
+                self.engine.handle_event(aether::api::events::Event::Middle(x, y, mods));
+            }
             SMessage::OpenDocument { url } if FacetCommand::local_image_path(&url).is_some() => {
                 self.facet_receipts += 1;
                 let path = FacetCommand::local_image_path(&url).unwrap_or_default();
@@ -618,27 +634,33 @@ impl Tab {
         // never block on the runtime itself).
         if let Some(nav) = self.engine.take_pending_nav() {
             let from = self.engine.nav_initiator();
-            match nav.method {
-                aether::forms::HttpMethod::Get => self.navigate(nav.url, from).await,
-                aether::forms::HttpMethod::Post => {
-                    let body = nav.body.unwrap_or_default();
-                    let ct = nav.content_type.as_deref().unwrap_or("application/x-www-form-urlencoded").to_string();
-                    // The response document's URL is the FINAL one (a POST is usually answered
-                    // 303 → a GET page).
-                    self.set_loading(true);
-                    let posted = self.cancellable(aether::net::post_document_from(&nav.url, &ct, &body, &from)).await;
-                    self.engine.arriving(from);
-                    match posted {
-                        None => {}
-                        Some(Ok((html, final_url))) => self.engine.load_html(&final_url, &html, true),
-                        Some(Err(e)) => self.engine.load_error_page(&nav.url, &e.to_string()),
-                    }
-                    self.set_loading(false);
-                }
-            }
+            self.open_asked();
+            self.go(nav, from).await;
         }
         if let Some(url) = self.engine.take_pending_traversal() {
             self.load(url, false, self.engine.entry_initiator()).await;
+        }
+    }
+
+    /// A navigation a page staged, this one or the one that opened this tab.
+    async fn go(&mut self, nav: aether::forms::OpenDocument, from: Initiator) {
+        match nav.method {
+            aether::forms::HttpMethod::Get => self.navigate(nav.url, from).await,
+            aether::forms::HttpMethod::Post => {
+                let body = nav.body.unwrap_or_default();
+                let ct = nav.content_type.as_deref().unwrap_or("application/x-www-form-urlencoded").to_string();
+                // The response document's URL is the FINAL one (a POST is usually answered
+                // 303 → a GET page).
+                self.set_loading(true);
+                let posted = self.cancellable(aether::net::post_document_from(&nav.url, &ct, &body, &from)).await;
+                self.engine.arriving(from);
+                match posted {
+                    None => {}
+                    Some(Ok((html, final_url))) => self.engine.load_html(&final_url, &html, true),
+                    Some(Err(e)) => self.engine.load_error_page(&nav.url, &e.to_string()),
+                }
+                self.set_loading(false);
+            }
         }
     }
 
@@ -658,6 +680,7 @@ impl Tab {
 
     /// After every turn: Stria's requests, the cursor, and the chrome mirrors.
     fn after_turn(&mut self) {
+        self.open_asked();
         // Media requests the turn queued (posters on load, play/pause on a click, stops on navigation)
         // go to Stria — the page's own streams, no site code — active tab or not.
         for req in self.engine.take_media_requests() {
@@ -783,12 +806,17 @@ impl Coordinator {
 
     fn open_tab(&mut self) {
         let id = self.strip.open();
+        self.start_tab(id);
+        self.activate(id);
+    }
+
+    /// The engine of tab `id`.
+    fn start_tab(&mut self, id: u64) {
         let tx = spawn_tab(id, self.bus.clone(), self.active.clone(), self.reports.clone());
         if let Some(p) = &self.a11y_prefs {
             let _ = tx.send(TabCmd::Msg(p.clone()));
         }
         self.tabs.insert(id, tx);
-        self.activate(id);
     }
 
     fn activate(&mut self, id: u64) {
@@ -932,6 +960,8 @@ impl Coordinator {
             | SMessage::BrowserNavStop
             | SMessage::BrowserScroll(..)
             | SMessage::BrowserClick(..)
+            | SMessage::BrowserButton { .. }
+            | SMessage::BrowserAuxButton { .. }
             | SMessage::BrowserKey(_)
             | SMessage::BrowserText(_)
             | SMessage::BrowserPaste(_)
@@ -1046,6 +1076,7 @@ impl Coordinator {
                     .await;
                 });
             }
+            TabReport::Open(by, t) => self.open_for_page(by, t),
             TabReport::Download(d) => {
                 self.bus.fire(SMessage::BrowserDownload {
                     id: d.id,

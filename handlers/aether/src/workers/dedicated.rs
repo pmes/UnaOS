@@ -510,6 +510,9 @@ fn import_native(vm: &mut Vm, c: &CallCtx) -> JsResult<Value> {
         Ok((t, _)) => t,
         Err(e) => {
             let e = crate::js::host::refusal_message(&e);
+            if e == crate::security::reach::NOT_LOADED {
+                return Ok(s(&format!("Failed to execute 'importScripts' on 'WorkerGlobalScope': {e}"))); // SR2044: no address in it
+            }
             return Ok(s(&format!("Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '{url}' failed to load: {e}")));
         }
     };

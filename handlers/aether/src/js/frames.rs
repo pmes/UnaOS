@@ -61,13 +61,15 @@ mod open;
 mod remote;
 #[path = "frames_scroll.rs"]
 mod scroll;
+#[path = "frames_tab.rs"]
+mod tab;
 #[path = "frames_windows.rs"]
 pub(in crate::js) mod windows;
 pub use follow::{element_hears, engines_hear, focus_is_here, focus_is_in, focus_is_of, window_hears, pressing, script_focuses, script_may_focus, top_focus, focus_moves, follow, form_base, frame_focus, has_focus, hears_no_focus, in_frame, key_target, submit};
 pub use load::Loads;
 pub use message::post_message;
 pub use scroll::{root_offset, scroll_args, scroll_root};
-pub use open::{parse_boolean_feature, tokenize_features, window_open};
+pub use tab::{act_begins, acted_in, held, held_members, leads_elsewhere, wished, Acted, NewTab, Tabs}; pub use open::{parse_boolean_feature, tokenize_features, window_open};
 
 use html_core::url;
 use crate::frames::{self as tree, ContextId, Readiness, Sandbox, TOP};
@@ -130,6 +132,9 @@ pub(in crate::js) struct Aux {
     opener: Option<ContextId>,
     /// "is closing" (§7.2.2.1 `close()`): `closed` reads true before the queued close runs.
     closing: bool,
+    /// Who made it, and whether it is to come in front (SR1949).
+    maker: ContextId,
+    front: bool,
 }
 
 fn aux(id: ContextId) -> Option<Aux> {
@@ -1136,6 +1141,10 @@ fn navigate_now(vm: &mut Vm, nav: NavRequest) -> bool {
     if container.is_none() && !is_aux(nav.ctx) {
         return false;
     }
+    if is_aux(nav.ctx) && !["about:", "data:", "blob:", "javascript:"].iter().any(|s| nav.url.starts_with(s)) {
+        tab::leaves(nav.ctx, nav.url); // SR1949: a tab of the shell's
+        return true;
+    }
     if !container_live(&c) {
         return false;
     }
@@ -1336,7 +1345,7 @@ fn run_scripts(vm: &mut Vm, id: ContextId, doc: usize) {
         let (src, external) = match dom::attr_value(el, "src") {
             Some(v) => {
                 let fetched = dom::resolve_url(doc, &v).map(|u| match page(|p| p.script_sources.get(&u).cloned()) {
-                    Some(t) => Ok(t),
+                    Some(t) => crate::security::reach::script(&u, false).map(|()| t),
                     None => crate::js::host::fetch_script_text(&u),
                 });
                 match fetched {

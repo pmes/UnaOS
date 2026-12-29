@@ -65,7 +65,19 @@ res.meta = import.meta.resolve('lib/util.js') === new URL('./lib/util.js', docum
 res.tla = (await import('lib')).name;
 </script>
 </head><body></body></html>"#;
-    let url = format!("file://{}/page.html", dir.display());
+    // Over loopback: a page that is a file imports no module (SR2044, Chromium).
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/page.html", l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for mut c in l.incoming().flatten() {
+            let mut b = [0u8; 4096];
+            let n = c.read(&mut b).unwrap_or(0);
+            let path = String::from_utf8_lossy(&b[..n]).split(' ').nth(1).unwrap_or("/").trim_start_matches('/').to_string();
+            let body = std::fs::read_to_string(dir.join(path)).unwrap_or_default();
+            let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
     let mut e = load(&url, html, 2_000);
     assert_eq!(eval(&mut e, "[res.classic, res.bare, res.module, res.meta, res.tla].join('|')"), "lib|TypeError|42,lib,util,alt|true|lib");
 }

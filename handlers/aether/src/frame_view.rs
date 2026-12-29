@@ -14,6 +14,7 @@
 use crate::api::events::Event;
 use crate::dom::NodeRef;
 use crate::frames::{self, ContextId, TOP};
+use crate::js::window::frames as frames_js;
 use crate::remote_frame::Order;
 use crate::*;
 use std::collections::HashMap;
@@ -406,11 +407,21 @@ impl AetherEngine {
                 frames::with_post(|post| post.hub.clone()).use_it(frames::wid_of(id).unwrap_or(0));
                 frames::remote(id, |r| r.given = Some(std::time::Instant::now()));
                 // The frame's engine moves the focus there; here it goes to the `<iframe>`.
+                frames_js::acted_in(id, e);
+                self.give(id, Order::Event(frames_js::held())); // SR1949: the keys, then the press
                 self.give(id, Order::Event(Event::MouseDown(p.0, p.1)));
                 let el = frames::get(id).and_then(|c| c.container).zip(self.document.clone()).map(|(el, d)| d.node_at(html_core::NodeId(el)));
                 self.sel_drag = None; // what the page has selected stays (Chromium, focus.txt)
                 css::note_focus_modality(true);
                 self.set_focus(el);
+                true
+            }
+            Event::Middle(x, y, mods) => {
+                let Some((id, p)) = self.remote_at(x, y) else { return false };
+                frames::with_post(|post| post.hub.clone()).use_it(frames::wid_of(id).unwrap_or(0));
+                frames::remote(id, |r| r.given = Some(std::time::Instant::now()));
+                frames_js::acted_in(id, e);
+                self.give(id, Order::Event(Event::Middle(p.0, p.1, mods)));
                 true
             }
             Event::MouseUp(x, y) => {
@@ -428,6 +439,7 @@ impl AetherEngine {
                 let Some(id) = self.focused_node.as_ref().and_then(|n| frames::by_container(n.id().0)).filter(|id| frames::is_remote(*id)) else { return false };
                 frames::with_post(|post| post.hub.clone()).use_it(frames::wid_of(id).unwrap_or(0));
                 frames::remote(id, |r| r.given = Some(std::time::Instant::now()));
+                frames_js::acted_in(id, e);
                 match e {
                     Event::KeyDown(k) if crate::frame_tab::is_tab(k).is_some() && self.tab_is_stuck(id) => self.tab_on(id, crate::frame_tab::is_tab(k) == Some(true)),
                     Event::KeyDown(k) if crate::api::uievents::text_follows(k) => self.views.key = Some((id, k.clone())),

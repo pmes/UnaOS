@@ -187,7 +187,9 @@ fn load(key: u32) {
         finish(key, Err("no src".into()));
         return;
     };
-    if let Some(path) = src.strip_prefix("file://") {
+    if !crate::security::reach::page_may_name(&src, crate::security::reach::Road::Other) {
+        finish(key, Err(crate::security::reach::NOT_LOADED.into())); // SR2044
+    } else if let Some(path) = src.strip_prefix("file://") {
         finish(key, std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| e.to_string()));
     } else if super::is_remote(&src) {
         let s = src.clone();

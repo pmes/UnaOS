@@ -1,0 +1,158 @@
+# scripts
+## open in a click
+  new: [('http://a.localhost:P/n', 'opener', 'can access')] | this page: hidden /p out=a window ; false
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=yes name="" visible referrer=yes history=1 active=false
+## two opens in a click
+  new: [('http://a.localhost:P/n', 'opener', 'can access')] | this page: hidden /p out=a window ; null
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=yes name="" visible referrer=yes history=1 active=false
+## open and then a click on a _blank link by script
+  new: [('http://a.localhost:P/n', 'opener', 'can access')] | this page: hidden /p out=a window
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=yes name="" visible referrer=yes history=1 active=false
+## two _blank links clicked by script in a click
+  new: [('http://a.localhost:P/n', 'opener', 'cannot')] | this page: hidden /p out=
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=null name="" visible referrer=yes history=1 active=false
+## open 1 s after a click
+  new: [('http://a.localhost:P/n', 'opener', 'can access')] | this page: hidden /p out=a window
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=yes name="" visible referrer=yes history=1 active=false
+## open 5.5 s after a click
+  new: [] | this page: visible /p out=null
+## open with no act
+  new: [] | this page: visible /p out=null
+## a.click() with no act
+  new: [] | this page: visible /p out=
+## form.submit() _blank with no act
+  new: [] | this page: visible /p out=
+## ctrl+click made by script with no act
+  new: [] | this page: visible /p out=
+## ctrl+click made by script in a click
+  new: [('http://a.localhost:P/n', 'no openerId', 'cannot')] | this page: hidden /p out=
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=null name="" visible referrer=yes history=1 active=false
+## middle auxclick made by script in a click
+  new: [] | this page: visible /p out=
+## open with noopener
+  new: [('http://a.localhost:P/n', 'opener', 'cannot')] | this page: hidden /p out=null
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=null name="" visible referrer=yes history=1 active=false
+## open with noreferrer
+  new: [('http://a.localhost:P/n', 'opener', 'cannot')] | this page: hidden /p out=null
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer= site=same-origin user=?1
+  says opener=null name="" visible referrer=none history=1 active=false
+## open with width=300,height=200
+  new: [('http://a.localhost:P/n', 'opener', 'can access')] | this page: visible /p out=a window
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=yes name="" visible referrer=yes history=1 active=false
+## open with popup
+  new: [('http://a.localhost:P/n', 'opener', 'can access')] | this page: visible /p out=a window
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=yes name="" visible referrer=yes history=1 active=false
+## open(about:blank), then its location
+  new: [('http://b.localhost:P/n', 'opener', 'can access')] | this page: hidden /p out=
+  GET /n cookies=lax=1; none=1 origin=None referer=http://a.localhost:P/ site=cross-site user=None
+  says opener=yes name="" visible referrer=yes history=1 active=false
+## open() in a mousedown
+  new: [('http://a.localhost:P/n', 'opener', 'can access')] | this page: hidden /p out=a window ; null
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=yes name="" visible referrer=yes history=1 active=false
+## open() in a keydown of a letter
+  new: [('http://a.localhost:P/n', 'opener', 'can access')] | this page: hidden /p out=a window
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=yes name="" visible referrer=yes history=1 active=false
+## open() in a keydown of Escape
+  new: [] | this page: visible /p out=null
+## open(name) twice, by two clicks
+  new: [('http://a.localhost:P/n', 'opener', 'can access')] | this page: hidden /p out=false ; true
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=yes name="kid" visible referrer=yes history=1 active=false
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=yes name="kid" visible referrer=yes history=1 active=false
+## open(data:)
+  new: [('', 'opener', 'can access')] | this page: hidden /p out=a window
+## open(blob:)
+  new: [] | this page: visible /p out=
+## open(file:)
+  new: [] | this page: visible /p out=null
+## in the opened page: opener, close
+  new: [] | this page: visible /p out=false ; t ; true
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=yes name="" visible referrer=yes history=1 active=false
+# frames
+## frame, same origin: open in a click
+  new: [('http://a.localhost:P/n', 'opener', 'can access')] | this page: hidden /p out=message a window
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/f site=same-origin user=?1
+  says opener=yes name="" visible referrer=yes history=1 active=false
+## frame, same origin: _blank link
+  new: [('http://a.localhost:P/n', 'opener', 'cannot')] | this page: hidden /p out=
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/fl site=same-origin user=?1
+  says opener=null name="" visible referrer=yes history=1 active=false
+## frame, same origin: open 300 ms after its load, the page pressed
+  new: [] | this page: visible /p out=message null
+## frame, same origin: sandbox=allow-scripts, open in a click
+  new: [] | this page: visible /p out=message null
+## frame, same origin: sandbox=allow-scripts allow-popups, open
+  new: [('http://a.localhost:P/n', 'opener', 'can access')] | this page: hidden /p out=message a window
+  GET /n cookies=lax=1; none=1; q=1 origin=None referer= site=cross-site user=?1
+  says opener=yes name="" visible referrer=none history=1 active=false
+## frame, same origin: sandbox=allow-popups, link
+  new: [('http://a.localhost:P/n', 'opener', 'cannot')] | this page: hidden /p out=
+  GET /n cookies=lax=1; none=1; q=1 origin=None referer= site=cross-site user=?1
+## frame, same origin: sandbox allow-popups-to-escape-sandbox, link
+  new: [('http://a.localhost:P/n', 'opener', 'cannot')] | this page: hidden /p out=
+  GET /n cookies=lax=1; none=1; q=1 origin=None referer= site=cross-site user=?1
+  says opener=null name="" visible referrer=none history=1 active=false
+## frame, same origin: no sandbox, middle click
+  new: [('http://a.localhost:P/n', 'no openerId', 'cannot')] | this page: visible /p out=
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/fl site=same-origin user=?1
+  says opener=null name="" hidden referrer=yes history=1 active=false
+## frame, same origin: sandbox="", middle click
+  new: [('http://a.localhost:P/n', 'no openerId', 'cannot')] | this page: visible /p out=
+  GET /n cookies=lax=1; none=1; q=1 origin=None referer= site=cross-site user=?1
+  says opener=null name="" hidden referrer=none history=1 active=false
+## frame, another site: open in a click
+  new: [('http://a.localhost:P/n', 'opener', 'can access')] | this page: hidden /p out=message a window
+  GET /n cookies=lax=1; none=1; q=1 origin=None referer=http://b.localhost:P/ site=cross-site user=?1
+  says opener=yes name="" visible referrer=yes history=1 active=false
+## frame, another site: _blank link
+  new: [('http://a.localhost:P/n', 'opener', 'cannot')] | this page: hidden /p out=
+  GET /n cookies=lax=1; none=1; q=1 origin=None referer=http://b.localhost:P/ site=cross-site user=?1
+  says opener=null name="" visible referrer=yes history=1 active=false
+## frame, another site: open 300 ms after its load, the page pressed
+  new: [] | this page: visible /p out=message null
+## frame, another site: sandbox=allow-scripts, open in a click
+  new: [] | this page: visible /p out=message null
+## frame, another site: sandbox=allow-scripts allow-popups, open
+  new: [('http://a.localhost:P/n', 'opener', 'can access')] | this page: hidden /p out=message a window
+  GET /n cookies=lax=1; none=1; q=1 origin=None referer= site=cross-site user=?1
+  says opener=yes name="" visible referrer=none history=1 active=false
+## frame, another site: sandbox=allow-popups, link
+  new: [('http://a.localhost:P/n', 'opener', 'cannot')] | this page: hidden /p out=
+  GET /n cookies=lax=1; none=1; q=1 origin=None referer= site=cross-site user=?1
+## frame, another site: sandbox allow-popups-to-escape-sandbox, link
+  new: [('http://a.localhost:P/n', 'opener', 'cannot')] | this page: hidden /p out=
+  GET /n cookies=lax=1; none=1; q=1 origin=None referer= site=cross-site user=?1
+  says opener=null name="" visible referrer=none history=1 active=false
+## frame, another site: no sandbox, middle click
+  new: [('http://a.localhost:P/n', 'no openerId', 'cannot')] | this page: visible /p out=
+  GET /n cookies=lax=1; none=1; q=1 origin=None referer=http://b.localhost:P/ site=cross-site user=?1
+  says opener=null name="" hidden referrer=yes history=1 active=false
+## frame, another site: sandbox="", middle click
+  new: [('http://a.localhost:P/n', 'no openerId', 'cannot')] | this page: visible /p out=
+  GET /n cookies=lax=1; none=1; q=1 origin=None referer= site=cross-site user=?1
+  says opener=null name="" hidden referrer=none history=1 active=false
+## the second open 1.2 s later in the same act
+  new: [('http://a.localhost:P/n', 'opener', 'can access')] | this page: hidden /p out=a window
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=yes name="" visible referrer=yes history=1 active=false
+## two opens in a click with ctrl held
+  new: [('http://a.localhost:P/n', 'opener', 'can access')] | this page: visible /p out=a window
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=yes name="" hidden referrer=yes history=1 active=false
+## open in a click, middle button, by auxclick
+  new: [('http://a.localhost:P/n', 'opener', 'can access')] | this page: visible /p out=a window
+  GET /n cookies=strict=1; lax=1; none=1; q=1 origin=None referer=http://a.localhost:P/p site=same-origin user=?1
+  says opener=yes name="" hidden referrer=yes history=1 active=false
