@@ -1989,13 +1989,11 @@ fn media_error(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     if code == 0 {
         return Ok(Value::Null);
     }
-    let message = match &media_entry(el).map(|e| e.state) {
-        Some(crate::media::State::Error(t)) => t.clone(),
-        _ => String::new(),
-    };
+    // SR2017: Chromium's words. The player's own name the file and what the system said of it: they are the person's.
+    let message = if code == 4 { "MEDIA_ELEMENT_ERROR: Format error" } else { "PIPELINE_ERROR_DECODE" };
     let o = vm.new_plain_object();
     vm.create_data_property(o, PropertyKey::from_str("code"), num(code as f64))?;
-    vm.create_data_property(o, PropertyKey::from_str("message"), s(&message))?;
+    vm.create_data_property(o, PropertyKey::from_str("message"), s(message))?;
     for (k, v) in [("MEDIA_ERR_ABORTED", 1.0), ("MEDIA_ERR_NETWORK", 2.0), ("MEDIA_ERR_DECODE", 3.0), ("MEDIA_ERR_SRC_NOT_SUPPORTED", 4.0)] {
         vm.create_data_property(o, PropertyKey::from_str(k), num(v))?;
     }
