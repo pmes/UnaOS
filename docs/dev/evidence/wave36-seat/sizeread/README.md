@@ -138,7 +138,7 @@ gneiss_pal's AVIF and video roads (Facet, Stria, Aether pictures). AVIF checks t
 A new sequence header drops the references, so SR2070's third fault is not here. Nesting: the partition tree recurses by block size, from 128 to 4.
 Read whole: obu.rs, image.rs's decoder, filmgrain.rs's tables; the rest by the fields that size something.
 
-## h264_core, vp9_core, vp8_core (the kernel links h264_core and vp8_core under `videoplayer`; STRIA.ELF and gneiss_pal link all three or two)
+## h264_core, vp9_core, vp8_core (the kernel links h264_core under `videoplayer`, and vp8_core always, for lossy WebP; STRIA.ELF and gneiss_pal link all three or two)
 
 Run: `cargo test -p h264_core --test sizes_h264 -- --ignored`, and the same for vp9 and vp8. Red as committed: `video-red-dev.txt` (4 of 4),
 `video-red-release-like.txt` (3 of 4).
@@ -179,10 +179,54 @@ form, while the JBIG2 region and the trailers are reached with no watch. thumb_c
 the kernel.
 
 Read and not tested: `svg_core::MAX_DIM` is 16,384 a side, so a 100-byte SVG drawn at its own size asks 1 GB; a PDF's image may be 256 MB decoded, each
-time it is drawn; a 3MF's XML may inflate to 512 MB; the chord and the radius decide how many pieces brep_core cuts an arc into (tess.rs:85),
-with no cap. probe_core (linked by the kernel) was read whole but for frame.rs's accessors: a record's length is held to the bytes before they are
+time it is drawn; a 3MF's XML may inflate to 512 MB. probe_core (linked by the kernel) was read whole but for frame.rs's accessors: a record's length is held to the bytes before they are
 copied. No finding. trackcolour_core and zip_core were read whole: `zip_core` reserves the smaller of the stated size and 64 MiB before a byte is
 inflated. No finding tested.
 Nesting: XML 256, SVG 48, PDF objects 64, PDF functions 8, colour spaces 8, STEP parameters 64: all have a depth. 3MF components have none (SR2074).
 Not read line by line: svg_core's fe.rs, filter.rs, text.rs and css.rs, pdf_core's font, jpx, ccitt, crypt, sig, annots and write files, step_core's
 read.rs past its lists; they were searched for loops and allocations sized by a field.
+
+## Aether's network (SR2075)
+
+Run: `cargo test -p aether --test sizes_net -- --ignored`. Loopback only: a server in the child, that states no length. Red as committed:
+`net-red-dev.txt`. The ceiling is 128 MiB, the cap a response is measured against 10 MiB, the clock 30 s.
+
+| place | who reaches it | what is asked first | test |
+|---|---|---|---|
+| handlers/aether/src/net/mod.rs:324 `network_document` | a page whose service worker answered with a redirect that no worker takes | nothing | none: read only; it needs a registered worker |
+| :392 `post_document_from` | a form sent by the shell (vessels/aether-shell/src/main.rs:655) | nothing | an_answer_to_a_form_that_never_ends_is_refused_at_the_cap |
+| :832 `text_of` | the page loader's sheets (:1045) and scripts (:818) | Content-Length, if it is stated | a_page_whose_script_never_ends_is_opened, a_page_whose_sheet_never_ends_is_opened |
+| :849 `fetch_bytes_p` | the page loader's fonts (:1053); `fetch_bytes`, which only tests call | nothing | a_long_response_is_refused_at_the_cap, a_response_that_never_ends_is_refused_at_the_cap |
+
+Not these roads: a document (:214, measured as it comes), pictures (:921, the same), and the page's own `fetch()` (api/fetch.rs, its own cap;
+not read here).
+
+## Caps that this wave's cures put in: is each asked before what it guards?
+
+| cap | place | asked before the allocation? |
+|---|---|---|
+| SR1580, a film's sample table, 256 MiB | demux_core lib.rs:1047 (`Room::take`), mp4.rs:674, :695 | yes; it is a figure and not tied to the file's bytes, which is SR2061 |
+| SR1759, pieces of an arc, 2^20 | brep_core tess.rs:85 (`pieces`) | yes; the nodes round a ball's pole at :657 are counted by the same step and do not ask it (read, not tested) |
+| the poster's search | thumb_core read.rs:71, poster.rs `max_pixels` | the bytes yes, before each read; the pixels are asked of the container's size, and the decoder allocates by the stream's own (SR2070, SR2071, SR2072) |
+| usage_core, 20,000 parts | usage_core model.rs:474-482 | yes; the one "everything else" part of a folder goes in past it, by design |
+| Aether, 1 MB of clipboard text | handlers/aether/src/frame_copy.rs:88, js/clipboard.rs:61, :96 | before a paste is passed on and before the clipboard is written; a copy's text is whole in memory by then |
+| gneiss_pal's cache, 32 MiB a body | libs/gneiss_pal/src/api/http.rs:258 | it decides what is kept, not what is read |
+| Aether, 10 MiB a response | the four places above | no (SR2075) |
+
+## Who links what
+
+From `cargo tree` of each crate under unaos/crates, normal edges only. "By default" is with no feature named.
+
+| crate | the kernel | ring-3 programs |
+|---|---|---|
+| demux_core | by default | STRIA.ELF |
+| pixel_core, raw_core | by default (pixel_core brings raw_core) | AETHER.ELF, UNA.ELF |
+| font_core | by default | AETHER.ELF, LUMEN.ELF, MIDDEN.ELF, UNA.ELF |
+| type_core | by default | none |
+| vp8_core | by default (pixel_core brings it, for WebP) | AETHER.ELF, UNA.ELF, STRIA.ELF |
+| av1_core, h264_core | `videoplayer` | STRIA.ELF |
+| vp9_core | no | STRIA.ELF |
+| svg_core | `svg` | AETHER.ELF |
+| icc_core, probe_core | under a feature | icc_core: AETHER.ELF |
+| pdf_core | no | AETHER.ELF |
+| hevc_core, still_core, thumb_core, mesh_core, step_core, zip_core, trackcolour_core | no | none |
