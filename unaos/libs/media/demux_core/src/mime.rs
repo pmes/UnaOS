@@ -122,14 +122,13 @@ pub fn mime_of(b: &[u8]) -> Option<&'static str> {
             let mut p = 0usize;
             for _ in 0..64 {
                 let Some((ty, size, hdr)) = b.get(p..).and_then(iso_box_header) else { break };
-                let end = if size == 0 { b.len() as u64 } else { p as u64 + size };
-                let Ok(end) = usize::try_from(end) else { break };
-                if end > b.len() {
-                    break;
-                }
+                // DEMUXSIZE (SR10600): a 64-bit size is added checked, and a box is a slice only when the bytes hold it
+                let end = if size == 0 { Some(b.len()) } else { usize::try_from(size).ok().and_then(|n| p.checked_add(n)) };
+                let Some(end) = end else { break };
+                let Some(body) = p.checked_add(hdr).and_then(|from| b.get(from..end)) else { break };
                 match &ty {
-                    b"ftyp" => ftyp = Some(&b[p + hdr..end]),
-                    b"moov" => moov = Some(&b[p + hdr..end]),
+                    b"ftyp" => ftyp = Some(body),
+                    b"moov" => moov = Some(body),
                     _ => {}
                 }
                 if end <= p {
