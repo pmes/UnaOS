@@ -113,7 +113,7 @@ fn jpegdctscale_reduced_idcts_on_random_blocks() {
 fn jpegdctscale_contract_a_planes() {
     let mut worst = [0i32; 9];
     for (name, bytes) in set() {
-        let full = parse(&bytes, Want::Full).unwrap();
+        let full = parse(&bytes, Want::Full(crate::Budget::DEFAULT)).unwrap();
         for s in [2u32, 4, 8] {
             let sc = parse(&bytes, Want::Scaled { at_least: (1, 1), limits: LIMITS }).map(|mut p| {
                 // at_least (1, 1) always picks 1/8: re-parse at the scale this loop names.
@@ -155,7 +155,7 @@ fn jpegdctscale_contract_a_planes() {
 #[test]
 fn jpegdctscale_contract_b_rgba() {
     for (name, bytes) in set() {
-        let full = parse(&bytes, Want::Full).unwrap();
+        let full = parse(&bytes, Want::Full(crate::Budget::DEFAULT)).unwrap();
         let f = &full.frame;
         let fps: Vec<Vec<u8>> = f.comps.iter().map(|c| full_plane(c, &full.qt[c.tq]).unwrap()).collect();
         let (mut mx, mut sum, mut n) = (0i32, 0u64, 0u64);
@@ -201,7 +201,7 @@ fn jpegdctscale_contract_b_rgba() {
 #[test]
 fn jpegdctscale_compact_store_is_the_full_store() {
     for (name, bytes) in set().into_iter().filter(|n| n.0.ends_with("base")) {
-        let full = parse(&bytes, Want::Full).unwrap();
+        let full = parse(&bytes, Want::Full(crate::Budget::DEFAULT)).unwrap();
         for at in [(1u32, 1u32), (60, 40), (110, 80)] {
             let sc = parse(&bytes, Want::Scaled { at_least: at, limits: LIMITS }).unwrap();
             for (cf, cs) in full.frame.comps.iter().zip(&sc.frame.comps) {
