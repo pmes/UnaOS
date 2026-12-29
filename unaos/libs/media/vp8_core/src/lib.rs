@@ -26,7 +26,9 @@
 //!
 //! NOT decoded: the horizontal / vertical scale bits are reported but not applied (they are a
 //! display hint); `color_space` = 1 (reserved) is decoded as 0; corrupt-partition concealment is
-//! not attempted (a truncated partition decodes on zeros, as the reference decoder does).
+//! not attempted (a frame that uses more bits than a partition holds is [`Error::Truncated`]).
+//!
+//! CODECSIZE (LEDGER SR10630): nothing a frame states sizes a buffer before it is held to the caller's [`Budget`].
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -38,6 +40,7 @@ extern crate alloc;
 extern crate std;
 
 mod bool_decoder;
+pub mod budget;
 pub mod consts;
 mod decoder;
 mod idct;
@@ -46,6 +49,7 @@ mod predict;
 mod tables;
 pub mod yuv;
 
+pub use budget::Budget;
 pub use decoder::{Decoder, FrameTag, Mv, Picture, parse_tag};
 
 use alloc::vec::Vec;
@@ -62,6 +66,13 @@ impl core::fmt::Display for Error {
             Error::Truncated => f.write_str("vp8: truncated"),
             Error::Malformed(s) => write!(f, "vp8: malformed ({s})"),
         }
+    }
+}
+
+impl Error {
+    /// The frame was refused for its size against the caller's [`Budget`], not for what it says.
+    pub fn over_budget(&self) -> bool {
+        *self == Error::Malformed(budget::OVER_BUDGET)
     }
 }
 
@@ -106,30 +117,36 @@ impl Yuv420 {
     }
 }
 
-/// Decode a single key frame (a WebP `VP8 ` chunk payload) to an owned I420 picture.
+/// Decode a single key frame (a WebP `VP8 ` chunk payload) to an owned I420 picture, within [`Budget::DEFAULT`].
 pub fn decode_key_frame(data: &[u8]) -> Result<Yuv420> {
-    let tag = parse_tag(data)?;
-    if !tag.key_frame {
-        return Err(Error::Malformed("vp8: not a key frame"));
-    }
-    let mut d = Decoder::new();
-    let pic = d.decode(data)?.ok_or(Error::Malformed("vp8: key frame not shown"))?;
-    Ok(Yuv420::from_picture(&pic))
+    key_frame(data, &Budget::DEFAULT, false)
 }
 
 /// [`decode_key_frame`] under libwebp's contract (ANIMWEBP): a frame whose partition 0 or token
 /// partition runs out before the last macroblock is refused as [`Error::Truncated`], as libwebp
 /// refuses it ("Premature end-of-file encountered") and Blink then fails that WebP image or frame.
 pub fn decode_key_frame_strict(data: &[u8]) -> Result<Yuv420> {
+    key_frame(data, &Budget::DEFAULT, true)
+}
+
+/// CODECSIZE (SR10630): [`decode_key_frame_strict`] within `budget`. What is returned is the decoder's one frame buffer,
+/// cropped in place.
+pub fn decode_key_frame_within(data: &[u8], budget: &Budget) -> Result<Yuv420> {
+    key_frame(data, budget, true)
+}
+
+fn key_frame(data: &[u8], budget: &Budget, strict: bool) -> Result<Yuv420> {
     let tag = parse_tag(data)?;
     if !tag.key_frame {
         return Err(Error::Malformed("vp8: not a key frame"));
     }
-    let mut d = Decoder::new();
-    let pic = d.decode(data)?.ok_or(Error::Malformed("vp8: key frame not shown"))?;
-    let yuv = Yuv420::from_picture(&pic);
-    if d.overran() {
+    if !tag.show_frame {
+        return Err(Error::Malformed("vp8: key frame not shown"));
+    }
+    let mut d = Decoder::with_budget(*budget);
+    d.decode(data)?;
+    if strict && d.overran() {
         return Err(Error::Truncated);
     }
-    Ok(yuv)
+    d.into_shown().ok_or(Error::Malformed("vp8: key frame not shown"))
 }

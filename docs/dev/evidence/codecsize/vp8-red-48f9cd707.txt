@@ -1,0 +1,12 @@
+test the_film_in_the_tree_decodes_as_before ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+test a_small_frame_is_read ... ok
+RED a_partition_that_runs_out_is_refused: exit status: 101: SIZES file=74 B | thread 'a_partition_that_runs_out_is_refused' (1039579) panicked at unaos/libs/media/vp8_core/tests/sizes_vp8.rs:50:9: | assertion `left == right` failed |   left: Ok(()) |  right: E
+test a_partition_that_runs_out_is_refused ... FAILED
+RED a_frame_is_held_to_its_bytes: signal: 6 (SIGABRT) (core dumped): SIZES file=74 B | memory allocation of 268435456 bytes failed
+RED a_heap_that_is_full_is_an_answer: signal: 6 (SIGABRT) (core dumped): SIZES file=74 B | memory allocation of 67108864 bytes failed
+test a_frame_is_held_to_its_bytes ... FAILED
+test a_heap_that_is_full_is_an_answer ... FAILED
+RED a_still_is_one_frame_and_ends_with_its_bytes: signal: 6 (SIGABRT) (core dumped): SIZES file=74 B | memory allocation of 67108864 bytes failed
+test a_still_is_one_frame_and_ends_with_its_bytes ... FAILED
+test result: FAILED. 1 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s

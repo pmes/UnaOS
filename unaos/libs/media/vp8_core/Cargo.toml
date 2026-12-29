@@ -16,3 +16,7 @@ yuv_core = { path = "../yuv_core" }
 default = []
 # `std` only adds `std::error::Error` for `Error`; the decoder itself never needs it.
 std = []
+
+# CODECSIZE (LEDGER SR10630): the fixture hashes and the mutation run read their files through UnaOS's own demuxer. Test-only.
+[dev-dependencies]
+demux_core = { path = "../demux_core" }
