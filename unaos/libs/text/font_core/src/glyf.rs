@@ -1,12 +1,13 @@
 //! `glyf` + `loca` — TrueType outlines (OpenType spec, "glyf — Glyph Data", "loca — Index to Location").
 //! Simple glyphs (flags with repeats, short/same coordinate encodings) and composite glyphs (word/byte args,
 //! x/y offsets or point matching, scale / x-y scale / 2x2 transforms, SCALED/UNSCALED_COMPONENT_OFFSET),
-//! recursion bounded at depth 8. Instructions are skipped: FONTCORE does not hint.
+//! recursion bounded at depth 8, and the whole glyph by one budget (LEDGER SR2068). Instructions are skipped: FONTCORE does not hint.
 //!
 //! FONTSCRAFT (B640): [`Glyf::outline_var`] applies `gvar` deltas (a [`crate::var::Gvar`] and the instance's
 //! normalized coordinates) to each simple glyph's points (untouched points inferred per contour) and to each
 //! composite's component offsets, and translates by the first phantom point's delta as FreeType does.
 
+use crate::budget::{GlyphWork, MAX_UNITS};
 use crate::path::OutlineSink;
 use crate::reader::{u16_at, u32_at, Reader};
 use alloc::vec::Vec;
@@ -141,7 +142,7 @@ impl<'a> Glyf<'a> {
         Some(out)
     }
 
-    fn load(&self, gid: u16, depth: u8, pts: &mut Vec<Pt>, ends: &mut Vec<usize>, var: Option<(&crate::var::Gvar, &[f32])>) -> Option<()> {
+    fn load(&self, gid: u16, depth: u8, pts: &mut Vec<Pt>, ends: &mut Vec<usize>, var: Option<(&crate::var::Gvar, &[f32])>, work: &GlyphWork) -> Option<()> {
         if depth > MAX_DEPTH {
             return None;
         }
@@ -171,7 +172,7 @@ impl<'a> Glyf<'a> {
                 Some(e) => e + 1,
                 None => return Some(()),
             };
-            if base + np > MAX_POINTS {
+            if base + np > MAX_POINTS || !work.points.take(np) {
                 return None;
             }
             let ilen = r.u16()? as usize;
@@ -214,7 +215,11 @@ impl<'a> Glyf<'a> {
             if let Some((gv, coords)) = var {
                 // FONTSCRAFT: the glyph's points plus the four phantom points; untouched points inferred per contour.
                 let orig: Vec<(f32, f32)> = pts[base..].iter().map(|p| (p.x, p.y)).collect();
-                if let Some(d) = gv.deltas(gid, np + 4, Some((&orig, &my_ends)), coords) {
+                let d = gv.deltas_in(gid, np + 4, Some((&orig, &my_ends)), coords, &work.deltas);
+                if work.deltas.spent() {
+                    return None;
+                }
+                if let Some(d) = d {
                     let shift = d[np].0; // phantom point 1: the origin's horizontal delta
                     for (k, p) in pts[base..].iter_mut().enumerate() {
                         p.x += d[k].0 - shift;
@@ -228,8 +233,14 @@ impl<'a> Glyf<'a> {
             Some(())
         } else {
             let comps = self.components(gid)?;
+            if !work.components.take(comps.len()) {
+                return None;
+            }
             // FONTSCRAFT: a composite's gvar points are its components' offsets, then the four phantom points.
-            let cd = var.and_then(|(gv, coords)| gv.deltas(gid, comps.len() + 4, None, coords));
+            let cd = var.and_then(|(gv, coords)| gv.deltas_in(gid, comps.len() + 4, None, coords, &work.deltas));
+            if work.deltas.spent() {
+                return None;
+            }
             let shift = cd.as_ref().map_or(0.0, |d| d[comps.len()].0);
             for (ci, c) in comps.into_iter().enumerate() {
                 if c.glyph == gid {
@@ -238,7 +249,7 @@ impl<'a> Glyf<'a> {
                 let start = pts.len();
                 let mut sub_pts = Vec::new();
                 let mut sub_ends = Vec::new();
-                self.load(c.glyph, depth + 1, &mut sub_pts, &mut sub_ends, var)?;
+                self.load(c.glyph, depth + 1, &mut sub_pts, &mut sub_ends, var, work)?;
                 let [a, b, cc, dd] = c.transform;
                 for p in sub_pts.iter_mut() {
                     let (x, y) = (p.x, p.y);
@@ -283,12 +294,16 @@ impl<'a> Glyf<'a> {
     /// SCALED_COMPONENT_OFFSET (then scaled by the column lengths), or point matching on the assembled points.
     /// `None` for a missing or malformed glyph; an empty outline for a glyph without contours.
     pub fn raw_outline(&self, gid: u16) -> Option<crate::hint::Outline> {
+        self.raw_outline_in(gid, &GlyphWork::new())
+    }
+
+    pub(crate) fn raw_outline_in(&self, gid: u16, work: &GlyphWork) -> Option<crate::hint::Outline> {
         let mut o = crate::hint::Outline::default();
-        self.load_raw(gid, 0, &mut o)?;
+        self.load_raw(gid, 0, &mut o, work)?;
         Some(o)
     }
 
-    fn load_raw(&self, gid: u16, depth: u8, o: &mut crate::hint::Outline) -> Option<()> {
+    fn load_raw(&self, gid: u16, depth: u8, o: &mut crate::hint::Outline, work: &GlyphWork) -> Option<()> {
         use crate::hint::fixed::mul_fix;
         if depth > MAX_DEPTH {
             return None;
@@ -319,7 +334,7 @@ impl<'a> Glyf<'a> {
                 Some(e) => e + 1,
                 None => return Some(()),
             };
-            if base + np > MAX_POINTS {
+            if base + np > MAX_POINTS || !work.points.take(np) {
                 return None;
             }
             let ilen = r.u16()? as usize;
@@ -357,7 +372,11 @@ impl<'a> Glyf<'a> {
                 } else if f & Y_SAME_OR_POS == 0 {
                     v += r.i16()? as i32;
                 }
-                o.points.push((xs[i] as i64, v as i64));
+                let p = (xs[i] as i64, v as i64);
+                if p.0.abs().max(p.1.abs()) > MAX_UNITS {
+                    return None;
+                }
+                o.points.push(p);
                 o.tags.push(if f & ON_CURVE != 0 { crate::hint::TAG_ON } else { crate::hint::TAG_CONIC });
             }
             for e in ends {
@@ -366,13 +385,17 @@ impl<'a> Glyf<'a> {
             Some(())
         } else {
             let comp_start = o.points.len();
-            for c in self.components(gid)? {
+            let comps = self.components(gid)?;
+            if !work.components.take(comps.len()) {
+                return None;
+            }
+            for c in comps {
                 if c.glyph == gid {
                     return None;
                 }
                 let base = o.points.len();
                 let mut sub = crate::hint::Outline::default();
-                self.load_raw(c.glyph, depth + 1, &mut sub)?;
+                self.load_raw(c.glyph, depth + 1, &mut sub, work)?;
                 // 16.16 matrix from the F2Dot14 values (exact: f32 holds every F2Dot14).
                 let m = |v: f32| (v * 16384.0) as i64 * 4;
                 let [a, b, cc, dd] = c.transform;
@@ -401,7 +424,11 @@ impl<'a> Glyf<'a> {
                     return None;
                 }
                 for (p, t) in sub.points.iter().zip(sub.tags.iter()) {
-                    o.points.push((p.0 + dx, p.1 + dy));
+                    let p = (p.0 + dx, p.1 + dy);
+                    if p.0.abs().max(p.1.abs()) > MAX_UNITS {
+                        return None;
+                    }
+                    o.points.push(p);
                     o.tags.push(*t);
                 }
                 for e in sub.ends {
@@ -439,7 +466,7 @@ impl<'a> Glyf<'a> {
     pub fn outline_var(&self, gid: u16, sink: &mut impl OutlineSink, var: Option<(&crate::var::Gvar, &[f32])>) -> bool {
         let mut pts = Vec::new();
         let mut ends = Vec::new();
-        if self.load(gid, 0, &mut pts, &mut ends, var).is_none() {
+        if self.load(gid, 0, &mut pts, &mut ends, var, &GlyphWork::new()).is_none() {
             return false;
         }
         let mut start = 0usize;

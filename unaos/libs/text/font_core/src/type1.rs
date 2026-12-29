@@ -358,7 +358,8 @@ impl Type1Font {
         let mut ps = Ps { d, p: 0 };
         if ps.find(b"/Subrs").is_some() {
             let n = ps.num()? as usize;
-            self.subrs = vec![Vec::new(); n.min(65536)];
+            // An entry is `dup <i> <len> RD `, eleven bytes at least: no more slots than the data has room for (SR10617).
+            self.subrs = vec![Vec::new(); n.min(65536).min(d.len() / 11)];
             loop {
                 let save = ps.p;
                 match ps.next() {

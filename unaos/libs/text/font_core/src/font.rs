@@ -1,6 +1,7 @@
 //! The font: table directory (OpenType spec, "Organization of an OpenType Font"), TrueType Collections,
 //! and the metric tables `head`, `hhea`, `maxp`, `hmtx`, `OS/2`, `post`.
 
+use crate::budget::{Work, DELTAS};
 use crate::cff::Cff;
 use crate::cmap::{Cmap, CmapSubtable};
 use crate::glyf::Glyf;
@@ -106,7 +107,8 @@ impl<'a> Font<'a> {
     /// Number of faces in the file (1 for a plain sfnt).
     pub fn face_count(data: &[u8]) -> u32 {
         match u32_at(data, 0) {
-            Some(TTCF) => u32_at(data, 8).unwrap_or(0),
+            // No more than the offsets the file has room for (SR10615).
+            Some(TTCF) => u32_at(data, 8).unwrap_or(0).min((data.len().saturating_sub(12) / 4) as u32),
             Some(_) => 1,
             None => 0,
         }
@@ -337,6 +339,10 @@ impl<'a> Font<'a> {
     /// The device delta of a VariationIndex table at `d` (Device table with deltaFormat 0x8000) for this instance,
     /// in font units; 0 for a hinting Device table, a static face or the default instance.
     pub fn device_delta(&self, d: &[u8]) -> f32 {
+        self.device_delta_in(d, &Work::new(DELTAS))
+    }
+
+    pub(crate) fn device_delta_in(&self, d: &[u8], work: &Work) -> f32 {
         if !self.is_instanced() {
             return 0.0;
         }
@@ -345,7 +351,7 @@ impl<'a> Font<'a> {
             return 0.0;
         }
         match (u16_at(d, 0), u16_at(d, 2)) {
-            (Some(outer), Some(inner)) => store.delta(outer, inner, self.coords()),
+            (Some(outer), Some(inner)) => store.delta_in(outer, inner, self.coords(), work),
             _ => 0.0,
         }
     }
@@ -385,45 +391,52 @@ impl<'a> Font<'a> {
     }
 
     /// Every (code point, glyph) pair of the Unicode cmap, sorted by code point (empty when the face has no
-    /// Unicode cmap). The auto-hinter assigns glyphs to scripts from it.
+    /// Unicode cmap). The auto-hinter assigns glyphs to scripts from it. What the heap has no room for is left out.
     pub fn unicode_map(&self) -> Vec<(u32, u16)> {
         let mut v = Vec::new();
         if let Some(st) = self.best_cmap {
             if st.platform_id == 0 || (st.platform_id == 3 && (st.encoding_id == 1 || st.encoding_id == 10)) {
                 st.for_each(|cp, g| {
-                    if g != 0 {
+                    if g != 0 && v.try_reserve(1).is_ok() {
                         v.push((cp, g))
                     }
                 });
             }
         }
         v.sort_unstable();
-        v.dedup_by_key(|e| e.0);
         v
     }
 
     /// Advance width in font units (at this instance: `HVAR`'s delta, else `gvar`'s phantom points, rounded).
     pub fn advance(&self, gid: u16) -> u16 {
+        self.advance_in(gid, &Work::new(DELTAS))
+    }
+
+    pub(crate) fn advance_in(&self, gid: u16, work: &Work) -> u16 {
         let i = (gid as usize).min(self.num_hmetrics as usize - 1);
         let base = u16_at(self.hmtx, 4 * i).unwrap_or(0);
         if !self.is_instanced() {
             return base;
         }
-        let d = self.advance_delta(gid);
+        let d = self.advance_delta_in(gid, work);
         crate::fmath::round(base as f32 + d).clamp(0.0, 65535.0) as u16
     }
 
     /// The advance's variation delta at this instance, fractional font units.
     pub fn advance_delta(&self, gid: u16) -> f32 {
+        self.advance_delta_in(gid, &Work::new(DELTAS))
+    }
+
+    fn advance_delta_in(&self, gid: u16, work: &Work) -> f32 {
         if !self.is_instanced() {
             return 0.0;
         }
         if let Some(h) = &self.hvar {
-            return h.advance_delta(gid, self.coords());
+            return h.advance_delta_in(gid, self.coords(), work);
         }
         if let (Some(gv), Outlines::Glyf(g)) = (&self.gvar, &self.outlines) {
-            if let Some(n) = g.var_point_count(gid) {
-                if let Some(d) = gv.deltas(gid, n + 4, None, self.coords()) {
+            if let Some(n) = g.var_point_count(gid).filter(|&n| work.take(1 + n)) {
+                if let Some(d) = gv.deltas_in(gid, n + 4, None, self.coords(), work) {
                     // Phantom points 1 and 2 (no inference: an unreferenced phantom point does not move).
                     return d[n + 1].0 - d[n].0;
                 }

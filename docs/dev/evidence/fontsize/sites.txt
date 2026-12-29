@@ -1,0 +1,76 @@
+FONTSIZE (LEDGER SR10610-SR10619): every place in unaos/libs/text/font_core where a number read from a font sizes work or
+memory, and its bound. Read at 48f9cd707, cured on exec-fontsize. "steps" are paid from a budget (src/budget.rs); a budget
+that is spent ends the walk. T = the test in tests/sizes_font.rs, red on 48f9cd707 (hang past 2 s, abort at the ceiling, or
+panic) and green here; "by reading" = no test of its own.
+
+BUDGETS                       value                          largest need measured (a)
+ components, one glyph        4,096                          27
+ points, one glyph            65,536 (point numbers: u16)    1,273
+ gvar work, one glyph         2^22                           under 1% (b)
+ bitmap of a glyph            2^22 px (was there)            -
+ raster rows+columns          2^20 + 16 a pixel              4,254
+ shaping steps, one call      2^22 + 2^14 a byte of text     6.9% of the call's budget (c)
+ glyphs added, one call       2,048 + 16 a byte of text      under 6.9% (c)
+ lookups of a run's plan      16,384                         168
+ a layout question outside    2^22                           15
+ auto-hinter, all styles      2^24                           148,019
+ auto-hinter, one style       2^23; 65,536 components, 2^20 points     2,250; 2,753 points
+ a reference letter becomes   64 glyphs                      -
+ name strings decoded         2^20 bytes                     15,312
+ variation region's axes      64                             tree faces: 2
+(a) Inter, JetBrains Mono and Noto Sans of fonts/, tests/data/fontbidi_synth.ttf, and 295 faces of the build host's
+    /usr/share/fonts, with a temporary counter in a copy of the crate; every glyph, seven script texts, and texts made of
+    each face's own characters. (b) one counter for components, points and gvar together: the largest share of any was 1.9%.
+(c) one counter for both; the largest share, over texts of up to 4,000 characters that change script at every letter.
+FreeType and HarfBuzz hold hostile fonts by the same kind of counts; no figure here is copied from either.
+
+SITE                                      WAS                                          BOUND NOW
+glyf.rs load, load_raw                    depth 8, no count                            components + points  T a_compound_of_compounds
+glyf.rs load_raw coordinates              sums past 32 bits in mul_fix                 2^20 units, else no hinting   by reading, fuzz
+var.rs Gvar::deltas                       tuples read past their size, no count        own bytes only + gvar work    T tuples_over_the_same_bytes
+var.rs ItemVariationStore::delta          regions x axes, both the font's              64 axes, rows <= regions, steps  T a_variation_region_of_many_axes
+raster.rs line, quad, curve               points x rows                                raster budget        T a_zigzag_of_small_units
+raster.rs box of a path                   i32 +1 / difference overflow                 i64, try_reserve     T a_path_past_the_integers (dev build)
+raster.rs a glyph malformed or past budget   nothing drawn                             glyph 0 is drawn     T a_glyph_past_its_budget
+cmap.rs for_each formats 4, 12, 13        overlapping ranges listed each time          each code once, <= 0x10FFFF  T overlapping_cmap_groups, _segments
+font.rs unicode_map                       infallible growth                            try_reserve          (same tests)
+font.rs face_count                        32 bits of the file                          offsets that fit     T a_collection_has_no_more_faces
+name.rs records                           65,535 records x 64 KiB                      name bytes           T names_over_the_same_bytes
+name.rs values, family_names              each compared with each                      a set                T many_family_names
+layout.rs features of a language          each index, each lookup, each time           a set of each + steps  T a_feature_named_twice
+layout.rs FeatureVariations               records x conditions, for every feature      found once a plan + steps  T feature_variations_over_one_set
+layout.rs lookup subtables                count sized the Vec                          offsets that are there + steps  (rules tests)
+ot.rs contextual lookups                  depth 6, no count                            steps                T a_lookup_that_calls_itself
+ot.rs rule and ligature sets              subtables x rules                            steps                T rules_named_many_times
+ot.rs Multiple substitution               no cap                                       growth, before the glyphs are read  T one_letter_does_not_become
+ot.rs, shape.rs positions                 i32 sums                                     saturating           by reading, dev-build fuzz
+ot.rs propagate_attachments               marks x glyphs between                       running sums         by reading
+complex.rs would_substitute               subtables x rules, for each consonant        steps                T rules_asked_of_a_consonant
+hint/coverage.rs                          ranges over the same glyphs, nested lookups  sets + steps         T coverage_ranges
+hint/coverage.rs apply_single             as Multiple substitution                     64 glyphs            T a_reference_letter
+hint/autofit.rs reference outlines        letters x components                         per style            (same budget)
+hint/autofit.rs segments                  1,000 a dimension (was there)                loops are n^2; the CJK innermost loop runs once a pair   by reading
+hint/autofit.rs scaled coordinates        26.6 sums                                    2^28, else no hinting  by reading, dev-build fuzz
+hint/cff_hint.rs hint maps                100,000 operators, each a map of 96 stems    a map counts 64 operators  T hint_maps
+hint/cff_hint.rs fixed point              abs(), +, - on extreme values                wrapping             by reading, dev-build fuzz
+type1.rs /Subrs count                     65,536 slots from a word                     entries that fit     by reading
+
+READ, BOUND ALREADY THERE
+cff.rs        charstrings: stack 48, subroutine depth 10, 100,000 operators; INDEX and DICT by the bytes there
+hint/cff_hint.rs   the same three; hint masks at most 96 bits, checked
+type1.rs      stack 64, depth 10, 100,000 operators, seac inside the same counts; the parser moves forward only
+fvar, avar, MVAR, DeltaSetIndexMap   arrays checked against the table; at most MAX_AXES coordinates
+layout.rs     Coverage and ClassDef by binary search; GDEF; PairPos class tables by index
+kern          at most 64 subtables, pairs by binary search
+ui.rs, cache.rs    glyph cache bounded in bytes, 64 runs, 255 faces
+bidi, script, normalize, grapheme, linebreak   read no font bytes
+There is no TrueType bytecode interpreter and no colour glyph layer (COLR, SVG, sbix) in the crate.
+
+RUNS
+tests/sizes_font.rs     21 of 21 here, optimised and dev build. On 48f9cd707: 18 red optimised, and a_path_past_the_integers
+                        red in the dev build; a_small_substitution is the control, green on both.
+tests/sizes_fuzz.rs     optimised, 20,000 cases for each of six faces, no panic, abort or case past 2 s (slowest 1,177 ms, some
+                        fifty calls). Dev build (overflow checks), 3,000 each: all of four faces; Inter 2,044 and Noto Sans
+                        2,183, the clock was over: the rest NOT RUN.
+tests/shipped_same.rs   the eight hashes of each of the four tree faces are those recorded on 48f9cd707. By hand: the same
+                        hashes over the 295 host faces, before and after, byte for byte the same file.

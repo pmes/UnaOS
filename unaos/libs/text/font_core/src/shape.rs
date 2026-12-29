@@ -9,9 +9,10 @@
 //! with `cluster` naming the source byte offset — what `draw_text`, `measure` and svg_core's `<text>` consume.
 
 use crate::bidi::{BidiInfo, Direction};
+use crate::budget::{ShapeWork, Work, PLAN};
 use crate::cache::{split_position, GlyphCache};
 use crate::complex;
-use crate::layout::{LayoutTable, Tag};
+use crate::layout::{Selected, Tag};
 use crate::linebreak::{breaks, Break};
 use crate::normalize;
 use crate::ot::{self, Apply, GlyphInfo, GlyphPosition, LookupReq, IGN_NONE, IGN_OTHER, IGN_ZWJ, IGN_ZWNJ};
@@ -93,7 +94,9 @@ struct FeatureReq {
 }
 
 /// A compiled shaping plan for (font, script, direction, options).
-pub(crate) struct Plan {
+pub(crate) struct Plan<'w> {
+    /// The shaping call's steps.
+    pub steps: &'w Work,
     pub script_tags: Vec<Tag>,
     pub shaper: Shaper,
     /// GSUB lookups per stage, sorted by lookup index.
@@ -108,16 +111,19 @@ pub(crate) struct Plan {
 
 pub(crate) const GLOBAL_MASK: u32 = 1;
 
-impl Plan {
+impl<'w> Plan<'w> {
     pub fn mask(&self, tag: Tag) -> u32 {
         self.masks.iter().find(|m| m.0 == tag).map_or(0, |m| m.1)
     }
 
-    fn new(font: &Font, script: Script, rtl: bool, opts: &ShapeOptions, extra: &[Tag]) -> Plan {
+    fn new(font: &Font, script: Script, rtl: bool, opts: &ShapeOptions, extra: &[Tag], steps: &'w Work) -> Plan<'w> {
         let shaper = Shaper::for_script(script);
         let mut script_tags = script::ot_script_tags(script);
         // Indic: the font may only carry the old tag; Default shapers fall back inside lookups_for.
         script_tags.dedup();
+        // The tables' language system and feature substitution, found once for the forty features asked of them.
+        let gsub_sel = font.gsub.and_then(|g| g.0.select(&script_tags, font.coords(), steps));
+        let gpos_sel = font.gpos.and_then(|g| g.0.select(&script_tags, font.coords(), steps));
         let mut feats: Vec<FeatureReq> = Vec::new();
         let mut stage = 0usize;
         let mut pauses: Vec<Pause> = Vec::new();
@@ -154,7 +160,7 @@ impl Plan {
                 add(&mut feats, stage, b"rlig", F_GLOBAL | F_MANUAL_ZWJ);
                 pause!(Pause::None);
                 add(&mut feats, stage, b"calt", F_GLOBAL | F_MANUAL_ZWJ);
-                if font.gsub.is_none_or(|g| g.0.feature_lookups_at(&script_tags, *b"rclt", font.coords()).is_none()) {
+                if gsub_sel.as_ref().is_none_or(|g| g.lookups(*b"rclt", steps).is_none()) {
                     pause!(Pause::None);
                 }
                 add(&mut feats, stage, b"liga", F_GLOBAL | F_MANUAL_ZWJ);
@@ -244,9 +250,13 @@ impl Plan {
         let mut gpos: Vec<LookupReq> = Vec::new();
         // FONTS2 (B650): the feature's lookups at THIS instance — a GSUB/GPOS FeatureVariationRecord that holds at
         // the font's coordinates swaps in its alternate Feature tables.
-        let collect = |t: &LayoutTable, out: &mut Vec<LookupReq>, f: &FeatureReq, mask: u32| {
-            if let Some(ls) = t.feature_lookups_at(&script_tags, f.tag, font.coords()) {
+        let listed = Work::new(PLAN);
+        let collect = |t: &Selected, out: &mut Vec<LookupReq>, f: &FeatureReq, mask: u32| {
+            if let Some(ls) = t.lookups(f.tag, steps) {
                 for li in ls {
+                    if !listed.take(1) {
+                        return;
+                    }
                     out.push(LookupReq {
                         index: li,
                         mask,
@@ -258,11 +268,11 @@ impl Plan {
             }
         };
         for (f, &(_, mask)) in merged.iter().zip(masks.iter()) {
-            if let Some(g) = font.gsub {
-                collect(&g.0, &mut gsub[f.stage], f, mask);
+            if let Some(g) = &gsub_sel {
+                collect(g, &mut gsub[f.stage], f, mask);
             }
-            if let Some(g) = font.gpos {
-                collect(&g.0, &mut gpos, f, mask);
+            if let Some(g) = &gpos_sel {
+                collect(g, &mut gpos, f, mask);
             }
         }
         let finish = |v: &mut Vec<LookupReq>| {
@@ -288,9 +298,9 @@ impl Plan {
         finish(&mut gpos);
         pauses.push(Pause::None);
         let has_gpos_kern = opts.kerning
-            && font.gpos.is_some_and(|g| g.0.feature_lookups_at(&script_tags, *b"kern", font.coords()).is_some());
+            && gpos_sel.as_ref().is_some_and(|g| g.lookups(*b"kern", steps).is_some());
         let apply_kern_table = opts.kerning && !has_gpos_kern && font.kern.is_some() && font.gpos.is_none_or(|_| true);
-        Plan { script_tags, shaper, gsub, pauses, gpos, masks, apply_kern_table }
+        Plan { steps, script_tags, shaper, gsub, pauses, gpos, masks, apply_kern_table }
     }
 }
 
@@ -500,7 +510,13 @@ pub fn shape_run_with(
     opts: &ShapeOptions,
     extra: &[Tag],
 ) -> Vec<GlyphPos> {
-    let plan = Plan::new(font, script, rtl, opts, extra);
+    shape_run_in(font, text, start, end, script, rtl, opts, extra, &ShapeWork::of(&text[start..end]))
+}
+
+/// One run, paid from the budget of the whole call `work`.
+#[allow(clippy::too_many_arguments)]
+fn shape_run_in(font: &Font, text: &str, start: usize, end: usize, script: Script, rtl: bool, opts: &ShapeOptions, extra: &[Tag], work: &ShapeWork) -> Vec<GlyphPos> {
+    let plan = Plan::new(font, script, rtl, opts, extra, &work.steps);
     let mut chars: Vec<(u32, usize)> = text[start..end].char_indices().map(|(i, c)| (c as u32, start + i)).collect();
     if chars.is_empty() {
         return Vec::new();
@@ -552,7 +568,7 @@ pub fn shape_run_with(
     let mut lig_id = 1u8;
     for (s, stage) in plan.gsub.iter().enumerate() {
         if let Some(g) = font.gsub {
-            let mut a = Apply::new(font, g.0, false, &mut info, &mut pos, rtl, lig_id);
+            let mut a = Apply::new(font, g.0, false, &mut info, &mut pos, rtl, lig_id, work);
             for l in stage {
                 a.apply_lookup(l);
             }
@@ -567,11 +583,11 @@ pub fn shape_run_with(
     pos.resize(info.len(), GlyphPosition::default());
     // GPOS.
     for (g, p) in info.iter().zip(pos.iter_mut()) {
-        *p = GlyphPosition { x_advance: font.advance(g.glyph) as i32, ..Default::default() };
+        *p = GlyphPosition { x_advance: font.advance_in(g.glyph, &work.steps) as i32, ..Default::default() };
     }
     let zero_marks = plan.shaper != Shaper::Indic;
     if let Some(gp) = font.gpos {
-        let mut a = Apply::new(font, gp.0, true, &mut info, &mut pos, rtl, lig_id);
+        let mut a = Apply::new(font, gp.0, true, &mut info, &mut pos, rtl, lig_id, work);
         for l in &plan.gpos {
             a.apply_lookup(l);
         }
@@ -581,7 +597,8 @@ pub fn shape_run_with(
             // Legacy `kern`: adjacent non-mark pairs.
             let idx: Vec<usize> = (0..info.len()).filter(|&i| !info[i].is_mark()).collect();
             for w in idx.windows(2) {
-                pos[w[0]].x_advance += k.pair(info[w[0]].glyph, info[w[1]].glyph) as i32;
+                let p = &mut pos[w[0]];
+                p.x_advance = p.x_advance.saturating_add(k.pair(info[w[0]].glyph, info[w[1]].glyph) as i32);
             }
         }
     }
@@ -590,7 +607,7 @@ pub fn shape_run_with(
         for (g, p) in info.iter().zip(pos.iter_mut()) {
             if g.is_mark() {
                 if adjust {
-                    p.x_offset -= p.x_advance;
+                    p.x_offset = p.x_offset.saturating_sub(p.x_advance);
                 }
                 p.x_advance = 0;
                 p.y_advance = 0;
@@ -625,6 +642,7 @@ pub fn shape_dir(font: &Font, text: &str, opts: &ShapeOptions, dir: Direction) -
     if text.is_empty() {
         return out;
     }
+    let work = ShapeWork::of(text);
     let bidi = BidiInfo::new(text, dir);
     for &(ps, pe, _) in &bidi.paragraphs {
         for (rs, re, level) in bidi.visual_runs(ps, pe) {
@@ -635,7 +653,7 @@ pub fn shape_dir(font: &Font, text: &str, opts: &ShapeOptions, dir: Direction) -
                 runs.reverse();
             }
             for (s, e, sc) in runs {
-                out.extend(shape_run(font, text, bs + s, bs + e, sc, rtl, opts));
+                out.extend(shape_run_in(font, text, bs + s, bs + e, sc, rtl, opts, &[], &work));
             }
         }
     }
@@ -663,6 +681,7 @@ pub fn shape_fallback_masked(fonts: &[&Font], text: &str, opts: &ShapeOptions, d
             .position(|(i, f)| text[s..e].chars().filter(|&c| need(c)).all(|c| f.glyph_index(c) != 0 && usable(i, c)))
             .unwrap_or(0)
     };
+    let work = ShapeWork::of(text);
     let bidi = BidiInfo::new(text, dir);
     for &(ps, pe, _) in &bidi.paragraphs {
         for (rs, re, level) in bidi.visual_runs(ps, pe) {
@@ -686,7 +705,7 @@ pub fn shape_fallback_masked(fonts: &[&Font], text: &str, opts: &ShapeOptions, d
                     segs.reverse();
                 }
                 for (a, b, f) in segs {
-                    out.extend(shape_run_with(fonts[f], text, a, b, sc, rtl, opts, extra).into_iter().map(|g| (f, g)));
+                    out.extend(shape_run_in(fonts[f], text, a, b, sc, rtl, opts, extra, &work).into_iter().map(|g| (f, g)));
                 }
             }
         }
@@ -796,12 +815,12 @@ pub fn draw_text(
         let iy = crate::fmath::round(gy) as i32;
         if let Some(bm) = cache.get(font_id, font, g.glyph, size, sx, 0) {
             for row in 0..bm.height as i32 {
-                let cy = iy + bm.top + row;
+                let cy = iy.saturating_add(bm.top).saturating_add(row);
                 if cy < 0 || cy >= canvas.height as i32 {
                     continue;
                 }
                 for col in 0..bm.width as i32 {
-                    let cx = ix + bm.left + col;
+                    let cx = ix.saturating_add(bm.left).saturating_add(col);
                     if cx < 0 || cx >= canvas.width as i32 {
                         continue;
                     }

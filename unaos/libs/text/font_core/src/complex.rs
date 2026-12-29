@@ -11,6 +11,7 @@
 //! - **Thai/Lao**: SARA AM (U+0E33 / U+0EB3) decomposed to NIKHAHIT + SARA AA with the NIKHAHIT moved before
 //!   preceding above-base marks.
 
+use crate::budget::Work;
 use crate::layout::{class_of, coverage_index, sub, Tag};
 use crate::ot::GlyphInfo;
 use crate::reader::u16_at;
@@ -387,16 +388,16 @@ fn match_syllable(cat: &[u8], i: usize) -> (usize, u16) {
 
 /// Lookup indices of `feature` for the plan's script.
 fn feature_lookups(font: &Font, plan: &Plan, feature: Tag) -> Option<Vec<u16>> {
-    font.gsub.and_then(|g| g.0.feature_lookups_at(&plan.script_tags, feature, font.coords()))
+    font.gsub.and_then(|g| g.0.select(&plan.script_tags, font.coords(), plan.steps)?.lookups(feature, plan.steps))
 }
 
 /// Whether any lookup of `lookups` would substitute exactly the glyph sequence `glyphs` (zero context).
-fn would_substitute(font: &Font, lookups: &[u16], glyphs: &[u16]) -> bool {
+fn would_substitute(font: &Font, plan: &Plan, lookups: &[u16], glyphs: &[u16]) -> bool {
     let Some(gsub) = font.gsub else { return false };
     for &li in lookups {
-        let Some(l) = gsub.0.lookup(li) else { continue };
+        let Some(l) = gsub.0.lookup_in(li, plan.steps) else { continue };
         for st in &l.subtables {
-            if would_apply(l.kind, st, glyphs) {
+            if would_apply(l.kind, st, glyphs, plan.steps) {
                 return true;
             }
         }
@@ -404,7 +405,7 @@ fn would_substitute(font: &Font, lookups: &[u16], glyphs: &[u16]) -> bool {
     false
 }
 
-fn would_apply(kind: u16, st: &[u8], g: &[u16]) -> bool {
+fn would_apply(kind: u16, st: &[u8], g: &[u16], steps: &Work) -> bool {
     (|| -> Option<bool> {
         let n = g.len();
         match kind {
@@ -413,6 +414,9 @@ fn would_apply(kind: u16, st: &[u8], g: &[u16]) -> bool {
                 let ci = coverage_index(sub(st, 0, 2)?, g[0])?;
                 let set = sub(st, 0, 6 + 2 * ci as usize)?;
                 for k in 0..u16_at(set, 0)? as usize {
+                    if !steps.take(1) {
+                        return None;
+                    }
                     let lig = sub(set, 0, 2 + 2 * k)?;
                     if u16_at(lig, 2)? as usize == n && (1..n).all(|j| u16_at(lig, 4 + 2 * (j - 1)) == Some(g[j])) {
                         return Some(true);
@@ -449,6 +453,9 @@ fn would_apply(kind: u16, st: &[u8], g: &[u16]) -> bool {
                         };
                         let val = |x: u16| cd.map_or(x, |c| class_of(c, x));
                         for r in 0..u16_at(set, 0)? as usize {
+                            if !steps.take(1) {
+                                return None;
+                            }
                             let rule = sub(set, 0, 2 + 2 * r)?;
                             let (cnt_at, seq_at) = if chain {
                                 let nb = u16_at(rule, 0)? as usize;
@@ -463,7 +470,7 @@ fn would_apply(kind: u16, st: &[u8], g: &[u16]) -> bool {
                             if gc != n {
                                 continue;
                             }
-                            if chain && u16_at(rule, seq_at + 2 * (gc - 1))? != 0 {
+                            if chain && u16_at(rule, seq_at + 2 * gc - 2)? != 0 {
                                 continue;
                             }
                             if (1..n).all(|j| u16_at(rule, seq_at + 2 * (j - 1)) == Some(val(g[j]))) {
@@ -550,10 +557,10 @@ impl IndicFeatures {
     }
 }
 
-fn consonant_position(font: &Font, f: &IndicFeatures, consonant: u16, virama: u16) -> u8 {
+fn consonant_position(font: &Font, plan: &Plan, f: &IndicFeatures, consonant: u16, virama: u16) -> u8 {
     let a = [virama, consonant];
     let b = [consonant, virama];
-    let ws = |l: &[u16]| would_substitute(font, l, &a) || would_substitute(font, l, &b);
+    let ws = |l: &[u16]| would_substitute(font, plan, l, &a) || would_substitute(font, plan, l, &b);
     if ws(&f.blwf) || ws(&f.vatu) {
         POS_BELOW_C
     } else if ws(&f.pstf) || ws(&f.pref) {
@@ -569,7 +576,7 @@ pub(crate) fn indic_initial_reordering(font: &Font, plan: &Plan, info: &mut [Gly
     if virama != 0 {
         for g in info.iter_mut() {
             if g.ipos == POS_BASE_C && matches!(g.cat, C | RA) {
-                g.ipos = consonant_position(font, &f, g.glyph, virama);
+                g.ipos = consonant_position(font, plan, &f, g.glyph, virama);
             }
         }
     }
@@ -588,7 +595,7 @@ fn reorder_consonant_syllable(font: &Font, plan: &Plan, f: &IndicFeatures, info:
     let mut limit = start;
     if let Some(rphf) = &f.rphf {
         if start + 3 <= end && !is_joiner(info[start + 2].cat) {
-            if would_substitute(font, rphf, &[info[start].glyph, info[start + 1].glyph]) {
+            if would_substitute(font, plan, rphf, &[info[start].glyph, info[start + 1].glyph]) {
                 limit += 2;
                 while limit < end && is_joiner(info[limit].cat) {
                     limit += 1;
@@ -768,7 +775,7 @@ pub(crate) fn indic_final_reordering(_font: &Font, plan: &Plan, info: &mut [Glyp
         if !matches!(kind, K_CONSONANT | K_VOWEL | K_STANDALONE | K_BROKEN) {
             continue;
         }
-        final_reorder_syllable(info, start, end);
+        final_reorder_syllable(info, start, end, plan.steps);
         if info[start].ipos == POS_PRE_M {
             let word_start = start == 0
                 || !matches!(
@@ -782,7 +789,7 @@ pub(crate) fn indic_final_reordering(_font: &Font, plan: &Plan, info: &mut [Glyp
     }
 }
 
-fn final_reorder_syllable(info: &mut [GlyphInfo], start: usize, end: usize) {
+fn final_reorder_syllable(info: &mut [GlyphInfo], start: usize, end: usize, steps: &Work) {
     let is_halant = |g: &GlyphInfo| g.cat == H;
     // Find base again.
     let mut base = start;
@@ -825,6 +832,9 @@ fn final_reorder_syllable(info: &mut [GlyphInfo], start: usize, end: usize) {
             while i > start {
                 if info[i - 1].ipos == POS_PRE_M {
                     let old = i - 1;
+                    if !steps.take(1 + (new_pos - old) / 32) {
+                        break;
+                    }
                     if old < base && base <= new_pos {
                         base -= 1;
                     }

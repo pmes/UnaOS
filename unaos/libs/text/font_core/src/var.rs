@@ -21,6 +21,7 @@
 //! it instanced; every function here is a pure read of the table bytes. Nothing allocates per glyph beyond the
 //! delta vectors; a malformed table yields no deltas (the default instance), never a panic.
 
+use crate::budget::{Work, DELTAS};
 use crate::reader::{i16_at, slice, u16_at, u32_at, Reader};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -264,6 +265,9 @@ pub fn region_scalar(axes: &[(f32, f32, f32)], coords: &[f32]) -> f32 {
     s
 }
 
+/// The axes a variation region or a `gvar` tuple may have. `fvar` faces have a handful; more is not read (SR10613).
+const MAX_REGION_AXES: usize = 64;
+
 /// An ItemVariationStore (`HVAR`, `MVAR`, `GDEF`, …).
 #[derive(Clone, Copy, Debug)]
 pub struct ItemVariationStore<'a> {
@@ -283,6 +287,9 @@ impl<'a> ItemVariationStore<'a> {
         let regions = d.get(rl..)?;
         let region_axes = u16_at(regions, 0)?;
         let region_count = u16_at(regions, 2)?;
+        if region_axes as usize > MAX_REGION_AXES {
+            return None;
+        }
         slice(regions, 4, region_axes as usize * region_count as usize * 6)?;
         Some(ItemVariationStore { data: d, regions, region_axes, region_count, data_count: u16_at(d, 6)? })
     }
@@ -313,6 +320,10 @@ impl<'a> ItemVariationStore<'a> {
 
     /// The interpolated delta of item (`outer`, `inner`) at `coords`. 0 for an index outside the store.
     pub fn delta(&self, outer: u16, inner: u16, coords: &[f32]) -> f32 {
+        self.delta_in(outer, inner, coords, &Work::new(DELTAS))
+    }
+
+    pub(crate) fn delta_in(&self, outer: u16, inner: u16, coords: &[f32], work: &Work) -> f32 {
         if outer >= self.data_count || outer == 0xFFFF {
             return 0.0;
         }
@@ -325,7 +336,8 @@ impl<'a> ItemVariationStore<'a> {
         let long = wdc & 0x8000 != 0;
         let words = (wdc & 0x7FFF) as usize;
         let nreg = nreg as usize;
-        if words > nreg {
+        // A row costs its regions; one that names more than the store has names some twice.
+        if words > nreg || nreg > self.region_count as usize || !work.take(nreg) {
             return 0.0;
         }
         let row = if long { words * 4 + (nreg - words) * 2 } else { words * 2 + (nreg - words) };
@@ -349,6 +361,9 @@ impl<'a> ItemVariationStore<'a> {
                 continue;
             }
             let Some(ri) = u16_at(ivd, 6 + 2 * k) else { return 0.0 };
+            if !work.take(self.region_axes as usize) {
+                return 0.0;
+            }
             let s = self.region(ri, coords);
             if s != 0.0 {
                 sum += d as f32 * s;
@@ -417,6 +432,10 @@ impl<'a> Hvar<'a> {
 
     /// The advance-width delta of `gid` at `coords`, in font units (fractional).
     pub fn advance_delta(&self, gid: u16, coords: &[f32]) -> f32 {
+        self.advance_delta_in(gid, coords, &Work::new(DELTAS))
+    }
+
+    pub(crate) fn advance_delta_in(&self, gid: u16, coords: &[f32], work: &Work) -> f32 {
         let (outer, inner) = match &self.advance_map {
             Some(m) => match m.get(gid as u32) {
                 Some(e) => e,
@@ -424,7 +443,7 @@ impl<'a> Hvar<'a> {
             },
             None => (0, gid),
         };
-        self.store.delta(outer, inner, coords)
+        self.store.delta_in(outer, inner, coords, work)
     }
 }
 
@@ -693,6 +712,10 @@ impl<'a> Gvar<'a> {
     /// needed to infer untouched points; pass `None` for a composite (no inference: untouched means zero).
     /// `None` when the glyph has no variation data or no tuple applies.
     pub fn deltas(&self, gid: u16, n: usize, outline: Option<(&[(f32, f32)], &[usize])>, coords: &[f32]) -> Option<Vec<(f32, f32)>> {
+        self.deltas_in(gid, n, outline, coords, &Work::new(DELTAS))
+    }
+
+    pub(crate) fn deltas_in(&self, gid: u16, n: usize, outline: Option<(&[(f32, f32)], &[usize])>, coords: &[f32], work: &Work) -> Option<Vec<(f32, f32)>> {
         if coords.iter().all(|&c| c == 0.0) {
             return None;
         }
@@ -709,10 +732,14 @@ impl<'a> Gvar<'a> {
         let mut peak = [0f32; 64];
         let mut ist = [0f32; 64];
         let mut ien = [0f32; 64];
-        if ac > 64 {
+        if ac > MAX_REGION_AXES {
             return None;
         }
         for _ in 0..count {
+            // A tuple is paid for whatever its scalar: its axes, then (below) the points it moves (SR10613).
+            if !work.take(1 + ac) {
+                return None;
+            }
             let size = u16_at(gd, hdr)? as usize;
             let ti = u16_at(gd, hdr + 2)?;
             let mut p = hdr + 4;
@@ -745,16 +772,24 @@ impl<'a> Gvar<'a> {
             let scalar = self.tuple_scalar(&peak[..ac], if inter { Some((&ist[..ac], &ien[..ac])) } else { None }, coords);
             // Advance the serialized-data cursor past this tuple whatever its scalar.
             let mut chunk = chunk_start;
-            if chunk.skip(size).is_none() {
-                return None;
-            }
+            let own = chunk.bytes(size)?;
             ser = chunk;
             if scalar == 0.0 {
                 continue;
             }
-            let mut r = chunk_start;
-            let pts = if ti & PRIVATE_POINT_NUMBERS != 0 { read_points(&mut r)? } else { shared_pts.clone() };
+            // The tuple's own bytes and no more: tuples that read past their size would all read the same ones.
+            let mut r = Reader::new(own);
+            let private;
+            let pts = if ti & PRIVATE_POINT_NUMBERS != 0 {
+                private = read_points(&mut r)?;
+                &private
+            } else {
+                &shared_pts
+            };
             let npts = pts.as_ref().map_or(n, |v| v.len());
+            if !work.take(n + npts) {
+                return None;
+            }
             let xs = read_deltas(&mut r, npts)?;
             let ys = read_deltas(&mut r, npts)?;
             any = true;

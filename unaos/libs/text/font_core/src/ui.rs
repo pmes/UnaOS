@@ -652,7 +652,7 @@ impl<'a> Engine<'a> {
                 }
             }
             let (ix, sx) = split_position(x + p.x);
-            let gy = iy + round(p.y) as i32;
+            let gy = iy.saturating_add(round(p.y) as i32);
             if row.map_or(true, |r| r == iy) {
                 self.stats.glyphs_drawn += 1;
             }
@@ -660,7 +660,7 @@ impl<'a> Engine<'a> {
                 let (w, h) = (bm.width as i32, bm.height as i32);
                 let (r0, r1) = match row {
                     Some(r) => {
-                        let rr = r - (gy + bm.top);
+                        let rr = r.saturating_sub(gy.saturating_add(bm.top));
                         if rr < 0 || rr >= h {
                             (0, 0)
                         } else {
@@ -674,7 +674,7 @@ impl<'a> Engine<'a> {
                     for cx in 0..w {
                         let a = lut[bm.data[base + cx as usize] as usize];
                         if a != 0 {
-                            put(ix + bm.left + cx, gy + bm.top + ry, a);
+                            put(ix.saturating_add(bm.left).saturating_add(cx), gy.saturating_add(bm.top).saturating_add(ry), a);
                         }
                     }
                 }
@@ -711,7 +711,7 @@ impl<'a> Engine<'a> {
                 for cx in 0..w {
                     let a = lut[bm.data[(ry * w + cx) as usize] as usize];
                     if a != 0 {
-                        put(ix + bm.left + cx, iy + bm.top + ry, a);
+                        put(ix.saturating_add(bm.left).saturating_add(cx), iy.saturating_add(bm.top).saturating_add(ry), a);
                     }
                 }
             }

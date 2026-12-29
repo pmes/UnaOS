@@ -16,6 +16,7 @@
 //! (`SkScan_AAAPath.cpp`, `snapY`) does and therefore what Chromium on Linux draws (the M2 oracle measured
 //! it: Chromium's vertical edge coverage comes in exact quarters while horizontal coverage is continuous).
 
+use crate::budget::{Work, PIXELS, RASTER, RASTER_PER_PIXEL};
 use crate::fmath::{ceil, floor, round, sqrt};
 use crate::path::OutlineSink;
 use alloc::vec;
@@ -62,13 +63,27 @@ pub struct Rasterizer {
     /// Set when points are snapped to 1/64 px like a FreeType outline (default true).
     pub snap_26_6: bool,
     pub mode: RenderMode,
+    /// The rows and columns the edges may still cross; one that is spent takes no more edges.
+    work: Work,
 }
 
 const FLATTEN_TOL: f32 = 1.0 / 32.0;
 
 impl Rasterizer {
     pub fn new(w: usize, h: usize) -> Self {
-        Rasterizer { w, h, acc: vec![0.0; (w + 2) * h], cur: (0.0, 0.0), start: (0.0, 0.0), snap_26_6: true, mode: RenderMode::Exact }
+        Self::over(w, h, vec![0.0; (w + 2) * h], Work::new(u64::MAX))
+    }
+
+    fn over(w: usize, h: usize, acc: Vec<f32>, work: Work) -> Self {
+        Rasterizer { w, h, acc, cur: (0.0, 0.0), start: (0.0, 0.0), snap_26_6: true, mode: RenderMode::Exact, work }
+    }
+
+    /// The canvas of one glyph: `None` past [`PIXELS`] or when the heap has no room, its edges on a budget.
+    fn of_glyph(w: u64, h: u64) -> Option<Self> {
+        let area = w.checked_mul(h).filter(|&a| a <= PIXELS)?;
+        let (w, h) = (w as usize, h as usize);
+        let acc = zeroed((w + 2) * h)?;
+        Some(Self::over(w, h, acc, Work::new(RASTER + RASTER_PER_PIXEL * area)))
     }
 
     pub fn width(&self) -> usize {
@@ -105,6 +120,11 @@ impl Rasterizer {
         }
         let dxdy = (b.0 - a.0) / (b.1 - a.1);
         let wf = self.w as f32;
+        // Its rows, and the columns it crosses in them all.
+        let cross = ((b.0 - a.0).abs() * ((yb - ya) / (b.1 - a.1))).min(wf * (yb - ya + 1.0));
+        if !self.work.take(2 + (yb - ya) as usize + cross as usize) {
+            return;
+        }
         let mut y = ya;
         let mut row = floor(ya) as usize;
         while y < yb && row < self.h {
@@ -164,6 +184,9 @@ impl Rasterizer {
         let n = (ceil(sqrt(dev / FLATTEN_TOL)) as usize).clamp(1, 256);
         let mut prev = p0;
         for k in 1..=n {
+            if self.work.spent() {
+                return;
+            }
             let t = k as f32 / n as f32;
             let mt = 1.0 - t;
             let p = (
@@ -183,6 +206,9 @@ impl Rasterizer {
         let n = (ceil(sqrt(dev / FLATTEN_TOL)) as usize).clamp(1, 256);
         let mut prev = p0;
         for k in 1..=n {
+            if self.work.spent() {
+                return;
+            }
             let t = k as f32 / n as f32;
             let mt = 1.0 - t;
             let a = mt * mt * mt;
@@ -215,6 +241,11 @@ impl Rasterizer {
     /// Resolve the accumulation into coverage bytes (nonzero rule).
     pub fn finish(&self) -> Vec<u8> {
         let mut out = vec![0u8; self.w * self.h];
+        self.cover(&mut out);
+        out
+    }
+
+    fn cover(&self, out: &mut [u8]) {
         for y in 0..self.h {
             let mut s = 0.0f32;
             for x in 0..self.w {
@@ -224,7 +255,6 @@ impl Rasterizer {
                 out[y * self.w + x] = v.clamp(0, 255) as u8;
             }
         }
-        out
     }
 }
 
@@ -293,29 +323,45 @@ pub fn rasterize_glyph_mode(
     sub_y: f32,
     mode: RenderMode,
 ) -> Option<GlyphBitmap> {
-    let path = font.glyph_path(gid)?;
-    if path.is_empty() || size.is_nan() || size <= 0.0 || size > 4096.0 {
+    if size.is_nan() || size <= 0.0 || size > 4096.0 {
         return None;
     }
-    let scale = size / font.units_per_em as f32;
+    // A glyph the font has but whose outline is malformed, or past a budget, is drawn as the missing glyph (SR2068).
+    let draw = |gid: u16| -> Result<Option<GlyphBitmap>, ()> {
+        let path = font.glyph_path(gid).ok_or(())?;
+        if path.is_empty() {
+            return Ok(None);
+        }
+        rasterize_path(&path, size / font.units_per_em as f32, sub_x, sub_y, mode)
+    };
+    match draw(gid) {
+        Ok(b) => b,
+        Err(()) if gid != 0 && gid < font.num_glyphs => draw(0).ok().flatten(),
+        Err(()) => None,
+    }
+}
+
+/// A path at `scale` px a unit: `Err` when drawing it passes its budget, `Ok(None)` when its box is past [`PIXELS`].
+fn rasterize_path(path: &crate::Path, scale: f32, sub_x: f32, sub_y: f32, mode: RenderMode) -> Result<Option<GlyphBitmap>, ()> {
     // Pixel bounds of the control box (control points bound the curve), with a 1 px margin for snapping.
-    let x0 = floor(sub_x + path.x_min * scale) as i32 - 1;
-    let x1 = ceil(sub_x + path.x_max * scale) as i32 + 1;
-    let y0 = floor(sub_y - path.y_max * scale) as i32 - 1;
-    let y1 = ceil(sub_y - path.y_min * scale) as i32 + 1;
-    let w = (x1 - x0).max(1) as usize;
-    let h = (y1 - y0).max(1) as usize;
-    if w * h > 1 << 22 {
-        return None;
-    }
-    let mut r = Rasterizer::new(w, h);
+    let x0 = floor(sub_x + path.x_min * scale) as i32 as i64 - 1;
+    let x1 = ceil(sub_x + path.x_max * scale) as i32 as i64 + 1;
+    let y0 = floor(sub_y - path.y_max * scale) as i32 as i64 - 1;
+    let y1 = ceil(sub_y - path.y_min * scale) as i32 as i64 + 1;
+    let (w, h) = ((x1 - x0).max(1) as u64, (y1 - y0).max(1) as u64);
+    let (Ok(left), Ok(top)) = (i32::try_from(x0), i32::try_from(y0)) else { return Ok(None) };
+    let Some(mut r) = Rasterizer::of_glyph(w, h) else { return Ok(None) };
     r.mode = mode;
     {
         let mut s = Scaled { r: &mut r, scale, ox: sub_x - x0 as f32, oy: sub_y - y0 as f32 };
         path.replay(&mut s);
     }
-    let data = r.finish();
-    Some(trim(GlyphBitmap { left: x0, top: y0, width: w as u32, height: h as u32, data }))
+    if r.work.spent() {
+        return Err(());
+    }
+    let Some(mut data) = zeroed((w * h) as usize) else { return Ok(None) };
+    r.cover(&mut data);
+    Ok(Some(trim(GlyphBitmap { left, top, width: w as u32, height: h as u32, data })))
 }
 
 /// Rasterize a path given in PIXELS (y up, origin at the pen position) — e.g. a hinted outline from
@@ -324,23 +370,7 @@ pub fn rasterize_path_px(path: &crate::Path, sub_x: f32, sub_y: f32, mode: Rende
     if path.is_empty() {
         return None;
     }
-    let x0 = floor(sub_x + path.x_min) as i32 - 1;
-    let x1 = ceil(sub_x + path.x_max) as i32 + 1;
-    let y0 = floor(sub_y - path.y_max) as i32 - 1;
-    let y1 = ceil(sub_y - path.y_min) as i32 + 1;
-    let w = (x1 - x0).max(1) as usize;
-    let h = (y1 - y0).max(1) as usize;
-    if w * h > 1 << 22 {
-        return None;
-    }
-    let mut r = Rasterizer::new(w, h);
-    r.mode = mode;
-    {
-        let mut s = Scaled { r: &mut r, scale: 1.0, ox: sub_x - x0 as f32, oy: sub_y - y0 as f32 };
-        path.replay(&mut s);
-    }
-    let data = r.finish();
-    Some(trim(GlyphBitmap { left: x0, top: y0, width: w as u32, height: h as u32, data }))
+    rasterize_path(path, 1.0, sub_x, sub_y, mode).ok().flatten()
 }
 
 /// [`rasterize_glyph_mode`] with a [`Hinting`](crate::hint::Hinting) mode. `Slight` hints TrueType outlines with
@@ -368,6 +398,14 @@ pub fn rasterize_glyph_hinted(
     }
 }
 
+/// `n` zeroes, or `None` when the heap has no room for them.
+fn zeroed<T: Copy + Default>(n: usize) -> Option<Vec<T>> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(n).ok()?;
+    v.resize(n, T::default());
+    Some(v)
+}
+
 /// Drop all-zero border rows/columns.
 fn trim(b: GlyphBitmap) -> GlyphBitmap {
     let (w, h) = (b.width as usize, b.height as usize);
@@ -393,7 +431,10 @@ fn trim(b: GlyphBitmap) -> GlyphBitmap {
         r -= 1;
     }
     let (nw, nh) = (r - l, bt - t);
-    let mut data = Vec::with_capacity(nw * nh);
+    let mut data = Vec::new();
+    if data.try_reserve_exact(nw * nh).is_err() {
+        return b;
+    }
     for y in t..bt {
         data.extend_from_slice(&b.data[y * w + l..y * w + r]);
     }

@@ -29,6 +29,7 @@
 extern crate alloc;
 
 pub mod bidi;
+mod budget;
 pub mod cache;
 pub mod cff;
 mod cff_strings;

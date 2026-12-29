@@ -11,6 +11,7 @@ use crate::layout::{
     class_of, coverage_index, sub, value_size, Gdef, LayoutTable, Lookup, Value,
     LOOKUP_IGNORE_MARKS, LOOKUP_MARK_ATTACHMENT_TYPE, LOOKUP_RIGHT_TO_LEFT, LOOKUP_USE_MARK_FILTERING_SET,
 };
+use crate::budget::{ShapeWork, Work};
 use crate::reader::{i16_at, u16_at};
 use crate::Font;
 use alloc::vec::Vec;
@@ -152,10 +153,14 @@ pub struct Apply<'b, 'f> {
     per_syllable: bool,
     next_lig_id: u8,
     depth: u32,
+    /// The shaping call's budget: every step a font can ask for again is paid from it (LEDGER SR2068).
+    steps: &'b Work,
+    growth: &'b Work,
 }
 
 impl<'b, 'f> Apply<'b, 'f> {
-    pub fn new(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
         font: &'b Font<'f>,
         table: LayoutTable<'f>,
         gpos: bool,
@@ -163,6 +168,7 @@ impl<'b, 'f> Apply<'b, 'f> {
         pos: &'b mut Vec<GlyphPosition>,
         rtl: bool,
         next_lig_id: u8,
+        work: &'b ShapeWork,
     ) -> Self {
         let gdef = font.gdef;
         let has_classes = gdef.is_some_and(|g| g.has_glyph_classes());
@@ -183,6 +189,8 @@ impl<'b, 'f> Apply<'b, 'f> {
             per_syllable: false,
             next_lig_id,
             depth: 0,
+            steps: &work.steps,
+            growth: &work.growth,
         }
     }
 
@@ -247,7 +255,7 @@ impl<'b, 'f> Apply<'b, 'f> {
         let mut k = from as isize;
         loop {
             k += if forward { 1 } else { -1 };
-            if k < 0 || k as usize >= len {
+            if k < 0 || k as usize >= len || !self.steps.take(1) {
                 return None;
             }
             let i = k as usize;
@@ -275,6 +283,11 @@ impl<'b, 'f> Apply<'b, 'f> {
 
     // ------------------------------------------------------------------ buffer edits
 
+    /// What moving the glyphs after `i` costs, in steps.
+    fn tail(&self, i: usize) -> usize {
+        1 + (self.info.len() - i) / 32
+    }
+
     fn set_glyph(&mut self, i: usize, g: u16, class_guess: u16) {
         let info = &mut self.info[i];
         info.glyph = g;
@@ -290,7 +303,7 @@ impl<'b, 'f> Apply<'b, 'f> {
 
     /// Apply one lookup across the whole buffer.
     pub fn apply_lookup(&mut self, req: &LookupReq) {
-        let Some(l) = self.table.lookup(req.index) else { return };
+        let Some(l) = self.table.lookup_in(req.index, self.steps) else { return };
         self.mask = req.mask;
         self.auto_zwj = req.auto_zwj;
         self.auto_zwnj = req.auto_zwnj;
@@ -299,7 +312,7 @@ impl<'b, 'f> Apply<'b, 'f> {
         self.mark_set = l.mark_set;
         if !self.gpos && l.kind == 8 {
             let mut i = self.info.len();
-            while i > 0 {
+            while i > 0 && self.steps.take(1) {
                 i -= 1;
                 if self.info[i].mask & self.mask != 0 && self.check_props(i, self.flag, self.mark_set) {
                     for st in &l.subtables {
@@ -312,7 +325,7 @@ impl<'b, 'f> Apply<'b, 'f> {
             return;
         }
         let mut i = 0;
-        while i < self.info.len() {
+        while i < self.info.len() && self.steps.take(1) {
             if self.info[i].mask & self.mask != 0 && self.check_props(i, self.flag, self.mark_set) {
                 if let Some(next) = self.apply_at(&l, i) {
                     i = next.max(i + 1).min(self.info.len().max(i + 1));
@@ -326,6 +339,9 @@ impl<'b, 'f> Apply<'b, 'f> {
     /// Try the lookup's subtables at `i`; Some(next index) when one applied.
     fn apply_at(&mut self, l: &Lookup<'f>, i: usize) -> Option<usize> {
         for st in &l.subtables {
+            if !self.steps.take(1) {
+                return None;
+            }
             let r = if self.gpos { self.gpos_subtable(l.kind, st, i) } else { self.gsub_subtable(l.kind, st, i) };
             if r.is_some() {
                 return r;
@@ -339,7 +355,7 @@ impl<'b, 'f> Apply<'b, 'f> {
         if self.depth >= MAX_NESTING {
             return false;
         }
-        let Some(l) = self.table.lookup(lookup_index) else { return false };
+        let Some(l) = self.table.lookup_in(lookup_index, self.steps) else { return false };
         let (sf, sm) = (self.flag, self.mark_set);
         self.flag = l.flag;
         self.mark_set = l.mark_set;
@@ -375,6 +391,10 @@ impl<'b, 'f> Apply<'b, 'f> {
                 }
                 let seq = sub(st, 0, 6 + 2 * ci as usize)?;
                 let n = u16_at(seq, 0)? as usize;
+                // Past the growth budget the lookup is skipped, before its glyphs are read.
+                if (n > 1 && !self.growth.take(n - 1)) || !self.steps.take(self.tail(i)) {
+                    return None;
+                }
                 let glyphs: Vec<u16> = (0..n).filter_map(|k| u16_at(seq, 2 + 2 * k)).collect();
                 if glyphs.len() != n {
                     return None;
@@ -447,6 +467,9 @@ impl<'b, 'f> Apply<'b, 'f> {
         let flag = self.flag;
         let syl = self.syl(i);
         'lig: for k in 0..nl {
+            if !self.steps.take(1) {
+                return None;
+            }
             let Some(lig) = sub(set, 0, 2 + 2 * k) else { continue };
             let Some(lg) = u16_at(lig, 0) else { continue };
             let Some(cc) = u16_at(lig, 2) else { continue };
@@ -463,6 +486,9 @@ impl<'b, 'f> Apply<'b, 'f> {
                     continue 'lig;
                 };
                 mp.push(p);
+            }
+            if !self.steps.take(self.tail(i)) {
+                return None;
             }
             self.ligate(&mp, lg);
             return Some(i + 1);
@@ -632,6 +658,9 @@ impl<'b, 'f> Apply<'b, 'f> {
         let mut count = mp.len();
         let mut end = *mp.last().unwrap() + 1;
         for r in 0..nrec {
+            if !self.steps.take(1) {
+                break;
+            }
             let Some(seq_idx) = u16_at(records, 4 * r) else { break };
             let Some(lk) = u16_at(records, 4 * r + 2) else { break };
             let idx = seq_idx as usize;
@@ -694,6 +723,9 @@ impl<'b, 'f> Apply<'b, 'f> {
                 }
                 let set = sub(st, 0, 6 + 2 * ci as usize)?;
                 for r in 0..u16_at(set, 0)? as usize {
+                    if !self.steps.take(1) {
+                        return None;
+                    }
                     let Some(rule) = sub(set, 0, 2 + 2 * r) else { continue };
                     let (Some(gc), Some(lc)) = (u16_at(rule, 0), u16_at(rule, 2)) else { continue };
                     let (gc, lc) = (gc as usize, lc as usize);
@@ -715,6 +747,9 @@ impl<'b, 'f> Apply<'b, 'f> {
                 }
                 let set = sub(st, 0, 8 + 2 * c0 as usize)?;
                 for r in 0..u16_at(set, 0)? as usize {
+                    if !self.steps.take(1) {
+                        return None;
+                    }
                     let Some(rule) = sub(set, 0, 2 + 2 * r) else { continue };
                     let (Some(gc), Some(lc)) = (u16_at(rule, 0), u16_at(rule, 2)) else { continue };
                     let (gc, lc) = (gc as usize, lc as usize);
@@ -756,6 +791,9 @@ impl<'b, 'f> Apply<'b, 'f> {
                 }
                 let set = sub(st, 0, 6 + 2 * ci as usize)?;
                 for r in 0..u16_at(set, 0)? as usize {
+                    if !self.steps.take(1) {
+                        return None;
+                    }
                     let Some(rule) = sub(set, 0, 2 + 2 * r) else { continue };
                     let Some(res) = self.chain_rule(rule, i, &|_, x| x, &|_, x| x, &|_, x| x) else { continue };
                     return Some(res);
@@ -776,6 +814,9 @@ impl<'b, 'f> Apply<'b, 'f> {
                 let fi = move |_: usize, gid: u16| class_of(icd, gid);
                 let fl = move |_: usize, gid: u16| lcd.map_or(0, |c| class_of(c, gid));
                 for r in 0..u16_at(set, 0)? as usize {
+                    if !self.steps.take(1) {
+                        return None;
+                    }
                     let Some(rule) = sub(set, 0, 2 + 2 * r) else { continue };
                     let Some(res) = self.chain_rule(rule, i, &fb, &fi, &fl) else { continue };
                     return Some(res);
@@ -846,9 +887,9 @@ impl<'b, 'f> Apply<'b, 'f> {
 
     fn apply_value(&mut self, i: usize, v: &Value) {
         let p = &mut self.pos[i];
-        p.x_offset += v.x_placement as i32;
-        p.y_offset += v.y_placement as i32;
-        p.x_advance += v.x_advance as i32;
+        p.x_offset = p.x_offset.saturating_add(v.x_placement as i32);
+        p.y_offset = p.y_offset.saturating_add(v.y_placement as i32);
+        p.x_advance = p.x_advance.saturating_add(v.x_advance as i32);
     }
 
     fn gpos_subtable(&mut self, kind: u16, st: &[u8], i: usize) -> Option<usize> {
@@ -859,12 +900,12 @@ impl<'b, 'f> Apply<'b, 'f> {
                 let vf = u16_at(st, 4)?;
                 let font = self.font;
                 let v = match u16_at(st, 0)? {
-                    1 => crate::layout::read_value_var(font, st, 6, vf)?,
+                    1 => crate::layout::read_value_var(font, st, 6, vf, self.steps)?,
                     2 => {
                         if ci >= u16_at(st, 6)? {
                             return None;
                         }
-                        crate::layout::read_value_var(font, st, 8 + ci as usize * value_size(vf), vf)?
+                        crate::layout::read_value_var(font, st, 8 + ci as usize * value_size(vf), vf, self.steps)?
                     }
                     _ => return None,
                 };
@@ -875,7 +916,7 @@ impl<'b, 'f> Apply<'b, 'f> {
                 coverage_index(sub(st, 0, 2)?, g)?;
                 let flag = self.flag;
                 let j = self.seek(i, true, flag, false, 0, &mut |_| None)?;
-                let (v1, v2, has2) = crate::layout::pair_adjust_var(self.font, st, g, self.info[j].glyph)?;
+                let (v1, v2, has2) = crate::layout::pair_adjust_in(self.font, st, g, self.info[j].glyph, self.steps)?;
                 self.apply_value(i, &v1);
                 self.apply_value(j, &v2);
                 Some(if has2 { j + 1 } else { j })
@@ -891,14 +932,15 @@ impl<'b, 'f> Apply<'b, 'f> {
 
     /// An Anchor table: formats 1-3; format 3's x/y Device offsets carry VariationIndex deltas at an instance
     /// (FONTSCRAFT, B640).
-    fn anchor_var(font: &Font, d: &[u8]) -> Option<(i32, i32)> {
+    fn anchor_var(&self, d: &[u8]) -> Option<(i32, i32)> {
+        let font = self.font;
         let (mut x, mut y) = (i16_at(d, 2)? as i32, i16_at(d, 4)? as i32);
         if u16_at(d, 0)? == 3 && font.is_instanced() {
             for (k, v) in [(6usize, &mut x), (8, &mut y)] {
                 let o = u16_at(d, k).unwrap_or(0) as usize;
                 if o != 0 {
                     if let Some(dev) = d.get(o..) {
-                        *v += crate::fmath::round(font.device_delta(dev)) as i32;
+                        *v = v.saturating_add(crate::fmath::round(font.device_delta_in(dev, self.steps)) as i32);
                     }
                 }
             }
@@ -916,32 +958,32 @@ impl<'b, 'f> Apply<'b, 'f> {
         if cj >= n {
             return None;
         }
-        let entry = Self::anchor_var(self.font, sub(st, 0, 6 + 4 * cj as usize)?)?;
+        let entry = self.anchor_var(sub(st, 0, 6 + 4 * cj as usize)?)?;
         let flag = self.flag;
         let i = self.seek(j, false, flag, false, 0, &mut |_| None)?;
         let ci = coverage_index(cov, self.info[i].glyph)?;
         if ci >= n {
             return None;
         }
-        let exit = Self::anchor_var(self.font, sub(st, 0, 6 + 4 * ci as usize + 2)?)?;
+        let exit = self.anchor_var(sub(st, 0, 6 + 4 * ci as usize + 2)?)?;
         let (exit_x, exit_y) = exit;
         let (entry_x, entry_y) = entry;
         if !self.rtl {
-            self.pos[i].x_advance = exit_x + self.pos[i].x_offset;
-            let d = entry_x + self.pos[j].x_offset;
-            self.pos[j].x_advance -= d;
-            self.pos[j].x_offset -= d;
+            self.pos[i].x_advance = exit_x.saturating_add(self.pos[i].x_offset);
+            let d = entry_x.saturating_add(self.pos[j].x_offset);
+            self.pos[j].x_advance = self.pos[j].x_advance.saturating_sub(d);
+            self.pos[j].x_offset = self.pos[j].x_offset.saturating_sub(d);
         } else {
-            let d = exit_x + self.pos[i].x_offset;
-            self.pos[i].x_advance -= d;
-            self.pos[i].x_offset -= d;
-            self.pos[j].x_advance = entry_x + self.pos[j].x_offset;
+            let d = exit_x.saturating_add(self.pos[i].x_offset);
+            self.pos[i].x_advance = self.pos[i].x_advance.saturating_sub(d);
+            self.pos[i].x_offset = self.pos[i].x_offset.saturating_sub(d);
+            self.pos[j].x_advance = entry_x.saturating_add(self.pos[j].x_offset);
         }
         let (mut child, mut parent) = (i, j);
-        let mut y_offset = entry_y - exit_y;
+        let mut y_offset = entry_y.saturating_sub(exit_y);
         if flag & LOOKUP_RIGHT_TO_LEFT == 0 {
             core::mem::swap(&mut child, &mut parent);
-            y_offset = -y_offset;
+            y_offset = y_offset.saturating_neg();
         }
         reverse_cursive_minor_offset(self.pos, child, parent);
         self.pos[child].attach = ATTACH_CURSIVE;
@@ -966,7 +1008,7 @@ impl<'b, 'f> Apply<'b, 'f> {
         // Search backwards for a glyph the IgnoreMarks matcher accepts.
         let mut found = None;
         let mut k = i;
-        while k > 0 {
+        while k > 0 && self.steps.take(1) {
             k -= 1;
             let skip = self.may_skip(k, LOOKUP_IGNORE_MARKS, false);
             if skip == Skip::Yes {
@@ -1043,12 +1085,12 @@ impl<'b, 'f> Apply<'b, 'f> {
         if mark_class >= class_count {
             return None;
         }
-        let mark_anchor = Self::anchor_var(self.font, sub(mark_array, 0, rec + 2)?)?;
+        let mark_anchor = self.anchor_var(sub(mark_array, 0, rec + 2)?)?;
         let at = 2 + 2 * (row as usize * class_count as usize + mark_class as usize);
-        let base_anchor = Self::anchor_var(self.font, sub(anchors, 0, at)?)?;
+        let base_anchor = self.anchor_var(sub(anchors, 0, at)?)?;
         let p = &mut self.pos[i];
-        p.x_offset = base_anchor.0 - mark_anchor.0;
-        p.y_offset = base_anchor.1 - mark_anchor.1;
+        p.x_offset = base_anchor.0.saturating_sub(mark_anchor.0);
+        p.y_offset = base_anchor.1.saturating_sub(mark_anchor.1);
         p.attach = ATTACH_MARK;
         p.chain = base as i32 - i as i32;
         Some(i + 1)
@@ -1121,19 +1163,28 @@ fn reverse_cursive(pos: &mut [GlyphPosition], i: usize, new_parent: usize, depth
     }
     let j = j as usize;
     reverse_cursive(pos, j, new_parent, depth - 1);
-    pos[j].y_offset = -pos[i].y_offset;
+    pos[j].y_offset = pos[i].y_offset.saturating_neg();
     pos[j].chain = -chain;
     pos[j].attach = kind;
 }
 
 /// Accumulate attachment offsets (marks onto bases, cursive chains), HarfBuzz's propagate_attachment_offsets.
 pub fn propagate_attachments(pos: &mut [GlyphPosition], rtl: bool) {
+    if pos.iter().all(|p| p.chain == 0) {
+        return;
+    }
+    // The advances before each glyph: a mark is moved back over those between it and its base, however many marks share one.
+    let mut before: Vec<i64> = Vec::with_capacity(pos.len() + 1);
+    before.push(0);
+    for (i, p) in pos.iter().enumerate() {
+        before.push(before[i] + p.x_advance as i64);
+    }
     for i in 0..pos.len() {
-        propagate(pos, i, rtl, 64);
+        propagate(pos, &before, i, rtl, 64);
     }
 }
 
-fn propagate(pos: &mut [GlyphPosition], i: usize, rtl: bool, nesting: u32) {
+fn propagate(pos: &mut [GlyphPosition], before: &[i64], i: usize, rtl: bool, nesting: u32) {
     let chain = pos[i].chain;
     let kind = pos[i].attach;
     if chain == 0 {
@@ -1145,22 +1196,13 @@ fn propagate(pos: &mut [GlyphPosition], i: usize, rtl: bool, nesting: u32) {
         return;
     }
     let j = j as usize;
-    propagate(pos, j, rtl, nesting - 1);
-    if kind & ATTACH_CURSIVE != 0 {
-        pos[i].y_offset += pos[j].y_offset;
-    } else {
-        pos[i].x_offset += pos[j].x_offset;
-        pos[i].y_offset += pos[j].y_offset;
+    propagate(pos, before, j, rtl, nesting - 1);
+    pos[i].y_offset = pos[i].y_offset.saturating_add(pos[j].y_offset);
+    if kind & ATTACH_CURSIVE == 0 {
+        let mut x = pos[i].x_offset as i64 + pos[j].x_offset as i64;
         if j < i {
-            if !rtl {
-                for k in j..i {
-                    pos[i].x_offset -= pos[k].x_advance;
-                }
-            } else {
-                for k in j + 1..=i {
-                    pos[i].x_offset += pos[k].x_advance;
-                }
-            }
+            x += if rtl { before[i + 1] - before[j + 1] } else { before[j] - before[i] };
         }
+        pos[i].x_offset = x.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
     }
 }
