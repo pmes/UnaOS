@@ -937,6 +937,12 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   absent and unreadable are one to the page, and only the console names the file. No link or script takes the tab to a file either,
   unless the page is one. AETHER.ELF runs no script and has no SVG library; it shows a file's picture and follows a link to a file
   for a page of the web, and nothing goes back to that page (AETHER-ELF-FILE-REACH).
+- [x] **An error in another site's script is not the page's to read (AETHER-SCRIPT-MUTED-ERRORS, LEDGER SR2015): cured, unflown.**
+  What came without CORS is muted (`js/muted.rs`): "Script error." and nothing else, no rejection, in a page and in a worker. A script
+  the shell fetched ahead, which was asked for without CORS, answers a plain `<script src>` alone and no module or `import()`.
+- [x] **A frame of another site is told the page's origin and no address (AETHER-BASE-LEAK, LEDGER SR2049): cured, unflown.** Open since
+  frames have engines of their own (SR1743): a document the frame made without an address had the page's base, path and query. Such a
+  document has its maker's.
 - [x] **A page opens a tab only by an act of the person's (AETHER-NEW-TAB, LEDGER SR1949, SR1950).** One rule for a link, a form,
   `window.open`, the middle button and Ctrl (`js/frames_tab.rs`): a press or a key in that very document within five seconds, one tab
   for each, nothing from behind another tab, `http:` and `https:` alone. A frame in an engine of its own sends an address
@@ -964,6 +970,16 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   hostile frame cannot take the focus by script, hear a key typed anywhere else, or learn that it was refused; it cannot move the
   focus by an answer to a Tab it was not given, twice, or late. It can keep the keys once the person has clicked or tabbed into it,
   until the next click; a frame the person clicked in may hand the keys to another frame or the page, as in Chromium.
+- [x] **The wall is checked a second time** (SR2040, `handlers/aether/tests/conform_rows.rs`): the standard's own lists, each answer
+  compared with Chromium 158's. Open by it, each with a test that waits for its cure:
+- [ ] Two documents of nobody's origin in different sites' frames can send each other elsewhere (SR2046, `js/frames.rs`,
+  `frame_mail.rs`).
+- [ ] A `blob:` address of another origin runs as a script and counts as a sheet (SR2042, `js/host.rs`).
+- [ ] A sender of another origin chooses the prototype of an object that arrives (SR2041, `js/broadcast.rs`).
+- [ ] A sandboxed frame of the page's own origin sends the page elsewhere (SR2045, `js/frames.rs`, `js/frames_open.rs`).
+- [ ] A page's `Cross-Origin-Embedder-Policy` is not kept (SR2047, `security/frame_load.rs`); `isSecureContext` is always true (SR2048,
+  `js/window.rs`).
+- [ ] A window of another origin can be sealed, for the caller alone (SR2043, `js/frames_windows.rs`).
 - [ ] Open beside it, by name: a font file one page has fetched is there for any other by its address (AETHER-FONT-STORE-SITE).
 - [x] **What documents tell each other (AETHER-FRAME-LEAK, LEDGER SR1741).** Five smaller leaks beside the open one:
   `document.activeElement` answers the iframe, never the element inside; an event's `relatedTarget` is null across documents and

@@ -2258,12 +2258,13 @@ pub fn report_exception(vm: &mut Vm, err: &Value) {
     let mut canceled = false;
     if !nested && !super::engine_poisoned() {
         let init = vm.new_plain_object();
-        let (file, line, col) = super::error_site(vm, err); // JSPOS (SR127): the throw site
-        let _ = vm.create_data_property(init, PropertyKey::from_str("message"), s(&format!("Uncaught {msg}")));
+        let muted = vm.is_muted(err); // SR2015: another site's script: the page hears that, and no more
+        let (file, line, col) = if muted { (String::new(), 0, 0) } else { super::error_site(vm, err) }; // JSPOS (SR127): the throw site
+        let _ = vm.create_data_property(init, PropertyKey::from_str("message"), s(&if muted { "Script error.".to_string() } else { format!("Uncaught {msg}") }));
         let _ = vm.create_data_property(init, PropertyKey::from_str("filename"), s(&file));
         let _ = vm.create_data_property(init, PropertyKey::from_str("lineno"), num(line as f64));
         let _ = vm.create_data_property(init, PropertyKey::from_str("colno"), num(col as f64));
-        let _ = vm.create_data_property(init, PropertyKey::from_str("error"), err.clone());
+        let _ = vm.create_data_property(init, PropertyKey::from_str("error"), if muted { Value::Null } else { err.clone() });
         let e = new_event(vm, "ErrorEvent", "error", false, true, Some(init));
         let r = root(vm, Value::Object(e));
         let (ok, _) = dispatch(vm, e, TargetKey::Window);

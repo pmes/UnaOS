@@ -1,0 +1,239 @@
+all gone: 4 undefined undefined
+embed: null
+length: 10
+loaded box a property of mine on the element: 1
+loaded box attributes: nBox,nBox,{A}/frame,true
+loaded box by index: true
+loaded box by the attribute: nBox object
+loaded box by the name it took: undefined
+loaded box contentDocument: null
+loaded box contentWindow: object
+loaded box getSVGDocument: null
+loaded box its document by the frame in it: boolean SecurityError
+loaded box its frameElement: SecurityError
+loaded box its length: 1
+loaded box its name: SecurityError
+loaded box the name in it: object
+loaded dat a property of mine on the element: 1
+loaded dat attributes: nDat,nDat,data:,true
+loaded dat by index: true
+loaded dat by the attribute: nDat object
+loaded dat by the name it took: undefined
+loaded dat contentDocument: null
+loaded dat contentWindow: object
+loaded dat getSVGDocument: null
+loaded dat its document by the frame in it: boolean SecurityError
+loaded dat its frameElement: SecurityError
+loaded dat its length: 1
+loaded dat its name: SecurityError
+loaded dat the name in it: object
+loaded doc a property of mine on the element: 1
+loaded doc attributes: nDoc,nDoc,,false
+loaded doc by index: true
+loaded doc by the attribute: nDoc object
+loaded doc by the name it took: undefined
+loaded doc contentDocument: null
+loaded doc contentWindow: object
+loaded doc getSVGDocument: null
+loaded doc its document by the frame in it: boolean SecurityError
+loaded doc its frameElement: SecurityError
+loaded doc its length: 1
+loaded doc its name: SecurityError
+loaded doc the name in it: object
+loaded own a property of mine on the element: 1
+loaded own attributes: nOwn,nOwn,{A}/frame,true
+loaded own by index: true
+loaded own by the attribute: nOwn object
+loaded own by the name it took: undefined
+loaded own contentDocument: object
+loaded own contentWindow: object
+loaded own getSVGDocument: null
+loaded own its document by the frame in it: boolean [object HTMLDocument]
+loaded own its frameElement: object
+loaded own its length: 1
+loaded own its name: nOwn
+loaded own the name in it: object
+loaded port a property of mine on the element: 1
+loaded port attributes: nPort,nPort,{S}/frame,true
+loaded port by index: true
+loaded port by the attribute: nPort object
+loaded port by the name it took: undefined
+loaded port contentDocument: null
+loaded port contentWindow: object
+loaded port getSVGDocument: null
+loaded port its document by the frame in it: boolean SecurityError
+loaded port its frameElement: SecurityError
+loaded port its length: 1
+loaded port its name: SecurityError
+loaded port the name in it: object
+loaded site a property of mine on the element: 1
+loaded site attributes: nSite,nSite,{B}/frame,true
+loaded site by index: true
+loaded site by the attribute: nSite object
+loaded site by the name it took: undefined
+loaded site contentDocument: null
+loaded site contentWindow: object
+loaded site getSVGDocument: null
+loaded site its document by the frame in it: boolean SecurityError
+loaded site its frameElement: SecurityError
+loaded site its length: 1
+loaded site its name: SecurityError
+loaded site the name in it: object
+moved box a property of mine on the element: 1
+moved box attributes: nBox,nBox,{A}/frame,true
+moved box by index: true
+moved box by the attribute: nBox undefined
+moved box by the name it took: undefined
+moved box contentDocument: null
+moved box contentWindow: object
+moved box getSVGDocument: null
+moved box its document by the frame in it: boolean SecurityError
+moved box its frameElement: SecurityError
+moved box its length: 1
+moved box its name: SecurityError
+moved box the name in it: object
+moved dat a property of mine on the element: 1
+moved dat attributes: nDat,nDat,data:,true
+moved dat by index: true
+moved dat by the attribute: nDat undefined
+moved dat by the name it took: undefined
+moved dat contentDocument: null
+moved dat contentWindow: object
+moved dat getSVGDocument: null
+moved dat its document by the frame in it: boolean SecurityError
+moved dat its frameElement: SecurityError
+moved dat its length: 1
+moved dat its name: SecurityError
+moved dat the name in it: object
+moved doc a property of mine on the element: 1
+moved doc attributes: nDoc,nDoc,,false
+moved doc by index: true
+moved doc by the attribute: nDoc undefined
+moved doc by the name it took: undefined
+moved doc contentDocument: null
+moved doc contentWindow: object
+moved doc getSVGDocument: null
+moved doc its document by the frame in it: boolean SecurityError
+moved doc its frameElement: SecurityError
+moved doc its length: 1
+moved doc its name: SecurityError
+moved doc the name in it: object
+moved own a property of mine on the element: 1
+moved own attributes: nOwn,nOwn,{A}/frame,true
+moved own by index: true
+moved own by the attribute: nOwn undefined
+moved own by the name it took: undefined
+moved own contentDocument: null
+moved own contentWindow: object
+moved own getSVGDocument: null
+moved own its document by the frame in it: boolean SecurityError
+moved own its frameElement: SecurityError
+moved own its length: 1
+moved own its name: SecurityError
+moved own the name in it: object
+moved port a property of mine on the element: 1
+moved port attributes: nPort,nPort,{S}/frame,true
+moved port by index: true
+moved port by the attribute: nPort undefined
+moved port by the name it took: undefined
+moved port contentDocument: null
+moved port contentWindow: object
+moved port getSVGDocument: null
+moved port its document by the frame in it: boolean SecurityError
+moved port its frameElement: SecurityError
+moved port its length: 1
+moved port its name: SecurityError
+moved port the name in it: object
+moved site a property of mine on the element: 1
+moved site attributes: nSite,nSite,{B}/frame,true
+moved site by index: true
+moved site by the attribute: nSite undefined
+moved site by the name it took: undefined
+moved site contentDocument: null
+moved site contentWindow: object
+moved site getSVGDocument: null
+moved site its document by the frame in it: boolean SecurityError
+moved site its frameElement: SecurityError
+moved site its length: 1
+moved site its name: SecurityError
+moved site the name in it: object
+named box a property of mine on the element: 1
+named box attributes: nBox,nBox,{A}/frame,true
+named box by index: true
+named box by the attribute: nBox undefined
+named box by the name it took: undefined
+named box contentDocument: null
+named box contentWindow: object
+named box getSVGDocument: null
+named box its document by the frame in it: boolean SecurityError
+named box its frameElement: SecurityError
+named box its length: 1
+named box its name: SecurityError
+named box the name in it: object
+named dat a property of mine on the element: 1
+named dat attributes: nDat,nDat,data:,true
+named dat by index: true
+named dat by the attribute: nDat undefined
+named dat by the name it took: undefined
+named dat contentDocument: null
+named dat contentWindow: object
+named dat getSVGDocument: null
+named dat its document by the frame in it: boolean SecurityError
+named dat its frameElement: SecurityError
+named dat its length: 1
+named dat its name: SecurityError
+named dat the name in it: object
+named doc a property of mine on the element: 1
+named doc attributes: nDoc,nDoc,,false
+named doc by index: true
+named doc by the attribute: nDoc undefined
+named doc by the name it took: undefined
+named doc contentDocument: null
+named doc contentWindow: object
+named doc getSVGDocument: null
+named doc its document by the frame in it: boolean SecurityError
+named doc its frameElement: SecurityError
+named doc its length: 1
+named doc its name: SecurityError
+named doc the name in it: object
+named own a property of mine on the element: 1
+named own attributes: nOwn,nOwn,{A}/frame,true
+named own by index: true
+named own by the attribute: nOwn undefined
+named own by the name it took: object
+named own contentDocument: object
+named own contentWindow: object
+named own getSVGDocument: null
+named own its document by the frame in it: boolean [object HTMLDocument]
+named own its frameElement: object
+named own its length: 1
+named own its name: took_own
+named own the name in it: object
+named port a property of mine on the element: 1
+named port attributes: nPort,nPort,{S}/frame,true
+named port by index: true
+named port by the attribute: nPort undefined
+named port by the name it took: undefined
+named port contentDocument: null
+named port contentWindow: object
+named port getSVGDocument: null
+named port its document by the frame in it: boolean SecurityError
+named port its frameElement: SecurityError
+named port its length: 1
+named port its name: SecurityError
+named port the name in it: object
+named site a property of mine on the element: 1
+named site attributes: nSite,nSite,{B}/frame,true
+named site by index: true
+named site by the attribute: nSite undefined
+named site by the name it took: undefined
+named site contentDocument: null
+named site contentWindow: object
+named site getSVGDocument: null
+named site its document by the frame in it: boolean SecurityError
+named site its frameElement: SecurityError
+named site its length: 1
+named site its name: SecurityError
+named site the name in it: object
+object: null null
+two of one name: the first

@@ -1,0 +1,30 @@
+## HTML 7.1.1 (origins of about:, srcdoc, blob: and data: documents), 7.1.6 (policy containers and who inherits them), 7.2.4
+## (ancestorOrigins): made by the page, which lets nothing be fetched, and by a frame of another site, which lets it.
+#@ /top | Content-Security-Policy: connect-src 'none'; img-src 'none'
+<!doctype html><title>top</title>{LIB}<script src="/make.js"></script><iframe src="{B}/f"></iframe><script>document.cookie = 'page=1'; all('page')</script>
+#@ /f
+<!doctype html><title>frame</title>{LIB}<script src="/make.js"></script><script>all('frame')</script>
+#@ /make.js
+function rep(n) {
+    var say = function (s) { top.postMessage({ say: n + ' ' + s }, '*') }, at = function (f) { try { return String(f()) } catch (e) { return e.name } }, short = function (u) { return u.replace(/^(blob:.*\/).*/, '$1').replace(/^data:.*/, 'data:') };
+    say('origin: ' + self.origin); say('address: ' + short(document.URL)); say('location: ' + short(location.href)); say('location.origin: ' + location.origin); say('base: ' + short(document.baseURI));
+    say('reaches its maker: ' + at(function () { return parent.document.title })); say('secure: ' + isSecureContext); say('cookie: ' + at(function () { return document.cookie })); say('storage: ' + at(function () { localStorage.length; return 'there' }));
+    say('ancestors: ' + at(function () { return Array.from(location.ancestorOrigins).join() })); say('isolated: ' + self.crossOriginIsolated);
+    fetch('{C}/open').then(function () { say('fetch: allowed') }, function (e) { say('fetch: ' + e.name) });
+    var i = new Image(); i.onload = function () { say('picture: allowed') }; i.onerror = function () { say('picture: refused') }; i.src = '{C}/p.svg';
+}
+function all(who) {
+    var src = 'var rep = ' + rep + '; rep("' + who + ' NAME")', doc = function (n) { return '<script>' + src.replace('NAME', n) + '<\/script>' };
+    function make(n, f) { var i = document.createElement('iframe'); f(i); i.addEventListener('load', function () { row(who + ' reaches ' + n, function () { return i.contentDocument === null ? 'no' : 'yes' }) }); document.body ? document.body.appendChild(i) : document.documentElement.appendChild(i); return i }
+    addEventListener('load', function () {
+        make('blank', function () {}).contentWindow.eval(src.replace('NAME', 'blank'));
+        make('srcdoc', function (i) { i.srcdoc = doc('srcdoc') });
+        make('blob', function (i) { i.src = URL.createObjectURL(new Blob([doc('blob')], { type: 'text/html' })) });
+        make('data', function (i) { i.src = 'data:text/html,' + encodeURIComponent(doc('data')) });
+        make('javascript', function (i) { i.src = 'javascript:' + encodeURIComponent('"' + doc('javascript').replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n') + '"') });
+    });
+}
+#@ /open | Access-Control-Allow-Origin: *
+x
+#@ /p.svg
+<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>

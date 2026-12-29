@@ -66,6 +66,10 @@ pub trait Host {
     }
     /// HostPromiseRejectionTracker: operation 0 reject, 1 handle.
     fn promise_rejection(&mut self, _promise: Obj, _operation: u8) {}
+    /// Whether what goes wrong in the script of this file name is not to be told ("muted errors", HTML 8.1.4.2).
+    fn muted_script(&self, _file: &str) -> bool {
+        false
+    }
     /// Timers (setTimeout / setInterval): the host owns the event loop. Returns a timer id.
     fn set_timer(&mut self, _callback: Value, _delay_ms: f64, _repeat: bool) -> Option<u32> {
         None

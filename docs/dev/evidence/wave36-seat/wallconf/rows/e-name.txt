@@ -1,0 +1,27 @@
+## HTML 7.3.1.4 (window.name), 7.4.6 (session history), 7.2.5 (History), Referrer Policy 8, Resource Timing 4.5: what is left behind
+## or told when a frame goes from one origin to another.
+#@ /top
+<!doctype html><title>top</title>{LIB}<iframe id=i name=given src="{B}/f?secret=1"></iframe><iframe id=r src="{B}/go"></iframe><iframe id=n src="{B}/none"></iframe><iframe id=q referrerpolicy=no-referrer src="{C}/f?quiet"></iframe><iframe id=u referrerpolicy=unsafe-url src="{C}/f?told"></iframe>
+<script>var loads = {}; ['i', 'r', 'n', 'q', 'u'].forEach(function (k) { var f = document.getElementById(k); loads[k] = 0; f.addEventListener('load', function () { loads[k]++ }) });
+function look(when) {
+    row(when + ' history', function () { return history.length >= 1 }); row(when + ' the loads', function () { return JSON.stringify(loads) });
+    ['i', 'r', 'n'].forEach(function (k) { var w = document.getElementById(k).contentWindow; row(when + ' ' + k + ' its history', function () { return w.history.length }); row(when + ' ' + k + ' its address', function () { return w.location.href }); row(when + ' ' + k + ' its document', function () { return document.getElementById(k).contentDocument }); row(when + ' ' + k + ' src', function () { return document.getElementById(k).src }) });
+    row(when + ' entries', function () { return performance.getEntriesByType('resource').filter(function (e) { return e.initiatorType === 'iframe' }).map(function (e) { return [e.name, e.transferSize, e.encodedBodySize, e.decodedBodySize, e.responseStatus, e.redirectStart, e.redirectEnd, e.requestStart, e.responseStart, e.connectStart, e.nextHopProtocol, e.contentType].join(',') }).sort().join(' ') });
+}
+</script>
+#@ /f
+<!doctype html><title>frame</title>{LIB}<script>
+say('at ' + origin + ' ' + location.search + ' name: ' + name); say('at ' + origin + ' ' + location.search + ' referrer: ' + document.referrer);
+say('at ' + origin + ' ' + location.search + ' ancestors: ' + (location.ancestorOrigins ? Array.from(location.ancestorOrigins).join() : 'none here'));
+say('at ' + origin + ' ' + location.search + ' navigation: ' + JSON.stringify(performance.getEntriesByType('navigation').map(function (e) { return [e.redirectCount, e.type] })));
+addEventListener('message', function (e) { if (e.data === 'leave') { name = 'a secret of B'; history.replaceState({ s: 1 }, '', '/f?state=secret'); location.href = '{C}/f?arrived' } if (e.data === 'back') { say('at ' + origin + ' state: ' + JSON.stringify(history.state)); say('at ' + origin + ' reads the page before: ' + (function () { try { return navigation.entries().map(function (x) { return x.url }).join() } catch (e) { return e.name } })()) } });
+</script>
+#@ /go | Status: 302 | Location: {B}/f?where=secret
+#@ /none | Status: 404
+<!doctype html>{LIB}<script>say('the page of an error: ran')</script>
+#! eval look('at first')
+#! eval i.contentWindow.postMessage('leave', '*')
+#! eval look('later')
+#! eval i.contentWindow.postMessage('back', '*')
+#! eval i.contentWindow.location = 'about:blank'
+#! eval row('the name in what the page put there', function () { return i.contentWindow.name }); row('of whom', function () { return i.contentWindow.origin })

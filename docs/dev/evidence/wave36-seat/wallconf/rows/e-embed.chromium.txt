@@ -1,0 +1,206 @@
+Content-Security-Policy: default-src 'unsafe-inline' {B} | isolated: false
+Content-Security-Policy: default-src 'unsafe-inline' {B} | shared memory: undefined
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {A}/all to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {A}/anc-none to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {A}/anc-other to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {A}/anc-over to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {A}/anc-page to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {A}/anc-self to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {A}/anc-star to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {A}/coep to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {A}/coepcorp to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {A}/corp to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {A}/deny to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {A}/plain to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {A}/ro to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {A}/same to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {A}/two to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/all is: shown
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/all to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/anc-none to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/anc-other to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/anc-over is: shown
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/anc-over to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/anc-page is: shown
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/anc-page to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/anc-self to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/anc-star is: shown
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/anc-star to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/coep is: shown
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/coep to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/coepcorp is: shown
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/coepcorp to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/corp is: shown
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/corp to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/deny to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/plain is: shown
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/plain to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/ro is: shown
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/ro to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/same to the page: loaded, closed
+Content-Security-Policy: default-src 'unsafe-inline' {B} | {B}/two to the page: loaded, closed
+Content-Security-Policy: frame-src 'self' | isolated: false
+Content-Security-Policy: frame-src 'self' | shared memory: undefined
+Content-Security-Policy: frame-src 'self' | {A}/all is: shown
+Content-Security-Policy: frame-src 'self' | {A}/all to the page: loaded, open f
+Content-Security-Policy: frame-src 'self' | {A}/anc-none to the page: loaded, closed
+Content-Security-Policy: frame-src 'self' | {A}/anc-other to the page: loaded, closed
+Content-Security-Policy: frame-src 'self' | {A}/anc-over is: shown
+Content-Security-Policy: frame-src 'self' | {A}/anc-over to the page: loaded, open f
+Content-Security-Policy: frame-src 'self' | {A}/anc-page is: shown
+Content-Security-Policy: frame-src 'self' | {A}/anc-page to the page: loaded, open f
+Content-Security-Policy: frame-src 'self' | {A}/anc-self is: shown
+Content-Security-Policy: frame-src 'self' | {A}/anc-self to the page: loaded, open f
+Content-Security-Policy: frame-src 'self' | {A}/anc-star is: shown
+Content-Security-Policy: frame-src 'self' | {A}/anc-star to the page: loaded, open f
+Content-Security-Policy: frame-src 'self' | {A}/coep is: shown
+Content-Security-Policy: frame-src 'self' | {A}/coep to the page: loaded, open f
+Content-Security-Policy: frame-src 'self' | {A}/coepcorp is: shown
+Content-Security-Policy: frame-src 'self' | {A}/coepcorp to the page: loaded, open f
+Content-Security-Policy: frame-src 'self' | {A}/corp is: shown
+Content-Security-Policy: frame-src 'self' | {A}/corp to the page: loaded, open f
+Content-Security-Policy: frame-src 'self' | {A}/deny to the page: loaded, closed
+Content-Security-Policy: frame-src 'self' | {A}/plain is: shown
+Content-Security-Policy: frame-src 'self' | {A}/plain to the page: loaded, open f
+Content-Security-Policy: frame-src 'self' | {A}/ro is: shown
+Content-Security-Policy: frame-src 'self' | {A}/ro to the page: loaded, open f
+Content-Security-Policy: frame-src 'self' | {A}/same is: shown
+Content-Security-Policy: frame-src 'self' | {A}/same to the page: loaded, open f
+Content-Security-Policy: frame-src 'self' | {A}/two to the page: loaded, closed
+Content-Security-Policy: frame-src 'self' | {B}/all to the page: loaded, closed
+Content-Security-Policy: frame-src 'self' | {B}/anc-none to the page: loaded, closed
+Content-Security-Policy: frame-src 'self' | {B}/anc-other to the page: loaded, closed
+Content-Security-Policy: frame-src 'self' | {B}/anc-over to the page: loaded, closed
+Content-Security-Policy: frame-src 'self' | {B}/anc-page to the page: loaded, closed
+Content-Security-Policy: frame-src 'self' | {B}/anc-self to the page: loaded, closed
+Content-Security-Policy: frame-src 'self' | {B}/anc-star to the page: loaded, closed
+Content-Security-Policy: frame-src 'self' | {B}/coep to the page: loaded, closed
+Content-Security-Policy: frame-src 'self' | {B}/coepcorp to the page: loaded, closed
+Content-Security-Policy: frame-src 'self' | {B}/corp to the page: loaded, closed
+Content-Security-Policy: frame-src 'self' | {B}/deny to the page: loaded, closed
+Content-Security-Policy: frame-src 'self' | {B}/plain to the page: loaded, closed
+Content-Security-Policy: frame-src 'self' | {B}/ro to the page: loaded, closed
+Content-Security-Policy: frame-src 'self' | {B}/same to the page: loaded, closed
+Content-Security-Policy: frame-src 'self' | {B}/two to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | isolated: false
+Cross-Origin-Embedder-Policy: credentialless | shared memory: undefined
+Cross-Origin-Embedder-Policy: credentialless | {A}/all to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {A}/anc-none to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {A}/anc-other to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {A}/anc-over to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {A}/anc-page to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {A}/anc-self to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {A}/anc-star to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {A}/coep is: shown
+Cross-Origin-Embedder-Policy: credentialless | {A}/coep to the page: loaded, open f
+Cross-Origin-Embedder-Policy: credentialless | {A}/coepcorp is: shown
+Cross-Origin-Embedder-Policy: credentialless | {A}/coepcorp to the page: loaded, open f
+Cross-Origin-Embedder-Policy: credentialless | {A}/corp to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {A}/deny to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {A}/plain to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {A}/ro to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {A}/same to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {A}/two to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {B}/all to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {B}/anc-none to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {B}/anc-other to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {B}/anc-over to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {B}/anc-page to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {B}/anc-self to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {B}/anc-star to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {B}/coep to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {B}/coepcorp is: shown
+Cross-Origin-Embedder-Policy: credentialless | {B}/coepcorp to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {B}/corp to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {B}/deny to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {B}/plain to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {B}/ro to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {B}/same to the page: loaded, closed
+Cross-Origin-Embedder-Policy: credentialless | {B}/two to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | isolated: false
+Cross-Origin-Embedder-Policy: require-corp | shared memory: undefined
+Cross-Origin-Embedder-Policy: require-corp | {A}/all to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {A}/anc-none to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {A}/anc-other to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {A}/anc-over to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {A}/anc-page to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {A}/anc-self to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {A}/anc-star to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {A}/coep is: shown
+Cross-Origin-Embedder-Policy: require-corp | {A}/coep to the page: loaded, open f
+Cross-Origin-Embedder-Policy: require-corp | {A}/coepcorp is: shown
+Cross-Origin-Embedder-Policy: require-corp | {A}/coepcorp to the page: loaded, open f
+Cross-Origin-Embedder-Policy: require-corp | {A}/corp to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {A}/deny to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {A}/plain to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {A}/ro to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {A}/same to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {A}/two to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {B}/all to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {B}/anc-none to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {B}/anc-other to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {B}/anc-over to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {B}/anc-page to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {B}/anc-self to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {B}/anc-star to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {B}/coep to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {B}/coepcorp is: shown
+Cross-Origin-Embedder-Policy: require-corp | {B}/coepcorp to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {B}/corp to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {B}/deny to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {B}/plain to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {B}/ro to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {B}/same to the page: loaded, closed
+Cross-Origin-Embedder-Policy: require-corp | {B}/two to the page: loaded, closed
+X-None: 1 | isolated: false
+X-None: 1 | shared memory: undefined
+X-None: 1 | {A}/all is: shown
+X-None: 1 | {A}/all to the page: loaded, open f
+X-None: 1 | {A}/anc-none to the page: loaded, closed
+X-None: 1 | {A}/anc-other to the page: loaded, closed
+X-None: 1 | {A}/anc-over is: shown
+X-None: 1 | {A}/anc-over to the page: loaded, open f
+X-None: 1 | {A}/anc-page is: shown
+X-None: 1 | {A}/anc-page to the page: loaded, open f
+X-None: 1 | {A}/anc-self is: shown
+X-None: 1 | {A}/anc-self to the page: loaded, open f
+X-None: 1 | {A}/anc-star is: shown
+X-None: 1 | {A}/anc-star to the page: loaded, open f
+X-None: 1 | {A}/coep is: shown
+X-None: 1 | {A}/coep to the page: loaded, open f
+X-None: 1 | {A}/coepcorp is: shown
+X-None: 1 | {A}/coepcorp to the page: loaded, open f
+X-None: 1 | {A}/corp is: shown
+X-None: 1 | {A}/corp to the page: loaded, open f
+X-None: 1 | {A}/deny to the page: loaded, closed
+X-None: 1 | {A}/plain is: shown
+X-None: 1 | {A}/plain to the page: loaded, open f
+X-None: 1 | {A}/ro is: shown
+X-None: 1 | {A}/ro to the page: loaded, open f
+X-None: 1 | {A}/same is: shown
+X-None: 1 | {A}/same to the page: loaded, open f
+X-None: 1 | {A}/two to the page: loaded, closed
+X-None: 1 | {B}/all is: shown
+X-None: 1 | {B}/all to the page: loaded, closed
+X-None: 1 | {B}/anc-none to the page: loaded, closed
+X-None: 1 | {B}/anc-other to the page: loaded, closed
+X-None: 1 | {B}/anc-over is: shown
+X-None: 1 | {B}/anc-over to the page: loaded, closed
+X-None: 1 | {B}/anc-page is: shown
+X-None: 1 | {B}/anc-page to the page: loaded, closed
+X-None: 1 | {B}/anc-self to the page: loaded, closed
+X-None: 1 | {B}/anc-star is: shown
+X-None: 1 | {B}/anc-star to the page: loaded, closed
+X-None: 1 | {B}/coep is: shown
+X-None: 1 | {B}/coep to the page: loaded, closed
+X-None: 1 | {B}/coepcorp is: shown
+X-None: 1 | {B}/coepcorp to the page: loaded, closed
+X-None: 1 | {B}/corp is: shown
+X-None: 1 | {B}/corp to the page: loaded, closed
+X-None: 1 | {B}/deny to the page: loaded, closed
+X-None: 1 | {B}/plain is: shown
+X-None: 1 | {B}/plain to the page: loaded, closed
+X-None: 1 | {B}/ro is: shown
+X-None: 1 | {B}/ro to the page: loaded, closed
+X-None: 1 | {B}/same to the page: loaded, closed
+X-None: 1 | {B}/two to the page: loaded, closed

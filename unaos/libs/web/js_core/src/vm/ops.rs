@@ -703,6 +703,18 @@ impl Vm {
         }
     }
 
+    /// Whether `v` was thrown by a script the host mutes ([`Host::muted_script`]).
+    pub fn is_muted(&self, v: &Value) -> bool {
+        // Code that `eval` or `Function` made has no name of its own: the frame that called it says whose it is.
+        let named = self.error_frames(v).and_then(|t| t.lines().filter_map(parse_frame).map(|p| p.file).find(|f| f != "<anonymous>"));
+        named.or_else(|| self.error_position(v).map(|p| p.file)).is_some_and(|f| self.host.muted_script(&f))
+    }
+
+    /// The same for the reason of a promise that is rejected now: one that is no error has no position but where script is.
+    pub fn is_muted_here(&self, reason: &Value) -> bool {
+        self.is_muted(reason) || self.frames.last().is_some_and(|f| self.host.muted_script(&f.code.positions.file_name()))
+    }
+
     /// The text an uncaught error prints with: `Name: message` (as [`Vm::error_string`]) followed by its
     /// recorded frames — V8's `error.stack` shape. A non-error value prints as `error_string` alone.
     pub fn error_stack(&mut self, v: &Value) -> String {

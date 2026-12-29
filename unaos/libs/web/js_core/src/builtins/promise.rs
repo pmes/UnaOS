@@ -65,7 +65,7 @@ fn settle(vm: &mut Vm, p: Obj, v: Value, fulfill: bool) {
         }
         _ => return,
     };
-    if !fulfill && !handled {
+    if !fulfill && !handled && !vm.is_muted_here(&v) {
         vm.host.promise_rejection(p, 0);
         if vm.track_rejections {
             vm.rejected_unhandled.push(p);

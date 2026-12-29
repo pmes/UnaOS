@@ -65,7 +65,7 @@ mod scroll;
 mod tab;
 #[path = "frames_windows.rs"]
 pub(in crate::js) mod windows;
-pub use follow::{element_hears, engines_hear, focus_is_here, focus_is_in, focus_is_of, window_hears, pressing, script_focuses, script_may_focus, top_focus, focus_moves, follow, form_base, frame_focus, has_focus, hears_no_focus, in_frame, key_target, submit};
+pub use follow::{element_hears, engines_hear, focus_is_here, focus_is_in, focus_is_of, window_hears, pressing, script_focuses, script_may_focus, top_focus, focus_moves, follow, form_base, frame_focus, has_focus, hears_no_focus, in_frame, key_target, maker_of, submit};
 pub use load::Loads;
 pub use message::post_message;
 pub use scroll::{root_offset, scroll_args, scroll_root};
@@ -1344,7 +1344,7 @@ fn run_scripts(vm: &mut Vm, id: ContextId, doc: usize) {
         }
         let (src, external) = match dom::attr_value(el, "src") {
             Some(v) => {
-                let fetched = dom::resolve_url(doc, &v).map(|u| match page(|p| p.script_sources.get(&u).cloned()) {
+                let fetched = dom::resolve_url(doc, &v).map(|u| match crate::js::muted::fetched_ahead(&u, false) {
                     Some(t) => crate::security::reach::script(&u, false).map(|()| t),
                     None => crate::js::host::fetch_script_text(&u),
                 });

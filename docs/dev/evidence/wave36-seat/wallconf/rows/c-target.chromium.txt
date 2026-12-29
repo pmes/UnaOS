@@ -1,0 +1,259 @@
+event at null: {A},true,true,0,true,message,false,false,true,true,true,
+event at {A}: {A},true,true,0,true,message,false,false,true,true,true,
+event at {B}: {A},true,true,0,true,message,false,false,true,true,true,
+event written at null: {A},true,event
+event written at {A}: {A},true,event
+event written at {B}: {A},true,event
+frame null "*": arrived from {A}
+frame null object with it: arrived from {A}
+frame {A} "*": arrived from {A}
+frame {A} "/": arrived from {A}
+frame {A} "{A}": arrived from {A}
+frame {A} "{A}/": arrived from {A}
+frame {A} nothing: arrived from {A}
+frame {A} null value: arrived from {A}
+frame {A} object with it: arrived from {A}
+frame {A} object with slash: arrived from {A}
+frame {A} object without: arrived from {A}
+frame {A} text of an object: arrived from {A}
+frame {A} undefined: arrived from {A}
+frame {B} " {B} ": arrived from {A}
+frame {B} "*": arrived from {A}
+frame {B} "blob:{B}/x": arrived from {A}
+frame {B} "{B}": arrived from {A}
+frame {B} "{B}/": arrived from {A}
+frame {B} "{B}/frame?x#y": arrived from {A}
+frame {B} object with it: arrived from {A}
+heard from box origin null "*": arrived
+heard from box origin null "{A}": arrived
+heard from box origin null "{A}/": arrived
+heard from box origin null object with it: arrived
+heard from site origin {B} "*": arrived
+heard from site origin {B} "{A}": arrived
+heard from site origin {B} "{A}/": arrived
+heard from site origin {B} object with it: arrived
+to box {A} thrown " ": SyntaxError
+to box {A} thrown " * ": SyntaxError
+to box {A} thrown " {B} ": undefined
+to box {A} thrown "": SyntaxError
+to box {A} thrown "*": undefined
+to box {A} thrown "**": SyntaxError
+to box {A} thrown "*.0.0.2": SyntaxError
+to box {A} thrown "/": undefined
+to box {A} thrown "//127.0.0.2": SyntaxError
+to box {A} thrown "/frame": SyntaxError
+to box {A} thrown "127.0.0.2": SyntaxError
+to box {A} thrown "HTTP://127.0.0.2:1": undefined
+to box {A} thrown "about:blank": SyntaxError
+to box {A} thrown "about:srcdoc": SyntaxError
+to box {A} thrown "blob:{B}/x": undefined
+to box {A} thrown "data:text/html,x": SyntaxError
+to box {A} thrown "file:///": undefined
+to box {A} thrown "http:": SyntaxError
+to box {A} thrown "http://": SyntaxError
+to box {A} thrown "http://user@127.0.0.2": undefined
+to box {A} thrown "https://127.0.0.2": undefined
+to box {A} thrown "javascript:1": SyntaxError
+to box {A} thrown "null": SyntaxError
+to box {A} thrown "ws://127.0.0.2": undefined
+to box {A} thrown "{A}": undefined
+to box {A} thrown "{A}/": undefined
+to box {A} thrown "{B}": undefined
+to box {A} thrown "{B}/": undefined
+to box {A} thrown "{B}/frame?x#y": undefined
+to box {A} thrown "{B}@{A}": undefined
+to box {A} thrown "{C}": undefined
+to box {A} thrown "{S}": undefined
+to box {A} thrown, a number: SyntaxError
+to box {A} thrown, a throwing object: RangeError
+to box {A} thrown, bad target and bad data: DataCloneError
+to box {A} thrown, data that cannot be, for another: DataCloneError
+to box {A} thrown, no argument: TypeError
+to box {A} thrown, nothing: undefined
+to box {A} thrown, null: undefined
+to box {A} thrown, object with a bad one: SyntaxError
+to box {A} thrown, object with it: undefined
+to box {A} thrown, object with slash: undefined
+to box {A} thrown, object without: undefined
+to box {A} thrown, text of an object: undefined
+to box {A} thrown, undefined: undefined
+to own {A} thrown " ": SyntaxError
+to own {A} thrown " * ": SyntaxError
+to own {A} thrown " {B} ": undefined
+to own {A} thrown "": SyntaxError
+to own {A} thrown "*": undefined
+to own {A} thrown "**": SyntaxError
+to own {A} thrown "*.0.0.2": SyntaxError
+to own {A} thrown "/": undefined
+to own {A} thrown "//127.0.0.2": SyntaxError
+to own {A} thrown "/frame": SyntaxError
+to own {A} thrown "127.0.0.2": SyntaxError
+to own {A} thrown "HTTP://127.0.0.2:1": undefined
+to own {A} thrown "about:blank": SyntaxError
+to own {A} thrown "about:srcdoc": SyntaxError
+to own {A} thrown "blob:{B}/x": undefined
+to own {A} thrown "data:text/html,x": SyntaxError
+to own {A} thrown "file:///": undefined
+to own {A} thrown "http:": SyntaxError
+to own {A} thrown "http://": SyntaxError
+to own {A} thrown "http://user@127.0.0.2": undefined
+to own {A} thrown "https://127.0.0.2": undefined
+to own {A} thrown "javascript:1": SyntaxError
+to own {A} thrown "null": SyntaxError
+to own {A} thrown "ws://127.0.0.2": undefined
+to own {A} thrown "{A}": undefined
+to own {A} thrown "{A}/": undefined
+to own {A} thrown "{B}": undefined
+to own {A} thrown "{B}/": undefined
+to own {A} thrown "{B}/frame?x#y": undefined
+to own {A} thrown "{B}@{A}": undefined
+to own {A} thrown "{C}": undefined
+to own {A} thrown "{S}": undefined
+to own {A} thrown, a number: SyntaxError
+to own {A} thrown, a throwing object: RangeError
+to own {A} thrown, bad target and bad data: DataCloneError
+to own {A} thrown, data that cannot be, for another: DataCloneError
+to own {A} thrown, no argument: TypeError
+to own {A} thrown, nothing: undefined
+to own {A} thrown, null: undefined
+to own {A} thrown, object with a bad one: SyntaxError
+to own {A} thrown, object with it: undefined
+to own {A} thrown, object with slash: undefined
+to own {A} thrown, object without: undefined
+to own {A} thrown, text of an object: undefined
+to own {A} thrown, undefined: undefined
+to site {A} thrown " ": SyntaxError
+to site {A} thrown " * ": SyntaxError
+to site {A} thrown " {B} ": undefined
+to site {A} thrown "": SyntaxError
+to site {A} thrown "*": undefined
+to site {A} thrown "**": SyntaxError
+to site {A} thrown "*.0.0.2": SyntaxError
+to site {A} thrown "/": undefined
+to site {A} thrown "//127.0.0.2": SyntaxError
+to site {A} thrown "/frame": SyntaxError
+to site {A} thrown "127.0.0.2": SyntaxError
+to site {A} thrown "HTTP://127.0.0.2:1": undefined
+to site {A} thrown "about:blank": SyntaxError
+to site {A} thrown "about:srcdoc": SyntaxError
+to site {A} thrown "blob:{B}/x": undefined
+to site {A} thrown "data:text/html,x": SyntaxError
+to site {A} thrown "file:///": undefined
+to site {A} thrown "http:": SyntaxError
+to site {A} thrown "http://": SyntaxError
+to site {A} thrown "http://user@127.0.0.2": undefined
+to site {A} thrown "https://127.0.0.2": undefined
+to site {A} thrown "javascript:1": SyntaxError
+to site {A} thrown "null": SyntaxError
+to site {A} thrown "ws://127.0.0.2": undefined
+to site {A} thrown "{A}": undefined
+to site {A} thrown "{A}/": undefined
+to site {A} thrown "{B}": undefined
+to site {A} thrown "{B}/": undefined
+to site {A} thrown "{B}/frame?x#y": undefined
+to site {A} thrown "{B}@{A}": undefined
+to site {A} thrown "{C}": undefined
+to site {A} thrown "{S}": undefined
+to site {A} thrown, a number: SyntaxError
+to site {A} thrown, a throwing object: RangeError
+to site {A} thrown, bad target and bad data: DataCloneError
+to site {A} thrown, data that cannot be, for another: DataCloneError
+to site {A} thrown, no argument: TypeError
+to site {A} thrown, nothing: undefined
+to site {A} thrown, null: undefined
+to site {A} thrown, object with a bad one: SyntaxError
+to site {A} thrown, object with it: undefined
+to site {A} thrown, object with slash: undefined
+to site {A} thrown, object without: undefined
+to site {A} thrown, text of an object: undefined
+to site {A} thrown, undefined: undefined
+up null thrown " ": SyntaxError
+up null thrown " * ": SyntaxError
+up null thrown " {B} ": undefined
+up null thrown "": SyntaxError
+up null thrown "*": undefined
+up null thrown "**": SyntaxError
+up null thrown "*.0.0.2": SyntaxError
+up null thrown "/": undefined
+up null thrown "//127.0.0.2": SyntaxError
+up null thrown "/frame": SyntaxError
+up null thrown "127.0.0.2": SyntaxError
+up null thrown "HTTP://127.0.0.2:1": undefined
+up null thrown "about:blank": SyntaxError
+up null thrown "about:srcdoc": SyntaxError
+up null thrown "blob:{B}/x": undefined
+up null thrown "data:text/html,x": SyntaxError
+up null thrown "file:///": undefined
+up null thrown "http:": SyntaxError
+up null thrown "http://": SyntaxError
+up null thrown "http://user@127.0.0.2": undefined
+up null thrown "https://127.0.0.2": undefined
+up null thrown "javascript:1": SyntaxError
+up null thrown "null": SyntaxError
+up null thrown "ws://127.0.0.2": undefined
+up null thrown "{A}": undefined
+up null thrown "{A}/": undefined
+up null thrown "{B}": undefined
+up null thrown "{B}/": undefined
+up null thrown "{B}/frame?x#y": undefined
+up null thrown "{B}@{A}": undefined
+up null thrown "{C}": undefined
+up null thrown "{S}": undefined
+up null thrown, a number: SyntaxError
+up null thrown, a throwing object: RangeError
+up null thrown, bad target and bad data: DataCloneError
+up null thrown, data that cannot be, for another: DataCloneError
+up null thrown, no argument: TypeError
+up null thrown, nothing: undefined
+up null thrown, null: undefined
+up null thrown, object with a bad one: SyntaxError
+up null thrown, object with it: undefined
+up null thrown, object with slash: undefined
+up null thrown, object without: undefined
+up null thrown, text of an object: undefined
+up null thrown, undefined: undefined
+up {B} thrown " ": SyntaxError
+up {B} thrown " * ": SyntaxError
+up {B} thrown " {B} ": undefined
+up {B} thrown "": SyntaxError
+up {B} thrown "*": undefined
+up {B} thrown "**": SyntaxError
+up {B} thrown "*.0.0.2": SyntaxError
+up {B} thrown "/": undefined
+up {B} thrown "//127.0.0.2": SyntaxError
+up {B} thrown "/frame": SyntaxError
+up {B} thrown "127.0.0.2": SyntaxError
+up {B} thrown "HTTP://127.0.0.2:1": undefined
+up {B} thrown "about:blank": SyntaxError
+up {B} thrown "about:srcdoc": SyntaxError
+up {B} thrown "blob:{B}/x": undefined
+up {B} thrown "data:text/html,x": SyntaxError
+up {B} thrown "file:///": undefined
+up {B} thrown "http:": SyntaxError
+up {B} thrown "http://": SyntaxError
+up {B} thrown "http://user@127.0.0.2": undefined
+up {B} thrown "https://127.0.0.2": undefined
+up {B} thrown "javascript:1": SyntaxError
+up {B} thrown "null": SyntaxError
+up {B} thrown "ws://127.0.0.2": undefined
+up {B} thrown "{A}": undefined
+up {B} thrown "{A}/": undefined
+up {B} thrown "{B}": undefined
+up {B} thrown "{B}/": undefined
+up {B} thrown "{B}/frame?x#y": undefined
+up {B} thrown "{B}@{A}": undefined
+up {B} thrown "{C}": undefined
+up {B} thrown "{S}": undefined
+up {B} thrown, a number: SyntaxError
+up {B} thrown, a throwing object: RangeError
+up {B} thrown, bad target and bad data: DataCloneError
+up {B} thrown, data that cannot be, for another: DataCloneError
+up {B} thrown, no argument: TypeError
+up {B} thrown, nothing: undefined
+up {B} thrown, null: undefined
+up {B} thrown, object with a bad one: SyntaxError
+up {B} thrown, object with it: undefined
+up {B} thrown, object with slash: undefined
+up {B} thrown, object without: undefined
+up {B} thrown, text of an object: undefined
+up {B} thrown, undefined: undefined

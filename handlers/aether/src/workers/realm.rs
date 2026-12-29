@@ -246,7 +246,13 @@ fn import_native(vm: &mut Vm, c: &CallCtx) -> JsResult<Value> {
         Ok(t) => t,
         Err(e) => return vm.throw_type(&format!("Failed to execute 'importScripts': {e}")),
     };
-    vm.run_script_str(&src)?;
+    let own = crate::security::origin::Origin::of;
+    if let Err(e) = vm.run_script_str(&src) {
+        if !own(&url).same_origin(&own(&ctx().script_url)) && !vm.terminated {
+            return vm.throw_type("Failed to execute 'importScripts': the script failed to load."); // SR2015
+        }
+        return Err(e);
+    }
     Ok(Value::Undefined)
 }
 
