@@ -1,8 +1,9 @@
-The tests that fail in ./arroyo host-tests on the bench machine, 2026-12-29: 54. Each was run on 22fa1d18f too, offline, and fails there with
-the same message, so all are the trunk's. The queue has them for the cloud (HOST-REDS-10, AETHER-REDS-44). Before each: how it leans on
-this machine, if it does.
+The tests that fail in ./arroyo host-tests on the bench machine, 2026-12-29: 10. Each was run on 22fa1d18f too, offline, and fails there with
+the same message, so all are the trunk's. The queue has them for the cloud (HOST-REDS-10). Beside each: how it leans on this machine, if it
+does.
 
-aether, 44: aether-reds.txt. Fonts: the three that were read lean on Liberation Sans and Liberation Serif, which are not installed here.
+aether had 44 more (aether-reds.txt) until fonts-liberation was installed here on the same day: 41 of them pass since, unchanged, and three
+that want a CJK font, Loma, FreeSans and FreeSerif say NOT RUN (AETHER-REDS-44).
 
 demux_core::paged_is_the_default_and_no_caller_outside_reads_an_empty_accessor          this machine: no
   calls of an accessor that is EMPTY on a paged open, outside demux_core, with no indexed() / in_memory() branch: thumb_core/src/poster.rs:189, :190
@@ -24,8 +25,8 @@ stria::a_two_hour_cueless_reel_adds_by_its_head                                 
   the add's reads (pinned): (108, 444076), pinned (59, 1810092)
 stria::playerface_one_open_one_parse_by_the_reads                                       this machine: no
   pattern+pcm mkv: the Clusters read at open (pinned): (57, 552224), pinned (48, 673056)
-text_host::db::tests::resolution_and_fallback_vs_fontconfig                             this machine: its 279 fonts, fontconfig 2.17.1
-  family order (typographic family) of the first fc-match -s sans-serif faces: ours has DejaVu Sans Mono third, fc-match Noto Sans Adlam
+text_host::db::tests::resolution_and_fallback_vs_fontconfig                             this machine: its fonts (279, then 295), fontconfig 2.17.1
+  family order (typographic family) of the first fc-match -s sans-serif faces: ours has DejaVu Sans Mono third, fc-match Noto Sans Adlam (the same with 295 fonts)
   Every font it needs is here: the two orders differ.
 
 Cured since the first run: comscan's a_marlin_start_on_the_host_composition_says_m115_and_streams failed once in some 220 runs. The pty echoed
