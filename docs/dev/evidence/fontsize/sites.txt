@@ -117,3 +117,5 @@ tests/sizes_fuzz.rs     optimised, 20,000 cases for each of six faces, no panic,
 Callers                 svg_core, pdf_core: their suites pass. text_host: 85 passed, 1 failed (db.rs
                         resolution_and_fallback_vs_fontconfig: the order of the host's own fontconfig list; not run on the base).
                         aether: type-checked with its tests, not run.
+The crate's suite       at 68ef9eadf, optimised, with no network: 100 passed, 1 failed (KATRASTERSHARE, as in round 1), 4 ignored.
+Kernel type check       at 68ef9eadf's sources: x86_64 with wc, and the arm-pi-image leg, a placeholder for the user blob.

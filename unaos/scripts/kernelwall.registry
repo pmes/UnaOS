@@ -68,7 +68,7 @@ via rustversion crates.io parent=x86_64 build=yes features=- -- a build-time hel
 via scopeguard crates.io parent=lock_api features=- -- lock_api's guard (KERNEL)
 via spinning_top crates.io parent=linked_list_allocator features=- -- the heap allocator's lock (KERNEL)
 via stable_deref_trait crates.io parent=heapless features=- -- heapless's pointer trait (KERNEL)
-via svg_core path:unaos/libs/media/svg_core parent=pixel_core size=227573 features=default -- pixel_core's SVG renderer (APP-DEBT through pixel_core) (APP-DEBT)
+via svg_core path:unaos/libs/media/svg_core parent=pixel_core size=227562 features=default -- pixel_core's SVG renderer (APP-DEBT through pixel_core) (APP-DEBT)
 via syn crates.io parent=thiserror-impl features=clone-impls,default,derive,parsing,printing,proc-macro -- thiserror's derive (build time) (KERNEL)
 via thiserror crates.io parent=unafs build=yes features=- -- unafs's error derive (KERNEL)
 via thiserror-impl crates.io parent=thiserror features=- -- unafs's error derive (build time) (KERNEL)

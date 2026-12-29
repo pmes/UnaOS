@@ -226,10 +226,9 @@ pub fn fill_polys_mode(polys: &[(Vec<(f64, f64)>, bool)], rule: FillRule, w: usi
             r.line(((a.0 - ox) as f32, (a.1 - oy) as f32), ((b.0 - ox) as f32, (b.1 - oy) as f32));
         }
     }
-    let area = r.signed_area()?;
     let mut data = vec![0u8; cw * ch];
     let mut any = false;
-    for (i, &a) in area.iter().enumerate() {
+    for (i, &a) in r.signed_area()?.iter().enumerate() {
         let mut v = a.abs();
         if rule == FillRule::EvenOdd {
             v %= 2.0;
