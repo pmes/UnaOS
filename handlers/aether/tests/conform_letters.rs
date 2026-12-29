@@ -190,7 +190,7 @@ fn g_the_frame_is_told_no_more() {
     let all = "mousedown mouseup click dblclick mousemove mouseover mouseout wheel keydown keyup input change focus blur focusin focusout scroll resize copy paste selectionchange select visibilitychange pointerdown pointermove pointerup contextmenu message storage hashchange popstate online offline";
     let f = attr(&format!("<script>var L = []; '{all}'.split(' ').forEach(t => {{ addEventListener(t, e => t == 'message' ? e.source.postMessage(L.splice(0).join(), '*') : L.push(t), true); document.addEventListener(t, () => 0) }})</script>"));
     let mut e = load(&format!("<div style='height:120px'><input id=t style='width:200px;height:40px'><p id=p>some words</p></div><iframe id=i sandbox=allow-scripts srcdoc=\"{f}\"></iframe>"));
-    let mut told = |e: &mut AetherEngine| {
+    let told = |e: &mut AetherEngine| {
         eval(e, "got.length = 0; i.contentWindow.postMessage(1, '*')");
         quiet(e);
         eval(e, "got.join()")
