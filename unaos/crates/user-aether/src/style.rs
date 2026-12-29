@@ -181,6 +181,7 @@ impl Element for El<'_> {
 // ---- the cascade over the document ------------------------------------------------------------------------
 
 /// The cascaded style of each element (by node index) — `layout_core`'s `ComputedStyles`.
+#[derive(Default)]
 pub struct Styled {
     pub by_node: BTreeMap<usize, Rc<Spec>>,
     pub rules: usize,

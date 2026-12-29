@@ -2730,6 +2730,7 @@ version = "0.1.0"
 dependencies = [
  "css_core",
  "font_core",
+ "html_core",
  "svg_core",
  "taffy",
 ]

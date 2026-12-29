@@ -221,8 +221,18 @@ fn emit(doc: &Document, n: NodeId, opts: SerializeOpts, s: &mut String, stack: &
 /// The html5lib tree-construction dump format (`| <html>` lines, two spaces per depth, attributes sorted).
 pub fn html5lib_dump(doc: &Document, root: NodeId) -> String {
     let mut out = String::new();
-    for c in doc.children(root) {
-        dump_node(doc, c, 1, &mut out);
+    // Iterative (the next node on top, with its depth): the tree may be of any depth.
+    let mut todo: Vec<Dump> = Vec::new();
+    todo.extend(doc.children(root).map(|c| Dump::Node(c, 1)));
+    todo.reverse();
+    while let Some(d) = todo.pop() {
+        match d {
+            Dump::Node(n, depth) => dump_node(doc, n, depth, &mut out, &mut todo),
+            Dump::Contents(depth) => {
+                indent(&mut out, depth);
+                out.push_str("content\n");
+            }
+        }
     }
     out
 }
@@ -235,7 +245,14 @@ fn indent(out: &mut String, depth: usize) {
     }
 }
 
-fn dump_node(doc: &Document, n: NodeId, depth: usize, out: &mut String) {
+/// A line of the dump still to write: a node, or a template's `content` line.
+enum Dump {
+    Node(NodeId, usize),
+    Contents(usize),
+}
+
+/// Write `n`'s own lines; its children go on `todo`.
+fn dump_node(doc: &Document, n: NodeId, depth: usize, out: &mut String, todo: &mut Vec<Dump>) {
     indent(out, depth);
     match doc.data(n) {
         NodeData::Doctype { name, public_id, system_id } => {
@@ -307,17 +324,14 @@ fn dump_node(doc: &Document, n: NodeId, depth: usize, out: &mut String) {
                 out.push_str(value);
                 out.push_str("\"\n");
             }
+            let from = todo.len();
             if let Some(contents) = e.template_contents {
-                indent(out, depth + 1);
-                out.push_str("content\n");
-                for c in doc.children(contents) {
-                    dump_node(doc, c, depth + 2, out);
-                }
+                todo.push(Dump::Contents(depth + 1));
+                todo.extend(doc.children(contents).map(|c| Dump::Node(c, depth + 2)));
             } else {
-                for c in doc.children(n) {
-                    dump_node(doc, c, depth + 1, out);
-                }
+                todo.extend(doc.children(n).map(|c| Dump::Node(c, depth + 1)));
             }
+            todo[from..].reverse();
         }
     }
 }

@@ -97,6 +97,7 @@ mod txt;
 mod ui;
 mod chrome; // AETHERMETAL4 (SR109): the chrome (tabs, omnibox, history, bookmarks, downloads, zoom)
 mod store; // AETHERMETAL4 (SR109): the chrome's files under the home (SYS_WHOAMI + SYS_PATH_*)
+mod deep; // AETHERDEEP (LEDGER SR10595): the stack the cascade, the layout and the paint of a page run on
 mod pdf; // PDF4KERNEL (rmbp-ledger B999): a PDF opens over pdf_core — the pdf module's head has the mechanism
 
 use alloc::string::String;
@@ -208,6 +209,8 @@ fn landmark_base() -> u64 {
 
 struct Page {
     doc: &'static html_core::Document,
+    /// How deep the document nests: the stack its walks need (`deep::run`).
+    depth: usize,
     sty: style::Styled,
     tree: Option<style::Tree>,
     doc_h: f32,
@@ -235,10 +238,15 @@ impl Page {
     fn open(html: &str, path: String, w: i32, h: i32) -> Page {
         // The arena outlives every handle into it (the layout tree's `N`s): it is freed by `free`, after them.
         let doc: &'static html_core::Document = alloc::boxed::Box::leak(alloc::boxed::Box::new(html_core::parse_document(html, html_core::ParseOpts::default())));
-        let sty = style::compute(doc, w as f32, h as f32);
+        let depth = deep::depth(doc);
+        let sty = deep::run(depth, || style::compute(doc, w as f32, h as f32)).unwrap_or_else(|| {
+            write(b":: AETHER: no memory for the page's stack: styles dropped ::\n");
+            Default::default()
+        });
         let links = ui::links(doc);
         Page {
             doc,
+            depth,
             sty,
             tree: None,
             doc_h: 0.0,
@@ -344,7 +352,19 @@ fn lay(p: &mut Page, fonts: &mut txt::Fonts, w: i32, h: i32) {
         p.doc_h = 0.0;
         return;
     }
-    let tree = layout_core::layout(&style::Doc(p.doc), &p.sty, fonts, (w as f32, h as f32));
+    // AETHERDEEP (SR10595): every walk that recurses over the boxes, on the page's own stack.
+    let laid = deep::run(p.depth, || {
+        let tree = layout_core::layout(&style::Doc(p.doc), &p.sty, fonts, (w as f32, h as f32));
+        let inks = paint::inks(&tree);
+        let boxes = layout_core::hit::text_boxes(&tree);
+        (tree, inks, boxes)
+    });
+    let Some((tree, inks, boxes)) = laid else {
+        write(b":: AETHER: no memory for the page's stack: not laid out ::\n");
+        p.tree = None;
+        p.doc_h = 0.0;
+        return;
+    };
     p.lines = tree.inline.values().map(|il| il.lines.len()).sum();
     p.blocks = tree
         .node_map
@@ -354,8 +374,8 @@ fn lay(p: &mut Page, fonts: &mut txt::Fonts, w: i32, h: i32) {
     p.doc_h = tree.taffy.layout(tree.root_node).map(|l| l.size.height).unwrap_or(0.0);
     p.bg = paint::canvas_bg(&tree);
     // AETHERMETAL M3 (SR96): what the pointer and the keys act on.
-    p.inks = paint::inks(&tree);
-    p.boxes = layout_core::hit::text_boxes(&tree);
+    p.inks = inks;
+    p.boxes = boxes;
     p.flat = ui::Flat::build(&tree, &p.boxes);
     p.box_link = ui::link_of(p.doc, &tree, &p.boxes);
     p.tree = Some(tree);
@@ -1063,9 +1083,11 @@ pub extern "C" fn _start() -> ! {
             if let Some(v) = page.pdf.as_mut() {
                 v.paint(&mut cv, app.scroll); // PDF4KERNEL (B999): the pages in place of the (empty) document
             } else {
-                match page.tree.as_ref() {
-                    Some(t) => paint::paint(&mut cv, t, app.scroll, page.bg, &fonts, &page.inks, &marks(&app, &page)),
-                    None => cv.fill(0, 0, cv.w, cv.h, page.bg),
+                let painted = page.tree.as_ref().and_then(|t| {
+                    deep::run(page.depth, || paint::paint(&mut cv, t, app.scroll, page.bg, &fonts, &page.inks, &marks(&app, &page)))
+                });
+                if painted.is_none() {
+                    cv.fill(0, 0, cv.w, cv.h, page.bg);
                 }
             }
             if !reported {
@@ -1195,6 +1217,11 @@ static WHEEL_WIRE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBo
 fn wheel_panels(app: &mut App, page: &mut Page, dy: f32) -> f32 {
     WHEEL_WIRE.store(true, core::sync::atomic::Ordering::Relaxed);
     app.dirty = true;
+    let depth = page.depth;
+    deep::run(depth, || wheel_boxes(app, page, dy)).unwrap_or(dy) // AETHERDEEP (SR10595): both walks recurse over the boxes
+}
+
+fn wheel_boxes(app: &App, page: &mut Page, dy: f32) -> f32 {
     let Some(tree) = page.tree.as_mut().filter(|_| page.pdf.is_none()) else { return dy };
     let chain = layout_core::scroll::scrollers_at(tree, app.ptr.0 as f32, app.ptr.1 as f32 + app.scroll, (0.0, app.scroll));
     if chain.is_empty() {
@@ -1216,7 +1243,9 @@ fn wheel_wire(app: &App, page: &Page, cv: &paint::Canvas) {
         return;
     }
     let vs = (0.0, app.scroll);
-    let s = page.tree.as_ref().and_then(|t| layout_core::scroll::scrollers_at(t, app.ptr.0 as f32, app.ptr.1 as f32 + app.scroll, vs).first().map(|&s| (t, s)));
+    let s = page.tree.as_ref().and_then(|t| {
+        deep::run(page.depth, || layout_core::scroll::scrollers_at(t, app.ptr.0 as f32, app.ptr.1 as f32 + app.scroll, vs).first().map(|&s| (t, s))).flatten()
+    });
     let panel = s.map_or(-1, |(t, s)| layout_core::scroll::offset(t, s).1 as i64);
     let ptop = s
         .and_then(|(t, s)| Some(layout_core::scroll::box_origin(t, s, vs)?.1 + t.taffy.layout(s).ok()?.border.top - app.scroll))

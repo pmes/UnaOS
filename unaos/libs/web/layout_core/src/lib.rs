@@ -128,13 +128,14 @@ pub trait DomNode: Clone {
     /// Descendants in tree order, excluding `self`.
     fn descendants(&self) -> Vec<Self> {
         let mut out = Vec::new();
-        fn walk<N: DomNode>(n: &N, out: &mut Vec<N>) {
-            for c in n.children() {
-                out.push(c.clone());
-                walk(&c, out);
-            }
+        let mut todo = self.children();
+        todo.reverse();
+        while let Some(n) = todo.pop() {
+            let from = todo.len();
+            todo.extend(n.children());
+            todo[from..].reverse();
+            out.push(n);
         }
-        walk(self, &mut out);
         out
     }
     fn is_element(&self) -> bool {

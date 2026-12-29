@@ -20,6 +20,12 @@ use alloc::vec::Vec;
 use crate::dom::{Attribute, Document, Namespace, NodeData, NodeId, QuirksMode};
 use crate::tokenizer::{Attr, Doctype, State, Tag, Token, Tokenizer, TokenizerOpts};
 
+/// The deepest an element the parser builds lies in its tree (`<html>`, or a child of a parsed fragment's or an outermost
+/// `<template>`'s contents, is at 1), so a walk over a parsed page has bounded depth (AETHERDEEP, LEDGER SR10595; the
+/// cloud's SR2051). Past it a node is attached beside the elements at the bound, in document order: nothing is dropped, as
+/// in Chromium's parser (512 too). The tree API in `dom` has no bound: a script may build a tree of any depth.
+pub const MAX_TREE_DEPTH: usize = 512;
+
 /// Parser options.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ParseOpts {
@@ -307,6 +313,12 @@ pub struct TreeBuilder {
     /// Set when a `</script>` end tag popped an HTML `script` element in the "text" insertion mode
     /// (§13.2.6.4.8): the element a scripting embedding must now prepare. The driver takes it.
     pub script_ready: Option<NodeId>,
+    /// A template's contents fragment → the template (the arena keeps no such link; [`TreeBuilder::place`] climbs by it).
+    hosts: BTreeMap<NodeId, NodeId>,
+    /// The last insertion target found shallower than [`MAX_TREE_DEPTH`] (a run of characters asks once).
+    shallow: Option<NodeId>,
+    /// How many HTML `p` elements are open: with none, "in button scope" needs no scan of the whole stack.
+    open_p: usize,
 }
 
 /// What one [`TreeBuilder::step_token`] did.
@@ -344,6 +356,9 @@ impl TreeBuilder {
             selectedness: BTreeSet::new(),
             option_select: BTreeMap::new(),
             script_ready: None,
+            hosts: BTreeMap::new(),
+            shallow: None,
+            open_p: 0,
         }
     }
 
@@ -568,7 +583,7 @@ impl TreeBuilder {
         self.pop_until_html(&["p"]);
     }
     fn close_p_if_in_button_scope(&mut self) {
-        if self.in_scope("p", Scope::Button) {
+        if self.open_p > 0 && self.in_scope("p", Scope::Button) {
             self.close_p();
         }
     }
@@ -612,6 +627,105 @@ impl TreeBuilder {
         loc
     }
 
+    // ---- the depth bound (MAX_TREE_DEPTH) --------------------------------------------------------------------
+
+    /// One step up: the parent, or the template whose contents `n` is.
+    fn up(&self, n: NodeId) -> Option<NodeId> {
+        self.doc.parent(n).or_else(|| self.hosts.get(&n).copied())
+    }
+
+    /// How many elements deep `n` lies, itself included. Inside a template the count starts at the OUTERMOST template's
+    /// contents, so [`TreeBuilder::place`] never climbs out of inert content into the page.
+    fn depth_of(&self, n: NodeId) -> usize {
+        let (mut depth, mut in_contents, mut cur) = (0, None, Some(n));
+        while let Some(c) = cur {
+            match self.doc.data(c) {
+                NodeData::Element(_) => depth += 1,
+                NodeData::DocumentFragment => in_contents = Some(depth),
+                NodeData::Document => return in_contents.unwrap_or(depth),
+                _ => {}
+            }
+            cur = self.up(c);
+        }
+        in_contents.unwrap_or(depth)
+    }
+
+    /// `loc`, or when a child there would lie deeper than [`MAX_TREE_DEPTH`], the place after the ancestor at the bound.
+    fn place(&mut self, loc: (NodeId, Option<NodeId>)) -> (NodeId, Option<NodeId>) {
+        let (mut target, mut reference) = loc;
+        if self.shallow == Some(target) {
+            return loc;
+        }
+        let mut depth = self.depth_of(target);
+        if depth < MAX_TREE_DEPTH {
+            self.shallow = Some(target);
+            return loc;
+        }
+        loop {
+            let Some(up) = self.up(target) else { break };
+            let was_contents = matches!(self.doc.data(target), NodeData::DocumentFragment);
+            if !was_contents {
+                depth -= 1;
+            }
+            // Fostered content goes before the table: keep it before the ancestor that holds the table.
+            reference = reference.filter(|_| !was_contents).map(|_| target);
+            target = up;
+            // A template's nodes go in its contents, never under the template itself.
+            if depth < MAX_TREE_DEPTH && !was_contents {
+                break;
+            }
+        }
+        (target, reference)
+    }
+
+    /// Would the adoption agency's move of the furthest block (`open[fb]`, for the formatting element `open[fe]`) take a
+    /// node past [`MAX_TREE_DEPTH`]? It mostly makes the tree shallower; misnested tables and forms can add a level.
+    fn adoption_deepens(&self, fe: usize, fb: usize) -> bool {
+        let (target, _) = self.adjusted_location(Some(self.open[fe - 1]));
+        let clones = (fe + 1..fb).rev().take(3).filter(|&i| self.afe_index_of(self.open[i]).is_some()).count();
+        let block = self.open[fb];
+        let new = self.depth_of(target) + clones + 1;
+        if new < self.depth_of(block) {
+            return false;
+        }
+        // Its children go one deeper still, under the new formatting element.
+        let mut todo = alloc::vec![(block, new)];
+        while let Some((n, depth)) = todo.pop() {
+            if depth >= MAX_TREE_DEPTH {
+                return true;
+            }
+            let contents = self.doc.element(n).and_then(|e| e.template_contents);
+            for from in [Some(n), contents].into_iter().flatten() {
+                todo.extend(self.doc.element_children(from).map(|c| (c, depth + 1)));
+            }
+        }
+        false
+    }
+
+    /// Do the characters of the current element stay in it at any depth? (Their text is not page content; the element
+    /// holds nothing else, so the order cannot change.)
+    fn keeps_text(&self, target: NodeId) -> bool {
+        self.mode == Mode::Text || is_one_of(self.local(target), &["script", "style", "title", "textarea"])
+    }
+
+    /// Append a deep copy of `src` to `dst`, inside the bound.
+    fn clone_into(&mut self, src: NodeId, dst: NodeId) {
+        let mut todo = alloc::vec![(src, dst)];
+        while let Some((src, dst)) = todo.pop() {
+            let copy = self.doc.clone_node(src);
+            let (at, _) = self.place((dst, None));
+            self.doc.append(at, copy);
+            let contents = |d: &Document, n| d.element(n).and_then(|e| e.template_contents);
+            let from = todo.len();
+            if let (Some(s), Some(c)) = (contents(&self.doc, src), contents(&self.doc, copy)) {
+                self.hosts.insert(c, copy);
+                todo.extend(self.doc.children(s).map(|k| (k, c)));
+            }
+            todo.extend(self.doc.children(src).map(|k| (k, copy)));
+            todo[from..].reverse();
+        }
+    }
+
     fn convert_attrs(&self, attrs: &[Attr], ns: Namespace) -> Vec<Attribute> {
         attrs
             .iter()
@@ -636,6 +750,9 @@ impl TreeBuilder {
     fn create_element_for(&mut self, tag: &Tag, ns: Namespace) -> NodeId {
         let attrs = self.convert_attrs(&tag.attrs, ns);
         let id = self.doc.create_element(ns, &tag.name, attrs);
+        if let Some(c) = self.doc.element(id).and_then(|e| e.template_contents) {
+            self.hosts.insert(c, id);
+        }
         if ns == Namespace::Html && tag.name == "option" && tag.attr("selected").is_some() {
             self.selectedness.insert(id);
         }
@@ -651,7 +768,7 @@ impl TreeBuilder {
     }
 
     fn insert_element_at(&mut self, el: NodeId, loc: (NodeId, Option<NodeId>)) {
-        let (target, reference) = loc;
+        let (target, reference) = self.place(loc);
         if self.doc.parent(el).is_some() || self.doc.is_inclusive_ancestor(el, target) {
             return;
         }
@@ -667,6 +784,9 @@ impl TreeBuilder {
         if !only_stack {
             let loc = self.adjusted_location(None);
             self.insert_element_at(el, loc);
+        }
+        if ns == Namespace::Html && tag.name == "p" {
+            self.open_p += 1;
         }
         self.open.push(el);
         el
@@ -685,6 +805,7 @@ impl TreeBuilder {
         if matches!(self.doc.data(target), NodeData::Document) {
             return;
         }
+        let (target, reference) = if self.keeps_text(target) { (target, reference) } else { self.place((target, reference)) };
         let prev = match reference {
             Some(r) => self.doc.prev_sibling(r),
             None => self.doc.last_child(target),
@@ -701,13 +822,15 @@ impl TreeBuilder {
     }
 
     fn insert_comment(&mut self, data: String, override_target: Option<NodeId>) {
-        let (target, reference) = self.adjusted_location(override_target);
+        let loc = self.adjusted_location(override_target);
+        let (target, reference) = self.place(loc);
         let c = self.doc.create(NodeData::Comment(data));
         self.doc.insert_before(target, c, reference);
     }
 
     fn insert_pi(&mut self, target_name: String, data: String, override_target: Option<NodeId>) {
-        let (target, reference) = self.adjusted_location(override_target);
+        let loc = self.adjusted_location(override_target);
+        let (target, reference) = self.place(loc);
         let c = self.doc.create(NodeData::ProcessingInstruction { target: target_name, data });
         self.doc.insert_before(target, c, reference);
     }
@@ -861,8 +984,7 @@ impl TreeBuilder {
         if let Some(o) = option {
             let kids: Vec<NodeId> = self.doc.children(o).collect();
             for k in kids {
-                let c = self.doc.clone_subtree(k);
-                self.doc.append(sc, c);
+                self.clone_into(k, sc);
             }
         }
     }
@@ -917,6 +1039,9 @@ impl TreeBuilder {
 
     /// An element was popped off (or removed from) the stack of open elements.
     fn popped(&mut self, n: NodeId) {
+        if self.is_html(n, "p") {
+            self.open_p = self.open_p.saturating_sub(1);
+        }
         if self.is_html(n, "option") {
             self.update_option_selectedcontents(n);
         }
@@ -954,7 +1079,7 @@ impl TreeBuilder {
         let Some(last) = self.afe.last() else { return };
         match last {
             Afe::Marker => return,
-            Afe::Element(n, _) if self.open.contains(n) => return,
+            Afe::Element(n, _) if self.open.iter().rev().any(|o| o == n) => return,
             _ => {}
         }
         let mut i = self.afe.len() - 1;
@@ -1024,6 +1149,14 @@ impl TreeBuilder {
                 self.afe.remove(fe_idx);
                 return;
             };
+            // At the depth bound the open elements are siblings, not each other's ancestors: moving them as if they were
+            // nested would deepen the tree by a few levels at every end tag. The element is only closed.
+            if (fe_stack..=fb_stack).any(|i| self.depth_of(self.open[i]) >= MAX_TREE_DEPTH) || self.adoption_deepens(fe_stack, fb_stack) {
+                self.afe.remove(fe_idx);
+                self.remove_from_stack(fe);
+                return;
+            }
+            self.shallow = None;
             let fb = self.open[fb_stack];
             let common_ancestor = self.open[fe_stack - 1];
             let mut bookmark = fe_idx;

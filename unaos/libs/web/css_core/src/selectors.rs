@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use crate::anb::parse_anb;
-use crate::parser::{parse_component_values, trim_ws, BlockKind, CV};
+use crate::parser::{measure, parse_component_values, trim_ws, BlockKind, CV, MAX_NESTING};
 use crate::tokenizer::Token;
 
 pub const HTML_NS: &str = "http://www.w3.org/1999/xhtml";
@@ -312,10 +312,48 @@ pub fn parse_relative(part: &[CV], cx: &ParseContext) -> R<RelativeSelector> {
     Ok(RelativeSelector { combinator, selector: parse_complex(rest, cx)? })
 }
 
+/// The most simple selectors the copies of the parent's list may put in one nested rule's selectors. Each `&` copies the
+/// whole list, so without it `a{&&{&&{…` doubles at every level. Past it the nested rule is invalid.
+pub const MAX_NESTED_SELECTOR: usize = 1 << 14;
+
+/// How many simple selectors `l` holds, its nested lists included, and how deep those nest (0: none).
+fn measure_list(l: &mut dyn Iterator<Item = &Selector>) -> (usize, usize) {
+    let (mut count, mut depth) = (0, 0);
+    for s in l.flat_map(|s| s.compounds.iter().flatten()) {
+        let (n, d) = match s {
+            Simple::Pseudo(PseudoClass::Not(l) | PseudoClass::Is(l) | PseudoClass::Where(l) | PseudoClass::Nth { of: Some(l), .. }) => measure_list(&mut l.0.iter()),
+            Simple::Pseudo(PseudoClass::Has(rel)) => measure_list(&mut rel.iter().map(|r| &r.selector)),
+            _ => {
+                count += 1;
+                continue;
+            }
+        };
+        count += 1 + n;
+        depth = depth.max(d + 1);
+    }
+    (count, depth)
+}
+
+fn count_amps(v: &[CV]) -> usize {
+    v.iter()
+        .map(|c| match c {
+            CV::Token(Token::Delim('&')) => 1,
+            CV::Function(_, a) | CV::Block(_, a) => count_amps(a),
+            _ => 0,
+        })
+        .sum()
+}
+
 /// A nested style rule's selector list (CSS Nesting §2): each item is relative to the parent; an item
 /// without `&` gets an implicit `& ` (or `& >` etc. when it starts with a combinator).
 pub fn parse_nested_selector_list(v: &[CV], cx: &ParseContext) -> R<SelectorList> {
     let parent = cx.nesting_parent.ok_or(())?;
+    // `&` becomes a copy of the parent's list: the result is held to the same depth as what is parsed, and to a size.
+    let (weight, depth) = measure_list(&mut parent.0.iter());
+    let copies = count_amps(v) + split_commas(v).len();
+    if depth + 1 + measure(v).1 > MAX_NESTING || weight.saturating_mul(copies) > MAX_NESTED_SELECTOR {
+        return Err(());
+    }
     let mut out = Vec::new();
     for part in split_commas(v) {
         let p = trim_ws(part);

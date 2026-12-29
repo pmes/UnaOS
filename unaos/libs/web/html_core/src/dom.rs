@@ -270,30 +270,39 @@ impl Document {
         }
     }
 
-    /// DOM "clone" with subtree: a detached deep copy of `n` (template contents included).
-    pub fn clone_subtree(&mut self, n: NodeId) -> NodeId {
-        let data = self.nodes[n.0].data.clone();
-        let copy = match data {
+    /// DOM "clone" without the subtree: a detached copy of `n` alone (a template's copy has empty contents).
+    pub fn clone_node(&mut self, n: NodeId) -> NodeId {
+        match self.nodes[n.0].data.clone() {
             NodeData::Element(e) => {
-                let c = self.create_element(e.ns, &e.local, e.attrs.clone());
+                let c = self.create_element(e.ns, &e.local, e.attrs);
                 if let Some(el) = self.element_mut(c) {
                     el.html_integration_point = e.html_integration_point;
-                }
-                if let (Some(src), Some(dst)) = (e.template_contents, self.element(c).and_then(|x| x.template_contents)) {
-                    let kids: Vec<NodeId> = self.children(src).collect();
-                    for k in kids {
-                        let kc = self.clone_subtree(k);
-                        self.append(dst, kc);
-                    }
                 }
                 c
             }
             other => self.create(other),
-        };
-        let kids: Vec<NodeId> = self.children(n).collect();
-        for k in kids {
-            let kc = self.clone_subtree(k);
-            self.append(copy, kc);
+        }
+    }
+
+    /// DOM "clone" with subtree: a detached deep copy of `n` (template contents included). Iterative: the tree may be of
+    /// any depth.
+    pub fn clone_subtree(&mut self, n: NodeId) -> NodeId {
+        let copy = self.clone_node(n);
+        let mut todo = alloc::vec![(n, copy)];
+        while let Some((src, dst)) = todo.pop() {
+            let contents = |d: &Document, n| d.element(n).and_then(|e| e.template_contents);
+            let mut pairs = alloc::vec![(src, dst)];
+            if let (Some(s), Some(d)) = (contents(self, src), contents(self, dst)) {
+                pairs.push((s, d));
+            }
+            for (from, to) in pairs {
+                let kids: Vec<NodeId> = self.children(from).collect();
+                for k in kids {
+                    let c = self.clone_node(k);
+                    self.append(to, c);
+                    todo.push((k, c));
+                }
+            }
         }
         copy
     }

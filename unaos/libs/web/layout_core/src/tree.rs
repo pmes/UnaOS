@@ -305,6 +305,14 @@ pub fn build_tree<H: Host>(dom: &H::Node, vw: f32, vh: f32) -> LayoutTree<H> {
     }
 }
 
+/// The most elements whose boxes may stand inside each other (AETHERDEEP, LEDGER SR10595; the cloud's SR2051). Every walk
+/// over the box tree recurses once per box, taffy's included, so this bounds them all. A script builds a document of any
+/// depth, past the parser's bound: what lies deeper is laid out beside the box at the limit, in document order, as the
+/// parser would have attached it (so it takes nothing from the elements it left: not their style, not a `display: none`).
+/// The same number as `html_core::MAX_TREE_DEPTH`, so a parsed page is never flattened here. AETHER.ELF's stack for a page
+/// (user-aether `deep`) is reckoned from it: 5.4 KiB a level measured in the costliest walk, 15 KiB given.
+pub const MAX_BOX_DEPTH: usize = 512;
+
 /// Builds the box (taffy node) subtree of one DOM node from TAG defaults and its `style` attribute;
 /// `None` when the node generates no box. (The host's generated-content boxes are built through it too.)
 pub fn build_taffy_tree<H: Host>(
@@ -315,6 +323,45 @@ pub fn build_taffy_tree<H: Host>(
     quirks: bool,
     cx: &ParseCx,
 ) -> Option<taffy::NodeId> {
+    // AETHERDEEP (SR10595): the walk keeps its open elements in `open`, on the heap: one recursive frame was 5.9 KB, so
+    // 43 nested elements ended AETHER.ELF on its 256 KiB stack.
+    struct Open<N> {
+        node: N,
+        /// The children still to visit, the next one last (none under a textarea or a replaced element).
+        walk: Vec<N>,
+        kids: Vec<(taffy::NodeId, bool)>,
+    }
+    let enter = |node: &H::Node| -> Option<Open<H::Node>> {
+        let mut walk = boxed_children(node)?;
+        walk.reverse();
+        Some(Open { node: node.clone(), walk, kids: Vec::new() })
+    };
+    let mut open = vec![enter(dom_node)?];
+    let root_counts = dom_node.is_element() as usize;
+    loop {
+        let depth = open.len() + root_counts;
+        let top = open.last_mut()?;
+        if let Some(child) = top.walk.pop() {
+            if let Some(mut o) = enter(&child) {
+                // At the limit an element that holds elements gets a box of its own and hands its children to its parent.
+                if depth >= MAX_BOX_DEPTH && o.walk.iter().any(|n| n.is_element()) {
+                    top.walk.append(&mut o.walk);
+                }
+                open.push(o);
+            }
+            continue;
+        }
+        let done = open.pop()?;
+        let id = build_box::<H>(&done.node, done.kids, taffy, node_map, paint_map, quirks, cx);
+        let Some(parent) = open.last_mut() else { return id };
+        if let Some(id) = id {
+            parent.kids.push((id, is_inline_node(&done.node)));
+        }
+    }
+}
+
+/// The children of `dom_node` the box builder visits; `None` when the node itself generates no box.
+fn boxed_children<N: DomNode>(dom_node: &N) -> Option<Vec<N>> {
     let node_tag = dom_node.tag();
     if let Some(t) = node_tag.as_deref() {
         if is_non_rendered(t) {
@@ -355,16 +402,24 @@ pub fn build_taffy_tree<H: Host>(
     // (HTML §4.8.5: never rendered when frames are supported — AETHERSUITE, SR131).
     let replaced_media = node_tag.as_deref().is_some_and(|t| matches!(t, "video" | "audio" | "iframe" | "svg")); // AETHERSVGINLINEPAINT (SR1287): an svg's children are drawn by its rasterizer, never boxed
 
-    let mut kids: Vec<(taffy::NodeId, bool)> = Vec::new();
     // A textarea's text is its VALUE, painted inside the control, not
     // flow content (the control is a leaf with an intrinsic size).
     let is_textarea = node_tag.as_deref() == Some("textarea");
+    Some(if is_textarea || replaced_media { Vec::new() } else { dom_node.children() })
+}
+
+/// The box of one DOM node over the boxes of its children (`kids`: the box, and whether its node is inline).
+fn build_box<H: Host>(
+    dom_node: &H::Node,
+    kids: Vec<(taffy::NodeId, bool)>,
+    taffy: &mut taffy::TaffyTree,
+    node_map: &mut NodeMap<H::Node>,
+    paint_map: &mut NodeMap<PaintStyle<H>>,
+    quirks: bool,
+    cx: &ParseCx,
+) -> Option<taffy::NodeId> {
+    let node_tag = dom_node.tag();
     let dom_children = dom_node.children();
-    for child in dom_children.iter().filter(|_| !is_textarea && !replaced_media) {
-        if let Some(id) = build_taffy_tree::<H>(child, taffy, node_map, paint_map, quirks, cx) {
-            kids.push((id, is_inline_node(child)));
-        }
-    }
     let any_inline = kids.iter().any(|&(_, i)| i);
     let any_block = kids.iter().any(|&(_, i)| !i);
     // Mixed inline and block siblings: CSS wraps each run of consecutive
@@ -4117,7 +4172,10 @@ pub fn plaintext_rtl<N: DomNode>(node: &N, ub: u8, rtl: bool) -> bool {
 /// `dir=`: [`unicode_bidi_tag`] 2 / 4 / 5 with no author value, and script / style), [`dir_auto_rtl`] HTML's auto list
 /// (SR1165). Bidi_Class is font_core's UCD table.
 pub fn first_strong_rtl<N: DomNode>(node: &N, skip: &dyn Fn(&str, &N) -> bool) -> Option<bool> {
-    for c in node.children() {
+    // The document, not the box tree, so of any depth: a list, not recursion (AETHERDEEP SR10595).
+    let mut todo = node.children();
+    todo.reverse();
+    while let Some(c) = todo.pop() {
         if c.is_text() {
             if let Some(r) = first_strong_text(&c.text()) { return Some(r); } // AETHERDIRAUTOINPUTVALUE (SR1199): the ONE char scanner, shared with a control's value
         } else if c.is_element() {
@@ -4125,9 +4183,9 @@ pub fn first_strong_rtl<N: DomNode>(node: &N, skip: &dyn Fn(&str, &N) -> bool) -
             if skip(tag.as_str(), &c) {
                 continue;
             }
-            if let Some(r) = first_strong_rtl(&c, skip) {
-                return Some(r);
-            }
+            let from = todo.len();
+            todo.extend(c.children());
+            todo[from..].reverse();
         }
     }
     None

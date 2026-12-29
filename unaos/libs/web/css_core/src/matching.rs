@@ -244,39 +244,62 @@ pub fn query_all<E: Element>(root: &E, list: &SelectorList, include_root: bool) 
 
 /// Right-to-left: does `compounds[..=idx]` match with `el` as the subject of `compounds[idx]`?
 /// `anchor`: for a relative selector, the anchor element and the leading combinator binding it.
+/// Iterative (AETHERDEEP SR10595): a selector may have any number of compounds.
 fn match_from<E: Element>(sel: &Selector, idx: usize, el: &E, cx: &MatchContext<E>, anchor: Option<(&E, Combinator)>) -> bool {
-    if !match_compound(&sel.compounds[idx], el, cx) {
+    // The first element `comb` offers to the left of `e`.
+    let step = |e: &E, comb: Combinator| match comb {
+        Combinator::Child | Combinator::Descendant => e.parent_element(),
+        Combinator::NextSibling | Combinator::SubsequentSibling => e.prev_sibling_element(),
+    };
+    let fits = |idx: usize, e: &E| {
+        match_compound(&sel.compounds[idx], e, cx) && (idx > 0 || anchor.is_none_or(|(a, comb)| related(a, e, comb)))
+    };
+    if !fits(idx, el) {
         return false;
     }
     if idx == 0 {
-        return match anchor {
-            None => true,
-            Some((a, comb)) => related(a, el, comb),
-        };
+        return true;
     }
-    let next = |e: &E| match_from(sel, idx - 1, e, cx, anchor);
-    match sel.combinators[idx - 1] {
-        Combinator::Child => el.parent_element().map(|p| next(&p)).unwrap_or(false),
-        Combinator::Descendant => {
-            let mut p = el.parent_element();
-            while let Some(x) = p {
-                if next(&x) {
-                    return true;
-                }
-                p = x.parent_element();
+    let Some(mut cur) = step(el, sel.combinators[idx - 1]) else { return false };
+    // `matched[k]` is the element taken for `compounds[idx - 1 - k]`; `cur` is on trial for the next one to the left.
+    let mut matched: Vec<E> = Vec::new();
+    loop {
+        let at = idx - 1 - matched.len();
+        let mut next = None;
+        if fits(at, &cur) {
+            if at == 0 {
+                return true;
             }
-            false
+            next = step(&cur, sel.combinators[at - 1]);
+            if next.is_some() {
+                matched.push(cur.clone());
+            }
         }
-        Combinator::NextSibling => el.prev_sibling_element().map(|p| next(&p)).unwrap_or(false),
-        Combinator::SubsequentSibling => {
-            let mut p = el.prev_sibling_element();
-            while let Some(x) = p {
-                if next(&x) {
-                    return true;
+        // Refused, or nothing left of it: the next candidate for the nearest compound that may take another element. Every
+        // other choice further right offers a subset of the ancestors tried here, so a ` ` with none left ends it, and
+        // likewise a `~` with none left ends every `~` up to the nearest ` `: without this a miss takes exponential time.
+        let mut siblings_left = true;
+        while next.is_none() {
+            match sel.combinators[idx - 1 - matched.len()] {
+                Combinator::Descendant => match cur.parent_element() {
+                    Some(p) => next = Some(p),
+                    None => return false,
+                },
+                Combinator::SubsequentSibling if siblings_left => {
+                    next = cur.prev_sibling_element();
+                    siblings_left = next.is_some();
                 }
-                p = x.prev_sibling_element();
+                _ => {}
             }
-            false
+            if next.is_none() {
+                match matched.pop() {
+                    Some(e) => cur = e,
+                    None => return false,
+                }
+            }
+        }
+        if let Some(n) = next {
+            cur = n;
         }
     }
 }
@@ -535,18 +558,33 @@ pub fn dir_auto_first_strong<E: Element>(
     children: &dyn Fn(&E, &mut dyn FnMut(Option<&str>, Option<&E>) -> bool) -> bool,
     strong: fn(char) -> Option<bool>,
 ) -> Option<bool> {
-    let mut found = None;
-    children(el, &mut |text, child| {
-        if let Some(t) = text {
-            found = t.chars().find_map(strong);
-        } else if let Some(c) = child {
-            let skipped = (c.is_html_element_in_html_document() && matches!(c.local_name(), "bdi" | "script" | "style" | "textarea"))
-                || c.attr("dir").is_some_and(|d| ["ltr", "rtl", "auto"].iter().any(|k| d.eq_ignore_ascii_case(k)));
-            if !skipped {
-                found = dir_auto_first_strong(c, children, strong);
+    // Iterative (AETHERDEEP SR10595): a script may build a tree of any depth. `Err`: an element still to search.
+    let mut todo: Vec<Result<bool, E>> = Vec::new();
+    let look = |e: &E, todo: &mut Vec<Result<bool, E>>| {
+        let from = todo.len();
+        children(e, &mut |text, child| {
+            if let Some(t) = text {
+                let found = t.chars().find_map(strong);
+                todo.extend(found.map(Ok));
+                return found.is_some();
             }
+            if let Some(c) = child {
+                let skipped = (c.is_html_element_in_html_document() && matches!(c.local_name(), "bdi" | "script" | "style" | "textarea"))
+                    || c.attr("dir").is_some_and(|d| ["ltr", "rtl", "auto"].iter().any(|k| d.eq_ignore_ascii_case(k)));
+                if !skipped {
+                    todo.push(Err(c.clone()));
+                }
+            }
+            false
+        });
+        todo[from..].reverse();
+    };
+    look(el, &mut todo);
+    while let Some(next) = todo.pop() {
+        match next {
+            Ok(rtl) => return Some(rtl),
+            Err(e) => look(&e, &mut todo),
         }
-        found.is_some()
-    });
-    found
+    }
+    None
 }

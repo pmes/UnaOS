@@ -22,3 +22,6 @@ font_core = { path = "../../text/font_core" }
 # (`svg_core::filter::apply_css_filter`, Filter Effects 1 §13) — the same primitives an SVG `<filter>` runs, no_std
 # like this crate, so both rings get the CSS filter functions from one implementation (`effects`).
 svg_core = { path = "../../media/svg_core" }
+
+[dev-dependencies]
+html_core = { path = "../html_core" } # tests/depth.rs lays out what the parser makes of a page with no end of nesting
