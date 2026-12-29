@@ -1,0 +1,83 @@
+PIXELSIZE (LEDGER SR10620 to SR10624) - every place in pixel_core where a number read from a file sizes an allocation, a
+loop, an index or a slice, with its bound. By reading, the whole of unaos/libs/media/pixel_core/src. B = held to the
+caller's Budget before the allocation. F = taken fallibly (budget::filled / copied / append / push). "file" = the file's
+length. NEW = the bound was not there at 48f9cd707. T = the test that is red there (tests/sizes_pixel.rs, sizes_sites.rs).
+
+COMMON (lib.rs, budget.rs)
+  rgba_len            w, h <= 65,536 and w*h <= 2^26, in u64. Budget::canvas adds w*h*frames <= max_pixels. NEW (the frames)
+  zlib_decompress     reserve <= min(cap, 1032 * input), F; stops at the byte past cap. NEW
+                      T a_strip_of_one_byte..., a_short_stream...
+  try_orient_rgba     input length checked against w*h*4; F. apply_orientation leaves the picture as stored when a copy fails. NEW
+
+INFLATE (inflate.rs)
+  Huffman::build      over-full and under-full tables refused; symbols <= 288; indexes from counts of the same lengths
+  dynamic_tables      HLIT <= 286, HDIST <= 30; a repeat past the total refused; 2 tables a block of >= 17 bytes of header
+  fixed_tables        built once a stream. NEW (an empty fixed block is 10 bits)
+  Window::copy        distance <= bytes out so far, <= 32 KiB; length <= 258
+  zlib/gunzip/raw     the sink is asked for each byte and its refusal ends the stream; an overall 512 MiB stays above it
+
+PNG (png/decode.rs)
+  chunk walk          each length checked against what is left; every chunk advances >= 12 bytes
+  PLTE / tRNS         <= 768 bytes; an entry past the palette dropped; an index past it answered without indexing
+  IDAT                one reserve of the rest of the file, B F. NEW (was grown infallibly)
+  fcTL / fdAT         list and data counted three times over (growth), B F. NEW. Rect inside the canvas, checked by u32 math
+  frames kept         canvas * (frames + 1) + what a step holds, B, before the first. NEW. T png_frames_times...
+  raw_len             rows of 1 + ceil(w*bpp/8), each Adam7 pass; <= 65,536 rows of 524,289 bytes: no overflow in 64 bits
+  decode_pixels       raw_len <= 1032 * IDAT or Truncated, B F. NEW. T a_png_that_cannot_hold...
+  unfilter            in place, each row once; an Adam7 pass is unfiltered where it lies. NEW (was a copy a pass)
+  step                a frame's pixels and the saved canvas, B F each time; a frame costs at most one canvas of work, and one is asked for at a time
+  iCCP zTXt iTXt      6 MiB inflated a file in all, 32 KiB charged a try; a profile <= 1 MiB or dropped whole; text <= its own
+                      budget. NEW. T text_chunks..., profile_chunks...
+  tEXt, XMP           one text budget (entries and bytes), checked before the copy
+
+JPEG (jpeg.rs)
+  marker walk         each length checked against what is left; DQT, DHT, SOF, SOS read through get or a length check
+  Huffman::new        codes over-subscribed refused; the fast table indexed through get_mut; 1 KiB for >= 17 bytes of file
+  parse_sof           1, 3 or 4 components, sampling 1..4; peak() = coefficients, samples, planes, RGBA as they come and go, B F. NEW
+  decode_scan         the DC table needed whatever Ah says in a sequential scan. NEW (index past an empty table: a panic).
+                      T a_baseline_scan_without_its_table...
+                      bits used up: on to the next restart interval; no RSTn: the scan ends. NEW. T empty_scans..., a_restart_interval...
+                      an EOB run in a first AC scan stepped over whole. NEW. T runs_of_empty_blocks...
+                      refinement scans: 16 looks a coefficient + 64 a byte of file, then TooLarge. NEW. T refinements_that_say_nothing...
+  block               k <= 63 before each index; DC predictor and refined coefficient wrap. NEW. T a_refined_coefficient...
+  plane, upsample     loops over the component's own blocks and the output's pixels
+  scaled              ScaleLimits (the caller's) on coefficients and output, before either; F. The row index table F. NEW
+  icc_part            <= 255 chunks, <= 8 MiB; kept as slices, joined once, B F. NEW. T a_profile_in_half_a_million_pieces
+  exif_orientation    one IFD (no chain is followed), <= 512 entries, each through get
+
+GIF (gif.rs)
+  colour tables       <= 256 entries, length checked
+  survey              each event advances >= 1 byte; counts frames and the pixels they claim
+  frames kept         max(canvas * frames, claimed pixels) and canvas * (frames + 3), B F, before the first. NEW. T frames_times_the_canvas...
+  extension blocks    16 bytes kept of each. NEW (each was copied whole)
+  draw                indices <= the rows the canvas shows, <= what the data can make (lzw_most), B F. NEW. T a_gif_frame_costs...
+  stored_row          a formula; was a list as long as the claimed height. NEW. Only rows that came are drawn. NEW
+  lzw                 codes <= next <= 4096; output stops at the buffer; the 24 KiB table is on the heap once, not on the stack a frame. NEW
+  disposal 3          one saved canvas, B F
+
+WEBP (webp.rs)
+  chunk walk          sizes checked against the RIFF's end; >= 8 bytes a step
+  ANMF list           counted three times over (growth), B F. NEW. Rect inside the canvas checked
+  frames kept         canvas * (frames + 1), B; each step is held to the rest. NEW. T webp_frames_times...
+  frame size          the bitstream's held to the header's before decoding. NEW. T a_webp_frame_is_its_headers_size...
+  VP8L sizes          14 bits each, then canvas; 2 pictures of words + sub-images + groups, B F. NEW (groups)
+  prefix groups       <= 4,096; tables counted at their largest, B F. NEW. T prefix_groups...
+  read_code           alphabet <= 2,328, on the stack; a repeat past the alphabet refused. NEW (was a vector a code)
+  back references     distance <= position, length clipped to the picture
+  transforms          each kind once; tile images <= picture / 16; an index past the colour table is transparent
+  ALPH                raw length checked against w*h; both ways B F. NEW
+  VP8 (vp8_core)      its buffers are infallible: 10 bytes a padded pixel, B, and asked of the allocator first. NEW. See QUEUE PIXELSIZE
+  ICCP                <= 8 MiB, F. NEW (F)
+
+BMP (bmp.rs)          canvas B F NEW (B); palette <= 256; every row and sample through get; RLE writes only inside the picture, stops
+                      past the last row; each step >= 2 bytes and <= 255 pixels; an embedded PNG / JPEG gets the same budget, one level
+QOI (qoi.rs)          canvas B F; pixels <= 62 * data or Truncated. NEW. T a_qoi_that_cannot_hold...
+RAW (raw.rs)          mosaic 2 + RGBA 4 bytes a pixel, B. NEW. raw_core itself (SR2067) is the cloud seat's
+SVG (svg.rs)          canvas B F. NEW (B). A nested picture 192 MiB (NESTED). svg_core's own work, depth and count of pictures: QUEUE PIXELSIZE
+facts.rs              <= 512 JPEG segments, <= 100,000 GIF blocks, 4 KiB of SVG, every read through get
+png/encode.rs         sized by the caller's own picture, not by a file; refuses past u32
+
+RED AT 48f9cd707, green here (debug build, `cargo test -p pixel_core --test sizes_pixel --test sizes_sites`): red.txt.
+OUTPUT: pictures-before.txt holds a digest a picture (rgba, frames, delays, loop, orientation, profile, text, by decode,
+decode_first_frame and Animation) of the 247 pictures git tracks and 162 made ones, written by 48f9cd707's sources;
+tests/shipped_pictures.rs compares.

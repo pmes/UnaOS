@@ -638,7 +638,7 @@ mod view {
                     let px = pix_of(cc, &copy);
                     let mut img: Option<pixel_core::Image> = None;
                     let (sw, sh) = match px {
-                        Pix::Mjpeg => match pixel_core::decode_jpeg(&copy) {
+                        Pix::Mjpeg => match pixel_core::decode_jpeg_on(&copy, crate::allocator::heap_free()) {
                             Ok(i) => {
                                 let d = (i.width as usize, i.height as usize);
                                 img = Some(i);

@@ -550,7 +550,7 @@ fn favicon(app: &mut App, page: &Page) {
     };
     let tile = match fetch(&src) {
         Err(_) => Err(b"fetch" as &[u8]),
-        Ok((bytes, _)) => pixel_core::decode(&bytes)
+        Ok((bytes, _)) => pixel_core::decode_first_frame_within(&bytes, &PICTURES)
             .ok()
             .and_then(|i| chrome::sidetabs::favicon_tile(i.width, i.height, &i.rgba).map(|t| (i.width, i.height, t)))
             .ok_or(b"decode" as &[u8]),
@@ -1127,6 +1127,11 @@ fn open_arg(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts) {
     }
 }
 
+/// PIXELSIZE (SR10624): what this program's pictures may take: half of its window (32 MiB, 8 megapixels), since its allocator
+/// rounds up to powers of two and the page lives there too. Past it a picture is a failed one, with its caption; an
+/// allocation that finds no room anywhere else ends the program.
+const PICTURES: pixel_core::Budget = pixel_core::Budget { max_pixels: 8 << 20, max_bytes: una_abi::USER_WINDOW_BYTES / 2 };
+
 // ---- AETHERIMAGEINPUTELF (LEDGER SR683): an image input's src, fetched and decoded on the favicon's road (named tail block) ----
 
 /// AETHERIMAGEINPUTELF (SR683): the host's `collect_image_urls` image-input leg (AETHERIMAGEINPUTFETCH SR461) on this ring.
@@ -1136,9 +1141,12 @@ fn open_arg(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts) {
 /// none), before `lay`, so layout_core sizes the box by the decoded size (`ImgHost::img_intrinsic`) and paint.rs
 /// `image_blit` draws it; a failed or missing image leaves the AltText caption. Wire (only on a page with an image
 /// input): `:: AETHER: images -> n=<inputs> decoded=<k> fail=<n-k> ::`.
+///
+/// PIXELSIZE (SR10624): one frame of each, the only one drawn, and all of a page's within the one budget.
 fn image_inputs(page: &Page) {
     let doc = page.doc;
     let mut got: alloc::collections::BTreeMap<usize, pixel_core::Image> = alloc::collections::BTreeMap::new();
+    let mut room = PICTURES; // PIXELSIZE (SR10624): what the page's pictures may still take
     let (mut n, mut ok) = (0i64, 0i64); let mut failed = alloc::collections::BTreeSet::new(); // AETHERIMGALTELF (SR695): the admitted nodes that got no bitmap
     for id in doc.descendants(html_core::Document::ROOT) {
         if !style::img_fetched(&style::N { doc, id }) { // AETHERIMGELF (SR685): imgs (not loading=lazy) with the image inputs
@@ -1152,9 +1160,10 @@ fn image_inputs(page: &Page) {
         let img = src
             .and_then(|s| resolve(&page.path, s).ok())
             .and_then(|(p, _)| fetch(&p).ok())
-            .and_then(|(bytes, _)| pixel_core::decode(&bytes).ok())
+            .and_then(|(bytes, _)| pixel_core::decode_first_frame_within(&bytes, &room).ok())
             .filter(|i| i.width > 0 && i.height > 0 && i.rgba.len() >= (i.width as usize) * (i.height as usize) * 4);
         if let Some(i) = img {
+            room.max_bytes = room.max_bytes.saturating_sub((i.rgba.len() + i.icc.as_ref().map_or(0, |p| p.len())) as u64);
             got.insert(id.0, i);
             ok += 1;
         } else { failed.insert(id.0); } // AETHERIMGALTELF (SR695): admitted, no bitmap -> Failed (ImgHost::img_state)

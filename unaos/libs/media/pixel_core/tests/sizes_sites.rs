@@ -173,6 +173,18 @@ fn refinements_that_say_nothing_are_counted() {
     });
 }
 
+/// Found by the mutations: a baseline scan that names DC table 2, which no DHT made, and says Ah = 1.
+#[test]
+fn a_baseline_scan_without_its_table_is_refused() {
+    let make = || {
+        let sof = seg(0xC0, &[8, 0, 8, 0, 8, 1, 1, 0x11, 0]);
+        [vec![0xFF, 0xD8], seg(0xDB, &[&[0][..], &[1; 64]].concat()), sof, seg(0xDA, &[1, 1, 0x20, 0, 63, 0x10]), vec![0; 8], vec![0xFF, 0xD9]].concat()
+    };
+    within("a_baseline_scan_without_its_table_is_refused", 2, 16, make, |b| {
+        assert_eq!(decode(b).map(|i| i.width), Err(Error::Malformed("missing huffman table")));
+    });
+}
+
 #[test]
 fn a_restart_interval_that_never_comes_ends_the_scan() {
     let make = || [progressive(4096, 0xE0), seg(0xDD, &[0, 1]), [seg(0xDA, &[1, 1, 0, 1, 63, 0]), vec![0x2A, 0xAA]].concat().repeat(2_000), vec![0xFF, 0xD9]].concat();

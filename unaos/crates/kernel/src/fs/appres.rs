@@ -448,7 +448,7 @@ fn scale(rgba: &[u8], sw: usize, size: usize) -> Vec<u32> {
 /// Decode and scale `app`'s icon to `size` (the smallest rendering at least that big, else the largest).
 fn render(app: &App, size: usize) -> Option<Vec<u32>> {
     let pick = app.icons.iter().find(|(px, _)| *px as usize >= size).or(app.icons.last())?;
-    let im = pixel_core::decode_png(&pick.1).ok()?;
+    let im = pixel_core::decode_png_within(&pick.1, &pixel_core::Budget::of_heap(crate::allocator::heap_free())).ok()?;
     if im.width != im.height || im.width == 0 || im.rgba.len() < (im.width * im.height * 4) as usize {
         return None;
     }

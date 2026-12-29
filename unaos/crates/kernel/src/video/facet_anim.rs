@@ -75,7 +75,7 @@ impl FrameDecoder for PixelCore {
         }
     }
     fn open(&self, bytes: Vec<u8>) -> Result<Stream, FacetError> {
-        pixel_core::Animation::new(bytes).map_err(FacetError::Pixel)
+        pixel_core::Animation::new_within(bytes, &pixel_core::Budget::of_heap(crate::allocator::heap_free())).map_err(FacetError::Pixel)
     }
 }
 

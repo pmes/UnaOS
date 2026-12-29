@@ -1583,7 +1583,7 @@ fn decode_foreign(
         }
         bytes.extend_from_slice(&b);
     }
-    let mut img = pixel_core::decode_first_frame(&bytes).map_err(FacetError::Pixel)?; icc_open(path, &mut img);
+    let mut img = pixel_core::decode_first_frame_within(&bytes, &pixel_core::Budget::of_heap(crate::allocator::heap_free())).map_err(FacetError::Pixel)?; icc_open(path, &mut img);
     drop(bytes);
     reduce_rgba(&img, bw, bh)
 }

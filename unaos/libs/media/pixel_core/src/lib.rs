@@ -197,6 +197,10 @@ pub fn decode_png_within(bytes: &[u8], budget: &Budget) -> Result<Image, Error> 
 pub fn decode_jpeg_within(bytes: &[u8], budget: &Budget) -> Result<Image, Error> {
     jpeg::decode_within(bytes, budget)
 }
+/// A camera's frame within [`Budget::of_heap`] of `heap` bytes: `drivers/xhci/uvc.rs` may name this crate no more often than it did.
+pub fn decode_jpeg_on(bytes: &[u8], heap: usize) -> Result<Image, Error> {
+    jpeg::decode_within(bytes, &Budget::of_heap(heap))
+}
 /// JPEG-DCT-SCALE (SR1489): a JPEG at 1/2, 1/4 or 1/8 of its size, the smallest that still covers `at_least`
 /// ([`jpeg::decode_scaled`]); `decode_jpeg` and `decode` are unchanged.
 pub fn decode_jpeg_scaled(bytes: &[u8], at_least: (u32, u32), limits: jpeg::ScaleLimits) -> Result<jpeg::Scaled, Error> {

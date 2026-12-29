@@ -681,7 +681,8 @@ fn decode_scan<const COMPACT: bool>(
     let (ss, se) = if f.progressive { (ss, se) } else { (0, 63) };
     for &ci in &sc {
         let c = &f.comps[ci];
-        let need_dc = ss == 0 && ah == 0;
+        // PIXELSIZE (SR10622): Ah means nothing in a sequential scan, which reads its DC table whatever Ah says.
+        let need_dc = ss == 0 && (ah == 0 || !f.progressive);
         let need_ac = ss > 0 || !f.progressive;
         if need_dc && dc_tabs[c.td].is_none() || need_ac && ac_tabs[c.ta].is_none() {
             return Err(Error::Malformed("missing huffman table"));
