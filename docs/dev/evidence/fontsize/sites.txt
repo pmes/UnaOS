@@ -74,3 +74,8 @@ tests/sizes_fuzz.rs     optimised, 20,000 cases for each of six faces, no panic,
                         2,183, the clock was over: the rest NOT RUN.
 tests/shipped_same.rs   the eight hashes of each of the four tree faces are those recorded on 48f9cd707. By hand: the same
                         hashes over the 295 host faces, before and after, byte for byte the same file.
+The crate's suite       at 220b4d14f, optimised, with no network: 91 passed, 1 failed, 1 ignored. The failure
+                        (tests/raster.rs coverage_integrates_to_the_outline_area) is the same, with the same numbers, on
+                        48f9cd707: QUEUE KATRASTERSHARE. Tests whose files are not on the host print SKIP.
+Kernel type check       at the same sources: x86_64 with wc, and the arm-pi-image leg (a placeholder stood in for the
+                        user blob, which a check does not run).

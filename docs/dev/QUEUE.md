@@ -634,6 +634,8 @@ file lists JOBS, ranked, and a ledger row that is a record rather than a job sta
 
 · NEW 2026-12-29 (`exec-fontsize`, LEDGER SR10614) MARKRUN — by reading: tens of thousands of combining marks on one letter, in the TEXT, with a good font: each mark looks back for its base (`ot.rs` `mark_to_base_or_lig`) and Arabic joining looks both ways (`complex.rs`), quadratic in the run. Owed: remember the last base, as HarfBuzz does.
 
+· NEW 2026-12-29 (`exec-fontsize`, LEDGER SR10610) KATRASTERSHARE — font_core `tests/raster.rs` `coverage_integrates_to_the_outline_area` is red on this build host, on 48f9cd707 the same as after SR10610 (213 glyphs, 19 overlapping, the bar is one in twenty): the host's DejaVu and Liberation files differ from the test's digests, so only the tree's variable faces, whose contours overlap, are left in the count. Owed: count overlap for the static faces only.
+
 · NEW 2026-12-29 STRIAEXPORTLOGOUT (the join of `exec-striacut`, SR10301) — Log Out with an export running: the kernel's exporter removed the unfinished file and told the person at the next login (SR10298). The export is now STRIA.ELF's: the program ends with the session, the unfinished file stays under its final name, and nothing is said. Owed in user-stria `export.rs`: write to `<out>.new` and take the name at the end, and an end that is told to stop.
  ✓ FIXED-UNFLOWN 2026-12-29 (LEDGER SR10547, `SYS_WIN_SET_TITLE`) STRIATITLE (`exec-striacut`, SR10301) — no call lets a program set its window's title, so Stria writes the file's name in its bar; the kernel Player's title bar said `Player - <file>`, the editor's `NLE - <stem>`. Owed: a title verb (una-abi, by permission).
 
