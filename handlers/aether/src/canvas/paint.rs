@@ -36,6 +36,8 @@ pub struct Bitmap {
     pub w: usize,
     pub h: usize,
     pub rgba: Rc<Vec<u8>>,
+    /// SR2019: it holds what the page may show and not read.
+    pub theirs: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

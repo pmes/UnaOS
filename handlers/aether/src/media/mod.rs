@@ -320,6 +320,16 @@ pub fn cache_path(src: &str) -> PathBuf {
     cache_dir().join(h.iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
 
+/// SR2019: beside a film in the cache, that it came from another origin than its address says: the cache outlives the program.
+fn elsewhere(dest: &Path) -> PathBuf {
+    dest.with_extension("elsewhere")
+}
+
+/// Whether the film in `node` is not the page's to read (`images::whose`). What a MediaSource plays the page gave it.
+pub fn theirs(node: &NodeRef) -> bool {
+    with_element(node, |e| (e.mse.is_some(), e.src.clone())).is_none_or(|(mse, src)| !mse && (crate::images::theirs(&src) || is_remote(&src) && elsewhere(&cache_path(&src)).exists()))
+}
+
 pub fn is_remote(src: &str) -> bool {
     let l = src.to_ascii_lowercase();
     l.starts_with("http://") || l.starts_with("https://")
@@ -369,6 +379,10 @@ pub fn fetch_to_cache(src: &str, dest: &Path, chunk: u64, ctx: crate::security::
             .send()
             .map_err(|e| format!("{src}: {e}"))?;
         rep.requests += 1;
+        let origin = crate::security::origin::Origin::of;
+        if !origin(src).same_origin(&origin(&resp.url().to_string())) {
+            std::fs::write(elsewhere(dest), "").map_err(|e| e.to_string())?;
+        }
         let status = resp.status().as_u16();
         match status {
             206 => {

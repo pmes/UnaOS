@@ -321,7 +321,8 @@ pub const SERIALIZE: &str = r#"
     var bitmapBytes = function (b) {
         var c = new OffscreenCanvas(b.width, b.height).getContext('2d');
         c.drawImage(b, 0, 0);
-        return c.getImageData(0, 0, b.width, b.height).data;
+        try { return c.getImageData(0, 0, b.width, b.height).data; }
+        catch (e) { throw err('An ImageBitmap of another origin'); } // SR2019
     };
     // AETHERWORKERS (SR123): `xp` (optional) maps each transferred MessagePort to its index in the message's
     // port list; such a port serializes as `{t:'P', x}` and `de(text, ports)` answers `ports[x]`. Without `xp`

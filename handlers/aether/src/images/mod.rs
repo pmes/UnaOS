@@ -1,3 +1,5 @@
+pub mod whose;
+pub use whose::theirs;
 use html_core::url;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -462,7 +464,7 @@ pub fn request_lazy(abs: &str) {
             return;
         }
     }
-    let key = abs.to_string(); let ctx = crate::security::RequestContext::for_subresource("image", true); let me = std::thread::current().id(); let blob = url.starts_with("blob:").then(|| blob_bytes(&url)); // AETHERCONTENTEDITABLEBLOB (SR1271): a blob: url's bytes come from the store (this realm's origin), decoded on the same off-thread road
+    let key = abs.to_string(); let asked = key.clone(); let ctx = crate::security::RequestContext::for_subresource("image", true); let me = std::thread::current().id(); let blob = url.starts_with("blob:").then(|| blob_bytes(&url)); // AETHERCONTENTEDITABLEBLOB (SR1271): a blob: url's bytes come from the store (this realm's origin), decoded on the same off-thread road
     std::thread::Builder::new()
         .name("aether-lazy-img".into())
         .spawn(move || {
@@ -470,6 +472,7 @@ pub fn request_lazy(abs: &str) {
             let fetched = if let Some(b) = blob { b } else { (|| -> Result<Vec<u8>, String> {
                 let client = crate::net::blocking_client_builder(ctx).build().map_err(|e| e.to_string())?;
                 let mut resp = client.get(&url).send().map_err(|e| e.to_string())?;
+                whose::came_from(&asked, &resp.url().to_string());
                 let status = resp.status().as_u16();
                 if !(200..300).contains(&status) {
                     return Err(format!("HTTP {status}"));

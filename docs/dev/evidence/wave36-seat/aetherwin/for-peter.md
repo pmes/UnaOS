@@ -1,4 +1,4 @@
-# New tabs, and five ways a web page could learn what it should not
+# New tabs, and ways a web page could learn what it should not
 
 ## What works now
 
@@ -15,6 +15,11 @@
 - **A page could read parts of another site's text** by loading it as a program and reading the error.
 - **An advertisement inside a page could read the whole address of that page**, with everything after the question mark.
 
+- **A web page could make the player open a film on this computer** and look at its pictures, and could tell which other files are
+  there. It could also learn the name of your home folder from the player's error.
+- **A web page could read any picture or film of another site**, as you see it when you are signed in there.
+- **When a page did not load, the page that says so could run a program** that was hidden in the address.
+
 These were found by a second check of the browser against the standard. Nobody is known to have used them.
 
 ## For you to decide
@@ -30,6 +35,9 @@ One new line can appear at the bottom of the window, once for each page. The wor
 - A page that opens an empty window and writes into it, as some do for printing, shows you nothing.
 - Some windows of advertisements in locked frames are refused, where Chromium opens them locked.
 - A link that runs a script or shows data made by the page itself opens nothing when it asks for a new tab.
+- A page that edits pictures from another site may say that it cannot read them, also where that site allows it. Chromium asks the
+  other site; Aether does not do that yet.
+- A page can take the tab only to web addresses. Chromium also lets it show data that the page itself made.
 - Shift and a click give a tab, not a second window. Aether has one window.
 
 ## What does not work yet
