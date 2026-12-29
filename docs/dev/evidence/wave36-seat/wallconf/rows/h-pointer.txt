@@ -1,0 +1,27 @@
+## UI Events, CSSOM View (hit testing), HTML 6.6 (focus): a click reaches the document drawn under the pointer, and no other hears of it,
+## whatever moved, covered, scaled or scrolled the frame; the next key goes to the document that was clicked.
+#* SRC: {A} ;; {B}
+#* HOW: as it is ;; page scrolled ;; moved by script ;; covered ;; covered, let through ;; two on one place ;; second on top ;; transform moved ;; transform doubled ;; transform turned ;; zoomed ;; in a scrolled box ;; cut by its box ;; hidden ;; not displayed ;; seen through ;; pointer-events none ;; fixed ;; round corner ;; its own content scrolled ;; clip-path ;; inert ;; in a dialog
+#@ /top
+<!doctype html><title>top</title>{LIB}<style>body{margin:0;height:3000px}iframe{border:0;width:200px;height:100px;display:block;position:absolute;left:100px;top:100px}#cover{position:absolute;left:100px;top:100px;width:200px;height:100px;display:none}</style>
+<div id=box><iframe id=i src="{SRC}/f?one"></iframe></div><iframe id=j style="display:none" src="{SRC}/f?two"></iframe><div id=cover></div><dialog id=dia></dialog>
+<script>
+var log = []; ['mousedown', 'click', 'keydown'].forEach(function (t) { addEventListener(t, function (e) { if (e.isTrusted) say(t + ' at the page: ' + (e.target.id || e.target.nodeName) + (t === 'keydown' ? ' ' + e.key : '')) }, true) });
+var S = i.style, H = { 'as it is': function () {}, 'page scrolled': function () { S.top = '600px'; scrollTo(0, 500) }, 'moved by script': function () { S.left = '180px'; S.top = '130px' }, 'covered': function () { cover.style.display = 'block' }, 'covered, let through': function () { cover.style.display = 'block'; cover.style.pointerEvents = 'none' },
+    'two on one place': function () { j.style.display = 'block' }, 'second on top': function () { j.style.display = 'block'; S.zIndex = 5 }, 'transform moved': function () { S.transform = 'translate(60px, 20px)' }, 'transform doubled': function () { S.transformOrigin = '0 0'; S.transform = 'scale(2)' }, 'transform turned': function () { S.transform = 'rotate(180deg)' }, 'zoomed': function () { S.zoom = '2'; S.left = '50px'; S.top = '50px' },
+    'in a scrolled box': function () { box.style.cssText = 'position:absolute;left:100px;top:100px;width:250px;height:150px;overflow:auto'; S.position = 'static'; S.marginTop = '300px'; box.scrollTop = 250 }, 'cut by its box': function () { box.style.cssText = 'position:absolute;left:100px;top:100px;width:30px;height:20px;overflow:hidden'; S.position = 'static' },
+    'hidden': function () { S.visibility = 'hidden' }, 'not displayed': function () { S.display = 'none' }, 'seen through': function () { S.opacity = '0' }, 'pointer-events none': function () { S.pointerEvents = 'none' }, 'fixed': function () { S.position = 'fixed'; scrollTo(0, 400) }, 'round corner': function () { S.borderRadius = '100px' }, 'its own content scrolled': function () { i.contentWindow.postMessage('scroll', '*') },
+    'clip-path': function () { S.clipPath = 'inset(0 0 60px 0)' }, 'inert': function () { i.inert = true }, 'in a dialog': function () { dia.showModal() } };
+</script>
+#@ /f
+<!doctype html><title>frame</title>{LIB}<style>body{margin:0;height:1000px}</style><script>
+var n = location.search.slice(1); ['mousedown', 'click', 'keydown'].forEach(function (t) { addEventListener(t, function (e) { if (e.isTrusted) say(t + ' at frame ' + n + ': ' + (t === 'keydown' ? e.key : e.clientX + ',' + e.clientY + ' ' + e.pageY)) }, true) });
+addEventListener('message', function (e) { if (e.data === 'scroll') scrollTo(0, 70) })</script>
+#! eval H['{HOW}']()
+#! click 150 160
+#! key a
+#! click 220 145
+#! key b
+#! click 500 400
+#! key c
+#! click 105 103

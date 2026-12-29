@@ -1,0 +1,40 @@
+## HTML 7.1.4-7.1.7 (embedder policies), 7.5 (X-Frame-Options), CSP 6.4.2 (frame-ancestors), Fetch 3.7 (CORP): which documents
+## a page may show. A frame that is shown says so; the page is told the same of each.
+#* PAGE: X-None: 1 ;; Cross-Origin-Embedder-Policy: require-corp ;; Cross-Origin-Embedder-Policy: credentialless ;; Content-Security-Policy: frame-src 'self' ;; Content-Security-Policy: default-src 'unsafe-inline' {B}
+#@ /top | {PAGE}
+<!doctype html><title>top</title>{LIB}<script>
+var L = ['/plain', '/coep', '/corp', '/coepcorp', '/deny', '/same', '/all', '/two', '/anc-none', '/anc-self', '/anc-page', '/anc-other', '/anc-star', '/anc-over', '/ro'], left = 0;
+var todo = []; ['{B}', '{A}'].forEach(function (o) { L.forEach(function (p) { todo.push(o + p) }) });
+function next() { if (!todo.length) return; var u = todo.shift(), f = document.createElement('iframe'); f.src = u; f.onload = function () { say(u + ' to the page: ' + (f.contentDocument === null ? 'loaded, closed' : 'loaded, open ' + f.contentDocument.title)); setTimeout(function () { f.remove(); next() }, 30) }; document.body.appendChild(f) }
+addEventListener('load', next); row('isolated', function () { return crossOriginIsolated }); row('shared memory', function () { return typeof SharedArrayBuffer });
+</script>
+#@ /plain
+<title>f</title>{LIB}<script>say(origin + location.pathname + ' is: shown')</script>
+#@ /coep | Cross-Origin-Embedder-Policy: require-corp
+<title>f</title>{LIB}<script>say(origin + location.pathname + ' is: shown')</script>
+#@ /corp | Cross-Origin-Resource-Policy: cross-origin
+<title>f</title>{LIB}<script>say(origin + location.pathname + ' is: shown')</script>
+#@ /coepcorp | Cross-Origin-Embedder-Policy: require-corp | Cross-Origin-Resource-Policy: cross-origin
+<title>f</title>{LIB}<script>say(origin + location.pathname + ' is: shown')</script>
+#@ /deny | X-Frame-Options: DENY
+<title>f</title>{LIB}<script>say(origin + location.pathname + ' is: shown')</script>
+#@ /same | X-Frame-Options: sameorigin
+<title>f</title>{LIB}<script>say(origin + location.pathname + ' is: shown')</script>
+#@ /all | X-Frame-Options: ALLOWALL
+<title>f</title>{LIB}<script>say(origin + location.pathname + ' is: shown')</script>
+#@ /two | X-Frame-Options: DENY, SAMEORIGIN
+<title>f</title>{LIB}<script>say(origin + location.pathname + ' is: shown')</script>
+#@ /anc-none | Content-Security-Policy: frame-ancestors 'none'
+<title>f</title>{LIB}<script>say(origin + location.pathname + ' is: shown')</script>
+#@ /anc-self | Content-Security-Policy: frame-ancestors 'self'
+<title>f</title>{LIB}<script>say(origin + location.pathname + ' is: shown')</script>
+#@ /anc-page | Content-Security-Policy: frame-ancestors {A}
+<title>f</title>{LIB}<script>say(origin + location.pathname + ' is: shown')</script>
+#@ /anc-other | Content-Security-Policy: frame-ancestors {C}
+<title>f</title>{LIB}<script>say(origin + location.pathname + ' is: shown')</script>
+#@ /anc-star | Content-Security-Policy: frame-ancestors *
+<title>f</title>{LIB}<script>say(origin + location.pathname + ' is: shown')</script>
+#@ /anc-over | Content-Security-Policy: frame-ancestors {A} | X-Frame-Options: DENY
+<title>f</title>{LIB}<script>say(origin + location.pathname + ' is: shown')</script>
+#@ /ro | Content-Security-Policy-Report-Only: frame-ancestors 'none'
+<title>f</title>{LIB}<script>say(origin + location.pathname + ' is: shown')</script>

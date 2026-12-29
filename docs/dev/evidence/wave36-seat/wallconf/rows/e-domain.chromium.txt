@@ -1,0 +1,22 @@
+a frame of null is: 
+a frame of null reaches up: SecurityError
+a frame of null sets "localhost": SecurityError
+a frame of null sets "one.site.localhost": SecurityError
+a frame of null sets "site.localhost": SecurityError
+a frame of {D1} is: one.site.localhost
+a frame of {D1} reaches up: top
+a frame of {D1} sets "localhost": SecurityError
+a frame of {D1} sets "one.site.localhost": no error
+a frame of {D1} sets "site.localhost": no error
+its own frame after: frame
+the page is: one.site.localhost
+the page origin: {D1}
+the page sets "": SecurityError
+the page sets "127.0.0.1": SecurityError
+the page sets "LOCALHOST": SecurityError
+the page sets "localhost": SecurityError
+the page sets "one.site.localhost": no error
+the page sets "other.localhost": SecurityError
+the page sets "site.localhost": no error
+the page sets "x.one.site.localhost": SecurityError
+the sandboxed one after: SecurityError

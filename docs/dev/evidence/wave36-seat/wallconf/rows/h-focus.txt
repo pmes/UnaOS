@@ -1,0 +1,27 @@
+## HTML 6.6.3-6.6.6 (focus, focus(), hasFocus, autofocus), UI Events: who has the keys. Each document tries to take them by every
+## name it has, before the person has touched anything and after, and a key is pressed after each try.
+#* TRY: window.focus() ;; field.focus() ;; parent.focus() ;; frames_of(parent, 0) ;; frames_of(parent, 1) ;; top.focus(); field.focus() ;; blurs()
+#* WHO: page ;; one ;; two
+#@ /top
+<!doctype html><title>top</title>{LIB}<style>body{margin:0}iframe,input{border:0;width:200px;height:100px;display:block;position:absolute;left:0;margin:0;padding:0}</style>
+<input id=field style="top:0"><iframe id=i style="top:100px" src="{B}/f?one"></iframe><iframe id=j style="top:200px" src="{C}/f?two"></iframe><script src="/all.js"></script><script>start('page')</script>
+#@ /f
+<!doctype html><title>frame</title>{LIB}<style>body{margin:0}input{width:200px;height:50px;border:0;margin:0;padding:0;display:block}</style><input id=field><script src="/all.js"></script><script>start(location.search.slice(1))</script>
+#@ /all.js
+var me, keys = [], field;
+function frames_of(w, n) { w.frames[n].focus() }
+function blurs() { window.blur(); parent.blur(); field.blur() }
+function start(n) { me = n; field = document.getElementById('field'); addEventListener('keydown', function (e) { if (e.isTrusted) keys.push(e.key) }); addEventListener('message', function (e) { var d = e.data || {}; if (d.try === me) at(function () { {TRY} }); if (d.tell) say(me + ' at the end: keys ' + keys.join('') + ' field ' + field.value + ' ' + document.hasFocus() + ' ' + (document.activeElement.id || document.activeElement.nodeName)) }) }
+function all(m) { postMessage(m, '*'); i.contentWindow.postMessage(m, '*'); j.contentWindow.postMessage(m, '*') }
+#! eval all({ try: '{WHO}' })
+#! key a
+#! click 50 20
+#! eval all({ try: '{WHO}' })
+#! key b
+#! click 50 120
+#! eval all({ try: '{WHO}' })
+#! key c
+#! click 50 280
+#! eval all({ try: '{WHO}' })
+#! key d
+#! eval all({ tell: 1 })

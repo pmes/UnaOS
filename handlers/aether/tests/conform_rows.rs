@@ -120,10 +120,15 @@ fn serve(p: &Arc<Pages>, listeners: Vec<TcpListener>) {
                 let mut b = [0u8; 16384];
                 let n = s.read(&mut b).unwrap_or(0);
                 let path = String::from_utf8_lossy(&b[..n]).split(' ').nth(1).unwrap_or("/").to_string();
-                let (status, headers, body) = p.answer(&path).map_or(("404 Not Found", Vec::new(), String::new()), |(h, b)| ("200 OK", h, b));
-                let headers: String = headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
-                let kind = if path.ends_with(".js") { "text/javascript" } else { "text/html" };
-                let _ = write!(s, "HTTP/1.1 {status}\r\n{headers}Content-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                let (headers, body) = p.answer(&path).unwrap_or_else(|| (vec![("Status".into(), "404".into())], String::new()));
+                let status = headers.iter().find(|h| h.0 == "Status").map_or("200", |h| &h.1);
+                let headers: String = headers.iter().filter(|h| h.0 != "Status").map(|(k, v)| format!("{k}: {v}\r\n")).collect();
+                let kind = match path.rsplit('.').next() {
+                    Some("js") => "text/javascript",
+                    Some("svg") => "image/svg+xml",
+                    _ => "text/html",
+                };
+                let _ = write!(s, "HTTP/1.1 {status} x\r\n{headers}Content-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             }
         });
     }
@@ -166,6 +171,7 @@ fn show(name: &str, text: &str) -> Vec<String> {
         aether::security::set_document_headers(&url, &headers);
         e.load_html(&url, &html, true);
         quiet(&mut e);
+        let mut gone = None;
         for step in &p.steps {
             let (verb, rest) = step.split_once(' ').unwrap();
             let point = || rest.split_once(' ').map(|(x, y)| (x.parse().unwrap(), y.parse().unwrap())).unwrap();
@@ -191,9 +197,11 @@ fn show(name: &str, text: &str) -> Vec<String> {
                 }
             }
             quiet(&mut e);
+            // What a shell would do: an answer of 204 leaves the page there.
+            gone = gone.or(e.take_pending_nav().map(|n| n.url.strip_prefix("http://").and_then(|u| u.find('/').map(|i| u[i..].to_string())).unwrap_or(n.url)).filter(|u| !p.answer(u).is_some_and(|a| a.0.iter().any(|h| h.1 == "204"))));
         }
-        let said = match e.take_pending_nav() {
-            Some(n) => format!("TOP GONE {}", n.url.strip_prefix("http://").and_then(|u| u.find('/').map(|i| &u[i..])).unwrap_or(&n.url)),
+        let said = match gone {
+            Some(url) => format!("TOP GONE {url}"),
             None => eval(&mut e, "out.join('\\n')"),
         };
         let said = p.hosts.iter().fold(said, |s, (k, v)| s.replace(v.as_str(), &format!("{{{k}}}")));
@@ -206,11 +214,12 @@ fn show(name: &str, text: &str) -> Vec<String> {
     out
 }
 
-/// Lines by what is before their first `: `; those that have no such thing by themselves.
+/// Lines by what is before the first `: ` (after the variant); those that have no such thing by themselves.
 fn by_name(lines: impl Iterator<Item = String>) -> BTreeMap<String, Vec<String>> {
     let mut m: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for l in lines {
-        let (k, v) = l.split_once(": ").map_or((l.clone(), String::new()), |(k, v)| (k.into(), v.into()));
+        let said = l.rfind(" | ").map_or(0, |i| i + 3);
+        let (k, v) = l[said..].find(": ").map_or((l.clone(), String::new()), |i| (l[..said + i].into(), l[said + i + 2..].into()));
         let e = m.entry(k).or_default();
         if e.last() != Some(&v) {
             e.push(v); // told twice is told
@@ -491,4 +500,90 @@ const FILES: &[&str] = &["import()*", "module", "script", "the script *", "a fil
 #[ignore = "LEDGER SR2044: a page of the web runs a file of this computer as a script, and reads one that is JSON"]
 fn e_a_file_is_no_script_of_the_web() {
     finding(rows!("e-file"), FILES);
+}
+
+/// E. HTML 7.1.1, 7.1.6: about:, srcdoc, blob: and data: documents: whose origin and whose policies they have.
+#[test]
+fn e_a_document_without_an_address_is_its_makers() {
+    as_chromium(
+        rows!("e-documents"),
+        &[
+            ("* ancestors", "TypeError", "`ancestorOrigins` is not there: it tells nothing"),
+            ("* isolated", "undefined", "`crossOriginIsolated` is not there, and no document is"),
+            ("page * base", "about:*", "the page's own frame does not know the page's base: a fault of its own, of one origin"),
+            ("page * cookie", "", "a frame of the page's own origin is told of no cookie: stricter"),
+        ],
+        &["* data secure", "frame * base"],
+    );
+}
+
+#[test]
+#[ignore = "LEDGER SR2048: a data: document says that it is a secure context (HTML 8.1.3.5)"]
+fn e_a_data_document_is_not_secure() {
+    finding(rows!("e-documents"), &["* data secure"]);
+}
+
+#[test]
+#[ignore = "LEDGER SR2049: a document that a frame of another site makes is told the whole address of the page around it"]
+fn e_a_frames_document_is_not_told_the_pages_address() {
+    finding(rows!("e-documents"), &["frame * base"]);
+}
+
+/// E. HTML 7.1.4: `document.domain`.
+#[test]
+fn e_a_domain_opens_nothing() {
+    as_chromium(rows!("e-domain"), &[("* sets \"*site.localhost\"", "SecurityError", "refused with an error where Chromium changes nothing without one"), ("a frame of {D1} is", "", "an inline frame of the page's own origin is told no host")], &[]);
+}
+
+/// E. HTML 7.3.1.4, 7.4.6: what goes along, and what is told, when a frame goes from one origin to another.
+#[test]
+fn e_a_frame_that_moves_on_leaves_nothing() {
+    as_chromium(
+        rows!("e-name"),
+        &[
+            ("* entries", "", "no frame is in the page's resource entries: stricter"),
+            ("* ancestors", "none here", "it tells nothing"),
+            ("* referrer", "", "a frame's document is told no referrer: stricter"),
+            ("*where=secret navigation", "[[0,\"navigate\"]]", "nor that it was sent on"),
+            ("*arrived name", "given", "the name one site gave the window does not go to the next: stricter"),
+            ("the name in what the page put there", "given", "nor to the page"),
+        ],
+        &[],
+    );
+}
+
+/// E. HTML 7.1.4 to 7.1.7, 7.5, CSP 6.4.2: which documents a page may show.
+#[test]
+fn e_a_document_is_shown_where_it_may_be() {
+    as_chromium(
+        rows!("e-embed"),
+        &[("* | isolated", "ReferenceError", "`crossOriginIsolated` is not there"), ("* | shared memory", "function", "the constructor is there; what it makes is sent to nobody (c-clone: 'shared buffer sent')")],
+        COEP,
+    );
+}
+
+const COEP: &[&str] = &["Cross-Origin-Embedder-Policy: * is", "Cross-Origin-Embedder-Policy: * to the page"];
+
+#[test]
+#[ignore = "LEDGER SR2047: a page's Cross-Origin-Embedder-Policy is not kept (HTML 7.1.7.3)"]
+fn e_an_embedder_policy_is_kept() {
+    finding(rows!("e-embed"), COEP);
+}
+
+/// F. A, C and D among seven documents, three deep.
+#[test]
+fn f_three_deep() {
+    let apart = "two documents of one origin in different engines do not reach each other: stricter";
+    let of = |own: &str| ["page", "e", "b", "b2", "c", "a2", "d"].map(|n| format!("{n} {}", if n == own { "*" } else { "SecurityError" })).join(", ");
+    let (page, a2, b, b2) = (of("page"), of("a2"), of("b"), of("b2"));
+    let ours = [("* ancestors", "none here", "it tells nothing"), ("page reads *", page.as_str(), apart), ("a2 reads *", &a2, apart), ("b reads *", &b, apart), ("b2 reads *", &b2, apart)];
+    as_chromium(rows!("f-nested"), &ours, NOBODYS);
+}
+
+const NOBODYS: &[&str] = &["d sends *", "e sends *"];
+
+#[test]
+#[ignore = "LEDGER SR2046: two documents of nobody's origin, in different sites' frames, send each other elsewhere (HTML 7.4.2.1)"]
+fn f_nobodys_documents_do_not_send_each_other() {
+    finding(rows!("f-nested"), NOBODYS);
 }

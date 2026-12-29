@@ -1,0 +1,10 @@
+## HTML 7.1.4 (document.domain): a page on a host under another, its own frame, a sandboxed one: what may be set and what it changes.
+## (Aether asks the system for names under .localhost, so nothing here is fetched but the page itself; two hosts of one site that
+## both set it stay closed to each other in Chromium 158: its documents are kept by origin and not by site.)
+#@ /top
+<!doctype html><title>top</title>{LIB}<iframe id=own srcdoc="{attr:/f}"></iframe><iframe id=box sandbox="allow-scripts" srcdoc="{attr:/f}"></iframe><script>
+var V = ['', 'localhost', 'one.site.localhost', 'site.localhost', 'other.localhost', 'x.one.site.localhost', 'LOCALHOST', '127.0.0.1'];
+function sets(n) { V.forEach(function (v) { row(n + ' sets "' + v + '"', function () { document.domain = v; return 'no error' }) }); row(n + ' is', function () { return document.domain }); row(n + ' origin', function () { return origin }) }
+addEventListener('load', function () { sets('the page'); row('its own frame after', function () { return own.contentWindow.document.title }); row('the sandboxed one after', function () { return box.contentWindow.document.title }) })</script>
+#@ /f
+<!doctype html><title>frame</title>{LIB}<script>['localhost', 'site.localhost', 'one.site.localhost'].forEach(function (v) { row('a frame of ' + origin + ' sets "' + v + '"', function () { document.domain = v; return 'no error' }) }); row('a frame of ' + origin + ' is', function () { return document.domain }); row('a frame of ' + origin + ' reaches up', function () { return parent.document.title })</script>

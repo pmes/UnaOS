@@ -1,7 +1,7 @@
 """Measures the rows in rows/*.txt in Chromium, on loopback alone:  sealed.sh python3 conform.py rows/a.txt ... > (writes rows/a.chromium.txt)
-A row file: '#@ /path | Header: value' begins a page (the first one is the top page), '#! verb args' is a step done once the pages are quiet:
+A row file: '#@ /path | Header: value' begins a page (the first one is the top page; the header Status is the answer's number), '#! verb args' is a step done once the pages are quiet:
 click x y, move x y, key k, eval js; '#* NAME: a ;; b' runs all of it once for each value of {NAME}.  In a page {LIB} is lib.js, {A} {B} {C} are origins of three sites, {S} another port of {A}'s,
-{D1} {D2} two hosts of one site, {ROWS} the directory of these files, {attr:/p} page /p as an attribute's text, {data:/p} the same as a data: address.
+{D1} {D2} two hosts of one site (a file with -domain in its name is shown from {D1}), {ROWS} the directory of these files, {attr:/p} page /p as an attribute's text, {data:/p} the same as a data: address.
 handlers/aether/tests/conform_rows.rs reads the same files the same way and compares."""
 import sys,os,re,time,threading,http.server,html,urllib.parse
 HERE=os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0,os.path.join(HERE,'..','aetherrealm')); sys.path.insert(0,os.environ.get('CDP',HERE))
@@ -28,9 +28,9 @@ def expand(pages,s):
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(s,*a): pass
     def do_GET(s):
-        p=PAGES.get(s.path.split('?')[0]); s.send_response(200 if p else 404)
-        for h in (p[0] if p else []): k,v=h.split(': ',1); s.send_header(k,expand(PAGES,v))
-        b=(expand(PAGES,p[1]) if p else '').encode(); s.send_header('Content-Type','text/javascript' if s.path.endswith('.js') else 'text/html'); s.send_header('Content-Length',str(len(b))); s.end_headers(); s.wfile.write(b)
+        p=PAGES.get(s.path.split('?')[0]); hs=[h.split(': ',1) for h in (p[0] if p else ['Status: 404'])]; s.send_response(int(dict(hs).get('Status',200)))
+        for k,v in hs: s.send_header(k,expand(PAGES,v)) if k!='Status' else None
+        b=(expand(PAGES,p[1]) if p else '').encode(); s.send_header('Content-Type',{'js':'text/javascript','svg':'image/svg+xml'}.get(s.path.split('.')[-1],'text/html')); s.send_header('Content-Length',str(len(b))); s.end_headers(); s.wfile.write(b)
 def servers():
     v=[http.server.ThreadingHTTPServer(('127.0.0.1',0),H)]; P=v[0].server_port
     v+=[http.server.ThreadingHTTPServer((h,P),H) for h in ('127.0.0.2','127.0.0.3')]; v.append(http.server.ThreadingHTTPServer(('127.0.0.1',0),H))
