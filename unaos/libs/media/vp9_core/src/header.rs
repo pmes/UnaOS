@@ -9,6 +9,7 @@
 
 use crate::bits::BitReader;
 use crate::bool_decoder::BoolDecoder;
+use crate::budget::MAX_FRAME_AREA;
 use crate::consts::*;
 use crate::probs::FrameContext;
 use crate::{Error, Result};
@@ -331,6 +332,9 @@ pub fn parse_uncompressed(data: &[u8], st: &mut HeaderState) -> Result<FrameHead
             }
         }
     }
+    if h.width as u64 * h.height as u64 > MAX_FRAME_AREA {
+        return Err(Error::Invalid("frame past the highest level"));
+    }
     // tile_info (§6.2.13).
     let mi_cols = (h.width + 7) >> 3;
     let sb64_cols = (mi_cols + 7) >> 3;
@@ -358,9 +362,6 @@ pub fn parse_uncompressed(data: &[u8], st: &mut HeaderState) -> Result<FrameHead
     }
     if h.compressed_size == 0 {
         return Err(Error::Invalid("header_size_in_bytes is 0"));
-    }
-    if h.width == 0 || h.height == 0 {
-        return Err(Error::Invalid("frame size"));
     }
     Ok(h)
 }

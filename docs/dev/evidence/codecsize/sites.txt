@@ -142,3 +142,44 @@ time has to count frames.
 Divisions: scale by the frame's own sides (at least 1), restoration units (64 or more), denominators 9..16, grain (now rising), DC by w + h.
 READ: every file of src/ but tables.rs: obu.rs, bits.rs, symbol.rs and cdf.rs (entropy), decode.rs, modeinfo.rs, mvpred.rs, predict.rs, inter.rs,
 transform.rs, loopfilter.rs, cdef.rs, restoration.rs, superres.rs, filmgrain.rs, image.rs, refs.rs, avif.rs, budget.rs.
+
+## vp9_core (STRIA.ELF, and the host's gneiss_pal. No kernel link)
+
+Budget { max_pixels, max_bytes }, DEFAULT the area of level 6.2 (35,651,584) and 1.5 GiB. A refusal is Error::Unsupported(budget::OVER_BUDGET)
+(`Error::over_budget`). budget.rs `frame` counts, before the first buffer: three 16-bit planes in whole 64 blocks and the motion vectors, both
+segment maps, the records of each 8x8 unit, the picture given out; to it come the references and the frame before (one in several slots counted
+once). tests/budget_vp9.rs plays the film with the heap capped at its least budget (1.5 MB). A caller of `decode_frame` that keeps the frame it
+was handed counts that frame itself.
+
+header.rs parse_uncompressed  frame width x height      35,651,584, the luma picture size of levels 6 to 6.2, on both roads to a size, before the
+                                                        tile loops. was: 65,536 x 65,536 (SR2072, 12 GB from 94 bytes). NOT SURE: the level's
+                                                        limit on a side is not asked, the area only
+bool_decoder.rs overran       a partition's bits        a bit past the end is Truncated, asked after the compressed header and in every block
+                                                        (vpx_reader_has_error's rule). was: only the header asked; a tile read zeros for
+                                                        ever, a frame of 4,096 x 2,176 from 32 bytes
+decoder.rs decode             frames of a superframe    8 at most; the frame shown before is let go before the next. was: held and not said
+decoder.rs block records      one per 8x8 unit          room for all, taken fallibly. was: grown by doubling
+frame.rs, decoder.rs, lib.rs  buffers of a frame        all through `filled` or `with_room`
+decoder.rs decode_tiles       tile sizes                each in what is left; 4 rows, 256 columns at most, their starts by the frame's own
+decoder.rs refs               slots, format, ratio      empty slots, another depth or subsampling are refused; 2x and 1/16 a side
+                                                        (inter.rs ScaleFactors), asked of each block's reference
+decoder.rs block writes       samples past the frame    planes are whole 64 blocks, a block never leaves its superblock
+decoder.rs contexts           above arrays              16 past the whole superblocks
+decoder.rs segment ids        0..7                      from a tree of 8 leaves or a map of them; feature data clamped where read
+decoder.rs decode_coefs       tokens                    1,024 at most; probabilities are 1..255, so the Pareto row is in its table
+modeinfo.rs                   candidates                held to the frame and the tile; a block overhangs by 3 units at most, so each
+                                                        clamp's low end is under its high one
+decoder.rs read_mv            vectors                   refused past 2^14
+inter.rs                      samples past the reference  clamped into its crop; the window is at most 135 x 135. The convolution reads by `get`
+intra.rs                      edges                     above and left inside the decoded frame; arrays of 32 and 80
+transform.rs                  coefficients              i64 from 32 bits: at most 2^61 after both passes
+loopfilter.rs                 samples across an edge    8 each side, never on the frame's own edge; levels clamped 0..63
+probs.rs                      counts                    under 2^32 at the area above; every denominator asked for 0
+Block scratch (up to 72 KB) is taken infallibly; its size is the format's.
+Divisions: scale by the frame's sides (1 at least), probabilities (asked), DC by the block's side.
+READ: header.rs, bits.rs, bool_decoder.rs and probs.rs (entropy), decoder.rs, modeinfo.rs, intra.rs, inter.rs, transform.rs, loopfilter.rs, frame.rs,
+lib.rs, consts.rs, budget.rs; tables.rs for its dimensions.
+
+## `unsafe`
+
+None in the four cores or yuv_core: each has #![forbid(unsafe_code)].

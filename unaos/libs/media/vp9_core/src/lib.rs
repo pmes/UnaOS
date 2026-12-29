@@ -14,6 +14,7 @@
 //! | [`header`]        | §6.2 uncompressed header, §6.3 compressed header, Annex B index   |
 //! | [`probs`]         | §10.5 defaults, §8.4 backward adaptation                          |
 //! | [`modeinfo`]      | §6.4 mode info + §9.3 contexts, §6.4.22 MV prediction             |
+//! | [`budget`]        | what one decoder may hold (LEDGER SR10633)                        |
 //! | [`decoder`]       | §8 frame decode: refs, tiles, partitions, tokens, reconstruction  |
 //! | [`intra`]         | §8.5.1 intra prediction                                           |
 //! | [`inter`]         | §8.5.2 inter prediction, reference scaling, 8-tap filters         |
@@ -46,6 +47,7 @@ extern crate std;
 
 pub mod bits;
 pub mod bool_decoder;
+pub mod budget;
 pub mod consts;
 pub mod decoder;
 pub mod frame;
@@ -69,6 +71,13 @@ pub enum Error {
     Unsupported(&'static str),
 }
 
+impl Error {
+    /// The stream is in order and asks more than its caller's [`Budget`].
+    pub fn over_budget(&self) -> bool {
+        *self == Error::Unsupported(budget::OVER_BUDGET)
+    }
+}
+
 impl core::fmt::Display for Error {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -84,6 +93,7 @@ impl std::error::Error for Error {}
 
 pub type Result<T> = core::result::Result<T, Error>;
 
+pub use budget::Budget;
 pub use decoder::Decoder;
 pub use header::superframe_frames;
 
@@ -107,17 +117,17 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub fn from_buf(b: &frame::FrameBuf) -> Frame {
-        let crop = |p: usize| {
+    pub fn from_buf(b: &frame::FrameBuf) -> Result<Frame> {
+        let crop = |p: usize| -> Result<Vec<u16>> {
             let (w, h) = b.plane_size(p);
             let pl = &b.planes[p];
-            let mut v = Vec::with_capacity(w * h);
+            let mut v = budget::with_room(w * h)?;
             for r in 0..h {
                 v.extend_from_slice(&pl.data[r * pl.stride..r * pl.stride + w]);
             }
-            v
+            Ok(v)
         };
-        Frame {
+        Ok(Frame {
             width: b.width,
             height: b.height,
             render_width: b.render_width,
@@ -127,8 +137,8 @@ impl Frame {
             ss_y: b.ss_y,
             color_space: b.color_space,
             color_range: b.color_range,
-            planes: [crop(0), crop(1), crop(2)],
-        }
+            planes: [crop(0)?, crop(1)?, crop(2)?],
+        })
     }
 
     /// Width and height of plane `p`.

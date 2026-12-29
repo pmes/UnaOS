@@ -246,7 +246,7 @@ mod tests {
     /// A whole-pixel MV copies the reference block exactly.
     #[test]
     fn integer_mv_copies() {
-        let mut r = FrameBuf::new(64, 64, 1, 1, 8);
+        let mut r = FrameBuf::new(64, 64, 1, 1, 8).unwrap();
         for (i, v) in r.planes[0].data.iter_mut().enumerate() {
             *v = (i % 251) as u16;
         }

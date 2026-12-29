@@ -7,7 +7,8 @@
 //!
 //! `split = 1 + (((range - 1) * prob) >> 8)`; the window holds up to 64 bits, refilled a byte at a
 //! time. Past the end of the partition the decoder reads zero bytes (the reference decoder does the
-//! same) and remembers that it ran out, which the frame decoder reports as truncation.
+//! same) and counts them; a bit taken from them is truncation ([`BoolDecoder::overran`]), which the
+//! frame decoder asks after the compressed header and after every block.
 
 pub struct BoolDecoder<'a> {
     data: &'a [u8],
@@ -17,7 +18,8 @@ pub struct BoolDecoder<'a> {
     /// Number of valid bits in `value` beyond the top 8.
     count: i32,
     range: u32,
-    overran: bool,
+    /// Bits of `value` that are zeros from past the end.
+    padding: i32,
 }
 
 impl<'a> BoolDecoder<'a> {
@@ -26,7 +28,7 @@ impl<'a> BoolDecoder<'a> {
         if data.is_empty() {
             return Err(crate::Error::Truncated);
         }
-        let mut d = BoolDecoder { data, pos: 0, value: 0, count: -8, range: 255, overran: false };
+        let mut d = BoolDecoder { data, pos: 0, value: 0, count: -8, range: 255, padding: 0 };
         d.fill();
         if d.read(128) {
             return Err(crate::Error::Invalid("bool decoder marker bit set"));
@@ -44,10 +46,8 @@ impl<'a> BoolDecoder<'a> {
                     *b
                 }
                 None => {
-                    if self.pos >= self.data.len() + 8 {
-                        self.overran = true;
-                    }
-                    self.pos += 1;
+                    // A caller that does not ask `overran` cannot make this overflow.
+                    self.padding = self.padding.saturating_add(8);
                     0
                 }
             };
@@ -108,9 +108,10 @@ impl<'a> BoolDecoder<'a> {
         }
     }
 
-    /// True once the decoder has read well past the end of its partition (corrupt or truncated).
+    /// True once a bit past the end of the partition was needed (the reference decoder's vpx_reader_has_error).
     pub fn overran(&self) -> bool {
-        self.overran
+        // The window is filled when it is next read, so `count` alone may be under 0 with bytes left.
+        self.padding > 0 && self.count < self.padding
     }
 
     /// diff_update_prob (§6.3.5): with probability 252 a delta follows, coded sub-exponentially and

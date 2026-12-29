@@ -10,6 +10,7 @@
 //! decoder, a chunk presents at most one picture — its last frame, when that frame is shown.
 
 use crate::bool_decoder::BoolDecoder;
+use crate::budget::{self, Budget, filled, with_room};
 use crate::consts::*;
 use crate::frame::{FrameBuf, Mv, MvRef};
 use crate::header::{self, CompressedHeader, FrameHeader, HeaderState, Segmentation};
@@ -23,7 +24,6 @@ use crate::transform;
 use crate::{Error, Frame, Result};
 use alloc::boxed::Box;
 use alloc::sync::Arc;
-use alloc::vec;
 use alloc::vec::Vec;
 
 /// A VP9 decoder: feed it chunks (a WebM block / MP4 sample / IVF frame) in decode order.
@@ -44,6 +44,7 @@ pub struct Decoder {
     intra_only: bool,
     started: bool,
     counts: Box<Counts>,
+    budget: Budget,
 }
 
 impl Default for Decoder {
@@ -53,8 +54,15 @@ impl Default for Decoder {
 }
 
 impl Decoder {
+    /// A decoder held to [`Budget::DEFAULT`].
     pub fn new() -> Decoder {
+        Self::with_budget(Budget::DEFAULT)
+    }
+
+    /// A decoder that never holds more than `budget`: a frame that would is [`Error::over_budget`].
+    pub fn with_budget(budget: Budget) -> Decoder {
         Decoder {
+            budget,
             hs: HeaderState::default(),
             refs: Default::default(),
             contexts: Box::new([FrameContext::default(), FrameContext::default(), FrameContext::default(), FrameContext::default()]),
@@ -74,16 +82,26 @@ impl Decoder {
 
     /// Forget every reference (after a seek; the next chunk must start with a key frame).
     pub fn reset(&mut self) {
-        *self = Decoder::new();
+        *self = Decoder::with_budget(self.budget);
+    }
+
+    /// The bytes held between frames, a buffer in several slots counted once.
+    pub fn held_bytes(&self) -> u64 {
+        let all = || self.refs.iter().chain([&self.prev]).flatten();
+        let each = all().enumerate().filter(|(i, f)| !all().take(*i).any(|g| Arc::ptr_eq(g, f)));
+        each.map(|(_, f)| budget::buffer(f)).sum::<u64>() + self.last_seg_map.len() as u64
     }
 
     /// Decode one chunk; returns the picture it presents, if any.
     pub fn decode(&mut self, chunk: &[u8]) -> Result<Option<Frame>> {
         let mut shown = None;
         for data in header::superframe_frames(chunk) {
+            drop(shown.take()); // it may be in no slot, and is not counted
             shown = self.decode_frame(data)?;
         }
-        Ok(shown.map(|f| Frame::from_buf(&f)))
+        let Some(f) = shown else { return Ok(None) };
+        self.budget.bytes(self.held_bytes() + budget::picture(f.width, f.height, f.ss_x, f.ss_y))?;
+        Frame::from_buf(&f).map(Some)
     }
 
     /// Decode one frame; returns the frame buffer when the frame is shown.
@@ -107,6 +125,9 @@ impl Decoder {
         }
         let (bd, ssx, ssy) = (self.hs.bit_depth, self.hs.ss_x, self.hs.ss_y);
 
+        self.budget.pixels(h.width as u64 * h.height as u64)?;
+        self.budget.bytes(self.held_bytes() + budget::frame(h.width, h.height, ssx, ssy, h.show_frame))?;
+
         // Active references and their scale factors.
         let mut refs: [Option<Arc<FrameBuf>>; 3] = [None, None, None];
         let mut sfs: [Option<ScaleFactors>; 3] = [None; 3];
@@ -129,7 +150,8 @@ impl Decoder {
         let mi_cols = h.width.div_ceil(8) as usize;
         let mi_rows = h.height.div_ceil(8) as usize;
         if h.width != self.width || h.height != self.height || self.last_seg_map.len() != mi_cols * mi_rows {
-            self.last_seg_map = vec![0; mi_cols * mi_rows];
+            self.last_seg_map = Vec::new();
+            self.last_seg_map = filled(mi_cols * mi_rows, 0)?;
         }
         self.width = h.width;
         self.height = h.height;
@@ -157,7 +179,7 @@ impl Decoder {
         let use_prev = !h.error_resilient && h.width == self.last_width && h.height == self.last_height && !last_intra_only && self.last_show_frame && !last_key;
         let prev = if use_prev { self.prev.clone().filter(|p| p.mi_cols == mi_cols && p.mi_rows == mi_rows) } else { None };
 
-        let mut cur = FrameBuf::new(h.width, h.height, ssx, ssy, bd);
+        let mut cur = FrameBuf::new(h.width, h.height, ssx, ssy, bd)?;
         cur.render_width = h.render_width;
         cur.render_height = h.render_height;
         cur.color_space = self.hs.color_space;
@@ -165,25 +187,22 @@ impl Decoder {
 
         *self.counts = Counts::default();
         let seg = self.hs.seg;
-        let mut cur_seg_map = if seg.enabled { vec![0u8; mi_cols * mi_rows] } else { Vec::new() };
+        let mut cur_seg_map = if seg.enabled { filled(mi_cols * mi_rows, 0u8)? } else { Vec::new() };
         {
-            let mut fd = FrameDecoder::new(&h, &ch, &fc, &mut self.counts, &seg, &self.last_seg_map, &mut cur_seg_map, &mut cur, &refs, &sfs, prev.as_deref());
+            let mut fd = FrameDecoder::new(&h, &ch, &fc, &mut self.counts, &seg, &self.last_seg_map, &mut cur_seg_map, &mut cur, &refs, &sfs, prev.as_deref())?;
             fd.decode_tiles(&data[cend..])?;
             if self.hs.lf.level != 0 {
                 let lvl = loopfilter::levels(&self.hs.lf, &seg);
-                let cells: Vec<LfCell> = fd
-                    .grid
-                    .iter()
-                    .map(|&i| {
-                        let m = fd.mis.get(i as usize).copied().unwrap_or_default();
-                        LfCell {
-                            level: lvl[m.segment_id as usize][m.ref_frame[0].max(0) as usize][loopfilter::mode_delta_index(m.mode)],
-                            sb_type: m.sb_type,
-                            tx_size: m.tx_size,
-                            skip_inter: m.skip && m.is_inter(),
-                        }
-                    })
-                    .collect();
+                let mut cells: Vec<LfCell> = with_room(fd.grid.len())?;
+                cells.extend(fd.grid.iter().map(|&i| {
+                    let m = fd.mis.get(i as usize).copied().unwrap_or_default();
+                    LfCell {
+                        level: lvl[m.segment_id as usize][m.ref_frame[0].max(0) as usize][loopfilter::mode_delta_index(m.mode)],
+                        sb_type: m.sb_type,
+                        tx_size: m.tx_size,
+                        skip_inter: m.skip && m.is_inter(),
+                    }
+                }));
                 drop(fd);
                 loopfilter::filter_frame(&mut cur, &cells, self.hs.lf.sharpness);
             }
@@ -267,7 +286,7 @@ impl<'a> FrameDecoder<'a> {
         refs: &'a [Option<Arc<FrameBuf>>; 3],
         sfs: &'a [Option<ScaleFactors>; 3],
         prev: Option<&'a FrameBuf>,
-    ) -> Self {
+    ) -> Result<Self> {
         let mi_rows = cur.mi_rows;
         let mi_cols = cur.mi_cols;
         let aligned_cols = (mi_cols + 7) & !7;
@@ -288,7 +307,7 @@ impl<'a> FrameDecoder<'a> {
             uv_dq[s] = [q(qi, h.uv_dc_delta_q, true), q(qi, h.uv_ac_delta_q, false)];
         }
         let ssx = cur.ss_x as usize;
-        FrameDecoder {
+        Ok(FrameDecoder {
             h,
             ch,
             fc,
@@ -301,20 +320,20 @@ impl<'a> FrameDecoder<'a> {
             prev,
             mi_rows,
             mi_cols,
-            mis: Vec::with_capacity(mi_rows * mi_cols / 2 + 1),
-            grid: vec![u32::MAX; mi_rows * mi_cols],
-            above_ctx: [vec![0; aligned_cols * 2 + 16], vec![0; ((aligned_cols * 2) >> ssx) + 16], vec![0; ((aligned_cols * 2) >> ssx) + 16]],
+            mis: with_room(mi_rows * mi_cols)?,
+            grid: filled(mi_rows * mi_cols, u32::MAX)?,
+            above_ctx: [filled(aligned_cols * 2 + 16, 0)?, filled(((aligned_cols * 2) >> ssx) + 16, 0)?, filled(((aligned_cols * 2) >> ssx) + 16, 0)?],
             left_ctx: [[0; 16]; 3],
-            above_part: vec![0; aligned_cols + 8],
+            above_part: filled(aligned_cols + 8, 0)?,
             left_part: [0; 8],
             tile_col_start: 0,
             tile_col_end: 0,
             y_dq,
             uv_dq,
-            coefs: vec![0; 1024],
+            coefs: filled(1024, 0)?,
             intra: h.intra(),
             cur,
-        }
+        })
     }
 
     fn decode_tiles(&mut self, mut data: &[u8]) -> Result<()> {
@@ -457,6 +476,10 @@ impl<'a> FrameDecoder<'a> {
                 }
             }
         }
+        // Every block after it would be read from zeros for ever.
+        if r.overran() {
+            return Err(Error::Truncated);
+        }
         let idx = self.mis.len() as u32;
         self.mis.push(mi);
         for y in 0..y_mis {
@@ -566,6 +589,9 @@ impl<'a> FrameDecoder<'a> {
                     self.mis[idx as usize].skip = true;
                 }
             }
+        }
+        if r.overran() {
+            return Err(Error::Truncated);
         }
         Ok(())
     }
