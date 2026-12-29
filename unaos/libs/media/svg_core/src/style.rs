@@ -3,6 +3,7 @@
 //! computed values the renderer reads. Lengths (SVG 1.1 §7.10 units, CSS percentages) are resolved by the
 //! renderer against the viewport it knows.
 
+use crate::budget::Meter;
 use crate::color::{self, Color, ParsedColor};
 use crate::css::{self, Declaration, Stylesheet};
 use crate::geom::number;
@@ -80,6 +81,12 @@ fn apply_decl(p: &mut Props, d: &Declaration) {
 
 /// Resolve the cascade for every element; index = node id.
 pub fn cascade(doc: &Document) -> Vec<Props> {
+    cascade_in(doc, &Meter::new(crate::Budget::DEFAULT))
+}
+
+/// [`cascade`] within a budget. Every element is tried against every rule and copies the values it takes, so both the
+/// tries and the copies are paid for; past the budget ([`Meter::stopped`]) the styles are not whole.
+pub fn cascade_in(doc: &Document, m: &Meter) -> Vec<Props> {
     let mut sheet = Stylesheet::default();
     for (i, n) in doc.nodes.iter().enumerate() {
         if n.is_svg("style") {
@@ -93,17 +100,23 @@ pub fn cascade(doc: &Document) -> Vec<Props> {
                     text.push_str(t);
                 }
             }
-            sheet.parse_into(&text);
+            sheet.parse_into_in(&text, m);
         }
     }
     let mut rules: Vec<&css::Rule> = sheet.rules.iter().collect();
     rules.sort_by(|a, b| a.selector.specificity.cmp(&b.selector.specificity).then(a.order.cmp(&b.order)));
-    let mut out = Vec::with_capacity(doc.nodes.len());
+    let mut out = Vec::new();
+    if !m.hold(doc.nodes.len().saturating_mul(core::mem::size_of::<Props>())) || m.got(out.try_reserve_exact(doc.nodes.len()).ok()).is_none() {
+        return out;
+    }
     for (i, n) in doc.nodes.iter().enumerate() {
         let mut p: Props = Vec::new();
         if !matches!(n.kind, Kind::Element { .. }) {
             out.push(p);
             continue;
+        }
+        if m.stopped().is_some() || !m.spend_n(n.attrs.len() + 1, 120) {
+            return out;
         }
         for a in &n.attrs {
             if a.ns == Ns::None && PRESENTATION.contains(&a.name.as_str()) {
@@ -113,8 +126,14 @@ pub fn cascade(doc: &Document) -> Vec<Props> {
                 set(&mut p, "xml:space", a.value.trim());
             }
         }
-        let matched: Vec<&css::Rule> = rules.iter().copied().filter(|r| r.selector.matches(doc, i)).collect();
-        let inline = n.attr("style").map(css::parse_declarations).unwrap_or_default();
+        let matched: Vec<&css::Rule> = rules.iter().copied().filter(|r| r.selector.matches_in(doc, i, m)).collect();
+        let style = n.attr("style").unwrap_or("");
+        // Setting a property is a walk over those set so far (some 90 at most) and a copy of its value.
+        let taken = matched.iter().flat_map(|r| r.decls.iter()).fold(0u64, |n, d| n + 250 + d.value.len() as u64 / 4);
+        if !m.spend_n(style.len(), 40) || !m.room(style.len().saturating_mul(16)) || !m.spend(taken) {
+            return out;
+        }
+        let inline = css::parse_declarations(style);
         for r in &matched {
             for d in r.decls.iter().filter(|d| !d.important) {
                 apply_decl(&mut p, d);
@@ -130,6 +149,10 @@ pub fn cascade(doc: &Document) -> Vec<Props> {
         }
         for d in inline.iter().filter(|d| d.important) {
             apply_decl(&mut p, d);
+        }
+        let bytes: usize = p.iter().map(|e| e.0.len() + e.1.len() + 2 * core::mem::size_of::<(String, String)>()).sum();
+        if !m.hold(bytes) || !m.spend_n(bytes, 1) {
+            return out;
         }
         out.push(p);
     }
@@ -299,7 +322,27 @@ pub enum Paint {
     ContextStroke,
 }
 
+/// The longest name and the longest dash list a style keeps. Each element copies its parent's style, so what one holds is
+/// multiplied by the elements and by their depth; nothing in use comes near either.
+pub const MAX_NAME: usize = 1024;
+pub const MAX_DASH_ITEMS: usize = 512;
+/// The most `url()`s with a fallback behind each other.
+const MAX_FALLBACKS: usize = 8;
+
+/// Bytes a [`Paint`] holds beside itself.
+fn paint_heap(p: &Paint) -> usize {
+    match p {
+        Paint::Url(id, fb) => id.len() + fb.as_deref().map_or(0, |f| core::mem::size_of::<Paint>() + paint_heap(f)),
+        _ => 0,
+    }
+}
+
 pub fn parse_paint(s: &str) -> Option<Paint> {
+    paint_at(s, MAX_FALLBACKS)
+}
+
+/// `left`: the fallbacks that may still follow (SR10652: ten thousand of them were ten thousand frames of stack).
+fn paint_at(s: &str, left: usize) -> Option<Paint> {
     let s = s.trim();
     if s == "none" {
         return Some(Paint::None);
@@ -313,9 +356,9 @@ pub fn parse_paint(s: &str) -> Option<Paint> {
     if let Some(r) = s.strip_prefix("url(") {
         let close = r.find(')')?;
         let inner = r[..close].trim().trim_matches(|c| c == '"' || c == '\'');
-        let id = inner.strip_prefix('#')?.to_string();
+        let id = inner.strip_prefix('#').filter(|i| i.len() <= MAX_NAME)?.to_string();
         let rest = r[close + 1..].trim();
-        let fb = if rest.is_empty() { None } else { Some(alloc::boxed::Box::new(parse_paint(rest)?)) };
+        let fb = if rest.is_empty() { None } else { Some(alloc::boxed::Box::new(paint_at(rest, left.checked_sub(1)?)?)) };
         return Some(Paint::Url(id, fb));
     }
     match color::parse(s)? {
@@ -329,7 +372,7 @@ pub fn parse_func_iri(s: &str) -> Option<String> {
     let r = s.trim().strip_prefix("url(")?;
     let close = r.find(')')?;
     let inner = r[..close].trim().trim_matches(|c| c == '"' || c == '\'');
-    Some(inner.strip_prefix('#')?.to_string())
+    Some(inner.strip_prefix('#').filter(|i| i.len() <= MAX_NAME)?.to_string())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -490,6 +533,20 @@ fn font_size_value(s: &str, parent: f64) -> Option<f64> {
 }
 
 impl Style {
+    /// Bytes this style holds beside itself: what copying it copies.
+    pub fn heap(&self) -> usize {
+        let name = |n: &Option<String>| n.as_ref().map_or(0, |s| s.len());
+        paint_heap(&self.fill)
+            + paint_heap(&self.stroke)
+            + self.dasharray.as_ref().map_or(0, |d| d.len() * core::mem::size_of::<Length>())
+            + self.font_family.len()
+            + name(&self.marker_start)
+            + name(&self.marker_mid)
+            + name(&self.marker_end)
+            + name(&self.baseline_shift)
+            + name(&self.dominant_baseline)
+    }
+
     /// Compute the style of an element from its parent's and its own specified properties.
     pub fn compute(parent: &Style, p: &Props) -> Style {
         let mut s = parent.clone();
@@ -616,7 +673,8 @@ impl Style {
                     if v == "none" {
                         s.dasharray = None;
                     } else if let Some(l) = parse_length_list(v) {
-                        s.dasharray = Some(l);
+                        // Longer than any pattern: the line is drawn solid.
+                        s.dasharray = if l.len() <= MAX_DASH_ITEMS { Some(l) } else { None };
                     }
                 }
                 "stroke-dashoffset" => {
@@ -632,7 +690,7 @@ impl Style {
                 "display" => s.display_none = v == "none",
                 "overflow" => s.overflow_visible = v == "visible" || v == "auto",
                 "mask-type" => s.mask_alpha = v == "alpha",
-                "font-family" => s.font_family = v.to_string(),
+                "font-family" if v.len() <= MAX_NAME => s.font_family = v.to_string(),
                 "font-weight" => {
                     s.font_weight = match v {
                         "normal" => 400,
@@ -755,8 +813,8 @@ impl Style {
                     }
                     s.decoration = d;
                 }
-                "baseline-shift" => s.baseline_shift = Some(v.to_string()),
-                "dominant-baseline" | "alignment-baseline" => s.dominant_baseline = Some(v.to_string()),
+                "baseline-shift" if v.len() <= MAX_NAME => s.baseline_shift = Some(v.to_string()),
+                "dominant-baseline" | "alignment-baseline" if v.len() <= MAX_NAME => s.dominant_baseline = Some(v.to_string()),
                 _ => {}
             }
         }

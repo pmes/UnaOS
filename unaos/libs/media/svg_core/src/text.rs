@@ -5,9 +5,10 @@
 //! through [`crate::fonts::FontSet`], shaping (kerning, ligatures) and glyph outlines through font_core (SR48).
 //! Glyphs are drawn as paths with the fill/stroke machinery, so gradients, patterns and strokes apply to text.
 
+use crate::budget::cost;
 use crate::fonts::FontSet;
 use crate::geom::{Path, Rect, Transform};
-use crate::raster::{Mask, Pixmap, fill_coverage};
+use crate::raster::{Mask, Pixmap, fill_coverage_in};
 use crate::render::{Ctx, Renderer};
 use crate::style::{self, Anchor, Axis, Style, parse_length_list};
 use crate::xml::Kind;
@@ -61,6 +62,11 @@ impl Collector<'_, '_> {
     }
 
     fn push_char(&mut self, c: char, style: usize, decor: u8, decor_style: usize, bshift: f64) {
+        // Every enclosing element is asked for the character's place; what follows (its face, shape and outline) is paid
+        // for here too, and held in some ten small records.
+        if !self.r.m.spend(cost::GLYPH + 6 * self.frames.len() as u64) || !self.r.m.room((self.chars.len() + 1).saturating_mul(1000)) || !self.r.m.grow(&mut self.chars, 1) {
+            return;
+        }
         let (mut x, mut y, mut dx, mut dy, mut rot) = (None, None, None, None, None);
         for f in self.frames.iter().rev() {
             let k = f.count;
@@ -88,7 +94,7 @@ impl Collector<'_, '_> {
 
     fn walk(&mut self, node: usize, parent_style: &Style, decor: u8, decor_style: usize, preserve_parent: bool, bshift: f64) {
         let n = &self.r.doc.nodes[node];
-        let st = Style::compute(parent_style, &self.r.props[node]);
+        let st = self.r.style_of(parent_style, node);
         if st.display_none {
             return;
         }
@@ -109,11 +115,19 @@ impl Collector<'_, '_> {
             count: 0,
         };
         self.frames.push(frame);
-        let kids = n.children.clone();
-        for k in kids {
-            match &self.r.doc.nodes[k].kind {
+        // The styles of all the elements are kept side by side.
+        if !self.r.m.room(self.styles.iter().map(|s| s.heap() + core::mem::size_of::<Style>()).sum()) || !self.r.m.spend_n(self.styles.len(), 10) {
+            self.frames.pop();
+            self.stack.pop();
+            return;
+        }
+        let doc = self.r.doc;
+        for &k in &n.children {
+            match &doc.nodes[k].kind {
                 Kind::Text(t) => {
-                    let t = t.clone();
+                    if !self.r.m.spend_n(t.len(), 2) {
+                        break;
+                    }
                     for c in t.chars() {
                         let c = match c {
                             '\n' | '\r' if !preserve => continue,
@@ -287,7 +301,7 @@ pub fn layout(r: &Renderer, node: usize, ctx: &Ctx, parent: &Style) -> Option<La
         };
         let Some(p) = p else { return None };
         let has = fonts.faces[p].font().map(|f| f.glyph_index(ch.c) != 0).unwrap_or(false);
-        let f = if has || ch.c == ' ' || ch.c.is_control() { p } else { fonts.fallback_for(ch.c, st.font_weight, st.italic, p).unwrap_or(p) };
+        let f = if has || ch.c == ' ' || ch.c.is_control() || !r.m.spend_n(fonts.faces.len(), 100) { p } else { fonts.fallback_for(ch.c, st.font_weight, st.italic, p).unwrap_or(p) };
         faces.push(f);
     }
     // Shaping runs: consecutive characters with the same face and the same spacing/size parameters are shaped
@@ -398,6 +412,7 @@ pub fn layout(r: &Renderer, node: usize, ctx: &Ctx, parent: &Style) -> Option<La
     let mut runs: Vec<Run> = Vec::new();
     let mut bounds = crate::geom::Bounds::new();
     let mut any = false;
+    let mut held = 0usize; // segments of the runs so far
     for p in &placed {
         let ch = &chars[p.ch];
         let st = &styles[ch.style];
@@ -414,6 +429,10 @@ pub fn layout(r: &Renderer, node: usize, ctx: &Ctx, parent: &Style) -> Option<La
         }
         let mut sink = Sink { t: gt, path: Path::new() };
         font.outline(p.glyph, &mut sink);
+        held = held.saturating_add(sink.path.segs.len());
+        if !r.m.spend_n(sink.path.segs.len(), cost::POINT) || !r.m.room(held.saturating_mul(2 * core::mem::size_of::<crate::geom::Seg>())) {
+            break;
+        }
         let run = match runs.last_mut() {
             Some(r) if r.style == ch.style => r,
             _ => {
@@ -481,6 +500,10 @@ pub fn render_text(r: &mut Renderer, node: usize, ctx: &Ctx, parent: &Style, can
     };
     let mut groups: Vec<(Option<usize>, Vec<usize>)> = Vec::new();
     for (i, run) in lay.runs.iter().enumerate() {
+        // Its ancestors, and the groups so far, are walked for each run.
+        if !r.m.spend_n(groups.len() + 256.min(lay.nodes.len()), 10) {
+            break;
+        }
         let o = owner(run.style);
         match groups.iter_mut().find(|g| o.is_some() && g.0 == o) {
             Some(g) => g.1.push(i),
@@ -564,7 +587,7 @@ pub fn clip_text(r: &mut Renderer, node: usize, ctx: &Ctx, mask: &mut Mask) {
         if !rs.visible {
             continue;
         }
-        if let Some(c) = fill_coverage(&run.path.transform(&ctx.ts), rs.clip_rule, r.w, r.h, rs.aa) {
+        if let Some(c) = run.path.transform_in(&ctx.ts, &r.m).and_then(|p| fill_coverage_in(&p, rs.clip_rule, r.w, r.h, rs.aa, &r.m)) {
             mask.union_coverage(&c);
         }
     }

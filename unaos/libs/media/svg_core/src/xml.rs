@@ -5,6 +5,7 @@
 //! Namespaces in XML 1.0 (prefix scoping, default namespace). Not a validating parser: the DTD is read only for
 //! its `<!ENTITY>` declarations. Malformed input yields `Error::Malformed`, never a panic.
 
+use crate::budget::{Budget, Meter};
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -110,7 +111,8 @@ const MAX_ENTITY_DEPTH: usize = 8;
 const MAX_EXPANSION: usize = 4 << 20;
 const MAX_NODES: usize = 1 << 20;
 
-struct Parser {
+struct Parser<'m> {
+    m: &'m Meter,
     nodes: Vec<Node>,
     stack: Vec<usize>,
     /// Namespace bindings in scope: (prefix, uri, depth-of-stack when bound).
@@ -121,10 +123,17 @@ struct Parser {
 
 impl Document {
     pub fn parse(bytes: &[u8]) -> Result<Document, Error> { Self::parse_with(bytes, false) } // VUGPHOTOCROPMETAXMP (SR631): the default parse, unchanged
-    fn parse_with(bytes: &[u8], qnames: bool) -> Result<Document, Error> {
+    fn parse_with(bytes: &[u8], qnames: bool) -> Result<Document, Error> { Self::parse_in(bytes, qnames, &Meter::new(Budget::XML)) }
+    /// [`Document::parse`] within a budget (`TooLarge` past it): the bytes read, the nodes and attributes made (a
+    /// four-byte `<a/>` is some 300 bytes in memory), and the namespace bindings and attribute names searched.
+    pub fn parse_in(bytes: &[u8], qnames: bool, m: &Meter) -> Result<Document, Error> {
+        if !m.spend_n(bytes.len(), 4) {
+            return Err(Error::TooLarge);
+        }
         let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
         let s = core::str::from_utf8(bytes).map_err(|_| Error::NotUtf8)?;
         let mut p = Parser {
+            m,
             nodes: alloc::vec![Node { kind: Kind::Root, attrs: Vec::new(), children: Vec::new(), parent: None }],
             stack: alloc::vec![0],
             bindings: alloc::vec![
@@ -138,6 +147,9 @@ impl Document {
         let mut ids = BTreeMap::new();
         for (i, n) in p.nodes.iter().enumerate() {
             if let Some(id) = n.attr("id") {
+                if !m.spend_n(id.len(), 40) || !m.hold(id.len() + 64) {
+                    return Err(Error::TooLarge);
+                }
                 ids.entry(id.to_string()).or_insert(i);
             }
         }
@@ -172,25 +184,36 @@ fn is_name_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ':') || (c as u32) > 0x7f
 }
 
-impl Parser {
+impl Parser<'_> {
     fn cur(&self) -> usize {
         *self.stack.last().unwrap()
     }
 
-    fn push_text(&mut self, t: &str) {
+    /// A node of `n` more bytes; `TooLarge` past the budget.
+    fn node(&mut self, n: usize) -> Result<(), Error> {
+        let ok = self.m.spend(300) && self.m.hold(core::mem::size_of::<Node>() + n) && self.m.grow(&mut self.nodes, 1);
+        if ok { Ok(()) } else { Err(Error::TooLarge) }
+    }
+
+    fn push_text(&mut self, t: &str) -> Result<(), Error> {
         if t.is_empty() {
-            return;
+            return Ok(());
+        }
+        if !self.m.hold(t.len()) {
+            return Err(Error::TooLarge);
         }
         let cur = self.cur();
         if let Some(&last) = self.nodes[cur].children.last() {
             if let Kind::Text(s) = &mut self.nodes[last].kind {
                 s.push_str(t);
-                return;
+                return Ok(());
             }
         }
+        self.node(32)?;
         let id = self.nodes.len();
         self.nodes.push(Node { kind: Kind::Text(t.to_string()), attrs: Vec::new(), children: Vec::new(), parent: Some(cur) });
         self.nodes[cur].children.push(id);
+        Ok(())
     }
 
     fn content(&mut self, s: &str, edepth: usize) -> Result<(), Error> {
@@ -203,7 +226,7 @@ impl Parser {
             let next = b[i..].iter().position(|&c| c == b'<' || c == b'&').map(|p| i + p).unwrap_or(b.len());
             if next > i {
                 if self.stack.len() > 1 {
-                    self.push_text(&s[i..next]);
+                    self.push_text(&s[i..next])?;
                 }
                 i = next;
                 continue;
@@ -215,15 +238,15 @@ impl Parser {
                 if let Some(c) = char_ref(name) {
                     let mut buf = [0u8; 4];
                     if self.stack.len() > 1 {
-                        self.push_text(c.encode_utf8(&mut buf));
+                        self.push_text(c.encode_utf8(&mut buf))?;
                     }
                 } else if let Some(t) = predefined(name) {
                     if self.stack.len() > 1 {
-                        self.push_text(t);
+                        self.push_text(t)?;
                     }
                 } else if let Some(v) = self.entities.get(name).cloned() {
                     self.expanded += v.len();
-                    if self.expanded > MAX_EXPANSION {
+                    if self.expanded > MAX_EXPANSION || !self.m.spend_n(v.len(), 8) {
                         return Err(Error::TooLarge);
                     }
                     self.content(&v, edepth + 1)?;
@@ -240,7 +263,7 @@ impl Parser {
             } else if rest.starts_with("<![CDATA[") {
                 let e = rest[9..].find("]]>").ok_or(Error::Malformed("unterminated CDATA"))?;
                 if self.stack.len() > 1 {
-                    self.push_text(&rest[9..9 + e]);
+                    self.push_text(&rest[9..9 + e])?;
                 }
                 i += 9 + e + 3;
             } else if rest.starts_with("<!DOCTYPE") {
@@ -275,7 +298,10 @@ impl Parser {
 
     fn close_top(&mut self) {
         let depth = self.stack.len();
-        self.bindings.retain(|b| b.2 < depth);
+        // The deepest are the last: taken off the end, not searched for (SR10651).
+        while self.bindings.last().is_some_and(|b| b.2 >= depth) {
+            self.bindings.pop();
+        }
         let top = self.stack.pop().unwrap();
         if !(self.qnames && matches!(self.nodes[top].kind, Kind::Element { ns: Ns::Other, .. })) { self.nodes[top].attrs.retain(|a| !(a.ns == Ns::Other && a.name == "\u{0}qname")); } // VUGPHOTOCROPMETAXMP (SR631): a foreign element of a qualified parse keeps its qname
     }
@@ -436,6 +462,10 @@ impl Parser {
             let raw = &s[i + 1..i + 1 + e];
             i += e + 2;
             let v = self.attr_value(raw, 0)?;
+            // Looking for a double is a walk over those so far.
+            if !self.m.spend_n(raw_attrs.len() + 4, 6) || !self.m.hold(aname.len() + v.len() + core::mem::size_of::<Attr>()) {
+                return Err(Error::TooLarge);
+            }
             if raw_attrs.iter().any(|(n, _)| n == aname) {
                 return Err(Error::Malformed("duplicate attribute"));
             }
@@ -449,6 +479,10 @@ impl Parser {
         }
         if self.stack.len() == 1 && self.nodes[0].children.iter().any(|&c| matches!(self.nodes[c].kind, Kind::Element { .. })) {
             return Err(Error::Malformed("more than one root element"));
+        }
+        self.node(qname.len() * 2 + core::mem::size_of::<Attr>() + 80)?;
+        if !self.m.spend_n(self.bindings.len().saturating_mul(1 + raw_attrs.len()), 6) {
+            return Err(Error::TooLarge);
         }
         // Namespace declarations first (they scope this element too).
         let depth = self.stack.len() + 1;
@@ -507,7 +541,7 @@ impl Parser {
                     out.push_str(t);
                 } else if let Some(v) = self.entities.get(name).cloned() {
                     self.expanded += v.len();
-                    if self.expanded > MAX_EXPANSION {
+                    if self.expanded > MAX_EXPANSION || !self.m.spend_n(v.len(), 8) {
                         return Err(Error::TooLarge);
                     }
                     let e = self.attr_value(&v, edepth + 1)?;
@@ -555,7 +589,8 @@ fn expand_char_refs(v: &str) -> String {
     while let Some(p) = rest.find("&#") {
         out.push_str(&rest[..p]);
         let r = &rest[p..];
-        if let Some(e) = r.find(';') {
+        // Within the length of a reference: a value of nothing but `&#` was read to its end for each (SR10651).
+        if let Some(e) = r.as_bytes().iter().take(16).position(|&c| c == b';') {
             if let Some(c) = char_ref(&r[1..e]) {
                 out.push(c);
                 rest = &r[e + 1..];

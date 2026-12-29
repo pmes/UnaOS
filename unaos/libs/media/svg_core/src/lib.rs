@@ -32,6 +32,7 @@
 
 extern crate alloc;
 
+pub mod budget;
 pub mod color;
 pub mod css;
 pub mod fe;
@@ -50,6 +51,7 @@ pub mod text;
 pub mod xml;
 
 use alloc::vec::Vec;
+pub use budget::{Budget, Meter, Stop};
 pub use fonts::FontSet;
 pub use geom::{Par, Rect, Transform};
 pub use raster::Pixmap;
@@ -146,12 +148,26 @@ pub struct Svg {
 
 impl Svg {
     pub fn parse(bytes: &[u8]) -> Result<Svg, Error> {
-        let doc = xml::Document::parse(bytes).map_err(Error::Xml)?;
+        Self::parse_within(bytes, &Budget::DEFAULT)
+    }
+
+    /// [`Svg::parse`] within a budget of the caller's. A document past it is `Error::Xml(TooLarge)`: half a document has
+    /// half its styles and half its references, so there is no part of it to show.
+    pub fn parse_within(bytes: &[u8], budget: &Budget) -> Result<Svg, Error> {
+        Self::parse_with(bytes, &Meter::new(*budget))
+    }
+
+    /// [`Svg::parse_within`] from a count already running.
+    pub fn parse_with(bytes: &[u8], m: &Meter) -> Result<Svg, Error> {
+        let whole = |m: &Meter| if m.stopped().is_some() { Err(Error::Xml(xml::Error::TooLarge)) } else { Ok(()) };
+        whole(m)?;
+        let doc = xml::Document::parse_in(bytes, false, m).map_err(Error::Xml)?;
         let root = doc.root_element().ok_or(Error::NotSvg)?;
         if !doc.nodes[root].is_svg("svg") {
             return Err(Error::NotSvg);
         }
-        let props = style::cascade(&doc);
+        let props = style::cascade_in(&doc, m);
+        whole(m)?;
         let n = &doc.nodes[root];
         let view_box = n.attr("viewBox").and_then(geom::parse_view_box).filter(|v| v.w > 0.0 && v.h > 0.0);
         let par = n.attr("preserveAspectRatio").map(geom::parse_par).unwrap_or_default();
@@ -194,11 +210,22 @@ impl Svg {
     /// Render onto a new `w × h` premultiplied canvas. The viewBox (or, without one, the intrinsic size) is
     /// mapped onto the canvas with the root's `preserveAspectRatio`.
     pub fn render(&self, w: u32, h: u32, opts: &Options) -> Result<Pixmap, Error> {
+        self.render_within(w, h, opts, &Budget::DEFAULT)
+    }
+
+    /// [`Svg::render`] within a budget of the caller's: past it nothing more is drawn, and what was drawn is returned.
+    /// `BadSize` when the canvas alone does not fit.
+    pub fn render_within(&self, w: u32, h: u32, opts: &Options, budget: &Budget) -> Result<Pixmap, Error> {
+        self.render_with(w, h, opts, &Meter::new(*budget))
+    }
+
+    /// [`Svg::render_within`] on the caller's own count, which tells afterwards what was used and what was refused.
+    pub fn render_with(&self, w: u32, h: u32, opts: &Options, m: &alloc::rc::Rc<Meter>) -> Result<Pixmap, Error> {
         if w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM {
             return Err(Error::BadSize);
         }
         let (w, h) = (w as usize, h as usize);
-        let mut canvas = Pixmap::new(w, h);
+        let mut canvas = m.layer(w, h).ok_or(Error::BadSize)?;
         // Without a viewBox: an absolutely sized SVG scales its intrinsic size onto the canvas; one without a
         // size (width/height auto or %) takes the canvas as its viewport, unscaled (Chromium's SVG-in-<img>).
         let vb = match self.view_box {
@@ -208,9 +235,9 @@ impl Svg {
         };
         let par = if self.view_box.is_some() { self.par } else { Par { align: None, slice: false } };
         let t = geom::view_box_transform(&vb, &par, 0.0, 0.0, w as f64, h as f64);
-        let mut r = render::Renderer::new(&self.doc, &self.props, opts, w, h);
+        let mut r = render::Renderer::with_meter(&self.doc, &self.props, opts, w, h, m.clone());
         self.render_into(&mut r, t, vb, &mut canvas);
-        Ok(canvas)
+        Ok(canvas.take())
     }
 
     /// Render with an explicit user→device transform (for nesting, e.g. `<image href=x.svg>`).
@@ -221,6 +248,6 @@ impl Svg {
 
     /// Render to straight (non-premultiplied) RGBA bytes.
     pub fn render_rgba(&self, w: u32, h: u32, opts: &Options) -> Result<Vec<u8>, Error> {
-        Ok(self.render(w, h, opts)?.to_straight())
+        Ok(self.render(w, h, opts)?.into_straight())
     }
 }

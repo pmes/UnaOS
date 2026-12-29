@@ -6,6 +6,7 @@
 //! construction, correct under the nonzero rule). Caps: `butt`, `round`, `square`; zero-length subpaths get
 //! round/square caps (SVG 2 §13.5.5). The result is filled nonzero in device space.
 
+use crate::budget::{Budget, Meter, cost};
 use crate::fmath::{acos, ceil, hypot, sin_cos, sqrt};
 use crate::geom::{P, Path, Seg, Transform};
 use alloc::vec::Vec;
@@ -43,7 +44,25 @@ struct Poly {
     closed: bool,
 }
 
-fn flatten_for_stroke(path: &Path, tol: f64) -> Vec<Poly> {
+/// The most dashes one stroke is cut into. A line that asks for more is drawn solid: dashes that small and that many are
+/// not seen as dashes, and Skia, the reference of this crate, gives a dash pattern up in the same way.
+pub const MAX_DASHES: usize = 100_000;
+
+/// The bytes of one finished [`Poly`] and its two buffers.
+fn poly_bytes(points: usize) -> usize {
+    core::mem::size_of::<Poly>().saturating_add(points.saturating_mul(40)).saturating_add(64)
+}
+
+fn flatten_for_stroke(path: &Path, tol: f64, m: &Meter) -> Option<Vec<Poly>> {
+    if !m.spend_n(path.segs.len(), cost::POINT) {
+        return None;
+    }
+    // The path itself lives beside what is made of it.
+    let mut held = path.segs.len().saturating_mul(core::mem::size_of::<Seg>());
+    // `n` more points of `cur` may be made and held.
+    let more = |cur: &mut Poly, n: usize, held: usize| -> bool {
+        m.spend_n(n, cost::POINT) && m.grow_beside(&mut cur.pts, n, held.saturating_add(cur.corner.capacity())) && m.grow_beside(&mut cur.corner, n, held.saturating_add(cur.pts.capacity() * 16)) && m.room(held.saturating_add(poly_bytes(cur.pts.len() + n)))
+    };
     let tol = tol.max(1e-7);
     let mut out = Vec::new();
     let mut cur = Poly { pts: Vec::new(), corner: Vec::new(), closed: false };
@@ -56,6 +75,15 @@ fn flatten_for_stroke(path: &Path, tol: f64) -> Vec<Poly> {
         }
     };
     for s in &path.segs {
+        if let Seg::Move(_) | Seg::Close = s {
+            held = held.saturating_add(poly_bytes(cur.pts.len()));
+            if !m.grow_beside(&mut out, 2, held) {
+                return None;
+            }
+        }
+        if !more(&mut cur, 2, held) {
+            return None;
+        }
         match *s {
             Seg::Move(p) => {
                 push_poly(&mut cur, &mut out, false);
@@ -80,6 +108,9 @@ fn flatten_for_stroke(path: &Path, tol: f64) -> Vec<Poly> {
                 }
                 let dd = hypot(last.0 - 2.0 * a.0 + p.0, last.1 - 2.0 * a.1 + p.1);
                 let n = (ceil(sqrt(dd / (4.0 * tol))) as usize).clamp(1, 1000);
+                if !more(&mut cur, n, held) {
+                    return None;
+                }
                 for k in 1..=n {
                     let t = k as f64 / n as f64;
                     let mt = 1.0 - t;
@@ -96,6 +127,9 @@ fn flatten_for_stroke(path: &Path, tol: f64) -> Vec<Poly> {
                 let d1 = hypot(last.0 - 2.0 * c1.0 + c2.0, last.1 - 2.0 * c1.1 + c2.1);
                 let d2 = hypot(c1.0 - 2.0 * c2.0 + p.0, c1.1 - 2.0 * c2.1 + p.1);
                 let n = (ceil(sqrt(3.0 * d1.max(d2) / (4.0 * tol))) as usize).clamp(1, 1000);
+                if !more(&mut cur, n, held) {
+                    return None;
+                }
                 for k in 1..=n {
                     let t = k as f64 / n as f64;
                     let mt = 1.0 - t;
@@ -114,7 +148,7 @@ fn flatten_for_stroke(path: &Path, tol: f64) -> Vec<Poly> {
         }
     }
     push_poly(&mut cur, &mut out, false);
-    out
+    Some(out)
 }
 
 /// Drop consecutive duplicate points (keeping the corner flag of either), and the closing duplicate.
@@ -144,10 +178,27 @@ fn dedup(p: &mut Poly, eps: f64) {
     p.corner = cor;
 }
 
-fn dash_polys(polys: Vec<Poly>, dashes: &[f64], offset: f64) -> Vec<Poly> {
+/// Cut into dashes. `Ok(None)`: the polylines are to be drawn whole ([`MAX_DASHES`], or a pattern with no length).
+fn dash_polys(polys: &[Poly], dashes: &[f64], offset: f64, m: &Meter) -> Option<Option<Vec<Poly>>> {
     let total: f64 = dashes.iter().sum();
+    // How many cuts the lengths ask for, before any is made. A step too small to move along a long line never ends one,
+    // so this is also what makes the loop below finish.
+    let mut length = 0.0f64;
+    for p in polys {
+        let closing = if p.closed && p.pts.len() > 1 { hypot(p.pts[0].0 - p.pts[p.pts.len() - 1].0, p.pts[0].1 - p.pts[p.pts.len() - 1].1) } else { 0.0 };
+        length += closing + p.pts.windows(2).map(|w| hypot(w[1].0 - w[0].0, w[1].1 - w[0].1)).sum::<f64>();
+    }
+    let cuts = length / total * dashes.len() as f64;
+    if !(total > 0.0 && total.is_finite()) || !(cuts <= MAX_DASHES as f64) || !m.spend((cuts as u64).saturating_mul(cost::DASH)) {
+        return Some(None);
+    }
+    let (mut held, mut made) = (polys.iter().map(|p| poly_bytes(p.pts.capacity())).sum::<usize>(), 0usize);
     let mut out = Vec::new();
     for p in polys {
+        // Finding the phase walks the pattern once a subpath.
+        if !m.spend_n(p.pts.len() + dashes.len(), cost::POINT) || !m.room(held.saturating_add(poly_bytes(p.pts.len() * 2))) {
+            return None;
+        }
         let mut pts = p.pts.clone();
         let mut cor = p.corner.clone();
         if p.closed && !pts.is_empty() {
@@ -166,9 +217,6 @@ fn dash_polys(polys: Vec<Poly>, dashes: &[f64], offset: f64) -> Vec<Poly> {
         while phase >= dashes[idx] {
             phase -= dashes[idx];
             idx = (idx + 1) % dashes.len();
-            if dashes.iter().all(|&d| d == 0.0) {
-                break;
-            }
         }
         let mut remain = dashes[idx] - phase; // length left in the current dash/gap
         let mut on = idx % 2 == 0;
@@ -185,9 +233,18 @@ fn dash_polys(polys: Vec<Poly>, dashes: &[f64], offset: f64) -> Vec<Poly> {
                 t0 += remain;
                 let f = t0 / seg;
                 let q = (a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f);
+                // The estimate above is a sum of floats; the count is not.
+                made += 1;
+                if made > 2 * MAX_DASHES {
+                    return Some(None);
+                }
                 if on {
                     cur.pts.push(q);
                     cur.corner.push(false);
+                    held = held.saturating_add(poly_bytes(cur.pts.len()));
+                    if !m.grow_beside(&mut out, 2, held) {
+                        return None;
+                    }
                     out.push(core::mem::replace(&mut cur, Poly { pts: Vec::new(), corner: Vec::new(), closed: false }));
                 } else {
                     cur.pts.push(q);
@@ -210,7 +267,7 @@ fn dash_polys(polys: Vec<Poly>, dashes: &[f64], offset: f64) -> Vec<Poly> {
             out.push(cur);
         }
     }
-    out
+    Some(Some(out))
 }
 
 fn arc_points(out: &mut Vec<P>, c: P, r: f64, a0: f64, a1: f64, tol: f64) {
@@ -357,22 +414,46 @@ fn left(d: P) -> P {
 
 /// The stroke outline of `path` (user space) as device-space polygons for nonzero filling.
 pub fn stroke_polys(path: &Path, st: &StrokeStyle, ts: &Transform) -> Vec<(Vec<P>, bool)> {
+    stroke_polys_in(path, st, ts, &Meter::new(Budget::DEFAULT)).unwrap_or_default()
+}
+
+/// The points one join can add at most: a round one is up to 1000.
+const JOIN_POINTS: usize = 1003;
+
+/// [`stroke_polys`] within a budget: `None` when the outline is not to be had whole.
+pub fn stroke_polys_in(path: &Path, st: &StrokeStyle, ts: &Transform, m: &Meter) -> Option<Vec<(Vec<P>, bool)>> {
     let scale = ts.max_scale().max(1e-9);
     let tol = crate::raster::FLATTEN_TOL / scale;
     let hw = st.width / 2.0;
     if !(hw > 0.0) || !hw.is_finite() {
-        return Vec::new();
+        return Some(Vec::new());
     }
-    let mut polys = flatten_for_stroke(path, tol);
+    let mut polys = flatten_for_stroke(path, tol, m)?;
     let eps = 1e-9 * (1.0 + hw);
     if let Some((d, off)) = &st.dash {
+        let all = polys.iter().map(|p| poly_bytes(p.pts.capacity())).sum::<usize>();
         for p in polys.iter_mut() {
+            if !m.room(all.saturating_add(p.pts.len() * 17)) {
+                return None;
+            }
             dedup(p, eps);
         }
-        polys = dash_polys(polys, d, *off);
+        if let Some(cut) = dash_polys(&polys, d, *off, m)? {
+            polys = cut;
+        }
     }
     let mut out: Vec<(Vec<P>, bool)> = Vec::new();
+    // Bytes of the polylines, which go only at the end, and of the finished outlines.
+    let mut held = polys.iter().map(|p| poly_bytes(p.pts.capacity())).sum::<usize>();
+    // The points made since the last call are paid for, and there is room for the most the next join can make.
+    let pay = |v: &mut Vec<P>, before: usize, held: usize| -> bool {
+        m.spend_n(v.len() - before + 1, cost::OUTLINE) && m.grow_beside(v, 2 * JOIN_POINTS.min(v.len() + 16), held) && m.room(held.saturating_add(v.capacity().saturating_mul(16)))
+    };
     for mut p in polys {
+        // `dedup` makes the polyline again beside itself.
+        if !m.spend(cost::SUBPATH + p.pts.len() as u64 * cost::POINT) || !m.grow_beside(&mut out, 2, held.saturating_add(p.pts.len() * 17)) || !m.room(held.saturating_add(p.pts.len() * 17)) {
+            return None;
+        }
         // A lone moveto draws nothing; `M x y Z` and `M x y L x y` are zero-length subpaths (they get caps).
         if p.pts.len() == 1 && !p.closed {
             continue;
@@ -396,42 +477,71 @@ pub fn stroke_polys(path: &Path, st: &StrokeStyle, ts: &Transform) -> Vec<(Vec<P
                     poly.extend_from_slice(&[(c.0 - hw, c.1 - hw), (c.0 + hw, c.1 - hw), (c.0 + hw, c.1 + hw), (c.0 - hw, c.1 + hw)]);
                 }
             }
+            if !pay(&mut poly, 0, held) {
+                return None;
+            }
+            held = held.saturating_add(poly.capacity() * 16);
             out.push((poly, true));
             continue;
         }
         let pts = &p.pts;
         let segs = if p.closed { n } else { n - 1 };
+        // A direction and a normal for each segment, let go with the polyline.
+        let sides = segs.saturating_mul(2 * core::mem::size_of::<P>());
+        held = held.saturating_add(sides);
+        if !m.room(held) {
+            return None;
+        }
         let ds: Vec<P> = (0..segs).map(|i| dir(pts[i], pts[(i + 1) % n])).collect();
         let ns: Vec<P> = ds.iter().map(|&d| left(d)).collect();
         if p.closed && n >= 2 {
             let mut lft = Vec::new();
             let mut rgt = Vec::new();
             for j in 0..n {
+                let (l0, r0) = (lft.len(), rgt.len());
                 let pi = (j + segs - 1) % segs; // incoming segment
                 join(&mut lft, pts[j], ns[pi], ns[j], ds[pi], ds[j], hw, 1.0, st, p.corner[j], tol);
                 join(&mut rgt, pts[j], ns[pi], ns[j], ds[pi], ds[j], hw, -1.0, st, p.corner[j], tol);
+                if !pay(&mut lft, l0, held.saturating_add(rgt.capacity() * 16)) || !pay(&mut rgt, r0, held.saturating_add(lft.capacity() * 16)) {
+                    return None;
+                }
             }
+            held = held.saturating_add((lft.capacity() + rgt.capacity()) * 16);
             rgt.reverse();
             out.push((lft, true));
             out.push((rgt, true));
+            held -= sides;
         } else {
             let mut poly = Vec::new();
             // Left side forward.
             poly.push((pts[0].0 + ns[0].0 * hw, pts[0].1 + ns[0].1 * hw));
             for j in 1..n - 1 {
+                let l0 = poly.len();
                 join(&mut poly, pts[j], ns[j - 1], ns[j], ds[j - 1], ds[j], hw, 1.0, st, p.corner[j], tol);
+                if !pay(&mut poly, l0, held) {
+                    return None;
+                }
             }
+            let l0 = poly.len();
             let e = n - 1;
             let de = ds[e - 1];
             cap(&mut poly, pts[e], de, ns[e - 1], hw, st.cap, tol);
             // Right side backward: walking backward, the right side of the forward path is the left side.
             for j in (1..n - 1).rev() {
+                let l0 = poly.len();
                 let rd0 = (-ds[j].0, -ds[j].1);
                 let rd1 = (-ds[j - 1].0, -ds[j - 1].1);
                 join(&mut poly, pts[j], left(rd0), left(rd1), rd0, rd1, hw, 1.0, st, p.corner[j], tol);
+                if !pay(&mut poly, l0, held) {
+                    return None;
+                }
             }
             let ds0 = (-ds[0].0, -ds[0].1);
             cap(&mut poly, pts[0], ds0, left(ds0), hw, st.cap, tol);
+            if !pay(&mut poly, l0, held) {
+                return None;
+            }
+            held = held.saturating_add(poly.capacity() * 16) - sides;
             out.push((poly, true));
         }
     }
@@ -440,7 +550,7 @@ pub fn stroke_polys(path: &Path, st: &StrokeStyle, ts: &Transform) -> Vec<(Vec<P
             *q = ts.apply(q.0, q.1);
         }
     }
-    out
+    Some(out)
 }
 
 /// Validate a `stroke-dasharray` (already in user units): `None` = draw solid.

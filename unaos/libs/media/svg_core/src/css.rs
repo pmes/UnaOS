@@ -8,7 +8,9 @@
 //! with specificity and source order. At-rules are skipped (their blocks too). Unknown pseudo-classes make a
 //! selector match nothing, as a browser drops an invalid selector.
 
+use crate::budget::Meter;
 use crate::xml::{Document, Kind, Ns};
+use alloc::rc::Rc;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -126,7 +128,8 @@ pub struct Selector {
 #[derive(Clone, Debug)]
 pub struct Rule {
     pub selector: Selector,
-    pub decls: Vec<Declaration>,
+    /// Shared by the selectors of one list (SR10651: a copy each was the block times the list).
+    pub decls: Rc<Vec<Declaration>>,
     pub order: usize,
 }
 
@@ -291,7 +294,10 @@ pub fn parse_selector(s: &str) -> Option<Selector> {
     Some(Selector { parts, combs, specificity: spec })
 }
 
-fn compound_matches(c: &Compound, doc: &Document, n: usize) -> bool {
+fn compound_matches(c: &Compound, doc: &Document, n: usize, m: &Meter) -> bool {
+    if !m.spend(20) {
+        return false;
+    }
     if c.never {
         return false;
     }
@@ -302,6 +308,9 @@ fn compound_matches(c: &Compound, doc: &Document, n: usize) -> bool {
             return false;
         }
     }
+    if c.id.is_some() && !m.spend_n(node.attrs.len(), 4) {
+        return false;
+    }
     if let Some(id) = &c.id {
         if node.attr("id") != Some(id.as_str()) {
             return false;
@@ -309,12 +318,18 @@ fn compound_matches(c: &Compound, doc: &Document, n: usize) -> bool {
     }
     if !c.classes.is_empty() {
         let cls = node.attr("class").unwrap_or("");
+        if !m.spend_n(node.attrs.len() * 4 + cls.len().saturating_mul(c.classes.len()), 3) {
+            return false;
+        }
         if !c.classes.iter().all(|k| cls.split_whitespace().any(|w| w == k)) {
             return false;
         }
     }
     for (an, op) in &c.attrs {
         let v = node.attrs.iter().find(|a| a.ns == Ns::None && &a.name == an).map(|a| a.value.as_str());
+        if !m.spend_n(node.attrs.len() * 4 + v.map_or(0, str::len), 3) {
+            return false;
+        }
         let Some(v) = v else { return false };
         let ok = match op {
             AttrOp::Exists => true,
@@ -340,10 +355,15 @@ fn compound_matches(c: &Compound, doc: &Document, n: usize) -> bool {
 
 impl Selector {
     pub fn matches(&self, doc: &Document, n: usize) -> bool {
-        self.match_from(doc, n, 0)
+        self.match_from(doc, n, 0, &Meter::new(crate::Budget::DEFAULT))
     }
-    fn match_from(&self, doc: &Document, n: usize, k: usize) -> bool {
-        if !compound_matches(&self.parts[k], doc, n) {
+    /// [`Selector::matches`] within a budget: `false` when it runs out ([`Meter::stopped`] tells). Descendants of
+    /// descendants are every way to choose them among the ancestors, so each step is paid for (SR10651).
+    pub fn matches_in(&self, doc: &Document, n: usize, m: &Meter) -> bool {
+        self.match_from(doc, n, 0, m)
+    }
+    fn match_from(&self, doc: &Document, n: usize, k: usize, m: &Meter) -> bool {
+        if !m.level() || !compound_matches(&self.parts[k], doc, n, m) {
             return false;
         }
         if k + 1 == self.parts.len() {
@@ -351,14 +371,17 @@ impl Selector {
         }
         match self.combs[k] {
             Comb::Child => match doc.nodes[n].parent {
-                Some(p) => self.match_from(doc, p, k + 1),
+                Some(p) => self.match_from(doc, p, k + 1, m),
                 None => false,
             },
             Comb::Descendant => {
                 let mut p = doc.nodes[n].parent;
                 while let Some(a) = p {
-                    if self.match_from(doc, a, k + 1) {
+                    if self.match_from(doc, a, k + 1, m) {
                         return true;
+                    }
+                    if m.stopped().is_some() {
+                        return false;
                     }
                     p = doc.nodes[a].parent;
                 }
@@ -370,6 +393,14 @@ impl Selector {
 
 impl Stylesheet {
     pub fn parse_into(&mut self, css: &str) {
+        self.parse_into_in(css, &Meter::new(crate::Budget::DEFAULT));
+    }
+
+    /// [`Stylesheet::parse_into`] within a budget: the rules read before it runs out are kept.
+    pub fn parse_into_in(&mut self, css: &str, m: &Meter) {
+        if !m.spend_n(css.len(), 30) || !m.room(css.len().saturating_mul(2)) {
+            return;
+        }
         let css = strip_comments(css);
         let b = css.as_bytes();
         let mut i = 0;
@@ -408,7 +439,13 @@ impl Stylesheet {
             let Some(open) = css[i..].find('{').map(|p| p + i) else { break };
             let Some(close) = css[open..].find('}').map(|p| p + open) else { break };
             let sel = &css[i..open];
-            let decls = parse_declarations(&css[open + 1..close]);
+            // Read, a block is its bytes and a header a declaration (four bytes at least); a selector is some 200 more.
+            let block = (close - open).saturating_mul(1 + core::mem::size_of::<Declaration>() / 4);
+            let list = sel.bytes().filter(|&c| c == b',' || c == b' ' || c == b'>').count() + 1;
+            if !m.hold(block.saturating_add(list.saturating_mul(320)).saturating_add(sel.len() * 4)) || !m.spend_n(list, 300) {
+                return;
+            }
+            let decls = Rc::new(parse_declarations(&css[open + 1..close]));
             // An invalid selector in a list invalidates the whole rule (CSS Selectors §5).
             let parsed: Option<Vec<Selector>> = split_top(sel, ',').into_iter().map(parse_selector).collect();
             for selector in parsed.unwrap_or_default() {

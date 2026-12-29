@@ -7,6 +7,7 @@
 //! intermediates, colour filters (matrix, component transfer, colour-space conversion) evaluated on
 //! unpremultiplied values, the blur as three box blurs summed in integers and rounded once per axis.
 
+use crate::budget::{Budget, Meter, cost};
 use crate::fmath::{floor, powf, sin_cos, sqrt};
 use crate::raster::Pixmap;
 use alloc::vec;
@@ -79,13 +80,22 @@ pub fn linear_to_srgb(v: f32) -> f32 {
 /// Convert a premultiplied image between sRGB and linearRGB in place: unpremultiply, apply the transfer
 /// function exactly, premultiply, round (Skia's `SRGBToLinearGamma` / `LinearToSRGBGamma` colour filters).
 pub fn convert(img: &mut Pixmap, to_linear: bool) {
+    convert_in(img, to_linear, &Meter::new(Budget::DEFAULT));
+}
+
+/// [`convert`] within a budget: a translucent pixel is three powers, an opaque one three table reads, so the pixels of
+/// each kind are counted as they come. `false`: it ran out, and the image is neither.
+pub fn convert_in(img: &mut Pixmap, to_linear: bool, m: &Meter) -> bool {
     let f = if to_linear { srgb_to_linear } else { linear_to_srgb };
     let mut lut = [0u8; 256];
     for (i, l) in lut.iter_mut().enumerate() {
         *l = to8(f(i as f32 / 255.0));
     }
-    for p in img.data.chunks_exact_mut(4) {
+    for (i, p) in img.data.chunks_exact_mut(4).enumerate() {
         let a = p[3];
+        if i % 256 == 0 && !m.spend(256 * cost::LAYER) {
+            return false;
+        }
         if a == 0 {
             continue;
         }
@@ -94,6 +104,9 @@ pub fn convert(img: &mut Pixmap, to_linear: bool) {
                 p[c] = lut[p[c] as usize];
             }
         } else {
+            if !m.spend(cost::GAMMA) {
+                return false;
+            }
             let af = a as f32 / 255.0;
             for c in 0..3 {
                 let u = (p[c] as f32 / 255.0 / af).min(1.0);
@@ -101,6 +114,7 @@ pub fn convert(img: &mut Pixmap, to_linear: bool) {
             }
         }
     }
+    true
 }
 
 /// A straight colour (0..=1 floats) in the operating colour space, premultiplied.
@@ -226,8 +240,8 @@ fn fix_premul(img: &mut Pixmap, b: &IRect) {
 
 /// Shift by (`dx`, `dy`) pixels, result clipped to `b`. A fractional shift resamples bilinearly (Skia draws
 /// the offset image with a fractional translation and linear filtering).
-pub fn offset(src: &Pixmap, b: &IRect, dx: f64, dy: f64) -> Pixmap {
-    let mut out = Pixmap::new(src.w, src.h);
+pub fn offset(src: &Pixmap, b: &IRect, dx: f64, dy: f64) -> Option<Pixmap> {
+    let mut out = Pixmap::try_new(src.w, src.h)?;
     let (fx, fy) = (dx - floor(dx), dy - floor(dy));
     let (ix, iy) = (floor(dx) as i64, floor(dy) as i64);
     let get = |x: i64, y: i64| -> [f32; 4] {
@@ -241,14 +255,15 @@ pub fn offset(src: &Pixmap, b: &IRect, dx: f64, dy: f64) -> Pixmap {
     let (wx, wy) = (fx as f32, fy as f32);
     for y in b.y0..b.y1 {
         for x in b.x0..b.x1 {
-            let (sx, sy) = (x as i64 - ix, y as i64 - iy);
+            // Saturating: an offset past the integers moves everything out of sight (SR10653).
+            let (sx, sy) = ((x as i64).saturating_sub(ix), (y as i64).saturating_sub(iy));
             if exact {
                 let p = get(sx, sy);
                 put(&mut out, x, y, [p[0] as u8, p[1] as u8, p[2] as u8, p[3] as u8]);
                 continue;
             }
             // out(x) = (1 − f)·src(x − ⌊d⌋) + f·src(x − ⌊d⌋ − 1), per axis.
-            let (a, bb, c, d) = (get(sx, sy), get(sx - 1, sy), get(sx, sy - 1), get(sx - 1, sy - 1));
+            let (a, bb, c, d) = (get(sx, sy), get(sx.saturating_sub(1), sy), get(sx, sy.saturating_sub(1)), get(sx.saturating_sub(1), sy.saturating_sub(1)));
             let mut o = [0u8; 4];
             for k in 0..4 {
                 let top = a[k] * (1.0 - wx) + bb[k] * wx;
@@ -258,7 +273,7 @@ pub fn offset(src: &Pixmap, b: &IRect, dx: f64, dy: f64) -> Pixmap {
             put(&mut out, x, y, o);
         }
     }
-    out
+    Some(out)
 }
 
 // ---------------------------------------------------------------- feComposite / feMerge / feBlend
@@ -275,8 +290,8 @@ pub enum CompositeOp {
 }
 
 /// `s` = in (source), `d` = in2 (destination), both premultiplied.
-pub fn composite(s: &Pixmap, d: &Pixmap, b: &IRect, op: CompositeOp) -> Pixmap {
-    let mut out = Pixmap::new(s.w, s.h);
+pub fn composite(s: &Pixmap, d: &Pixmap, b: &IRect, op: CompositeOp) -> Option<Pixmap> {
+    let mut out = Pixmap::try_new(s.w, s.h)?;
     for y in b.y0..b.y1 {
         for x in b.x0..b.x1 {
             let sp = px(s, x, y);
@@ -303,7 +318,7 @@ pub fn composite(s: &Pixmap, d: &Pixmap, b: &IRect, op: CompositeOp) -> Pixmap {
             put(&mut out, x, y, [to8(o[0]), to8(o[1]), to8(o[2]), to8(o[3])]);
         }
     }
-    out
+    Some(out)
 }
 
 /// Source-over `s` onto `acc` within `b`.
@@ -459,8 +474,8 @@ fn set_sat(c: [f32; 3], s: f32) -> [f32; 3] {
 }
 
 /// feBlend: `s` = in (source, on top), `d` = in2 (backdrop).
-pub fn blend(s: &Pixmap, d: &Pixmap, b: &IRect, m: BlendMode) -> Pixmap {
-    let mut out = Pixmap::new(s.w, s.h);
+pub fn blend(s: &Pixmap, d: &Pixmap, b: &IRect, m: BlendMode) -> Option<Pixmap> {
+    let mut out = Pixmap::try_new(s.w, s.h)?;
     for y in b.y0..b.y1 {
         for x in b.x0..b.x1 {
             let sp = px(s, x, y);
@@ -486,14 +501,14 @@ pub fn blend(s: &Pixmap, d: &Pixmap, b: &IRect, m: BlendMode) -> Pixmap {
             put(&mut out, x, y, [to8(o[0]), to8(o[1]), to8(o[2]), to8(o[3])]);
         }
     }
-    out
+    Some(out)
 }
 
 // ---------------------------------------------------------------- feColorMatrix / feComponentTransfer
 
 /// A 4×5 row-major colour matrix on unpremultiplied 0..=1 values (offsets in the 5th column).
-pub fn color_matrix(img: &Pixmap, b: &IRect, m: &[f32; 20]) -> Pixmap {
-    let mut out = Pixmap::new(img.w, img.h);
+pub fn color_matrix(img: &Pixmap, b: &IRect, m: &[f32; 20]) -> Option<Pixmap> {
+    let mut out = Pixmap::try_new(img.w, img.h)?;
     for y in b.y0..b.y1 {
         for x in b.x0..b.x1 {
             let p = px(img, x, y);
@@ -506,7 +521,7 @@ pub fn color_matrix(img: &Pixmap, b: &IRect, m: &[f32; 20]) -> Pixmap {
             put(&mut out, x, y, [to8(o[0] * o[3]), to8(o[1] * o[3]), to8(o[2] * o[3]), to8(o[3])]);
         }
     }
-    out
+    Some(out)
 }
 
 pub const IDENTITY_MATRIX: [f32; 20] = [1., 0., 0., 0., 0., 0., 1., 0., 0., 0., 0., 0., 1., 0., 0., 0., 0., 0., 1., 0.];
@@ -581,8 +596,8 @@ impl TransferFn {
 }
 
 /// feComponentTransfer: 8-bit lookup tables on unpremultiplied values.
-pub fn component_transfer(img: &Pixmap, b: &IRect, t: &[[u8; 256]; 4]) -> Pixmap {
-    let mut out = Pixmap::new(img.w, img.h);
+pub fn component_transfer(img: &Pixmap, b: &IRect, t: &[[u8; 256]; 4]) -> Option<Pixmap> {
+    let mut out = Pixmap::try_new(img.w, img.h)?;
     for y in b.y0..b.y1 {
         for x in b.x0..b.x1 {
             let p = px(img, x, y);
@@ -599,19 +614,19 @@ pub fn component_transfer(img: &Pixmap, b: &IRect, t: &[[u8; 256]; 4]) -> Pixmap
             put(&mut out, x, y, [crate::raster::div255(o[0] as u32 * oa) as u8, crate::raster::div255(o[1] as u32 * oa) as u8, crate::raster::div255(o[2] as u32 * oa) as u8, o[3]]);
         }
     }
-    out
+    Some(out)
 }
 
 // ---------------------------------------------------------------- feMorphology
 
 /// Erode (min) or dilate (max) each channel over a (2rx+1)×(2ry+1) window; the window is truncated at the
 /// input bounds `src_b` (pixels outside do not take part), the result is written inside `b`.
-pub fn morphology(img: &Pixmap, src_b: &IRect, b: &IRect, rx: usize, ry: usize, dilate: bool) -> Pixmap {
+pub fn morphology(img: &Pixmap, src_b: &IRect, b: &IRect, rx: usize, ry: usize, dilate: bool) -> Option<Pixmap> {
     let (w, h) = (img.w, img.h);
     let pick = |a: u8, c: u8| if dilate { a.max(c) } else { a.min(c) };
     let init = if dilate { 0u8 } else { 255u8 };
     // Horizontal pass over the rows the vertical pass will read.
-    let mut tmp = Pixmap::new(w, h);
+    let mut tmp = Pixmap::try_new(w, h)?;
     let ry0 = b.y0.saturating_sub(ry).max(src_b.y0);
     let ry1 = (b.y1 + ry).min(src_b.y1);
     for y in ry0..ry1 {
@@ -631,7 +646,7 @@ pub fn morphology(img: &Pixmap, src_b: &IRect, b: &IRect, rx: usize, ry: usize, 
             put(&mut tmp, x, y, o);
         }
     }
-    let mut out = Pixmap::new(w, h);
+    let mut out = Pixmap::try_new(w, h)?;
     for y in b.y0..b.y1 {
         let lo = y.saturating_sub(ry).max(src_b.y0);
         let hi = (y + ry + 1).min(src_b.y1);
@@ -649,16 +664,16 @@ pub fn morphology(img: &Pixmap, src_b: &IRect, b: &IRect, rx: usize, ry: usize, 
             put(&mut out, x, y, o);
         }
     }
-    out
+    Some(out)
 }
 
 // ---------------------------------------------------------------- feTile
 
 /// Tile the `src_b` rectangle of `src` across `b`, the pattern anchored at `src_b`'s origin.
-pub fn tile(src: &Pixmap, src_b: &IRect, b: &IRect) -> Pixmap {
-    let mut out = Pixmap::new(src.w, src.h);
+pub fn tile(src: &Pixmap, src_b: &IRect, b: &IRect) -> Option<Pixmap> {
+    let mut out = Pixmap::try_new(src.w, src.h)?;
     if src_b.is_empty() {
-        return out;
+        return Some(out);
     }
     let (tw, th) = ((src_b.x1 - src_b.x0) as i64, (src_b.y1 - src_b.y0) as i64);
     for y in b.y0..b.y1 {
@@ -668,7 +683,7 @@ pub fn tile(src: &Pixmap, src_b: &IRect, b: &IRect) -> Pixmap {
             put(&mut out, x, y, px(src, sx as usize, sy as usize));
         }
     }
-    out
+    Some(out)
 }
 
 // ---------------------------------------------------------------- feTurbulence (§15.23, the spec's reference code)
@@ -701,8 +716,9 @@ fn random(s: i64) -> i64 {
 
 /// The lattice and gradient tables of the reference implementation for one seed.
 pub struct Turbulence {
-    lattice: [usize; BSIZE + BSIZE + 2],
-    gradient: [[[f64; 2]; BSIZE + BSIZE + 2]; 4],
+    // On the heap: 37 KB is more than half of a kernel thread's stack (SR10653).
+    lattice: Vec<usize>,
+    gradient: Vec<[[f64; 2]; BSIZE + BSIZE + 2]>,
 }
 
 struct Stitch {
@@ -714,8 +730,9 @@ struct Stitch {
 
 impl Turbulence {
     pub fn new(seed: i64) -> Turbulence {
-        let mut t = Turbulence { lattice: [0; BSIZE + BSIZE + 2], gradient: [[[0.0; 2]; BSIZE + BSIZE + 2]; 4] };
+        let mut t = Turbulence { lattice: vec![0; BSIZE + BSIZE + 2], gradient: Vec::with_capacity(4) };
         let mut s = setup_seed(seed);
+        t.gradient.resize(4, [[0.0; 2]; BSIZE + BSIZE + 2]);
         for k in 0..4 {
             for i in 0..BSIZE {
                 t.lattice[i] = i;
@@ -759,16 +776,16 @@ impl Turbulence {
         let ry1 = ry0 - 1.0;
         if let Some(s) = st {
             if bx0 >= s.wrap_x {
-                bx0 -= s.width;
+                bx0 = bx0.saturating_sub(s.width);
             }
             if bx1 >= s.wrap_x {
-                bx1 -= s.width;
+                bx1 = bx1.saturating_sub(s.width);
             }
             if by0 >= s.wrap_y {
-                by0 -= s.height;
+                by0 = by0.saturating_sub(s.height);
             }
             if by1 >= s.wrap_y {
-                by1 -= s.height;
+                by1 = by1.saturating_sub(s.height);
             }
         }
         let (bx0, bx1, by0, by1) = ((bx0 & BM) as usize, (bx1 & BM) as usize, (by0 & BM) as usize, (by1 & BM) as usize);
@@ -818,10 +835,10 @@ impl Turbulence {
             vy *= 2.0;
             ratio *= 2.0;
             if let Some(s) = stitch.as_mut() {
-                s.width *= 2;
-                s.wrap_x = 2 * s.wrap_x - PERLIN_N as i64;
-                s.height *= 2;
-                s.wrap_y = 2 * s.wrap_y - PERLIN_N as i64;
+                s.width = s.width.saturating_mul(2);
+                s.wrap_x = s.wrap_x.saturating_mul(2).saturating_sub(PERLIN_N as i64);
+                s.height = s.height.saturating_mul(2);
+                s.wrap_y = s.wrap_y.saturating_mul(2).saturating_sub(PERLIN_N as i64);
             }
         }
         sum
@@ -850,8 +867,8 @@ pub fn turbulence(img: &mut Pixmap, b: &IRect, map: &dyn Fn(usize, usize) -> (f6
 // ---------------------------------------------------------------- feDisplacementMap
 
 /// `map` is unpremultiplied for the lookup (Skia), `scale` already in working pixels per axis.
-pub fn displacement(src: &Pixmap, map: &Pixmap, b: &IRect, src_b: &IRect, sx: f64, sy: f64, xc: usize, yc: usize) -> Pixmap {
-    let mut out = Pixmap::new(src.w, src.h);
+pub fn displacement(src: &Pixmap, map: &Pixmap, b: &IRect, src_b: &IRect, sx: f64, sy: f64, xc: usize, yc: usize) -> Option<Pixmap> {
+    let mut out = Pixmap::try_new(src.w, src.h)?;
     for y in b.y0..b.y1 {
         for x in b.x0..b.x1 {
             let m = px(map, x, y);
@@ -868,14 +885,14 @@ pub fn displacement(src: &Pixmap, map: &Pixmap, b: &IRect, src_b: &IRect, sx: f6
             let dx = sx * (un(xc) / 255.0 - 0.5);
             let dy = sy * (un(yc) / 255.0 - 0.5);
             // Skia truncates the displacement (towards zero) after adding one half.
-            let tx = x as i64 + (dx + 0.5) as i64;
-            let ty = y as i64 + (dy + 0.5) as i64;
+            let tx = (x as i64).saturating_add((dx + 0.5) as i64);
+            let ty = (y as i64).saturating_add((dy + 0.5) as i64);
             if tx >= src_b.x0 as i64 && tx < src_b.x1 as i64 && ty >= src_b.y0 as i64 && ty < src_b.y1 as i64 {
                 put(&mut out, x, y, px(src, tx as usize, ty as usize));
             }
         }
     }
-    out
+    Some(out)
 }
 
 // ---------------------------------------------------------------- feConvolveMatrix
@@ -898,10 +915,10 @@ pub struct Convolve<'k> {
     pub preserve_alpha: bool,
 }
 
-pub fn convolve(src: &Pixmap, src_b: &IRect, b: &IRect, k: &Convolve) -> Pixmap {
-    let mut out = Pixmap::new(src.w, src.h);
+pub fn convolve(src: &Pixmap, src_b: &IRect, b: &IRect, k: &Convolve) -> Option<Pixmap> {
+    let mut out = Pixmap::try_new(src.w, src.h)?;
     if src_b.is_empty() {
-        return out;
+        return Some(out);
     }
     let (ox, oy) = k.order;
     let fetch = |x: i64, y: i64| -> [f32; 4] {
@@ -961,7 +978,7 @@ pub fn convolve(src: &Pixmap, src_b: &IRect, b: &IRect, k: &Convolve) -> Pixmap 
             put(&mut out, x, y, o);
         }
     }
-    out
+    Some(out)
 }
 
 // ---------------------------------------------------------------- feDiffuseLighting / feSpecularLighting (§15.8, §15.22)
@@ -989,10 +1006,10 @@ fn normalize(v: [f64; 3]) -> [f64; 3] {
 
 /// Light the alpha surface of `src` inside `b`. `origin` = the working raster's pixel (0,0) in the light's
 /// coordinate system (light positions are given relative to it); `color` straight 0..=255 in operating space.
-pub fn lighting(src: &Pixmap, b: &IRect, light: &Light, kind: Lighting, surface_scale: f64, color: [f64; 3]) -> Pixmap {
-    let mut out = Pixmap::new(src.w, src.h);
+pub fn lighting(src: &Pixmap, b: &IRect, light: &Light, kind: Lighting, surface_scale: f64, color: [f64; 3]) -> Option<Pixmap> {
+    let mut out = Pixmap::try_new(src.w, src.h)?;
     if b.is_empty() {
-        return out;
+        return Some(out);
     }
     let a = |x: usize, y: usize| -> f64 { src.data[(y * src.w + x) * 4 + 3] as f64 };
     let ss = surface_scale / 255.0;
@@ -1085,30 +1102,30 @@ pub fn lighting(src: &Pixmap, b: &IRect, light: &Light, kind: Lighting, surface_
             put(&mut out, x, y, o);
         }
     }
-    out
+    Some(out)
 }
 
 /// Alpha only (colour zeroed) — SourceAlpha and the drop-shadow mask.
-pub fn alpha_only(img: &Pixmap) -> Pixmap {
-    let mut o = img.clone();
+pub fn alpha_only(img: &Pixmap) -> Option<Pixmap> {
+    let mut o = img.try_clone()?;
     for p in o.data.chunks_exact_mut(4) {
         p[0] = 0;
         p[1] = 0;
         p[2] = 0;
     }
-    o
+    Some(o)
 }
 
 /// Every pixel of `mask`'s alpha painted with the premultiplied colour `c` (SrcIn).
-pub fn colorize(mask: &Pixmap, c: [f32; 4]) -> Pixmap {
-    let mut o = Pixmap::new(mask.w, mask.h);
+pub fn colorize(mask: &Pixmap, c: [f32; 4]) -> Option<Pixmap> {
+    let mut o = Pixmap::try_new(mask.w, mask.h)?;
     for (d, s) in o.data.chunks_exact_mut(4).zip(mask.data.chunks_exact(4)) {
         let a = s[3] as f32 / 255.0;
         for ch in 0..4 {
             d[ch] = to8(c[ch] * a);
         }
     }
-    o
+    Some(o)
 }
 
 pub fn empty_like(img: &Pixmap) -> Pixmap {
@@ -1165,14 +1182,14 @@ mod tests {
         s.data.copy_from_slice(&[128, 0, 0, 128]);
         d.data.copy_from_slice(&[0, 0, 255, 255]);
         let b = IRect { x0: 0, y0: 0, x1: 1, y1: 1 };
-        assert_eq!(composite(&s, &d, &b, CompositeOp::Over).data, vec![128, 0, 127, 255]);
-        assert_eq!(composite(&s, &d, &b, CompositeOp::In).data, vec![128, 0, 0, 128]);
-        assert_eq!(composite(&s, &d, &b, CompositeOp::Out).data, vec![0, 0, 0, 0]);
-        assert_eq!(composite(&s, &d, &b, CompositeOp::Arithmetic([0.0, 0.5, 0.5, 0.0])).data, vec![64, 0, 128, 192]);
+        assert_eq!(composite(&s, &d, &b, CompositeOp::Over).unwrap().data, vec![128, 0, 127, 255]);
+        assert_eq!(composite(&s, &d, &b, CompositeOp::In).unwrap().data, vec![128, 0, 0, 128]);
+        assert_eq!(composite(&s, &d, &b, CompositeOp::Out).unwrap().data, vec![0, 0, 0, 0]);
+        assert_eq!(composite(&s, &d, &b, CompositeOp::Arithmetic([0.0, 0.5, 0.5, 0.0])).unwrap().data, vec![64, 0, 128, 192]);
         // multiply red over blue → black where both are opaque.
         s.data.copy_from_slice(&[255, 0, 0, 255]);
-        assert_eq!(blend(&s, &d, &b, BlendMode::Multiply).data, vec![0, 0, 0, 255]);
-        assert_eq!(blend(&s, &d, &b, BlendMode::Screen).data, vec![255, 0, 255, 255]);
+        assert_eq!(blend(&s, &d, &b, BlendMode::Multiply).unwrap().data, vec![0, 0, 0, 255]);
+        assert_eq!(blend(&s, &d, &b, BlendMode::Screen).unwrap().data, vec![255, 0, 255, 255]);
     }
 
     #[test]
@@ -1218,11 +1235,11 @@ mod tests {
         let mut img = Pixmap::new(5, 1);
         img.data[2 * 4 + 3] = 255;
         let b = IRect { x0: 0, y0: 0, x1: 5, y1: 1 };
-        let d = morphology(&img, &b, &b, 1, 0, true);
+        let d = morphology(&img, &b, &b, 1, 0, true).unwrap();
         assert_eq!((d.data[3], d.data[7], d.data[11], d.data[15], d.data[19]), (0, 255, 255, 255, 0));
-        let e = morphology(&d, &b, &b, 1, 0, false);
+        let e = morphology(&d, &b, &b, 1, 0, false).unwrap();
         assert_eq!((e.data[7], e.data[11], e.data[15]), (0, 255, 0));
-        let t = tile(&img, &IRect { x0: 1, y0: 0, x1: 3, y1: 1 }, &b);
+        let t = tile(&img, &IRect { x0: 1, y0: 0, x1: 3, y1: 1 }, &b).unwrap();
         assert_eq!((t.data[3], t.data[7], t.data[11], t.data[15], t.data[19]), (255, 0, 255, 0, 255));
     }
 }
