@@ -13,6 +13,9 @@
 //
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#[cfg(test)]
+#[path = "../../libs/test_fetch.rs"]
+mod test_fetch;
 
 use std::process::{Command, Stdio};
 
@@ -2853,7 +2856,7 @@ mod veintls_tests {
     fn trust_bundle_stages_and_pin_holds() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../system/trust/roots.pem");
         if !src.exists() {
-            println!("SKIP: system/trust/roots.pem absent (tools/trust-bundle)");
+            crate::test_fetch::skipped("system/trust/roots.pem absent (tools/trust-bundle)");
             return;
         }
         let out = std::env::temp_dir().join(format!("veintls-stage-{}", std::process::id()));
@@ -2878,7 +2881,7 @@ mod kernelfont_tests {
         let out = std::env::temp_dir().join(format!("kfont-stage-{}", std::process::id()));
         let staged = super::stage_fonts(&[], &out);
         if !staged.iter().any(|f| f == "DejaVuSans.ttf") {
-            println!("SKIP: DejaVuSans.ttf not installed on this host");
+            crate::test_fetch::skipped("DejaVuSans.ttf not installed on this host");
             return;
         }
         let m = std::fs::read_to_string(out.join("system/fonts/MANIFEST.txt")).unwrap();
@@ -2900,7 +2903,7 @@ mod kernelfont_tests {
         let noto = staged.iter().filter(|f| f.starts_with("NotoSans") && *f != "NotoSans-Variable.ttf").count(); // FONTSCRAFT: the vendored Noto Sans is not a script face
         println!("KERNELFONT2 builder: faces={}/{} noto={}/4", staged.len(), super::KFONT_FACES.len(), noto);
         if noto == 0 {
-            println!("SKIP: no Noto script face on this host (ensure_kfont_noto installs fonts-noto-core)");
+            crate::test_fetch::skipped("no Noto script face on this host (ensure_kfont_noto installs fonts-noto-core)");
             let _ = std::fs::remove_dir_all(&out);
             return;
         }

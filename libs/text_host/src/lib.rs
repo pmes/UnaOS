@@ -13,6 +13,10 @@
 //! - [`line`]: one line of text in a named family list — faces, `shape_fallback`, placement, caret
 //!   geometry and painting into an RGBA/BGRA buffer. What a toolkit's label or entry needs.
 
+#[cfg(test)]
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
+
 pub mod db;
 pub mod db_cache;
 pub mod fontconfig;
@@ -444,6 +448,8 @@ mod hostwghtquartzite_tests {
     fn hostwghtquartzite_process_db_delegates() {
         if let Some(f) = installed_face("sans", want(700.0)) {
             assert!(std::ptr::eq(f, installed_face_in(db::db(), "sans", want(700.0)).unwrap()));
+        } else {
+            crate::test_fetch::skipped("nothing here answers to sans");
         }
         if let Some(f) = platform_fallback('H', want(700.0)) {
             assert!(std::ptr::eq(f, platform_fallback_in(db::db(), 'H', want(700.0)).unwrap()));

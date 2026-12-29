@@ -178,7 +178,7 @@ fn compressed_tracks_play_as_chromium_decodes_them() {
         }
     }
     if files.is_empty() {
-        eprintln!("SKIP: no vector fetched (offline)");
+        test_fetch::skipped("no vector fetched (offline)");
         return;
     }
     // MP3 in MP4, made here from sfx.mp3

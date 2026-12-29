@@ -6,6 +6,8 @@
 //! by `ssh-add -l` when OpenSSH is installed (skipped, and said so, when it is not).
 //!
 //! Every child gets explicit piped stdio: nothing here opens /dev/null.
+#[path = "../../../unaos/libs/test_fetch.rs"]
+mod test_fetch;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -113,7 +115,7 @@ fn cli_daemon_bus_and_agent() {
         eprintln!("agent oracle:\n{out}");
         assert!(out.contains("peter@host") && out.trim_end().ends_with("identities=1"), "{out}");
     } else {
-        eprintln!("agent oracle: SKIPPED (no python3)");
+        test_fetch::skipped("the agent oracle: no python3 here");
     }
     match which("ssh-add") {
         Some(ssh_add) => {
@@ -129,7 +131,7 @@ fn cli_daemon_bus_and_agent() {
             eprintln!("ssh-add -l: {out}");
             assert!(out.contains("(ED25519)") && out.contains("peter@host"), "{out}");
         }
-        None => eprintln!("ssh-add -l: SKIPPED (OpenSSH not installed in this container)"),
+        None => test_fetch::skipped("ssh-add -l: OpenSSH is not installed here"),
     }
 
     // Lock: the CLI names the fix; status says locked.

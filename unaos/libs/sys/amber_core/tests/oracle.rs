@@ -4,9 +4,11 @@
 //! AMBER1 (SR34) ORACLES — the bytes amber_core writes, read back by implementations that are not
 //! UnaOS's: the PARTINSTALL fixture's Python GPT writer (`unaos/scripts/make-gpt-fixture.py`),
 //! util-linux `partx` + `blkid` (libblkid's GPT and DOS readers), dosfstools `fsck.fat` and
-//! `mkfs.vfat`, and mtools `minfo`/`mdir`. Each test SKIPS (and says so on stderr) when its oracle
+//! `mkfs.vfat`, and mtools `minfo`/`mdir`. Each test is NOT RUN, by name, when its oracle
 //! is not installed, so the suite stays green offline; the evidence doc records a run with all of
 //! them present.
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -27,7 +29,7 @@ fn tmp(name: &str) -> PathBuf {
 fn have(tool: &str) -> bool {
     let ok = Command::new("sh").arg("-c").arg(format!("command -v {tool} || test -x /usr/sbin/{tool} || test -x /sbin/{tool}")).output().map(|o| o.status.success()).unwrap_or(false);
     if !ok {
-        eprintln!("SKIP: oracle `{tool}` not installed");
+        test_fetch::skipped(&format!("oracle `{tool}` not installed"));
     }
     ok
 }

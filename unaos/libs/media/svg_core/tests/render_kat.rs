@@ -109,7 +109,7 @@ fn intrinsic_sizes_and_refusals() {
 fn text_draws_with_fonts() {
     let dir = std::path::Path::new("/usr/share/fonts/truetype/dejavu");
     if !dir.exists() {
-        eprintln!("SKIP: no DejaVu fonts");
+        common::test_fetch::skipped("no DejaVu fonts");
         return;
     }
     let mut fonts = common::fonts_from(dir);

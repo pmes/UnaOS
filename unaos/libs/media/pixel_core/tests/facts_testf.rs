@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //! ATTRCOLUMNS (rmbp-ledger B402): `facts_of` over the test-f images (`$UNAOS_TESTF_DIR` or `unaos/target/testf`),
 //! cross-checked against this core's own decoder: the header's size IS the decoded size, and `animated` IS
-//! "decodes to more than one frame". Absent samples are SKIPPED out loud.
+//! "decodes to more than one frame". A test without its samples is NOT RUN by name.
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 use std::path::PathBuf;
 
 fn dir() -> PathBuf {
@@ -15,7 +17,7 @@ fn testf_image_facts_match_the_decoder() {
     let mut seen = 0;
     for name in ["TEST.PNG", "APNG.PNG", "TEST.JPG", "TEST.GIF", "TEST.BMP", "LOSSLESS.WEBP", "LOSSY.WEBP", "ANIM.WEBP"] {
         let Ok(b) = std::fs::read(dir().join(name)) else {
-            eprintln!("SKIP {name}: not fetched");
+            test_fetch::skipped(&format!("{name}: not fetched"));
             continue;
         };
         seen += 1;

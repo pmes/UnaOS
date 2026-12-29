@@ -65,7 +65,7 @@ fn smart_http_clone_fetch_push() {
     let root = common::scratch("http");
     let src = source_repo(&root);
     let Some(srv) = serve(&root, "smart") else {
-        println!("SKIPPED (python3 unavailable)");
+        common::test_fetch::skipped("python3 unavailable");
         return;
     };
     let url = format!("http://127.0.0.1:{}/src.git", srv.port);
@@ -152,7 +152,7 @@ fn dumb_http_clone() {
     common::git(&work, &["commit", "-qm", "loose"]);
     common::git(&work, &["push", "-q", src.to_str().unwrap(), "main"]);
     common::git(&src, &["update-server-info"]);
-    let Some(srv) = serve(&root, "dumb") else { return };
+    let Some(srv) = serve(&root, "dumb") else { return common::test_fetch::skipped("python3 unavailable") };
     let url = format!("http://127.0.0.1:{}/src.git", srv.port);
     let (_, t) = remote::dumb_clone(&url, &root.join("dumb.git")).unwrap();
     let d = root.join("dumb.git");
@@ -170,10 +170,10 @@ fn smart_http_clone_of_self() {
     let url0 = format!("file://{}", common::self_repo().display());
     let o = common::git_raw(&root, &["clone", "-q", "--bare", "--no-local", "--single-branch", "--depth", "50", &url0, "self.git"], None);
     if !o.status.success() {
-        println!("SKIPPED (self clone failed)");
+        common::test_fetch::skipped("self clone failed");
         return;
     }
-    let Some(srv) = serve(&root, "smart") else { return };
+    let Some(srv) = serve(&root, "smart") else { return common::test_fetch::skipped("python3 unavailable") };
     let url = format!("http://127.0.0.1:{}/self.git", srv.port);
     common::git(&root, &["clone", "-q", "--bare", &url, "git.git"]);
     let t0 = std::time::Instant::now();

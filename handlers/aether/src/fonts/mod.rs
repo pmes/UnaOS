@@ -474,8 +474,9 @@ mod tests {
     /// Chromium's decoration rows (measured; AETHERFONT.md): Liberation Sans 16/28/48 px.
     #[test]
     fn decoration_metrics_kat() {
-        let Some(f) = face(&FontSel::new(SANS, 400, false)) else { return };
+        let Some(f) = face(&FontSel::new(SANS, 400, false)) else { return crate::loopback::test_fetch::skipped("the face it measures is not installed here") };
         if f.family != "Liberation Sans" {
+            crate::loopback::test_fetch::skipped("Liberation Sans is not installed here");
             return;
         }
         let m = |s: f32| {
@@ -512,6 +513,7 @@ mod tests {
     #[test]
     fn stacks_resolve_like_chromium() {
         if db::db().faces.is_empty() {
+            crate::loopback::test_fetch::skipped("no font is installed here");
             return;
         }
         let fam = |id: u16| face(&FontSel::new(id, 400, false)).map(|f| f.family.clone());
@@ -781,10 +783,12 @@ mod named_serif_tests {
     #[test]
     fn named_serif_falls_through_to_next_family() {
         if db::db().faces.is_empty() {
+            crate::loopback::test_fetch::skipped("no font is installed here");
             return;
         }
         let (mono, serif) = (first(vec![Family::Generic(Generic::Monospace)]), first(vec![Family::Generic(Generic::Serif)]));
         if mono == serif || db::db().select("serif", db::Style::default()).is_some() {
+            crate::loopback::test_fetch::skipped("this host cannot tell its monospace from its serif, or has a face of the name serif");
             return; // the host cannot tell the two apart, or installs a family literally named serif
         }
         assert_eq!(first(vec![Family::Named("serif".into()), Family::Generic(Generic::Monospace)]), mono, "armed: the named serif is skipped");
@@ -796,6 +800,7 @@ mod named_serif_tests {
     #[test]
     fn named_serif_alone_is_the_standard_font() {
         if db::db().faces.is_empty() || db::db().select("serif", db::Style::default()).is_some() {
+            crate::loopback::test_fetch::skipped("no font is installed here, or one has the name serif");
             return;
         }
         assert_eq!(first(vec![Family::Named("serif".into())]), face(&FontSel::new(STANDARD, 400, false)).map(|f| f.family.clone()));
@@ -807,6 +812,7 @@ mod named_serif_tests {
     fn named_serif_keeps_aliases_and_generics() {
         let d = db::db();
         if d.faces.is_empty() {
+            crate::loopback::test_fetch::skipped("no font is installed here");
             return;
         }
         for n in ["Arial", "sans", "Times New Roman"] {

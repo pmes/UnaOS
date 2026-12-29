@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //! ATTRCOLUMNS (rmbp-ledger B402): `facts_of` over the test-f containers (`$UNAOS_TESTF_DIR` or
-//! `unaos/target/testf`). Absent samples are SKIPPED out loud.
+//! `unaos/target/testf`). A test without its samples is NOT RUN by name.
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 use std::path::PathBuf;
 
 fn dir() -> PathBuf {
@@ -13,7 +15,7 @@ fn dir() -> PathBuf {
 fn testf_container_facts() {
     for (name, video, codec) in [("TEST.MP4", true, "av1"), ("TEST.WEBM", true, "vp8"), ("TEST.M4A", false, "aac")] {
         let Ok(b) = std::fs::read(dir().join(name)) else {
-            eprintln!("SKIP {name}: not fetched");
+            test_fetch::skipped(&format!("{name}: not fetched"));
             continue;
         };
         let f = demux_core::facts::facts_of(&b).unwrap_or_else(|| panic!("{name}: no facts"));

@@ -359,6 +359,7 @@ mod tests {
     fn letter_spacing_kat() {
         let sel = crate::fonts::FontSel::new(crate::fonts::MONO, 400, false);
         if crate::fonts::face(&sel).is_none() {
+            crate::loopback::test_fetch::skipped("the face it measures is not installed here");
             return;
         }
         let a0 = Advancer::new(sel, 10.0, 0.0);

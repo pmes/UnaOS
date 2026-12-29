@@ -195,6 +195,7 @@ mod tests {
     fn wrap_and_draw() {
         let st = TextStyle::new(&["DejaVu Sans"], 13.0);
         if st.primary().map(|f| f.family.as_str()) != Some("DejaVu Sans") {
+            crate::test_fetch::skipped("DejaVu Sans is not installed here");
             return;
         }
         let max = st.width("The quick").max(st.width("brown fox")) + 1.0;

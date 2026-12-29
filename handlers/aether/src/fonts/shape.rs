@@ -179,8 +179,9 @@ mod tests {
     #[test]
     fn kerning_ligatures_and_spacing_kat() {
         let sel = FontSel::new(SANS, 400, false);
-        let Some(f) = face(&sel) else { return };
+        let Some(f) = face(&sel) else { return crate::loopback::test_fetch::skipped("the face it measures is not installed here") };
         if f.family != "Liberation Sans" {
+            crate::loopback::test_fetch::skipped("Liberation Sans is not installed here");
             return;
         }
         let a = Advancer::new(sel, 16.0, 0.0);
@@ -202,6 +203,7 @@ mod tests {
     fn rtl_runs_come_out_in_visual_order() {
         let sel = FontSel::new(SANS, 400, false);
         if face(&sel).is_none() {
+            crate::loopback::test_fetch::skipped("the face it measures is not installed here");
             return;
         }
         // "ab אב": the Hebrew run is reversed in visual order (alef U+05D0 drawn right of bet U+05D1)

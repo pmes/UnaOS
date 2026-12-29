@@ -74,8 +74,9 @@ extern "C" fn verdict() {
     unsafe extern "C" {
         fn _exit(code: i32) -> !;
     }
-    // The process is ending already: exit() may not be called from here.
-    unsafe { _exit(101) }
+    // The process is ending already: exit() may not be called from here. Not 101, which is libtest's own word for a failed test: with this
+    // one cargo says how the binary ended, and unaos/scripts/test-count.py gives no count (SR10587).
+    unsafe { _exit(102) }
 }
 
 #[used]

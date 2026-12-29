@@ -55,7 +55,7 @@ fn lossy_vs_chromium() {
     let mut worst = f64::INFINITY;
     for ((f, (info, pcm)), r) in files.iter().zip(&decoded).zip(refs) {
         let name = f.file_name().unwrap().to_string_lossy();
-        let Some(r) = r else { eprintln!("SKIP {:<40} (no Chromium reference)", name); continue };
+        let Some(r) = r else { common::test_fetch::skipped(&format!("{name}: no Chromium reference")); continue };
         compared += 1;
         let ch = info.channels as usize;
         // MP3 with a count mismatch: Chromium (FFmpeg) skips the LAME gapless trim and decodes the Xing frame
@@ -126,16 +126,22 @@ fn lossy_vs_chromium() {
 
 
 /// Development aid: `AUDIO_CORE_LIBREF=<dir>` holding `<name>.ogg` + `<name>.f32` (interleaved f32 from the
-/// libvorbis/vorbisfile float decoder) reports our SNR against the reference library itself.
+/// libvorbis/vorbisfile float decoder) holds ours to the reference library itself, at the floor the browser is held to.
 #[test]
 fn vs_reference_library() {
-    let Ok(dir) = std::env::var("AUDIO_CORE_LIBREF") else { return };
+    let Ok(dir) = std::env::var("AUDIO_CORE_LIBREF") else {
+        common::test_fetch::skipped("AUDIO_CORE_LIBREF is not set (a folder of libvorbis's own decodes)");
+        return;
+    };
     let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.path())
         .filter(|p| p.extension().map(|x| x == "ogg").unwrap_or(false)).collect();
     names.sort();
     for p in names {
         let refp = p.with_extension("f32");
-        let Ok(rb) = std::fs::read(&refp) else { continue };
+        let Ok(rb) = std::fs::read(&refp) else {
+            common::test_fetch::skipped(&format!("{} is not here", refp.display()));
+            continue;
+        };
         let mut rf: Vec<f32> = rb.chunks(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
         // vorbisfile hands out the Vorbis channel order; ours is the WAVE order
         let probe = decode_all(&std::fs::read(&p).unwrap()).map(|x| x.0.channels as usize).unwrap_or(0);
@@ -144,14 +150,17 @@ fn vs_reference_library() {
             let map = ORDER[probe - 3];
             rf = rf.chunks(probe).flat_map(|f| map.iter().map(move |&i| f[i])).collect();
         }
+        let name = p.file_name().unwrap().to_string_lossy();
         match decode_all(&std::fs::read(&p).unwrap()) {
             Ok((info, pcm)) => {
                 let n = pcm.len().min(rf.len());
                 let (mut s, mut e, mut maxd) = (0f64, 0f64, 0f64);
                 for i in 0..n { let d = (pcm[i] - rf[i]) as f64; s += (rf[i] as f64).powi(2); e += d * d; maxd = maxd.max(d.abs()); }
-                eprintln!("{:<14} {}ch {}Hz samples ours={} ref={} SNR={:.1} dB max|d|={:.2e}", p.file_name().unwrap().to_string_lossy(), info.channels, info.rate, pcm.len(), rf.len(), 10.0 * (s / e).log10(), maxd);
+                eprintln!("{:<14} {}ch {}Hz samples ours={} ref={} SNR={:.1} dB max|d|={:.2e}", name, info.channels, info.rate, pcm.len(), rf.len(), 10.0 * (s / e).log10(), maxd);
+                assert_eq!(pcm.len(), rf.len(), "{name}: length");
+                assert!(e == 0.0 || 10.0 * (s / e).log10() >= 60.0, "{name}: not the library's decode");
             }
-            Err(e) => eprintln!("{:?}: {:?}", p, e),
+            Err(e) => panic!("{name}: {e:?}"),
         }
     }
 }

@@ -305,7 +305,10 @@ fn public_api_anthropic_com() {
             assert_eq!(refused(&r), "cert-unknown-issuer");
         }
     }
-    let Ok(egress) = std::fs::read("/root/.ccr/ca-bundle.crt") else { return };
+    let Ok(egress) = std::fs::read("/root/.ccr/ca-bundle.crt") else {
+        test_fetch::skipped("ONLINE: no egress CA bundle here, so the second leg did not run");
+        return;
+    };
     let (eg, rep) = vein_ring3::trust::parse(&egress).unwrap();
     let Some((r, errs)) = attempt(&eg) else {
         test_fetch::skipped("ONLINE: api.anthropic.com:443 unreachable the second time");

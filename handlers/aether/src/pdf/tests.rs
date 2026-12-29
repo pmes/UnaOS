@@ -704,6 +704,7 @@ fn pdf4thumbscroll_wheel() {
 fn pdf4thumbs_labels() {
     use super::thumbs::STRIP_BG;
     if crate::fonts::face(&crate::fonts::FontSel::new(crate::fonts::SANS, 400, false)).is_none() {
+        crate::loopback::test_fetch::skipped("the face it measures is not installed here");
         return; // no face installed: nothing to draw the labels with
     }
     let mut e = open(400, 100);
@@ -950,6 +951,7 @@ fn pdf4outline_colour_row() {
     assert!(ink.0 == 255 && ink.1 == ink.2 && ink.1 > 0 && crate::fonts::raster::luminance(ink) >= INK_FLOOR, "still red, at the floor: {ink:?}");
     assert!(e.pdf.as_ref().unwrap().outline[2].bold, "/F 2: bold");
     if !have_sans() {
+        crate::loopback::test_fetch::skipped("the face it measures is not installed here");
         return;
     }
     let f = e.present_rgba();
@@ -965,6 +967,7 @@ fn pdf4outline_ellipsis() {
     let short = ellipsize(&adv, "Red", avail);
     assert_eq!(short, "Red", "a title that fits is whole");
     if !have_sans() {
+        crate::loopback::test_fetch::skipped("the face it measures is not installed here");
         return;
     }
     let t = ellipsize(&adv, LONG_TITLE, avail);

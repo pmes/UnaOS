@@ -17,7 +17,7 @@
 //! arithmetic both of them must agree on. No dependencies, no allocator, no `unsafe`.
 
 #![no_std]
-#![forbid(unsafe_code)]
+#![cfg_attr(not(test), forbid(unsafe_code))] // libs/test_fetch.rs, in the tests alone, names a link section
 
 /// `p_type` — a loadable segment.
 pub const PT_LOAD: u32 = 1;
@@ -446,7 +446,10 @@ mod tests {
     #[test]
     fn real_images_when_present() {
         for (var, elf) in [("STORMFAULT_VUG", false), ("STORMFAULT_LUMEN", true)] {
-            let Ok(path) = std::env::var(var) else { continue };
+            let Ok(path) = std::env::var(var) else {
+                crate::test_fetch::skipped(&std::format!("{var} is not set (a built image, by the arroyo lines)"));
+                continue;
+            };
             let b = std::fs::read(&path).expect("image readable");
             let mut s = [Seg::default(); MAX_SEGS];
             let (n, st) = read_phdrs(&b, &mut s).expect("phdrs");
@@ -462,3 +465,6 @@ mod tests {
 
 #[cfg(test)]
 extern crate std;
+#[cfg(test)]
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;

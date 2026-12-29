@@ -4,6 +4,8 @@
 //! FEA-SCALE SR1470 (C7): THE THIN-PART WORST CASE, measured: the bending plate thinner and thinner (the load scaled by
 //! t^3), smoothed aggregation's iterations to the rounding floor (the table at `fea_core::SA_MAX_ITER`). Release only:
 //! `THIN_T=2,1.5,1,0.75,0.5 THIN_H=6 cargo test --release -p fea_core --test sr1470_thin -- --ignored --nocapture`.
+#[path = "../../../test_fetch.rs"]
+mod test_fetch;
 
 mod bench;
 use bench::{T, extrude_sized, face_mean, iso_fixture, lines, name_where};
@@ -16,7 +18,7 @@ use sketch_core::Profile;
 fn thin() {
     // A measuring tool, not a check: without what it reads it says so and stops, so that a run of every ignored test shows true reds only.
     if let Some(v) = ["THIN_T", "THIN_H"].into_iter().find(|v| std::env::var(v).is_err()) {
-        println!("thin: nothing measured, {v} is not set");
+        test_fetch::skipped(&format!("thin: nothing measured, {v} is not set"));
         return;
     }
     let mat = iso_fixture();

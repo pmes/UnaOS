@@ -8,6 +8,16 @@ mod tests {
     use crate::forms;
     use std::path::PathBuf;
 
+    /// The one web font file these tests read from the host; without it the test that asks is NOT RUN, by name.
+    fn loma() -> Option<Vec<u8>> {
+        let f = "/usr/share/fonts/opentype/tlwg/Loma.otf";
+        let otf = std::fs::read(f).ok();
+        if otf.is_none() {
+            crate::loopback::test_fetch::skipped(&format!("{f} is not installed here"));
+        }
+        otf
+    }
+
     #[test]
     fn test_html_parsing_and_layout() {
         let html = r#"<html><body><div id="target"></div></body></html>"#;
@@ -2578,7 +2588,7 @@ mod tests {
     /// sits half the leading below the line top.
     #[test]
     fn test_line_metrics_kat() {
-        let Some(f) = crate::fonts::face(&crate::fonts::FontSel::new(crate::fonts::SANS, 400, false)) else { return };
+        let Some(f) = crate::fonts::face(&crate::fonts::FontSel::new(crate::fonts::SANS, 400, false)) else { return crate::loopback::test_fetch::skipped("the face it measures is not installed here") };
         let (a, d, g) = crate::fonts::line_metrics(f, 16.0);
         assert_eq!(crate::fonts::line_height(&f, 16.0, 0.0), a + d + g);
         assert_eq!(crate::fonts::baseline_offset(&f, 16.0, 0.0), (g / 2.0).floor() + a);
@@ -2685,6 +2695,7 @@ mod tests {
     fn test_inline_formatting_context_kat() {
         use crate::layout::inline::Frag;
         if crate::fonts::face(&crate::fonts::FontSel::new(crate::fonts::MONO, 400, false)).is_none() {
+            crate::loopback::test_fetch::skipped("the face it measures is not installed here");
             return;
         }
         let css = "body{margin:0} p{margin:0;font:10px monospace;line-height:2;width:100px}";
@@ -8168,7 +8179,7 @@ b</div>
     /// (measured: the line height at 40/3 and at the old size round to the same px).
     #[test]
     fn control_font_px_third_line_box() {
-        let Some(x) = crate::fonts::face(&crate::fonts::FontSel::new(crate::layout::control_family(), 400, false)) else { return };
+        let Some(x) = crate::fonts::face(&crate::fonts::FontSel::new(crate::layout::control_family(), 400, false)) else { return crate::loopback::test_fetch::skipped("the face it measures is not installed here") };
         let new = crate::fonts::line_height(x, crate::layout::CONTROL_FONT_PX, 0.0);
         let old = crate::fonts::line_height(x, crate::layout::CONTROL_FONT_PX - 1.0 / 3000.0, 0.0);
         assert!((new - old).abs() < 0.01, "line height {new} vs {old}");
@@ -9140,6 +9151,7 @@ b</div>
     fn text_align_justify_monospace_flush() {
         use crate::layout::inline::Frag;
         if crate::fonts::face(&crate::fonts::FontSel::new(crate::fonts::MONO, 400, false)).is_none() {
+            crate::loopback::test_fetch::skipped("the face it measures is not installed here");
             return;
         }
         let css = "body{margin:0} p{margin:0;font:10px monospace;line-height:2;width:100px}";
@@ -9430,6 +9442,7 @@ b</div>
     #[test]
     fn named_serif_paints_monospace_engine() {
         if crate::fonts::db::db().faces.is_empty() {
+            crate::loopback::test_fetch::skipped("no font is installed here");
             return;
         }
         let html = r#"<!doctype html><html><body style="margin:0;font-size:20px">
@@ -9444,6 +9457,7 @@ b</div>
         let (n, m, s) = (imgalt_rect(&mut e, "n").2, imgalt_rect(&mut e, "m").2, imgalt_rect(&mut e, "s").2);
         assert_eq!(font_shorthand_cs(&mut e, "n", "fontFamily"), r#""serif", monospace"#, "the list reads back kept");
         if (m - s).abs() <= 0.5 {
+            crate::loopback::test_fetch::skipped("this host's monospace and serif faces share an advance");
             return; // the host's monospace and serif faces share an advance: nothing to tell apart
         }
         assert!((n - m).abs() <= 0.5, "armed: the named serif paints at the monospace advance {m}, not the serif {s}: {n}");
@@ -12930,6 +12944,7 @@ b</div>
     fn text_align_last_pre_wrap_aether_breaker() {
         use crate::layout::inline::Frag;
         if crate::fonts::face(&crate::fonts::FontSel::new(crate::fonts::MONO, 400, false)).is_none() {
+            crate::loopback::test_fetch::skipped("the face it measures is not installed here");
             return;
         }
         let css = "body{margin:0} p{margin:0;font:10px monospace;line-height:2;width:100px;white-space:pre-wrap;text-align:justify}";
@@ -13188,6 +13203,7 @@ b</div>
     fn bidi_plaintext_per_line_edges(html: &str) -> Option<Vec<(f32, f32)>> {
         use crate::layout::inline::Frag;
         if crate::fonts::face(&crate::fonts::FontSel::new(crate::fonts::MONO, 400, false)).is_none() {
+            crate::loopback::test_fetch::skipped("the face it measures is not installed here");
             return None;
         }
         let css = "body{margin:0} #p{margin:0;font:10px monospace;line-height:2;width:300px}";
@@ -18219,7 +18235,7 @@ hello!</pre>
     #[test]
     fn fontfaceset_ready_data_font() {
         use base64::Engine as _;
-        let Ok(otf) = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf") else { return };
+        let Some(otf) = loma() else { return };
         let b64 = base64::engine::general_purpose::STANDARD.encode(&otf);
         let head = format!(
             "<style>@font-face {{ font-family: KatFace; src: url(data:font/otf;base64,{b64}) format('opentype'); }}</style><script>window.m = function () {{ var c = document.createElement('canvas').getContext('2d'); c.font = '40px KatFace, monospace'; return c.measureText('abcdefgh').width; }}; window.w0 = m(); document.fonts.ready.then(function (s) {{ var a = Array.from(s).map(function (f) {{ return f.family + '/' + f.style + '/' + f.weight + '/' + f.status; }}).join(); L('ready:' + (m() !== w0) + ':' + s.size + ':' + a + ':' + s.check('40px KatFace')); return s.load('40px KatFace'); }}).then(function (l) {{ L('load:' + l.length + ':' + (l[0] && l[0].family)); }});</script>"
@@ -19221,7 +19237,7 @@ hello!</pre>
     /// AETHERFONTFACECONSTRUCTOR (SR1225): SR1218's OpenType fixture as base64, or None where the font is not installed.
     fn fontface_ctor_b64() -> Option<String> {
         use base64::Engine as _;
-        let otf = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf").ok()?;
+        let otf = loma()?;
         Some(base64::engine::general_purpose::STANDARD.encode(&otf))
     }
 
@@ -20311,7 +20327,7 @@ hello!</pre>
     /// not installed.
     fn fontface_net_server() -> Option<(u16, std::sync::Arc<std::sync::atomic::AtomicUsize>)> {
         use std::io::{BufRead, Write};
-        let otf = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf").ok()?;
+        let otf = loma()?;
         let shared = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let hits = shared.clone();
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -21981,7 +21997,7 @@ hello!</pre>
     #[test]
     fn fontface_css_inserted_net_prefetched_zero() {
         let Some((port, hits)) = fontface_net_server() else { return };
-        let Ok(otf) = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf") else { return };
+        let Some(otf) = loma() else { return };
         crate::fonts::webfont::store_bytes(&format!("http://127.0.0.1:{port}/shared.otf"), otf);
         let mut e = fontface_net_engine(port, "<span id=\"t\" style=\"font: 40px KatPre, monospace\">abcdefgh</span>");
         let w0 = js_page_eval(&mut e, CIN_W);
@@ -22009,7 +22025,7 @@ hello!</pre>
     fn fontface_css_inserted_net_burst_capped() {
         use std::io::{BufRead, Write};
         use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-        let Ok(otf) = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf") else { return };
+        let Some(otf) = loma() else { return };
         let gauge = std::sync::Arc::new((AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)));
         let g = gauge.clone();
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -23481,7 +23497,7 @@ hello!</pre>
     /// `fontface_net_server` counts `/shared.otf` only and serves no sheet). None where the font is not installed.
     fn lazy_load_server(page: String) -> Option<(u16, LazyHits)> {
         use std::io::{BufRead, Write};
-        let otf = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf").ok()?;
+        let otf = loma()?;
         let hits: LazyHits = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
         let h2 = hits.clone();
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -35599,6 +35615,7 @@ hello!</pre>
     fn svg_inline_text_paints() {
         let e = svgi_engine("", r#"<svg width="200" height="60" style="display:block"><text x="10" y="40" font-size="30" fill="rgb(0,0,255)">HH</text></svg>"#);
         if crate::fonts::db::db().faces.is_empty() {
+            crate::loopback::test_fetch::skipped("no font is installed here");
             return; // no host fonts: nothing to shape with
         }
         let blue = (10..70).flat_map(|x| (12..42).map(move |y| (x, y))).filter(|&(x, y)| { let (r, g, b) = imgalt_px(&e, x, y); b > 200 && r < 100 && g < 100 }).count();
