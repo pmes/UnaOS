@@ -55,3 +55,25 @@ As read in `unaos/crates/kernel/src/` (not run):
 The kernel's own `iso_walk` (filetype.rs:405) reads the same header with `checked_add` and is right.
 
 Smallest cure: in `mime_of`, `(p as u64).checked_add(size)` and stop when there is none or when the end lies before `p + hdr`.
+
+## pixel_core, raw_core (linked by the kernel), still_core (not linked by the kernel)
+
+Run: `cargo test -p pixel_core --test sizes_pixel -- --ignored`, `-p raw_core --test sizes_raw`, `-p still_core --features tiff --test sizes_still`.
+Red as committed: `picture-red-dev.txt` (9 of 9), a dev build only.
+
+| row | place | field | file | ceiling | what happens | test |
+|---|---|---|---|---|---|---|
+| SR2065 | pixel_core jpeg.rs:773 | count of SOS segments | 500,109 B | 1,200 MiB | hang (stopped at 10 s) | empty_scans_do_not_walk_the_picture_each |
+| SR2065 | pixel_core gif.rs:28 (png/decode.rs:101 and webp.rs:94 read the same) | count of frames, by the canvas | 3,020 B | 256 MiB | memory runs out; the answer is OutOfMemory, no cap spoke | frames_times_the_canvas_is_refused_by_name |
+| SR2065 | pixel_core jpeg.rs:954 | successive approximation bit | 131 B | 16 MiB | panic in dev | a_refined_coefficient_stays_in_its_type |
+| SR2066 | pixel_core lib.rs:372 through still_core tiff.rs:153 | strip offsets | 3,266,119 B | 64 MiB | hang (stopped at 10 s) | a_strip_of_one_byte_does_not_inflate_half_a_gigabyte |
+| SR2066 | still_core tiff.rs:120 | TileWidth, TileLength | 438,889 B | 64 MiB | memory runs out, no cap spoke | a_tile_is_not_sixty_million_times_the_picture |
+| SR2067 | raw_core decode.rs:108 | SOF3 width, height | 47 B | 16 MiB | hang (stopped at 5 s) | a_frame_without_bytes_is_truncated |
+| SR2067 | raw_core cr2.rs:249 | CR2 slice count | 131,119 B | 64 MiB | memory runs out, no cap spoke | a_slice_does_not_hold_a_window_each |
+| SR2067 | raw_core cr2.rs:224 | difference category 16 in every row | 47 B | 16 MiB | panic in dev | a_prediction_stays_in_its_type |
+| SR2067 | raw_core tiff.rs:283 (nef.rs:150 read the same) | SONY_BLACK, four LONGs | 42 B | 16 MiB | panic in dev | four_large_black_levels_have_a_mean |
+
+An allocation that runs out here is answered, not aborted; on a Linux host with overcommit the memory is really taken first.
+Nesting: none of these readers recurses into the file's own structure (raw_core's IFD queue is held to 16).
+
+icc_core was read whole: every count is held to the tag's bytes, tags to 100, a CLUT to 2^24 entries, and nothing recurses. No finding.
