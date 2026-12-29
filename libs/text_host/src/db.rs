@@ -712,15 +712,12 @@ mod tests {
     #[test]
     fn resolution_and_fallback_vs_fontconfig() {
         let db = db();
-        if db.faces.is_empty() {
-            crate::test_fetch::skipped("no font is installed here");
+        if !crate::test_fetch::has_font("") {
             return;
         }
         let has = |f: &str| {
-            let here = db.installed(f).is_some();
-            if !here {
-                crate::test_fetch::skipped(&std::format!("{f} is not installed here"));
-            }
+            let here = crate::test_fetch::has_font(f);
+            assert!(!here || db.installed(f).is_some(), "{f} is installed and not in the database");
             here
         };
         if has("Liberation Sans") {
@@ -795,8 +792,7 @@ mod tests {
     #[test]
     fn fontdb_oracle_rejects_swapped_order() {
         let db = db();
-        if db.faces.is_empty() {
-            crate::test_fetch::skipped("no font is installed here");
+        if !crate::test_fetch::has_font("") {
             return;
         }
         let order = db.fallback_order();
@@ -1000,8 +996,7 @@ mod tests {
     #[test]
     fn fallback_order_unchanged_on_host() {
         let db = db();
-        if db.faces.is_empty() {
-            crate::test_fetch::skipped("no font is installed here");
+        if !crate::test_fetch::has_font("") {
             return;
         }
         assert_eq!(db.fallback_order(), &whole_order(db)[..], "the host's fallback order");
@@ -1051,8 +1046,7 @@ mod tests {
     #[test]
     fn fallback_within_family_vs_fc_match() {
         let db = db();
-        if db.faces.is_empty() {
-            crate::test_fetch::skipped("no font is installed here");
+        if !crate::test_fetch::has_font("") {
             return;
         }
         let Ok(out) = std::process::Command::new("fc-match")
@@ -1396,8 +1390,7 @@ mod fcpattern_tests {
     #[test]
     fn fc_style_oracle_vs_fc_match() {
         let db = db();
-        if db.faces.is_empty() {
-            crate::test_fetch::skipped("no font is installed here");
+        if !crate::test_fetch::has_font("") {
             return;
         }
         let (n, i, o) = (Slant::Normal, Slant::Italic, Slant::Oblique);

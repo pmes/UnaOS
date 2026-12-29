@@ -179,11 +179,17 @@ mod tests {
     #[test]
     fn kerning_ligatures_and_spacing_kat() {
         let sel = FontSel::new(SANS, 400, false);
-        let Some(f) = face(&sel) else { return crate::loopback::test_fetch::skipped("the face it measures is not installed here") };
-        if f.family != "Liberation Sans" {
-            crate::loopback::test_fetch::skipped("Liberation Sans is not installed here");
+        if !crate::loopback::test_fetch::has_font("") {
             return;
         }
+        let f = face(&sel).expect("a font is installed: the stack ends at one");
+        if !crate::loopback::test_fetch::has_font("Liberation Sans") {
+            return;
+        }
+        if crate::loopback::test_fetch::font_here("Arial") {
+            return crate::loopback::test_fetch::skipped("Arial itself is installed here, and is drawn before Liberation Sans");
+        }
+        assert_eq!(f.family, "Liberation Sans");
         let a = Advancer::new(sel, 16.0, 0.0);
         // GPOS kerning: "AV" is narrower than A + V
         assert!(a.str("AV") < a.char('A') + a.char('V') - 0.5, "{} vs {}", a.str("AV"), a.char('A') + a.char('V'));
@@ -202,10 +208,10 @@ mod tests {
     #[test]
     fn rtl_runs_come_out_in_visual_order() {
         let sel = FontSel::new(SANS, 400, false);
-        if face(&sel).is_none() {
-            crate::loopback::test_fetch::skipped("the face it measures is not installed here");
+        if !crate::loopback::test_fetch::has_font("") {
             return;
         }
+        assert!(face(&sel).is_some(), "a font is installed: the stack ends at one");
         // "ab אב": the Hebrew run is reversed in visual order (alef U+05D0 drawn right of bet U+05D1)
         let s = "ab \u{05D0}\u{05D1}";
         let sh = shape(&sel, s, Direction::Ltr, true);

@@ -344,23 +344,39 @@ fn oracle_public_hosts() {
         println!("PUBLIC egress-path CAs (not Mozilla, reported separately): {}", ps.anchors.len());
     }
     // The three named hosts, then extra reachable hosts for chain diversity (marked +).
+    let mut wrong = Vec::new();
     for host in ["example.com", "cloudflare.com", "anthropic.com", "+www.anthropic.com", "+github.com", "+raw.githubusercontent.com", "+pypi.org", "+index.crates.io", "+registry.npmjs.org"] {
         let host = host.trim_start_matches('+');
+        // whether the host can be reached is the socket's to say, not the handshake's under test
+        if let Err(e) = dial(host) {
+            test_fetch::skipped(&format!("PUBLIC {host}: unreachable ({e})"));
+            continue;
+        }
+        let (mut held, mut said) = (false, String::new());
         match get_rec(host, &mozilla) {
-            Ok((n, status)) => println!("PUBLIC {host}: Mozilla bundle -> VERIFIED {:?} {:?} {:?} chain={} | {status}", n.cipher_suite, n.group, n.signature_scheme, n.peer_chain_len),
-            Err((TlsError::Transport, _)) => {
-                test_fetch::skipped(&format!("PUBLIC {host}: unreachable ({})", dial(host).err().unwrap_or_default()));
-                continue;
+            Ok((n, status)) => {
+                held = true;
+                println!("PUBLIC {host}: Mozilla bundle -> VERIFIED {:?} {:?} {:?} chain={} | {status}", n.cipher_suite, n.group, n.signature_scheme, n.peer_chain_len);
             }
-            Err((e, chain)) => println!("PUBLIC {host}: Mozilla bundle -> REFUSED {e:?} presented: {}", describe(&chain)),
+            Err((e, chain)) => {
+                said = format!("{host}: {e:?}, presented: {}", describe(&chain));
+                println!("PUBLIC Mozilla bundle -> REFUSED {said}");
+            }
         }
         if let Some(ps) = &proxy_store {
             match get_rec(host, ps) {
-                Ok((n, status)) => println!("PUBLIC {host}: egress-proxy CA -> VERIFIED {:?} {:?} {:?} | {status}", n.cipher_suite, n.group, n.signature_scheme),
+                Ok((n, status)) => {
+                    held = true;
+                    println!("PUBLIC {host}: egress-proxy CA -> VERIFIED {:?} {:?} {:?} | {status}", n.cipher_suite, n.group, n.signature_scheme);
+                }
                 Err((e, chain)) => println!("PUBLIC {host}: egress-proxy CA -> REFUSED {e:?} presented: {}", describe(&chain)),
             }
         }
+        if !held {
+            wrong.push(said);
+        }
     }
+    assert!(wrong.is_empty(), "hosts that answer and were refused: {wrong:#?}");
 }
 
 // ---------------------------------------------------------------- captured public chains, offline

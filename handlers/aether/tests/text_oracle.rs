@@ -161,13 +161,23 @@ fn text_widths_vs_chromium_frozen() {
         loopback::test_fetch::skipped(&format!("no frozen Chromium widths (run the live oracle with AETHER_TEXT_ORACLE_FREEZE=1)"));
         return;
     };
-    if fonts::db::db().faces.is_empty() {
-        loopback::test_fetch::skipped(&format!("no fonts on this host"));
+    if !loopback::test_fetch::has_font("") {
         return;
     }
+    // Chromium drew a row in the faces of the machine it was measured on: one whose face is not here is not judged. The rows are
+    // of a named family, or fall back for a script: Thai fell to Loma there, ideographs and kana to the one face that has them.
+    let judged: Vec<bool> = rows
+        .iter()
+        .map(|r| {
+            let named = ["FreeSans", "FreeSerif"].into_iter().filter(|f| r.family.contains(f)).all(loopback::test_fetch::has_font);
+            let thai = !r.text.contains(|c| ('\u{E00}'..='\u{E7F}').contains(&c)) || loopback::test_fetch::has_font("Loma");
+            let far_east = r.text.chars().filter(|c| ('\u{3000}'..='\u{9FFF}').contains(c)).all(loopback::test_fetch::has_font_with);
+            named && thai && far_east
+        })
+        .collect();
     let mut worst = 0.0f32;
     let mut bad = Vec::new();
-    for &(size, i, cw) in &fz {
+    for &(size, i, cw) in fz.iter().filter(|r| judged[r.1]) {
         let aw = aether_width(&rows[i], size);
         let d = (aw - cw).abs();
         worst = worst.max(d);
@@ -175,7 +185,8 @@ fn text_widths_vs_chromium_frozen() {
             bad.push(format!("{size}px #{i} {:?}: aether {aw:.3} chromium {cw:.3}", rows[i].text));
         }
     }
-    println!("text oracle widths: {}/{} within 0.5 px, worst {worst:.4} px", fz.len() - bad.len(), fz.len());
+    let n = fz.iter().filter(|r| judged[r.1]).count();
+    println!("text oracle widths: {}/{n} within 0.5 px, worst {worst:.4} px; not judged: {}", n - bad.len(), fz.len() - n);
     assert!(bad.is_empty(), "widths off by more than 0.5 px:\n{}", bad.join("\n"));
 }
 
@@ -253,8 +264,7 @@ fn text_rasters_and_widths_vs_chromium_live() {
         loopback::test_fetch::skipped(&format!("Chromium/node not available"));
         return;
     }
-    if fonts::db::db().faces.is_empty() {
-        loopback::test_fetch::skipped(&format!("no fonts on this host"));
+    if !loopback::test_fetch::has_font("") {
         return;
     }
     let rows = rows();

@@ -299,10 +299,8 @@ mod tests {
 
     fn dejavu() -> Option<TextStyle> {
         let st = TextStyle::new(&["DejaVu Sans"], 13.0);
-        let here = st.primary().is_some_and(|f| f.family == "DejaVu Sans");
-        if !here {
-            crate::test_fetch::skipped("DejaVu Sans is not installed here");
-        }
+        let here = crate::test_fetch::has_font("DejaVu Sans");
+        assert!(!here || st.primary().is_some_and(|f| f.family == "DejaVu Sans"), "DejaVu Sans is installed and not found");
         here.then_some(st)
     }
 

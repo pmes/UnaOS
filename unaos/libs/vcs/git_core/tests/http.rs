@@ -22,12 +22,16 @@ impl Drop for Server {
     }
 }
 
+/// None only where there is no python3 to run; a server that does not come up fails the test.
 fn serve(root: &Path, mode: &str) -> Option<Server> {
+    if !Command::new("python3").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        return None;
+    }
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/http_server.py");
-    let mut child = Command::new("python3").arg(script).arg(root).arg(mode).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut child = Command::new("python3").arg(script).arg(root).arg(mode).stdout(Stdio::piped()).spawn().expect("http_server.py");
     let mut line = String::new();
-    std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).ok()?;
-    let port = line.trim().parse().ok()?;
+    std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let port = line.trim().parse().unwrap_or_else(|e| panic!("http_server.py says no port, {line:?}: {e}"));
     Some(Server { child, port })
 }
 

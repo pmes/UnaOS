@@ -703,10 +703,10 @@ fn pdf4thumbscroll_wheel() {
 #[test]
 fn pdf4thumbs_labels() {
     use super::thumbs::STRIP_BG;
-    if crate::fonts::face(&crate::fonts::FontSel::new(crate::fonts::SANS, 400, false)).is_none() {
-        crate::loopback::test_fetch::skipped("the face it measures is not installed here");
+    if !crate::loopback::test_fetch::has_font("") {
         return; // no face installed: nothing to draw the labels with
     }
+    assert!(crate::fonts::face(&crate::fonts::FontSel::new(crate::fonts::SANS, 400, false)).is_some(), "a font is installed: the stack ends at one");
     let mut e = open(400, 100);
     e.handle_event(Event::KeyDown("F4".to_string()));
     let f = e.present_rgba();
@@ -950,10 +950,10 @@ fn pdf4outline_colour_row() {
     assert_eq!(ink, ink_floor((255, 0, 0)), "/C [1 0 0] through the ink floor");
     assert!(ink.0 == 255 && ink.1 == ink.2 && ink.1 > 0 && crate::fonts::raster::luminance(ink) >= INK_FLOOR, "still red, at the floor: {ink:?}");
     assert!(e.pdf.as_ref().unwrap().outline[2].bold, "/F 2: bold");
-    if !have_sans() {
-        crate::loopback::test_fetch::skipped("the face it measures is not installed here");
+    if !crate::loopback::test_fetch::has_font("") {
         return;
     }
+    assert!(have_sans(), "a font is installed: the stack ends at one");
     let f = e.present_rgba();
     // Row 2 at rows 52..74 (the current page's band: "Red" is the last row at or before page 1).
     assert!(any_px(&f, (18, 110), (52, 74), |p| p[0] > 200 && p[0] as i32 - p[1] as i32 > 80), "a red title pixel in row 2");
@@ -966,10 +966,10 @@ fn pdf4outline_ellipsis() {
     let avail = STRIP_W - row_x(0) - TOGGLE - PAD;
     let short = ellipsize(&adv, "Red", avail);
     assert_eq!(short, "Red", "a title that fits is whole");
-    if !have_sans() {
-        crate::loopback::test_fetch::skipped("the face it measures is not installed here");
+    if !crate::loopback::test_fetch::has_font("") {
         return;
     }
+    assert!(have_sans(), "a font is installed: the stack ends at one");
     let t = ellipsize(&adv, LONG_TITLE, avail);
     assert!(t.ends_with('\u{2026}') && t.chars().count() > 1, "cut with an ellipsis: {t:?}");
     assert!(LONG_TITLE.starts_with(t.trim_end_matches('\u{2026}')), "a prefix of the title: {t:?}");

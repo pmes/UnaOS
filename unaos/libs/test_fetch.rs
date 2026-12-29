@@ -49,6 +49,62 @@ pub fn skipped(why: &str) {
     SKIPPED.lock().unwrap_or_else(|e| e.into_inner()).entry(test).or_insert(why);
 }
 
+/// Whether the host has the font family `family` ("" = any font at all): fontconfig's `fc-list` says so, or, where there is none, the
+/// names of the files in the folders a host keeps its fonts in. A test asks this, not the font code under test: a resolver that has
+/// lost a face which is here must fail its test, not have it noted as NOT RUN (SR10581).
+pub fn font_here(family: &str) -> bool {
+    let list = std::process::Command::new("fc-list").args(["--format", "%{family}\n"]).output();
+    if let Ok(o) = list && o.status.success() {
+        let all = String::from_utf8_lossy(&o.stdout).to_string();
+        let mut names = all.split(['\n', ',']).map(str::trim).filter(|n| !n.is_empty());
+        return if family.is_empty() { names.next().is_some() } else { names.any(|n| n.eq_ignore_ascii_case(family)) };
+    }
+    let want = family.replace(' ', "").to_lowercase();
+    let mut dirs: Vec<std::path::PathBuf> = ["/usr/share/fonts", "/usr/local/share/fonts", "/System/Library/Fonts", "/Library/Fonts"].iter().map(Into::into).collect();
+    if let Some(h) = std::env::var_os("HOME") {
+        dirs.extend([".fonts", ".local/share/fonts", "Library/Fonts"].iter().map(|d| std::path::Path::new(&h).join(d)));
+    }
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            if e.path().is_dir() {
+                dirs.push(e.path());
+                continue;
+            }
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            let Some((stem, ext)) = name.rsplit_once('.') else { continue };
+            if ["ttf", "otf", "ttc", "otc"].contains(&ext) && (want.is_empty() || stem.split('-').next() == Some(&want)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// [`font_here`], the test noted as NOT RUN if it is not.
+pub fn has_font(family: &str) -> bool {
+    let here = font_here(family);
+    if !here {
+        skipped(&if family.is_empty() { "no font is installed here".to_string() } else { format!("{family} is not installed here") });
+    }
+    here
+}
+
+/// Whether a font here has the character, by `fc-list`; if none does, or there is no such tool to ask, the test is noted as NOT RUN.
+pub fn has_font_with(c: char) -> bool {
+    let list = std::process::Command::new("fc-list").args([format!(":charset={:x}", c as u32), "family".to_string()]).output();
+    let here = list.is_ok_and(|o| o.status.success() && !o.stdout.is_empty());
+    if !here {
+        skipped(&format!("fc-list knows no font here with U+{:04X}", c as u32));
+    }
+    here
+}
+
+/// The family fontconfig's `fc-match` gives for `name`; None without the tool.
+pub fn fc_match(name: &str) -> Option<String> {
+    let o = std::process::Command::new("fc-match").args(["--format", "%{family}", name]).output().ok()?;
+    (o.status.success() && !o.stdout.is_empty()).then(|| String::from_utf8_lossy(&o.stdout).to_string())
+}
+
 extern "C" fn at_the_end() {
     if !cfg!(test) {
         return; // tools/crypto-check takes a helper with this file in it: it is no test, and says itself what it skipped
