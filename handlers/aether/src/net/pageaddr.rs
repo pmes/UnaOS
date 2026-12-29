@@ -14,13 +14,41 @@ use alloc::string::String;
 use super::fetchseq::is_net_scheme;
 use crate::security::reach::{may_name, Road};
 
-/// Whose address it is.
+/// Whose address it is. Private: a caller names its road ([`link`], [`picture`], [`icon`], [`given`]), and the road says whose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum By {
-    /// The person's: typed in the address field, on the command line, or given to a second launch. It may be a file.
+enum By {
     Person,
-    /// The page's: a link, a picture, an icon.
     Page,
+}
+
+/// The http(s) URL or the volume path, and the fragment; or why not.
+pub type To = Result<(String, Option<String>), &'static [u8]>;
+
+/// A link of the page at `cur`, by the pointer or by Enter.
+pub fn link(cur: &str, href: &str) -> To {
+    resolve(cur, href, By::Page)
+}
+
+/// A picture or an image input of the page at `cur`.
+pub fn picture(cur: &str, src: &str) -> To {
+    resolve(cur, src, By::Page)
+}
+
+/// The icon of the page at `cur`.
+pub fn icon(cur: &str, href: &str) -> To {
+    resolve(cur, href, By::Page)
+}
+
+/// What the person typed in the address field, gave on the command line, or gave to a second launch, while `cur` is shown. It may
+/// be a file. A program that hands over an address out of a document passes http and https alone (LUMEN.ELF `open_link`).
+pub fn given(cur: &str, address: &str) -> To {
+    resolve(cur, address, By::Person)
+}
+
+/// Whether a first launch opens its argument: an http(s) URL, a `file:` address, or a volume path (Quarry hands over the path of
+/// the file the person opened).
+pub fn opens_at_launch(arg: &str) -> bool {
+    is_net(arg) || arg.starts_with('/') || html_core::url::Url::parse(arg).is_ok_and(|u| u.scheme() == "file")
 }
 
 /// An absolute http(s) URL (what `net::fetch` takes and what a network page's `path` is).
@@ -31,8 +59,8 @@ pub fn is_net(s: &str) -> bool {
 }
 
 /// Resolve `href`, named by `by`, against the page at `cur` (a network page is its own base, any other is `file://<cur>`; WHATWG
-/// URL): the http(s) URL or the volume path, and the fragment; or why not.
-pub fn resolve(cur: &str, href: &str, by: By) -> Result<(String, Option<String>), &'static [u8]> {
+/// URL).
+fn resolve(cur: &str, href: &str, by: By) -> To {
     let base = if is_net(cur) { String::from(cur) } else { alloc::format!("file://{}", cur) }; // AETHERNET
     let u = html_core::url::Url::parse_str_with_base(href, Some(&base)).map_err(|_| b"bad-url" as &[u8])?;
     if by == By::Page && !may_name(&base, &u.serialize(true), Road::Other) {
@@ -51,10 +79,14 @@ pub fn resolve(cur: &str, href: &str, by: By) -> Result<(String, Option<String>)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::string::ToString;
+    use alloc::vec::Vec;
 
     const WEB: [&str; 4] = ["http://a.test/", "https://a.test/d/p.html?q=1", "HTTP://a.test/x", "https://file/x"];
     /// The page is the volume's; the last is the new-tab page, the browser's own list of files and addresses.
     const VOLUME: [&str; 3] = ["/system/doc/welcome.html", "/home/u/a b.html", "/aether:newtab"];
+    /// Every road of a page.
+    const ROADS: [(fn(&str, &str) -> To, &str); 3] = [(link, "link"), (picture, "picture"), (icon, "icon")];
     /// One file, as pages spell it.
     const FILE: [&str; 13] = [
         "file:///home/u/x.png",
@@ -75,11 +107,10 @@ mod tests {
     #[test]
     fn a_page_of_the_web_names_no_file() {
         for page in WEB {
-            for href in FILE {
-                assert_eq!(resolve(page, href, By::Page), Err(b"file-refused" as &[u8]), "{page} {href:?}");
-            }
-            for href in ["file:", "file:///", "file://host/share/x", "file:///system/doc/keys.html#top", "file:///aether:newtab"] {
-                assert_eq!(resolve(page, href, By::Page), Err(b"file-refused" as &[u8]), "{page} {href:?}");
+            for href in FILE.into_iter().chain(["file:", "file:///", "file://host/share/x", "file:///system/doc/keys.html#top", "file:///aether:newtab"]) {
+                for (road, name) in ROADS {
+                    assert_eq!(road(page, href), Err(b"file-refused" as &[u8]), "{name} {page} {href:?}");
+                }
             }
         }
     }
@@ -88,18 +119,20 @@ mod tests {
     fn a_page_of_the_volume_names_files() {
         for page in VOLUME {
             for href in FILE.into_iter().filter(|h| *h != "file:home/u/x.png") {
-                assert_eq!(resolve(page, href, By::Page), Ok((String::from("/home/u/x.png"), None)), "{page} {href:?}");
+                for (road, name) in ROADS {
+                    assert_eq!(road(page, href), Ok((String::from("/home/u/x.png"), None)), "{name} {page} {href:?}");
+                }
             }
-            assert_eq!(resolve(page, "https://b.test/x", By::Page), Ok((String::from("https://b.test/x"), None)));
+            assert_eq!(link(page, "https://b.test/x"), Ok((String::from("https://b.test/x"), None)));
         }
-        assert_eq!(resolve(VOLUME[0], "keys.html#top", By::Page), Ok((String::from("/system/doc/keys.html"), Some(String::from("top")))));
+        assert_eq!(link(VOLUME[0], "keys.html#top"), Ok((String::from("/system/doc/keys.html"), Some(String::from("top")))));
     }
 
     #[test]
     fn the_person_opens_a_file_from_any_page() {
         for page in WEB.into_iter().chain(VOLUME) {
-            assert_eq!(resolve(page, "file:///home/u/x.png", By::Person), Ok((String::from("/home/u/x.png"), None)), "{page}");
-            assert_eq!(resolve(page, " FILE:/home/u/x.png", By::Person), Ok((String::from("/home/u/x.png"), None)), "{page}");
+            assert_eq!(given(page, "file:///home/u/x.png"), Ok((String::from("/home/u/x.png"), None)), "{page}");
+            assert_eq!(given(page, " FILE:/home/u/x.png"), Ok((String::from("/home/u/x.png"), None)), "{page}");
         }
     }
 
@@ -107,11 +140,53 @@ mod tests {
     fn a_relative_address_on_a_page_of_the_web_stays_there() {
         let long = "../".repeat(40) + "home/u/x.png";
         for href in ["x.png", "/home/u/x.png", "//home/u/x.png", "\\\\home\\u\\x.png", "./file:/home/u/x.png", "/file:///x", "?file:///x", "#file:///x", "", &long] {
-            let (at, _) = resolve(WEB[1], href, By::Page).unwrap();
+            let (at, _) = link(WEB[1], href).unwrap();
             assert!(at.starts_with("https://"), "{href:?} {at}");
         }
         for href in ["about:blank", "javascript:x", "view-source:file:///x", "ftp://h/x", "blob:file:///x", "data:,x"] {
-            assert_eq!(resolve(WEB[1], href, By::Page), Err(b"not-a-file-url" as &[u8]), "{href}");
+            assert_eq!(link(WEB[1], href), Err(b"not-a-file-url" as &[u8]), "{href}");
         }
+    }
+
+    #[test]
+    fn a_first_launch_opens_a_file_or_a_page() {
+        for arg in ["http://a.test/", "https://a.test/x", "file:///home/u/x.html", "FILE:/home/u/x.html", "/home/u/x.html"] {
+            assert!(opens_at_launch(arg), "{arg}");
+        }
+        assert_eq!(given(VOLUME[0], "file:///home/u/x.html"), Ok((String::from("/home/u/x.html"), None)));
+        assert_eq!(given(VOLUME[0], "/home/u/x.html"), Ok((String::from("/home/u/x.html"), None)));
+        for arg in ["", "-x", "x.html", "about:blank", "javascript:x", "ftp://h/x"] {
+            assert!(!opens_at_launch(arg), "{arg}");
+        }
+    }
+
+    /// The program's callers, read from its source (it has no host build): each road is asked by the one caller that is that road,
+    /// and only the command line, the address field and a second launch count as the person's.
+    #[test]
+    fn each_caller_asks_its_own_road() {
+        const MAIN: &str = include_str!("../../../../unaos/crates/user-aether/src/main.rs");
+        const CHROME: &str = include_str!("../../../../unaos/crates/user-aether/src/chrome.rs");
+        let code = |s: &str| s.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+        let (main, chrome) = (code(MAIN), code(CHROME));
+        let body = |head: &str| {
+            let at = main.find(head).unwrap_or_else(|| panic!("no {head}"));
+            let rest = &main[at..];
+            rest[..rest.find("\n}").unwrap()].to_string()
+        };
+        let once = |s: &str, what: &str| assert_eq!(s.matches(what).count(), 1, "{what}");
+        once(&body("fn favicon("), "net::icon(&page.path, ");
+        once(&body("fn image_inputs("), "net::picture(&page.path, ");
+        once(&body("fn follow_link("), "net::link(&page.path, href)");
+        once(&body("fn open_given("), "net::given(&page.path, address)");
+        once(&main, "follow_link(&mut app, &mut page, &mut fonts, &h, b\"enter\")");
+        once(&main, "follow_link(&mut app, &mut page, &mut fonts, &h, b\"click\")");
+        once(&main, "open_given(&mut app, &mut page, &mut fonts, &u, b\"argv\")");
+        once(&chrome, "crate::open_given(app, page, fonts, &target, b\"omnibox\")");
+        once(&chrome, "crate::open_given(app, page, fonts, arg, b\"open-arg\")");
+        once(&chrome, "crate::net::given(&page.path, &u)");
+        // No other caller: the definitions and the calls above are all there is.
+        assert_eq!((main.matches("net::given(").count(), chrome.matches("net::given(").count()), (1, 1));
+        assert_eq!((main.matches("open_given(").count(), chrome.matches("open_given(").count()), (2, 2));
+        assert_eq!((main.matches("go_to(").count(), chrome.matches("go_to(").count()), (3, 0));
     }
 }

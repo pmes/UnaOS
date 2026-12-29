@@ -105,7 +105,6 @@ use core::cell::RefCell;
 use html_core::NodeId;
 use layout_core::hit::TextBox;
 use layout_core::{FontSel, NodeMap};
-use net::{resolve, By};
 use una_abi::{
     input_ev_payload, input_ev_type, input_ev_xy, INPUT_EV_ACTION, INPUT_EV_BUTTON, INPUT_EV_CLOSE_REQ, INPUT_EV_KEY_DOWN, INPUT_EV_MOUSE_ABS, INPUT_EV_WHEEL,
     INPUT_EV_WIN_RESIZE, KEY_DOWN, KEY_ESC, KEY_LEFT, KEY_RIGHT, KEY_UP, SYS_INPUT_POLL, SYS_WIN_CREATE,
@@ -523,7 +522,7 @@ fn load(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, path: &str, how:
 /// (the still-image core http_core already links: PNG, JPEG, GIF, BMP, QOI, WebP; an ICO is refused, no icon), and
 /// handed to the chrome as `sidetabs::favicon_tile`'s 16 px tile for the active tab — or `None`, the letter tile.
 /// Wire: `:: AETHER: favicon -> PASS w=<w> h=<h> src=<url> ::` / `SKIP reason=none ::` (no icon declared: not a failure,
-/// AETHERLANE B1004) / `FAIL reason=<fetch|decode> src=<url> ::`.
+/// AETHERLANE B1004) / `SKIP reason=<file-refused|bad-url|not-a-file-url> src=<href> ::` (an address the page may not name or no address, SR10590) / `FAIL reason=<fetch|decode> src=<url> ::`.
 fn favicon(app: &mut App, page: &Page) {
     const RELS: [&str; 4] = ["icon", "shortcut", "apple-touch-icon", "apple-touch-icon-precomposed"];
     let doc = page.doc;
@@ -539,10 +538,18 @@ fn favicon(app: &mut App, page: &Page) {
     let href = declared.or_else(|| net::is_net(&page.path).then(|| String::from("/favicon.ico")));
     let id = app.ch.strip.active();
     let mut l = Line::new(b":: AETHER: favicon -> ");
-    let Some(src) = href.and_then(|h| resolve(&page.path, &h, By::Page).ok()).map(|(p, _)| p) else {
+    let Some(href) = href else {
         app.ch.set_icon(id, None);
         l.put(b"SKIP reason=none ::").wire(); // AETHERLANE (rmbp-ledger B1004): a page with no icon is not a failure
         return;
+    };
+    let src = match net::icon(&page.path, &href) {
+        Ok((p, _)) => p,
+        Err(why) => {
+            app.ch.set_icon(id, None);
+            l.put(b"SKIP reason=").put(why).put(b" src=").put(cut(href.as_bytes(), 72)).put(b" ::").wire(); // SR10590: `file-refused`
+            return;
+        }
     };
     let tile = match fetch(&src) {
         Err(_) => Err(b"fetch" as &[u8]),
@@ -565,9 +572,21 @@ fn favicon(app: &mut App, page: &Page) {
     app.dirty = true;
 }
 
-/// Follow `href`, the page's or the person's (`by`), from the current page.
-fn follow(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, href: &str, by: By, how: &[u8]) {
-    match resolve(&page.path, href, by) {
+/// Follow the page's own link `href` (a click, Enter).
+fn follow_link(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, href: &str, how: &[u8]) {
+    let to = net::link(&page.path, href);
+    go_to(app, page, fonts, to, href, how);
+}
+
+/// Open `address`, the person's (the address field, the command line, a second launch).
+fn open_given(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, address: &str, how: &[u8]) {
+    let to = net::given(&page.path, address);
+    go_to(app, page, fonts, to, address, how);
+}
+
+/// Go where `href` came out, `to`, from the current page.
+fn go_to(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, to: net::To, href: &str, how: &[u8]) {
+    match to {
         Err(r) => {
             Line::new(b":: AETHER: nav -> FAIL reason=").put(r).put(b" how=").put(how).put(b" href=").put(cut(href.as_bytes(), 64)).put(b" ::").wire();
             app.flash(alloc::format!("cannot open {}", href));
@@ -902,7 +921,7 @@ pub extern "C" fn _start() -> ! {
                     b'\n' | b'\r' => {
                         if let Some(l) = app.focus.and_then(|k| page.links.get(k).copied()) {
                             let h = ui::href(page.doc, l);
-                            follow(&mut app, &mut page, &mut fonts, &h, By::Page, b"enter");
+                            follow_link(&mut app, &mut page, &mut fonts, &h, b"enter");
                         }
                     }
                     0x08 | 0x7F | KEY_LEFT => back(&mut app, &mut page, &mut fonts),
@@ -981,7 +1000,7 @@ pub extern "C" fn _start() -> ! {
                             hover_at(&mut app, &page, &fonts);
                             if let Some(l) = app.hover {
                                 let h = ui::href(page.doc, l);
-                                follow(&mut app, &mut page, &mut fonts, &h, By::Page, b"click");
+                                follow_link(&mut app, &mut page, &mut fonts, &h, b"click");
                             }
                         }
                     }
@@ -1059,7 +1078,7 @@ pub extern "C" fn _start() -> ! {
             app.dirty = false;
         }
         if let Some(u) = start_url.take_if(|_| reported) {
-            follow(&mut app, &mut page, &mut fonts, &u, By::Person, b"argv");
+            open_given(&mut app, &mut page, &mut fonts, &u, b"argv");
         }
         sleep_ms(16);
     }
@@ -1146,7 +1165,7 @@ fn image_inputs(page: &Page) {
         n += 1;
         let src = doc.element(id).and_then(|e| e.attr("src")).map(str::trim).filter(|s| !s.is_empty() && !s.starts_with("data:"));
         let img = src
-            .and_then(|s| resolve(&page.path, s, By::Page).ok())
+            .and_then(|s| net::picture(&page.path, s).ok())
             .and_then(|(p, _)| fetch(&p).ok())
             .and_then(|(bytes, _)| pixel_core::decode(&bytes).ok())
             .filter(|i| i.width > 0 && i.height > 0 && i.rgba.len() >= (i.width as usize) * (i.height as usize) * 4);

@@ -2732,10 +2732,15 @@ fn link_at(a: &App, rec: &Rec, x: i32) -> bool {
 }
 
 /// LUMEN2: open `url` in Aether (`aether <url>`, SYS_SPAWN_PATH — the program the desktop opens a link with).
+/// SR10590: http and https alone; a link of a reply to anything else is refused here (`rc=-13`), nothing started.
 fn open_link(url: &[u8]) {
     const AETHER: &[u8] = b"/apps/AETHER.ELF";
     let argv = [una_abi::SpawnArg { ptr: b"aether".as_ptr() as u64, len: 6 }, una_abi::SpawnArg { ptr: url.as_ptr() as u64, len: url.len() as u64 }];
-    let r = sys(una_abi::SYS_SPAWN_PATH, AETHER.as_ptr() as u64, AETHER.len() as u64, argv.as_ptr() as u64, 2);
+    let r = if md::web_link(url) {
+        sys(una_abi::SYS_SPAWN_PATH, AETHER.as_ptr() as u64, AETHER.len() as u64, argv.as_ptr() as u64, 2)
+    } else {
+        una_abi::EACCES
+    };
     let mut l = Line::new(b":: LUMEN: link open rc=");
     l.dec(r).put(b" url=").put(&url[..url.len().min(120)]).put(b" ::");
     l.wire();
