@@ -1,6 +1,6 @@
 //! AETHERDEEP (LEDGER SR10595, the cloud's SR2051): no style sheet nests too deep. The parser bounds blocks and functions
 //! at `MAX_NESTING`, `&` and `var()` keep to it, and what walks the document takes a tree of any depth. Everything runs on
-//! a 512 KiB stack, the least AETHER.ELF gives a cascade (user-aether `deep::run`): an overflow ends the test process.
+//! a 512 KiB stack, half of what AETHER.ELF declares: an overflow ends the test process.
 
 use css_core::cascade::{cascade, Conditions, Origin, RuleSet};
 use css_core::matching::{dir_auto_first_strong, matches_list, Element, MatchContext};

@@ -34,6 +34,7 @@ pub mod fmath;
 pub mod hit;
 pub mod inline;
 pub mod lines;
+mod flat;
 mod map;
 pub mod multicol;
 pub mod paint;
@@ -165,6 +166,11 @@ pub trait Host: Sized + Clone + core::fmt::Debug + Default + 'static {
     type Gradient: Clone + core::fmt::Debug;
     /// A parsed box/text shadow layer (the host's `render::effects::Shadow`).
     type Shadow: Clone + core::fmt::Debug;
+
+    /// AETHERDEEP (SR10595): how many elements' boxes may stand inside each other on this face; what is nested deeper is laid
+    /// out beside the box at the limit. Every walk over the box tree recurses once per box, so a face whose stack is
+    /// smaller than the default's walks need says so here.
+    const MAX_BOX_DEPTH: usize = MAX_BOX_DEPTH;
 
     /// Records a CSS coverage gap (the host's `ledger::record_css`).
     fn record_css(_what: &str) {}

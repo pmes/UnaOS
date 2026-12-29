@@ -1147,7 +1147,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         // this). Hiding the whole box would drop that image — only the
         // TEXT goes away. Small indents are ignored (no first-line
         // indent support).
-        "text-indent" => { style.paint.text_indent = text_indent_of(value, cx).or(style.paint.text_indent); // AETHERTEXTINDENTFIRSTLINE (SR1282): the first-line indent (inline::first_line_edges); the IR hide below is kept
+        "text-indent" => { style.paint.text_indent = text_indent_of(value, cx).or(style.paint.text_indent); // AETHERTEXTINDENTFIRSTLINE (SR1282): the first-line indent (inline::first_line_shift); the IR hide below is kept
             if let Some(px) = parse_px(value, cx) {
                 if px <= -999.0 {
                     style.paint.text_hidden = Some(true);
@@ -6035,7 +6035,7 @@ fn line_break_facts_decl<H: Host>(prop: &str, value: &str, style: &mut Specified
 
 /// AETHERTEXTINDENTFIRSTLINE (SR1282): css-text-3 §7.1 `text-indent: <length-percentage> && hanging? && each-line?` as
 /// (value, is a percentage of the block's content width, hanging). `each-line` parses and is not built (owed
-/// AETHER-TEXT-INDENT-EACH-LINE). None for anything else. `inline::first_line_edges` applies it to the first line.
+/// AETHER-TEXT-INDENT-EACH-LINE). None for anything else. `inline::first_line_shift` applies it to the first line.
 pub fn text_indent_of(value: &str, cx: &ParseCx) -> Option<(f32, bool, bool)> {
     let (mut len, mut hanging) = (None, false);
     for t in value.split_whitespace() {

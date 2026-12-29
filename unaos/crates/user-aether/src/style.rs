@@ -104,6 +104,17 @@ impl layout_core::Dom for Doc {
     }
 }
 
+/// AETHERDEEP (LEDGER SR10595): how many elements' boxes stand inside each other on this ring; layout_core lays what is
+/// nested deeper beside the box at the limit (pages nest 30 to 60 deep). Every walk over the boxes recurses once per level,
+/// on this program's stack. The deepest is taffy's layout of a grid in a grid: 5.5 KB a level measured (x86_64, opt-level
+/// s; blocks 3.0, paint 1.3, inks 0.5), so 80 levels touch 440 KB, and twice that fits the 1 MiB the build declares:
+/// 80 x 5,632 x 2 = 901,120 of 1,048,576, the rest for the program's own frames.
+pub const MAX_BOX_DEPTH: usize = 80;
+/// Stack one level of nesting takes in the deepest walk, in bytes.
+pub const LEVEL_STACK: usize = 5632;
+/// The stack this program must have been given; `_start` holds the build to it.
+pub const NEED_STACK: usize = MAX_BOX_DEPTH * LEVEL_STACK * 2;
+
 /// This ring's `layout_core::Host`: the core's defaults (no gradient or shadow painter here yet).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ImgHost;
@@ -112,6 +123,7 @@ impl layout_core::Host for ImgHost {
     type Node = N;
     type Gradient = ();
     type Shadow = ();
+    const MAX_BOX_DEPTH: usize = MAX_BOX_DEPTH;
     fn img_intrinsic(node: &N) -> Option<(f32, f32)> { with_image(node, |i| (i.width as f32, i.height as f32)) } // AETHERIMAGEINPUTELF (SR683): an image input's decoded size, layout_core's img rule
     fn img_state(node: &N) -> layout_core::ImgState { img_state_of(node) } // AETHERIMGALTELF (SR695): Loaded / Failed / Pending from the store, layout_core's alt rule
 }
@@ -181,7 +193,6 @@ impl Element for El<'_> {
 // ---- the cascade over the document ------------------------------------------------------------------------
 
 /// The cascaded style of each element (by node index) — `layout_core`'s `ComputedStyles`.
-#[derive(Default)]
 pub struct Styled {
     pub by_node: BTreeMap<usize, Rc<Spec>>,
     pub rules: usize,
