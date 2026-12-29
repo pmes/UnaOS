@@ -25,3 +25,17 @@ loginrender.rs  0xff_ffff    the 24-bit duration field of a stamp ring word (LOG
 softy/chrome.rs  0x811C_9DC5  FNV-1a offset basis: the app-hue hash seed (SOFTY B629), not a pixel
 softy/chrome.rs  0x0100_0193  FNV-1a prime: the app-hue hash multiplier (SOFTY B629), not a pixel
 menubar.rs  0x0001_0203  MENUSCRAFT (B642) fixture sentinel: the seeded pixel the sheet paint must overwrite, not a colour
+mediakeys.rs  0x4D4B_0001  a menu row's id ('MK' and a number, STRIACUT SR10301), not a colour
+mediakeys.rs  0x4D4B_0002  a menu row's id ('MK' and a number, STRIACUT SR10301), not a colour
+mediakeys.rs  0x4D4B_0003  a menu row's id ('MK' and a number, STRIACUT SR10301), not a colour
+mediakeys.rs  0x4D4B_0004  a menu row's id ('MK' and a number, STRIACUT SR10301), not a colour
+layers.rs  0x4000_0000  the z order at which the desktop program's layers start, not a colour
+layers.rs  0x8000_0000  the z order at which a modal row starts, not a colour
+layers.rs  0xFF11_2233  `tests layers`: a test word of the alpha blend (and the test surface's opaque word); no painter uses it
+layers.rs  0x0011_2233  `tests layers`: a test word of the alpha blend (and the test surface's opaque word); no painter uses it
+layers.rs  0x0012_3456  `tests layers`: a test word of the alpha blend (and the test surface's opaque word); no painter uses it
+layers.rs  0x0080_8080  `tests layers`: a test word of the alpha blend (and the test surface's opaque word); no painter uses it
+layers.rs  0x00AA_BBCC  `tests layers`: a test word of the alpha blend (and the test surface's opaque word); no painter uses it
+layers.rs  0x00FF_FFFF  `tests layers`: a test word of the alpha blend (and the test surface's opaque word); no painter uses it
+layers.rs  0x80FF_FFFF  `tests layers`: a test word of the alpha blend (and the test surface's opaque word); no painter uses it
+wm.rs  0x00A5_5AC3  SURFHOLD self-test: the word a held heap block must still hold, not a pixel

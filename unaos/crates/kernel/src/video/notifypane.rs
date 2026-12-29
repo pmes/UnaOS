@@ -1,4 +1,4 @@
-//! CHARTER: Kernel — settings
+//! CHARTER: Principia — fulfiller (a Settings pane: the program reports its rules, a press is handed back to it)
 //!
 //! NOTIFYPANE (rmbp-ledger B435, MACPARITY rows 24/26; SHELLPLAT "Elessar", LEDGER SR10297): Settings > Notifications' two hands.
 //! The rules (Do Not Disturb, its hours, each app's Allow / Style / Sound) are the desktop program's (`notice_core::rules`): it

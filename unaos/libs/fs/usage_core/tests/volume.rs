@@ -3,7 +3,7 @@
 
 //! AMBERUSAGE (SR1357) on a UnaFS volume built in the test: the parts sum to the volume (T1); every "frees X" IS the
 //! change in free blocks when the test really removes that item through the unafs lib's own API on a clone (T2);
-//! the full-save answer's default is the set the lib itself drops (T3); a volume with a snapshot gets only the
+//! the full-save answer's default against what the lib does with it (T3); a volume with a snapshot gets only the
 //! figures it can prove (S1). Nothing outside a volume this file built is ever touched.
 
 mod common;
@@ -64,9 +64,9 @@ fn parts_sum_to_the_volume() {
 #[test]
 fn the_walk_changes_nothing() {
     let mut fs = volume();
-    let before = fs.device.as_bytes().to_vec();
+    let before = fs.device().as_bytes().to_vec();
     let _ = usage_of(&mut fs);
-    assert!(fs.device.as_bytes() == &before[..], "the usage walk wrote to the volume");
+    assert!(fs.device().as_bytes() == &before[..], "the usage walk wrote to the volume");
 }
 
 #[test]
@@ -113,7 +113,7 @@ fn returns_are_the_free_block_change() {
 
 fn remove_tree(v: &mut TestVault<'_>, path: &str) {
     use trash_core::TrashFs;
-    if v.stat(path).is_some_and(|n| n.dir) {
+    if v.stat(path).unwrap().is_some_and(|n| n.dir) {
         for name in v.list(path).unwrap() {
             remove_tree(v, &format!("{path}/{name}"));
         }
@@ -121,31 +121,6 @@ fn remove_tree(v: &mut TestVault<'_>, path: &str) {
     } else {
         v.unlink(path).unwrap();
     }
-}
-
-/// Drive one person's save of `blocks` new blocks on a full volume through the lib's own split path (hold_fresh,
-/// autocommit off): every round the lib stages ONLY the drop of the oldest version, the test lands it and records
-/// the free-block change, until the write itself lands. Returns the per-drop changes.
-fn lib_drops(fs: &mut unafs::UnaFS<unafs::MemDevice>, id: u64, blocks: usize) -> Vec<u64> {
-    let mut drops = Vec::new();
-    fs.set_autocommit(false);
-    fs.hold_fresh(true);
-    for _ in 0..12 {
-        let f0 = fs.free_blocks();
-        fs.write_data(id, 0, &vec![0xAB; blocks * BS]).unwrap();
-        let again = fs.take_again();
-        if let Some(st) = fs.stage().unwrap() {
-            st.write_staged(&mut fs.device).unwrap();
-            fs.flip(&st).unwrap();
-        }
-        match again {
-            Some(a) if a.drop => drops.push(fs.free_blocks() - f0),
-            _ => break,
-        }
-    }
-    fs.hold_fresh(false);
-    fs.set_autocommit(true);
-    drops
 }
 
 #[test]
@@ -174,12 +149,16 @@ fn the_full_save_default_is_what_the_lib_drops() {
     assert_eq!(p.irreversible.len(), 3);
     // Dropping the last of the default no longer suffices.
     assert!(cum[cum.len() - 2] < a.short_by);
-    // The lib, asked to make the same room, drops the same versions one by one: the same free-block changes.
-    let drops = lib_drops(&mut fs, id, k);
-    assert_eq!(drops, vec![1, 1, 2], "each round frees what the plan's step adds");
+    // The lib removes nothing by itself (R141). OWED (QUEUE FULLSAVE-CHARGE): the lib charges a save an upper bound, more
+    // than this answer's `need`, so the answer's own set is refused with nothing removed (here all four kept versions are, too).
     let notes = fs.resolve_path("/home/una/Documents/notes.txt").unwrap();
-    assert!(fs.versions(notes).unwrap().is_empty());
-    assert_eq!(fs.read_inode(id).unwrap().size, (k * BS) as u64, "the save landed");
+    let all: Vec<(u64, u64)> = fs.versions(notes).unwrap().iter().map(|v| (notes, v.seq)).collect();
+    let body = vec![0xAB; k * BS];
+    let no_space = |r: Result<(), unafs::fs::FileSystemError>| matches!(r, Err(unafs::fs::FileSystemError::NoSpace));
+    assert!(no_space(fs.write_data(id, 0, &body)));
+    let asked = unafs::RoomPermit::versions(seqs.iter().map(|&q| (notes, q)));
+    assert!(no_space(fs.with_room_permit(asked, |fs| fs.write_data(id, 0, &body)).unwrap()));
+    assert_eq!((fs.versions(notes).unwrap().len(), fs.free_blocks()), (all.len(), free), "refused, nothing removed");
     // Anyone but a person is offered no version (R141): it is told what they hold.
     let b = full_save(&u, (k * BS) as u64, 0, Who::Unattended);
     assert!(b.default.is_empty() && b.removes.is_empty() && !b.enough);

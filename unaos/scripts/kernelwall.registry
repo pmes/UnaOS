@@ -1298,9 +1298,9 @@ raise video/status.rs ceiling=17670 ledger=SR10565 -- r39 +33: exec-platform: no
 raise video/strip.rs ceiling=29119 ledger=SR10546 -- r39 +121: the join of exec-wcverify, exec-striacut and exec-platform (SR10268, SR10297, SR10301)
 raise video/text.rs ceiling=43405 ledger=SR10470 -- r39 +303: the join of exec-wcverify, exec-striacut and exec-platform (SR10268, SR10297, SR10301)
 raise video/wm.rs ceiling=473966 ledger=SR10276 -- r39 +37273: the join of exec-wcverify, exec-striacut and exec-platform (SR10268, SR10297, SR10301)
-file frames.rs KERNEL size=18554 mods=0 mentions=0 tokens=0 ledger=SR10566 -- frames kept for one program and given back at its end: physical memory
+file frames.rs KERNEL size=18553 mods=0 mentions=0 tokens=0 ledger=SR10566 -- frames kept for one program and given back at its end: physical memory
 file usermem.rs KERNEL size=19501 mods=0 mentions=0 tokens=0 ledger=SR10268 -- what each program holds of memory, what it may still take, and the words when it runs out
-file video/layers.rs KERNEL size=11917 mods=0 mentions=0 tokens=0 ledger=SR10567 -- the desktop program's surfaces as window rows: window server
+file video/layers.rs KERNEL size=11922 mods=0 mentions=0 tokens=0 ledger=SR10567 -- the desktop program's surfaces as window rows: window server
 mitem video/wm.rs::layers kernel -- the window table and its surfaces (window server)
 mitem video/wm.rs::surface kernel -- the window table and its surfaces (window server)
 mitem video/wm.rs::resize_past_leg kernel -- a self-test of the window table

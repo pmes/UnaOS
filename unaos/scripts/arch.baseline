@@ -6,7 +6,6 @@ dotslash|drivers/ehci/bthid.rs|/.config/unaos/bt  # F2 BTKEYSEAL (the BT link-ke
 dotslash|drivers/ehci/bthid.rs|{}/.config  # F2 BTKEYSEAL (the BT link-key folder)
 dotslash|drivers/ehci/bthid.rs|{}/.config/unaos  # F2 BTKEYSEAL (the BT link-key folder)
 dotslash|drivers/ehci/bthid.rs|{}/.config/unaos/bt  # F2 BTKEYSEAL (the BT link-key folder)
-parser|drivers/hda_play.rs|riff  # F6 TYPECORE (a format magic outside the shared cores)
 parser|fs/bootdisk.rs|elf  # F6 TYPECORE
 parser|video/facet.rs|png  # F6 TYPECORE (a format magic outside the shared cores)
 parser|video/facet_anim.rs|png  # F6 TYPECORE (a format magic outside the shared cores)

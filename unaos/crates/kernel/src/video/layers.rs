@@ -219,7 +219,7 @@ fn takes(r: &Window, x: usize, y: usize) -> bool {
 }
 
 fn push(owner: u64, ev: u64) {
-    let _ = crate::arch::syscall::user_input_push_owner(owner, ev);
+    let _ = crate::video::wmcap::arch::user_input_push_owner(owner, ev);
 }
 fn push_at(h: &Hit, x: i32, y: i32) {
     push(h.owner, una_abi::input_ev_pack(una_abi::INPUT_EV_LAYER_PTR, 0) | (h.row as u64) << 32 | (x as i16 as u16 as u64) << 16 | y as i16 as u16 as u64);

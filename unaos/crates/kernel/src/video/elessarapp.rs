@@ -1,4 +1,4 @@
-//! CHARTER: Kernel — kernel-by-ruling (the fixtures of the desktop program's capability; `tests wmcap`, `tests elessar`)
+//! CHARTER: Kernel — kernel-by-ruling (R82's exception, 2026-12-15: the fixtures of the desktop program's capability; `tests wmcap`, `tests elessar`)
 //!
 //! `tests wmcap` (S2, x86 `wc`): the pin judged on bytes, and a program that is not the holder. BIG.ELF's `shell` verb asks
 //! for the powers; the spawn door's refusal is read from its own count, because -EACCES is also what an absent file answers.
@@ -363,7 +363,13 @@ pub fn elessar_selftest() {
 }
 
 /// `tests elessar-login`: see the head of this file. It leaves the second session open.
-#[cfg(all(feature = "witness", feature = "loginst", target_arch = "x86_64"))]
+#[cfg(all(feature = "witness", feature = "loginst", not(feature = "facet"), target_arch = "x86_64"))]
+pub fn login_selftest() {
+    serial_println!(":: ELESSAR-LOGIN: -> SKIP reason=no-facet ::");
+}
+
+/// `tests elessar-login`: see the head of this file. It leaves the second session open.
+#[cfg(all(feature = "witness", feature = "loginst", feature = "facet", target_arch = "x86_64"))]
 pub fn login_selftest() {
     use crate::video::{crystal::login, postbox as pb, wm::layers, wmcap};
     use crate::video::{dialog, facet, prtscr};

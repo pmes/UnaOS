@@ -1115,7 +1115,8 @@ fn main() {
     if std::env::var("UNAOS_SONDE_RECORD").is_ok() { feats.push("sonderec"); } // SONDERECORD (LEDGER SR472): `tests sonderec` (kernel sonde.rs tail; implies sonde in Cargo.toml; the count is the knob's value, read by option_env! in the kernel, which this process's env carries to cargo). Kept in sync with arroyo.
     // AETHERMETAL (SR66): UNAOS_AETHER=1 arms `tests aether` (APPS/AETHER.ELF validated, spawned, its page report read). Kept in sync with arroyo.
     if std::env::var("UNAOS_AETHER").is_ok() { feats.push("aether"); }
-    if std::env::var("UNAOS_STRIA").is_ok() || std::env::var("UNAOS_VIDEO").is_ok() { feats.push("stria"); } // STRIAMETAL (LEDGER SR139): `tests stria` (kernel striaapp.rs: APPS/STRIA.ELF spawned on system/test-f/TEST.WEBM). UNAOS_VIDEO, the kernel Player's old knob, means the same (STRIACUT SR10301). Kept in sync with arroyo.
+    if std::env::var("UNAOS_VIDEO").is_ok() { feats.push("stria"); } // the next line's old knob
+    if std::env::var("UNAOS_STRIA").is_ok() { feats.push("stria"); } // STRIAMETAL (LEDGER SR139): `tests stria` (kernel striaapp.rs: APPS/STRIA.ELF spawned on system/test-f/TEST.WEBM). UNAOS_VIDEO, the kernel Player's old knob, means the same (STRIACUT SR10301). Kept in sync with arroyo.
     // NETRING3 (B306): UNAOS_NETRING3=1 arms SYS_GETRANDOM / SYS_RESOLVE and `tests net`. Kept in sync with arroyo.
     if std::env::var("UNAOS_NETRING3").is_ok() { feats.push("netring3"); }
     // SELFDIAG (B324): UNAOS_SELFDIAG=1 arms the boot log on disk, SYS_PATH_READ/WRITE and `tests selfdiag`. Kept in sync with arroyo.

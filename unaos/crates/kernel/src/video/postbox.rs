@@ -1,4 +1,4 @@
-//! CHARTER: Kernel — kernel-by-ruling (the post journal: drivers, a fault handler and the bus post here with no heap and no lock held; the desktop program reads it)
+//! CHARTER: Kernel — kernel-by-ruling (R82's exception, 2026-12-15: the post journal: drivers, a fault handler and the bus post here with no heap and no lock held; the desktop program reads it)
 //!
 //! POSTBOX (SHELLPLAT "Elessar" S3, LEDGER SR10297): what the kernel keeps of a notification. Out of the former `notify.rs` (B418,
 //! NOTIFYCENTER B622) and `toast.rs` (B395, REFUSALUI B468), whose drawing and rules are ring 3's (`crates/user-elessar`): the queue every producer posts into, the session's journal, the

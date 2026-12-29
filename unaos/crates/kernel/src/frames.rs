@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
+// CHARTER: Kernel — shared-core (physical frames, both arches)
+//
 // BIGWIN F1 — the kernel's physical-frames allocator, both arches.
 //
 // The pool is the RAM the board reports, less every range the kernel or the firmware already owns (the per-board `cut=`
@@ -528,7 +530,7 @@ pub fn stage(bi: &BootInfo) {
 
 #[cfg(target_arch = "x86_64")]
 fn sources(b: &mut Build) -> Source {
-    ranges_x86(b);
+    from_uefi(b);
     for n in ["heap", "reserve2", "below-user-window", "above-1tib", "unreachable"] { b.name(n); }
     Source::Uefi
 }
@@ -541,7 +543,7 @@ const POOL_CEIL: u64 = 0x0000_0100_0000_0000;
 /// (the `reserve2` cut inside `selfbuild3_usable_ram`), less the heap window, below `POOL_CEIL`, the identity-reachable
 /// prefix only.
 #[cfg(target_arch = "x86_64")]
-fn ranges_x86(out: &mut Build) {
+fn from_uefi(out: &mut Build) {
     use crate::arch::memory;
     const MIB2: u64 = GRANULE;
     let (hs, hl) = memory::selfbuild3_heap_window();
@@ -744,7 +746,7 @@ pub fn selftest() {
         return;
     }
     if cfg!(feature = "tegra") {
-        serial_println!(":: FRAMES: src={} granules={} -> SKIP reason=orin-residual ::", src.name(), ng);
+        serial_println!(":: FRAMES: src={} granules={} -> SKIP reason=board-residual ::", src.name(), ng);
         return;
     }
     if live_pages() != 0 {

@@ -35,16 +35,24 @@ fn e<E: core::fmt::Debug>(x: E) -> String {
 }
 
 impl TestVault<'_> {
+    /// Absent is `Ok(None)`; any other refusal is said (trash_core's contract, SR10242).
+    fn find(&mut self, path: &str) -> Result<Option<u64>, String> {
+        match self.0.resolve_path(path) {
+            Ok(id) => Ok(Some(id)),
+            Err(FileSystemError::NotFound | FileSystemError::RootMissing) => Ok(None), // a name miss (unafs::presence)
+            Err(x) => Err(e(x)),
+        }
+    }
     fn at(&mut self, path: &str) -> Result<(u64, String), String> {
         Ok((self.0.resolve_path(trash_core::parent(path)).map_err(e)?, trash_core::leaf(path).to_string()))
     }
 }
 
 impl TrashFs for TestVault<'_> {
-    fn stat(&mut self, path: &str) -> Option<Node> {
-        let id = self.0.resolve_path(path).ok()?;
-        let dir = self.0.read_inode(id).ok()?.kind == FileKind::Directory;
-        Some(Node { dir, id: Some(id) })
+    fn stat(&mut self, path: &str) -> Result<Option<Node>, String> {
+        let Some(id) = self.find(path)? else { return Ok(None) };
+        let dir = self.0.read_inode(id).map_err(e)?.kind == FileKind::Directory;
+        Ok(Some(Node { dir, id: Some(id) }))
     }
     fn mkdir(&mut self, path: &str) -> Result<(), String> {
         let (p, n) = self.at(path)?;
@@ -63,21 +71,21 @@ impl TrashFs for TestVault<'_> {
         };
         self.0.set_attribute(id, key.into(), v).map(|_| ()).map_err(e)
     }
-    fn get_attr(&mut self, path: &str, key: &str) -> Option<Attr> {
-        let id = self.0.resolve_path(path).ok()?;
-        match self.0.get_attribute(id, key) {
-            Ok(Some(AttributeValue::String(s))) => Some(Attr::Str(s)),
-            Ok(Some(AttributeValue::Int(i))) => Some(Attr::Int(i)),
+    fn get_attr(&mut self, path: &str, key: &str) -> Result<Option<Attr>, String> {
+        let Some(id) = self.find(path)? else { return Ok(None) };
+        Ok(match self.0.get_attribute(id, key).map_err(e)? {
+            Some(AttributeValue::String(s)) => Some(Attr::Str(s)),
+            Some(AttributeValue::Int(i)) => Some(Attr::Int(i)),
             _ => None,
-        }
+        })
     }
     fn remove_attr(&mut self, path: &str, key: &str) {
         if let Ok(id) = self.0.resolve_path(path) {
             let _ = self.0.remove_attribute(id, key);
         }
     }
-    fn query(&mut self, q: &str) -> Vec<(u64, String)> {
-        self.0.query(q).map(|v| v.into_iter().map(|h| (h.inode_id, h.path)).collect()).unwrap_or_default()
+    fn query(&mut self, q: &str) -> Result<Vec<(u64, String)>, String> {
+        Ok(self.0.query(q).map_err(e)?.into_iter().map(|h| (h.inode_id, h.path)).collect())
     }
     fn list(&mut self, dir: &str) -> Result<Vec<String>, String> {
         let id = self.0.resolve_path(dir).map_err(e)?;
@@ -91,10 +99,10 @@ impl TrashFs for TestVault<'_> {
         let (p, n) = self.at(path)?;
         self.0.rmdir(p, &n).map(|_| ()).map_err(e)
     }
-    fn read_file(&mut self, path: &str) -> Option<Vec<u8>> {
-        let id = self.0.resolve_path(path).ok()?;
-        let size = self.0.read_inode(id).ok()?.size;
-        self.0.read_data(id, 0, size).ok()
+    fn read_file(&mut self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        let Some(id) = self.find(path)? else { return Ok(None) };
+        let size = self.0.read_inode(id).map_err(e)?.size;
+        self.0.read_data(id, 0, size).map(Some).map_err(e)
     }
     fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         if self.0.resolve_path(path).is_ok() {
@@ -194,7 +202,7 @@ pub fn usage_of(fs: &mut UnaFS<MemDevice>) -> Usage {
 
 /// A clone of the volume (mounted again from its bytes): a test removes on the clone and compares.
 pub fn clone_of(fs: &UnaFS<MemDevice>) -> UnaFS<MemDevice> {
-    let mut f = UnaFS::mount(MemDevice::from_bytes(fs.device.as_bytes().to_vec())).unwrap();
+    let mut f = UnaFS::mount(MemDevice::from_bytes(fs.device().as_bytes().to_vec())).unwrap();
     f.set_versioning(true);
     f
 }

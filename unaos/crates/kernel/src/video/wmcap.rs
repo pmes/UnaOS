@@ -61,7 +61,7 @@ pub fn spawns_refused() -> u32 {
 pub fn sys_shell(op: u64, a1: u64, a2: u64, a3: u64) -> i64 {
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
     {
-        let Some((owner, tenancy)) = crate::arch::syscall::desk_caller() else { return una_abi::EACCES };
+        let Some((owner, tenancy)) = crate::video::wmcap::arch::desk_caller() else { return una_abi::EACCES };
         if !is_holder(owner, tenancy) {
             return una_abi::EACCES;
         }
@@ -157,7 +157,7 @@ mod live {
     pub fn wake() {
         WAKE.fetch_add(1, AcqRel);
         if let Some(o) = holder() {
-            crate::arch::syscall::desk_wake(o);
+            crate::video::wmcap::arch::desk_wake(o);
         }
     }
 
@@ -216,13 +216,13 @@ mod live {
 
     /// `b` to the caller's `to`: its length.
     fn out(to: u64, b: &[u8]) -> i64 {
-        if crate::arch::syscall::desk_copy_out(to, b) { b.len() as i64 } else { una_abi::EFAULT }
+        if crate::video::wmcap::arch::desk_copy_out(to, b) { b.len() as i64 } else { una_abi::EFAULT }
     }
 
     /// `LAYER_INPUT`. Its own frame: the two tables here are half a KiB that no other op's road carries down to the compositor.
     #[inline(never)]
     fn layer_input(owner: u64, win: u64, from: u64, n: u64) -> i64 {
-        use crate::arch::syscall as sc;
+        use crate::video::wmcap::arch as sc;
         use crate::video::wm::layers;
         let id = match sc::desk_row(win) {
             Ok(id) => id,
@@ -246,7 +246,7 @@ mod live {
 
     /// A holder's op.
     pub(super) fn op_for_holder(op: u64, a1: u64, a2: u64, a3: u64) -> i64 {
-        use crate::arch::syscall as sc;
+        use crate::video::wmcap::arch as sc;
         use crate::video::{postbox, wm::layers};
         use notice_core::wire;
         let word = match op {
@@ -392,7 +392,7 @@ mod live {
     pub fn event(kind: u8, payload: &[u8]) -> bool {
         let Some(owner) = holder() else { return false };
         let body = notice_core::wire::event(kind, SEQ.fetch_add(1, Relaxed).wrapping_add(1), payload);
-        if crate::arch::syscall::desk_event(owner, &body) != 0 {
+        if crate::video::wmcap::arch::desk_event(owner, &body) != 0 {
             RESYNC.store(true, Release);
             return false;
         }
@@ -430,8 +430,8 @@ mod live {
 
     /// Kill it and take its row. (The capability went with the slot, at `clear_handle_row`: a start before that is `held`.)
     fn finish(pid: u64, owner: u64) {
-        let _ = crate::arch::syscall::bg_kill(pid, owner);
-        let _ = crate::arch::syscall::bg_poll(pid, true);
+        let _ = crate::video::wmcap::arch::bg_kill(pid, owner);
+        let _ = crate::video::wmcap::arch::bg_poll(pid, true);
     }
 
     fn said_exit(why: &str, born: u64) {
@@ -495,6 +495,7 @@ mod live {
                 // The Pi's main loop: the shell that registers fixtures elsewhere is never asked there.
                 crate::tests::register("postbox", crate::video::elessarapp::postbox_selftest);
                 crate::tests::register("layers", crate::video::wm::layers::selftest);
+                #[cfg(feature = "login")]
                 crate::tests::register("elessar", crate::video::elessarapp::elessar_selftest);
             }
         }
@@ -510,7 +511,7 @@ mod live {
 
     /// Is there slow work? The exit of a program that ended by itself is noted here.
     fn look(now: u64) -> bool {
-        use crate::arch::syscall::BgPoll;
+        use crate::video::wmcap::arch::BgPoll;
         if WORKING.load(Acquire) {
             return false;
         }
@@ -518,7 +519,7 @@ mod live {
         if l.pid == 0 {
             return l.open && !l.stopped && l.due != 0 && now >= l.due;
         }
-        let ended = match crate::arch::syscall::bg_poll(l.pid, true) {
+        let ended = match crate::video::wmcap::arch::bg_poll(l.pid, true) {
             BgPoll::Running => None,
             BgPoll::Exited(s) => Some(alloc::format!("exit:{}", s)),
             BgPoll::Faulted => Some("fault".into()),
@@ -531,7 +532,7 @@ mod live {
         }
         let taken = TAKEN.load(Acquire);
         let watched = ready() || now >= l.born + READY_BOUND_MS;
-        if !watched || taken != l.taken || !crate::arch::syscall::desk_owed(l.owner) {
+        if !watched || taken != l.taken || !crate::video::wmcap::arch::desk_owed(l.owner) {
             l.taken = taken;
             l.since = now;
         }
@@ -642,7 +643,7 @@ mod live {
         if st.size == 0 || st.kind == crate::fs::vfs::NodeKind::Dir {
             return Err("unreadable");
         }
-        if st.size > crate::arch::syscall::user_image_cap() as u64 {
+        if st.size > crate::video::wmcap::arch::user_image_cap() as u64 {
             return Err("too-large");
         }
         let copy = crate::usermem::image_copy_charge(super::PATH, st.size).map_err(|(_, why)| why)?;
@@ -715,7 +716,7 @@ mod live {
         };
         drop(l);
         READY_AT.store(0, Relaxed);
-        let r = crate::arch::syscall::spawn_desktop(&bytes);
+        let r = crate::video::wmcap::arch::spawn_desktop(&bytes);
         let now = crate::arch::ms();
         let mut l = LIFE.lock();
         if !l.open || l.epoch != epoch || epoch != session_now() {
@@ -897,4 +898,26 @@ pub mod level {
             if b_ok && v_ok && m_ok && shared { "PASS" } else { "FAIL" }, keys as u8, slider as u8
         );
     }
+}
+
+/// The arch half (the slot table, the program's memory, its input ring), or its absence: an aarch64 build without EL0 has
+/// a desktop and no ring 3, so nobody holds the capability there and the program never starts.
+#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware", feature = "aarch64_el0")))]
+pub(super) use crate::arch::syscall as arch;
+#[cfg(all(target_arch = "aarch64", feature = "desktop_firmware", not(feature = "aarch64_el0")))]
+pub(super) mod arch {
+    pub enum BgPoll { Running, Exited(i32), Faulted, Closed, Gone }
+    pub fn desk_caller() -> Option<(u64, u64)> { None }
+    pub fn desk_wake(_owner: u64) {}
+    pub fn desk_event(_owner: u64, _body: &[u8]) -> i64 { una_abi::EBADF }
+    pub fn desk_owed(_owner: u64) -> bool { false }
+    pub fn desk_layer_open(_w: u64, _h: u64, _band: u64, _x: i32, _y: i32) -> i64 { una_abi::ENOSYS }
+    pub fn desk_row(_win: u64) -> Result<crate::video::wm::WinId, i64> { Err(una_abi::EBADF) }
+    pub fn desk_copy_in(_dst: &mut [u8], _from: u64) -> bool { false }
+    pub fn desk_copy_out(_to: u64, _src: &[u8]) -> bool { false }
+    pub fn spawn_desktop(_bytes: &[u8]) -> Result<(u64, u64), &'static str> { Err("no-ring3") }
+    pub fn bg_poll(_pid: u64, _reap: bool) -> BgPoll { BgPoll::Gone }
+    pub fn bg_kill(_pid: u64, _asid: u64) -> &'static str { "no-ring3" }
+    pub fn user_image_cap() -> usize { 0 }
+    pub fn user_input_push_owner(_owner: u64, _packed: u64) -> bool { false }
 }

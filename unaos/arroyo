@@ -1358,7 +1358,7 @@ fi
 [ -n "${UNAOS_AETHER:-}" ] && _feats="${_feats}aether,"
 # STRIAMETAL (LEDGER SR139): UNAOS_STRIA=1 arms `tests stria` (crate::striaapp: APPS/STRIA.ELF validated, spawned on system/test-f/TEST.WEBM, its end line read); implies selfdiag — since PATHAUTH SR10251 only for LUMENFAST's resident faces. Both arches (the K8_FEATS arm is in kernel8(); esp_jetson builds from this line). Kept in sync with builder/src/main.rs, banner-cert.sh and the three image-line env files.
 # STRIACUT (LEDGER SR10301): UNAOS_VIDEO, the kernel Player's old knob, means UNAOS_STRIA.
-[ -n "${UNAOS_STRIA:-}${UNAOS_VIDEO:-}" ] && _feats="${_feats}stria,"
+[ -n "${UNAOS_STRIA:-}" ] && _feats="${_feats}stria,"
 # NETRING3 (B306): UNAOS_NETRING3=1 arms SYS_GETRANDOM 56 / SYS_RESOLVE 57 for ring 3 and `tests net`. Both arches (the K8_FEATS arm is in kernel8()). Kept in sync with builder/src/main.rs.
 [ -n "${UNAOS_NETRING3:-}" ] && _feats="${_feats}netring3,"
 # SELFDIAG (B324, R82): UNAOS_SELFDIAG=1 arms the boot log on disk (/var/log/boot.<n>.witness on a UnaFS root), and `tests selfdiag` (the path door APPS/DIAG.ELF uses is on every build, as the caller: PATHAUTH SR10251). Both arches (the K8_FEATS arm is in kernel8()). Kept in sync with builder/src/main.rs.
@@ -1369,6 +1369,8 @@ fi
 [ -n "${UNAOS_PANIC_HOLD:-}" ] && _feats="${_feats}panic_hold,"
 # LIDSLEEP (B431): UNAOS_LIDSLEEP=1 arms rung 0 of the lid ladder — MSLD read-only on a 1 s poll, `[smc] lid=` on change (implies smc). x86-only (the k8-reach NA row). Kept in sync with builder/src/main.rs.
 [ -n "${UNAOS_LIDSLEEP:-}" ] && _feats="${_feats}lidsleep,"
+# STRIACUT (LEDGER SR10301): the kernel Player's old knob means UNAOS_STRIA.
+[ -n "${UNAOS_VIDEO:-}" ] && _feats="${_feats}stria,"
 # SMALLFIX2 (B391, R94 §3): UNAOS_SVG=1 arms SVG as a picture — pixel_core's `svg` format (svg_core) in the kernel, so `image/svg+xml` types and opens in facet. Both arches (the K8_FEATS arm is in kernel8()). Kept in sync with builder/src/main.rs.
 [ -n "${UNAOS_SVG:-}" ] && _feats="${_feats}svg,"
 # unaos_ivb rides the same knob: BootInfo ABI fields — kernel and bootloader must agree (builder
@@ -13162,9 +13164,11 @@ kernel8() {
         K8_FEATS="${K8_FEATS},aether"
         echo -e "${COLOR_YELLOW}  • UNAOS_AETHER: AETHERMETAL — tests aether (APPS/AETHER.ELF spawned, its page report read); implies selfdiag${COLOR_RESET}"
     fi
-    if [ -n "${UNAOS_STRIA:-}${UNAOS_VIDEO:-}" ]; then
+    if [ -n "${UNAOS_STRIA:-}" ]; then
         K8_FEATS="${K8_FEATS},stria"
         echo -e "${COLOR_YELLOW}  • UNAOS_STRIA: STRIAMETAL — tests stria (APPS/STRIA.ELF spawned on system/test-f/TEST.WEBM, its end line read; the Pi's sound is refused by name); implies selfdiag${COLOR_RESET}"
+    elif [ -n "${UNAOS_VIDEO:-}" ]; then
+        K8_FEATS="${K8_FEATS},stria"
     fi
     if [ -n "${UNAOS_UVC:-}" ]; then
         K8_FEATS="${K8_FEATS},uvc"
