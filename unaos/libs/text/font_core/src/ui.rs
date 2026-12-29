@@ -44,7 +44,8 @@
 use crate::bidi::Direction;
 use crate::cache::{split_position, CacheKey, SUBPIXEL_STEPS};
 use crate::fmath::{floor, round};
-use crate::raster::{rasterize_glyph_mode, GlyphBitmap, RenderMode};
+use crate::budget::{Work, ITEM, LINE, LINE_PER_CHAR, LINE_PER_CHAR_PX, LOOK};
+use crate::raster::{glyph_steps, rasterize_glyph_on, GlyphBitmap, RenderMode};
 use crate::shape::{shape_fallback_with, ShapeOptions};
 use crate::Font;
 use alloc::collections::BTreeMap;
@@ -179,6 +180,8 @@ struct Run {
     text: Vec<u8>,
     glyphs: Vec<Placed>,
     width: f32,
+    /// A strip painter's pass over this text: its baseline, the last row, and the steps left for glyphs the cache does not hold.
+    pass: (i32, i32, u64),
 }
 
 /// Counters the kernel's witness prints.
@@ -429,7 +432,8 @@ impl<'a> Engine<'a> {
         let p = self.primary(role, bold)?;
         let f = self.instance(p, &Style::new(role, bold, size));
         let upem = f.units_per_em.max(1) as f32;
-        let sum: u32 = ('a'..='z').map(|c| f.advance(f.glyph_index(c)) as u32).sum();
+        let work = Work::new(4 * ITEM); // the letters' together
+        let sum: u32 = ('a'..='z').map(|c| f.advance_in(f.glyph_index(c), &work) as u32).sum();
         let mean = sum as f32 / 26.0 / upem;
         if mean <= 0.0 {
             return Some(size);
@@ -473,7 +477,7 @@ impl<'a> Engine<'a> {
         let (resolved, pen) = self.shape_glyphs(text, style, size_64)?;
         let glyphs = resolved.into_iter().map(|r| Placed { face: r.face, glyph: r.glyph, x: r.x, y: r.y, adv: r.adv }).collect();
         self.stats.runs_shaped += 1;
-        let run = Run { style, size_64, text: text.to_vec(), glyphs, width: pen };
+        let run = Run { style, size_64, text: text.to_vec(), glyphs, width: pen, pass: (0, i32::MAX, 0) };
         let i = if self.runs.len() < RUN_CAP {
             self.runs.push(run);
             self.runs.len() - 1
@@ -585,8 +589,15 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// The coverage bitmap of one glyph of slot `face` in `style`, through atlas `ai` (byte-bounded overall).
-    fn glyph(&mut self, ai: usize, face: u8, glyph: u16, style: &Style, sub_x: u8) -> Option<&GlyphBitmap> {
+    /// What drawing `chars` characters at `size` px may cost: a font may make many glyphs of one character, each past the cache.
+    pub(crate) fn line_work(size: f32, chars: usize) -> Work {
+        let px = floor(size.clamp(0.0, 4096.0)) as u64;
+        Work::new(LINE * glyph_steps(size) + (LINE_PER_CHAR + LINE_PER_CHAR_PX * px) * chars as u64)
+    }
+
+    /// The coverage bitmap of one glyph of slot `face` in `style`, through atlas `ai` (byte-bounded overall); a new one is paid
+    /// from `line`, and none is made, or remembered as missing, when that is spent.
+    fn glyph(&mut self, ai: usize, face: u8, glyph: u16, style: &Style, sub_x: u8, line: &Work) -> Option<&GlyphBitmap> {
         let w = self.weight_for(face as usize, style);
         let key = CacheKey {
             font: face as u32 | (w as u32) << 8,
@@ -600,14 +611,18 @@ impl<'a> Engine<'a> {
             self.stats.hits += 1;
         } else {
             self.stats.misses += 1;
-            if face as usize >= self.slots.len() {
+            if face as usize >= self.slots.len() || line.spent() {
                 return None;
             }
             let step = 1.0 / SUBPIXEL_STEPS as f32;
             let (size_q, sx) = (key.size_64 as f32 / 64.0, key.sub_x as f32 * step);
             let font = self.instance(face as usize, &Style { size: size_q, ..*style });
             let bm = match self.hinting {
-                crate::hint::Hinting::None => rasterize_glyph_mode(&font, glyph, size_q, sx, 0.0, self.mode),
+                crate::hint::Hinting::None => {
+                    let (bm, spent) = rasterize_glyph_on(&font, glyph, size_q, sx, 0.0, self.mode);
+                    line.take(spent as usize);
+                    bm
+                }
                 h => {
                     let hinter = self.hinters.entry(face).or_insert_with(|| crate::hint::autofit::AutoHinter::new(&font));
                     crate::raster::rasterize_glyph_hinted(&font, hinter, glyph, size_q, sx, 0.0, self.mode, h)
@@ -644,6 +659,13 @@ impl<'a> Engine<'a> {
         let glyphs = core::mem::take(&mut self.runs[ri].glyphs);
         let ai = self.atlas_for(&style);
         let iy = round(baseline) as i32;
+        // A strip painter comes once for every row: its rows share one budget, or a line whose glyphs do not stay in the cache would
+        // be made anew for each. A row above the last begins the next pass.
+        let whole = Self::line_work(style.size, core::str::from_utf8(text).map_or(text.len(), |t| t.chars().count()));
+        let line = match (row, self.runs[ri].pass) {
+            (Some(r), (at, last, left)) if at == iy && r >= last => Work::new(left),
+            _ => whole.clone(),
+        };
         let mut pen = 0f32;
         for p in &glyphs {
             if let Some(m) = max_x {
@@ -656,9 +678,9 @@ impl<'a> Engine<'a> {
             if row.map_or(true, |r| r == iy) {
                 self.stats.glyphs_drawn += 1;
             }
-            if let Some(bm) = self.glyph(ai, p.face, p.glyph, &style, sx) {
+            if let Some(bm) = self.glyph(ai, p.face, p.glyph, &style, sx, &line) {
                 let (w, h) = (bm.width as i32, bm.height as i32);
-                let (r0, r1) = match row {
+                let (mut r0, mut r1) = match row {
                     Some(r) => {
                         let rr = r.saturating_sub(gy.saturating_add(bm.top));
                         if rr < 0 || rr >= h {
@@ -669,6 +691,9 @@ impl<'a> Engine<'a> {
                     }
                     None => (0, h),
                 };
+                if !row.map_or(&line, |_| &whole).take_each((r1 - r0) as usize * w as usize, LOOK) {
+                    (r0, r1) = (0, 0);
+                }
                 for ry in r0..r1 {
                     let base = (ry * w) as usize;
                     for cx in 0..w {
@@ -682,6 +707,9 @@ impl<'a> Engine<'a> {
             pen += p.adv;
         }
         self.runs[ri].glyphs = glyphs;
+        if let Some(r) = row {
+            self.runs[ri].pass = (iy, r, line.left());
+        }
         pen
     }
 
@@ -705,7 +733,7 @@ impl<'a> Engine<'a> {
         let iy = round(baseline) as i32;
         self.stats.glyphs_drawn += 1;
         let ai = self.atlas_for(&style);
-        if let Some(bm) = self.glyph(ai, face as u8, gid, &style, sx) {
+        if let Some(bm) = self.glyph(ai, face as u8, gid, &style, sx, &Self::line_work(style.size, 1)) {
             let w = bm.width as i32;
             for ry in 0..bm.height as i32 {
                 for cx in 0..w {

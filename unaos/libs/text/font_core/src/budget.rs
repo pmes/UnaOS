@@ -3,77 +3,163 @@
 //! a [`Work`], and one that is spent ends the walk: the glyph is drawn as the missing glyph, the lookup is skipped, shaping
 //! returns what it has. FreeType and HarfBuzz hold hostile fonts the same way, by counts beside depths.
 //!
-//! Where the values come from: a format's own limit where it has one, else the largest need measured over the four faces of the
-//! tree and the 295 system faces of the build host, times a margin (docs/dev/evidence/fontsize/sites.txt has the figures).
+//! Where the values come from: a format's own limit where it has one; else TIME. Hostile fonts were timed at the edge of each budget
+//! in a build with the x86_64 kernel's software float, and the budget set so that one glyph up to 100 px stays under 5 ms and one
+//! shaped line of 1,000 characters under 50 ms there, and above the most any glyph or text of the four faces of the tree and 295
+//! faces of the build host needs (docs/dev/evidence/fontsize: sites.txt has the shares, softfloat/timing.txt the times).
 
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::Cell;
 
-/// Work left. Shared by reference between the walks that spend from it.
-pub(crate) struct Work(Cell<u64>);
+/// Work left, in STEPS: what the constants below charge was measured with this crate built for the x86_64 kernel's own target,
+/// where a step took at most 2 ns on the build host (docs/dev/evidence/fontsize/softfloat/timing.txt). Shared by
+/// reference between the walks that spend from it. Every unit of work pays BEFORE it is done.
+#[derive(Clone, Debug)]
+pub(crate) struct Work {
+    left: Cell<u64>,
+    all: Cell<u64>,
+}
 
 impl Work {
     pub fn new(n: u64) -> Self {
-        Work(Cell::new(n))
+        Work { left: Cell::new(n), all: Cell::new(n) }
     }
     /// Pay for `n` steps. `false` when they are not there; from then on every payment fails.
     #[inline]
     pub fn take(&self, n: usize) -> bool {
-        let left = self.0.get();
-        self.0.set(left.saturating_sub(n as u64));
+        let left = self.left.get();
+        self.left.set(left.saturating_sub(n as u64));
         n as u64 <= left && left != 0
     }
+    /// Pay for `n` things of `each` steps.
+    #[inline]
+    pub fn take_each(&self, n: usize, each: usize) -> bool {
+        self.take(n.saturating_mul(each))
+    }
+    /// More to do, and more to do it with; one that is spent stays spent.
+    pub fn grant(&self, n: u64) {
+        if !self.spent() || self.all.get() == 0 {
+            self.left.set(self.left.get() + n);
+            self.all.set(self.all.get() + n);
+        }
+    }
     pub fn spent(&self) -> bool {
-        self.0.get() == 0
+        self.left.get() == 0
+    }
+    pub fn left(&self) -> u64 {
+        self.left.get()
+    }
+    /// (steps paid, steps there were).
+    pub fn count(&self) -> (u64, u64) {
+        (self.all.get() - self.left.get(), self.all.get())
     }
 }
 
+// ---- What things cost, in steps.
+
+/// A glyph of the text passed over, or a 16-bit word read in a list.
+pub(crate) const LOOK: usize = 1;
+/// A subtable passed over by the range of its coverage.
+pub(crate) const PASS: usize = 3;
+/// A subtable read into a lookup that is kept, the ends of its coverage with it.
+pub(crate) const READ: usize = 32;
+/// A subtable tried at a glyph, or a rule or a ligature begun: its coverage and class tables are binary searches.
+pub(crate) const TRY: usize = 24;
+/// A glyph of the text compared with a rule's.
+pub(crate) const SEEK: usize = 16;
+/// A list made on the heap.
+pub(crate) const LIST: usize = 40;
+/// One axis of one variation region, weighed in floats.
+pub(crate) const AXIS: usize = 24;
+/// One outline point read, placed and handed on.
+pub(crate) const POINT: usize = 160;
+/// One point moved by one `gvar` tuple, the untouched ones inferred.
+pub(crate) const DELTA: usize = 100;
+/// One point of a component carried through the matrix of the glyph that names it: once for every level above it.
+pub(crate) const PLACE: usize = 60;
+/// One component record, its glyph and its matrix.
+pub(crate) const COMPONENT: usize = 100;
+/// One charstring operator or operand.
+pub(crate) const OP: usize = 40;
+/// One byte of a CFF DICT.
+pub(crate) const DICT: usize = 40;
+/// A straight edge or a piece of a curve, wherever it lies; a pixel row it passes; a pixel column it passes.
+pub(crate) const EDGE: usize = 200;
+pub(crate) const ROW: usize = 100;
+pub(crate) const COLUMN: usize = 100;
+
+// ---- One glyph.
+
 /// What one glyph's outline may cost, over all its components at every level.
 pub(crate) struct GlyphWork {
+    /// Component records: a bound on memory beside the one on time.
     pub components: Work,
-    pub points: Work,
-    pub deltas: Work,
+    pub steps: Work,
 }
 
 impl GlyphWork {
     pub fn new() -> Self {
-        GlyphWork { components: Work::new(COMPONENTS), points: Work::new(POINTS), deltas: Work::new(DELTAS) }
+        GlyphWork { components: Work::new(COMPONENTS), steps: Work::new(OUTLINE) }
     }
     /// For all the reference glyphs of an auto-hinter style.
     pub fn style() -> Self {
-        let g = GlyphWork::new();
-        GlyphWork { components: Work::new(16 * COMPONENTS), points: Work::new(16 * POINTS), ..g }
+        GlyphWork { components: Work::new(16 * COMPONENTS), steps: Work::new(16 * OUTLINE) }
     }
 }
 
 /// Component records read for one glyph.
-pub(crate) const COMPONENTS: u64 = 4096;
-/// Points loaded for one glyph: point numbers are 16 bits (`glyf`, endPtsOfContours), so no outline has more.
-pub(crate) const POINTS: u64 = 1 << 16;
-/// `gvar` work for one glyph: tuples times the points each moves.
-pub(crate) const DELTAS: u64 = 1 << 22;
+pub(crate) const COMPONENTS: u64 = 1024;
+/// Steps of one glyph's outline.
+pub(crate) const OUTLINE: u64 = 600_000;
+/// Steps of one advance or one metric at a variation instance.
+pub(crate) const ITEM: u64 = 200_000;
+/// Tables of a font, and subtables of its `cmap`, that are looked at: a font has some twenty of the one and ten of the other.
+pub(crate) const TABLES: u16 = 256;
+/// Segments of one axis's `avar` map; one with more is no map.
+pub(crate) const SEGMENTS: usize = 256;
+/// Bytes of a CFF DICT.
+pub(crate) const DICT_BYTES: usize = 4096;
 /// The largest coordinate the auto-hinter takes, in font units: 32 times the 16 bits a coordinate is stored in.
 pub(crate) const MAX_UNITS: i64 = 1 << 20;
-/// The largest hinted coordinate, in 26.6: 2^22 px, the most pixels a glyph's bitmap may have.
+/// The largest hinted coordinate, in 26.6: 2^22 px.
 pub(crate) const MAX_26_6: i64 = 1 << 28;
 
-/// Pixels a glyph's bitmap may have.
+/// Pixels a canvas may have.
 pub(crate) const PIXELS: u64 = 1 << 22;
-/// Rows and columns the edges of one glyph may cross: this many, and `RASTER_PER_PIXEL` more for each pixel of its box.
-pub(crate) const RASTER: u64 = 1 << 20;
-pub(crate) const RASTER_PER_PIXEL: u64 = 16;
+/// How far from its origin a glyph is drawn, in ems of the size asked for: what lies further out is cut off.
+pub(crate) const EMS_X: f32 = 10.0;
+pub(crate) const EMS_Y: f32 = 5.0;
+/// Steps of drawing one glyph: so many, and so many more for each px of the size asked for.
+pub(crate) const RASTER: u64 = 600_000;
+pub(crate) const RASTER_PER_PX: u64 = 20_000;
+/// Steps of drawing one line of text whose glyphs are not in the cache: those of so many glyphs, and so many a character, more for
+/// each px of the size.
+pub(crate) const LINE: u64 = 4;
+pub(crate) const LINE_PER_CHAR: u64 = 200_000;
+pub(crate) const LINE_PER_CHAR_PX: u64 = 3_500;
+/// Steps of one pixel cleared, summed up and trimmed.
+pub(crate) const PIXEL: u64 = 2;
+/// Pixels of a caller's own canvas, and the most steps drawing on it may take: some 21,000 edges each 1,000 rows high.
+pub(crate) const CANVAS_PIXELS: u64 = 1 << 26;
+pub(crate) const CANVAS: u64 = 1 << 31;
 
-/// Shaping steps (lookups tried at a glyph, subtables, rules, glyphs matched) for one call: a floor, and so many a byte of text.
-pub(crate) const SHAPE: u64 = 1 << 22;
-pub(crate) const SHAPE_PER_BYTE: u64 = 1 << 14;
-/// Glyphs a font may add to the text in one shaping call: a floor, and so many a byte of text.
+// ---- One shaping call.
+
+/// Shaping steps for one call: a floor, and so many a character of text.
+pub(crate) const SHAPE: u64 = 2_000_000;
+pub(crate) const SHAPE_PER_CHAR: u64 = 25_000;
+/// Glyphs a font may add to the text in one shaping call: a floor, and so many a character.
 pub(crate) const GROWTH: u64 = 2048;
-pub(crate) const GROWTH_PER_BYTE: u64 = 16;
+pub(crate) const GROWTH_PER_CHAR: u64 = 16;
+/// Subtables a shaping call keeps read, beside one for each lookup; past them a lookup is read again when it is named again.
+pub(crate) const HELD: usize = 1 << 16;
+/// Plans a shaping call keeps, one for each script and direction.
+pub(crate) const PLANS: usize = 8;
 /// Lookups one run's plan lists, over all features and stages.
 pub(crate) const PLAN: u64 = 1 << 14;
 
-/// What one shaping call may cost, over all its runs.
+/// What one face may cost in one shaping call, over all its runs. Faces of a fallback list have one each.
 pub(crate) struct ShapeWork {
     pub steps: Work,
     pub growth: Work,
@@ -81,8 +167,15 @@ pub(crate) struct ShapeWork {
 
 impl ShapeWork {
     pub fn of(text: &str) -> Self {
-        let n = text.len() as u64;
-        ShapeWork { steps: Work::new(SHAPE + SHAPE_PER_BYTE * n), growth: Work::new(GROWTH + GROWTH_PER_BYTE * n) }
+        let w = ShapeWork { steps: Work::new(SHAPE), growth: Work::new(GROWTH) };
+        w.more(text);
+        w
+    }
+    /// `text` is to be shaped too.
+    pub fn more(&self, text: &str) {
+        let n = text.chars().count() as u64;
+        self.steps.grant(SHAPE_PER_CHAR * n);
+        self.growth.grant(GROWTH_PER_CHAR * n);
     }
 }
 

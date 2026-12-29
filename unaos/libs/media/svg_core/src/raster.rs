@@ -210,7 +210,7 @@ pub fn fill_polys_mode(polys: &[(Vec<(f64, f64)>, bool)], rule: FillRule, w: usi
         return None;
     }
     let (cw, ch) = ((bx1 - bx0) as usize, (by1 - by0) as usize);
-    let mut r = Rasterizer::new(cw, ch);
+    let mut r = Rasterizer::new(cw, ch)?;
     r.snap_26_6 = false;
     if skia_aaa {
         r.mode = font_core::RenderMode::SkiaAaa;
@@ -226,7 +226,7 @@ pub fn fill_polys_mode(polys: &[(Vec<(f64, f64)>, bool)], rule: FillRule, w: usi
             r.line(((a.0 - ox) as f32, (a.1 - oy) as f32), ((b.0 - ox) as f32, (b.1 - oy) as f32));
         }
     }
-    let area = r.signed_area();
+    let area = r.signed_area()?;
     let mut data = vec![0u8; cw * ch];
     let mut any = false;
     for (i, &a) in area.iter().enumerate() {

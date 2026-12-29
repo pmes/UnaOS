@@ -11,10 +11,12 @@ use crate::layout::{
     class_of, coverage_index, sub, value_size, Gdef, LayoutTable, Lookup, Value,
     LOOKUP_IGNORE_MARKS, LOOKUP_MARK_ATTACHMENT_TYPE, LOOKUP_RIGHT_TO_LEFT, LOOKUP_USE_MARK_FILTERING_SET,
 };
-use crate::budget::{ShapeWork, Work};
+use crate::budget::{ShapeWork, Work, HELD, LIST, LOOK, PASS, READ, SEEK, TRY};
 use crate::reader::{i16_at, u16_at};
 use crate::Font;
+use alloc::rc::Rc;
 use alloc::vec::Vec;
+use core::cell::{Cell, RefCell};
 
 pub const GP_BASE: u16 = 0x02;
 pub const GP_LIGATURE: u16 = 0x04;
@@ -37,6 +39,9 @@ pub const ATTACH_CURSIVE: u8 = 2;
 
 const MAX_CONTEXT: usize = 64;
 const MAX_NESTING: u32 = 6;
+
+/// The places a rule's input matched, and how many: on the stack, for most that match go on to fail on what stands around them.
+type Matched = ([usize; MAX_CONTEXT], usize);
 
 /// One glyph of the shaping buffer.
 #[derive(Clone, Copy, Debug, Default)]
@@ -134,12 +139,145 @@ enum Skip {
     Maybe,
 }
 
+/// Which glyphs a subtable's first coverage may hold: a range, and one bit for each low six bits of a glyph id. It never says no to a
+/// glyph that is covered. Most subtables of a script's face are not for the glyph at hand, and are passed over by this.
+#[derive(Clone, Copy)]
+struct Reach {
+    lo: u16,
+    hi: u16,
+    bits: u64,
+}
+
+impl Reach {
+    const NONE: Reach = Reach { lo: u16::MAX, hi: 0, bits: 0 };
+    const ALL: Reach = Reach { lo: 0, hi: u16::MAX, bits: !0 };
+
+    #[inline]
+    fn may(&self, g: u16) -> bool {
+        self.lo <= g && g <= self.hi && self.bits >> (g & 63) & 1 != 0
+    }
+
+    fn and(self, o: Reach) -> Reach {
+        Reach { lo: self.lo.min(o.lo), hi: self.hi.max(o.hi), bits: self.bits | o.bits }
+    }
+
+    /// The reach of `st`, a subtable of type `kind`.
+    fn of(gpos: bool, kind: u16, st: &[u8], work: &Work) -> Reach {
+        Self::read(gpos, kind, st, work).unwrap_or(Self::ALL)
+    }
+
+    fn read(gpos: bool, kind: u16, st: &[u8], work: &Work) -> Option<Reach> {
+        let at = match (if gpos { kind.wrapping_sub(2) } else { kind }, u16_at(st, 0)?) {
+            (5, 3) => 6,
+            (6, 3) => 6 + 2 * u16_at(st, 2)? as usize,
+            _ => 2,
+        };
+        // No coverage: the subtable has no glyph.
+        let Some(c) = sub(st, 0, at) else { return Some(Self::NONE) };
+        let (n, step) = (u16_at(c, 2)? as usize, if u16_at(c, 0)? == 1 { 2 } else { 6 });
+        if n == 0 {
+            return Some(Self::NONE);
+        }
+        let ends = |k: usize| Some((u16_at(c, 4 + step * k)?, u16_at(c, 4 + step * k + step.min(4) - 2)?));
+        let mut r = Reach { lo: ends(0)?.0, hi: ends(n - 1)?.1, bits: !0 };
+        if n <= 32 && work.take_each(n, LOOK) {
+            r.bits = 0;
+            for k in 0..n {
+                let (a, b) = ends(k)?;
+                match b.checked_sub(a) {
+                    Some(d @ 0..63) => r.bits |= ((1u64 << (d + 1)) - 1).rotate_left(a as u32 & 63),
+                    _ => r.bits = !0,
+                }
+            }
+        }
+        Some(r)
+    }
+}
+
+/// A lookup as the shaping call keeps it: read once, however many runs and records name it.
+pub struct Held<'f> {
+    lookup: Lookup<'f>,
+    reach: Vec<Reach>,
+    any: Reach,
+}
+
+/// The lookups of one face read so far in one shaping call, `GSUB`'s and `GPOS`'s by number, up to [`HELD`] subtables of them.
+#[derive(Default)]
+pub struct Lookups<'f> {
+    held: [RefCell<Vec<Option<Rc<Held<'f>>>>>; 2],
+    size: Cell<usize>,
+}
+
+impl<'f> Lookups<'f> {
+    pub(crate) fn get(&self, table: &LayoutTable<'f>, gpos: bool, i: u16, work: &Work) -> Option<Rc<Held<'f>>> {
+        // Paid for a lookup that is not there too: a list may name nothing else.
+        if !work.take(SEEK) {
+            return None;
+        }
+        let mut held = self.held[gpos as usize].borrow_mut();
+        if held.is_empty() {
+            let n = table.lookup_count();
+            if !work.take_each(n, LOOK) {
+                return None;
+            }
+            held.resize(n, None);
+        }
+        let slot = held.get_mut(i as usize)?;
+        if slot.is_some() {
+            return slot.clone();
+        }
+        let lookup = table.lookup_in(i, work)?;
+        let n = lookup.subtables.len();
+        if !work.take_each(n, READ) {
+            return None;
+        }
+        let mut reach = Vec::with_capacity(n);
+        reach.extend(lookup.subtables.iter().map(|st| Reach::of(gpos, lookup.kind, st, work)));
+        let any = reach.iter().fold(Reach::NONE, |a, &b| a.and(b));
+        let new = Rc::new(Held { lookup, reach, any });
+        if self.size.get() + n <= HELD {
+            self.size.set(self.size.get() + n);
+            *slot = Some(new.clone());
+        }
+        Some(new)
+    }
+}
+
+impl<'f> Held<'f> {
+    /// The lookup's type, and its subtables that may cover `g`, each paid for before it is tried.
+    pub(crate) fn tried<'a>(&'a self, g: u16, work: &'a Work) -> impl Iterator<Item = (u16, &'f [u8])> + 'a {
+        let all = if self.any.may(g) { self.lookup.subtables.len() } else { 0 };
+        (0..all).take_while(|_| work.take(PASS)).filter(move |&k| self.reach[k].may(g)).take_while(|_| work.take(TRY)).map(|k| (self.lookup.kind, self.lookup.subtables[k]))
+    }
+}
+
+struct Around {
+    back: Option<u16>,
+    input: Option<u16>,
+    ahead: Option<u16>,
+}
+
+impl Around {
+    /// Whether chain rule `r` names the neighbours that are certain, in the first place of each of its arrays.
+    fn may(&self, r: &[u8]) -> bool {
+        let same = |at: usize, v: Option<u16>| v.is_none() || u16_at(r, at) == v;
+        let nb = u16_at(r, 0).unwrap_or(0) as usize;
+        let ni = u16_at(r, 2 + 2 * nb).unwrap_or(0);
+        (nb == 0 || same(2, self.back))
+            && match ni {
+                0 | 1 => u16_at(r, 4 + 2 * nb).unwrap_or(0) == 0 || same(6 + 2 * nb, self.ahead),
+                _ => same(4 + 2 * nb, self.input),
+            }
+    }
+}
+
 /// The lookup-application context over a buffer.
 pub struct Apply<'b, 'f> {
     pub font: &'b Font<'f>,
     gdef: Option<Gdef<'f>>,
     has_classes: bool,
     table: LayoutTable<'f>,
+    lookups: &'b Lookups<'f>,
     gpos: bool,
     pub info: &'b mut Vec<GlyphInfo>,
     pub pos: &'b mut Vec<GlyphPosition>,
@@ -163,6 +301,7 @@ impl<'b, 'f> Apply<'b, 'f> {
     pub(crate) fn new(
         font: &'b Font<'f>,
         table: LayoutTable<'f>,
+        lookups: &'b Lookups<'f>,
         gpos: bool,
         info: &'b mut Vec<GlyphInfo>,
         pos: &'b mut Vec<GlyphPosition>,
@@ -177,6 +316,7 @@ impl<'b, 'f> Apply<'b, 'f> {
             gdef,
             has_classes,
             table,
+            lookups,
             gpos,
             info,
             pos,
@@ -255,7 +395,7 @@ impl<'b, 'f> Apply<'b, 'f> {
         let mut k = from as isize;
         loop {
             k += if forward { 1 } else { -1 };
-            if k < 0 || k as usize >= len || !self.steps.take(1) {
+            if k < 0 || k as usize >= len || !self.steps.take(SEEK) {
                 return None;
             }
             let i = k as usize;
@@ -273,6 +413,23 @@ impl<'b, 'f> Apply<'b, 'f> {
             }
             if skip == Skip::No {
                 return None;
+            }
+        }
+    }
+
+    /// The glyph next to `i` that every search from it stops at, or `None` when there may be a choice: a rule that does not name it
+    /// does not match, which is how most rules of a long set end.
+    fn beside(&self, i: usize, forward: bool, context: bool) -> Option<u16> {
+        let mut k = i;
+        loop {
+            k = if forward { k + 1 } else { k.checked_sub(1)? };
+            if k >= self.info.len() || !self.steps.take(SEEK) {
+                return None;
+            }
+            match self.may_skip(k, self.flag, context) {
+                Skip::Yes => {}
+                Skip::No => return Some(self.info[k].glyph),
+                Skip::Maybe => return None,
             }
         }
     }
@@ -303,31 +460,30 @@ impl<'b, 'f> Apply<'b, 'f> {
 
     /// Apply one lookup across the whole buffer.
     pub fn apply_lookup(&mut self, req: &LookupReq) {
-        let Some(l) = self.table.lookup_in(req.index, self.steps) else { return };
+        let Some(held) = self.lookups.get(&self.table, self.gpos, req.index, self.steps) else { return };
+        let l = &held.lookup;
         self.mask = req.mask;
         self.auto_zwj = req.auto_zwj;
         self.auto_zwnj = req.auto_zwnj;
         self.per_syllable = req.per_syllable;
         self.flag = l.flag;
         self.mark_set = l.mark_set;
+        // A mark filtering set is searched at each glyph.
+        let look = if l.flag & LOOKUP_USE_MARK_FILTERING_SET != 0 { TRY } else { LOOK };
         if !self.gpos && l.kind == 8 {
             let mut i = self.info.len();
-            while i > 0 && self.steps.take(1) {
+            while i > 0 && self.steps.take(look) {
                 i -= 1;
                 if self.info[i].mask & self.mask != 0 && self.check_props(i, self.flag, self.mark_set) {
-                    for st in &l.subtables {
-                        if self.reverse_chain(st, i) {
-                            break;
-                        }
-                    }
+                    self.reverse_at(&held, i);
                 }
             }
             return;
         }
         let mut i = 0;
-        while i < self.info.len() && self.steps.take(1) {
+        while i < self.info.len() && self.steps.take(look) {
             if self.info[i].mask & self.mask != 0 && self.check_props(i, self.flag, self.mark_set) {
-                if let Some(next) = self.apply_at(&l, i) {
+                if let Some(next) = self.apply_at(&held, i) {
                     i = next.max(i + 1).min(self.info.len().max(i + 1));
                     continue;
                 }
@@ -337,12 +493,9 @@ impl<'b, 'f> Apply<'b, 'f> {
     }
 
     /// Try the lookup's subtables at `i`; Some(next index) when one applied.
-    fn apply_at(&mut self, l: &Lookup<'f>, i: usize) -> Option<usize> {
-        for st in &l.subtables {
-            if !self.steps.take(1) {
-                return None;
-            }
-            let r = if self.gpos { self.gpos_subtable(l.kind, st, i) } else { self.gsub_subtable(l.kind, st, i) };
+    fn apply_at(&mut self, l: &Held<'f>, i: usize) -> Option<usize> {
+        for (kind, st) in l.tried(self.info[i].glyph, self.steps) {
+            let r = if self.gpos { self.gpos_subtable(kind, st, i) } else { self.gsub_subtable(kind, st, i) };
             if r.is_some() {
                 return r;
             }
@@ -350,20 +503,26 @@ impl<'b, 'f> Apply<'b, 'f> {
         None
     }
 
+    /// A reverse chaining lookup's subtables at `i`; true when one applied.
+    fn reverse_at(&mut self, l: &Held<'f>, i: usize) -> bool {
+        l.tried(self.info[i].glyph, self.steps).any(|(_, st)| self.reverse_chain(st, i))
+    }
+
     /// A nested lookup (from a SequenceLookupRecord) at `i`.
     fn recurse(&mut self, lookup_index: u16, i: usize) -> bool {
         if self.depth >= MAX_NESTING {
             return false;
         }
-        let Some(l) = self.table.lookup_in(lookup_index, self.steps) else { return false };
+        let Some(held) = self.lookups.get(&self.table, self.gpos, lookup_index, self.steps) else { return false };
+        let l = &held.lookup;
         let (sf, sm) = (self.flag, self.mark_set);
         self.flag = l.flag;
         self.mark_set = l.mark_set;
         self.depth += 1;
         let r = if !self.gpos && l.kind == 8 {
-            l.subtables.iter().any(|st| self.reverse_chain(st, i))
+            self.reverse_at(&held, i)
         } else {
-            self.apply_at(&l, i).is_some()
+            self.apply_at(&held, i).is_some()
         };
         self.depth -= 1;
         self.flag = sf;
@@ -392,7 +551,7 @@ impl<'b, 'f> Apply<'b, 'f> {
                 let seq = sub(st, 0, 6 + 2 * ci as usize)?;
                 let n = u16_at(seq, 0)? as usize;
                 // Past the growth budget the lookup is skipped, before its glyphs are read.
-                if (n > 1 && !self.growth.take(n - 1)) || !self.steps.take(self.tail(i)) {
+                if (n > 1 && !self.growth.take(n - 1)) || !self.steps.take_each(n, TRY) || !self.steps.take(self.tail(i)) {
                     return None;
                 }
                 let glyphs: Vec<u16> = (0..n).filter_map(|k| u16_at(seq, 2 + 2 * k)).collect();
@@ -466,31 +625,35 @@ impl<'b, 'f> Apply<'b, 'f> {
         let nl = u16_at(set, 0)? as usize;
         let flag = self.flag;
         let syl = self.syl(i);
+        let second = self.beside(i, true, false);
         'lig: for k in 0..nl {
-            if !self.steps.take(1) {
+            if !self.steps.take(PASS) {
                 return None;
             }
             let Some(lig) = sub(set, 0, 2 + 2 * k) else { continue };
             let Some(lg) = u16_at(lig, 0) else { continue };
             let Some(cc) = u16_at(lig, 2) else { continue };
             let cc = cc as usize;
-            if cc == 0 || cc > MAX_CONTEXT {
+            if cc == 0 || cc > MAX_CONTEXT || cc > 1 && second.is_some() && u16_at(lig, 4) != second {
                 continue;
             }
-            let mut mp = alloc::vec![i];
+            if !self.steps.take(TRY) {
+                return None;
+            }
+            // The places on the stack: most ligatures of a set do not match, and a list for each would cost more than the rest.
+            let mut mp = [i; MAX_CONTEXT];
             for j in 1..cc {
                 let Some(want) = u16_at(lig, 4 + 2 * (j - 1)) else { continue 'lig };
-                let last = *mp.last().unwrap();
                 let info = &*self.info;
-                let Some(p) = self.seek(last, true, flag, false, syl, &mut |q| Some(info[q].glyph == want)) else {
+                let Some(p) = self.seek(mp[j - 1], true, flag, false, syl, &mut |q| Some(info[q].glyph == want)) else {
                     continue 'lig;
                 };
-                mp.push(p);
+                mp[j] = p;
             }
             if !self.steps.take(self.tail(i)) {
                 return None;
             }
-            self.ligate(&mp, lg);
+            self.ligate(&mp[..cc], lg);
             return Some(i + 1);
         }
         None
@@ -617,18 +780,19 @@ impl<'b, 'f> Apply<'b, 'f> {
     // ------------------------------------------------------------------ contextual (shared by GSUB 5/6, GPOS 7/8)
 
     /// Match `count - 1` input glyphs after `i`; `m(q, j)` tests buffer glyph `q` against input item `j` (1-based).
-    fn match_input(&self, i: usize, count: usize, m: &dyn Fn(usize, usize) -> bool) -> Option<Vec<usize>> {
+    fn match_input(&self, i: usize, count: usize, m: &dyn Fn(usize, usize) -> bool) -> Option<Matched> {
         if count == 0 || count > MAX_CONTEXT {
             return None;
         }
         let syl = self.syl(i);
-        let mut mp = alloc::vec![i];
-        for j in 1..count {
-            let last = *mp.last().unwrap();
-            let p = self.seek(last, true, self.flag, false, syl, &mut |q| Some(m(q, j)))?;
-            mp.push(p);
+        if !self.steps.take(LIST) {
+            return None;
         }
-        Some(mp)
+        let mut mp = [i; MAX_CONTEXT];
+        for j in 1..count {
+            mp[j] = self.seek(mp[j - 1], true, self.flag, false, syl, &mut |q| Some(m(q, j)))?;
+        }
+        Some((mp, count))
     }
 
     fn match_backtrack(&self, i: usize, count: usize, m: &dyn Fn(usize, usize) -> bool) -> bool {
@@ -654,11 +818,14 @@ impl<'b, 'f> Apply<'b, 'f> {
     }
 
     /// Apply SequenceLookupRecords over the matched positions; returns the index after the (adjusted) match.
-    fn apply_records(&mut self, mut mp: Vec<usize>, records: &[u8], nrec: usize) -> usize {
-        let mut count = mp.len();
-        let mut end = *mp.last().unwrap() + 1;
+    fn apply_records(&mut self, (mp, mut count): Matched, records: &[u8], nrec: usize) -> usize {
+        let mut end = mp[count - 1] + 1;
+        if !self.steps.take(LIST) {
+            return end;
+        }
+        let mut mp = mp[..count].to_vec();
         for r in 0..nrec {
-            if !self.steps.take(1) {
+            if !self.steps.take(TRY) {
                 break;
             }
             let Some(seq_idx) = u16_at(records, 4 * r) else { break };
@@ -722,11 +889,18 @@ impl<'b, 'f> Apply<'b, 'f> {
                     return None;
                 }
                 let set = sub(st, 0, 6 + 2 * ci as usize)?;
+                let second = self.beside(i, true, false);
                 for r in 0..u16_at(set, 0)? as usize {
-                    if !self.steps.take(1) {
+                    if !self.steps.take(PASS) {
                         return None;
                     }
                     let Some(rule) = sub(set, 0, 2 + 2 * r) else { continue };
+                    if second.is_some() && u16_at(rule, 0) > Some(1) && u16_at(rule, 4) != second {
+                        continue;
+                    }
+                    if !self.steps.take(TRY) {
+                        return None;
+                    }
                     let (Some(gc), Some(lc)) = (u16_at(rule, 0), u16_at(rule, 2)) else { continue };
                     let (gc, lc) = (gc as usize, lc as usize);
                     let info = &*self.info;
@@ -746,11 +920,18 @@ impl<'b, 'f> Apply<'b, 'f> {
                     return None;
                 }
                 let set = sub(st, 0, 8 + 2 * c0 as usize)?;
+                let second = self.beside(i, true, false).map(|g| class_of(cd, g));
                 for r in 0..u16_at(set, 0)? as usize {
-                    if !self.steps.take(1) {
+                    if !self.steps.take(PASS) {
                         return None;
                     }
                     let Some(rule) = sub(set, 0, 2 + 2 * r) else { continue };
+                    if second.is_some() && u16_at(rule, 0) > Some(1) && u16_at(rule, 4) != second {
+                        continue;
+                    }
+                    if !self.steps.take(TRY) {
+                        return None;
+                    }
                     let (Some(gc), Some(lc)) = (u16_at(rule, 0), u16_at(rule, 2)) else { continue };
                     let (gc, lc) = (gc as usize, lc as usize);
                     let info = &*self.info;
@@ -790,11 +971,15 @@ impl<'b, 'f> Apply<'b, 'f> {
                     return None;
                 }
                 let set = sub(st, 0, 6 + 2 * ci as usize)?;
+                let near = self.around(i, |_, g| g);
                 for r in 0..u16_at(set, 0)? as usize {
-                    if !self.steps.take(1) {
+                    if !self.steps.take(PASS) {
                         return None;
                     }
-                    let Some(rule) = sub(set, 0, 2 + 2 * r) else { continue };
+                    let Some(rule) = sub(set, 0, 2 + 2 * r).filter(|r| near.may(r)) else { continue };
+                    if !self.steps.take(TRY) {
+                        return None;
+                    }
                     let Some(res) = self.chain_rule(rule, i, &|_, x| x, &|_, x| x, &|_, x| x) else { continue };
                     return Some(res);
                 }
@@ -813,11 +998,15 @@ impl<'b, 'f> Apply<'b, 'f> {
                 let fb = move |_: usize, gid: u16| bcd.map_or(0, |c| class_of(c, gid));
                 let fi = move |_: usize, gid: u16| class_of(icd, gid);
                 let fl = move |_: usize, gid: u16| lcd.map_or(0, |c| class_of(c, gid));
+                let near = self.around(i, |k, g| [&fb as &dyn Fn(usize, u16) -> u16, &fi, &fl][k](0, g));
                 for r in 0..u16_at(set, 0)? as usize {
-                    if !self.steps.take(1) {
+                    if !self.steps.take(PASS) {
                         return None;
                     }
-                    let Some(rule) = sub(set, 0, 2 + 2 * r) else { continue };
+                    let Some(rule) = sub(set, 0, 2 + 2 * r).filter(|r| near.may(r)) else { continue };
+                    if !self.steps.take(TRY) {
+                        return None;
+                    }
                     let Some(res) = self.chain_rule(rule, i, &fb, &fi, &fl) else { continue };
                     return Some(res);
                 }
@@ -841,13 +1030,22 @@ impl<'b, 'f> Apply<'b, 'f> {
                 let mb = |q: usize, j: usize| cov(4 + 2 * j, q);
                 let ml = |q: usize, j: usize| cov(la_at + 2 + 2 * j, q);
                 let mp = self.match_input(i, ni, &mi)?;
-                if !self.match_backtrack(i, nb, &mb) || !self.match_lookahead(*mp.last().unwrap(), nl, &ml) {
+                if !self.match_backtrack(i, nb, &mb) || !self.match_lookahead(mp.0[mp.1 - 1], nl, &ml) {
                     return None;
                 }
                 let recs = st.get(rec_at + 2..).unwrap_or(&[]);
                 Some(self.apply_records(mp, recs, nrec))
             }
             _ => None,
+        }
+    }
+
+    /// What stands next to glyph `i`, as a chain rule's three arrays name it: `value(0 back, 1 input, 2 ahead, glyph)`.
+    fn around(&self, i: usize, value: impl Fn(usize, u16) -> u16) -> Around {
+        Around {
+            back: self.beside(i, false, true).map(|g| value(0, g)),
+            input: self.beside(i, true, false).map(|g| value(1, g)),
+            ahead: self.beside(i, true, true).map(|g| value(2, g)),
         }
     }
 
@@ -876,7 +1074,7 @@ impl<'b, 'f> Apply<'b, 'f> {
         let mb = |q: usize, j: usize| u16_at(rule, 2 + 2 * j) == Some(bm(q, info[q].glyph));
         let ml = |q: usize, j: usize| u16_at(rule, la_at + 2 + 2 * j) == Some(lm(q, info[q].glyph));
         let mp = self.match_input(i, ni, &mi)?;
-        if !self.match_backtrack(i, nb, &mb) || !self.match_lookahead(*mp.last().unwrap(), nl, &ml) {
+        if !self.match_backtrack(i, nb, &mb) || !self.match_lookahead(mp.0[mp.1 - 1], nl, &ml) {
             return None;
         }
         let recs = rule.get(rec_at + 2..).unwrap_or(&[]);
@@ -985,7 +1183,7 @@ impl<'b, 'f> Apply<'b, 'f> {
             core::mem::swap(&mut child, &mut parent);
             y_offset = y_offset.saturating_neg();
         }
-        reverse_cursive_minor_offset(self.pos, child, parent);
+        reverse_cursive(self.pos, child, parent, 64, self.steps);
         self.pos[child].attach = ATTACH_CURSIVE;
         self.pos[child].chain = parent as i32 - child as i32;
         self.pos[child].y_offset = y_offset;
@@ -1008,7 +1206,7 @@ impl<'b, 'f> Apply<'b, 'f> {
         // Search backwards for a glyph the IgnoreMarks matcher accepts.
         let mut found = None;
         let mut k = i;
-        while k > 0 && self.steps.take(1) {
+        while k > 0 && self.steps.take(SEEK) {
             k -= 1;
             let skip = self.may_skip(k, LOOKUP_IGNORE_MARKS, false);
             if skip == Skip::Yes {
@@ -1146,14 +1344,11 @@ pub fn merge_clusters(info: &mut [GlyphInfo], start: usize, end: usize) {
     }
 }
 
-fn reverse_cursive_minor_offset(pos: &mut [GlyphPosition], i: usize, new_parent: usize) {
-    reverse_cursive(pos, i, new_parent, 64)
-}
-
-fn reverse_cursive(pos: &mut [GlyphPosition], i: usize, new_parent: usize, depth: u32) {
+/// HarfBuzz's reverse_cursive_minor_offset.
+fn reverse_cursive(pos: &mut [GlyphPosition], i: usize, new_parent: usize, depth: u32, steps: &Work) {
     let chain = pos[i].chain;
     let kind = pos[i].attach;
-    if chain == 0 || kind & ATTACH_CURSIVE == 0 || depth == 0 {
+    if chain == 0 || kind & ATTACH_CURSIVE == 0 || depth == 0 || !steps.take(LOOK) {
         return;
     }
     pos[i].chain = 0;
@@ -1162,7 +1357,7 @@ fn reverse_cursive(pos: &mut [GlyphPosition], i: usize, new_parent: usize, depth
         return;
     }
     let j = j as usize;
-    reverse_cursive(pos, j, new_parent, depth - 1);
+    reverse_cursive(pos, j, new_parent, depth - 1, steps);
     pos[j].y_offset = pos[i].y_offset.saturating_neg();
     pos[j].chain = -chain;
     pos[j].attach = kind;

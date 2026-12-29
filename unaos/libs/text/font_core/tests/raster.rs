@@ -29,10 +29,10 @@ fn coverage_integrates_to_the_outline_area() {
         let s = size as f64 / f.units_per_em as f64;
         for ol in k.outlines {
             let path = f.glyph_path(ol.glyph).unwrap();
-            let mut r = Rasterizer::new(160, 160);
+            let mut r = Rasterizer::new(160, 160).unwrap();
             r.snap_26_6 = false;
             path.replay(&mut Scaled { r: &mut r, scale: size / f.units_per_em as f32, ox: 40.0, oy: 110.0 });
-            let signed: f64 = r.signed_area().iter().map(|&v| v as f64).sum();
+            let signed: f64 = r.signed_area().unwrap().iter().map(|&v| v as f64).sum();
             // y flips (font y up, pixels y down) and the accumulator counts downward edges positive: the two
             // sign changes cancel, so the totals compare directly. Flattening chords cost < 0.2 %.
             let want = ol.area * s * s;

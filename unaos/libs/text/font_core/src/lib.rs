@@ -30,6 +30,8 @@ extern crate alloc;
 
 pub mod bidi;
 mod budget;
+#[doc(hidden)]
+pub mod counted;
 pub mod cache;
 pub mod cff;
 mod cff_strings;

@@ -3,27 +3,54 @@ memory, and its bound. Read at 48f9cd707, cured on exec-fontsize. "steps" are pa
 that is spent ends the walk. T = the test in tests/sizes_font.rs, red on 48f9cd707 (hang past 2 s, abort at the ceiling, or
 panic) and green here; "by reading" = no test of its own.
 
-BUDGETS                       value                          largest need measured (a)
- components, one glyph        4,096                          27
- points, one glyph            65,536 (point numbers: u16)    1,273
- gvar work, one glyph         2^22                           under 1% (b)
- bitmap of a glyph            2^22 px (was there)            -
- raster rows+columns          2^20 + 16 a pixel              4,254
- shaping steps, one call      2^22 + 2^14 a byte of text     6.9% of the call's budget (c)
- glyphs added, one call       2,048 + 16 a byte of text      under 6.9% (c)
- lookups of a run's plan      16,384                         168
- a layout question outside    2^22                           15
- auto-hinter, all styles      2^24                           148,019
- auto-hinter, one style       2^23; 65,536 components, 2^20 points     2,250; 2,753 points
- a reference letter becomes   64 glyphs                      -
- name strings decoded         2^20 bytes                     15,312
- variation region's axes      64                             tree faces: 2
-(a) Inter, JetBrains Mono and Noto Sans of fonts/, tests/data/fontbidi_synth.ttf, and 295 faces of the build host's
-    /usr/share/fonts, with a temporary counter in a copy of the crate; every glyph, seven script texts, and texts made of
-    each face's own characters. (b) one counter for components, points and gvar together: the largest share of any was 1.9%.
-(c) one counter for both; the largest share, over texts of up to 4,000 characters that change script at every letter.
+BUDGETS (round 2)             value                                    largest real need, share of the budget (a)
+One currency, the step; what each kind of work pays is in budget.rs, set from the times in softfloat/timing.txt.
+ components, one glyph        1,024 records                            2.7% (28)
+ outline, one glyph           600,000 steps                            42.7% (NotoNaskhArabic-Bold glyph 1382)
+ drawing, one glyph           600,000 + 20,000 a px of the size asked  13 px 58.4%, 26 px 58.0%, 64 px 54.5%, 200 px 47.3%, 1000 px 55.9%
+                              (NotoSansCuneiform); the missing glyph after it has a quarter of both
+ box of a glyph               10 ems left and right, 5 up and down of the size asked, + 2 px; at most 2^22 px     7.84 and 3.50 ems
+ one advance or metric        200,000 steps                            0.2%
+ new glyphs of one line       4 glyphs + (200,000 + 3,500 a px) a character   47.0% of 6 glyphs, 76.7% of 60, 66.7% of 1,000,
+                              every glyph another one; a strip painter's rows share one
+ shaping steps, one face      2,000,000 + 25,000 a character           1 character 13.2%, 6: 29.2%, 40: 36.1%, 1,000: 45.4%
+  of one call                                                          (NotoSansGrantha; the tree's faces far less)
+ glyphs added, one call       2,048 + 16 a character                   under 6.9% (round 1's count)
+ lookups of a run's plan      16,384                                   168
+ a caller's own canvas        2^31 steps, 2^26 px                      not measured
+ tables, cmap subtables       256 of each looked at                    -
+ avar segments of an axis     256, else no map                         -
+ a CFF DICT                   4,096 bytes                              -
+ variation axes, region axes  64                                       tree faces: 2
+ a layout question outside    2^22                                     15 lookups
+ auto-hinter, all styles      2^24                                     round 1: 148,019
+ auto-hinter, one style       2^23; its outlines 16 glyphs' budgets    round 1: 2,250 components, 2,753 points
+ a reference letter becomes   64 glyphs                                -
+ name strings decoded         2^20 bytes                               15,312
+(a) tests/sizes_work.rs the_largest_real_use: every glyph of the tree's faces and of 295 faces of the build host's /usr/share/fonts,
+    the default and a varied instance, and texts of each face's own characters.
 FreeType and HarfBuzz hold hostile fonts by the same kind of counts; no figure here is copied from either.
 
+SITES OF ROUND 2 (the review of b1cf9f9ca; W = the test in tests/sizes_work.rs, on the work counted, red on b1cf9f9ca)
+ F1  ot.rs reverse chaining             each subtable pays, in the loop and when nested     W reverse_chaining_pays, _ends
+     ot.rs, layout.rs every other type  read for the same: subtables, rules, ligatures and their components, records, sequences,
+                                        class and coverage lists, back and ahead, mark to base, cursive, kern pairs all pay
+     ot.rs subtables, rules             passed over by the range of the coverage, or by the glyph beside, before they are tried
+ F2  raster.rs a glyph's box, budget    by the size asked for, not the font's box           W a_glyph_costs_by_the_size_asked_for
+ F3  complex.rs would_substitute        each lookup number pays; a spent budget ends it     W a_consonant_pays
+ F4  glyf.rs component records          each pays before it is read; 1,024 at most          W component_records_are_paid_for
+     glyf.rs points of nested glyphs    pay again for each level that carries them          by reading
+ F5  raster.rs Rasterizer               no canvas without a budget; None past it            W a_canvas_ends_on_its_budget
+     its callers                        text_host: a glyph's budget and box; aether canvas, svg_core (and so pdf_core): a caller's
+ F6  var.rs shared point numbers        pay by their count                                  W shared_point_numbers_are_paid_for
+ F7  raster.rs pieces of a curve        pay wherever they lie                               W flat_curves_pay
+ F8  complex.rs matra reordering, shape.rs kern fallback, cff.rs FDSelect and DICT, hint/autofit.rs lists     by reading
+ F9  the shaping budget is in steps timed on the soft-float build
+ F10 shape.rs fallback list             a budget for each face                              W a_face_does_not_starve_the_next
+ Opening a face: tables and cmap subtables looked at 256, avar and DICT bounded; softfloat/timing.txt has the times.
+ Left: a hostile face's line costs its budget again each time it is drawn (QUEUE FONTSIZE-KERNEL).
+
+SITES OF ROUND 1 (where a bound reads "steps", "components + points" or "raster budget", its value is the table's above)
 SITE                                      WAS                                          BOUND NOW
 glyf.rs load, load_raw                    depth 8, no count                            components + points  T a_compound_of_compounds
 glyf.rs load_raw coordinates              sums past 32 bits in mul_fix                 2^20 units, else no hinting   by reading, fuzz
@@ -56,7 +83,7 @@ hint/cff_hint.rs fixed point              abs(), +, - on extreme values         
 type1.rs /Subrs count                     65,536 slots from a word                     entries that fit     by reading
 
 READ, BOUND ALREADY THERE
-cff.rs        charstrings: stack 48, subroutine depth 10, 100,000 operators; INDEX and DICT by the bytes there
+cff.rs        charstrings: stack 48, subroutine depth 10, the outline's steps; INDEX and DICT by the bytes there
 hint/cff_hint.rs   the same three; hint masks at most 96 bits, checked
 type1.rs      stack 64, depth 10, 100,000 operators, seac inside the same counts; the parser moves forward only
 fvar, avar, MVAR, DeltaSetIndexMap   arrays checked against the table; at most MAX_AXES coordinates
@@ -66,7 +93,7 @@ ui.rs, cache.rs    glyph cache bounded in bytes, 64 runs, 255 faces
 bidi, script, normalize, grapheme, linebreak   read no font bytes
 There is no TrueType bytecode interpreter and no colour glyph layer (COLR, SVG, sbix) in the crate.
 
-RUNS
+RUNS OF ROUND 1
 tests/sizes_font.rs     21 of 21 here, optimised and dev build. On 48f9cd707: 18 red optimised, and a_path_past_the_integers
                         red in the dev build; a_small_substitution is the control, green on both.
 tests/sizes_fuzz.rs     optimised, 20,000 cases for each of six faces, no panic, abort or case past 2 s (slowest 1,177 ms, some
@@ -79,3 +106,14 @@ The crate's suite       at 220b4d14f, optimised, with no network: 91 passed, 1 f
                         48f9cd707: QUEUE KATRASTERSHARE. Tests whose files are not on the host print SKIP.
 Kernel type check       at the same sources: x86_64 with wc, and the arm-pi-image leg (a placeholder stood in for the
                         user blob, which a check does not run).
+
+RUNS OF ROUND 2 (2026-12-29)
+tests/sizes_work.rs     9 of 9 here. On b1cf9f9ca, with counters that change nothing put in a copy of it (and the canvas test's
+                        calls in its older form): 9 of 9 red.
+tests/shipped_same.rs   the hashes of the four tree faces and of the 295 host faces are those of 48f9cd707.
+tests/shipped_scripts.rs   400 texts of each face's own characters, 298 files: the same hashes as b1cf9f9ca.
+tests/sizes_fuzz.rs     optimised, 20,000 cases for each of six faces, no panic, abort or case past 2 s (slowest 498 ms). Dev build,
+                        20 s a face: four faces whole, Inter 106 and Noto Sans 163 of 300, the rest NOT RUN.
+Callers                 svg_core, pdf_core: their suites pass. text_host: 85 passed, 1 failed (db.rs
+                        resolution_and_fallback_vs_fontconfig: the order of the host's own fontconfig list; not run on the base).
+                        aether: type-checked with its tests, not run.

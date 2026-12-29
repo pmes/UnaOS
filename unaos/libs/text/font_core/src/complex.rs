@@ -11,7 +11,7 @@
 //! - **Thai/Lao**: SARA AM (U+0E33 / U+0EB3) decomposed to NIKHAHIT + SARA AA with the NIKHAHIT moved before
 //!   preceding above-base marks.
 
-use crate::budget::Work;
+use crate::budget::{Work, TRY};
 use crate::layout::{class_of, coverage_index, sub, Tag};
 use crate::ot::GlyphInfo;
 use crate::reader::u16_at;
@@ -392,14 +392,16 @@ fn feature_lookups(font: &Font, plan: &Plan, feature: Tag) -> Option<Vec<u16>> {
 }
 
 /// Whether any lookup of `lookups` would substitute exactly the glyph sequence `glyphs` (zero context).
-fn would_substitute(font: &Font, plan: &Plan, lookups: &[u16], glyphs: &[u16]) -> bool {
+fn would_substitute<'f>(font: &Font<'f>, plan: &Plan<'_, 'f>, lookups: &[u16], glyphs: &[u16]) -> bool {
     let Some(gsub) = font.gsub else { return false };
     for &li in lookups {
-        let Some(l) = gsub.0.lookup_in(li, plan.steps) else { continue };
-        for st in &l.subtables {
-            if would_apply(l.kind, st, glyphs, plan.steps) {
-                return true;
-            }
+        // Paid for a lookup that is not there too; a spent budget ends the list.
+        let l = plan.lookups.get(&gsub.0, false, li, plan.steps);
+        if plan.steps.spent() {
+            return false;
+        }
+        if l.is_some_and(|l| l.tried(glyphs[0], plan.steps).any(|(kind, st)| would_apply(kind, st, glyphs, plan.steps))) {
+            return true;
         }
     }
     false
@@ -414,7 +416,7 @@ fn would_apply(kind: u16, st: &[u8], g: &[u16], steps: &Work) -> bool {
                 let ci = coverage_index(sub(st, 0, 2)?, g[0])?;
                 let set = sub(st, 0, 6 + 2 * ci as usize)?;
                 for k in 0..u16_at(set, 0)? as usize {
-                    if !steps.take(1) {
+                    if !steps.take(TRY) {
                         return None;
                     }
                     let lig = sub(set, 0, 2 + 2 * k)?;
@@ -453,7 +455,7 @@ fn would_apply(kind: u16, st: &[u8], g: &[u16], steps: &Work) -> bool {
                         };
                         let val = |x: u16| cd.map_or(x, |c| class_of(c, x));
                         for r in 0..u16_at(set, 0)? as usize {
-                            if !steps.take(1) {
+                            if !steps.take(TRY) {
                                 return None;
                             }
                             let rule = sub(set, 0, 2 + 2 * r)?;
@@ -557,7 +559,7 @@ impl IndicFeatures {
     }
 }
 
-fn consonant_position(font: &Font, plan: &Plan, f: &IndicFeatures, consonant: u16, virama: u16) -> u8 {
+fn consonant_position<'f>(font: &Font<'f>, plan: &Plan<'_, 'f>, f: &IndicFeatures, consonant: u16, virama: u16) -> u8 {
     let a = [virama, consonant];
     let b = [consonant, virama];
     let ws = |l: &[u16]| would_substitute(font, plan, l, &a) || would_substitute(font, plan, l, &b);
@@ -570,7 +572,7 @@ fn consonant_position(font: &Font, plan: &Plan, f: &IndicFeatures, consonant: u1
     }
 }
 
-pub(crate) fn indic_initial_reordering(font: &Font, plan: &Plan, info: &mut [GlyphInfo]) {
+pub(crate) fn indic_initial_reordering<'f>(font: &Font<'f>, plan: &Plan<'_, 'f>, info: &mut [GlyphInfo]) {
     let f = IndicFeatures::load(font, plan);
     let virama = font.glyph_index(char::from_u32(VIRAMA).unwrap());
     if virama != 0 {
@@ -588,7 +590,7 @@ pub(crate) fn indic_initial_reordering(font: &Font, plan: &Plan, info: &mut [Gly
     }
 }
 
-fn reorder_consonant_syllable(font: &Font, plan: &Plan, f: &IndicFeatures, info: &mut [GlyphInfo], start: usize, end: usize) {
+fn reorder_consonant_syllable<'f>(font: &Font<'f>, plan: &Plan<'_, 'f>, f: &IndicFeatures, info: &mut [GlyphInfo], start: usize, end: usize) {
     // 1. Base consonant (BASE_POS_LAST), with reph detection (REPH_MODE_IMPLICIT).
     let mut base = end;
     let mut has_reph = false;
@@ -832,7 +834,8 @@ fn final_reorder_syllable(info: &mut [GlyphInfo], start: usize, end: usize, step
             while i > start {
                 if info[i - 1].ipos == POS_PRE_M {
                     let old = i - 1;
-                    if !steps.take(1 + (new_pos - old) / 32) {
+                    // The glyphs moved, and the clusters merged up to the base.
+                    if !steps.take(1 + (new_pos - old) + (base + 1).saturating_sub(new_pos)) {
                         break;
                     }
                     if old < base && base <= new_pos {

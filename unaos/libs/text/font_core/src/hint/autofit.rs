@@ -528,7 +528,7 @@ fn gsub_coverage(font: &Font, style: usize, styles: &mut [u16], default_script: 
         let found = st.blues.iter().any(|(s, _)| {
             s.chars().any(|ch| {
                 let g = font.glyph_index(ch);
-                lookups.iter().any(|&l| super::coverage::would_substitute_in(t, l, g, work))
+                lookups.iter().take_while(|_| !work.spent()).any(|&l| super::coverage::would_substitute_in(t, l, g, work))
             })
         });
         if !found {

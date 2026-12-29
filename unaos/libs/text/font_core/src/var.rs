@@ -21,7 +21,7 @@
 //! it instanced; every function here is a pure read of the table bytes. Nothing allocates per glyph beyond the
 //! delta vectors; a malformed table yields no deltas (the default instance), never a panic.
 
-use crate::budget::{Work, DELTAS};
+use crate::budget::{Work, AXIS, DELTA, ITEM, LIST, LOOK, PASS, SEGMENTS};
 use crate::reader::{i16_at, slice, u16_at, u32_at, Reader};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -95,7 +95,8 @@ impl<'a> Fvar<'a> {
         let axes_off = u16_at(d, 4)? as usize;
         let axis_count = u16_at(d, 8)?;
         let axis_size = u16_at(d, 10)? as usize;
-        if axis_size < 20 || axis_count == 0 {
+        // `gvar` and the variation stores are held to as many; a style asks for its axes at every glyph.
+        if axis_size < 20 || axis_count == 0 || axis_count as usize > MAX_REGION_AXES {
             return None;
         }
         slice(d, axes_off, axis_count as usize * axis_size)?;
@@ -222,7 +223,7 @@ impl<'a> Avar<'a> {
         }
         let Some(count) = u16_at(self.data, off) else { return n };
         let count = count as usize;
-        if count < 3 {
+        if !(3..=SEGMENTS).contains(&count) {
             return n;
         }
         let pair = |k: usize| -> Option<(f32, f32)> {
@@ -320,7 +321,7 @@ impl<'a> ItemVariationStore<'a> {
 
     /// The interpolated delta of item (`outer`, `inner`) at `coords`. 0 for an index outside the store.
     pub fn delta(&self, outer: u16, inner: u16, coords: &[f32]) -> f32 {
-        self.delta_in(outer, inner, coords, &Work::new(DELTAS))
+        self.delta_in(outer, inner, coords, &Work::new(ITEM))
     }
 
     pub(crate) fn delta_in(&self, outer: u16, inner: u16, coords: &[f32], work: &Work) -> f32 {
@@ -337,7 +338,7 @@ impl<'a> ItemVariationStore<'a> {
         let words = (wdc & 0x7FFF) as usize;
         let nreg = nreg as usize;
         // A row costs its regions; one that names more than the store has names some twice.
-        if words > nreg || nreg > self.region_count as usize || !work.take(nreg) {
+        if words > nreg || nreg > self.region_count as usize || !work.take_each(nreg, LOOK) {
             return 0.0;
         }
         let row = if long { words * 4 + (nreg - words) * 2 } else { words * 2 + (nreg - words) };
@@ -361,7 +362,7 @@ impl<'a> ItemVariationStore<'a> {
                 continue;
             }
             let Some(ri) = u16_at(ivd, 6 + 2 * k) else { return 0.0 };
-            if !work.take(self.region_axes as usize) {
+            if !work.take_each(1 + self.region_axes as usize, AXIS) {
                 return 0.0;
             }
             let s = self.region(ri, coords);
@@ -432,7 +433,7 @@ impl<'a> Hvar<'a> {
 
     /// The advance-width delta of `gid` at `coords`, in font units (fractional).
     pub fn advance_delta(&self, gid: u16, coords: &[f32]) -> f32 {
-        self.advance_delta_in(gid, coords, &Work::new(DELTAS))
+        self.advance_delta_in(gid, coords, &Work::new(ITEM))
     }
 
     pub(crate) fn advance_delta_in(&self, gid: u16, coords: &[f32], work: &Work) -> f32 {
@@ -546,7 +547,7 @@ const SHARED_POINT_NUMBERS: u16 = 0x8000;
 const COUNT_MASK: u16 = 0x0FFF;
 
 /// Packed point numbers: `None` = every point.
-fn read_points(r: &mut Reader) -> Option<Option<Vec<u16>>> {
+fn read_points(r: &mut Reader, work: &Work) -> Option<Option<Vec<u16>>> {
     let b0 = r.u8()? as usize;
     let count = if b0 == 0 {
         return Some(None);
@@ -555,6 +556,9 @@ fn read_points(r: &mut Reader) -> Option<Option<Vec<u16>>> {
     } else {
         b0
     };
+    if !work.take(LIST) || !work.take_each(count, PASS) {
+        return None;
+    }
     let mut pts = Vec::with_capacity(count);
     let mut last = 0u16;
     while pts.len() < count {
@@ -712,7 +716,7 @@ impl<'a> Gvar<'a> {
     /// needed to infer untouched points; pass `None` for a composite (no inference: untouched means zero).
     /// `None` when the glyph has no variation data or no tuple applies.
     pub fn deltas(&self, gid: u16, n: usize, outline: Option<(&[(f32, f32)], &[usize])>, coords: &[f32]) -> Option<Vec<(f32, f32)>> {
-        self.deltas_in(gid, n, outline, coords, &Work::new(DELTAS))
+        self.deltas_in(gid, n, outline, coords, &Work::new(ITEM))
     }
 
     pub(crate) fn deltas_in(&self, gid: u16, n: usize, outline: Option<(&[(f32, f32)], &[usize])>, coords: &[f32], work: &Work) -> Option<Vec<(f32, f32)>> {
@@ -724,8 +728,11 @@ impl<'a> Gvar<'a> {
         let count = (tvc & COUNT_MASK) as usize;
         let data_off = u16_at(gd, 2)? as usize;
         let mut ser = Reader::at(gd, data_off)?;
-        let shared_pts = if tvc & SHARED_POINT_NUMBERS != 0 { read_points(&mut ser)? } else { None };
+        let shared_pts = if tvc & SHARED_POINT_NUMBERS != 0 { read_points(&mut ser, work)? } else { None };
         let ac = self.axis_count as usize;
+        if !work.take_each(n, LOOK) {
+            return None;
+        }
         let mut out: Vec<(f32, f32)> = vec![(0.0, 0.0); n];
         let mut any = false;
         let mut hdr = 4usize;
@@ -737,7 +744,7 @@ impl<'a> Gvar<'a> {
         }
         for _ in 0..count {
             // A tuple is paid for whatever its scalar: its axes, then (below) the points it moves (SR10613).
-            if !work.take(1 + ac) {
+            if !work.take_each(1 + ac, AXIS) {
                 return None;
             }
             let size = u16_at(gd, hdr)? as usize;
@@ -781,13 +788,13 @@ impl<'a> Gvar<'a> {
             let mut r = Reader::new(own);
             let private;
             let pts = if ti & PRIVATE_POINT_NUMBERS != 0 {
-                private = read_points(&mut r)?;
+                private = read_points(&mut r, work)?;
                 &private
             } else {
                 &shared_pts
             };
             let npts = pts.as_ref().map_or(n, |v| v.len());
-            if !work.take(n + npts) {
+            if !work.take_each(n + npts, DELTA) {
                 return None;
             }
             let xs = read_deltas(&mut r, npts)?;

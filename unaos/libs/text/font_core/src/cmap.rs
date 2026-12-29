@@ -193,7 +193,7 @@ impl<'a> Cmap<'a> {
     pub fn parse(data: &'a [u8]) -> Option<Self> {
         let count = u16_at(data, 2)?;
         slice(data, 4, count as usize * 8)?;
-        Some(Cmap { data, count })
+        Some(Cmap { data, count: count.min(crate::budget::TABLES) })
     }
     pub fn len(&self) -> usize {
         self.count as usize

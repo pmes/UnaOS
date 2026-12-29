@@ -230,7 +230,10 @@ pub fn rasterize(face: &Face, gid: u16, size: f32, sub: u8) -> Option<GlyphMask>
     let in_px = hinted.is_some();
     let (mut path, unit) = match hinted {
         Some(p) => (p, size / upem),
-        None => (face.font.glyph_path(gid)?, 1.0),
+        None => match face.font.glyph_path(gid) {
+            Some(p) => (p, 1.0),
+            None => return missing(face, gid, size, sub),
+        },
     };
     if path.is_empty() {
         return None;
@@ -243,25 +246,27 @@ pub fn rasterize(face: &Face, gid: u16, size: f32, sub: u8) -> Option<GlyphMask>
     }
     let scale = if in_px { 1.0 } else { size / upem };
     let sub_x = sub as f32 / 4.0;
-    let x0 = (sub_x + path.x_min * scale).floor() as i32 - 1;
-    let x1 = (sub_x + path.x_max * scale).ceil() as i32 + 1;
-    let y0 = (-path.y_max * scale).floor() as i32 - 1;
-    let y1 = (-path.y_min * scale).ceil() as i32 + 1;
-    let (w, h) = ((x1 - x0).max(1) as usize, (y1 - y0).max(1) as usize);
+    // The box and the steps go by the size asked for, not by where the font puts its points (LEDGER SR10610).
+    let (x0, y0, w, h) = font_core::raster::glyph_box(&path, scale, size, sub_x, 0.0)?;
     if w * h > 1 << 22 {
         return None;
     }
-    let mut r = Rasterizer::new(w, h);
+    let Some(mut r) = Rasterizer::for_glyph(w, h, size) else { return missing(face, gid, size, sub) };
     r.mode = RenderMode::SkiaAaa;
     {
         let mut s = Scaled { r: &mut r, scale, ox: sub_x - x0 as f32, oy: -(y0 as f32) };
         path.replay(&mut s);
     }
-    let data = r.finish();
+    let Some(data) = r.finish() else { return missing(face, gid, size, sub) };
     if data.iter().all(|&v| v == 0) {
         return None;
     }
     Some(GlyphMask { left: x0, top: y0, w: w as u32, h: h as u32, data })
+}
+
+/// What a glyph the font has no sound outline for, or one past its budget, is drawn as: the face's glyph 0.
+fn missing(face: &Face, gid: u16, size: f32, sub: u8) -> Option<GlyphMask> {
+    if gid == 0 || gid >= face.font.num_glyphs { None } else { rasterize(face, 0, size, sub) }
 }
 
 /// The light-hinted outline of a glyph in pixels (y up), through a per-face auto-hinter.

@@ -1,7 +1,7 @@
 //! The font: table directory (OpenType spec, "Organization of an OpenType Font"), TrueType Collections,
 //! and the metric tables `head`, `hhea`, `maxp`, `hmtx`, `OS/2`, `post`.
 
-use crate::budget::{Work, DELTAS};
+use crate::budget::{GlyphWork, Work, COMPONENT, DELTA, ITEM, TABLES};
 use crate::cff::Cff;
 use crate::cmap::{Cmap, CmapSubtable};
 use crate::glyf::Glyf;
@@ -135,7 +135,8 @@ impl<'a> Font<'a> {
         if !matches!(sv, 0x0001_0000 | 0x4F54_544F | 0x7472_7565) {
             return Err(Error::BadMagic);
         }
-        let num_tables = u16_at(data, dir + 4).ok_or(Error::Truncated)?;
+        // Each table is looked for down the whole list, two dozen times.
+        let num_tables = u16_at(data, dir + 4).ok_or(Error::Truncated)?.min(TABLES);
         slice(data, dir + 12, num_tables as usize * 16).ok_or(Error::Truncated)?;
         let mut f = Font {
             data,
@@ -339,7 +340,7 @@ impl<'a> Font<'a> {
     /// The device delta of a VariationIndex table at `d` (Device table with deltaFormat 0x8000) for this instance,
     /// in font units; 0 for a hinting Device table, a static face or the default instance.
     pub fn device_delta(&self, d: &[u8]) -> f32 {
-        self.device_delta_in(d, &Work::new(DELTAS))
+        self.device_delta_in(d, &Work::new(ITEM))
     }
 
     pub(crate) fn device_delta_in(&self, d: &[u8], work: &Work) -> f32 {
@@ -409,7 +410,7 @@ impl<'a> Font<'a> {
 
     /// Advance width in font units (at this instance: `HVAR`'s delta, else `gvar`'s phantom points, rounded).
     pub fn advance(&self, gid: u16) -> u16 {
-        self.advance_in(gid, &Work::new(DELTAS))
+        self.advance_in(gid, &Work::new(ITEM))
     }
 
     pub(crate) fn advance_in(&self, gid: u16, work: &Work) -> u16 {
@@ -424,7 +425,7 @@ impl<'a> Font<'a> {
 
     /// The advance's variation delta at this instance, fractional font units.
     pub fn advance_delta(&self, gid: u16) -> f32 {
-        self.advance_delta_in(gid, &Work::new(DELTAS))
+        self.advance_delta_in(gid, &Work::new(ITEM))
     }
 
     fn advance_delta_in(&self, gid: u16, work: &Work) -> f32 {
@@ -435,7 +436,9 @@ impl<'a> Font<'a> {
             return h.advance_delta_in(gid, self.coords(), work);
         }
         if let (Some(gv), Outlines::Glyf(g)) = (&self.gvar, &self.outlines) {
-            if let Some(n) = g.var_point_count(gid).filter(|&n| work.take(1 + n)) {
+            // A composite's records are counted against what is left, and paid with its points.
+            let records = Work::new(work.left() / COMPONENT as u64);
+            if let Some(n) = g.var_point_count_in(gid, &records).filter(|&n| work.take_each(records.count().0 as usize, COMPONENT) && work.take_each(1 + n, DELTA)) {
                 if let Some(d) = gv.deltas_in(gid, n + 4, None, self.coords(), work) {
                     // Phantom points 1 and 2 (no inference: an unreferenced phantom point does not move).
                     return d[n + 1].0 - d[n].0;
@@ -458,23 +461,31 @@ impl<'a> Font<'a> {
 
     /// Emit a glyph outline (font units, y up). False if the glyph is missing or malformed.
     pub fn outline(&self, gid: u16, sink: &mut impl OutlineSink) -> bool {
+        self.outline_in(gid, sink, &GlyphWork::new())
+    }
+
+    fn outline_in(&self, gid: u16, sink: &mut impl OutlineSink, work: &GlyphWork) -> bool {
         if gid >= self.num_glyphs {
             return false;
         }
         match &self.outlines {
             Outlines::Glyf(g) => match (&self.gvar, self.is_instanced()) {
-                (Some(gv), true) => g.outline_var(gid, sink, Some((gv, self.coords()))),
-                _ => g.outline(gid, sink),
+                (Some(gv), true) => g.outline_in(gid, sink, Some((gv, self.coords())), work),
+                _ => g.outline_in(gid, sink, None, work),
             },
-            Outlines::Cff(c) => c.outline(gid, sink).is_some(),
+            Outlines::Cff(c) => c.outline_in(gid, sink, &work.steps).is_some(),
             Outlines::None => false,
         }
     }
 
     /// A glyph outline recorded as a [`Path`].
     pub fn glyph_path(&self, gid: u16) -> Option<Path> {
+        self.glyph_path_in(gid, &GlyphWork::new())
+    }
+
+    pub(crate) fn glyph_path_in(&self, gid: u16, work: &GlyphWork) -> Option<Path> {
         let mut p = Path::new();
-        if self.outline(gid, &mut p) { Some(p) } else { None }
+        if self.outline_in(gid, &mut p, work) { Some(p) } else { None }
     }
 
     /// The name of a glyph: `post` format 2.0 (with the Macintosh standard names) or 1.0, else the CFF charset.

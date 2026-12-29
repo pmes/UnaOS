@@ -3,7 +3,7 @@
 //! (extension); `GPOS` lookup types 2 (pair adjustment, formats 1 and 2) and 9 (extension); `GDEF` glyph
 //! classes; and the legacy `kern` table (format 0, Microsoft and Apple headers).
 
-use crate::budget::{Ids, Work, LAYOUT};
+use crate::budget::{Ids, Work, LAYOUT, LIST, TRY};
 use crate::reader::{i16_at, u16_at, u32_at};
 use alloc::vec::Vec;
 
@@ -163,7 +163,7 @@ impl<'a> LayoutTable<'a> {
         let n = u32_at(t, 4)? as usize;
         for i in 0..n {
             // A record past the table's end ends the list; the count alone is 32 bits (SR10614).
-            let cs = u32_at(t, 8 + 8 * i).filter(|_| work.take(1))? as usize;
+            let cs = u32_at(t, 8 + 8 * i).filter(|_| work.take(4))? as usize;
             // A zero (null) ConditionSet offset is a record that applies unconditionally.
             if cs == 0 || t.get(cs..).is_some_and(|c| condition_set_ok(c, coords, work)) {
                 return Some(i);
@@ -206,7 +206,7 @@ impl<'a> LayoutTable<'a> {
     /// The lookup indices of a Feature table, each once.
     fn feature_lookup_indices(f: &[u8], seen: &mut Ids, out: &mut Vec<u16>, work: &Work) {
         let cnt = u16_at(f, 2).unwrap_or(0) as usize;
-        for l in (0..cnt).map_while(|k| u16_at(f, 4 + 2 * k).filter(|_| work.take(1))) {
+        for l in (0..cnt).map_while(|k| u16_at(f, 4 + 2 * k).filter(|_| work.take(4))) {
             if seen.insert(l) {
                 out.push(l);
             }
@@ -360,7 +360,8 @@ impl<'a> LayoutTable<'a> {
     }
 
     pub(crate) fn lookup_in(&self, i: u16, work: &Work) -> Option<Lookup<'a>> {
-        if i as usize >= self.lookup_count() {
+        // Paid before the index is looked at: a list may name lookups that are not there.
+        if !work.take(LIST) || i as usize >= self.lookup_count() {
             return None;
         }
         let l = sub(self.lookups, 0, 2 + 2 * i as usize)?;
@@ -370,7 +371,7 @@ impl<'a> LayoutTable<'a> {
         let n = u16_at(l, 4)? as usize;
         let mark_set = if flag & LOOKUP_USE_MARK_FILTERING_SET != 0 { u16_at(l, 6 + 2 * n).unwrap_or(0) } else { 0 };
         let n = n.min(l.len().saturating_sub(6) / 2); // the offsets that are there
-        if !work.take(1 + n) {
+        if !work.take_each(n, 2) {
             return None;
         }
         let mut subtables = Vec::with_capacity(n);
@@ -423,7 +424,7 @@ impl Selected<'_> {
 fn condition_set_ok(cs: &[u8], coords: &[f32], work: &Work) -> bool {
     let Some(n) = u16_at(cs, 0) else { return false };
     for k in 0..n as usize {
-        if !work.take(1) {
+        if !work.take(TRY) {
             return false;
         }
         let Some(c) = u32_at(cs, 2 + 4 * k).and_then(|o| cs.get(o as usize..)) else { return false };
@@ -732,7 +733,7 @@ impl<'a> Kern<'a> {
     }
 
     /// Format-0 subtables as (pairs data, pair count).
-    fn subtables(&self) -> Vec<(&'a [u8], usize)> {
+    pub(crate) fn subtables(&self) -> Vec<(&'a [u8], usize)> {
         let mut out = Vec::new();
         let d = self.data;
         let (n, mut off) = if self.apple {
@@ -770,9 +771,14 @@ impl<'a> Kern<'a> {
 
     /// Kerning between a glyph pair (font units), summed over subtables.
     pub fn pair(&self, left: u16, right: u16) -> i16 {
+        Self::pair_in(&self.subtables(), left, right)
+    }
+
+    /// [`Kern::pair`] over the `subtables` read once.
+    pub(crate) fn pair_in(subtables: &[(&[u8], usize)], left: u16, right: u16) -> i16 {
         let key = ((left as u32) << 16) | right as u32;
         let mut total: i32 = 0;
-        for (p, n) in self.subtables() {
+        for &(p, n) in subtables {
             let (mut lo, mut hi) = (0usize, n);
             while lo < hi {
                 let mid = (lo + hi) / 2;

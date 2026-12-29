@@ -141,7 +141,7 @@ fn a_path_past_the_integers_has_no_bitmap() {
         p.line_to(far, far);
         p.line_to(0.0, far);
         p.close();
-        let _ = font_core::raster::rasterize_path_px(&p, 0.0, 0.0, Default::default());
+        let _ = font_core::raster::rasterize_path_px(&p, 16.0, 0.0, 0.0, Default::default());
     });
 }
 
