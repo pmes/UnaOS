@@ -268,9 +268,14 @@ fn edit(b: &Brep, ids: &[Id], kind: Kind, tol: Tol) -> Result<Brep, Refusal> {
     }
     // CHAIN-MITRE (SR1690): so does each run of sides that meet at a corner, one after another.
     if let Some(run) = run_of(b, &es, tol) {
+        // RIM-PARTED (SR1998): arcs of one opened rim, that its wall's own seam parts and that do not end square: refused here, they are the rim's road's, below.
+        let m: Vec<Option<Rim>> = run.ces.iter().map(|&c| rim(b, b.coedges[c as usize].edge, tol)).collect();
+        let one_rim = m.iter().all(|x| x.as_ref().zip(m[0].as_ref()).is_some_and(|(x, y)| x.same(y, tol)));
         let rest: Vec<Id> = es.iter().filter(|&&e| !run.ces.iter().any(|&c| b.coedges[c as usize].edge == e)).map(|&e| b.edges[e as usize].id).collect();
-        let w = fillet_chain(b, run, kind, tol)?;
-        return if rest.is_empty() { Ok(w) } else { edit(&w, &rest, kind, tol) };
+        match fillet_chain(b, run, kind, tol) {
+            Err(_) if one_rim => {}
+            w => return if rest.is_empty() { w } else { edit(&w?, &rest, kind, tol) },
+        }
     }
     // RIM-OPENED (SR1752): the rims something has cut into arcs last, one after another, each by its geometry: a boolean mints every Id anew.
     let mut rims: Vec<Rim> = Vec::new();
