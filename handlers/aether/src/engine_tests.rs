@@ -27091,13 +27091,15 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "document.getElementById('f').enctype + ',' + document.getElementById('f').method + ',' + document.getElementById('g').method"), "application/x-www-form-urlencoded,post,get");
     }
 
-    /// (23) `target=_blank` reflects; the engine stages the submission (Chromium opens it in a new tab: the shell's call).
+    /// (23) `target=_blank` reflects; the submission is asked for in a new tab and the page stays (SR1949).
     /// Chromium: "_blank" and a navigation to `/go?q=1` (in a new browsing context).
     #[test]
     fn audit_forms_target_blank_staged() {
         let mut e = audit_js_page("", r#"<form id="f" action="/go" target="_blank"><input name="q" value="1"><button id="s">Go</button></form>"#, "");
         click_id(&mut e, "s");
-        assert_eq!((audit_js_probe(&mut e, "document.getElementById('f').target"), audit_forms_nav(&mut e)), ("_blank".to_string(), "Get https://example.com/go?q=1 - -".to_string()));
+        assert_eq!((audit_js_probe(&mut e, "document.getElementById('f').target"), audit_forms_nav(&mut e)), ("_blank".to_string(), "none".to_string()));
+        let t = e.take_new_tabs();
+        assert_eq!(t.iter().map(|t| format!("{:?} {} {}", t.nav.method, t.nav.url, t.front)).collect::<Vec<_>>(), ["Get https://example.com/go?q=1 true"]);
     }
 
     /// (24) `novalidate` on the form skips validation. Chromium: `/go?q=`.

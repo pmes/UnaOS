@@ -291,6 +291,8 @@ pub(crate) struct PageState {
     pub behind: bool,
     /// The window has not the person's keys: it is behind, or about to be (SR1947).
     pub away: bool,
+    /// The tabs it asked for (SR1949).
+    pub tabs: window::frames::Tabs,
     /// Behind: no timer runs before this time of the page's clock.
     pub timers_at: f64,
     /// The field that had the focus when text was picked elsewhere: that text is what is selected now (SR1945).

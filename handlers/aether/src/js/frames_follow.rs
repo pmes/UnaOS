@@ -4,6 +4,7 @@
 //! AETHER-FRAME-POINTER (LEDGER SR1744): what the focus, a link and a form in a frame do, and to whom.
 
 use super::*;
+use crate::forms::OpenDocument;
 use crate::remote_frame::Order;
 
 thread_local! {
@@ -189,8 +190,8 @@ enum To {
     /// A context here, or the engine's own page.
     Here(ContextId),
     Window(crate::frame_mail::Wid),
-    /// Not built, by name.
-    No(&'static str),
+    /// A new one (SR1949).
+    Tab,
 }
 
 /// The rules for choosing a navigable (HTML 7.3.1.7) for a link or a form of context `from`.
@@ -204,25 +205,32 @@ fn choose(vm: &mut Vm, from: ContextId, target: &str) -> To {
         "_top" => To::Here(TOP),
         "_parent" if from == TOP && up => tree::with_post(|p| p.hub.parent(p.me)).map_or(To::Here(from), To::Window),
         "_parent" => To::Here(parent.unwrap_or(from)),
-        "_blank" => To::No("a new window"),
+        "_blank" => To::Tab,
         _ => {
             ensure(vm);
             let named = tree::all().into_iter().filter(|c| c.name == target).map(|c| c.id).next();
-            named.map_or(To::No("a window by that name"), To::Here)
+            named.map_or(To::Tab, To::Here)
         }
     }
 }
 
-/// Sends the window that `target` names to `url`, as a link or a form of element `el` asks.
-fn send(vm: &mut Vm, el: usize, url: &str, target: &str) {
+/// Sends the window that `target` names to `nav`, as a link or a form of element `el` asks. `wish`: the person's own click is for
+/// a new tab, whatever the target.
+fn send(vm: &mut Vm, el: usize, nav: OpenDocument, target: &str, wish: bool) {
+    let url = nav.url.as_str();
     let from = tree::by_document(dom::root_document(el)).unwrap_or(TOP);
     let sandbox = tree::get(from).and_then(|c| c.sandbox);
     let refuse = |why: &str| {
         crate::ledger::record_dom("frame-navigation-refused");
         crate::js::host::console_out(1, &format!("Aether did not follow {} from a frame: {why}.", crate::js::clip(url, 120)));
     };
-    match choose(vm, from, target) {
-        To::No(what) => refuse(&format!("it would open {what}, which is not built")),
+    let to = if tab::wished() { To::Tab } else { choose(vm, from, target) };
+    match to {
+        To::Tab => {
+            if let Some(u) = dom::resolve_url(document_of(from), url) {
+                tab::ask(from, OpenDocument { url: u, ..nav }, wish);
+            }
+        }
         To::Window(w) => {
             if tree::wid_of(from).is_some_and(|f| windows::may_navigate(f, w)) {
                 let _ = windows::go(vm, from, w, url);
@@ -247,12 +255,12 @@ fn send(vm: &mut Vm, el: usize, url: &str, target: &str) {
     }
 }
 
-/// Follows a link: one of a frame by its frame, any other as ever.
-pub fn follow(vm: &mut Vm, el: Option<usize>, href: &str) {
-    match el.filter(|&el| in_frame(el)) {
+/// Follows a link: one of a frame by its frame, one to another window by its target, any other as ever. `trusted`: the person clicked it.
+pub fn follow(vm: &mut Vm, el: Option<usize>, href: &str, trusted: bool) {
+    match el.filter(|&el| in_frame(el) || tab::leads_elsewhere(el)) {
         Some(el) => {
-            let target = dom::attr_value(el, "target").unwrap_or_default();
-            send(vm, el, href, &target);
+            let target = tab::target_of(el, None);
+            send(vm, el, OpenDocument::get(href.to_string()), &target, trusted && tab::wished());
         }
         None => {
             let _ = crate::js::window::navigate_from_link(vm, href);
@@ -265,9 +273,9 @@ pub fn form_base(el: usize) -> Option<String> {
     tree::by_document(dom::root_document(el)).filter(|id| *id != TOP).map(url_of)
 }
 
-/// Takes the submission of a form in a frame. False: it is the page's own.
+/// Takes the submission of a form in a frame, or to another window. False: it is the page's own, for itself.
 pub fn submit(vm: &mut Vm, form: usize, submitter: Option<usize>, nav: &crate::forms::OpenDocument) -> bool {
-    if !in_frame(form) {
+    if !in_frame(form) && !tab::sends_elsewhere(form, submitter) {
         return false;
     }
     let from = tree::by_document(dom::root_document(form)).unwrap_or(TOP);
@@ -275,12 +283,12 @@ pub fn submit(vm: &mut Vm, form: usize, submitter: Option<usize>, nav: &crate::f
         crate::js::host::console_out(2, &format!("Blocked form submission to '{}' because the form's frame is sandboxed and the 'allow-forms' permission is not set.", crate::js::clip(&nav.url, 120)));
         return true;
     }
-    if nav.body.is_some() {
+    if nav.body.is_some() && in_frame(form) {
         crate::ledger::record_dom("frame-post-not-sent");
         crate::js::host::console_out(1, "Aether does not send a POST form from a frame yet.");
         return true;
     }
-    let target = submitter.and_then(|s| dom::attr_value(s, "formtarget")).or_else(|| dom::attr_value(form, "target")).unwrap_or_default();
-    send(vm, form, &nav.url, &target);
+    let target = tab::target_of(form, submitter.and_then(|s| dom::attr_value(s, "formtarget")));
+    send(vm, form, nav.clone(), &target, false);
     true
 }

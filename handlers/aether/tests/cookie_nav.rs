@@ -109,20 +109,24 @@ impl Shell {
         }
     }
 
+    fn go(&mut self, nav: aether::forms::OpenDocument, from: Initiator) {
+        match nav.method {
+            HttpMethod::Get => self.navigate(&nav.url, from),
+            HttpMethod::Post => {
+                let (html, url) = self.rt.block_on(net::post_document_from(&nav.url, nav.content_type.as_deref().unwrap_or_default(), &nav.body.unwrap_or_default(), &from)).unwrap();
+                self.e.arriving(from);
+                self.e.load_html(&url, &html, true);
+                self.turns();
+            }
+        }
+    }
+
     /// Carries out what the page staged, and what that page stages.
     fn after(&mut self) {
         for _ in 0..4 {
             if let Some(nav) = self.e.take_pending_nav() {
                 let from = self.e.nav_initiator();
-                match nav.method {
-                    HttpMethod::Get => self.navigate(&nav.url, from),
-                    HttpMethod::Post => {
-                        let (html, url) = self.rt.block_on(net::post_document_from(&nav.url, nav.content_type.as_deref().unwrap_or_default(), &nav.body.unwrap_or_default(), &from)).unwrap();
-                        self.e.arriving(from);
-                        self.e.load_html(&url, &html, true);
-                        self.turns();
-                    }
-                }
+                self.go(nav, from);
             } else if let Some(url) = self.e.take_pending_traversal() {
                 self.load(&url, false, self.e.entry_initiator());
             } else {
@@ -234,16 +238,25 @@ fn by_who_caused_it() {
         s.eval(&src.replace('B', &format!("http://localhost:{port}")));
         assert_eq!(s.last("/end"), want, "{src}");
     }
-    // No road there at all: a page's `<meta refresh>` is not followed, and a new window is one of the engine's own, which asks as a page's.
+    // No road there at all: a page's `<meta refresh>` is not followed.
     asked.lock().unwrap().clear();
     s.e.load_html(&format!("{a}/page"), &format!("<meta http-equiv=refresh content='0;url=http://localhost:{port}/end'>"), true);
     s.turns();
     s.after();
     assert_eq!(s.last("/end"), "never");
-    s.eval(&format!("window.open('http://localhost:{port}/end'); var f = document.createElement('form'); f.method = 'post'; f.target = '_blank'; f.action = 'http://localhost:{port}/end'; document.body.appendChild(f); f.submit()"));
-    s.turns();
-    let all = asked.lock().unwrap().clone();
-    assert!(all.iter().filter(|r| r.contains(" /end ")).all(|r| *r == format!("GET localhost /end [{LED}]") || r == "POST localhost /end [none]"), "{all:?}");
+    // A new window: none without an act (SR1949); with one a tab, asked for as the page's.
+    let open = [format!("window.open('http://localhost:{port}/end')"), format!("var f = document.createElement('form'); f.method = 'post'; f.target = '_blank'; f.action = 'http://localhost:{port}/end'; document.body.appendChild(f); f.submit()")];
+    for (js, want) in open.iter().zip([format!("GET localhost /end [{LED}]"), "POST localhost /end [none]".to_string()]) {
+        s.e.load_html(&format!("{a}/page"), "<p style='position:fixed;inset:0'>x</p>", true);
+        s.eval(js);
+        assert!(s.e.take_new_tabs().is_empty() && s.last("/end") == "never", "{js}: no act");
+        s.e.handle_event(aether::api::events::Event::MouseDown(20.0, 20.0));
+        s.eval(js);
+        let tab = s.e.take_new_tabs().pop().expect("a tab");
+        s.go(tab.nav, tab.from); // the shell gives it a tab of its own
+        assert_eq!(s.last("/end"), want, "{js}");
+        asked.lock().unwrap().clear();
+    }
 }
 
 /// The frame that moves the page is the one that caused it, not the page around it.

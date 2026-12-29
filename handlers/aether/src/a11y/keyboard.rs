@@ -39,7 +39,9 @@ pub fn handle_key(engine: &mut AetherEngine, key: &str) -> bool {
     let (mods, k) = parse_key(key);
     let Some(k) = k else { return false };
     if mods.ctrl || mods.alt || mods.meta {
-        return false;
+        // SR1949: Enter with Ctrl (Command on a Mac) on a link opens it in a tab.
+        let link = engine.focused_node.clone().filter(|n| k == Key::Return && !mods.alt && matches!(tag(n).as_str(), "a" | "area") && has_attr(n, "href"));
+        return link.is_some_and(|n| crate::js::window::frames::wished() && follow_link(engine, &n));
     }
     if k == Key::Tab {
         let backward = mods.shift || key.ends_with("ISO_Left_Tab");
@@ -119,8 +121,8 @@ fn follow_link(engine: &mut AetherEngine, node: &NodeRef) -> bool {
     if !click(engine, node) {
         return false;
     }
-    if crate::js::last_click_canceled() {
-        return true;
+    if crate::js::last_click_canceled() || crate::js::window::frames::leads_elsewhere(node.id().0) {
+        return true; // SR1949: the click itself took it to another window
     }
     let Some(href) = attr(node, "href") else { return true };
     let t = href.trim_start_matches(|c: char| c.is_ascii_whitespace() || c.is_ascii_control());

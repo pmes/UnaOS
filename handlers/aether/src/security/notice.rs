@@ -19,6 +19,9 @@ use std::time::{Duration, Instant};
 /// How long the line shows it.
 const SHOWN_FOR: Duration = Duration::from_secs(8);
 
+/// A window was asked for that nobody's click or key allowed (SR1949).
+const WINDOW: &str = "This page tried to open a window. Aether did not let it.";
+
 /// What a document, and the frames in it, were refused of the person's own.
 #[derive(Clone, Debug, Default)]
 pub struct Refused(Arc<AtomicU8>);
@@ -48,7 +51,11 @@ pub(crate) struct Line {
 
 impl Line {
     pub(crate) fn text(&mut self, document: u64, refused: &Refused, now: Instant) -> Option<&'static str> {
-        let text = refused.sentence()?;
+        self.show(document, refused.sentence(), now)
+    }
+
+    fn show(&mut self, document: u64, text: Option<&'static str>, now: Instant) -> Option<&'static str> {
+        let text = text?;
         let since = match self.of {
             Some((d, since)) if d == document => since,
             _ => now,
@@ -73,7 +80,9 @@ impl crate::AetherEngine {
         }
         let _pg = crate::js::scope(&self.js_engine);
         let came = super::came();
-        self.told.text(came.id, &came.refused, Instant::now()).map(String::from)
+        let window = self.window_refused().then_some(WINDOW);
+        let now = Instant::now();
+        self.told.text(came.id, &came.refused, now).or(self.told_window.show(came.id, window, now)).map(String::from)
     }
 
     /// The same for the page's own information, as long as the page is there.

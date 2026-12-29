@@ -170,20 +170,25 @@ fn a_link_in_a_frame_is_the_frames() {
             e
         };
         let name = format!("own {own}, {kind}");
+        let tabs = std::cell::RefCell::new(Vec::new());
         let at = |y: f64| {
             let mut e = frame("");
             click(&mut e, 5.0, y);
             quiet(&mut e);
             let got = eval(&mut e, "got.join()");
+            tabs.replace(e.take_new_tabs());
             (got, e.take_pending_nav().map(|n| n.url.replace(&site, "")))
         };
         assert_eq!(at(5.0), ("/next".into(), None), "{name}: a link");
         let up = kind.contains("top-navigation") || kind.is_empty();
         assert_eq!(at(25.0), (String::new(), up.then(|| "/up".into())), "{name}: _top");
         assert_eq!(at(85.0), (String::new(), up.then(|| "/over".into())), "{name}: _parent");
-        assert_eq!((at(45.0), console("it would open a new window, which is not built")), ((String::new(), None), 1), "{name}: _blank");
+        // SR1949: a tab, unless a sandbox forbids it; none of these has `allow-popups`.
+        let tab = |path: &str, tabs: &[aether::NewTab]| if kind.is_empty() { tabs.len() == 1 && tabs[0].front && tabs[0].nav.url == format!("{site}{path}") } else { tabs.is_empty() && console("'allow-popups' permission is not set") == 1 };
+        assert_eq!(at(45.0), (String::new(), None), "{name}: _blank");
+        assert!(tab("/blank", &tabs.take()), "{name}: _blank");
         let named = at(65.0);
-        assert!(named.1.is_none() && (named.0 == "/other" || console("which is not built") == 1 || console("does not allow it") == 1), "{name}: a name: {named:?}");
+        assert!(named.1.is_none() && (named.0 == "/other" || tab("/other", &tabs.take()) || console("does not allow it") == 1), "{name}: a name: {named:?}");
         let forms = !kind.contains("sandbox") || kind.contains("forms");
         assert_eq!(at(125.0), (if forms { "/find?q=a+b".into() } else { String::new() }, None), "{name}: a form");
         let posted = at(145.0);

@@ -31,8 +31,10 @@ fn answers(body: &str, script: &str) -> String {
 /// `close()` making `closed` true at once.
 #[test]
 fn w1_window_open_auxiliary_context() {
-    let got = answers(
-        "",
+    let mut e = load_with(&page_with("<p style='position:fixed;inset:0'>x</p>", ""), 5_000);
+    e.handle_event(aether::api::events::Event::MouseDown(5.0, 5.0)); // SR1949: a window comes of an act
+    eval(
+        &mut e,
         r#"
 var w = window.open('about:blank', 'aux4');
 R.push(w !== null, w.opener === window, w.name, w.closed);
@@ -40,7 +42,7 @@ w.close();
 R.push(w.closed);
 "#,
     );
-    assert_eq!(got, "true|true|aux4|false|true");
+    assert_eq!(eval(&mut e, "R.join('|')"), "true|true|aux4|false|true");
 }
 
 /// W2 — CSSOM §9 getComputedStyle over the author cascade (Cascade 5 §6 specificity and the style attribute

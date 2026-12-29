@@ -280,4 +280,25 @@ fn the_road_of_a_paste() {
     assert_eq!(eval(&mut e, "heard.join() + '|' + told.join() + '|' + f.value"), "|paste for the frame,beforeinput ,input for the frame|for the page");
 }
 
+/// To a tab of its own (SR1950): one road out. A frame asks for an address and no more, by an act of the person's in it that the page's
+/// engine saw; the page's script hears nothing of it, and the frame hears no more than whether it has a window.
+#[test]
+fn the_road_to_a_new_tab() {
+    let inner = "<title>frame</title><script>function tries() { var n = []; for (const w of [window, parent, top]) { for (var i = 0; i < 20; i++) { try { n.push(w.open('http://shop.test/' + i, '_blank') === null ? 'null' : 'a window') } catch (e) { n.push(e.name) } } }\
+        var a = document.createElement('a'); a.href = 'http://shop.test/a'; a.target = '_blank'; document.body.append(a); a.click(); top.postMessage([...new Set(n)].join(), '*') } onclick = e => e.isTrusted && tries(); onmessage = tries</script>";
+    let mut e = load(&format!("<script>var seen = []; for (const t of ['click', 'mousedown', 'blur']) document.addEventListener(t, () => seen.push(t))</script><iframe id=i sandbox='allow-scripts allow-popups allow-popups-to-escape-sandbox' srcdoc=\"{}\"></iframe>", attr(inner)));
+    let tabs = |e: &mut AetherEngine| e.take_new_tabs().iter().map(|t| (t.nav.url.clone(), t.front, t.from.context().client_url)).collect::<Vec<_>>();
+    // The page was pressed just now, and has the frame try.
+    e.handle_event(Event::MouseDown(700.0, 500.0));
+    e.handle_event(Event::MouseUp(700.0, 500.0));
+    eval(&mut e, "seen.length = 0; i.contentWindow.postMessage(1, '*'); 0");
+    quiet(&mut e);
+    assert_eq!((eval(&mut e, "told.splice(0).join('|')").as_str(), tabs(&mut e)), ("null,SecurityError", vec![]));
+    let at: Vec<f64> = eval(&mut e, "var r = i.getBoundingClientRect(); [r.left + 20, r.top + 20].join()").split(',').map(|v| v.parse().unwrap()).collect();
+    e.handle_event(Event::MouseDown(at[0], at[1]));
+    e.handle_event(Event::MouseUp(at[0], at[1]));
+    quiet(&mut e);
+    assert_eq!((eval(&mut e, "told.splice(0).join('|') + seen.join()").as_str(), tabs(&mut e)), ("a window,null,SecurityError", vec![("http://shop.test/0".into(), true, String::new())]));
+}
+
 mod loopback; // SR1885: no request leaves this computer
