@@ -1,0 +1,155 @@
+## location= | http://a.localhost:P/p | origin=http://a.localhost:P ran=undefined title= | new: []
+## location= after a click | http://a.localhost:P/p | origin=http://a.localhost:P ran=undefined title= | new: []
+## location.replace | http://a.localhost:P/p | origin=http://a.localhost:P ran=undefined title= | new: []
+## a link | http://a.localhost:P/p | origin=http://a.localhost:P ran=undefined title= | new: []
+## a link _blank | http://a.localhost:P/p | origin=http://a.localhost:P ran=undefined title= | new: ['data:text/html,<title>D</title><script>window.ran=']
+## window.open after a click | http://a.localhost:P/p | origin=http://a.localhost:P ran=undefined title= | new: ['']
+## meta refresh | http://a.localhost:P/p | origin=http://a.localhost:P ran=undefined title= | new: []
+## a form | http://a.localhost:P/p | origin=http://a.localhost:P ran=undefined title= | new: []
+## a frame sends the top | http://a.localhost:P/p | origin=http://a.localhost:P ran=undefined title= | new: []
+## blob: | blob:http://a.localhost:P/280ce8b1-332a-4ced-a9b6-0613da | origin=http://a.localhost:P ran=1 title=B | new: []
+## about:blank | about:blank | origin=http://a.localhost:P ran=undefined title= | new: []
+## javascript: in a link | http://a.localhost:P/p | origin=http://a.localhost:P ran=2 title= | new: []
+## a closed port | chrome-error://chromewebdata/ | origin=null ran=undefined title=a.localhost | new: []
+## error page, typed | chrome-error://chromewebdata/ | origin=null ran=undefined title=a.localhost | storage SecurityError
+## a page of http
+  audio FILE -> error 4 PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed src="http://a.localhost:PFILE" current="http://a.localhost:PFILE"
+  img FILE -> error  src="http://a.localhost:PFILE" current="http://a.localhost:PFILE"
+  link FILE -> load http://a.localhost:PFILE
+  font FILE -> NetworkError
+  audio /FILE -> error 4 MEDIA_ELEMENT_ERROR: Format error src="http:/FILE" current="http:/FILE"
+  img /FILE -> error  src="http:/FILE" current="http:/FILE"
+  link /FILE -> error href="http:/FILE"
+  font /FILE -> NetworkError
+  audio a/b -> error 4 PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed src="http://a.localhost:P/a/b" current="http://a.localhost:P/a/b"
+  img a/b -> error  src="http://a.localhost:P/a/b" current="http://a.localhost:P/a/b"
+  link a/b -> load http://a.localhost:P/a/b
+  font a/b -> NetworkError
+  audio file://FILE -> error 4 MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check src="file://FILE" current=""
+  img file://FILE -> error  src="file://FILE" current="file://FILE"
+  link file://FILE -> error href="file://FILE"
+  font file://FILE -> NetworkError
+  audio mediasource:FILE -> error 4 MEDIA_ELEMENT_ERROR: Format error src="mediasource:FILE" current="mediasource:FILE"
+  img mediasource:FILE -> error  src="mediasource:FILE" current="mediasource:FILE"
+  link mediasource:FILE -> error href="mediasource:FILE"
+  font mediasource:FILE -> NetworkError
+  audio nosuch:FILE -> error 4 MEDIA_ELEMENT_ERROR: Format error src="nosuch:FILE" current="nosuch:FILE"
+  img nosuch:FILE -> error  src="nosuch:FILE" current="nosuch:FILE"
+  link nosuch:FILE -> error href="nosuch:FILE"
+  font nosuch:FILE -> NetworkError
+  audio  -> error 4 MEDIA_ELEMENT_ERROR: Empty src attribute src="http://a.localhost:P/p" current=""
+  img  -> error  src="http://a.localhost:P/p" current=""
+  font  -> NetworkError
+  a href "http://a.localhost:P/x" protocol http:
+## data: typed
+  audio FILE -> error 4 MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check src="FILE" current=""
+  img FILE -> error  src="FILE" current=""
+  font FILE -> NetworkError
+  audio /FILE -> error 4 MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check src="/FILE" current=""
+  img /FILE -> error  src="/FILE" current=""
+  font /FILE -> NetworkError
+  audio a/b -> error 4 MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check src="a/b" current=""
+  img a/b -> error  src="a/b" current=""
+  font a/b -> NetworkError
+  audio file://FILE -> error 4 MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check src="file://FILE" current=""
+  img file://FILE -> error  src="file://FILE" current="file://FILE"
+  link file://FILE -> error href="file://FILE"
+  font file://FILE -> NetworkError
+  audio mediasource:FILE -> error 4 MEDIA_ELEMENT_ERROR: Format error src="mediasource:FILE" current="mediasource:FILE"
+  img mediasource:FILE -> error  src="mediasource:FILE" current="mediasource:FILE"
+  link mediasource:FILE -> error href="mediasource:FILE"
+  font mediasource:FILE -> NetworkError
+  audio nosuch:FILE -> error 4 MEDIA_ELEMENT_ERROR: Format error src="nosuch:FILE" current="nosuch:FILE"
+  img nosuch:FILE -> error  src="nosuch:FILE" current="nosuch:FILE"
+  link nosuch:FILE -> error href="nosuch:FILE"
+  font nosuch:FILE -> NetworkError
+  audio  -> error 4 MEDIA_ELEMENT_ERROR: Empty src attribute src="" current=""
+  img  -> error  src="" current=""
+  font  -> NetworkError
+  a href "/x" protocol :
+## about:blank
+  audio FILE -> error 4 MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check src="FILE" current=""
+  img FILE -> error  src="FILE" current=""
+  font FILE -> NetworkError
+  audio /FILE -> error 4 MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check src="/FILE" current=""
+  img /FILE -> error  src="/FILE" current=""
+  font /FILE -> NetworkError
+  audio a/b -> error 4 MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check src="a/b" current=""
+  img a/b -> error  src="a/b" current=""
+  font a/b -> NetworkError
+  audio file://FILE -> error 4 MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check src="file://FILE" current=""
+  img file://FILE -> error  src="file://FILE" current="file://FILE"
+  link file://FILE -> error href="file://FILE"
+  font file://FILE -> NetworkError
+  audio mediasource:FILE -> error 4 MEDIA_ELEMENT_ERROR: Format error src="mediasource:FILE" current="mediasource:FILE"
+  img mediasource:FILE -> error  src="mediasource:FILE" current="mediasource:FILE"
+  link mediasource:FILE -> error href="mediasource:FILE"
+  font mediasource:FILE -> NetworkError
+  audio nosuch:FILE -> error 4 MEDIA_ELEMENT_ERROR: Format error src="nosuch:FILE" current="nosuch:FILE"
+  img nosuch:FILE -> error  src="nosuch:FILE" current="nosuch:FILE"
+  link nosuch:FILE -> error href="nosuch:FILE"
+  font nosuch:FILE -> NetworkError
+  audio  -> error 4 MEDIA_ELEMENT_ERROR: Empty src attribute src="" current=""
+  img  -> error  src="" current=""
+  font  -> NetworkError
+  a href "/x" protocol :
+## srcdoc
+  audio FILE -> error 4 PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed src="http://a.localhost:PFILE" current="http://a.localhost:PFILE"
+  img FILE -> error  src="http://a.localhost:PFILE" current="http://a.localhost:PFILE"
+  link FILE -> load http://a.localhost:PFILE
+  font FILE -> NetworkError
+  audio /FILE -> error 4 MEDIA_ELEMENT_ERROR: Format error src="http:/FILE" current="http:/FILE"
+  img /FILE -> error  src="http:/FILE" current="http:/FILE"
+  link /FILE -> error href="http:/FILE"
+  font /FILE -> NetworkError
+  audio a/b -> error 4 PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed src="http://a.localhost:P/a/b" current="http://a.localhost:P/a/b"
+  img a/b -> error  src="http://a.localhost:P/a/b" current="http://a.localhost:P/a/b"
+  link a/b -> load http://a.localhost:P/a/b
+  font a/b -> NetworkError
+  audio file://FILE -> error 4 MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check src="file://FILE" current=""
+  img file://FILE -> error  src="file://FILE" current="file://FILE"
+  link file://FILE -> error href="file://FILE"
+  font file://FILE -> NetworkError
+  audio mediasource:FILE -> error 4 MEDIA_ELEMENT_ERROR: Format error src="mediasource:FILE" current="mediasource:FILE"
+  img mediasource:FILE -> error  src="mediasource:FILE" current="mediasource:FILE"
+  link mediasource:FILE -> error href="mediasource:FILE"
+  font mediasource:FILE -> NetworkError
+  audio nosuch:FILE -> error 4 MEDIA_ELEMENT_ERROR: Format error src="nosuch:FILE" current="nosuch:FILE"
+  img nosuch:FILE -> error  src="nosuch:FILE" current="nosuch:FILE"
+  link nosuch:FILE -> error href="nosuch:FILE"
+  font nosuch:FILE -> NetworkError
+  audio  -> error 4 MEDIA_ELEMENT_ERROR: Empty src attribute src="http://a.localhost:P/p" current=""
+  img  -> error  src="http://a.localhost:P/p" current=""
+  font  -> NetworkError
+  a href "http://a.localhost:P/x" protocol http:
+## blob
+  audio FILE -> error 4 MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check src="FILE" current=""
+  img FILE -> error  src="FILE" current=""
+  font FILE -> NetworkError
+  audio /FILE -> error 4 MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check src="/FILE" current=""
+  img /FILE -> error  src="/FILE" current=""
+  font /FILE -> NetworkError
+  audio a/b -> error 4 MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check src="a/b" current=""
+  img a/b -> error  src="a/b" current=""
+  font a/b -> NetworkError
+  audio file://FILE -> error 4 MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check src="file://FILE" current=""
+  img file://FILE -> error  src="file://FILE" current="file://FILE"
+  link file://FILE -> error href="file://FILE"
+  font file://FILE -> NetworkError
+  audio mediasource:FILE -> error 4 MEDIA_ELEMENT_ERROR: Format error src="mediasource:FILE" current="mediasource:FILE"
+  img mediasource:FILE -> error  src="mediasource:FILE" current="mediasource:FILE"
+  link mediasource:FILE -> error href="mediasource:FILE"
+  font mediasource:FILE -> NetworkError
+  audio nosuch:FILE -> error 4 MEDIA_ELEMENT_ERROR: Format error src="nosuch:FILE" current="nosuch:FILE"
+  img nosuch:FILE -> error  src="nosuch:FILE" current="nosuch:FILE"
+  link nosuch:FILE -> error href="nosuch:FILE"
+  font nosuch:FILE -> NetworkError
+  audio  -> error 4 MEDIA_ELEMENT_ERROR: Empty src attribute src="" current=""
+  img  -> error  src="" current=""
+  font  -> NetworkError
+  a href "/x" protocol :
+## canvas
+  own picture: 0,255,0,127
+  another site: SecurityError
+  another site, crossorigin, no leave: InvalidStateError
+  data:: 255,0,0,255

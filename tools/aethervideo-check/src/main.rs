@@ -185,6 +185,7 @@ fn render(args: &[String]) {
     let syn = Synapse::new();
     let mut rx = syn.subscribe();
     // Stria's real media service: headless (no audio device), 60 Hz cadence.
+    stria::media_source::journals_in(&aether::media::cache_dir().join("mse")); // SR2018
     let _stria = stria::media_bus::MediaService::spawn(syn.clone(), 60, false);
 
     let mut engine = AetherEngine::new();

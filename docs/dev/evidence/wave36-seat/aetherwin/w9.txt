@@ -1,0 +1,70 @@
+film 1289
+same site | drawImage | ok ok ok
+same site | drawn outside | ok ok ok
+same site | drawn with alpha 0 | ok ok ok
+same site | drawn 0 wide | ok ok ok
+same site | pattern made | ok ok ok
+same site | pattern set | ok ok ok
+same site | pattern filled | ok ok ok
+same site | pattern stroked | ok ok ok
+same site | canvas of canvas | ok ok ok
+same site | bitmap | ok ok ok
+same site | bitmap of a tainted canvas | ok ok ok
+same site | bitmap cloned | ok ok ok
+same site | bitmap transferred | ok ok ok
+same site | offscreen | ok ok ok ok ok then ok
+same site | width set again | ok ok ok
+same site | reset() | ok ok ok
+same site | cleared | ok ok ok
+same site | webgl | ok ok ok
+same site | stream | ok
+same site | put on a tainted one, measured | ok false ok
+another site | drawImage | SecurityError SecurityError SecurityError
+another site | drawn outside | SecurityError SecurityError SecurityError
+another site | drawn with alpha 0 | SecurityError SecurityError SecurityError
+another site | drawn 0 wide | ok ok ok
+another site | pattern made | ok ok ok
+another site | pattern set | SecurityError SecurityError SecurityError
+another site | pattern filled | SecurityError SecurityError SecurityError
+another site | pattern stroked | SecurityError SecurityError SecurityError
+another site | canvas of canvas | SecurityError SecurityError SecurityError
+another site | bitmap | SecurityError SecurityError SecurityError
+another site | bitmap of a tainted canvas | SecurityError SecurityError SecurityError
+another site | bitmap cloned | DataCloneError
+another site | bitmap transferred | DataCloneError
+another site | offscreen | SecurityError SecurityError SecurityError SecurityError SecurityError then SecurityError
+another site | width set again | ok ok ok
+another site | reset() | SecurityError SecurityError SecurityError
+another site | cleared | SecurityError SecurityError SecurityError
+another site | webgl | SecurityError SecurityError SecurityError
+another site | stream | SecurityError
+another site | put on a tainted one, measured | ok false ok
+another, crossorigin | drawImage | ok ok ok
+another gives leave, not asked | drawImage | SecurityError SecurityError SecurityError
+same, sent to another | drawImage | SecurityError SecurityError SecurityError
+another, sent back | drawImage | SecurityError SecurityError SecurityError
+data: | drawImage | ok ok ok
+blob: | drawImage | ok ok ok
+film of the same | drawImage | ok ok ok
+film of another | drawImage | SecurityError SecurityError SecurityError
+film of another | drawn outside | SecurityError SecurityError SecurityError
+film of another | drawn with alpha 0 | SecurityError SecurityError SecurityError
+film of another | drawn 0 wide | ok ok ok
+film of another | pattern made | ok ok ok
+film of another | pattern set | SecurityError SecurityError SecurityError
+film of another | pattern filled | SecurityError SecurityError SecurityError
+film of another | pattern stroked | SecurityError SecurityError SecurityError
+film of another | canvas of canvas | SecurityError SecurityError SecurityError
+film of another | bitmap | SecurityError SecurityError SecurityError
+film of another | bitmap of a tainted canvas | SecurityError SecurityError SecurityError
+film of another | bitmap cloned | DataCloneError
+film of another | bitmap transferred | DataCloneError
+film of another | offscreen | SecurityError SecurityError SecurityError SecurityError SecurityError then SecurityError
+film of another | width set again | ok ok ok
+film of another | reset() | SecurityError SecurityError SecurityError
+film of another | cleared | SecurityError SecurityError SecurityError
+film of another | webgl | SecurityError SecurityError SecurityError
+film of another | stream | SecurityError
+film of another | put on a tainted one, measured | ok false ok
+film of another, crossorigin | drawImage | ok ok ok
+done

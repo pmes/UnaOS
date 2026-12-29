@@ -51,13 +51,24 @@ impl Initiator {
         }
     }
 
-    /// Whether it may lead to `url`; when not, the console says so and the page stays, as in Chromium.
+    /// Whether it may lead to `url`; when not, the console says so and the page stays, as in Chromium. SR2016: a page leads the tab
+    /// to an address the parser reads and the tab can show: the web, or a file for a page that is one. Where a frame goes, the page
+    /// around it decides.
     pub(crate) fn leads(&self, url: &str) -> bool {
-        let ok = self.may_open_files() || !url.trim_start().to_ascii_lowercase().starts_with("file:");
-        if !ok {
-            crate::js::host::console_out(2, &format!("Not allowed to load local resource: {}", crate::js::clip(url, 120)));
+        if self.0 == Who::Person {
+            return true;
         }
-        ok
+        let parsed = html_core::url::Url::parse(url).ok();
+        let why = match parsed.as_ref().map(|u| u.scheme()) {
+            Some("http" | "https") => return true,
+            Some("file") if self.may_open_files() => return true,
+            Some("file") => "Not allowed to load local resource",
+            _ if crate::frame_identity::is_frame() => return true,
+            Some("data") => "Not allowed to navigate top frame to data URL",
+            _ => "A page may not take the tab to this address",
+        };
+        crate::js::host::console_out(2, &format!("{why}: {}", crate::js::clip(url, 120)));
+        false
     }
 
     /// A frame's document, by its origin as its own engine says it.

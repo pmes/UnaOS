@@ -937,6 +937,16 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   absent and unreadable are one to the page, and only the console names the file. No link or script takes the tab to a file either,
   unless the page is one. AETHER.ELF runs no script and has no SVG library; it shows a file's picture and follows a link to a file
   for a page of the web, and nothing goes back to that page (AETHER-ELF-FILE-REACH).
+- [x] **The page Aether writes for a failed load runs nothing (AETHER-ERROR-PAGE, LEDGER SR2016): cured, unflown.** The failed address
+  and the reason are printed as text by one function (`error_page.rs`), in a document with no script, no request and no origin. A
+  page of the web takes the tab only to http and https; a page that is a file, to files too (`Initiator::leads`, by the parsed scheme).
+- [x] **A page makes the player open nothing but what was fetched for it (AETHER-PLAYER-REACH, LEDGER SR2017): cured, unflown.** An
+  allow list of parsed schemes stands before the player (`media/mod.rs` `for_player`): http, https, and a file for a page that is one.
+  No text of the page's reaches it, `mediasource:` least of all. What the page hears of a refusal is one text for every file.
+  Stria is the second wall (SR2018): it opens `file://` with a whole path, and a `mediasource:` journal only in the one folder it was told.
+- [x] **What a page draws of another site it does not read back (AETHER-CANVAS-CLEAN, LEDGER SR2019): cured, unflown.** A canvas that a
+  picture or a film of another origin was drawn on gives script no pixel, by any road, and what is made of it neither. Whose a picture
+  is goes by where it came from and not by its address alone (`images/whose.rs`). Until Aether asks with CORS, no leave counts.
 - [x] **An error in another site's script is not the page's to read (AETHER-SCRIPT-MUTED-ERRORS, LEDGER SR2015): cured, unflown.**
   What came without CORS is muted (`js/muted.rs`): "Script error." and nothing else, no rejection, in a page and in a worker. A script
   the shell fetched ahead, which was asked for without CORS, answers a plain `<script src>` alone and no module or `import()`.

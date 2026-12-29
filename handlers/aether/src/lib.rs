@@ -18,6 +18,7 @@ pub mod ledger;
 pub mod security;
 pub mod storage;
 pub mod workers;
+mod error_page;
 pub mod event_loop;
 pub mod fonts;
 pub mod api;
@@ -1723,12 +1724,14 @@ impl AetherEngine {
         Ok(())
     }
 
+    /// The page of a load that failed (`error_page`).
     pub fn load_error_page(&mut self, url: &str, error: &str) {
-        let html = format!(
-            "<html><head><title>Error</title></head><body style=\"background-color: #f8d7da; color: #721c24; padding: 20px; font-family: sans-serif;\"><h1>Navigation Error</h1><p>Failed to load {}: {}</p></body></html>",
-            url, error
-        );
-        self.load_html(url, &html, true);
+        self.load_html(url, &error_page::page(url, error), true);
+    }
+
+    /// The same for a traversal or a reload that failed: it makes no entry.
+    pub fn load_error_page_again(&mut self, url: &str, error: &str) {
+        self.load_html(url, &error_page::page(url, error), false);
     }
 
     pub fn load_html(&mut self, url: &str, html: &str, add_history: bool) {

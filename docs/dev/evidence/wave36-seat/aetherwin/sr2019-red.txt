@@ -1,0 +1,42 @@
+    `-p aether --test canvas_clean`
+test as_chromium_every_source_by_every_way ... FAILED
+test a_picture_that_came_with_the_page_is_whose_it_was has been running for over 60 seconds
+test a_picture_that_came_with_the_page_is_whose_it_was ... FAILED
+thread 'as_chromium_every_source_by_every_way' (9721) panicked at handlers/aether/tests/canvas_clean.rs:126:5:
+33 of 62:
+thread 'a_picture_that_came_with_the_page_is_whose_it_was' (9720) panicked at handlers/aether/tests/canvas_clean.rs:68:9:
+not done:
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 120.42s
+  aether another site | drawImage | ok ok ok
+  aether another site | drawn outside | ok ok ok
+  aether another site | drawn with alpha 0 | ok ok ok
+  aether another site | pattern set | ok ok ok
+  aether another site | pattern filled | ok ok ok
+  aether another site | pattern stroked | ok ok ok
+  aether another site | canvas of canvas | ok ok ok
+  aether another site | bitmap | ok ok ok
+  aether another site | bitmap of a tainted canvas | ok ok ok
+  aether another site | bitmap cloned | ok ok ok
+  aether another site | bitmap transferred | ok ok ok
+  aether another site | offscreen | ok ok ok ok ok then ok
+  aether another site | reset() | ok ok ok
+  aether another site | cleared | ok ok ok
+  aether another site | webgl | ok ok ok
+  aether another gives leave, not asked | drawImage | ok ok ok
+  aether same, sent to another | drawImage | ok ok ok
+  aether another, sent back | drawImage | ok ok ok
+  aether film of another | drawImage | ok ok ok
+  aether film of another | drawn outside | ok ok ok
+  aether film of another | drawn with alpha 0 | ok ok ok
+  aether film of another | pattern set | ok ok ok
+  aether film of another | pattern filled | ok ok ok
+  aether film of another | pattern stroked | ok ok ok
+  aether film of another | canvas of canvas | ok ok ok
+  aether film of another | bitmap | ok ok ok
+  aether film of another | bitmap of a tainted canvas | ok ok ok
+  aether film of another | bitmap cloned | ok ok ok
+  aether film of another | bitmap transferred | ok ok ok
+  aether film of another | offscreen | ok ok ok ok ok then ok
+  aether film of another | reset() | ok ok ok
+  aether film of another | cleared | ok ok ok
+  aether film of another | webgl | ok ok ok

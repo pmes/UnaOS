@@ -320,6 +320,16 @@ pub fn cache_path(src: &str) -> PathBuf {
     cache_dir().join(h.iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
 
+/// SR2019: beside a film in the cache, that it came from another origin than its address says: the cache outlives the program.
+fn elsewhere(dest: &Path) -> PathBuf {
+    dest.with_extension("elsewhere")
+}
+
+/// Whether the film in `node` is not the page's to read (`images::whose`). What a MediaSource plays the page gave it.
+pub fn theirs(node: &NodeRef) -> bool {
+    with_element(node, |e| (e.mse.is_some(), e.src.clone())).is_none_or(|(mse, src)| !mse && (crate::images::theirs(&src) || is_remote(&src) && elsewhere(&cache_path(&src)).exists()))
+}
+
 pub fn is_remote(src: &str) -> bool {
     let l = src.to_ascii_lowercase();
     l.starts_with("http://") || l.starts_with("https://")
@@ -369,6 +379,10 @@ pub fn fetch_to_cache(src: &str, dest: &Path, chunk: u64, ctx: crate::security::
             .send()
             .map_err(|e| format!("{src}: {e}"))?;
         rep.requests += 1;
+        let origin = crate::security::origin::Origin::of;
+        if !origin(src).same_origin(&origin(&resp.url().to_string())) {
+            std::fs::write(elsewhere(dest), "").map_err(|e| e.to_string())?;
+        }
         let status = resp.status().as_u16();
         match status {
             206 => {
@@ -553,10 +567,29 @@ pub fn source_for(node: &NodeRef, base: &str) -> Option<(String, String)> {
             }
         }
         let abs = crate::images::resolve(base, src.trim());
+        if for_player(&abs, base).is_none() {
+            continue;
+        }
         let mime = a.get("type").map(str::to_string).unwrap_or_else(|| mime_for(&abs).to_string());
         return Some((abs, mime));
     }
     None
+}
+
+/// What a face shows of a film the page may not name.
+const NOT_PLAYED: &str = "This address is not played here.";
+
+/// AETHER-PLAYER-REACH (LEDGER SR2017): the address of a film or a sound that `page` may name, as the parser reads it, or None. The
+/// player takes a text for the name of a file, so it gets no text of the page's: what the parser cannot read, what has no scheme
+/// and what is of a scheme of our own (`mediasource:`, which `mse::attach` alone makes) stay here. The web's is fetched and played
+/// from the cache; a file is played for a page that is one.
+fn for_player(url: &str, page: &str) -> Option<String> {
+    let parsed = html_core::url::Url::parse(url).ok()?;
+    match parsed.scheme() {
+        "http" | "https" => Some(parsed.to_string()),
+        "file" => html_core::url::Url::parse(page).is_ok_and(|p| p.scheme() == "file").then(|| parsed.to_string()),
+        _ => None,
+    }
 }
 
 /// MIME type from a url's extension (the `type`-less fallback). MIMEONE (SR409): TYPECORE's one table
@@ -585,7 +618,7 @@ pub fn reset(title: &str) {
         let mut r = m.borrow_mut();
         let mut stops: Vec<String> = Vec::new();
         for e in &r.elements {
-            if e.state != State::Idle && !stops.contains(&e.url) {
+            if e.state != State::Idle && !e.url.is_empty() && !stops.contains(&e.url) {
                 stops.push(e.url.clone());
             }
         }
@@ -638,12 +671,16 @@ pub fn scan(doc: &NodeRef, base: &str) -> bool {
             };
             // AETHERDEBT SR93: media-src and mixed content (passive media autoupgrades) decide the fetch.
             let dest = if node.as_element().is_some_and(|e| e.name.local.as_ref() == "video") { "video" } else { "audio" };
-            let Some(src) = crate::security::subresource_url(&src, dest) else { continue };
+            let allowed = for_player(&src, base).and_then(|u| crate::security::subresource_url(&u, dest));
+            let refused = allowed.is_none();
+            let src = allowed.unwrap_or(src);
             // http(s): Stria plays the cache file; the fetch may still be running. AETHERMEDIA2: under
             // `preload=none` nothing is fetched until play.
             let preload_none_early = node.as_element().is_some_and(|e| e.attributes.borrow().get("preload").is_some_and(|p| p.trim().eq_ignore_ascii_case("none")));
             let wants_fetch = !preload_none_early || node.as_element().is_some_and(|e| e.attributes.borrow().get("autoplay").is_some());
-            let (url, fetching) = if is_remote(&src) {
+            let (url, fetching) = if refused {
+                (String::new(), false)
+            } else if is_remote(&src) {
                 (format!("file://{}", cache_path(&src).display()), if wants_fetch { ensure_cached(&src) } else { !cache_path(&src).exists() })
             } else {
                 (src.clone(), false)
@@ -659,7 +696,7 @@ pub fn scan(doc: &NodeRef, base: &str) -> bool {
             } else {
                 None
             };
-            let autoplay = attrs.get("autoplay").is_some();
+            let autoplay = !refused && attrs.get("autoplay").is_some();
             let muted = attrs.get("muted").is_some();
             let controls = attrs.get("controls").is_some();
             let preload_none = attrs.get("preload").is_some_and(|p| p.trim().eq_ignore_ascii_case("none"));
@@ -673,8 +710,10 @@ pub fn scan(doc: &NodeRef, base: &str) -> bool {
                 crate::ledger::record_dom("media-autoplay-blocked-unmuted");
             }
             // A session per url: a second element on the same stream shares the first's.
-            let shared = r.elements.iter().any(|e| e.url == url && e.state != State::Idle);
-            let (state, opening) = if autoplays {
+            let shared = !refused && r.elements.iter().any(|e| e.url == url && e.state != State::Idle);
+            let (state, opening) = if refused {
+                (State::Error(NOT_PLAYED.into()), None)
+            } else if autoplays {
                 (State::Playing, Some(Deferred::Play))
             } else if !preload_none {
                 // metadata (and a <video>'s first frame): Chromium's default preload
@@ -720,7 +759,11 @@ pub fn scan(doc: &NodeRef, base: &str) -> bool {
             // `preload=none` the fetch suspends at once (`suspend`, networkState IDLE).
             e.network_state = NETWORK_LOADING;
             fire(&mut e, "loadstart");
-            if opening.is_none() && !shared {
+            if refused {
+                crate::ledger::record_dom("media-address-refused");
+                (e.error_code, e.network_state) = (4, NETWORK_NO_SOURCE);
+                fire(&mut e, "error");
+            } else if opening.is_none() && !shared {
                 e.network_state = NETWORK_IDLE;
                 fire(&mut e, "suspend");
             }
