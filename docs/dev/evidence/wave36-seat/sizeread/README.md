@@ -121,3 +121,19 @@ By reading only: `generate_missing` (dpb.rs:331) makes a whole picture for every
 ones, with no hold by the DPB's size, so the 800 MB above can be asked many times over. Every other count of the parameter sets has a stated
 maximum. Nesting: the coding and transform quadtrees recurse by block size (at most 64 down to 4), never by the file. The entropy decoder,
 deblocking, SAO, intra and transform files were read for sizes only where a parameter-set field reaches them.
+
+## av1_core (linked by the kernel under `videoplayer`, and by STRIA.ELF)
+
+Run: `cargo test -p av1_core --test sizes_av1 -- --ignored`. Red as committed: `av1-red-dev.txt`, `av1-red-release-like.txt` (4 of 4 in both).
+
+| row | place | field | file | ceiling | what happens | test |
+|---|---|---|---|---|---|---|
+| SR2071 | decode.rs:653 | tg_end | 99 B | 32 MiB | panic, index 2 of 2 | a_tile_group_past_the_last_tile_is_refused |
+| SR2071 | filmgrain.rs:151 | point_y_value (cb and cr read the same) | 61 B | 32 MiB | panic, divide by zero | grain_points_that_do_not_rise_are_refused |
+| SR2071 | decode.rs:29, :174 | frame width by height | 57 B | 512 MiB | abort, 8.6 GB asked | a_frame_past_every_level_is_refused |
+| SR2071 | inter.rs:202 by :265 | reference height over frame height | 132 B | 512 MiB | abort, 520 MB for one block | a_reference_of_another_scale_is_refused |
+
+Who reads it, by reading: unaos/crates/kernel/src/video/vplay.rs:191 (the kernel's video player), unaos/crates/user-stria/src/media.rs:123,
+gneiss_pal's AVIF and video roads (Facet, Stria, Aether pictures). AVIF checks the container's `ispe` before decoding, not the frame's own size.
+A new sequence header drops the references, so SR2070's third fault is not here. Nesting: the partition tree recurses by block size, from 128 to 4.
+Read whole: obu.rs, image.rs's decoder, filmgrain.rs's tables; the rest by the fields that size something.
