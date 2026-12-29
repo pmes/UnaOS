@@ -169,3 +169,47 @@ fn a_picture_in_a_picture() {
         }
     }
 }
+
+/// The same address written so that only the URL standard's reading sees what it is: no road of a page of the web is taken in by it.
+#[test]
+fn an_address_that_hides_its_scheme() {
+    let f = files();
+    // As script writes them: a control character before it, a tab in it, a line's end before and in it.
+    for hidden in [format!("\\x01{f}"), f.replacen("file:", "fi\\tle:", 1), format!(" \\n{}", f.replacen("file:", "FI\\nLE:", 1))] {
+        let mut e = load("http://127.0.0.1/page", &format!("<video id=v></video><script>
+            var u = '{hidden}', v = document.getElementById('v');
+            (async () => {{
+                await kind(u + 'x.js'); await kind(u + 'm.js'); await kind(u + 'x.json');
+                await new Promise(r => {{ var w = new Worker(URL.createObjectURL(new Blob(['try {{ importScripts(' + JSON.stringify(u + 'x.js') + '); postMessage(\"GOT\") }} catch (e) {{ postMessage(\"no\") }}']))); w.onmessage = e => {{ say(e.data); r() }} }});
+                var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = u + 'x.css'; h.append(l);
+                var s = document.createElement('style'); s.textContent = '@font-face {{ font-family: q; src: url(\"' + new URL(u + 'x.ttf').href + '\") }} #pp {{ font-family: q }}'; h.append(s);
+                var i = new Image(); i.onload = () => say('GOT picture'); i.src = u + 'red.png'; h.append(i);
+                v.poster = u + 'red.png'; v.src = u + 'x.mp4'; v.play().catch(() => 0);
+                var a = document.createElement('a'); a.href = u + 'x.txt'; h.append(a); a.click();
+                say('done') }})()</script>"));
+        until(&mut e, "done");
+        for _ in 0..5 {
+            aether::event_loop::settle(e.js_engine.as_mut().unwrap(), 100);
+            e.tick();
+            e.render_frame();
+        }
+        let said = eval(&mut e, "out.join(' | ')");
+        assert!(!said.contains("SECRET") && !said.contains("GOT") && !said.contains(" load no"), "{hidden:?}: {said}");
+        assert_eq!(eval(&mut e, "ran + getComputedStyle(pp).color"), "norgb(0, 0, 0)", "{hidden:?}");
+        let asked = format!("{:?}", e.take_media_requests());
+        assert!(!asked.contains("file-reach"), "{hidden:?}: the player is given it: {asked}");
+        assert!(e.take_pending_nav().is_none(), "{hidden:?}: the tab goes there");
+    }
+}
+
+/// The rule itself, given an address that nobody parsed.
+#[test]
+#[ignore = "AETHER-ELF-REACH-MERGE: may_name reads the scheme after a plain trim until reach::scheme arrives with exec-aetherfile"]
+fn the_rule_reads_a_scheme_as_the_standard_does() {
+    use aether::security::reach::{may_name, Road};
+    for road in [Road::Script, Road::Module, Road::Worker, Road::Other] {
+        for url in ["\u{1}file:///x", "fi\tle:///x", "\n fi\r\nle:///x", "\u{1f}FILE:///x"] {
+            assert!(!may_name("https://a.test/", url, road), "{url:?} {road:?}");
+        }
+    }
+}
