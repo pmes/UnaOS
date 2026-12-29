@@ -33,8 +33,11 @@
 
 extern crate alloc;
 
+pub mod bevel; // MAKE-SINK-BEVEL (SR1965)
 pub mod gcode;
 pub mod geom;
+pub mod holder; // MAKE-HOLDER (SR1963)
+pub mod inside;
 pub mod lathe; // MAKE-TURN (SR1959)
 pub mod machine;
 mod offset;
@@ -44,9 +47,11 @@ pub mod print; // MAKE-PRINT (SR1961)
 pub mod program;
 pub mod rest; // VUGMAKEREST (SR517)
 pub mod review;
+pub mod side; // MAKE-SIDES (SR1964)
 pub mod slice; // VUGMAKESLICE (SR483)
 pub mod sim; // VUGMAKESIM (SR496)
 pub mod validate;
+pub mod thread;
 pub mod verify; // MAKE-VERIFY (SR1955)
 
 pub use geom::{Aabb3, Tol, Vec2, Vec3};
@@ -56,9 +61,11 @@ pub use machine::{
 };
 pub use op::{Feeds, Op, Side, generate};
 pub use program::{Coolant, Heater, Move, Program, Spin};
+pub use holder::{Above, Holder, Section, Shank}; // MAKE-HOLDER (SR1963)
 pub use review::{Ask, Review, review};
 pub use validate::{Refusal, Stats};
 pub use slice::{Island, Layer, SliceParams}; // VUGMAKESLICE (SR483)
 pub use sim::{Gouge, MoveSim, RapidCut, Sim, SimParams, SimRefusal, StockSdf, simulate}; // VUGMAKESIM (SR496)
 pub use rest::RestRegion; // VUGMAKEREST (SR517)
-pub use verify::{Checked, Forecast, Limits, Setup, forecast, setup_check, verify, verify_watched}; // MAKE-VERIFY (SR1955)
+pub use side::{After, Before, Carry}; // MAKE-SIDES (SR1964)
+pub use verify::{Checked, Forecast, Limits, Setup, forecast, forecast_after, setup_check, verify, verify_after, verify_watched}; // MAKE-VERIFY (SR1955)

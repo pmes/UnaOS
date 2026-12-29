@@ -433,3 +433,11 @@ Where a piece of the rim is missing the old sentence stands.
 | `BadParameter { what: "feed or speed not positive" }` | feed=, finish= and rpm= take more than 0; change them |
 | `BadParameter { what: "overhang outside [0, 90)" }` | overhang= takes 0 to less than 90 degrees from upright; change it |
 | `BadParameter { what: "air negative" }` | air= takes 0 mm2 or more; change it |
+
+## P. A drill's point (SR1987)
+
+| was said | is said now |
+|---|---|
+| that cut leaves a round face in a shape that is not built; ..: a narrower drill through a drilled hole's pointed bottom, before or after it | it builds |
+| a round hole across a taper must pass wholly inside it: this one breaks out through the side or the point; make it narrower, or move it toward the axis | the same, and after it: ; where the taper is a drill's point, drill that hole deeper, so that its full width is crossed, or drill along its line |
+| a cut across a cone that comes to its point: that is not built yet; blunt the point by a small flat, or make the cut before the point | a cut across a cone that comes to its point: that is not built yet; a hole or a flat square to the cone's own line builds; else blunt the point by a small flat, or make the cut before the point |

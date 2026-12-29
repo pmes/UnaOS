@@ -247,3 +247,51 @@ wave36-seat/vugball/parts/04-half-round-key.vug failures 0
   shaft mass 165f8e62c763b94c tess a625452a8f596fc0
 wave36-seat/vugball/parts/06-connecting-rod.vug failures 0
   rod mass 8f9e0d0646383934 tess 5bd7bf4296794907
+wave36-seat/vugfifth/parts/01-threaded-adapter.vug failures 0
+  ad mass a36413d18925d832 tess 8d4d54470bdecb3e
+wave36-seat/vugfifth/parts/02-tray-clip.vug failures 0
+  clip mass a9c1e117a182bd17 tess 78a473ec4a3b83e0
+wave36-seat/vugfifth/parts/03-cast-lever-bracket.vug failures 0
+  foot mass db0d40caefc68206 tess 7cb4aa4365929afa
+wave36-seat/vugfifth/parts/04-spring-clip.vug failures 0
+  clip mass 44032210e18ec0c1 tess bb76c30054b05fc4
+wave36-seat/vugfifth/parts/05-stepped-cam.vug failures 0
+  cam mass 79b9880c4d9b4708 tess b9f3b09cb80224d6
+wave36-seat/vugfifth/parts/06-motor-shaft.vug failures 0
+  shaft mass c51d068637fb5dc5 tess 0d9a8bb436649a74
+wave36-seat/vugfifth/parts/07-dovetail-slide.vug failures 0
+  slide mass da6ec63648974f15 tess 689db52f84604f46
+wave36-seat/vugfifth/parts/08-pump-impeller.vug failures 0
+  imp mass 5b5204e2944c8e3c tess fe7425591d7c5bda
+wave36-seat/vugfifth/parts/09-lateral-wye.vug failures 0
+  wye mass 758bb4f1079216d4 tess 6cbc4d4598c22f0d
+wave36-seat/vugfifth/parts/10-rod-end.vug failures 0
+  eye mass 6a98aeb7565886de tess 247d47ce3a4d05db
+wave36-seat/vugfifth/parts/01-threaded-adapter-as-drawn.vug failures 0
+  ad mass 97a549cf0036b192 tess cb1b6a9c03b3623b
+wave36-seat/vugmake2/parts/01-hand-wheel-boss.vug failures 0
+  rim mass 401d1b75bc3a9ff5 tess 85f180a4717d8b3e
+wave36-seat/vugmake2/parts/02-holder-checked.vug failures 0
+  p mass 3ab63bd6d24195a2 tess ef92cdc30b2a4165
+wave36-seat/vugmake2/parts/02-holder-meets-the-plate.vug failures 0
+  p mass 3ab63bd6d24195a2 tess ef92cdc30b2a4165
+wave36-seat/vugmake2/parts/02-nose-meets-the-clamp.vug failures 1
+  p mass 3ab63bd6d24195a2 tess ef92cdc30b2a4165
+wave36-seat/vugmake2/parts/03-flange-two-sides.vug failures 0
+  flange mass 4702fc95a43d22b0 tess a83bcd257bc40ec6
+wave36-seat/vugmake2/parts/03-shaft-and-keyway.vug failures 0
+  sh mass e3886b4dd20eef63 tess cd762c4b996e7809
+wave36-seat/vugmake2/parts/04-plate-rims.vug failures 0
+  plate mass 03f8c8bc014f19bd tess 53cea554f7b7b5cc
+wave36-seat/vugmake2/parts/04-ring-rims.vug failures 0
+  ring mass 3d781165af43b3f8 tess d45125992976b020
+wave36-seat/vugmake2/parts/05-bushing-off.vug failures 0
+  bush mass 730e092ac08d8832 tess 634809b5bb707afd
+wave36-seat/vugmake2/parts/05-bushing.vug failures 0
+  bush mass 730e092ac08d8832 tess 634809b5bb707afd
+wave36-seat/vugmake2/parts/05-cup.vug failures 0
+  cup mass f0a7b6dd68e32cfa tess 6fa5b171f93ccdd9
+wave36-seat/vugmake2/parts/05-stud-off.vug failures 0
+  stud mass b5fe2ad2e6f4758b tess 359353bf8108b457
+wave36-seat/vugmake2/parts/05-threaded-stud.vug failures 0
+  stud mass 6d3e18bb5971c0ac tess 54d52b95d6ba70ff

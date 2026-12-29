@@ -192,6 +192,8 @@ fn keys(doc: &Doc) -> Vec<String> {
                 }
                 Stmt::Photo { .. } => "photo".to_string(), // VUGDOCPHOTOREF (SR652): its own pseudo-id, never `stock`
                 Stmt::Setup(_) => "setup".to_string(),
+                Stmt::Holder(k) => format!("holder:{}", k.tool),
+                Stmt::Nose(_) => "nose".to_string(),
                 _ => "stock".to_string(),
             },
         };
@@ -211,7 +213,7 @@ fn ordered(s: &Stmt) -> bool {
         || matches!(s, Stmt::Combined { .. } | Stmt::Boolean { .. }) // VUGDOCBOOL (SR1332): replay reads their order
         || matches!(s, Stmt::Referenced { .. }) // VUGDOCNAMES (SR1339): a fillet / chamfer in the source form
         || matches!(s, Stmt::Pattern { .. } | Stmt::Mirror { .. }) // VUGPATTERN (SR1351): replay reads their order
-        || matches!(s, Stmt::Shell { .. } | Stmt::Hole { .. } | Stmt::Sweep { .. }) // SHELL (SR1552): an edit like a fillet; VUG-HOLE-FEATURE (SR1560)
+        || matches!(s, Stmt::Shell { .. } | Stmt::Hole { .. } | Stmt::Sweep { .. } | Stmt::Side(_)) // SHELL (SR1552): an edit like a fillet; VUG-HOLE-FEATURE (SR1560)
 }
 
 /// The ordered statements both documents hold that left the longest increasing run: key -> (old, new) 1-based

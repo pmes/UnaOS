@@ -310,15 +310,13 @@ fn face_box(br: &Brep, fi: u32, tol: Tol) -> Bx {
 /// A section on a curved face the road does not split.
 const ON_CONE: &str = "section on a cone, sphere or torus face";
 
-/// CSINK-TIP (SR1625): whether circle `c` is a ring about the axis of cone face `f`, a cone clear of its apex: the one section
-/// of a cone face the road splits (split.rs `split_cone`), across the whole of the face's turn. A circle that leaves the other
-/// face crosses an edge of it, which step 3 finds.
+/// CSINK-TIP (SR1625): whether circle `c` is a ring about the axis of cone face `f`: the one section of a cone face the road splits (split.rs
+/// `split_cone`), across the whole of the face's turn. A circle that leaves the other face crosses an edge of it, which step 3 finds. DRILL-POINT (LEDGER
+/// SR1987): the face may come to its point (the bottom of a drilled hole).
 fn whole_ring(f: &Face, c: &Curve, tol: Tol) -> bool {
-    let (Surface::Cone { f: g, r0, k }, Some(uv), Curve::Circle { f: cf, .. }) = (f.surface, f.uv, c) else { return false };
+    let (Surface::Cone { f: g, .. }, Some(_), Curve::Circle { f: cf, .. }) = (f.surface, f.uv, c) else { return false };
     let (x, y, _) = g.local(cf.o);
-    (r0 + k * uv.v0).min(r0 + k * uv.v1) > tol.lin
-        && cf.z.cross(g.z).mag() <= tol.ang
-        && libm::hypot(x, y) <= tol.lin
+    cf.z.cross(g.z).mag() <= tol.ang && libm::hypot(x, y) <= tol.lin
 }
 
 /// A co-surface face pair the road settles (SR1337), or the refusal by name: two faces on one plane; two cylinder

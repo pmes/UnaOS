@@ -1,0 +1,22 @@
+sr1987-3-any-edge-taken-for-a-ring
+unaos/libs/cad/brep_core/src/bool/split.rs
+-         _ => false,
+    })
+}
+
+/// CSINK-TIP
++         _ => true,
+    })
+}
+
+/// CSINK-TIP
+cargo test -p brep_core --test drill_point
+rc=101 RED; undone, bytes the same (sha256 b27af3204bb9dd69)
+
+test by_the_point ... FAILED
+thread 'by_the_point' (3531) panicked at unaos/libs/cad/brep_core/tests/drill_point.rs:158:5:
+assertion `left == right` failed
+  left: Err(Unsupported("section on a cone, sphere or torus face"))
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.23s
+error: test failed, to rerun pass `-p brep_core --test drill_point`
+error: 1 target failed:

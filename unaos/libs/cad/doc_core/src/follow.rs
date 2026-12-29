@@ -36,11 +36,21 @@ pub enum FromOp {
     Drill { peck: f64, tool: u32, feeds: Feeds },
     Pocket { stepover: f64, chord: f64, climb: bool, tool: u32, feeds: Feeds },
     Contour { chord: f64, tool: u32, feeds: Feeds },
+    /// MAKE-SINK-BEVEL (SR1965): [`crate::rims`]; `bore`: the counterbore, else the countersink.
+    Sink { bore: bool, tool: u32, feeds: Feeds },
+    Bevel { tool: u32, feeds: Feeds },
     /// MAKE-PRINT (SR1961): `slice <id> on=<body> <a slice's figures> chord= [overhang=<deg>] [air=<mm2>] [up=[x y z]]`: the body meshed
     /// within `chord`, `up` of the design upwards, its lowest point on the bed and its box in the bed's middle.
     Slice { chord: f64, up: [f64; 3], print: make_core::print::Print },
     /// MAKE-TURN (SR1959): [`crate::turning`]. Feeds are mm a turn.
     Turn { step: f64, leave: f64, chord: f64, from: Option<f64>, to: Option<f64>, flip: bool, tool: u32, feed: f64, finish: f64, rpm: f64 },
+    /// MAKE-TURN-INSIDE (SR1966): a drill on a lathe's centre line, and the hole bored.
+    Centre { to: f64, peck: f64, flip: bool, tool: u32, feed: f64, rpm: f64 },
+    /// MAKE-THREAD-CUT (SR1968): a thread the document names, its run-in and run-out.
+    CutThread { lead: f64, out: f64, flip: bool, tool: u32, rpm: f64 },
+    /// MAKE-PART-OFF (SR1967): the part cut off its bar.
+    PartOff { stub: Option<f64>, past: Option<f64>, flip: bool, tool: u32, feed: f64, rpm: f64 },
+    Bore { step: f64, leave: f64, chord: f64, to: Option<f64>, flip: bool, tool: u32, feed: f64, finish: f64, rpm: f64 },
 }
 
 /// How far a printed wall may lean from upright, and how much of a layer may hang, where the document does not say: degrees, mm2.
@@ -53,6 +63,25 @@ pub(crate) struct Lent<'a> {
     pub bodies: &'a [BodyOut],
     pub holes: &'a Holes,
     pub profile: &'a dyn Fn(&Stmt) -> Result<(Profile, Frame), Fault>,
+    /// MAKE-SIDES (SR1964): the motion from the design into a later side's frame, which `bodies` stand in already; None: the first side's,
+    /// the design's own.
+    pub turn: Option<brep_core::Transform>,
+    /// The threads the document names, where they stand in the design (MAKE-THREAD-CUT SR1968).
+    pub threads: &'a [crate::thread::ThreadOut],
+}
+
+impl Lent<'_> {
+    fn way(&self, v: Vec3) -> Vec3 {
+        self.turn.map_or(v, |t| t.apply_vector(v))
+    }
+    fn point(&self, p: Vec3) -> Vec3 {
+        self.turn.map_or(p, |t| t.apply_point(p))
+    }
+    /// How a hole stands on this side: its mouth, the way into the body and the way a slot points.
+    pub(crate) fn stands<'p>(&self, p: &'p crate::hole::Placed) -> (Vec3, Vec3, Vec3, &'p crate::hole::Hole) {
+        let (mouth, into, way, h) = p.stands();
+        (self.point(mouth), self.way(into), self.way(way), h)
+    }
 }
 
 pub(crate) fn no(s: String) -> Fault {
@@ -186,6 +215,10 @@ pub(crate) fn follow(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol)
         Some(Stmt::Pattern { of, kind, count, .. }) => (of.as_str(), find(of), places(kind, *count)),
         f => (on, f, one),
     };
+    let at = match lent.turn {
+        Some(t) => at.into_iter().map(|g| crate::sides::turned(g, t)).collect::<Result<Vec<_>, _>>()?,
+        None => at,
+    };
     let home = crate::make::body_of(lent.doc, on);
     let body = &lent.bodies.iter().find(|b| b.id == home).ok_or(Fault::Upstream(home.into()))?.brep;
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -195,13 +228,13 @@ pub(crate) fn follow(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol)
     let top = m.stock.map_or(hi, |s| s.aabb().max.z.max(hi));
     let up = |w: Vec3| libm::hypot(w.x, w.y) <= 10.0 * tol.ang * w.mag();
     let turned = |what: &str| no(alloc::format!("{name} does not open upwards, so this machine cannot reach it from above; turn the part over or on its side, which is a second setup: {what}"));
-    let far = "a document of its own, the body turned";
+    let far = "put this step after a side line (side <id> down=<the face it then stands on> zero=[x y z])";
     match how {
         FromOp::Drill { peck, tool, feeds } => {
             let Some(p) = lent.holes.get(name) else {
                 return Err(no(alloc::format!("{on} is not a hole; drill a hole or a pattern of one, or type points=, top= and depth=")));
             };
-            let (mouth, into, _, h) = p.stands();
+            let (mouth, into, _, h) = lent.stands(p);
             let t = m.tool(*tool).ok_or(Fault::Make(make_core::Refusal::UnknownTool { at: 0, tool: *tool }))?;
             let d = h.size.mm();
             if t.kind != ToolKind::Drill {
@@ -234,10 +267,14 @@ pub(crate) fn follow(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol)
                 tips.push((Vec2::new(q.x, q.y), tip));
             }
             let mut notes = Vec::new();
+            // A step of its own on the same feature cuts the head.
+            let cut = |bored: bool| lent.doc.stmts.iter().any(|s| matches!(s.evaluated(), Stmt::From { on: o, op: FromOp::Sink { bore, .. }, .. } if o == on && *bore == bored));
             match h.head {
                 Head::Plain => {}
+                Head::Cbore { .. } if cut(true) => {}
+                Head::Csink { .. } if cut(false) => {}
                 Head::Cbore { .. } => notes.push(alloc::format!("only the bore of {name} is drilled; its counterbore is still to cut, with pocket on={on}")),
-                Head::Csink { .. } => notes.push(alloc::format!("only the bore of {name} is drilled; its countersink is still to cut by hand, for no countersinking tool can be named here")),
+                Head::Csink { .. } => notes.push(alloc::format!("only the bore of {name} is drilled; its countersink is still to cut, with countersink on={on} and a tool of kind=chamfer")),
             }
             if h.depth.is_some() && h.tip.is_none() && point(t.sig) > tol.lin {
                 notes.push(alloc::format!("{name} has a flat floor and the drill a point, so metal is left round its floor; the drill goes no deeper than the floor"));
@@ -258,12 +295,12 @@ pub(crate) fn follow(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol)
             }
             // The loops where the feature stands, and the heights it runs between.
             let (loops, ends): (Vec<Vec<Vec3>>, [Vec3; 2]) = if let Some(p) = lent.holes.get(name) {
-                let (mouth, into, way, h) = p.stands();
+                let (mouth, into, way, h) = lent.stands(p);
                 // The counterbore where there is one, the bore being a drill's; else the bore.
                 let (d, deep) = match h.head {
                     Head::Plain => (h.size.mm(), h.depth),
                     Head::Cbore { d, h } => (d, Some(h)),
-                    Head::Csink { .. } => return Err(no(alloc::format!("{name} has a countersink, and an end mill cuts no sloped wall; drill its bore with drill on={on}, and cut the countersink by hand"))),
+                    Head::Csink { .. } => return Err(no(alloc::format!("{name} has a countersink, and an end mill cuts no sloped wall; drill its bore with drill on={on}, and cut the countersink with countersink on={on}"))),
                 };
                 let across = into.cross(way);
                 let r = 0.5 * d;
@@ -296,8 +333,9 @@ pub(crate) fn follow(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol)
                     return Err(no(alloc::format!("the walls of {name} lean, and this step cuts upright ones; take taper= out, or cut it another way")));
                 }
                 let (p, fr) = (lent.profile)(f)?;
+                let fr = Frame { o: lent.point(fr.o), x: lent.way(fr.x), y: lent.way(fr.y), z: lent.way(fr.z) };
                 let world = |l: &Loop| leaving(l, *chord).iter().map(|q| fr.at(q.x, q.y, 0.0)).collect::<Vec<_>>();
-                let d = Vec3::new(dir[0], dir[1], dir[2]);
+                let d = lent.way(Vec3::new(dir[0], dir[1], dir[2]));
                 if !up(fr.z) {
                     return Err(turned(far));
                 }
@@ -320,7 +358,8 @@ pub(crate) fn follow(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol)
             }
             Ok((ops, Vec::new()))
         }
-        FromOp::Turn { .. } | FromOp::Slice { .. } => Err(Fault::NotSweep),
+        FromOp::Sink { bore, tool, feeds } => crate::rims::sink(lent, name, &at, *bore, *tool, feeds, m, top, tol),
+        FromOp::Turn { .. } | FromOp::Centre { .. } | FromOp::PartOff { .. } | FromOp::CutThread { .. } | FromOp::Bore { .. } | FromOp::Slice { .. } | FromOp::Bevel { .. } => Err(Fault::NotSweep),
         FromOp::Contour { chord, tool, feeds } => {
             if !(*chord > tol.lin) {
                 return Err(Fault::Make(make_core::Refusal::BadParameter { what: "chord not positive" }));
@@ -341,8 +380,11 @@ fn covered(b: &Brep, l: &[Vec3], g: &dyn Fn(Vec3) -> Vec3, z: f64, tol: Tol) -> 
 
 /// The program of a short form, what a person should know of it, and where its frame stands where that is not the design's.
 pub(crate) fn made(lent: &Lent, how: &FromOp, on: &str, m: &Machine, tol: Tol) -> Result<(make_core::Program, Vec<String>, Option<Frame>), Fault> {
-    if let FromOp::Turn { .. } = how {
+    if let FromOp::Turn { .. } | FromOp::Centre { .. } | FromOp::PartOff { .. } | FromOp::CutThread { .. } | FromOp::Bore { .. } = how {
         return crate::turning::turned(lent, how, on, m, tol).map(|(p, n, at)| (p, n, Some(at)));
+    }
+    if let FromOp::Bevel { tool, feeds } = how {
+        return crate::rims::bevel(lent, on, *tool, feeds, m, tol).map(|(p, n)| (p, n, None));
     }
     if let FromOp::Slice { chord, up, print } = how {
         return printed(lent, on, *chord, *up, print, m, tol).map(|(p, n, at)| (p, n, Some(at)));

@@ -1,0 +1,17 @@
+S=/root/unaos-bench/scratch/cloud/wave36/vugfifth; B=unaos/libs/cad/brep_core/src/bool
+cd /home/user/exec/cadjoin
+g(){ python3 $S/gored.py "$@"; }
+g sr1987-1-the-ring-turned-away-for-the-point $B/mod.rs '    cf.z.cross(g.z).mag() <= tol.ang && libm::hypot(x, y) <= tol.lin
+' '    let (Surface::Cone { r0, k, .. }, Some(uv)) = (f.surface, f.uv) else { return false };
+    (r0 + k * uv.v0).min(r0 + k * uv.v1) > tol.lin && cf.z.cross(g.z).mag() <= tol.ang && libm::hypot(x, y) <= tol.lin
+' -p brep_core --test drill_point
+g sr1987-2-a-ring-in-arcs-not-taken $B/split.rs '&& in_rings(&extra, we, &f, tol))' '&& extra.is_empty())' -p brep_core --test drill_point
+g sr1987-3-any-edge-taken-for-a-ring $B/split.rs '        _ => false,
+    })
+}
+
+/// CSINK-TIP' '        _ => true,
+    })
+}
+
+/// CSINK-TIP' -p brep_core --test drill_point

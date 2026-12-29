@@ -84,6 +84,16 @@ pub enum ToolKind {
     /// MAKE-TURN (SR1959): a lathe's tool for the outside. Its fields then say: `dc` twice the nose's radius (RE), `sig` the leading
     /// edge's angle in DEGREES (KAPR), `ramp_deg` the trailing edge's, the steepest it can go down behind a crest; [`Tool::turning`].
     Turning,
+    /// MAKE-SINK-BEVEL (SR1965): a tool with a cone at its end, for a countersink or a chamfer. `sig` is the cone's whole angle, `dc` its widest,
+    /// and `ramp_deg` says how wide its flat point is ([`Tool::tip`]).
+    Chamfer,
+    /// MAKE-TURN-INSIDE (SR1966): a lathe's boring bar. `dc` twice the nose's radius, `sig` the leading edge's angle in DEGREES, `ramp_deg` the
+    /// width of the least hole it goes into; [`Tool::boring`].
+    Boring,
+    /// MAKE-PART-OFF (SR1967): a lathe's parting blade: `dc` how wide it is, `lf` how deep it reaches.
+    Parting,
+    /// MAKE-THREAD-CUT (SR1968): a lathe's threading tool: `sig` its point's whole angle in DEGREES, `dc` how wide it is, `apmx` the deepest pass.
+    Threading,
 }
 
 /// A tool, its fields named by ISO 13399's property symbols.
@@ -261,7 +271,9 @@ impl Machine {
             h.byte(t.nof);
             h.f(t.sig);
             // A turning tool's second angle is its shape (MAKE-TURN SR1959); no other tool's digest is changed.
-            if t.kind == ToolKind::Turning {
+            // Nor is a chamfering tool's flat point (MAKE-SINK-BEVEL SR1965).
+            // Nor a boring bar's least hole (MAKE-TURN-INSIDE SR1966).
+            if matches!(t.kind, ToolKind::Turning | ToolKind::Chamfer | ToolKind::Boring) {
                 h.f(t.ramp_deg.unwrap_or(0.0));
             }
         }

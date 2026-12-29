@@ -1,0 +1,9 @@
+1 the blade may go as far past the centre as it likes: RED a_blade_that_would_spoil_something_is_refused | assertion failed: matches!(at(1, (-43.0, -1.6, false)), Err(Refusal::PastCentre { past, .. }) if |  put back True
+2 how deep the blade reaches is not asked: RED a_blade_that_would_spoil_something_is_refused | assertion failed: matches!(run(&m, &good), Err(Refusal::TooDeepForTool { tool: 3, deep, .. }) if |  put back True
+3 a cut after the part came free is let through: RED a_blade_that_would_spoil_something_is_refused | None |  put back True
+4 the blade is checked as a line: RED a_blade_that_would_spoil_something_is_refused | 37.699113341092016 |  put back True
+5 the bar behind the cut goes on to the next side: RED the_bar_behind_a_cut_is_gone_for_the_next_side | called `Result::unwrap()` on an `Err` value: "pin: the fast move 2 runs tool 1 through material that is still there; cut it away first, or raise the safe height" |  put back True
+6 the bar behind the cut counts as left on the part: RED a_bushing_is_cut_off_its_bar | 56215.163963038314 |  put back True
+7 the blade stands on the part's side of its back face: RED a_bushing_is_cut_off_its_bar, the_bar_behind_a_cut_is_gone_for_the_next_side | off: off: move 8 cuts 1.5 mm or more into the finished part, near 8 0 -48.5; make the cut smaller, move it, or use a narrower tool; called `Result::unwrap()` on an `Err` value: "off: move 8 cuts 1.5 mm or more into the finished part, near 3.5036 0 -28.5; make the cut smaller, move it, or use a narrower tool" |  put back True
+8 the stub is taken as its radius: RED the_bar_behind_a_cut_is_gone_for_the_next_side | the stub: 84.82300164692606 of 21.205750411731103 |  put back True
+9 a step after it is let through by the document: RED a_bushing_is_cut_off_its_bar | not refused |  put back True

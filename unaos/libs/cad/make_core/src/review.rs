@@ -7,7 +7,7 @@
 //! no level type (Principia states the levels, Helm applies them) and NO STOP AUTHORITY. E-stop, safe torque off and
 //! the limit switches are hardwired (a safety relay or PLC to ISO 13849), outside this crate and the app.
 
-use alloc::vec::Vec;
+use alloc::{string::String, vec::Vec};
 
 use crate::geom::Tol;
 use crate::machine::{Machine, PowerKind};
@@ -22,6 +22,23 @@ pub enum Ask {
     ToolChange { at: usize, tool: u32 },
     /// A power value above the machine's `ask_above` (in the power axis' own unit).
     PowerAbove { at: usize, value: f64, threshold: f64 },
+    /// HELM-CHECKED (SR1962): what the check of the program did not look at, a sentence each, and the digest an approval of exactly this
+    /// list for exactly this program is remembered by. Only a [`crate::Checked`]'s review asks it.
+    NotChecked { digest: u64, what: Vec<String> },
+}
+
+impl Ask {
+    /// The [`Ask::NotChecked`] of the program `program` for the list `what`: another program or another list has another digest.
+    pub(crate) fn not_checked(program: u64, what: &[String]) -> Ask {
+        let mut h = crate::program::Fnv::new();
+        h.bytes(b"not checked");
+        h.bytes(&program.to_le_bytes());
+        for w in what {
+            h.bytes(&(w.len() as u64).to_le_bytes());
+            h.bytes(w.as_bytes());
+        }
+        Ask::NotChecked { digest: h.0, what: what.to_vec() }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
