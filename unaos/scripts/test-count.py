@@ -157,6 +157,7 @@ def run_all(logs, extra):
     tmp = os.path.join(logs, 'tmp')
     os.makedirs(tmp, exist_ok=True)
     env = {**os.environ, 'TMPDIR': os.environ.get('TMPDIR') or tmp}
+    env.setdefault('CARGO_PROFILE_DEV_OPT_LEVEL', '2')  # the CAD crates solve in their tests: unoptimised, one of them takes most of an hour; debug_assertions stay on
     env['GIT_CEILING_DIRECTORIES'] = env['TMPDIR']  # a test's folder that is no repository must not be taken for this one
     try:
         todo = crates(root)
