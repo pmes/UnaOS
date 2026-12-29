@@ -18,3 +18,5 @@ Conditions of the seat for SR1908: no cry of wolf on an even face, a gradient to
 4. SR1912, the figures: bolts of class 8.8 (two widths) and 10.9, brass and 304 filled in. Each entry says which kind its figures are and from where; the endurance is said to be a rule of thumb. What no source gives stays absent.
 
 5. SR1913, strength when hot: a body is judged at its warmest place by tables of what is left (carbon steel by its proportional limit); past a table's end no factor; no fatigue over 100 C; cold not modelled; stiffness lost is said, not used.
+
+6. SR1976, the worked part: every figure of the screen in one of three lists, held to a hand sum, held to another run, or named as not checked. The friction is the document's own; the preload once warm is read against the hot yield.
