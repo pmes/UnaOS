@@ -139,6 +139,7 @@ COMPLETE :: BANDY-RT:
 #   * `[wc-d] verify win=1 ... got=0xc0c0c0 want=0xf5f2ea` — `0xc0c0c0` is `fbcon::FG_DEFAULT`, a
 #     console GLYPH, over the quarry window's `0xf5f2ea` paper base. Same mechanism, same window,
 #     same seam. Present on an untouched baseline capture too.
+#     Since PANELYIELD (LEDGER SR10304) fbcon stands down while any window is open, so neither line has this cause left.
 #   * `[wc-c] side-by-side windows=2 drawn=1` — **OPEN, and NOT attributed. Both DONE-gate captures
 #     read `drawn=2`**, so it is not systematic; it is recorded because it was seen three times. The one-shot latches
 #     on the FIRST composite pass that has two real rows, so which pass wins is a timing race, and
@@ -548,14 +549,14 @@ REQUIRE USER: input router — routed=2 .*GUI_CHANNEL bypassed :: PASS
 REQUIRE \[inroute\] router window — routed=2 stale_dropped=1 revokes=0
 FORBID USER: input router.*FAIL
 #
-# --- 2. The el0-wcb window-verb ledger, ALL EIGHTEEN bits. The literal mask matters: a partial
-# ---    mask still prints `witness=0x...` and the verdict already refuses it, but pinning 0x3ffff
+# --- 2. The el0-wcb window-verb ledger, ALL TWENTY bits. The literal mask matters: a partial
+# ---    mask still prints `witness=0x...` and the verdict already refuses it, but pinning 0xfffff
 # ---    here means a silently NARROWED ledger (bits removed from the fixture) also fails.
-# ---    FBCON-DMG-PI widened 0x1fff -> 0x3ffff with the five banded-present bits (b13..b17):
+# ---    FBCON-DMG-PI widened 0x1fff -> 0x3ffff with the five banded-present bits (b13..b17), BIGWIN -> 0xfffff (b18 CREATE2, b19 RESURFACE):
 # ---    SYS_WIN_PRESENT_ROWS's happy path plus its four refusals. That leg is the ONLY exercise the
 # ---    banded verb gets in a headless run — its ring-3 client reaches it from an idle path a QEMU
 # ---    boot never enters — so without this pin the aarch64 port would ship unproven in the gate.
-REQUIRE EL0: window verbs.*witness=0x3ffff.*PASS
+REQUIRE EL0: window verbs.*witness=0xfffff.*PASS
 #
 # --- 3. The side-by-side composite. This is the arc's actual claim — two windows drawn in ONE
 # ---    compositor pass — and it is the line that gates the per-window checksum lines that follow
@@ -582,6 +583,18 @@ REQUIRE \[wc-c\] side-by-side windows=2 drawn=2
 # ---    docs/dev/OS/08_VIDEO/engine.md §WC-D).
 REQUIRE \[wc-d\] verify win=.*bad_cache=0 bad_ram=0.*-> PASS
 FORBID \[wc-d\] verify .*-> FAIL
+# WCD-RACED (LEDGER SR10304): a read-back that lost its race (`-> RACED`) is taken again once. `reread=no` on a window that
+# is still open means it was closed with no verdict, which no other line says. `cause=row-gone` is a window that closed
+# under the read: nothing is left to read, and it stays free.
+#   [wc-d] verify win=3 surf=920x560 band=none scale=1x at (9,21) panel=1920x1200 checked=515200 bad_cache=0 bad_ram=1600 moved=0 occ=1/1 first=none desk=3->4 cause=row-changed reread=no -> RACED
+FORBID \[wc-d\] verify .*cause=(source|table-busy|row-changed) reread=no -> RACED
+# SURFHOLD (LEDGER SR10304): a surface freed while a compositor pass may still read it stays out of the heap until that pass ends.
+#   [surf] heap-hold check kept=1 whole=1 after=0 -> PASS
+REQUIRE \[surf\] heap-hold check kept=1 whole=1 after=0 -> PASS
+# PANELYIELD (LEDGER SR10304): the console draws nothing straight on the panel while a window is open. `gaveup` counts the
+# first windows whose create stopped waiting for a line already being drawn.
+#   [fbcon] panel-yield lines=187 gaveup=0 (console lines kept off the panel while a window was on it)
+FORBID \[fbcon\] panel-yield lines=\d+ gaveup=[1-9]
 
 # --- 4a-band. CHROMEBAND (2026-08-25): chrome row fills are clipped to the band, like content.
 # ---    `fill_rect_ceramic` walked the WHOLE box height on every call; on a banded stage (WC-M,
@@ -2570,3 +2583,10 @@ FORBID \[serial\] dropped \d+ lines
 # --- ROWKEEP (LEDGER SR10299): an owner row is found on the volume, moves with its file, and `~BW` leftovers are finished or removed.
 REQUIRE :: ROWKEEP: bits=0x1fff want=0x1fff rows=[0-9]+ -> PASS ::
 FORBID :: ROWKEEP: .* -> FAIL ::
+
+# --- BIGWIN F1 (frames), TAIL-APPENDED. The pool line names its RAM source: the DTB `/memory` banks or the firmware's
+# --- GET_ARM_MEMORY tag (QEMU raspi4b passes no DTB, so this lane reads the mailbox); `source=none` is an empty pool.
+REQUIRE \[frames\] pool source=(dtb|mailbox) ranges=
+FORBID \[frames\] pool source=none
+# --- `tests frames` on that pool (runs, pages, re-join, zeroing), at `frames::init`'s tail on this tests-at-boot lane.
+REQUIRE :: FRAMES: src=(dtb|mailbox) .* -> PASS ::

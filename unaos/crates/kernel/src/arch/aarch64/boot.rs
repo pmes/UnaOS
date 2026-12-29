@@ -76,7 +76,7 @@ pub const USER_CODE_SIZE: usize = 0x1000;
 // rest of the slot stays at its reserved (EL1-only identity) leaf, so nothing beyond the negotiated
 // surface is reachable from EL0. Every mapped surface page uses `user_data_page` — the SAME MMU
 // attributes (EL0+EL1 RW, UXN, Normal-cacheable, nG) as the single ELF-3 surface page had.
-pub const FB_INFO_SIZE: usize = 0x1000; // the read-only geometry page (1 page)
+pub const FB_INFO_SIZE: usize = 0x1000; /* the read-only geometry page (1 page) */ pub const FB_WIN_ROWS: usize = (FB_INFO_SIZE - 0x40) / 0x20; /* BIGWIN: its per-window rows, 126 */ const _: () = assert!(0x40 + FB_WIN_ROWS * 0x20 <= FB_INFO_SIZE && FB_WIN_SLOTS <= FB_WIN_ROWS);
 pub const FB_SURFACE_W: u32 = 32;
 pub const FB_SURFACE_H: u32 = 32;
 pub const FB_SURFACE_STRIDE: u32 = FB_SURFACE_W * 4; // ARGB8888, 4 bytes/pixel
@@ -1375,3 +1375,6 @@ pub unsafe fn map_device_1gib(pa: u64) {
         options(nostack, preserves_flags),
     );
 }
+/// BIGWIN F1 (frames): the 2 MiB `L2_USER` block that holds `USER_REGION` (the block `build_l1` remaps through `L3_USER`),
+/// as `[base, end)`. `frames::init` cuts it from the Pi pool by name.
+pub fn user_l2_block() -> (u64, u64) { let b = (&raw const USER_REGION as u64) & !((2u64 << 20) - 1); (b, b + (2 << 20)) }

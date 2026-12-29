@@ -1,0 +1,49 @@
+# F1 frames — what ran, once each, and what did not. Branch exec-platform from 3b06dbf7f; kernel commits fbaee5d3e..03cfde367.
+
+## Type-checks (cargo check --release, crates/kernel, build-std flags as arroyo's NIGHTLY_FLAGS)
+- x86_64-unaos.json --features tests-at-boot,linuxabi                      rc=0, no warning in frames.rs or linuxabi/vm.rs
+- aarch64-unaos.json --features tests-at-boot (virt)                        rc=0
+- aarch64-unaos.json --features tegra,ga10bprobe4a (Orin, compile only)     rc=0
+- aarch64-unaos.json --features baremetal,skip_xhci,witness,tests-at-boot,census
+    cargo check: rc=101 on the missing target/user_blob.bin only (include_bytes!, fresh worktree);
+    the same feature set then BUILT under ./arroyo kernel8-test (cargo build, "Finished release") — the Pi code compiles.
+
+## x86: ./arroyo test
+- run 1, default 20 s window: rc=1, completion verdict 'truncated' (AWAIT status=cap). Not a pass; FRAMES line read PASS.
+- run 2, ./arroyo test 120: rc=1, 'truncated' (the zeolite fixture still in its wait at the 120 s wall). Not a pass.
+- run 3, ./arroyo test 300: rc=1, AWAIT status=complete complete_at=133.1 — the COUNTED run. FRAMES PASS (lanes.txt).
+  Fault lines the verb printed (rc=1 comes from these):
+    :: VERDICTS: before_deferred=46 ... tags=WXAUDIT-0,FRAMES,... -> FAIL ::   <- REACHABLE by this diff: on a tests-at-boot
+       build the FRAMES verdict prints before `TESTS: deferred` and adds one to the count. The line is FAIL without it
+       (40+ other boot-time verdicts on this lane). On a metal (non tests-at-boot) boot `tests frames` defers and adds 0.
+    :: HELPVERB: ... missing=[nle,vid] -> FAIL ::                 base: same line in other worktrees' logs today
+    :: TSTE: vfsroute.refuse -> FAIL (... NoSuchVolume ...) ::      base: same in striahome (974840f69, descends from 3b06dbf7f, no frames)
+    :: X86BIND: root=- reason=kernel-not-found-on-any-volume ... :: base: same text in striahome and fatreplace
+    :: zeolite: DNS sinkhole FAIL — ... fat=false ... ::            follows the missing FAT root (same as striahome)
+    :: TESTF: staged=0/24 missing=all -> FAIL :: reason=no-dir      follows the missing FAT root (same in fatreplace)
+
+## Pi 4: ./arroyo kernel8-test 240
+- rc=1 BEFORE QEMU: banner-cert on target/pi_baremetal/kernel8.img:
+    feature=tests-at-boot witness=:: TESTS: deferred= hits=0 -> MISSING
+    feature=census witness=:: CENSUS: armed=all hits=0 -> MISSING
+  Base-own: striahome's kernel8.img (descends from 3b06dbf7f, no frames) carries 0 of both strings too
+  (LC_ALL=C grep -a -c -F). No kernel8-test serial log exists in any exec worktree today.
+- So the go-green was read from a manual boot of the image the verb built:
+    qemu-system-aarch64 -machine raspi4b -kernel kernel8.img -serial file:<log> -serial null -display none, 90 s, no SD
+  and the three F1 rows of pi4-regression.spec replayed over it with scripts/mbench.py --replay: 2/2 required, the
+  F1 FORBID 0 hits. The full pi4-regression.spec was NOT replayed (no SD card, no kernel8-test run).
+  The mailbox answered GET_ARM_MEMORY under QEMU raspi4b: source=mailbox, 432 granules (864 MiB, 96 MiB..0x3c000000).
+
+## virt: ./arroyo test-arm 180
+- rc=0, "ladder [test-arm/gicv2]: ... the capture is COMPLETE (census 4/4 rungs present)". FRAMES PASS src=uefi.
+
+## Go-red (once each, restored after; git status clean)
+- x86, re-join removed: FRAMES rejoin=0 free_kb=696320->696316 (4 KiB short) -> FAIL reason=rejoin; qemu_await names
+  the x86-test.spec REQUIRE as never printed. ./arroyo test 300 rc=1.
+- Pi, get_arm_memory -> None: source=none, FRAMES SKIP reason=no-pool; the F1 rows replayed: FORBID fires, 0/2 required.
+  (Built by kernel8-test, which again stopped at banner-cert; booted by the manual raspi4b QEMU.)
+
+## Not run
+- Orin: compile only. `tests frames` was NOT run on any Orin (CONDITIONS-F1 13: dynamically placed /reserved-memory
+  entries cannot be cut; do not run it on the bench until that check exists).
+- No metal on any board. No whole ./arroyo check.

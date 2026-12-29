@@ -787,3 +787,16 @@ pub fn ap_reap_room(tid: u64) {
         serial_println!("[stack] ap-room cpu={} high={} of {} site=reap tid={} (deeper than the old 16384)", cpu, h, top - lo, tid);
     }
 }
+
+/// BIGWIN: [`shootdown`] for a caller that frees what it unmapped: `(cpus, acked, g, missing)`. `missing` = the cores
+/// that had not dropped their entries when it returned; [`tlb_behind`]`(missing, g)` says whether any still has not. `g` is
+/// read after the shootdown's own bump, so it is that generation or a later one: a wait on it is never too short.
+pub fn shootdown_g() -> (u32, u32, u64, u32) {
+    let mask = ONLINE.load(Ordering::Acquire) & !(1u32 << crate::arch::percpu::this_cpu().cpu_index);
+    let (cpus, acked) = shootdown();
+    let g = TLB_GEN.load(Ordering::Acquire);
+    (cpus, acked, g, if acked < cpus { behind(mask, g) } else { 0 })
+}
+pub fn tlb_behind(missing: u32, g: u64) -> bool {
+    missing != 0 && behind(missing, g) != 0
+}

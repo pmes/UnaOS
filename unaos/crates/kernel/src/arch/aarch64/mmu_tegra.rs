@@ -1386,7 +1386,7 @@ pub fn map_mmio_window(pa: u64, size: usize) -> MmioMap {
     // OFF the output ceiling is 64 GiB, so a `pcie2`-only build refuses exactly what NET-2 refused.
     if g_hi >= PS_OUTPUT_CEILING_GIB || g_hi >= L1_GIB_EXTENT {
         return MmioMap::BeyondPsCeiling;
-    }
+    } #[cfg(any(feature = "tegra_el0", feature = "virt_el0"))] if (g_lo..=g_hi).any(|g| g == super::mmu_tegra_el0::USER_GIB as u64 || g == super::xwin::EXT_L1 as u64 || g == super::xwin::SURF_L1 as u64) { return MmioMap::BeyondPsCeiling; } // BIGWIN (R2.8): a program's own three GiB (window, extension, surfaces) never become a device's
     let el = current_el();
     let l1 = &raw mut L1 as *mut u64;
     // The EL1 twin only exists on the EL2-primary path; on the EL1 fallback `L1` doubles as both.
@@ -1630,7 +1630,7 @@ pub fn select_heap_region(
     // span the heap sits in. We search for `heap + one 2 MiB block + up to 2 MiB alignment slack`, seat
     // the heap at the TOP of the found window, and place the NC block 2 MiB-aligned just below it — no
     // overlap by construction, and nothing else double-uses it (the block is outside the heap span, and
-    // the kernel hands out no DRAM but the heap). The heap stays high-DRAM (the RAS-2 / NET-4A
+    // the only other DRAM the kernel hands out is frames, whose init cuts this block, NET-4A and GA10B4 out). The heap stays high-DRAM (the RAS-2 / NET-4A
     // proven-reachable placement); the NC block is contiguous just below, so it is equally clean and
     // equally inside the (degraded or derived) inbound-DMA window. `install_net4b_nc` maps it NC.
     const NC_BYTES: u64 = NET4B_NC_SIZE;

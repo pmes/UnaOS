@@ -1,0 +1,20 @@
+# MEMROOM part 3. Pi image: UNAOS_WITNESS=1 UNAOS_TESTS_AT_BOOT=1 UNAOS_CENSUS=1 ./arroyo kernel8 at 4eb5f0b29 (rc=1: the base banner-cert MISSING, image built), booted by hand: qemu-system-aarch64 -machine raspi4b -kernel kernel8.img -serial file:<log> -serial null -display none, 180 s wall, no SD. The MEMROOM verdict line printed before the wall.
+[memroom] leg=cap slot=0 refused=true reason=cap held_kb=3152
+[mem] REFUSED name=bg-user slot=0 what=heap pool=frames ask_kb=1028 held_kb=3152 room_kb=944 free_kb=881576 reason=cap n=1 (R90)
+[mem] REFUSED name=bg-user slot=0 what=heap pool=frames ask_kb=1028 held_kb=7256 room_kb=936 free_kb=9128 reason=global n=1 (R90)
+[memroom] leg=global slot=0 refused=true reason=global held_kb=7256 want_kb=8192 others_kb=0 k_kb=0
+[mem] REFUSED name=bg-user slot=1 what=heap pool=frames ask_kb=1024 held_kb=76 room_kb=860 free_kb=9052 reason=global n=1 (R90)
+[memroom] leg=second slot=1 refused=true reason=global held_kb=76
+[mem] REFUSED name=bg-user slot=0 what=heap pool=frames ask_kb=1028 held_kb=1100 room_kb=948 free_kb=883632 reason=cap n=1 (R90)
+[task] end name=bg-user slot=0 cause=oom:1100
+[mem] REFUSED name=bg-user slot=0 what=heap pool=frames ask_kb=1028 held_kb=1100 room_kb=948 free_kb=883632 reason=cap n=1 (R90)
+[memroom] leg=oom launched=1/1 oom_exit_oom=1 oom_exit_1=0
+[mem] REFUSED name=bg-user slot=0 what=heap pool=frames ask_kb=1028 held_kb=1100 room_kb=948 free_kb=883632 reason=cap n=1 (R90)
+[task] end name=bg-user slot=0 cause=oom:1100
+[memroom] leg=fault launched=1 oom_fault=1
+[memroom] leg=elf slot=0 held_kb=76 drift=0 total_before_kb=0 total_after_kb=0
+[memroom] leg=list off=524288 cap=32768 got=32768 rise_kb=32
+[memroom] leg=query cap=4096 hits=372 more=true rise_kb=41
+[memroom] leg=vol path=/ -> SKIP reason=no-root-listing
+[memroom] leg=kill reaped=true pend_mid_kb=1024 before=[0, 0, 0, 0, 0, 0] after=[0, 0, 0, 0, 0, 0] run_held=false run_free=true
+:: MEMROOM: cap=ok global=ok second=ok kdf=- read=- oom=ok elf=ok list=ok vol=- query=ok kill=ok leaked_kb=0 drift=0 cards=0 pool=frames -> PASS ::

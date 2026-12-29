@@ -211,8 +211,8 @@ fn on_unafs(path: &str) -> bool {
 
 // ---- the store: SYS_PATH_READ / SYS_PATH_WRITE ----------------------------------------------------------
 
-/// A secret file's ceiling on read (header + SECRET_MAX + tag, generously).
-const FILE_CAP: usize = 64 * 1024;
+/// A secret file's ceiling on read (header + SECRET_MAX + tag, generously); shared with the request gate's bound.
+use vein_ring3::holocron::FILE_CAP;
 
 fn path_req(path: &str, flags: u16, offset: u64, data: &[u8]) -> Option<Vec<u8>> {
     let p = path.as_bytes();
@@ -233,13 +233,10 @@ fn path_req(path: &str, flags: u16, offset: u64, data: &[u8]) -> Option<Vec<u8>>
 /// offset, over FILE_CAP), busy asked again within its budget (before, a busy read refused a secret outright); a
 /// refused read's partial buffer is wiped by the reader, and `-ENOENT` from it means absent from the start (a file
 /// that vanishes mid-read is `-EIO`, an error here as before).
+/// MEMROOM (SBRKCEIL R8, third review 1): the buffer is reserved ONCE at `FILE_CAP` (fallibly), so it never doubles
+/// through the heap's classes; the peak is what `REQ_WORST` counts.
 fn read_all(path: &str, flags: u16) -> Result<Option<Vec<u8>>, StoreError> {
-    let r = if flags & PATH_R_LIST != 0 {
-        vein_ring3::files::list_whole(path.as_bytes(), FILE_CAP)
-    } else {
-        vein_ring3::files::read_whole(path.as_bytes(), FILE_CAP)
-    };
-    match r {
+    match vein_ring3::files::read_whole_reserved(path.as_bytes(), flags & PATH_R_LIST != 0, FILE_CAP) {
         Ok(v) => Ok(Some(v)),
         Err(e) if e == ENOENT => Ok(None),
         Err(_) => Err(StoreError),
@@ -557,6 +554,12 @@ fn state_name(s: RingState) -> &'static [u8] {
     }
 }
 
+/// MEMROOM (SBRKCEIL R8, third review 1): one request's worst case on the heap, from the handlers
+/// (`vein_ring3::holocron::REQ_WORST`: the read buffer, `out` at `FILE_CAP` and one copy, three frames, a page).
+use vein_ring3::holocron::REQ_WORST;
+/// What Holocron grows its heap to at start: two requests' worst case (the ring read and its re-seal, and a reply).
+const WORKING_SET: usize = 2 * REQ_WORST;
+
 fn now_unix() -> i64 {
     vein_ring3::sys::unix_time().unwrap_or(0)
 }
@@ -619,6 +622,11 @@ pub extern "C" fn _start() -> ! {
     };
     // WINDOW2: rings the window can unlock in ring 3. LUMENFAST2 (B515): THIS process is the store's only writer while
     // it serves, so it holds the sealed files for the session (`holocron_core::service::SessionStore`; wiped at lock).
+    // MEMROOM (SBRKCEIL R8, 1): the working set up front (refused = it starts with what it got, said once).
+    let got = HEAP.try_grow(WORKING_SET);
+    if got < WORKING_SET {
+        Line::new(b"[holocron] heap working_set_kb=").dec((WORKING_SET >> 10) as i64).put(b" got_kb=").dec((got >> 10) as i64).put(b" (requests are gated on what is free)").wire();
+    }
     let mut svc: Svc = Holocron::new(MetalSealer, CryptoCore, SessionStore::new(store), rng, who.owner.clone(), METAL_KDF);
     let me = Some(who.owner.as_str());
     if let Some(r) = &req {
@@ -652,6 +660,22 @@ pub extern "C" fn _start() -> ! {
             continue; // replies to our own NOTICEs, and anything not Holocron's
         }
         let caller = frame::caller(&p);
+        // MEMROOM (SBRKCEIL R8, 1): a request whose worst case the heap cannot meet now (its spare bytes plus the room
+        // SYS_SBRK still has) is answered `no-memory`, and Holocron keeps running with the key.
+        let (spare, room) = (HEAP.spare(), vein_ring3::heap::room());
+        if spare + room < REQ_WORST {
+            let mut out = frame::reply(p.verb, p.corr, status::NO_MEMORY, &[]);
+            let s = send(&out);
+            holocron_core::zero::wipe(&mut out);
+            let mut l = Line::new(b"[holocron] relay verb=");
+            l.put(verb_name(p.verb)).put(b" -> no-memory spare_kb=").dec((spare >> 10) as i64).put(b" room_kb=").dec((room >> 10) as i64).put(b" need_kb=").dec((REQ_WORST >> 10) as i64);
+            if s != 0 {
+                l.put(b" send=").dec(s);
+            }
+            l.wire();
+            r[..n as usize].fill(0);
+            continue;
+        }
         let (t0, reads0) = (vein_ring3::sys::now_ms(), svc.store_mut().medium_reads());
         let mut a = svc.handle(caller, p.verb, p.body, vein_ring3::sys::now_ms(), now_unix());
         let (ms, reads) = (vein_ring3::sys::now_ms().saturating_sub(t0), svc.store_mut().medium_reads() - reads0);
@@ -699,7 +723,7 @@ fn kdf_selftest() -> ! {
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     write(b":: HOLOCRON: panic -> FAIL ::\n");
-    exit(3)
+    exit(vein_ring3::heap::exit_status(3)) // MEMROOM (§S5, CONDITIONS-R3 5): EXIT_OOM when the last allocation failed
 }
 
 /// EXECNAME (B322, R82): RESIDENT (bit 1) — a bare `holocron …` detaches; Holocron is the one resident

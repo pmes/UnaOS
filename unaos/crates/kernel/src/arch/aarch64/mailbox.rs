@@ -1476,3 +1476,43 @@ pub fn init_framebuffer() -> Option<FbAlloc> {
 
     Some(FbAlloc { base, size: fb_size as usize, info })
 }
+
+// BIGWIN F1 (frames): the two firmware memory-split tags. `GET_ARM_MEMORY` answers the ARM's share of SDRAM
+// (base, size), `GET_VC_MEMORY` the VideoCore's carve-out. `frames::init` reads the first as the Pi's RAM source when
+// no DTB `/memory` node answers, and cuts the second out of the pool. Both use `claim()` (fail loud), not the bounded
+// retry `get_clock_rate` alone owns; both run once at boot, before the secondaries start.
+const TAG_GET_ARM_MEMORY: u32 = 0x0001_0005;
+const TAG_GET_VC_MEMORY: u32 = 0x0001_0006;
+
+/// `(base, size)` of the ARM's SDRAM as the firmware reports it, or `None` (mailbox failure, busy, size 0).
+pub fn get_arm_memory() -> Option<(u64, u64)> {
+    mem_split(TAG_GET_ARM_MEMORY, "GET_ARM_MEMORY")
+}
+
+/// `(base, size)` of the VideoCore's SDRAM carve-out, or `None` (mailbox failure, busy, size 0).
+pub fn get_vc_memory() -> Option<(u64, u64)> {
+    mem_split(TAG_GET_VC_MEMORY, "GET_VC_MEMORY")
+}
+
+fn mem_split(tag: u32, op: &str) -> Option<(u64, u64)> {
+    let mut m = match claim() {
+        Ok(loan) => loan,
+        Err(_) => {
+            witness_busy(op);
+            return None;
+        }
+    };
+    m.request(0, 8 * 4); // total size (8 words used)
+    m.request(1, 0); // request
+    m.request(2, tag);
+    m.request(3, 8); // value buffer size (2 words: base, size)
+    m.request(4, 0); // request code
+    m.request(5, 0); // base (reply)
+    m.request(6, 0); // size (reply)
+    m.request(7, TAG_END);
+    if !m.call(8) {
+        return None;
+    }
+    let (base, size) = (m.reply(5) as u64, m.reply(6) as u64);
+    if size == 0 { None } else { Some((base, size)) }
+}

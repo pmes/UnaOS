@@ -26,6 +26,7 @@ pub fn errno_of(e: &VfsError) -> i64 {
         VfsError::Denied => una_abi::EACCES,
         VfsError::Unsupported => una_abi::ENOTSUP,
         VfsError::Backend("no-attr") => una_abi::ENODATA,
+        VfsError::Backend("nomem") => una_abi::ENOMEM, // MEMROOM: a refused `try_reserve` of a result set
         VfsError::Backend("bad-query") | VfsError::Backend("bad-key") | VfsError::Backend("attr-too-big") => una_abi::EINVAL,
         VfsError::Backend("busy") => una_abi::EAGAIN, // BLKBUSY (SR10274): the device or the volume stayed busy past the wait; nothing was written, retry (`fat_err` names FatError::Busy "busy")
         VfsError::Backend("nospace") => una_abi::ENOSPC, // DISKFULL (B699): a full volume (`fs::unafs::diskfull::NOSPACE`) — the one VFS -> errno point every path syscall reads
@@ -97,6 +98,17 @@ pub fn value_to_wire(v: &AttrValue, out: &mut Vec<u8>) {
             }
         }
     }
+}
+
+/// The bytes [`value_to_wire`] writes for `v` (header + payload), without writing them.
+pub fn value_wire_len(v: &AttrValue) -> usize {
+    una_abi::AttrWireHdr { tag: 0, _rsv: [0; 3], len: 0 }.to_bytes().len()
+        + match v {
+            AttrValue::Int(_) | AttrValue::Float(_) => 8,
+            AttrValue::Str(s) => s.len(),
+            AttrValue::Blob(b) => b.len(),
+            AttrValue::Vector(x) => x.len() * 4,
+        }
 }
 
 /// Decode a validated `(tag, payload)` (from `una_abi::attr_wire_parse`) into a value.
@@ -173,6 +185,12 @@ pub fn do_set(req: &[u8], principal: &str) -> i64 {
 
 /// `SYS_ATTR_GET` / `BUS_VERB_ATTR_GET`: `out` receives one value wire.
 pub fn do_get(req: &[u8], principal: &str, out: &mut Vec<u8>) -> i64 {
+    do_get_cap(req, principal, out, una_abi::ATTR_OUT_MAX)
+}
+
+/// MEMROOM (SBRKCEIL D4): `do_get` for a caller buffer of `cap` bytes — a value whose wire is over
+/// `min(cap, ATTR_OUT_MAX)` is `-ERANGE` before a byte of it is copied to `out`; `out` is reserved once, fallibly.
+pub fn do_get_cap(req: &[u8], principal: &str, out: &mut Vec<u8>, cap: usize) -> i64 {
     let (p, k, rest) = tryi!(una_abi::attr_req_parse(req));
     if !rest.is_empty() {
         return una_abi::EINVAL;
@@ -180,18 +198,41 @@ pub fn do_get(req: &[u8], principal: &str, out: &mut Vec<u8>) -> i64 {
     let (path, key) = (tryi!(user_path(p)), tryi!(user_key(k)));
     let mt = table();
     match mt.get_attr(path, key, principal) {
-        Ok(v) => { value_to_wire(&v, out); 0 }
+        Ok(v) => {
+            let n = value_wire_len(&v);
+            if n > cap.min(una_abi::ATTR_OUT_MAX) {
+                return una_abi::ERANGE;
+            }
+            if out.try_reserve_exact(n).is_err() {
+                return una_abi::ENOMEM;
+            }
+            value_to_wire(&v, out);
+            0
+        }
         Err(e) => crate::fs::pathauth::hide_absent(&mt, path, principal, errno_of(&e)), // PATHAUTH2 (SR10257)
     }
 }
 
 /// `SYS_ATTR_LIST` / `BUS_VERB_ATTR_LIST`: `out` receives `[key_len u16][key][value wire]` rows.
 pub fn do_list(path: &[u8], principal: &str, out: &mut Vec<u8>) -> i64 {
+    do_list_cap(path, principal, out, una_abi::ATTR_OUT_MAX)
+}
+
+/// MEMROOM (SBRKCEIL D2): `do_list` for a caller buffer of `cap` bytes — `out` is reserved ONCE
+/// (`min(cap, ATTR_OUT_MAX)`, fallibly) and the list stops with `-ERANGE` the moment the next row would pass it.
+pub fn do_list_cap(path: &[u8], principal: &str, out: &mut Vec<u8>, cap: usize) -> i64 {
     let path = tryi!(user_path(path));
+    let bound = cap.min(una_abi::ATTR_OUT_MAX);
     let mt = table();
     match mt.list_attrs(path, principal) {
         Ok(rows) => {
+            if out.try_reserve_exact(bound).is_err() {
+                return una_abi::ENOMEM;
+            }
             for (k, v) in rows {
+                if out.len() + 2 + k.len() + value_wire_len(&v) > bound {
+                    return una_abi::ERANGE;
+                }
                 out.extend_from_slice(&(k.len() as u16).to_le_bytes());
                 out.extend_from_slice(k.as_bytes());
                 value_to_wire(&v, out);
@@ -204,13 +245,38 @@ pub fn do_list(path: &[u8], principal: &str, out: &mut Vec<u8>) -> i64 {
 
 /// `SYS_QUERY` / `BUS_VERB_ATTR_QUERY`: `out` receives `[id u64][path_len u16][path]` rows.
 pub fn do_query(expr: &[u8], principal: &str, out: &mut Vec<u8>) -> i64 {
+    do_query_cap(expr, principal, out, una_abi::ATTR_OUT_MAX)
+}
+
+/// The shortest hit line on the wire: 8-byte id + 2-byte length + a 1-byte path.
+pub const QUERY_HIT_MIN: usize = 8 + 2 + 1;
+
+/// MEMROOM (SBRKCEIL D3, CONDITIONS-R3 1): `do_query` for a caller buffer of `cap` bytes. At most
+/// `min(cap, ATTR_OUT_MAX) / QUERY_HIT_MIN` hits are collected (never a set sized by stored data); a further hit, or
+/// an answer past the bound, is `-ERANGE` the moment it is known, with one `[mem] REFUSED what=query` line. `out` is
+/// reserved once, fallibly.
+pub fn do_query_cap(expr: &[u8], principal: &str, out: &mut Vec<u8>, cap: usize) -> i64 {
     let Ok(expr) = core::str::from_utf8(expr) else { return una_abi::EINVAL };
     if expr.trim().is_empty() || expr.len() > una_abi::ATTR_VALUE_MAX {
         return una_abi::EINVAL;
     }
-    match table().query(expr, principal) {
-        Ok(hits) => {
+    let bound = cap.min(una_abi::ATTR_OUT_MAX);
+    let limit = bound / QUERY_HIT_MIN;
+    let refuse = |bytes: usize| crate::usermem::refused(crate::usermem::caller_slot(), crate::usermem::Pool::Heap, bytes as u64, crate::usermem::Why::Cap, crate::usermem::What::Query);
+    match table().query_limited(expr, principal, limit) {
+        Ok((hits, more)) => {
+            if more {
+                let _ = refuse(bound + 1);
+                return una_abi::ERANGE;
+            }
+            if out.try_reserve_exact(bound).is_err() {
+                return refuse(bound);
+            }
             for (id, p) in hits {
+                if out.len() + 10 + p.len() > bound {
+                    let _ = refuse(bound + 1);
+                    return una_abi::ERANGE;
+                }
                 out.extend_from_slice(&id.to_le_bytes());
                 out.extend_from_slice(&(p.len() as u16).to_le_bytes());
                 out.extend_from_slice(p.as_bytes());
@@ -253,9 +319,9 @@ pub fn syscall_fulfil(nr: u64, inb: &[u8], principal: &str, cap: usize) -> Resul
     let mut out = Vec::new();
     let r = match nr {
         una_abi::SYS_ATTR_SET => do_set(inb, principal),
-        una_abi::SYS_ATTR_GET => do_get(inb, principal, &mut out),
-        una_abi::SYS_ATTR_LIST => do_list(inb, principal, &mut out),
-        una_abi::SYS_QUERY => do_query(inb, principal, &mut out),
+        una_abi::SYS_ATTR_GET => do_get_cap(inb, principal, &mut out, cap), // MEMROOM (D4): checked before the copy
+        una_abi::SYS_ATTR_LIST => do_list_cap(inb, principal, &mut out, cap), // MEMROOM (D2): stops at the caller's buffer
+        una_abi::SYS_QUERY => do_query_cap(inb, principal, &mut out, cap), // MEMROOM (D3): bounded by the caller's buffer
         una_abi::SYS_STAT => do_stat(inb, principal, &mut out),
         _ => una_abi::ENOSYS,
     };

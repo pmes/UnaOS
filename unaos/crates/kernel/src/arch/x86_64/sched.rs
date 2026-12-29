@@ -3714,7 +3714,7 @@ pub fn exit() -> ! {
     x86_64::instructions::interrupts::disable();
     let cpu = percpu::this_cpu().cpu_index as usize;
     let raw = SCHED[cpu].current.load(Ordering::Acquire) as *mut Task;
-    assert!(!raw.is_null(), "exit: no current task");
+    assert!(!raw.is_null(), "exit: no current task"); #[cfg(feature = "lumen")] crate::keyring::kdf_task_gone(unsafe { (*raw).id } as u64); // MEMROOM: a task that ends while it is the SYS_KDF waiter leaves the waiter word (condition 2). SAME-LINE fold
     unsafe {
         // WINX-7: signal completion to any joiner FIRST — before the address space is torn down and
         // before the state flip. This is the single terminus every task reaches (a kernel thread via
@@ -6603,7 +6603,7 @@ fn run() -> ! {
 /// Teardown MIRRORS `exit`: restore the kernel CR3 first (this task ran under its own CR3, which is
 /// still live on this core; that `mov cr3` full-flush retires the slot's user TLB entries) BEFORE the
 /// slot is freed, so no core is left standing on a dead or reused root.
-fn reap_killed(task: Box<Task>) { let tid = task.id; // APSTACK (SR10238): named on the `[stack] ap-room` line at the tail. LINE-NEUTRAL fold, code first
+fn reap_killed(task: Box<Task>) { let tid = task.id; #[cfg(feature = "lumen")] crate::keyring::kdf_task_gone(tid as u64); // APSTACK (SR10238): `tid` is named on the `[stack] ap-room` line at the tail. MEMROOM: a killed SYS_KDF waiter leaves the one waiter word (condition 2). LINE-NEUTRAL fold, code first
     // WINX-7: post the completion here too. A REAPED task never runs `exit()` — the scheduler drops
     // it where it stands — so without this a joiner parked on a killed thread would wait forever,
     // which is the one way a `kill` could leave a process MORE stuck than before it was killed.
@@ -8870,6 +8870,12 @@ fn term_stash(cr3: u64, id: u64, cause: Cause) {
     }
 }
 
+/// MEMROOM (SR10268): name the CURRENT program's end "closed by memory" (`usermem::on_exit` said so): the free edge prints
+/// `cause=oom:<kb>` and posts `usermem::closed_card`. First cause wins, so it is called before any other.
+pub fn note_oom(kb: u64) {
+    term_stash(current_user_cr3().unwrap_or(0), current_id().unwrap_or(0), Cause::Oom { kb });
+}
+
 /// APPFAULT M1 — THE ONE WAY A RING-3 PROGRAM IS ENDED BY THE KERNEL. `id` is the dying task — the CURRENT
 /// task: every caller (the CPL-3 fault net, `SYS_SBRK`'s OOM) runs on the dying task's own kernel stack, the
 /// context `sys_exit` runs in. Records the kill on the program's Proc row (`record_ring3_kill`, so `run`'s
@@ -8939,7 +8945,9 @@ fn term_release_edge(s: usize, cr3: u64, id: u64) {
     END_KB[s].store(freed_kb, Ordering::Relaxed);
     END_WIN[s].store(windows as u64, Ordering::Relaxed);
     END_AT[s].store(END_SEQ.fetch_add(1, Ordering::AcqRel) + 1, Ordering::Release);
-    if matches!(w >> 56, TERM_FAULT | TERM_OOM) {
+    if w >> 56 == TERM_OOM {
+        crate::usermem::closed_card(name); // MEMROOM: the ONE "ran out of memory and closed" card
+    } else if w >> 56 == TERM_FAULT {
         let mut b = [0u8; 96];
         let mut t = TermBuf { b: &mut b, n: 0 };
         let _ = core::fmt::Write::write_fmt(&mut t, format_args!("{} stopped: {}", name, CauseFmt(w)));

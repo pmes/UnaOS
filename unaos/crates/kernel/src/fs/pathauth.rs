@@ -68,8 +68,7 @@ fn read_as(path: &str, flags: u16, off: u64, cap: usize, who: &str) -> Result<(V
 /// BLKBUSY (SR10274): [`read_as`]'s VFS body over `mt` (the fixture passes its own table).
 pub(crate) fn read_in(mt: &crate::fs::vfs::MountTable, path: &str, flags: u16, off: u64, cap: usize, who: &str) -> Result<(Vec<u8>, i64), i64> {
     if flags & una_abi::PATH_R_LIST != 0 {
-        let ents = mt.list_as(path, who).map_err(|e| hide_absent(mt, path, who, errno(e)))?;
-        let out = crate::fs::vfs::listing_window(&ents, off, cap);
+        let out = mt.list_window_as(path, who, off, cap).map_err(|e| hide_absent(mt, path, who, errno(e)))?; // MEMROOM (D1): never the whole directory
         let n = out.len() as i64;
         return Ok((out, n));
     }

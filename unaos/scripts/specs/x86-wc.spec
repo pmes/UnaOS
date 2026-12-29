@@ -825,6 +825,14 @@ FORBID \[vfs\] root-pass NONE
 # `printed=16 rolled=0 … -> FAIL` on both ids; both REQUIREs miss and the default `-> FAIL` FORBID trips.
 REQUIRE \[wc-d\] latch-check forced=16 printed=1 rolled=16 win=30 reroll=0 -> PASS
 REQUIRE \[wc-d\] latch-check forced=16 printed=1 rolled=16 win=31 reroll=0 -> PASS
+# WCD-RACED (LEDGER SR10304): a read-back that lost its race (`-> RACED`) is taken again once. `reread=no` on a window that
+# is still open means it was closed with no verdict, which no other line says. `cause=row-gone` is a window that closed
+# under the read: nothing is left to read, and it stays free.
+#   [wc-d] verify win=3 surf=920x560 band=none scale=1x at (9,21) panel=1920x1200 checked=515200 bad_cache=0 bad_ram=1600 moved=0 occ=1/1 first=none desk=3->4 cause=row-changed reread=no -> RACED
+FORBID \[wc-d\] verify .*cause=(source|table-busy|row-changed) reread=no -> RACED
+# SURFHOLD (LEDGER SR10304): a surface freed while a compositor pass may still read it stays out of the heap until that pass ends.
+#   [surf] heap-hold check kept=1 whole=1 after=0 -> PASS
+REQUIRE \[surf\] heap-hold check kept=1 whole=1 after=0 -> PASS
 # ── CLOSESCOPE (rmbp-ledger B212, 2026-09-24) — THE CLOSE-BOX PATH NAMES THE WINDOW IT CLOSED ──────
 # `[wm] close-scope` (CLOSEMIN) read `win=0` on every close-box press on both arches: `wc_close_click`
 # was owner-scoped and passed `WIN_NONE`, although the click router that calls it had the hit's
@@ -1033,3 +1041,6 @@ FORBID \[nle\] fixture keys size .* -> FAIL
 # HIDBOOTLEDSTEST (rmbp-ledger B995), TAIL-APPENDED — `tests hidboot`: the boot decoder under Transport::Ehci owes the LED slot on a lock-key press edge only, the ONE slot drain (`hidboot::drain_led_slots`) coalesces four toggles into one send with the latest byte and skips a dead endpoint, a refusing endpoint is latched off after one send; HIDBOOTLEDSHELDKAT (B1013): a `held` refusal is counted, never latched, and sent on the transport's re-dirty (`held=`). OPTIONAL until a typist types it (nothing types it on this lane today).
 OPTIONAL :: HIDBOOT: owed=ok coalesce=ok latch=ok held=ok -> PASS ::
 FORBID :: HIDBOOT: .*-> FAIL
+# BIGWIN (LEDGER SR10276, BP-ring3-9, BP-video-8), TAIL-APPENDED: `tests bigwin`, a ring-3 window past 288 x 288. BIG.ELF makes the largest grant and a second window, grows it when the kernel asks and takes it back, presents and closes them (bits); the grown window's first surface goes at the present that replaces it, so the last one lands on it (reuse=1); a dirtied surface run comes back zero (kzero); a surface cap is refused with -ENOMEM and one said refusal, and the program runs on (refuse); a store past the surface kills the program (guard); a replaced run waits for a running pass (quiet) and for a held present (inflight); nothing stays on a slot's books (leaked_kb). No SKIP is honest here: the fixture is in this build and has a panel.
+REQUIRE :: BIGWIN: wc=1 .* reuse=1 .* leaked_kb=0 -> PASS ::
+FORBID :: BIGWIN: .*FAIL

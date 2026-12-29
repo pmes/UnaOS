@@ -187,6 +187,8 @@ pub const WIN_NONE: WinId = 0;
 /// logic). Never a live handle — re-read it after any mutating call.
 #[derive(Clone, Copy)]
 pub struct WindowInfo {
+    /// BIGWIN: the content box on the panel, in panel pixels: `w * scale` x `h * scale`, or more while a frame holds it.
+    pub ext: (usize, usize),
     /// Window id (`1..=MAX_WINDOWS`).
     pub id: WinId,
     /// Owning address-space id, as passed to [`create`]. Opaque to this module.
@@ -224,8 +226,13 @@ pub(super) struct Window {
     /// from user mode and a `w=h=10000, stride=40000` window over a 4 KiB slot would have the compositor
     /// read ~400 MB of kernel memory and paint kernel bytes onto the panel (`put_pixel` clips WRITES,
     /// never the source READ).
-    surf_len: usize,
-    pub(super) scale: usize,
+    surf_len: usize, /* BIGWIN: the `surface::SurfRun` this row shows (0 = the surface is not a run: a record slot, a kernel buffer). `resizable`: its program answers a size past the surface (`WIN_F_RESIZABLE`). `frame`: the content box in PANEL pixels while a drag holds it past the surface, `(0, 0)` = none, and `frame_sc` the scale the row has without it ([`content_extent`]). `told`: the last size its ring was given. */
+    run: usize, resizable: bool, frame: (usize, usize), frame_sc: usize, told: u32, pub(super) scale: usize,
+    /// SURFHOLD (SR10304) — `surface::FORGIVE_SEQ` when `surf` was first shown (`SurfRun::pub_seq`, for a heap surface).
+    pub_seq: u64,
+    /// WCD-TENANT (SR10304) — which window this is: ids are reused, this is not (29 bits, see [`wcd_cell`]).
+    #[cfg(feature = "witness")]
+    born: u32,
     z: u32,
     damaged: bool,
     /// FBCON-DMG — the SOURCE-ROW band `[dmg_y0, dmg_y1)` of this window's surface that is known
@@ -287,7 +294,9 @@ impl Window {
             h: 0,
             stride: 0,
             surf: 0,
-            surf_len: 0,
+            surf_len: 0, run: 0, resizable: false, frame: (0, 0), frame_sc: 1, told: 0, pub_seq: 0,
+            #[cfg(feature = "witness")]
+            born: 0,
             scale: 1,
             z: 0,
             damaged: false,
@@ -1636,13 +1645,13 @@ fn present_banded(id: WinId, band: Option<(usize, usize)>, expect_owner: Option<
     let mut probe: Option<(usize, usize)> = None;
     // VUGMIN-B — is the presenting owner hidden? Read under the same guard that marks the row, so the
     // answer and the mark are taken against one table state.
-    let skip; #[cfg(all(target_arch = "x86_64", feature = "wc"))] let app_owner; // APPLAUNCH (B678): the presenting owner, for the first-present stamp below. ⚠ LINE-NEUTRAL fold.
+    let skip; let run; #[cfg(all(target_arch = "x86_64", feature = "wc"))] let app_owner; // APPLAUNCH (B678): the presenting owner, for the first-present stamp below. ⚠ LINE-NEUTRAL fold.
     // WPACE-PANEL — is this row exempt from the present pacer? Kernel furniture (the console, the
     // shell, the desktop — anything in the reserved owner band) and the compat row (owner 0)
     // composite on every present exactly as before; only ring-3 presents are panel-paced. Read in
     // the same table acquisition as the damage mark, like `skip`.
     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-    let pace_exempt;
+    let pace_exempt; #[cfg(all(target_arch = "x86_64", feature = "wc"))] let pace_epoch;
     // WPACE-TEXT — the shadow-refresh source, captured under the same table acquisition as the
     // damage mark: `(surf, stride, surf_len, sy0, sy1)`, where `[sy0, sy1)` is the band this
     // present declared, resolved by the same rule `damage_rows`/`damage_all` just applied. Read
@@ -1675,7 +1684,7 @@ fn present_banded(id: WinId, band: Option<(usize, usize)>, expect_owner: Option<
                     Some((y0, y1)) if y1 > y0 && y1 <= r.h => r.damage_rows(y0, y1),
                     _ => r.damage_all(),
                 }
-                r.presented = true;
+                r.presented = true; run = r.run; surface::pin(run); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { pace_epoch = pace_epoch_of((id as usize).wrapping_sub(1)); } // BIGWIN: the run is held from this TABLE section to this call's last read of it (`unpin` below)
                 // WPACE-TEXT — the resolved band, by the exact rule the damage mark above applied:
                 // a valid `[y0, y1)` inside the surface is itself; anything else is the whole box.
                 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
@@ -1736,7 +1745,7 @@ fn present_banded(id: WinId, band: Option<(usize, usize)>, expect_owner: Option<
     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
     if !pace_exempt {
         let (surf, stride, surf_len, sy0, sy1) = pace_src;
-        pace_shadow_refresh(id, surf, stride, surf_len, sy0, sy1, !pace_go);
+        pace_shadow_refresh(id, surf, stride, surf_len, sy0, sy1, !pace_go, pace_epoch, run);
     }
     #[cfg(feature = "witness")]
     if let Some((surf, surf_len)) = probe {
@@ -1764,7 +1773,7 @@ fn present_banded(id: WinId, band: Option<(usize, usize)>, expect_owner: Option<
     // row as static iff this counter has not moved since the last completed pass, so charging it
     // here — where the owner handed over a surface — is what makes `S` mean "damage with no attach
     // behind it" rather than "damage with no composite behind it".
-    crate::deadman::note_attach(id);
+    surface::unpin(run); crate::deadman::note_attach(id); // BIGWIN: the pacer's copy and WC-G's read are behind us
     if skip {
         #[cfg(feature = "witness")]
         {
@@ -2047,14 +2056,14 @@ pub fn pace_service() {
 /// WPACE-TEXT — the per-slot shadow buffers. All content access (fill and read) is under the
 /// per-slot lock, so a refresh can never realloc or write a buffer a pass is blitting from.
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-static PACE_SHADOW: SegVec<Mutex<alloc::vec::Vec<u8>>> =
-    SegVec::new(|| Mutex::new(alloc::vec::Vec::new())); #[cfg(all(target_arch = "x86_64", feature = "wc"))] static PACE_MIRROR: SegVec<Mutex<alloc::vec::Vec<u8>>> = SegVec::new(|| Mutex::new(alloc::vec::Vec::new())); #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))] static PACE_MIRROR_OOM: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))] static PACE_PIN_PROBES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))] static PACE_PIN_FREE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))] static PACE_PIN_CYC: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))] static PACE_WIN_CYC: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); // VUGPERF (flight 11, 2026-09-22) — THE PASS'S OWN COPY, AND WHY THE SHADOW ALONE WAS NOT ENOUGH. W5SPIN bounded the REFRESH side at 500 us and flight 11 then spent that bound 1695 times: `[wcser] PRESENT-BANDED SPIN site=2 … -> GAVE-UP` on shadows 6..12 (the seven vugs and nothing else — 386/183/302/450/146/127/101, summing to the 1695 total), each one immediately followed by `site=1 waited_us=0 -> RELEASED`, i.e. the band update waited the WHOLE budget, gave up, cleared the validity bit, and the next present re-created the shadow with a full-extent refill. The bound was not too small; the critical section was too wide. `composite_inner`'s `_shadow_pin` lives for the WHOLE per-window iteration — `verify_reference` + `wcg::begin` + `draw_window` -> `stage_window`'s per-band { `paint_window` (the ONLY reader of these bytes) + `beam::hold`'s beam wait + the BAR1 blit loop + `flush_rect` } + `wcg::end` + `stage_flush` + `band_flush` + `verify_window` — and flight 11's `[comp2] pass_us=139751 max_us=250007 compose_us=60954 present_us=32066 util_pct=97` says that iteration is ~14 ms per window, 28x the presenter's entire budget, of which only `compose_us` reads the shadow at all: the residual ~46.5 ms/pass is `beam::hold` spinning (`[wc-h] win=8 beamwaits=4336 beamwait_us=10766899` = 2.48 ms mean, `win=2 beammaxwait_us=62007`) and 32.1 ms is the BAR1 blit, neither of which touches a shadow byte. So the presenter could not have won: the beam wait ALONE exceeds 500 us by 5x, deterministically. THE FIX IS THE SECOND BUFFER. The pass copies the shadow into its own per-slot mirror under the shadow lock — one `surf_len` memcpy, 288x288x4 = 324 KiB for a vug — releases the shadow there, and composites (and checksums) from the mirror, which nothing but the serialized pass ever touches. The critical section stops being the pass and becomes the memcpy; the presenter's 500 us bound stops being a coin-flip. Memory is the SHELLWIN-OOM rule again, doubled and no worse: MAX_WINDOWS fallible `try_reserve` buffers (12 x 324 KiB = 3.9 MiB against the x86 256 MiB heap), and a decline falls back to the pre-fix wide pin — correct, slow, counted in `PACE_MIRROR_OOM`, never a torn glyph. It also STRENGTHENS WC-G/WC-D: their pre/post checksums now read a buffer no refresh can write, instead of one whose stability rested on holding the lock across the blit.
+static PACE_SHADOW: SegVec<Mutex<PaceBuf>> =
+    SegVec::new(|| Mutex::new(PaceBuf::NONE)); #[cfg(all(target_arch = "x86_64", feature = "wc"))] static PACE_MIRROR: SegVec<Mutex<PaceBuf>> = SegVec::new(|| Mutex::new(PaceBuf::NONE)); #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))] static PACE_MIRROR_OOM: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))] static PACE_PIN_PROBES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))] static PACE_PIN_FREE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))] static PACE_PIN_CYC: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))] static PACE_WIN_CYC: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); // VUGPERF (flight 11, 2026-09-22) — THE PASS'S OWN COPY, AND WHY THE SHADOW ALONE WAS NOT ENOUGH. W5SPIN bounded the REFRESH side at 500 us and flight 11 then spent that bound 1695 times: `[wcser] PRESENT-BANDED SPIN site=2 … -> GAVE-UP` on shadows 6..12 (the seven vugs and nothing else — 386/183/302/450/146/127/101, summing to the 1695 total), each one immediately followed by `site=1 waited_us=0 -> RELEASED`, i.e. the band update waited the WHOLE budget, gave up, cleared the validity bit, and the next present re-created the shadow with a full-extent refill. The bound was not too small; the critical section was too wide. `composite_inner`'s `_shadow_pin` lives for the WHOLE per-window iteration — `verify_reference` + `wcg::begin` + `draw_window` -> `stage_window`'s per-band { `paint_window` (the ONLY reader of these bytes) + `beam::hold`'s beam wait + the BAR1 blit loop + `flush_rect` } + `wcg::end` + `stage_flush` + `band_flush` + `verify_window` — and flight 11's `[comp2] pass_us=139751 max_us=250007 compose_us=60954 present_us=32066 util_pct=97` says that iteration is ~14 ms per window, 28x the presenter's entire budget, of which only `compose_us` reads the shadow at all: the residual ~46.5 ms/pass is `beam::hold` spinning (`[wc-h] win=8 beamwaits=4336 beamwait_us=10766899` = 2.48 ms mean, `win=2 beammaxwait_us=62007`) and 32.1 ms is the BAR1 blit, neither of which touches a shadow byte. So the presenter could not have won: the beam wait ALONE exceeds 500 us by 5x, deterministically. THE FIX IS THE SECOND BUFFER. The pass copies the shadow into its own per-slot mirror under the shadow lock — one `surf_len` memcpy, 288x288x4 = 324 KiB for a vug — releases the shadow there, and composites (and checksums) from the mirror, which nothing but the serialized pass ever touches. The critical section stops being the pass and becomes the memcpy; the presenter's 500 us bound stops being a coin-flip. Memory is the SHELLWIN-OOM rule again, doubled and no worse: MAX_WINDOWS fallible `try_reserve` buffers (12 x 324 KiB = 3.9 MiB against the x86 256 MiB heap), and a decline falls back to the pre-fix wide pin — correct, slow, counted in `PACE_MIRROR_OOM`, never a torn glyph. It also STRENGTHENS WC-G/WC-D: their pre/post checksums now read a buffer no refresh can write, instead of one whose stability rested on holding the lock across the blit.
 
 /// WPACE-TEXT — one bit per slot: the shadow holds a full copy of the surface as of some present
 /// boundary. Set only by [`pace_shadow_refresh`] after a whole-surface fill; cleared when the slot
 /// is re-issued (see [`create_inner`]), which covers every close path with one line.
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-static PACE_SHADOW_OK: SlotBits = SlotBits::new(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] static PACE_SHADOW_WEDGED: SlotBits = SlotBits::new(); #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))] static WPACE_SHDW_SPIN: SegVec<core::sync::atomic::AtomicU64> = SegVec::new(|| core::sync::atomic::AtomicU64::new(0)); #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))] static WPACE_SHDW_WEDGE: SegVec<core::sync::atomic::AtomicU64> = SegVec::new(|| core::sync::atomic::AtomicU64::new(0)); #[cfg(all(target_arch = "x86_64", feature = "wc"))] fn pace_shadow_acquire(slot: usize, site: u32) -> Option<MutexGuard<'static, alloc::vec::Vec<u8>, SpinRelax>> { use core::sync::atomic::Ordering::Relaxed; let bit = slot; /* WINDOWCAP-2: the slot IS the SlotBits index */ if let Some(g) = PACE_SHADOW.get(slot).try_lock() { if PACE_SHADOW_WEDGED.test(bit) { PACE_SHADOW_WEDGED.clear(bit); #[cfg(feature = "witness")] WPACE_SHDW_SPIN.get(slot).fetch_add(1, Relaxed); serial_println!(":: [wcser] PRESENT-BANDED SPIN site={} waited_us=0 on=shadow{} -> RELEASED ::", site, slot + 1); } return Some(g); } let hz = crate::arch::apic::tsc_hz(); let hz = if hz == 0 { 1_250_000_000u64 } else { hz }; let us = |dt: u64| dt.saturating_mul(1_000_000) / hz; let budget = if PACE_SHADOW_WEDGED.test(bit) { 0 } else { hz / 2_000 }; let t0 = crate::arch::now_cycles(); loop { core::hint::spin_loop(); if let Some(g) = PACE_SHADOW.get(slot).try_lock() { let us = us(crate::arch::now_cycles().saturating_sub(t0)); PACE_SHADOW_WEDGED.clear(bit); #[cfg(feature = "witness")] WPACE_SHDW_SPIN.get(slot).fetch_add(1, Relaxed); serial_println!(":: [wcser] PRESENT-BANDED SPIN site={} waited_us={} on=shadow{} -> RELEASED ::", site, us, slot + 1); return Some(g); } let waited = crate::arch::now_cycles().saturating_sub(t0); if waited >= budget { #[cfg(feature = "witness")] WPACE_SHDW_WEDGE.get(slot).fetch_add(1, Relaxed); if !PACE_SHADOW_WEDGED.set(bit) { serial_println!(":: [wcser] PRESENT-BANDED SPIN site={} waited_us={} on=shadow{} -> GAVE-UP ::", site, us(waited), slot + 1); } return None; } } } // W5SPIN (flight 10, three dead cores at `present_banded+0x462/+0x466`) — THE BOUND ON THE REFRESH-SIDE ACQUIRE. `pace_shadow_refresh`'s doc argued its `lock()` was "bounded" because "the only other holder is a composite pass blitting this same window's shadow". Metal falsified the premise, not the arithmetic: the pass pins the shadow across `draw_window` + WC-G/WC-D + the staged span-flush into the Kepler BAR1, which is milliseconds at best and, on a core PREEMPTED mid-pass, unbounded — and the gauges say the spinner IS the gate holder (the pass gauges are stamped by the holder and the gate is serial, so `win=10 phase=42 row=10` is c1's OWN breadcrumb while c1's rip is in this loop), i.e. the pass and the spinner are the SAME CORE and the pass can never be rescheduled behind a spinner that never yields. Then the 1.5 s steal declares that core DEAD and nothing ever resumes the pass, so the `MutexGuard` is never dropped and the byte stays 1 for the rest of the boot: every later present of that window spins forever and becomes the next dead core (c1 -> c2 -> c3 on flight 10). So: try once, then spin under a 500 us budget (`tsc_hz / 2_000`, with the same uncalibrated 1.25 GHz fallback `wcg::cycles_to_us` uses), and GIVE UP — the caller drops the window to the live-read path, which is the OOM degraded mode this block already documents and accepts. A give-up LATCHES the slot in `PACE_SHADOW_WEDGED`, and a latched slot takes the try-lock only (budget 0), so a genuinely dead holder costs one `cmpxchg` per present instead of 500 us; the first acquisition that succeeds clears the latch and says so. One line per TRANSITION, never per present: `RELEASED` when a spin (or a latched slot) actually got the lock, `GAVE-UP` once per latch. A healthy QEMU run never contends, so it prints neither and `[wpace] spin=0 wedge=0` is the positive reading.
+static PACE_SHADOW_OK: SlotBits = SlotBits::new(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] static PACE_SHADOW_WEDGED: SlotBits = SlotBits::new(); #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))] static WPACE_SHDW_SPIN: SegVec<core::sync::atomic::AtomicU64> = SegVec::new(|| core::sync::atomic::AtomicU64::new(0)); #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))] static WPACE_SHDW_WEDGE: SegVec<core::sync::atomic::AtomicU64> = SegVec::new(|| core::sync::atomic::AtomicU64::new(0)); #[cfg(all(target_arch = "x86_64", feature = "wc"))] fn pace_shadow_acquire(slot: usize, site: u32) -> Option<MutexGuard<'static, PaceBuf, SpinRelax>> { use core::sync::atomic::Ordering::Relaxed; let bit = slot; /* WINDOWCAP-2: the slot IS the SlotBits index */ if let Some(g) = PACE_SHADOW.get(slot).try_lock() { if PACE_SHADOW_WEDGED.test(bit) { PACE_SHADOW_WEDGED.clear(bit); #[cfg(feature = "witness")] WPACE_SHDW_SPIN.get(slot).fetch_add(1, Relaxed); serial_println!(":: [wcser] PRESENT-BANDED SPIN site={} waited_us=0 on=shadow{} -> RELEASED ::", site, slot + 1); } return Some(g); } let hz = crate::arch::apic::tsc_hz(); let hz = if hz == 0 { 1_250_000_000u64 } else { hz }; let us = |dt: u64| dt.saturating_mul(1_000_000) / hz; let budget = if PACE_SHADOW_WEDGED.test(bit) { 0 } else { hz / 2_000 }; let t0 = crate::arch::now_cycles(); loop { core::hint::spin_loop(); if let Some(g) = PACE_SHADOW.get(slot).try_lock() { let us = us(crate::arch::now_cycles().saturating_sub(t0)); PACE_SHADOW_WEDGED.clear(bit); #[cfg(feature = "witness")] WPACE_SHDW_SPIN.get(slot).fetch_add(1, Relaxed); serial_println!(":: [wcser] PRESENT-BANDED SPIN site={} waited_us={} on=shadow{} -> RELEASED ::", site, us, slot + 1); return Some(g); } let waited = crate::arch::now_cycles().saturating_sub(t0); if waited >= budget { #[cfg(feature = "witness")] WPACE_SHDW_WEDGE.get(slot).fetch_add(1, Relaxed); if !PACE_SHADOW_WEDGED.set(bit) { serial_println!(":: [wcser] PRESENT-BANDED SPIN site={} waited_us={} on=shadow{} -> GAVE-UP ::", site, us(waited), slot + 1); } return None; } } } // W5SPIN (flight 10, three dead cores at `present_banded+0x462/+0x466`) — THE BOUND ON THE REFRESH-SIDE ACQUIRE. `pace_shadow_refresh`'s doc argued its `lock()` was "bounded" because "the only other holder is a composite pass blitting this same window's shadow". Metal falsified the premise, not the arithmetic: the pass pins the shadow across `draw_window` + WC-G/WC-D + the staged span-flush into the Kepler BAR1, which is milliseconds at best and, on a core PREEMPTED mid-pass, unbounded — and the gauges say the spinner IS the gate holder (the pass gauges are stamped by the holder and the gate is serial, so `win=10 phase=42 row=10` is c1's OWN breadcrumb while c1's rip is in this loop), i.e. the pass and the spinner are the SAME CORE and the pass can never be rescheduled behind a spinner that never yields. Then the 1.5 s steal declares that core DEAD and nothing ever resumes the pass, so the `MutexGuard` is never dropped and the byte stays 1 for the rest of the boot: every later present of that window spins forever and becomes the next dead core (c1 -> c2 -> c3 on flight 10). So: try once, then spin under a 500 us budget (`tsc_hz / 2_000`, with the same uncalibrated 1.25 GHz fallback `wcg::cycles_to_us` uses), and GIVE UP — the caller drops the window to the live-read path, which is the OOM degraded mode this block already documents and accepts. A give-up LATCHES the slot in `PACE_SHADOW_WEDGED`, and a latched slot takes the try-lock only (budget 0), so a genuinely dead holder costs one `cmpxchg` per present instead of 500 us; the first acquisition that succeeds clears the latch and says so. One line per TRANSITION, never per present: `RELEASED` when a spin (or a latched slot) actually got the lock, `GAVE-UP` once per latch. A healthy QEMU run never contends, so it prints neither and `[wpace] spin=0 wedge=0` is the positive reading.
 
 /// WPACE-TEXT witness — shadow creations declined for want of heap. A nonzero count means some
 /// window is on the live-read (tearing-text) path; the wire says so instead of the operator's eyes.
@@ -2103,7 +2112,7 @@ fn pace_shadow_refresh(
     surf_len: usize,
     sy0: usize,
     sy1: usize,
-    create: bool,
+    create: bool, epoch: u32, run: usize,
 ) {
     use core::sync::atomic::Ordering::Relaxed;
     let slot = (id as usize).wrapping_sub(1);
@@ -2130,16 +2139,15 @@ fn pace_shadow_refresh(
     #[cfg_attr(not(feature = "witness"), allow(unused_variables))]
     let copied;
     if !valid {
-        if buf.len() < surf_len {
+        if run != 0 { if !pace_frames_pair(slot, run, surf, surf_len, epoch, &mut buf) { return; } } else if buf.len() < surf_len { // BIGWIN B6: a CREATE2 row's two copies are frames, asked once and taken here; a heap row grows as before
             // SHELLWIN-OOM — fallible, from present context. A decline leaves the window on the
             // live-read path: paced, correct, text may tear — strictly the pre-fix regime.
             let add = surf_len - buf.len();
-            #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _ct = crate::allocator::census::enter(crate::allocator::census::SHADOW); if buf.try_reserve(add).is_err() { // MEMLINE2 (B821): the shadow grow is tagged for the owner census. LINE-NEUTRAL fold, code first
+            #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _ct = crate::allocator::census::enter(crate::allocator::census::SHADOW); if !buf.grow(add) { // MEMLINE2 (B821): the shadow grow is tagged for the owner census. LINE-NEUTRAL fold, code first
                 #[cfg(feature = "witness")]
                 WPACE_SHDW_OOM.fetch_add(1, Relaxed);
                 return;
             }
-            buf.resize(surf_len, 0);
         }
         // First fill is the WHOLE extent, not the band: the pass reads any row the geometry
         // reaches, and a band-only fill would put the allocator's zeros on the panel for every
@@ -2147,8 +2155,9 @@ fn pace_shadow_refresh(
         unsafe {
             core::ptr::copy_nonoverlapping(surf as *const u8, buf.as_mut_ptr(), surf_len);
         }
-        PACE_SHADOW_OK.set(bit);
+        PACE_SHADOW_OK.set(bit); if !pace_same_epoch(slot, epoch) { PACE_SHADOW_OK.clear(bit); } // BIGWIN (condition 8): set, THEN read: a swap either ran before the read (cleared here) or clears the bit itself after it
         copied = true;
+    } else if !pace_same_epoch(slot, epoch) { return; // BIGWIN: these bytes are of a surface the row no longer shows
     } else {
         let off0 = (sy0.saturating_mul(stride)).min(surf_len).min(buf.len());
         let off1 = (sy1.saturating_mul(stride)).min(surf_len).min(buf.len());
@@ -2176,7 +2185,7 @@ fn pace_shadow_refresh(
 enum ShadowSrc {
     /// The row's `surf` was swapped onto the shadow; the guard pins that buffer for the whole
     /// blit and its bracketing witnesses. Composite from `r` unchanged.
-    Shadow(MutexGuard<'static, alloc::vec::Vec<u8>, SpinRelax>),
+    Shadow(MutexGuard<'static, PaceBuf, SpinRelax>),
     /// No shadow governs this window's pixels, and reading its LIVE surface is honest: an exempt
     /// row (furniture/compat — never paced, present-synchronous), a window that has never been
     /// coalesced (every composite of it runs inside its own present syscall, quiescent), or an
@@ -2218,10 +2227,10 @@ fn pace_shadow_source(r: &mut Window) -> ShadowSrc {
     // OOM-declined buffer (shorter than the extent) is the honest live degraded mode, not a
     // defer: the shadow bit is not set for it, so this branch is reached only if a valid shadow
     // is somehow undersized, which the sizing invariant forbids — treat it as live defensively.
-    if r.surf_len == 0 || g.len() < r.surf_len {
+    if r.surf_len == 0 || g.len() < r.surf_len || g.other(r.surf) {
         return ShadowSrc::Live;
     }
-    let mirrored = match PACE_MIRROR.get(slot).try_lock() { Some(mut m) => { let fit = m.len() >= r.surf_len || { let add = r.surf_len - m.len(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _ct = crate::allocator::census::enter(crate::allocator::census::SHADOW); if m.try_reserve(add).is_ok() { m.resize(r.surf_len, 0); true } else { false } }; if fit { unsafe { core::ptr::copy_nonoverlapping(g.as_ptr(), m.as_mut_ptr(), r.surf_len); } Some(m) } else { #[cfg(feature = "witness")] PACE_MIRROR_OOM.fetch_add(1, Relaxed); None } } None => None }; // VUGPERF — THE COPY, AND THE WHOLE OF THE CRITICAL SECTION. One `surf_len` memcpy out of the shadow into this slot's mirror, with both locks held for the length of that memcpy and nothing else. The mirror's `try_lock` cannot honestly contend — `COMP_GATE` serialises composite passes and no other site touches `PACE_MIRROR` — so a miss is a revenant or a steal, and both fall through to the pre-VUGPERF wide pin below rather than inventing a new failure mode. Sizing is `pace_shadow_refresh`'s argument verbatim (`surf_len`, the full mapped slot, because WC-G's checksums and cache maintenance read that length off whatever address they are handed), and the growth is FALLIBLE for `SHELLWIN-OOM`'s reason: a kernel that cannot afford the second buffer keeps the first and stays correct.
+    let mirrored = match PACE_MIRROR.get(slot).try_lock() { Some(mut m) => { let fit = m.len() >= r.surf_len || r.run == 0 && { /* BIGWIN: a pass never grows a frames row's mirror */ let add = r.surf_len - m.len(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _ct = crate::allocator::census::enter(crate::allocator::census::SHADOW); m.grow(add) }; if fit { unsafe { core::ptr::copy_nonoverlapping(g.as_ptr(), m.as_mut_ptr(), r.surf_len); } Some(m) } else { #[cfg(feature = "witness")] PACE_MIRROR_OOM.fetch_add(1, Relaxed); None } } None => None }; // VUGPERF — THE COPY, AND THE WHOLE OF THE CRITICAL SECTION. One `surf_len` memcpy out of the shadow into this slot's mirror, with both locks held for the length of that memcpy and nothing else. The mirror's `try_lock` cannot honestly contend — `COMP_GATE` serialises composite passes and no other site touches `PACE_MIRROR` — so a miss is a revenant or a steal, and both fall through to the pre-VUGPERF wide pin below rather than inventing a new failure mode. Sizing is `pace_shadow_refresh`'s argument verbatim (`surf_len`, the full mapped slot, because WC-G's checksums and cache maintenance read that length off whatever address they are handed), and the growth is FALLIBLE for `SHELLWIN-OOM`'s reason: a kernel that cannot afford the second buffer keeps the first and stays correct.
     match mirrored { Some(m) => { drop(g); #[cfg(feature = "witness")] PACE_PIN_CYC.fetch_add(crate::arch::now_cycles().saturating_sub(_t0), Relaxed); r.surf = m.as_ptr() as usize; ShadowSrc::Shadow(m) } None => { r.surf = g.as_ptr() as usize; ShadowSrc::Shadow(g) } } // VUGPERF — `drop(g)` IS THE FIX, and it is one token. Past it the shadow lock is free for the whole of `draw_window`, the beam wait, the BAR1 blit and the two read-back witnesses, so `pace_shadow_refresh`'s 500 us budget is measured against a memcpy instead of against a composite pass. `_t0` is taken before the shadow `try_lock` (not after the copy) so `PACE_PIN_CYC` is the TRUE hold — acquisition included — and `copy_us` on the `:: VUGPERF:` line is comparable with the `waited_us=` the presenter prints. The `None` arm keeps `ShadowSrc::Shadow(g)`'s old meaning exactly: the guard outlives this call and pins the shadow across the iteration, which is the regime the go-red restores.
 } #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))] fn pace_pin_probe(id: WinId, t0: u64) { use core::sync::atomic::Ordering::Relaxed; let slot = (id as usize).wrapping_sub(1); if slot >= slots() { return; } PACE_WIN_CYC.fetch_add(crate::arch::now_cycles().saturating_sub(t0), Relaxed); PACE_PIN_PROBES.fetch_add(1, Relaxed); if PACE_SHADOW.get(slot).try_lock().is_some() { PACE_PIN_FREE.fetch_add(1, Relaxed); } } #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))] pub fn vugprobe_selftest() { use core::sync::atomic::Ordering::Relaxed; static DONE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false); if DONE.swap(true, Relaxed) { return; } const OWNER: u64 = 0x5655_4750; const _: () = assert!(OWNER != 0 && !is_kernel_owner(OWNER)); const TRIES: usize = 8; let fb = *super::WRITER.lock(); if !fb.is_ready() { serial_println!(":: VUGPROBE: shadow-drive -> SKIP (framebuffer not ready) ::"); return; } let s = &raw const HT_SURF as usize; let len = core::mem::size_of_val(&HT_SURF); let id = create(OWNER, s, len, FIX_W as u32, FIX_H as u32, FIX_STRIDE as u32, b"vugp"); if id == WIN_NONE { serial_println!(":: VUGPROBE: shadow-drive -> SKIP (window table full) ::"); return; } let slot = (id as usize).wrapping_sub(1); composite(); let (mut paced, mut coalesced, mut lost) = (0u32, 0u32, false); for _ in 0..TRIES { match present_outcome(id) { Presented::Coalesced => { coalesced += 1; break; } Presented::Composited => paced += 1, _ => { lost = true; break; } } } let shadow = slot < slots() && PACE_SHADOW_OK.test(slot); if coalesced > 0 && shadow { composite(); } if info(id).is_some() { close(id); } composite(); serial_println!(":: VUGPROBE: shadow-drive win={} tries={} paced={} coalesced={} shadow={} lost={} bound=coalesced>=1,shadow :: {} ::", id, TRIES, paced, coalesced, shadow, lost, if coalesced > 0 && shadow && !lost { "PASS" } else { "FAIL" }); } // VUGPERF FIXTURE — **ASK THE LOCK, DO NOT TIME IT.** Run at the TAIL of the per-window composite iteration, past `draw_window`, the beam wait, the BAR1 blit and both read-back witnesses, on every window that composited from a shadow (`_shadow_pin.is_some()`). It try-locks that window's `PACE_SHADOW` and counts the answer. The verdict rests on this and not on `copy_us`, because this reading is DETERMINISTIC in both directions and needs no threshold: with the mirror the pass released the shadow inside `pace_shadow_source`, so the try-lock succeeds unless the owner happens to be mid-refresh; re-widen the critical section and the pass is ITSELF the holder, so the try-lock CANNOT succeed — `free=0`, every probe, on any host, at any speed. That is what makes this fixture scoreable under TCG, where the contention the arc exists to kill never reproduces (`[wpace] spin=0 wedge=0` is the healthy QEMU reading, which is why W5SPIN could only ever pin the census fields and not a value). `PACE_WIN_CYC` is charged from the same call so `copy_us`/`pass_us` are two readings of ONE population — the windows that were probed — rather than two spans that can disagree. The probe's own cost is one uncontended `cmpxchg` per window per pass. || VUGPROBE FIXTURE (B142) — **THE DRIVER THAT GIVES THE PROBE ABOVE A POPULATION.** VUGPERF shipped `pace_pin_probe` and its own gate never printed the verdict: `[wpace] coalesced=1` over a 248 s boot, the one shadowed window closed before a pass composited from it, so `probes=0` and the emitter was correctly silent — a fixture that SHIPPED UNSCORED, and a go-red that would have been vacuous on both trees. The population is missing because a shadow exists only for a window the pacer has COALESCED, and the QEMU ladder's windows present slowly and are torn down fast. This drives that shape on purpose and through the LIVE PATH ONLY: one ring-3-band row (`OWNER` is non-zero and outside the kernel band by const assertion, so `pace_admit` PACES it — a `KERNEL_OWNER_BASE` row like DMGOVLP's is exempt at the decision and could never coalesce), then `present_outcome` in a loop until one comes back `Coalesced`. The FIRST present claims the frame edge (`PACE_LAST_CYC` compare-exchange) and composites; the SECOND lands inside that same 16.667 ms frame and is coalesced, and coalescing is EXACTLY what calls `pace_shadow_refresh(.., create = !pace_go)` — so the shadow is created at a REAL present boundary by the real presenter, never by poking `PACE_SHADOW` or the validity bit. That distinction is the whole design: B121 records `winmenu::selftest` passing on every x86 boot through a seam the live path never calls, and a fixture that stamped the slot by hand would be that mistake again one band later. `TRIES` is 8 rather than 2 because the gap between the two presents is the first present's own composite pass (the stamp is taken BEFORE `composite()` in `present_banded`) and QEMU's TCG passes are `[comp2] pass_us=4265` mean with a 170 ms tail — one outlier costs a retry, not the boot. The bounding `composite()` before the loop drains every other row's damage so that first pass carries this 160x8 row and nothing else. Graded on `coalesced >= 1 && shadow` (the validity bit READ, not written), which is the precondition `pace_pin_probe` needs and the only thing this function can honestly assert about itself — the probe's own count is drained by `wpace_emit` on another cadence and is read there, on the `:: VUGPERF:` line, which now prints on every armed boot with `probes >= 1`. Self-cleaning: the row is closed and one more pass repaints the box it vacated.
 
@@ -2394,8 +2403,8 @@ fn move_to_inner(id: WinId, expect_owner: Option<u64>, x: usize, y: usize) -> Mo
                 let before = outer_box(r);
                 // Largest origin that keeps the whole window (content + chrome) on the panel; falls back
                 // to the minimum when the window is wider/taller than the panel.
-                let cw = r.w.saturating_mul(r.scale);
-                let ch = r.h.saturating_mul(r.scale);
+                let (cw, ch) = content_extent(r);
+                // (BIGWIN: the frame, when a drag holds one)
                 //
                 // MENUFIT — the LOWER bound carries the top reservation and the upper bound does
                 // not carry the bottom one, and the asymmetry is the point. Dragging a window down
@@ -2661,8 +2670,8 @@ pub fn close(id: WinId) -> bool {
         let mut t = table();
         match row_mut(&mut t, id) {
             Some(r) => {
-                let b = outer_box(r); #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] close_owed_clear(id); // CONTINUE-CLOSE-DRAIN (B1129): the owed-close hide ends in the TABLE section that frees the row (file tail). LINE-NEUTRAL append, code first
-                *r = Window::empty();
+                let b = outer_box(r); if r.run != 0 { pace_row_leaving(id); } #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] close_owed_clear(id); // CONTINUE-CLOSE-DRAIN (B1129): the owed-close hide ends in the TABLE section that frees the row (file tail). LINE-NEUTRAL append, code first
+                surface::heap_leaving(r); open_count(r, false); *r = Window::empty();
                 b
             }
             None => return false,
@@ -2673,14 +2682,14 @@ pub fn close(id: WinId) -> bool {
     #[cfg(feature = "witness")]
     wcn_forget(id);
     // F4 — same barrier as `close_owner`: this row's surface may be under an in-flight blit.
-    let barrier = DrainBarrier::drain();
+    let barrier = DrainBarrier::drain(); surface::heap_reap(); // SURFHOLD (SR10304): waited out, the row's heap surface is the owner's to free; given up, it stays held
     #[cfg(feature = "witness")]
     crate::census_println!("[wc-a] close win={}", id);
     // WC-J — reclaim the closed window's own box AND every box the re-tile takes from a survivor.
     // `erase` above only covers the first; without the second, closing one of several windows leaves a
     // full copy of each survivor standing at its previous tile for the rest of the boot.
     let (nv, moved) = place(WIN_NONE);
-    reclaim(&[vacated]); #[cfg(all(target_arch = "x86_64", feature = "wc"))] pool_trim(); // POOLTRIM (B845): the pools past live + 2 trimmed inside the barrier (no pass in flight). LINE-NEUTRAL append, code first
+    reclaim(&[vacated]); pace_reap(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] pool_trim(); // POOLTRIM (B845): the pools past live + 2 trimmed inside the barrier (no pass in flight). LINE-NEUTRAL append, code first
     reclaim(&moved[..nv]);
     // Re-open the barrier before recompositing — a composite under a raised barrier is a no-op.
     drop(barrier); close_flight_end(close_flight); // RETIREDRAIN (rmbp-ledger B1055): this close's flight ends with its drain (`close_drain_wait`, file tail). LINE-NEUTRAL append, code first
@@ -2755,12 +2764,12 @@ pub fn close_owner(owner_asid: u64) -> usize {
                     continue;
                 }
                 ids.push(r.id);
-                vacated.push(outer_box(r));
+                vacated.push(outer_box(r)); if r.run != 0 { pace_row_leaving(r.id); }
                 // WC-N — same slot-recycle reset as `close`. Under the table lock here because the
                 // row's id is only readable before the clear; `wcn_forget` is one relaxed store.
                 #[cfg(feature = "witness")]
                 wcn_forget(r.id);
-                *r = Window::empty();
+                surface::heap_leaving(r); open_count(r, false); *r = Window::empty();
                 n += 1;
             }
         }
@@ -2781,7 +2790,7 @@ pub fn close_owner(owner_asid: u64) -> usize {
     // and still be reading those surfaces. Raise the phase barrier and drain before returning: the
     // caller is about to unmap the ASID's memory, and today that would be a stale read, but under
     // WC-B's per-ASID surface mappings it becomes a kernel abort mid-blit.
-    #[cfg(all(target_arch = "x86_64", feature = "wc"))] winmemory::closed_rows(&ids[..n], &vacated[..n]); let barrier = DrainBarrier::drain(); // SMALLFIX7 (B501) — ⚠ SAME-LINE fold, line-NEUTRAL, CODE FIRST: the close trigger for every app row reaped here (the close disc, an exit); `closing` sat only in `close(id)`, so closing an app never saved its frame
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))] winmemory::closed_rows(&ids[..n], &vacated[..n]); let barrier = DrainBarrier::drain(); surface::heap_reap(); // SMALLFIX7 (B501) — ⚠ SAME-LINE fold, line-NEUTRAL, CODE FIRST: the close trigger for every app row reaped here (the close disc, an exit); `closing` sat only in `close(id)`, so closing an app never saved its frame
     #[cfg(feature = "witness")]
     serial_println!(
         "[wc-a] close_owner asid={:#x} closed={} ids={:?} refused={}",
@@ -2791,7 +2800,7 @@ pub fn close_owner(owner_asid: u64) -> usize {
     // backgrounded app reaches its exit with a window open, `clear_handle_row` lands here, and every
     // OTHER app's window is re-tiled by the `place` below. Same two sets, same treatment.
     let (nv, moved) = place(WIN_NONE);
-    reclaim(&vacated[..n]); #[cfg(all(target_arch = "x86_64", feature = "wc"))] pool_trim(); // POOLTRIM (B845): as in `close`. LINE-NEUTRAL append, code first
+    reclaim(&vacated[..n]); pace_reap(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] pool_trim(); // POOLTRIM (B845): as in `close`. LINE-NEUTRAL append, code first
     reclaim(&moved[..nv]);
     // Re-open the barrier before recompositing — a composite under a raised barrier is a no-op.
     drop(barrier);
@@ -2937,7 +2946,7 @@ pub fn info(id: WinId) -> Option<WindowInfo> {
         y: r.y,
         w: r.w,
         h: r.h,
-        scale: r.scale,
+        scale: r.scale, ext: content_extent(r),
         z: r.z,
         damaged: r.damaged,
     })
@@ -3805,6 +3814,11 @@ impl OccSnap {
             self.boxes.push(b);
             self.n += 1;
         }
+    }
+
+    /// WCD-RACED — is this the contention pardon of [`occluders_above`] (one box over everything) and not a reading?
+    fn pardoned(&self) -> bool {
+        self.boxes[..self.n].contains(&(0, 0, usize::MAX, usize::MAX))
     }
 
     /// Does any occluder box cover panel pixel `(x, y)`? A mismatching pixel that a higher window
@@ -4813,7 +4827,7 @@ fn owedtail_emit() {
     );
 }
 
-pub fn composite() { let _lag = crate::video::lag::pass(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _k2p = k2p::Flush; if let Some(term) = super::panel_refuse_term() { super::note_panel_write_refused(super::REFUSE_TIER_PASS, term, "wm::composite"); return; } #[cfg(target_arch = "aarch64")] if small_stack_declines() { return; } // PANELREFUSE Tier 1 — THE WHOLE PASS DECLINES once the machine is dying. Sited at the TOP OF THE FUNCTION, above the arch split on the two lines below, and that siting is the design's central finding rather than convenience: `composite_pass_half` calls `strip::compose_all` AFTER `composite_inner` returns, and the furniture (dock/menubar/crystal) reaches the glass through its OWN blocking `*WRITER.lock()` without ever consulting `panel_snapshot`. A refusal placed at `panel_snapshot` instead would therefore produce a PARTIAL PAINT — windows suppressed, furniture stamped across the panic backdrop — a screen state no boot has ever produced and no capture in the corpus describes. Refusing above the fork declines `composite_once` -> `composite_pass_half` -> `composite_inner` AND `strip::compose_all` in one place, on both arches: the non-x86 arm below is a bare `composite_once()` with no gate and no decline path of its own, so a check inside the x86 `COMP_GATE` block would leave aarch64 uncovered. It takes NO gate (this is before `COMP_GATE`), holds nothing, clears nothing, and deliberately does NOT set `COMP_PENDING` — nothing is coming to service the damage, and arming a re-drive on a dying machine is a futile wake, not tidiness. Damage stays on the table. LOCKFIX: two atomic loads, no acquire of any kind, so a refused pass cannot leak a hold into a preemption. ⚠ SAME-LINE fold, line-NEUTRAL — `wm.rs` is ~21k lines and a line added here would renumber every panic `Location` below it; the reviewing seat required that cost be CHOSEN, and this is the choice not to pay it. Idiom: `video/fbcon.rs`'s `⚠ SAME-LINE fold` markers. K2P (B671): `_k2p` prints the input-to-photon lines after the pass and its gate (file tail), same-line fold, code before the comment.
+pub fn composite() { let _surf = surface::PassEnd; let _lag = crate::video::lag::pass(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _k2p = k2p::Flush; if let Some(term) = super::panel_refuse_term() { super::note_panel_write_refused(super::REFUSE_TIER_PASS, term, "wm::composite"); return; } #[cfg(target_arch = "aarch64")] if small_stack_declines() { return; } // PANELREFUSE Tier 1 — THE WHOLE PASS DECLINES once the machine is dying. Sited at the TOP OF THE FUNCTION, above the arch split on the two lines below, and that siting is the design's central finding rather than convenience: `composite_pass_half` calls `strip::compose_all` AFTER `composite_inner` returns, and the furniture (dock/menubar/crystal) reaches the glass through its OWN blocking `*WRITER.lock()` without ever consulting `panel_snapshot`. A refusal placed at `panel_snapshot` instead would therefore produce a PARTIAL PAINT — windows suppressed, furniture stamped across the panic backdrop — a screen state no boot has ever produced and no capture in the corpus describes. Refusing above the fork declines `composite_once` -> `composite_pass_half` -> `composite_inner` AND `strip::compose_all` in one place, on both arches: the non-x86 arm below is a bare `composite_once()` with no gate and no decline path of its own, so a check inside the x86 `COMP_GATE` block would leave aarch64 uncovered. It takes NO gate (this is before `COMP_GATE`), holds nothing, clears nothing, and deliberately does NOT set `COMP_PENDING` — nothing is coming to service the damage, and arming a re-drive on a dying machine is a futile wake, not tidiness. Damage stays on the table. LOCKFIX: two atomic loads, no acquire of any kind, so a refused pass cannot leak a hold into a preemption. ⚠ SAME-LINE fold, line-NEUTRAL — `wm.rs` is ~21k lines and a line added here would renumber every panic `Location` below it; the reviewing seat required that cost be CHOSEN, and this is the choice not to pay it. Idiom: `video/fbcon.rs`'s `⚠ SAME-LINE fold` markers. K2P (B671): `_k2p` prints the input-to-photon lines after the pass and its gate (file tail), same-line fold, code before the comment.
     #[cfg(not(target_arch = "x86_64"))]
     comp_gate_pass(); // COMPGATE — NO LONGER A BARE PASS. The non-x86 arm now runs under this module's own gate: a second entrant on any core FOLDS (its damage stays on the table and is serviced by the holder's re-run) or WAITS bounded, and can never reach `draw_window`'s direct, unclipped, per-pixel front-buffer path. The gate, its preemption hold, its witnesses and its nested-present fixture are at the FILE TAIL — see the COMPGATE ledger there for the mechanism (`decl_lock=73` is same-core re-entrancy by construction, because `STAGE` is per core) and for why the hold is a switch decline rather than an interrupt mask. ⚠ SAME-LINE fold, line-NEUTRAL, on the identical argument the PANELREFUSE fold above states: `wm.rs` is ~25k lines and a line added here renumbers every panic `Location` below it. x86 is untouched — the arm below is byte-for-byte what it was.
     #[cfg(target_arch = "x86_64")]
@@ -5400,6 +5414,8 @@ fn cash_tail(owed: Owed) {
     // `CTRLWIT` is second-to-last: the ledger is closed, every guard the pass took has dropped, and a
     // serial line here cannot inflate `pass_us`. Spends itself on the first pass that finds a staged
     // buffer (see `physwit_once`); every pass after that is one relaxed load.
+    #[cfg(feature = "witness")]
+    surface::heap_hold_check();
     #[cfg(all(feature = "witness", target_arch = "x86_64"))]
     physwit_once(); #[cfg(all(feature = "witness", feature = "wc", target_arch = "x86_64"))] wcd_oom_latch_selftest(); #[cfg(all(feature = "witness", feature = "wc", target_arch = "x86_64"))] wcd_skip_latch_check(); #[cfg(all(feature = "witness", feature = "wc", target_arch = "x86_64"))] blitwire_selftest(); /* BLITWIRE (SO45) — ⚠ LINE-NEUTRAL fold, before this line's first `//`, and it rides THIS site for the reason the WCDFLOOD note below gives: the ledger is closed, every guard the pass took has dropped, and a serial line here cannot inflate `pass_us`. Self-one-shot, so every pass after the first is one relaxed load. It touches NO live counter — `blitwire_calc` and `blitwire_arm` are pure — so unlike WCDLATCH it has nothing to give back and cannot cost a neighbouring fixture an event, and it does NOT consume `BLITWIRE_SAID`: the latch on the wire stays armed for the real rollup. */ // WCDFLOOD (SO30) — ⚠ LINE-NEUTRAL append, before this line's first `//`. The WCDLATCH fixture rides an EXISTING call site rather than a new one in `arch/x86_64/syscall.rs`, which this brief does not name, and it rides THIS one for `physwit_once`'s own stated reason: the ledger is closed, every guard the pass took has dropped, and a serial line here cannot inflate `pass_us`. Self-one-shot, so every pass after the first is one relaxed load. IT DOES NOT RIDE THE x86 SELFTEST LADDER: folded onto the head of `dmgovlp_selftest` it cost that fixture its whole drag leg (`drag_evt=0 relay=0 narrow=0/12 adopt_stretch=0/4 -> FAIL` against a same-host baseline's `drag_evt=5 relay=3 narrow=3/12 adopt_stretch=4/4 -> PASS`), which is exactly the "no fixture between them can lose an event" rule that ladder's own comment states. Measured, then moved.
 }
@@ -6271,7 +6287,7 @@ fn composite_inner() -> CursorTail {
         #[cfg(feature = "witness")]
         let occ_pre = occ_excuse(rw.z, rw.id, &clip);
         #[cfg(feature = "witness")]
-        let wcd_ref = verify_reference(&fb, &rw, bands[i]);
+        let wcd_ref = { let pinned = rw.surf != rows[i].surf; verify_reference(&fb, &mut rw, bands[i], pinned) }; // WCD-FROZEN: may point `rw.surf` at the reference's own copy; `verify_window` puts it back
         // WC-G — bracket the blit. `begin` must be the last thing before `draw_window` and `end` the
         // first thing after it: the `blit`/`after` checksums mean "the surface as the copy found it"
         // and "as the copy left it", and anything inserted between them widens the interval they
@@ -6323,10 +6339,7 @@ fn composite_inner() -> CursorTail {
         {
             let r = &rw;
             if !r.compat && r.presented {
-                let bit = r.id as usize;
-                if wcd_ref.is_some()
-                    || !VERIFIED.test(bit)
-                {
+                if wcd_ref.is_some() || !wcd_verified(r) {
                     may_overlay = false;
                     if plan.is_some() {
                         CUR12_EXCL_UNVERIFIED.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
@@ -6403,7 +6416,7 @@ fn composite_inner() -> CursorTail {
         // meantime no longer matters: the reference was frozen before the blit.
         #[cfg(feature = "witness")]
         if let Some(vr) = wcd_ref {
-            verify_window(&fb, &rw, vr, &clip, &occ_pre);
+            verify_window(&fb, &mut rw, vr, &clip, &occ_pre);
         }
         // WC-N — pixels on glass for this window id. The only writer of `comp`.
         // WCN-CAUSE — `!seed[i]` is the cause: this row was not dirty at the table snapshot, so the
@@ -6696,7 +6709,7 @@ fn tail_of(disturbed: bool, session: bool, deferred: bool) -> CursorTail {
 #[allow(unused_variables)]
 fn verify_window(
     fb: &super::FrameBuffer,
-    r: &Window,
+    drawn: &mut Window,
     vr: VerifyRef,
     clip: &OccClip,
     occ_before: &OccSnap,
@@ -6722,7 +6735,8 @@ fn verify_window(
     }
     let _wcd_clock = WcdClock(crate::arch::now_cycles());
     let info = fb.info();
-    let VerifyRef { row0, row1, cols, banded, cksum_pre, want, step, running,
+    let r: &Window = &*drawn;
+    let VerifyRef { row0, row1, cols, banded, cksum_pre, want, want_row0, want_cols, live_surf, step, running,
         seq,
         // ARCH-PARITY (rmbp-7) — the arch term is KEPT here: this is the read-back CHUNKING, not the
         // battery. See the ledger at `let chunked` in [`verify_window`] for what the interlock buys and
@@ -6827,12 +6841,30 @@ fn verify_window(
         }
     };
 
+    // ### WCD-EDGE — the window's own edge is laid over the content
+    // `desktop::edge_paint` (WINEDGE B659) runs after the content upscale and owns the box's outermost column on each
+    // side and its last row, which with `BORDER()` = 0 are content pixels. Such a pixel holding the edge's ink is not the
+    // blit's to answer: counted in `edge=`, charged nowhere. `edge_owns` is `edge_paint`'s own box and spans; an edge pixel
+    // holding anything but the ink or the content is still charged.
+    let on_edge = |x: usize, y: usize, got: u32| -> bool {
+        #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+        return got == desktop::edge_ink() && desktop::edge_owns(r, x, y);
+        #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+        {
+            let _ = (x, y, got);
+            false
+        }
+    };
+
     // WCD-CHUNK — `r1` is the one-past-last row THIS invocation may walk, and `bounded` arms the
     // time stop. The first read-back runs bounded and reports how far it actually got (`rows_done`);
     // the second re-walks EXACTLY those rows unbounded, so the two passes always adjudicate the same
     // rect. On every build without the chunking — the knob off, or no panel-write interlock to bank a
     // partial verdict against — `bounded` is dead and `rows_done == r1` by construction, so the
     // closure is the old whole-range walk, byte for byte.
+    // WCD-RACED — was the row still in place right after a walk read its first bad pixel? Then nobody had taken that pixel
+    // yet and it is the blit's, whatever happens to the window later in the walk (one took a second under a closing BIG).
+    let held_at_bad = core::cell::Cell::new(false);
     let pass = |fb: &super::FrameBuffer, r1: usize, bounded: bool| {
         // ARCH-PARITY (rmbp-7) — the arch term is KEPT here: this is the read-back CHUNKING, not the
         // battery. See the ledger at `let chunked` in [`verify_window`] for what the interlock buys and
@@ -6846,6 +6878,7 @@ fn verify_window(
         // AR's arrow arrived in the gap between them.
         let sprite_enter = super::cursor::live_box_relaxed();
         let mut sprite_px = 0usize;
+        let mut edge = 0usize;
         let mut checked = 0usize;
         let mut bad = 0usize;
         let mut moved = 0usize;
@@ -6894,7 +6927,7 @@ fn verify_window(
             let col0 = if step == 1 { 0 } else { row % step };
             let mut col = col0;
             while col < cols {
-                let want = want[(row - row0) * cols + col];
+                let want = want[(row - want_row0) * want_cols + col] & 0x00FF_FFFF;
                 for sy in 0..r.scale {
                     let dy = r.y + row * r.scale + sy;
                     for sx in 0..r.scale {
@@ -6908,7 +6941,9 @@ fn verify_window(
                         if got != 0 {
                             nonzero += 1;
                         }
-                        if got != want {
+                        if got != want && on_edge(dx, dy, got) {
+                            edge += 1;
+                        } else if got != want {
                             // WCD-PRE — attribute before charging. The re-read costs nothing on a clean
                             // blit, which never gets here.
                             if source_px(row, col) != want {
@@ -6934,6 +6969,9 @@ fn verify_window(
                                 } else {
                                     if bad == 0 {
                                         first = (dx, dy, got, want);
+                                        if verify_row_now(r) == RowNow::Held {
+                                            held_at_bad.set(true);
+                                        }
                                     }
                                     bad += 1;
                                 }
@@ -6944,7 +6982,7 @@ fn verify_window(
                 col += step;
             }
         }
-        (rows_done, checked, bad, moved, nonzero, first, first_moved, occluded, sprite_px)
+        (rows_done, checked, bad, moved, nonzero, first, first_moved, occluded, sprite_px, edge)
     };
 
     // WCD-CHUNK — `chunked` selects the stage-2 CUMULATIVE machinery only (the resume cursor, the
@@ -7011,8 +7049,9 @@ fn verify_window(
     // feeds the banking arm; `true` here is what arms the time stop for stage 1 as well (dead on
     // every build without the chunking, where `pass` ignores its `bounded` argument).
     let row1_ask = row1;
-    let (rows_done, checked, bad_cache, moved_cache, nonzero, first_cache, firstmv_cache, occ_cache, spr_cache) =
+    let (rows_done, checked, bad_cache, moved_cache, nonzero, first_cache, firstmv_cache, occ_cache, spr_cache, edge_cache) =
         pass(fb, row1, true);
+    let charged = held_at_bad.get() && moved_cache == 0; // `held_at_bad`, first walk
     // WCD-CHUNK — from here on, `row1` IS the rows the first pass actually walked: the invalidate,
     // the second pass, the `band=` field, the interlock rect and the cursor all describe the chunk,
     // not the ask. A no-op rebind on every build without the chunking (`rows_done == row1` there).
@@ -7047,8 +7086,11 @@ fn verify_window(
     }
     let ram_indep = cfg!(target_arch = "aarch64");
 
-    let (_, _, bad_ram, moved_ram, _, first_ram, firstmv_ram, occ_ram, spr_ram) =
+    let (_, _, bad_ram, moved_ram, _, first_ram, firstmv_ram, occ_ram, spr_ram, edge_ram) =
         pass(fb, row1, false);
+    // WCD-FROZEN — the last read of the copy is behind us; from here `r` is the row with its own surface again.
+    drawn.surf = live_surf;
+    let r: &Window = &*drawn;
     // `cksum` is the `[wc-c]` FNV over the SOURCE slot, carried here so a verdict is content-aware: without
     // it a blank surface blitted faithfully onto a blank rect is a PASS indistinguishable from a verified
     // crystal. `nonzero` is the same question asked of the DESTINATION. `cksum_pre` is the same FNV taken at
@@ -7070,6 +7112,7 @@ fn verify_window(
     // The worse of the two passes: a pixel whose reference moved during EITHER read-back is unadjudicated,
     // and taking the max keeps a single moving pixel from being averaged out of the line.
     let moved = moved_cache.max(moved_ram);
+    let charged = charged || held_at_bad.get() && moved == 0; // and the second
     // GR21/WCD-OCC — the worse of the two passes, same rule as `moved`: a pixel excused as occluded
     // in EITHER read-back is unadjudicated by the console's blit, and the max keeps a single such
     // pixel visible on the line. `ok` is UNCHANGED — occluded pixels were never charged to `bad`, so
@@ -7079,6 +7122,7 @@ fn verify_window(
     // reason: AR's arrow was over the rect for exactly ONE of the two read-backs, so a min (or either
     // pass alone) would report zero for a boot whose FAIL the sprite caused.
     let sprite_px = spr_cache.max(spr_ram);
+    let edge = edge_cache.max(edge_ram);
     let ok = bad_cache == 0 && bad_ram == 0;
     let live = ok && moved > 0;
     let first = if bad_cache > 0 { first_cache } else { first_ram };
@@ -7113,6 +7157,70 @@ fn verify_window(
     );
     // WMPAR — arch-neutral now: `panel_stable` reads the FILL ring only, which every arch has.
     let stable = panel_stable(seq, seq_end, vrect);
+    // ### WCD-RACED (SR10304) — was there still something to judge?
+    // `close`, `move_to` and `minimise` change the row under TABLE FIRST and wait this pass out SECOND
+    // (`DrainBarrier`). In between, the desktop layer reads the table, no longer finds this window there, and rightly
+    // paints the background over its old box while the read-back is still walking it (`desk=57->58`, `got=` the
+    // desktop colour, `moved=0`). So before a mismatch is charged, the row is looked up again, after the last probe:
+    // whoever took the pixels had changed the row before it read the table, so the change is visible here. A desktop
+    // write over a row that is still in place stays a FAIL. The two other passes that judged nothing sound: a source
+    // that moved under a reference that is not the blit's own copy, and an excuse set that was the contention pardon
+    // (one box over the whole panel) when it excused a pixel; that one printed PASS over a planted pixel.
+    let pardon = occluded > 0 && (occ_before.pardoned() || occ_after.pardoned());
+    if !ok || pardon {
+        let now = verify_row_now(r);
+        let cause = match now {
+            _ if charged => None,
+            RowNow::Gone => Some("row-gone"),
+            RowNow::Changed => Some("row-changed"),
+            _ if pardon => Some("table-busy"),
+            _ if moved > 0 => Some("source"),
+            RowNow::Busy => Some("table-busy"),
+            RowNow::Held => None,
+        };
+        if let Some(cause) = cause {
+            // One re-read per window; a closed window has nothing left to read. The verdict is handed back and the whole
+            // box damaged BEFORE the line is printed, so `reread=yes` says a pass is owed (`service_damage` takes it if
+            // the owner never presents again) and not merely wished for: a table contended for every try leaves the
+            // window closed with no verdict, `reread=no`, which the specs forbid.
+            wcd_release(wi, r.born, running);
+            let first_race = now != RowNow::Gone
+                && WCD_RACES.get(wi).fetch_add(1, core::sync::atomic::Ordering::Relaxed) == 0;
+            let live = verify_table(|t| match row_mut(t, r.id) {
+                Some(q) if q.born == r.born => {
+                    if first_race {
+                        q.damage_all();
+                    }
+                    true
+                }
+                _ => false,
+            });
+            // Closed since the lookup above counts as closed, not as a window left without its verdict.
+            let gone = now == RowNow::Gone || live == Some(false);
+            let cause = if gone { "row-gone" } else { cause };
+            let again = first_race && live == Some(true);
+            let sealed = !again && !gone && wcd_seal(wi, r.born, wcd_resting(running));
+            // No pixel to name when the only mismatches were excused ones.
+            let fst = FirstFmt(if !ok { Some(first) } else if moved > 0 { Some(first_moved) } else { None });
+            crate::census_println!(
+                "[wc-d] verify win={} surf={}x{} band={} scale={}x at ({},{}) panel={}x{} checked={}{} bad_cache={} bad_ram={} ram_indep={} moved={} sprite_px={} edge={} nonzero={} occluded={} occ={}/{} first={} fills={}->{} fact={}/{} desk={}->{} dact={}/{} cause={} reread={} -> RACED",
+                r.id, r.w, r.h, band, r.scale, r.x, r.y, info.width, info.height,
+                checked, coverage, bad_cache, bad_ram, yn(ram_indep), moved, sprite_px, edge, nonzero,
+                occluded, occ_before.count(), occ_after.count(), fst,
+                seq.fills, seq_end.fills, seq.fill_active, seq_end.fill_active,
+                seq.desk, seq_end.desk, seq.desk_active, seq_end.desk_active,
+                cause, yn(again)
+            );
+            #[cfg(feature = "wcg-paygo")]
+            if sealed {
+                let (since_ms, clock, _) = super::wcg::paygo_clock();
+                wcd_paygo_note(r.id, wi, "sealed", "UNPAID", since_ms, clock, None);
+            }
+            let _ = sealed;
+            verify_repair(fb, r);
+            return;
+        }
+    }
     // WCD-TEARDOWN — THE ABORT TEST, and the `moved > 0` arm is not decoration.
     //
     // The first cut fired on `!ok` alone and had a hole big enough to swallow the very defect it was
@@ -7143,9 +7251,9 @@ fn verify_window(
         let retry = aborts <= WCD_ABORT_MAX;
         let fst = if bad_cache > 0 || bad_ram > 0 { first } else { first_moved };
         crate::census_println!(
-            "[wc-d] verify win={} surf={}x{} band={} scale={}x at ({},{}) panel={}x{} checked={}{} bad_cache={} bad_ram={} ram_indep={} moved={} sprite_px={} nonzero={} occluded={} occ={}/{} cksum={:#018x} first=({},{}) got={:#08x} want={:#08x} rect={}x{}+{}+{} fills={}->{} fact={}/{} desk={}->{} dact={}/{} aborts={}/{} retry={} -> SKIP (teardown)",
+            "[wc-d] verify win={} surf={}x{} band={} scale={}x at ({},{}) panel={}x{} checked={}{} bad_cache={} bad_ram={} ram_indep={} moved={} sprite_px={} edge={} nonzero={} occluded={} occ={}/{} cksum={:#018x} first=({},{}) got={:#08x} want={:#08x} rect={}x{}+{}+{} fills={}->{} fact={}/{} desk={}->{} dact={}/{} aborts={}/{} retry={} -> SKIP (teardown)",
             r.id, r.w, r.h, band, r.scale, r.x, r.y, info.width, info.height,
-            checked, coverage, bad_cache, bad_ram, yn(ram_indep), moved, sprite_px, nonzero,
+            checked, coverage, bad_cache, bad_ram, yn(ram_indep), moved, sprite_px, edge, nonzero,
             occluded, occ_before.count(), occ_after.count(), cksum(),
             // WCD-TEARDOWN — the mismatching pixel from whichever arm actually fired. `bad` writes
             // `first`, `moved` writes `first_moved`, and printing the wrong one is how the first cut
@@ -7159,14 +7267,14 @@ fn verify_window(
         if retry {
             // Hand the verdict back AFTER the print, so the line and the release cannot be separated
             // by a composite on another core that re-admits and prints between them.
-            wcd_release(wi, running);
+            wcd_release(wi, r.born, running);
         } else {
             // Budget spent: stop re-reading the glass, and close the window LOUDLY. `retry=no` above
             // says the window will not be verified again; under PAYGO the battery ALSO has to say it
             // closed, or a reader following `[wc-d] paygo` sees a window that reached `taken=2`
             // without ever emitting a terminal line — sealed and silent on the one wire that tracks
             // the battery. `-> UNPAID` and not `-> PAID`: the coverage was never bought.
-            wcd_seal(wi);
+            wcd_seal(wi, r.born, running);
             #[cfg(feature = "wcg-paygo")]
             {
                 let (since_ms, clock, _) = super::wcg::paygo_clock();
@@ -7175,26 +7283,7 @@ fn verify_window(
         }
         // The repair redraw still runs: this window's pixels were overwritten under us, and putting
         // them back is exactly what it is for.
-        let focus = focus_asid();
-        draw_window(
-            fb,
-            r,
-            focus != 0 && focus == r.owner_asid,
-            None,
-            false,
-            false,
-            None,
-            // WC-K3 — the repair redraw is a blit like any other and must not publish a pixel a
-            // higher window owns; no pass snapshot here, so the set is taken live.
-            //
-            // REVIEW (NIT 7) — AND IT CAN LEGITIMATELY NO-OP. If a higher window now buries this one
-            // outright, `draw_window` returns without writing, which is the correct repair: every
-            // pixel WC-D found overwritten belongs to that window, and repainting them would be the
-            // bleed this arc removes. The verdict is already sealed by here (`retry=no` on the
-            // `bad`/`moved` arm, or the `live` label) and nothing re-reads the glass afterwards, so
-            // no instrument mistakes the no-op for a repair that happened.
-            &occ_clip_live(r, fb.info().width, fb.info().height),
-        );
+        verify_repair(fb, r);
         return;
     }
     // WCD-CHUNK — bank this chunk, and decide whether it CLOSES the box.
@@ -7224,8 +7313,8 @@ fn verify_window(
     // battery. See the ledger at `let chunked` in [`verify_window`] for what the interlock buys and
     // why deleting the term would bank partial verdicts with the protection removed.
     #[cfg(all(target_arch = "x86_64", feature = "wcg-paygo"))]
-    let (checked, nonzero, occluded, sprite_px, moved, live, stable, band) = if !chunked {
-        (checked, nonzero, occluded, sprite_px, moved, live, stable, band)
+    let (checked, nonzero, occluded, sprite_px, edge, moved, live, stable, band) = if !chunked {
+        (checked, nonzero, occluded, sprite_px, edge, moved, live, stable, band)
     } else {
         use core::sync::atomic::Ordering::Relaxed;
         let hold_us =
@@ -7239,16 +7328,19 @@ fn verify_window(
         let acc_nonzero = WCD_ACC_NONZERO.get(wi).fetch_add(nonzero as u32, Relaxed) + nonzero as u32;
         let acc_occ = WCD_ACC_OCC.get(wi).fetch_add(occluded as u32, Relaxed) + occluded as u32;
         let acc_spr = WCD_ACC_SPRITE.get(wi).fetch_add(sprite_px as u32, Relaxed) + sprite_px as u32;
+        let acc_edge = WCD_ACC_EDGE.get(wi).fetch_add(edge as u32, Relaxed) + edge as u32;
         let acc_mov = WCD_ACC_MOVED.get(wi).fetch_add(moved as u32, Relaxed) + moved as u32;
         if ok {
             // Clean (or merely moved-under) chunk: the cursor moves. Progress also re-arms the
             // service taker's liveness bound — [`PAYGO_SVC_TRIES`] caps marks WITHOUT progress (its
             // anti-wedge purpose), and a battery that now takes a box in tens of chunks would
             // exhaust a fixed cap of 16 while doing exactly what it was asked to.
-            WCD_CUR.get(wi).store(row1 as u32, Relaxed);
+            if WCD_STATE.get(wi).load(Relaxed) == wcd_cell(r.born, running) { // WCD-TENANT: not the next window's cursor
+                WCD_CUR.get(wi).store(row1 as u32, Relaxed);
+            }
             PAYGO_SVC_TRIES.get(wi).store(0, Relaxed);
             if row1 < full_rows {
-                wcd_release(wi, running);
+                wcd_release(wi, r.born, running);
                 return;
             }
             // The closing chunk: the verdict line carries the whole battery's sums, and covers the
@@ -7258,6 +7350,7 @@ fn verify_window(
                 acc_nonzero as usize,
                 acc_occ as usize,
                 acc_spr as usize,
+                acc_edge as usize,
                 acc_mov as usize,
                 acc_mov > 0,
                 stable && WCD_ACC_UNSTABLE.get(wi).load(Relaxed) == 0,
@@ -7265,7 +7358,7 @@ fn verify_window(
             )
         } else {
             // FAIL: chunk-local numbers, chunk-local band — the defect's own rows.
-            (checked, nonzero, occluded, sprite_px, moved, live, stable, band)
+            (checked, nonzero, occluded, sprite_px, edge, moved, live, stable, band)
         }
     };
     if live {
@@ -7280,9 +7373,9 @@ fn verify_window(
         // aarch64 has no interlock and its line must stay byte-identical to the pre-interlock wire.~~
         // DESKHALF — ONE emission now, both arches; the twin's slot is below.
         crate::census_println!(
-            "[wc-d] verify win={} surf={}x{} band={} scale={}x at ({},{}) panel={}x{} checked={}{} bad_cache={} bad_ram={} ram_indep={} moved={} sprite_px={} nonzero={} occluded={} occ={}/{} cksum={:#018x} cksum_pre={:#018x} fills={}->{} fact={}/{} desk={}->{} dact={}/{} -> LIVE (unverifiable)",
+            "[wc-d] verify win={} surf={}x{} band={} scale={}x at ({},{}) panel={}x{} checked={}{} bad_cache={} bad_ram={} ram_indep={} moved={} sprite_px={} edge={} nonzero={} occluded={} occ={}/{} cksum={:#018x} cksum_pre={:#018x} fills={}->{} fact={}/{} desk={}->{} dact={}/{} -> LIVE (unverifiable)",
             r.id, r.w, r.h, band, r.scale, r.x, r.y, info.width, info.height,
-            checked, coverage, bad_cache, bad_ram, yn(ram_indep), moved, sprite_px, nonzero,
+            checked, coverage, bad_cache, bad_ram, yn(ram_indep), moved, sprite_px, edge, nonzero,
             occluded, occ_before.count(), occ_after.count(), cksum(), cksum_pre,
             seq.fills, seq_end.fills, seq.fill_active, seq_end.fill_active,
             seq.desk, seq_end.desk, seq.desk_active, seq_end.desk_active
@@ -7309,9 +7402,9 @@ fn verify_window(
         // exposure visible.
         // DESKHALF — ONE emission now, both arches; the twin's slot is below.
         crate::census_println!(
-            "[wc-d] verify win={} surf={}x{} band={} scale={}x at ({},{}) panel={}x{} checked={}{} bad_cache=0 bad_ram=0 ram_indep={} moved={} sprite_px={} nonzero={} occluded={} occ={}/{} cksum={:#018x} first=none fills={}->{} fact={}/{} desk={}->{} dact={}/{} stable={} -> PASS",
+            "[wc-d] verify win={} surf={}x{} band={} scale={}x at ({},{}) panel={}x{} checked={}{} bad_cache=0 bad_ram=0 ram_indep={} moved={} sprite_px={} edge={} nonzero={} occluded={} occ={}/{} cksum={:#018x} first=none fills={}->{} fact={}/{} desk={}->{} dact={}/{} stable={} -> PASS",
             r.id, r.w, r.h, band, r.scale, r.x, r.y, info.width, info.height,
-            checked, coverage, yn(ram_indep), moved, sprite_px, nonzero,
+            checked, coverage, yn(ram_indep), moved, sprite_px, edge, nonzero,
             occluded, occ_before.count(), occ_after.count(), cksum(),
             seq.fills, seq_end.fills, seq.fill_active, seq_end.fill_active,
             seq.desk, seq_end.desk, seq.desk_active, seq_end.desk_active, yn(stable)
@@ -7337,9 +7430,9 @@ fn verify_window(
         // has deliberately declined to abort on.
         // DESKHALF — ONE emission, and THIS is the arm the port was for; see below.
         crate::census_println!(
-            "[wc-d] verify win={} surf={}x{} band={} scale={}x at ({},{}) panel={}x{} checked={}{} bad_cache={} bad_ram={} ram_indep={} moved={} sprite_px={} nonzero={} occluded={} occ={}/{} cksum={:#018x} first=({},{}) got={:#08x} want={:#08x} fills={}->{} fact={}/{} desk={}->{} dact={}/{} -> FAIL",
+            "[wc-d] verify win={} surf={}x{} band={} scale={}x at ({},{}) panel={}x{} checked={}{} bad_cache={} bad_ram={} ram_indep={} moved={} sprite_px={} edge={} nonzero={} occluded={} occ={}/{} cksum={:#018x} first=({},{}) got={:#08x} want={:#08x} fills={}->{} fact={}/{} desk={}->{} dact={}/{} -> FAIL",
             r.id, r.w, r.h, band, r.scale, r.x, r.y, info.width, info.height,
-            checked, coverage, bad_cache, bad_ram, yn(ram_indep), moved, sprite_px, nonzero,
+            checked, coverage, bad_cache, bad_ram, yn(ram_indep), moved, sprite_px, edge, nonzero,
             occluded, occ_before.count(), occ_after.count(), cksum(),
             first.0, first.1, first.2, first.3,
             seq.fills, seq_end.fills, seq.fill_active, seq_end.fill_active,
@@ -7356,7 +7449,7 @@ fn verify_window(
     }
     // WC-D/PAYGO — the battery's terminal line, emitted right behind the verdict that closed it. `step ==
     // 1` is "this pass ran at full HORIZONTAL coverage", and `full` adds "and reached the box's last
-    // row" — the pair is exactly the condition `wcd_commit` seals `VERIFIED_FULL` on, so the two cannot
+    // row" — the pair is exactly the condition `wcd_commit` closes the battery on, so the two cannot
     // disagree about whether the window still owes a verdict. A sampled pass prints nothing here — its
     // `coverage=lattice16` marker already says what it was, and the `state=waiting` census will speak
     // from the first composite this window is declined on.
@@ -7365,7 +7458,7 @@ fn verify_window(
     // narrower than the step) whose STAGE-1 walk the time stop CUT short. Sealing it would close the
     // battery over rows it never adjudicated (`coverage=full band=0..3 -> PASS` then `-> PAID`, the
     // terminal-over-partial the module forbids). Instead it commits as a first verdict — no
-    // `VERIFIED_FULL`, no `-> PAID` — and stage 2's cursor walk buys the rest. An uncollapsed stage-1
+    // `WCD_ST_DONE`, no `-> PAID` — and stage 2's cursor walk buys the rest. An uncollapsed stage-1
     // pass runs `step > 1` and already commits non-terminally, so this only ever fires for the collapse;
     // a stage-2 pass reaches here only after its cursor closed the box (`row1 < full_rows` returns
     // early), so `running == WCD_ST_FIRST_RUN` keeps it out. Geometrically near-unreachable (a rect
@@ -7373,45 +7466,85 @@ fn verify_window(
     // WC-D — the verdict is published; advance the window and set the flags the rest of the module
     // reads. After the print, so a `[wc-a]`-ordering reader sees verdict-then-transition.
     let full = !(clipped && running == WCD_ST_FIRST_RUN && step == 1);
-    wcd_commit(wi, running, step, full);
+    let _committed = wcd_commit(wi, r.born, running, step, full);
     #[cfg(feature = "wcg-paygo")]
-    if step == 1 && full {
+    if _committed && step == 1 && full {
         wcd_complete(r.id, wi);
     }
 
-    // Restore what the `IVAC` may have dropped: redraw the window and re-run its flush. In a correct build
-    // this is a no-op repaint; in a broken one it is what keeps the diagnostic from being destructive.
-    // FOCUS-HL: ONE snapshot, as `composite_inner` takes. Reading the atomic twice in a single expression
-    // could straddle a focus change and evaluate the two halves against different owners.
-    let focus = focus_asid();
-    // CURSOR-3: `None` — this redraw exists to put the window's OWN pixels back after the invalidate,
-    // and it runs on the one pass whose read-back forbade the overlay in the first place.
-    // CURSOR-7: `bracketed = false`, conservatively. This redraw does not know the enclosing pass's
-    // `disturbed`, and the safe direction is to assume nothing owes the sprite a repaint: a live arrow
-    // under these rows then arms the tail repair. The cost of being wrong is one spurious whole-sprite
-    // repaint on the one-shot verify pass per window; the cost of the other guess is an erased arrow.
-    // FBCON-DMG: `None` — the WHOLE box. This is a REPAIR of whatever the invalidate above dropped,
-    // not a present of what a caller declared changed, so it has no band and must not borrow one.
-    draw_window(
-            fb,
-            r,
-            focus != 0 && focus == r.owner_asid,
-            None,
-            false,
-            false,
-            None,
-            // WC-K3 — the repair redraw is a blit like any other and must not publish a pixel a
-            // higher window owns; no pass snapshot here, so the set is taken live.
-            //
-            // REVIEW (NIT 7) — AND IT CAN LEGITIMATELY NO-OP. If a higher window now buries this one
-            // outright, `draw_window` returns without writing, which is the correct repair: every
-            // pixel WC-D found overwritten belongs to that window, and repainting them would be the
-            // bleed this arc removes. The verdict is already sealed by here (`retry=no` on the
-            // `bad`/`moved` arm, or the `live` label) and nothing re-reads the glass afterwards, so
-            // no instrument mistakes the no-op for a repair that happened.
-            &occ_clip_live(r, fb.info().width, fb.info().height),
-        );
+    verify_repair(fb, r);
 }
+
+/// WC-D — restore what the `IVAC` may have dropped: redraw the window and re-run its flush. In a correct build a no-op
+/// repaint; in a broken one it is what keeps the diagnostic from being destructive.
+///
+/// WCD-RACED: only for a row still where it was drawn, on a panel still taking writes. The redraw used to be
+/// unconditional, so a window closed while it was being verified was painted back over the desktop that had already
+/// replaced it, and stood there until the close's own erase.
+///
+/// CURSOR-3: no overlay plan (the read-back forbade it). CURSOR-7: `bracketed = false`, the safe guess: a live arrow
+/// under these rows arms the tail repair. FBCON-DMG: no band, a repair covers the whole box. WC-K3: the occluder set
+/// is taken live; a window buried outright by now is rightly not repainted.
+#[cfg(feature = "witness")]
+fn verify_repair(fb: &super::FrameBuffer, r: &Window) {
+    if matches!(verify_row_now(r), RowNow::Gone | RowNow::Changed) || super::panel_refuse_term().is_some() {
+        return;
+    }
+    // FOCUS-HL: ONE snapshot of the focus, so the two halves of the test cannot straddle a change.
+    let focus = focus_asid();
+    let (pw, ph) = (fb.info().width, fb.info().height);
+    draw_window(fb, r, focus != 0 && focus == r.owner_asid, None, false, false, None, &occ_clip_live(r, pw, ph));
+}
+
+/// WCD-RACED — what the window table says, after the last probe, about the row a verdict was drawn from.
+#[cfg(feature = "witness")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowNow {
+    /// Same window, same box, same z, still above the shell.
+    Held,
+    /// Moved, resized, restacked, hidden or parked.
+    Changed,
+    /// Closed (or its id already belongs to another window).
+    Gone,
+    /// The table was contended for every try.
+    Busy,
+}
+
+/// WCD-RACED — run `f` under TABLE without ever waiting on it (CURSTICK: a witness inside the pass may not block):
+/// a bounded number of masked tries. `None` = contended throughout.
+#[cfg(feature = "witness")]
+fn verify_table<T>(f: impl FnOnce(&mut Table) -> T) -> Option<T> {
+    for _ in 0..4096 {
+        let _irq = crate::arch::IrqMask::new();
+        if let Some(mut t) = TABLE.try_lock() {
+            return Some(f(&mut t));
+        }
+        drop(_irq);
+        core::hint::spin_loop();
+    }
+    None
+}
+
+#[cfg(feature = "witness")]
+fn verify_row_now(r: &Window) -> RowNow {
+    // The probes are loads; keep them ahead of the table read on a weakly ordered CPU.
+    core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+    let shell = shell_z();
+    verify_table(|t| match row(t, r.id) {
+        None => RowNow::Gone,
+        Some(q) if q.born != r.born => RowNow::Gone,
+        Some(q) => {
+            let place = |w: &Window| (w.x, w.y, w.w, w.h, w.scale, w.z);
+            if place(q) == place(r) && above_shell(q, shell) { RowNow::Held } else { RowNow::Changed }
+        }
+    })
+    .unwrap_or(RowNow::Busy)
+}
+
+/// WCD-RACED — raced read-backs per window id; the first buys a re-read. Cleared with the verdict latches in
+/// `create_inner`, so a new tenant has its own.
+#[cfg(feature = "witness")]
+static WCD_RACES: SegVec<core::sync::atomic::AtomicU32> = SegVec::new(|| core::sync::atomic::AtomicU32::new(0));
 
 /// WC-D — the reference half of the verdict: the SOURCE bytes, the rect they cover, and the surface
 /// checksum at the instant they were read. Built by [`verify_reference`] before the blit and consumed by
@@ -7423,17 +7556,23 @@ struct VerifyRef {
     /// height for a whole-box present and the FBCON-DMG band for a banded one (WCD-BAND).
     row0: usize,
     row1: usize,
-    /// Source columns per row. `want` is indexed `(row - row0) * cols + col`.
+    /// Source columns per row of the verified rect.
     cols: usize,
     /// Whether the present that armed this reference was banded — the `band=` field on the wire.
     banded: bool,
     /// `surface_checksum` at reference time, i.e. pre-blit. Diagnostic; see the note by `cksum` in
     /// [`verify_window`] for why it is no longer a verdict input.
     cksum_pre: u64,
-    /// The snapshot itself, `0x00FF_FFFF`-masked exactly as `draw_window`'s read masks. Read at FULL width
+    /// The snapshot itself, indexed `(row - want_row0) * want_cols + col` and masked `0x00FF_FFFF` at the compare,
+    /// exactly as `draw_window`'s read masks: the whole surface, which the blit then reads too (WCD-FROZEN), or the
+    /// verified rows alone. Read at FULL width
     /// on every pass, sampled or not — WC-D/PAYGO's note explains why the lattice reduces probes and never
     /// the reference.
     want: alloc::vec::Vec<u32>,
+    want_row0: usize,
+    want_cols: usize,
+    /// WCD-FROZEN — the row's `surf` before it was pointed at `want`; `verify_window` restores it.
+    live_surf: usize,
     /// WC-D/PAYGO — the SOURCE-column stride this verdict's read-back walks at, and the one the `coverage=`
     /// marker is derived from. Always 1 (full coverage) on any build without the
     /// `wcg-paygo` knob, which is what makes the lattice arithmetic in [`verify_window`] fold away to the
@@ -7799,8 +7938,9 @@ fn wcdvalve_closed() -> bool {
 #[allow(unused_variables)]
 fn verify_reference(
     fb: &super::FrameBuffer,
-    r: &Window,
+    r: &mut Window,
     band: Option<(usize, usize)>,
+    pinned: bool,
 ) -> Option<VerifyRef> {
     // FOCUS-VIS — `presented`, so the one-shot is not claimed by the create-time composite of a blank
     // surface. `compat` rows have no chrome and no owner to verify against; `id < 32` is the latch width.
@@ -7822,7 +7962,7 @@ fn verify_reference(
     if !crate::boot::services_up() || wcdvalve_closed() { // INSTALLBARE (R86): no WC-D read-back — so no valve episode — before the Desktop's services (flight 22: CLOSED 29 027 ms under the setter)
         return None;
     }
-    let (step, running) = wcd_admit(r.id, i)?;
+    let (step, running) = wcd_admit(r.id, i, r.born)?;
     // The reference is this core's alone from here — `wcd_admit`'s compare_exchange is the winner
     // test — so every `serial_println!` below is emitted once. The geometry `-> SKIP`s call
     // [`wcd_seal`] rather than unwinding: a degenerate row will still be degenerate at the deferred
@@ -7830,7 +7970,7 @@ fn verify_reference(
 
     let info = fb.info();
     if r.surf == 0 || r.scale == 0 || r.stride < 4 || r.x >= info.width || r.y >= info.height {
-        wcd_seal(i);
+        wcd_seal(i, r.born, running);
         crate::census_println!("[wc-d] verify win={} -> SKIP (degenerate row/geometry)", r.id);
         return None;
     }
@@ -7838,7 +7978,7 @@ fn verify_reference(
     let cols = (info.width - r.x).div_ceil(r.scale).min(r.w).min(r.stride / 4);
     let rows = (info.height - r.y).div_ceil(r.scale).min(r.h).min(r.surf_len / r.stride);
     if cols == 0 || rows == 0 {
-        wcd_seal(i);
+        wcd_seal(i, r.born, running);
         crate::census_println!("[wc-d] verify win={} -> SKIP (no visible content rect)", r.id);
         return None;
     }
@@ -7871,7 +8011,7 @@ fn verify_reference(
                 // returning without handing the window back would wedge it in its RUNNING state and it
                 // would never be verified again. The old shape could not leak; this one can, and this
                 // is where it would have.
-                wcd_unwind(i, running);
+                wcd_unwind(i, r.born, running);
                 return None;
             }
             (y0, y1, true)
@@ -7931,15 +8071,16 @@ fn verify_reference(
                 );
                 // WCD-CLIP1 — `full = true`: this is a STAGE-2 close over every row the shrunk box
                 // still has, cumulative from row 0, so it legitimately earns the terminal state.
-                wcd_commit(i, running, 1, true);
-                wcd_complete(r.id, i);
+                if wcd_commit(i, r.born, running, 1, true) {
+                    wcd_complete(r.id, i);
+                }
             } else {
-                wcd_unwind(i, running);
+                wcd_unwind(i, r.born, running);
             }
             return None;
         }
         if cur < row0 {
-            wcd_unwind(i, running);
+            wcd_unwind(i, r.born, running);
             return None;
         }
         if cur == 0 {
@@ -7949,6 +8090,7 @@ fn verify_reference(
             WCD_ACC_NONZERO.get(i).store(0, Relaxed);
             WCD_ACC_OCC.get(i).store(0, Relaxed);
             WCD_ACC_SPRITE.get(i).store(0, Relaxed);
+            WCD_ACC_EDGE.get(i).store(0, Relaxed);
             WCD_ACC_MOVED.get(i).store(0, Relaxed);
             WCD_ACC_UNSTABLE.get(i).store(0, Relaxed);
         }
@@ -7982,8 +8124,8 @@ fn verify_reference(
     // `stage_window`'s was: [`MAX_STAGE_BYTES`] capped it at 4 MiB whatever the panel, so a pre-size
     // drops no work. This buffer is `(row1 - row0) * cols * 4` bytes, and the extent comes from the
     // ROW's surface — `surf_len / stride` by `stride / 4`, clipped by WCD-BAND to the present's band.
-    // For an EL0 window that is the 64 KiB mapped-slot cap (`FB_WIN_SLOT_SIZE`, a 128x128 ARGB
-    // surface), but a KERNEL-created row carries whatever extent its creator passed:
+    // For a `SYS_WIN_CREATE` window that is its one mapped slot (`FB_WIN_SLOT_SIZE`), for a
+    // `SYS_WIN_CREATE2` one up to the work area (BIGWIN); and a KERNEL-created row carries whatever extent its creator passed:
     // `fbcon::panel_console_window_open` (x86 + `wc`) presents a non-compat console window sized to
     // the panel, i.e. a multi-megabyte whole-box snapshot, and nothing in `wm` bounds a future creator
     // below that. Pre-sizing a static to 64 KiB would turn that window's `[wc-d]` verdict from
@@ -8000,8 +8142,24 @@ fn verify_reference(
     // admitted reference (`wcd_admit`'s CAS makes this core the only holder), not one per pass.
     // Closing it properly means hoisting the snapshot out of the masked span, which is span
     // restructuring — the owed-tail milestone's scope, not this one's.
+    //
+    // ### WCD-FROZEN (SR10304) — the blit reads the reference itself
+    // A row with no pacer copy (all kernel furniture, and a ring-3 row never coalesced) was blitted from its LIVE
+    // surface, after this function had read the same live surface: two reads of bytes the owner may be repainting. An
+    // owner that clears and redraws (A, B, A) left B on the panel with A in both `want` and the source, which
+    // `source_px` cannot tell from a wrong blit, so a correct pass printed FAIL. Now the whole surface is copied once,
+    // `r.surf` points at the copy for the draw and the read-back, and the reference IS what the blit consumed.
+    // `verify_window` puts the live address back. Not taken when the pacer's copy is already pinned (`pinned`), nor
+    // for a stage-2 chunk (a whole-surface copy per 64 rows), nor when the heap will not give the larger buffer:
+    // those keep the row-range reference, and a source that moves under it is `-> RACED`.
+    let live_surf = r.surf;
+    #[cfg(feature = "wcg-paygo")]
+    let whole = running != WCD_ST_FULL_RUN;
+    #[cfg(not(feature = "wcg-paygo"))]
+    let whole = true;
     let mut want: alloc::vec::Vec<u32> = alloc::vec::Vec::new();
-    if want.try_reserve_exact((row1 - row0) * cols).is_err() {
+    let frozen = whole && !pinned && r.stride % 4 == 0 && want.try_reserve_exact(r.surf_len.div_ceil(4)).is_ok();
+    if !frozen && want.try_reserve_exact((row1 - row0) * cols).is_err() {
         if wcd_oom_say(i) { crate::census_println!(
             "[wc-d] verify win={} -> SKIP (no memory for {}x{} source snapshot){}",
             r.id, cols, row1 - row0, WcdHeapNote
@@ -8017,14 +8175,19 @@ fn verify_reference(
         // collapsed lattice such as `win=3`'s 8x8 first pass) would otherwise have closed the battery
         // outright — permanently retiring a window's verdict over a transient, which is the exact
         // outcome this function's ledger says the OOM path avoids.
-        wcd_unwind(i, running);
+        wcd_unwind(i, r.born, running);
         return None;
     }
     // Read the SOURCE exactly ONCE, into a snapshot both read-back passes share. Before WCD-LIVE a verdict
     // took three independent reads of a user-mutable surface, so `bad_cache` and `bad_ram` could differ
     // purely because they had read different bytes — no cache story required. One `want`-stream, taken at
     // one instant, on the correct side of the blit.
-    {
+    if frozen {
+        want.resize(r.surf_len.div_ceil(4), 0);
+        // SAFETY: `surf_len` is the mapped length of the source, and `want` holds at least that many bytes.
+        unsafe { core::ptr::copy_nonoverlapping(r.surf as *const u8, want.as_mut_ptr() as *mut u8, r.surf_len) };
+        r.surf = want.as_ptr() as usize;
+    } else {
         let surf = r.surf as *const u8;
         for row in row0..row1 {
             let row_base = row * r.stride;
@@ -8074,7 +8237,8 @@ fn verify_reference(
     // OCC62 M1: `composite_inner` owns the one instance and lends it to [`verify_window`], which is
     // what keeps a 392-byte `OccSnap` off this struct and out of the caller's frame. The instant is
     // unchanged — the loop takes it immediately before calling this function.
-    Some(VerifyRef { row0, row1, cols, banded, cksum_pre, want, step, running,
+    let (want_row0, want_cols) = if frozen { (0, r.stride / 4) } else { (row0, cols) };
+    Some(VerifyRef { row0, row1, cols, banded, cksum_pre, want, want_row0, want_cols, live_surf, step, running,
         seq,
         // ARCH-PARITY (rmbp-7) — the arch term is KEPT here: this is the read-back CHUNKING, not the
         // battery. See the ledger at `let chunked` in [`verify_window`] for what the interlock buys and
@@ -8098,24 +8262,30 @@ impl core::fmt::Display for BandFmt {
     }
 }
 
+/// WCD-RACED — `first=` on the wire: the first mismatching pixel, or `none`.
+#[cfg(feature = "witness")]
+struct FirstFmt(Option<(usize, usize, u32, u32)>);
+
+#[cfg(feature = "witness")]
+impl core::fmt::Display for FirstFmt {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.0 {
+            None => f.write_str("none"),
+            Some((x, y, got, want)) => write!(f, "({},{}) got={:#08x} want={:#08x}", x, y, got, want),
+        }
+    }
+}
+
 /// WC-D — `ram_indep=` on the wire. See WCD-RAMINDEP.
 #[cfg(feature = "witness")]
 fn yn(b: bool) -> &'static str {
     if b { "yes" } else { "no" }
 }
 
-/// WC-D — window ids whose [`verify_window`] verdict has already been emitted (bit `id`), so the read-back
-/// runs once per window rather than once per frame. The latch is claimed by [`verify_reference`] — BEFORE
-/// the blit, since WCD-PRE moved the reference there and the claim has to travel with it — so the invariant
-/// that keeps the gate diagnosable is carried by that function: EVERY path that claims the bit emits a line,
-/// PASS, FAIL, LIVE, or `-> SKIP` with a reason. A future early return added without a line would burn the
-/// latch silently and leave the spec's REQUIRE failing with nothing to explain why.
-///
-/// WC-D/PAYGO splits what this latch means on a `wcg-paygo` build: it becomes the FIRST
-/// verdict's latch, and [`VERIFIED_FULL`] becomes the terminal one. On every other build there is
-/// one verdict and this is still it.
-#[cfg(feature = "witness")]
-static VERIFIED: SlotBits = SlotBits::new(); // WINDOWCAP-2: keyed by id, growable (was a u32 latch)
+// WC-D — the read-back runs once per window, not once per frame: [`verify_reference`] claims the verdict BEFORE the blit
+// (WCD-PRE) through [`wcd_admit`], and EVERY path that claims it emits a line: PASS, FAIL, LIVE, RACED, or `-> SKIP`
+// with a reason. An early return added without a line would spend the claim silently and leave the spec's REQUIRE failing
+// with nothing to say why. What a window has published is [`wcd_verified`], read off [`WCD_STATE`].
 
 // ---- WCD-TEARDOWN — the panel-write interlock the read-back adjudicates against -----------------
 //
@@ -8294,6 +8464,12 @@ impl Drop for PanelWriteGuard {
     }
 }
 
+/// WCD-RACED — the same bracket for a whole-panel fill made outside this file (`dimidle`'s blank and wake).
+#[cfg(feature = "witness")]
+pub(super) fn panel_fill_guard(fb: &super::FrameBuffer) -> impl Drop {
+    PanelWriteGuard::enter(0, 0, fb.width(), fb.height())
+}
+
 /// WCD-TEARDOWN — one reading of every panel-write detector. ~~WMPAR — the FILL half is arch-neutral; the DESK half is NOT ported and its two fields keep the arch term, because [`DeskWriteGuard::enter`] has exactly ONE call site — `video/screen.rs`'s background blit loop — gated `all(witness, x86_64)` in a file this arc may not edit.~~ STRUCK by DESKHALF, which widened that one call site. The reason stays visible because it was right at the time and its rule still governs pre-DESKHALF captures: readers without a writer print `desk=0->0`, a zero no capture can tell from a measurement (the GR13 defect this file convicts three instruments for), and absent beats zero. The writer exists on both arches now, so the zero became a measurement.
 #[cfg(feature = "witness")] // WMPAR — WCD-TEARDOWN fill half; arch-neutral, see PANEL_FILL_EPOCH
 #[derive(Clone, Copy)]
@@ -8412,7 +8588,7 @@ const WCD_ABORT_MAX: u32 = 6;
 // ---- WC-D/PAYGO — the read-back paid as the desktop uses it, not as the boot starts it ---------
 
 /// WC-D/PAYGO — window ids whose FULL-coverage verdict has been emitted. Terminal: past this bit a
-/// window owes nothing, and [`VERIFIED`] alone now means only "this window's FIRST verdict is out".
+/// window owes nothing, and [`wcd_verified`] alone means only "this window's FIRST verdict is out".
 ///
 /// ### Why the read-back got the treatment the `[wc-g]` battery got
 ///
@@ -8501,16 +8677,13 @@ const WCD_ABORT_MAX: u32 = 6;
 ///
 /// `may_overlay` is withheld on the pass that holds a reference, so the deferred stage costs one
 /// further excluded compose per window — ~15 s in, not during the boot. The exclusion is NOT extended
-/// across the deferral: the test in `composite_inner` is `wcd_ref.is_some() || VERIFIED & bit == 0`,
-/// and [`VERIFIED`] is claimed by stage 1, so a window waiting for its full verdict composes the
+/// across the deferral: the test in `composite_inner` is `wcd_ref.is_some() || !wcd_verified(r)`,
+/// and stage 1 sets [`wcd_verified`], so a window waiting for its full verdict composes the
 /// sprite exactly as a verified one does today. The `FALLBACK_FIXTURE` site reads the same latch and
 /// is a global one-shot, so it still fires on the first window to reach it, unmoved — with the
 /// consequence, stated because it is a real narrowing, that the direct-path present it forces is now
 /// verified at lattice coverage rather than in full.
-#[cfg(all(feature = "witness", feature = "wcg-paygo"))]
-static VERIFIED_FULL: SlotBits = SlotBits::new(); // WINDOWCAP-2
-
-/// WC-D — per-id state width for every per-window array in this witness. The same 32 [`VERIFIED`]'s
+/// WC-D — per-id state width for every per-window array in this witness. The same 32 the first latch's
 /// bitmask is, and for the same reason: [`verify_reference`] declines any `id >= 32` before it
 /// reaches any of this. Witness-wide rather than PAYGO- or x86-gated because [`WCD_STATE`] is: the
 /// verdict progression exists on every witness build, and only the abort machinery layered over it is
@@ -8524,7 +8697,7 @@ static VERIFIED_FULL: SlotBits = SlotBits::new(); // WINDOWCAP-2
 /// the bit away for `id >= 30` and made a release clear nothing. The state machine retired the
 /// packing, and this keeps the remaining coupling honest.
 #[cfg(feature = "witness")]
-// WINDOWCAP-2: the `id >= 32` latch-width guard is gone (VERIFIED is a SlotBits keyed by id).
+// WINDOWCAP-2: the `id >= 32` latch-width guard is gone (every table here is keyed by id and grows).
 
 /// WC-D/PAYGO — the lattice's column step, in SOURCE columns. `wcg`'s sixteen, taken from `wcg`, for
 /// the reason its own note gives: sixteen is a coverage decision before it is a cost one, and one
@@ -8682,6 +8855,9 @@ static WCD_ACC_OCC: SegVec<core::sync::atomic::AtomicU32> =
 #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wcg-paygo"))]
 static WCD_ACC_SPRITE: SegVec<core::sync::atomic::AtomicU32> =
     SegVec::new(|| core::sync::atomic::AtomicU32::new(0));
+#[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wcg-paygo"))]
+static WCD_ACC_EDGE: SegVec<core::sync::atomic::AtomicU32> =
+    SegVec::new(|| core::sync::atomic::AtomicU32::new(0));
 /// WCD-CHUNK (review N3) — `moved` accumulates too, because a moved-under chunk CONTINUES instead
 /// of closing: the closing chunk speaks LIVE iff this is nonzero, so a busy surface still gets its
 /// whole box walked and one line, not a whole-box verdict off two rows or a hundred LIVE lines.
@@ -8717,14 +8893,36 @@ static WCD_ACC_UNSTABLE: SegVec<core::sync::atomic::AtomicU32> =
 /// moves the window out of a RESTING state into the matching RUNNING state, and only the core that
 /// wins the CAS holds a reference. There is no ordering of two independent RMWs left to get wrong.
 ///
-/// [`VERIFIED`] and [`VERIFIED_FULL`] survive as PUBLISHED flags — `composite_inner`'s `may_overlay`
-/// test and the `FALLBACK_FIXTURE` arm read them — and are now written only when a verdict actually
-/// commits, which is also what makes `taken=` on the paygo lines recycle-safe (finding: a `-> PAID`
-/// could read `taken=0` when a recycle cleared the masks between the claim and the print; the state
-/// cell is the single source of truth and the recycle resets it too).
+/// The two bitmasks are gone; `composite_inner`'s `may_overlay` test and the `FALLBACK_FIXTURE` arm read
+/// [`wcd_verified`], and `taken=` on the paygo lines reads the same cell.
+///
+/// WCD-TENANT (SR10304) — the cell also names the window it belongs to ([`Window`]'s `born`), and every transition is
+/// one `compare_exchange` on both. A pass can still be judging a closed window when its id is handed out again; its
+/// commit then finds another tenant's cell and changes nothing. The published flags are read off this same cell
+/// ([`wcd_verified`]), so there is nothing beside it to mark by id alone.
 #[cfg(feature = "witness")]
 static WCD_STATE: SegVec<core::sync::atomic::AtomicU32> =
     SegVec::new(|| core::sync::atomic::AtomicU32::new(WCD_ST_FIRST));
+
+/// WCD-TENANT — tenant `born` in state `st`.
+#[cfg(feature = "witness")]
+#[inline]
+const fn wcd_cell(born: u32, st: u32) -> u32 {
+    born << 3 | st
+}
+/// WCD-TENANT — the state alone, whoever the tenant is: for the callers that ask about an id as it is now.
+#[cfg(all(feature = "witness", feature = "wcg-paygo"))]
+#[inline]
+fn wcd_st(i: usize) -> u32 {
+    WCD_STATE.get(i).load(core::sync::atomic::Ordering::Acquire) & 7
+}
+/// Has this very window published its first verdict (or been closed to more)?
+#[cfg(feature = "witness")]
+#[inline]
+fn wcd_verified(r: &Window) -> bool {
+    let c = WCD_STATE.get(r.id as usize).load(core::sync::atomic::Ordering::Acquire);
+    c >> 3 == r.born && c & 7 > WCD_ST_FIRST_RUN
+}
 
 /// Resting: owes its first verdict. The state every window starts and recycles into.
 #[cfg(feature = "witness")]
@@ -8747,7 +8945,7 @@ const WCD_ST_DONE: u32 = 4;
 /// the wire. Recycle-safe because the recycle resets the same cell it reads.
 #[cfg(all(feature = "witness", feature = "wcg-paygo"))]
 fn wcd_taken(i: usize) -> u32 {
-    match WCD_STATE.get(i).load(core::sync::atomic::Ordering::Relaxed) {
+    match wcd_st(i) {
         WCD_ST_FIRST | WCD_ST_FIRST_RUN => 0,
         WCD_ST_DONE => 2,
         _ => 1,
@@ -8765,11 +8963,15 @@ fn wcd_taken(i: usize) -> u32 {
 /// **The gate sits above everything the pass would spend.** A declined composite takes no reference,
 /// allocates no snapshot, touches no glass and moves no state.
 #[cfg(all(feature = "witness", feature = "wcg-paygo"))]
-fn wcd_admit(id: u32, i: usize) -> Option<(usize, u32)> {
+fn wcd_admit(id: u32, i: usize, born: u32) -> Option<(usize, u32)> {
     loop {
-        match WCD_STATE.get(i).load(core::sync::atomic::Ordering::Acquire) {
+        let cell = WCD_STATE.get(i).load(core::sync::atomic::Ordering::Acquire);
+        if cell >> 3 != born {
+            return None; // a closed window's last pass, or a new one whose cell `create_inner` has not written yet
+        }
+        match cell & 7 {
             WCD_ST_FIRST => {
-                if wcd_cas(i, WCD_ST_FIRST, WCD_ST_FIRST_RUN) {
+                if wcd_cas(i, born, WCD_ST_FIRST, WCD_ST_FIRST_RUN) {
                     return Some((WCD_LATTICE_N, WCD_ST_FIRST_RUN));
                 }
                 // Lost the CAS: another core moved this window. Re-read rather than decline, so a
@@ -8817,7 +9019,7 @@ fn wcd_admit(id: u32, i: usize) -> Option<(usize, u32)> {
                     wcd_decline(id, i, since_ms, clock);
                     return None;
                 }
-                if wcd_cas(i, WCD_ST_FULL, WCD_ST_FULL_RUN) {
+                if wcd_cas(i, born, WCD_ST_FULL, WCD_ST_FULL_RUN) {
                     return Some((1, WCD_ST_FULL_RUN));
                 }
                 continue;
@@ -8853,7 +9055,7 @@ static WCD_FORCE: SegVec<core::sync::atomic::AtomicU32> =
 #[cfg(all(feature = "witness", feature = "wcg-paygo"))]
 fn wcd_pending(i: usize) -> bool {
     i < u32::MAX as usize
-        && WCD_STATE.get(i).load(core::sync::atomic::Ordering::Acquire) == WCD_ST_FULL
+        && wcd_st(i) == WCD_ST_FULL
         && (WCD_SAID.get(i).load(core::sync::atomic::Ordering::Relaxed) != 0
             || WCD_CUR.get(i).load(core::sync::atomic::Ordering::Relaxed) != 0)
 }
@@ -9067,8 +9269,8 @@ fn paygo_at_close(id: WinId) {
 /// Knob off: one verdict per window at full coverage. Same one-reference guarantee, two states.
 #[cfg(all(feature = "witness", not(feature = "wcg-paygo")))]
 #[inline]
-fn wcd_admit(_id: u32, i: usize) -> Option<(usize, u32)> {
-    if wcd_cas(i, WCD_ST_FIRST, WCD_ST_FIRST_RUN) {
+fn wcd_admit(_id: u32, i: usize, born: u32) -> Option<(usize, u32)> {
+    if wcd_cas(i, born, WCD_ST_FIRST, WCD_ST_FIRST_RUN) {
         Some((1, WCD_ST_FIRST_RUN))
     } else {
         None
@@ -9077,11 +9279,11 @@ fn wcd_admit(_id: u32, i: usize) -> Option<(usize, u32)> {
 
 #[cfg(feature = "witness")]
 #[inline]
-fn wcd_cas(i: usize, from: u32, to: u32) -> bool {
+fn wcd_cas(i: usize, born: u32, from: u32, to: u32) -> bool {
     WCD_STATE.get(i)
         .compare_exchange(
-            from,
-            to,
+            wcd_cell(born, from),
+            wcd_cell(born, to),
             core::sync::atomic::Ordering::AcqRel,
             core::sync::atomic::Ordering::Relaxed,
         )
@@ -9098,37 +9300,28 @@ fn wcd_cas(i: usize, from: u32, to: u32) -> bool {
 ///
 /// WCD-CLIP1 — `full` is what makes "walked at full coverage" a FACT rather than an inference from
 /// `step`. A collapsed lattice runs `step == 1` (the terminal condition) but a stage-1 pass the
-/// time stop CUT short did NOT reach the box's last row — so sealing `VERIFIED_FULL` + `DONE` on
+/// time stop CUT short did NOT reach the box's last row — so storing `DONE` on
 /// it terminally closes the battery over rows it never adjudicated, and stage 2 never runs to buy
 /// them. The caller passes `full == false` for exactly that case (`clipped && stage 1 && step ==
 /// 1`), which routes it through the stage-1→stage-2 transition below instead: a first verdict, no
-/// `VERIFIED_FULL`, cursor reset, stage 2 owed. Every other pass passes `full == true` and the
+/// `DONE`, cursor reset, stage 2 owed. Every other pass passes `full == true` and the
 /// behaviour is byte-for-byte what it was.
 #[cfg(feature = "witness")]
-fn wcd_commit(i: usize, running: u32, step: usize, full: bool) {
-    let bit = i; /* WINDOWCAP-2: SlotBits index */
-    VERIFIED.set(bit);
+fn wcd_commit(i: usize, born: u32, running: u32, step: usize, full: bool) -> bool {
     #[cfg(feature = "wcg-paygo")]
-    {
-        if step == 1 && full {
-            VERIFIED_FULL.set(bit);
-            WCD_STATE.get(i).store(WCD_ST_DONE, core::sync::atomic::Ordering::Release);
-        } else {
-            // WCD-CHUNK — stage 2 walks the box from the top; the cursor is stage-scoped state and
-            // this transition is where a stage ends with another owed. WCD-CLIP1 routes a clipped
-            // collapsed stage-1 pass here too, so its unwalked rows are owed to stage 2 rather than
-            // sealed away.
+    if !(step == 1 && full) {
+        // WCD-CHUNK — stage 2 walks the box from the top; the cursor is stage-scoped state and
+        // this transition is where a stage ends with another owed. WCD-CLIP1 routes a clipped
+        // collapsed stage-1 pass here too, so its unwalked rows are owed to stage 2 rather than
+        // sealed away. The cursor goes first: the cell publishes it.
+        if WCD_STATE.get(i).load(core::sync::atomic::Ordering::Relaxed) == wcd_cell(born, running) {
             WCD_CUR.get(i).store(0, core::sync::atomic::Ordering::Relaxed);
-            WCD_STATE.get(i).store(WCD_ST_FULL, core::sync::atomic::Ordering::Release);
         }
-        let _ = running;
+        return wcd_cas(i, born, running, WCD_ST_FULL);
     }
-    #[cfg(not(feature = "wcg-paygo"))]
-    {
-        // No chunking on this build, so no time stop and no clip: `full` is always true here.
-        let _ = (running, step, full);
-        WCD_STATE.get(i).store(WCD_ST_DONE, core::sync::atomic::Ordering::Release);
-    }
+    // No chunking off the `wcg-paygo` knob, so no time stop and no clip: `full` is always true there.
+    let _ = (step, full);
+    wcd_cas(i, born, running, WCD_ST_DONE)
 }
 
 /// WC-D — close this window with no further verdict owed, whatever stage asked. The `-> SKIP`
@@ -9138,12 +9331,8 @@ fn wcd_commit(i: usize, running: u32, step: usize, full: bool) {
 /// The out-of-memory SKIP deliberately does NOT use it — an allocation failure is a property of one
 /// instant, not of the row.
 #[cfg(feature = "witness")]
-fn wcd_seal(i: usize) {
-    let bit = i; /* WINDOWCAP-2: SlotBits index */
-    VERIFIED.set(bit);
-    #[cfg(feature = "wcg-paygo")]
-    VERIFIED_FULL.set(bit);
-    WCD_STATE.get(i).store(WCD_ST_DONE, core::sync::atomic::Ordering::Release);
+fn wcd_seal(i: usize, born: u32, from: u32) -> bool {
+    wcd_cas(i, born, from, WCD_ST_DONE)
 }
 
 /// WC-D — hand the reference back with no verdict published and nothing counted.
@@ -9153,15 +9342,19 @@ fn wcd_seal(i: usize) {
 /// [`wcd_release`] only in that it is not arch-gated — every build has these paths, and only x86 has
 /// an interlock.
 #[cfg(feature = "witness")]
-fn wcd_unwind(i: usize, running: u32) {
+fn wcd_unwind(i: usize, born: u32, running: u32) {
+    wcd_cas(i, born, running, wcd_resting(running));
+}
+
+/// WC-D — the resting state a running one came from.
+#[cfg(feature = "witness")]
+fn wcd_resting(running: u32) -> u32 {
     #[cfg(feature = "wcg-paygo")]
-    let resting = if running == WCD_ST_FULL_RUN { WCD_ST_FULL } else { WCD_ST_FIRST };
-    #[cfg(not(feature = "wcg-paygo"))]
-    let resting = {
-        let _ = running;
-        WCD_ST_FIRST
-    };
-    WCD_STATE.get(i).store(resting, core::sync::atomic::Ordering::Release);
+    if running == WCD_ST_FULL_RUN {
+        return WCD_ST_FULL;
+    }
+    let _ = running;
+    WCD_ST_FIRST
 }
 
 /// WC-D — hand this window's verdict back so a later composite can take it again.
@@ -9172,8 +9365,8 @@ fn wcd_unwind(i: usize, running: u32) {
 /// there is no pair to get out of step.
 #[cfg(feature = "witness")] // WMPAR — WCD-TEARDOWN fill half; arch-neutral, see PANEL_FILL_EPOCH
 #[inline]
-fn wcd_release(i: usize, running: u32) {
-    wcd_unwind(i, running);
+fn wcd_release(i: usize, born: u32, running: u32) {
+    wcd_unwind(i, born, running);
 }
 
 /// WC-D/PAYGO — record a declined composite, and keep the window's census current on the wire.
@@ -10109,7 +10302,7 @@ pub fn shell_remint(
         return false;
     }
     r.surf = surf; #[cfg(all(target_arch = "x86_64", feature = "wc"))] { let _ = crate::allocator::census::retag_tracked(surf, crate::allocator::census::WINDOW_SURFACE); } // WINDOWSURFTAG (B1030): the shell's re-pointed surface is the window's (rename-only). SAME-LINE fold, line-NEUTRAL
-    r.surf_len = surf_len;
+    r.surf_len = surf_len; r.pub_seq = surface::FORGIVE_SEQ.load(core::sync::atomic::Ordering::Acquire); // SURFHOLD
     r.damage_all();
     r.presented = true;
     true
@@ -10898,7 +11091,7 @@ static BLIT_DEBT_TAINT: core::sync::atomic::AtomicBool = core::sync::atomic::Ato
 #[cfg(target_arch = "x86_64")]
 pub fn blit_debt_forgive(dead: usize) -> u64 {
     use core::sync::atomic::Ordering::{AcqRel, Relaxed, Release};
-    let slot = dead.min(7); // the same clamp `BlitGuard::enter` charges by
+    surface::FORGIVE_SEQ.fetch_add(1, Release); let slot = dead.min(7); // the same clamp `BlitGuard::enter` charges by. BIGWIN: the count first, before any debt leaves `BLIT_ACTIVE` (`surface::blit_quiet_since`)
     let mut owed = 0u64;
     loop {
         // Credit FIRST, claim second — the order the balance proof needs (ledger above).
@@ -10913,6 +11106,7 @@ pub fn blit_debt_forgive(dead: usize) -> u64 {
                 .fetch_update(AcqRel, Relaxed, |f| if f > 0 { Some(f - 1) } else { None });
             break;
         }
+        surface::FORGIVE_SEQ.fetch_add(1, AcqRel); // BIGWIN: again per credit: a core that came back may have entered a pass over a run shown since the last count
         BLIT_ACTIVE.fetch_sub(1, AcqRel);
         owed += 1;
     }
@@ -11958,6 +12152,8 @@ impl DrainBarrier {
             // on" — the shape available is the one `cursor.rs` already uses for its own refusals: OWE
             // the unsafe half rather than perform it. That work is not this arc's, and it is named
             // here rather than left for the next reader to rediscover from a crash.
+            // SURFHOLD (SR10304) — a kernel window's HEAP surface has that answer now: both give-ups leave it held
+            // (`surface::heap_leaving`), so the owner's free waits for the pass instead of pulling the bytes from under it.
             //
             // The abandonment can never be silent — but DRAGFIX M2 states WHICH abandonment, because
             // there are now two classes and only one of them reds a gate.
@@ -14872,8 +15068,7 @@ fn outside_top_corner(r: &Window, px: usize, py: usize) -> bool {
 /// wrapping `w * scale` would silently produce a SMALL box that then fails to damage the region it
 /// actually paints; saturation degrades to "absurdly large box", which the panel clip then bounds.
 pub(super) fn outer_box(r: &Window) -> (usize, usize, usize, usize) {
-    let cw = r.w.saturating_mul(r.scale);
-    let ch = r.h.saturating_mul(r.scale);
+    let (cw, ch) = content_extent(r); // BIGWIN: `w * scale` x `h * scale`, or the frame a drag holds past the surface
     if r.compat {
         (r.x, r.y, cw, ch)
     } else {
@@ -15801,7 +15996,7 @@ pub fn zoom(id: WinId) -> &'static str {
             if r.compat || r.owner_asid == 0 || native_slot((r.id as usize).wrapping_sub(1)) { // UIMETRICS (B372): zoom magnifies; a native window has no magnified form
                 return "declined";
             }
-            let before = outer_box(r);
+            let before = outer_box(r); if r.frame.0 != 0 { r.frame = (0, 0); r.scale = r.frame_sc; } // BIGWIN: a zoom starts from the window without its drag frame
             let out = match r.zoom_saved.take() {
                 Some((sx, sy, ss)) => {
                     r.x = sx;
@@ -15888,8 +16083,8 @@ fn content_box(r: &Window) -> (usize, usize, usize, usize) {
     (
         r.x,
         r.y,
-        r.w.saturating_mul(r.scale),
-        r.h.saturating_mul(r.scale),
+        content_extent(r).0,
+        content_extent(r).1,
     )
 }
 
@@ -21014,8 +21209,7 @@ fn stage_window(
     #[cfg(feature = "witness")]
     {
         if r.presented {
-            let bit = r.id as usize;
-            if !VERIFIED.test(bit)
+            if !wcd_verified(r)
                 && !FALLBACK_FIXTURE.swap(true, core::sync::atomic::Ordering::Relaxed)
             {
                 super::wcg::stage_decline(r.id, super::wcg::DECL_FIXTURE);
@@ -23530,6 +23724,12 @@ fn create_inner(
         let max_y = info.height.saturating_sub(ch + BORDER()).max(min_y);
         Some((x.clamp(BORDER(), max_x), y.clamp(min_y, max_y), scale, info.width, info.height))
     });
+    // SURFHOLD (SR10304): the held surfaces' bound refuses an app's window and says so on the glass. The system's own rows
+    // (owner 0, compat, the kernel-owner band: login, lock, dialogs, the notice itself) are never refused by it.
+    if !compat && owner_asid != 0 && !is_kernel_owner(owner_asid) && surface::heap_full() {
+        super::wincap::note_open_refused(live_window_count(), true);
+        return WIN_NONE;
+    }
     let app_row = !compat && owner_asid != 0; let limit = if app_row { super::wincap::win_limit() } else { usize::MAX }; let mut t = table(); let apps = if app_row { t.rows.iter().filter(|r| r.used && !r.compat && r.owner_asid != 0).count() } else { 0 }; if apps >= limit { drop(t); super::wincap::note_open_refused(apps, false); return WIN_NONE; } // WINDOWCAP (B378, R90) — ⚠ SAME-LINE fold, line-NEUTRAL, CODE FIRST. The ONE dynamic limit (`video::wincap`, derived at boot from memory, the dock on this panel and the id space) counts APP rows only — `dock_addressable`'s predicate (used, not compat, owner ≠ 0), inlined because that fn is dock-gated — and a refusal is SAID: `[wm] REFUSED create reason=limit` on the wire and the notice on the glass (R70). System rows (owner 0: the login screen, the notice itself; compat) are never refused by the limit — that is what lets the notice open. The limit is read BEFORE the table lock (it may take `WRITER` by try_lock and the heap lock once at arming).
     let slot = match alloc_slot(&mut t) { // WINDOWCAP-2: the lowest free row, else the table grows by one
         Some(s) => s,
@@ -23555,7 +23755,14 @@ fn create_inner(
     row.h = h;
     row.stride = stride;
     row.surf = surf; #[cfg(all(target_arch = "x86_64", feature = "wc"))] { let _ = crate::allocator::census::retag_tracked(surf, crate::allocator::census::WINDOW_SURFACE); } // WINDOWSURFTAG (B1030, BP-cores-22): the row's surface is the window's in the census (rename-only: a static or a slot-record interior pointer is not tracked and stays untouched). SAME-LINE fold, line-NEUTRAL
-    row.surf_len = surf_len;
+    row.surf_len = surf_len; row.pub_seq = surface::FORGIVE_SEQ.load(core::sync::atomic::Ordering::Acquire); // SURFHOLD: before the row is in the table
+    #[cfg(feature = "witness")]
+    {
+        static BORN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+        row.born = BORN.fetch_add(1, core::sync::atomic::Ordering::Relaxed).wrapping_add(1) & (u32::MAX >> 3);
+    }
+    #[cfg(feature = "witness")]
+    let born = row.born;
     row.z = z;
     row.damage_all();
     row.compat = compat;
@@ -23621,25 +23828,22 @@ fn create_inner(
     // This is `wcn_forget`'s precedent — WC-N clears its per-slot cell under the table lock, at the
     // point where the id demonstrably names something new, for the same class of reason.
     controls_declined_rearm(id);
+    let first_open = open_count(&row, true); // PANELYIELD (SR10304)
     t.rows[slot] = row; let winid_generation = winid_slot_bump(slot); let _dockstamp = win_stamp_bump(slot); #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] focussteal::hold_under(&mut t, owner_asid); reassert_modal_top(&mut t, id); // FOCUSSTEAL (B698): a held map lands BEHIND the focused window, before the modal's re-assert (file tail; LINE-NEUTRAL append). LOGINZ (B223) — ⚠ SAME-LINE fold, line-NEUTRAL, BEFORE the comment: a row born after the login screen or the set-password alert opened is pushed back under it (flight 15: `win=5/6 z=6..10` covered the input-taker); under the guard, beside the publish, so no pass sees the newcomer on top even once. // DOCKSTAMP — ⚠ SAME-LINE fold, line-NEUTRAL (B94). **THE CLAIM SITE IS WHERE THE STAMP IS MINTED, and it is minted INSIDE the guard, beside the generation.** This is the one line in the kernel at which a window row becomes a window, and the stamp has to be taken here or it is not an allocation order at all: taken later it would order the DISCOVERY of rows, which is precisely the defect DOCKID2 fixed one layer up (a rank that was the arrival of the first reconcile pass to SEE a window, not the window's own arrival). Under the guard rather than after it, on `controls_declined_rearm`'s argument at the top of this block: no painter and no `dock_scan` can observe `t.rows[slot]` until the guard drops, so a row can never be scanned with a stale or zero stamp — publish-then-stamp would open exactly that window, and a row read inside it would sort as UNSTAMPED and take table order, which is the bug. It is bound and dropped rather than used: the value the dock wants is read back from the row's slot by [`win_stamp_of`], so nothing in `create`'s ABI moves and no caller learns a new number. The bump is UNCONDITIONAL here and gated in the callee (the twin at this file's tail), which is `winid_slot_bump`'s own shape and keeps this line one call wide. // WINID — ⚠ SAME-LINE fold, line-NEUTRAL. The slot's reuse generation is bumped WITH the row it publishes, under the same guard, so `gen=` names the tenant the row now holds. Evidence only — it is NOT in the id; see the WINID block at this file's tail for why packing it into `WinId` was refused (WC-B's syscall ABI, `dock`'s `WinId::MAX` sentinels, and F2's own prior ruling on this very question).
-    drop(t); winid_alloc_witness(id, winid_generation, owner_asid, &minted[..minted_len], title_src); #[cfg(all(target_arch = "x86_64", feature = "wc"))] winmemory::note(id, wmem); // WINID + WINTITLE — ⚠ SAME-LINE fold, line-NEUTRAL. AFTER the guard drops, never under it: a `serial_println!` on a routed console asks for a composite and a composite takes `TABLE`. ONE call and ONE line: the title rides the alloc witness rather than a second `serial_println!` beside it, because a second print here costs the furniture its compose passes for the rest of the boot — measured, see `winid_alloc_witness`.
+    drop(t); if first_open { super::fbcon::panel_yield(); } winid_alloc_witness(id, winid_generation, owner_asid, &minted[..minted_len], title_src); #[cfg(all(target_arch = "x86_64", feature = "wc"))] winmemory::note(id, wmem); // WINID + WINTITLE — ⚠ SAME-LINE fold, line-NEUTRAL. AFTER the guard drops, never under it: a `serial_println!` on a routed console asks for a composite and a composite takes `TABLE`. ONE call and ONE line: the title rides the alloc witness rather than a second `serial_println!` beside it, because a second print here costs the furniture its compose passes for the rest of the boot — measured, see `winid_alloc_witness`.
     // WC-D: ids are recycled slot aliases, so a fresh window in a used slot is a DIFFERENT window and
     // deserves its own verdict — clear the one-shot latch here rather than at close, which is the point
     // where the id demonstrably names something new.
     #[cfg(feature = "witness")]
     if id != WIN_NONE { // WINDOWCAP-2: no latch width
-        VERIFIED.clear(id as usize);
         // WC-D/PAYGO — the terminal latch travels with the first-verdict one, or a recycled id would
         // inherit its predecessor's completed battery and the new window would never be verified at all.
         // The `deferred=`/`emit=` census deliberately does NOT reset: it is a per-ID total for the whole
         // boot, and `emit=` has to stay monotone or the reader's "greatest `emit=` per `win=` supersedes"
         // rule breaks across a recycle.
-        #[cfg(feature = "wcg-paygo")]
-        VERIFIED_FULL.clear(id as usize);
-        // WC-D — the STATE cell is the one that actually re-arms the window; the two bitmasks above
-        // are published flags derived from it. Reset last, so no core can observe a cleared mask
-        // against a stale state.
-        WCD_STATE.get(id as usize).store(WCD_ST_FIRST, core::sync::atomic::Ordering::Release); WCD_OOM_SAID.get(id as usize).store(0, core::sync::atomic::Ordering::Relaxed); // WCDFLOOD (SO30) — ⚠ LINE-NEUTRAL append, before this line's first `//`. The OOM-skip latch travels with the verdict latches for the reason the block's own header gives: a recycled id names a DIFFERENT window, and a new tenant that cannot allocate its snapshot must be able to say so once. The ODOMETER (`C2_WCD_SKIPS`) is deliberately NOT reset — it is a span total drained by `comp2_emit`, not a per-id one, and the same "budget is per boot, verdict is per tenant" split `WCD_ABORTS` is left un-cleared for.
+        // WC-D — the STATE cell re-arms the window, and names it (WCD-TENANT): until this store a pass over
+        // the new row is declined, and after it a pass still judging the last tenant cannot move it.
+        WCD_STATE.get(id as usize).store(wcd_cell(born, WCD_ST_FIRST), core::sync::atomic::Ordering::Release); WCD_RACES.get(id as usize).store(0, core::sync::atomic::Ordering::Relaxed); WCD_OOM_SAID.get(id as usize).store(0, core::sync::atomic::Ordering::Relaxed); // WCDFLOOD (SO30) — ⚠ LINE-NEUTRAL append, before this line's first `//`. The OOM-skip latch travels with the verdict latches for the reason the block's own header gives: a recycled id names a DIFFERENT window, and a new tenant that cannot allocate its snapshot must be able to say so once. The ODOMETER (`C2_WCD_SKIPS`) is deliberately NOT reset — it is a span total drained by `comp2_emit`, not a per-id one, and the same "budget is per boot, verdict is per tenant" split `WCD_ABORTS` is left un-cleared for.
         // WC-D/PAYGO — `WCD_SAID` travels with them. It is the "this window's census-opening line has
         // been spoken" latch, and leaving it set would let a NEW tenant's first decline fall through
         // to the 2 s cadence gate — silently breaking the guarantee `WCD_SAID`'s own note makes, that
@@ -24151,7 +24355,7 @@ fn place(_created: WinId) -> (usize, alloc::vec::Vec<(usize, usize, usize, usize
         // the pixels they leave behind belong to nobody afterwards, and nothing else in this module
         // knows they were abandoned. Recorded here (the one place that can see both geometries) and
         // reclaimed by `reclaim` at every `place` call site.
-        let before = outer_box(r);
+        let before = outer_box(r); r.frame = (0, 0); // BIGWIN: a tiled row has no drag frame
         r.scale = scale;
         r.x = cx + BORDER();
         // PULSE-2 — the last-resort clamp. The scale rule already keeps a single row inside
@@ -24167,7 +24371,7 @@ fn place(_created: WinId) -> (usize, alloc::vec::Vec<(usize, usize, usize, usize
         // TILEFIT — `ry` IS that clamp (`cy.min(ceiling)`), plus the cascade that keeps two clamped
         // rows off one another's box. When the clamp does not bite, `ry == cy` and this assignment is
         // the pre-TILEFIT assignment unchanged.
-        r.y = ry;
+        r.y = ry; if r.run != 0 { on_panel(r, pw, ph); } // BIGWIN: the flow's margins would push a full-size one off the edge
         r.damage_all();
         let now = outer_box(r);
         if now != before && before.2 != 0 && before.3 != 0 {
@@ -29841,14 +30045,14 @@ fn resize_to_inner(id: WinId, expect_owner: Option<u64>, x: usize, y: usize, w: 
         if !expect_owner.is_none_or(|o| r.owner_asid == o) {
             return None;
         }
-        if w == 0 || h == 0 || w.saturating_mul(4) > r.stride || h.saturating_mul(r.stride) > r.surf_len {
+        let past = r.stride < 4 || w.saturating_mul(4) > r.stride || h.saturating_mul(r.stride) > r.surf_len;
+        if w == 0 || h == 0 || (past && !grows(r)) {
             return Some(false);
         }
         let before = outer_box(r);
         r.x = x;
         r.y = y;
-        r.w = w;
-        r.h = h;
+        frame_set(r, w, h, past); // BIGWIN: `w x h` inside the surface; past it the surface's own size, in a frame of the dragged one
         r.pinned = true;
         r.zoom_saved = None;
         r.damage_all();
@@ -29857,6 +30061,13 @@ fn resize_to_inner(id: WinId, expect_owner: Option<u64>, x: usize, y: usize, w: 
     if a == b {
         return Some(false);
     }
+    box_changed(b, a);
+    composite();
+    Some(true)
+}
+
+/// A row's box went from `b` to `a`: what it left is the desktop's again. No lock held (it drains).
+fn box_changed(b: (usize, usize, usize, usize), a: (usize, usize, usize, usize)) {
     let barrier = DrainBarrier::drain_bounded(DRAIN_MOVE_SPINS, true);
     let mut parts = [(0usize, 0usize, 0usize, 0usize); 4];
     let n = subtract_box(b, a, &mut parts);
@@ -29865,8 +30076,6 @@ fn resize_to_inner(id: WinId, expect_owner: Option<u64>, x: usize, y: usize, w: 
     super::screen::request_present_rect(b.0, b.1, b.2, b.3);
     super::screen::request_present_rect(a.0, a.1, a.2, a.3);
     drop(barrier);
-    composite();
-    Some(true)
 }
 
 /// WINRESIZE — tell the content its new size: the una-abi `INPUT_EV_WIN_RESIZE` event (payload
@@ -29890,14 +30099,14 @@ pub fn resize_begin(id: WinId, zone: u8, x: i32, y: i32) -> bool {
     if zone == 0 || barrier_stalled() {
         return false;
     }
+    let edge = surface::content_edge_max();
     let (owner, g) = {
         let t = table();
         match row(&t, id) {
-            Some(r) if !r.compat && r.stride >= 4 => (
-                r.owner_asid,
-                [x as i64, y as i64, r.x as i64, r.y as i64, r.w as i64, r.h as i64, r.scale as i64,
-                 (r.stride / 4) as i64, (r.surf_len / r.stride) as i64, r.w as i64, r.h as i64],
-            ),
+            Some(r) if !r.compat && r.stride >= 4 => {
+                let (w, h, sc, capw, caph) = resize_terms(r, edge); // BIGWIN: the cap is the surface, or the work area for a row that grows
+                (r.owner_asid, [x as i64, y as i64, r.x as i64, r.y as i64, w, h, sc, capw, caph, w, h])
+            }
             _ => return false,
         }
     };
@@ -29941,7 +30150,7 @@ fn resize_motion(id: WinId, owner: u64, x: i32, y: i32) -> bool {
                 RS_G[10].store(nh, Relaxed);
                 DRAG_MOVES.fetch_add(1, Relaxed);
                 if clamped { RS_CLAMPED.fetch_add(1, Relaxed); }
-                resize_notify(owner, nw as usize, nh as usize);
+                resize_told(id, owner, nw as usize, nh as usize);
             }
             changed
         }
@@ -29958,7 +30167,7 @@ fn resize_finish(id: WinId) {
     let (w0, h0, w1, h1) = (RS_G[4].load(Relaxed), RS_G[5].load(Relaxed), RS_G[9].load(Relaxed), RS_G[10].load(Relaxed));
     if (w0, h0) != (w1, h1) {
         RS_DRAGS.fetch_add(1, Relaxed);
-    }
+    } frame_release(id, zone); // BIGWIN: a program that has not answered keeps the size it draws
     if WM_ACT_LOG.fetch_add(1, Relaxed) < WM_ACT_LOG_MAX {
         serial_println!("[wm-act] resize win={} from={}x{} to={}x{} zone={} owner={:#x}", id, w0, h0, w1, h1, resize_zone_name(zone), DRAG_OWNER.load(Relaxed));
     }
@@ -29989,14 +30198,14 @@ pub fn win_key(dx: i32, dy: i32, resize: bool) -> bool {
         wm_act("nudge", id, inf.owner_asid, if ok { "key" } else { "refused" }, nx as i64, ny as i64);
         return ok;
     }
-    let (cw, ch, cap) = { let t = table(); match row(&t, id) { Some(r) if r.stride >= 4 => (r.w, r.h, ((r.stride / 4) as i64, (r.surf_len / r.stride) as i64)), _ => return false } };
+    let edge = surface::content_edge_max(); let (cw, ch, sc, cap, asks) = { let t = table(); match row(&t, id) { Some(r) if r.stride >= 4 => { let (w, h, sc, a, b) = resize_terms(r, edge); (w, h, sc, (a, b), r.resizable) } _ => return false } };
     let zone = (if dx != 0 { RS_R } else { 0 }) | (if dy != 0 { RS_B } else { 0 });
     let top = work_top(pw as usize, ph as usize) as i64;
-    let (nx, ny, nw, nh, _) = rs_solve(zone, 16 * dx as i64, 16 * dy as i64, (inf.x as i64, inf.y as i64, cw as i64, ch as i64, inf.scale as i64), cap, (pw, ph, top), false);
+    let (nx, ny, nw, nh, _) = rs_solve(zone, 16 * dx as i64, 16 * dy as i64, (inf.x as i64, inf.y as i64, cw, ch, sc), cap, (pw, ph, top), false); if asks && resize_ask(id, nw as usize, nh as usize) { wm_act("resize-key", id, inf.owner_asid, "ask", nw, nh); return true; } // BIGWIN: a key has no release to snap back at, so past the surface it only asks
     let r = resize_to_inner(id, Some(inf.owner_asid), nx.max(0) as usize, ny.max(0) as usize, nw as usize, nh as usize);
     let changed = r == Some(true);
     if changed {
-        resize_notify(inf.owner_asid, nw as usize, nh as usize);
+        resize_told(id, inf.owner_asid, nw as usize, nh as usize);
         wm_act("resize-key", id, inf.owner_asid, "key", nw, nh);
     }
     changed
@@ -30349,7 +30558,7 @@ pub fn slots() -> usize {
 /// Take a free row's slot, or append one. Called under the table lock by [`create_inner`]; the only
 /// place the table grows. The limit is NOT asked here — `create_inner` asked `wincap` before the lock.
 fn alloc_slot(t: &mut Table) -> Option<usize> {
-    if let Some(s) = t.rows.iter().position(|r| !r.used) {
+    if let Some(s) = t.rows.iter().enumerate().position(|(s, r)| !r.used && !pace_slot_held(s)) {
         return Some(s);
     }
     if t.rows.len() + 1 >= WIN_ID_SENTINEL_FLOOR as usize {
@@ -32258,8 +32467,8 @@ fn pool_trim() {
             let t = table();
             (s >= t.rows.len() || !t.rows[s].used, DMG_GEN.load(Acquire))
         };
-        if !free {
-            continue;
+        if !free || PACE_LOCK_PENDING.test(s) {
+            continue; // BIGWIN: a frames pair goes back through `pace_reap`, with its charge
         }
         let Some(mut g) = m.try_lock() else { continue };
         if g.capacity() == 0 || DMG_GEN.load(Acquire) != g0 {
@@ -34195,4 +34404,1196 @@ pub(super) fn composite_owed() {
     if declined || folded {
         composite();
     }
+}
+
+// =================================================================================================
+// BIGWIN (BP-ring3-9, BP-video-8, R90; DESIGN round 3 part two, CONDITIONS-REST 1-5, 13) — THE SURFACE RUNS.
+// TAIL-APPENDED. A `SYS_WIN_CREATE2` window's surface is one physical run from `frames`, outside the kernel heap,
+// charged to its owner through `usermem`. This module holds the one rule that gives such a run back.
+//
+// A run is named by at most one `WinEntry` (the arch's window table) and at most one wm row. `free_run` is called
+// after both stopped naming it, with no lock held. It unmaps the owner's view, then frees the frames only if nobody
+// can still read them: no composite pass that snapshotted the row is running (`blit_quiet_for`: a pass snapshots and
+// enters `BlitGuard` in one TABLE section, so a pass that took the row before it was cleared is counted by the time
+// the clearer has released TABLE), no present is between its own snapshot and its last read (`inflight`, raised
+// under TABLE), and every core dropped the owner's translations (x86: the shootdown's acks; aarch64: `dsb ish`).
+// Otherwise the run is RETIRED: its charge moves from the owner to the kernel and `reap` tries again after every
+// pass and before every mint and free.
+//
+// Every run is on `RUNS` from the instant its frames are taken, so the slot's last teardown (`sweep`) finds a run
+// whose task was reaped before it reached a window row.
+// LOCK ORDER: WINDOWS > TABLE; `RUNS` is a leaf, taken IRQ-masked and never with TABLE held.
+// =================================================================================================
+pub mod surface {
+    use super::*;
+    use crate::arch::memory as va;
+    use crate::frames;
+    use crate::usermem::{self as um, Ask, Grant, Pool, What, Why};
+    use alloc::alloc::{alloc, alloc_zeroed, dealloc, Layout};
+    use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+
+    const PAGE: u64 = 4096;
+    const GRANULE: u64 = 2 << 20;
+    /// Named by an owner (a window entry, a pending resurface, or the minter's own stack).
+    const LIVE: u8 = 0;
+    /// One caller of `free_run` has it.
+    const LEAVING: u8 = 1;
+    /// Unmapped and charged to the kernel, waiting for its last reader.
+    const RETIRED: u8 = 2;
+    /// Never named by a wm row: no pass and no present can have read it.
+    const UNPUB: u64 = u64::MAX;
+
+    /// The 2 MiB granules of one slot's surface region (both arches), one bit each: taken from the lowest hole.
+    pub struct Granules([u64; 8]);
+    impl Granules {
+        pub const NEW: Granules = Granules([0; 8]);
+        /// Take the lowest hole of `n`.
+        pub fn take(&mut self, n: usize) -> Option<usize> {
+            let g = self.holes(|run| run == n)?;
+            (g..g + n).for_each(|k| self.0[k / 64] |= 1 << (k % 64));
+            Some(g)
+        }
+        pub fn give(&mut self, g: usize, n: usize) {
+            (g..g + n).for_each(|k| self.0[k / 64] &= !(1 << (k % 64)));
+        }
+        /// The largest surface there is a hole for, its guard granule already taken off, in bytes.
+        pub fn room(&self) -> u64 {
+            let mut best = 0usize;
+            let _ = self.holes(|run| {
+                best = best.max(run);
+                false
+            });
+            best.saturating_sub(1) as u64 * GRANULE
+        }
+        /// Walk the free runs; the start of the first whose length so far `f` accepts.
+        fn holes(&self, mut f: impl FnMut(usize) -> bool) -> Option<usize> {
+            let mut run = 0;
+            for g in 0..512 {
+                run = if self.0[g / 64] >> (g % 64) & 1 == 0 { run + 1 } else { 0 };
+                if run != 0 && f(run) {
+                    return Some(g + 1 - run);
+                }
+            }
+            None
+        }
+    }
+
+    pub struct SurfRun {
+        /// The run's own number (never reused): what a test asks about after the box may be gone.
+        pub seq: u64,
+        pub pa: u64,
+        /// What the frames pool gave (granule- or page-rounded): the charge.
+        pub bytes: u64,
+        /// The negotiated page multiple: what is mapped, and the row's `surf_len`.
+        pub pages: u64,
+        pub w: u32,
+        pub h: u32,
+        /// `usermem::SLOT_NONE` for a kernel run: never mapped, never charged.
+        slot: usize,
+        frames: Option<frames::Run>,
+        /// The tail's 4 KiB leaves (one zeroed heap page), 0 when the surface is whole 2 MiB blocks.
+        pt: usize,
+        /// VA granules taken in the slot's surface region (the guard included); `gran_n == 0` = not mapped.
+        gran: u16,
+        gran_n: u16,
+        charged: AtomicBool,
+        state: AtomicU8,
+        inflight: AtomicU32,
+        pub_seq: AtomicU64,
+        missing: u32,
+        retire_g: u64,
+        retired_ms: u64,
+        next: *mut SurfRun,
+    }
+
+    struct Runs(*mut SurfRun);
+    unsafe impl Send for Runs {}
+    static RUNS: crate::sync::Mutex<Runs> = crate::sync::Mutex::new(Runs(core::ptr::null_mut()));
+    static RETIRED_N: AtomicUsize = AtomicUsize::new(0);
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    /// Bumped by `blit_debt_forgive` before it takes anything off `BLIT_ACTIVE` (condition 3).
+    pub(super) static FORGIVE_SEQ: AtomicU64 = AtomicU64::new(0);
+    static SAID: AtomicU8 = AtomicU8::new(0);
+
+    fn runs<R>(f: impl FnOnce(&mut Runs) -> R) -> R {
+        crate::arch::without_interrupts(|| f(&mut RUNS.lock()))
+    }
+    pub(super) fn slot_of(run: usize) -> usize {
+        get(run).slot
+    }
+    fn get(run: usize) -> &'static SurfRun {
+        unsafe { &*(run as *const SurfRun) }
+    }
+
+    /// No composite pass is running, and none was settled on paper while its core still held a snapshot.
+    pub(crate) fn blit_quiet() -> bool {
+        blit_quiet_since(UNPUB)
+    }
+    /// `pub_seq` = the forgiveness count when the run was first shown: a debt forgiven before that cannot be a
+    /// reader of this run, so only a later one holds it.
+    fn blit_quiet_since(pub_seq: u64) -> bool {
+        if BLIT_ACTIVE.load(Ordering::Acquire) != 0 {
+            return false;
+        }
+        #[cfg(target_arch = "x86_64")]
+        if pub_seq != FORGIVE_SEQ.load(Ordering::Acquire)
+            && (BLIT_DEBT_TAINT.load(Ordering::Acquire) || BLIT_FORGIVEN_CORE.iter().any(|c| c.load(Ordering::Acquire) != 0))
+        {
+            return false;
+        }
+        let _ = pub_seq;
+        true
+    }
+    fn blit_quiet_for(r: &SurfRun) -> bool {
+        let p = r.pub_seq.load(Ordering::Acquire);
+        p == UNPUB || blit_quiet_since(p)
+    }
+
+    /// The largest content box a CREATE2 window may have (the work area less the chrome), and the panel. With no
+    /// panel the edge is the RESIZE payload's own bound and the panel reads 0 x 0.
+    pub fn content_edge_max() -> (u32, u32) {
+        let fb = *super::super::WRITER.lock();
+        if !fb.is_ready() {
+            return (0xFFFF, 0xFFFF);
+        }
+        let i = fb.info();
+        let ew = i.width.saturating_sub(2 * BORDER()).clamp(1, 0xFFFF);
+        let eh = work_h(i.width, i.height).saturating_sub(TITLE_H() + 2 * BORDER()).clamp(1, 0xFFFF);
+        (ew as u32, eh as u32)
+    }
+
+    /// What the frames pool takes for `need` bytes (`frames::alloc_run`'s rounding).
+    pub(super) fn run_size(need: u64) -> u64 {
+        if need.div_ceil(PAGE) > 511 { need.div_ceil(GRANULE) * GRANULE } else { need.div_ceil(PAGE) * PAGE }
+    }
+
+    /// The one alloc-and-zero body: a `w x h` run on `RUNS`, every byte of it zero, or 0 (no frames, or no heap for
+    /// its record). Zeroed in 1 MiB steps with no lock held, a yield between them. `slot` = `SLOT_NONE` for a kernel run.
+    pub fn mint(slot: usize, w: u32, h: u32) -> usize {
+        reap();
+        let need = w as u64 * 4 * h as u64;
+        let pages = need.div_ceil(PAGE);
+        if need == 0 {
+            return 0;
+        }
+        // One masked section from the first allocation to the link: a task is only ever reaped at a preemption, so
+        // it never dies holding frames `RUNS` does not know.
+        let p = crate::arch::without_interrupts(|| {
+            let l = Layout::new::<SurfRun>();
+            let pl = unsafe { Layout::from_size_align_unchecked(PAGE as usize, PAGE as usize) };
+            let p = unsafe { alloc(l) } as *mut SurfRun;
+            if p.is_null() {
+                return p;
+            }
+            let tail = pages % 512 != 0 && slot != um::SLOT_NONE;
+            let pt = if tail { unsafe { alloc_zeroed(pl) as usize } } else { 0 };
+            let before = frames::run_allocs();
+            let f = if tail && pt == 0 { None } else { frames::alloc_run(need) };
+            let Some(f) = f else {
+                unsafe {
+                    if pt != 0 {
+                        dealloc(pt as *mut u8, pl);
+                    }
+                    dealloc(p as *mut u8, l);
+                }
+                return core::ptr::null_mut();
+            };
+            runs(|q| {
+                let r = SurfRun {
+                    seq: SEQ.fetch_add(1, Ordering::Relaxed),
+                    pa: frames::run_pa(&f),
+                    bytes: frames::run_bytes(&f),
+                    pages,
+                    w,
+                    h,
+                    slot,
+                    frames: Some(f),
+                    pt,
+                    gran: 0,
+                    gran_n: 0,
+                    charged: AtomicBool::new(false),
+                    state: AtomicU8::new(LIVE),
+                    inflight: AtomicU32::new(0),
+                    pub_seq: AtomicU64::new(UNPUB),
+                    missing: 0,
+                    retire_g: 0,
+                    retired_ms: 0,
+                    next: q.0,
+                };
+                test_note_mint(&r, before);
+                unsafe { p.write(r) };
+                q.0 = p;
+            });
+            p
+        });
+        if p.is_null() {
+            return 0;
+        }
+        fn breathe() {
+            crate::arch::sched::yield_now();
+        }
+        if let Some(f) = unsafe { &(*p).frames } {
+            frames::zero_run(f, breathe);
+        }
+        p as usize
+    }
+
+    /// A surface granted and minted, not yet in any table. The caller inserts it (`commit`) or drops it (`abandon`).
+    pub struct Minted {
+        pub run: usize,
+        pub w: u32,
+        pub h: u32,
+        grant: Grant,
+    }
+
+    /// The bounds, the ask and the mint `SYS_WIN_CREATE2` and `SYS_WIN_RESURFACE` share: `min(ask, edge)` per axis,
+    /// asked of the budget before any frame is taken. `w`, `h` non-zero. Call with no lock held.
+    pub fn negotiate(slot: usize, w: u64, h: u64) -> Result<Minted, i64> {
+        let (ew, eh) = content_edge_max();
+        let (w, h) = (w.min(ew as u64) as u32, h.min(eh as u64) as u32); // clamped as u64, before any narrowing
+        let bytes = run_size(w as u64 * 4 * h as u64);
+        let what = || What::Surface { w, h };
+        reap();
+        if va::surf_room(slot) < bytes && holds_retired(slot) {
+            crate::arch::sched::yield_now(); // this slot's own retired VA may be one pass away from free
+            reap();
+        }
+        let grant = um::ask(Ask { slot, pool: Pool::Frames, bytes, kernel_extra: 0, limit: va::surf_room(slot), what: what() }).map_err(um::refuse)?;
+        match mint(slot, w, h) {
+            0 => Err(um::refuse_after(grant, Why::Frames, what())),
+            run => Ok(Minted { run, w, h, grant }),
+        }
+    }
+
+    impl Minted {
+        /// Map the run into its slot. `false` = the region has no hole for it now (a sibling took it since the ask).
+        /// Called under the arch's window table lock.
+        pub fn map(&self) -> bool {
+            let r = unsafe { &mut *(self.run as *mut SurfRun) };
+            match va::surf_map(r.slot, r.pa, r.pages, r.pt) {
+                Some((g, n)) => {
+                    r.gran = g;
+                    r.gran_n = n;
+                    true
+                }
+                None => false,
+            }
+        }
+        /// The row that names it exists: pending -> held. Called under the arch's window table lock (IRQ-masked), so a
+        /// kill never lands between the books and the mark that says which books.
+        pub fn commit(self) -> usize {
+            let slot = get(self.run).slot;
+            um::commit(self.grant);
+            get(self.run).charged.store(true, Ordering::Release);
+            um::granted(slot);
+            self.run
+        }
+        /// Not used: the frames go back, the ask is cancelled. Call with no lock held.
+        pub fn abandon(self) {
+            free_run(self.run);
+            um::cancel(self.grant);
+        }
+        /// As `abandon`, and the refusal is said.
+        pub fn refuse(self, why: Why) -> i64 {
+            let what = What::Surface { w: self.w, h: self.h };
+            free_run(self.run);
+            um::refuse_after(self.grant, why, what)
+        }
+    }
+
+    /// Words 0-7 of a CREATE2 row and the page's header, through the kernel's own view of the info page. `w5` is the
+    /// arch's word 5 (x86: the size; aarch64: the format), `page_off` = pages from the info page to the surface.
+    pub unsafe fn info_write(info: *mut u32, rslot: usize, magic: u32, id: usize, run: usize, w5: u32, page_off: u64) {
+        let r = get(run);
+        let (pw, ph) = {
+            let fb = *super::super::WRITER.lock();
+            if fb.is_ready() { (fb.info().width as u32, fb.info().height as u32) } else { (0, 0) }
+        };
+        let (ew, eh) = content_edge_max();
+        unsafe {
+            for (off, v) in [
+                (una_abi::WIN_INFO_PANEL_W, pw),
+                (una_abi::WIN_INFO_PANEL_H, ph),
+                (una_abi::WIN_INFO_EDGE_W, ew),
+                (una_abi::WIN_INFO_EDGE_H, eh),
+                (una_abi::WIN_INFO_SCALE_X100, super::super::dpi::scale_x2() as u32 * 50),
+                (una_abi::WIN_INFO_MAGIC_OFF, una_abi::WIN_INFO_MAGIC),
+            ] {
+                info.add(off / 4).write_volatile(v);
+            }
+            let p = info.add((una_abi::WIN_INFO_ROW0 + rslot * una_abi::WIN_INFO_ROW_BYTES) / 4);
+            for (k, v) in [magic, id as u32, r.w, r.h, r.w * 4, w5, 0xFFFF_FFFF, page_off as u32].into_iter().enumerate() {
+                p.add(k).write_volatile(v);
+            }
+        }
+    }
+    pub unsafe fn info_clear(info: *mut u32, rslot: usize) {
+        for k in 0..una_abi::WIN_INFO_ROW_BYTES / 4 {
+            unsafe { info.add((una_abi::WIN_INFO_ROW0 + rslot * una_abi::WIN_INFO_ROW_BYTES) / 4 + k).write_volatile(0) };
+        }
+    }
+    /// The run's first VA granule in its slot's surface region.
+    pub fn granule(run: usize) -> u64 {
+        get(run).gran as u64
+    }
+    pub fn mapped_bytes(run: usize) -> u64 {
+        get(run).pages * PAGE
+    }
+
+    /// `run` is about to be named by a wm row (before the row exists, so an early pass is never missed).
+    fn publish(run: usize) {
+        let _ = get(run).pub_seq.compare_exchange(UNPUB, FORGIVE_SEQ.load(Ordering::Acquire), Ordering::AcqRel, Ordering::Relaxed);
+    }
+
+    /// A ring-3 row over `run`: real panel pixels, drawn 1:1.
+    pub fn create(owner: u64, run: usize, title: &[u8], resizable: bool) -> WinId {
+        let r = get(run);
+        publish(run);
+        let id = create_inner(owner, r.pa as usize, (r.pages * PAGE) as usize, r.w as usize, r.h as usize, r.w as usize * 4, title, false, None, true);
+        if id != WIN_NONE {
+            pace_prime(id);
+            bind(id, owner, run, resizable);
+        }
+        id
+    }
+    fn bind(id: WinId, owner: u64, run: usize, resizable: bool) -> bool {
+        let fb = *super::super::WRITER.lock();
+        let (before, after) = {
+            let mut t = table();
+            match row_mut(&mut t, id) {
+                Some(r) if r.owner_asid == owner && r.surf == get(run).pa as usize => {
+                    let before = outer_box(r);
+                    r.run = run;
+                    r.resizable = resizable;
+                    if fb.is_ready() && owner != 0 {
+                        on_panel(r, fb.info().width, fb.info().height); // the create's own layout did not know what it was placing
+                    }
+                    (before, outer_box(r))
+                }
+                _ => return false,
+            }
+        };
+        if before != after {
+            box_changed(before, after);
+        }
+        true
+    }
+
+    /// A present holds `run` from its TABLE section to its last read of the surface (condition 2).
+    #[inline]
+    pub(super) fn pin(run: usize) {
+        if run != 0 {
+            get(run).inflight.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+    #[inline]
+    pub(super) fn unpin(run: usize) {
+        if run != 0 {
+            get(run).inflight.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+
+    /// A row's outer box before and after a swap, for [`swapped`].
+    pub type Boxes = ((usize, usize, usize, usize), (usize, usize, usize, usize), WinId);
+    /// Rows a program's present gave a new surface since boot.
+    pub static SWAPS: AtomicU64 = AtomicU64::new(0);
+    /// Pacer copy pairs taken for CREATE2 rows since boot (x86 `wc`).
+    pub static PAIRS: AtomicU64 = AtomicU64::new(0);
+
+    /// The present-time swap (condition 1): under TABLE, `new` replaces `old` only in a row that is still `owner`'s and
+    /// still shows `old`. `None` = nothing was installed; `new` stays whoever's removed the window's. The caller holds
+    /// `WINDOWS` from the entry's own exchange to here, so two presents cannot install their runs in the wrong order.
+    /// The row takes the surface's size, or during a live drag of it as much of that as the pointer's box shows.
+    pub fn present_swap(id: WinId, owner: u64, old: usize, new: usize) -> Option<Boxes> {
+        publish(new);
+        let n = get(new);
+        let fb = *super::super::WRITER.lock();
+        let mut t = table();
+        // Under TABLE: `resize_finish` clears the zone before it takes TABLE to drop the frame, so a drag seen live here has
+        // its release still to come.
+        let live = RS_ZONE.load(Ordering::Acquire) != 0 && DRAG_WIN.load(Ordering::Acquire) == id;
+        let r = row_mut(&mut t, id)?;
+        if r.owner_asid != owner || r.run != old {
+            return None;
+        }
+        let before = outer_box(r);
+        r.surf = n.pa as usize;
+        r.surf_len = (n.pages * PAGE) as usize;
+        r.stride = n.w as usize * 4;
+        r.run = new;
+        r.told = 0;
+        let (w, h) = if live && r.resizable { (RS_G[9].load(Ordering::Relaxed).max(1) as usize, RS_G[10].load(Ordering::Relaxed).max(1) as usize) } else { (n.w as usize, n.h as usize) };
+        let past = w > n.w as usize || h > n.h as usize;
+        frame_set(r, w, h, past);
+        if !live && fb.is_ready() {
+            on_panel(r, fb.info().width, fb.info().height); // a window that grew by its program's own word stays on the panel
+        }
+        r.damage_all();
+        pace_row_swapped(id);
+        SWAPS.fetch_add(1, Ordering::AcqRel);
+        Some((before, outer_box(r), id))
+    }
+    /// The rest of a swap, with no lock held: what the row's box left goes back to the desktop. The present that follows
+    /// composites.
+    pub fn swapped(b: Option<Boxes>) {
+        if let Some((before, after, id)) = b {
+            pace_copies_stale(id);
+            if before != after {
+                box_changed(before, after);
+            }
+        }
+    }
+
+    /// Give `run` back (see the block's head). The caller has taken it out of the window entry and the wm row, and
+    /// holds no lock. 0 is no run.
+    pub fn free_run(run: usize) {
+        if run == 0 {
+            return;
+        }
+        reap();
+        crate::arch::without_interrupts(|| leave(run as *mut SurfRun)); // masked: a task reaped half way would strand the run
+    }
+    fn leave(p: *mut SurfRun) {
+        let r = unsafe { &mut *p };
+        if r.state.compare_exchange(LIVE, LEAVING, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            serial_println!("[surf] free of a run already leaving seq={} — refused", r.seq);
+            return;
+        }
+        let (acked, g, missing) = if r.gran_n != 0 { va::surf_unmap(r.slot, r.gran, r.gran_n) } else { (true, 0, 0) };
+        let charged = r.charged.load(Ordering::Acquire);
+        let now = blit_quiet_for(r) && r.inflight.load(Ordering::Acquire) == 0 && acked;
+        if now {
+            runs(|q| unlink(q, p));
+            let (slot, bytes, what) = (r.slot, r.bytes, What::Surface { w: r.w, h: r.h });
+            unsafe { finish(p) };
+            if charged {
+                um::release_what(slot, Pool::Frames, what, bytes);
+            }
+            return;
+        }
+        if charged {
+            um::kernel_reserve(Pool::Frames, r.bytes);
+            um::release_what(r.slot, Pool::Frames, What::Surface { w: r.w, h: r.h }, r.bytes);
+        }
+        r.missing = missing;
+        r.retire_g = g;
+        r.retired_ms = crate::arch::ms();
+        RETIRED_N.fetch_add(1, Ordering::AcqRel);
+        r.state.store(RETIRED, Ordering::Release); // last: a reap on another core may free the box from here on
+    }
+
+    fn unlink(q: &mut Runs, p: *mut SurfRun) {
+        let mut at: *mut *mut SurfRun = &mut q.0;
+        unsafe {
+            while !(*at).is_null() {
+                if *at == p {
+                    *at = (*p).next;
+                    return;
+                }
+                at = &mut (**at).next;
+            }
+        }
+    }
+    /// The run is off `RUNS` and nobody reads it: its VA, its frames, its tables, its record.
+    unsafe fn finish(p: *mut SurfRun) {
+        unsafe {
+            let r = &mut *p;
+            if r.gran_n != 0 {
+                va::surf_va_free(r.slot, r.gran, r.gran_n);
+            }
+            if let Some(f) = r.frames.take() {
+                frames::free_run(f);
+                test_note_free(r.seq);
+            }
+            if r.pt != 0 {
+                dealloc(r.pt as *mut u8, Layout::from_size_align_unchecked(PAGE as usize, PAGE as usize));
+            }
+            dealloc(p as *mut u8, Layout::new::<SurfRun>());
+        }
+    }
+
+    /// Free every retired run whose last reader has gone. One load when none is retired. Never waits.
+    pub fn reap() {
+        pace_reap();
+        while RETIRED_N.load(Ordering::Acquire) != 0 {
+            if !crate::arch::without_interrupts(reap_one) {
+                say_held();
+                return;
+            }
+        }
+    }
+    fn reap_one() -> bool {
+        let p = runs(|q| {
+            let mut p = q.0;
+            while !p.is_null() {
+                let r = unsafe { &*p };
+                if r.state.load(Ordering::Acquire) == RETIRED && blit_quiet_for(r) && r.inflight.load(Ordering::Acquire) == 0 && !va::surf_behind(r.missing, r.retire_g) {
+                    unlink(q, p);
+                    return p;
+                }
+                p = r.next;
+            }
+            p
+        });
+        if p.is_null() {
+            return false;
+        }
+        RETIRED_N.fetch_sub(1, Ordering::AcqRel);
+        let (charged, bytes) = unsafe { ((*p).charged.load(Ordering::Acquire), (*p).bytes) };
+        unsafe { finish(p) };
+        if charged {
+            um::kernel_unreserve(Pool::Frames, bytes);
+        }
+        true
+    }
+
+    /// A retired run that stays: said once per boot per cause. `blit-debt` = a core declared dead still owes its pass;
+    /// the others after 5 s.
+    fn say_held() {
+        let now = crate::arch::ms();
+        let (mut n, mut kb, mut cause) = (0u32, 0u64, 0u8);
+        runs(|q| {
+            let mut p = q.0;
+            while !p.is_null() {
+                let r = unsafe { &*p };
+                if r.state.load(Ordering::Acquire) == RETIRED {
+                    n += 1;
+                    kb += r.bytes >> 10;
+                    let old = now.saturating_sub(r.retired_ms) > 5_000;
+                    if BLIT_ACTIVE.load(Ordering::Acquire) == 0 && !blit_quiet_for(r) {
+                        cause |= 1;
+                    } else if old && !blit_quiet_for(r) {
+                        cause |= 2;
+                    } else if old && va::surf_behind(r.missing, r.retire_g) {
+                        cause |= 4;
+                    } else if old && r.inflight.load(Ordering::Acquire) != 0 {
+                        cause |= 8;
+                    }
+                }
+                p = r.next;
+            }
+        });
+        for (bit, word) in [(1u8, "blit-debt"), (2, "blit-active"), (4, "tlb-missing"), (8, "present-inflight")] {
+            if cause & bit != 0 && SAID.fetch_or(bit, Ordering::AcqRel) & bit == 0 {
+                serial_println!("[surf] retire held runs={} kb={} cause={}", n, kb, word);
+            }
+        }
+    }
+    fn holds_retired(slot: usize) -> bool {
+        RETIRED_N.load(Ordering::Acquire) != 0 && find(|r| r.slot == slot && r.state.load(Ordering::Acquire) == RETIRED) != 0
+    }
+    fn find(f: impl Fn(&SurfRun) -> bool) -> usize {
+        runs(|q| {
+            let mut p = q.0;
+            while !p.is_null() {
+                let r = unsafe { &*p };
+                if f(r) {
+                    return p as usize;
+                }
+                p = r.next;
+            }
+            0
+        })
+    }
+
+    /// The slot's last teardown, after its window entries are out and its wm rows closed: every run it still names
+    /// (shown, pending, or minted by a task that was reaped before it could insert it).
+    pub fn sweep(slot: usize) {
+        loop {
+            match find(|r| r.slot == slot && r.state.load(Ordering::Acquire) == LIVE) {
+                0 => return,
+                run => free_run(run),
+            }
+        }
+    }
+
+    /// Dropped after a pass has let go of everything it took (`composite`'s first local): the retired runs' chance.
+    pub(super) struct PassEnd;
+    impl Drop for PassEnd {
+        fn drop(&mut self) {
+            reap();
+            heap_reap();
+        }
+    }
+
+    // ── SURFHOLD (SR10304): the same rule for a surface that is no run ──────────────────────────────
+    /// `r` is about to be emptied (under TABLE): its heap surface is held until every pass that may have snapshotted it
+    /// is over, whoever frees it and whenever (`allocator::surfhold`). A pass registers in the TABLE section of its
+    /// snapshot, so one that saw the row is counted already.
+    pub(super) fn heap_leaving(r: &Window) {
+        if r.run == 0 && r.surf != 0 {
+            crate::allocator::surfhold::hold(r.surf, r.surf_len, r.pub_seq);
+        }
+    }
+    /// The kept block count last said (0 = nothing said).
+    static HEAP_SAID: AtomicUsize = AtomicUsize::new(0);
+    /// Let go of what no pass can read any more. One load when nothing is held. Never waits. Says the first surface that
+    /// had to be kept, each doubling after it, and the end. No lock held.
+    pub(super) fn heap_reap() {
+        let (n, bytes) = crate::allocator::surfhold::release(blit_quiet_since);
+        let said = HEAP_SAID.load(Ordering::Acquire);
+        if n == 0 && said == 0 {
+            return;
+        }
+        if n == 0 || n >= said * 2 {
+            if HEAP_SAID.compare_exchange(said, n, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
+                serial_println!("[surf] heap surfaces kept blocks={} kb={} blit_active={} cause={}", n, bytes >> 10, BLIT_ACTIVE.load(Ordering::Acquire), if n == 0 { "none" } else { "drain-gave-up" });
+            }
+        }
+    }
+    /// The kept surfaces passed their bound: no new app window until a pass ends. Said once per time it is reached.
+    pub(super) fn heap_full() -> bool {
+        static SAID_FULL: AtomicBool = AtomicBool::new(false);
+        let full = crate::allocator::surfhold::full();
+        if full != SAID_FULL.swap(full, Ordering::AcqRel) && full {
+            let (n, bytes) = crate::allocator::surfhold::kept();
+            serial_println!("[surf] app window refused: heap surfaces kept blocks={} kb={} over bound_kb={}", n, bytes >> 10, crate::allocator::surfhold::BOUND >> 10);
+        }
+        full
+    }
+    /// Once per boot, at the end of a pass: a surface freed under a pass guard stays out of the heap until the guard drops.
+    #[cfg(feature = "witness")]
+    pub(super) fn heap_hold_check() {
+        static DONE: AtomicBool = AtomicBool::new(false);
+        if DONE.load(Ordering::Relaxed) || DONE.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let mut v: alloc::vec::Vec<u32> = alloc::vec::Vec::new();
+        if v.try_reserve_exact(4096).is_err() {
+            serial_println!("[surf] heap-hold check -> SKIP (no memory)");
+            return;
+        }
+        v.resize(4096, 0x00A5_5AC3);
+        let (p, before) = (v.as_ptr(), crate::allocator::surfhold::kept().0);
+        let g = BlitGuard::enter();
+        crate::allocator::surfhold::hold(p as usize, 4096 * 4, FORGIVE_SEQ.load(Ordering::Acquire));
+        drop(v);
+        let kept = crate::allocator::surfhold::release(blit_quiet_since).0.saturating_sub(before);
+        // Past the link in its first words the block is as the owner left it.
+        let whole = kept == 1 && (8..4096).all(|i| unsafe { p.add(i).read_volatile() } == 0x00A5_5AC3);
+        drop(g);
+        let quiet = blit_quiet();
+        let after = crate::allocator::surfhold::release(blit_quiet_since).0.saturating_sub(before);
+        if kept == 1 && whole && after != 0 && !quiet {
+            // Another pass is running, so the block is rightly still kept: ask again at the next pass end.
+            DONE.store(false, Ordering::Release);
+            return;
+        }
+        let word = if kept == 1 && whole && after == 0 { "PASS" } else { "FAIL" };
+        serial_println!("[surf] heap-hold check kept={} whole={} after={} -> {}", kept, whole as u8, after, word);
+    }
+
+    // ── the test's own doors (`tests bigwin`) ────────────────────────────────────────────────────────
+    /// While set, every mint of any slot is written down (condition 11): the fixture learns its program's slot later.
+    pub static BIGWIN_TEST_ACTIVE: AtomicBool = AtomicBool::new(false);
+    #[derive(Clone, Copy)]
+    pub struct TestRun {
+        pub slot: usize,
+        pub seq: u64,
+        pub pa: u64,
+        pub w: u32,
+        pub h: u32,
+        /// `frames::run_allocs` just before this run was taken, and just after it was freed (`u64::MAX` = not yet).
+        pub before: u64,
+        pub freed: u64,
+    }
+    const NO_RUN: TestRun = TestRun { slot: um::SLOT_NONE, seq: 0, pa: 0, w: 0, h: 0, before: 0, freed: 0 };
+    static TEST_RUNS: crate::sync::Mutex<([TestRun; 16], usize)> = crate::sync::Mutex::new(([NO_RUN; 16], 0));
+    fn test_note_mint(r: &SurfRun, before: u64) {
+        if BIGWIN_TEST_ACTIVE.load(Ordering::Acquire) {
+            let mut t = TEST_RUNS.lock(); // IRQ-masked: the mint's own section
+            let n = t.1;
+            if n < t.0.len() {
+                t.0[n] = TestRun { slot: r.slot, seq: r.seq, pa: r.pa, w: r.w, h: r.h, before, freed: u64::MAX };
+                t.1 += 1;
+            }
+        }
+    }
+    fn test_note_free(seq: u64) {
+        if BIGWIN_TEST_ACTIVE.load(Ordering::Acquire) {
+            crate::arch::without_interrupts(|| {
+                let mut t = TEST_RUNS.lock();
+                let n = t.1;
+                if let Some(e) = t.0[..n].iter_mut().find(|e| e.seq == seq) {
+                    e.freed = frames::run_allocs();
+                }
+            });
+        }
+    }
+    /// Start (`true`, the list emptied) or stop recording.
+    pub fn test_record(on: bool) {
+        if on {
+            crate::arch::without_interrupts(|| TEST_RUNS.lock().1 = 0);
+        }
+        BIGWIN_TEST_ACTIVE.store(on, Ordering::Release);
+    }
+    pub fn test_runs(slot: usize) -> alloc::vec::Vec<TestRun> {
+        let (a, n) = crate::arch::without_interrupts(|| *TEST_RUNS.lock());
+        a[..n].iter().filter(|e| e.slot == slot).copied().collect()
+    }
+    /// The row of `owner` that shows a presented `w x h` surface run.
+    pub fn test_shown(owner: u64, w: u32, h: u32) -> Option<WinId> {
+        let t = table();
+        t.rows.iter().find(|r| r.used && r.owner_asid == owner && r.run != 0 && r.presented && (get(r.run).w, get(r.run).h) == (w, h)).map(|r| r.id)
+    }
+    /// Is `id`'s whole box, title bar included, inside the work area?
+    pub fn test_inside(id: WinId) -> bool {
+        let fb = *super::super::WRITER.lock();
+        let t = table();
+        let (Some(r), true) = (row(&t, id), fb.is_ready()) else { return false };
+        let ((x, y, w, h), (pw, ph)) = (outer_box(r), (fb.info().width, fb.info().height));
+        x + w <= pw && y >= work_top(pw, ph) && y + h <= work_top(pw, ph) + work_h(pw, ph)
+    }
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    pub enum State {
+        Live,
+        Retired,
+        Freed,
+    }
+    /// Where the run numbered `seq` is now; a number no longer on `RUNS` was freed.
+    pub fn state_of(seq: u64) -> State {
+        match find(|r| r.seq == seq) {
+            0 => State::Freed,
+            _ if find(|r| r.seq == seq && r.state.load(Ordering::Acquire) == RETIRED) != 0 => State::Retired,
+            _ => State::Live,
+        }
+    }
+    pub fn seq_of(run: usize) -> u64 {
+        get(run).seq
+    }
+    pub fn pa_of(run: usize) -> u64 {
+        get(run).pa
+    }
+    pub fn test_bind(id: WinId, run: usize) -> bool {
+        publish(run);
+        pace_prime(id);
+        bind(id, 0, run, false)
+    }
+    /// The wm half of the present-time swap on a kernel row (condition 5).
+    pub fn swap(id: WinId, old: usize, new: usize) -> bool {
+        let b = present_swap(id, 0, old, new);
+        let ok = b.is_some();
+        swapped(b);
+        if ok {
+            free_run(old);
+        }
+        ok
+    }
+    pub fn test_pin(run: usize) {
+        pin(run)
+    }
+    pub fn test_unpin(run: usize) {
+        unpin(run)
+    }
+    /// A pass guard with no pass running (the shape of the two drain fixtures above).
+    pub struct TestPass(#[allow(dead_code)] BlitGuard);
+    pub fn test_pass() -> TestPass {
+        TestPass(BlitGuard::enter())
+    }
+}
+
+/// BIGWIN: `id`'s surface was replaced: its present-boundary shadow (x86 `wc`) is of the old one, and a refresh that
+/// read the old one before this must not call its copy current (condition 8). Under TABLE.
+fn pace_row_swapped(id: WinId) {
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    {
+        let slot = (id as usize).wrapping_sub(1);
+        PACE_EPOCH.get(slot).fetch_add(1, core::sync::atomic::Ordering::AcqRel);
+        PACE_SHADOW_OK.clear(slot);
+    }
+    let _ = id;
+}
+/// Bumped at every surface swap of a wm slot; a present carries the value it read in its own TABLE section.
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+static PACE_EPOCH: SegVec<core::sync::atomic::AtomicU32> = SegVec::new(|| core::sync::atomic::AtomicU32::new(0));
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+fn pace_epoch_of(slot: usize) -> u32 { // `peek`: TABLE readers may not allocate; a slot no swap ever touched reads 0
+    PACE_EPOCH.peek(slot).map_or(0, |e| e.load(core::sync::atomic::Ordering::SeqCst))
+}
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+fn pace_same_epoch(slot: usize, epoch: u32) -> bool {
+    pace_epoch_of(slot) == epoch
+}
+
+// ── BIGWIN: a CREATE2 row's two pacer copies (x86 `wc`) ──────────────────────────────────────────────
+// A heap row's shadow and mirror stay pooled `Vec`s. A CREATE2 row's are two `frames` runs of its surface's length, asked
+// for once (`What::Pacer`, both or none) at its first coalesced present and charged to its owner. Whoever holds a copy's
+// lock is its only reader, so a copy is freed by taking it out under both locks (shadow, then mirror; never the other way).
+// They go at a swap (`pace_copies_stale`) and at the close: the row's TABLE section marks the wm slot PENDING, which keeps
+// `alloc_slot` off it, and `pace_reap` takes the copies out, now or, when a pass or a dead core has a lock, later.
+
+/// One pacer copy of a wm slot; reads as its bytes.
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+enum PaceBuf {
+    Heap(alloc::vec::Vec<u8>),
+    /// `of` = the surface it is a copy of.
+    Frames { run: crate::frames::Run, len: usize, of: usize },
+}
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+impl PaceBuf {
+    const NONE: PaceBuf = PaceBuf::Heap(alloc::vec::Vec::new());
+    /// Copied from another surface than `surf` (a pass whose snapshot is older or newer than the last swap).
+    fn other(&self, surf: usize) -> bool {
+        matches!(self, PaceBuf::Frames { of, .. } if *of != surf)
+    }
+    fn capacity(&self) -> usize {
+        match self { PaceBuf::Heap(v) => v.capacity(), PaceBuf::Frames { len, .. } => *len }
+    }
+    /// `add` more zero bytes, fallibly; a frames copy never grows.
+    fn grow(&mut self, add: usize) -> bool {
+        match self {
+            PaceBuf::Heap(v) => {
+                let ok = v.try_reserve(add).is_ok();
+                if ok {
+                    v.resize(v.len() + add, 0);
+                }
+                ok
+            }
+            PaceBuf::Frames { .. } => false,
+        }
+    }
+}
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+impl Default for PaceBuf {
+    fn default() -> Self { PaceBuf::NONE }
+}
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+impl core::ops::Deref for PaceBuf {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self { PaceBuf::Heap(v) => v, PaceBuf::Frames { run, len, .. } => unsafe { core::slice::from_raw_parts(crate::frames::run_pa(run) as *const u8, *len) } }
+    }
+}
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+impl core::ops::DerefMut for PaceBuf {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        match self { PaceBuf::Heap(v) => v, PaceBuf::Frames { run, len, .. } => unsafe { core::slice::from_raw_parts_mut(crate::frames::run_pa(run) as *mut u8, *len) } }
+    }
+}
+/// Per wm slot: the pair's charge, on its owner's books (`PACE_HELD`, one word of pages, owner's slot and that slot's
+/// generation, so what is swapped out always says whose it is) or, once its
+/// row is gone and a lock is not free, on the kernel's (`PACE_KEPT`). Whoever swaps a value out settles it.
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+static PACE_HELD: SegVec<core::sync::atomic::AtomicU64> = SegVec::new(|| core::sync::atomic::AtomicU64::new(0));
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+static PACE_KEPT: SegVec<core::sync::atomic::AtomicU64> = SegVec::new(|| core::sync::atomic::AtomicU64::new(0));
+/// The slot's CREATE2 row closed and its copies are not out yet; no new row takes the slot meanwhile.
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+static PACE_LOCK_PENDING: SlotBits = SlotBits::new();
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+static PACE_PENDING_N: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+/// This tenant's refused pair was said once.
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+static PACE_REFUSED: SlotBits = SlotBits::new();
+
+fn pace_slot_held(slot: usize) -> bool {
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    return PACE_LOCK_PENDING.test(slot);
+    #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+    {
+        let _ = slot;
+        false
+    }
+}
+/// A CREATE2 row was made: its slot's cells exist from here on, so TABLE sections that write them never allocate.
+fn pace_prime(id: WinId) {
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    {
+        let s = (id as usize).wrapping_sub(1);
+        let _ = (PACE_EPOCH.get(s), PACE_HELD.get(s), PACE_KEPT.get(s));
+        PACE_LOCK_PENDING.prime(s);
+        PACE_REFUSED.clear(s);
+    }
+    let _ = id;
+}
+/// Under TABLE, as a CREATE2 row is cleared.
+fn pace_row_leaving(id: WinId) {
+    pace_row_swapped(id);
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    if !PACE_LOCK_PENDING.set((id as usize).wrapping_sub(1)) {
+        PACE_PENDING_N.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
+    }
+}
+/// With both locks held: the pair goes back to the pool and its charge to whichever books it is on.
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+fn pace_drop_pair(slot: usize, shadow: &mut PaceBuf, mirror: &mut PaceBuf) {
+    use core::sync::atomic::Ordering::AcqRel;
+    crate::arch::without_interrupts(|| {
+        for b in [shadow, mirror] {
+            if let PaceBuf::Frames { .. } = b {
+                if let PaceBuf::Frames { run, .. } = core::mem::take(b) {
+                    crate::frames::free_run(run);
+                }
+            }
+        }
+        let held = PACE_HELD.get(slot).swap(0, AcqRel);
+        if held != 0 {
+            pace_uncharge(held);
+        }
+        kept_back(slot);
+    });
+}
+const _: () = assert!(crate::procslot::SLOT_ID_MAX < 1 << 16);
+/// `PACE_HELD`'s word: pages `[63:40]`, slot `[39:24]`, the slot's generation `[23:0]`.
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+fn pace_charge(bytes: u64, slot: usize, sgen: u64) -> u64 {
+    (bytes >> 12) << 40 | (slot as u64) << 24 | sgen & 0xFF_FFFF
+}
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+fn pace_charge_bytes(held: u64) -> u64 {
+    (held >> 40) << 12
+}
+/// Off its owner's books, if that owner is still the slot's tenant (else `slot_end` took it with the rest).
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+fn pace_uncharge(held: u64) {
+    use crate::usermem::{release_from, Pool, What};
+    release_from((held >> 24) as usize & 0xFFFF, held & 0xFF_FFFF, Pool::Frames, What::Pacer, pace_charge_bytes(held));
+}
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+fn kept_back(slot: usize) {
+    let kept = PACE_KEPT.get(slot).swap(0, core::sync::atomic::Ordering::AcqRel);
+    if kept != 0 {
+        crate::usermem::kernel_unreserve(crate::usermem::Pool::Frames, kept);
+    }
+}
+/// The first coalesced present of a CREATE2 row (condition 9): two runs of `len` bytes for one ask, both or none. `buf` =
+/// the slot's shadow, locked. `false` = this present has no shadow: refused, or a pass still reads the old mirror.
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+fn pace_frames_pair(slot: usize, run: usize, surf: usize, len: usize, epoch: u32, buf: &mut PaceBuf) -> bool {
+    use core::sync::atomic::Ordering::Release;
+    use crate::usermem::{self as um, Ask, Pool, What, Why};
+    let Some(mut m) = PACE_MIRROR.get(slot).try_lock() else { return false };
+    let whole = |b: &PaceBuf| matches!(b, PaceBuf::Frames { len: l, of, .. } if (*l, *of) == (len, surf));
+    if whole(buf) && whole(&m) {
+        return pace_same_epoch(slot, epoch);
+    }
+    pace_drop_pair(slot, buf, &mut m);
+    let owner = surface::slot_of(run);
+    let one = surface::run_size(len as u64);
+    enum No<'a> { Asked(um::Refusal<'a>), Taken(um::Grant) }
+    // Masked: a task is only ever reaped at a preemption, so it never dies with a run no table names.
+    let got = crate::arch::without_interrupts(|| {
+        let g = um::ask(Ask { slot: owner, pool: Pool::Frames, bytes: 2 * one, kernel_extra: 0, limit: u64::MAX, what: What::Pacer }).map_err(No::Asked)?;
+        let Some(a) = crate::frames::alloc_run_top(len as u64) else { return Err(No::Taken(g)) };
+        let Some(b) = crate::frames::alloc_run_top(len as u64) else {
+            crate::frames::free_run(a);
+            return Err(No::Taken(g));
+        };
+        *buf = PaceBuf::Frames { run: a, len, of: surf };
+        *m = PaceBuf::Frames { run: b, len, of: surf };
+        let charge = pace_charge(2 * one, owner, g.sgen());
+        um::commit(g);
+        PACE_HELD.get(slot).store(charge, Release);
+        surface::PAIRS.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
+        Ok(())
+    });
+    if let Err(no) = got {
+        #[cfg(feature = "witness")]
+        WPACE_SHDW_OOM.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        let first = !PACE_REFUSED.set(slot);
+        match no {
+            No::Asked(r) if first => { um::refuse(r); }
+            No::Asked(_) => {}
+            No::Taken(g) if first => { um::refuse_after(g, Why::Frames, What::Pacer); }
+            No::Taken(g) => um::cancel(g),
+        }
+        return false;
+    }
+    // The row was closed or swapped since this present read it: its closer may have looked before the pair was here.
+    if !pace_same_epoch(slot, epoch) {
+        pace_drop_pair(slot, buf, &mut m);
+        return false;
+    }
+    true
+}
+/// A swap left `id`'s pair behind with the old surface: free it, unless a present already filled it for the new one or a
+/// pass has a lock (then the next coalesced present or the close does).
+fn pace_copies_stale(id: WinId) {
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    {
+        let s = (id as usize).wrapping_sub(1);
+        if let Some(mut g) = PACE_SHADOW.peek(s).and_then(|m| m.try_lock()) {
+            if let (false, Some(mut m)) = (PACE_SHADOW_OK.test(s), PACE_MIRROR.get(s).try_lock()) {
+                pace_drop_pair(s, &mut g, &mut m);
+            }
+        }
+    }
+    let _ = id;
+}
+/// Take the copies of every closed CREATE2 row out. One load when there is none. Never waits: a pair whose lock is not free
+/// moves to the kernel's books, and its wm slot stays out of use until a later call gets the lock.
+fn pace_reap() {
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    {
+        use core::sync::atomic::{AtomicBool, Ordering::{AcqRel, Acquire}};
+        use crate::usermem::{self as um, Pool};
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if PACE_PENDING_N.load(Acquire) == 0 {
+            return;
+        }
+        for s in 0..PACE_LOCK_PENDING.hwm() {
+            if !PACE_LOCK_PENDING.test(s) {
+                continue;
+            }
+            let g = PACE_SHADOW.get(s).try_lock();
+            let m = PACE_MIRROR.get(s).try_lock();
+            let (Some(mut g), Some(mut m)) = (g, m) else {
+                let held = crate::arch::without_interrupts(|| {
+                    let held = PACE_HELD.get(s).swap(0, AcqRel);
+                    if held != 0 {
+                        um::kernel_reserve(Pool::Frames, pace_charge_bytes(held));
+                        PACE_KEPT.get(s).fetch_add(pace_charge_bytes(held), AcqRel);
+                        pace_uncharge(held);
+                    }
+                    if !PACE_LOCK_PENDING.test(s) {
+                        kept_back(s); // the lock's holder was another call of this, and it is through
+                    }
+                    held
+                });
+                if held != 0 && !SAID.swap(true, AcqRel) {
+                    serial_println!("[surf] pacer copies held slot={} kb={} cause=shadow-lock", s, pace_charge_bytes(held) >> 10);
+                }
+                continue;
+            };
+            let late = PACE_KEPT.get(s).load(Acquire) != 0;
+            pace_drop_pair(s, &mut g, &mut m);
+            if PACE_LOCK_PENDING.clear(s) {
+                PACE_PENDING_N.fetch_sub(1, AcqRel);
+            }
+            kept_back(s);
+            drop((g, m));
+            if late {
+                serial_println!("[surf] pacer copies released slot={}", s);
+            }
+        }
+    }
+}
+
+// ── BIGWIN: past the surface (R117) ───────────────────────────────────────────────────────────────────
+// A row that GROWS may be dragged past its surface, up to the work area. The box follows the pointer at once (`frame`);
+// the surface is drawn at its top-left, and `paint_window`'s own fill (the box less the content) covers the rest with the
+// window role. Its program is told the size; the answer is `SYS_WIN_RESURFACE` and a present, which swaps the surface.
+
+/// The panel extent of a row's content box: its frame, else `w * scale` x `h * scale`. The one body behind
+/// [`outer_box`], [`content_box`] and the move clamp.
+fn content_extent(r: &Window) -> (usize, usize) {
+    if r.frame.0 != 0 { r.frame } else { (r.w.saturating_mul(r.scale), r.h.saturating_mul(r.scale)) }
+}
+/// `move_to`'s clamp for a CREATE2 row, whose box may be the whole work area: right and bottom edge on the panel, then the
+/// title bar below the menu bar.
+fn on_panel(r: &mut Window, pw: usize, ph: usize) {
+    let (cw, ch) = content_extent(r);
+    r.x = r.x.min(pw.saturating_sub(cw + BORDER())).max(BORDER());
+    r.y = r.y.min(ph.saturating_sub(ch + BORDER())).max(work_top(pw, ph) + TITLE_H() + BORDER());
+}
+/// May this row be dragged past its surface?
+///
+/// A `SYS_WIN_CREATE` window does too (R117): its program keeps the surface it has, and the kernel draws that at the
+/// largest whole-number scale the dragged box holds, the rest filled. A CREATE2 window without `WIN_F_RESIZABLE`, a
+/// native or kernel row and the compat row stop at their surface.
+fn grows(r: &Window) -> bool {
+    r.resizable || magnifies(r)
+}
+fn magnifies(r: &Window) -> bool {
+    r.run == 0 && !r.compat && r.owner_asid != 0 && !is_kernel_owner(r.owner_asid) && !native_slot((r.id as usize).wrapping_sub(1))
+}
+/// Give `r` the size `w x h` in source pixels of its unframed scale; `past` = the surface does not cover it.
+fn frame_set(r: &mut Window, w: usize, h: usize, past: bool) {
+    if r.frame.0 == 0 {
+        r.frame_sc = r.scale;
+    }
+    r.frame = if past { (w.saturating_mul(r.frame_sc), h.saturating_mul(r.frame_sc)) } else { (0, 0) };
+    r.w = w.min(r.stride / 4);
+    r.h = h.min(r.surf_len / r.stride.max(1));
+    r.scale = if past && magnifies(r) { (r.frame.0 / r.w.max(1)).min(r.frame.1 / r.h.max(1)).max(r.frame_sc) } else { r.frame_sc };
+}
+/// `tests winresize`: a ring-3 row over a 100x60 surface at `surf`, resized past it and back: the frame is the asked size,
+/// the row keeps its surface at the largest whole scale the frame holds, and inside the surface the frame is gone.
+#[cfg(feature = "witness")]
+pub fn resize_past_leg(owner: u64, surf: usize) -> bool {
+    let id = create(owner, surf, 100 * 60 * 4, 100, 60, 400, b"past");
+    let Some(a) = info(id) else { return false };
+    let size = |w, h| resize_to_inner(id, Some(owner), a.x, a.y, w, h).and(info(id));
+    let (big, back) = (size(250, 130), size(90, 50));
+    close(id);
+    let up = big.is_some_and(|i| (i.w, i.h) == (100, 60) && i.ext == (250 * a.scale, 130 * a.scale) && i.scale == 130 * a.scale / 60 && i.scale > a.scale);
+    up && back.is_some_and(|i| (i.w, i.h, i.scale) == (90, 50, a.scale) && i.ext == (90 * a.scale, 50 * a.scale))
+}
+/// What a resize of `r` starts from, in its solver's units: `(w, h, scale, largest w, largest h)`. `edge` =
+/// [`surface::content_edge_max`], read before TABLE.
+fn resize_terms(r: &Window, edge: (u32, u32)) -> (i64, i64, i64, i64, i64) {
+    let sc = if r.frame.0 != 0 { r.frame_sc } else { r.scale }.max(1);
+    let (w, h) = if r.frame.0 != 0 { (r.frame.0 / sc, r.frame.1 / sc) } else { (r.w, r.h) };
+    let (sw, sh) = (r.stride / 4, r.surf_len / r.stride.max(1));
+    let (cw, ch) = if grows(r) { ((edge.0 as usize / sc).max(sw), (edge.1 as usize / sc).max(sh)) } else { (sw, sh) };
+    (w as i64, h as i64, sc as i64, cw as i64, ch as i64)
+}
+/// Tell `id`'s program the size its window now has: the dragged one if it can answer it, else what of its surface shows.
+/// A size it was already told is not said twice.
+fn resize_told(id: WinId, owner: u64, w: usize, h: usize) {
+    let say = {
+        let mut t = table();
+        let Some(r) = row_mut(&mut t, id) else { return };
+        let (w, h) = if r.resizable { (w, h) } else { (w.min(r.w), h.min(r.h)) };
+        let v = (w as u32 & 0xFFFF) << 16 | (h as u32 & 0xFFFF);
+        if core::mem::replace(&mut r.told, v) != v { Some((w, h)) } else { None }
+    };
+    if let Some((w, h)) = say {
+        resize_notify(owner, w, h);
+    }
+}
+/// Ask a `WIN_F_RESIZABLE` window's program for a size its surface does not cover: the key path, and the test. `false` = no
+/// such row, or the surface covers it.
+pub fn resize_ask(id: WinId, w: usize, h: usize) -> bool {
+    let owner = {
+        let t = table();
+        match row(&t, id) {
+            Some(r) if r.resizable && r.stride >= 4 && (w > r.stride / 4 || h > r.surf_len / r.stride) => r.owner_asid,
+            _ => return false,
+        }
+    };
+    resize_told(id, owner, w, h);
+    true
+}
+/// The gesture is over: a `WIN_F_RESIZABLE` row whose program has not covered the frame yet snaps back to what it draws,
+/// at the edge the pointer did not hold. An answer that comes later still resizes it.
+fn frame_release(id: WinId, zone: u8) {
+    let boxes = {
+        let mut t = table();
+        match row_mut(&mut t, id) {
+            Some(r) if r.resizable && r.frame.0 != 0 => {
+                let (b, (fw, fh)) = (outer_box(r), r.frame);
+                r.frame = (0, 0);
+                let (cw, ch) = content_extent(r);
+                if zone & RS_L != 0 {
+                    r.x += fw.saturating_sub(cw);
+                }
+                if zone & RS_T != 0 {
+                    r.y += fh.saturating_sub(ch);
+                }
+                r.damage_all();
+                (b, outer_box(r))
+            }
+            _ => return,
+        }
+    };
+    box_changed(boxes.0, boxes.1);
+    composite();
+}
+
+/// PANELYIELD (SR10304): the open windows (compat rows aside), kept under TABLE beside the row and read without it by the
+/// console, which prints from places that may hold TABLE.
+static OPEN_ROWS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+/// `r` enters or leaves the table. `true`: it is the first one open.
+fn open_count(r: &Window, enter: bool) -> bool {
+    use core::sync::atomic::Ordering::SeqCst;
+    if r.compat {
+        return false;
+    }
+    if enter { OPEN_ROWS.fetch_add(1, SeqCst) == 0 } else { OPEN_ROWS.fetch_sub(1, SeqCst); false }
+}
+/// Is any window open?
+#[inline]
+pub fn windows_open() -> bool {
+    OPEN_ROWS.load(core::sync::atomic::Ordering::SeqCst) != 0
 }

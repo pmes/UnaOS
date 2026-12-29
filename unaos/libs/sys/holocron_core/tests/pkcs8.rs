@@ -232,6 +232,7 @@ fn reason_words_union() {
         (status::NOT_FOUND, "not-found"),
         (status::IO, "io"),
         (status::RATE_LIMITED, "rate-limited"),
+        (status::NO_MEMORY, "no-memory"),
         (status::DENIED, "denied"),
         (status::EXISTS, "exists"),
         (status::NO_RING, "no-ring"),

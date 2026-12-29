@@ -73,18 +73,86 @@ file lists JOBS, ranked, and a ledger row that is a record rather than a job sta
     `vplay::edit_live(&shown())`; vplay.rs `PLAYER_SEEK` goes in the same commit.
   - NLE-FIXTURE-ROOT (player.rs, guarded): `tests nle` runs at registration under `tests-at-boot`, before the root binds, and SKIPs
     (`reason=fixture-write`). The line: player.rs:977 `crate::tests::register("nle", ...)` -> `crate::tests::register_root("nle", ...)`
-    (ROOTHOLD SR9860). Until then `tests nleplan` (vplay.rs tail) witnesses the roads SR10259 changed.
+    (ROOTHOLD SR9860). Today every `tests-at-boot` run reads `:: NLE: reason=fixture-write (neither /home nor / took the reels) -> SKIP ::`,
+    so the player.rs key door, `edit_pass`, a live job restart and the painted band are witnessed by nothing in QEMU. Until then
+    `tests nleplan` (vplay.rs tail) witnesses the roads SR10259 changed, through vplay.rs's doors.
   - NLE-SCRUB-KERNEL-SOUND (vplay.rs `snd`, not audio_core): a paused scrub step on UnaOS sounds ON from the step (the restarted job's
-    stream), the host plays one frame (`scrub_burst`). Two parts: `snd::tick` / `snd::pass` write nothing while `PAUSED` (today a paused
+    stream), the host plays one frame (`scrub_burst`); a click's burst is not performed either (NLE-KERNEL-CLICK-SOUND). Two parts: `snd::tick` / `snd::pass` write nothing while `PAUSED` (today a paused
     EDL's sound runs on after every key restart: read from the code, not run); a burst mode that renders `[t, t + 1)` of
     `schedule::audio_runs` into the mixer once for a paused step and stops.
   - NLE-SCRUB-AFTER-END (player.rs, guarded): a scrub after the programme ended restarts the picture but player.rs keeps `ended` and its end
     position until play (its `seek` door clears `ended`, the scrub restart does not).
+  - NLE-KERNEL-ENTRY-OPENER (timeline_core keys.rs, the cloud seat's row; STRIAUNITEDK review round, 2026-12-03): on UnaOS today NO
+    key opens the entry line. Every `enter` row is `Faces::Host` (keys.rs:273-276, Ctrl+g / Ctrl+Return), the ring door skips host
+    rows (face.rs `ring_word_row`), though the fold sends 0x8E for Ctrl+Return. So the entry line (SR1317's `EntryState` in vplay.rs),
+    `help <q>` from it and every typed word are unreachable on metal; `tests nleplan` opens the line by calling `edit_entry_open`.
+    The change: a ring row for Ctrl+Return as `Faces::Both` (the row's "until a goto performer exists" reason, keys.rs:872-873, is
+    stale: the kernel holds an `EntryState`).
+  - NLE-KERNEL-ESC-HELP (timeline_core keys.rs:141, the cloud seat's row): Escape does not close the help on UnaOS. `help_input`
+    leaves Escape to the key road (help.rs:132-133) and the Escape row is `Faces::Host`, so `ring_word(0x1B)` is none and the help
+    stays up (host: Escape closes it). An open entry line does take Escape (the core's `entry_input`).
+  - NLE-KERNEL-ENTRY-VOCAB (handlers/stria nle_face.rs `EntryVocab`, the cloud seat's): the UnaOS entry line has no argument vocabulary.
+    vplay.rs passes `face::NoVocab`; the host passes `EntryVocab` (argument completion, usage lines, the AAC hint, the Seq offer;
+    nle_face.rs:11256, 11280-11298). Tab and the hint differ for every word that takes arguments. `ENTRY_ARGS` / `entry_usage` live
+    in the host face, not the core.
+  - NLE-KERNEL-LINE-WORDS (the core lacks a shared face word road): an accepted line runs the kernel's word road (`edit_word_road`)
+    as the host runs `Face::verb`, but the two roads differ: a typed `play`, `stop`, `shuttle+` or `enter` gets the not-a-word note
+    on UnaOS; the host runs `play` (nle_face.rs:300). Which words are face state is decided in both faces (`help`, `roll-tool`,
+    `target`, `snap`, `meters-reset`, `zoom*`, `point `, `seqrate`). The change: a face word road in timeline_core both call.
+  - NLE-KERNEL-TYPING-DOOR (player.rs, guarded; STRIAUNITEDK part 2, review round 2026-12-03): player.rs `edit_post` posts only a byte
+    `vplay::edit_verb` answers, so vplay.rs answers a local `TYPING` for any byte while the help shows or the entry line is open.
+    Today this door matters for the help's query only (no key opens the entry line: NLE-KERNEL-ENTRY-OPENER). The design, player.rs
+    lines verbatim: docs/dev/evidence/wave36-local/striaunitedk/DESIGN-TYPINGDOOR.md (one predicate `vplay::edit_takes`, Space / Left /
+    Right to the editor while a line or the help is up, a byte queue, `tests nle` on the root).
+  - NLE-KERNEL-TYPED-LOSS (player.rs, guarded): typed bytes can be lost on metal. player.rs keeps ONE pending key (`EDIT_KEY`, :2287):
+    two bytes before one pass overwrite each other; and `edit_verb` only try-locks EDIT for a typing byte, so a byte that arrives
+    while the band paint holds EDIT is refused and falls through. The change is in DESIGN-TYPINGDOOR.md (c).
+  - NLE-KERNEL-CLICK-SOUND (vplay.rs `snd`): a band click's sound (`Effect::Scrub(i64::MIN)`, the host's `click_burst`) is not
+    performed on UnaOS, as the scrub step's is not (NLE-SCRUB-KERNEL-SOUND): `snd` streams from a seek point and has no bounded mode;
+    the burst mode named there serves both.
+  - NLE-KERNEL-BADGE-TIMING (vplay.rs, router depth): a press on the snap-off badge turns snap on at the RELEASE on UnaOS (the press
+    posts the word, the pass runs it through the word road, which may save and so never runs at router depth); the host turns it on
+    at the press (nle_face.rs:462).
+  - NLE-KERNEL-MESSAGE-ROW (vplay.rs paint): the kernel band is `Role::Tracks`, which has no message row (`view::Layout::with_message`
+    needs a preview band), and paints its notes in the ruler row with no text hit.
+    - So `face::history`'s pointer pick never lands on UnaOS; a press clears the history note instead (host: a press on an entry
+      undoes to it).
+    - The change: the band paints a message row and hands `face::Note` a hit over the kernel text seam.
   - Platform, named: `j` refused (the job decodes forward only); Nx silent (the snd has no stretch); a playing scrub stalls per step on a
     keyframe decode; a seek to the programme's end reads back end - 1 (player.rs `seek` clamps to `dur_ms - 1`).
   - NOT YET (the other seat's per-word table first): the kernel's re-selection before every editing key (vplay.rs `edit_key`'s reselect
     block, `edit_target`, `flag_target`, `edit_pan_target`, `off_clip`, `edit_undo_word`) is deleted; 39 of 66 ring words that edit today
     are refused with nothing selected (docs/dev/evidence/wave36-local/striaunitedk/targeting.md).
+  - STRIAFACENOTES on UnaOS (STRIAUNITEDK part 3, 2026-12-14): the band row is the core's `face::notes::NoteState` (error, then note,
+    `clear_on` at Road::Rest, a quiet release clears the note) and the Commit arm is `face::perform::commit`. What still differs:
+    - NLE-KERNEL-OPACITY-STEP-NOTE (timeline_core, no core fn): the host writes the opacity-step line inline (nle_face.rs:4771) and its
+      Ok clears the error line; the kernel says the step on serial only, so the row keeps the last error. The change: a `notes` fn
+      both faces call.
+    - NLE-KERNEL-REFUSAL-WORDING (vplay.rs + nle_face.rs): an audio or lock refusal reads `{word}: {e}` on the host and the core's
+      `refusal_note` on the kernel. One wording, in the core.
+    - NLE-KERNEL-NOTE-SLOTS (vplay.rs paint): the kernel stores no info, xform or preset line (the host's message_text order is entry,
+      error, info, xform, preset, note); none of their writers exist on UnaOS.
+    - ABSENT on the kernel (no writer yet, so no line): the info words, the word road's notes, the drag-live / track-drop / grade-live
+      lines, the export lines.
+    - NLE-KERNEL-ERROR-UNPAINTED (vplay.rs paint): the host serve loop drops the error after any bus message, painted or not
+      (nle_face.rs:399); the kernel's error stands until its next paint takes it.
+    - NLE-KERNEL-HELP-LEFTRIGHT (vplay.rs + player.rs): with `PLAYER_SEEK` gone the help lists Left prev / Right next from the ring
+      table, but with no line or help up player.rs `key_route` still seeks 5 s on Left / Right (the Player's own keys).
+    - THE CLOUD SEAT'S: no word-road dispatcher both faces call (extends NLE-KERNEL-LINE-WORDS: the word notes are the core's now, the
+      road that picks them is still two copies).
+    - THE CLOUD SEAT'S: no core fn for the selection set's clips (the kernel's re-targeting reads the set itself; KEEP until it lands).
+  - NLE-KERNEL-LIVE-AFTER-STOP (vplay.rs `stop` / `job_exit`): `stop` bumps GEN, so the stopped job's `job_exit` never releases LIVE
+    and JOB stays held: `finished()` reads false until the next job starts. Seen once `tests nle` ran on the root (part 3 run p3a):
+    `shuttle_hold` then held every `l` ("restart in flight"). `tests nleplan` clears it in its fixture (a71820aa2); the road is not
+    changed. The change: `stop` releases LIVE for the jid it stops.
+  - NLE-FIXTURE-EXPORT / NLE-FIXTURE-DRAG3 (player.rs `tests nle`, guarded; exposed 2026-12-14 when the fixture first ran on the
+    root): `export=FAIL` (`schedule: source 2 has no stream to seek`: the NLEFXC vp8 reel, frames=4) and `drag=FAIL` (drags=2/3: the
+    third, snapping drag's motion is lost and the release is a click, `[nle] drag click at=5`, while the second drag's restart job
+    starts; in the next run, p3b, drags=3/3: it comes and goes). No base run exists with the fixture on the root, so whether
+    either predates part 3 is not measured.
+  - NLE-FIXTURE-EDIT-AFTER-CLOSE (vplay.rs / player.rs `tests nle`): in one run (mutation run B, serial-mutB2.log) `tests nleplan`
+    found the editor state still held after `tests nle` closed its last Player (`:: NLEPLAN: reason=busy (an EDL is open in the
+    Player) -> SKIP ::`); the wire names no seed after the close. Not traced.
 
 ## 2. INPUT AND USB — shared xHCI/EHCI
 · NEW 2026-12-14 (NETYIELD, LEDGER SR10247, exec-stor1mv 297643698): smolnet `pump_until` (every SYS_RECVFROM, TCP recv, connect) and the ping/arp pump busy-waited up to RECV_MS = 2 s with interrupts masked; on the USB pump's core that froze keyboard and mouse. They now park one tick between polls (`sched::sleep_ticks(1)`): 0 `100%*(zeolite-resolver)` lines in every capture at 86155c8b8 and after (9-10 before; go-red r3g 9). Open: a blocking wait woken by RX (no 1 ms polling); the pump task's own net step still lasts as long as the pumps it calls.
@@ -315,6 +383,32 @@ file lists JOBS, ranked, and a ledger row that is a record rather than a job sta
 · NEW 2026-12-22 SELFTESTARP (LEDGER SR10339) — in the native-root lanes the link self-test says `gateway 10.0.2.2 did not answer ARP`, or that it did not answer a ping, while SOCK-1 pings the same gateway 4/4. It is so in base lane base0 too. Read, not traced: the idle poll of smoltcp (`smolnet.rs` `service_poll`) reads the same receive ring and can take the engine's reply. Owed: the engine sees the frames it waits for, or the self-test moves to smoltcp.
 · NEW 2026-12-22 QUARRYHOVERLANE (LEDGER SR10339) — `tests quarryhover` is red in the 900 s lanes of `exec-netlock`: `rows=ok sidebar=FAIL toolbar=FAIL repaints=2`. Not traced, left queued by the seat.
 · NEW 2026-12-22 HDAJACK (LEDGER SR10450) — headphones put into the internal jack are not noticed (`drivers/hda.rs` lists JACK as owed), so they do not make a waiting sound output try again. A USB or Bluetooth device does. Owed: jack detection, then a call of `mixer::retry_now`.
+
+· NEW 2026-12-14 (MEMROOM, exec-platform, LEDGER SR10268; read, not run) — **SYS_QUERY on a UnaFS volume without parent pointers (format v3-v5) still builds the whole name tree.** `query_limited` (unafs) stops collecting hits at the caller's bound, but on v3-v5 it first calls `path_map()`, which maps every inode to its path whatever the match count (CONDITIONS-R3 1). A program on such a volume can make many names and query once: the heap cost is the volume's name tree, not the answer. Not small: the fix is a per-hit path walk with no map (or refusing the query above a size on v3-v5, said). Open.
+· NEW 2026-12-14 (MEMROOM leg (e), exec-platform) — **the served short read has no leg.** x86 `sys_read` / `sys_write_file` bounce one page at a time through a stack buffer (no heap staging sized by the request), so nothing there can be refused or served short; aarch64's staging is charged and serves short (`What::Read`), but a raspi4b boot without `if=sd` has no volume. With the card image attached it has one (MEMROOM g2 ran on it, 2026-12-21), so the leg can be written there: it needs a 1 MiB FAT file staged on that image. Open.
+· NEW 2026-12-21 (found in the MEMROOM g2 boot, exec-platform ba1d3f1c2; not MEMROOM's leg) — **the Pi launcher task's 32 KiB kernel stack is used to its last byte once a card is present.** raspi4b with an SD image: `[u7stk] at=after:k1_persist task=69:u7-launch len=32768 hw=32768 headroom=0` (13200 before it; 7984 at the same point with no card). Full use means it may have run past the end. Not traced, and not compared with the base commit. Open.
+· NEW 2026-12-14 SECURITY DEFECT **KSTACKWIPE** (found by the MEMROOM re-review, REVIEW-0f144c0c4 condition 6; predates MEMROOM) — **a task's kernel stack is freed without being wiped.** A `SYS_KDF` caller (and `ring_login`'s task) holds the copied password (`inb`, the request copy) and the derived key (`out`, 32 bytes) in its kernel frame; when the task ends (exit, or a kill reaped where it stood), both arches return the stack to the heap with those bytes in it, readable by whatever kernel allocation gets the memory next (not mapped to ring 3 by itself; it reaches ring 3 only through a later kernel buffer copied out before it is fully written — none is known, none is ruled out). The frames run's Argon2 state is wiped at the next take (`KDF_WIPE`); the stack is not. Fix: zero a task's kernel stack at its free edge (both arches), and wipe `inb` / `out` in place on every return of the KDF bodies. Open.
+· NEW 2026-12-21 (BIGWIN, exec-platform, LEDGER SR10276) — **a composite pass that never comes back pins the surfaces it could be reading for the boot** (R3-1): a core declared dead whose blit credit never returns keeps every run shown before that moment on the retired list, charged to the kernel. Said once, `[surf] retire held runs= kb= cause=blit-debt`. Accepted residual; nothing exercises it.
+· NEW 2026-12-21 (BIGWIN, exec-platform, LEDGER SR10276) — **the pacer copies behind a dead lock holder are held for the boot, and their wm slot with them** (R3-4): `[surf] pacer copies held slot= kb= cause=shadow-lock`, once. The live path (held, then `released`) was seen in the x86 run; the dead one was not.
+· NEW 2026-12-21 (BIGWIN, exec-platform, LEDGER SR10276) — **no leg races a composite pass against a close or a RESURFACE** (B-12): the legs `quiet` and `inflight` hold a guard and a count by hand on x86 only; aarch64 runs the same `wm.rs` body through WC-B b18 / b19 with nobody racing.
+· NEW 2026-12-21 (BIGWIN, exec-platform, LEDGER SR10276) — **WC-B's CREATE2 / RESURFACE legs run on the Pi image only** (B-2): whether `wcb_launcher` runs on the virt lane was not checked, and the Orin build is type-checked only. No metal board has run BIGWIN.
+· NEW 2026-12-21 (BIGWIN, exec-platform, LEDGER SR10276) — **one GiB of surface addresses per program** (B-6): about 46 surfaces of 2880x1800 or 510 small ones at once, then `-ENOMEM` with `reason=window`.
+· NEW 2026-12-21 (BIGWIN, exec-platform, LEDGER SR10276) — **the time to zero a full-panel surface is not measured** (B-9): 20 MiB on the Pi's A72 per RESURFACE, in 1 MiB steps with a yield between them. A program that answers every INPUT_EV_WIN_RESIZE of a drag pays it at each one.
+· NEW 2026-12-21 (BIGWIN, exec-platform, LEDGER SR10276) — **a surface is one contiguous run** (B-13): with the pool broken up a full-panel window is refused with `reason=frames` while enough scattered memory is free.
+· NEW 2026-12-21 (BIGWIN, exec-platform, LEDGER SR10276) — **no program in the tree uses SYS_WIN_CREATE2 yet** except BIG.ELF's test: the ring-3 toolkit's windows (`vein_ring3`) still come from SYS_WIN_CREATE and are magnified past 288x288, not sharper.
+· NEW 2026-12-21 (BIGWIN, exec-platform, LEDGER SR10276) — **una-abi's comment on `SYS_WIN_CLOSE` still says aarch64 only** (x86 has it since ac8f51ec5), and the older window comments do not point at the two new verbs: the task allowed only the verbatim block at the tail. Comment-only.
+· 2026-12-21 (WCVERIFY, exec-wcverify, LEDGER SR10304) — **`[wc-d] verify` FAILs without a planted fault: traced and fixed** (was BIGWIN's row, SR10276). Left: no run has hit a real close under a clean read since the fix (`cause=row-gone` was seen with planted faults only); the copy of a full-panel surface per first verdict (20 MB at 2880x1800, witness builds) is not timed on metal; a higher window that opens during a walk is not in the excuse set taken before it, so its pixels are charged as FAIL.
+· NEW 2026-12-21 (WCVERIFY, exec-wcverify, LEDGER SR10304) — **what is unjudged on the bench image (`UNAOS_WCG_PAYGO`)**: a full-coverage verdict there is taken in 64-row chunks, each against its own rows read before the blit, not against the frozen copy the first verdict uses. A kernel window that repaints (no pacer copy) can race twice and is then closed with no verdict (`cause=source reread=no -> RACED`, forbidden by the specs, so x86-witness goes red on it), and a real wrong pixel in the same chunk is excused with the moved ones. Cure: blit the chunk's rows from the reference, as the whole-surface path does. One paygo lane has run (2cf53e3ca, x86, 420 s): 40 PASS, 0 FAIL, 3 RACED (two re-read, one window closed under the read), up to 86 chunks for one window, longest hold 21 ms; no window was sealed without a verdict.
+ · 2026-12-21 (WCVERIFY, exec-wcverify, LEDGER SR10304) — **Pi, bare image: console text was painted on the panel over a live window** — traced, fixed in 2cf53e3ca. The painter is `fbcon::_print` → `print_masked`: until `fbcon::detach` (the GUI handoff) every printing core draws its line on the panel, a full-width row fill and then glyphs, and nothing subtracts the windows. Every capture with `got=0xc0c0c0` has the FAIL before the `site=fbcon::detach` line and no SD card (no card: the fixture cascade reaches its windows before the handoff; with a card, after it). A program a person starts comes after the handoff, when `_print` returns at its first test, so what a person could see is text over the boot's own fixture windows, on a boot whose cascade beats the handoff; the metal order is not measured. Now fbcon stands down while any window is open (PANELYIELD). The same image booted with no card (QEMU, 300 s): first window at 1.28 s, handoff at 1.72 s, `[fbcon] panel-yield lines=187 gaveup=0`, wc-d 17 PASS and no FAIL, the window that failed before among them. Left: metal. The earlier log does not say which line's glyphs were on the window (a replay of the console's layout found no exact match).
+ · 2026-12-21 (WCVERIFY, exec-wcverify, LEDGER SR10304) — **`./arroyo kernel8-test` boots again**: the two literals' callers were behind `login`; exec-kernel8cert (a59c3d93d, SR10267) is merged here and was all it took. The lane now replays pi4-regression.
+ · 2026-12-21 (WCVERIFY, exec-wcverify, LEDGER SR10304) — **a kept heap surface is held until `BLIT_ACTIVE` reads zero at a pass end** (SURFHOLD): on a Pi with passes overlapping without a gap that can be late, and past a quarter of the heap (12 MiB there) new app windows are refused, with the notice, until it happens; the system's own windows never are. Kept blocks were seen in the planted run only; the `heap surfaces kept` and `window refused` lines have not printed in any run.
+ · NEW 2026-12-21 (WCVERIFY, exec-wcverify, LEDGER SR10304) — **a core declared dead leaves earlier windows' memory kept for the boot**: its credit stays in `BLIT_FORGIVEN_CORE`, so `blit_quiet_since` answers no for every window shown before the death, and their closed surfaces (heap and runs) are never handed back; every free also stays on SURFHOLD's slow path. Windows shown after it are free of this. It fails safe; a few large old windows can reach the app-window bound for good.
+ · NEW 2026-12-21 (WCVERIFY, exec-wcverify, LEDGER SR10304; the leg is MEMROOM's, SR10268) — **MEMROOM's g2 leg on the native volume takes half of `./arroyo kernel8-test 300`, and all that is left of it on a loaded host.** `tests.rs` `memroom_vol_una`: 300 names of 230 bytes on `/memroom-g2`, created one by one, compared through 1183 windows, then unlinked. Time in it, on the 4 Hz `[click2] sent=` counter: 146, 142, 169 and 187 s in the lanes that finished it (platform m/p6, bigwin b3a, b7a, r1); at least 283, 207 and 270 s and not finished in bigwin red and shellplat s3, s5; at least 267 s and not finished in WCVERIFY's lane, so everything after it (BGRUN-ST, K3 to K9, BANDY, SPINHUNT, STOR2-MV, LFNMV) is missing there: 94 of 131. The older lanes have no SURFHOLD in the image, and the unfinished ones reach the leg's first listing as late (123 s, against 120 s), so the hold does not explain it. Cure: fewer names on the Pi, or the leg last.
+· NEW 2026-12-21 (BIGWIN review 9d78e0533, exec-platform, LEDGER SR10276) — **the pacer's pass copies the whole surface for a one-row band** (`pace_shadow_source`): 0.3 MB at 288x288, 20 MB at 2880x1800, with both copy locks held inside COMP_GATE. Measure on metal before the first shipped program uses SYS_WIN_CREATE2.
+· NEW 2026-12-21 (BIGWIN review 9d78e0533, exec-platform, LEDGER SR10276) — **a size a program refused or missed is never told again** (`told` is reset only by a swap): repeated Ctrl+Shift+arrow presses go dead. Reset it in `frame_release` and on the key path.
+· NEW 2026-12-21 (BIGWIN review 9d78e0533, exec-platform, LEDGER SR10276) — **every SYS_WIN_CREATE2 prints a serial line**, so a create/close loop floods the wire. Cap it.
+· NEW 2026-12-21 (BIGWIN review 9d78e0533, exec-platform, LEDGER SR10276) — **una-abi does not say that a syscall buffer inside a CREATE2 surface answers -EFAULT** (both arches): a program cannot read a file straight into its window.
+· NEW 2026-12-21 (BIGWIN review 9d78e0533, exec-platform, LEDGER SR10276) — **a false `[mem] leak` line is still possible for a pacer pair**: a core stalled between taking the charge word and releasing it, across the owner's whole teardown. The bytes come back and the next tenant's books are no longer touched (01cd81fac); the line is the only effect. The forgiveness count per credit (d81714270) has no leg either.
 
 ## 4. ONE OS — platform-split families and board names in shared code (R16, R4, S6)
 · NEW 2026-12-14 (VUGF2 design §C-QUEUE row 1, §R3.5; `vein_ring3::win` keys on the row id and a non-zero word 0 meanwhile) — **INFOROWMAGIC** (shared). The window info row has two magics: x86 `FB_MAGIC = 0x4E49_5755` (syscall.rs:3337, its comment says it matches aarch64; it does not), aarch64 `FB_MAGIC = 0xFB01_0000` (syscall.rs:11809, written at :12373). Word 5 differs too: x86 writes the mapping size (`pages * 4096`, syscall.rs:3306-3330), aarch64 its own meaning. Publish ONE magic and ONE word-5 meaning in una-abi; both arches write that; any reader checks the una-abi const. Enforcer: a const assert in una-abi plus one reader in a shared core.

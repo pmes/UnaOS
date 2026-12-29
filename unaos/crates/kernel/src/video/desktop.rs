@@ -1024,10 +1024,7 @@ pub fn edge_spans(bw: usize, bh: usize, j: usize) -> [(usize, usize); 2] {
 /// draws its own 1 px border (`softy::chrome`), and a compat row has no chrome. Cost: two pixels per content row and
 /// one row at the foot, per compose of the band that holds them.
 pub(super) fn edge_paint(dst: &crate::video::FrameBuffer, r: &Window, ox: usize, oy: usize) {
-    if r.compat || crate::video::look::is_softy() {
-        return;
-    }
-    let (bx, by, bw, bh) = super::outer_box(r);
+    let Some((bx, by, bw, bh)) = edge_box(r) else { return };
     let Some(lx) = bx.checked_sub(ox) else { return };
     let ink = edge_ink();
     let dh = dst.info().height;
@@ -1041,6 +1038,20 @@ pub(super) fn edge_paint(dst: &crate::video::FrameBuffer, r: &Window, ox: usize,
             }
         }
     }
+}
+
+/// The outer box whose edge [`edge_paint`] draws; `None` = this row gets none from it.
+fn edge_box(r: &Window) -> Option<(usize, usize, usize, usize)> {
+    if r.compat || crate::video::look::is_softy() { None } else { Some(super::outer_box(r)) }
+}
+
+/// Is panel pixel `(x, y)` one [`edge_paint`] lays over `r`'s content? The same box and the same spans, so WC-D
+/// (`wm::verify_window`) excuses the pixels the edge owns and no others.
+#[cfg(feature = "witness")]
+pub(super) fn edge_owns(r: &Window, x: usize, y: usize) -> bool {
+    edge_box(r).is_some_and(|(bx, by, bw, bh)| {
+        x >= bx && y >= by && edge_spans(bw, bh, y - by).iter().any(|&(x0, len)| (x0..x0 + len).contains(&(x - bx)))
+    })
 }
 
 /// The window whose disc group is under the pointer (`0` = none).

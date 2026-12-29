@@ -105,6 +105,10 @@ pub enum FileSystemError {
     FileExists,
     #[error("Attribute too large for inline storage")]
     AttributeTooLarge,
+    /// MEMROOM (SBRKCEIL CONDITIONS-R3 1): a fallible reservation (`try_reserve`) for a result set was refused — the
+    /// caller answers `-ENOMEM`, never an abort.
+    #[error("Out of memory")]
+    OutOfMemory,
     #[error("Invalid Attribute Data")]
     InvalidAttributeData,
     #[error("Query error: {0}")]
@@ -4358,6 +4362,73 @@ impl<D: BlockDevice> UnaFS<D> {
         Ok(entries)
     }
 
+    /// MEMROOM (SBRKCEIL D1): [`ls`](Self::ls) one entry at a time. The blob is read in 64 KiB pieces and
+    /// decoded with a carry for an entry that straddles two; `visit(name, kind)` returns true to stop. No
+    /// `Vec<DirEntry>` and no buffer sized by the directory: the carry holds one piece plus at most one
+    /// entry (an entry over the record budget is the decode's own `LimitExceeded`), reserved fallibly.
+    pub fn ls_visit(
+        &mut self,
+        inode_id: u64,
+        mut visit: impl FnMut(&str, FileKind) -> bool,
+    ) -> Result<(), FileSystemError> {
+        use crate::codec::{Decode, DecodeErrorKind, Reader, MAX_RECORD_BYTES};
+        const PIECE: u64 = 64 * 1024;
+        let bc = self.superblock.block_count;
+        let inode = Self::read_inode_via(&mut self.device, &self.fresh_held, bc, &self.imap, inode_id)?;
+        if inode.kind != FileKind::Directory {
+            return Err(FileSystemError::NotADirectory);
+        }
+        if inode.size == 0 {
+            return Ok(());
+        }
+        let mut buf: Vec<u8> = Vec::new();
+        let mut at = 0u64; // blob bytes read so far
+        let mut left: Option<u64> = None; // entries still to visit, once the count is read
+        loop {
+            let mut p = 0usize;
+            loop {
+                if left.is_none() {
+                    if buf.len() - p < 8 {
+                        break;
+                    }
+                    let n = u64::from_le_bytes(buf[p..p + 8].try_into().map_err(|_| FileSystemError::CorruptVolume("dir count"))?);
+                    // `Reader::len`'s claim: n entries of at least MIN_LEN bytes must fit the blob.
+                    if n.saturating_mul(DirEntry::MIN_LEN as u64) > inode.size - 8 {
+                        return Err(FileSystemError::CorruptVolume("dir entry count exceeds the blob"));
+                    }
+                    left = Some(n);
+                    p += 8;
+                }
+                if left == Some(0) {
+                    return Ok(());
+                }
+                let mut r = Reader::new(&buf[p..], MAX_RECORD_BYTES, "DirEntry");
+                match DirEntry::decode(&mut r) {
+                    Ok(e) => {
+                        p += r.position();
+                        left = left.map(|n| n - 1);
+                        if visit(&e.name, e.kind) {
+                            return Ok(());
+                        }
+                    }
+                    Err(e) if matches!(e.kind, DecodeErrorKind::Truncated { .. }) && at < inode.size => break,
+                    Err(e) => return Err(crate::codec::CodecError::from(e).into()),
+                }
+            }
+            if at >= inode.size {
+                return Err(FileSystemError::CorruptVolume("dir blob ends inside its count"));
+            }
+            buf.drain(..p);
+            let piece = Self::read_from_extents_via(&mut self.device, &self.fresh_held, bc, &inode.chunks, at, PIECE, inode.size)?;
+            if piece.is_empty() {
+                return Err(FileSystemError::CorruptVolume("dir blob read short"));
+            }
+            at += piece.len() as u64;
+            buf.try_reserve(piece.len()).map_err(|_| StorageError::AllocRefused(piece.len() as u64))?;
+            buf.extend_from_slice(&piece);
+        }
+    }
+
     pub fn mkdir(&mut self, parent_id: u64, name: String) -> Result<u64, FileSystemError> {
         self.txn_guard(|fs| fs.mkdir_staged(parent_id, name))
     }
@@ -6079,6 +6150,30 @@ impl<D: BlockDevice> UnaFS<D> {
         self.query_matches(query_str)
     }
 
+    /// MEMROOM (SBRKCEIL D3, CONDITIONS-R3 1): [`query`](Self::query) that stops collecting at `limit` hits — the
+    /// result set is never sized by stored data beyond the caller's own bound. `(hits, more)`: `more` = a hit past
+    /// `limit` exists (the caller's buffer cannot take the answer). Every result vector is `try_reserve`d;
+    /// refused = [`FileSystemError::OutOfMemory`]. On a v3–v5 volume the name walk ([`path_map`](Self::path_map))
+    /// is still built once when a hit is named (sized by the volume's names, not by the hits).
+    pub fn query_limited(&mut self, query_str: &str, limit: usize) -> Result<(Vec<QueryHit>, bool), FileSystemError> {
+        let (matched, more) = self.query_matches_upto(query_str, limit)?;
+        let mut names: Option<BTreeMap<u64, String>> = None;
+        let mut out: Vec<QueryHit> = Vec::new();
+        out.try_reserve_exact(matched.len()).map_err(|_| FileSystemError::OutOfMemory)?;
+        for (inode, score) in matched {
+            let path = if self.superblock.indexed() {
+                self.path_of(inode.id)?
+            } else {
+                if names.is_none() {
+                    names = Some(self.path_map()?);
+                }
+                names.as_ref().and_then(|m| m.get(&inode.id).cloned()).unwrap_or_default()
+            };
+            out.push(QueryHit { inode_id: inode.id, path, score });
+        }
+        Ok((out, more))
+    }
+
     // =====================================================================
     // Helpers
     // =====================================================================
@@ -6780,11 +6875,18 @@ impl<D: BlockDevice> UnaFS<D> {
     /// Parse, gather candidates, verify. The shared body of
     /// [`query`](Self::query) and [`query_inodes`](Self::query_inodes).
     fn query_matches(&mut self, query_str: &str) -> Result<Vec<(Inode, f32)>, FileSystemError> {
+        self.query_matches_upto(query_str, usize::MAX).map(|(v, _)| v)
+    }
+
+    /// [`query_matches`](Self::query_matches) stopping at `limit` hits (`true` = a further hit exists); `limit`
+    /// below `usize::MAX` reserves each push fallibly (MEMROOM, CONDITIONS-R3 1).
+    fn query_matches_upto(&mut self, query_str: &str, limit: usize) -> Result<(Vec<(Inode, f32)>, bool), FileSystemError> {
         let query = Query::parse(query_str).map_err(FileSystemError::Query)?;
         let Some(src) = self.candidate_source()? else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         };
         let candidates = self.expr_candidates(&src, &query.expr)?;
+        let bounded = limit != usize::MAX;
         let mut keys: Vec<String> = query.expr.predicates().iter().map(|p| p.key.clone()).collect();
         keys.sort();
         keys.dedup();
@@ -6808,10 +6910,16 @@ impl<D: BlockDevice> UnaFS<D> {
                 }
             }
             if let Some(score) = query.expr.eval(&mut |k: &str| values.get(k).cloned()) {
+                if results.len() >= limit {
+                    return Ok((results, true));
+                }
+                if bounded {
+                    results.try_reserve(1).map_err(|_| FileSystemError::OutOfMemory)?;
+                }
                 results.push((inode, score));
             }
         }
-        Ok(results)
+        Ok((results, false))
     }
 
     /// The absolute path of `inode_id`, derived from the v6 parent pointers

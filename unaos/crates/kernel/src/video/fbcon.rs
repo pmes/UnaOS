@@ -1340,11 +1340,13 @@ pub fn console_present_suspend(_on: bool) {}
 fn print_masked(text: Text) -> Drawn {
     let mut drew = false;
     let mut ready = false;
+    let mut yielded = false;
     let mut band = None;
     crate::arch::without_interrupts(|| {
         if let Some(mut c) = FBCON.try_lock() {
             ready = true;
-            if c.ready {
+            yielded = c.ready && c.window_on_panel();
+            if c.ready && !yielded {
                 // SERWIT-2: the panel's OWN announcement channel. A reader looking at the glass cannot
                 // see a counter, so the gap is named where the gap is — one marker per burst, painted
                 // ahead of the line that finally got the lock.
@@ -1353,6 +1355,13 @@ fn print_masked(text: Text) -> Drawn {
                     let _ = core::fmt::Write::write_fmt(
                         &mut Sink { con: &mut c },
                         format_args!("[fbcon] {} line(s) missed the panel\n", missed),
+                    );
+                }
+                let held = YIELD_UNANNOUNCED.swap(0, Ordering::Relaxed);
+                if held > 0 {
+                    let _ = core::fmt::Write::write_fmt(
+                        &mut Sink { con: &mut c },
+                        format_args!("[fbcon] {} line(s) went to serial only while a window was up\n", held),
                     );
                 }
                 match text {
@@ -1383,7 +1392,16 @@ fn print_masked(text: Text) -> Drawn {
         }
         Drawn::Painted
     } else if ready {
-        Drawn::Nothing // lock taken, console not up yet: declined by policy, not lost
+        // Lock taken, console not up yet, or a window is on the panel. Declined by policy, not lost.
+        if yielded {
+            let lines = match text {
+                Text::Args(_) => 1,
+                Text::Bytes(b) => b.iter().filter(|&&b| b == b'\n').count() as u32, // GLASSTASK's 16-byte steps: a line is counted at its end
+            };
+            YIELDED.fetch_add(lines, Ordering::Relaxed);
+            YIELD_UNANNOUNCED.fetch_add(lines, Ordering::Relaxed);
+        }
+        Drawn::Nothing
     } else {
         Drawn::Busy // `paint_direct` counts the drop; the `glass` task keeps the text and tries again
     }
@@ -1505,6 +1523,9 @@ impl PanelSink {
             if !c.ready || c.shadowed() { // ORIN-DEFER — `shadow_store` is an x86-only FIELD (the cached-RAM shadow the 2012 rMBP's uncached GOP reads need); `shadowed()` is its arch-split accessor at the file tail, `false` on aarch64 where the field does not exist. Same predicate on x86, byte for byte. ⚠ SAME-LINE fold.
                 return None;
             }
+            if c.window_on_panel() {
+                return None; // the first chunk: `print_masked` declines the line; a later one: the tear below counts it
+            }
             let mut ops = OpList::<{ CHUNK * OPS_PER_BYTE }>::new();
             for &b in bytes {
                 c.plan_byte(b, &mut ops);
@@ -1517,6 +1538,9 @@ impl PanelSink {
             #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] // ORIN-DEFER — the complement of the line above. ⚠ SAME-LINE attribute widening.
             let routed = false;
             let band = c.take_dirty();
+            if !routed {
+                PANEL_PAINTERS.fetch_add(1, Ordering::SeqCst); // under the lock: `panel_yield` sees it once it has had the lock
+            }
             Some((*c.draw_fb(), c.fg, c.bg, c.scale, c.aa, ops, band, routed))
         });
         let Some((surf, fg, bg, scale, aa, ops, band, routed)) = plan else {
@@ -1562,6 +1586,7 @@ impl PanelSink {
                 surf.flush_range(band.0 * row_bytes, (y1 - band.0) * row_bytes);
             }
         }
+        PANEL_PAINTERS.fetch_sub(1, Ordering::SeqCst);
     }
 
     /// Returns true when the split path owned this line (nothing more to do).
@@ -1630,12 +1655,15 @@ pub fn milestone(ms: u64, tag: &str) {
         let mut band = None;
         crate::arch::without_interrupts(|| {
             if let Some(mut c) = FBCON.try_lock() {
-                if c.ready {
+                if c.ready && !c.window_on_panel() {
                     let _ = core::fmt::Write::write_fmt(
                         &mut Sink { con: &mut c },
                         format_args!(":: [{:>8} ms] {} ::\n", ms, tag),
                     );
                     band = c.flush_dirty();
+                } else if c.ready {
+                    YIELDED.fetch_add(1, Ordering::Relaxed);
+                    YIELD_UNANNOUNCED.fetch_add(1, Ordering::Relaxed);
                 }
             }
         });
@@ -1694,6 +1722,8 @@ pub fn detach() {
     //
     // No lock is held: `console_flush` has returned and this function takes nothing of its own.
     publish_panel_owner(PanelOwner::Gui, "fbcon::detach");
+    #[cfg(feature = "witness")]
+    serial_println!("[fbcon] panel-yield lines={} gaveup={} (console lines kept off the panel while a window was on it)", YIELDED.load(Ordering::Relaxed), YIELD_GAVE_UP.load(Ordering::Relaxed));
 }
 
 /// Clear the framebuffer console to the default background and home the cursor. Used to give the
@@ -4021,4 +4051,50 @@ fn glass_task(_: usize) {
             crate::arch::sched::yield_now(); // no tick would wake a sleeper here (QEMU raspi4b)
         }
     }
+}
+
+// ══ PANELYIELD (LEDGER SR10304) — A WINDOW ON THE PANEL IS THE COMPOSITOR'S ══
+// Until the console has a window of its own (or `detach`), every printing core drew its line straight on the panel: a
+// full-width row fill, then the glyphs, over whatever window was standing there, and nothing repaired it until that
+// window's next present. So while any window is open the direct painter stands down: the line goes to serial, is charged
+// `suppressed`, and the console says how many when it draws again. A routed console is untouched (it draws in its own
+// surface), and a panic draws whatever is open.
+
+/// Lines kept off the panel, this boot; and those the panel has not been told about.
+static YIELDED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static YIELD_UNANNOUNCED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// Split-path painters now writing the panel outside the `FBCON` lock.
+static PANEL_PAINTERS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// Times [`panel_yield`] stopped waiting with a painter still at work.
+static YIELD_GAVE_UP: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+impl FbCon {
+    /// Would this line land on the panel with a window open on it? Read under `FBCON`.
+    fn window_on_panel(&self) -> bool {
+        #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+        if self.win_store.is_some() {
+            return false;
+        }
+        #[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", feature = "desktop_firmware")))]
+        if PANIC_MIRROR.load(Ordering::Relaxed) {
+            return false;
+        }
+        super::wm::windows_open() && !crate::serial_ring::in_panic_mode()
+    }
+}
+
+/// `wm` opened the first window (its count is already up, so no new line starts): wait for a line being drawn now, so
+/// that the window's first composite comes after it. Bounded: a painter preempted under a masked caller cannot finish.
+/// Never call it under TABLE.
+pub fn panel_yield() {
+    if gui_held() {
+        return; // no console line reaches the panel now; a painter killed mid-line must not cost every create the bound
+    }
+    for _ in 0..1_000_000 {
+        if crate::arch::without_interrupts(|| FBCON.try_lock().is_some()) && PANEL_PAINTERS.load(Ordering::SeqCst) == 0 {
+            return;
+        }
+        core::hint::spin_loop();
+    }
+    YIELD_GAVE_UP.fetch_add(1, Ordering::Relaxed);
 }

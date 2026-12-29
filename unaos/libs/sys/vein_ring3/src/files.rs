@@ -294,7 +294,11 @@ fn size_of(hint: Option<u64>) -> wf::Size {
 /// The whole file through `src` (wholefile_core's `read_to_end`, at most `max` bytes, `hint` = a SYS_STAT size: the one
 /// allocation and the floor). A refused read's buffer is wiped before it is dropped.
 pub fn read_whole_from<S: wf::ReadAt<Err = i64> + ?Sized>(src: &mut S, max: usize, hint: Option<u64>) -> Result<Vec<u8>, i64> {
-    let mut v: Vec<u8> = Vec::new();
+    read_whole_vec(src, Vec::new(), max, hint)
+}
+
+/// [`read_whole_from`] into `v` (emptied first; its capacity is used before anything is allocated).
+fn read_whole_vec<S: wf::ReadAt<Err = i64> + ?Sized>(src: &mut S, mut v: Vec<u8>, max: usize, hint: Option<u64>) -> Result<Vec<u8>, i64> {
     match wf::read_to_end(src, &mut v, size_of(hint), max, next::PATH_IO_MAX) {
         Ok(()) => Ok(v),
         Err(r) => {
@@ -422,6 +426,24 @@ pub fn read_whole_into(path: &[u8], out: &mut [u8]) -> Result<usize, i64> {
 /// (`-E2BIG` past it, never a cut listing). PATH surface only: the handle verbs have no listing.
 pub fn list_whole(path: &[u8], max: usize) -> Result<Vec<u8>, i64> {
     read_whole_from(&mut PathSrc { path, flags: una_abi::PATH_R_LIST }, max, None)
+}
+
+/// MEMROOM (SBRKCEIL R8): [`read_whole`] (or, with `list`, [`list_whole`]) into ONE buffer reserved at `max` up front
+/// (refused = `-ENOMEM`), so a caller that budgets its heap (HOLOCRON's request gate) knows the read's whole cost.
+pub fn read_whole_reserved(path: &[u8], list: bool, max: usize) -> Result<Vec<u8>, i64> {
+    let mut v: Vec<u8> = Vec::new();
+    v.try_reserve_exact(max).map_err(|_| una_abi::ENOMEM)?;
+    if list {
+        return read_whole_vec(&mut PathSrc { path, flags: una_abi::PATH_R_LIST }, v, max, None);
+    }
+    if path_surface(path)? {
+        let hint = path_hint(path)?;
+        return read_whole_vec(&mut PathSrc { path, flags: 0 }, v, max, hint);
+    }
+    let mut h = open_src(path)?;
+    let r = read_whole_vec(&mut h, v, max, None);
+    close(h);
+    r
 }
 
 /// One SYS_PATH_READ at `offset`: bytes read (0 = EOF) or -errno, for a caller with its

@@ -63,7 +63,7 @@ unsafe impl GlobalAlloc for Locked<Heap> {
         arch::without_interrupts(|| {
             #[cfg(target_arch = "x86_64")] let hg = heapgap::enter(); let mut heap = self.inner.lock(); #[cfg(target_arch = "x86_64")] heappoison::check(&self.inner, &mut heap); // HEAPREGION (B854): a torn verdict re-initialises the heap onto its reserve (the guard passed in). POISON2 (B846): a death-released heap lock is CHECKED at its next allocation (body at the tail). LINE-NEUTRAL append
             match { #[cfg(target_arch = "x86_64")] heappoison::op(heappoison::OP_ALLOC); if heap_dead() { Err(()) } else { heap.allocate_first_fit(layout) } } {
-                Ok(ptr) => { result = ptr.as_ptr(); #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] high_note(heap.used()); #[cfg(all(target_arch = "x86_64", feature = "wc"))] census::on_alloc(result as usize, layout.size()); #[cfg(target_arch = "x86_64")] heappoison::op(0); } // MEMLINE (B677): the window's high-water, under the heap lock. LINE-NEUTRAL append, code first; MEMLINE2 (B821): the owner census, same lock
+                Ok(ptr) => { result = ptr.as_ptr(); #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0", feature = "desktop_firmware"))] high_note(heap.used()); #[cfg(all(target_arch = "x86_64", feature = "wc"))] census::on_alloc(result as usize, layout.size()); #[cfg(target_arch = "x86_64")] heappoison::op(0); } // MEMLINE (B677): the window's high-water, under the heap lock. LINE-NEUTRAL append, code first; MEMLINE2 (B821): the owner census, same lock
                 Err(_) => { #[cfg(target_arch = "x86_64")] heappoison::op(0); }
             }
         #[cfg(target_arch = "x86_64")] heapgap::leave_after(heap, hg); });
@@ -71,6 +71,7 @@ unsafe impl GlobalAlloc for Locked<Heap> {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        if surfhold::keep(ptr, layout) { return; } // SURFHOLD (SR10304): a compositor pass may still read this block; it is freed when that pass has ended
         arch::without_interrupts(|| {
             #[cfg(target_arch = "x86_64")] let hg = heapgap::enter(); let mut heap = self.inner.lock(); #[cfg(target_arch = "x86_64")] heappoison::check(&self.inner, &mut heap); // HEAPREGION (B854) HEAPFREEFIRST: a free that is the first take after a death runs the SAME check (and may re-init). LINE-NEUTRAL append
             unsafe {
@@ -167,13 +168,13 @@ pub fn heap_busy() -> bool {
 // leaves `used` where it found it and the cost unseen). [`high_note`] runs on every granted allocation, inside the heap
 // lock, so a plain load/compare/store is serialised by that lock (no locked RMW on the hot path); [`heap_high_reset`]
 // takes the same lock to open a window at the current `used`. Frees do not lower it: it is a high-water, read by
-// [`heap_high`]. The desktop family only (the one reader is `video::desktopbuild`): a build without the desktop links
-// none of it, and the alloc line above compiles as it did. At the tail: no line above moves.
-#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+// [`heap_high`]. Two readers: `video::desktopbuild` and `tests memroom`, so it is built wherever that
+// module is (the cfg below); elsewhere the alloc line above compiles as it did. At the tail: no line above moves.
+#[cfg(any(target_arch = "x86_64", feature = "aarch64_el0", feature = "desktop_firmware"))] // MEMROOM: wherever `tests memroom` compiles (its module's own cfg)
 static HEAP_HIGH: AtomicUsize = AtomicUsize::new(0);
 
 /// A granted allocation left the heap at `used` bytes: raise the window's high-water. Caller holds the heap lock.
-#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+#[cfg(any(target_arch = "x86_64", feature = "aarch64_el0", feature = "desktop_firmware"))] // MEMROOM: wherever `tests memroom` compiles (its module's own cfg)
 #[inline(always)]
 fn high_note(used: usize) {
     if used > HEAP_HIGH.load(Ordering::Relaxed) {
@@ -182,13 +183,13 @@ fn high_note(used: usize) {
 }
 
 /// The heap's `used` bytes now (one field read under the lock; never call it from inside an allocation).
-#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+#[cfg(any(target_arch = "x86_64", feature = "aarch64_el0", feature = "desktop_firmware"))] // MEMROOM: wherever `tests memroom` compiles (its module's own cfg)
 pub fn heap_used() -> usize {
     arch::without_interrupts(|| ALLOCATOR.lock().used())
 }
 
 /// Open a high-water window: the mark restarts at `used` now, which it returns.
-#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+#[cfg(any(target_arch = "x86_64", feature = "aarch64_el0", feature = "desktop_firmware"))] // MEMROOM: wherever `tests memroom` compiles (its module's own cfg)
 pub fn heap_high_reset() -> usize {
     arch::without_interrupts(|| {
         let used = ALLOCATOR.lock().used();
@@ -198,7 +199,7 @@ pub fn heap_high_reset() -> usize {
 }
 
 /// The most `used` bytes the heap held since the last [`heap_high_reset`] (since boot if none).
-#[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+#[cfg(any(target_arch = "x86_64", feature = "aarch64_el0", feature = "desktop_firmware"))] // MEMROOM: wherever `tests memroom` compiles (its module's own cfg)
 pub fn heap_high() -> usize {
     HEAP_HIGH.load(Ordering::Relaxed)
 }
@@ -1181,5 +1182,166 @@ pub mod heapgap {
     /// The fixture is over (released or rescued): the next run starts clean.
     pub fn fixture_clear() {
         FIX.store(0, Relaxed);
+    }
+}
+
+// MEMROOM (SR10268, BP-ring3-20) — the heap's free bytes NOW, for `usermem`'s global term: one field read under
+// the heap lock with `heap_census`'s prologue (the x86 poison check, so a death-released heap lock is checked on
+// this path too) and none of its trial loop; 0 after a fatal verdict. Never call it from inside an allocation.
+// At the tail: no line above moves.
+pub fn heap_free() -> usize {
+    let f = arch::without_interrupts(|| {
+        #[allow(unused_mut)] let mut heap = ALLOCATOR.inner.lock(); #[cfg(target_arch = "x86_64")] heappoison::census_check(&ALLOCATOR.inner, &mut heap); #[cfg(target_arch = "x86_64")] heappoison::op(heappoison::OP_CENSUS);
+        let f = if heap_dead() { 0 } else { heap.free() };
+        #[cfg(target_arch = "x86_64")] heappoison::op(0);
+        f
+    });
+    #[cfg(target_arch = "x86_64")] heappoison::say();
+    f
+}
+
+// SURFHOLD (LEDGER SR10304) — A CLOSED WINDOW'S HEAP SURFACE OUTLIVES THE LAST PASS THAT MAY READ IT.
+// `wm::close` empties the row and waits for the passes that saw it, but that wait is bounded: when it gives up, the owner
+// (Facet and every other kernel window) frees its surface as soon as `close` returns, with a pass still reading it. The
+// owners are many and each frees its own buffer, so the rule sits where every free ends. `wm` names the row's bytes here
+// in the TABLE section that empties the row; until `wm` says those passes are over, a free of a block that touches them is
+// KEPT: linked through its own first words, charged as used, nothing handed out. `release` gives the kept blocks back.
+// With no close in flight a free pays one load. `HELD` is a leaf: taken IRQ-masked, nothing allocated, freed or printed
+// under it, and never held together with the heap lock.
+pub mod surfhold {
+    use super::*;
+
+    /// Surfaces named at once; one more widens the last entry to cover both (it can only keep more, never less).
+    const MAX: usize = 32;
+    /// Kept bytes past which `wm` refuses new windows. A kept block cannot be freed, so this is what bounds the list.
+    pub const BOUND: usize = HEAP_SIZE / 4;
+
+    #[derive(Clone, Copy)]
+    struct Span {
+        lo: usize,
+        hi: usize,
+        /// `wm`'s own mark for "shown since"; handed back to it by `release`.
+        seq: u64,
+    }
+    /// The head of a kept block, written into the block itself. A pass still reading it sees six wrong pixels.
+    struct Kept {
+        next: *mut Kept,
+        size: usize,
+        align: usize,
+    }
+    struct Held {
+        span: [Span; MAX],
+        n: usize,
+        head: *mut Kept,
+        blocks: usize,
+        bytes: usize,
+    }
+    unsafe impl Send for Held {}
+    static HELD: Mutex<Held> =
+        Mutex::new(Held { span: [Span { lo: 0, hi: 0, seq: 0 }; MAX], n: 0, head: null_mut(), blocks: 0, bytes: 0 });
+    /// Spans plus kept blocks: the one load of the ordinary free.
+    static BUSY: AtomicUsize = AtomicUsize::new(0);
+    static BYTES: AtomicUsize = AtomicUsize::new(0);
+
+    fn held<R>(f: impl FnOnce(&mut Held) -> R) -> R {
+        arch::without_interrupts(|| {
+            let mut h = HELD.lock();
+            let r = f(&mut h);
+            BUSY.store(h.n + h.blocks, Ordering::Release);
+            BYTES.store(h.bytes, Ordering::Release);
+            r
+        })
+    }
+
+    /// `lo .. lo + len` may be under a reader. Memory outside the heap is not this module's and is ignored.
+    pub fn hold(lo: usize, len: usize, seq: u64) {
+        let (a, b) = heap_bounds();
+        let hi = lo.saturating_add(len);
+        if len == 0 || lo < a || lo >= b {
+            return;
+        }
+        held(|h| {
+            if h.n < MAX {
+                h.span[h.n] = Span { lo, hi, seq };
+                h.n += 1;
+            } else {
+                let s = &mut h.span[MAX - 1];
+                *s = Span { lo: s.lo.min(lo), hi: s.hi.max(hi), seq: s.seq.min(seq) };
+            }
+        });
+    }
+
+    /// `true`: the block is kept here, the caller must not free it.
+    #[inline]
+    pub(super) fn keep(ptr: *mut u8, layout: Layout) -> bool {
+        BUSY.load(Ordering::Acquire) != 0 && keep_slow(ptr as usize, layout)
+    }
+    #[cold]
+    fn keep_slow(p: usize, layout: Layout) -> bool {
+        held(|h| {
+            if !h.span[..h.n].iter().any(|s| p < s.hi && s.lo < p + layout.size()) {
+                return false;
+            }
+            // No room (or no alignment) for the link: freed now. No window's surface is that small; a widened span can
+            // cover such a block, and one kept without a link would never come back and leave every free on this path.
+            if layout.size() < core::mem::size_of::<Kept>() || p % core::mem::align_of::<Kept>() != 0 {
+                return false;
+            }
+            let k = p as *mut Kept;
+            unsafe { k.write(Kept { next: h.head, size: layout.size(), align: layout.align() }) };
+            h.head = k;
+            h.blocks += 1;
+            h.bytes += layout.size();
+            true
+        })
+    }
+
+    /// Drop every span `over` calls finished, then free the kept blocks no span touches. Returns what is still kept,
+    /// `(blocks, bytes)`. Call with no lock held.
+    pub fn release(over: impl Fn(u64) -> bool) -> (usize, usize) {
+        if BUSY.load(Ordering::Acquire) == 0 {
+            return (0, 0);
+        }
+        loop {
+            let one = held(|h| {
+                let mut i = 0;
+                while i < h.n {
+                    if over(h.span[i].seq) {
+                        h.n -= 1;
+                        h.span[i] = h.span[h.n];
+                    } else {
+                        i += 1;
+                    }
+                }
+                let mut at: *mut *mut Kept = &mut h.head;
+                unsafe {
+                    while !(*at).is_null() {
+                        let k = *at;
+                        let (p, size) = (k as usize, (*k).size);
+                        if !h.span[..h.n].iter().any(|s| p < s.hi && s.lo < p + size) {
+                            *at = (*k).next;
+                            h.blocks -= 1;
+                            h.bytes -= size;
+                            return Some((p as *mut u8, Layout::from_size_align_unchecked(size, (*k).align)));
+                        }
+                        at = &mut (*k).next;
+                    }
+                }
+                None
+            });
+            match one {
+                Some((p, l)) => unsafe { ALLOCATOR.dealloc(p, l) },
+                None => return kept(),
+            }
+        }
+    }
+
+    /// `(blocks, bytes)` kept now.
+    pub fn kept() -> (usize, usize) {
+        held(|h| (h.blocks, h.bytes))
+    }
+    /// The kept blocks passed [`BOUND`].
+    pub fn full() -> bool {
+        BYTES.load(Ordering::Acquire) > BOUND
     }
 }

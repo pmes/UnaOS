@@ -231,3 +231,7 @@ FORBID :: SDHCPOST: posture sdw-ro=0 wp-pin=enabled write-path=live -> sdhc=ro
 # Unreadable stage (no desktop, no first-user form, no account change) until a read succeeds, and says one verdict line.
 # A run without the knob prints none; a run with it must never print FAIL.
 FORBID :: ACCTBUSY: .* -> FAIL
+
+# BIGWIN F1 (frames, TAIL-APPENDED): `tests frames` runs at `frames::init`'s tail on this tests-at-boot lane — two runs from the
+# bottom, three pages from the top, the split granule re-joins, a zeroed page reads zero, the pool ends as it started.
+REQUIRE :: FRAMES: src=uefi .* -> PASS ::
