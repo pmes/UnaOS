@@ -176,6 +176,9 @@ pub trait Packets: Send {
     /// VPLAYAUDIO (rmbp B475): samples (48 kHz) to cut from the END of the last returned packet's output — Matroska
     /// `DiscardPadding` (RFC 9559 §5.1.3.5.6). 0 = none.
     fn discard(&self) -> u64 { 0 }
+    /// The samples (48 kHz) the container's index gives the last returned packet, its padding included: what a damaged one
+    /// is concealed as, so that what follows stays in its place (SR1581). `None` = one 20 ms frame.
+    fn due(&self) -> Option<u64> { None }
     /// VPLAYAUDIO (rmbp B475): reposition at the last packet that starts at or before decoded sample `at` (48 kHz,
     /// counted from the track's first packet, pre-skip included); `Some((its start, its byte offset))`. `None` = no
     /// index here (nothing moved).
@@ -205,7 +208,7 @@ impl OpusPackets {
         let head = OpusHead::parse(head)?;
         let mut dec = OpusDecoder::new(head.channels);
         dec.decode_gain = head.output_gain as i32;
-        let skip = if codec_delay_ns > 0 { codec_delay_ns * 48 / 1_000_000 } else { head.pre_skip as u64 };
+        let skip = if codec_delay_ns > 0 { (codec_delay_ns as u128 * 48 / 1_000_000) as u64 } else { head.pre_skip as u64 };
         let ch = head.channels;
         Ok(OpusPackets { head, dec, src, skip, skip0: skip, buf: vec![0; 5760 * ch] })
     }
@@ -220,9 +223,11 @@ impl Source for OpusPackets {
         let ch = self.head.channels;
         loop {
             let Some(p) = self.src.next_packet() else { return if self.src.fault() { Err(Error::Io) } else { Ok(false) } }; // DEMUX-READ-SPANS (SR1426)
-            let n = match self.dec.decode(Some(&p), &mut self.buf, 5760) {
-                Ok(n) => n,
-                Err(_) => self.dec.decode(None, &mut self.buf, 960)?, // a corrupt packet: conceal one 20 ms frame
+            // an empty packet is a damaged one too: the decoder takes it for a loss of any length
+            let n = if p.is_empty() { None } else { self.dec.decode(Some(&p), &mut self.buf, 5760).ok() };
+            let n = match n {
+                Some(n) => n,
+                None => self.dec.decode(None, &mut self.buf, self.src.due().map_or(960, |n| n.min(5760) as usize))?, // concealed
             };
             let s = (self.skip as usize).min(n);
             self.skip -= s as u64;
@@ -240,7 +245,7 @@ impl Source for OpusPackets {
     /// from its TOC), so `exact`; the pre-roll's PCM is the residual [`crate::Decoder::seek`] drops. A target in the
     /// first 80 ms restarts from the top with the pre-skip.
     fn seek(&mut self, t: u64) -> Result<Option<SeekPoint>> {
-        let want = (t + self.skip0).saturating_sub(SEEK_PREROLL);
+        let want = t.saturating_add(self.skip0).saturating_sub(SEEK_PREROLL);
         let Some((start, byte)) = self.src.seek_packet(want) else { return Ok(None) };
         self.dec = OpusDecoder::new(self.head.channels);
         self.dec.decode_gain = self.head.output_gain as i32;

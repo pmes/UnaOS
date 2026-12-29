@@ -101,11 +101,13 @@ fn open_mp4(d: Demuxer) -> Result<Box<dyn Source>> {
     let ts = t.timebase.den.max(1);
     let (mut skip, mut total) = (0u64, None);
     if let Some(e) = t.edit.filter(|e| e.media_time >= 0) {
+        // the edit list's numbers are the file's, 64 bits wide: scaled in 128 and capped, never a panic
+        let scaled = |n: u64, of: u64| ((n as u128 * rate as u128 + of as u128 / 2) / of as u128).min(u64::MAX as u128) as u64;
         let (dur, mt) = (e.segment, e.media_time as u64);
         if mt > 0 || dur > 0 {
-            skip = (mt * rate + ts / 2) / ts;
+            skip = scaled(mt, ts);
             let mts = e.movie_timescale as u64;
-            if dur > 0 && mts != 0 { total = Some((dur * rate + mts / 2) / mts); }
+            if dur > 0 && mts != 0 { total = Some(scaled(dur, mts)); }
         }
     }
     if skip == 0 {
@@ -159,17 +161,29 @@ impl Read for UnitReader {
 
 // ---------------------------------------------------------------- VPLAYAUDIO (rmbp B475): the Matroska sound
 
+/// The most a track's stripped prefix may be (a whole Opus packet is under 62 KB). It is written once in the file and is
+/// part of every packet, so its size is the file's to choose and the work is that times the packets (SR1582).
+const PREFIX_MAX: usize = 64 << 10;
+
+/// The `discard_ns` of a packet whose padding says more than the packet holds (a real one is an `i64`).
+const LYING: u64 = u64::MAX;
+
 /// One Matroska audio track read in place: its samples, each packet's decoded-sample start (from the packets
-/// themselves), the cursor, and each packet's `DiscardPadding` in samples.
+/// themselves, each less its `DiscardPadding`), and the cursor.
 struct MkvTrack {
     d: Demuxer,
-    /// DEMUX-READ-SPANS (SR1426): the packet read over a face's source, and whether the last read failed.
+    /// The packet being read: the stripped prefix, copied here once, then the packet's own bytes (SR1582). Unused while
+    /// packets are borrowed.
     buf: Vec<u8>,
+    prefix: usize,
+    /// DEMUX-READ-SPANS (SR1426): whether the last read failed.
     failed: bool,
     /// MATROSKA-SOUND-PREFIX (SR1582): packets are borrowed from the file's bytes: a memory open of an unstripped track.
     borrow: bool,
+    /// `discard_ns` as [`MkvTrack::new`] left it: at most the packet's own time, or [`LYING`].
     samples: Vec<Sample>,
-    /// `starts[i]`: decoded samples before packet `i` (codec units, pre-skip included); `starts[len]` = the total.
+    /// `starts[i]`: samples before packet `i` (codec units, pre-skip included, paddings not); `starts[len]` = the total.
+    /// It never goes down.
     starts: Vec<u64>,
     next: usize,
     rate: u64,
@@ -177,48 +191,62 @@ struct MkvTrack {
 }
 
 impl MkvTrack {
-    fn new(d: Demuxer, idx: usize, rate: u32, len_of: impl Fn(&[u8], Option<&[u8]>) -> u64) -> Result<MkvTrack> {
+    /// `len_of`: the samples a packet's own bytes say it decodes to (at most a codec's largest packet).
+    fn new(d: Demuxer, idx: usize, rate: u32, len_of: impl Fn(&[u8]) -> u64) -> Result<MkvTrack> {
+        let prefix = d.tracks()[idx].frame_prefix.len();
+        if prefix > PREFIX_MAX {
+            return Err(Error::Unsupported("matroska: a stripped prefix above 64 KiB"));
+        }
+        let buf = d.tracks()[idx].frame_prefix.clone();
         let samples: Vec<Sample> = units_of(&d, idx)?; // TABLE-CALLERS (SR1487)
-        let mut starts = Vec::with_capacity(samples.len() + 1);
-        let mut acc = 0u64;
-        let borrow = d.in_memory() && d.tracks()[idx].frame_prefix.is_empty();
-        if borrow {
-            let mut prev: Option<&[u8]> = None;
-            for s in &samples {
-                starts.push(acc);
-                let p = d.sample_data(s);
-                acc += len_of(p, prev);
-                prev = Some(p);
+        let starts = Vec::with_capacity(samples.len() + 1);
+        let borrow = d.in_memory() && prefix == 0;
+        let mut t = MkvTrack { d, buf, prefix, failed: false, borrow, samples, starts, next: 0, rate: rate as u64, last_discard: 0 };
+        let mut at = 0u64;
+        for k in 0..t.samples.len() {
+            t.starts.push(at);
+            t.load(k)?;
+            let own = len_of(t.bytes(k));
+            // DISCARD-PADDING-BOUND (SR1581): the file writes any number here. More than the packet holds is a damaged packet.
+            let pad = ns_to(t.samples[k].discard_ns, t.rate);
+            if pad > own {
+                t.samples[k].discard_ns = LYING;
             }
-        } else {
-            // DEMUX-READ-SPANS (SR1426): over a face's source every packet read once, the previous one kept
-            let mut prev: Option<Vec<u8>> = None;
-            for s in &samples {
-                starts.push(acc);
-                let cur = d.try_packet_at(s).map_err(err)?.data; // SR1582: the stripped prefix in front
-                acc += len_of(&cur, prev.as_deref());
-                prev = Some(cur);
-            }
+            at += own - if pad > own { 0 } else { pad };
         }
-        // the end padding (the last packet's DiscardPadding) is not part of the stream's length
-        let pad = samples.last().map(|s| ns_to(s.discard_ns, rate as u64)).unwrap_or(0);
-        starts.push(acc.saturating_sub(pad));
-        Ok(MkvTrack { d, buf: Vec::new(), failed: false, borrow, samples, starts, next: 0, rate: rate as u64, last_discard: 0 })
+        t.starts.push(at);
+        Ok(t)
     }
-    /// The next packet; over a face's source a read fault answers `None` with `failed` set and the cursor kept.
-    fn packet(&mut self) -> Option<&[u8]> {
-        let s = *self.samples.get(self.next)?;
-        self.failed = false;
-        if !self.borrow {
-            let Ok(p) = self.d.try_packet_at(&s) else {
-                self.failed = true;
-                return None;
-            };
-            self.buf = p.data; // SR1582: the stripped prefix in front
+    /// Packet `k`'s bytes behind the prefix in `buf`; nothing to do while packets are borrowed.
+    fn load(&mut self, k: usize) -> Result<()> {
+        if self.borrow { return Ok(()); }
+        let s = self.samples[k];
+        self.buf.truncate(self.prefix);
+        if self.d.in_memory() {
+            self.buf.extend_from_slice(self.d.sample_data(&s));
+            return Ok(());
         }
+        self.buf.resize(self.prefix + s.size as usize, 0); // the open checked the size against the file's length
+        self.d.read_range(s.offset, &mut self.buf[self.prefix..]).map_err(err)
+    }
+    fn bytes(&self, k: usize) -> &[u8] { if self.borrow { self.d.sample_data(&self.samples[k]) } else { &self.buf } }
+    /// The next packet; over a face's source a read fault answers `None` with `failed` set and the cursor kept. A packet with
+    /// a lying padding is given as an empty one, which every codec refuses: it goes the way of a damaged packet (SR1581).
+    fn packet(&mut self) -> Option<&[u8]> {
+        let k = self.next;
+        let ns = self.samples.get(k)?.discard_ns;
+        self.failed = self.load(k).is_err();
+        if self.failed { return None; }
         self.next += 1;
-        self.last_discard = ns_to(s.discard_ns, self.rate);
-        Some(if self.borrow { self.d.sample_data(&s) } else { &self.buf })
+        self.last_discard = if ns == LYING { 0 } else { ns_to(ns, self.rate) };
+        Some(if ns == LYING { &[] } else { self.bytes(k) })
+    }
+    /// The samples the index gives the last packet, its padding included: never more than its own bytes said.
+    fn due(&self) -> u64 {
+        match self.next.checked_sub(1) {
+            Some(k) => self.starts[k + 1] - self.starts[k] + self.last_discard,
+            None => 0,
+        }
     }
     /// The last packet `k ≥ min` whose start is ≤ `at`; the cursor moves there.
     fn seek_to(&mut self, at: u64, min: usize) -> Option<(u64, u64)> {
@@ -232,12 +260,13 @@ impl MkvTrack {
     fn total(&self) -> u64 { *self.starts.last().unwrap_or(&0) }
 }
 
-fn ns_to(ns: u64, rate: u64) -> u64 { ((ns as u128 * rate as u128 + 500_000_000) / 1_000_000_000) as u64 }
+fn ns_to(ns: u64, rate: u64) -> u64 { ((ns as u128 * rate as u128 + 500_000_000) / 1_000_000_000).min(u64::MAX as u128) as u64 }
 
 impl crate::opus::Packets for MkvTrack {
     fn next_packet(&mut self) -> Option<Vec<u8>> { self.packet().map(|p| p.to_vec()) }
     fn fault(&self) -> bool { self.failed } // DEMUX-READ-SPANS (SR1426)
     fn discard(&self) -> u64 { self.last_discard }
+    fn due(&self) -> Option<u64> { Some(MkvTrack::due(self)) }
     fn seek_packet(&mut self, at: u64) -> Option<(u64, u64)> { self.seek_to(at, 0) }
     fn total(&self) -> Option<u64> { Some(MkvTrack::total(self)) }
     fn table(&self) -> &'static str { "matroska" }
@@ -255,8 +284,8 @@ fn open_mkv(d: Demuxer) -> Result<Box<dyn Source>> {
     let t = d.tracks()[idx].clone();
     if t.sample_count == 0 { return Err(Error::Invalid("matroska: no audio packets")); }
     if t.codec == DCodec::Opus {
-        let len = |p: &[u8], _: Option<&[u8]>| match crate::opus::decoder::parse_packet(p) {
-            Ok((toc, _, sizes)) => sizes.len() as u64 * crate::opus::decoder::packet_samples_per_frame(toc, 48_000) as u64,
+        let len = |p: &[u8]| match crate::opus::decoder::parse_packet(p) {
+            Ok((toc, _, sizes)) => sizes.len() as u64 * crate::opus::decoder::packet_samples_per_frame(toc, 48_000) as u64, // 5760 at most
             Err(_) => 960, // a corrupt packet is concealed as one 20 ms frame (OpusPackets' rule)
         };
         let tr = MkvTrack::new(d, idx, 48_000, len)?;
@@ -267,7 +296,7 @@ fn open_mkv(d: Demuxer) -> Result<Box<dyn Source>> {
     let len = {
         let s = &setup;
         let last = core::cell::Cell::new(None);
-        move |p: &[u8], _: Option<&[u8]>| {
+        move |p: &[u8]| {
             // VORBIS-BAD-PACKET-TIME (SR1581): a packet that states no block size is timed as the block before it
             let (a, b) = (last.get(), s.packet_blocksize(p).or(last.get()));
             last.set(b);
@@ -329,9 +358,7 @@ impl Source for MkvVorbis {
                 self.dec.reset();
                 0
             });
-            let k = self.tr.next - 1;
-            let last = k + 1 == self.tr.samples.len();
-            let due = (self.tr.starts[k + 1] - self.tr.starts[k] + if last { self.tr.last_discard } else { 0 }) as usize;
+            let due = self.tr.due() as usize; // half the larger block at most
             if core::mem::replace(&mut self.primed, true) && n < due {
                 self.out.resize_with(self.dec.setup.channels, Vec::new);
                 self.out.iter_mut().for_each(|c| {
