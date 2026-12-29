@@ -400,7 +400,9 @@ fn pointer_aux(da: &DrawingArea, synapse: &Synapse, surface: u32, dim: Rc<RefCel
         let s = synapse.clone();
         scroll.connect_scroll(move |c, dx, dy| {
             let wheel = c.unit() == gtk4::gdk::ScrollUnit::Wheel;
-            if let Some(m) = wire::scroll_wire(dx, dy, wheel, button_mods(c.current_event_state()), surface) {
+            let mods = button_mods(c.current_event_state());
+            // WHEEL-NOTCH (SR1837): what it is in notches, then the scroll as ever.
+            for m in [wire::notch_wire(dx, dy, wheel, mods, surface), wire::scroll_wire(dx, dy, wheel, mods, surface)].into_iter().flatten() {
                 s.fire(m);
             }
             gtk4::glib::Propagation::Stop

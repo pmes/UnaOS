@@ -13,3 +13,16 @@ going from the screen is not heard: RED child_says_its_state_whole_and_only_whil
 nothing is said when it begins: RED child_says_its_state_whole_and_only_while_it_listens, surfaceleave_a_surface_says_how_the_person_has_it; libs/quartzite/tests/surface_gtk.rs:121:5 assertion `left == right` failed: it listens and is on no window yet; put back, same bytes
 the pointer is not heard: RED matrixwindow_the_card_goes_with_the_person; vessels/matrix-view/tests/window.rs:241:9 its ten seconds were not waited for; put back, same bytes
 the keyboard is not heard: RED matrixwindow_the_card_goes_with_the_person; vessels/matrix-view/tests/window.rs:241:9 its ten seconds were not waited for; put back, same bytes
+
+WHEEL-NOTCH (SR1837).
+the scroll after a notch counts too: RED wheelnotch_a_notch_is_a_row_and_three_pixels_are_three; handlers/matrix/tests/file_window.rs:216:9 assertion `left == right` failed: a notch; put back, same bytes
+every scroll after a notch is taken for its own: RED wheelnotch_a_notch_is_a_row_and_three_pixels_are_three; handlers/matrix/tests/file_window.rs:216:9 assertion `left == right` failed: the scroll after its own is pixels again; put back, same bytes
+the guess stays for a Surface that says its states: RED wheelnotch_a_notch_is_a_row_and_three_pixels_are_three; handlers/matrix/tests/file_window.rs:216:9 assertion `left == right` failed: pixels; put back, same bytes
+the guess goes for one that does not: RED filewindow_a_folder_as_pictures, wheelnotch_a_notch_is_a_row_and_three_pixels_are_three; handlers/matrix/tests/file_window.rs:199:9 assertion `left == right` failed; put back, same bytes
+parts of a notch are lost: RED wheelnotch_a_notch_is_a_row_and_three_pixels_are_three; handlers/matrix/tests/file_window.rs:216:9 assertion `left == right` failed: halves; put back, same bytes
+ten tenths are not one: RED wheelnotch_a_notch_is_a_row_and_three_pixels_are_three; handlers/matrix/tests/file_window.rs:216:9 assertion `left == right` failed: tenths; put back, same bytes
+another Surface's notch is taken: RED wheelnotch_a_notch_is_a_row_and_three_pixels_are_three; handlers/matrix/tests/file_window.rs:216:9 assertion `left == right` failed: another's; put back, same bytes
+a touchpad says notches: RED wire::tests::wheelnotch_goes_with_its_scroll; libs/bandy/tests/../../quartzite/src/platforms/gtk/wire.rs:121:13 assertion `left == right` failed; put back, same bytes
+Shift turns the scroll and not the notch: RED wire::tests::wheelnotch_goes_with_its_scroll; libs/bandy/tests/../../quartzite/src/platforms/gtk/wire.rs:121:13 assertion `left == right` failed; put back, same bytes
+GTK says no notch: RED matrixwindow_a_notch_is_a_row; vessels/matrix-view/tests/window.rs:265:5 one row; put back, same bytes
+GTK says it after its scroll: RED matrixwindow_a_notch_is_a_row; vessels/matrix-view/tests/window.rs:265:5 one row; put back, same bytes

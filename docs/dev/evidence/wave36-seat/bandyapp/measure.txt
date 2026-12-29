@@ -6,3 +6,6 @@ The real window under Xvfb, a card open, until the card is gone and the screen h
   the pointer leaves the window: 685 ms and 680 ms; the keyboard goes: 743 ms. Before: 10 s.
 Not seen here: a window minimised, or one the compositor has suspended (Wayland). Xvfb without a window manager can do neither; hidden and
   shown again was seen by GTK's own unmap and map.
+
+WHEEL-NOTCH (SR1837): one notch of a wheel (XTest, button 5) over the real window's grid under Xvfb: every pixel of the picture is 112 higher, one row;
+  two on and one back: one row more.

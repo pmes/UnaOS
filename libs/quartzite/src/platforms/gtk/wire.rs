@@ -37,8 +37,20 @@ pub fn aux_wire(gdk_button: u32, down: bool, x: f64, y: f64, frame: (u32, u32), 
 /// touchpad delta is logical pixels ~ AppKit points). A wheel (`wheel`) turned with Shift and no horizontal delta
 /// scrolls horizontally, as AppKit does for a mouse wheel. `None` when both deltas are 0.
 pub fn scroll_wire(dx: f64, dy: f64, wheel: bool, mods: u8, surface: u32) -> Option<SMessage> {
-    let (dx, dy) = if wheel && mods & bandy::MOD_SHIFT != 0 && dx == 0.0 { (dy, 0.0) } else { (dx, dy) };
+    let (dx, dy) = turned(dx, dy, wheel, mods);
     (dx != 0.0 || dy != 0.0).then_some(SMessage::BrowserScroll(dx * 3.0, dy * 3.0, surface))
+}
+
+/// [`scroll_wire`]'s rule for a wheel turned with Shift.
+fn turned(dx: f64, dy: f64, wheel: bool, mods: u8) -> (f64, f64) {
+    if wheel && mods & bandy::MOD_SHIFT != 0 && dx == 0.0 { (dy, 0.0) } else { (dx, dy) }
+}
+
+/// WHEEL-NOTCH (LEDGER SR1837): the same turn of a wheel in notches, to be sent just before its [`scroll_wire`], which stays what it is.
+/// `None` for a touchpad, and where there is no scroll.
+pub fn notch_wire(dx: f64, dy: f64, wheel: bool, mods: u8, surface: u32) -> Option<SMessage> {
+    let (dx, dy) = turned(dx, dy, wheel, mods);
+    (wheel && (dx != 0.0 || dy != 0.0)).then_some(SMessage::SurfaceNotch { dx, dy, surface })
 }
 
 /// A GestureZoom `scale-changed` (`scale` absolute since the gesture began) as `BrowserPinch`'s incremental factor
@@ -93,5 +105,21 @@ mod tests {
         assert_eq!(say(true, false, true), is(true, false, true));
         assert_eq!(say(false, false, true), is(false, false, false), "the pointer is over nothing hidden");
         assert_eq!(say(false, false, false), None);
+    }
+
+    /// Of a wheel, whole or in parts, on the axis its scroll is on; of a touchpad never.
+    #[test]
+    fn wheelnotch_goes_with_its_scroll() {
+        let json = |m: Option<SMessage>| m.map(|m| serde_json::to_string(&m).unwrap()).unwrap_or_default();
+        for (dx, dy, wheel, mods, surface, notch, scroll) in [
+            (0.0, 1.0, true, 0, 0, r#"{"SurfaceNotch":{"dx":0.0,"dy":1.0}}"#, r#"{"BrowserScroll":[0.0,3.0]}"#),
+            (0.0, -0.125, true, 0, 2, r#"{"SurfaceNotch":{"dx":0.0,"dy":-0.125,"surface":2}}"#, r#"{"BrowserScroll":[0.0,-0.375,2]}"#),
+            (0.0, 2.0, true, bandy::MOD_SHIFT, 0, r#"{"SurfaceNotch":{"dx":2.0,"dy":0.0}}"#, r#"{"BrowserScroll":[6.0,0.0]}"#),
+            (0.0, 1.0, false, 0, 0, "", r#"{"BrowserScroll":[0.0,3.0]}"#),
+            (0.0, 0.0, true, 0, 0, "", ""),
+        ] {
+            assert_eq!(json(notch_wire(dx, dy, wheel, mods, surface)), notch);
+            assert_eq!(json(scroll_wire(dx, dy, wheel, mods, surface)), scroll);
+        }
     }
 }

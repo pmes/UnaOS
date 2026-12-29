@@ -241,3 +241,32 @@ fn matrixwindow_the_card_goes_with_the_person() {
         assert!(t.elapsed() < Duration::from_secs(5), "its ten seconds were not waited for");
     }
 }
+
+/// WHEEL-NOTCH (LEDGER SR1837): a notch of a real wheel is a row of the grid, whatever the pointer is over.
+#[test]
+fn matrixwindow_a_notch_is_a_row() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("Things");
+    std::fs::create_dir(&folder).unwrap();
+    // Names all different, so that no row looks like another.
+    (0..90).for_each(|i| std::fs::write(folder.join(format!("{} {i:02}.dat", "abcdefghi".repeat(1 + i % 7 / 3))), "x").unwrap());
+    let Some((mut me, _held)) = shown("matrixwindow_a_notch_is_a_row", home.path(), &folder, 1000) else { return };
+    me.order("move 300 400");
+    let list = me.until("30-list", |s| [(880, 10), (890, 590)].iter().all(|(x, y)| (200..250).contains(&s.2[(y * s.0 + x) * 3])));
+    me.order("key g");
+    me.order("move 950 300");
+    let top = me.until("31-grid", |s| differ(s, &list, (0, 0, 900, 600)) > 5_000);
+    // What is at `y` of `a` is `by` higher in `b`.
+    let higher = |a: &Shot, b: &Shot, by: usize| (22..600 - by).all(|y| (0..890).all(|x| a.2[((y + by) * a.0 + x) * 3..][..3] == b.2[(y * b.0 + x) * 3..][..3]));
+    me.order("move 893 300");
+    me.order("wheel 1");
+    me.order("move 950 300");
+    let one = me.until("32-a-notch", |s| differ(s, &top, (0, 0, 900, 600)) > 5_000);
+    assert!(higher(&top, &one, 112) && !higher(&top, &top, 112), "one row");
+    me.order("move 893 300");
+    me.order("wheel 2");
+    me.order("wheel -1");
+    me.order("move 950 300");
+    let two = me.until("33-two-and-one-back", |s| differ(s, &one, (0, 0, 900, 600)) > 5_000);
+    assert!(higher(&one, &two, 112), "one more");
+}
