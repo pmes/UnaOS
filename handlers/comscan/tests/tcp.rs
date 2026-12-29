@@ -1145,6 +1145,7 @@ fn a_marlin_jog_is_bounded_by_its_end_from_m114() {
 
     let mut m = machine();
     m.axes[0] = axis(AxisId::X, 0.0, 200.0); // the declared X travel 200
+    (m.envelope.min.x, m.envelope.max.x) = (0.0, 200.0); // inside the travel, or make_core refuses the machine
     let (l, port) = listener();
     let fake = fake_marlin_m114(l);
     let (mut desk, mut open, t0, mut words) = marlin_done(m, port);
@@ -1241,6 +1242,7 @@ fn marlin_done_hello(m: Machine, port: u16) -> (PumpDesk, Box<Opener>, Instant, 
 fn a_marlin_autoreport_moves_the_position_during_the_job_and_bounds_the_jog_after() {
     let mut m = machine();
     m.axes[0] = axis(AxisId::X, 0.0, 200.0); // the declared X travel 200
+    (m.envelope.min.x, m.envelope.max.x) = (0.0, 200.0); // inside the travel, or make_core refuses the machine
     let (l, port) = listener();
     let fake = fake_marlin_said(l, Some(M154::On));
     let (mut desk, mut open, t0, mut words, moving) = marlin_done_hello(m, port);
@@ -1271,6 +1273,7 @@ fn a_marlin_autoreport_moves_the_position_during_the_job_and_bounds_the_jog_afte
 fn a_marlin_without_autoreport_says_unsupported_once_and_keeps_the_m114_road() {
     let mut m = machine();
     m.axes[0] = axis(AxisId::X, 0.0, 200.0);
+    (m.envelope.min.x, m.envelope.max.x) = (0.0, 200.0); // inside the travel, or make_core refuses the machine
     let (l, port) = listener();
     let fake = fake_marlin_said(l, Some(M154::Unknown));
     let (mut desk, mut open, t0, mut words, _) = marlin_done_hello(m, port);

@@ -59,10 +59,13 @@ pub fn sha256_hex(data: &[u8]) -> String {
 /// those rows check on every host whatever its system fonts are.
 pub fn load(path: &str, sha: Option<&str>) -> Option<Vec<u8>> {
     let full = if path.starts_with('/') { path.to_string() } else { format!("{}/../../../../{path}", env!("CARGO_MANIFEST_DIR")) };
-    let d = std::fs::read(&full).ok()?;
+    let Ok(d) = std::fs::read(&full) else {
+        test_fetch::skipped(&format!("{path} is not on this machine"));
+        return None;
+    };
     if let Some(s) = sha {
         if sha256_hex(&d) != s {
-            eprintln!("SKIP {path}: sha256 differs from the KAT source");
+            test_fetch::skipped(&format!("{path}: sha256 differs from the KAT source"));
             return None;
         }
     }
