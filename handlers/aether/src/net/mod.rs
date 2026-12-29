@@ -1,4 +1,5 @@
 pub mod fetchseq; // AETHERLIB (LEDGER SR193): AETHER.ELF's navigation sequencer (std-free, #[path]-linked by unaos/crates/user-aether/src/net.rs)
+pub mod pageaddr; // AETHER-ELF-FILE-REACH (LEDGER SR10590): AETHER.ELF's address resolver (std-free, linked the same way)
 use anyhow::{Context, Result};
 use gneiss_pal::api::http::{self, CacheMode, Client, CookieJar, HttpCache};
 use html_core::url;

@@ -47,6 +47,8 @@
 //   parsed, cascaded and laid out as the first page was; the old page's arena is freed. Session history is a list
 //   of paths: Backspace / Left / mouse button 4 go Back, Right / button 5 Forward. Wire `:: AETHER: nav -> PASS
 //   how=<click|enter|back|fwd> path=<p> lines=<n> hist=<i>/<n> ::` (FAIL carries `reason=`).
+//   A page of the web reaches no `file:` address by link, picture or icon (`reason=file-refused`, SR10590); one the
+//   person typed or gave opens.
 // * DRAG (left button): SELECT — the anchor is the hit's nearest grapheme boundary at the press, the focus follows
 //   the pointer, the highlight is painted (`paint::Mark`); past the window's top or bottom the page scrolls. On the
 //   release `:: AETHER: select -> PASS chars=<n> ::`. The middle button drags the page (grab scroll); the wheel
@@ -79,6 +81,13 @@
 
 extern crate alloc;
 
+/// AETHER-ELF-FILE-REACH (SR10590): what a page may name, the host engine's own rule (handlers/aether/src/security/reach.rs).
+#[allow(dead_code)] // `Road`'s script, module and worker rows: this program runs no script
+#[path = "../../../../handlers/aether/src/security/reach.rs"]
+mod reach;
+mod security {
+    pub(crate) use crate::reach;
+}
 mod net; // AETHERNET (LEDGER SR110): http:// and https:// pages — the net module's head has the mechanism
 mod paint;
 mod style;
@@ -96,6 +105,7 @@ use core::cell::RefCell;
 use html_core::NodeId;
 use layout_core::hit::TextBox;
 use layout_core::{FontSel, NodeMap};
+use net::{resolve, By};
 use una_abi::{
     input_ev_payload, input_ev_type, input_ev_xy, INPUT_EV_ACTION, INPUT_EV_BUTTON, INPUT_EV_CLOSE_REQ, INPUT_EV_KEY_DOWN, INPUT_EV_MOUSE_ABS, INPUT_EV_WHEEL,
     INPUT_EV_WIN_RESIZE, KEY_DOWN, KEY_ESC, KEY_LEFT, KEY_RIGHT, KEY_UP, SYS_INPUT_POLL, SYS_WIN_CREATE,
@@ -433,20 +443,6 @@ fn esc(s: &str) -> String {
     o
 }
 
-/// Resolve `href` against the page at `cur` (`file://<cur>`, WHATWG URL): the volume path and the fragment.
-fn resolve(cur: &str, href: &str) -> Result<(String, Option<String>), &'static [u8]> {
-    let base = if net::is_net(cur) { String::from(cur) } else { alloc::format!("file://{}", cur) }; // AETHERNET: a network page is its own base
-    let u = html_core::url::Url::parse_str_with_base(href, Some(&base)).map_err(|_| b"bad-url" as &[u8])?;
-    if net::is_net_scheme(u.scheme()) {
-        return Ok((u.serialize(true), u.fragment().map(String::from))); // AETHERNET (SR110): fetched by net::fetch
-    }
-    if u.scheme() != "file" {
-        return Err(b"not-a-file-url");
-    }
-    let path = html_core::url::percent::percent_decode_str(&u.pathname());
-    Ok((path, u.fragment().map(String::from)))
-}
-
 /// Read `path` off the volume (its `/boot` twin when the root is the card): (bytes, the path that answered) or the
 /// first refusal's code.
 fn fetch(path: &str) -> Result<(Vec<u8>, String), i64> {
@@ -543,7 +539,7 @@ fn favicon(app: &mut App, page: &Page) {
     let href = declared.or_else(|| net::is_net(&page.path).then(|| String::from("/favicon.ico")));
     let id = app.ch.strip.active();
     let mut l = Line::new(b":: AETHER: favicon -> ");
-    let Some(src) = href.and_then(|h| resolve(&page.path, &h).ok()).map(|(p, _)| p) else {
+    let Some(src) = href.and_then(|h| resolve(&page.path, &h, By::Page).ok()).map(|(p, _)| p) else {
         app.ch.set_icon(id, None);
         l.put(b"SKIP reason=none ::").wire(); // AETHERLANE (rmbp-ledger B1004): a page with no icon is not a failure
         return;
@@ -569,9 +565,9 @@ fn favicon(app: &mut App, page: &Page) {
     app.dirty = true;
 }
 
-/// Follow `href` from the current page.
-fn follow(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, href: &str, how: &[u8]) {
-    match resolve(&page.path, href) {
+/// Follow `href`, the page's or the person's (`by`), from the current page.
+fn follow(app: &mut App, page: &mut Page, fonts: &mut txt::Fonts, href: &str, by: By, how: &[u8]) {
+    match resolve(&page.path, href, by) {
         Err(r) => {
             Line::new(b":: AETHER: nav -> FAIL reason=").put(r).put(b" how=").put(how).put(b" href=").put(cut(href.as_bytes(), 64)).put(b" ::").wire();
             app.flash(alloc::format!("cannot open {}", href));
@@ -906,7 +902,7 @@ pub extern "C" fn _start() -> ! {
                     b'\n' | b'\r' => {
                         if let Some(l) = app.focus.and_then(|k| page.links.get(k).copied()) {
                             let h = ui::href(page.doc, l);
-                            follow(&mut app, &mut page, &mut fonts, &h, b"enter");
+                            follow(&mut app, &mut page, &mut fonts, &h, By::Page, b"enter");
                         }
                     }
                     0x08 | 0x7F | KEY_LEFT => back(&mut app, &mut page, &mut fonts),
@@ -985,7 +981,7 @@ pub extern "C" fn _start() -> ! {
                             hover_at(&mut app, &page, &fonts);
                             if let Some(l) = app.hover {
                                 let h = ui::href(page.doc, l);
-                                follow(&mut app, &mut page, &mut fonts, &h, b"click");
+                                follow(&mut app, &mut page, &mut fonts, &h, By::Page, b"click");
                             }
                         }
                     }
@@ -1063,7 +1059,7 @@ pub extern "C" fn _start() -> ! {
             app.dirty = false;
         }
         if let Some(u) = start_url.take_if(|_| reported) {
-            follow(&mut app, &mut page, &mut fonts, &u, b"argv");
+            follow(&mut app, &mut page, &mut fonts, &u, By::Person, b"argv");
         }
         sleep_ms(16);
     }
@@ -1150,7 +1146,7 @@ fn image_inputs(page: &Page) {
         n += 1;
         let src = doc.element(id).and_then(|e| e.attr("src")).map(str::trim).filter(|s| !s.is_empty() && !s.starts_with("data:"));
         let img = src
-            .and_then(|s| resolve(&page.path, s).ok())
+            .and_then(|s| resolve(&page.path, s, By::Page).ok())
             .and_then(|(p, _)| fetch(&p).ok())
             .and_then(|(bytes, _)| pixel_core::decode(&bytes).ok())
             .filter(|i| i.width > 0 && i.height > 0 && i.rgba.len() >= (i.width as usize) * (i.height as usize) * 4);

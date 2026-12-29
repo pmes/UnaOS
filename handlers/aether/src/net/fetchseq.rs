@@ -13,6 +13,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::security::reach::{may_name, Road};
 use html_core::url::{Host, Url};
 
 /// A parked keep-alive socket older than this is closed rather than reused (servers time idle ones out).
@@ -308,6 +309,10 @@ pub fn navigate<I: Io>(io: &mut I, seq: &mut Seq<I::Conn>, url: &str) -> Nav<I::
                 break Ok(r);
             }
             Some(Err(())) => break Err(fail("redirect-refused", io.status(&r) as i64)),
+            // SR10590: whatever the transport lets through, an answer of the web leads to no file.
+            Some(Ok(next)) if !may_name(&u.serialize(true), &next.serialize(true), Road::Other) => {
+                break Err(fail("redirect-refused", io.status(&r) as i64));
+            }
             Some(Ok(next)) => {
                 hops += 1;
                 if hops > I::MAX_REDIRECTS {
@@ -473,7 +478,7 @@ mod tests {
     #[test]
     fn aetherlib_reason_kat() {
         type Knob = fn(&mut Stub);
-        let rows: [(&str, &str, Knob, Option<(&str, i64)>); 16] = [
+        let rows: [(&str, &str, Knob, Option<(&str, i64)>); 17] = [
             ("ok", "http://a.test/", |_| {}, None),
             ("dns", "http://a.test/", |s| s.dns = Err(-2), Some(("dns", -2))),
             ("dns no link", "https://a.test/", |s| s.dns = Err(-19), Some(("dns", -19))),
@@ -484,6 +489,7 @@ mod tests {
             ("no clock", "https://a.test/", |s| s.gate = Err(Gate::NoClock(-11)), Some(("tls-clock-unset", -11))),
             ("redirect loop", "http://a.test/", |s| s.redirect = Some(Some("http://a.test/again")), Some(("too-many-redirects", 21))),
             ("redirect refused", "http://a.test/", |s| s.redirect = Some(None), Some(("redirect-refused", 302))),
+            ("redirect to a file", "http://a.test/", |s| s.redirect = Some(Some("FILE:/home/u/x")), Some(("redirect-refused", 302))),
             ("bad url", "http://[", |_| {}, Some(("bad-url", 0))),
             ("not http", "ftp://a.test/x", |_| {}, Some(("not-http", 0))),
             ("ipv6", "http://[::1]/", |_| {}, Some(("ipv6-unsupported", 0))),
