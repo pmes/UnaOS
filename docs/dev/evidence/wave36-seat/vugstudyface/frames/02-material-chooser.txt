@@ -17,7 +17,15 @@ keys: x, Enter (the first study asks for the material: the library's list)
 [panel] SS-304 (E 193 GPA, POISSON 0.29, YIELD
 [panel] 205 MPA, ULTIMATE 515 MPA, RECALLED)
 [panel] BRASS-C360 (E 14000 KSI, POISSON 0.32,
-[panel] RECALLED)
+[panel] YIELD 170 MPA, ULTIMATE 380 MPA, OF
+[panel] HALF HARD ROD TO 25 MM WIDE, RECALLED)
+[panel] BOLT-8-8 (E 210000 MPA, POISSON 0.3,
+[panel] YIELD 640 MPA, ULTIMATE 800 MPA, OF A
+[panel] BOLT TO 16 MM WIDE, 660 AND 830 MPA IN
+[panel] A WIDER ONE, RECALLED)
+[panel] BOLT-10-9 (E 210000 MPA, POISSON 0.3,
+[panel] YIELD 940 MPA, ULTIMATE 1040 MPA, OF A
+[panel] BOLT, RECALLED)
 [panel] PLA (E NONE)
 [panel] PETG (E NONE)
 [panel] ABS (E NONE)
