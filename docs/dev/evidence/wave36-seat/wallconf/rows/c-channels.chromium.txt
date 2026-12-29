@@ -1,0 +1,67 @@
+A finds in localStorage: l-A l-A-in-A
+A finds in sessionStorage: s-A s-A-in-A
+A finds in the cache: A
+A finds in the database: A
+A heard by channel: A-in-A {A}
+A heard of storage: l-A-in-A=A-in-A from A-in-A, s-A-in-A=A-in-A in the session from A-in-A
+A lock: got it
+A locks it sees: 1
+A-in-A finds in localStorage: l-A l-A-in-A
+A-in-A finds in sessionStorage: s-A s-A-in-A
+A-in-A finds in the cache: A A-in-A
+A-in-A finds in the database: A A-in-A
+A-in-A heard by channel: A {A}
+A-in-A heard of storage: l-A=A, s-A=A in the session
+A-in-A lock: is held
+A-in-A locks it sees: 1
+A-in-C finds in localStorage: l-A-in-C
+A-in-C finds in sessionStorage: s-A-in-C
+A-in-C finds in the cache: A-in-C
+A-in-C finds in the database: A-in-C
+A-in-C heard by channel: 
+A-in-C heard of storage: 
+A-in-C lock: got it
+A-in-C locks it sees: 1
+B-again finds in localStorage: l-B-again l-B-in-A l-B-in-C
+B-again finds in sessionStorage: s-B-again s-B-in-A s-B-in-C
+B-again heard by channel: B-in-A {B}, B-in-C {B}
+B-again heard of storage: l-B-in-A=B-in-A from B-in-A, l-B-in-C=B-in-C from B-in-C, s-B-in-A=B-in-A in the session from B-in-A, s-B-in-C=B-in-C in the session from B-in-C
+B-again lock: is held
+B-again locks it sees: 1
+B-in-A finds in localStorage: l-B-again l-B-in-A l-B-in-C
+B-in-A finds in sessionStorage: s-B-again s-B-in-A s-B-in-C
+B-in-A finds in the cache: B-in-A
+B-in-A finds in the database: B-in-A
+B-in-A heard by channel: B-again {B}, B-in-C {B}
+B-in-A heard of storage: l-B-again=B-again from B-again, l-B-in-C=B-in-C from B-in-C, s-B-again=B-again in the session from B-again, s-B-in-C=B-in-C in the session from B-in-C
+B-in-A lock: got it
+B-in-A locks it sees: 1
+B-in-C finds in localStorage: l-B-again l-B-in-A l-B-in-C
+B-in-C finds in sessionStorage: s-B-again s-B-in-A s-B-in-C
+B-in-C finds in the cache: B-in-A B-in-C
+B-in-C finds in the database: B-in-A B-in-C
+B-in-C heard by channel: B-again {B}, B-in-A {B}
+B-in-C heard of storage: l-B-again=B-again from B-again, l-B-in-A=B-in-A from B-in-A, s-B-again=B-again in the session from B-again, s-B-in-A=B-in-A in the session from B-in-A
+B-in-C lock: is held
+B-in-C locks it sees: 1
+C-in-A finds in localStorage: l-C-in-A
+C-in-A finds in sessionStorage: s-C-in-A
+C-in-A heard by channel: 
+C-in-A heard of storage: 
+C-in-A locks it sees: 0
+S-in-A finds in localStorage: l-S-in-A
+S-in-A finds in sessionStorage: s-S-in-A
+S-in-A finds in the cache: S-in-A
+S-in-A finds in the database: S-in-A
+S-in-A heard by channel: 
+S-in-A heard of storage: 
+S-in-A lock: got it
+S-in-A locks it sees: 1
+box finds in localStorage: SecurityError
+box finds in sessionStorage: SecurityError
+box finds in the cache: SecurityError
+box finds in the database: SecurityError
+box heard by channel: 
+box heard of storage: 
+box lock: SecurityError
+box locks it sees: SecurityError

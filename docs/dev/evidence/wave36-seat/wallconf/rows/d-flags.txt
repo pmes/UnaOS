@@ -1,0 +1,38 @@
+## HTML 7.1.5 (sandboxing flags) and 7.6.5 (the keywords): each keyword alone, the usual pairs, and spellings; for a document of
+## the page's origin and for one of another site. What the document may do and who it is. The page says what it can reach.
+#* F: data-none ;; sandbox ;; sandbox="allow-scripts" ;; sandbox="allow-same-origin" ;; sandbox="allow-scripts allow-same-origin" ;; sandbox="allow-scripts allow-forms" ;; sandbox="allow-forms" ;; sandbox="allow-scripts allow-popups" ;; sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" ;; sandbox="allow-scripts allow-modals" ;; sandbox="allow-scripts allow-pointer-lock" ;; sandbox="allow-scripts allow-orientation-lock allow-presentation allow-downloads" ;; sandbox="allow-scripts allow-storage-access-by-user-activation" ;; sandbox="allow-scripts allow-top-navigation" ;; sandbox="ALLOW-SCRIPTS Allow-Same-Origin" ;; sandbox="allow-scripts,allow-same-origin" ;; sandbox="allow-script allow-everything" ;; sandbox="	allow-scripts   allow-scripts "
+#* SRC: {A} ;; {B}
+#@ /top
+<!doctype html><title>top</title>{LIB}<script>document.cookie = 'page=1'; localStorage.page = 1</script><iframe id=i {F} src="{SRC}/f"></iframe>
+<script>addEventListener('load', function () { row('the page reaches its document', function () { return i.contentDocument === null ? 'no' : i.contentDocument.title }); row('the page reaches its window', function () { return i.contentWindow.document.title }) })</script>
+#@ /f
+<!doctype html><title>frame</title>{LIB}<noscript><meta http-equiv=refresh content="0;url=/refreshed"></noscript><input id=af autofocus><form id=fo action="/landed"></form><div id=d></div>
+<script>
+document.title = 'ran'; var af = document.getElementById('af'), fo = document.getElementById('fo'), d = document.getElementById('d');
+row('origin', function () { return origin }); row('secure', function () { return isSecureContext });
+row('cookie', function () { document.cookie = 'f=1; SameSite=None; Secure'; return document.cookie !== '' });
+row('localStorage', function () { return typeof localStorage }); row('sessionStorage', function () { return typeof sessionStorage });
+row('reads the page', function () { return localStorage.page }); row('parent.document', function () { return parent.document.title }); row('frameElement', function () { return frameElement && frameElement.id });
+row('takes its sandbox off', function () { frameElement.removeAttribute('sandbox'); return 'done, origin ' + origin });
+row('document.domain', function () { document.domain = document.domain; return 'set' }); row('document.domain is', function () { return document.domain });
+function store(n, get) { row(n + ' by every way', function () { return [function (s) { return s.length }, function (s) { return s.getItem('page') }, function (s) { s.setItem('q', 1); return 'set' }, function (s) { return s.key(0) !== 0 }, function (s) { return Object.keys(s).length >= 0 }, function (s) { return JSON.stringify(s) !== '' }, function (s) { s.q2 = 1; return 'written' }, function (s) { return 'page' in s }, function (s) { s.removeItem('q'); return 'removed' }].map(function (f) { return at(function () { return f(get()) }) }).join() }) }
+store('localStorage', function () { return localStorage }); store('sessionStorage', function () { return sessionStorage });
+row('caches', function () { return typeof caches }); row('history.pushState', function () { history.pushState(1, '', '/f?x'); return location.search });
+row('a frame in it', function () { var f = document.createElement('iframe'); f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-top-navigation'); f.srcdoc = `{attr:/in}`.replace(/&quot;/g, '"').replace(/&amp;/g, '&'); document.body.appendChild(f); return 'made' });
+row('a frame of nothing in it', function () { var f = document.createElement('iframe'); document.body.appendChild(f); var w = f.contentWindow; return w.origin + ' ' + at(function () { return typeof w.localStorage }) + ' ' + at(function () { return w.document.title === '' }) });
+try { indexedDB.open('x').onsuccess = function () { say('indexedDB: opened') } } catch (e) { say('indexedDB: ' + e.name) }
+try { new Worker('/w.js').onmessage = function (e) { say('a worker: ran') } } catch (e) { say('a worker: ' + e.name) }
+try { new Worker(URL.createObjectURL(new Blob(['postMessage(origin)']))).onmessage = function (e) { say('a worker of a blob: ' + e.data) } } catch (e) { say('a worker of a blob: ' + e.name) }
+fetch('/f').then(function (r) { say('fetch of its own site: ' + r.type) }, function (e) { say('fetch of its own site: ' + e.name) });
+try { d.requestPointerLock && Promise.resolve(d.requestPointerLock()).then(function () {}, function (e) { say('pointer lock: ' + e.name) }) } catch (e) { say('pointer lock: ' + e.name) }
+addEventListener('message', function (e) { if (e.data === 'end') { say('autofocus took: ' + (document.activeElement === af)); fo.submit() } });
+</script>
+#@ /in
+<script>top.postMessage({ say: 'the frame in it is: ' + origin + ' ' + (function () { try { return typeof localStorage } catch (e) { return e.name } })() }, '*')<\/script>
+#@ /landed
+<script>top.postMessage({ say: 'its form: went' }, '*')</script>
+#@ /refreshed
+<script>top.postMessage({ say: 'its refresh: went' }, '*')</script>
+#@ /w.js
+postMessage(1)
+#! eval i.contentWindow.postMessage('end', '*')

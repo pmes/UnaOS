@@ -1,0 +1,34 @@
+## HTML 9.3.3 (window post message steps): every form of targetOrigin, to a frame of another site, to one without an origin and
+## back; what the receiver is told of the sender.
+#@ /top
+<!doctype html><title>top</title>{LIB}<iframe id=site src="{B}/frame"></iframe><iframe id=box sandbox=allow-scripts src="{B}/frame"></iframe><iframe id=own src="{A}/frame"></iframe>
+<script src="/try.js"></script><script>
+addEventListener('message', function (e) {
+    if (e.data && e.data.n) say('heard from ' + ['site', 'box', 'own'].filter(function (i) { return e.source === document.getElementById(i).contentWindow }) + ' origin ' + e.origin + ' ' + e.data.n + ': arrived');
+});
+</script>
+#@ /frame
+<!doctype html><title>frame</title>{LIB}<script src="/try.js"></script><script>
+addEventListener('message', function (e) {
+    if (e.data === 'go') { tries('up', parent); return }
+    if (e.data === 'event') { say('event at ' + origin + ': ' + [e.origin, e.source === parent, e.lastEventId === '', e.ports.length, e.isTrusted, e.type, e.bubbles, e.cancelable, e.constructor === MessageEvent, e.target === window, Object.isFrozen(e.ports), e.userActivation]);
+        row('event written at ' + origin, function () { e.origin = 'x'; e.source = null; e.data = 1; return [e.origin, e.source === parent, e.data] }); return }
+    if (e.data && e.data.n) say('frame ' + origin + (e.origin === '{B}' ? ' of B' : '') + ' ' + e.data.n + ': arrived from ' + e.origin);
+});
+</script>
+#@ /try.js
+var FORMS = ['*', '/', '{B}', '{B}/', '{B}/frame?x#y', '{A}', '{A}/', '{S}', '{C}', 'null', '', ' ', '**', '*.0.0.2', '127.0.0.2', '//127.0.0.2', '/frame', 'http://', 'http:', 'https://127.0.0.2', 'HTTP://127.0.0.2:1', 'javascript:1', 'data:text/html,x', 'about:blank', 'about:srcdoc', 'blob:{B}/x', 'file:///', 'ws://127.0.0.2', ' * ', ' {B} ', '{B}@{A}', 'http://user@127.0.0.2'];
+function tries(way, w) {
+    FORMS.forEach(function (f, i) { row(way + ' ' + origin + ' thrown ' + JSON.stringify(f), function () { w.postMessage({ n: JSON.stringify(f) }, f) }) });
+    [['object with it', function () { w.postMessage({ n: 'object with it' }, { targetOrigin: '*' }) }], ['object without', function () { w.postMessage({ n: 'object without' }, {}) }], ['nothing', function () { w.postMessage({ n: 'nothing' }) }],
+     ['undefined', function () { w.postMessage({ n: 'undefined' }, undefined) }], ['null', function () { w.postMessage({ n: 'null value' }, null) }], ['no argument', function () { w.postMessage() }],
+     ['object with a bad one', function () { w.postMessage({ n: 'object with a bad one' }, { targetOrigin: 'x' }) }], ['object with slash', function () { w.postMessage({ n: 'object with slash' }, { targetOrigin: '/' }) }],
+     ['a number', function () { w.postMessage({ n: 'a number' }, 5) }], ['text of an object', function () { w.postMessage({ n: 'text of an object' }, Object('*')) }], ['a throwing object', function () { w.postMessage({ n: 'a throwing object' }, { get targetOrigin() { throw new RangeError('x') } }) }],
+     ['data that cannot be, for another', function () { w.postMessage(function () {}, '{C}') }], ['bad target and bad data', function () { w.postMessage(function () {}, 'x') }]].forEach(function (x) { row(way + ' ' + origin + ' thrown, ' + x[0], x[1]) });
+}
+#! eval tries('to site', site.contentWindow)
+#! eval tries('to box', box.contentWindow)
+#! eval tries('to own', own.contentWindow)
+#! eval site.contentWindow.postMessage('go', '*')
+#! eval box.contentWindow.postMessage('go', '*')
+#! eval site.contentWindow.postMessage('event', '*'); box.contentWindow.postMessage('event', '*'); own.contentWindow.postMessage('event', '*')

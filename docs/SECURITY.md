@@ -951,6 +951,13 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   hostile frame cannot take the focus by script, hear a key typed anywhere else, or learn that it was refused; it cannot move the
   focus by an answer to a Tab it was not given, twice, or late. It can keep the keys once the person has clicked or tabbed into it,
   until the next click; a frame the person clicked in may hand the keys to another frame or the page, as in Chromium.
+- [x] **The wall is checked a second time** (SR2040, `handlers/aether/tests/conform_rows.rs`): the standard's own lists, each answer
+  compared with Chromium 158's. Open by it, each with a test that waits for its cure:
+- [ ] A page of the web reads files of this computer whose path it names: JSON whole, scripts run (SR2044, `js/host.rs`).
+- [ ] A `blob:` address of another origin runs as a script and counts as a sheet (SR2042, `js/host.rs`).
+- [ ] A sender of another origin chooses the prototype of an object that arrives (SR2041, `js/broadcast.rs`).
+- [ ] A sandboxed frame of the page's own origin sends the page elsewhere (SR2045, `js/frames.rs`, `js/frames_open.rs`).
+- [ ] A window of another origin can be sealed, for the caller alone (SR2043, `js/frames_windows.rs`).
 - [ ] Open beside it, by name: a font file one page has fetched is there for any other by its address (AETHER-FONT-STORE-SITE).
 - [x] **What documents tell each other (AETHER-FRAME-LEAK, LEDGER SR1741).** Five smaller leaks beside the open one:
   `document.activeElement` answers the iframe, never the element inside; an event's `relatedTarget` is null across documents and
