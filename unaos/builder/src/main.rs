@@ -2899,7 +2899,7 @@ mod kernelfont_tests {
     fn noto_faces_stage_ten_of_ten() {
         let out = std::env::temp_dir().join(format!("kfont-noto-{}", std::process::id()));
         let fallback = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/fonts-noto");
-        let staged = super::stage_fonts(&[fallback], &out);
+        let staged = super::stage_fonts(&[fallback.clone()], &out);
         let noto = staged.iter().filter(|f| f.starts_with("NotoSans") && *f != "NotoSans-Variable.ttf").count(); // FONTSCRAFT: the vendored Noto Sans is not a script face
         println!("KERNELFONT2 builder: faces={}/{} noto={}/4", staged.len(), super::KFONT_FACES.len(), noto);
         if noto == 0 {
@@ -2909,8 +2909,14 @@ mod kernelfont_tests {
         }
         assert_eq!(noto, 4, "a partial Noto set: {staged:?}");
         assert!(out.join("system/fonts/LICENSES/noto.txt").is_file());
-        if staged.iter().any(|f| f == "DejaVuSans.ttf") {
-            assert_eq!(staged.len(), super::KFONT_FACES.len(), "faces=10/10 wanted: {staged:?}");
+        // A face that lies in a folder the builder searches and did not stage is a fault; one that is in none of them (the CJK
+        // face is a package of its own) is not this machine's to judge.
+        let dirs: Vec<_> = std::iter::once(fallback).chain(super::kfont_tree_dirs()).chain(super::KFONT_DIRS.iter().map(std::path::PathBuf::from)).collect();
+        let missing: Vec<&str> = super::KFONT_FACES.iter().map(|f| f.0).filter(|f| !staged.iter().any(|s| s == f)).collect();
+        let (here, absent): (Vec<&str>, Vec<&str>) = missing.into_iter().partition(|f| dirs.iter().any(|d| d.join(f).is_file()));
+        assert!(here.is_empty(), "on this host and not staged: {here:?}; staged: {staged:?}");
+        if !absent.is_empty() {
+            crate::test_fetch::skipped(&format!("not installed on this host: {}", absent.join(", ")));
         }
         let _ = std::fs::remove_dir_all(&out);
     }
