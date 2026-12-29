@@ -125,6 +125,9 @@ pub struct Canvas2D {
     pub path: Path,
     /// Bumped on every pixel change (the renderer's cache key).
     pub generation: u64,
+    /// AETHER-CANVAS-CLEAN (LEDGER SR2019): a picture of another origin was drawn here: no pixel is given to script, whatever is
+    /// drawn over it, until the bitmap is made anew (HTML's origin-clean flag, false).
+    pub theirs: bool,
 }
 
 impl Canvas2D {
@@ -140,6 +143,7 @@ impl Canvas2D {
             stack: Vec::new(),
             path: Path::new(),
             generation: 0,
+            theirs: false,
         };
         c.resize(w, h);
         c
@@ -151,6 +155,7 @@ impl Canvas2D {
         let (w, h) = if w.saturating_mul(h) > MAX_PIXELS { (0, 0) } else { (w, h) };
         self.w = w;
         self.h = h;
+        self.theirs = false;
         self.px = vec![0u8; w * h * 4];
         if self.opaque {
             for p in self.px.chunks_exact_mut(4) {
@@ -169,8 +174,9 @@ impl Canvas2D {
 
     /// `ctx.reset()`: clear the bitmap and reset everything.
     pub fn reset(&mut self) {
-        let (w, h) = (self.w, self.h);
+        let (w, h, theirs) = (self.w, self.h, self.theirs);
         self.resize(w, h);
+        self.theirs = theirs; // as Chromium 158
     }
 
     pub fn save(&mut self) {
@@ -535,7 +541,7 @@ impl Canvas2D {
 
     /// The bitmap as straight RGBA (the snapshot drawImage/createPattern/getImageData/toDataURL read).
     pub fn snapshot(&self) -> Bitmap {
-        Bitmap { w: self.w, h: self.h, rgba: Rc::new(self.straight_rect(0, 0, self.w as i64, self.h as i64)) }
+        Bitmap { w: self.w, h: self.h, rgba: Rc::new(self.straight_rect(0, 0, self.w as i64, self.h as i64)), theirs: self.theirs }
     }
 
     /// Straight RGBA of a rectangle (outside the bitmap: transparent black).

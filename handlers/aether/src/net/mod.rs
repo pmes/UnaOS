@@ -353,6 +353,9 @@ async fn sw_subresource(h: &crate::workers::sw::SwHandle, url: &str, pri: Priori
         SwAnswer::Network => None,
         SwAnswer::Error(e) => Some(Err(anyhow::anyhow!("Service worker network error: {e}"))),
         SwAnswer::Respond(r) if r.kind == "opaque" || (200..300).contains(&r.status) => {
+            if r.kind == "opaque" {
+                crate::images::whose::came_from(url, ""); // SR2019
+            }
             if r.body.len() > 10 * 1024 * 1024 {
                 return Some(Err(anyhow::anyhow!("Response body exceeds size limit")));
             }
@@ -895,6 +898,7 @@ pub async fn fetch_image_bytes(url: &str) -> Result<Vec<u8>> {
 
 async fn fetch_image_bytes_p(url: &str, partition: Option<&str>, ctx: RequestContext) -> Result<Vec<u8>> {
     let mut response = get(url, Priority::Image, partition, ctx).await?;
+    crate::images::whose::came_from(url, &response.url().to_string()); // SR2019
     if !response.status().is_success() {
         anyhow::bail!("HTTP Error: {}", response.status());
     }
@@ -1211,6 +1215,7 @@ pub async fn fetch_page_from(input: &str, from: &Initiator) -> Result<Page> {
                         match decoded {
                             Some(img) => {
                                 if key != img_url {
+                                    crate::images::whose::came_from(&key, &img_url); // SR2019
                                     images.push((key, img.clone()));
                                 }
                                 images.push((img_url, img));

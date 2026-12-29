@@ -530,6 +530,10 @@ fn gradient_of(vm: &Vm, o: Obj) -> Gradient {
     Gradient { kind, stops }
 }
 
+fn pattern_theirs(vm: &Vm, o: Obj) -> bool {
+    tag_of(vm, o) == Some(T_PAT) && slot_num(vm, o, 5) == 1.0
+}
+
 fn pattern_paint(vm: &Vm, o: Obj, ctm: &Matrix, smooth: bool) -> Paint {
     let w = slot_num(vm, o, 0) as usize;
     let h = slot_num(vm, o, 1) as usize;
@@ -543,7 +547,7 @@ fn pattern_paint(vm: &Vm, o: Obj, ctm: &Matrix, smooth: bool) -> Paint {
     let t = hidden_bytes(vm, &slot(vm, o, 4)).map(|b| bytes_to_f64s(b)).unwrap_or_default();
     let pt = if t.len() == 6 { Matrix::new(t[0], t[1], t[2], t[3], t[4], t[5]) } else { Matrix::IDENTITY };
     let Some(inv) = ctm.mul(&pt).invert() else { return Paint::Nothing };
-    Paint::Image { inv, img: Bitmap { w, h, rgba: Rc::new(rgba) }, repeat, smooth, src: (0.0, 0.0, w as f64, h as f64) }
+    Paint::Image { inv, img: Bitmap { w, h, rgba: Rc::new(rgba), theirs: pattern_theirs(vm, o) }, repeat, smooth, src: (0.0, 0.0, w as f64, h as f64) }
 }
 
 fn resolve_paint(vm: &Vm, style: &Style, ctm: &Matrix, smooth: bool) -> Paint {
@@ -830,7 +834,7 @@ fn ctx_method(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
             let data = new_hidden_buffer(vm, (*img.rgba).clone())?;
             let t = new_hidden_buffer(vm, f64s_to_bytes(&Matrix::IDENTITY.to_array()))?;
             let proto = iface("CanvasPattern").map(|i| i.proto).unwrap_or_else(|| vm.intr().object_proto);
-            return Ok(Value::Object(host_obj(vm, proto, T_PAT, vec![num(img.w as f64), num(img.h as f64), Value::Object(data), num(repeat), Value::Object(t)])));
+            return Ok(Value::Object(host_obj(vm, proto, T_PAT, vec![num(img.w as f64), num(img.h as f64), Value::Object(data), num(repeat), Value::Object(t), num(f64::from(img.theirs))])));
         }
         "drawImage" => return draw_image(vm, ctx, id),
         "createImageData" => {
@@ -869,6 +873,9 @@ fn ctx_method(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
             }
             if (sw as u64).saturating_mul(sh as u64) > canvas::context::MAX_PIXELS as u64 {
                 return vm.throw_range("Out of memory at ImageData creation");
+            }
+            if canvas::with(id, |c| c.theirs) == Some(true) {
+                return throw_dom(vm, "SecurityError", &format!("Failed to execute 'getImageData' on '{I}': The canvas has been tainted by cross-origin data."));
             }
             let data = canvas::with(id, |c| c.straight_rect(sx, sy, sw, sh)).unwrap_or_default();
             return new_image_data(vm, sw as usize, sh as usize, Some(data));
@@ -967,8 +974,8 @@ fn image_source(vm: &mut Vm, v: &Value, iname: &str, method: &str) -> JsResult<O
     if let Some(el) = dom::node_of(vm, v) {
         if tag_is(el, "img") {
             let src = attr_value(el, "src").and_then(|x| dom::resolve_url(dom::node_document(el), &x));
-            let Some(img) = src.and_then(|u| crate::images::get(&u)) else { return Ok(None) };
-            return Ok(Some(Bitmap { w: img.width() as usize, h: img.height() as usize, rgba: Rc::new(img.as_raw().clone()) }));
+            let Some((img, u)) = src.and_then(|u| Some((crate::images::get(&u)?, u))) else { return Ok(None) };
+            return Ok(Some(Bitmap { w: img.width() as usize, h: img.height() as usize, rgba: Rc::new(img.as_raw().clone()), theirs: crate::images::theirs(&u) }));
         }
         if tag_is(el, "canvas") {
             let (w, h) = element_size(el);
@@ -976,12 +983,12 @@ fn image_source(vm: &mut Vm, v: &Value, iname: &str, method: &str) -> JsResult<O
             if w == 0 || h == 0 {
                 return throw_dom(vm, "InvalidStateError", &format!("Failed to execute '{method}' on '{iname}': The image argument is a canvas element with a width or height of 0."));
             }
-            return Ok(Some(snap.unwrap_or_else(|| Bitmap { w, h, rgba: Rc::new(vec![0u8; w * h * 4]) })));
+            return Ok(Some(snap.unwrap_or_else(|| Bitmap { w, h, rgba: Rc::new(vec![0u8; w * h * 4]), theirs: false })));
         }
         if tag_is(el, "video") {
             let node = dom::node_ref(el);
             let pic = crate::media::paint_for(&node).and_then(|p| p.picture);
-            return Ok(pic.map(|img| Bitmap { w: img.width() as usize, h: img.height() as usize, rgba: Rc::new(img.as_raw().clone()) }));
+            return Ok(pic.map(|img| Bitmap { w: img.width() as usize, h: img.height() as usize, rgba: Rc::new(img.as_raw().clone()), theirs: crate::media::theirs(&node) }));
         }
         let svg_image = with_doc(|d| d.element(NodeId(el)).is_some_and(|e| e.local.as_str() == "image"));
         if svg_image {
@@ -997,12 +1004,12 @@ fn image_source(vm: &mut Vm, v: &Value, iname: &str, method: &str) -> JsResult<O
             }
             let sid = slot_num(vm, o, 0);
             let snap = if sid >= 0.0 { canvas::with(sid as u32, |c| c.snapshot()) } else { None };
-            Ok(Some(snap.unwrap_or_else(|| Bitmap { w, h, rgba: Rc::new(vec![0u8; w * h * 4]) })))
+            Ok(Some(snap.unwrap_or_else(|| Bitmap { w, h, rgba: Rc::new(vec![0u8; w * h * 4]), theirs: false })))
         }
         Some(T_BMP) => {
             let (w, h) = (slot_num(vm, o, 0) as usize, slot_num(vm, o, 1) as usize);
             match hidden_bytes(vm, &slot(vm, o, 2)) {
-                Some(b) => Ok(Some(Bitmap { w, h, rgba: Rc::new(b.clone()) })),
+                Some(b) => Ok(Some(Bitmap { w, h, rgba: Rc::new(b.clone()), theirs: slot_num(vm, o, 3) == 1.0 })),
                 None => throw_dom(vm, "InvalidStateError", &format!("Failed to execute '{method}' on '{iname}': The image source is detached.")),
             }
         }
@@ -1051,6 +1058,7 @@ fn draw_image(vm: &mut Vm, ctx: &CallCtx, id: u32) -> JsResult<Value> {
     if sw == 0.0 || sh == 0.0 || dw == 0.0 || dh == 0.0 || iw == 0.0 || ih == 0.0 {
         return Ok(Value::Undefined);
     }
+    canvas::with(id, |c| c.theirs |= img.theirs); // SR2019: wherever it lands
     // Clip the source rectangle to the image; the destination shrinks in proportion.
     let (kx, ky) = (dw / sw, dh / sh);
     let nx0 = sx.max(0.0);
@@ -1224,7 +1232,9 @@ fn ctx_attr_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
                 }
             };
             if let Some(st) = style {
+                let theirs = matches!(st, Style::Object(o) if pattern_theirs(vm, o));
                 canvas::with(id, |c| {
+                    c.theirs |= theirs; // SR2019: when it is set, not when it is used
                     if name == "fillStyle" {
                         c.state.fill = st;
                     } else {
@@ -1559,8 +1569,17 @@ fn data_url(png: Option<Vec<u8>>) -> String {
     }
 }
 
+/// SR2019: a canvas that shows another origin's picture is no file for script.
+fn exported(vm: &mut Vm, sid: Option<u32>, what: &str) -> JsResult<()> {
+    if sid.and_then(|s| canvas::with(s, |c| c.theirs)) == Some(true) {
+        return throw_dom(vm, "SecurityError", &format!("Failed to execute {what}: Tainted canvases may not be exported."));
+    }
+    Ok(())
+}
+
 fn canvas_to_data_url(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_canvas(vm, ctx)?;
+    exported(vm, canvas::element_surface(el), "'toDataURL' on 'HTMLCanvasElement'")?;
     let t = arg(vm, ctx, 0);
     if !t.is_undefined() {
         let ty = string(vm, &t)?.to_ascii_lowercase(); if ty == "image/jpeg" { if let Some(j) = element_jpeg(el, jpeg_quality(&arg(vm, ctx, 1))) { return Ok(s(&jpeg_data_url(&j))); } }
@@ -1586,9 +1605,19 @@ fn uint8_array(vm: &mut Vm, bytes: Vec<u8>) -> JsResult<Value> {
     ))))
 }
 
+/// The same for the prelude's `toBlob` and `convertToBlob`, whose target `v` is.
+fn exported_blob(vm: &mut Vm, v: &Value) -> JsResult<()> {
+    if let Some(el) = dom::node_of(vm, v).filter(|e| is_canvas(*e)) {
+        return exported(vm, canvas::element_surface(el), "'toBlob' on 'HTMLCanvasElement'");
+    }
+    let off = v.as_object().filter(|o| tag_of(vm, *o) == Some(T_OFF)).map(|o| slot_num(vm, o, 0)).filter(|s| *s >= 0.0);
+    exported(vm, off.map(|s| s as u32), "'convertToBlob' on 'OffscreenCanvas'")
+}
+
 /// Prelude helper: PNG bytes (Uint8Array) of a canvas element or OffscreenCanvas, or null when 0-sized.
 fn canvas_png_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let v = arg(vm, ctx, 0);
+    exported_blob(vm, &v)?;
     let png = if let Some(el) = dom::node_of(vm, &v).filter(|e| is_canvas(*e)) {
         element_png(el)
     } else if let Some(o) = v.as_object().filter(|o| tag_of(vm, *o) == Some(T_OFF)) {
@@ -1724,7 +1753,7 @@ fn offscreen_png(vm: &Vm, o: Obj) -> Option<Vec<u8>> {
 fn new_bitmap(vm: &mut Vm, b: &Bitmap) -> JsResult<Value> {
     let data = new_hidden_buffer(vm, (*b.rgba).clone())?;
     let proto = iface("ImageBitmap").map(|i| i.proto).unwrap_or_else(|| vm.intr().object_proto);
-    Ok(Value::Object(host_obj(vm, proto, T_BMP, vec![num(b.w as f64), num(b.h as f64), Value::Object(data)])))
+    Ok(Value::Object(host_obj(vm, proto, T_BMP, vec![num(b.w as f64), num(b.h as f64), Value::Object(data), num(f64::from(b.theirs))])))
 }
 
 fn offscreen_transfer(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
@@ -1779,11 +1808,11 @@ fn make_bitmap_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         if bytes.is_empty() {
             return throw_dom(vm, "InvalidStateError", "Failed to execute 'createImageBitmap' on 'Window': The image data has been detached.");
         }
-        Bitmap { w, h, rgba: Rc::new(bytes) }
+        Bitmap { w, h, rgba: Rc::new(bytes), theirs: false }
     } else if src.as_object().is_some_and(|o| matches!(vm.heap.get(o).kind, Kind::TypedArray(_))) {
         let bytes = super::net::buffer_bytes(vm, &src).unwrap_or_default();
         match crate::images::decode_raster(&bytes) {
-            Some(i) => Bitmap { w: i.width() as usize, h: i.height() as usize, rgba: Rc::new(i.into_raw()) },
+            Some(i) => Bitmap { w: i.width() as usize, h: i.height() as usize, rgba: Rc::new(i.into_raw()), theirs: false },
             None => return throw_dom(vm, "InvalidStateError", "Failed to execute 'createImageBitmap' on 'Window': The source image could not be decoded."),
         }
     } else {
@@ -1868,7 +1897,7 @@ fn make_bitmap_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         if ow.saturating_mul(oh) > canvas::context::MAX_PIXELS {
             return vm.throw_range("Failed to execute 'createImageBitmap' on 'Window': The resize size is too large.");
         }
-        let src_b = Bitmap { w: cw, h: ch, rgba: Rc::new(out) };
+        let src_b = Bitmap { w: cw, h: ch, rgba: Rc::new(out), theirs: img.theirs };
         let mut r = vec![0u8; ow * oh * 4];
         for y in 0..oh {
             for x in 0..ow {
@@ -1896,7 +1925,7 @@ fn make_bitmap_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
             }
         }
     }
-    new_bitmap(vm, &Bitmap { w: ow, h: oh, rgba: Rc::new(out) })
+    new_bitmap(vm, &Bitmap { w: ow, h: oh, rgba: Rc::new(out), theirs: img.theirs })
 }
 
 // ------------------------------------------------------------------------------------------------ install
@@ -2383,6 +2412,7 @@ fn jpeg_data_url(bytes: &[u8]) -> String {
 /// or OffscreenCanvas, or null (0-sized, or no encoder: toBlob / convertToBlob then take the PNG road).
 fn canvas_jpeg_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let (v, q) = (arg(vm, ctx, 0), jpeg_quality(&arg(vm, ctx, 1)));
+    exported_blob(vm, &v)?;
     let jpeg = if let Some(el) = dom::node_of(vm, &v).filter(|e| is_canvas(*e)) {
         element_jpeg(el, q)
     } else if let Some(o) = v.as_object().filter(|o| tag_of(vm, *o) == Some(T_OFF)) {
