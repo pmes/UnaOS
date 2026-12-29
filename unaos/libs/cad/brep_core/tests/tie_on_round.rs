@@ -196,3 +196,64 @@ mod in_a_leaning_flat {
         assert_eq!(union(&body(0.05, 0.05), &rod, T).err(), Some(Refusal::Unsupported(brep_core::boolean::CONE_NEAR)));
     }
 }
+
+/// RING-RESTS (LEDGER SR1997): a cove bent round, its hollow a part of a ring, on the floor and against a rib that is bent as it is.
+mod bent_round {
+    use super::*;
+    use brep_core::revolve;
+
+    /// The cove round z against a wall of radius `big`, outside it (`way` 1) or inside (-1), from the angle a over `turn`; its wall's side `back` behind that wall.
+    pub fn bent(r: f64, big: f64, way: f64, a: f64, turn: f64, back: f64) -> Brep {
+        let (o, p, q) = (Vec2::new(big - way * back, 0.0), Vec2::new(big + way * r, 0.0), Vec2::new(big, r));
+        let hollow = |from: Vec2| {
+            let start = if from == p { -FRAC_PI_2 } else if way > 0.0 { PI } else { 0.0 };
+            Edge::Arc { arc: brep_core::Arc2 { centre: Vec2::new(p.x, r), radius: r, start, sweep: if (from == p) == (way > 0.0) { -FRAC_PI_2 } else { FRAC_PI_2 } }, src: EntityId(1) }
+        };
+        let top = Vec2::new(o.x, r);
+        let mut edges = if way > 0.0 { vec![line(o, p, 0), hollow(p)] } else { vec![line(p, o, 0)] };
+        match (way > 0.0, back > 0.0) {
+            (true, false) => edges.push(line(q, o, 2)),
+            (true, true) => edges.extend([line(q, top, 2), line(top, o, 2)]),
+            (false, false) => edges.extend([line(o, q, 2), hollow(q)]),
+            (false, true) => edges.extend([line(o, top, 2), line(top, q, 2), hollow(q)]),
+        }
+        let x = Vec3::new(a.cos(), a.sin(), 0.0);
+        revolve(&Profile { outer: Loop { edges, area: 1.0 }, holes: vec![] }, &Frame { o: Vec3::ZERO, x, y: Vec3::Z, z: x.cross(Vec3::Z) }, Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0), turn, T).unwrap()
+    }
+
+    /// The floor and a rib 4 thick and 14 high on an arc of 35, from 0 to 1.2 round.
+    pub fn rib() -> Brep {
+        let p = |r: f64, a: f64| Vec2::new(r * a.cos(), r * a.sin());
+        let arc = |r: f64, a: f64, s: f64| Edge::Arc { arc: brep_core::Arc2 { centre: Vec2::new(0.0, 0.0), radius: r, start: a, sweep: s }, src: EntityId(r as u32) };
+        let rib = Profile { outer: Loop { edges: vec![line(p(33.0, 0.0), p(37.0, 0.0), 0), arc(37.0, 0.0, 1.2), line(p(37.0, 1.2), p(33.0, 1.2), 1), arc(33.0, 1.2, -1.2)], area: 1.0 }, holes: vec![] };
+        union(&at(box_(140.0, 80.0, 12.0, T).unwrap(), -50.0, -40.0, -12.0), &extrude(&rib, &Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap(), Vec3::Z, 14.0, T).unwrap(), T).unwrap()
+    }
+    pub const RIB: f64 = 140.0 * 80.0 * 12.0 + 0.6 * (37.0 * 37.0 - 33.0 * 33.0) * 14.0;
+
+    #[test]
+    fn along_a_bent_rib_from_end_to_end() {
+        for r in [0.5, 2.0, 5.0] {
+            let (out, inn) = (bent(r, 37.0, 1.0, 0.0, 1.2, 0.0), bent(r, 33.0, -1.0, 0.0, 1.2, 0.0));
+            let (vo, vi) = (hollow(r, |d| 1.2 * (37.0 + d)), hollow(r, |d| 1.2 * (33.0 - d)));
+            check(&format!("a cove bent outward, r {r}"), &out, vo);
+            check(&format!("inward, r {r}"), &inn, vi);
+            let b = union(&rib(), &out, T).unwrap();
+            check(&format!("on the rib, r {r}"), &b, RIB + vo);
+            check(&format!("the cove first, r {r}"), &union(&out, &rib(), T).unwrap(), RIB + vo);
+            check(&format!("both sides, r {r}"), &union(&b, &inn, T).unwrap(), RIB + vo + vi);
+        }
+    }
+
+    /// A part of a ring that touches the floor within its own round, a bent bar lying on it, stays refused.
+    #[test]
+    fn a_bent_bar_on_the_floor_only_touches() {
+        // Its seam on its side, and on the floor itself, where the bar has an edge along the touch and nothing past it.
+        for start in [0.3, -FRAC_PI_2] {
+            let disc = Profile { outer: Loop { edges: vec![Edge::Arc { arc: brep_core::Arc2 { centre: Vec2::new(20.0, 2.0), radius: 2.0, start, sweep: 2.0 * PI }, src: EntityId(0) }], area: 1.0 }, holes: vec![] };
+            let bar = revolve(&disc, &Frame { o: Vec3::ZERO, x: Vec3::X, y: Vec3::Z, z: Vec3::X.cross(Vec3::Z) }, Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0), 1.2, T).unwrap();
+            let r = union(&rib(), &bar, T).map(|b| volume(&b));
+            println!("{r:?}");
+            assert!(r.is_err());
+        }
+    }
+}

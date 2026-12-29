@@ -440,16 +440,17 @@ fn lies_in(a: &Brep, fa: &[u32], b: &Brep, fb: &[u32], p: Vec3, tol: Tol) -> Res
     Ok(false)
 }
 
-/// RIM-OPENED (LEDGER SR1752): whether rounding `fi` of `s` touches surface `o` along a whole rim of its own, past which its body goes on in a
-/// face on `o` (the ring a fillet takes off: its flat, its blend). The touch is then that face's edge, printed with it, and nothing
-/// crosses: a torus keeps to one side of a flat or a coaxial cylinder it touches.
+/// RIM-OPENED (LEDGER SR1752): whether rounding `fi` of `s` touches surface `o` along a rim of its own that goes as far round as it does, past which its body goes on in a
+/// face on `o` (the ring a fillet takes off: its flat, its blend). The touch is then that face's edge, printed with it, and nothing crosses: a torus keeps to one side of a
+/// flat or a coaxial cylinder it touches. RING-RESTS (LEDGER SR1997): part of the way round too.
 fn rests_on(s: &Brep, fi: usize, fedges: &[Vec<u32>], efaces: &[Vec<u32>], o: &Surface, tol: Tol) -> bool {
+    let whole = s.faces[fi].uv.map_or(TAU, |uv| uv.u1 - uv.u0);
     s.faces[fi].surface.kind() == SurfaceKind::Torus
         && fedges[fi].iter().any(|&e| {
             let ed = &s.edges[e as usize];
             matches!(ed.curve, Curve::Circle { .. })
-                && libm::fabs(ed.t1 - ed.t0) >= TAU - tol.ang
-                && (0..7).all(|i| o.distance(ed.curve.point(i as f64)) <= tol.lin)
+                && libm::fabs(ed.t1 - ed.t0) >= whole - tol.ang
+                && (0..7).all(|i| o.distance(ed.curve.point(ed.t0 + (ed.t1 - ed.t0) * i as f64 / 6.0)) <= tol.lin)
                 && efaces[e as usize].iter().any(|&g| g as usize != fi && matches!(intersect(&s.faces[g as usize].surface, o, tol), Ok(Intersection::Coincident)))
         })
 }

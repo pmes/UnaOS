@@ -1,0 +1,13 @@
+sr1997-1-only-right-round
+unaos/libs/cad/brep_core/src/bool/mod.rs
+- libm::fabs(ed.t1 - ed.t0) >= whole - tol.ang
++ libm::fabs(ed.t1 - ed.t0) >= whole.max(TAU) - tol.ang
+cargo test -p brep_core --test tie_on_round bent
+rc=101 RED; undone, bytes the same (sha256 79bc4b36552d78f3)
+
+test bent_round::along_a_bent_rib_from_end_to_end ... FAILED
+thread 'bent_round::along_a_bent_rib_from_end_to_end' (6526) panicked at unaos/libs/cad/brep_core/tests/tie_on_round.rs:240:44:
+called `Result::unwrap()` on an `Err` value: Undecided { a: Plane, b: Torus, why: Tangent }
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.06s
+error: test failed, to rerun pass `-p brep_core --test tie_on_round`
+error: 1 target failed:
