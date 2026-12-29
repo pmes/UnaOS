@@ -1,0 +1,19 @@
+The touched crates' suites, once, at ba88c4e61 (the last commit with code; trunk 9acde6bc9 is in it), --no-fail-fast; matrix-view and quartzite with
+--features gtk under Xvfb. Counted by hand as passed / not_run (a line NOT RUN) / failed.
+bandy            255 / 0 / 0
+usage_core       129 / 0 / 0
+matrix           181 / 0 / 4    about_a_slow_file_says_nothing_and_ends, about_over_real_files, about_in_the_window_by_keys_alone,
+                                amberthumbs_host_picture_film_sound_text: each opens audio_core/tests/vectors/lossy/chromium-bear-audio-10s-CBR-has-TOC.mp3,
+                                which is fetched, ignored by git and not in this worktree. The last is red the same way in the seat's run at 22fa1d18f, which
+                                stopped there. None of the two files was touched; by the new form they should say NOT RUN.
+matrix-view        7 / 0 / 0
+quartzite         62 / 0 / 0
+aether-shell      19 / 0 / 0
+una                6 / 0 / 0
+facet-view         5 / 0 / 0
+vug-view         177 / 0 / 0
+stria, --lib surfaceid only (its one new test and its neighbours)  10 / 0 / 0
+Marked ignore and not run: matrix 21, quartzite 2 (halves that the other tests run on a screen), vug-view 64.
+Compiled with their tests and not run, rc=0: aether lumen stria-view pulse phonolite una-installer aethervideo-check aule comscan elessar facet gneiss_pal
+midden principia resonance sonde stria tabula vaire vein unafs unafs-cli amber_bytes foreman geode geode_core holocron holocron-cli mica nle play-check
+sentinel thumb_core unafs_bench. Not compiled: anything AppKit, the kernel, the ring-3 programs.
