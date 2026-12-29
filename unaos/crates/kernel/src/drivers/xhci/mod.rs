@@ -13306,13 +13306,13 @@ impl XhciController {
         #[cfg(target_arch = "aarch64")]
         self.piusb38_matrix();
 
-        // USB-WRITE: prove the BOT WRITE(10) OUT path on the enumerated stick with a
-        // read-modify-write-restore of one scratch sector (byte-identical afterward).
+        // USB-WRITE: exercise the BOT WRITE(10) OUT path on the enumerated stick, in a `tests-at-boot`
+        // build only, by writing one blank scratch sector and putting it back to zeros.
         self.mission_write_selftest();
     }
 
-    /// USB-WRITE: MISSION write proof — a read-modify-write-restore of a single scratch sector well
-    /// past the filesystem area (the last block), leaving the medium BYTE-IDENTICAL. Exercises the
+    /// USB-WRITE: MISSION write test (`tests-at-boot` builds only) — writes a single BLANK scratch sector
+    /// past the filesystem area and puts it back to zeros; a sector that is not blank is skipped. Exercises the
     /// xHCI BOT WRITE(10) OUT data stage end to end (CBW OUT -> DATA OUT -> CSW) via the same
     /// `storage_write10`/`storage_read10` the block layer uses, with a readback assertion after both
     /// the pattern write AND the restore. Emits `[usbw] write lba=<n> ok` only when every step
@@ -13396,6 +13396,9 @@ impl XhciController {
     }
 
     fn mission_write_selftest(&mut self) {
+        // XHCISAFE (LEDGER SR10570): this runs only in a `tests-at-boot` build. `witness` is not the guard: every image
+        // line sets it. Any other build returns here, before the first read, so it writes nothing.
+        if crate::census::test_lane().is_none() { return; }
         // USBW-1: the scratch LBA MUST come from the USB stick's own READ CAPACITY, never from the
         // global `block::info()`. On the Pi the microSD registers first and (since PIUSB-28) KEEPS the
         // global, so `info()` returns the SD's geometry — P57 read 500224000 blocks (244250 MiB, the
@@ -13467,6 +13470,8 @@ impl XhciController {
             let mut chosen: Option<u32> = None;
             for i in 0..ncand {
                 let cand = candidates[i];
+                // A read that delivers nothing must not look like a blank sector: fill the buffer first.
+                unsafe { core::ptr::write_bytes(ptr, 0xA5, 512); }
                 match self.storage_read10(cand, 1) {
                     Ok(r) if r.status == CswStatus::Passed => { chosen = Some(cand); break; }
                     other => {
@@ -13495,14 +13500,21 @@ impl XhciController {
             }
         }
 
-        // 1) The chosen sector is already in the DMA buffer from its successful pre-read; stash the
-        //    ORIGINAL 512 bytes before we perturb it.
-        let mut orig = [0u8; 512];
-        unsafe { core::ptr::copy_nonoverlapping(ptr as *const u8, orig.as_mut_ptr(), 512); }
-
-        // 2) Stage a distinct pattern into the DMA buffer and WRITE it.
+        // 1) The chosen sector is already in the DMA buffer from its successful pre-read. XHCISAFE: write only when it
+        //    is all zeros, or holds exactly the pattern below (left by a run of this test that was cut short). Anything
+        //    else may be a person's data: say so and write nothing. Zeros are what goes back in both cases.
+        let mut found = [0u8; 512];
+        unsafe { core::ptr::copy_nonoverlapping(ptr as *const u8, found.as_mut_ptr(), 512); }
         let mut pat = [0u8; 512];
-        for i in 0..512 { pat[i] = (orig[i] ^ 0xA5).wrapping_add(i as u8); }
+        for i in 0..512 { pat[i] = 0xA5u8.wrapping_add(i as u8); }
+        let orig = [0u8; 512];
+        if found != orig && found != pat {
+            serial_println!(
+                ":: USB: [usbw] scratch skipped: sector lba={} is not blank, nothing written ::", lba);
+            return;
+        }
+
+        // 2) Stage the pattern into the DMA buffer and WRITE it.
         unsafe { core::ptr::copy_nonoverlapping(pat.as_ptr(), ptr, 512); }
         match self.storage_write10(lba, 1) {
             Ok(r) if r.status == CswStatus::Passed => {}
@@ -13527,7 +13539,7 @@ impl XhciController {
             self.restore_sector(lba, &orig); return;
         }
 
-        // 4) RESTORE the original and confirm the medium is byte-identical again.
+        // 4) Put the sector back to zeros and confirm it reads back so.
         if !self.restore_sector(lba, &orig) {
             serial_println!(":: USB: [usbw] write lba={} -> FAIL (restore write) ::", lba); return;
         }
@@ -13541,7 +13553,8 @@ impl XhciController {
             serial_println!(":: USB: [usbw] write lba={} -> FAIL (not restored) ::", lba); return;
         }
 
-        serial_println!(":: USB: [usbw] write lba={} ok — RMW+readback+restore, medium byte-identical ::", lba);
+        serial_println!(":: USB: [usbw] write lba={} ok — sector was {}; written, read back, put back to zeros ::",
+            lba, if found == orig { "blank" } else { "this test's own leftover" });
     }
 
     /// USB-WRITE: stage `data` into the storage slot's DMA buffer and WRITE(10) it to `lba` (single
