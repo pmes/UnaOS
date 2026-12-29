@@ -11,7 +11,7 @@ By curl or git, KNOB
   html_core, css_core    tests/common/mod.rs     raw.githubusercontent.com
   vp8_core, vp9_core, av1_core, h264_core (hevc_core by it), infer_core    tests/common/mod.rs     the URLs of tests/vectors.txt
   crypto_core    kat/mod.rs (tools/crypto-check by it)     the URLs of kat/vectors.txt
-  audio_core    tests/common/mod.rs     the URLs of tests/vectors.txt (until SR10585 by a knob of its own, AUDIO_CORE_FETCH=1)
+  audio_core    tests/common/mod.rs     the URLs of tests/vectors.txt (until SR10585 by a knob of its own, AUDIO_CORE_FETCH=1, which is retired and does nothing now)
   tls_core    m3_x509.rs (wycheproof, branch main, no pin), m9_ct.rs     raw.githubusercontent.com
   js_core    tests/test262.rs     git, github.com
   aether    tests/style_time.rs (curl), wpt_apis.rs, wpt_dom.rs (git, github.com; widening a checkout without blobs asks too, now)
@@ -33,7 +33,7 @@ This computer alone, no gate needed
   name in console.rs, the opener is a mock); una-installer provider.rs (a fake); holocron e2e.rs and matrix-view xdrive.py (unix sockets)
   Chromium by node, on pages of 127.0.0.1 or file: only, skipped where node is not: html_core m3_oracle.rs, http_core host_e2e.rs,
   aether text_oracle.rs and script_oracle.rs (only to record), tools/aethervideo-check, tools/play-check. What the browser itself may ask was not read.
-  gneiss_pal local_embed_golden.rs, pixel_core, svg_core, demux_core: read a cache a person fills, skip without it
+  gneiss_pal local_embed_golden.rs, pixel_core, svg_core, demux_core: read a cache a person fills, NOT RUN without it
 
 build.rs (libs/quartzite, vessels/aether-shell, unaos/crates/xusb-fw): none asks for anything.
 Started by hand, by no test: fetch-vectors.sh of pixel_core and svg_core, build_openssl35.sh, chromium_ct.js, run_fontbidi.sh, the tools/gen_*
