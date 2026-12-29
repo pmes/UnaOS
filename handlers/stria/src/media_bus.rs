@@ -22,7 +22,7 @@
 //! carries width = height = 0 and `video` = "", and instead of pictures every tick whose audio
 //! meters came due fires a 0×0 `MediaFrame` whose `levels` are the peak L/R per 50 ms window
 //! (a video session attaches its due meters to the next frame). Failures (unreadable url,
-//! nothing playable) answer `MediaError`. Urls are `file://` paths or bare paths; network
+//! nothing playable) answer `MediaError`. Urls are `file://` and a whole path (SR2018); network
 //! fetches are Aether's — it caches the http(s) resource and hands Stria the file
 //! (AUDIOTRACK M4).
 //!
@@ -100,15 +100,10 @@ fn fire_tick(synapse: &Synapse, url: &str, audio_only: bool, levels: &mut Vec<[f
     }
 }
 
-/// Resolve a media url to a local path.
+/// The file a media url names: `file://` and a whole path, as it is, and nothing else (STRIA-ASKED-FILES, LEDGER SR2018). All who
+/// ask for a film of the person's say it so; a text without it is somebody's word that was never read as an address.
 pub fn local_path(url: &str) -> Option<std::path::PathBuf> {
-    if let Some(p) = url.strip_prefix("file://") {
-        return Some(p.into());
-    }
-    if url.contains("://") {
-        return None;
-    }
-    Some(url.into())
+    url.strip_prefix("file://").filter(|p| std::path::Path::new(p).is_absolute()).map(Into::into)
 }
 
 pub struct MediaService {
@@ -255,7 +250,8 @@ fn handle_feed_request(sessions: &mut HashMap<String, Session>, feeds: &mut Hash
             let play = !matches!(msg, SMessage::MediaPoster { .. });
             if let Some(p) = feeds.get_mut(url) {
                 p.play |= play;
-            } else if let Some(feed) = MediaSourceFeed::for_url(url) {
+            } else {
+                let Some(feed) = MediaSourceFeed::for_url(url) else { return false }; // refused by `open`, in words
                 feeds.insert(url.clone(), PendingFeed { feed, play });
             }
         }

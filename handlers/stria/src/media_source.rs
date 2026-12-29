@@ -20,7 +20,8 @@
 //! (`waiting`), seeks inside buffered ranges, and ends after endOfStream.
 
 use std::io::{Read, Seek, SeekFrom};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use gneiss_pal::dsp::demux::Demuxer;
 use gneiss_pal::dsp::demux::fragment::{MediaSourceModel, Op, ReadyState};
@@ -28,11 +29,23 @@ use gneiss_pal::dsp::demux::fragment::{MediaSourceModel, Op, ReadyState};
 /// The bus key prefix of a MediaSource session.
 pub const SCHEME: &str = "mediasource:";
 
-/// The journal a `mediasource:` key names.
+/// The one folder journals are read from.
+static JOURNALS: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// STRIA-ASKED-FILES (LEDGER SR2018): the program around the browser says where the browser writes its journals. Until it does, no
+/// `mediasource:` key is opened.
+pub fn journals_in(dir: &Path) {
+    *JOURNALS.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.to_path_buf());
+}
+
+/// The journal a `mediasource:` key names, when it is one: directly in the folder of [`journals_in`], wherever `..` and
+/// links in its path lead, and no link itself.
 pub fn journal_path(url: &str) -> Option<PathBuf> {
-    let p = url.strip_prefix(SCHEME)?;
-    let p = p.strip_prefix("file://").unwrap_or(p);
-    (!p.is_empty()).then(|| PathBuf::from(p))
+    let p = Path::new(url.strip_prefix(SCHEME)?);
+    let dir = JOURNALS.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    let same = std::fs::canonicalize(p.parent()?).ok()? == std::fs::canonicalize(dir).ok()?;
+    let link = std::fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink());
+    p.file_name().filter(|_| same && !link).map(|_| p.to_path_buf())
 }
 
 pub struct MediaSourceFeed {
@@ -94,7 +107,8 @@ impl MediaSourceFeed {
 
     /// Read what the journal gained since the last poll. True when the model changed.
     pub fn poll(&mut self) -> bool {
-        if let Some(path) = self.path.clone() {
+        // A plain file and no link to one: a pipe would hold up every film.
+        if let Some(path) = self.path.clone().filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file())) {
             if let Ok(mut f) = std::fs::File::open(&path) {
                 let len = f.metadata().map(|m| m.len()).unwrap_or(0);
                 if len > self.offset && f.seek(SeekFrom::Start(self.offset)).is_ok() {
