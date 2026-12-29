@@ -31,8 +31,24 @@ use pump_core::{Event, LinkError, Pump, PumpState, Transport};
 const GRBL: Dialect = Dialect::Grbl { laser: false };
 const BANNER: &[u8] = b"Grbl 1.1h ['$' for help]\r\n";
 
-/// A pty pair: the master as a File, the slave's path, and the slave fd openpty returned (kept until dropped).
+/// [`cooked_pty`] as a wire is: raw from the first byte. openpty's own line echoes: what a fake says before the port is
+/// opened (its banner, Marlin's `start`) came back to the fake as a line of the program, and the run then never ended.
 fn pty() -> (File, PathBuf, OwnedFd) {
+    let (m, path, s) = cooked_pty();
+    // SAFETY: termios is plain old data; tcgetattr fills it from our open fd and tcsetattr reads it back.
+    let rc = unsafe {
+        let mut t: libc::termios = std::mem::zeroed();
+        assert_eq!(libc::tcgetattr(s.as_raw_fd(), &mut t), 0, "tcgetattr");
+        libc::cfmakeraw(&mut t);
+        libc::tcsetattr(s.as_raw_fd(), libc::TCSANOW, &t)
+    };
+    assert_eq!(rc, 0, "tcsetattr");
+    (m, path, s)
+}
+
+/// A pty pair as openpty makes it, for the tests that ask what [`Port`] sets: the master as a File, the slave's path, and the
+/// slave fd openpty returned (kept until dropped).
+fn cooked_pty() -> (File, PathBuf, OwnedFd) {
     let (mut m, mut s): (libc::c_int, libc::c_int) = (-1, -1);
     // SAFETY: openpty writes the two fds; the name / termios / winsize arguments are null (not wanted).
     let rc = unsafe {
@@ -167,7 +183,7 @@ fn every_named_baud_round_trips_and_reads_back_from_the_port() {
         if b == Baud::B250000 && cfg!(not(target_os = "linux")) {
             continue; // a macOS pty is no IOSSIOSPEED device; the real port is metal's
         }
-        let (_m, path, _s) = pty();
+        let (_m, path, _s) = cooked_pty();
         let port = Port::open(&path, b).unwrap_or_else(|r| panic!("open at {}: {r}", b.rate()));
         let fd = port.as_raw_fd();
         if b == Baud::B250000 {
@@ -205,7 +221,7 @@ fn every_named_baud_round_trips_and_reads_back_from_the_port() {
 
 #[test]
 fn rts_cts_is_set_when_asked() {
-    let (_m, path, _s) = pty();
+    let (_m, path, _s) = cooked_pty();
     let port = Port::open_flow(&path, Baud::B115200, Flow::RtsCts).expect("open");
     // SAFETY: termios is plain old data; tcgetattr fills it from our open fd.
     let (rc, t) = unsafe {
