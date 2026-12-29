@@ -6984,7 +6984,7 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
         SYS_OPEN => sys_open(a0, a1, a2),
         SYS_READ => sys_read(a0, a1, a2),
         SYS_SEEK => sys_seek(a0, a1),
-        SYS_UNLINK => sys_unlink(a0), una_abi::SYS_RENAME => sys_rename(a0, a1, a2, a3), una_abi::SYS_ATTR_SET..=una_abi::SYS_STAT => sys_attrsurf(nr, a0, a1, a2, a3), una_abi::SYS_GETRANDOM => sys_getrandom(a0, a1), una_abi::SYS_SBRK => super::xwin::sys_sbrk(a0 as i64), una_abi::SYS_MEM_ROOM => super::xwin::sys_mem_room(a0), una_abi::SYS_WIN_CREATE2 => sys_win_create2(a0, a1, a2), una_abi::SYS_WIN_RESURFACE => sys_win_resurface(a0, a1, a2), una_abi::SYS_SHELL => crate::video::wmcap::sys_shell(a0, a1, a2, a3), una_abi::SYS_WHOAMI => sys_whoami(a0, a1), #[cfg(feature = "netring3")] una_abi::SYS_RESOLVE => sys_resolve(a0, a1, a2), // ATTRSURF (B299): the five attribute verbs, body at the FILE TAIL. STOR-2 (B185): the rename verb beside the unlink whose authority it spends — `bus_mv`'s body under the caller's own identity (fourth arg in x3). Fully-qualified so no `use` line is added; body at the FILE TAIL. ⚠ SAME-LINE fold.
+        SYS_UNLINK => sys_unlink(a0), una_abi::SYS_RENAME => sys_rename(a0, a1, a2, a3), una_abi::SYS_ATTR_SET..=una_abi::SYS_STAT => sys_attrsurf(nr, a0, a1, a2, a3), una_abi::SYS_GETRANDOM => sys_getrandom(a0, a1), una_abi::SYS_SBRK => super::xwin::sys_sbrk(a0 as i64), una_abi::SYS_MEM_ROOM => super::xwin::sys_mem_room(a0), una_abi::SYS_WIN_CREATE2 => sys_win_create2(a0, a1, a2), una_abi::SYS_WIN_RESURFACE => sys_win_resurface(a0, a1, a2), una_abi::SYS_WIN_SET_TITLE => sys_win_set_title(a0, a1, a2), una_abi::SYS_SHELL => crate::video::wmcap::sys_shell(a0, a1, a2, a3), una_abi::SYS_WHOAMI => sys_whoami(a0, a1), #[cfg(feature = "netring3")] una_abi::SYS_RESOLVE => sys_resolve(a0, a1, a2), // ATTRSURF (B299): the five attribute verbs, body at the FILE TAIL. STOR-2 (B185): the rename verb beside the unlink whose authority it spends — `bus_mv`'s body under the caller's own identity (fourth arg in x3). Fully-qualified so no `use` line is added; body at the FILE TAIL. ⚠ SAME-LINE fold.
         SYS_CLOSE => sys_close(a0), una_abi::SYS_TIME => sys_time(), una_abi::SYS_PROF => sys_prof(a0, a1, a2), #[cfg(feature = "lumen")] una_abi::SYS_RINGKEY => sys_ringkey(a0, a1, a2), #[cfg(feature = "lumen")] una_abi::SYS_KDF => sys_kdf(a0, a1, a2, a3), una_abi::SYS_PATH_READ | una_abi::SYS_PATH_WRITE => sys_pathio(nr, a0, a1, a2, a3), una_abi::SYS_CURSOR_SHAPE => sys_cursor_shape(a0), una_abi::SYS_PIPE_READ => sys_pipe_read(a0, a1, a2), una_abi::SYS_PIPE_WRITE => sys_pipe_write(a0, a1, a2), una_abi::SYS_KILL => sys_kill(a0), una_abi::SYS_SPAWN_PATH => sys_spawn_path(a0, a1, a2, a3), una_abi::SYS_AUDIO_OPEN => sys_audio_open(a0, a1, a2), una_abi::SYS_AUDIO_WRITE | una_abi::SYS_AUDIO_CLOSE | una_abi::SYS_AUDIO_POS => sys_audio_nostream(nr, a0), // STRIAMETAL (B618): the ring-3 audio stream 73..=76 refused by name on this arch (no sink driver), bodies at the FILE TAIL (same-line fold). ARMPIPE (orin-ledger A108): SYS_SPAWN_PATH (68) with SPAWN_PIPE, and the pipe trio 70/71/72 SERVED on this arch over `crate::pipe` (keys = the ASID and its ASID_GEN), bodies at the FILE TAIL (same-line fold). SHELLABI (B612): the pipe write and kill, first refused by name here. RING3PIPE (B609): refused by name on this arch, body at the FILE TAIL (same-line fold). CURSORSHAPE (B550): the pointer-shape verb, body at the FILE TAIL (same-line fold). HOLOCRONARM (B484): SYS_KDF + the path I/O pair HOLOCRON.ELF's store is, bodies at the FILE TAIL. VEINTLS (SR36): SYS_TIME, body at the FILE TAIL.
         SYS_XFER => sys_xfer(a0, a1, a2),
         SYS_RECV => sys_recv(), #[cfg(feature = "net6")] una_abi::SYS_SOCKET => net6_sys_socket(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_BIND => net6_sys_bind(a0, a1), #[cfg(feature = "net6")] una_abi::SYS_SENDTO => net6_sys_sendto(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_RECVFROM => net6_sys_recvfrom(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_CONNECT => net6_sys_connect(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_SEND => net6_sys_send(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_SOCK_RECV => net6_sys_sock_recv(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_LISTEN => net6_sys_listen(a0, a1), #[cfg(feature = "net6")] una_abi::SYS_ACCEPT => net6_sys_accept(a0), // ARMRESOLVE (B560): SYS_LISTEN 47 / SYS_ACCEPT 48, the passive half x86 has answered since SOCK-6/SOCK-7, same fold, bodies at the FILE TAIL. NET6 (SOCKNUM 40..46) — the aarch64 arm of the socket family, over the SHARED `net_phy::net6` stack. Fully-qualified `una_abi::` paths (not `use` lines) and all seven folded onto this ONE existing arm: `syscall.rs` compiles into every aarch64 image and `panic::Location` embeds the source line, so a new line here would move the knob-off jetson/kernel8 images. ⚠ LINE-NEUTRAL append — bodies at the FILE TAIL.
@@ -30603,5 +30603,32 @@ pub fn layer_pointer_tick() {
     if crate::video::wm::layers::any() {
         let (x, y) = click_pointer_pos();
         crate::video::wm::layers::pointer(x, y);
+    }
+}
+
+// STRIATITLE (LEDGER SR10547). TAIL-APPENDED.
+/// `SYS_WIN_SET_TITLE(win, ptr, len)` -> 0, or a negative errno: the owner's words in its own window's title bar.
+fn sys_win_set_title(win: u64, ptr: u64, len: u64) -> i64 {
+    let who = match win_caller_slot() {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    if win >= win_rows() as u64 {
+        return EBADF;
+    }
+    let mut text = [0u8; una_abi::WIN_TITLE_MAX];
+    let n = (len as usize).min(text.len());
+    if copy_from_user(&mut text[..n], ptr, n).is_err() {
+        return EFAULT;
+    }
+    // The row is named under WINDOWS, so a window closed and opened again meanwhile cannot be written.
+    let _irq = IrqGuard::mask_save();
+    let t = WINDOWS.lock();
+    match &t[win as usize] {
+        e if e.owner == 0 => EBADF,
+        e if e.owner != who => EACCES,
+        e if layer_row(e.wm_id) => EINVAL, // LAYERS: a layer has no title bar
+        e if crate::video::wm::set_caption(e.wm_id, &text[..n]) => 0,
+        _ => EINVAL,
     }
 }

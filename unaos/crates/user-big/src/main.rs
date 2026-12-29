@@ -500,6 +500,16 @@ fn win_verb(mode: &[u8]) -> ! {
         bits |= 0x10;
     }
     s.paint(0x0090_6030);
+    // STRIATITLE: its own title bar's words; not text, no window and memory that is not its own are refused.
+    let title = |win: u64, at: u64, n: usize| unsafe { sys3(una_abi::SYS_WIN_SET_TITLE, win, at, n as u64) as i64 };
+    let (name, junk) = (b"big.txt".as_slice(), [0xFFu8, 0x41]);
+    if title(s.id, name.as_ptr() as u64, name.len()) == 0
+        && title(s.id, junk.as_ptr() as u64, 2) == una_abi::EINVAL
+        && title(u64::MAX, name.as_ptr() as u64, 1) == una_abi::EBADF
+        && title(s.id, 0x1000, 8) == una_abi::EFAULT
+    {
+        bits |= 0x800;
+    }
     if s.present() == 0 {
         bits |= 0x20;
     }

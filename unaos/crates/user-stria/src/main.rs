@@ -98,7 +98,7 @@ use una_abi::{
     input_ev_payload, input_ev_type, input_ev_xy, win_info_surface_va, AUDIO_POS_PLAYED, AUDIO_POS_UNDERRUNS, AUDIO_WRITE_MAX, BUS_FRAME_MAX, BUS_HDR_LEN, BUS_KIND_REPLY,
     BUS_MAGIC, BUS_VERB_NOTICE, CURSOR_ARROW, CURSOR_HAND, EAGAIN, INPUT_EV_ACTION, INPUT_EV_BUTTON, INPUT_EV_CLOSE_REQ, INPUT_EV_KEY_DOWN, INPUT_EV_MOUSE_ABS, INPUT_EV_WIN_RESIZE, KEY_DOWN,
     KEY_ESC, KEY_LEFT, KEY_RIGHT, KEY_UP, MRECV_NOWAIT, SYS_AUDIO_CLOSE, SYS_AUDIO_OPEN, SYS_AUDIO_POS, SYS_AUDIO_WRITE, SYS_CURSOR_SHAPE, SYS_INPUT_POLL,
-    SYS_WIN_CREATE, SYS_WIN_CREATE2, SYS_WIN_PRESENT, SYS_WIN_PRESENT_ROWS, SYS_WIN_RESURFACE, WIN_F_RESIZABLE,
+    SYS_WIN_CREATE, SYS_WIN_CREATE2, SYS_WIN_PRESENT, SYS_WIN_PRESENT_ROWS, SYS_WIN_RESURFACE, SYS_WIN_SET_TITLE, WIN_F_RESIZABLE,
 };
 
 #[global_allocator]
@@ -274,6 +274,8 @@ pub struct Win {
     pub band: usize,
     /// What the bar's upper row says of the open file.
     pub label: bar::Info,
+    /// The name the title bar was last given.
+    titled: String,
     /// The words the window shows when nothing plays: said again after a resize.
     said: Option<(String, Vec<String>)>,
 }
@@ -293,7 +295,7 @@ impl Win {
                 let small = sys(SYS_WIN_CREATE, SMALL as u64, SMALL as u64, 0, 0);
                 if small >= 0 {
                     let surf = (landmark_base() + 0x5000) as *mut u32;
-                    return Win { id: small, info, row: None, surf, stride: SMALL as usize, w: SMALL as usize, h: SMALL as usize, s100: 100, band: 0, label: bar::Info::default(), said: None };
+                    return Win { id: small, info, row: None, surf, stride: SMALL as usize, w: SMALL as usize, h: SMALL as usize, s100: 100, band: 0, label: bar::Info::default(), titled: String::new(), said: None };
                 }
                 if tries >= 50 {
                     Line::new(b":: STRIA: SYS_WIN_CREATE refused code=").dec(small).put(b" ::").wire();
@@ -305,7 +307,7 @@ impl Win {
         };
         let word = |off: usize| unsafe { info.add(off / 4).read_volatile() };
         let row = (0..126).map(|r| (una_abi::WIN_INFO_ROW0 + r * una_abi::WIN_INFO_ROW_BYTES) / 4).find(|&r| word(r * 4) != 0 && word(r * 4 + 4) as i64 == id);
-        let mut win = Win { id, info, row, surf: core::ptr::null_mut(), stride: 0, w: 0, h: 0, s100: 100, band: 0, label: bar::Info::default(), said: None };
+        let mut win = Win { id, info, row, surf: core::ptr::null_mut(), stride: 0, w: 0, h: 0, s100: 100, band: 0, label: bar::Info::default(), titled: String::new(), said: None };
         if row.is_none() || word(una_abi::WIN_INFO_MAGIC_OFF) != una_abi::WIN_INFO_MAGIC || !win.read_row() {
             Line::new(b":: STRIA: no info row for the window ::").wire();
             exit(1);
@@ -384,13 +386,23 @@ impl Win {
 
     /// Composite the whole window.
     pub fn present(&mut self) {
+        self.title();
         sys(SYS_WIN_PRESENT, self.id as u64, 0, 0, 0);
     }
     /// Composite rows `y0..y1` when the window is visible (`SYS_WIN_PRESENT_ROWS`; on `-ENOSYS` the whole box).
     pub fn present_rows(&mut self, y0: usize, y1: usize) {
+        self.title();
         let (y0, y1) = (y0.min(self.h), y1.min(self.h));
         if y0 < y1 && self.visible() && sys(SYS_WIN_PRESENT_ROWS, self.id as u64, y0 as u64, y1 as u64, 0) == una_abi::ENOSYS {
             sys(SYS_WIN_PRESENT, self.id as u64, 0, 0, 0);
+        }
+    }
+    /// STRIATITLE: the title bar says what the bar's upper row names (the kernel writes the program's name before it).
+    fn title(&mut self) {
+        if self.titled != self.label.name {
+            self.titled = self.label.name.clone();
+            let s = self.titled.as_bytes();
+            sys(SYS_WIN_SET_TITLE, self.id as u64, s.as_ptr() as u64, s.len() as u64, 0);
         }
     }
     /// The bar, painted and its own rows composited: a picture decoded and waiting above it is not shown early.

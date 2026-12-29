@@ -2042,12 +2042,16 @@ pub fn seal_with(h: u64, epoch: u32, wall: u64) -> u64 {
 /// consecutive installs never share an address. `(px, w, h)` folded; `0` = the flat colour (none installed).
 #[cfg(feature = "facet")]
 pub fn wall_gen() -> u64 {
-    super::wallpaper::back().map_or(0, |b| (b.px.as_ptr() as u64) ^ ((b.w as u64) << 48) ^ ((b.h as u64) << 32))
+    super::wallpaper::back().map_or(0, |b| (b.px.as_ptr() as u64) ^ ((b.w as u64) << 48) ^ ((b.h as u64) << 32)) ^ fell_gen()
 }
 /// MENUS2 (B652) — no `facet`, no wallpaper module: the generation is constant.
 #[cfg(not(feature = "facet"))]
 pub fn wall_gen() -> u64 {
-    0
+    fell_gen()
+}
+/// FONTLOCKBUSY (SR10546): a strip whose words fell to the bitmap face is painted again at its next pass (0 = none has).
+fn fell_gen() -> u64 {
+    super::text::contended().wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }
 
 // =================================================================================================

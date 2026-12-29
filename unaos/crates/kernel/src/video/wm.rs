@@ -249,6 +249,9 @@ pub(super) struct Window {
     dmg_y1: usize,
     title: [u8; MAX_TITLE],
     title_len: usize,
+    /// STRIATITLE: what its program says the window shows ([`set_caption`]); the title bar's words only, never the name.
+    caption: [u8; una_abi::WIN_TITLE_MAX],
+    caption_len: usize,
     /// Compat shim marker: window created implicitly by [`super::screen::present_surface`]. Such a
     /// window is centered with the legacy scale rule and gets NO chrome, so the pre-WC UVUG present
     /// stays byte-for-byte identical on the panel.
@@ -304,6 +307,8 @@ impl Window {
             dmg_y1: 0,
             title: [0u8; MAX_TITLE],
             title_len: 0,
+            caption: [0u8; una_abi::WIN_TITLE_MAX],
+            caption_len: 0,
             compat: false,
             pinned: false,
             presented: false,
@@ -20896,7 +20901,7 @@ fn paint_window(
         );
     }
 
-    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] if !r.compat && super::look::is_softy() { super::softy::chrome::paint(dst, r, ox, oy, focused, controls(r).is_some(), &r.title[..r.title_len]); } else if !r.compat { self::desktop::chrome_paint(dst, r, ox, oy, focused, controls(r).is_some()); } if r.x >= pw || r.y >= ph { // DESKTOPCRAFT (B631): the Una head, frame band and shadow (`wm::desktop`) over the stock chrome, the same seat as Softy's; same fold. SOFTY (B629): the Softy head and frame over the stock chrome, before the content; LINE-NEUTRAL fold, code first
+    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] if !r.compat && super::look::is_softy() { super::softy::chrome::paint(dst, r, ox, oy, focused, controls(r).is_some(), r.bar_words(&mut [0u8; BAR_WORDS])); } else if !r.compat { self::desktop::chrome_paint(dst, r, ox, oy, focused, controls(r).is_some()); } if r.x >= pw || r.y >= ph { // DESKTOPCRAFT (B631): the Una head, frame band and shadow (`wm::desktop`) over the stock chrome, the same seat as Softy's; same fold. SOFTY (B629): the Softy head and frame over the stock chrome, before the content; LINE-NEUTRAL fold, code first
         comp_mark(r.id, mk + PW_EXIT);
         return;
     }
@@ -21970,7 +21975,7 @@ fn draw_title(
     // KERNELFONT (B359): the caption goes through `video::text` (DejaVu Sans bold when the faces are loaded,
     // the bitmap atlas otherwise), each covered pixel blended against the strip's OWN colour at its row —
     // computed, never read, so every write stays write-only (WC/UC included). Glyphs end at `max_w`.
-    let _ = super::text::draw_with(&r.title[..r.title_len], true, super::text::Face::Chrome, x, y, max_w, ink, &mut |px, dy, a| {
+    let _ = super::text::draw_with(r.bar_words(&mut [0u8; BAR_WORDS]), true, super::text::Face::Chrome, x, y, max_w, ink, &mut |px, dy, a| {
         // WC-M's clip, per row: a row landing above the band is dropped independently.
         if dy < 0 || px < 0 {
             return;
@@ -35630,3 +35635,57 @@ pub fn windows_open() -> bool {
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
 #[path = "layers.rs"]
 pub mod layers;
+
+// ── STRIATITLE (LEDGER SR10547): a program's own words in its title bar ──────────────────────────────
+/// The most a title bar's words take: the name, ` - `, the caption.
+const BAR_WORDS: usize = MAX_TITLE + 3 + una_abi::WIN_TITLE_MAX;
+impl Window {
+    /// The title bar's words: the row's name, then what its program says it shows. The name comes first and is the
+    /// kernel's, so a caption cannot make one program's window read as another's.
+    fn bar_words<'a>(&self, out: &'a mut [u8; BAR_WORDS]) -> &'a [u8] {
+        let (n, c) = (self.title_len.min(MAX_TITLE), self.caption_len.min(una_abi::WIN_TITLE_MAX));
+        out[..n].copy_from_slice(&self.title[..n]);
+        if c == 0 {
+            return &out[..n];
+        }
+        let at = if n == 0 { 0 } else { out[n..n + 3].copy_from_slice(b" - "); n + 3 };
+        out[at..at + c].copy_from_slice(&self.caption[..c]);
+        &out[..at + c]
+    }
+}
+/// `SYS_WIN_SET_TITLE`'s words for window `id`, whose owner the caller has checked. `false`: not UTF-8.
+pub fn set_caption(id: WinId, text: &[u8]) -> bool {
+    let s = match core::str::from_utf8(text) {
+        Ok(s) => s,
+        // the cut at the limit may fall inside a character
+        Err(e) if e.error_len().is_none() => core::str::from_utf8(&text[..e.valid_up_to()]).unwrap_or(""),
+        Err(_) => return false,
+    };
+    let (mut cap, mut n) = ([0u8; una_abi::WIN_TITLE_MAX], 0);
+    for c in s.chars() {
+        let hidden = c.is_control() || matches!(c, '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{061C}' | '\u{FEFF}');
+        let c = if hidden { '?' } else { c };
+        if n + c.len_utf8() > cap.len() {
+            break;
+        }
+        n += c.encode_utf8(&mut cap[n..]).len();
+    }
+    let mut t = table();
+    if let Some(r) = row_mut(&mut t, id) {
+        if (r.caption, r.caption_len) != (cap, n) {
+            (r.caption, r.caption_len) = (cap, n);
+            r.damage_all();
+        }
+    }
+    true
+}
+/// `tests bigwin`: does `id`'s title bar read `<name> - <text>`?
+#[cfg(feature = "witness")]
+pub fn caption_reads(id: WinId, text: &[u8]) -> bool {
+    let t = table();
+    row(&t, id).is_some_and(|r| {
+        let (mut b, n) = ([0u8; BAR_WORDS], r.title_len);
+        let w = r.bar_words(&mut b);
+        n > 0 && w.len() == n + 3 + text.len() && w[..n] == r.title[..n] && w.ends_with(text)
+    })
+}

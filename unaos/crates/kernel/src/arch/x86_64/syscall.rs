@@ -2622,7 +2622,7 @@ fn syscall_dispatch_inner(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
         SYS_XFER => sys_xfer(a0, a1, a2),
         SYS_RECV => sys_recv(),
         SYS_SEEK => sys_seek(a0, a1),
-        SYS_CLOSE => sys_close(a0), una_abi::SYS_SBRK => super::memory::sys_sbrk(a0 as i64), una_abi::SYS_MEM_ROOM => super::memory::sys_mem_room(a0), una_abi::SYS_WIN_CREATE2 => sys_win_create2(a0, a1, a2), una_abi::SYS_WIN_CLOSE => sys_win_close(a0), una_abi::SYS_WIN_RESURFACE => sys_win_resurface(a0, a1, a2), una_abi::SYS_SHELL => crate::video::wmcap::sys_shell(a0, a1, a2, a3), una_abi::SYS_WHOAMI => sys_whoami(a0, a1), una_abi::SYS_TIME => sys_time(), una_abi::SYS_PROF => sys_prof(a0, a1, a2), una_abi::SYS_CLIP_SET => sys_clip_set(a0, a1), una_abi::SYS_CLIP_GET => sys_clip_get(a0, a1), #[cfg(feature = "lumen")] una_abi::SYS_KDF => sys_kdf(a0, a1, a2, a3), #[cfg(feature = "lumen")] una_abi::SYS_RINGKEY => sys_ringkey(a0, a1, a2), una_abi::SYS_PATH_READ | una_abi::SYS_PATH_WRITE => sys_pathio(nr, a0, a1, a2, a3), una_abi::SYS_SPAWN_PATH => sys_spawn_path(a0, a1, a2, a3), una_abi::SYS_CURSOR_SHAPE => sys_cursor_shape(a0), una_abi::SYS_PIPE_READ => sys_pipe_read(a0, a1, a2), una_abi::SYS_PIPE_WRITE => sys_pipe_write(a0, a1, a2), una_abi::SYS_KILL => sys_kill(a0), una_abi::SYS_AUDIO_OPEN => sys_audio_open(a0, a1, a2), una_abi::SYS_AUDIO_WRITE => sys_audio_write(a0, a1, a2), una_abi::SYS_AUDIO_CLOSE => sys_audio_close(a0), una_abi::SYS_AUDIO_POS => sys_audio_pos(a0, a1), // STRIAMETAL (B618): the ring-3 audio stream 73..=76, bodies at the FILE TAIL (same-line fold). SHELLABI (B612): the launcher's write into its child's input ring and its kill of that child, bodies at the FILE TAIL (same-line fold). RING3PIPE (B609): the launcher's read of its child's console, body at the FILE TAIL (same-line fold). CURSORSHAPE (B550): the pointer-shape verb, body at the FILE TAIL (same-line fold). RING3ABI2 M3 (B333) + SELFDIAG (B324), joined at the merge12 fold. RING3WIN (B316): the heap verb, body in memory.rs's ELF-window block.
+        SYS_CLOSE => sys_close(a0), una_abi::SYS_SBRK => super::memory::sys_sbrk(a0 as i64), una_abi::SYS_MEM_ROOM => super::memory::sys_mem_room(a0), una_abi::SYS_WIN_CREATE2 => sys_win_create2(a0, a1, a2), una_abi::SYS_WIN_CLOSE => sys_win_close(a0), una_abi::SYS_WIN_RESURFACE => sys_win_resurface(a0, a1, a2), una_abi::SYS_WIN_SET_TITLE => sys_win_set_title(a0, a1, a2), una_abi::SYS_SHELL => crate::video::wmcap::sys_shell(a0, a1, a2, a3), una_abi::SYS_WHOAMI => sys_whoami(a0, a1), una_abi::SYS_TIME => sys_time(), una_abi::SYS_PROF => sys_prof(a0, a1, a2), una_abi::SYS_CLIP_SET => sys_clip_set(a0, a1), una_abi::SYS_CLIP_GET => sys_clip_get(a0, a1), #[cfg(feature = "lumen")] una_abi::SYS_KDF => sys_kdf(a0, a1, a2, a3), #[cfg(feature = "lumen")] una_abi::SYS_RINGKEY => sys_ringkey(a0, a1, a2), una_abi::SYS_PATH_READ | una_abi::SYS_PATH_WRITE => sys_pathio(nr, a0, a1, a2, a3), una_abi::SYS_SPAWN_PATH => sys_spawn_path(a0, a1, a2, a3), una_abi::SYS_CURSOR_SHAPE => sys_cursor_shape(a0), una_abi::SYS_PIPE_READ => sys_pipe_read(a0, a1, a2), una_abi::SYS_PIPE_WRITE => sys_pipe_write(a0, a1, a2), una_abi::SYS_KILL => sys_kill(a0), una_abi::SYS_AUDIO_OPEN => sys_audio_open(a0, a1, a2), una_abi::SYS_AUDIO_WRITE => sys_audio_write(a0, a1, a2), una_abi::SYS_AUDIO_CLOSE => sys_audio_close(a0), una_abi::SYS_AUDIO_POS => sys_audio_pos(a0, a1), // STRIAMETAL (B618): the ring-3 audio stream 73..=76, bodies at the FILE TAIL (same-line fold). SHELLABI (B612): the launcher's write into its child's input ring and its kill of that child, bodies at the FILE TAIL (same-line fold). RING3PIPE (B609): the launcher's read of its child's console, body at the FILE TAIL (same-line fold). CURSORSHAPE (B550): the pointer-shape verb, body at the FILE TAIL (same-line fold). RING3ABI2 M3 (B333) + SELFDIAG (B324), joined at the merge12 fold. RING3WIN (B316): the heap verb, body in memory.rs's ELF-window block.
         SYS_UNLINK => sys_unlink(a0), SYS_RENAME => sys_rename(a0, a1, a2, a3), una_abi::SYS_ATTR_SET..=una_abi::SYS_STAT => sys_attrsurf(nr, a0, a1, a2, a3), una_abi::SYS_GETRANDOM => sys_getrandom(a0, a1), #[cfg(feature = "netring3")] una_abi::SYS_RESOLVE => sys_resolve(a0, a1, a2), // ATTRSURF (B299): the five attribute verbs, body at the FILE TAIL. STOR-1 M2: rename sits beside unlink because it IS unlink's authority (owner-only) spent on a different outcome, and because a reader comparing the two destructive verbs should not have to page to find the second. Four arguments: the fourth rides `r10` from ring 3 (SYSCALL destroys rcx) and the entry stub has moved it to the 5th C register by here. ⚠ SAME-LINE fold.
         SYS_FGRANT => sys_fgrant(a0, a1, a2), SYS_MSEND => sys_msend(a0, a1), SYS_MRECV => sys_mrecv(a0, a1, a2), // BUSX86: the bus arms, UNCONDITIONAL exactly as SYS_OPEN/SYS_READ/SYS_FGRANT above are — ring 3 is not optional on this arch and a bus a program cannot count on is not surface it can be written against (the WINX-1 reasoning at the window verbs, verbatim). aarch64 gates its pair on `aarch64_el0` because EL0 ITSELF is gated there; the condition is the same one, spelled in each arch's own terms. ⚠ SAME-LINE fold — see the `use` line's note.
         // SOCK-2: the UDP socket family (x86-only, knob-on). Knob-off / aarch64 never emit these arms,
@@ -33282,6 +33282,7 @@ pub fn bigwin_selftest() {
     let mut slots = alloc::vec::Vec::new();
     let pairs0 = surface::PAIRS.load(Ordering::Acquire);
     let (sw, sh) = (ew * 15 / 16, eh * 7 / 8); // BIG's second window, which the kernel asks to grow to the edge
+    let mut titled = false; // BIG's second window reads `<name> - big.txt`, asked while it is up
     let mut edge = "fail(unseen)"; // the largest CREATE2 window's box against the work area, read while it is up
     let (mut bits, mut reuse, mut sizes, mut swaps, mut stuck_kb) = (0u64, "0", [(0u32, 0u32); 3], 0, 0);
     for round in 0..2 {
@@ -33293,7 +33294,10 @@ pub fn bigwin_selftest() {
                 if let Some(id) = surface::test_shown(owner, ew, eh) {
                     edge = if surface::test_inside(id) { "ok" } else { "fail" };
                 }
-                asked = surface::test_shown(owner, sw, sh).is_some_and(|id| crate::video::wm::resize_ask(id, ew as usize, eh as usize));
+                asked = surface::test_shown(owner, sw, sh).is_some_and(|id| {
+                    titled |= crate::video::wm::caption_reads(id, b"big.txt");
+                    crate::video::wm::resize_ask(id, ew as usize, eh as usize)
+                });
             }
         });
         slots.push(slot);
@@ -33331,10 +33335,10 @@ pub fn bigwin_selftest() {
     slots.dedup();
     let leaked = slots.iter().map(|&s| um::leaked_by(s) - leaked0.get(s).copied().unwrap_or(0)).sum::<u64>() + (stuck_kb << 10);
     let ok = |b: bool| if b { "ok" } else { "fail" };
-    let pass = bits == 0x7FF && reuse == "1" && swaps >= 1 && pacer >= 1 && refuse && guard && leaked == 0 && [kzero, quiet, inflight, edge].iter().all(|v| *v == "ok");
+    let pass = bits == 0xFFF && titled && reuse == "1" && swaps >= 1 && pacer >= 1 && refuse && guard && leaked == 0 && [kzero, quiet, inflight, edge].iter().all(|v| *v == "ok");
     serial_println!(
-        ":: BIGWIN: wc=1 grant={}x{} grow={}x{} back={}x{} bits={:#x} kzero={} reuse={} retired_at_present={} pacer={} refuse={} guard={} quiet={} inflight={} edge={} leaked_kb={} -> {} ::",
-        sizes[0].0, sizes[0].1, sizes[1].0, sizes[1].1, sizes[2].0, sizes[2].1, bits, kzero, reuse, swaps, pacer, ok(refuse), ok(guard), quiet, inflight, edge, leaked >> 10, if pass { "PASS" } else { "FAIL" }
+        ":: BIGWIN: wc=1 grant={}x{} grow={}x{} back={}x{} bits={:#x} title={} kzero={} reuse={} retired_at_present={} pacer={} refuse={} guard={} quiet={} inflight={} edge={} leaked_kb={} -> {} ::",
+        sizes[0].0, sizes[0].1, sizes[1].0, sizes[1].1, sizes[2].0, sizes[2].1, bits, ok(titled), kzero, reuse, swaps, pacer, ok(refuse), ok(guard), quiet, inflight, edge, leaked >> 10, if pass { "PASS" } else { "FAIL" }
     );
 }
 
@@ -33481,4 +33485,31 @@ pub fn desk_copy_in(dst: &mut [u8], from: u64) -> bool {
 #[cfg(feature = "wc")]
 pub fn desk_copy_out(to: u64, src: &[u8]) -> bool {
     copy_to_user(to, src).is_ok()
+}
+
+// STRIATITLE (LEDGER SR10547). TAIL-APPENDED.
+/// `SYS_WIN_SET_TITLE(win, ptr, len)` -> 0, or a negative errno: the owner's words in its own window's title bar.
+fn sys_win_set_title(win: u64, ptr: u64, len: u64) -> i64 {
+    let who = match win_caller_slot() {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    if win >= win_rows() as u64 {
+        return EBADF;
+    }
+    let mut text = [0u8; una_abi::WIN_TITLE_MAX];
+    let n = (len as usize).min(text.len());
+    if copy_from_user(&mut text[..n], ptr).is_err() {
+        return EFAULT;
+    }
+    // The row is named under WINDOWS, so a window closed and opened again meanwhile cannot be written.
+    let _irq = IrqGuard::mask_save();
+    let t = WINDOWS.lock();
+    match &t[win as usize] {
+        e if e.owner == WIN_OWNER_FREE => EBADF,
+        e if e.owner != who => EACCES,
+        e if layer_row(e.wm_id) => EINVAL, // LAYERS: a layer has no title bar
+        e if crate::video::wm::set_caption(e.wm_id, &text[..n]) => 0,
+        _ => EINVAL,
+    }
 }

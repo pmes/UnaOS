@@ -1073,6 +1073,7 @@ pub(super) fn chrome_paint(dst: &crate::video::FrameBuffer, r: &Window, ox: usiz
         }
         super::control_disc(r, c).map(|(x, y, dd)| (x as i32 - bx as i32, y as i32 - by as i32, dd as i32))
     };
+    let mut words = [0u8; super::BAR_WORDS];
     let h = Head {
         bw,
         bh,
@@ -1080,7 +1081,7 @@ pub(super) fn chrome_paint(dst: &crate::video::FrameBuffer, r: &Window, ox: usiz
         square: r.zoom_saved.is_some(),
         ctrls: [disc(Ctrl::Close), disc(Ctrl::Minimise), disc(Ctrl::Zoom)],
         hover: ctrls && HOVER.load(Ordering::Relaxed) == r.id,
-        title: &r.title[..r.title_len.min(r.title.len())],
+        title: r.bar_words(&mut words),
     };
     let info = dst.info();
     let (dw, dh) = (info.width, info.height);

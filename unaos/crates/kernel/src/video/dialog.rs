@@ -467,7 +467,7 @@ fn open_pending() {
     let mut win = wm::WIN_NONE;
     let mut sheet = false;
     if !HEADLESS.load(Ordering::Relaxed) {
-        DLG_H.store(h_at(theme::metrics()), Ordering::Relaxed); DLG_SEEN.store(super::text::epoch(), Ordering::Relaxed); seat_open(); if let Some((_s, ow, oh)) = wm::spawn_geometry_native(metrics::size(W), metrics::size(H())) { // TEXTSCALE3 (B849): the height this dialog lays out at, latched before the row exists
+        DLG_H.store(h_at(theme::metrics()), Ordering::Relaxed); DLG_SEEN.store(face_seen(), Ordering::Relaxed); seat_open(); if let Some((_s, ow, oh)) = wm::spawn_geometry_native(metrics::size(W), metrics::size(H())) { // TEXTSCALE3 (B849): the height this dialog lays out at, latched before the row exists
             let (pw, ph) = { let i = super::WRITER.lock().info(); (i.width, i.height) };
             let (mut x, mut y) = (pw.saturating_sub(ow) / 2 + wm::BORDER(), ph.saturating_sub(oh) / 4 + wm::TITLE_H() + wm::BORDER());
             let mut slide = 0u8;
@@ -1555,9 +1555,15 @@ fn text_to(px: &mut [u32], x: usize, y: usize, s: &[u8], ink: u32, clip: usize) 
     let _ = metrics::text(px, metrics::size(W), metrics::size(H()), clip.min(W), x, y, s, ink, false, crate::video::text::Face::Ui);
 }
 
+/// The faces as the dialog was last painted: a restyle moves this, and so does a word that fell to the bitmap face
+/// because the font lock was busy (FONTLOCKBUSY, SR10546).
+fn face_seen() -> u32 {
+    super::text::epoch() ^ (super::text::contended() as u32) << 12
+}
+
 /// The service pass: when the faces were restyled since the open dialog was painted, paint it once more.
 fn font_follow(d: &Dlg, win: wm::WinId, shown: u32) {
-    let e = super::text::epoch();
+    let e = face_seen();
     if win == wm::WIN_NONE || DLG_SEEN.swap(e, Ordering::Relaxed) == e {
         return;
     }

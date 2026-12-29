@@ -357,6 +357,15 @@ pub fn epoch() -> u32 {
     EPOCH.load(core::sync::atomic::Ordering::Acquire)
 }
 
+/// FONTLOCKBUSY: how many words were drawn in the bitmap face because the font lock stayed busy (0 where no desktop is
+/// built). `quarry::live::font_repaint_pass` compares it with what it last saw.
+pub fn contended() -> u64 {
+    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    return tt::CONTENDED.load(core::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+    0
+}
+
 /// KERNELFONT2: the console's cell — the body cell x `video::dpi`'s scale, each side rounded up to the pixel;
 /// UIMETRICS (B372): and x `font_size / 13` when `system.display.font_size` is not the default, so the console
 /// REGRIDS on a restyle (the face then fills the cell it is sized for instead of being capped by the 13-px one).

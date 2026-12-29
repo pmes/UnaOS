@@ -3793,3 +3793,14 @@ pub const fn input_ev_layer_ptr(ev: u64) -> (u16, i32, i32) {
     let (x, y) = input_ev_xy(ev & 0xFFFF_FFFF);
     (((ev >> 32) & 0xFFFF) as u16, x, y)
 }
+
+// =================================================================================================
+// STRIATITLE — a program writes what its window shows in the window's title bar. The kernel puts the program's own name
+// before it (`<name> - <text>`), so no window can call itself another program's; the Dock and the lists keep the name.
+// =================================================================================================
+/// `SYS_WIN_SET_TITLE(win, ptr, len) -> 0 / -errno` — UTF-8 at `ptr`, `len` 0 = the name alone. The first
+/// [`WIN_TITLE_MAX`] bytes are kept, cut at a character; a control or direction character shows as `?`. `-EINVAL`: not
+/// UTF-8, or a layer; `-EBADF`: no such window; `-EACCES`: another program's.
+pub const SYS_WIN_SET_TITLE: u64 = 81;
+pub const WIN_TITLE_MAX: usize = 48;
+const _: () = assert!(SYS_WIN_SET_TITLE == SYS_SHELL + 1);
