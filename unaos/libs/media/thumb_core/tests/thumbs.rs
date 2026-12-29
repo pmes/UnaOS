@@ -214,6 +214,9 @@ fn amberthumbs_cueless_webm_poster_reads_its_head_and_first_cluster() {
 
 #[test]
 fn amberthumbs_sound_2h_strip_reads_its_windows_only() {
+    if !staged(&[MP3_VECTOR]) {
+        return;
+    }
     let f = flag();
     let snd = sound_2h();
     let total = snd.len();
@@ -231,6 +234,9 @@ fn amberthumbs_sound_2h_strip_reads_its_windows_only() {
 
 #[test]
 fn amberthumbs_sound_in_a_container_and_its_budget() {
+    if !staged(&[MP3_VECTOR, "aac/chromium-sfx.m4a"]) {
+        return;
+    }
     let t = make(Kind::Sound, bytes_of(read(M4A)), &Caps::HOST, &flag(), &mut TestHost::new());
     assert!(matches!(t, Thumb::Strip { .. } | Thumb::Length(_)), "{t:?}");
     let small = Caps { sound_bytes: 4096, ..Caps::HOST };
@@ -242,6 +248,9 @@ fn amberthumbs_sound_in_a_container_and_its_budget() {
 /// to find: both showed nothing. An Ogg that fits the budget is read once; a FLAC over it has the windows it can buy.
 #[test]
 fn thumbsound_opus_vorbis_and_flac_show_something() {
+    if !staged(&["lossy/chromium-bear-opus.ogg", "lossy/chromium-sfx.ogg", "flac/subset-35.flac"]) {
+        return;
+    }
     let dir = "unaos/libs/media/audio_core/tests/vectors/";
     let run = |rel: &str, caps: &Caps| {
         let src = Probe::new(bytes_of(read(&format!("{dir}{rel}"))), u64::MAX, flag());
@@ -273,6 +282,9 @@ fn thumbsound_opus_vorbis_and_flac_show_something() {
 
 #[test]
 fn amberthumbs_cancel_stops_within_one_read() {
+    if !staged(&[MP3_VECTOR]) {
+        return;
+    }
     // The flag set after EVERY read of a whole run in turn (the face's worker setting it at any moment): each run ends
     // as Cancelled, and the face's source is never asked again once it is set (the counted door refuses first).
     for (kind, src) in [

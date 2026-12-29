@@ -3,6 +3,9 @@
 //! cancel flag mid-read, the virtual 7 GB film and the virtual 2-hour sound (committed vectors only, stretched in memory).
 #![allow(dead_code)]
 
+#[path = "../../../../test_fetch.rs"]
+pub mod test_fetch;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -18,10 +21,21 @@ pub fn read(rel: &str) -> Vec<u8> {
     std::fs::read(repo(rel)).unwrap()
 }
 
+/// Whether audio_core's fetched `vectors` are staged; the test is NOT RUN, by name, when one is not (TEST-COUNT-NOT-RUN, SR10581).
+pub fn staged(vectors: &[&str]) -> bool {
+    let missing = vectors.iter().find(|v| !repo("unaos/libs/media/audio_core/tests/vectors").join(v).exists());
+    if let Some(v) = missing {
+        test_fetch::skipped(&format!("audio_core's vector {v} is not here"));
+    }
+    missing.is_none()
+}
+
 /// The VP9 film WPT ships (moov at the END: the worst case for a reader from the front).
 pub const FILM: &str = "unaos/libs/media/demux_core/tests/data/wpt/vp9.mp4";
 /// Chromium's 10-second CBR MP3 (ID3, an Info frame with its TOC, then 128 kb/s frames).
 pub const MP3: &str = "unaos/libs/media/audio_core/tests/vectors/lossy/chromium-bear-audio-10s-CBR-has-TOC.mp3";
+/// The same, as [`staged`] names it.
+pub const MP3_VECTOR: &str = "lossy/chromium-bear-audio-10s-CBR-has-TOC.mp3";
 pub const M4A: &str = "unaos/libs/media/audio_core/tests/vectors/aac/chromium-sfx.m4a";
 pub const JPEG: &str = "tools/eyes/suites/facet/fixtures/photo-o6.jpg";
 
