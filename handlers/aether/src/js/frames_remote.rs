@@ -109,6 +109,7 @@ fn identity(c: &tree::BrowsingContext, d: Given) -> Identity {
     let clipboard = me.as_ref().is_none_or(|i| i.clipboard) && crate::js::clipboard::allow_gives(&allow, d.origin, &origin_of(parent), of_src);
     Identity {
         origin: (!d.origin.starts_with("null") && d.origin != "file://").then(|| d.origin.to_string()),
+        known_as: if d.origin.starts_with("null#") { d.origin.to_string() } else { tree::nobody() },
         foreign_between: me.as_ref().is_some_and(|i| i.foreign_between || i.origin.as_deref().map(site) != Some(site(&top_url))),
         top_url,
         base: dom::base_url(document_of(parent)),

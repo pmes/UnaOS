@@ -982,8 +982,8 @@ into the page's ledger at its next request or script (`security::drain`). Proces
   until the next click; a frame the person clicked in may hand the keys to another frame or the page, as in Chromium.
 - [x] **The wall is checked a second time** (SR2040, `handlers/aether/tests/conform_rows.rs`): the standard's own lists, each answer
   compared with Chromium 158's. Open by it, each with a test that waits for its cure:
-- [ ] Two documents of nobody's origin in different sites' frames can send each other elsewhere (SR2046, `js/frames.rs`,
-  `frame_mail.rs`).
+- [x] Two documents of nobody's origin in different sites' frames sent each other elsewhere (SR2046): cured, unflown. The name of such
+  an origin is random and one for the whole program (`frames.rs` `nobody`).
 - [ ] A `blob:` address of another origin runs as a script and counts as a sheet (SR2042, `js/host.rs`).
 - [ ] A sender of another origin chooses the prototype of an object that arrives (SR2041, `js/broadcast.rs`).
 - [ ] A sandboxed frame of the page's own origin sends the page elsewhere (SR2045, `js/frames.rs`, `js/frames_open.rs`).

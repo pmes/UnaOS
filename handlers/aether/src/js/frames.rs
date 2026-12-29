@@ -237,7 +237,7 @@ fn origin_of(id: ContextId) -> String {
     if id == TOP {
         return crate::frame_identity::context_origin().unwrap_or_else(|| tree::url_origin(&crate::js::page_url()));
     }
-    tree::get(id).map(|c| c.origin).unwrap_or_else(|| format!("null#{id}"))
+    tree::get(id).map(|c| c.origin).unwrap_or_else(tree::nobody)
 }
 
 fn same_origin(a: ContextId, b: ContextId) -> bool {
@@ -504,7 +504,7 @@ fn create_child(vm: &mut Vm, parent: ContextId, container: usize) -> Option<Cont
     let origin = origin_of(parent);
     let id = tree::create(parent, container, doc, "about:blank", &origin, &name, sandbox)?;
     if sandbox.is_some_and(|s| !s.same_origin) {
-        tree::update(id, |c| c.origin = format!("null#{id}"));
+        tree::update(id, |c| c.origin = tree::nobody());
     }
     attach_realm(vm, id, doc);
     if !same_origin(id, TOP) {
@@ -1230,7 +1230,7 @@ fn enter(vm: &mut Vm, c: &tree::BrowsingContext, d: remote::Given, ctype: &str) 
     if c.readiness != Readiness::InitialBlank && !tree::is_remote(c.id) {
         unload_events(vm, c.id, true);
     }
-    let origin = if d.sandbox.is_some_and(|s| !s.same_origin) || d.origin == "null" { format!("null#{}", c.id) } else { d.origin.to_string() };
+    let origin = if d.sandbox.is_some_and(|s| !s.same_origin) || d.origin == "null" { tree::nobody() } else { d.origin.to_string() };
     let d = remote::Given { origin: &origin, ..d };
     if !remote::offer(vm, c, d) {
         show(vm, c.id, d, ctype);

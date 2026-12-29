@@ -234,7 +234,7 @@ fn bc_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
                 ch.iter().filter(|c| c.id != id && c.key == me.key && c.name == me.name).map(|c| (c.doc, c.id)).collect()
             };
             for (d, cid) in targets {
-                let payload = serde_json::json!({ "id": cid, "data": data, "origin": origin }).to_string();
+                let payload = serde_json::json!({ "id": cid, "data": data, "origin": crate::frames::display_origin(&origin) }).to_string();
                 post(d, "bc-message", payload);
             }
             Ok(Value::Undefined)

@@ -21,6 +21,8 @@ use std::sync::Arc;
 pub struct Identity {
     /// The serialized origin; None for an opaque one.
     pub origin: Option<String>,
+    /// The name of its origin as the page around it has it, an opaque one's too (SR2046).
+    pub known_as: String,
     /// The address of the page all the frames are in.
     pub top_url: String,
     /// Between the page and this frame there is a document of another site than the page's.
@@ -92,7 +94,7 @@ pub fn serialized() -> Option<String> {
 
 /// The same as [`crate::frames`] compares origins: an opaque one is itself and nothing else.
 pub fn context_origin() -> Option<String> {
-    me().map(|m| m.id.origin.clone().unwrap_or_else(|| format!("null#{:?}", m.opaque)))
+    me().map(|m| m.id.origin.clone().unwrap_or_else(|| m.id.known_as.clone()))
 }
 
 fn site_beside(id: &Identity) -> String {

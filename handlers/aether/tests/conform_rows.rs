@@ -574,13 +574,12 @@ fn f_three_deep() {
     let of = |own: &str| ["page", "e", "b", "b2", "c", "a2", "d"].map(|n| format!("{n} {}", if n == own { "*" } else { "SecurityError" })).join(", ");
     let (page, a2, b, b2) = (of("page"), of("a2"), of("b"), of("b2"));
     let ours = [("* ancestors", "none here", "it tells nothing"), ("page reads *", page.as_str(), apart), ("a2 reads *", &a2, apart), ("b reads *", &b, apart), ("b2 reads *", &b2, apart)];
-    as_chromium(rows!("f-nested"), &ours, NOBODYS);
+    as_chromium(rows!("f-nested"), &ours, &[]);
 }
 
 const NOBODYS: &[&str] = &["d sends *", "e sends *"];
 
 #[test]
-#[ignore = "LEDGER SR2046: two documents of nobody's origin, in different sites' frames, send each other elsewhere (HTML 7.4.2.1)"]
 fn f_nobodys_documents_do_not_send_each_other() {
     finding(rows!("f-nested"), NOBODYS);
 }
